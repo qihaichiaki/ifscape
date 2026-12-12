@@ -5,11 +5,11 @@ import sys
 import tempfile
 import unittest
 
-from tools.cli.project import ROOT, Project, new_project, scratch_dir
+from tools.cli.project import ROOT, VERSION, Project, new_project, scratch_dir
 from tools.cli.validate import validate
 
 sys.path.insert(0, str(ROOT / "tools"))
-from build import stage
+from build import needs_reconfigure, stage
 
 
 class StagingTests(unittest.TestCase):
@@ -27,6 +27,17 @@ class StagingTests(unittest.TestCase):
         build.mkdir(exist_ok=True)
         stage(self.project, build, platform)
         return build / ("staging" if platform == "web" else "bin") / "data"
+
+    def test_version_and_source_tree_changes(self):
+        cache = self.root / "CMakeCache.txt"
+        stamp = self.root / ".ifscape-version"
+        self.assertFalse(needs_reconfigure(self.root))
+        cache.write_text("CMAKE_HOME_DIRECTORY:INTERNAL=" + str(ROOT), encoding="utf-8")
+        self.assertTrue(needs_reconfigure(self.root))
+        stamp.write_text(VERSION + "\n", encoding="utf-8")
+        self.assertFalse(needs_reconfigure(self.root))
+        cache.write_text("CMAKE_HOME_DIRECTORY:INTERNAL=" + str(self.source), encoding="utf-8")
+        self.assertTrue(needs_reconfigure(self.root))
 
     def test_case_only_names_and_file_type_changes(self):
         folder = self.assets / "Blue"

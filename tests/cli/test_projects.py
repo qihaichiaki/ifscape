@@ -60,6 +60,17 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual("exists", self.cli("new", self.source, "--id", "other", expected=1)["error"]["code"])
         self.assertEqual(before, (self.source / "game.json").read_bytes())
 
+    def test_no_build_rejects_previous_engine(self):
+        build_dir = self.temp / "old"
+        write_json(build_dir / ".ifscape-source.json", {"project": str(self.game.path),
+                                                        "id": "pilot", "platform": "web"})
+        for stamp in (None, "0.1.0"):
+            if stamp:
+                (build_dir / ".ifscape-version").write_text(stamp, encoding="utf-8")
+            result = self.cli("package", self.source, "-p", "web", "--build-dir", build_dir, "--no-build", expected=1)
+            self.assertEqual(result["error"]["code"], "stale_build")
+            self.assertEqual(result["error"]["found"], stamp)
+
     def test_capture_aliases_rejected_before_build_or_write(self):
         replay = self.temp / "action.json"
         write_json(replay, {"steps": [{"op": "capture", "name": "menu"},

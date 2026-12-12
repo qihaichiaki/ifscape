@@ -11,7 +11,7 @@ import shutil
 import subprocess
 import sys
 from toolchain import ROOT, cmake
-from cli.project import Project, Problem, write_json
+from cli.project import Project, Problem, VERSION, write_json
 from font_atlas import bake
 
 
@@ -56,6 +56,20 @@ def own_build_dir(project, build: Path, platform: str, clean: bool):
 def write_changed(path: Path, data: str):
     if not path.exists() or path.read_text(encoding="utf-8") != data:
         path.write_text(data,encoding="utf-8",newline="\n")
+
+
+def needs_reconfigure(build: Path):
+    """Only called after checking project/platform ownership and taking the build lock."""
+    cache = build / "CMakeCache.txt"
+    if not cache.is_file():
+        return False
+    stamp = build / ".ifscape-version"
+    if not stamp.is_file() or stamp.read_text(encoding="utf-8").strip() != VERSION:
+        return True
+    for line in cache.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("CMAKE_HOME_DIRECTORY:INTERNAL="):
+            return Path(line.split("=", 1)[1]).resolve() != ROOT
+    return True
 
 
 def same_bytes(left: Path, right: Path):
@@ -156,6 +170,7 @@ def main():
     build = project.build_dir(args.platform,args.build_dir)
     with build_lock(build):
         own_build_dir(project,build,args.platform,args.clean)
+        refresh = needs_reconfigure(build)
         pending = build / ".ifscape-incomplete"
         pending.write_text(f"pid={os.getpid()}\n", encoding="ascii")
         stage(project,build,args.platform)
@@ -164,9 +179,10 @@ def main():
             "-DIFSCAPE_PROJECT="+project.path.as_posix(),
             "-DIFSCAPE_PROBE_ONLY=OFF",
             "-DIFSCAPE_TESTS="+("ON" if tests else "OFF"),
-        ],args.jobs)
+        ],args.jobs, fresh=refresh)
         if tests:
             subprocess.run([str(build/"core_tests.exe")],check=True)
+        write_changed(build / ".ifscape-version", VERSION + "\n")
         pending.unlink()
     print(json.dumps({"ok":True,"id":project.id,"platform":args.platform,"bin":str(build/"bin")}))
 

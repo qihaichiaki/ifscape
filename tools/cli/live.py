@@ -110,7 +110,8 @@ def control(args):
         raise Problem("already_open","A player is already running. Omit --start to control it.",pid=record["pid"])
     if not args.start and not active:
         raise Problem("not_open","No live player. Start one using --start.")
-    binary=build(project,"windows",directory,clean=False,no_build=not args.start or args.no_build,quiet=args.json)
+    binary=build(project,"windows",directory,clean=False,no_build=not args.start or args.no_build,
+                 quiet=args.json,existing_session=not args.start)
     deadline=time.monotonic()+args.timeout
     if args.start:
         token=uuid.uuid4().hex

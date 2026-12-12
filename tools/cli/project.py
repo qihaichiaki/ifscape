@@ -166,7 +166,7 @@ def projects() -> dict:
 
 
 def build(project: Project, platform: str, directory: Path, *, clean: bool, no_build: bool, quiet: bool,
-          jobs: int | None = None, tests: bool = False) -> Path:
+          jobs: int | None = None, tests: bool = False, existing_session: bool = False) -> Path:
     if not no_build:
         command = [
             sys.executable, str(ROOT / "tools" / "build.py"), "--project", str(project.path),
@@ -195,6 +195,11 @@ def build(project: Project, platform: str, directory: Path, *, clean: bool, no_b
         raise Problem("wrong_build", f"{directory} does not belong to this project and platform.")
     if (directory / ".ifscape-incomplete").exists():
         raise Problem("incomplete_build", f"Build in progress or interrupted at {directory}. Wait or rebuild first.")
+    stamp = directory / ".ifscape-version"
+    previous = stamp.read_text(encoding="utf-8").strip() if stamp.is_file() else None
+    if previous != VERSION and not existing_session:
+        raise Problem("stale_build", f"Build predates this engine. Build again without --no-build: {directory}",
+                      expected=VERSION, found=previous)
     folder = directory / "bin"
     files = [project.id + ".exe", "data/game.json"] if platform == "windows" else [
         "index.html", "game.js", "game.wasm", "game.data",

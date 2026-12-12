@@ -61,11 +61,16 @@ def environment(platform: str) -> tuple[dict[str, str], list[str]]:
     return env, flags
 
 
-def cmake(build: Path, platform: str, definitions: list[str], jobs: int, target: str | None = None):
+def cmake(build: Path, platform: str, definitions: list[str], jobs: int, target: str | None = None,
+          *, fresh: bool = False):
     env, flags = environment(platform)
     executable = shutil.which("cmake", path=env["PATH"])
     config = [executable, "-S", str(ROOT), "-B", str(build), "-G", "Ninja",
               "-DCMAKE_BUILD_TYPE=Release", *flags, *definitions]
+    if fresh:
+        if b"--fresh" not in subprocess.check_output([executable, "--help"], env=env):
+            raise RuntimeError("Engine version or location changed. Select a new --build-dir or use CMake 3.24+.")
+        config.append("--fresh")
     subprocess.run(config, env=env, check=True)
     command = [executable, "--build", str(build), "--parallel", str(jobs)]
     if target:
