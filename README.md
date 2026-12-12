@@ -38,7 +38,7 @@ python ifscape.py serve dist/v0.2.0/tidal-dev-web
 
 ## 本机交付和复查
 
-- [开发自测报告](reports/v0.2.0/DEVELOPMENT.md)与[修改前后实机对照](reports/v0.2.0/COCREATION.html)包含脚本、反馈、性能及实验边界。三款旧项目见[跨端实机对照](reports/v0.2.0/index.html)。独立验收和用户试玩另行记录。
+- [开发自测报告](reports/v0.2.0/DEVELOPMENT.md)与[修改前后实机对照](reports/v0.2.0/COCREATION.html)包含脚本、反馈、性能及实验边界。[长局补测](reports/v0.2.0/SUPPLEMENT.md)记录多次保存、累计步数和超限处理。三款旧项目见[跨端实机对照](reports/v0.2.0/index.html)。独立验收和用户试玩另行记录。
 - [源码 ZIP](dist/v0.2.0/Ifscape-v0.2.0-Source.zip)、[离线报告 ZIP](dist/v0.2.0/Ifscape-v0.2.0-Review.zip)、[SHA-256 清单](dist/v0.2.0/SHA256SUMS.txt)与平台包在 `dist/v0.2.0/`。解压离线报告后打开 `COCREATION.html` 或 `index.html`。同一工具链复用下方已校验的开发依赖。
 - 发行目录和本版报告仅随本机交付保留。Git 克隆或解压源码后可按[测试流程](docs/TESTING.md)复测。核对完整交付或另行导出见[离线复查](docs/EXPORT.md)。
 
