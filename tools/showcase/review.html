@@ -113,7 +113,7 @@ footer{border-top:1px solid var(--edge);padding-top:18px;flex-wrap:wrap}
 <figcaption><span id="caption" aria-live="polite"></span><span>左右拖动分界线，或用方向键微调</span></figcaption>
 </figure>
 <aside aria-label="截图选择和数据">
-<div class="tabs" id="games"><button data-game="tide">汐光游记</button><button data-game="vale">风铃谷</button></div>
+<div class="tabs" id="games"></div>
 <label for="scene" class="label">回放画面<select id="scene"></select></label>
 <div class="row"><button id="prev">← 上一张</button><button id="next">下一张 →</button></div>
 <div class="tabs" id="modes"><button data-pos="100">原生</button><button data-pos="50">对照</button><button data-pos="0">Web</button></div>
@@ -164,7 +164,7 @@ function ratio(value) {
 split.oninput = () => ratio(split.value);
 for (const b of byId('modes').children) b.onclick = () => ratio(b.dataset.pos);
 let active, choices, index;
-function path(frame, platform) { return 'screenshots/'+platform+'/'+frame.id+'.png'; }
+function path(frame, platform) { return frame.directory+'/'+platform+'/'+frame.id+'.png'; }
 function center() {
   const button = thumbs.children[index];
   if (button) thumbs.scrollLeft = button.offsetLeft - thumbs.offsetLeft - (thumbs.clientWidth-button.clientWidth)/2;
@@ -204,7 +204,11 @@ window.onhashchange = () => {if (data.frames.some(s => '#'+s.id===location.hash)
 scene.onchange = () => move(choices[scene.selectedIndex]);
 byId('prev').onclick = () => move(choices[(index+choices.length-1)%choices.length]);
 byId('next').onclick = () => move(choices[(index+1)%choices.length]);
-for (const b of byId('games').children) b.onclick = () => move(data.frames.find(f => f.game===b.dataset.game));
+for (const [game,title] of new Map(data.frames.map(f=>[f.game,f.title]))) {
+  const b=document.createElement('button');
+  b.dataset.game=game; b.textContent=title;
+  b.onclick=()=>move(data.frames.find(f=>f.game===game)); byId('games').appendChild(b);
+}
 ratio(50); fromHash();
 for (const item of data.players) {
   const tr = byId('rows').insertRow();
@@ -225,6 +229,7 @@ if(data.repeat){
     '另行复测 '+r.runs+' 次通关，采集 '+r.captures+' 帧。同一版本、同一平台的状态完全一致，重绘时最大通道差为 '+r.max+' / 255。');
 }
 if(data.devkit)reportLink('devkit.json','离线重建');
+for (const [path,label] of Object.entries(data.links)) reportLink(path,label);
 </script>
 </body>
 </html>

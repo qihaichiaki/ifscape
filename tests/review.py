@@ -53,24 +53,29 @@ def main():
             page.locator("#split").press("ArrowRight")
             require(page.input_value("#split") == "51", "Keyboard control failed")
             seen = set()
-            for game in ("tide", "vale"):
+            albums = {"tide": "screenshots", "vale": "screenshots"}
+            parity = dict(games["imageParity"])
+            if (root / "compatibility.json").is_file():
+                albums["lumenrelay"] = "lumen"
+                parity.update(read_object(root / "compatibility.json")["frames"])
+            for game, directory in albums.items():
                 page.click(f'button[data-game="{game}"]')
                 for index in range(page.locator("#scene option").count()):
                     value = page.input_value("#scene")
                     ready(page)
-                    expected = games["imageParity"][value]
+                    expected = parity[value]
                     seen.add(value)
                     actual = float(page.inner_text("#mean").split()[0])
                     require(abs(expected["meanRGB"] - actual) <= .000051, value)
                     for link, platform in (("#winlink", "windows"), ("#weblink", "web")):
                         target = page.get_attribute(link, "href")
-                        require(target == f"screenshots/{platform}/{value}.png" and (root / target).is_file(), target)
+                        require(target == f"{directory}/{platform}/{value}.png" and (root / target).is_file(), target)
                     page.click("#next")
                 page.click("#prev")
                 page.reload()
                 ready(page)
                 require(page.input_value("#scene") == value, "Lost selection on re-open")
-            require(seen == games["imageParity"].keys(), "Incomplete gallery")
+            require(seen == parity.keys(), "Incomplete gallery")
             for name in ("repeatability", "devkit"):
                 report = name + ".json"
                 count = page.locator(f'#files a[href="{report}"]').count()

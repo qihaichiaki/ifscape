@@ -63,28 +63,61 @@ def collect(folder: Path):
             "p95": metrics["render"]["medianP95Ms"], "bytes": metrics["render"]["medianBytes"],
             "zip": metrics["zipBytes"],
         })
-    for game, title in TITLES.items():
-        native, web = (packages[game + "-" + p]["captures"] for p in ("windows", "web"))
+    def album(game, title, inventory, parity, directory):
+        native, web = (inventory[game + "-" + p]["captures"] for p in ("windows", "web"))
         require(native.keys() == web.keys(), title)
         for name in native:
             files = []
             for platform, images in (("windows", native), ("web", web)):
-                frame = folder / "screenshots" / platform / (name + ".png")
+                frame = folder / directory / platform / (name + ".png")
                 require(sha256(frame) == images[name]["sha256"], frame.name)
                 files.append(frame)
             stats = pixels(*files, 3.0)
-            require(stats["ok"] and round(stats["meanRGB"], 6) == games["imageParity"][name]["meanRGB"], name)
+            require(stats["ok"] and round(stats["meanRGB"], 6) == round(parity[name]["meanRGB"], 6), name)
             require(native[name]["frame"] == web[name]["frame"], name)
+            if game == "lumenrelay":
+                label = "第 " + name[-1] + " 关 · " + ("开局" if name.startswith("start") else "点亮")
+            else:
+                label = LABELS.get(name.split("_", 1)[1], name)
             frames.append({
-                "id": name, "game": game, "title": title, "label": LABELS.get(name.split("_", 1)[1], name),
+                "id": name, "game": game, "title": title, "label": label, "directory": directory,
                 "frame": native[name]["frame"], "rgb": stats["meanRGB"], "max": stats["maxChannel"],
                 "pixels": stats["changedPixels"], "dimensions": stats["dimensions"],
             })
+    for game, title in TITLES.items():
+        album(game, title, packages, games["imageParity"], "screenshots")
     for trace in traces["results"].values():
         path = folder / "traces" / trace["script"]
         require(path.stat().st_size == trace["bytes"] and read_object(path)["recordedTicks"] == trace["ticks"],
                 trace["script"])
     points = [case for table in games["stateParity"].values() for case in table.values()]
+    if (folder / "compatibility.json").is_file():
+        legacy = report("compatibility")
+        require(legacy["sourceUnchanged"] and legacy["parity"]["ok"], "External game compatibility")
+        points.append({"checkpoints": 1, "scalarValues": legacy["parity"]["compared"]})
+        for platform in ("windows", "web"):
+            name = "lumenrelay-" + platform
+            package = legacy["packages"][name]
+            metrics = performance["players"][name]
+            require(metrics["sha256"] == package["sha256"], name)
+            require(package["final"]["complete"] and not any(package["released"].values()), name)
+            require(all(not any(c["released"].values()) for c in package["cases"].values()), name)
+            measurements.append({
+                "game": "星灯回路", "platform": "Windows" if platform == "windows" else "Web",
+                "cases": len(package["cases"]) + 1,
+                "assertions": package["visualAssertions"] + sum(c["assertions"] for c in package["cases"].values()),
+                "logic": metrics["logic"]["medianMs"], "render": metrics["render"]["medianMs"],
+                "p95": metrics["render"]["medianP95Ms"], "bytes": metrics["render"]["medianBytes"],
+                "zip": metrics["zipBytes"],
+            })
+        album("lumenrelay", "星灯回路", legacy["packages"], legacy["frames"], "lumen")
+    extra = {"compatibility.json": "外部游戏升级", "input-edges.json": "输入边界", "soak.json": "长时运行",
+             "runtime/runtime.json": "休眠与场景切换", "regressions/results.json": "六项复现对照",
+             "preservation.json": "原版保护清单", "FIXES.md": "修复说明", "PERFORMANCE.md": "性能说明",
+             "ACCEPTANCE.md": "本版验收", "renderer/verification.json": "渲染专项",
+             "upgrade-parity.json": "新旧包同输入对照", "upgrade-build.json": "原目录升级",
+             "regressions/native.json": "原生消息与输出",
+             "templates/summary.json": "模板与增量构建", "tutorial/summary.json": "教程复测"}
     repeat = None
     if (folder / "repeatability.json").is_file():
         repeated = report("repeatability")
@@ -103,7 +136,7 @@ def collect(folder: Path):
         require(restored.keys() == packages.keys() and all(x["phase"] == "won" for x in restored.values()),
                 "Offline build did not complete all routes")
     return {
-        "repeat": repeat, "devkit": has_kit,
+        "repeat": repeat, "devkit": has_kit, "links": {k: v for k, v in extra.items() if (folder / k).is_file()},
         "version": build["version"], "revision": (build.get("revision") or "")[:8],
         "date": games["finishedUtc"][:10], "frames": frames, "players": measurements,
         "assertions": sum(row["assertions"] for row in measurements),
