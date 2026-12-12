@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 from pathlib import Path
 import re
+import sys
 
-from .project import Problem, Project, RESERVED, read_object
+from .project import Problem, Project, RESERVED, parse_object, read_object
 
 CAPTURE = re.compile(r"[A-Za-z0-9_-]+")
 OPS = {"key", "tap", "mouse", "advance", "step", "pause", "reset", "reload",
@@ -75,6 +76,7 @@ def validate_replay(project: Project, script: dict, source: str) -> None:
             require(isinstance(step.get("key"), str) and step["key"], "expected a key", here + "/key")
         if op == "mouse":
             require(all(type(step.get(k)) in (int, float) for k in ("x", "y")), "expected numeric x and y", here)
+            require(type(step.get("wheel", 0)) in (int, float), "expected numeric wheel", here + "/wheel")
             if "button" in step:
                 require(step["button"] in ("LEFT", "RIGHT", "MIDDLE"), "invalid button", here + "/button")
         if op == "key" or (op == "mouse" and "button" in step):
@@ -90,11 +92,16 @@ def validate_replay(project: Project, script: dict, source: str) -> None:
         if op == "assert":
             require(pointer(step.get("path")), "expected JSON Pointer", here + "/path")
             require(len(COMPARATORS.intersection(step)) == 1, "expected exactly one comparator", here)
+            for op_name in ("gt", "gte", "lt", "lte"):
+                if op_name in step:
+                    require(type(step[op_name]) in (int, float), "expected numeric comparison", here + "/" + op_name)
             if "near" in step:
                 require(type(step["near"]) in (int, float) and type(step.get("tolerance", 0)) in (int, float)
                         and step.get("tolerance", 0) >= 0, "invalid near or tolerance", here)
             if "exists" in step:
                 require(isinstance(step["exists"], bool), "expected a boolean", here + "/exists")
+        if op == "snapshot" and "name" in step:
+            require(isinstance(step["name"], str), "expected a snapshot name", here + "/name")
         if op == "capture":
             name = step.get("name")
             require(capture_name(name), "expected a portable capture name", here + "/name")
@@ -108,7 +115,10 @@ def needs_render(script: dict) -> bool:
 
 
 def compose(project: Project, args, file: Path | None) -> dict:
-    script = read_object(file) if file else {"steps": []}
+    if file == Path("-"):
+        script = parse_object(sys.stdin.buffer.read(), "stdin")
+    else:
+        script = read_object(file) if file else {"steps": []}
     source = str(file or "CLI")
     validate_replay(project, script, source)
     if args.seed is not None:

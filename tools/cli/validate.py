@@ -7,6 +7,7 @@ from pathlib import Path
 import re
 import struct
 
+from .models import check_model
 from .project import Problem, Project, read_object
 from .replay import validate_replay
 
@@ -48,7 +49,8 @@ class Check:
             self.issue(path, f"expected a project-relative {prefix} path")
             return
         target = (self.project.path / name).resolve()
-        if (not target.is_relative_to(self.project.path) or not target.is_file()
+        if (any(part.startswith(".") or part == "__pycache__" for part in name.split("/"))
+                or not target.is_relative_to(self.project.path) or not target.is_file()
                 or target.relative_to(self.project.path).as_posix() != name):
             self.issue(path, f"missing, non-canonical or out-of-project path {name!r}")
 
@@ -77,8 +79,8 @@ class Check:
         if not isinstance(game.get("title"), str) or not game["title"].strip():
             self.issue("/title", "expected a nonempty title")
         for key in ("width", "height"):
-            if type(game.get(key)) is not int or game[key] <= 0:
-                self.issue("/" + key, "expected a positive integer")
+            if type(game.get(key)) is not int or not 1 <= game[key] <= 16384:
+                self.issue("/" + key, "expected an integer in 1..16384")
         if type(game.get("seed", 1)) is not int or not 0 <= game.get("seed", 1) <= 2**32 - 1:
             self.issue("/seed", "expected uint32")
         self.obj("", game, "config")
@@ -90,7 +92,7 @@ class Check:
                 self.reference(f"/preload/{i}", name)
         else:
             self.issue("/preload", "expected an array")
-        if not any((self.project.path / "src").glob("*.cpp")):
+        if not any((self.project.path / "src").rglob("*.cpp")):
             self.issue("", "missing src/*.cpp game code")
 
     def entity(self, path: str, obj: dict):
@@ -230,19 +232,20 @@ class Check:
 
     def asset(self, file: Path):
         size = file.stat().st_size
-        if not size:
-            self.issue("", "empty asset")
+        if not size or size > 512 * 1024 * 1024:
+            self.issue("", "empty asset or asset exceeds 512 MiB")
             return
         ext = file.suffix.lower()
-        if ext not in (".png", ".glb", ".wav"):
+        if ext in (".gltf", ".glb"):
+            check_model(file, self.project.path / "assets", self.issue)
+            return
+        if ext not in (".png", ".wav"):
             return
         with file.open("rb") as stream:
             header = stream.read(24)
         if ext == ".png" and (len(header) < 24 or not header.startswith(b"\x89PNG\r\n\x1a\n")
                               or not all(struct.unpack(">II", header[16:24]))):
             self.issue("", "invalid PNG header")
-        if ext == ".glb" and (len(header) < 20 or struct.unpack("<4sII", header[:12]) != (b"glTF", 2, size)):
-            self.issue("", "invalid GLB 2.0 header or length")
         if ext == ".wav" and (header[:4] != b"RIFF" or header[8:12] != b"WAVE"):
             self.issue("", "invalid WAV header")
 
@@ -255,6 +258,9 @@ def validate(project: Project) -> dict:
         pattern = "*" if folder == "assets" else "*.json"
         for file in sorted((project.path / folder).rglob(pattern)):
             if not file.is_file():
+                continue
+            if folder != "tests" and any(p.startswith(".") or p == "__pycache__"
+                                         for p in file.relative_to(project.path / folder).parts):
                 continue
             check.file = file.relative_to(project.path).as_posix()
             counts[folder] += 1

@@ -84,6 +84,9 @@ def execute(project: Project, platform: str, binary: Path, script: dict, out: Pa
         temp = Path(temporary)
         start = time.perf_counter()
         if platform == "web":
+            for key in ("width", "height"):
+                if type(project.game.get(key)) is not int or not 1 <= project.game[key] <= 16384:
+                    raise Problem("invalid_resolution", f"game.json {key} must be an integer in 1..16384.")
             data = web.replay(binary, script, project.game["width"], project.game["height"], timeout)
         else:
             data = _native(binary / (project.id + ".exe"), script, temp, render, timeout)

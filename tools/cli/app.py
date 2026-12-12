@@ -60,10 +60,12 @@ def parser():
             continue
         sub.add_argument("--platform", "-p", choices=("windows", "web"), default="windows")
         sub.add_argument("--build-dir", help="explicit build directory for this combination of project and platform")
+        sub.add_argument("--jobs", "-j", type=_integer(1), help="number of parallel compiler jobs")
         mode = sub.add_mutually_exclusive_group()
         mode.add_argument("--clean", action="store_true", help="ask the build tool for a clean rebuild")
         mode.add_argument("--no-build", action="store_true", help="reuse an existing build for this project")
         if name == "build":
+            sub.add_argument("--tests", action="store_true", help="also compile and run the native core tests")
             continue
         if name == "package":
             sub.add_argument("--dest", default=str(ROOT / "dist"), help="parent directory for local releases")
@@ -79,7 +81,7 @@ def parser():
             sub.add_argument("--name", default="capture", help="capture basename when --out is a directory")
         if name == "benchmark":
             sub.add_argument("--warmup", type=_integer(0), default=60, help="warmup frames before measurement")
-        sub.add_argument("--script", help="JSON replay path, also searched under project and tests/")
+        sub.add_argument("--script", help="JSON replay path (also searched in project and tests/) or - for stdin")
         sub.add_argument("--seed", type=_integer(0, 2**32 - 1), help="override the uint32 seed")
         sub.add_argument("--scene", help="scene name or path such as scenes/main.json")
         sub.add_argument("--set", dest="settings", action="append", default=[], metavar="POINTER=JSON",

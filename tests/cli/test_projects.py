@@ -5,6 +5,7 @@ Run from the engine checkout with python -m unittest discover -s tests/cli -v.
 
 import json
 from pathlib import Path
+import struct
 import subprocess
 import sys
 import tempfile
@@ -26,10 +27,10 @@ class ProjectTests(unittest.TestCase):
         self.game = Project.load(str(self.source))
         self.scene = self.source / "scenes" / "main.json"
 
-    def cli(self, *args, expected=0):
+    def cli(self, *args, expected=0, stdin=None):
         result = subprocess.run(
             [sys.executable, str(ROOT / "ifscape.py"), "--json", *map(str, args)],
-            cwd=self.temp, capture_output=True, encoding="utf-8",
+            cwd=self.temp, capture_output=True, encoding="utf-8", input=stdin,
         )
         self.assertEqual(expected, result.returncode, result.stdout + result.stderr)
         self.assertEqual(1, len(result.stdout.splitlines()))
@@ -112,10 +113,51 @@ class ProjectTests(unittest.TestCase):
         result = self.cli("inspect", self.source, "--no-build", "--build-dir", build_dir, expected=1)
         self.assertEqual("wrong_build", result["error"]["code"])
 
+    def test_gltf_local_and_embedded_buffers(self):
+        assets = self.source / "assets"
+        (assets / "position data.bin").write_bytes(bytes(36))
+        file = assets / "model.gltf"
+        data = {
+            "asset": {"version": "2.0"},
+            "buffers": [{"byteLength": 36, "uri": "position%20data.bin"},
+                        {"byteLength": 4, "uri": "data:application/octet-stream;base64,AAAAAA=="}],
+            "bufferViews": [{"buffer": 0, "byteLength": 36}],
+            "accessors": [{"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"}],
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+        }
+        write_json(file, data)
+        self.assertTrue(validate(self.game)["ok"])
+        data["buffers"][0]["uri"] = "../game.json"
+        data["buffers"][1]["uri"] = "data:application/octet-stream;base64,??"
+        data["bufferViews"][0]["byteOffset"] = 8
+        data["meshes"][0]["primitives"][0]["mode"] = 1
+        data["images"] = [{"uri": "missing.png"}]
+        data["skins"] = [{"joints": list(range(65))}]
+        write_json(file, data)
+        paths = {issue["path"] for issue in validate(self.game)["issues"]}
+        self.assertEqual(paths, {"/buffers/0/uri", "/buffers/1/uri", "/bufferViews/0", "/images/0/uri",
+                                 "/meshes/0/primitives/0/mode", "/skins/0/joints"})
+
+    def test_glb_chunks_and_declared_lengths(self):
+        file = self.source / "assets" / "model.glb"
+        meta = b'{"asset":{"version":"2.0"},"buffers":[{"byteLength":4}]}'
+        meta += b" " * (-len(meta) % 4)
+        blob = (struct.pack("<4sIII4s", b"glTF", 2, 32 + len(meta), len(meta), b"JSON") + meta
+                + struct.pack("<I4sI", 4, b"BIN\0", 0))
+        file.write_bytes(blob)
+        self.assertTrue(validate(self.game)["ok"])
+        for damaged in (blob[:-1], b"bad", blob[:16] + b"NOPE" + blob[20:]):
+            file.write_bytes(damaged)
+            self.assertFalse(validate(self.game)["ok"])
+
     def test_invalid_arguments_are_structured(self):
-        for flags in (["--frames", "-1"], ["--platform", "mobile"], ["--clean", "--no-build"]):
+        for flags in (["--frames", "-1"], ["--platform", "mobile"], ["--clean", "--no-build"],
+                      ["--jobs", "2", "--no-build"], ["--jobs", "0"]):
             with self.subTest(flags=flags):
                 self.assertEqual("usage", self.cli("test", self.source, *flags, expected=2)["error"]["code"])
+        for flags in (["--tests", "--no-build"], ["--tests", "--platform", "web"]):
+            with self.subTest(flags=flags):
+                self.assertEqual("usage", self.cli("build", self.source, *flags, expected=2)["error"]["code"])
 
     def test_merge_patch(self):
         merged = merge({"model": "m", "style": {"x": 1, "y": 2}}, {"style": {"x": None, "z": 4}})
@@ -145,6 +187,12 @@ class ProjectTests(unittest.TestCase):
                 validate_replay(self.game, {"steps": [step]}, "case")
         with self.assertRaises(Problem):
             validate_replay(self.game, {"steps": [{"op": "capture", "name": s} for s in ("Shot", "shot")]}, "case")
+
+    def test_stdin_reports_the_bad_step_before_build(self):
+        bad = json.dumps({"steps": [{"op": "no-such-step"}]})
+        result = self.cli("inspect", self.source, "--script", "-", "--no-build", expected=1, stdin=bad)
+        self.assertEqual("invalid_script", result["error"]["code"])
+        self.assertEqual("/steps/0/op", result["error"]["path"])
 
     def test_json_pointer_selection(self):
         state = {"a/b": {"~": [7, True]}, "": "empty"}

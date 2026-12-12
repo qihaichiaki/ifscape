@@ -44,14 +44,23 @@ def _finite(text):
     return value if math.isfinite(value) else _nonfinite(text)
 
 
-def read_object(path: Path) -> dict:
+def parse_object(text: str | bytes, source: str) -> dict:
     try:
-        value = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique,
+        if isinstance(text, bytes):
+            text = text.decode("utf-8")
+        value = json.loads(text, object_pairs_hook=_unique,
                            parse_float=_finite, parse_constant=_nonfinite)
         if not isinstance(value, dict):
             raise ValueError("expected a JSON object")
         return value
-    except (OSError, ValueError, RecursionError) as exc:
+    except (ValueError, RecursionError) as exc:
+        raise Problem("invalid_json", f"{source}: {exc}", file=source) from exc
+
+
+def read_object(path: Path) -> dict:
+    try:
+        return parse_object(path.read_bytes(), str(path))
+    except OSError as exc:
         raise Problem("invalid_json", f"{path}: {exc}", file=str(path)) from exc
 
 
@@ -146,7 +155,8 @@ def projects() -> dict:
     return {"games": games}
 
 
-def build(project: Project, platform: str, directory: Path, *, clean: bool, no_build: bool, quiet: bool) -> Path:
+def build(project: Project, platform: str, directory: Path, *, clean: bool, no_build: bool, quiet: bool,
+          jobs: int | None = None, tests: bool = False) -> Path:
     if not no_build:
         command = [
             sys.executable, str(ROOT / "tools" / "build.py"), "--project", str(project.path),
@@ -154,6 +164,10 @@ def build(project: Project, platform: str, directory: Path, *, clean: bool, no_b
         ]
         if clean:
             command.append("--clean")
+        if jobs is not None:
+            command.extend(["--jobs", str(jobs)])
+        if tests:
+            command.append("--tests")
         result = subprocess.run(
             command, cwd=ROOT, stdout=subprocess.PIPE if quiet else sys.stderr, stderr=subprocess.STDOUT,
             env={**os.environ, "PYTHONUTF8": "1"},

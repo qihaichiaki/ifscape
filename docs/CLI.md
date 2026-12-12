@@ -1,0 +1,97 @@
+# 若境命令行指南
+
+从仓库根目录打开 PowerShell。`.\ifscape.cmd` 与 `python ifscape.py` 使用同一入口。运行 `python ifscape.py --help` 或 `python ifscape.py inspect --help` 查看参数。安装要求见 [README](../README.md)，数据格式和全部回放操作见 [CONTRACT](CONTRACT.md)。
+
+## 先跑一轮
+
+```powershell
+.\ifscape.cmd list
+.\ifscape.cmd new comet --template 2d --title "星光航行"
+.\ifscape.cmd validate comet --json
+.\ifscape.cmd build comet --tests --jobs 4
+.\ifscape.cmd test comet --no-build --json
+.\ifscape.cmd inspect comet --no-build --frames 15 --select /state --select /frame
+.\ifscape.cmd screenshot comet --no-build --out reports/local/comet.png
+.\ifscape.cmd run comet --no-build
+```
+
+`new comet` 在 `games/comet` 生成完整项目。2D 模板通过方向键或 WASD 收集星点，3D 模板通过数字键或鼠标点灯。项目 ID 为小写字母开头的 1 到 48 位字母、数字或下划线，排除 Windows 设备名。创建目录已存在时会停止，保留原文件。
+
+也可把游戏放在引擎仓库之外，路径含空格时使用引号。后续命令接受 ID、目录或 `game.json` 路径，均可写成 `--project PATH`。省略项目时使用当前目录。`list` 只枚举仓库内的 `games/*`。
+
+```powershell
+python ifscape.py new "D:\games\灯塔 01" --id beacon --template 3d --title "灯塔"
+python ifscape.py test "D:\games\灯塔 01" --platform web --json
+```
+
+## 选择命令
+
+| 命令 | 输出与用途 |
+|---|---|
+| `list` | 查看已有项目、入口场景和回放文件 |
+| `new` | 复制 `--template 2d` 或 `3d` 模板。默认 2d |
+| `validate` | 静态检查 JSON、引用、父子循环、组件、图集、部分文件头与回放格式，也会核对 glTF/GLB 依赖、缓冲区范围、三角形和骨骼数量。`issues` 含文件和字段路径。要确认实际解码和动态创建的对象，还需运行游戏 |
+| `build` | 构建可运行目录。仅 Windows 支持 `--tests` 一并执行引擎核心测试 |
+| `run` | 进入交互游戏。Windows 默认等待游戏退出，`--detach` 返回进程号。带 `--script` 或 `--frames` 时执行有限步回放后退出 |
+| `inspect` | 输出状态 `final`。使用可重复的 `--select` 仅返回指定字段 `selected` |
+| `test` | 按文件名排序逐个执行 `tests/*.json`，每个用例使用独立进程或新浏览器。`--script` 只运行指定文件 |
+| `screenshot` | 在回放和附加帧完成后读取渲染结果。`--out` 可为 PNG 路径或目录，`--name` 指定目录内的文件主名 |
+| `benchmark` | 默认预热 60 帧后计时 600 帧。用 `--render` 测渲染路径，用 `--warmup` 与 `--frames` 调整采样 |
+| `package` | 生成本地分发目录、ZIP 和 SHA-256 文件清单。`--dest` 指定它们的父目录 |
+
+## 构建与迭代
+
+- 默认 `--platform windows`，另可选 `--platform web`。两个目标共用数据和 C++ 代码，分别写到 `build/<id>/<platform>/bin`。
+- 运行、回放、截图和打包会先增量构建。`--no-build` 直接复用已生成的二进制和暂存数据。改了资源后应重新构建，再用脚本验证。原生交互 `run` 直接读取项目目录与引擎资源，开发中可按 F5 重载。
+- `--jobs N` 限制编译并行度。`--build-dir DIR` 指定独立构建目录。`--clean` 仅重建归属当前项目和平台的构建目录。来源标记与项目不符时，请选择另一空目录。
+- `run --platform web` 用可用端口启动本机 HTTP 并打开浏览器。加 `--no-open --port 8080` 可固定端口并自行打开页面。按 Ctrl+C 停止，或用 `--serve-seconds 30` 限时运行。
+- Web 回放使用 Playwright 和本地 Chrome 或 Edge。可用进程环境变量 `IFSCAPE_BROWSER` 指定 Chromium 可执行文件。普通玩家打开静态 Web 包无需 Playwright。
+
+## 回放、观察与截图
+
+将以下内容以 UTF-8 无 BOM 保存到 `games/comet/tests/fly.json`。脚本从固定种子启动，按住向右方向键 75 帧，然后释放并再走一步，检查收集进度。
+
+```json
+{
+  "seed": 31415,
+  "steps": [
+    {"op":"key","key":"RIGHT","down":true},
+    {"op":"advance","frames":75},
+    {"op":"key","key":"RIGHT","down":false},
+    {"op":"step","frames":1},
+    {"op":"assert","path":"/state/score","eq":2}
+  ]
+}
+```
+
+```powershell
+python ifscape.py test comet --script fly.json --headless --json
+python ifscape.py inspect comet --script fly.json --select /state/score --select /entities/pilot/position/0 --json
+python ifscape.py screenshot comet --script fly.json --platform web --out reports/local/fly-web.png
+python ifscape.py benchmark comet --frames 300 --warmup 30 --render --json
+```
+
+- 临时试验可用 `--script -` 从标准输入读取 UTF-8 回放，无需创建文件。例如 `'{"steps":[{"op":"tap","key":"D"}]}' | python ifscape.py inspect comet --script - --select /frame --json`。
+- `--script` 依次在当前目录、项目目录和项目 `tests/` 中定位。脚本文件保持原样。`--scene main` 等同于 `--scene scenes/main.json`，`--seed` 覆盖脚本随机种子。
+- `--set /config/speed=180` 等参数在回放第一步前执行，右侧必须为合法 JSON。该设置不会改写磁盘文件。`--frames N` 在回放后额外推进 N 帧，若要在中间留图请插入 `capture` 步骤。
+- Windows 无截图的普通测试默认无窗口。`--headless` 遇到截图或渲染基准时直接报错。Web 回放始终在真实浏览器中运行。`--timeout` 以秒指定单次回放超时，默认 120。
+- `inspect --select` 使用 JSON Pointer，数组索引从 0 开始，键中的 `/` 与 `~` 分别转义为 `~1` 与 `~0`。找不到目标字段时返回失败，完整原始状态仍可在报告中查看。
+
+## 自动化输出
+
+常规命令在标准输出写一个 UTF-8 JSON 对象。`--json` 输出紧凑单行，并收起编译日志。`ok` 表示成功与否。退出码 0 表示成功，1 表示运行、校验或断言失败，2 表示参数用法错误。Web 交互运行会先打印 URL 并持续提供 HTTP 服务。
+
+完整运行报告默认在 `reports/local/<id>/<platform>/<command>.json`。`--report FILE.json` 可指定路径。测试套件的 `cases[].report` 指向各用例的完整状态、断言、快照、截图路径和错误。重复运行会覆盖同一路径的报告，请为对照实验指定不同输出。截图包含宽高、大小和 SHA-256。`elapsedMs` 包含宿主启动开销，性能比较应读取 `benchmark.meanMs`、`p95Ms`、`p99Ms` 等引擎内指标。
+
+## 本地交付与回归
+
+```powershell
+python ifscape.py package comet --platform windows --json
+python ifscape.py package comet --platform web --json
+python -m unittest discover -s tests/cli -v
+python tests/cli/integration.py --template 2d --platform both
+```
+
+`dist/<id>-<platform>/` 含独立运行文件、许可说明和项目自带的 README。解压同名 ZIP 后，Windows 直接运行 exe，Web 用普通静态 HTTP 服务器提供整个目录。每次打包都会校验 ZIP 并写出旁边的 `.manifest.json`。默认保留人手改过的包，此时请用 `--dest` 另选输出目录。
+
+单元测试无需编译器。可选集成测试会在独立临时目录新建项目、干净编译、检查真实截图与故意失败的断言、打包、解压、再次执行回放。省略 `--template` 和 `--platform` 即覆盖两个模板与两个平台。证据保存在 `reports/local/cli-integration/` 或 `--out` 指定的目录。

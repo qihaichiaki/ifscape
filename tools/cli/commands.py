@@ -42,7 +42,7 @@ def _interactive(args, project: Project, binary: Path, emit):
 
 def _scripts(args, project):
     if args.script:
-        files = [project.script(args.script)]
+        files = [Path("-") if args.script == "-" else project.script(args.script)]
     elif args.command == "test":
         files = sorted((project.path / "tests").glob("*.json"))
         if not files:
@@ -80,12 +80,13 @@ def _automate(args, project, binary, programs):
     cases = []
     details = {"command": args.command, "project": project.id, "platform": args.platform}
     for file, script in programs:
-        result_path = report.parent / (report.stem + "-cases") / file.name if is_suite else report
+        case_name = "stdin.json" if file == Path("-") else file.name if file else "command.json"
+        result_path = report.parent / (report.stem + "-cases") / case_name if is_suite else report
         if any(f in (report, result_path) for f, _ in programs):
             raise Problem("overlap", "A report would overwrite its replay script. Choose a different --report.")
         try:
             data = execute(
-                project, args.platform, binary, script, out / file.stem if is_suite else out,
+                project, args.platform, binary, script, out / Path(case_name).stem if is_suite else out,
                 timeout=args.timeout, render=args.render, screenshot=screenshot,
             )
         except Problem as exc:
@@ -134,11 +135,17 @@ def dispatch(args, emit):
     programs = None
     if args.command not in ("build", "package") and not interactive:
         programs = _scripts(args, project)
+    tests = getattr(args, "tests", False)
+    if args.no_build and args.jobs is not None:
+        raise Problem("usage", "--jobs cannot be combined with --no-build.")
+    if tests and (args.platform != "windows" or args.no_build):
+        raise Problem("usage", "--tests requires a Windows build and cannot be combined with --no-build.")
     directory = project.build_dir(args.platform, args.build_dir)
-    binary = build(project, args.platform, directory, clean=args.clean, no_build=args.no_build, quiet=args.json)
+    binary = build(project, args.platform, directory, clean=args.clean, no_build=args.no_build, quiet=args.json,
+                   jobs=args.jobs, tests=tests)
     base = {"project": project.id, "platform": args.platform}
     if args.command == "build":
-        return {**base, "buildDir": str(directory), "bin": str(binary)}
+        return {**base, "buildDir": str(directory), "bin": str(binary), "coreTestsRun": tests}
     if args.command == "package":
         return package(project, args.platform, binary, Path(args.dest).expanduser())
     if interactive:
