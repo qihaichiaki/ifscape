@@ -153,10 +153,37 @@ def swift():
     m=Mesh("swift")
     for s in (-1,1):
         wing=[(0,0,.14),(.32*s,.168,.01),(.781*s,.237,.215),(.45*s,.133,-.083),(0,0,-.176)]
-        m.face(wing,"193851")
-        m.face(wing,"faeed2",reverse=True)
+        # The far tip is swept back. Split the concave shape at its elbow.
+        for indices in [(0,1,3),(1,2,3),(0,3,4)]:
+            points=[wing[i] for i in indices]
+            m.face(points,"193851",reverse=s<0)
+            m.face(points,"faeed2",reverse=s>0)
     m.post((0,0,.317),(0,0,-.226),.034,"273746",.059,5)
     m.post((0,0,-.226),(0,0,-.317),.037,BRIGHT,0,5)
+    export(m)
+
+
+def wings():
+    """Two collapsible, faceted kite wings on the courier's pack."""
+    m=Mesh("sails")
+    for s in (-1,1):
+        root=(.135*s,.008,.046)
+        far=(1.61*s,.241,.218)
+        rib=(1.092*s,.118,.432)
+        tail=(.633*s,.027,.73)
+        for tip in (far,rib,tail):
+            m.post(root,tip,.027,GOLD,.016,5)
+        for a,b,hue in ((far,rib,"f96b34"),(rib,tail,"23b8ad")):
+            lo=mix(root,a,.82)
+            hi=mix(root,b,.82)
+            m.face((root,lo,hi),hue,reverse=s>0)
+            m.face((root,lo,hi),hue,reverse=s<0)
+            m.mat="glow"
+            m.quad(lo,a,b,hi,PAPER,reverse=s>0)
+            m.quad(lo,a,b,hi,PAPER,reverse=s<0)
+            m.mat="clay"
+        m.post(far,add(far,(-.071*s,-.04,.431)),.036,BRIGHT,.002,4)
+        m.oval(far,(.043,.043,.043),GOLD,5,3)
     export(m)
 
 
@@ -164,6 +191,7 @@ def make():
     horizon()
     balloon()
     swift()
+    wings()
 
 
 if __name__ == "__main__":

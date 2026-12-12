@@ -64,6 +64,7 @@ def build():
            body3d=collider([.64,1.51,.64],type="dynamic",offset=(0,.76,0),
                            shape="capsule",lockRotation=True,gravity=False,friction=0))
     entity("courier",parent="player",origin=(0,.03,0),yaw=149,mesh=model("courier",animation="idle"))
+    entity("sails",parent="courier",origin=(0,.958,.176),visible=False,mesh=model("sails"))
     entity("horizon",mesh=model("horizon",castShadow=False,receiveShadow=False))
     entity("meadows",mesh=model("meadows",castShadow=False))
     entity("wildflowers",mesh=model("wildflowers",castShadow=False))
@@ -127,7 +128,10 @@ def make():
     # One entity per line keeps the generated scene easy to diff and to patch.
     lines=[]
     for key,val in scene.items():
-        if key=="entities":
+        if key in ("properties","prefabs"):
+            rows=[json.dumps(k)+": "+json.dumps(v,ensure_ascii=False) for k,v in val.items()]
+            lines.append('  '+json.dumps(key)+': {\n    '+',\n    '.join(rows)+'\n  }')
+        elif key=="entities":
             rows=[json.dumps(e,ensure_ascii=False,separators=(", ",": ")) for e in val]
             lines.append('  "entities": [\n    '+',\n    '.join(rows)+'\n  ]')
         else:

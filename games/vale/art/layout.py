@@ -55,7 +55,7 @@ TREES = [
     (26.58,4.38,1.2,"jade"), (24.62,6.31,.79,"pine"), (19.49,6.91,.67,"pine")
 ]
 
-# Three are on the main route. The remaining six invite detours.
+# Four are on the main route. The remaining five invite detours.
 FEATHERS = [
     (.57,5.7), (-13,2), (13,2), (0,-11),
     (-22.8,-1.47), (3.32,-20.53), (22.74,5.44),
