@@ -2,6 +2,7 @@ import {$,$$,esc,icon,btn,titles,clock,api,clientId,errorLabel,clamp} from './ui
 import {Player} from './player.js';
 import {Panels} from './panels.js';
 import {Docks} from './docks.js';
+import {Review} from './review.js';
 
 const labels={hand:'平移 (Q)',move:'移动 (W)',rotate:'旋转 (E)',scale:'缩放 (R)'};
 const settingsNames={data:'长期数据根目录',feedback:'反馈原件与提案',saves:'Windows 存档',studio:'工作台个人设置',build:'构建产物',cache:'工具缓存',temp:'临时文件',reports:'开发报告',reviews:'独立验收',dist:'发行归档',games:'新建游戏'};
@@ -14,8 +15,9 @@ class Workbench{
   seen=new Set();
   constructor(){
     this.docks=new Docks(this);this.player=new Player(this);this.panels=new Panels(this);
+    this.review=new Review(this);
     this.wire(document);
-    $('#modal').addEventListener('close',()=>{$('#modal').replaceChildren();});
+    $('#modal').addEventListener('close',()=>{if(!$('#modal').open)$('#modal').replaceChildren();});
     window.addEventListener('pagehide',()=>{
       this.closed=true;
       this.player.close();
@@ -39,19 +41,25 @@ class Workbench{
     this.chrome();
     this.panels.refresh(prev);
     if(changed){
+      this.review.reset();
       this.busy('载入 '+s.title+' · WebGL 2');
       try{
         await this.player.load(s);
         this.busy();
         if(s.notice)this.toast(s.notice,true);
-        if(s.trace?.recordedTicks&&s.trace.content===s.content){
+        if(s.draft?.stamp===s.stamp&&s.draft.content===s.content){
+          await this.review.restore(s.draft,s.interval);
+        }else if(s.trace?.recordedTicks&&s.trace.content===s.content){
           this.player.replay(s.trace);
           this.player.release();
           this.log('已从开局恢复到累计第 '+this.player.ticks+' 步。');
         }
       }catch(e){this.busy('载入失败 · '+errorLabel(e),true);throw e;}
     }else{
-      if(prev.content!==s.content)this.player.setDocument(s);
+      if(prev.content!==s.content){
+        if(this.review.active){this.review.reset();this.toast('工程已修改。请用新内容重播再标注。');}
+        this.player.setDocument(s);
+      }
       if(JSON.stringify(prev.view)!==JSON.stringify(s.view)||prev.selection!==s.selection||prev.tool!==s.tool)this.player.paint();
     }
     if(this.player.last)this.frame(this.player.current(),true);
@@ -80,6 +88,7 @@ class Workbench{
       if(this.player.traceDirty)payload.trace=this.player.trace();
       this.fresh=this.player.traceDirty=false;
     }
+    this.review.sync(payload);
     try{
       const result=await api('sync',payload);
       this.done.splice(0,payload.done.length);
@@ -89,15 +98,19 @@ class Workbench{
       if(result.state&&result.state.revision>this.state.revision)await this.install(result.state);
       for(const c of result.commands)if(!this.seen.has(c.id)){
         this.seen.add(c.id);
-        try{this.done.push({id:c.id,ok:true,result:await this.player.operate(c.op,c.args)});}
-        catch(e){this.done.push({id:c.id,ok:false,message:errorLabel(e)});}
+        try{this.done.push({id:c.id,ok:true,result:await this.operate(c.op,c.args)});}
+        catch(e){this.done.push({id:c.id,ok:false,code:e.info?.code,message:errorLabel(e)});}
       }
     }catch(e){
-      this.fresh=this.player.traceDirty=true;
+      this.fresh=this.player.traceDirty=this.review.dirty=true;
       if(this.connected){this.connected=false;this.player.playing=false;this.player.release();this.chrome();this.error(Error('已断开，保留当前画面。正在重连…'));}
     }finally{
       if(!this.closed)setTimeout(()=>this.sync(),this.done.length?0:this.connected?135:1300);
     }
+  }
+  operate(op,args={}){
+    if(this.review.handles(op))return this.review.operate(op,args);
+    return this.player.operate(op,args);
   }
   chrome(){
     const s=this.state;
@@ -115,7 +128,9 @@ class Workbench{
   frame(r,force){
     this.fresh=true;
     if(!r.entities)return;
+    if(this.review.active)r={...r,playing:this.review.playing};
     this.panels.time(r,force);
+    this.review.update(r,force);
     if(!force&&performance.now()-this.lastFrame<90)return;
     this.lastFrame=performance.now();
     $('#currentTicks').textContent=clock(r.ticks)+'  ·  第 '+r.frame+' 帧';
@@ -199,7 +214,10 @@ class Workbench{
   async action(id,a){
     const j=id.indexOf(':'),action=j<0?id:id.slice(0,j),key=id.slice(j+1);
     const s=this.state,d=this.docks;
-    if(action==='menu')this.menu(key,a);
+    if(action==='review'){
+      try{await this.review.action(key,a);}catch(e){this.error(e);}
+    }
+    else if(action==='menu')this.menu(key,a);
     else if(action==='layouts')this.menu('视图',a);
     else if(action==='tool')this.op('tool',{name:key});
     else if(action==='view')this.op('view',{mode:key});
@@ -235,8 +253,8 @@ class Workbench{
       };
     }else if(['play','step','stop','pause','replay'].includes(action)){
       if(action==='play'&&s.view.mode==='scene')await this.op('view',{mode:'game'});
-      try{this.player.operate(action);this.syncSoon();}catch(e){this.error(e);}
-    }else if(action==='freeze'){this.player.operate('pause');d.show('feedback');}
+      try{await this.operate(action);this.syncSoon();}catch(e){this.error(e);}
+    }else if(action==='freeze'){try{await this.review.freeze();}catch(e){this.error(e);}}
     else if(action==='fold')this.panels.toggle(key);
     else if(action==='unfold'){this.panels.collapsed.clear();this.panels.tree();}
     else if(action==='eye'){
@@ -313,6 +331,7 @@ class Workbench{
       if(e.isComposing||e.repeat||!this.state||e.target.closest('input,textarea,select,[contenteditable=true]'))return;
       if(e.key==='Escape'){$('#popup').hidden=true;return;}
       if($('#modal').open)return;
+      if(this.review.keys(e))return;
       let action;
       if(e.ctrlKey||e.metaKey)action=({KeyZ:e.shiftKey?'redo':'undo',KeyY:'redo',KeyO:'open'})[e.code];
       else if(e.shiftKey)action=({F5:'stop',Space:'expand',Slash:'help'})[e.code];

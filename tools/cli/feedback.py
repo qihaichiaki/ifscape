@@ -16,6 +16,7 @@ import struct
 import tempfile
 import time
 
+from . import intervals
 from .compare import differences
 from .identity import identify, verify_build
 from .project import Problem, Project, build, check_id, parse_object, scratch_dir
@@ -26,7 +27,7 @@ SCHEMA = "ifscape.feedback/1"
 SUFFIX = ".iffeedback.json"
 PLATFORMS = ("windows", "web")
 STATUSES = ("open", "proposed", "accepted", "changes")
-OMIT = {"performance", "resources", "audio", "logs", "paused", "generation", "version", "playtest"}
+OMIT = intervals.OMIT
 MAX_BYTES, MAX_STEPS, MAX_TICKS = 48 * 1024**2, 250_000, 216_000
 MAX_PROPOSAL_BYTES = 48 * 1024**2
 PNG = "data:image/png;base64,"
@@ -71,6 +72,8 @@ def register(command):
             p.add_argument("--timeout", type=int, default=120)
         if action == "replay":
             p.add_argument("--revision", action="store_true", help="verify the proposed version instead")
+            p.add_argument("--tick", type=int, help="inspect one cumulative tick after verifying the recording")
+            p.add_argument("--select", action="append", metavar="POINTER", help="fields of --tick, repeatable")
         if action == "propose":
             p.add_argument("--note", required=True, help="what changed and what to try")
             p.add_argument("--out", type=Path, metavar="FILE", help="new proposal file, default in store")
@@ -235,6 +238,7 @@ def _validate(data):
         _check(isinstance(snap["entities"], dict) and isinstance(snap["state"], dict) and _scene(snap["scene"])
                and _uint(snap["frame"]) and _uint(snap["seed"]), "Invalid snapshot.")
         _image(item["screenshot"], a["viewport"] if not key else None)
+    intervals.validate(data)
 
 
 def _recording(data):
@@ -311,6 +315,7 @@ def _origin(data):
             _check(transitions[tick] > 0, "A recorded scene transition is absent from the history.",
                    "missing_history", ticks=tick)
             transitions[tick] -= 1
+    intervals.validate(data, exact=True)
     snap = data["snapshot"]
     for key in ("scene", "seed", "frame", "camera2d", "camera3d"):
         _check(differences(a[key], snap[key], 0, 1)["ok"], "The marker disagrees with the saved snapshot.",
@@ -380,7 +385,9 @@ class Record:
                 "ticks": data["anchor"]["ticks"], "selectionId": (data["selection"] or {}).get("id"),
                 "note": data["note"][:160], "requiresHistory": data["requiresHistory"],
                 "revisionId": data.get("revision", {}).get("id"),
-                "decisionId": data.get("decision", {}).get("id")}
+                "decisionId": data.get("decision", {}).get("id"),
+                **({"interval": {k: data["interval"][k] for k in ("start", "end", "focus")}}
+                   if data.get("interval") else {})}
 
 
 def _group(paths, extra=None):
@@ -495,6 +502,8 @@ def _show(args, record):
     meta = record.summary()
     if args.select:
         fields = {**data, "status": meta["status"], "timeline": record.timeline}
+        if any(pointer.startswith("/inputEvents") for pointer in args.select):
+            fields["inputEvents"] = list(intervals.indexed(_recording(data)["steps"]))
         result = {"id": data["id"], "status": meta["status"], "file": str(record.path),
                   "selected": {p: lookup(fields, p) for p in args.select}}
     else:
@@ -503,9 +512,15 @@ def _show(args, record):
                   "engine": data["versions"]["engine"], "scriptCount": len(data["versions"]["scripts"]),
                   "resourceCount": len(data["versions"]["resources"]), "hasOriginalImage": True,
                   "hasRevisionImage": "revision" in data}
+        if "interval" in data:
+            result.update(interval=intervals.brief(data["interval"]))
     if args.out:
         out = args.out.expanduser().resolve()
         files = {"before.png": _image(data["screenshot"])}
+        if "interval" in data:
+            files["interval.json"] = _encode(intervals.brief(data["interval"])) + b"\n"
+            for i, view in enumerate(data["interval"]["views"]):
+                files[f"view-{i:02d}.png"] = _image(view["screenshot"])
         if "revision" in data:
             files["after.png"] = _image(data["revision"]["screenshot"])
         try:
@@ -558,6 +573,13 @@ def _player(args, data, expected, script):
 def _run(args, data, script, expected):
     project, directory, binary, versions = _player(args, data, expected, script)
     proposal = args.action == "propose"
+    times = intervals.times(data.get("interval"))
+    tick = getattr(args, "tick", None)
+    if tick is not None:
+        _check(0 <= tick <= script["recordedTicks"], "Requested tick outside the recording.", "interval_bounds")
+        times.append(tick)
+    if times:
+        script = {**script, "steps": intervals.sample_steps(script["steps"], times)}
     if expected is data:
         script = {**script, "trackSessions": True}
     if proposal:
@@ -585,7 +607,7 @@ def _run(args, data, script, expected):
     # The source and the executable may be edited while a long replay is in progress.
     _match(versions, identify(project))
     verify_build(project, directory, args.platform, versions)
-    return {k: v for k, v in final.items() if k not in OMIT}, final.get("generation"), versions, screenshot
+    return intervals.normalized(final), final.get("generation"), versions, screenshot, intervals.samples(report)
 
 
 def _replay(args, record, store):
@@ -606,15 +628,34 @@ def _replay(args, record, store):
         expected = data["revision"]
     else:
         expected = data
-    snapshot, generation, versions, screenshot = _run(args, data, script, expected)
+    if getattr(args, "select", None) and getattr(args, "tick", None) is None:
+        raise Problem("usage", "Use --tick N when selecting fields from an instant.")
+    snapshot, generation, versions, screenshot, points = _run(args, data, script, expected)
     info = {"id": data["id"], "platform": args.platform, "project": data["project"],
             "scene": snapshot["scene"], "frame": snapshot["frame"], "ticks": script["recordedTicks"],
             "seed": snapshot["seed"], "generation": generation}
+    if getattr(args, "tick", None) is not None:
+        sample = next(row for row in points if row["tick"] == args.tick)
+        info["sample"] = {k: v for k, v in sample.items() if k != "snapshot"}
+        if args.select:
+            info["sample"]["selected"] = {p: lookup(sample["snapshot"], p) for p in args.select}
+        else:
+            info["sample"]["snapshot"] = sample["snapshot"]
+    if "interval" in data:
+        iv = data["interval"]
+        info["interval"] = {k: iv[k] for k in ("start", "end", "focus", "boundary")}
+        times = intervals.times(iv)
+        points = [p for p in points if p["tick"] in times]
+        if not proposal:
+            samples = iv["checkpoints"] if expected is data else expected.get("checkpoints", [])
+            info["interval"]["checks"] = intervals.compare_samples(samples, points)
     if proposal:
         revision = {"id": "rv-" + secrets.token_hex(12), "platform": args.platform, "status": "proposed",
                     "createdUtc": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
                     "note": args.note, "versions": versions, "generation": generation,
                     "snapshot": snapshot, "screenshot": screenshot}
+        if "interval" in data:
+            revision["checkpoints"] = points
         packet = {**_base(data), "revision": revision}
         _validate(packet)
         path = args.out.expanduser().absolute() if args.out else store / _filename(packet)

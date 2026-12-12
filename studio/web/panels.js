@@ -25,7 +25,6 @@ export class Panels{
     consolePanel.innerHTML=`<nav class="assetbar"><span class="muted">本机会话</span>${btn('clearLog','close','清空控制台','清空','push')}</nav><div class="log scroll"></div>`;
     const feedback=this.roots.get('feedback');
     feedback.classList.add('scroll');
-    feedback.innerHTML=`<div class="section"><h3>现场</h3><div id="anchor" class="kv"></div></div><div class="section"><h3>单帧</h3><p>按 F8 暂停，在当前帧检查对象。使用共创体验版可以保存完整原始记录。</p>${btn('freeze','pause','暂停并查看','暂停并查看')}</div>`;
     this.roots.get('history').classList.add('scroll');
   }
   refresh(prev){
@@ -164,12 +163,7 @@ export class Panels{
       sub.textContent=JSON.stringify((s.selection?r.state?.entities?.[s.selection]:Object.fromEntries(Object.entries(r.state||{}).filter(([,v])=>typeof v!=='object').slice(0,9)))||{},null,2);
       sub.hidden=sub.textContent==='{}';
     }
-    const a=$('#anchor',this.roots.get('feedback'));
-    if(a)a.innerHTML=`<span>对象</span><span>${esc(s.selection||'未选择')}</span><span>累计步</span><span>${r.ticks}</span><span>场景帧</span><span>${r.frame}</span>`;
-    const tl=this.roots.get('timeline');
-    if(force||!$('#timePos',tl)) tl.innerHTML=`<div class="assetbar">${icon('timeline')}<code id="timePos"></code>${btn('play','play','播放')}${btn('pause','pause','暂停')}${btn('step','step','向前单步')}<span class="push muted">60 帧 / 秒</span></div><div class="timeline-strip"></div>`;
-    $('#timePos',tl).textContent=clock(r.ticks);
-    $('.timeline-strip',tl).style.setProperty('--pos',(r.ticks%600/6)+'%');
+
   }
   assets(){
     const s=this.app.state,root=this.roots.get('assets');

@@ -84,3 +84,25 @@ python studio/tests/editing.py --skyway "$games/skyway" --ash "$games/ash" --wor
 ```
 
 最后一项使用新的 `--work`，自动另建可写副本与独立构建。覆盖暂停观察、真实拖动、精准调参后重播、保留或放弃、外部冲突、确认写回和重新构建。完成后按批次清理工作副本。
+
+## 回看与标注
+
+先保存需要保留的参数或构图，再试玩并按 F8。时间轴按 60 步一秒记时。拖动白色游标或输入步数，左右箭头单步，I 与 O 设起止，K 定重点，M 添加事件。可以拖绿色区间的端点。「输入」按原顺序定位按下、松开和清除输入。空格播放或暂停，倍速可降至 1/8，循环按钮重复播放这一段。反向定位从开局重建，耗时见时间轴。重开后的帧号配合代次与累计步读取。
+
+在右侧反馈面板选择点、箭头或框，然后在游戏或观察视口标注。点击标记行找回当时的视角。点选表示明确指向，箭头按终点拾取，框选列出当帧可见像素数与候选，可以人工指定。空白处仍保留屏幕坐标。想只保存一帧，点「单帧」并填写文字即可。可保留 56 个标注、32 个事件，标注视图编码合计约 34 MiB，完整反馈包不超过 48 MiB。超限可拆成多条。
+
+点「保存反馈」后复制编号。另一个工作台在相同版本工程的「本地反馈」打开，或从文件导入。原始证据、输入和提案由[本机反馈目录](../docs/LOCATIONS.md)保管。打开时核验原件与中间采样。版本或状态不符时仍可查阅原图和文字。接管试玩会从游标位置清除历史按住状态，后续输入形成新录制。原件始终保留。
+
+| 共享操作 | `args` 与作用 |
+| --- | --- |
+| `drive`、`freeze` | 前者传 `steps` 数组，支持键鼠、`clear` 和 `advance`。后者暂停开始回看 |
+| `interval`、`seek`、`step`、`play` | 区间可传 `start`、`focus`、`end`。定位传 `tick`，单步传 `frames`，播放可传 `loop` 和 `speed` |
+| `event`、`mark` | 事件传 `label`，可加 `tick` 和原输入 `index`。标注传 `kind`（`point`、`rect`、`arrow`）、`origin`（`game`、`scene`）、设计坐标 `from: [x,y]` 和终点 `to`，可加 `tick` |
+| `choose`、`unmark` | 传标注 `index`。框内指定候选另传 `id`，清除选择传 `null` |
+| `feedback.save`、`feedback.open`、`resume` | 传 `note` 保存当前区间，传 `ref` 按编号或文件打开，接管不需参数。状态见 `/interval` |
+
+```powershell
+python studio/tests/interval.py --skyway "$games/skyway" --ash "$games/ash" --work "$job/interval" --reports "$reports/interval"
+```
+
+用有苏醒动作的 Review01 副本。覆盖晚按 F8、区间前已按住、同帧多事件、重开、缩放与留边、两种镜头、空白与遮挡、手动改选、单帧文字、跨会话和两端核验。

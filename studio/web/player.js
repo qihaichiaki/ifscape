@@ -41,7 +41,7 @@ export class Player {
     this.close();
     this.copy=state.copy;
     const iframe=document.createElement('iframe');
-    iframe.tabIndex=-1;
+    iframe.tabIndex=-1;iframe.inert=true;
     iframe.title='WebGL 2 · '+state.title;
     iframe.src=path+'?test=1&source='+state.stamp;
     this.frame=iframe;
@@ -64,6 +64,7 @@ export class Player {
     this.lastClip=null;
     this.source=state.stamp;
     this.setDocument(state);
+    $(state.view.mode==='game'?'#game':'#scene').focus({preventScroll:true});
     this.frameLoop=window.requestAnimationFrame(t=>this.animate(t));
     this.app.log('WebGL 2  ·  '+state.title+'  ·  '+this.canvas.width+' × '+this.canvas.height+'  ·  '+Math.round(performance.now()-t)+' ms');
   }
@@ -73,6 +74,7 @@ export class Player {
     this.overlay.style.width=this.scene.style.width;
     this.overlay.style.height=this.scene.style.height;
     this.observer.guides.draw();
+    this.app.review?.resize();
   }
   current() {
     return {...this.last,ticks:this.ticks,playing:this.playing,content:this.content};
@@ -130,7 +132,7 @@ export class Player {
     if(!this.canvas||!this.last)return;
     this.observer.render();
   }
-  replay(clip){
+  replay(clip,quiet=false){
     if(!clip||!Array.isArray(clip.steps))throw Error('尚无可重复的片段。');
     const t=performance.now();
     this.playing=false;
@@ -143,7 +145,7 @@ export class Player {
     this.events=structuredClone(clip.steps);this.ticks=clip.recordedTicks;
     this.receive(reply);
     this.seekMs=performance.now()-t;
-    this.app.log('从开局定位到 '+this.ticks+' 步 · '+this.seekMs.toFixed(1)+' ms');
+    if(!quiet)this.app.log('从开局定位到 '+this.ticks+' 步 · '+this.seekMs.toFixed(1)+' ms');
   }
   step(frames=1){
     const steps=this.pending.splice(0);
@@ -207,6 +209,7 @@ export class Player {
     if(!this.api)return;
     this.frameLoop=requestAnimationFrame(t=>this.animate(t));
     this.observer.fly(now);
+    if(this.app.review.active){this.app.review.animate(now);return;}
     if(!this.playing)return;
     const dt=clamp(now-this.previous,0,150);
     this.previous=now;

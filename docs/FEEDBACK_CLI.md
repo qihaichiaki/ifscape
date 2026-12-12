@@ -73,3 +73,17 @@ python ifscape.py feedback replay $id --project skyway --revision --json
 | `feedback_conflict` | 保留两份文件，核对原始 ID、所属提案及散列。可用文件路径分别读取 |
 
 只在明确指定的本地工程执行录制。允许的操作是 `key`、`mouse`、`clear`、`advance`、`set`、`reset`、`reload`、`reloadData` 和 `scene`。生成提案时由 CLI 额外请求一次固定名称的截图。单份文件上限 48 MiB，图像长边不超过 4,096 像素。原图、备注和按键可能含个人信息，反馈目录及导出结果留在本机，不放入源码或通用发行包。
+
+## Studio 区间
+
+v0.3.0 保留原有单帧格式。可选的 `interval.schema` 为 `ifscape.interval/1`。`anchor.ticks` 仍指暂停时的完整输入末端。`interval.start` 到 `end` 两端都包含，`focus` 在其间。每个累计步 t 指已推进 t 个固定步并依原顺序应用此处全部输入边缘、尚未推进下一步的时刻。重开不会清零累计步。切勿只截取中间的输入，区间起点可能已有按住的键。
+
+```powershell
+python ifscape.py feedback show $id --select /note --select /interval/edits --select /interval/markers --select /interval/events --select /inputEvents --json
+python ifscape.py feedback show $id --out "$reports/feedback-views" --json
+python ifscape.py feedback replay $id --project "$game" --tick 441 --select /state --json
+```
+
+`show` 默认返回精简区间。`--out` 另存 `interval.json` 和从 `view-00.png` 起编号的干净视图。`markers[].view` 对应 `views` 的下标。`origin` 区分 `game` 与 `scene`。标记坐标以左上角为原点，按 `mapping.design` 计，原视口、缩放留边和像素比见 `mapping`。点选与箭头落点看 `hit`，有效的 `surface` 可核对模型、坐标或图层。框内 `candidates` 依可见覆盖排序，只有 `choice` 表示手工指定。`uncertain` 表示信息不足。不要把推断、旧版坐标或未命中当成明确选择。
+
+`replay` 校验历史、完整录制末态、区间两端、重点及相邻步、标记和事件所在步。`--tick` 可再查看录制范围内任意一步。提案保留独立的 `revision.checkpoints`。缺历史、混合版本、关键状态漂移或越界时保留原件，按错误和证据定位原因。具体交互见[工作台](../studio/README.md#回看与标注)。

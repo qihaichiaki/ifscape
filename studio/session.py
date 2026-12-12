@@ -10,7 +10,7 @@ from tools.cli import locations
 from tools.cli.identity import identify, fingerprint, verify_build
 from tools.cli.project import Project, Problem, VERSION, build, read_object, projects
 from .document import CAMERAS, Document, require, valid_value
-from . import writeback
+from . import writeback, records
 from .bounds import focus_box
 from tools.cli.validate import Check
 from tools.cli.replay import validate_replay
@@ -18,10 +18,13 @@ from tools.cli.replay import validate_replay
 PROTOCOL = 1
 PANELS = ("tree", "inspector", "feedback", "assets", "console", "timeline", "history")
 TOOLS = ("hand", "move", "rotate", "scale")
-READS = {"state", "document", "settings", "projects", "diff", "inspect", "describe"}
+READS = {"state", "document", "settings", "projects", "diff", "inspect", "describe",
+         "feedback.list", "feedback.get"}
+TRANSPORT = ("play", "pause", "step", "stop", "capture", "pick", "replay", "drive", "freeze",
+             "interval", "seek", "mark", "event", "choose", "unmark", "feedback.save", "feedback.open", "resume")
 OPERATIONS = ("select", "tool", "edit", "undo", "redo", "discard", "layout", "resetLayout",
-              "view", "bookmark", "applyCamera", "save", "transaction", "play", "pause", "step", "stop",
-              "pick", "replay", "drive", "settings.change", "settings.open",
+              "view", "bookmark", "applyCamera", "save", "transaction", *TRANSPORT,
+              "feedback.import", "feedback.publish", "settings.change", "settings.open",
               "collaborate", "open", "capture", "close")
 SCHEMA = "ifscape.studio/1"
 
@@ -92,6 +95,8 @@ class Session:
         self.bookmarks = []
         self.runtime = {}
         self.trace = {}
+        self.draft = None
+        self.interval = None
         self.tool = "move"
         self.selection = ""
         self.camera = {}
@@ -155,7 +160,7 @@ class Session:
                   "view": self.view, "bookmarks": self.bookmarks, "collaborate": self.shared, "dirty": bool(self.doc.overrides),
                   "changes": self.doc.diff(), "playing": r.get("playing", False), "notice": self.notice,
                   "connected": time.monotonic() - self.last_browser < 5, "content": self.doc.content,
-                  "runtimeContent": r.get("content"), "lastSave": self.recent}
+                  "runtimeContent": r.get("content"), "lastSave": self.recent, "interval": self.interval}
         if full:
             result.update(document=self.doc.packet(), layout=self.layout, assets=self.files,
                           runtime=r, trace=self.trace)
@@ -180,6 +185,10 @@ class Session:
                 return self.doc.packet()
             if op == "inspect":
                 return {"revision": self.revision, "runtime": self.runtime, "trace": self.trace}
+            if op == "feedback.list":
+                return records.listing(self)
+            if op == "feedback.get":
+                return records.get(self, a.get("ref"))
             if op == "projects":
                 return projects()
             if op == "settings":
@@ -195,7 +204,7 @@ class Session:
                 require(len(a["steps"]) <= 250000 and all(item["op"] in ("key", "mouse", "advance", "clear")
                         for item in a["steps"]), "只接受普通键鼠和推进操作。", "unsupported_input")
                 require(sum(item.get("frames", 0) for item in a["steps"]) <= 216000, "输入超过一小时。")
-            if op in ("play", "pause", "step", "stop", "capture", "pick", "replay", "drive"):
+            if op in TRANSPORT:
                 require(not self.requests, "上一条播放操作还未完成。", "viewport_busy")
                 result = self.send_command(op, a)
                 if op not in ("capture", "pick"):
@@ -281,6 +290,11 @@ class Session:
             self.doc.edit({"label": "应用观察镜头", "changes": [
                 {"path": f"/{key}/{k}", "value": v} for k, v in self.camera_value(self.view["camera"]).items()
                 if k in CAMERAS[key]]}, actor)
+        elif op == "feedback.import":
+            return records.import_file(self, a.get("text"))
+        elif op == "feedback.publish":
+            require(actor == "ui", "请通过 feedback.save 保存当前画面。", "local_only")
+            return records.publish(self, a)
         elif op == "save":
             return self.save(a, actor)
         elif op == "transaction":
@@ -323,8 +337,8 @@ class Session:
         with self.lock:
             task, flag, reply = self.requests[serial]
         try:
-            require(flag.wait(15), "等待画面处理超时。请检查页面。", "viewport_timeout")
-            require(reply.get("ok"), reply.get("message", "执行失败。"), "viewport_error")
+            require(flag.wait(90), "等待画面处理超时。请检查页面。", "viewport_timeout")
+            require(reply.get("ok"), reply.get("message", "执行失败。"), reply.get("code") or "viewport_error")
             return {**self.state(), "result": reply.get("result")}
         finally:
             with self.lock:
@@ -341,6 +355,10 @@ class Session:
                     self.runtime = data["runtime"]
                 if isinstance(data.get("trace"), dict) and data["trace"].get("content") == self.doc.content:
                     self.trace = data["trace"]
+                if "interval" in data:
+                    self.interval = data["interval"]
+                if "draft" in data:
+                    self.draft = data["draft"]
                 for item in data.get("done", []):
                     match = self.requests.get(item["id"])
                     if match:

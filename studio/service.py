@@ -121,7 +121,7 @@ class Handler(BaseHTTPRequestHandler):
                     session.client = client
                     session.last_browser = time.monotonic()
                     app.left = None
-                    result = session.state(True)
+                    result = {**session.state(True), "draft": session.draft}
             elif path == "sync":
                 result = session.sync(data)
             elif path == "leave":

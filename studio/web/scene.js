@@ -314,7 +314,7 @@ export class Scene{
     app.modal('镜头书签',`<div class="file-input"><input id="bookmarkName" placeholder="命名当前视角" maxlength="60" aria-label="书签名称">${btn('saveView','bookmark','保存当前视角','保存','primary')}</div><div id="bookmarkList">${s.bookmarks.map((b,i)=>`<div class="layer-row"><button class="bookmark clip" data-go="${i}">${esc(b.name)}</button>${btn('removeView:'+i,'close','移除书签','','push')}</div>`).join('')}</div><p class="hint">书签跟随本机工程副本。想改变玩家视角，请使用「应用到场景」。</p>`);
     const field=$('#bookmarkName');
     field.focus();
-    field.onkeydown=e=>{if(!e.isComposing&&e.key==='Enter')$('#modal [data-action="saveView"]').click();};
+    field.onkeydown=e=>{if(!e.isComposing&&e.key==='Enter'){e.preventDefault();$('#modal [data-action="saveView"]').click();}};
     $('#modal [data-action="saveView"]').onclick=async()=>{
       if(await app.op('bookmark',{name:field.value,camera:this.camera()}))this.bookmarks();
     };
