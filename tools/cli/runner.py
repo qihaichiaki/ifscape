@@ -88,7 +88,7 @@ def capture_paths(script, out: Path, screenshot: Path | None = None):
 
 def check_outputs(paths, inputs=()):
     """Check all final destinations, including aliases, before the first write."""
-    used, ids = {}, {}
+    used = {}
     sources = list(inputs)
     for index, path in enumerate([*sources, *paths]):
         target = path.resolve()
@@ -98,10 +98,8 @@ def check_outputs(paths, inputs=()):
             info = target.stat()
             if not target.is_file():
                 raise Problem("bad_output", f"Expected a file path: {path}")
-            if info.st_nlink > 1:
-                identity = (info.st_dev, info.st_ino)
-                other = other or ids.get(identity)
-                ids[identity] = path
+            if info.st_nlink > 1 and index >= len(sources):
+                raise Problem("overlap", f"Refusing to overwrite a hard-linked output: {path}", file=str(path))
         if other is not None and index >= len(sources):
             raise Problem("overlap", "Output paths overlap. Choose distinct --out, --report and replay files.",
                           file=str(path), conflictsWith=str(other))

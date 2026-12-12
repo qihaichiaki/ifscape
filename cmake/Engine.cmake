@@ -75,7 +75,7 @@ if(IFSCAPE_PROJECT)
     ifscape_metadata(ifscape_player "${IFSCAPE_ID}")
     target_compile_definitions(ifscape_player PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_include_directories(ifscape_player PRIVATE engine/src)
-    target_link_libraries(ifscape_player PRIVATE ifscape_game ifscape_render shell32 psapi)
+    target_link_libraries(ifscape_player PRIVATE ifscape_game ifscape_render shell32 psapi comctl32)
     set_target_properties(ifscape_player PROPERTIES OUTPUT_NAME "${IFSCAPE_ID}"
                           RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin")
   else()

@@ -121,13 +121,13 @@ class Web:
 
 
 @contextmanager
-def browser(folder: Path, *, test=True, executable=None, size=(1280, 720), route=""):
+def browser(folder: Path, *, test=True, executable=None, size=(1280, 720), route="", dpr=1):
     from playwright.sync_api import sync_playwright
     with serve(folder) as url, sync_playwright() as pw:
         app = pw.chromium.launch(executable_path=executable or browser_path(), headless=True)
         errors = []
         try:
-            page = app.new_page(viewport={"width": size[0], "height": size[1]}, device_scale_factor=1)
+            page = app.new_page(viewport={"width": size[0], "height": size[1]}, device_scale_factor=dpr)
             page.on("pageerror", lambda error: errors.append(str(error)))
             start = time.perf_counter()
             page.goto(url + route + ("?test=1" if test else ""), wait_until="domcontentloaded")

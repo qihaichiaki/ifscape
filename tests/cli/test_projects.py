@@ -79,8 +79,9 @@ class ProjectTests(unittest.TestCase):
         first = self.temp / "menu.png"
         first.write_bytes(b"keep this file")
         alias = self.temp / "alias.png"
-        os.link(first, alias)
         for output in (first, first.with_name("MENU.PNG"), alias):
+            if output == alias:
+                os.link(first, alias)
             error = self.cli("screenshot", self.source, "--script", replay, "--out", output,
                              "--report", report, "--no-build", expected=1)["error"]
             self.assertEqual(error["code"], "overlap")
@@ -90,6 +91,15 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual(self.cli("test", self.source, "--script", replay, "--report", replay, "--no-build",
                                   expected=1)["error"]["code"], "overlap")
         self.assertEqual(replay.read_bytes(), protected)
+
+    def test_unrelated_hardlinked_output_is_not_truncated(self):
+        reference = self.temp / "prior.json"
+        reference.write_bytes(b"unchanged")
+        target = self.temp / "report.json"
+        os.link(reference, target)
+        result = self.cli("inspect", self.source, "--report", target, "--no-build", expected=1)
+        self.assertEqual(result["error"]["code"], "overlap")
+        self.assertEqual(reference.read_bytes(), b"unchanged")
 
     def test_recording_needs_an_interactive_player(self):
         target = self.temp / "input.json"

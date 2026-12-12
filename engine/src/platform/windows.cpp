@@ -4,7 +4,12 @@
 #include <GLFW/glfw3.h>
 #include <windows.h>
 #include <shellapi.h>
+#include <commctrl.h>
+#define GLFW_EXPOSE_NATIVE_WIN32
+#include <GLFW/glfw3native.h>
+#include "replay_files.hpp"
 #include <algorithm>
+#include <cstdio>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -73,7 +78,10 @@ public:
     bool initialized=false;
     ~Window() {
         if (frameTimer) CloseHandle(frameTimer);
-        if (handle) glfwDestroyWindow(handle);
+        if (handle) {
+            RemoveWindowSubclass(glfwGetWin32Window(handle),buttonPosition,1);
+            glfwDestroyWindow(handle);
+        }
         if (initialized) glfwTerminate();
     }
     void open(const Json& config,bool scripted) {
@@ -101,6 +109,22 @@ public:
         glfwGetWindowSize(w,&lw,&lh); glfwGetFramebufferSize(w,&fw,&fh);
         if (lw>0 && lh>0) app(w).context().input.move(app(w).pointer(Vec2(x*fw/lw,y*fh/lh)));
     }
+    // GLFW reports which button changed, but glfwGetCursorPos queries the
+    // desktop at dispatch time. Use the coordinates attached to this event
+    // before GLFW delivers its callback, even if no mouse move preceded it.
+    static LRESULT CALLBACK buttonPosition(HWND window,UINT msg,WPARAM key,LPARAM point,
+                                            UINT_PTR,DWORD_PTR data) {
+        switch (msg) {
+        case WM_LBUTTONDOWN: case WM_LBUTTONUP:
+        case WM_MBUTTONDOWN: case WM_MBUTTONUP:
+        case WM_RBUTTONDOWN: case WM_RBUTTONUP: {
+            auto* w=reinterpret_cast<GLFWwindow*>(data);
+            if (app(w).active()) move(w,static_cast<short>(LOWORD(point)),static_cast<short>(HIWORD(point)));
+            break;
+        }
+        }
+        return DefSubclassProc(window,msg,key,point);
+    }
     void run(Runtime& runtime,Live& live,bool hidden) {
         auto* w=handle;
         glfwSetWindowUserPointer(w,&runtime);
@@ -110,9 +134,10 @@ public:
             if (!k.empty()) app(window).context().input.physicalKey(k,key,action==GLFW_PRESS);
         });
         glfwSetCursorPosCallback(w,move);
+        if (!SetWindowSubclass(glfwGetWin32Window(w),buttonPosition,1,reinterpret_cast<DWORD_PTR>(w)))
+            throw std::runtime_error("cannot install mouse event callback");
         glfwSetMouseButtonCallback(w,[](GLFWwindow* window,int button,int action,int){
             if (button<0 || button>2) return;
-            double x,y; glfwGetCursorPos(window,&x,&y); move(window,x,y);
             app(window).context().input.button(button==0?"LEFT":button==1?"RIGHT":"MIDDLE",action==GLFW_PRESS);
         });
         glfwSetScrollCallback(w,[](GLFWwindow* window,double,double dy){ app(window).context().input.scroll(float(dy)); });
@@ -156,7 +181,7 @@ public:
         }
     }
 };
-int launch(const Args& args) {
+int launch(const Args& args,const Json& script) {
     const auto module=moduleDirectory();
     const auto local=_wgetenv(L"LOCALAPPDATA");
     const Paths paths{module/"data",args.project,args.engine,(local?fs::path(local):module)/"Ifscape"};
@@ -169,7 +194,7 @@ int launch(const Args& args) {
     }
     Runtime runtime(paths,renderer,scripted||!args.control.empty()||!args.record.empty());
     if (scripted) {
-        Json result=runtime.replay(readJsonFile(args.script),args.output);
+        Json result=runtime.replay(script,args.output);
         runtime.stop();
         auto released=runtime.released();
         released["gpuObjects"]=render::liveObjects;
@@ -201,7 +226,16 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
     using namespace ifscape;
     try {
         Args args;
-        try { return launch(args); }
+        Json script;
+        if (!args.script.empty()) {
+            // A conflicting report is itself unsafe for writing diagnostics.
+            try { script=readReplay(args.script,args.report,args.output); }
+            catch (const std::exception& e) {
+                std::fprintf(stderr,"[ifscape] %s\n",e.what());
+                return 2;
+            }
+        }
+        try { return launch(args,script); }
         catch (const std::exception& e) {
             if (!args.control.empty()) {
                 writeJsonFile(args.control/"failed.json",{{"ok",false},{"errors",{e.what()}}});
