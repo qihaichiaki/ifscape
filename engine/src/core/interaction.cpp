@@ -1,0 +1,81 @@
+#include <ifscape/ifscape.hpp>
+#include <algorithm>
+#include <cmath>
+
+namespace ifscape {
+Input::Key Input::read(const Keys& keys,std::string_view name) {
+    const auto it = keys.find(name);
+    return it == keys.end() ? Key{} : it->second;
+}
+void Input::set(Keys& keys,std::string_view name,bool down) {
+    auto& key = keys[std::string(name)];
+    if (down == key.held) return;
+    key.held = down;
+    (down ? key.pressed : key.released) = true;
+}
+void Input::key(std::string_view name,bool down) { set(keys_,name,down); }
+void Input::button(std::string_view name,bool down) { set(buttons_,name,down); }
+bool Input::held(std::string_view k) const { return read(keys_,k).held; }
+bool Input::pressed(std::string_view k) const { return read(keys_,k).pressed; }
+bool Input::released(std::string_view k) const { return read(keys_,k).released; }
+bool Input::mouseHeld(std::string_view k) const { return read(buttons_,k).held; }
+bool Input::mousePressed(std::string_view k) const { return read(buttons_,k).pressed; }
+bool Input::mouseReleased(std::string_view k) const { return read(buttons_,k).released; }
+void Input::move(Vec2 point) { delta += point-mouse; mouse = point; }
+void Input::endFrame() {
+    for (auto* source : {&keys_,&buttons_})
+        for (auto& [name,key] : *source) key.pressed = key.released = false;
+    delta = Vec2(0); wheel = 0;
+}
+void Input::clear() {
+    keys_.clear(); buttons_.clear(); delta = Vec2(0); wheel = 0;
+}
+
+void UI::image(const std::string& file,Rect r,Color tint,float degrees,Rect uv) {
+    commands_.push_back({Command::Image,file,r,uv,tint,degrees});
+}
+void UI::rect(Rect r,Color tint,float radius) {
+    if (r.w>0 && r.h>0) commands_.push_back({Command::Box,{},r,{},tint,std::clamp(radius,0.f,.5f*std::min(r.w,r.h))});
+}
+void UI::text(const std::string& s,Vec2 p,float size,Color tint,Align align) {
+    if (!s.empty() && size>0) commands_.push_back({Command::Text,s,{p.x,p.y,0,0},{},tint,size,align});
+}
+void UI::bar(Rect r,float ratio,Color fill,Color track,float radius) {
+    rect(r,track,radius);
+    r.w *= glm::clamp(ratio,0.f,1.f);
+    rect(r,fill,radius);
+}
+void UI::button(Rect r,const std::string& label,float size,bool hover,Color fill,Color ink,float radius) {
+    if (hover) fill = glm::mix(fill,Color(1,1,1,fill.a),.16f);
+    rect(r,fill,radius);
+    text(label,{r.x+.5f*r.w,r.y+.5f*(r.h-size)},size,ink,Align::Center);
+}
+
+Context::Context(Audio& backend) : audio(backend) {}
+void Context::reseed(uint32_t value) { seed = value; rng_ = value ? value : 0xa3335142u; }
+float Context::random(float low,float high) {
+    // Explicit xorshift32 and 24-bit fraction avoid platform-specific distributions.
+    rng_ ^= rng_<<13; rng_ ^= rng_>>17; rng_ ^= rng_<<5;
+    return low + (high-low)*(float(rng_>>8)/16777216.f);
+}
+bool Context::touching(std::string_view a,std::string_view b) const {
+    return std::any_of(contacts.begin(),contacts.end(),[&](const Contact& c) {
+        return (c.a==a && c.b==b) || (c.a==b && c.b==a);
+    });
+}
+Vec3 Context::project(Vec3 p) const {
+    Vec4 v = world.camera3d.matrix(float(width)/height) * Vec4(p,1);
+    if (v.w<=0) return {0,0,-1};
+    return {(v.x/v.w+1)*width*.5f,(1-v.y/v.w)*height*.5f,(v.z/v.w+1)*.5f};
+}
+Vec2 Context::screenToWorld(Vec2 p) const {
+    return (p-Vec2(width,height)*.5f)/world.camera2d.zoom + world.camera2d.center;
+}
+Vec2 Context::worldToScreen(Vec2 p) const {
+    return (p-world.camera2d.center)*world.camera2d.zoom + Vec2(width,height)*.5f;
+}
+void Context::emit(const Particle& p) {
+    if (p.life>0 && particles.size()<16384) particles.push_back(p);
+}
+void Context::post(std::string type,Json data) { events.push_back({std::move(type),std::move(data)}); }
+} // namespace ifscape

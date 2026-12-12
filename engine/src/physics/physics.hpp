@@ -1,0 +1,21 @@
+#pragma once
+#include <ifscape/ifscape.hpp>
+
+namespace ifscape {
+class Physics {
+public:
+    Physics();
+    ~Physics();
+    Physics(const Physics&) = delete;
+    Physics& operator=(const Physics&) = delete;
+    void sync(World& world);
+    void step(World& world, std::vector<Contact>& contacts);
+    std::optional<Hit> raycast(Vec3 start, Vec3 direction, float length, const std::string& ignore = {}) const;
+    size_t count() const;
+private:
+    struct Plane;
+    struct Space;
+    std::unique_ptr<Plane> plane_;
+    std::unique_ptr<Space> space_;
+};
+} // namespace ifscape

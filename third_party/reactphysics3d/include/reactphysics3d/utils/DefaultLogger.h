@@ -37,6 +37,7 @@
 #include <iomanip>
 #include <mutex>
 #include <ctime>
+#include <chrono> // Ifscape portability patch: declare system_clock explicitly for C++20.
 
 /// ReactPhysics3D namespace
 namespace reactphysics3d {

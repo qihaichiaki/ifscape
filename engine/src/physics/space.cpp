@@ -1,0 +1,131 @@
+#include "space.hpp"
+#include <glm/gtc/quaternion.hpp>
+#include <cmath>
+
+namespace ifscape {
+namespace {
+rp::Vector3 rv(Vec3 v) { return {v.x,v.y,v.z}; }
+Vec3 gv(const rp::Vector3& v) { return {v.x,v.y,v.z}; }
+rp::Transform pose(Vec3 center, Vec3 rotation) {
+    const glm::quat q(glm::radians(rotation));
+    return {rv(center),rp::Quaternion(q.x,q.y,q.z,q.w)};
+}
+const std::string& id(rp::Body* b) { return *static_cast<const std::string*>(b->getUserData()); }
+bool changed(const Body3D& a,const Body3D& b) {
+    return a.type!=b.type || a.shape!=b.shape || a.size!=b.size || a.sensor!=b.sensor ||
+           a.density!=b.density || a.friction!=b.friction || a.restitution!=b.restitution ||
+           a.lockRotation!=b.lockRotation;
+}
+struct Nearest : rp::RaycastCallback {
+    std::string ignore;
+    float length = 0;
+    std::optional<Hit> result;
+    rp::decimal notifyRaycastHit(const rp::RaycastInfo& hit) override {
+        if (hit.collider->getIsTrigger() || id(hit.body)==ignore) return -1;
+        const float distance = hit.hitFraction*length;
+        if (!result || distance<result->distance)
+            result = Hit{id(hit.body),gv(hit.worldPoint),gv(hit.worldNormal),distance};
+        return result->distance/length;
+    }
+};
+} // namespace
+
+Physics::Space::Space() {
+    rp::PhysicsWorld::WorldSettings config;
+    config.isSleepingEnabled = false; // persistent contacts stay observable every tick
+    backend = common.createPhysicsWorld(config);
+    backend->setEventListener(this);
+}
+Physics::Space::~Space() {
+    backend->setEventListener(nullptr);
+    for (auto& [name,item] : items) remove(item);
+    common.destroyPhysicsWorld(backend);
+}
+void Physics::Space::remove(Item& item) {
+    backend->destroyRigidBody(item.handle);
+    if (item.definition.shape=="sphere") common.destroySphereShape(static_cast<rp::SphereShape*>(item.shape));
+    else if (item.definition.shape=="capsule") common.destroyCapsuleShape(static_cast<rp::CapsuleShape*>(item.shape));
+    else common.destroyBoxShape(static_cast<rp::BoxShape*>(item.shape));
+}
+void Physics::Space::onContact(const rp::CollisionCallback::CallbackData& data) {
+    for (uint32_t i=0;i<data.getNbContactPairs();++i) {
+        auto c = data.getContactPair(i);
+        if (c.getEventType()!=rp::CollisionCallback::ContactPair::EventType::ContactExit)
+            active.push_back({id(c.getBody1()),id(c.getBody2()),false});
+    }
+}
+void Physics::Space::onTrigger(const rp::OverlapCallback::CallbackData& data) {
+    for (uint32_t i=0;i<data.getNbOverlappingPairs();++i) {
+        auto c = data.getOverlappingPair(i);
+        if (c.getEventType()!=rp::OverlapCallback::OverlapPair::EventType::OverlapExit)
+            active.push_back({id(c.getBody1()),id(c.getBody2()),true});
+    }
+}
+void Physics::Space::sync(World& world) {
+    backend->setGravity(rv(world.gravity3d));
+    for (auto it=items.begin(); it!=items.end();) {
+        auto* e = world.find(it->first);
+        if (!e || !e->body3d || changed(it->second.definition,*e->body3d)) {
+            remove(it->second);
+            it = items.erase(it);
+        } else ++it;
+    }
+    for (const auto& [name,e] : world.entities()) {
+        if (!e.body3d) continue;
+        const auto& b = *e.body3d;
+        auto [it,created] = items.try_emplace(name);
+        auto& item = it->second;
+        const Vec3 center = e.position+b.offset;
+        if (created) {
+            item.definition = b;
+            auto* body = item.handle = backend->createRigidBody(pose(center,e.rotation));
+            body->setUserData(const_cast<std::string*>(&it->first));
+            body->setType(b.type=="dynamic" ? rp::BodyType::DYNAMIC :
+                          b.type=="kinematic" ? rp::BodyType::KINEMATIC : rp::BodyType::STATIC);
+            if (b.shape=="sphere") item.shape = common.createSphereShape(b.size.x*.5f);
+            else if (b.shape=="capsule") item.shape = common.createCapsuleShape(b.size.x*.5f,b.size.y-b.size.x);
+            else item.shape = common.createBoxShape(rv(b.size*.5f));
+            auto* collider = body->addCollider(item.shape,rp::Transform::identity());
+            collider->setIsTrigger(b.sensor);
+            auto& material = collider->getMaterial();
+            material.setMassDensity(b.density);
+            material.setBounciness(b.restitution);
+            material.setFrictionCoefficient(b.friction);
+            body->updateMassPropertiesFromColliders();
+            if (b.lockRotation) body->setAngularLockAxisFactor({0,0,0});
+        } else if (center!=item.lastPosition || e.rotation!=item.lastRotation) {
+            item.handle->setTransform(pose(center,e.rotation));
+        }
+        item.lastPosition = center; item.lastRotation = e.rotation;
+        if (b.type!="static") {
+            item.handle->enableGravity(b.gravity);
+            item.handle->setLinearVelocity(rv(b.velocity));
+        }
+    }
+}
+void Physics::Space::simulate(World& world,std::vector<Contact>& contacts) {
+    active.clear();
+    backend->update(dt);
+    contacts.insert(contacts.end(),active.begin(),active.end());
+    for (auto& [name,item] : items) {
+        if (item.definition.type=="static") continue;
+        auto& e = world.get(name);
+        const auto& t = item.handle->getTransform();
+        e.position = gv(t.getPosition())-e.body3d->offset;
+        if (!e.body3d->lockRotation) {
+            const auto& q = t.getOrientation();
+            e.rotation = glm::degrees(glm::eulerAngles(glm::quat(q.w,q.x,q.y,q.z)));
+        }
+        e.body3d->velocity = gv(item.handle->getLinearVelocity());
+        item.lastPosition = e.position+e.body3d->offset; item.lastRotation = e.rotation;
+    }
+}
+std::optional<Hit> Physics::Space::raycast(Vec3 start,Vec3 direction,float length,const std::string& ignore) const {
+    const auto d = glm::length(direction);
+    if (!(d>1e-7f && length>0 && std::isfinite(length))) return {};
+    Nearest callback;
+    callback.ignore = ignore; callback.length = length;
+    backend->raycast(rp::Ray(rv(start),rv(start+direction*(length/d))),&callback);
+    return callback.result;
+}
+} // namespace ifscape

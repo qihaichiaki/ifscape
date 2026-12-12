@@ -1,0 +1,246 @@
+#include <ifscape/ifscape.hpp>
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/gtc/quaternion.hpp>
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <set>
+#include <stdexcept>
+
+namespace ifscape {
+namespace {
+void require(bool condition, const std::string& message) {
+    if (!condition) throw std::invalid_argument(message);
+}
+template<class T> void decode(const Json& value, T& target) { value.get_to(target); }
+template<class T> Json encode(const T& value) { return value; }
+template<int N> void decode(const Json& value, glm::vec<N,float>& v) {
+    if constexpr (N == 4) {
+        if (value.is_string()) { v = hex(value.get<std::string>()); return; }
+    }
+    require(value.is_array() && value.size() == N, "expected " + std::to_string(N) + " coordinates");
+    for (int i=0; i<N; ++i) {
+        v[i] = value.at(i).get<float>();
+        require(std::isfinite(v[i]), "non-finite vector element");
+    }
+}
+template<int N> Json encode(const glm::vec<N,float>& v) {
+    Json a = Json::array();
+    for (int i=0; i<N; ++i) a.push_back(v[i]);
+    return a;
+}
+
+// Each component declares its fields once, for both scene loading and inspection.
+struct Reader {
+    const Json& object;
+    template<class T> void operator()(const char* name, T& value) const {
+        if (!object.is_object()) throw std::invalid_argument("expected object");
+        if (!object.contains(name)) return;
+        try { decode(object.at(name), value); }
+        catch (const std::exception& e) { throw std::invalid_argument(std::string(name) + ": " + e.what()); }
+    }
+};
+struct Writer {
+    Json& object;
+    template<class T> void operator()(const char* name, const T& value) const { object[name] = encode(value); }
+};
+template<class Archive, class T> void fields(Archive a, T& v) {
+    using Type = std::remove_const_t<T>;
+    if constexpr (std::is_same_v<Type,Sprite>) {
+        a("texture",v.texture); a("size",v.size); a("anchor",v.anchor); a("color",v.color);
+        a("layer",v.layer); a("columns",v.columns); a("rows",v.rows); a("frames",v.frames);
+        a("frame",v.frame); a("first",v.first); a("fps",v.fps); a("time",v.time);
+        a("loop",v.loop); a("flipX",v.flipX); a("flipY",v.flipY);
+    } else if constexpr (std::is_same_v<Type,Mesh>) {
+        a("model",v.model); a("texture",v.texture); a("animation",v.animation); a("color",v.color);
+        a("metallic",v.metallic); a("roughness",v.roughness); a("emissive",v.emissive);
+        a("time",v.time); a("speed",v.speed); a("castShadow",v.castShadow);
+        a("receiveShadow",v.receiveShadow); a("loop",v.loop); a("unlit",v.unlit); a("doubleSided",v.doubleSided);
+    } else if constexpr (std::is_same_v<Type,Body2D> || std::is_same_v<Type,Body3D>) {
+        a("type",v.type); a("shape",v.shape); a("size",v.size); a("offset",v.offset);
+        a("velocity",v.velocity); a("restitution",v.restitution); a("friction",v.friction);
+        a("density",v.density); a("sensor",v.sensor); a("lockRotation",v.lockRotation);
+        if constexpr (std::is_same_v<Type,Body2D>) a("gravityScale",v.gravityScale);
+        else a("gravity",v.gravity);
+    } else if constexpr (std::is_same_v<Type,Camera2D>) {
+        a("center",v.center); a("zoom",v.zoom);
+    } else if constexpr (std::is_same_v<Type,Camera3D>) {
+        a("eye",v.eye); a("target",v.target); a("up",v.up); a("fov",v.fov);
+        a("height",v.height); a("near",v.nearPlane); a("far",v.farPlane); a("ortho",v.ortho);
+    } else if constexpr (std::is_same_v<Type,Environment>) {
+        a("sky",v.sky); a("horizon",v.horizon); a("ground",v.ground); a("sun",v.sun);
+        a("ambient",v.ambient); a("direction",v.direction); a("intensity",v.intensity);
+        a("fogStart",v.fogStart); a("fogEnd",v.fogEnd); a("shadowSize",v.shadowSize); a("shadows",v.shadows);
+    } else if constexpr (std::is_same_v<Type,Entity>) {
+        a("id",v.id); a("parent",v.parent); a("position",v.position); a("rotation",v.rotation);
+        a("scale",v.scale); a("visible",v.visible); a("properties",v.properties);
+    } else if constexpr (std::is_same_v<Type,World>) {
+        a("name",v.name); a("gravity2d",v.gravity2d); a("gravity3d",v.gravity3d);
+        a("properties",v.properties); a("prefabs",v.prefabs);
+    } else static_assert(sizeof(T)==0, "Missing JSON schema");
+}
+template<class T> void read(const Json& j, const char* name, T& value) {
+    if (!j.contains(name)) return;
+    try { fields(Reader{j.at(name)},value); }
+    catch (const std::exception& e) { throw std::invalid_argument(std::string(name) + ": " + e.what()); }
+}
+template<class T> void read(const Json& j, const char* name, std::optional<T>& value) {
+    if (j.contains(name)) read(j,name,value.emplace());
+}
+template<class T> Json write(const T& value) {
+    Json j = Json::object();
+    fields(Writer{j},value);
+    return j;
+}
+void loadEntity(Entity& entity, const Json& source) {
+    fields(Reader{source},entity);
+    read(source,"sprite",entity.sprite); read(source,"mesh",entity.mesh);
+    read(source,"body2d",entity.body2d); read(source,"body3d",entity.body3d);
+}
+Json expand(const Json& templates, const Json& source) {
+    if (!source.contains("prefab")) return source;
+    const auto name = source.at("prefab").get<std::string>();
+    require(templates.contains(name),"unknown prefab '" + name + "'");
+    Json object = templates.at(name);
+    require(object.is_object() && !object.contains("prefab"),"prefabs must be flat objects");
+    object.merge_patch(source);
+    return object;
+}
+template<class Body> void validateBody(const Entity& e, const Body& b) {
+    require(e.parent.empty(),e.id + ": physics requires a root entity");
+    require(b.type=="dynamic" || b.type=="static" || b.type=="kinematic",e.id + ": unsupported body type");
+    require(glm::all(glm::greaterThan(b.size,decltype(b.size)(0))),e.id + ": invalid body size");
+    require(b.density>0 && b.restitution>=0 && b.restitution<=1 && b.friction>=0,e.id + ": invalid material");
+    if constexpr (std::is_same_v<Body,Body2D>)
+        require(b.shape=="box" || b.shape=="circle",e.id + ": expected box or circle");
+    else {
+        require(b.shape=="box" || b.shape=="sphere" || b.shape=="capsule",e.id + ": expected box, sphere or capsule");
+        if (b.shape=="capsule") require(b.size.y>b.size.x,e.id + ": capsule height must exceed diameter");
+    }
+}
+} // namespace
+
+Color hex(std::string_view rgb, float opacity) {
+    if (rgb.starts_with('#')) rgb.remove_prefix(1);
+    require(rgb.size()==6 || rgb.size()==8,"expected #RRGGBB or #RRGGBBAA");
+    Color c(1);
+    for (size_t i=0; i<rgb.size()/2; ++i) {
+        const char* start = rgb.data()+2*i;
+        unsigned byte{};
+        const auto result = std::from_chars(start,start+2,byte,16);
+        require(result.ec==std::errc{} && result.ptr==start+2,"invalid color");
+        c[int(i)] = float(byte)/255.f;
+    }
+    c.a *= opacity;
+    return c;
+}
+Mat4 Transform::matrix() const {
+    return glm::translate(Mat4(1),position) * glm::mat4_cast(glm::quat(glm::radians(rotation)))
+           * glm::scale(Mat4(1),scale);
+}
+Mat4 Camera3D::matrix(float aspect) const {
+    const float h = height*.5f;
+    const Mat4 projection = ortho ? glm::ortho(-h*aspect,h*aspect,-h,h,nearPlane,farPlane)
+                                  : glm::perspective(glm::radians(fov),aspect,nearPlane,farPlane);
+    return projection * glm::lookAt(eye,target,up);
+}
+void Mesh::play(std::string clip, bool repeat, float rate) {
+    if (animation != clip) time = 0;
+    animation = std::move(clip); loop = repeat; speed = rate;
+}
+Entity& World::get(const std::string& id) {
+    if (auto* e = find(id)) return *e;
+    throw std::out_of_range("entity not found: " + id);
+}
+const Entity& World::get(const std::string& id) const {
+    const auto it = objects_.find(id);
+    if (it == objects_.end()) throw std::out_of_range("entity not found: " + id);
+    return it->second;
+}
+Entity* World::find(const std::string& id) {
+    const auto it = objects_.find(id);
+    return it == objects_.end() ? nullptr : &it->second;
+}
+Entity& World::create(std::string id, std::string prefab) {
+    require(!id.empty(),"entity id cannot be empty");
+    Entity e; e.id = id;
+    if (!prefab.empty()) loadEntity(e,expand(prefabs,{{"prefab",prefab},{"id",id}}));
+    auto [it,added] = objects_.emplace(id,std::move(e));
+    require(added,"duplicate entity '" + id + "'");
+    return it->second;
+}
+void World::destroy(const std::string& id) {
+    if (!find(id)) return;
+    std::vector<std::string> pending{id};
+    while (!pending.empty()) {
+        auto key = std::move(pending.back()); pending.pop_back();
+        if (!objects_.erase(key)) continue;
+        for (const auto& [child,object] : objects_) if (object.parent == key) pending.push_back(child);
+    }
+}
+Mat4 World::matrix(const std::string& id) const {
+    const Entity* e = &get(id);
+    Mat4 result = e->matrix();
+    size_t depth = 0;
+    while (!e->parent.empty()) {
+        require(++depth < objects_.size(),"cyclic parent for " + id);
+        e = &get(e->parent);
+        result = e->matrix() * result;
+    }
+    return result;
+}
+void World::validate() const {
+    require(!name.empty(),"scene name required");
+    require(properties.is_object() && prefabs.is_object(),"properties and prefabs must be objects");
+    require(camera2d.zoom>0,"camera2d.zoom must be positive");
+    const auto& c = camera3d;
+    require(c.nearPlane>0 && c.farPlane>c.nearPlane && c.fov>0 && c.fov<179 && c.height>0 &&
+            glm::length(glm::cross(c.target-c.eye,c.up))>1e-6f,"invalid camera3d projection or view");
+    require(environment.shadowSize>0 && glm::length(environment.direction)>1e-6f &&
+            environment.fogEnd>environment.fogStart,"invalid shadow size, sun direction or fog range");
+    for (const auto& [id,e] : objects_) {
+        require(id==e.id && !id.empty(),"invalid entity id: " + id);
+        require(e.properties.is_object(),id + ": properties must be an object");
+        if (!e.parent.empty()) matrix(id);
+        require(!e.body2d || !e.body3d,id + ": conflicting physics dimensions");
+        if (e.body2d) validateBody(e,*e.body2d);
+        if (e.body3d) validateBody(e,*e.body3d);
+        if (e.mesh) require(!e.mesh->model.empty(),id + ": mesh has no model");
+        if (e.sprite) {
+            const auto& s = *e.sprite;
+            require(s.size.x>0 && s.size.y>0 && s.columns>0 && s.rows>0 && s.first>=0 &&
+                    s.frames>0 && int64_t(s.frames)+s.first<=int64_t(s.columns)*s.rows &&
+                    s.frame>=0 && s.frame<s.frames && s.fps>=0,id + ": invalid sprite/atlas");
+        }
+    }
+}
+World World::fromJson(const Json& description) {
+    World w;
+    fields(Reader{description},w);
+    read(description,"camera2d",w.camera2d); read(description,"camera3d",w.camera3d);
+    read(description,"environment",w.environment);
+    const auto& entities = description.at("entities");
+    require(entities.is_array(),"scene entities must be an array");
+    for (const auto& source : entities) {
+        const auto id = source.at("id").get<std::string>();
+        try { loadEntity(w.create(id),expand(w.prefabs,source)); }
+        catch (const std::exception& e) { throw std::invalid_argument("entity '" + id + "': " + e.what()); }
+    }
+    w.validate();
+    return w;
+}
+Json World::toJson() const {
+    Json j = write(*this);
+    j["camera2d"] = write(camera2d); j["camera3d"] = write(camera3d); j["environment"] = write(environment);
+    auto& entities = j["entities"] = Json::array();
+    for (const auto& [id,e] : objects_) {
+        auto object = write(e);
+        if (e.sprite) object["sprite"] = write(*e.sprite);
+        if (e.mesh) object["mesh"] = write(*e.mesh);
+        if (e.body2d) object["body2d"] = write(*e.body2d);
+        if (e.body3d) object["body3d"] = write(*e.body3d);
+        entities.push_back(std::move(object));
+    }
+    return j;
+}
+} // namespace ifscape
