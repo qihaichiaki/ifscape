@@ -75,6 +75,36 @@ def check_stdin(shared, template, out):
     return result["selected"]
 
 
+def check_live(game, root, template, out, shared):
+    trace = root / "实机 回放.json"
+    client = ["live", game.path, "--build-dir", root / "build"]
+    opening = cli(*client, "--start", "--hidden", "--paused", "--record", trace,
+                  "--no-build", "--select", "/frame")
+    try:
+        require(opening["selected"]["/frame"] == 0, opening)
+        script, expected = action(template)
+        del expected["/seed"]  # The live session uses the project's own seed.
+        # Keep the real-time clock stopped throughout, step only when requested.
+        script["steps"][1]["op"] = "step"
+        steps = [step for step in script["steps"] if step["op"] != "pause"]
+        pointers = [item for key in expected for item in ("--select", key)]
+        run = cli(*client, "--script", "-", *pointers, stdin=json.dumps({"steps": steps}))
+        require(run["selected"] == expected, run)
+    finally:
+        closing = cli(*client, "--close")
+    require(not any(closing["released"][key] for key in
+                    ("liveBytes", "liveFiles", "decodedBytes", "gpuObjects", "sessionActive")), closing["released"])
+    require(read_object(trace)["recordedTicks"] == expected["/frame"], trace)
+    replay = cli("inspect", *shared, "--script", trace, *pointers, "--report", out / "recorded.json")
+    require(replay["selected"] == expected, replay)
+    before = sha256(trace)
+    rejected = cli("run", *shared, "--record", trace, expected=1)
+    require(rejected["error"]["code"] == "recording_path" and sha256(trace) == before, rejected)
+    shutil.copyfile(trace, out / "live.json")
+    return {"recorded": run["selected"], "replayed": replay["selected"], "released": closing["released"],
+            "overwriteRefused": rejected["error"]["code"]}
+
+
 def exercise(game: Project, template: str, platform: str, root: Path, out: Path, jobs: int):
     print(f"{template} {platform} · building {game.path}", file=sys.stderr, flush=True)
     shared = [game.path, "--platform", platform, "--build-dir", root / "build"]
@@ -89,6 +119,7 @@ def exercise(game: Project, template: str, platform: str, root: Path, out: Path,
     inspect = cli("inspect", *shared, "--script", replay, "--report", out / "inspect.json", *pointers)
     require(inspect["selected"] == expected, inspect)
     stdin_fields = check_stdin(shared, template, out)
+    live = check_live(game, root, template, out, shared) if platform == "windows" else None
     capture = cli("screenshot", *shared, "--script", replay, "--report", out / "render.json",
                   "--out", out / "render.png")["captures"][-1]
     check_frame(capture)
@@ -115,7 +146,7 @@ def exercise(game: Project, template: str, platform: str, root: Path, out: Path,
     require(all(released[key] == 0 for key in ("liveBytes", "liveFiles", "gpuObjects", "sessionActive")), released)
     return {
         "template": template, "platform": platform, "selected": inspect["selected"],
-        "stdinOverrides": stdin_fields,
+        "stdinOverrides": stdin_fields, "live": live,
         "assertions": suite["cases"][0]["assertionCount"], "rejectedBadAssertions": negative["failed"],
         "benchmark": perf, "zipBytes": release["bytes"], "zipSha256": release["sha256"],
         "beforeSha256": capture["sha256"], "afterSha256": evidence["captures"][-1]["sha256"],
@@ -143,6 +174,7 @@ def summary(results, folder: Path):
             **({"chromium": replay["browser"]["version"]} if "browser" in replay else {}),
             "suiteAssertions": item["assertions"], "intentionalFailuresDetected": item["rejectedBadAssertions"],
             "replay": item["selected"], "stdinOverrides": item["stdinOverrides"],
+            **({"live": item["live"]} if item["live"] else {}),
             "zipBytes": item["zipBytes"], "imageSha256": item["afterSha256"],
             "samePngAfterExtraction": item["beforeSha256"] == item["afterSha256"],
             "released": replay["released"], "meanMs": round(perf["meanMs"], 5), "p95Ms": perf["p95Ms"],

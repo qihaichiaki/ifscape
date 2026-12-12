@@ -48,11 +48,13 @@ id 匹配 [a-z][a-z0-9_]{0,47}。宽高为设计尺寸。config、preload、seed
 ```
 
 仅 name 与 entities 必需。世界按组件自动绘制，3D 在前、粒子、2D 世界及 UI 随后。3D 材质支持 glTF 默认 metallic/roughness、baseColorFactor/Texture、COLOR_0、EMISSIVE、skin、动画。也可指定 "model":"@cube"（边长1）或 "@sphere"（半径0.5）。实体可有 parent（父 id，物理体限根）、visible、position、rotation（XYZ 欧拉角，度）、scale（均为数组 3）、properties、sprite、mesh、body2d、body3d。prefabs 在场景内通过 JSON merge patch 继承。组件字段见头文件，JSON 与字段用同名。颜色 #RRGGBB 或 #RRGGBBAA，数值向量为数组。sprite 的 position 默认是中心，anchor 为 [0,0] 时左上，按 layer 升序。相机投影到设计坐标。
- 
+
 - body2d 的 size 为全尺寸像素，circle 取 size.x/2，世界 64px/m；body3d 为全尺寸米，sphere 取 size.x/2、capsule 的 size.y 含两头。尺寸不跟随 scale。体中心为实体加 offset。优先使用零旋转物理根，角色朝向可用子实体。动态体通过 velocity 修改，静态/kinematic 位置直接写入 transform。运行时同时支持直接传送动态体。sensor 仅检测重叠。勾选 lockRotation 可固定转动。
 - 每帧先 Game::update 再引擎物理、动画、粒子和 Game::afterPhysics。contacts 在 afterPhysics 可用。游戏自定义暂停可设置 ctx.frozen=true 让物理与动画停止，仍调用 update。渲染时 Game::draw 提交屏幕 UI。跨帧状态应只在 update 或 afterPhysics 改变。逻辑无窗口时不调用 draw。
-- 3D 光照 direction 为指向太阳的向量，shadowSize 是相机目标附近正交阴影的总宽度。颜色输入为 sRGB。平面贴花请垫高避免共面。GLB 支持三角形、PNG/JPEG、skin ≤64 根骨、常规 linear/step TRS 动画。坐标为 glTF 右手系，地面 XZ，向上 +Y，顶点逆时针。
+- 3D 光照 direction 为指向太阳的向量，shadowSize 是相机目标附近正交阴影的总宽度。颜色输入为 sRGB。平面贴花请垫高避免共面。glTF / GLB 支持三角形、PNG/JPEG、skin ≤64 根骨、LINEAR / STEP / CUBICSPLINE 的 TRS 动画。坐标为 glTF 右手系，地面 XZ，向上 +Y，顶点逆时针。
 - UI 坐标、鼠标坐标均用设计像素。按键采用大写英文，如 A、LEFT、SPACE、ENTER、ESCAPE、SHIFT、TAB、E、R、M、F1，数字用 0 至 9，鼠标 LEFT/RIGHT/MIDDLE。工具按回放脚本顺序执行，不依赖系统输入。
+
+输入状态 `/input` 提供 `keys`、`buttons`（当前按下的名称）、`mouse`、`delta`、`drag` 和 `wheel`。移动增量、拖动和滚轮在逻辑帧末归零。拖动按按钮分别累加，只统计按住期间的移动。`ctx.screen()` 返回设计区域，`Rect::inset/anchor/column/row` 可组合布局。`clicked` 用同一个区域判断左键按下。
 
 ## JSON 回放
 
@@ -83,7 +85,9 @@ id 匹配 [a-z][a-z0-9_]{0,47}。宽高为设计尺寸。config、preload、seed
 
 仅 steps 必需。op 还支持 tap（key，按一帧并释放再一帧共两帧）、reload、scene（path，重启并清空输入）、set（path 为 /config/xxx 或 /state/xxx JSON Pointer，value）、benchmark（frames，warmup，render 布尔值）。advance 在 pause 时不前进。step 忽略 pause。reset 保留脚本种子。assert 使用 JSON Pointer，支持 eq/ne/gt/gte/lt/lte/exists 或 near 配合 tolerance。检验失败 ok=false，进程退出码非零。无窗口脚本禁止 capture 或 render=true。capture name 是文件主名，限英文数字下划线连字符。回放就是再次运行同一文件。无需截图的通关用例建议独立存放。
 
-Windows 启动参数 `--script FILE --report FILE --out DIR [--headless]`，不传脚本则正常游玩。Web 在静态页面加载就绪后暴露 `window.ifscape.run(script)` 和 `window.ifscape.inspect()`（同步返回普通对象），URL 加 ?test=1 阻止自动推进帧。报告顶层 `{ok,version,assertions:[],snapshots:[],captures:[],errors:[],final:{...},benchmark?:{...}}`。capture 项含 name、frame、file（Web 为 dataUrl）。final 和 snapshot.state 的结构统一，示例见下。state 是游戏 ctx.state，entities 键是稳定 id。时间单位秒、性能毫秒。
+`clear` 用于窗口失焦，清除按键、按钮及帧内滚动与移动，保留指针坐标。`reset` 重建本场游戏及物理世界，复用已载入的数据、解码和 GPU 资源。`reload` 重新读取工程、场景、资源和着色器，成功后才替换原会话。交互时也可按 F5。二者都保留调试暂停状态。`scene` 切换到指定场景文件。`set` 在启动之后执行，对启动时已复制的数值需要修改源数据再重载。
+
+Windows 启动参数 `--script FILE --report FILE --out DIR [--headless]`，不传脚本则正常游玩。Web 在静态页面加载就绪后暴露 `window.ifscape.run(script)` 和 `window.ifscape.inspect()`（同步返回普通对象），URL 加 ?test=1 阻止自动推进帧。报告顶层 `{ok,version,assertions:[],snapshots:[],captures:[],errors:[],final:{...},benchmark?:{...}}`。capture 项含 name、frame、file（Web 为 dataUrl）。final 和 snapshot.state 的结构统一，示例见下。state 是游戏 ctx.state，entities 键是稳定 id。时间单位秒、性能毫秒。离线玩家退出时的 `released` 记录 `liveFiles`、`liveBytes`、`decodedBytes`、`gpuObjects` 和 `sessionActive`。更多命令见 [实时调试与录制](LIVE.md)。
 
 ```json
 {"scene":"scenes/main.json","frame":0,"time":0.0,"paused":false,"seed":42,

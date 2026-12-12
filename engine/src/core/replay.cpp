@@ -82,10 +82,12 @@ void Runtime::apply(const Json& step,Json& report,const fs::path& output) {
         c.quit();
     } else if (op=="key") {
         c.input.key(step.at("key").get<std::string>(),step.at("down"));
+    } else if (op=="clear") {
+        c.input.clear();
     } else if (op=="mouse") {
         c.input.move({step.at("x").get<float>(),step.at("y").get<float>()});
         if (step.contains("button")) c.input.button(step.at("button").get<std::string>(),step.at("down"));
-        c.input.wheel+=step.value("wheel",0.f);
+        c.input.scroll(step.value("wheel",0.f));
     } else if (op=="tap") {
         const auto key=step.at("key").get<std::string>();
         c.input.key(key,true); tick(); context().input.key(key,false); tick();
@@ -136,6 +138,7 @@ void Runtime::apply(const Json& step,Json& report,const fs::path& output) {
         report["benchmark"]=benchmark(count(step,"frames"),step.contains("warmup")?count(step,"warmup"):0,
                                       step.value("render",false));
     } else throw std::invalid_argument("unsupported op: "+op);
+    if (recording_ && (op=="reset" || op=="reload" || op=="scene" || op=="set")) recording_->push(step);
 }
 Json Runtime::control(const Json& step,const fs::path& output) {
     Json report={{"ok",true},{"errors",Json::array()},{"assertions",Json::array()},
@@ -158,6 +161,7 @@ Json Runtime::replay(const Json& script,const fs::path& output) {
                  {"snapshots",Json::array()},{"captures",Json::array()}};
     size_t index=0;
     stop();
+    recording_.reset();
     logs_.clear(); errors_.clear(); warnings_.clear();
     clock_.reset(); saves_.clearSandbox(); overlay_=false;
     try {

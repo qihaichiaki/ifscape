@@ -38,6 +38,8 @@ python ifscape.py test "D:\games\灯塔 01" --platform web --json
 | `screenshot` | 在回放和附加帧完成后读取渲染结果。`--out` 可为 PNG 路径或目录，`--name` 指定目录内的文件主名 |
 | `benchmark` | 默认预热 60 帧后计时 600 帧。用 `--render` 测渲染路径，用 `--warmup` 与 `--frames` 调整采样 |
 | `package` | 生成本地分发目录、ZIP 和 SHA-256 文件清单。`--dest` 指定它们的父目录 |
+| `live` | 启动、查询、单步控制或关闭同一 Windows 开发会话，详见 [实时调试](LIVE.md) |
+| `asset` | `model` 检查 glTF / GLB，`unpack` 提取 GLB，`atlas` 合成带回放参数的精灵图集，详见 [美术指南](ASSETS.md) |
 
 ## 构建与迭代
 
@@ -46,6 +48,18 @@ python ifscape.py test "D:\games\灯塔 01" --platform web --json
 - `--jobs N` 限制编译并行度。`--build-dir DIR` 指定独立构建目录。`--clean` 仅重建归属当前项目和平台的构建目录。来源标记与项目不符时，请选择另一空目录。
 - `run --platform web` 用可用端口启动本机 HTTP 并打开浏览器。加 `--no-open --port 8080` 可固定端口并自行打开页面。按 Ctrl+C 停止，或用 `--serve-seconds 30` 限时运行。
 - Web 回放使用 Playwright 和本地 Chrome 或 Edge。可用进程环境变量 `IFSCAPE_BROWSER` 指定 Chromium 可执行文件。普通玩家打开静态 Web 包无需 Playwright。
+
+## 把游玩过程变成回归用例
+
+游戏关闭后可直接把新录制的文件交给命令行。录制会隔离存档，请为每次游玩选一个新文件名。
+
+```powershell
+python ifscape.py run tide --record reports/local/first-trip.json
+python ifscape.py inspect tide --script reports/local/first-trip.json --select /state --json
+python ifscape.py screenshot tide -p web --script reports/local/first-trip.json --out reports/local/trip.png
+```
+
+浏览器打开游戏页时给 URL 加 `?record=1`，按 F9 下载截至当前帧的输入。将下载的 JSON 传给 `--script` 就能在 Windows 复现。手工在末尾添加 `assert`，再把脚本放入项目 `tests/` 即可长期回归。录制范围和局限见 [实时调试](LIVE.md)。
 
 ## 回放、观察与截图
 

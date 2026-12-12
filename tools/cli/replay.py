@@ -10,7 +10,7 @@ import sys
 from .project import Problem, Project, RESERVED, parse_object, read_object
 
 CAPTURE = re.compile(r"[A-Za-z0-9_-]+")
-OPS = {"key", "tap", "mouse", "advance", "step", "pause", "reset", "reload",
+OPS = {"key", "tap", "mouse", "clear", "advance", "step", "pause", "reset", "reload",
        "scene", "set", "assert", "snapshot", "capture", "benchmark"}
 COMPARATORS = {"eq", "ne", "gt", "gte", "lt", "lte", "near", "exists"}
 

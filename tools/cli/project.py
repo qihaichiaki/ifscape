@@ -70,6 +70,14 @@ def write_json(path: Path, value: dict) -> None:
     path.write_text(output, encoding="utf-8", newline="\n")
 
 
+def recording_path(name: str) -> str:
+    path = Path(name).expanduser().absolute()
+    if path.suffix.lower() != ".json" or path.exists() or path.is_symlink():
+        raise Problem("recording_path", f"Choose a new JSON file for the recording: {path}")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    return str(path)
+
+
 def scratch_dir() -> Path:
     """Honor the machine's Codex temporary root without changing global settings."""
     base = Path(tempfile.gettempdir())

@@ -7,7 +7,7 @@ import sys
 import time
 import uuid
 
-from .project import Project, Problem, ROOT, build, parse_object, read_object, write_json
+from .project import Project, Problem, ROOT, build, parse_object, read_object, recording_path, write_json
 from .replay import lookup, validate_replay
 
 
@@ -18,6 +18,7 @@ def register(command):
     sub.add_argument("--start",action="store_true",help="Create a new local player with isolated saves")
     sub.add_argument("--hidden",action="store_true",help="Start with a hidden GLFW window")
     sub.add_argument("--paused",action="store_true",help="Start at frame zero and wait for control operations")
+    sub.add_argument("--record",metavar="NEW.json",help="Save consumed game inputs on exit")
     sub.add_argument("--no-build",action="store_true",help="Reuse an existing build when starting")
     sub.add_argument("--op",action="append",help="JSON operation, repeatable. For example '{\"op\":\"step\",\"frames\":1}'")
     sub.add_argument("--script",help="Batch of steps, or - for stdin. No implicit reset.")
@@ -76,6 +77,8 @@ def steps_for(args,project):
 def control(args):
     if sys.platform!="win32":
         raise Problem("unsupported","The live player currently runs on Windows.")
+    if args.record and not args.start:
+        raise Problem("usage","Use --record only with --start.")
     if not (0<args.timeout<86400) or ((args.hidden or args.paused or args.no_build) and not args.start):
         raise Problem("usage","Check --timeout. Use --hidden, --paused and --no-build only with --start.")
     project=Project.load(args.directory)
@@ -104,9 +107,14 @@ def control(args):
             command.append("--hidden")
         if args.paused:
             command.append("--paused")
+        recording=recording_path(args.record) if args.record else None
+        if recording:
+            command.extend(["--record",recording])
         with (folder/"player.log").open("wb") as log:
             proc=subprocess.Popen(command,cwd=binary,stdin=subprocess.DEVNULL,stdout=log,stderr=log)
         record={"session":token,"pid":proc.pid}
+        if recording:
+            record["recording"]=recording
         write_json(current,record)
         wait_for(folder,folder/"ready.json",deadline,proc.pid)
     folder=sessions/token

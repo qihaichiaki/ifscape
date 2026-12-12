@@ -101,6 +101,7 @@ void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Sessi
     stop();
     live_=std::move(candidate);
     s.starting=false;
+    c.input.recording_=recording_.get();
     for (const auto& [key,value]:s.pendingSaves) c.save(key,value);
     s.pendingSaves.clear();
     if (audioActive_ && !s.sound.activate(silentMonitor_)) message(warnings_,"failed to reactivate audio");
@@ -116,6 +117,16 @@ void Runtime::stop() {
     live_.reset();
 }
 void Runtime::reset() { replace(live_->scene,context().seed,live_.get()); }
+void Runtime::beginRecording() {
+    if (!active() || context().frame || recording_)
+        throw std::invalid_argument("start recording on a fresh player at frame zero");
+    recording_=std::make_unique<Recording>(live_->scene,context().seed);
+    context().input.recording_=recording_.get();
+}
+Json Runtime::recording() const {
+    if (!recording_) throw std::logic_error("recording not enabled");
+    return recording_->exportScript();
+}
 void Runtime::activateAudio(bool silentMonitor) {
     if (!live_ || audioActive_) return;
     silentMonitor_=silentMonitor;
@@ -148,6 +159,7 @@ void Runtime::animate() {
 }
 void Runtime::tick() {
     if (!active()) return;
+    if (recording_) recording_->tick();
     const auto startTime=Clock::now();
     auto& c=context();
     c.events.clear();

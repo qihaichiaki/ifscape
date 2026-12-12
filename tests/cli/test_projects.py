@@ -59,6 +59,14 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual("exists", self.cli("new", self.source, "--id", "other", expected=1)["error"]["code"])
         self.assertEqual(before, (self.source / "game.json").read_bytes())
 
+    def test_recording_needs_an_interactive_player(self):
+        target = self.temp / "input.json"
+        for command, flags in (("run", ["-p", "web"]), ("run", ["--frames", "1"]), ("live", [])):
+            with self.subTest(command=command, flags=flags):
+                rejected = self.cli(command, self.source, "--record", target, *flags, expected=2)
+                self.assertEqual("usage", rejected["error"]["code"])
+                self.assertFalse(target.exists())
+
     def test_ids_are_portable(self):
         for value in ("../bad", "Title", "", "aux", "lpt1", "nul", "a" * 49, "1a", "x-y", [], None):
             with self.subTest(value=value), self.assertRaises(Problem):

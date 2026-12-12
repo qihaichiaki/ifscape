@@ -12,7 +12,7 @@
 namespace ifscape {
 namespace {
 struct Args {
-    fs::path script, report, output, project, engine, control;
+    fs::path script, report, output, project, engine, control, record;
     bool headless=false, hidden=false, paused=false;
     Args() {
         int count{};
@@ -28,6 +28,7 @@ struct Args {
             if (++i==args.size()) throw std::runtime_error("option requires a path");
             auto path=fs::absolute(args[i]);
             if (option==L"--script") script=path;
+            else if (option==L"--record") record=path;
             else if (option==L"--report") report=path;
             else if (option==L"--out") output=path;
             else if (option==L"--project") project=path;
@@ -36,6 +37,8 @@ struct Args {
             else throw std::runtime_error("unknown option "+utf8(option));
         }
         if (headless && script.empty()) throw std::runtime_error("--headless requires --script");
+        if (!record.empty() && (!script.empty() || fs::exists(record)))
+            throw std::runtime_error("--record requires an interactive player and a new output file");
         if ((hidden || paused) && control.empty()) throw std::runtime_error("--hidden and --paused require --control-dir");
         if (output.empty()) output=report.empty()?fs::current_path():report.parent_path();
     }
@@ -112,7 +115,7 @@ public:
             double x,y; glfwGetCursorPos(window,&x,&y); move(window,x,y);
             app(window).context().input.button(button==0?"LEFT":button==1?"RIGHT":"MIDDLE",action==GLFW_PRESS);
         });
-        glfwSetScrollCallback(w,[](GLFWwindow* window,double,double dy){ app(window).context().input.wheel+=float(dy); });
+        glfwSetScrollCallback(w,[](GLFWwindow* window,double,double dy){ app(window).context().input.scroll(float(dy)); });
         glfwSetWindowFocusCallback(w,[](GLFWwindow* window,int focused){
             if (!focused) app(window).context().input.clear();
         });
@@ -164,7 +167,7 @@ int launch(const Args& args) {
         window.open(readJsonFile(paths.resolve("game.json")),scripted||args.hidden);
         renderer=render::createRenderer;
     }
-    Runtime runtime(paths,renderer,scripted||!args.control.empty());
+    Runtime runtime(paths,renderer,scripted||!args.control.empty()||!args.record.empty());
     if (scripted) {
         Json result=runtime.replay(readJsonFile(args.script),args.output);
         runtime.stop();
@@ -179,9 +182,14 @@ int launch(const Args& args) {
         return result.at("ok").get<bool>() ? 0 : 1;
     }
     runtime.start();
+    if (!args.record.empty()) runtime.beginRecording();
     if (args.paused) runtime.control({{"op","pause"},{"value",true}});
     Live live(args.control);
     window.run(runtime,live,args.hidden);
+    if (!args.record.empty()) {
+        if (fs::exists(args.record)) throw std::runtime_error("recording destination already exists");
+        writeJsonFile(args.record,runtime.recording());
+    }
     runtime.stop();
     live.finished(runtime);
     return 0;

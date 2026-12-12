@@ -30,7 +30,7 @@ def released(stats):
 
 
 class Native:
-    def __init__(self, folder: Path, exe: Path, paused: bool):
+    def __init__(self, folder: Path, exe: Path, paused: bool, record: Path | None):
         self.folder = folder
         self.exe = exe
         self.released = None
@@ -44,6 +44,8 @@ class Native:
         args = [str(exe), "--control-dir", str(folder), "--hidden"]
         if paused:
             args.append("--paused")
+        if record:
+            args.extend(["--record", str(record.resolve())])
         with (folder / "player.log").open("wb") as log:
             self.proc = subprocess.Popen(args, cwd=folder, env=env, stdout=log, stderr=log,
                                          stdin=subprocess.DEVNULL)
@@ -86,9 +88,9 @@ class Native:
 
 
 @contextmanager
-def native(exe: Path, paused=True):
+def native(exe: Path, paused=True, record: Path | None = None):
     with tempfile.TemporaryDirectory(prefix="ifscape-player-", dir=scratch_dir()) as root:
-        host = Native(Path(root), exe.resolve(), paused)
+        host = Native(Path(root), exe.resolve(), paused, record)
         try:
             host.ready()
             yield host

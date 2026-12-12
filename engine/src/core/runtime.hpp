@@ -3,6 +3,7 @@
 #include "audio/audio.hpp"
 #include "physics/physics.hpp"
 #include "timing.hpp"
+#include "recording.hpp"
 #include <deque>
 
 namespace ifscape {
@@ -41,12 +42,15 @@ public:
     Context& context() { return live_->ctx; }
     const Context& context() const { return live_->ctx; }
     Json inspect() const;
+    void beginRecording();
+    Json recording() const;
     Json replay(const Json& script,const fs::path& output);
     Json control(const Json& step,const fs::path& output={});
     Json released() const;
 private:
     Paths paths_;
     GraphicsFactory renderer_;
+    std::unique_ptr<Recording> recording_;
     std::unique_ptr<Session> live_;
     Saves saves_;
     FixedClock clock_;

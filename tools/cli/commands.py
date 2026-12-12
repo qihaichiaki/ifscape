@@ -9,7 +9,7 @@ import time
 import webbrowser
 
 from .package import package
-from .project import ROOT, Problem, Project, build, new_project, projects, write_json
+from .project import ROOT, Problem, Project, build, new_project, projects, recording_path, write_json
 from .replay import compose, lookup, needs_render
 from .runner import execute
 from .validate import validate
@@ -20,11 +20,15 @@ def _interactive(args, project: Project, binary: Path, emit):
     if args.platform == "windows":
         exe = binary / (project.id + ".exe")
         command = [str(exe), "--project", str(project.path), "--engine", str(ROOT / "engine" / "assets")]
+        info = {"executable": str(exe)}
+        if args.record:
+            info["recording"] = recording_path(args.record)
+            command += ["--record", info["recording"]]
         if args.detach:
             player = subprocess.Popen(command, cwd=binary, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-            return {"executable": str(exe), "pid": player.pid}
+            return {**info, "pid": player.pid}
         result = subprocess.run(command, cwd=binary, stdout=sys.stderr)
-        return {"ok": result.returncode == 0, "executable": str(exe), "exitCode": result.returncode}
+        return {**info, "ok": result.returncode == 0, "exitCode": result.returncode}
     with serve(binary, args.port) as url:
         opened = not args.no_open and webbrowser.open(url)
         emit({"ok": True, "project": project.id, "platform": "web", "url": url,
@@ -130,6 +134,8 @@ def dispatch(args, emit):
     interactive = args.command == "run" and not (args.script or args.frames is not None or args.headless
                                                  or args.scene or args.seed is not None or args.settings)
     if args.command == "run":
+        if args.record and (not interactive or args.platform != "windows"):
+            raise Problem("usage", "--record writes an interactive Windows session. For Web, append ?record=1 to the URL.")
         if args.detach and (not interactive or args.platform != "windows"):
             raise Problem("usage", "--detach is for interactive Windows games.")
         if (args.no_open or args.port or args.serve_seconds) and (not interactive or args.platform != "web"):

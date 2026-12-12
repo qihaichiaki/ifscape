@@ -24,6 +24,14 @@ try {
 - `--close` 触发正常退出，返回 `released`。同一个构建目录只跟踪一位开发玩家。其本地文件信箱在 `build/<id>/windows/live/<session>/`，使用原子改名，未开网络端口。超时不代表操作已撤销，先查询帧号再决定是否重发。
 - 开发玩家的存档保存在进程内。正常双击游戏或交互式 `run` 才会读写玩家存档。
 
+## 录制
+
+在 `live --start` 或交互式 Windows `run` 后加 `--record reports/local/play.json`。从第零帧开始录制，正常退出时写入未占用的新 JSON 路径。Web 交互页用 `?record=1`，F9 下载，或读取 `window.ifscape.recording()`。`?test=1` 优先于录制模式。两端录制时都使用空的隔离存档，不写入个人进度。
+
+文件含初始场景、种子、`recordedWith`、累计 `recordedTicks` 和 `steps`。只记录传给游戏的输入，包括同一帧内的多次指针移动、滚轮和失焦清空。连续逻辑帧折叠为 `advance`。调试暂停期间的墙钟等待、查询、截图、断言及结束命令不会成为游戏输入。显式控制中的 `set`、`scene`、`reset` 和 `reload` 会保留。重置后当前帧号可能小于累计帧数。录制保存在内存中，长时间游玩应分段录制。
+
+复现时要使用相同的代码和资源。热替换的文件内容、渲染刷新率、音频采样时刻和操作系统状态不会写进回放。玩家自定义输入可能带有个人信息，共享前请检查文件。
+
 ## WebGL 2
 
 `python ifscape.py run tide -p web` 在回环地址打开网页。在地址末尾添加 `?test=1` 并刷新可禁止自动计时并隔离玩家存档。等 `window.ifscape` 就绪后执行以下 JavaScript。

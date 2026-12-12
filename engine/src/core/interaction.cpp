@@ -1,4 +1,5 @@
 #include <ifscape/ifscape.hpp>
+#include "recording.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -35,8 +36,15 @@ void Input::set(Keys& keys,std::string_view name,bool down) {
     key.held = down;
     (down ? key.pressed : key.released) = true;
 }
-void Input::key(std::string_view name,bool down) { set(keys_,name,down); }
-void Input::button(std::string_view name,bool down) { set(buttons_,name,down); }
+void Input::key(std::string_view name,bool down) {
+    if (recording_ && down!=held(name)) recording_->push({{"op","key"},{"key",std::string(name)},{"down",down}});
+    set(keys_,name,down);
+}
+void Input::button(std::string_view name,bool down) {
+    if (recording_ && down!=mouseHeld(name))
+        recording_->push({{"op","mouse"},{"x",mouse.x},{"y",mouse.y},{"button",std::string(name)},{"down",down}});
+    set(buttons_,name,down);
+}
 bool Input::held(std::string_view k) const { return read(keys_,k).held; }
 bool Input::pressed(std::string_view k) const { return read(keys_,k).pressed; }
 bool Input::released(std::string_view k) const { return read(keys_,k).released; }
@@ -45,10 +53,15 @@ bool Input::mousePressed(std::string_view k) const { return read(buttons_,k).pre
 bool Input::mouseReleased(std::string_view k) const { return read(buttons_,k).released; }
 Vec2 Input::drag(std::string_view k) const { return read(buttons_,k).motion; }
 void Input::move(Vec2 point) {
+    if (recording_ && point!=mouse) recording_->push({{"op","mouse"},{"x",point.x},{"y",point.y}});
     const auto movement=point-mouse;
     for (auto& [name,button]:buttons_) if (button.held) button.motion+=movement;
     delta+=movement;
     mouse=point;
+}
+void Input::scroll(float distance) {
+    if (recording_ && distance!=0) recording_->push({{"op","mouse"},{"x",mouse.x},{"y",mouse.y},{"wheel",distance}});
+    wheel+=distance;
 }
 Json Input::toJson() const {
     Json result={{"mouse",{mouse.x,mouse.y}},{"delta",{delta.x,delta.y}},{"wheel",wheel},
@@ -69,6 +82,7 @@ void Input::endFrame() {
     delta = Vec2(0); wheel = 0;
 }
 void Input::clear() {
+    if (recording_) recording_->push({{"op","clear"}});
     keys_.clear(); buttons_.clear(); delta = Vec2(0); wheel = 0;
 }
 

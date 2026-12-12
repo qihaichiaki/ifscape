@@ -129,9 +129,12 @@ public:
     void key(std::string_view name, bool down);
     void button(std::string_view name, bool down);
     void move(Vec2 point);
+    void scroll(float distance);
     void endFrame();
     void clear();
 private:
+    friend class Runtime;
+    struct Recording* recording_ = nullptr;
     struct Key { bool held{}, pressed{}, released{}; Vec2 motion{0}; };
     using Keys = std::map<std::string,Key,std::less<>>;
     Keys keys_, buttons_;

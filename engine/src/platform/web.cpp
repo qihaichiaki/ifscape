@@ -10,6 +10,9 @@ std::unique_ptr<Runtime> runtime;
 bool testing=false;
 double last{};
 std::string output;
+Json commandJson(const char* text) {
+    return text?Json::parse(text):readJsonFile("/tmp/ifscape-command.json");
+}
 void resize() {
     int width{},height{};
     emscripten_get_canvas_element_size("#canvas",&width,&height);
@@ -42,6 +45,9 @@ extern "C" {
 EMSCRIPTEN_KEEPALIVE const char* ifscape_inspect() {
     return respond([]{ ready(); return runtime->inspect(); });
 }
+EMSCRIPTEN_KEEPALIVE const char* ifscape_recording() {
+    return respond([]{ return runtime->recording(); });
+}
 EMSCRIPTEN_KEEPALIVE const char* ifscape_stop() {
     return respond([]{
         runtime->stop();
@@ -52,7 +58,7 @@ EMSCRIPTEN_KEEPALIVE const char* ifscape_stop() {
 }
 EMSCRIPTEN_KEEPALIVE const char* ifscape_run(const char* script) {
     return respond([&]{
-        const auto commands=Json::parse(script);
+        const auto commands=commandJson(script);
         resize();
         if (!testing) {
             // A console replay on the ordinary player must not save test progress
@@ -83,7 +89,7 @@ EMSCRIPTEN_KEEPALIVE const char* ifscape_run(const char* script) {
 EMSCRIPTEN_KEEPALIVE const char* ifscape_control(const char* command) {
     return respond([&]{
         ready(); resize();
-        const auto op=Json::parse(command);
+        const auto op=commandJson(command);
         auto report=runtime->control(op);
         if (testing && runtime->active() && op.value("op","")!="capture") runtime->present();
         last=0;
@@ -105,7 +111,7 @@ EMSCRIPTEN_KEEPALIVE void ifscape_input(int kind,const char* key,double a,double
         } else if (kind==2) {
             input.clear();
         } else if (kind==3) {
-            input.wheel+=float(a);
+            input.scroll(float(a));
         }
     } catch (const std::exception& e) { error(e.what()); }
 }
@@ -125,10 +131,12 @@ int main() {
         if (gl<=0 || emscripten_webgl_make_context_current(gl)!=EMSCRIPTEN_RESULT_SUCCESS)
             throw std::runtime_error("WebGL 2 unavailable");
         testing=EM_ASM_INT({ return Module.testing?1:0; })!=0;
-        runtime=std::make_unique<Runtime>(Paths{"/data"},render::createRenderer,testing);
+        const bool recording=!testing && EM_ASM_INT({ return Module.recording?1:0; })!=0;
+        runtime=std::make_unique<Runtime>(Paths{"/data"},render::createRenderer,testing||recording);
         resize();
         if (!testing) {
             runtime->start();
+            if (recording) runtime->beginRecording();
             runtime->present();
             emscripten_request_animation_frame_loop(frame,nullptr);
         }

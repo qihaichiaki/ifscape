@@ -139,6 +139,23 @@ void runtimeTests() {
     scene["name"]="other";
     writeJsonFile(base/"second.json",scene);
     Runtime app({base},GraphicsFactory{},true);
+    app.start("scenes/demo.json",91);
+    app.beginRecording();
+    app.context().input.key("A",true);
+    app.tick(); app.tick();
+    app.context().input.move({3,6});
+    app.context().input.button("LEFT",true);
+    app.context().input.scroll(2);
+    app.tick();
+    app.context().input.clear();
+    app.tick();
+    auto captured=app.inspect(), trace=app.recording();
+    check(trace["recordedTicks"]==4 && trace["steps"][1]["frames"]==2,"compress recorded steps");
+    auto playback=app.replay(trace,base);
+    check(playback["ok"]==true && playback["final"]["state"]==captured["state"] &&
+          playback["final"]["entities"]==captured["entities"] &&
+          playback["final"]["input"]==captured["input"],"play recorded events");
+    rejects([&]{ app.recording(); },"recording opt-in");
     auto script=Json::parse(R"({"seed":0,"steps":[
       {"op":"pause","value":true},{"op":"advance","frames":66},{"op":"assert","path":"/frame","eq":0},
       {"op":"set","path":"/config/step","value":5},

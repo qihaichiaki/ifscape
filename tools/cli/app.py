@@ -74,6 +74,7 @@ def parser():
             sub.add_argument("--dest", default=str(ROOT / "dist"), help="parent directory for local releases")
             continue
         if name == "run":
+            sub.add_argument("--record", metavar="NEW.json", help="Record interactive Windows game inputs with isolated saves")
             sub.add_argument("--detach", action="store_true", help="launch the interactive Windows game and return its pid")
             sub.add_argument("--no-open", action="store_true", help="serve Web locally without opening a browser")
             sub.add_argument("--port", type=_integer(0, 65535), default=0, help="Web loopback port, 0 chooses a free port")

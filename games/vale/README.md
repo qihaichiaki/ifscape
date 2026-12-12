@@ -4,7 +4,9 @@
 
 ## 第一次出发
 
-从仓库根目录运行 `python ifscape.py run vale` 启动 Windows 版，或用 `python ifscape.py run vale -p web` 在浏览器体验。Web 版首次点击或按键后开启声音。已构建的静态站点通过 HTTP 访问。
+Windows 包解压后，保持 `vale.exe` 和 `data` 文件夹相邻，双击 `vale.exe` 即可出发。Web 包解压后通过静态 HTTP 服务器访问 `index.html`，首次点击或按键后开启声音。
+
+在源码仓库中，运行 `python ifscape.py run vale` 启动 Windows 版，或用 `python ifscape.py run vale -p web` 在浏览器体验。
 
 1. 按 Enter 启程。沿路走到中央圆形广场，沿三条木桥分别去往西侧的枫铃、北侧的雪铃和东侧的潮铃。
 2. 在塔前按 E 敲铃，次序由你决定。小地图上的勾表示风声已收集。重复敲同一座塔可以再听一次。
@@ -45,7 +47,9 @@ python ifscape.py screenshot vale --script shortcut.json --out reports/local/val
 | [shortcut](tests/shortcut.json) | 离桥滑翔，飞越空隙并落在东岛 |
 | [lookout](tests/lookout.json) | 桥头镜距、贴塔环视、回正、低垂松枝 |
 | [wind](tests/wind.json) | 鼠标菜单、暂停冻结、隐藏按钮、滑翔恢复、静音、云朵救援 |
+| [drag](tests/drag.json) | 同一逻辑帧内完成右键按下、转向和松开，检查镜头角度 |
 | [visual/album](tests/visual/album.json) | 骨骼和阴影绘制统计、六种界面和场景截图。`vale_vista` 展示无界面的雪岛航线 |
+| [stress](tests/stress.py) | 生成长时间操作、跌落、救援和重开的回放。发行验收脚本会自动执行 |
 
 `/state` 提供阶段、用时、铃序、金羽、风力、救援、动画等游戏数据。`/entities/player` 是物理主体，`/entities/courier` 是子级蒙皮角色，`/camera3d` 记录相机，`/contacts` 记录碰撞，`/resources/gpu/stage` 记录有图形环境时的网格与骨骼统计。摄影机状态和塔前互动可从 [lookout](tests/lookout.json) 的两个命名快照比较。
 
