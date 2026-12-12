@@ -59,3 +59,4 @@ M0 至 M10 已完成本机验收。发布标签为本地 `v0.1.0`，可核查 [1
 - 完成 [实机循环](reports/v0.1.0/realtime.json)、[性能测试](reports/v0.1.0/PERFORMANCE.md) 和 [原生与 Web 合集](reports/v0.1.0/showcase.json) 复测。桌面实际窗口和 Chrome、Edge 无头浏览器均可运行。下一步优先扩大硬件覆盖。
 - 干净构建 4 个游戏目标和 1 个原生启动器，两个原生目标各通过 87 项核心检查。41 个 Python 工具测试通过。从 Git 导出的源码重新安装本地依赖，在关闭 pip 索引、限制外部代理的子进程中重建四个目标，以正常输入全部通关。[构建](reports/v0.1.0/build.json) · [恢复](reports/v0.1.0/devkit.json)
 - [复测手册](docs/TESTING.md) 包含独立验证流程。`tools/export.py` 根据提交校验 72 张原始 PNG 和已经过实测的 ZIP，生成源码、离线报告和散列清单。
+- 归档复检发现 Git 单独导出报告子树时，Windows 自动换行使四份录制 JSON 比原记录长，重新核验离线报告时被拒绝。导出命令现局部关闭该转换，并逐文件比对两份 ZIP 内的发行证据。系统与仓库的 Git 设置保持不变。

@@ -72,6 +72,16 @@ def check_media():
     return len(expected)
 
 
+def check_report_bytes(path, prefix, reports):
+    """Both exports must preserve the original recordings, including their line endings."""
+    files = {p.relative_to(reports).as_posix(): p for p in reports.rglob("*") if p.is_file()}
+    with zipfile.ZipFile(path) as archive:
+        names = {p.removeprefix(prefix) for p in archive.namelist() if p.startswith(prefix) and not p.endswith("/")}
+        ensure(names == files.keys(), f"Different evidence inventory: {names ^ files.keys()}")
+        for name, source in files.items():
+            ensure(archive.read(prefix + name) == source.read_bytes(), f"Evidence changed in {path.name}: {name}")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ref", default="HEAD", help="the checked out, committed revision")
@@ -104,13 +114,17 @@ def main():
              ("index.html", "games.json", "benchmark.json", "screenshots/web/tide_vista.png")),
         ):
             path = work / f"{prefix}-{name}.zip"
-            git("archive", "--format=zip", "--mtime=" + timestamp, "--prefix=" + root + "/",
+            # A subtree archive cannot see the repository's top-level .gitattributes.
+            # Suppress inherited CRLF conversion for this command only.
+            git("-c", "core.autocrlf=false", "archive", "--format=zip", "--mtime=" + timestamp, "--prefix=" + root + "/",
                 "--output=" + str(path), ref)
             digest, members = check_archive(path)
             ensure(all(root + "/" + f in members for f in required), f"Missing {name} entries")
             ensure(not any(p.startswith(tuple(root + "/" + d + "/" for d in
                                                (".git", ".tools", ".deps", "build", "dist", "reports/local")))
                            for p in members), "Unexpected development outputs")
+            report_path = "reports/v" + VERSION + "/" if name == "Source" else ""
+            check_report_bytes(path, root + "/" + report_path, reports)
             install(path, dest / path.name)
             ensure(sha256(dest / path.name) == digest, path.name)
             verified[path.name] = digest
