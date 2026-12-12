@@ -9,6 +9,7 @@ from tools.cli import art
 from tools.cli.project import ROOT, Problem, Project, build, read_object, scratch_dir, write_json
 sys.path.insert(0, str(ROOT / ".tools/python"))
 from PIL import Image
+from tools.ifscape_art import Mesh, Rig, BinaryScene
 
 
 class ImportTests(unittest.TestCase):
@@ -49,6 +50,52 @@ class ImportTests(unittest.TestCase):
             write_json(path, {"asset": {"version": "2.0"}, **fields})
             with self.assertRaises(Problem):
                 art.describe(path)
+
+    def test_reusable_geometry_and_clip(self):
+        rig = Rig()
+        root = rig.bone("pivot", (0, 0, 0))
+        lid = rig.bone("lid", (1, 2, 0), root)
+        rig.channel("open", lid, "rotation", [0, .5, 1], [(0, 0, 0), (0, 0, 30), (0, 0, 80)])
+        mesh = Mesh("box")
+        mesh.box((0, 1, 0), (2, 2, 1), "ee7722")
+        mesh.mat, mesh.joint = "wood", lid
+        mesh.box((0, 2, 0), (2, .14, 1), "ffee88")
+        asset = self.assets / "box.glb"
+        scene = BinaryScene(mesh, materials={"wood": {"roughness": .82}}, rig=rig)
+        asset.write_bytes(scene.bytes())
+        description = art.describe(asset)
+        self.assertEqual(description["joints"], [2])
+        self.assertEqual(description["triangles"], 24)
+        self.assertIn("open", description["animations"])
+        self.assertEqual(description["materials"], 2)
+        self.assertEqual(scene.bytes(), asset.read_bytes())
+
+    def test_invalid_bones_and_samples(self):
+        rig = Rig()
+        with self.assertRaises(ValueError):
+            rig.bone("orphan", (0, 0, 0), 0)
+        root = rig.bone("root", (0, 0, 0))
+        for times in ([1, .1], [0, 0], [0, float("inf")], [-1, 1], [0]):
+            with self.subTest(times=times), self.assertRaises(ValueError):
+                rig.channel("run", root, "translation", times, [(0, 0, 0), (1, 2, 3)])
+        rig.channel("run", root, "translation", [0, 1], [(0, 0, 0), (1, 2, 3)])
+        with self.assertRaises(ValueError):
+            rig.channel("run", root, "translation", [0], [(1, 0, 0)])
+        for i in range(1, 64):
+            rig.bone(str(i), (0, 1, 0), root)
+        with self.assertRaises(ValueError):
+            rig.bone("overflow", (1, 1, 0), root)
+
+    def test_incomplete_mesh_and_invalid_material(self):
+        mesh = Mesh("new")
+        with self.assertRaises(ValueError):
+            BinaryScene(mesh)
+        mesh.mat = "jade"
+        mesh.box((0, 1, 0), (2, 2, 1), "33aa9d")
+        with self.assertRaisesRegex(ValueError, "jade"):
+            BinaryScene(mesh)
+        with self.assertRaisesRegex(ValueError, "joint"):
+            BinaryScene(mesh, materials={"jade": {"roughness": .7}}, rig=Rig())
 
     def test_row_major_sprite_metadata(self):
         files = [self.icons / (name + ".png") for name in ("heart", "gem", "dash")]
