@@ -6,12 +6,14 @@ from statistics import median
 import tempfile
 from host import require, ROOT
 from package_support import DIST, VERSION, GAMES, PLATFORMS, game, extract, now, run
-from tools.cli.project import scratch_dir, read_object, write_json
+from tools.cli.project import Project, scratch_dir, read_object, write_json
 
 
 def route(project):
     if project.id == "tide":
         return read_object(project.path / "tests/visual/reef.json")
+    if project.id == "lumenrelay":
+        return {"steps": [{"op": "tap", "key": "H"}, {"op": "tap", "key": "SPACE"}]}
     # Idle at the island junction after a short walk. Keep the current camera and world live.
     return {"seed": 81427, "steps": [
         {"op": "tap", "key": "ENTER"},
@@ -23,6 +25,9 @@ def route(project):
 def measure(project, platform, folder, render, runs):
     data = route(project)
     start_playing = {"op": "assert", "path": "/state/phase", "eq": "playing"}
+    puzzle = project.id == "lumenrelay"
+    if puzzle:
+        start_playing = {"op": "assert", "path": "/state/lit", "eq": 3}
     data["steps"].extend([start_playing, {"op": "benchmark", "frames": 900 if render else 6000,
                                          "warmup": 120, "render": render}, start_playing])
     samples = []
@@ -30,7 +35,8 @@ def measure(project, platform, folder, render, runs):
         report = run(project, platform, folder, data, folder.parent / "benchmark", render)
         final = report["final"]
         stats = report["benchmark"]
-        require(stats["meanMs"] > 0 and final["particles"] >= 0 and final["performance"]["bodies"] > 0,
+        active = final["state"]["turns"] == 1 if puzzle else final["performance"]["bodies"] > 0
+        require(stats["meanMs"] > 0 and final["particles"] >= 0 and active,
                 "No measured gameplay")
         if render:
             require(final["performance"]["renderedFrames"] == stats["frames"] + stats["warmup"]
@@ -47,7 +53,8 @@ def measure(project, platform, folder, render, runs):
         "final": {"memory": final["performance"], "gpu": gpu, "files": final["resources"]["count"],
                   "assetBytes": final["resources"]["bytes"], "audioBytes": final["audio"]["decodedBytes"],
                   "entities": len(final["entities"]), "particles": final["particles"],
-                  "frame": final["frame"], "phase": final["state"]["phase"]}, "released": report["released"],
+                  "frame": final["frame"], **({"level": final["state"]["level"]} if puzzle else
+                                              {"phase": final["state"]["phase"]})}, "released": report["released"],
         "browser": report.get("browser", {}).get("version"),
     }
 
@@ -57,19 +64,25 @@ def main():
     parser.add_argument("--dist", type=Path, default=DIST)
     parser.add_argument("--reports", type=Path, default=ROOT / "reports/local/release")
     parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--lumen", type=Path, help="also benchmark the external LumenRelay game")
     args = parser.parse_args()
     require(args.runs > 0, "Need at least one measurement")
     evidence = {"version": VERSION, "startedUtc": now(), "runs": args.runs, "players": {},
                 "viewport": [1280, 720], "rendererScope": "fixed tick + draw + glFinish, no swap or RAF"}
     with tempfile.TemporaryDirectory(prefix="benchmark-", dir=scratch_dir()) as tmp:
-        for name in GAMES:
+        projects = [game(name) for name in GAMES]
+        if args.lumen:
+            projects.append(Project.load(str(args.lumen)))
+            require(projects[-1].id == "lumenrelay", "Expected LumenRelay")
+        for project in projects:
+            name = project.id
             for platform in PLATFORMS:
                 key = name + "-" + platform
                 folder = Path(tmp) / key
                 current = evidence["players"][key] = extract(args.dist, key, folder)
                 for render in (False, True):
                     label = "render" if render else "logic"
-                    result = current[label] = measure(game(name), platform, folder, render, args.runs)
+                    result = current[label] = measure(project, platform, folder, render, args.runs)
                     print(key, label, round(result["medianMs"], 5), "ms, p95",
                           round(result["medianP95Ms"], 5), "ms", flush=True)
     evidence.update(ok=True, finishedUtc=now())
