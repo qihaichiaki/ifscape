@@ -94,6 +94,14 @@ EMSCRIPTEN_KEEPALIVE const char* ifscape_control(const char* command) {
     return respond([&]{
         ready(); resize();
         const auto op=commandJson(command);
+#ifdef IFSCAPE_DEV
+        if (testing && op.value("op","")=="observe") return runtime->observe(op);
+        if (testing && op.value("op","")=="replayTo") {
+            auto result=runtime->replay(op.at("script"),{});
+            if (runtime->active()) runtime->present();
+            return result;
+        }
+#endif
         auto report=runtime->control(op);
         if (testing && runtime->active() && op.value("op","")!="capture") {
             try { runtime->present(); }

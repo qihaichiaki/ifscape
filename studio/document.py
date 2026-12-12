@@ -4,14 +4,14 @@ from __future__ import annotations
 from copy import deepcopy
 from dataclasses import dataclass
 import hashlib
-import json
-from pathlib import Path
 from typing import Any
 
 from tools.cli.identity import fingerprint
 from tools.cli.locations import linked
 from tools.cli.project import Project, Problem, parse_object
 from tools.cli.validate import Check, merge, vector
+from . import writeback
+from .transforms import world_fields, to_local
 
 ZERO = [0, 0, 0]
 DEFAULTS = {"position": ZERO, "rotation": ZERO, "scale": [1, 1, 1], "visible": True}
@@ -63,6 +63,7 @@ class Document:
         self.redo: list[Action] = []
         self.overrides: dict[str, Any] = {}
         self.saved_changes = []
+        self.persisted = {}
         self.read()
 
     def read(self):
@@ -71,6 +72,8 @@ class Document:
                     and file.stat().st_nlink == 1, "请选择独立工程副本。", "invalid_source", file=file.name)
         self.raw = {name: path.read_bytes() for name, path in self.files.items()}
         self.source = {name: parse_object(data, name) for name, data in self.raw.items()}
+        self.first = self.source
+        self.first_raw = self.raw
         self.hashes = {name: sha(data) for name, data in self.raw.items()}
         self.baseline = fingerprint(self.hashes)
         self.check(self.source)
@@ -90,6 +93,8 @@ class Document:
     def fields(self, docs):
         scene = docs[self.scene]
         view = {name: merge(value, scene.get(name, {})) for name, value in CAMERAS.items()}
+        if "center" not in scene.get("camera2d", {}):
+            view["camera2d"]["center"] = [docs["game.json"][k] / 2 for k in ("width", "height")]
         objects = {key: {**DEFAULTS, **item} for key, item in self.expanded(scene).items()}
         return {**view, "entities": objects, "config": docs["game.json"].get("config", {}),
                 "environment": scene.get("environment", {})}
@@ -114,15 +119,20 @@ class Document:
             return obj, fields[-1], obj[fields[-1]], "game.json"
         if category in CAMERAS and len(fields) == 2 and fields[1] in CAMERAS[category]:
             obj = scene.setdefault(category, {})
-            return obj, fields[1], obj.get(fields[1], CAMERAS[category][fields[1]]), self.scene
+            default = CAMERAS[category][fields[1]]
+            if category == "camera2d" and fields[1] == "center":
+                default = [docs["game.json"][k] / 2 for k in ("width", "height")]
+            return obj, fields[1], obj.get(fields[1], default), self.scene
         if category == "environment" and len(fields) == 2 and fields[1] in scene.get(category, {}):
             obj = scene[category]
             return obj, fields[1], obj[fields[1]], self.scene
         raise Problem("read_only", "脚本状态、动态对象和生成资源只读。请修改来源。", path=path)
 
     def materialize(self, overrides):
-        docs = deepcopy(self.source)
-        for path, value in overrides.items():
+        docs = deepcopy(self.first)
+        for path, value in {**self.persisted, **overrides}.items():
+            if value == self.target(path, deepcopy(self.first))[2]:
+                continue
             obj, key, original, _ = self.target(path, docs)
             require(valid_value(value, original), "字段类型或范围无效。", path=path)
             if key == "scale" and path.startswith("/entities/"):
@@ -150,10 +160,19 @@ class Document:
                 after.pop(path, None)
                 continue
             require("value" in change and valid_value(change["value"], old), "请检查数据类型和长度。", path=path)
-            if change["value"] == old:
+            value = change["value"]
+            space = change.get("space", args.get("space", "local"))
+            require(space in ("world", "local"), "坐标系无效。")
+            if space == "world":
+                fields = split(path)
+                require(len(fields) == 3 and fields[0] == "entities" and fields[2] in ("position", "rotation", "scale"),
+                        "只有变换支持世界坐标。")
+                entities = self.fields(self.materialize(after))["entities"]
+                value = [round(x, 8) for x in to_local(entities, fields[1], fields[2], value)]
+            if value == old:
                 after.pop(path, None)
             else:
-                after[path] = deepcopy(change["value"])
+                after[path] = deepcopy(value)
         label = args.get("label", rows[0]["path"])
         require(isinstance(label, str) and len(label) <= 256, "修改名称过长。")
         if after != self.overrides:
@@ -176,8 +195,39 @@ class Document:
             result.append({"path": path, "file": file, "before": old, "value": value})
         return result
 
+    def preview(self):
+        return {name: writeback.patched(raw, self.first[name], self.docs[name])
+                for name, raw in self.first_raw.items()}
+
+    def save(self, stamp, actor):
+        after = self.preview()
+        identity, receipt = writeback.commit(self, stamp, after, actor)
+        # Rebase undo and redo onto the new disk revision. Going back across
+        # a save restores inherited values as inherited, without flattening.
+        def rebase(data):
+            result = {}
+            for path in data.keys() | self.overrides.keys():
+                old = self.target(path, deepcopy(self.source))[2]
+                value = data.get(path, old)
+                if value != self.overrides.get(path, old):
+                    result[path] = value
+            return result
+
+        for action in (*self.undo, *self.redo):
+            action.before, action.after = rebase(action.before), rebase(action.after)
+        self.persisted.update(self.overrides)
+        self.saved_changes = receipt["changes"]
+        self.raw = after
+        self.hashes = {k: sha(b) for k, b in after.items()}
+        self.source = self.docs
+        self.baseline = fingerprint(self.hashes)
+        self.replace({})
+        return identity, receipt
+
     def packet(self):
-        return {"source": self.fields(self.source), "values": self.current,
+        source = self.fields(self.source)
+        return {"source": source, "values": self.current,
+                "world": world_fields(self.current["entities"]), "originalWorld": world_fields(source["entities"]),
                 "files": self.docs, "hashes": self.hashes, "content": self.content, "changes": self.diff(),
                 "history": [{"label": a.label, "actor": a.actor} for a in self.undo],
                 "redo": len(self.redo), "saved": self.saved_changes}

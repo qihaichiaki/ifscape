@@ -73,12 +73,12 @@ export class Panels{
   toggle(id){
     this.collapsed.has(id)?this.collapsed.delete(id):this.collapsed.add(id);this.tree();
   }
-  field(path,label,value,source,unit=''){
+  field(path,label,value,source,unit='',space='local'){
     const changed=JSON.stringify(value)!==JSON.stringify(source),escPath=esc(path);
     const input=(v,i)=>{
       const type=typeof v==='number'?'number':typeof v==='boolean'?'checkbox':'text';
       const attr=type==='checkbox'?(v?'checked':''):`value="${esc(num(v))}"`;
-      return `<label class="component ${i!=null?'axis-'+i:''}">${i!=null?'<span>'+'XYZW'[i]+'</span>':''}<input data-path="${escPath}" aria-label="${esc(label+(i==null?'':' '+'XYZW'[i]))}" ${i!=null?'data-index="'+i+'"':''} title="${esc(path)} · 源值 ${esc(JSON.stringify(source))}" type="${type}" ${attr} step="any" autocomplete="off"></label>`;
+      return `<label class="component ${i!=null?'axis-'+i:''}">${i!=null?'<span>'+'XYZW'[i]+'</span>':''}<input data-space="${space}" data-path="${escPath}" aria-label="${esc(label+(i==null?'':' '+'XYZW'[i]))}" ${i!=null?'data-index="'+i+'"':''} title="${esc(path)} · 源值 ${esc(JSON.stringify(source))}" type="${type}" ${attr} step="any" autocomplete="off"></label>`;
     };
     return `<div class="field ${changed?'modified':''}"><span class="field-label" title="${escPath}">${esc(label)}${esc(unit)}</span><div class="components">${Array.isArray(value)?value.map(input).join(''):input(value)}</div>${btn('restore:'+path,'reset','恢复源值','','restore',changed?'':'disabled')}</div>`;
   }
@@ -88,30 +88,55 @@ export class Panels{
       input.value=input.defaultValue;this.app.toast('请填写有效数值。',true);return;
     }
     let value=input.type==='number'?input.valueAsNumber:input.type==='checkbox'?input.checked:input.value;
-    if(input.dataset.index!==undefined)value=$$('input',input.closest('.components')).map(c=>c.valueAsNumber);
-    const path=input.dataset.path;
-    this.app.op('edit',{path,value,label:(propNames[path.split('/').at(-1)]||path.split('/').at(-1))+' · '+(this.app.state.selection||'场景')});
+    const path=input.dataset.path,space=input.dataset.space;
+    if(input.dataset.index!==undefined){
+      const doc=this.app.state.document;
+      const values=space==='world'?doc.world[this.app.state.selection][path.split('/').at(-1)]:
+        path.split('/').slice(1).reduce((v,k)=>v[k.replace(/~1/g,'/').replace(/~0/g,'~')],doc.values);
+      value=values.map((v,i)=>i===+input.dataset.index?value:v);
+    }
+    this.app.op('edit',{path,value,space,label:(propNames[path.split('/').at(-1)]||path.split('/').at(-1))+' · '+(this.app.state.selection||'场景')});
   }
   inspector(){
     const panel=this.roots.get('inspector'),s=this.app.state,doc=s.document,game=doc.files['game.json'];
     const id=s.selection,e=doc.values.entities[id],src=doc.source.entities[id];
     const runtime=this.app.player?.last;
     const scene=doc.files[game.scene];
-    const title=e?(e.properties?.name||id):scene.name;
+    const title=e?(e.properties?.name||id):id||scene.name;
     const objectKind=e?(e.mesh?'网格':e.sprite?'精灵':'空对象'):'场景';
     const group=(title,ic,body)=>`<details class="property" open><summary>${icon('down',13)}${icon(ic,15)} ${title}</summary><div class="section">${body}</div></details>`;
     let html=`<div class="object-head"><span class="object-icon">${icon(e?.mesh?'cube':e?.sprite?'image':'scene',20)}</span><div class="clip"><strong class="clip" title="${esc(title)}">${esc(title)}</strong><small class="clip">${objectKind} · ${esc(id||game.scene)}</small></div>${e?.prefab?'<span class="tag push" title="预制体">'+esc(e.prefab)+'</span>':''}</div>`;
     if(e){
-      const fields=['position','rotation','scale','visible'].map(k=>this.field('/entities/'+ptr(id)+'/'+k,propNames[k],e[k],src[k],k==='rotation'?' °':'')).join('');
-      html+=group('变换','axis',fields+'<div class="hint">本地坐标 · 精确输入后按 Enter 预览</div>');
+      const global=s.view.space==='world';
+      const values=global?doc.world[id]:e,original=global?doc.originalWorld[id]:src;
+      const fields=['position','rotation','scale'].map(k=>this.field('/entities/'+ptr(id)+'/'+k,propNames[k],values[k],original[k],k==='rotation'?' °':'',s.view.space)).join('')+this.field('/entities/'+ptr(id)+'/visible','可见',e.visible,src.visible);
+      html+=group('变换','axis',fields+`<div class="hint">${global?'世界坐标':'局部坐标'} · Enter 预览 · Esc 取消</div><div id="driverHint" class="hint"></div>`);
       const res=e.sprite?.texture||e.mesh?.model;
       if(res)html+=group(objectKind,e.mesh?'cube':'image',`<div class="kv"><span>资源</span><span title="${esc(res)}">${esc(res.split('/').at(-1))}</span>${e.sprite?`<span>图层</span><span>${e.sprite.layer??0}</span><span>尺寸</span><span>${e.sprite.size?.join(' × ')??'自动'}</span>`:''}${e.parent?`<span>父级</span><span>${esc(e.parent)}</span>`:''}</div>`);
+    }else if(id){
+      html+=group('运行时对象','info','由游戏动态生成。请从脚本或玩法代码修改，不能写回场景。');
     }else{
       html+=group('场景信息','scene',`<div class="kv"><span>设计分辨率</span><span>${game.width} × ${game.height}</span><span>种子</span><span>${game.seed??0}</span><span>入口</span><span>${esc(game.script?.split('/').at(-1)||'C++')}</span><span>对象</span><span>${scene.entities.length}</span></div>`);
     }
-    const config=Object.entries(doc.values.config).filter(([,v])=>v!=null&&typeof v!=='object');
-    if(config.length)html+=group('玩法参数','inspector',config.map(([k,v])=>this.field('/config/'+ptr(k),propNames[k]||k,v,doc.source.config[k])).join('')+
-      '<div class="hint">来自 game.json · 修改后从开局预览</div>');
+    const config=[];
+    const params=(vals,source,path)=>Object.entries(vals).forEach(([k,v])=>{
+      if(v===null)return;
+      const p=path+'/'+ptr(k);
+      if(Array.isArray(v)&&(!v.every(Number.isFinite)||v.length>4||!v.length))return;
+      if(!Array.isArray(v)&&typeof v==='object')params(v,source[k],p);
+      else config.push(this.field(p,game.studio?.parameters?.[p]?.label||propNames[k]||k,v,source[k]));
+    });
+    params(doc.values.config,doc.source.config,'/config');
+    if(config.length)html+=group('玩法参数','inspector',config.join('')+
+      '<div class="hint">来自 game.json · 修改后重载并预览开局</div>'+
+      (this.app.player.lastClip?btn('replay','loop','在当前修改下重播上次输入','重播上次输入 · '+this.app.player.lastClip.recordedTicks+' 步','replay-last'):''));
+    if(!id){
+      const camera='camera'+s.dimension;
+      const fields=Object.entries(doc.values[camera]).map(([k,v])=>this.field('/'+camera+'/'+k,k,v,doc.source[camera][k])).join('');
+      html+=group('游戏镜头','camera',fields+'<div class="hint">场景源值 · 运行时脚本可能接管镜头</div>');
+      const env=Object.entries(doc.values.environment).filter(([,v])=>typeof v!=='object'||Array.isArray(v));
+      if(env.length)html+=group('光照与环境','scene',env.map(([k,v])=>this.field('/environment/'+ptr(k),k,v,doc.source.environment[k])).join(''));
+    }
     html+=group('运行时','console','<div id="runtimeFields" class="kv"></div><pre id="linkedState"></pre>');
     const closed=$$('details',panel).filter(el=>!el.open).map(el=>el.querySelector('summary').textContent);
     panel.innerHTML=html;
@@ -125,6 +150,14 @@ export class Panels{
     this.lastRefresh=now;
     const inspector=this.roots.get('inspector'),fields=$('#runtimeFields',inspector);
     const e=r.entities[s.selection];
+    const driven=$('#driverHint',inspector);
+    if(driven){
+      const source=s.document.values.entities[s.selection];
+      const changes=e&&source?['position','rotation','scale','visible'].filter(k=>Array.isArray(e[k])?
+        e[k].some((v,i)=>Math.abs(v-source[k][i])>.0001):e[k]!==source[k]):[];
+      driven.textContent=!e?'对象已离开现场。':changes.length?'运行时已改变'+changes.map(k=>propNames[k]).join('、')+' · 请检查脚本、动画或物理。':'';
+      driven.hidden=!driven.textContent;
+    }
     if(fields){
       fields.innerHTML=e?`<span>世界位置</span><span>${e.worldPosition.map(num).join(' , ')}</span><span>可见</span><span>${e.visible?'是':'否'}</span>`:`<span>帧</span><span>${r.frame}</span><span>代次</span><span>${r.generation}</span>`;
       const sub=$('#linkedState',inspector);

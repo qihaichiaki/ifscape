@@ -42,3 +42,45 @@ python studio/tests/sessions.py "$games/ash" "$games/ashold" --reports "$reports
 ```
 
 首项检查实际画面、数据位置、交互、协作和分辨率。第二项需要两个同 ID 工程副本，检查跨副本拒绝和关掉工作台后 CLI 独立测试。已构建当前共创版时可加 `--reuse`。独立窗口可移动到另一块屏幕，物理多屏切换和系统选择器仍需实机操作核实。
+
+## 场景与编辑
+
+在「场景」中点实际像素或在层级树选对象。工具栏 Q 平移，W 移动，E 旋转，R 缩放。拖中心方块在屏幕平面移动或均匀缩放，拖轴或圆环做单轴修改。Ctrl 临时吸附，磁铁按钮持续吸附。右侧检查器改精确值，Enter 预览，Esc 取消，回转按钮恢复源值。工具栏可切局部和世界坐标。父级有非均匀缩放时，世界旋转按父子旋转合成，缩放为三个变换后轴长并保留局部符号。斜切无独立可写字段。
+
+- 滚轮缩放，中键或空格加左键平移，F 或双击聚焦。3D 用 Alt 加左键环绕。按住右键转向，WASD 飞行，Q 降 E 升，Shift 加速，Y 切换正交和透视。模型聚焦框按静态顶点范围估算，变形动画可能越过框。实际选取使用当帧绘制的可见几何。
+- 视口右上角的图层菜单可显示网格、坐标轴、碰撞体和玩家边界或视锥，单独隐藏对象和精灵图层。用书签保留不同观察角度。切到「并排」边玩边看。点「匹配当前玩家镜头」只改变观察位置，明确执行「将观察镜头应用到场景」才修改场景草稿。
+- 在检查器选择场景名可改相机或已有环境字段。检查器区分场景源值、草稿和实际运行值。游戏脚本、物理和动画可以接管已调整字段。动态创建的对象和生成资源不能直接写回。对资源双击或单击可查看引用和来源。可在 `game.json` 的 `studio.parameters` 中以 `/config/参数名` 为键、含 `label` 的对象为值设置名称。
+- 参数改动重新载入开局。先试玩一段，暂停并调参，然后点「重播上次输入」复查先前结果。Ctrl + S 先显示差异。确认后写入场景或 game.json，保留无关字段和预制体继承，备份和记录位于个人工作台的 `history` 目录。保存后重新打包需重新构建。写入前外部修改会使保存失败，草稿保留。打开另一会话核对后重新应用所需部分。多文件写入按文件原子替换，异常时核对后回滚，进程被强制终止时需按记录核对原件。
+
+### 结构化操作
+
+| 操作 | 参数和结果 |
+| --- | --- |
+| `select`、`tool` | `id` 选择场景对象。`name` 可取 `hand`、`move`、`rotate`、`scale`。 |
+| `view`、`bookmark`、`applyCamera` | `view` 按需传 `camera`、`mode`、`space`、`hidden`、`hiddenLayers` 或辅助层开关，空镜头恢复源视角。`bookmark` 传 `name`，可加 `remove: true`。`applyCamera` 明确将镜头加入草稿。 |
+| `pick` | `view` 取 `scene` 或 `game`。传设计像素 `point: [x,y]`，可选 `rect: [x,y,w,h]`，返回实际可见 ID、表面、范围和覆盖量。 |
+| `play`、`pause`、`step`、`stop`、`drive`、`replay` | `step` 传 `frames`，`drive` 传 `steps`，只收 `key`、`mouse`、`clear`、`advance`。停止保留草稿，`discard` 明确丢弃。调参后 `replay` 复查上段输入。 |
+| `edit`、`undo`、`redo` | 单项传 `path` 和 `value`，或用 `restore: true` 复原。成组传 `changes` 数组及 `label`。路径用 `/entities/对象ID/position` 等，默认局部，变换可传 `space: "world"`。 |
+| `diff`、`save` | 先读回 `state` 检查 `changes`、`stamp`、`content` 和 `runtimeContent`。保存须传相同的 `stamp` 和 `content`，并按最新 `revision` 执行。 |
+
+离线编辑使用两次 `transaction`。第一步校验基线与范围，第二步显式传入相同修改和预览内容标识再落盘。下例只对指定的《云笺驿站》测试副本操作。
+
+```powershell
+$game = "$games/skyway"
+$source = python ifscape.py studio project $game --op state --json | ConvertFrom-Json
+$change = @{stamp=$source.stamp; changes=@(@{path="/config/speed";value=264})}
+$preview = $change | ConvertTo-Json -Depth 8 | python ifscape.py studio project $game --op transaction --args - --json | ConvertFrom-Json
+$preview.changes
+# 确定需要保存这批修改后执行
+$change.content = $preview.content
+$change.save = $true
+$change | ConvertTo-Json -Depth 8 | python ifscape.py studio project $game --op transaction --args - --json
+```
+
+```powershell
+python -m unittest discover -s studio/tests -v
+python studio/tests/input_observe.py --project "$games/skyway" --reports "$reports/input"
+python studio/tests/editing.py --skyway "$games/skyway" --ash "$games/ash" --work "$job/editing" --reports "$reports/editing"
+```
+
+最后一项使用新的 `--work`，自动另建可写副本与独立构建。覆盖暂停观察、真实拖动、精准调参后重播、保留或放弃、外部冲突、确认写回和重新构建。完成后按批次清理工作副本。

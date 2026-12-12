@@ -4,5 +4,5 @@
   "target": "ES2022",
   "runtime": {},
   "tests": { "playwright": "1.58.0" },
-  "entries": ["index.html", "mark.svg", "app.css", "app.js", "ui.js", "player.js", "docks.js", "panels.js"]
+  "entries": ["index.html", "mark.svg", "app.css", "app.js", "ui.js", "player.js", "docks.js", "panels.js", "scene.js", "guides.js", "geometry.js"]
 }

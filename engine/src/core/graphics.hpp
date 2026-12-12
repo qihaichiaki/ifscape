@@ -11,7 +11,12 @@ struct Viewport {
 
 #ifdef IFSCAPE_DEV
 // Empty id means no selectable entity. Coordinates are logical, top-left.
-struct Pick { std::string id; Rect bounds; };
+struct Pick {
+    std::string id;
+    Rect bounds;
+    Json surface = nullptr;
+    Json coverage = Json::array();
+};
 #endif
 
 // The simulation does not need a window, a GPU, or a renderer to exist.
@@ -21,7 +26,7 @@ struct Graphics {
     virtual void draw(const Context& ctx,int width,int height,bool finish) = 0;
     virtual Bytes capture() const = 0;
 #ifdef IFSCAPE_DEV
-    virtual Pick pick(const Context&,Vec2,int,int) { return {}; }
+    virtual Pick pick(const Context&,Vec2,int,int,std::optional<Rect> =std::nullopt) { return {}; }
     virtual void reviewImages(const Bytes&,const Bytes&) {}
 #endif
     virtual Json stats() const = 0;

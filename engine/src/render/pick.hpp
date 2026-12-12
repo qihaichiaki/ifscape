@@ -69,7 +69,7 @@ struct PickState {
 struct PickTarget {
     Framebuffer target;
     Image color;
-    std::optional<Image> depth;
+    std::optional<Image> depth,surface;
     int width,height;
     Bytes pixels;
 
@@ -84,7 +84,12 @@ struct PickTarget {
             glFramebufferTexture2D(GL_FRAMEBUFFER,point,GL_TEXTURE_2D,id,0);
         };
         attach(color.id(),GL_COLOR_ATTACHMENT0,GL_RGBA8,GL_RGBA,GL_UNSIGNED_BYTE);
-        if (three) attach(depth.emplace().id(),GL_DEPTH_ATTACHMENT,GL_DEPTH_COMPONENT24,GL_DEPTH_COMPONENT,GL_UNSIGNED_INT);
+        if (three) {
+            attach(depth.emplace().id(),GL_DEPTH_ATTACHMENT,GL_DEPTH_COMPONENT24,GL_DEPTH_COMPONENT,GL_UNSIGNED_INT);
+            attach(surface.emplace().id(),GL_COLOR_ATTACHMENT1,GL_RGBA8,GL_RGBA,GL_UNSIGNED_BYTE);
+            constexpr GLenum outputs[]{GL_COLOR_ATTACHMENT0,GL_COLOR_ATTACHMENT1};
+            glDrawBuffers(2,outputs);
+        }
         glBindTexture(GL_TEXTURE_2D,0);
         glDisable(GL_DITHER);
         glDisable(GL_SCISSOR_TEST);
@@ -97,7 +102,10 @@ struct PickTarget {
         constexpr GLfloat empty[]{0,0,0,0},farDepth[]{1};
         glDepthMask(GL_TRUE);
         glClearBufferfv(GL_COLOR,0,empty);
-        if (depth) glClearBufferfv(GL_DEPTH,0,farDepth);
+        if (depth) {
+            glClearBufferfv(GL_DEPTH,0,farDepth);
+            glClearBufferfv(GL_COLOR,1,empty);
+        }
     }
     uint32_t key(int x,int y,int stride) const {
         const auto* p=pixels.data()+(size_t(y)*stride+x)*4;
@@ -113,7 +121,35 @@ int samplePixel(float point,int size,int logical) {
     return std::clamp(int(std::abs(p-nearest)<=tolerance?nearest:p),0,size-1);
 }
 
-Pick pickVisible(const Context& c,Viewport v,Vec2 point,Stage* stage,Canvas& canvas) {
+// ID, depth, and candidate counts all refer to visible fragments. Never
+// infer a surface point from the object's origin, bounds or physics body.
+Json locate(const Context& c,const std::string& id,Viewport v,int x,int y,const uint8_t* depth) {
+    const auto& e=c.world.get(id);
+    const auto m=c.world.matrix(id);
+    const float u=(x+.5f)/v.width, t=(y+.5f)/v.height;
+    const Vec2 pixel(u*c.width,(1-t)*c.height);
+    Json result={{"sample",{pixel.x,pixel.y}}};
+    if (depth[3] && e.mesh) {
+        const double z=(depth[0]+256u*depth[1]+65536u*depth[2])/16777215.;
+        const auto vp=c.world.camera3d.matrix(float(c.width)/c.height);
+        const auto p=glm::inverse(glm::dmat4(vp))*glm::dvec4(2.*u-1,2.*t-1,2.*z-1,1);
+        if (std::abs(p.w)<1e-9 || !std::isfinite(p.w)) return nullptr;
+        const auto world=p/p.w;
+        const auto local=glm::inverse(glm::dmat4(m))*world;
+        result.update(Json{{"kind","mesh"},{"model",e.mesh->model},{"depth",z},
+                          {"world",{world.x,world.y,world.z}},{"local",{local.x,local.y,local.z}}});
+    } else if (e.sprite) {
+        const auto world=c.screenToWorld(pixel);
+        const glm::mat2 axes{Vec2(m[0]),Vec2(m[1])};
+        if (std::abs(glm::determinant(axes))<1e-10f) return nullptr;
+        const auto local=glm::inverse(axes)*(world-Vec2(m[3]));
+        result.update(Json{{"kind","sprite"},{"texture",e.sprite->texture},{"layer",e.sprite->layer},
+                          {"world",{world.x,world.y}},{"local",{local.x,local.y}}});
+    } else return nullptr;
+    return result;
+}
+
+Pick pickVisible(const Context& c,Viewport v,Vec2 point,Stage* stage,Canvas& canvas,std::optional<Rect> area) {
     PickPalette ids;
     std::vector<const std::string*> names{nullptr};
     for (const auto& [name,e]:c.world.entities()) {
@@ -135,7 +171,10 @@ Pick pickVisible(const Context& c,Viewport v,Vec2 point,Stage* stage,Canvas& can
     const int cols=(v.width-1)/target.width+1,rows=(v.height-1)/target.height+1;
     const int first=py/target.height*cols+px/target.width;
     int left=v.width,bottom=v.height,right=-1,top=-1;
+    Pick result;
     uint32_t selected=0;
+    std::vector<size_t> counts(names.size());
+    const float sx=float(c.width)/v.width,sy=float(c.height)/v.height;
     for (int i=0;i<cols*rows;++i) {
         const int tile=(first+i)%(cols*rows);
         const int x=tile%cols*target.width,y=tile/cols*target.height;
@@ -148,9 +187,34 @@ Pick pickVisible(const Context& c,Viewport v,Vec2 point,Stage* stage,Canvas& can
         checkGL("read picking IDs");
         if (i==0) {
             selected=target.key(px-x,py-y,w);
-            if (!selected) return {};
+            if (!selected && !area) return {};
             if (selected>=names.size()) throw std::runtime_error("invalid picking ID");
+            if (selected) {
+                uint8_t depth[4]{};
+                if (mesh) {
+                    glReadBuffer(GL_COLOR_ATTACHMENT1);
+                    glReadPixels(px-x,py-y,1,1,GL_RGBA,GL_UNSIGNED_BYTE,depth);
+                    glReadBuffer(GL_COLOR_ATTACHMENT0);
+                    checkGL("read surface depth");
+                }
+                result.id=*names[selected];
+                result.surface=locate(c,result.id,v,px,py,depth);
+            }
         }
+        if (area) {
+            // Choose by pixel centre. The right and bottom edges are exclusive.
+            const int l=std::clamp(int(std::ceil(area->x/sx-.5f))-x,0,w);
+            const int r=std::clamp(int(std::ceil((area->x+area->w)/sx-.5f))-x,0,w);
+            for (int row=0;row<h;++row) {
+                const float pyTop=(v.height-y-row-.5f)*sy;
+                if (pyTop<area->y || pyTop>=area->y+area->h) continue;
+                for (int col=l;col<r;++col) {
+                    const auto key=target.key(col,row,w);
+                    if (key && key<counts.size()) ++counts[key];
+                }
+            }
+        }
+        if (!selected) continue;
         for (int row=0;row<h;++row) {
             int lo=0,hi=w-1;
             while (lo<w && target.key(lo,row,w)!=selected) ++lo;
@@ -162,8 +226,14 @@ Pick pickVisible(const Context& c,Viewport v,Vec2 point,Stage* stage,Canvas& can
             top=std::max(top,y+row);
         }
     }
-    const float sx=float(c.width)/v.width,sy=float(c.height)/v.height;
-    return {*names[selected],{left*sx,(v.height-1-top)*sy,(right-left+1)*sx,(top-bottom+1)*sy}};
+    if (selected) result.bounds={left*sx,(v.height-1-top)*sy,(right-left+1)*sx,(top-bottom+1)*sy};
+    if (area) {
+        std::vector<size_t> order;
+        for (size_t k=1;k<counts.size();++k) if (counts[k]) order.push_back(k);
+        std::stable_sort(order.begin(),order.end(),[&](auto a,auto b){return counts[a]>counts[b];});
+        for (const auto k:order) result.coverage.push_back({{"id",*names[k]},{"pixels",counts[k]}});
+    }
+    return result;
 }
 } // namespace
 } // namespace ifscape::render

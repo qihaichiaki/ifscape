@@ -1,4 +1,5 @@
-import {$,clamp,clock} from './ui.js';
+import {$,clamp} from './ui.js';
+import {Scene} from './scene.js';
 
 const special = {ArrowUp:'UP',ArrowDown:'DOWN',ArrowLeft:'LEFT',ArrowRight:'RIGHT',Space:'SPACE',
   Enter:'ENTER',NumpadEnter:'ENTER',Escape:'ESCAPE',Tab:'TAB',Backspace:'BACKSPACE',Delete:'DELETE',
@@ -31,6 +32,7 @@ export class Player {
     this.game=$('#gamePixels');
     this.scene=$('#scenePixels');
     this.overlay=$('#overlay');
+    this.observer=new Scene(this);
     this.bind();
     new ResizeObserver(()=>this.resize()).observe($('#views'));
     for(const id of ['game','scene']) new ResizeObserver(()=>this.resize()).observe($('#'+id));
@@ -59,6 +61,7 @@ export class Player {
     this.resize();
     this.content=null;
     this.resetTrace();
+    this.lastClip=null;
     this.source=state.stamp;
     this.setDocument(state);
     this.frameLoop=window.requestAnimationFrame(t=>this.animate(t));
@@ -69,7 +72,7 @@ export class Player {
     fit(this.scene,$('#scene'));
     this.overlay.style.width=this.scene.style.width;
     this.overlay.style.height=this.scene.style.height;
-    this.decorate();
+    this.observer.guides.draw();
   }
   current() {
     return {...this.last,ticks:this.ticks,playing:this.playing,content:this.content};
@@ -94,6 +97,7 @@ export class Player {
     if(!this.api||this.content===state.content)return;
     const t=performance.now();
     const previous=this.content;
+    if(previous&&this.ticks)this.lastClip=structuredClone(this.trace());
     this.playing=false;
     const reply=previous||state.dirty||state.document.saved.length ?
       this.api.patchFiles(state.document.files,'reloadData') : this.api.control({op:'inspect'});
@@ -101,7 +105,10 @@ export class Player {
     this.content=state.content;
     this.resetTrace();
     this.receive(reply);
-    if(previous)this.app.log('预览已更新  ·  从开局重新运行  ·  '+(performance.now()-t).toFixed(1)+' ms');
+    if(previous){
+      this.app.log('预览已更新  ·  从开局重新运行  ·  '+(performance.now()-t).toFixed(1)+' ms');
+      this.app.panels.inspector();
+    }
   }
   receive(reply) {
     if(!reply.ok)throw Error(reply.errors?.join('\n')||'游戏运行失败。');
@@ -115,33 +122,28 @@ export class Player {
       this.timeline.push({ticks:this.ticks,generation:this.last.generation,scene:this.last.scene});
       this.traceDirty=true;
     }
+    this.game.getContext('2d',{alpha:false}).drawImage(this.canvas,0,0);
     this.paint();
     this.app.frame(this.current());
   }
   paint(){
     if(!this.canvas||!this.last)return;
-    const mode=this.app.state.view.mode;
-    if(mode!=='scene') this.game.getContext('2d',{alpha:false}).drawImage(this.canvas,0,0);
-    if(mode!=='game')this.scene.getContext('2d',{alpha:false}).drawImage(this.canvas,0,0);
-    this.decorate();
+    this.observer.render();
   }
-  decorate() {
-    if(!this.last||!this.app.state)return;
-    const ctx=this.overlay.getContext('2d'),{width:w,height:h}=this.overlay;
-    ctx.clearRect(0,0,w,h);
-    if(this.app.state.view.grid && this.app.state.dimension==='2d') {
-      ctx.lineWidth=1;ctx.strokeStyle='rgba(209,245,255,.12)';
-      ctx.beginPath();
-      for(let x=w/2%64;x<w;x+=64){ctx.moveTo(x+.5,0);ctx.lineTo(x+.5,h);}
-      for(let y=h/2%64;y<h;y+=64){ctx.moveTo(0,y+.5);ctx.lineTo(w,y+.5);}
-      ctx.stroke();
-    }
-    const entity=this.last.entities?.[this.app.state.selection];
-    if(entity?.sprite&&entity.visible) {
-      const [x,y]=entity.worldPosition,[sw,sh]=entity.sprite.size;
-      ctx.lineWidth=2;ctx.strokeStyle='#65f4d0';
-      ctx.strokeRect(x-sw/2,y-sh/2,sw,sh);
-    }
+  replay(clip){
+    if(!clip||!Array.isArray(clip.steps))throw Error('尚无可重复的片段。');
+    const t=performance.now();
+    this.playing=false;
+    const reply=this.api.control({op:'replayTo',script:{scene:clip.scene,seed:clip.seed,steps:clip.steps,trackSessions:true}});
+    if(!reply.ok)throw Error(reply.errors?.join(' '));
+    this.resetTrace();
+    this.timeline=reply.sessionTicks.map((ticks,i)=>({generation:i+1,ticks}));
+    this.startGeneration=reply.final.generation-this.timeline.length+1;
+    this.seed=clip.seed;this.initialScene=clip.scene;
+    this.events=structuredClone(clip.steps);this.ticks=clip.recordedTicks;
+    this.receive(reply);
+    this.seekMs=performance.now()-t;
+    this.app.log('从开局定位到 '+this.ticks+' 步 · '+this.seekMs.toFixed(1)+' ms');
   }
   step(frames=1){
     const steps=this.pending.splice(0);
@@ -179,9 +181,23 @@ export class Player {
     }else if(op==='stop'){
       this.playing=false;
       this.resetTrace();
-      this.receive(this.api.control({op:'reset'}));
+      this.receive(this.api.control({op:'replayTo',script:{steps:[]}}));
+    }else if(op==='drive'){
+      this.playing=false;this.release();
+      const reply=this.api.control({steps:a.steps});
+      if(!reply.ok)throw Error(reply.errors?.join(' '));
+      for(const event of a.steps){
+        this.record(event);
+        if(event.op==='advance')this.ticks+=event.frames;
+      }
+      this.receive(reply);
+    }else if(op==='pick'){
+      return this.observer.pick(a.point,a.rect,a.view);
+    }else if(op==='replay'){
+      this.replay(this.lastClip);
     }else if(op==='capture'){
-      const source=a.view==='game'?this.canvas:this.app.state.view.mode==='game'?this.canvas:this.scene;
+      const source=a.view==='game'?this.game:this.scene;
+      if(source===this.scene&&this.app.state.view.mode==='game')this.observer.render(true);
       return {png:source.toDataURL('image/png')};
     }else throw Error('不支持的播放器操作。');
     this.app.frame(this.current(),true);
@@ -190,6 +206,7 @@ export class Player {
   animate(now){
     if(!this.api)return;
     this.frameLoop=requestAnimationFrame(t=>this.animate(t));
+    this.observer.fly(now);
     if(!this.playing)return;
     const dt=clamp(now-this.previous,0,150);
     this.previous=now;
@@ -208,7 +225,8 @@ export class Player {
     for(const type of ['keydown','keyup']) target.addEventListener(type,e=>{
       if(e.isComposing||!this.playing)return;
       const key=keyName(e.code);
-      if(!key||e.repeat)return;
+      if(!key)return;
+      if(e.repeat){e.preventDefault();e.stopPropagation();return;}
       e.preventDefault(); e.stopPropagation();
       const down=type==='keydown';
       const before=Array.from(this.keys.values()).includes(key);
@@ -236,6 +254,7 @@ export class Player {
     target.addEventListener('contextmenu',e=>e.preventDefault());
   }
   close(){
+    this.observer.reset();
     cancelAnimationFrame(this.frameLoop);
     this.playing=false;
     if(this.api){

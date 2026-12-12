@@ -71,10 +71,12 @@ Program::Program(const Program& base,PickShader kind) {
         in vec2 uv;
         in vec4 tint;
         uniform sampler2D image;
-        out vec4 frag;
+        layout(location=0) out vec4 frag;
+        layout(location=1) out vec4 surface;
         void main() {
             if (texture(image,uv).a*tint.a < 1.0/255.0) discard;
             frag=vec4(tint.rgb,1.0);
+            surface=vec4(0.0);
         })";
     static constexpr auto mesh=R"(
         in vec2 uv;
@@ -84,11 +86,16 @@ Program::Program(const Program& base,PickShader kind) {
         uniform float alphaCutoff;
         uniform bool blendMode;
         uniform vec3 entityId;
-        out vec4 frag;
+        layout(location=0) out vec4 frag;
+        layout(location=1) out vec4 surface;
         void main() {
             float alpha=texture(albedoMap,uv).a*factor.a*vertex.a;
             if (alpha<alphaCutoff || (blendMode && alpha<1.0/255.0)) discard;
             frag=vec4(entityId,1.0);
+            // WebGL cannot read a depth texture using glReadPixels. Write the
+            // depth of this very fragment, including skinning and alpha tests.
+            uint d=uint(round(gl_FragCoord.z*16777215.0));
+            surface=vec4(float(d&255u),float((d>>8u)&255u),float((d>>16u)&255u),255.0)/255.0;
         })";
     attach(name_.id(),GL_VERTEX_SHADER,"pick vertex",base.vertexSource_);
     attach(name_.id(),GL_FRAGMENT_SHADER,"pick fragment",kind==PickShader::Sprite?sprite:mesh);

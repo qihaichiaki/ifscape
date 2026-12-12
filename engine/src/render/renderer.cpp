@@ -48,13 +48,13 @@ public:
         checkGL("draw frame");
     }
 #ifdef IFSCAPE_DEV
-    Pick pick(const Context& c,Vec2 point,int w,int h) override {
+    Pick pick(const Context& c,Vec2 point,int w,int h,std::optional<Rect> area) override {
         if (w<=0 || h<=0 || !c.screen().contains(point)) return {};
         Pick result;
         {
             PickState restore;
             auto* meshes=hasMeshes(c.world)?&stage():nullptr;
-            result=pickVisible(c,Viewport::fit(w,h,c.width,c.height),point,meshes,canvas_);
+            result=pickVisible(c,Viewport::fit(w,h,c.width,c.height),point,meshes,canvas_,area);
         }
         checkGL("restore picking state");
         return result;

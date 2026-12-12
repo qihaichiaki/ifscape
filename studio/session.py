@@ -9,14 +9,19 @@ import time
 from tools.cli import locations
 from tools.cli.identity import identify, fingerprint, verify_build
 from tools.cli.project import Project, Problem, VERSION, build, read_object, projects
-from .document import Document, require
+from .document import CAMERAS, Document, require, valid_value
+from . import writeback
+from .bounds import focus_box
+from tools.cli.validate import Check
+from tools.cli.replay import validate_replay
 
 PROTOCOL = 1
 PANELS = ("tree", "inspector", "feedback", "assets", "console", "timeline", "history")
 TOOLS = ("hand", "move", "rotate", "scale")
 READS = {"state", "document", "settings", "projects", "diff", "inspect", "describe"}
 OPERATIONS = ("select", "tool", "edit", "undo", "redo", "discard", "layout", "resetLayout",
-              "view", "play", "pause", "step", "stop", "settings.change", "settings.open",
+              "view", "bookmark", "applyCamera", "save", "transaction", "play", "pause", "step", "stop",
+              "pick", "replay", "drive", "settings.change", "settings.open",
               "collaborate", "open", "capture", "close")
 SCHEMA = "ifscape.studio/1"
 
@@ -83,6 +88,8 @@ class Session:
         binary, versions = project_host(project, self.args) if self.args else (None, identify(project))
         self.project, self.doc, self.binary, self.versions = project, document, binary, versions
         self.stamp = fingerprint(versions)
+        self.recent = writeback.recent(project, self.stamp)
+        self.bookmarks = []
         self.runtime = {}
         self.trace = {}
         self.tool = "move"
@@ -91,7 +98,8 @@ class Session:
         self.mode = "scene"
         self.dimension = "3d" if any("mesh" in e for e in document.current["entities"].values()) else "2d"
         self.view = {"mode": self.mode, "camera": self.camera, "space": "world", "grid": True,
-                     "snap": False, "axes": True, "colliders": False, "frustum": False, "hidden": []}
+                     "snap": False, "axes": True, "colliders": False, "frustum": False, "hidden": [],
+                     "hiddenLayers": []}
         self.files = []
         for name in ("assets", "scenes", "src"):
             parent = self.project.path / name
@@ -101,13 +109,15 @@ class Session:
                     if suffix not in (".glb", ".gltf", ".png", ".wav", ".json", ".lua", ".cpp", ".hpp", ".h"):
                         continue
                     self.files.append({"path": item.relative_to(self.project.path).as_posix(),
-                                       "type": suffix[1:], "bytes": item.stat().st_size})
+                                       "type": suffix[1:], "bytes": item.stat().st_size,
+                                       **({"box": focus_box(item)} if suffix in (".glb", ".gltf") else {})})
         self.recovery = self.folder / "workspaces" / (project.copy_id + ".json")
         if self.args and self.recovery.is_file():
             try:
                 saved = read_object(self.recovery)
                 if saved.get("project") == str(project.path) and saved.get("stamp") == self.stamp:
-                    self.view.update(saved["view"])
+                    self.view = self.checked_view(saved["view"])
+                    self.bookmarks = [self.checked_bookmark(b) for b in saved.get("bookmarks", [])[:24]]
                     self.selection = saved.get("selection", "")
                     self.tool = saved.get("tool", "move")
                     if saved.get("changes"):
@@ -122,7 +132,8 @@ class Session:
         if not self.args:
             return
         data = {"project": str(self.project.path), "stamp": self.stamp, "view": self.view,
-                "selection": self.selection, "tool": self.tool, "changes": self.doc.diff()}
+                "selection": self.selection, "tool": self.tool, "changes": self.doc.diff(),
+                "bookmarks": self.bookmarks}
         if self.recovery.exists():
             old = read_object(self.recovery)
             if old.get("stamp") != self.stamp and old.get("changes"):
@@ -141,10 +152,10 @@ class Session:
                   "selection": self.selection, "dimension": self.dimension, "tool": self.tool,
                   "gameCamera": r.get("camera" + self.dimension, self.doc.current["camera" + self.dimension]),
                   "editorCamera": self.view["camera"] or self.doc.current["camera" + self.dimension],
-                  "view": self.view, "collaborate": self.shared, "dirty": bool(self.doc.overrides),
+                  "view": self.view, "bookmarks": self.bookmarks, "collaborate": self.shared, "dirty": bool(self.doc.overrides),
                   "changes": self.doc.diff(), "playing": r.get("playing", False), "notice": self.notice,
                   "connected": time.monotonic() - self.last_browser < 5, "content": self.doc.content,
-                  "runtimeContent": r.get("content")}
+                  "runtimeContent": r.get("content"), "lastSave": self.recent}
         if full:
             result.update(document=self.doc.packet(), layout=self.layout, assets=self.files,
                           runtime=r, trace=self.trace)
@@ -179,10 +190,15 @@ class Session:
             if op not in ("capture", "close"):
                 require(type(data.get("base")) is int and data["base"] == self.revision,
                         "已有新修改，请刷新后再操作。", "stale_revision", current=self.revision)
-            if op in ("play", "pause", "step", "stop", "capture"):
+            if op == "drive":
+                validate_replay(self.project, a, "drive")
+                require(len(a["steps"]) <= 250000 and all(item["op"] in ("key", "mouse", "advance", "clear")
+                        for item in a["steps"]), "只接受普通键鼠和推进操作。", "unsupported_input")
+                require(sum(item.get("frames", 0) for item in a["steps"]) <= 216000, "输入超过一小时。")
+            if op in ("play", "pause", "step", "stop", "capture", "pick", "replay", "drive"):
                 require(not self.requests, "上一条播放操作还未完成。", "viewport_busy")
                 result = self.send_command(op, a)
-                if op != "capture":
+                if op not in ("capture", "pick"):
                     self.revision += 1
                 return result
             if op == "close":
@@ -195,6 +211,46 @@ class Session:
             except (OSError, Problem) as exc:
                 self.notice = f"个人设置未保存，修改仍在本会话。{exc}"
             return {**self.state(full=actor == "ui"), **(extra or {})}
+
+    def camera_value(self, camera):
+        camera_key = "camera" + self.dimension
+        defaults = self.doc.current[camera_key]
+        require(isinstance(camera, dict) and set(camera) <= set(CAMERAS[camera_key]) and
+                all(valid_value(v, defaults[k]) for k, v in camera.items()), "相机类型或数值无效。")
+        value = {**defaults, **camera}
+        check = Check(self.project)
+        check.file = "observer"
+        check.view({camera_key: value})
+        require(not check.issues, "镜头无效。", issues=check.issues)
+        return value
+
+    def checked_view(self, a):
+        require(isinstance(a, dict) and set(a) <= set(self.view), "不支持的视图设置。")
+        view = {**self.view, **a}
+        require(view["mode"] in ("scene", "game", "split") and view["space"] in ("local", "world")
+                and isinstance(view["camera"], dict) and isinstance(view["hidden"], list)
+                and all(isinstance(i, str) for i in view["hidden"])
+                and isinstance(view["hiddenLayers"], list) and all(type(i) is int for i in view["hiddenLayers"])
+                and all(type(view[k]) is bool for k in ("grid", "snap", "axes", "colliders", "frustum")),
+                "视图参数无效。")
+        if view["camera"]:
+            view["camera"] = self.camera_value(view["camera"])
+        return view
+
+    def checked_bookmark(self, a):
+        require(isinstance(a, dict) and isinstance(a.get("name"), str) and 0 < len(a["name"].strip()) <= 60,
+                "请为书签取一个短名称。")
+        return {"name": a["name"].strip(), "camera": self.camera_value(a.get("camera", self.view["camera"]))}
+
+    def save(self, a, actor):
+        require(a.get("stamp") == self.stamp and a.get("content") == self.doc.content,
+                "写入范围已变更。重新查看差异后再保存。", "source_conflict")
+        if self.args:
+            require(self.runtime.get("content") == self.doc.content, "请等预览生效或修复错误。", "preview_pending")
+        self.versions, self.recent = self.doc.save(self.stamp, actor)
+        self.stamp = self.recent["after"]
+        self.notice = ""
+        return {"saved": self.recent}
 
     def modify(self, op, a, actor):
         if op == "select":
@@ -214,13 +270,25 @@ class Session:
                 self.doc.edit({"label": "放弃临时修改", "changes": [
                     {"path": path, "restore": True} for path in self.doc.overrides]}, actor)
         elif op == "view":
-            require(set(a) <= set(self.view), "不支持的视图设置。")
-            view = {**self.view, **a}
-            require(view["mode"] in ("scene", "game", "split") and view["space"] in ("local", "world")
-                    and isinstance(view["camera"], dict) and isinstance(view["hidden"], list)
-                    and all(type(view[k]) is bool for k in ("grid", "snap", "axes", "colliders", "frustum")),
-                    "视图参数无效。")
-            self.view = view
+            self.view = self.checked_view(a)
+        elif op == "bookmark":
+            value = self.checked_bookmark(a)
+            others = [b for b in self.bookmarks if b["name"] != value["name"]]
+            require(a.get("remove") or len(others) < 24, "最多保留 24 个镜头。")
+            self.bookmarks = others if a.get("remove") else [*others, value]
+        elif op == "applyCamera":
+            key = "camera" + self.dimension
+            self.doc.edit({"label": "应用观察镜头", "changes": [
+                {"path": f"/{key}/{k}", "value": v} for k, v in self.camera_value(self.view["camera"]).items()
+                if k in CAMERAS[key]]}, actor)
+        elif op == "save":
+            return self.save(a, actor)
+        elif op == "transaction":
+            require(not self.args, "在线操作请先预览再保存。")
+            require(a.get("stamp") == self.stamp, "工程版本已变更。", "source_conflict")
+            self.doc.edit(a, actor)
+            if a.get("save") is True:
+                return self.save(a, actor)
         elif op in ("layout", "resetLayout"):
             value = validate_layout(a) if op == "layout" else layout()
             locations.atomic_json(self.preferences, {"v": PROTOCOL, "layout": value})
@@ -269,9 +337,9 @@ class Session:
             self.last_browser = time.monotonic()
             refresh = data.get("revision") != self.revision or data.get("copy") != self.project.copy_id
             if data.get("copy") == self.project.copy_id:
-                if not refresh and isinstance(data.get("runtime"), dict):
+                if isinstance(data.get("runtime"), dict) and data["runtime"].get("content") == self.doc.content:
                     self.runtime = data["runtime"]
-                if not refresh and isinstance(data.get("trace"), dict):
+                if isinstance(data.get("trace"), dict) and data["trace"].get("content") == self.doc.content:
                     self.trace = data["trace"]
                 for item in data.get("done", []):
                     match = self.requests.get(item["id"])

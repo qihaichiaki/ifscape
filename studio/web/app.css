@@ -225,3 +225,24 @@ dialog::backdrop{background:#070b1199}
 @media(max-width:1100px){.project{position:static;transform:none;margin-left:12px;max-width:30vw}.brand{margin-right:5px}.tabs button.tab{padding:0 8px}.assetnav{width:120px}}
 @media(max-width:860px){.brand b,.spaces,.dim-label,.dirty,.version{display:none}.project{max-width:22vw}#tools button{min-width:24px;padding:0 4px}#tools .player-tools button{width:28px}.tabs button.tab{padding:0 7px;gap:4px}#tools .divider{margin:0 3px}.field{flex-wrap:wrap}.field-label{width:100%;max-width:none;margin-top:5px}.section{padding:8px}.kv{gap:5px}.node{gap:3px}.node small{display:none}}
 @media(max-width:690px){#menu .project,#menu [data-action="menu:帮助"],.tool-group.push [data-action="freeze"],.tool-group.push .divider{display:none}.tool-group:first-child [data-action="undo"],.tool-group:first-child [data-action="redo"],.tool-group:first-child .divider,.assetnav{display:none}.tab svg{display:none}.setting-grid>div{grid-template-columns:1fr 1fr repeat(3,24px)}.crumb{font-size:10px;gap:3px}.brand{margin:0}#status .clip{max-width:31vw}}
+
+#viewport{container-type:inline-size}
+#scene,#game{container-type:inline-size}
+#statusInfo{color:var(--mint);margin-left:12px}
+#popup{max-height:calc(100vh - 12px);overflow-y:auto}
+.layer-row{display:flex;align-items:center;padding:7px 0;gap:7px;border-bottom:1px solid #ffffff0d}
+.layer-row input{accent-color:var(--mint)}
+.layer-row span{max-width:64%}
+.bookmark{color:var(--mint);min-width:0;justify-content:flex-start}
+.save-row{line-height:1.6;padding:6px 0;border-bottom:1px solid #444c57;overflow-wrap:anywhere}
+.save-row code{display:block}
+.save-row del{color:#eca9a5}.save-row ins{color:var(--mint);text-decoration:none}
+#saveError:empty{display:none}
+@container (max-width:545px){#viewbar .detail,.dim-label{display:none}}
+@container (max-width:346px){#viewbar .tab svg{display:none}#viewbar .tab{padding:0 6px}}
+@container (max-width:195px){#viewbar .tab{padding:0 3px}#viewbar>button{padding:0 3px}}
+@media(max-width:860px){#tools [data-action="save"]{display:none}}
+
+#driverHint{color:var(--amber,#edc078)}
+.replay-last{margin-top:6px;background:#354046;color:var(--mint)}
+#panel-inspector .field-label{overflow-wrap:anywhere}
