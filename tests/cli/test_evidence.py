@@ -74,7 +74,7 @@ class EvidenceTests(unittest.TestCase):
         work.mkdir()
         self.args.source_only = True
         with patch.object(export, "git", side_effect=self.fake_git), redirect_stdout(StringIO()):
-            export.export(self.args, work, self.dest)
+            export.export(self.args, work, self.dest, studio=False)
         self.args.source_only = False
         return sha256(self.dest / (export.SOURCE + ".zip"))
 
@@ -179,7 +179,7 @@ class EvidenceTests(unittest.TestCase):
             for i in range(2):
                 work = self.root / f"export{i}"
                 work.mkdir()
-                export.export(self.args, work, self.dest)
+                export.export(self.args, work, self.dest, studio=False)
             source = read_object(self.dest / (export.SOURCE + ".manifest.json"))
             self.assertEqual(len(source["files"]), 7)
             archive = self.dest / (export.REVIEW + ".zip")
@@ -189,10 +189,10 @@ class EvidenceTests(unittest.TestCase):
             self.args.reports = None
             self.reports.rename(self.root / "unavailable")
             with patch.object(export, "git", side_effect=AssertionError):
-                export.verify(self.args, self.root / "check", self.dest)
+                export.verify(self.args, self.root / "check", self.dest, studio=False)
                 (self.dest / "SHA256SUMS.txt").write_bytes(b"wrong\n")
                 with self.assertRaisesRegex(ValueError, "SHA256SUMS"):
-                    export.verify(self.args, self.root / "tampered", self.dest)
+                    export.verify(self.args, self.root / "tampered", self.dest, studio=False)
 
     def test_mixed_revision_or_untested_source(self):
         source = self.batch()

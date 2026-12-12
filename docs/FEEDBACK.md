@@ -9,11 +9,11 @@
 | [云笺驿站](../games/skyway/README.md) | `skyway-dev-windows/skyway.exe` | 开局向右飞，穿过风环后按 F8，点飞艇或灯塔。按 R 可重飞 |
 | [潮汐花园](../games/tidal/README.md) | `tidal-dev-windows/tidal.exe` | 按数字 1，等莲花开始开合时按 F8。点一朵花，用箭头指向另一朵 |
 
-交付目录为仓库的 `dist/v0.2.0/`。使用 ZIP 时先完整解压。网页版本在引擎根目录执行以下任一命令，通过本机 HTTP 打开。退出服务用 Ctrl+C。
+交付目录为仓库的 `dist/v0.3.0/`。使用 ZIP 时先完整解压。网页版本在引擎根目录执行以下任一命令，通过本机 HTTP 打开。退出服务用 Ctrl+C。
 
 ```powershell
-python ifscape.py serve dist/v0.2.0/skyway-dev-web
-python ifscape.py serve dist/v0.2.0/tidal-dev-web
+python ifscape.py serve dist/v0.3.0/skyway-dev-web
+python ifscape.py serve dist/v0.3.0/tidal-dev-web
 ```
 
 从源码启动时可用 `python ifscape.py run skyway --dev` 或 `python ifscape.py run tidal -p web --dev`。开发版本的构建目录带 `-dev`，与同项目普通版分离。
@@ -23,7 +23,7 @@ python ifscape.py serve dist/v0.2.0/tidal-dev-web
 1. **停住**　按 F8 或点左上角按钮。F7 前进一个固定步，F6 以四分之一速度继续或切回常速。按 F8 可再次暂停。单步会清除属于上一帧的选择和标注。
 2. **指出位置**　点对象看高亮、实体属性、关联资源与脚本状态。点「换边」或「收起」让出遮挡区域。选「画框」或「箭头」再拖动，点「撤销」删除最后一笔。没有可拾取实体时也可以直接画框或写字。
 3. **说说意图**　在「这一刻，你想改什么？」里直接输入中文。说明希望出现的变化，例如“最后一段我想自己控制，穿环后的加速能短一点吗？” 不需要手写帧号、对象 ID 或脚本路径。输入文字时先完成输入法选词，点面板按钮或离开文字框再用快捷键。
-4. **保存**　点「保存反馈并继续」。每条意见都会新建一个 `.iffeedback.json` 文件。Windows 在资源管理器地址栏输入 `%LOCALAPPDATA%\Ifscape\feedback`。Web 请在浏览器下载列表确认成功，按提示选择目录。普通存档与反馈不共用文件。
+4. **保存**　点「保存反馈并继续」。每条意见都会新建一个 `.iffeedback.json` 文件。Windows 默认写在关联引擎目录下的 `userdata/feedback`，未关联的独立版写在 EXE 旁的同名子目录。可在 Studio「设置 → 文件位置」或用 `python ifscape.py paths get feedback` 查看[实际路径](LOCATIONS.md)。旧版 v0.2.0 的原始位置保持不变。Web 请在浏览器下载列表确认成功，按提示选择目录。普通存档与反馈不共用文件。
 5. **交接**　同一台电脑可以把反馈 ID 或文件路径交给 Agent。跨电脑请一起保留对应版本的工程和引擎。文件带有原图、标注、游戏内按键和状态，发送前自行核对。无需上传到云服务。
 
 一个反馈包可单独浏览。按 F8 选「打开反馈包」并选中下载或保存的文件。原图不含调试面板，批注按记录的坐标单独叠加。「返回批注」可回到当前游戏。下载目录中的文件改名时保留 `.iffeedback.json` 后缀。
@@ -52,4 +52,4 @@ python -B tests/playtest_boundaries.py --work "$job/player" --reports "$reports/
 python -B tests/build_identity.py --work "$job/identity" --reports "$reports/identity" --jobs 8
 ```
 
-第一条命令可加 `--dist dist/v0.2.0` 使用真实开发版 ZIP 生成原始反馈。第二条用 `--dist dist/v0.2.0` 替换 `--work` 可在同批包上复测高分屏、前景透明位置、选择框和图形资源归还。测试中的决定是流程模拟，是否符合预期由玩家判断。范围限桌面键鼠，单条标注最多 64 笔，复现上限为 216,000 个逻辑步和 250,000 条录制操作。单个文件上限 48 MiB，图像长边不超过 4,096 像素。
+第一条命令可加 `--dist dist/v0.3.0` 使用真实开发版 ZIP 生成原始反馈。第二条用 `--dist dist/v0.3.0` 替换 `--work` 可在同批包上复测高分屏、前景透明位置、选择框和图形资源归还。测试中的决定是流程模拟，是否符合预期由玩家判断。范围限桌面键鼠，单条标注最多 64 笔，复现上限为 216,000 个逻辑步和 250,000 条录制操作。单个文件上限 48 MiB，图像长边不超过 4,096 像素。

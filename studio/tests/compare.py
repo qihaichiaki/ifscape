@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import os
+import shutil
 from pathlib import Path
 from time import perf_counter, time_ns
 
@@ -63,7 +64,7 @@ def check_sound(page,r,data,flat):
     data["muted"]=True
 
 
-def pixels(r,label):
+def pixels(r,label,folder=None):
     frames=[]
     for side in ("game","proposal"):
         path=Path(r.env["IFSCAPE_HOME"])/(label+"-"+side+".png")
@@ -72,6 +73,11 @@ def pixels(r,label):
     measured=cli("compare",*frames,"--mean-rgb",255)
     metrics={k:measured[k] for k in ("meanRGB","maxChannel","changedPixels","dimensions","bounds")}
     metrics["exactBytes"]=digest(frames[0])==digest(frames[1])
+    if folder:
+        folder.mkdir(exist_ok=True)
+        metrics["images"]={path.name:digest(path) for path in frames}
+        for path in frames:
+            shutil.copyfile(path,folder/path.name)
     return metrics
 
 
@@ -136,15 +142,23 @@ def play(page,r,out,data,flat,ref,root):
     press(page,"compare:at:"+str(end))
     wait_tick(page,end)
     page.wait_for_timeout(350)
-    last=data["endPixels"]=pixels(r,"end")
+    # Keep unannotated, full-resolution pairs for a short offline scrubber.
+    # The GUI capture and the CLI capture use the exact same paused players.
+    samples=data["examples"]={}
+    for tick in ([75,76,102,110,115] if flat else [437,438,441,443,475]):
+        state=command(page,r,"seek",{"tick":tick})["interval"]["compare"]
+        require(state["original"]["tick"]==state["proposal"]["tick"]==tick,"Unsynchronized frame")
+        samples[str(tick)]=pixels(r,str(tick),out/"frames")
+    last=data["endPixels"]=samples[str(end)]
+    data["changedPixels"]=samples["102" if flat else "443"]
+    require(samples[str(first-1)]["meanRGB"]<.002, "Unexpected visual change before the request")
     if flat:
         require(last["meanRGB"]>.01,"Failed to display the changed delivery")
     else:
         # Independent WebGL contexts may differ at a few sub-pixel edges.
         # Require both strict state equality and negligible RGB deltas.
         require(expected["window"]["sameAtEnd"] and last["meanRGB"]<.002 and last["maxChannel"]<=5,last)
-        command(page,r,"seek",{"tick":443})
-        mid=data["changedPixels"]=pixels(r,"motion")
+        mid=data["changedPixels"]
         require(mid["meanRGB"]>last["meanRGB"]*10 and mid["maxChannel"]>=25,mid)
     press(page,"compare:align")
     shot(page,out/"events.png")

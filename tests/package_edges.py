@@ -66,12 +66,13 @@ def main():
     parser.add_argument("--project", required=True)
     parser.add_argument("--reports", required=True, type=Path)
     parser.add_argument("--hosts", type=Path, help="Parent of the windows and web test build directories")
+    parser.add_argument("--build", type=Path, help="Parent of the windows-release and web-release builds")
     args = parser.parse_args()
     game = Project.load(args.project)
     info = {"version": VERSION, "startedUtc": now(), "project": game.id, "platforms": {}}
     with tempfile.TemporaryDirectory(prefix="allowlist-", dir=scratch_dir()) as temp:
         for platform in PLATFORMS:
-            release = game.build_dir(platform, None, release=True)
+            release = args.build / (platform + "-release") if args.build else game.build_dir(platform, None, release=True)
             host = args.hosts / platform if args.hosts else game.build_dir(platform, None)
             if args.hosts:
                 require(read_object(host / ".ifscape-source.json")["id"] == game.id, "Wrong host project")

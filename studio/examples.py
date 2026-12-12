@@ -92,6 +92,7 @@ def demonstration(work, reports, key, dest):
     game = copy_game(work/key/"original", dest/"original")
     proposed = copy_game(work/key/"proposal", dest/"proposal")
     folder = work/key/"local/userdata/feedback"
+    (dest/"demo").mkdir()
     env = dict(os.environ, IFSCAPE_HOME=str(dest/"demo"))
     for suffix, project in (("", game), ("."+revision, proposed)):
         file = folder / (ref+suffix+SUFFIX)
@@ -106,8 +107,9 @@ def demonstration(work, reports, key, dest):
                     and item["revision"]["versions"] == identify(project), "Unexpected proposal")
         else:
             require("revision" not in item, "An original packet is required")
-        subprocess.run([sys.executable, "-B", ROOT/"ifscape.py", "feedback", "import", file, "--json"],
-                       env=env, cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+        result = subprocess.run([sys.executable, "-B", ROOT/"ifscape.py", "feedback", "import", file, "--json"],
+                                env=env, cwd=ROOT, encoding="utf8", capture_output=True)
+        require(result.returncode == 0, result.stderr[-500:] + result.stdout[-500:])
     return ref
 
 

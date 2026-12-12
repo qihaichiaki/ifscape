@@ -202,7 +202,7 @@ def html(root, date, revision):
 def timing(root):
     base = read_object(root / "iteration/comparison.json")
     current = read_object(root / "iteration/current.json")
-    lines = ["| 平台 | 改动 | 0.1.1 | 0.1.2 | 0.1.2 共享 | 0.2.0 共享 | 到验证帧 | 峰值 MiB | 重编对象 |",
+    lines = ["| 平台 | 改动 | 0.1.1 | 0.1.2 | 0.1.2 共享 | 0.3.0 共享 | 到验证帧 | 峰值 MiB | 重编对象 |",
              "|---|---|---:|---:|---:|---:|---:|---:|---:|"]
     checks = []
     actions = {"clean": "干净构建", "unchanged": "无改动", "game": "玩法 C++", "public": "公共头",
@@ -238,7 +238,7 @@ def markdown(root, date, revision):
     upgrade, soak = load("upgrade-parity"), load("soak")
     host_checks = [case for player in upgrade["players"].values() for case in player["cases"].values()]
     game_checks = sum(p["assertions"] for p in games["packages"].values())
-    require(upgrade["previous"] == "0.1.1" and host_checks and all(c["state"]["ok"] for c in host_checks),
+    require(upgrade["previous"] == "0.2.0" and host_checks and all(c["state"]["ok"] for c in host_checks),
             "Expected paired, same-host upgrade tests")
     rendered = [s for c in host_checks for s in c["captures"].values()]
     samples = ["| 平台 | 引擎内替换 ms | 改动至 PNG ms | 千模块往返 ms | C++ 每步 µs | Lua 每步 µs | 云笺驿站至图 ms | 潮汐花园至图 ms |",
@@ -280,13 +280,13 @@ def markdown(root, date, revision):
            ("build-checks/build-cache", "缓存变化"), ("build-checks/build-identity", "版本核对"),
            ("data/data-reload", "数据重载"), ("beta/boundaries", "缩放与拾取")]
     links = "　·　".join(f"[{label}]({key}.json)" for key, label in raw)
-    return f"""# 若境 v{VERSION} 共创 · 开发自测
+    return f"""# 若境 v{VERSION} 共创与运行时 · 开发自测
 
 {date}　·　受测提交 {revision}　·　Windows x64 与桌面 Web
 
-[查看两条反馈的修改前后画面](COCREATION.html)　·　[查看三款经典游戏的双端原图](index.html)　·　[共创证据清单](development.json)
+[查看两条反馈的修改前后画面](COCREATION.html)　·　[查看三款经典游戏的双端原图](games.html)　·　[共创证据清单](development.json)
 
-本次本地交付包含十个普通单包、四个开发体验包、两个经典合集、Source 和 Review。下列结论来自开发者实际运行。复验操作和文字由测试输入驱动，未代替规划师独立验收或玩家判断。
+本地交付包含十个正式单包、四个共创体验包、两个经典合集、Studio、Source 和 Review。工作台与正式游戏的实测见[本次交付](index.html)。下列结论来自开发者实际运行。复验操作和文字由测试输入驱动，未代替规划师独立验收或玩家判断。
 
 ## 开始试玩
 
@@ -304,15 +304,15 @@ python ifscape.py serve dist/v{VERSION}/tidal-dev-web
 - [云笺驿站](beta/skyway/web/editor.png)用 Lua 实现玩法。按住向右，风环加速从 75 步改为 18 步。第 54 步位置相同，第 55 步开始分歧。第一封信由第 62 步送达改为第 70 步，金戳变普通戳。查看[原图](beta/skyway/web/before.png)、[改后](beta/skyway/web/after.png)与[复验界面](beta/skyway/web/review.png)。
 - [潮汐花园](beta/tidal/web/editor.png)由 C++ 绘制交互场景，Lua 负责规则。只改 1 号向 5 号的传递。按 1 后首步棋盘值由 22 变成 6，5 号花保持闭合。第 24 步看[原图](beta/tidal/web/before.png)、[改后](beta/tidal/web/after.png)与[复验界面](beta/tidal/web/review.png)。
 
-交付包保持原始玩法。测试在独立副本里修改规则，无须重新链接游戏或 Wasm 即可看到差异。两款游戏、两个平台分别采集原图、标注和中文，另用普通玩家核对同端、跨端与重开后的状态。每条合成意见都生成了对应修改、前后画面和新决定。Windows 模拟接受，Web 模拟继续调整。[反馈回放与失败路径](beta/beta.json)和[规则变化记录](alpha/examples/examples.json)保留原始数据。
+交付包保持原始玩法。测试在独立副本里修改规则，无须重新链接游戏或 Wasm 即可看到差异。两款游戏、两个平台分别采集原图、标注和中文，另用同源测试宿主核对同端、跨端与重开后的状态。每条合成意见都生成了对应修改、前后画面和新决定。Windows 模拟接受，Web 模拟继续调整。[反馈回放与失败路径](beta/beta.json)和[规则变化记录](alpha/examples/examples.json)保留原始数据。
 
 双端还导入了两份损坏的提案，一份缺少新画面的帧号，另一份只有截断的 PNG。玩家提示错误后仍可单步。Web 在已有对照中打开坏图，原图、修改图、批注草稿和未提交的复验文字仍可找回。见[面板和导入复测](beta/boundaries.json)。
 
 ## 开发自测
 
-- 两款新游戏的普通及开发版从 8 个 ZIP 独立解压，完成 {examples['replays']} 条回放、{examples['assertions']} 条断言。比较了同端普通与开发版的状态和结算帧。{legacy['ordinaryPlayers']} 个普通包实际按过 F8，未出现开发面板或采集元数据。
-- 《汐光游记》《风铃谷》发行包共 {game_checks:,} 条断言。外置《星灯回路》从只读源的副本构建，双端六关和原版录制通过。六个旧项目平台包同端逐一升级，{len(host_checks)} 组配对共检查 {len(rendered)} 对关键图，最大平均通道差为 {max(s['meanRGB'] for s in rendered):.6f} / 255。模拟字段采用零数值容差。
-- 取 v0.1.1 的四条真实录制，在旧版和新版双端共运行 {legacy['replays']} 次。升级与跨端比较合计 {legacy['compared']:,} 个值，超出容差 {legacy['changed']} 个。跨端数值容差为 0.0001。六个旧项目玩家按实时钟运行 {soak['durationSeconds']} 秒并关闭。
+- 两款脚本游戏的测试宿主及共创体验版从 8 个 ZIP 独立解压，完成 {examples['replays']} 条回放、{examples['assertions']} 条断言。比较了同端测试宿主与共创体验版的状态和结算帧。{legacy['ordinaryPlayers']} 个测试宿主实际按过 F8，未出现开发面板或采集元数据。
+- 《汐光游记》《风铃谷》测试宿主共 {game_checks:,} 条断言。外置《星灯回路》从只读源的副本构建，双端六关和原版录制通过。三款游戏的双端均从 v0.2.0 同端逐一升级，{len(host_checks)} 组配对共检查 {len(rendered)} 对关键图，最大平均通道差为 {max(s['meanRGB'] for s in rendered):.6f} / 255。模拟字段采用零数值容差。
+- 取 v0.1.1 的四条真实录制，在旧版和新版双端共运行 {legacy['replays']} 次。升级与跨端比较合计 {legacy['compared']:,} 个值，超出容差 {legacy['changed']} 个。跨端数值容差为 0.0001。六个测试宿主按实时钟运行 {soak['durationSeconds']} 秒并关闭。
 - Windows 核心测试每次 {max(x['core']['checks'] for x in build['builds'] if 'core' in x)} 项，CLI {tooling['cli']['tests']} 项，重新生成并核对 {sum(a['files'] for a in tooling['art'].values())} 份素材和场景。另测 Windows 链接中断后还原源码及时间戳、程序被替换、双端文件与目录大小写、删除和重新打包。
 - 无 Git 的空源码目录通过共享 DevKit 离线恢复，四个内置项目重建双端并通关。四个开发 ZIP 生成反馈后，另一端使用新工程按 ID 查阅和精确复现。Source SHA-256 为 {restored['source']['sourceSha256']}。使用的共享依赖 SHA-256 为 {restored['devkit']['sha256']}。
 

@@ -52,6 +52,56 @@ def check_examples(page, root, screens):
     print("Verified both co-creation examples on two hosts at five widths")
 
 
+def check_studio(page, root, screens):
+    page.goto((root/"index.html").as_uri())
+
+    def loaded():
+        page.wait_for_function("Array.from(document.images).every(i=>i.complete&&i.naturalWidth>0)")
+
+    loaded()
+    for width, height in [(1520, 960), (1280, 840), (900, 900), (768, 940), (390, 844)]:
+        page.set_viewport_size({"width": width, "height": height})
+        require(page.evaluate("document.documentElement.scrollWidth") == width, f"Studio width {width}")
+        if screens:
+            page.screenshot(path=screens/f"studio-{width}.png", full_page=True)
+    page.set_viewport_size({"width": 1520, "height": 960})
+    for name in ("skyway", "ash"):
+        page.locator(f'button[data-game="{name}"]').first.click()
+        base = f"studio/motion/{name}/"
+        for stage in page.locator("[data-stage]").all():
+            stage.click()
+            loaded()
+            require(page.get_attribute("#heroLink", "href") == base+stage.get_attribute("data-stage")+".png",
+                    "Mismatched Studio capture")
+        require(page.locator("#moments button").count() == 5, "Missing frame pairs")
+        for index, button in enumerate(page.locator("#moments button").all()):
+            button.click()
+            loaded()
+            tick = button.locator("b").inner_text()
+            for id_, side in (("#orig", "game"), ("#prop", "proposal")):
+                require(page.get_attribute(id_, "href") == base+f"frames/{tick}-{side}.png"
+                        and page.locator(id_+" img").evaluate("x=>x.naturalWidth===1280&&x.naturalHeight===720"),
+                        f"Wrong clean frame: {tick}/{side}")
+            require(page.input_value("#tick") == str(index), "Frame and cursor differ")
+        page.locator("#tick").press("ArrowLeft")
+        require(page.input_value("#tick") == "3", "Keyboard did not step through actual samples")
+        mode = page.get_attribute("#zoom", "aria-pressed")
+        page.click("#zoom")
+        require(page.get_attribute("#zoom", "aria-pressed") != mode, "No change in zoom")
+        if screens:
+            page.locator("#together").screenshot(path=screens/f"pair-{name}.png")
+    for size in page.locator("[data-size]").all():
+        size.click()
+        loaded()
+    for platform in ("web", "windows"):
+        page.click(f'[data-platform="{platform}"]')
+        require(page.locator("#players tbody tr").count() == 5, "Missing standalone games")
+        for href in page.locator("#players a").evaluate_all("links=>links.map(a=>a.getAttribute('href'))"):
+            require("-"+platform+"/" in href and (root/href).is_file(), "Player link: " + href)
+    require(page.locator("#bench tbody tr").count() >= 15, "Missing performance samples")
+    print("Verified Studio offline page, 5 widths, 10 comparison pairs, 10 layouts and launch records")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reports", type=Path, default=ROOT / "reports/local/release")
@@ -68,7 +118,10 @@ def main():
             page = app.new_page(device_scale_factor=1)
             page.on("pageerror", lambda error: errors.append(str(error)))
             page.on("request", lambda r: requests.append(r.url) if r.url.startswith(("http:", "https:")) else None)
-            page.goto((root / "index.html").as_uri())
+            studio = (root / "studio/captures.json").exists()
+            if studio:
+                check_studio(page, root, args.screens)
+            page.goto((root / ("games.html" if studio else "index.html")).as_uri())
             ready(page)
             for width, height in [(1450, 940), (1100, 740), (900, 990), (390, 844)]:
                 page.set_viewport_size({"width": width, "height": height})

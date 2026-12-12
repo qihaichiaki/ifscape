@@ -1,4 +1,4 @@
-"""Run the v0.2.0 developer release checks in a disposable, explicitly named batch.
+"""Run the v0.3.0 Studio, test-host and standalone release checks in a disposable, explicitly named batch.
 
 See docs/TESTING.md. No package or report is promoted to a final directory here.
 """
@@ -13,29 +13,45 @@ import sys
 import time
 
 from host import ROOT, require
-from compatibility import IGNORE, files
 import iteration_report
-from tools.cli.package import inventory
+from tools.cli.package import inventory, sha256
+from tools.cli.identity import identify
+from tools.cli.project import Project
+from studio.examples import copy_game
 from tools.cli.project import VERSION, read_object, write_json
 
 
 def commands(args, revision):
-    job, dist, reports = args.work, args.dest, args.reports
-    build, external = job / "build", job / "LumenRelay"
+    job, dest, reports = args.work, args.dest, args.reports
+    dist, games, studio = job / "hosts", job / "games", reports / "studio"
+    examples = ["--skyway", games/"skyway", "--ash", games/"ash"]
+    handoff = ["--work", job/"handoff", "--reports", studio/"motion"]
+    build, external = job / "build", games / "lumenrelay"
     jobs = ["--jobs", args.jobs]
     common = ["--dist", dist, "--reports", reports]
     release = ["--work", build, "--dest", dist, "--reports", reports, *jobs]
-    export = ["--dest", dist, "--reports", reports, "--kit", args.kit]
-    source = dist / f"Ifscape-v{VERSION}-Source.zip"
+    players = ["--work", build, "--dest", dest, "--reports", reports, *jobs]
+    export = ["--dest", dest, "--reports", reports, "--kit", args.kit]
+    source = dest / f"Ifscape-v{VERSION}-Source.zip"
     return {
         "build": ["tools/release.py", "build", "--fresh", *release],
         "acceptance": ["tests/acceptance.py", *common],
-        "collect": ["tools/release.py", "collect", *release],
-        "showcase": ["tests/showcase.py", *common],
         "examples": ["tools/release.py", "examples", "--fresh", *release],
         "packages": ["tests/script_packages.py", "--dist", dist, "--reports", reports/"examples"],
         "compatibility": ["tests/compatibility.py", "--project", external, "--review", args.review,
                           "--work", build/"lumenrelay", *jobs, *common],
+        "players": ["tools/release.py", "players", "--fresh", "--lumen", external, "--hosts", dist, *players],
+        "retail": ["tests/retail.py", "--dist", dest, "--hosts", dist, "--projects", games,
+                   "--previous", args.previous, "--reports", reports],
+        "edges": ["tests/package_edges.py", "--project", ROOT/"games/skyway", "--build", build/"skyway",
+                  "--hosts", build/"skyway", "--reports", reports],
+        "collect": ["tools/release.py", "collect", *players],
+        "showcase": ["tests/showcase.py", "--dist", dest, "--reports", reports],
+        "paths": ["tests/path_players.py", "--bin", build/"skyway/windows-dev/bin", "--web", build/"skyway/web-dev/bin",
+                  "--old", args.previous, "--project", ROOT/"games/skyway", "--report", studio/"paths.json"],
+        "baseline": ["tests/studio_baseline.py", "--hosts", dist, "--projects", games, "--previous", args.previous,
+                     "--kit", args.kit, "--reports", studio, *jobs],
+        "legacy020": ["tests/legacy_inputs.py", "--old", args.previous, "--previous", "0.2.0", *common],
         "legacy": ["tests/legacy_inputs.py", "--old", args.old, *common],
         "inputs": ["tests/input_edges.py", *common],
         "recording": ["tests/recording.py", *common],
@@ -49,9 +65,9 @@ def commands(args, revision):
         "experiments": ["tests/experiments.py", "--build", build, "--reports", reports, "--runs", 3,
                         "--allow-rounding"],
         "data": ["tests/data_reload.py", "--build", build, "--reports", reports/"data", "--cycles", 20, "--runs", 5],
-        "parity": ["tests/upgrade_parity.py", "--old", args.old, "--lumen-old", args.old, "--lumen", external,
-                   "--previous", "0.1.1", "--review", args.review, *common],
-        "upgrade": ["tests/upgrade_build.py", "--project", external, "--previous", "0.1.1", "--reports", reports, *jobs],
+        "parity": ["tests/upgrade_parity.py", "--old", args.previous, "--lumen-old", args.previous, "--lumen", external,
+                   "--previous", "0.2.0", "--review", args.review, *common],
+        "upgrade": ["tests/upgrade_build.py", "--project", external, "--previous", "0.2.0", "--reports", reports, *jobs],
         "tooling": ["tests/tooling.py", "--reports", reports],
         "templates": ["tests/cli/integration.py", "--out", job/"templates", "--summary-dir", reports/"templates", *jobs],
         "tutorial": ["tests/tutorial.py", "--reports", reports/"tutorial", *jobs],
@@ -68,10 +84,24 @@ def commands(args, revision):
         "repeat": ["tests/repeatability.py", "--runs", 10, *common],
         "soak": ["tests/soak.py", "--lumen", "--progress", job/"progress", "--seconds", args.seconds,
                  "--interval", args.interval, *common],
-        "source": ["tools/export.py", "--source-only", "--dest", dist],
-        "offline": ["tests/offline.py", "--kit", args.kit, "--source", source, *jobs, *common],
+        "documents": ["-m", "unittest", "discover", "-s", "studio/tests", "-v"],
+        "shell": ["studio/tests/shell.py", "--project", games/"skyway", "--reports", studio/"shell"],
+        "observe": ["studio/tests/input_observe.py", "--project", games/"skyway", "--reports", studio/"input"],
+        "sessions": ["studio/tests/sessions.py", games/"ash", games/"ashold", "--reports", studio/"sessions"],
+        "editing": ["studio/tests/editing.py", *examples, "--work", job/"editing", "--reports", studio/"editing"],
+        "interval": ["studio/tests/interval.py", *examples, "--work", job/"interval", "--reports", studio/"interval"],
+        "seek": ["studio/tests/seek.py", *examples, "--work", job/"seek", "--reports", studio, "--runs", 5],
+        "handoff": ["studio/tests/handoff.py", *examples, *handoff],
+        "compare": ["studio/tests/compare.py", *handoff],
+        "perform": ["studio/tests/performance.py", *handoff, "--runs", 5, "--cycles", 3],
+        "playgrounds": ["studio/examples.py", *examples, *handoff, "--dest", job/"playgrounds"],
+        "launch": ["studio/tests/launch.py", "--examples", job/"playgrounds", "--reports", studio],
+        "source": ["tools/export.py", "--source-only", "--dest", dest],
+        "offline": ["tests/offline.py", "--kit", args.kit, "--source", source, "--dist", dest,
+                    "--studio", dest/f"Ifscape-v{VERSION}-Studio.zip", "--reports", reports, *jobs],
         "report": ["tools/cocreation.py", "--reports", reports],
         "gallery": ["tools/review.py", "--reports", reports],
+        "studio": ["tools/studio_report.py", "--reports", reports],
         "review": ["tests/review.py", "--reports", reports, "--screens", job/"layouts"],
         "export": ["tools/export.py", *export],
         "verify": ["tools/export.py", "--verify-only", *export],
@@ -82,7 +112,8 @@ def prepare(args, revision):
     """Copy only the independent game's sources. Keep prior deliveries read-only."""
     job, dest, reports = args.work, args.dest, args.reports
     for target in (job, dest, reports):
-        for source in (args.project, args.review, args.old, args.iteration, args.kit, ROOT/"dist", ROOT/"reviews"):
+        for source in (args.project, args.ash, args.ash_old, args.review, args.old, args.previous,
+                       args.iteration, args.kit, ROOT/"dist", ROOT/"reviews"):
             require(not source.is_relative_to(target) and not target.is_relative_to(source),
                     f"Output overlaps an existing source or delivery: {target}")
     require(not job.is_relative_to(ROOT) and not dest.is_relative_to(ROOT)
@@ -91,7 +122,9 @@ def prepare(args, revision):
             "Choose a separate work location outside the repository and a distinct report directory")
     require(not reports.is_relative_to(ROOT) or reports.is_relative_to(ROOT/"reports/local"),
             "Use reports/local for a new test batch")
-    record = {"revision": revision, "dist": str(dest), "reports": str(reports), "jobs": args.jobs,
+    sources = {"ash": args.ash, "ashold": args.ash_old, "lumenrelay": args.project,
+               **{name: ROOT/"games"/name for name in ("skyway", "tidal", "tide", "vale")}}
+    record = {"previous": str(args.previous), "ash": str(args.ash), "ashOld": str(args.ash_old), "revision": revision, "dist": str(dest), "reports": str(reports), "jobs": args.jobs,
               "seconds": args.seconds, "interval": args.interval,
               "project": str(args.project), "old": str(args.old), "review": str(args.review),
               "kit": str(args.kit), "iteration": str(args.iteration)}
@@ -101,12 +134,9 @@ def prepare(args, revision):
     else:
         require(all(not p.exists() or p.is_dir() and not any(p.iterdir()) for p in (job, dest, reports)),
                 "Use empty initial locations")
-        for p in (args.project, args.old, args.review, args.iteration):
+        for p in (*sources.values(), args.old, args.previous, args.review, args.iteration):
             require(p.is_dir(), f"Missing input: {p}")
         require(args.kit.is_file(), f"Missing shared DevKit: {args.kit}")
-        for p in args.project.rglob("*"):
-            if not IGNORE.intersection(p.relative_to(args.project).parts):
-                require(not p.is_symlink() and not p.is_junction(), f"Linked project entry: {p}")
         before = inventory(args.iteration)
         needed = {"comparison.json", "ITERATION.md", "daily.json", "before/small.json", "before/scale.json",
                   "after/small.json", "after/scale.json"}
@@ -115,17 +145,22 @@ def prepare(args, revision):
                                                  iteration_report.read(args.iteration/"after"),
                                                  read_object(args.iteration/"daily.json"))
         require(summary == read_object(args.iteration/"comparison.json"), "Recreate the v0.1.2 comparison")
-        shutil.copytree(args.project, job/"LumenRelay", ignore=shutil.ignore_patterns(*IGNORE))
+        for key, source in sources.items():
+            copy_game(source, job/"games"/key, documents=True)
         shutil.copytree(args.iteration, reports/"iteration")
         require(before == inventory(reports/"iteration"), "Changed iteration input")
         write_json(receipt, record)
-    require(files(job/"LumenRelay") == files(args.project), "External copy differs from source")
+    for key, source in sources.items():
+        require(identify(Project.load(str(job/"games"/key))) == identify(Project.load(str(source))),
+                f"Game input changed: {key}")
+    return inventory(job/"games")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for key in ("project", "work", "dest", "reports"):
+    for key in ("project", "ash", "ash-old", "work", "dest", "reports"):
         parser.add_argument("--" + key, type=Path, required=True)
+    parser.add_argument("--previous", type=Path, default=ROOT/"dist/v0.2.0")
     parser.add_argument("--old", type=Path, default=ROOT/"dist/v0.1.1")
     parser.add_argument("--kit", type=Path, default=ROOT/"dist/v0.1.1/Ifscape-v0.1.1-DevKit-win64-py314.zip")
     parser.add_argument("--review", type=Path, default=ROOT/"reviews/Ifscape-v0.1.0-review")
@@ -158,12 +193,13 @@ def main():
                 "Use a clean checkout and the same revision throughout the batch")
 
     check_source()
-    prepare(args, revision)
+    original = prepare(args, revision)
     logs = args.work/"logs"
     logs.mkdir(exist_ok=True)
     scratch = args.work/"temp"
     scratch.mkdir(exist_ok=True)
-    env = dict(os.environ, TEMP=str(scratch), TMP=str(scratch), TMPDIR=str(scratch),
+    (args.work/"local").mkdir(exist_ok=True)
+    env = dict(os.environ, IFSCAPE_HOME=str(args.work/"local"), TEMP=str(scratch), TMP=str(scratch), TMPDIR=str(scratch),
                PYTHONUTF8="1", PYTHONUNBUFFERED="1", PYTHONDONTWRITEBYTECODE="1")
     for name in selected:
         start = time.perf_counter()
@@ -177,7 +213,19 @@ def main():
             raise SystemExit(f"Failed at {name}. See {log}")
         check_source()
         print("  passed in %.1f s" % (time.perf_counter()-start), flush=True)
-    require(files(args.work/"LumenRelay") == files(args.project), "External project changed during the test")
+        if name in {"baseline", "paths", "shell", "observe", "sessions", "editing", "interval",
+                    "seek", "handoff", "compare", "perform", "launch"}:
+            studio = args.reports/"studio"
+            # Register each image when the owning test finishes. Later tests
+            # cannot silently substitute earlier PNGs or introduce stale ones.
+            receipt = studio/"captures.json"
+            data = read_object(receipt) if receipt.exists() else {"version": VERSION, "revision": revision, "steps": {}}
+            others = {k: v for stage, part in data["steps"].items() if stage != name for k, v in part.items()}
+            images = {f.relative_to(studio).as_posix(): sha256(f) for f in studio.rglob("*.png")}
+            require(all(images.get(k) == v for k, v in others.items()), "An earlier screenshot changed")
+            data["steps"][name] = {k: v for k, v in images.items() if k not in others}
+            write_json(receipt, data)
+    require(inventory(args.work/"games") == original, "Input copy changed during the test")
 
 
 if __name__ == "__main__":

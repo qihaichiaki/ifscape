@@ -375,7 +375,10 @@ def exercise(args, project, platform):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for key in ("dist", "hosts", "reports", "projects"):
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--projects", type=Path, help="Parent containing all five matching sources")
+    source.add_argument("--lumen", type=Path, help="External copy when using the four bundled sources")
+    for key in ("dist", "hosts", "reports"):
         parser.add_argument("--" + key, type=Path, required=True)
     parser.add_argument("--previous", type=Path)
     parser.add_argument("--platform", action="append", choices=("windows", "web"))
@@ -383,7 +386,9 @@ def main():
     args = parser.parse_args()
     result = {"version": VERSION, "startedUtc": now(), "packages": {}}
     for game in args.game or ROUTES:
-        project = Project.load(str(args.projects / game))
+        source = args.projects / game if args.projects else (args.lumen if game == "lumenrelay" else ROOT/"games"/game)
+        project = Project.load(str(source))
+        require(project.id == game, "Wrong project for " + game)
         for platform in args.platform or ["windows", "web"]:
             result["packages"][game + "-" + platform] = exercise(args, project, platform)
     result.update(ok=True, finishedUtc=now())

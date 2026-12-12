@@ -6,6 +6,18 @@
 
 `python ifscape.py paths --json` 列出每个用途的绝对路径、来源和可写性。用 `paths set data 目录 --preview` 查看影响，`paths reset feedback` 可让单设的反馈目录重新跟随数据根。更改设置不迁移文件。换机前先看[本机数据与保护](LOCATIONS.md)。
 
+## Studio 协作
+
+```powershell
+python ifscape.py studio open skyway --collaborate
+# 另开终端
+python ifscape.py studio sessions --json
+python ifscape.py studio state --session $sid --copy $copy --full --select /runtime/config --select /metrics --json
+python ifscape.py studio project skyway --op document --select /values/config --json
+```
+
+`$sid` 和 `$copy` 分别取所选工程的 `session` 和 `copy`。所有操作和错误携带协议版本。会话中写入前读取 `revision` 并传 `--base`。从 `studio op --session $sid --op describe` 获取可执行操作。另见[编辑与复验](../studio/README.md)和[反馈交接](FEEDBACK_CLI.md)。关闭工作台后可以单独使用构建、回放、诊断与打包命令。
+
 ## 先跑一轮
 
 ```powershell
@@ -42,6 +54,7 @@ python ifscape.py test "D:\games\灯塔 01" --platform web --json
 | `test` | 按文件名排序逐个执行 `tests/*.json`，每个用例使用独立进程或新浏览器。`--script` 只运行指定文件 |
 | `screenshot` | 在回放和附加帧完成后读取渲染结果。`--out` 可为 PNG 路径或目录，`--name` 指定目录内的文件主名 |
 | `benchmark` | 默认预热 60 帧后计时 600 帧。用 `--render` 测渲染路径，用 `--warmup` 与 `--frames` 调整采样 |
+| `studio` | 打开真实工程、查询授权会话、编辑、观察、标注及对照提案，详见 [Studio](../studio/README.md) |
 | `package` | 生成本地分发目录、ZIP 和 SHA-256 文件清单。`--dest` 指定它们的父目录 |
 | `live` | 启动、查询、单步控制或关闭同一 Windows 开发会话，详见 [实时调试](LIVE.md) |
 | `asset` | `model` 检查 glTF / GLB，`unpack` 提取 GLB，`atlas` 合成带回放参数的精灵图集，详见 [美术指南](ASSETS.md) |
@@ -50,9 +63,9 @@ python ifscape.py test "D:\games\灯塔 01" --platform web --json
 
 ## 构建与迭代
 
-- 默认 `--platform windows`，另可选 `--platform web`。两个目标共用数据、C++ 和 Lua 代码，普通构建分别写到 `build/<id>/<platform>/bin`。
-- `run skyway --dev` 启用[游戏内反馈](FEEDBACK.md)。`build`、`package`、`live` 和运行类命令的 `--dev` 使用单独的 `<platform>-dev` 构建，打包名为 `<id>-dev-<platform>`。普通版和开发版不能复用同一个自定义目录。Windows 交互运行可加 `--feedback 文件.iffeedback.json`。Web 在 F8 面板点「打开反馈包」，在地址后加 `?paused=1` 可停在开局。
-- `feedback replay` 与 `feedback propose` 使用普通版玩家。包括 `--no-build` 在内会校验源码、逻辑入口、资源和实际可执行文件。普通构建会记录输入，在程序被换掉、构建凭据丢失或检测到旧时间戳的源文件改动时，可能执行一次完整重编。建议将游戏代码及其头文件收在项目 `src/`，外部间接引用的源码不在项目版本清单内。
+- 默认 `--platform windows`，另可选 `--platform web`。两个目标共用数据、C++ 和 Lua 代码，默认测试构建分别写到 `build/<工程副本>/<platform>/bin`。外置副本的子目录含路径摘要。
+- `run skyway --dev` 启用[游戏内反馈](FEEDBACK.md)。`build`、`package`、`live` 和运行类命令的 `--dev` 使用单独的 `<platform>-dev` 构建，打包名为 `<id>-dev-<platform>`。测试、共创和正式构建各用自己的自定义目录。Windows 交互运行可加 `--feedback 文件.iffeedback.json`。Web 在 F8 面板点「打开反馈包」，在地址后加 `?paused=1` 可停在开局。
+- `feedback replay` 与 `feedback propose` 使用匹配的测试宿主。包括 `--no-build` 在内会校验源码、逻辑入口、资源和实际可执行文件。普通构建会记录输入，在程序被换掉、构建凭据丢失或检测到旧时间戳的源文件改动时，可能执行一次完整重编。建议将游戏代码及其头文件收在项目 `src/`，外部间接引用的源码不在项目版本清单内。
 - 运行、回放、截图和打包会先增量构建。`--no-build` 直接复用已生成的二进制和暂存数据。改了资源后应重新构建，再用脚本验证。遇到 `stale_build` 时去掉 `--no-build`，在同一目录正常构建。检测到引擎换版或移动时会刷新已确认归属的 CMake 缓存，CMake 3.24 以前可改用空的 `--build-dir`。同一引擎版本内 `--no-build` 不检查源码新旧。原生交互 `run` 直接读取项目目录与引擎资源，开发中可按 F5 重载。
 - `--jobs N` 限制编译并行度。`--build-dir DIR` 指定独立构建目录。`--clean` 仅重建归属当前项目和平台的构建目录。来源标记与项目不符时，请选择另一空目录。
 - 普通日常目录共享 `build/.engine/<平台>/`。非默认目录和 `--clean` 建立独立缓存，便于对照。一次干净重建后该目录沿用自己的副本。相同平台并行验证请分配独立目录，避免同时更新同一套库。
@@ -71,7 +84,7 @@ python ifscape.py inspect tide --script reports/local/first-trip.json --select /
 python ifscape.py screenshot tide -p web --script reports/local/first-trip.json --out reports/local/trip.png
 ```
 
-浏览器打开游戏页时给 URL 加 `?record=1`，按 F9 下载截至当前帧的输入。将下载的 JSON 传给 `--script` 就能在 Windows 复现。手工在末尾添加 `assert`，再把脚本放入项目 `tests/` 即可长期回归。录制范围和局限见 [实时调试](LIVE.md)。
+用开发或测试宿主打开浏览器游戏页时给 URL 加 `?record=1`，按 F9 下载截至当前帧的输入。将下载的 JSON 传给 `--script` 就能在 Windows 复现。手工在末尾添加 `assert`，再把脚本放入项目 `tests/` 即可长期回归。录制范围和局限见 [实时调试](LIVE.md)。
 
 ## 回放、观察与截图
 
@@ -133,6 +146,8 @@ PNG 模式按像素比较相同尺寸的 RGB，报告变化像素数、平均通
 
 ## 本地交付与回归
 
+`package` 默认构建正式游戏。需要分开两步时先 `build comet --release`，再 `package comet --no-build`。只有正式构建能提供这个包。`--dev` 选择共创体验版。仅做自动化用 `package comet --test-host`，默认输出到构建根下的 `test-hosts/`。测试宿主与正式 ZIP 的文件名相同，显式 `--dest` 时请分开目录。测试宿主有输入、录制、调试与检查入口，不分发。正式包不支持 `inspect`、`--record`、`?test=1` 或 F8 面板。详见[玩家边界](PLAYER_BOUNDARIES.md)。
+
 ```powershell
 python ifscape.py package comet --platform windows --dest "$job/dist" --json
 python ifscape.py package comet --platform web --dest "$job/dist" --json
@@ -140,6 +155,6 @@ python -m unittest discover -s tests/cli -v
 python tests/cli/integration.py --template 2d --platform both
 ```
 
-按 [AGENTS](../AGENTS.md) 初始化一次性批次。输出目录下的 `<id>-<platform>/` 含独立运行文件、许可说明和项目自带的 README。开发版目录名带 `-dev`，另附 `PLAYTEST.md`。解压同名 ZIP 后，Windows 直接运行 exe，Web 用普通静态 HTTP 服务器提供整个目录。每次打包都会校验 ZIP 并写出旁边的 `.manifest.json`。正式目录为 `dist/v0.2.0/`，试打包请另传 `--dest`。
+按 [AGENTS](../AGENTS.md) 初始化一次性批次。输出目录下的 `<id>-<platform>/` 含独立运行文件、许可说明和启动说明。提供 `PLAY.md` 的项目会把玩家操作附在包内 README。开发版目录名带 `-dev`，另附 `PLAYTEST.md`。解压同名 ZIP 后，Windows 直接运行 exe，Web 用普通静态 HTTP 服务器提供整个目录。每次打包都会校验 ZIP 并写出旁边的 `.manifest.json`。正式目录为 `dist/v0.3.0/`，试打包请另传 `--dest`。
 
 单元测试无需编译器。可选集成测试会在独立临时目录新建项目、干净编译、检查真实截图与故意失败的断言、打包、解压、再次执行回放。省略 `--template` 和 `--platform` 即覆盖两个 C++ 模板与两个平台。详细证据保存在 `reports/local/cli-integration/` 或 `--out` 指定的目录。可加 `--summary-dir reports/local/template-summary` 单独导出精简结果和解包后的原始截图。Lua 模板与组合测试见[脚本复测](SCRIPTING.md)。

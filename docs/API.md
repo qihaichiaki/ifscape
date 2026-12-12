@@ -1,4 +1,4 @@
-# 游戏 API · v0.2.0
+# 游戏 API · v0.3.0
 
 此页讲 C++。只用脚本也能实现完整玩法，详见 [Lua 接口](SCRIPT_API.md)。混合项目可以调用 `ctx.scripted()` 判断是否存在脚本实例。C++ 和脚本共享 `ctx.state`，每个脚本回调结束时可能整体替换 JSON。C++ 在下一次回调中需要重新取得子项引用。参考[潮汐花园](../games/tidal/)。
 
@@ -73,4 +73,4 @@ std::unique_ptr<Game> createGame() { return std::make_unique<Counter>(); }
 
 `c.state` 放当前关卡、阶段、目标、计数等可断言字段。`c.config` 是本会话参数。`c.world.properties` 和实体的 `properties` 存放场景扩展。`c.post(type,data)` 写入当前帧的 `events`，需要跨帧保留的事件结果应另存。`log/warn` 记录诊断。`c.random(low,high)` 由种子驱动，跨平台比较时给每次调用明确的求值顺序。
 
-用 `c.readJson("assets/rules.json")` 读取缓存的项目文件。`c.load("journey", fallback)` 与 `c.save("journey", value)` 以项目 ID 隔离 JSON 存档。键名限 1 至 128 个 ASCII 字母、数字、下划线和连字符。Windows 写 `%LOCALAPPDATA%\Ifscape\<id>\save-<key>.json`，Web 使用同源 `localStorage` 的 `ifscape:<id>:<key>`。存档失败可查 `warnings`，读取后仍需检查字段类型。自动回放、录制和 Windows 开发会话隔离存档。详见 [实时调试](LIVE.md)。
+用 `c.readJson("assets/rules.json")` 读取缓存的项目文件。`c.load("journey", fallback)` 与 `c.save("journey", value)` 以项目 ID 隔离 JSON 存档。键名限 1 至 128 个 ASCII 字母、数字、下划线和连字符。Windows 默认写关联引擎根目录或独立玩家目录中的 `userdata/saves/<id>/save-<key>.json`，详见[文件位置](LOCATIONS.md)，Web 使用同源 `localStorage` 的 `ifscape:<id>:<key>`。存档失败可查 `warnings`，读取后仍需检查字段类型。自动回放、录制和 Windows 开发会话隔离存档。详见 [实时调试](LIVE.md)。

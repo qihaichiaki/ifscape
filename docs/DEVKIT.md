@@ -1,6 +1,6 @@
-# Windows 离线开发依赖包 · 0.2.0 共用工具链
+# Windows 离线开发依赖包 · 0.3.0 共用工具链
 
-用于把本地开发环境搬到另一份源码目录或没有外网的开发机。游玩 Windows 版和部署 Web 版都不需要此包。v0.2.0 复用 v0.1.1 的同一份 ZIP，位置和 SHA-256 在离线报告的 `EVIDENCE.json` 与配套清单中。移动旧包前单独保留这份共享依赖。Lua 由源码直接编译。
+用于把本地开发环境搬到另一份源码目录或没有外网的开发机。游玩 Windows 版和部署 Web 版都不需要此包。v0.3.0 和 v0.2.0 复用 v0.1.1 的同一份 ZIP，位置和 SHA-256 在离线报告的 `EVIDENCE.json` 与配套清单中。移动旧包前单独保留这份共享依赖。Lua 由源码直接编译。
 
 ## 本机前提
 
@@ -40,3 +40,9 @@ python tools/devkit.py pack "$job/Ifscape-DevKit-4.0.16-win64-py314.zip"
 - Emscripten SDK 4.0.16、对应的 Wasm 编译工具、Node 22.16.0 和 SDK 专用 Python 3.13.3 使用 [emsdk](https://github.com/emscripten-core/emsdk/tree/4.0.16) 指定的 Windows x64 分发文件。地址与散列见源码 `tools/bootstrap.py`。内含的 Python 仅供 SDK 使用。
 - PyPI 原始 wheel 包括 [Pillow](https://pypi.org/project/pillow/12.2.0/)、[NumPy](https://pypi.org/project/numpy/2.4.4/)、[Playwright](https://pypi.org/project/playwright/1.58.0/)、[greenlet](https://pypi.org/project/greenlet/3.5.6/)、[pyee](https://pypi.org/project/pyee/13.0.1/) 和 [typing-extensions](https://pypi.org/project/typing-extensions/4.16.0/)。原始文件名和散列在源码 `tools/wheels-cp314-win_amd64.json`。
 - 各依赖仍适用原有授权，保留原始归档中的许可证和声明。游戏运行库、字体及 SDK 许可汇总见 [第三方清单](../LICENSES/README.md)。此缓存用于本地开发和复现，没有上传到公开平台。
+
+## 可选的 Studio 组件
+
+完整 Source 已带 `studio/` 和 `Studio.cmd`。在只需 CLI 的新安装中可以不解出这两项。构建、回放、打包 Windows 与 Web 游戏都可独立运行。已有正式游戏无须安装 SDK、Python、Node.js 或 Studio。
+
+为纯 CLI 安装加回工作台时，先核对[同版交付校验值](EXPORT.md)。将 `Ifscape-v0.3.0-Studio.zip` 解压到含 `ifscape.py` 的配套引擎根目录，得到 `Studio.cmd`、`Studio.json` 和 `studio/`。请使用没有旧组件的新目录，避免覆盖自行修改过的文件。运行 `python -B studio/build.py` 校验前端清单，或用 `--out` 指定尚不存在的 ZIP 重建。运行 `python ifscape.py studio open skyway` 打开工作台。桌面浏览器需支持 WebGL 2。首次编译使用已安装的 Emscripten 工具。前端资源均随包提供，运行时没有外部模块下载。

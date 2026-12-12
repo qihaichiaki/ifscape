@@ -116,7 +116,7 @@ def collect(folder: Path):
     extra = {"DEVELOPMENT.md": "共创开发报告", "development.json": "开发体验包复测",
              "COCREATION.html": "游戏内反馈与修改对照", "iteration/ITERATION.md": "改动到生效",
              "alpha/alpha.json": "脚本与热重载", "beta/beta.json": "反馈复现",
-             "legacy.json": "旧录制与普通包", "examples/packages.json": "两款共创示例通关",
+             "legacy.json": "旧录制与测试宿主", "examples/packages.json": "两款共创示例通关",
              "beta/boundaries.json": "拾取与缩放", "experiments.json": "两个技术实验",
              "compatibility.json": "外部游戏升级", "input-edges.json": "输入边界", "soak.json": "启停与释放",
              "sustained.json": "20 分钟采样",
@@ -172,7 +172,7 @@ def main():
     data = collect(args.reports)
     template = (ROOT / "tools/showcase/review.html").read_text(encoding="utf-8")
     encoded = json.dumps(data, ensure_ascii=False, separators=(",", ":"), allow_nan=False).replace("<", "\\u003c")
-    path = args.reports / "index.html"
+    path = args.reports / ("games.html" if (args.reports/"studio/captures.json").exists() else "index.html")
     path.write_text(template.replace("@EVIDENCE@", encoded), encoding="utf-8", newline="\n")
     print(path, len(data["frames"]), "verified frame pairs")
 

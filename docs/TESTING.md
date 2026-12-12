@@ -2,7 +2,7 @@
 
 在仓库根目录打开 PowerShell，按 [快速开始](../README.md) 准备工具。日常输出放 `reports/local/`。使用脚本串联命令时逐条检查 `$LASTEXITCODE`，失败后停止，保留当前报告与复现输入。
 
-开发报告与独立验收报告分别留在本地 `reports/`、`reviews/`，不提交新报告。需要跨会话保留的结论按[交接规则](../AGENTS.md)提炼到文字记忆。已有 v0.2.0 文件可直接做[离线核对](EXPORT.md)。文末的 v0.1.1 归档导出适用于旧标签。
+开发报告与独立验收报告分别留在本地 `reports/`、`reviews/`，不提交新报告。需要跨会话保留的结论按[交接规则](../AGENTS.md)提炼到文字记忆。已有 v0.3.0 文件可直接做[离线核对](EXPORT.md)。文末的 v0.1.1 归档导出适用于旧标签。
 
 ## v0.3.0 路径与双端基线
 
@@ -21,6 +21,8 @@ python -B tests/path_players.py --bin $w.bin --web $b.bin --project $example --o
 用原标签随附工具复测旧录制和合成反馈，见[玩家边界](PLAYER_BOUNDARIES.md)。比较模拟时，先在旧版隔离源码目录运行 `test $example -p web --report "$reports/paired/skyway/web/before.json"`。再在新版本下换成 `after.json`。另测 windows。用 `python tests/project_parity.py "$reports/paired" --project skyway --report "$reports/parity.json"` 核对各用例的版本、断言、全部快照和终局。可重复传 `--project`，名称对应配对目录。两个同 ID 副本应分别命名。
 
 ## v0.2.0 共创
+
+本节只在 v0.2.0 的独立源码副本中执行。v0.3.0 的普通回放改用测试宿主，见[完整批次](#v030-evidence)。
 
 按 [AGENTS](../AGENTS.md) 初始化本次 `$job`、`$reports` 和临时环境。只想复测现成发行包时，用下列命令检查两款游戏的普通版与开发版、四条旧录制和协作流程。各个脚本先校验清单，解压到临时目录。反馈测试会编译独立副本并替换其中的规则，副本不用于发行。
 
@@ -44,22 +46,37 @@ python -B tests/playtest_boundaries.py --dist $dist --reports "$reports/beta"
 2. **快速推进**　从暂停状态以 `step` 送入固定步。以下每段按下指定键，步进后松开。《云笺驿站》依次向右 62 步，空走 5,958 步，R 一步，向上 33 步，空走 4,902 步，R 一步，向右 57 步。《潮汐花园》依次按 1 一步，空走 6,100 步，Z 一步，空走 4,301 步，按 2 一步。在空走段不按任何键。
 3. **跨端核对**　余下的时间以每段至多 5,000 步空走到累计 36,017 步或 215,999 步。按 F8 打开面板，按 F7 单步一次，输入中文并保存。对端的 `feedback replay` 应复现原始版本、场景帧和累计步数。两次重开后，飞艇的两个场景帧分别为 25,061 和 205,043。后者再继续超过 216,000 步，检查新反馈不能保存、已保存的原件未变、草稿仍可读。此法只考察加速后的逻辑步和交接，不等同于连续运行一小时。
 
-### 全新候选批次
+<a id="v030-evidence"></a>
 
-[批次入口](../tests/release_batch.py)会在另一个目录复制外置游戏，按固定顺序执行下方的构建、回放、性能测量、离线恢复和导出。需要干净的 Git 提交、v0.1.1 标签和本地六个旧单包、共享开发依赖、原版独立验收输入与外置工程。v0.1.2 性能原始资料默认取 `reports/v0.1.2/iteration`，缺少时可按[测量方法](ITERATION.md)重建并用 `--iteration` 指向该目录。用新的批次，不能在已交付目录重做。
+## v0.3.0 完整批次
+
+在 Windows 桌面准备 OpenGL 3.3、音频设备、Chrome 或 Edge、开发与 Web 工具链。按 [AGENTS](../AGENTS.md) 创建本次 `$job`、`$reports` 与临时环境。设置 `$lumen`、`$dragon`、`$earlier` 分别指向《星灯回路》《灰烬长桥》龙醒版与上一版的可信副本。外置游戏不会写入仓库。使用干净的提交。
 
 ```powershell
-$subject = 'D:\dev\ifscape_games\LumenRelay'  # 本机示例，路径由使用者指定
-$options = @('--project', $subject, '--work', "$job/candidate", '--dest', "$job/candidate/dist",
-             '--reports', "$reports/candidate", '--jobs', '8')
+$options = @('--project', $lumen, '--ash', $dragon, '--ash-old', $earlier,
+             '--work', "$job/run", '--dest', "$job/run/dist", '--reports', $reports, '--jobs', 8)
 python -B tests/release_batch.py @options --list
 python -B tests/release_batch.py @options
 ```
 
-- `--list` 逐条显示实际命令。可另传 `--old`、`--review` 和 `--kit`，指定旧版发行目录、v0.1.0 复测输入与工具链依赖。默认实时采样 1,200 秒，每分钟一次。改用 `--seconds 15 --interval 5` 仅检查启停。
-- 在同一提交上可用 `--start` 和 `--end` 限定连续阶段。恢复批次时保留原来的并发数、采样时长、间隔和各输入输出目录。运行失败时检查批次 `logs/` 中对应日志，按阶段输入要求重试。构建步骤需要空目录，源码有变化时创建新批次。构建、打包、测量期间不要修改受测文件，性能测量期间避免其他构建。
-- `tools/release.py examples` 独立构建两款游戏的八个程序和 ZIP。`alpha`、`rules` 记录同一进程改动前后。`playtest` 捕获真实面板、原图、修改与模拟决定。`offline` 在没有 Git 的新目录仅用 ZIP 恢复工具、重建八个内置目标，并读回四个开发包生成的跨端反馈。
-- `report` 和 `gallery` 生成两页离线对照。`review` 检查键盘操作、原图链接和布局。`export` 与 `verify` 分别组装和独立解压校验。只有核验完成后才将本批发行与报告保留到 `dist/v0.2.0` 和 `reports/v0.2.0`，再次执行[完整交付核对](EXPORT.md)。批次脚本不改动已有发行目录和标签。
+[批次入口](../tests/release_batch.py)核对同一提交和工程身份，创建七份副本。原生窗口消息仅发往测试启动的子进程。旧输入默认取 `dist/v0.1.1`、`dist/v0.2.0`、`reviews/Ifscape-v0.1.0-review` 与 `reports/v0.1.2/iteration`。换位置可传 `--old`、`--previous`、`--kit`、`--review` 与 `--iteration`。需要两版原始发行物、共享开发依赖、原版验收输入、原始迭代报告与历史 Git 版本。缺失资料按对应标签和[测量方法](ITERATION.md)恢复。不要用新生成的画面替代旧原图。
+
+每条命令单独记录到工作目录的 `logs`。失败先核对输出。`--start` 和 `--end` 选择闭区间，适合已具备全部前置输入的同批复测。已有输出要求空目录的步骤须用新批次。版本、输入或提交改变时换新位置。性能测量期间避免其他编译与图形任务。持续运行默认 1200 秒，每 60 秒采样。缩短的试跑不能替代完整交付。
+
+| 步骤 | 复查目标 |
+| --- | --- |
+| build 至 showcase | 回放宿主、共创、正式 ZIP 和合集的独立启动、通关、开发入口边界、原图与包内容 |
+| paths 至 boundaries | 临时用户根、历史数据读取与旧版配套复现、七个工程双端回放、旧录制、共创转交 |
+| alpha 至 soak | 脚本错误与热改、增量构建、升级、模板、渲染、资源释放、实时输入与长期运行 |
+| documents 至 launch | 文档模型、实际窗口交互、同 ID 副本、观察编辑、回看、定位、提案对照、性能和可试玩入口 |
+| source 至 verify | 无工作台离线恢复、安装组件、交互报告与[最终校验](EXPORT.md) |
+
+`studio/tests/handoff.py` 让工作台内的作者操作与独立提案进程通过模拟意见编号交接。提案进程执行两个可重复的预设改动，便于核对修改范围、不同分支与声音。用户认可和创作判断留给真人。`studio/tests/compare.py` 复测对照、切换、决定和按编号重开。交付之外需要可持续试玩的入口时，指定新目录重新生成，保留其独立测试数据。
+
+```powershell
+python -B studio/examples.py --skyway "$job/run/games/skyway" --ash "$job/run/games/ash" --work "$job/run/handoff" --reports "$reports/studio/motion" --dest $playgrounds
+python -B studio/tests/launch.py --examples $playgrounds --reports "$job/launch-check"
+```
 
 ## 改一个游戏时
 
@@ -109,46 +126,31 @@ python tests/render/check.py $work --report reports/local/renderer/verification.
 
 `python tools/toolchain.py windows` 和 `python tools/toolchain.py web` 构建同源最小程序。`python tools/test_probe.py` 比较实际像素和逻辑位置，默认写入 `reports/local/platform`。可用 `--reports` 另选输出目录。
 
-## 发行两个示例和合集
+## 分开验证测试宿主与最终游戏
 
-以下命令相互依赖，按顺序运行。每次选择空的工作目录。`$dist` 和 `$reports` 使用同一个批次，避免将旧授权清单或过期截图装入新包。
+完整流程用上方批次。以下展示其中的打包顺序，各阶段共用同一套构建与报告目录。`$games` 含七个可信副本，名称与批次入口一致。`$lumen` 指向其中 `lumenrelay`，`$review` 指向原版验收目录。为每次运行选择新目录。
 
 ```powershell
-$batch = "qa-" + (Get-Date -Format "yyyyMMdd-HHmmss")
 $work = "$job/build"
+$hosts = "$job/hosts"
 $dist = "$job/dist"
-$reports = "reports/local/$batch"
-python tools/release.py build --fresh --work $work --dest $dist --reports $reports --jobs 8
-python tests/acceptance.py --dist $dist --reports $reports
-python tools/release.py collect --work $work --dest $dist --reports $reports
+python tools/release.py build --fresh --work $work --dest $hosts --reports $reports --jobs 8
+python tests/acceptance.py --dist $hosts --reports $reports
+python tools/release.py examples --fresh --work $work --dest $hosts --reports $reports --jobs 8
+python tests/script_packages.py --dist $hosts --reports "$reports/examples"
+python tests/compatibility.py --project $lumen --review $review --work "$work/lumenrelay" --dist $hosts --reports $reports --jobs 8
+python tools/release.py players --fresh --work $work --dest $dist --hosts $hosts --lumen $lumen --reports $reports --jobs 8
+python tests/retail.py --dist $dist --hosts $hosts --projects $games --previous dist/v0.2.0 --reports $reports
+python tools/release.py collect --work $work --dest $dist --reports $reports --jobs 8
 python tests/showcase.py --dist $dist --reports $reports
-python tests/input_edges.py --dist $dist --reports $reports
-python tests/recording.py --dist $dist --reports $reports
-python tests/realtime.py --dist $dist --reports $reports
-python tests/benchmark.py --dist $dist --reports $reports --runs 3
-python tests/repeatability.py --dist $dist --reports $reports --runs 10
-python tests/live_cycle.py --build $work --reports $reports
-python tests/tooling.py --reports $reports
-python tools/review.py --reports $reports
-python tests/review.py --reports $reports
+python tests/input_edges.py --dist $hosts --reports $reports
+python tests/recording.py --dist $hosts --reports $reports
+python tests/realtime.py --dist $hosts --reports $reports
 ```
 
-| 阶段 | 运行证据 |
-|---|---|
-| build | 四次独立构建、原生启动器、静态校验、C++ 测试、耗时和散列 |
-| acceptance | 解压四包，检查原生直接依赖，正常回放、长序列、通关与失败画面、释放计数、跨端状态和图像 |
-| collect | 用上述实际捕获的两幅远景图作封面，组合 Windows / Web 两个入口，再次核对包内容 |
-| showcase | 限定 PATH、临时存档、正常桌面窗口的打开和关闭，Web 导航、页面宽度与离线资源引用。短暂可见的游戏窗口属于测试子进程 |
-| input_edges | 按下后移动、左右组合键、两种释放顺序、滑翔和动画、失焦清除、同页面回放比较与原生文件预检 |
-| recording / realtime | 双向录制回放、大输入、实时键鼠、缩放、存档隔离和音频信号。支持重复传入 `--browser` 指定浏览器 |
-| benchmark | 固定回放进入游玩阶段后预热。计时期间避免其他并行构建。表格口径见 [性能说明](../reports/v0.1.1/PERFORMANCE.md) |
-| repeatability | 同一发布包多次独立通关。每次在同一逻辑帧连续画三次，检查同端状态完全一致，再逐对比较不同 PNG 的解码 RGB。默认平均通道差上限 0.001 / 255 |
-| live_cycle / tooling | 重复启停、录制与进程退出，CLI 及美术工具测试 |
-| review | 交叉核对散列和独立 RGB 计算，生成可直接双击的 `index.html`，检查各帧链接、对照滑块及响应式布局 |
+正式游戏按真实玩家输入复查。自动化回放、输入边界、基准和重复测量都用 `$hosts`。`tests/retail.py` 核对包身份、快捷键、参数、依赖、实体文件和存档重开。`collect` 以已验证画面为封面，复制正式玩家，`showcase` 从压缩包检查启动器、页面与离线资源。
 
-整套发行检查需要 Windows 桌面、OpenGL 3.3、可用音频设备、Chrome 或 Edge、VS 工具和本地 Web SDK。`tests/offline.py --kit 依赖包路径 --reports 输出目录` 另行验证从当前 Git HEAD 导出的源码。可用 `--source 文件.zip` 指定源码包。脚本在临时目录中恢复依赖、清空继承的 SDK 变量、关闭 pip 索引并设置子进程不可用代理，随后重建四款内置游戏的八个目标并通关。详见 [离线工具](DEVKIT.md)。
-
-单项目交付用 `python ifscape.py package <id> -p windows` 和 `-p web`。需要独立输出位置时传 `--dest`。保留 ZIP、旁边的清单、README 与许可声明。Web 站点部署说明见 [玩家指南](../tools/showcase/PLAY.md)。本地生成文件不会对外发布。
+单包用 `python ifscape.py package 游戏目录 -p windows --dest $dist`，浏览器改为 `-p web`。详见[玩家边界](PLAYER_BOUNDARIES.md)。[离线验证](DEVKIT.md)使用交付 Source 和共享依赖恢复、构建和重放。测试中请勿写入已交付目录。
 
 ## v0.1.1 三款游戏升级回归
 

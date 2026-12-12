@@ -29,15 +29,19 @@ def prepare(where, archive):
         require(z.testzip() is None, "Corrupt source archive")
         for member in z.namelist():
             require((dest / member).resolve().is_relative_to(dest), "Invalid source member")
-        z.extractall(dest)
+        # Exercise the CLI from a tree where the optional editor never existed.
+        prefix = ("Ifscape-v" + VERSION + "/") if "ifscape.py" not in z.namelist() else ""
+        keep = [m for m in z.namelist() if m.removeprefix(prefix).split("/")[0]
+                not in ("studio", "Studio.cmd", "Studio.json", "reports", "reviews")]
+        z.extractall(dest, keep)
     if not (dest / "ifscape.py").is_file():
         dest = dest / ("Ifscape-v" + VERSION)
     require((dest / "ifscape.py").is_file() and not any(
-        (dest / d).exists() for d in ("build", ".git", ".tools", ".deps", "dist")), "Expected clean source")
+        (dest / d).exists() for d in ("build", ".git", ".tools", ".deps", "dist", "studio", "Studio.cmd")), "Expected clean source")
     return dest, {"revision": revision, "sourceSha256": sha256(archive), "empty": True}
 
 
-def run(source, temp, kit, jobs, dist=None):
+def run(source, temp, kit, jobs, dist=None, studio=None):
     env = os.environ.copy()
     for key in ("EMSDK", "EM_CONFIG", "EM_CACHE", "IFSCAPE_EMSDK", "PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV"):
         env.pop(key, None)
@@ -46,7 +50,7 @@ def run(source, temp, kit, jobs, dist=None):
     blocked = "http://127.0.0.1:1"
     env.update(HTTP_PROXY=blocked, HTTPS_PROXY=blocked, ALL_PROXY=blocked, NO_PROXY="localhost,127.0.0.1",
                PIP_NO_INDEX="1", PYTHONNOUSERSITE="1", PYTHONUTF8="1",
-               TMPDIR=str(temp), TMP=str(temp), TEMP=str(temp))
+               TMPDIR=str(temp), TMP=str(temp), TEMP=str(temp), IFSCAPE_HOME=str(source))
 
     def execute(*args):
         proc = subprocess.run([sys.executable, *map(str, args)], env=env, cwd=source, capture_output=True,
@@ -104,9 +108,40 @@ print(json.dumps({m.__name__:Path(m.__file__).is_relative_to(p) for m in (numpy,
             options = ("--tolerance", ".0001") if kind == "state" else ("--mean-rgb", "3")
             data.setdefault(kind, {})[name] = cli("compare", temp / (name + "-windows" + extension),
                                                  temp / (name + "-web" + extension), *options)
+    data["noStudio"] = {"players": {}}
+    unavailable = subprocess.run([sys.executable, "-S", "ifscape.py", "studio", "open", "--no-open",
+                                  "--serve-seconds", "1", "--json"], cwd=source, env=env, capture_output=True,
+                                 encoding="utf-8", timeout=20)
+    require(unavailable.returncode == 1 and json.loads(unavailable.stdout)["error"]["code"]
+            == "studio_not_installed", "Unexpected Studio fallback")
+    for host in ("windows", "web"):
+        run = cli("test", "skyway", "-p", host, "--no-build", "--report", temp/f"{host}-tests.json",
+                  "--out", temp/("captures-" + host))
+        require(run["cases"] and all(row["assertionCount"] > 0 for row in run["cases"]), "Empty replay test")
+        print("Packaging without Studio:", host, flush=True)
+        packet = cli("package", "skyway", "-p", host, "--dest", temp/"players", "-j", jobs)
+        require(packet["profile"] == "release" and sha256(Path(packet["archive"])) == packet["sha256"],
+                "Expected a standalone release player")
+        data["noStudio"]["players"][host] = {"profile": packet["profile"], "sha256": packet["sha256"],
+                                              "cases": len(run["cases"]), "identity": packet["identity"]}
     if dist is not None:
         print(execute("-S", "tests/offline_handoff.py", "--work", temp, "--dist", dist), flush=True)
         data["handoff"] = read_object(temp / "handoff.json")
+    require(not (source/"studio").exists(), "CLI work requires no Studio installation")
+    if studio is not None:
+        print("Installing the independent Studio component", flush=True)
+        from tools.export import archive_info
+        info = archive_info(studio)
+        require({"Studio.json", "Studio.cmd", "studio/frontend.lock.json"} <= info["files"].keys()
+                and all((k.startswith("studio/") or k in {"Studio.json", "Studio.cmd"})
+                        and not (source/k).exists() for k in info["files"]), "Unexpected Studio archive")
+        with zipfile.ZipFile(studio) as bundle:
+            bundle.extractall(source)
+        rebuilt = json.loads(execute("-S", "studio/build.py", "--out", temp/"rebuilt-Studio.zip"))
+        require(rebuilt["sha256"] == info["sha256"], "Rebuilt component changed")
+        cli("build", "skyway", "-p", "web", "--dev", "-j", jobs)
+        data["studio"] = {**json.loads(execute("-S", "studio/tests/offline.py")),
+                          "archive": info["sha256"], "rebuilt": rebuilt["sha256"]}
     return data
 
 
@@ -115,6 +150,7 @@ def main():
     parser.add_argument("--kit", type=Path, required=True)
     parser.add_argument("--source", type=Path, help="use this source ZIP instead of Git HEAD")
     parser.add_argument("--dist", type=Path, help="also replay feedback from all four shipping development ZIPs")
+    parser.add_argument("--studio", type=Path, help="install and launch this separate Studio ZIP after the CLI checks")
     parser.add_argument("--reports", type=Path, default=ROOT / "reports/local/release")
     parser.add_argument("--jobs", type=int, default=8)
     args = parser.parse_args()
@@ -122,7 +158,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="kit-", dir=scratch_dir()) as dest:
         tmp = Path(dest)
         source, result["source"] = prepare(tmp, args.source)
-        result.update(run(source, tmp, args.kit.resolve(), args.jobs, args.dist.resolve() if args.dist else None))
+        result.update(run(source, tmp, args.kit.resolve(), args.jobs, args.dist.resolve() if args.dist else None,
+                          args.studio.resolve() if args.studio else None))
     result.update(ok=True, finishedUtc=now())
     write_json(args.reports / "devkit.json", result)
     print("Fresh installation, builds and full game replays passed.")

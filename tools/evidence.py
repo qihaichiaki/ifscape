@@ -249,6 +249,10 @@ def check_media(root: Path, files: dict):
             add("templates/" + item["image"], item["imageSha256"])
     for name, digest in read_object(root / "development.json").get("images", {}).items():
         add(name, digest)
+    if "studio/captures.json" in files:
+        from tools.studio_evidence import images
+        for name, digest in images(root):
+            add(name, digest)
     actual = {k for k in files if k.lower().endswith(".png")}
     require(actual == expected.keys(), f"Unexpected or missing images: {actual ^ expected.keys()}")
     for name, digest in expected.items():
@@ -283,6 +287,14 @@ class _Links(HTMLParser):
 def check_links(root: Path, files: dict, *, compare_page=False):
     """Validate paths against the archive's exact spelling, even on Windows."""
     require("index.html" in files, "Missing index.html")
+    gallery = "index.html"
+    if "studio/captures.json" in files:
+        gallery = "games.html"
+        require(gallery in files and "STUDIO.md" in files, "Missing Studio or classic player gallery")
+        if compare_page:
+            from tools.studio_report import pages as studio_pages
+            for name, text in studio_pages(root).items():
+                require((root/name).read_bytes() == text.encode("utf8"), "Regenerate " + name)
     if compare_page and "examples/packages.json" in files:
         from tools.cocreation import pages
         for name, text in pages(root, read_object(root / "development.json")).items():
@@ -299,7 +311,7 @@ def check_links(root: Path, files: dict, *, compare_page=False):
             page.feed(text)
             page.close()
             links = page.links
-            if name == "index.html":
+            if name == gallery:
                 data = page.data
                 require(data and data["version"] == VERSION and data["frames"], "Missing or stale offline gallery")
                 if compare_page:

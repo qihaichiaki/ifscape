@@ -104,6 +104,47 @@ def build_games(args):
     write_json(args.reports / "build.json", report)
 
 
+def build_players(args):
+    """Keep the ten automation ZIPs local. Release builds share only their input identities."""
+    if args.lumen is None or args.hosts is None or args.dest == args.hosts:
+        raise Problem("usage", "Use --lumen <copy> --hosts <test ZIPs> and a separate --dest.")
+    projects = [Project.load(str(ROOT / "games" / k)) for k in (*GAMES, "skyway", "tidal")]
+    projects.append(Project.load(str(args.lumen)))
+    if projects[-1].id != "lumenrelay":
+        raise Problem("wrong_project", "Expected an independent LumenRelay copy.")
+    record = {"version": VERSION, "revision": revision(), "packages": {}, "hosts": {}, "hostPrograms": {}}
+    for game in projects:
+        for host in PLATFORMS:
+            stem = game.id + "-" + host
+            location = args.work / game.id / (host + "-release")
+            if args.fresh and not ready(location):
+                raise Problem("nonempty", f"Use a fresh release build for {stem}.")
+            manifest = read_object(args.hosts / (stem + ".manifest.json"))
+            if (manifest["profile"] != "test" or manifest["version"] != VERSION or
+                    sha256(args.hosts / (stem + ".zip")) != manifest["sha256"]):
+                raise Problem("changed_package", f"Expected a matching test host for {stem}.")
+            record["hosts"][stem] = manifest["sha256"]
+            targets = [game.id + ".exe"] if host == "windows" else ["game.js", "game.wasm"]
+            record["hostPrograms"][stem] = {k: manifest["files"][k]["sha256"] for k in targets}
+            print("Building release", stem, flush=True)
+            started, empty = time.perf_counter(), ready(location)
+            binary = build(game, host, location, clean=False, no_build=False, quiet=True, jobs=args.jobs, release=True)
+            item = package(game, host, binary, args.dest)
+            if item["identity"] != manifest["identity"]:
+                raise Problem("stale_build", f"Test and release builds must share the same inputs for {stem}.")
+            record["packages"][stem] = {**summary(item), "profile": item["profile"], "identity": item["identity"],
+                "manifestSha256": sha256(Path(item["manifest"])), "emptyBuildDirectory": empty,
+                "buildSeconds": round(time.perf_counter() - started, 3)}
+            if game.id in ("skyway", "tidal"):
+                name = game.id + "-dev-" + host
+                dev = package(game, host, args.work / game.id / (host + "-dev") / "bin", args.dest, dev=True)
+                if dev["identity"] != item["identity"] or dev["sha256"] != sha256(args.hosts / (name + ".zip")):
+                    raise Problem("changed_package", f"Development bytes differ from {name}.")
+                record["packages"][name] = {**summary(dev), "profile": dev["profile"], "identity": dev["identity"],
+                                               "manifestSha256": sha256(Path(dev["manifest"]))}
+    write_json(args.reports / "players.json", {**record, "ok": True})
+
+
 def collect(args):
     """Use the two real frame captures checked during the acceptance run as cover art."""
     checks = read_object(args.reports / "games.json")
@@ -148,15 +189,17 @@ def collect(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("build", "examples", "collect"))
+    parser.add_argument("action", choices=("build", "examples", "players", "collect"))
     parser.add_argument("--work", type=Path, default=location("build") / f"release-{VERSION}")
-    parser.add_argument("--dest", type=Path, help="Separate host directory for build/examples, release directory for collect")
+    parser.add_argument("--dest", type=Path, help="Separate host directory for build/examples, release directory for players/collect")
+    parser.add_argument("--hosts", type=Path, help="Verified directory of automation and co-creation ZIPs")
+    parser.add_argument("--lumen", type=Path, help="External LumenRelay source copy")
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--reports", type=Path, default=location("reports") / "local/release")
     parser.add_argument("--fresh", action="store_true", help="require an empty work directory")
     args = parser.parse_args()
     if not args.dest:
-        args.dest = (location("dist") / ("v" + VERSION) if args.action == "collect"
+        args.dest = (location("dist") / ("v" + VERSION) if args.action in ("players", "collect")
                      else location("build") / "test-hosts")
     for key in ("work", "dest", "reports"):
         setattr(args, key, getattr(args, key).resolve())
@@ -167,6 +210,10 @@ def main():
         build_games(args)
     elif args.action == "examples":
         build_examples(args)
+    elif args.action == "players":
+        if args.hosts:
+            args.hosts = args.hosts.resolve()
+        build_players(args)
     else:
         collect(args)
 
