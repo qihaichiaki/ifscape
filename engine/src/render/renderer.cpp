@@ -11,14 +11,16 @@ public:
     void prepare(const Context& c,const Json& preload) override {
         for (const auto& item:preload) {
             const auto path=item.get<std::string>();
-            if (path.ends_with(".png") || path.ends_with(".jpg") || path.ends_with(".jpeg"))
+            const auto ext=assetExtension(path);
+            if (ext==".png" || ext==".jpg" || ext==".jpeg")
                 textures_.get(path);
         }
         for (const auto& [id,e]:c.world.entities()) if (e.sprite) textures_.get(e.sprite->texture);
         for (const auto& cmd:c.ui.commands()) if (cmd.kind==UI::Command::Image) textures_.get(cmd.content);
-        if (stage_) stage_->prepare(c.world);
-        else ensureStage(c.world);
+        if (hasMeshes(c.world)) stage().prepare(c.world);
         checkGL("renderer initialization");
+        if (stage_) stage_->clearFrame();
+        calls_=0;
     }
     void draw(const Context& c,int w,int h,bool finish) override {
         width_=w; height_=h;
@@ -30,8 +32,13 @@ public:
         auto v=Viewport::fit(w,h,c.width,c.height);
         v.y=h-v.y-v.height;
         glViewport(v.x,v.y,v.width,v.height);
-        ensureStage(c.world);
-        calls_=stage_?stage_->draw(c,v):0;
+        if (hasMeshes(c.world)) {
+            if (!stage_) stage().prepare(c.world);
+            calls_=stage_->draw(c,v);
+        } else {
+            if (stage_) stage_->clearFrame();
+            calls_=0;
+        }
         calls_+=canvas_.draw(c);
         if (finish) glFinish();
         checkGL("draw frame");
@@ -47,13 +54,13 @@ public:
     }
     int drawCalls() const override { return calls_; }
 private:
-    void ensureStage(const World& world) {
-        if (stage_) return;
-        for (const auto& [id,e]:world.entities()) if (e.mesh) {
-            stage_=std::make_unique<Stage>(assets_,textures_);
-            stage_->prepare(world);
-            return;
-        }
+    static bool hasMeshes(const World& world) {
+        for (const auto& [id,e]:world.entities()) if (e.mesh) return true;
+        return false;
+    }
+    Stage& stage() {
+        if (!stage_) stage_=std::make_unique<Stage>(assets_,textures_);
+        return *stage_;
     }
     Assets& assets_;
     Textures textures_;

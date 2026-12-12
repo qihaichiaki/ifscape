@@ -11,6 +11,7 @@ using namespace ifscape;
 namespace ifscape {
 namespace {
 struct Fixture : Game {
+    inline static int discarded=0;
     void start(Context& c) override {
         c.state["seeded"]=c.random();
         c.state["phase"]="start";
@@ -23,8 +24,16 @@ struct Fixture : Game {
             c.save("slot",11);
             c.state["preview"]=c.load("slot");
         }
+        if (c.world.name=="invalidAfterStart") {
+            c.save("slot",55);
+            c.world.get("player").body2d.emplace().size.x=0;
+        }
     }
     void stop(Context& c) override {
+        if (c.world.name=="invalidAfterStart") {
+            ++discarded;
+            c.save("slot",77);
+        }
         c.quit();
         c.scene("never.json");
     }
@@ -95,6 +104,14 @@ void assetTests() {
         rejects([&]{ assets.bytes("../map.json"); },"restrict paths");
         rejects([&]{ assets.bytes("/absolute"); },"reject absolute");
         rejects([&]{ assets.bytes("missing.png"); },"missing file");
+        check(assetExtension("assets/a.b/TEST.PnG")==".png" && assetExtension("a.b/x").empty(),
+              "preload recognizes mixed-case extensions only on the file");
+        writeBytes(folder/"broken.json",Bytes{'{'});
+        const auto bytes=Assets::liveBytes();
+        rejects([&]{ assets.json("broken.json"); },"reject truncated JSON");
+        check(Assets::liveBytes()==bytes && Assets::liveFiles()==1,"malformed JSON not cached");
+        writeJsonFile(folder/"broken.json",{{"repaired",true}});
+        check(assets.json("broken.json")["repaired"]==true,"repair invalid JSON without clearing healthy files");
         Saves saves(false); saves.configure(folder,"test");
         saves.save("slot",1); saves.save("slot",2);
         check(saves.load("slot",0)==2,"save replacement");
@@ -209,6 +226,13 @@ void runtimeTests() {
     check(!bad.at("ok").get<bool>() && app.active() && app.context().world.name=="edited" &&
           bad["final"]["generation"]==generation,"failed start cannot quit active player");
     check(app.context().load("slot")==7,"failed start cannot overwrite saves");
+    scene["name"]="invalidAfterStart"; writeJsonFile(file,scene);
+    const auto beforeAbort=app.released();
+    auto abort=app.control({{"op","reload"}});
+    check(abort["ok"]==false && Fixture::discarded==1 && app.released()==beforeAbort,
+          "post-start failure balances stop and cache ownership");
+    check(app.context().load("slot")==7 && app.inspect()["generation"]==generation,
+          "discarded stop cannot overwrite save or commit generation");
     scene["name"]="writing"; writeJsonFile(file,scene);
     app.reset();
     check(app.context().world.name=="edited" && app.context().load("slot")==7,"reset uses approved data");
@@ -221,6 +245,16 @@ void runtimeTests() {
     rejects([&]{ app.start(); },"project id cannot change while playing");
     check(app.context().load("slot")==11,"project id rollback");
     app.stop(); check(app.released()["liveFiles"]==0,"session teardown");
+    app.stop(); app.tick(); app.realtime(.25);
+    rejects([&]{ app.reset(); },"reset while stopped is diagnosed");
+    rejects([&]{ app.inspect(); },"inspect while stopped is diagnosed");
+    rejects([&]{ app.present(); },"present while stopped is diagnosed");
+    app.start(); app.beginRecording();
+    check(app.inspect()["paused"]==false && app.inspect()["performance"]["droppedSteps"]==0,
+          "new session starts with fresh timing");
+    app.stop(); app.start();
+    rejects([&]{ app.recording(); },"independent restart does not append to old recording");
+    app.stop(); check(app.released()["liveBytes"]==0,"repeated teardown");
 }
 void physicsTests() {
     Physics physics;

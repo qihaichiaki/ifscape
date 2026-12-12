@@ -39,8 +39,8 @@ public:
     void activateAudio(bool silentMonitor=false);
     void setViewport(int width,int height);
     Vec2 pointer(Vec2 p) const;
-    Context& context() { return live_->ctx; }
-    const Context& context() const { return live_->ctx; }
+    Context& context();
+    const Context& context() const;
     Json inspect() const;
     void beginRecording();
     Json recording() const;
@@ -63,6 +63,7 @@ private:
     uint64_t sampleFrames_{}, draws_{};
     uint32_t generation_{};
     void replace(std::string scene,std::optional<uint32_t> seed,const Session* reuse);
+    void finish(Session& session);
     void message(std::deque<std::string>& collection,std::string text);
     void submit();
     void animate();

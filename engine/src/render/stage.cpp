@@ -67,8 +67,13 @@ void Stage::prepare(const World& world) {
         if (!e.mesh->texture.empty()) textures_.get(e.mesh->texture,true);
     }
 }
-void Stage::gather(const Context& c) {
+void Stage::clearFrame() {
+    // Draw items borrow mesh pointers from a single world. Only model assets
+    // may outlive it when the renderer is reused for a reset.
     items_.clear(); poses_.clear();
+    calls_=triangles_=visible_=0; shadows_=false;
+}
+void Stage::gather(const Context& c) {
     for (const auto& [id,e] : c.world.entities()) {
         if (!e.mesh || !e.visible || e.mesh->color.a<=0) continue;
         const auto& mesh=*e.mesh;
@@ -146,7 +151,7 @@ int Stage::draw(const Context& c,Viewport viewport) {
     const auto vp=camera.matrix(float(c.width)/c.height);
     const Vec3 dir=glm::normalize(env.direction);
     const auto light=sunMatrix(camera.target,dir,env.shadowSize,mapSize);
-    calls_=triangles_=visible_=0;
+    clearFrame();
     shadows_=env.shadows;
     gather(c);
     if (shadows_) {

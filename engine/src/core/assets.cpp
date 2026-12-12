@@ -23,6 +23,13 @@ Json parse(const Bytes& data,std::string_view path) {
 }
 } // namespace
 
+std::string assetExtension(std::string_view path) {
+    const auto dot=path.find_last_of("./");
+    if (dot==path.npos || path[dot]!='.') return {};
+    std::string suffix(path.substr(dot));
+    for (char& ch:suffix) if (ch>='A' && ch<='Z') ch+='a'-'A';
+    return suffix;
+}
 std::string utf8(const fs::path& path) {
     const auto s = path.u8string();
     return {reinterpret_cast<const char*>(s.data()),s.size()};
@@ -95,7 +102,20 @@ std::string Assets::text(const std::string& name) {
     const auto& data = bytes(name);
     return {data.begin(),data.end()};
 }
-Json Assets::json(const std::string& name) { return parse(bytes(name),name); }
+Json Assets::json(const std::string& name) {
+    const bool cached=cache_.contains(name);
+    const auto& data=bytes(name);
+    try { return parse(data,name); }
+    catch (...) {
+        // Failed first reads must be retryable without discarding unrelated
+        // resources or invalidating references returned by earlier bytes().
+        if (!cached) {
+            size_-=data.size(); totalBytes-=data.size(); --totalFiles;
+            cache_.erase(name);
+        }
+        throw;
+    }
+}
 Json Assets::stats() const {
     Json files = Json::object();
     for (const auto& [name,data] : cache_) files[name] = data.size();

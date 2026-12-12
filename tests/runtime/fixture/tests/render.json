@@ -1,0 +1,28 @@
+{
+  "steps": [
+    {"op":"capture","name":"empty"},
+    {"op":"tap","key":"C"},
+    {"op":"capture","name":"mesh"},
+    {"op":"assert","path":"/resources/gpu/stage/visibleDraws","gt":0},
+    {"op":"tap","key":"D"},
+    {"op":"capture","name":"removed"},
+    {"op":"assert","path":"/resources/gpu/stage/visibleDraws","eq":0},
+    {"op":"assert","path":"/resources/gpu/stage/shadowMapSize","eq":0},
+    {"op":"reset"},
+    {"op":"capture","name":"reset"},
+    {"op":"tap","key":"C"},
+    {"op":"capture","name":"meshAgain"},
+    {"op":"reset"},
+    {"op":"capture","name":"activeReset"},
+    {"op":"assert","path":"/frame","eq":0},
+    {"op":"assert","path":"/resources/gpu/stage/drawnTrianglesWithShadows","eq":0},
+    {"op":"reload"},
+    {"op":"capture","name":"reload"},
+    {"op":"assert","path":"/resources/gpu/stage","exists":false},
+    {"op":"scene","path":"scenes/sky.json"},
+    {"op":"capture","name":"sky"},
+    {"op":"scene","path":"scenes/main.json"},
+    {"op":"capture","name":"return"},
+    {"op":"assert","path":"/resources/gpu/stage","exists":false}
+  ]
+}

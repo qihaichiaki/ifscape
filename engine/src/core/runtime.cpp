@@ -43,6 +43,14 @@ Vec2 Viewport::map(Vec2 p,int lw,int lh) const {
 Runtime::Runtime(Paths files,GraphicsFactory renderer,bool automated)
     : paths_(std::move(files)), renderer_(std::move(renderer)), saves_(automated) {}
 Runtime::~Runtime() { stop(); }
+Context& Runtime::context() {
+    if (!live_) throw std::logic_error("no active session");
+    return live_->ctx;
+}
+const Context& Runtime::context() const {
+    if (!live_) throw std::logic_error("no active session");
+    return live_->ctx;
+}
 void Runtime::message(std::deque<std::string>& collection,std::string text) {
     if (collection.size()>=64) collection.pop_front();
     std::fprintf(stderr,"[ifscape] %s\n",text.c_str());
@@ -80,23 +88,34 @@ void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Sessi
     if (!preload.is_array()) throw std::invalid_argument("preload must be an array");
     for (const auto& entry : preload) {
         const auto name = entry.get<std::string>();
-        if (name.ends_with(".wav")) s.sound.preload(name);
+        if (assetExtension(name)==".wav") s.sound.preload(name);
         else s.assets->bytes(name);
     }
     s.game=createGame();
     if (!s.game) throw std::runtime_error("createGame returned nullptr");
     saves_.configure(paths_.saves,s.project);
     s.game->start(c);
-    c.world.validate();
-    s.physics.sync(c.world);
-    if (renderer_) {
-        if (!s.graphics) s.graphics=renderer_(*s.assets);
-        // Resolve UI assets too, before accepting a replacement session.
-        s.game->draw(c);
-        s.graphics->prepare(c,preload);
-        c.ui.clear();
+    try {
+        c.world.validate();
+        s.physics.sync(c.world);
+        if (renderer_) {
+            if (!s.graphics) s.graphics=renderer_(*s.assets);
+            // Resolve UI assets too, before accepting a replacement session.
+            s.game->draw(c);
+            s.graphics->prepare(c,preload);
+            c.ui.clear();
+        }
+    } catch (...) {
+        // start() succeeded, but the session was not accepted. Keep all saves
+        // staged through stop() and discard them with the candidate.
+        finish(s);
+        throw;
     }
-    if (!live_) paused_=false;
+    if (!live_) {
+        paused_=false; overlay_=false;
+        clock_.reset();
+        recording_.reset();
+    }
     else s.sound.transferDevice(live_->sound);
     stop();
     live_=std::move(candidate);
@@ -110,13 +129,20 @@ void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Sessi
     updateMs_=renderMs_=fps_=sampleSeconds_=0;
     draws_=sampleFrames_=0; ++generation_;
 }
+void Runtime::finish(Session& session) {
+    try { session.game->stop(session.ctx); }
+    catch (const std::exception& e) { message(warnings_,std::string("stop: ")+e.what()); }
+    catch (...) { message(warnings_,"stop: unknown exception"); }
+}
 void Runtime::stop() {
     if (!live_) return;
-    try { live_->game->stop(context()); }
-    catch (const std::exception& e) { message(warnings_,std::string("stop: ")+e.what()); }
+    finish(*live_);
     live_.reset();
 }
-void Runtime::reset() { replace(live_->scene,context().seed,live_.get()); }
+void Runtime::reset() {
+    if (!live_) throw std::logic_error("cannot reset a stopped session");
+    replace(live_->scene,context().seed,live_.get());
+}
 void Runtime::beginRecording() {
     if (!active() || context().frame || recording_)
         throw std::invalid_argument("start recording on a fresh player at frame zero");
@@ -204,7 +230,7 @@ void Runtime::submit() {
     }
 }
 void Runtime::present(bool finish) {
-    if (!live_->graphics) throw std::runtime_error("rendering requires a window or WebGL canvas");
+    if (!live_ || !live_->graphics) throw std::runtime_error("rendering requires an active window or WebGL canvas");
     const auto startTime=Clock::now();
     submit();
     live_->graphics->draw(context(),width_,height_,finish);
@@ -212,6 +238,7 @@ void Runtime::present(bool finish) {
     ++draws_;
 }
 void Runtime::realtime(double seconds) {
+    if (!active()) return;
     if (!paused_) clock_.advance(seconds,[this]{ tick(); });
     if (!active()) return;
     present();

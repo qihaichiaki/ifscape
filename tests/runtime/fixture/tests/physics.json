@@ -1,0 +1,13 @@
+{
+  "steps": [
+    {"op":"advance","frames":89},
+    {"op":"assert","path":"/entities/drop/position/1","eq":100},
+    {"op":"step","frames":1},
+    {"op":"assert","path":"/state/trigger","eq":true},
+    {"op":"step","frames":60},
+    {"op":"assert","path":"/entities/drop/position/1","gt":400},
+    {"op":"assert","path":"/entities/nudged/position/1","gt":400},
+    {"op":"assert","path":"/state/trigger","eq":true},
+    {"op":"assert","path":"/state/control","eq":true}
+  ]
+}

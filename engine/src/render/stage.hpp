@@ -7,6 +7,7 @@ class Stage {
 public:
     Stage(Assets& assets,Textures& bank);
     void prepare(const World& world);
+    void clearFrame();
     int draw(const Context& ctx,Viewport viewport);
     Json stats() const;
 private:

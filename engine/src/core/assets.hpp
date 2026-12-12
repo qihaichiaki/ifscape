@@ -8,6 +8,7 @@ namespace fs = std::filesystem;
 using Bytes = std::vector<uint8_t>;
 
 std::string utf8(const fs::path& path);
+std::string assetExtension(std::string_view path);
 fs::path pathFromUtf8(std::string_view value);
 Bytes readBytes(const fs::path& path);
 Json readJsonFile(const fs::path& path);
