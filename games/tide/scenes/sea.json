@@ -1,0 +1,94 @@
+{
+  "name": "汐光游记",
+  "gravity2d": [0, 0],
+  "camera2d": {"center":[640,360]},
+  "properties": {
+    "chapters": [
+      {"name":"初潮湾","gate":"gate1","pearls":["pearl1","pearl2","pearl3"],"tint":"#ffffff"},
+      {"name":"鸣珊街","gate":"gate2","pearls":["pearl4","pearl5","pearl6"],"tint":"#ffb5d6"},
+      {"name":"海月庭","gate":"gate3","pearls":["pearl7","pearl8","pearl9"],"tint":"#bbceff"}
+    ]
+  },
+  "prefabs": {
+    "city": {"sprite":{"texture":"assets/world/city.png","size":[1920,720],"anchor":[0,0],"layer":-70,"color":"#ffffff8e"}},
+    "ruins": {"sprite":{"texture":"assets/world/ruins.png","size":[1920,720],"anchor":[0,0],"layer":-50,"color":"#ffffffcf"}},
+    "reef": {"sprite":{"texture":"assets/world/reef.png","size":[1536,720],"anchor":[0,0],"layer":5}},
+    "school": {"sprite":{"texture":"assets/actor/shoal.png","size":[284,138],"layer":-62,"columns":4,"rows":3,"frames":12,"fps":9,"color":"#ffffff9a"}},
+    "column": {
+      "properties":{"kind":"column"},
+      "sprite":{"texture":"assets/world/column.png","size":[192,560],"anchor":[0.5,0.11607],"layer":-5},
+      "body2d":{"size":[112,496],"offset":[0,248],"friction":0}
+    },
+    "pearl": {
+      "properties":{"kind":"pearl"},
+      "sprite":{"texture":"assets/actor/pearl.png","size":[124,124],"layer":10,"columns":4,"rows":4,"frames":16,"fps":13},
+      "body2d":{"type":"kinematic","shape":"circle","size":[53,53],"sensor":true}
+    },
+    "jelly": {
+      "properties":{"kind":"jelly","travel":[0,100],"rate":1.5,"phase":0},
+      "sprite":{"texture":"assets/actor/jelly.png","size":[120,140],"anchor":[0.5,0.39],"layer":9,"columns":4,"rows":4,"frames":16,"fps":14},
+      "body2d":{"type":"kinematic","shape":"circle","size":[64,64],"sensor":true}
+    },
+    "gate": {
+      "properties":{"kind":"gate"},
+      "sprite":{"texture":"assets/world/gate.png","size":[420,640],"anchor":[0.5,0.3125],"layer":-8},
+      "body2d":{"shape":"circle","size":[134,134],"sensor":true}
+    },
+    "portal": {"visible":false,"sprite":{"texture":"assets/world/portal.png","size":[320,320],"layer":-7}},
+    "sigil": {"visible":false,"sprite":{"texture":"assets/world/sigil.png","size":[72,72],"layer":-6}}
+  },
+  "entities": [
+    {"id":"light","position":[640,360,0],"sprite":{"texture":"assets/world/light.png","size":[1440,810],"layer":-90}},
+    {"id":"school1","prefab":"school","position":[437,215,0]},
+    {"id":"school2","prefab":"school","position":[1040,470,0],"sprite":{"flipX":true,"size":[214,104],"layer":-40}},
+    {"id":"player","position":[200,350,0],"body2d":{"type":"dynamic","shape":"circle","size":[41,41],"gravityScale":0,"friction":0}},
+    {"id":"ray","parent":"player","properties":{"kind":"ray"},"sprite":{"texture":"assets/actor/ray.png","size":[156,101.4],"anchor":[0.722,0.448],"columns":4,"rows":4,"fps":12,"frames":16,"layer":20}},
+    {"id":"ceiling","position":[4300,0,0],"body2d":{"size":[9000,152],"friction":0}},
+    {"id":"sand","position":[4300,699,0],"body2d":{"size":[9000,110],"friction":0}},
+    {"id":"left","position":[-45,360,0],"body2d":{"size":[110,800],"friction":0}},
+    {"id":"right","position":[2745,360,0],"body2d":{"size":[110,800],"friction":0}},
+
+    {"id":"pearl1","prefab":"pearl","position":[560,350,0]},
+    {"id":"pearl2","prefab":"pearl","position":[1270,213,0]},
+    {"id":"pearl3","prefab":"pearl","position":[2010,511,0]},
+    {"id":"gate1","prefab":"gate","position":[2570,360,0]},
+    {"id":"column1","prefab":"column","position":[928,374,0]},
+    {"id":"column2","prefab":"column","position":[1632,355,0],"rotation":[0,0,180],"body2d":{"offset":[0,-248]}},
+    {"id":"medusa1","prefab":"jelly","position":[1090,256,0],"properties":{"travel":[0,110],"rate":1.35}},
+    {"id":"medusa2","prefab":"jelly","position":[1770,470,0],"properties":{"travel":[0,117],"phase":0.7}},
+    {"id":"medusa3","prefab":"jelly","position":[2310,397,0],"properties":{"travel":[38,138],"rate":1.72,"phase":1.6}},
+
+    {"id":"pearl4","prefab":"pearl","position":[3150,526,0]},
+    {"id":"pearl5","prefab":"pearl","position":[4040,173,0]},
+    {"id":"pearl6","prefab":"pearl","position":[4790,422,0]},
+    {"id":"gate2","prefab":"gate","position":[5350,360,0]},
+    {"id":"column3","prefab":"column","position":[3370,381,0],"rotation":[0,0,180],"body2d":{"offset":[0,-248]}},
+    {"id":"column4","prefab":"column","position":[3730,308,0]},
+    {"id":"column5","prefab":"column","position":[4310,320,0],"rotation":[0,0,180],"body2d":{"offset":[0,-248]}},
+    {"id":"column6","prefab":"column","position":[4550,515,0]},
+    {"id":"column7","prefab":"column","position":[4890,286,0],"rotation":[0,0,180],"body2d":{"offset":[0,-248]}},
+    {"id":"medusa4","prefab":"jelly","position":[3550,334,0],"properties":{"travel":[42,78],"rate":2.1}},
+    {"id":"medusa5","prefab":"jelly","position":[3925,236,0],"properties":{"travel":[0,90],"rate":1.63,"phase":0.8}},
+    {"id":"medusa6","prefab":"jelly","position":[4430,430,0],"properties":{"travel":[0,83],"rate":1.93,"phase":1.3}},
+    {"id":"medusa7","prefab":"jelly","position":[5120,375,0],"properties":{"travel":[0,145],"rate":1.7,"phase":2.1}},
+
+    {"id":"pearl7","prefab":"pearl","position":[6150,174,0]},
+    {"id":"pearl8","prefab":"pearl","position":[6840,543,0]},
+    {"id":"pearl9","prefab":"pearl","position":[7590,213,0]},
+    {"id":"gate3","prefab":"gate","position":[8420,370,0]},
+    {"id":"column8","prefab":"column","position":[5870,299,0]},
+    {"id":"column9","prefab":"column","position":[6420,375,0],"rotation":[0,0,180],"body2d":{"offset":[0,-248]}},
+    {"id":"column10","prefab":"column","position":[6620,565,0]},
+    {"id":"column11","prefab":"column","position":[7010,388,0],"rotation":[0,0,180],"body2d":{"offset":[0,-248]}},
+    {"id":"column12","prefab":"column","position":[7450,306,0]},
+    {"id":"column13","prefab":"column","position":[7800,279,0],"rotation":[0,0,180],"body2d":{"offset":[0,-248]}},
+    {"id":"column14","prefab":"column","position":[7980,447,0]},
+    {"id":"medusa8","prefab":"jelly","position":[5960,205,0],"properties":{"travel":[0,75],"rate":1.78}},
+    {"id":"medusa9","prefab":"jelly","position":[6330,375,0],"properties":{"travel":[0,140],"rate":1.71,"phase":0.9}},
+    {"id":"medusa10","prefab":"jelly","position":[6770,480,0],"properties":{"travel":[24,91],"rate":2.22,"phase":1.7}},
+    {"id":"medusa11","prefab":"jelly","position":[7220,282,0],"properties":{"travel":[0,115],"rate":2.07}},
+    {"id":"medusa12","prefab":"jelly","position":[7250,480,0],"properties":{"travel":[0,95],"rate":2.07,"phase":1.85}},
+    {"id":"medusa13","prefab":"jelly","position":[7920,364,0],"properties":{"travel":[0,66],"rate":2.63}},
+    {"id":"medusa14","prefab":"jelly","position":[8200,361,0],"properties":{"travel":[0,155],"rate":1.5,"phase":0.43}}
+  ]
+}

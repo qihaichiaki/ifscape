@@ -2,7 +2,7 @@
 from math import sin, cos, pi
 from random import Random
 
-from ink import Ink, TAU, arc, flow, taper, sheet, mix, save
+from ink import Ink, arc, flow, taper, sheet
 
 WHITE = '#fff9da'
 SUN = '#ffce53'
@@ -204,9 +204,8 @@ def shoal(t):
 
 
 def build():
-    portrait = ray(.75)
-    save(portrait.resize((860,560), 1), 'actor/keeper')
-    sheet('actor/ray',4,4,(320,208),ray)
+    # The same 16 poses drive the menu portrait and small in-world sprite.
+    sheet('actor/ray',4,4,(512,336),ray)
     sheet('actor/jelly',4,4,(144,168),jelly)
     sheet('actor/pearl',4,4,(120,120),pearl)
     sheet('actor/shoal',4,3,(264,128),shoal)

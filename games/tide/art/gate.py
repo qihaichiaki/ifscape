@@ -1,5 +1,4 @@
 """The moon gate, rotating halo and burst particles."""
-from math import pi, sin, cos
 from random import Random
 
 from ink import Ink, TAU, arc, flow, taper
@@ -131,6 +130,12 @@ def particles():
     c = Ink(256,256,1)
     c.glow(128,128,128,'#ffffff',.92,1,1.66)
     c.save('world/bloom')
+    c = Ink(192,192,2)
+    c.glow(96,96,95,'#ffdc68',.91,.19,1.25)
+    c.path(taper(flow((4,95),(80,111,104,74,187,98)),[0,2,7,1]),'#fffdd0')
+    c.path(taper(flow((37,115),(91,114,132,85,169,106)),[0,2.5,4,0]),'#ffdc83')
+    c.path(taper(flow((47,83),(101,94,124,66,155,87)),[0,2,3,0]),'#fff7af')
+    c.save('world/streak')
     c = Ink(96,96,2)
     c.glow(48,48,48,'#ffb12b',.81)
     c.dot(48,48,21,'#f79f23',LIT,2)

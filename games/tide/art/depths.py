@@ -1,11 +1,11 @@
 """Undersea light, distant city and submerged aqueduct parallax tiles."""
-from math import sin, cos, pi
+from math import sin, cos
 from random import Random
 
 import numpy as np
 from PIL import Image
 
-from ink import Ink, TAU, arc, flow, gradient, mix, taper
+from ink import Ink, flow, gradient, taper
 
 
 def water():

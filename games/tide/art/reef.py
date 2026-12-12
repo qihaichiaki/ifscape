@@ -2,7 +2,7 @@
 from random import Random
 from math import sin, cos, pi
 
-from ink import Ink, TAU, arc, flow, mix, taper
+from ink import Ink, flow, mix, taper
 
 INK = '#101e48'
 SLATE = '#153961'

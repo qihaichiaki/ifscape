@@ -1,7 +1,6 @@
 """Rebuild Tidekeeper's original graphics and sound from their sources."""
 import argparse
 from hashlib import sha256
-from pathlib import Path
 import sys
 import wave
 

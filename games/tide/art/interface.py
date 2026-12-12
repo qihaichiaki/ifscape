@@ -1,13 +1,12 @@
 """Original masthead, inlaid controls, and HUD signs."""
-from math import pi, sin, cos
 from pathlib import Path
 
 import numpy as np
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 from ink import Ink, arc, flow, taper, gradient
-from gate import knot, GOLD, LIT
-from reef import INK, SLATE, TEAL, JADE
+from gate import GOLD, LIT
+from reef import JADE
 
 FONT = Path(__file__).with_name('TidekeeperDisplay.ttf')
 

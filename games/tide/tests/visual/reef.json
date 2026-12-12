@@ -1,0 +1,21 @@
+{
+  "scene": "scenes/sea.json",
+  "seed": 731,
+  "steps": [
+    {"op":"key","key":"ENTER","down":true},
+    {"op":"advance","frames":2},
+    {"op":"key","key":"D","down":true},
+    {"op":"key","key":"ENTER","down":false},
+    {"op":"advance","frames":81},
+    {"op":"key","key":"W","down":true},
+    {"op":"advance","frames":42},
+    {"op":"key","key":"W","down":false},
+    {"op":"advance","frames":44},
+    {"op":"key","key":"D","down":false},
+    {"op":"advance","frames":14},
+    {"op":"assert","path":"/state/phase","eq":"playing"},
+    {"op":"assert","path":"/state/pearls","eq":1},
+    {"op":"assert","path":"/camera2d/center/0","gt":1000},
+    {"op":"assert","path":"/entities/player/position/0","lt":984}
+  ]
+}
