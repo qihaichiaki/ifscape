@@ -52,18 +52,29 @@ EMSCRIPTEN_KEEPALIVE const char* ifscape_stop() {
 }
 EMSCRIPTEN_KEEPALIVE const char* ifscape_run(const char* script) {
     return respond([&]{
-        runtime->stop();
+        const auto commands=Json::parse(script);
         resize();
-        auto report=runtime->replay(Json::parse(script),{});
-        if (testing) {
-            runtime->stop();
-            auto released=runtime->released();
-            released["gpuObjects"]=render::liveObjects;
-            report["released"]=released;
-            if (render::liveObjects || Assets::liveFiles()) {
-                report["ok"]=false;
-                report["errors"].push_back("resources retained after stop");
-            }
+        if (!testing) {
+            // A console replay on the ordinary player must not save test progress
+            // or replace the current session. The current game redraws on return.
+            Runtime sandbox(Paths{"/data"},render::createRenderer,true);
+            int width{},height{};
+            emscripten_get_canvas_element_size("#canvas",&width,&height);
+            sandbox.setViewport(width,height);
+            auto report=sandbox.replay(commands,{});
+            sandbox.stop();
+            if (runtime->active()) runtime->present();
+            last=0;
+            return report;
+        }
+        auto report=runtime->replay(commands,{});
+        runtime->stop();
+        auto released=runtime->released();
+        released["gpuObjects"]=render::liveObjects;
+        report["released"]=released;
+        if (render::liveObjects || Assets::liveFiles()) {
+            report["ok"]=false;
+            report["errors"].push_back("resources retained after stop");
         }
         last=0;
         return report;

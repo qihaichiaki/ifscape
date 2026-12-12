@@ -59,8 +59,13 @@ void Runtime::start(std::string scene,std::optional<uint32_t> seed) {
     if (c.width<1 || c.height<1 || c.width>16384 || c.height>16384)
         throw std::invalid_argument("invalid design resolution");
     c.config=cfg.value("config",Json::object());
+    if (!c.config.is_object()) throw std::invalid_argument("config must be an object");
     c.reseed(seed.value_or(cfg.value("seed",1u)));
     c.runtime_=this;
+    c.session_=&s;
+    s.project=cfg.at("id").get<std::string>();
+    if (live_ && live_->project!=s.project)
+        throw std::invalid_argument("game id changed, rebuild and restart the player");
     s.scene=scene.empty() ? cfg.at("scene").get<std::string>() : std::move(scene);
     try {
         const auto description = s.assets.json(s.scene);
@@ -77,36 +82,30 @@ void Runtime::start(std::string scene,std::optional<uint32_t> seed) {
     }
     s.game=createGame();
     if (!s.game) throw std::runtime_error("createGame returned nullptr");
-    auto old=std::move(live_);
+    saves_.configure(paths_.saves,s.project);
+    s.game->start(c);
+    c.world.validate();
+    s.physics.sync(c.world);
+    if (renderer_) {
+        s.graphics=renderer_(s.assets);
+        // Resolve UI assets too, before accepting a replacement session.
+        s.game->draw(c);
+        s.graphics->prepare(c,preload);
+        c.ui.clear();
+    }
+    if (!live_) paused_=false;
+    stop();
     live_=std::move(candidate);
-    nextScene_.clear(); requestedReload_=false;
-    try {
-        saves_.configure(paths_.saves,cfg.at("id").get<std::string>());
-        s.game->start(c);
-        c.world.validate();
-        s.physics.sync(c.world);
-        if (renderer_) {
-            s.graphics=renderer_(s.assets);
-            s.graphics->prepare(c,preload);
-        }
-    } catch (...) {
-        live_=std::move(old);
-        nextScene_.clear(); requestedReload_=false;
-        throw;
-    }
-    if (old) {
-        try { old->game->stop(old->ctx); }
-        catch (const std::exception& e) { message(warnings_,std::string("stop: ")+e.what()); }
-        old.reset();
-    }
+    s.starting=false;
+    for (const auto& [key,value]:s.pendingSaves) c.save(key,value);
+    s.pendingSaves.clear();
     if (audioActive_ && !s.sound.activate(silentMonitor_)) message(warnings_,"failed to reactivate audio");
     if (!width_ || !height_) setViewport(c.width,c.height);
-    running_=true; paused_=false;
+    showError_=false;
     updateMs_=renderMs_=fps_=sampleSeconds_=0;
     draws_=sampleFrames_=0; ++generation_;
 }
 void Runtime::stop() {
-    running_=false;
     if (!live_) return;
     try { live_->game->stop(context()); }
     catch (const std::exception& e) { message(warnings_,std::string("stop: ")+e.what()); }
@@ -144,13 +143,16 @@ void Runtime::animate() {
     std::erase_if(c.particles,[](const Particle& p){ return p.age>=p.life; });
 }
 void Runtime::tick() {
-    if (!running_) return;
+    if (!active()) return;
     const auto startTime=Clock::now();
     auto& c=context();
     c.events.clear();
     ++c.frame; c.time=double(c.frame)*FixedClock::period;
-    if (c.input.pressed("F3")) overlay_=!overlay_;
-    if (c.input.pressed("F5")) requestedReload_=true;
+    if (c.input.pressed("F3")) {
+        if (showError_) showError_=false;
+        else overlay_=!overlay_;
+    }
+    if (c.input.pressed("F5")) live_->reload=true;
     live_->game->update(c,dt);
     if (!c.frozen) {
         live_->physics.step(c.world,c.contacts);
@@ -159,26 +161,26 @@ void Runtime::tick() {
     live_->game->afterPhysics(c,dt);
     c.input.endFrame();
     updateMs_=elapsed(startTime);
-    if (nextScene_.empty() && !requestedReload_) return;
-    const std::string name=nextScene_.empty() ? live_->scene : nextScene_;
-    nextScene_.clear(); requestedReload_=false;
+    if (!active() || (live_->nextScene.empty() && !live_->reload)) return;
+    const std::string name=live_->nextScene.empty() ? live_->scene : live_->nextScene;
+    live_->nextScene.clear(); live_->reload=false;
     try { start(name,c.seed); }
     catch (const std::exception& e) {
         message(errors_,std::string("retained previous scene after reload failure: ")+e.what());
-        overlay_=true;
+        showError_=true;
     }
 }
 void Runtime::submit() {
     auto& c=context();
     c.ui.clear();
     live_->game->draw(c);
-    if (overlay_) {
+    if (overlay_ || showError_) {
         char line[192];
         std::snprintf(line,sizeof(line),"Ifscape %s    %.1f fps    %zu entities    %d draws    %.2f + %.2f ms",
                       version,fps_,c.world.entities().size(),live_->graphics->drawCalls(),updateMs_,renderMs_);
         c.ui.rect({8,8,760,38},{.015f,.025f,.06f,.87f},8);
         c.ui.text(line,{22,15},19);
-        if (!errors_.empty()) {
+        if (showError_ && !errors_.empty()) {
             c.ui.rect({8,49,float(c.width-16),34},{.55f,.08f,.04f,.95f},6);
             c.ui.text(errors_.back().substr(0,140),{20,56},16);
         }
@@ -194,7 +196,7 @@ void Runtime::present(bool finish) {
 }
 void Runtime::realtime(double seconds) {
     if (!paused_) clock_.advance(seconds,[this]{ tick(); });
-    if (!running_) return;
+    if (!active()) return;
     present();
     sampleSeconds_+=seconds; ++sampleFrames_;
     if (sampleSeconds_>=.5) {
@@ -217,7 +219,7 @@ Json Runtime::inspect() const {
     j["version"]=version; j["scene"]=live_->scene;
     j["frame"]=c.frame; j["time"]=c.time; j["paused"]=paused_; j["frozen"]=c.frozen;
     j["seed"]=c.seed; j["config"]=c.config; j["state"]=c.state; j["particles"]=c.particles.size();
-    j["generation"]=generation_; j["running"]=running_;
+    j["generation"]=generation_; j["running"]=active();
     auto& contacts=j["contacts"]=Json::array();
     for (const auto& pair : c.contacts) contacts.push_back({{"a",pair.a},{"b",pair.b},{"sensor",pair.sensor}});
     auto& events=j["events"]=Json::array();
@@ -236,21 +238,23 @@ Json Runtime::released() const {
     return {{"liveFiles",Assets::liveFiles()},{"liveBytes",Assets::liveBytes()},{"sessionActive",bool(live_)}};
 }
 std::optional<Hit> Context::raycast(Vec3 o,Vec3 d,float range,const std::string& ignore) const {
-    return runtime_->live_->physics.raycast(o,d,range,ignore);
+    return session_->physics.raycast(o,d,range,ignore);
 }
-void Context::scene(std::string path) { runtime_->nextScene_=std::move(path); }
-void Context::reset() { runtime_->nextScene_=runtime_->live_->scene; }
-void Context::reload() { runtime_->requestedReload_=true; }
-void Context::quit() { runtime_->running_=false; }
+void Context::scene(std::string path) { session_->nextScene=std::move(path); }
+void Context::reset() { session_->nextScene=session_->scene; }
+void Context::reload() { session_->reload=true; }
+void Context::quit() { session_->quit=true; }
 void Context::log(std::string s) { runtime_->message(runtime_->logs_,std::move(s)); }
 void Context::warn(std::string s) { runtime_->message(runtime_->warnings_,std::move(s)); }
 Json Context::load(const std::string& key,Json fallback) const {
+    if (auto it=session_->pendingSaves.find(key);it!=session_->pendingSaves.end()) return it->second;
     try { return runtime_->saves_.load(key,fallback); }
     catch (const std::exception& e) { runtime_->message(runtime_->warnings_,e.what()); return fallback; }
 }
 void Context::save(const std::string& key,const Json& value) {
+    if (session_->starting) { session_->pendingSaves[key]=value; return; }
     try { runtime_->saves_.save(key,value); }
     catch (const std::exception& e) { warn(e.what()); }
 }
-Json Context::readJson(const std::string& path) const { return runtime_->live_->assets.json(path); }
+Json Context::readJson(const std::string& path) const { return session_->assets.json(path); }
 } // namespace ifscape

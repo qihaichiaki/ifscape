@@ -29,10 +29,12 @@ class Lamps final : public Game {
 
     void draw(Context& ctx) override {
         const bool solved = ctx.state.at("solved");
-        ctx.ui.rect({452, 48, 376, 84}, hex("#142437", .86f), 42);
-        ctx.ui.text(solved ? "灯火已亮" : "点亮三盏灯", {640, 67}, 34, hex("#ffeac1"), Align::Center);
-        ctx.ui.rect({336, 604, 608, 64}, hex("#142437", .86f), 32);
-        ctx.ui.text("按 1   2   3 或点击灯球     R 重置", {640, 620}, 25, Color(1), Align::Center);
+        const Rect title = ctx.screen().anchor({.5f, 0}, {376, 84}, {0, 48});
+        const Rect footer = ctx.screen().anchor({.5f, 1}, {608, 64}, {0, -52});
+        ctx.ui.rect(title, hex("#142437", .86f), 42);
+        ctx.ui.text(solved ? "灯火已亮" : "点亮三盏灯", title.at({.5f, 0}) + Vec2(0, 19), 34, hex("#ffeac1"), Align::Center);
+        ctx.ui.rect(footer, hex("#142437", .86f), 32);
+        ctx.ui.text("按 1   2   3 或点击灯球     R 重置", footer.at({.5f, .25f}), 25, Color(1), Align::Center);
     }
 };
 } // namespace

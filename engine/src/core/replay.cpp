@@ -53,7 +53,7 @@ int count(const Json& step,const char* key) {
 Json Runtime::benchmark(int frames,int warmup,bool render) {
     if (frames<1 || warmup<0 || paused_) throw std::invalid_argument("benchmark requires positive frames and active simulation");
     auto run=[&]{
-        if (!running_) throw std::runtime_error("player exited during benchmark");
+        if (!active()) throw std::runtime_error("player exited during benchmark");
         tick();
         if (render) present(true);
     };
@@ -91,7 +91,7 @@ void Runtime::apply(const Json& step,Json& report,const fs::path& output) {
         c.input.key(key,true); tick(); context().input.key(key,false); tick();
     } else if (op=="advance" || op=="step") {
         const auto frames=count(step,"frames");
-        if (!paused_ || op=="step") for (int i=0;i<frames && running_;++i) tick();
+        if (!paused_ || op=="step") for (int i=0;i<frames && active();++i) tick();
     } else if (op=="reset" || op=="reload") {
         reset();
     } else if (op=="scene") {
@@ -155,6 +155,7 @@ Json Runtime::replay(const Json& script,const fs::path& output) {
     Json report={{"version",version},{"ok",true},{"assertions",Json::array()},{"errors",Json::array()},
                  {"snapshots",Json::array()},{"captures",Json::array()}};
     size_t index=0;
+    stop();
     logs_.clear(); errors_.clear(); warnings_.clear();
     clock_.reset(); saves_.clearSandbox(); overlay_=false;
     try {

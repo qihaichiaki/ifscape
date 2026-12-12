@@ -14,7 +14,9 @@ struct Session {
     Physics physics;
     std::unique_ptr<Graphics> graphics;
     std::unique_ptr<Game> game;
-    std::string scene;
+    std::string project,scene,nextScene;
+    bool reload = false, quit = false, starting = true;
+    std::map<std::string,Json> pendingSaves;
 };
 
 class Runtime {
@@ -29,7 +31,7 @@ public:
     void tick();
     void present(bool finish=false);
     void realtime(double seconds);
-    bool active() const { return running_; }
+    bool active() const { return live_ && !live_->quit; }
     void activateAudio(bool silentMonitor=false);
     void setViewport(int width,int height);
     Vec2 pointer(Vec2 p) const;
@@ -45,10 +47,9 @@ private:
     std::unique_ptr<Session> live_;
     Saves saves_;
     FixedClock clock_;
-    bool running_ = false, paused_ = false, overlay_ = false, audioActive_ = false;
-    bool requestedReload_ = false;
+    bool paused_ = false, overlay_ = false, audioActive_ = false;
+    bool showError_ = false;
     bool silentMonitor_ = false;
-    std::string nextScene_;
     std::deque<std::string> logs_, warnings_, errors_;
     int width_{}, height_{};
     double updateMs_{}, renderMs_{}, fps_{}, sampleSeconds_{};

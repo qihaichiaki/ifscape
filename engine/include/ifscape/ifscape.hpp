@@ -25,6 +25,11 @@ Color hex(std::string_view rgb, float opacity = 1.f);
 struct Rect {
     float x{}, y{}, w{}, h{};
     bool contains(Vec2 p) const { return p.x >= x && p.x < x+w && p.y >= y && p.y < y+h; }
+    Vec2 at(Vec2 fraction) const { return Vec2(x,y)+Vec2(w,h)*fraction; }
+    Rect inset(float horizontal, float vertical) const;
+    Rect anchor(Vec2 fraction, Vec2 size, Vec2 offset = Vec2(0)) const;
+    Rect column(int index, int count, float gap = 0) const;
+    Rect row(int index, int count, float gap = 0) const;
 };
 
 struct Transform {
@@ -208,6 +213,7 @@ public:
     Vec2 worldToScreen(Vec2 point) const;
     void emit(const Particle& particle);
     void post(std::string type, Json data = nullptr);
+    Rect screen() const { return {0,0,float(width),float(height)}; }
     bool clicked(Rect bounds) const { return input.mousePressed() && bounds.contains(input.mouse); }
     void scene(std::string path); // deferred until after this tick
     void reset();
@@ -222,6 +228,7 @@ private:
     uint32_t rng_ = 1;
     friend class Runtime;
     class Runtime* runtime_ = nullptr;
+    struct Session* session_ = nullptr;
 };
 
 class Game {

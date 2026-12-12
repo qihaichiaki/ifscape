@@ -1,8 +1,30 @@
 #include <ifscape/ifscape.hpp>
 #include <algorithm>
 #include <cmath>
+#include <stdexcept>
 
 namespace ifscape {
+Rect Rect::inset(float horizontal,float vertical) const {
+    horizontal=std::min(horizontal,w*.5f); vertical=std::min(vertical,h*.5f);
+    return {x+horizontal,y+vertical,w-2*horizontal,h-2*vertical};
+}
+Rect Rect::anchor(Vec2 fraction,Vec2 size,Vec2 offset) const {
+    const Vec2 p=at(fraction)-size*fraction+offset;
+    return {p.x,p.y,size.x,size.y};
+}
+Rect Rect::column(int index,int count,float gap) const {
+    if (index<0 || index>=count || gap<0 || gap*(count-1)>w)
+        throw std::invalid_argument("invalid UI column or gap");
+    const float unit=(w-gap*(count-1))/count;
+    return {x+index*(unit+gap),y,unit,h};
+}
+Rect Rect::row(int index,int count,float gap) const {
+    if (index<0 || index>=count || gap<0 || gap*(count-1)>h)
+        throw std::invalid_argument("invalid UI row or gap");
+    const float unit=(h-gap*(count-1))/count;
+    return {x,y+index*(unit+gap),w,unit};
+}
+
 Input::Key Input::read(const Keys& keys,std::string_view name) {
     const auto it = keys.find(name);
     return it == keys.end() ? Key{} : it->second;

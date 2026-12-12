@@ -13,6 +13,19 @@ struct Fixture : Game {
     void start(Context& c) override {
         c.state["seeded"]=c.random();
         c.state["phase"]="start";
+        if (c.world.name=="bad") {
+            c.save("slot",9);
+            c.quit();
+            throw std::runtime_error("reject startup");
+        }
+        if (c.world.name=="writing") {
+            c.save("slot",11);
+            c.state["preview"]=c.load("slot");
+        }
+    }
+    void stop(Context& c) override {
+        c.quit();
+        c.scene("never.json");
     }
     void update(Context& c,float) override {
         if (c.clicked({1,1,10,10})) c.state["phase"]="click";
@@ -154,6 +167,23 @@ void runtimeTests() {
     app.context().input.key("F5",false); app.tick();
     app.context().input.key("F5",true); app.tick();
     check(app.context().world.name=="edited" && app.context().frame==0,"live reload");
+    app.control({{"op","pause"},{"value",true}});
+    app.context().save("slot",7);
+    scene["name"]="bad"; writeJsonFile(file,scene);
+    auto generation=app.inspect()["generation"];
+    auto bad=app.control({{"op","reload"}});
+    check(!bad.at("ok").get<bool>() && app.active() && app.context().world.name=="edited" &&
+          bad["final"]["generation"]==generation,"failed start cannot quit active player");
+    check(app.context().load("slot")==7,"failed start cannot overwrite saves");
+    scene["name"]="writing"; writeJsonFile(file,scene);
+    app.reset();
+    check(app.context().load("slot")==11 && app.context().state["preview"]==11,"startup save commit");
+    check(app.inspect()["paused"]==true,"reload keeps debug pause");
+    app.tick();
+    check(app.active() && app.context().frame==1 && app.context().world.name=="writing","stop isolated from successor");
+    writeJsonFile(base/"game.json",{{"width",320},{"height",180},{"id","other"},{"scene","second.json"}});
+    rejects([&]{ app.reset(); },"project id cannot change while playing");
+    check(app.context().load("slot")==11,"project id rollback");
     app.stop(); check(app.released()["liveFiles"]==0,"session teardown");
 }
 void physicsTests() {
@@ -221,6 +251,13 @@ void interactionTests() {
     check(ui.commands().size()==2 && ui.commands()[1].bounds.w==50,"clamp progress");
     ui.clear(); ui.button({20,30,80,40},"开始",18,false,Color(1));
     check(ui.commands().size()==2 && ui.commands()[1].content=="开始","UTF-8 layout");
+    const Rect region=Rect{0,0,360,240}.inset(20,15);
+    check(region.at({.5f,.5f})==Vec2(180,120),"inset center");
+    const Rect button=region.anchor({1,1},{104,48},{-2,-3});
+    check(button.x==234 && button.y==174 && button.contains({236,201}),"anchor to corner");
+    check(region.column(2,3,10).x==240 && region.row(1,2,10).y==125,"grid layout");
+    rejects([&]{ region.column(2,2); },"invalid column");
+    rejects([&]{ region.row(1,3,140); },"invalid spacing");
     FixedClock clock; int steps=0;
     const auto tick = [&]{ ++steps; };
     for (int n=0;n<120;++n) clock.advance(1.0/120,tick);

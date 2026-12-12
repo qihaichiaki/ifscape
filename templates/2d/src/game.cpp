@@ -44,9 +44,10 @@ class Drift final : public Game {
 
     void draw(Context& ctx) override {
         int score = ctx.state.at("score");
-        ctx.ui.text(score == 3 ? "星光收集完成" : "收集三颗星光", {640, 52}, 36, hex("#fff6da"), Align::Center);
-        ctx.ui.bar({520, 115, 240, 8}, score / 3.f, hex("#ffcf76"), hex("#324565"), 4);
-        ctx.ui.text("方向键或 WASD 移动     R 重新开始", {640, 635}, 23, hex("#c0deed"), Align::Center);
+        const Rect area = ctx.screen().inset(0, 52);
+        ctx.ui.text(score == 3 ? "星光收集完成" : "收集三颗星光", area.at({.5f, 0}), 36, hex("#fff6da"), Align::Center);
+        ctx.ui.bar(area.anchor({.5f, 0}, {240, 8}, {0, 63}), score / 3.f, hex("#ffcf76"), hex("#324565"), 4);
+        ctx.ui.text("方向键或 WASD 移动     R 重新开始", area.at({.5f, 1}) - Vec2(0, 33), 23, hex("#c0deed"), Align::Center);
     }
 };
 } // namespace
