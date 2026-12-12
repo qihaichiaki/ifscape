@@ -1,27 +1,15 @@
 import {$,$$,btn,esc,icon,clock,num,clamp} from './ui.js';
-import {prefix,segment,indexed,sampled,instants,Strip,transport as act} from './timeline.js';
+import {indexed,instants,Strip,transport as act} from './timeline.js';
+import {Comparison} from './comparison.js';
+import {clean,failure,rebuild} from './measure.js';
 import {Annotations,target,same} from './annotations.js';
 
-const omitted=new Set(['performance','resources','audio','logs','paused','generation','version','playtest']);
-export const clean=state=>Object.fromEntries(Object.entries(state).filter(([k])=>!omitted.has(k)));
 const names={point:'点选',arrow:'箭头',rect:'框选'};
 const selection={explicit:'明确点选',arrow:'箭头落点',coverage:'覆盖最多',manual:'手工指定',screen:'仅屏幕坐标'};
 const artifact={open:'待修改',proposed:'待复验',accepted:'已接受',changes:'继续调整'};
 const isTick=(t,n)=>Number.isInteger(t)&&t>=0&&t<=n;
-const failure=(code,message)=>Object.assign(Error(message),{info:{code}});
 const inputName=e=>e.op==='key'?e.key+(e.down?' 按下':' 松开'):e.op==='clear'?'清除输入':
   e.op==='mouse'?(e.button?e.button+(e.down?' 按下':' 松开'):e.wheel?'滚轮':'指针移动'):e.op;
-
-export function rebuild(player,clip,times){
-  const t=performance.now();
-  const script={scene:clip.scene,seed:clip.seed,steps:sampled(clip.steps,times),trackSessions:true};
-  const report=player.api.control({op:'replayTo',script});
-  if(!report.ok)throw failure('replay_failed',report.errors?.join(' ')||'重播失败。');
-  const base=report.final.generation-report.sessionTicks.length;
-  const checkpoints=report.snapshots.map(({name,state:s})=>({tick:+name.slice(1),scene:s.scene,frame:s.frame,
-    generation:s.generation-base,seed:s.seed,snapshot:clean(s)}));
-  return {report,checkpoints,ms:performance.now()-t};
-}
 
 export class Review{
   constructor(app){
@@ -29,6 +17,7 @@ export class Review{
     this.root=app.docks.panels.get('feedback');
     this.strip=new Strip(this,app.docks.panels.get('timeline'));
     this.annotations=new Annotations(this);
+    this.compare=new Comparison(this);
     this.reset();
     this.root.addEventListener('input',e=>{
       if(e.target.id==='note'){this.note=e.target.value;this.dirty=true;}
@@ -47,19 +36,24 @@ export class Review{
     this.root.addEventListener('keydown',e=>{if(e.target.dataset.range&&!e.isComposing&&e.key==='Enter')e.target.blur();});
   }
   reset(){
+    this.compare.close(false);this.app.mix.silence();
     this.active=false;this.playing=false;this.dirty=true;
     for(const node of $$('.view'))node.classList.remove('annotating');
     this.note='';this.views=[];this.inputs=[];this.iv={start:0,end:0,focus:0,markers:[],events:[]};
     this.loop=false;this.speed=1;this.ms=null;this.marking='';
     this.clip=this.original=this.meta=this.packet=this.receipt=this.problem=null;
     this.annotations.drag=null;
-    this.panel();this.annotations.render();
+    this.panel();this.annotations.render();this.strip.zoom=false;
   }
   handles(op){
-    return ['freeze','interval','seek','mark','choose','event','unmark','feedback.save','feedback.open','resume'].includes(op)||
+    return op.startsWith('compare.')||['freeze','interval','seek','mark','choose','event','unmark','feedback.save','feedback.open','resume'].includes(op)||
            this.active&&['play','pause','step','stop','drive','replay'].includes(op);
   }
   async operate(op,args){
+    if(op.startsWith('compare.'))return this.compare.operate(op,args);
+    if(this.compare.takeover)return this.compare.control(op,args);
+    if(this.meta&&['event','choose','mark','unmark','feedback.save'].includes(op))
+      throw failure('read_only','原件只读。接管试玩后可标注新意见。');
     if(op==='freeze')this.freeze();
     else if(op==='feedback.open')await this.open(args.ref);
     else {
@@ -81,7 +75,11 @@ export class Review{
     return this.summary();
   }
   keys(e){
-    if(!this.active||e.ctrlKey||e.altKey||e.metaKey)return false;
+    if(!this.active||e.ctrlKey||e.altKey||e.metaKey||e.shiftKey)return false;
+    if(this.compare.takeover){
+      if(e.code==='Escape'){e.preventDefault();this.compare.back();return true;}
+      return false;
+    }
     const id=({KeyI:'in',KeyO:'out',KeyK:'focus',KeyM:'event',Space:'toggle',ArrowLeft:'back',
       ArrowRight:'next',Escape:'cancelMark'})[e.code];
     if(!id)return false;
@@ -93,7 +91,7 @@ export class Review{
     return {...this.iv,limit:this.limit(),tick:this.p.ticks,playing:this.playing,speed:this.speed,loop:this.loop,
       inputCount:this.inputs.length,views:this.views.map(({screenshot,...rest})=>rest),
       seekMs:this.ms,id:this.meta?.id||this.receipt?.id,status:this.meta?.status||this.receipt?.status,
-      verified:this.verified||false,problem:this.problem};
+      verified:this.verified||false,problem:this.problem,compare:this.compare.summary()};
   }
   sync(payload){
     payload.interval=this.summary();
@@ -101,17 +99,29 @@ export class Review{
       this.dirty=false;
       payload.draft=this.active?{stamp:this.app.state.stamp,content:this.app.state.content,
         note:this.note,iv:this.iv,views:this.views,clip:this.clip,original:this.original,meta:this.meta,
-        receipt:this.receipt}:null;
+        receipt:this.receipt,ref:this.meta?this.ref:null,compare:this.compare.restoreData()}:null;
     }
   }
   async restore(draft,summary){
     if(draft.meta){
-      await this.open(draft.meta.id,false);
+      await this.open(draft.ref||draft.meta.id,false);
       if(!this.active)return;
     }else this.begin(draft.clip,draft.original);
     this.iv=draft.iv;this.note=draft.note;this.views=draft.views;this.receipt=draft.receipt;
     this.speed=summary?.speed||1;this.loop=!!summary?.loop;
-    this.seek(summary?.tick??this.iv.focus,true);this.panel();
+    this.seek(summary?.compare?.returnTick??summary?.tick??this.iv.focus,true);this.panel();
+    if(draft.compare&&draft.compare.revision===this.packet?.revision?.id){
+      try{
+        const cursor=summary?.compare?.returnTick??summary?.tick??this.iv.focus;
+        await this.compare.attach(draft.compare);
+        this.compare.align(draft.compare.alignment||{});
+        this.compare.sound(draft.compare.sound||'original');
+        this.compare.zoom=draft.compare.zoom||1;
+        this.compare.clean=draft.compare.clean!==false;
+        this.seek(cursor,true);this.compare.decorate();
+      }
+      catch(e){this.app.error(e);}
+    }
     this.app.log('已恢复区间和标注。');
   }
   begin(clip,original){
@@ -133,6 +143,8 @@ export class Review{
     this.changed(false);
   }
   pause(){
+    if(this.compare.takeover){this.compare.control('pause',{});return;}
+    this.app.mix.silence();
     this.playing=false;this.p.playing=false;
     this.app.frame(this.p.current(),true);
   }
@@ -142,6 +154,7 @@ export class Review{
     if(this.p.ticks<this.iv.start||this.p.ticks>=this.iv.end)this.seek(this.iv.start);
     if(this.iv.start===this.iv.end)return;
     this.playing=true;this.previous=performance.now();this.balance=0;
+    this.compare.listen();
     this.app.frame(this.p.current(),true);
   }
   options(a){
@@ -169,20 +182,17 @@ export class Review{
   }
   seek(tick,force=false,auto=false){
     if(!isTick(tick,this.limit()))throw failure('interval_bounds','累计步超出录制范围。');
-    const p=this.p,t=performance.now(),record=prefix(this.clip,tick);
-    if(force||tick<p.ticks||!p.last||!p.last.running){
-      p.replay(record,true);
-    }else if(tick>p.ticks){
-      const reply=p.api.control({steps:segment(this.clip.steps,p.ticks,tick)});
-      if(!reply.ok)throw Error(reply.errors.join(' '));
-      p.events=record.steps;p.ticks=tick;p.traceDirty=true;
-      p.receive(reply);
-    }
+    if(this.compare.takeover)throw Error('返回意见后可以拖动游标。');
+    const p=this.p,t=performance.now();
+    p.jump(this.clip,tick,force);
+    this.compare.seek(tick,force);
+    if(this.playing)this.compare.listen();
     if(!auto)this.ms=performance.now()-t;
     this.app.frame(p.current(),true);
     this.annotations.render();
   }
   animate(now){
+    if(this.compare.takeover){this.compare.run(now);return;}
     if(!this.playing)return;
     this.balance+=clamp(now-this.previous,0,120)*.06*this.speed;
     this.previous=now;
@@ -233,16 +243,19 @@ export class Review{
   async jump(index){
     this.pause();this.setTool('');
     const m=this.iv.markers[index],view=this.views[m.view];
+    if(this.compare.active&&view.origin==='scene')this.compare.close();
     const mode=this.app.state.view.mode==='split'?'split':view.origin;
     if(view.origin==='scene'){
       await this.app.op('view',{mode,camera:view['camera'+this.app.state.dimension],hidden:view.hidden,hiddenLayers:[]});
     }else if(this.app.state.view.mode!==mode)await this.app.op('view',{mode});
     this.seek(m.tick);
+    if(this.compare.active){this.compare.clean=false;this.compare.decorate();}
     const id=target(m).id;
     if(id)await this.app.op('select',{id});
     this.annotations.render();
   }
   resume(){
+    if(this.compare.active)return this.compare.take('original');
     this.pause();
     const p=this.p;
     this.reset();
@@ -290,6 +303,7 @@ export class Review{
     if(!data)throw Error(this.app.lastError||'无法读取反馈。');
     const packet=data.record,iv=packet.interval;
     if(data.blocked){this.evidence(packet,data.blocked);throw failure(data.blocked.code,data.blocked.message);}
+    this.compare.close();
     this.p.operate('pause');
     const old=this.p.trace();
     const clip={...packet.recording,content:this.app.state.content};
@@ -308,7 +322,8 @@ export class Review{
       this.evidence(packet,err);throw failure(err.code,err.message);
     }
     this.begin(clip,{snapshot:packet.snapshot,generation:packet.anchor.generation});
-    this.meta=data.meta;this.packet=packet;this.note=packet.note;
+    this.meta=data.meta;this.packet=packet;this.note=packet.note;this.ref=ref;
+    this.app.mix.warm(this.p,report.audioEvents);
     this.verified=true;this.ms=ms;
     if(iv){
       const {start,end,focus,markers,events}=iv;
@@ -334,6 +349,10 @@ export class Review{
       await this.app.op('view',{mode:'game'});
     }
     if(iv&&!dock)this.annotations.render();
+    if(iv&&dock){
+      const chosen=iv.markers.find(m=>m.choice)?.choice||iv.markers.find(m=>m.kind==='point'&&m.hit)?.hit.id;
+      if(chosen&&this.p.last.entities[chosen])await this.app.op('select',{id:chosen});
+    }
     this.app.log('原件复现通过 · '+packet.id+' · '+checkpoints.length+' 个区间检查点');
     this.changed();
   }
@@ -345,9 +364,9 @@ export class Review{
   evidence(packet,problem){
     const msg=({missing_history:'缺少旧版本或场景历史',version_mismatch:'当前工程版本与原件不同',
       incomplete_recording:'输入记录不完整',state_drift:'重播状态有差异',interval_bounds:'区间越界',
-      anchor_mismatch:'检查点不一致',unsaved:'当前工程有未保存修改'})[problem.code]||'暂时无法精确复现';
-    this.app.modal('查看原始证据',`<p class="error">${msg} · ${esc(problem.code)}</p>
-      <p>可查看原文和原图。精确回放需要内容匹配的工程、引擎和完整输入。</p>
+      original:'保留的原始画面',anchor_mismatch:'检查点不一致',unsaved:'当前工程有未保存修改'})[problem.code]||'暂时无法精确复现';
+    this.app.modal('查看原始证据',`${problem.code==='original'?'':`<p class="error">${msg} · ${esc(problem.code)}</p>
+      <p>可查看原文和原图。精确回放需要内容匹配的工程、引擎和完整输入。</p>`}
       <blockquote>${esc(packet.note)}</blockquote><img class="evidence" src="${esc(packet.screenshot)}">
       <p class="muted wrap">${esc(packet.id)} · ${packet.anchor.ticks} 步</p>
       ${(packet.interval?.views||[]).map(v=>`<p>${v.tick} 步 · ${v.origin==='game'?'游戏':'观察镜头'}</p><img class="evidence" src="${esc(v.screenshot)}">`).join('')}`);
@@ -397,10 +416,13 @@ export class Review{
       const value=this.meta?.id||this.receipt?.id;
       await navigator.clipboard.writeText(value);this.app.toast('反馈编号已复制。');return;
     }
+    if(this.compare.takeover)return this.compare.control(name,{});
+    if(this.meta&&['event','remove','removeEvent','marker'].includes(name))throw Error('当前为只读复验。');
     if(!this.active&&name==='toggle')return this.app.action(this.p.playing?'pause':'play');
     if(!this.active)this.freeze(name!=='next'&&name!=='back');
     const iv=this.iv,t=this.p.ticks;
     if(name==='toggle'){if(this.playing)this.pause();else this.play();return;}
+    if(name==='fit'){this.strip.zoom=!this.strip.zoom;this.changed(false);return;}
     if(name==='loop'){this.loop=!this.loop;this.changed(false);return;}
     if(name==='save'){await this.save(this.note);return;}
     if(name==='resume'){this.resume();return;}
@@ -450,20 +472,21 @@ export class Review{
       iv.events.map((e,i)=>`<div class="bar time-event" data-at="${e.tick}">${act('jumpEvent:'+i,'bookmark','前往事件',e.tick+' · '+e.label,'clip')}
         ${read?'':act('removeEvent:'+i,'close','移除事件','','push')}</div>`).join('');
     root.innerHTML=top+`<div class="review-main">
-      ${rec?`<div class="receipt"><strong>${read?'原件已复现 · '+artifact[rec.status]:'原件已保存'}</strong>
+      ${rec?`<div class="receipt"><strong>${read?'原件已复现 · '+(rec.status==='proposed'&&this.compare.active?'待决定':artifact[rec.status]):'原件已保存'}</strong>
         ${act('copy','','复制反馈编号',rec.id,'mono clip')}</div>`:''}
+      ${this.compare.panel()}
       <div class="bar"><strong>${read?'原始意见':'回看区间'}</strong><span class="push"></span>${act('single','focus','仅标记当前帧','单帧')}</div>
       <div class="range-fields">${row('start','起点')}${row('focus','重点')}${row('end','终点')}</div>
       <div id="sceneStamp" class="muted"></div>
       ${read?'':`<div class="mark-tools">${tool('point','focus')}${tool('rect','rect')}${tool('arrow','arrow')}</div>`}
       <textarea id="note" aria-label="反馈正文" maxlength="16000" ${read?'readonly':''} placeholder="想改哪一刻？写下期望保留和调整的部分…">${esc(this.note)}</textarea>
-      <div class="bar">${read?'':act('save','save','保存完整反馈包','保存反馈','primary')}${act('resume','play','从游标接管继续试玩','接管试玩','push')}</div>
+      <div class="bar">${read?'':act('save','save','保存完整反馈包','保存反馈','primary')}${this.compare.active?'':act('resume','play','从游标接管继续试玩','接管试玩','push')}</div>
       <div class="mark-list">${cards}</div>
-      ${read?`<div id="proposal"></div>`:''}
+
       </div>`;
     if(this.p.last)this.update(this.p.current(),true);
   }
-  resize(){this.annotations.resize();this.strip.draw();}
+  resize(){this.annotations.resize();this.strip.draw();this.compare?.magnify();}
   update(s,force){
     if(!s.entities)return;
     const now=performance.now();
@@ -474,6 +497,7 @@ export class Review{
     if(this.active){
       for(const row of $$('[data-at]',this.root))row.classList.toggle('here',+row.dataset.at===s.ticks);
       this.annotations.render();
+      this.compare.labels();
     }
     this.strip.update(s);
   }

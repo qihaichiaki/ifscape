@@ -168,6 +168,8 @@ def validate(data, *, exact=False):
         check_points(iv["checkpoints"], expected)
         by_tick = {c["tick"]: c for c in iv["checkpoints"]}
         for view in iv["views"]:
+            require(uint(view.get("tick")) and view["tick"] in by_tick,
+                    "View is missing a checkpoint.", "missing_history")
             ref = by_tick[view["tick"]]
             require(all(view.get(k) == ref[k] for k in ("frame", "generation", "scene", "seed")),
                     "View identity differs from its checkpoint.", "anchor_mismatch", tick=view["tick"])
@@ -183,8 +185,8 @@ def validate(data, *, exact=False):
             events = {e["index"]: e["tick"] for e in indexed(data["recording"]["steps"])}
             require(all("index" not in e or uint(e["index"]) and events.get(e["index"]) == e["tick"]
                         for e in iv["events"]), "Input event order differs from the recording.", "anchor_mismatch")
-        if "revision" in data and "checkpoints" in data["revision"]:
-            check_points(data["revision"]["checkpoints"], expected)
+        if "revision" in data:
+            check_points(data["revision"].get("checkpoints"), expected)
 
 
 def check_points(rows, expected):

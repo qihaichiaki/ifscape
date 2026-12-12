@@ -22,6 +22,20 @@ public:
     size_t clipCount() const { return clips_.size(); }
     Json stats() const;
     void mix(float* stereo,size_t frames);
+#ifndef IFSCAPE_RELEASE
+    // Only the simulation thread emits cues. Device mixing is never observed.
+    struct Trace {
+        uint64_t tick{};
+        bool overflow{};
+        Json events = Json::array();
+        void push(Json cue) {
+            if (events.size()>=65536) { overflow=true; return; }
+            cue["tick"]=tick;
+            events.push_back(std::move(cue));
+        }
+    };
+    Trace* trace{};
+#endif
     static constexpr int rate = 48000;
 private:
     struct Device;

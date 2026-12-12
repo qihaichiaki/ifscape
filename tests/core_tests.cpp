@@ -458,6 +458,14 @@ void mediaReloadTests() {
     check(reload()["reload"]["reusedGraphics"]==true,"unchanged particle can reuse prepared renderer");
     cfg["config"]["sound"]="assets/start.wav";
     check(reload()["final"]["audio"]["clips"]==2,"play outside preload during startup");
+    auto cues=app.replay(Json::parse(R"({"trackAudio":true,"steps":[{"op":"advance","frames":3},{"op":"reset"}]})"),root);
+    check(cues["ok"]==true && cues["audioOverflow"]==false && cues["audioEvents"].size()==4 &&
+          cues["audioEvents"][0]["kind"]=="reset" && cues["audioEvents"][1]["file"]=="assets/start.wav" &&
+          cues["audioEvents"][2]["tick"]==3 && cues["audioEvents"][3]["tick"]==3,
+          "startup and repeat cues use cumulative simulation ticks");
+    auto batch=app.control(Json::parse(R"({"trackAudio":true,"steps":[{"op":"advance","frames":8},{"op":"reset"}]})"));
+    check(batch["audioEvents"][1]["tick"]==8 && !app.control({{"op","inspect"}}).contains("audioEvents"),
+          "audio trace is local to one control request");
     cfg["config"]["sound"]="assets/later.wav";
     const auto other=reload();
     check(other["reload"]["dynamicMedia"]==true && other["reload"]["mode"]=="full" &&

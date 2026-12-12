@@ -49,6 +49,7 @@ def register(command):
         ("import", "Copy a feedback download into the local store without rewriting it"),
         ("replay", "Check versions, replay recorded input and compare the marked state"),
         ("propose", "Replay input on a new build and save a proposal for human review"),
+        ("compare", "Verify both versions, then compare motion and sound across an input interval"),
     ):
         p = actions.add_parser(action, help=description, allow_abbrev=False)
         p.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
@@ -63,7 +64,7 @@ def register(command):
         if action == "show":
             p.add_argument("--select", action="append", metavar="POINTER", help="JSON Pointer, repeatable")
             p.add_argument("--out", type=Path, metavar="DIR", help="export PNGs and recorded input")
-        if action in ("replay", "propose"):
+        if action in ("replay", "propose", "compare"):
             p.add_argument("--project", required=True, help="trusted local project ID or directory")
             p.add_argument("--platform", "-p", choices=PLATFORMS, default="windows")
             p.add_argument("--build-dir")
@@ -74,6 +75,15 @@ def register(command):
             p.add_argument("--revision", action="store_true", help="verify the proposed version instead")
             p.add_argument("--tick", type=int, help="inspect one cumulative tick after verifying the recording")
             p.add_argument("--select", action="append", metavar="POINTER", help="fields of --tick, repeatable")
+        if action == "compare":
+            p.add_argument("--proposal", required=True, help="trusted matching proposal directory")
+            p.add_argument("--proposal-build-dir", help="test host for the proposal copy")
+            p.add_argument("--start", type=int, help="first cumulative tick, default recorded in point")
+            p.add_argument("--end", type=int, help="last cumulative tick, up to 600 steps past the start")
+            p.add_argument("--at", action="append", type=int, metavar="TICK", help="extra instant, repeatable")
+            p.add_argument("--select", action="append", metavar="POINTER", help="include values at changes and --at")
+            p.add_argument("--event", metavar="POINTER", help="measure an upward threshold crossing")
+            p.add_argument("--above", type=float, help="threshold for --event")
         if action == "propose":
             p.add_argument("--note", required=True, help="what changed and what to try")
             p.add_argument("--out", type=Path, metavar="FILE", help="new proposal file, default in store")
@@ -570,10 +580,13 @@ def _player(args, data, expected, script):
     return project, directory, binary, versions
 
 
-def _run(args, data, script, expected):
+def _run(args, data, script, expected, audit=None):
     project, directory, binary, versions = _player(args, data, expected, script)
     proposal = args.action == "propose"
     times = intervals.times(data.get("interval"))
+    if audit is not None:
+        times.extend(audit.ticks)
+        script = {**script, "trackAudio": True}
     tick = getattr(args, "tick", None)
     if tick is not None:
         _check(0 <= tick <= script["recordedTicks"], "Requested tick outside the recording.", "interval_bounds")
@@ -607,10 +620,13 @@ def _run(args, data, script, expected):
     # The source and the executable may be edited while a long replay is in progress.
     _match(versions, identify(project))
     verify_build(project, directory, args.platform, versions)
-    return intervals.normalized(final), final.get("generation"), versions, screenshot, intervals.samples(report)
+    points = intervals.samples(report)
+    if audit is not None:
+        audit.receive(points, report)
+    return intervals.normalized(final), final.get("generation"), versions, screenshot, points
 
 
-def _replay(args, record, store):
+def _replay(args, record, store, audit=None):
     if not 1 <= args.timeout <= 86400 or (args.jobs is not None and (args.jobs < 1 or args.no_build)):
         raise Problem("usage", "Use --timeout 1..86400 and positive --jobs only when building.")
     data = record.data
@@ -630,7 +646,7 @@ def _replay(args, record, store):
         expected = data
     if getattr(args, "select", None) and getattr(args, "tick", None) is None:
         raise Problem("usage", "Use --tick N when selecting fields from an instant.")
-    snapshot, generation, versions, screenshot, points = _run(args, data, script, expected)
+    snapshot, generation, versions, screenshot, points = _run(args, data, script, expected, audit)
     info = {"id": data["id"], "platform": args.platform, "project": data["project"],
             "scene": snapshot["scene"], "frame": snapshot["frame"], "ticks": script["recordedTicks"],
             "seed": snapshot["seed"], "generation": generation}
@@ -696,6 +712,9 @@ def dispatch(args):
     if args.action == "show":
         return _show(args, record)
     try:
+        if args.action == "compare":
+            from .motion import compare
+            return compare(args, record, store)
         return _replay(args, record, store)
     except (Problem, OSError, ValueError, RecursionError) as exc:
         evidence = {"reproduced": False, "feedbackId": record.data["id"], "feedbackFile": str(record.path),

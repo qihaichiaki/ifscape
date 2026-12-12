@@ -36,6 +36,8 @@ def register(command):
             p.add_argument("--serve-seconds", type=int)
             p.add_argument("--no-open", action="store_true")
             p.add_argument("--collaborate", action="store_true", help="Allow local CLI session discovery")
+            p.add_argument("--feedback", metavar="REF", help="Open a feedback ID or an explicit packet after loading")
+            p.add_argument("--proposal", help="Load a trusted matching project copy beside --feedback")
         if action == "state":
             p.add_argument("--full", action="store_true")
         if action == "capture":

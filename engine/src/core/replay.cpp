@@ -172,10 +172,23 @@ void Runtime::apply(const Json& step,Json& report,const fs::path& output) {
     if (recording_ && (op=="reset" || op=="reload" || op=="reloadData" || op=="scene" || op=="set"))
         recording_->push(step);
 }
+void Runtime::beginCues(const Json& request) {
+    if (!request.value("trackAudio",false)) return;
+    audioTrace_.emplace();
+    if (live_) live_->sound.trace=&*audioTrace_;
+}
+void Runtime::endCues(Json& report) {
+    if (!audioTrace_) return;
+    if (live_) live_->sound.trace=nullptr;
+    report["audioEvents"]=std::move(audioTrace_->events);
+    report["audioOverflow"]=audioTrace_->overflow;
+    audioTrace_.reset();
+}
 Json Runtime::control(const Json& step,const fs::path& output) {
     Json report={{"ok",true},{"errors",Json::array()},{"assertions",Json::array()},
                  {"snapshots",Json::array()},{"captures",Json::array()}};
     try {
+        beginCues(step);
         if (!live_) start();
         if (step.contains("steps")) {
             checkBatch(step.at("steps"));
@@ -188,6 +201,7 @@ Json Runtime::control(const Json& step,const fs::path& output) {
         report["ok"]=false;
         report["errors"].push_back(e.what());
     }
+    endCues(report);
     if (live_) report["final"]=inspect();
     return report;
 }
@@ -203,6 +217,7 @@ Json Runtime::replay(const Json& script,const fs::path& output) {
         // A recorded key can change scene inside a tick. Count the actual
         // transitions rather than inferring them from explicit reset events.
         if (script.value("trackSessions",false)) replayTimeline_.emplace();
+        beginCues(script);
         std::optional<uint32_t> seed;
         if (script.contains("seed")) seed=script.at("seed").get<uint32_t>();
         start(script.value("scene",""),seed);
@@ -220,6 +235,7 @@ Json Runtime::replay(const Json& script,const fs::path& output) {
         report["ok"]=false;
         for (const auto& msg:errors_) report["errors"].push_back(msg);
     }
+    endCues(report);
     if (live_) report["final"]=inspect();
     return report;
 }

@@ -1,5 +1,6 @@
 import {$,clamp} from './ui.js';
 import {Scene} from './scene.js';
+import {prefix,segment} from './timeline.js';
 
 const special = {ArrowUp:'UP',ArrowDown:'DOWN',ArrowLeft:'LEFT',ArrowRight:'RIGHT',Space:'SPACE',
   Enter:'ENTER',NumpadEnter:'ENTER',Escape:'ESCAPE',Tab:'TAB',Backspace:'BACKSPACE',Delete:'DELETE',
@@ -27,9 +28,16 @@ export class Player {
   pending=[];
   traceDirty=false;
   speed=1;
-  constructor(app) {
-    this.app=app;
-    this.game=$('#gamePixels');
+  cues=[];
+  media='';
+  constructor(app,secondary=false) {
+    this.app=app;this.secondary=secondary;
+    this.side=secondary?'proposal':'original';
+    this.target=$(secondary?'#candidate':'#game');
+    this.game=$('.surface',this.target);
+    if(secondary){
+      this.bind();new ResizeObserver(()=>this.resize()).observe(this.target);return;
+    }
     this.scene=$('#scenePixels');
     this.overlay=$('#overlay');
     this.observer=new Scene(this);
@@ -39,7 +47,7 @@ export class Player {
   }
   async load(state, path='game/') {
     this.close();
-    this.copy=state.copy;
+    this.copy=state.copy;this.media=this.secondary?path:'';
     const iframe=document.createElement('iframe');
     iframe.tabIndex=-1;iframe.inert=true;
     iframe.title='WebGL 2 · '+state.title;
@@ -55,7 +63,7 @@ export class Player {
     if(iframe!==this.frame) return;
     this.api=iframe.contentWindow.ifscape;
     this.canvas=iframe.contentDocument.querySelector('#canvas');
-    for (const c of [this.game,this.scene,this.overlay]) {
+    for (const c of this.secondary?[this.game]:[this.game,this.scene,this.overlay]) {
       c.width=this.canvas.width; c.height=this.canvas.height;
     }
     this.resize();
@@ -63,13 +71,15 @@ export class Player {
     this.resetTrace();
     this.lastClip=null;
     this.source=state.stamp;
+    if(this.secondary)return;
     this.setDocument(state);
     $(state.view.mode==='game'?'#game':'#scene').focus({preventScroll:true});
     this.frameLoop=window.requestAnimationFrame(t=>this.animate(t));
     this.app.log('WebGL 2  ·  '+state.title+'  ·  '+this.canvas.width+' × '+this.canvas.height+'  ·  '+Math.round(performance.now()-t)+' ms');
   }
   resize(){
-    fit(this.game,$('#game'));
+    fit(this.game,this.target);
+    if(this.secondary)return;
     fit(this.scene,$('#scene'));
     this.overlay.style.width=this.scene.style.width;
     this.overlay.style.height=this.scene.style.height;
@@ -81,7 +91,7 @@ export class Player {
   }
   resetTrace(){
     this.keys.clear(); this.buttons=0;
-    this.events=[];this.timeline=[];this.pending=[];this.ticks=0;
+    this.events=[];this.timeline=[];this.pending=[];this.ticks=0;this.cues=[];
     this.traceDirty=true;
     this.startGeneration=0;
   }
@@ -101,9 +111,12 @@ export class Player {
     const previous=this.content;
     if(previous&&this.ticks)this.lastClip=structuredClone(this.trace());
     this.playing=false;
-    const reply=previous||state.dirty||state.document.saved.length ?
-      this.api.patchFiles(state.document.files,'reloadData') : this.api.control({op:'inspect'});
-    if(!reply.ok) throw Error(reply.errors?.join('\n')||'预览失败，保留上一次画面。');
+    this.app.mix.silence();
+    if(previous||state.dirty||state.document.saved.length){
+      const reload=this.api.patchFiles(state.document.files,'reloadData');
+      if(!reload.ok)throw Error(reload.errors?.join('\n')||'预览失败，保留上一次画面。');
+    }
+    const reply=this.api.control({op:'replayTo',script:{steps:[],trackAudio:true}});
     this.content=state.content;
     this.resetTrace();
     this.receive(reply);
@@ -112,8 +125,10 @@ export class Player {
       this.app.panels.inspector();
     }
   }
-  receive(reply) {
+  receive(reply,base=0) {
     if(!reply.ok)throw Error(reply.errors?.join('\n')||'游戏运行失败。');
+    if(reply.audioOverflow)throw Error('声音事件超过 65536 条，请缩短录制。');
+    for(const event of reply.audioEvents||[])this.cues.push({...event,tick:event.tick+base});
     const value=reply.final;
     if(!this.startGeneration) {
       this.startGeneration=value.generation;
@@ -125,8 +140,11 @@ export class Player {
       this.traceDirty=true;
     }
     this.game.getContext('2d',{alpha:false}).drawImage(this.canvas,0,0);
-    this.paint();
-    this.app.frame(this.current());
+    if(this.playing)this.app.mix.move(this);
+    if(!this.secondary){
+      this.paint();
+      this.app.frame(this.current());
+    }
   }
   paint(){
     if(!this.canvas||!this.last)return;
@@ -136,7 +154,7 @@ export class Player {
     if(!clip||!Array.isArray(clip.steps))throw Error('尚无可重复的片段。');
     const t=performance.now();
     this.playing=false;
-    const reply=this.api.control({op:'replayTo',script:{scene:clip.scene,seed:clip.seed,steps:clip.steps,trackSessions:true}});
+    const reply=this.api.control({op:'replayTo',script:{scene:clip.scene,seed:clip.seed,steps:clip.steps,trackSessions:true,trackAudio:true}});
     if(!reply.ok)throw Error(reply.errors?.join(' '));
     this.resetTrace();
     this.timeline=reply.sessionTicks.map((ticks,i)=>({generation:i+1,ticks}));
@@ -147,15 +165,27 @@ export class Player {
     this.seekMs=performance.now()-t;
     if(!quiet)this.app.log('从开局定位到 '+this.ticks+' 步 · '+this.seekMs.toFixed(1)+' ms');
   }
+  jump(clip,tick,force=false){
+    if(force||tick<this.ticks||!this.last?.running){
+      this.replay(prefix(clip,tick),true);
+    }else if(tick>this.ticks){
+      const base=this.ticks,steps=segment(clip.steps,base,tick);
+      const reply=this.api.control({steps,trackAudio:true});
+      if(!reply.ok)throw Error(reply.errors.join(' '));
+      for(const op of steps)this.record(op);
+      this.ticks=tick;
+      this.receive(reply,base);
+    }
+  }
   step(frames=1){
     const steps=this.pending.splice(0);
     if(frames>0)steps.push({op:'advance',frames});
     if(!steps.length)return;
-    const result=this.api.control({steps});
+    const result=this.api.control({steps,trackAudio:true});
     if(!result.ok)throw Error(result.errors.join(' '));
     for(const op of steps)this.record(op);
     this.ticks+=frames;
-    this.receive(result);
+    this.receive(result,this.ticks-frames);
   }
   release(){
     if(this.keys.size||this.buttons||this.pending.length) {
@@ -171,9 +201,10 @@ export class Player {
   }
   operate(op,a={}){
     if(!this.api)throw Error('游戏正在载入。');
+    if(op!=='play'&&op!=='pick'&&op!=='capture')this.app.mix.silence();
     if(op==='play'){
-      this.playing=true;this.previous=performance.now();this.balance=0;
-      if(!$('#game').hidden)$('#game').focus({preventScroll:true});
+      this.app.mix.move(this);this.playing=true;this.previous=performance.now();this.balance=0;
+      if(!this.target.hidden)this.target.focus({preventScroll:true});
     }else if(op==='pause'){
       this.playing=false;this.release();
     }else if(op==='step'){
@@ -183,16 +214,17 @@ export class Player {
     }else if(op==='stop'){
       this.playing=false;
       this.resetTrace();
-      this.receive(this.api.control({op:'replayTo',script:{steps:[]}}));
+      this.receive(this.api.control({op:'replayTo',script:{steps:[],trackAudio:true}}));
     }else if(op==='drive'){
       this.playing=false;this.release();
-      const reply=this.api.control({steps:a.steps});
+      const base=this.ticks;
+      const reply=this.api.control({steps:a.steps,trackAudio:true});
       if(!reply.ok)throw Error(reply.errors?.join(' '));
       for(const event of a.steps){
         this.record(event);
         if(event.op==='advance')this.ticks+=event.frames;
       }
-      this.receive(reply);
+      this.receive(reply,base);
     }else if(op==='pick'){
       return this.observer.pick(a.point,a.rect,a.view);
     }else if(op==='replay'){
@@ -202,7 +234,7 @@ export class Player {
       if(source===this.scene&&this.app.state.view.mode==='game')this.observer.render(true);
       return {png:source.toDataURL('image/png')};
     }else throw Error('不支持的播放器操作。');
-    this.app.frame(this.current(),true);
+    if(!this.secondary)this.app.frame(this.current(),true);
     return {frame:this.last.frame,ticks:this.ticks,playing:this.playing};
   }
   animate(now){
@@ -210,6 +242,9 @@ export class Player {
     this.frameLoop=requestAnimationFrame(t=>this.animate(t));
     this.observer.fly(now);
     if(this.app.review.active){this.app.review.animate(now);return;}
+    this.pump(now);
+  }
+  pump(now){
     if(!this.playing)return;
     const dt=clamp(now-this.previous,0,150);
     this.previous=now;
@@ -221,7 +256,7 @@ export class Player {
     catch(e){this.playing=false;this.app.error(e);}
   }
   bind(){
-    const target=$('#game');
+    const target=this.target;
     target.addEventListener('blur',()=>this.release());
     addEventListener('blur',()=>this.release());
     document.addEventListener('visibilitychange',()=>{if(document.hidden)this.release();});
@@ -257,12 +292,14 @@ export class Player {
     target.addEventListener('contextmenu',e=>e.preventDefault());
   }
   close(){
-    this.observer.reset();
+    this.observer?.reset();
+    this.app.mix.unload(this);
     cancelAnimationFrame(this.frameLoop);
     this.playing=false;
     if(this.api){
       const stats=this.api.stop();
-      this.app.released=stats;
+      if(this.secondary)this.app.releasedProposal=stats;
+      else this.app.released=stats;
     }
     this.frame?.remove();this.frame=this.api=this.canvas=this.last=null;
   }

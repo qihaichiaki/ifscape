@@ -167,6 +167,9 @@ void Sound::play(const std::string& file,float gain,float pan) {
     preload(file); ++requests_;
     const auto& clip = clips_.at(file);
     gain = clamp(gain); pan = std::clamp(pan,-1.f,1.f);
+#ifndef IFSCAPE_RELEASE
+    if (trace) trace->push({{"kind","play"},{"file",file},{"gain",gain},{"pan",pan}});
+#endif
 #ifdef __EMSCRIPTEN__
     if (output_) audioStart(output_->id,clip.pcm.get(),int(clip.samples/2),rate,gain,pan,0,0);
 #endif
@@ -182,6 +185,9 @@ void Sound::music(const std::string& file,float gain,bool loop) {
     preload(file); ++requests_;
     const auto& clip = clips_.at(file);
     gain = clamp(gain);
+#ifndef IFSCAPE_RELEASE
+    if (trace) trace->push({{"kind","music"},{"file",file},{"gain",gain},{"loop",loop}});
+#endif
 #ifdef __EMSCRIPTEN__
     if (output_) audioStart(output_->id,clip.pcm.get(),int(clip.samples/2),rate,gain,0,1,loop);
 #endif
@@ -190,6 +196,9 @@ void Sound::music(const std::string& file,float gain,bool loop) {
     music_ = {&clip,0,gain,gain,loop};
 }
 void Sound::stopMusic() {
+#ifndef IFSCAPE_RELEASE
+    if (trace) trace->push({{"kind","stopMusic"}});
+#endif
 #ifdef __EMSCRIPTEN__
     if (output_) audioStopMusic(output_->id);
 #endif
@@ -199,6 +208,9 @@ void Sound::stopMusic() {
 void Sound::volume(float value) {
     const std::lock_guard guard(lock_);
     master_ = clamp(value);
+#ifndef IFSCAPE_RELEASE
+    if (trace) trace->push({{"kind","volume"},{"gain",master_}});
+#endif
 #ifdef __EMSCRIPTEN__
     if (output_) audioVolume(output_->id,master_);
 #endif

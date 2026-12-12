@@ -12,7 +12,6 @@ import time
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / ".tools/python")]
-from playwright.sync_api import sync_playwright
 from tools.cli.project import scratch_dir, write_json
 from tools.cli.web import browser_path
 
@@ -31,11 +30,12 @@ def cli(*args, env=None, code=0, wait=1200):
 
 
 class Running:
-    def __init__(self, project, home, *, share=True, use_build=False, build_dir=None):
+    def __init__(self, project, home, *, share=True, use_build=False, build_dir=None, feedback=None, proposal=None):
         self.env = {**os.environ, "IFSCAPE_HOME": str(home), "PYTHONUTF8": "1"}
         self.begin = time.perf_counter()
         args = [sys.executable, "-B", str(ROOT / "ifscape.py"), "studio", "open", str(project),
                 "--no-open", "--json", *(["--collaborate"] if share else []),
+                *(["--feedback",str(feedback)] if feedback else []), *(["--proposal",str(proposal)] if proposal else []),
                 *(["--no-build"] if use_build else []), *(["--build-dir", str(build_dir)] if build_dir else [])]
         self.proc = subprocess.Popen(args, cwd=ROOT, env=self.env, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, encoding="utf-8")
@@ -83,6 +83,7 @@ def server(project, home, **kwargs):
 
 @contextmanager
 def browser():
+    from playwright.sync_api import sync_playwright
     with sync_playwright() as p:
         web = p.chromium.launch(headless=True, executable_path=browser_path())
         try:

@@ -87,3 +87,19 @@ python ifscape.py feedback replay $id --project "$game" --tick 441 --select /sta
 `show` 默认返回精简区间。`--out` 另存 `interval.json` 和从 `view-00.png` 起编号的干净视图。`markers[].view` 对应 `views` 的下标。`origin` 区分 `game` 与 `scene`。标记坐标以左上角为原点，按 `mapping.design` 计，原视口、缩放留边和像素比见 `mapping`。点选与箭头落点看 `hit`，有效的 `surface` 可核对模型、坐标或图层。框内 `candidates` 依可见覆盖排序，只有 `choice` 表示手工指定。`uncertain` 表示信息不足。不要把推断、旧版坐标或未命中当成明确选择。
 
 `replay` 校验历史、完整录制末态、区间两端、重点及相邻步、标记和事件所在步。`--tick` 可再查看录制范围内任意一步。提案保留独立的 `revision.checkpoints`。缺历史、混合版本、关键状态漂移或越界时保留原件，按错误和证据定位原因。具体交互见[工作台](../studio/README.md#回看与标注)。
+
+## 逐步比较两份工程
+
+给执行者原版工程、内容版本和反馈 ID 或包即可。先用 `show` 找到备注、人工调整、镜头和事件，再用 `replay` 验证原版。另建受信任的工程副本，在副本上修改并用 `propose` 生成提案。仍按原编号打开即可读到本机最新记录。复验特定提案可以直接给完整包路径。
+
+```powershell
+python ifscape.py feedback compare $id --project "$original" --proposal "$changed" -p windows --json
+python ifscape.py feedback compare $id --project "$original" --proposal "$changed" -p web --select /input/keys --select /state/entities/eyes/aperture --event /state/entities/eyes/aperture --above 520 --at 360 --at 361 --at 731 --json
+```
+
+第二行示例使用《灰烬长桥》龙醒副本的一段合成输入。`compare` 逐侧核对版本、输入、历史与各自的快照，核对通过后才报告差异。若一侧失败，错误里有 `side` 和已核对的记录。两份工程要用不同目录，显式指定测试宿主时分别传 `--build-dir` 和 `--proposal-build-dir`。
+
+- `window` 默认取已标区间，两端包含。逐步报告变化范围、字段、是否回到相同末态。一次最多 600 步的跨度。较长片段用 `--start`、`--end` 分窗。单帧意见可向前扩展。`last` 另比整条录制的末态。
+- `moments` 包含起止、重点、前六段变化的前一刻和边缘，另可传至多 32 个 `--at`。`--select` 用 JSON Pointer 附加两侧的值，顺序为原版和提案。`--event`、`--above` 查找数值首次从不超过阈值变为大于阈值的原始时刻，正差表示提案较晚。未同时出现时 `available=false`。
+- `files` 单列内容改动。核验快照时完整比较散列，比较两版运动时只保留加载的脚本名，避免脚本内容变化遮住真正的动作差异。`audio` 比较每次模拟发声请求及累计步，包括音量、停止、场景重置，展示各自前 128 条。设备输出另在工作台试听。
+- 命令成功表示两份各自匹配的工程都能按原操作重现。是否更好由玩家在[动态对照](../studio/README.md#动态对照)中判断。CLI 不会写入玩家决定。

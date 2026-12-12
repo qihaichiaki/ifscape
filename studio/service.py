@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+import hashlib
 import mimetypes
 import os
 from pathlib import Path
@@ -43,6 +44,13 @@ def choose(start):
 class Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
+    def handle_one_request(self):
+        try:
+            super().handle_one_request()
+        except ConnectionError:
+            # Closing or reloading a tab can abort a persistent loopback connection.
+            self.close_connection = True
+
     def log_message(self, *args):
         pass
 
@@ -75,7 +83,15 @@ class Handler(BaseHTTPRequestHandler):
             return self.send_error(404)
         session = self.server.session
         try:
-            if path.startswith("game/"):
+            candidate = session.candidate
+            if candidate and path.startswith("proposal/"+candidate.key+"/"):
+                name = path.split("/",2)[2] or "index.html"
+                if name.startswith("resource/"):
+                    return self.clip(candidate,name[9:])
+                if name not in GAME:
+                    return self.send_error(404)
+                file = candidate.binary / name
+            elif path.startswith("game/"):
                 name = path[5:] or 'index.html'
                 if name not in GAME:
                     return self.send_error(404)
@@ -84,6 +100,8 @@ class Handler(BaseHTTPRequestHandler):
                 name = path[9:]
                 if not any(x["path"] == name and x["type"] in ("wav", "png") for x in session.files):
                     return self.send_error(404)
+                if name.lower().endswith(".wav"):
+                    return self.clip(session,name)
                 file = session.project.path / name
                 if not file.resolve().is_relative_to(session.project.path) or locations.linked(file):
                     return self.send_error(404)
@@ -99,6 +117,18 @@ class Handler(BaseHTTPRequestHandler):
                        "application/octet-stream")
         except (OSError, ValueError):
             self.send_error(404)
+
+    def clip(self, source, name):
+        expected = source.versions["resources"].get(name)
+        if not expected or not name.lower().endswith(".wav"):
+            return self.send_error(404)
+        path = source.project.path / name
+        if not path.resolve().is_relative_to(source.project.path) or locations.linked(path):
+            return self.send_error(404)
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != expected:
+            return self.send_error(409)
+        return self.reply(raw, "audio/wav")
 
     def do_POST(self):
         path = self.route()
@@ -121,7 +151,8 @@ class Handler(BaseHTTPRequestHandler):
                     session.client = client
                     session.last_browser = time.monotonic()
                     app.left = None
-                    result = {**session.state(True), "draft": session.draft}
+                    result = {**session.state(True), "draft": session.draft, "launch": app.launch}
+                    app.launch = None
             elif path == "sync":
                 result = session.sync(data)
             elif path == "leave":
@@ -155,6 +186,7 @@ class StudioServer(ThreadingHTTPServer):
         self.host = f"127.0.0.1:{self.server_port}"
         self.prefix = "/" + secrets.token_hex(20) + "/"
         self.url = "http://" + self.host + self.prefix
+        self.launch = None
         self.registry = session.folder / "sessions" / (session.id + ".json")
         self.left = None
         self.timeout = .25
@@ -193,6 +225,9 @@ def start(args, emit):
     args.begin = time.monotonic()
     require(0 <= args.port <= 65535 and (args.jobs is None or 0 < args.jobs <= 128),
             "检查端口和编译并发数。", "usage")
+    require(not args.proposal or args.feedback, "指定提案工程时请同时给出 --feedback。", "usage")
     session = Session(Project.load(args.project), args)
     with StudioServer(session, args.port) as server:
+        if args.feedback:
+            server.launch = {"ref":args.feedback,"project":args.proposal}
         server.run(emit, args)

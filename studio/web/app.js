@@ -1,5 +1,6 @@
 import {$,$$,esc,icon,btn,titles,clock,api,clientId,errorLabel,clamp} from './ui.js';
 import {Player} from './player.js';
+import {Monitor} from './sound.js';
 import {Panels} from './panels.js';
 import {Docks} from './docks.js';
 import {Review} from './review.js';
@@ -14,22 +15,33 @@ class Workbench{
   done=[];
   seen=new Set();
   constructor(){
+    this.mix=new Monitor(this);
     this.docks=new Docks(this);this.player=new Player(this);this.panels=new Panels(this);
     this.review=new Review(this);
     this.wire(document);
     $('#modal').addEventListener('close',()=>{if(!$('#modal').open)$('#modal').replaceChildren();});
     window.addEventListener('pagehide',()=>{
       this.closed=true;
-      this.player.close();
+      this.shutdown();
       fetch('leave',{method:'POST',headers:{'Content-Type':'application/json'},keepalive:true,body:JSON.stringify({clientId})}).catch(()=>{});
     });
     addEventListener('unhandledrejection',e=>this.error(e.reason));
+  }
+  shutdown(){
+    this.review.compare.close(false);
+    this.player.close();this.mix.close();
   }
   async start(){
     try {
       const state=await api('bootstrap');
       this.session=state.session;
       await this.install(state);
+      if(state.launch){
+        try{
+          await this.review.open(state.launch.ref);
+          if(state.launch.project)await this.review.compare.attach(state.launch);
+        }catch(error){this.error(error);}
+      }
       this.sync();
     }catch(e){this.busy('无法载入工程 · '+errorLabel(e),true);this.error(e);}
   }
@@ -93,8 +105,8 @@ class Workbench{
       const result=await api('sync',payload);
       this.done.splice(0,payload.done.length);
       if(!this.connected){this.connected=true;this.chrome();this.log('已重新连接到当前会话。');}
-      if(result.superseded){this.closed=true;this.player.close();this.busy('另一窗口已接管此会话。刷新页面可接回。',true);return;}
-      if(result.closed){this.closed=true;this.player.close();this.busy('本机会话已关闭',true);return;}
+      if(result.superseded){this.closed=true;this.shutdown();this.busy('另一窗口已接管此会话。刷新页面可接回。',true);return;}
+      if(result.closed){this.closed=true;this.shutdown();this.busy('本机会话已关闭',true);return;}
       if(result.state&&result.state.revision>this.state.revision)await this.install(result.state);
       for(const c of result.commands)if(!this.seen.has(c.id)){
         this.seen.add(c.id);
@@ -103,12 +115,13 @@ class Workbench{
       }
     }catch(e){
       this.fresh=this.player.traceDirty=this.review.dirty=true;
-      if(this.connected){this.connected=false;this.player.playing=false;this.player.release();this.chrome();this.error(Error('已断开，保留当前画面。正在重连…'));}
+      if(this.connected){this.connected=false;this.player.playing=false;this.player.release();if(this.review.active)this.review.pause();this.mix.silence();this.chrome();this.error(Error('已断开，保留当前画面。正在重连…'));}
     }finally{
       if(!this.closed)setTimeout(()=>this.sync(),this.done.length?0:this.connected?135:1300);
     }
   }
   operate(op,args={}){
+    if(op==='capture'&&args.view==='proposal')return this.review.compare.capture();
     if(this.review.handles(op))return this.review.operate(op,args);
     return this.player.operate(op,args);
   }
@@ -123,6 +136,7 @@ class Workbench{
     $('#scene').hidden=s.view.mode==='game';$('#game').hidden=s.view.mode==='scene';
     $('#sceneLabel').textContent='';$('#gameLabel').textContent=s.view.mode==='split'?'游戏':'';
     $('#status').innerHTML=`<span class="health ${this.connected?'':'offline'}"></span><span id="connection">${this.connected?'已连接':'已断开'}</span>${sep}<span class="clip" title="${esc(s.path)}">${esc(s.project)} · ${esc(s.scene)}</span><span id="statusInfo" class="clip"></span><span class="push"></span><span id="currentTicks" class="mono"></span>${sep}<span class="revision mono" title="副本 ${s.copy}">r${s.revision}</span><span class="version">v${s.version}</span>`;
+    this.review?.compare.decorate();
     this.player.resize();
   }
   frame(r,force){
@@ -150,7 +164,7 @@ class Workbench{
   }
   log(text,error){this.panels.log(text,error);}
   error(e){
-    const msg=errorLabel(e);this.lastError=msg;
+    const msg=errorLabel(e);this.lastError=msg;this.lastFailure=e;
     this.log(msg+(e.info?.issues?' '+JSON.stringify(e.info.issues):''),true);this.toast(msg,true);
   }
   pop(rows,anchor){
@@ -214,7 +228,10 @@ class Workbench{
   async action(id,a){
     const j=id.indexOf(':'),action=j<0?id:id.slice(0,j),key=id.slice(j+1);
     const s=this.state,d=this.docks;
-    if(action==='review'){
+    if(action==='compare'){
+      try{await this.review.compare.action(key);}catch(e){this.error(e);}
+    }
+    else if(action==='review'){
       try{await this.review.action(key,a);}catch(e){this.error(e);}
     }
     else if(action==='menu')this.menu(key,a);
@@ -238,7 +255,7 @@ class Workbench{
     else if(action==='discard'||action==='quit'){
       const run=async()=>{
         if(action==='discard')await this.op('discard');
-        else {this.closed=true;this.player.close();await this.op('close');this.busy('本机会话已关闭',true);}
+        else {this.closed=true;this.shutdown();await this.op('close');this.busy('本机会话已关闭',true);}
       };
       if(!s.dirty)return run();
       this.modal('有未保存的修改',action==='quit'?'关闭后，本机保留恢复记录。':'放弃当前的临时修改？',btn('dismiss','','取消','取消')+btn('confirm','','继续','继续','primary'));
@@ -254,7 +271,7 @@ class Workbench{
     }else if(['play','step','stop','pause','replay'].includes(action)){
       if(action==='play'&&s.view.mode==='scene')await this.op('view',{mode:'game'});
       try{await this.operate(action);this.syncSoon();}catch(e){this.error(e);}
-    }else if(action==='freeze'){try{await this.review.freeze();}catch(e){this.error(e);}}
+    }else if(action==='freeze'){try{if(this.review.compare.takeover)this.review.compare.back();else await this.review.freeze();}catch(e){this.error(e);}}
     else if(action==='fold')this.panels.toggle(key);
     else if(action==='unfold'){this.panels.collapsed.clear();this.panels.tree();}
     else if(action==='eye'){
@@ -307,6 +324,9 @@ class Workbench{
     this.modal('若境 Studio · 操作速查',`<div class="kv"><span>F5 / F6</span><span>运行 / 暂停</span><span>F7 / F8</span><span>前进一帧 / 标记当前帧</span><span>Shift + F5</span><span>停止</span><span>Shift + 空格</span><span>最大化视口</span><span>Ctrl + Z / Y</span><span>撤销 / 重做</span><span>Ctrl + S</span><span>检查差异并保存</span><span>Q / W / E / R</span><span>平移 / 移动 / 旋转 / 缩放</span><span>F / G / Y</span><span>聚焦 / 网格 / 正交与透视</span><span>鼠标中键 / 滚轮</span><span>平移 / 缩放</span><span>3D 观察</span><span>Alt + 左键环绕，右键转向。按住右键用 WASD 飞行，QE 升降，Shift 加速。</span><span>面板</span><span>拖动标签停靠，右键拆到独立窗口</span></div><p>在游戏视口内单击以接管键鼠。切出后自动释放按键。</p>`);
   }
   wire(doc){
+    const sound=()=>{if(!this.closed)this.mix.unlock();};
+    doc.addEventListener('pointerdown',sound,true);
+    doc.addEventListener('keydown',sound,true);
     doc.addEventListener('pointerdown',e=>{if(!e.target.closest('#popup'))$('#popup').hidden=true;});
     doc.addEventListener('click',e=>{
       const action=e.target.closest('[data-action]'),tab=e.target.closest('[data-tab]'),row=e.target.closest('[data-node]');
@@ -329,7 +349,7 @@ class Workbench{
       }
       if(e.target.closest('input,textarea,select')&&/^F[5678]$/.test(e.code))e.preventDefault();
       if(e.isComposing||e.repeat||!this.state||e.target.closest('input,textarea,select,[contenteditable=true]'))return;
-      if(e.key==='Escape'){$('#popup').hidden=true;return;}
+      if(e.key==='Escape'&&!$('#popup').hidden){$('#popup').hidden=true;return;}
       if($('#modal').open)return;
       if(this.review.keys(e))return;
       let action;

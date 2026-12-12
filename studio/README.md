@@ -106,3 +106,29 @@ python studio/tests/interval.py --skyway "$games/skyway" --ash "$games/ash" --wo
 ```
 
 用有苏醒动作的 Review01 副本。覆盖晚按 F8、区间前已按住、同帧多事件、重开、缩放与留边、两种镜头、空白与遮挡、手动改选、单帧文字、跨会话和两端核验。
+
+## 动态对照
+
+保留原版目录，把[提案](../docs/FEEDBACK_CLI.md#逐步比较两份工程)交回本机反馈库。保存意见的页面点「检查新提案」，或从「本地反馈」打开该条意见。用「并排复验」选择可信的提案工程副本。若持有完整包，也可用「导入」。已有原版、意见和副本时可一次打开。
+
+```powershell
+python ifscape.py studio open "$original" --feedback "$id" --proposal "$changed"
+```
+
+两侧都要通过各自的版本、原输入和采样状态检查。左侧 A 是原版，右侧 B 是提案。同一游标默认表示同一累计步。右栏列出修改说明、运行差异、变化起点和当前字段。点「详情」看人工调整、改动文件与模拟发声。时间轴细金线表示原始时序下发生状态变化的范围。两个独立 WebGL 上下文可能有微小的边缘色差。
+
+- 用视口顶栏的放大镜以原标记为中心同步放大两侧，眼睛按钮切换标注。时间轴的放大镜单独缩放区间。常速、慢放、循环和单步都能使用。需要在场景镜头看原始标注时，定位观察标注会退出并排视图。
+- 点「事件对齐」选择检测到的共同数值变化或声音，或分别填入同一动作出现的累计步。提案按显示的差值平移，超出录制时明示无对应画面。「原始时序」恢复同步。变化区间和文件说明始终使用原始时序。
+- 选择「原版」「提案」或「静音」独听一个声道。首次键鼠手势后浏览器才能发声。按模拟请求读取对应版本的 WAV，定位到中途时从已播放的偏移继续，慢放会变调。实际发声时间还受绘制、解码与设备影响。
+- 「试玩原版」或「试玩提案」从当前画面接管，新操作仅供体验。F8 或「返回意见」恢复同一条录制和对齐方式。最后按「接受提案」或「继续调整」，填写文字并确认，才会单独保存玩家决定。原件、提案和工程副本保留。接受本身不合并工程。
+
+### 同一会话的协作
+
+`compare.open` 传 `ref` 和 `project`（可信的提案目录），可指定 `buildDir` 和 `noBuild`。`compare.align` 传 `path`、`above` 或 `original`、`proposal` 两个累计步，不传字段恢复原始时序。`compare.sound` 的 `side` 为 `original`、`proposal` 或 `mute`。`compare.takeover` 传要接管的 `side`，`compare.return` 返回，`compare.close` 关闭对照。查询 `/interval/compare` 读取两侧时间、自动测得的事件、文件范围、声音和匹配状态。`capture --view proposal` 取提案干净画面。工作台自动逐步测量重点附近不超过 600 步，较大状态缩短测量窗口，长区间仍可完整播放。详细数值使用 `feedback compare` 分窗。
+
+```powershell
+python studio/tests/handoff.py --skyway "$games/skyway" --ash "$games/ash" --work "$job/motion" --reports "$reports/motion"
+python studio/tests/compare.py --work "$job/motion" --reports "$reports/motion"
+```
+
+第一项新建两款原版和提案，借助检查器做模拟人工调整，写入模拟意见。独立的 `proposal.py` 只接收工程、版本、编号和输出位置，在 CLI 重现并修改两个明确的合成用例。第二项仅导入这批模拟意见，独立检查两侧声音、画面、接管、重新打开及两条模拟决定。复测时使用新目录。源工程不变。

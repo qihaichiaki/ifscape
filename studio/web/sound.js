@@ -1,0 +1,119 @@
+import {fileUrl} from './ui.js';
+
+// One listener, one clock. Seek from the logged simulation calls, including
+// clips started before the in point. Muted sides never reach the destination.
+export class Monitor {
+  side='original';
+  buffers=new Map();
+  nodes=new Set();
+  constructor(app){this.app=app;}
+  unlock(){
+    try{
+      if(!this.ctx){
+        const ctx=this.ctx=new AudioContext();
+        this.output=ctx.createGain();
+        this.meter=ctx.createAnalyser();
+        this.meter.fftSize=1024;
+        this.pcm=new Float32Array(this.meter.fftSize);
+        this.output.connect(this.meter).connect(ctx.destination);
+      }
+      if(this.ctx.state==='suspended')this.ctx.resume().catch(()=>{});
+    }catch(err){
+      if(!this.failed)this.app.log('声音不可用 · '+err.message,true);
+      this.failed=true;
+    }
+  }
+  read(url){
+    if(!this.buffers.has(url)){
+      this.buffers.set(url,fetch(url).then(r=>{
+        if(!r.ok)throw Error('声音资源版本不符或无法读取。');
+        return r.arrayBuffer();
+      }).then(data=>this.ctx.decodeAudioData(data)).catch(err=>{
+        this.app.log('无法解码声音 · '+err.message,true);return null;
+      }));
+    }
+    return this.buffers.get(url);
+  }
+  warm(p,events){
+    if(!this.ctx)return;
+    const paths=new Set(events.filter(e=>e.file).map(e=>e.file));
+    for(const path of [...paths].slice(0,48))this.read(p.media+fileUrl(path));
+  }
+  choose(side){
+    if(!['original','proposal','mute'].includes(side))throw Error('请选择原版、提案或静音。');
+    this.silence();this.side=side;this.peak=0;
+  }
+  end(voice){
+    if(!this.nodes.delete(voice))return;
+    try{voice.node?.stop();}catch{}
+    voice.node?.disconnect();voice.volume?.disconnect();voice.pan?.disconnect();
+    if(this.song===voice)this.song=null;
+  }
+  reset(){
+    for(const v of this.nodes)this.end(v);
+    if(this.output)this.output.gain.value=1;
+  }
+  silence(){
+    this.reset();this.current=null;
+  }
+  unload(p){
+    if(this.current===p)this.silence();
+    for(const url of this.buffers.keys())if(url.startsWith(p.media+'resource/'))this.buffers.delete(url);
+  }
+  close(){
+    this.silence();this.buffers.clear();
+    if(this.ctx&&this.ctx.state!=='closed')this.ctx.close().catch(()=>{});
+    this.ctx=null;
+  }
+  cue(p,e){
+    if(e.kind==='reset'){this.reset();return;}
+    if(e.kind==='volume'){this.output.gain.value=e.gain;return;}
+    if(e.kind==='music'||e.kind==='stopMusic'){
+      if(this.song)this.end(this.song);
+      if(e.kind==='stopMusic')return;
+    }
+    if(!e.file)return;
+    if(this.nodes.size>=32&&e.kind!=='music'){
+      const oldest=Array.from(this.nodes).find(v=>v!==this.song);
+      if(oldest)this.end(oldest);
+    }
+    const voice={cue:e};
+    if(e.kind==='music')this.song=voice;
+    this.nodes.add(voice);
+    this.read(p.media+fileUrl(e.file)).then(buffer=>{
+      if(!this.nodes.has(voice))return;
+      const offset=(this.tick-e.tick)/60;
+      if(!buffer||offset<0||(!e.loop&&offset>=buffer.duration)){this.end(voice);return;}
+      const node=voice.node=this.ctx.createBufferSource();
+      node.buffer=buffer;
+      node.loop=!!e.loop;
+      node.playbackRate.value=this.speed;
+      const volume=voice.volume=this.ctx.createGain(),pan=voice.pan=this.ctx.createStereoPanner();
+      volume.gain.value=e.gain??1;
+      pan.pan.value=e.pan||0;
+      node.connect(volume).connect(pan).connect(this.output);
+      node.onended=()=>this.end(voice);
+      node.start(0,offset%buffer.duration);
+      voice.offset=offset;
+    }).catch(error=>{this.end(voice);this.app.log(error.message,true);});
+  }
+  move(p,rate=1){
+    if(p.side!==this.side||!this.ctx)return;
+    const tick=p.ticks, clock=this.ctx.currentTime;
+    const drift=(clock-this.wall)*60*rate-(tick-this.start);
+    if(this.current!==p||rate!==this.speed||this.trace!==p.cues||tick<this.tick||Math.abs(drift)>7){
+      this.reset();this.current=p;this.speed=rate;
+      this.start=tick;this.wall=clock;this.trace=p.cues;
+      this.index=0;
+      for(let i=p.cues.length-1;i>=0;i--)if(p.cues[i].kind==='reset'&&p.cues[i].tick<=tick){this.index=i;break;}
+    }
+    this.tick=tick;
+    while(this.index<p.cues.length&&p.cues[this.index].tick<=tick)this.cue(p,p.cues[this.index++]);
+    this.meter.getFloatTimeDomainData(this.pcm);
+    for(const value of this.pcm)this.peak=Math.max(this.peak||0,Math.abs(value));
+  }
+  status(){
+    return {side:this.side,state:this.ctx?.state||'locked',peak:this.peak||0,playing:this.current?.side||null,
+      voices:[...this.nodes].filter(v=>v.node).map(v=>({file:v.cue.file,tick:v.cue.tick,offset:v.offset,rate:this.speed}))};
+  }
+}

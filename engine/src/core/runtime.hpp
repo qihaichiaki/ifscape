@@ -87,6 +87,11 @@ private:
         std::vector<uint64_t> sessions;
     };
     std::optional<Timeline> replayTimeline_;
+#ifndef IFSCAPE_RELEASE
+    std::optional<Sound::Trace> audioTrace_;
+    void beginCues(const Json& request);
+    void endCues(Json& report);
+#endif
     void replace(std::string scene,std::optional<uint32_t> seed,const Session* reuse,Json* reload=nullptr);
     void finish(Session& session);
     void message(std::deque<std::string>& collection,std::string text);

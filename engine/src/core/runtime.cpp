@@ -146,6 +146,11 @@ void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Sessi
         s.script=std::make_unique<Script>(*s.data,cfg.at("script").get<std::string>());
     }
     saves_.configure(paths_.saves,s.project);
+#ifndef IFSCAPE_RELEASE
+    // Only publish startup sounds once the new session has committed.
+    std::optional<Sound::Trace> pendingCues;
+    if (audioTrace_) s.sound.trace=&pendingCues.emplace();
+#endif
     bool started=false;
     try {
         s.game->start(c);
@@ -189,6 +194,14 @@ void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Sessi
     else s.sound.transferDevice(live_->sound);
     stop();
     live_=std::move(candidate);
+#ifndef IFSCAPE_RELEASE
+    if (pendingCues) {
+        s.sound.trace=&*audioTrace_;
+        audioTrace_->push({{"kind","reset"}});
+        for (auto& cue:pendingCues->events) audioTrace_->push(std::move(cue));
+        audioTrace_->overflow|=pendingCues->overflow;
+    }
+#endif
     s.starting=false;
     for (auto& entry:s.pendingLogs) message(logs_,std::move(entry));
     for (auto& entry:s.pendingWarnings) message(warnings_,std::move(entry));
@@ -312,6 +325,9 @@ void Runtime::tick() {
 #endif
     if (recording_) recording_->tick();
     if (replayTimeline_) ++replayTimeline_->ticks;
+#ifndef IFSCAPE_RELEASE
+    if (audioTrace_) ++audioTrace_->tick;
+#endif
     const auto startTime=Clock::now();
     auto& c=context();
     c.events.clear();

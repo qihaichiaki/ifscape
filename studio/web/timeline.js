@@ -48,7 +48,7 @@ export class Strip{
     this.root=panel;
     panel.innerHTML=`<nav class="transport">
       ${transport('back','back','前一帧 (←)')}${transport('toggle','play','播放或暂停区间 (空格)')}
-      ${transport('next','step','后一帧 (→)')}${transport('loop','loop','循环播放')}
+      ${transport('next','step','后一帧 (→)')}${transport('loop','loop','循环播放')}${transport('fit','search','缩放到区间或显示完整录制')}
       <select aria-label="播放速度" id="rate">${[.125,.25,.5,1].map(x=>`<option value="${x}" ${x===1?'selected':''}>${x}×</option>`).join('')}</select>
       <span class="divider"></span><code id="timePos" title="分 · 秒 · 帧"></code>
       <label class="tick-box" title="累计模拟步"><input id="tick" type="number" min="0" step="1" aria-label="累计步"></label>
@@ -112,6 +112,7 @@ export class Strip{
     const next=(r.active?r.playing:state.playing)?'pause':'play';
     if(play.dataset.icon!==next){play.innerHTML=icon(next);play.dataset.icon=next;}
     $('[data-action="review:loop"]',root).classList.toggle('on',r.loop);
+    $('[data-action="review:fit"]',root).classList.toggle('on',r.active&&!!this.zoom);
     this.draw();
   }
   draw(){
@@ -121,9 +122,12 @@ export class Strip{
     const density=canvas.ownerDocument.defaultView.devicePixelRatio||1;
     if(canvas.width!==Math.round(w*density))canvas.width=Math.round(w*density);
     if(canvas.height!==Math.round(h*density))canvas.height=Math.round(h*density);
-    const ctx=canvas.getContext('2d'),limit=r.limit(),scale=(w-24)/Math.max(limit,1);
-    const x=this.x=t=>12+scale*t;
-    this.tickAt=e=>clamp(Math.round((e.clientX-canvas.getBoundingClientRect().left-12)/scale),0,limit);
+    const ctx=canvas.getContext('2d'),limit=r.limit(),pad=Math.max(2,Math.ceil((r.iv.end-r.iv.start)*.06));
+    const lo=r.active&&this.zoom?Math.max(0,r.iv.start-pad):0;
+    const hi=r.active&&this.zoom?Math.min(limit,r.iv.end+pad):limit;
+    const scale=Math.max(1,w-24)/Math.max(hi-lo,1);
+    const x=this.x=t=>12+scale*(t-lo);
+    this.tickAt=e=>clamp(Math.round((e.clientX-canvas.getBoundingClientRect().left-12)/scale+lo),0,limit);
     canvas.setAttribute('aria-valuenow',r.p.ticks);canvas.setAttribute('aria-valuemax',limit);
     ctx.setTransform(density,0,0,density,0,0);ctx.clearRect(0,0,w,h);
     const rect=(left,top,width,height,color)=>{ctx.fillStyle=color;ctx.fillRect(left,top,width,height);};
@@ -131,10 +135,10 @@ export class Strip{
     ctx.font='11px Consolas, monospace';
     for(let i=0;i<3;i++)rect(0,24+i*26,w,1,'#363b43');
     const spacing=[1,2,5,10,15,30,60,120,300,600,1200,3000,6000,12000,36000,72000].find(n=>n*scale>72)||216000;
-    for(let t=0;t<=limit;t+=spacing){
+    for(let t=Math.floor(lo/spacing)*spacing;t<=hi;t+=spacing){
       const pos=Math.round(x(t));
       rect(pos,16,1,h-16,'#414752');
-      label(String(t),Math.min(pos+3,w-ctx.measureText(String(t)).width-3),14,'#abb3c2');
+      if(t>=lo)label(String(t),Math.min(pos+3,w-ctx.measureText(String(t)).width-3),14,'#abb3c2');
       for(let j=1;j<5;j++)if(t+spacing*j/5<limit)rect(Math.round(x(t+spacing*j/5)),19,1,5,'#68717d');
     }
     const a=r.active?x(r.iv.start):12,b=r.active?x(r.iv.end):x(limit);
@@ -161,6 +165,17 @@ export class Strip{
       rect(px,56,1.5,13,color);
     }
     if(r.active){
+      const comp=r.compare;
+      if(comp?.active){
+        for(const interval of comp.pair.info.ranges){
+          const left=x(interval.start),right=x(interval.end);
+          rect(left,49,Math.max(2,right-left),3,'#efb86b');
+        }
+        if(comp.offset&&!comp.outOfRange){
+          const mark=x(comp.b.ticks);
+          rect(mark,16,1,h-14,'#efb86b');rect(mark-4,16,9,6,'#efb86b');
+        }
+      }
       const m=x(r.iv.focus);
       rect(m,25,1.5,h-25,'#f5c376');
       if(b-a>56)label('K '+r.iv.focus,clamp(m+6,12,w-60),42,'#f8dd99');
@@ -170,7 +185,7 @@ export class Strip{
         if(row.label)label(row.label.slice(0,17),px+9,93,ink);
       }
     }
-    const cursor=Math.round(x(r.p.ticks));
+    const cursor=clamp(Math.round(x(r.p.ticks)),4,w-4);
     rect(cursor,16,1.5,h-14,'#ecf7ff');
     rect(cursor-4,16,9,6,'#ecf7ff');
   }

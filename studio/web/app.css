@@ -300,3 +300,40 @@ dialog::backdrop{background:#070b1199}
 .evidence{display:block;width:100%;border-radius:3px}
 blockquote{margin:9px 0;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
 dialog:has(.evidence){width:min(760px,94vw)}
+
+/* Verified comparison occupies the normal dockable viewport. */
+.pairbar{display:flex;align-items:center;gap:2px;flex:1;padding:0 2px 0 8px;min-width:0;overflow:auto;scrollbar-width:none}
+.pairbar strong{color:var(--mint);white-space:nowrap;margin-right:6px;font-size:12px}
+.pairbar button{height:24px;font-size:12px;padding:0 6px}
+.pairbar button.on,.jumps button:hover{color:var(--mint);background:var(--select)}
+.pairbar [data-action="compare:sound:proposal"].on{color:var(--gold);background:#52432c}
+.comparing #gameLabel,.comparing #candidateLabel{font:12px/23px var(--mono);background:#17262de6;padding:1px 9px;color:var(--mint);border:1px solid #57bbab54}
+.comparing #candidateLabel{color:var(--gold);border-color:#c59b6244;background:#2d271eee}
+#candidate.outside .surface{visibility:hidden}
+#candidate.outside:before{content:"这段时间没有对应画面";color:var(--muted);position:absolute}
+.compare-summary{border-left:2px solid var(--gold);padding:6px 9px;background:#2d2c2c;margin:6px 0}
+.review-main .compare-summary strong{color:var(--gold)}
+.compare-summary p,.pair-info p{margin:3px 0 5px;overflow-wrap:anywhere;user-select:text;white-space:pre-wrap}
+.compare-summary button,.compare-cta button,.pair-info button{padding:0 6px;height:24px}
+.compare-cta,.pair-info{border-bottom:1px solid var(--hair);padding-bottom:9px;margin:4px 0 10px}
+.pair-actions{display:grid;grid-template-columns:repeat(auto-fit,minmax(98px,1fr));gap:5px;margin:6px 0}
+.pair-actions button:not(.primary),.jumps button,.compare-cta button:not(.primary){background:#353944}
+.pair-actions button:hover:not(.primary),.compare-cta button:hover:not(.primary){background:#424652}
+.pair-info small{color:var(--muted);font-size:11px}
+.pair-info .align-info{margin-top:7px}
+.jumps{gap:4px;flex-wrap:wrap}
+.jumps button{flex:auto;font-size:11px}
+.decision{color:var(--mint);padding:5px 0}
+#decisionNote{width:100%;resize:vertical;height:95px;line-height:1.6}
+.pair-details code,.alignment-row code{font:12px/1.7 var(--mono);display:block;color:var(--blue);user-select:text;overflow-wrap:anywhere}
+.alignment-row{display:block;text-align:left;width:100%;height:auto;padding:6px 9px;white-space:normal;margin-bottom:3px;background:#191c21}
+.alignment-fields label{flex:auto}
+.alignment-fields input{width:100%;display:block;margin-top:4px}
+.comparing #panel-feedback,.comparing #panel-timeline{scrollbar-gutter:stable}
+.takeover #rail,.takeover #panel-timeline .transport>*:not([data-action="review:toggle"]),.takeover .range-fields{pointer-events:none;opacity:.45}
+@container(max-width:570px){.pairbar strong,.pairbar .divider{display:none}.pairbar button{font-size:11px;padding:0 4px}.pairbar{padding:0 3px}}
+@container(max-aspect-ratio:1/1){.comparing #views{flex-direction:column}}
+
+.watch-pair{display:flex;flex-direction:column;min-width:0;font:11px/1.6 var(--mono);padding:4px 7px;background:#1a1d23;border-radius:3px;margin:5px 0}
+.watch-pair code{color:var(--blue);user-select:text}
+.watch-pair strong{white-space:pre;overflow:hidden;text-overflow:ellipsis;color:var(--bright)}
