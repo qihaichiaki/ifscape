@@ -1,0 +1,93 @@
+# v0.1 项目与自动化约定
+
+所有路径用 /，UTF-8，无 BOM。项目根目录含 game.json、src/*.cpp、scenes/*.json、assets/**、tests/*.json、可选 art/。开发模式读项目现场数据与 engine/assets，打包把 game.json、scenes、assets 和引擎资源复制到 data/。项目外脚本不得通过资源路径访问。
+
+## game.json
+
+```json
+{
+  "id": "meadow",
+  "title": "草甸",
+  "width": 1280,
+  "height": 720,
+  "scene": "scenes/main.json",
+  "seed": 42,
+  "config": {"speed": 3.5},
+  "preload": ["assets/day.png"]
+}
+```
+
+id 匹配 [a-z][a-z0-9_]{0,47}。宽高为设计尺寸。config、preload、seed 可选。场景按相对路径标识。可额外放自定义字段。
+
+## 场景格式
+
+```json
+{
+  "name": "meadow",
+  "gravity2d": [0, 0],
+  "gravity3d": [0, -9.81, 0],
+  "camera2d": {"center":[640,360],"zoom":1},
+  "camera3d": {"eye":[0,4,8],"target":[0,1,0],"fov":55,"ortho":false,"height":12,"near":0.1,"far":150},
+  "environment": {
+    "sky":"#73abe1","horizon":"#fff3de","ground":"#afbad2","sun":"#fff1d6",
+    "direction":[-0.5,0.85,0.45],"ambient":"#b6cae5","intensity":2.2,
+    "fogStart":28,"fogEnd":85,"shadowSize":34,"shadows":true
+  },
+  "prefabs": {
+    "bird":{"sprite":{"texture":"assets/bird.png","size":[64,48],"columns":4,"rows":1,"frames":4,"fps":8}}
+  },
+  "entities": [
+    {"id":"hero","prefab":"bird","position":[100,300,0],"properties":{"hp":10},
+     "body2d":{"type":"dynamic","shape":"box","size":[40,32],"gravityScale":0}},
+    {"id":"temple","position":[0,0,0],"rotation":[0,30,0],"scale":[1,1,1],
+     "mesh":{"model":"assets/temple.glb","color":"#ffffff","metallic":0,"roughness":0.8},
+     "body3d":{"type":"static","shape":"box","size":[3,4,3],"offset":[0,2,0]}}
+  ],
+  "properties": {}
+}
+```
+
+仅 name 与 entities 必需。世界按组件自动绘制，3D 在前、粒子、2D 世界及 UI 随后。3D 材质支持 glTF 默认 metallic/roughness、baseColorFactor/Texture、COLOR_0、EMISSIVE、skin、动画。也可指定 "model":"@cube"（边长1）或 "@sphere"（半径0.5）。实体可有 parent（父 id，物理体限根）、visible、position、rotation（XYZ 欧拉角，度）、scale（均为数组 3）、properties、sprite、mesh、body2d、body3d。prefabs 在场景内通过 JSON merge patch 继承。组件字段见头文件，JSON 与字段用同名。颜色 #RRGGBB 或 #RRGGBBAA，数值向量为数组。sprite 的 position 默认是中心，anchor 为 [0,0] 时左上，按 layer 升序。相机投影到设计坐标。
+ 
+- body2d 的 size 为全尺寸像素，circle 取 size.x/2，世界 64px/m；body3d 为全尺寸米，sphere 取 size.x/2、capsule 的 size.y 含两头。尺寸不跟随 scale。体中心为实体加 offset。优先使用零旋转物理根，角色朝向可用子实体。动态体通过 velocity 修改，静态/kinematic 位置直接写入 transform。运行时同时支持直接传送动态体。sensor 仅检测重叠。勾选 lockRotation 可固定转动。
+- 每帧先 Game::update 再引擎物理、动画、粒子和 Game::afterPhysics。contacts 在 afterPhysics 可用。游戏自定义暂停可设置 ctx.frozen=true 让物理与动画停止，仍调用 update。渲染时 Game::draw 提交屏幕 UI。跨帧状态应只在 update 或 afterPhysics 改变。逻辑无窗口时不调用 draw。
+- 3D 光照 direction 为指向太阳的向量，shadowSize 是相机目标附近正交阴影的总宽度。颜色输入为 sRGB。平面贴花请垫高避免共面。GLB 支持三角形、PNG/JPEG、skin ≤64 根骨、常规 linear/step TRS 动画。坐标为 glTF 右手系，地面 XZ，向上 +Y，顶点逆时针。
+- UI 坐标、鼠标坐标均用设计像素。按键采用大写英文，如 A、LEFT、SPACE、ENTER、ESCAPE、SHIFT、TAB、E、R、M、F1，数字用 0 至 9，鼠标 LEFT/RIGHT/MIDDLE。工具按回放脚本顺序执行，不依赖系统输入。
+
+## JSON 回放
+
+```json
+{
+  "scene":"scenes/main.json","seed":42,
+  "steps":[
+    {"op":"assert","path":"/state/phase","eq":"menu"},
+    {"op":"key","key":"ENTER","down":true},
+    {"op":"advance","frames":1},
+    {"op":"key","key":"ENTER","down":false},
+    {"op":"mouse","x":320,"y":200,"button":"LEFT","down":true},
+    {"op":"advance","frames":2},
+    {"op":"mouse","x":320,"y":200,"button":"LEFT","down":false},
+    {"op":"pause","value":true},
+    {"op":"step","frames":1},
+    {"op":"capture","name":"paused"},
+    {"op":"pause","value":false},
+    {"op":"advance","frames":30},
+    {"op":"snapshot","name":"played"},
+    {"op":"assert","path":"/frame","eq":34},
+    {"op":"assert","path":"/entities/hero/position/0","gte":0},
+    {"op":"reset"},
+    {"op":"assert","path":"/frame","eq":0}
+  ]
+}
+```
+
+仅 steps 必需。op 还支持 tap（key，按一帧并释放再一帧共两帧）、reload、scene（path，重启并清空输入）、set（path 为 /config/xxx 或 /state/xxx JSON Pointer，value）、benchmark（frames，warmup，render 布尔值）。advance 在 pause 时不前进。step 忽略 pause。reset 保留脚本种子。assert 使用 JSON Pointer，支持 eq/ne/gt/gte/lt/lte/exists 或 near 配合 tolerance。检验失败 ok=false，进程退出码非零。无窗口脚本禁止 capture 或 render=true。capture name 是文件主名，限英文数字下划线连字符。回放就是再次运行同一文件。无需截图的通关用例建议独立存放。
+
+Windows 启动参数 `--script FILE --report FILE --out DIR [--headless]`，不传脚本则正常游玩。Web 在静态页面加载就绪后暴露 `window.ifscape.run(script)` 和 `window.ifscape.inspect()`（同步返回普通对象），URL 加 ?test=1 阻止自动推进帧。报告顶层 `{ok,version,assertions:[],snapshots:[],captures:[],errors:[],final:{...},benchmark?:{...}}`。capture 项含 name、frame、file（Web 为 dataUrl）。final 和 snapshot.state 的结构统一，示例见下。state 是游戏 ctx.state，entities 键是稳定 id。时间单位秒、性能毫秒。
+
+```json
+{"scene":"scenes/main.json","frame":0,"time":0.0,"paused":false,"seed":42,
+ "entities":{"hero":{"position":[0,0,0],"rotation":[0,0,0],"scale":[1,1,1],"properties":{}}},
+ "state":{"phase":"menu"},"config":{},"camera2d":{},"camera3d":{},"contacts":[],
+ "performance":{},"resources":{},"warnings":[],"errors":[]}
+```

@@ -1,0 +1,238 @@
+#pragma once
+
+// Ifscape 0.1 · public game API. No platform, rendering or physics headers required.
+#include <glm/glm.hpp>
+#include <nlohmann/json.hpp>
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+namespace ifscape {
+using Json = nlohmann::json;
+using Vec2 = glm::vec2;
+using Vec3 = glm::vec3;
+using Vec4 = glm::vec4;
+using Mat4 = glm::mat4;
+using Color = Vec4; // sRGB, straight alpha, each channel 0..1
+inline constexpr float dt = 1.f / 60.f;
+inline constexpr const char* version = "0.1.0";
+
+Color hex(std::string_view rgb, float opacity = 1.f);
+struct Rect {
+    float x{}, y{}, w{}, h{};
+    bool contains(Vec2 p) const { return p.x >= x && p.x < x+w && p.y >= y && p.y < y+h; }
+};
+
+struct Transform {
+    Vec3 position{0}, rotation{0}, scale{1}; // degrees
+    Mat4 matrix() const;
+};
+struct Sprite {
+    std::string texture;
+    Vec2 size{64,64}, anchor{.5f,.5f};
+    Color color{1};
+    int layer = 0, columns = 1, rows = 1, frames = 1, frame = 0, first = 0;
+    float fps = 0, time = 0;
+    bool loop = true, flipX = false, flipY = false;
+};
+struct Mesh {
+    std::string model, texture, animation;
+    Color color{1};
+    float metallic = -1, roughness = -1, emissive = 0, time = 0, speed = 1;
+    bool castShadow = true, receiveShadow = true, loop = true, unlit = false, doubleSided = false;
+    void play(std::string clip, bool repeat = true, float rate = 1);
+};
+struct Body2D {
+    std::string type = "static", shape = "box";
+    Vec2 size{32,32}, offset{0}, velocity{0};
+    float gravityScale = 1, restitution = 0, friction = .2f, density = 1;
+    bool sensor = false, lockRotation = true;
+};
+struct Body3D {
+    std::string type = "static", shape = "box";
+    Vec3 size{1}, offset{0}, velocity{0};
+    float restitution = 0, friction = .2f, density = 1;
+    bool sensor = false, lockRotation = true, gravity = true;
+};
+struct Entity : Transform {
+    std::string id, parent;
+    bool visible = true;
+    Json properties = Json::object();
+    std::optional<Sprite> sprite;
+    std::optional<Mesh> mesh;
+    std::optional<Body2D> body2d;
+    std::optional<Body3D> body3d;
+};
+struct Camera2D {
+    Vec2 center{640,360};
+    float zoom = 1;
+};
+struct Camera3D {
+    Vec3 eye{0,4,8}, target{0,1,0}, up{0,1,0};
+    float fov = 55, height = 12, nearPlane = .1f, farPlane = 150;
+    bool ortho = false;
+    Mat4 matrix(float aspect) const;
+};
+struct Environment {
+    Color sky = hex("#73abe1"), horizon = hex("#fff3de"), ground = hex("#afbad2");
+    Color sun = hex("#fff1d6"), ambient = hex("#b6cae5");
+    Vec3 direction{-.5f,.85f,.45f};
+    float intensity = 2.2f, fogStart = 28, fogEnd = 85, shadowSize = 34;
+    bool shadows = true;
+};
+
+class World {
+public:
+    std::string name;
+    Camera2D camera2d;
+    Camera3D camera3d;
+    Environment environment;
+    Vec2 gravity2d{0};
+    Vec3 gravity3d{0,-9.81f,0};
+    Json properties = Json::object(), prefabs = Json::object();
+    // Stable references until that entity is destroyed or the scene is replaced.
+    Entity& get(const std::string& id);
+    const Entity& get(const std::string& id) const;
+    Entity* find(const std::string& id);
+    Entity& create(std::string id, std::string prefab = {});
+    void destroy(const std::string& id); // includes descendants
+    const std::map<std::string,Entity>& entities() const { return objects_; }
+    Mat4 matrix(const std::string& id) const;
+    void validate() const;
+    static World fromJson(const Json& description);
+    Json toJson() const;
+private:
+    std::map<std::string,Entity> objects_;
+};
+
+class Input {
+public:
+    bool held(std::string_view key) const;
+    bool pressed(std::string_view key) const;
+    bool released(std::string_view key) const;
+    bool mouseHeld(std::string_view button = "LEFT") const;
+    bool mousePressed(std::string_view button = "LEFT") const;
+    bool mouseReleased(std::string_view button = "LEFT") const;
+    Vec2 mouse{0}, delta{0};
+    float wheel = 0;
+    void key(std::string_view name, bool down);
+    void button(std::string_view name, bool down);
+    void move(Vec2 point);
+    void endFrame();
+    void clear();
+private:
+    struct Key { bool held{}, pressed{}, released{}; };
+    using Keys = std::map<std::string,Key,std::less<>>;
+    Keys keys_, buttons_;
+    static Key read(const Keys&, std::string_view);
+    static void set(Keys&, std::string_view, bool);
+};
+
+enum class Align { Left, Center, Right };
+class UI {
+public:
+    // All drawing uses screen pixels, in submission order. Text y is the line top.
+    // Rotation in degrees around center. uv is normalized {x,y,w,h}.
+    void image(const std::string& texture, Rect bounds, Color tint = Color(1),
+               float rotation = 0, Rect uv = {0,0,1,1});
+    void rect(Rect bounds, Color tint, float radius = 0);
+    void text(const std::string& utf8, Vec2 position, float size, Color tint = Color(1),
+              Align align = Align::Left);
+    void bar(Rect bounds, float ratio, Color fill, Color track = Color(0,0,0,.6f), float radius = 0);
+    void button(Rect bounds, const std::string& label, float size, bool hover,
+                Color fill, Color ink = Color(1), float radius = 8);
+    struct Command {
+        enum Kind { Image, Text, Box } kind;
+        std::string content;
+        Rect bounds, uv;
+        Color tint;
+        float value;
+        Align align{};
+    };
+    const std::vector<Command>& commands() const { return commands_; }
+    void clear() { commands_.clear(); }
+private:
+    std::vector<Command> commands_;
+};
+
+struct Particle {
+    Vec3 position{0}, velocity{0}, acceleration{0};
+    Color color{1}, endColor{1,1,1,0};
+    float size = 8, endSize = 0, life = 1, age = 0, rotation = 0, spin = 0;
+    bool in3D = false; // world units in 3D, world pixels otherwise
+    std::string texture; // empty uses a soft disc
+};
+struct Contact { std::string a, b; bool sensor = false; };
+struct Hit { std::string id; Vec3 point{0}, normal{0}; float distance = 0; };
+struct Event { std::string type; Json data; };
+
+class Audio {
+public:
+    virtual ~Audio() = default;
+    virtual void play(const std::string& file, float volume = 1, float pan = 0) = 0;
+    virtual void spatial(const std::string& file, Vec3 source, Vec3 listener,
+                         float volume = 1, float range = 18) = 0;
+    virtual void music(const std::string& file, float volume = .5f, bool loop = true) = 0;
+    virtual void stopMusic() = 0;
+    virtual void volume(float master) = 0;
+};
+
+class Context {
+public:
+    explicit Context(Audio& backend);
+    World world;
+    Input input;
+    UI ui;
+    Audio& audio;
+    Json state = Json::object(), config = Json::object();
+    int width = 1280, height = 720;
+    uint64_t frame = 0;
+    double time = 0;
+    uint32_t seed = 1;
+    bool frozen = false;
+    std::vector<Contact> contacts;
+    std::vector<Particle> particles;
+    std::vector<Event> events;
+
+    float random(float low = 0, float high = 1);
+    void reseed(uint32_t value);
+    bool touching(std::string_view a, std::string_view b) const;
+    std::optional<Hit> raycast(Vec3 origin, Vec3 direction, float distance,
+                               const std::string& ignore = {}) const;
+    Vec3 project(Vec3 point) const; // x/y logical pixels, z in [0,1] if in front within clip
+    Vec2 screenToWorld(Vec2 point) const;
+    Vec2 worldToScreen(Vec2 point) const;
+    void emit(const Particle& particle);
+    void post(std::string type, Json data = nullptr);
+    bool clicked(Rect bounds) const { return input.mousePressed() && bounds.contains(input.mouse); }
+    void scene(std::string path); // deferred until after this tick
+    void reset();
+    void reload();
+    void quit();
+    void log(std::string message);
+    void warn(std::string message);
+    Json load(const std::string& key, Json fallback = nullptr) const;
+    void save(const std::string& key, const Json& value);
+    Json readJson(const std::string& relativePath) const;
+private:
+    uint32_t rng_ = 1;
+    friend class Runtime;
+    class Runtime* runtime_ = nullptr;
+};
+
+class Game {
+public:
+    virtual ~Game() = default;
+    virtual void start(Context& ctx) = 0;
+    virtual void update(Context& ctx, float delta) = 0;
+    virtual void afterPhysics(Context&, float) {}
+    virtual void draw(Context&) {}
+    virtual void stop(Context&) {}
+};
+// Define this function in the game. A new instance is created on reset or scene switch.
+std::unique_ptr<Game> createGame();
+} // namespace ifscape
