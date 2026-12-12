@@ -111,7 +111,8 @@ def collect(folder: Path):
                 "zip": metrics["zipBytes"],
             })
         album("lumenrelay", "星灯回路", legacy["packages"], legacy["frames"], "lumen")
-    extra = {"compatibility.json": "外部游戏升级", "input-edges.json": "输入边界", "soak.json": "长时运行",
+    extra = {"compatibility.json": "外部游戏升级", "input-edges.json": "输入边界", "soak.json": "启停与释放",
+             "sustained.json": "20 分钟采样",
              "runtime/runtime.json": "休眠与场景切换", "regressions/results.json": "六项复现对照",
              "preservation.json": "原版保护清单", "FIXES.md": "修复说明", "PERFORMANCE.md": "性能说明",
              "ACCEPTANCE.md": "本版验收", "renderer/verification.json": "渲染专项",

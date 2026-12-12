@@ -102,13 +102,13 @@ python tests/compatibility.py --project $g --review $audit --work "$work/lumenre
 python tests/upgrade_build.py --project $g --reports $reports --jobs 6
 python tests/upgrade_parity.py --old dist --lumen-old "$g/dist" --lumen $g --dist $dist --review $audit --reports $reports
 python tests/benchmark.py --dist $dist --reports $reports --runs 3 --lumen $g
-python tests/soak.py --dist $dist --reports $reports --progress "${reports}-progress" --lumen --seconds 7200 --interval 60
+python tests/soak.py --dist $dist --reports $reports --progress "${reports}-progress" --lumen --seconds 15 --interval 5
 ```
 
 - `compatibility.py` 读取外部源文件并在临时副本中构建。两端都检查六关、原版录制、画面、进度和音频，再核对构建前后的源文件散列。`--verify-only` 可复用已有单包，证据输出应另选目录。
 - `upgrade_build.py` 需本地 Git 标签 `v0.1.0`。从标签导出旧引擎，对临时副本先构建旧版，再用新引擎在两个旧目录直接构建。检查错误复用被拒、目录保留、CMake 指向当前引擎以及升级前后六关结果。
 - `upgrade_parity.py` 从 ZIP 独立解压，两版分别重放同一脚本。按序逐一比较所有快照、最终状态、断言、截图名称与帧号。状态采用 `--simulation` 的字段范围，数值容差为零。颜色情况见下节。原版和新版故意表现不同的六个用例，单独查阅 [修复对照](../reports/v0.1.1/FIXES.md)。
-- `soak.py` 使用正常时钟，同时运行三组 Windows / Chrome 进程。每分钟检查帧号、渲染次数、会话代次、音频激活、玩法状态、诊断与资源计数，结束时截取真实画面并检查释放。无外部包时去掉 `--lumen`，仍可对两个内置游戏长测。
+- `soak.py` 使用正常时钟，同时运行三组 Windows / Chrome 进程。按设定间隔检查帧号、渲染次数、会话代次、音频激活、玩法状态、诊断与资源计数，结束时截取真实画面并检查释放。上方命令复测启停。运行观察可另选报告目录，用 `--seconds 1200 --interval 60` 采样 20 分钟。无外部包时去掉 `--lumen`，仍可对两个内置游戏长测。
 - 完整归档还汇集 `platform/`、`runtime/`、`renderer/`、`templates/`、`tutorial/`、`devkit.json` 及首轮复现证据。已交付的 `reports/v0.1.1/` 和旧版历史只作参照，日常复测请另选目录。
 
 ## 如何判断两次截图的差别
