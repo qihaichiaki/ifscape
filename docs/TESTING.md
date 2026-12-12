@@ -18,6 +18,8 @@ python -B tests/playtest_boundaries.py --dist $dist --reports "$reports/beta"
 
 没有旧包时可以跳过 `legacy_inputs.py`，该次复测便不包含旧录制的跨版本结论。小模板脚本改动和故障回退见[脚本指南](SCRIPTING.md)，反馈转交见[玩家操作](FEEDBACK.md)与[命令行复现](FEEDBACK_CLI.md)。单独复测实验时用 `tests/experiments.py`。实验只说明从开局重放与两个实例对照的代价。
 
+倒带与双实例实验默认要求同端重复画面的 RGBA 逐像素相同。发行批次显式传入 `--allow-rounding`，沿用脚本示例的边缘采样容差。透明度必须相同，每个 RGB 通道最多差 1，整帧平均通道差不超过 0.0001 / 255。报告分开记录逐像素相等次数、变化像素数和最大差值。两种模式下模拟状态都须精确相同，原始图片和包清单仍按 SHA-256 逐一核对。
+
 ### 全新候选批次
 
 [批次入口](../tests/release_batch.py)会在另一个目录复制外置游戏，按固定顺序执行下方的构建、回放、性能测量、离线恢复和导出。需要干净的 Git 提交、v0.1.1 标签和本地六个旧单包、共享开发依赖、原版独立验收输入与外置工程。v0.1.2 性能原始资料默认取 `reports/v0.1.2/iteration`，缺少时可按[测量方法](ITERATION.md)重建并用 `--iteration` 指向该目录。用新的批次，不能在已交付目录重做。

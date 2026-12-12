@@ -47,9 +47,20 @@ def collect(root):
     data = load("data/data-reload.json")
     cache = load("build-checks/build-cache.json", version=None)
     identity = load("build-checks/build-identity.json")
+    live = load("live-cycles.json")
+    require(set(live["mailbox"]) == {"tide", "vale"} and all(
+        c["shortLockFrame"] == 1 and c["longLockRejected"] and c["nextFrame"] == 2
+        and not any(c["released"].values()) for c in live["mailbox"].values()), "Live request retry failed")
     beta = load("beta/beta.json")
     boundaries = load("beta/boundaries.json")
     experiments = load("experiments.json")
+    checks = [c for results in experiments["platforms"].values() for probe in results.values()
+              for c in probe["frameComparisons"]]
+    require(len(checks) == experiments["comparedFrames"] == 2*(6*experiments["runs"]+2)
+            and experiments["exactFrames"] == sum(c["exactRGBA"] for c in checks)
+            and all(c["sameAlpha"] and c["meanRGB"] <= .0001 and c["maxChannel"] <= 1
+                    and c["exactRGBA"] == (c["changedPixels"] == 0) for c in checks),
+            "Unexpected experiment frame deltas")
     offline = load("devkit.json")
     require(beta["simulatedOnly"] and beta["games"].keys() == EXAMPLES.keys() and scripts["parity"]["ok"],
             "Incomplete developer examples")
@@ -222,6 +233,8 @@ def markdown(root, date, revision):
     scripts, sample = load("alpha/alpha"), load("alpha/examples/examples")
     examples, legacy = load("examples/packages"), load("legacy")["counts"]
     restored, probes = load("devkit"), load("experiments")
+    frames = [c for results in probes["platforms"].values() for probe in results.values()
+              for c in probe["frameComparisons"]]
     upgrade, soak = load("upgrade-parity"), load("soak")
     host_checks = [case for player in upgrade["players"].values() for case in player["cases"].values()]
     game_checks = sum(p["assertions"] for p in games["packages"].values())
@@ -330,6 +343,8 @@ python ifscape.py serve dist/v{VERSION}/tidal-dev-web
 任意时刻无损倒带与同现场即时切换均未交付。实验中累计第 36 与 107 步都可以是场景第 36 帧。只回填玩法状态无法还原实体与 Lua 闭包。可以从开局按累计步重放，也可以保留原实例，用第二实例重载后重放同一段输入。[实验输入、原图与比较](experiments.json)给出方法、时间和内存。以下为三轮中位数。
 
 {expense}
+
+本次实验中，{len(frames)} 对同端重复画面有 {probes['exactFrames']} 对逐像素 RGBA 相同。最大通道差为 {max(c['maxChannel'] for c in frames)}，单对最多 {max(c['changedPixels'] for c in frames)} 个像素不同。每对图的透明度必须相同，RGB 通道差不超过 1，平均差不超过 0.0001 / 255。去掉实验命令的 `--allow-rounding` 可要求逐像素完全相同。模拟状态仍逐项精确比较，原始证据按字节校验。
 
 - 重载会创建新会话并回到场景第 0 帧。反馈包含版本摘要。缺少历史内容、项目不匹配、切换时间或状态偏差时，请查看原始证据，不应认定已复现。
 - 桌面键鼠、小型单机场景。中文通过窗口消息和网页文本框往返。真实输入法候选窗口、其他电脑、移动设备和玩家主观体验尚未确认。

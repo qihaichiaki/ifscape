@@ -23,6 +23,7 @@ public:
             runtime.context().quit();
             return;
         }
+        if (!pending_.empty() && !consume(runtime)) return;
         for (const auto& request:fs::directory_iterator(folder_)) {
             const auto& path=request.path();
             if (path.extension()!=".request") continue;
@@ -33,15 +34,9 @@ public:
             std::error_code ec;
             fs::rename(path,pending,ec);
             if (ec) continue;
-            const auto response=folder_/(base+".response");
-            try {
-                auto report=runtime.control(readJsonFile(pending),folder_/"captures"/base);
-                publish(response,report);
-            } catch (const std::exception& e) {
-                publish(response,{{"ok",false},{"errors",{e.what()}}});
-            }
-            fs::remove(pending,ec);
-            if (!runtime.active()) return;
+            pending_=std::move(pending);
+            deadline_=Clock::now()+std::chrono::milliseconds(500);
+            if (!consume(runtime)) return;
         }
     }
     void finished(const Runtime& runtime) {
@@ -52,8 +47,32 @@ public:
     }
 private:
     using Clock=std::chrono::steady_clock;
-    fs::path folder_;
-    Clock::time_point next_{};
+    fs::path folder_,pending_;
+    Clock::time_point next_{},deadline_{};
+    bool consume(Runtime& runtime) {
+        const auto base=utf8(pending_.stem());
+        const auto response=folder_/(base+".response");
+        try {
+            Bytes bytes;
+            try {
+                bytes=readBytes(pending_);
+            } catch (const std::runtime_error&) {
+                // NTFS may expose the renamed request before its writer has
+                // released the last handle. Let the frame run and retry only
+                // the read, never an operation with possible side effects.
+                if (Clock::now()<deadline_) return false;
+                throw;
+            }
+            auto report=runtime.control(Json::parse(bytes),folder_/"captures"/base);
+            publish(response,report);
+        } catch (const std::exception& e) {
+            publish(response,{{"ok",false},{"errors",{e.what()}}});
+        }
+        std::error_code ec;
+        fs::remove(pending_,ec);
+        pending_.clear();
+        return runtime.active();
+    }
     static void publish(const fs::path& path,const Json& document) {
         fs::path pending=path;
         pending+=".writing";

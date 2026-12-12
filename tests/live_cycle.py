@@ -1,11 +1,15 @@
 """Repeat startup, recording, two-process live control and normal player exit on Windows."""
 from __future__ import annotations
 import argparse
+import ctypes
+from ctypes import wintypes
 import json
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
+import time
+import uuid
 
 import host
 from host import ROOT, require
@@ -44,6 +48,51 @@ def exercise(name, folder, temp, repeats):
     return results
 
 
+def delayed_request(player, release):
+    """Allow rename but hold the read side of this test player's own request."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
+                                   wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+    kernel.CreateFileW.restype = wintypes.HANDLE
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    token = uuid.uuid4().hex
+    path = player.folder / (token + ".writing")
+    claimed, response = path.with_suffix(".processing"), path.with_suffix(".response")
+    write_json(path, {"steps": [{"op": "step", "frames": 1}]})
+    # GENERIC_READ, FILE_SHARE_DELETE, OPEN_EXISTING.
+    handle = kernel.CreateFileW(str(path), 0x80000000, 4, None, 3, 0, None)
+    if handle == wintypes.HANDLE(-1).value:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        path.replace(path.with_suffix(".request"))
+        deadline = time.monotonic() + 5
+        while not claimed.exists() and not response.exists() and time.monotonic() < deadline:
+            time.sleep(.001)
+        require(claimed.exists() and not response.exists(), "Player did not retain a busy request")
+        if release:
+            time.sleep(.075)
+            require(not response.exists(), "Busy request failed prematurely")
+        else:
+            while not response.exists() and time.monotonic() < deadline:
+                time.sleep(.01)
+            require(response.exists(), "A locked request stalled the mailbox")
+    finally:
+        kernel.CloseHandle(handle)
+    return player.wait(response.name)
+
+
+def check_mailbox(exe):
+    with host.native(exe) as player:
+        ok = delayed_request(player, True)
+        require(ok["ok"] and ok["final"]["frame"] == 1, "Recovered request must execute once")
+        failed = delayed_request(player, False)
+        require(not failed["ok"] and failed["errors"], "Expected a read timeout")
+        next_step = player.send({"op": "step", "frames": 1})
+        require(next_step["ok"] and next_step["final"]["frame"] == 2,
+                "Request applied twice or mailbox failed to recover")
+    return {"shortLockFrame": 1, "longLockRejected": True, "nextFrame": 2, "released": player.released}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--build", type=Path, default=ROOT / "build", help="existing root with <game>/windows")
@@ -56,6 +105,7 @@ def main():
         for name in GAMES:
             record = exercise(name, (args.build / name / "windows").resolve(), Path(folder), args.repeats)
             result["games"][name] = record
+            result.setdefault("mailbox", {})[name] = check_mailbox(args.build / name / "windows/bin" / (name + ".exe"))
             print(name, len(record), "recorded clean exits", flush=True)
     result.update(ok=True, finishedUtc=now())
     write_json(args.reports / "live-cycles.json", result)

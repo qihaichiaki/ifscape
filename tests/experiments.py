@@ -19,15 +19,16 @@ import host
 from host import require
 from data_reload import mean_rgb, patch, simulation
 from package_support import PLATFORMS, VERSION, now
-from tools.cli.compare import OBSERVATIONS
+from tools.cli.compare import OBSERVATIONS, pixels
 from tools.cli.project import read_object, scratch_dir, write_json
 from tools.cli.web import serve
-from PIL import Image
+from PIL import Image, ImageChops
 
 GAME = host.ROOT / "games/skyway"
 MAIN, RULES = "assets/scripts/main.lua", "assets/scripts/rules.lua"
 SEED = 1709
 TARGETS = (36, 62, 71, 107, 371)
+MAX_ROUNDING_MEAN = .0001
 
 
 def encoded(data):
@@ -61,6 +62,7 @@ class Evidence:
         self.folder = root / "experiments" / platform / name
         self.folder.mkdir(parents=True, exist_ok=True)
         self.files = {}
+        self.comparisons = []
 
     def store(self, filename, data):
         key = digest(data)
@@ -76,6 +78,23 @@ class Evidence:
         if png is not None:
             result["png"] = {**self.store(name + ".png", png), "rgbaSha256": rgba(png)}
         return result
+
+    def compare_frames(self, label, a, b):
+        left, right = a["png"], b["png"]
+        exact = left["rgbaSha256"] == right["rgbaSha256"]
+        check = {"label": label, "exactRGBA": exact, "first": left["file"], "second": right["file"],
+                 "changedPixels": 0, "meanRGB": 0, "maxChannel": 0, "sameAlpha": True}
+        self.comparisons.append(check)
+        if not exact:
+            x, y = self.root / left["file"], self.root / right["file"]
+            delta = pixels(x, y, MAX_ROUNDING_MEAN)
+            with Image.open(x) as first, Image.open(y) as second:
+                planes = [image.convert("RGBA").getchannel("A") for image in (first, second)]
+                check["sameAlpha"] = ImageChops.difference(*planes).getbbox() is None
+            check.update({k: delta[k] for k in ("changedPixels", "meanRGB", "maxChannel", "bounds")})
+            require(check["sameAlpha"] and delta["ok"] and delta["maxChannel"] <= 1,
+                    f"More than edge rounding in {label}: {check}")
+        return exact
 
 
 @contextmanager
@@ -201,12 +220,13 @@ local function update(ctx, dt)
     second = control(client, {"op": "reset"}, step(1), {"op": "clear"}, *set_state(first))["final"]
     b = evidence.save("local-b", second, host.capture(client, "local-b"))
     future_b = control(client, step(1))["final"]
-    require(simulation(first) == simulation(second) and a["png"]["rgbaSha256"] == b["png"]["rgbaSha256"],
+    require(simulation(first) == simulation(second),
             "Control histories did not converge before the private local became observable")
+    identical = evidence.compare_frames("private-state-control", a, b)
     require((future_a["state"]["probe"], future_b["state"]["probe"]) == (1, 0),
             "Expected distinct private closure histories")
     return {"fixtureOnly": True, "scriptSha256": digest(probe), "tick1": [a, b],
-            "tick1SimulationAndPixelsEqual": True, "sameNextInput": [step(1)],
+            "tick1SimulationAndPixelsEqual": identical, "sameNextInput": [step(1)],
             "tick2ProbeValues": [1, 0], "tick2": [evidence.save("local-next-a", future_a),
                                                   evidence.save("local-next-b", future_b)],
             "difference": "A held SPACE during tick 1. Both cleared input. Only the injected local remembers it."}
@@ -231,6 +251,7 @@ def rewind(client, evidence, runs):
         original, _ = reference[target]
         steps = interval(0, target)
         samples = []
+        exact = 0
         for n in range(runs):
             begin = perf_counter()
             zero = control(client, {"op": "reset"})["final"]
@@ -243,14 +264,13 @@ def rewind(client, evidence, runs):
             artifact = evidence.save(label, rebuilt, png)
             require(zero["frame"] == 0 and simulation(original) == simulation(rebuilt),
                     f"Simulation changed while replaying prefix {target}")
-            require(artifact["png"]["rgbaSha256"] == rows[target]["forward"]["png"]["rgbaSha256"],
-                    f"Pixel mismatch at cumulative tick {target}")
+            exact += evidence.compare_frames(label, rows[target]["forward"], artifact)
             if n == 0:
                 rows[target]["rebuilt"] = artifact
             samples.append({"reset": ms(reset, begin), "prefixReplay": ms(replayed, reset),
                             "resetToState": ms(replayed, begin), "capture": ms(captured, replayed),
                             "resetToPng": ms(captured, begin)})
-        rows[target].update(**timing(samples), equalSimulations=runs, equalPixelFrames=runs,
+        rows[target].update(**timing(samples), equalSimulations=runs, equalPixelFrames=exact,
                             prefixBytes=len(encoded(steps)))
 
     original, source_png = reference[62]
@@ -323,7 +343,7 @@ def switch(old, candidate, evidence, runs):
         require(simulation(mirror) == simulation(initial), "Original instances differ before edit")
         if not n:
             b0 = evidence.save("b62-control", mirror, host.capture(candidate, "b62-control"))
-            require(a["png"]["rgbaSha256"] == b0["png"]["rgbaSha256"], "Original pixels differ")
+            evidence.compare_frames("control-instances", a, b0)
         begin = perf_counter()
         replacement = reload_file(candidate, RULES, changed)
         replaced = perf_counter()
@@ -347,8 +367,9 @@ def switch(old, candidate, evidence, runs):
             reset = evidence.save("b-reload-zero", zero)
             delta = mean_rgb(old_png, new_png)
             require(delta > 0 and a["stateSha256"] != b["stateSha256"], "Expected a visible rule change")
-        require(item["simulation"]["sha256"] == b["simulation"]["sha256"] and
-                item["png"]["rgbaSha256"] == b["png"]["rgbaSha256"], "Inconsistent repeated edits")
+        require(item["simulation"]["sha256"] == b["simulation"]["sha256"], "Inconsistent repeated edits")
+        if n:
+            evidence.compare_frames(label, b, item)
         replacements.append({"op": info["op"], "mode": info["mode"], "reusedGraphics": info["reusedGraphics"],
                              "frameBefore": mirror["frame"], "frameAfter": zero["frame"],
                              "generationBefore": mirror["generation"], "generationAfter": zero["generation"]})
@@ -358,7 +379,9 @@ def switch(old, candidate, evidence, runs):
 
     held = control(old, {"op": "inspect"})["final"]
     still = evidence.save("a62-held", held, host.capture(old, "a62-held"))
-    require(still == a, "The paused original changed while B was edited")
+    require(simulation(held) == simulation(initial) and stamp(held) == stamp(initial),
+            "The paused original changed while B was edited")
+    evidence.compare_frames("paused-original", a, still)
     end_a, end_b = (control(client, *tail)["final"] for client in (old, candidate))
     require(all(state["frame"] == 70 and state["state"]["delivered"] == 1 for state in (end_a, end_b))
             and [end_a["state"]["gold"], end_b["state"]["gold"]] == [1, 0],
@@ -388,7 +411,7 @@ def run(args, platform, name):
         if platform == "web":
             result["browserVersion"] = a.version
     result.update(ok=True, released=[client.released for client in clients],
-                  artifacts=list(evidence.files.values()))
+                  artifacts=list(evidence.files.values()), frameComparisons=evidence.comparisons)
     return result
 
 
@@ -397,6 +420,8 @@ def main():
     parser.add_argument("--build", type=Path, default=host.ROOT / "build")
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--runs", type=int, default=3)
+    parser.add_argument("--allow-rounding", action="store_true",
+                        help="Allow up to one RGB level and mean 0.0001 per frame. Still report exact comparisons.")
     args = parser.parse_args()
     if args.runs < 1:
         parser.error("--runs must be positive")
@@ -408,7 +433,9 @@ def main():
         "runs": args.runs, "platforms": {}, "errors": [],
         "scope": "Technical experiments only. ok records the outcome of the evidence checks.",
         "comparison": {"ignoredInspectFields": [*OBSERVATIONS, "generation"],
-                       "pixels": "Exact decoded RGBA within each platform. meanRGB is per channel on 0..255.",
+                       "pixels": "Exact RGBA counts are separate. meanRGB is per channel on 0..255. Alpha must match.",
+                       "allowedMaxRGB": 1 if args.allow_rounding else 0,
+                       "allowedMeanRGB": MAX_ROUNDING_MEAN if args.allow_rounding else 0,
                        "artifacts": "Paths relative to this report. Byte-identical observations share a file."},
         "timing": [
             "Wall time includes host control, player responses and any automatic drawing. One paused request per stage.",
@@ -438,6 +465,13 @@ def main():
                 report["errors"].append(f"{platform}/{name}: {message}")
                 print(platform, name, message, flush=True)
             write_json(output, report)
+    checks = [test for entries in report["platforms"].values() for result in entries.values()
+              for test in result.get("frameComparisons", [])]
+    report["comparedFrames"] = len(checks)
+    report["exactFrames"] = sum(c["exactRGBA"] for c in checks)
+    if not args.allow_rounding and report["exactFrames"] != len(checks):
+        report["errors"].append("Not all decoded RGBA frames are identical. See frameComparisons.")
+    print("Identical RGBA frames:", report["exactFrames"], "/", len(checks), flush=True)
     report.update(ok=not report["errors"], finishedUtc=now())
     write_json(output, report)
     return 0 if report["ok"] else 1
