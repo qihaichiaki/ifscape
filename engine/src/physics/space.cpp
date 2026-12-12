@@ -65,7 +65,7 @@ void Physics::Space::sync(World& world) {
     backend->setGravity(rv(world.gravity3d));
     for (auto it=items.begin(); it!=items.end();) {
         auto* e = world.find(it->first);
-        if (!e || !e->body3d || changed(it->second.definition,*e->body3d)) {
+        if (!e || e->instance!=it->second.instance || !e->body3d || changed(it->second.definition,*e->body3d)) {
             remove(it->second);
             it = items.erase(it);
         } else ++it;
@@ -77,6 +77,7 @@ void Physics::Space::sync(World& world) {
         auto& item = it->second;
         const Vec3 center = e.position+b.offset;
         if (created) {
+            item.instance=e.instance;
             item.definition = b;
             auto* body = item.handle = backend->createRigidBody(pose(center,e.rotation));
             body->setUserData(const_cast<std::string*>(&it->first));
@@ -122,10 +123,13 @@ void Physics::Space::simulate(World& world,std::vector<Contact>& contacts) {
 }
 std::optional<Hit> Physics::Space::raycast(Vec3 start,Vec3 direction,float length,const std::string& ignore) const {
     const auto d = glm::length(direction);
-    if (!(d>1e-7f && length>0 && std::isfinite(length))) return {};
+    if (!(d>1e-7f && std::isfinite(d) && length>0 && std::isfinite(length))) return {};
+    const auto end=start+direction*(length/d);
+    for (int i=0;i<3;++i) if (!std::isfinite(start[i]) || !std::isfinite(end[i])) return {};
+    if (start==end) return {};
     Nearest callback;
     callback.ignore = ignore; callback.length = length;
-    backend->raycast(rp::Ray(rv(start),rv(start+direction*(length/d))),&callback);
+    backend->raycast(rp::Ray(rv(start),rv(end)),&callback);
     return callback.result;
 }
 } // namespace ifscape

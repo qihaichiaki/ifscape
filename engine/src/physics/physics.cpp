@@ -6,6 +6,7 @@ namespace ifscape {
 Physics::Physics() = default;
 Physics::~Physics() = default;
 void Physics::sync(World& world) {
+    world.validatePhysics();
     if (!plane_ || !space_) {
         for (const auto& [id,e] : world.entities()) {
             if (e.body2d && !plane_) plane_ = std::make_unique<Plane>();

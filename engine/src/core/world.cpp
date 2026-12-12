@@ -106,16 +106,28 @@ Json expand(const Json& templates, const Json& source) {
     object.merge_patch(source);
     return object;
 }
+template<int N> bool finiteVector(const glm::vec<N,float>& v) {
+    for (int i=0;i<N;++i) if (!std::isfinite(v[i])) return false;
+    return true;
+}
 template<class Body> void validateBody(const Entity& e, const Body& b) {
-    require(e.parent.empty(),e.id + ": physics requires a root entity");
-    require(b.type=="dynamic" || b.type=="static" || b.type=="kinematic",e.id + ": unsupported body type");
-    require(glm::all(glm::greaterThan(b.size,decltype(b.size)(0))),e.id + ": invalid body size");
-    require(b.density>0 && b.restitution>=0 && b.restitution<=1 && b.friction>=0,e.id + ": invalid material");
-    if constexpr (std::is_same_v<Body,Body2D>)
-        require(b.shape=="box" || b.shape=="circle",e.id + ": expected box or circle");
-    else {
-        require(b.shape=="box" || b.shape=="sphere" || b.shape=="capsule",e.id + ": expected box, sphere or capsule");
-        if (b.shape=="capsule") require(b.size.y>b.size.x,e.id + ": capsule height must exceed diameter");
+    // Called before mutating either physics world, including for runtime edits.
+    auto check=[&](bool ok,const char* why) {
+        if (!ok) throw std::invalid_argument(e.id+": "+why);
+    };
+    check(e.parent.empty(),"physics requires a root entity");
+    check(b.type=="dynamic" || b.type=="static" || b.type=="kinematic","unsupported body type");
+    check(finiteVector(b.size) && glm::all(glm::greaterThan(b.size,decltype(b.size)(0))),"invalid body size");
+    check(finiteVector(e.position) && finiteVector(e.rotation) && finiteVector(b.velocity) &&
+          finiteVector(decltype(b.offset)(e.position)+b.offset),"non-finite physics transform or velocity");
+    check(b.density>0 && std::isfinite(b.density) && b.restitution>=0 && b.restitution<=1 &&
+          b.friction>=0 && std::isfinite(b.friction),"invalid material");
+    if constexpr (std::is_same_v<Body,Body2D>) {
+        check(b.shape=="box" || b.shape=="circle","expected box or circle");
+        check(std::isfinite(b.gravityScale),"non-finite gravity scale");
+    } else {
+        check(b.shape=="box" || b.shape=="sphere" || b.shape=="capsule","expected box, sphere or capsule");
+        if (b.shape=="capsule") check(b.size.y>b.size.x,"capsule height must exceed diameter");
     }
 }
 } // namespace
@@ -167,6 +179,7 @@ Entity& World::create(std::string id, std::string prefab) {
     if (!prefab.empty()) loadEntity(e,expand(prefabs,{{"prefab",prefab},{"id",id}}));
     auto [it,added] = objects_.emplace(id,std::move(e));
     require(added,"duplicate entity '" + id + "'");
+    it->second.instance=nextInstance_++;
     return it->second;
 }
 void World::destroy(const std::string& id) {
@@ -189,10 +202,19 @@ Mat4 World::matrix(const std::string& id) const {
     }
     return result;
 }
+void World::validatePhysics() const {
+    if (!finiteVector(gravity2d) || !finiteVector(gravity3d)) throw std::invalid_argument("invalid world gravity");
+    for (const auto& [id,e] : objects_) {
+        if (e.body2d && e.body3d) throw std::invalid_argument(id+": conflicting physics dimensions");
+        if (e.body2d) validateBody(e,*e.body2d);
+        if (e.body3d) validateBody(e,*e.body3d);
+    }
+}
 void World::validate() const {
     require(!name.empty(),"scene name required");
     require(properties.is_object() && prefabs.is_object(),"properties and prefabs must be objects");
     require(camera2d.zoom>0,"camera2d.zoom must be positive");
+    validatePhysics();
     const auto& c = camera3d;
     require(c.nearPlane>0 && c.farPlane>c.nearPlane && c.fov>0 && c.fov<179 && c.height>0 &&
             glm::length(glm::cross(c.target-c.eye,c.up))>1e-6f,"invalid camera3d projection or view");
@@ -202,9 +224,6 @@ void World::validate() const {
         require(id==e.id && !id.empty(),"invalid entity id: " + id);
         require(e.properties.is_object(),id + ": properties must be an object");
         if (!e.parent.empty()) matrix(id);
-        require(!e.body2d || !e.body3d,id + ": conflicting physics dimensions");
-        if (e.body2d) validateBody(e,*e.body2d);
-        if (e.body3d) validateBody(e,*e.body3d);
         if (e.mesh) require(!e.mesh->model.empty(),id + ": mesh has no model");
         if (e.sprite) {
             const auto& s = *e.sprite;

@@ -6,6 +6,7 @@ namespace ifscape {
 struct Physics::Plane {
     struct Item {
         b2Body* handle{};
+        uint64_t instance{};
         Body2D definition;
     };
     std::map<std::string,Item> items;

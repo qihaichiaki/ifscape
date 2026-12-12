@@ -7,6 +7,7 @@ namespace rp = reactphysics3d;
 struct Physics::Space : rp::EventListener {
     struct Item {
         rp::RigidBody* handle{};
+        uint64_t instance{};
         rp::CollisionShape* shape{};
         Body3D definition;
         Vec3 lastPosition{0}, lastRotation{0};

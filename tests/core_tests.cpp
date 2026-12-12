@@ -4,6 +4,7 @@
 #include "audio/audio.hpp"
 #include "core/runtime.hpp"
 #include <iostream>
+#include <limits>
 #include <stdexcept>
 using namespace ifscape;
 
@@ -270,6 +271,82 @@ void physicsTests() {
     for (int i=0;i<3;++i) physics.step(w,contacts);
     check(contacts.empty(),"moving sensor leaves sleeping body");
 }
+void sleepingBodyTests() {
+    Physics physics;
+    World w;
+    std::vector<Contact> contacts;
+    auto step=[&](int frames=1){ for (int i=0;i<frames;++i) physics.step(w,contacts); };
+    auto& sleeper=w.create("sleeper");
+    auto& b=sleeper.body2d.emplace();
+    b.type="dynamic"; b.gravityScale=0;
+    sleeper.position={100,100,0};
+    w.gravity2d={0,640};
+    step(89); b.gravityScale=1; step(61);
+    check(sleeper.position.y>400 && b.velocity.y>600,"gravityScale wakes sleeping body");
+    w.gravity2d={0,0}; b.velocity=Vec2(0); sleeper.position={100,100,0}; step(90);
+    w.gravity2d={0,-640}; step(10);
+    check(sleeper.position.y<95 && b.velocity.y<0,"world gravity wakes affected body");
+    w.gravity2d={0,0}; b.velocity=Vec2(0); sleeper.position={100,100,0}; step(90);
+    auto& trigger=w.create("trigger");
+    trigger.position=sleeper.position;
+    auto& sensor=trigger.body2d.emplace(); sensor.sensor=true;
+    auto detected=[&]{return contacts.size()==1 && contacts.front().sensor;};
+    step(); check(detected(),"new static trigger finds sleeping body");
+    step(90); sensor.offset={90,0}; step();
+    check(contacts.empty(),"moved trigger clears sleeping contact");
+    step(90); sensor.offset={0,0}; step(2);
+    check(detected(),"returned trigger wakes new neighbours");
+    step(90); sensor.size={100,100}; sensor.density=2; step();
+    check(detected(),"rebuilt static trigger finds sleeping body");
+    w.destroy("trigger"); step();
+    check(contacts.empty() && physics.count()==1,"destroyed trigger clears contact");
+    step(90); b.velocity={120,0}; step();
+    check(sleeper.position.x>101,"runtime velocity wakes sleeping body");
+    b.size.x=0;
+    rejects([&]{step();},"zero runtime collider size");
+    b.size.x=32; b.gravityScale=std::numeric_limits<float>::infinity();
+    rejects([&]{step();},"infinite runtime gravity scale");
+    b.gravityScale=0; sleeper.body3d.emplace();
+    rejects([&]{step();},"runtime mixed dimensions");
+    sleeper.body2d.reset(); sleeper.body3d->type="dynamic"; sleeper.body3d->gravity=false;
+    step(); check(physics.count()==1,"dimension change removes 2D registration");
+    sleeper.body3d->shape="capsule";
+    rejects([&]{step();},"invalid runtime capsule dimensions");
+    sleeper.body3d->shape="box"; sleeper.position={0,0,0}; sleeper.body3d->offset={2,0,0};
+    step();
+    auto ray=[&]{return physics.raycast({2,4,0},{0,-1,0},10);};
+    auto hit=ray();
+    check(hit && hit->id=="sleeper" && std::abs(hit->distance-3.5f)<.001f,"3D collider offset after replacement");
+    sleeper.body3d->sensor=true; step();
+    check(!ray(),"sensor change reflected in raycast");
+    sleeper.body3d->sensor=false; sleeper.body3d->gravity=true; step(10);
+    check(sleeper.position.y<-.1f && ray(),"3D gravity and solid restored");
+    const auto bad=std::numeric_limits<float>::infinity();
+    check(!physics.raycast({bad,0,0},{1,0,0},10) && !physics.raycast({0,0,0},{0,bad,0},10),
+          "reject non-finite ray before backend");
+}
+void bodyReplacementTests() {
+    Physics physics;
+    World w;
+    std::vector<Contact> contacts;
+    auto& floor=w.create("floor");
+    floor.position.y=32;
+    floor.body2d.emplace().size={640,32};
+    floor.body2d->friction=1;
+    auto& old=w.create("roller");
+    Body2D roller;
+    roller.type="dynamic"; roller.shape="circle"; roller.lockRotation=false; roller.friction=1;
+    old.body2d=roller;
+    old.body2d->velocity={150,100};
+    w.gravity2d={0,640};
+    for (int i=0;i<12;++i) physics.step(w,contacts);
+    check(std::abs(old.rotation.z)>1,"friction starts rotation");
+    w.destroy("roller");
+    auto& fresh=w.create("roller");
+    fresh.body2d=roller; fresh.position.y=-160;
+    physics.step(w,contacts);
+    check(fresh.rotation.z==0 && contacts.empty(),"same ID cannot inherit angular velocity or contacts");
+}
 void interactionTests() {
     Input k; k.key("A",true); k.key("A",true);
     check(k.pressed("A") && k.held("A"),"first edge");
@@ -336,7 +413,8 @@ void interactionTests() {
 
 int main() {
     try {
-        worldTests(); interactionTests(); physicsTests(); assetTests(); runtimeTests();
+        worldTests(); interactionTests(); physicsTests(); sleepingBodyTests(); bodyReplacementTests();
+        assetTests(); runtimeTests();
         std::cout << Json{{"ok",true},{"checks",checks}}.dump() << '\n';
         return 0;
     } catch (const std::exception& e) {

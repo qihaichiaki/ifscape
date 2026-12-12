@@ -72,6 +72,7 @@ struct Entity : Transform {
     std::optional<Mesh> mesh;
     std::optional<Body2D> body2d;
     std::optional<Body3D> body3d;
+    uint64_t instance = 0; // assigned by World, read-only and not serialized
 };
 struct Camera2D {
     Vec2 center{640,360};
@@ -112,6 +113,9 @@ public:
     static World fromJson(const Json& description);
     Json toJson() const;
 private:
+    friend class Physics;
+    void validatePhysics() const;
+    uint64_t nextInstance_ = 1;
     std::map<std::string,Entity> objects_;
 };
 
