@@ -11,7 +11,7 @@ import webbrowser
 from .package import package
 from .project import ROOT, Problem, Project, build, new_project, projects, recording_path, write_json
 from .replay import compose, lookup, needs_render
-from .runner import execute
+from .runner import capture_paths, check_outputs, execute
 from .validate import validate
 from .web import serve
 
@@ -75,7 +75,7 @@ def _summary(report, path: Path):
     return summary
 
 
-def _automate(args, project, binary, programs):
+def _plan(args, project, programs):
     root = ROOT / "reports" / "local" / project.id / args.platform
     report = Path(args.report).expanduser().resolve() if args.report else root / f"{args.command}.json"
     if report.suffix.lower() != ".json":
@@ -85,16 +85,27 @@ def _automate(args, project, binary, programs):
     if args.command == "screenshot" and out.suffix.lower() == ".png":
         screenshot, out = out, out.parent
     is_suite = args.command == "test"
-    cases = []
-    details = {"command": args.command, "project": project.id, "platform": args.platform}
+    actions, targets = [], [report] if is_suite else []
     for file, script in programs:
         case_name = "stdin.json" if file == Path("-") else file.name if file else "command.json"
         result_path = report.parent / (report.stem + "-cases") / case_name if is_suite else report
-        if any(f in (report, result_path) for f, _ in programs):
-            raise Problem("overlap", "A report would overwrite its replay script. Choose a different --report.")
+        folder = out / Path(case_name).stem if is_suite else out
+        targets.append(result_path)
+        targets.extend(capture_paths(script, folder, screenshot).values())
+        actions.append((file, script, result_path, folder))
+    check_outputs(targets, (file for file, _ in programs if file and file != Path("-")))
+    return report, screenshot, actions
+
+
+def _automate(args, project, binary, plan):
+    report, screenshot, actions = plan
+    is_suite = args.command == "test"
+    cases = []
+    details = {"command": args.command, "project": project.id, "platform": args.platform}
+    for file, script, result_path, folder in actions:
         try:
             data = execute(
-                project, args.platform, binary, script, out / Path(case_name).stem if is_suite else out,
+                project, args.platform, binary, script, folder,
                 timeout=args.timeout, render=args.render, screenshot=screenshot,
             )
         except Problem as exc:
@@ -152,9 +163,9 @@ def dispatch(args, emit):
             raise Problem("usage", "--no-open, --port and --serve-seconds are for interactive Web games.")
         if interactive and (args.report or args.out):
             raise Problem("usage", "Provide --frames or --script to run with --report or --out.")
-    programs = None
+    plan = None
     if args.command not in ("build", "package") and not interactive:
-        programs = _scripts(args, project)
+        plan = _plan(args, project, _scripts(args, project))
     tests = getattr(args, "tests", False)
     if args.no_build and args.jobs is not None:
         raise Problem("usage", "--jobs cannot be combined with --no-build.")
@@ -171,5 +182,5 @@ def dispatch(args, emit):
     if interactive:
         result = _interactive(args, project, binary, emit)
     else:
-        result = _automate(args, project, binary, programs)
+        result = _automate(args, project, binary, plan)
     return {**base, **result} if result is not None else None

@@ -22,6 +22,8 @@ def register(command):
     choice = cli.add_mutually_exclusive_group()
     choice.add_argument("--snapshot", help="compare a unique named snapshot instead of the final state")
     choice.add_argument("--raw", action="store_true", help="compare complete JSON documents")
+    cli.add_argument("--simulation", action="store_true",
+                     help="also ignore the session generation and engine version in a full state comparison")
     cli.add_argument("--tolerance", type=float, help="maximum absolute numeric difference, default 0")
     cli.add_argument("--limit", type=int, default=12, help="maximum differences to print, 1 to 1000")
     cli.add_argument("--mean-rgb", type=float, metavar="N", help="allowed mean RGB delta on a 0..255 scale")
@@ -123,11 +125,13 @@ def pixels(first, second, limit):
 
 def dispatch(args):
     paths = (args.before, args.after)
+    if args.simulation and (args.select or args.raw):
+        raise Problem("usage", "--simulation compares complete states. Omit --raw and --select.")
     if not 1 <= args.limit <= 1000:
         raise Problem("usage", "Choose a difference limit between 1 and 1000.")
     if any(p.suffix.lower() == ".png" for p in paths):
         if (not all(p.suffix.lower() == ".png" for p in paths) or args.snapshot is not None
-                or args.select or args.raw or args.tolerance is not None):
+                or args.select or args.raw or args.simulation or args.tolerance is not None):
             raise Problem("usage", "Compare two PNGs using --mean-rgb N.")
         threshold = args.mean_rgb if args.mean_rgb is not None else 0
         if not 0 <= threshold <= 255:
@@ -144,6 +148,8 @@ def dispatch(args):
             raise Problem("bad_state", "Use complete --report files from inspect, or pass --raw for arbitrary JSON.")
         if not args.select:
             ignored = list(OBSERVATIONS)
+            if args.simulation:
+                ignored.extend(("generation", "version"))
             docs = [{k: v for k, v in doc.items() if k not in ignored} for doc in docs]
     result = differences(*docs, tolerance, args.limit, args.select)
     return {**result, "kind": "json" if args.raw else "state", "snapshot": args.snapshot, "ignored": ignored}

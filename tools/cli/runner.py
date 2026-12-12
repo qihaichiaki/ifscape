@@ -76,10 +76,48 @@ def _store_capture(item: dict, temp: Path, dest: Path, platform: str):
     item.update(file=str(dest), width=width, height=height, bytes=len(data), sha256=sha256(dest))
 
 
+def capture_paths(script, out: Path, screenshot: Path | None = None):
+    names = [step["name"] for step in script["steps"] if step["op"] == "capture"]
+    if not all(map(capture_name, names)) or len(set(n.casefold() for n in names)) != len(names):
+        raise Problem("bad_capture", "Use unique, portable capture names.")
+    paths = [out / (name + ".png") for name in names]
+    if screenshot and paths:
+        paths[-1] = screenshot
+    return dict(zip(names, paths))
+
+
+def check_outputs(paths, inputs=()):
+    """Check all final destinations, including aliases, before the first write."""
+    used, ids = {}, {}
+    sources = list(inputs)
+    for index, path in enumerate([*sources, *paths]):
+        target = path.resolve()
+        key = str(target).casefold()
+        other = used.get(key)
+        if target.exists():
+            info = target.stat()
+            if not target.is_file():
+                raise Problem("bad_output", f"Expected a file path: {path}")
+            if info.st_nlink > 1:
+                identity = (info.st_dev, info.st_ino)
+                other = other or ids.get(identity)
+                ids[identity] = path
+        if other is not None and index >= len(sources):
+            raise Problem("overlap", "Output paths overlap. Choose distinct --out, --report and replay files.",
+                          file=str(path), conflictsWith=str(other))
+        used[key] = path
+    for path in paths:
+        for parent in path.resolve().parents:
+            if str(parent).casefold() in used:
+                raise Problem("overlap", f"Output directory would also be a file: {parent}")
+
+
 def execute(project: Project, platform: str, binary: Path, script: dict, out: Path, *,
             timeout: int, render: bool, screenshot: Path | None = None) -> dict:
     render = render or needs_render(script)
-    requested = [step["name"] for step in script["steps"] if step["op"] == "capture"]
+    targets = capture_paths(script, out, screenshot)
+    check_outputs(targets.values())
+    requested = list(targets)
     with tempfile.TemporaryDirectory(prefix="ifscape-run-", dir=scratch_dir()) as temporary:
         temp = Path(temporary)
         start = time.perf_counter()
@@ -97,9 +135,8 @@ def execute(project: Project, platform: str, binary: Path, script: dict, out: Pa
         captures = data.get("captures", [])
         if not isinstance(captures, list) or not all(isinstance(c, dict) and capture_name(c.get("name")) for c in captures):
             raise Problem("invalid_report", "Invalid captures array.")
-        if data["ok"] and [c["name"] for c in captures] != requested:
+        if [c["name"] for c in captures] != (requested if data["ok"] else requested[:len(captures)]):
             raise Problem("missing_capture", "Rendered capture list differs from requested captures.", requested=requested)
-        for index, item in enumerate(captures):
-            dest = screenshot if screenshot and index == len(requested) - 1 else out / (item["name"] + ".png")
-            _store_capture(item, temp, dest, platform)
+        for item in captures:
+            _store_capture(item, temp, targets[item["name"]], platform)
         return data

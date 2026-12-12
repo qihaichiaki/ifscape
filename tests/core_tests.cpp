@@ -140,6 +140,14 @@ void runtimeTests() {
     writeJsonFile(base/"second.json",scene);
     Runtime app({base},GraphicsFactory{},true);
     app.start("scenes/demo.json",91);
+    const auto duplicate=Json::parse(R"({"steps":[{"op":"advance","frames":3},
+        {"op":"capture","name":"Menu"},{"op":"capture","name":"menu"}]})");
+    const auto denied=app.control(duplicate,base);
+    check(!denied.at("ok").get<bool>() && denied.at("captures").empty() &&
+          denied.at("errors").at(0)=="duplicate capture name" && app.context().frame==0,
+          "capture names checked before executing a batch");
+    const auto reserved=app.control({{"op","capture"},{"name","Lpt3"}},base);
+    check(reserved.at("errors").at(0)=="reserved capture name","portable direct capture");
     app.beginRecording();
     app.context().input.key("A",true);
     app.tick(); app.tick();

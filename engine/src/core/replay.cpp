@@ -2,12 +2,32 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <set>
 #include <stdexcept>
 #include <string_view>
 
 namespace ifscape {
 namespace {
 using Clock=std::chrono::steady_clock;
+std::string captureKey(const Json& step) {
+    auto name=step.at("name").get<std::string>();
+    if (name.empty() || name.find_first_not_of("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-")!=std::string::npos)
+        throw std::invalid_argument("invalid capture name");
+    for (char& c:name) if (c>='a' && c<='z') c-=32;
+    if (name=="CON" || name=="PRN" || name=="AUX" || name=="NUL" ||
+        (name.size()==4 && (name.starts_with("COM") || name.starts_with("LPT")) && name[3]>='0' && name[3]<='9'))
+        throw std::invalid_argument("reserved capture name");
+    return name;
+}
+void checkBatch(const Json& steps) {
+    if (!steps.is_array()) throw std::invalid_argument("steps must be an array");
+    std::set<std::string> names;
+    for (const auto& step:steps) {
+        if (step.is_object() && step.contains("op") && step["op"]=="capture" &&
+            !names.insert(captureKey(step)).second)
+            throw std::invalid_argument("duplicate capture name");
+    }
+}
 bool compare(const Json& state,const Json& op,Json& result) {
     const auto path=op.at("path").get<std::string>();
     const Json::json_pointer ptr(path);
@@ -120,8 +140,6 @@ void Runtime::apply(const Json& step,Json& report,const fs::path& output) {
         report["snapshots"].push_back({{"name",step.value("name","snapshot")},{"frame",c.frame},{"state",inspect()}});
     } else if (op=="capture") {
         const auto name=step.at("name").get<std::string>();
-        if (name.empty() || name.find_first_not_of("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-")!=std::string::npos)
-            throw std::invalid_argument("invalid capture name");
         present(true);
         auto png=live_->graphics->capture();
         if (png.empty()) throw std::runtime_error("empty framebuffer capture");
@@ -146,9 +164,12 @@ Json Runtime::control(const Json& step,const fs::path& output) {
     try {
         if (!live_) start();
         if (step.contains("steps")) {
-            if (!step.at("steps").is_array()) throw std::invalid_argument("steps must be an array");
+            checkBatch(step.at("steps"));
             for (const auto& command : step.at("steps")) apply(command,report,output);
-        } else apply(step,report,output);
+        } else {
+            if (step.at("op")=="capture") captureKey(step);
+            apply(step,report,output);
+        }
     } catch (const std::exception& e) {
         report["ok"]=false;
         report["errors"].push_back(e.what());
@@ -168,7 +189,7 @@ Json Runtime::replay(const Json& script,const fs::path& output) {
         std::optional<uint32_t> seed;
         if (script.contains("seed")) seed=script.at("seed").get<uint32_t>();
         start(script.value("scene",""),seed);
-        if (!script.at("steps").is_array()) throw std::invalid_argument("steps must be an array");
+        checkBatch(script.at("steps"));
         for (const auto& step:script.at("steps")) { apply(step,report,output); ++index; }
     } catch (const std::exception& e) {
         report["ok"]=false;

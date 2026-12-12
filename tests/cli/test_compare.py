@@ -50,6 +50,20 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(self.compare("--tolerance", "nan", code=2)["error"]["code"], "usage")
         self.assertEqual(self.compare("--select", "/wrong", code=1)["error"]["code"], "missing_field")
 
+    def test_simulation_keeps_game_data_and_diagnostics(self):
+        a = {**self.payload, "generation": 1, "version": "old", "state": {"generation": 1}}
+        b = {**a, "generation": 2, "version": "next"}
+        write_json(self.a, {"final": a, "snapshots": [{"name": "begin", "state": a}]})
+        write_json(self.b, {"final": b, "snapshots": [{"name": "begin", "state": b}]})
+        self.assertEqual(self.compare(code=1)["changed"], 2)
+        self.assertEqual(self.compare("--simulation")["changed"], 0)
+        self.assertEqual(self.compare("--simulation", "--snapshot", "begin")["changed"], 0)
+        for flags in (["--raw"], ["--select", "/frame"]):
+            self.assertEqual(self.compare("--simulation", *flags, code=2)["error"]["code"], "usage")
+        write_json(self.b, {**b, "state": {"generation": 2}, "warnings": ["check"]})
+        delta = self.compare("--simulation", code=1)
+        self.assertEqual([d["path"] for d in delta["differences"]], ["/state/generation", "/warnings"])
+
     def test_escaping_type_identity_and_limit(self):
         a = {"a~/": [True, "blue", 4, None], "lost": 5}
         b = {"a~/": [1, "blue"], "new": [50] * 2000}
@@ -78,6 +92,7 @@ class CompareTests(unittest.TestCase):
         shapes = {p: size(p) for p in files}
         self.a = self.b = next(p for p in files if list(shapes.values()).count(shapes[p]) > 1)
         self.assertIsNone(self.compare()["bounds"])
+        self.assertEqual(self.compare("--simulation", code=2)["error"]["code"], "usage")
         self.b = next(p for p in files if p != self.a and shapes[p] == shapes[self.a])
         self.assertGreater(self.compare(code=1)["changedPixels"], 0)
         self.assertTrue(self.compare("--mean-rgb", "255")["ok"])

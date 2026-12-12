@@ -4,6 +4,7 @@ Run from the engine checkout with python -m unittest discover -s tests/cli -v.
 """
 
 import json
+import os
 from pathlib import Path
 import struct
 import subprocess
@@ -58,6 +59,26 @@ class ProjectTests(unittest.TestCase):
         before = (self.source / "game.json").read_bytes()
         self.assertEqual("exists", self.cli("new", self.source, "--id", "other", expected=1)["error"]["code"])
         self.assertEqual(before, (self.source / "game.json").read_bytes())
+
+    def test_capture_aliases_rejected_before_build_or_write(self):
+        replay = self.temp / "action.json"
+        write_json(replay, {"steps": [{"op": "capture", "name": "menu"},
+                                      {"op": "advance", "frames": 32}]})
+        report = self.temp / "test.json"
+        first = self.temp / "menu.png"
+        first.write_bytes(b"keep this file")
+        alias = self.temp / "alias.png"
+        os.link(first, alias)
+        for output in (first, first.with_name("MENU.PNG"), alias):
+            error = self.cli("screenshot", self.source, "--script", replay, "--out", output,
+                             "--report", report, "--no-build", expected=1)["error"]
+            self.assertEqual(error["code"], "overlap")
+            self.assertFalse(report.exists())
+            self.assertEqual(first.read_bytes(), b"keep this file")
+        protected = replay.read_bytes()
+        self.assertEqual(self.cli("test", self.source, "--script", replay, "--report", replay, "--no-build",
+                                  expected=1)["error"]["code"], "overlap")
+        self.assertEqual(replay.read_bytes(), protected)
 
     def test_recording_needs_an_interactive_player(self):
         target = self.temp / "input.json"
