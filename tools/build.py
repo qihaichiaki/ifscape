@@ -1,7 +1,9 @@
 """Reproducible out-of-source player build. Invoked by the CLI or directly."""
 from __future__ import annotations
 import argparse
+from contextlib import contextmanager
 import filecmp
+import hashlib
 import html
 import json
 import os
@@ -12,6 +14,26 @@ import sys
 from toolchain import ROOT, cmake
 from cli.project import Project, Problem, write_json
 from font_atlas import bake
+
+
+@contextmanager
+def build_lock(directory: Path):
+    """Release on process exit, including interruption. Keep the lock outside --clean."""
+    locks = ROOT / "build/.locks"
+    locks.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha256(os.fsencode(os.path.normcase(str(directory)))).hexdigest()
+    with (locks / (key + ".lock")).open("a+b") as stream:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            raise ValueError(f"Build already running at {directory}. Use a separate --build-dir.") from error
+        yield
 
 
 def own_build_dir(project, build: Path, platform: str, clean: bool):
@@ -71,7 +93,6 @@ def stage(project, build: Path, platform: str):
             shell = shell.replace("@"+key.upper()+"@",str(int(project.game[key])))
         write_changed(binary/"index.html",shell)
         # Depend on the full content digest. Deleted assets also trigger repackaging.
-        import hashlib
         digest = hashlib.sha256()
         for file in sorted(data.rglob("*")):
             if file.is_file():
@@ -93,16 +114,20 @@ def main():
     args = parser.parse_args()
     project = Project.load(args.project)
     build = project.build_dir(args.platform,args.build_dir)
-    own_build_dir(project,build,args.platform,args.clean)
-    stage(project,build,args.platform)
-    tests = args.tests and args.platform=="windows"
-    cmake(build,args.platform,[
-        "-DIFSCAPE_PROJECT="+project.path.as_posix(),
-        "-DIFSCAPE_PROBE_ONLY=OFF",
-        "-DIFSCAPE_TESTS="+("ON" if tests else "OFF"),
-    ],args.jobs)
-    if tests:
-        subprocess.run([str(build/"core_tests.exe")],check=True)
+    with build_lock(build):
+        own_build_dir(project,build,args.platform,args.clean)
+        pending = build / ".ifscape-incomplete"
+        pending.write_text(f"pid={os.getpid()}\n", encoding="ascii")
+        stage(project,build,args.platform)
+        tests = args.tests and args.platform=="windows"
+        cmake(build,args.platform,[
+            "-DIFSCAPE_PROJECT="+project.path.as_posix(),
+            "-DIFSCAPE_PROBE_ONLY=OFF",
+            "-DIFSCAPE_TESTS="+("ON" if tests else "OFF"),
+        ],args.jobs)
+        if tests:
+            subprocess.run([str(build/"core_tests.exe")],check=True)
+        pending.unlink()
     print(json.dumps({"ok":True,"id":project.id,"platform":args.platform,"bin":str(build/"bin")}))
 
 

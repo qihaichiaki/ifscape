@@ -183,6 +183,8 @@ def build(project: Project, platform: str, directory: Path, *, clean: bool, no_b
             or source.get("platform") != platform
             or source.get("id") != project.id):
         raise Problem("wrong_build", f"{directory} does not belong to this project and platform.")
+    if (directory / ".ifscape-incomplete").exists():
+        raise Problem("incomplete_build", f"Build in progress or interrupted at {directory}. Wait or rebuild first.")
     folder = directory / "bin"
     files = [project.id + ".exe", "data/game.json"] if platform == "windows" else [
         "index.html", "game.js", "game.wasm", "game.data",

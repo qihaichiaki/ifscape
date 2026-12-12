@@ -81,6 +81,17 @@ def check_model(file: Path, assets: Path, issue):
                 continue
             yield i, path, item
 
+    # Check element types even for arrays whose detailed decoding belongs to cgltf.
+    for name in ("nodes", "textures", "materials", "animations"):
+        if not isinstance(data.get(name, []), list):
+            issue("/" + name, "expected an array")
+        elif not all(isinstance(item, dict) for item in data.get(name, [])):
+            issue("/" + name, "expected object elements")
+    accessors = set()
+    for i, path, item in objects("accessors"):
+        accessors.add(i)
+        if type(item.get("count")) is not int or item["count"] <= 0:
+            issue(path + "/count", "expected a positive vertex or index count")
     buffers = {}
     for i, path, item in objects("buffers"):
         size = item.get("byteLength")
@@ -126,3 +137,13 @@ def check_model(file: Path, assets: Path, issue):
                 issue(where + "/mode", "only triangle primitives are supported")
             if not isinstance(primitive.get("attributes"), dict) or "POSITION" not in primitive["attributes"]:
                 issue(where + "/attributes", "missing POSITION accessor")
+            else:
+                for attr, index in primitive["attributes"].items():
+                    if type(index) is not int or index not in accessors:
+                        issue(where + "/attributes/" + attr, "invalid accessor index")
+            if "indices" in primitive:
+                index = primitive["indices"]
+                if type(index) is not int or index not in accessors:
+                    issue(where + "/indices", "invalid index accessor")
+            if isinstance(primitive.get("extensions"), dict) and "KHR_draco_mesh_compression" in primitive["extensions"]:
+                issue(where + "/extensions", "export an uncompressed triangle mesh")

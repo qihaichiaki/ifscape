@@ -8,7 +8,7 @@ import os
 import sys
 
 from .commands import dispatch
-from . import live
+from . import art, live
 from .project import ROOT, Problem, scratch_dir
 
 
@@ -38,6 +38,7 @@ def parser():
         return sub
 
     live.register(command)
+    art.register(command)
     command("list", "List games in the engine checkout")
     new = command("new", "Create a standalone game in games/<id> or at an explicit path")
     new.add_argument("target", help="id, ./relative/path or absolute path to a new directory")
@@ -119,7 +120,12 @@ def main(argv=None):
         args = parser().parse_args(argv)
         path = str(scratch_dir())
         os.environ.update(TEMP=path, TMP=path, TMPDIR=path)
-        result = live.control(args) if args.command == "live" else dispatch(args, emit)
+        if args.command == "live":
+            result = live.control(args)
+        elif args.command == "asset":
+            result = art.dispatch(args)
+        else:
+            result = dispatch(args, emit)
         if result is not None:
             emit(result)
             return 0 if result.get("ok", True) else 1
