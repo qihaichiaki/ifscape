@@ -56,8 +56,8 @@ def _scripts(args, project):
 
 
 def _summary(report, path: Path):
-    summary = {key: report[key] for key in ("ok", "script", "host", "elapsedMs", "captures", "benchmark", "errors",
-                                           "exitCode", "browser") if key in report}
+    summary = {key: report[key] for key in ("ok", "script", "host", "elapsedMs", "captures", "benchmark", "errors", "error",
+                                           "exitCode", "browser", "released") if key in report}
     summary["report"] = str(path)
     summary["frame"] = (report.get("final") or {}).get("frame")
     assertions = report.get("assertions") or []
@@ -99,7 +99,11 @@ def _automate(args, project, binary, programs):
         if not is_suite:
             if args.command == "inspect":
                 if args.select and data["ok"]:
-                    case["selected"] = {path: lookup(data["final"], path) for path in args.select}
+                    try:
+                        case["selected"] = {path: lookup(data["final"], path) for path in args.select}
+                    except Problem as exc:
+                        exc.details["report"] = str(result_path)
+                        raise
                 else:
                     case["final"] = data.get("final")
             if args.command == "benchmark" and data["ok"] and not data.get("benchmark"):

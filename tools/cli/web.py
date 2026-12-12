@@ -88,7 +88,11 @@ def replay(folder: Path, script: dict, width: int, height: int, timeout: int) ->
                 page.on("pageerror", lambda error: errors.append(str(error)))
                 page.on("console", lambda item: diagnostics.append(item.text) if item.type in ("error", "warning") else None)
                 page.goto(url + "?test=1", wait_until="domcontentloaded")
-                page.wait_for_function("typeof window.ifscape?.run === 'function'")
+                ready = page.wait_for_function(
+                    "window.ifscapeError || typeof window.ifscape?.run === 'function'"
+                ).json_value()
+                if ready is not True:
+                    raise Problem("browser_startup", str(ready), browserLog=(errors + diagnostics)[-20:])
                 # Queue the call so Playwright can enforce a timeout while the engine is stepping.
                 page.evaluate("""script => {
                     setTimeout(() => {
@@ -96,7 +100,9 @@ def replay(folder: Path, script: dict, width: int, height: int, timeout: int) ->
                         catch (e) { window.__ifscapeCliResult = {error: String(e)}; }
                     }, 0);
                 }""", script)
-                result = page.wait_for_function("window.__ifscapeCliResult").json_value()
+                result = page.wait_for_function(
+                    "window.ifscapeError ? {error: window.ifscapeError} : window.__ifscapeCliResult"
+                ).json_value()
                 if result.get("error") or errors:
                     raise Problem("browser_runtime", result.get("error") or errors[0], browserLog=diagnostics[-20:])
                 report = result.get("report")

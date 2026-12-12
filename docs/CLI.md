@@ -81,7 +81,10 @@ python ifscape.py benchmark comet --frames 300 --warmup 30 --render --json
 
 常规命令在标准输出写一个 UTF-8 JSON 对象。`--json` 输出紧凑单行，并收起编译日志。`ok` 表示成功与否。退出码 0 表示成功，1 表示运行、校验或断言失败，2 表示参数用法错误。Web 交互运行会先打印 URL 并持续提供 HTTP 服务。
 
-完整运行报告默认在 `reports/local/<id>/<platform>/<command>.json`。`--report FILE.json` 可指定路径。测试套件的 `cases[].report` 指向各用例的完整状态、断言、快照、截图路径和错误。重复运行会覆盖同一路径的报告，请为对照实验指定不同输出。截图包含宽高、大小和 SHA-256。`elapsedMs` 包含宿主启动开销，性能比较应读取 `benchmark.meanMs`、`p95Ms`、`p99Ms` 等引擎内指标。
+完整运行报告默认在 `reports/local/<id>/<platform>/<command>.json`。`--report FILE.json` 可指定路径。测试套件的 `cases[].report` 指向各用例的完整状态、断言、快照、截图路径和错误。重复运行会覆盖同一路径的报告，请为对照实验指定不同输出。
+
+- `released` 记录回放关闭后的资源状态。`liveFiles`、`liveBytes`、`gpuObjects` 应归零，`sessionActive` 应为 false。
+- 截图包含宽高、大小和 SHA-256。`elapsedMs` 包含宿主启动开销，性能比较应读取 `benchmark.meanMs`、`p95Ms`、`p99Ms` 等引擎内指标。自动回放的吞吐率受计时器精度影响，与显示器刷新率不等同。
 
 ## 本地交付与回归
 
@@ -94,4 +97,4 @@ python tests/cli/integration.py --template 2d --platform both
 
 `dist/<id>-<platform>/` 含独立运行文件、许可说明和项目自带的 README。解压同名 ZIP 后，Windows 直接运行 exe，Web 用普通静态 HTTP 服务器提供整个目录。每次打包都会校验 ZIP 并写出旁边的 `.manifest.json`。默认保留人手改过的包，此时请用 `--dest` 另选输出目录。
 
-单元测试无需编译器。可选集成测试会在独立临时目录新建项目、干净编译、检查真实截图与故意失败的断言、打包、解压、再次执行回放。省略 `--template` 和 `--platform` 即覆盖两个模板与两个平台。证据保存在 `reports/local/cli-integration/` 或 `--out` 指定的目录。
+单元测试无需编译器。可选集成测试会在独立临时目录新建项目、干净编译、检查真实截图与故意失败的断言、打包、解压、再次执行回放。省略 `--template` 和 `--platform` 即覆盖两个模板与两个平台。详细证据保存在 `reports/local/cli-integration/` 或 `--out` 指定的目录。可加 `--summary-dir reports/local/template-summary` 单独导出精简结果和解包后的原始截图。参见[本版本模板报告](../reports/templates/summary.json)。

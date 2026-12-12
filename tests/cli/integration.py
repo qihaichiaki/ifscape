@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,7 +15,7 @@ import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tools.cli.package import sha256
-from tools.cli.project import ROOT, Project, scratch_dir, write_json
+from tools.cli.project import ROOT, Project, read_object, scratch_dir, write_json
 from tools.cli.runner import execute
 
 
@@ -22,9 +24,9 @@ def require(ok, detail):
         raise RuntimeError(json.dumps(detail, ensure_ascii=False, default=str))
 
 
-def cli(*args, expected=0):
+def cli(*args, expected=0, stdin=None):
     command = [sys.executable, str(ROOT / "ifscape.py"), "--json", *map(str, args)]
-    response = subprocess.run(command, cwd=ROOT, capture_output=True, encoding="utf-8", timeout=1800)
+    response = subprocess.run(command, cwd=ROOT, capture_output=True, encoding="utf-8", timeout=1800, input=stdin)
     require(response.returncode == expected, [args, response.stdout, response.stderr])
     require(len(response.stdout.splitlines()) == 1, response.stdout)
     data = json.loads(response.stdout)
@@ -59,6 +61,20 @@ def check_frame(capture):
         require(image.convert("RGB").getcolors(32) is None, "Frame contains 32 or fewer colors.")
 
 
+def check_stdin(shared, template, out):
+    if template == "2d":
+        setting, field, expected = "/config/speed=180", "/entities/pilot/position/0", 460
+        steps = [{"op": "key", "key": "RIGHT", "down": True}, {"op": "advance", "frames": 60}]
+    else:
+        setting, field, expected = "/config/glow=0.25", "/entities/lamp2/mesh/emissive", .25
+        steps = [{"op": "tap", "key": "2"}]
+    steps.append({"op": "assert", "path": field, "near": expected, "tolerance": .001})
+    result = cli("inspect", *shared, "--script", "-", "--set", setting, "--select", field,
+                 "--report", out / "stdin.json", stdin=json.dumps({"steps": steps}))
+    require(abs(result["selected"][field] - expected) <= .001, result)
+    return result["selected"]
+
+
 def exercise(game: Project, template: str, platform: str, root: Path, out: Path, jobs: int):
     print(f"{template} {platform} · building {game.path}", file=sys.stderr, flush=True)
     shared = [game.path, "--platform", platform, "--build-dir", root / "build"]
@@ -72,6 +88,7 @@ def exercise(game: Project, template: str, platform: str, root: Path, out: Path,
     pointers = [item for key in expected for item in ("--select", key)]
     inspect = cli("inspect", *shared, "--script", replay, "--report", out / "inspect.json", *pointers)
     require(inspect["selected"] == expected, inspect)
+    stdin_fields = check_stdin(shared, template, out)
     capture = cli("screenshot", *shared, "--script", replay, "--report", out / "render.json",
                   "--out", out / "render.png")["captures"][-1]
     check_frame(capture)
@@ -82,6 +99,7 @@ def exercise(game: Project, template: str, platform: str, root: Path, out: Path,
     write_json(bad, {"steps": [{"op": "assert", "path": "/frame", "eq": 99999}]})
     negative = cli("test", *shared, "--script", bad, "--report", out / "negative.json", expected=1)
     require(negative["failed"] == 1 and negative["cases"][0]["assertionCount"] == 1, negative)
+    require(negative["cases"][0]["assertions"][0]["ok"] is False, negative)
     release = cli("package", *shared, "--dest", root / "dist")
     require(sha256(Path(release["archive"])) == release["sha256"], release)
     unpacked = root / "extracted"
@@ -93,13 +111,57 @@ def exercise(game: Project, template: str, platform: str, root: Path, out: Path,
     write_json(out / "unpacked.json", evidence)
     require(evidence["ok"] and evidence["final"]["frame"] == expected["/frame"], evidence)
     check_frame(evidence["captures"][-1])
+    released = evidence["released"]
+    require(all(released[key] == 0 for key in ("liveBytes", "liveFiles", "gpuObjects", "sessionActive")), released)
     return {
         "template": template, "platform": platform, "selected": inspect["selected"],
+        "stdinOverrides": stdin_fields,
         "assertions": suite["cases"][0]["assertionCount"], "rejectedBadAssertions": negative["failed"],
         "benchmark": perf, "zipBytes": release["bytes"], "zipSha256": release["sha256"],
         "beforeSha256": capture["sha256"], "afterSha256": evidence["captures"][-1]["sha256"],
         "evidence": str(out),
     }
+
+
+def summary(results, folder: Path):
+    """Copy only verified unpacked PNGs and aggregate fields, with no developer machine paths."""
+    folder.mkdir(parents=True, exist_ok=True)
+    cases = []
+    pixels = {}
+    for item in results:
+        source = Path(item["evidence"])
+        replay = read_object(source / "unpacked.json")
+        capture = replay["captures"][-1]
+        name = source.name + ".png"
+        target = folder / name
+        shutil.copyfile(source / "unpacked.png", target)
+        require(sha256(target) == capture["sha256"] == item["afterSha256"], name)
+        gpu = replay["final"]["resources"]["gpu"]
+        perf = item["benchmark"]
+        cases.append({
+            "image": name, "engine": replay["version"], "graphics": gpu["version"],
+            **({"chromium": replay["browser"]["version"]} if "browser" in replay else {}),
+            "suiteAssertions": item["assertions"], "intentionalFailuresDetected": item["rejectedBadAssertions"],
+            "replay": item["selected"], "stdinOverrides": item["stdinOverrides"],
+            "zipBytes": item["zipBytes"], "imageSha256": item["afterSha256"],
+            "samePngAfterExtraction": item["beforeSha256"] == item["afterSha256"],
+            "released": replay["released"], "meanMs": round(perf["meanMs"], 5), "p95Ms": perf["p95Ms"],
+        })
+        from PIL import Image
+        with Image.open(target) as image:
+            pixels.setdefault(item["template"], {})[item["platform"]] = image.convert("RGB").tobytes()
+    distances = {}
+    for template, pair in pixels.items():
+        if len(pair) == 2:
+            left, right = pair["windows"], pair["web"]
+            require(len(left) == len(right), "Mismatched image size")
+            distances[template] = round(sum(abs(x - y) for x, y in zip(left, right)) / len(left), 6)
+    write_json(folder / "summary.json", {
+        "finishedUtc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "runner": "tests/cli/integration.py", "viewport": [1280, 720],
+        "benchmark": {"warmup": perf["warmup"], "frames": perf["frames"], "render": perf["render"]},
+        "windowsVsWebMeanAbsoluteRgbDifferenceOutOf255": distances, "cases": cases,
+    })
 
 
 def main():
@@ -108,6 +170,7 @@ def main():
     parser.add_argument("--template", choices=("2d", "3d", "both"), default="both")
     parser.add_argument("--jobs", type=int, default=4)
     parser.add_argument("--out", type=Path, default=ROOT / "reports" / "local" / "cli-integration")
+    parser.add_argument("--summary-dir", type=Path, help="copy a compact JSON summary and unpacked screenshots here")
     args = parser.parse_args()
     out = args.out.resolve()
     temp = scratch_dir()
@@ -123,6 +186,8 @@ def main():
                 result = exercise(Project.load(str(path)), template, platform, Path(work) / name, out / name, args.jobs)
                 results.append(result)
                 write_json(out / (name + ".json"), result)
+    if args.summary_dir:
+        summary(results, args.summary_dir)
     print(json.dumps({"ok": True, "cases": results}, ensure_ascii=True))
 
 
