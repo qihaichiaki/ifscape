@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 import sys
@@ -137,8 +138,11 @@ def collect(folder: Path):
                   "captures": repeated["runsPerPlayer"] * repeated["capturesPerRun"] * len(items),
                   "max": max(x["maxima"]["maxChannel"] for x in items.values())}
     has_kit = (folder / "devkit.json").is_file()
+    finished = games["finishedUtc"]
     if has_kit:
-        restored = report("devkit")["players"]
+        offline = report("devkit")
+        restored = offline["players"]
+        finished = offline["finishedUtc"]
         scripted = {f"{game}-{host}" for game in ("skyway", "tidal") for host in ("windows", "web")}
         require(restored.keys() == packages.keys() | scripted and all(
                 item["phase"] == ("complete" if name.startswith("skyway-") else "won")
@@ -147,7 +151,8 @@ def collect(folder: Path):
     return {
         "repeat": repeat, "devkit": has_kit, "links": {k: v for k, v in extra.items() if (folder / k).is_file()},
         "version": build["version"], "revision": (build.get("revision") or "")[:8],
-        "date": games["finishedUtc"][:10], "frames": frames, "players": measurements,
+        "date": datetime.fromisoformat(finished).astimezone(timezone(timedelta(hours=8))).date().isoformat(),
+        "frames": frames, "players": measurements,
         "assertions": sum(row["assertions"] for row in measurements),
         "runs": sum(row["cases"] for row in measurements),
         "points": sum(item["checkpoints"] for item in points),

@@ -11,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -140,6 +141,32 @@ def exercise(root, platform, jobs, result):
     replay(original)
     original_digest = sha256(original)
 
+    data = source.read_bytes()
+    before, after = b'ctx.state["score"] = 0;', b'ctx.state["score"] = 2;'
+    require(data.count(before) == 1 and len(before) == len(after), "The 2D template changed")
+    if platform == "windows":
+        # Compile B but deny the linker write access to A. Restoring A including
+        # its mtime must not let Ninja relink B and sign it with A's identity.
+        obj = next(normal.rglob("game.cpp.obj"))
+        prior, stamp, mode = signature(), source.stat(), program.stat().st_mode
+        initial = sha256(obj)
+        try:
+            source.write_bytes(data.replace(before, after))
+            program.chmod(stat.S_IREAD)
+            failure = cli("build", "--jobs", jobs, reject=("linkFailure", "build_failed"))
+        finally:
+            program.chmod(mode)
+            source.write_bytes(data)
+            os.utime(source, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+        partial = sha256(obj)
+        require("LNK" in failure["error"]["log"] and initial != partial and signature() == prior, failure)
+        replay(original, reject=("interrupted", "incomplete_build"))
+        work = build("resume", baseline)
+        require(work["targets"]["compiled"] and sha256(obj) != partial, "Reused the interrupted object")
+        replay(original)
+        result["interrupt"] = {"originalObject": initial, "partialObject": partial, "restoredObject": sha256(obj)}
+        idle("afterResume", baseline)
+
     # A content-identical rebuild moves the object timestamp. The next edit
     # deliberately keeps the touched timestamp, which is newer than the old ledger.
     previous_boundary = ledger.stat().st_mtime_ns
@@ -150,9 +177,6 @@ def exercise(root, platform, jobs, result):
     require(work["targets"]["compiled"] > 0, "The timestamp-only edit did not exercise a recompile")
     result["timestampsNs"] = {"oldLedger": previous_boundary, "touched": touched.st_mtime_ns,
                               "newLedger": ledger.stat().st_mtime_ns}
-    data = source.read_bytes()
-    before, after = b'ctx.state["score"] = 0;', b'ctx.state["score"] = 2;'
-    require(data.count(before) == 1 and len(before) == len(after), "The 2D template changed")
     source.write_bytes(data.replace(before, after))
     os.utime(source, ns=(touched.st_atime_ns, touched.st_mtime_ns))
     require(source.stat().st_mtime_ns == touched.st_mtime_ns and source.stat().st_size == touched.st_size,

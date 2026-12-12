@@ -59,8 +59,8 @@ public:
         checkGL("restore picking state");
         return result;
     }
-    void reviewImage(bool after,const Bytes& png) override {
-        textures_.reviewImage(after,png);
+    void reviewImages(const Bytes& before,const Bytes& after) override {
+        textures_.reviewImages(before,after);
     }
 #endif
     Bytes capture() const override { return readPng(width_,height_); }

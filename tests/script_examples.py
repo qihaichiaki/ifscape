@@ -30,9 +30,11 @@ def controls(game, player, folder, label):
         state = send(player, step(n))
         mark(state)
     image = host.capture(player, label) if label == "restored" else snapshot(player, folder, label)
+    captured = perf_counter()
     if sky:
+        # The later delivery is an additional assertion, outside edit-to-PNG timing.
         mark(send(player, step(8)))
-    return marks, image
+    return marks, image, captured
 
 
 def exercise(game, platform, base, out, runs):
@@ -56,7 +58,7 @@ def exercise(game, platform, base, out, runs):
             require(init["version"] == VERSION and init["script"]["files"][RULES] == digest(src),
                     "Unexpected game or version")
             opening = snapshot(player, out, "opening")
-            before, a = controls(game, player, out, "before")
+            before, a, _ = controls(game, player, out, "before")
             samples = []
             for index in range(runs):
                 start = perf_counter()
@@ -67,11 +69,11 @@ def exercise(game, platform, base, out, runs):
                 fresh = reply["final"]
                 require(fresh["frame"] == 0 and fresh["script"]["files"][RULES] == digest(edit),
                         "Stale gameplay dependency")
-                after, b = controls(game, player, out, "after")
+                after, b, captured = controls(game, player, out, "after")
                 samples.append(dict(reloadMs=reply["reload"]["elapsedMs"], roundTripMs=elapsed,
-                                    editToPngMs=1000*(perf_counter()-start)))
+                                    editToPngMs=1000*(captured-start)))
                 require(patch(player, {RULES: src})["ok"], "Restoring source failed")
-                again, r = controls(game, player, out, "restored")
+                again, r, _ = controls(game, player, out, "restored")
                 diff = differences(before, again, 0, 4)
                 restore_delta = mean_rgb(a, r)
                 # Some native drivers round a few antialiased UI edge samples
@@ -94,6 +96,8 @@ def exercise(game, platform, base, out, runs):
                 require([seq[f]["state"]["delivered"] for seq in (before, after) for f in ("62", "70")]
                         == [1, 1, 0, 1], "Unexpected delivery")
                 require([seq["70"]["state"]["gold"] for seq in (before, after)] == [1, 0], "Wrong stamp")
+                require([seq["70"]["state"]["entities"]["cape"]["frame"] for seq in (before, after)]
+                        == [62, 70], "Wrong first delivery tick")
             else:
                 require([(seq["1"]["state"]["board"], seq["1"]["state"]["lastPulse"])
                          for seq in (before, after)] == [(22, 19), (6, 3)], "Wrong propagation")

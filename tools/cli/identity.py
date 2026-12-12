@@ -76,6 +76,20 @@ def player_hashes(project, directory, platform):
     return {k: sha256(binary / k) for k in names}
 
 
+def begin_compile(project, directory, inputs, platform=None):
+    """Keep each Ninja tree dirty until its new input ledger is committed."""
+    from tools.build import check_output
+    pending = directory / ".ifscape-compiling"
+    interrupted = check_output(pending) is not None
+    key = recovery_key(project, directory, inputs, platform)
+    # Linking can fail after replacing objects, leaving the old player and
+    # receipt intact. Restoring the old sources and mtimes hides those edits.
+    if interrupted:
+        return token_hex(4)
+    pending.touch(exist_ok=False)
+    return key
+
+
 def recovery_key(project, directory, inputs, platform=None):
     """Detect edits Ninja cannot see without touching any project files.
 
@@ -128,6 +142,7 @@ def record_inputs(directory, inputs, key, rebuilt=False):
         # A touch may have recompiled an object from identical source.
         # A later edit preserving that timestamp still needs to be detected.
         ledger.touch()
+    (directory / ".ifscape-compiling").unlink()
 
 
 def record(project, directory, platform, versions, files, inputs, key, rebuilt):

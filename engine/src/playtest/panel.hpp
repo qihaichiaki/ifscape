@@ -67,6 +67,7 @@ private:
     void save();
     void decision(bool accept);
     void compare(bool show);
+    void uploadReview(const Json&);
     void reviewTextures();
     void releaseTextures();
     void tryChange();

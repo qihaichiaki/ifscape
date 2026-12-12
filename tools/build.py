@@ -296,7 +296,7 @@ def engine_build(directory, platform, jobs, prepared, log, dev, inputs):
     directory.mkdir(parents=True, exist_ok=True)
     write_changed(marker, platform + "\n")
     engine_inputs = {k: v for k, v in inputs.items() if not k.startswith("project/")}
-    key = identity.recovery_key(None, directory, engine_inputs)
+    key = identity.begin_compile(None, directory, engine_inputs)
     refresh = needs_reconfigure(directory) or ((directory / "CMakeCache.txt").exists()
                                                 and not (directory / "IfscapeTargets.cmake").exists())
     result = compile_targets(directory, platform,
@@ -331,7 +331,7 @@ def build_player(project, build, platform, jobs, tests, clean, log, dev):
     with (build_lock(engine) if shared else nullcontext()):
         if engine:
             work["engine"] = engine_build(engine, platform, jobs, prepared, log, dev, receipt["inputs"])
-        key = identity.recovery_key(project, build, receipt["inputs"], platform)
+        key = identity.begin_compile(project, build, receipt["inputs"], platform)
         definitions = [
             "-DIFSCAPE_RECOVERY=" + key,
             "-DIFSCAPE_PROJECT=" + project.path.as_posix(),

@@ -31,7 +31,7 @@ python -B tests/release_batch.py @options
 ```
 
 - `--list` 逐条显示实际命令。可另传 `--old`、`--review` 和 `--kit`，指定旧版发行目录、v0.1.0 复测输入与工具链依赖。默认实时采样 1,200 秒，每分钟一次。改用 `--seconds 15 --interval 5` 仅检查启停。
-- 在同一提交上可用 `--start` 和 `--end` 限定连续阶段。运行失败时检查批次 `logs/` 中对应日志，按阶段输入要求重试。构建步骤需要空目录，源码有变化时创建新批次。构建、打包、测量期间不要修改受测文件，性能测量期间避免其他构建。
+- 在同一提交上可用 `--start` 和 `--end` 限定连续阶段。恢复批次时保留原来的并发数、采样时长、间隔和各输入输出目录。运行失败时检查批次 `logs/` 中对应日志，按阶段输入要求重试。构建步骤需要空目录，源码有变化时创建新批次。构建、打包、测量期间不要修改受测文件，性能测量期间避免其他构建。
 - `tools/release.py examples` 独立构建两款游戏的八个程序和 ZIP。`alpha`、`rules` 记录同一进程改动前后。`playtest` 捕获真实面板、原图、修改与模拟决定。`offline` 在没有 Git 的新目录仅用 ZIP 恢复工具、重建八个内置目标，并读回四个开发包生成的跨端反馈。
 - `report` 和 `gallery` 生成两页离线对照。`review` 检查键盘操作、原图链接和布局。`export` 与 `verify` 分别组装和独立解压校验。只有核验完成后才将本批发行与报告保留到 `dist/v0.2.0` 和 `reports/v0.2.0`，再次执行[完整交付核对](EXPORT.md)。批次脚本不改动已有发行目录和标签。
 
@@ -120,7 +120,7 @@ python tests/review.py --reports $reports
 | live_cycle / tooling | 重复启停、录制与进程退出，CLI 及美术工具测试 |
 | review | 交叉核对散列和独立 RGB 计算，生成可直接双击的 `index.html`，检查各帧链接、对照滑块及响应式布局 |
 
-整套发行检查需要 Windows 桌面、OpenGL 3.3、可用音频设备、Chrome 或 Edge、VS 工具和本地 Web SDK。`tests/offline.py --kit 依赖包路径 --reports 输出目录` 另行验证从当前 Git HEAD 导出的源码。可用 `--source 文件.zip` 指定源码包。脚本在临时目录中恢复依赖、清空继承的 SDK 变量、关闭 pip 索引并设置子进程不可用代理，随后重建四个目标并通关。详见 [离线工具](DEVKIT.md)。
+整套发行检查需要 Windows 桌面、OpenGL 3.3、可用音频设备、Chrome 或 Edge、VS 工具和本地 Web SDK。`tests/offline.py --kit 依赖包路径 --reports 输出目录` 另行验证从当前 Git HEAD 导出的源码。可用 `--source 文件.zip` 指定源码包。脚本在临时目录中恢复依赖、清空继承的 SDK 变量、关闭 pip 索引并设置子进程不可用代理，随后重建四款内置游戏的八个目标并通关。详见 [离线工具](DEVKIT.md)。
 
 单项目交付用 `python ifscape.py package <id> -p windows` 和 `-p web`。需要独立输出位置时传 `--dest`。保留 ZIP、旁边的清单、README 与许可声明。Web 站点部署说明见 [玩家指南](../tools/showcase/PLAY.md)。本地生成文件不会对外发布。
 

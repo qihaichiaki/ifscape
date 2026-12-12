@@ -22,7 +22,7 @@ struct Graphics {
     virtual Bytes capture() const = 0;
 #ifdef IFSCAPE_DEV
     virtual Pick pick(const Context&,Vec2,int,int) { return {}; }
-    virtual void reviewImage(bool,const Bytes&) {}
+    virtual void reviewImages(const Bytes&,const Bytes&) {}
 #endif
     virtual Json stats() const = 0;
     virtual int drawCalls() const = 0;

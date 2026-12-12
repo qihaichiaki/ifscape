@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import base64
 from copy import deepcopy
 import io
 from pathlib import Path
@@ -16,6 +17,66 @@ from playtest import CASES, picture, probe
 from playtest_driver import Driver
 from tools.cli.feedback import _fit
 from tools.cli.project import read_object, scratch_dir, write_json
+
+
+def check_review_import(name, binary, tmp, web, doc):
+    """An incomplete proposal may not interrupt play or replace a draft."""
+    packet = deepcopy(doc)
+    packet["revision"] = {
+        "id": "rv-" + "a"*24, "platform": doc["platform"], "status": "proposed",
+        "createdUtc": doc["createdUtc"], "note": "先核对原画面", "versions": doc["versions"],
+        "generation": doc["anchor"]["generation"], "snapshot": deepcopy(doc["snapshot"]),
+        "screenshot": doc["screenshot"]}
+    valid = tmp / "valid.iffeedback.json"
+    missing = tmp / "no-frame.iffeedback.json"
+    damaged = tmp / "torn-image.iffeedback.json"
+    write_json(valid, packet)
+    invalid = deepcopy(packet)
+    del invalid["revision"]["snapshot"]["frame"]
+    write_json(missing, invalid)
+    # Leave the signature and dimensions intact to force real PNG decoding.
+    packet["revision"]["screenshot"] = "data:image/png;base64," + base64.b64encode(picture(doc)[:42]).decode()
+    write_json(damaged, packet)
+    for path in (missing, damaged):
+        session = (host.browser(binary, test=False, route="?paused=1") if web else
+                   host.native(binary / (name+".exe"), feedback=path))
+        with session as player:
+            d = Driver(player, tmp)
+            if web:
+                d.tap("F8")
+                d.open(path)
+            seen = d.wait(lambda s: s["playtest"]["status"])
+            require(not seen["playtest"]["review"] and not seen["playtest"]["verified"]
+                    and seen["paused"] and seen["frame"] == 0, "Broken proposal changed the paused session")
+            d.tap("F7")
+            require(d.state()["frame"] == 1, "Player stalled on a damaged proposal")
+            if web:
+                require(not player.page.evaluate("window.ifscapeError"), "Fatal error on import")
+    if web:
+        with host.browser(binary, test=False, route="?paused=1") as player:
+            d = Driver(player, tmp)
+            d.tap("F8")
+            d.note("待保存的原始意见")
+            d.open(valid)
+            ready = d.wait(lambda s: s["playtest"]["review"])
+            d.note("保留复验意见")
+            d.open(damaged)
+            after = d.wait(lambda s: s["playtest"]["status"])
+            require(after["playtest"]["review"] and after["playtest"]["after"]
+                    and "先核对原画面" in d.read(1) and d.read(0) == "保留复验意见"
+                    and after["resources"]["gpu"]["textures"] == ready["resources"]["gpu"]["textures"],
+                    "Damaged replacement lost the original review or the reply")
+            d.button("原图")
+            d.button("修改后")
+            d.button("返回批注")
+            require(d.read(0) == "待保存的原始意见", "Original draft lost during comparison")
+            d.button("回看反馈")
+            require(d.read(0) == "保留复验意见", "Reply lost on reopening the retained review")
+            d.open(valid)
+            d.wait(lambda s: s["playtest"]["review"] and not s["playtest"]["status"] and not d.read(0))
+            d.button("返回批注")
+            require(d.read(0) == "待保存的原始意见", "New review overwrote the gameplay draft")
+    return {"missingFrameRejected": True, "brokenPngRejected": True, "retainedDraft": True if web else None}
 
 
 def sample(name, platform, binary, tmp):
@@ -119,6 +180,7 @@ def sample(name, platform, binary, tmp):
         require(after["playtest"]["review"] and not after["playtest"]["verified"]
                 and before["state"] == after["state"], "Mismatched object appeared verified")
         result["invalidSelectionRejected"]=True
+    result["reviewImport"] = check_review_import(name, binary, tmp, web, doc)
     return result
 
 

@@ -14,6 +14,7 @@ import time
 
 from host import ROOT, require
 from compatibility import IGNORE, files
+import iteration_report
 from tools.cli.package import inventory
 from tools.cli.project import VERSION, read_object, write_json
 
@@ -90,6 +91,7 @@ def prepare(args, revision):
     require(not reports.is_relative_to(ROOT) or reports.is_relative_to(ROOT/"reports/local"),
             "Use reports/local for a new test batch")
     record = {"revision": revision, "dist": str(dest), "reports": str(reports), "jobs": args.jobs,
+              "seconds": args.seconds, "interval": args.interval,
               "project": str(args.project), "old": str(args.old), "review": str(args.review),
               "kit": str(args.kit), "iteration": str(args.iteration)}
     receipt = job / "batch.json"
@@ -104,9 +106,15 @@ def prepare(args, revision):
         for p in args.project.rglob("*"):
             if not IGNORE.intersection(p.relative_to(args.project).parts):
                 require(not p.is_symlink() and not p.is_junction(), f"Linked project entry: {p}")
-        shutil.copytree(args.project, job/"LumenRelay", ignore=shutil.ignore_patterns(*IGNORE))
         before = inventory(args.iteration)
-        require("comparison.json" in before and "current.json" not in before, "Expected v0.1.2 iteration reports")
+        needed = {"comparison.json", "ITERATION.md", "daily.json", "before/small.json", "before/scale.json",
+                  "after/small.json", "after/scale.json"}
+        require(needed <= before.keys() and "current.json" not in before, "Expected complete v0.1.2 iteration reports")
+        summary, _ = iteration_report.comparison(iteration_report.read(args.iteration/"before"),
+                                                 iteration_report.read(args.iteration/"after"),
+                                                 read_object(args.iteration/"daily.json"))
+        require(summary == read_object(args.iteration/"comparison.json"), "Recreate the v0.1.2 comparison")
+        shutil.copytree(args.project, job/"LumenRelay", ignore=shutil.ignore_patterns(*IGNORE))
         shutil.copytree(args.iteration, reports/"iteration")
         require(before == inventory(reports/"iteration"), "Changed iteration input")
         write_json(receipt, record)
@@ -143,7 +151,12 @@ def main():
         for name in selected:
             print(name, subprocess.list2cmdline([sys.executable, "-B", *map(str, steps[name])]))
         return
-    require(not subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT), "Use a clean checkout")
+    def check_source():
+        require(subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip() == revision
+                and not subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT),
+                "Use a clean checkout and the same revision throughout the batch")
+
+    check_source()
     prepare(args, revision)
     logs = args.work/"logs"
     logs.mkdir(exist_ok=True)
@@ -161,6 +174,7 @@ def main():
         if status.returncode:
             print(log.read_text(encoding="utf-8", errors="replace")[-2000:], file=sys.stderr)
             raise SystemExit(f"Failed at {name}. See {log}")
+        check_source()
         print("  passed in %.1f s" % (time.perf_counter()-start), flush=True)
     require(files(args.work/"LumenRelay") == files(args.project), "External project changed during the test")
 

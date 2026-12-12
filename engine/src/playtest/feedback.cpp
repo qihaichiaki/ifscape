@@ -300,24 +300,22 @@ void Playtest::decision(bool accept) {
 }
 
 void Playtest::releaseTextures() {
-    if (auto renderer=images_.lock()) {
-        renderer->reviewImage(false,{});
-        renderer->reviewImage(true,{});
-    }
+    if (auto renderer=images_.lock()) renderer->reviewImages({},{});
     images_.reset();
 }
 
 void Playtest::reviewTextures() {
-    auto renderer=rt_.live_->graphics;
-    if (renderer==images_.lock()) return;
+    if (rt_.live_->graphics!=images_.lock()) uploadReview(review_);
+}
+
+void Playtest::uploadReview(const Json& doc) {
+    const auto& renderer=rt_.live_->graphics;
     try {
-        renderer->reviewImage(false,decode(review_.at("screenshot"),&review_.at("anchor").at("viewport")));
-        if (review_.contains("revision"))
-            renderer->reviewImage(true,decode(review_.at("revision").at("screenshot")));
+        auto before=decode(doc.at("screenshot"),&doc.at("anchor").at("viewport"));
+        auto after=doc.contains("revision")?decode(doc.at("revision").at("screenshot")):Bytes{};
+        renderer->reviewImages(before,after);
         images_=renderer;
     } catch (const std::exception&) {
-        renderer->reviewImage(false,{});
-        renderer->reviewImage(true,{});
         throw std::invalid_argument("无法读取对照图，请检查文件");
     }
 }
@@ -361,21 +359,31 @@ void Playtest::load(std::string file) {
         if (doc.contains("revision")) {
             const auto& v=doc.at("revision");
             require(identifier(v.at("id").get<std::string>(),"rv-") && v.at("note").is_string() &&
-                    v.at("versions").is_object() && v.at("status")=="proposed");
+                    v.at("versions").is_object() && v.at("status")=="proposed" &&
+                    v.at("snapshot").at("frame").is_number_unsigned());
         }
         if (doc.contains("decision")) {
             const auto& v=doc.at("decision");
             require(doc.contains("revision") && identifier(v.at("id").get<std::string>(),"dc-") &&
                     v.at("note").is_string() && (v.at("status")=="accepted" || v.at("status")=="changes"));
         }
-        if (showReview_) compare(false);
-        releaseTextures();
+        // Keep the current review and its unsaved reply until the incoming
+        // document and both of its textures are ready for presentation.
+        uploadReview(doc);
         review_=std::move(doc); verified_=false;
         reply_.clear();
-        setOpen(true);
-        compare(true);
-    } catch (const std::invalid_argument&) { throw; }
-      catch (const std::exception&) { throw std::invalid_argument("无法识别文件，请打开完整反馈包"); }
+        if (showReview_) {
+            io_->set(0,reply_);
+            after_=review_.contains("revision");
+            folded_=false;
+            describe();
+        } else {
+            setOpen(true);
+            compare(true);
+        }
+        flash("");
+    } catch (const std::invalid_argument& e) { flash(e.what(),6); }
+      catch (const std::exception&) { flash("无法识别文件，请打开完整反馈包",6); }
 }
 
 void Playtest::compare(bool show) {

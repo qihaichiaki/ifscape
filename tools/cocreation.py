@@ -56,6 +56,11 @@ def collect(root):
     require(runs["replays"] == 28 and runs["assertions"] > 0 and len(runs["comparisons"]) == 6,
             "Expected all eight ordinary and development packages")
     require(len(offline["players"]) == 8, "Rebuild all four examples on both hosts from Source")
+    native = identity["platforms"]["windows"]
+    require(native["refused"]["interrupted"] == "incomplete_build" and native["builds"]["resume"]["compiled"]
+            and not native["builds"]["afterResume"]["compiled"]
+            and native["interrupt"]["restoredObject"] != native["interrupt"]["partialObject"],
+            "Verify interrupted compilation before release")
     for host in PLATFORMS:
         require(len(cache["platforms"][host]["changes"]) == 5 and identity["platforms"][host]["ok"],
                 f"Missing cache validation: {host}")
@@ -106,6 +111,9 @@ def collect(root):
             require(source["target"] in PLATFORMS and source["target"] != host and source["frame"] == tick
                     and source["comparison"]["ok"] and boundary["originalVerified"]
                     and boundary["invalidSelectionRejected"] and boundary["corners"], f"Failed handoff: {dev}")
+            imported = boundary["reviewImport"]
+            require(imported["missingFrameRejected"] and imported["brokenPngRejected"]
+                    and (host != "web" or imported["retainedDraft"]), f"Broken proposal damaged play: {dev}")
             require((sample["selected"], sample["field"], sample["old"], sample["new"]) == (entity, field, old, new)
                     and sample["frames"] == [tick, tick] and sample["ticks"][0] == tick < sample["ticks"][1]
                     and sample["savedNote"] and len(sample["marks"]) == 2 and not any(sample["released"].values())
@@ -245,7 +253,8 @@ def markdown(root, date, revision):
         render = case["render"]
         performance.append(f"| {GAMES[game]} | {LABELS[host]} | {case['logic']['medianMs']:.4f} | "
                            f"{render['medianMs']:.3f} | {render['medianP95Ms']:.3f} | {render['medianBytes']/2**20:.1f} |")
-    machine = load("iteration/current")["machine"]
+    iteration = load("iteration/current")
+    machine = iteration["machine"]
     script_table, runtime_table = "\n".join(samples), "\n".join(performance)
     expense = "\n".join(experiments)
     raw = [("build", "经典合集构建"), ("examples/build", "共创包构建"), ("examples/packages", "八包通关"),
@@ -284,17 +293,19 @@ python ifscape.py serve dist/v{VERSION}/tidal-dev-web
 
 交付包保持原始玩法。测试在独立副本里修改规则，无须重新链接游戏或 Wasm 即可看到差异。两款游戏、两个平台分别采集原图、标注和中文，另用普通玩家核对同端、跨端与重开后的状态。每条合成意见都生成了对应修改、前后画面和新决定。Windows 模拟接受，Web 模拟继续调整。[反馈回放与失败路径](beta/beta.json)和[规则变化记录](alpha/examples/examples.json)保留原始数据。
 
+双端还导入了两份损坏的提案，一份缺少新画面的帧号，另一份只有截断的 PNG。玩家提示错误后仍可单步。Web 在已有对照中打开坏图，原图、修改图、批注草稿和未提交的复验文字仍可找回。见[面板和导入复测](beta/boundaries.json)。
+
 ## 开发自测
 
 - 两款新游戏的普通及开发版从 8 个 ZIP 独立解压，完成 {examples['replays']} 条回放、{examples['assertions']} 条断言。比较了同端普通与开发版的状态和结算帧。{legacy['ordinaryPlayers']} 个普通包实际按过 F8，未出现开发面板或采集元数据。
 - 《汐光游记》《风铃谷》发行包共 {game_checks:,} 条断言。外置《星灯回路》从只读源的副本构建，双端六关和原版录制通过。六个旧项目平台包同端逐一升级，{len(host_checks)} 组配对共检查 {len(rendered)} 对关键图，最大平均通道差为 {max(s['meanRGB'] for s in rendered):.6f} / 255。模拟字段采用零数值容差。
 - 取 v0.1.1 的四条真实录制，在旧版和新版双端共运行 {legacy['replays']} 次。升级与跨端比较合计 {legacy['compared']:,} 个值，超出容差 {legacy['changed']} 个。跨端数值容差为 0.0001。六个旧项目玩家按实时钟运行 {soak['durationSeconds']} 秒并关闭。
-- Windows 核心测试每次 {max(x['core']['checks'] for x in build['builds'] if 'core' in x)} 项，CLI {tooling['cli']['tests']} 项，重新生成并核对 {sum(a['files'] for a in tooling['art'].values())} 份素材和场景。另测代码保留时间戳、程序被替换、双端文件与目录大小写、删除和重新打包。
+- Windows 核心测试每次 {max(x['core']['checks'] for x in build['builds'] if 'core' in x)} 项，CLI {tooling['cli']['tests']} 项，重新生成并核对 {sum(a['files'] for a in tooling['art'].values())} 份素材和场景。另测 Windows 链接中断后还原源码及时间戳、程序被替换、双端文件与目录大小写、删除和重新打包。
 - 无 Git 的空源码目录通过共享 DevKit 离线恢复，四个内置项目重建双端并通关。四个开发 ZIP 生成反馈后，另一端使用新工程按 ID 查阅和精确复现。Source SHA-256 为 {restored['source']['sourceSha256']}。使用的共享依赖 SHA-256 为 {restored['devkit']['sha256']}。
 
 ## 编辑与实机生效时间
 
-{machine['os']}，{machine['cpu']}，Python {machine['python']}，8 个编译任务。使用相同的 2D 模板、种子 7 和十步向右输入。每格为三轮中位数，时间单位为秒。前两列是独立构建，后两列为日常共享缓存。末三列记录本版从编辑到新玩家取回 PNG 的总耗时、构建进程树提交内存峰值和重编数量。
+{machine['os']}，{machine['cpu']}，Python {machine['python']}，本次使用 {iteration['jobs']} 个编译任务。使用相同的 2D 模板、种子 7 和十步向右输入。每格为三轮中位数，时间单位为秒。前两列是独立构建，后两列为日常共享缓存。末三列记录本版从编辑到新玩家取回 PNG 的总耗时、构建进程树提交内存峰值和重编数量。
 
 {timing(root)}
 

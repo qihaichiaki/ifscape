@@ -85,6 +85,9 @@ class EvidenceTests(unittest.TestCase):
             packages[name] = {"sha256": info["sha256"], "ordinary": {
                 "project": game, "platform": host, "version": VERSION, "playtest": False,
                 "developmentMetadata": False, "released": {"sessionActive": False, "liveFiles": 0}}}
+            manifest = self.dest / (name + ".manifest.json")
+            if manifest.is_file():
+                packages[name]["manifestSha256"] = sha256(manifest)
         comparison = {"ok": True, "compared": 1, "changed": 0, "maxAbsoluteDelta": 0, "tolerance": 0}
         for name, (archive, digest, ticks) in evidence.LEGACY_011.items():
             previous[name] = {"sha256": archive}
@@ -232,6 +235,9 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Changed recording"):
             evidence.packages(self.reports, source)
         manifest = self.dest / "tide-web.manifest.json"
+        manifest.write_bytes(manifest.read_bytes() + b"\n")
+        with self.assertRaisesRegex(ValueError, "Manifest changed since testing"):
+            export.player_checksums(self.dest, hashes, self.reports)
         write_json(manifest, {**read_object(manifest), "project": "wrong"})
         with self.assertRaisesRegex(ValueError, "Player identity mismatch"):
             export.player_checksums(self.dest, hashes, self.reports)

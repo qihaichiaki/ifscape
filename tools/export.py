@@ -90,6 +90,7 @@ def source_archive(work, revision):
 
 def player_checksums(dest, hashes, reports):
     checksums, players = {}, {}
+    ordinary = read_object(reports / "legacy.json")["packages"]
     for stem, digest in hashes.items():
         manifest, path = dest / (stem + ".manifest.json"), dest / (stem + ".zip")
         require(manifest.is_file() and not is_link(manifest), f"Missing or linked manifest: {manifest}")
@@ -112,7 +113,10 @@ def player_checksums(dest, hashes, reports):
                     f"Showcase identity mismatch: {stem}")
         if (dest / stem).exists():
             require(inventory(dest / stem) == info["files"], f"Local player changed: {stem}")
-        checksums.update({path.name: digest, manifest.name: sha256(manifest)})
+        manifest_digest = sha256(manifest)
+        if stem in ordinary:
+            require(manifest_digest == ordinary[stem]["manifestSha256"], f"Manifest changed since testing: {stem}")
+        checksums.update({path.name: digest, manifest.name: manifest_digest})
         players[stem] = info["files"]
     for host in ("windows", "web"):
         bundle = players[f"{PREFIX}-{host.capitalize()}"]

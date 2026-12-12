@@ -78,7 +78,7 @@ public:
     const Texture& get(const std::string& path,bool repeat=false);
     const Texture& embedded(const std::string& key,std::span<const uint8_t> bytes,bool repeat=true);
 #ifdef IFSCAPE_DEV
-    void reviewImage(bool after,const Bytes& png);
+    void reviewImages(const Bytes& before,const Bytes& after);
 #endif
     const Texture& white() const { return white_; }
     size_t count() const { return cache_.size()+1; }

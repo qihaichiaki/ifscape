@@ -56,10 +56,8 @@ const Texture& Textures::embedded(const std::string& key,std::span<const uint8_t
     return cache_.emplace(std::make_pair(key,repeat),std::move(t)).first->second;
 }
 #ifdef IFSCAPE_DEV
-void Textures::reviewImage(bool after,const Bytes& png) {
-    const std::string key=after?":review-after":":review-before";
-    const auto slot=std::make_pair(key,false);
-    if (png.empty()) { cache_.erase(slot); return; }
+namespace {
+Texture makeReviewTexture(const std::string& key,const Bytes& png) {
     // Validate the signature and the first chunk before invoking the decoder.
     constexpr uint8_t header[]{137,80,78,71,13,10,26,10,0,0,0,13,'I','H','D','R'};
     if (png.size()<33 || png.size()>size_t(std::numeric_limits<int>::max()) ||
@@ -96,7 +94,21 @@ void Textures::reviewImage(bool after,const Bytes& png) {
         } restore;
         upload(next,w,h,pixels.get(),false,false);
     }
-    cache_.insert_or_assign(slot,std::move(next));
+    return next;
+}
+} // namespace
+
+void Textures::reviewImages(const Bytes& before,const Bytes& after) {
+    // Decode and upload both images before retiring either existing slot.
+    // A damaged second PNG must leave the previous pair available to draw.
+    decltype(cache_) staged;
+    const auto original=std::make_pair(std::string(":review-before"),false);
+    const auto revision=std::make_pair(std::string(":review-after"),false);
+    if (!before.empty()) staged.emplace(original,makeReviewTexture(original.first,before));
+    if (!after.empty()) staged.emplace(revision,makeReviewTexture(revision.first,after));
+    cache_.erase(original);
+    cache_.erase(revision);
+    cache_.merge(staged);
 }
 #endif
 size_t Textures::bytes() const {
