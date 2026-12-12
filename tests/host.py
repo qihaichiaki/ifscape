@@ -30,7 +30,7 @@ def released(stats):
 
 
 class Native:
-    def __init__(self, folder: Path, exe: Path, paused: bool, record: Path | None):
+    def __init__(self, folder: Path, exe: Path, paused: bool, record: Path | None, feedback: Path | None = None):
         self.folder = folder
         self.exe = exe
         self.released = None
@@ -46,6 +46,8 @@ class Native:
             args.append("--paused")
         if record:
             args.extend(["--record", str(record.resolve())])
+        if feedback:
+            args.extend(["--feedback", str(feedback.resolve())])
         with (folder / "player.log").open("wb") as log:
             self.proc = subprocess.Popen(args, cwd=folder, env=env, stdout=log, stderr=log,
                                          stdin=subprocess.DEVNULL)
@@ -88,9 +90,9 @@ class Native:
 
 
 @contextmanager
-def native(exe: Path, paused=True, record: Path | None = None):
+def native(exe: Path, paused=True, record: Path | None = None, feedback: Path | None = None):
     with tempfile.TemporaryDirectory(prefix="ifscape-player-", dir=scratch_dir()) as root:
-        host = Native(Path(root), exe.resolve(), paused, record)
+        host = Native(Path(root), exe.resolve(), paused, record, feedback)
         try:
             host.ready()
             yield host
@@ -118,6 +120,8 @@ class Web:
     def close(self):
         self.released = self.page.evaluate("window.ifscape.stop()")
         released(self.released)
+        require(not self.page.locator("#ifscape-note, #ifscape-details, #ifscape-import").count(),
+                "Development fields still attached after stop")
 
 
 @contextmanager

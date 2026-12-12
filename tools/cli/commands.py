@@ -21,6 +21,8 @@ def _interactive(args, project: Project, binary: Path, emit):
         exe = binary / (project.id + ".exe")
         command = [str(exe), "--project", str(project.path), "--engine", str(ROOT / "engine" / "assets")]
         info = {"executable": str(exe)}
+        if args.feedback:
+            command += ["--feedback", str(Path(args.feedback).resolve())]
         if args.record:
             info["recording"] = recording_path(args.record)
             command += ["--record", info["recording"]]
@@ -155,6 +157,8 @@ def dispatch(args, emit):
     interactive = args.command == "run" and not (args.script or args.frames is not None or args.headless
                                                  or args.scene or args.seed is not None or args.settings)
     if args.command == "run":
+        if args.feedback and not (interactive and args.dev and args.platform=="windows"):
+            raise Problem("usage", "Use --feedback with interactive run --dev on Windows.")
         if args.record and (not interactive or args.platform != "windows"):
             raise Problem("usage", "--record writes an interactive Windows session. For Web, append ?record=1 to the URL.")
         if args.detach and (not interactive or args.platform != "windows"):
@@ -171,15 +175,15 @@ def dispatch(args, emit):
         raise Problem("usage", "--jobs cannot be combined with --no-build.")
     if tests and (args.platform != "windows" or args.no_build):
         raise Problem("usage", "--tests requires a Windows build and cannot be combined with --no-build.")
-    directory = project.build_dir(args.platform, args.build_dir)
+    directory = project.build_dir(args.platform, args.build_dir, args.dev)
     binary = build(project, args.platform, directory, clean=args.clean, no_build=args.no_build, quiet=args.json,
-                   jobs=args.jobs, tests=tests)
-    base = {"project": project.id, "platform": args.platform}
+                   jobs=args.jobs, tests=tests, dev=args.dev)
+    base = {"project": project.id, "platform": args.platform, "dev": args.dev}
     if args.command == "build":
         return {**base, "buildDir": str(directory), "bin": str(binary), "coreTestsRun": tests,
                 "work": None if args.no_build else read_object(directory / ".ifscape-work.json")}
     if args.command == "package":
-        return package(project, args.platform, binary, Path(args.dest).expanduser())
+        return package(project, args.platform, binary, Path(args.dest).expanduser(), dev=args.dev)
     if interactive:
         result = _interactive(args, project, binary, emit)
     else:

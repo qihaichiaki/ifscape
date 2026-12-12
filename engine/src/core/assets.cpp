@@ -1,4 +1,7 @@
 #include "assets.hpp"
+#ifdef IFSCAPE_DEV
+#include "hash.hpp"
+#endif
 #include <fstream>
 #include <stdexcept>
 #include <algorithm>
@@ -121,6 +124,15 @@ Json Assets::json(const std::string& name) {
         throw;
     }
 }
+#ifdef IFSCAPE_DEV
+void Assets::recordHashes(Json& versions) const {
+    for (const auto& [name,bytes] : cache_) {
+        if (name.starts_with("engine/") && !name.starts_with("engine/shaders/")) continue;
+        auto& entry=versions[assetExtension(name)==".lua"?"scripts":"resources"][name];
+        entry=sha256({reinterpret_cast<const char*>(bytes.data()),bytes.size()});
+    }
+}
+#endif
 Json Assets::stats(const Assets* data) const {
     Json files = Json::object();
     for (const auto& [name,bytes] : cache_) files[name] = bytes.size();

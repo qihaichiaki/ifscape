@@ -18,6 +18,9 @@ namespace ifscape {
 namespace {
 struct Args {
     fs::path script, report, output, project, engine, control, record;
+#ifdef IFSCAPE_DEV
+    fs::path feedback;
+#endif
     bool headless=false, hidden=false, paused=false;
     Args() {
         int count{};
@@ -33,6 +36,9 @@ struct Args {
             if (++i==args.size()) throw std::runtime_error("option requires a path");
             auto path=fs::absolute(args[i]);
             if (option==L"--script") script=path;
+#ifdef IFSCAPE_DEV
+            else if (option==L"--feedback") feedback=path;
+#endif
             else if (option==L"--record") record=path;
             else if (option==L"--report") report=path;
             else if (option==L"--out") output=path;
@@ -107,7 +113,13 @@ public:
     static void move(GLFWwindow* w,double x,double y) {
         int lw,lh,fw,fh;
         glfwGetWindowSize(w,&lw,&lh); glfwGetFramebufferSize(w,&fw,&fh);
-        if (lw>0 && lh>0) app(w).context().input.move(app(w).pointer(Vec2(x*fw/lw,y*fh/lh)));
+        if (lw<=0 || lh<=0 || fw<=0 || fh<=0) return;
+        auto& runtime=app(w);
+        const auto p=runtime.pointer(Vec2(x*fw/lw,y*fh/lh));
+#ifdef IFSCAPE_DEV
+        if (auto* panel=runtime.playtest();panel && panel->move(p)) return;
+#endif
+        runtime.context().input.move(p);
     }
     // GLFW reports which button changed, but glfwGetCursorPos queries the
     // desktop at dispatch time. Use the coordinates attached to this event
@@ -131,6 +143,9 @@ public:
         glfwSetKeyCallback(w,[](GLFWwindow* window,int key,int,int action,int){
             if (action==GLFW_REPEAT) return;
             const auto k=keyName(key);
+#ifdef IFSCAPE_DEV
+            if (auto* panel=app(window).playtest();panel && panel->key(k,action==GLFW_PRESS)) return;
+#endif
             if (!k.empty()) app(window).context().input.physicalKey(k,key,action==GLFW_PRESS);
         });
         glfwSetCursorPosCallback(w,move);
@@ -138,11 +153,25 @@ public:
             throw std::runtime_error("cannot install mouse event callback");
         glfwSetMouseButtonCallback(w,[](GLFWwindow* window,int button,int action,int){
             if (button<0 || button>2) return;
-            app(window).context().input.button(button==0?"LEFT":button==1?"RIGHT":"MIDDLE",action==GLFW_PRESS);
+            const auto* name=button==0?"LEFT":button==1?"RIGHT":"MIDDLE";
+#ifdef IFSCAPE_DEV
+            if (auto* panel=app(window).playtest();panel && panel->button(name,action==GLFW_PRESS)) return;
+#endif
+            app(window).context().input.button(name,action==GLFW_PRESS);
         });
-        glfwSetScrollCallback(w,[](GLFWwindow* window,double,double dy){ app(window).context().input.scroll(float(dy)); });
+        glfwSetScrollCallback(w,[](GLFWwindow* window,double,double dy){
+#ifdef IFSCAPE_DEV
+            if (auto* panel=app(window).playtest();panel && panel->opened()) return;
+#endif
+            app(window).context().input.scroll(float(dy));
+        });
         glfwSetWindowFocusCallback(w,[](GLFWwindow* window,int focused){
-            if (!focused) app(window).context().input.clear();
+            if (!focused) {
+#ifdef IFSCAPE_DEV
+                if (auto* panel=app(window).playtest()) panel->blur();
+#endif
+                app(window).context().input.clear();
+            }
         });
         glfwSetFramebufferSizeCallback(w,[](GLFWwindow* window,int fw,int fh){app(window).setViewport(fw,fh);});
         int fw,fh; glfwGetFramebufferSize(w,&fw,&fh); runtime.setViewport(fw,fh);
@@ -192,7 +221,11 @@ int launch(const Args& args,const Json& script) {
         window.open(readJsonFile(paths.resolve("game.json")),scripted||args.hidden);
         renderer=render::createRenderer;
     }
+#ifdef IFSCAPE_DEV
+    Runtime runtime(paths,renderer,true);
+#else
     Runtime runtime(paths,renderer,scripted||!args.control.empty()||!args.record.empty());
+#endif
     if (scripted) {
         Json result=runtime.replay(script,args.output);
         runtime.stop();
@@ -209,6 +242,15 @@ int launch(const Args& args,const Json& script) {
     }
     runtime.start();
     if (!args.record.empty()) runtime.beginRecording();
+#ifdef IFSCAPE_DEV
+    runtime.develop(createPlaytestIO(glfwGetWin32Window(window.handle),paths.saves/"feedback"));
+    if (!args.feedback.empty()) {
+        if (!utf8(args.feedback).ends_with(".iffeedback.json") || fs::file_size(args.feedback)>playtest_io::maxBytes)
+            throw std::invalid_argument("请选择不超过 48 MiB 的 .iffeedback.json");
+        const auto bytes=readBytes(args.feedback);
+        runtime.playtest()->load({bytes.begin(),bytes.end()});
+    }
+#endif
     if (args.paused) runtime.control({{"op","pause"},{"value",true}});
     Live live(args.control);
     window.run(runtime,live,args.hidden);

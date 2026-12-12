@@ -29,6 +29,7 @@ python ifscape.py test "D:\games\灯塔 01" --platform web --json
 | 命令 | 输出与用途 |
 |---|---|
 | `list` | 查看已有项目、入口场景和回放文件 |
+| `feedback` | 本地反馈的 `list`、`show`、`import`、`replay`、`propose`。见[完整交接](FEEDBACK_CLI.md) |
 | `new` | 复制 `--template 2d`、`3d` 或 [`lua`](SCRIPTING.md) 模板。默认 2d |
 | `validate` | 静态检查 JSON、引用、父子循环、组件、图集、部分文件头与回放格式，也会核对 glTF/GLB 依赖、缓冲区范围、三角形和骨骼数量。`issues` 含文件和字段路径。要确认实际解码和动态创建的对象，还需运行游戏 |
 | `build` | 构建可运行目录。仅 Windows 支持 `--tests` 一并执行引擎核心测试 |
@@ -45,7 +46,9 @@ python ifscape.py test "D:\games\灯塔 01" --platform web --json
 
 ## 构建与迭代
 
-- 默认 `--platform windows`，另可选 `--platform web`。两个目标共用数据和 C++ 代码，分别写到 `build/<id>/<platform>/bin`。
+- 默认 `--platform windows`，另可选 `--platform web`。两个目标共用数据、C++ 和 Lua 代码，普通构建分别写到 `build/<id>/<platform>/bin`。
+- `run skyway --dev` 启用[游戏内反馈](FEEDBACK.md)。`build`、`package`、`live` 和运行类命令的 `--dev` 使用单独的 `<platform>-dev` 构建，打包名为 `<id>-dev-<platform>`。普通版和开发版不能复用同一个自定义目录。Windows 交互运行可加 `--feedback 文件.iffeedback.json`。Web 在 F8 面板点「打开反馈包」，在地址后加 `?paused=1` 可停在开局。
+- `feedback replay` 与 `feedback propose` 使用普通版玩家。包括 `--no-build` 在内会校验源码、逻辑入口、资源和实际可执行文件。普通构建会记录输入，在程序被换掉、构建凭据丢失或检测到旧时间戳的源文件改动时，可能执行一次完整重编。建议将游戏代码及其头文件收在项目 `src/`，外部间接引用的源码不在项目版本清单内。
 - 运行、回放、截图和打包会先增量构建。`--no-build` 直接复用已生成的二进制和暂存数据。改了资源后应重新构建，再用脚本验证。遇到 `stale_build` 时去掉 `--no-build`，在同一目录正常构建。检测到引擎换版或移动时会刷新已确认归属的 CMake 缓存，CMake 3.24 以前可改用空的 `--build-dir`。同一引擎版本内 `--no-build` 不检查源码新旧。原生交互 `run` 直接读取项目目录与引擎资源，开发中可按 F5 重载。
 - `--jobs N` 限制编译并行度。`--build-dir DIR` 指定独立构建目录。`--clean` 仅重建归属当前项目和平台的构建目录。来源标记与项目不符时，请选择另一空目录。
 - 普通日常目录共享 `build/.engine/<平台>/`。非默认目录和 `--clean` 建立独立缓存，便于对照。一次干净重建后该目录沿用自己的副本。相同平台并行验证请分配独立目录，避免同时更新同一套库。

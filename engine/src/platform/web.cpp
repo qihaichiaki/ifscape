@@ -50,6 +50,9 @@ EMSCRIPTEN_KEEPALIVE const char* ifscape_recording() {
 }
 EMSCRIPTEN_KEEPALIVE const char* ifscape_stop() {
     return respond([]{
+#ifdef IFSCAPE_DEV
+        runtime->endDevelop();
+#endif
         runtime->stop();
         auto released=runtime->released();
         released["gpuObjects"]=render::liveObjects;
@@ -112,15 +115,31 @@ EMSCRIPTEN_KEEPALIVE void ifscape_input(int kind,const char* key,double a,double
         auto& input=runtime->context().input;
         if (kind==0) {
             if (a) runtime->activateAudio();
+#ifdef IFSCAPE_DEV
+            if (auto* panel=runtime->playtest();panel && panel->key(key,a!=0)) return;
+#endif
             input.physicalKey(key,int(b),a!=0);
         } else if (kind==1) {
             resize();
-            input.move(runtime->pointer(Vec2(a,b)));
+            const auto pos=runtime->pointer(Vec2(a,b));
+#ifdef IFSCAPE_DEV
+            auto* panel=runtime->playtest();
+            if (!panel || !panel->move(pos)) input.move(pos);
+            if (key[0] && panel && panel->button(key,c!=0)) return;
+#else
+            input.move(pos);
+#endif
             if (c) runtime->activateAudio();
             if (key[0]) input.button(key,c!=0);
         } else if (kind==2) {
+#ifdef IFSCAPE_DEV
+            if (auto* panel=runtime->playtest()) panel->blur();
+#endif
             input.clear();
         } else if (kind==3) {
+#ifdef IFSCAPE_DEV
+            if (auto* panel=runtime->playtest();panel && panel->opened()) return;
+#endif
             input.scroll(float(a));
         }
     } catch (const std::exception& e) { error(e.what()); }
@@ -142,11 +161,20 @@ int main() {
             throw std::runtime_error("WebGL 2 unavailable");
         testing=EM_ASM_INT({ return Module.testing?1:0; })!=0;
         const bool recording=!testing && EM_ASM_INT({ return Module.recording?1:0; })!=0;
+#ifdef IFSCAPE_DEV
+        runtime=std::make_unique<Runtime>(Paths{"/data"},render::createRenderer,true);
+#else
         runtime=std::make_unique<Runtime>(Paths{"/data"},render::createRenderer,testing||recording);
+#endif
         resize();
         if (!testing) {
             runtime->start();
             if (recording) runtime->beginRecording();
+#ifdef IFSCAPE_DEV
+            runtime->develop(createPlaytestIO(nullptr,{}));
+            if (EM_ASM_INT({return new URLSearchParams(location.search).get('paused')==='1' ? 1:0;}))
+                runtime->control({{"op","pause"},{"value",true}});
+#endif
             runtime->present();
             emscripten_request_animation_frame_loop(frame,nullptr);
         }

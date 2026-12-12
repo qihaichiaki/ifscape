@@ -5,6 +5,9 @@
 #include "timing.hpp"
 #include "recording.hpp"
 #include "script.hpp"
+#ifdef IFSCAPE_DEV
+#include "playtest/panel.hpp"
+#endif
 #include <array>
 #include <deque>
 
@@ -53,6 +56,11 @@ public:
     const Context& context() const;
     Json inspect() const;
     void beginRecording();
+#ifdef IFSCAPE_DEV
+    void develop(std::unique_ptr<PlaytestIO> io);
+    void endDevelop() { playtest_.reset(); }
+    Playtest* playtest() const { return playtest_.get(); }
+#endif
     Json recording() const;
     Json replay(const Json& script,const fs::path& output);
     Json control(const Json& step,const fs::path& output={});
@@ -82,5 +90,11 @@ private:
     Json benchmark(int frames,int warmup,bool render);
     void apply(const Json& step,Json& report,const fs::path& output);
     friend class Context;
+#ifdef IFSCAPE_DEV
+    friend class Playtest;
+    std::unique_ptr<Playtest> playtest_;
+    std::function<void()> sessionObserver_;
+    void adoptReplay(Runtime& candidate);
+#endif
 };
 } // namespace ifscape

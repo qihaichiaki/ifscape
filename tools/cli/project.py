@@ -119,8 +119,9 @@ class Project:
         check_id(game.get("id"))
         return cls(path, game)
 
-    def build_dir(self, platform: str, override: str | None) -> Path:
-        return (Path(override).expanduser() if override else ROOT / "build" / self.id / platform).resolve()
+    def build_dir(self, platform: str, override: str | None, dev=False) -> Path:
+        variant = platform + ("-dev" if dev else "")
+        return (Path(override).expanduser() if override else ROOT / "build" / self.id / variant).resolve()
 
     def script(self, name: str) -> Path:
         file = Path(name).expanduser()
@@ -167,17 +168,17 @@ def projects() -> dict:
 
 
 def build(project: Project, platform: str, directory: Path, *, clean: bool, no_build: bool, quiet: bool,
-          jobs: int | None = None, tests: bool = False, existing_session: bool = False) -> Path:
+          jobs: int | None = None, tests: bool = False, existing_session: bool = False, dev=False) -> Path:
     if not no_build:
         from tools.build import build_project
-        build_project(project, directory, platform, jobs=jobs, clean=clean, tests=tests, quiet=quiet)
+        build_project(project, directory, platform, jobs=jobs, clean=clean, tests=tests, quiet=quiet, dev=dev)
     marker = directory / ".ifscape-source.json"
     if not marker.is_file():
         raise Problem("missing_build", f"No build marker in {directory}. Run 'ifscape build' first.")
     source = read_object(marker)
     if (not isinstance(source.get("project"), str) or Path(source["project"]) != project.path
             or source.get("platform") != platform
-            or source.get("id") != project.id):
+            or source.get("id") != project.id or source.get("dev", False) is not dev):
         raise Problem("wrong_build", f"{directory} does not belong to this project and platform.")
     if existing_session and no_build:
         # An already running player only needs its original, owned mailbox.

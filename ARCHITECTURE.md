@@ -58,4 +58,8 @@ Web 的 `game.js` 和 `game.wasm` 随程序链接。独立的 `game.data` 使用
 
 ## AI 观测路径
 
+共创交互独立编译。只有开发宿主会创建 [Playtest](engine/src/playtest/panel.hpp) 和文字输入控件，使用内存存档并从开局录制。键鼠先由面板处理，批注工具使用设计坐标，随反馈记录视口与留边。拾取复用当前网格、精灵、遮挡和透明度信息，将对象编号绘制到分块的离屏缓冲，返回命中实体与可见区域。面板使用单独的增补字形图集，反馈原图只画游戏。
+
+每次场景代次改变都记下当时的累计步和内容散列。[玩家](engine/src/playtest/feedback.cpp)与 [CLI](tools/cli/feedback.py) 分别核对版本、输入、标记和快照。玩家在内存存档和独立渲染资源上实际预演。通过后采用候选会话，核对失败时原会话保留。反馈、提案和决定分文件写出，避免切换项目或产生分歧时丢失原始上下文。见[使用与边界](docs/FEEDBACK.md)。
+
 [命令协议](docs/CONTRACT.md) 统一离线回放和实时操作。`inspect` 将状态序列化为 JSON，`assert` 使用 JSON Pointer，`capture` 强制完成一次真实绘制。CLI 先规划全批次输出，检查回放源、报告和实际 PNG 路径冲突。玩家也会独立检查同批截图名称。原生实时请求通过当前构建目录中的文件信箱传输，浏览器通过 `window.ifscape` 调用。输入录制在逻辑输入层收集事件，空白帧段压缩为 `advance`。操作系统的输入时刻只影响首次录制。详见 [API](docs/API.md)、[实时调试](docs/LIVE.md) 和 [验收方法](docs/TESTING.md)。

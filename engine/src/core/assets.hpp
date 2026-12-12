@@ -14,6 +14,9 @@ Bytes readBytes(const fs::path& path);
 Json readJsonFile(const fs::path& path);
 void writeBytes(const fs::path& path,std::span<const uint8_t> bytes);
 void writeJsonFile(const fs::path& path,const Json& value);
+#if defined(__EMSCRIPTEN__) || defined(IFSCAPE_DEV)
+std::string pngUrl(const Bytes& png);
+#endif
 
 struct Paths {
     fs::path data;
@@ -35,6 +38,9 @@ public:
     Json stats(const Assets* data=nullptr) const;
     size_t count() const { return cache_.size(); }
     bool unchanged(Json& report) const;
+#ifdef IFSCAPE_DEV
+    void recordHashes(Json& versions) const;
+#endif
     // Reused media are immutable. A rejected candidate may only have added
     // cache entries, never changed a file already held by the active player.
     class Trial {

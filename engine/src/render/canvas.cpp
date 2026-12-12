@@ -23,15 +23,22 @@ uint32_t codepoint(std::string_view s,size_t& i) {
 } // namespace
 
 Canvas::Canvas(Assets& store,Textures& textures) :
-    program_(store,"quad.vert","quad.frag"),textures_(textures),atlas_(textures.get("engine/font.png")) {
-    const Json data=store.json("engine/font.json");
-    fontSize_=data.at("size"); baseline_=data.at("baseline");
-    for (const auto& [key,entry] : data.at("glyphs").items()) {
-        const auto v=entry.get<std::array<float,7>>();
-        font_[uint32_t(std::stoul(key))]={
-            {v[0]/atlas_.width,v[1]/atlas_.height,v[2]/atlas_.width,v[3]/atlas_.height},
-            {v[4],v[5]},{v[2],v[3]},v[6]};
-    }
+    program_(store,"quad.vert","quad.frag"),textures_(textures) {
+    const auto loadFont=[&](const std::string& base) {
+        const auto& sheet=textures.get(base+".png");
+        const Json data=store.json(base+".json");
+        fontSize_=data.at("size"); baseline_=data.at("baseline");
+        for (const auto& [key,entry] : data.at("glyphs").items()) {
+            const auto v=entry.get<std::array<float,7>>();
+            font_.try_emplace(uint32_t(std::stoul(key)),Glyph{
+                {v[0]/sheet.width,v[1]/sheet.height,v[2]/sheet.width,v[3]/sheet.height},
+                {v[4],v[5]},{v[2],v[3]},v[6],&sheet});
+        }
+    };
+    loadFont("engine/font");
+#ifdef IFSCAPE_DEV
+    loadFont("engine/playtest/font");
+#endif
     glBindVertexArray(vao_.id());
     glBindBuffer(GL_ARRAY_BUFFER,vbo_.id());
     const auto bind=[](GLuint loc,GLint n,size_t offset){
@@ -83,7 +90,7 @@ void Canvas::text(const UI::Command& command) {
         for (size_t i=0;i<line.size();) {
             const auto& g=glyph(codepoint(line,i));
             if (g.size.x>0 && g.size.y>0)
-                quad(atlas_,Vec2(x,y)+g.offset*scale,{0,g.size.y*scale},{g.size.x*scale,0},g.uv,command.tint,-1,.5f);
+                quad(*g.texture,Vec2(x,y)+g.offset*scale,{0,g.size.y*scale},{g.size.x*scale,0},g.uv,command.tint,-1,.5f);
             x+=g.advance*scale;
         }
         if (newline==std::string_view::npos) break;
@@ -91,7 +98,11 @@ void Canvas::text(const UI::Command& command) {
         y+=command.value*1.25f;
     }
 }
+#ifdef IFSCAPE_DEV
+void Canvas::sprites(const Context& c,const PickPalette* ids) {
+#else
 void Canvas::sprites(const Context& c) {
+#endif
     std::vector<const Entity*> layers;
     for (const auto& [id,e] : c.world.entities()) if (e.visible && e.sprite) layers.push_back(&e);
     std::stable_sort(layers.begin(),layers.end(),[](const Entity* a,const Entity* b){
@@ -110,6 +121,12 @@ void Canvas::sprites(const Context& c) {
         Rect uv{float(tile%s.columns)*col+dx,float(tile/s.columns)*row+dy,col-2*dx,row-2*dy};
         if (s.flipX) { uv.x+=uv.w; uv.w=-uv.w; }
         if (s.flipY) { uv.y+=uv.h; uv.h=-uv.h; }
+#ifdef IFSCAPE_DEV
+        if (ids) {
+            quad(texture,corner,down,across,uv,Color(ids->sprites.at(&s),s.color.a),0,.5f);
+            continue;
+        }
+#endif
         quad(texture,corner,down,across,uv,s.color,0,.5f);
     }
 }
@@ -154,6 +171,21 @@ int Canvas::flush() {
     runs_.clear(); vertices_.clear();
     return calls;
 }
+#ifdef IFSCAPE_DEV
+void Canvas::pick(const Context& c,Program& program,const PickPalette& ids) {
+    // A failed texture lookup must not leave ID geometry in the UI batch.
+    struct Reset {
+        Canvas& canvas;
+        ~Reset() { canvas.vertices_.clear(); canvas.runs_.clear(); }
+    } reset{*this};
+    vertices_.clear(); runs_.clear();
+    resolution_={c.width,c.height};
+    program.use(); program.set("resolution",resolution_); program.set("image",0);
+    glDisable(GL_CULL_FACE); glDisable(GL_BLEND); glDisable(GL_DEPTH_TEST);
+    sprites(c,&ids);
+    flush();
+}
+#endif
 int Canvas::draw(const Context& c) {
     resolution_={c.width,c.height};
     program_.use(); program_.set("resolution",resolution_); program_.set("image",0);

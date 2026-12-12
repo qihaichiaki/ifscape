@@ -97,7 +97,11 @@ void Stage::gather(const Context& c) {
         return a.transparent && a.distance>b.distance;
     });
 }
+#ifdef IFSCAPE_DEV
+void Stage::renderPass(Program& program,const Mat4& vp,bool shadow,const PickPalette* ids) {
+#else
 void Stage::renderPass(Program& program,const Mat4& vp,bool shadow) {
+#endif
     program.use();
     program.set("viewProjection",vp);
     program.set("albedoMap",0);
@@ -129,6 +133,12 @@ void Stage::renderPass(Program& program,const Mat4& vp,bool shadow) {
         program.set("factor",mat.factor*Vec4(linear(Vec3(m.color)),m.color.a));
         program.set("alphaCutoff",mat.cutoff);
         (item.base?*item.base:textures_.white()).bind(0);
+#ifdef IFSCAPE_DEV
+        if (ids) {
+            program.set("entityId",ids->meshes.at(&m));
+            program.set("blendMode",int(item.transparent));
+        } else
+#endif
         if (!shadow) {
             ++visible_;
             (mat.metalRough?*mat.metalRough:textures_.white()).bind(1);
@@ -141,10 +151,22 @@ void Stage::renderPass(Program& program,const Mat4& vp,bool shadow) {
         }
         glBindVertexArray(p.vao.id());
         glDrawElements(GL_TRIANGLES,p.count,GL_UNSIGNED_INT,nullptr);
+#ifdef IFSCAPE_DEV
+        if (ids) continue;
+#endif
         ++calls_; triangles_+=p.count/3;
     }
     glFrontFace(GL_CCW); glDisable(GL_CULL_FACE); glDisable(GL_BLEND); glDepthMask(GL_TRUE);
 }
+#ifdef IFSCAPE_DEV
+void Stage::pick(const Context& c,Program& program,const PickPalette& ids) {
+    // Keep the frame's performance counters intact. The prepared items include
+    // node animation and skinning, with the same depth order as the color pass.
+    items_.clear(); poses_.clear();
+    gather(c);
+    renderPass(program,c.world.camera3d.matrix(float(c.width)/c.height),false,&ids);
+}
+#endif
 int Stage::draw(const Context& c,Viewport viewport) {
     const auto& camera=c.world.camera3d;
     const auto& env=c.world.environment;

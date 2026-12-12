@@ -3,6 +3,9 @@
 #include <stb_image_write.h>
 #include <algorithm>
 #include <stdexcept>
+#ifdef IFSCAPE_DEV
+#include <limits>
+#endif
 
 namespace ifscape::render {
 namespace {
@@ -52,6 +55,50 @@ const Texture& Textures::embedded(const std::string& key,std::span<const uint8_t
     upload(t,w,h,image.get(),repeat,true);
     return cache_.emplace(std::make_pair(key,repeat),std::move(t)).first->second;
 }
+#ifdef IFSCAPE_DEV
+void Textures::reviewImage(bool after,const Bytes& png) {
+    const std::string key=after?":review-after":":review-before";
+    const auto slot=std::make_pair(key,false);
+    if (png.empty()) { cache_.erase(slot); return; }
+    // Validate the signature and the first chunk before invoking the decoder.
+    constexpr uint8_t header[]{137,80,78,71,13,10,26,10,0,0,0,13,'I','H','D','R'};
+    if (png.size()<33 || png.size()>size_t(std::numeric_limits<int>::max()) ||
+        !std::equal(header,header+sizeof(header),png.begin()))
+        throw std::runtime_error(key+": expected a PNG with an IHDR header");
+    const auto dimension=[&](size_t offset) {
+        uint32_t value=0;
+        for (size_t i=0;i<4;++i) value=value*256+png[offset+i];
+        return value;
+    };
+    const auto width=dimension(16),height=dimension(20);
+    if (!width || !height || width>4096 || height>4096)
+        throw std::runtime_error(key+": expected PNG dimensions from 1 to 4096");
+    int w{},h{},n{};
+    std::unique_ptr<uint8_t,void(*)(void*)> pixels(
+        stbi_load_from_memory(png.data(),int(png.size()),&w,&h,&n,4),stbi_image_free);
+    if (!pixels || w!=int(width) || h!=int(height))
+        throw std::runtime_error(key+": PNG decode failed");
+    Texture next;
+    {
+        struct Restore {
+            GLint active{},texture{},alignment{};
+            Restore() {
+                glGetIntegerv(GL_ACTIVE_TEXTURE,&active);
+                glActiveTexture(GL_TEXTURE0);
+                glGetIntegerv(GL_TEXTURE_BINDING_2D,&texture);
+                glGetIntegerv(GL_UNPACK_ALIGNMENT,&alignment);
+            }
+            ~Restore() {
+                glPixelStorei(GL_UNPACK_ALIGNMENT,alignment);
+                glBindTexture(GL_TEXTURE_2D,texture);
+                glActiveTexture(active);
+            }
+        } restore;
+        upload(next,w,h,pixels.get(),false,false);
+    }
+    cache_.insert_or_assign(slot,std::move(next));
+}
+#endif
 size_t Textures::bytes() const {
     size_t total=white_.bytes;
     for (const auto& [key,t]:cache_) total+=t.bytes;

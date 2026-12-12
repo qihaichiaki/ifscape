@@ -40,6 +40,8 @@ def parser():
     live.register(command)
     art.register(command)
     compare.register(command)
+    from . import feedback
+    feedback.register(command)
     preview = command("serve", "Preview a packaged static site locally without building")
     preview.add_argument("directory", nargs="?", default=str(DIST / f"Ifscape-v{VERSION}-Web"),
                          help="folder containing index.html (default: Web collection)")
@@ -69,6 +71,7 @@ def parser():
         if name == "validate":
             continue
         sub.add_argument("--platform", "-p", choices=("windows", "web"), default="windows")
+        sub.add_argument("--dev", action="store_true", help="Use a separate player with in-game playtest tools")
         sub.add_argument("--build-dir", help="explicit build directory for this combination of project and platform")
         sub.add_argument("--jobs", "-j", type=_integer(1), help="number of parallel compiler jobs")
         mode = sub.add_mutually_exclusive_group()
@@ -81,6 +84,7 @@ def parser():
             sub.add_argument("--dest", default=str(DIST), help="parent directory for local releases")
             continue
         if name == "run":
+            sub.add_argument("--feedback", metavar="FILE", help="Open a local .iffeedback.json in the Windows development player")
             sub.add_argument("--record", metavar="NEW.json", help="Record interactive Windows game inputs with isolated saves")
             sub.add_argument("--detach", action="store_true", help="launch the interactive Windows game and return its pid")
             sub.add_argument("--no-open", action="store_true", help="serve Web locally without opening a browser")
@@ -132,6 +136,9 @@ def main(argv=None):
             result = live.control(args)
         elif args.command == "asset":
             result = art.dispatch(args)
+        elif args.command == "feedback":
+            from . import feedback
+            result = feedback.dispatch(args)
         elif args.command == "compare":
             result = compare.dispatch(args)
         else:

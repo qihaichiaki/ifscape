@@ -7,6 +7,9 @@
 # Local development evidence and independent reviews. Legacy evidence stays tracked.
 /reports/
 /reviews/
+**/feedback/
+*.iffeedback
+*.iffeedback.json
 /.cache/
 **/__pycache__/
 *.pyc

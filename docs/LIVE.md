@@ -2,6 +2,8 @@
 
 运行中的 Lua 可在 `/script/files` 查看模块和版本。用 `reloadData` 载入更改，`/generation` 增加、场景帧归零后即可重放同一段输入。Web 页面重载、文件补丁、恢复和参数生效时机见[修改一条规则](SCRIPTING.md)。
 
+若要直接在游戏里暂停标注，用 `python ifscape.py run skyway --dev` 或 `python ifscape.py live skyway --dev --start --paused`。后续查询和关闭同一进程仍需 `--dev`。运行时的 `/playtest` 只在共创交互会话中可见。操作与复验见[游戏内反馈](FEEDBACK.md)。
+
 ## Windows
 
 普通游戏不会打开控制通道。要连续调试同一进程，先在仓库根目录执行以下 PowerShell 命令。只测逻辑或要求可重复的整局测试时，直接用 [CLI](CLI.md) 的 `test` 即可。

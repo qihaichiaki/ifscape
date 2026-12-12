@@ -33,6 +33,9 @@ add_library(ifscape_core STATIC
   engine/src/physics/space.cpp
 )
 target_include_directories(ifscape_core PUBLIC engine/include PRIVATE engine/src)
+if(IFSCAPE_DEV)
+  target_sources(ifscape_core PRIVATE engine/src/playtest/panel.cpp engine/src/playtest/feedback.cpp)
+endif()
 target_include_directories(ifscape_core SYSTEM PUBLIC third_party/glm third_party/include)
 target_compile_features(ifscape_core PUBLIC cxx_std_20)
 if(MSVC)

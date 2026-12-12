@@ -1,5 +1,8 @@
 #include "canvas.hpp"
 #include "stage.hpp"
+#ifdef IFSCAPE_DEV
+#include "pick.hpp"
+#endif
 #include <stdexcept>
 
 namespace ifscape::render {
@@ -44,6 +47,22 @@ public:
         if (finish) glFinish();
         checkGL("draw frame");
     }
+#ifdef IFSCAPE_DEV
+    Pick pick(const Context& c,Vec2 point,int w,int h) override {
+        if (w<=0 || h<=0 || !c.screen().contains(point)) return {};
+        Pick result;
+        {
+            PickState restore;
+            auto* meshes=hasMeshes(c.world)?&stage():nullptr;
+            result=pickVisible(c,Viewport::fit(w,h,c.width,c.height),point,meshes,canvas_);
+        }
+        checkGL("restore picking state");
+        return result;
+    }
+    void reviewImage(bool after,const Bytes& png) override {
+        textures_.reviewImage(after,png);
+    }
+#endif
     Bytes capture() const override { return readPng(width_,height_); }
     Json stats() const override {
         Json result={{"renderer",reinterpret_cast<const char*>(glGetString(GL_RENDERER))},

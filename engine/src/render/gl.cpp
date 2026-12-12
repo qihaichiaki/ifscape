@@ -9,8 +9,7 @@ constexpr const char* preamble="#version 300 es\nprecision highp float;\nprecisi
 #else
 constexpr const char* preamble="#version 330 core\n";
 #endif
-void attach(GLuint program,GLenum stage,Assets& assets,const std::string& file) {
-    const auto text=assets.text("engine/shaders/"+file);
+void attach(GLuint program,GLenum stage,const std::string& file,const std::string& text) {
     const GLchar* src[]={preamble,text.c_str()};
     const auto shader=glCreateShader(stage);
     glShaderSource(shader,2,src,nullptr);
@@ -55,8 +54,48 @@ void release(Kind kind,GLuint id) {
     --liveObjects;
 }
 Program::Program(Assets& assets,const std::string& vertex,const std::string& fragment) {
-    attach(name_.id(),GL_VERTEX_SHADER,assets,vertex);
-    attach(name_.id(),GL_FRAGMENT_SHADER,assets,fragment);
+#ifdef IFSCAPE_DEV
+    vertexSource_=assets.text("engine/shaders/"+vertex);
+    attach(name_.id(),GL_VERTEX_SHADER,vertex,vertexSource_);
+#else
+    attach(name_.id(),GL_VERTEX_SHADER,vertex,assets.text("engine/shaders/"+vertex));
+#endif
+    attach(name_.id(),GL_FRAGMENT_SHADER,fragment,assets.text("engine/shaders/"+fragment));
+    link(vertex,fragment);
+}
+#ifdef IFSCAPE_DEV
+Program::Program(const Program& base,PickShader kind) {
+    // Use the real vertex shaders, including the animation palette. IDs are
+    // opaque even for translucent geometry, so overlapping IDs never blend.
+    static constexpr auto sprite=R"(
+        in vec2 uv;
+        in vec4 tint;
+        uniform sampler2D image;
+        out vec4 frag;
+        void main() {
+            if (texture(image,uv).a*tint.a < 1.0/255.0) discard;
+            frag=vec4(tint.rgb,1.0);
+        })";
+    static constexpr auto mesh=R"(
+        in vec2 uv;
+        in vec4 vertex;
+        uniform sampler2D albedoMap;
+        uniform vec4 factor;
+        uniform float alphaCutoff;
+        uniform bool blendMode;
+        uniform vec3 entityId;
+        out vec4 frag;
+        void main() {
+            float alpha=texture(albedoMap,uv).a*factor.a*vertex.a;
+            if (alpha<alphaCutoff || (blendMode && alpha<1.0/255.0)) discard;
+            frag=vec4(entityId,1.0);
+        })";
+    attach(name_.id(),GL_VERTEX_SHADER,"pick vertex",base.vertexSource_);
+    attach(name_.id(),GL_FRAGMENT_SHADER,"pick fragment",kind==PickShader::Sprite?sprite:mesh);
+    link("pick vertex","pick fragment");
+}
+#endif
+void Program::link(const std::string& vertex,const std::string& fragment) {
     glLinkProgram(name_.id());
     GLint linked=0;
     glGetProgramiv(name_.id(),GL_LINK_STATUS,&linked);

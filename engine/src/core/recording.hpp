@@ -7,6 +7,7 @@ namespace ifscape {
 struct Recording {
     Recording(std::string initial,uint32_t initialSeed) : scene(std::move(initial)),seed(initialSeed) {}
     void tick() { ++frames; ++ticks; }
+    uint64_t elapsed() const { return ticks; }
     void push(Json event) {
         if (frames) {
             events.push_back({{"op","advance"},{"frames",frames}});

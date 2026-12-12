@@ -19,6 +19,7 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.toolchain import ROOT, cmake, environment
 from tools.cli.project import Project, Problem, VERSION, scratch_dir, write_json
+from tools.cli import identity
 from tools.font_atlas import bake
 
 
@@ -42,9 +43,11 @@ def build_lock(directory: Path):
         yield
 
 
-def own_build_dir(project, build: Path, platform: str, clean: bool):
+def own_build_dir(project, build: Path, platform: str, clean: bool, dev=False):
     marker = build / ".ifscape-source.json"
     identity = {"project": str(project.path), "id":project.id, "platform":platform}
+    if dev:
+        identity["dev"] = True
     if (build == ROOT or build in ROOT.parents or build == project.path or build in project.path.parents
             or build.is_relative_to(project.path / "assets") or build.is_relative_to(project.path / "scenes")
             or build.is_relative_to(project.path / "src") or (build / ".git").exists()):
@@ -100,7 +103,7 @@ def check_output(path: Path):
     return info
 
 
-def resources(root: Path, prefix: str):
+def resources(root: Path, prefix: str, *, code=False):
     if not root.is_dir():
         return
     # Walk each component once. A link needs canonical-path verification;
@@ -113,8 +116,11 @@ def resources(root: Path, prefix: str):
         folder, parent = stack.pop()
         with os.scandir(folder) as entries:
             for item in entries:
-                if item.name.startswith(".") or item.name == "__pycache__":
+                if (item.name.startswith(".") and not code) or item.name in (".git", "__pycache__"):
                     continue
+                if item.name.lower().endswith((".iffeedback", ".iffeedback.json")) or (
+                        prefix in ("assets", "scenes") and item.name.lower() == "feedback" and item.is_dir()):
+                    raise ValueError(f"Move personal playtest feedback outside project resources: {item.path}")
                 name = parent + "/" + item.name
                 info = item.stat(follow_symlinks=False)
                 if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
@@ -186,7 +192,7 @@ def web_data(data: Path, binary: Path, entries: list, work: dict):
     work["dataPacked"] = True
 
 
-def stage(project, build: Path, platform: str):
+def stage(project, build: Path, platform: str, *, dev=False, receipt=None):
     binary = build / "bin"
     check_output(binary)
     binary.mkdir(exist_ok=True)
@@ -200,6 +206,8 @@ def stage(project, build: Path, platform: str):
                          (ROOT/"engine/assets","engine")]:
         mapping.update(sorted(resources(root, prefix)))
     generated = {"engine/font.png", "engine/font.json"}
+    if dev:
+        generated.update({"engine/playtest.json", "engine/playtest/font.png", "engine/playtest/font.json"})
     removed, sizes = prune(data, mapping.keys() | generated)
     changed, entries = [], []
     work = {"files": len(mapping) + len(generated), "removed": len(removed), "deleted": removed[:20],
@@ -220,11 +228,28 @@ def stage(project, build: Path, platform: str):
         entries.append([rel, sizes[rel], digest])
     cache = build / ".ifscape-glyphs"
     check_output(cache)
+    if dev or receipt is not None:
+        source_hashes = {k: h for k, _, h in entries if not k.startswith("engine/")}
+        inputs = {}
+        versions = identity.identify(project, source_hashes, inputs=inputs)
+        if dev:
+            write_changed(data / "engine/playtest.json", identity.encode(versions).decode("utf-8"))
+    # Adding controls must not move game glyphs inside the texture. Even tiny
+    # UV changes can change text coverage in a saved, otherwise identical PNG.
     bake(project.path, data/"engine", cache, mapping, work)
+    if dev:
+        sources = ROOT / "engine/src/playtest"
+        controls_cache = build / ".ifscape-panel-glyphs"
+        check_output(controls_cache)
+        controls = {"playtest/" + f.name: f for f in sources.glob("*.cpp")}
+        work["panel"] = {}
+        bake(sources, data/"engine/playtest", controls_cache, controls, work["panel"])
     work.update(copied=len(changed), updated=changed[:20])
     for name in generated:
         target = data / name
         entries.append([name, target.stat().st_size, sha256(target)])
+    if receipt is not None:
+        receipt.update(versions=versions, files=entries, inputs=inputs)
     if platform=="web":
         check_output(binary/"index.html")
         shell = (ROOT/"engine/web/index.html").read_text(encoding="utf-8")
@@ -262,7 +287,7 @@ def compile_targets(directory, platform, definitions, jobs, prepared, fresh, log
             "links": sorted(Path(p).name for p in changed if p.endswith((".exe", "game.js")))}
 
 
-def engine_build(directory, platform, jobs, prepared, log):
+def engine_build(directory, platform, jobs, prepared, log, dev, inputs):
     marker = directory / ".ifscape-engine"
     check_output(directory.parent)
     check_output(directory)
@@ -270,28 +295,34 @@ def engine_build(directory, platform, jobs, prepared, log):
         raise ValueError(f"Unmanaged engine cache: {directory}")
     directory.mkdir(parents=True, exist_ok=True)
     write_changed(marker, platform + "\n")
+    engine_inputs = {k: v for k, v in inputs.items() if not k.startswith("project/")}
+    key = identity.recovery_key(None, directory, engine_inputs)
     refresh = needs_reconfigure(directory) or ((directory / "CMakeCache.txt").exists()
                                                 and not (directory / "IfscapeTargets.cmake").exists())
     result = compile_targets(directory, platform,
-                             ["-DIFSCAPE_EXPORT_ENGINE=ON", "-DIFSCAPE_PROJECT=", "-DIFSCAPE_TESTS=OFF"],
+                             ["-DIFSCAPE_EXPORT_ENGINE=ON", "-DIFSCAPE_PROJECT=", "-DIFSCAPE_TESTS=OFF",
+                              "-DIFSCAPE_RECOVERY=" + key,
+                              "-DIFSCAPE_DEV=" + ("ON" if dev else "OFF")],
                              jobs, prepared, refresh, log)
     write_changed(directory / ".ifscape-version", VERSION + "\n")
+    identity.record_inputs(directory, engine_inputs, key, bool(result["compiled"]))
     return result
 
 
-def build_player(project, build, platform, jobs, tests, clean, log):
+def build_player(project, build, platform, jobs, tests, clean, log, dev):
     pending = build / ".ifscape-incomplete"
     pending.write_text(f"pid={os.getpid()}\n", encoding="ascii")
     start = time.perf_counter()
-    work = {"resources": stage(project, build, platform)}
+    receipt = {}
+    work = {"resources": stage(project, build, platform, dev=dev, receipt=receipt), "dev": dev}
     work["stageMs"] = round((time.perf_counter() - start) * 1000, 2)
     # Explicit batch paths and --clean get a self-contained build. The ordinary
     # daily cache is shared only within one engine checkout and target platform.
     isolated = build / ".ifscape-isolated"
     if clean:
         write_changed(isolated, "clean\n")
-    shared = build == project.build_dir(platform, None) and not isolated.exists()
-    engine = ROOT / "build/.engine" / platform if shared else None
+    shared = build == project.build_dir(platform, None, dev) and not isolated.exists()
+    engine = ROOT / "build/.engine" / (platform + ("-dev" if dev else "")) if shared else None
     start = time.perf_counter()
     cache = build / ".ifscape-vc.json"
     check_output(cache)
@@ -299,10 +330,13 @@ def build_player(project, build, platform, jobs, tests, clean, log):
     work["environmentMs"] = round((time.perf_counter() - start) * 1000, 2)
     with (build_lock(engine) if shared else nullcontext()):
         if engine:
-            work["engine"] = engine_build(engine, platform, jobs, prepared, log)
+            work["engine"] = engine_build(engine, platform, jobs, prepared, log, dev, receipt["inputs"])
+        key = identity.recovery_key(project, build, receipt["inputs"], platform)
         definitions = [
+            "-DIFSCAPE_RECOVERY=" + key,
             "-DIFSCAPE_PROJECT=" + project.path.as_posix(),
             "-DIFSCAPE_PROBE_ONLY=OFF", "-DIFSCAPE_EXPORT_ENGINE=OFF",
+            "-DIFSCAPE_DEV=" + ("ON" if dev else "OFF"),
             "-DIFSCAPE_ENGINE_CACHE=" + (engine.as_posix() if engine else ""),
             "-DIFSCAPE_TESTS=" + ("ON" if tests else "OFF"),
         ]
@@ -310,21 +344,26 @@ def build_player(project, build, platform, jobs, tests, clean, log):
                                           needs_reconfigure(build), log)
     if tests:
         subprocess.run([str(build / "core_tests.exe")], check=True, stdout=log, stderr=subprocess.STDOUT)
+    rebuilt = bool(work["targets"]["links"] or work["targets"]["compiled"] or work.get("engine", {}).get("compiled"))
+    if rebuilt:
+        if identity.identify(project) != receipt["versions"]:
+            raise ValueError("Project or engine changed while compiling. Build again.")
+    identity.record(project, build, platform, **receipt, key=key, rebuilt=rebuilt)
     write_json(build / ".ifscape-work.json", work)
     write_changed(build / ".ifscape-version", VERSION + "\n")
     pending.unlink()
 
 
-def build_project(project, build, platform, *, jobs=None, tests=False, clean=False, quiet=False):
+def build_project(project, build, platform, *, jobs=None, tests=False, clean=False, quiet=False, dev=False):
     # The Python CLI stays in one process. Only child tools write to this
     # private, automatically closed file, keeping --json to a single line.
     output = tempfile.TemporaryFile(dir=scratch_dir()) if quiet else nullcontext(sys.stderr)
     with output as log:
         try:
             with build_lock(build):
-                own_build_dir(project, build, platform, clean)
+                own_build_dir(project, build, platform, clean, dev)
                 build_player(project, build, platform, jobs or min(8, os.cpu_count() or 4),
-                             tests and platform == "windows", clean, log)
+                             tests and platform == "windows", clean, log, dev)
         except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError, KeyError) as exc:
             detail = ""
             if quiet:

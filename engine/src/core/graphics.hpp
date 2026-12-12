@@ -9,12 +9,21 @@ struct Viewport {
     Vec2 map(Vec2 screen,int logicalWidth,int logicalHeight) const;
 };
 
+#ifdef IFSCAPE_DEV
+// Empty id means no selectable entity. Coordinates are logical, top-left.
+struct Pick { std::string id; Rect bounds; };
+#endif
+
 // The simulation does not need a window, a GPU, or a renderer to exist.
 struct Graphics {
     virtual ~Graphics() = default;
     virtual void prepare(const Context& ctx,const Json& preload) = 0;
     virtual void draw(const Context& ctx,int width,int height,bool finish) = 0;
     virtual Bytes capture() const = 0;
+#ifdef IFSCAPE_DEV
+    virtual Pick pick(const Context&,Vec2,int,int) { return {}; }
+    virtual void reviewImage(bool,const Bytes&) {}
+#endif
     virtual Json stats() const = 0;
     virtual int drawCalls() const = 0;
 };

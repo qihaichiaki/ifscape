@@ -15,6 +15,7 @@ def register(command):
     sub=command("live","Inspect or advance one running Windows player. Use --start to open it.")
     sub.add_argument("directory",metavar="PROJECT")
     sub.add_argument("--build-dir")
+    sub.add_argument("--dev",action="store_true",help="Use a development player with in-game feedback")
     sub.add_argument("--start",action="store_true",help="Create a new local player with isolated saves")
     sub.add_argument("--hidden",action="store_true",help="Start with a hidden GLFW window")
     sub.add_argument("--paused",action="store_true",help="Start at frame zero and wait for control operations")
@@ -94,7 +95,7 @@ def current_project(args):
     if not args.start:
         source = Project.locate(args.directory)
         candidates = ([Path(args.build_dir).expanduser().resolve()] if args.build_dir else
-                      (p.parent for p in (ROOT / "build").glob("*/windows/.ifscape-source.json")))
+                      (p.parent for p in (ROOT / "build").glob("*/windows*/.ifscape-source.json")))
         matches = []
         for directory in candidates:
             try:
@@ -104,7 +105,7 @@ def current_project(args):
                     continue
                 name = check_id(owner.get("id"))
                 project = Project(source, {"id":name})
-                if directory != project.build_dir("windows", args.build_dir):
+                if directory != project.build_dir("windows", args.build_dir, args.dev):
                     continue
                 current = read_object(directory / "live/current.json")
                 if alive(current.get("pid")):
@@ -127,7 +128,7 @@ def control(args):
         raise Problem("usage","Check --timeout. Use --hidden, --paused and --no-build only with --start.")
     project=current_project(args)
     steps=steps_for(args,project)
-    directory=project.build_dir("windows",args.build_dir)
+    directory=project.build_dir("windows",args.build_dir,args.dev)
     sessions=directory/"live"
     current=sessions/"current.json"
     record=read_object(current) if current.exists() else {}
@@ -140,7 +141,7 @@ def control(args):
     if not args.start and not active:
         raise Problem("not_open","No live player. Start one using --start.")
     binary=build(project,"windows",directory,clean=False,no_build=not args.start or args.no_build,
-                 quiet=args.json,existing_session=not args.start)
+                 quiet=args.json,existing_session=not args.start,dev=args.dev)
     deadline=time.monotonic()+args.timeout
     if args.start:
         token=uuid.uuid4().hex

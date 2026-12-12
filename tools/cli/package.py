@@ -67,9 +67,9 @@ def _archive(source: Path, archive: Path, files: dict) -> None:
             raise Problem("invalid_archive", f"CRC check failed for {bad}")
 
 
-def package(project: Project, platform: str, binary: Path, dest: Path) -> dict:
+def package(project: Project, platform: str, binary: Path, dest: Path, *, dev=False) -> dict:
     dest = dest.resolve()
-    stem = f"{project.id}-{platform}"
+    stem = f"{project.id}-dev-{platform}" if dev else f"{project.id}-{platform}"
     if project.path.is_relative_to(dest / stem):
         raise Problem("overlap", "Release output must not overlap project inputs.")
     licenses = ROOT / "LICENSES"

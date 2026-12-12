@@ -35,6 +35,10 @@ using Framebuffer=Object<Kind::Framebuffer>;
 class Program {
 public:
     Program(Assets& assets,const std::string& vertex,const std::string& fragment);
+#ifdef IFSCAPE_DEV
+    enum class PickShader { Sprite,Mesh };
+    Program(const Program& base,PickShader kind);
+#endif
     void use() const { glUseProgram(name_.id()); }
     GLint location(const char* key);
     void set(const char* key,int value);
@@ -44,9 +48,21 @@ public:
     void set(const char* key,Vec4 value);
     void set(const char* key,const Mat4& value);
 private:
+    void link(const std::string& vertex,const std::string& fragment);
+#ifdef IFSCAPE_DEV
+    std::string vertexSource_;
+#endif
     Object<Kind::Program> name_;
     std::map<std::string,GLint,std::less<>> locations_;
 };
+
+#ifdef IFSCAPE_DEV
+// The same entity can have several primitives and a sprite.
+struct PickPalette {
+    std::map<const Mesh*,Vec3> meshes;
+    std::map<const Sprite*,Vec3> sprites;
+};
+#endif
 
 struct Texture {
     Image image;
@@ -61,6 +77,9 @@ public:
     explicit Textures(Assets& store);
     const Texture& get(const std::string& path,bool repeat=false);
     const Texture& embedded(const std::string& key,std::span<const uint8_t> bytes,bool repeat=true);
+#ifdef IFSCAPE_DEV
+    void reviewImage(bool after,const Bytes& png);
+#endif
     const Texture& white() const { return white_; }
     size_t count() const { return cache_.size()+1; }
     size_t bytes() const;

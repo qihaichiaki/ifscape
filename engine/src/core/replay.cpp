@@ -48,8 +48,9 @@ bool compare(const Json& state,const Json& op,Json& result) {
     if (op.contains("lte")) return n<=op.at("lte").get<double>();
     throw std::invalid_argument("missing comparison");
 }
-#ifdef __EMSCRIPTEN__
-std::string dataUrl(const Bytes& png) {
+#if defined(__EMSCRIPTEN__) || defined(IFSCAPE_DEV)
+} // namespace
+std::string pngUrl(const Bytes& png) {
     static constexpr char digits[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     std::string encoded="data:image/png;base64,";
     encoded.reserve(24+(png.size()+2)/3*4);
@@ -61,6 +62,7 @@ std::string dataUrl(const Bytes& png) {
     }
     return encoded;
 }
+namespace {
 #endif
 int count(const Json& step,const char* key) {
     if (!step.at(key).is_number_integer()) throw std::invalid_argument("integer frame count expected");
@@ -126,6 +128,9 @@ void Runtime::apply(const Json& step,Json& report,const fs::path& output) {
         start(step.at("path").get<std::string>(),c.seed);
     } else if (op=="pause") {
         paused_=step.at("value").get<bool>();
+#ifdef IFSCAPE_DEV
+        if (!paused_ && playtest_ && playtest_->opened()) playtest_->resume();
+#endif
     } else if (op=="assert") {
         Json result;
         bool ok=compare(inspect(),step,result);
@@ -144,12 +149,18 @@ void Runtime::apply(const Json& step,Json& report,const fs::path& output) {
         report["snapshots"].push_back({{"name",step.value("name","snapshot")},{"frame",c.frame},{"state",inspect()}});
     } else if (op=="capture") {
         const auto name=step.at("name").get<std::string>();
-        present(true);
+        if (step.value("gameOnly",false)) {
+            if (!live_->graphics) throw std::runtime_error("capture needs a renderer");
+            c.ui.clear();
+            live_->game->draw(c);
+            gameplay("draw");
+            live_->graphics->draw(c,width_,height_,true);
+        } else present(true);
         auto png=live_->graphics->capture();
         if (png.empty()) throw std::runtime_error("empty framebuffer capture");
         Json item={{"frame",c.frame},{"name",name},{"bytes",png.size()}};
 #ifdef __EMSCRIPTEN__
-        item["dataUrl"]=dataUrl(png);
+        item["dataUrl"]=pngUrl(png);
 #else
         const auto file=output/(name+".png");
         writeBytes(file,png);
