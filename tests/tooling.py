@@ -33,11 +33,13 @@ def regenerate(name):
     project = ROOT / "games" / name
     target = project / "assets"
     paths = sorted(p for p in target.rglob("*") if p.is_file() and not p.name.startswith(".")
-                   and (name != "tide" or p.suffix in (".png", ".wav")))
+                   and (name == "vale" or p.suffix in (".png", ".wav", ".glb", ".ico")))
     flags = ["--check"]
     if name == "vale":
         paths.append(project / "scenes/main.json")
         flags.append("--scene")
+    if name == "tidal":
+        paths.append(project / "scenes/garden.json")
     start = time.perf_counter()
     result = subprocess.run([sys.executable, str(project / "art/generate.py"), *flags],
                             cwd=ROOT, capture_output=True, encoding="utf-8", timeout=300)
@@ -64,7 +66,8 @@ def main():
     require(outcome.wasSuccessful() and outcome.testsRun > 0 and outcome.testsRun == len(outcome.passed),
             "Some CLI tests failed or were skipped")
     result.update(cli={"tests": outcome.testsRun, "passed": outcome.passed},
-                  art={name: regenerate(name) for name in GAMES}, finishedUtc=now(), ok=outcome.wasSuccessful())
+                  art={name: regenerate(name) for name in (*GAMES, "skyway", "tidal")},
+                  finishedUtc=now(), ok=outcome.wasSuccessful())
     write_json(args.reports / "tooling.json", result)
 
 

@@ -1,41 +1,46 @@
 # Ifscape Engine · 若境引擎
 
-**v0.1.2 开发里程碑　·　Windows x64 / WebGL 2　·　C++20**
+**v0.2.0 共创　·　Windows x64 / WebGL 2　·　C++20 / Lua 5.5.1**
 
-本次更新包括[增量构建、资源同步和数据重载](docs/ITERATION.md)。本页中的已发行合集与旧版验收资料仍为 v0.1.1，下一次正式本地导出为 v0.2.0。
+若境让玩家在游戏中指出想改的地方，让开发者用同一段输入核对修改。两端共用代码、脚本和素材。工程可以只写 C++、只写 Lua，或把两者用在同一场景里。
 
-若境是面向 AI 开发者的游戏引擎。游戏用 C++ 写玩法、JSON 描述场景与配置、标准格式存放素材。Windows 原生程序和浏览器里的 WebAssembly 运行同一套逻辑。修改前后可以重放同一段输入，查看游戏状态和实际画面差异。
+[玩家批注指南](docs/FEEDBACK.md)　·　[接手一条反馈](docs/FEEDBACK_CLI.md)　·　[脚本热重载](docs/SCRIPTING.md)　·　[开发与交接](AGENTS.md)
 
-[开始开发](AGENTS.md)　·　[操作指南](tools/showcase/PLAY.md)　·　[离线实机对照](reports/v0.1.1/index.html)　·　[验收报告](reports/v0.1.1/ACCEPTANCE.md)　·　[性能与资源](reports/v0.1.1/PERFORMANCE.md)
+## 直接试玩共创
 
-![Windows 合集启动器，两张封面均来自游戏实机帧](reports/v0.1.1/launcher-windows.png)
+下表链接到本机交付目录。使用 ZIP 时，先完整解压后打开游戏。Windows 需要 x64 和 OpenGL 3.3 Core 驱动。开发体验版使用临时存档，退出时清空。普通版不带反馈面板和自动录制。
 
-本次维护修复独立验收确认的六项缺陷。已有游戏先去掉 `--no-build`，各平台重新构建一次。游戏源码、场景和存档格式无需迁移。见 [缺陷与回归证据](reports/v0.1.1/FIXES.md) 和 [旧版验收](ACCEPTANCE.md)。
+| 游戏 | 开发体验版 | 普通版 | 第一次可以这样玩 |
+|---|---|---|---|
+| [云笺驿站](games/skyway/README.md) · 2D 纯 Lua | [启动飞艇](dist/v0.2.0/skyway-dev-windows/skyway.exe) | [送信](dist/v0.2.0/skyway-windows/skyway.exe) | 按住右方向键穿过风环，观察第一封信的投递。用 WASD 转向，R 重飞 |
+| [潮汐花园](games/tidal/README.md) · 3D 混合玩法 | [启动花园](dist/v0.2.0/tidal-dev-windows/tidal.exe) | [解谜](dist/v0.2.0/tidal-windows/tidal.exe) | 按 1 或点花，观察相邻莲花的变化。H 提示，Z 撤销，五朵全开后按 Enter |
 
-## 直接游玩
+按 **F8** 停在想改的时刻。点一下对象，画框或箭头，写下想法，再点「保存反馈并继续」。**F7** 单步，**F6** 慢放或恢复常速。Windows 保存在 `%LOCALAPPDATA%\Ifscape\feedback`，浏览器下载一个 `.iffeedback.json` 文件。意见只留在本机。转交反馈时保留匹配的引擎和工程。
 
-**Windows**　在本机交付目录双击 [Ifscape.exe](dist/v0.1.1/Ifscape-v0.1.1-Windows/Ifscape.exe)。换电脑时，复制 [Windows 合集 ZIP](dist/v0.1.1/Ifscape-v0.1.1-Windows.zip) 并完整解压，保留 `covers`、`tide` 和 `vale`。需要 Windows x64 与支持 OpenGL 3.3 Core 的驱动。启动器可用鼠标、方向键与 Enter，或直接按 1、2。玩家不需要安装开发工具。
-
-**浏览器**　在已配好 Python 的本机双击 [Play-Web.cmd](Play-Web.cmd)。保持终端开启，Ctrl+C 停止。也可解压 [Web 合集 ZIP](dist/v0.1.1/Ifscape-v0.1.1-Web.zip)，把含 `index.html` 的整个目录放在静态 HTTP 服务器。首次按键或点击后启声。推荐桌面 Chrome 或 Edge、键盘和鼠标。
+**浏览器**　从引擎根目录选一条命令。使用桌面 Chrome 或 Edge，首次点击或按键后启声。保持终端开启，用 Ctrl+C 停止服务。普通版目录去掉 `-dev`。
 
 ```powershell
-python -m http.server 8174 --bind 127.0.0.1 --directory dist/v0.1.1/Ifscape-v0.1.1-Web
+python ifscape.py serve dist/v0.2.0/skyway-dev-web
+python ifscape.py serve dist/v0.2.0/tidal-dev-web
 ```
 
-打开 [本机体验页](http://127.0.0.1:8174/)。保留子目录层次与大小写，配置 `.wasm` 的 MIME 为 `application/wasm`。直接双击 HTML 游戏页可能被浏览器的本地文件策略拦截。浏览器存档按来源隔离，换端口也会切换存档。
+只有源码时，准备下文的开发依赖后执行 `python ifscape.py run skyway --dev` 或 `python ifscape.py run tidal -p web --dev`。已有项目保持原 ID，各平台先去掉 `--no-build` 构建一次。升级说明见[更新记录](CHANGELOG.md)。
 
-`dist/v0.1.1/` 是本版的本地发布目录。v0.1.0 原包仍在 `dist/`，两个版本的文件分开存放。源码 ZIP 和 Git 仓库不重复内嵌二进制发行包。只有源码时，请使用下面的构建命令，或将单独交付的合集 ZIP 解压到上面的同名目录。
+## 经典合集和外部项目
 
-**转交项目**　开发者可取 [完整源码 ZIP](dist/v0.1.1/Ifscape-v0.1.1-Source.zip) 和可选的 [开发依赖 ZIP](dist/v0.1.1/Ifscape-v0.1.1-DevKit-win64-py314.zip)。只想看结果时，解压 [离线实机报告 ZIP](dist/v0.1.1/Ifscape-v0.1.1-Review.zip) 并打开 `index.html`。用 [SHA-256 清单](dist/v0.1.1/SHA256SUMS.txt) 核对全部十一份归档。
+双击 [Windows 合集](dist/v0.2.0/Ifscape-v0.2.0-Windows/Ifscape.exe) 或 [Play-Web.cmd](Play-Web.cmd)。另一台电脑可取 [Windows ZIP](dist/v0.2.0/Ifscape-v0.2.0-Windows.zip) 或 [Web ZIP](dist/v0.2.0/Ifscape-v0.2.0-Web.zip)。完整保留文件层次。网页游戏通过 HTTP 打开，Wasm 的 MIME 为 `application/wasm`。浏览器存档按来源隔离，换端口也会切换存档。
 
-| 游戏 | 玩法 | 键鼠 |
-|---|---|---|
-| [汐光游记 · Tidekeeper](games/tide/README.md) | 带小鳐鱼游过三片海域，找回九颗汐光珠，开启海月门 | WASD、方向键或按住左键游动。空格或右键冲刺，可穿过水母 |
-| [风铃谷 · Bells of the Vale](games/vale/README.md) | 帮狐狸信使拜访三座风塔，在云门按敲铃次序奏出旋律。另可寻找九片金羽 | WASD 移动，空格滑翔，E 交互，右键拖动环视，C 回正，数字 1 到 3 奏铃 |
+| 游戏 | 玩法和操作 |
+|---|---|
+| [汐光游记](games/tide/README.md) | 找回九颗汐光珠，开启海月门。Enter 开始，WASD、方向键或按住左键游动，空格或右键冲刺 |
+| [风铃谷](games/vale/README.md) | 拜访三座风塔，奏响云门旋律。Enter 开始，WASD 移动，空格滑翔，E 交互，右键环视，C 回正，数字 1 到 3 奏铃 |
+| 星灯回路 · [Windows 单包](dist/v0.2.0/lumenrelay-windows.zip) · [Web 单包](dist/v0.2.0/lumenrelay-web.zip) | 左键转镜，右键撤回，H 提示，数字 1 至 6 选关。由独立验收方制作，源码留在外部，本版用副本重建 |
 
-两款游戏均可按 Enter 开始、Esc 暂停、M 静音、Tab 显隐界面。更多操作见 [玩家手册](tools/showcase/PLAY.md)。
+## 本机交付和复查
 
-**外部兼容性项目**　《星灯回路》由独立验收方制作，新版提供[独立 Windows 包](dist/v0.1.1/lumenrelay-windows.zip)和[独立 Web 包](dist/v0.1.1/lumenrelay-web.zip)。两个合集继续包含汐光游记和风铃谷。星灯回路的源码留在外部项目，随包的原始说明保留创作时的版本号。双击 `lumenrelay.exe` 或执行 `python ifscape.py serve dist/v0.1.1/lumenrelay-web`。左键转镜，右键撤回，H 提示，数字 1 至 6 选关。
+- [开发自测报告](reports/v0.2.0/DEVELOPMENT.md)与[修改前后实机对照](reports/v0.2.0/COCREATION.html)包含脚本、反馈、性能及实验边界。三款旧项目见[跨端实机对照](reports/v0.2.0/index.html)。独立验收和用户试玩另行记录。
+- [源码 ZIP](dist/v0.2.0/Ifscape-v0.2.0-Source.zip)、[离线报告 ZIP](dist/v0.2.0/Ifscape-v0.2.0-Review.zip)、[SHA-256 清单](dist/v0.2.0/SHA256SUMS.txt)与平台包在 `dist/v0.2.0/`。解压离线报告后打开 `COCREATION.html` 或 `index.html`。同一工具链复用下方已校验的开发依赖。
+- 发行目录和本版报告仅随本机交付保留。Git 克隆或解压源码后可按[测试流程](docs/TESTING.md)复测。核对完整交付或另行导出见[离线复查](docs/EXPORT.md)。
 
 ## 从源码开始
 
@@ -77,9 +82,10 @@ python ifscape.py test firefly --json
 |---|---|
 | AI 接手、新建和修改游戏 | [AGENTS](AGENTS.md) · [共同记忆](memory/PROJECT.md) · [CLI](docs/CLI.md) · [C++ API](docs/API.md) |
 | 改数据、实时查看或录制 | [场景与回放](docs/CONTRACT.md) · [实时调试](docs/LIVE.md) |
-| 制作模型、动画、图集和声音 | [美术指南与钟摆教程](docs/ASSETS.md) · [实际教程截图](reports/v0.1.1/tutorial/windows-clicked.png) |
+| 编写玩法与核对反馈 | [Lua 接口](docs/SCRIPT_API.md) · [反馈文件与复验](docs/FEEDBACK_CLI.md) · [构建测量](docs/ITERATION.md) |
+| 制作模型、动画、图集和声音 | [美术指南与钟摆教程](docs/ASSETS.md) · [实际教程截图](reports/v0.2.0/tutorial/windows-clicked.png) |
 | 了解内核和选型 | [架构](ARCHITECTURE.md) · [决策](DECISIONS.md) · [依赖及许可](LICENSES/README.md) |
-| 跑测试、重建发布包 | [验证流程](docs/TESTING.md) · [验收报告](reports/v0.1.1/ACCEPTANCE.md) · [截图与测量](reports/v0.1.1/index.html) |
+| 跑测试、重建发布包 | [验证流程](docs/TESTING.md) · [正式导出](docs/EXPORT.md) · [玩法手册](tools/showcase/PLAY.md) |
 | 了解版本范围 | [更新记录](CHANGELOG.md) · [已知限制](KNOWN_ISSUES.md) · [开发状态](DEVELOPMENT_STATUS.md) · [后续计划](ROADMAP.md) |
 
 引擎、示例及其原创内容保留在本地。本次没有公开发布，项目自身的对外许可由所有者决定。

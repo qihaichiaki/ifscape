@@ -1,6 +1,6 @@
 # Ifscape Engine · AI 接手指南
 
-若境以 C++20、JSON 和可重放输入开发游戏。Windows 原生与浏览器共用逻辑和资源。人类体验请先看 [README](README.md)。
+若境以 C++20、Lua、JSON 和可重放输入开发游戏。Windows 原生与浏览器共用逻辑和资源。人类体验请先看 [README](README.md)。接手玩家意见先看[本地反馈流程](docs/FEEDBACK_CLI.md)，用匹配工程核实原始现场，保留玩家的原件和决定。
 
 ## 项目记忆与交接
 
@@ -10,7 +10,7 @@
 - **控制篇幅**　`memory/` 只放可随代码共享的简短 Markdown。每页标明日期和适用基线，区分用户决定、实测事实、建议与待验证项。覆盖过时状态，旧内容可从 Git 查回。技术取舍写 [DECISIONS](DECISIONS.md)，计划写 [ROADMAP](ROADMAP.md)，不在多处重复维护。不得写入聊天全文、私密信息、凭据、机器专属路径或逐轮测试输出。
 - **提交**　随相关工作提交有实质变化的文字记忆。提交前确认没有本地报告也能读懂当前状态和下一步，且暂存区未混入报告或其他人的改动。早期开发流水见 [历史记录](DEVELOPMENT_STATUS.md)。
 
-升级指南见[修复对照](reports/v0.1.1/FIXES.md)。切换版本后每个平台先普通 `build` 一次。已有游戏保留 ID 和数据，验证后再更换发行包。独立验收项目 `LumenRelay` 保持仓库外部，验证只用副本。发行物保留范围见下方「Git 与正式归档」。
+升级指南见[更新记录](CHANGELOG.md)。切换版本后每个平台先普通 `build` 一次。已有游戏保留 ID 和数据，验证后再更换发行包。独立验收项目 `LumenRelay` 保持仓库外部，验证只用副本。发行物保留范围见下方「Git 与正式归档」。
 
 ## 在这台机器上
 
@@ -42,7 +42,7 @@ $env:TMPDIR = $env:TEMP = $env:TMP = $job
 - **旧版收尾**　核对新包可独立使用、旧版标签和重建所需的外置项目及依赖可用后，在用户明确授权范围内逐项清理可重建的旧包与解压副本。仍用于回归对照的原包和唯一副本继续保留。v0.1.0 文件直接位于 `dist/` 根目录，逐项核对清单，禁止清空根目录。需要旧版时从对应标签在隔离目录重建，不能假定重建包与原包散列相同。
 - **两类报告均留本地**　开发自测在 `reports/local/<批次>/` 形成过程数据，需保留的正式开发报告放到 `reports/v<版本>/`。独立验收放在 `reviews/Ifscape-v<版本>-review/`。新报告连同摘要、清单、图片、日志和录像均不提交，不强制添加被忽略文件。历史上已跟踪的报告仍受 Git 管理，保持原样。
 - **Git 边界**　保留源码、必要素材与许可、生成脚本、通用测试与回放、文档及 `memory/`。将影响下一步的结论提炼到文字记忆。值得常规复测的最小用例转入 `tests/` 或项目测试目录。提交前检查文件清单、二进制大小和用途。
-- **发布流程过渡**　下个新版本正式导出前，先处理 [开发交接](memory/DEVELOPER.md) 记录的本地证据导出问题。保留原图与校验，禁止为跑通导出临时提交报告。旧版复现沿用对应标签的流程，在副本中进行。
+- **发布流程**　v0.2.0 起按[本地导出流程](docs/EXPORT.md)指定同批开发报告、发行目录和共享依赖。保留原图与校验，禁止为跑通导出临时提交报告。旧版复现沿用对应标签的流程，在副本中进行。
 - **本地发行**　沿用仓库内 `dist/v<版本>/` 归档平台包、源码包、完整离线验收包（报告、原图与数据）、清单和 SHA-256。保持版本化文件名。相同工具链的离线依赖按工具链版本与内容散列复用，记录位置和校验值，确保可离线恢复。
 - **本地保留**　新版本的正式开发报告、独立验收和发行包不放入源码包，不纳入临时清理。全新克隆不会带回这些文件。重建或替换工作区前，先核对并保留本地唯一副本。
 - **交付检查**　发布前核对清单和散列，独立解压验证启动、回放、离线报告链接与图片，确认交付物脱离临时目录仍可用。归档核验通过后再清理本批暂存副本。未完成时保留必需输入并在交接记录中写明位置及下次清理条件。
@@ -53,13 +53,13 @@ $env:TMPDIR = $env:TEMP = $env:TMP = $job
 |---|---|
 | [公共头文件](engine/include/ifscape/ifscape.hpp) | 游戏只需要的 API、默认字段和单位 |
 | [engine/src](engine/src/) | `core` 世界与会话、`physics`、`audio`、`render`、`platform`。共享 GLSL 在 `engine/assets/shaders` |
-| [games](games/) | `tide` 是 2D、`vale` 是 3D。每个项目自带游戏逻辑、数据、素材、制作脚本与测试 |
-| [templates](templates/) | [2D 收集](templates/2d/src/game.cpp) 和 [3D 点灯](templates/3d/src/game.cpp) 最小项目 |
+| [games](games/) | `tide` 与 `vale` 是 C++ 示例。[云笺驿站](games/skyway/) 是纯 Lua，[潮汐花园](games/tidal/) 混用 C++ 和 Lua |
+| [templates](templates/) | [2D 收集](templates/2d/src/game.cpp)、[3D 点灯](templates/3d/src/game.cpp) 和 [Lua 节拍接力](templates/lua/README.md) |
 | [tools](tools/) | CLI、CMake 调度、离线依赖、字形、程序化建模、启动器和打包 |
 | [tests](tests/) · [记忆](memory/PROJECT.md) | 可复用的测试与跨会话交接。开发报告放在 `reports/`，独立验收放在 `reviews/` |
 | `third_party/` · `LICENSES/` | 随库依赖与授权。`.tools/`、`.deps/`、`build/`、`dist/` 是本地生成目录 |
 
-CMake 一次链接一个 `ifscape_game`，由游戏实现 `ifscape::createGame()`。平台层宿主驱动 `Runtime`，当前 `Session` 持有世界、游戏对象、物理和资源。核心不引用项目 ID、剧情或胜利规则。详见 [ARCHITECTURE](ARCHITECTURE.md) 和 [DECISIONS](DECISIONS.md)。
+CMake 一次链接一个 `ifscape_game`。有 C++ 源文件时由游戏实现 `ifscape::createGame()`，纯脚本项目使用引擎提供的空对象。平台层宿主驱动 `Runtime`，当前 `Session` 持有世界、游戏对象、脚本、物理和资源。核心不引用项目 ID、剧情或胜利规则。详见 [ARCHITECTURE](ARCHITECTURE.md) 和 [DECISIONS](DECISIONS.md)。
 
 ## 快速开始和常用命令
 
@@ -84,7 +84,7 @@ python ifscape.py benchmark vale --script shortcut.json --render --frames 600 --
 
 1. `python ifscape.py new garden --template 3d --title "小园"`。纯 ID 放在 `games/`，外置项目可用 `python ifscape.py new "$gamesRoot/小园" --id garden --template 3d`，其中 `$gamesRoot` 由调用者指定。后续以 ID 或目录调用。每个项目使用独立 ID 以隔离存档和构建。
 2. 在 `game.json` 设设计宽高、入口场景、种子、参数和预加载文件。`scenes/*.json` 定义相机、光照、平铺预制体与实体。场景实体用数组，`inspect` 输出用 ID 索引。格式见 [CONTRACT](docs/CONTRACT.md)。
-3. 在 `src/*.cpp` 实现 `Game::start/update/afterPhysics/draw/stop`。每步 1/60 秒，`update` 处理输入和速度，`afterPhysics` 读接触和更新任务，`draw` 仅提交 UI，可能重复调用或被跳过。用 `ctx.world.get/find/create/destroy` 改对象，`ctx.state` 暴露目标与进度，`ctx.random` 产生可重现的随机数。见 [有可编译例子的 API 指南](docs/API.md)。
+3. 在 `src/*.cpp` 或 `game.json` 指定的 Lua 入口实现 `start/update/afterPhysics/draw/stop`。每步 1/60 秒，`update` 处理输入和速度，`afterPhysics` 读接触和更新任务，`draw` 仅提交 UI，可能重复调用或被跳过。用 `ctx.state` 暴露目标与进度，`state.entities[id]` 关联可拾取对象。见 [C++ API](docs/API.md)、[Lua API](docs/SCRIPT_API.md)与[热重载](docs/SCRIPTING.md)。
 4. `art/` 保留生成代码，`assets/` 存 PNG、GLB / glTF、WAV 等成品。`asset model` 检查模型，`asset unpack` 拆出 glTF，`asset atlas` 生成图集。用 [共享几何与骨骼工具](tools/ifscape_art/) 制作素材，记录来源及许可。见 [ASSETS](docs/ASSETS.md)。
 5. 用真实输入替换模板的 `tests/*.json`。给初始、过程中断、胜败和重开各留可断言状态。在 `README.md` 写下操作、目标和资源制作命令。
 
@@ -103,4 +103,4 @@ python ifscape.py benchmark vale --script shortcut.json --render --frames 600 --
 - Web 空白时先检查是否通过 HTTP、Wasm MIME、资源大小写和 WebGL 2。首次手势前没有音乐。浏览器存档随来源变化。
 - 中文缺字时将字符写入 `assets/glyphs.txt` 后重新构建。`--set` 在启动后执行，已经复制到成员的启动参数要改数据再重载。
 - 构建归属不符时换空 `--build-dir`。打包目录有本地修改时换 `--dest`。不要清理无关目录。关闭 `live` 后再链接同名程序。
-- 当前为单机桌面键鼠、小型场景、基础碰撞体和单个方向光。完整范围见 [KNOWN_ISSUES](KNOWN_ISSUES.md)，结果见 [ACCEPTANCE](reports/v0.1.1/ACCEPTANCE.md)，后续方向见 [ROADMAP](ROADMAP.md)。
+- 当前为单机桌面键鼠、小型场景、基础碰撞体和单个方向光。完整范围见 [KNOWN_ISSUES](KNOWN_ISSUES.md)，结果见[开发交接](memory/DEVELOPER.md)，后续方向见 [ROADMAP](ROADMAP.md)。

@@ -82,6 +82,7 @@ def cross(name, project, folder, target, path, pair, temp):
     diff = float(np.abs(rgb(snapshot) - rgb(shot)).mean())
     require(diff < 3, f"Playback image differs for {name}, {diff}")
     return {"ticks": script["recordedTicks"], "operations": len(script["steps"]) - 1,
+            "scriptSha256": hashlib.sha256(path.read_bytes()).hexdigest(),
             "script": path.name, "bytes": path.stat().st_size, "state": stats,
             "meanRGB": round(diff, 6), "originalSHA256": hashlib.sha256(snapshot).hexdigest(),
             "replaySHA256": hashlib.sha256(shot).hexdigest(), "released": result["released"]}
@@ -95,7 +96,8 @@ def main():
     args = parser.parse_args()
     traces = args.reports.resolve() / "traces"
     traces.mkdir(parents=True, exist_ok=True)
-    summary = {"version": VERSION, "startedUtc": now(), "results": {}}
+    # --build is useful for iteration, but has no release archive to attest.
+    summary = {"version": VERSION, "startedUtc": now(), "packages": {}, "results": {}}
     with tempfile.TemporaryDirectory(prefix="recordings-", dir=scratch_dir()) as location:
         tmp = Path(location)
         for name in GAMES:
@@ -105,8 +107,9 @@ def main():
                 if args.build:
                     bins[platform] = (args.build / name / platform / "bin").resolve()
                 else:
-                    bins[platform] = tmp / f"{name}-{platform}"
-                    extract(args.dist, f"{name}-{platform}", bins[platform])
+                    stem = f"{name}-{platform}"
+                    bins[platform] = tmp / stem
+                    summary["packages"][stem] = extract(args.dist, stem, bins[platform])
             for source, target, recorder in (("windows", "web", record_native), ("web", "windows", record_web)):
                 path = tmp / f"{name}-{source}.json"
                 actual = recorder(name, bins[source], path)

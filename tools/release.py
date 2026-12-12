@@ -1,4 +1,4 @@
-"""Build and package Ifscape's two games locally, or assemble the verified showcase."""
+"""Build and package Ifscape's games locally, or assemble the verified showcase."""
 from __future__ import annotations
 
 import argparse
@@ -30,16 +30,47 @@ def ready(path):
     return not path.exists() or not any(path.iterdir())
 
 
+def revision():
+    try:
+        return subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT,
+                                       stderr=subprocess.DEVNULL, text=True).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
+
+
+def build_examples(args):
+    """The ordinary and feedback players are separate programs and separate archives."""
+    projects = [Project.load(str(ROOT / "games" / name)) for name in ("skyway", "tidal")]
+    report = {"version": VERSION, "revision": revision(), "packages": {}, "validation": {}}
+    for game in projects:
+        result = validate(game)
+        if not result["ok"]:
+            raise Problem("validation", game.id, issues=result["issues"])
+        report["validation"][game.id] = result
+        if args.fresh and not ready(args.work / game.id):
+            raise Problem("nonempty", "Use --work without existing example build directories.")
+    for game in projects:
+        for host in PLATFORMS:
+            for dev in (False, True):
+                location = args.work / game.id / (host + ("-dev" if dev else ""))
+                stem = game.id + ("-dev-" if dev else "-") + host
+                empty = ready(location)
+                print("Building", stem, flush=True)
+                start = time.perf_counter()
+                binary = build(game, host, location, clean=False, no_build=False, quiet=True, jobs=args.jobs, dev=dev)
+                seconds = round(time.perf_counter() - start, 3)
+                archive = package(game, host, binary, args.dest, dev=dev)
+                report["packages"][stem] = {**summary(archive), "dev": dev, "emptyBuildDirectory": empty,
+                                            "buildSeconds": seconds}
+    report.update(ok=True, finishedUtc=datetime.now(timezone.utc).isoformat(timespec="seconds"))
+    write_json(args.reports / "examples/build.json", report)
+
+
 def build_games(args):
     """Record actual build conditions. --fresh refuses a nonempty target."""
     if args.fresh and not ready(args.work):
         raise Problem("nonempty", "Use --work with a new or empty build directory for a fresh build.")
-    report = {"version": VERSION, "builds": [], "launcher": {}}
-    try:
-        report["revision"] = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT,
-                                                     stderr=subprocess.DEVNULL, text=True).strip()
-    except (OSError, subprocess.CalledProcessError):
-        report["revision"] = None
+    report = {"version": VERSION, "builds": [], "launcher": {}, "revision": revision()}
     for name in GAMES:
         game = Project.load(str(ROOT / "games" / name))
         review = validate(game)
@@ -114,7 +145,7 @@ def collect(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("build", "collect"))
+    parser.add_argument("action", choices=("build", "examples", "collect"))
     parser.add_argument("--work", type=Path, default=ROOT / f"build/release-{VERSION}")
     parser.add_argument("--dest", type=Path, default=DIST)
     parser.add_argument("--jobs", type=int, default=8)
@@ -127,6 +158,8 @@ def main():
         parser.error("expected a positive job count")
     if args.action == "build":
         build_games(args)
+    elif args.action == "examples":
+        build_examples(args)
     else:
         collect(args)
 

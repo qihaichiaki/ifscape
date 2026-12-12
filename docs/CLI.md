@@ -130,12 +130,12 @@ PNG 模式按像素比较相同尺寸的 RGB，报告变化像素数、平均通
 ## 本地交付与回归
 
 ```powershell
-python ifscape.py package comet --platform windows --json
-python ifscape.py package comet --platform web --json
+python ifscape.py package comet --platform windows --dest "$job/dist" --json
+python ifscape.py package comet --platform web --dest "$job/dist" --json
 python -m unittest discover -s tests/cli -v
 python tests/cli/integration.py --template 2d --platform both
 ```
 
-`dist/v0.1.1/<id>-<platform>/` 含独立运行文件、许可说明和项目自带的 README。解压同名 ZIP 后，Windows 直接运行 exe，Web 用普通静态 HTTP 服务器提供整个目录。每次打包都会校验 ZIP 并写出旁边的 `.manifest.json`。默认保留人手改过的包，此时请用 `--dest` 另选输出目录。
+按 [AGENTS](../AGENTS.md) 初始化一次性批次。输出目录下的 `<id>-<platform>/` 含独立运行文件、许可说明和项目自带的 README。开发版目录名带 `-dev`，另附 `PLAYTEST.md`。解压同名 ZIP 后，Windows 直接运行 exe，Web 用普通静态 HTTP 服务器提供整个目录。每次打包都会校验 ZIP 并写出旁边的 `.manifest.json`。正式目录为 `dist/v0.2.0/`，试打包请另传 `--dest`。
 
-单元测试无需编译器。可选集成测试会在独立临时目录新建项目、干净编译、检查真实截图与故意失败的断言、打包、解压、再次执行回放。省略 `--template` 和 `--platform` 即覆盖两个模板与两个平台。详细证据保存在 `reports/local/cli-integration/` 或 `--out` 指定的目录。可加 `--summary-dir reports/local/template-summary` 单独导出精简结果和解包后的原始截图。参见[本版本模板报告](../reports/v0.1.1/templates/summary.json)。
+单元测试无需编译器。可选集成测试会在独立临时目录新建项目、干净编译、检查真实截图与故意失败的断言、打包、解压、再次执行回放。省略 `--template` 和 `--platform` 即覆盖两个 C++ 模板与两个平台。详细证据保存在 `reports/local/cli-integration/` 或 `--out` 指定的目录。可加 `--summary-dir reports/local/template-summary` 单独导出精简结果和解包后的原始截图。Lua 模板与组合测试见[脚本复测](SCRIPTING.md)。

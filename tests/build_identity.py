@@ -254,7 +254,7 @@ def main():
     args.work.mkdir(parents=True, exist_ok=True)
     root = Path(tempfile.mkdtemp(prefix="id-", dir=args.work.resolve()))
     output = args.reports / "build-identity.json"
-    results = {"version": VERSION, "startedUtc": now(), "work": str(root), "platforms": {}, "ok": False}
+    results = {"version": VERSION, "startedUtc": now(), "platforms": {}, "ok": False}
     print("Build identity work directory", root, flush=True)
     try:
         for platform in dict.fromkeys(args.platform):

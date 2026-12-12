@@ -1,194 +1,279 @@
-"""Export a committed Ifscape release, bundle its offline review and check every distributable ZIP."""
+"""Export a clean Git source tree and a separate, byte-preserving local review."""
 from __future__ import annotations
 
 import argparse
+import hashlib
+import json
 from pathlib import Path
 import shutil
+import stat
 import subprocess
+import sys
 import tempfile
 import zipfile
 
-from release import ROOT, VERSION, DIST
-from cli.package import sha256
-from cli.project import read_object, scratch_dir
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.cli.package import inventory, is_link, sha256
+from tools.cli.project import DIST, ROOT, VERSION, Problem, read_object, scratch_dir, write_json
+from tools.evidence import EXTERNAL, PLAYERS, check_links, check_media, packages, personal, report_files, require
+
+PREFIX = "Ifscape-v" + VERSION
+SOURCE = PREFIX + "-Source"
+REVIEW = PREFIX + "-Review"
+EXCLUDE = {".git", ".tools", ".deps", ".cache", ".vs", "build", "out", "dist", "reports", "reviews", "feedback"}
 
 
 def git(*args):
     return subprocess.check_output(["git", *map(str, args)], cwd=ROOT).decode("utf-8").strip()
 
 
-def ensure(condition, message):
-    if not condition:
-        raise ValueError(message)
-
-
-def check_archive(path, expected=None):
-    digest = sha256(path)
-    if expected:
-        ensure(digest == expected, f"Archive differs from tested bytes: {path.name}")
-    with zipfile.ZipFile(path) as archive:
-        ensure(archive.testzip() is None, f"Corrupt ZIP: {path.name}")
-        names = archive.namelist()
-        ensure(len(set(names)) == len(names), f"Duplicate file: {path.name}")
-    return digest, set(names)
-
-
-def install(path, target):
-    if target.is_symlink() or target.exists():
-        ensure(target.is_file() and not target.is_symlink() and sha256(target) == sha256(path),
-               f"A different file already exists: {target}")
+def check_revision(built, revision):
+    if built == revision:
         return
-    with target.open("xb") as output, path.open("rb") as source:
-        shutil.copyfileobj(source, output, 1 << 20)
+    git("merge-base", "--is-ancestor", built, revision)
+    for path in git("diff", "--name-only", "-z", built, revision).split("\0"):
+        if path:
+            require(path.endswith(".md") and ("/" not in path or path.startswith(("memory/", "docs/"))),
+                    f"Source changed since tested revision {built}: {path}")
 
 
-def check_media(reports):
-    """Cross-check every current-version PNG against the test that captured it."""
-    expected = {}
-    renderer = read_object(reports / "renderer/verification.json")
-    for platform, data in renderer["platforms"].items():
-        for name, digest in data["hashes"].items():
-            expected[f"renderer/screenshots/{platform}/{name}.png"] = digest
-    tutorial = read_object(reports / "tutorial/summary.json")
-    for item in tutorial["players"].values():
-        for capture in item["captures"].values():
-            expected["tutorial/" + capture["name"]] = capture["sha256"]
-    for item in read_object(reports / "templates/summary.json")["cases"]:
-        ensure(item["samePngAfterExtraction"] and item["identicalStateFieldsAfterExtraction"] > 0, item["image"])
-        expected["templates/" + item["image"]] = item["imageSha256"]
-    for filename, directory in (("games.json", "screenshots"), ("compatibility.json", "lumen")):
-        for name, record in read_object(reports / filename)["packages"].items():
-            platform = name.rsplit("-", 1)[1]
-            for frame, data in record["captures"].items():
-                expected[f"{directory}/{platform}/{frame}.png"] = data["sha256"]
-    for platform, runtime in read_object(reports / "runtime/runtime.json")["platforms"].items():
-        for name, shot in runtime["captures"].items():
-            expected[f"runtime/screenshots/{platform}/{name}.png"] = shot["sha256"]
-    expected.update(read_object(reports / "regressions/results.json")["images"])
-    soak = read_object(reports / "soak.json")
-    ensure(soak["ok"] and soak["version"] == VERSION, "Incomplete soak")
-    showcase = read_object(reports / "showcase.json")
-    for platform in ("windows", "web"):
-        snap = showcase[platform]["screenshot"]
-        expected[snap["file"]] = snap["sha256"]
-        for game in soak["games"].values():
-            snap = game[platform]["screenshot"]
-            expected[snap["file"]] = snap["sha256"]
-    actual = {p.relative_to(reports).as_posix() for p in reports.rglob("*.png")}
-    ensure(actual == expected.keys(), f"Unexpected or missing media: {actual ^ expected.keys()}")
-    for name, digest in expected.items():
-        ensure(sha256(reports / name) == digest, f"Screenshot changed: {name}")
-    return len(expected)
+def archive_info(path: Path, digest=None):
+    """Read each member to EOF for CRC and SHA-256, rejecting non-portable archive paths."""
+    require(path.is_file() and not is_link(path), f"Missing or linked archive: {path}")
+    actual = sha256(path)
+    require(digest is None or digest == actual, f"Archive differs from tested bytes: {path.name}")
+    files, seen = {}, set()
+    with zipfile.ZipFile(path) as z:
+        for entry in z.infolist():
+            name = entry.filename.removesuffix("/")
+            require(not stat.S_ISLNK(entry.external_attr >> 16) and "\\" not in name and ":" not in name
+                    and all(p not in ("", ".", "..") and not p.endswith((" ", ".")) for p in name.split("/"))
+                    and not personal(name) and name.casefold() not in seen,
+                    f"Invalid, personal or duplicate entry in {path.name}: {name}")
+            seen.add(name.casefold())
+            if not entry.is_dir():
+                h = hashlib.sha256()
+                with z.open(entry) as stream:
+                    for chunk in iter(lambda: stream.read(1 << 20), b""):
+                        h.update(chunk)
+                files[name] = {"bytes": entry.file_size, "sha256": h.hexdigest()}
+    require(files, f"Empty archive: {path}")
+    return {"sha256": actual, "bytes": path.stat().st_size, "files": files}
 
 
-def check_regressions(reports, packages):
-    """Reject evidence from earlier candidates even when they share the version number."""
-    parity = read_object(reports / "upgrade-parity.json")
-    migration = read_object(reports / "upgrade-build.json")
-    soak = read_object(reports / "soak.json")
-    benchmark = read_object(reports / "benchmark.json")
-    inputs = read_object(reports / "input-edges.json")
-    native = read_object(reports / "regressions/native.json")
-    evidence = read_object(reports / "regressions/results.json")
-    build = read_object(reports / "build.json")
-    compat = read_object(reports / "compatibility.json")
-    for report in (parity, migration, soak, benchmark, inputs, build, compat):
-        ensure(report["version"] == VERSION, "Unexpected report version")
-    ensure(build["revision"] == compat["revision"] == evidence["versions"]["after"]["P1-01"]["revision"],
-           "Mismatched build revisions")
-    ensure(benchmark["ok"] and soak["ok"] and migration["sourceUnchanged"], "Incomplete verification")
-    ensure(parity["players"].keys() == packages.keys() == benchmark["players"].keys(), "Missing player")
-    for platform in ("windows", "web"):
-        record = migration["platforms"][platform]
-        ensure(record["comparison"]["ok"] and record["updatedCMakeRoot"] and record["retainedBuildDirectory"]
-               and record["staleError"] == "stale_build", "Failed upgrade: " + platform)
-        tide, vale = "tide-" + platform, "vale-" + platform
-        ensure(inputs["packages"][platform]["sha256"] == packages[tide]["sha256"], tide)
-        ensure(inputs["glide"]["packages"][vale]["sha256"] == packages[vale]["sha256"], vale)
-    ensure(native["after"]["archiveSha256"] == packages["tide-windows"]["sha256"], "Wrong native player")
-    for stem, item in packages.items():
-        game, platform = stem.rsplit("-", 1)
-        session = soak["games"][game]
-        comparison = parity["players"][stem]
-        ensure(item["sha256"] == benchmark["players"][stem]["sha256"]
-               == session["packages"][platform]["sha256"] == comparison["current"]["sha256"],
-               f"Inconsistent tested archives: {stem}")
-        ensure(session[platform]["elapsedSeconds"] >= soak["durationSeconds"] and
-               not any(session[platform]["released"].values()), f"Incomplete soak: {stem}")
-        ensure(comparison["cases"] and all(case["state"]["ok"] and
-               all(shot["ok"] for shot in case["captures"].values())
-               for case in comparison["cases"].values()), f"Changed behavior: {stem}")
+def check_source(info):
+    paths = {name.removeprefix(PREFIX + "/") for name in info["files"]}
+    require({"ifscape.py", "AGENTS.md", "CMakeLists.txt", "engine/include/ifscape/ifscape.hpp",
+             "tools/devkit.py", "docs/DEVKIT.md", "docs/EXPORT.md"} <= paths, "Incomplete source export")
+    for name in info["files"]:
+        require(name.startswith(PREFIX + "/") and name.split("/")[1].casefold() not in EXCLUDE
+                and not personal(name), f"Unexpected source entry: {name}")
 
 
-def check_report_bytes(path, prefix, reports):
-    """Both exports must preserve the original recordings, including their line endings."""
-    files = {p.relative_to(reports).as_posix(): p for p in reports.rglob("*") if p.is_file()}
-    with zipfile.ZipFile(path) as archive:
-        names = {p.removeprefix(prefix) for p in archive.namelist() if p.startswith(prefix) and not p.endswith("/")}
-        ensure(names == files.keys(), f"Different evidence inventory: {names ^ files.keys()}")
-        for name, source in files.items():
-            ensure(archive.read(prefix + name) == source.read_bytes(), f"Evidence changed in {path.name}: {name}")
+def source_archive(work, revision):
+    tracked = git("ls-tree", "-r", "--name-only", "-z", revision).split("\0")
+    paths = {name for name in tracked if name and name.split("/")[0].casefold() not in EXCLUDE and not personal(name)}
+    roots = sorted({p.split("/")[0] for p in paths})
+    require(not any(personal(p) and p.split("/")[0] in roots for p in tracked),
+            "Tracked feedback inside a source directory. Keep personal data outside Git.")
+    path = work / (SOURCE + ".zip")
+    timestamp = git("show", "-s", "--format=%cI", revision)
+    git("--literal-pathspecs", "-c", "core.autocrlf=false", "archive", "--format=zip", "--mtime=" + timestamp,
+        "--prefix=" + PREFIX + "/", "--output=" + str(path), revision, "--", *roots)
+    info = archive_info(path)
+    check_source(info)
+    require(info["files"].keys() == {PREFIX + "/" + name for name in paths}, "Source inventory differs from Git")
+    write_json(work / (SOURCE + ".manifest.json"), {**info, "version": VERSION, "revision": revision})
+    return info
+
+
+def player_checksums(dest, hashes, reports):
+    checksums, players = {}, {}
+    for stem, digest in hashes.items():
+        manifest, path = dest / (stem + ".manifest.json"), dest / (stem + ".zip")
+        require(manifest.is_file() and not is_link(manifest), f"Missing or linked manifest: {manifest}")
+        data = read_object(manifest)
+        info = archive_info(path, digest)
+        require(all(data[k] == v for k, v in info.items()), f"Manifest differs from archive: {stem}")
+        if stem in PLAYERS | EXTERNAL:
+            require(stem == f"{data['project']}-{data['platform']}", f"Player identity mismatch: {stem}")
+        if stem.startswith(("skyway-", "tidal-")):
+            game, host = data["project"], data["platform"]
+            require(stem in {f"{game}-{host}", f"{game}-dev-{host}"}, f"Example identity mismatch: {stem}")
+            if stem == f"{game}-{host}":
+                trial = read_object(reports / "alpha/examples/examples.json")["games"][game][host]
+                required = {game + ".exe"} if host == "windows" else {"game.js", "game.wasm"}
+                require(trial["code"].keys() == required and all(
+                    info["files"][k]["sha256"] == h for k, h in trial["code"].items()),
+                    f"Reload test used different program bytes: {stem}")
+        if stem in (PREFIX + "-Windows", PREFIX + "-Web"):
+            require(data["project"] == "ifscape" and stem == PREFIX + "-" + data["platform"].capitalize(),
+                    f"Showcase identity mismatch: {stem}")
+        if (dest / stem).exists():
+            require(inventory(dest / stem) == info["files"], f"Local player changed: {stem}")
+        checksums.update({path.name: digest, manifest.name: sha256(manifest)})
+        players[stem] = info["files"]
+    for host in ("windows", "web"):
+        bundle = players[f"{PREFIX}-{host.capitalize()}"]
+        for game in ("tide", "vale"):
+            included = {name[len(game)+1:]: record for name, record in bundle.items() if name.startswith(game + "/")}
+            require(included == players[game + "-" + host], f"Showcase changed {game}-{host}")
+    launcher = players[PREFIX + "-Windows"]["Ifscape.exe"]
+    built = read_object(reports / "build.json")["launcher"]
+    require(all(built[k] == v for k, v in launcher.items()), "Launcher changed")
+    return checksums
+
+
+def check_kit(path, tested):
+    # Read the locked SDK + wheel hashes from the exported toolchain, never from the cache itself.
+    if str(ROOT / "tools") not in sys.path:
+        sys.path.insert(0, str(ROOT / "tools"))
+    from devkit import inputs
+    from toolchain import SDK_VERSION
+    info = archive_info(path, tested["sha256"])
+    locked = inputs()
+    require(info["sha256"] == tested["sha256"] and info["bytes"] == tested["bytes"]
+            and tested["verified"] == len(locked)
+            and all(info["files"][k]["sha256"] == v for k, v in locked.items()), "Offline cache mismatch")
+    return {"sha256": info["sha256"], "bytes": info["bytes"], "emscripten": SDK_VERSION,
+            "python": "cp314-win_amd64", "inputs": locked}
+
+
+def review_archive(work, reports, record):
+    path = work / (REVIEW + ".zip")
+    files = record["files"]
+    with zipfile.ZipFile(path, "x") as z:
+        for name in sorted((*files, "EVIDENCE.json")):
+            item = zipfile.ZipInfo(REVIEW + "/" + name)
+            item.create_system, item.external_attr = 3, 0o100644 << 16
+            item.compress_type = zipfile.ZIP_DEFLATED
+            if name == "EVIDENCE.json":
+                z.writestr(item, json.dumps(record, ensure_ascii=False, indent=2) + "\n")
+            else:
+                with (reports / name).open("rb") as stream, z.open(item, "w") as output:
+                    shutil.copyfileobj(stream, output, 1 << 20)
+    info = archive_info(path)
+    actual = {k.removeprefix(REVIEW + "/"): v for k, v in info["files"].items() if k != REVIEW + "/EVIDENCE.json"}
+    require(actual == files == report_files(reports), "Local files changed while packaging review")
+    write_json(work / (REVIEW + ".manifest.json"), {**info, "version": VERSION, "revision": record["revision"],
+                                                   "devkit": record["devkit"]})
+
+
+def sums(items):
+    return "".join(f"{digest}  {name}\n" for name, digest in sorted(items.items())).encode("ascii")
+
+
+def install(work, dest):
+    """Preflight the entire output set before creating any new file. Never replace existing bytes."""
+    staged = {p.name: sha256(p) for p in work.iterdir()}
+    pending = []
+    for name, digest in staged.items():
+        target = dest / name
+        if target.is_symlink() or target.exists():
+            require(target.is_file() and not is_link(target) and sha256(target) == digest,
+                    f"A different file already exists: {target}")
+        else:
+            pending.append(target)
+    for target in pending:
+        with target.open("xb") as output, (work / target.name).open("rb") as source:
+            shutil.copyfileobj(source, output, 1 << 20)
+        require(sha256(target) == staged[target.name], f"Copy failed: {target}")
+
+
+def export(args, work, dest):
+    revision = git("rev-parse", "--verify", "--end-of-options", args.ref + "^{commit}")
+    require(revision == git("rev-parse", "HEAD") and not git("status", "--porcelain", "--untracked-files=normal"),
+            "Check out the clean committed source to export. Local reports stay outside Git.")
+    source = source_archive(work, revision)
+    if not args.source_only:
+        reports = (args.reports or ROOT / "reports" / ("v" + VERSION)).resolve()
+        require(not reports.is_relative_to(dest) and not dest.is_relative_to(reports), "Overlapping reports and ZIPs")
+        files = report_files(reports)
+        built, players, offline = packages(reports, source["sha256"], args.extra)
+        check_revision(built, revision)
+        images = check_media(reports, files)
+        check_links(reports, files, compare_page=True)
+        tested = player_checksums(dest, players, reports)
+        path = args.kit.resolve()
+        kit = check_kit(path, offline)
+        kit["file"] = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else path.name
+        record = {"version": VERSION, "revision": revision, "testedRevision": built, "devkit": kit,
+                  "sourceSha256": source["sha256"], "packages": tested, "images": images, "files": files}
+        review_archive(work, reports, record)
+        hashes = {**tested, **{p.name: sha256(p) for p in work.iterdir()}}
+        (work / "SHA256SUMS.txt").write_bytes(sums(hashes))
+        print(f"Verified {len(players)} player ZIPs, {len(files)} report files and {images} original PNGs.")
+    dest.mkdir(parents=True, exist_ok=True)
+    install(work, dest)
+    print("Exported", revision, "to", dest)
+
+
+def verify(args, work, dest):
+    """Recheck a relocated delivery from ZIPs and the shared cache. No checkout or build is needed."""
+    hashes = {}
+    for name in (SOURCE, REVIEW):
+        manifest, path = dest / (name + ".manifest.json"), dest / (name + ".zip")
+        require(manifest.is_file() and not is_link(manifest), f"Missing or linked manifest: {manifest}")
+        info = read_object(manifest)
+        actual = archive_info(path, info["sha256"])
+        require(info["version"] == VERSION and all(info[k] == v for k, v in actual.items()),
+                f"Manifest differs from archive: {name}")
+        hashes.update({manifest.name: sha256(manifest), path.name: actual["sha256"]})
+        if name == SOURCE:
+            check_source(actual)
+            revision = info["revision"]
+            with zipfile.ZipFile(path) as archive:
+                require(archive.comment == revision.encode("ascii"), "Source commit mismatch")
+        else:
+            require(info["revision"] == revision and all(k.startswith(REVIEW + "/") for k in actual["files"]),
+                    "Wrong review folder or revision")
+            with zipfile.ZipFile(path) as archive:
+                archive.extractall(work)
+    reports = work / REVIEW
+    record = read_object(reports / "EVIDENCE.json")
+    files = inventory(reports)
+    del files["EVIDENCE.json"]
+    require(record["version"] == VERSION and record["revision"] == revision and record["files"] == files
+            and record["sourceSha256"] == hashes[SOURCE + ".zip"], "Mismatch in extracted EVIDENCE.json")
+    if args.reports:
+        require(report_files(args.reports) == files, "Local reports and extracted review differ")
+    built, players, offline = packages(reports, record["sourceSha256"], args.extra)
+    require(built == record["testedRevision"] and check_media(reports, files) == record["images"],
+            "Test revision or media count changed")
+    check_links(reports, files)
+    tested = player_checksums(dest, players, reports)
+    require(record["packages"] == tested and sums({**tested, **hashes}) == (dest / "SHA256SUMS.txt").read_bytes(),
+            "Package list or SHA256SUMS.txt changed")
+    kit = check_kit(args.kit.resolve(), offline)
+    require(record["devkit"] == info["devkit"] and all(record["devkit"][k] == v for k, v in kit.items()),
+            "Different offline cache")
+    print("Verified", revision, "from", dest, "with", len(files), "offline files.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--ref", default="HEAD", help="the checked out, committed revision")
+    parser.add_argument("--ref", default="HEAD", help="checked out source revision")
     parser.add_argument("--dest", type=Path, default=DIST)
-    parser.add_argument("--devkit", action="store_true", help="also check and list the offline cache")
+    parser.add_argument("--reports", type=Path, help="local development reports, default reports/v<version>")
+    parser.add_argument("--extra", action="append", help="expected development archive stem, repeatable")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--source-only", action="store_true", help="first export the ZIP used by tests/offline.py")
+    mode.add_argument("--verify-only", action="store_true", help="verify archives without Git or writes to --dest")
+    kit = parser.add_mutually_exclusive_group()
+    kit.add_argument("--kit", type=Path, help="reuse a checked offline cache without copying it")
+    kit.add_argument("--devkit", action="store_true", help="use a versioned cache in --dest")
     args = parser.parse_args()
-    revision = git("rev-parse", "--verify", args.ref + "^{commit}")
-    timestamp = git("show", "-s", "--format=%cI", revision)
-    ensure(revision == git("rev-parse", "HEAD") and not git("status", "--porcelain", "--untracked-files=normal"),
-           "Commit the exact source and evidence set before exporting.")
-    dest = args.dest.resolve()
-    reports = ROOT / "reports" / ("v" + VERSION)
-    prefix = "Ifscape-v" + VERSION
-    packages = read_object(reports / "games.json")["packages"]
-    external = read_object(reports / "compatibility.json")
-    ensure(external["sourceUnchanged"] and external["parity"]["ok"], "Unverified game upgrade")
-    packages.update(external["packages"])
-    check_regressions(reports, packages)
-    bundles = read_object(reports / "bundles.json")["releases"]
-    verified = {name + ".zip": item["sha256"] for name, item in packages.items()}
-    verified.update({item["archive"]: item["sha256"] for item in bundles})
     if args.devkit:
-        verified[prefix + "-DevKit-win64-py314.zip"] = read_object(reports / "devkit.json")["devkit"]["sha256"]
-    for name, expected in verified.items():
-        check_archive(dest / name, expected)
-    print("Verified", len(verified), "existing ZIPs and", check_media(reports), "original PNGs.")
-    with tempfile.TemporaryDirectory(prefix="source-", dir=scratch_dir()) as tmp:
-        work = Path(tmp)
-        for name, ref, root, required in (
-            ("Source", revision, prefix, ("AGENTS.md", "README.md", "CMakeLists.txt", "ifscape.py",
-                                         "engine/include/ifscape/ifscape.hpp", "docs/DEVKIT.md",
-                                         "reports/v" + VERSION + "/index.html")),
-            ("Review", revision + ":reports/v" + VERSION, prefix + "-Review",
-             ("index.html", "games.json", "benchmark.json", "screenshots/web/tide_vista.png",
-              "FIXES.md", "ACCEPTANCE.md", "PERFORMANCE.md", "compatibility.json", "regressions/results.json",
-              "runtime/runtime.json", "input-edges.json", "soak.json", "preservation.json",
-              "upgrade-build.json", "upgrade-parity.json", "regressions/native.json")),
-        ):
-            path = work / f"{prefix}-{name}.zip"
-            # A subtree archive cannot see the repository's top-level .gitattributes.
-            # Suppress inherited CRLF conversion for this command only.
-            git("-c", "core.autocrlf=false", "archive", "--format=zip", "--mtime=" + timestamp, "--prefix=" + root + "/",
-                "--output=" + str(path), ref)
-            digest, members = check_archive(path)
-            ensure(all(root + "/" + f in members for f in required), f"Missing {name} entries")
-            ensure(not any(p.startswith(tuple(root + "/" + d + "/" for d in
-                                               (".git", ".tools", ".deps", "build", "dist", "reports/local")))
-                           for p in members), "Unexpected development outputs")
-            report_path = "reports/v" + VERSION + "/" if name == "Source" else ""
-            check_report_bytes(path, root + "/" + report_path, reports)
-            install(path, dest / path.name)
-            ensure(sha256(dest / path.name) == digest, path.name)
-            verified[path.name] = digest
-            print(path.name, path.stat().st_size, "bytes", len(members), "entries")
-        sums = work / "SHA256SUMS.txt"
-        sums.write_text("".join(f"{verified[k]}  {k}\n" for k in sorted(verified)), encoding="ascii", newline="\n")
-        install(sums, dest / sums.name)
-    print("Exported", revision, len(verified), "checksums to", dest)
+        args.kit = args.dest / (PREFIX + "-DevKit-win64-py314.zip")
+    if not args.source_only and not args.kit:
+        parser.error("specify --kit <existing DevKit.zip> or --devkit")
+    with tempfile.TemporaryDirectory(prefix="export-", dir=scratch_dir()) as temp:
+        (verify if args.verify_only else export)(args, Path(temp), args.dest.resolve())
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (OSError, ValueError, Problem, KeyError, zipfile.BadZipFile, subprocess.CalledProcessError) as error:
+        raise SystemExit(f"Export failed: {error}") from error

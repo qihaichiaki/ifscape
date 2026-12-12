@@ -95,7 +95,7 @@ footer{border-top:1px solid var(--edge);padding-top:18px;flex-wrap:wrap}
 <div class="brand"><svg viewBox="0 0 60 60" aria-hidden="true"><path fill="#92edc9" d="M2 55L28 2l11 22-14 26z"/>
 <path fill="#ffca7d" d="M30 55l14-27 14 27z"/><circle cx="49" cy="13" r="5" fill="#ffca7d"/></svg>
 <div>Ifscape<small>ENGINE</small></div></div>
-<nav><a href="#timing">运行性能</a><a href="#files">原始报告</a></nav><div id="version"></div>
+<nav id="nav"><a href="#timing">运行性能</a><a href="#files">原始报告</a></nav><div id="version"></div>
 </header>
 <div class="intro">
 <h1>双端实机对照</h1>
@@ -148,6 +148,10 @@ footer{border-top:1px solid var(--edge);padding-top:18px;flex-wrap:wrap}
 const byId = id => document.getElementById(id);
 const put = (id, value) => { byId(id).textContent = value; };
 const data = JSON.parse(byId('evidence').textContent);
+if (data.links["COCREATION.html"]) {
+  const a=document.createElement('a');
+  a.href='COCREATION.html';a.textContent='共创实机复验';byId('nav').prepend(a);
+}
 const num = value => value.toLocaleString('zh-CN');
 const mib = bytes => (bytes / 1048576).toFixed(1)+' MiB';
 put('version', 'v'+data.version+'　/　'+data.date);

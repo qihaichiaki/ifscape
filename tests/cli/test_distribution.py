@@ -55,6 +55,14 @@ class DistributionTests(unittest.TestCase):
         self.assertNotEqual(first["sha256"], second["sha256"])
         self.assertFalse((Path(first["directory"]) / "content" / "text.txt").exists())
 
+    def test_development_instructions_only_in_development_package(self):
+        ordinary = self.release()
+        developer = package(self.project, "web", self.binary, self.output, dev=True)
+        with zipfile.ZipFile(ordinary["archive"]) as z:
+            self.assertNotIn("PLAYTEST.md", z.namelist())
+        with zipfile.ZipFile(developer["archive"]) as z:
+            self.assertEqual(z.read("PLAYTEST.md"), (ROOT / "tools/showcase/PLAYTEST.md").read_bytes())
+
     def test_repack_protects_local_changes(self):
         first = self.release()
         note = Path(first["directory"]) / "notes.txt"

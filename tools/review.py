@@ -111,7 +111,12 @@ def collect(folder: Path):
                 "zip": metrics["zipBytes"],
             })
         album("lumenrelay", "星灯回路", legacy["packages"], legacy["frames"], "lumen")
-    extra = {"compatibility.json": "外部游戏升级", "input-edges.json": "输入边界", "soak.json": "启停与释放",
+    extra = {"DEVELOPMENT.md": "共创开发报告", "development.json": "开发体验包复测",
+             "COCREATION.html": "游戏内反馈与修改对照", "iteration/ITERATION.md": "改动到生效",
+             "alpha/alpha.json": "脚本与热重载", "beta/beta.json": "反馈复现",
+             "legacy.json": "旧录制与普通包", "examples/packages.json": "两款共创示例通关",
+             "beta/boundaries.json": "拾取与缩放", "experiments.json": "两个技术实验",
+             "compatibility.json": "外部游戏升级", "input-edges.json": "输入边界", "soak.json": "启停与释放",
              "sustained.json": "20 分钟采样",
              "runtime/runtime.json": "休眠与场景切换", "regressions/results.json": "六项复现对照",
              "preservation.json": "原版保护清单", "FIXES.md": "修复说明", "PERFORMANCE.md": "性能说明",
@@ -134,7 +139,10 @@ def collect(folder: Path):
     has_kit = (folder / "devkit.json").is_file()
     if has_kit:
         restored = report("devkit")["players"]
-        require(restored.keys() == packages.keys() and all(x["phase"] == "won" for x in restored.values()),
+        scripted = {f"{game}-{host}" for game in ("skyway", "tidal") for host in ("windows", "web")}
+        require(restored.keys() == packages.keys() | scripted and all(
+                item["phase"] == ("complete" if name.startswith("skyway-") else "won")
+                for name, item in restored.items()),
                 "Offline build did not complete all routes")
     return {
         "repeat": repeat, "devkit": has_kit, "links": {k: v for k, v in extra.items() if (folder / k).is_file()},

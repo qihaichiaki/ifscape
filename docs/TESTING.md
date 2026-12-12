@@ -2,7 +2,38 @@
 
 在仓库根目录打开 PowerShell，按 [快速开始](../README.md) 准备工具。日常输出放 `reports/local/`。使用脚本串联命令时逐条检查 `$LASTEXITCODE`，失败后停止，保留当前报告与复现输入。
 
-开发报告与独立验收报告分别留在本地 `reports/`、`reviews/`，不提交新报告。需要跨会话保留的结论按 [交接规则](../AGENTS.md) 提炼到文字记忆。下文的 v0.1.1 归档导出适用于旧标签。下个新版本导出前的准备工作见 [开发交接](../memory/DEVELOPER.md)。
+开发报告与独立验收报告分别留在本地 `reports/`、`reviews/`，不提交新报告。需要跨会话保留的结论按[交接规则](../AGENTS.md)提炼到文字记忆。已有 v0.2.0 文件可直接做[离线核对](EXPORT.md)。文末的 v0.1.1 归档导出适用于旧标签。
+
+## v0.2.0 共创
+
+按 [AGENTS](../AGENTS.md) 初始化本次 `$job`、`$reports` 和临时环境。只想复测现成发行包时，用下列命令检查两款游戏的普通版与开发版、四条旧录制和协作流程。各个脚本先校验清单，解压到临时目录。反馈测试会编译独立副本并替换其中的规则，副本不用于发行。
+
+```powershell
+$dist = 'dist/v0.2.0'
+python -B tests/script_packages.py --dist $dist --reports "$reports/examples"
+python -B tests/legacy_inputs.py --old dist/v0.1.1 --dist $dist --reports $reports
+python -B tests/playtest.py --dist $dist --work "$job/proposals" --reports "$reports/beta" --jobs 8
+python -B tests/playtest_boundaries.py --dist $dist --reports "$reports/beta"
+```
+
+没有旧包时可以跳过 `legacy_inputs.py`，该次复测便不包含旧录制的跨版本结论。小模板脚本改动和故障回退见[脚本指南](SCRIPTING.md)，反馈转交见[玩家操作](FEEDBACK.md)与[命令行复现](FEEDBACK_CLI.md)。单独复测实验时用 `tests/experiments.py`。实验只说明从开局重放与两个实例对照的代价。
+
+### 全新候选批次
+
+[批次入口](../tests/release_batch.py)会在另一个目录复制外置游戏，按固定顺序执行下方的构建、回放、性能测量、离线恢复和导出。需要干净的 Git 提交、v0.1.1 标签和本地六个旧单包、共享开发依赖、原版独立验收输入与外置工程。v0.1.2 性能原始资料默认取 `reports/v0.1.2/iteration`，缺少时可按[测量方法](ITERATION.md)重建并用 `--iteration` 指向该目录。用新的批次，不能在已交付目录重做。
+
+```powershell
+$subject = 'D:\dev\ifscape_games\LumenRelay'  # 本机示例，路径由使用者指定
+$options = @('--project', $subject, '--work', "$job/candidate", '--dest', "$job/candidate/dist",
+             '--reports', "$reports/candidate", '--jobs', '8')
+python -B tests/release_batch.py @options --list
+python -B tests/release_batch.py @options
+```
+
+- `--list` 逐条显示实际命令。可另传 `--old`、`--review` 和 `--kit`，指定旧版发行目录、v0.1.0 复测输入与工具链依赖。默认实时采样 1,200 秒，每分钟一次。改用 `--seconds 15 --interval 5` 仅检查启停。
+- 在同一提交上可用 `--start` 和 `--end` 限定连续阶段。运行失败时检查批次 `logs/` 中对应日志，按阶段输入要求重试。构建步骤需要空目录，源码有变化时创建新批次。构建、打包、测量期间不要修改受测文件，性能测量期间避免其他构建。
+- `tools/release.py examples` 独立构建两款游戏的八个程序和 ZIP。`alpha`、`rules` 记录同一进程改动前后。`playtest` 捕获真实面板、原图、修改与模拟决定。`offline` 在没有 Git 的新目录仅用 ZIP 恢复工具、重建八个内置目标，并读回四个开发包生成的跨端反馈。
+- `report` 和 `gallery` 生成两页离线对照。`review` 检查键盘操作、原图链接和布局。`export` 与 `verify` 分别组装和独立解压校验。只有核验完成后才将本批发行与报告保留到 `dist/v0.2.0` 和 `reports/v0.2.0`，再次执行[完整交付核对](EXPORT.md)。批次脚本不改动已有发行目录和标签。
 
 ## 改一个游戏时
 
@@ -34,7 +65,7 @@ python tests/tooling.py --reports reports/local/tooling
 python tests/runtime_edges.py --reports reports/local/runtime --jobs 8
 ```
 
-`build --tests` 运行 C++ 断言。故意损坏候选场景的负例会向 stderr 输出保留旧场景的诊断，最终应按退出码和 `checks` 判定。`integration.py` 从两个模板在仓库外生成独立项目，测试中文路径、错误码、标准输入、即时查询、录制、关闭后重新链接和解压后图像与状态。`tutorial.py` 编译开发指南中的 C++ 和程序化模型。`tooling.py` 包括 CLI 单测与两款游戏的美术复现。`runtime_edges.py` 编译独立小项目，检查双端休眠体、传感器、混合场景残影、错误回退、20 次重置与释放。
+`build --tests` 运行 C++ 断言。故意损坏候选场景的负例会向 stderr 输出保留旧场景的诊断，最终应按退出码和 `checks` 判定。`integration.py` 从两个模板在仓库外生成独立项目，测试中文路径、错误码、标准输入、即时查询、录制、关闭后重新链接和解压后图像与状态。`tutorial.py` 编译开发指南中的 C++ 和程序化模型。`tooling.py` 包括 CLI 单测与四款游戏的美术复现。`runtime_edges.py` 编译独立小项目，检查双端休眠体、传感器、混合场景残影、错误回退、20 次重置与释放。
 
 改构建系统时，重点看 `templates/summary.json` 中 `incremental` 的文件名、父目录大小写和丢失的 Web 链接产物。改输入系统时，生成单包后运行下方 `input_edges.py`。Windows 测试只给本次创建的隐藏窗口发送消息，浏览器使用真实页面的键盘和指针事件。输入测试还会直接调用 EXE，检查同批次报告、回放与 PNG 的冲突拒绝行为。
 
@@ -58,8 +89,8 @@ python tests/render/check.py $work --report reports/local/renderer/verification.
 
 ```powershell
 $batch = "qa-" + (Get-Date -Format "yyyyMMdd-HHmmss")
-$work = "build/$batch"
-$dist = "dist/$batch"
+$work = "$job/build"
+$dist = "$job/dist"
 $reports = "reports/local/$batch"
 python tools/release.py build --fresh --work $work --dest $dist --reports $reports --jobs 8
 python tests/acceptance.py --dist $dist --reports $reports

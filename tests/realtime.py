@@ -202,16 +202,16 @@ def main():
                     Path(os.environ["ProgramFiles(x86)"]) / "Microsoft/Edge/Application/msedge.exe") if p.is_file()
     ]
     require(browsers, "Install a Chromium browser or pass --browser")
-    evidence = {"version": VERSION, "startedUtc": now(), "windows": {}, "web": {}}
+    evidence = {"version": VERSION, "startedUtc": now(), "packages": {}, "windows": {}, "web": {}}
     with tempfile.TemporaryDirectory(prefix="ifscape-interactive-", dir=scratch_dir()) as temp:
         root = Path(temp)
         for name in GAMES:
             folder = root / (name + "-windows")
-            extract(args.dist, folder.name, folder)
+            evidence["packages"][folder.name] = extract(args.dist, folder.name, folder)
             print("Windows", name, flush=True)
             evidence["windows"][name] = native_session(name, folder / (name + ".exe"))
             web = root / (name + "-web")
-            extract(args.dist, web.name, web)
+            evidence["packages"][web.name] = extract(args.dist, web.name, web)
             for browser in browsers:
                 print(browser.name, name, flush=True)
                 results = evidence["web"].setdefault(browser.stem, {})

@@ -1,0 +1,177 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>若境 · 共创实机复验</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 60 60'%3E%3Cpath fill='%2323665d' d='M2 55L28 2l11 22-14 26z'/%3E%3Cpath fill='%23d58931' d='M30 55l14-27 14 27z'/%3E%3C/svg%3E">
+<style>
+:root{color-scheme:light;--fg:#132f35;--muted:#506868;--ink:#113339;--mint:#9aecd8;--leaf:#096858;--rule:#c6d1c9;--gold:#f4c47c}
+*{box-sizing:border-box}
+body{margin:0;background:#f4f5ed;color:var(--fg);font:16px/1.65 "Segoe UI","Microsoft YaHei UI",system-ui,sans-serif}
+main{margin:auto;width:min(92vw,1312px);padding-bottom:48px}
+a{color:var(--leaf);text-underline-offset:.22em;text-decoration-thickness:1px}
+a:hover{color:#aa4916}
+button{font:inherit;background:none;color:inherit;border:0;cursor:pointer;min-height:36px;padding:5px 14px;border-radius:6px}
+button:hover{background:#ffffff18}button:focus-visible,a:focus-visible,input:focus-visible{outline:3px solid #d48227;outline-offset:3px}
+button[aria-pressed=true]{background:var(--mint);color:var(--ink);font-weight:650}
+header,nav,.brand,.lead,.select,.playerbar,.options,.facts,.section-title,footer{display:flex;align-items:center;gap:14px}
+header,.lead,.playerbar,.section-title,footer{justify-content:space-between}
+header{padding:20px 0;border-bottom:1px solid var(--rule)}
+.brand{gap:9px;font-size:24px;font-weight:700;line-height:1.05;letter-spacing:-.8px}
+.brand svg{width:39px}
+.brand small{display:block;font-size:10px;color:var(--muted);letter-spacing:2.7px;margin-top:5px}
+nav{gap:24px;font-size:14px;flex-wrap:wrap}
+nav a{text-decoration:none;font-weight:600}
+h1,h2,h3,p,figure,blockquote{margin:0}
+.lead{gap:24px;margin:27px 0 20px}
+h1{font:700 clamp(27px,2.6vw,39px)/1.35 "Microsoft YaHei UI",sans-serif;letter-spacing:.02em}
+.lead p{font-size:14px;color:var(--muted);margin-top:7px}
+.select{gap:3px;background:#e5eae1;padding:4px;border-radius:10px;white-space:nowrap}
+.select button{padding:8px 19px;font-size:16px}
+.select button[aria-pressed=true]{background:var(--ink);color:white}
+.select button:hover:not([aria-pressed=true]){background:#d7e0d6}
+.panel{display:grid;grid-template-columns:minmax(0,1fr) minmax(280px,27%);border-radius:15px;overflow:hidden;background:var(--ink);color:#f3faf5}
+.media{padding:17px 0 12px 18px;align-self:center;min-width:0}
+#art{position:relative;aspect-ratio:16/9;background:#071d24;overflow:hidden;border-radius:8px;--cut:100%}
+img{display:block;width:100%;height:auto}
+#art img{position:absolute;inset:0}
+#old{clip-path:inset(0 calc(100% - var(--cut)) 0 0)}
+#divider{position:absolute;left:var(--cut);height:100%;width:2px;top:0;background:white;box-shadow:0 0 6px #10293299}
+#divider::before{position:absolute;top:50%;left:1px;transform:translate(-50%,-50%);content:"◂ ▸";background:white;color:var(--ink);border-radius:30px;white-space:nowrap;line-height:34px;width:38px;text-align:center;font-weight:700}
+input[type=range]{cursor:ew-resize;position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;touch-action:pan-y}
+#art:focus-within{outline:3px solid var(--gold);outline-offset:3px}
+.playerbar{flex-wrap:wrap;gap:10px;margin-top:12px;font-size:14px}
+.options{gap:3px;flex-wrap:wrap}
+.options button{padding:4px 12px;font-size:14px;min-height:32px}
+.options:not(.mode){border:1px solid #547071;border-radius:7px;padding:2px}
+.options:not(.mode) button[aria-pressed=true]{background:#31525a;color:white}
+.options:not(.mode) button{min-height:25px;padding:2px 11px}
+#caption{color:#b1cec9;font-size:13px;padding-left:8px;flex:1;text-align:center}
+aside{padding:clamp(20px,2.3vw,37px);align-self:center}
+.label{display:block;font-size:13px;color:var(--gold);font-weight:600;letter-spacing:.1em}
+blockquote{font-size:clamp(18px,1.54vw,23px);font-weight:650;margin:10px 0 20px;line-height:1.52}
+aside hr{border:0;height:1px;background:#426268;margin:20px 0}
+aside h3{font-size:14px;color:var(--mint);margin-bottom:6px}
+aside p{font-size:15px;color:#e2eee9}
+#value{font-size:26px;line-height:1.3;margin:5px 0 8px;font-weight:650;font-variant-numeric:tabular-nums}
+#outcome{font-size:14px;color:#b9d2cf}
+.facts{font-size:13px;color:#b9d2cf;flex-wrap:wrap;gap:7px 14px;margin-top:14px}
+.facts a{color:var(--mint)}
+.section-title{margin:34px 0 14px;border-top:1px solid var(--rule);padding-top:23px}
+h2{font-size:22px;line-height:1.5}
+.section-title p{font-size:14px;color:var(--muted)}
+.shots{display:grid;grid-template-columns:1fr 1fr;gap:22px}
+.shots a{display:block;border-radius:10px;overflow:hidden}
+.shots img{aspect-ratio:16/9;background:var(--ink)}
+figcaption{display:flex;gap:12px;margin:11px 0 0;font-size:14px;color:var(--muted)}
+figcaption b{color:var(--fg);white-space:nowrap}
+.metrics{display:grid;grid-template-columns:repeat(3,1fr);gap:21px}
+.metrics article{border-left:3px solid #57978b;padding-left:16px}
+.metrics h3{font-size:14px;color:var(--leaf)}
+.metrics strong{font-size:clamp(20px,2.1vw,29px);line-height:1.7;font-variant-numeric:tabular-nums}
+.metrics p,.note{color:var(--muted);font-size:14px}
+.note{margin:20px 0}
+.links{display:flex;flex-wrap:wrap;gap:6px 23px;font-size:15px;margin:8px 0 20px}
+footer{font-size:13px;color:var(--muted);border-top:1px solid var(--rule);padding-top:15px;flex-wrap:wrap}
+@media(max-width:1100px){
+.panel{grid-template-columns:minmax(0,1fr) 260px}
+aside{padding:18px}aside p,#outcome{font-size:14px}blockquote{margin:8px 0 13px;font-size:17px}aside hr{margin:12px 0}
+#value{font-size:20px}.media{padding:13px 0 12px 13px}#caption{display:none}
+}
+@media(max-width:880px){
+.panel{display:flex;flex-direction:column}.media{width:100%;padding:13px 13px 0}aside{width:100%;padding:18px 24px 22px;display:grid;grid-template-columns:1fr 1fr;gap:25px}
+aside hr{display:none}blockquote{font-size:17px;margin:8px 0}#value{font-size:23px}
+.lead,.section-title{align-items:flex-start;flex-direction:column;gap:12px}.metrics{grid-template-columns:1fr 1fr}
+nav{gap:14px}.section-title{gap:4px}.shots{gap:16px}figcaption{flex-direction:column;gap:3px}
+}
+@media(max-width:600px){
+main{width:93vw;padding-bottom:24px}header{padding:14px 0}nav a:first-child{display:none}nav{font-size:13px;gap:10px}
+.brand{font-size:21px}.brand svg{width:29px}.brand small{font-size:9px}
+.select,.select button{flex:1}.select{width:100%}
+.lead{margin:19px 0 14px}.lead p{line-height:1.5}.media{padding:8px 8px 0}.panel{border-radius:11px}
+.options button,.options:not(.mode) button{font-size:13px;padding:4px 7px}
+.playerbar{gap:4px;margin:7px 0 2px}
+aside{display:block;padding:15px 17px 20px}aside hr{display:block}
+blockquote{font-size:18px}.metrics,.shots{grid-template-columns:1fr}.metrics{gap:18px}
+h2{font-size:21px}.section-title{margin:23px 0 12px;padding-top:17px}
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="brand"><svg viewBox="0 0 60 60" aria-hidden="true"><path fill="#12695d" d="M2 55L28 2l11 22-14 26z"/><path fill="#d78a38" d="M30 55l14-27 14 27z"/><circle cx="49" cy="13" r="5" fill="#d78a38"/></svg><div>Ifscape<small>ENGINE</small></div></div>
+<nav><a href="#measurements">性能与范围</a><a href="index.html">经典游戏对照</a><a href="DEVELOPMENT.md">开发报告 ↗</a></nav>
+</header>
+<div class="lead"><div><h1>共创实机复验</h1><p>v@VERSION@ 开发自测　·　同一种子与输入，停在玩家标记的那一步。拖动画面或切换前后版本。</p></div>
+<div class="select" role="group" aria-label="切换游戏"><button data-game="skyway" aria-pressed="true">云笺驿站</button><button data-game="tidal" aria-pressed="false">潮汐花园</button></div></div>
+<section class="panel" aria-label="原始反馈与修改结果">
+<div class="media">
+<div id="art"><img id="fresh" alt="修改后的实机帧"><img id="old" alt="反馈中的原始实机帧"><div id="divider" hidden></div>
+<input type="range" id="split" min="0" max="100" value="100" aria-label="原始画面显示比例"></div>
+<div class="playerbar">
+<div class="options mode" role="group" aria-label="对照方式"><button data-cut="100">原图</button><button data-cut="50">左右对照</button><button data-cut="0">修改后</button></div>
+<span id="caption"></span>
+<div class="options" role="group" aria-label="渲染平台"><button data-host="windows">Windows</button><button data-host="web">Web</button></div>
+</div></div>
+<aside aria-live="polite">
+<div><span id="label" class="label"></span><blockquote id="quote"></blockquote><h3>本次试改</h3><p id="proposal"></p></div>
+<hr>
+<div><h3 id="field"></h3><p id="value"></p><p id="outcome"></p>
+<div class="facts"><a id="oldLink">原图 PNG ↗</a><a id="newLink">修改后 PNG ↗</a><a id="winLink">通关帧 ↗</a></div></div>
+</aside>
+</section>
+<div class="section-title"><h2>从玩家标记到交回复验</h2><p>以下为 Web 实机界面。点击图片可查看原尺寸。</p></div>
+<section class="shots">
+<figure><a id="editorLink"><img id="editor" alt="批注界面中的高亮对象、中文反馈、矩形与箭头"></a>
+<figcaption><b>01　保存现场</b><span>原图、标注、输入、关联状态和版本随反馈保存在本机。</span></figcaption></figure>
+<figure><a id="reviewLink"><img id="review" alt="带有修改说明、重玩和反馈按钮的复验界面"></a>
+<figcaption><b>02　亲自重玩</b><span>在修改版核对现场后，可以继续试玩，决定接受或再次调整。</span></figcaption></figure>
+</section>
+<div class="section-title" id="measurements"><h2>测量与验证范围</h2><p>同一台开发机 · Windows 在前，Web 在后</p></div>
+<section class="metrics">
+<article><h3>玩法脚本修改至验帧</h3><strong>@LATENCY@ 毫秒</strong><p>小模板在同一个玩家内重载，重放 48 步并取回 PNG。五轮中位数。</p></article>
+<article><h3>两款新游戏 · 8 个 ZIP</h3><strong>@REPLAYS@ 次回放</strong><p>共 @ASSERTIONS@ 条断言。普通版和开发版均完整通关，核对快照与结算图。</p></article>
+<article><h3>离线源码接手</h3><strong>4 次跨端复现</strong><p>用解压后的新工程读取开发版反馈，在另一平台重放并逐项核对原始现场。</p></article>
+</section>
+<p class="note">意见与决定均为测试输入。独立验收和玩家体验另行记录。无损倒带与原地切换只做了技术验证，交付版通过从开局重放或两个独立实例对照。</p>
+<div class="links"><a href="beta/beta.json">反馈与决定</a><a href="alpha/alpha.json">脚本与错误回退</a><a href="alpha/examples/examples.json">两款游戏改动</a><a href="iteration/ITERATION.md">构建基线</a><a href="iteration/current.json">本版性能</a><a href="experiments.json">技术验证</a><a href="examples/packages.json">通关记录</a><a href="devkit.json">离线恢复</a><a href="development.json">证据清单</a></div>
+<footer><span>若境引擎 · Windows / WebGL 2</span><span>受测提交 @COMMIT@　·　@DATE@</span></footer>
+</main>
+<script id="comparison" type="application/json">@GAMES@</script>
+<script>
+const $ = id => document.getElementById(id);
+const games = JSON.parse($('comparison').textContent);
+let game='skyway', host='windows';
+function active(key, value) {
+  document.querySelectorAll('[data-'+key+']').forEach(b=>b.setAttribute('aria-pressed', String(b.dataset[key]===value)));
+}
+function cut(value) {
+  const n = +value;
+  $('split').value = value;
+  $('split').setAttribute('aria-valuetext','原图 '+n+'%，修改后 '+(100-n)+'%');
+  $('art').style.setProperty('--cut',n+'%');
+  $('divider').hidden = n===0 || n===100;
+  $('caption').textContent = n===100 ? '原始反馈' : n===0 ? '相同输入 · 修改版' : '左侧原图　右侧修改后';
+  active('cut',n===0 || n===100 ? String(n) : '50');
+}
+function render() {
+  const data=games[game], base='beta/'+game+'/'+host+'/', web='beta/'+game+'/web/';
+  active('game',game);active('host',host);
+  for (const key of ['quote','label','proposal','field','value','outcome']) $(key).textContent=data[key];
+  for (const [key,url] of [['old',base+'before.png'],['fresh',base+'after.png'],['editor',web+'editor.png'],['review',web+'review.png']]) {
+    $(key).src=url;
+    $((key==='fresh'?'new':key)+'Link').href=url;
+  }
+  $('winLink').href='examples/'+game+'-'+host+'/victory.png';
+  cut($('split').value);
+}
+document.querySelectorAll('[data-game]').forEach(b=>b.onclick=()=>{game=b.dataset.game;render()});
+document.querySelectorAll('[data-host]').forEach(b=>b.onclick=()=>{host=b.dataset.host;render()});
+document.querySelectorAll('[data-cut]').forEach(b=>b.onclick=()=>cut(b.dataset.cut));
+$('split').oninput=e=>cut(e.target.value);
+render();
+</script>
+</body>
+</html>

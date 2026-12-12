@@ -37,7 +37,7 @@ def prepare(where, archive):
     return dest, {"revision": revision, "sourceSha256": sha256(archive), "empty": True}
 
 
-def run(source, temp, kit, jobs):
+def run(source, temp, kit, jobs, dist=None):
     env = os.environ.copy()
     for key in ("EMSDK", "EM_CONFIG", "EM_CACHE", "IFSCAPE_EMSDK", "PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV"):
         env.pop(key, None)
@@ -78,7 +78,8 @@ print(json.dumps({m.__name__:Path(m.__file__).is_relative_to(p) for m in (numpy,
 """))
     require(all(data["localImports"].values()), data)
     print("Restored and loaded the project-local dependencies", data["restoreSeconds"], "s", flush=True)
-    for name, match in (("tide", "win.json"), ("vale", "feathers.json")):
+    for name, match in (("tide", "win.json"), ("vale", "feathers.json"),
+                        ("skyway", "win.json"), ("tidal", "win.json")):
         for platform in ("windows", "web"):
             key = name + "-" + platform
             print("Compiling with restored tools:", key, flush=True)
@@ -91,7 +92,8 @@ print(json.dumps({m.__name__:Path(m.__file__).is_relative_to(p) for m in (numpy,
                        "--out", screen, "--report", report)
             info = read_object(report)
             released(info["released"])
-            require(info["final"]["state"]["phase"] == "won" and game["assertionCount"] > 0, key)
+            goal = "complete" if name == "skyway" else "won"
+            require(info["final"]["state"]["phase"] == goal and game["assertionCount"] > 0, key)
             require(sha256(screen) == game["captures"][-1]["sha256"], key)
             data["players"][key] = {"seconds": round(seconds, 3), "coreTests": build["coreTestsRun"],
                                     "phase": info["final"]["state"]["phase"], "host": game["host"],
@@ -102,6 +104,9 @@ print(json.dumps({m.__name__:Path(m.__file__).is_relative_to(p) for m in (numpy,
             options = ("--tolerance", ".0001") if kind == "state" else ("--mean-rgb", "3")
             data.setdefault(kind, {})[name] = cli("compare", temp / (name + "-windows" + extension),
                                                  temp / (name + "-web" + extension), *options)
+    if dist is not None:
+        print(execute("-S", "tests/offline_handoff.py", "--work", temp, "--dist", dist), flush=True)
+        data["handoff"] = read_object(temp / "handoff.json")
     return data
 
 
@@ -109,6 +114,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--kit", type=Path, required=True)
     parser.add_argument("--source", type=Path, help="use this source ZIP instead of Git HEAD")
+    parser.add_argument("--dist", type=Path, help="also replay feedback from all four shipping development ZIPs")
     parser.add_argument("--reports", type=Path, default=ROOT / "reports/local/release")
     parser.add_argument("--jobs", type=int, default=8)
     args = parser.parse_args()
@@ -116,7 +122,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="kit-", dir=scratch_dir()) as dest:
         tmp = Path(dest)
         source, result["source"] = prepare(tmp, args.source)
-        result.update(run(source, tmp, args.kit.resolve(), args.jobs))
+        result.update(run(source, tmp, args.kit.resolve(), args.jobs, args.dist.resolve() if args.dist else None))
     result.update(ok=True, finishedUtc=now())
     write_json(args.reports / "devkit.json", result)
     print("Fresh installation, builds and full game replays passed.")

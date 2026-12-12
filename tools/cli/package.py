@@ -81,6 +81,8 @@ def package(project: Project, platform: str, binary: Path, dest: Path, *, dev=Fa
         readme = project.path / "README.md"
         if readme.is_file() and not is_link(readme):
             shutil.copyfile(readme, tree / "README.md")
+        if dev:
+            shutil.copyfile(ROOT / "tools/showcase/PLAYTEST.md", tree / "PLAYTEST.md")
 
     return publish(project.id, platform, binary, dest, stem, notices)
 

@@ -2,6 +2,7 @@
 from math import exp, sin, tau
 from io import BytesIO
 import argparse
+import json
 import random
 import struct
 import wave
@@ -66,4 +67,5 @@ if __name__ == "__main__":
             path.write_bytes(data)
     if args.check and different:
         raise SystemExit("Different or missing files: " + ", ".join(different))
-    print(f"Skyway: {len(GENERATED)} assets, {len(different)} updated")
+    print(json.dumps({"ok": not different or not args.check, "files": len(GENERATED),
+                      "bytes": sum(map(len, GENERATED.values())), "mismatch": different}))

@@ -1,6 +1,6 @@
-# Windows 离线开发依赖包 · 0.1.1
+# Windows 离线开发依赖包 · 0.2.0 共用工具链
 
-用于把本地开发环境搬到另一份源码目录或没有外网的开发机。游玩 Windows 版和部署 Web 版都不需要此包。
+用于把本地开发环境搬到另一份源码目录或没有外网的开发机。游玩 Windows 版和部署 Web 版都不需要此包。v0.2.0 复用 v0.1.1 的同一份 ZIP，位置和 SHA-256 在离线报告的 `EVIDENCE.json` 与配套清单中。移动旧包前单独保留这份共享依赖。Lua 由源码直接编译。
 
 ## 本机前提
 
@@ -32,7 +32,7 @@ python ifscape.py test vale -p web --json
 ```powershell
 python tools/bootstrap.py --web
 python -m pip download --only-binary ":all:" --dest .deps/wheels-cp314-win_amd64 -r tools/requirements.txt greenlet==3.5.6 pyee==13.0.1 typing_extensions==4.16.0
-python tools/devkit.py pack dist/v0.1.1/Ifscape-v0.1.1-DevKit-win64-py314.zip
+python tools/devkit.py pack "$job/Ifscape-DevKit-4.0.16-win64-py314.zip"
 ```
 
 ## 依赖来源

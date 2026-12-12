@@ -16,6 +16,42 @@ def ready(page):
     })""")
 
 
+def check_examples(page, root, screens):
+    page.goto((root / "COCREATION.html").as_uri())
+    for name in ("skyway", "tidal"):
+        page.click(f'button[data-game="{name}"]')
+        for host in ("windows", "web"):
+            page.click(f'button[data-host="{host}"]')
+            page.wait_for_function("""() => [...document.images].every(
+                im => im.complete && im.naturalWidth === 1280 && im.naturalHeight === 720)""")
+            for key, expected in (("old", f"beta/{name}/{host}/before.png"),
+                                  ("fresh", f"beta/{name}/{host}/after.png"),
+                                  ("editor", f"beta/{name}/web/editor.png"),
+                                  ("review", f"beta/{name}/web/review.png")):
+                require(page.get_attribute("#" + key, "src") == expected, expected)
+            require(page.get_attribute("#winLink", "href") == f"examples/{name}-{host}/victory.png", name)
+            for link in page.locator("a").evaluate_all("items=>items.map(a=>a.getAttribute('href'))"):
+                require(link and (link.startswith("#") or (root / link).is_file()), link)
+            for cut in ("0", "100", "50"):
+                page.click(f'button[data-cut="{cut}"]')
+                require(page.input_value("#split") == cut and page.is_visible("#divider") == (cut == "50"), cut)
+            page.locator("#split").press("ArrowLeft")
+            require(page.input_value("#split") == "49", "Co-creation keyboard control failed")
+        page.click('button[data-cut="100"]')
+        for width, height in ((1450, 940), (1024, 850), (810, 980), (390, 844), (320, 720)):
+            page.set_viewport_size({"width": width, "height": height})
+            geometry = page.evaluate("""() => ({
+                width:document.documentElement.scrollWidth,
+                buttons:[...document.querySelectorAll('button')].every(b => b.scrollWidth<=b.clientWidth+1),
+                stage:document.querySelector('#art').getBoundingClientRect().width
+            })""")
+            require(geometry["width"] == width and geometry["buttons"] and geometry["stage"] > 260, geometry)
+            if screens and width in (1450, 390):
+                page.screenshot(path=screens / f"{name}-{width}.png", full_page=True)
+        page.set_viewport_size({"width": 1300, "height": 960})
+    print("Verified both co-creation examples on two hosts at five widths")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reports", type=Path, default=ROOT / "reports/local/release")
@@ -82,6 +118,9 @@ def main():
                 require(count == int((root / report).is_file()), f"Optional report link: {name}")
             for href in page.locator("#files a").evaluate_all("links=>links.map(a=>a.getAttribute('href'))"):
                 require((root / href).is_file(), href)
+            if (root / "development.json").is_file():
+                require(page.locator('#nav a[href="COCREATION.html"]').count() == 1, "No co-creation link")
+                check_examples(page, root, args.screens)
             require(not errors and not requests, errors + requests)
             print("Verified offline gallery:", len(seen), "frame pairs, 4 page widths, 3 modes, no outside requests")
         finally:
