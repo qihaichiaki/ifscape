@@ -12,16 +12,21 @@ from struct import pack
 
 import numpy as np
 
-from mesh import ZERO, add
+from mesh import add
 
 ASSETS = Path(__file__).resolve().parents[1] / "assets"
 
 
 def quaternion(x=0, y=0, z=0):
     """Local euler degrees into glTF xyzw quaternion, applying X then Y then Z."""
-    ax, ay, az = (radians(v) * .5 for v in (x,y,z))
+    ax, ay, az = (radians(v) * 0.5 for v in (x, y, z))
     cx, cy, cz, sx, sy, sz = cos(ax), cos(ay), cos(az), sin(ax), sin(ay), sin(az)
-    return (sx*cy*cz - cx*sy*sz, cx*sy*cz + sx*cy*sz, cx*cy*sz - sx*sy*cz, cx*cy*cz + sx*sy*sz)
+    return (
+        sx * cy * cz - cx * sy * sz,
+        cx * sy * cz + sx * cy * sz,
+        cx * cy * sz - sx * sy * cz,
+        cx * cy * cz + sx * sy * sz,
+    )
 
 
 @dataclass
@@ -59,16 +64,19 @@ class BinaryScene:
         self.views, self.accessors = [], []
         self.doc = {
             "asset": {"version": "2.0", "generator": "Ifscape / Vale procedural art"},
-            "scene": 0, "scenes": [{"nodes": [0]}],
+            "scene": 0,
+            "scenes": [{"nodes": [0]}],
             "nodes": [{"name": mesh.name, "mesh": 0}],
             "meshes": [{"name": mesh.name, "primitives": []}],
-            "bufferViews": self.views, "accessors": self.accessors, "materials": []
+            "bufferViews": self.views,
+            "accessors": self.accessors,
+            "materials": [],
         }
         defaults = {
-            "clay": {"roughness": .89},
-            "brass": {"roughness": .38, "metallic": .4},
-            "glow": {"roughness": .9, "emissive": [1.0, .55, .12]},
-            "cloud": {"roughness": .98, "emissive": [.42, .4, .32]},
+            "clay": {"roughness": 0.89},
+            "brass": {"roughness": 0.38, "metallic": 0.4},
+            "glow": {"roughness": 0.9, "emissive": [1.0, 0.55, 0.12]},
+            "cloud": {"roughness": 0.98, "emissive": [0.42, 0.4, 0.32]},
         }
         defaults.update(materials or {})
         for slot, (name, part) in enumerate(mesh.parts.items()):
@@ -85,9 +93,9 @@ class BinaryScene:
             if rig:
                 assert max(part.joints) < len(rig.nodes)
                 indices = np.zeros((size, 4), dtype="<u2")
-                indices[:,0] = part.joints
+                indices[:, 0] = part.joints
                 attrs["JOINTS_0"] = self.accessor(indices, "VEC4", "<u2")
-                attrs["WEIGHTS_0"] = self.accessor([(1,0,0,0)]*size, "VEC4")
+                attrs["WEIGHTS_0"] = self.accessor([(1, 0, 0, 0)] * size, "VEC4")
             ind = self.accessor(part.indices, "SCALAR", "<u2" if size < 65535 else "<u4")
             for index in attrs.values():
                 self.views[self.accessors[index]["bufferView"]]["target"] = 34962
@@ -120,9 +128,13 @@ class BinaryScene:
     def accessor(self, values, kind, dtype="<f4", *, bounds=False, normalized=False):
         array = np.asarray(values, dtype=dtype)
         assert np.isfinite(array).all()
-        comp = {"<f4":5126, "<u2":5123, "u1":5121, "<u4":5125}[dtype]
-        accessor = {"bufferView": self.view(array.tobytes()), "count": len(values),
-                    "type": kind, "componentType": comp}
+        comp = {"<f4": 5126, "<u2": 5123, "u1": 5121, "<u4": 5125}[dtype]
+        accessor = {
+            "bufferView": self.view(array.tobytes()),
+            "count": len(values),
+            "type": kind,
+            "componentType": comp,
+        }
         if bounds:
             accessor["min"] = np.atleast_1d(array.min(axis=0)).tolist()
             accessor["max"] = np.atleast_1d(array.max(axis=0)).tolist()
@@ -133,13 +145,19 @@ class BinaryScene:
 
     def skin(self, name, rig):
         root = len(rig.nodes)
-        self.doc["nodes"] = rig.nodes + [{"name": name, "mesh":0, "skin":0}]
-        self.doc["scenes"][0]["nodes"] = [0,root]
-        inverse = np.tile(np.eye(4), (root,1,1))
+        self.doc["nodes"] = rig.nodes + [{"name": name, "mesh": 0, "skin": 0}]
+        self.doc["scenes"][0]["nodes"] = [0, root]
+        inverse = np.tile(np.eye(4), (root, 1, 1))
         # NumPy writes rows contiguously. Translation belongs in elements 12..14.
-        inverse[:,3,:3] = -np.asarray(rig.bind)
-        self.doc["skins"] = [{"name": name, "joints": rig.joints, "skeleton": 0,
-                              "inverseBindMatrices": self.accessor(inverse, "MAT4")}]
+        inverse[:, 3, :3] = -np.asarray(rig.bind)
+        self.doc["skins"] = [
+            {
+                "name": name,
+                "joints": rig.joints,
+                "skeleton": 0,
+                "inverseBindMatrices": self.accessor(inverse, "MAT4"),
+            }
+        ]
         self.doc["animations"] = []
         for title, channels in rig.clips.items():
             anim = {"name": title, "samplers": [], "channels": []}
@@ -158,8 +176,13 @@ class BinaryScene:
         header += b" " * (-len(header) % 4)
         payload = self.data + b"\0" * (-len(self.data) % 4)
         total = 12 + 8 + len(header) + 8 + len(payload)
-        return (pack("<4sII", b"glTF", 2, total) + pack("<I4s",len(header),b"JSON") + header
-                + pack("<I4s",len(payload),b"BIN\0") + payload)
+        return (
+            pack("<4sII", b"glTF", 2, total)
+            + pack("<I4s", len(header), b"JSON")
+            + header
+            + pack("<I4s", len(payload), b"BIN\0")
+            + payload
+        )
 
 
 def export(mesh, **kwargs):
@@ -167,5 +190,5 @@ def export(mesh, **kwargs):
     path.parent.mkdir(parents=True, exist_ok=True)
     blob = BinaryScene(mesh, **kwargs).bytes()
     path.write_bytes(blob)
-    print(f"{mesh.name:18} {mesh.triangles:6} triangles, {len(blob)/1024:8.1f} KiB")
+    print(f"{mesh.name:18} {mesh.triangles:6} triangles, {len(blob) / 1024:8.1f} KiB")
     return path
