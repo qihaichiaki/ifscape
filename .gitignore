@@ -1,0 +1,12 @@
+/.deps/
+/.tools/
+/.vs/
+/build/
+/dist/
+/out/
+/reports/local/
+/.cache/
+**/__pycache__/
+*.pyc
+*.user
+.DS_Store
