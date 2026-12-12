@@ -18,12 +18,12 @@ from iteration import save_inputs
 from package_support import PLATFORMS, now
 from tools.cli.compare import OBSERVATIONS, differences, pixels
 from tools.cli.package import sha256
-from tools.cli.project import read_object, scratch_dir, write_json
+from tools.cli.project import Project, read_object, scratch_dir, write_json
 from tools.toolchain import SDK
 
 
 def run(args, scratch, engine, platform):
-    env = dict(os.environ, IFSCAPE_EMSDK=os.environ.get("IFSCAPE_EMSDK", str(SDK)),
+    env = dict(os.environ, IFSCAPE_HOME=str(engine), IFSCAPE_EMSDK=os.environ.get("IFSCAPE_EMSDK", str(SDK)),
                PYTHONPATH=str(ROOT / ".tools/python"), PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")
     root = scratch / platform
     project = root / "星点"
@@ -33,7 +33,7 @@ def run(args, scratch, engine, platform):
     desc = read_object(sibling / "game.json")
     desc["id"] = "sibling"
     write_json(sibling / "game.json", desc)
-    build = engine / "build/starter2d" / platform
+    build = engine / "build" / Project.load(str(project)).workspace / platform
     staged = build / ("staging" if platform == "web" else "bin") / "data"
     binary = build / "bin"
     code = ["game.js", "game.wasm"] if platform == "web" else ["starter2d.exe"]

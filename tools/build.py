@@ -44,12 +44,14 @@ def build_lock(directory: Path):
         yield
 
 
-def own_build_dir(project, build: Path, platform: str, clean: bool, dev=False):
+def own_build_dir(project, build: Path, platform: str, clean: bool, dev=False, release=False):
     locations.protect_generated(build)
     marker = build / ".ifscape-source.json"
     identity = {"project": str(project.path), "id":project.id, "platform":platform}
     if dev:
         identity["dev"] = True
+    if release:
+        identity["release"] = True
     if (build == ROOT or build in ROOT.parents or build == project.path or build in project.path.parents
             or build.is_relative_to(project.path / "assets") or build.is_relative_to(project.path / "scenes")
             or build.is_relative_to(project.path / "src") or (build / ".git").exists()):
@@ -195,7 +197,25 @@ def web_data(data: Path, binary: Path, entries: list, work: dict):
     work["dataPacked"] = True
 
 
-def stage(project, build: Path, platform: str, *, dev=False, receipt=None):
+def web_shell(project, release):
+    """The shipped player receives only the static bundle and DOM input."""
+    root = ROOT / "engine/web"
+    html_source = (root / "index.html").read_text(encoding="utf-8")
+    entry = "player.js" if release else "host.js"
+    html_source = html_source.replace("@LAUNCH@", (root / entry).read_text(encoding="utf-8").rstrip())
+    html_source = html_source.replace("@SCRIPT_TYPE@", ' type="module"' if release else "")
+    html_source = html_source.replace("@ON_ERROR@", "" if release else " window.ifscapeError=String(message);")
+    loader = """  <script src="game.js" onerror="fail('请在 HTTP 服务器中打开完整的 Web 发布目录。')"></script>"""
+    html_source = html_source.replace("@LOADER@", "" if release else loader)
+    for key in ("width", "height"):
+        name = key.upper()
+        size = str(int(project.game[key]))
+        html_source = html_source.replace(f"@TEST_{name}@", "" if release else f"testing?{size}:")
+        html_source = html_source.replace(f"@{name}@", size)
+    return html_source.replace("@TITLE@", html.escape(project.game["title"]))
+
+
+def stage(project, build: Path, platform: str, *, dev=False, release=False, receipt=None):
     binary = build / "bin"
     check_output(binary)
     binary.mkdir(exist_ok=True)
@@ -256,11 +276,7 @@ def stage(project, build: Path, platform: str, *, dev=False, receipt=None):
         receipt.update(versions=versions, files=entries, inputs=inputs)
     if platform=="web":
         check_output(binary/"index.html")
-        shell = (ROOT/"engine/web/index.html").read_text(encoding="utf-8")
-        shell = shell.replace("@TITLE@",html.escape(project.game["title"]))
-        for key in ("width","height"):
-            shell = shell.replace("@"+key.upper()+"@",str(int(project.game[key])))
-        write_changed(binary/"index.html",shell)
+        write_changed(binary/"index.html", web_shell(project, release))
         web_data(data, binary, entries, work)
     return work
 
@@ -291,7 +307,7 @@ def compile_targets(directory, platform, definitions, jobs, prepared, fresh, log
             "links": sorted(Path(p).name for p in changed if p.endswith((".exe", "game.js")))}
 
 
-def engine_build(directory, platform, jobs, prepared, log, dev, inputs):
+def engine_build(directory, platform, jobs, prepared, log, dev, release, inputs):
     marker = directory / ".ifscape-engine"
     check_output(directory.parent)
     check_output(directory)
@@ -306,6 +322,7 @@ def engine_build(directory, platform, jobs, prepared, log, dev, inputs):
     result = compile_targets(directory, platform,
                              ["-DIFSCAPE_EXPORT_ENGINE=ON", "-DIFSCAPE_PROJECT=", "-DIFSCAPE_TESTS=OFF",
                               "-DIFSCAPE_RECOVERY=" + key,
+                              "-DIFSCAPE_RELEASE=" + ("ON" if release else "OFF"),
                               "-DIFSCAPE_DEV=" + ("ON" if dev else "OFF")],
                              jobs, prepared, refresh, log)
     write_changed(directory / ".ifscape-version", VERSION + "\n")
@@ -313,20 +330,21 @@ def engine_build(directory, platform, jobs, prepared, log, dev, inputs):
     return result
 
 
-def build_player(project, build, platform, jobs, tests, clean, log, dev):
+def build_player(project, build, platform, jobs, tests, clean, log, dev, release):
     pending = build / ".ifscape-incomplete"
     pending.write_text(f"pid={os.getpid()}\n", encoding="ascii")
     start = time.perf_counter()
     receipt = {}
-    work = {"resources": stage(project, build, platform, dev=dev, receipt=receipt), "dev": dev}
+    work = {"resources": stage(project, build, platform, dev=dev, release=release, receipt=receipt),
+            "dev": dev, "release": release}
     work["stageMs"] = round((time.perf_counter() - start) * 1000, 2)
     # Explicit batch paths and --clean get a self-contained build. The ordinary
     # daily cache is shared only within one engine checkout and target platform.
     isolated = build / ".ifscape-isolated"
     if clean:
         write_changed(isolated, "clean\n")
-    shared = build == project.build_dir(platform, None, dev) and not isolated.exists()
-    engine = locations.location("build") / ".engine" / (platform + ("-dev" if dev else "")) if shared else None
+    shared = build == project.build_dir(platform, None, dev, release) and not isolated.exists()
+    engine = locations.location("build") / ".engine" / (platform + ("-dev" if dev else "-release" if release else "")) if shared else None
     start = time.perf_counter()
     cache = build / ".ifscape-vc.json"
     check_output(cache)
@@ -335,13 +353,14 @@ def build_player(project, build, platform, jobs, tests, clean, log, dev):
     with (build_lock(engine) if shared else nullcontext()):
         if engine:
             locations.protect_generated(engine)
-            work["engine"] = engine_build(engine, platform, jobs, prepared, log, dev, receipt["inputs"])
+            work["engine"] = engine_build(engine, platform, jobs, prepared, log, dev, release, receipt["inputs"])
         key = identity.begin_compile(project, build, receipt["inputs"], platform)
         definitions = [
             "-DIFSCAPE_RECOVERY=" + key,
             "-DIFSCAPE_PROJECT=" + project.path.as_posix(),
             "-DIFSCAPE_PROBE_ONLY=OFF", "-DIFSCAPE_EXPORT_ENGINE=OFF",
             "-DIFSCAPE_DEV=" + ("ON" if dev else "OFF"),
+            "-DIFSCAPE_RELEASE=" + ("ON" if release else "OFF"),
             "-DIFSCAPE_ENGINE_CACHE=" + (engine.as_posix() if engine else ""),
             "-DIFSCAPE_TESTS=" + ("ON" if tests else "OFF"),
         ]
@@ -353,7 +372,8 @@ def build_player(project, build, platform, jobs, tests, clean, log, dev):
     if rebuilt:
         if identity.identify(project) != receipt["versions"]:
             raise ValueError("Project or engine changed while compiling. Build again.")
-    identity.record(project, build, platform, **receipt, key=key, rebuilt=rebuilt)
+    identity.record(project, build, platform, **receipt, key=key, rebuilt=rebuilt,
+                    profile="release" if release else "dev" if dev else "test")
     if platform == "windows":
         # Local association is outside bin, never a build input or a ZIP member.
         write_changed(build / ".ifscape-engine.json", identity.encode({"home": str(locations.home())}).decode())
@@ -362,16 +382,18 @@ def build_player(project, build, platform, jobs, tests, clean, log, dev):
     pending.unlink()
 
 
-def build_project(project, build, platform, *, jobs=None, tests=False, clean=False, quiet=False, dev=False):
+def build_project(project, build, platform, *, jobs=None, tests=False, clean=False, quiet=False, dev=False, release=False):
+    if release and (dev or tests):
+        raise Problem("usage", "A release build cannot include development tools or tests.")
     # The Python CLI stays in one process. Only child tools write to this
     # private, automatically closed file, keeping --json to a single line.
     output = tempfile.TemporaryFile(dir=scratch_dir()) if quiet else nullcontext(sys.stderr)
     with output as log:
         try:
             with build_lock(build):
-                own_build_dir(project, build, platform, clean, dev)
+                own_build_dir(project, build, platform, clean, dev, release)
                 build_player(project, build, platform, jobs or min(8, os.cpu_count() or 4),
-                             tests and platform == "windows", clean, log, dev)
+                             tests and platform == "windows", clean, log, dev, release)
         except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError, KeyError) as exc:
             detail = ""
             if quiet:

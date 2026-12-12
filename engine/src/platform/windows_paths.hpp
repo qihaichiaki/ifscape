@@ -5,7 +5,10 @@
 
 namespace ifscape {
 struct LocalPaths {
-    fs::path saves, feedback;
+    fs::path saves;
+#ifdef IFSCAPE_DEV
+    fs::path feedback;
+#endif
 };
 
 // A portable installation is self-contained. A local build has a marker one
@@ -48,7 +51,11 @@ inline LocalPaths localPaths(const fs::path& module) {
         return path;
     };
     const auto data=get("data",root/"userdata");
+#ifdef IFSCAPE_DEV
     return {get("saves",data/"saves"),get("feedback",data/"feedback")};
+#else
+    return {get("saves",data/"saves")};
+#endif
 }
 
 inline fs::path chooseSaveFolder(HWND parent,const wchar_t* message) {

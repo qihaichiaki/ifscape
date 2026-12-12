@@ -1,4 +1,4 @@
-"""Replay the four original v0.1.1 recordings against both releases and both hosts.
+"""Replay the four original v0.1.1 recordings against the original players and current matching test hosts.
 
 Run from the source root with --old <v0.1.1 dist> --dist <current dist> --reports <batch>.
 The old Review ZIP supplies the inputs when historical reports are absent from Source.

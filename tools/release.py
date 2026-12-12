@@ -40,7 +40,7 @@ def revision():
 
 
 def build_examples(args):
-    """The ordinary and feedback players are separate programs and separate archives."""
+    """Produce automation and co-creation builds for the regression suite."""
     projects = [Project.load(str(ROOT / "games" / name)) for name in ("skyway", "tidal")]
     report = {"version": VERSION, "revision": revision(), "packages": {}, "validation": {}}
     for game in projects:
@@ -60,7 +60,7 @@ def build_examples(args):
                 start = time.perf_counter()
                 binary = build(game, host, location, clean=False, no_build=False, quiet=True, jobs=args.jobs, dev=dev)
                 seconds = round(time.perf_counter() - start, 3)
-                archive = package(game, host, binary, args.dest, dev=dev)
+                archive = package(game, host, binary, args.dest, dev=dev, test_host=not dev)
                 report["packages"][stem] = {**summary(archive), "dev": dev, "emptyBuildDirectory": empty,
                                             "buildSeconds": seconds}
     report.update(ok=True, finishedUtc=datetime.now(timezone.utc).isoformat(timespec="seconds"))
@@ -85,7 +85,7 @@ def build_games(args):
             binary = build(game, platform, location, clean=False, no_build=False, quiet=True, jobs=args.jobs,
                            tests=platform == "windows")
             seconds = round(time.perf_counter() - start, 3)
-            entry = {**summary(package(game, platform, binary, args.dest)),
+            entry = {**summary(package(game, platform, binary, args.dest, test_host=True)),
                      "emptyBuildDirectory": empty, "buildSeconds": seconds, "validation": review}
             if platform == "windows":
                 result = subprocess.run([str(location / "core_tests.exe")], capture_output=True, check=True)
@@ -107,7 +107,8 @@ def build_games(args):
 def collect(args):
     """Use the two real frame captures checked during the acceptance run as cover art."""
     checks = read_object(args.reports / "games.json")
-    if not checks["ok"]:
+    retail = read_object(args.reports / "retail.json")
+    if not checks["ok"] or not retail["ok"]:
         raise Problem("unverified", "Finish tests/acceptance.py before packaging the showcase.")
     albums = []
     for platform in PLATFORMS:
@@ -119,8 +120,9 @@ def collect(args):
                 package_folder = args.dest / stem
                 manifest = read_object(args.dest / (stem + ".manifest.json"))
                 data = checks["packages"][stem]
-                if (manifest["files"] != inventory(package_folder) or
-                        data["sha256"] != manifest["sha256"] or
+                verified = retail["packages"][stem]
+                if (manifest["files"] != inventory(package_folder) or manifest["profile"] != "release" or
+                        verified["hostSha256"] != data["sha256"] or verified["sha256"] != manifest["sha256"] or
                         sha256(args.dest / (stem + ".zip")) != manifest["sha256"]):
                     raise Problem("changed_package", f"Rerun acceptance for {stem}.")
                 shutil.copytree(package_folder, root / game)
@@ -148,11 +150,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("build", "examples", "collect"))
     parser.add_argument("--work", type=Path, default=location("build") / f"release-{VERSION}")
-    parser.add_argument("--dest", type=Path, default=location("dist") / ("v" + VERSION))
+    parser.add_argument("--dest", type=Path, help="Separate host directory for build/examples, release directory for collect")
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--reports", type=Path, default=location("reports") / "local/release")
     parser.add_argument("--fresh", action="store_true", help="require an empty work directory")
     args = parser.parse_args()
+    if not args.dest:
+        args.dest = (location("dist") / ("v" + VERSION) if args.action == "collect"
+                     else location("build") / "test-hosts")
     for key in ("work", "dest", "reports"):
         setattr(args, key, getattr(args, key).resolve())
     protect_generated(args.work, args.dest, args.reports)

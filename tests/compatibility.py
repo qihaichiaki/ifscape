@@ -31,7 +31,7 @@ def release(args, project, platform):
     start = time.perf_counter()
     binary = build(project, platform, folder, clean=False, no_build=False, jobs=args.jobs, quiet=False)
     elapsed = round(time.perf_counter()-start, 3)
-    published = package(project, platform, binary, args.dist)
+    published = package(project, platform, binary, args.dist, test_host=True)
     return {"emptyBuildDirectory": True, "seconds": elapsed, "sha256": published["sha256"]}
 
 

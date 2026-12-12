@@ -132,7 +132,7 @@ def cycle(engine, target, count, args, trial):
     game, cpp, public = generate(engine, root, count)
     build = engine / "build/starter2d" / target if args.daily else root / "b"
     report, frame = root / "frame.json", root / "frame.png"
-    env = dict(os.environ, IFSCAPE_EMSDK=os.environ.get("IFSCAPE_EMSDK", str(SDK)),
+    env = dict(os.environ, IFSCAPE_HOME=str(engine), IFSCAPE_EMSDK=os.environ.get("IFSCAPE_EMSDK", str(SDK)),
                PYTHONPATH=str(ROOT / ".tools/python"), PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1",
                TMPDIR=str(root), TEMP=str(root), TMP=str(root))
     cli = [sys.executable, "-B", "ifscape.py"]
@@ -181,6 +181,7 @@ def cycle(engine, target, count, args, trial):
         if last_pixels:
             require((last_pixels != pixels) == (phase in ("asset", "json")), f"Unexpected picture for {phase}")
         last_pixels = pixels
+        build = Path(result["buildDir"])
         log = outputs(build)
         if args.daily:
             shared = outputs(engine / "build/.engine" / target)

@@ -1,13 +1,15 @@
 #include "core/runtime.hpp"
 #include "render/gl.hpp"
-#include "live.hpp"
 #include <GLFW/glfw3.h>
 #include <windows.h>
 #include <shellapi.h>
 #include <commctrl.h>
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
+#ifndef IFSCAPE_RELEASE
+#include "live.hpp"
 #include "replay_files.hpp"
+#endif
 #include "windows_paths.hpp"
 #include <algorithm>
 #include <cstdio>
@@ -17,6 +19,7 @@
 
 namespace ifscape {
 namespace {
+#ifndef IFSCAPE_RELEASE
 struct Args {
     fs::path script, report, output, project, engine, control, record;
 #ifdef IFSCAPE_DEV
@@ -55,6 +58,7 @@ struct Args {
         if (output.empty()) output=report.empty()?fs::current_path():report.parent_path();
     }
 };
+#endif
 fs::path moduleDirectory() {
     std::wstring exe(32768,L'\0');
     DWORD used=GetModuleFileNameW(nullptr,exe.data(),DWORD(exe.size()));
@@ -138,7 +142,12 @@ public:
         }
         return DefSubclassProc(window,msg,key,point);
     }
+#ifndef IFSCAPE_RELEASE
     void run(Runtime& runtime,Live& live,bool hidden) {
+#else
+    void run(Runtime& runtime) {
+        constexpr bool hidden=false;
+#endif
         auto* w=handle;
         glfwSetWindowUserPointer(w,&runtime);
         glfwSetKeyCallback(w,[](GLFWwindow* window,int key,int,int action,int){
@@ -182,13 +191,17 @@ public:
         if (hidden) frameTimer=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
                                                      TIMER_MODIFY_STATE|SYNCHRONIZE);
         runtime.activateAudio(hidden);
+#ifndef IFSCAPE_RELEASE
         live.ready();
+#endif
         double last=glfwGetTime();
         double deadline=last;
         while (!glfwWindowShouldClose(w) && runtime.active()) {
             glfwPollEvents();
+#ifndef IFSCAPE_RELEASE
             live.poll(runtime);
             if (!runtime.active()) break;
+#endif
             if (glfwGetWindowAttrib(w,GLFW_ICONIFIED)) {
                 glfwWaitEventsTimeout(.2);
                 last=glfwGetTime();
@@ -211,6 +224,7 @@ public:
         }
     }
 };
+#ifndef IFSCAPE_RELEASE
 int launch(const Args& args,const Json& script) {
     const auto module=moduleDirectory();
     const auto local=localPaths(module);
@@ -267,12 +281,30 @@ int launch(const Args& args,const Json& script) {
     live.finished(runtime);
     return 0;
 }
+#else
+int launch() {
+    const auto module=moduleDirectory();
+    Paths paths{module/"data",{},{},localPaths(module).saves};
+    Window window;
+    window.open(readJsonFile(paths.resolve("game.json")),false);
+    Runtime runtime(paths,render::createRenderer,false);
+    runtime.saveRecovery([&] {
+        return chooseSaveFolder(glfwGetWin32Window(window.handle),
+            L"存档写入失败。为本局选择备用存档根目录，取消将仅保留在本局内存中。");
+    });
+    runtime.start();
+    window.run(runtime);
+    runtime.stop();
+    return 0;
+}
+#endif
 } // namespace
 } // namespace ifscape
 
-int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
+int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR options,int) {
     using namespace ifscape;
     try {
+#ifndef IFSCAPE_RELEASE
         Args args;
         Json script;
         if (!args.script.empty()) {
@@ -293,6 +325,10 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
             if (!args.report.empty()) writeJsonFile(args.report,{{"ok",false},{"errors",{e.what()}}});
             return 2;
         }
+#else
+        if (options && *options) return 2;
+        return launch();
+#endif
     } catch (const std::exception& e) {
         const auto text=pathFromUtf8(e.what()).wstring();
         MessageBoxW(nullptr,text.c_str(),L"Ifscape Engine",MB_OK|MB_ICONERROR);

@@ -1,4 +1,4 @@
-"""Complete the Lua and mixed games from the same eight ZIPs delivered to players."""
+"""Complete the Lua and mixed games from four test hosts and four deliverable development ZIPs."""
 from __future__ import annotations
 
 import argparse

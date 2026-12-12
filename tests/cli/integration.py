@@ -186,7 +186,7 @@ def exercise(game: Project, template: str, platform: str, root: Path, out: Path,
     negative = cli("test", *shared, "--script", bad, "--report", out / "negative.json", expected=1)
     require(negative["failed"] == 1 and negative["cases"][0]["assertionCount"] == 1, negative)
     require(negative["cases"][0]["assertions"][0]["ok"] is False, negative)
-    release = cli("package", *shared, "--dest", root / "dist")
+    release = cli("package", *shared, "--test-host", "--dest", root / "dist")
     require(sha256(Path(release["archive"])) == release["sha256"], release)
     unpacked = root / "extracted"
     with zipfile.ZipFile(release["archive"]) as archive:

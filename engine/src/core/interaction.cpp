@@ -1,5 +1,7 @@
 #include <ifscape/ifscape.hpp>
+#ifndef IFSCAPE_RELEASE
 #include "recording.hpp"
+#endif
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -48,14 +50,18 @@ void Input::physicalKey(std::string_view name,int source,bool down) {
         if (it==sources_.end() || !it->second.erase(source) || !it->second.empty()) return;
         sources_.erase(it);
     }
+#ifndef IFSCAPE_RELEASE
     if (recording_) recording_->push({{"op","key"},{"key",std::string(name)},{"down",down}});
+#endif
     set(keys_,name,down);
 }
 void Input::button(std::string_view name,bool down) {
     if (down==mouseHeld(name)) return;
     if (down) presses_.push_back({std::string(name),mouse});
+#ifndef IFSCAPE_RELEASE
     if (recording_)
         recording_->push({{"op","mouse"},{"x",mouse.x},{"y",mouse.y},{"button",std::string(name)},{"down",down}});
+#endif
     set(buttons_,name,down);
 }
 bool Input::held(std::string_view k) const { return read(keys_,k).held; }
@@ -71,14 +77,18 @@ bool Input::mousePressedIn(Rect bounds,std::string_view button) const {
 bool Input::mouseReleased(std::string_view k) const { return read(buttons_,k).released; }
 Vec2 Input::drag(std::string_view k) const { return read(buttons_,k).motion; }
 void Input::move(Vec2 point) {
+#ifndef IFSCAPE_RELEASE
     if (recording_ && point!=mouse) recording_->push({{"op","mouse"},{"x",point.x},{"y",point.y}});
+#endif
     const auto movement=point-mouse;
     for (auto& [name,button]:buttons_) if (button.held) button.motion+=movement;
     delta+=movement;
     mouse=point;
 }
 void Input::scroll(float distance) {
+#ifndef IFSCAPE_RELEASE
     if (recording_ && distance!=0) recording_->push({{"op","mouse"},{"x",mouse.x},{"y",mouse.y},{"wheel",distance}});
+#endif
     wheel+=distance;
 }
 Json Input::toJson() const {
@@ -103,7 +113,9 @@ void Input::endFrame() {
     delta = Vec2(0); wheel = 0;
 }
 void Input::clear() {
+#ifndef IFSCAPE_RELEASE
     if (recording_) recording_->push({{"op","clear"}});
+#endif
     sources_.clear(); keys_.clear(); buttons_.clear(); presses_.clear(); delta = Vec2(0); wheel = 0;
 }
 

@@ -73,7 +73,12 @@ def parser():
         if name == "validate":
             continue
         sub.add_argument("--platform", "-p", choices=("windows", "web"), default="windows")
-        sub.add_argument("--dev", action="store_true", help="Use a separate player with in-game playtest tools")
+        profile = sub.add_mutually_exclusive_group()
+        profile.add_argument("--dev", action="store_true", help="Use a separate player with in-game playtest tools")
+        if name == "build":
+            profile.add_argument("--release", action="store_true", help="Build a standalone game without test controls")
+        if name == "package":
+            profile.add_argument("--test-host", action="store_true", help="Explicit automation build for local tests only")
         sub.add_argument("--build-dir", help="explicit build directory for this combination of project and platform")
         sub.add_argument("--jobs", "-j", type=_integer(1), help="number of parallel compiler jobs")
         mode = sub.add_mutually_exclusive_group()

@@ -30,6 +30,7 @@ Session::Bindings bindings(const Context& c) {
         if (cmd.kind==UI::Command::Image) result.insert({"image",cmd.content,{},{}});
     return result;
 }
+#ifndef IFSCAPE_RELEASE
 void memory(Json& perf) {
 #ifdef _WIN32
     PROCESS_MEMORY_COUNTERS counters{};
@@ -43,6 +44,7 @@ void memory(Json& perf) {
     perf["memoryBytes"]=emscripten_get_heap_size();
 #endif
 }
+#endif
 } // namespace
 
 Viewport Viewport::fit(int w,int h,int lw,int lh) {
@@ -189,7 +191,9 @@ void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Sessi
     if (!live_) {
         paused_=false; overlay_=false;
         clock_.reset();
+#ifndef IFSCAPE_RELEASE
         recording_.reset();
+#endif
     }
     else s.sound.transferDevice(live_->sound);
     stop();
@@ -206,7 +210,9 @@ void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Sessi
     for (auto& entry:s.pendingLogs) message(logs_,std::move(entry));
     for (auto& entry:s.pendingWarnings) message(warnings_,std::move(entry));
     s.pendingLogs.clear(); s.pendingWarnings.clear();
+#ifndef IFSCAPE_RELEASE
     c.input.recording_=recording_.get();
+#endif
     for (const auto& [key,value]:s.pendingSaves) c.save(key,value);
     s.pendingSaves.clear();
     if (audioActive_ && !s.sound.activate(silentMonitor_)) message(warnings_,"failed to reactivate audio");
@@ -214,7 +220,9 @@ void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Sessi
     showError_=false;
     updateMs_=renderMs_=fps_=sampleSeconds_=0;
     draws_=sampleFrames_=0; ++generation_;
+#ifndef IFSCAPE_RELEASE
     if (replayTimeline_) replayTimeline_->sessions.push_back(replayTimeline_->ticks);
+#endif
 #ifdef IFSCAPE_DEV
     if (playtest_) playtest_->sessionChanged();
     if (sessionObserver_) sessionObserver_();
@@ -238,6 +246,7 @@ void Runtime::reset() {
     if (!live_) throw std::logic_error("cannot reset a stopped session");
     replace(live_->scene,context().seed,live_.get());
 }
+#ifndef IFSCAPE_RELEASE
 void Runtime::beginRecording() {
     if (!active() || context().frame || recording_)
         throw std::invalid_argument("start recording on a fresh player at frame zero");
@@ -248,6 +257,7 @@ Json Runtime::recording() const {
     if (!recording_) throw std::logic_error("recording not enabled");
     return recording_->exportScript();
 }
+#endif
 #ifdef IFSCAPE_DEV
 void Runtime::develop(std::unique_ptr<PlaytestIO> io) {
     if (!recording_) beginRecording();
@@ -323,20 +333,22 @@ void Runtime::tick() {
 #ifdef IFSCAPE_DEV
     if (playtest_ && playtest_->opened()) playtest_->beforeTick();
 #endif
+#ifndef IFSCAPE_RELEASE
     if (recording_) recording_->tick();
     if (replayTimeline_) ++replayTimeline_->ticks;
-#ifndef IFSCAPE_RELEASE
     if (audioTrace_) ++audioTrace_->tick;
 #endif
     const auto startTime=Clock::now();
     auto& c=context();
     c.events.clear();
     ++c.frame; c.time=double(c.frame)*FixedClock::period;
+#ifndef IFSCAPE_RELEASE
     if (c.input.pressed("F3")) {
         if (showError_) showError_=false;
         else overlay_=!overlay_;
     }
     if (c.input.pressed("F5")) live_->reload=true;
+#endif
     live_->game->update(c,dt);
     gameplay("update");
     if (!c.frozen) {
@@ -351,11 +363,15 @@ void Runtime::tick() {
     const std::string name=live_->nextScene.empty() ? live_->scene : live_->nextScene;
     const bool cached=!live_->reload && name==live_->scene;
     live_->nextScene.clear(); live_->reload=false;
+#ifndef IFSCAPE_RELEASE
     try { replace(name,c.seed,cached?live_.get():nullptr); }
     catch (const std::exception& e) {
         message(errors_,std::string("retained previous scene after reload failure: ")+e.what());
         showError_=true;
     }
+#else
+    replace(name,c.seed,cached?live_.get():nullptr);
+#endif
 }
 void Runtime::submit(bool diagnostics) {
     auto& c=context();
@@ -364,6 +380,7 @@ void Runtime::submit(bool diagnostics) {
         live_->game->draw(c);
         gameplay("draw");
     }
+#ifndef IFSCAPE_RELEASE
     if (diagnostics && (overlay_ || showError_)) {
         char line[192];
         std::snprintf(line,sizeof(line),"Ifscape %s    %.1f fps    %zu entities    %d draws    %.2f + %.2f ms",
@@ -375,6 +392,7 @@ void Runtime::submit(bool diagnostics) {
             c.ui.text(errors_.back().substr(0,140),{20,56},16);
         }
     }
+#endif
 }
 void Runtime::present(bool finish) {
     if (!live_ || !live_->graphics) throw std::runtime_error("rendering requires an active window or WebGL canvas");
@@ -394,6 +412,7 @@ void Runtime::realtime(double seconds) {
     if (playtest_) dtReal=playtest_->service(seconds);
 #endif
     if (!active()) return;
+#ifndef IFSCAPE_RELEASE
     if (!live_->scriptFault.empty() && context().input.pressed("F5")) {
         context().input.clear();
         const auto report=control({{"op","reload"}});
@@ -414,7 +433,12 @@ void Runtime::realtime(double seconds) {
         fps_=sampleFrames_/sampleSeconds_;
         sampleFrames_=0; sampleSeconds_=0;
     }
+#else
+    clock_.advance(dtReal,[this]{ tick(); });
+    if (active()) present();
+#endif
 }
+#ifndef IFSCAPE_RELEASE
 Json Runtime::inspect() const {
     const auto& c=context();
     Json j=c.world.toJson();
@@ -458,6 +482,7 @@ Json Runtime::released() const {
             {"luaVMs",Script::liveCount()},{"luaBytes",Script::liveBytes()},
             {"decodedBytes",Sound::liveDecodedBytes()},{"sessionActive",bool(live_)}};
 }
+#endif
 std::optional<Hit> Context::raycast(Vec3 o,Vec3 d,float range,const std::string& ignore) const {
     return session_->physics.raycast(o,d,range,ignore);
 }

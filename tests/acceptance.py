@@ -1,4 +1,4 @@
-"""Play both games from the extracted shipping ZIPs, on native and browser hosts."""
+"""Play both games from the extracted test hosts. tests/retail.py checks shipping games."""
 from __future__ import annotations
 import argparse
 import json
@@ -146,7 +146,9 @@ def main():
             parity = result["stateParity"][name] = {}
             for platform in PLATFORMS:
                 stem = f"{name}-{platform}"
-                folder = Path(temp) / "独立 发行包" / stem
+                folder = Path(temp) / "自动化 宿主" / stem
+                require(read_object(args.dist / (stem + ".manifest.json")).get("profile") == "test",
+                        "Use --dist with matching test hosts. Standalone games use tests/retail.py.")
                 info = extract(args.dist, stem, folder)
                 expected = next(x for x in builds["builds"] if x["project"] == name and x["platform"] == platform)
                 require(info["sha256"] == expected["sha256"], "Archive differs from build")

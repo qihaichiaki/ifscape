@@ -7,21 +7,26 @@
 using namespace ifscape;
 namespace {
 std::unique_ptr<Runtime> runtime;
-bool testing=false;
 double last{};
+#ifndef IFSCAPE_RELEASE
+bool testing=false;
 std::string output;
 Json commandJson(const char* text) {
     return text?Json::parse(text):readJsonFile("/tmp/ifscape-command.json");
 }
+#endif
 void resize() {
     int width{},height{};
     emscripten_get_canvas_element_size("#canvas",&width,&height);
     runtime->setViewport(width,height);
 }
+#ifndef IFSCAPE_RELEASE
 void ready() {
     if (!runtime->active()) { runtime->start(); resize(); }
 }
+#endif
 void error(const char* text) { EM_ASM({ Module.fail(UTF8ToString($0)); },text); }
+#ifndef IFSCAPE_RELEASE
 template<class Fn> const char* respond(Fn fn) {
     try { output=fn().dump(); }
     catch (const std::exception& e) {
@@ -29,6 +34,7 @@ template<class Fn> const char* respond(Fn fn) {
     }
     return output.c_str();
 }
+#endif
 EM_BOOL frame(double now,void*) {
     try {
         if (runtime->active()) {
@@ -42,6 +48,7 @@ EM_BOOL frame(double now,void*) {
 } // namespace
 
 extern "C" {
+#ifndef IFSCAPE_RELEASE
 EMSCRIPTEN_KEEPALIVE const char* ifscape_inspect() {
     return respond([]{ ready(); return runtime->inspect(); });
 }
@@ -117,7 +124,8 @@ EMSCRIPTEN_KEEPALIVE const char* ifscape_control(const char* command) {
         return report;
     });
 }
-EMSCRIPTEN_KEEPALIVE void ifscape_input(int kind,const char* key,double a,double b,double c) {
+#endif
+EMSCRIPTEN_KEEPALIVE void player_input(int kind,const char* key,double a,double b,double c) {
     if (!runtime || !runtime->active()) return;
     try {
         auto& input=runtime->context().input;
@@ -167,6 +175,7 @@ int main() {
         const auto gl=emscripten_webgl_create_context("#canvas",&attributes);
         if (gl<=0 || emscripten_webgl_make_context_current(gl)!=EMSCRIPTEN_RESULT_SUCCESS)
             throw std::runtime_error("WebGL 2 unavailable");
+#ifndef IFSCAPE_RELEASE
         testing=EM_ASM_INT({ return Module.testing?1:0; })!=0;
         const bool recording=!testing && EM_ASM_INT({ return Module.recording?1:0; })!=0;
 #ifdef IFSCAPE_DEV
@@ -187,6 +196,31 @@ int main() {
             emscripten_request_animation_frame_loop(frame,nullptr);
         }
         EM_ASM({ Module.bindPlayer(); });
+#else
+        // Mount exactly the verified launch bundle. Keep the filesystem,
+        // module and callbacks private to this instance.
+        EM_ASM({
+            Module.files.forEach((data,name) => {
+                var path='/data/'+name;
+                FS.mkdirTree(path.substring(0,path.lastIndexOf('/')));
+                FS.writeFile(path,data);
+            });
+            Module.files.clear();
+        });
+        runtime=std::make_unique<Runtime>(Paths{"/data"},render::createRenderer,false);
+        resize();
+        runtime->start();
+        runtime->present();
+        static char key[16];
+        EM_ASM({
+            var address=$0;
+            Module.bindPlayer(function(kind,name,a,b,c) {
+                stringToUTF8(name || '',address,16);
+                _player_input(kind,address,a || 0,b || 0,c || 0);
+            });
+        },key);
+        emscripten_request_animation_frame_loop(frame,nullptr);
+#endif
         return 0;
     } catch (const std::exception& e) { error(e.what()); return 1; }
 }

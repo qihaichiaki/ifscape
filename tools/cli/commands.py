@@ -178,16 +178,19 @@ def dispatch(args, emit):
         raise Problem("usage", "--jobs cannot be combined with --no-build.")
     if tests and (args.platform != "windows" or args.no_build):
         raise Problem("usage", "--tests requires a Windows build and cannot be combined with --no-build.")
-    directory = project.build_dir(args.platform, args.build_dir, args.dev)
+    release = (args.command == "package" and not (args.dev or args.test_host)) or getattr(args, "release", False)
+    directory = project.build_dir(args.platform, args.build_dir, args.dev, release)
     binary = build(project, args.platform, directory, clean=args.clean, no_build=args.no_build, quiet=args.json,
-                   jobs=args.jobs, tests=tests, dev=args.dev)
-    base = {"project": project.id, "platform": args.platform, "dev": args.dev}
+                   jobs=args.jobs, tests=tests, dev=args.dev, release=release)
+    base = {"project": project.id, "platform": args.platform, "dev": args.dev,
+            "profile": "release" if release else "dev" if args.dev else "test"}
     if args.command == "build":
         return {**base, "buildDir": str(directory), "bin": str(binary), "coreTestsRun": tests,
                 "work": None if args.no_build else read_object(directory / ".ifscape-work.json")}
     if args.command == "package":
-        dest = Path(args.dest).expanduser() if args.dest else location("dist") / f"v{VERSION}"
-        return package(project, args.platform, binary, dest, dev=args.dev)
+        default = location("build") / "test-hosts" if args.test_host else location("dist") / f"v{VERSION}"
+        dest = Path(args.dest).expanduser() if args.dest else default
+        return package(project, args.platform, binary, dest, dev=args.dev, test_host=args.test_host)
     if interactive:
         result = _interactive(args, project, binary, emit)
     else:

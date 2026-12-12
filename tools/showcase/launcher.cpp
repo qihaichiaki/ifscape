@@ -199,19 +199,6 @@ LRESULT CALLBACK handle(HWND w,UINT msg,WPARAM key,LPARAM data) {
     return DefWindowProcW(w,msg,key,data);
 }
 
-// Render the exact same launcher surface for automated layout checks.
-int snapshot(const wchar_t* output) {
-    UINT count{},bytes{};
-    if (GetImageEncodersSize(&count,&bytes)!=Ok || bytes==0) return 2;
-    std::vector<unsigned char> data(bytes);
-    auto* encoders=reinterpret_cast<ImageCodecInfo*>(data.data());
-    if (GetImageEncoders(count,bytes,encoders)!=Ok) return 2;
-    Bitmap buffer(width,height,PixelFormat32bppPARGB);
-    { Graphics g(&buffer); draw(g,width,height); }
-    for (UINT i=0;i<count;++i) if (wcscmp(encoders[i].MimeType,L"image/png")==0)
-        return buffer.Save(output,&encoders[i].Clsid)==Ok?0:2;
-    return 2;
-}
 int run(HINSTANCE instance) {
     std::wstring file(32768,L'\0');
     file.resize(GetModuleFileNameW(nullptr,file.data(),DWORD(file.size())));
@@ -225,14 +212,6 @@ int run(HINSTANCE instance) {
             return 2;
         }
     }
-    int argc{};
-    auto args=CommandLineToArgvW(GetCommandLineW(),&argc);
-    if (args && argc==3 && wcscmp(args[1],L"--snapshot")==0) {
-        const auto code=snapshot(args[2]);
-        LocalFree(args);
-        return code;
-    }
-    if (args) LocalFree(args);
     WNDCLASSW wc{};
     wc.hInstance=instance;
     wc.lpszClassName=L"IfscapeShowcase";
@@ -261,7 +240,8 @@ int run(HINSTANCE instance) {
 }
 } // namespace
 
-int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR,int) {
+int WINAPI wWinMain(HINSTANCE instance,HINSTANCE,PWSTR options,int) {
+    if (options && *options) return 2;
     SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     GdiplusStartupInput input;
     ULONG_PTR cookie{};

@@ -25,7 +25,6 @@ add_library(ifscape_core STATIC
   engine/src/core/hash.cpp
   engine/src/core/runtime.cpp
   engine/src/core/script.cpp
-  engine/src/core/replay.cpp
   engine/src/core/world.cpp
   engine/src/core/interaction.cpp
   engine/src/physics/physics.cpp
@@ -33,6 +32,9 @@ add_library(ifscape_core STATIC
   engine/src/physics/space.cpp
 )
 target_include_directories(ifscape_core PUBLIC engine/include PRIVATE engine/src)
+if(NOT IFSCAPE_RELEASE)
+  target_sources(ifscape_core PRIVATE engine/src/core/replay.cpp)
+endif()
 if(IFSCAPE_DEV)
   target_sources(ifscape_core PRIVATE engine/src/playtest/panel.cpp engine/src/playtest/feedback.cpp
                                      engine/src/playtest/observe.cpp)

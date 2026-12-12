@@ -8,11 +8,13 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 from urllib.parse import urlparse
 import zipfile
 
-from tools.cli.package import package, sha256
-from tools.cli.project import ROOT, Problem, Project, read_object, scratch_dir
+from tools.cli import identity
+from tools.cli.package import package, publish, sha256
+from tools.cli.project import ROOT, Problem, Project, read_object, scratch_dir, write_json
 from tools.cli.runner import png_size
 from tools.cli.web import serve
 
@@ -30,6 +32,22 @@ class DistributionTests(unittest.TestCase):
         (self.binary / "content").mkdir()
         (self.binary / "content" / "text.txt").write_text("星光", encoding="utf-8")
 
+        for name in ("game.js", "game.wasm", "game.data"):
+            (self.binary / name).write_bytes(name.encode())
+        self.versions = {"engine": "test"}
+        stub = patch.object(identity, "identify", return_value=self.versions)
+        stub.start()
+        self.addCleanup(stub.stop)
+        self.receipt()
+
+    def receipt(self, profile="release"):
+        write_json(self.temp / ".ifscape-source.json",
+                   {"project": str(self.project.path), "id": self.project.id, "platform": "web",
+                    "dev": profile == "dev", "release": profile == "release"})
+        write_json(self.temp / ".ifscape-identity.json",
+                   {"profile": profile, "versions": self.versions,
+                    "program": identity.player_hashes(self.project, self.temp, "web")})
+
     def release(self):
         return package(self.project, "web", self.binary, self.output)
 
@@ -44,24 +62,46 @@ class DistributionTests(unittest.TestCase):
             self.assertIn("index.html", z.namelist())
             self.assertIn("README.md", z.namelist())
             self.assertIn("LICENSES/glm.txt", z.namelist())
-            self.assertEqual("星光", z.read("content/text.txt").decode("utf-8"))
+            self.assertNotIn("content/text.txt", z.namelist())
+            self.assertEqual(manifest["profile"], "release")
+            self.assertTrue({"game.data", "game.wasm", "game.js"}.issubset(z.namelist()))
         (self.binary / "index.html").touch()
         self.assertEqual(self.release()["sha256"], release["sha256"])
 
     def test_repack_excludes_removed_inputs(self):
-        first = self.release()
+        def bundle():
+            return publish("showcase", "web", self.binary, self.output, "collection")
+        first = bundle()
         (self.binary / "content" / "text.txt").unlink()
-        second = self.release()
+        second = bundle()
         self.assertNotEqual(first["sha256"], second["sha256"])
         self.assertFalse((Path(first["directory"]) / "content" / "text.txt").exists())
 
     def test_development_instructions_only_in_development_package(self):
         ordinary = self.release()
+        self.receipt("dev")
         developer = package(self.project, "web", self.binary, self.output, dev=True)
         with zipfile.ZipFile(ordinary["archive"]) as z:
             self.assertNotIn("PLAYTEST.md", z.namelist())
         with zipfile.ZipFile(developer["archive"]) as z:
             self.assertEqual(z.read("PLAYTEST.md"), (ROOT / "tools/showcase/PLAYTEST.md").read_bytes())
+
+    def test_release_rejects_wrong_profiles_and_changed_program(self):
+        original = self.release()
+        for profile in ("dev", "test"):
+            self.receipt(profile)
+            with self.assertRaises(Problem) as result:
+                self.release()
+            self.assertEqual(result.exception.code, "wrong_build")
+        with self.assertRaises(Problem) as result:
+            package(self.project, "web", self.binary, self.output, test_host=True)
+        self.assertEqual(result.exception.code, "changed_package")
+        self.receipt()
+        (self.binary / "game.js").write_bytes(b"unverified")
+        with self.assertRaises(Problem) as result:
+            self.release()
+        self.assertEqual(result.exception.code, "stale_build")
+        self.assertEqual(original["sha256"], sha256(Path(original["archive"])))
 
     def test_repack_protects_local_changes(self):
         first = self.release()

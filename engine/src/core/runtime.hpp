@@ -3,7 +3,9 @@
 #include "audio/audio.hpp"
 #include "physics/physics.hpp"
 #include "timing.hpp"
+#ifndef IFSCAPE_RELEASE
 #include "recording.hpp"
+#endif
 #include "script.hpp"
 #ifdef IFSCAPE_DEV
 #include "playtest/panel.hpp"
@@ -55,6 +57,7 @@ public:
     Vec2 pointer(Vec2 p) const;
     Context& context();
     const Context& context() const;
+#ifndef IFSCAPE_RELEASE
     Json inspect() const;
     void beginRecording();
 #ifdef IFSCAPE_DEV
@@ -67,10 +70,13 @@ public:
     Json replay(const Json& script,const fs::path& output);
     Json control(const Json& step,const fs::path& output={});
     Json released() const;
+#endif
 private:
     Paths paths_;
     GraphicsFactory renderer_;
+#ifndef IFSCAPE_RELEASE
     std::unique_ptr<Recording> recording_;
+#endif
     std::unique_ptr<Session> live_;
     Saves saves_;
     FixedClock clock_;
@@ -82,12 +88,12 @@ private:
     double updateMs_{}, renderMs_{}, fps_{}, sampleSeconds_{};
     uint64_t sampleFrames_{}, draws_{};
     uint32_t generation_{};
+#ifndef IFSCAPE_RELEASE
     struct Timeline {
         uint64_t ticks{};
         std::vector<uint64_t> sessions;
     };
     std::optional<Timeline> replayTimeline_;
-#ifndef IFSCAPE_RELEASE
     std::optional<Sound::Trace> audioTrace_;
     void beginCues(const Json& request);
     void endCues(Json& report);
@@ -99,8 +105,10 @@ private:
     void submit(bool diagnostics=true);
     void gameplay(const char* hook);
     void animate();
+#ifndef IFSCAPE_RELEASE
     Json benchmark(int frames,int warmup,bool render);
     void apply(const Json& step,Json& report,const fs::path& output);
+#endif
     friend class Context;
 #ifdef IFSCAPE_DEV
     friend class Playtest;

@@ -42,6 +42,9 @@ def sources():
             for path in re.findall(r'(?:src|href)="([^"]+)"', data):
                 check(path in lock["entries"], "Missing Web file " + path)
         files[file.relative_to(BASE.parent).as_posix()] = data.encode()
+    launcher = BASE.parent / "Studio.cmd"
+    check(launcher.is_file() and not linked(launcher), "Missing Studio.cmd")
+    files["Studio.cmd"] = launcher.read_text(encoding="utf-8").replace("\n", "\r\n").encode()
     return files
 
 

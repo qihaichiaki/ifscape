@@ -16,6 +16,8 @@ from package_support import DIST, GAMES, VERSION, entrypoints, extract, now
 from tools.cli.project import read_object, scratch_dir, write_json
 from tools.cli.web import serve, browser_path
 from tools.cli.package import sha256
+from PIL import ImageGrab, Image, ImageChops, ImageStat
+import io
 
 
 def screenshot(path, expected):
@@ -108,20 +110,23 @@ def check_windows(directory, work, report):
     system = Path(os.environ["SystemRoot"])
     env["PATH"] = os.pathsep.join(map(str, (system / "System32", system)))
     env["LOCALAPPDATA"] = str(work / "profile")
-    saves = Path(env["LOCALAPPDATA"]) / "Ifscape"
+    env.pop("IFSCAPE_HOME", None)
+    saves = work / "isolated" / "userdata/saves"
+    env["IFSCAPE_HOME"] = str(work / "isolated")
     write_json(saves / "vale/save-journey.json", {"muted": True, "best": 0})
     (saves / "tide").mkdir()
     (saves / "tide/save-muted.json").write_text("true", encoding="utf-8")
     output = report / "launcher-windows.png"
-    subprocess.run([str(exe), "--snapshot", str(output)], env=env, cwd=work, check=True, timeout=20)
-    result = {"screenshot": screenshot(output, (1080, 668)), "directDLLs": entrypoints(exe), "players": {}}
-    info = subprocess.STARTUPINFO()
-    info.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-    info.wShowWindow = subprocess.SW_HIDE
-    player = subprocess.Popen([str(exe)], cwd=work, env=env, startupinfo=info)
+    result = {"directDLLs": entrypoints(exe), "players": {}}
+    require("--snapshot".encode("utf-16-le") not in exe.read_bytes(), "Launcher includes writable diagnostics")
+    player = subprocess.Popen([str(exe)], cwd=work, env=env)
     try:
         window, pid, process = api.lookup("IfscapeShowcase", None, exe, player.pid)
         try:
+            time.sleep(.25)
+            frame = ImageGrab.grab(window=window)
+            frame.save(output)
+            result["screenshot"] = screenshot(output, frame.size)
             for number, name in enumerate(GAMES, 1):
                 result["players"][name] = api.launch((window, pid), number, name, directory)
         finally:
@@ -167,17 +172,15 @@ def check_browser(directory, report):
                 else:
                     page.locator('a[href="vale/"]').click()
                 page.wait_for_url(url + name + "/")
-                page.wait_for_function("window.ifscapeError || !!window.ifscape")
-                opening = page.evaluate("ifscape.inspect()")
-                require(opening["state"]["phase"] == "menu" and not opening["errors"], name)
+                page.wait_for_selector("#loader[hidden]", state="attached")
+                require(page.evaluate("!window.ifscape && !window.Module"), "Expected standalone web player")
+                opening = Image.open(io.BytesIO(page.screenshot())).convert("RGB")
                 page.keyboard.press("Enter")
-                page.wait_for_function("ifscape.inspect().state.phase === 'playing'")
-                sample = page.evaluate("ifscape.inspect()")
-                require(sample["scene"] == read_object(ROOT / "games" / name / "game.json")["scene"], name)
-                released = page.evaluate("ifscape.stop()")
-                host.released(released)
-                result["players"][name] = {"scene": sample["scene"], "start": opening["state"]["phase"],
-                                            "entered": sample["state"]["phase"], "released": released}
+                page.wait_for_timeout(450)
+                entered = Image.open(io.BytesIO(page.screenshot())).convert("RGB")
+                delta = ImageStat.Stat(ImageChops.difference(opening, entered)).mean
+                require(min(delta) > 4 and min(ImageStat.Stat(entered).stddev) > 10, (name, delta))
+                result["players"][name] = {"input": "Enter", "meanDelta": delta, "size": list(entered.size)}
                 page.go_back()
                 page.wait_for_url(url)
                 page.locator('a[href="vale/"]').wait_for()

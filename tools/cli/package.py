@@ -9,7 +9,7 @@ import stat
 import tempfile
 import zipfile
 
-from .project import ROOT, Problem, Project, read_object, scratch_dir, write_json
+from .project import ROOT, VERSION, Problem, Project, read_object, scratch_dir, write_json
 
 
 def sha256(file: Path) -> str:
@@ -38,7 +38,7 @@ def inventory(folder: Path) -> dict[str, dict]:
     return result
 
 
-def _can_replace(folder: Path, archive: Path, manifest: Path, owner: str, platform: str) -> None:
+def _can_replace(folder: Path, archive: Path, manifest: Path, owner: str, platform: str, profile=None) -> None:
     """Protect other projects and local edits without a destructive --force switch."""
     for path in (folder, archive, manifest):
         if path.is_symlink() or (path.exists() and is_link(path)):
@@ -46,7 +46,8 @@ def _can_replace(folder: Path, archive: Path, manifest: Path, owner: str, platfo
     if not (folder.exists() or archive.exists() or manifest.exists()):
         return
     previous = read_object(manifest) if manifest.is_file() else {}
-    if (previous.get("project") != owner or previous.get("platform") != platform
+    if (previous.get("profile") != profile or previous.get("project") != owner
+            or previous.get("platform") != platform
             or (archive.exists() and sha256(archive) != previous.get("sha256"))
             or (folder.exists() and inventory(folder) != previous.get("files"))):
         raise Problem("changed_package", f"Existing package in {folder.parent} is unmanaged or modified. Use --dest.")
@@ -67,7 +68,40 @@ def _archive(source: Path, archive: Path, files: dict) -> None:
             raise Problem("invalid_archive", f"CRC check failed for {bad}")
 
 
-def package(project: Project, platform: str, binary: Path, dest: Path, *, dev=False) -> dict:
+def _payload(project, platform, binary, profile):
+    """Select only source-backed files. Never discover package contents by walking bin/."""
+    from . import identity
+    directory = binary.parent
+    marker = read_object(directory / ".ifscape-source.json")
+    receipt = read_object(directory / ".ifscape-identity.json")
+    if ((directory / ".ifscape-incomplete").exists() or marker.get("project") != str(project.path)
+            or marker.get("platform") != platform or marker.get("id") != project.id
+            or marker.get("dev", False) is not (profile == "dev")
+            or marker.get("release", False) is not (profile == "release") or receipt.get("profile") != profile):
+        raise Problem("wrong_build", "Package requires a complete matching build for this game and profile.")
+    versions = identity.identify(project)
+    if (receipt.get("versions") != versions
+            or receipt.get("program") != identity.player_hashes(project, directory, platform)):
+        raise Problem("stale_build", "Player or sources changed since the build. Rebuild before packaging.")
+    files = dict(receipt["program"])
+    if platform == "windows":
+        data = {"data/" + name: sha for part in ("resources", "scripts") for name, sha in versions[part].items()}
+        generated = {"data/engine/font.json", "data/engine/font.png"}
+        if profile == "dev":
+            generated.update({"data/engine/playtest.json", "data/engine/playtest/font.json",
+                              "data/engine/playtest/font.png"})
+        staged = receipt.get("files", {})
+        if (set(staged) != data.keys() | generated or receipt.get("data") != identity.fingerprint(staged)
+                or any(staged[name] != value for name, value in data.items())):
+            raise Problem("stale_build", "Incomplete resource inventory. Rebuild before packaging.")
+        files.update(staged)
+    return files, identity.fingerprint(versions)
+
+
+def package(project: Project, platform: str, binary: Path, dest: Path, *, dev=False, test_host=False) -> dict:
+    if dev and test_host:
+        raise Problem("usage", "Choose one player profile.")
+    profile = "dev" if dev else "test" if test_host else "release"
     dest = dest.resolve()
     stem = f"{project.id}-dev-{platform}" if dev else f"{project.id}-{platform}"
     if project.path.is_relative_to(dest / stem):
@@ -75,19 +109,34 @@ def package(project: Project, platform: str, binary: Path, dest: Path, *, dev=Fa
     licenses = ROOT / "LICENSES"
     if not inventory(licenses):
         raise Problem("no_licenses", f"No license notices found in {licenses}.")
+    files, digest = _payload(project, platform, binary, profile)
 
     def notices(tree):
-        shutil.copytree(licenses, tree / "LICENSES", dirs_exist_ok=True)
-        readme = project.path / "README.md"
-        if readme.is_file() and not is_link(readme):
-            shutil.copyfile(readme, tree / "README.md")
+        shutil.copytree(licenses, tree / "LICENSES")
+        # Project READMEs often contain private build paths and developer notes.
+        # PLAY.md and NOTICE.txt are explicit, player-facing additions.
+        play = project.path / "PLAY.md"
+        title = project.game["title"]
+        boot = (f"完整解压后启动 {project.id}.exe，保留旁边的 data 目录。" if platform == "windows"
+                else "请通过静态 HTTP 服务打开 index.html。首次点击或按键后启用声音。")
+        label = {"dev": "共创体验版", "release": "正式游戏", "test": "仅供本地自动化测试"}[profile]
+        text = f"# {title} · {label}\n\n{boot}\n"
+        if play.is_file() and not is_link(play):
+            text += "\n" + play.read_text(encoding="utf-8").strip() + "\n"
         if dev:
+            text += "\n按 F8 留言，使用方法见 PLAYTEST.md。此版本的游戏存档只保留在本局内存。\n"
             shutil.copyfile(ROOT / "tools/showcase/PLAYTEST.md", tree / "PLAYTEST.md")
+        (tree / "README.md").write_text(text, encoding="utf-8", newline="\n")
+        for name in ("NOTICE.txt", "LICENSE", "LICENSE.txt", "LICENSE.md"):
+            source = project.path / name
+            if source.is_file() and not is_link(source):
+                shutil.copyfile(source, tree / name)
 
-    return publish(project.id, platform, binary, dest, stem, notices)
+    return publish(project.id, platform, binary, dest, stem, notices, payload=files, profile=profile, identity=digest)
 
 
-def publish(owner: str, platform: str, binary: Path, dest: Path, stem: str, prepare=None) -> dict:
+def publish(owner: str, platform: str, binary: Path, dest: Path, stem: str, prepare=None, *,
+            payload=None, profile=None, identity=None) -> dict:
     """Install a complete local distribution only if earlier output is unchanged."""
     dest, binary = dest.resolve(), binary.resolve()
     if not stem or Path(stem).name != stem or stem in {".", ".."}:
@@ -98,17 +147,22 @@ def publish(owner: str, platform: str, binary: Path, dest: Path, stem: str, prep
     from .locations import protect_generated
     protect_generated(folder, archive, manifest)
     dest.mkdir(parents=True, exist_ok=True)
-    _can_replace(folder, archive, manifest, owner, platform)
+    _can_replace(folder, archive, manifest, owner, platform, profile)
     # Build in a private location first. Only replace artifacts with a matching inventory.
     with tempfile.TemporaryDirectory(prefix="ifscape-package-", dir=scratch_dir()) as temp:
         stage = Path(temp)
         tree = stage / stem
-        for name in inventory(binary):
+        for name in (inventory(binary) if payload is None else payload):
             if Path(name).name.lower() in (".ifscape-engine.json", ".ifscape.local.json"):
                 continue
+            source = binary / name
+            if not source.resolve().is_relative_to(binary) or is_link(source):
+                raise Problem("linked_asset", f"Unexpected package input: {name}")
             target = tree / name
             target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(binary / name, target)
+            shutil.copyfile(source, target)
+            if payload is not None and sha256(target) != payload[name]:
+                raise Problem("stale_build", f"File changed since staging: {name}")
         if prepare:
             prepare(tree)
         files = inventory(tree)
@@ -117,6 +171,8 @@ def publish(owner: str, platform: str, binary: Path, dest: Path, stem: str, prep
             "project": owner, "platform": platform, "files": files,
             "sha256": sha256(stage / archive.name), "bytes": (stage / archive.name).stat().st_size,
         }
+        if profile:
+            info.update(profile=profile, version=VERSION, identity=identity)
         write_json(stage / manifest.name, info)
         backup = stage / "previous"
         backup.mkdir()

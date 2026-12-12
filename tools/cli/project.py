@@ -131,8 +131,8 @@ class Project:
     def workspace(self):
         return self.id if self.path == (ROOT / "games" / self.id).resolve() else self.id + "-" + self.copy_id
 
-    def build_dir(self, platform: str, override: str | None, dev=False) -> Path:
-        variant = platform + ("-dev" if dev else "")
+    def build_dir(self, platform: str, override: str | None, dev=False, release=False) -> Path:
+        variant = platform + ("-dev" if dev else "-release" if release else "")
         from .locations import location
         return (Path(override).expanduser() if override else location("build") / self.workspace / variant).resolve()
 
@@ -187,10 +187,10 @@ def projects() -> dict:
 
 
 def build(project: Project, platform: str, directory: Path, *, clean: bool, no_build: bool, quiet: bool,
-          jobs: int | None = None, tests: bool = False, existing_session: bool = False, dev=False) -> Path:
+          jobs: int | None = None, tests: bool = False, existing_session: bool = False, dev=False, release=False) -> Path:
     if not no_build:
         from tools.build import build_project
-        build_project(project, directory, platform, jobs=jobs, clean=clean, tests=tests, quiet=quiet, dev=dev)
+        build_project(project, directory, platform, jobs=jobs, clean=clean, tests=tests, quiet=quiet, dev=dev, release=release)
     marker = directory / ".ifscape-source.json"
     if not marker.is_file():
         raise Problem("missing_build", f"No build marker in {directory}. Run 'ifscape build' first.")
@@ -199,7 +199,7 @@ def build(project: Project, platform: str, directory: Path, *, clean: bool, no_b
             or source.get("platform") != platform
             or source.get("id") != project.id or source.get("dev", False) is not dev):
         raise Problem("wrong_build", f"{directory} does not belong to this project and platform.")
-    if existing_session and no_build:
+    if existing_session and no_build and not source.get("release"):
         # An already running player only needs its original, owned mailbox.
         # A failed re-link or an interrupted build must not prevent shutdown.
         return directory / "bin"
@@ -210,6 +210,8 @@ def build(project: Project, platform: str, directory: Path, *, clean: bool, no_b
     if previous != VERSION:
         raise Problem("stale_build", f"Build predates this engine. Build again without --no-build: {directory}",
                       expected=VERSION, found=previous)
+    if source.get("release", False) is not release:
+        raise Problem("wrong_build", "Choose a matching release, test or development build directory.")
     folder = directory / "bin"
     files = [project.id + ".exe", "data/game.json"] if platform == "windows" else [
         "index.html", "game.js", "game.wasm", "game.data",

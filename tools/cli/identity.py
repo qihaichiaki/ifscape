@@ -147,13 +147,14 @@ def record_inputs(directory, inputs, key, rebuilt=False):
     (directory / ".ifscape-compiling").unlink()
 
 
-def record(project, directory, platform, versions, files, inputs, key, rebuilt):
+def record(project, directory, platform, versions, files, inputs, key, rebuilt, profile="test"):
     from tools.build import check_output
     path = directory / ".ifscape-identity.json"
     check_output(path)
-    receipt = {"versions": versions, "program": player_hashes(project, directory, platform)}
+    receipt = {"profile": profile, "versions": versions, "program": player_hashes(project, directory, platform)}
     if platform == "windows":
-        receipt["data"] = fingerprint({"data/" + k: v for k, _, v in files})
+        receipt["files"] = {"data/" + k: v for k, _, v in files}
+        receipt["data"] = fingerprint(receipt["files"])
     if not path.is_file() or path.read_bytes() != encode(receipt):
         path.write_bytes(encode(receipt))
     record_inputs(directory, inputs, key, rebuilt)
