@@ -192,6 +192,18 @@ void physicsTests() {
     body.gravity=false; body.velocity={3,0,0}; hero.position.y=6;
     physics.step(w,contacts);
     check(std::abs(hero.position.x-.05f)<.01f && std::abs(hero.position.y-6)<.01f,"teleport and velocity");
+    ball.velocity=Vec2(0);
+    auto& moving=w.create("moving");
+    moving.position.x=600;
+    auto& sensor=moving.body2d.emplace();
+    sensor.type="kinematic"; sensor.sensor=true;
+    for (int i=0;i<180;++i) physics.step(w,contacts);
+    moving.position=pilot.position;
+    for (int i=0;i<3;++i) physics.step(w,contacts);
+    check(contacts.size()==1 && contacts[0].sensor,"moving sensor reaches sleeping body");
+    moving.position.x+=100;
+    for (int i=0;i<3;++i) physics.step(w,contacts);
+    check(contacts.empty(),"moving sensor leaves sleeping body");
 }
 void interactionTests() {
     Input k; k.key("A",true); k.key("A",true);

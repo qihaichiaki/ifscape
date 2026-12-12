@@ -54,8 +54,15 @@ void Physics::Plane::sync(World& world) {
             item.handle->CreateFixture(&fixture);
         }
         auto* body = item.handle;
-        if (b2DistanceSquared(body->GetPosition(),pos)>1e-12f || std::abs(body->GetAngle()-angle)>1e-6f)
+        if (b2DistanceSquared(body->GetPosition(),pos)>1e-12f || std::abs(body->GetAngle()-angle)>1e-6f) {
             body->SetTransform(pos,angle);
+            // Box2D skips contact refresh for two sleeping bodies. An explicit
+            // teleport (including a moved static trigger) must wake the query.
+            if (body->GetType()!=b2_staticBody) body->SetAwake(true);
+            else for (const auto& [otherId,other] : items) {
+                if (other.handle->GetType()==b2_dynamicBody) other.handle->SetAwake(true);
+            }
+        }
         body->SetGravityScale(b.gravityScale);
         if (body->GetType()!=b2_staticBody) body->SetLinearVelocity(metres(b.velocity));
     }
