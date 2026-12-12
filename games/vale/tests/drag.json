@@ -1,0 +1,15 @@
+{
+  "scene":"scenes/main.json",
+  "steps":[
+    {"op":"tap","key":"ENTER"},
+    {"op":"mouse","x":360,"y":300,"button":"RIGHT","down":true},
+    {"op":"mouse","x":430,"y":340},
+    {"op":"mouse","x":540,"y":360,"button":"RIGHT","down":false},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/yaw","near":-52.6,"tolerance":0.1},
+    {"op":"advance","frames":20},
+    {"op":"assert","path":"/state/yaw","near":-52.6,"tolerance":0.1},
+    {"op":"tap","key":"C"},
+    {"op":"assert","path":"/state/yaw","eq":0}
+  ]
+}

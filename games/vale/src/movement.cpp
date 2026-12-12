@@ -23,10 +23,9 @@ bool Vale::surface(Vec2 p, float margin) const {
 void Vale::move(Context& c, float seconds) {
     auto& in = c.input;
     auto& body = *c.world.get("player").body3d;
-    if (in.mouseHeld("RIGHT") && !in.mousePressed("RIGHT")) {
-        yaw -= in.delta.x * .0051f;
-        pitch = std::clamp(pitch+in.delta.y*.0056f,-.15f,.56f);
-    }
+    const Vec2 drag=in.drag("RIGHT");
+    yaw -= drag.x * .0051f;
+    pitch = std::clamp(pitch+drag.y*.0056f,-.15f,.56f);
     yaw += (float(in.held("Z")) - float(in.held("X"))) * 2.34f*seconds;
     zoom = std::clamp(zoom-.34f*in.wheel,-1.94f,1.96f);
     if (in.pressed("C")) yaw = pitch = zoom = 0;

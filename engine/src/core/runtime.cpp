@@ -229,7 +229,7 @@ Json Runtime::inspect() const {
     for (const auto& pair : c.contacts) contacts.push_back({{"a",pair.a},{"b",pair.b},{"sensor",pair.sensor}});
     auto& events=j["events"]=Json::array();
     for (const auto& e : c.events) events.push_back({{"type",e.type},{"data",e.data}});
-    j["resources"]=live_->assets->stats(); j["audio"]=live_->sound.stats();
+    j["resources"]=live_->assets->stats(); j["audio"]=live_->sound.stats(); j["input"]=c.input.toJson();
     auto& perf=j["performance"];
     perf={{"fps",fps_},{"updateMs",updateMs_},{"renderMs",renderMs_},{"renderedFrames",draws_},
           {"droppedSteps",clock_.dropped()},{"drawCalls",live_->graphics?live_->graphics->drawCalls():0},

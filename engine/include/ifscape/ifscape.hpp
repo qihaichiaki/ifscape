@@ -122,6 +122,8 @@ public:
     bool mouseHeld(std::string_view button = "LEFT") const;
     bool mousePressed(std::string_view button = "LEFT") const;
     bool mouseReleased(std::string_view button = "LEFT") const;
+    Vec2 drag(std::string_view button = "LEFT") const;
+    Json toJson() const;
     Vec2 mouse{0}, delta{0};
     float wheel = 0;
     void key(std::string_view name, bool down);
@@ -130,7 +132,7 @@ public:
     void endFrame();
     void clear();
 private:
-    struct Key { bool held{}, pressed{}, released{}; };
+    struct Key { bool held{}, pressed{}, released{}; Vec2 motion{0}; };
     using Keys = std::map<std::string,Key,std::less<>>;
     Keys keys_, buttons_;
     static Key read(const Keys&, std::string_view);

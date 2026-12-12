@@ -43,10 +43,29 @@ bool Input::released(std::string_view k) const { return read(keys_,k).released; 
 bool Input::mouseHeld(std::string_view k) const { return read(buttons_,k).held; }
 bool Input::mousePressed(std::string_view k) const { return read(buttons_,k).pressed; }
 bool Input::mouseReleased(std::string_view k) const { return read(buttons_,k).released; }
-void Input::move(Vec2 point) { delta += point-mouse; mouse = point; }
+Vec2 Input::drag(std::string_view k) const { return read(buttons_,k).motion; }
+void Input::move(Vec2 point) {
+    const auto movement=point-mouse;
+    for (auto& [name,button]:buttons_) if (button.held) button.motion+=movement;
+    delta+=movement;
+    mouse=point;
+}
+Json Input::toJson() const {
+    Json result={{"mouse",{mouse.x,mouse.y}},{"delta",{delta.x,delta.y}},{"wheel",wheel},
+                 {"keys",Json::array()},{"buttons",Json::array()},{"drag",Json::object()}};
+    for (const auto& [name,key]:keys_) if (key.held) result["keys"].push_back(name);
+    for (const auto& [name,key]:buttons_) {
+        if (key.held) result["buttons"].push_back(name);
+        if (key.motion!=Vec2(0)) result["drag"][name]={key.motion.x,key.motion.y};
+    }
+    return result;
+}
 void Input::endFrame() {
     for (auto* source : {&keys_,&buttons_})
-        for (auto& [name,key] : *source) key.pressed = key.released = false;
+        for (auto& [name,key] : *source) {
+            key.pressed = key.released = false;
+            key.motion=Vec2(0);
+        }
     delta = Vec2(0); wheel = 0;
 }
 void Input::clear() {

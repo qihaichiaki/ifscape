@@ -253,6 +253,11 @@ void interactionTests() {
     k.endFrame();
     check(k.mouseHeld() && !k.mousePressed() && k.delta==Vec2(0),"surviving hold");
     k.clear(); check(!k.mouseHeld(),"focus loss");
+    k.move({59,80}); k.button("RIGHT",true); k.move({17,95});
+    k.button("LEFT",true); k.move({30,110}); k.button("RIGHT",false); k.move({39,128});
+    check(k.drag("RIGHT")==Vec2(-29,30) && k.drag()==Vec2(22,33),"independent short and held drags");
+    check(k.toJson()["drag"]["RIGHT"][0]==-29 && k.toJson()["buttons"]==Json::array({"LEFT"}),"observe drag");
+    k.endFrame(); check(k.drag("RIGHT")==Vec2(0) && k.mouseHeld(),"consume drag once");
     UI ui; ui.bar({0,0,50,5},2,Color(1));
     check(ui.commands().size()==2 && ui.commands()[1].bounds.w==50,"clamp progress");
     ui.clear(); ui.button({20,30,80,40},"开始",18,false,Color(1));
