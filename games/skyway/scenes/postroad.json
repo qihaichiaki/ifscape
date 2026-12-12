@@ -1,0 +1,29 @@
+{
+  "name": "晨间邮路",
+  "gravity2d": [0, 0],
+  "camera2d": {"center": [640, 360], "zoom": 1},
+  "prefabs": {
+    "gust": {
+      "properties": {"kind": "wind", "name": "风环"},
+      "sprite": {"size": [116, 116], "texture": "assets/images/wind.png", "layer": 2}
+    }
+  },
+  "entities": [
+    {"id": "sky", "position": [640, 360, 0],
+     "sprite": {"size": [1280, 720], "texture": "assets/images/dawn.png", "layer": -10}},
+    {"id": "cape", "position": [560, 360, 0], "properties": {"kind": "station", "name": "灯塔港"},
+     "sprite": {"size": [208, 192], "texture": "assets/images/cape.png", "layer": 1}},
+    {"id": "orchard", "position": [1040, 200, 0], "properties": {"kind": "station", "name": "花信村"},
+     "sprite": {"size": [208, 192], "texture": "assets/images/orchard.png", "layer": 1}},
+    {"id": "mill", "position": [1040, 520, 0], "properties": {"kind": "station", "name": "麦风坡"},
+     "sprite": {"size": [208, 192], "texture": "assets/images/mill.png", "layer": 1}},
+    {"id": "sails", "position": [1040, 483, 0], "rotation": [0, 0, 22],
+     "sprite": {"size": [120, 120], "texture": "assets/images/sails.png", "layer": 2}},
+    {"id": "wind1", "position": [344, 360, 0], "prefab": "gust"},
+    {"id": "wind2", "position": [752, 200, 0], "prefab": "gust"},
+    {"id": "wind3", "position": [752, 520, 0], "prefab": "gust"},
+    {"id": "pilot", "position": [152, 360, 0], "properties": {"kind": "pilot", "name": "飞邮艇"},
+     "sprite": {"size": [168, 104], "texture": "assets/images/pilot.png",
+                "columns": 4, "frames": 4, "fps": 12, "layer": 4}}
+  ]
+}

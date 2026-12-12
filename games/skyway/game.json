@@ -1,0 +1,18 @@
+{
+  "id": "skyway",
+  "title": "云笺驿站",
+  "width": 1280,
+  "height": 720,
+  "seed": 1709,
+  "scene": "scenes/postroad.json",
+  "script": "assets/scripts/main.lua",
+  "config": {"speed": 240},
+  "preload": [
+    "assets/images/dawn.png", "assets/images/pilot.png", "assets/images/wind.png",
+    "assets/images/cape.png", "assets/images/orchard.png", "assets/images/mill.png",
+    "assets/images/sails.png", "assets/images/ticket.png", "assets/images/receipt.png",
+    "assets/images/letter.png", "assets/images/stamp.png", "assets/images/gold.png",
+    "assets/images/spark.png",
+    "assets/audio/gust.wav", "assets/audio/post.wav", "assets/audio/gold.wav", "assets/audio/finale.wav"
+  ]
+}

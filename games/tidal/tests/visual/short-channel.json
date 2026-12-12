@@ -1,0 +1,18 @@
+{
+  "seed": 37921,
+  "steps": [
+    {"op":"key","key":"1","down":true},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/frame","eq":1},
+    {"op":"assert","path":"/state/lastPulse","eq":3},
+    {"op":"assert","path":"/state/board","eq":6},
+    {"op":"assert","path":"/state/opened","eq":2},
+    {"op":"assert","path":"/state/entities/lotus5/open","eq":false},
+    {"op":"key","key":"1","down":false},
+    {"op":"advance","frames":29},
+    {"op":"tap","key":"5"},
+    {"op":"advance","frames":30},
+    {"op":"assert","path":"/state/moves","eq":2},
+    {"op":"assert","path":"/state/phase","eq":"won"}
+  ]
+}

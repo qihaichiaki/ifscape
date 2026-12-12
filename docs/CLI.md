@@ -29,7 +29,7 @@ python ifscape.py test "D:\games\灯塔 01" --platform web --json
 | 命令 | 输出与用途 |
 |---|---|
 | `list` | 查看已有项目、入口场景和回放文件 |
-| `new` | 复制 `--template 2d` 或 `3d` 模板。默认 2d |
+| `new` | 复制 `--template 2d`、`3d` 或 [`lua`](SCRIPTING.md) 模板。默认 2d |
 | `validate` | 静态检查 JSON、引用、父子循环、组件、图集、部分文件头与回放格式，也会核对 glTF/GLB 依赖、缓冲区范围、三角形和骨骼数量。`issues` 含文件和字段路径。要确认实际解码和动态创建的对象，还需运行游戏 |
 | `build` | 构建可运行目录。仅 Windows 支持 `--tests` 一并执行引擎核心测试 |
 | `run` | 进入交互游戏。Windows 默认等待游戏退出，`--detach` 返回进程号。带 `--script` 或 `--frames` 时执行有限步回放后退出 |
@@ -92,6 +92,7 @@ python ifscape.py benchmark comet --frames 300 --warmup 30 --render --json
 
 - 临时试验可用 `--script -` 从标准输入读取 UTF-8 回放，无需创建文件。例如 `'{"steps":[{"op":"tap","key":"D"}]}' | python ifscape.py inspect comet --script - --select /frame --json`。
 - `--script` 依次在当前目录、项目目录和项目 `tests/` 中定位。脚本文件保持原样。`--scene main` 等同于 `--scene scenes/main.json`，`--seed` 覆盖脚本随机种子。
+- `--script` 读取 JSON 输入回放。Lua 玩法入口在项目 `game.json` 的 `script` 字段指定。用 `--select /script/files` 查已载入模块和散列，用 `--select /state` 查玩法状态。
 - `--set /config/speed=180` 等参数在回放第一步前执行，右侧必须为合法 JSON。该设置不会改写磁盘文件。`--frames N` 在回放后额外推进 N 帧，若要在中间留图请插入 `capture` 步骤。
 - Windows 无截图的普通测试默认无窗口。`--headless` 遇到截图或渲染基准时直接报错。Web 回放始终在真实浏览器中运行。`--timeout` 以秒指定单次回放超时，默认 120。
 - `inspect --select` 使用 JSON Pointer，数组索引从 0 开始，键中的 `/` 与 `~` 分别转义为 `~1` 与 `~0`。找不到目标字段时返回失败，完整原始状态仍可在报告中查看。

@@ -4,6 +4,7 @@
 #include "physics/physics.hpp"
 #include "timing.hpp"
 #include "recording.hpp"
+#include "script.hpp"
 #include <array>
 #include <deque>
 
@@ -24,7 +25,9 @@ struct Session {
     Physics physics;
     std::shared_ptr<Graphics> graphics;
     std::unique_ptr<Game> game;
-    std::string project,scene,nextScene;
+    std::unique_ptr<Script> script;
+    bool scriptStarted = false;
+    std::string project,scene,nextScene,scriptFault;
     bool reload = false, quit = false, starting = true;
     std::map<std::string,Json> pendingSaves;
     std::deque<std::string> pendingLogs, pendingWarnings;
@@ -74,6 +77,7 @@ private:
     void message(std::deque<std::string>& collection,std::string text);
     void diagnostic(Session& session,bool warning,std::string text);
     void submit();
+    void gameplay(const char* hook);
     void animate();
     Json benchmark(int frames,int warmup,bool render);
     void apply(const Json& step,Json& report,const fs::path& output);

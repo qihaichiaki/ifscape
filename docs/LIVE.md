@@ -1,5 +1,7 @@
 # 检查正在运行的游戏
 
+运行中的 Lua 可在 `/script/files` 查看模块和版本。用 `reloadData` 载入更改，`/generation` 增加、场景帧归零后即可重放同一段输入。Web 页面重载、文件补丁、恢复和参数生效时机见[修改一条规则](SCRIPTING.md)。
+
 ## Windows
 
 普通游戏不会打开控制通道。要连续调试同一进程，先在仓库根目录执行以下 PowerShell 命令。只测逻辑或要求可重复的整局测试时，直接用 [CLI](CLI.md) 的 `test` 即可。

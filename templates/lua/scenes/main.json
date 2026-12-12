@@ -1,0 +1,16 @@
+{
+  "name": "relay",
+  "prefabs": {
+    "gate": {"sprite": {"size": [10, 124], "color": "#567689"}},
+    "rail": {"sprite": {"size": [1024, 3], "color": "#476677", "layer": -1}}
+  },
+  "entities": [
+    {"id":"night","position":[640,360,0],"sprite":{"size":[1280,720],"color":"#0e2132","layer":-2}},
+    {"id":"rail","prefab":"rail","position":[640,360,0]},
+    {"id":"first","prefab":"gate","position":[416,360,0]},
+    {"id":"second","prefab":"gate","position":[704,360,0]},
+    {"id":"third","prefab":"gate","position":[992,360,0]},
+    {"id":"pulse","position":[128,360,0],"rotation":[0,0,45],
+     "sprite":{"size":[38,38],"color":"#ffcf6b","layer":1}}
+  ]
+}

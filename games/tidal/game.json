@@ -1,0 +1,30 @@
+{
+  "id": "tidal",
+  "title": "潮汐花园 · Tidal Garden",
+  "width": 1280,
+  "height": 720,
+  "seed": 37921,
+  "scene": "scenes/garden.json",
+  "script": "assets/scripts/main.lua",
+  "config": {
+    "opening": 5,
+    "flowerFrames": 22,
+    "volume": 0.72
+  },
+  "preload": [
+    "assets/audio/shore.wav",
+    "assets/audio/1.wav",
+    "assets/audio/2.wav",
+    "assets/audio/3.wav",
+    "assets/audio/4.wav",
+    "assets/audio/5.wav",
+    "assets/audio/swell.wav",
+    "assets/audio/undo.wav",
+    "assets/ui/branch.png",
+    "assets/ui/bloom.png",
+    "assets/ui/music.png",
+    "assets/ui/shine.png",
+    "assets/ui/halo.png",
+    "assets/ui/fall.png"
+  ]
+}

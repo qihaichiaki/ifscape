@@ -1,0 +1,788 @@
+#include "script.hpp"
+#include "hash.hpp"
+
+#include <lua.h>
+#include <lauxlib.h>
+#include <lualib.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+#include <initializer_list>
+#include <stdexcept>
+#include <utility>
+
+namespace ifscape {
+namespace {
+using View = std::string_view;
+constexpr size_t MiB = 1024 * 1024;
+constexpr auto arrayType = "ifscape.array";
+char nullMarker;
+uint64_t vmCount = 0, vmBytes = 0;
+
+void check(bool ok, View message) {
+    if (!ok) throw std::runtime_error(std::string(message));
+}
+
+// Reject overlong sequences, surrogate code points and truncated sequences.
+bool validUtf8(View text) {
+    for (size_t i = 0; i < text.size();) {
+        unsigned char first = text[i++];
+        if (first < 128) continue;
+        if (first < 0xc2 || first > 0xf4) return false;
+        int count = first < 0xe0 ? 1 : first < 0xf0 ? 2 : 3;
+        if (text.size() - i < size_t(count)) return false;
+        unsigned char next = text[i];
+        if ((first == 0xe0 && next < 0xa0) || (first == 0xed && next >= 0xa0) ||
+            (first == 0xf0 && next < 0x90) || (first == 0xf4 && next >= 0x90)) return false;
+        while (count--) if ((text[i++] & 0xc0) != 0x80) return false;
+    }
+    return true;
+}
+
+View stringAt(lua_State* L, int i) {
+    size_t n;
+    const char* str = lua_tolstring(L, i, &n);
+    return {str, n};
+}
+
+void pushString(lua_State* L, View value) {
+    lua_pushlstring(L, value.data(), value.size());
+}
+
+void validPath(View path, View root) {
+    check(path.starts_with(root) && path.size() <= 240 && path.size() > root.size() &&
+          path.find_first_of(":\\") == View::npos && path.find('\0') == View::npos,
+          "expected a relative path under " + std::string(root));
+    for (;;) {
+        const auto part = path.substr(0, path.find('/'));
+        check(!part.empty() && !part.ends_with('.') && !part.ends_with(' '), "invalid path component");
+        if (part.size() == path.size()) break;
+        path.remove_prefix(part.size() + 1);
+    }
+}
+
+void validNumber(double n) {
+    check(std::isfinite(n), "expected a finite JSON number");
+    check(std::abs(n) <= 9007199254740991., "number outside the cross-platform JSON range");
+}
+
+int readOnly(lua_State* L) {
+    return luaL_error(L, "attempt to change a read-only value");
+}
+
+int proxyLength(lua_State* L) {
+    lua_pushinteger(L, lua_Integer(lua_rawlen(L, lua_upvalueindex(1))));
+    return 1;
+}
+
+// The proxy has no own keys. Assigning even an existing key hits __newindex.
+// The only accessible backing tables are the ones the host exposes here.
+void freeze(lua_State* L, lua_CFunction writer = readOnly) {
+    lua_newtable(L);                    // backing, proxy
+    lua_createtable(L, 0, 3);
+    lua_pushvalue(L, -3);
+    lua_setfield(L, -2, "__index");
+    lua_pushcfunction(L, writer);
+    lua_setfield(L, -2, "__newindex");
+    lua_pushvalue(L, -3);
+    lua_pushcclosure(L, proxyLength, 1);
+    lua_setfield(L, -2, "__len");
+    lua_setmetatable(L, -2);
+    lua_remove(L, -2);
+}
+
+void pushBacking(lua_State* L, int i) {
+    if (lua_getmetatable(L, i)) {
+        lua_getfield(L, -1, "__index");
+        if (lua_istable(L, -1)) {
+            lua_remove(L, -2);
+            return;
+        }
+        lua_pop(L, 2);
+    }
+    lua_pushvalue(L, i);
+}
+
+int asString(lua_State* L) {
+    int type = lua_type(L, 1);
+    if (type != LUA_TSTRING && type != LUA_TNUMBER && type != LUA_TNIL && type != LUA_TBOOLEAN)
+        return luaL_error(L, "tostring accepts only strings, numbers, booleans or nil");
+    luaL_tolstring(L, 1, nullptr);
+    return 1;
+}
+
+int format(lua_State* L) {
+    luaL_checktype(L, 1, LUA_TSTRING);
+    auto spec = stringAt(L, 1);
+    for (size_t i = 0; i < spec.size(); ++i) {
+        if (spec[i] == '\0') return luaL_error(L, "invalid format string");
+        if (spec[i] != '%') continue;
+        ++i;
+        while (i < spec.size() && View("-+ #0.123456789").find(spec[i]) != View::npos) ++i;
+        if (i >= spec.size() || View("%cdiouxXaAeEfgGqs").find(spec[i]) == View::npos)
+            return luaL_error(L, "invalid or disabled format conversion");
+    }
+    int n = lua_gettop(L);
+    for (int i = 2; i <= n; ++i) {
+        int type = lua_type(L, i);
+        if (type != LUA_TSTRING && type != LUA_TNUMBER && type != LUA_TBOOLEAN)
+            return luaL_error(L, "format arguments must be strings, numbers or booleans");
+    }
+    lua_pushvalue(L, lua_upvalueindex(1));
+    lua_insert(L, 1);
+    lua_call(L, n, 1);
+    return 1;
+}
+
+// pairs snapshots keys only. It never exposes Lua's hash order or pointers.
+int nextKey(lua_State* L) {
+    lua_Integer i = lua_tointeger(L, lua_upvalueindex(3));
+    for (;;) {
+        if (lua_rawgeti(L, lua_upvalueindex(2), ++i) == LUA_TNIL) return 0;
+        lua_pushvalue(L, -1);
+        if (lua_gettable(L, lua_upvalueindex(1)) != LUA_TNIL) {
+            lua_pushinteger(L, i);
+            lua_replace(L, lua_upvalueindex(3));
+            return 2;
+        }
+        lua_pop(L, 2);
+    }
+}
+
+int traceback(lua_State* L) {
+    const char* message = lua_type(L, 1) == LUA_TSTRING ? lua_tostring(L, 1) : "non-string Lua error";
+    // Lua's short_src truncates long paths. Include the exact first Lua frame.
+    lua_Debug info{};
+    for (int level = 1; lua_getstack(L, level, &info); ++level) {
+        lua_getinfo(L, "Sl", &info);
+        if (info.source[0] == '@' && info.currentline > 0) {
+            if (info.srclen >= LUA_IDSIZE)
+                message = lua_pushfstring(L, "%s:%d: %s", info.source + 1, info.currentline, message);
+            break;
+        }
+    }
+    luaL_traceback(L, L, message, 1);
+    return 1;
+}
+} // namespace
+
+struct Script::Impl {
+    Assets& data;
+    std::string entry, folder;
+    Json files = Json::object();
+    std::map<std::string, int> modules;
+    struct Hook { int ref; std::string location; };
+    std::map<std::string, Hook, std::less<>> hooks;
+    size_t used = 0, sourceBytes = 0, depth = 0;
+    int ticks = 0, calls = 0, nodes = 0;
+    size_t strings = 0;
+    lua_State* L;
+    Context* active = nullptr;
+    bool loading = true, drawing = false;
+    int environment = LUA_NOREF, current = LUA_NOREF, methods = LUA_NOREF;
+
+    // Lua supplies a type tag instead of an old size for fresh allocations.
+    static void* allocate(void* ud, void* ptr, size_t old, size_t n) noexcept {
+        auto& vm = *static_cast<Impl*>(ud);
+        if (!ptr) old = 0;
+        if (n > 16 * MiB - vm.used + old) return nullptr;
+        void* result = nullptr;
+        if (!n) std::free(ptr);
+        else if (!(result = std::realloc(ptr, n))) return nullptr;
+        vm.used = vm.used - old + n;
+        vmBytes = vmBytes - old + n;
+        return result;
+    }
+
+    Impl(Assets& assets, const std::string& path)
+        : data(assets), entry(path), folder(path.substr(0, path.rfind('/') + 1)),
+          L(lua_newstate(allocate, this, 0x49665343u)) {
+        if (!L) throw std::runtime_error("cannot allocate Lua state");
+        ++vmCount;
+    }
+    ~Impl() { lua_close(L); --vmCount; }
+
+    static Impl& owner(lua_State* state) {
+        void* ud;
+        lua_getallocf(state, &ud);
+        return *static_cast<Impl*>(ud);
+    }
+
+    static void limit(lua_State* state, lua_Debug*) {
+        if (--owner(state).ticks <= 0) luaL_error(state, "Lua instruction limit exceeded");
+    }
+
+    // Lua itself is compiled as C++. Never catch its internal non-std exceptions.
+    template<int (Impl::*Method)()>
+    static int guarded(lua_State* state) {
+        try { return (owner(state).*Method)(); }
+        catch (const std::exception& e) { return luaL_error(state, "%s", e.what()); }
+    }
+
+    void run(lua_CFunction body, const std::string& label) {
+        ticks = loading ? 5000 : 1000;
+        calls = 16384;
+        nodes = 65536;
+        strings = 2 * MiB;
+        lua_sethook(L, limit, LUA_MASKCOUNT, 1000);
+        lua_pushcfunction(L, traceback);
+        lua_pushcfunction(L, body);
+        int status = lua_pcall(L, 0, 0, 1);
+        lua_sethook(L, nullptr, 0, 0);
+        active = nullptr;
+        std::string reason;
+        if (status != LUA_OK) {
+            if (status == LUA_ERRMEM) reason = "Lua memory limit exceeded";
+            else if (lua_type(L, -1) == LUA_TSTRING) {
+                auto text = stringAt(L, -1).substr(0, 8192);
+                reason = std::string(text);
+                // Truncated short_src or a binary error payload can contain
+                // invalid bytes. Keep the location and traceback exportable.
+                if (!validUtf8(text))
+                    for (char& c : reason) if (static_cast<unsigned char>(c) >= 128) c = '?';
+            } else reason = "Lua error";
+        }
+        lua_settop(L, 0);
+        if (status != LUA_OK) throw std::runtime_error(label + ": " + reason);
+    }
+
+    void spend(size_t n) {
+        check(n <= strings, "Lua bridge string budget exceeded");
+        strings -= n;
+    }
+
+    std::string str(int i) {
+        check(lua_type(L, i) == LUA_TSTRING, "expected a UTF-8 string");
+        View value = stringAt(L, i);
+        spend(value.size());
+        check(validUtf8(value), "invalid UTF-8 string");
+        return std::string(value);
+    }
+
+    double num(int i) {
+        check(lua_type(L, i) == LUA_TNUMBER, "expected a number");
+        double value = lua_tonumber(L, i);
+        validNumber(value);
+        return value;
+    }
+
+    float scalar(int i) { return float(num(i)); }
+    float scalar(int i, float fallback) { return lua_isnoneornil(L, i) ? fallback : scalar(i); }
+    std::string str(int i, const char* fallback) { return lua_isnoneornil(L, i) ? fallback : str(i); }
+
+    void valueBudget(int level) {
+        check(level <= 32 && --nodes >= 0, "JSON nesting or value limit exceeded");
+        luaL_checkstack(L, 8, "JSON conversion");
+    }
+
+    void pushJson(const Json& j, bool locked = false, int level = 0) {
+        valueBudget(level);
+        if (j.is_null()) lua_pushlightuserdata(L, &nullMarker);
+        else if (j.is_boolean()) lua_pushboolean(L, j.get<bool>());
+        else if (j.is_number()) {
+            validNumber(j.get<double>());
+            if (j.is_number_integer()) lua_pushinteger(L, j.get<lua_Integer>());
+            else lua_pushnumber(L, j.get<double>());
+        } else if (j.is_string()) {
+            const auto& s = j.get_ref<const std::string&>();
+            spend(s.size());
+            check(validUtf8(s), "invalid UTF-8 in JSON");
+            pushString(L, s);
+        } else {
+            check(j.size() <= size_t(nodes), "JSON value limit exceeded");
+            if (j.is_array()) {
+                lua_createtable(L, int(j.size()), 0);
+                int i = 0;
+                for (auto& child : j) {
+                    pushJson(child, locked, level + 1);
+                    lua_rawseti(L, -2, ++i);
+                }
+                luaL_setmetatable(L, arrayType);
+            } else {
+                check(j.is_object(), "expected JSON data");
+                lua_createtable(L, 0, int(j.size()));
+                for (auto& [key, child] : j.items()) {
+                    spend(key.size());
+                    check(validUtf8(key), "invalid UTF-8 in JSON key");
+                    pushString(L, key);
+                    pushJson(child, locked, level + 1);
+                    lua_rawset(L, -3);
+                }
+            }
+            if (locked) freeze(L);
+        }
+    }
+
+    using Ancestors = std::vector<const void*>;
+    Json json(int index, Ancestors& path) {
+        valueBudget(int(path.size()));
+        switch (lua_type(L, index)) {
+            case LUA_TBOOLEAN: return lua_toboolean(L, index) != 0;
+            case LUA_TNUMBER: {
+                auto n = num(index);
+                if (lua_isinteger(L, index)) return lua_tointeger(L, index);
+                return n;
+            }
+            case LUA_TSTRING: return str(index);
+            case LUA_TLIGHTUSERDATA:
+                if (lua_touserdata(L, index) == &nullMarker) return nullptr;
+                throw std::runtime_error("unknown JSON sentinel");
+            case LUA_TTABLE: break;
+            default: throw std::runtime_error("expected JSON data, got " +
+                                              std::string(luaL_typename(L, index)));
+        }
+        pushBacking(L, index);
+        int table = lua_gettop(L);
+        auto ptr = lua_topointer(L, table);
+        check(std::find(path.begin(), path.end(), ptr) == path.end(), "cyclic JSON table");
+        path.push_back(ptr);
+        bool array = false, object = false;
+        if (lua_getmetatable(L, table)) {
+            luaL_getmetatable(L, arrayType);
+            array = lua_rawequal(L, -1, -2) != 0;
+            lua_pop(L, 2);
+        }
+        // Do not trust #t on sparse tables or a native hash iteration order.
+        int count = 0;
+        lua_Integer largest = 0;
+        lua_pushnil(L);
+        while (lua_next(L, table)) {
+            check(++count <= nodes, "JSON value limit exceeded");
+            if (lua_isinteger(L, -2)) {
+                auto key = lua_tointeger(L, -2);
+                check(key >= 1, "expected JSON array indices starting at 1");
+                array = true;
+                largest = std::max(largest, key);
+            } else {
+                check(lua_type(L, -2) == LUA_TSTRING, "expected string or integer JSON key");
+                object = true;
+            }
+            lua_pop(L, 1);
+        }
+        check(!array || !object, "mixed array and object keys in JSON table");
+        check(!array || count == largest, "sparse JSON array");
+        Json result;
+        if (array) {
+            result = Json::array();
+            for (int i = 1; i <= count; ++i) {
+                lua_rawgeti(L, table, i);
+                result.push_back(json(-1, path));
+                lua_pop(L, 1);
+            }
+        } else {
+            result = Json::object();
+            lua_pushnil(L);
+            while (lua_next(L, table)) {
+                auto key = str(-2);
+                result[key] = json(-1, path);
+                lua_pop(L, 1);
+            }
+        }
+        path.pop_back();
+        lua_pop(L, 1);
+        return result;
+    }
+
+    Json json(int i) {
+        Ancestors path;
+        return json(i, path);
+    }
+
+    int pairs() {
+        luaL_checktype(L, 1, LUA_TTABLE);
+        pushBacking(L, 1);
+        std::vector<std::string> names;
+        std::vector<lua_Integer> numbers;
+        lua_pushnil(L);
+        while (lua_next(L, -2)) {
+            check(--nodes >= 0, "pairs key limit exceeded");
+            if (lua_isinteger(L, -2)) numbers.push_back(lua_tointeger(L, -2));
+            else names.push_back(str(-2));
+            lua_pop(L, 1);
+        }
+        std::sort(names.begin(), names.end());
+        std::sort(numbers.begin(), numbers.end());
+        lua_createtable(L, int(names.size() + numbers.size()), 0);
+        int i = 0;
+        for (auto key : numbers) {
+            lua_pushinteger(L, key);
+            lua_rawseti(L, -2, ++i);
+        }
+        for (auto& key : names) {
+            pushString(L, key);
+            lua_rawseti(L, -2, ++i);
+        }
+        lua_pushinteger(L, 0);
+        lua_pushcclosure(L, nextKey, 3);
+        return 1;
+    }
+
+    void library(const char* name, lua_CFunction opener,
+                 std::initializer_list<const char*> excluded) {
+        luaL_requiref(L, name, opener, 0);
+        for (auto key : excluded) {
+            lua_pushnil(L);
+            lua_setfield(L, -2, key);
+        }
+        if (View(name) == "string") {
+            lua_getfield(L, -1, "format");
+            lua_pushcclosure(L, format, 1);
+            lua_setfield(L, -2, "format");
+        }
+        freeze(L);
+        lua_setfield(L, -2, name);
+    }
+
+    void sandbox() {
+        luaL_newmetatable(L, arrayType);
+        lua_pop(L, 1);
+        luaL_requiref(L, LUA_GNAME, luaopen_base, 0);
+        lua_pop(L, 1);
+        lua_newtable(L);
+        for (auto key : {"assert", "error", "ipairs", "select", "tonumber", "type"}) {
+            lua_getglobal(L, key);
+            lua_setfield(L, -2, key);
+        }
+        lua_pushcfunction(L, asString);
+        lua_setfield(L, -2, "tostring");
+        lua_pushcfunction(L, guarded<&Impl::pairs>);
+        lua_setfield(L, -2, "pairs");
+        lua_pushcfunction(L, guarded<&Impl::requireModule>);
+        lua_setfield(L, -2, "require");
+        library("math", luaopen_math, {"random", "randomseed"});
+        library("table", luaopen_table, {"move", "sort"});
+        library("string", luaopen_string, {"dump", "gmatch", "gsub", "match", "find",
+                                          "pack", "packsize", "unpack"});
+        library("utf8", luaopen_utf8, {});
+        freeze(L);
+        environment = luaL_ref(L, LUA_REGISTRYINDEX);
+    }
+
+    int requireModule() {
+        check(loading, "require is available only while loading the script");
+        auto name = str(1);
+        check(!name.empty() && name.size() <= 200 && !name.ends_with('.'), "invalid Lua module name");
+        for (char& c : name) {
+            if (c == '.') c = '/';
+            else check((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+                       (c >= '0' && c <= '9') || c == '_', "invalid Lua module name");
+        }
+        return module(folder + name + ".lua");
+    }
+
+    int module(const std::string& file) {
+        validPath(file, "assets/scripts/");
+        auto [it, inserted] = modules.emplace(file, LUA_NOREF);
+        if (!inserted) {
+            check(it->second != LUA_NOREF, "cyclic require: " + file);
+            lua_rawgeti(L, LUA_REGISTRYINDEX, it->second);
+            return 1;
+        }
+        check(++depth <= 32 && modules.size() <= 2048, "Lua dependency limit exceeded: " + file);
+        const auto& bytes = data.bytes(file);
+        check(!bytes.empty() && bytes.size() <= MiB, file + ":1: empty or oversized Lua source");
+        View source(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+        if (!files.contains(file)) {
+            sourceBytes += source.size();
+            check(sourceBytes <= 8 * MiB, "Lua sources exceed 8 MiB");
+            check(validUtf8(source), file + ":1: invalid UTF-8 in Lua source");
+            files[file] = sha256(source);
+        }
+        if (source.starts_with("\xef\xbb\xbf")) source.remove_prefix(3);
+        auto chunk = "@" + file;
+        if (luaL_loadbufferx(L, source.data(), source.size(), chunk.c_str(), "t") != LUA_OK) {
+            lua_pushfstring(L, "%s: %s", file.c_str(), lua_tostring(L, -1));
+            return lua_error(L);
+        }
+        lua_rawgeti(L, LUA_REGISTRYINDEX, environment);
+        lua_setupvalue(L, -2, 1);
+        lua_call(L, 0, 1);
+        check(!lua_isnil(L, -1), file + ":1: Lua module must return a value");
+        lua_pushvalue(L, -1);
+        it->second = luaL_ref(L, LUA_REGISTRYINDEX);
+        --depth;
+        return 1;
+    }
+
+    void loadHooks(bool render) {
+        module(entry);
+        check(lua_istable(L, -1), "entry must return a Lua hook table");
+        lua_pushnil(L);
+        while (lua_next(L, -2)) {
+            auto name = str(-2);
+            check(name == "start" || name == "update" || name == "afterPhysics" ||
+                  name == "draw" || name == "stop", "unknown Lua hook: " + name);
+            check(lua_isfunction(L, -1) && !lua_iscfunction(L, -1), "expected Lua function: " + name);
+            if (!render || name == "draw") {
+                lua_Debug info{};
+                lua_pushvalue(L, -1);
+                lua_getinfo(L, ">S", &info);
+                auto label = std::string(info.source + 1) + ":" + std::to_string(info.linedefined);
+                if (render) luaL_unref(L, LUA_REGISTRYINDEX, hooks.at(name).ref);
+                lua_pushvalue(L, -1);
+                hooks[name] = {luaL_ref(L, LUA_REGISTRYINDEX), std::move(label)};
+            }
+            lua_pop(L, 1);
+        }
+        lua_pop(L, 1);
+        for (auto& [_, ref] : modules) luaL_unref(L, LUA_REGISTRYINDEX, ref);
+        modules.clear();
+    }
+
+    int bootstrap() {
+        validPath(entry, "assets/scripts/");
+        check(entry.ends_with(".lua") && validUtf8(entry), "invalid Lua entry path");
+        sandbox();
+        loadHooks(false);
+        check(hooks.contains("update"), "entry must provide update(ctx, dt)");
+        // Recreate the draw closure and its dependencies once. Its captured
+        // locals can never become a hidden communication channel to update.
+        if (hooks.contains("draw")) loadHooks(true);
+        loading = false;
+        return 0;
+    }
+
+    static Json vector(Vec3 p) { return Json::array({p.x, p.y, p.z}); }
+    static Json vector(Vec2 p) { return Json::array({p.x, p.y}); }
+
+    int snapshot(const Entity* e) {
+        if (!e) { lua_pushnil(L); return 1; }
+        Json j{{"id", e->id}, {"parent", e->parent}, {"visible", e->visible},
+               {"position", vector(e->position)}, {"rotation", vector(e->rotation)},
+               {"scale", vector(e->scale)}, {"properties", e->properties}};
+        if (e->body2d) j["velocity"] = vector(e->body2d->velocity);
+        if (e->body3d) j["velocity"] = vector(e->body3d->velocity);
+        if (e->sprite) {
+            const auto& s = *e->sprite;
+            j["texture"] = s.texture;
+            j["flipX"] = s.flipX;
+            j["flipY"] = s.flipY;
+            j["frame"] = s.frame;
+            j["size"] = vector(s.size);
+        }
+        if (e->mesh) {
+            const auto& m = *e->mesh;
+            j["texture"] = m.texture;
+            j["model"] = m.model;
+            j["emissive"] = m.emissive;
+            j["animation"] = m.animation;
+        }
+        if (e->sprite || e->mesh) {
+            Color c = e->mesh ? e->mesh->color : e->sprite->color;
+            j["color"] = Json::array({c.r, c.g, c.b, c.a});
+        }
+        pushJson(j);
+        return 1;
+    }
+
+    static Vec3 xyz(const Json& value, bool allowXY, float z = 0) {
+        check(value.is_array() && (value.size() == 3 || (allowXY && value.size() == 2)),
+              allowXY ? "expected {x,y} or {x,y,z}" : "expected {x,y,z}");
+        return {value.at(0).get<float>(), value.at(1).get<float>(),
+                value.size() == 3 ? value.at(2).get<float>() : z};
+    }
+
+    static void set(Entity& entity, const Json& patch) {
+        check(patch.is_object(), "ctx.set expects an object");
+        Entity e = entity;
+        for (auto& [key, v] : patch.items()) {
+            if (key == "position") e.position = xyz(v, true, e.position.z);
+            else if (key == "rotation") e.rotation = xyz(v, false);
+            else if (key == "scale") e.scale = xyz(v, false);
+            else if (key == "visible") e.visible = v.get<bool>();
+            else if (key == "properties" && v.is_object()) e.properties = v;
+            else if (key == "velocity" && e.body2d) {
+                check(v.size() == 2, "expected 2D velocity");
+                e.body2d->velocity = Vec2(xyz(v, true));
+            } else if (key == "velocity" && e.body3d) e.body3d->velocity = xyz(v, false);
+            else if (key == "flipX" && e.sprite) e.sprite->flipX = v.get<bool>();
+            else if (key == "flipY" && e.sprite) e.sprite->flipY = v.get<bool>();
+            else if (key == "frame" && e.sprite) {
+                check(v.is_number_integer() && v.get<double>() >= 0 &&
+                      v.get<double>() < e.sprite->frames, "invalid sprite frame");
+                e.sprite->frame = v.get<int>();
+            } else if (key == "emissive" && e.mesh) e.mesh->emissive = v.get<float>();
+            else if (key == "color" && (e.sprite || e.mesh)) {
+                auto color = hex(v.get_ref<const std::string&>());
+                if (e.sprite) e.sprite->color = color;
+                if (e.mesh) e.mesh->color = color;
+            } else throw std::runtime_error("unsupported field '" + key + "' for entity '" + e.id + "'");
+        }
+        entity = std::move(e);
+    }
+
+    std::string resource(int i, View root, std::initializer_list<View> extensions) {
+        std::string path = str(i);
+        validPath(path, root);
+        auto suffix = assetExtension(path);
+        check(std::find(extensions.begin(), extensions.end(), suffix) != extensions.end(),
+              "unsupported resource type: " + path);
+        return path;
+    }
+
+    Rect rect(int i) { return {scalar(i), scalar(i+1), scalar(i+2), scalar(i+3)}; }
+    int boolean(bool value) { lua_pushboolean(L, value); return 1; }
+    int result(const Json& value) { pushJson(value); return 1; }
+
+    int api() {
+        check(active && --calls >= 0, "Lua API call limit exceeded");
+        auto& c = *active;
+        auto& input = c.input;
+        View op = stringAt(L, lua_upvalueindex(1));
+        if (op == "held") return boolean(input.held(str(1)));
+        if (op == "pressed") return boolean(input.pressed(str(1)));
+        if (op == "released") return boolean(input.released(str(1)));
+        if (op == "clicked") return boolean(input.mousePressedIn(rect(1), str(5, "LEFT")));
+        if (op == "mouseHeld") return boolean(input.mouseHeld(str(1, "LEFT")));
+        if (op == "mousePressed") return boolean(input.mousePressed(str(1, "LEFT")));
+        if (op == "mouseReleased") return boolean(input.mouseReleased(str(1, "LEFT")));
+        if (op == "drag") return result(vector(input.drag(str(1, "LEFT"))));
+        if (op == "touching") return boolean(c.touching(str(1), str(2)));
+        if (op == "entity") return snapshot(c.world.find(str(1)));
+        if (op == "project") return result(vector(c.project({scalar(1), scalar(2), scalar(3)})));
+        if (op == "worldToScreen") return result(vector(c.worldToScreen({scalar(1), scalar(2)})));
+        if (op == "screenToWorld") return result(vector(c.screenToWorld({scalar(1), scalar(2)})));
+        if (op == "array") return result(Json::array());
+
+        if (op == "image" || op == "rect" || op == "text") {
+            check(drawing, "UI commands are only available in draw");
+            if (op == "image") {
+                auto path = resource(1, "assets/", {".png", ".jpg", ".jpeg"});
+                c.ui.image(path, rect(2), hex(str(6, "#ffffff"), scalar(8, 1)), scalar(7, 0));
+            } else if (op == "rect") c.ui.rect(rect(1), hex(str(5), scalar(7, 1)), scalar(6, 0));
+            else {
+                auto align = str(6, "left");
+                check(align == "left" || align == "center" || align == "right", "invalid text alignment");
+                c.ui.text(str(1), {scalar(2), scalar(3)}, scalar(4), hex(str(5), scalar(7, 1)),
+                          align == "left" ? Align::Left : align == "center" ? Align::Center : Align::Right);
+            }
+            return 0;
+        }
+
+        if (drawing) throw std::runtime_error("ctx." + std::string(op) + " is unavailable in draw");
+        if (op == "random") {
+            float lo = scalar(1, 0), hi = scalar(2, 1);
+            check(lo <= hi, "expected random(low, high) with low <= high");
+            lua_pushnumber(L, c.random(lo, hi));
+            return 1;
+        }
+        if (op == "set") set(c.world.get(str(1)), json(2));
+        else if (op == "create") return snapshot(&c.world.create(str(1), str(2, "")));
+        else if (op == "destroy") c.world.destroy(str(1));
+        else if (op == "reset") c.reset();
+        else if (op == "scene") c.scene(resource(1, "scenes/", {".json"}));
+        else if (op == "post") c.post(str(1), lua_isnoneornil(L, 2) ? Json(nullptr) : json(2));
+        else if (op == "save") c.save(str(1), json(2));
+        else if (op == "load") {
+            auto value = c.load(str(1), Json(Json::value_t::discarded));
+            if (value.is_discarded()) {
+                if (lua_isnoneornil(L, 2)) { lua_pushnil(L); return 1; }
+                return result(json(2));
+            }
+            return result(value);
+        }
+        else if (op == "readJson") return result(c.readJson(resource(1, "assets/", {".json"})));
+        else if (op == "play") c.audio.play(resource(1, "assets/", {".wav"}), scalar(2, 1), scalar(3, 0));
+        else if (op == "log") c.log(str(1));
+        else if (op == "warn") c.warn(str(1));
+        else throw std::runtime_error("unknown Lua API command");
+        return 0;
+    }
+
+    static int replaceState(lua_State* state) {
+        auto& vm = owner(state);
+        if (!vm.active || vm.drawing || lua_type(state, 2) != LUA_TSTRING ||
+            stringAt(state, 2) != "state") return readOnly(state);
+        pushBacking(state, 1);
+        lua_pushvalue(state, 3);
+        lua_setfield(state, -2, "state");
+        return 0;
+    }
+
+    void context() {
+        if (methods == LUA_NOREF) {
+            lua_newtable(L);
+            lua_newtable(L);
+            for (auto name : {"held", "pressed", "released", "clicked", "mouseHeld", "mousePressed",
+                              "mouseReleased", "drag", "touching", "entity", "project", "worldToScreen",
+                              "screenToWorld", "array", "image", "rect", "text", "random", "set", "create",
+                              "destroy", "reset", "scene", "post", "save", "load", "readJson", "play",
+                              "log", "warn"}) {
+                lua_pushstring(L, name);
+                lua_pushcclosure(L, guarded<&Impl::api>, 1);
+                lua_setfield(L, -2, name);
+            }
+            lua_setfield(L, -2, "__index");
+            methods = luaL_ref(L, LUA_REGISTRYINDEX);
+        }
+        auto& c = *active;
+        lua_createtable(L, 0, 10);
+        lua_rawgeti(L, LUA_REGISTRYINDEX, methods);
+        lua_setmetatable(L, -2);
+        lua_pushinteger(L, lua_Integer(c.frame)); lua_setfield(L, -2, "frame");
+        lua_pushinteger(L, c.seed); lua_setfield(L, -2, "seed");
+        lua_pushinteger(L, c.width); lua_setfield(L, -2, "width");
+        lua_pushinteger(L, c.height); lua_setfield(L, -2, "height");
+        lua_pushnumber(L, c.time); lua_setfield(L, -2, "time");
+        lua_pushnumber(L, c.input.wheel); lua_setfield(L, -2, "wheel");
+        lua_pushlightuserdata(L, &nullMarker); lua_setfield(L, -2, "null");
+        pushJson(vector(c.input.mouse));
+        lua_newtable(L);
+        lua_pushcfunction(L, [](lua_State* state) {
+            if (lua_type(state, 2) != LUA_TSTRING) return 0;
+            auto name = stringAt(state, 2);
+            if (name != "x" && name != "y") return 0;
+            lua_rawgeti(state, 1, name == "x" ? 1 : 2);
+            return 1;
+        });
+        lua_setfield(L, -2, "__index");
+        lua_setmetatable(L, -2);
+        freeze(L);
+        lua_setfield(L, -2, "mouse");
+        pushJson(c.config, true); lua_setfield(L, -2, "config");
+        pushJson(c.state, drawing); lua_setfield(L, -2, "state");
+        freeze(L, replaceState);
+    }
+
+    int invoke() {
+        context();
+        lua_rawgeti(L, LUA_REGISTRYINDEX, current);
+        lua_pushvalue(L, 1);
+        lua_pushnumber(L, dt);
+        lua_call(L, 2, 0);
+        if (!drawing) {
+            lua_getfield(L, 1, "state");
+            auto next = json(-1);
+            check(next.is_object(), "ctx.state must be a JSON object");
+            active->state = std::move(next);
+        }
+        return 0;
+    }
+};
+
+Script::Script(Assets& data, const std::string& entry)
+    : impl_(std::make_unique<Impl>(data, entry)) {
+    // The member already owns L if bootstrap fails. lua_close runs on unwind.
+    impl_->run(Impl::guarded<&Impl::bootstrap>, entry + ":1 (load)");
+}
+
+Script::~Script() = default;
+
+void Script::call(const char* hook, Context& ctx) {
+    auto& vm = *impl_;
+    auto it = vm.hooks.find(hook);
+    if (it == vm.hooks.end()) return;
+    vm.current = it->second.ref;
+    vm.drawing = View(hook) == "draw";
+    vm.active = &ctx;
+    vm.run(Impl::guarded<&Impl::invoke>, it->second.location + " (" + hook + ")");
+}
+
+Json Script::inspect() const {
+    return {{"language", LUA_RELEASE}, {"entry", impl_->entry}, {"files", impl_->files}};
+}
+
+uint64_t Script::liveCount() { return vmCount; }
+uint64_t Script::liveBytes() { return vmBytes; }
+} // namespace ifscape

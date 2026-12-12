@@ -98,7 +98,7 @@ const Bytes& Assets::bytes(const std::string& name) {
     if (tracking_) tracking_->insert(name);
     const auto found = cache_.find(name);
     if (found!=cache_.end()) { ++hits_; return found->second; }
-    auto data = readBytes(paths_.resolve(name));
+    auto data = readBytes(paths_.resolve(name,assetExtension(name)==".lua"));
     const auto& value = cache_.emplace(name,std::move(data)).first->second;
     size_ += value.size(); totalBytes += value.size(); ++totalFiles;
     return value;

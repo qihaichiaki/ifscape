@@ -1,0 +1,22 @@
+{
+  "seed": 1709,
+  "steps": [
+    { "op": "key", "key": "RIGHT", "down": true },
+    { "op": "advance", "frames": 5 },
+    { "op": "assert", "path": "/entities/pilot/position/0", "eq": 172 },
+    { "op": "set", "path": "/config/speed", "value": 300 },
+    { "op": "advance", "frames": 1 },
+    { "op": "assert", "path": "/entities/pilot/position/0", "eq": 177 },
+    { "op": "assert", "path": "/state/entities/pilot/speed", "eq": 300 },
+    { "op": "advance", "frames": 23 },
+    { "op": "assert", "path": "/entities/pilot/position/0", "eq": 292 },
+    { "op": "assert", "path": "/state/boost", "eq": 0 },
+    { "op": "advance", "frames": 1 },
+    { "op": "assert", "path": "/entities/pilot/position/0", "eq": 297 },
+    { "op": "assert", "path": "/state/entities/wind1/lastFrame", "eq": 30 },
+    { "op": "assert", "path": "/state/entities/pilot/speed", "eq": 600 },
+    { "op": "advance", "frames": 1 },
+    { "op": "key", "key": "RIGHT", "down": false },
+    { "op": "assert", "path": "/entities/pilot/position/0", "eq": 307 }
+  ]
+}

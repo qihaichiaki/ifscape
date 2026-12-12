@@ -199,7 +199,8 @@ int launch(const Args& args,const Json& script) {
         auto released=runtime.released();
         released["gpuObjects"]=render::liveObjects;
         result["released"]=released;
-        if (render::liveObjects || Assets::liveFiles() || Sound::liveDecodedBytes()) {
+        if (render::liveObjects || Assets::liveFiles() || Sound::liveDecodedBytes() ||
+            Script::liveCount() || Script::liveBytes()) {
             result["ok"]=false; result["errors"].push_back("resources retained after stop");
         }
         if (!args.report.empty()) writeJsonFile(args.report,result);

@@ -1,0 +1,21 @@
+{
+  "seed":7,
+  "steps":[
+    {"op":"key","key":"RIGHT","down":true},
+    {"op":"advance","frames":47},
+    {"op":"assert","path":"/state/score","eq":0},
+    {"op":"key","key":"SPACE","down":true},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/entities/first/points","eq":2},
+    {"op":"advance","frames":50},
+    {"op":"key","key":"SPACE","down":false},
+    {"op":"advance","frames":73},
+    {"op":"assert","path":"/state/score","eq":5},
+    {"op":"assert","path":"/state/phase","eq":"won"},
+    {"op":"tap","key":"R"},
+    {"op":"assert","path":"/state/score","eq":0},
+    {"op":"key","key":"RIGHT","down":true},
+    {"op":"advance","frames":171},
+    {"op":"assert","path":"/state/phase","eq":"missed"}
+  ]
+}

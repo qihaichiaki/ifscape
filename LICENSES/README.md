@@ -1,9 +1,10 @@
-# Ifscape Engine 0.1.1 · 第三方来源与许可
+# Ifscape Engine 0.2.0 · 第三方来源与许可
 
-本目录与各发行包一同保留。各版权声明和条件见相邻文本。目录覆盖两个平台和两款游戏的依赖合集，部分库只用于其中一端。引擎及游戏自身的代码、音效和场景没有在本清单中另行授予开源许可。
+本目录与各发行包一同保留。各版权声明和条件见相邻文本。目录覆盖两个平台和示例游戏的依赖合集，部分库只用于其中一端。引擎及游戏自身的代码、音效和场景没有在本清单中另行授予开源许可。
 
 | 来源与版本 | 使用方式 | 许可文本 |
 |---|---|---|
+| [Lua 5.5.1](https://www.lua.org/ftp/lua-5.5.1.tar.gz) | 玩法虚拟机与受限标准库。源压缩包 SHA-256 为 `1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce` | [MIT](Lua.txt) |
 | [GLFW 3.4](https://github.com/glfw/glfw/tree/3.4) | Windows 窗口、输入和原生上下文 | [zlib/libpng](glfw.txt) |
 | [GLAD 2.0.8](https://github.com/Dav1dde/glad/tree/v2.0.8) | 生成桌面 OpenGL 3.3 Core 加载器 | [生成器及生成代码](glad.txt) · [Khronos](Khronos.txt) |
 | [GLM 1.0.1](https://github.com/g-truc/glm/tree/1.0.1) | 矩阵、四元数、向量。源码取自 [Debian 源归档](https://deb.debian.org/debian/pool/main/g/glm/glm_1.0.1+ds.orig.tar.xz) | [MIT 选项](glm.txt) |

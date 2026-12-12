@@ -92,8 +92,13 @@ class Check:
                 self.reference(f"/preload/{i}", name)
         else:
             self.issue("/preload", "expected an array")
-        if not any((self.project.path / "src").rglob("*.cpp")):
-            self.issue("", "missing src/*.cpp game code")
+        if "script" in game:
+            script = game["script"]
+            self.reference("/script", script, "assets/scripts/")
+            if not isinstance(script, str) or not script.endswith(".lua"):
+                self.issue("/script", "expected a .lua entry")
+        elif not any((self.project.path / "src").rglob("*.cpp")):
+            self.issue("", "missing src/*.cpp game code or a Lua script entry")
 
     def entity(self, path: str, obj: dict):
         self.fields(path, obj, vectors={"position": 3, "rotation": 3, "scale": 3}, flags="visible")

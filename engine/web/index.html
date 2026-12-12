@@ -110,7 +110,7 @@
     try {
       fs.rename(pending,'/data');
       const report=window.ifscape.control({op});
-      accepted=report.ok;
+      accepted=report.reload?.accepted===true;
       return report;
     } finally {
       if (accepted) unmount(backup);
@@ -135,7 +135,7 @@
         fs.writeFile(path,typeof data==='string'||data instanceof Uint8Array?data:JSON.stringify(data));
       }
       const report=window.ifscape.control({op});
-      accepted=report.ok;
+      accepted=report.reload?.accepted===true;
       return report;
     } finally {
       if (!accepted) for (const [path,previous] of saved) fs.writeFile(path,previous);

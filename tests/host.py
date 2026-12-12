@@ -24,7 +24,7 @@ def require(condition, message):
 
 
 def released(stats):
-    require(stats.get("sessionActive") is False and
+    require(stats.get("sessionActive") is False and stats.get("luaVMs", 0) == stats.get("luaBytes", 0) == 0 and
             all(stats.get(k) == 0 for k in ("liveFiles", "liveBytes", "decodedBytes", "gpuObjects")),
             f"Resources still alive: {stats}")
 

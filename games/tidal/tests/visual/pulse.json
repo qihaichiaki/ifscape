@@ -1,0 +1,10 @@
+{
+  "seed": 37921,
+  "steps": [
+    {"op":"key","key":"1","down":true},
+    {"op":"advance","frames":1},
+    {"op":"snapshot","name":"pulse"},
+    {"op":"key","key":"1","down":false},
+    {"op":"advance","frames":29}
+  ]
+}

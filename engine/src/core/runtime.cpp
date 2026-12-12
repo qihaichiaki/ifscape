@@ -134,23 +134,33 @@ void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Sessi
             if (trial) s.assets->bytes(name);
             s.sound.preload(name);
         }
-        else if (ext==".json") s.data->bytes(name);
+        else if (ext==".json" || ext==".lua") s.data->bytes(name);
         else s.assets->bytes(name);
     }
     s.preloadedClips=reuse?reuse->preloadedClips:s.sound.clipCount();
     s.game=createGame();
     if (!s.game) throw std::runtime_error("createGame returned nullptr");
+    if (cfg.contains("script")) {
+        if (!cfg.at("script").is_string())
+            throw std::invalid_argument("game.json: expected a string at /script");
+        s.script=std::make_unique<Script>(*s.data,cfg.at("script").get<std::string>());
+    }
     saves_.configure(paths_.saves,s.project);
     bool started=false;
     try {
         s.game->start(c);
         started=true;
+        if (s.script) {
+            s.script->call("start",c);
+            s.scriptStarted=true;
+        }
         c.world.validate();
         s.physics.sync(c.world);
         if (renderer_) {
             if (!s.graphics) s.graphics=renderer_(*s.assets);
             // Resolve UI assets too, before accepting a replacement session.
             s.game->draw(c);
+            if (s.script) s.script->call("draw",c);
             s.prepared=bindings(c);
             if (reload && reuse) {
                 // A changed binding could allocate a texture or model before
@@ -196,6 +206,10 @@ void Runtime::finish(Session& session) {
     try { session.game->stop(session.ctx); }
     catch (const std::exception& e) { session.ctx.warn(std::string("stop: ")+e.what()); }
     catch (...) { session.ctx.warn("stop: unknown exception"); }
+    if (session.scriptStarted) {
+        try { session.script->call("stop",session.ctx); }
+        catch (const std::exception& e) { session.ctx.warn(std::string("script stop: ")+e.what()); }
+    }
 }
 void Runtime::stop() {
     if (!live_) return;
@@ -246,8 +260,22 @@ void Runtime::animate() {
     }
     std::erase_if(c.particles,[](const Particle& p){ return p.age>=p.life; });
 }
+void Runtime::gameplay(const char* hook) {
+    if (!live_->script) return;
+    try { live_->script->call(hook,live_->ctx); }
+    catch (const std::exception& e) {
+        // This session was already committed. A later callback may have made
+        // partial changes. Keep diagnostics and controls alive until a reload.
+        live_->scriptFault=e.what();
+        message(errors_,live_->scriptFault);
+        showError_=paused_=true;
+        live_->ctx.input.clear();
+        throw;
+    }
+}
 void Runtime::tick() {
     if (!active()) return;
+    if (!live_->scriptFault.empty()) throw std::runtime_error(live_->scriptFault);
     if (recording_) recording_->tick();
     const auto startTime=Clock::now();
     auto& c=context();
@@ -259,11 +287,13 @@ void Runtime::tick() {
     }
     if (c.input.pressed("F5")) live_->reload=true;
     live_->game->update(c,dt);
+    gameplay("update");
     if (!c.frozen) {
         live_->physics.step(c.world,c.contacts);
         animate();
     }
     live_->game->afterPhysics(c,dt);
+    gameplay("afterPhysics");
     c.input.endFrame();
     updateMs_=elapsed(startTime);
     if (!active() || (live_->nextScene.empty() && !live_->reload)) return;
@@ -279,7 +309,10 @@ void Runtime::tick() {
 void Runtime::submit() {
     auto& c=context();
     c.ui.clear();
-    live_->game->draw(c);
+    if (live_->scriptFault.empty()) {
+        live_->game->draw(c);
+        gameplay("draw");
+    }
     if (overlay_ || showError_) {
         char line[192];
         std::snprintf(line,sizeof(line),"Ifscape %s    %.1f fps    %zu entities    %d draws    %.2f + %.2f ms",
@@ -302,9 +335,21 @@ void Runtime::present(bool finish) {
 }
 void Runtime::realtime(double seconds) {
     if (!active()) return;
-    if (!paused_) clock_.advance(seconds,[this]{ tick(); });
-    if (!active()) return;
-    present();
+    if (!live_->scriptFault.empty() && context().input.pressed("F5")) {
+        context().input.clear();
+        const auto report=control({{"op","reload"}});
+        if (report.at("ok").get<bool>()) paused_=false;
+        else message(errors_,report.at("errors").front().get<std::string>());
+    }
+    try {
+        if (!paused_ && live_->scriptFault.empty()) clock_.advance(seconds,[this]{ tick(); });
+        if (!active()) return;
+        present();
+    } catch (const std::exception&) {
+        if (!live_ || live_->scriptFault.empty()) throw;
+        clock_.reset();
+        present();
+    }
     sampleSeconds_+=seconds; ++sampleFrames_;
     if (sampleSeconds_>=.5) {
         fps_=sampleFrames_/sampleSeconds_;
@@ -337,12 +382,18 @@ Json Runtime::inspect() const {
           {"droppedSteps",clock_.dropped()},{"drawCalls",live_->graphics?live_->graphics->drawCalls():0},
           {"bodies",live_->physics.count()},{"viewport",{width_,height_}}};
     if (live_->graphics) j["resources"]["gpu"]=live_->graphics->stats();
+    if (live_->script) {
+        j["script"]=live_->script->inspect();
+        if (!live_->scriptFault.empty()) j["script"]["fault"]=live_->scriptFault;
+        j["resources"]["lua"]={{"count",Script::liveCount()},{"bytes",Script::liveBytes()}};
+    }
     memory(perf);
     j["warnings"]=warnings_; j["errors"]=errors_; j["logs"]=logs_;
     return j;
 }
 Json Runtime::released() const {
     return {{"liveFiles",Assets::liveFiles()},{"liveBytes",Assets::liveBytes()},
+            {"luaVMs",Script::liveCount()},{"luaBytes",Script::liveBytes()},
             {"decodedBytes",Sound::liveDecodedBytes()},{"sessionActive",bool(live_)}};
 }
 std::optional<Hit> Context::raycast(Vec3 o,Vec3 d,float range,const std::string& ignore) const {
@@ -351,6 +402,7 @@ std::optional<Hit> Context::raycast(Vec3 o,Vec3 d,float range,const std::string&
 void Context::scene(std::string path) { session_->nextScene=std::move(path); }
 void Context::reset() { session_->nextScene=session_->scene; }
 void Context::reload() { session_->reload=true; }
+bool Context::scripted() const { return session_ && bool(session_->script); }
 void Context::quit() { session_->quit=true; }
 void Context::log(std::string s) { runtime_->diagnostic(*session_,false,std::move(s)); }
 void Context::warn(std::string s) { runtime_->diagnostic(*session_,true,std::move(s)); }

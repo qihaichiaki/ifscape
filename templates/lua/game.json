@@ -1,0 +1,8 @@
+{
+  "id": "pulse",
+  "title": "节拍接力",
+  "width": 1280, "height": 720, "seed": 7,
+  "scene": "scenes/main.json",
+  "script": "assets/scripts/main.lua",
+  "config": {"stride": 6, "target": 5}
+}

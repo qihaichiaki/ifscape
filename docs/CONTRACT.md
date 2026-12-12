@@ -1,6 +1,8 @@
 # v0.1 项目与自动化约定
 
-所有路径用 /，UTF-8，无 BOM。项目根目录含 game.json、src/*.cpp、scenes/*.json、assets/**、tests/*.json、可选 art/。开发模式读项目现场数据与 engine/assets，打包把 game.json、scenes、assets 和引擎资源复制到 data/。项目外脚本不得通过资源路径访问。
+所有路径用 /，UTF-8，无 BOM。项目根目录含 game.json、scenes/*.json、assets/**、tests/*.json、可选 art/。用 src/*.cpp 或在 game.json 指定 `"script": "assets/scripts/main.lua"` 实现玩法，也可同时提供两者。开发模式读项目现场数据与 engine/assets，打包把 game.json、scenes、assets 和引擎资源复制到 data/。项目外脚本不得通过资源路径访问。
+
+Lua 入口、模块和调用顺序见[脚本指南](SCRIPTING.md)。脚本项目的观测结果另含 `script.language`、`script.entry`、`script.files`（相对路径到 SHA-256）及运行时故障字段 `script.fault`。资源统计 `resources.lua` 衡量本进程内所有脚本会话，退出时检查 `released.luaVMs` 与 `released.luaBytes` 归零。
 
 ## game.json
 

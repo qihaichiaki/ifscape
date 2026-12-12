@@ -78,7 +78,8 @@ EMSCRIPTEN_KEEPALIVE const char* ifscape_run(const char* script) {
         auto released=runtime->released();
         released["gpuObjects"]=render::liveObjects;
         report["released"]=released;
-        if (render::liveObjects || Assets::liveFiles() || Sound::liveDecodedBytes()) {
+        if (render::liveObjects || Assets::liveFiles() || Sound::liveDecodedBytes() ||
+            Script::liveCount() || Script::liveBytes()) {
             report["ok"]=false;
             report["errors"].push_back("resources retained after stop");
         }
@@ -91,7 +92,16 @@ EMSCRIPTEN_KEEPALIVE const char* ifscape_control(const char* command) {
         ready(); resize();
         const auto op=commandJson(command);
         auto report=runtime->control(op);
-        if (testing && runtime->active() && op.value("op","")!="capture") runtime->present();
+        if (testing && runtime->active() && op.value("op","")!="capture") {
+            try { runtime->present(); }
+            catch (const std::exception& e) {
+                // Rendering follows the transaction. Keep the commit flag so
+                // the Web mount cannot revert underneath an accepted session.
+                report["ok"]=false;
+                report["errors"].push_back(e.what());
+                report["final"]=runtime->inspect();
+            }
+        }
         last=0;
         return report;
     });

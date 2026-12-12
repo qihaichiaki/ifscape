@@ -1,4 +1,6 @@
-# 游戏 API · v0.1.1
+# 游戏 API · v0.2.0
+
+此页讲 C++。只用脚本也能实现完整玩法，详见 [Lua 接口](SCRIPT_API.md)。混合项目可以调用 `ctx.scripted()` 判断是否存在脚本实例。C++ 和脚本共享 `ctx.state`，每个脚本回调结束时可能整体替换 JSON。C++ 在下一次回调中需要重新取得子项引用。参考[潮汐花园](../games/tidal/)。
 
 实际签名、默认值与单位见 [ifscape.hpp](../engine/include/ifscape/ifscape.hpp)。可运行的最小用法见 [星点收集](../templates/2d/src/game.cpp) 与 [投影点灯](../templates/3d/src/game.cpp)。项目结构、场景格式、可见字段见 [数据约定](CONTRACT.md)。
 

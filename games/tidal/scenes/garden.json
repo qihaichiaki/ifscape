@@ -1,0 +1,462 @@
+{
+  "name": "潮汐花园",
+  "camera3d": {
+    "eye": [
+      0,
+      18.5,
+      15.5
+    ],
+    "target": [
+      0,
+      0.65,
+      0
+    ],
+    "ortho": true,
+    "height": 10.8,
+    "far": 70
+  },
+  "environment": {
+    "sky": "#255881",
+    "horizon": "#6aacc3",
+    "ground": "#a4b9d1",
+    "sun": "#fff2da",
+    "ambient": "#c6e5ff",
+    "direction": [
+      -0.58,
+      1,
+      0.32
+    ],
+    "intensity": 2.86,
+    "fogStart": 28,
+    "fogEnd": 43,
+    "shadowSize": 20,
+    "shadows": true
+  },
+  "entities": [
+    {
+      "id": "lagoon",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "mesh": {
+        "model": "assets/models/sea.glb",
+        "speed": 0,
+        "unlit": true,
+        "castShadow": false,
+        "receiveShadow": false
+      },
+      "properties": {
+        "label": "翡翠湾"
+      }
+    },
+    {
+      "id": "garden",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "mesh": {
+        "model": "assets/models/islands.glb",
+        "speed": 0,
+        "doubleSided": true
+      },
+      "properties": {
+        "label": "浮花岛"
+      }
+    },
+    {
+      "id": "channel",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "mesh": {
+        "model": "assets/models/channel.glb",
+        "speed": 0,
+        "castShadow": false
+      },
+      "properties": {
+        "label": "环形潮渠"
+      }
+    },
+    {
+      "id": "light",
+      "position": [
+        -6.16,
+        0.19,
+        -3.02
+      ],
+      "mesh": {
+        "model": "assets/models/light.glb",
+        "speed": 0
+      },
+      "properties": {
+        "label": "守潮灯塔"
+      }
+    },
+    {
+      "id": "mill",
+      "position": [
+        6.14,
+        0.2,
+        -3.05
+      ],
+      "mesh": {
+        "model": "assets/models/mill.glb",
+        "speed": 0
+      },
+      "properties": {
+        "label": "风车小屋"
+      }
+    },
+    {
+      "id": "sails",
+      "position": [
+        6.14,
+        1.67,
+        -2.1
+      ],
+      "mesh": {
+        "model": "assets/models/sails.glb",
+        "speed": 0,
+        "doubleSided": true
+      },
+      "properties": {
+        "label": "磨坊风叶"
+      },
+      "rotation": [
+        0,
+        0,
+        28
+      ]
+    },
+    {
+      "id": "boat",
+      "position": [
+        6.37,
+        -0.477,
+        3.24
+      ],
+      "mesh": {
+        "model": "assets/models/boat.glb",
+        "speed": 0,
+        "doubleSided": true
+      },
+      "properties": {
+        "label": "海鸥号"
+      },
+      "rotation": [
+        0,
+        18,
+        0
+      ]
+    },
+    {
+      "id": "well",
+      "position": [
+        0,
+        0.34,
+        0
+      ],
+      "mesh": {
+        "model": "assets/models/well.glb",
+        "speed": 0,
+        "doubleSided": true
+      },
+      "properties": {
+        "label": "潮泉"
+      }
+    },
+    {
+      "id": "beacon",
+      "position": [
+        0,
+        1.71,
+        0.08
+      ],
+      "mesh": {
+        "model": "assets/models/jewel.glb",
+        "speed": 0,
+        "emissive": 0.055
+      },
+      "properties": {
+        "label": "潮汐之心",
+        "script": "assets/scripts/main.lua"
+      }
+    },
+    {
+      "id": "pool1",
+      "position": [
+        0.0,
+        0.326,
+        -3.0
+      ],
+      "mesh": {
+        "model": "assets/models/planter.glb",
+        "speed": 0,
+        "doubleSided": true
+      },
+      "properties": {
+        "label": "承露池"
+      }
+    },
+    {
+      "id": "lotus1",
+      "position": [
+        0.0,
+        1.015,
+        -3.0
+      ],
+      "mesh": {
+        "model": "assets/models/lotus.glb",
+        "speed": 0,
+        "animation": "unfold",
+        "loop": false,
+        "doubleSided": true
+      },
+      "properties": {
+        "label": "霞光莲",
+        "slot": 1,
+        "script": "assets/scripts/rules.lua"
+      }
+    },
+    {
+      "id": "pearl1",
+      "position": [
+        0.0,
+        0.792,
+        -1.219
+      ],
+      "scale": [
+        0.21,
+        0.154,
+        0.21
+      ],
+      "mesh": {
+        "model": "@sphere",
+        "speed": 0,
+        "castShadow": false
+      }
+    },
+    {
+      "id": "pool2",
+      "position": [
+        3.423803,
+        0.326,
+        -0.927051
+      ],
+      "mesh": {
+        "model": "assets/models/planter.glb",
+        "speed": 0,
+        "doubleSided": true
+      },
+      "properties": {
+        "label": "承露池"
+      }
+    },
+    {
+      "id": "lotus2",
+      "position": [
+        3.423803,
+        1.015,
+        -0.927051
+      ],
+      "mesh": {
+        "model": "assets/models/lotus.glb",
+        "speed": 0,
+        "animation": "unfold",
+        "loop": false,
+        "doubleSided": true
+      },
+      "properties": {
+        "label": "夕照莲",
+        "slot": 2,
+        "script": "assets/scripts/rules.lua"
+      }
+    },
+    {
+      "id": "pearl2",
+      "position": [
+        1.159338,
+        0.792,
+        -0.376692
+      ],
+      "scale": [
+        0.21,
+        0.154,
+        0.21
+      ],
+      "mesh": {
+        "model": "@sphere",
+        "speed": 0,
+        "castShadow": false
+      }
+    },
+    {
+      "id": "pool3",
+      "position": [
+        2.116027,
+        0.326,
+        2.427051
+      ],
+      "mesh": {
+        "model": "assets/models/planter.glb",
+        "speed": 0,
+        "doubleSided": true
+      },
+      "properties": {
+        "label": "承露池"
+      }
+    },
+    {
+      "id": "lotus3",
+      "position": [
+        2.116027,
+        1.015,
+        2.427051
+      ],
+      "mesh": {
+        "model": "assets/models/lotus.glb",
+        "speed": 0,
+        "animation": "unfold",
+        "loop": false,
+        "doubleSided": true
+      },
+      "properties": {
+        "label": "珊瑚莲",
+        "slot": 3,
+        "script": "assets/scripts/rules.lua"
+      }
+    },
+    {
+      "id": "pearl3",
+      "position": [
+        0.71651,
+        0.792,
+        0.986192
+      ],
+      "scale": [
+        0.21,
+        0.154,
+        0.21
+      ],
+      "mesh": {
+        "model": "@sphere",
+        "speed": 0,
+        "castShadow": false
+      }
+    },
+    {
+      "id": "pool4",
+      "position": [
+        -2.116027,
+        0.326,
+        2.427051
+      ],
+      "mesh": {
+        "model": "assets/models/planter.glb",
+        "speed": 0,
+        "doubleSided": true
+      },
+      "properties": {
+        "label": "承露池"
+      }
+    },
+    {
+      "id": "lotus4",
+      "position": [
+        -2.116027,
+        1.015,
+        2.427051
+      ],
+      "mesh": {
+        "model": "assets/models/lotus.glb",
+        "speed": 0,
+        "animation": "unfold",
+        "loop": false,
+        "doubleSided": true
+      },
+      "properties": {
+        "label": "蔷薇莲",
+        "slot": 4,
+        "script": "assets/scripts/rules.lua"
+      }
+    },
+    {
+      "id": "pearl4",
+      "position": [
+        -0.71651,
+        0.792,
+        0.986192
+      ],
+      "scale": [
+        0.21,
+        0.154,
+        0.21
+      ],
+      "mesh": {
+        "model": "@sphere",
+        "speed": 0,
+        "castShadow": false
+      }
+    },
+    {
+      "id": "pool5",
+      "position": [
+        -3.423803,
+        0.326,
+        -0.927051
+      ],
+      "mesh": {
+        "model": "assets/models/planter.glb",
+        "speed": 0,
+        "doubleSided": true
+      },
+      "properties": {
+        "label": "承露池"
+      }
+    },
+    {
+      "id": "lotus5",
+      "position": [
+        -3.423803,
+        1.015,
+        -0.927051
+      ],
+      "mesh": {
+        "model": "assets/models/lotus.glb",
+        "speed": 0,
+        "animation": "unfold",
+        "loop": false,
+        "doubleSided": true
+      },
+      "properties": {
+        "label": "月白莲",
+        "slot": 5,
+        "script": "assets/scripts/rules.lua"
+      }
+    },
+    {
+      "id": "pearl5",
+      "position": [
+        -1.159338,
+        0.792,
+        -0.376692
+      ],
+      "scale": [
+        0.21,
+        0.154,
+        0.21
+      ],
+      "mesh": {
+        "model": "@sphere",
+        "speed": 0,
+        "castShadow": false
+      }
+    }
+  ]
+}

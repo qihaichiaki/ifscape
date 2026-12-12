@@ -41,10 +41,7 @@ def parser():
     art.register(command)
     compare.register(command)
     preview = command("serve", "Preview a packaged static site locally without building")
-    # 0.1.2 is a source milestone. Keep the last published collection playable.
-    collection = (ROOT / "dist/v0.1.1/Ifscape-v0.1.1-Web" if VERSION == "0.1.2"
-                  else DIST / f"Ifscape-v{VERSION}-Web")
-    preview.add_argument("directory", nargs="?", default=str(collection),
+    preview.add_argument("directory", nargs="?", default=str(DIST / f"Ifscape-v{VERSION}-Web"),
                          help="folder containing index.html (default: Web collection)")
     preview.add_argument("--no-open", action="store_true", help="print the URL without launching a browser")
     preview.add_argument("--port", type=_integer(0, 65535), default=8174, help="loopback port, 0 chooses a free port")
@@ -52,7 +49,7 @@ def parser():
     command("list", "List games in the engine checkout")
     new = command("new", "Create a standalone game in games/<id> or at an explicit path")
     new.add_argument("target", help="id, ./relative/path or absolute path to a new directory")
-    new.add_argument("--template", choices=("2d", "3d"), default="2d")
+    new.add_argument("--template", choices=("2d", "3d", "lua"), default="2d")
     new.add_argument("--id", help="override the game id derived from the folder name")
     new.add_argument("--title", help="game title, including Unicode")
     descriptions = {

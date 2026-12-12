@@ -36,7 +36,7 @@ def patch(player, changes, op="reloadData"):
         for key, data in changes.items():
             (folder / key).write_bytes(data)
         result = player.send({"op": op})
-        accepted = result["ok"]
+        accepted = result.get("reload", {}).get("accepted", False)
         return result
     finally:
         if not accepted:

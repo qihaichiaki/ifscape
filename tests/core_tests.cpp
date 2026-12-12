@@ -3,6 +3,7 @@
 #include "physics/physics.hpp"
 #include "audio/audio.hpp"
 #include "core/runtime.hpp"
+#include "core/hash.hpp"
 #include <iostream>
 #include <limits>
 #include <stdexcept>
@@ -69,6 +70,79 @@ void check(bool ok, const char* label) {
 template<class F> void rejects(F fn, const char* label) {
     try { fn(); } catch (const std::exception&) { check(true,label); return; }
     check(false,label);
+}
+void scriptTests() {
+    check(sha256("")=="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","empty digest");
+    check(sha256("abc")=="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","short digest");
+    check(sha256("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")==
+          "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1","digest padding");
+    check(sha256(std::string(1000000,'a'))=="cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0",
+          "long digest");
+    const auto root=pathFromUtf8(TEST_OUTPUT)/"scripts";
+    constexpr auto path="assets/scripts/main.lua";
+    auto write=[&](std::string_view code) { writeBytes(root/path,Bytes(code.begin(),code.end())); };
+    auto manifest=Json::parse(R"({"id":"test","width":320,"height":180,"scene":"scenes/main.json",
+        "script":"assets/scripts/main.lua","config":{"nested":{"step":4},"step":3}})");
+    writeJsonFile(root/"game.json",manifest);
+    writeJsonFile(root/"scenes/main.json",Json::parse(R"({"name":"duet","entities":[{"id":"player"}]})"));
+    const std::string source=R"lua(
+local draws=0
+return {
+ start=function(c)
+    assert(c.state.phase=="start")
+    assert(os==nil and debug==nil and io==nil and load==nil and math.random==nil)
+    local order=""
+    for k in pairs({b=true, a=true, [2]=true, [1]=true}) do order=order..k end
+    c.state.order=order
+    c.state.payload={empty=c.array(), array={true,c.null,3}, object={}}
+ end,
+ update=function(c)
+    c.state.draws=draws
+    c.state.cpp=c.entity("player").position[1]
+    c.set("player", {position={c.state.cpp+c.config.nested.step,2}})
+ end,
+ afterPhysics=function(c) c.state.after=c.entity("player").position[1] end,
+ draw=function(c) draws=draws+1; c.text("OK",1,2,3,"#ffffff") end
+}
+)lua";
+    write(source);
+    Runtime app({root},{},true);
+    app.start();
+    auto& c=app.context();
+    check(c.scripted() && c.state["order"]=="12ab","mixed start and stable iteration");
+    check(c.state["payload"]==Json::parse(R"({"empty":[],"array":[true,null,3],"object":{}})"),
+          "lossless JSON");
+    check(app.inspect()["script"]["files"][path]==sha256(source),"exact script identity");
+    c.input.key("A",true); app.tick();
+    check(c.state["cpp"]==3 && c.state["after"]==7,"C++ and Lua callback order");
+    {
+        Assets assets({root});
+        Script script(assets,path);
+        script.call("draw",c);
+        script.call("draw",c);
+        script.call("update",c);
+        check(c.state["draws"]==0 && c.ui.commands().size()==2,"draw closure isolation");
+    }
+    auto before=app.inspect();
+    for (const auto invalid : {
+        "c.state.bad={1,[3]=3}", "c.state.bad=0/0", "c.state.bad=string.char(255)",
+        "c.config.nested.step=9", "c.state.bad={1,x=3}", "c.state.bad=c.state",
+        "c.state.bad=require('other')", "c.set('player',{visible=false,unknown=7})"}) {
+        write(std::string("return {update=function() end,start=function(c) ")+invalid+" end}");
+        auto failed=app.control({{"op","reloadData"}});
+        check(failed.at("ok")==false && Script::liveCount()==1,"invalid candidate rejected");
+        const auto& held=failed.at("final");
+        check(held.at("state")==before.at("state") && held.at("generation")==before.at("generation") &&
+              held.at("resources").at("lua")==before.at("resources").at("lua"),"candidate rollback");
+    }
+    app.reset();
+    check(app.context().state["order"]=="12ab","reset retains previous script bytes");
+    write("return {update=function(c) c.state.new=true end}");
+    check(app.control({{"op","reloadData"}}).at("ok")==true,"repaired script accepted");
+    app.tick();
+    check(app.context().state.at("new")==true,"fresh VM executes");
+    app.stop();
+    check(Script::liveCount()==0 && Script::liveBytes()==0,"script teardown");
 }
 void worldTests() {
     const auto source = Json::parse(R"({
@@ -591,7 +665,7 @@ void interactionTests() {
 int main() {
     try {
         worldTests(); interactionTests(); physicsTests(); sleepingBodyTests(); bodyReplacementTests();
-        assetTests(); runtimeTests(); dataReloadTests(); mediaReloadTests();
+        assetTests(); runtimeTests(); dataReloadTests(); mediaReloadTests(); scriptTests();
         std::cout << Json{{"ok",true},{"checks",checks}}.dump() << '\n';
         return 0;
     } catch (const std::exception& e) {
