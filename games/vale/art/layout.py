@@ -39,7 +39,7 @@ BELLS = (WEST, NORTH, EAST)
 ISLANDS = (HOME, *BELLS)
 
 # Each bridge uses local +Z toward the centre, starting at the outer island.
-BRIDGES = ((-16,2,90), (0,-14,0), (16,2,-90))
+BRIDGES = ((-13,2,90), (0,-11,0), (13,2,-90))
 BRIDGE_LENGTH = 6.4
 
 # x,z,scale,foliage. Trunks near the paths get actual physics bodies.
@@ -57,7 +57,7 @@ TREES = [
 
 # Three are on the main route. The remaining six invite detours.
 FEATHERS = [
-    (.57,5.7), (-12.15,2), (12.15,2), (0,-10),
+    (.57,5.7), (-13,2), (13,2), (0,-11),
     (-22.8,-1.47), (3.32,-20.53), (22.74,5.44),
     (-4.3,5.28), (4.21,.31)
 ]

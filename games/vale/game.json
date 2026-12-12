@@ -1,0 +1,33 @@
+{
+  "id": "vale",
+  "title": "风铃谷 · Bells of the Vale",
+  "width": 1280,
+  "height": 720,
+  "seed": 81427,
+  "scene": "scenes/main.json",
+  "config": {
+    "walkSpeed": 5.0,
+    "glideSpeed": 9.3,
+    "glideSeconds": 1.75,
+    "windRecharge": 0.47,
+    "bellRange": 2.84,
+    "cameraDistance": 5.6,
+    "musicVolume": 0.32,
+    "volume": 0.83
+  },
+  "preload": [
+    "assets/audio/silk_wind.wav",
+    "assets/audio/step_0.wav",
+    "assets/audio/step_1.wav",
+    "assets/audio/plank.wav",
+    "assets/audio/feather.wav",
+    "assets/audio/bell_1.wav",
+    "assets/audio/bell_2.wav",
+    "assets/audio/bell_3.wav",
+    "assets/audio/open.wav",
+    "assets/audio/page.wav",
+    "assets/audio/retry.wav",
+    "assets/audio/wind.wav",
+    "assets/audio/lift.wav"
+  ]
+}

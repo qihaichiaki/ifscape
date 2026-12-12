@@ -188,6 +188,19 @@ def animate(rig, root, torso, skull, ears, arms, thighs, calves, ribbons, brush)
         rotate(brush[0],lambda a: (7*sin(2*a), (17 if running else 24)*sin(a), 0))
         rotate(brush[1],lambda a: (-11+10*sin(a-.71), 12*sin(a-.92), 0))
 
+    name = "glide"
+    times = [1.44*i/16 for i in range(17)]
+    rotate(torso,lambda a: (-24+4*sin(a),0,3*cos(a)))
+    rotate(skull,lambda a: (19-3*sin(a-.48),4*cos(a),0))
+    for i,s in enumerate((-1,1)):
+        rotate(arms[i],lambda a: (0,8*s,s*(76+5*cos(a))))
+        rotate(thighs[i],lambda a: (-18+s*11*sin(a),0,5*s))
+        rotate(calves[i],lambda a: (-33+s*14*cos(a),0,0))
+        rotate(ears[i],lambda a: (13+6*sin(2*a-i),0,3*s))
+        rotate(ribbons[i],lambda a: (23+8*cos(2*a-i*.54),-29+7*sin(a-i*.56),0))
+    rotate(brush[0],lambda a: (7*sin(a),17*sin(a-.48),0))
+    rotate(brush[1],lambda a: (-11+10*sin(a-.71),12*sin(a-.92),0))
+
 
 def make():
     rig, mesh = Rig(), Mesh("courier")
