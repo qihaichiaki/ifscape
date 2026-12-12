@@ -43,6 +43,7 @@ void roundButton(Context& c,Rect area,const std::string& icon) {
 } // namespace
 
 void Journey::draw(Context& c) {
+    if (phase==Phase::Playing && !showHud) return;
     if (phase==Phase::Menu) menu(c);
     else {
         hud(c);

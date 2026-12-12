@@ -43,6 +43,7 @@ void Journey::begin(Context& c,bool retry) {
     }
     hearts = 3;
     phase = Phase::Playing;
+    showHud = true;
     c.frozen = false;
     c.particles.clear();
     skipPointer = c.input.mouseHeld();
@@ -100,7 +101,8 @@ void Journey::update(Context& c,float delta) {
     const auto& keys = c.input;
     const bool confirm = keys.pressed("ENTER");
     if (!keys.mouseHeld()) skipPointer = false;
-    if (keys.pressed("M") || c.clicked(soundButton)) {
+    if (phase==Phase::Playing && keys.pressed("TAB")) showHud=!showHud;
+    if (keys.pressed("M") || ((showHud || phase!=Phase::Playing) && c.clicked(soundButton))) {
         muted = !muted;
         skipPointer = keys.mouseHeld();
         c.audio.volume(muted ? 0.f : c.config.value("masterVolume",.82f));
@@ -110,7 +112,7 @@ void Journey::update(Context& c,float delta) {
     if (phase==Phase::Menu) {
         if (confirm || keys.pressed("SPACE") || c.clicked(playButton)) begin(c,false);
     } else if (phase==Phase::Playing) {
-        if (keys.pressed("ESCAPE") || keys.pressed("P") || c.clicked(pauseButton)) {
+        if (keys.pressed("ESCAPE") || keys.pressed("P") || (showHud && c.clicked(pauseButton))) {
             phase = Phase::Paused;
             c.frozen = true;
             effect(c,"tap",.4f);
@@ -147,7 +149,8 @@ void Journey::move(Context& c) {
     auto& velocity = player->body2d->velocity;
     Vec2 wish{int(k.held("D")||k.held("RIGHT"))-int(k.held("A")||k.held("LEFT")),
               int(k.held("S")||k.held("DOWN"))-int(k.held("W")||k.held("UP"))};
-    if (c.clicked(dashButton)) skipPointer = true;
+    const bool dashClicked=showHud && c.clicked(dashButton);
+    if (dashClicked) skipPointer = true;
     if (wish==Vec2(0) && !skipPointer && k.mouseHeld()) {
         wish = c.screenToWorld(k.mouse)-Vec2(player->position);
         if (glm::length(wish)<8.f) wish = Vec2(0);
@@ -156,7 +159,7 @@ void Journey::move(Context& c) {
     if (knockback>0) return;
     if (dash==0 && wish!=Vec2(0)) direction = wish;
     if (ticks>1 && dash==0 && cooldown==0 &&
-        (k.pressed("SPACE") || k.pressed("SHIFT") || k.mousePressed("RIGHT") || c.clicked(dashButton))) {
+        (k.pressed("SPACE") || k.pressed("SHIFT") || k.mousePressed("RIGHT") || dashClicked)) {
         dash = std::clamp(c.config.value("dashFrames",15),1,90);
         cooldown = std::clamp(c.config.value("dashCooldown",72),dash,600);
         dashDirection = direction;
@@ -276,7 +279,7 @@ void Journey::publish(Context& c) const {
         {"pearls",level*3+lights},{"chapterPearls",lights},{"total",levels.size()*3},
         {"gateOpen",lights==3},{"target",target().id},{"hearts",hearts},{"hits",hits},
         {"elapsed",ticks/60.0},{"ticks",ticks},{"bestTicks",best},{"newRecord",newRecord},
-        {"retries",retries},{"muted",muted},{"dashFrames",dash},{"cooldownFrames",cooldown},
+        {"retries",retries},{"muted",muted},{"hud",showHud},{"dashFrames",dash},{"cooldownFrames",cooldown},
         {"shieldFrames",grace},{"hint",hintTime>0?hint:""}
     });
 }

@@ -7,7 +7,7 @@ python games/tide/art/generate.py --check
 python games/tide/art/generate.py --only creatures
 ```
 
-普通重建依赖 Python 3.10+、Pillow 和 NumPy。基线环境为 Python 3.14.3、Pillow 12.2.0、NumPy 2.4.4。命令会覆盖对应输出，`--check` 会对比重建前后的 SHA-256，不一致时返回 1。不同的压缩库、字形栅格器或数学库版本可能导致文件字节不同。
+普通重建依赖 Python、Pillow 和 NumPy。基线环境为 Python 3.14.3、Pillow 12.2.0、NumPy 2.4.4。直接生成会覆盖对应输出。`--check` 在临时目录重建并对比 SHA-256，不改原文件，不一致时返回 1。用 `--output 新目录` 可单独导出。不同的压缩库、字形栅格器或数学库版本可能导致文件字节不同。
 
 | 入口 | 输出和修改点 |
 |---|---|

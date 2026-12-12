@@ -8,6 +8,7 @@ from pathlib import Path
 import sys
 import tempfile
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / ".tools/python"))
 import gltf
 
 STEPS = ("courier", "landscape", "trees", "architecture", "bells", "horizon", "ornaments", "sound")

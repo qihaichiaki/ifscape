@@ -59,7 +59,7 @@ private:
     int dash = 0, cooldown = 0, grace = 0, knockback = 0;
     int travelFlash = 0, hintTime = 0, nextHint = 0, hits = 0;
     int best = 0, retries = 0;
-    bool muted = false, skipPointer = false, newRecord = false;
+    bool muted = false, skipPointer = false, newRecord = false, showHud = true;
     std::string hint;
 
     void bindWorld(Context&);

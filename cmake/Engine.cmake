@@ -7,6 +7,7 @@ set_target_properties(box2d reactphysics3d PROPERTIES UNITY_BUILD ON UNITY_BUILD
 set_property(TARGET box2d reactphysics3d PROPERTY SYSTEM TRUE)
 add_library(ifscape_audio STATIC engine/src/audio/miniaudio.c)
 target_include_directories(ifscape_audio PRIVATE third_party/include)
+target_compile_definitions(ifscape_audio PRIVATE _CRT_SECURE_NO_WARNINGS)
 add_library(ifscape_core STATIC
   engine/src/audio/audio.cpp
   engine/src/core/assets.cpp
@@ -27,6 +28,7 @@ endif()
 target_link_libraries(ifscape_core PRIVATE box2d reactphysics3d ifscape_audio)
 add_library(ifscape_codecs STATIC engine/src/render/codecs.c)
 target_include_directories(ifscape_codecs PRIVATE third_party/include)
+target_compile_definitions(ifscape_codecs PRIVATE _CRT_SECURE_NO_WARNINGS)
 add_library(ifscape_render STATIC
   engine/src/render/gl.cpp
   engine/src/render/images.cpp
@@ -70,6 +72,8 @@ if(IFSCAPE_PROJECT)
     target_include_directories(ifscape_sim PRIVATE engine/src)
     target_link_libraries(ifscape_sim PRIVATE ifscape_game)
     add_executable(ifscape_player WIN32 engine/src/platform/windows.cpp)
+    ifscape_metadata(ifscape_player "${IFSCAPE_ID}")
+    target_compile_definitions(ifscape_player PRIVATE _CRT_SECURE_NO_WARNINGS)
     target_include_directories(ifscape_player PRIVATE engine/src)
     target_link_libraries(ifscape_player PRIVATE ifscape_game ifscape_render shell32 psapi)
     set_target_properties(ifscape_player PROPERTIES OUTPUT_NAME "${IFSCAPE_ID}"
