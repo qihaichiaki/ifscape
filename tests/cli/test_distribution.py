@@ -2,7 +2,10 @@
 
 from contextlib import closing
 import http.client
+import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from urllib.parse import urlparse
@@ -93,3 +96,20 @@ class DistributionTests(unittest.TestCase):
                 response = client.getresponse()
                 self.assertEqual(response.status, 404)
                 response.read()
+
+    def test_serve_package_without_compiler(self):
+        cli = [sys.executable, str(ROOT / "ifscape.py"), "serve", "--no-open", "--json", "--port", "0"]
+        failure = subprocess.run([*cli, str(self.temp)], encoding="utf-8", capture_output=True, timeout=10)
+        self.assertEqual(failure.returncode, 1)
+        self.assertEqual(json.loads(failure.stdout)["error"]["code"], "missing_site")
+        with subprocess.Popen([*cli, str(self.binary), "--serve-seconds", "1"], stdout=subprocess.PIPE,
+                              encoding="utf-8", cwd=self.temp) as child:
+            reply = json.loads(child.stdout.readline())
+            address = urlparse(reply["url"])
+            self.assertEqual(address.hostname, "127.0.0.1")
+            self.assertFalse(reply["opened"])
+            with closing(http.client.HTTPConnection(address.hostname, address.port, timeout=3)) as client:
+                client.request("GET", "/")
+                response = client.getresponse()
+                self.assertEqual(response.read(), (self.binary / "index.html").read_bytes())
+            self.assertEqual(child.wait(timeout=15), 0)

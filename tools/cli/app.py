@@ -8,7 +8,7 @@ import os
 import sys
 
 from .commands import dispatch
-from . import art, live
+from . import art, compare, live
 from .project import ROOT, Problem, scratch_dir
 
 
@@ -39,6 +39,13 @@ def parser():
 
     live.register(command)
     art.register(command)
+    compare.register(command)
+    preview = command("serve", "Preview a packaged static site locally without building")
+    preview.add_argument("directory", nargs="?", default=str(ROOT / "dist/Ifscape-v0.1.0-Web"),
+                         help="folder containing index.html (default: Web collection)")
+    preview.add_argument("--no-open", action="store_true", help="print the URL without launching a browser")
+    preview.add_argument("--port", type=_integer(0, 65535), default=8174, help="loopback port, 0 chooses a free port")
+    preview.add_argument("--serve-seconds", type=_integer(1), help="stop hosting after N seconds")
     command("list", "List games in the engine checkout")
     new = command("new", "Create a standalone game in games/<id> or at an explicit path")
     new.add_argument("target", help="id, ./relative/path or absolute path to a new directory")
@@ -125,6 +132,8 @@ def main(argv=None):
             result = live.control(args)
         elif args.command == "asset":
             result = art.dispatch(args)
+        elif args.command == "compare":
+            result = compare.dispatch(args)
         else:
             result = dispatch(args, emit)
         if result is not None:

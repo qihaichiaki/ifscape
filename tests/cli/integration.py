@@ -142,11 +142,14 @@ def exercise(game: Project, template: str, platform: str, root: Path, out: Path,
     write_json(out / "unpacked.json", evidence)
     require(evidence["ok"] and evidence["final"]["frame"] == expected["/frame"], evidence)
     check_frame(evidence["captures"][-1])
+    state_match = cli("compare", out / "inspect.json", out / "unpacked.json")
+    frame_match = cli("compare", out / "render.png", out / "unpacked.png")
+    require(state_match["changed"] == 0 and frame_match["changedPixels"] == 0, [state_match, frame_match])
     released = evidence["released"]
     require(all(released[key] == 0 for key in ("liveBytes", "liveFiles", "gpuObjects", "sessionActive")), released)
     return {
         "template": template, "platform": platform, "selected": inspect["selected"],
-        "stdinOverrides": stdin_fields, "live": live,
+        "stdinOverrides": stdin_fields, "live": live, "compared": state_match["compared"],
         "assertions": suite["cases"][0]["assertionCount"], "rejectedBadAssertions": negative["failed"],
         "benchmark": perf, "zipBytes": release["bytes"], "zipSha256": release["sha256"],
         "beforeSha256": capture["sha256"], "afterSha256": evidence["captures"][-1]["sha256"],
@@ -177,6 +180,7 @@ def summary(results, folder: Path):
             **({"live": item["live"]} if item["live"] else {}),
             "zipBytes": item["zipBytes"], "imageSha256": item["afterSha256"],
             "samePngAfterExtraction": item["beforeSha256"] == item["afterSha256"],
+            "identicalStateFieldsAfterExtraction": item["compared"],
             "released": replay["released"], "meanMs": round(perf["meanMs"], 5), "p95Ms": perf["p95Ms"],
         })
         from PIL import Image

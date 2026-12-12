@@ -40,6 +40,8 @@ python ifscape.py test "D:\games\灯塔 01" --platform web --json
 | `package` | 生成本地分发目录、ZIP 和 SHA-256 文件清单。`--dest` 指定它们的父目录 |
 | `live` | 启动、查询、单步控制或关闭同一 Windows 开发会话，详见 [实时调试](LIVE.md) |
 | `asset` | `model` 检查 glTF / GLB，`unpack` 提取 GLB，`atlas` 合成带回放参数的精灵图集，详见 [美术指南](ASSETS.md) |
+| `compare` | 对比两份完整状态报告、同名快照、原始 JSON 或 RGB 截图。差异超出容差时返回 1 |
+| `serve` | 在本机预览解压后的静态站点。默认打开 Web 合集，可传带 `index.html` 的目录，加 `--port 0` 自动选择端口 |
 
 ## 构建与迭代
 
@@ -91,13 +93,27 @@ python ifscape.py benchmark comet --frames 300 --warmup 30 --render --json
 - Windows 无截图的普通测试默认无窗口。`--headless` 遇到截图或渲染基准时直接报错。Web 回放始终在真实浏览器中运行。`--timeout` 以秒指定单次回放超时，默认 120。
 - `inspect --select` 使用 JSON Pointer，数组索引从 0 开始，键中的 `/` 与 `~` 分别转义为 `~1` 与 `~0`。找不到目标字段时返回失败，完整原始状态仍可在报告中查看。
 
+## 只看变化
+
+```powershell
+python ifscape.py inspect tide --script win.json --report reports/local/a.json --select /frame
+python ifscape.py inspect tide --script win.json -p web --report reports/local/b.json --select /frame
+python ifscape.py compare reports/local/a.json reports/local/b.json --snapshot victory --tolerance 0.0001 --json
+python ifscape.py compare reports/local/a.json reports/local/b.json --select /state --limit 5 --json
+python ifscape.py compare reports/v0.1.0/screenshots/windows/vale_courier.png reports/v0.1.0/screenshots/web/vale_courier.png --mean-rgb 1
+```
+
+默认比较完整报告的 `final`，跳过平台相关的 `performance`、`resources`、`audio` 和 `logs`。也能直接读取 `window.ifscape.inspect()` 保存的对象。`--select` 显式选择字段时不跳过任何子字段。`--snapshot` 要求两个报告中各有且仅有一个同名快照。`--raw` 从整个 JSON 对象根开始，可对比场景源文件。普通模式拒绝失败报告。输出含变更数量、最大数值差及路径，默认列出前 12 项。标量按类型区分，数值比较使用绝对误差。
+
+PNG 模式按像素比较相同尺寸的 RGB，报告变化像素数、平均通道绝对差、最大通道差及变化的外接矩形（右、下边界不含）。`--mean-rgb` 取 0 到 255 的平均误差容限，不检查透明度。两种比较的默认容差均为零。跨平台接受值需结合游戏和显示设备实测，细小 UI 变化可能只有极低平均差值。
+
 ## 自动化输出
 
 常规命令在标准输出写一个 UTF-8 JSON 对象。`--json` 输出紧凑单行，并收起编译日志。`ok` 表示成功与否。退出码 0 表示成功，1 表示运行、校验或断言失败，2 表示参数用法错误。Web 交互运行会先打印 URL 并持续提供 HTTP 服务。
 
 完整运行报告默认在 `reports/local/<id>/<platform>/<command>.json`。`--report FILE.json` 可指定路径。测试套件的 `cases[].report` 指向各用例的完整状态、断言、快照、截图路径和错误。重复运行会覆盖同一路径的报告，请为对照实验指定不同输出。
 
-- `released` 记录回放关闭后的资源状态。`liveFiles`、`liveBytes`、`gpuObjects` 应归零，`sessionActive` 应为 false。
+- `released` 记录回放关闭后的资源状态。`liveFiles`、`liveBytes`、`decodedBytes`、`gpuObjects` 应归零，`sessionActive` 应为 false。
 - 截图包含宽高、大小和 SHA-256。`elapsedMs` 包含宿主启动开销，性能比较应读取 `benchmark.meanMs`、`p95Ms`、`p99Ms` 等引擎内指标。自动回放的吞吐率受计时器精度影响，与显示器刷新率不等同。
 
 ## 本地交付与回归

@@ -29,9 +29,13 @@ def _interactive(args, project: Project, binary: Path, emit):
             return {**info, "pid": player.pid}
         result = subprocess.run(command, cwd=binary, stdout=sys.stderr)
         return {**info, "ok": result.returncode == 0, "exitCode": result.returncode}
+    return _serve(args, binary, emit, project=project.id)
+
+
+def _serve(args, binary, emit, **details):
     with serve(binary, args.port) as url:
         opened = not args.no_open and webbrowser.open(url)
-        emit({"ok": True, "project": project.id, "platform": "web", "url": url,
+        emit({"ok": True, **details, "platform": "web", "url": url,
               "opened": bool(opened), "stop": "Ctrl+C"})
         try:
             if args.serve_seconds is not None:
@@ -126,6 +130,12 @@ def dispatch(args, emit):
         return new_project(args.target, args.template, args.id, args.title)
     if args.command == "list":
         return projects()
+    if args.command == "serve":
+        site = Path(args.directory).expanduser().resolve()
+        if not (site / "index.html").is_file():
+            raise Problem("missing_site", "Extract a Web package or choose a directory with index.html.",
+                          directory=str(site))
+        return _serve(args, site, emit, directory=str(site))
     if args.project and args.directory:
         raise Problem("usage", "Specify the project once, either as an argument or with --project.")
     project = Project.load(args.project or args.directory)
