@@ -8,7 +8,7 @@ import subprocess
 import tempfile
 import zipfile
 
-from release import ROOT, VERSION
+from release import ROOT, VERSION, DIST
 from cli.package import sha256
 from cli.project import read_object, scratch_dir
 
@@ -85,7 +85,7 @@ def check_report_bytes(path, prefix, reports):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ref", default="HEAD", help="the checked out, committed revision")
-    parser.add_argument("--dest", type=Path, default=ROOT / "dist")
+    parser.add_argument("--dest", type=Path, default=DIST)
     parser.add_argument("--devkit", action="store_true", help="also check and list the offline cache")
     args = parser.parse_args()
     revision = git("rev-parse", "--verify", args.ref + "^{commit}")

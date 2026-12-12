@@ -9,7 +9,7 @@ import sys
 
 from .commands import dispatch
 from . import art, compare, live
-from .project import ROOT, Problem, scratch_dir
+from .project import ROOT, DIST, VERSION, Problem, scratch_dir
 
 
 class Parser(argparse.ArgumentParser):
@@ -27,8 +27,8 @@ def _integer(minimum, maximum=2**31-1):
 
 
 def parser():
-    cli = Parser(prog="ifscape", description="Ifscape Engine 0.1.0 · 若境引擎", allow_abbrev=False)
-    cli.add_argument("--version", action="version", version="%(prog)s 0.1.0")
+    cli = Parser(prog="ifscape", description=f"Ifscape Engine {VERSION} · 若境引擎", allow_abbrev=False)
+    cli.add_argument("--version", action="version", version=f"%(prog)s {VERSION}")
     cli.add_argument("--json", action="store_true", help="compact JSON and quiet build logs")
     commands = cli.add_subparsers(dest="command", required=True)
 
@@ -41,7 +41,7 @@ def parser():
     art.register(command)
     compare.register(command)
     preview = command("serve", "Preview a packaged static site locally without building")
-    preview.add_argument("directory", nargs="?", default=str(ROOT / "dist/Ifscape-v0.1.0-Web"),
+    preview.add_argument("directory", nargs="?", default=str(DIST / f"Ifscape-v{VERSION}-Web"),
                          help="folder containing index.html (default: Web collection)")
     preview.add_argument("--no-open", action="store_true", help="print the URL without launching a browser")
     preview.add_argument("--port", type=_integer(0, 65535), default=8174, help="loopback port, 0 chooses a free port")
@@ -78,7 +78,7 @@ def parser():
             sub.add_argument("--tests", action="store_true", help="also compile and run the native core tests")
             continue
         if name == "package":
-            sub.add_argument("--dest", default=str(ROOT / "dist"), help="parent directory for local releases")
+            sub.add_argument("--dest", default=str(DIST), help="parent directory for local releases")
             continue
         if name == "run":
             sub.add_argument("--record", metavar="NEW.json", help="Record interactive Windows game inputs with isolated saves")

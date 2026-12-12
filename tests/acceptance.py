@@ -8,7 +8,7 @@ import subprocess
 import sys
 import tempfile
 
-from package_support import GAMES, PLATFORMS, ROOT, VERSION, entrypoints, extract, game, now, run
+from package_support import DIST, GAMES, PLATFORMS, ROOT, VERSION, entrypoints, extract, game, now, run
 from host import require
 from tools.cli.project import read_object, scratch_dir, write_json
 from tools.cli.replay import validate_replay
@@ -130,7 +130,7 @@ def exercise(project, platform, folder, output, reference, comparisons):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dist", type=Path, default=ROOT / "dist")
+    parser.add_argument("--dist", type=Path, default=DIST)
     parser.add_argument("--reports", type=Path, default=ROOT / "reports/local/release")
     args = parser.parse_args()
     reports = args.reports.resolve()

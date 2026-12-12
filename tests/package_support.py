@@ -8,10 +8,9 @@ import zipfile
 import host
 from host import require, ROOT
 from tools.cli.package import inventory, sha256
-from tools.cli.project import Project, read_object, write_json
+from tools.cli.project import VERSION, DIST, Project, read_object, write_json
 from tools.cli.runner import execute
 
-VERSION = "0.1.0"
 GAMES = ("tide", "vale")
 PLATFORMS = ("windows", "web")
 

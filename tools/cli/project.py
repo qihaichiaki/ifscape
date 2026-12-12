@@ -13,6 +13,8 @@ import tempfile
 from dataclasses import dataclass
 
 ROOT = Path(__file__).resolve().parents[2]
+VERSION = re.search(r"project\(Ifscape VERSION ([0-9.]+)", (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")).group(1)
+DIST = ROOT / "dist" / f"v{VERSION}"
 ID = re.compile(r"[a-z][a-z0-9_]{0,47}")
 RESERVED = re.compile(r"con|prn|aux|nul|com\d|lpt\d", re.I)
 

@@ -5,7 +5,6 @@ import argparse
 from datetime import datetime, timezone
 import json
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -15,10 +14,9 @@ import time
 from toolchain import ROOT, cmake
 sys.path.insert(0, str(ROOT))
 from tools.cli.package import inventory, package, publish, sha256
-from tools.cli.project import Problem, Project, build, read_object, scratch_dir, write_json
+from tools.cli.project import VERSION, DIST, Problem, Project, build, read_object, scratch_dir, write_json
 from tools.cli.validate import validate
 
-VERSION = re.search(r"project\(Ifscape VERSION ([0-9.]+)", (ROOT / "CMakeLists.txt").read_text()).group(1)
 GAMES = ("tide", "vale")
 PLATFORMS = ("windows", "web")
 ART = ROOT / "tools/showcase"
@@ -118,7 +116,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("build", "collect"))
     parser.add_argument("--work", type=Path, default=ROOT / f"build/release-{VERSION}")
-    parser.add_argument("--dest", type=Path, default=ROOT / "dist")
+    parser.add_argument("--dest", type=Path, default=DIST)
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--reports", type=Path, default=ROOT / "reports/local/release")
     parser.add_argument("--fresh", action="store_true", help="require an empty work directory")

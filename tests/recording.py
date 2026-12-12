@@ -10,7 +10,7 @@ import tempfile
 
 import host
 from host import ROOT, require
-from package_support import GAMES, VERSION, extract, game, now, run
+from package_support import DIST, GAMES, VERSION, extract, game, now, run
 from acceptance import STATE_FIELDS, compare
 from tools.cli.project import scratch_dir, read_object, write_json
 from tools.cli.replay import validate_replay
@@ -89,7 +89,7 @@ def cross(name, project, folder, target, path, pair, temp):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dist", type=Path, default=ROOT / "dist")
+    parser.add_argument("--dist", type=Path, default=DIST)
     parser.add_argument("--build", type=Path, help="development builds instead of release archives")
     parser.add_argument("--reports", type=Path, default=ROOT / "reports/local/release")
     args = parser.parse_args()

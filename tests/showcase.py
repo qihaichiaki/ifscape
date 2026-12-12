@@ -12,7 +12,7 @@ import time
 
 import host
 from host import ROOT, require
-from package_support import GAMES, VERSION, entrypoints, extract, now
+from package_support import DIST, GAMES, VERSION, entrypoints, extract, now
 from tools.cli.project import read_object, scratch_dir, write_json
 from tools.cli.web import serve, browser_path
 from tools.cli.package import sha256
@@ -190,7 +190,7 @@ def check_browser(directory, report):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dist", type=Path, default=ROOT / "dist")
+    parser.add_argument("--dist", type=Path, default=DIST)
     parser.add_argument("--reports", type=Path, default=ROOT / "reports/local/release")
     args = parser.parse_args()
     reports = args.reports.resolve()

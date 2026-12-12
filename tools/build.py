@@ -2,7 +2,6 @@
 from __future__ import annotations
 import argparse
 from contextlib import contextmanager
-import filecmp
 import hashlib
 import html
 import json
@@ -59,32 +58,70 @@ def write_changed(path: Path, data: str):
         path.write_text(data,encoding="utf-8",newline="\n")
 
 
+def same_bytes(left: Path, right: Path):
+    # File size and mtime can both survive an asset replacement.
+    if not right.is_file() or left.stat().st_size != right.stat().st_size:
+        return False
+    with left.open("rb") as a, right.open("rb") as b:
+        while block := a.read(1024 * 1024):
+            if block != b.read(len(block)):
+                return False
+        return not b.read(1)
+
+
+def check_output(path: Path):
+    if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
+        raise ValueError(f"Linked build output: {path}")
+
+
+def prune(data: Path, files: set[str]):
+    # WindowsPath equality folds case, but Emscripten preserves the spelling
+    # of each directory entry. Remove stale names *before* copying new ones.
+    directories = {parent.as_posix() for name in files for parent in Path(name).parents}
+
+    def visit(folder: Path):
+        for path in folder.iterdir():
+            check_output(path)
+            name = path.relative_to(data).as_posix()
+            if path.is_dir():
+                visit(path)
+                if name not in directories:
+                    path.rmdir()
+            elif name not in files:
+                path.unlink()
+            elif path.stat().st_nlink > 1:
+                raise ValueError(f"Hard-linked build output: {path}")
+
+    if data.is_dir():
+        visit(data)
+
+
 def stage(project, build: Path, platform: str):
     binary = build / "bin"
+    check_output(binary)
     binary.mkdir(exist_ok=True)
     data = (binary if platform=="windows" else build / "staging") / "data"
+    check_output(data.parent)
+    check_output(data)
     if not data.resolve().is_relative_to(build):
         raise ValueError("Invalid data directory")
-    mapping = {Path("game.json"):project.path/"game.json"}
+    mapping = {"game.json":project.path/"game.json"}
     for root, prefix in [(project.path/"assets","assets"),(project.path/"scenes","scenes"),
                          (ROOT/"engine/assets","engine")]:
         for path in sorted(root.rglob("*")):
             if path.is_file() and not any(p.startswith(".") or p=="__pycache__" for p in path.relative_to(root).parts):
                 if not path.resolve().is_relative_to(root.resolve()):
                     raise ValueError(f"External resource link: {path}")
-                mapping[Path(prefix)/path.relative_to(root)] = path
-    generated = {Path("engine/font.png"),Path("engine/font.json")}
+                mapping[prefix + "/" + path.relative_to(root).as_posix()] = path
+    generated = {"engine/font.png", "engine/font.json"}
+    prune(data, mapping.keys() | generated)
     for rel, source in mapping.items():
         dest = data / rel
         if not dest.resolve().is_relative_to(data):
             raise ValueError(f"Unsafe build output {rel}")
         dest.parent.mkdir(parents=True,exist_ok=True)
-        if not dest.is_file() or not filecmp.cmp(source,dest,shallow=False):
+        if not same_bytes(source, dest):
             shutil.copyfile(source,dest)
-    for path in data.rglob("*"):
-        rel = path.relative_to(data)
-        if path.is_file() and rel not in mapping and rel not in generated:
-            path.unlink()
     bake(project.path,data/"engine")
     if platform=="web":
         shell = (ROOT/"engine/web/index.html").read_text(encoding="utf-8")
@@ -96,7 +133,10 @@ def stage(project, build: Path, platform: str):
         digest = hashlib.sha256()
         for file in sorted(data.rglob("*")):
             if file.is_file():
-                digest.update(file.relative_to(data).as_posix().encode())
+                name = file.relative_to(data).as_posix().encode()
+                digest.update(len(name).to_bytes(8, "big"))
+                digest.update(name)
+                digest.update(file.stat().st_size.to_bytes(8, "big"))
                 with file.open("rb") as source:
                     for chunk in iter(lambda:source.read(1024*1024),b""):
                         digest.update(chunk)

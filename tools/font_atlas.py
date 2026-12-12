@@ -40,8 +40,14 @@ def bake(project: Path, output: Path):
         for chunk in iter(lambda: source.read(1024*1024),b""):
             fingerprint.update(chunk)
     signature = fingerprint.hexdigest()
-    if metrics.exists() and png.exists() and json.loads(metrics.read_bytes()).get("hash")==signature:
-        return
+    if metrics.is_file() and png.is_file():
+        try:
+            cached = json.loads(metrics.read_bytes())
+            if (isinstance(cached, dict) and cached.get("hash") == signature
+                    and cached.get("pngHash") == hashlib.sha256(png.read_bytes()).hexdigest()):
+                return
+        except ValueError:
+            pass  # Interrupted write. Regenerate both derived files below.
     font = ImageFont.truetype(str(FONT), SIZE)
     font.set_variation_by_axes([WEIGHT])
     width = 1024 if len(chars)<360 else 2048 if len(chars)<1700 else 4096
@@ -65,5 +71,6 @@ def bake(project: Path, output: Path):
         x,y,w,h,l,t,_ = records[str(ord(char))]
         painter.text((x-l,y-t),char,font=font,anchor="ls",fill=255)
     atlas.save(png)
-    data = {"size":SIZE, "baseline":round(SIZE*.87), "glyphs":records, "hash":signature}
+    data = {"size": SIZE, "baseline": round(SIZE*.87), "glyphs": records, "hash": signature,
+            "pngHash": hashlib.sha256(png.read_bytes()).hexdigest()}
     metrics.write_text(json.dumps(data,separators=(",",":")),encoding="utf-8")

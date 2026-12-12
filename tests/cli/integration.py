@@ -110,6 +110,45 @@ def check_live(game, root, template, out, shared):
             "overwriteRefused": rejected["error"]["code"]}
 
 
+def incremental(game, platform, build, out, jobs, replay, expected_hash):
+    """Upgrade a disposable clean build in place, including a parent-only rename."""
+    shared = [game.path, "-p", platform, "--build-dir", build]
+    previous = "assets/pilot.png"
+    checks = []
+    for index, name in enumerate(("assets/PILOT.png", "assets/Flight/PILOT.png", "assets/FLIGHT/PILOT.png")):
+        old, new = game.path / previous, game.path / name
+        if index == 2:
+            old.parent.rename(game.path / "moving").rename(new.parent)
+        else:
+            new.parent.mkdir(exist_ok=True)
+            old.rename(game.path / "moving.png").rename(new)
+        for target in (game.path / "game.json", game.path / "scenes/main.json"):
+            text = target.read_text(encoding="utf-8")
+            require(previous in text, target)
+            target.write_text(text.replace(previous, name), encoding="utf-8", newline="\n")
+        cli("validate", game.path)
+        cli("build", *shared, "--jobs", jobs)
+        data = build / ("staging" if platform == "web" else "bin") / "data"
+        staged = {p.relative_to(data).as_posix() for p in data.rglob("*") if p.is_file()}
+        require(name in staged and previous not in staged, staged)
+        frame = cli("screenshot", *shared, "--no-build", "--script", replay,
+                    "--out", out / f"rename{index}.png", "--report", out / f"rename{index}.json")["captures"][-1]
+        require(frame["sha256"] == expected_hash, frame)
+        checks.append({"asset": name, "sha256": frame["sha256"]})
+        previous = name
+    restored = []
+    if platform == "web":
+        for name in ("game.data", "game.wasm"):
+            target = build / "bin" / name
+            digest = sha256(target)
+            target.unlink()
+            cli("build", *shared, "--jobs", jobs)
+            require(sha256(target) == digest, name)
+            restored.append(name)
+        cli("test", *shared, "--no-build", "--report", out / "restored.json")
+    return {"renames": checks, "restored": restored}
+
+
 def exercise(game: Project, template: str, platform: str, root: Path, out: Path, jobs: int):
     print(f"{template} {platform} · building {game.path}", file=sys.stderr, flush=True)
     shared = [game.path, "--platform", platform, "--build-dir", root / "build"]
@@ -152,7 +191,10 @@ def exercise(game: Project, template: str, platform: str, root: Path, out: Path,
     require(state_match["changed"] == 0 and frame_match["changedPixels"] == 0, [state_match, frame_match])
     released = evidence["released"]
     require(all(released[key] == 0 for key in ("liveBytes", "liveFiles", "gpuObjects", "sessionActive")), released)
+    changes = incremental(game, platform, root / "build", out, jobs, replay,
+                          capture["sha256"]) if template == "2d" else None
     return {
+        "incremental": changes,
         "template": template, "platform": platform, "selected": inspect["selected"],
         "stdinOverrides": stdin_fields, "live": live, "compared": state_match["compared"],
         "assertions": suite["cases"][0]["assertionCount"], "rejectedBadAssertions": negative["failed"],
@@ -178,6 +220,7 @@ def summary(results, folder: Path):
         gpu = replay["final"]["resources"]["gpu"]
         perf = item["benchmark"]
         cases.append({
+            "incremental": item["incremental"],
             "image": name, "engine": replay["version"], "graphics": gpu["version"],
             **({"chromium": replay["browser"]["version"]} if "browser" in replay else {}),
             "suiteAssertions": item["assertions"], "intentionalFailuresDetected": item["rejectedBadAssertions"],
@@ -219,11 +262,11 @@ def main():
     results = []
     with tempfile.TemporaryDirectory(prefix="ifscape-ci-", dir=temp) as work:
         for template in ("2d", "3d") if args.template == "both" else (args.template,):
-            path = Path(work) / ("独立 项目 " + template)
-            cli("new", path, "--id", "cli_" + template, "--template", template, "--title", "若境 · " + template)
-            cli("validate", path)
             for platform in ("windows", "web") if args.platform == "both" else (args.platform,):
                 name = template + "-" + platform
+                path = Path(work) / ("独立 项目 " + name)
+                cli("new", path, "--id", "cli_" + template, "--template", template, "--title", "若境 · " + template)
+                cli("validate", path)
                 result = exercise(Project.load(str(path)), template, platform, Path(work) / name, out / name, args.jobs)
                 results.append(result)
                 write_json(out / (name + ".json"), result)

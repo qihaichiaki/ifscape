@@ -11,7 +11,7 @@ import time
 
 import host
 from host import ROOT, require
-from package_support import GAMES, VERSION, extract, now
+from package_support import DIST, GAMES, VERSION, extract, now
 from tools.cli.project import read_object, write_json, scratch_dir
 
 ANALYSE = """async () => {
@@ -193,7 +193,7 @@ def web_session(name, folder, executable):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dist", type=Path, default=ROOT / "dist")
+    parser.add_argument("--dist", type=Path, default=DIST)
     parser.add_argument("--reports", type=Path, default=ROOT / "reports/local/release")
     parser.add_argument("--browser", type=Path, action="append", help="browser executable, repeatable")
     args = parser.parse_args()

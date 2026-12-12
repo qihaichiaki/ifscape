@@ -5,7 +5,7 @@ from pathlib import Path
 from statistics import median
 import tempfile
 from host import require, ROOT
-from package_support import VERSION, GAMES, PLATFORMS, game, extract, now, run
+from package_support import DIST, VERSION, GAMES, PLATFORMS, game, extract, now, run
 from tools.cli.project import scratch_dir, read_object, write_json
 
 
@@ -54,7 +54,7 @@ def measure(project, platform, folder, render, runs):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dist", type=Path, default=ROOT / "dist")
+    parser.add_argument("--dist", type=Path, default=DIST)
     parser.add_argument("--reports", type=Path, default=ROOT / "reports/local/release")
     parser.add_argument("--runs", type=int, default=3)
     args = parser.parse_args()

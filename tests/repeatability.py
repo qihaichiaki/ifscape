@@ -8,7 +8,7 @@ import tempfile
 
 from acceptance import STATE_FIELDS, compare, states
 from host import ROOT, require
-from package_support import PLATFORMS, VERSION, extract, game, now, read_object, run, write_json
+from package_support import DIST, PLATFORMS, VERSION, extract, game, now, read_object, run, write_json
 from tools.cli.compare import pixels
 from tools.cli.package import sha256
 from tools.cli.project import scratch_dir
@@ -72,7 +72,7 @@ def exercise(name, platform, work, args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--dist", type=Path, default=ROOT / "dist")
+    parser.add_argument("--dist", type=Path, default=DIST)
     parser.add_argument("--reports", type=Path, default=ROOT / "reports/local/release")
     parser.add_argument("--runs", type=int, default=10)
     parser.add_argument("--mean-rgb", type=float, default=0.001)

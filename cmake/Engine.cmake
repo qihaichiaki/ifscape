@@ -85,6 +85,10 @@ if(IFSCAPE_PROJECT)
     set_target_properties(ifscape_player PROPERTIES OUTPUT_NAME game SUFFIX ".js"
                           RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin"
                           LINK_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/data.sha256")
+    # Ninja must relink even if only one sidecar was removed.
+    add_custom_command(TARGET ifscape_player POST_BUILD
+      BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/bin/game.wasm" "${CMAKE_CURRENT_BINARY_DIR}/bin/game.data"
+      COMMAND "${CMAKE_COMMAND}" -E true)
     target_link_options(ifscape_player PRIVATE
       "-sEXPORTED_RUNTIME_METHODS=ccall,FS" "-sFORCE_FILESYSTEM=1"
       "--preload-file" "${CMAKE_CURRENT_BINARY_DIR}/staging/data@/data")
