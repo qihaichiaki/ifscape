@@ -4,6 +4,22 @@
 
 开发报告与独立验收报告分别留在本地 `reports/`、`reviews/`，不提交新报告。需要跨会话保留的结论按[交接规则](../AGENTS.md)提炼到文字记忆。已有 v0.2.0 文件可直接做[离线核对](EXPORT.md)。文末的 v0.1.1 归档导出适用于旧标签。
 
+## v0.3.0 路径与双端基线
+
+先按[文件位置](LOCATIONS.md)隔离设置与玩家数据。使用干净的工程副本，双端都运行一遍。以下示例的 `$example` 指向《云笺驿站》副本，`$old` 指向只读的 v0.2.0 发行目录。
+
+```powershell
+$env:IFSCAPE_HOME = (New-Item -ItemType Directory "$job/profile").FullName
+python -B -m unittest discover -s tests/cli -v
+$w = python -B ifscape.py build $example -p windows --dev --json | ConvertFrom-Json
+if (!$w.ok) { throw $w.error.message }
+$b = python -B ifscape.py build $example -p web --dev --json | ConvertFrom-Json
+if (!$b.ok) { throw $b.error.message }
+python -B tests/path_players.py --bin $w.bin --web $b.bin --project $example --old $old --report "$reports/paths.json"
+```
+
+用原标签随附工具复测旧录制和合成反馈，见[玩家边界](PLAYER_BOUNDARIES.md)。比较模拟时，先在旧版隔离源码目录运行 `test $example -p web --report "$reports/paired/skyway/web/before.json"`。再在新版本下换成 `after.json`。另测 windows。用 `python tests/project_parity.py "$reports/paired" --project skyway --report "$reports/parity.json"` 核对各用例的版本、断言、全部快照和终局。可重复传 `--project`，名称对应配对目录。两个同 ID 副本应分别命名。
+
 ## v0.2.0 共创
 
 按 [AGENTS](../AGENTS.md) 初始化本次 `$job`、`$reports` 和临时环境。只想复测现成发行包时，用下列命令检查两款游戏的普通版与开发版、四条旧录制和协作流程。各个脚本先校验清单，解压到临时目录。反馈测试会编译独立副本并替换其中的规则，副本不用于发行。

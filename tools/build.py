@@ -19,14 +19,15 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.toolchain import ROOT, cmake, environment
 from tools.cli.project import Project, Problem, VERSION, scratch_dir, write_json
-from tools.cli import identity
+from tools.cli import identity, locations
 from tools.font_atlas import bake
 
 
 @contextmanager
 def build_lock(directory: Path):
     """Release on process exit, including interruption. Keep the lock outside --clean."""
-    locks = ROOT / "build/.locks"
+    locks = locations.location("cache") / "locks"
+    locations.protect_generated(locks)
     locks.mkdir(parents=True, exist_ok=True)
     key = hashlib.sha256(os.fsencode(os.path.normcase(str(directory)))).hexdigest()
     with (locks / (key + ".lock")).open("a+b") as stream:
@@ -44,6 +45,7 @@ def build_lock(directory: Path):
 
 
 def own_build_dir(project, build: Path, platform: str, clean: bool, dev=False):
+    locations.protect_generated(build)
     marker = build / ".ifscape-source.json"
     identity = {"project": str(project.path), "id":project.id, "platform":platform}
     if dev:
@@ -57,6 +59,7 @@ def own_build_dir(project, build: Path, platform: str, clean: bool, dev=False):
             raise ValueError(f"Unmarked or different project at {build}. Select an empty --build-dir.")
         if clean:
             # Only the caller-selected, resolved, matching generated directory may be removed.
+            locations.check_tree(build)
             shutil.rmtree(build)
     build.mkdir(parents=True,exist_ok=True)
     if not marker.exists():
@@ -119,7 +122,7 @@ def resources(root: Path, prefix: str, *, code=False):
                 if (item.name.startswith(".") and not code) or item.name in (".git", "__pycache__"):
                     continue
                 if item.name.lower().endswith((".iffeedback", ".iffeedback.json")) or (
-                        prefix in ("assets", "scenes") and item.name.lower() == "feedback" and item.is_dir()):
+                        prefix in ("assets", "scenes") and item.name.lower() in ("feedback", "userdata") and item.is_dir()):
                     raise ValueError(f"Move personal playtest feedback outside project resources: {item.path}")
                 name = parent + "/" + item.name
                 info = item.stat(follow_symlinks=False)
@@ -201,6 +204,7 @@ def stage(project, build: Path, platform: str, *, dev=False, receipt=None):
     check_output(data)
     if not data.resolve().is_relative_to(build):
         raise ValueError("Invalid data directory")
+    locations.protect_generated(*(project.path / name for name in ("assets", "scenes", "src")))
     mapping = {"game.json":project.path/"game.json"}
     for root, prefix in [(project.path/"assets","assets"),(project.path/"scenes","scenes"),
                          (ROOT/"engine/assets","engine")]:
@@ -322,7 +326,7 @@ def build_player(project, build, platform, jobs, tests, clean, log, dev):
     if clean:
         write_changed(isolated, "clean\n")
     shared = build == project.build_dir(platform, None, dev) and not isolated.exists()
-    engine = ROOT / "build/.engine" / (platform + ("-dev" if dev else "")) if shared else None
+    engine = locations.location("build") / ".engine" / (platform + ("-dev" if dev else "")) if shared else None
     start = time.perf_counter()
     cache = build / ".ifscape-vc.json"
     check_output(cache)
@@ -330,6 +334,7 @@ def build_player(project, build, platform, jobs, tests, clean, log, dev):
     work["environmentMs"] = round((time.perf_counter() - start) * 1000, 2)
     with (build_lock(engine) if shared else nullcontext()):
         if engine:
+            locations.protect_generated(engine)
             work["engine"] = engine_build(engine, platform, jobs, prepared, log, dev, receipt["inputs"])
         key = identity.begin_compile(project, build, receipt["inputs"], platform)
         definitions = [
@@ -349,6 +354,9 @@ def build_player(project, build, platform, jobs, tests, clean, log, dev):
         if identity.identify(project) != receipt["versions"]:
             raise ValueError("Project or engine changed while compiling. Build again.")
     identity.record(project, build, platform, **receipt, key=key, rebuilt=rebuilt)
+    if platform == "windows":
+        # Local association is outside bin, never a build input or a ZIP member.
+        write_changed(build / ".ifscape-engine.json", identity.encode({"home": str(locations.home())}).decode())
     write_json(build / ".ifscape-work.json", work)
     write_changed(build / ".ifscape-version", VERSION + "\n")
     pending.unlink()

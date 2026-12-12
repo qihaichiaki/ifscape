@@ -12,6 +12,7 @@ sys.path.insert(0, str(ROOT))
 from tools.cli.compare import pixels
 from tools.cli.package import sha256
 from tools.cli.project import read_object
+from tools.cli.locations import location
 
 TITLES = {"tide": "汐光游记", "vale": "风铃谷"}
 LABELS = {
@@ -166,7 +167,7 @@ def collect(folder: Path):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reports", type=Path, default=ROOT / "reports/local/release")
+    parser.add_argument("--reports", type=Path, default=location("reports") / "local/release")
     args = parser.parse_args()
     data = collect(args.reports)
     template = (ROOT / "tools/showcase/review.html").read_text(encoding="utf-8")

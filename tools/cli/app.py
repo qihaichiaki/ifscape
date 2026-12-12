@@ -8,8 +8,8 @@ import os
 import sys
 
 from .commands import dispatch
-from . import art, compare, live
-from .project import ROOT, DIST, VERSION, Problem, scratch_dir
+from . import art, compare, live, locations
+from .project import VERSION, Problem, scratch_dir
 
 
 class Parser(argparse.ArgumentParser):
@@ -37,13 +37,14 @@ def parser():
         sub.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="compact JSON")
         return sub
 
+    locations.register(command)
     live.register(command)
     art.register(command)
     compare.register(command)
     from . import feedback
     feedback.register(command)
     preview = command("serve", "Preview a packaged static site locally without building")
-    preview.add_argument("directory", nargs="?", default=str(DIST / f"Ifscape-v{VERSION}-Web"),
+    preview.add_argument("directory", nargs="?", default=None,
                          help="folder containing index.html (default: Web collection)")
     preview.add_argument("--no-open", action="store_true", help="print the URL without launching a browser")
     preview.add_argument("--port", type=_integer(0, 65535), default=8174, help="loopback port, 0 chooses a free port")
@@ -81,7 +82,7 @@ def parser():
             sub.add_argument("--tests", action="store_true", help="also compile and run the native core tests")
             continue
         if name == "package":
-            sub.add_argument("--dest", default=str(DIST), help="parent directory for local releases")
+            sub.add_argument("--dest", default=None, help="parent directory for local releases")
             continue
         if name == "run":
             sub.add_argument("--feedback", metavar="FILE", help="Open a local .iffeedback.json in the Windows development player")
@@ -130,6 +131,10 @@ def main(argv=None):
 
     try:
         args = parser().parse_args(argv)
+        if args.command == "paths":
+            result = locations.dispatch(args)
+            emit(result)
+            return 0 if result.get("ok", True) else 1
         path = str(scratch_dir())
         os.environ.update(TEMP=path, TMP=path, TMPDIR=path)
         if args.command == "live":

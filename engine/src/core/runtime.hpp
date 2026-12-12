@@ -50,6 +50,7 @@ public:
     void realtime(double seconds);
     bool active() const { return live_ && !live_->quit; }
     void activateAudio(bool silentMonitor=false);
+    void saveRecovery(std::function<fs::path()> retry) { saves_.rescue=std::move(retry); }
     void setViewport(int width,int height);
     Vec2 pointer(Vec2 p) const;
     Context& context();

@@ -205,7 +205,7 @@ void Saves::configure(fs::path root,std::string project) {
 void Saves::clearSandbox() { memory_.clear(); }
 Json Saves::load(const std::string& key,Json fallback) const {
     checkKey(key);
-    if (sandbox_) {
+    if (sandbox_ || memory_.contains(key)) {
         const auto it = memory_.find(key);
         return it==memory_.end() ? fallback : it->second;
     }
@@ -238,10 +238,24 @@ void Saves::save(const std::string& key,const Json& value) {
     },id.c_str(),payload.c_str());
     if (!written) throw std::runtime_error("browser storage unavailable");
 #else
-    const auto file = folder_/("save-"+key+".json");
-    auto pending = file; pending += ".new";
-    writeJsonFile(pending,value);
-    fs::rename(pending,file);
+    // Keep a failed write available to gameplay, even if the disk disconnects.
+    memory_[key]=value;
+    for (;;) {
+        const auto file = folder_/("save-"+key+".json");
+        try {
+            fs::create_directories(folder_);
+            auto pending=file;
+            pending += ".new-"+std::to_string(reinterpret_cast<uintptr_t>(this));
+            writeJsonFile(pending,value);
+            fs::rename(pending,file);
+            memory_.erase(key);
+            return;
+        } catch (const std::exception&) {
+            auto alternate=rescue ? rescue() : fs::path{};
+            if (alternate.empty()) throw std::runtime_error("存档未写入，暂存于本局内存  "+utf8(file));
+            folder_=alternate/project_;
+        }
+    }
 #endif
 }
 } // namespace ifscape

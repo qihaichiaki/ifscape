@@ -2,6 +2,10 @@
 
 从仓库根目录打开 PowerShell。`.\ifscape.cmd` 与 `python ifscape.py` 使用同一入口。运行 `python ifscape.py --help` 或 `python ifscape.py inspect --help` 查看参数。安装要求见 [README](../README.md)，数据格式和全部回放操作见 [CONTRACT](CONTRACT.md)。
 
+## 本机目录
+
+`python ifscape.py paths --json` 列出每个用途的绝对路径、来源和可写性。用 `paths set data 目录 --preview` 查看影响，`paths reset feedback` 可让单设的反馈目录重新跟随数据根。更改设置不迁移文件。换机前先看[本机数据与保护](LOCATIONS.md)。
+
 ## 先跑一轮
 
 ```powershell

@@ -1,6 +1,6 @@
 #pragma once
 
-// Ifscape 0.2 · public game API. No platform, rendering or physics headers required.
+// Ifscape 0.3 · public game API. No platform, rendering or physics headers required.
 #include <glm/glm.hpp>
 #include <nlohmann/json.hpp>
 #include <cstdint>
@@ -20,7 +20,7 @@ using Vec4 = glm::vec4;
 using Mat4 = glm::mat4;
 using Color = Vec4; // sRGB, straight alpha, each channel 0..1
 inline constexpr float dt = 1.f / 60.f;
-inline constexpr const char* version = "0.2.0";
+inline constexpr const char* version = "0.3.0";
 
 Color hex(std::string_view rgb, float opacity = 1.f);
 struct Rect {

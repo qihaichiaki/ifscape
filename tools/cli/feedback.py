@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 import hashlib
 import json
-import os
 from pathlib import Path
 import re
 import secrets
@@ -79,8 +78,8 @@ def register(command):
 
 def _store(path):
     if path is None:
-        home = Path(os.getenv("LOCALAPPDATA") or Path.home() / ".local/share")
-        path = home / "Ifscape/feedback"
+        from .locations import location
+        path = location("feedback")
     path = path.expanduser().resolve()
     if path.exists() and not path.is_dir():
         raise Problem("feedback_store", "Choose a directory for --store.", store=str(path))
@@ -359,8 +358,8 @@ def _new_file(path, raw):
     _check(len(raw) <= MAX_BYTES, "Feedback output would exceed the size limit.", "feedback_limit")
     path.parent.mkdir(parents=True, exist_ok=True)
     try:
-        with path.open("xb") as stream:
-            stream.write(raw)
+        from .locations import install_bytes
+        install_bytes(path, raw)
     except FileExistsError as exc:
         raise Problem("exists", "Choose an unused output path.", file=str(path)) from exc
 

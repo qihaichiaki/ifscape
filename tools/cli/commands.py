@@ -8,8 +8,9 @@ import sys
 import time
 import webbrowser
 
+from .locations import location, protect_generated
 from .package import package
-from .project import ROOT, Problem, Project, build, new_project, projects, read_object, recording_path, write_json
+from .project import ROOT, VERSION, Problem, Project, build, new_project, projects, read_object, recording_path, write_json
 from .replay import compose, lookup, needs_render
 from .runner import capture_paths, check_outputs, execute
 from .validate import validate
@@ -78,7 +79,7 @@ def _summary(report, path: Path):
 
 
 def _plan(args, project, programs):
-    root = ROOT / "reports" / "local" / project.id / args.platform
+    root = location("reports") / "local" / project.workspace / (args.platform + ("-dev" if args.dev else ""))
     report = Path(args.report).expanduser().resolve() if args.report else root / f"{args.command}.json"
     if report.suffix.lower() != ".json":
         raise Problem("bad_report", "--report expects a .json filename")
@@ -95,6 +96,7 @@ def _plan(args, project, programs):
         targets.append(result_path)
         targets.extend(capture_paths(script, folder, screenshot).values())
         actions.append((file, script, result_path, folder))
+    protect_generated(*targets)
     check_outputs(targets, (file for file, _ in programs if file and file != Path("-")))
     return report, screenshot, actions
 
@@ -144,7 +146,8 @@ def dispatch(args, emit):
     if args.command == "list":
         return projects()
     if args.command == "serve":
-        site = Path(args.directory).expanduser().resolve()
+        site = (Path(args.directory).expanduser().resolve() if args.directory else
+                location("dist") / f"v{VERSION}" / f"Ifscape-v{VERSION}-Web")
         if not (site / "index.html").is_file():
             raise Problem("missing_site", "Extract a Web package or choose a directory with index.html.",
                           directory=str(site))
@@ -183,7 +186,8 @@ def dispatch(args, emit):
         return {**base, "buildDir": str(directory), "bin": str(binary), "coreTestsRun": tests,
                 "work": None if args.no_build else read_object(directory / ".ifscape-work.json")}
     if args.command == "package":
-        return package(project, args.platform, binary, Path(args.dest).expanduser(), dev=args.dev)
+        dest = Path(args.dest).expanduser() if args.dest else location("dist") / f"v{VERSION}"
+        return package(project, args.platform, binary, dest, dev=args.dev)
     if interactive:
         result = _interactive(args, project, binary, emit)
     else:

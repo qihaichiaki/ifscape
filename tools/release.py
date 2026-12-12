@@ -14,7 +14,8 @@ import time
 from toolchain import ROOT, cmake
 sys.path.insert(0, str(ROOT))
 from tools.cli.package import inventory, package, publish, sha256
-from tools.cli.project import VERSION, DIST, Problem, Project, build, read_object, scratch_dir, write_json
+from tools.cli.locations import location, protect_generated
+from tools.cli.project import VERSION, Problem, Project, build, read_object, scratch_dir, write_json
 from tools.cli.validate import validate
 
 GAMES = ("tide", "vale")
@@ -146,14 +147,15 @@ def collect(args):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("build", "examples", "collect"))
-    parser.add_argument("--work", type=Path, default=ROOT / f"build/release-{VERSION}")
-    parser.add_argument("--dest", type=Path, default=DIST)
+    parser.add_argument("--work", type=Path, default=location("build") / f"release-{VERSION}")
+    parser.add_argument("--dest", type=Path, default=location("dist") / ("v" + VERSION))
     parser.add_argument("--jobs", type=int, default=8)
-    parser.add_argument("--reports", type=Path, default=ROOT / "reports/local/release")
+    parser.add_argument("--reports", type=Path, default=location("reports") / "local/release")
     parser.add_argument("--fresh", action="store_true", help="require an empty work directory")
     args = parser.parse_args()
     for key in ("work", "dest", "reports"):
         setattr(args, key, getattr(args, key).resolve())
+    protect_generated(args.work, args.dest, args.reports)
     if args.jobs < 1:
         parser.error("expected a positive job count")
     if args.action == "build":

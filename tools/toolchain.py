@@ -154,4 +154,5 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description="Compile the minimum platform and GPU probe")
     parser.add_argument("platform", choices=["windows", "web"])
     args = parser.parse_args()
-    cmake(ROOT / "build/probe" / args.platform, args.platform, ["-DIFSCAPE_PROBE_ONLY=ON"], 8)
+    from cli.locations import location
+    cmake(location("build") / "probe" / args.platform, args.platform, ["-DIFSCAPE_PROBE_ONLY=ON"], 8)

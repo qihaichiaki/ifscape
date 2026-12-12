@@ -30,7 +30,7 @@ def released(stats):
 
 
 class Native:
-    def __init__(self, folder: Path, exe: Path, paused: bool, record: Path | None, feedback: Path | None = None):
+    def __init__(self, folder: Path, exe: Path, paused: bool, record: Path | None, feedback: Path | None = None, *, associated=False):
         self.folder = folder
         self.exe = exe
         self.released = None
@@ -41,6 +41,12 @@ class Native:
         system = os.environ["SystemRoot"]
         env["PATH"] = os.pathsep.join([str(Path(system) / "System32"), system])
         env["LOCALAPPDATA"] = str(folder / "local")
+        (folder / "local").mkdir(exist_ok=True)
+        if associated:
+            # Only for an explicitly associated disposable test copy.
+            env.pop("IFSCAPE_HOME", None)
+        else:
+            env["IFSCAPE_HOME"] = str(folder / "local")
         args = [str(exe), "--control-dir", str(folder), "--hidden"]
         if paused:
             args.append("--paused")
@@ -90,9 +96,9 @@ class Native:
 
 
 @contextmanager
-def native(exe: Path, paused=True, record: Path | None = None, feedback: Path | None = None):
+def native(exe: Path, paused=True, record: Path | None = None, feedback: Path | None = None, *, associated=False):
     with tempfile.TemporaryDirectory(prefix="ifscape-player-", dir=scratch_dir()) as root:
-        host = Native(Path(root), exe.resolve(), paused, record, feedback)
+        host = Native(Path(root), exe.resolve(), paused, record, feedback, associated=associated)
         try:
             host.ready()
             yield host

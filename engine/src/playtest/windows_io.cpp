@@ -9,6 +9,8 @@
 #include <cmath>
 #include <utility>
 
+#include "platform/windows_paths.hpp"
+
 namespace ifscape {
 namespace {
 using namespace playtest_io;
@@ -303,6 +305,19 @@ public:
 
     void save(const std::string& filename,const std::string& json) override {
         checkSave(filename,json);
+        for (;;) {
+            try {
+                writeNew(filename,json);
+                return;
+            } catch (const std::exception&) {
+                auto chosen=chooseSaveFolder(parent_,L"反馈未保存。请选择另存目录，或取消并保留草稿。");
+                if (chosen.empty()) throw;
+                directory_=chosen;
+            }
+        }
+    }
+
+    void writeNew(const std::string& filename,const std::string& json) {
         std::error_code ec;
         fs::create_directories(directory_,ec);
         if (ec) throw std::runtime_error("无法创建反馈目录");

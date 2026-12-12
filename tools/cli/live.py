@@ -7,6 +7,7 @@ import sys
 import time
 import uuid
 
+from .locations import location
 from .project import Project, Problem, ROOT, build, check_id, parse_object, read_object, recording_path, write_json
 from .replay import lookup, validate_replay
 
@@ -95,7 +96,7 @@ def current_project(args):
     if not args.start:
         source = Project.locate(args.directory)
         candidates = ([Path(args.build_dir).expanduser().resolve()] if args.build_dir else
-                      (p.parent for p in (ROOT / "build").glob("*/windows*/.ifscape-source.json")))
+                      (p.parent for p in location("build").glob("*/windows*/.ifscape-source.json")))
         matches = []
         for directory in candidates:
             try:

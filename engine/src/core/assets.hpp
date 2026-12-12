@@ -1,6 +1,7 @@
 #pragma once
 #include <ifscape/ifscape.hpp>
 #include <filesystem>
+#include <functional>
 #include <span>
 
 namespace ifscape {
@@ -75,6 +76,7 @@ public:
     Json load(const std::string& key,Json fallback) const;
     void save(const std::string& key,const Json& value);
     void clearSandbox();
+    std::function<fs::path()> rescue;
 private:
     bool sandbox_;
     fs::path folder_;

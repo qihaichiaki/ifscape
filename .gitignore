@@ -6,6 +6,9 @@
 /out/
 # Persistent local player data. Preserve when cleaning a checkout.
 /userdata/
+/.ifscape.local.json
+/.ifscape.local.json.lock
+**/.ifscape-engine.json
 # Local development evidence and independent reviews. Legacy evidence stays tracked.
 /reports/
 /reviews/

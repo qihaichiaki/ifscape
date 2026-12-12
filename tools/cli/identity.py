@@ -49,6 +49,8 @@ def hashes(root, folders, *, source=False):
 def identify(project: Project, staged: dict[str, str] | None = None, *, inputs=None) -> dict:
     """No host paths, mtimes, Git state or build flavors are part of the logical identity."""
     from tools.build import sha256
+    from .locations import protect_generated
+    protect_generated(*(project.path / name for name in ("assets", "scenes", "src")))
     engine = hashes(ROOT, ("engine/src", "engine/include", "engine/web", "cmake", "third_party"), source=True)
     for name in ("CMakeLists.txt", "tools/font_atlas.py"):
         engine[name] = sha256(ROOT / name)

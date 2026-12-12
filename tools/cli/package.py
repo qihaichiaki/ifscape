@@ -95,6 +95,8 @@ def publish(owner: str, platform: str, binary: Path, dest: Path, stem: str, prep
     folder, archive, manifest = (dest / (stem + ext) for ext in ("", ".zip", ".manifest.json"))
     if dest.is_relative_to(binary) or binary.is_relative_to(folder):
         raise Problem("overlap", "Release output must not overlap build inputs.")
+    from .locations import protect_generated
+    protect_generated(folder, archive, manifest)
     dest.mkdir(parents=True, exist_ok=True)
     _can_replace(folder, archive, manifest, owner, platform)
     # Build in a private location first. Only replace artifacts with a matching inventory.
@@ -102,6 +104,8 @@ def publish(owner: str, platform: str, binary: Path, dest: Path, stem: str, prep
         stage = Path(temp)
         tree = stage / stem
         for name in inventory(binary):
+            if Path(name).name.lower() in (".ifscape-engine.json", ".ifscape.local.json"):
+                continue
             target = tree / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(binary / name, target)

@@ -39,7 +39,9 @@ def require(condition, message):
 
 def personal(name: str):
     name = name.casefold()
-    return "feedback" in name.split("/") or name.endswith((".iffeedback", ".iffeedback.json"))
+    return (bool({"feedback", "userdata", ".ifscape.local.json", ".ifscape.local.json.lock",
+                  ".ifscape-engine.json"} & set(name.split("/")))
+            or name.endswith((".iffeedback", ".iffeedback.json")))
 
 
 def report_files(reports: Path):

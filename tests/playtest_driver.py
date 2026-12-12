@@ -288,7 +288,7 @@ class Driver:
     def save(self, label="保存反馈") -> Path:
         """Keep an exact copy outside the disposable host. Never replace an earlier export."""
         if self.window:
-            folder = self.player.folder / "local" / "Ifscape" / "feedback"
+            folder = self.player.folder / "local" / "userdata" / "feedback"
             before = set(folder.glob("*.iffeedback.json"))
             self.button(label)
             new = set(folder.glob("*.iffeedback.json")) - before

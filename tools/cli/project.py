@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import re
-import tempfile
 from dataclasses import dataclass
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -78,8 +79,8 @@ def recording_path(name: str) -> str:
 
 
 def scratch_dir() -> Path:
-    """Honor the machine's Codex temporary root without changing global settings."""
-    base = Path(tempfile.gettempdir())
+    from .locations import location
+    base = location("temp")
     if base.name.casefold() == "temp" and base.parent.name.casefold() == "codex":
         base = base / "Ifscape" / "cli"
     base.mkdir(parents=True, exist_ok=True)
@@ -105,7 +106,10 @@ class Project:
     def locate(arg: str | None) -> Path:
         path = Path(arg or ".").expanduser()
         if arg and ID.fullmatch(arg) and not (path / "game.json").is_file():
+            from .locations import location
             path = ROOT / "games" / arg
+            if not (path / "game.json").is_file():
+                path = location("games") / arg
         if path.name == "game.json" and path.is_file():
             path = path.parent
         return path.resolve()
@@ -119,9 +123,18 @@ class Project:
         check_id(game.get("id"))
         return cls(path, game)
 
+    @property
+    def copy_id(self):
+        return hashlib.sha256(os.fsencode(os.path.normcase(str(self.path)))).hexdigest()[:12]
+
+    @property
+    def workspace(self):
+        return self.id if self.path == (ROOT / "games" / self.id).resolve() else self.id + "-" + self.copy_id
+
     def build_dir(self, platform: str, override: str | None, dev=False) -> Path:
         variant = platform + ("-dev" if dev else "")
-        return (Path(override).expanduser() if override else ROOT / "build" / self.id / variant).resolve()
+        from .locations import location
+        return (Path(override).expanduser() if override else location("build") / self.workspace / variant).resolve()
 
     def script(self, name: str) -> Path:
         file = Path(name).expanduser()
@@ -132,7 +145,8 @@ class Project:
 
 
 def new_project(target: str, template: str, name: str | None, title: str | None) -> dict:
-    dest = (ROOT / "games" / target if ID.fullmatch(target) else Path(target).expanduser()).absolute()
+    from .locations import location
+    dest = (location("games") / target if ID.fullmatch(target) else Path(target).expanduser()).absolute()
     name = check_id(name if name is not None else dest.name)
     if title is not None and not title.strip():
         raise Problem("invalid_title", "The project title must not be empty.")
@@ -158,12 +172,14 @@ def new_project(target: str, template: str, name: str | None, title: str | None)
 
 def projects() -> dict:
     games = []
-    for file in sorted((ROOT / "games").glob("*/game.json")):
+    from .locations import location
+    folders = {ROOT / "games", location("games")}
+    for file in sorted(file for folder in folders for file in folder.glob("*/game.json")):
         try:
             project = Project.load(str(file))
             games.append({
                 "id": project.id, "title": project.game.get("title"), "scene": project.game.get("scene"),
-                "path": str(project.path), "tests": [p.name for p in sorted((project.path / "tests").glob("*.json"))],
+                "path": str(project.path), "copy": project.copy_id, "tests": [p.name for p in sorted((project.path / "tests").glob("*.json"))],
             })
         except Problem as exc:
             games.append({"path": str(file.parent), "error": str(exc)})

@@ -4,7 +4,7 @@
 
 ## 找到现场
 
-在引擎根目录运行。Windows 默认读取 `%LOCALAPPDATA%/Ifscape/feedback`。每条命令都可用 `--store 目录` 单独指定资料夹。练习或自动测试时建议使用独立的空目录。
+在引擎根目录运行。v0.3.0 默认读取关联引擎的 `userdata/feedback`，可用 `python ifscape.py paths get feedback` 查看[实际位置](LOCATIONS.md)。v0.2.0 仍用 `%LOCALAPPDATA%/Ifscape/feedback`。每条命令都可用 `--store 目录` 单独指定资料夹。练习或自动测试时建议使用独立的空目录。
 
 ```powershell
 python ifscape.py feedback list --json

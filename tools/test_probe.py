@@ -6,6 +6,7 @@ import subprocess
 import sys
 from toolchain import ROOT
 from cli.web import serve,browser_path
+from cli.locations import location
 
 sys.path.insert(0,str(ROOT/".tools/python"))
 from playwright.sync_api import sync_playwright
@@ -13,9 +14,9 @@ from playwright.sync_api import sync_playwright
 
 def run():
     parser=argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--reports",type=Path,default=ROOT/"reports/local/platform")
+    parser.add_argument("--reports",type=Path,default=location("reports")/"local/platform")
     args=parser.parse_args()
-    probe = ROOT/"build/probe"
+    probe = location("build")/"probe"
     native = json.loads(subprocess.check_output([str(probe/"windows/probe.exe")]))
     with serve(probe/"web") as url, sync_playwright() as pw:
         browser = pw.chromium.launch(executable_path=browser_path(),headless=True)

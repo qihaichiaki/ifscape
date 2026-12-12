@@ -8,6 +8,7 @@
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
 #include "replay_files.hpp"
+#include "windows_paths.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <stdexcept>
@@ -212,8 +213,8 @@ public:
 };
 int launch(const Args& args,const Json& script) {
     const auto module=moduleDirectory();
-    const auto local=_wgetenv(L"LOCALAPPDATA");
-    const Paths paths{module/"data",args.project,args.engine,(local?fs::path(local):module)/"Ifscape"};
+    const auto local=localPaths(module);
+    const Paths paths{module/"data",args.project,args.engine,local.saves};
     Window window;
     const bool scripted=!args.script.empty();
     GraphicsFactory renderer;
@@ -240,10 +241,14 @@ int launch(const Args& args,const Json& script) {
         else std::printf("%s\n",result.dump().c_str());
         return result.at("ok").get<bool>() ? 0 : 1;
     }
+    runtime.saveRecovery([&] {
+        return chooseSaveFolder(glfwGetWin32Window(window.handle),
+            L"存档写入失败。为本局选择备用存档根目录，取消将仅保留在本局内存中。");
+    });
     runtime.start();
     if (!args.record.empty()) runtime.beginRecording();
 #ifdef IFSCAPE_DEV
-    runtime.develop(createPlaytestIO(glfwGetWin32Window(window.handle),paths.saves/"feedback"));
+    runtime.develop(createPlaytestIO(glfwGetWin32Window(window.handle),local.feedback));
     if (!args.feedback.empty()) {
         if (!utf8(args.feedback).ends_with(".iffeedback.json") || fs::file_size(args.feedback)>playtest_io::maxBytes)
             throw std::invalid_argument("请选择不超过 48 MiB 的 .iffeedback.json");

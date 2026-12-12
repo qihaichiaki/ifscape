@@ -214,7 +214,7 @@ def collect(project, platform, binary, tmp, out, game):
 def sandbox(driver,platform):
     """Touch only a synthetic saved game in the test host's private profile."""
     if platform=="windows":
-        target=driver.player.folder / "local/Ifscape/skyway/save-test.json"
+        target=driver.player.folder / "local/userdata/saves/skyway/save-test.json"
         target.parent.mkdir(parents=True,exist_ok=True)
         with target.open("xb") as f:
             f.write(b"109")

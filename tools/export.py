@@ -15,13 +15,14 @@ import zipfile
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from tools.cli.package import inventory, is_link, sha256
-from tools.cli.project import DIST, ROOT, VERSION, Problem, read_object, scratch_dir, write_json
+from tools.cli.locations import location
+from tools.cli.project import ROOT, VERSION, Problem, read_object, scratch_dir, write_json
 from tools.evidence import EXTERNAL, PLAYERS, check_links, check_media, packages, personal, report_files, require
 
 PREFIX = "Ifscape-v" + VERSION
 SOURCE = PREFIX + "-Source"
 REVIEW = PREFIX + "-Review"
-EXCLUDE = {".git", ".tools", ".deps", ".cache", ".vs", "build", "out", "dist", "reports", "reviews", "feedback"}
+EXCLUDE = {".git", ".tools", ".deps", ".cache", ".vs", "build", "out", "dist", "reports", "reviews", "feedback", "userdata", ".ifscape.local.json", ".ifscape-engine.json"}
 
 
 def git(*args):
@@ -191,7 +192,7 @@ def export(args, work, dest):
             "Check out the clean committed source to export. Local reports stay outside Git.")
     source = source_archive(work, revision)
     if not args.source_only:
-        reports = (args.reports or ROOT / "reports" / ("v" + VERSION)).resolve()
+        reports = (args.reports or location("reports") / ("v" + VERSION)).resolve()
         require(not reports.is_relative_to(dest) and not dest.is_relative_to(reports), "Overlapping reports and ZIPs")
         files = report_files(reports)
         built, players, offline = packages(reports, source["sha256"], args.extra)
@@ -258,7 +259,7 @@ def verify(args, work, dest):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ref", default="HEAD", help="checked out source revision")
-    parser.add_argument("--dest", type=Path, default=DIST)
+    parser.add_argument("--dest", type=Path, default=location("dist") / ("v" + VERSION))
     parser.add_argument("--reports", type=Path, help="local development reports, default reports/v<version>")
     parser.add_argument("--extra", action="append", help="expected development archive stem, repeatable")
     mode = parser.add_mutually_exclusive_group()
