@@ -20,17 +20,30 @@ def fingerprint(value) -> str:
 
 def hashes(root, folders, *, source=False):
     from tools.build import resources, sha256
-    files = {name: path for folder in folders for name, path in resources(root / folder, folder, code=source)}
+    files = [(name, path) for folder in folders for name, path in resources(root / folder, folder, code=source)]
+
     def hash_input(path):
         # Git may check out a C/C++ translation unit with CRLF but export LF.
         # Normalize only source line endings. Mounted files use their exact bytes.
-        if source and path.suffix.lower() in {".c", ".cpp", ".cxx", ".cc", ".hpp", ".h", ".inl", ".inc", ".cmake"}:
-            return digest(path.read_bytes().replace(b"\r\n", b"\n"))
-        return sha256(path)
+        if not source:
+            return sha256(path)
+        with open(path, "rb", buffering=0) as file:
+            data = file.read()
+        if b"\r" in data and path.suffix.lower() in {".c", ".cpp", ".cxx", ".cc", ".hpp", ".h", ".inl", ".inc", ".cmake"}:
+            data = data.replace(b"\r\n", b"\n")
+        return digest(data)
+
+    def batch(entries):
+        return {name: hash_input(path) for name, path in entries}
+
     if len(files) < 32:
-        return {name: hash_input(path) for name, path in files.items()}
-    with ThreadPoolExecutor(max_workers=8) as readers:
-        return dict(zip(files, readers.map(hash_input, files.values())))
+        return batch(files)
+    # A future per file costs more than hashing small headers on a warm disk.
+    with ThreadPoolExecutor(max_workers=4) as readers:
+        result = {}
+        for group in readers.map(batch, (files[i::4] for i in range(4))):
+            result.update(group)
+        return result
 
 
 def identify(project: Project, staged: dict[str, str] | None = None, *, inputs=None) -> dict:

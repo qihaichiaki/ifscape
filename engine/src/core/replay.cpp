@@ -127,7 +127,7 @@ void Runtime::apply(const Json& step,Json& report,const fs::path& output) {
     } else if (op=="scene") {
         start(step.at("path").get<std::string>(),c.seed);
     } else if (op=="pause") {
-        paused_=step.at("value").get<bool>();
+        paused_=step.at("value").get<bool>() || !live_->scriptFault.empty();
 #ifdef IFSCAPE_DEV
         if (!paused_ && playtest_ && playtest_->opened()) playtest_->resume();
 #endif
@@ -151,9 +151,7 @@ void Runtime::apply(const Json& step,Json& report,const fs::path& output) {
         const auto name=step.at("name").get<std::string>();
         if (step.value("gameOnly",false)) {
             if (!live_->graphics) throw std::runtime_error("capture needs a renderer");
-            c.ui.clear();
-            live_->game->draw(c);
-            gameplay("draw");
+            submit(false);
             live_->graphics->draw(c,width_,height_,true);
         } else present(true);
         auto png=live_->graphics->capture();
@@ -202,6 +200,9 @@ Json Runtime::replay(const Json& script,const fs::path& output) {
     logs_.clear(); errors_.clear(); warnings_.clear();
     clock_.reset(); saves_.clearSandbox(); overlay_=false;
     try {
+        // A recorded key can change scene inside a tick. Count the actual
+        // transitions rather than inferring them from explicit reset events.
+        if (script.value("trackSessions",false)) replayTimeline_.emplace();
         std::optional<uint32_t> seed;
         if (script.contains("seed")) seed=script.at("seed").get<uint32_t>();
         start(script.value("scene",""),seed);
@@ -210,6 +211,10 @@ Json Runtime::replay(const Json& script,const fs::path& output) {
     } catch (const std::exception& e) {
         report["ok"]=false;
         report["errors"].push_back("step "+std::to_string(index)+": "+e.what());
+    }
+    if (replayTimeline_) {
+        report["sessionTicks"]=std::move(replayTimeline_->sessions);
+        replayTimeline_.reset();
     }
     if (!errors_.empty()) {
         report["ok"]=false;

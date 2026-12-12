@@ -19,6 +19,7 @@ class ScriptProjects(unittest.TestCase):
     def test_lua_template_and_optional_cpp(self):
         self.assertEqual(parser().parse_args(["new", "pulse", "--template", "lua"]).template, "lua")
         self.assertFalse((self.root / "src").exists())
+        self.assertIn("* text=auto eol=lf", (self.root / ".gitattributes").read_text("utf-8"))
         self.assertTrue(validate(self.project)["ok"])
         (self.root / "src").mkdir()
         (self.root / "src/game.cpp").write_text("// fixture", encoding="utf-8")

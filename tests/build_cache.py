@@ -86,6 +86,20 @@ def run(args, scratch, engine, platform):
     require(not other["engine"]["libraries"], other)
     cli("test", "--no-build", "--report", root / "other.json", game=sibling)
     summary = {"first": first, "secondGame": other, "changes": {}}
+    if platform == "windows":
+        # A precompiled API header must never get ahead of an earlier game
+        # directive. Exercise both directions without deleting the build.
+        source = sibling / "src/game.cpp"
+        original_source = source.read_bytes()
+        require(any("cmake_pch" in s for s in other["targets"]["objects"]), "No API PCH on a fresh project")
+        source.write_bytes(b"#ifdef GLM_VERSION\n#error Unexpected forced header\n#endif\n" + original_source)
+        skipped = compile_game(game=sibling)
+        require(skipped["targets"]["compiled"] == 1 and skipped["targets"]["links"], skipped)
+        source.write_bytes(original_source)
+        restored = compile_game(game=sibling)
+        require(restored["targets"]["compiled"] >= 1 and restored["targets"]["links"], restored)
+        cli("test", "--no-build", "--report", root / "restored.json", game=sibling)
+        summary["gamePch"] = {"customPrelude": skipped, "restored": restored}
     # New source, removed source and a shared header are dependencies even on a warm build.
     extra = sibling / "src/new.cpp"
     extra.write_bytes(b"int extra() { return 1; }\n")

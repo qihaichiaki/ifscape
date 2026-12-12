@@ -8,9 +8,8 @@ from pathlib import Path
 import shutil
 import tempfile
 
-from PIL import Image
-
 import host
+from PIL import Image
 from host import require
 from package_support import VERSION, PLATFORMS, extract, now
 from playtest import CASES, picture, probe

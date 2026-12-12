@@ -42,6 +42,8 @@ python ifscape.py feedback replay $id --project skyway -p web --json
 
 `--project` 接受内置 ID 或外置工程路径。默认平台是 Windows。可选 `--build-dir 目录`、`--jobs 8`、`--timeout 120`。默认增量构建，`--no-build` 要求已有玩家通过身份及产物检查，不能与 `--jobs` 合用。录制来自哪个平台不会限制复测平台。
 
+原件复现逐一核对实际切换场景的累计步数，包括玩法内部触发的重开。跨工作区时保留 JSON、Lua 和素材的原始字节。新建的外置工程自带 `.gitattributes`。已有 Git 工程遇到版本不符时可检查行尾，先找回原件，勿改反馈中的散列。运行时脚本发生错误后保存的现场可通过 `--select /snapshot/script/fault` 查看诊断，回放报错时仍属未复现。
+
 核对通过后，在开发副本修改工程并在游戏中测试。用新工程执行原录制，写下玩家能观察的变化。
 
 ```powershell

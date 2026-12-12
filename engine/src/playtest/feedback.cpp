@@ -268,9 +268,7 @@ void Playtest::save() {
                 {"design",{c.width,c.height}},{"viewport",{rt_.width_,rt_.height_}},
                 {"fit",{v.x,v.y,v.width,v.height}},{"inputBeforePause",previousInput_}};
     // Render the exact scene without platform fields, debug controls or marks.
-    c.ui.clear();
-    rt_.live_->game->draw(c);
-    if (rt_.live_->script) rt_.live_->script->call("draw",c);
+    rt_.submit(false);
     auto& g=*rt_.live_->graphics;
     g.draw(c,rt_.width_,rt_.height_,true);
     auto png=g.capture();

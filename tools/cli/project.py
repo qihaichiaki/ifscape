@@ -143,6 +143,9 @@ def new_project(target: str, template: str, name: str | None, title: str | None)
     game.update(id=name, title=title or name)
     dest.mkdir(parents=True)
     (dest / "assets").mkdir()
+    # Independent Git checkouts should preserve the exact scripts and JSON
+    # seen by the player, including on machines with core.autocrlf=true.
+    (dest / ".gitattributes").write_bytes((ROOT / ".gitattributes").read_bytes())
     for file in source.rglob("*"):
         if not file.is_file() or file == source / "game.json" or "__pycache__" in file.parts:
             continue

@@ -14,9 +14,8 @@ import subprocess
 import sys
 import tempfile
 import time
-from PIL import Image
-
 import host
+from PIL import Image
 from host import ROOT, require
 from data_reload import mean_rgb, patch
 from package_support import VERSION, PLATFORMS, extract, run, now
@@ -28,13 +27,13 @@ from tools.cli.project import Project, read_object, write_json, scratch_dir
 CASES = {
     "skyway": {"key": "RIGHT", "steps": 62, "entity": "pilot", "point": [504,360],
                "old": "boostTicks = 75", "new": "boostTicks = 18", "field": "delivered", "values": [1,0],
-               "note": "风环加速太久。\n我想自己掌握投递的最后一段。 R1",
+               "note": "风环加速太久了。\n我想自己飞完送往灯塔港的最后一段。",
                "proposal": "把风环加速从 75 步缩到 18 步。最后一段由玩家自己飞。"},
     "tidal": {"key": "1", "steps": 24, "entity": "lotus1", "point": [640,190],
               "old": "source == 1 and target == 5 then return true", "new": "source == 1 and target == 5 then return false",
               "field": "board", "values": [22,6],
-              "note": "第一朵莲花亮起时，左边那朵先别动。\n只改这条潮渠。 R1",
-              "proposal": "从 1 到 5 不传潮，反向仍可传潮。第一步亮两朵。"},
+              "note": "按 1 时，左边的 5 号莲花先别动。\n只改这条潮渠。",
+              "proposal": "1 号不再带动 5 号，反向仍可传潮。第一步后只亮两朵。"},
 }
 RULES = "assets/scripts/rules.lua"
 
@@ -203,11 +202,13 @@ def collect(project, platform, binary, tmp, out, game):
         require(read_object(historical)["requiresHistory"], "Unversioned hot reload")
         if project.id=="skyway":
             sandbox(d,platform)
+            faulty_draw(d,tmp)
     return file,other,historical,{"frames":[a["frame"],b["frame"]],"ticks":[a["ticks"],b["ticks"]],
                    "viewports":[a["viewport"],b["viewport"]],"selected":doc["selection"]["id"],
                    "bounds":doc["selection"]["bounds"],"marks":doc["marks"],"control":timing,
                    "released":d.player.released,"savedNote":doc["note"],"originalSha256":sha256(file),
-                   "sandboxWriteChecked":project.id=="skyway","highlightAndGpuChecked":True}
+                   "sandboxWriteChecked":project.id=="skyway","faultCaptureChecked":project.id=="skyway",
+                   "highlightAndGpuChecked":True}
 
 
 def sandbox(driver,platform):
@@ -235,6 +236,54 @@ def sandbox(driver,platform):
 
 def replay_args(work,project,platform):
     return ["--project",project.path,"-p",platform,"--build-dir",work/platform,"--no-build"]
+
+
+def implicit_resets(project, platform, binary, tmp, work):
+    """Two in-game restarts, with a bad middle timestamp but an unchanged endpoint."""
+    with client(binary, platform, project, tmp) as d:
+        for gap in (2, 3):
+            d.player.send({"op":"step", "frames":gap})
+            d.key("R", True)
+            d.player.send({"op":"step", "frames":1})
+            d.key("R", False)
+        d.player.send({"op":"step", "frames":4})
+        d.tap("F8")
+        d.note("两次重飞后，记住这一刻。")
+        path = d.save()
+    packet = read_object(path)
+    ticks = [item["ticks"] for item in packet["history"]]
+    require(ticks == [0,3,7] and packet["anchor"]["frame"] == 4 and packet["anchor"]["ticks"] == 11, ticks)
+    args = [*replay_args(work, project, platform), "--store", tmp/"timeline"]
+    check = cli("feedback", "replay", path, *args)
+    require(check["reproduced"] and check["generation"] == 3, "Implicit restarts not replayed")
+    packet["history"][1]["ticks"] += 1
+    wrong = tmp/"wrong-tick.iffeedback.json"
+    write_json(wrong, packet)
+    cli("feedback", "replay", wrong, *args, expected="anchor_mismatch")
+    return {"sessionTicks": ticks, "wrongMiddleTickRejected": True}
+
+
+def faulty_draw(d, tmp):
+    """An already faulted draw hook must not run again during clean capture."""
+    code = b"""return {update=function() end, draw=function(c)
+        if c.frame >= 1 then error('late draw fault') end
+    end}"""
+    reply = patch(d.player, {"assets/scripts/main.lua":code})
+    require(reply["ok"], reply["errors"])
+    d.player.send({"op":"step","frames":1},{"op":"capture","name":"fault"})
+    halted = d.wait(lambda s: "late draw fault" in s["script"].get("fault",""))
+    require(halted["paused"] and halted["frame"] == 1, "Draw fault did not halt gameplay")
+    d.tap("F8")
+    d.note("绘制出错，请保留现场。")
+    path = d.save()
+    doc = read_object(path)
+    require(doc["snapshot"]["script"]["fault"] == halted["script"]["fault"] and d.state()["paused"],
+            "Fault or paused state lost when saving feedback")
+    with Image.open(io.BytesIO(picture(doc))) as view:
+        require(view.size == tuple(doc["anchor"]["viewport"]) and view.convert("L").getextrema()[1] > 50,
+                "Missing image for halted scene")
+    info = cli("feedback","show",path,"--select","/snapshot/script/fault","--store",tmp/"faults")
+    require("late draw fault" in info["selected"]["/snapshot/script/fault"], "Fault not visible to receiving CLI")
 
 
 def check_original(project, platform, work, files, tmp, store, game):
@@ -368,6 +417,8 @@ def exercise(args, name, root):
     try:
         for platform in PLATFORMS:
             tmp,store,out=sessions[platform]
+            if name == "skyway":
+                result["platforms"][platform].update(implicit_resets(project,platform,bins[platform],tmp,work))
             *files,stats=collect(project,platform,bins[platform],tmp,out,game)
             stats.update(check_original(project,platform,work,files,tmp,store,game))
             result["platforms"][platform].update(stats)

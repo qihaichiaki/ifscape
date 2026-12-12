@@ -113,7 +113,7 @@ void Playtest::setOpen(bool open) {
         drag_.reset();
         resetClock_=true;
     }
-    rt_.paused_=open;
+    rt_.paused_=open || !rt_.live_->scriptFault.empty();
     if (open) {
         describe();
     } else {

@@ -80,11 +80,16 @@ private:
     double updateMs_{}, renderMs_{}, fps_{}, sampleSeconds_{};
     uint64_t sampleFrames_{}, draws_{};
     uint32_t generation_{};
+    struct Timeline {
+        uint64_t ticks{};
+        std::vector<uint64_t> sessions;
+    };
+    std::optional<Timeline> replayTimeline_;
     void replace(std::string scene,std::optional<uint32_t> seed,const Session* reuse,Json* reload=nullptr);
     void finish(Session& session);
     void message(std::deque<std::string>& collection,std::string text);
     void diagnostic(Session& session,bool warning,std::string text);
-    void submit();
+    void submit(bool diagnostics=true);
     void gameplay(const char* hook);
     void animate();
     Json benchmark(int frames,int warmup,bool render);

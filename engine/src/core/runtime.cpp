@@ -201,6 +201,7 @@ void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Sessi
     showError_=false;
     updateMs_=renderMs_=fps_=sampleSeconds_=0;
     draws_=sampleFrames_=0; ++generation_;
+    if (replayTimeline_) replayTimeline_->sessions.push_back(replayTimeline_->ticks);
 #ifdef IFSCAPE_DEV
     if (playtest_) playtest_->sessionChanged();
     if (sessionObserver_) sessionObserver_();
@@ -310,6 +311,7 @@ void Runtime::tick() {
     if (playtest_ && playtest_->opened()) playtest_->beforeTick();
 #endif
     if (recording_) recording_->tick();
+    if (replayTimeline_) ++replayTimeline_->ticks;
     const auto startTime=Clock::now();
     auto& c=context();
     c.events.clear();
@@ -339,14 +341,14 @@ void Runtime::tick() {
         showError_=true;
     }
 }
-void Runtime::submit() {
+void Runtime::submit(bool diagnostics) {
     auto& c=context();
     c.ui.clear();
     if (live_->scriptFault.empty()) {
         live_->game->draw(c);
         gameplay("draw");
     }
-    if (overlay_ || showError_) {
+    if (diagnostics && (overlay_ || showError_)) {
         char line[192];
         std::snprintf(line,sizeof(line),"Ifscape %s    %.1f fps    %zu entities    %d draws    %.2f + %.2f ms",
                       version,fps_,c.world.entities().size(),live_->graphics->drawCalls(),updateMs_,renderMs_);

@@ -559,6 +559,8 @@ def _player(args, data, expected, script):
 def _run(args, data, script, expected):
     project, directory, binary, versions = _player(args, data, expected, script)
     proposal = args.action == "propose"
+    if expected is data:
+        script = {**script, "trackSessions": True}
     if proposal:
         # This single capture is created here, never supplied or named by a feedback document.
         script = {**script, "steps": [*script["steps"], {"op": "capture", "name": "proposal", "gameOnly": True}]}
@@ -571,6 +573,10 @@ def _run(args, data, script, expected):
                expected=versions["engine"], found=final.get("version"))
         _check(final.get("running") is True, "The player stopped before the input endpoint could be verified.",
                "anchor_mismatch")
+        if expected is data:
+            timeline = differences([s["ticks"] for s in data["history"]], report.get("sessionTicks"), 0, 4)
+            _check(timeline["ok"], "The replay changed scene at different cumulative ticks.",
+                   "anchor_mismatch", comparison=timeline)
         screenshot = None
         if proposal:
             raw = (Path(tmp) / "proposal.png").read_bytes()

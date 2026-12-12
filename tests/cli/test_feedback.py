@@ -68,7 +68,7 @@ class FeedbackTests(unittest.TestCase):
         self.store, self.file = self.root / "反馈", self.root / "浏览器下载 (2).json"
         self.project = self.root / "云项目"
         self.doc = example()
-        self.id = self.doc["id"]
+        self.feedback_id = self.doc["id"]
         self.file.write_bytes(json.dumps(self.doc, ensure_ascii=False, indent=3).encode() + b"\r\n")
         write_json(self.project / "game.json", {"id": "cloud", "width": 16, "height": 9})
         write_json(self.project / "scenes/main.json", {})
@@ -100,7 +100,7 @@ class FeedbackTests(unittest.TestCase):
             (out / "proposal.png").write_bytes(png(88))
             steps = steps[:-1]
         self.assertEqual(steps, self.doc["recording"]["steps"])
-        return {"ok": True, "final": self.final}
+        return {"ok": True, "final": self.final, "sessionTicks": [0, 3]}
 
     def cli(self, *args):
         parsed = self.parser.parse_args(["feedback", *map(str, args), "--store", str(self.store), "--json"])
@@ -130,6 +130,20 @@ class FeedbackTests(unittest.TestCase):
         file.write_bytes(b"constexpr int reward=3;\n")
         self.assertNotEqual(initial, hashes(self.project, ("src",), source=True))
 
+    def test_hash_batches_include_remainders_and_preserve_resource_bytes(self):
+        import hashlib
+        from tools.cli.identity import hashes
+        folder = self.project / "src"
+        folder.mkdir()
+        expected = {}
+        for number in range(67):
+            path = folder / (str(number) + (".cpp" if number % 2 else ".lua"))
+            raw = (str(number) + "\r\n").encode()
+            path.write_bytes(raw)
+            expected["src/" + path.name] = hashlib.sha256(
+                raw.replace(b"\r\n", b"\n") if number % 2 else raw).hexdigest()
+        self.assertEqual(hashes(self.project, ("src",), source=True), expected)
+
     def test_dimensions_marks_and_proposal_filename(self):
         self.assertEqual(feedback._fit([2140,1040], [1280,720]), [145,0,1849,1040])
         self.assertEqual(feedback._fit([5,5], [2,1]), [0,1,5,3])
@@ -152,11 +166,11 @@ class FeedbackTests(unittest.TestCase):
         self.assertEqual(self.cli("list", "--project", "cloud", "--status", "open")["count"], 1)
         self.assertEqual(self.cli("list", "--project", "other")["count"], 0)
         self.assertEqual(self.cli("list", "--status", "accepted")["count"], 0)
-        result = self.cli("show", self.id, "--select", "/note", "--select", "/selection/state/speed")
+        result = self.cli("show", self.feedback_id, "--select", "/note", "--select", "/selection/state/speed")
         self.assertEqual(result["selected"], {"/note": self.doc["note"], "/selection/state/speed": 8})
         self.assertNotIn("screenshot", json.dumps(result))
         self.assertEqual(self.cli("show", self.file)["recent"], self.doc["recent"])
-        self.reject("missing_field", self.cli, "show", self.id, "--select", "/missing")
+        self.reject("missing_field", self.cli, "show", self.feedback_id, "--select", "/missing")
         self.identify.assert_not_called()
         self.execute.assert_not_called()
 
@@ -174,7 +188,7 @@ class FeedbackTests(unittest.TestCase):
         self.cli("import", self.file)
         write_json(self.file, dict(self.doc, note="替换"))
         self.reject("feedback_conflict", self.cli, "import", self.file)
-        self.assertEqual((self.store / (self.id + feedback.SUFFIX)).read_bytes(), source)
+        self.assertEqual((self.store / (self.feedback_id + feedback.SUFFIX)).read_bytes(), source)
         (self.store / ("fb-" + "7"*24 + feedback.SUFFIX)).write_text("{}", encoding="utf-8")
         listing = self.cli("list")
         self.assertEqual(listing["count"], 1)
@@ -201,6 +215,17 @@ class FeedbackTests(unittest.TestCase):
         write_json(self.project / "game.json", {"id": "other"})
         self.reject("project_mismatch", self.play, self.file)
         self.build.assert_not_called()
+
+    def test_implicit_transition_checked_even_when_endpoint_and_count_match(self):
+        self.doc["history"].insert(1, dict(self.doc["history"][1], ticks=1))
+        self.doc["history"][-1]["generation"] = self.doc["anchor"]["generation"] = 3
+        self.final["generation"] = 3
+        write_json(self.file, self.doc)
+        self.execute.side_effect = None
+        self.execute.return_value = {"ok": True, "final": self.final, "sessionTicks": [0, 2, 3]}
+        self.reject("anchor_mismatch", self.play, self.file)
+        self.execute.return_value["sessionTicks"] = [0, 1, 3]
+        self.assertTrue(self.play(self.file)["reproduced"])
 
     def test_history_and_anchor_do_not_rely_on_scene_frame_alone(self):
         for field, value, code in [
@@ -252,10 +277,10 @@ class FeedbackTests(unittest.TestCase):
     def test_proposals_and_decisions_keep_a_single_lineage(self):
         original = self.file.read_bytes()
         self.cli("import", self.file)
-        self.reject("missing_revision", self.play, self.id, "--revision")
+        self.reject("missing_revision", self.play, self.feedback_id, "--revision")
         self.versions["scripts"]["assets/scripts/风.lua"] = "7"*64
         self.final["state"]["entities"]["pilot"]["speed"] = 6
-        proposal = self.cli("propose", self.id, "--project", self.project, "--note", "减速，试试首环", "-p", "web")
+        proposal = self.cli("propose", self.feedback_id, "--project", self.project, "--note", "减速，试试首环", "-p", "web")
         self.assertFalse(proposal["originalVerified"])
         self.assertTrue(proposal["versionChanged"])
         path = Path(proposal["file"])
@@ -265,8 +290,8 @@ class FeedbackTests(unittest.TestCase):
         self.assertEqual(packet["revision"]["screenshot"], embedded(88))
         self.assertNotIn("generation", packet["revision"]["snapshot"])
         self.assertEqual(self.cli("list", "--status", "proposed")["count"], 1)
-        self.reject("version_mismatch", self.play, self.id)
-        verified = self.play(self.id, "--revision")
+        self.reject("version_mismatch", self.play, self.feedback_id)
+        verified = self.play(self.feedback_id, "--revision")
         self.assertTrue(verified["reproduced"])
         self.assertEqual(verified["verifiedId"], proposal["revisionId"])
         for i, status in enumerate(("changes", "accepted"), 1):
@@ -276,10 +301,10 @@ class FeedbackTests(unittest.TestCase):
             write_json(incoming, packet)
             self.cli("import", incoming)
             self.assertEqual(self.cli("list", "--status", status)["count"], 1)
-        viewed = self.cli("show", self.id, "--out", self.root / "两版")
+        viewed = self.cli("show", self.feedback_id, "--out", self.root / "两版")
         self.assertEqual([row["status"] for row in viewed["timeline"]], ["open", "proposed", "changes", "accepted"])
         self.assertEqual((self.root / "两版/after.png").read_bytes(), png(88))
-        self.reject("exists", self.cli, "propose", self.id, "--project", self.project,
+        self.reject("exists", self.cli, "propose", self.feedback_id, "--project", self.project,
                     "--note", "修订", "--out", self.file)
         self.assertEqual(self.file.read_bytes(), original)
 
@@ -287,8 +312,8 @@ class FeedbackTests(unittest.TestCase):
         self.cli("import", self.file)
         self.final["state"]["entities"]["pilot"]["speed"] = 8.0
         self.final["playtest"] = {"paused": True}
-        self.assertTrue(self.play(self.id)["reproduced"])
-        info = self.cli("propose", self.id, "--project", self.project, "--note", "再试一次")
+        self.assertTrue(self.play(self.feedback_id)["reproduced"])
+        info = self.cli("propose", self.feedback_id, "--project", self.project, "--note", "再试一次")
         packet = json.loads(Path(info["file"]).read_bytes())
         self.assertNotIn("playtest", packet["revision"]["snapshot"])
         packet["snapshot"]["state"]["entities"]["pilot"]["speed"] = 8.0
@@ -306,15 +331,15 @@ class FeedbackTests(unittest.TestCase):
     def test_propose_new_file_and_changes_round_trip(self):
         self.cli("import", self.file)
         path = self.root / "自选输出.iffeedback.json"
-        result = self.cli("propose", self.id, "--project", self.project, "--out", path,
+        result = self.cli("propose", self.feedback_id, "--project", self.project, "--out", path,
                           "--note", "换一条路线")
         self.assertEqual(result["file"], str(path))
-        self.assertEqual(self.cli("show", self.id)["status"], "open")
+        self.assertEqual(self.cli("show", self.feedback_id)["status"], "open")
         self.assertEqual(self.cli("import", path)["status"], "proposed")
         self.assertEqual(self.play(path, "--revision")["verifiedId"], result["revisionId"])
-        self.reject("exists", self.cli, "propose", self.id, "--project", self.project,
+        self.reject("exists", self.cli, "propose", self.feedback_id, "--project", self.project,
                     "--out", path, "--note", "另一次")
-        self.reject("usage", self.cli, "propose", self.id, "--project", self.project, "--note", "  ")
+        self.reject("usage", self.cli, "propose", self.feedback_id, "--project", self.project, "--note", "  ")
 
     def test_changed_files_or_failed_player_do_not_report_success(self):
         self.verify_build.side_effect = [None, Problem("stale_build", "player changed during playback")]
@@ -341,12 +366,12 @@ class FeedbackTests(unittest.TestCase):
         # A standalone proposal may be imported later than the decision that contains it.
         os.utime(dc, (1_800_000_000, 1_800_000_000))
         os.utime(path, (1_800_000_005, 1_800_000_005))
-        self.assertEqual(self.cli("show", self.id)["status"], "changes")
+        self.assertEqual(self.cli("show", self.feedback_id)["status"], "changes")
         second = dict(first, revision=dict(first["revision"], id="rv-" + "f"*24, note="第二版"))
         write_json(incoming, second)
         rv = Path(self.cli("import", incoming)["importedFile"])
         os.utime(rv, (1_800_000_003, 1_800_000_003))
-        viewed = self.cli("show", self.id)
+        viewed = self.cli("show", self.feedback_id)
         self.assertEqual(viewed["status"], "proposed")
         self.assertEqual(viewed["revisionId"], second["revision"]["id"])
         self.assertEqual(viewed["timeline"][-1]["status"], "proposed")
