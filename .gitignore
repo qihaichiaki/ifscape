@@ -4,6 +4,8 @@
 /build/
 /dist/
 /out/
+# Persistent local player data. Preserve when cleaning a checkout.
+/userdata/
 # Local development evidence and independent reviews. Legacy evidence stays tracked.
 /reports/
 /reviews/
