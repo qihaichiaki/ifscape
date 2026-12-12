@@ -38,7 +38,7 @@ def inventory(folder: Path) -> dict[str, dict]:
     return result
 
 
-def _can_replace(folder: Path, archive: Path, manifest: Path, project: Project, platform: str) -> None:
+def _can_replace(folder: Path, archive: Path, manifest: Path, owner: str, platform: str) -> None:
     """Protect other projects and local edits without a destructive --force switch."""
     for path in (folder, archive, manifest):
         if path.is_symlink() or (path.exists() and is_link(path)):
@@ -46,7 +46,7 @@ def _can_replace(folder: Path, archive: Path, manifest: Path, project: Project, 
     if not (folder.exists() or archive.exists() or manifest.exists()):
         return
     previous = read_object(manifest) if manifest.is_file() else {}
-    if (previous.get("project") != project.id or previous.get("platform") != platform
+    if (previous.get("project") != owner or previous.get("platform") != platform
             or (archive.exists() and sha256(archive) != previous.get("sha256"))
             or (folder.exists() and inventory(folder) != previous.get("files"))):
         raise Problem("changed_package", f"Existing package in {folder.parent} is unmanaged or modified. Use --dest.")
@@ -70,14 +70,31 @@ def _archive(source: Path, archive: Path, files: dict) -> None:
 def package(project: Project, platform: str, binary: Path, dest: Path) -> dict:
     dest = dest.resolve()
     stem = f"{project.id}-{platform}"
-    folder, archive, manifest = (dest / (stem + ext) for ext in ("", ".zip", ".manifest.json"))
-    if dest.is_relative_to(binary) or project.path.is_relative_to(folder) or binary.is_relative_to(folder):
-        raise Problem("overlap", "Release output must not overlap build inputs.")
-    dest.mkdir(parents=True, exist_ok=True)
-    _can_replace(folder, archive, manifest, project, platform)
+    if project.path.is_relative_to(dest / stem):
+        raise Problem("overlap", "Release output must not overlap project inputs.")
     licenses = ROOT / "LICENSES"
     if not inventory(licenses):
         raise Problem("no_licenses", f"No license notices found in {licenses}.")
+
+    def notices(tree):
+        shutil.copytree(licenses, tree / "LICENSES", dirs_exist_ok=True)
+        readme = project.path / "README.md"
+        if readme.is_file() and not is_link(readme):
+            shutil.copyfile(readme, tree / "README.md")
+
+    return publish(project.id, platform, binary, dest, stem, notices)
+
+
+def publish(owner: str, platform: str, binary: Path, dest: Path, stem: str, prepare=None) -> dict:
+    """Install a complete local distribution only if earlier output is unchanged."""
+    dest, binary = dest.resolve(), binary.resolve()
+    if not stem or Path(stem).name != stem or stem in {".", ".."}:
+        raise Problem("bad_package", "Expected a single directory name.")
+    folder, archive, manifest = (dest / (stem + ext) for ext in ("", ".zip", ".manifest.json"))
+    if dest.is_relative_to(binary) or binary.is_relative_to(folder):
+        raise Problem("overlap", "Release output must not overlap build inputs.")
+    dest.mkdir(parents=True, exist_ok=True)
+    _can_replace(folder, archive, manifest, owner, platform)
     # Build in a private location first. Only replace artifacts with a matching inventory.
     with tempfile.TemporaryDirectory(prefix="ifscape-package-", dir=scratch_dir()) as temp:
         stage = Path(temp)
@@ -86,14 +103,12 @@ def package(project: Project, platform: str, binary: Path, dest: Path) -> dict:
             target = tree / name
             target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(binary / name, target)
-        shutil.copytree(licenses, tree / "LICENSES", dirs_exist_ok=True)
-        readme = project.path / "README.md"
-        if readme.is_file() and not is_link(readme):
-            shutil.copyfile(readme, tree / "README.md")
+        if prepare:
+            prepare(tree)
         files = inventory(tree)
         _archive(tree, stage / archive.name, files)
         info = {
-            "project": project.id, "platform": platform, "files": files,
+            "project": owner, "platform": platform, "files": files,
             "sha256": sha256(stage / archive.name), "bytes": (stage / archive.name).stat().st_size,
         }
         write_json(stage / manifest.name, info)
