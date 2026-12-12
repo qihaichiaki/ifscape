@@ -4,15 +4,21 @@
 #include "physics/physics.hpp"
 #include "timing.hpp"
 #include "recording.hpp"
+#include <array>
 #include <deque>
 
 namespace ifscape {
 struct Session {
-    Session(const Paths& paths,const Session* reuse)
-        : assets(reuse?reuse->assets:std::make_shared<Assets>(paths)),
+    Session(const Paths& paths,const Session* reuse,std::shared_ptr<Assets> documents)
+        : data(std::move(documents)), assets(reuse?reuse->assets:std::make_shared<Assets>(paths)),
           sound(*assets,reuse?&reuse->sound:nullptr), ctx(sound),
           graphics(reuse?reuse->graphics:nullptr) {}
-    std::shared_ptr<Assets> assets;
+    // Gameplay documents have a shorter lifetime than decoded media.
+    std::shared_ptr<Assets> data, assets;
+    Json preload;
+    using Bindings = std::set<std::array<std::string,4>>;
+    Bindings prepared;
+    size_t preparedFiles{}, preloadedClips{};
     Sound sound;
     Context ctx;
     Physics physics;
@@ -21,6 +27,7 @@ struct Session {
     std::string project,scene,nextScene;
     bool reload = false, quit = false, starting = true;
     std::map<std::string,Json> pendingSaves;
+    std::deque<std::string> pendingLogs, pendingWarnings;
 };
 
 class Runtime {
@@ -62,9 +69,10 @@ private:
     double updateMs_{}, renderMs_{}, fps_{}, sampleSeconds_{};
     uint64_t sampleFrames_{}, draws_{};
     uint32_t generation_{};
-    void replace(std::string scene,std::optional<uint32_t> seed,const Session* reuse);
+    void replace(std::string scene,std::optional<uint32_t> seed,const Session* reuse,Json* reload=nullptr);
     void finish(Session& session);
     void message(std::deque<std::string>& collection,std::string text);
+    void diagnostic(Session& session,bool warning,std::string text);
     void submit();
     void animate();
     Json benchmark(int frames,int warmup,bool render);

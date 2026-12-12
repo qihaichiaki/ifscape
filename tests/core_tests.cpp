@@ -15,6 +15,17 @@ struct Fixture : Game {
     void start(Context& c) override {
         c.state["seeded"]=c.random();
         c.state["phase"]="start";
+        if (c.config.contains("diagnostic")) {
+            c.log(c.config.at("diagnostic").get<std::string>());
+            c.warn("candidate");
+            c.load("../invalid");
+        }
+        if (c.config.contains("particle")) {
+            Particle p; p.texture=c.config.at("particle").get<std::string>();
+            c.emit(p);
+        }
+        if (c.config.contains("tuning")) c.state["tuning"]=c.readJson(c.config.at("tuning").get<std::string>());
+        if (c.config.contains("sound")) c.audio.play(c.config.at("sound").get<std::string>());
         if (c.world.name=="bad") {
             c.save("slot",9);
             c.quit();
@@ -33,6 +44,7 @@ struct Fixture : Game {
         if (c.world.name=="invalidAfterStart") {
             ++discarded;
             c.save("slot",77);
+            c.warn("discarded stop");
         }
         c.quit();
         c.scene("never.json");
@@ -92,6 +104,9 @@ void worldTests() {
     mesh.play("idle",false);
     check(!mesh.loop && mesh.time==0,"switch animation");
 }
+// 48 kHz mono PCM, four samples with alternating polarities.
+const Bytes sound = {'R','I','F','F',44,0,0,0,'W','A','V','E','f','m','t',' ',16,0,0,0,
+    1,0,1,0,128,187,0,0,0,119,1,0,2,0,16,0,'d','a','t','a',8,0,0,0,0,64,0,192,0,64,0,192};
 void assetTests() {
     const fs::path folder = pathFromUtf8(TEST_OUTPUT);
     const auto before = Assets::liveBytes();
@@ -120,9 +135,6 @@ void assetTests() {
         dry.save("slot",3); check(dry.load("slot",0)==3 && saves.load("slot",0)==2,"no mutation");
         rejects([&]{ dry.save("../slot",1); },"storage keys");
 
-        // 48 kHz mono PCM, four samples with alternating polarities.
-        const Bytes sound = {'R','I','F','F',44,0,0,0,'W','A','V','E','f','m','t',' ',16,0,0,0,
-            1,0,1,0,128,187,0,0,0,119,1,0,2,0,16,0,'d','a','t','a',8,0,0,0,0,64,0,192,0,64,0,192};
         writeBytes(folder/"ping.wav",sound);
         Sound audio(assets);
         audio.music("ping.wav",1,true); audio.volume(.5f);
@@ -255,6 +267,137 @@ void runtimeTests() {
     app.stop(); app.start();
     rejects([&]{ app.recording(); },"independent restart does not append to old recording");
     app.stop(); check(app.released()["liveBytes"]==0,"repeated teardown");
+}
+void dataReloadTests() {
+    const auto root=pathFromUtf8(TEST_OUTPUT)/"data-reload";
+    const auto manifest=root/"game.json", level=root/"scenes/main.json", tuning=root/"assets/tuning.JSON";
+    const auto image=root/"assets/blob.bin", extra=root/"assets/extra.json";
+    Json cfg=Json::parse(R"({"id":"demo","width":320,"height":180,"scene":"scenes/main.json",
+        "config":{"step":1,"tuning":"assets/tuning.JSON"},"preload":["assets/tuning.JSON","assets/blob.bin"]})");
+    Json scene=Json::parse(R"({"name":"old","entities":[{"id":"player"}]})");
+    writeJsonFile(manifest,cfg); writeJsonFile(level,scene);
+    writeJsonFile(tuning,1); writeJsonFile(extra,2); writeBytes(image,Bytes{1,2,3});
+    Runtime app({root},{},true);
+    app.start({},53);
+    check(app.inspect()["resources"]["count"]==4 && app.context().state["tuning"]==1,
+          "JSON preloads and readJson share one document");
+    check(app.context().readJson("assets/extra.json")==2,"cache optional JSON");
+    app.context().save("slot",7);
+    app.beginRecording();
+    app.control({{"op","pause"},{"value",true}});
+    const auto reload=[&]{return app.control({{"op","reloadData"}});};
+    const auto before=app.inspect();
+    writeBytes(tuning,Bytes{'{'});
+    auto bad=reload();
+    check(!bad["ok"].get<bool>() && bad["final"]["generation"]==before["generation"] &&
+          bad["final"]["resources"]==before["resources"] && app.context().readJson("assets/tuning.JSON")==1,
+          "invalid preloaded JSON keeps old data intact");
+    writeJsonFile(tuning,3); writeJsonFile(extra,4);
+    cfg["config"]["sound"]="assets/bad.wav"; cfg["config"]["diagnostic"]="failure";
+    writeBytes(root/"assets/bad.wav",Bytes{0}); writeJsonFile(manifest,cfg);
+    const auto prior=app.inspect()["resources"], counts=app.released();
+    bad=reload();
+    check(bad["ok"]==false && bad["reload"]["mode"]=="data" &&
+          bad["final"]["resources"]==prior && app.released()==counts,"discard media added by failed candidate");
+    check(bad["final"]["warnings"].empty() && bad["final"]["logs"].empty() &&
+          bad["reload"]["diagnostics"]["logs"]==Json::array({"failure"}) &&
+          bad["reload"]["diagnostics"]["warnings"].size()==2,"isolate failed start diagnostics");
+    cfg["config"].erase("sound"); cfg["config"]["step"]=7; writeJsonFile(manifest,cfg);
+    scene["name"]="invalidAfterStart"; writeJsonFile(level,scene);
+    bad=reload();
+    check(bad["ok"]==false && app.context().load("slot")==7 && app.released()==counts &&
+          app.recording()["steps"].empty(),"rejected data session discards saves, caches and reload event");
+    check(bad["final"]["warnings"].empty() && bad["reload"]["diagnostics"]["warnings"].back()=="discarded stop",
+          "candidate stop warnings are isolated");
+    cfg["config"]["diagnostic"]="success"; writeJsonFile(manifest,cfg);
+    scene["name"]="fixed"; writeJsonFile(level,scene);
+    const auto good=reload();
+    check(good["ok"]==true && good["reload"]["mode"]=="data" && good["reload"]["checkedFiles"]==1 &&
+          good["reload"]["checkedBytes"]==3 && good["final"]["generation"]==2 &&
+          good["final"]["paused"]==true && good["final"]["seed"]==53 && good["final"]["frame"]==0,
+          "reload retains pause and seed, replaces one generation without simulation");
+    check(app.context().world.name=="fixed" && app.context().state["tuning"]==3 &&
+          app.context().readJson("assets/extra.json")==4,"refresh scene, preloaded and later referenced JSON");
+    check(good["final"]["logs"]==Json::array({"success"}) && good["final"]["warnings"].size()==2,
+          "commit diagnostics once on successful replacement");
+    app.context().input.key("A",true); app.tick();
+    const auto trace=app.recording();
+    check(trace["steps"].at(0)["op"]=="reloadData" && trace["recordedTicks"]==1 &&
+          app.context().world.get("player").position.x==7,"new config effective on first tick");
+    const auto replay=app.replay(trace,root);
+    check(replay["ok"]==true && app.context().world.get("player").position.x==7,"replay data reload");
+    writeJsonFile(tuning,5); app.reset();
+    check(app.context().state["tuning"]==3,"reset uses approved data snapshot");
+    const auto time=fs::last_write_time(image);
+    writeBytes(image,Bytes{1,3,2}); fs::last_write_time(image,time);
+    const auto fresh=reload();
+    check(fresh["ok"]==true && fresh["reload"]["mode"]=="full" &&
+          fresh["reload"]["changedFile"]=="assets/blob.bin" && app.context().state["tuning"]==5,
+          "equal-size, equal-mtime media change forces full reload");
+    cfg["preload"]=Json::array(); writeJsonFile(manifest,cfg);
+    const auto removed=reload();
+    check(removed["ok"]==true && removed["reload"]["preloadChanged"]==true &&
+          !removed["final"]["resources"]["files"].contains("assets/blob.bin"),"removed preload evicts raw bytes");
+    app.stop();
+    check(Assets::liveBytes()==0 && Assets::liveFiles()==0 && Sound::liveDecodedBytes()==0,
+          "release all reload caches");
+}
+void mediaReloadTests() {
+    // No GL context is required to check how Runtime selects a renderer and
+    // tracks its raw dependencies. data_reload.py also uses both real GPUs.
+    struct Probe final : Graphics {
+        Assets& assets;
+        std::set<std::string> textures;
+        explicit Probe(Assets& source) : assets(source) {}
+        void prepare(const Context& c,const Json&) override {
+            for (const auto& p:c.particles)
+                if (textures.insert(p.texture).second) assets.bytes(p.texture);
+        }
+        void draw(const Context&,int,int,bool) override {}
+        Bytes capture() const override { return {}; }
+        Json stats() const override { return {{"textures",textures.size()}}; }
+        int drawCalls() const override { return 0; }
+    };
+    const auto root=pathFromUtf8(TEST_OUTPUT)/"media-reload", manifest=root/"game.json";
+    auto cfg=Json::parse(R"({"id":"demo","width":320,"height":180,"scene":"scenes/main.json",
+        "config":{"particle":"assets/a.png"},"preload":["assets/song.wav"]})");
+    writeJsonFile(manifest,cfg);
+    writeJsonFile(root/"scenes/main.json",Json::parse(R"({"name":"test","entities":[{"id":"player"}]})"));
+    for (const auto* name:{"a.png","b.png","c.png"}) writeBytes(root/"assets"/name,Bytes{1,2,3});
+    for (const auto* name:{"song.wav","start.wav","later.wav"}) writeBytes(root/"assets"/name,sound);
+    Runtime app({root},[](Assets& assets){ return std::make_unique<Probe>(assets); },true);
+    app.start();
+    const auto reload=[&]{writeJsonFile(manifest,cfg); return app.control({{"op","reloadData"}});};
+    const auto initial=app.inspect()["resources"];
+    cfg["config"]["particle"]="assets/absent.png";
+    const auto failed=reload();
+    check(failed["ok"]==false && failed["final"]["resources"]==initial,
+          "failed startup particle cannot mutate old renderer");
+    for (const auto* name:{"assets/b.png","assets/c.png","assets/a.png"}) {
+        cfg["config"]["particle"]=name;
+        const auto next=reload();
+        const auto& resources=next["final"]["resources"];
+        check(next["ok"]==true && next["reload"]["mode"]=="data" && next["reload"]["reusedGraphics"]==false &&
+              resources["count"]==4 && resources["files"].contains(name) && resources["files"].contains("assets/song.wav") &&
+              resources["gpu"]["textures"]==1,"replace startup texture without accumulating raw data or losing PCM input");
+    }
+    check(reload()["reload"]["reusedGraphics"]==true,"unchanged particle can reuse prepared renderer");
+    cfg["config"]["sound"]="assets/start.wav";
+    check(reload()["final"]["audio"]["clips"]==2,"play outside preload during startup");
+    cfg["config"]["sound"]="assets/later.wav";
+    const auto other=reload();
+    check(other["reload"]["dynamicMedia"]==true && other["reload"]["mode"]=="full" &&
+          other["final"]["audio"]["clips"]==2 && !other["final"]["resources"]["files"].contains("assets/start.wav"),
+          "discard no longer referenced startup audio");
+    cfg["config"].erase("sound");
+    check(reload()["final"]["audio"]["clips"]==1,"release non-preloaded audio on reload");
+    app.context().audio.play("assets/later.wav");
+    app.reset();
+    const auto clean=reload();
+    check(clean["reload"]["dynamicMedia"]==true && clean["final"]["audio"]["clips"]==1,
+          "reset cannot make lazily loaded audio permanent");
+    app.stop();
+    check(Assets::liveBytes()==0 && Sound::liveDecodedBytes()==0,"release media after switching dependencies");
 }
 void physicsTests() {
     Physics physics;
@@ -448,7 +591,7 @@ void interactionTests() {
 int main() {
     try {
         worldTests(); interactionTests(); physicsTests(); sleepingBodyTests(); bodyReplacementTests();
-        assetTests(); runtimeTests();
+        assetTests(); runtimeTests(); dataReloadTests(); mediaReloadTests();
         std::cout << Json{{"ok",true},{"checks",checks}}.dump() << '\n';
         return 0;
     } catch (const std::exception& e) {

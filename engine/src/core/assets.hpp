@@ -20,7 +20,7 @@ struct Paths {
     fs::path project; // development mount
     fs::path engine;  // development shader mount
     fs::path saves;
-    fs::path resolve(std::string_view relative) const;
+    fs::path resolve(std::string_view relative,bool exact=false) const;
 };
 
 class Assets {
@@ -32,7 +32,23 @@ public:
     const Bytes& bytes(const std::string& name);
     std::string text(const std::string& name);
     Json json(const std::string& name);
-    Json stats() const;
+    Json stats(const Assets* data=nullptr) const;
+    size_t count() const { return cache_.size(); }
+    bool unchanged(Json& report) const;
+    // Reused media are immutable. A rejected candidate may only have added
+    // cache entries, never changed a file already held by the active player.
+    class Trial {
+    public:
+        explicit Trial(Assets& assets);
+        ~Trial();
+        Trial(const Trial&) = delete;
+        Trial& operator=(const Trial&) = delete;
+        void commit(bool rebuilt);
+    private:
+        Assets* owner_;
+        uint64_t hits_;
+        std::set<std::string> existing_, used_;
+    };
     const Paths& paths() const { return paths_; }
     void clear();
     static uint64_t liveBytes();
@@ -40,6 +56,8 @@ public:
 private:
     Paths paths_;
     std::map<std::string,Bytes> cache_;
+    std::set<std::string>* tracking_=nullptr;
+    void retain(const std::set<std::string>& names);
     uint64_t hits_ = 0, size_ = 0;
 };
 

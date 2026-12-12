@@ -28,7 +28,7 @@ try {
 
 在 `live --start` 或交互式 Windows `run` 后加 `--record reports/local/play.json`。从第零帧开始录制，正常退出时写入未占用的新 JSON 路径。Web 交互页用 `?record=1`，F9 下载，或读取 `window.ifscape.recording()`。`?test=1` 优先于录制模式。两端录制时都使用空的隔离存档，不写入个人进度。
 
-文件含初始场景、种子、`recordedWith`、累计 `recordedTicks` 和 `steps`。只记录传给游戏的输入，包括同一帧内的多次指针移动、滚轮和失焦清空。连续逻辑帧折叠为 `advance`。调试暂停期间的墙钟等待、查询、截图、断言及结束命令不会成为游戏输入。显式控制中的 `set`、`scene`、`reset` 和 `reload` 会保留。重置后当前帧号可能小于累计帧数。录制保存在内存中，长时间游玩应分段录制。
+文件含初始场景、种子、`recordedWith`、累计 `recordedTicks` 和 `steps`。只记录传给游戏的输入，包括同一帧内的多次指针移动、滚轮和失焦清空。连续逻辑帧折叠为 `advance`。调试暂停期间的墙钟等待、查询、截图、断言及结束命令不会成为游戏输入。显式控制中的 `set`、`scene`、`reset`、`reload` 和 `reloadData` 会保留。重置后当前帧号可能小于累计帧数。录制保存在内存中，长时间游玩应分段录制。
 
 复现时要使用相同的代码和资源。热替换的文件内容、渲染刷新率、音频采样时刻和操作系统状态不会写进回放。玩家自定义输入可能带有个人信息，共享前请检查文件。
 
@@ -52,6 +52,14 @@ console.log(api.stop())
 `control` 保持会话，`run({seed,steps})` 从头执行脚本。测试模式下 `run` 返回后已释放资源，应读取 `report.final`。再次调用 `inspect` 或 `control` 会启动新会话。静态文件放在当前浏览器内的虚拟文件系统中。`patch` 只替换已存在的 game.json、场景、资源或着色器，参数可为对象、字符串或 Uint8Array。若载入失败，检查返回的 errors。页面刷新会恢复发布目录的内容。
 
 ## 热重载与诊断
+
+修改参数、场景或其他数据文件时，可在已暂停的开发玩家运行以下命令。成功后检查 `reload.accepted`、`reload.mode` 和 `final.generation`。这条命令自身不走逻辑步，保持种子、当前场景路径和暂停状态，重建场景到第 0 帧。未通过预检时，原会话可继续。
+
+```powershell
+'{"steps":[{"op":"reloadData"}]}' | python ifscape.py live tide --script - --select /frame --select /generation --json
+```
+
+Web 可使用 `await ifscape.refresh()` 拉取当前服务器的整个 `game.data`，也可调用 `ifscape.patchFiles({'game.json':cfg,'scenes/sea.json':scene},'reloadData')` 在内存中一次试改多个已存在文件。两种方式在候选失败时均还原原文件。页面刷新后按已构建的资源启动，内存试改随之消失。`refresh('reload')` 强制全量重载。`patch` 与 `patchFiles` 默认全量重载。
 
 以 Windows 开发玩家修改 `game.json` 的配置、场景材质、PNG、WAV、GLB 或 `engine/assets/shaders` 为例，保存后按 F5，或发送 `{"op":"reload"}`。成功后重新执行启动逻辑，场景帧号归零，`generation` 递增。加载失败会保留上一场景。可用 `{"op":"set","path":"/config/speed","value":400}` 在不中断场景的情况下调整每帧读取的数值。游戏在 start 里已复制到成员的参数，要用重载。
 

@@ -7,7 +7,7 @@ import sys
 import time
 import uuid
 
-from .project import Project, Problem, ROOT, build, parse_object, read_object, recording_path, write_json
+from .project import Project, Problem, ROOT, build, check_id, parse_object, read_object, recording_path, write_json
 from .replay import lookup, validate_replay
 
 
@@ -89,6 +89,35 @@ def steps_for(args,project):
     return steps
 
 
+def current_project(args):
+    """Locate a live player even while game.json is invalid or being replaced."""
+    if not args.start:
+        source = Project.locate(args.directory)
+        candidates = ([Path(args.build_dir).expanduser().resolve()] if args.build_dir else
+                      (p.parent for p in (ROOT / "build").glob("*/windows/.ifscape-source.json")))
+        matches = []
+        for directory in candidates:
+            try:
+                owner = read_object(directory / ".ifscape-source.json")
+                if (owner.get("platform") != "windows" or not isinstance(owner.get("project"), str)
+                        or Path(owner["project"]) != source):
+                    continue
+                name = check_id(owner.get("id"))
+                project = Project(source, {"id":name})
+                if directory != project.build_dir("windows", args.build_dir):
+                    continue
+                current = read_object(directory / "live/current.json")
+                if alive(current.get("pid")):
+                    matches.append(project)
+            except (OSError, Problem):
+                continue
+        if len(matches) > 1:
+            raise Problem("ambiguous_live", "Multiple live builds for this project. Specify --build-dir.")
+        if matches:
+            return matches[0]
+    return Project.load(args.directory)
+
+
 def control(args):
     if sys.platform!="win32":
         raise Problem("unsupported","The live player currently runs on Windows.")
@@ -96,7 +125,7 @@ def control(args):
         raise Problem("usage","Use --record only with --start.")
     if not (0<args.timeout<86400) or ((args.hidden or args.paused or args.no_build) and not args.start):
         raise Problem("usage","Check --timeout. Use --hidden, --paused and --no-build only with --start.")
-    project=Project.load(args.directory)
+    project=current_project(args)
     steps=steps_for(args,project)
     directory=project.build_dir("windows",args.build_dir)
     sessions=directory/"live"
@@ -143,6 +172,15 @@ def control(args):
     response.unlink()
     result.update(record,project=project.id)
     if args.close:
+        if not result.get("ok") and result.get("final", {}).get("running"):
+            # Batch processing stops at the first rejected command, before quit.
+            key = uuid.uuid4().hex
+            pending = folder / (key + ".writing")
+            write_json(pending, {"op":"quit"})
+            pending.replace(folder / (key + ".request"))
+            reply = folder / (key + ".response")
+            wait_for(folder, reply, deadline, record["pid"])
+            reply.unlink()
         result["released"]=wait_for(folder,folder/"stopped.json",deadline,record["pid"])
         # Ensure a build launched immediately after --close can replace the executable.
         while alive(record["pid"]):

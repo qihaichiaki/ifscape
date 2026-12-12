@@ -18,9 +18,9 @@ from tools.cli.project import read_object, parse_object, scratch_dir, write_json
 from tools.toolchain import SDK
 
 
-def old_sources(root):
+def old_sources(root, tag):
     archive = root / "base.zip"
-    revision = subprocess.check_output(["git", "rev-parse", "v0.1.0^{commit}"], cwd=ROOT, text=True).strip()
+    revision = subprocess.check_output(["git", "rev-parse", tag + "^{commit}"], cwd=ROOT, text=True).strip()
     subprocess.run(["git", "archive", "--format=zip", "--output", archive, revision, "--",
                     "CMakeLists.txt", "ifscape.py", "cmake", "engine", "tools", "templates",
                     "third_party", "LICENSES"], cwd=ROOT, check=True)
@@ -37,7 +37,7 @@ def cmake_home(directory):
     raise ValueError("Missing CMake home directory")
 
 
-def test(platform, project, temp, jobs, env):
+def test(platform, project, temp, jobs, env, previous):
     old = temp / "old"
     build = temp / platform
     common = [project, "-p", platform, "--build-dir", build]
@@ -59,7 +59,7 @@ def test(platform, project, temp, jobs, env):
         return state
 
     require(cli(old, "build", "--jobs", jobs)["ok"] and cmake_home(build) == old, "Original build")
-    before = play(old, "before", "0.1.0")
+    before = play(old, "before", previous)
     marker = build / "retained.txt"
     marker.write_bytes(b"retained")
     stale = temp / (platform + "-stale.json")
@@ -82,6 +82,7 @@ def main():
     parser.add_argument("--project", type=Path, required=True)
     parser.add_argument("--reports", type=Path, default=ROOT / "reports/local/upgrade")
     parser.add_argument("--jobs", type=int, default=6)
+    parser.add_argument("--previous", choices=("0.1.0", "0.1.1", "0.1.2"), default="0.1.0")
     args = parser.parse_args()
     require(not args.reports.resolve().is_relative_to(args.project.resolve()), "Reports must be outside the game")
     original = files(args.project)
@@ -91,12 +92,12 @@ def main():
         project = temp / "LumenRelay"
         shutil.copytree(args.project, project, ignore=shutil.ignore_patterns(*IGNORE))
         require(original == files(project), "Different game input")
-        result["previousRevision"] = old_sources(temp)
+        result["previousRevision"] = old_sources(temp, "v" + args.previous)
         sdk = Path(os.environ.get("IFSCAPE_EMSDK", SDK))
         env = dict(os.environ, PYTHONPATH=str(ROOT / ".tools/python"), IFSCAPE_EMSDK=str(sdk),
                    TMPDIR=raw, TMP=raw, TEMP=raw, PYTHONUTF8="1", PYTHONDONTWRITEBYTECODE="1")
         for platform in PLATFORMS:
-            result["platforms"][platform] = test(platform, project, temp, str(args.jobs), env)
+            result["platforms"][platform] = test(platform, project, temp, str(args.jobs), env, args.previous)
             print(platform, "same-directory migration and journey passed", flush=True)
         result["sourceUnchanged"] = files(args.project) == files(project) == original
         require(result["sourceUnchanged"], "Upgrade changed source files")

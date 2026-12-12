@@ -48,6 +48,9 @@ python ifscape.py test "D:\games\灯塔 01" --platform web --json
 - 默认 `--platform windows`，另可选 `--platform web`。两个目标共用数据和 C++ 代码，分别写到 `build/<id>/<platform>/bin`。
 - 运行、回放、截图和打包会先增量构建。`--no-build` 直接复用已生成的二进制和暂存数据。改了资源后应重新构建，再用脚本验证。遇到 `stale_build` 时去掉 `--no-build`，在同一目录正常构建。检测到引擎换版或移动时会刷新已确认归属的 CMake 缓存，CMake 3.24 以前可改用空的 `--build-dir`。同一引擎版本内 `--no-build` 不检查源码新旧。原生交互 `run` 直接读取项目目录与引擎资源，开发中可按 F5 重载。
 - `--jobs N` 限制编译并行度。`--build-dir DIR` 指定独立构建目录。`--clean` 仅重建归属当前项目和平台的构建目录。来源标记与项目不符时，请选择另一空目录。
+- 普通日常目录共享 `build/.engine/<平台>/`。非默认目录和 `--clean` 建立独立缓存，便于对照。一次干净重建后该目录沿用自己的副本。相同平台并行验证请分配独立目录，避免同时更新同一套库。
+- `build --json` 的 `work` 记录本轮工作。`engine` 是共享引擎检查，仅在使用时出现。`targets` 给出目标对象数、库和链接产物。`resources` 给出复制、删除数量，字形重扫及图集生成情况，`dataPacked` 表示是否重写 Web 资源包。长文件列表仅列前 20 项。内部阶段计时不含 Python 启动和退出，完整计时见[复测方法](ITERATION.md)。
+- Web 资源调整后执行 `build <项目> -p web`，保持原 HTTP 服务器运行，在原页面调用 `await ifscape.refresh()`。只改 JSON、纹理或字形时无需重新链接 Wasm。修改网页外壳、程序或设计窗口尺寸后请刷新整个页面。
 - `run --platform web` 用可用端口启动本机 HTTP 并打开浏览器。加 `--no-open --port 8080` 可固定端口并自行打开页面。按 Ctrl+C 停止，或用 `--serve-seconds 30` 限时运行。
 - Web 回放使用 Playwright 和本地 Chrome 或 Edge。可用进程环境变量 `IFSCAPE_BROWSER` 指定 Chromium 可执行文件。普通玩家打开静态 Web 包无需 Playwright。
 

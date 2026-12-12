@@ -61,7 +61,7 @@ void writeJsonFile(const fs::path& path,const Json& value) {
     const auto text = value.dump(2)+"\n";
     writeBytes(path,{reinterpret_cast<const uint8_t*>(text.data()),text.size()});
 }
-fs::path Paths::resolve(std::string_view relative) const {
+fs::path Paths::resolve(std::string_view relative,[[maybe_unused]] bool exact) const {
     if (relative.empty() || relative[0]=='/' || relative.find_first_of(":\\")!=std::string_view::npos ||
         relative.find('\0')!=std::string_view::npos)
         throw std::invalid_argument("expected relative resource path: "+std::string(relative));
@@ -78,6 +78,10 @@ fs::path Paths::resolve(std::string_view relative) const {
     const auto resolved = fs::weakly_canonical(file);
     const auto rel = resolved.lexically_relative(base);
     if (rel.empty() || *rel.begin()=="..") throw std::invalid_argument("resource outside root: "+utf8(file));
+    // NTFS accepts old spellings after a case-only rename. Such a cache key
+    // cannot prove identity with a Web mount, even if the bytes still match.
+    if (exact && rel.generic_u8string()!=path.generic_u8string())
+        throw std::invalid_argument("resource spelling changed: "+utf8(file));
 #endif
     return file;
 }
@@ -91,6 +95,7 @@ void Assets::clear() {
 uint64_t Assets::liveBytes() { return totalBytes; }
 uint64_t Assets::liveFiles() { return totalFiles; }
 const Bytes& Assets::bytes(const std::string& name) {
+    if (tracking_) tracking_->insert(name);
     const auto found = cache_.find(name);
     if (found!=cache_.end()) { ++hits_; return found->second; }
     auto data = readBytes(paths_.resolve(name));
@@ -116,10 +121,67 @@ Json Assets::json(const std::string& name) {
         throw;
     }
 }
-Json Assets::stats() const {
+Json Assets::stats(const Assets* data) const {
     Json files = Json::object();
-    for (const auto& [name,data] : cache_) files[name] = data.size();
-    return {{"count",cache_.size()},{"bytes",size_},{"hits",hits_},{"files",std::move(files)}};
+    for (const auto& [name,bytes] : cache_) files[name] = bytes.size();
+    uint64_t size=size_, hits=hits_;
+    if (data) {
+        hits+=data->hits_;
+        for (const auto& [name,bytes] : data->cache_) {
+            if (!files.contains(name)) size+=bytes.size();
+            files[name]=bytes.size();
+        }
+    }
+    return {{"count",files.size()},{"bytes",size},{"hits",hits},{"files",std::move(files)}};
+}
+bool Assets::unchanged(Json& report) const {
+    // Use the actual bytes, including shader sources, font metrics and files
+    // referenced by glTF. Size, mtime and an extension whitelist are insufficient.
+    uint64_t checkedFiles=0, checkedBytes=0;
+    for (const auto& [name,bytes] : cache_) {
+        try {
+            if (readBytes(paths_.resolve(name,true))==bytes) {
+                ++checkedFiles;
+                checkedBytes+=bytes.size();
+                continue;
+            }
+        } catch (const std::exception&) {
+            // A removed resource might no longer be referenced. Let a fresh
+            // session decide whether it is required and produce diagnostics.
+        }
+        report["changedFile"]=name;
+        break;
+    }
+    report["checkedFiles"]=checkedFiles;
+    report["checkedBytes"]=checkedBytes;
+    return checkedFiles==cache_.size();
+}
+Assets::Trial::Trial(Assets& assets) : owner_(&assets), hits_(assets.hits_) {
+    if (assets.tracking_) throw std::logic_error("nested media reload");
+    for (const auto& item:assets.cache_) existing_.insert(item.first);
+    owner_->tracking_=&used_;
+}
+void Assets::Trial::commit(bool rebuilt) {
+    // A fresh renderer enumerated every dependency, including glTF sidecars.
+    // A shared renderer served GPU cache hits without consulting the raw files.
+    owner_->tracking_=nullptr;
+    if (rebuilt) owner_->retain(used_);
+    owner_=nullptr;
+}
+Assets::Trial::~Trial() {
+    if (!owner_) return;
+    owner_->tracking_=nullptr;
+    owner_->hits_=hits_;
+    owner_->retain(existing_);
+}
+void Assets::retain(const std::set<std::string>& names) {
+    std::erase_if(cache_,[&](const auto& item) {
+        if (names.contains(item.first)) return false;
+        size_-=item.second.size();
+        totalBytes-=item.second.size();
+        --totalFiles;
+        return true;
+    });
 }
 
 void Saves::configure(fs::path root,std::string project) {

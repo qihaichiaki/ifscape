@@ -29,9 +29,9 @@ def programs(project, reference):
         yield name, read_object(reference / "lumen" / (name + ".json"))
 
 
-def compare_run(project, platform, bins, script, tmp, threshold):
+def compare_run(project, platform, bins, script, tmp, threshold, previous):
     old, new = [run(project, platform, path, script, tmp / name) for name, path in bins.items()]
-    require(old["version"] == "0.1.0" and new["version"] == VERSION, "Incorrect comparison versions")
+    require(old["version"] == previous and new["version"] == VERSION, "Incorrect comparison versions")
     a, b = simulation(old), simulation(new)
     result = differences(a, b, 0, 5)
     require(result["ok"], result)
@@ -57,8 +57,9 @@ def main():
     parser.add_argument("--review", type=Path, required=True)
     parser.add_argument("--reports", type=Path, default=ROOT / "reports/local/upgrade")
     parser.add_argument("--mean-rgb", type=float, default=.001)
+    parser.add_argument("--previous", choices=("0.1.0", "0.1.1"), default="0.1.0")
     args = parser.parse_args()
-    results = {"version": VERSION, "previous": "0.1.0", "startedUtc": now(), "players": {},
+    results = {"version": VERSION, "previous": args.previous, "startedUtc": now(), "players": {},
                "ignored": [*OBSERVATIONS, "generation", "version"], "sameHostMeanRGBLimit": args.mean_rgb}
     with tempfile.TemporaryDirectory(prefix="upgrade-", dir=scratch_dir()) as raw:
         tmp = Path(raw)
@@ -72,7 +73,8 @@ def main():
                 info = results["players"][player] = {"previous": extract(before, player, bins["previous"]),
                     "current": extract(args.dist, player, bins["current"]), "cases": {}}
                 for label, script in programs(project, args.review):
-                    info["cases"][label] = compare_run(project, platform, bins, script, tmp / "screens", args.mean_rgb)
+                    info["cases"][label] = compare_run(project, platform, bins, script, tmp / "screens",
+                                                       args.mean_rgb, args.previous)
                 print(player, len(info["cases"]), "paired routes passed", flush=True)
     results["finishedUtc"] = now()
     write_json(args.reports / "upgrade-parity.json", results)

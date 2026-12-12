@@ -80,6 +80,8 @@ def check_live(game, root, template, out, shared):
     client = ["live", game.path, "--build-dir", root / "build"]
     opening = cli(*client, "--start", "--hidden", "--paused", "--record", trace,
                   "--no-build", "--select", "/frame")
+    manifest = game.path / "game.json"
+    source_bytes = manifest.read_bytes()
     try:
         require(opening["selected"]["/frame"] == 0, opening)
         script, expected = action(template)
@@ -90,8 +92,17 @@ def check_live(game, root, template, out, shared):
         pointers = [item for key in expected for item in ("--select", key)]
         run = cli(*client, "--script", "-", *pointers, stdin=json.dumps({"steps": steps}))
         require(run["selected"] == expected, run)
+        manifest.write_bytes(b"{")
+        held = cli(*client, "--op", '{"op":"reloadData"}', expected=1)
+        require(held["final"]["frame"] == expected["/frame"] and held["errors"], held)
+        # A failed link should still allow the existing process to close.
+        (root / "build/.ifscape-incomplete").write_text("interrupted", encoding="ascii")
+        require(cli(*client, "--select", "/frame")["selected"]["/frame"] == expected["/frame"], "incomplete")
     finally:
-        closing = cli(*client, "--close")
+        try:
+            closing = cli(*client, "--close")
+        finally:
+            manifest.write_bytes(source_bytes)
     require(not any(closing["released"][key] for key in
                     ("liveBytes", "liveFiles", "decodedBytes", "gpuObjects", "sessionActive")), closing["released"])
     # This game was created in our disposable test directory. Force an immediate

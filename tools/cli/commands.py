@@ -9,7 +9,7 @@ import time
 import webbrowser
 
 from .package import package
-from .project import ROOT, Problem, Project, build, new_project, projects, recording_path, write_json
+from .project import ROOT, Problem, Project, build, new_project, projects, read_object, recording_path, write_json
 from .replay import compose, lookup, needs_render
 from .runner import capture_paths, check_outputs, execute
 from .validate import validate
@@ -176,7 +176,8 @@ def dispatch(args, emit):
                    jobs=args.jobs, tests=tests)
     base = {"project": project.id, "platform": args.platform}
     if args.command == "build":
-        return {**base, "buildDir": str(directory), "bin": str(binary), "coreTestsRun": tests}
+        return {**base, "buildDir": str(directory), "bin": str(binary), "coreTestsRun": tests,
+                "work": None if args.no_build else read_object(directory / ".ifscape-work.json")}
     if args.command == "package":
         return package(project, args.platform, binary, Path(args.dest).expanduser())
     if interactive:

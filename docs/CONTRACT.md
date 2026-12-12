@@ -90,7 +90,9 @@ id 匹配 [a-z][a-z0-9_]{0,47}。宽高为设计尺寸。config、preload、seed
 
 仅 steps 必需。op 还支持 tap（key，按一帧并释放再一帧共两帧）、reload、scene（path，重启并清空输入）、set（path 为 /config/xxx 或 /state/xxx JSON Pointer，value）、benchmark（frames，warmup，render 布尔值）。advance 在 pause 时不前进。step 忽略 pause。reset 保留脚本种子。assert 使用 JSON Pointer，支持 eq/ne/gt/gte/lt/lte/exists 或 near 配合 tolerance。检验失败 ok=false，进程退出码非零。无窗口脚本禁止 capture 或 render=true。capture name 是文件主名，限英文数字下划线连字符。同一批次忽略大小写后须唯一，禁用 Windows 保留名。CLI 在执行前检查报告、回放源和全部截图的最终路径，冲突返回 `overlap`。回放就是再次运行同一文件。无需截图的通关用例建议独立存放。
 
-`clear` 用于窗口失焦，清除按键、按钮及帧内滚动与移动，保留指针坐标。`reset` 重建本场游戏及物理世界，复用已载入的数据、解码和 GPU 资源。天空与阴影由当前世界中是否存在 mesh 组件决定。仅隐藏网格仍保留三维环境，移除最后一个网格后下一次绘制即跳过该阶段。`reload` 重新读取工程、场景、资源和着色器，成功后才替换原会话。交互时也可按 F5。二者都保留调试暂停状态。`scene` 切换到指定场景文件。每次成功建立新会话，`/generation` 增一，同页再次运行回放也会变化。比较模拟结果可用 `compare --simulation`，检查回退与重载应保留默认比较。`set` 在启动之后执行，对启动时已复制的数值需要修改源数据再重载。
+`clear` 用于窗口失焦，清除按键、按钮及帧内滚动与移动，保留指针坐标。`reset` 重建本场游戏及物理世界，复用已载入的数据、解码和 GPU 资源。天空与阴影由当前世界中是否存在 mesh 组件决定。仅隐藏网格仍保留三维环境，移除最后一个网格后下一次绘制即跳过该阶段。`reload` 重新读取工程、场景、资源和着色器，成功后才替换原会话。交互时也可按 F5。`reloadData` 重读数据，检查当前预加载列表与已使用的媒体内容，媒体变化时自动改用全量加载。两种重载都从当前场景的第 0 帧重新开始，保留种子与调试暂停状态，清空输入。控制回复 `reload` 中的 `mode`、`reusedGraphics`、`reusedClips` 和 `elapsedMs` 可用于定位工作量。
+
+`scene` 切换到指定场景文件。每次成功建立新会话，`/generation` 增一，同页再次运行回放也会变化。比较模拟结果可用 `compare --simulation`，检查回退与重载应保留默认比较。`set` 在启动之后执行，对启动时已复制的数值需要修改源数据再重载。
 
 Windows 启动参数 `--script FILE --report FILE --out DIR [--headless]`，不传脚本则正常游玩。直接调用 EXE 时，回放源、报告与截图须为不同文件。输入读取或文件预检失败返回 2，诊断进入标准错误，避免把错误报告写到冲突位置。Web 在静态页面加载就绪后暴露 `window.ifscape.run(script)` 和 `window.ifscape.inspect()`（同步返回普通对象），URL 加 ?test=1 阻止自动推进帧。报告顶层 `{ok,version,assertions:[],snapshots:[],captures:[],errors:[],final:{...},benchmark?:{...}}`。capture 项含 name、frame、file（Web 为 dataUrl）。final 和 snapshot.state 的结构统一，示例见下。state 是游戏 ctx.state，entities 键是稳定 id。时间单位秒、性能毫秒。离线玩家退出时的 `released` 记录 `liveFiles`、`liveBytes`、`decodedBytes`、`gpuObjects` 和 `sessionActive`。更多命令见 [实时调试与录制](LIVE.md)。
 

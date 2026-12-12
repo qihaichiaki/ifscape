@@ -4,11 +4,8 @@ from __future__ import annotations
 
 import json
 import math
-import os
 from pathlib import Path
 import re
-import subprocess
-import sys
 import tempfile
 from dataclasses import dataclass
 
@@ -104,14 +101,18 @@ class Project:
     def id(self) -> str:
         return self.game["id"]
 
-    @classmethod
-    def load(cls, arg: str | None) -> Project:
+    @staticmethod
+    def locate(arg: str | None) -> Path:
         path = Path(arg or ".").expanduser()
         if arg and ID.fullmatch(arg) and not (path / "game.json").is_file():
             path = ROOT / "games" / arg
         if path.name == "game.json" and path.is_file():
             path = path.parent
-        path = path.resolve()
+        return path.resolve()
+
+    @classmethod
+    def load(cls, arg: str | None) -> Project:
+        path = cls.locate(arg)
         if not (path / "game.json").is_file():
             raise Problem("no_project", f"Missing {path / 'game.json'}. Use a project path or an id from 'ifscape list'.")
         game = read_object(path / "game.json")
@@ -168,23 +169,8 @@ def projects() -> dict:
 def build(project: Project, platform: str, directory: Path, *, clean: bool, no_build: bool, quiet: bool,
           jobs: int | None = None, tests: bool = False, existing_session: bool = False) -> Path:
     if not no_build:
-        command = [
-            sys.executable, str(ROOT / "tools" / "build.py"), "--project", str(project.path),
-            "--platform", platform, "--build-dir", str(directory),
-        ]
-        if clean:
-            command.append("--clean")
-        if jobs is not None:
-            command.extend(["--jobs", str(jobs)])
-        if tests:
-            command.append("--tests")
-        result = subprocess.run(
-            command, cwd=ROOT, stdout=subprocess.PIPE if quiet else sys.stderr, stderr=subprocess.STDOUT,
-            env={**os.environ, "PYTHONUTF8": "1"},
-        )
-        if result.returncode:
-            log = (result.stdout or b"").decode("utf-8", "replace")
-            raise Problem("build_failed", f"Build exited with code {result.returncode}", log=log[-8000:])
+        from tools.build import build_project
+        build_project(project, directory, platform, jobs=jobs, clean=clean, tests=tests, quiet=quiet)
     marker = directory / ".ifscape-source.json"
     if not marker.is_file():
         raise Problem("missing_build", f"No build marker in {directory}. Run 'ifscape build' first.")
@@ -193,11 +179,15 @@ def build(project: Project, platform: str, directory: Path, *, clean: bool, no_b
             or source.get("platform") != platform
             or source.get("id") != project.id):
         raise Problem("wrong_build", f"{directory} does not belong to this project and platform.")
+    if existing_session and no_build:
+        # An already running player only needs its original, owned mailbox.
+        # A failed re-link or an interrupted build must not prevent shutdown.
+        return directory / "bin"
     if (directory / ".ifscape-incomplete").exists():
         raise Problem("incomplete_build", f"Build in progress or interrupted at {directory}. Wait or rebuild first.")
     stamp = directory / ".ifscape-version"
     previous = stamp.read_text(encoding="utf-8").strip() if stamp.is_file() else None
-    if previous != VERSION and not existing_session:
+    if previous != VERSION:
         raise Problem("stale_build", f"Build predates this engine. Build again without --no-build: {directory}",
                       expected=VERSION, found=previous)
     folder = directory / "bin"

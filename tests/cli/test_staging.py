@@ -1,15 +1,16 @@
 """Asset staging has to preserve spelling on both native and Web hosts."""
 import os
+import hashlib
+import json
+import struct
 from pathlib import Path
-import sys
 import tempfile
 import unittest
 
 from tools.cli.project import ROOT, VERSION, Project, new_project, scratch_dir
 from tools.cli.validate import validate
 
-sys.path.insert(0, str(ROOT / "tools"))
-from build import needs_reconfigure, stage
+from tools.build import needs_reconfigure, stage
 
 
 class StagingTests(unittest.TestCase):
@@ -90,6 +91,63 @@ class StagingTests(unittest.TestCase):
             path.write_bytes(encoded[:7])
             self.sync("web")
             self.assertEqual(path.read_bytes(), encoded)
+        metrics = data / "engine/font.json"
+        changed = json.loads(metrics.read_bytes())
+        changed["baseline"] = 123
+        metrics.write_text(json.dumps(changed), encoding="utf-8")
+        self.sync("web")
+        self.assertNotEqual(json.loads(metrics.read_bytes())["baseline"], 123)
+
+    def test_glyph_dependencies_and_corrupt_index(self):
+        data = self.sync("windows")
+        build = self.root / "windows"
+        first = stage(self.project, build, "windows")
+        self.assertFalse(first["fontBaked"])
+        self.assertEqual(first["glyphRescans"], 0)
+        text = self.source / "assets/labels.json"
+        text.write_text('{"speed":280}', encoding="utf-8")
+        numeric = stage(self.project, build, "windows")
+        self.assertEqual(numeric["glyphRescans"], 1)
+        self.assertFalse(numeric["fontBaked"])
+        original = (data / "engine/font.png").read_bytes()
+        text.write_text('{"title":"\\u841d\\u535c"}', encoding="utf-8")
+        self.assertTrue(stage(self.project, build, "windows")["fontBaked"])
+        self.assertNotEqual((data / "engine/font.png").read_bytes(), original)
+        (build / ".ifscape-glyphs").write_bytes(b"interrupted")
+        repaired = stage(self.project, build, "windows")
+        self.assertEqual(repaired["glyphRescans"], repaired["glyphInputs"])
+        self.assertFalse(repaired["fontBaked"])
+        text.unlink()
+        self.sync("windows")
+        self.assertEqual((data / "engine/font.png").read_bytes(), original)
+
+    def test_web_bundle_exact_inventory_and_repair(self):
+        file = self.assets / "枫叶.txt"
+        file.write_bytes(b"first")
+        data = self.sync("web")
+        target = self.root / "web/bin/game.data"
+        content = target.read_bytes()
+        self.assertEqual(content[:8], b"IFSRES1\n")
+        offset = 12 + struct.unpack_from("<I", content, 8)[0]
+        index = json.loads(content[12:offset])
+        self.assertEqual([name for name, _, _ in index],
+                         sorted(p.relative_to(data).as_posix() for p in data.rglob("*") if p.is_file()))
+        for name, size, digest in index:
+            item = content[offset:offset+size]
+            self.assertEqual(hashlib.sha256(item).hexdigest(), digest)
+            self.assertEqual(item, (data / name).read_bytes())
+            offset += size
+        self.assertEqual(offset, len(content))
+        self.assertFalse(stage(self.project, self.root / "web", "web")["dataPacked"])
+        target.write_bytes(content[:-1] + b"!")
+        self.assertTrue(stage(self.project, self.root / "web", "web")["dataPacked"])
+        self.assertEqual(target.read_bytes(), content)
+        target.unlink()
+        self.sync("web")
+        self.assertEqual(target.read_bytes(), content)
+        (self.root / "web/data.sha256").write_bytes(b"\xff")
+        self.sync("web")
+        self.assertFalse(stage(self.project, self.root / "web", "web")["dataPacked"])
 
     def test_no_write_through_linked_output(self):
         data = self.sync("windows")

@@ -51,6 +51,96 @@
   const keyMap={ArrowUp:'UP',ArrowDown:'DOWN',ArrowLeft:'LEFT',ArrowRight:'RIGHT',Space:'SPACE',
     Escape:'ESCAPE',Enter:'ENTER',NumpadEnter:'ENTER',Tab:'TAB',ShiftLeft:'SHIFT',ShiftRight:'SHIFT',
     ControlLeft:'CTRL',ControlRight:'CTRL',AltLeft:'ALT',AltRight:'ALT',Backspace:'BACKSPACE',Delete:'DELETE'};
+  function mountedPath(name) {
+    return typeof name==='string' && /^(game\.json|(?:assets|scenes|engine)\/[^\\:\0]+)$/.test(name)
+      && name.split('/').every(p=>p && p!=='.' && p!=='..');
+  }
+  async function readBundle() {
+    const response=await fetch('game.data',{cache:'no-store'});
+    if (!response.ok) throw Error('game.data HTTP '+response.status);
+    const bytes=new Uint8Array(await response.arrayBuffer());
+    const decode=new TextDecoder('utf-8',{fatal:true});
+    if (bytes.length<12 || decode.decode(bytes.subarray(0,8))!=='IFSRES1\n') throw Error('Invalid game.data');
+    let offset=12+new DataView(bytes.buffer).getUint32(8,true);
+    const entries=JSON.parse(decode.decode(bytes.subarray(12,offset)));
+    const files=new Map(), checks=[];
+    for (const [name,size,sha] of entries) {
+      if (!mountedPath(name) || files.has(name) || !Number.isSafeInteger(size) || size<0 ||
+          offset+size>bytes.length || !/^[0-9a-f]{64}$/.test(sha)) throw Error('Invalid game.data entry');
+      const data=bytes.subarray(offset,offset+size);
+      if (window.crypto?.subtle) checks.push(crypto.subtle.digest('SHA-256',data).then(hash=>{
+        const actual=Array.from(new Uint8Array(hash),b=>b.toString(16).padStart(2,'0')).join('');
+        if (sha!==actual) throw Error('Invalid asset digest: '+name);
+      }));
+      files.set(name,data);
+      offset+=size;
+    }
+    await Promise.all(checks);
+    if (offset!==bytes.length || !files.has('game.json')) throw Error('Incomplete game.data');
+    return files;
+  }
+  function mount(folder,files) {
+    for (const [name,data] of files) {
+      const path=folder+'/'+name;
+      Module.FS.mkdirTree(path.slice(0,path.lastIndexOf('/')));
+      Module.FS.writeFile(path,data);
+    }
+  }
+  function unmount(folder) {
+    const fs=Module.FS;
+    for (const name of fs.readdir(folder)) if (name!=='.' && name!=='..') {
+      const path=folder+'/'+name;
+      if (fs.isDir(fs.stat(path).mode)) unmount(path); else fs.unlink(path);
+    }
+    fs.rmdir(folder);
+  }
+  let changeSequence=0;
+  async function refresh(op='reloadData') {
+    if (op!=='reloadData' && op!=='reload') throw Error('Unknown reload mode');
+    const sequence=++changeSequence;
+    const files=await readBundle(), fs=Module.FS;
+    if (sequence!==changeSequence) throw Error('A newer resource change superseded this request');
+    // Mount and swap synchronously. A failed candidate keeps every old file,
+    // including files renamed, deleted or moved to different directories.
+    const pending='/ifscape-pending', backup='/ifscape-previous';
+    fs.mkdir(pending);
+    try { mount(pending,files); } catch (error) { unmount(pending); throw error; }
+    fs.rename('/data',backup);
+    let accepted=false;
+    try {
+      fs.rename(pending,'/data');
+      const report=window.ifscape.control({op});
+      accepted=report.ok;
+      return report;
+    } finally {
+      if (accepted) unmount(backup);
+      else {
+        if (fs.analyzePath('/data').exists) unmount('/data');
+        else unmount(pending);
+        fs.rename(backup,'/data');
+      }
+    }
+  }
+  function patchFiles(changes,op='reload') {
+    if (op!=='reloadData' && op!=='reload') throw Error('Unknown reload mode');
+    ++changeSequence;
+    const fs=Module.FS, saved=[];
+    let accepted=false;
+    try {
+      for (const [name,data] of Object.entries(changes)) {
+        if (!mountedPath(name) || (name.startsWith('engine/') && !name.startsWith('engine/shaders/')))
+          throw Error('Invalid mounted file');
+        const path='/data/'+name;
+        saved.push([path,fs.readFile(path)]);
+        fs.writeFile(path,typeof data==='string'||data instanceof Uint8Array?data:JSON.stringify(data));
+      }
+      const report=window.ifscape.control({op});
+      accepted=report.ok;
+      return report;
+    } finally {
+      if (!accepted) for (const [path,previous] of saved) fs.writeFile(path,previous);
+    }
+  }
   function bindPlayer() {
     const json=(name,args=[],values=[])=>JSON.parse(Module.ccall(name,'string',args,values));
     // Large human input traces can exceed the temporary C stack space of ccall.
@@ -68,15 +158,8 @@
       recording:()=>json('ifscape_recording'),
       stop:()=>json('ifscape_stop'),
       control:step=>send('ifscape_control',step),
-      patch:(name,data)=>{
-        if (!/^(game\.json|(?:assets|scenes|engine\/shaders)\/[^\\:]+)$/.test(name) || name.split('/').includes('..'))
-          throw Error('Invalid mounted file');
-        const path='/data/'+name, previous=Module.FS.readFile(path);
-        Module.FS.writeFile(path,typeof data==='string'||data instanceof Uint8Array?data:JSON.stringify(data));
-        const report=window.ifscape.control({op:'reload'});
-        if (!report.ok) Module.FS.writeFile(path,previous);
-        return report;
-      }
+      refresh, patchFiles,
+      patch:(name,data,op)=>patchFiles({[name]:data},op)
     };
     const input=(kind,key='',a=0,b=0,c=0)=>Module.ccall('ifscape_input',null,['number','string','number','number','number'],[kind,key,a,b,c]);
     function key(e) {
@@ -134,6 +217,13 @@
   }
   var Module={
     canvas, testing, recording, bindPlayer, fail, onAbort:fail,
+    preRun:[()=>{
+      Module.addRunDependency('ifscape-resources');
+      readBundle().then(files=>{
+        mount('/data',files);
+        Module.removeRunDependency('ifscape-resources');
+      }).catch(fail);
+    }],
     setStatus(text) {
       const found=/\((\d+(?:\.\d+)?)\/(\d+)\)/.exec(text);
       if (found && +found[2]) {

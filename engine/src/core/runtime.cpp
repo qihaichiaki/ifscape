@@ -17,6 +17,19 @@ using Clock = std::chrono::steady_clock;
 double elapsed(Clock::time_point start) {
     return std::chrono::duration<double,std::milli>(Clock::now()-start).count();
 }
+// Match every lookup in Renderer::prepare and Stage::prepare. The manifest
+// preload list is compared separately, before any cache is shared.
+Session::Bindings bindings(const Context& c) {
+    Session::Bindings result;
+    for (const auto& [id,e]:c.world.entities()) {
+        if (e.sprite) result.insert({"image",e.sprite->texture,{},{}});
+        if (e.mesh) result.insert({"mesh",e.mesh->model,e.mesh->texture,e.mesh->animation});
+    }
+    for (const auto& p:c.particles) result.insert({"image",p.texture,{},{}});
+    for (const auto& cmd:c.ui.commands())
+        if (cmd.kind==UI::Command::Image) result.insert({"image",cmd.content,{},{}});
+    return result;
+}
 void memory(Json& perf) {
 #ifdef _WIN32
     PROCESS_MEMORY_COUNTERS counters{};
@@ -56,16 +69,45 @@ void Runtime::message(std::deque<std::string>& collection,std::string text) {
     std::fprintf(stderr,"[ifscape] %s\n",text.c_str());
     collection.push_back(std::move(text));
 }
+void Runtime::diagnostic(Session& session,bool warning,std::string text) {
+    if (!session.starting) return message(warning?warnings_:logs_,std::move(text));
+    auto& pending=warning?session.pendingWarnings:session.pendingLogs;
+    if (pending.size()>=64) pending.pop_front();
+    pending.push_back(std::move(text));
+}
 void Runtime::start(std::string scene,std::optional<uint32_t> seed) {
     replace(std::move(scene),seed,nullptr);
 }
-void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Session* reuse) {
+void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Session* reuse,Json* reload) {
     // Build the next session while the old one is still usable. Failed shader,
     // file, scene and game-start operations roll back as a single replacement.
-    auto candidate = std::make_unique<Session>(paths_,reuse);
+    auto data=reuse && !reload ? reuse->data : std::make_shared<Assets>(paths_);
+    const auto cfg=data->json("game.json");
+    auto preload=cfg.value("preload",Json::array());
+    if (!preload.is_array()) throw std::invalid_argument("preload must be an array");
+    std::optional<Assets::Trial> trial;
+    if (reload) {
+        if (reuse && preload!=reuse->preload) {
+            (*reload)["preloadChanged"]=true;
+            reuse=nullptr;
+        }
+        if (reuse && !reuse->assets->unchanged(*reload)) reuse=nullptr;
+        // A session may have lazily loaded files after prepare, or played a
+        // clip outside the preload list. Those lifetimes end on a fresh load.
+        if (reuse && (reuse->assets->count()!=reuse->preparedFiles ||
+                      reuse->sound.clipCount()!=reuse->preloadedClips)) {
+            (*reload)["dynamicMedia"]=true;
+            reuse=nullptr;
+        }
+        if (reuse) trial.emplace(*reuse->assets);
+        (*reload)["mode"]=reuse?"data":"full";
+        (*reload)["reusedGraphics"]=false;
+        (*reload)["reusedClips"]=reuse?reuse->sound.clipCount():0;
+    }
+    auto candidate = std::make_unique<Session>(paths_,reuse,std::move(data));
     auto& s = *candidate;
     auto& c = s.ctx;
-    const auto cfg = s.assets->json("game.json");
+    s.preload=std::move(preload);
     c.width=cfg.at("width"); c.height=cfg.at("height");
     if (c.width<1 || c.height<1 || c.width>16384 || c.height>16384)
         throw std::invalid_argument("invalid design resolution");
@@ -79,38 +121,56 @@ void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Sessi
         throw std::invalid_argument("game id changed, rebuild and restart the player");
     s.scene=scene.empty() ? cfg.at("scene").get<std::string>() : std::move(scene);
     try {
-        const auto description = s.assets->json(s.scene);
+        const auto description = s.data->json(s.scene);
         c.world=World::fromJson(description);
         if (!description.contains("camera2d") || !description.at("camera2d").contains("center"))
             c.world.camera2d.center=Vec2(c.width,c.height)*.5f;
     } catch (const std::exception& e) { throw std::runtime_error(s.scene+": "+e.what()); }
-    const Json preload=cfg.value("preload",Json::array());
-    if (!preload.is_array()) throw std::invalid_argument("preload must be an array");
-    for (const auto& entry : preload) {
+    for (const auto& entry : s.preload) {
         const auto name = entry.get<std::string>();
-        if (assetExtension(name)==".wav") s.sound.preload(name);
+        const auto ext=assetExtension(name);
+        if (ext==".wav") {
+            // A shared PCM clip does not otherwise look up its backing file.
+            if (trial) s.assets->bytes(name);
+            s.sound.preload(name);
+        }
+        else if (ext==".json") s.data->bytes(name);
         else s.assets->bytes(name);
     }
+    s.preloadedClips=reuse?reuse->preloadedClips:s.sound.clipCount();
     s.game=createGame();
     if (!s.game) throw std::runtime_error("createGame returned nullptr");
     saves_.configure(paths_.saves,s.project);
-    s.game->start(c);
+    bool started=false;
     try {
+        s.game->start(c);
+        started=true;
         c.world.validate();
         s.physics.sync(c.world);
         if (renderer_) {
             if (!s.graphics) s.graphics=renderer_(*s.assets);
             // Resolve UI assets too, before accepting a replacement session.
             s.game->draw(c);
-            s.graphics->prepare(c,preload);
+            s.prepared=bindings(c);
+            if (reload && reuse) {
+                // A changed binding could allocate a texture or model before
+                // another lookup fails. Keep those writes off the old renderer.
+                if (s.prepared!=reuse->prepared) s.graphics=renderer_(*s.assets);
+                else (*reload)["reusedGraphics"]=true;
+            }
+            s.graphics->prepare(c,s.preload);
             c.ui.clear();
         }
     } catch (...) {
-        // start() succeeded, but the session was not accepted. Keep all saves
-        // staged through stop() and discard them with the candidate.
-        finish(s);
+        // Discard staged saves and diagnostics, including those from stop().
+        if (started) finish(s);
+        if (reload && (!s.pendingWarnings.empty() || !s.pendingLogs.empty()))
+            (*reload)["diagnostics"]={{"warnings",s.pendingWarnings},{"logs",s.pendingLogs}};
         throw;
     }
+    const bool sharedRenderer=reuse && s.graphics && s.graphics==reuse->graphics;
+    if (trial) trial->commit(!sharedRenderer);
+    s.preparedFiles=reuse && (!reload || sharedRenderer)?reuse->preparedFiles:s.assets->count();
     if (!live_) {
         paused_=false; overlay_=false;
         clock_.reset();
@@ -120,6 +180,9 @@ void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Sessi
     stop();
     live_=std::move(candidate);
     s.starting=false;
+    for (auto& entry:s.pendingLogs) message(logs_,std::move(entry));
+    for (auto& entry:s.pendingWarnings) message(warnings_,std::move(entry));
+    s.pendingLogs.clear(); s.pendingWarnings.clear();
     c.input.recording_=recording_.get();
     for (const auto& [key,value]:s.pendingSaves) c.save(key,value);
     s.pendingSaves.clear();
@@ -131,8 +194,8 @@ void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Sessi
 }
 void Runtime::finish(Session& session) {
     try { session.game->stop(session.ctx); }
-    catch (const std::exception& e) { message(warnings_,std::string("stop: ")+e.what()); }
-    catch (...) { message(warnings_,"stop: unknown exception"); }
+    catch (const std::exception& e) { session.ctx.warn(std::string("stop: ")+e.what()); }
+    catch (...) { session.ctx.warn("stop: unknown exception"); }
 }
 void Runtime::stop() {
     if (!live_) return;
@@ -268,7 +331,7 @@ Json Runtime::inspect() const {
     for (const auto& pair : c.contacts) contacts.push_back({{"a",pair.a},{"b",pair.b},{"sensor",pair.sensor}});
     auto& events=j["events"]=Json::array();
     for (const auto& e : c.events) events.push_back({{"type",e.type},{"data",e.data}});
-    j["resources"]=live_->assets->stats(); j["audio"]=live_->sound.stats(); j["input"]=c.input.toJson();
+    j["resources"]=live_->assets->stats(live_->data.get()); j["audio"]=live_->sound.stats(); j["input"]=c.input.toJson();
     auto& perf=j["performance"];
     perf={{"fps",fps_},{"updateMs",updateMs_},{"renderMs",renderMs_},{"renderedFrames",draws_},
           {"droppedSteps",clock_.dropped()},{"drawCalls",live_->graphics?live_->graphics->drawCalls():0},
@@ -289,17 +352,17 @@ void Context::scene(std::string path) { session_->nextScene=std::move(path); }
 void Context::reset() { session_->nextScene=session_->scene; }
 void Context::reload() { session_->reload=true; }
 void Context::quit() { session_->quit=true; }
-void Context::log(std::string s) { runtime_->message(runtime_->logs_,std::move(s)); }
-void Context::warn(std::string s) { runtime_->message(runtime_->warnings_,std::move(s)); }
+void Context::log(std::string s) { runtime_->diagnostic(*session_,false,std::move(s)); }
+void Context::warn(std::string s) { runtime_->diagnostic(*session_,true,std::move(s)); }
 Json Context::load(const std::string& key,Json fallback) const {
     if (auto it=session_->pendingSaves.find(key);it!=session_->pendingSaves.end()) return it->second;
     try { return runtime_->saves_.load(key,fallback); }
-    catch (const std::exception& e) { runtime_->message(runtime_->warnings_,e.what()); return fallback; }
+    catch (const std::exception& e) { runtime_->diagnostic(*session_,true,e.what()); return fallback; }
 }
 void Context::save(const std::string& key,const Json& value) {
     if (session_->starting) { session_->pendingSaves[key]=value; return; }
     try { runtime_->saves_.save(key,value); }
     catch (const std::exception& e) { warn(e.what()); }
 }
-Json Context::readJson(const std::string& path) const { return session_->assets->json(path); }
+Json Context::readJson(const std::string& path) const { return session_->data->json(path); }
 } // namespace ifscape

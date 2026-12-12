@@ -1,18 +1,25 @@
 """Reproducible out-of-source player build. Invoked by the CLI or directly."""
 from __future__ import annotations
 import argparse
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 import hashlib
 import html
 import json
 import os
 from pathlib import Path
 import shutil
+import stat
+import struct
 import subprocess
 import sys
-from toolchain import ROOT, cmake
-from cli.project import Project, Problem, VERSION, write_json
-from font_atlas import bake
+import tempfile
+import time
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from tools.toolchain import ROOT, cmake, environment
+from tools.cli.project import Project, Problem, VERSION, scratch_dir, write_json
+from tools.font_atlas import bake
 
 
 @contextmanager
@@ -54,8 +61,9 @@ def own_build_dir(project, build: Path, platform: str, clean: bool):
 
 
 def write_changed(path: Path, data: str):
-    if not path.exists() or path.read_text(encoding="utf-8") != data:
-        path.write_text(data,encoding="utf-8",newline="\n")
+    encoded = data.encode("utf-8")
+    if not path.exists() or path.read_bytes() != encoded:
+        path.write_bytes(encoded)
 
 
 def needs_reconfigure(build: Path):
@@ -72,42 +80,110 @@ def needs_reconfigure(build: Path):
     return True
 
 
-def same_bytes(left: Path, right: Path):
-    # File size and mtime can both survive an asset replacement.
-    if not right.is_file() or left.stat().st_size != right.stat().st_size:
-        return False
-    with left.open("rb") as a, right.open("rb") as b:
-        while block := a.read(1024 * 1024):
-            if block != b.read(len(block)):
-                return False
-        return not b.read(1)
+def sha256(path: Path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
 
 
 def check_output(path: Path):
-    if path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction()):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return
+    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
         raise ValueError(f"Linked build output: {path}")
+    if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+        raise ValueError(f"Hard-linked build output: {path}")
+    return info
+
+
+def resources(root: Path, prefix: str):
+    if not root.is_dir():
+        return
+    # Walk each component once. A link needs canonical-path verification;
+    # ordinary children of an already checked parent do not.
+    base = root.resolve()
+    if not base.is_relative_to(root.parent.resolve()):
+        raise ValueError(f"External resource root: {root}")
+    stack = [(root, prefix)]
+    while stack:
+        folder, parent = stack.pop()
+        with os.scandir(folder) as entries:
+            for item in entries:
+                if item.name.startswith(".") or item.name == "__pycache__":
+                    continue
+                name = parent + "/" + item.name
+                info = item.stat(follow_symlinks=False)
+                if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                    if item.is_dir() or not Path(item.path).resolve().is_relative_to(base):
+                        raise ValueError(f"Linked directory or external resource link: {item.path}")
+                if item.is_dir():
+                    stack.append((item.path, name))
+                elif item.is_file():
+                    yield name, Path(item.path)
 
 
 def prune(data: Path, files: set[str]):
     # WindowsPath equality folds case, but Emscripten preserves the spelling
     # of each directory entry. Remove stale names *before* copying new ones.
-    directories = {parent.as_posix() for name in files for parent in Path(name).parents}
+    directories = set()
+    for name in files:
+        parent = name.rpartition("/")[0]
+        while parent and parent not in directories:
+            directories.add(parent)
+            parent = parent.rpartition("/")[0]
+    removed, sizes = [], {}
 
-    def visit(folder: Path):
+    def visit(folder: Path, prefix: str):
         for path in folder.iterdir():
-            check_output(path)
-            name = path.relative_to(data).as_posix()
-            if path.is_dir():
-                visit(path)
+            info = check_output(path)
+            name = prefix + path.name
+            if info is None:
+                continue
+            if stat.S_ISDIR(info.st_mode):
+                visit(path, name + "/")
                 if name not in directories:
                     path.rmdir()
             elif name not in files:
                 path.unlink()
-            elif path.stat().st_nlink > 1:
-                raise ValueError(f"Hard-linked build output: {path}")
+                removed.append(name)
+            else:
+                sizes[name] = info.st_size
 
     if data.is_dir():
-        visit(data)
+        visit(data, "")
+    return removed, sizes
+
+
+def web_data(data: Path, binary: Path, entries: list, work: dict):
+    """Content-indexed read-only archive. No binding to the Wasm link command."""
+    target = binary / "game.data"
+    stamp = binary.parent / "data.sha256"
+    check_output(target)
+    check_output(stamp)
+    header = json.dumps(sorted(entries), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    index = hashlib.sha256(header).hexdigest()
+    if stamp.is_file() and target.is_file():
+        saved = stamp.read_bytes().splitlines()
+        if len(saved) == 2 and saved[0] == index.encode() and saved[1] == sha256(target).encode():
+            return
+    with tempfile.NamedTemporaryFile(dir=binary.parent, delete=False) as stream:
+        pending = Path(stream.name)
+    try:
+        with pending.open("wb") as stream:
+            stream.write(b"IFSRES1\n" + struct.pack("<I", len(header)) + header)
+            for name, _, _ in sorted(entries):
+                file = data / name
+                with file.open("rb") as source:
+                    shutil.copyfileobj(source, stream, length=1024 * 1024)
+        pending.replace(target)
+    finally:
+        pending.unlink(missing_ok=True)
+    write_changed(stamp, index + "\n" + sha256(target) + "\n")
+    work["dataPacked"] = True
 
 
 def stage(project, build: Path, platform: str):
@@ -122,39 +198,139 @@ def stage(project, build: Path, platform: str):
     mapping = {"game.json":project.path/"game.json"}
     for root, prefix in [(project.path/"assets","assets"),(project.path/"scenes","scenes"),
                          (ROOT/"engine/assets","engine")]:
-        for path in sorted(root.rglob("*")):
-            if path.is_file() and not any(p.startswith(".") or p=="__pycache__" for p in path.relative_to(root).parts):
-                if not path.resolve().is_relative_to(root.resolve()):
-                    raise ValueError(f"External resource link: {path}")
-                mapping[prefix + "/" + path.relative_to(root).as_posix()] = path
+        mapping.update(sorted(resources(root, prefix)))
     generated = {"engine/font.png", "engine/font.json"}
-    prune(data, mapping.keys() | generated)
+    removed, sizes = prune(data, mapping.keys() | generated)
+    changed, entries = [], []
+    work = {"files": len(mapping) + len(generated), "removed": len(removed), "deleted": removed[:20],
+            "dataPacked": False}
     for rel, source in mapping.items():
         dest = data / rel
-        if not dest.resolve().is_relative_to(data):
-            raise ValueError(f"Unsafe build output {rel}")
-        dest.parent.mkdir(parents=True,exist_ok=True)
-        if not same_bytes(source, dest):
+        # prune() verified every existing parent and file. Check content even when
+        # a replacement preserved size, timestamp and Windows' case-insensitive key.
+        digest = sha256(source)
+        if rel not in sizes or sha256(dest) != digest:
+            if rel not in sizes:
+                dest.parent.mkdir(parents=True,exist_ok=True)
             shutil.copyfile(source,dest)
-    bake(project.path,data/"engine")
+            if sha256(dest) != digest:
+                raise ValueError(f"Source changed during staging: {rel}. Build again.")
+            sizes[rel] = dest.stat().st_size
+            changed.append(rel)
+        entries.append([rel, sizes[rel], digest])
+    cache = build / ".ifscape-glyphs"
+    check_output(cache)
+    bake(project.path, data/"engine", cache, mapping, work)
+    work.update(copied=len(changed), updated=changed[:20])
+    for name in generated:
+        target = data / name
+        entries.append([name, target.stat().st_size, sha256(target)])
     if platform=="web":
+        check_output(binary/"index.html")
         shell = (ROOT/"engine/web/index.html").read_text(encoding="utf-8")
         shell = shell.replace("@TITLE@",html.escape(project.game["title"]))
         for key in ("width","height"):
             shell = shell.replace("@"+key.upper()+"@",str(int(project.game[key])))
         write_changed(binary/"index.html",shell)
-        # Depend on the full content digest. Deleted assets also trigger repackaging.
-        digest = hashlib.sha256()
-        for file in sorted(data.rglob("*")):
-            if file.is_file():
-                name = file.relative_to(data).as_posix().encode()
-                digest.update(len(name).to_bytes(8, "big"))
-                digest.update(name)
-                digest.update(file.stat().st_size.to_bytes(8, "big"))
-                with file.open("rb") as source:
-                    for chunk in iter(lambda:source.read(1024*1024),b""):
-                        digest.update(chunk)
-        write_changed(build/"data.sha256",digest.hexdigest()+"\n")
+        web_data(data, binary, entries, work)
+    return work
+
+
+def ninja_outputs(directory: Path):
+    log = directory / ".ninja_log"
+    if not log.is_file():
+        return {}
+    result = {}
+    for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+        fields = line.split("\t")
+        if len(fields) == 5:
+            result[fields[3].replace("\\", "/")] = (fields[2], fields[4])
+    return result
+
+
+def compile_targets(directory, platform, definitions, jobs, prepared, fresh, log):
+    before = ninja_outputs(directory)
+    start = time.perf_counter()
+    configured = cmake(directory, platform, definitions, jobs, fresh=fresh, prepared=prepared, incremental=True,
+                       log=log)
+    elapsed = round((time.perf_counter() - start) * 1000, 2)
+    changed = [name for name, key in ninja_outputs(directory).items() if before.get(name) != key]
+    objects = sorted(k for k in changed if k.endswith((".obj", ".o", ".res")))
+    return {"ms": elapsed, "configured": configured or "build.ninja" in changed,
+            "compiled": len(objects), "objects": objects[:20],
+            "libraries": sorted(Path(p).name for p in changed if p.endswith((".lib", ".a"))),
+            "links": sorted(Path(p).name for p in changed if p.endswith((".exe", "game.js")))}
+
+
+def engine_build(directory, platform, jobs, prepared, log):
+    marker = directory / ".ifscape-engine"
+    check_output(directory.parent)
+    check_output(directory)
+    if directory.is_dir() and any(directory.iterdir()) and not marker.is_file():
+        raise ValueError(f"Unmanaged engine cache: {directory}")
+    directory.mkdir(parents=True, exist_ok=True)
+    write_changed(marker, platform + "\n")
+    refresh = needs_reconfigure(directory) or ((directory / "CMakeCache.txt").exists()
+                                                and not (directory / "IfscapeTargets.cmake").exists())
+    result = compile_targets(directory, platform,
+                             ["-DIFSCAPE_EXPORT_ENGINE=ON", "-DIFSCAPE_PROJECT=", "-DIFSCAPE_TESTS=OFF"],
+                             jobs, prepared, refresh, log)
+    write_changed(directory / ".ifscape-version", VERSION + "\n")
+    return result
+
+
+def build_player(project, build, platform, jobs, tests, clean, log):
+    pending = build / ".ifscape-incomplete"
+    pending.write_text(f"pid={os.getpid()}\n", encoding="ascii")
+    start = time.perf_counter()
+    work = {"resources": stage(project, build, platform)}
+    work["stageMs"] = round((time.perf_counter() - start) * 1000, 2)
+    # Explicit batch paths and --clean get a self-contained build. The ordinary
+    # daily cache is shared only within one engine checkout and target platform.
+    isolated = build / ".ifscape-isolated"
+    if clean:
+        write_changed(isolated, "clean\n")
+    shared = build == project.build_dir(platform, None) and not isolated.exists()
+    engine = ROOT / "build/.engine" / platform if shared else None
+    start = time.perf_counter()
+    cache = build / ".ifscape-vc.json"
+    check_output(cache)
+    prepared = environment(platform, cache=cache)
+    work["environmentMs"] = round((time.perf_counter() - start) * 1000, 2)
+    with (build_lock(engine) if shared else nullcontext()):
+        if engine:
+            work["engine"] = engine_build(engine, platform, jobs, prepared, log)
+        definitions = [
+            "-DIFSCAPE_PROJECT=" + project.path.as_posix(),
+            "-DIFSCAPE_PROBE_ONLY=OFF", "-DIFSCAPE_EXPORT_ENGINE=OFF",
+            "-DIFSCAPE_ENGINE_CACHE=" + (engine.as_posix() if engine else ""),
+            "-DIFSCAPE_TESTS=" + ("ON" if tests else "OFF"),
+        ]
+        work["targets"] = compile_targets(build, platform, definitions, jobs, prepared,
+                                          needs_reconfigure(build), log)
+    if tests:
+        subprocess.run([str(build / "core_tests.exe")], check=True, stdout=log, stderr=subprocess.STDOUT)
+    write_json(build / ".ifscape-work.json", work)
+    write_changed(build / ".ifscape-version", VERSION + "\n")
+    pending.unlink()
+
+
+def build_project(project, build, platform, *, jobs=None, tests=False, clean=False, quiet=False):
+    # The Python CLI stays in one process. Only child tools write to this
+    # private, automatically closed file, keeping --json to a single line.
+    output = tempfile.TemporaryFile(dir=scratch_dir()) if quiet else nullcontext(sys.stderr)
+    with output as log:
+        try:
+            with build_lock(build):
+                own_build_dir(project, build, platform, clean)
+                build_player(project, build, platform, jobs or min(8, os.cpu_count() or 4),
+                             tests and platform == "windows", clean, log)
+        except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError, KeyError) as exc:
+            detail = ""
+            if quiet:
+                log.seek(max(0, log.seek(0, os.SEEK_END) - 16000))
+                detail = log.read().decode("utf-8", "replace")[-8000:]
+            raise Problem("build_failed", str(exc), log=detail) from exc
 
 
 def main():
@@ -168,22 +344,7 @@ def main():
     args = parser.parse_args()
     project = Project.load(args.project)
     build = project.build_dir(args.platform,args.build_dir)
-    with build_lock(build):
-        own_build_dir(project,build,args.platform,args.clean)
-        refresh = needs_reconfigure(build)
-        pending = build / ".ifscape-incomplete"
-        pending.write_text(f"pid={os.getpid()}\n", encoding="ascii")
-        stage(project,build,args.platform)
-        tests = args.tests and args.platform=="windows"
-        cmake(build,args.platform,[
-            "-DIFSCAPE_PROJECT="+project.path.as_posix(),
-            "-DIFSCAPE_PROBE_ONLY=OFF",
-            "-DIFSCAPE_TESTS="+("ON" if tests else "OFF"),
-        ],args.jobs, fresh=refresh)
-        if tests:
-            subprocess.run([str(build/"core_tests.exe")],check=True)
-        write_changed(build / ".ifscape-version", VERSION + "\n")
-        pending.unlink()
+    build_project(project, build, args.platform, jobs=args.jobs, tests=args.tests, clean=args.clean)
     print(json.dumps({"ok":True,"id":project.id,"platform":args.platform,"bin":str(build/"bin")}))
 
 

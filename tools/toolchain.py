@@ -1,5 +1,7 @@
 """Locate project-local build dependencies without changing the user's environment."""
 from __future__ import annotations
+import hashlib
+import json
 import os
 from pathlib import Path
 import shutil
@@ -22,21 +24,66 @@ def vs_root() -> Path | None:
     return Path(path) if path else None
 
 
-def environment(platform: str) -> tuple[dict[str, str], list[str]]:
-    env = dict(os.environ)
+def _stamp(file: Path):
+    try:
+        return [str(file), file.stat().st_mtime_ns]
+    except FileNotFoundError:
+        return [str(file), None]
+
+
+def _vcvars(vs, env, cache):
+    """Cache only build variables, never the inherited shell environment."""
+    script = vs / "VC/Auxiliary/Build/vcvars64.bat"
+    keys = ("INCLUDE", "EXTERNAL_INCLUDE", "LIB", "LIBPATH", "VCTOOLSINSTALLDIR", "VCTOOLSVERSION",
+            "VCINSTALLDIR", "VSINSTALLDIR", "VISUALSTUDIOVERSION", "WINDOWSSDKDIR", "WINDOWSSDKVERSION",
+            "WINDOWSSDKVERBINPATH", "UCRTVERSION", "UNIVERSALCRTSDKDIR", "VSCMD_ARG_TGT_ARCH")
+    inputs = ["PATH", *keys, "VSCMD_VER", "VSCMD_ARG_HOST_ARCH"]
+    signature = hashlib.sha256(json.dumps([env.get(k) for k in inputs]).encode()).hexdigest()
+    files = [script, vs / "VC/Auxiliary/Build/Microsoft.VCToolsVersion.default.txt",
+             vs / "VC/Tools/MSVC", Path(__file__)]
+    if cache and cache.is_file():
+        try:
+            saved = json.loads(cache.read_bytes())
+            variables = saved["variables"]
+            sdk = Path(variables["WINDOWSSDKDIR"])
+            if (saved["input"] == signature and set(variables).issubset(keys)
+                    and saved["files"] == [_stamp(p) for p in [*files, sdk / "Include", sdk / "Lib"]]
+                    and all(isinstance(v, str) for v in variables.values())
+                    and isinstance(saved["prefix"], str)):
+                env.update(variables)
+                env["PATH"] = saved["prefix"] + env.get("PATH", "")
+                return
+        except (ValueError, TypeError, KeyError):
+            pass
+    original_path = env.get("PATH", "")
+    # Only execute the installed Visual Studio script. No project path goes through cmd.
+    output = subprocess.check_output(f'cmd.exe /d /u /s /c ""{script}" >nul && set"', env=env).decode("utf-16le")
+    for line in output.splitlines():
+        key, sep, value = line.partition("=")
+        if key and sep and key.upper() in (*keys, "PATH"):
+            env[key.upper()] = value
+    # VsDevCmd may deduplicate, normalize or reorder inherited PATH entries.
+    # Keep its additions only. Apply the same precedence on cold and warm builds.
+    inherited = {os.path.normcase(os.path.normpath(p)) for p in original_path.split(os.pathsep)}
+    additions = [p for p in env["PATH"].split(os.pathsep)
+                 if p and os.path.normcase(os.path.normpath(p)) not in inherited]
+    prefix = os.pathsep.join(additions) + os.pathsep if additions else ""
+    env["PATH"] = prefix + original_path
+    if cache and env.get("WINDOWSSDKDIR"):
+        sdk = Path(env["WINDOWSSDKDIR"])
+        settings = {"input": signature, "variables": {k: env[k] for k in keys if k in env},
+                    "prefix": prefix,
+                    "files": [_stamp(p) for p in [*files, sdk / "Include", sdk / "Lib"]]}
+        cache.write_text(json.dumps(settings), encoding="utf-8")
+
+
+def environment(platform: str, *, cache: Path | None = None) -> tuple[dict[str, str], list[str]]:
+    env = dict(os.environ, PYTHONUTF8="1")
     extra = []
     if sys.platform == "win32":
         vs = vs_root()
         if vs and platform == "windows":
-            vcvars = vs / "VC/Auxiliary/Build/vcvars64.bat"
-            # Only execute the bundled environment script. Keep the build path out of cmd.exe.
-            output = subprocess.check_output(
-                f'cmd.exe /d /u /s /c ""{vcvars}" >nul && set"', env=env
-            ).decode("utf-16le")
-            for line in output.splitlines():
-                key, sep, value = line.partition("=")
-                if key and sep:
-                    env[key.upper()] = value
+            _vcvars(vs, env, cache)
         if vs:
             tools = vs / "Common7/IDE/CommonExtensions/Microsoft/CMake"
             extra += [tools / "CMake/bin", tools / "Ninja"]
@@ -62,20 +109,44 @@ def environment(platform: str) -> tuple[dict[str, str], list[str]]:
 
 
 def cmake(build: Path, platform: str, definitions: list[str], jobs: int, target: str | None = None,
-          *, fresh: bool = False):
-    env, flags = environment(platform)
+          *, fresh: bool = False, prepared=None, incremental=False, log=None):
+    env, flags = prepared or environment(platform)
     executable = shutil.which("cmake", path=env["PATH"])
+    ninja = shutil.which("ninja", path=env["PATH"])
     config = [executable, "-S", str(ROOT), "-B", str(build), "-G", "Ninja",
               "-DCMAKE_BUILD_TYPE=Release", *flags, *definitions]
+    stamp = build / ".ifscape-config"
+    variables = ("CC", "CXX", "CFLAGS", "CXXFLAGS", "LDFLAGS", "CL", "_CL_", "LINK", "INCLUDE",
+                 "LIB", "VCTOOLSVERSION", "WINDOWSSDKVERSION", "EM_CONFIG", "EMSDK", "EMCC_CFLAGS")
+    tools = [Path(executable), Path(ninja)]
+    if platform == "web":
+        tools.append(Path(env["EMSDK"]) / "upstream/emscripten/emcc.py")
+    elif sys.platform == "win32":
+        tools.append(Path(shutil.which("cl", path=env["PATH"])))
+    fingerprint = hashlib.sha256(json.dumps(
+        [[_stamp(p) for p in tools], [env.get(k) for k in variables]]).encode()).hexdigest()
+    options = hashlib.sha256(json.dumps(config).encode()).hexdigest()
+    signature = fingerprint + "\n" + options + "\n"
+    configured = True
+    if incremental and stamp.is_file() and (build / "build.ninja").is_file() and (build / "CMakeCache.txt").is_file():
+        # A different toolchain is not a normal source edit. Regenerate the cache too.
+        previous = stamp.read_text(encoding="utf-8", errors="replace")
+        fresh |= previous.partition("\n")[0] != fingerprint
+        configured = fresh or previous != signature
     if fresh:
         if b"--fresh" not in subprocess.check_output([executable, "--help"], env=env):
             raise RuntimeError("Engine version or location changed. Select a new --build-dir or use CMake 3.24+.")
         config.append("--fresh")
-    subprocess.run(config, env=env, check=True)
-    command = [executable, "--build", str(build), "--parallel", str(jobs)]
+    if configured:
+        subprocess.run(config, env=env, check=True, stdout=log, stderr=subprocess.STDOUT)
+        if incremental:
+            stamp.write_text(signature, encoding="ascii", newline="\n")
+    # Ninja's RERUN_CMAKE and VERIFY_GLOBS still check CMake code and source membership.
+    command = [ninja, "-C", str(build), "-j", str(jobs)]
     if target:
-        command += ["--target", target]
-    subprocess.run(command, env=env, check=True)
+        command.append(target)
+    subprocess.run(command, env=env, check=True, stdout=log, stderr=subprocess.STDOUT)
+    return configured
 
 
 if __name__ == "__main__":

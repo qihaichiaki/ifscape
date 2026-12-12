@@ -116,8 +116,12 @@ void Runtime::apply(const Json& step,Json& report,const fs::path& output) {
         if (!paused_ || op=="step") for (int i=0;i<frames && active();++i) tick();
     } else if (op=="reset") {
         reset();
-    } else if (op=="reload") {
-        start(live_->scene,c.seed);
+    } else if (op=="reload" || op=="reloadData") {
+        const auto started=Clock::now();
+        auto& result=report["reload"]=Json{{"op",op},{"accepted",false}};
+        replace(live_->scene,c.seed,op=="reloadData"?live_.get():nullptr,&result);
+        result["accepted"]=true;
+        result["elapsedMs"]=std::chrono::duration<double,std::milli>(Clock::now()-started).count();
     } else if (op=="scene") {
         start(step.at("path").get<std::string>(),c.seed);
     } else if (op=="pause") {
@@ -156,7 +160,8 @@ void Runtime::apply(const Json& step,Json& report,const fs::path& output) {
         report["benchmark"]=benchmark(count(step,"frames"),step.contains("warmup")?count(step,"warmup"):0,
                                       step.value("render",false));
     } else throw std::invalid_argument("unsupported op: "+op);
-    if (recording_ && (op=="reset" || op=="reload" || op=="scene" || op=="set")) recording_->push(step);
+    if (recording_ && (op=="reset" || op=="reload" || op=="reloadData" || op=="scene" || op=="set"))
+        recording_->push(step);
 }
 Json Runtime::control(const Json& step,const fs::path& output) {
     Json report={{"ok",true},{"errors",Json::array()},{"assertions",Json::array()},

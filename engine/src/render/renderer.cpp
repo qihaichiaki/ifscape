@@ -16,6 +16,7 @@ public:
                 textures_.get(path);
         }
         for (const auto& [id,e]:c.world.entities()) if (e.sprite) textures_.get(e.sprite->texture);
+        for (const auto& particle:c.particles) textures_.get(particle.texture);
         for (const auto& cmd:c.ui.commands()) if (cmd.kind==UI::Command::Image) textures_.get(cmd.content);
         if (hasMeshes(c.world)) stage().prepare(c.world);
         checkGL("renderer initialization");

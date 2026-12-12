@@ -19,6 +19,7 @@ public:
     bool activate(bool silentMonitor=false);
     void transferDevice(Sound& previous);
     static size_t liveDecodedBytes();
+    size_t clipCount() const { return clips_.size(); }
     Json stats() const;
     void mix(float* stereo,size_t frames);
     static constexpr int rate = 48000;

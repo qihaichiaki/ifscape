@@ -20,7 +20,7 @@ using Vec4 = glm::vec4;
 using Mat4 = glm::mat4;
 using Color = Vec4; // sRGB, straight alpha, each channel 0..1
 inline constexpr float dt = 1.f / 60.f;
-inline constexpr const char* version = "0.1.1";
+inline constexpr const char* version = "0.1.2";
 
 Color hex(std::string_view rgb, float opacity = 1.f);
 struct Rect {

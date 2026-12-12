@@ -41,7 +41,10 @@ def parser():
     art.register(command)
     compare.register(command)
     preview = command("serve", "Preview a packaged static site locally without building")
-    preview.add_argument("directory", nargs="?", default=str(DIST / f"Ifscape-v{VERSION}-Web"),
+    # 0.1.2 is a source milestone. Keep the last published collection playable.
+    collection = (ROOT / "dist/v0.1.1/Ifscape-v0.1.1-Web" if VERSION == "0.1.2"
+                  else DIST / f"Ifscape-v{VERSION}-Web")
+    preview.add_argument("directory", nargs="?", default=str(collection),
                          help="folder containing index.html (default: Web collection)")
     preview.add_argument("--no-open", action="store_true", help="print the URL without launching a browser")
     preview.add_argument("--port", type=_integer(0, 65535), default=8174, help="loopback port, 0 chooses a free port")
