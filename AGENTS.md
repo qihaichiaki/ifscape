@@ -1,6 +1,8 @@
 # Ifscape Engine · AI 接手指南
 
-若境 v0.1.0 以 C++20、JSON 和可重放输入开发游戏。Windows 原生与浏览器共用逻辑和资源。先读这页，按任务取一份专题文档。人类体验请先看 [README](README.md)。最近完成与待办见 [开发状态](DEVELOPMENT_STATUS.md)。
+若境 v0.1.1 以 C++20、JSON 和可重放输入开发游戏。Windows 原生与浏览器共用逻辑和资源。先读这页，按任务取一份专题文档。人类体验请先看 [README](README.md)。最近完成与待办见 [开发状态](DEVELOPMENT_STATUS.md)。
+
+升级指南见[修复对照](reports/v0.1.1/FIXES.md)。切换版本后每个平台先普通 `build` 一次。已有游戏保留 ID 和数据，验证后再更换发行包。独立验收项目 `LumenRelay` 保持仓库外部，验证只用副本。保留原版标签、`dist/` 已有发行文件和 `reports/` 已交付证据。
 
 ## 在这台机器上
 
@@ -55,14 +57,17 @@ python ifscape.py benchmark vale --script shortcut.json --render --frames 600 --
 
 ## 修改与验证
 
-- 动手前先跑项目现有回放，保存 `--report reports/local/before.json`。修改后同种子、同输入另存 `after.json`。用 `compare A.json B.json --select /state --json` 读字段差异，用 `compare A.png B.png --mean-rgb 1` 检查画面。容差按场景确定。
+- 动手前先跑项目现有回放，保存 `--report reports/local/before.json`。修改后同种子、同输入另存 `after.json`。用 `compare A.json B.json --simulation --json` 对照完整模拟结果，用 `--select /state` 缩小范围。检查热重载时使用默认比较，保留 `/generation`，用 `compare A.png B.png --mean-rgb 1` 检查画面。容差按场景确定。
 - `run garden` 交互运行。原生 F3 显示性能，F5 重载数据、场景与着色器。`live garden --start --paused`、`live garden --select /frame`、`live garden --close` 操作同一进程。`run garden --record reports/local/try1.json` 录制新文件。浏览器 `?record=1` 后按 F9。见 [LIVE](docs/LIVE.md)。
 - 日常测试用 `test garden` 和 `test garden -p web`。核心改动增加 C++ 检查并跑 `build garden --tests`。工具改动运行 `python -m unittest discover -s tests/cli -v`。图形改动需实际帧与重载测试。详见 [TESTING](docs/TESTING.md)。
-- 发布用 `package garden -p windows`、`package garden -p web`。验证 `dist/` 中的 ZIP，核对清单、启动和退出、存档与资源释放。合集有专门的 `tools/release.py`。所有命令经 `python ifscape.py` 或 `.\ifscape.cmd` 进入，验收与美术脚本单独运行。
+- 发布用 `package garden -p windows`、`package garden -p web`。验证 `dist/v0.1.1/` 中的 ZIP，核对清单、启动和退出、存档与资源释放。合集有专门的 `tools/release.py`。所有命令经 `python ifscape.py` 或 `.\ifscape.cmd` 进入，验收与美术脚本单独运行。
 
 ## 常见问题与限制
 
+- `stale_build` 表示这份产物未通过版本检查。移除 `--no-build` 后重建。`overlap` 表示脚本、截图或报告路径冲突。最后一帧请使用与脚本中间帧不同的文件名。
+- 按钮命中用 `ctx.clicked(rect)` 或 `input.mousePressedIn(rect, "RIGHT")`，拖动读 `drag` 和最新 `mouse`。物理变更在下次未冻结的物理步同步。复用实体 ID 会获得新的物理实例。
+- 修改输入、物理或生命周期后，执行 `python tests/runtime_edges.py`，重新打包后执行 `python tests/input_edges.py --dist 发行目录`。完整六端兼容性及旧版对照见[测试流程](docs/TESTING.md)。
 - Web 空白时先检查是否通过 HTTP、Wasm MIME、资源大小写和 WebGL 2。首次手势前没有音乐。浏览器存档随来源变化。
 - 中文缺字时将字符写入 `assets/glyphs.txt` 后重新构建。`--set` 在启动后执行，已经复制到成员的启动参数要改数据再重载。
 - 构建归属不符时换空 `--build-dir`。打包目录有本地修改时换 `--dest`。不要清理无关目录。关闭 `live` 后再链接同名程序。
-- 当前为单机桌面键鼠、小型场景、基础碰撞体和单个方向光。完整范围见 [KNOWN_ISSUES](KNOWN_ISSUES.md)，结果见 [ACCEPTANCE](ACCEPTANCE.md)，后续方向见 [ROADMAP](ROADMAP.md)。
+- 当前为单机桌面键鼠、小型场景、基础碰撞体和单个方向光。完整范围见 [KNOWN_ISSUES](KNOWN_ISSUES.md)，结果见 [ACCEPTANCE](reports/v0.1.1/ACCEPTANCE.md)，后续方向见 [ROADMAP](ROADMAP.md)。

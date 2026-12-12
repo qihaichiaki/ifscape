@@ -46,7 +46,7 @@ python ifscape.py test "D:\games\灯塔 01" --platform web --json
 ## 构建与迭代
 
 - 默认 `--platform windows`，另可选 `--platform web`。两个目标共用数据和 C++ 代码，分别写到 `build/<id>/<platform>/bin`。
-- 运行、回放、截图和打包会先增量构建。`--no-build` 直接复用已生成的二进制和暂存数据。改了资源后应重新构建，再用脚本验证。原生交互 `run` 直接读取项目目录与引擎资源，开发中可按 F5 重载。
+- 运行、回放、截图和打包会先增量构建。`--no-build` 直接复用已生成的二进制和暂存数据。改了资源后应重新构建，再用脚本验证。遇到 `stale_build` 时去掉 `--no-build`，在同一目录正常构建。检测到引擎换版或移动时会刷新已确认归属的 CMake 缓存，CMake 3.24 以前可改用空的 `--build-dir`。同一引擎版本内 `--no-build` 不检查源码新旧。原生交互 `run` 直接读取项目目录与引擎资源，开发中可按 F5 重载。
 - `--jobs N` 限制编译并行度。`--build-dir DIR` 指定独立构建目录。`--clean` 仅重建归属当前项目和平台的构建目录。来源标记与项目不符时，请选择另一空目录。
 - `run --platform web` 用可用端口启动本机 HTTP 并打开浏览器。加 `--no-open --port 8080` 可固定端口并自行打开页面。按 Ctrl+C 停止，或用 `--serve-seconds 30` 限时运行。
 - Web 回放使用 Playwright 和本地 Chrome 或 Edge。可用进程环境变量 `IFSCAPE_BROWSER` 指定 Chromium 可执行文件。普通玩家打开静态 Web 包无需 Playwright。
@@ -99,11 +99,14 @@ python ifscape.py benchmark comet --frames 300 --warmup 30 --render --json
 python ifscape.py inspect tide --script win.json --report reports/local/a.json --select /frame
 python ifscape.py inspect tide --script win.json -p web --report reports/local/b.json --select /frame
 python ifscape.py compare reports/local/a.json reports/local/b.json --snapshot victory --tolerance 0.0001 --json
+python ifscape.py compare reports/local/a.json reports/local/b.json --simulation --json
 python ifscape.py compare reports/local/a.json reports/local/b.json --select /state --limit 5 --json
-python ifscape.py compare reports/v0.1.0/screenshots/windows/vale_courier.png reports/v0.1.0/screenshots/web/vale_courier.png --mean-rgb 1
+python ifscape.py compare reports/v0.1.1/screenshots/windows/vale_courier.png reports/v0.1.1/screenshots/web/vale_courier.png --mean-rgb 1
 ```
 
 默认比较完整报告的 `final`，跳过平台相关的 `performance`、`resources`、`audio` 和 `logs`。也能直接读取 `window.ifscape.inspect()` 保存的对象。`--select` 显式选择字段时不跳过任何子字段。`--snapshot` 要求两个报告中各有且仅有一个同名快照。`--raw` 从整个 JSON 对象根开始，可对比场景源文件。普通模式拒绝失败报告。输出含变更数量、最大数值差及路径，默认列出前 12 项。标量按类型区分，数值比较使用绝对误差。
+
+同一 Web 页面连续 `ifscape.run` 或跨引擎升级复测，使用 `--simulation`。它在默认忽略列表上再排除顶层 `generation`、`version`，继续检查实体、接触、输入、帧号、错误和警告，也保留 `/state/generation` 等游戏字段。可与 `--snapshot`、`--tolerance` 配合，不能与 `--select`、`--raw` 或图片输入混用。验证一次失败重载是否保留原会话时，默认比较会显示代次变化。
 
 PNG 模式按像素比较相同尺寸的 RGB，报告变化像素数、平均通道绝对差、最大通道差及变化的外接矩形（右、下边界不含）。`--mean-rgb` 取 0 到 255 的平均误差容限，不检查透明度。两种比较的默认容差均为零。跨平台接受值需结合游戏和显示设备实测，细小 UI 变化可能只有极低平均差值。
 
@@ -114,6 +117,7 @@ PNG 模式按像素比较相同尺寸的 RGB，报告变化像素数、平均通
 完整运行报告默认在 `reports/local/<id>/<platform>/<command>.json`。`--report FILE.json` 可指定路径。测试套件的 `cases[].report` 指向各用例的完整状态、断言、快照、截图路径和错误。重复运行会覆盖同一路径的报告，请为对照实验指定不同输出。
 
 - `released` 记录回放关闭后的资源状态。`liveFiles`、`liveBytes`、`decodedBytes`、`gpuObjects` 应归零，`sessionActive` 应为 false。
+- 每次调用写入前会检查脚本、报告和截图的最终路径。若脚本里有 `{"op":"capture","name":"menu"}`，同目录的最终 `--out menu.png` 或 `--out MENU.PNG` 会以 `overlap` 失败。改用 `--out playing.png` 即可保留两张图。脚本内名称忽略大小写去重，禁止 Windows 设备名。指向已有多重硬链接文件的输出也会被拒绝。不同命令仍可有意更新同一文件。
 - 截图包含宽高、大小和 SHA-256。`elapsedMs` 包含宿主启动开销，性能比较应读取 `benchmark.meanMs`、`p95Ms`、`p99Ms` 等引擎内指标。自动回放的吞吐率受计时器精度影响，与显示器刷新率不等同。
 
 ## 本地交付与回归
@@ -125,6 +129,6 @@ python -m unittest discover -s tests/cli -v
 python tests/cli/integration.py --template 2d --platform both
 ```
 
-`dist/<id>-<platform>/` 含独立运行文件、许可说明和项目自带的 README。解压同名 ZIP 后，Windows 直接运行 exe，Web 用普通静态 HTTP 服务器提供整个目录。每次打包都会校验 ZIP 并写出旁边的 `.manifest.json`。默认保留人手改过的包，此时请用 `--dest` 另选输出目录。
+`dist/v0.1.1/<id>-<platform>/` 含独立运行文件、许可说明和项目自带的 README。解压同名 ZIP 后，Windows 直接运行 exe，Web 用普通静态 HTTP 服务器提供整个目录。每次打包都会校验 ZIP 并写出旁边的 `.manifest.json`。默认保留人手改过的包，此时请用 `--dest` 另选输出目录。
 
-单元测试无需编译器。可选集成测试会在独立临时目录新建项目、干净编译、检查真实截图与故意失败的断言、打包、解压、再次执行回放。省略 `--template` 和 `--platform` 即覆盖两个模板与两个平台。详细证据保存在 `reports/local/cli-integration/` 或 `--out` 指定的目录。可加 `--summary-dir reports/local/template-summary` 单独导出精简结果和解包后的原始截图。参见[本版本模板报告](../reports/templates/summary.json)。
+单元测试无需编译器。可选集成测试会在独立临时目录新建项目、干净编译、检查真实截图与故意失败的断言、打包、解压、再次执行回放。省略 `--template` 和 `--platform` 即覆盖两个模板与两个平台。详细证据保存在 `reports/local/cli-integration/` 或 `--out` 指定的目录。可加 `--summary-dir reports/local/template-summary` 单独导出精简结果和解包后的原始截图。参见[本版本模板报告](../reports/v0.1.1/templates/summary.json)。

@@ -1,11 +1,11 @@
-# Windows 离线开发依赖包 · 0.1.0
+# Windows 离线开发依赖包 · 0.1.1
 
 用于把本地开发环境搬到另一份源码目录或没有外网的开发机。游玩 Windows 版和部署 Web 版都不需要此包。
 
 ## 本机前提
 
 - Windows x64、普通 CPython 3.14 x64 和 pip。锁定的二进制 wheel 不适配自由线程构建、ARM64 或其他 Python 小版本。
-- 原生编译需要 Visual Studio 的 C++ 桌面开发工具、MSVC x64、Windows SDK、CMake 3.22 以上和 Ninja。脚本可查找 VS 附带的 CMake 和 Ninja。
+- 原生编译需要 Visual Studio 的 C++ 桌面开发工具、MSVC x64、Windows SDK、CMake 3.22 以上和 Ninja。脚本可查找 VS 附带的 CMake 和 Ninja。复用旧引擎的构建目录时，自动刷新旧 CMake 缓存需要 3.24+。使用 3.22 或 3.23 时请传入空的 `--build-dir`。
 - Web 自动化需要本机 Chrome 或 Edge 和 WebGL 2。可用 `IFSCAPE_BROWSER` 指向浏览器可执行文件。
 - 开发依赖包不含微软编译器、主机 Windows SDK、系统 Python 安装程序或浏览器。请预留数 GB 可用空间。完整编译多个独立目标还会生成各自的对象文件。
 
@@ -14,7 +14,7 @@
 先完整解压源码 ZIP，在其根目录执行命令。`$kit` 填写依赖 ZIP 的真实位置，直接传入原始 ZIP。无需手工解压依赖包。
 
 ```powershell
-$kit = "D:\dev\ifscape\dist\Ifscape-v0.1.0-DevKit-win64-py314.zip"
+$kit = "D:\dev\ifscape\dist\v0.1.1\Ifscape-v0.1.1-DevKit-win64-py314.zip"
 python tools/devkit.py check $kit
 python tools/devkit.py install $kit
 python ifscape.py build tide --tests --json
@@ -32,7 +32,7 @@ python ifscape.py test vale -p web --json
 ```powershell
 python tools/bootstrap.py --web
 python -m pip download --only-binary ":all:" --dest .deps/wheels-cp314-win_amd64 -r tools/requirements.txt greenlet==3.5.6 pyee==13.0.1 typing_extensions==4.16.0
-python tools/devkit.py pack dist/Ifscape-v0.1.0-DevKit-win64-py314.zip
+python tools/devkit.py pack dist/v0.1.1/Ifscape-v0.1.1-DevKit-win64-py314.zip
 ```
 
 ## 依赖来源

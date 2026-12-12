@@ -1,4 +1,4 @@
-# 游戏 API · v0.1.0
+# 游戏 API · v0.1.1
 
 实际签名、默认值与单位见 [ifscape.hpp](../engine/include/ifscape/ifscape.hpp)。可运行的最小用法见 [星点收集](../templates/2d/src/game.cpp) 与 [投影点灯](../templates/3d/src/game.cpp)。项目结构、场景格式、可见字段见 [数据约定](CONTRACT.md)。
 
@@ -56,13 +56,13 @@ std::unique_ptr<Game> createGame() { return std::make_unique<Counter>(); }
 - `World::get(id)` 要求实体存在，`find(id)` 可返回空。`create(id, prefab)` 可按场景内平铺的预制体创建。`destroy(id)` 连同子树销毁，遍历时先收集要删的 ID。`id` 作为索引保持稳定。
 - `position`、`rotation`、`scale` 都是局部三元组。角度以度计。`world.matrix(id)` 逐父级左乘得到世界矩阵。`world.validate()` 检查父子关系、摄像机、刚体和图集。`World::fromJson`、`world.toJson()` 可往返场景。序列化输出包含展开的实体，游戏对象成员和物理引擎内部缓存不随场景保存。
 - 2D 的位置与速度以像素、像素每秒计。Box2D 使用 64 像素每米。3D 以米、米每秒计。刚体只放根节点，不能在同一实体同时使用两种物理。将用于造型的缩放、转身、飘浮放到子实体。碰撞体按 `size` 全尺寸，中心为根位置加 `offset`。
-- 例如 `c.world.get("pilot").body2d->velocity = {180, 0};`。类型为 `static`、`kinematic` 或 `dynamic`。传送直接设置位置，必要时一并清零速度。`sensor` 检测重叠而不推开。用 `c.touching(a,b)` 或遍历 `c.contacts`。运行时创建、删除或调整的碰撞体在下一次同步生效。
+- 例如 `c.world.get("pilot").body2d->velocity = {180, 0};`。类型为 `static`、`kinematic` 或 `dynamic`。传送直接设置位置，必要时一并清零速度。`sensor` 检测重叠而不推开。用 `c.touching(a,b)` 或遍历 `c.contacts`。运行时创建、删除或调整的碰撞体在下一次未冻结的物理步同步。修改 `gravityScale`、世界重力或移动静态传感器会唤醒相应的 2D 动态体。物理根、尺寸、材料、有限值等约束同样适用于动态修改。`Entity::instance` 由世界在创建时分配，限当前世界内部使用，勿手动覆盖。销毁再建立同 ID 实体不会接续旧刚体的自旋。
 - `c.raycast(origin, direction, distance, ignoreId)` 返回可空的最近 3D 命中，跳过触发器及指定实体。命中含 `id/point/normal/distance`。`c.project(p)` 的 XY 为屏幕设计坐标，Z 在 0 到 1 时位于深度范围内，仍需检查 XY。`screenToWorld`、`worldToScreen` 使用 2D 摄像机。
 
 ## 内容、输入和 UI
 
 - `Sprite` 使用 `first+frame` 选图集单元，`fps>0` 且帧数大于 1 时自动播放。手动切换动画片段时同步调整 `first/frames/frame/time`。`Mesh::play("run",true,1.2f)` 在名称改变时重置时间。再次从头播放同名动作需设置 `time=0`。见 [素材指南](ASSETS.md)。
-- `held/pressed/released` 分别查询持续、按下、松开。`mouseHeld/mousePressed/mouseReleased` 默认左键。`input.mouse` 是设计位置，`delta` 是本步累计移动，`drag("RIGHT")` 只计右键按下期间，`wheel` 是滚动增量。用 `c.clicked(rect)` 判断左键按下，和绘制共用一个布局函数。
+- `held/pressed/released` 分别查询持续、按下、松开。`mouseHeld/mousePressed/mouseReleased` 默认左键。`input.mouse` 是设计位置，`delta` 是本步累计移动，`drag("RIGHT")` 只计右键按下期间，`wheel` 是滚动增量。用 `c.clicked(rect)` 判断左键按下，和绘制共用一个布局函数。也可调用 `c.input.mousePressedIn(rect,"RIGHT")`。命中按同一帧内每个真实按下点计算，移动、松开不会改写此前的点击。悬停和连续指向仍使用 `mouse`。
 - `c.screen().inset(24,24)` 生成安全区域。`anchor({1,0},{96,44},{-8,8})` 把按钮放在右上，`column(i,n,gap)`、`row(i,n,gap)` 从 0 开始分栏或分行。`ui.rect/image/text/button/bar` 按提交顺序覆盖。文字坐标为行顶，颜色用直通 alpha，`hex("#ffca7d",.9f)`。`ui.image` 的 UV 为归一化的左、上、宽、高。窗口缩放时画面等比适配。
 - `c.emit(p)` 复制一粒 `Particle`。设置 `in3D` 选择世界米制或 2D 世界像素。可写速度、加速度、旋转、寿命、末端颜色与大小。默认软圆纹理，同时最多 16,384 粒。
 - `c.audio.music(file,volume,loop)`、`stopMusic()`、`play(file,volume,pan)`、`volume(master)` 和 `spatial(file,source,listener,volume,range)`。空间音效按距离线性衰减，X 差形成声像，适用于一次性反馈。浏览器等玩家按键或点击后启声。

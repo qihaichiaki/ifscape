@@ -29,9 +29,12 @@ python -m unittest discover -s tests/cli -v
 python tests/cli/integration.py --jobs 8 --summary-dir reports/local/templates
 python tests/tutorial.py --jobs 8 --reports reports/local/tutorial
 python tests/tooling.py --reports reports/local/tooling
+python tests/runtime_edges.py --reports reports/local/runtime --jobs 8
 ```
 
-`build --tests` 运行 C++ 断言。故意损坏候选场景的负例会向 stderr 输出保留旧场景的诊断，最终应按退出码和 `checks` 判定。`integration.py` 从两个模板在仓库外生成独立项目，测试中文路径、错误码、标准输入、即时查询、录制、关闭后重新链接和解压后图像与状态。`tutorial.py` 编译开发指南中的 C++ 和程序化模型。`tooling.py` 包括 CLI 单测与两款游戏的美术复现。
+`build --tests` 运行 C++ 断言。故意损坏候选场景的负例会向 stderr 输出保留旧场景的诊断，最终应按退出码和 `checks` 判定。`integration.py` 从两个模板在仓库外生成独立项目，测试中文路径、错误码、标准输入、即时查询、录制、关闭后重新链接和解压后图像与状态。`tutorial.py` 编译开发指南中的 C++ 和程序化模型。`tooling.py` 包括 CLI 单测与两款游戏的美术复现。`runtime_edges.py` 编译独立小项目，检查双端休眠体、传感器、混合场景残影、错误回退、20 次重置与释放。
+
+改构建系统时，重点看 `templates/summary.json` 中 `incremental` 的文件名、父目录大小写和丢失的 Web 链接产物。改输入系统时，生成单包后运行下方 `input_edges.py`。Windows 测试只给本次创建的隐藏窗口发送消息，浏览器使用真实页面的键盘和指针事件。输入测试还会直接调用 EXE，检查同批次报告、回放与 PNG 的冲突拒绝行为。
 
 ### 渲染和重载回归
 
@@ -45,7 +48,7 @@ python tests/render/check.py $work --report reports/local/renderer/verification.
 
 ### 基础探针
 
-`python tools/toolchain.py windows` 和 `python tools/toolchain.py web` 构建同源最小程序。`python tools/test_probe.py` 比较实际像素和逻辑位置，会更新 `reports/platform` 下的探针证据。
+`python tools/toolchain.py windows` 和 `python tools/toolchain.py web` 构建同源最小程序。`python tools/test_probe.py` 比较实际像素和逻辑位置，默认写入 `reports/local/platform`。可用 `--reports` 另选输出目录。
 
 ## 发行两个示例和合集
 
@@ -60,6 +63,7 @@ python tools/release.py build --fresh --work $work --dest $dist --reports $repor
 python tests/acceptance.py --dist $dist --reports $reports
 python tools/release.py collect --work $work --dest $dist --reports $reports
 python tests/showcase.py --dist $dist --reports $reports
+python tests/input_edges.py --dist $dist --reports $reports
 python tests/recording.py --dist $dist --reports $reports
 python tests/realtime.py --dist $dist --reports $reports
 python tests/benchmark.py --dist $dist --reports $reports --runs 3
@@ -76,8 +80,9 @@ python tests/review.py --reports $reports
 | acceptance | 解压四包，检查原生直接依赖，正常回放、长序列、通关与失败画面、释放计数、跨端状态和图像 |
 | collect | 用上述实际捕获的两幅远景图作封面，组合 Windows / Web 两个入口，再次核对包内容 |
 | showcase | 限定 PATH、临时存档、正常桌面窗口的打开和关闭，Web 导航、页面宽度与离线资源引用。短暂可见的游戏窗口属于测试子进程 |
+| input_edges | 按下后移动、左右组合键、两种释放顺序、滑翔和动画、失焦清除、同页面回放比较与原生文件预检 |
 | recording / realtime | 双向录制回放、大输入、实时键鼠、缩放、存档隔离和音频信号。支持重复传入 `--browser` 指定浏览器 |
-| benchmark | 固定回放进入游玩阶段后预热。计时期间避免其他并行构建。表格口径见 [性能说明](../reports/v0.1.0/PERFORMANCE.md) |
+| benchmark | 固定回放进入游玩阶段后预热。计时期间避免其他并行构建。表格口径见 [性能说明](../reports/v0.1.1/PERFORMANCE.md) |
 | repeatability | 同一发布包多次独立通关。每次在同一逻辑帧连续画三次，检查同端状态完全一致，再逐对比较不同 PNG 的解码 RGB。默认平均通道差上限 0.001 / 255 |
 | live_cycle / tooling | 重复启停、录制与进程退出，CLI 及美术工具测试 |
 | review | 交叉核对散列和独立 RGB 计算，生成可直接双击的 `index.html`，检查各帧链接、对照滑块及响应式布局 |
@@ -86,17 +91,37 @@ python tests/review.py --reports $reports
 
 单项目交付用 `python ifscape.py package <id> -p windows` 和 `-p web`。需要独立输出位置时传 `--dest`。保留 ZIP、旁边的清单、README 与许可声明。Web 站点部署说明见 [玩家指南](../tools/showcase/PLAY.md)。本地生成文件不会对外发布。
 
+## v0.1.1 三款游戏升级回归
+
+需要原有 `dist/` 下的 v0.1.0 单包和清单、外部项目及独立验收资料。将下面的命令插入上方脚本的 `benchmark.py` 所在处，**替换**两款游戏的基准命令，最后再生成对照页。`$dist`、`$reports` 和 `$work` 仍为本次新建批次。完整长测期间不要同时跑其他测试或构建。
+
+```powershell
+$g = 'D:\dev\ifscape_games\LumenRelay'
+$audit = 'D:\dev\ifscape_games\Ifscape-v0.1.0-review'
+python tests/compatibility.py --project $g --review $audit --work "$work/lumenrelay" --dist $dist --reports $reports --jobs 8
+python tests/upgrade_build.py --project $g --reports $reports --jobs 6
+python tests/upgrade_parity.py --old dist --lumen-old "$g/dist" --lumen $g --dist $dist --review $audit --reports $reports
+python tests/benchmark.py --dist $dist --reports $reports --runs 3 --lumen $g
+python tests/soak.py --dist $dist --reports $reports --progress "${reports}-progress" --lumen --seconds 7200 --interval 60
+```
+
+- `compatibility.py` 读取外部源文件并在临时副本中构建。两端都检查六关、原版录制、画面、进度和音频，再核对构建前后的源文件散列。`--verify-only` 可复用已有单包，证据输出应另选目录。
+- `upgrade_build.py` 需本地 Git 标签 `v0.1.0`。从标签导出旧引擎，对临时副本先构建旧版，再用新引擎在两个旧目录直接构建。检查错误复用被拒、目录保留、CMake 指向当前引擎以及升级前后六关结果。
+- `upgrade_parity.py` 从 ZIP 独立解压，两版分别重放同一脚本。按序逐一比较所有快照、最终状态、断言、截图名称与帧号。状态采用 `--simulation` 的字段范围，数值容差为零。颜色情况见下节。原版和新版故意表现不同的六个用例，单独查阅 [修复对照](../reports/v0.1.1/FIXES.md)。
+- `soak.py` 使用正常时钟，同时运行三组 Windows / Chrome 进程。每分钟检查帧号、渲染次数、会话代次、音频激活、玩法状态、诊断与资源计数，结束时截取真实画面并检查释放。无外部包时去掉 `--lumen`，仍可对两个内置游戏长测。
+- 完整归档还汇集 `platform/`、`runtime/`、`renderer/`、`templates/`、`tutorial/`、`devkit.json` 及首轮复现证据。已交付的 `reports/v0.1.1/` 和旧版历史只作参照，日常复测请另选目录。
+
 ## 如何判断两次截图的差别
 
 文件传递和解压用原始 SHA-256。新渲染的画面即使输入和状态相同，也可能在少量像素上相差一个颜色级。先检查种子、帧号与 `compare A.json B.json`，再用 `compare A.png B.png --mean-rgb 0.001` 查看平均通道差、最大通道差、变化像素数和差异包围盒。重点核对交互物、按钮和字符，避免整图平均值掩盖局部错误。Windows 与 Web 分属不同图形后端，跨端验收另用 `--mean-rgb 3`。阈值以两款样例和本机实测为依据，新增项目应自行选取基线。
 
 ## 导出或核对已归档版本
 
-在干净的 Git 工作区检出本地标签 `v0.1.0` 的提交。若在原目录中新建了游戏，可在临时目录单独克隆该标签进行导出，保留原工作区。`dist/` 中应已有和该版本的测试记录逐字节相同的四个独立游戏包、两个合集包与可选开发依赖包。下面命令会检查归档 CRC、SHA-256 和原始 PNG，导出源码与离线对照页，生成 `SHA256SUMS.txt`。如已有同名不同内容的文件，导出会停止。另选 `--dest` 时先把待核对 ZIP 放入该目录。
+在干净的 Git 工作区检出本地标签 `v0.1.1` 的提交。若在原目录中新建了游戏，可在临时目录单独克隆该标签进行导出，保留原工作区。`dist/v0.1.1/` 中应已有和该版本的测试记录逐字节相同的六个独立游戏包、两个合集包与可选开发依赖包。下面命令会检查归档 CRC、SHA-256 和原始 PNG，导出源码与离线对照页，生成 `SHA256SUMS.txt`。如已有同名不同内容的文件，导出会停止。另选 `--dest` 时先把待核对 ZIP 放入该目录。
 
 ```powershell
-python tools/export.py --ref v0.1.0 --devkit
-python tests/offline.py --kit dist/Ifscape-v0.1.0-DevKit-win64-py314.zip --source dist/Ifscape-v0.1.0-Source.zip --reports reports/local/source-check --jobs 8
+python tools/export.py --ref v0.1.1 --dest dist/v0.1.1 --devkit
+python tests/offline.py --kit dist/v0.1.1/Ifscape-v0.1.1-DevKit-win64-py314.zip --source dist/v0.1.1/Ifscape-v0.1.1-Source.zip --reports reports/local/source-check --jobs 8
 ```
 
 第二条命令直接从刚导出的源码 ZIP 复测，报告中的 `source.sourceSha256` 对应交付清单。归档内置的 `devkit.json` 记录封版前的 Git 导出测试。若仅持有源码 ZIP，从开发依赖安装步骤或普通构建开始，无需 Git 导出。
