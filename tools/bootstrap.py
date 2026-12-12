@@ -15,6 +15,7 @@ import zipfile
 from toolchain import ROOT,SDK,SDK_VERSION
 
 REVISION="e68ea3dc5ca3eda4e2bba62359b033074e506925"
+SDK_SHA256="479973d1176275cc74cb81049a953b3515805aaa2e50859065db29255f91c540"
 BASE="https://storage.googleapis.com/webassembly/emscripten-releases-builds/"
 WIN64={
     "node-v22.16.0-win-x64.zip":("deps/node-v22.16.0-win-x64.zip",37497627,
@@ -83,7 +84,7 @@ def install_archive(url, destination:Path, sha256, size=None):
 def install_web():
     archive=DOWNLOADS/f"emsdk-{SDK_VERSION}.zip"
     install_archive("https://codeload.github.com/emscripten-core/emsdk/zip/refs/tags/"+SDK_VERSION,
-                    archive,"479973d1176275cc74cb81049a953b3515805aaa2e50859065db29255f91c540")
+                    archive,SDK_SHA256)
     if not (SDK/"emsdk.py").exists():
         with zipfile.ZipFile(archive) as z:
             z.extractall(SDK.parent)
