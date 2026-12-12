@@ -1,0 +1,183 @@
+"""Headless scene document shared by the browser and command-line clients."""
+from __future__ import annotations
+
+from copy import deepcopy
+from dataclasses import dataclass
+import hashlib
+import json
+from pathlib import Path
+from typing import Any
+
+from tools.cli.identity import fingerprint
+from tools.cli.locations import linked
+from tools.cli.project import Project, Problem, parse_object
+from tools.cli.validate import Check, merge, vector
+
+ZERO = [0, 0, 0]
+DEFAULTS = {"position": ZERO, "rotation": ZERO, "scale": [1, 1, 1], "visible": True}
+CAMERAS = {"camera2d": {"center": [640, 360], "zoom": 1},
+           "camera3d": {"eye": [0, 4, 8], "target": [0, 1, 0], "up": [0, 1, 0], "fov": 55,
+                        "height": 12, "near": .1, "far": 150, "ortho": False}}
+
+
+def require(ok, message, code="invalid_edit", **info):
+    if not ok:
+        raise Problem(code, message, **info)
+
+
+def sha(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def split(path):
+    require(isinstance(path, str) and path.startswith("/") and len(path) <= 1024, "需要 JSON Pointer。")
+    return [p.replace("~1", "/").replace("~0", "~") for p in path[1:].split("/")]
+
+
+def valid_value(value, original):
+    if isinstance(original, bool):
+        return isinstance(value, bool)
+    if isinstance(original, (float, int)):
+        return type(value) in (int, float) and abs(value) <= 1e9
+    if isinstance(original, list):
+        return vector(value, len(original)) and all(abs(x) <= 1e9 for x in value)
+    return isinstance(original, str) and isinstance(value, str) and len(value) <= 4096 and "\0" not in value
+
+
+@dataclass
+class Action:
+    label: str
+    before: dict
+    after: dict
+    actor: str
+
+
+class Document:
+    def __init__(self, project: Project):
+        self.project = project
+        self.scene = project.game.get("scene")
+        require(isinstance(self.scene, str) and self.scene.startswith("scenes/") and self.scene.endswith(".json"),
+                "启动场景路径无效。", "bad_scene")
+        self.files = {"game.json": project.path / "game.json", self.scene: project.path / self.scene}
+        self.undo: list[Action] = []
+        self.redo: list[Action] = []
+        self.overrides: dict[str, Any] = {}
+        self.saved_changes = []
+        self.read()
+
+    def read(self):
+        for file in self.files.values():
+            require(file.resolve().is_relative_to(self.project.path) and file.is_file() and not linked(file)
+                    and file.stat().st_nlink == 1, "请选择独立工程副本。", "invalid_source", file=file.name)
+        self.raw = {name: path.read_bytes() for name, path in self.files.items()}
+        self.source = {name: parse_object(data, name) for name, data in self.raw.items()}
+        self.hashes = {name: sha(data) for name, data in self.raw.items()}
+        self.baseline = fingerprint(self.hashes)
+        self.check(self.source)
+        self.replace({})
+
+    def check(self, docs):
+        check = Check(self.project)
+        check.file = self.scene
+        check.scene(docs[self.scene])
+        require(not check.issues, "场景校验未通过。", "invalid_scene", issues=check.issues[:8])
+
+    @staticmethod
+    def expanded(scene):
+        prefabs = scene.get("prefabs", {})
+        return {obj["id"]: merge(prefabs.get(obj.get("prefab"), {}), obj) for obj in scene["entities"]}
+
+    def fields(self, docs):
+        scene = docs[self.scene]
+        view = {name: merge(value, scene.get(name, {})) for name, value in CAMERAS.items()}
+        objects = {key: {**DEFAULTS, **item} for key, item in self.expanded(scene).items()}
+        return {**view, "entities": objects, "config": docs["game.json"].get("config", {}),
+                "environment": scene.get("environment", {})}
+
+    def target(self, path, docs):
+        """Pointers use entity IDs, never array positions. Expand for reading, write to the instance."""
+        fields = split(path)
+        category = fields[0]
+        scene = docs[self.scene]
+        if category == "entities" and len(fields) == 3 and fields[2] in DEFAULTS:
+            _, key, name = fields
+            obj = next((item for item in scene["entities"] if item["id"] == key), None)
+            require(obj is not None, "该对象由运行时生成，无法写回场景。", "generated_entity", id=key)
+            prefab = scene.get("prefabs", {}).get(obj.get("prefab"), {})
+            return obj, name, obj.get(name, prefab.get(name, DEFAULTS[name])), self.scene
+        if category == "config" and len(fields) >= 2:
+            obj = docs["game.json"].get("config", {})
+            for name in fields[1:-1]:
+                require(isinstance(obj, dict) and name in obj, "找不到配置项。")
+                obj = obj[name]
+            require(isinstance(obj, dict) and fields[-1] in obj, "只可修改已有参数。")
+            return obj, fields[-1], obj[fields[-1]], "game.json"
+        if category in CAMERAS and len(fields) == 2 and fields[1] in CAMERAS[category]:
+            obj = scene.setdefault(category, {})
+            return obj, fields[1], obj.get(fields[1], CAMERAS[category][fields[1]]), self.scene
+        if category == "environment" and len(fields) == 2 and fields[1] in scene.get(category, {}):
+            obj = scene[category]
+            return obj, fields[1], obj[fields[1]], self.scene
+        raise Problem("read_only", "脚本状态、动态对象和生成资源只读。请修改来源。", path=path)
+
+    def materialize(self, overrides):
+        docs = deepcopy(self.source)
+        for path, value in overrides.items():
+            obj, key, original, _ = self.target(path, docs)
+            require(valid_value(value, original), "字段类型或范围无效。", path=path)
+            if key == "scale" and path.startswith("/entities/"):
+                require(all(abs(v) >= 1e-6 for v in value), "缩放不能为零。", path=path)
+            obj[key] = deepcopy(value)
+        self.check(docs)
+        return docs
+
+    def replace(self, changes):
+        docs = self.materialize(changes)
+        self.overrides = changes
+        self.docs = docs
+        self.current = self.fields(docs)
+        self.content = fingerprint(docs)
+
+    def edit(self, args, actor):
+        rows = args.get("changes", [args])
+        require(isinstance(rows, list) and 0 < len(rows) <= 128, "一次操作需要 1 到 128 个改动。")
+        after = dict(self.overrides)
+        for change in rows:
+            require(isinstance(change, dict), "无效修改。")
+            path = change.get("path")
+            _, _, old, _ = self.target(path, deepcopy(self.source))
+            if change.get("restore") is True:
+                after.pop(path, None)
+                continue
+            require("value" in change and valid_value(change["value"], old), "请检查数据类型和长度。", path=path)
+            if change["value"] == old:
+                after.pop(path, None)
+            else:
+                after[path] = deepcopy(change["value"])
+        label = args.get("label", rows[0]["path"])
+        require(isinstance(label, str) and len(label) <= 256, "修改名称过长。")
+        if after != self.overrides:
+            before = self.overrides
+            self.replace(after)
+            self.undo.append(Action(label, before, after, actor))
+            del self.undo[:-128]
+            self.redo.clear()
+
+    def travel(self, reverse):
+        actions, other = (self.undo, self.redo) if reverse else (self.redo, self.undo)
+        require(bool(actions), "没有可撤销或重做的修改。", "empty_history")
+        self.replace(actions[-1].before if reverse else actions[-1].after)
+        other.append(actions.pop())
+
+    def diff(self):
+        result = []
+        for path, value in self.overrides.items():
+            _, _, old, file = self.target(path, deepcopy(self.source))
+            result.append({"path": path, "file": file, "before": old, "value": value})
+        return result
+
+    def packet(self):
+        return {"source": self.fields(self.source), "values": self.current,
+                "files": self.docs, "hashes": self.hashes, "content": self.content, "changes": self.diff(),
+                "history": [{"label": a.label, "actor": a.actor} for a in self.undo],
+                "redo": len(self.redo), "saved": self.saved_changes}

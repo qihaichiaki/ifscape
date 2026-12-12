@@ -1,0 +1,142 @@
+"""Optional Studio entry point. No editor modules are loaded by player-only commands."""
+from __future__ import annotations
+
+import argparse
+import base64
+import http.client
+import json
+from pathlib import Path
+import re
+import sys
+
+from .locations import location, install_bytes
+from .project import Problem, Project, parse_object, read_object
+from .replay import lookup
+from .runner import png_size
+
+
+def register(command):
+    root = command("studio", "Open Studio, query an opt-in local session or edit a document offline")
+    commands = root.add_subparsers(dest="action", required=True)
+    for action in ("open", "sessions", "state", "op", "capture", "close", "project"):
+        p = commands.add_parser(action, allow_abbrev=False)
+        p.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+        if action == "sessions":
+            continue
+        if action in ("open", "project"):
+            p.add_argument("project", **({"nargs": "?", "default": "skyway"} if action == "open" else {}))
+        else:
+            p.add_argument("--session", required=True)
+            p.add_argument("--copy", help="Require the expected project copy")
+        if action == "open":
+            p.add_argument("-j", "--jobs", type=int)
+            p.add_argument("--build-dir")
+            p.add_argument("--no-build", action="store_true")
+            p.add_argument("--port", type=int, default=0)
+            p.add_argument("--serve-seconds", type=int)
+            p.add_argument("--no-open", action="store_true")
+            p.add_argument("--collaborate", action="store_true", help="Allow local CLI session discovery")
+        if action == "state":
+            p.add_argument("--full", action="store_true")
+        if action == "capture":
+            p.add_argument("--out", type=Path, required=True)
+            p.add_argument("--view", choices=("scene", "game", "proposal"), default="scene")
+        if action in ("state", "op", "project"):
+            p.add_argument("--select", action="append", metavar="POINTER")
+        if action in ("op", "project"):
+            kind = p.add_mutually_exclusive_group(required=True)
+            kind.add_argument("--op", help="Operation name")
+            kind.add_argument("--request", help="Complete JSON operation, @file or - for stdin")
+            p.add_argument("--args", help="JSON object, @file or - for stdin")
+            p.add_argument("--base", type=int, help="Expected revision, required when editing a live session")
+
+
+def load_data(raw):
+    if raw.startswith("@"):
+        return read_object(Path(raw[1:]))
+    return parse_object(sys.stdin.buffer.read() if raw == "-" else raw, "request")
+
+
+def send(record, request, timeout=30):
+    port, prefix = record.get("port"), record.get("prefix")
+    if (type(port) is not int or not 1 <= port <= 65535 or not isinstance(prefix, str)
+            or not re.fullmatch(r"/[0-9a-f]{40}/", prefix)):
+        raise Problem("invalid_session", "Unrecognized local session.")
+    client = http.client.HTTPConnection("127.0.0.1", port, timeout=timeout)
+    try:
+        client.request("POST", prefix + "cli", json.dumps(request).encode(), {"Content-Type": "application/json"})
+        result = client.getresponse()
+        if result.status != 200:
+            raise Problem("offline", "Studio session is no longer available.")
+        response = parse_object(result.read(), "studio")
+    except (OSError, http.client.HTTPException) as exc:
+        raise Problem("offline", "Local Studio is not responding. Query state before retrying.") from exc
+    finally:
+        client.close()
+    if not response.get("ok"):
+        err = response.get("error", {})
+        raise Problem(err.pop("code", "studio_error"), err.pop("message", "Studio error"), **err)
+    return response
+
+
+def operation(args, target):
+    if args.action == "op" or args.action == "project":
+        if args.request:
+            request = load_data(args.request)
+        else:
+            request = {"v": 1, "op": args.op, "args": load_data(args.args) if args.args else {}}
+        if args.base is not None:
+            request.setdefault("base", args.base)
+    else:
+        fields = {"state": {"full": getattr(args, "full", False)}, "capture": {"view": getattr(args, "view", "")}}
+        request = {"v": 1, "op": args.action, "args": fields.get(args.action, {})}
+    request.setdefault("session", target["session"])
+    request.setdefault("copy", getattr(args, "copy", None) or target["copy"])
+    return request
+
+
+def dispatch(args, emit):
+    if args.action in ("open", "project"):
+        try:
+            from studio.service import start
+            from studio.session import Session
+        except ModuleNotFoundError as exc:
+            raise Problem("studio_not_installed", "Install the matching Studio directory beside ifscape.py.") from exc
+        if args.action == "open":
+            return start(args, emit)
+        model = Session(Project.load(args.project))
+        target = model.state()
+        request = operation(args, target)
+        request.setdefault("base", 0)
+        result = model.request(request)
+    else:
+        registry = location("studio") / "sessions"
+        if args.action == "sessions":
+            items = []
+            for file in sorted(registry.glob("*.json")):
+                try:
+                    record = read_object(file)
+                    result = send(record, {"v": 1, "session": record["session"], "copy": record["copy"],
+                                           "op": "state"}, timeout=2)
+                    if result.get("session") == file.stem and result["collaborate"]:
+                        items.append({k: result[k] for k in ("session", "project", "title", "copy", "path",
+                                                              "revision", "connected", "dirty")})
+                except (KeyError, OSError, Problem):
+                    continue
+            return {"v": 1, "sessions": items}
+        if not re.fullmatch("[0-9a-f]{24}", args.session) or not (registry / (args.session + ".json")).is_file():
+            raise Problem("no_session", "Select a running session with collaboration enabled.")
+        target = read_object(registry / (args.session + ".json"))
+        if args.session != target.get("session"):
+            raise Problem("invalid_session", "Unexpected session id.")
+        result = send(target, operation(args, target), 1200 if args.action == "op" else 25)
+        if args.action == "capture":
+            raw = base64.b64decode(result.pop("result")["png"].split(",", 1)[1], validate=True)
+            width, height = png_size(raw)
+            if args.out.exists() or args.out.suffix.lower() != ".png":
+                raise Problem("bad_output", "Use a new PNG file.")
+            install_bytes(args.out.resolve(), raw)
+            result.update(file=str(args.out.resolve()), width=width, height=height)
+    if getattr(args, "select", None):
+        return {"v": 1, "selected": {p: lookup(result, p) for p in args.select}}
+    return {"v": 1, **result}

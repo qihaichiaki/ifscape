@@ -1,0 +1,171 @@
+import {$,$$,esc,icon,btn,titles,ptr,num,clock,fileUrl} from './ui.js';
+const kinds={glb:'cube',gltf:'cube',png:'image',wav:'audio',cpp:'code',hpp:'code',h:'code',lua:'code',json:'file'};
+export const propNames={position:'位置',rotation:'旋转',scale:'缩放',visible:'可见',speed:'速度',strideCm:'步长 (cm)',ringCm:'鸣钟距离 (cm)'};
+export class Panels{
+  query='';collapsed=new Set();assetFilter='';assetType='all';logRows=[];hiddenGroups=new Set();
+  constructor(app){
+    this.app=app;
+    this.roots=app.docks.panels;
+    const tree=this.roots.get('tree');
+    tree.innerHTML=`<div class="filter"><label>${icon('search',14)}<input id="find" placeholder="搜索对象" aria-label="搜索场景对象" autocomplete="off"></label><button title="展开所有层级" data-action="unfold">${icon('layers',15)}</button></div><div class="treebody scroll" role="tree"></div><div class="treefoot"></div>`;
+    $('#find',tree).oninput=e=>{this.query=e.target.value;this.tree();};
+    const assets=this.roots.get('assets');
+    assets.innerHTML=`<div class="assetbar"><span class="crumb">${icon('folder',14)} 工程 <i>›</i> <span id="assetFolder">全部资源</span></span><div class="filter push"><label>${icon('search',14)}<input id="assetSearch" placeholder="筛选资源" aria-label="筛选资源"></label></div></div><div class="assetbody"><div class="assetnav scroll"></div><div class="assetgrid scroll"></div></div>`;
+    $('#assetSearch',assets).oninput=e=>{this.assetFilter=e.target.value;this.assets();};
+    const inspector=this.roots.get('inspector');
+    inspector.classList.add('scroll');
+    inspector.addEventListener('change',e=>this.commitInput(e.target));
+    inspector.addEventListener('keydown',e=>{
+      const input=e.target;
+      if(!input.dataset.path||e.isComposing)return;
+      if(e.key==='Enter'){e.preventDefault();input.blur();}
+      if(e.key==='Escape'){input.value=input.defaultValue;input.blur();}
+    });
+    const consolePanel=this.roots.get('console');
+    consolePanel.innerHTML=`<nav class="assetbar"><span class="muted">本机会话</span>${btn('clearLog','close','清空控制台','清空','push')}</nav><div class="log scroll"></div>`;
+    const feedback=this.roots.get('feedback');
+    feedback.classList.add('scroll');
+    feedback.innerHTML=`<div class="section"><h3>现场</h3><div id="anchor" class="kv"></div></div><div class="section"><h3>单帧</h3><p>按 F8 暂停，在当前帧检查对象。使用共创体验版可以保存完整原始记录。</p>${btn('freeze','pause','暂停并查看','暂停并查看')}</div>`;
+    this.roots.get('history').classList.add('scroll');
+  }
+  refresh(prev){
+    const s=this.app.state;
+    if(!prev||prev.copy!==s.copy){
+      this.query='';$('#find',this.roots.get('tree')).value='';
+      this.collapsed.clear();this.assetType='all';this.assets();
+    }
+    const changed=!prev||prev.content!==s.content||prev.copy!==s.copy||prev.dirty!==s.dirty;
+    if(changed||prev.selection!==s.selection||prev.view.space!==s.view.space||
+        JSON.stringify(prev.view.hidden)!==JSON.stringify(s.view.hidden)){
+      this.tree();this.inspector();
+    }
+    if(changed)this.history();
+    this.time(this.app.player?.current()||{},true);
+  }
+  tree(){
+    const s=this.app.state,root=this.roots.get('tree'),doc=s.document;
+    const entities=Object.values(doc.values.entities),q=this.query.trim().toLowerCase();
+    const groups=new Map();
+    for(const e of entities){
+      const k=e.parent||'';
+      if(!groups.has(k))groups.set(k,[]);
+      groups.get(k).push(e);
+    }
+    const label=e=>e.properties?.name||e.id;
+    const direct=e=>!q||(label(e)+' '+e.id+' '+(e.prefab||'')).toLowerCase().includes(q);
+    const match=e=>direct(e)||groups.get(e.id)?.some(match);
+    const selected=s.selection;
+    const render=(e,indent)=>{
+      if(!match(e))return '';
+      const children=groups.get(e.id)||[],open=!this.collapsed.has(e.id)||q;
+      const type=e.prefab?'prefab':e.mesh?'cube':e.sprite?'image':'axis';
+      const hidden=s.view.hidden.includes(e.id),isSelected=selected===e.id;
+      const id=esc(e.id),name=esc(label(e));
+      const changed=doc.changes.some(c=>c.path.startsWith('/entities/'+ptr(e.id)+'/'));
+      const row=`<div role="treeitem" tabindex="0" aria-selected="${isSelected}" class="node ${isSelected?'selected':''} ${hidden?'dim':''}" data-node="${id}" style="--indent:${indent}" title="${name} · ${id}"><button class="fold" data-action="fold:${id}" aria-label="展开或折叠" ${children.length?'':'disabled'}>${children.length?icon(open?'down':'right',12):''}</button><span class="node-icon ${type}">${icon(type,15)}</span><span class="clip">${name}</span>${e.properties?.name?`<small class="clip">${id}</small>`:''}${changed?'<i class="changed-dot"></i>':''}<span class="push"></span>${btn('eye:'+e.id,hidden?'invisible':'visible',hidden?'在场景中显示':'在场景中隐藏','','eye')}</div>`;
+      return row+(open?children.map(v=>render(v,indent+1)).join(''):'');
+    };
+    const scene=doc.files[doc.files['game.json'].scene];
+    const rows=(groups.get('')||[]).map(e=>render(e,1)).join('');
+    $('.treebody',root).innerHTML=`<button class="root-node ${selected?'':'selected'}" data-action="root">${icon('scene',16)}<strong class="clip">${esc(scene.name)}</strong>${s.dirty?'<span class="changed-dot"></span>':''}<span class="push counter">${entities.length}</span></button>${rows||'<div class="empty">没有匹配的对象</div>'}`;
+    $('.treefoot',root).textContent=entities.filter(direct).length+' 个对象'+(q?' · 已筛选':'')+(s.view.hidden.length?' · 已隐藏 '+s.view.hidden.length:'');
+  }
+  toggle(id){
+    this.collapsed.has(id)?this.collapsed.delete(id):this.collapsed.add(id);this.tree();
+  }
+  field(path,label,value,source,unit=''){
+    const changed=JSON.stringify(value)!==JSON.stringify(source),escPath=esc(path);
+    const input=(v,i)=>{
+      const type=typeof v==='number'?'number':typeof v==='boolean'?'checkbox':'text';
+      const attr=type==='checkbox'?(v?'checked':''):`value="${esc(num(v))}"`;
+      return `<label class="component ${i!=null?'axis-'+i:''}">${i!=null?'<span>'+'XYZW'[i]+'</span>':''}<input data-path="${escPath}" aria-label="${esc(label+(i==null?'':' '+'XYZW'[i]))}" ${i!=null?'data-index="'+i+'"':''} title="${esc(path)} · 源值 ${esc(JSON.stringify(source))}" type="${type}" ${attr} step="any" autocomplete="off"></label>`;
+    };
+    return `<div class="field ${changed?'modified':''}"><span class="field-label" title="${escPath}">${esc(label)}${esc(unit)}</span><div class="components">${Array.isArray(value)?value.map(input).join(''):input(value)}</div>${btn('restore:'+path,'reset','恢复源值','','restore',changed?'':'disabled')}</div>`;
+  }
+  commitInput(input){
+    if(!input.dataset.path)return;
+    if(!input.checkValidity()||input.type==='number'&&!Number.isFinite(input.valueAsNumber)){
+      input.value=input.defaultValue;this.app.toast('请填写有效数值。',true);return;
+    }
+    let value=input.type==='number'?input.valueAsNumber:input.type==='checkbox'?input.checked:input.value;
+    if(input.dataset.index!==undefined)value=$$('input',input.closest('.components')).map(c=>c.valueAsNumber);
+    const path=input.dataset.path;
+    this.app.op('edit',{path,value,label:(propNames[path.split('/').at(-1)]||path.split('/').at(-1))+' · '+(this.app.state.selection||'场景')});
+  }
+  inspector(){
+    const panel=this.roots.get('inspector'),s=this.app.state,doc=s.document,game=doc.files['game.json'];
+    const id=s.selection,e=doc.values.entities[id],src=doc.source.entities[id];
+    const runtime=this.app.player?.last;
+    const scene=doc.files[game.scene];
+    const title=e?(e.properties?.name||id):scene.name;
+    const objectKind=e?(e.mesh?'网格':e.sprite?'精灵':'空对象'):'场景';
+    const group=(title,ic,body)=>`<details class="property" open><summary>${icon('down',13)}${icon(ic,15)} ${title}</summary><div class="section">${body}</div></details>`;
+    let html=`<div class="object-head"><span class="object-icon">${icon(e?.mesh?'cube':e?.sprite?'image':'scene',20)}</span><div class="clip"><strong class="clip" title="${esc(title)}">${esc(title)}</strong><small class="clip">${objectKind} · ${esc(id||game.scene)}</small></div>${e?.prefab?'<span class="tag push" title="预制体">'+esc(e.prefab)+'</span>':''}</div>`;
+    if(e){
+      const fields=['position','rotation','scale','visible'].map(k=>this.field('/entities/'+ptr(id)+'/'+k,propNames[k],e[k],src[k],k==='rotation'?' °':'')).join('');
+      html+=group('变换','axis',fields+'<div class="hint">本地坐标 · 精确输入后按 Enter 预览</div>');
+      const res=e.sprite?.texture||e.mesh?.model;
+      if(res)html+=group(objectKind,e.mesh?'cube':'image',`<div class="kv"><span>资源</span><span title="${esc(res)}">${esc(res.split('/').at(-1))}</span>${e.sprite?`<span>图层</span><span>${e.sprite.layer??0}</span><span>尺寸</span><span>${e.sprite.size?.join(' × ')??'自动'}</span>`:''}${e.parent?`<span>父级</span><span>${esc(e.parent)}</span>`:''}</div>`);
+    }else{
+      html+=group('场景信息','scene',`<div class="kv"><span>设计分辨率</span><span>${game.width} × ${game.height}</span><span>种子</span><span>${game.seed??0}</span><span>入口</span><span>${esc(game.script?.split('/').at(-1)||'C++')}</span><span>对象</span><span>${scene.entities.length}</span></div>`);
+    }
+    const config=Object.entries(doc.values.config).filter(([,v])=>v!=null&&typeof v!=='object');
+    if(config.length)html+=group('玩法参数','inspector',config.map(([k,v])=>this.field('/config/'+ptr(k),propNames[k]||k,v,doc.source.config[k])).join('')+
+      '<div class="hint">来自 game.json · 修改后从开局预览</div>');
+    html+=group('运行时','console','<div id="runtimeFields" class="kv"></div><pre id="linkedState"></pre>');
+    const closed=$$('details',panel).filter(el=>!el.open).map(el=>el.querySelector('summary').textContent);
+    panel.innerHTML=html;
+    for(const el of $$('details',panel)) if(closed.includes(el.querySelector('summary').textContent))el.open=false;
+    this.time(this.app.player?.current()||{},true);
+  }
+  time(r,force=false){
+    if(!this.app.state||!r.entities)return;
+    const s=this.app.state,now=performance.now();
+    if(!force&&this.lastRefresh&&now-this.lastRefresh<130)return;
+    this.lastRefresh=now;
+    const inspector=this.roots.get('inspector'),fields=$('#runtimeFields',inspector);
+    const e=r.entities[s.selection];
+    if(fields){
+      fields.innerHTML=e?`<span>世界位置</span><span>${e.worldPosition.map(num).join(' , ')}</span><span>可见</span><span>${e.visible?'是':'否'}</span>`:`<span>帧</span><span>${r.frame}</span><span>代次</span><span>${r.generation}</span>`;
+      const sub=$('#linkedState',inspector);
+      sub.textContent=JSON.stringify((s.selection?r.state?.entities?.[s.selection]:Object.fromEntries(Object.entries(r.state||{}).filter(([,v])=>typeof v!=='object').slice(0,9)))||{},null,2);
+      sub.hidden=sub.textContent==='{}';
+    }
+    const a=$('#anchor',this.roots.get('feedback'));
+    if(a)a.innerHTML=`<span>对象</span><span>${esc(s.selection||'未选择')}</span><span>累计步</span><span>${r.ticks}</span><span>场景帧</span><span>${r.frame}</span>`;
+    const tl=this.roots.get('timeline');
+    if(force||!$('#timePos',tl)) tl.innerHTML=`<div class="assetbar">${icon('timeline')}<code id="timePos"></code>${btn('play','play','播放')}${btn('pause','pause','暂停')}${btn('step','step','向前单步')}<span class="push muted">60 帧 / 秒</span></div><div class="timeline-strip"></div>`;
+    $('#timePos',tl).textContent=clock(r.ticks);
+    $('.timeline-strip',tl).style.setProperty('--pos',(r.ticks%600/6)+'%');
+  }
+  assets(){
+    const s=this.app.state,root=this.roots.get('assets');
+    const groups={all:['全部资源','folder'],image:['图像','image'],cube:['模型','cube'],audio:['音频','audio'],code:['代码','code'],file:['数据','file']};
+    const items=s.assets.filter(f=>(this.assetType==='all'||kinds[f.type]===this.assetType)&&f.path.toLowerCase().includes(this.assetFilter.toLowerCase()));
+    $('.assetnav',root).innerHTML=Object.entries(groups).filter(([k])=>k==='all'||s.assets.some(f=>kinds[f.type]===k)).map(([k,[label,ic]])=>btn('filter:'+k,ic,label,label,this.assetType===k?'selected':'')).join('');
+    $('#assetFolder',root).textContent=groups[this.assetType][0]+'  ('+items.length+')';
+    $('.assetgrid',root).innerHTML=items.map(f=>`<button class="asset" data-action="asset:${esc(f.path)}" title="${esc(f.path)} · ${(f.bytes/1024).toFixed(1)} KB"><span class="thumb ${kinds[f.type]}">${f.type==='png'?`<img loading="lazy" alt="" src="${esc(fileUrl(f.path))}">`:icon(kinds[f.type],32)}</span><span class="clip">${esc(f.path.split('/').at(-1))}</span></button>`).join('')||'<div class="empty">没有匹配资源</div>';
+  }
+  preview(path){
+    const file=this.app.state.assets.find(f=>f.path===path);
+    const kind=kinds[file.type];
+    let html=kind==='image'?`<img class="large-preview" src="${esc(fileUrl(path))}" alt="">`:kind==='audio'?`<audio controls src="${esc(fileUrl(path))}"></audio>`:icon(kind,42);
+    const uses=Object.values(this.app.state.document.values.entities).filter(e=>e.sprite?.texture===path||e.mesh?.model===path||e.mesh?.texture===path);
+    html+=`<p class="wrap">${esc(path)}</p><span class="muted">${(file.bytes/1024).toFixed(1)} KB</span>`;
+    if(uses.length)html+='<h3>场景中的引用</h3>'+uses.map(e=>btn('jump:'+e.id,'focus',e.id,e.id)).join('');
+    this.app.modal('资源信息',html);
+  }
+  history(){
+    const d=this.app.state.document;
+    this.roots.get('history').innerHTML=`<div class="assetbar">${btn('undo','undo','撤销 Ctrl+Z','撤销','',d.history.length?'':'disabled')}${btn('redo','redo','重做 Ctrl+Y','重做','',d.redo?'':'disabled')}<span class="muted push">${d.changes.length} 项临时修改</span></div>`+
+      d.history.map((row,i)=>`<div class="logrow"><code>${i+1}</code>${esc(row.label)} <span class="muted">${row.actor==='ui'?'工作台':esc(row.actor)}</span></div>`).reverse().join('')+
+      '<div class="logrow muted">'+icon('file',14)+' 打开工程</div>';
+  }
+  log(text,error=false){
+    const root=$('.log',this.roots.get('console'));
+    this.logRows.push({text,error,time:new Date().toLocaleTimeString('zh-CN',{hour12:false})});
+    if(this.logRows.length>150)this.logRows.shift();
+    root.innerHTML=this.logRows.map(r=>`<div class="logrow ${r.error?'error':''}">${icon(r.error?'warning':'info',14)}<code>${r.time}</code><span>${esc(r.text)}</span></div>`).join('');
+    root.scrollTop=root.scrollHeight;
+  }
+}

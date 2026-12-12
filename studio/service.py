@@ -1,0 +1,198 @@
+"""Loopback-only Studio. One server owns one document and an opt-in CLI endpoint."""
+from __future__ import annotations
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import mimetypes
+import os
+from pathlib import Path
+import secrets
+import time
+from urllib.parse import urlsplit, unquote
+import webbrowser
+
+from tools.cli import locations
+from tools.cli.project import Problem, Project, parse_object, VERSION
+from .session import Session, PROTOCOL, require
+
+STATIC = Path(__file__).resolve().parent / "web"
+GAME = {"index.html", "game.data", "game.wasm", "game.js"}
+
+
+def error(exc):
+    return {"ok": False, "v": PROTOCOL, "error": {"code": getattr(exc, "code", "studio_error"),
+                                                   "message": str(exc), **getattr(exc, "details", {})}}
+
+
+def choose(start):
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+    except ImportError as exc:
+        raise Problem("picker_unavailable", "本机没有目录选择器。请将目录路径粘贴到输入框。") from exc
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        root.attributes("-topmost", True)
+        value = filedialog.askdirectory(parent=root, title="选择本机目录", initialdir=start or None)
+        return {"path": str(Path(value)) if value else ""}
+    finally:
+        root.destroy()
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, out, kind="application/json", status=200):
+        if isinstance(out, dict):
+            out = json.dumps(out, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(out)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.end_headers()
+        try:
+            self.wfile.write(out)
+        except (ConnectionError, OSError):
+            pass
+
+    def route(self):
+        app = self.server
+        path = unquote(urlsplit(self.path).path)
+        if self.headers.get("Host") != app.host or self.headers.get("Origin") not in (None, "http://" + app.host):
+            return None
+        return path[len(app.prefix):] if path.startswith(app.prefix) else None
+
+    def do_GET(self):
+        path = self.route()
+        if path is None:
+            return self.send_error(404)
+        session = self.server.session
+        try:
+            if path.startswith("game/"):
+                name = path[5:] or 'index.html'
+                if name not in GAME:
+                    return self.send_error(404)
+                file = session.binary / name
+            elif path.startswith("resource/"):
+                name = path[9:]
+                if not any(x["path"] == name and x["type"] in ("wav", "png") for x in session.files):
+                    return self.send_error(404)
+                file = session.project.path / name
+                if not file.resolve().is_relative_to(session.project.path) or locations.linked(file):
+                    return self.send_error(404)
+            else:
+                path = path or "index.html"
+                file = STATIC / path
+                if (not file.resolve().is_relative_to(STATIC) or file.suffix not in (".css", ".html", ".js", ".svg")
+                        or not file.is_file()):
+                    return self.send_error(404)
+            types = {".js": "text/javascript", ".wasm": "application/wasm", ".css": "text/css",
+                     ".html": "text/html; charset=utf-8", ".data": "application/octet-stream"}
+            self.reply(file.read_bytes(), types.get(file.suffix) or mimetypes.guess_type(str(file))[0] or
+                       "application/octet-stream")
+        except (OSError, ValueError):
+            self.send_error(404)
+
+    def do_POST(self):
+        path = self.route()
+        app = self.server
+        if path not in {"bootstrap", "ui", "cli", "sync", "choose", "leave"}:
+            return self.send_error(404)
+        session = app.session
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            require(0 < length <= 56 * 1024 * 1024 and self.headers.get_content_type() == "application/json",
+                    "需要 JSON 请求。", "bad_request")
+            data = parse_object(self.rfile.read(length), "studio")
+            client = data.get("clientId")
+            if path != "cli":
+                require(isinstance(client, str) and 8 <= len(client) <= 64, "打开工作台后再操作。", "no_viewport")
+                if path not in ("bootstrap", "sync", "leave"):
+                    require(client == session.client, "另一窗口已接管会话。", "replaced_window")
+            if path == "bootstrap":
+                with session.lock:
+                    session.client = client
+                    session.last_browser = time.monotonic()
+                    app.left = None
+                    result = session.state(True)
+            elif path == "sync":
+                result = session.sync(data)
+            elif path == "leave":
+                if client == session.client:
+                    app.left = time.monotonic()
+                result = {}
+            elif path == "choose":
+                result = choose(data.get("path"))
+            else:
+                if path == "cli":
+                    require(session.shared, "当前会话没有开启协作。", "private_session")
+                result = session.request(data, "cli" if path == "cli" else "ui")
+                if "pending" in result:
+                    result = session.wait(result["pending"])
+                if data["op"] in ("open", "collaborate"):
+                    app.register()
+            self.reply({"ok": True, "v": PROTOCOL, **result})
+        except (Problem, OSError, KeyError, ValueError, TypeError, IndexError, RecursionError) as exc:
+            self.reply(error(exc))
+
+
+class StudioServer(ThreadingHTTPServer):
+    daemon_threads = True
+    block_on_close = False
+    request_queue_size = 40
+    allow_reuse_address = False
+
+    def __init__(self, session, port):
+        super().__init__(("127.0.0.1", port), Handler)
+        self.session = session
+        self.host = f"127.0.0.1:{self.server_port}"
+        self.prefix = "/" + secrets.token_hex(20) + "/"
+        self.url = "http://" + self.host + self.prefix
+        self.registry = session.folder / "sessions" / (session.id + ".json")
+        self.left = None
+        self.timeout = .25
+
+    def register(self):
+        session = self.session
+        if session.shared:
+            locations.atomic_json(self.registry, {"session": session.id, "project": session.project.id,
+                "path": str(session.project.path), "copy": session.project.copy_id, "port": self.server_port,
+                "prefix": self.prefix, "pid": os.getpid(), "v": PROTOCOL})
+        else:
+            self.registry.unlink(missing_ok=True)
+
+    def run(self, emit, args):
+        self.register()
+        session = self.session
+        try:
+            opened = False if args.no_open else webbrowser.open(self.url)
+            emit({"ok": True, "action": "open", "url": self.url, "opened": opened,
+                  **session.state(), "startupMs": round((time.monotonic() - args.begin) * 1000, 2)})
+            while not session.closed:
+                self.handle_request()
+                if self.left and time.monotonic() - self.left > 6 and session.last_browser <= self.left:
+                    break
+                if session.last_browser and time.monotonic() - session.last_browser > 240:
+                    break
+                if args.serve_seconds and time.monotonic() - args.begin > args.serve_seconds:
+                    break
+        except KeyboardInterrupt:
+            pass
+        finally:
+            self.registry.unlink(missing_ok=True)
+
+
+def start(args, emit):
+    args.begin = time.monotonic()
+    require(0 <= args.port <= 65535 and (args.jobs is None or 0 < args.jobs <= 128),
+            "检查端口和编译并发数。", "usage")
+    session = Session(Project.load(args.project), args)
+    with StudioServer(session, args.port) as server:
+        server.run(emit, args)

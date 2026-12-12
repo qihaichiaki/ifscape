@@ -1,0 +1,8 @@
+{
+  "schema": 1,
+  "version": "0.3.0",
+  "target": "ES2022",
+  "runtime": {},
+  "tests": { "playwright": "1.58.0" },
+  "entries": ["index.html", "mark.svg", "app.css", "app.js", "ui.js", "player.js", "docks.js", "panels.js"]
+}

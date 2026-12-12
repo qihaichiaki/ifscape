@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<link rel="icon" href="mark.svg">
+<link rel="stylesheet" href="app.css">
+<title>若境 · Ifscape Studio</title>
+</head>
+<body>
+<div id="studio">
+  <header id="menu"></header>
+  <section id="tools" aria-label="场景工具"></section>
+  <main id="workspace">
+    <aside class="dock" id="left"></aside>
+    <div class="splitter vertical" id="split-left" role="separator" aria-label="左侧面板宽度"></div>
+    <section id="viewport">
+      <nav id="viewbar"></nav>
+      <div id="views">
+        <div class="view" id="scene" tabindex="0" aria-label="场景视口">
+          <canvas class="surface" id="scenePixels"></canvas><canvas id="overlay"></canvas>
+          <div class="viewlabel" id="sceneLabel"></div>
+        </div>
+        <div class="view" id="game" tabindex="0" aria-label="游戏视口" hidden>
+          <canvas class="surface" id="gamePixels"></canvas>
+          <div class="viewlabel" id="gameLabel"></div>
+        </div>
+      </div>
+      <div id="busy" role="status"><img src="mark.svg" alt=""><span>载入工作台…</span><progress></progress></div>
+    </section>
+    <div class="splitter vertical" id="split-right" role="separator" aria-label="右侧面板宽度"></div>
+    <aside class="dock" id="right"></aside>
+    <div class="splitter horizontal" id="split-bottom" role="separator" aria-label="底部面板高度"></div>
+    <aside class="dock" id="bottom"></aside>
+  </main>
+  <footer id="status"></footer>
+</div>
+<div id="engines" aria-hidden="true"></div>
+<div id="toast" role="status" hidden></div>
+<div id="popup" role="menu" hidden></div>
+<dialog id="modal"></dialog>
+<noscript>若境工作台需要 JavaScript 和 WebGL 2。</noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>

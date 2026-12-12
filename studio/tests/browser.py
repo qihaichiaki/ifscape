@@ -1,0 +1,116 @@
+"""Run Studio with an isolated preference store and an installed desktop browser."""
+from __future__ import annotations
+
+from contextlib import contextmanager
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path[:0] = [str(ROOT), str(ROOT / ".tools/python")]
+from playwright.sync_api import sync_playwright
+from tools.cli.project import scratch_dir, write_json
+from tools.cli.web import browser_path
+
+
+def require(ok, reason):
+    if not ok:
+        raise AssertionError(reason)
+
+
+def cli(*args, env=None, code=0, wait=1200):
+    p = subprocess.run([sys.executable, "-B", str(ROOT / "ifscape.py"), *map(str, args), "--json"],
+                       env=env, cwd=ROOT, capture_output=True, encoding="utf-8", timeout=wait)
+    result = json.loads(p.stdout)
+    require(p.returncode == code, (result.get("error", result), p.stderr[-1000:]))
+    return result
+
+
+class Running:
+    def __init__(self, project, home, *, share=True, use_build=False, build_dir=None):
+        self.env = {**os.environ, "IFSCAPE_HOME": str(home), "PYTHONUTF8": "1"}
+        self.begin = time.perf_counter()
+        args = [sys.executable, "-B", str(ROOT / "ifscape.py"), "studio", "open", str(project),
+                "--no-open", "--json", *(["--collaborate"] if share else []),
+                *(["--no-build"] if use_build else []), *(["--build-dir", str(build_dir)] if build_dir else [])]
+        self.proc = subprocess.Popen(args, cwd=ROOT, env=self.env, stdout=subprocess.PIPE,
+                                     stderr=subprocess.PIPE, encoding="utf-8")
+        first = self.proc.stdout.readline()
+        if not first:
+            raise RuntimeError(self.proc.stderr.read()[-2000:])
+        self.info = json.loads(first)
+        require(self.info["ok"], self.info.get("error"))
+        self.url = self.info["url"]
+        self.sid = self.info["session"]
+
+    def cli(self, command, *args, **kwargs):
+        return cli("studio", command, "--session", self.sid, *args, env=self.env, **kwargs)
+
+    def state(self, full=False):
+        return self.cli("state", *(["--full"] if full else []))
+
+    def op(self, op, args=None, *, base=None, code=0):
+        if base is None:
+            base = self.state()["revision"]
+        return self.cli("op", "--op", op, "--args", json.dumps(args or {}, ensure_ascii=False),
+                        "--base", base, code=code)
+
+    def close(self):
+        if self.proc.poll() is None:
+            try:
+                self.cli("close", wait=8)
+                self.proc.wait(timeout=10)
+            except Exception:
+                if self.proc.poll() is None:
+                    self.proc.terminate()
+                    self.proc.wait(timeout=10)
+        errors = self.proc.stderr.read()
+        require(not errors.strip(), errors[-2500:])
+
+
+@contextmanager
+def server(project, home, **kwargs):
+    running = Running(project, home, **kwargs)
+    try:
+        yield running
+    finally:
+        running.close()
+
+
+@contextmanager
+def browser():
+    with sync_playwright() as p:
+        web = p.chromium.launch(headless=True, executable_path=browser_path())
+        try:
+            yield web
+        finally:
+            web.close()
+
+
+def page_for(web, running, size=(1600, 900), dpr=1):
+    page = web.new_page(viewport={"width": size[0], "height": size[1]}, device_scale_factor=dpr)
+    page.set_default_timeout(12000)
+    errors = []
+    page.on("pageerror", lambda error: errors.append(str(error.stack or error)))
+    page.on("console", lambda message: errors.append(message.text) if message.type == "error" else None)
+    page.goto(running.url, wait_until="domcontentloaded")
+    try:
+        page.wait_for_timeout(500)
+        require(not errors, errors)
+        page.wait_for_selector("#busy[hidden]", state="attached", timeout=45000)
+        page.wait_for_selector(".node")
+        page.wait_for_function("document.querySelector('#currentTicks').textContent.includes('帧')")
+    except Exception as exc:
+        raise AssertionError((errors, page.locator("body").inner_text()[-1200:])) from exc
+    require(not errors, errors)
+    return page, errors
+
+
+def shot(page, target):
+    target.parent.mkdir(parents=True, exist_ok=True)
+    page.evaluate("document.fonts.ready")
+    page.screenshot(path=target, animations="disabled")

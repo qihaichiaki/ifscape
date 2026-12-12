@@ -1,0 +1,283 @@
+"""One versioned operation surface for UI, CLI and an offline document."""
+from __future__ import annotations
+
+from copy import deepcopy
+import secrets
+import threading
+import time
+
+from tools.cli import locations
+from tools.cli.identity import identify, fingerprint, verify_build
+from tools.cli.project import Project, Problem, VERSION, build, read_object, projects
+from .document import Document, require
+
+PROTOCOL = 1
+PANELS = ("tree", "inspector", "feedback", "assets", "console", "timeline", "history")
+TOOLS = ("hand", "move", "rotate", "scale")
+READS = {"state", "document", "settings", "projects", "diff", "inspect", "describe"}
+OPERATIONS = ("select", "tool", "edit", "undo", "redo", "discard", "layout", "resetLayout",
+              "view", "play", "pause", "step", "stop", "settings.change", "settings.open",
+              "collaborate", "open", "capture", "close")
+SCHEMA = "ifscape.studio/1"
+
+
+def layout():
+    return {"left": 240, "right": 310, "bottom": 222,
+            "docks": {"left": ["tree"], "right": ["inspector", "feedback"],
+                      "bottom": ["assets", "console", "timeline", "history"]},
+            "tabs": {"left": "tree", "right": "inspector", "bottom": "assets"},
+            "floating": [], "hidden": []}
+
+
+def validate_layout(value):
+    require(isinstance(value, dict), "布局必须为对象。")
+    names = ("left", "right", "bottom")
+    require(all(type(value.get(k)) in (float, int) and 60 <= value[k] <= 3000 for k in names),
+            "面板尺寸无效。")
+    docks = value.get("docks")
+    require(isinstance(docks, dict) and set(docks) == set(names) and isinstance(value.get("tabs"), dict),
+            "停靠区无效。")
+    groups = [*docks.values(), value.get("floating"), value.get("hidden")]
+    require(all(isinstance(group, list) and all(i in PANELS for i in group) for group in groups)
+            and sorted(i for group in groups for i in group) == sorted(PANELS), "面板重复或缺失。")
+    for name in names:
+        require(not docks[name] or value["tabs"].get(name) in docks[name], "请指定当前面板。")
+    return deepcopy(value)
+
+
+def project_host(project, args):
+    folder = project.build_dir("web", args.build_dir, True)
+    binary = build(project, "web", folder, clean=False, no_build=args.no_build, quiet=True, jobs=args.jobs, dev=True)
+    versions = identify(project)
+    verify_build(project, folder, "web", versions)
+    return binary, versions
+
+
+class Session:
+    def __init__(self, project, args=None, *, session_id=None):
+        self.id = session_id or secrets.token_hex(12)
+        self.revision = 0
+        self.lock = threading.RLock()
+        self.args = args
+        self.shared = bool(args and args.collaborate)
+        self.folder = locations.location("studio")
+        self.preferences = self.folder / "layout.json"
+        self.layout = layout()
+        self.notice = ""
+        self.closed = False
+        self.client = None
+        self.last_browser = 0
+        self.runtime = {}
+        self.trace = {}
+        self.requests = {}
+        self.latest = 0
+        if self.preferences.exists():
+            try:
+                self.layout = validate_layout(read_object(self.preferences)["layout"])
+            except (KeyError, TypeError, Problem):
+                self.notice = "个人布局无法读取，已使用默认布局。"
+        self.load(project)
+
+    def load(self, project):
+        document = Document(project)
+        binary, versions = project_host(project, self.args) if self.args else (None, identify(project))
+        self.project, self.doc, self.binary, self.versions = project, document, binary, versions
+        self.stamp = fingerprint(versions)
+        self.runtime = {}
+        self.trace = {}
+        self.tool = "move"
+        self.selection = ""
+        self.camera = {}
+        self.mode = "scene"
+        self.dimension = "3d" if any("mesh" in e for e in document.current["entities"].values()) else "2d"
+        self.view = {"mode": self.mode, "camera": self.camera, "space": "world", "grid": True,
+                     "snap": False, "axes": True, "colliders": False, "frustum": False, "hidden": []}
+        self.files = []
+        for name in ("assets", "scenes", "src"):
+            parent = self.project.path / name
+            for item in sorted(parent.rglob("*")):
+                if item.is_file() and item.resolve().is_relative_to(self.project.path) and not locations.linked(item):
+                    suffix = item.suffix.lower()
+                    if suffix not in (".glb", ".gltf", ".png", ".wav", ".json", ".lua", ".cpp", ".hpp", ".h"):
+                        continue
+                    self.files.append({"path": item.relative_to(self.project.path).as_posix(),
+                                       "type": suffix[1:], "bytes": item.stat().st_size})
+        self.recovery = self.folder / "workspaces" / (project.copy_id + ".json")
+        if self.args and self.recovery.is_file():
+            try:
+                saved = read_object(self.recovery)
+                if saved.get("project") == str(project.path) and saved.get("stamp") == self.stamp:
+                    self.view.update(saved["view"])
+                    self.selection = saved.get("selection", "")
+                    self.tool = saved.get("tool", "move")
+                    if saved.get("changes"):
+                        self.doc.edit({"changes": saved["changes"], "label": "恢复上次未保存修改"}, "recovery")
+                        self.notice = "已恢复未保存的修改。"
+                else:
+                    self.notice = "工程内容已变化，上次会话仅供核对。"
+            except (Problem, TypeError, KeyError):
+                self.notice = "上次会话不适用于当前内容，未载入。"
+
+    def persist(self):
+        if not self.args:
+            return
+        data = {"project": str(self.project.path), "stamp": self.stamp, "view": self.view,
+                "selection": self.selection, "tool": self.tool, "changes": self.doc.diff()}
+        if self.recovery.exists():
+            old = read_object(self.recovery)
+            if old.get("stamp") != self.stamp and old.get("changes"):
+                backup = self.recovery.with_name(self.project.copy_id + "-" + fingerprint(old)[:12] + ".json")
+                if not backup.exists():
+                    locations.install_bytes(backup, self.recovery.read_bytes())
+        locations.atomic_json(self.recovery, data)
+
+    def state(self, full=False):
+        r = self.runtime
+        result = {"v": PROTOCOL, "schema": SCHEMA, "session": self.id, "revision": self.revision,
+                  "version": VERSION, "stamp": self.stamp, "project": self.project.id,
+                  "title": self.project.game["title"], "path": str(self.project.path),
+                  "copy": self.project.copy_id, "scene": r.get("scene", self.doc.scene),
+                  "generation": r.get("generation"), "ticks": r.get("ticks", 0), "frame": r.get("frame"),
+                  "selection": self.selection, "dimension": self.dimension, "tool": self.tool,
+                  "gameCamera": r.get("camera" + self.dimension, self.doc.current["camera" + self.dimension]),
+                  "editorCamera": self.view["camera"] or self.doc.current["camera" + self.dimension],
+                  "view": self.view, "collaborate": self.shared, "dirty": bool(self.doc.overrides),
+                  "changes": self.doc.diff(), "playing": r.get("playing", False), "notice": self.notice,
+                  "connected": time.monotonic() - self.last_browser < 5, "content": self.doc.content,
+                  "runtimeContent": r.get("content")}
+        if full:
+            result.update(document=self.doc.packet(), layout=self.layout, assets=self.files,
+                          runtime=r, trace=self.trace)
+        return result
+
+    def request(self, data, actor="cli"):
+        """Mutations require the exact document revision and copy the caller observed."""
+        with self.lock:
+            require(isinstance(data, dict) and type(data.get("v")) is int and data["v"] == PROTOCOL,
+                    "请求协议版本不匹配。", "protocol_version", supported=PROTOCOL)
+            op, a = data.get("op"), data.get("args", {})
+            require(isinstance(op, str) and isinstance(a, dict), "需要操作名和参数。", "bad_request")
+            require(data.get("session") == self.id and data.get("copy") == self.project.copy_id,
+                    "会话或工程副本已切换。", "wrong_session", session=self.id, copy=self.project.copy_id)
+            if op == "describe":
+                return {"v": PROTOCOL, "reads": sorted(READS), "operations": list(OPERATIONS),
+                        "request": {"v": PROTOCOL, "session": self.id, "copy": self.project.copy_id,
+                                    "base": self.revision, "op": "select", "args": {"id": ""}}}
+            if op == "state":
+                return self.state(bool(a.get("full")))
+            if op == "document":
+                return self.doc.packet()
+            if op == "inspect":
+                return {"revision": self.revision, "runtime": self.runtime, "trace": self.trace}
+            if op == "projects":
+                return projects()
+            if op == "settings":
+                return locations.describe()
+            if op == "diff":
+                return {"revision": self.revision, "changes": self.doc.diff(), "hashes": self.doc.hashes}
+            require(op in OPERATIONS, "未知操作。", "unknown_operation", op=op)
+            if op not in ("capture", "close"):
+                require(type(data.get("base")) is int and data["base"] == self.revision,
+                        "已有新修改，请刷新后再操作。", "stale_revision", current=self.revision)
+            if op in ("play", "pause", "step", "stop", "capture"):
+                require(not self.requests, "上一条播放操作还未完成。", "viewport_busy")
+                result = self.send_command(op, a)
+                if op != "capture":
+                    self.revision += 1
+                return result
+            if op == "close":
+                self.closed = True
+                return {"closed": True}
+            extra = self.modify(op, a, actor)
+            self.revision += 1
+            try:
+                self.persist()
+            except (OSError, Problem) as exc:
+                self.notice = f"个人设置未保存，修改仍在本会话。{exc}"
+            return {**self.state(full=actor == "ui"), **(extra or {})}
+
+    def modify(self, op, a, actor):
+        if op == "select":
+            key = a.get("id")
+            require(isinstance(key, str) and (not key or key in self.doc.current["entities"]
+                    or key in self.runtime.get("entities", {})), "找不到对象。", "unknown_entity")
+            self.selection = key
+        elif op == "tool":
+            require(a.get("name") in TOOLS, "工具不存在。")
+            self.tool = a["name"]
+        elif op == "edit":
+            self.doc.edit(a, actor)
+        elif op in ("undo", "redo"):
+            self.doc.travel(op == "undo")
+        elif op == "discard":
+            if self.doc.overrides:
+                self.doc.edit({"label": "放弃临时修改", "changes": [
+                    {"path": path, "restore": True} for path in self.doc.overrides]}, actor)
+        elif op == "view":
+            require(set(a) <= set(self.view), "不支持的视图设置。")
+            view = {**self.view, **a}
+            require(view["mode"] in ("scene", "game", "split") and view["space"] in ("local", "world")
+                    and isinstance(view["camera"], dict) and isinstance(view["hidden"], list)
+                    and all(type(view[k]) is bool for k in ("grid", "snap", "axes", "colliders", "frustum")),
+                    "视图参数无效。")
+            self.view = view
+        elif op in ("layout", "resetLayout"):
+            value = validate_layout(a) if op == "layout" else layout()
+            locations.atomic_json(self.preferences, {"v": PROTOCOL, "layout": value})
+            self.layout = value
+        elif op == "collaborate":
+            require(actor == "ui" and type(a.get("enabled")) is bool, "请在本机界面设置协作。", "local_only")
+            self.shared = a["enabled"]
+        elif op == "open":
+            require(not self.doc.overrides, "请先保存或放弃当前修改。", "unsaved")
+            require(isinstance(a.get("project"), str) and a["project"], "请指定工程。")
+            require(self.args and not self.args.build_dir, "指定独立构建目录时，请另开会话。")
+            self.load(Project.load(a["project"]))
+        elif op == "settings.change":
+            require(actor == "ui", "请在本机设置中更改路径。", "local_only")
+            return {"settings": locations.change(a.get("key"), a.get("path"), revision=a.get("revision"),
+                                                  preview=a.get("preview", False))}
+        elif op == "settings.open":
+            require(actor == "ui", "请在本机设置中打开路径。", "local_only")
+            return locations.open_path(a.get("key"))
+        else:
+            raise Problem("unknown_operation", "未知操作。", op=op)
+
+    def send_command(self, op, a):
+        require(self.args and time.monotonic() - self.last_browser < 5, "编辑器画面未连接。", "no_viewport")
+        self.latest += 1
+        task = {"id": self.latest, "op": op, "args": a}
+        flag = threading.Event()
+        self.requests[self.latest] = (task, flag, {})
+        return {"pending": self.latest, "revision": self.revision}
+
+    def wait(self, serial):
+        with self.lock:
+            task, flag, reply = self.requests[serial]
+        try:
+            require(flag.wait(15), "等待画面处理超时。请检查页面。", "viewport_timeout")
+            require(reply.get("ok"), reply.get("message", "执行失败。"), "viewport_error")
+            return {**self.state(), "result": reply.get("result")}
+        finally:
+            with self.lock:
+                self.requests.pop(serial, None)
+
+    def sync(self, data):
+        with self.lock:
+            if data.get("clientId") != self.client:
+                return {"superseded": True}
+            self.last_browser = time.monotonic()
+            refresh = data.get("revision") != self.revision or data.get("copy") != self.project.copy_id
+            if data.get("copy") == self.project.copy_id:
+                if not refresh and isinstance(data.get("runtime"), dict):
+                    self.runtime = data["runtime"]
+                if not refresh and isinstance(data.get("trace"), dict):
+                    self.trace = data["trace"]
+                for item in data.get("done", []):
+                    match = self.requests.get(item["id"])
+                    if match:
+                        match[2].update(item)
+                        match[1].set()
+            return {"revision": self.revision, "state": self.state(True) if refresh else None,
+                    "commands": [task for task, flag, _ in self.requests.values() if not flag.is_set()],
+                    "closed": self.closed}

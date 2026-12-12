@@ -41,8 +41,9 @@ def parser():
     live.register(command)
     art.register(command)
     compare.register(command)
-    from . import feedback
+    from . import feedback, studio
     feedback.register(command)
+    studio.register(command)
     preview = command("serve", "Preview a packaged static site locally without building")
     preview.add_argument("directory", nargs="?", default=None,
                          help="folder containing index.html (default: Web collection)")
@@ -126,6 +127,8 @@ def main(argv=None):
     command = next((arg for arg in argv if not arg.startswith("-")), None)
 
     def emit(result):
+        if command == "studio":
+            result.setdefault("v", 1)
         print(json.dumps({"ok": True, "command": command, **result}, ensure_ascii=False, allow_nan=False,
                          indent=None if compact else 2, separators=(",", ":") if compact else None), flush=True)
 
@@ -137,7 +140,10 @@ def main(argv=None):
             return 0 if result.get("ok", True) else 1
         path = str(scratch_dir())
         os.environ.update(TEMP=path, TMP=path, TMPDIR=path)
-        if args.command == "live":
+        if args.command == "studio":
+            from . import studio
+            result = studio.dispatch(args, emit)
+        elif args.command == "live":
             result = live.control(args)
         elif args.command == "asset":
             result = art.dispatch(args)
