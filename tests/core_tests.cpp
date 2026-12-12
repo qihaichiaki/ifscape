@@ -149,15 +149,19 @@ void runtimeTests() {
     const auto reserved=app.control({{"op","capture"},{"name","Lpt3"}},base);
     check(reserved.at("errors").at(0)=="reserved capture name","portable direct capture");
     app.beginRecording();
-    app.context().input.key("A",true);
+    app.context().input.physicalKey("A",17,true);
+    app.context().input.physicalKey("A",42,true);
+    app.context().input.physicalKey("A",17,false);
     app.tick(); app.tick();
     app.context().input.move({3,6});
     app.context().input.button("LEFT",true);
+    app.context().input.move({40,40});
     app.context().input.scroll(2);
     app.tick();
     app.context().input.clear();
     app.tick();
     auto captured=app.inspect(), trace=app.recording();
+    check(captured["state"]["phase"]=="click","recorded click stays at press position");
     check(trace["recordedTicks"]==4 && trace["steps"][1]["frames"]==2,"compress recorded steps");
     auto playback=app.replay(trace,base);
     check(playback["ok"]==true && playback["final"]["state"]==captured["state"] &&
@@ -283,6 +287,33 @@ void interactionTests() {
     check(k.drag("RIGHT")==Vec2(-29,30) && k.drag()==Vec2(22,33),"independent short and held drags");
     check(k.toJson()["drag"]["RIGHT"][0]==-29 && k.toJson()["buttons"]==Json::array({"LEFT"}),"observe drag");
     k.endFrame(); check(k.drag("RIGHT")==Vec2(0) && k.mouseHeld(),"consume drag once");
+    k.clear();
+    const Rect area{1,2,10,10};
+    k.move({11,8}); k.button("LEFT",true); k.move({10,8}); k.button("LEFT",true);
+    check(!k.mousePressedIn(area) && k.mouse==Vec2(10,8),"moving inside held does not click");
+    k.button("LEFT",false); k.button("LEFT",true); k.button("LEFT",false);
+    k.move({90,50}); k.button("RIGHT",true);
+    check(k.mousePressedIn(area) && !k.mousePressedIn(area,"RIGHT") && !k.mouseHeld() &&
+          k.mousePressedIn({11,8,1,1}) && k.toJson()["presses"].size()==3,
+          "all distinct press edges survive in order including down/up");
+    k.endFrame();
+    check(!k.mousePressedIn(area) && !k.toJson().contains("presses"),"press positions consumed once");
+    k.move({1,2}); k.button("LEFT",true); k.clear();
+    check(!k.mousePressedIn(area) && !k.mousePressed(),"blur cancels pending press");
+    for (const char* name:{"SHIFT","CTRL","ALT","ENTER"}) {
+        for (int first:{1,2}) {
+            k.physicalKey(name,first,true);
+            k.physicalKey(name,first,true);
+            check(k.pressed(name) && k.held(name),"first physical down");
+            k.endFrame();
+            k.physicalKey(name,3-first,true); k.physicalKey(name,first,false); k.physicalKey(name,first,false);
+            check(k.held(name) && !k.released(name) && !k.pressed(name),"one physical source still held");
+            k.physicalKey(name,3-first,false);
+            check(!k.held(name) && k.released(name),"last physical release");
+            k.physicalKey(name,first,true); k.clear(); k.physicalKey(name,first,false);
+            check(!k.held(name) && !k.released(name),"late key-up after focus loss");
+        }
+    }
     UI ui; ui.bar({0,0,50,5},2,Color(1));
     check(ui.commands().size()==2 && ui.commands()[1].bounds.w==50,"clamp progress");
     ui.clear(); ui.button({20,30,80,40},"开始",18,false,Color(1));

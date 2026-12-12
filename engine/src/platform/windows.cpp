@@ -107,7 +107,7 @@ public:
         glfwSetKeyCallback(w,[](GLFWwindow* window,int key,int,int action,int){
             if (action==GLFW_REPEAT) return;
             const auto k=keyName(key);
-            if (!k.empty()) app(window).context().input.key(k,action==GLFW_PRESS);
+            if (!k.empty()) app(window).context().input.physicalKey(k,key,action==GLFW_PRESS);
         });
         glfwSetCursorPosCallback(w,move);
         glfwSetMouseButtonCallback(w,[](GLFWwindow* window,int button,int action,int){

@@ -7,6 +7,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -121,12 +122,16 @@ public:
     bool released(std::string_view key) const;
     bool mouseHeld(std::string_view button = "LEFT") const;
     bool mousePressed(std::string_view button = "LEFT") const;
+    // Any down edge within bounds since the previous tick. mouse remains the latest position.
+    bool mousePressedIn(Rect bounds, std::string_view button = "LEFT") const;
     bool mouseReleased(std::string_view button = "LEFT") const;
     Vec2 drag(std::string_view button = "LEFT") const;
     Json toJson() const;
     Vec2 mouse{0}, delta{0};
     float wheel = 0;
     void key(std::string_view name, bool down);
+    // A stable ID per physical source of the same logical key. ID 0 is for key()/replays.
+    void physicalKey(std::string_view name, int source, bool down);
     void button(std::string_view name, bool down);
     void move(Vec2 point);
     void scroll(float distance);
@@ -138,6 +143,9 @@ private:
     struct Key { bool held{}, pressed{}, released{}; Vec2 motion{0}; };
     using Keys = std::map<std::string,Key,std::less<>>;
     Keys keys_, buttons_;
+    std::map<std::string,std::set<int>,std::less<>> sources_;
+    struct Press { std::string name; Vec2 point; };
+    std::vector<Press> presses_;
     static Key read(const Keys&, std::string_view);
     static void set(Keys&, std::string_view, bool);
 };
@@ -219,7 +227,7 @@ public:
     void emit(const Particle& particle);
     void post(std::string type, Json data = nullptr);
     Rect screen() const { return {0,0,float(width),float(height)}; }
-    bool clicked(Rect bounds) const { return input.mousePressed() && bounds.contains(input.mouse); }
+    bool clicked(Rect bounds) const { return input.mousePressedIn(bounds); }
     void scene(std::string path); // deferred until after this tick
     void reset();
     void reload();

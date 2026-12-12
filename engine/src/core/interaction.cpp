@@ -37,11 +37,24 @@ void Input::set(Keys& keys,std::string_view name,bool down) {
     (down ? key.pressed : key.released) = true;
 }
 void Input::key(std::string_view name,bool down) {
-    if (recording_ && down!=held(name)) recording_->push({{"op","key"},{"key",std::string(name)},{"down",down}});
+    physicalKey(name,0,down);
+}
+void Input::physicalKey(std::string_view name,int source,bool down) {
+    if (down) {
+        auto& sources=sources_[std::string(name)];
+        if (!sources.insert(source).second || sources.size()>1) return;
+    } else {
+        auto it=sources_.find(name);
+        if (it==sources_.end() || !it->second.erase(source) || !it->second.empty()) return;
+        sources_.erase(it);
+    }
+    if (recording_) recording_->push({{"op","key"},{"key",std::string(name)},{"down",down}});
     set(keys_,name,down);
 }
 void Input::button(std::string_view name,bool down) {
-    if (recording_ && down!=mouseHeld(name))
+    if (down==mouseHeld(name)) return;
+    if (down) presses_.push_back({std::string(name),mouse});
+    if (recording_)
         recording_->push({{"op","mouse"},{"x",mouse.x},{"y",mouse.y},{"button",std::string(name)},{"down",down}});
     set(buttons_,name,down);
 }
@@ -50,6 +63,11 @@ bool Input::pressed(std::string_view k) const { return read(keys_,k).pressed; }
 bool Input::released(std::string_view k) const { return read(keys_,k).released; }
 bool Input::mouseHeld(std::string_view k) const { return read(buttons_,k).held; }
 bool Input::mousePressed(std::string_view k) const { return read(buttons_,k).pressed; }
+bool Input::mousePressedIn(Rect bounds,std::string_view button) const {
+    return std::any_of(presses_.begin(),presses_.end(),[&](const Press& press) {
+        return press.name==button && bounds.contains(press.point);
+    });
+}
 bool Input::mouseReleased(std::string_view k) const { return read(buttons_,k).released; }
 Vec2 Input::drag(std::string_view k) const { return read(buttons_,k).motion; }
 void Input::move(Vec2 point) {
@@ -67,6 +85,8 @@ Json Input::toJson() const {
     Json result={{"mouse",{mouse.x,mouse.y}},{"delta",{delta.x,delta.y}},{"wheel",wheel},
                  {"keys",Json::array()},{"buttons",Json::array()},{"drag",Json::object()}};
     for (const auto& [name,key]:keys_) if (key.held) result["keys"].push_back(name);
+    for (const auto& press:presses_)
+        result["presses"].push_back({{"button",press.name},{"position",{press.point.x,press.point.y}}});
     for (const auto& [name,key]:buttons_) {
         if (key.held) result["buttons"].push_back(name);
         if (key.motion!=Vec2(0)) result["drag"][name]={key.motion.x,key.motion.y};
@@ -74,6 +94,7 @@ Json Input::toJson() const {
     return result;
 }
 void Input::endFrame() {
+    presses_.clear();
     for (auto* source : {&keys_,&buttons_})
         for (auto& [name,key] : *source) {
             key.pressed = key.released = false;
@@ -83,7 +104,7 @@ void Input::endFrame() {
 }
 void Input::clear() {
     if (recording_) recording_->push({{"op","clear"}});
-    keys_.clear(); buttons_.clear(); delta = Vec2(0); wheel = 0;
+    sources_.clear(); keys_.clear(); buttons_.clear(); presses_.clear(); delta = Vec2(0); wheel = 0;
 }
 
 void UI::image(const std::string& file,Rect r,Color tint,float degrees,Rect uv) {

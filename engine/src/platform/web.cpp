@@ -102,7 +102,7 @@ EMSCRIPTEN_KEEPALIVE void ifscape_input(int kind,const char* key,double a,double
         auto& input=runtime->context().input;
         if (kind==0) {
             if (a) runtime->activateAudio();
-            input.key(key,a!=0);
+            input.physicalKey(key,int(b),a!=0);
         } else if (kind==1) {
             resize();
             input.move(runtime->pointer(Vec2(a,b)));
