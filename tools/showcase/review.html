@@ -212,7 +212,7 @@ for (const item of data.players) {
     ...[item.logic,item.render,item.p95].map(n=>n.toFixed(4)+' ms'), mib(item.bytes), mib(item.zip)])
     tr.insertCell().textContent = text;
 }
-put('notes','1280 × 720，每组 '+data.samples+' 次独立运行，表内耗时取多轮中位数。浏览器实测 Chrome '+data.browsers[0]+' 和 Edge '+data.browsers[1]+'。');
+put('notes','1280 × 720，每组 '+data.samples+' 次独立运行，表内耗时取多轮中位数。实时操作实测浏览器为 '+data.browsers.map(b=>b.name+' '+b.version).join('、')+'。');
 put('extra','逐项核对 '+num(data.fields)+' 个状态值。另完成 '+data.traces+' 次跨端录制回放、'+data.cli+' 项工具测试和 '+data.art+' 个文件的重新生成校验。');
 </script>
 </body>

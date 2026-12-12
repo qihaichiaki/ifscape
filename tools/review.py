@@ -94,7 +94,8 @@ def collect(folder: Path):
         "fields": sum(item["scalarValues"] for item in points),
         "cli": checks["cli"]["tests"], "art": sum(i["files"] for i in checks["art"].values()),
         "traces": len(traces["results"]), "samples": performance["runs"],
-        "browsers": [client["tide"]["browser"] for client in realtime["web"].values()],
+        "browsers": [{"name": {"chrome": "Chrome", "msedge": "Edge"}.get(name, name),
+                      "version": client["tide"]["browser"]} for name, client in realtime["web"].items()],
     }
 
 

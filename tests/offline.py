@@ -1,0 +1,126 @@
+"""Check a Git source export and the offline cache in a genuinely empty project root."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import zipfile
+
+from host import ROOT, require, released
+from package_support import VERSION, now
+from tools.cli.project import read_object, write_json, scratch_dir
+from tools.cli.package import sha256
+
+
+def prepare(where, archive):
+    revision = None
+    if not archive:
+        archive = where / "source.zip"
+        revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+        subprocess.run(["git", "archive", "--format=zip", "--output", str(archive), revision],
+                       cwd=ROOT, check=True)
+    dest = where / "src"
+    with zipfile.ZipFile(archive) as z:
+        require(z.testzip() is None, "Corrupt source archive")
+        for member in z.namelist():
+            require((dest / member).resolve().is_relative_to(dest), "Invalid source member")
+        z.extractall(dest)
+    if not (dest / "ifscape.py").is_file():
+        dest = dest / ("Ifscape-v" + VERSION)
+    require((dest / "ifscape.py").is_file() and not any(
+        (dest / d).exists() for d in ("build", ".git", ".tools", ".deps", "dist")), "Expected clean source")
+    return dest, {"revision": revision, "sourceSha256": sha256(archive), "empty": True}
+
+
+def run(source, temp, kit, jobs):
+    env = os.environ.copy()
+    for key in ("EMSDK", "EM_CONFIG", "EM_CACHE", "IFSCAPE_EMSDK", "PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV"):
+        env.pop(key, None)
+    # Deliberately use an unavailable proxy only in this child environment.
+    # Do not alter system networking. Browser tests need loopback HTTP.
+    blocked = "http://127.0.0.1:1"
+    env.update(HTTP_PROXY=blocked, HTTPS_PROXY=blocked, ALL_PROXY=blocked, NO_PROXY="localhost,127.0.0.1",
+               PIP_NO_INDEX="1", PYTHONNOUSERSITE="1", PYTHONUTF8="1",
+               TMPDIR=str(temp), TMP=str(temp), TEMP=str(temp))
+
+    def execute(*args):
+        proc = subprocess.run([sys.executable, *map(str, args)], env=env, cwd=source, capture_output=True,
+                              encoding="utf-8", errors="replace", timeout=1200)
+        require(proc.returncode == 0, proc.stderr[-3500:] + proc.stdout[-5000:])
+        return proc.stdout
+
+    def cli(*args):
+        result = json.loads(execute("-S", "ifscape.py", "--json", *args))
+        require(result["ok"], result)
+        return result
+
+    data = {"python": sys.version.split()[0], "pipNoIndex": True, "externalProxy": blocked, "players": {}}
+    begin = time.perf_counter()
+    log = execute("tools/devkit.py", "install", kit)
+    require("downloading:" not in log.lower(), "The installer attempted a download")
+    data["devkit"] = json.loads(log.splitlines()[-1])
+    data["sdkCached"] = [Path(line.split("'")[1]).name for line in log.splitlines()
+                         if "already downloaded, skipping" in line and "'" in line]
+    require(len(data["sdkCached"]) == 3, "Expected three SDK archives in the offline cache")
+    data["restoreSeconds"] = round(time.perf_counter() - begin, 2)
+    data["localImports"] = json.loads(execute("-S", "-c", """
+import sys, json
+from pathlib import Path
+p = Path('.tools/python').resolve()
+sys.path.insert(0,str(p))
+import numpy, PIL, playwright
+print(json.dumps({m.__name__:Path(m.__file__).is_relative_to(p) for m in (numpy,PIL,playwright)}))
+"""))
+    require(all(data["localImports"].values()), data)
+    print("Restored and loaded the project-local dependencies", data["restoreSeconds"], "s", flush=True)
+    for name, match in (("tide", "win.json"), ("vale", "feathers.json")):
+        for platform in ("windows", "web"):
+            key = name + "-" + platform
+            print("Compiling with restored tools:", key, flush=True)
+            start = time.perf_counter()
+            build = cli("build", name, "-p", platform, "-j", jobs, *(["--tests"] if platform == "windows" else []))
+            seconds = time.perf_counter() - start
+            report = temp / (key + ".json")
+            screen = temp / (key + ".png")
+            game = cli("screenshot", name, "-p", platform, "--no-build", "--script", match,
+                       "--out", screen, "--report", report)
+            info = read_object(report)
+            released(info["released"])
+            require(info["final"]["state"]["phase"] == "won" and game["assertionCount"] > 0, key)
+            require(sha256(screen) == game["captures"][-1]["sha256"], key)
+            data["players"][key] = {"seconds": round(seconds, 3), "coreTests": build["coreTestsRun"],
+                                    "phase": info["final"]["state"]["phase"], "host": game["host"],
+                                    "frame": game["frame"], "assertions": game["assertionCount"],
+                                    "screenSHA256": sha256(screen), "released": info["released"]}
+        for extension in (".json", ".png"):
+            kind = "state" if extension == ".json" else "image"
+            options = ("--tolerance", ".0001") if kind == "state" else ("--mean-rgb", "3")
+            data.setdefault(kind, {})[name] = cli("compare", temp / (name + "-windows" + extension),
+                                                 temp / (name + "-web" + extension), *options)
+    return data
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--kit", type=Path, required=True)
+    parser.add_argument("--source", type=Path, help="use this source ZIP instead of Git HEAD")
+    parser.add_argument("--reports", type=Path, default=ROOT / "reports/local/release")
+    parser.add_argument("--jobs", type=int, default=8)
+    args = parser.parse_args()
+    result = {"version": VERSION, "startedUtc": now()}
+    with tempfile.TemporaryDirectory(prefix="kit-", dir=scratch_dir()) as dest:
+        tmp = Path(dest)
+        source, result["source"] = prepare(tmp, args.source)
+        result.update(run(source, tmp, args.kit.resolve(), args.jobs))
+    result.update(ok=True, finishedUtc=now())
+    write_json(args.reports / "devkit.json", result)
+    print("Fresh installation, builds and full game replays passed.")
+
+
+if __name__ == "__main__":
+    main()
