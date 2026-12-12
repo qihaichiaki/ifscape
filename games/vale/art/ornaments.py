@@ -203,7 +203,7 @@ def decorative():
     # Soft directional vignette behind the interactive, screen-space title UI.
     shade = Image.new("RGBA", (400, 64))
     for x in range(400):
-        t = min(1, max(0, (x / 399 - 0.03) / 0.96))
+        t = min(1, max(0, (x / 399 - 0.15) / 0.84))
         opacity = 0.89 * (1 - 3 * t * t + 2 * t * t * t)
         for y in range(64):
             shade.putpixel((x, y), (11, 35, 54, round(255 * opacity)))

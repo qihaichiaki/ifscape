@@ -165,29 +165,49 @@ void Vale::follow(Context& c, float delta) {
         return;
     }
     const Vec2 behind = rotate({0,1},yaw);
-    const float desired = std::clamp(option(c,"cameraDistance",5.6f,3.5f,7.75f)+zoom,3.45f,8.9f);
-    float elevation = 1.34f+desired*(.319f+pitch);
-    // Duck under low foliage. Trunks, railings, the gate and towers are tested
-    // through the actual physics world, independent of the rendered mesh.
+    // Frame the vane and the courier together without rotating the player's
+    // movement axes. Orbiting away or walking past the wind tower releases it.
+    float tower = 0;
+    Vec2 focusShift{0};
+    for (const auto& note : notes) {
+        const Vec2 offset = note.center-p;
+        const float range = glm::length(offset);
+        if (range < .02f || range > 5.23f) continue;
+        const float facing = glm::dot(behind,offset)/range;
+        tower = (1-glm::smoothstep(2.2f,5.23f,range)) * (1-glm::smoothstep(.17f,.83f,facing));
+        focusShift = offset*(.46f*tower);
+    }
+    const float desired = std::clamp(option(c,"cameraDistance",5.6f,3.5f,7.75f)+zoom,3.45f,8.9f) + 1.47f*tower;
+    float elevation = 1.34f+desired*(.319f+pitch)+.39f*tower;
+    float reach = desired;
+    // A broad tree can be viewed under its crown. A conifer has branches down
+    // to the ground, so shorten the arm as it approaches the edge of its crown.
     for (const auto& canopy : trees) {
-        const float along = std::clamp(glm::dot(canopy.center-p,behind),.0f,desired);
-        const float gap = glm::length(p+along*behind-canopy.center);
+        const float along = glm::dot(canopy.center-p,behind);
+        const float gap = glm::length(p+std::clamp(along,0.f,desired)*behind-canopy.center);
+        if (canopy.low && along>0) {
+            const float limit = std::max(.37f,along-canopy.radius-.29f);
+            const float blend = glm::smoothstep(canopy.radius+.08f,canopy.radius+.66f,gap);
+            reach = std::min(reach,glm::mix(limit,desired,blend));
+            continue;
+        }
         const float blend = glm::smoothstep(canopy.radius,canopy.radius+1.09f,gap);
         elevation = glm::mix(std::min(elevation,1.93f), elevation, blend);
     }
     bob = damp(bob,gliding ? .39f : 0.f,8,delta);
-    const Vec3 focus = above(p,1.28f+bob);
-    const Vec3 arm = above(behind*desired,elevation-1.28f);
-    float reach = desired;
+    const Vec3 focus = above(p,1.51f+bob);
+    const Vec3 arm = above(behind*desired,elevation-1.51f);
+    // Solid structures still use actual physics, including custom objects.
     if (auto hit = c.raycast(focus,arm,glm::length(arm),"player")) {
-        reach = std::max(.37f,hit->distance*desired/glm::length(arm)-.36f);
+        reach = std::min(reach,std::max(.37f,hit->distance*desired/glm::length(arm)-.36f));
     }
     viewRadius = std::min(reach,damp(viewRadius,reach,6,delta));
     const float clear = glm::smoothstep(.43f,3.58f,viewRadius);
     const float h = glm::mix(3.58f,elevation,clear);
-    const float lift = .93f+.55f*clear+bob;
+    const float space = glm::smoothstep(2.65f,desired,viewRadius);
+    const float lift = .93f+.55f*clear+1.15f*tower*space+bob;
     eye.eye = above(p+behind*viewRadius,h+bob);
-    eye.target = above(p-behind*(1.48f*clear),lift);
-    eye.fov = glm::mix(62.f,56.f,clear)+bob*8;
+    eye.target = above(p+focusShift*space-behind*(1.48f*clear),lift);
+    eye.fov = glm::mix(62.f,56.f+7*tower,clear)+bob*8;
 }
 } // namespace vale

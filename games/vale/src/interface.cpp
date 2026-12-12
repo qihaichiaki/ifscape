@@ -95,7 +95,7 @@ void Vale::guide(Context& c) const {
     row(364,"右键拖动  或  Z / X","环视。滚轮拉近，按 C 回正");
     row(404,"E  或  点击操作提示","敲响风铃，或在云门开启合奏");
     row(444,"金羽","触碰后补满风力，试着集齐全部");
-    centered(ui,"Esc 暂停    ·    M 开关声音",640,494,17,mist);
+    centered(ui,"Esc 暂停    ·    M 开关声音    ·    Tab 显隐界面",640,494,17,mist);
     primary(c,layout::back,"知道了");
 }
 
@@ -134,6 +134,7 @@ void Vale::minimap(Context& c) const {
 }
 
 void Vale::waypoints(Context& c) const {
+    if (inReach >= 0 || noticeTime > 0) return;
     const Vec2 pos = ground(c.world.get("player").position);
     auto& ui = c.ui;
     const auto marker = [&](Vec2 center, const std::string& label, Color color, bool portal) {
@@ -141,12 +142,11 @@ void Vale::waypoints(Context& c) const {
         if (dist<4.19f) return;
         const auto p = c.project(above(center,portal ? 4.8f : 4.2f));
         if (p.z<0 || p.z>1 || p.x<64 || p.x>1216 || p.y>643 || p.y<0) return;
-        const float x = p.x, y = std::max(91.f,p.y-47);
-        if (x<344 && y<139) return;
+        const float x = p.x, y = std::clamp(p.y-154.f,21.f,245.f);
+        if ((x<379 && y<137) || (x>1080 && y<87)) return;
         ui.rect({x-55,y,110,34},dusk,17);
         icon(ui,portal ? "gate" : "bell",{x-36,y+17},22,color);
         centered(ui,label+" "+std::to_string(int(std::round(dist)))+"m",x+11,y+7,17);
-        icon(ui,"star",{x,y+42},14,color);
     };
     if (order.size()==notes.size()) marker(gate,"云门",gold,true);
     else for (const auto& n : notes) if (!n.lit) marker(n.center,n.title,n.accent,false);
@@ -166,7 +166,7 @@ void Vale::hud(Context& c) const {
         icon(ui,n.lit ? "done" : "bell",{x,91},25,n.lit ? aqua : n.accent);
         text(ui,n.title,x+15,81,18,n.lit ? aqua : mist);
     }
-    ui.rect({25,595,238,97},dusk,18);
+    ui.rect({25,595,213,97},dusk,18);
     icon(ui,"plume",{57,622},28,gold);
     text(ui,"金羽  "+std::to_string(feathers)+" / "+std::to_string(featherCount),79,610,20);
     icon(ui,"wind",{57,662},28,aqua);
@@ -182,10 +182,10 @@ void Vale::hud(Context& c) const {
         centered(ui,label,box.x+box.w*.55f,box.y+14,24);
     }
     if (noticeTime>0) {
-        ui.rect({420,38,440,45},dusk,22);
-        centered(ui,notice,640,49,20,gold);
+        ui.rect({25,135,287,40},dusk,16);
+        centered(ui,notice,168.5f,145,17,gold);
     }
-    if (playTime<12 || inReach>=0 || byGate) {
+    if (inReach<0 && !(byGate && ready) && (playTime<7.5f || byGate)) {
         const auto note = byGate && !ready ? "敲响三座风塔的铃，再回到云门" :
             "WASD 移动     空格 滑翔     右键 环视     Esc 暂停";
         ui.rect({392,646,496,45},dusk,22);
@@ -227,6 +227,7 @@ void Vale::finale(Context& c) const {
 }
 
 void Vale::draw(Context& c) {
+    if (phase == Phase::Roam && !hudVisible) return;
     if (phase == Phase::Menu) title(c);
     else if (phase == Phase::Guide) guide(c);
     else if (phase == Phase::Roam) hud(c);
@@ -234,7 +235,7 @@ void Vale::draw(Context& c) {
         panel(c.ui,{329,126,622,483},"在风中小憩");
         centered(c.ui,"沿木桥敲响三座风铃，再到云门合奏",640,253,22);
         centered(c.ui,"WASD 移动    空格 滑翔    E 敲铃",640,299,20,mist);
-        centered(c.ui,"右键环视    滚轮缩放    C 回正    M 声音",640,338,20,mist);
+        centered(c.ui,"右键环视    滚轮缩放    C 回正    Tab 显隐界面",640,338,20,mist);
         centered(c.ui,"旅程用时  "+clockText(playTime),640,385,20,gold);
         primary(c,layout::resume,"继续旅程");
         secondary(c,layout::restart,"返回标题","R");

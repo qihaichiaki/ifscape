@@ -29,7 +29,7 @@ inline constexpr Rect embark{91, 408, 297, 63}, guide{91, 491, 297, 52};
 inline constexpr Rect back{500, 536, 280, 55}, mute{1204, 25, 50, 50};
 inline constexpr Rect resume{477, 440, 326, 55}, restart{477, 510, 326, 50};
 inline constexpr Rect replay{93, 477, 314, 62}, menu{93, 557, 314, 49};
-inline constexpr Rect action{488, 544, 304, 56}, cancel{554, 557, 172, 40};
+inline constexpr Rect action{488, 627, 304, 56}, cancel{554, 557, 172, 40};
 inline constexpr Rect pause{1144, 25, 50, 50};
 inline Rect key(int i) { return {378.f + 185.f*i, 389, 154, 119}; }
 }
@@ -53,6 +53,7 @@ struct Bridge {
 struct Canopy {
     Vec2 center;
     float radius;
+    bool low;
 };
 
 class Vale final : public Game {
@@ -69,6 +70,7 @@ class Vale final : public Game {
     int featherCount = 0, birdCount = 0;
     int feathers = 0, rescues = 0, matched = 0, inReach = -1, foot = 0, mistakes = 0;
     bool byGate = false, onBridge = false, muted = false, gliding = false, spent = false;
+    bool hudVisible = true;
     float wind = 1, yaw = 0, pitch = 0, zoom = 0, viewRadius = 0, sails = 0;
     float fall = 0, bob = 0, animTime = 0, footTimer = 0, playTime = 0, fanfare = 0;
     float bestTime = 0, noticeTime = 0, poseTime = 0, mistakeTime = 0;

@@ -36,7 +36,8 @@ void Vale::start(Context& c) {
         throw std::invalid_argument("Vale requires a home island in properties.islands");
     for (const auto& [id,obj] : w.entities()) {
         if (obj.properties.contains("canopy"))
-            trees.push_back({ground(obj.position), obj.properties.at("canopy").get<float>()});
+            trees.push_back({ground(obj.position), obj.properties.at("canopy").get<float>(),
+                             obj.properties.value("lowBranches",false)});
     }
     if (map.at("notes").size() != notes.size())
         throw std::invalid_argument("Vale requires three instrument ids in scene properties.notes");
@@ -76,6 +77,7 @@ void Vale::begin(Context& c) {
     playTime = fanfare = poseTime = noticeTime = fall = bob = yaw = pitch = zoom = footTimer = 0;
     inReach = -1;
     byGate = onBridge = gliding = spent = false;
+    hudVisible = true;
     wind = 1;
     viewRadius = option(c,"cameraDistance",5.6f,3.5f,7.75f);
     auto& w = c.world;
@@ -124,7 +126,8 @@ void Vale::interact(Context& c) {
         auto& avatar = c.world.get("courier");
         avatar.rotation.y = glm::degrees(std::atan2(-direction.x,-direction.y));
         avatar.mesh->time = 0;
-        burst(c,above(n.center,2.4f),n.accent,n.lit ? 17 : 42,1.43f);
+        const Vec2 edge = n.center-direction*(.65f/std::max(.65f,glm::length(direction)));
+        burst(c,above(edge,2.05f),n.accent,n.lit ? 17 : 42,1.43f);
         if (n.lit) return;
         n.lit = true;
         c.world.get(n.id).properties["lit"] = true;
@@ -187,7 +190,8 @@ void Vale::update(Context& c, float delta) {
     const auto& in = c.input;
     const bool back = in.pressed("ESCAPE");
     const bool enter = in.pressed("ENTER");
-    if (in.pressed("M") || c.clicked(layout::mute)) {
+    const bool options = phase != Phase::Roam || hudVisible;
+    if (in.pressed("M") || (options && c.clicked(layout::mute))) {
         muted = !muted;
         c.save("journey",{{"best",bestTime},{"muted",muted}});
         setVolume(c);
@@ -201,7 +205,8 @@ void Vale::update(Context& c, float delta) {
             if (back || enter || in.pressed("H") || c.clicked(layout::back)) phase = Phase::Menu;
             break;
         case Phase::Roam:
-            if (back || in.pressed("P") || c.clicked(layout::pause)) {
+            if (in.pressed("TAB")) hudVisible = !hudVisible;
+            if (back || in.pressed("P") || (hudVisible && c.clicked(layout::pause))) {
                 phase = Phase::Paused;
                 c.frozen = true;
                 setVolume(c);
@@ -211,7 +216,7 @@ void Vale::update(Context& c, float delta) {
             noticeTime = std::max(0.f,noticeTime-delta);
             poseTime = std::max(0.f,poseTime-delta);
             move(c,delta);
-            if (fall < .1f && (in.pressed("E") || c.clicked(layout::action))) interact(c);
+            if (fall < .1f && (in.pressed("E") || (hudVisible && c.clicked(layout::action)))) interact(c);
             break;
         case Phase::Paused:
             if (back || enter || in.pressed("P") || c.clicked(layout::resume)) {
@@ -264,7 +269,7 @@ void Vale::publish(Context& c) const {
         {"bells",order.size()}, {"order",order}, {"matched",matched}, {"mistakes",mistakes},
         {"feathers",feathers}, {"featherCount",featherCount}, {"rescues",rescues},
         {"near",near}, {"bridge",onBridge}, {"falling",fall>.17f},
-        {"wind",wind}, {"gliding",gliding}, {"muted",muted},
+        {"wind",wind}, {"gliding",gliding}, {"muted",muted}, {"hud",hudVisible},
         {"yaw",glm::degrees(yaw)}, {"animation",avatar.mesh->animation}
     };
 }

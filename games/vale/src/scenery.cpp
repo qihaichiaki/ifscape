@@ -21,7 +21,7 @@ void Vale::animate(Context& c, float delta) {
         auto& body = w.get(n.id+"_bell");
         body.rotation.z = 1.8f*std::sin(animTime*1.36f+n.center.x)
                          + 18.f*n.pulse*std::sin(arrival);
-        body.mesh->emissive = .49f*n.pulse+(n.lit ? .18f : 0);
+        body.mesh->emissive = .095f*n.pulse+(n.lit ? .038f : 0);
         auto& wheel = w.get(n.id+"_vanes");
         const float rate = n.lit ? 86 : 12;
         wheel.rotation.z = std::fmod(wheel.rotation.z+delta*(rate+n.pulse*112),360.f);
@@ -47,7 +47,8 @@ void Vale::animate(Context& c, float delta) {
 
 void Vale::burst(Context& c, Vec3 position, Color color, int count, float strength) {
     for (int i = 0; i < count; ++i) {
-        const float a = c.random(0,tau), r = c.random(.39f,2.19f)*strength;
+        const float a = c.random(0,tau);
+        const float r = c.random(.39f,2.19f)*strength;
         Particle mote;
         mote.in3D = true;
         mote.position = position;
@@ -71,7 +72,9 @@ void Vale::ambient(Context& c) {
         // Drifting leaves and pollen around the player, using the replay seed.
         Particle mote;
         mote.in3D = true;
-        mote.position = p+Vec3(c.random(-8,5),c.random(.61f,5.2f),c.random(-8,3.5f));
+        // Keep RNG calls in list initializers. Function arguments may run in
+        // opposite orders under MSVC and Clang, changing a seeded replay.
+        mote.position = p+Vec3{c.random(-8,5),c.random(.61f,5.2f),c.random(-8,3.5f)};
         mote.velocity = {c.random(.51f,1.83f),c.random(-.64f,-.17f),c.random(-.51f,.53f)};
         mote.size = c.random(.061f,.179f);
         mote.endSize = .046f;
@@ -87,7 +90,7 @@ void Vale::ambient(Context& c) {
         Particle wake;
         wake.in3D = true;
         wake.texture = star;
-        wake.position = p+Vec3(c.random(-.39f,.39f),gliding ? .69f : .18f,c.random(-.21f,.21f));
+        wake.position = p+Vec3{c.random(-.39f,.39f),gliding ? .69f : .18f,c.random(-.21f,.21f)};
         wake.velocity = {c.random(-.9f,.9f),c.random(.1f,.52f),c.random(-.7f,.71f)};
         wake.color = feathers == featherCount ? hex("fff080") : hex("b1fff3");
         wake.size = .169f;
@@ -101,7 +104,7 @@ void Vale::ambient(Context& c) {
             if (!plumage.visible || glm::distance(plumage.position,p)>16) continue;
             Particle shine;
             shine.in3D = true;
-            shine.position = plumage.position+Vec3(c.random(-.33f,.34f),c.random(-.31f,.24f),0);
+            shine.position = plumage.position+Vec3{c.random(-.33f,.34f),c.random(-.31f,.24f),0};
             shine.velocity = {0,.57f,0};
             shine.size = .17f;
             shine.endSize = .03f;

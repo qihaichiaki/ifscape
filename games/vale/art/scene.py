@@ -118,12 +118,13 @@ def build():
                 body3d=collider([0.185, 1.17, BRIDGE_LENGTH]),
             )
     for i, (x, z, s, kind) in enumerate(TREES):
-        diam = round(s * (0.48 if kind in ("pine", "frost") else 0.59), 3)
+        low = kind in ("pine", "frost")
+        diam = round(s * (1.58 if low else 0.59), 3)
         entity(
             f"tree_{i}",
             origin=(x, 0, z),
             body3d=collider([diam, 5, diam], offset=(0, 1.55, 0), shape="capsule"),
-            properties={"canopy": round(s * (1.17 if kind in ("pine", "frost") else 2.1), 3)},
+            properties={"canopy": round(s * (1.17 if low else 2.1), 3), "lowBranches": low},
         )
     for i, (x, z) in enumerate(
         [
