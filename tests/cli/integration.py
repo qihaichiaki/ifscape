@@ -94,6 +94,11 @@ def check_live(game, root, template, out, shared):
         closing = cli(*client, "--close")
     require(not any(closing["released"][key] for key in
                     ("liveBytes", "liveFiles", "decodedBytes", "gpuObjects", "sessionActive")), closing["released"])
+    # This game was created in our disposable test directory. Force an immediate
+    # relink on Windows so a leftover process holding its EXE open fails the test.
+    source = next((game.path / "src").rglob("*.cpp"))
+    source.touch()
+    cli("build", game.path, "--build-dir", root / "build")
     require(read_object(trace)["recordedTicks"] == expected["/frame"], trace)
     replay = cli("inspect", *shared, "--script", trace, *pointers, "--report", out / "recorded.json")
     require(replay["selected"] == expected, replay)

@@ -41,16 +41,31 @@ def alive(pid):
         kernel.CloseHandle(ctypes.c_void_p(process))
 
 
+def read_reply(path:Path,deadline:float):
+    # On NTFS a newly renamed answer may already be visible to directory scans
+    # while its writer's rename handle still prevents the first open.
+    while True:
+        try:
+            return parse_object(path.read_bytes(),str(path))
+        except PermissionError as exc:
+            if time.monotonic()>=deadline:
+                raise Problem("live_busy","Player reply was locked until timeout.",file=str(path)) from exc
+            time.sleep(.01)
+
+
 def wait_for(folder:Path,path:Path,deadline:float,pid:int):
     while True:
         if path.exists():
-            return read_object(path)
+            return read_reply(path,deadline)
         failed=folder/"failed.json"
         if failed.is_file():
-            raise Problem("player_error","The live player reported an error.",**read_object(failed))
+            # Startup failure is written directly just before the child exits.
+            while alive(pid) and time.monotonic()<deadline:
+                time.sleep(.01)
+            raise Problem("player_error","The live player reported an error.",**read_reply(failed,deadline))
         if (folder/"stopped.json").exists() or not alive(pid):
             if path.exists():
-                return read_object(path)
+                return read_reply(path,deadline)
             raise Problem("stopped","Player exited before replying.",pid=pid)
         if time.monotonic()>deadline:
             raise Problem("live_timeout","No reply before timeout. An accepted operation may still complete.",pid=pid)
@@ -128,6 +143,11 @@ def control(args):
     result.update(record,project=project.id)
     if args.close:
         result["released"]=wait_for(folder,folder/"stopped.json",deadline,record["pid"])
+        # Ensure a build launched immediately after --close can replace the executable.
+        while alive(record["pid"]):
+            if time.monotonic()>=deadline:
+                raise Problem("live_timeout","Player released resources but has not exited yet.",pid=record["pid"])
+            time.sleep(.01)
     if args.select and result.get("ok"):
         state=result.pop("final")
         result["selected"]={k:lookup(state,k) for k in args.select}
