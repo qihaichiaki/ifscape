@@ -2,6 +2,8 @@
 
 在仓库根目录打开 PowerShell，按 [快速开始](../README.md) 准备工具。日常输出放 `reports/local/`。使用脚本串联命令时逐条检查 `$LASTEXITCODE`，失败后停止，保留当前报告与复现输入。
 
+开发报告与独立验收报告分别留在本地 `reports/`、`reviews/`，不提交新报告。需要跨会话保留的结论按 [交接规则](../AGENTS.md) 提炼到文字记忆。下文的 v0.1.1 归档导出适用于旧标签。下个新版本导出前的准备工作见 [开发交接](../memory/DEVELOPER.md)。
+
 ## 改一个游戏时
 
 ```powershell
@@ -96,8 +98,8 @@ python tests/review.py --reports $reports
 需要原有 `dist/` 下的 v0.1.0 单包和清单、外部项目及独立验收资料。将下面的命令插入上方脚本的 `benchmark.py` 所在处，**替换**两款游戏的基准命令，最后再生成对照页。`$dist`、`$reports` 和 `$work` 仍为本次新建批次。完整长测期间不要同时跑其他测试或构建。
 
 ```powershell
-$g = 'D:\dev\ifscape_games\LumenRelay'
-$audit = 'D:\dev\ifscape_games\Ifscape-v0.1.0-review'
+$g = 'D:\dev\ifscape_games\LumenRelay'  # 本机示例，可替换为实际外置项目路径
+$audit = Join-Path (Get-Location).Path 'reviews/Ifscape-v0.1.0-review'
 python tests/compatibility.py --project $g --review $audit --work "$work/lumenrelay" --dist $dist --reports $reports --jobs 8
 python tests/upgrade_build.py --project $g --reports $reports --jobs 6
 python tests/upgrade_parity.py --old dist --lumen-old "$g/dist" --lumen $g --dist $dist --review $audit --reports $reports

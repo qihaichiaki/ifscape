@@ -73,7 +73,7 @@ python ifscape.py test firefly --json
 
 | 目标 | 入口 |
 |---|---|
-| AI 接手、新建和修改游戏 | [AGENTS](AGENTS.md) · [CLI](docs/CLI.md) · [C++ API](docs/API.md) |
+| AI 接手、新建和修改游戏 | [AGENTS](AGENTS.md) · [共同记忆](memory/PROJECT.md) · [CLI](docs/CLI.md) · [C++ API](docs/API.md) |
 | 改数据、实时查看或录制 | [场景与回放](docs/CONTRACT.md) · [实时调试](docs/LIVE.md) |
 | 制作模型、动画、图集和声音 | [美术指南与钟摆教程](docs/ASSETS.md) · [实际教程截图](reports/v0.1.1/tutorial/windows-clicked.png) |
 | 了解内核和选型 | [架构](ARCHITECTURE.md) · [决策](DECISIONS.md) · [依赖及许可](LICENSES/README.md) |

@@ -4,7 +4,9 @@
 /build/
 /dist/
 /out/
-/reports/local/
+# Local development evidence and independent reviews. Legacy evidence stays tracked.
+/reports/
+/reviews/
 /.cache/
 **/__pycache__/
 *.pyc

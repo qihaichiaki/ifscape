@@ -1,20 +1,49 @@
 # Ifscape Engine · AI 接手指南
 
-若境 v0.1.1 以 C++20、JSON 和可重放输入开发游戏。Windows 原生与浏览器共用逻辑和资源。先读这页，按任务取一份专题文档。人类体验请先看 [README](README.md)。最近完成与待办见 [开发状态](DEVELOPMENT_STATUS.md)。
+若境以 C++20、JSON 和可重放输入开发游戏。Windows 原生与浏览器共用逻辑和资源。人类体验请先看 [README](README.md)。
+
+## 项目记忆与交接
+
+- **接手**　新会话、更换 Agent 或上下文压缩后，先看用户最新要求、[共同记忆](memory/PROJECT.md) 和当前职责的一页。规划与独立验收读 [规划师交接](memory/PLANNER.md)，实现与调试读 [开发交接](memory/DEVELOPER.md)。核对当前分支、工作区和相关代码。仅在任务需要时查另一角色、历史或本机报告。
+- **分工**　规划师维护共同目标、用户已确认的取舍和独立验收结论。开发者维护实施状态、复现入口和可继续执行的下一步。双方各写自己的交接页，跨角色交接引用同一条任务与验收条件。开发自测不能替代独立验收或用户确认。并行工作由负责整合的 Agent 汇总，写前重读，保留他人的改动。
+- **写入时机**　关键决定改变、可验证阶段完成、发现会影响后续的阻塞或准备交接时，及时更新相关页面。持续任务不要等到会话结束才记。常规问答和没有改变结论的重复测试无需更新。
+- **控制篇幅**　`memory/` 只放可随代码共享的简短 Markdown。每页标明日期和适用基线，区分用户决定、实测事实、建议与待验证项。覆盖过时状态，旧内容可从 Git 查回。技术取舍写 [DECISIONS](DECISIONS.md)，计划写 [ROADMAP](ROADMAP.md)，不在多处重复维护。不得写入聊天全文、私密信息、凭据、机器专属路径或逐轮测试输出。
+- **提交**　随相关工作提交有实质变化的文字记忆。提交前确认没有本地报告也能读懂当前状态和下一步，且暂存区未混入报告或其他人的改动。早期开发流水见 [历史记录](DEVELOPMENT_STATUS.md)。
 
 升级指南见[修复对照](reports/v0.1.1/FIXES.md)。切换版本后每个平台先普通 `build` 一次。已有游戏保留 ID 和数据，验证后再更换发行包。独立验收项目 `LumenRelay` 保持仓库外部，验证只用副本。保留原版标签、`dist/` 已有发行文件和 `reports/` 已交付证据。
 
 ## 在这台机器上
 
-仓库 `D:\dev\ifscape`，PowerShell。Codex 创建的临时脚本、测试副本和调试日志放在 `D:\dev\agent\codex\temp\Ifscape\<任务>\`。按任务建立独立目录，避免覆盖。可在当前进程设置临时目录。
+本机仓库为 `D:\dev\ifscape`。下文的 `dist/`、`reviews/` 等均相对于当前引擎仓库根目录，换机器或克隆到其他目录时随仓库定位。临时脚本、测试副本和调试日志按任务隔离。在仓库根目录运行以下本机 PowerShell 示例，变量只在当前进程和子进程中使用。
 
 ```powershell
-$job = Join-Path 'D:\dev\agent\codex\temp\Ifscape' ('qa-' + [guid]::NewGuid().ToString('N'))
+$batch = 'qa-' + [guid]::NewGuid().ToString('N')
+$job = Join-Path 'D:\dev\agent\codex\temp\Ifscape' $batch
+$reports = Join-Path (Get-Location).Path "reports/local/$batch"
 New-Item -ItemType Directory -Path $job | Out-Null
 $env:TMPDIR = $env:TEMP = $env:TMP = $job
 ```
 
-正式源码、依赖、构建和报告遵循项目目录。保留已有用户改动。付费、私人账户、对外发布、系统级配置和破坏性操作需人类授权。可按可验证的功能阶段提交本地 Git。
+保留已有用户改动。付费、私人账户、对外发布、系统级配置和破坏性操作需人类授权。可按可验证的功能阶段提交本地 Git。
+
+## 文件管理与版本收尾
+
+### 构建与临时文件
+
+- 日常开发复用 `build/<游戏 ID>/<平台>/` 的增量缓存，保留 `.tools/` 和 `.deps/`。干净构建、并行验证、旧版本对照和发行候选各用独立批次。仅设置 `TEMP` 无法隔离构建、报告和打包输出。
+- 独立构建显式传 `--build-dir "$job/build/<游戏 ID>/<平台>"`，打包另传 `--dest "$job/dist"`。日常报告和抓帧用 `--report`、`--out` 放到 `$reports/<游戏 ID>/<平台>/`，每条路线单独命名。合集的 `build` 与 `collect` 共用同批 `--work`、`--dest`、`--reports`，测试的 `--dist` 指向该批 `--dest`。不得用已发布目录试打包。
+- 每个阶段结束时检查本批临时目录、构建和 `reports/local/`。先关闭本任务的 `live`、玩家和构建进程，确认其他任务不再使用，保留必要录制、失败样本及待交付文件。验证完即清理本批无用的解包副本、逐帧图、日志及一次性构建目录，包含其中的 PCH、OBJ、LIB。仍用于验收、比较或打包的批次留到最后一次使用后再清理。
+- 每次版本收尾核对 `build/`、`dist/`、`reports/` 和任务目录的占用，记录本次回收量、保留项及原因。不得按 `qa`、`final` 等名称猜测归属或清空共享目录。清理前核对实际路径、批次和最终包的散列。既有版本的交付物与唯一副本不参与自动清理。
+
+### Git 与正式归档
+
+- **历史保护**　保留 v0.1.0 和 v0.1.1 的标签、原始 `dist/` 发行文件及仓库内历史报告与原图。不要为瘦身重写历史、移动旧文件或批量取消跟踪。
+- **两类报告均留本地**　开发自测在 `reports/local/<批次>/` 形成过程数据，需保留的正式开发报告放到 `reports/v<版本>/`。独立验收放在 `reviews/Ifscape-v<版本>-review/`。新报告连同摘要、清单、图片、日志和录像均不提交，不强制添加被忽略文件。历史上已跟踪的报告仍受 Git 管理，保持原样。
+- **Git 边界**　保留源码、必要素材与许可、生成脚本、通用测试与回放、文档及 `memory/`。将影响下一步的结论提炼到文字记忆。值得常规复测的最小用例转入 `tests/` 或项目测试目录。提交前检查文件清单、二进制大小和用途。
+- **发布流程过渡**　下个新版本正式导出前，先处理 [开发交接](memory/DEVELOPER.md) 记录的本地证据导出问题。保留原图与校验，禁止为跑通导出临时提交报告。旧版复现沿用对应标签的流程，在副本中进行。
+- **本地发行**　沿用仓库内 `dist/v<版本>/` 归档平台包、源码包、完整离线验收包（报告、原图与数据）、清单和 SHA-256。保持版本化文件名。相同工具链的离线依赖按工具链版本与内容散列复用，记录位置和校验值，确保可离线恢复。
+- **本地保留**　新版本的正式开发报告、独立验收和发行包不放入源码包，不纳入临时清理。全新克隆不会带回这些文件。重建或替换工作区前，先核对并保留本地唯一副本。
+- **交付检查**　发布前核对清单和散列，独立解压验证启动、回放、离线报告链接与图片，确认交付物脱离临时目录仍可用。归档核验通过后再清理本批暂存副本。未完成时保留必需输入并在交接记录中写明位置及下次清理条件。
 
 ## 项目地图与架构
 
@@ -25,31 +54,33 @@ $env:TMPDIR = $env:TEMP = $env:TMP = $job
 | [games](games/) | `tide` 是 2D、`vale` 是 3D。每个项目自带游戏逻辑、数据、素材、制作脚本与测试 |
 | [templates](templates/) | [2D 收集](templates/2d/src/game.cpp) 和 [3D 点灯](templates/3d/src/game.cpp) 最小项目 |
 | [tools](tools/) | CLI、CMake 调度、离线依赖、字形、程序化建模、启动器和打包 |
-| [tests](tests/) · [reports](reports/) | C++ 核心、Python 工具与实机验收。`reports/local` 放日常结果，版本目录保留已交付证据 |
+| [tests](tests/) · [记忆](memory/PROJECT.md) | 可复用的测试与跨会话交接。开发报告放在 `reports/`，独立验收放在 `reviews/` |
 | `third_party/` · `LICENSES/` | 随库依赖与授权。`.tools/`、`.deps/`、`build/`、`dist/` 是本地生成目录 |
 
 CMake 一次链接一个 `ifscape_game`，由游戏实现 `ifscape::createGame()`。平台层宿主驱动 `Runtime`，当前 `Session` 持有世界、游戏对象、物理和资源。核心不引用项目 ID、剧情或胜利规则。详见 [ARCHITECTURE](ARCHITECTURE.md) 和 [DECISIONS](DECISIONS.md)。
 
 ## 快速开始和常用命令
 
-已配好工具时直接从仓库根目录执行。首次安装见 [README](README.md) 或 [离线安装](docs/DEVKIT.md)。
+已配好工具时，从仓库根目录先执行上方「在这台机器上」的批次初始化，再在同一 PowerShell 进程中运行下列示例。首次安装见 [README](README.md) 或 [离线安装](docs/DEVKIT.md)。
 
 ```powershell
 git status --short
 python ifscape.py list --json
 python ifscape.py validate tide --json
 python ifscape.py build tide --tests --json
-python ifscape.py test tide --no-build --headless --json
-python ifscape.py inspect tide --script win.json --select /state/phase --select /frame --json
-python ifscape.py screenshot vale -p web --script shortcut.json --out reports/local/glide.png
-python ifscape.py benchmark vale --script shortcut.json --render --frames 600 --json
+python ifscape.py test tide --no-build --headless --report "$reports/tide/windows/test.json" --json
+python ifscape.py inspect tide --script win.json --select /state/phase --select /frame --report "$reports/tide/windows/win.json" --json
+python ifscape.py screenshot vale -p web --script shortcut.json --out "$reports/vale/web/glide.png" --report "$reports/vale/web/glide.json"
+python ifscape.py benchmark vale --script shortcut.json --render --frames 600 --report "$reports/vale/windows/benchmark.json" --json
 ```
 
 `--json` 输出一行 UTF-8。0 表示成功，1 表示执行或断言失败，2 表示用法错误。优先查看 `ok`、`error`、`errors` 和 `cases[].report`，用 `--select` 限制上下文。默认自动增量构建。改完资源或代码先更新构建，再用 `--no-build`。完整参数见 [CLI](docs/CLI.md)。
 
 ## 新游戏和核心 API
 
-1. `python ifscape.py new garden --template 3d --title "小园"`。纯 ID 放在 `games/`，外部目录可用 `new "D:\games\小园" --id garden --template 3d`。后续以 ID 或目录调用。每个项目使用独立 ID 以隔离存档和构建。
+外部游戏目录由使用者指定，可放在任意合适位置。本机未另行指定时，新建外部游戏优先放在 `D:\dev\ifscape_games\`。已有项目沿用实际路径。引擎、构建与测试不得要求固定盘符、目录名或与引擎同级。
+
+1. `python ifscape.py new garden --template 3d --title "小园"`。纯 ID 放在 `games/`，外置项目可用 `python ifscape.py new "$gamesRoot/小园" --id garden --template 3d`，其中 `$gamesRoot` 由调用者指定。后续以 ID 或目录调用。每个项目使用独立 ID 以隔离存档和构建。
 2. 在 `game.json` 设设计宽高、入口场景、种子、参数和预加载文件。`scenes/*.json` 定义相机、光照、平铺预制体与实体。场景实体用数组，`inspect` 输出用 ID 索引。格式见 [CONTRACT](docs/CONTRACT.md)。
 3. 在 `src/*.cpp` 实现 `Game::start/update/afterPhysics/draw/stop`。每步 1/60 秒，`update` 处理输入和速度，`afterPhysics` 读接触和更新任务，`draw` 仅提交 UI，可能重复调用或被跳过。用 `ctx.world.get/find/create/destroy` 改对象，`ctx.state` 暴露目标与进度，`ctx.random` 产生可重现的随机数。见 [有可编译例子的 API 指南](docs/API.md)。
 4. `art/` 保留生成代码，`assets/` 存 PNG、GLB / glTF、WAV 等成品。`asset model` 检查模型，`asset unpack` 拆出 glTF，`asset atlas` 生成图集。用 [共享几何与骨骼工具](tools/ifscape_art/) 制作素材，记录来源及许可。见 [ASSETS](docs/ASSETS.md)。
@@ -57,10 +88,10 @@ python ifscape.py benchmark vale --script shortcut.json --render --frames 600 --
 
 ## 修改与验证
 
-- 动手前先跑项目现有回放，保存 `--report reports/local/before.json`。修改后同种子、同输入另存 `after.json`。用 `compare A.json B.json --simulation --json` 对照完整模拟结果，用 `--select /state` 缩小范围。检查热重载时使用默认比较，保留 `/generation`，用 `compare A.png B.png --mean-rgb 1` 检查画面。容差按场景确定。
-- `run garden` 交互运行。原生 F3 显示性能，F5 重载数据、场景与着色器。`live garden --start --paused`、`live garden --select /frame`、`live garden --close` 操作同一进程。`run garden --record reports/local/try1.json` 录制新文件。浏览器 `?record=1` 后按 F9。见 [LIVE](docs/LIVE.md)。
+- 动手前先跑项目现有回放，在本批报告目录按游戏、平台和路线分别保存 `before.json`。修改后同种子、同输入另存 `after.json`。用 `compare A.json B.json --simulation --json` 对照完整模拟结果，用 `--select /state` 缩小范围。检查热重载时使用默认比较，保留 `/generation`，用 `compare A.png B.png --mean-rgb 1` 检查画面。容差按场景确定。
+- `run garden` 交互运行。原生 F3 显示性能，F5 重载数据、场景与着色器。`live garden --start --paused`、`live garden --select /frame`、`live garden --close` 操作同一进程。`run garden --record "$reports/garden/windows/try1.json"` 录制新文件。浏览器 `?record=1` 后按 F9。见 [LIVE](docs/LIVE.md)。
 - 日常测试用 `test garden` 和 `test garden -p web`。核心改动增加 C++ 检查并跑 `build garden --tests`。工具改动运行 `python -m unittest discover -s tests/cli -v`。图形改动需实际帧与重载测试。详见 [TESTING](docs/TESTING.md)。
-- 发布用 `package garden -p windows`、`package garden -p web`。验证 `dist/v0.1.1/` 中的 ZIP，核对清单、启动和退出、存档与资源释放。合集有专门的 `tools/release.py`。所有命令经 `python ifscape.py` 或 `.\ifscape.cmd` 进入，验收与美术脚本单独运行。
+- 单包示例为 `package garden -p windows --dest "$job/dist"`，Web 改用 `-p web`。验证本批 ZIP，核对清单、启动和退出、存档与资源释放。合集有专门的 `tools/release.py`。所有命令经 `python ifscape.py` 或 `.\ifscape.cmd` 进入，验收与美术脚本单独运行。
 
 ## 常见问题与限制
 
