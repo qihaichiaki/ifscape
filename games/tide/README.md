@@ -30,6 +30,7 @@ python ifscape.py validate tide --json
 python ifscape.py test tide --headless --json
 python ifscape.py test tide -p web --json
 python games/tide/tests/browser_input.py build/tide/web/bin
+python games/tide/tests/stress.py | python ifscape.py run tide --script - --headless
 python ifscape.py inspect tide --script visual/reef.json --select /state --select /entities/player/position
 python ifscape.py run tide --script visual/gallery.json --render
 python ifscape.py screenshot tide --script win.json --name tide_victory
@@ -46,3 +47,5 @@ python ifscape.py benchmark tide --script visual/reef.json --render --frames 600
 `tests/win.json` 只用键盘输入完成三章，保留胜利画面。`tests/pointer.json` 全程使用鼠标通关，随后验证重开、返回菜单和最快纪录。另四组测试覆盖暂停、单步、石柱阻挡、冷却、回头取珠、受伤和失败重试。画面回放放在 `tests/visual/` 中，按需单独执行。
 
 `tests/browser_input.py` 通过临时 HTTP 服务和 Playwright 打开普通游玩页面，直接发送浏览器键鼠事件。它验证左右键同时按下、按住 Ctrl 时松开方向键、缩放后的按钮、声音激活和跨刷新偏好。可传入解压后的 Web 目录，用 `--browser` 指定 Chrome 或 Edge 可执行文件，用 `--report` 保存检查明细。测试使用独立浏览器上下文。
+
+`tests/stress.py` 生成 960 段可重复的随机按键，混合急转、冲刺、暂停与重开。每 30 段检查角色位置、生命、珠子数和粒子数。生成端用 `--seed` 切换按键序列，运行端用 `--seed` 切换游戏随机种子。
