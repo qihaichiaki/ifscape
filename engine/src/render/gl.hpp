@@ -1,0 +1,74 @@
+#pragma once
+#include "core/graphics.hpp"
+#ifdef __EMSCRIPTEN__
+#include <GLES3/gl3.h>
+#else
+#include <glad/gl.h>
+#endif
+#include <utility>
+
+namespace ifscape::render {
+enum class Kind { Array, Buffer, Texture, Framebuffer, Program };
+inline size_t liveObjects=0;
+void checkGL(std::string_view phase);
+GLuint acquire(Kind kind);
+void release(Kind kind, GLuint id);
+
+// Move-only names keep OpenGL object ownership tied to the current context.
+template<Kind K> class Object {
+public:
+    Object() : value_(acquire(K)) {}
+    ~Object() { if (value_) release(K,value_); }
+    Object(const Object&)=delete;
+    Object& operator=(const Object&)=delete;
+    Object(Object&& o) noexcept : value_(std::exchange(o.value_,0)) {}
+    Object& operator=(Object&& o) noexcept { std::swap(value_,o.value_); return *this; }
+    GLuint id() const { return value_; }
+private:
+    GLuint value_{};
+};
+using Buffer=Object<Kind::Buffer>;
+using VertexArray=Object<Kind::Array>;
+using Image=Object<Kind::Texture>;
+using Framebuffer=Object<Kind::Framebuffer>;
+
+class Program {
+public:
+    Program(Assets& assets,const std::string& vertex,const std::string& fragment);
+    void use() const { glUseProgram(name_.id()); }
+    GLint location(const char* key);
+    void set(const char* key,int value);
+    void set(const char* key,float value);
+    void set(const char* key,Vec2 value);
+    void set(const char* key,Vec3 value);
+    void set(const char* key,Vec4 value);
+    void set(const char* key,const Mat4& value);
+private:
+    Object<Kind::Program> name_;
+    std::map<std::string,GLint,std::less<>> locations_;
+};
+
+struct Texture {
+    Image image;
+    int width{}, height{};
+    size_t bytes{};
+    GLuint id() const { return image.id(); }
+    void bind(int unit=0) const;
+};
+
+class Textures {
+public:
+    explicit Textures(Assets& store);
+    const Texture& get(const std::string& path,bool repeat=false);
+    const Texture& embedded(const std::string& key,std::span<const uint8_t> bytes,bool repeat=true);
+    const Texture& white() const { return white_; }
+    size_t count() const { return cache_.size()+1; }
+    size_t bytes() const;
+private:
+    Assets& assets_;
+    Texture white_;
+    std::map<std::pair<std::string,bool>,Texture> cache_;
+};
+Bytes readPng(int width,int height);
+std::unique_ptr<Graphics> createRenderer(Assets&);
+} // namespace ifscape::render

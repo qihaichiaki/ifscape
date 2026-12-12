@@ -25,6 +25,20 @@ if(MSVC)
   target_precompile_headers(ifscape_core PRIVATE <ifscape/ifscape.hpp>)
 endif()
 target_link_libraries(ifscape_core PRIVATE box2d reactphysics3d ifscape_audio)
+add_library(ifscape_codecs STATIC engine/src/render/codecs.c)
+target_include_directories(ifscape_codecs PRIVATE third_party/include)
+add_library(ifscape_render STATIC
+  engine/src/render/gl.cpp
+  engine/src/render/images.cpp
+  engine/src/render/canvas.cpp
+  engine/src/render/renderer.cpp
+)
+target_include_directories(ifscape_render PRIVATE engine/src)
+target_link_libraries(ifscape_render PUBLIC ifscape_core ifscape_platform PRIVATE ifscape_codecs)
+if(MSVC)
+  target_precompile_headers(ifscape_render PRIVATE <ifscape/ifscape.hpp>)
+  target_compile_options(ifscape_render PRIVATE /W4 /permissive- /bigobj /wd4244 /wd4267)
+endif()
 if(MSVC)
   target_compile_options(ifscape_core PRIVATE /W4 /permissive- /bigobj /wd4244 /wd4267)
 endif()
@@ -51,5 +65,10 @@ if(IFSCAPE_PROJECT)
     add_executable(ifscape_sim EXCLUDE_FROM_ALL engine/src/platform/simulation.cpp)
     target_include_directories(ifscape_sim PRIVATE engine/src)
     target_link_libraries(ifscape_sim PRIVATE ifscape_game)
+    add_executable(ifscape_player WIN32 engine/src/platform/windows.cpp)
+    target_include_directories(ifscape_player PRIVATE engine/src)
+    target_link_libraries(ifscape_player PRIVATE ifscape_game ifscape_render shell32 psapi)
+    set_target_properties(ifscape_player PROPERTIES OUTPUT_NAME "${IFSCAPE_ID}"
+                          RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin")
   endif()
 endif()

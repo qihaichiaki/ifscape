@@ -1,0 +1,47 @@
+#include "canvas.hpp"
+#include <stdexcept>
+
+namespace ifscape::render {
+namespace {
+class Renderer final : public Graphics {
+public:
+    explicit Renderer(Assets& assets) : textures_(assets),canvas_(assets,textures_) {}
+    ~Renderer() override { glUseProgram(0); glBindVertexArray(0); }
+    void prepare(const Context& c,const Json& preload) override {
+        for (const auto& item:preload) {
+            const auto path=item.get<std::string>();
+            if (path.ends_with(".png") || path.ends_with(".jpg") || path.ends_with(".jpeg"))
+                textures_.get(path);
+        }
+        for (const auto& [id,e]:c.world.entities()) if (e.sprite) textures_.get(e.sprite->texture);
+        checkGL("renderer initialization");
+    }
+    void draw(const Context& c,int w,int h,bool finish) override {
+        width_=w; height_=h;
+        glBindFramebuffer(GL_FRAMEBUFFER,0);
+        glDisable(GL_SCISSOR_TEST);
+        glDepthMask(GL_TRUE);
+        glClearColor(.017f,.024f,.038f,1);
+        glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
+        const Viewport v=Viewport::fit(w,h,c.width,c.height);
+        glViewport(v.x,h-v.y-v.height,v.width,v.height);
+        calls_=canvas_.draw(c);
+        if (finish) glFinish();
+        checkGL("draw frame");
+    }
+    Bytes capture() const override { return readPng(width_,height_); }
+    Json stats() const override {
+        return {{"renderer",reinterpret_cast<const char*>(glGetString(GL_RENDERER))},
+                {"version",reinterpret_cast<const char*>(glGetString(GL_VERSION))},
+                {"textures",textures_.count()},{"textureBytesEstimate",textures_.bytes()},
+                {"objects",liveObjects},{"glyphs",canvas_.glyphCount()}};
+    }
+    int drawCalls() const override { return calls_; }
+private:
+    Textures textures_;
+    Canvas canvas_;
+    int width_{},height_{},calls_{};
+};
+} // namespace
+std::unique_ptr<Graphics> createRenderer(Assets& assets) { return std::make_unique<Renderer>(assets); }
+} // namespace ifscape::render

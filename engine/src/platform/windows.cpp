@@ -1,0 +1,179 @@
+#include "core/runtime.hpp"
+#include "render/gl.hpp"
+#include <GLFW/glfw3.h>
+#include <windows.h>
+#include <shellapi.h>
+#include <algorithm>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace ifscape {
+namespace {
+struct Args {
+    fs::path script, report, output, project, engine;
+    bool headless=false;
+    Args() {
+        int count{};
+        auto words=CommandLineToArgvW(GetCommandLineW(),&count);
+        if (!words) throw std::runtime_error("cannot parse command line");
+        std::vector<std::wstring> args(words+1,words+count);
+        LocalFree(words);
+        for (size_t i=0;i<args.size();++i) {
+            const auto& option=args[i];
+            if (option==L"--headless") { headless=true; continue; }
+            if (++i==args.size()) throw std::runtime_error("option requires a path");
+            auto path=fs::absolute(args[i]);
+            if (option==L"--script") script=path;
+            else if (option==L"--report") report=path;
+            else if (option==L"--out") output=path;
+            else if (option==L"--project") project=path;
+            else if (option==L"--engine") engine=path;
+            else throw std::runtime_error("unknown option "+utf8(option));
+        }
+        if (headless && script.empty()) throw std::runtime_error("--headless requires --script");
+        if (output.empty()) output=report.empty()?fs::current_path():report.parent_path();
+    }
+};
+fs::path moduleDirectory() {
+    std::wstring exe(32768,L'\0');
+    DWORD used=GetModuleFileNameW(nullptr,exe.data(),DWORD(exe.size()));
+    if (!used || used>=exe.size()) throw std::runtime_error("missing executable path");
+    exe.resize(used);
+    return fs::path(exe).parent_path();
+}
+std::string keyName(int key) {
+    if ((key>=GLFW_KEY_A && key<=GLFW_KEY_Z) || (key>=GLFW_KEY_0 && key<=GLFW_KEY_9))
+        return std::string(1,char(key));
+    if (key>=GLFW_KEY_F1 && key<=GLFW_KEY_F12) return "F"+std::to_string(key-GLFW_KEY_F1+1);
+    switch (key) {
+    case GLFW_KEY_LEFT: return "LEFT"; case GLFW_KEY_RIGHT:return "RIGHT";
+    case GLFW_KEY_UP:return "UP"; case GLFW_KEY_DOWN:return "DOWN";
+    case GLFW_KEY_SPACE:return "SPACE"; case GLFW_KEY_ENTER:case GLFW_KEY_KP_ENTER:return "ENTER";
+    case GLFW_KEY_TAB:return "TAB"; case GLFW_KEY_ESCAPE:return "ESCAPE";
+    case GLFW_KEY_BACKSPACE:return "BACKSPACE"; case GLFW_KEY_DELETE:return "DELETE";
+    case GLFW_KEY_LEFT_SHIFT:case GLFW_KEY_RIGHT_SHIFT:return "SHIFT";
+    case GLFW_KEY_LEFT_CONTROL:case GLFW_KEY_RIGHT_CONTROL:return "CTRL";
+    case GLFW_KEY_LEFT_ALT:case GLFW_KEY_RIGHT_ALT:return "ALT";
+    default: return {};
+    }
+}
+class Window {
+public:
+    GLFWwindow* handle{};
+    bool initialized=false;
+    ~Window() {
+        if (handle) glfwDestroyWindow(handle);
+        if (initialized) glfwTerminate();
+    }
+    void open(const Json& config,bool scripted) {
+        initialized=glfwInit()==GLFW_TRUE;
+        if (!initialized) throw std::runtime_error("GLFW initialization failed");
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,3); glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,3);
+        glfwWindowHint(GLFW_OPENGL_PROFILE,GLFW_OPENGL_CORE_PROFILE);
+        glfwWindowHint(GLFW_VISIBLE,GLFW_FALSE);
+        glfwWindowHint(GLFW_SAMPLES,4);
+        int width=config.at("width"),height=config.at("height");
+        if (!scripted) {
+            int w,h,x,y; glfwGetMonitorWorkarea(glfwGetPrimaryMonitor(),&x,&y,&w,&h);
+            const float factor=std::min({1.f,.94f*w/width,.90f*h/height});
+            width=int(width*factor);height=int(height*factor);
+        }
+        handle=glfwCreateWindow(width,height,config.at("title").get<std::string>().c_str(),nullptr,nullptr);
+        if (!handle) throw std::runtime_error("cannot create OpenGL 3.3 window");
+        glfwMakeContextCurrent(handle);
+        if (!gladLoadGL(glfwGetProcAddress)) throw std::runtime_error("GLAD initialization failed");
+        glfwSwapInterval(scripted?0:1);
+    }
+    static Runtime& app(GLFWwindow* w) { return *static_cast<Runtime*>(glfwGetWindowUserPointer(w)); }
+    static void move(GLFWwindow* w,double x,double y) {
+        int lw,lh,fw,fh;
+        glfwGetWindowSize(w,&lw,&lh); glfwGetFramebufferSize(w,&fw,&fh);
+        if (lw>0 && lh>0) app(w).context().input.move(app(w).pointer(Vec2(x*fw/lw,y*fh/lh)));
+    }
+    void run(Runtime& runtime) {
+        auto* w=handle;
+        glfwSetWindowUserPointer(w,&runtime);
+        glfwSetKeyCallback(w,[](GLFWwindow* window,int key,int,int action,int){
+            if (action==GLFW_REPEAT) return;
+            const auto k=keyName(key);
+            if (!k.empty()) app(window).context().input.key(k,action==GLFW_PRESS);
+        });
+        glfwSetCursorPosCallback(w,move);
+        glfwSetMouseButtonCallback(w,[](GLFWwindow* window,int button,int action,int){
+            if (button<0 || button>2) return;
+            double x,y; glfwGetCursorPos(window,&x,&y); move(window,x,y);
+            app(window).context().input.button(button==0?"LEFT":button==1?"RIGHT":"MIDDLE",action==GLFW_PRESS);
+        });
+        glfwSetScrollCallback(w,[](GLFWwindow* window,double,double dy){ app(window).context().input.wheel+=float(dy); });
+        glfwSetWindowFocusCallback(w,[](GLFWwindow* window,int focused){
+            if (!focused) app(window).context().input.clear();
+        });
+        glfwSetFramebufferSizeCallback(w,[](GLFWwindow* window,int fw,int fh){app(window).setViewport(fw,fh);});
+        int fw,fh; glfwGetFramebufferSize(w,&fw,&fh); runtime.setViewport(fw,fh);
+        glfwShowWindow(w);
+        runtime.activateAudio();
+        double last=glfwGetTime();
+        while (!glfwWindowShouldClose(w) && runtime.active()) {
+            glfwPollEvents();
+            if (glfwGetWindowAttrib(w,GLFW_ICONIFIED)) {
+                glfwWaitEventsTimeout(.2);
+                last=glfwGetTime();
+                continue;
+            }
+            const double now=glfwGetTime();
+            runtime.realtime(now-last);
+            last=now;
+            glfwSwapBuffers(w);
+        }
+    }
+};
+int launch(const Args& args) {
+    const auto module=moduleDirectory();
+    const auto local=_wgetenv(L"LOCALAPPDATA");
+    const Paths paths{module/"data",args.project,args.engine,(local?fs::path(local):module)/"Ifscape"};
+    Window window;
+    const bool scripted=!args.script.empty();
+    GraphicsFactory renderer;
+    if (!args.headless) {
+        window.open(readJsonFile(paths.resolve("game.json")),scripted);
+        renderer=render::createRenderer;
+    }
+    Runtime runtime(paths,renderer,scripted);
+    if (scripted) {
+        Json result=runtime.replay(readJsonFile(args.script),args.output);
+        runtime.stop();
+        auto released=runtime.released();
+        released["gpuObjects"]=render::liveObjects;
+        result["released"]=released;
+        if (render::liveObjects || Assets::liveFiles()) {
+            result["ok"]=false; result["errors"].push_back("resources retained after stop");
+        }
+        if (!args.report.empty()) writeJsonFile(args.report,result);
+        else std::printf("%s\n",result.dump().c_str());
+        return result.at("ok").get<bool>() ? 0 : 1;
+    }
+    runtime.start();
+    window.run(runtime);
+    runtime.stop();
+    return 0;
+}
+} // namespace
+} // namespace ifscape
+
+int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
+    using namespace ifscape;
+    try {
+        Args args;
+        try { return launch(args); }
+        catch (const std::exception& e) {
+            if (args.script.empty()) throw;
+            if (!args.report.empty()) writeJsonFile(args.report,{{"ok",false},{"errors",{e.what()}}});
+            return 2;
+        }
+    } catch (const std::exception& e) {
+        const auto text=pathFromUtf8(e.what()).wstring();
+        MessageBoxW(nullptr,text.c_str(),L"Ifscape Engine",MB_OK|MB_ICONERROR);
+        return 2;
+    }
+}
