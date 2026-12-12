@@ -10,6 +10,7 @@ import sys
 import tempfile
 import time
 
+PYTHON = [sys.executable, "-B", *(["-S"] if sys.flags.no_site else [])]
 ROOT = Path(__file__).resolve().parents[2]
 sys.path[:0] = [str(ROOT), str(ROOT / ".tools/python")]
 from tools.cli.project import scratch_dir, write_json
@@ -22,7 +23,7 @@ def require(ok, reason):
 
 
 def cli(*args, env=None, code=0, wait=1200):
-    p = subprocess.run([sys.executable, "-B", str(ROOT / "ifscape.py"), *map(str, args), "--json"],
+    p = subprocess.run([*PYTHON, str(ROOT / "ifscape.py"), *map(str, args), "--json"],
                        env=env, cwd=ROOT, capture_output=True, encoding="utf-8", timeout=wait)
     result = json.loads(p.stdout)
     require(p.returncode == code, (result.get("error", result), p.stderr[-1000:]))
@@ -33,7 +34,7 @@ class Running:
     def __init__(self, project, home, *, share=True, use_build=False, build_dir=None, feedback=None, proposal=None):
         self.env = {**os.environ, "IFSCAPE_HOME": str(home), "PYTHONUTF8": "1"}
         self.begin = time.perf_counter()
-        args = [sys.executable, "-B", str(ROOT / "ifscape.py"), "studio", "open", str(project),
+        args = [*PYTHON, str(ROOT / "ifscape.py"), "studio", "open", str(project),
                 "--no-open", "--json", *(["--collaborate"] if share else []),
                 *(["--feedback",str(feedback)] if feedback else []), *(["--proposal",str(proposal)] if proposal else []),
                 *(["--no-build"] if use_build else []), *(["--build-dir", str(build_dir)] if build_dir else [])]

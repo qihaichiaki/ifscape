@@ -1,5 +1,6 @@
 import {$,$$,btn,esc,icon,clock,num,clamp} from './ui.js';
 import {indexed,instants,Strip,transport as act} from './timeline.js';
+import {sample} from './timing.js';
 import {Comparison} from './comparison.js';
 import {clean,failure,rebuild} from './measure.js';
 import {Annotations,target,same} from './annotations.js';
@@ -183,13 +184,15 @@ export class Review{
   seek(tick,force=false,auto=false){
     if(!isTick(tick,this.limit()))throw failure('interval_bounds','累计步超出录制范围。');
     if(this.compare.takeover)throw Error('返回意见后可以拖动游标。');
-    const p=this.p,t=performance.now();
+    const p=this.p,t=performance.now(),from=p.ticks;
     p.jump(this.clip,tick,force);
     this.compare.seek(tick,force);
     if(this.playing)this.compare.listen();
     if(!auto)this.ms=performance.now()-t;
     this.app.frame(p.current(),true);
     this.annotations.render();
+    const mode=this.compare.active?'double':'single';
+    sample(auto?mode+(tick<from?'.loop':'.step'):'seek',t,{from,tick,mode,force});
   }
   animate(now){
     if(this.compare.takeover){this.compare.run(now);return;}

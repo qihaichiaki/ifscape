@@ -67,7 +67,8 @@ public:
     Playtest* playtest() const { return playtest_.get(); }
 #endif
     Json recording() const;
-    Json replay(const Json& script,const fs::path& output);
+    enum class ReplayMedia { fresh, mounted };
+    Json replay(const Json& script,const fs::path& output,ReplayMedia media=ReplayMedia::fresh);
     Json control(const Json& step,const fs::path& output={});
     Json released() const;
 #endif

@@ -82,7 +82,7 @@ def main():
     parser.add_argument("--project", type=Path, required=True)
     parser.add_argument("--reports", type=Path, default=ROOT / "reports/local/upgrade")
     parser.add_argument("--jobs", type=int, default=6)
-    parser.add_argument("--previous", choices=("0.1.0", "0.1.1", "0.1.2"), default="0.1.0")
+    parser.add_argument("--previous", choices=("0.1.0", "0.1.1", "0.1.2", "0.2.0"), default="0.2.0")
     args = parser.parse_args()
     require(not args.reports.resolve().is_relative_to(args.project.resolve()), "Reports must be outside the game")
     original = files(args.project)

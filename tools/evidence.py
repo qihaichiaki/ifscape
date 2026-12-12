@@ -31,6 +31,18 @@ LEGACY_011 = {
                  "e81b04ed5eb5152a1e83776d7184db9e50632b985d5970e031ede7a5ed490501", 33),
 }
 
+LEGACY_020 = {
+    "tide-windows": ("22cbce22be319beb7d28ab9b53dd58858619fa395d67a3ec99d2b2ba31683738",
+                      "183f0a7be2925f8fd24a3e252c4231554cc7cd54e94904272c3631c98a070b84", 97),
+    "tide-web": ("c7ecb2444e0de2c8a1b2158744142766a63f9d8eb0571b254888e6b20b96b453",
+                  "7140ee9fbff7e3c65271fad7c8c1e0a3cb725c45ab5812b1807e69f03ba63aa4", 33),
+    "vale-windows": ("8fac681ef05bc4d842a99b195ec77e2f83d726688bc7f4848182894c3aa8ced5",
+                      "92870a6b76edd1f6a1d18058aca713aca18ded9259b3bae45601a7138abff22d", 97),
+    "vale-web": ("d7947e7117aa826e54133815dad35f539b5af8d0255ea522444c4c2bb6133107",
+                  "46271d5a0c41e11dfae59b6948efb37a6b77fb435ed9a7670279e2976cef6aeb", 33),
+}
+LEGACY = {"0.1.1": LEGACY_011, "0.2.0": LEGACY_020}
+
 
 def require(condition, message):
     if not condition:
@@ -53,14 +65,15 @@ def report_files(reports: Path):
     return files
 
 
-def check_legacy(report, players):
+def check_legacy(report, players, previous="0.1.1"):
     """Check the full tests/legacy_inputs.py matrix against published ZIP bytes."""
+    reference = LEGACY[previous]
     expected = PLAYERS | EXTERNAL
     for game in ("skyway", "tidal"):
         pair = {f"{game}-{host}" for host in PLATFORMS}
         if pair & players.keys():
             expected |= pair
-    require(report["ok"] and report["previous"] == "0.1.1" and report["packages"].keys() == expected
+    require(report["ok"] and report["previous"] == previous and report["packages"].keys() == expected
             and expected <= players.keys() and report["previousPackages"].keys() == report["traces"].keys() == PLAYERS,
             "Incomplete legacy player or recording inventory")
     for name, item in report["packages"].items():
@@ -78,17 +91,17 @@ def check_legacy(report, players):
                 f"Legacy simulation mismatch: {name}")
         comparisons.append(stats)
 
-    for name, (old_zip, digest, ticks) in LEGACY_011.items():
+    for name, (old_zip, digest, ticks) in reference.items():
         game, source = name.rsplit("-", 1)
         trace = report["traces"][name]
         require(report["previousPackages"][name]["sha256"] == old_zip and trace.get("scriptSha256") == digest
                 and trace["ticks"] == ticks and trace["targets"].keys() == set(PLATFORMS)
                 and trace["crossPlatform"].keys() == {"previous", "current"},
-                f"Wrong v0.1.1 player or recording: {name}")
+                f"Wrong v{previous} player or recording: {name}")
         for host, target in trace["targets"].items():
             stem = f"{game}-{host}"
             require(target["sameHostAsRecording"] is (host == source), f"Wrong recording origin: {name}")
-            for key, version, archive in (("previous", "0.1.1", LEGACY_011[stem][0]),
+            for key, version, archive in (("previous", previous, reference[stem][0]),
                                           ("current", VERSION, players[stem])):
                 run = target[key]
                 require(run["version"] == version and run["packageSha256"] == archive and run["frame"] == ticks

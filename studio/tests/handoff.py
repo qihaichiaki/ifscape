@@ -59,6 +59,8 @@ def prepare(args, web, name):
     home.mkdir()
     result = {"project": game.id, "version": VERSION, "browser": web.version, "simulated":True}
     with server(game.path, home) as r:
+        result["coldBuildAndServerMs"] = r.info["startupMs"]
+        result["freshBuildDirectory"] = True
         page, errors = page_for(web,r,(1920,1080))
         try:
             identifier, stamp = author(page, r, name=="skyway", out)

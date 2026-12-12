@@ -205,10 +205,26 @@ Json Runtime::control(const Json& step,const fs::path& output) {
     if (live_) report["final"]=inspect();
     return report;
 }
-Json Runtime::replay(const Json& script,const fs::path& output) {
+Json Runtime::replay(const Json& script,const fs::path& output,ReplayMedia media) {
     Json report={{"version",version},{"ok",true},{"assertions",Json::array()},{"errors",Json::array()},
                  {"snapshots",Json::array()},{"captures",Json::array()}};
     size_t index=0;
+    // Only Studio may opt into seeking on a known, unchanged Web mount. A
+    // new world, game, physics, script, input, voices and saves are required
+    // even here. Copy the same prepared resources as reset() before stop()
+    // so the outgoing game's stop hook still runs before the new start.
+    std::unique_ptr<Session> prepared;
+    if (media==ReplayMedia::mounted) {
+        if (active() && !audioActive_ && !recording_ && live_->scriptFault.empty() && !live_->reload &&
+            script.contains("scene") && script["scene"]==live_->scene &&
+            script.contains("seed") && script["seed"]==live_->ctx.seed &&
+            live_->assets->count()==live_->preparedFiles && live_->sound.clipCount()==live_->preloadedClips) {
+            prepared=std::make_unique<Session>(paths_,live_.get(),live_->data);
+            prepared->preparedFiles=live_->preparedFiles;
+            prepared->preloadedClips=live_->preloadedClips;
+        }
+        report["reusedMedia"]=bool(prepared);
+    }
     stop();
     recording_.reset();
     logs_.clear(); errors_.clear(); warnings_.clear();
@@ -220,7 +236,8 @@ Json Runtime::replay(const Json& script,const fs::path& output) {
         beginCues(script);
         std::optional<uint32_t> seed;
         if (script.contains("seed")) seed=script.at("seed").get<uint32_t>();
-        start(script.value("scene",""),seed);
+        replace(script.value("scene",""),seed,prepared.get());
+        prepared.reset();
         checkBatch(script.at("steps"));
         for (const auto& step:script.at("steps")) { apply(step,report,output); ++index; }
     } catch (const std::exception& e) {

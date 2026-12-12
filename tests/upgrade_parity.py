@@ -57,7 +57,7 @@ def main():
     parser.add_argument("--review", type=Path, required=True)
     parser.add_argument("--reports", type=Path, default=ROOT / "reports/local/upgrade")
     parser.add_argument("--mean-rgb", type=float, default=.001)
-    parser.add_argument("--previous", choices=("0.1.0", "0.1.1"), default="0.1.0")
+    parser.add_argument("--previous", choices=("0.1.0", "0.1.1", "0.2.0"), default="0.2.0")
     args = parser.parse_args()
     results = {"version": VERSION, "previous": args.previous, "startedUtc": now(), "players": {},
                "ignored": [*OBSERVATIONS, "generation", "version"], "sameHostMeanRGBLimit": args.mean_rgb}

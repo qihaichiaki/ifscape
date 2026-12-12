@@ -1,4 +1,4 @@
-"""Replay the four original v0.1.1 recordings against the original players and current matching test hosts.
+"""Replay the four original v0.1.1 or v0.2.0 recordings against the original players and current matching test hosts.
 
 Run from the source root with --old <v0.1.1 dist> --dist <current dist> --reports <batch>.
 The old Review ZIP supplies the inputs when historical reports are absent from Source.
@@ -22,37 +22,29 @@ from tools.cli.compare import OBSERVATIONS, differences
 from tools.cli.package import sha256
 from tools.cli.project import parse_object, read_object, scratch_dir, write_json
 from tools.cli.replay import validate_replay
-from tools.evidence import personal
+from tools.evidence import LEGACY, check_legacy, personal
 
-PREVIOUS = "0.1.1"
 IGNORED = (*OBSERVATIONS, "version", "generation")
-# Original unmodified bytes in reports/v0.1.1/traces and the corresponding Review ZIP.
-TRACES = {
-    "tide-windows": "5d921ab955bf6c08274e777ba3ae1f989e85517353c868153ab77feb9144c6c1",
-    "tide-web": "15c39a91c92e1abb7372cc501c68ca500e5a78d9c05fb4fd48f46344066a41c0",
-    "vale-windows": "afaa46d60b8eed4db0c24e66c602de15f196add9f35c6fb76ded6b7a5a2fd206",
-    "vale-web": "e81b04ed5eb5152a1e83776d7184db9e50632b985d5970e031ede7a5ed490501",
-}
 
 
-def recording(old, name, project):
+def recording(old, name, project, previous):
     member = f"traces/{name}.json"
-    report = ROOT / "reports" / ("v" + PREVIOUS) / member
+    report = ROOT / "reports" / ("v" + previous) / member
     if report.is_file():
         raw = report.read_bytes()
         origin = report.relative_to(ROOT).as_posix()
     else:
-        prefix = f"Ifscape-v{PREVIOUS}-Review"
+        prefix = f"Ifscape-v{previous}-Review"
         with zipfile.ZipFile(old / (prefix + ".zip")) as archive:
             raw = archive.read(prefix + "/" + member)
         origin = prefix + ".zip/" + prefix + "/" + member
     digest = hashlib.sha256(raw).hexdigest()
-    require(digest == TRACES[name], f"Original recording changed: {origin}")
+    require(digest == LEGACY[previous][name][1], f"Original recording changed: {origin}")
     script = parse_object(raw, origin)
     validate_replay(project, script, origin)
     steps = script["steps"]
     ticks = sum(s["frames"] for s in steps if s["op"] == "advance")
-    require(script["recordedWith"] == PREVIOUS and ticks == script["recordedTicks"] > 0, origin)
+    require(script["recordedWith"] == previous and ticks == script["recordedTicks"] > 0, origin)
     return script, {"script": origin, "scriptSha256": digest, "bytes": len(raw), "ticks": ticks,
                     "operations": len(steps), "events": dict(Counter(s["op"] for s in steps)),
                     "scene": script["scene"], "seed": script["seed"], "targets": {}}
@@ -139,7 +131,8 @@ def compare(left, right, label, tolerance):
 
 
 def check(args, temp):
-    result = {"version": VERSION, "previous": PREVIOUS, "startedUtc": now(), "ignored": list(IGNORED),
+    previous = args.previous
+    result = {"version": VERSION, "previous": previous, "startedUtc": now(), "ignored": list(IGNORED),
               "packages": {}, "previousPackages": {}, "traces": {}}
     names = ["tide", "vale", "lumenrelay"]
     for name in ("skyway", "tidal"):
@@ -154,21 +147,21 @@ def check(args, temp):
             info = unpack(args.dist, stem, current)
             info["ordinary"] = ordinary(stem, current, temp)
             result["packages"][stem] = info
-            if stem in TRACES:
+            if stem in LEGACY[previous]:
                 result["previousPackages"][stem] = unpack(args.old, stem, temp / "previous" / stem)
             print(stem, "ordinary player verified", flush=True)
 
     comparisons = []
-    for key in TRACES:
+    for key in LEGACY[previous]:
         name, source = key.rsplit("-", 1)
         project = game(name)
-        script, trace = recording(args.old, key, project)
+        script, trace = recording(args.old, key, project, previous)
         result["traces"][key] = trace
         states = {}
         for platform in PLATFORMS:
             stem = name + "-" + platform
             entry = trace["targets"][platform] = {"sameHostAsRecording": platform == source}
-            for batch, version, packages in (("previous", PREVIOUS, "previousPackages"),
+            for batch, version, packages in (("previous", previous, "previousPackages"),
                                              ("current", VERSION, "packages")):
                 state, run_info = replay(project, platform, temp / batch / stem, script,
                                          temp / "runs" / key / platform / batch, version)
@@ -193,12 +186,14 @@ def check(args, temp):
                         "changed": sum(c["changed"] for c in comparisons),
                         "maxAbsoluteDelta": max(c["maxAbsoluteDelta"] for c in comparisons)}
     result.update(ok=True, finishedUtc=now())
+    check_legacy(result, {key: value["sha256"] for key, value in result["packages"].items()}, previous)
     return result
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--old", type=Path, required=True, help="v0.1.1 ZIPs and manifests")
+    parser.add_argument("--old", type=Path, required=True, help="Matching historical ZIPs and manifests")
+    parser.add_argument("--previous", choices=tuple(LEGACY), default="0.1.1")
     parser.add_argument("--dist", type=Path, required=True, help="current ZIPs and manifests")
     parser.add_argument("--reports", type=Path, required=True, help="current batch report directory")
     args = parser.parse_args()
@@ -207,7 +202,7 @@ def main():
             "Use separate paths for the two distributions and the reports")
     with tempfile.TemporaryDirectory(prefix="legacy-inputs-", dir=scratch_dir()) as tmp:
         result = check(args, Path(tmp))
-    write_json(args.reports / "legacy.json", result)
+    write_json(args.reports / ("legacy.json" if args.previous == "0.1.1" else "legacy-020.json"), result)
     print("Legacy inputs passed:", result["counts"], flush=True)
 
 

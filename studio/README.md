@@ -132,3 +132,13 @@ python studio/tests/compare.py --work "$job/motion" --reports "$reports/motion"
 ```
 
 第一项新建两款原版和提案，借助检查器做模拟人工调整，写入模拟意见。独立的 `proposal.py` 只接收工程、版本、编号和输出位置，在 CLI 重现并修改两个明确的合成用例。第二项仅导入这批模拟意见，独立检查两侧声音、画面、接管、重新打开及两条模拟决定。复测时使用新目录。源工程不变。
+
+## 性能与启动
+
+Windows 可双击引擎根目录里的 [Studio.cmd](../Studio.cmd)，也可把可信的工程目录拖到它上面。命令行用 `python ifscape.py studio open 工程路径`。保留终端窗口，等待 Web 玩家准备好。独立组件安装后核对 `Studio.json` 的版本与前端文件。需要源码开发时直接使用 Git 检出树，保持工作台和引擎版本一致。
+
+想从不会改动原件的副本开始，使用 `python studio/examples.py --dest "新建的练习目录" --ash "龙醒工程目录"`。不指定 `--ash` 时只准备《云笺驿站》。生成的 `Skyway.cmd` 与 `Dragon.cmd` 使用这一份本机引擎，工程文件保存在对应子目录的 `edit` 中。迁移引擎后请更新本机练习目录 `Open.py` 的相对位置。发行包不含外置游戏工程、练习意见或个人数据。
+
+在「帮助 → 本次性能」查看工作区就绪、选择、修改生效、定位、单路与双路步进、循环、提案载入和玩家释放耗时。表中以毫秒计，次数为本次累计值，中位与最慢值取最近 120 次。开启协作后也可执行 `python ifscape.py studio state --session $sid --full --select /metrics --json`。游戏首次编译与浏览器启动时间单列在开发报告中。
+
+倒退仍从起点重播。相同挂载内容、场景和种子下，工作台可保留已准备的纹理、模型和声音采样。游戏对象、Lua、物理、输入和临时存档重新建立。切换工程、重新核验现场及遇到动态载入的媒体时走完整重建。用 `studio/tests/seek.py` 比较两条路径的模拟状态、声音事件、输入和像素。运行 `studio/tests/handoff.py` 后，使用相同的 `--work` 和 `--reports` 执行 `studio/tests/performance.py --runs 5 --cycles 3`，分别记录单画面、双画面和关闭后资源计数。

@@ -62,6 +62,7 @@ def other_rings(args,platform):
 
 
 def measure(args):
+    began=time.perf_counter()
     game=Project.load(args.project)
     require(fingerprint(identify(game))==args.version,"Handed-off content changed")
     summary=cli("feedback","show",args.ref)
@@ -84,6 +85,8 @@ def measure(args):
     original=cli("feedback","replay",args.ref,"--project",game.path,"--tick",iv["focus"],"--select","/input")
     require(original["originalVerified"],"Original not verified")
     t=time.perf_counter()
+    record["readAndReproduceMs"]=round((t-began)*1000,2)
+    record["compareMs"]={}
     reused=args.reuse and args.dest.exists()
     if reused:
         receipt=cli("feedback","show",args.ref)
@@ -140,6 +143,7 @@ def measure(args):
             require(result["audio"]["comparison"]["ok"] and
                     [Path(e["file"]).stem for e in result["audio"]["original"] if "file" in e]==["bell","wake","breath"],
                     result["audio"])
+        record["compareMs"][platform]=round((time.perf_counter()-t)*1000,2)
         print(game.id,platform,row["ranges"],result["event"],round(time.perf_counter()-t,3),flush=True)
     write_json(args.reports/"handoff.json",record)
     require(fingerprint(identify(game))==args.version, "The editor's original was changed by the worker")

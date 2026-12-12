@@ -4,6 +4,7 @@ import {Monitor} from './sound.js';
 import {Panels} from './panels.js';
 import {Docks} from './docks.js';
 import {Review} from './review.js';
+import {sample,timings,clearTiming} from './timing.js';
 
 const labels={hand:'平移 (Q)',move:'移动 (W)',rotate:'旋转 (E)',scale:'缩放 (R)'};
 const settingsNames={data:'长期数据根目录',feedback:'反馈原件与提案',saves:'Windows 存档',studio:'工作台个人设置',build:'构建产物',cache:'工具缓存',temp:'临时文件',reports:'开发报告',reviews:'独立验收',dist:'发行归档',games:'新建游戏'};
@@ -47,6 +48,8 @@ class Workbench{
   }
   async install(s){
     const prev=this.state,changed=!prev||prev.copy!==s.copy;
+    if(changed)clearTiming();
+    const started=prev?performance.now():0;
     if(prev&&s.revision<prev.revision)return;
     this.state=s;
     this.docks.apply(s.layout);
@@ -58,6 +61,7 @@ class Workbench{
       try{
         await this.player.load(s);
         this.busy();
+        sample('ready',started,{project:s.project});
         if(s.notice)this.toast(s.notice,true);
         if(s.draft?.stamp===s.stamp&&s.draft.content===s.content){
           await this.review.restore(s.draft,s.interval);
@@ -77,11 +81,12 @@ class Workbench{
     if(this.player.last)this.frame(this.player.current(),true);
   }
   op(op,args={},base){
-    const copy=this.state.copy;
+    const copy=this.state.copy,started=performance.now();
     const task=async()=>{
       if(copy!==this.state.copy)throw Error('当前工程已切换。');
       const result=await api('ui',{v:1,session:this.session,copy,op,base:base??this.state.revision,args});
       if(result.document)await this.install(result);
+      if(result.document&&['edit','select'].includes(op))sample(op,started,{revision:result.revision});
       return result;
     };
     const result=this.queue.then(task);
@@ -101,6 +106,7 @@ class Workbench{
       this.fresh=this.player.traceDirty=false;
     }
     this.review.sync(payload);
+    payload.metrics=timings();
     try{
       const result=await api('sync',payload);
       this.done.splice(0,payload.done.length);
@@ -197,7 +203,7 @@ class Workbench{
       编辑:[['撤销',act('undo'),'undo','Ctrl+Z'],['重做',act('redo'),'redo','Ctrl+Y'],null,['放弃临时修改',act('discard'),'reset']],
       视图:layoutMenu,
       运行:[['播放',act('play'),'play','F5'],['暂停',act('pause'),'pause','F6'],['单步',act('step'),'step','F7'],['停止',act('stop'),'stop','Shift+F5'],['重播修改前的输入',act('replay'),'loop'],null,['标记这一帧',act('freeze'),'feedback','F8']],
-      帮助:[['操作速查',act('help'),'info','?'],['协作会话',act('session'),'link']]
+      帮助:[['操作速查',act('help'),'info','?'],['协作会话',act('session'),'link'],['本次性能',act('timings'),'clock']]
     };
     this.pop(menu[name],a);
   }
@@ -297,6 +303,10 @@ class Workbench{
     else if(action==='path'||action==='default')this.pathDialog(key,action==='default');
     else if(action==='dismiss')$('#modal').close();
     else if(action==='session')this.modal('本机协作',`<div class="kv"><span>工程</span><span>${esc(s.path)}</span><span>副本</span><code>${s.copy}</code><span>会话</span><code>${s.session}</code><span>修订号</span><code>${s.revision}</code></div><p>${s.collaborate?'使用 CLI 查询本机会话。':'在顶部开启本机协作后，CLI 才能访问此会话。'}</p><pre>python ifscape.py studio state --session ${s.session} --json</pre>`);
+    else if(action==='timings'){
+      const rows=Object.values(timings()).map(row=>`<tr><td>${row.name}</td><td>${row.count}</td><td>${row.lastMs}</td><td>${row.medianMs}</td><td>${row.slowMs}</td></tr>`);
+      this.modal('本次性能 · 毫秒',`<table class="timing"><thead><tr><th>操作</th><th>次数</th><th>最近</th><th>中位</th><th>最慢</th></tr></thead><tbody>${rows.join('')}</tbody></table><p class="muted">各项取最近 120 次。工作区数据从页面载入算起，不含编译。步进计时到画面提交，播放时一次可能推进多个模拟步。</p>`);
+    }
     else if(action==='help')this.help();
   }
   saveDialog(){

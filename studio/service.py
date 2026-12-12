@@ -8,12 +8,13 @@ import mimetypes
 import os
 from pathlib import Path
 import secrets
+import sys
 import time
 from urllib.parse import urlsplit, unquote
 import webbrowser
 
 from tools.cli import locations
-from tools.cli.project import Problem, Project, parse_object, VERSION
+from tools.cli.project import Problem, Project, parse_object, read_object, VERSION
 from .session import Session, PROTOCOL, require
 
 STATIC = Path(__file__).resolve().parent / "web"
@@ -205,6 +206,7 @@ class StudioServer(ThreadingHTTPServer):
         session = self.session
         try:
             opened = False if args.no_open else webbrowser.open(self.url)
+            serving = time.monotonic()
             emit({"ok": True, "action": "open", "url": self.url, "opened": opened,
                   **session.state(), "startupMs": round((time.monotonic() - args.begin) * 1000, 2)})
             while not session.closed:
@@ -213,7 +215,7 @@ class StudioServer(ThreadingHTTPServer):
                     break
                 if session.last_browser and time.monotonic() - session.last_browser > 240:
                     break
-                if args.serve_seconds and time.monotonic() - args.begin > args.serve_seconds:
+                if args.serve_seconds and time.monotonic() - serving > args.serve_seconds:
                     break
         except KeyboardInterrupt:
             pass
@@ -221,12 +223,34 @@ class StudioServer(ThreadingHTTPServer):
             self.registry.unlink(missing_ok=True)
 
 
+def check_component():
+    lock = read_object(STATIC.parent / "frontend.lock.json")
+    require(lock.get("version") == VERSION and lock.get("schema") == 1,
+            f"工作台和引擎版本不同。请安装配套的 Studio {VERSION}。", "studio_version")
+    receipt = STATIC.parent.parent / "Studio.json"
+    if receipt.is_file():
+        info = read_object(receipt)
+        require(info.get("version") == VERSION and info.get("component") == "Studio",
+                "请检查 Studio.json 并重新解压匹配的工作台。", "studio_version")
+        for name in lock["entries"]:
+            path = STATIC / name
+            require(path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest()
+                    == info["files"].get("studio/web/" + name),
+                    f"工作台文件不完整或已变更，请重新安装后再试。{name}", "studio_incomplete")
+
+
 def start(args, emit):
     args.begin = time.monotonic()
     require(0 <= args.port <= 65535 and (args.jobs is None or 0 < args.jobs <= 128),
             "检查端口和编译并发数。", "usage")
     require(not args.proposal or args.feedback, "指定提案工程时请同时给出 --feedback。", "usage")
-    session = Session(Project.load(args.project), args)
+    check_component()
+    project = Project.load(args.project)
+    if not getattr(args, "json", False):
+        print(f"若境 Studio {VERSION}    {project.game['title']}\n"
+              + ("正在检查 Web 玩家…" if args.no_build else "正在准备 Web 玩家，首次编译需要几分钟。")
+              + "\n进入工作台后请保留这个窗口。在「文件」中关闭工作台即可退出。", file=sys.stderr, flush=True)
+    session = Session(project, args)
     with StudioServer(session, args.port) as server:
         if args.feedback:
             server.launch = {"ref":args.feedback,"project":args.proposal}

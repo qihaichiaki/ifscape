@@ -93,6 +93,7 @@ class Session:
         self.project, self.doc, self.binary, self.versions = project, document, binary, versions
         self.stamp = fingerprint(versions)
         self.recent = writeback.recent(project, self.stamp)
+        self.metrics = {}
         self.bookmarks = []
         self.runtime = {}
         self.trace = {}
@@ -165,7 +166,7 @@ class Session:
                   "runtimeContent": r.get("content"), "lastSave": self.recent, "interval": self.interval}
         if full:
             result.update(document=self.doc.packet(), layout=self.layout, assets=self.files,
-                          runtime=r, trace=self.trace)
+                          runtime=r, trace=self.trace, metrics=self.metrics)
         return result
 
     def request(self, data, actor="cli"):
@@ -362,6 +363,8 @@ class Session:
                     self.runtime = data["runtime"]
                 if isinstance(data.get("trace"), dict) and data["trace"].get("content") == self.doc.content:
                     self.trace = data["trace"]
+                if isinstance(data.get("metrics"), dict):
+                    self.metrics = data["metrics"]
                 if "interval" in data:
                     self.interval = data["interval"]
                 if "draft" in data:

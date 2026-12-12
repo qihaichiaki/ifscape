@@ -134,6 +134,10 @@ def main(argv=None):
     def emit(result):
         if command == "studio":
             result.setdefault("v", 1)
+            if not compact and result.get("action") == "open" and sys.stdout.isatty():
+                print(("已打开工作台，" if result["opened"] else "") + "本次会话地址  " + result["url"],
+                      flush=True)
+                return
         print(json.dumps({"ok": True, "command": command, **result}, ensure_ascii=False, allow_nan=False,
                          indent=None if compact else 2, separators=(",", ":") if compact else None), flush=True)
 

@@ -473,6 +473,22 @@ void mediaReloadTests() {
           "discard no longer referenced startup audio");
     cfg["config"].erase("sound");
     check(reload()["final"]["audio"]["clips"]==1,"release non-preloaded audio on reload");
+    const Json seek={{"scene","scenes/main.json"},{"seed",app.context().seed},{"trackAudio",true},
+        {"trackSessions",true},{"steps",Json::array({{{"op","key"},{"key","W"},{"down",true}},
+                                                    {{"op","advance"},{"frames",3}}})}};
+    const auto cold=app.replay(seek,root);
+    const auto warm=app.replay(seek,root,Runtime::ReplayMedia::mounted);
+    check(cold["ok"]==true && warm["ok"]==true && warm["reusedMedia"]==true &&
+          warm["sessionTicks"]==cold["sessionTicks"] && warm["audioEvents"]==cold["audioEvents"] &&
+          warm["final"]["state"]==cold["final"]["state"] && warm["final"]["input"]==cold["final"]["input"] &&
+          warm["final"]["entities"]==cold["final"]["entities"],"mounted seek rebuilds the simulation");
+    app.context().audio.play("assets/later.wav");
+    check(app.replay(seek,root,Runtime::ReplayMedia::mounted)["reusedMedia"]==false,
+          "seek discards dynamically added media");
+    auto different=seek;
+    different["seed"]=app.context().seed+1;
+    check(app.replay(different,root,Runtime::ReplayMedia::mounted)["reusedMedia"]==false,
+          "new seed never uses the old renderer");
     app.context().audio.play("assets/later.wav");
     app.reset();
     const auto clean=reload();

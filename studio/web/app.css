@@ -337,3 +337,9 @@ dialog:has(.evidence){width:min(760px,94vw)}
 .watch-pair{display:flex;flex-direction:column;min-width:0;font:11px/1.6 var(--mono);padding:4px 7px;background:#1a1d23;border-radius:3px;margin:5px 0}
 .watch-pair code{color:var(--blue);user-select:text}
 .watch-pair strong{white-space:pre;overflow:hidden;text-overflow:ellipsis;color:var(--bright)}
+
+.timing{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums}
+.timing th,.timing td{text-align:right;padding:8px 10px;border-bottom:1px solid #393f48}
+.timing th{color:#adb9c8;background:#242830}
+.timing th:first-child,.timing td:first-child{text-align:left}
+.timing td:nth-child(4){color:var(--accent,#6cd8cd)}

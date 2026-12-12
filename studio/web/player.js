@@ -1,4 +1,5 @@
 import {$,clamp} from './ui.js';
+import {sample} from './timing.js';
 import {Scene} from './scene.js';
 import {prefix,segment} from './timeline.js';
 
@@ -116,7 +117,10 @@ export class Player {
       const reload=this.api.patchFiles(state.document.files,'reloadData');
       if(!reload.ok)throw Error(reload.errors?.join('\n')||'预览失败，保留上一次画面。');
     }
-    const reply=this.api.control({op:'replayTo',script:{steps:[],trackAudio:true}});
+    // reloadData has validated the mounted data. Rebuild the simulation
+    // from its configured origin without decoding these same assets twice.
+    const {scene,seed=1}=state.document.files['game.json'];
+    const reply=this.api.control({op:'replayTo',mounted:true,script:{scene,seed,steps:[],trackAudio:true}});
     this.content=state.content;
     this.resetTrace();
     this.receive(reply);
@@ -150,11 +154,11 @@ export class Player {
     if(!this.canvas||!this.last)return;
     this.observer.render();
   }
-  replay(clip,quiet=false){
+  replay(clip,quiet=false,mounted=false){
     if(!clip||!Array.isArray(clip.steps))throw Error('尚无可重复的片段。');
     const t=performance.now();
     this.playing=false;
-    const reply=this.api.control({op:'replayTo',script:{scene:clip.scene,seed:clip.seed,steps:clip.steps,trackSessions:true,trackAudio:true}});
+    const reply=this.api.control({op:'replayTo',mounted,script:{scene:clip.scene,seed:clip.seed,steps:clip.steps,trackSessions:true,trackAudio:true}});
     if(!reply.ok)throw Error(reply.errors?.join(' '));
     this.resetTrace();
     this.timeline=reply.sessionTicks.map((ticks,i)=>({generation:i+1,ticks}));
@@ -167,7 +171,7 @@ export class Player {
   }
   jump(clip,tick,force=false){
     if(force||tick<this.ticks||!this.last?.running){
-      this.replay(prefix(clip,tick),true);
+      this.replay(prefix(clip,tick),true,!force);
     }else if(tick>this.ticks){
       const base=this.ticks,steps=segment(clip.steps,base,tick);
       const reply=this.api.control({steps,trackAudio:true});
@@ -297,7 +301,8 @@ export class Player {
     cancelAnimationFrame(this.frameLoop);
     this.playing=false;
     if(this.api){
-      const stats=this.api.stop();
+      const t=performance.now(),stats=this.api.stop();
+      sample('release',t,{side:this.side,stats});
       if(this.secondary)this.app.releasedProposal=stats;
       else this.app.released=stats;
     }

@@ -1,4 +1,5 @@
 import {$,btn,esc,num,clamp} from './ui.js';
+import {sample} from './timing.js';
 import {Player} from './player.js';
 import {measure,eventPair,failure,field} from './measure.js';
 
@@ -60,7 +61,7 @@ export class Comparison{
     return this.summary();
   }
   async attach(args){
-    const r=this.r,proposal=r.packet?.revision;
+    const r=this.r,proposal=r.packet?.revision,started=performance.now();
     if(!r.verified||!proposal)throw failure('missing_revision','这条意见还没有提案。请先生成提案或导入提案包。');
     this.close();
     r.pause();r.setTool('');
@@ -83,6 +84,7 @@ export class Comparison{
       r.seek(cursor,true);
       $('#toast').hidden=true;
       this.app.chrome();r.changed();
+      sample('attach',started,{ticks:r.iv.end-r.iv.start+1});
       this.app.log('原版与提案复验通过 · 每侧各 '+this.pair.info.checkpoints+' 个检查点 · 已对齐累计步');
     }catch(e){
       this.close();if(r.active&&this.a.api)r.seek(cursor,true);

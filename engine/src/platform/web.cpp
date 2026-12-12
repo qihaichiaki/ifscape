@@ -104,7 +104,8 @@ EMSCRIPTEN_KEEPALIVE const char* ifscape_control(const char* command) {
 #ifdef IFSCAPE_DEV
         if (testing && op.value("op","")=="observe") return runtime->observe(op);
         if (testing && op.value("op","")=="replayTo") {
-            auto result=runtime->replay(op.at("script"),{});
+            auto result=runtime->replay(op.at("script"),{},op.value("mounted",false)
+                   ? Runtime::ReplayMedia::mounted : Runtime::ReplayMedia::fresh);
             if (runtime->active()) runtime->present();
             return result;
         }

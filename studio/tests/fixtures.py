@@ -2,32 +2,12 @@
 from __future__ import annotations
 
 import argparse
-import shutil
 from pathlib import Path
 
 from browser import cli, require, write_json
-from tools.cli import locations
+from studio.examples import copy_game
 from tools.cli.identity import identify
 from tools.cli.project import Project, read_object
-
-
-def copy_game(source, dest):
-    source = Project.load(str(source))
-    locations.protect_generated(dest)
-    require(not dest.exists() and not locations.linked(dest), "Choose a new working copy directory")
-    dest.mkdir(parents=True)
-    for name in ("game.json", "assets", "scenes", "src", "tests"):
-        path = source.path / name
-        if path.exists():
-            require(not locations.linked(path), path.name)
-            if path.is_dir():
-                require(not any(map(locations.linked, path.rglob("*"))), "Use a self-contained source copy")
-                shutil.copytree(path, dest / name)
-            else:
-                shutil.copy2(path, dest / name)
-    copy = Project.load(str(dest))
-    require(identify(source) == identify(copy), "Content changed when copying the game")
-    return copy
 
 
 def prepare(source, work, name):
