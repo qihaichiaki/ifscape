@@ -131,6 +131,19 @@ void Runtime::apply(const Json& step,Json& report,const fs::path& output) {
                                       step.value("render",false));
     } else throw std::invalid_argument("unsupported op: "+op);
 }
+Json Runtime::control(const Json& step) {
+    Json report={{"ok",true},{"errors",Json::array()},{"assertions",Json::array()},
+                 {"snapshots",Json::array()},{"captures",Json::array()}};
+    try {
+        if (!live_) start();
+        apply(step,report,{});
+    } catch (const std::exception& e) {
+        report["ok"]=false;
+        report["errors"].push_back(e.what());
+    }
+    if (live_) report["final"]=inspect();
+    return report;
+}
 Json Runtime::replay(const Json& script,const fs::path& output) {
     Json report={{"version",version},{"ok",true},{"assertions",Json::array()},{"errors",Json::array()},
                  {"snapshots",Json::array()},{"captures",Json::array()}};

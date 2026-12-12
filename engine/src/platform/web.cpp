@@ -1,0 +1,127 @@
+#include "core/runtime.hpp"
+#include "render/gl.hpp"
+#include <emscripten.h>
+#include <emscripten/html5.h>
+#include <stdexcept>
+
+using namespace ifscape;
+namespace {
+std::unique_ptr<Runtime> runtime;
+bool testing=false;
+double last{};
+std::string output;
+void resize() {
+    int width{},height{};
+    emscripten_get_canvas_element_size("#canvas",&width,&height);
+    runtime->setViewport(width,height);
+}
+void ready() {
+    if (!runtime->active()) { runtime->start(); resize(); }
+}
+void error(const char* text) { EM_ASM({ Module.fail(UTF8ToString($0)); },text); }
+template<class Fn> const char* respond(Fn fn) {
+    try { output=fn().dump(); }
+    catch (const std::exception& e) {
+        output=Json{{"ok",false},{"errors",Json::array({e.what()})}}.dump(-1,' ',false,Json::error_handler_t::replace);
+    }
+    return output.c_str();
+}
+EM_BOOL frame(double now,void*) {
+    try {
+        if (runtime->active()) {
+            resize();
+            runtime->realtime(last==0?0:std::min(.15,(now-last)*.001));
+        }
+        last=now;
+        return EM_TRUE;
+    } catch (const std::exception& e) { error(e.what()); return EM_FALSE; }
+}
+} // namespace
+
+extern "C" {
+EMSCRIPTEN_KEEPALIVE const char* ifscape_inspect() {
+    return respond([]{ ready(); return runtime->inspect(); });
+}
+EMSCRIPTEN_KEEPALIVE const char* ifscape_stop() {
+    return respond([]{
+        runtime->stop();
+        auto released=runtime->released();
+        released["gpuObjects"]=render::liveObjects;
+        return released;
+    });
+}
+EMSCRIPTEN_KEEPALIVE const char* ifscape_run(const char* script) {
+    return respond([&]{
+        runtime->stop();
+        resize();
+        auto report=runtime->replay(Json::parse(script),{});
+        if (testing) {
+            runtime->stop();
+            auto released=runtime->released();
+            released["gpuObjects"]=render::liveObjects;
+            report["released"]=released;
+            if (render::liveObjects || Assets::liveFiles()) {
+                report["ok"]=false;
+                report["errors"].push_back("resources retained after stop");
+            }
+        }
+        last=0;
+        return report;
+    });
+}
+EMSCRIPTEN_KEEPALIVE const char* ifscape_control(const char* command) {
+    return respond([&]{
+        ready(); resize();
+        const auto op=Json::parse(command);
+        auto report=runtime->control(op);
+        if (testing && runtime->active() && op.value("op","")!="capture") runtime->present();
+        last=0;
+        return report;
+    });
+}
+EMSCRIPTEN_KEEPALIVE void ifscape_input(int kind,const char* key,double a,double b,double c) {
+    if (!runtime || !runtime->active()) return;
+    try {
+        auto& input=runtime->context().input;
+        if (kind==0) {
+            if (a) runtime->activateAudio();
+            input.key(key,a!=0);
+        } else if (kind==1) {
+            resize();
+            input.move(runtime->pointer(Vec2(a,b)));
+            if (c) runtime->activateAudio();
+            if (key[0]) input.button(key,c!=0);
+        } else if (kind==2) {
+            input.clear();
+        } else if (kind==3) {
+            input.wheel+=float(a);
+        }
+    } catch (const std::exception& e) { error(e.what()); }
+}
+} // extern C
+
+int main() {
+    try {
+        EmscriptenWebGLContextAttributes attributes;
+        emscripten_webgl_init_context_attributes(&attributes);
+        attributes.majorVersion=2;
+        attributes.minorVersion=0;
+        attributes.alpha=false;
+        attributes.antialias=true;
+        attributes.depth=true;
+        attributes.preserveDrawingBuffer=true;
+        const auto gl=emscripten_webgl_create_context("#canvas",&attributes);
+        if (gl<=0 || emscripten_webgl_make_context_current(gl)!=EMSCRIPTEN_RESULT_SUCCESS)
+            throw std::runtime_error("WebGL 2 unavailable");
+        testing=EM_ASM_INT({ return Module.testing?1:0; })!=0;
+        runtime=std::make_unique<Runtime>(Paths{"/data"},render::createRenderer,testing);
+        resize();
+        if (!testing) {
+            runtime->start();
+            runtime->present();
+            emscripten_request_animation_frame_loop(frame,nullptr);
+        }
+        EM_ASM({ Module.bindPlayer(); });
+        return 0;
+    } catch (const std::exception& e) { error(e.what()); return 1; }
+}

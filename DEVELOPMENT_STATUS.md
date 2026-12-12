@@ -17,3 +17,10 @@
 
 - `build/core/core_tests.exe` 以 Release 配置运行。37 项检查通过，见 [结果](reports/platform/core-m2.json)。覆盖变换、循环检测、模板、序列化、输入边沿、固定步长、Box2D、ReactPhysics3D 接触和射线。此处未包含图形与完整游戏运行。
 - MSVC 编译发现 ReactPhysics3D 对 chrono 的隐式依赖。已补显示声明和非法顶点类型在 Release 下的返回路径。第三方更改均有 Ifscape 注释。
+
+## M1 双端对照与 M3/M5/M7 第一轮联调
+
+- Emscripten 4.0.16 已用项目局部 SDK 安装，工具包完整散列校验通过。执行 python tools/test_probe.py，Chrome 158 和原生探针同一份 C++ 逻辑的 x 及 RGBA 结果相同。[Chrome 结果](reports/platform/web.json)。
+- 共享文件缓存、存档隔离、游戏会话、场景重载、渲染资源生命周期、音频解码及回放接口已联调。游戏数据非法时 F5 可退回上一个正常场景。水母移动穿过静止角色曾漏触发，先复现后以唤醒移动传感器修正。原生核心 67 项检查通过。
+- 汐光游记第一轮 Windows 与 Chrome/WebGL2 均通过 5 个剧本、108 条断言。原生菜单、游动、开门、暂停等 6 张实际捕获正常。以同批素材比较第 48 帧原生与 WebGL2 菜单，平均 RGBA 绝对差为 0.148/255，99 分位 2。美术与剧本仍在迭代，最终以发布验收报告为准。
+- 下一阶段集成 glTF、骨骼、光影与 3D 游戏，完成动态输入、存档、打包和外部项目验证。

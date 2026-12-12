@@ -37,6 +37,7 @@ public:
     const Context& context() const { return live_->ctx; }
     Json inspect() const;
     Json replay(const Json& script,const fs::path& output);
+    Json control(const Json& step);
     Json released() const;
 private:
     Paths paths_;

@@ -1,0 +1,109 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <title>@TITLE@ · Ifscape</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns='http://www.w3.org/2000/svg'%20viewBox='0%200%2032%2032'%3E%3Crect%20width='32'%20height='32'%20rx='8'%20fill='%23132230'/%3E%3Cpath%20d='M6%2024L15%205l4%208-4%208zM18%2024l4-8%204%208z'%20fill='%2396f2d1'/%3E%3C/svg%3E">
+  <style>
+    html,body {margin:0;width:100%;height:100%;background:#071119;color:#f6f2e8;overflow:hidden;font-family:system-ui,"Microsoft YaHei",sans-serif}
+    canvas {display:block;width:100%;height:100%;outline:0;touch-action:none;user-select:none}
+    #loader {position:fixed;inset:0;display:grid;place-content:center;background:radial-gradient(ellipse at 50% 20%,#164247 0,#0a202a 42%,#071119 82%);text-align:center;z-index:2}
+    #loader[hidden] {display:none}
+    svg {width:56px;display:block;margin:auto}
+    h1 {margin:.9rem 0;font-size:clamp(23px,4vw,39px);letter-spacing:.05em;font-weight:600}
+    #brand {color:#97ecd0;font:600 12px system-ui;letter-spacing:.25em;margin-top:1rem}
+    #status {color:#abcacf;white-space:pre-wrap;max-width:85vw;overflow-wrap:anywhere;font-size:14px}
+    progress {appearance:none;border:0;display:block;border-radius:6px;overflow:hidden;width:240px;height:3px;margin:1.7rem auto .8rem}
+    progress::-webkit-progress-bar {background:#325059}
+    progress::-webkit-progress-value {background:#93ebc8}
+  </style>
+</head>
+<body>
+  <canvas id="canvas" width="@WIDTH@" height="@HEIGHT@" tabindex="0" aria-label="@TITLE@"></canvas>
+  <div id="loader" role="status">
+    <div>
+      <svg viewBox="0 0 64 64" aria-hidden="true"><path fill="#99efce" d="M7 52L30 5l9 19-11 23zm27 0 11-22 11 22z"/></svg>
+      <div id="brand">IFSCAPE ENGINE</div>
+      <h1>@TITLE@</h1>
+      <progress max="100" id="progress"></progress>
+      <div id="status">正在载入场景…</div>
+    </div>
+  </div>
+  <script>
+  const canvas=document.getElementById('canvas'), loader=document.getElementById('loader');
+  const statusLine=document.getElementById('status'), progressBar=document.getElementById('progress');
+  const testing=new URLSearchParams(location.search).get('test')==='1';
+  function fail(message) {
+    loader.hidden=false; progressBar.hidden=true; statusLine.textContent=String(message);
+    window.ifscapeError=String(message); console.error(message);
+  }
+  function resize() {
+    const density=Math.min(2,devicePixelRatio||1,3840/Math.max(1,innerWidth),2160/Math.max(1,innerHeight));
+    const width=testing?@WIDTH@:Math.max(1,Math.round(innerWidth*density));
+    const height=testing?@HEIGHT@:Math.max(1,Math.round(innerHeight*density));
+    if (canvas.width!==width || canvas.height!==height) {canvas.width=width;canvas.height=height;}
+  }
+  resize(); window.addEventListener('resize',resize);
+  canvas.addEventListener('webglcontextlost',e=>{ e.preventDefault(); fail('图形设备已断开。请刷新以恢复游戏。'); });
+  canvas.addEventListener('contextmenu', e=>e.preventDefault());
+  const keyMap={ArrowUp:'UP',ArrowDown:'DOWN',ArrowLeft:'LEFT',ArrowRight:'RIGHT',Space:'SPACE',
+    Escape:'ESCAPE',Enter:'ENTER',NumpadEnter:'ENTER',Tab:'TAB',ShiftLeft:'SHIFT',ShiftRight:'SHIFT',
+    ControlLeft:'CTRL',ControlRight:'CTRL',AltLeft:'ALT',AltRight:'ALT',Backspace:'BACKSPACE',Delete:'DELETE'};
+  function bindPlayer() {
+    const json=(name,args=[],values=[])=>JSON.parse(Module.ccall(name,'string',args,values));
+    window.ifscape={
+      inspect:()=>json('ifscape_inspect'),
+      run:script=>json('ifscape_run',['string'],[JSON.stringify(script)]),
+      stop:()=>json('ifscape_stop'),
+      control:step=>json('ifscape_control',['string'],[JSON.stringify(step)]),
+      patch:(name,data)=>{
+        if (!/^(game\.json|(?:assets|scenes|engine\/shaders)\/[^\\:]+)$/.test(name) || name.split('/').includes('..'))
+          throw Error('Invalid mounted file');
+        const path='/data/'+name, previous=Module.FS.readFile(path);
+        Module.FS.writeFile(path,typeof data==='string'||data instanceof Uint8Array?data:JSON.stringify(data));
+        const report=window.ifscape.control({op:'reload'});
+        if (!report.ok) Module.FS.writeFile(path,previous);
+        return report;
+      }
+    };
+    const input=(kind,key='',a=0,b=0,c=0)=>Module.ccall('ifscape_input',null,['number','string','number','number','number'],[kind,key,a,b,c]);
+    function key(e) {
+      if (e.metaKey || (e.ctrlKey && e.code!=='ControlLeft' && e.code!=='ControlRight')) return;
+      let name=keyMap[e.code];
+      if (/^(Key[A-Z]|Digit[0-9])$/.test(e.code)) name=e.code.slice(-1);
+      if (/^F([1-9]|10|12)$/.test(e.code)) name=e.code;
+      if (!name) return;
+      e.preventDefault();
+      if (!e.repeat) input(0,name,e.type==='keydown'?1:0);
+    }
+    function pointer(e) {
+      if (!e.isPrimary) return;
+      const box=canvas.getBoundingClientRect();
+      const x=(e.clientX-box.left)*canvas.width/box.width,y=(e.clientY-box.top)*canvas.height/box.height;
+      const down=e.type==='pointerdown';
+      if (down) { canvas.focus({preventScroll:true}); canvas.setPointerCapture(e.pointerId); }
+      const label=e.type==='pointermove'?'':(['LEFT','MIDDLE','RIGHT'][e.button]||'');
+      if (e.type==='pointercancel') input(2);
+      else input(1,label,x,y,down?1:0);
+    }
+    for (const k of ['keydown','keyup']) addEventListener(k,key);
+    for (const k of ['pointermove','pointerdown','pointerup','pointercancel']) canvas.addEventListener(k,pointer);
+    canvas.addEventListener('wheel',e=>{e.preventDefault();input(3,'',-e.deltaY/100);},{passive:false});
+    addEventListener('blur',()=>input(2));
+    loader.hidden=true; canvas.focus({preventScroll:true});
+  }
+  var Module={
+    canvas, testing, bindPlayer, fail, onAbort:fail,
+    setStatus(text) {
+      const found=/\((\d+(?:\.\d+)?)\/(\d+)\)/.exec(text);
+      if (found && +found[2]) {
+        const percent=Math.floor(100*(+found[1])/(+found[2]));
+        progressBar.value=percent; statusLine.textContent='正在载入场景  '+percent+'%';
+      }
+    }
+  };
+  </script>
+  <script src="game.js" onerror="fail('请在 HTTP 服务器中打开完整的 Web 发布目录。')"></script>
+</body>
+</html>

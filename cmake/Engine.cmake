@@ -70,5 +70,15 @@ if(IFSCAPE_PROJECT)
     target_link_libraries(ifscape_player PRIVATE ifscape_game ifscape_render shell32 psapi)
     set_target_properties(ifscape_player PROPERTIES OUTPUT_NAME "${IFSCAPE_ID}"
                           RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin")
+  else()
+    add_executable(ifscape_player engine/src/platform/web.cpp)
+    target_include_directories(ifscape_player PRIVATE engine/src)
+    target_link_libraries(ifscape_player PRIVATE ifscape_game ifscape_render)
+    set_target_properties(ifscape_player PROPERTIES OUTPUT_NAME game SUFFIX ".js"
+                          RUNTIME_OUTPUT_DIRECTORY "${CMAKE_CURRENT_BINARY_DIR}/bin"
+                          LINK_DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/data.sha256")
+    target_link_options(ifscape_player PRIVATE
+      "-sEXPORTED_RUNTIME_METHODS=ccall,FS" "-sFORCE_FILESYSTEM=1"
+      "--preload-file" "${CMAKE_CURRENT_BINARY_DIR}/staging/data@/data")
   endif()
 endif()
