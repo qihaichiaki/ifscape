@@ -85,9 +85,7 @@ EM_JS(int,ifs_io_start,(int noteLimit,int maxBytes),{
             if (i===0) field.addEventListener("input",e=>{
                 if (!composing && !e.isComposing) io.trim();
             },options);
-            field.addEventListener("focus",()=>{
-                Module['ccall']("ifscape_input",null,["number","string","number","number","number"],[2,"",0,0,0]);
-            },options);
+            field.addEventListener("focus",()=>Module['clearInput'](),options);
             field.addEventListener("keydown",e=>{
                 e.stopPropagation();
                 pressed.add(e.code);

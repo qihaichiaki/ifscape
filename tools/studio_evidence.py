@@ -171,7 +171,7 @@ def verify_batch(root, tested, revision, component):
             and shell["undo"] and shell["detachAndDock"] and shell["staleRejected"] and shell["privateOptOut"]
             and len(shell["resolution"]) >= 8 and all(not r["missed"] and not r["overflow"]
             for r in shell["resolution"].values()), "Studio layout or lifecycle drift")
-    require(paths["ok"] and paths["idAfterRestart"] and paths["browserImport"] and paths["backgroundCli"]
+    require(paths["ok"] and paths["idAfterRestart"] and paths["browserImport"] and paths["webInputFocus"] and paths["backgroundCli"]
             and paths["legacyRead"] and paths["missingVersionRejected"] and paths["retryDeduplicated"]
             and inputs["ok"] and inputs["observerCameraAppliedAndUndone"] and inputs["hierarchy"]["ok"]
             and sessions["ok"] and sessions["crossCopyRejected"] and sessions["staleSessionRejected"]

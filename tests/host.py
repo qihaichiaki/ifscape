@@ -138,7 +138,7 @@ def browser(folder: Path, *, test=True, executable=None, size=(1280, 720), route
         errors = []
         try:
             page = app.new_page(viewport={"width": size[0], "height": size[1]}, device_scale_factor=dpr)
-            page.on("pageerror", lambda error: errors.append(str(error)))
+            page.on("pageerror", lambda error: errors.append(error.stack or str(error)))
             start = time.perf_counter()
             page.goto(url + route + ("?test=1" if test else ""), wait_until="domcontentloaded")
             ready = page.wait_for_function("window.ifscapeError || !!window.ifscape").json_value()

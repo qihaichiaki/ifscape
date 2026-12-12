@@ -120,6 +120,7 @@
     addEventListener('blur',clearInput);
     document.addEventListener('visibilitychange',()=>{if (document.hidden) clearInput();});
     loader.hidden=true; canvas.focus({preventScroll:true});
+    return clearInput;
   }
 @LAUNCH@
   </script>

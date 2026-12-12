@@ -83,7 +83,9 @@
       patch:(name,data,op)=>patchFiles({[name]:data},op)
     };
     const input=(kind,key='',a=0,b=0,c=0)=>Module.ccall('player_input',null,['number','string','number','number','number'],[kind,key,a,b,c]);
-    listen(input,e=>{
+    // Field focus in the development player must also release the pointer
+    // tracked by the HTML shell, not just held keys in the simulation.
+    Module['clearInput']=listen(input,e=>{
       if (recording && e.code==='F9') {
         e.preventDefault();
         if (e.type==='keydown' && !e.repeat) {

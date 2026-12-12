@@ -130,8 +130,21 @@ def exercise(args, temp):
         if args.web:
             with host.browser(args.web, test=False) as game:
                 driver = Driver(game, temp)
+                driver.key("RIGHT", True)
                 driver.tap("F8")
+                frame = driver.wait(lambda s: s["playtest"]["open"])["frame"]
                 driver.note("模拟·浏览器下载")
+                driver.key("RIGHT", False)
+                driver.tap("F7")
+                focused = driver.state()
+                require(game.page.evaluate("document.activeElement.id") == "ifscape-note"
+                        and not focused["input"]["keys"] and not focused["input"]["buttons"]
+                        and focused["frame"] == frame and driver.read(0) == "模拟·浏览器下载",
+                        "Typing in the feedback field leaked player input")
+                driver.tap("ESCAPE")
+                require(game.page.evaluate("document.activeElement.id") == "canvas"
+                        and driver.state()["playtest"]["open"], "Escape did not return to the canvas")
+                result["webInputFocus"] = True
                 web = driver.save()
             imported = cli("feedback", "import", web, cwd=work)
             require(sha256(Path(imported["importedFile"])) == sha256(web), "Web bytes changed")
