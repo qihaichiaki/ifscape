@@ -1,0 +1,126 @@
+"""Opt-in, file-based live control of a local Windows game. No listening socket."""
+from __future__ import annotations
+import ctypes
+from pathlib import Path
+import subprocess
+import sys
+import time
+import uuid
+
+from .project import Project, Problem, ROOT, build, parse_object, read_object, write_json
+from .replay import lookup, validate_replay
+
+
+def register(command):
+    sub=command("live","Inspect or advance one running Windows player. Use --start to open it.")
+    sub.add_argument("directory",metavar="PROJECT")
+    sub.add_argument("--build-dir")
+    sub.add_argument("--start",action="store_true",help="Create a new local player with isolated saves")
+    sub.add_argument("--hidden",action="store_true",help="Start with a hidden GLFW window")
+    sub.add_argument("--paused",action="store_true",help="Start at frame zero and wait for control operations")
+    sub.add_argument("--no-build",action="store_true",help="Reuse an existing build when starting")
+    sub.add_argument("--op",action="append",help="JSON operation, repeatable. For example '{\"op\":\"step\",\"frames\":1}'")
+    sub.add_argument("--script",help="Batch of steps, or - for stdin. No implicit reset.")
+    sub.add_argument("--select",action="append",metavar="POINTER",help="Output only selected fields from final")
+    sub.add_argument("--timeout",type=float,default=30)
+    sub.add_argument("--close",action="store_true",help="Close cleanly after all commands")
+
+
+def alive(pid):
+    if not isinstance(pid,int) or not 0<pid<2**32:
+        return False
+    kernel=ctypes.WinDLL("kernel32",use_last_error=True)
+    kernel.OpenProcess.restype=ctypes.c_void_p
+    process=kernel.OpenProcess(0x100000,False,pid)
+    if not process:
+        return False
+    try:
+        return kernel.WaitForSingleObject(ctypes.c_void_p(process),0)==258
+    finally:
+        kernel.CloseHandle(ctypes.c_void_p(process))
+
+
+def wait_for(folder:Path,path:Path,deadline:float,pid:int):
+    while True:
+        if path.exists():
+            return read_object(path)
+        failed=folder/"failed.json"
+        if failed.is_file():
+            raise Problem("player_error","The live player reported an error.",**read_object(failed))
+        if (folder/"stopped.json").exists() or not alive(pid):
+            if path.exists():
+                return read_object(path)
+            raise Problem("stopped","Player exited before replying.",pid=pid)
+        if time.monotonic()>deadline:
+            raise Problem("live_timeout","No reply before timeout. An accepted operation may still complete.",pid=pid)
+        time.sleep(.02)
+
+
+def steps_for(args,project):
+    steps=[]
+    if args.script:
+        data=parse_object(sys.stdin.buffer.read(),"stdin") if args.script=="-" else read_object(project.script(args.script))
+        if not isinstance(data,dict) or not isinstance(data.get("steps"),list) or "scene" in data or "seed" in data:
+            raise Problem("bad_request","Live scripts accept a steps array. Change scene with the scene operation.")
+        steps.extend(data["steps"])
+    steps.extend(parse_object(raw,"--op") for raw in args.op or [])
+    if not steps:
+        steps.append({"op":"inspect"})
+    checked=[s for s in steps if not isinstance(s,dict) or s.get("op")!="inspect"]
+    validate_replay(project,{"steps":checked},"live")
+    if args.close:
+        steps.append({"op":"quit"})
+    return steps
+
+
+def control(args):
+    if sys.platform!="win32":
+        raise Problem("unsupported","The live player currently runs on Windows.")
+    if not (0<args.timeout<86400) or ((args.hidden or args.paused or args.no_build) and not args.start):
+        raise Problem("usage","Check --timeout. Use --hidden, --paused and --no-build only with --start.")
+    project=Project.load(args.directory)
+    steps=steps_for(args,project)
+    directory=project.build_dir("windows",args.build_dir)
+    sessions=directory/"live"
+    current=sessions/"current.json"
+    record=read_object(current) if current.exists() else {}
+    token=record.get("session","")
+    if not isinstance(token,str) or len(token)!=32 or any(c not in "0123456789abcdef" for c in token):
+        token=""
+    active=bool(token) and not (sessions/token/"stopped.json").exists() and alive(record.get("pid"))
+    if args.start and active:
+        raise Problem("already_open","A player is already running. Omit --start to control it.",pid=record["pid"])
+    if not args.start and not active:
+        raise Problem("not_open","No live player. Start one using --start.")
+    binary=build(project,"windows",directory,clean=False,no_build=not args.start or args.no_build,quiet=args.json)
+    deadline=time.monotonic()+args.timeout
+    if args.start:
+        token=uuid.uuid4().hex
+        folder=sessions/token
+        folder.mkdir(parents=True)
+        command=[str(binary/(project.id+".exe")),"--project",str(project.path),
+                 "--engine",str(ROOT/"engine/assets"),"--control-dir",str(folder)]
+        if args.hidden:
+            command.append("--hidden")
+        if args.paused:
+            command.append("--paused")
+        with (folder/"player.log").open("wb") as log:
+            proc=subprocess.Popen(command,cwd=binary,stdin=subprocess.DEVNULL,stdout=log,stderr=log)
+        record={"session":token,"pid":proc.pid}
+        write_json(current,record)
+        wait_for(folder,folder/"ready.json",deadline,proc.pid)
+    folder=sessions/token
+    request=uuid.uuid4().hex
+    pending=folder/(request+".writing")
+    write_json(pending,{"steps":steps})
+    pending.replace(folder/(request+".request"))
+    response=folder/(request+".response")
+    result=wait_for(folder,response,deadline,record["pid"])
+    response.unlink()
+    result.update(record,project=project.id)
+    if args.close:
+        result["released"]=wait_for(folder,folder/"stopped.json",deadline,record["pid"])
+    if args.select and result.get("ok"):
+        state=result.pop("final")
+        result["selected"]={k:lookup(state,k) for k in args.select}
+    return result

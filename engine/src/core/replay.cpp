@@ -76,7 +76,11 @@ Json Runtime::benchmark(int frames,int warmup,bool render) {
 void Runtime::apply(const Json& step,Json& report,const fs::path& output) {
     const auto op=step.at("op").get<std::string>();
     auto& c=context();
-    if (op=="key") {
+    if (op=="inspect") {
+        return;
+    } else if (op=="quit") {
+        c.quit();
+    } else if (op=="key") {
         c.input.key(step.at("key").get<std::string>(),step.at("down"));
     } else if (op=="mouse") {
         c.input.move({step.at("x").get<float>(),step.at("y").get<float>()});
@@ -131,12 +135,15 @@ void Runtime::apply(const Json& step,Json& report,const fs::path& output) {
                                       step.value("render",false));
     } else throw std::invalid_argument("unsupported op: "+op);
 }
-Json Runtime::control(const Json& step) {
+Json Runtime::control(const Json& step,const fs::path& output) {
     Json report={{"ok",true},{"errors",Json::array()},{"assertions",Json::array()},
                  {"snapshots",Json::array()},{"captures",Json::array()}};
     try {
         if (!live_) start();
-        apply(step,report,{});
+        if (step.contains("steps")) {
+            if (!step.at("steps").is_array()) throw std::invalid_argument("steps must be an array");
+            for (const auto& command : step.at("steps")) apply(command,report,output);
+        } else apply(step,report,output);
     } catch (const std::exception& e) {
         report["ok"]=false;
         report["errors"].push_back(e.what());

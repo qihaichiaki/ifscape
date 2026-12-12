@@ -1,5 +1,6 @@
 #include "core/runtime.hpp"
 #include "render/gl.hpp"
+#include "live.hpp"
 #include <GLFW/glfw3.h>
 #include <windows.h>
 #include <shellapi.h>
@@ -11,8 +12,8 @@
 namespace ifscape {
 namespace {
 struct Args {
-    fs::path script, report, output, project, engine;
-    bool headless=false;
+    fs::path script, report, output, project, engine, control;
+    bool headless=false, hidden=false, paused=false;
     Args() {
         int count{};
         auto words=CommandLineToArgvW(GetCommandLineW(),&count);
@@ -22,6 +23,8 @@ struct Args {
         for (size_t i=0;i<args.size();++i) {
             const auto& option=args[i];
             if (option==L"--headless") { headless=true; continue; }
+            if (option==L"--hidden") { hidden=true; continue; }
+            if (option==L"--paused") { paused=true; continue; }
             if (++i==args.size()) throw std::runtime_error("option requires a path");
             auto path=fs::absolute(args[i]);
             if (option==L"--script") script=path;
@@ -29,9 +32,11 @@ struct Args {
             else if (option==L"--out") output=path;
             else if (option==L"--project") project=path;
             else if (option==L"--engine") engine=path;
+            else if (option==L"--control-dir") control=path;
             else throw std::runtime_error("unknown option "+utf8(option));
         }
         if (headless && script.empty()) throw std::runtime_error("--headless requires --script");
+        if ((hidden || paused) && control.empty()) throw std::runtime_error("--hidden and --paused require --control-dir");
         if (output.empty()) output=report.empty()?fs::current_path():report.parent_path();
     }
 };
@@ -91,7 +96,7 @@ public:
         glfwGetWindowSize(w,&lw,&lh); glfwGetFramebufferSize(w,&fw,&fh);
         if (lw>0 && lh>0) app(w).context().input.move(app(w).pointer(Vec2(x*fw/lw,y*fh/lh)));
     }
-    void run(Runtime& runtime) {
+    void run(Runtime& runtime,Live& live,bool hidden) {
         auto* w=handle;
         glfwSetWindowUserPointer(w,&runtime);
         glfwSetKeyCallback(w,[](GLFWwindow* window,int key,int,int action,int){
@@ -111,11 +116,14 @@ public:
         });
         glfwSetFramebufferSizeCallback(w,[](GLFWwindow* window,int fw,int fh){app(window).setViewport(fw,fh);});
         int fw,fh; glfwGetFramebufferSize(w,&fw,&fh); runtime.setViewport(fw,fh);
-        glfwShowWindow(w);
-        runtime.activateAudio();
+        if (!hidden) glfwShowWindow(w);
+        runtime.activateAudio(hidden);
+        live.ready();
         double last=glfwGetTime();
         while (!glfwWindowShouldClose(w) && runtime.active()) {
             glfwPollEvents();
+            live.poll(runtime);
+            if (!runtime.active()) break;
             if (glfwGetWindowAttrib(w,GLFW_ICONIFIED)) {
                 glfwWaitEventsTimeout(.2);
                 last=glfwGetTime();
@@ -125,6 +133,10 @@ public:
             runtime.realtime(now-last);
             last=now;
             glfwSwapBuffers(w);
+            if (hidden) {
+                const double spare=FixedClock::period-(glfwGetTime()-now);
+                if (spare>0) glfwWaitEventsTimeout(spare);
+            }
         }
     }
 };
@@ -136,10 +148,10 @@ int launch(const Args& args) {
     const bool scripted=!args.script.empty();
     GraphicsFactory renderer;
     if (!args.headless) {
-        window.open(readJsonFile(paths.resolve("game.json")),scripted);
+        window.open(readJsonFile(paths.resolve("game.json")),scripted||args.hidden);
         renderer=render::createRenderer;
     }
-    Runtime runtime(paths,renderer,scripted);
+    Runtime runtime(paths,renderer,scripted||!args.control.empty());
     if (scripted) {
         Json result=runtime.replay(readJsonFile(args.script),args.output);
         runtime.stop();
@@ -154,8 +166,11 @@ int launch(const Args& args) {
         return result.at("ok").get<bool>() ? 0 : 1;
     }
     runtime.start();
-    window.run(runtime);
+    if (args.paused) runtime.control({{"op","pause"},{"value",true}});
+    Live live(args.control);
+    window.run(runtime,live,args.hidden);
     runtime.stop();
+    live.finished(runtime);
     return 0;
 }
 } // namespace
@@ -167,6 +182,10 @@ int WINAPI wWinMain(HINSTANCE,HINSTANCE,PWSTR,int) {
         Args args;
         try { return launch(args); }
         catch (const std::exception& e) {
+            if (!args.control.empty()) {
+                writeJsonFile(args.control/"failed.json",{{"ok",false},{"errors",{e.what()}}});
+                return 2;
+            }
             if (args.script.empty()) throw;
             if (!args.report.empty()) writeJsonFile(args.report,{{"ok",false},{"errors",{e.what()}}});
             return 2;

@@ -16,7 +16,7 @@ public:
     void music(const std::string& file,float volume=.5f,bool loop=true) override;
     void stopMusic() override;
     void volume(float master) override;
-    bool activate();
+    bool activate(bool silentMonitor=false);
     Json stats() const;
     void mix(float* stereo,size_t frames);
     static constexpr int rate = 48000;
@@ -38,6 +38,9 @@ private:
     float master_ = 1;
     size_t next_ = 0, decodedBytes_ = 0;
     uint64_t requests_ = 0;
+    uint64_t mixedFrames_ = 0;
+    float peak_ = 0;
+    bool silentMonitor_ = false;
     mutable std::mutex lock_;
 };
 } // namespace ifscape

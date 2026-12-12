@@ -30,14 +30,14 @@ public:
     void present(bool finish=false);
     void realtime(double seconds);
     bool active() const { return running_; }
-    void activateAudio();
+    void activateAudio(bool silentMonitor=false);
     void setViewport(int width,int height);
     Vec2 pointer(Vec2 p) const;
     Context& context() { return live_->ctx; }
     const Context& context() const { return live_->ctx; }
     Json inspect() const;
     Json replay(const Json& script,const fs::path& output);
-    Json control(const Json& step);
+    Json control(const Json& step,const fs::path& output={});
     Json released() const;
 private:
     Paths paths_;
@@ -47,6 +47,7 @@ private:
     FixedClock clock_;
     bool running_ = false, paused_ = false, overlay_ = false, audioActive_ = false;
     bool requestedReload_ = false;
+    bool silentMonitor_ = false;
     std::string nextScene_;
     std::deque<std::string> logs_, warnings_, errors_;
     int width_{}, height_{};

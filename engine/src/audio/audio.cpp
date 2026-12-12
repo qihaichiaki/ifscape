@@ -106,7 +106,7 @@ void Sound::preload(const std::string& file) {
     decodedBytes_ += clip.pcm.size()*sizeof(float);
     clips_.emplace(file,std::move(clip));
 }
-bool Sound::activate() {
+bool Sound::activate(bool silentMonitor) {
 #ifdef __EMSCRIPTEN__
     if (output_) return audioOpen(output_->id)!=0;
     const auto id = reinterpret_cast<uintptr_t>(this);
@@ -120,6 +120,7 @@ bool Sound::activate() {
     }
 #else
     if (output_) return true;
+    silentMonitor_=silentMonitor;
     auto dev = std::make_unique<Device>();
     auto cfg = ma_device_config_init(ma_device_type_playback);
     cfg.playback.format = ma_format_f32;
@@ -191,10 +192,22 @@ void Sound::mix(float* out,size_t frames) {
     };
     append(music_);
     for (auto& voice : effects_) append(voice);
-    for (size_t i=0;i<frames*2;++i) out[i]=std::clamp(out[i]*master_,-1.f,1.f);
+    for (size_t i=0;i<frames*2;++i) {
+        const float sample=std::clamp(out[i]*master_,-1.f,1.f);
+        peak_=std::max(peak_,std::abs(sample));
+        out[i]=silentMonitor_?0.f:sample;
+    }
+    mixedFrames_+=frames;
 }
 Json Sound::stats() const {
-    return {{"activated",bool(output_)},{"decodedBytes",decodedBytes_},{"clips",clips_.size()},
+    const std::lock_guard guard(lock_);
+    Json status={{"activated",bool(output_)},{"decodedBytes",decodedBytes_},{"clips",clips_.size()},
             {"requests",requests_},{"music",song_},{"volume",master_},{"loop",music_.loop}};
+#ifndef __EMSCRIPTEN__
+    status["mixedFrames"]=mixedFrames_;
+    status["signalPeak"]=peak_;
+    status["monitorMuted"]=silentMonitor_;
+#endif
+    return status;
 }
 } // namespace ifscape

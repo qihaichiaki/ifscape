@@ -99,7 +99,7 @@ void Runtime::start(std::string scene,std::optional<uint32_t> seed) {
         catch (const std::exception& e) { message(warnings_,std::string("stop: ")+e.what()); }
         old.reset();
     }
-    if (audioActive_ && !s.sound.activate()) message(warnings_,"failed to reactivate audio");
+    if (audioActive_ && !s.sound.activate(silentMonitor_)) message(warnings_,"failed to reactivate audio");
     if (!width_ || !height_) setViewport(c.width,c.height);
     running_=true; paused_=false;
     updateMs_=renderMs_=fps_=sampleSeconds_=0;
@@ -113,9 +113,10 @@ void Runtime::stop() {
     live_.reset();
 }
 void Runtime::reset() { start(live_->scene,context().seed); }
-void Runtime::activateAudio() {
+void Runtime::activateAudio(bool silentMonitor) {
     if (!live_ || audioActive_) return;
-    audioActive_=live_->sound.activate();
+    silentMonitor_=silentMonitor;
+    audioActive_=live_->sound.activate(silentMonitor);
     if (!audioActive_) message(warnings_,"audio device unavailable");
 }
 void Runtime::setViewport(int w,int h) { width_=std::max(1,w); height_=std::max(1,h); }
