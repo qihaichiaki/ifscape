@@ -1,0 +1,13 @@
+{
+  "seed": 7,
+  "steps": [
+    {"op": "assert", "path": "/state/score", "eq": 0},
+    {"op": "key", "key": "RIGHT", "down": true},
+    {"op": "advance", "frames": 120},
+    {"op": "key", "key": "RIGHT", "down": false},
+    {"op": "assert", "path": "/entities/pilot/position/0", "near": 1000, "tolerance": 1},
+    {"op": "assert", "path": "/state/score", "eq": 3},
+    {"op": "reset"},
+    {"op": "assert", "path": "/state/score", "eq": 0}
+  ]
+}

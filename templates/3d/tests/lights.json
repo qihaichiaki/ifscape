@@ -1,0 +1,13 @@
+{
+  "steps": [
+    {"op": "assert", "path": "/state/solved", "eq": false},
+    {"op": "tap", "key": "1"},
+    {"op": "tap", "key": "2"},
+    {"op": "tap", "key": "3"},
+    {"op": "assert", "path": "/state/solved", "eq": true},
+    {"op": "tap", "key": "1"},
+    {"op": "assert", "path": "/state/lit", "eq": 6},
+    {"op": "reset"},
+    {"op": "assert", "path": "/state/lit", "eq": 0}
+  ]
+}

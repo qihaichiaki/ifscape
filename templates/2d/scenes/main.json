@@ -1,0 +1,21 @@
+{
+  "name": "night",
+  "gravity2d": [0, 0],
+  "prefabs": {
+    "star": {
+      "sprite": {"size": [24, 24], "color": "#ffcf76"},
+      "rotation": [0, 0, 45],
+      "body2d": {"shape": "circle", "size": [32, 32], "sensor": true}
+    }
+  },
+  "entities": [
+    {"id": "sky", "position": [640, 360, 0],
+     "sprite": {"layer": -1, "texture": "assets/night.png", "size": [1280, 720]}},
+    {"id": "pilot", "position": [280, 360, 0],
+     "sprite": {"layer": 1, "texture": "assets/pilot.png", "size": [96, 96], "columns": 4, "frames": 4, "fps": 7},
+     "body2d": {"type": "dynamic", "shape": "circle", "size": [62, 62]}},
+    {"id": "one", "prefab": "star", "position": [480, 360, 0]},
+    {"id": "two", "prefab": "star", "position": [690, 360, 0]},
+    {"id": "three", "prefab": "star", "position": [900, 360, 0]}
+  ]
+}

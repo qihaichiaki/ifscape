@@ -1,0 +1,10 @@
+{
+  "id": "starter2d",
+  "title": "星点收集",
+  "width": 1280,
+  "height": 720,
+  "scene": "scenes/main.json",
+  "seed": 7,
+  "config": {"speed": 360},
+  "preload": ["assets/night.png", "assets/pilot.png"]
+}

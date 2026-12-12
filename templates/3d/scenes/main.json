@@ -1,0 +1,26 @@
+{
+  "name": "lamps",
+  "camera3d": {"eye": [0, 4.6, 9.2], "target": [0, 1.5, 0], "fov": 42},
+  "environment": {
+    "sky": "#315575", "horizon": "#94abbc", "ground": "#55677e", "ambient": "#a7bfdb",
+    "sun": "#fff4cb", "direction": [-0.5, 1, 0.35], "shadowSize": 14, "shadows": true
+  },
+  "prefabs": {
+    "base": {"scale": [1.7, 0.7, 1.7], "mesh": {"model": "@cube", "color": "#e5dfc4"}},
+    "rim": {"scale": [1.78, 0.09, 1.78], "mesh": {"model": "@cube", "color": "#e3a84c", "metallic": 0.5}},
+    "lamp": {"scale": [1.25, 1.25, 1.25], "mesh": {"model": "@sphere", "color": "#35536c", "roughness": 0.3}}
+  },
+  "entities": [
+    {"id": "stage", "position": [0, -0.3, 0], "scale": [11, 0.6, 4.3],
+     "mesh": {"model": "@cube", "color": "#385b64"}},
+    {"id": "base1", "prefab": "base", "position": [-3, 0.35, 0]},
+    {"id": "base2", "prefab": "base", "position": [0, 0.35, 0]},
+    {"id": "base3", "prefab": "base", "position": [3, 0.35, 0]},
+    {"id": "rim1", "prefab": "rim", "position": [-3, 0.75, 0]},
+    {"id": "rim2", "prefab": "rim", "position": [0, 0.75, 0]},
+    {"id": "rim3", "prefab": "rim", "position": [3, 0.75, 0]},
+    {"id": "lamp1", "prefab": "lamp", "position": [-3, 1.7, 0]},
+    {"id": "lamp2", "prefab": "lamp", "position": [0, 1.7, 0]},
+    {"id": "lamp3", "prefab": "lamp", "position": [3, 1.7, 0]}
+  ]
+}

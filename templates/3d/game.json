@@ -1,0 +1,9 @@
+{
+  "id": "starter3d",
+  "title": "三盏灯",
+  "width": 1280,
+  "height": 720,
+  "scene": "scenes/main.json",
+  "seed": 11,
+  "config": {"glow": 0.9}
+}
