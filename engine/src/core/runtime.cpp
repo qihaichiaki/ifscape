@@ -1,0 +1,255 @@
+#include "runtime.hpp"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <stdexcept>
+#ifdef _WIN32
+#include <windows.h>
+#include <psapi.h>
+#elif defined(__EMSCRIPTEN__)
+#include <emscripten/heap.h>
+#endif
+
+namespace ifscape {
+namespace {
+using Clock = std::chrono::steady_clock;
+double elapsed(Clock::time_point start) {
+    return std::chrono::duration<double,std::milli>(Clock::now()-start).count();
+}
+void memory(Json& perf) {
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS counters{};
+    if (GetProcessMemoryInfo(GetCurrentProcess(),&counters,sizeof(counters))) {
+        perf["memoryKind"] = "workingSet";
+        perf["memoryBytes"] = counters.WorkingSetSize;
+        perf["peakBytes"] = counters.PeakWorkingSetSize;
+    }
+#elif defined(__EMSCRIPTEN__)
+    perf["memoryKind"]="wasmHeap";
+    perf["memoryBytes"]=emscripten_get_heap_size();
+#endif
+}
+} // namespace
+
+Viewport Viewport::fit(int w,int h,int lw,int lh) {
+    const float ratio=std::min(float(w)/lw,float(h)/lh);
+    const int cw=std::max(1,int(std::lround(ratio*lw))), ch=std::max(1,int(std::lround(ratio*lh)));
+    return {(w-cw)/2,(h-ch)/2,cw,ch};
+}
+Vec2 Viewport::map(Vec2 p,int lw,int lh) const {
+    return (p-Vec2(x,y))*Vec2(float(lw)/width,float(lh)/height);
+}
+Runtime::Runtime(Paths files,GraphicsFactory renderer,bool automated)
+    : paths_(std::move(files)), renderer_(std::move(renderer)), saves_(automated) {}
+Runtime::~Runtime() { stop(); }
+void Runtime::message(std::deque<std::string>& collection,std::string text) {
+    if (collection.size()>=64) collection.pop_front();
+    std::fprintf(stderr,"[ifscape] %s\n",text.c_str());
+    collection.push_back(std::move(text));
+}
+void Runtime::start(std::string scene,std::optional<uint32_t> seed) {
+    // Build the next session while the old one is still usable. Failed shader,
+    // file, scene and game-start operations roll back as a single replacement.
+    auto candidate = std::make_unique<Session>(paths_);
+    auto& s = *candidate;
+    auto& c = s.ctx;
+    const auto cfg = s.assets.json("game.json");
+    c.width=cfg.at("width"); c.height=cfg.at("height");
+    if (c.width<1 || c.height<1 || c.width>16384 || c.height>16384)
+        throw std::invalid_argument("invalid design resolution");
+    c.config=cfg.value("config",Json::object());
+    c.reseed(seed.value_or(cfg.value("seed",1u)));
+    c.runtime_=this;
+    s.scene=scene.empty() ? cfg.at("scene").get<std::string>() : std::move(scene);
+    try {
+        const auto description = s.assets.json(s.scene);
+        c.world=World::fromJson(description);
+        if (!description.contains("camera2d") || !description.at("camera2d").contains("center"))
+            c.world.camera2d.center=Vec2(c.width,c.height)*.5f;
+    } catch (const std::exception& e) { throw std::runtime_error(s.scene+": "+e.what()); }
+    const Json preload=cfg.value("preload",Json::array());
+    if (!preload.is_array()) throw std::invalid_argument("preload must be an array");
+    for (const auto& entry : preload) {
+        const auto name = entry.get<std::string>();
+        if (name.ends_with(".wav")) s.sound.preload(name);
+        else s.assets.bytes(name);
+    }
+    s.game=createGame();
+    if (!s.game) throw std::runtime_error("createGame returned nullptr");
+    auto old=std::move(live_);
+    live_=std::move(candidate);
+    nextScene_.clear(); requestedReload_=false;
+    try {
+        saves_.configure(paths_.saves,cfg.at("id").get<std::string>());
+        s.game->start(c);
+        c.world.validate();
+        s.physics.sync(c.world);
+        if (renderer_) {
+            s.graphics=renderer_(s.assets);
+            s.graphics->prepare(c,preload);
+        }
+    } catch (...) {
+        live_=std::move(old);
+        nextScene_.clear(); requestedReload_=false;
+        throw;
+    }
+    if (old) {
+        try { old->game->stop(old->ctx); }
+        catch (const std::exception& e) { message(warnings_,std::string("stop: ")+e.what()); }
+        old.reset();
+    }
+    if (audioActive_ && !s.sound.activate()) message(warnings_,"failed to reactivate audio");
+    if (!width_ || !height_) setViewport(c.width,c.height);
+    running_=true; paused_=false;
+    updateMs_=renderMs_=fps_=sampleSeconds_=0;
+    draws_=sampleFrames_=0; ++generation_;
+}
+void Runtime::stop() {
+    running_=false;
+    if (!live_) return;
+    try { live_->game->stop(context()); }
+    catch (const std::exception& e) { message(warnings_,std::string("stop: ")+e.what()); }
+    live_.reset();
+}
+void Runtime::reset() { start(live_->scene,context().seed); }
+void Runtime::activateAudio() {
+    if (!live_ || audioActive_) return;
+    audioActive_=live_->sound.activate();
+    if (!audioActive_) message(warnings_,"audio device unavailable");
+}
+void Runtime::setViewport(int w,int h) { width_=std::max(1,w); height_=std::max(1,h); }
+Vec2 Runtime::pointer(Vec2 point) const {
+    const auto& c=context();
+    return Viewport::fit(width_,height_,c.width,c.height).map(point,c.width,c.height);
+}
+void Runtime::animate() {
+    auto& c=context();
+    for (const auto& [id,object] : c.world.entities()) {
+        if ((!object.sprite || object.sprite->fps<=0) && !object.mesh) continue;
+        auto& e=c.world.get(id);
+        if (e.sprite && e.sprite->fps>0 && e.sprite->frames>1) {
+            auto& s=*e.sprite;
+            s.time+=dt;
+            const float duration=s.frames/s.fps;
+            s.time=s.loop ? std::fmod(s.time,duration) : std::min(s.time,duration);
+            s.frame=std::min(s.frames-1,int(s.time*s.fps));
+        }
+        if (e.mesh) e.mesh->time+=dt*e.mesh->speed;
+    }
+    for (auto& p : c.particles) {
+        p.age+=dt; p.velocity+=p.acceleration*dt; p.position+=p.velocity*dt; p.rotation+=p.spin*dt;
+    }
+    std::erase_if(c.particles,[](const Particle& p){ return p.age>=p.life; });
+}
+void Runtime::tick() {
+    if (!running_) return;
+    const auto startTime=Clock::now();
+    auto& c=context();
+    c.events.clear();
+    ++c.frame; c.time=double(c.frame)*FixedClock::period;
+    if (c.input.pressed("F3")) overlay_=!overlay_;
+    if (c.input.pressed("F5")) requestedReload_=true;
+    live_->game->update(c,dt);
+    if (!c.frozen) {
+        live_->physics.step(c.world,c.contacts);
+        animate();
+    }
+    live_->game->afterPhysics(c,dt);
+    c.input.endFrame();
+    updateMs_=elapsed(startTime);
+    if (nextScene_.empty() && !requestedReload_) return;
+    const std::string name=nextScene_.empty() ? live_->scene : nextScene_;
+    nextScene_.clear(); requestedReload_=false;
+    try { start(name,c.seed); }
+    catch (const std::exception& e) {
+        message(errors_,std::string("retained previous scene after reload failure: ")+e.what());
+        overlay_=true;
+    }
+}
+void Runtime::submit() {
+    auto& c=context();
+    c.ui.clear();
+    live_->game->draw(c);
+    if (overlay_) {
+        char line[192];
+        std::snprintf(line,sizeof(line),"Ifscape %s    %.1f fps    %zu entities    %d draws    %.2f + %.2f ms",
+                      version,fps_,c.world.entities().size(),live_->graphics->drawCalls(),updateMs_,renderMs_);
+        c.ui.rect({8,8,760,38},{.015f,.025f,.06f,.87f},8);
+        c.ui.text(line,{22,15},19);
+        if (!errors_.empty()) {
+            c.ui.rect({8,49,float(c.width-16),34},{.55f,.08f,.04f,.95f},6);
+            c.ui.text(errors_.back().substr(0,140),{20,56},16);
+        }
+    }
+}
+void Runtime::present(bool finish) {
+    if (!live_->graphics) throw std::runtime_error("rendering requires a window or WebGL canvas");
+    const auto startTime=Clock::now();
+    submit();
+    live_->graphics->draw(context(),width_,height_,finish);
+    renderMs_=elapsed(startTime);
+    ++draws_;
+}
+void Runtime::realtime(double seconds) {
+    if (!paused_) clock_.advance(seconds,[this]{ tick(); });
+    if (!running_) return;
+    present();
+    sampleSeconds_+=seconds; ++sampleFrames_;
+    if (sampleSeconds_>=.5) {
+        fps_=sampleFrames_/sampleSeconds_;
+        sampleFrames_=0; sampleSeconds_=0;
+    }
+}
+Json Runtime::inspect() const {
+    const auto& c=context();
+    Json j=c.world.toJson();
+    auto list=std::move(j["entities"]);
+    auto& objects=j["entities"]=Json::object();
+    for (auto& e : list) {
+        const std::string id=e.at("id");
+        const Mat4 m=c.world.matrix(id);
+        e["worldPosition"]={m[3].x,m[3].y,m[3].z};
+        objects[id]=std::move(e);
+    }
+    j.erase("prefabs");
+    j["version"]=version; j["scene"]=live_->scene;
+    j["frame"]=c.frame; j["time"]=c.time; j["paused"]=paused_; j["frozen"]=c.frozen;
+    j["seed"]=c.seed; j["config"]=c.config; j["state"]=c.state; j["particles"]=c.particles.size();
+    j["generation"]=generation_; j["running"]=running_;
+    auto& contacts=j["contacts"]=Json::array();
+    for (const auto& pair : c.contacts) contacts.push_back({{"a",pair.a},{"b",pair.b},{"sensor",pair.sensor}});
+    auto& events=j["events"]=Json::array();
+    for (const auto& e : c.events) events.push_back({{"type",e.type},{"data",e.data}});
+    j["resources"]=live_->assets.stats(); j["audio"]=live_->sound.stats();
+    auto& perf=j["performance"];
+    perf={{"fps",fps_},{"updateMs",updateMs_},{"renderMs",renderMs_},{"renderedFrames",draws_},
+          {"droppedSteps",clock_.dropped()},{"drawCalls",live_->graphics?live_->graphics->drawCalls():0},
+          {"bodies",live_->physics.count()},{"viewport",{width_,height_}}};
+    if (live_->graphics) j["resources"]["gpu"]=live_->graphics->stats();
+    memory(perf);
+    j["warnings"]=warnings_; j["errors"]=errors_; j["logs"]=logs_;
+    return j;
+}
+Json Runtime::released() const {
+    return {{"liveFiles",Assets::liveFiles()},{"liveBytes",Assets::liveBytes()},{"sessionActive",bool(live_)}};
+}
+std::optional<Hit> Context::raycast(Vec3 o,Vec3 d,float range,const std::string& ignore) const {
+    return runtime_->live_->physics.raycast(o,d,range,ignore);
+}
+void Context::scene(std::string path) { runtime_->nextScene_=std::move(path); }
+void Context::reset() { runtime_->nextScene_=runtime_->live_->scene; }
+void Context::reload() { runtime_->requestedReload_=true; }
+void Context::quit() { runtime_->running_=false; }
+void Context::log(std::string s) { runtime_->message(runtime_->logs_,std::move(s)); }
+void Context::warn(std::string s) { runtime_->message(runtime_->warnings_,std::move(s)); }
+Json Context::load(const std::string& key,Json fallback) const {
+    try { return runtime_->saves_.load(key,fallback); }
+    catch (const std::exception& e) { runtime_->message(runtime_->warnings_,e.what()); return fallback; }
+}
+void Context::save(const std::string& key,const Json& value) {
+    try { runtime_->saves_.save(key,value); }
+    catch (const std::exception& e) { warn(e.what()); }
+}
+Json Context::readJson(const std::string& path) const { return runtime_->live_->assets.json(path); }
+} // namespace ifscape

@@ -1,10 +1,30 @@
 #include <ifscape/ifscape.hpp>
 #include "core/timing.hpp"
 #include "physics/physics.hpp"
+#include "audio/audio.hpp"
+#include "core/runtime.hpp"
 #include <iostream>
 #include <stdexcept>
 using namespace ifscape;
 
+namespace ifscape {
+namespace {
+struct Fixture : Game {
+    void start(Context& c) override {
+        c.state["seeded"]=c.random();
+        c.state["phase"]="start";
+    }
+    void update(Context& c,float) override {
+        if (c.clicked({1,1,10,10})) c.state["phase"]="click";
+        if (c.input.held("A")) c.world.get("player").position.x+=c.config.at("step").get<float>();
+        if (c.input.pressed("Q")) c.scene("second.json");
+        if (c.input.pressed("F")) c.emit(Particle{});
+        if (c.input.pressed("P")) c.post("entered",c.frame);
+    }
+};
+}
+std::unique_ptr<Game> createGame() { return std::make_unique<Fixture>(); }
+} // namespace ifscape
 namespace {
 int checks = 0;
 void check(bool ok, const char* label) {
@@ -48,6 +68,93 @@ void worldTests() {
     check(mesh.time==2,"continuing animation");
     mesh.play("idle",false);
     check(!mesh.loop && mesh.time==0,"switch animation");
+}
+void assetTests() {
+    const fs::path folder = pathFromUtf8(TEST_OUTPUT);
+    const auto before = Assets::liveBytes();
+    {
+        Assets assets({folder});
+        writeJsonFile(folder/"map.json",{{"message","若境"}});
+        check(assets.json("map.json").at("message")=="若境","UTF-8 files");
+        (void)assets.text("map.json");
+        check(assets.stats().at("hits")==1 && Assets::liveFiles()==1,"shared cache");
+        rejects([&]{ assets.bytes("../map.json"); },"restrict paths");
+        rejects([&]{ assets.bytes("/absolute"); },"reject absolute");
+        rejects([&]{ assets.bytes("missing.png"); },"missing file");
+        Saves saves(false); saves.configure(folder,"test");
+        saves.save("slot",1); saves.save("slot",2);
+        check(saves.load("slot",0)==2,"save replacement");
+        Saves dry(true); dry.configure(folder,"test");
+        check(dry.load("slot",0)==0,"sandbox isolated");
+        dry.save("slot",3); check(dry.load("slot",0)==3 && saves.load("slot",0)==2,"no mutation");
+        rejects([&]{ dry.save("../slot",1); },"storage keys");
+
+        // 48 kHz mono PCM, four samples with alternating polarities.
+        const Bytes sound = {'R','I','F','F',44,0,0,0,'W','A','V','E','f','m','t',' ',16,0,0,0,
+            1,0,1,0,128,187,0,0,0,119,1,0,2,0,16,0,'d','a','t','a',8,0,0,0,0,64,0,192,0,64,0,192};
+        writeBytes(folder/"ping.wav",sound);
+        Sound audio(assets);
+        audio.music("ping.wav",1,true); audio.volume(.5f);
+        float data[16]{};
+        audio.mix(data,8);
+        check(data[0]>.2f && data[0]==data[8] && data[2]<-.2f,"PCM loop and gain");
+        audio.stopMusic(); audio.spatial("ping.wav",{.5f,0,0},{0,0,0},1,1);
+        audio.mix(data,8);
+        check(data[1]>data[0] && data[8]==0,"spatial playback and stop");
+        check(audio.stats().at("clips")==1,"sample reuse");
+        rejects([&]{ audio.preload("map.json"); },"decode diagnostics");
+        Context ctx(audio);
+        ctx.reseed(123); float r=ctx.random(); ctx.reseed(123);
+        check(r==ctx.random() && r>=0 && r<1,"seed repeatability");
+        ctx.world.camera2d.zoom=2;ctx.world.camera2d.center={60,100};
+        check(ctx.worldToScreen(ctx.screenToWorld({7,9}))==Vec2(7,9),"camera inversion");
+        check(glm::length(Vec2(ctx.project(ctx.world.camera3d.target))-Vec2(640,360))<.01f,"camera projection");
+        ctx.post("ping",5); check(ctx.events.at(0).data==5,"event payload");
+    }
+    check(Assets::liveBytes()==before && Assets::liveFiles()==0,"release");
+}
+void runtimeTests() {
+    auto base=pathFromUtf8(TEST_OUTPUT)/"game";
+    const auto file=base/"scenes/demo.json";
+    writeJsonFile(base/"game.json",Json::parse(R"({"id":"demo","width":320,"height":180,"scene":"scenes/demo.json","config":{"step":3}})"));
+    Json scene=Json::parse(R"({"name":"demo","entities":[{"id":"player","sprite":{"columns":4,"frames":4,"fps":12}}]})");
+    writeJsonFile(file,scene);
+    scene["name"]="other";
+    writeJsonFile(base/"second.json",scene);
+    Runtime app({base},GraphicsFactory{},true);
+    auto script=Json::parse(R"({"seed":0,"steps":[
+      {"op":"pause","value":true},{"op":"advance","frames":66},{"op":"assert","path":"/frame","eq":0},
+      {"op":"set","path":"/config/step","value":5},
+      {"op":"mouse","x":4,"y":7,"button":"LEFT","down":true},{"op":"key","key":"A","down":true},
+      {"op":"step","frames":2},{"op":"assert","path":"/state/phase","eq":"click"},
+      {"op":"pause","value":false},{"op":"advance","frames":4},{"op":"snapshot","name":"walk"},
+      {"op":"assert","path":"/entities/player/position/0","near":30,"tolerance":0.01},
+      {"op":"assert","path":"/entities/player/sprite/frame","eq":1},
+      {"op":"tap","key":"F"},{"op":"assert","path":"/particles","eq":1},
+      {"op":"advance","frames":61},{"op":"assert","path":"/particles","eq":0},
+      {"op":"reset"},{"op":"assert","path":"/entities/player/position/0","eq":0},
+      {"op":"tap","key":"Q"},{"op":"assert","path":"/name","eq":"other"},
+      {"op":"scene","path":"scenes/demo.json"},{"op":"assert","path":"/frame","eq":0},
+      {"op":"benchmark","frames":18,"warmup":2}
+    ]})");
+    Json result=app.replay(script,base);
+    if (!result.at("ok").get<bool>()) std::cerr<<result.dump(2)<<std::endl;
+    check(result.at("ok").get<bool>() && result["assertions"].size()==9,"script semantics");
+    check(result["snapshots"].at(0)["state"]["frame"]==6 && result["final"]["frame"]==20,"snapshots");
+    check(result["benchmark"]["totalMs"]>0,"benchmark");
+    check(app.replay(script,base)["final"]["state"]==result["final"]["state"],"repeatable seeded replay");
+    check(!app.replay(Json::parse(R"({"steps":[{"op":"assert","path":"/missing","eq":1}]})"),base)["ok"].get<bool>(),"failed assertion");
+    check(!app.replay(Json::parse(R"({"steps":[{"op":"capture","name":"headless"}]})"),base)["ok"].get<bool>(),"reject headless capture");
+    app.setViewport(400,400);
+    check(glm::length(app.pointer({200,200})-Vec2(160,90))<1.f,"viewport inverse");
+    writeJsonFile(file,Json::object());
+    app.context().input.key("F5",true); app.tick();
+    check(app.context().world.name=="demo" && app.inspect()["errors"].size()==1,"rollback reload");
+    scene["name"]="edited"; writeJsonFile(file,scene);
+    app.context().input.key("F5",false); app.tick();
+    app.context().input.key("F5",true); app.tick();
+    check(app.context().world.name=="edited" && app.context().frame==0,"live reload");
+    app.stop(); check(app.released()["liveFiles"]==0,"session teardown");
 }
 void physicsTests() {
     Physics physics;
@@ -113,7 +220,7 @@ void interactionTests() {
 
 int main() {
     try {
-        worldTests(); interactionTests(); physicsTests();
+        worldTests(); interactionTests(); physicsTests(); assetTests(); runtimeTests();
         std::cout << Json{{"ok",true},{"checks",checks}}.dump() << '\n';
         return 0;
     } catch (const std::exception& e) {

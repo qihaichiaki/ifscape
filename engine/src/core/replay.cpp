@@ -1,0 +1,157 @@
+#include "runtime.hpp"
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <stdexcept>
+#include <string_view>
+
+namespace ifscape {
+namespace {
+using Clock=std::chrono::steady_clock;
+bool compare(const Json& state,const Json& op,Json& result) {
+    const auto path=op.at("path").get<std::string>();
+    const Json::json_pointer ptr(path);
+    const bool found=state.contains(ptr);
+    result={{"path",path},{"frame",state.at("frame")},{"found",found},{"expected",op}};
+    const auto& actual=found?state.at(ptr):Json(nullptr);
+    result["actual"]=actual;
+    if (op.contains("exists")) return found==op.at("exists").get<bool>();
+    if (!found) return false;
+    if (op.contains("eq")) return actual==op.at("eq");
+    if (op.contains("ne")) return actual!=op.at("ne");
+    if (!actual.is_number()) return false;
+    const double n=actual.get<double>();
+    if (op.contains("near")) return std::abs(n-op.at("near").get<double>())<=op.value("tolerance",0.0);
+    if (op.contains("gt")) return n>op.at("gt").get<double>();
+    if (op.contains("gte")) return n>=op.at("gte").get<double>();
+    if (op.contains("lt")) return n<op.at("lt").get<double>();
+    if (op.contains("lte")) return n<=op.at("lte").get<double>();
+    throw std::invalid_argument("missing comparison");
+}
+#ifdef __EMSCRIPTEN__
+std::string dataUrl(const Bytes& png) {
+    static constexpr char digits[]="ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    std::string encoded="data:image/png;base64,";
+    encoded.reserve(24+(png.size()+2)/3*4);
+    for (size_t i=0;i<png.size();i+=3) {
+        const unsigned a=png[i],b=i+1<png.size()?png[i+1]:0,c=i+2<png.size()?png[i+2]:0;
+        encoded+=digits[a>>2]; encoded+=digits[((a&3)<<4)|(b>>4)];
+        encoded+=i+1<png.size()?digits[((b&15)<<2)|(c>>6)]:'=';
+        encoded+=i+2<png.size()?digits[c&63]:'=';
+    }
+    return encoded;
+}
+#endif
+int count(const Json& step,const char* key) {
+    if (!step.at(key).is_number_integer()) throw std::invalid_argument("integer frame count expected");
+    const auto n=step.at(key).get<int64_t>();
+    if (n<0 || n>2147483647) throw std::invalid_argument("invalid frame count");
+    return int(n);
+}
+} // namespace
+
+Json Runtime::benchmark(int frames,int warmup,bool render) {
+    if (frames<1 || warmup<0 || paused_) throw std::invalid_argument("benchmark requires positive frames and active simulation");
+    auto run=[&]{
+        if (!running_) throw std::runtime_error("player exited during benchmark");
+        tick();
+        if (render) present(true);
+    };
+    for (int i=0;i<warmup;++i) run();
+    std::vector<double> samples;
+    samples.reserve(frames);
+    const auto begin=Clock::now();
+    for (int i=0;i<frames;++i) {
+        const auto t=Clock::now();
+        run();
+        samples.push_back(std::chrono::duration<double,std::milli>(Clock::now()-t).count());
+    }
+    const double total=std::chrono::duration<double,std::milli>(Clock::now()-begin).count();
+    std::sort(samples.begin(),samples.end());
+    const auto percentile=[&](double p){return samples[size_t(std::ceil(p*frames))-1];};
+    return {{"frames",frames},{"warmup",warmup},{"render",render},{"totalMs",total},{"meanMs",total/frames},
+            {"p50Ms",percentile(.50)},{"p95Ms",percentile(.95)},{"p99Ms",percentile(.99)},
+            {"maxMs",samples.back()},{"fps",total>0?frames*1000./total:0}};
+}
+void Runtime::apply(const Json& step,Json& report,const fs::path& output) {
+    const auto op=step.at("op").get<std::string>();
+    auto& c=context();
+    if (op=="key") {
+        c.input.key(step.at("key").get<std::string>(),step.at("down"));
+    } else if (op=="mouse") {
+        c.input.move({step.at("x").get<float>(),step.at("y").get<float>()});
+        if (step.contains("button")) c.input.button(step.at("button").get<std::string>(),step.at("down"));
+        c.input.wheel+=step.value("wheel",0.f);
+    } else if (op=="tap") {
+        const auto key=step.at("key").get<std::string>();
+        c.input.key(key,true); tick(); context().input.key(key,false); tick();
+    } else if (op=="advance" || op=="step") {
+        const auto frames=count(step,"frames");
+        if (!paused_ || op=="step") for (int i=0;i<frames && running_;++i) tick();
+    } else if (op=="reset" || op=="reload") {
+        reset();
+    } else if (op=="scene") {
+        start(step.at("path").get<std::string>(),c.seed);
+    } else if (op=="pause") {
+        paused_=step.at("value").get<bool>();
+    } else if (op=="assert") {
+        Json result;
+        bool ok=compare(inspect(),step,result);
+        result["ok"]=ok;
+        report["assertions"].push_back(result);
+        if (!ok) {
+            report["ok"]=false;
+            report["errors"].push_back("assertion failed at frame "+std::to_string(c.frame)+" on "+step.at("path").get<std::string>());
+        }
+    } else if (op=="set") {
+        const auto name=step.at("path").get<std::string>();
+        if (name.starts_with("/state/")) c.state[Json::json_pointer(name.substr(6))]=step.at("value");
+        else if (name.starts_with("/config/")) c.config[Json::json_pointer(name.substr(7))]=step.at("value");
+        else throw std::invalid_argument("write only /state/ or /config/");
+    } else if (op=="snapshot") {
+        report["snapshots"].push_back({{"name",step.value("name","snapshot")},{"frame",c.frame},{"state",inspect()}});
+    } else if (op=="capture") {
+        const auto name=step.at("name").get<std::string>();
+        if (name.empty() || name.find_first_not_of("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz_-")!=std::string::npos)
+            throw std::invalid_argument("invalid capture name");
+        present(true);
+        auto png=live_->graphics->capture();
+        if (png.empty()) throw std::runtime_error("empty framebuffer capture");
+        Json item={{"frame",c.frame},{"name",name},{"bytes",png.size()}};
+#ifdef __EMSCRIPTEN__
+        item["dataUrl"]=dataUrl(png);
+#else
+        const auto file=output/(name+".png");
+        writeBytes(file,png);
+        item["file"]=utf8(file);
+#endif
+        report["captures"].push_back(std::move(item));
+    } else if (op=="benchmark") {
+        report["benchmark"]=benchmark(count(step,"frames"),step.contains("warmup")?count(step,"warmup"):0,
+                                      step.value("render",false));
+    } else throw std::invalid_argument("unsupported op: "+op);
+}
+Json Runtime::replay(const Json& script,const fs::path& output) {
+    Json report={{"version",version},{"ok",true},{"assertions",Json::array()},{"errors",Json::array()},
+                 {"snapshots",Json::array()},{"captures",Json::array()}};
+    size_t index=0;
+    logs_.clear(); errors_.clear(); warnings_.clear();
+    clock_.reset(); saves_.clearSandbox(); overlay_=false;
+    try {
+        std::optional<uint32_t> seed;
+        if (script.contains("seed")) seed=script.at("seed").get<uint32_t>();
+        start(script.value("scene",""),seed);
+        if (!script.at("steps").is_array()) throw std::invalid_argument("steps must be an array");
+        for (const auto& step:script.at("steps")) { apply(step,report,output); ++index; }
+    } catch (const std::exception& e) {
+        report["ok"]=false;
+        report["errors"].push_back("step "+std::to_string(index)+": "+e.what());
+    }
+    if (!errors_.empty()) {
+        report["ok"]=false;
+        for (const auto& msg:errors_) report["errors"].push_back(msg);
+    }
+    if (live_) report["final"]=inspect();
+    return report;
+}
+} // namespace ifscape

@@ -1,0 +1,62 @@
+#pragma once
+#include "graphics.hpp"
+#include "audio/audio.hpp"
+#include "physics/physics.hpp"
+#include "timing.hpp"
+#include <deque>
+
+namespace ifscape {
+struct Session {
+    explicit Session(const Paths& paths) : assets(paths), sound(assets), ctx(sound) {}
+    Assets assets;
+    Sound sound;
+    Context ctx;
+    Physics physics;
+    std::unique_ptr<Graphics> graphics;
+    std::unique_ptr<Game> game;
+    std::string scene;
+};
+
+class Runtime {
+public:
+    Runtime(Paths files,GraphicsFactory renderer,bool automated);
+    ~Runtime();
+    Runtime(const Runtime&) = delete;
+    Runtime& operator=(const Runtime&) = delete;
+    void start(std::string scene={},std::optional<uint32_t> seed=std::nullopt);
+    void reset();
+    void stop();
+    void tick();
+    void present(bool finish=false);
+    void realtime(double seconds);
+    bool active() const { return running_; }
+    void activateAudio();
+    void setViewport(int width,int height);
+    Vec2 pointer(Vec2 p) const;
+    Context& context() { return live_->ctx; }
+    const Context& context() const { return live_->ctx; }
+    Json inspect() const;
+    Json replay(const Json& script,const fs::path& output);
+    Json released() const;
+private:
+    Paths paths_;
+    GraphicsFactory renderer_;
+    std::unique_ptr<Session> live_;
+    Saves saves_;
+    FixedClock clock_;
+    bool running_ = false, paused_ = false, overlay_ = false, audioActive_ = false;
+    bool requestedReload_ = false;
+    std::string nextScene_;
+    std::deque<std::string> logs_, warnings_, errors_;
+    int width_{}, height_{};
+    double updateMs_{}, renderMs_{}, fps_{}, sampleSeconds_{};
+    uint64_t sampleFrames_{}, draws_{};
+    uint32_t generation_{};
+    void message(std::deque<std::string>& collection,std::string text);
+    void submit();
+    void animate();
+    Json benchmark(int frames,int warmup,bool render);
+    void apply(const Json& step,Json& report,const fs::path& output);
+    friend class Context;
+};
+} // namespace ifscape

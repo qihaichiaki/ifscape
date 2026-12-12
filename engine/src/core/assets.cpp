@@ -1,0 +1,153 @@
+#include "assets.hpp"
+#include <fstream>
+#include <stdexcept>
+#include <algorithm>
+#ifdef __EMSCRIPTEN__
+#include <emscripten.h>
+#endif
+
+namespace ifscape {
+namespace {
+uint64_t totalBytes{}, totalFiles{};
+bool safeName(std::string_view key) {
+    return !key.empty() && key.size()<=128 && std::all_of(key.begin(),key.end(),[](unsigned char c){
+        return (c>='a' && c<='z') || (c>='A' && c<='Z') || (c>='0' && c<='9') || c=='_' || c=='-';
+    });
+}
+void checkKey(const std::string& key) {
+    if (!safeName(key)) throw std::invalid_argument("invalid storage key: "+key);
+}
+Json parse(const Bytes& data,std::string_view path) {
+    try { return Json::parse(data.begin(),data.end()); }
+    catch (const Json::exception& e) { throw std::runtime_error(std::string(path)+": "+e.what()); }
+}
+} // namespace
+
+std::string utf8(const fs::path& path) {
+    const auto s = path.u8string();
+    return {reinterpret_cast<const char*>(s.data()),s.size()};
+}
+fs::path pathFromUtf8(std::string_view value) {
+    std::u8string text(value.begin(),value.end());
+    return fs::path(text);
+}
+Bytes readBytes(const fs::path& path) {
+    std::ifstream input(path,std::ios::binary|std::ios::ate);
+    if (!input) throw std::runtime_error("cannot open " + utf8(path));
+    const auto size = input.tellg();
+    if (size<0 || size>std::streamoff(512*1024*1024)) throw std::runtime_error("invalid asset size: "+utf8(path));
+    Bytes result(static_cast<size_t>(size));
+    input.seekg(0);
+    if (size && !input.read(reinterpret_cast<char*>(result.data()),size))
+        throw std::runtime_error("incomplete read: " + utf8(path));
+    return result;
+}
+Json readJsonFile(const fs::path& path) { return parse(readBytes(path),utf8(path)); }
+void writeBytes(const fs::path& path,std::span<const uint8_t> bytes) {
+    if (path.has_parent_path()) fs::create_directories(path.parent_path());
+    std::ofstream output(path,std::ios::binary|std::ios::trunc);
+    output.write(reinterpret_cast<const char*>(bytes.data()),std::streamsize(bytes.size()));
+    output.close();
+    if (!output) throw std::runtime_error("cannot write " + utf8(path));
+}
+void writeJsonFile(const fs::path& path,const Json& value) {
+    const auto text = value.dump(2)+"\n";
+    writeBytes(path,{reinterpret_cast<const uint8_t*>(text.data()),text.size()});
+}
+fs::path Paths::resolve(std::string_view relative) const {
+    if (relative.empty() || relative[0]=='/' || relative.find_first_of(":\\")!=std::string_view::npos ||
+        relative.find('\0')!=std::string_view::npos)
+        throw std::invalid_argument("expected relative resource path: "+std::string(relative));
+    auto path = pathFromUtf8(relative);
+    for (const auto& component : path) if (component==".." || component==".")
+        throw std::invalid_argument("invalid resource path: "+std::string(relative));
+    fs::path root = data;
+    if (!engine.empty() && relative.starts_with("engine/shaders/")) {
+        root = engine; path = pathFromUtf8(relative.substr(7));
+    } else if (!project.empty() && !relative.starts_with("engine/")) root = project;
+    const auto file = root/path;
+#ifndef __EMSCRIPTEN__
+    const auto base = fs::weakly_canonical(root);
+    const auto resolved = fs::weakly_canonical(file);
+    const auto rel = resolved.lexically_relative(base);
+    if (rel.empty() || *rel.begin()=="..") throw std::invalid_argument("resource outside root: "+utf8(file));
+#endif
+    return file;
+}
+
+Assets::Assets(Paths paths) : paths_(std::move(paths)) {}
+Assets::~Assets() { clear(); }
+void Assets::clear() {
+    totalBytes -= size_; totalFiles -= cache_.size();
+    cache_.clear(); size_ = hits_ = 0;
+}
+uint64_t Assets::liveBytes() { return totalBytes; }
+uint64_t Assets::liveFiles() { return totalFiles; }
+const Bytes& Assets::bytes(const std::string& name) {
+    const auto found = cache_.find(name);
+    if (found!=cache_.end()) { ++hits_; return found->second; }
+    auto data = readBytes(paths_.resolve(name));
+    const auto& value = cache_.emplace(name,std::move(data)).first->second;
+    size_ += value.size(); totalBytes += value.size(); ++totalFiles;
+    return value;
+}
+std::string Assets::text(const std::string& name) {
+    const auto& data = bytes(name);
+    return {data.begin(),data.end()};
+}
+Json Assets::json(const std::string& name) { return parse(bytes(name),name); }
+Json Assets::stats() const {
+    Json files = Json::object();
+    for (const auto& [name,data] : cache_) files[name] = data.size();
+    return {{"count",cache_.size()},{"bytes",size_},{"hits",hits_},{"files",std::move(files)}};
+}
+
+void Saves::configure(fs::path root,std::string project) {
+    checkKey(project);
+    if (project_!=project) memory_.clear();
+    folder_ = std::move(root)/project;
+    project_ = std::move(project);
+}
+void Saves::clearSandbox() { memory_.clear(); }
+Json Saves::load(const std::string& key,Json fallback) const {
+    checkKey(key);
+    if (sandbox_) {
+        const auto it = memory_.find(key);
+        return it==memory_.end() ? fallback : it->second;
+    }
+#ifdef __EMSCRIPTEN__
+    const std::string id = "ifscape:"+project_+":"+key;
+    char* data = reinterpret_cast<char*>(EM_ASM_PTR({
+        try {
+            const value = localStorage.getItem(UTF8ToString($0));
+            return value===null ? 0 : stringToNewUTF8(value);
+        } catch (e) { return 0; }
+    },id.c_str()));
+    if (!data) return fallback;
+    std::string value(data); free(data);
+    auto decoded = Json::parse(value,nullptr,false);
+    return decoded.is_discarded() ? fallback : decoded;
+#else
+    const auto file = folder_/("save-"+key+".json");
+    return fs::is_regular_file(file) ? readJsonFile(file) : fallback;
+#endif
+}
+void Saves::save(const std::string& key,const Json& value) {
+    checkKey(key);
+    if (sandbox_) { memory_[key]=value; return; }
+#ifdef __EMSCRIPTEN__
+    const std::string id = "ifscape:"+project_+":"+key;
+    const auto payload = value.dump();
+    const int written = EM_ASM_INT({
+        try { localStorage.setItem(UTF8ToString($0),UTF8ToString($1)); return 1; }
+        catch(e) { return 0; }
+    },id.c_str(),payload.c_str());
+    if (!written) throw std::runtime_error("browser storage unavailable");
+#else
+    const auto file = folder_/("save-"+key+".json");
+    auto pending = file; pending += ".new";
+    writeJsonFile(pending,value);
+    fs::rename(pending,file);
+#endif
+}
+} // namespace ifscape

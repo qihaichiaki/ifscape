@@ -1,10 +1,17 @@
+set(CMAKE_POLICY_VERSION_MINIMUM 3.10)
 set(BOX2D_BUILD_UNIT_TESTS OFF CACHE BOOL "" FORCE)
 set(BOX2D_BUILD_TESTBED OFF CACHE BOOL "" FORCE)
 add_subdirectory(third_party/box2d EXCLUDE_FROM_ALL)
 add_subdirectory(third_party/reactphysics3d EXCLUDE_FROM_ALL)
 set_target_properties(box2d reactphysics3d PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 10)
 set_property(TARGET box2d reactphysics3d PROPERTY SYSTEM TRUE)
+add_library(ifscape_audio STATIC engine/src/audio/miniaudio.c)
+target_include_directories(ifscape_audio PRIVATE third_party/include)
 add_library(ifscape_core STATIC
+  engine/src/audio/audio.cpp
+  engine/src/core/assets.cpp
+  engine/src/core/runtime.cpp
+  engine/src/core/replay.cpp
   engine/src/core/world.cpp
   engine/src/core/interaction.cpp
   engine/src/physics/physics.cpp
@@ -14,14 +21,35 @@ add_library(ifscape_core STATIC
 target_include_directories(ifscape_core PUBLIC engine/include PRIVATE engine/src)
 target_include_directories(ifscape_core SYSTEM PUBLIC third_party/glm third_party/include)
 target_compile_features(ifscape_core PUBLIC cxx_std_20)
-target_link_libraries(ifscape_core PRIVATE box2d reactphysics3d)
+if(MSVC)
+  target_precompile_headers(ifscape_core PRIVATE <ifscape/ifscape.hpp>)
+endif()
+target_link_libraries(ifscape_core PRIVATE box2d reactphysics3d ifscape_audio)
 if(MSVC)
   target_compile_options(ifscape_core PRIVATE /W4 /permissive- /bigobj /wd4244 /wd4267)
 endif()
 if(IFSCAPE_TESTS)
   enable_testing()
   add_executable(core_tests tests/core_tests.cpp)
+  target_compile_definitions(core_tests PRIVATE TEST_OUTPUT="${CMAKE_CURRENT_BINARY_DIR}/test-output")
   target_link_libraries(core_tests PRIVATE ifscape_core)
   target_include_directories(core_tests PRIVATE engine/src)
   add_test(NAME core COMMAND core_tests)
+endif()
+
+if(IFSCAPE_PROJECT)
+  file(READ "${IFSCAPE_PROJECT}/game.json" IFSCAPE_MANIFEST)
+  string(JSON IFSCAPE_ID GET "${IFSCAPE_MANIFEST}" id)
+  file(GLOB_RECURSE GAME_SOURCES CONFIGURE_DEPENDS "${IFSCAPE_PROJECT}/src/*.cpp")
+  if(NOT GAME_SOURCES)
+    message(FATAL_ERROR "No C++ files under ${IFSCAPE_PROJECT}/src")
+  endif()
+  add_library(ifscape_game OBJECT ${GAME_SOURCES})
+  target_link_libraries(ifscape_game PUBLIC ifscape_core)
+  target_include_directories(ifscape_game PRIVATE "${IFSCAPE_PROJECT}/src")
+  if(NOT EMSCRIPTEN)
+    add_executable(ifscape_sim EXCLUDE_FROM_ALL engine/src/platform/simulation.cpp)
+    target_include_directories(ifscape_sim PRIVATE engine/src)
+    target_link_libraries(ifscape_sim PRIVATE ifscape_game)
+  endif()
 endif()
