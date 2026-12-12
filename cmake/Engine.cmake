@@ -32,6 +32,10 @@ add_library(ifscape_render STATIC
   engine/src/render/images.cpp
   engine/src/render/canvas.cpp
   engine/src/render/renderer.cpp
+  engine/src/render/animation.cpp
+  engine/src/render/gltf.cpp
+  engine/src/render/primitives.cpp
+  engine/src/render/stage.cpp
 )
 target_include_directories(ifscape_render PRIVATE engine/src)
 target_link_libraries(ifscape_render PUBLIC ifscape_core ifscape_platform PRIVATE ifscape_codecs)

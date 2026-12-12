@@ -1,0 +1,80 @@
+#include "model.hpp"
+#include <glm/gtc/matrix_transform.hpp>
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+namespace ifscape::render {
+namespace {
+glm::quat quat(Vec4 q) { return glm::normalize(glm::quat(q.w,q.x,q.y,q.z)); }
+} // namespace
+Mat4 Node::local() const {
+    if (baked) return matrix;
+    return glm::translate(Mat4(1),translation)*glm::mat4_cast(rotation)*glm::scale(Mat4(1),scale);
+}
+Vec4 Track::sample(float time) const {
+    const auto stride=curve==Cubic?3u:1u;
+    const auto value=[&](size_t k){return values[k*stride+stride/2];};
+    const auto found=std::upper_bound(times.begin(),times.end(),time);
+    if (found==times.begin()) return value(0);
+    const auto k=size_t(found-times.begin())-1;
+    if (found==times.end() || curve==Step) return value(k);
+    const float delta=times[k+1]-times[k];
+    const float t=delta>0?(time-times[k])/delta:0;
+    const Vec4 a=value(k), b=value(k+1);
+    if (curve==Cubic) {
+        const float t2=t*t,t3=t2*t;
+        const Vec4 result=(2*t3-3*t2+1)*a+(t3-2*t2+t)*delta*values[k*3+2]+
+                          (-2*t3+3*t2)*b+(t3-t2)*delta*values[(k+1)*3];
+        return channel==Rotation?glm::normalize(result):result;
+    }
+    if (channel!=Rotation) return glm::mix(a,b,t);
+    const auto q=glm::slerp(quat(a),quat(b),t);
+    return {q.x,q.y,q.z,q.w};
+}
+Pose Model::evaluate(const Mesh& mesh) const {
+    std::vector<Node> local=nodes;
+    if (!mesh.animation.empty()) {
+        const auto found=clips.find(mesh.animation);
+        if (found==clips.end()) throw std::runtime_error(mesh.model+": unknown animation "+mesh.animation);
+        const auto& clip=found->second;
+        float time=std::clamp(mesh.time,0.f,clip.duration);
+        if (mesh.loop && clip.duration>0) {
+            time=std::fmod(mesh.time,clip.duration);
+            if (time<0) time+=clip.duration;
+        }
+        for (const Track& track:clip.tracks) {
+            Node& n=local.at(track.node);
+            const auto v=track.sample(time);
+            switch (track.channel) {
+            case Track::Translation: n.translation=Vec3(v); break;
+            case Track::Scale: n.scale=Vec3(v); break;
+            case Track::Rotation: n.rotation=quat(v); break;
+            }
+        }
+    }
+    Pose pose;
+    pose.matrices.resize(nodes.size());
+    std::vector<uint8_t> status(nodes.size());
+    const auto visit=[&](const auto& self,size_t i)->void {
+        if (status.at(i)==2) return;
+        if (status[i]==1) throw std::runtime_error("cyclic glTF transform");
+        status[i]=1;
+        const auto& n=local[i];
+        pose.matrices[i]=n.local();
+        if (n.parent>=0) {
+            self(self,size_t(n.parent));
+            pose.matrices[i]=pose.matrices[n.parent]*pose.matrices[i];
+        }
+        status[i]=2;
+    };
+    for (size_t i=0;i<local.size();++i) visit(visit,i);
+    for (const auto& skin:skins) {
+        auto& palette=pose.palettes.emplace_back();
+        palette.reserve(skin.nodes.size());
+        for (size_t j=0;j<skin.nodes.size();++j)
+            palette.push_back(pose.matrices[skin.nodes[j]]*skin.inverseBind[j]);
+    }
+    return pose;
+}
+} // namespace ifscape::render

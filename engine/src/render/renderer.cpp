@@ -1,11 +1,12 @@
 #include "canvas.hpp"
+#include "stage.hpp"
 #include <stdexcept>
 
 namespace ifscape::render {
 namespace {
 class Renderer final : public Graphics {
 public:
-    explicit Renderer(Assets& assets) : textures_(assets),canvas_(assets,textures_) {}
+    explicit Renderer(Assets& assets) : assets_(assets),textures_(assets),canvas_(assets,textures_) {}
     ~Renderer() override { glUseProgram(0); glBindVertexArray(0); }
     void prepare(const Context& c,const Json& preload) override {
         for (const auto& item:preload) {
@@ -14,6 +15,7 @@ public:
                 textures_.get(path);
         }
         for (const auto& [id,e]:c.world.entities()) if (e.sprite) textures_.get(e.sprite->texture);
+        ensureStage(c.world);
         checkGL("renderer initialization");
     }
     void draw(const Context& c,int w,int h,bool finish) override {
@@ -23,23 +25,38 @@ public:
         glDepthMask(GL_TRUE);
         glClearColor(.017f,.024f,.038f,1);
         glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
-        const Viewport v=Viewport::fit(w,h,c.width,c.height);
-        glViewport(v.x,h-v.y-v.height,v.width,v.height);
-        calls_=canvas_.draw(c);
+        auto v=Viewport::fit(w,h,c.width,c.height);
+        v.y=h-v.y-v.height;
+        glViewport(v.x,v.y,v.width,v.height);
+        ensureStage(c.world);
+        calls_=stage_?stage_->draw(c,v):0;
+        calls_+=canvas_.draw(c);
         if (finish) glFinish();
         checkGL("draw frame");
     }
     Bytes capture() const override { return readPng(width_,height_); }
     Json stats() const override {
-        return {{"renderer",reinterpret_cast<const char*>(glGetString(GL_RENDERER))},
+        Json result={{"renderer",reinterpret_cast<const char*>(glGetString(GL_RENDERER))},
                 {"version",reinterpret_cast<const char*>(glGetString(GL_VERSION))},
                 {"textures",textures_.count()},{"textureBytesEstimate",textures_.bytes()},
                 {"objects",liveObjects},{"glyphs",canvas_.glyphCount()}};
+        if (stage_) result["stage"]=stage_->stats();
+        return result;
     }
     int drawCalls() const override { return calls_; }
 private:
+    void ensureStage(const World& world) {
+        if (stage_) return;
+        for (const auto& [id,e]:world.entities()) if (e.mesh) {
+            stage_=std::make_unique<Stage>(assets_,textures_);
+            stage_->prepare(world);
+            return;
+        }
+    }
+    Assets& assets_;
     Textures textures_;
     Canvas canvas_;
+    std::unique_ptr<Stage> stage_;
     int width_{},height_{},calls_{};
 };
 } // namespace

@@ -69,7 +69,7 @@
     };
     const input=(kind,key='',a=0,b=0,c=0)=>Module.ccall('ifscape_input',null,['number','string','number','number','number'],[kind,key,a,b,c]);
     function key(e) {
-      if (e.metaKey || (e.ctrlKey && e.code!=='ControlLeft' && e.code!=='ControlRight')) return;
+      if (e.type==='keydown' && (e.metaKey || (e.ctrlKey && e.code!=='ControlLeft' && e.code!=='ControlRight'))) return;
       let name=keyMap[e.code];
       if (/^(Key[A-Z]|Digit[0-9])$/.test(e.code)) name=e.code.slice(-1);
       if (/^F([1-9]|10|12)$/.test(e.code)) name=e.code;
@@ -77,20 +77,26 @@
       e.preventDefault();
       if (!e.repeat) input(0,name,e.type==='keydown'?1:0);
     }
+    let buttons=0;
+    function clearInput() {buttons=0;input(2);}
     function pointer(e) {
       if (!e.isPrimary) return;
+      if (e.type==='pointercancel') {clearInput();return;}
       const box=canvas.getBoundingClientRect();
       const x=(e.clientX-box.left)*canvas.width/box.width,y=(e.clientY-box.top)*canvas.height/box.height;
-      const down=e.type==='pointerdown';
-      if (down) { canvas.focus({preventScroll:true}); canvas.setPointerCapture(e.pointerId); }
-      const label=e.type==='pointermove'?'':(['LEFT','MIDDLE','RIGHT'][e.button]||'');
-      if (e.type==='pointercancel') input(2);
-      else input(1,label,x,y,down?1:0);
+      if (e.type==='pointerdown') { canvas.focus({preventScroll:true}); canvas.setPointerCapture(e.pointerId); }
+      // Pointer Events deliver additional buttons as moves during an existing drag.
+      const changed=(buttons^e.buttons)&7;
+      if (!changed) input(1,'',x,y,0);
+      for (const [mask,label] of [[1,'LEFT'],[2,'RIGHT'],[4,'MIDDLE']]) {
+        if (changed&mask) input(1,label,x,y,(e.buttons&mask)?1:0);
+      }
+      buttons=e.buttons&7;
     }
     for (const k of ['keydown','keyup']) addEventListener(k,key);
     for (const k of ['pointermove','pointerdown','pointerup','pointercancel']) canvas.addEventListener(k,pointer);
     canvas.addEventListener('wheel',e=>{e.preventDefault();input(3,'',-e.deltaY/100);},{passive:false});
-    addEventListener('blur',()=>input(2));
+    addEventListener('blur',clearInput);
     loader.hidden=true; canvas.focus({preventScroll:true});
   }
   var Module={
