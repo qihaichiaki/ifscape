@@ -118,6 +118,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("work", type=Path)
     parser.add_argument("--report", type=Path)
+    parser.add_argument("--screens", type=Path, help="keep verified renderer PNGs beside the report")
     args = parser.parse_args()
     work = args.work.resolve()
     project = Project.load(str(work / "showroom"))
@@ -140,6 +141,16 @@ def main():
     with host.browser(work / "web/bin") as player:
         results["web"]["reload"] = reloads(player, windows / "data")
     results["web"]["afterReload"] = player.released
+    if args.screens:
+        for platform, result in results.items():
+            target = args.screens / platform
+            target.mkdir(parents=True, exist_ok=True)
+            for mode, digest in result["hashes"].items():
+                source = work / "captures" / platform / (mode + ".png")
+                saved = target / source.name
+                if source.resolve() != saved.resolve():
+                    shutil.copyfile(source, saved)
+                require(hashlib.sha256(saved.read_bytes()).hexdigest() == digest, saved.name)
     summary = {"ok": True, "platforms": results, "crossPlatform": cross}
     write_json(args.report or work / "report.json", summary)
     print("Cross-platform rendering, input after failed reloads and resource release passed.")
