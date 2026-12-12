@@ -1,0 +1,13 @@
+<!DOCTYPE html>
+<html lang="zh-CN"><meta charset="UTF-8">
+<title>Ifscape · 平台探针</title>
+<canvas id="canvas" width="96" height="64"></canvas>
+<pre id="result"></pre>
+<script>
+var Module = {canvas:document.querySelector('canvas'),print:line=>{
+  document.querySelector('#result').textContent=line;
+  window.probeResult=JSON.parse(line);
+}};
+</script>
+<script src="probe.js"></script>
+</html>
