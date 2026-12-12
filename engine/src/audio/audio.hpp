@@ -6,7 +6,7 @@
 namespace ifscape {
 class Sound final : public Audio {
 public:
-    explicit Sound(Assets& assets);
+    explicit Sound(Assets& assets, const Sound* reuse=nullptr);
     ~Sound() override;
     Sound(const Sound&) = delete;
     Sound& operator=(const Sound&) = delete;
@@ -17,12 +17,17 @@ public:
     void stopMusic() override;
     void volume(float master) override;
     bool activate(bool silentMonitor=false);
+    void transferDevice(Sound& previous);
+    static size_t liveDecodedBytes();
     Json stats() const;
     void mix(float* stereo,size_t frames);
     static constexpr int rate = 48000;
 private:
     struct Device;
-    struct Clip { std::vector<float> pcm; };
+    struct Clip {
+        std::shared_ptr<const float[]> pcm;
+        size_t samples;
+    };
     struct Voice {
         const Clip* clip{};
         size_t cursor{};

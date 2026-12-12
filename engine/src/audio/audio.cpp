@@ -9,6 +9,7 @@
 
 namespace ifscape {
 namespace {
+size_t livePcm{};
 float clamp(float x) { return std::clamp(x,0.f,1.f); }
 #ifdef __EMSCRIPTEN__
 // Web Audio schedules whole clips independently of browser rendering cadence.
@@ -70,10 +71,6 @@ EM_JS(void, audioStart, (uintptr_t id, const float* pcm, int frames, int rate,
     source.connect(volume).connect(panner).connect(m.gain);
     source.start();
 });
-#else
-void mixerCallback(ma_device* device,void* out,const void*,ma_uint32 frames) {
-    static_cast<Sound*>(device->pUserData)->mix(static_cast<float*>(out),frames);
-}
 #endif
 } // namespace
 
@@ -84,10 +81,23 @@ struct Sound::Device {
 #else
     ma_device device{};
     bool ready = false;
+    Sound* target{};
+    std::mutex binding;
+    static void callback(ma_device* device,void* out,const void*,ma_uint32 frames) {
+        auto& self=*static_cast<Device*>(device->pUserData);
+        const std::lock_guard guard(self.binding);
+        self.target->mix(static_cast<float*>(out),frames);
+    }
     ~Device() { if (ready) ma_device_uninit(&device); }
 #endif
 };
-Sound::Sound(Assets& assets) : assets_(assets) {}
+Sound::Sound(Assets& assets,const Sound* reuse) : assets_(assets) {
+    if (reuse) {
+        clips_=reuse->clips_;
+        decodedBytes_=reuse->decodedBytes_;
+    }
+}
+size_t Sound::liveDecodedBytes() { return livePcm; }
 Sound::~Sound() {
     // The native callback must join before voices or their samples disappear.
     output_.reset();
@@ -98,13 +108,30 @@ void Sound::preload(const std::string& file) {
     ma_decoder_config conf = ma_decoder_config_init(ma_format_f32,2,rate);
     ma_uint64 frames = 0;
     void* pcm = nullptr;
-    if (ma_decode_memory(raw.data(),raw.size(),&conf,&frames,&pcm)!=MA_SUCCESS || !pcm || !frames)
+    if (ma_decode_memory(raw.data(),raw.size(),&conf,&frames,&pcm)!=MA_SUCCESS || !pcm || !frames) {
+        if (pcm) ma_free(pcm,nullptr);
         throw std::runtime_error("cannot decode WAV: "+file);
-    std::unique_ptr<float,void(*)(float*)> samples(static_cast<float*>(pcm),[](float* p){ ma_free(p,nullptr); });
-    Clip clip;
-    clip.pcm.assign(samples.get(),samples.get()+frames*2);
-    decodedBytes_ += clip.pcm.size()*sizeof(float);
+    }
+    const size_t count=size_t(frames)*2, bytes=count*sizeof(float);
+    livePcm+=bytes;
+    Clip clip{std::shared_ptr<const float[]>(static_cast<float*>(pcm),[bytes](float* p){
+        ma_free(p,nullptr);
+        livePcm-=bytes;
+    }),count};
     clips_.emplace(file,std::move(clip));
+    decodedBytes_+=bytes;
+}
+void Sound::transferDevice(Sound& previous) {
+#ifndef __EMSCRIPTEN__
+    if (!previous.output_) return;
+    auto& device=*previous.output_;
+    const std::lock_guard guard(device.binding);
+    silentMonitor_=previous.silentMonitor_;
+    device.target=this;
+    output_=std::move(previous.output_);
+#else
+    (void)previous; // Web Audio shares one AudioContext, with separate per-session voices.
+#endif
 }
 bool Sound::activate(bool silentMonitor) {
 #ifdef __EMSCRIPTEN__
@@ -115,8 +142,8 @@ bool Sound::activate(bool silentMonitor) {
     output_->id = id;
     audioVolume(id,master_);
     if (music_.clip) {
-        const auto& data = music_.clip->pcm;
-        audioStart(id,data.data(),int(data.size()/2),rate,music_.left,0,1,music_.loop);
+        const auto& clip = *music_.clip;
+        audioStart(id,clip.pcm.get(),int(clip.samples/2),rate,music_.left,0,1,music_.loop);
     }
 #else
     if (output_) return true;
@@ -126,8 +153,9 @@ bool Sound::activate(bool silentMonitor) {
     cfg.playback.format = ma_format_f32;
     cfg.playback.channels = 2;
     cfg.sampleRate = rate;
-    cfg.pUserData = this;
-    cfg.dataCallback = mixerCallback;
+    dev->target=this;
+    cfg.pUserData = dev.get();
+    cfg.dataCallback = Device::callback;
     if (ma_device_init(nullptr,&cfg,&dev->device)!=MA_SUCCESS) return false;
     dev->ready = true;
     if (ma_device_start(&dev->device)!=MA_SUCCESS) return false;
@@ -140,7 +168,7 @@ void Sound::play(const std::string& file,float gain,float pan) {
     const auto& clip = clips_.at(file);
     gain = clamp(gain); pan = std::clamp(pan,-1.f,1.f);
 #ifdef __EMSCRIPTEN__
-    if (output_) audioStart(output_->id,clip.pcm.data(),int(clip.pcm.size()/2),rate,gain,pan,0,0);
+    if (output_) audioStart(output_->id,clip.pcm.get(),int(clip.samples/2),rate,gain,pan,0,0);
 #endif
     const std::lock_guard guard(lock_);
     effects_[next_++ % effects_.size()] = {&clip,0,gain*clamp(1-pan),gain*clamp(1+pan),false};
@@ -155,7 +183,7 @@ void Sound::music(const std::string& file,float gain,bool loop) {
     const auto& clip = clips_.at(file);
     gain = clamp(gain);
 #ifdef __EMSCRIPTEN__
-    if (output_) audioStart(output_->id,clip.pcm.data(),int(clip.pcm.size()/2),rate,gain,0,1,loop);
+    if (output_) audioStart(output_->id,clip.pcm.get(),int(clip.samples/2),rate,gain,0,1,loop);
 #endif
     const std::lock_guard guard(lock_);
     song_ = file;
@@ -180,11 +208,11 @@ void Sound::mix(float* out,size_t frames) {
     const std::lock_guard guard(lock_);
     auto append = [=](Voice& v) {
         if (!v.clip) return;
-        const auto& samples = v.clip->pcm;
+        const auto* samples = v.clip->pcm.get();
         for (size_t i=0;i<frames*2;i+=2) {
             out[i] += samples[v.cursor++]*v.left;
             out[i+1] += samples[v.cursor++]*v.right;
-            if (v.cursor==samples.size()) {
+            if (v.cursor==v.clip->samples) {
                 if (!v.loop) { v.clip=nullptr; return; }
                 v.cursor=0;
             }

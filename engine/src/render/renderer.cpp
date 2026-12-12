@@ -16,7 +16,8 @@ public:
         }
         for (const auto& [id,e]:c.world.entities()) if (e.sprite) textures_.get(e.sprite->texture);
         for (const auto& cmd:c.ui.commands()) if (cmd.kind==UI::Command::Image) textures_.get(cmd.content);
-        ensureStage(c.world);
+        if (stage_) stage_->prepare(c.world);
+        else ensureStage(c.world);
         checkGL("renderer initialization");
     }
     void draw(const Context& c,int w,int h,bool finish) override {

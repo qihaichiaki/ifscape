@@ -72,7 +72,7 @@ EMSCRIPTEN_KEEPALIVE const char* ifscape_run(const char* script) {
         auto released=runtime->released();
         released["gpuObjects"]=render::liveObjects;
         report["released"]=released;
-        if (render::liveObjects || Assets::liveFiles()) {
+        if (render::liveObjects || Assets::liveFiles() || Sound::liveDecodedBytes()) {
             report["ok"]=false;
             report["errors"].push_back("resources retained after stop");
         }

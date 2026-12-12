@@ -66,8 +66,10 @@ std::string keyName(int key) {
 class Window {
 public:
     GLFWwindow* handle{};
+    HANDLE frameTimer{};
     bool initialized=false;
     ~Window() {
+        if (frameTimer) CloseHandle(frameTimer);
         if (handle) glfwDestroyWindow(handle);
         if (initialized) glfwTerminate();
     }
@@ -117,9 +119,14 @@ public:
         glfwSetFramebufferSizeCallback(w,[](GLFWwindow* window,int fw,int fh){app(window).setViewport(fw,fh);});
         int fw,fh; glfwGetFramebufferSize(w,&fw,&fh); runtime.setViewport(fw,fh);
         if (!hidden) glfwShowWindow(w);
+        // A hidden window cannot rely on vsync. Use a process-local timer,
+        // without changing the system timer resolution.
+        if (hidden) frameTimer=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                                     TIMER_MODIFY_STATE|SYNCHRONIZE);
         runtime.activateAudio(hidden);
         live.ready();
         double last=glfwGetTime();
+        double deadline=last;
         while (!glfwWindowShouldClose(w) && runtime.active()) {
             glfwPollEvents();
             live.poll(runtime);
@@ -134,8 +141,14 @@ public:
             last=now;
             glfwSwapBuffers(w);
             if (hidden) {
-                const double spare=FixedClock::period-(glfwGetTime()-now);
-                if (spare>0) glfwWaitEventsTimeout(spare);
+                deadline=std::max(deadline+FixedClock::period,now);
+                const double spare=deadline-glfwGetTime();
+                if (spare<=0) continue;
+                LARGE_INTEGER interval;
+                interval.QuadPart=-std::max<LONGLONG>(1,LONGLONG(spare*10000000));
+                if (frameTimer && SetWaitableTimer(frameTimer,&interval,0,nullptr,nullptr,FALSE))
+                    WaitForSingleObject(frameTimer,100);
+                else glfwWaitEventsTimeout(spare);
             }
         }
     }
@@ -158,7 +171,7 @@ int launch(const Args& args) {
         auto released=runtime.released();
         released["gpuObjects"]=render::liveObjects;
         result["released"]=released;
-        if (render::liveObjects || Assets::liveFiles()) {
+        if (render::liveObjects || Assets::liveFiles() || Sound::liveDecodedBytes()) {
             result["ok"]=false; result["errors"].push_back("resources retained after stop");
         }
         if (!args.report.empty()) writeJsonFile(args.report,result);

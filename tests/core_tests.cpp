@@ -115,6 +115,10 @@ void assetTests() {
         audio.mix(data,8);
         check(data[1]>data[0] && data[8]==0,"spatial playback and stop");
         check(audio.stats().at("clips")==1,"sample reuse");
+        const auto decoded=Sound::liveDecodedBytes();
+        Sound next(assets,&audio);
+        next.music("ping.wav",1,true); next.mix(data,8);
+        check(decoded>0 && Sound::liveDecodedBytes()==decoded && data[0]>0,"share immutable PCM on restart");
         rejects([&]{ audio.preload("map.json"); },"decode diagnostics");
         Context ctx(audio);
         ctx.reseed(123); float r=ctx.random(); ctx.reseed(123);
@@ -124,7 +128,7 @@ void assetTests() {
         check(glm::length(Vec2(ctx.project(ctx.world.camera3d.target))-Vec2(640,360))<.01f,"camera projection");
         ctx.post("ping",5); check(ctx.events.at(0).data==5,"event payload");
     }
-    check(Assets::liveBytes()==before && Assets::liveFiles()==0,"release");
+    check(Assets::liveBytes()==before && Assets::liveFiles()==0 && Sound::liveDecodedBytes()==0,"release");
 }
 void runtimeTests() {
     auto base=pathFromUtf8(TEST_OUTPUT)/"game";
@@ -177,12 +181,14 @@ void runtimeTests() {
     check(app.context().load("slot")==7,"failed start cannot overwrite saves");
     scene["name"]="writing"; writeJsonFile(file,scene);
     app.reset();
+    check(app.context().world.name=="edited" && app.context().load("slot")==7,"reset uses approved data");
+    app.start("scenes/demo.json");
     check(app.context().load("slot")==11 && app.context().state["preview"]==11,"startup save commit");
     check(app.inspect()["paused"]==true,"reload keeps debug pause");
     app.tick();
     check(app.active() && app.context().frame==1 && app.context().world.name=="writing","stop isolated from successor");
     writeJsonFile(base/"game.json",{{"width",320},{"height",180},{"id","other"},{"scene","second.json"}});
-    rejects([&]{ app.reset(); },"project id cannot change while playing");
+    rejects([&]{ app.start(); },"project id cannot change while playing");
     check(app.context().load("slot")==11,"project id rollback");
     app.stop(); check(app.released()["liveFiles"]==0,"session teardown");
 }

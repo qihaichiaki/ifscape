@@ -92,8 +92,10 @@ void Runtime::apply(const Json& step,Json& report,const fs::path& output) {
     } else if (op=="advance" || op=="step") {
         const auto frames=count(step,"frames");
         if (!paused_ || op=="step") for (int i=0;i<frames && active();++i) tick();
-    } else if (op=="reset" || op=="reload") {
+    } else if (op=="reset") {
         reset();
+    } else if (op=="reload") {
+        start(live_->scene,c.seed);
     } else if (op=="scene") {
         start(step.at("path").get<std::string>(),c.seed);
     } else if (op=="pause") {

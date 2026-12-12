@@ -7,12 +7,15 @@
 
 namespace ifscape {
 struct Session {
-    explicit Session(const Paths& paths) : assets(paths), sound(assets), ctx(sound) {}
-    Assets assets;
+    Session(const Paths& paths,const Session* reuse)
+        : assets(reuse?reuse->assets:std::make_shared<Assets>(paths)),
+          sound(*assets,reuse?&reuse->sound:nullptr), ctx(sound),
+          graphics(reuse?reuse->graphics:nullptr) {}
+    std::shared_ptr<Assets> assets;
     Sound sound;
     Context ctx;
     Physics physics;
-    std::unique_ptr<Graphics> graphics;
+    std::shared_ptr<Graphics> graphics;
     std::unique_ptr<Game> game;
     std::string project,scene,nextScene;
     bool reload = false, quit = false, starting = true;
@@ -55,6 +58,7 @@ private:
     double updateMs_{}, renderMs_{}, fps_{}, sampleSeconds_{};
     uint64_t sampleFrames_{}, draws_{};
     uint32_t generation_{};
+    void replace(std::string scene,std::optional<uint32_t> seed,const Session* reuse);
     void message(std::deque<std::string>& collection,std::string text);
     void submit();
     void animate();
