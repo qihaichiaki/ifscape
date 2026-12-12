@@ -1,0 +1,148 @@
+"""Top-level command behavior and replay report layout."""
+
+from __future__ import annotations
+
+from pathlib import Path
+import subprocess
+import sys
+import time
+import webbrowser
+
+from .package import package
+from .project import ROOT, Problem, Project, build, new_project, projects, write_json
+from .replay import compose, lookup, needs_render
+from .runner import execute
+from .validate import validate
+from .web import serve
+
+
+def _interactive(args, project: Project, binary: Path, emit):
+    if args.platform == "windows":
+        exe = binary / (project.id + ".exe")
+        command = [str(exe), "--project", str(project.path), "--engine", str(ROOT / "engine" / "assets")]
+        if args.detach:
+            player = subprocess.Popen(command, cwd=binary, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return {"executable": str(exe), "pid": player.pid}
+        result = subprocess.run(command, cwd=binary, stdout=sys.stderr)
+        return {"ok": result.returncode == 0, "executable": str(exe), "exitCode": result.returncode}
+    with serve(binary, args.port) as url:
+        opened = not args.no_open and webbrowser.open(url)
+        emit({"ok": True, "project": project.id, "platform": "web", "url": url,
+              "opened": bool(opened), "stop": "Ctrl+C"})
+        try:
+            if args.serve_seconds is not None:
+                time.sleep(args.serve_seconds)
+            else:
+                while True:
+                    time.sleep(60)
+        except KeyboardInterrupt:
+            pass
+    return None
+
+
+def _scripts(args, project):
+    if args.script:
+        files = [project.script(args.script)]
+    elif args.command == "test":
+        files = sorted((project.path / "tests").glob("*.json"))
+        if not files:
+            raise Problem("no_tests", "No tests/*.json files. Use --script to specify a replay.")
+    else:
+        files = [None]
+    programs = [(file, compose(project, args, file)) for file in files]
+    if args.headless and any(needs_render(script) for _, script in programs):
+        raise Problem("needs_render", "Capture and rendered benchmarks cannot use --headless.")
+    return programs
+
+
+def _summary(report, path: Path):
+    summary = {key: report[key] for key in ("ok", "script", "host", "elapsedMs", "captures", "benchmark", "errors",
+                                           "exitCode", "browser") if key in report}
+    summary["report"] = str(path)
+    summary["frame"] = (report.get("final") or {}).get("frame")
+    assertions = report.get("assertions") or []
+    summary["assertionCount"] = len(assertions)
+    if not report["ok"]:
+        summary["assertions"] = assertions
+    return summary
+
+
+def _automate(args, project, binary, programs):
+    root = ROOT / "reports" / "local" / project.id / args.platform
+    report = Path(args.report).expanduser().resolve() if args.report else root / f"{args.command}.json"
+    if report.suffix.lower() != ".json":
+        raise Problem("bad_report", "--report expects a .json filename")
+    out = Path(args.out).expanduser().resolve() if args.out else report.parent / args.command
+    screenshot = None
+    if args.command == "screenshot" and out.suffix.lower() == ".png":
+        screenshot, out = out, out.parent
+    is_suite = args.command == "test"
+    cases = []
+    details = {"command": args.command, "project": project.id, "platform": args.platform}
+    for file, script in programs:
+        result_path = report.parent / (report.stem + "-cases") / file.name if is_suite else report
+        if any(f in (report, result_path) for f, _ in programs):
+            raise Problem("overlap", "A report would overwrite its replay script. Choose a different --report.")
+        try:
+            data = execute(
+                project, args.platform, binary, script, out / file.stem if is_suite else out,
+                timeout=args.timeout, render=args.render, screenshot=screenshot,
+            )
+        except Problem as exc:
+            if not is_suite:
+                raise
+            data = {"ok": False, "errors": [str(exc)], "error": {"code": exc.code, **exc.details}}
+        data.update(details, script=str(file) if file else None)
+        write_json(result_path, data)
+        case = _summary(data, result_path)
+        if not is_suite:
+            if args.command == "inspect":
+                if args.select and data["ok"]:
+                    case["selected"] = {path: lookup(data["final"], path) for path in args.select}
+                else:
+                    case["final"] = data.get("final")
+            if args.command == "benchmark" and data["ok"] and not data.get("benchmark"):
+                raise Problem("no_benchmark", "The player did not return benchmark measurements.")
+            return case
+        cases.append(case)
+    passed = sum(c["ok"] for c in cases)
+    suite = {**details, "ok": passed == len(cases), "passed": passed, "failed": len(cases) - passed,
+             "cases": cases, "report": str(report)}
+    write_json(report, suite)
+    return suite
+
+
+def dispatch(args, emit):
+    if args.command == "new":
+        return new_project(args.target, args.template, args.id, args.title)
+    if args.command == "list":
+        return projects()
+    if args.project and args.directory:
+        raise Problem("usage", "Specify the project once, either as an argument or with --project.")
+    project = Project.load(args.project or args.directory)
+    if args.command == "validate":
+        return {"project": project.id, "path": str(project.path), **validate(project)}
+    interactive = args.command == "run" and not (args.script or args.frames is not None or args.headless
+                                                 or args.scene or args.seed is not None or args.settings)
+    if args.command == "run":
+        if args.detach and (not interactive or args.platform != "windows"):
+            raise Problem("usage", "--detach is for interactive Windows games.")
+        if (args.no_open or args.port or args.serve_seconds) and (not interactive or args.platform != "web"):
+            raise Problem("usage", "--no-open, --port and --serve-seconds are for interactive Web games.")
+        if interactive and (args.report or args.out):
+            raise Problem("usage", "Provide --frames or --script to run with --report or --out.")
+    programs = None
+    if args.command not in ("build", "package") and not interactive:
+        programs = _scripts(args, project)
+    directory = project.build_dir(args.platform, args.build_dir)
+    binary = build(project, args.platform, directory, clean=args.clean, no_build=args.no_build, quiet=args.json)
+    base = {"project": project.id, "platform": args.platform}
+    if args.command == "build":
+        return {**base, "buildDir": str(directory), "bin": str(binary)}
+    if args.command == "package":
+        return package(project, args.platform, binary, Path(args.dest).expanduser())
+    if interactive:
+        result = _interactive(args, project, binary, emit)
+    else:
+        result = _automate(args, project, binary, programs)
+    return {**base, **result} if result is not None else None

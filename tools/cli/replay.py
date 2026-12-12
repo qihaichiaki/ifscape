@@ -1,0 +1,137 @@
+"""Replay composition and the small subset of JSON Pointer used by inspect."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+import re
+
+from .project import Problem, Project, RESERVED, read_object
+
+CAPTURE = re.compile(r"[A-Za-z0-9_-]+")
+OPS = {"key", "tap", "mouse", "advance", "step", "pause", "reset", "reload",
+       "scene", "set", "assert", "snapshot", "capture", "benchmark"}
+COMPARATORS = {"eq", "ne", "gt", "gte", "lt", "lte", "near", "exists"}
+
+
+def capture_name(value) -> bool:
+    return isinstance(value, str) and CAPTURE.fullmatch(value) is not None and not RESERVED.fullmatch(value)
+
+
+def pointer(value) -> bool:
+    return isinstance(value, str) and value.startswith("/") and re.search(r"~(?![01])", value) is None
+
+
+def lookup(state, path: str):
+    if not pointer(path):
+        raise Problem("bad_pointer", f"Expected a JSON Pointer such as /state/score: {path!r}")
+    value = state
+    for token in path[1:].split("/"):
+        token = token.replace("~1", "/").replace("~0", "~")
+        if isinstance(value, dict) and token in value:
+            value = value[token]
+        elif (isinstance(value, list) and re.fullmatch(r"0|[1-9][0-9]*", token)
+              and len(token) <= 10 and int(token) < len(value)):
+            value = value[int(token)]
+        else:
+            raise Problem("missing_field", f"No value at {path}", path=path)
+    return value
+
+
+def _count(number, minimum=0, maximum=2**31-1) -> bool:
+    return type(number) is int and minimum <= number <= maximum
+
+
+def _scene(project: Project, name) -> bool:
+    if not isinstance(name, str) or not name.startswith("scenes/") or not name.endswith(".json"):
+        return False
+    path = project.path / name
+    return path.is_file() and path.resolve().is_relative_to(project.path) and path.resolve().relative_to(
+        project.path).as_posix() == name
+
+
+def validate_replay(project: Project, script: dict, source: str) -> None:
+    def require(valid, message, path):
+        if not valid:
+            raise Problem("invalid_script", f"{source} {path}: {message}", file=source, path=path)
+
+    if "seed" in script:
+        require(_count(script["seed"], maximum=2**32-1), "expected uint32", "/seed")
+    if "scene" in script:
+        require(_scene(project, script["scene"]), "missing or invalid scene path", "/scene")
+    require(isinstance(script.get("steps"), list), "expected an array", "/steps")
+    names = set()
+    for index, step in enumerate(script["steps"]):
+        here = f"/steps/{index}"
+        require(isinstance(step, dict), "expected an object", here)
+        op = step.get("op")
+        require(isinstance(op, str) and op in OPS, f"unknown operation {op!r}", here + "/op")
+        if op in ("advance", "step", "benchmark"):
+            require(_count(step.get("frames"), int(op == "benchmark")), "invalid frame count", here + "/frames")
+        if op == "benchmark":
+            require(_count(step.get("warmup", 0)), "invalid warmup count", here + "/warmup")
+            require(isinstance(step.get("render", False), bool), "expected a boolean", here + "/render")
+        if op in ("tap", "key"):
+            require(isinstance(step.get("key"), str) and step["key"], "expected a key", here + "/key")
+        if op == "mouse":
+            require(all(type(step.get(k)) in (int, float) for k in ("x", "y")), "expected numeric x and y", here)
+            if "button" in step:
+                require(step["button"] in ("LEFT", "RIGHT", "MIDDLE"), "invalid button", here + "/button")
+        if op == "key" or (op == "mouse" and "button" in step):
+            require(isinstance(step.get("down"), bool), "expected a boolean", here + "/down")
+        if op == "pause":
+            require(isinstance(step.get("value"), bool), "expected a boolean", here + "/value")
+        if op == "scene":
+            require(_scene(project, step.get("path")), "missing or invalid scene path", here + "/path")
+        if op == "set":
+            require(pointer(step.get("path")) and step["path"].startswith(("/state/", "/config/")),
+                    "expected /config/... or /state/...", here + "/path")
+            require("value" in step, "missing value", here)
+        if op == "assert":
+            require(pointer(step.get("path")), "expected JSON Pointer", here + "/path")
+            require(len(COMPARATORS.intersection(step)) == 1, "expected exactly one comparator", here)
+            if "near" in step:
+                require(type(step["near"]) in (int, float) and type(step.get("tolerance", 0)) in (int, float)
+                        and step.get("tolerance", 0) >= 0, "invalid near or tolerance", here)
+            if "exists" in step:
+                require(isinstance(step["exists"], bool), "expected a boolean", here + "/exists")
+        if op == "capture":
+            name = step.get("name")
+            require(capture_name(name), "expected a portable capture name", here + "/name")
+            require(name.casefold() not in names, "duplicate capture name", here + "/name")
+            names.add(name.casefold())
+
+
+def needs_render(script: dict) -> bool:
+    return any(step["op"] == "capture" or (step["op"] == "benchmark" and step.get("render", False))
+               for step in script["steps"])
+
+
+def compose(project: Project, args, file: Path | None) -> dict:
+    script = read_object(file) if file else {"steps": []}
+    source = str(file or "CLI")
+    validate_replay(project, script, source)
+    if args.seed is not None:
+        script["seed"] = args.seed
+    if args.scene:
+        name = args.scene
+        script["scene"] = (name if "/" in name else "scenes/" + name.removesuffix(".json") + ".json")
+    overrides = []
+    for item in args.settings:
+        path, _, raw = item.partition("=")
+        try:
+            value = json.loads(raw)
+            json.dumps(value, allow_nan=False)
+        except ValueError as exc:
+            raise Problem("bad_setting", f"Use --set /config/key=<JSON value>: {item}") from exc
+        overrides.append({"op": "set", "path": path, "value": value})
+    steps = script["steps"]
+    steps[:0] = overrides
+    if args.command == "benchmark":
+        steps.append({"op": "benchmark", "frames": args.frames, "warmup": args.warmup, "render": args.render})
+    elif args.frames:
+        steps.append({"op": "advance", "frames": args.frames})
+    if args.command == "screenshot":
+        steps.append({"op": "capture", "name": args.name})
+    validate_replay(project, script, source)
+    return script

@@ -1,0 +1,110 @@
+"""Loopback-only static hosting and browser-side replay execution."""
+
+from __future__ import annotations
+
+from contextlib import contextmanager
+from functools import partial
+from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+import os
+from pathlib import Path
+import shutil
+import sys
+from threading import Thread
+
+from .project import ROOT, Problem
+
+
+class _StaticFiles(SimpleHTTPRequestHandler):
+    extensions_map = {
+        **SimpleHTTPRequestHandler.extensions_map,
+        ".wasm": "application/wasm", ".js": "text/javascript", ".data": "application/octet-stream",
+    }
+
+    def send_head(self):
+        path = Path(self.translate_path(self.path))
+        if path.is_dir():
+            path = path / "index.html"
+        if not path.resolve().is_relative_to(Path(self.directory).resolve()):
+            self.send_error(403)
+            return None
+        return super().send_head()
+
+    def list_directory(self, path):
+        self.send_error(404)
+        return None
+
+    def end_headers(self):
+        self.send_header("Cache-Control", "no-store")
+        super().end_headers()
+
+    def log_message(self, format, *args):
+        pass
+
+
+@contextmanager
+def serve(folder: Path, port: int = 0):
+    handler = partial(_StaticFiles, directory=str(folder))
+    with ThreadingHTTPServer(("127.0.0.1", port), handler) as server:
+        worker = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        worker.start()
+        try:
+            yield f"http://127.0.0.1:{server.server_port}/"
+        finally:
+            server.shutdown()
+            worker.join()
+
+
+def browser_path() -> str | None:
+    custom = os.environ.get("IFSCAPE_BROWSER")
+    if custom:
+        if not Path(custom).is_file():
+            raise Problem("missing_browser", f"IFSCAPE_BROWSER does not point to a browser: {custom}")
+        return custom
+    for base in ("ProgramFiles", "ProgramFiles(x86)", "LOCALAPPDATA"):
+        if base in os.environ:
+            for exe in ("Google/Chrome/Application/chrome.exe", "Microsoft/Edge/Application/msedge.exe"):
+                file = Path(os.environ[base]) / exe
+                if file.is_file():
+                    return str(file)
+    return shutil.which("chromium") or shutil.which("google-chrome")
+
+
+def replay(folder: Path, script: dict, width: int, height: int, timeout: int) -> dict:
+    local_tools = ROOT / ".tools" / "python"
+    if local_tools.is_dir() and str(local_tools) not in sys.path:
+        sys.path.insert(0, str(local_tools))
+    try:
+        from playwright.sync_api import Error, sync_playwright
+    except ImportError as exc:
+        raise Problem("missing_playwright", "Web automation needs Playwright. See docs/CLI.md.") from exc
+    diagnostics = []
+    errors = []
+    try:
+        with serve(folder) as url, sync_playwright() as pw:
+            browser = pw.chromium.launch(executable_path=browser_path(), headless=True, timeout=timeout * 1000)
+            try:
+                page = browser.new_page(viewport={"width": width, "height": height}, device_scale_factor=1)
+                page.set_default_timeout(timeout * 1000)
+                page.on("pageerror", lambda error: errors.append(str(error)))
+                page.on("console", lambda item: diagnostics.append(item.text) if item.type in ("error", "warning") else None)
+                page.goto(url + "?test=1", wait_until="domcontentloaded")
+                page.wait_for_function("typeof window.ifscape?.run === 'function'")
+                # Queue the call so Playwright can enforce a timeout while the engine is stepping.
+                page.evaluate("""script => {
+                    setTimeout(() => {
+                        try { window.__ifscapeCliResult = {report: window.ifscape.run(script)}; }
+                        catch (e) { window.__ifscapeCliResult = {error: String(e)}; }
+                    }, 0);
+                }""", script)
+                result = page.wait_for_function("window.__ifscapeCliResult").json_value()
+                if result.get("error") or errors:
+                    raise Problem("browser_runtime", result.get("error") or errors[0], browserLog=diagnostics[-20:])
+                report = result.get("report")
+                if not isinstance(report, dict):
+                    raise Problem("invalid_report", "window.ifscape.run() did not return an object.")
+                report["browser"] = {"version": browser.version, "log": diagnostics[-20:]}
+                return report
+            finally:
+                browser.close()
+    except Error as exc:
+        raise Problem("browser_failure", str(exc), browserLog=(errors + diagnostics)[-20:]) from exc

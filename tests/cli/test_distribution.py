@@ -1,0 +1,95 @@
+"""File distribution, PNG integrity and loopback hosting tests."""
+
+from contextlib import closing
+import http.client
+from pathlib import Path
+import tempfile
+import unittest
+from urllib.parse import urlparse
+import zipfile
+
+from tools.cli.package import package, sha256
+from tools.cli.project import ROOT, Problem, Project, read_object, scratch_dir
+from tools.cli.runner import png_size
+from tools.cli.web import serve
+
+
+class DistributionTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="cli-dist-", dir=scratch_dir())
+        self.addCleanup(temp.cleanup)
+        self.temp = Path(temp.name)
+        self.binary = self.temp / "bin"
+        self.binary.mkdir()
+        self.output = self.temp / "release"
+        self.project = Project.load(str(ROOT / "templates" / "3d"))
+        (self.binary / "index.html").write_text("<title>Distribution test</title>", encoding="utf-8")
+        (self.binary / "content").mkdir()
+        (self.binary / "content" / "text.txt").write_text("星光", encoding="utf-8")
+
+    def release(self):
+        return package(self.project, "web", self.binary, self.output)
+
+    def test_reproducible_archive_and_inventory(self):
+        release = self.release()
+        manifest = read_object(Path(release["manifest"]))
+        archive = Path(release["archive"])
+        self.assertEqual(sha256(archive), release["sha256"])
+        with zipfile.ZipFile(archive) as z:
+            self.assertIsNone(z.testzip())
+            self.assertEqual(set(z.namelist()), set(manifest["files"]))
+            self.assertIn("index.html", z.namelist())
+            self.assertIn("README.md", z.namelist())
+            self.assertIn("LICENSES/glm.txt", z.namelist())
+            self.assertEqual("星光", z.read("content/text.txt").decode("utf-8"))
+        (self.binary / "index.html").touch()
+        self.assertEqual(self.release()["sha256"], release["sha256"])
+
+    def test_repack_excludes_removed_inputs(self):
+        first = self.release()
+        (self.binary / "content" / "text.txt").unlink()
+        second = self.release()
+        self.assertNotEqual(first["sha256"], second["sha256"])
+        self.assertFalse((Path(first["directory"]) / "content" / "text.txt").exists())
+
+    def test_repack_protects_local_changes(self):
+        first = self.release()
+        note = Path(first["directory"]) / "notes.txt"
+        note.write_text("private", encoding="utf-8")
+        with self.assertRaises(Problem):
+            self.release()
+        self.assertEqual("private", note.read_text(encoding="utf-8"))
+        self.assertEqual(first["sha256"], sha256(Path(first["archive"])))
+
+    def test_overlap_is_rejected(self):
+        with self.assertRaises(Problem):
+            package(self.project, "web", self.binary, self.binary / "release")
+
+    def test_png_crc_and_dimensions(self):
+        original = (ROOT / "templates" / "2d" / "assets" / "pilot.png").read_bytes()
+        self.assertEqual((384, 96), png_size(original))
+        with self.assertRaises(Problem):
+            png_size(original[:-4])
+        damaged = bytearray(original)
+        damaged[80] ^= 1
+        with self.assertRaises(Problem):
+            png_size(damaged)
+
+    def test_static_http_root_and_mime(self):
+        (self.binary / "lib.wasm").write_bytes(b"\x00asm\x01\x00\x00\x00")
+        with serve(self.binary) as url:
+            address = urlparse(url)
+            self.assertEqual(address.hostname, "127.0.0.1")
+            with closing(http.client.HTTPConnection(address.hostname, address.port, timeout=3)) as client:
+                client.request("GET", "/?test=1")
+                response = client.getresponse()
+                self.assertEqual(response.status, 200)
+                self.assertEqual(response.read(), (self.binary / "index.html").read_bytes())
+                client.request("GET", "/lib.wasm")
+                response = client.getresponse()
+                self.assertEqual(response.getheader("Content-Type"), "application/wasm")
+                response.read()
+                client.request("GET", "/content/")
+                response = client.getresponse()
+                self.assertEqual(response.status, 404)
+                response.read()

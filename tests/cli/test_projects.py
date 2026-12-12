@@ -1,0 +1,155 @@
+"""CLI contracts that require neither a compiler nor a GPU.
+
+Run from the engine checkout with python -m unittest discover -s tests/cli -v.
+"""
+
+import json
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+from tools.cli.app import parser
+from tools.cli.project import ROOT, Problem, Project, check_id, new_project, read_object, scratch_dir, write_json
+from tools.cli.replay import compose, lookup, needs_render, validate_replay
+from tools.cli.validate import merge, validate
+
+
+class ProjectTests(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(prefix="cli-projects-", dir=scratch_dir())
+        self.addCleanup(temp.cleanup)
+        self.temp = Path(temp.name)
+        self.source = self.temp / "飞行 项目"
+        new_project(str(self.source), "2d", "pilot", '星夜 "航行"')
+        self.game = Project.load(str(self.source))
+        self.scene = self.source / "scenes" / "main.json"
+
+    def cli(self, *args, expected=0):
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "ifscape.py"), "--json", *map(str, args)],
+            cwd=self.temp, capture_output=True, encoding="utf-8",
+        )
+        self.assertEqual(expected, result.returncode, result.stdout + result.stderr)
+        self.assertEqual(1, len(result.stdout.splitlines()))
+        return json.loads(result.stdout)
+
+    def test_new_project_and_unicode_paths(self):
+        self.assertEqual('星夜 "航行"', self.game.game["title"])
+        self.assertEqual("pilot", self.game.id)
+        self.assertEqual(self.game, Project.load(str(self.source / "game.json")))
+        self.assertEqual(self.game.script("collect.json"), self.source / "tests" / "collect.json")
+        report = self.cli("validate", self.source)
+        self.assertTrue(report["ok"])
+        self.assertEqual((1, 1, 2), (report["scenes"], report["tests"], report["assets"]))
+        self.assertEqual("pilot", report["project"])
+
+    def test_3d_starter_is_independent(self):
+        path = self.temp / "lanterns"
+        self.assertEqual("lanterns", self.cli("new", path, "--template", "3d")["project"])
+        self.assertTrue(self.cli("validate", "--project", path)["ok"])
+        self.assertEqual("lamps", read_object(path / "scenes" / "main.json")["name"])
+        self.assertTrue((path / "assets").is_dir())
+        self.assertFalse((path / "assets" / "pilot.png").exists())
+
+    def test_no_accidental_overwrite(self):
+        before = (self.source / "game.json").read_bytes()
+        self.assertEqual("exists", self.cli("new", self.source, "--id", "other", expected=1)["error"]["code"])
+        self.assertEqual(before, (self.source / "game.json").read_bytes())
+
+    def test_ids_are_portable(self):
+        for value in ("../bad", "Title", "", "aux", "lpt1", "nul", "a" * 49, "1a", "x-y", [], None):
+            with self.subTest(value=value), self.assertRaises(Problem):
+                check_id(value)
+        self.assertEqual("world_2", check_id("world_2"))
+
+    def test_strict_json(self):
+        path = self.temp / "bad.json"
+        for content in ('{"a":0,"a":1}', "[]", '{"x":NaN}', '{"x":1e309}', "\ufeff{}", '{"x":'):
+            path.write_text(content, encoding="utf-8")
+            with self.subTest(content=content), self.assertRaises(Problem):
+                read_object(path)
+
+    def test_reports_bad_fields_and_multiple_graph_errors(self):
+        data = read_object(self.scene)
+        data["camera3d"] = {"eye": [0, 1, 0], "target": [0, 1, 0], "near": -1}
+        data["environment"] = {"direction": [0, 0, 0]}
+        data["entities"] = [
+            {"id": "a", "parent": "b"}, {"id": "b", "parent": "a"},
+            {"id": "c", "parent": "unknown"}, {"id": "a"},
+            {"id": "bad", "prefab": "missing", "body3d": {"shape": "capsule", "size": [2, 1, 1]}},
+            {"id": "atlas", "sprite": {"columns": 1, "frames": 4, "texture": "assets/missing.png"}},
+            {"id": "wrong", "scale": 1, "mesh": {"model": "assets/../game.json"}},
+        ]
+        write_json(self.scene, data)
+        report = self.cli("validate", self.source, expected=1)
+        self.assertFalse(report["ok"])
+        paths = {x["path"] for x in report["issues"]}
+        expected = {"/camera3d", "/environment", "/entities/0/parent", "/entities/2/parent", "/entities/3/id",
+                    "/entities/4/prefab", "/entities/4/body3d/size", "/entities/5/sprite/frames",
+                    "/entities/5/sprite/texture", "/entities/6/scale", "/entities/6/mesh/model"}
+        self.assertTrue(expected <= paths, report["issues"])
+
+    def test_invalid_types_are_diagnostics(self):
+        bad = {"name": 2, "prefabs": {"a": None}, "entities": [
+            {"id": 0, "parent": 8, "scale": {}, "mesh": {"model": False}, "sprite": {"frames": "one"}},
+            {"id": [], "prefab": [], "body2d": False, "body3d": {"type": {}}},
+        ]}
+        write_json(self.scene, bad)
+        self.assertFalse(validate(self.game)["ok"])
+
+    def test_asset_case_and_corruption(self):
+        self.game.game["preload"] = ["assets/PILOT.png"]
+        (self.source / "assets" / "pilot.png").write_bytes(b"corrupt")
+        issues = validate(self.game)["issues"]
+        self.assertIn("/preload/0", [i["path"] for i in issues])
+        self.assertIn("assets/pilot.png", [i["file"] for i in issues])
+
+    def test_existing_wrong_build_rejected(self):
+        build_dir = self.temp / "other"
+        write_json(build_dir / ".ifscape-source.json", {"project": str(self.temp), "id": "pilot", "platform": "windows"})
+        result = self.cli("inspect", self.source, "--no-build", "--build-dir", build_dir, expected=1)
+        self.assertEqual("wrong_build", result["error"]["code"])
+
+    def test_invalid_arguments_are_structured(self):
+        for flags in (["--frames", "-1"], ["--platform", "mobile"], ["--clean", "--no-build"]):
+            with self.subTest(flags=flags):
+                self.assertEqual("usage", self.cli("test", self.source, *flags, expected=2)["error"]["code"])
+
+    def test_merge_patch(self):
+        merged = merge({"model": "m", "style": {"x": 1, "y": 2}}, {"style": {"x": None, "z": 4}})
+        self.assertEqual({"model": "m", "style": {"y": 2, "z": 4}}, merged)
+
+    def test_cli_overrides_preserve_script_and_capture_order(self):
+        script = self.game.script("collect.json")
+        base = script.read_bytes()
+        args = parser().parse_args(["screenshot", str(self.source), "--script", str(script), "--scene", "main",
+                                    "--seed", "22", "--set", "/config/speed=147.5", "--frames", "11", "--name", "frame"])
+        data = compose(self.game, args, script)
+        self.assertEqual(22, data["seed"])
+        self.assertEqual("scenes/main.json", data["scene"])
+        self.assertEqual({"op": "set", "path": "/config/speed", "value": 147.5}, data["steps"][0])
+        self.assertEqual([{"op": "advance", "frames": 11}, {"op": "capture", "name": "frame"}], data["steps"][-2:])
+        self.assertTrue(needs_render(data))
+        self.assertEqual(base, script.read_bytes())
+
+    def test_bad_scripts(self):
+        for step in ({"op": "tap"}, {"op": "capture", "name": "../escape"}, {"op": "capture", "name": "nul"},
+                     {"op": "set", "path": "/entities/hero", "value": 7},
+                     {"op": "scene", "path": "scenes/../game.json"}, {"op": "unknown"},
+                     {"op": "advance", "frames": -1}, {"op": "pause", "value": "true"},
+                     {"op": "mouse", "x": 1, "y": 2, "button": "LEFT"},
+                     {"op": "assert", "path": "/frame"}, {"op": "assert", "path": "state", "eq": 1}):
+            with self.subTest(step=step), self.assertRaises(Problem):
+                validate_replay(self.game, {"steps": [step]}, "case")
+        with self.assertRaises(Problem):
+            validate_replay(self.game, {"steps": [{"op": "capture", "name": s} for s in ("Shot", "shot")]}, "case")
+
+    def test_json_pointer_selection(self):
+        state = {"a/b": {"~": [7, True]}, "": "empty"}
+        self.assertEqual(7, lookup(state, "/a~1b/~0/0"))
+        self.assertEqual("empty", lookup(state, "/"))
+        for key in ("bad", "/oops", "/a~1b/~0/-1", "/a~2b", "/a~1b/~0/01"):
+            with self.assertRaises(Problem):
+                lookup(state, key)

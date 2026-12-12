@@ -1,0 +1,131 @@
+"""One JSON document on stdout for every command, including failures."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+
+from .commands import dispatch
+from .project import ROOT, Problem, scratch_dir
+
+
+class Parser(argparse.ArgumentParser):
+    def error(self, message):
+        raise Problem("usage", f"{self.prog}: {message}")
+
+
+def _integer(minimum, maximum=2**31-1):
+    def convert(text):
+        value = int(text)
+        if not minimum <= value <= maximum:
+            raise argparse.ArgumentTypeError(f"expected {minimum}..{maximum}")
+        return value
+    return convert
+
+
+def parser():
+    cli = Parser(prog="ifscape", description="Ifscape Engine 0.1.0 · 若境引擎", allow_abbrev=False)
+    cli.add_argument("--version", action="version", version="%(prog)s 0.1.0")
+    cli.add_argument("--json", action="store_true", help="compact JSON and quiet build logs")
+    commands = cli.add_subparsers(dest="command", required=True)
+
+    def command(name, message):
+        sub = commands.add_parser(name, help=message, description=message, allow_abbrev=False)
+        sub.add_argument("--json", action="store_true", default=argparse.SUPPRESS, help="compact JSON")
+        return sub
+
+    command("list", "List games in the engine checkout")
+    new = command("new", "Create a standalone game in games/<id> or at an explicit path")
+    new.add_argument("target", help="id, ./relative/path or absolute path to a new directory")
+    new.add_argument("--template", choices=("2d", "3d"), default="2d")
+    new.add_argument("--id", help="override the game id derived from the folder name")
+    new.add_argument("--title", help="game title, including Unicode")
+    descriptions = {
+        "validate": "Validate files, assets, scenes, references and scripts without running game code",
+        "build": "Build the selected game and its runtime assets",
+        "run": "Play a game interactively, or run a bounded script with --script or --frames",
+        "inspect": "Read the game state at frame zero or after scripted input",
+        "test": "Execute a replay or all tests/*.json, with a fresh runtime per case",
+        "screenshot": "Capture the actual framebuffer as a PNG",
+        "benchmark": "Measure fixed updates or rendered frames after a warmup",
+        "package": "Stage a standalone player and a zip with SHA-256 inventory",
+    }
+    for name, description in descriptions.items():
+        sub = command(name, description)
+        sub.add_argument("directory", nargs="?", metavar="PROJECT", help="game id or directory, defaults to cwd")
+        sub.add_argument("--project", help="alternative to positional PROJECT")
+        if name == "validate":
+            continue
+        sub.add_argument("--platform", "-p", choices=("windows", "web"), default="windows")
+        sub.add_argument("--build-dir", help="explicit build directory for this combination of project and platform")
+        mode = sub.add_mutually_exclusive_group()
+        mode.add_argument("--clean", action="store_true", help="ask the build tool for a clean rebuild")
+        mode.add_argument("--no-build", action="store_true", help="reuse an existing build for this project")
+        if name == "build":
+            continue
+        if name == "package":
+            sub.add_argument("--dest", default=str(ROOT / "dist"), help="parent directory for local releases")
+            continue
+        if name == "run":
+            sub.add_argument("--detach", action="store_true", help="launch the interactive Windows game and return its pid")
+            sub.add_argument("--no-open", action="store_true", help="serve Web locally without opening a browser")
+            sub.add_argument("--port", type=_integer(0, 65535), default=0, help="Web loopback port, 0 chooses a free port")
+            sub.add_argument("--serve-seconds", type=_integer(1), help="stop interactive Web hosting after N seconds")
+        if name == "inspect":
+            sub.add_argument("--select", action="append", metavar="POINTER", help="only print this JSON Pointer, repeatable")
+        if name == "screenshot":
+            sub.add_argument("--name", default="capture", help="capture basename when --out is a directory")
+        if name == "benchmark":
+            sub.add_argument("--warmup", type=_integer(0), default=60, help="warmup frames before measurement")
+        sub.add_argument("--script", help="JSON replay path, also searched under project and tests/")
+        sub.add_argument("--seed", type=_integer(0, 2**32 - 1), help="override the uint32 seed")
+        sub.add_argument("--scene", help="scene name or path such as scenes/main.json")
+        sub.add_argument("--set", dest="settings", action="append", default=[], metavar="POINTER=JSON",
+                         help="set an initial /config/... or /state/... value, repeatable")
+        sub.add_argument("--frames", "--frame", type=_integer(1 if name == "benchmark" else 0),
+                         default=600 if name == "benchmark" else None,
+                         help="extra fixed updates following the replay, or measured frames for benchmark")
+        rendering = sub.add_mutually_exclusive_group()
+        rendering.add_argument("--render", action="store_true", help="request the graphics host and rendered benchmarks")
+        if name != "screenshot":
+            rendering.add_argument("--headless", action="store_true", help="reject rendering operations")
+        else:
+            sub.set_defaults(headless=False)
+        sub.add_argument("--out", "-o", help="capture directory, or a PNG filename for screenshot")
+        sub.add_argument("--report", help="path for full JSON report")
+        sub.add_argument("--timeout", type=_integer(1), default=120, help="replay timeout in seconds")
+    return cli
+
+
+def main(argv=None):
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+    argv = sys.argv[1:] if argv is None else argv
+    compact = "--json" in argv
+    command = next((arg for arg in argv if not arg.startswith("-")), None)
+
+    def emit(result):
+        print(json.dumps({"ok": True, "command": command, **result}, ensure_ascii=False, allow_nan=False,
+                         indent=None if compact else 2, separators=(",", ":") if compact else None), flush=True)
+
+    try:
+        args = parser().parse_args(argv)
+        path = str(scratch_dir())
+        os.environ.update(TEMP=path, TMP=path, TMPDIR=path)
+        result = dispatch(args, emit)
+        if result is not None:
+            emit(result)
+            return 0 if result.get("ok", True) else 1
+        return 0
+    except Problem as exc:
+        emit({"ok": False, "error": {"code": exc.code, "message": str(exc), **exc.details}})
+        return 2 if exc.code == "usage" else 1
+    except (OSError, ValueError, RecursionError) as exc:
+        emit({"ok": False, "error": {"code": "io_or_data", "message": str(exc)}})
+        return 1
+    except KeyboardInterrupt:
+        emit({"ok": False, "error": {"code": "cancelled", "message": "Interrupted."}})
+        return 130
