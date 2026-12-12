@@ -1,0 +1,72 @@
+"""Run CLI tests and re-create the sample art in temporary directories, keeping digest evidence."""
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+import hashlib
+from importlib.metadata import version
+import json
+import os
+from pathlib import Path
+import platform
+import subprocess
+import sys
+import time
+import unittest
+
+from host import ROOT, require
+from package_support import VERSION, GAMES, now
+from tools.cli.project import scratch_dir, write_json
+
+
+class Cases(unittest.TextTestResult):
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.passed = []
+
+    def addSuccess(self, test):
+        self.passed.append(test.id())
+        super().addSuccess(test)
+
+
+def regenerate(name):
+    project = ROOT / "games" / name
+    target = project / "assets"
+    paths = sorted(p for p in target.rglob("*") if p.is_file() and not p.name.startswith(".")
+                   and (name != "tide" or p.suffix in (".png", ".wav")))
+    flags = ["--check"]
+    if name == "vale":
+        paths.append(project / "scenes/main.json")
+        flags.append("--scene")
+    start = time.perf_counter()
+    result = subprocess.run([sys.executable, str(project / "art/generate.py"), *flags],
+                            cwd=ROOT, capture_output=True, encoding="utf-8", timeout=300)
+    require(result.returncode == 0, result.stderr + result.stdout[-1500:])
+    report = json.loads(result.stdout.splitlines()[-1])
+    require(report["ok"] and not report["mismatch"] and report["files"] == len(paths), report)
+    manifest = {p.relative_to(project).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
+    report.update(seconds=round(time.perf_counter() - start, 3), byType=dict(Counter(p.suffix for p in paths)),
+                  sourceFiles=manifest)
+    print(name, report["files"], "files,", report["byType"], flush=True)
+    return report
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--reports", type=Path, default=ROOT / "reports/local/release")
+    args = parser.parse_args()
+    temp = str(scratch_dir())
+    os.environ.update(TEMP=temp, TMP=temp, TMPDIR=temp, PYTHONUTF8="1")
+    result = {"version": VERSION, "startedUtc": now(), "python": platform.python_version(),
+              "tools": {k: version(k) for k in ("Pillow", "numpy", "playwright")}}
+    tests = unittest.defaultTestLoader.discover(str(ROOT / "tests/cli"))
+    outcome = unittest.TextTestRunner(resultclass=Cases, verbosity=1).run(tests)
+    require(outcome.wasSuccessful() and outcome.testsRun > 0 and outcome.testsRun == len(outcome.passed),
+            "Some CLI tests failed or were skipped")
+    result.update(cli={"tests": outcome.testsRun, "passed": outcome.passed},
+                  art={name: regenerate(name) for name in GAMES}, finishedUtc=now(), ok=outcome.wasSuccessful())
+    write_json(args.reports / "tooling.json", result)
+
+
+if __name__ == "__main__":
+    main()
