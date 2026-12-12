@@ -71,6 +71,10 @@ def main():
                 ready(page)
                 require(page.input_value("#scene") == value, "Lost selection on re-open")
             require(seen == games["imageParity"].keys(), "Incomplete gallery")
+            for name in ("repeatability", "devkit"):
+                report = name + ".json"
+                count = page.locator(f'#files a[href="{report}"]').count()
+                require(count == int((root / report).is_file()), f"Optional report link: {name}")
             for href in page.locator("#files a").evaluate_all("links=>links.map(a=>a.getAttribute('href'))"):
                 require((root / href).is_file(), href)
             require(not errors and not requests, errors + requests)

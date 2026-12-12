@@ -85,7 +85,25 @@ def collect(folder: Path):
         require(path.stat().st_size == trace["bytes"] and read_object(path)["recordedTicks"] == trace["ticks"],
                 trace["script"])
     points = [case for table in games["stateParity"].values() for case in table.values()]
+    repeat = None
+    if (folder / "repeatability.json").is_file():
+        repeated = report("repeatability")
+        items = repeated["packages"]
+        require(items.keys() == packages.keys(), "Repeatability package inventory")
+        for name, item in items.items():
+            require(item["sha256"] == packages[name]["sha256"] and item["identicalSimulation"] and item["ok"], name)
+            require(len(item["framesByRun"]) == repeated["runsPerPlayer"] and
+                    all(len(x) == repeated["capturesPerRun"] for x in item["framesByRun"]), name)
+        repeat = {"runs": repeated["runsPerPlayer"] * len(items),
+                  "captures": repeated["runsPerPlayer"] * repeated["capturesPerRun"] * len(items),
+                  "max": max(x["maxima"]["maxChannel"] for x in items.values())}
+    has_kit = (folder / "devkit.json").is_file()
+    if has_kit:
+        restored = report("devkit")["players"]
+        require(restored.keys() == packages.keys() and all(x["phase"] == "won" for x in restored.values()),
+                "Offline build did not complete all routes")
     return {
+        "repeat": repeat, "devkit": has_kit,
         "version": build["version"], "revision": (build.get("revision") or "")[:8],
         "date": games["finishedUtc"][:10], "frames": frames, "players": measurements,
         "assertions": sum(row["assertions"] for row in measurements),

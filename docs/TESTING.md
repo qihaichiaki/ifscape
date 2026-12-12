@@ -63,6 +63,7 @@ python tests/showcase.py --dist $dist --reports $reports
 python tests/recording.py --dist $dist --reports $reports
 python tests/realtime.py --dist $dist --reports $reports
 python tests/benchmark.py --dist $dist --reports $reports --runs 3
+python tests/repeatability.py --dist $dist --reports $reports --runs 10
 python tests/live_cycle.py --build $work --reports $reports
 python tests/tooling.py --reports $reports
 python tools/review.py --reports $reports
@@ -77,6 +78,7 @@ python tests/review.py --reports $reports
 | showcase | 限定 PATH、临时存档、正常桌面窗口的打开和关闭，Web 导航、页面宽度与离线资源引用。短暂可见的游戏窗口属于测试子进程 |
 | recording / realtime | 双向录制回放、大输入、实时键鼠、缩放、存档隔离和音频信号。支持重复传入 `--browser` 指定浏览器 |
 | benchmark | 固定回放进入游玩阶段后预热。计时期间避免其他并行构建。表格口径见 [性能说明](../reports/v0.1.0/PERFORMANCE.md) |
+| repeatability | 同一发布包多次独立通关。每次在同一逻辑帧连续画三次，检查同端状态完全一致，再逐对比较不同 PNG 的解码 RGB。默认平均通道差上限 0.001 / 255 |
 | live_cycle / tooling | 重复启停、录制与进程退出，CLI 及美术工具测试 |
 | review | 交叉核对散列和独立 RGB 计算，生成可直接双击的 `index.html`，检查各帧链接、对照滑块及响应式布局 |
 
@@ -84,9 +86,13 @@ python tests/review.py --reports $reports
 
 单项目交付用 `python ifscape.py package <id> -p windows` 和 `-p web`。需要独立输出位置时传 `--dest`。保留 ZIP、旁边的清单、README 与许可声明。Web 站点部署说明见 [玩家指南](../tools/showcase/PLAY.md)。本地生成文件不会对外发布。
 
+## 如何判断两次截图的差别
+
+文件传递和解压用原始 SHA-256。新渲染的画面即使输入和状态相同，也可能在少量像素上相差一个颜色级。先检查种子、帧号与 `compare A.json B.json`，再用 `compare A.png B.png --mean-rgb 0.001` 查看平均通道差、最大通道差、变化像素数和差异包围盒。重点核对交互物、按钮和字符，避免整图平均值掩盖局部错误。Windows 与 Web 分属不同图形后端，跨端验收另用 `--mean-rgb 3`。阈值以两款样例和本机实测为依据，新增项目应自行选取基线。
+
 ## 导出或核对已归档版本
 
-在干净的 Git 工作区检出本地标签 `v0.1.0` 的提交。`dist/` 中应已有和该版本的测试记录逐字节相同的四个独立游戏包、两个合集包与可选开发依赖包。下面命令会检查归档 CRC、SHA-256 和原始 PNG，导出源码与离线对照页，生成 `SHA256SUMS.txt`。如已有同名不同内容的文件，导出会停止。另选 `--dest` 时先把待核对 ZIP 放入该目录。
+在干净的 Git 工作区检出本地标签 `v0.1.0` 的提交。若在原目录中新建了游戏，可在临时目录单独克隆该标签进行导出，保留原工作区。`dist/` 中应已有和该版本的测试记录逐字节相同的四个独立游戏包、两个合集包与可选开发依赖包。下面命令会检查归档 CRC、SHA-256 和原始 PNG，导出源码与离线对照页，生成 `SHA256SUMS.txt`。如已有同名不同内容的文件，导出会停止。另选 `--dest` 时先把待核对 ZIP 放入该目录。
 
 ```powershell
 python tools/export.py --ref v0.1.0 --devkit

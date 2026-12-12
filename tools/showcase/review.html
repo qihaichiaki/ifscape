@@ -214,6 +214,17 @@ for (const item of data.players) {
 }
 put('notes','1280 × 720，每组 '+data.samples+' 次独立运行，表内耗时取多轮中位数。实时操作实测浏览器为 '+data.browsers.map(b=>b.name+' '+b.version).join('、')+'。');
 put('extra','逐项核对 '+num(data.fields)+' 个状态值。另完成 '+data.traces+' 次跨端录制回放、'+data.cli+' 项工具测试和 '+data.art+' 个文件的重新生成校验。');
+function reportLink(path,label){
+  const a=document.createElement('a');a.href=path;a.textContent=label;
+  document.querySelector('#files a').parentElement.appendChild(a);
+}
+if(data.repeat){
+  reportLink('repeatability.json','同端复测');
+  const r=data.repeat;
+  document.getElementById('extra').append(document.createElement('br'),
+    '另行复测 '+r.runs+' 次通关，采集 '+r.captures+' 帧。同一版本、同一平台的状态完全一致，重绘时最大通道差为 '+r.max+' / 255。');
+}
+if(data.devkit)reportLink('devkit.json','离线重建');
 </script>
 </body>
 </html>

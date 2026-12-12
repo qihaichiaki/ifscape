@@ -99,7 +99,9 @@ def differences(before, after, tolerance, limit, pointers=None):
 
 
 def pixels(first, second, limit):
-    sys.path.insert(0, str(ROOT / ".tools/python"))
+    local_tools = str(ROOT / ".tools/python")
+    if local_tools not in sys.path:
+        sys.path.insert(0, local_tools)
     try:
         from PIL import Image, ImageChops
     except ImportError as exc:
