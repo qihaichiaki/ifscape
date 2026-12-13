@@ -125,7 +125,9 @@ python ifscape.py inspect tide --script win.json -p web --report reports/local/b
 python ifscape.py compare reports/local/a.json reports/local/b.json --snapshot victory --tolerance 0.0001 --json
 python ifscape.py compare reports/local/a.json reports/local/b.json --simulation --json
 python ifscape.py compare reports/local/a.json reports/local/b.json --select /state --limit 5 --json
-python ifscape.py compare reports/v0.1.1/screenshots/windows/vale_courier.png reports/v0.1.1/screenshots/web/vale_courier.png --mean-rgb 1
+python ifscape.py screenshot tide --script win.json -p windows --out reports/local/tide-windows.png
+python ifscape.py screenshot tide --script win.json -p web --out reports/local/tide-web.png
+python ifscape.py compare reports/local/tide-windows.png reports/local/tide-web.png --mean-rgb 1
 ```
 
 默认比较完整报告的 `final`，跳过平台相关的 `performance`、`resources`、`audio` 和 `logs`。也能直接读取 `window.ifscape.inspect()` 保存的对象。`--select` 显式选择字段时不跳过任何子字段。`--snapshot` 要求两个报告中各有且仅有一个同名快照。`--raw` 从整个 JSON 对象根开始，可对比场景源文件。普通模式拒绝失败报告。输出含变更数量、最大数值差及路径，默认列出前 12 项。标量按类型区分，数值比较使用绝对误差。

@@ -9,7 +9,7 @@
 /.ifscape.local.json
 /.ifscape.local.json.lock
 **/.ifscape-engine.json
-# Local development evidence and independent reviews. Legacy evidence stays tracked.
+# Development reports and independent reviews, including earlier versions, stay local.
 /reports/
 /reviews/
 **/feedback/
