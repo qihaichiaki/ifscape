@@ -53,3 +53,23 @@ python -B tools/export.py --verify-only --dest $dist --kit $kit --reports $repor
 - 开发结果使用 `build.json`、`development.json`、`compatibility.json`、`devkit.json`、`studio/` 等同批资料。`tools/evidence.py`、`tools/cocreation.py` 和 `tools/studio_evidence.py` 核对记录、PNG、包身份和测量。`EVIDENCE.json` 为工具保留名称。
 - 启动前端、命令示例和页面说明随源码维护。原始结果留在本机。Review 使用大小写一致的相对路径。不要将玩家标注原件、会话地址、决定或其他批次资料混入报告。
 - 完成校验后复制至尚未使用的正式版本目录。逐文件核对副本，再从另一位置解压 Source 和 Review 复查。确认长期入口不依赖批次目录后，按[文件管理](../AGENTS.md)清理本次中间产物。保留所有历史发行物，后续整理另行授权。
+
+<a id="desktop-workbench"></a>
+
+## Windows 桌面工作包
+
+面向实际制作游戏的本机安装目录，见 [使用说明](../tools/desktop/README.md)。打包脚本从同一批 Source 和 Studio ZIP 及配套清单核对版本和文件，编译两个 Windows 入口，按运行需要装入引擎、工作台、Python 和 Web 工具链。引擎版本、源提交、组件和启动器散列见安装目录的 `package.json`。桌面工作包单独复验，完整发行批次的 19 份 ZIP 仍按原流程交付。
+
+在可信且已按 [DevKit](DEVKIT.md) 准备好的 Windows x64 仓库执行。使用带 Tcl/Tk 的标准 CPython 3.14 x64 和系统 .NET Framework 4.x 编译器。下例的 `$pair` 指向同批 ZIP 所在目录，`$work` 为用户指定的外置游戏工作区。按 AGENTS.md 先配置本次任务的进程临时目录。安装目标须为新目录，准备工作包不改动已有安装。使用中的软件、个人数据与工程单独保留。
+
+```powershell
+$install = Join-Path $work 'Ifscape'
+python -B tools/desktop/package.py --source "$pair/Ifscape-v0.3.0-Source.zip" --studio "$pair/Ifscape-v0.3.0-Studio.zip" --dest "$install"
+python -B tests/desktop_workbench.py "$install"
+```
+
+外置工程默认在安装目录旁的 `Projects`，已通过受支持的设置写入本机，换位置后核对该设置。随包附带的 Python 和 Emscripten 用于本机开发。浏览器、CMake、Ninja、MSVC 和 Windows SDK 仍使用本机安装。
+
+1. 从用户日常目录双击 Ifscape.exe，检查「我的工程」、内置示例、无工程空状态、中文标题和预览。新建、刷新并从 game.json 打开可信工程。检查首次编译、运行、停止、关闭工作台后返回启动器。工作台默认关闭本机协作。
+2. 通过同目录 Ifscape.Cli.exe 对外置游戏各跑一次 Windows 与 Web 构建、回放和画面对照。检查 CMake 记录的引擎与 Web 工具链来自安装包。用该入口导出独立玩家，单独启动玩家，检查画面与操作提示。
+3. 升级时验证旧工程、设置、个人反馈和存档均未被覆盖。迁移或删除原件仍须单独授权。验证更新后再切换默认入口。记录本机独立复测范围，暂不将手工试用计入发行批次覆盖。
