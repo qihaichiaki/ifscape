@@ -120,7 +120,8 @@ def exercise(player, source, out, runs, cycles):
             require(reply["reload"]["mode"] == "full" and reply["reload"]["changedFile"] in update, name)
         if name == "particle":
             require(initial["particles"] and "bubble.png" in str(reply["errors"]), "Particle was not checked")
-        failures[name] = {"message": reply["errors"][0][:200], "retainedMeanRGB": delta, "reload": reply["reload"]}
+        failures[name] = {"message": host.report_error(player, reply["errors"][0])[:200],
+                          "retainedMeanRGB": delta, "reload": reply["reload"]}
     require(player.send({"op": "step", "frames": 1})["final"]["frame"] == 8, "Old gameplay stopped")
 
     samples = {"reloadData": [], "reload": []}

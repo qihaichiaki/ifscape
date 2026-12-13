@@ -37,6 +37,13 @@ def isolated(root, out):
     return home,key
 
 
+def check_paused_clock(page,pair):
+    frame=pair["original"]["frame"]
+    clock=page.locator("#currentTicks").inner_text()
+    require(clock.endswith(f"第 {frame} 帧") and page.locator("#connection").inner_text()=="已暂停",
+            ("Lost paused frame in comparison footer",frame,clock))
+
+
 def check_sound(page,r,data,flat):
     page.locator("#rate").select_option("0.25")
     press(page,"review:loop")
@@ -115,6 +122,7 @@ def play(page,r,out,data,flat,ref,root):
     first,delta=(76,8) if flat else (438,5)
     require(pair["verified"] and pair["original"]==pair["proposal"] and pair["copy"]!=s["copy"] and
             s["selection"]==("wind1" if flat else "eyes"), (s["selection"],pair))
+    check_paused_clock(page,pair)
     data["initial"]=pair
     press(page,"review:fit")
     if flat:
@@ -257,6 +265,7 @@ def run(args,web,name):
         iv=r.state()["interval"]
         require(iv["id"]==ref and iv["status"]==data["simulatedDecision"]["status"] and
                 iv["compare"]["verified"] and not errors,"Cannot launch from the exact package")
+        check_paused_clock(page,iv["compare"])
         data["directLaunch"]=True
         page.close()
     write_json(out/"review.json",{**data,"ok":True})

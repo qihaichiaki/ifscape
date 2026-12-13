@@ -32,6 +32,15 @@ class EvidenceTests(unittest.TestCase):
                                     extra=[DEVELOPMENT], kit=self.kit)
         self.png = (ROOT / "templates/2d/assets/pilot.png").read_bytes()
 
+    def test_review_rejects_absolute_machine_paths_in_diagnostics(self):
+        report = self.reports / "errors.json"
+        for directory in (r"Z:\工作目录\sample", "z:/private root/demo"):
+            write_json(report, {"message": "cannot open " + directory + "/data/input.png"})
+            with self.assertRaisesRegex(ValueError, "Machine path in report: errors.json"):
+                evidence.report_files(self.reports)
+        write_json(report, {"message": "cannot open data/input.png", "server": "http://127.0.0.1:1"})
+        self.assertIn("errors.json", evidence.report_files(self.reports))
+
     @staticmethod
     def zip(path, files, comment=b""):
         with zipfile.ZipFile(path, "x") as archive:

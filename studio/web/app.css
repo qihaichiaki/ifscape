@@ -141,6 +141,9 @@ pre{margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere;padding:9px;border:
 .node.selected,.root-node.selected{background:#264c4e;color:#d0fff3}
 .node small{font:11px var(--mono);color:#8f9ba9;min-width:0;margin-left:2px}
 .node .node-icon{display:flex}
+.node-label{display:flex;align-items:center;gap:4px}
+.node-label>*{max-width:100%}
+#panel-tree,#panel-inspector{container-type:inline-size}
 .image{color:#84c5eb}
 .cube{color:#9ab8df}
 .prefab{color:#bc9feb}
@@ -215,6 +218,8 @@ dialog::backdrop{background:#070b1199}
 .file-input input{flex:1;height:30px;user-select:text}
 .project-row{display:flex;width:100%;gap:9px;height:34px}
 .setting-grid>div{display:grid;grid-template-columns:140px minmax(100px,1fr) repeat(3,30px);align-items:center;gap:6px;padding:7px 0;border-bottom:1px solid var(--hair)}
+.location-hint{margin-right:auto;line-height:1.5}
+.dialog-actions [data-action="togglePaths"]{flex-shrink:0;gap:6px;color:var(--mint)}
 .setting-grid small{display:block;font-size:11px;margin-top:2px}
 .setting-grid .path{color:#c1ccd9;font:12px var(--mono)}
 .setting-grid .path small{color:var(--mint)}
@@ -223,7 +228,9 @@ dialog::backdrop{background:#070b1199}
 #toast.error{border-color:#bc6c66}
 @media(min-width:2000px){:root{font-size:13px}.node,.root-node{height:28px}.tabs button.tab{font-size:13px}}
 @media(max-width:1100px){.project{position:static;transform:none;margin-left:12px;max-width:30vw}.brand{margin-right:5px}.tabs button.tab{padding:0 8px}.assetnav{width:120px}}
-@media(max-width:860px){.brand b,.spaces,.dim-label,.dirty,.version{display:none}.project{max-width:22vw}#tools button{min-width:24px;padding:0 4px}#tools .player-tools button{width:28px}.tabs button.tab{padding:0 7px;gap:4px}#tools .divider{margin:0 3px}.field{flex-wrap:wrap}.field-label{width:100%;max-width:none;margin-top:5px}.section{padding:8px}.kv{gap:5px}.node{gap:3px}.node small{display:none}}
+@media(max-width:860px){.brand b,.spaces,.dim-label,.dirty,.version{display:none}.project{max-width:22vw}#tools button{min-width:24px;padding:0 4px}#tools .player-tools button{width:28px}.tabs button.tab{padding:0 7px;gap:4px}#tools .divider{margin:0 3px}}
+@container(max-width:280px){#panel-inspector .field{flex-wrap:wrap}#panel-inspector .field-label{width:100%;max-width:none;margin-top:5px}#panel-inspector .section{padding:8px}#panel-inspector .kv{gap:5px}}
+@container(max-width:196px){#panel-tree .node{gap:3px}#panel-tree .node.named{height:38px}.node-label{flex-direction:column;align-items:flex-start;gap:0}.node-label small{margin-left:0}}
 @media(max-width:690px){#menu .project,#menu [data-action="menu:帮助"],.tool-group.push [data-action="freeze"],.tool-group.push .divider{display:none}.tool-group:first-child [data-action="undo"],.tool-group:first-child [data-action="redo"],.tool-group:first-child .divider,.assetnav{display:none}.tab svg{display:none}.setting-grid>div{grid-template-columns:1fr 1fr repeat(3,24px)}.crumb{font-size:10px;gap:3px}.brand{margin:0}#status .clip{max-width:31vw}}
 
 #viewport{container-type:inline-size}

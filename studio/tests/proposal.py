@@ -21,7 +21,7 @@ def offer(game, dest, opinion):
         before = b"s.boost, s.lastWind = rules.boostTicks, id"
         after = (b'local first = id == "wind1" and ring.uses == 0\n'
                  b'            s.boost, s.lastWind = first and 18 or rules.boostTicks, id')
-        note = "仅首环第一次触发时给 18 步顺风。按住右键，比较抵达灯塔港的时间、信件和提示音。"
+        note = "仅首环第一次触发时给 18 步顺风。按住右方向键，比较抵达灯塔港的时间、信件和提示音。"
     elif game.id == "ashpass" and "眼缝多停 5 步" in opinion:
         before, after = b".48*ease(77,86,age)", b".48*ease(82,86,age)"
         note = "第二次睁眼延后 5 步，仍在钟后第 86 步全开。请慢放比较眼缝与低吼，再走远靠近。"

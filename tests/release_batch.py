@@ -85,7 +85,8 @@ def commands(args, revision):
         "soak": ["tests/soak.py", "--lumen", "--progress", job/"progress", "--seconds", args.seconds,
                  "--interval", args.interval, *common],
         "documents": ["-m", "unittest", "discover", "-s", "studio/tests", "-v"],
-        "shell": ["studio/tests/shell.py", "--project", games/"skyway", "--reports", studio/"shell"],
+        "shell": ["studio/tests/shell.py", "--project", games/"skyway", "--reports", studio/"shell",
+                  *(["--desktop"] if args.desktop else [])],
         "observe": ["studio/tests/input_observe.py", "--project", games/"skyway", "--reports", studio/"input"],
         "sessions": ["studio/tests/sessions.py", games/"ash", games/"ashold", "--reports", studio/"sessions"],
         "editing": ["studio/tests/editing.py", *examples, "--work", job/"editing", "--reports", studio/"editing"],
@@ -125,7 +126,7 @@ def prepare(args, revision):
     sources = {"ash": args.ash, "ashold": args.ash_old, "lumenrelay": args.project,
                **{name: ROOT/"games"/name for name in ("skyway", "tidal", "tide", "vale")}}
     record = {"previous": str(args.previous), "ash": str(args.ash), "ashOld": str(args.ash_old), "revision": revision, "dist": str(dest), "reports": str(reports), "jobs": args.jobs,
-              "seconds": args.seconds, "interval": args.interval,
+              "seconds": args.seconds, "interval": args.interval, "desktop": args.desktop,
               "project": str(args.project), "old": str(args.old), "review": str(args.review),
               "kit": str(args.kit), "iteration": str(args.iteration)}
     receipt = job / "batch.json"
@@ -168,6 +169,7 @@ def main():
     parser.add_argument("--jobs", type=int, default=8)
     parser.add_argument("--seconds", type=int, default=1200)
     parser.add_argument("--interval", type=int, default=60)
+    parser.add_argument("--desktop", action="store_true", help="Also test real multi-display windows in Studio")
     parser.add_argument("--start", default="build")
     parser.add_argument("--end", default="verify")
     parser.add_argument("--list", action="store_true", help="print the ordered commands without running them")

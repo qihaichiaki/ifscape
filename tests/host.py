@@ -23,6 +23,16 @@ def require(condition, message):
         raise AssertionError(message)
 
 
+def report_error(player, message):
+    """Use the player's published data layout in diagnostics, including paths with mixed slashes."""
+    if isinstance(player, Native):
+        root = player.exe.parent / "data"
+        for prefix in (str(root), root.as_posix()):
+            for separator in ("\\", "/"):
+                message = message.replace(prefix + separator, "data/")
+    return message
+
+
 def released(stats):
     require(stats.get("sessionActive") is False and stats.get("luaVMs", 0) == stats.get("luaBytes", 0) == 0 and
             all(stats.get(k) == 0 for k in ("liveFiles", "liveBytes", "decodedBytes", "gpuObjects")),

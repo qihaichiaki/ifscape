@@ -14,11 +14,13 @@
 
 ## 在这台机器上
 
-本机仓库为 `D:\dev\ifscape`。下文的 `dist/`、`reviews/` 等均相对于当前引擎仓库根目录，换机器或克隆到其他目录时随仓库定位。临时脚本、测试副本和调试日志按任务隔离。在仓库根目录运行以下本机 PowerShell 示例，变量只在当前进程和子进程中使用。
+从当前仓库根目录开始。下文的 `dist/`、`reviews/` 等均相对于当前引擎仓库根目录，换机器或克隆到其他目录时随仓库定位。临时脚本、测试副本和调试日志按任务隔离。在仓库根目录运行以下本机 PowerShell 示例，变量只在当前进程和子进程中使用。
 
 ```powershell
 $batch = 'qa-' + [guid]::NewGuid().ToString('N')
-$job = Join-Path 'D:\dev\agent\codex\temp\Ifscape' $batch
+# 本机示例。其他位置按当前电脑的临时根约定调整 $scratch。
+$scratch = Join-Path (Split-Path -Parent (Get-Location).Path) 'agent/codex/temp/Ifscape'
+$job = Join-Path $scratch $batch
 $reports = Join-Path (Get-Location).Path "reports/local/$batch"
 New-Item -ItemType Directory -Path $job | Out-Null
 $env:TMPDIR = $env:TEMP = $env:TMP = $job
@@ -31,7 +33,7 @@ $env:TMPDIR = $env:TEMP = $env:TMP = $job
 ### 本地数据与路径
 
 - **长期数据**　反馈原件、提案、玩家决定和正式存档由用户保管。禁止当缓存清理，不随工程提交、测试报告、离线资料或发行包分发。迁移、合并、清理旧数据各自需要明确授权。
-- **v0.3.0 路径约定**　新版本默认把长期数据放在引擎根目录下的 `userdata/`，本机对应 `D:\dev\ifscape\userdata\`。支持整体换根，也支持按用途单独设置。反馈、存档、Studio 个人设置、编译、缓存、临时文件、报告、独立验收、发行和外置游戏位置见[文件位置](docs/LOCATIONS.md)。本机路径不硬编码进产品、共享工程或发行包。不通过更改全局环境变量或创建目录联接实现。
+- **v0.3.0 路径约定**　新版本默认把长期数据放在引擎根目录下的 `userdata/`。支持整体换根，也支持按用途单独设置。反馈、存档、Studio 个人设置、编译、缓存、临时文件、报告、独立验收、发行和外置游戏位置见[文件位置](docs/LOCATIONS.md)。本机路径不硬编码进产品、共享工程或发行包。不通过更改全局环境变量或创建目录联接实现。
 - **清理保护**　`userdata/` 由 Git 忽略。本机配置和长期数据均需单独保留。清理缓存、清理忽略项、替换或删除工作区前，核对实际路径和重叠关系，保护所有自定义长期目录及唯一副本。切换目录不自动搬迁。新版本不默认向系统应用数据目录写入若境持久数据。
 - **历史版本**　v0.2.0 仍使用 `%LOCALAPPDATA%\Ifscape\`。保留当前原件及读写路径。CLI 的 `--store` 只作用于当前反馈命令，不会改变双击 EXE 的保存位置。测试请用隔离的玩家数据目录和 `--store "$job/feedback"`，勿用真实目录做迁移演练。
 
@@ -88,7 +90,7 @@ python ifscape.py benchmark vale --script shortcut.json --render --frames 600 --
 
 ## 新游戏和核心 API
 
-外部游戏目录由使用者指定，可放在任意合适位置。本机未另行指定时，新建外部游戏优先放在 `D:\dev\ifscape_games\`。已有项目沿用实际路径。引擎、构建与测试不得要求固定盘符、目录名或与引擎同级。
+外部游戏目录由使用者指定，可放在任意合适位置。本机未另行指定时，新建外部游戏优先放在开发目录的 `ifscape_games/` 下。已有项目沿用实际路径。引擎、构建与测试不得要求固定盘符、目录名或与引擎同级。
 
 1. `python ifscape.py new garden --template 3d --title "小园"`。纯 ID 放在 `games/`，外置项目可用 `python ifscape.py new "$gamesRoot/小园" --id garden --template 3d`，其中 `$gamesRoot` 由调用者指定。后续以 ID 或目录调用。每个项目使用独立 ID 以隔离存档和构建。
 2. 在 `game.json` 设设计宽高、入口场景、种子、参数和预加载文件。`scenes/*.json` 定义相机、光照、平铺预制体与实体。场景实体用数组，`inspect` 输出用 ID 索引。格式见 [CONTRACT](docs/CONTRACT.md)。

@@ -98,6 +98,7 @@ export class Docks {
       if(selected)selected.scrollIntoView({block:'nearest',inline:'nearest'});
     }
     this.size();
+    this.app.panels?.revealSelection();
   }
   save(){
     return this.app.op('layout',structuredClone(this.layout));
@@ -133,16 +134,26 @@ export class Docks {
     this.place(name,target,before);this.render();this.save();
   }
   detach(name){
+    // Multi-display desktops can extend left or above the primary screen.
+    // Keep the first popup near its parent in the browser's CSS coordinates.
+    const {availLeft,availTop,availWidth,availHeight}=window.screen;
+    const position=(preferred,edge,limit,space)=>Number.isFinite(edge)
+      ?Math.round(clamp(preferred,edge+8,edge+limit-space)):Math.round(preferred);
+    const left=position(window.screenX+110,availLeft,availWidth,500);
+    const top=position(window.screenY+85,availTop,availHeight,740);
     const win=window.open('', 'panel-'+this.app.state.session+'-'+name,
-      'popup,width=470,height=640,left='+Math.max(0,window.screenX+110)+',top='+Math.max(0,window.screenY+85));
+      `popup,width=470,height=640,left=${left},top=${top}`);
     if(!win){this.app.toast('浏览器未允许独立窗口，面板仍停靠在工作台。',true);return false;}
     this.windows.set(name,win);
     const doc=win.document;
+    doc.documentElement.lang=document.documentElement.lang;
     doc.title=titles[name]+' · '+this.app.state.title;
     const style=doc.createElement('link');style.rel='stylesheet';style.href=new URL('app.css',location.href).href;
     doc.head.appendChild(style);
     doc.body.className='detached';
     doc.body.innerHTML=`<nav class="tabs">${icon(name)} ${titles[name]}<button class="push" id="dockAgain">${icon('split')} 返回工作台</button></nav><div class="content"></div>`;
+    const menu=$('#popup').cloneNode(false);
+    menu.hidden=true;doc.body.append(menu);
     $('.content',doc).appendChild(this.panels.get(name));
     $('#dockAgain',doc).onclick=()=>this.move(name,this.home(name));
     this.app.wire(doc);

@@ -54,12 +54,12 @@ python -B tests/playtest_boundaries.py --dist $dist --reports "$reports/beta"
 
 ```powershell
 $options = @('--project', $lumen, '--ash', $dragon, '--ash-old', $earlier,
-             '--work', "$job/run", '--dest', "$job/run/dist", '--reports', $reports, '--jobs', 8)
+             '--work', "$job/run", '--dest', "$job/run/dist", '--reports', $reports, '--jobs', 8, '--desktop')
 python -B tests/release_batch.py @options --list
 python -B tests/release_batch.py @options
 ```
 
-[批次入口](../tests/release_batch.py)核对同一提交和工程身份，创建七份副本。原生窗口消息仅发往测试启动的子进程。旧输入默认取 `dist/v0.1.1`、`dist/v0.2.0`、`reviews/Ifscape-v0.1.0-review` 与 `reports/v0.1.2/iteration`。换位置可传 `--old`、`--previous`、`--kit`、`--review` 与 `--iteration`。需要两版原始发行物、共享开发依赖、原版验收输入、原始迭代报告与历史 Git 版本。缺失资料按对应标签和[测量方法](ITERATION.md)恢复。不要用新生成的画面替代旧原图。
+[批次入口](../tests/release_batch.py)核对同一提交和工程身份，创建七份副本。原生窗口消息仅发往测试启动的子进程。`--desktop` 在 Windows 检查真实显示区域。连接两块屏幕时会打开临时的可见 Chromium，把工作台与拆出的面板放到不同屏幕，测试选择联动、跨窗口编辑、撤销和找回。只捕获自身网页内容。单屏时记录跳过。需要全程无头运行 Studio 测试时去掉此选项。旧输入默认取 `dist/v0.1.1`、`dist/v0.2.0`、`reviews/Ifscape-v0.1.0-review` 与 `reports/v0.1.2/iteration`。换位置可传 `--old`、`--previous`、`--kit`、`--review` 与 `--iteration`。需要两版原始发行物、共享开发依赖、原版验收输入、原始迭代报告与历史 Git 版本。缺失资料按对应标签和[测量方法](ITERATION.md)恢复。不要用新生成的画面替代旧原图。
 
 每条命令单独记录到工作目录的 `logs`。失败先核对输出。`--start` 和 `--end` 选择闭区间，适合已具备全部前置输入的同批复测。已有输出要求空目录的步骤须用新批次。版本、输入或提交改变时换新位置。性能测量期间避免其他编译与图形任务。持续运行默认 1200 秒，每 60 秒采样。缩短的试跑不能替代完整交付。
 
@@ -154,10 +154,10 @@ python tests/realtime.py --dist $hosts --reports $reports
 
 ## v0.1.1 三款游戏升级回归
 
-需要原有 `dist/` 下的 v0.1.0 单包和清单、外部项目及独立验收资料。将下面的命令插入上方脚本的 `benchmark.py` 所在处，**替换**两款游戏的基准命令，最后再生成对照页。`$dist`、`$reports` 和 `$work` 仍为本次新建批次。完整长测期间不要同时跑其他测试或构建。
+需要原有 `dist/` 下的 v0.1.0 单包和清单、外部项目及独立验收资料。在 v0.1.1 的单独源码副本中按该版流程打包示例。使用下列三款游戏的基准命令，随后再生成对照页。`$dist`、`$reports` 和 `$work` 仍为本次新建批次。完整长测期间不要同时跑其他测试或构建。
 
 ```powershell
-$g = 'D:\dev\ifscape_games\LumenRelay'  # 本机示例，可替换为实际外置项目路径
+$g = (Resolve-Path '../ifscape_games/LumenRelay').Path  # 示例，按实际外置工程位置调整
 $audit = Join-Path (Get-Location).Path 'reviews/Ifscape-v0.1.0-review'
 python tests/compatibility.py --project $g --review $audit --work "$work/lumenrelay" --dist $dist --reports $reports --jobs 8
 python tests/upgrade_build.py --project $g --reports $reports --jobs 6

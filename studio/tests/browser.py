@@ -5,6 +5,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import sys
 import tempfile
@@ -115,4 +116,6 @@ def page_for(web, running, size=(1600, 900), dpr=1):
 def shot(page, target):
     target.parent.mkdir(parents=True, exist_ok=True)
     page.evaluate("document.fonts.ready")
+    require(not re.search(r"(?<![A-Za-z0-9_])[A-Za-z]:[\\/]+", page.locator("body").inner_text()),
+            f"Machine path visible in {target.name}")
     page.screenshot(path=target, animations="disabled")

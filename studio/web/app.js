@@ -144,6 +144,10 @@ class Workbench{
     $('#status').innerHTML=`<span class="health ${this.connected?'':'offline'}"></span><span id="connection">${this.connected?'已连接':'已断开'}</span>${sep}<span class="clip" title="${esc(s.path)}">${esc(s.project)} · ${esc(s.scene)}</span><span id="statusInfo" class="clip"></span><span class="push"></span><span id="currentTicks" class="mono"></span>${sep}<span class="revision mono" title="副本 ${s.copy}">r${s.revision}</span><span class="version">v${s.version}</span>`;
     this.review?.compare.decorate();
     this.player.resize();
+    // Rebuilding the toolbar also replaces the footer. A paused player
+    // may never draw another frame after opening or closing a comparison.
+    const player=this.review?.compare.takeover||this.player;
+    if(player.last)this.showTime(player.current());
   }
   frame(r,force){
     this.fresh=true;
@@ -153,6 +157,10 @@ class Workbench{
     this.review.update(r,force);
     if(!force&&performance.now()-this.lastFrame<90)return;
     this.lastFrame=performance.now();
+    this.showTime(r);
+  }
+  showTime(r){
+    if(this.review?.active)r={...r,playing:this.review.playing};
     $('#currentTicks').textContent=clock(r.ticks)+'  ·  第 '+r.frame+' 帧';
     $('#connection').textContent=!this.connected?'连接已断开':r.playing?'运行中':r.ticks?'已暂停':'就绪';
     $('#studio').classList.toggle('playing',r.playing);
@@ -174,19 +182,20 @@ class Workbench{
     this.log(msg+(e.info?.issues?' '+JSON.stringify(e.info.issues):''),true);this.toast(msg,true);
   }
   pop(rows,anchor){
-    const popup=$('#popup');
+    const doc=anchor.ownerDocument??anchor.target?.ownerDocument??document;
+    const view=doc.defaultView,popup=$('#popup',doc);
     popup.replaceChildren();
     for(const row of rows){
-      if(!row){popup.append(document.createElement('hr'));continue;}
+      if(!row){popup.append(doc.createElement('hr'));continue;}
       const [label,action,ic,shortcut]=row;
-      const b=document.createElement('button');b.role='menuitem';
+      const b=doc.createElement('button');b.role='menuitem';
       b.innerHTML=`<span class="micon">${ic?icon(ic,14):''}</span><span>${esc(label)}</span><kbd>${esc(shortcut)}</kbd>`;
       b.onclick=()=>{popup.hidden=true;action?.();};popup.append(b);
     }
     popup.hidden=false;
     const rect=anchor.getBoundingClientRect?.();
-    popup.style.left=clamp(rect?.left??anchor.clientX,4,innerWidth-popup.offsetWidth-6)+'px';
-    popup.style.top=clamp(rect?.bottom??anchor.clientY,4,innerHeight-popup.offsetHeight-6)+'px';
+    popup.style.left=clamp(rect?.left??anchor.clientX,4,view.innerWidth-popup.offsetWidth-6)+'px';
+    popup.style.top=clamp(rect?.bottom??anchor.clientY,4,view.innerHeight-popup.offsetHeight-6)+'px';
   }
   modal(title,body,buttons=''){
     const dialog=$('#modal');
@@ -211,7 +220,34 @@ class Workbench{
     const data=await this.op('settings');
     if(!data)return;
     this.paths=data;
-    this.modal('设置 · 文件位置',`<div class="setting-grid">${Object.entries(data.paths).map(([k,v])=>`<div><div><b>${settingsNames[k]}</b><small>${origins[v.source]} · ${v.effective==='next-launch'?'重启生效':'下次命令生效'}</small></div><span class="wrap path ${v.writable?'':'error'}" title="${esc(v.reason||'可写')}">${esc(v.path)}<small>${v.writable?'可写':'不可写'}</small></span>${btn('path:'+k,'inspector','设置位置')}${btn('explore:'+k,'folder','打开目录')}${btn('default:'+k,'reset','恢复默认','','',v.source==='local'?'':'disabled')}</div>`).join('')}</div><p class="muted">更换目录只影响下一次读写。原文件仍留在原处，不会自动迁移。</p>`);
+    this.showLocations(false);
+  }
+  showLocations(hidden){
+    const disabled=hidden?'disabled':'';
+    const rows=Object.entries(this.paths.paths).map(([key,v])=>{
+      const status=v.writable?'可写':'不可写';
+      const effect=v.effective==='next-launch'?'重启生效':'下次命令生效';
+      let address=v.path;
+      if(hidden){
+        const parent={engine:'引擎目录',data:'数据根',cache:'工具缓存'}[v.source];
+        address=parent?parent+' / '+v.path.split(/[\\/]/).at(-1):'已隐藏';
+      }
+      return `<div>
+        <div><b>${settingsNames[key]}</b><small>${origins[v.source]} · ${effect}</small></div>
+        <span class="wrap path ${v.writable?'':'error'}" title="${esc(hidden?status:v.reason||status)}">${esc(address)}<small>${status}</small></span>
+        ${btn('path:'+key,'inspector','设置位置','','',disabled)}
+        ${btn('explore:'+key,'folder','打开目录','','',disabled)}
+        ${btn('default:'+key,'reset','恢复默认','','',v.source==='local'?disabled:'disabled')}
+      </div>`;
+    }).join('');
+    const label=hidden?'显示完整路径':'隐藏本机路径';
+    const help=hidden?'仅显示目录关系。要更改或打开目录，请先显示完整路径。':'更换目录只影响下一次读写。原文件仍留在原处，不会自动迁移。';
+    this.modal('设置 · 文件位置',`<div class="setting-grid">${rows}</div>`,
+      `<span class="muted location-hint">${help}</span>`+btn('togglePaths',hidden?'visible':'invisible',label,label));
+    $('#modal [data-action="togglePaths"]').onclick=()=>{
+      this.showLocations(!hidden);
+      $('#modal [data-action="togglePaths"]').focus();
+    };
   }
   pathDialog(key,reset){
     const row=this.paths.paths[key];
@@ -337,7 +373,9 @@ class Workbench{
     const sound=()=>{if(!this.closed)this.mix.unlock();};
     doc.addEventListener('pointerdown',sound,true);
     doc.addEventListener('keydown',sound,true);
-    doc.addEventListener('pointerdown',e=>{if(!e.target.closest('#popup'))$('#popup').hidden=true;});
+    const popup=$('#popup',doc);
+    doc.defaultView.addEventListener('blur',()=>popup.hidden=true);
+    doc.addEventListener('pointerdown',e=>{if(!e.target.closest('#popup'))popup.hidden=true;});
     doc.addEventListener('click',e=>{
       const action=e.target.closest('[data-action]'),tab=e.target.closest('[data-tab]'),row=e.target.closest('[data-node]');
       if(action){this.action(action.dataset.action,action);return;}
@@ -359,7 +397,7 @@ class Workbench{
       }
       if(e.target.closest('input,textarea,select')&&/^F[5678]$/.test(e.code))e.preventDefault();
       if(e.isComposing||e.repeat||!this.state||e.target.closest('input,textarea,select,[contenteditable=true]'))return;
-      if(e.key==='Escape'&&!$('#popup').hidden){$('#popup').hidden=true;return;}
+      if(e.key==='Escape'&&!popup.hidden){popup.hidden=true;return;}
       if($('#modal').open)return;
       if(this.review.keys(e))return;
       let action;

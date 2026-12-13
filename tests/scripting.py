@@ -150,7 +150,7 @@ def exercise(player, out, runs, cycles):
         require(simulation(at47) == simulation(retained) and at47["generation"] == retained["generation"], label)
         check_vm(retained, 2)
         require(mean_rgb(frame47, host.capture(player, "retained_" + label)) == 0, label + " changed the frame")
-        failure[label] = reply["errors"]
+        failure[label] = [host.report_error(player, error) for error in reply["errors"]]
     at48 = send(player, step(1))
     require(at48["frame"] == 48 and at48["state"]["score"] == 2, "Previous rules did not continue")
     before = snapshot(player, out, "before")
@@ -209,7 +209,7 @@ def exercise(player, out, runs, cycles):
             "An update fault must stop simulation and leave the player controllable")
     again = player.send(step(1))
     require(not again["ok"] and again["final"]["frame"] == state["frame"], "Faulting VM ticked again")
-    failure["update"] = result["errors"]
+    failure["update"] = [host.report_error(player, error) for error in result["errors"]]
     if isinstance(player, host.Web):
         # A failed presentation after a successful transaction must not roll
         # back just the virtual files and leave a different VM in memory.
@@ -221,7 +221,7 @@ def exercise(player, out, runs, cycles):
         mounted = player.page.evaluate("path => Module.FS.readFile(path,{encoding:'utf8'})", "/data/"+ENTRY)
         require(mounted.encode() == draw and result["final"]["script"]["files"][ENTRY] == digest(draw),
                 "Committed script does not match mounted file")
-        failure["postCommitDraw"] = result["errors"]
+        failure["postCommitDraw"] = [host.report_error(player, error) for error in result["errors"]]
     restored, _ = reload(player, original)
     check_vm(restored, 2)
     # Prior error diagnostics are intentionally retained after successful repair.

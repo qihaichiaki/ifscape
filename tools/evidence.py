@@ -56,8 +56,18 @@ def personal(name: str):
             or name.endswith((".iffeedback", ".iffeedback.json")))
 
 
+def check_text_locations(root: Path, files):
+    """Reject absolute workstation paths before publishing or opening an offline review."""
+    drive = re.compile(r"(?<![A-Za-z0-9_])[A-Za-z]:[\\/]+")
+    for name in files:
+        path = root / name
+        if path.suffix.casefold() in {".json", ".jsonl", ".md", ".html", ".txt", ".csv", ".log"}:
+            require(not drive.search(path.read_text(encoding="utf-8")), f"Machine path in report: {name}")
+
+
 def report_files(reports: Path):
     files = inventory(reports)
+    check_text_locations(reports, files)
     for name in files:
         require(not personal(name) and name.casefold() != "evidence.json" and
                 name.split("/")[0].casefold() not in {".git", "build", "dist", "reviews"},

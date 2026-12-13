@@ -183,7 +183,7 @@ footer{border-top:1px solid var(--edge);margin-top:40px;font-size:13px;color:var
       <a href="studio/v020/beta.json">旧版环境中的合成反馈</a>
     </div>
   </div>
-  <p id="limits">本页记录开发测试。意见和决定使用合成数据，用户签收与独立验收另行进行。物理多屏和系统目录选择器仍需实机验证。</p>
+  <p id="limits">本页记录开发测试。意见和决定使用合成数据，用户签收与独立验收另行进行。<span id="displays"></span>实体鼠标拖动、显示器热插拔和系统目录选择器仍需人工确认。</p>
 </section>
 </main>
 <footer><span id="footer"></span><a href="#top">回到页首 ↑</a></footer>
@@ -275,6 +275,7 @@ for(const [id,label] of Object.entries(data.metrics)){
 }
 const {device:d,games:g,baseline:x}=data;
 put('#version','v'+data.version);
+put('#displays',data.displays);
 put('#system',`${d.cpu.trim()}，${Math.round(d.ramBytes/1073741824)} GiB。Chromium ${g.ash.browser}，1920 × 1080，100% 缩放。${g.ash.renderer}`);
 put('#runs',`每款游戏新开 ${data.runs} 次服务，每次单路、双路各测 ${data.cycles} 个完整循环。龙醒与飞邮原版数据包分别为 ${fixed(g.ash.bytes.original/1048576)} 和 ${fixed(g.skyway.bytes.original/1048576)} MiB。`);
 put('#baseline',`七个工程副本的双端对照共 ${x.pairs} 对回放，${amount(x.assertions)} 条断言，${x.checkpoints} 个检查点。${amount(x.values)} 个模拟值中有 ${x.changed} 个发生变化。`);

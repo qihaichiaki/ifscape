@@ -14,7 +14,7 @@
 先完整解压源码 ZIP，在其根目录执行命令。`$kit` 填写依赖 ZIP 的真实位置，直接传入原始 ZIP。无需手工解压依赖包。
 
 ```powershell
-$kit = "D:\dev\ifscape\dist\v0.1.1\Ifscape-v0.1.1-DevKit-win64-py314.zip"
+$kit = "dist/v0.1.1/Ifscape-v0.1.1-DevKit-win64-py314.zip"
 python tools/devkit.py check $kit
 python tools/devkit.py install $kit
 python ifscape.py build tide --tests --json

@@ -123,8 +123,8 @@ def create(args):
                     "F5 运行，F6 暂停，F7 单步，F8 回看，Shift + F5 停止。点击游戏画面后再使用游戏按键。",
                     "编辑副本沿用本机引擎的设置。通过「设置 → 文件位置」查看存档和反馈目录。\n"]
     for key, label, path, text in [
-        ("skyway", "Skyway", args.skyway, "云笺驿站　按住右方向键穿过风环，试着更改检查器中的 speed。"),
-        ("ash", "Dragon", args.ash, "灰烬长桥　用 W 靠近钟，按 E 敲钟，等古龙睁眼后后退，再走近。")]:
+        ("skyway", "Skyway", args.skyway, "云笺驿站　按住右方向键穿过风环。暂停后把检查器「玩法参数」里的速度从 240 改到 276，按 Enter 预览，再点「重播上次输入」比较飞邮艇的位置。"),
+        ("ash", "Dragon", args.ash, "灰烬长桥　用 W 靠近钟，按 E 敲钟。等古龙睁眼，按 S 后退再走近。按 F8 暂停，用时间轴回到眼缝刚亮的那一刻。")]:
         if path is None:
             continue
         project = copy_game(path, dest/label/"edit", documents=True)
@@ -134,10 +134,10 @@ def create(args):
         if args.work:
             ref = demonstration(args.work.resolve(), args.reports.resolve(), key, dest/label)
             launcher(dest, "Compare-"+label, label, ref)
-            detail = ("比较第一封信的时间和提示音。" if key == "skyway" else
-                      "点击「变化开始」，切到 4× 看眼缝，按左右方向键前后走一步。")
+            detail = ("点「事件对齐」，选 102 → 110 步的投递事件。再点「事件对齐」里的「恢复原始时序」，听两边的提示音。" if key == "skyway" else
+                      "点「变化开始」，再点视口右上角的放大镜两次，放大到 4× 看眼缝。按左右方向键逐步看第 438 至 445 步。")
             instructions.extend([f"[Compare-{label}.cmd](Compare-{label}.cmd) 直接打开模拟提案 {ref}。{detail}",
-                "按空格播放或暂停。打开循环并选择 0.25×，切换顶部原版和提案试听。",
+                "按空格播放或暂停。打开时间轴的循环并选择播放速度 0.25×，切换顶部原版和提案试听。",
                 f"该入口单独使用 `{label}/demo` 作为本地根目录。练习意见与决定只保存在其 userdata 下。",
                 "保持 original 和 proposal 两个对照目录不变。模拟意见与真实反馈分开，不代表用户决定。\n"])
     instructions.append("移动若境目录后需要重新指定启动脚本中的引擎位置。只打开可信工程。")

@@ -99,7 +99,9 @@ def check_studio(page, root, screens):
         for href in page.locator("#players a").evaluate_all("links=>links.map(a=>a.getAttribute('href'))"):
             require("-"+platform+"/" in href and (root/href).is_file(), "Player link: " + href)
     require(page.locator("#bench tbody tr").count() >= 15, "Missing performance samples")
-    print("Verified Studio offline page, 5 widths, 10 comparison pairs, 10 layouts and launch records")
+    require(page.locator('#displays').inner_text().strip(), "No display-test status")
+    print("Verified Studio offline page, 5 widths, 10 comparison pairs,",
+          page.locator("[data-size]").count(), "layouts and launch records")
 
 
 def main():

@@ -27,7 +27,7 @@ python -B -S tools/export.py --verify-only --dest $dist --kit $kit
 
 校验 CRC、逐文件长度、SHA-256、合集与游戏内容、Studio 与源码文件、离线依赖身份。独立解开 Review，重算原始记录和页面，检查全部相对链接与原图。若保留了原始开发报告，追加 `--reports reports/v0.3.0` 逐项核对。复用的 DevKit 可以移位，散列须与源码中锁定的内容吻合。
 
-打开解压后 `Ifscape-v0.3.0-Review/index.html` 查看两款游戏的双路画面、操作与测量。`games.html` 展示经典游戏，`COCREATION.html` 展示共创流程。`STUDIO.md` 可供文本阅读。`EVIDENCE.json` 给出受测与导出提交、玩家包与组件、共享工具链和每份报告的校验信息。包内原图保持原始字节。页面可以直接离线打开，游戏 Web 包须通过 HTTP 运行。
+打开解压后 `Ifscape-v0.3.0-Review/index.html` 查看两款游戏的双路画面、操作与测量。`games.html` 展示经典游戏，`COCREATION.html` 展示共创流程。`STUDIO.md` 可供文本阅读。`EVIDENCE.json` 给出受测与导出提交、玩家包与组件、共享工具链和每份报告的校验信息。包内原图保持原始字节。文件位置截图使用工作台自带的隐藏路径选项。负面测试在记录诊断时用 `data/` 表示玩家数据目录。导出和解压复查会检查文本中的 Windows 绝对路径。页面可以直接离线打开，游戏 Web 包须通过 HTTP 运行。
 
 ## 从新批次导出
 

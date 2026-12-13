@@ -167,10 +167,21 @@ def verify_batch(root, tested, revision, component):
     paths = read_object(base/"paths.json")
     inputs = read_object(base/"input/input.json")
     sessions = read_object(base/"sessions/sessions.json")
-    require(shell["ok"] and shell["closed"] and shell["paths"] and shell["unchangedSource"]
-            and shell["undo"] and shell["detachAndDock"] and shell["staleRejected"] and shell["privateOptOut"]
+    require(shell["ok"] and shell["closed"] and shell["paths"] and shell["hiddenPaths"] and shell["unchangedSource"]
+            and shell["undo"] and shell["detachAndDock"] and shell["detachedMenu"] and shell["staleRejected"] and shell["privateOptOut"]
             and len(shell["resolution"]) >= 8 and all(not r["missed"] and not r["overflow"]
             for r in shell["resolution"].values()), "Studio layout or lifecycle drift")
+    displays = shell["desktop"]
+    if displays["tested"]:
+        require(displays["screenCount"] >= 2 and displays["primary"]["primary"] and all(
+                not displays[name]["primary"] for name in ("tree", "moved", "inspector")) and all(
+                displays[name]["hit"] and not displays[name]["overflow"] and displays[name]["dpi"] > 0
+                for name in ("primary", "tree", "moved", "inspector")) and all(
+                displays[key] for key in ("selectionLinked", "editUndone", "recovered", "localMenu", "closed"))
+                and all((base/"shell"/(image+".png")).is_file() for image in ("second-tree","second-inspector")),
+                "Incomplete multi-display interaction")
+    else:
+        require(displays["reason"] in {"singleMonitor", "notRequested"}, "Unexplained desktop omission")
     require(paths["ok"] and paths["idAfterRestart"] and paths["browserImport"] and paths["webInputFocus"] and paths["backgroundCli"]
             and paths["legacyRead"] and paths["missingVersionRejected"] and paths["retryDeduplicated"]
             and inputs["ok"] and inputs["observerCameraAppliedAndUndone"] and inputs["hierarchy"]["ok"]

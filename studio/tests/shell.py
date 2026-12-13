@@ -22,6 +22,10 @@ def check_layout(page, name):
             const el=document.elementFromPoint(r.left+r.width/2,r.top+r.height/2);
             return !b.contains(el);
           }).map(b=>b.title);
+        const node=document.querySelector('#panel-tree .node.selected')?.getBoundingClientRect();
+        const tree=document.querySelector('#panel-tree .treebody')?.getBoundingClientRect();
+        if(node && tree && (node.top<tree.top-1 || node.bottom>tree.bottom+1))
+            missed.push('selected tree row');
         return {density:devicePixelRatio,viewport:[innerWidth,innerHeight],gaps,missed,
           canvas:[game.width,game.height],frame:[views.width,views.height],
           overflow:document.body.scrollWidth>innerWidth||document.body.scrollHeight>innerHeight};
@@ -108,12 +112,37 @@ def exercise(web, project, root, out, target, reuse):
         shot(detached, out / "detached.png")
         detached.locator('#dockAgain').click()
         page.wait_for_selector('#bottom [data-tab="history"]')
+        page.locator('[data-tab="tree"]').click(button="right")
+        with page.expect_popup() as tree_window:
+            page.get_by_role('menuitem', name="拆到独立窗口").click()
+        tree = tree_window.value
+        tree.wait_for_selector('[data-node="wind2"] small')
+        for number in (1,2,3):
+            label = tree.locator(f'[data-node="wind{number}"] small')
+            require(label.is_visible() and label.inner_text() == f"wind{number}", "Identically named objects need IDs")
+        tree.locator('[data-node="wind2"]').click(button="right")
+        tree.get_by_role('menuitem', name="检查对象").click()
+        page.wait_for_selector('input[data-path="/entities/wind2/position"]')
+        require(not page.locator('#popup').is_visible(), "Menu in another window")
+        tree.close()
+        page.wait_for_selector('#left [data-tab="tree"]')
+        info["detachedMenu"] = True
         page.locator('[data-tab="inspector"]').click()
         page.locator('[data-tab="assets"]').click()
         page.locator('[data-action="settings"]').click()
         page.wait_for_selector(".setting-grid")
         require(page.locator(".setting-grid>div").count() == 11, "Locations missing")
+        listing = page.locator(".setting-grid")
+        button = page.locator('[data-action="togglePaths"]')
+        full = listing.inner_text()
+        require(str(root) in full, "Actual absolute paths not visible by default")
+        button.click()
+        require(str(root) not in listing.inner_text() and "数据根 / feedback" in listing.inner_text()
+                and listing.locator("button:enabled").count() == 0, "Private setting shown while sharing")
         shot(page, out / "locations.png")
+        button.click()
+        require(listing.inner_text() == full, "Lost full file locations")
+        info["hiddenPaths"] = True
         page.locator('[data-action="path:feedback"]').click()
         page.locator('#pathInput').fill(str(root / "意见 feedback"))
         page.locator('[data-action="previewPath"]').click()
@@ -121,6 +150,10 @@ def exercise(web, project, root, out, target, reuse):
         page.wait_for_selector('.setting-grid')
         result = cli("paths","get","feedback",env=running.env)
         require(Path(result["paths"]["feedback"]["path"]) == root / "意见 feedback", "UI locations")
+        require("意见 feedback" in listing.inner_text(), "Actual custom location missing")
+        button.click()
+        require("意见 feedback" not in listing.inner_html() and str(root) not in listing.inner_html(),
+                "Custom location leaked through the settings list")
         page.locator('#modal [data-action="dismiss"]').click()
         info.update(detachAndDock=True, resize=True, paths=True)
         page.reload()
@@ -151,6 +184,7 @@ def main():
     parser.add_argument("--project", required=True, type=Path)
     parser.add_argument("--reports", required=True, type=Path)
     parser.add_argument("--reuse", action="store_true")
+    parser.add_argument("--desktop", action="store_true", help="Also move isolated test windows between Windows displays")
     args=parser.parse_args()
     project=Project.load(str(args.project))
     require(project.id=="skyway", "Use a copy of skyway")
@@ -160,7 +194,12 @@ def main():
     with tempfile.TemporaryDirectory(prefix="shell-",dir=scratch_dir()) as tmp, browser() as web:
         result=exercise(web,project,Path(tmp),args.reports,target,args.reuse)
         result.update(version=VERSION, browser=web.version, unchangedSource=config.read_bytes()==original)
-    require(result["unchangedSource"], "Preview edited game.json")
+    result["desktop"] = {"tested": False, "reason": "notRequested"}
+    if args.desktop:
+        import displays
+        with tempfile.TemporaryDirectory(prefix="screens-", dir=scratch_dir()) as tmp:
+            result["desktop"] = displays.run(project, Path(tmp), args.reports, target)
+    require(result["unchangedSource"] and config.read_bytes() == original, "Preview edited game.json")
     write_json(args.reports/"shell.json",result)
     print(json.dumps(result,ensure_ascii=False))
 

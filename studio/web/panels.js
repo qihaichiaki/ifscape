@@ -9,6 +9,8 @@ export class Panels{
     const tree=this.roots.get('tree');
     tree.innerHTML=`<div class="filter"><label>${icon('search',14)}<input id="find" placeholder="搜索对象" aria-label="搜索场景对象" autocomplete="off"></label><button title="展开所有层级" data-action="unfold">${icon('layers',15)}</button></div><div class="treebody scroll" role="tree"></div><div class="treefoot"></div>`;
     $('#find',tree).oninput=e=>{this.query=e.target.value;this.tree();};
+    this.treeSize=new ResizeObserver(()=>this.revealSelection());
+    this.treeSize.observe($('.treebody',tree));
     const assets=this.roots.get('assets');
     assets.innerHTML=`<div class="assetbar"><span class="crumb">${icon('folder',14)} 工程 <i>›</i> <span id="assetFolder">全部资源</span></span><div class="filter push"><label>${icon('search',14)}<input id="assetSearch" placeholder="筛选资源" aria-label="筛选资源"></label></div></div><div class="assetbody"><div class="assetnav scroll"></div><div class="assetgrid scroll"></div></div>`;
     $('#assetSearch',assets).oninput=e=>{this.assetFilter=e.target.value;this.assets();};
@@ -34,12 +36,27 @@ export class Panels{
       this.collapsed.clear();this.assetType='all';this.assets();
     }
     const changed=!prev||prev.content!==s.content||prev.copy!==s.copy||prev.dirty!==s.dirty;
-    if(changed||prev.selection!==s.selection||prev.view.space!==s.view.space||
+    const selected=!prev||prev.copy!==s.copy||prev.selection!==s.selection;
+    if(selected && s.selection){
+      const all=s.document.values.entities,seen=new Set();
+      for(let id=all[s.selection]?.parent;id&&!seen.has(id);id=all[id]?.parent){
+        seen.add(id);this.collapsed.delete(id);
+      }
+    }
+    if(changed||selected||prev.view.space!==s.view.space||
         JSON.stringify(prev.view.hidden)!==JSON.stringify(s.view.hidden)){
       this.tree();this.inspector();
+      if(selected)this.revealSelection();
     }
     if(changed)this.history();
     this.time(this.app.player?.current()||{},true);
+  }
+  revealSelection(){
+    const list=$('.treebody',this.roots.get('tree')),item=$('.node.selected',list);
+    if(!item||!list.clientHeight)return;
+    const row=item.getBoundingClientRect(),box=list.getBoundingClientRect();
+    if(row.top<box.top)list.scrollTop-=Math.ceil(box.top-row.top);
+    else if(row.bottom>box.bottom)list.scrollTop+=Math.ceil(row.bottom-box.bottom);
   }
   tree(){
     const s=this.app.state,root=this.roots.get('tree'),doc=s.document;
@@ -61,7 +78,8 @@ export class Panels{
       const hidden=s.view.hidden.includes(e.id),isSelected=selected===e.id;
       const id=esc(e.id),name=esc(label(e));
       const changed=doc.changes.some(c=>c.path.startsWith('/entities/'+ptr(e.id)+'/'));
-      const row=`<div role="treeitem" tabindex="0" aria-selected="${isSelected}" class="node ${isSelected?'selected':''} ${hidden?'dim':''}" data-node="${id}" style="--indent:${indent}" title="${name} · ${id}"><button class="fold" data-action="fold:${id}" aria-label="展开或折叠" ${children.length?'':'disabled'}>${children.length?icon(open?'down':'right',12):''}</button><span class="node-icon ${type}">${icon(type,15)}</span><span class="clip">${name}</span>${e.properties?.name?`<small class="clip">${id}</small>`:''}${changed?'<i class="changed-dot"></i>':''}<span class="push"></span>${btn('eye:'+e.id,hidden?'invisible':'visible',hidden?'在场景中显示':'在场景中隐藏','','eye')}</div>`;
+      const named=label(e)!==e.id;
+      const row=`<div role="treeitem" tabindex="0" aria-selected="${isSelected}" class="node ${isSelected?'selected':''} ${hidden?'dim':''} ${named?'named':''}" data-node="${id}" style="--indent:${indent}" title="${named?name+' · '+id:id}"><button class="fold" data-action="fold:${id}" aria-label="展开或折叠" ${children.length?'':'disabled'}>${children.length?icon(open?'down':'right',12):''}</button><span class="node-icon ${type}">${icon(type,15)}</span><span class="node-label clip"><span class="clip">${name}</span>${named?`<small class="clip">${id}</small>`:''}</span>${changed?'<i class="changed-dot"></i>':''}<span class="push"></span>${btn('eye:'+e.id,hidden?'invisible':'visible',hidden?'在场景中显示':'在场景中隐藏','','eye')}</div>`;
       return row+(open?children.map(v=>render(v,indent+1)).join(''):'');
     };
     const scene=doc.files[doc.files['game.json'].scene];

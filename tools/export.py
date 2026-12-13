@@ -17,7 +17,8 @@ if not __package__:
 from tools.cli.package import inventory, is_link, sha256
 from tools.cli.locations import location
 from tools.cli.project import ROOT, VERSION, Problem, read_object, scratch_dir, write_json
-from tools.evidence import EXTERNAL, PLAYERS, check_links, check_media, packages, personal, report_files, require
+from tools.evidence import (EXTERNAL, PLAYERS, check_links, check_media, check_text_locations, packages,
+                            personal, report_files, require)
 
 PREFIX = "Ifscape-v" + VERSION
 SOURCE = PREFIX + "-Source"
@@ -294,6 +295,7 @@ def verify(args, work, dest, *, studio=True):
     record = read_object(reports / "EVIDENCE.json")
     files = inventory(reports)
     del files["EVIDENCE.json"]
+    check_text_locations(reports, files)
     require(record["version"] == VERSION and record["revision"] == revision and record["files"] == files
             and record["sourceSha256"] == hashes[SOURCE + ".zip"], "Mismatch in extracted EVIDENCE.json")
     if args.reports:

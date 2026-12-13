@@ -24,7 +24,8 @@ METRICS = {
     "mountMs": "提案载入与核验", "single.frameMs": "单路步进提交", "double.frameMs": "双路步进提交",
     "single.workMs": "单路一轮提交合计", "double.workMs": "双路一轮提交合计", "closeMs": "关闭服务"}
 LAYOUTS = {"workspace": "主工作区", "1080p": "1080p", "1440p": "2K", "4k": "4K", "scaled-125": "125%",
-           "scaled-150": "150%", "scaled-200": "200%", "narrow": "窄窗口", "compact": "紧凑窗口", "detached": "独立窗口"}
+           "scaled-150": "150%", "scaled-200": "200%", "narrow": "窄窗口", "compact": "紧凑窗口", "detached": "独立窗口",
+           "locations": "目录关系"}
 STAGES = {"human": "手工修改", "intent": "指定区间", "paired": "同步播放", "detail": "局部细看",
           "events": "共同事件", "aligned": "事件对齐", "takeover": "接管试玩", "timing": "现场计时"}
 LABELS = {"ash": ["变化前", "原版睁眼", "重点", "提案睁眼", "区间末尾"],
@@ -50,6 +51,16 @@ def measure(root):
             "device": device, "runs": notes["runs"], "cycles": notes["cycles"], "metrics": METRICS,
             "games": {}, "layouts": LAYOUTS, "stages": STAGES, "players": [],
             "baseline": {k: baseline[k] for k in ("pairs", "assertions", "values", "checkpoints", "changed")}}
+    screens = load("studio/shell/shell")["desktop"]
+    if screens["tested"]:
+        def describe(key):
+            view = screens[key]
+            return f"{view['size'][0]} × {view['size'][1]}（{view['ratio']*100:g}%）"
+        data["layouts"] = {**LAYOUTS, "second-inspector": "副屏检查器", "second-tree": "副屏右键菜单"}
+        data["displays"] = (f"Windows 主屏 {describe('primary')}，副屏 {describe('inspector')}。"
+                            "在副屏编辑，主屏撤销并找回检查器。主窗口移到副屏后，层级树和右键菜单在同一屏展开。")
+    else:
+        data["displays"] = "本批没有在两块显示器间移动窗口。"
     for game in GAMES:
         folder = root/"studio/motion"/game
         check_handoff(root/"studio", game, notes, seeks)
@@ -160,7 +171,7 @@ Windows {device['windows']}，{device['cpu']}，{round(device['ramBytes']/107374
 
 ## 已知限制
 
-- 工作台是单机桌面浏览器工具，只打开可信项目。物理多屏、系统目录对话框和其他浏览器组合仍需实机确认。后台 Chromium 中已运行八组尺寸与缩放以及独立窗口回收。
+- 工作台是单机桌面浏览器工具，只打开可信项目。后台 Chromium 中已运行八组尺寸与缩放以及独立窗口回收。{d['displays']} 实体鼠标拖动、显示器热插拔、系统目录对话框和其他浏览器组合仍需人工确认。
 - 长片段向前回看有重算开销。逐步差异分析限 600 步，超过后缩小区间。深度无法确定时保留屏幕标注。脚本驱动和动态生成的值不保证能直接写回。
 - 用户数据按配置保留，不自动从 v0.2.0 搬迁。正式玩家不含录制、回放控制、Studio 或 F8 反馈。共创体验版适合采集，自动化测试宿主不随正式包发布。
 """
