@@ -4,6 +4,10 @@
 
 若境让玩家在游戏中指出想改的地方，让开发者用同一段输入核对修改。两端共用代码、脚本和素材。工程可以只写 C++、只写 Lua，或把两者用在同一场景里。
 
+**第一次和 AI 做游戏，或刚换了新对话？** 先读[《和 AI 一起用若境做游戏》](docs/COLLABORATION.md)。从新建和续做，到试玩反馈、验收与出包，附可直接使用的对话示例。
+
+**从 GitHub 克隆后**　请按[从源码开始](#从源码开始)准备工具链。没有离线依赖包时，选择「在线安装」。下文指向 `dist/` 和 `reports/v0.3.0/` 的链接供持有本地交付文件的读者使用。
+
 [玩家批注指南](docs/FEEDBACK.md)　·　[接手一条反馈](docs/FEEDBACK_CLI.md)　·　[脚本热重载](docs/SCRIPTING.md)　·　[开发与交接](AGENTS.md)
 
 ## 打开工作台
@@ -102,4 +106,4 @@ python ifscape.py test firefly --json
 | 跑测试、重建发布包 | [验证流程](docs/TESTING.md) · [正式导出](docs/EXPORT.md) · [玩法手册](tools/showcase/PLAY.md) |
 | 了解版本范围 | [更新记录](CHANGELOG.md) · [已知限制](KNOWN_ISSUES.md) · [开发状态](DEVELOPMENT_STATUS.md) · [后续计划](ROADMAP.md) |
 
-引擎、示例及其原创内容保留在本地。本次没有公开发布，项目自身的对外许可由所有者决定。
+第三方依赖的许可见[来源与许可](LICENSES/README.md)。引擎、示例及其原创内容的对外许可由所有者决定。
