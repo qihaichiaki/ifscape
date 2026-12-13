@@ -13,12 +13,13 @@ import io
 import json
 import os
 from pathlib import Path
+import random
 import re
 import subprocess
 import tempfile
 import time
 
-from host import ROOT, require, browser_path, serve
+from host import ROOT, require, browser_path, native, serve
 from package_support import VERSION, extract, run, now, entrypoints
 from playtest_driver import _KEYS, _pixel
 from showcase import Windows
@@ -221,8 +222,69 @@ def browser(project, folder, user, record):
             chrome.close()
 
 
+def tide_route():
+    """An ordinary keyboard route with space for small variations in key timing."""
+    # Keep win.json as the exact simulation test. Here events arrive on a live
+    # clock. Swim above the sixth jelly, then descend to the pearl after passing
+    # it. In the last chapter start the dash later to clear the pair.
+    events = [
+        (0, "+ENTER"), (2, "+D", "-ENTER"),
+        (83, "+W"), (125, "-W"), (177, "+SPACE"), (193, "-SPACE"),
+        (240, "+S"), (330, "-S", "+SPACE"), (345, "-SPACE"), (385, "+W"), (430, "-W"),
+        (455, "+SPACE"), (470, "-SPACE"),
+        (498, "+S"), (548, "-S"), (604, "+W"), (643, "+SPACE"), (658, "-SPACE"), (679, "-W"),
+        (743, "+S"), (808, "-S", "+SPACE"), (827, "-SPACE"), (855, "+S"), (866, "-S"),
+        (894, "+W"), (914, "-W"), (948, "+SPACE"), (963, "-SPACE"),
+        (978, "+W"), (1033, "-W"), (1051, "+SPACE"), (1066, "-SPACE"),
+        (1084, "+S"), (1156, "-S", "+SPACE"), (1171, "-SPACE"),
+        (1226, "+S", "-D"), (1257, "-S", "+D"), (1305, "+W"),
+        (1335, "+SPACE"), (1346, "-SPACE"), (1377, "-W"), (1424, "+S"), (1472, "-S"),
+        (1484, "+SPACE"), (1499, "-SPACE"), (1587, "-D"),
+    ]
+    steps = []
+    previous = 0
+    for tick, *keys in events:
+        if tick > previous:
+            steps.append({"op": "advance", "frames": tick - previous})
+        steps.extend({"op": "key", "key": key[1:], "down": key[0] == "+"} for key in keys)
+        previous = tick
+    return steps
+
+
+def check_tide_timing(exe, steps, runs=96):
+    """Additional deterministic checks in the separate test host, never in a release."""
+    ticks, hits = [], []
+    with native(exe) as host:
+        for seed in range(runs):
+            rng = random.Random(seed)
+            commands = [{"op": "reset"}]
+            planned = actual = 0
+            for step in steps:
+                if step["op"] == "advance":
+                    planned += step["frames"]
+                    at = planned + rng.choice((-1, 0, 1))
+                    require(at > actual, "Overlapping input groups")
+                    commands.append({"op": "step", "frames": at - actual})
+                    actual = at
+                else:
+                    if commands[-1]["op"] == "key" and rng.random() < .1:
+                        commands.append({"op": "step", "frames": 1})
+                        actual += 1
+                    commands.append(step)
+            result = host.send(*commands, {"op": "step", "frames": 24})
+            state = result["final"]["state"]
+            require(result["ok"] and state["phase"] == "won" and state["pearls"] == 9,
+                    ("Real-time route failed under jitter", seed, state))
+            ticks.append(state["ticks"])
+            hits.append(state["hits"])
+    return {"host": "test", "runs": runs, "won": len(ticks), "minTicks": min(ticks),
+            "maxTicks": max(ticks), "maxHits": max(hits)}
+
+
 def victory(project):
     game = project.id
+    if game == "tide":
+        return tide_route()
     if game == "skyway":
         # Three real navigation clicks leave free-running timing tolerance.
         return [{"op": "mouse", "button": "LEFT", "x": x, "y": y, "down": down}
@@ -366,6 +428,8 @@ def exercise(args, project, platform):
             reference = root / "host"
             extract(args.hosts, stem, reference)
             visual_reference(project, platform, reference, out, steps, result)
+            if stem == "tide-windows":
+                result["timing"] = check_tide_timing(reference / "tide.exe", steps)
             result["ok"] = True
         finally:
             write_json(out / "play.json", result)

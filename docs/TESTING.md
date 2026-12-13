@@ -150,6 +150,8 @@ python tests/realtime.py --dist $hosts --reports $reports
 
 正式游戏按真实玩家输入复查。自动化回放、输入边界、基准和重复测量都用 `$hosts`。`tests/retail.py` 核对包身份、快捷键、参数、依赖、实体文件和存档重开。`collect` 以已验证画面为封面，复制正式玩家，`showcase` 从压缩包检查启动器、页面与离线资源。
 
+《汐光游记》的 `win.json` 仍用于固定步回归。正式包键鼠测试使用 `tests/retail.py` 的 `tide_route`，在第二关略早冲过水母，再下潜拾珠。两端 `retail/tide-<平台>/play.json` 的 `events` 记录计划步与实际发送毫秒。Windows 的 `timing` 是额外检查，在同身份测试宿主上用 0 至 95 号种子将每组按键提前或推迟至多一步，约十分之一的同组按键拆到相邻步。逐条检查通关和九颗汐光珠。正式包始终只用实际键鼠事件，另验结算画面、静音和成绩重开。
+
 单包用 `python ifscape.py package 游戏目录 -p windows --dest $dist`，浏览器改为 `-p web`。详见[玩家边界](PLAYER_BOUNDARIES.md)。[离线验证](DEVKIT.md)使用交付 Source 和共享依赖恢复、构建和重放。测试中请勿写入已交付目录。
 
 ## v0.1.1 三款游戏升级回归

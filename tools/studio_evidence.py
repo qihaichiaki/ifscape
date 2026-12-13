@@ -61,6 +61,10 @@ def check_players(root, tested, revision):
                 and {"opening.png", "victory.png", "after-keys.png"} <= played["captures"].keys()
                 and played["reference"]["phase"] in ("won", "complete")
                 and played["reference"]["meanRGB"]["victory"] < 28, "Incomplete playthrough: " + stem)
+        if stem == "tide-windows":
+            timing = played["timing"]
+            require(timing["host"] == "test" and timing["won"] == timing["runs"] >= 96
+                    and 0 < timing["minTicks"] <= timing["maxTicks"], "Missing live-route timing checks")
         if game in ("skyway", "tidal"):
             trial = read_object(root/"alpha/examples/examples.json")["games"][game][host]
             require(not played["saved"] and trial["code"] == built["hostPrograms"][stem],
