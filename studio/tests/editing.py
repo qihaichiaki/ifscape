@@ -113,8 +113,10 @@ def check_cameras(page, r, flat, out, report):
     else:
         drag(page, a, (a[0]+50, a[1]+34), modifier="Alt")
         orbit = r.state()["editorCamera"]
+        page.keyboard.press("v")
+        page.wait_for_selector("#scene.flying")
         page.mouse.move(*a)
-        page.mouse.down(button="right")
+        page.mouse.down()
         page.keyboard.down("Shift")
         page.keyboard.down("w")
         page.keyboard.down("e")
@@ -123,7 +125,9 @@ def check_cameras(page, r, flat, out, report):
         page.keyboard.up("e")
         page.keyboard.up("w")
         page.keyboard.up("Shift")
-        page.mouse.up(button="right")
+        page.mouse.up()
+        page.keyboard.press("v")
+        page.wait_for_selector("#scene:not(.flying)")
         page.wait_for_timeout(300)
         require(r.state()["editorCamera"]["eye"] != orbit["eye"],"No flight")
         page.keyboard.press("y")

@@ -43,11 +43,36 @@ python studio/tests/sessions.py "$games/ash" "$games/ashold" --reports "$reports
 
 首项检查实际画面、数据位置、交互、协作和分辨率。第二项需要两个同 ID 工程副本，检查跨副本拒绝和关掉工作台后 CLI 独立测试。已构建当前共创版时可加 `--reuse`。在有多块显示器的 Windows 桌面给第一条命令加 `--desktop`，还会短暂打开独立的测试浏览器。它只在自己创建的窗口里移动检查器、修改并撤销参数，随后把工作台移到副屏、拆开层级树、操作右键菜单并停靠回来。没有第二块显示器时记录跳过原因。报告里的 `desktop` 给出实际屏幕尺寸与缩放。浏览器拦截拆窗时，普通用户可以允许当前本机页面打开弹窗。
 
+<a id="navigation"></a>
+
+## 在 3D 场景中自由飞行
+
+按 **V** 或点视口上方的「飞行」。看到青色边框和底部按键提示，就能直接用键盘飞行。转向时拖动左键，松开鼠标仍可移动。再按 V、Esc 或点击「飞行」返回编辑，保留当前观察角度。场景观察只改变开发者视角。
+
+| 操作 | 编辑模式默认值 | 飞行模式默认值 |
+| --- | --- | --- |
+| 拖动左键 | 选择或变换对象 | 原地转向 |
+| W、A、S、D | W 选移动工具 | 前进、左移、后退、右移 |
+| Q、E | 平移工具、旋转工具 | 下降、上升 |
+| Shift | 配合其他快捷键 | 按住加速 |
+| 调整视野 | Alt + 左键环绕，中键或空格 + 左键平移 | 按移动键穿行 |
+| 滚轮 | 缩放 | 缩放 |
+
+在「并排」中点游戏画面会交回输入。切出场景、窗口失焦或按 F8 都会结束飞行。标注时请先结束绘制，再按 V。默认导航无需右键，也没有锁住鼠标。环绕和飞行的区分参考 [SuperSplat 的相机模式](https://developer.playcanvas.com/user-manual/gaussian-splatting/editing/supersplat/camera-controls/) 与 [PlayCanvas 的编辑器视口](https://developer.playcanvas.com/user-manual/editor/interface/)。
+
+### 改键
+
+从「编辑 → 快捷键」或右上角齿轮 →「快捷键」打开。搜索动作或按键，点键位进入录入。在高亮处按键或按鼠标键，Esc 取消本次录入。「应用」立即生效，可清除、逐项恢复或恢复全部默认。编辑与飞行可以复用同一键，同一模式的冲突会标红。可在「帮助 → 操作速查」核对当前设置。
+
+可调整场景导航、飞行与变换工具。连续移动使用单键，切换工具可用 Shift 组合。若想按住鼠标临时飞行，可设置「按住飞行」。传统右键方案会把其他键位恢复默认，浏览器手势可能优先处理右键。游戏操作、时间轴、工作台保存及运行键另行保留。
+
+设置使用启动时的 Studio 个人目录，默认在 `userdata/studio/shortcuts.json`。同一目录关联的工程共用键位，重开仍有效，重置布局不会改键。独立开着的其他工作台可重新打开快捷键面板读取最新设置。配置与工程分开保存，CLI 可用 `shortcuts.get` 查询覆盖项。
+
 ## 场景与编辑
 
 在「场景」中点实际像素或在层级树选对象。工具栏 Q 平移，W 移动，E 旋转，R 缩放。拖中心方块在屏幕平面移动或均匀缩放，拖轴或圆环做单轴修改。Ctrl 临时吸附，磁铁按钮持续吸附。右侧检查器改精确值，Enter 预览，Esc 取消，回转按钮恢复源值。工具栏可切局部和世界坐标。父级有非均匀缩放时，世界旋转按父子旋转合成，缩放为三个变换后轴长并保留局部符号。斜切无独立可写字段。
 
-- 滚轮缩放，中键或空格加左键平移，F 或双击聚焦。3D 用 Alt 加左键环绕。按住右键转向，WASD 飞行，Q 降 E 升，Shift 加速，Y 切换正交和透视。模型聚焦框按静态顶点范围估算，变形动画可能越过框。实际选取使用当帧绘制的可见几何。
+- 编辑时默认 F 或双击聚焦，Y 切换正交和透视。模型聚焦框按静态顶点范围估算，变形动画可能越过框。实际选取使用当帧绘制的可见几何。
 - 视口右上角的图层菜单可显示网格、坐标轴、碰撞体和玩家边界或视锥，单独隐藏对象和精灵图层。用书签保留不同观察角度。切到「并排」边玩边看。点「匹配当前玩家镜头」只改变观察位置，明确执行「将观察镜头应用到场景」才修改场景草稿。
 - 在检查器选择场景名可改相机或已有环境字段。检查器区分场景源值、草稿和实际运行值。游戏脚本、物理和动画可以接管已调整字段。动态创建的对象和生成资源不能直接写回。对资源双击或单击可查看引用和来源。可在 `game.json` 的 `studio.parameters` 中以 `/config/参数名` 为键、含 `label` 的对象为值设置名称。
 - 参数改动重新载入开局。先试玩一段，暂停并调参，然后点「重播上次输入」复查先前结果。Ctrl + S 先显示差异。确认后写入场景或 game.json，保留无关字段和预制体继承，备份和记录位于个人工作台的 `history` 目录。保存后重新打包需重新构建。写入前外部修改会使保存失败，草稿保留。打开另一会话核对后重新应用所需部分。多文件写入按文件原子替换，异常时核对后回滚，进程被强制终止时需按记录核对原件。
@@ -79,6 +104,8 @@ $change | ConvertTo-Json -Depth 8 | python ifscape.py studio project $game --op 
 
 ```powershell
 python -m unittest discover -s studio/tests -v
+python studio/tests/navigation.py --project "$games/ash" --reports "$reports/navigation"
+python studio/tests/shortcut_panel.py --project "$games/ash" --reports "$reports/shortcuts"
 python studio/tests/input_observe.py --project "$games/skyway" --reports "$reports/input"
 python studio/tests/editing.py --skyway "$games/skyway" --ash "$games/ash" --work "$job/editing" --reports "$reports/editing"
 ```

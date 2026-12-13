@@ -106,6 +106,16 @@ pre{margin:8px 0;white-space:pre-wrap;overflow-wrap:anywhere;padding:9px;border:
 .view{position:relative;isolation:isolate;flex:1;display:grid;place-items:center;grid-template:100%/100%;min-width:0;min-height:0;overflow:hidden;outline:none;touch-action:none;background:#15181d}
 .view:focus:after,.playing #game:after{position:absolute;inset:0;box-shadow:inset 0 0 0 1px #64d4bf95;pointer-events:none;content:'';z-index:4}
 #scene{background-color:#191c21;background-image:radial-gradient(#394048 0.6px,transparent .8px);background-size:16px 16px}
+#scene.flying{cursor:crosshair}
+#scene.flying:after{box-shadow:inset 0 0 0 2px var(--mint)}
+#flightHint{position:absolute;bottom:12px;left:50%;transform:translateX(-50%);z-index:3;pointer-events:none;
+  width:max-content;max-width:94%;padding:5px 12px;text-align:center;line-height:1.65;font-size:12px;
+  background:#121b21eb;color:#e6f8f6;border:1px solid #78dccc66;border-radius:5px}
+#viewbar [data-action=fly]{gap:5px;margin-right:3px;color:#cdd6df}
+#viewbar [data-action=fly].on{background:#204e4d;color:var(--mint)}
+#viewbar [data-action=fly] kbd{font:11px var(--mono);color:inherit;opacity:.82}
+@container (max-width:640px){#viewbar [data-action=fly] kbd,#viewbar [data-action=fly] svg{display:none}}
+@container (max-width:345px){#viewbar [data-action=fly] span{display:none}#viewbar [data-action=fly] svg{display:block}}
 .surface,#overlay{display:block;grid-area:1/1/2/2;min-width:0;min-height:0;max-width:100%;max-height:100%;touch-action:none}
 #overlay{position:relative;z-index:1}
 .viewlabel{position:absolute;top:10px;left:12px;z-index:2;color:#dfeaf4;font-size:11px;background:#171b22ce;padding:3px 7px;border-radius:3px;pointer-events:none}

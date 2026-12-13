@@ -1,5 +1,6 @@
 // Small, hand-drawn 16/24 px line symbols. The controls always have text alternatives.
 const paths = {
+  fly:'M3 11 21 3l-8 18-2-8-8-2zM11 13 21 3',
   tree:'M6 3v14h5M6 8h5M3 3h6v4H3zM12 6h9v5h-9zM12 15h9v5h-9z',
   inspector:'M4 5h3m4 0h9M4 12h9m4 0h3M4 19h4m4 0h8M7 3h4v4H7zM13 10h4v4h-4zM8 17h4v4H8z',
   assets:'M3 5h7l2 3h9v12H3zM3 10h18',

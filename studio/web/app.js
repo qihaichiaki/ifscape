@@ -5,8 +5,10 @@ import {Panels} from './panels.js';
 import {Docks} from './docks.js';
 import {Review} from './review.js';
 import {sample,timings,clearTiming} from './timing.js';
+import {resolveBindings,validateBindings,formatKey,editAction,flightHint} from './shortcuts.js';
+import {showShortcutPanel} from './shortcut-panel.js';
 
-const labels={hand:'平移 (Q)',move:'移动 (W)',rotate:'旋转 (E)',scale:'缩放 (R)'};
+const labels={hand:'平移',move:'移动',rotate:'旋转',scale:'缩放'};
 const settingsNames={data:'长期数据根目录',feedback:'反馈原件与提案',saves:'Windows 存档',studio:'工作台个人设置',build:'构建产物',cache:'工具缓存',temp:'临时文件',reports:'开发报告',reviews:'独立验收',dist:'发行归档',games:'新建游戏'};
 const origins={engine:'引擎默认',local:'本机指定',data:'跟随数据根',cache:'跟随缓存',TMPDIR:'进程临时根'};
 const sep='<span class="divider"></span>';
@@ -52,6 +54,7 @@ class Workbench{
     const started=prev?performance.now():0;
     if(prev&&s.revision<prev.revision)return;
     this.state=s;
+    if(!prev||s.shortcuts?.revision!==prev.shortcuts?.revision)this.setBindings(s.shortcuts);
     this.docks.apply(s.layout);
     this.chrome();
     this.panels.refresh(prev);
@@ -80,12 +83,22 @@ class Workbench{
     }
     if(this.player.last)this.frame(this.player.current(),true);
   }
+  setBindings(prefs){
+    const next=resolveBindings(prefs?.bindings);
+    this.bindings=Object.keys(validateBindings(next)).length?resolveBindings():next;
+    if(this.bindings!==next)this.toast('快捷键设置有冲突，暂用默认键位。请在设置中检查。',true);
+  }
   op(op,args={},base){
     const copy=this.state.copy,started=performance.now();
     const task=async()=>{
       if(copy!==this.state.copy)throw Error('当前工程已切换。');
       const result=await api('ui',{v:1,session:this.session,copy,op,base:base??this.state.revision,args});
       if(result.document)await this.install(result);
+      else if(op==='shortcuts.get'&&result.revision!==this.state.shortcuts?.revision){
+        this.state.shortcuts=result;
+        this.setBindings(result);
+        this.chrome();
+      }
       if(result.document&&['edit','select'].includes(op))sample(op,started,{revision:result.revision});
       return result;
     };
@@ -133,13 +146,28 @@ class Workbench{
   }
   chrome(){
     const s=this.state;
+    const withKey=(name,id)=>name+(this.bindings[id]?' ('+formatKey(this.bindings[id])+')':'');
     document.title=(s.dirty?'● ':'')+s.title+' · Ifscape Studio';
-    $('#menu').innerHTML=`<div class="brand"><img src="mark.svg" alt=""><b>Ifscape <span>Studio</span></b></div>${['文件','编辑','视图','运行','帮助'].map(k=>btn('menu:'+k,'',k,k)).join('')}<button class="project clip" data-action="open" title="${esc(s.path)}">${icon('folder',14)}<span class="clip">${esc(s.title)}</span> ${s.dirty?'<i class="changed-dot"></i>':''}${icon('down',12)}</button><div class="push"></div>${btn('collaborate','link',s.collaborate?'关闭 CLI 协作':'允许本机 CLI 协作',s.collaborate?'协作中':'本机协作',s.collaborate?'enabled':'')}${btn('settings','gear','设置 · 文件位置')}`;
-    $('#tools').innerHTML=`<div class="tool-group">${btn('save','save','保存到工程 (Ctrl+S)','','',s.dirty?'':'disabled')}${btn('undo','undo','撤销 (Ctrl+Z)','','',s.document.history.length?'':'disabled')}${btn('redo','redo','重做 (Ctrl+Y)','','',s.document.redo?'':'disabled')}${sep}${Object.entries(labels).map(([id,title])=>btn('tool:'+id,id,title,'',s.tool===id?'on':'')).join('')}${sep}${btn('space',s.view.space==='world'?'globe':'axis','坐标系',s.view.space==='world'?'世界':'局部','spaces')}</div>
+    $('#menu').innerHTML=`<div class="brand"><img src="mark.svg" alt=""><b>Ifscape <span>Studio</span></b></div>${['文件','编辑','视图','运行','帮助'].map(k=>btn('menu:'+k,'',k,k)).join('')}<button class="project clip" data-action="open" title="${esc(s.path)}">${icon('folder',14)}<span class="clip">${esc(s.title)}</span> ${s.dirty?'<i class="changed-dot"></i>':''}${icon('down',12)}</button><div class="push"></div>${btn('collaborate','link',s.collaborate?'关闭 CLI 协作':'允许本机 CLI 协作',s.collaborate?'协作中':'本机协作',s.collaborate?'enabled':'')}${btn('settings','gear','设置 · 文件位置与快捷键')}`;
+    $('#tools').innerHTML=`<div class="tool-group">${btn('save','save','保存到工程 (Ctrl+S)','','',s.dirty?'':'disabled')}${btn('undo','undo','撤销 (Ctrl+Z)','','',s.document.history.length?'':'disabled')}${btn('redo','redo','重做 (Ctrl+Y)','','',s.document.redo?'':'disabled')}${sep}${Object.entries(labels).map(([id,title])=>btn('tool:'+id,id,withKey(title,'tool:'+id),'',s.tool===id?'on':'')).join('')}${sep}${btn('space',s.view.space==='world'?'globe':'axis','坐标系',s.view.space==='world'?'世界':'局部','spaces')}</div>
     <div class="player-tools">${btn('play','play','播放 (F5)')}${btn('pause','pause','暂停 (F6)')}${btn('step','step','单步 (F7)')}${btn('stop','stop','停止并回到开局 (Shift+F5)')}</div>
     <div class="tool-group push"><span class="dirty">${s.dirty?'● '+s.changes.length+' 项未保存':''}</span>${btn('freeze','feedback','暂停并标记 (F8)','反馈 F8')}${sep}${btn('layouts','split','管理布局','布局')}</div>`;
-    $('#viewbar').innerHTML=`<div class="tabs">${[['scene','场景'],['game','游戏'],['split','并排']].map(([id,label])=>btn('view:'+id,id,label,label,'tab '+(s.view.mode===id?'active':''))).join('')}</div><span class="push"></span><span class="dim-label">${s.dimension.toUpperCase()}</span>${btn('focus','focus','聚焦选择 (F)','','detail')}${btn('snap','snap','移动、旋转、缩放吸附 (Ctrl)','','detail '+(s.view.snap?'on':''))}${btn('grid','grid','切换网格 (G)','','detail '+(s.view.grid?'on':''))}${btn('bookmarks','bookmark','镜头书签','','detail')}${btn('sceneOptions','layers','镜头、图层与辅助显示')}${btn('expand','expand','最大化视口 (Shift+空格)')}`;
+    $('#viewbar').innerHTML=`<div class="tabs">${[['scene','场景'],['game','游戏'],['split','并排']].map(([id,label])=>btn('view:'+id,id,label,label,'tab '+(s.view.mode===id?'active':''))).join('')}</div><span class="push"></span><span class="dim-label">${s.dimension.toUpperCase()}</span>${btn('focus','focus',withKey('聚焦选择','focus'),'','detail')}${btn('snap','snap','移动、旋转、缩放吸附 (Ctrl)','','detail '+(s.view.snap?'on':''))}${btn('grid','grid',withKey('切换网格','grid'),'','detail '+(s.view.grid?'on':''))}${btn('bookmarks','bookmark','镜头书签','','detail')}${btn('sceneOptions','layers','镜头、图层与辅助显示')}${btn('expand','expand','最大化视口 (Shift+空格)')}`;
     $('#scene').hidden=s.view.mode==='game';$('#game').hidden=s.view.mode==='scene';
+    const observer=this.player.observer;
+    if(s.dimension==='3d'&&!$('#scene').hidden){
+      const key=this.bindings.fly;
+      const fly=document.createElement('button');
+      fly.dataset.action='fly';
+      fly.title=withKey('自由飞行','fly')+' · '+flightHint(this.bindings);
+      fly.setAttribute('aria-label',withKey('自由飞行','fly'));
+      fly.innerHTML=icon('fly',15)+'<span>飞行</span>'+(key?'<kbd>'+esc(formatKey(key))+'</kbd>':'');
+      // Keep scene focus until the click toggles flight, including on the second click.
+      fly.onpointerdown=e=>e.preventDefault();
+      $('#viewbar .dim-label').before(fly);
+    }
+    if(s.view.mode==='game'||!this.connected)observer.exitFlight();
+    observer.flightUI();
     $('#sceneLabel').textContent='';$('#gameLabel').textContent=s.view.mode==='split'?'游戏':'';
     $('#status').innerHTML=`<span class="health ${this.connected?'':'offline'}"></span><span id="connection">${this.connected?'已连接':'已断开'}</span>${sep}<span class="clip" title="${esc(s.path)}">${esc(s.project)} · ${esc(s.scene)}</span><span id="statusInfo" class="clip"></span><span class="push"></span><span id="currentTicks" class="mono"></span>${sep}<span class="revision mono" title="副本 ${s.copy}">r${s.revision}</span><span class="version">v${s.version}</span>`;
     this.review?.compare.decorate();
@@ -209,7 +237,7 @@ class Workbench{
     const act=id=>()=>this.action(id,a);
     const menu={
       文件:[['打开工程…',act('open'),'folder','Ctrl+O'],['保存到工程…',act('save'),'save','Ctrl+S'],['文件位置…',act('settings'),'gear'],null,['关闭工作台',act('quit'),'close']],
-      编辑:[['撤销',act('undo'),'undo','Ctrl+Z'],['重做',act('redo'),'redo','Ctrl+Y'],null,['放弃临时修改',act('discard'),'reset']],
+      编辑:[['撤销',act('undo'),'undo','Ctrl+Z'],['重做',act('redo'),'redo','Ctrl+Y'],null,['快捷键…',act('shortcuts'),'gear'],['放弃临时修改',act('discard'),'reset']],
       视图:layoutMenu,
       运行:[['播放',act('play'),'play','F5'],['暂停',act('pause'),'pause','F6'],['单步',act('step'),'step','F7'],['停止',act('stop'),'stop','Shift+F5'],['重播修改前的输入',act('replay'),'loop'],null,['标记这一帧',act('freeze'),'feedback','F8']],
       帮助:[['操作速查',act('help'),'info','?'],['协作会话',act('session'),'link'],['本次性能',act('timings'),'clock']]
@@ -242,7 +270,7 @@ class Workbench{
     }).join('');
     const label=hidden?'显示完整路径':'隐藏本机路径';
     const help=hidden?'仅显示目录关系。要更改或打开目录，请先显示完整路径。':'更换目录只影响下一次读写。原文件仍留在原处，不会自动迁移。';
-    this.modal('设置 · 文件位置',`<div class="setting-grid">${rows}</div>`,
+    this.modal('设置 · 文件位置',btn('shortcuts','game','设置场景导航、飞行与编辑工具','快捷键…')+`<div class="setting-grid">${rows}</div>`,
       `<span class="muted location-hint">${help}</span>`+btn('togglePaths',hidden?'visible':'invisible',label,label));
     $('#modal [data-action="togglePaths"]').onclick=()=>{
       this.showLocations(!hidden);
@@ -277,6 +305,8 @@ class Workbench{
       try{await this.review.action(key,a);}catch(e){this.error(e);}
     }
     else if(action==='menu')this.menu(key,a);
+    else if(action==='fly')this.player.observer.toggleFlight();
+    else if(action==='shortcuts')await showShortcutPanel(this);
     else if(action==='layouts')this.menu('视图',a);
     else if(action==='tool')this.op('tool',{name:key});
     else if(action==='view')this.op('view',{mode:key});
@@ -367,7 +397,17 @@ class Workbench{
   }
   syncSoon(){this.fresh=true;}
   help(){
-    this.modal('若境 Studio · 操作速查',`<div class="kv"><span>F5 / F6</span><span>运行 / 暂停</span><span>F7 / F8</span><span>前进一帧 / 标记当前帧</span><span>Shift + F5</span><span>停止</span><span>Shift + 空格</span><span>最大化视口</span><span>Ctrl + Z / Y</span><span>撤销 / 重做</span><span>Ctrl + S</span><span>检查差异并保存</span><span>Q / W / E / R</span><span>平移 / 移动 / 旋转 / 缩放</span><span>F / G / Y</span><span>聚焦 / 网格 / 正交与透视</span><span>鼠标中键 / 滚轮</span><span>平移 / 缩放</span><span>3D 观察</span><span>Alt + 左键环绕，右键转向。按住右键用 WASD 飞行，QE 升降，Shift 加速。</span><span>面板</span><span>拖动标签停靠，右键拆到独立窗口</span></div><p>在游戏视口内单击以接管键鼠。切出后自动释放按键。</p>`);
+    const show=id=>esc(formatKey(this.bindings[id]));
+    const toolKeys=Object.keys(labels).map(id=>show('tool:'+id)).join(' / ');
+    this.modal('若境 Studio · 操作速查',`<div class="kv">
+      <span>自由飞行</span><span>3D 场景按 ${show('fly')} 或点击「飞行」。${esc(flightHint(this.bindings))}</span>
+      ${this.bindings.holdFly?'<span>按住飞行</span><span>'+show('holdFly')+' 转向，松开退出</span>':''}
+      <span>环绕 / 平移</span><span>${show('orbit')} / ${show('pan')}，也可按住 ${show('panKey')} 拖动左键平移。滚轮缩放。</span>
+      <span>${toolKeys}</span><span>平移 / 移动 / 旋转 / 缩放</span>
+      <span>${show('focus')} / ${show('grid')} / ${show('projection')}</span><span>聚焦 / 网格 / 正交与透视</span>
+      <span>F5 / F6</span><span>运行 / 暂停</span><span>F7 / F8</span><span>前进一帧 / 标记当前帧</span><span>Shift + F5</span><span>停止</span><span>Shift + 空格</span><span>最大化视口</span>
+      <span>Ctrl + Z / Y</span><span>撤销 / 重做</span><span>Ctrl + S</span><span>检查差异并保存</span><span>面板</span><span>拖动标签停靠，右键拆到独立窗口</span></div>
+      <p>单击游戏视口接管键鼠，切出自动释放。按键仅作用于当前模式。</p>`,btn('shortcuts','gear','修改快捷键','修改快捷键'));
   }
   wire(doc){
     const sound=()=>{if(!this.closed)this.mix.unlock();};
@@ -402,8 +442,12 @@ class Workbench{
       if(this.review.keys(e))return;
       let action;
       if(e.ctrlKey||e.metaKey)action=({KeyZ:e.shiftKey?'redo':'undo',KeyY:'redo',KeyO:'open'})[e.code];
-      else if(e.shiftKey)action=({F5:'stop',Space:'expand',Slash:'help'})[e.code];
-      else action=({F5:'play',F6:'pause',F7:'step',F8:'freeze',KeyQ:'tool:hand',KeyW:'tool:move',KeyE:'tool:rotate',KeyR:'tool:scale',KeyG:'grid',KeyF:'focus',KeyY:'projection'})[e.code];
+      else if(!e.altKey){
+        action=e.shiftKey?({F5:'stop',Space:'expand',Slash:'help'})[e.code]:
+          ({F5:'play',F6:'pause',F7:'step',F8:'freeze'})[e.code];
+        if(!action&&!this.review.marking&&!this.review.compare.active&&!e.target.closest('#game,#candidate'))
+          action=editAction(this.bindings,e);
+      }
       if(action){e.preventDefault();this.action(action);}
       if(e.target.dataset.node&&e.key==='Enter')this.select(e.target.dataset.node);
     });

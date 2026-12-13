@@ -2,13 +2,14 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import re
 import secrets
 import threading
 import time
 
 from tools.cli import locations
 from tools.cli.identity import identify, fingerprint, verify_build
-from tools.cli.project import Project, Problem, VERSION, build, read_object, projects
+from tools.cli.project import Project, Problem, VERSION, build, parse_object, read_object, projects
 from .document import CAMERAS, Document, require, valid_value
 from . import writeback, records, comparison
 from .bounds import focus_box
@@ -19,14 +20,14 @@ PROTOCOL = 1
 PANELS = ("tree", "inspector", "feedback", "assets", "console", "timeline", "history")
 TOOLS = ("hand", "move", "rotate", "scale")
 READS = {"state", "document", "settings", "projects", "diff", "inspect", "describe",
-         "feedback.list", "feedback.get"}
+         "feedback.list", "feedback.get", "shortcuts.get"}
 TRANSPORT = ("play", "pause", "step", "stop", "capture", "pick", "replay", "drive", "freeze",
              "interval", "seek", "mark", "event", "choose", "unmark", "feedback.save", "feedback.open", "resume",
              "compare.open", "compare.align", "compare.sound", "compare.close", "compare.takeover", "compare.return")
 OPERATIONS = ("select", "tool", "edit", "undo", "redo", "discard", "layout", "resetLayout",
               "view", "bookmark", "applyCamera", "save", "transaction", *TRANSPORT,
               "compare.mount", "feedback.decide", "feedback.import", "feedback.publish", "settings.change", "settings.open",
-              "collaborate", "open", "capture", "close")
+              "shortcuts.save", "collaborate", "open", "capture", "close")
 SCHEMA = "ifscape.studio/1"
 
 
@@ -54,6 +55,35 @@ def validate_layout(value):
     return deepcopy(value)
 
 
+def shortcut_settings(value):
+    """Validate the storage format. The UI owns action defaults and binding conflicts."""
+    revision, bindings = value.get("revision"), value.get("bindings")
+    require(type(revision) is int and 0 <= revision < 2**53
+            and isinstance(bindings, dict) and len(bindings) <= 128
+            and all(isinstance(name, str) and re.fullmatch(r"[a-zA-Z][a-zA-Z0-9_.:-]{0,63}", name)
+                    and isinstance(key, str) and re.fullmatch(r"[a-zA-Z0-9_.:+-]{0,64}", key)
+                    for name, key in bindings.items()),
+            "快捷键设置格式无效。", "invalid_shortcuts")
+    return {"v": 1, "bindings": dict(bindings), "revision": revision}
+
+
+def read_shortcuts(path):
+    """Reload on bootstrap or state queries without touching the game document."""
+    default = {"v": 1, "bindings": {}, "revision": 0}
+    try:
+        with path.open("rb") as f:
+            raw = f.read(65537)
+    except FileNotFoundError:
+        return default, None
+    try:
+        require(len(raw) <= 65536, "快捷键文件过大。", "invalid_shortcuts")
+        value = parse_object(raw, str(path))
+        require(type(value.get("v")) is int and value["v"] == 1, "快捷键设置版本不匹配。")
+        return shortcut_settings(value), None
+    except Problem:
+        return default, raw
+
+
 def project_host(project, args):
     folder = project.build_dir("web", args.build_dir, True)
     binary = build(project, "web", folder, clean=False, no_build=args.no_build, quiet=True, jobs=args.jobs, dev=True)
@@ -71,6 +101,7 @@ class Session:
         self.shared = bool(args and args.collaborate)
         self.folder = locations.location("studio")
         self.preferences = self.folder / "layout.json"
+        self.shortcut_file = self.folder / "shortcuts.json"
         self.layout = layout()
         self.notice = ""
         self.closed = False
@@ -152,6 +183,13 @@ class Session:
 
     def state(self, full=False):
         r = self.runtime
+        try:
+            shortcuts, invalid = read_shortcuts(self.shortcut_file)
+        except OSError:
+            shortcuts, invalid = {"v": 1, "bindings": {}, "revision": 0}, b""
+        notice = self.notice
+        if invalid is not None:
+            notice += "快捷键设置无法读取，已使用默认键位。"
         result = {"v": PROTOCOL, "schema": SCHEMA, "session": self.id, "revision": self.revision,
                   "version": VERSION, "stamp": self.stamp, "project": self.project.id,
                   "title": self.project.game["title"], "path": str(self.project.path),
@@ -161,7 +199,8 @@ class Session:
                   "gameCamera": r.get("camera" + self.dimension, self.doc.current["camera" + self.dimension]),
                   "editorCamera": self.view["camera"] or self.doc.current["camera" + self.dimension],
                   "view": self.view, "bookmarks": self.bookmarks, "collaborate": self.shared, "dirty": bool(self.doc.overrides),
-                  "changes": self.doc.diff(), "playing": (self.interval or r).get("playing", False), "notice": self.notice,
+                  "changes": self.doc.diff(), "playing": (self.interval or r).get("playing", False), "notice": notice,
+                  "shortcuts": shortcuts,
                   "connected": time.monotonic() - self.last_browser < 5, "content": self.doc.content,
                   "runtimeContent": r.get("content"), "lastSave": self.recent, "interval": self.interval}
         if full:
@@ -196,6 +235,8 @@ class Session:
                 return projects()
             if op == "settings":
                 return locations.describe()
+            if op == "shortcuts.get":
+                return read_shortcuts(self.shortcut_file)[0]
             if op == "diff":
                 return {"revision": self.revision, "changes": self.doc.diff(), "hashes": self.doc.hashes}
             require(op in OPERATIONS, "未知操作。", "unknown_operation", op=op)
@@ -216,6 +257,10 @@ class Session:
             if op == "close":
                 self.closed = True
                 return {"closed": True}
+            if op == "shortcuts.save":
+                require(actor == "ui", "请在本机工作台更改快捷键。", "local_only")
+                self.save_shortcuts(a)
+                return self.state(True)
             extra = self.modify(op, a, actor)
             self.revision += 1
             try:
@@ -223,6 +268,21 @@ class Session:
             except (OSError, Problem) as exc:
                 self.notice = f"个人设置未保存，修改仍在本会话。{exc}"
             return {**self.state(full=actor == "ui"), **(extra or {})}
+
+    def save_shortcuts(self, args):
+        # Different project sessions may edit the same personal settings.
+        value = shortcut_settings(args)
+        path = self.shortcut_file
+        with locations.lock(path.with_suffix(".json.lock")):
+            current, invalid = read_shortcuts(path)
+            require(value["revision"] == current["revision"],
+                    "快捷键已在另一会话修改，请重新打开快捷键设置。", "stale_shortcuts",
+                    current=current["revision"])
+            if invalid is not None:
+                require(len(invalid) <= 65536, "请先备份并移走过大的快捷键文件。", "invalid_shortcuts")
+                locations.install_bytes(path.with_name(f"shortcuts-{time.time_ns()}.bak"), invalid)
+            value["revision"] += 1
+            locations.atomic_json(path, value)
 
     def camera_value(self, camera):
         camera_key = "camera" + self.dimension

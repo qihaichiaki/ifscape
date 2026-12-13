@@ -133,6 +133,7 @@ export class Review{
     this.iv={start:Math.max(0,this.limit()-300),end:this.limit(),focus:this.limit(),events:[],markers:[]};
   }
   freeze(dock=true){
+    this.p.observer.exitFlight();
     if(!this.p.last)throw Error('等待玩家载入。');
     if(!this.active){
       this.p.operate('pause');
@@ -209,6 +210,7 @@ export class Review{
     }catch(e){this.pause();this.app.error(e);}
   }
   setTool(tool){
+    if(tool)this.p.observer.exitFlight();
     this.marking=tool;this.annotations.render();
     for(const item of $$('[data-mark]',this.root))item.classList.toggle('on',tool===item.dataset.mark);
     for(const node of $$('.view'))node.classList.toggle('annotating',!!tool);

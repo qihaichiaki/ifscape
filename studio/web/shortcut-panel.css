@@ -1,0 +1,51 @@
+/* Personal controls share the settings dialog and its existing theme. */
+dialog:has(.shortcut-panel){width:min(692px,95vw);height:min(710px,88vh)}
+dialog:has(.shortcut-panel) .dialog-body{padding:12px 15px 0;display:flex;flex:1;overflow:hidden}
+dialog:has(.shortcut-panel) .dialog-actions{flex:none}
+.shortcut-panel{display:flex;flex:1;min-width:0;flex-direction:column}
+.shortcut-toolbar,.shortcut-toolbar label{display:flex;align-items:center;gap:6px}
+.shortcut-toolbar label{position:relative;flex:1;min-width:0}
+.shortcut-toolbar label svg{position:absolute;left:9px;color:var(--muted);pointer-events:none}
+#shortcutSearch{width:100%;padding-left:30px;height:29px}
+.shortcut-toolbar button{background:var(--highlight);border-color:#454c57;height:28px}
+.shortcut-toolbar button:not(:disabled):hover{background:#414853}
+#shortcutHint{color:var(--muted);padding:8px 1px;font-size:11px}
+#shortcutHint.warn{color:var(--gold)}
+#shortcutStatus{flex:1;color:var(--muted);margin-left:6px;font-size:11px;overflow-wrap:anywhere}
+#shortcutEmpty{padding:28px 12px;text-align:center}
+#shortcutApply{min-width:68px}
+.shortcut-list{background:var(--panel);border:1px solid #181b1f;border-radius:4px 4px 0 0;border-bottom:0;flex:1}
+.shortcut-group{
+  position:sticky;top:0;z-index:1;display:flex;align-items:center;height:27px;padding:0 12px;
+  border-bottom:1px solid #1b1e23;background:#30353e;color:var(--bright);font-weight:600
+}
+.shortcut-row{
+  position:relative;display:grid;grid-template-columns:minmax(0,1fr) minmax(146px,29%) 26px 26px;
+  align-items:center;gap:4px;min-height:37px;padding:5px 9px 5px 13px;border-bottom:1px solid #30343c;
+  scroll-margin-top:27px
+}
+.shortcut-row:hover{background:#282d34}
+.shortcut-row.custom:before{content:"";position:absolute;top:8px;bottom:8px;width:2px;background:var(--mint2)}
+.shortcut-row.invalid:before{background:var(--danger)}
+.shortcut-row>div{overflow-wrap:anywhere}
+.shortcut-row small:not(:empty){display:block}
+.shortcut-row button{color:var(--muted)}
+.shortcut-row [data-bind]{
+  font-family:var(--mono),"Microsoft YaHei UI",sans-serif;font-size:12px;font-weight:500;
+  color:var(--fg);background:#1b1e23;border-color:#414853;box-shadow:0 1px 1px #0003;
+  height:auto;min-height:26px;padding:3px 5px;overflow-wrap:anywhere;white-space:normal
+}
+.shortcut-row [data-bind]:not(:disabled):hover{border-color:var(--mint2);color:var(--mint)}
+.shortcut-row.custom [data-bind]{color:var(--mint)}
+.shortcut-row.invalid [data-bind]{color:var(--danger);border-color:var(--danger)}
+.shortcut-row [data-bind].recording,.shortcut-row [data-bind].recording:not(:disabled):hover{
+  color:var(--mint);background:var(--select);border-color:var(--mint)
+}
+@media(max-width:520px){
+  dialog:has(.shortcut-panel) .dialog-body{padding:8px 8px 0}
+  dialog:has(.shortcut-panel) .dialog-actions{padding:8px;flex-wrap:wrap}
+  .shortcut-toolbar{flex-wrap:wrap}
+  .shortcut-toolbar label{flex-basis:100%}
+  .shortcut-row{padding:5px 4px 5px 8px;gap:2px;grid-template-columns:minmax(0,1fr) 34% 23px 23px}
+  .shortcut-row [data-bind]{font-size:11px}
+}

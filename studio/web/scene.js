@@ -3,6 +3,7 @@ import {mapPoint} from './player.js';
 import {add,sub,unit,units,dot,len,mul,dist,pose,world,midpoint,rad,deg,rotate,cameraBasis,
         lens,round,angles,rotation,mm,transpose,inverseVec} from './geometry.js';
 import {Guides} from './guides.js';
+import {captureKey,formatKey,flightHint} from './shortcuts.js';
 
 const property={move:'position',rotate:'rotation',scale:'scale'};
 const names={move:'移动',rotate:'旋转',scale:'缩放'};
@@ -21,6 +22,7 @@ export class Scene{
   }
   reset(){
     clearTimeout(this.wheelTimer);
+    this.clearFlight();
     this.draft=this.preview=this.drag=this.hit=null;
     this.keys.clear();
   }
@@ -73,9 +75,11 @@ export class Scene{
   }
   async finishView(){
     clearTimeout(this.wheelTimer);
-    if(!this.draft)return;
+    if(!this.draft||this.pendingView===this.draft)return;
     const camera=this.draft;
+    this.pendingView=camera;
     await this.app.op('view',{camera});
+    if(this.pendingView===camera)this.pendingView=null;
     if(this.draft===camera){this.draft=null;this.render();}
   }
   async setCamera(camera){
@@ -110,7 +114,7 @@ export class Scene{
       {eye:sub(cam.target,mul(front,cam.height/k))}:{height:dist(cam.eye,cam.target)*k})});
   }
   wheel(e){
-    if(!this.player.api||this.drag||this.app.feedback?.marking)return;
+    if(!this.player.api||this.drag||this.app.review?.marking)return;
     e.preventDefault();
     const cam=this.camera(),k=Math.exp(-clamp(e.deltaY*(e.deltaMode?20:1),-360,360)*.0018);
     if(cam.center){
@@ -141,18 +145,68 @@ export class Scene{
       this.update({...cam,...(kind==='orbit'?{eye:sub(cam.target,v)}:{target:add(cam.eye,v)})});
     }
   }
+  canFly(){
+    return this.app.state?.dimension==='3d'&&!this.root.hidden&&this.player.last&&
+      !this.app.review?.marking&&!this.app.review?.compare.active&&!$('#modal').open&&!this.app.closed;
+  }
+  flightUI(){
+    const active=!!this.flying;
+    this.root.classList.toggle('flying',active);
+    const button=$('[data-action="fly"]');
+    if(button){
+      button.classList.toggle('on',active);
+      button.setAttribute('aria-pressed',String(active));
+    }
+    const hint=$('#flightHint');
+    hint.hidden=!active;
+    if(active)hint.textContent=flightHint(this.app.bindings);
+  }
+  toggleFlight(){
+    if(this.flying){this.exitFlight();return;}
+    if(this.drag||!this.canFly())return;
+    this.keys.clear();
+    this.flyTime=0;
+    this.flying=true;
+    this.root.focus({preventScroll:true});
+    this.root.style.cursor='';
+    this.flightUI();
+  }
+  clearFlight(){
+    this.flying=false;
+    this.keys.clear();
+    this.root.style.cursor='';
+    this.flightUI();
+  }
+  exitFlight(){
+    if(!this.flying&&this.drag?.kind!=='fly')return;
+    const id=this.drag?.pointer;
+    this.drag=null;
+    if(id!=null&&this.root.hasPointerCapture(id))this.root.releasePointerCapture(id);
+    this.clearFlight();
+    this.finishView();
+  }
   fly(t){
-    if(this.drag?.kind!=='fly')return;
-    const keys=this.keys,k=key=>Number(keys.has('Key'+key)),cam=this.camera(),l=cameraBasis(cam);
+    if(!this.flying&&this.drag?.kind!=='fly')return;
+    if(!this.canFly()){this.exitFlight();return;}
+    const keys=this.keys,b=this.app.bindings,k=key=>Number(keys.has(b['fly.'+key]));
     const dt=clamp(t-(this.flyTime||t),0,70)/1000;
     this.flyTime=t;
-    const v=add(add(mul(l.front,k('W')-k('S')),mul(l.right,k('D')-k('A'))),mul(unit(cam.up),k('E')-k('Q')));
-    if(!len(v)||!dt)return;
-    const delta=mul(unit(v),dt*Math.max(1,dist(cam.eye,cam.target)*.45)*(keys.has('ShiftLeft')||keys.has('ShiftRight')?3:1));
+    if(!keys.size||!dt)return;
+    const cam=this.camera(),l=cameraBasis(cam);
+    const v=add(add(mul(l.front,k('forward')-k('back')),mul(l.right,k('right')-k('left'))),mul(unit(cam.up),k('up')-k('down')));
+    if(!len(v))return;
+    const fast=b['fly.boost']==='Shift'?keys.has('ShiftLeft')||keys.has('ShiftRight'):k('boost');
+    const delta=mul(unit(v),dt*Math.max(1,dist(cam.eye,cam.target)*.45)*(fast?3:1));
     this.update({...cam,eye:add(cam.eye,delta),target:add(cam.target,delta)});
   }
   begin(e){
-    if(!e.isPrimary||this.drag||!this.player.last||this.app.feedback?.marking)return;
+    if(!e.isPrimary||this.drag||!this.player.last||this.app.review?.marking)return;
+    const b=this.app.bindings,button=captureKey(e);
+    const plain=b['fly.boost']==='Shift'&&e.shiftKey?button?.replace('Shift+',''):button;
+    const hold=b.holdFly&&(button===b.holdFly||plain===b.holdFly);
+    if(this.flying){
+      if(button!==b.look&&plain!==b.look)return;
+    }else if(e.button===2&&!hold&&button!==b.pan&&button!==b.orbit)return;
     e.preventDefault();
     const s=this.app.state;
     this.root.focus({preventScroll:true});
@@ -160,9 +214,10 @@ export class Scene{
     if(!l)return;
     clearTimeout(this.wheelTimer);
     let kind='hit',handle;
-    if(e.button===1||this.keys.has('Space')||s.tool==='hand'||(l.flat&&e.button===2))kind='pan';
-    else if(e.button===2)kind='fly';
-    else if(e.altKey&&!l.flat)kind='orbit';
+    if(this.flying)kind='fly';
+    else if(!l.flat&&hold)kind='fly';
+    else if(!l.flat&&button===b.orbit)kind='orbit';
+    else if(button===b.pan||e.button===0&&(this.keys.has(b.panKey)||s.tool==='hand'))kind='pan';
     else if(e.button===0&&inside(p,this.canvas)){
       const guides=this.guides;
       handle=guides.hit(p);
@@ -182,7 +237,8 @@ export class Scene{
       this.player.operate('pause');
     }else return;
     if(kind!=='hit')this.drag={kind,p,start:p};
-    this.flyTime=0;
+    this.drag.pointer=e.pointerId;
+    if(!this.flying)this.flyTime=0;
     this.root.setPointerCapture(e.pointerId);
     this.root.style.cursor=kind==='hit'?'grabbing':kind==='fly'?'crosshair':'grab';
   }
@@ -225,9 +281,10 @@ export class Scene{
     $('#statusInfo').textContent=names[kind]+'  '+round(value).map(num).join('   ');
   }
   move(e){
-    if(!this.player.last||this.app.feedback?.marking)return;
+    if(!this.player.last||this.app.review?.marking)return;
     const d=this.drag,p=mapPoint(this.canvas,e);
     if(!d){
+      if(this.flying)return;
       const handle=this.guides.hit(p),index=handle?.index;
       if(index!==this.guides.hover){this.guides.hover=index;this.guides.draw();}
       this.root.style.cursor=this.app.state.tool==='hand'?'grab':handle?'grab':'default';
@@ -241,7 +298,7 @@ export class Scene{
   }
   async end(cancel=false){
     const d=this.drag;
-    this.keys.clear();
+    if(cancel||(!this.flying&&d?.kind==='fly'))this.keys.clear();
     if(!d)return;
     this.drag=null;
     this.root.style.cursor='';
@@ -259,36 +316,68 @@ export class Scene{
     }else if(cancel){this.draft=null;this.render();}
     else await this.finishView();
   }
+  key(e){
+    if(locked(e))return;
+    const b=this.app.bindings,code=e.code,up=e.type==='keyup';
+    const consume=()=>{e.preventDefault();e.stopPropagation();};
+    if(up){
+      // A modifier can change between keydown and keyup.
+      if(this.keys.delete(code)){
+        consume();
+        if(this.flying&&!this.drag)this.finishView();
+      }
+      return;
+    }
+    if(this.flying||this.drag?.kind==='fly'){
+      if(code==='Escape'||captureKey(e)===b.fly){
+        consume();
+        if(!e.repeat)this.exitFlight();
+        return;
+      }
+      if(e.ctrlKey||e.metaKey||e.altKey)return;
+      const boost=b['fly.boost']==='Shift'&&/^Shift(Left|Right)$/.test(code);
+      if(boost||['forward','back','left','right','up','down','boost'].some(k=>code===b['fly.'+k])){
+        consume();
+        if(!e.repeat)this.keys.add(code);
+        return;
+      }
+      // Unmapped letters must not switch tools underneath the camera.
+      if(!/^F[5-8]$/.test(code))consume();
+    }else if(code==='Escape'&&this.drag){consume();this.end(true);}
+    else if(code===b.panKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey&&
+      !(code==='Space'&&this.app.review?.active)&&!this.app.review?.marking){
+      consume();if(!e.repeat)this.keys.add(code);
+    }
+  }
   bind(){
     const root=this.root;
+    const interrupt=()=>{
+      if(this.flying||this.drag?.kind==='fly')this.exitFlight();
+      else this.end(true);
+    };
     root.addEventListener('pointerdown',e=>this.begin(e));
     root.addEventListener('pointermove',e=>this.move(e));
     root.addEventListener('pointerup',()=>this.end());
-    root.addEventListener('pointercancel',()=>this.end(true));
+    root.addEventListener('pointercancel',interrupt);
+    root.addEventListener('lostpointercapture',e=>{if(this.drag?.pointer===e.pointerId)interrupt();});
     root.addEventListener('contextmenu',e=>e.preventDefault());
     root.addEventListener('wheel',e=>this.wheel(e),{passive:false});
-    root.addEventListener('dblclick',e=>{if(!this.app.feedback?.marking&&e.button===0)this.focus();});
-    root.addEventListener('blur',()=>this.end(true));
-    window.addEventListener('blur',()=>this.end(true));
-    for(const type of ['keydown','keyup'])root.addEventListener(type,e=>{
-      if(locked(e)||e.ctrlKey||e.metaKey)return;
-      if(e.code==='Escape'&&this.drag){this.end(true);return;}
-      if(e.code==='Space'&&!e.shiftKey||
-          (this.drag?.kind==='fly'&&/^(Key[WASDQE]|ShiftLeft|ShiftRight)$/.test(e.code))){
-        e.preventDefault();e.stopPropagation();
-        if(type==='keyup')this.keys.delete(e.code);else this.keys.add(e.code);
-      }
-    });
+    root.addEventListener('dblclick',e=>{if(!this.flying&&!this.app.review?.marking&&e.button===0&&!e.altKey&&!e.shiftKey&&!e.ctrlKey)this.focus();});
+    root.addEventListener('blur',interrupt);
+    window.addEventListener('blur',interrupt);
+    document.addEventListener('visibilitychange',()=>{if(document.hidden)interrupt();});
+    for(const type of ['keydown','keyup'])root.addEventListener(type,e=>this.key(e));
   }
   options(anchor){
     const {app}=this,s=app.state,v=s.view,flat=s.dimension==='2d';
     const toggle=(key,title,shortcut)=>[title,()=>app.op('view',{[key]:!v[key]}),v[key]?'visible':'invisible',shortcut];
-    const rows=[['聚焦选择',()=>this.focus(),'focus','F'],['回到场景初始视角',()=>this.setCamera({}),'reset'],
+    const hint=id=>formatKey(app.bindings[id]);
+    const rows=[['聚焦选择',()=>this.focus(),'focus',hint('focus')],['回到场景初始视角',()=>this.setCamera({}),'reset'],
       ['匹配当前玩家镜头',()=>this.setCamera(this.player.last['camera'+s.dimension]),'game'],
       ['将观察镜头应用到场景…',()=>this.apply(),'camera'],null,
-      toggle('axes','参考轴'),toggle('grid','网格','G'),toggle('frustum',flat?'玩家画面边界':'玩家相机视锥'),
+      toggle('axes','参考轴'),toggle('grid','网格',hint('grid')),toggle('frustum',flat?'玩家画面边界':'玩家相机视锥'),
       toggle('colliders','碰撞体'),toggle('snap','吸附','Ctrl')];
-    if(!flat)rows.splice(1,0,[this.camera().ortho?'切换透视':'切换正交',()=>this.projection(),'cube','Y']);
+    if(!flat)rows.splice(1,0,[this.camera().ortho?'切换透视':'切换正交',()=>this.projection(),'cube',hint('projection')]);
     const layers=[...new Set(Object.values(this.player.last.entities).filter(e=>e.sprite).map(e=>e.sprite.layer))].sort((a,b)=>b-a);
     if(layers.length)rows.push(null,['精灵图层…',()=>this.layers(layers),'layers']);
     rows.push(['镜头书签…',()=>this.bookmarks(),'bookmark']);

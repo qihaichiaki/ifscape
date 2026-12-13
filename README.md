@@ -15,6 +15,7 @@ python ifscape.py studio open skyway
 ```
 
 - **先试一次**　点层级树里的飞邮艇，按 F 聚焦。选择「游戏」，按 F5 后点击画面，按住右方向键。穿过风环后按 F8，回看前几秒。用 I、O、K 指定起点、终点和重点。试着画箭头，再改选目标。操作、缩放、声音和双路复验见 [Studio 使用指南](studio/README.md)。
+- **逛 3D 场景**　在场景视口按 V 或点「飞行」，拖动左键转向，WASD 移动，Q 降 E 升，Shift 加速，Esc 退出。通过「编辑 → 快捷键」[调整按键和鼠标操作](studio/README.md#navigation)。
 - **换工程**　把工程目录拖到 Studio.cmd，或在「文件」中打开可信工程。若要保留原件，请先生成试玩副本。`python studio/examples.py --dest "新练习目录" --ash "已持有的龙醒工程目录"` 可生成 `Skyway.cmd` 与 `Dragon.cmd`。外置的《灰烬长桥》由项目所有者保管，单独使用内置示例时省略 `--ash`。
 - **让 AI 接续**　在右上方启用本机协作，按会话和副本进行[结构化操作](studio/README.md#连接本地-agent)。也能只交付工程、版本和[反馈编号](docs/FEEDBACK_CLI.md)。检查提案时用 `python ifscape.py studio open 原工程目录 --feedback 编号 --proposal 提案工程目录`。
 - **找回资料**　「设置 → 文件位置」和 `python ifscape.py paths --json` 共用配置。关联引擎默认使用 `userdata/feedback`、`userdata/saves` 与 `userdata/studio`。换目录不搬旧文件。升级时保留原件和匹配的旧程序，详见[路径说明](docs/LOCATIONS.md)。
