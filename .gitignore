@@ -12,6 +12,7 @@
 # Development reports and independent reviews, including earlier versions, stay local.
 /reports/
 /reviews/
+/ACCEPTANCE.md
 **/feedback/
 *.iffeedback
 *.iffeedback.json

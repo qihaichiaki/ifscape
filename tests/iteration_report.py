@@ -11,6 +11,12 @@ from tools.cli.project import read_object, write_json
 
 LABELS = dict(clean="干净构建", unchanged="无改动", game="玩法 C++", public="公共头文件", json="JSON", asset="单个素材")
 
+# The archived and report-free v0.1.1 tags have identical benchmark inputs.
+V011_REFS = {
+    "a28b216fccf1a013ae73107c18272c2130f095eb",
+    "7289952f5c89c7d7c3789650ad7aecfd98cf439c",
+}
+
 
 def read(folder):
     runs = {}
@@ -77,7 +83,7 @@ def comparison(before, after, daily=None):
     for ident in sorted(expected, key=lambda i: (int(i.split("-")[1]), i)):
         a, old = before[ident]
         b, new = after[ident]
-        require(a["engine"]["ref"] == "a28b216fccf1a013ae73107c18272c2130f095eb" and
+        require(a["engine"]["ref"] in V011_REFS and
                 a["engine"]["treeSha256"] != b["engine"]["treeSha256"], "Expected the v0.1.1 baseline")
         require(a["jobs"] == b["jobs"] and a["machine"] == b["machine"], "Different measurement environment")
         if not groups:

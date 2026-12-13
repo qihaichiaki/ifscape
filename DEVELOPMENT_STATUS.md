@@ -16,7 +16,7 @@
 
 ## 2026-12-12 · 当前交接
 
-M0 至 M10 已完成本机验收。发布标签为本地 `v0.1.0`，可核查 [16 项验收](ACCEPTANCE.md)、[当前边界](KNOWN_ISSUES.md) 和 [后续方向](ROADMAP.md)。本地 `dist/` 存放两个合集、四个独立游戏、源码、离线报告、开发依赖与 SHA-256 清单。没有向外部托管平台推送。若手中只有 Git 或源码 ZIP，请见 [重建步骤](README.md)。
+M0 至 M10 已完成本机验收。发布标签为本地 `v0.1.0`，16 项验收记录见本地归档 `ACCEPTANCE.md`。另见[当前边界](KNOWN_ISSUES.md)和[后续方向](ROADMAP.md)。本地 `dist/` 存放两个合集、四个独立游戏、源码、离线报告、开发依赖与 SHA-256 清单。没有向外部托管平台推送。若手中只有 Git 或源码 ZIP，请见 [重建步骤](README.md)。
 
 - 体验从 `dist/Ifscape-v0.1.0-Windows/Ifscape.exe` 或 `Play-Web.cmd` 开始。直接打开 [对照页](reports/v0.1.0/index.html) 可检查两个游戏的 22 对原图。
 - 开发从 [AGENTS.md](AGENTS.md) 开始。先执行 `git status --short`、`python ifscape.py list --json`，再重放待改项目的用例。新结果写入 `reports/local/`，保留 `reports/v0.1.0/` 作为对照。
