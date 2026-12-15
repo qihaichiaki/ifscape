@@ -7,6 +7,7 @@ local terrain = {
 }
 local clips = {
     rest={frames=2,steps=4},
+    fall={first=4},
     hop={first=2,frames=3,steps=2,loop=false,
          events={{step=0,name="takeoff"},{step=3,name="trail"}}}
 }
@@ -27,7 +28,9 @@ return {
             s.firedAt=c.frame
             s.jumps=s.jumps+1
         end
-        local action=(p.grounded or p.canceled) and "rest" or "hop"
+        local action="fall"
+        if p.grounded or p.canceled then action="rest"
+        elseif p.jumped or (s.clip and s.clip.name=="hop") then action="hop" end
         s.clip=c.clip(s.clip,action,clips[action],1,p.jumped)
         for _,name in ipairs(s.clip.events) do
             s.cues=s.cues+1

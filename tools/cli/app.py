@@ -8,6 +8,7 @@ import os
 import sys
 
 from .commands import dispatch
+from .replay import register_trace
 from . import art, compare, live, locations
 from .project import VERSION, Problem, scratch_dir
 
@@ -99,6 +100,7 @@ def parser():
             sub.add_argument("--serve-seconds", type=_integer(1), help="stop interactive Web hosting after N seconds")
         if name == "inspect":
             sub.add_argument("--select", action="append", metavar="POINTER", help="only print this JSON Pointer, repeatable")
+            register_trace(sub)
         if name == "screenshot":
             sub.add_argument("--name", default="capture", help="capture basename when --out is a directory")
         if name == "benchmark":

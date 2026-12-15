@@ -117,6 +117,21 @@ python ifscape.py benchmark comet --frames 300 --warmup 30 --render --json
 - Windows 无截图的普通测试默认无窗口。`--headless` 遇到截图或渲染基准时直接报错。Web 回放始终在真实浏览器中运行。`--timeout` 以秒指定单次回放超时，默认 120。
 - `inspect --select` 使用 JSON Pointer，数组索引从 0 开始，键中的 `/` 与 `~` 分别转义为 `~1` 与 `~0`。找不到目标字段时返回失败，完整原始状态仍可在报告中查看。
 
+## 追踪一段操作
+
+`inspect` 和 Windows [live](LIVE.md) 都能在执行原输入时按固定步读取 JSON Pointer。无需改写原录制或插入整帧快照。
+
+```powershell
+$game = (Resolve-Path tests/platform2d).Path
+python -B ifscape.py inspect $game --script last.json --trace /state/hero/grace --trace /state/jumpInput/pressed --trace /state/hero/reason --trace /events --track-audio --trace-start 4 --trace-end 8 --report "$reports/jump.json" --json
+```
+
+- `trace.rows` 默认只保留首个样本、所选值变化和场景代次变化。选中 `/events` 时，连续相同的非空事件也逐步保留。每行有请求内累计模拟步 `tick`、当前场景的 `frame`、`generation` 和 `values`。用完整路径读值。暂时不存在的路径省略，已有的空值保留 `null`。
+- 第一次实际推进后记作 1。暂停时被跳过的 `advance` 不计步，`step` 仍计步，`tap` 一般占两步。只在步后采样。重开不会归零请求计数，单独的 `set`、`reset` 和输入边缘等到下一步才进入样本。要看未消费的边缘可就地用 `snapshot`。步后的 `/input` 是当前按住状态，游戏应把本步消费的边缘、原因等写入 `/state` 或 `/events`。
+- `--trace-start`、`--trace-end` 均含端点。`--trace-every N` 从起点每 N 步采样，可能跳过短事件。`--trace-all` 保留所有样本。最多 32 个不同路径，每个最多 1024 个 UTF-8 字节。默认 2048 行，`--trace-limit` 最多 8192 行，另有约 4 MiB 行数据上限。超限后 `truncated=true`、`firstOmitted` 标出第一处遗漏，模拟照常完成。`ticks` 统计模拟总步数，`sampled` 统计实际采样数。
+- `--track-audio` 另列 `audioEvents`、`audioOverflow`。它记录发声请求，含第 0 步的启动事件，独立于采样范围。声音是否真正播放仍需检查输出。以上任一诊断开启时默认省略终端的 `final`，可并用 `--select` 查看末态。完整 `inspect` 报告仍含末态。
+- 比较两次追踪可用 `compare A.json B.json --raw --select /trace`。先核对未截断、范围与路径一致。变化行数量不同时可改用 `--trace-all` 缩小区间。测速另跑 `benchmark`，禁止将其混入字段追踪。
+
 ## 只看变化
 
 ```powershell

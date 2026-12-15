@@ -307,6 +307,38 @@ void runtimeTests() {
     check(result.at("ok").get<bool>() && result["assertions"].size()==9,"script semantics");
     check(result["snapshots"].at(0)["state"]["frame"]==6 && result["final"]["frame"]==20,"snapshots");
     check(result["benchmark"]["totalMs"]>0,"benchmark");
+    auto watched=Json::parse(R"({"trace":{"paths":["/state/maybe","/input/keys","/config/step"]},
+      "steps":[{"op":"pause","value":true},{"op":"advance","frames":9},
+      {"op":"step","frames":2},{"op":"set","path":"/state/maybe","value":null},
+      {"op":"step","frames":1},{"op":"tap","key":"L"},{"op":"reset"},{"op":"step","frames":2}]})");
+    auto summary=app.replay(watched,base);
+    const auto& changes=summary.at("trace");
+    const auto& rows=changes.at("rows");
+    check(summary["ok"] && changes.at("ticks")==7 && changes.at("sampled")==7 && rows.size()==5,
+          "sample only simulated ticks, compact identical values");
+    check(rows[0]["tick"]==1 && !rows[0]["values"].contains("/state/maybe") &&
+          rows[1]["tick"]==3 && rows[1]["values"].at("/state/maybe").is_null() &&
+          rows[2]["tick"]==4 && rows[2]["values"].at("/input/keys")==Json::array({"L"}) &&
+          rows[3]["tick"]==5 && rows[4]["tick"]==6 && rows[4]["frame"]==1 &&
+          rows[4]["generation"]!=rows[3]["generation"],"distinguish missing, null, tap edges and resets");
+    watched["trace"]=Json::parse(R"({"paths":["/entities/player/position/0","/state/phase"],
+                                    "start":2,"end":6,"every":2,"changes":false,"limit":2})");
+    auto limited=app.control(watched);
+    check(limited["ok"] && limited["trace"]["truncated"] && limited["trace"]["firstOmitted"]==6 &&
+          limited["trace"]["rows"].size()==2 && limited["trace"]["rows"][1]["tick"]==4 &&
+          limited["trace"]["rows"][0]["values"].contains("/entities/player/position/0") &&
+          limited["final"]["frame"]==2,"trace limit never shortens gameplay or returns partial rows");
+    for (const auto* invalid:{R"({"paths":["/state","/state"]})",R"({"paths":[]})",
+                              R"({"paths":["/bad~pointer"]})",R"({"paths":["/state"],"every":0})",
+                              R"({"paths":["/state"],"start":4,"end":3})"}) {
+        watched["trace"]=Json::parse(invalid);
+        const auto invalidTrace=app.control(watched);
+        check(!invalidTrace["ok"].get<bool>() && app.context().frame==2,"reject invalid trace before commands");
+    }
+    auto conflict=script;
+    conflict["trace"]={{"paths",Json::array({"/state"})}};
+    check(!app.control(conflict).at("ok").get<bool>() && app.context().frame==2,
+          "benchmark cannot be instrumented");
     check(app.replay(script,base)["final"]["state"]==result["final"]["state"],"repeatable seeded replay");
     check(!app.replay(Json::parse(R"({"steps":[{"op":"assert","path":"/missing","eq":1}]})"),base)["ok"].get<bool>(),"failed assertion");
     check(!app.replay(Json::parse(R"({"steps":[{"op":"capture","name":"headless"}]})"),base)["ok"].get<bool>(),"reject headless capture");

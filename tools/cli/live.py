@@ -9,7 +9,7 @@ import uuid
 
 from .locations import location
 from .project import Project, Problem, ROOT, build, check_id, parse_object, read_object, recording_path, write_json
-from .replay import lookup, validate_replay
+from .replay import diagnostics, lookup, register_trace, validate_replay
 
 
 def register(command):
@@ -27,6 +27,7 @@ def register(command):
     sub.add_argument("--select",action="append",metavar="POINTER",help="Output only selected fields from final")
     sub.add_argument("--timeout",type=float,default=30)
     sub.add_argument("--close",action="store_true",help="Close cleanly after all commands")
+    register_trace(sub)
 
 
 def alive(pid):
@@ -74,8 +75,9 @@ def wait_for(folder:Path,path:Path,deadline:float,pid:int):
         time.sleep(.02)
 
 
-def steps_for(args,project):
+def request_for(args,project):
     steps=[]
+    data={}
     if args.script:
         data=parse_object(sys.stdin.buffer.read(),"stdin") if args.script=="-" else read_object(project.script(args.script))
         if not isinstance(data,dict) or not isinstance(data.get("steps"),list) or "scene" in data or "seed" in data:
@@ -85,10 +87,11 @@ def steps_for(args,project):
     if not steps:
         steps.append({"op":"inspect"})
     checked=[s for s in steps if not isinstance(s,dict) or s.get("op")!="inspect"]
-    validate_replay(project,{"steps":checked},"live")
+    options=diagnostics(args,data)
+    validate_replay(project,{"steps":checked,**options},"live")
     if args.close:
         steps.append({"op":"quit"})
-    return steps
+    return {"steps":steps,**options}
 
 
 def current_project(args):
@@ -128,7 +131,7 @@ def control(args):
     if not (0<args.timeout<86400) or ((args.hidden or args.paused or args.no_build) and not args.start):
         raise Problem("usage","Check --timeout. Use --hidden, --paused and --no-build only with --start.")
     project=current_project(args)
-    steps=steps_for(args,project)
+    batch=request_for(args,project)
     directory=project.build_dir("windows",args.build_dir,args.dev)
     sessions=directory/"live"
     current=sessions/"current.json"
@@ -167,7 +170,7 @@ def control(args):
     folder=sessions/token
     request=uuid.uuid4().hex
     pending=folder/(request+".writing")
-    write_json(pending,{"steps":steps})
+    write_json(pending,batch)
     pending.replace(folder/(request+".request"))
     response=folder/(request+".response")
     result=wait_for(folder,response,deadline,record["pid"])
@@ -192,4 +195,6 @@ def control(args):
     if args.select and result.get("ok"):
         state=result.pop("final")
         result["selected"]={k:lookup(state,k) for k in args.select}
+    elif "trace" in result or "audioEvents" in result:
+        result.pop("final",None)
     return result

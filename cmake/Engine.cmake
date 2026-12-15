@@ -36,7 +36,7 @@ add_library(ifscape_core STATIC
 )
 target_include_directories(ifscape_core PUBLIC engine/include PRIVATE engine/src)
 if(NOT IFSCAPE_RELEASE)
-  target_sources(ifscape_core PRIVATE engine/src/core/replay.cpp)
+  target_sources(ifscape_core PRIVATE engine/src/core/replay.cpp engine/src/core/step_trace.cpp)
 endif()
 if(IFSCAPE_DEV)
   target_sources(ifscape_core PRIVATE engine/src/playtest/panel.cpp engine/src/playtest/feedback.cpp

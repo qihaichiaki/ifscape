@@ -38,6 +38,7 @@ struct Session {
     std::deque<std::string> pendingLogs, pendingWarnings;
 };
 
+class StepTrace;
 class Runtime {
 public:
     Runtime(Paths files,GraphicsFactory renderer,bool automated);
@@ -108,7 +109,7 @@ private:
     void animate();
 #ifndef IFSCAPE_RELEASE
     Json benchmark(int frames,int warmup,bool render);
-    void apply(const Json& step,Json& report,const fs::path& output);
+    void apply(const Json& step,Json& report,const fs::path& output,StepTrace* trace);
 #endif
     friend class Context;
 #ifdef IFSCAPE_DEV

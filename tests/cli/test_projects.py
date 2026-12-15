@@ -238,6 +238,33 @@ class ProjectTests(unittest.TestCase):
         with self.assertRaises(Problem):
             validate_replay(self.game, {"steps": [{"op": "capture", "name": s} for s in ("Shot", "shot")]}, "case")
 
+    def test_step_trace_options_and_live_requests(self):
+        from tools.cli.live import request_for
+        flags = [str(self.source), "--trace", "/state/jumped", "--trace", "/events",
+                 "--trace-start", "3", "--trace-end", "9", "--trace-every", "2", "--trace-all",
+                 "--trace-limit", "5", "--track-audio"]
+        simulate = compose(self.game, parser().parse_args(["inspect",*flags,"--frames","10"]), None)
+        stream = request_for(parser().parse_args(["live",*flags,"--op",'{"op":"advance","frames":10}']),self.game)
+        self.assertEqual(simulate,stream)
+        self.assertTrue(stream["trackAudio"])
+        self.assertEqual(stream["trace"], {"paths":["/state/jumped","/events"],"start":3,"end":9,
+                                           "every":2,"changes":False,"limit":5})
+        source = self.temp / "trace.json"
+        write_json(source,simulate)
+        args = parser().parse_args(["live",str(self.source),"--script",str(source),"--trace-end","7"])
+        self.assertEqual(request_for(args,self.game)["trace"],dict(simulate["trace"],end=7))
+        self.assertEqual(read_object(source),simulate)
+        for invalid in (None, [], {}, {"paths":[]}, {"paths":["x"]}, {"paths":["/x","/x"]},
+                        {"paths":["/x"],"start":2,"end":1}, {"paths":["/x"],"limit":8193},
+                        {"paths":["/x"],"every":True}, {"paths":["/x"],"changes":"false"},
+                        {"paths":["/x"],"unknown":1}, {"paths":["/"+str(i) for i in range(33)]}):
+            with self.assertRaises(Problem):
+                validate_replay(self.game,{"trace":invalid,"steps":[]},"bad")
+        with self.assertRaises(Problem):
+            validate_replay(self.game,dict(stream,steps=[{"op":"benchmark","frames":10}]),"mixed")
+        with self.assertRaises(Problem):
+            compose(self.game,parser().parse_args(["inspect",str(self.source),"--trace-end","2"]),None)
+
     def test_stdin_reports_the_bad_step_before_build(self):
         bad = json.dumps({"steps": [{"op": "no-such-step"}]})
         result = self.cli("inspect", self.source, "--script", "-", "--no-build", expected=1, stdin=bad)

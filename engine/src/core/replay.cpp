@@ -1,4 +1,5 @@
 #include "runtime.hpp"
+#include "step_trace.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -95,9 +96,14 @@ Json Runtime::benchmark(int frames,int warmup,bool render) {
             {"p50Ms",percentile(.50)},{"p95Ms",percentile(.95)},{"p99Ms",percentile(.99)},
             {"maxMs",samples.back()},{"fps",total>0?frames*1000./total:0}};
 }
-void Runtime::apply(const Json& step,Json& report,const fs::path& output) {
+void Runtime::apply(const Json& step,Json& report,const fs::path& output,StepTrace* trace) {
     const auto op=step.at("op").get<std::string>();
     auto& c=context();
+    const auto advance=[&] {
+        if (!active()) return;
+        tick();
+        if (trace) trace->sample(*this,generation_);
+    };
     if (op=="inspect") {
         return;
     } else if (op=="quit") {
@@ -112,10 +118,10 @@ void Runtime::apply(const Json& step,Json& report,const fs::path& output) {
         c.input.scroll(step.value("wheel",0.f));
     } else if (op=="tap") {
         const auto key=step.at("key").get<std::string>();
-        c.input.key(key,true); tick(); context().input.key(key,false); tick();
+        c.input.key(key,true); advance(); context().input.key(key,false); advance();
     } else if (op=="advance" || op=="step") {
         const auto frames=count(step,"frames");
-        if (!paused_ || op=="step") for (int i=0;i<frames && active();++i) tick();
+        if (!paused_ || op=="step") for (int i=0;i<frames && active();++i) advance();
     } else if (op=="reset") {
         reset();
     } else if (op=="reload" || op=="reloadData") {
@@ -188,14 +194,16 @@ Json Runtime::control(const Json& step,const fs::path& output) {
     Json report={{"ok",true},{"errors",Json::array()},{"assertions",Json::array()},
                  {"snapshots",Json::array()},{"captures",Json::array()}};
     try {
+        StepTrace collector(step,report);
+        auto* trace=collector.enabled()?&collector:nullptr;
         beginCues(step);
         if (!live_) start();
         if (step.contains("steps")) {
             checkBatch(step.at("steps"));
-            for (const auto& command : step.at("steps")) apply(command,report,output);
+            for (const auto& command : step.at("steps")) apply(command,report,output,trace);
         } else {
             if (step.at("op")=="capture") captureKey(step);
-            apply(step,report,output);
+            apply(step,report,output,trace);
         }
     } catch (const std::exception& e) {
         report["ok"]=false;
@@ -232,6 +240,8 @@ Json Runtime::replay(const Json& script,const fs::path& output,ReplayMedia media
     try {
         // A recorded key can change scene inside a tick. Count the actual
         // transitions rather than inferring them from explicit reset events.
+        StepTrace collector(script,report);
+        auto* trace=collector.enabled()?&collector:nullptr;
         if (script.value("trackSessions",false)) replayTimeline_.emplace();
         beginCues(script);
         std::optional<uint32_t> seed;
@@ -239,7 +249,7 @@ Json Runtime::replay(const Json& script,const fs::path& output,ReplayMedia media
         replace(script.value("scene",""),seed,prepared.get());
         prepared.reset();
         checkBatch(script.at("steps"));
-        for (const auto& step:script.at("steps")) { apply(step,report,output); ++index; }
+        for (const auto& step:script.at("steps")) { apply(step,report,output,trace); ++index; }
     } catch (const std::exception& e) {
         report["ok"]=false;
         report["errors"].push_back("step "+std::to_string(index)+": "+e.what());

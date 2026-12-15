@@ -9,6 +9,7 @@
     {"op":"advance","frames":1},
     {"op":"assert","path":"/state/hero/jumped","eq":false},
     {"op":"assert","path":"/state/hero/reason","eq":"queued"},
+    {"op":"assert","path":"/state/cues","eq":0},
     {"op":"assert","path":"/state/jumps","eq":0},
     {"op":"assert","path":"/state/pressedAt","eq":8}
   ]

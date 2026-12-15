@@ -4,11 +4,15 @@
     {"op":"advance","frames":4},
     {"op":"assert","path":"/state/hero/grounded","eq":false},
     {"op":"assert","path":"/state/hero/grace","eq":3},
+    {"op":"assert","path":"/state/clip/name","eq":"fall"},
+    {"op":"assert","path":"/events","eq":[]},
     {"op":"advance","frames":2},
     {"op":"key","key":"SPACE","down":true},
     {"op":"advance","frames":1},
     {"op":"assert","path":"/state/hero/jumped","eq":true},
     {"op":"assert","path":"/state/hero/reason","eq":"grace"},
+    {"op":"assert","path":"/events/0/type","eq":"takeoff"},
+    {"op":"assert","path":"/state/cues","eq":1},
     {"op":"assert","path":"/state/jumps","eq":1},
     {"op":"assert","path":"/state/pressedAt","eq":7}
   ]

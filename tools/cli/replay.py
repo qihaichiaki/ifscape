@@ -43,6 +43,35 @@ def _count(number, minimum=0, maximum=2**31-1) -> bool:
     return type(number) is int and minimum <= number <= maximum
 
 
+def register_trace(parser):
+    group = parser.add_argument_group("fixed-step diagnostics")
+    group.add_argument("--trace", action="append", metavar="POINTER", help="watch selected fields after each tick")
+    group.add_argument("--trace-start", type=int, help="first tick within this request (default 1)")
+    group.add_argument("--trace-end", type=int, help="last tick, inclusive")
+    group.add_argument("--trace-every", type=int, help="sample every N ticks, starting at --trace-start")
+    group.add_argument("--trace-all", action="store_true", help="include identical samples")
+    group.add_argument("--trace-limit", type=int, help="row limit (default 2048, maximum 8192)")
+    group.add_argument("--track-audio", action="store_true", help="include sound requests and their ticks")
+
+
+def diagnostics(args, script):
+    result = {k: script[k] for k in ("trace", "trackAudio") if k in script}
+    options = {name: getattr(args, "trace_"+name, None) for name in ("start","end","every","limit")}
+    changes = {k:v for k,v in options.items() if v is not None}
+    if getattr(args, "trace_all", False):
+        changes["changes"] = False
+    if getattr(args, "trace", None):
+        changes["paths"] = args.trace
+    if changes:
+        spec = result.get("trace", {})
+        if not isinstance(spec, dict) or not ("paths" in changes or "paths" in spec):
+            raise Problem("usage", "Specify at least one --trace POINTER with these options.")
+        result["trace"] = {**spec, **changes}
+    if getattr(args, "track_audio", False):
+        result["trackAudio"] = True
+    return result
+
+
 def _scene(project: Project, name) -> bool:
     if not isinstance(name, str) or not name.startswith("scenes/") or not name.endswith(".json"):
         return False
@@ -61,6 +90,20 @@ def validate_replay(project: Project, script: dict, source: str) -> None:
     if "scene" in script:
         require(_scene(project, script["scene"]), "missing or invalid scene path", "/scene")
     require(isinstance(script.get("steps"), list), "expected an array", "/steps")
+    require(isinstance(script.get("trackAudio",False),bool), "expected a boolean", "/trackAudio")
+    if "trace" in script:
+        trace = script["trace"]
+        require(isinstance(trace,dict) and set(trace) <= {"paths","start","end","every","limit","changes"},
+                "expected an object with trace options", "/trace")
+        paths = trace.get("paths")
+        require(isinstance(paths,list) and 1<=len(paths)<=32 and
+                all(pointer(p) and len(p.encode("utf-8"))<=1024 for p in paths) and len(set(paths))==len(paths),
+                "expected 1 to 32 distinct JSON Pointers (1024 bytes each)", "/trace/paths")
+        for key in ("start","end","every","limit"):
+            require(_count(trace.get(key,1),1,8192 if key=="limit" else 2**31-1),
+                    "invalid positive trace count", "/trace/"+key)
+        require(trace.get("start",1)<=trace.get("end",2**31-1), "end precedes start", "/trace/end")
+        require(isinstance(trace.get("changes",True),bool), "expected a boolean", "/trace/changes")
     names = set()
     for index, step in enumerate(script["steps"]):
         here = f"/steps/{index}"
@@ -70,6 +113,7 @@ def validate_replay(project: Project, script: dict, source: str) -> None:
         if op in ("advance", "step", "benchmark"):
             require(_count(step.get("frames"), int(op == "benchmark")), "invalid frame count", here + "/frames")
         if op == "benchmark":
+            require("trace" not in script, "trace and benchmark cannot run together", here)
             require(_count(step.get("warmup", 0)), "invalid warmup count", here + "/warmup")
             require(isinstance(step.get("render", False), bool), "expected a boolean", here + "/render")
         if op in ("tap", "key"):
@@ -121,6 +165,7 @@ def compose(project: Project, args, file: Path | None) -> dict:
         script = read_object(file) if file else {"steps": []}
     source = str(file or "CLI")
     validate_replay(project, script, source)
+    script.update(diagnostics(args, script))
     if args.seed is not None:
         script["seed"] = args.seed
     if args.scene:
