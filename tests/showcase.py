@@ -12,6 +12,7 @@ import time
 
 import host
 from host import ROOT, require
+from isolated_desktop import Windows as DesktopAPI
 from package_support import DIST, GAMES, VERSION, entrypoints, extract, now
 from tools.cli.project import read_object, scratch_dir, write_json
 from tools.cli.web import serve, browser_path
@@ -45,6 +46,15 @@ class Windows:
         self.post = api(user, "PostMessageW", wt.BOOL, wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM)
         self.client = api(user, "GetClientRect", wt.BOOL, wt.HWND, ct.POINTER(wt.RECT))
         self.visible = api(user, "IsWindowVisible", wt.BOOL, wt.HWND)
+        self.foreground = api(user, "GetForegroundWindow", wt.HWND)
+        self.iconic = api(user, "IsIconic", wt.BOOL, wt.HWND)
+        self.to_screen = api(user, "ClientToScreen", wt.BOOL, wt.HWND, ct.POINTER(wt.POINT))
+        self.at_point = api(user, "WindowFromPoint", wt.HWND, wt.POINT)
+        self.top = api(user, "GetTopWindow", wt.HWND, wt.HWND)
+        self.neighbor = api(user, "GetWindow", wt.HWND, wt.HWND, wt.UINT)
+        self.rect = api(user, "GetWindowRect", wt.BOOL, wt.HWND, ct.POINTER(wt.RECT))
+        self.awareness = api(user, "SetThreadDpiAwarenessContext", ct.c_void_p, ct.c_void_p)
+        self.desktops = DesktopAPI()
         self.open = api(kernel, "OpenProcess", wt.HANDLE, wt.DWORD, wt.BOOL, wt.DWORD)
         self.image = api(kernel, "QueryFullProcessImageNameW", wt.BOOL, wt.HANDLE, wt.DWORD, wt.LPWSTR, ptr)
         self.wait = api(kernel, "WaitForSingleObject", wt.DWORD, wt.HANDLE, wt.DWORD)
@@ -55,6 +65,50 @@ class Windows:
         pid = wt.DWORD()
         self.owner(window, ct.byref(pid))
         return pid.value
+
+    def capture_region(self, window, pid):
+        """Pillow on Windows may sample screen coordinates even with window=."""
+        owner = wt.DWORD()
+        thread = self.owner(window, ct.byref(owner))
+        require(thread and owner.value == pid, "Test window changed ownership")
+        api = self.desktops
+        require(api.name(api.current(thread)) == api.name(api.current(api.thread())) == api.input_name(),
+                "Screen capture refused on a non-input desktop")
+        require(self.foreground() == window and self.visible(window) and not self.iconic(window),
+                "Test window is not in the foreground")
+        point, size = wt.POINT(), wt.RECT()
+        require(self.client(window, ct.byref(size)) and self.to_screen(window, ct.byref(point))
+                and size.right > 0 and size.bottom > 0, "Missing test window")
+        left, top = point.x, point.y
+        right, bottom = left + size.right, top + size.bottom
+        for x, y in ((left, top), (right-1, top), (left, bottom-1), (right-1, bottom-1),
+                     ((left+right)//2, (top+bottom)//2)):
+            require(self.at_point(wt.POINT(x, y)) == window, "Test client is clipped or covered")
+        # Check even a small overlapping popup away from the sampled points.
+        # Only window bounds are queried. Never copy the screen to find occluders.
+        other, seen = self.top(None), set()
+        while other != window:
+            require(other and other not in seen, "Window order changed while checking visibility")
+            seen.add(other)
+            if self.visible(other) and not self.iconic(other):
+                bounds = wt.RECT()
+                require(self.rect(other, ct.byref(bounds)), "Window bounds changed")
+                require(bounds.right <= left or right <= bounds.left or bounds.bottom <= top or bottom <= bounds.top
+                        or bounds.left >= bounds.right or bounds.top >= bounds.bottom, "Test client is covered")
+            other = self.neighbor(other, 2)  # GW_HWNDNEXT
+        return left, top, size.right, size.bottom
+
+    def capture(self, window, pid):
+        previous = self.awareness(-4)  # Per-monitor physical pixels, including launcher-only runs.
+        require(previous, "Cannot check physical window bounds")
+        try:
+            region = self.capture_region(window, pid)
+            frame = ImageGrab.grab(window=window)
+            require(self.capture_region(window, pid) == region and frame.size == region[2:],
+                    "Test window moved or changed size during capture")
+            return frame
+        finally:
+            self.awareness(previous)
 
     def lookup(self, klass, title, path, expected_pid=None):
         deadline = time.monotonic() + 25
@@ -124,7 +178,7 @@ def check_windows(directory, work, report):
         window, pid, process = api.lookup("IfscapeShowcase", None, exe, player.pid)
         try:
             time.sleep(.25)
-            frame = ImageGrab.grab(window=window)
+            frame = api.capture(window, pid)
             frame.save(output)
             result["screenshot"] = screenshot(output, frame.size)
             for number, name in enumerate(GAMES, 1):

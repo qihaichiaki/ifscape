@@ -26,7 +26,7 @@ from showcase import Windows
 from tools.cli.package import sha256
 from tools.cli.project import Project, read_object, scratch_dir, write_json
 
-from PIL import Image, ImageGrab
+from PIL import Image
 import numpy as np
 
 ROUTES = {"lumenrelay": "journey", "tidal": "win", "skyway": "win", "tide": "win", "vale": "journey"}
@@ -130,8 +130,7 @@ class Desktop:
         self.send(0x201 if down else 0x202, int(down), point)
 
     def image(self):
-        require(self.api.pid(self.window) == self.proc.pid, "Player changed")
-        return ImageGrab.grab(window=self.window).convert("RGB")
+        return self.api.capture(self.window, self.proc.pid).convert("RGB")
 
     def read(self):
         return {path.stem[5:]: json.loads(path.read_text(encoding="utf8")) for path in self.saves.glob("save-*.json")}

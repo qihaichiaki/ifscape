@@ -71,6 +71,12 @@ python -B tests/release_batch.py @options
 | documents 至 launch | 文档模型、实际窗口交互、同 ID 副本、换根、飞行与改键、观察编辑、回看、定位、提案对照、性能和可试玩入口 |
 | source 至 verify | 无工作台离线恢复、安装组件、交互报告与[最终校验](EXPORT.md) |
 
+### Windows 隔离运行
+
+`python -B tests/isolated_desktop.py --check` 检查 Python 及子进程是否进入独立 Win32 桌面。运行可信的测试脚本时，用 `python -B tests/isolated_desktop.py --timeout 180 路径/脚本.py 参数`。脚本启动后只向自己创建的游戏窗口发送消息。包装器不会切换输入桌面，按 250 毫秒间隔检查输入桌面，超时会停止本次测试进程组。文件、网络和音频仍共享，继续使用独立玩家副本与进程级 `IFSCAPE_HOME`。
+
+此模式适用于启动、按键、存档和退出检查。Windows 的窗口截图可能读取输入桌面的同一区域，因此 `retail.py` 和 `showcase.py` 在非输入桌面拒绝截图。需要正式包画面时，由使用者主动在输入桌面运行，并保持目标窗口完整可见。采集前后检查归属、前台、位置和上层遮挡，失败的帧不落盘。测试宿主从自己的渲染结果抓帧，其画面不能充当正式包的原图。
+
 ### 工作台位置、飞行和个人键位
 
 带齐上文批次输入后可在新批次单跑 `python -B tests/release_batch.py @options --start locations --end shortcuts`。这三步自行构建所需的 Web 开发玩家，使用无头浏览器和一次性个人设置。日常只测单项时也可直接运行以下脚本。
@@ -82,7 +88,7 @@ python -B studio/tests/shortcut_panel.py --project $dragon --build-dir "$job/ash
 ```
 
 - `locations` 使用两份模拟库，检查正在运行的会话、未保存文字、切换时机、跟随位置冲突和恢复。关联玩家另见 `paths`。
-- `navigation` 在 3D 副本上用 V 与左拖平移、转向，验证失焦、切换面板和 F8 会清除按住的输入。游戏录制和编辑镜头分别核对。
+- `navigation` 在 3D 副本上按 V 飞行，W 前进，左键拖动转向。验证失焦、切换面板和 F8 会清除按住的输入。游戏录制和编辑镜头分别核对。
 - `shortcuts` 检查默认右拖无效、冲突禁止保存、重开后键鼠操作生效、传统方案和恢复默认。
 
 批次逐项登记五张原图的 SHA-256，在 `shortcuts` 结束时和离线核验时核对报告、内容身份、行为及原图归属。单跑脚本只产出各自的结果，不补记批次截图。缺报告、错图和换版的负例见 [test_studio_evidence.py](../tests/cli/test_studio_evidence.py)。

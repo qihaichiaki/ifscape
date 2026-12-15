@@ -9,6 +9,7 @@
 - 四款内置游戏已保存改前双端输入基线。新增[二维角色与动画](../docs/PLATFORM_2D.md)及 [Lua 小工程](../tests/platform2d/)。候选源码下，原生核心测试、离台最后一步及过期一步、按键取消和薄墙冲刺均已实测。四条回放的 Windows 与 Web 模拟值一致。双端图集过滤、翻转、重复绘制和重载恢复由 [render 测试](../tests/platform2d_render.py)复验。
 - [位置设置](../docs/LOCATIONS.md)两项遗留已修复。活动会话沿用启动地址，独立登记与协作开关联动。预览及提交检查跟随目录。用模拟库在真实 Studio 双会话、关联 Windows 双玩家验证，覆盖草稿、快速保存、切换与还原。系统目录选择器只做模拟。入口见 [location_switch.py](../studio/tests/location_switch.py) 和 [path_players.py](../tests/path_players.py)。
 - 候选[发行检查](../docs/TESTING.md)已纳入位置切换、飞行与改键。专项批次跑通三项，删除报告或替换原图均被拒绝，完整升级和发行验收另做。
+- Windows 普通包的无人值守输入在[隔离桌面](../tests/isolated_desktop.py)执行。系统窗口截图可能取到输入桌面，已对两处旧检查加保护。隔离时只验证进程、输入与存档，画面用测试宿主自行抓帧。
 
 ## 继续执行
 
