@@ -45,6 +45,9 @@ def check(project, binary, platform, folder):
         require(result["trace"]["ticks"] == 46 and result["sessionTicks"] == [0,4], "tick accounting")
     require(comparable(fast) == comparable(timed), "pacing changed input, simulation, trace or pixels")
     details = timed["pace"]
+    if platform == "windows":
+        require(details["nativeStartupMs"] >= details["prepareMs"] > 0,
+                "Missing window and device startup time")
     require(details["loads"] == [] and not details["loadsTruncated"], "preloaded atlas loaded again")
     require(details["maxDrawCalls"] >= details["meanDrawCalls"] > 0, "missing draw telemetry")
     require(details["draws"] - details["repeatedFrames"] + details["unshownTicks"] == 33, details)
@@ -53,6 +56,12 @@ def check(project, binary, platform, folder):
         require(details["audio"]["monitorMuted"], "test sound was audible")
     invalid = run("short", {"steps":[{"op":"tap","key":"X"}], "pace":{"start":2,"end":3}})
     require(not invalid["ok"] and "pace ends beyond replay" in str(invalid["errors"]), invalid["errors"])
+    if platform == "windows":
+        # This failure precedes activation of the reserved output.
+        early = run("early", {"steps":[{"op":"advance","frames":1}], "pace":{"start":3,"end":4}})
+        require(not early["ok"] and "pace starts beyond replay" in str(early["errors"])
+                and not early["final"]["audio"]["activated"]
+                and early["final"]["audio"]["mixedFrames"] == 0, "Unexpected audio on startup failure")
     return details
 
 

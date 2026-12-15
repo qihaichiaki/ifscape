@@ -8,6 +8,7 @@
 #include <GLFW/glfw3native.h>
 #ifndef IFSCAPE_RELEASE
 #include "core/paced_replay.hpp"
+#include <chrono>
 #include "live.hpp"
 #include "replay_files.hpp"
 #endif
@@ -88,6 +89,9 @@ public:
     GLFWwindow* handle{};
     HANDLE frameTimer{};
     bool initialized=false;
+#ifndef IFSCAPE_RELEASE
+    const std::chrono::steady_clock::time_point opening=std::chrono::steady_clock::now();
+#endif
     ~Window() {
         if (frameTimer) CloseHandle(frameTimer);
         if (handle) {
@@ -115,6 +119,15 @@ public:
         if (!gladLoadGL(glfwGetProcAddress)) throw std::runtime_error("GLAD initialization failed");
         glfwSwapInterval(scripted?0:1);
     }
+    void prepareOutput(Runtime& runtime) {
+        // Some Windows GL drivers defer work until the first swap after
+        // device threads start. Submit an empty hidden buffer now, so the
+        // driver and CPU asset decoding can proceed at the same time.
+        runtime.prepareAudio();
+        glClearColor(.017f,.024f,.038f,1);
+        glClear(GL_COLOR_BUFFER_BIT);
+        glfwSwapBuffers(handle);
+    }
     static Runtime& app(GLFWwindow* w) { return *static_cast<Runtime*>(glfwGetWindowUserPointer(w)); }
     void makeTimer() {
         // A hidden window cannot rely on vsync. Keep the timer process-local.
@@ -135,6 +148,8 @@ public:
         if (!handle) throw std::invalid_argument("pace requires a graphics host");
         makeTimer();
         PacedReplay playback(runtime,script,output);
+        const double startupMs=std::chrono::duration<double,std::milli>(
+            std::chrono::steady_clock::now()-opening).count();
         double last=glfwGetTime(), deadline=last;
         bool more=true;
         while (more) {
@@ -146,7 +161,9 @@ public:
             last=now;
             glfwSwapBuffers(handle);
         }
-        return playback.finish();
+        auto result=playback.finish();
+        result["pace"]["nativeStartupMs"]=startupMs;
+        return result;
     }
 #endif
     static void move(GLFWwindow* w,double x,double y) {
@@ -266,6 +283,7 @@ int launch(const Args& args,const Json& script) {
 #else
     Runtime runtime(paths,renderer,scripted||!args.control.empty()||!args.record.empty());
 #endif
+    if (window.handle && (!scripted || script.contains("pace"))) window.prepareOutput(runtime);
     if (scripted) {
         Json result=script.contains("pace")?window.pace(runtime,script,args.output):runtime.replay(script,args.output);
         runtime.stop();
@@ -313,6 +331,7 @@ int launch() {
     Window window;
     window.open(readJsonFile(paths.resolve("game.json")),false);
     Runtime runtime(paths,render::createRenderer,false);
+    window.prepareOutput(runtime);
     runtime.saveRecovery([&] {
         return chooseSaveFolder(glfwGetWin32Window(window.handle),
             L"存档写入失败。为本局选择备用存档根目录，取消将仅保留在本局内存中。");

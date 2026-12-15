@@ -52,6 +52,7 @@ public:
     void present(bool finish=false);
     void realtime(double seconds);
     bool active() const { return live_ && !live_->quit; }
+    void prepareAudio() { if (!audioActive_ && !preparedAudio_) preparedAudio_=Sound::prepareOutput(); }
     void activateAudio(bool silentMonitor=false);
     void saveRecovery(std::function<fs::path()> retry) { saves_.rescue=std::move(retry); }
     void setViewport(int width,int height);
@@ -85,6 +86,7 @@ private:
     bool paused_ = false, overlay_ = false, audioActive_ = false;
     bool showError_ = false;
     bool silentMonitor_ = false;
+    Sound::Output preparedAudio_;
     std::deque<std::string> logs_, warnings_, errors_;
     int width_{}, height_{};
     double updateMs_{}, renderMs_{}, fps_{}, sampleSeconds_{};

@@ -5,7 +5,12 @@
 
 namespace ifscape {
 class Sound final : public Audio {
+    struct Device;
+    struct CloseDevice { void operator()(Device*) const; };
 public:
+    // Move-only because a playback device has exactly one callback target.
+    using Output=std::unique_ptr<Device,CloseDevice>;
+    static Output prepareOutput();
     explicit Sound(Assets& assets, const Sound* reuse=nullptr);
     ~Sound() override;
     Sound(const Sound&) = delete;
@@ -18,7 +23,7 @@ public:
     void music(const std::string& file,float volume,bool loop,float fadeSeconds) override;
     void stopMusic(float fadeSeconds) override;
     void volume(float master) override;
-    bool activate(bool silentMonitor=false);
+    bool activate(bool silentMonitor=false,Output prepared={});
     void transferDevice(Sound& previous);
     static size_t liveDecodedBytes();
     size_t clipCount() const { return clips_.size(); }
@@ -43,7 +48,6 @@ public:
 #endif
     static constexpr int rate = 48000;
 private:
-    struct Device;
     struct Clip {
         std::shared_ptr<const float[]> pcm;
         size_t samples;
@@ -65,7 +69,7 @@ private:
     void retireMusic(uint32_t frames);
     Assets& assets_;
     std::map<std::string,Clip> clips_;
-    std::unique_ptr<Device> output_;
+    Output output_;
     std::array<Voice,32> effects_{};
     Voice music_{};
     std::array<Voice,2> tails_{};

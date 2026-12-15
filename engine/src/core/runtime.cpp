@@ -307,7 +307,7 @@ void Runtime::adoptReplay(Runtime& candidate) {
 void Runtime::activateAudio(bool silentMonitor) {
     if (!live_ || audioActive_) return;
     silentMonitor_=silentMonitor;
-    audioActive_=live_->sound.activate(silentMonitor);
+    audioActive_=live_->sound.activate(silentMonitor,std::move(preparedAudio_));
     if (!audioActive_) message(warnings_,"audio device unavailable");
 }
 void Runtime::setViewport(int w,int h) { width_=std::max(1,w); height_=std::max(1,h); }

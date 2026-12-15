@@ -136,7 +136,9 @@ struct Sound::Device {
     static void callback(ma_device* device,void* out,const void*,ma_uint32 frames) {
         auto& self=*static_cast<Device*>(device->pUserData);
         const std::lock_guard guard(self.binding);
-        self.target->mix(static_cast<float*>(out),frames);
+        auto* stereo=static_cast<float*>(out);
+        if (self.target) self.target->mix(stereo,frames);
+        else std::fill_n(stereo,size_t(frames)*2,0.f);
     }
     ~Device() { if (ready) ma_device_uninit(&device); }
 #endif
@@ -183,13 +185,29 @@ void Sound::transferDevice(Sound& previous) {
     (void)previous; // Web Audio shares one AudioContext, with separate per-session voices.
 #endif
 }
-bool Sound::activate(bool silentMonitor) {
+void Sound::CloseDevice::operator()(Device* device) const { delete device; }
+Sound::Output Sound::prepareOutput() {
+    Output dev(new Device);
+#ifndef __EMSCRIPTEN__
+    // miniaudio leaves a new output stopped. Start the callback only once
+    // the destination session has committed and its monitor mode is set.
+    auto cfg = ma_device_config_init(ma_device_type_playback);
+    cfg.playback.format = ma_format_f32;
+    cfg.playback.channels = 2;
+    cfg.sampleRate = rate;
+    cfg.pUserData = dev.get();
+    cfg.dataCallback = Device::callback;
+    dev->ready = ma_device_init(nullptr,&cfg,&dev->device)==MA_SUCCESS;
+#endif
+    return dev;
+}
+bool Sound::activate(bool silentMonitor,Output prepared) {
 #ifdef __EMSCRIPTEN__
     if (output_) return audioOpen(output_->id,silentMonitor_)!=0;
     const auto id = reinterpret_cast<uintptr_t>(this);
     if (!audioOpen(id,silentMonitor)) return false;
     silentMonitor_=silentMonitor;
-    output_ = std::make_unique<Device>();
+    output_=prepared?std::move(prepared):prepareOutput();
     output_->id = id;
     audioVolume(id,master_);
     if (music_.clip) {
@@ -200,16 +218,12 @@ bool Sound::activate(bool silentMonitor) {
 #else
     if (output_) return true;
     silentMonitor_=silentMonitor;
-    auto dev = std::make_unique<Device>();
-    auto cfg = ma_device_config_init(ma_device_type_playback);
-    cfg.playback.format = ma_format_f32;
-    cfg.playback.channels = 2;
-    cfg.sampleRate = rate;
-    dev->target=this;
-    cfg.pUserData = dev.get();
-    cfg.dataCallback = Device::callback;
-    if (ma_device_init(nullptr,&cfg,&dev->device)!=MA_SUCCESS) return false;
-    dev->ready = true;
+    auto dev=prepared?std::move(prepared):prepareOutput();
+    if (!dev->ready) return false;
+    {
+        const std::lock_guard guard(dev->binding);
+        dev->target=this;
+    }
     if (ma_device_start(&dev->device)!=MA_SUCCESS) return false;
     output_ = std::move(dev);
 #endif

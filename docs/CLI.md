@@ -145,6 +145,7 @@ python -B ifscape.py inspect "$game" --script last.json --frames 60 --pace 3:63 
 - `pace.elapsedMs` 从初始预热后计到末步所在的绘制回调。间隔 `p50Ms`、`p95Ms`、`maxMs` 含等待与调度。前 12 万个样本中超过两步的最长 8 个间隔记在 `longIntervals`，`afterTick` 指间隔前的累计步数。抓帧、追踪、浏览器和后台负载都可能影响间隔。单帧运算耗时用独立的 `benchmark` 测量。
 - `draws` 只计常速循环绘制，`repeatedFrames` 是没有推进的绘制次数，`unshownTicks` 是一次推进多步时未单独显示的中间步数。三者按「绘制减重复加未显示」得到区间步数。`droppedSteps` 记录固定时钟超过追赶上限的时间量，单位是步。脚本的按键和模拟步仍会顺序执行。
 - `meanAdvanceMs`、`meanSubmitMs` 分别统计每次回调平均用于回放操作与模拟、提交绘制的时间。后者不等 GPU 完成。`meanDrawCalls`、`maxDrawCalls` 记录绘制调用数。长间隔另附上一次回调的 `advanceMs`、`submitMs`，两者很小时还要检查交换缓冲和宿主调度。
+- Windows 的 `nativeStartupMs` 从准备原生窗口开始，计至区间时钟启动前，包括图形上下文、音频设备准备、会话预载、快进、首次绘制和混音启动。隐藏窗口会在资源解码前提交一次清屏，让驱动有机会并行处理首次缓冲交换。小工程可能将部分等待留在准备阶段。评估启动体验时连同首段帧间隔一起看，`prepareMs` 已计入其中。
 - `prepareMs` 是启动会话与预载耗时，不含进程启动、快进与首次绘制。初次绘制后，`loads` 列出区间内新进入媒体缓存的 `assets/` 文件、原始字节数、步数及阶段，最多 256 条，超限看 `loadsTruncated`。同名文件在切换会话前后都存在时不重复列出。它不覆盖玩法脚本、已有文件的重复解码或向 Web Audio 复制的时间。若长间隔恰逢新资源进入，可尝试把它加入 `game.json` 的 `preload`，同时比较准备时间、峰值内存与原路线。
 - `pace.audio` 是区间结束时现有会话的混音观测。Windows 查看 `mixedFrames` 和 `signalPeak`，Web 的 `sampledPeak` 是每帧抽样的单声道峰值，可能漏掉短音。快进期间不会还原音乐播放位置。检查演出从第 1 步开始，`--track-audio` 可另查全程请求。音色、音量平衡与实际听感仍需试玩。
 
