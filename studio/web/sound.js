@@ -1,5 +1,22 @@
 import {fileUrl} from './ui.js';
 
+// Match the engine's two-channel balance. Browser decoding preserves a
+// mono source, so upmix it before splitting into discrete left and right.
+function balance(ctx,volume,output,pan){
+  volume.channelCount=2;
+  volume.channelCountMode='explicit';
+  if(!pan){volume.connect(output);return [];}
+  const side=pan>0?0:1,split=ctx.createChannelSplitter(2);
+  const trim=ctx.createGain(),merge=ctx.createChannelMerger(2);
+  trim.gain.value=1-Math.min(1,Math.abs(pan));
+  volume.connect(split);
+  split.connect(trim,side);
+  trim.connect(merge,0,side);
+  split.connect(merge,1-side,1-side);
+  merge.connect(output);
+  return [split,trim,merge];
+}
+
 // One listener, one clock. Seek from the logged simulation calls, including
 // clips started before the in point. Muted sides never reach the destination.
 export class Monitor {
@@ -46,7 +63,8 @@ export class Monitor {
   end(voice){
     if(!this.nodes.delete(voice))return;
     try{voice.node?.stop();}catch{}
-    voice.node?.disconnect();voice.volume?.disconnect();voice.pan?.disconnect();
+    voice.node?.disconnect();voice.volume?.disconnect();
+    for(const node of voice.balance||[])node.disconnect();
     if(this.song===voice)this.song=null;
   }
   reset(){
@@ -117,10 +135,10 @@ export class Monitor {
       node.buffer=buffer;
       node.loop=!!e.loop;
       node.playbackRate.value=this.speed*speed;
-      const volume=voice.volume=this.ctx.createGain(),pan=voice.pan=this.ctx.createStereoPanner();
+      const volume=voice.volume=this.ctx.createGain();
       volume.gain.value=e.gain??1;
-      pan.pan.value=e.pan||0;
-      node.connect(volume).connect(pan).connect(this.output);
+      node.connect(volume);
+      voice.balance=balance(this.ctx,volume,this.output,e.pan||0);
       node.onended=()=>this.end(voice);
       node.start(0,offset%buffer.duration);
       if(e.kind==='music')this.ramp(voice);

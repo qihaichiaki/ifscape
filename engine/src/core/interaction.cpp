@@ -229,6 +229,14 @@ void Context::emit(const Particle& p) {
     if (p.life>0 && particles.size()<16384) particles.push_back(p);
 }
 void Context::post(std::string type,Json data) { events.push_back({std::move(type),std::move(data)}); }
+bool Context::playOnce(std::string group,const std::string& file,float volume,float pan,float rate) {
+    if (group.empty() || group.size()>256)
+        throw std::invalid_argument("playOnce needs a group of 1..256 bytes");
+    if (playedThisStep_.contains(group)) return false;
+    audio.play(file,volume,pan,rate);
+    playedThisStep_.insert(std::move(group));
+    return true;
+}
 void Context::region(std::string id,Rect bounds,int layer) {
     if (id.empty() || id.size()>256 || !(bounds.w>0 && bounds.h>0) ||
         !std::isfinite(bounds.x) || !std::isfinite(bounds.y) ||

@@ -70,6 +70,7 @@ std::unique_ptr<Game> createGame() { return std::make_unique<Counter>(); }
 - `c.screen().inset(24,24)` 生成安全区域。`anchor({1,0},{96,44},{-8,8})` 把按钮放在右上，`column(i,n,gap)`、`row(i,n,gap)` 从 0 开始分栏或分行。`ui.rect/image/text/button/bar` 按提交顺序覆盖。文字坐标为行顶，颜色用直通 alpha，`hex("#ffca7d",.9f)`。`ui.image` 的 UV 为归一化的左、上、宽、高。窗口缩放时画面等比适配。
 - `c.emit(p)` 复制一粒 `Particle`。设置 `in3D` 选择世界米制或 2D 世界像素。可写速度、加速度、旋转、寿命、末端颜色与大小。默认软圆纹理，同时最多 16,384 粒。
 - `c.audio.music(file,volume,loop[,fadeSeconds])`、`stopMusic([fadeSeconds])`、`play(file,volume,pan[,playbackRate])`、`volume(master)` 和 `spatial(file,source,listener,volume,range)`。短音效倍率为 0.25～4，默认 1，同时改变音高和时长。换曲渐变使用 0～60 秒的线性增益，同步淡出旧曲并淡入新曲。省略或传零立即生效。旧的第三方音频实现可继续使用原速和瞬时切换。空间音效按距离线性衰减，X 差形成声像，适用于一次性反馈。浏览器等玩家按键或点击后启声。
+- `bool c.playOnce(group,file,volume=1,pan=0,playbackRate=1)` 每个模拟步只将同组首个请求送入 `audio.play`。组名 1～256 字节，区分大小写。成功提交返回 true，重复返回 false。`update` 和 `afterPhysics` 共享分组。新步和新会话清空，普通 `play` 可自由叠加。两端使用[线性声道平衡](PLATFORM_2D.md#短音效的变化)。
 
 ## 可观测性和存储
 

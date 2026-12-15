@@ -117,6 +117,8 @@ def parser():
             sub.add_argument("--select", action="append", metavar="POINTER", help="only print this JSON Pointer, repeatable")
             sub.add_argument("--pace", metavar="FIRST:LAST",
                              help="render these 1-based replay ticks at normal speed with muted audio monitoring")
+            sub.add_argument("--mix-audio", action="store_true",
+                             help="measure unclamped stereo peaks and clipping at 48 kHz without playback (Windows)")
             sub.add_argument("--capture-at", metavar="TICKS", action="append",
                              help="capture game pixels at comma-separated ticks, starting at 0")
             sub.add_argument("--snapshot-at", metavar="TICKS", action="append",

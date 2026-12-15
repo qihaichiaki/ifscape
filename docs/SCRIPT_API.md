@@ -104,6 +104,7 @@ end
 - `ctx.post(type[,data])` 发事件。数据为 JSON 值，默认 `null`。
 - `ctx.save(key,value)` 保存 JSON 值。`ctx.load(key[,fallback])` 无存档时返回默认值，未提供则返回 `nil`。已保存的 JSON 空值读为 `ctx.null`。
 - `ctx.readJson("assets/rules.json")` 读取资源副本。`ctx.play("assets/click.wav"[,volume,pan,rate])` 播放音效，音量默认 1，左右声像默认 0。[播放倍率](PLATFORM_2D.md#短音效的变化)为 0.25～4，默认 1。加快播放会升高音调并缩短时长。
+- `ctx.playOnce("bell","assets/chime.wav"[,volume,pan,rate])` 只提交本步内该组的第一次请求。首次提交返回 true，再次调用返回 false。组名可以按接触对象指定，例如 `"landing:"..actor.id`。语义见[短音效与同一步内的分组](PLATFORM_2D.md#短音效的变化)。
 - `ctx.log(message)`、`ctx.warn(message)` 记录 UTF-8 消息。
 
 ### 屏幕绘制

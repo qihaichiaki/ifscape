@@ -29,7 +29,12 @@ public:
     static size_t liveDecodedBytes();
     size_t clipCount() const { return clips_.size(); }
     Json stats() const;
-    void mix(float* stereo,size_t frames);
+    struct Levels {
+        std::array<float,2> peaks{};
+        uint64_t clippedSamples{};
+    };
+    // The Windows test host can also consume the block's pre-clamp levels.
+    Levels mix(float* stereo,size_t frames);
 #ifndef IFSCAPE_RELEASE
     // Used only before a paced replay starts its device. No PCM is mixed
     // during the fast prefix, and no samples enter the interval peak meter.
@@ -92,6 +97,12 @@ private:
     uint64_t requests_ = 0;
     uint64_t mixedFrames_ = 0;
     float peak_ = 0;
+#ifndef IFSCAPE_RELEASE
+    std::array<float,2> channelPeaks_{};
+#ifndef __EMSCRIPTEN__
+    uint64_t clippedSamples_ = 0;
+#endif
+#endif
     bool silentMonitor_ = false;
     mutable std::mutex lock_;
 };

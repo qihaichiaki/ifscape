@@ -361,6 +361,7 @@ void Runtime::tick() {
     const auto startTime=Clock::now();
     auto& c=context();
     c.events.clear();
+    c.playedThisStep_.clear();
 #ifndef IFSCAPE_RELEASE
     c.regions_.clear();
 #endif

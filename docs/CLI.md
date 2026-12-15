@@ -186,6 +186,26 @@ python -B ifscape.py inspect "$game" --script last.json --until 7 --capture-at 0
 - 0 表示应用命令行 `--set` 后、原脚本开始前。其余数字按累计固定步 `tick` 从 1 计，采样发生在这一步完成后、下一条命令之前。暂停时 `advance` 不计步，`step` 计步，`tap` 可在按下与松开之间采样。换场与重置不会归零。每个指定样本另有当前场景的 `frame`。越界、提前退出没走到目标步或混入 `benchmark` 会报错。
 - `--until` 截止在指定步，自动加该步的快照。输出 `prefixOnly=true` 和 `until`，后续命令（含同一时刻排在后面的断言）不运行。核对整条路线请去掉此选项。
 
+## 定位音效叠加与削波
+
+在 Windows 测试宿主上给 `inspect` 加 `--mix-audio`，用原生混音器快速检查一整条路线。无需播放设备，不输出声音或音频文件。例如用 `$game` 指向外置动作工程，先完整运行一次，再看第一个超限点附近的 `audioEvents`。
+
+```powershell
+python -B ifscape.py inspect "$game" --script finish.json --headless --mix-audio --track-audio --report "$reports/mix.json" --json
+$r = Get-Content -Raw "$reports/mix.json" | ConvertFrom-Json
+$r.audioMix
+if ($r.audioMix.clippedTicks) {
+    $tick = $r.audioMix.overloads[0].tick
+    $r.audioEvents | Where-Object { $_.tick -ge $tick - 15 -and $_.tick -le $tick }
+}
+```
+
+每个实际模拟步结束后取 800 个 48 kHz 立体声采样帧。暂停而未推进的时间不计，脚本结束时不补余音。重置、换场按游戏规则切换声源，统计和步号连续。`--until` 可缩短路线。本项限 Windows 的快速回放，不能与 `--pace` 或性能基准混用。
+
+- `audioMix.channelPeaks` 按左、右给出主音量之后、限幅之前的绝对峰值。`peakTicks` 是各自第一次达到该峰值的步号，0 表示该侧无非零信号。
+- `clippedSamples` 分声道计数绝对值超过 1 的采样，`clippedTicks` 统计受影响的模拟步数。`overloads` 最多列出最早 16 步，`truncated` 只影响这个列表。`mixedFrames` 是采样帧数，等于 `ticks × 800`。
+- `--track-audio` 另列实际提交的请求。注意音效的最大峰值可能晚于开始播放的步号。固定步混音便于复验，实际设备调度、浏览器重采样和输出链路会影响最终声音。仍应在代表性片段检查常速信号。
+
 ## 常速检查一段回放
 
 给 `inspect` 加 `--pace 起步:末步`，让测试宿主在指定区间按真实时间执行固定步、绘制和混音。Windows 用隐藏 OpenGL 窗口，Web 用后台浏览器的动画帧回调。输出静音，系统音量保持原样。原脚本、断言、追踪和抓帧继续生效。下面在离台前开始，观察跳跃与落地。
@@ -202,7 +222,7 @@ python -B ifscape.py inspect "$game" --script last.json --frames 60 --pace 3:63 
 - Windows 的 `nativeStartupMs` 从准备原生窗口开始，计至区间时钟启动前，包括图形上下文、音频设备准备、会话预载、快进、首次绘制和混音启动。隐藏窗口会在资源解码前提交一次清屏，让驱动有机会并行处理首次缓冲交换。小工程可能将部分等待留在准备阶段。评估启动体验时连同首段帧间隔一起看，`prepareMs` 已计入其中。
 - `prepareMs` 是启动会话与预载耗时，不含进程启动、快进与首次绘制。初次绘制后，`loads` 列出区间内新进入媒体缓存的 `assets/` 文件、原始字节数、步数及阶段，最多 256 条，超限看 `loadsTruncated`。同名文件在切换会话前后都存在时不重复列出。它不覆盖玩法脚本、已有文件的重复解码或向 Web Audio 复制的时间。若长间隔恰逢新资源进入，可尝试把它加入 `game.json` 的 `preload`，同时比较准备时间、峰值内存与原路线。
 - `pace.audioStart` 列出快进至起步前一刻仍在发声的音源。每模拟步静默前移 800 个输出采样帧，过期短音不会积在开头。每条给出文件、类型（`play`、`music`、`tail`）、48 kHz 源采样位置 `sourceFrame`、倍率、循环、当前增益、声像和剩余渐变帧数 `rampFrames`。零增益的淡入也可在表中。按步重建沿用游戏时钟，不计原设备延迟。
-- `pace.audio` 是区间结束时现有会话的混音观测。Windows 查看 `mixedFrames` 和 `signalPeak`，Web 的 `sampledPeak` 是每帧抽样的单声道峰值，可能漏掉短音。`--track-audio` 可另查全程请求。音色、音量平衡与实际听感仍需试玩。
+- `pace.audio` 是区间结束时现有会话的混音观测。Windows 的 `channelPeaks` 为限幅前左右峰值，`clippedSamples` 为超限采样总数，`signalPeak` 为限幅后峰值。Web 的 `sampledPeak` 是每次显示抽样的单声道峰值，`sampledChannelPeaks` 分别测量左右声道，仍可能漏掉短音。先确认 `activated` 与 `monitorMuted`。音色、音量平衡与实际听感仍需试玩。
 - 常速循环中的截图即时读回像素，延后到区间结束再压缩为 PNG。`deferredCaptures` 和 `deferredBytes` 是延后压缩的数量和原始字节数。超过 32 MiB 队列预算的截图会直接压缩，计入 `synchronousCaptures`。区间外的快进与结束后的命令不计入这两类。绘制与读回仍有成本，评估帧间隔时尽量少抓图。
 
 验证入口为 [paced_replay.py](../tests/paced_replay.py)。可用 `python -B tests/paced_replay.py --work "$job/pace" --reports "$reports/pace"` 比较快放和常速区间的操作、断言、换场、像素及资源释放。

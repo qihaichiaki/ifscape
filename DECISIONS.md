@@ -111,3 +111,11 @@ Studio 前端用本机 ES 模块，服务端复用 Python 和开发版 Web 玩�
 浏览器用 [Web Audio 播放倍率](https://developer.mozilla.org/en-US/docs/Web/API/AudioBufferSourceNode/playbackRate)。[start 的起点](https://developer.mozilla.org/en-US/docs/Web/API/AudioBufferSourceNode/start)以源音频时间计。定位时用经过的模拟时间乘音效倍率，开始试听后再叠加用户选择的快慢。两端比较请求和时点，另用实际音频信号校验频率，不要求跨设备逐样本相等。
 
 两个普通 Web 包的第一段键盘操作都在初次手势后晚了几步，实际停在检查点前。隔离测量发现本机创建音频上下文占用主线程约 44 毫秒，指定采样率仍要约 41 毫秒。首次场景已解码音频的交互玩家改为加载期间准备并[暂停上下文](https://developer.mozilla.org/en-US/docs/Web/API/AudioContext/suspend)，按[浏览器的手势规则](https://developer.chrome.com/blog/autoplay/)在首次操作时恢复并连接混音器。若提前创建失败则在手势内再尝试。保留加载等待与首按处理两个指标。自动化快放不预先启声。
+
+## 020 · 按动作分组的声音与混音检查
+
+《长夜回灯》的首领战中，一次反弹可以同时结算四个接触。完全相同的声音在同一时刻叠加，超过了输出范围。[专业音频系统](https://dev.epicgames.com/documentation/en-us/unreal-engine/sound-concurrency-reference-guide)按组约束并发或重复触发。若境以固定步为边界，作者用 [`playOnce`](docs/PLATFORM_2D.md#短音效的变化) 选择哪些请求代表同一次发声。组名可以包含接收者 ID。先到者优先，下一步重新开放。保留原有的 `play` 叠加能力与各自的玩法事件。
+
+[Web Audio 的立体声声像算法](https://www.w3.org/TR/webaudio-1.1/#stereopanner-algorithm)会把一侧的信号加入另一侧。测试样本两路分别为 0.25 和 0.125，原先完全偏左时左路达到 0.375。现在 Web 与 Studio 复用原生的线性平衡规则，偏侧时拆分两路，仅衰减对侧，居中直接输出。Studio 先将单声道复制到两侧。两种素材分别测试，防止听取提案时左右声道或音量失真。
+
+实际播放有设备回调和调度误差。单声道抽样也可能漏掉单侧峰值。两端常速检查增加左右峰值，Windows 另提供[快速离线混音](docs/CLI.md#定位音效叠加与削波)，复用原生混音器，固定每步 800 个立体声采样帧。仅保留汇总和最多 16 个超限步。随游戏步数增加的成本是混音计算，内存无需保存整段音频。

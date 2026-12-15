@@ -124,14 +124,16 @@ def _automate(args, project, binary, plan):
         case = _summary(data, result_path)
         if not is_suite:
             if args.command == "inspect":
-                case.update({k:data[k] for k in ("trace","audioEvents","audioOverflow","pace","prefixOnly","until") if k in data})
+                if getattr(args, "mix_audio", False) and data["ok"] and "audioMix" not in data:
+                    raise Problem("no_audio_mix", "The host returned no offline mix. Rebuild this project before measuring.")
+                case.update({k:data[k] for k in ("trace","audioEvents","audioOverflow","audioMix","pace","prefixOnly","until") if k in data})
                 if args.select and data["ok"]:
                     try:
                         case["selected"] = {path: lookup(data["final"], path) for path in args.select}
                     except Problem as exc:
                         exc.details["report"] = str(result_path)
                         raise
-                elif "trace" not in case and "audioEvents" not in case:
+                elif not any(k in case for k in ("trace","audioEvents","audioMix")):
                     case["final"] = data.get("final")
             if args.command == "benchmark" and data["ok"] and not data.get("benchmark"):
                 raise Problem("no_benchmark", "The player did not return benchmark measurements.")

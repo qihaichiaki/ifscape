@@ -17,6 +17,7 @@
 | [platform2d_render.py](../tests/platform2d_render.py) | 实际帧的图集、透明闪白、局部光照、离屏裁切和重载 |
 | [paced_replay.py](../tests/paced_replay.py) | 指定区间按常速播放，核对前后模拟、跨重置和抓帧 |
 | [music_fades.py](../tests/music_fades.py) | 短音倍率、曲目切换、渐变与快进后的声源位置 |
+| [audio_balance.py](../tests/audio_balance.py) | 同步触发分组、立体声平衡、离线超限步号与两端的声道峰值 |
 | [audio_changes.py](../studio/tests/audio_changes.py) | 反馈对照中的声音差异定位、区间标记和两侧试听 |
 
 ### 普通玩家的真实按键

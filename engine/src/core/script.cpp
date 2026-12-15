@@ -726,6 +726,8 @@ struct Script::Impl {
         }
         else if (op == "readJson") return result(c.readJson(resource(1, "assets/", {".json"})));
         else if (op == "play") c.audio.play(resource(1, "assets/", {".wav"}), scalar(2, 1), scalar(3, 0), scalar(4, 1));
+        else if (op == "playOnce") return result(c.playOnce(str(1),resource(2,"assets/",{".wav"}),
+                                                           scalar(3,1),scalar(4,0),scalar(5,1)));
         else if (op == "music") c.audio.music(resource(1,"assets/",{".wav"}),scalar(2,.5f),flag(3,true),scalar(4,0));
         else if (op == "stopMusic") c.audio.stopMusic(scalar(1,0));
         else if (op == "log") c.log(str(1));
@@ -751,7 +753,7 @@ struct Script::Impl {
             for (auto name : {"held", "pressed", "released", "clicked", "mouseHeld", "mousePressed",
                               "mouseReleased", "drag", "touching", "entity", "project", "worldToScreen",
                               "screenToWorld", "array", "image", "rect", "text", "random", "set", "create",
-                              "destroy", "reset", "scene", "post", "save", "load", "readJson", "play",
+                              "destroy", "reset", "scene", "post", "save", "load", "readJson", "play", "playOnce",
                               "actions", "move2D", "platformer", "clip", "follow2D", "sprite",
                               "region", "glow", "light2D", "music", "stopMusic", "log", "warn"}) {
                 lua_pushstring(L, name);

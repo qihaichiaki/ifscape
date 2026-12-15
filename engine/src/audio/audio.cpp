@@ -44,6 +44,15 @@ EM_JS(int, audioOpen, (uintptr_t id, int monitor), {
                 mixer.mute = ctx.createGain();
                 mixer.mute.gain.value = 0;
                 gain.connect(mixer.meter).connect(mixer.mute).connect(ctx.destination);
+                // Keep the original mono measurement. Opposite polarities
+                // can cancel in that mix even if one channel is clipping.
+                mixer.channels = [ctx.createAnalyser(),ctx.createAnalyser()];
+                mixer.split = ctx.createChannelSplitter(2);
+                gain.connect(mixer.split);
+                mixer.channels.forEach((node,n)=>{
+                    mixer.split.connect(node,n);
+                    node.connect(mixer.mute);
+                });
             } else gain.connect(ctx.destination);
             Module.mixers.set(id, mixer);
         }
@@ -54,16 +63,28 @@ EM_JS(void, audioClose, (uintptr_t id), {
     const m = Module.mixers.get(id);
     for (const source of m.active) source.stop();
     m.gain.disconnect();
-    if (m.meter) { m.meter.disconnect(); m.mute.disconnect(); }
+    if (m.meter) {
+        m.meter.disconnect();
+        m.split.disconnect();
+        for (const node of m.channels) node.disconnect();
+        m.mute.disconnect();
+    }
     Module.mixers.delete(id);
 });
 #ifndef IFSCAPE_RELEASE
-EM_JS(float, audioMeter, (uintptr_t id), {
+EM_JS(float, audioMeter, (uintptr_t id, float* channels), {
     const m = Module.mixers.get(id);
-    m.meter.getFloatTimeDomainData(m.samples);
-    let peak = 0;
-    for (const sample of m.samples) peak = Math.max(peak,Math.abs(sample));
-    return peak;
+    const read = node => {
+        node.getFloatTimeDomainData(m.samples);
+        let peak = 0;
+        for (const sample of m.samples) peak = Math.max(peak,Math.abs(sample));
+        return peak;
+    };
+    for (let i=0;i<2;i++) {
+        const index=(channels>>2)+i;
+        HEAPF32[index]=Math.max(HEAPF32[index],read(m.channels[i]));
+    }
+    return read(m.meter);
 });
 #endif
 EM_JS(void, audioVolume, (uintptr_t id, float volume), {
@@ -108,11 +129,9 @@ EM_JS(void, audioStart, (uintptr_t id, const float* pcm, int frames, int rate,
     }
     const source = ctx.createBufferSource();
     const volume = ctx.createGain();
-    const panner = ctx.createStereoPanner();
     // A second transition can arrive before Web Audio renders a quantum.
     // Its outgoing level must not jump to the destination of this ramp.
     volume.gain.value = fade ? initial : gain;
-    panner.pan.value = pan;
     source.buffer = buffer;
     source.playbackRate.value = speed;
     source.loop = !!loop;
@@ -132,8 +151,27 @@ EM_JS(void, audioStart, (uintptr_t id, const float* pcm, int frames, int rate,
         for (const s of m.active) { if (!m.music.has(s)) { s.stop(); m.active.delete(s); break; } }
     }
     m.active.add(source);
-    source.onended = () => { m.active.delete(source); m.music.delete(source); if (m.song===source) m.song=null; };
-    source.connect(volume).connect(panner).connect(m.gain);
+    source.connect(volume);
+    // PCM has already been decoded to stereo. A StereoPannerNode would
+    // feed the opposite channel into the louder side and change its level.
+    let balance;
+    if (pan) {
+        const side=pan>0?0:1, split=ctx.createChannelSplitter(2);
+        const trim=ctx.createGain(), merge=ctx.createChannelMerger(2);
+        trim.gain.value=1-Math.abs(pan);
+        volume.connect(split);
+        split.connect(trim,side);
+        trim.connect(merge,0,side);
+        split.connect(merge,1-side,1-side);
+        merge.connect(m.gain);
+        balance=[split,trim,merge];
+    } else volume.connect(m.gain);
+    source.onended = () => {
+        m.active.delete(source); m.music.delete(source);
+        if (m.song===source) m.song=null;
+        source.disconnect(); volume.disconnect();
+        if (balance) for (const node of balance) node.disconnect();
+    };
     source.start(0,offset);
     if (song===2) source.stop(ctx.currentTime+fade);
 });
@@ -455,7 +493,8 @@ Json Sound::replayVoices() const {
     return voices;
 }
 #endif
-void Sound::mix(float* out,size_t frames) {
+Sound::Levels Sound::mix(float* out,size_t frames) {
+    Levels levels;
     std::fill(out,out+frames*2,0.f);
     const std::lock_guard guard(lock_);
     auto append = [=](Voice& v) {
@@ -487,15 +526,25 @@ void Sound::mix(float* out,size_t frames) {
         append(effects_[i]);
     }
     for (size_t i=0;i<frames*2;++i) {
-        const float sample=std::clamp(out[i]*master_,-1.f,1.f);
+        const float raw=out[i]*master_;
+#if !defined(IFSCAPE_RELEASE) && !defined(__EMSCRIPTEN__)
+        levels.peaks[i&1]=std::max(levels.peaks[i&1],std::abs(raw));
+        levels.clippedSamples+=std::abs(raw)>1.f;
+#endif
+        const float sample=std::clamp(raw,-1.f,1.f);
         peak_=std::max(peak_,std::abs(sample));
         out[i]=silentMonitor_?0.f:sample;
     }
     mixedFrames_+=frames;
+#if !defined(IFSCAPE_RELEASE) && !defined(__EMSCRIPTEN__)
+    for (size_t n=0;n<2;++n) channelPeaks_[n]=std::max(channelPeaks_[n],levels.peaks[n]);
+    clippedSamples_+=levels.clippedSamples;
+#endif
+    return levels;
 }
 #if defined(__EMSCRIPTEN__) && !defined(IFSCAPE_RELEASE)
 void Sound::sampleMonitor() {
-    if (output_ && silentMonitor_) peak_=std::max(peak_,audioMeter(output_->id));
+    if (output_ && silentMonitor_) peak_=std::max(peak_,audioMeter(output_->id,channelPeaks_.data()));
 }
 #endif
 Json Sound::stats() const {
@@ -505,10 +554,15 @@ Json Sound::stats() const {
 #ifndef __EMSCRIPTEN__
     status["mixedFrames"]=mixedFrames_;
     status["signalPeak"]=peak_;
+#ifndef IFSCAPE_RELEASE
+    status["channelPeaks"]=channelPeaks_;
+    status["clippedSamples"]=clippedSamples_;
+#endif
     status["monitorMuted"]=silentMonitor_;
 #elif !defined(IFSCAPE_RELEASE)
     if (silentMonitor_) {
         status["sampledPeak"]=peak_;
+        status["sampledChannelPeaks"]=channelPeaks_;
         status["monitorMuted"]=true;
     }
 #endif

@@ -229,6 +229,8 @@ struct ScreenRegion {
 class Audio {
 public:
     virtual ~Audio() = default;
+    // Stereo balance in [-1,1]. Attenuates the opposite channel linearly
+    // without mixing channels. Mono sources are copied to both channels.
     virtual void play(const std::string& file, float volume = 1, float pan = 0) = 0;
     // One-shot pitch and speed multiplier, 0.25..4. Existing backends may
     // fall back to their original playback speed.
@@ -275,6 +277,10 @@ public:
     Vec2 worldToScreen(Vec2 point) const;
     void emit(const Particle& particle);
     void post(std::string type, Json data = nullptr);
+    // Only the first request in each named group plays during a simulation
+    // step, including afterPhysics. Ordinary audio.play is independent.
+    bool playOnce(std::string group, const std::string& file, float volume = 1,
+                  float pan = 0, float playbackRate = 1);
     // Optional player-view feedback bounds for objects drawn by game code.
     // Submit from start/update/afterPhysics. Regions last one simulation tick.
     void region(std::string id, Rect screenBounds, int layer = 0);
@@ -295,6 +301,7 @@ public:
     Json readJson(const std::string& relativePath) const;
 private:
     uint32_t rng_ = 1;
+    std::set<std::string> playedThisStep_;
 #ifndef IFSCAPE_RELEASE
     std::map<std::string,ScreenRegion> regions_;
 #endif

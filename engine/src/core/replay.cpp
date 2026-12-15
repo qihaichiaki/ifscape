@@ -83,6 +83,38 @@ void publishCapture(Json& item,const Bytes& png,const fs::path& output) {
 }
 } // namespace
 
+// Only explicit offline replays advance the native mixer here. Keep the
+// accumulator outside the session so resets cannot erase earlier peaks.
+struct OfflineMix {
+    static constexpr size_t frames=Sound::rate/60;
+    std::array<float,2> peaks{};
+    std::array<uint64_t,2> peakTicks{};
+    uint64_t ticks{},clippedSamples{},clippedTicks{};
+    Json overloads=Json::array();
+
+    void sample(Sound& sound) {
+        std::array<float,frames*2> pcm;
+        const auto levels=sound.mix(pcm.data(),frames);
+        ++ticks;
+        for (size_t n=0;n<2;++n) if (levels.peaks[n]>peaks[n]) {
+            peaks[n]=levels.peaks[n];
+            peakTicks[n]=ticks;
+        }
+        if (!levels.clippedSamples) return;
+        clippedSamples+=levels.clippedSamples;
+        ++clippedTicks;
+        if (overloads.size()<16)
+            overloads.push_back({{"tick",ticks},{"channelPeaks",levels.peaks},
+                                 {"clippedSamples",levels.clippedSamples}});
+    }
+    Json result() const {
+        return {{"sampleRate",Sound::rate},{"ticks",ticks},{"mixedFrames",ticks*frames},
+                {"channelPeaks",peaks},{"peakTicks",peakTicks},{"clippedSamples",clippedSamples},
+                {"clippedTicks",clippedTicks},{"overloads",overloads},
+                {"truncated",clippedTicks>overloads.size()}};
+    }
+};
+
 Json Runtime::benchmark(int frames,int warmup,bool render) {
     if (frames<1 || warmup<0 || paused_) throw std::invalid_argument("benchmark requires positive frames and active simulation");
     auto run=[&]{
@@ -106,7 +138,8 @@ Json Runtime::benchmark(int frames,int warmup,bool render) {
             {"p50Ms",percentile(.50)},{"p95Ms",percentile(.95)},{"p99Ms",percentile(.99)},
             {"maxMs",samples.back()},{"fps",total>0?frames*1000./total:0}};
 }
-void Runtime::apply(const Json& step,Json& report,const fs::path& output,StepTrace* trace,PendingFrames* pending) {
+void Runtime::apply(const Json& step,Json& report,const fs::path& output,StepTrace* trace,PendingFrames* pending,
+                    OfflineMix* mix) {
     const auto op=step.at("op").get<std::string>();
     auto& c=context();
     // A player may quit early. Never label a shorter run as the requested tick.
@@ -118,6 +151,7 @@ void Runtime::apply(const Json& step,Json& report,const fs::path& output,StepTra
     const auto advance=[&] {
         if (!active()) return;
         tick();
+        if (mix) mix->sample(live_->sound);
         if (trace) trace->sample(*this,generation_);
     };
     if (op=="inspect") {
@@ -265,6 +299,16 @@ std::unique_ptr<StepTrace> Runtime::beginReplay(const Json& script,Json& report,
     if (script.contains("seed")) seed=script.at("seed").get<uint32_t>();
     replace(script.value("scene",""),seed,prepared.get());
     checkBatch(script.at("steps"));
+    if (script.value("mixAudio",false)) {
+#ifdef __EMSCRIPTEN__
+        throw std::invalid_argument("offline mixing requires the Windows test host");
+#else
+        if (script.contains("pace") || audioActive_)
+            throw std::invalid_argument("offline mixing requires an unpaced replay without an audio device");
+        for (const auto& step:script.at("steps"))
+            if (step.at("op")=="benchmark") throw std::invalid_argument("cannot benchmark an offline mix");
+#endif
+    }
     return trace;
 }
 void Runtime::endReplay(Json& report) {
@@ -281,14 +325,20 @@ void Runtime::endReplay(Json& report) {
 }
 Json Runtime::replay(const Json& script,const fs::path& output,ReplayMedia media) {
     Json report;
+    std::optional<OfflineMix> mix;
     size_t index=0;
     try {
         auto trace=beginReplay(script,report,media);
-        for (const auto& step:script.at("steps")) { apply(step,report,output,trace.get()); ++index; }
+        if (script.value("mixAudio",false)) mix.emplace();
+        for (const auto& step:script.at("steps")) {
+            apply(step,report,output,trace.get(),nullptr,mix ? &*mix : nullptr);
+            ++index;
+        }
     } catch (const std::exception& e) {
         report["ok"]=false;
         report["errors"].push_back("step "+std::to_string(index)+": "+e.what());
     }
+    if (mix) report["audioMix"]=mix->result();
     endReplay(report);
     return report;
 }

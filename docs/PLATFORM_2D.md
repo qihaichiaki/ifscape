@@ -149,6 +149,19 @@ ctx.play("assets/step.wav", .36, 0, speeds[s.foot])
 
 最后一项为播放倍率，默认 1，范围 0.25～4。2 倍时长减半并升高八度。一个音效的倍率不影响后续调用、音乐或规则时钟。诊断的 `play` 事件仅在非原速时附 `rate`。Studio 会把音效倍率乘回放速度，并在定位时换算原音频中的起点。Windows 与浏览器的采样算法不同，波形可能有细微差异。
 
+声像范围为 −1～1。单声道先复制到左右声道。声像为正时，左声道增益乘 `1-pan`，右声道不变。为负时，右声道增益乘 `1+pan`，左声道不变。Web 和 Studio 现在与 Windows 采用同样的平衡规则，旧的浏览器版试听可能有不同的响度。
+
+同时接住数个物件时，可以分别结算并保留粒子，只播一次铃声。按接收者分组使相隔较远的两个角色仍能分别发声。
+
+```lua
+for _, item in ipairs(pickups) do
+    score = score + item.value
+    ctx.playOnce("collect:"..actor.id, "assets/bell.wav", .45, pan)
+end
+```
+
+分组以区分大小写的字符串为键，长度为 1～256 字节。首次提交返回 true，同组其余调用返回 false，文件、音量和倍率不参与分组。启动和每个模拟步各有独立的组，`update` 与 `afterPhysics` 共用当步分组。按需使用，普通 `ctx.play` 保留所有请求。返回值只表示请求是否提交，无法判断扬声器是否发声。检查同一步多次发声可用[离线混音](CLI.md#定位音效叠加与削波)和 `--track-audio`。
+
 ## 在反馈里指向脚本绘制的角色
 
 用 `ctx.region(id,x,y,w,h[,layer])` 在 `start/update/afterPhysics` 登记本步的设计屏幕矩形。C++ 对应 `ctx.region(id, Rect{x,y,w,h}, layer)`。先算镜头和实际画面位置，再登记。用相同坐标在 `draw` 绘制。区域在下一次固定步开始时清空，定格、检查或多次绘制都不会增加区域。
@@ -171,3 +184,5 @@ Studio 游戏视图点选与箭头落点优先取图层最高、同层最后登�
 `python -B studio/tests/regions.py --work "$job/probe" --reports "$reports/regions"` 通过真实 Studio 在空场景选择脚本对象，重新打开隔离的反馈文件，再用 Windows 和 Web 回放核对。
 
 `python -B tests/music_fades.py --work "$job/music" --reports "$reports/music"` 在全新临时目录生成测试音，核对双端事件、浏览器混音频率和 Studio 跳入渐变与变速片段中段的信号。原生核心测试逐样本检查淡入、换曲、中途停止、变速、声像和高频抑制。
+
+`python -B tests/audio_balance.py --work "$job/balance" --reports "$reports/balance"` 检查双端发声分组、左右声道、限幅前峰值和 Studio 的单声道、立体声试听。需可用音频设备，测试信号静音。

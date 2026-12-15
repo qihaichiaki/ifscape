@@ -251,7 +251,13 @@ def compose(project: Project, args, file: Path | None) -> dict:
     validate_replay(project, script, source)
     if "pace" in script:
         raise Problem("bad_pace", "Use inspect --pace FIRST:LAST instead of adding timing options to a replay.")
+    if "mixAudio" in script:
+        raise Problem("bad_mix", "Request offline mixing with inspect --mix-audio, outside the saved replay.")
     pace = getattr(args, "pace", None)
+    if getattr(args, "mix_audio", False):
+        if args.platform != "windows" or pace is not None or any(s["op"] == "benchmark" for s in script["steps"]):
+            raise Problem("bad_mix", "Use --mix-audio on Windows without --pace or benchmark steps.")
+        script["mixAudio"] = True
     if pace is not None:
         match = re.fullmatch(r"([0-9]{1,10}):([0-9]{1,10})", pace)
         if not match or not 1 <= int(match[1]) <= int(match[2]) <= 2**31 - 1:

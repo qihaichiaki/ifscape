@@ -233,6 +233,27 @@ void effectRateTests(Assets& assets,const fs::path& folder) {
         rejects([&]{api.play("tone.wav",1,0,speed);},"invalid playback rate");
     check(audio.stats()["clips"]==2 && audio.stats()["requests"]==5,"rate variants share one decoded clip");
 
+    Sound cues(assets);
+    Context ctx(cues);
+    rejects([&]{ctx.playOnce("","tone.wav");},"empty sound group");
+    rejects([&]{ctx.playOnce(std::string(257,'x'),"tone.wav");},"oversize group");
+    rejects([&]{ctx.playOnce("impact","tone.wav",1,0,5);},"failed cue should not reserve group");
+    check(ctx.playOnce("impact","tone.wav",1,.5f) &&
+          !ctx.playOnce("impact","high.wav") && ctx.playOnce("other","tone.wav",1,.5f),
+          "first valid cue wins in each group");
+    for (int i=0;i<4;++i) cues.play("tone.wav",1,.5f);
+    cues.mix(pcm.data(),100);
+    const auto report=cues.stats();
+    size_t clipped=0;
+    for (int i=0;i<100;++i) {
+        const float x=6*float(int16_t(8192*std::sin(i*2*std::numbers::pi/100)))/32768.f;
+        clipped+=std::abs(x)>1;
+        check(std::abs(pcm[2*i]-x*.5f)<.001f &&
+              std::abs(pcm[2*i+1]-std::clamp(x,-1.f,1.f))<.001f,"stereo balance and clipping");
+    }
+    check(report["requests"]==6 && report["signalPeak"]==1 && report["clippedSamples"]==clipped &&
+          report["channelPeaks"]==Json::array({.75,1.5}),"count raw per-channel peaks before clipping");
+
     // A seek must preserve the exact resampling phase and ongoing envelopes,
     // without letting the skipped signal contribute to the monitored peak.
     Sound reference(assets),seek(assets);
