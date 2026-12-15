@@ -131,7 +131,31 @@ python -B ifscape.py inspect $game --script last.json --trace /state/hero/grace 
 - 第一次实际推进后记作 1。暂停时被跳过的 `advance` 不计步，`step` 仍计步，`tap` 一般占两步。只在步后采样。重开不会归零请求计数，单独的 `set`、`reset` 和输入边缘等到下一步才进入样本。要看未消费的边缘可就地用 `snapshot`。步后的 `/input` 是当前按住状态，游戏应把本步消费的边缘、原因等写入 `/state` 或 `/events`。
 - `--trace-start`、`--trace-end` 均含端点。`--trace-every N` 从起点每 N 步采样，可能跳过短事件。`--trace-all` 保留所有样本。最多 32 个不同路径，每个最多 1024 个 UTF-8 字节。默认 2048 行，`--trace-limit` 最多 8192 行，另有约 4 MiB 行数据上限。超限后 `truncated=true`、`firstOmitted` 标出第一处遗漏，模拟照常完成。`ticks` 统计模拟总步数，`sampled` 统计实际采样数。
 - `--track-audio` 另列 `audioEvents`、`audioOverflow`。它记录发声请求，含第 0 步的启动事件，独立于采样范围。声音是否真正播放仍需检查输出。以上任一诊断开启时默认省略终端的 `final`，可并用 `--select` 查看末态。完整 `inspect` 报告仍含末态。
-- 比较两次追踪可用 `compare A.json B.json --raw --select /trace`。先核对未截断、范围与路径一致。变化行数量不同时可改用 `--trace-all` 缩小区间。测速另跑 `benchmark`，禁止将其混入字段追踪。
+- 比较两次追踪可用 `compare A.json B.json --raw --select /trace`。先核对未截断、范围与路径一致，并检查关心的字段实际出现过。变化行数量不同时可改用 `--trace-all` 缩小区间。测速另跑 `benchmark`，禁止将其混入字段追踪。
+
+### 核对追踪字段是否出现
+
+`trace.coverage` 按原始路径列出 `seen` 次出现和 `missing` 次缺失，两者之和等于 `sampled`。计数发生在压缩相同行之前。已有的 `null`、`false`、零和空数组都算出现。字段可选，缺失不会令回放失败。
+
+| `status` | 如何理解 |
+| --- | --- |
+| `noSamples` | 没有采到任何一步，两项计数都为零。检查起步、总步数与暂停 |
+| `neverFound` | 采了样，但每次都缺少该路径。检查拼写、对象 ID 和事件触发条件 |
+| `partial` | 只在部分样本出现。按 `rows` 里的 `tick` 找出现与消失的时点 |
+| `complete` | 每个样本都存在该字段。相同值可能只留一行 |
+
+例如 `last.json` 在第 7 步起跳。以下从第 4 步开始的四次采样中，`/state/hero/jumped` 出现四次，`/events/0/type` 出现一次，少写了 `ed` 的 `/state/hero/jump` 一次也没出现。若改用 `--trace-start 8`，因 `--until 7` 只跑到第 7 步，三个字段都是 `noSamples`。
+
+```powershell
+python -B ifscape.py inspect $game --script last.json --until 7 --trace-start 4 --trace /state/hero/jumped --trace /events/0/type --trace /state/hero/jump --select /state/hero/jumped --report "$reports/last.json" --json
+$trace = (Get-Content -Raw -Encoding UTF8 "$reports/last.json" | ConvertFrom-Json).trace
+$trace.coverage.'/state/hero/jumped'
+$trace.rows[0].values.'/state/hero/jumped'
+```
+
+`inspect` 或 `live` 的 `--select` 读取末态，追踪结果另在顶层 `trace` 中。Lua 或 Python 读解析后的对象时用 `trace.coverage["/state/hero/jumped"]` 或 `trace["coverage"]["/state/hero/jumped"]`。`compare --raw` 的 `--select` 从整个报告开始，路径键中的 `~` 写成 `~0`、`/` 写成 `~1`。例如 `--select /trace/coverage/~1state~1hero~1jumped/seen` 只比较出现次数。两份都未观测到目标字段的报告也可以相等。
+
+若 `truncated=true`，计数包括 `firstOmitted` 那次已采样但未保存的行。后续只继续统计模拟总步数，不能根据 `complete` 推断未采样部分。双端复测用 `python -B tests/trace_coverage.py --work "$job/trace" --reports "$reports/coverage"`，选择新报告目录。
 
 ## 比较按键时点
 

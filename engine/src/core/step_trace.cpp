@@ -49,6 +49,9 @@ StepTrace::StepTrace(const Json& request, Json& report) {
     *output_={{"paths",spec.at("paths")},{"start",first_},{"end",last_},{"every",every_},
               {"limit",limit_},{"changes",changes_},{"ticks",0},{"sampled",0},
               {"truncated",false},{"rows",Json::array()}};
+    auto& coverage=(*output_)["coverage"]=Json::object();
+    for (const auto& f:fields_)
+        coverage[f.name]={{"seen",0},{"missing",0},{"status","noSamples"}};
 }
 
 void StepTrace::sample(const Runtime& runtime, uint32_t generation) {
@@ -56,7 +59,9 @@ void StepTrace::sample(const Runtime& runtime, uint32_t generation) {
     out["ticks"]=++tick_;
     if (truncated_ || tick_<uint64_t(first_) || tick_>uint64_t(last_) || (tick_-first_)%every_) return;
     const auto& c=runtime.context();
-    out["sampled"]=out.at("sampled").get<int>()+1;
+    const int sampled=out.at("sampled").get<int>()+1;
+    out["sampled"]=sampled;
+    auto& coverage=out.at("coverage");
     Json values=Json::object(), snapshot, events, input;
     bool event=false;
     for (const auto& f:fields_) {
@@ -82,7 +87,20 @@ void StepTrace::sample(const Runtime& runtime, uint32_t generation) {
             value=&snapshot;
             break;
         }
-        if (value->contains(f.pointer)) {
+        // Count observations before compacting equal rows or checking the
+        // output budget. A present null is evidence, an absent key is not.
+        const bool present=value->contains(f.pointer);
+        auto& field=coverage.at(f.name);
+        auto& counter=field.at(present?"seen":"missing");
+        const int count=counter.get<int>()+1;
+        counter=count;
+        if (count==1) {
+            // The first observation sets the status. The first occurrence
+            // of its opposite makes the path partial for this whole trace.
+            if (sampled==1) field["status"]=present?"complete":"neverFound";
+            else field["status"]="partial";
+        }
+        if (present) {
             values[f.name]=value->at(f.pointer);
             if (f.source==Source::events && !events.empty()) event=true;
         }
