@@ -55,6 +55,10 @@ def measure(root):
     upgrade = load("studio/v030/upgrade")
     data["upgrade"] = {**upgrade["counts"], "binaryChanges": sorted(
         key for key, item in upgrade["previousPackages"].items() if not item["samePrograms"])}
+    timing = retail["packages"]["vale-windows"]["timing"]
+    data["vale"] = {key: [sum(row["phase"] == "won" for row in timing[key]["cases"][:19]),
+                          sum(row["phase"] == "won" for row in timing[key]["cases"][19:])]
+                    for key in ("fixed", "live")}
     if screens["tested"]:
         def describe(key):
             view = screens[key]
@@ -173,6 +177,10 @@ Windows {device['windows']}，{device['cpu']}，{round(device['ramBytes']/107374
 独立 ZIP 只包含游戏、正常输入与存档、依赖和说明。测试宿主与相应发布包比对内容身份，各自记录程序散列。原生用发给目标窗口的键鼠事件，Web 用浏览器键鼠操作。比较真实结算帧与匹配测试宿主，实时动画、计时和成绩显示可能不同。三款持久化游戏另查重开后的存档。体积变化相对 v0.2.0 同名单包，以字节计。
 
 《汐光游记》的固定步回归继续用原有回放。正式包实时路线会提早冲过第二关水母，再下潜拾珠。[Windows 记录](retail/tide-windows/play.json)还包含匹配测试宿主的 96 组时序扰动检查，每组都收齐九颗珠并通关。两端正式包独立记录每次输入的实际发送时间。
+
+《风铃谷》正式包在可交互距离内停下，避开塔柱。每次按 E 后核对已亮的铃或合奏面板，结算另查画面、存档和重开。Windows 测试宿主把首次 W 的松开时刻前后移动最多 9 步，原输入段与实时路线分别通过 {d['vale']['fixed'][0]}/19 和 {d['vale']['live'][0]}/19。另四组多键扰动分别通过 {d['vale']['fixed'][1]}/4 和 {d['vale']['live'][1]}/4。
+
+[Windows 输入与时序](retail/vale-windows/play.json) · [Web 潮铃](retail/vale-web/tide.png) · [枫铃](retail/vale-web/maple.png) · [雪铃](retail/vale-web/snow.png) · [云门](retail/vale-web/gate.png) · [测试宿主云门参考](retail/vale-web/reference-gate.png)
 
 | 正式游戏 | 本版 ZIP | 增减 | 存档 | 原始记录 |
 |---|---:|---:|---|---|

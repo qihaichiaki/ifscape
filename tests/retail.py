@@ -16,10 +16,13 @@ from pathlib import Path
 import random
 import re
 import subprocess
+import sys
 import tempfile
 import time
 
 from host import ROOT, require, browser_path, native, serve
+import isolated_desktop
+import vale_route
 from package_support import VERSION, extract, run, now, entrypoints
 from playtest_driver import _KEYS, _pixel
 from showcase import Windows
@@ -140,14 +143,15 @@ class Desktop:
 
 
 @contextmanager
-def desktop(project, folder, user, record):
+def desktop(project, folder, user, record, *, audit=True):
     switch = ct.windll.user32.SetThreadDpiAwarenessContext
     switch.restype, switch.argtypes = ct.c_void_p, [ct.c_void_p]
     previous = switch(-4)
     require(previous, "Cannot use player pixel coordinates")
     player = Desktop(project, folder, user, record)
     try:
-        player.check_options()
+        if audit:
+            player.check_options()
         player.start()
         yield player
         player.close()
@@ -284,6 +288,8 @@ def victory(project):
     game = project.id
     if game == "tide":
         return tide_route()
+    if game == "vale":
+        return vale_route.route()
     if game == "skyway":
         # Three real navigation clicks leave free-running timing tolerance.
         return [{"op": "mouse", "button": "LEFT", "x": x, "y": y, "down": down}
@@ -292,8 +298,7 @@ def victory(project):
                 for down in (True, False, None)]
     steps = read_object(project.path / "tests" / (ROUTES[game] + ".json"))["steps"]
     for i, step in enumerate(steps):
-        if ((game == "lumenrelay" and step.get("path") == "/state/complete")
-                or (game == "vale" and step.get("name") == "end")):
+        if game == "lumenrelay" and step.get("path") == "/state/complete":
             steps = steps[:i + 1]
             break
     return steps
@@ -344,14 +349,13 @@ def capture(player, out, name):
     return np.array(frame.resize((1280, 720)), dtype=np.int16)
 
 
-def observe(player, steps, out):
-    require(player.read() == {}, "Existing save in isolated player")
-    opening = capture(player, out, "opening")
-    if player.id in ("tide", "vale"):
-        tap(player, "M")
-    player.record["events"] = play(player, steps)
-    player.wait(.3)
+def check_frames(player, out, opening, trial):
+    if trial:
+        trial.mark("won", "image")
     before = capture(player, out, "victory")
+    if trial:
+        trial.victory(before)
+        trial.mark("after-keys", "image")
     for name in SHORTCUTS:
         tap(player, name, .033)
     player.wait(.2)
@@ -360,13 +364,47 @@ def observe(player, steps, out):
     change = lambda a, b: round(float(np.abs(a - b).mean()), 4)
     player.record.update(fromOpening=change(opening, before), shortcutDelta=change(after, before),
                          overlayDelta=change(after[8:46, 8:768], before[8:46, 8:768]))
+
+
+def observe(player, steps, out, trial=None):
+    images = not trial or trial.visual
+    if trial:
+        trial.mark("opening", "save")
+    require(player.read() == {}, "Existing save in isolated player")
+    if images:
+        if trial:
+            trial.mark("opening", "image")
+        opening = capture(player, out, "opening")
+    if player.id in ("tide", "vale"):
+        if trial:
+            trial.mark("mute", "input")
+        tap(player, "M")
+    if trial:
+        trial.mark("mute", "save")
+        require(player.read().get("journey", {}).get("muted") is True, "Mute preference was not saved")
+        trial.play(steps)
+    else:
+        player.record["events"] = play(player, steps)
+    player.wait(.3)
+    if images:
+        check_frames(player, out, opening, trial)
+    if trial:
+        trial.mark("won", "save" if images else "unconfirmed")
     progress = player.record["saved"] = player.read()
+    if trial:
+        require(progress.get("journey", {}).get("best", 0) > 0, "No completed journey in the save")
+        trial.mark("reopen", "startup")
     if player.id in ("skyway", "tidal"):
         require(progress == {}, progress)
         return
     player.close()
     player.start()
-    capture(player, out, "reopened")
+    if images:
+        if trial:
+            trial.mark("reopen", "image")
+        capture(player, out, "reopened")
+    if trial:
+        trial.mark("reopen", "save")
     require(player.read() == progress, "Save not retained")
     if player.id in ("tide", "vale"):
         tap(player, "M")
@@ -390,12 +428,19 @@ def visual_reference(project, platform, root, out, steps, result):
     with Image.open(out / "reference.png") as image:
         target = np.array(image.convert("RGB").resize((1280, 720)), dtype=np.int16)
     errors = {}
-    for name in ("opening", "victory", "after-keys"):
+    if project.id == "vale":
+        result["referenceStages"] = vale_route.references(out, state)
+    input_only = result.get("coverage") == "inputAndSaveOnly"
+    for name in (() if input_only else ("opening", "victory", "after-keys")):
         with Image.open(out / (name + ".png")) as image:
             observed = np.array(image.convert("RGB").resize((1280, 720)), dtype=np.int16)
         errors[name] = round(float(np.abs(observed - target).mean()), 4)
     result["reference"] = {"frame": ref["final"]["frame"], "phase": state.get("phase", "complete"),
                            "meanRGB": errors, "sha256": sha256(out / "reference.png")}
+    if input_only:
+        return  # A separate diagnostic. Never eligible for full release evidence.
+    if project.id == "vale":
+        result["checking"] = {"stage": "comparison", "kind": "image"}
     # Time, particles, rotations and the displayed player score vary in free-running builds.
     require(max(errors["victory"], errors["after-keys"]) < min(28, errors["opening"] * .75), errors)
     require(result["overlayDelta"] < 18 and result["shortcutDelta"] < 12, result["overlayDelta"])
@@ -421,18 +466,47 @@ def exercise(args, project, platform):
             result.update(previousSha256=previous["sha256"], previousBytes=previous["bytes"],
                           deltaBytes=result["zipBytes"] - previous["bytes"])
         steps = victory(project)
+        input_only = getattr(args, "input_only", False)
+        trial = None
+        if project.id == "vale":
+            result["checking"] = {"stage": "open", "kind": "startup"}
         try:
-            with (browser if platform == "web" else desktop)(project, game, root, result) as player:
-                observe(player, steps, out)
+            session = (browser(project, game, root, result) if platform == "web" else
+                       desktop(project, game, root, result, audit=not input_only))
+            with session as player:
+                if project.id == "vale":
+                    trial = vale_route.Trial(player, out, capture, input_only)
+                observe(player, steps, out, trial)
+                if trial:
+                    trial.mark("close", "exit")
+            if trial:
+                trial.mark("reference", "reference")
             reference = root / "host"
             extract(args.hosts, stem, reference)
             visual_reference(project, platform, reference, out, steps, result)
             if stem == "tide-windows":
                 result["timing"] = check_tide_timing(reference / "tide.exe", steps)
+            if stem == "vale-windows" and not input_only:
+                from tools.studio_evidence import check_vale_timing
+                trial.mark("timing", "route")
+                baseline = project.path/"tests/journey.json"
+                result["timing"] = {**vale_route.check_timing(reference/"vale.exe", baseline),
+                                    "hostSha256": host["sha256"]}
+                check_vale_timing(result["timing"], sha256(baseline), host["sha256"])
+            result.pop("checking", None)
             result["ok"] = True
+        except Exception as exc:
+            if project.id == "vale":
+                result["ok"] = False
+                if trial:
+                    trial.failed(exc)
+                else:
+                    result["failure"] = {**result.pop("checking"), "error": type(exc).__name__}
+            raise
         finally:
             write_json(out / "play.json", result)
-        print(stem, "passed", result["reference"]["meanRGB"], result["saved"], flush=True)
+        detail = "input and save only" if input_only else result["reference"]["meanRGB"]
+        print(stem, "passed", detail, result["saved"], flush=True)
     return result
 
 
@@ -446,7 +520,15 @@ def main():
     parser.add_argument("--previous", type=Path)
     parser.add_argument("--platform", action="append", choices=("windows", "web"))
     parser.add_argument("--game", action="append", choices=ROUTES)
+    parser.add_argument("--input-only", action="store_true",
+                        help="Windows Vale only: ordinary input/save diagnostic on an isolated desktop, no release screenshots")
     args = parser.parse_args()
+    if args.input_only:
+        if sys.platform != "win32" or args.platform != ["windows"] or args.game != ["vale"]:
+            parser.error("--input-only is for --game vale --platform windows on Windows")
+        api = isolated_desktop.Windows()
+        if api.name(api.current(api.thread())) == api.input_name():
+            raise SystemExit(isolated_desktop.run(api, sys.argv, 0))
     result = {"version": VERSION, "startedUtc": now(), "packages": {}}
     for game in args.game or ROUTES:
         source = args.projects / game if args.projects else (args.lumen if game == "lumenrelay" else ROOT/"games"/game)

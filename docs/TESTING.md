@@ -96,6 +96,23 @@ python -B tests/upgrade_studio.py --previous dist/v0.3.0 --hosts "$job/run/hosts
 
 此模式适用于启动、按键、存档和退出检查。Windows 的窗口截图可能读取输入桌面的同一区域，因此 `retail.py` 和 `showcase.py` 在非输入桌面拒绝截图。需要正式包画面时，由使用者主动在输入桌面运行，并保持目标窗口完整可见。采集前后检查归属、前台、位置和上层遮挡，失败的帧不落盘。测试宿主从自己的渲染结果抓帧，其画面不能充当正式包的原图。
 
+### 《风铃谷》实时路线
+
+[固定步基准](../games/vale/tests/journey.json)保留经过塔柱的碰撞、鼠标操作和错误演奏。普通包的[实时路线](../tests/vale_route.py)按 W、D、A、D、W、S 依次移动，计划按住 84、240、480、240、240、162 步。每次松开留 21 步减速，在可交互距离内停下，避开塔柱。依次敲响潮铃、枫铃、雪铃，再回到云门用数字键 3、1、2 完成合奏。
+
+已有本批的普通包和测试宿主时，可在完整报告目录之外分别诊断。`timing` 只向匹配的 Windows 测试宿主发送回放。取固定步基准到 `end` 的原输入段和实时路线，分别将首次 W 的松开时间从提前 9 步到延后 9 步逐步改变，另加四组多键扰动。记录两条路线各个样本的结局、敲铃顺序、救援和附近交互点。
+
+```powershell
+foreach ($mode in 'timing', 'solo', 'parallel') {
+    python -B tests/vale_route.py --mode $mode --hosts "$job/run/hosts" --dist "$job/run/dist" --reports "$($reports)-vale/$mode"
+    if ($LASTEXITCODE -ne 0) { throw "Vale $mode failed" }
+}
+```
+
+`solo` 依次运行两端普通包，`parallel` 在独立临时目录并行运行，`schedule.json` 给出进程重叠时长。Windows 诊断调用 `tests/retail.py --game vale --platform windows --input-only`，验证普通按键、成绩、重开和静音，参考帧仅由测试宿主产生。Web 验证普通包的实际画面。完整批次的 `retail` 仍需两端普通包的原图和分别生成的参考帧。
+
+`retail/vale-{windows,web}/play.json` 逐键记录计划步、发送时刻及累计抓图开销。无按键按住时采图，采图时间从下一段输入计时中扣除。三次敲铃检查左上角已完成图标和未敲响的铃。云门检查合奏面板和顺序，结局另查通关画面、参考帧和存档。能识别的错误阶段记为 `route`，画面不可读或与参考不符记为 `image`，存档不符记为 `save`。无画面的诊断若缺少通关记录，只能记作 `unconfirmed`。检查失败后不重复按键或更换成功帧。若画面可安全采集，保留操作前、失败时和稍后的诊断帧，便于查找延迟显示。
+
 ### 工作台位置、飞行和个人键位
 
 带齐上文批次输入后可在新批次单跑 `python -B tests/release_batch.py @options --start locations --end shortcuts`。这三步自行构建所需的 Web 开发玩家，使用无头浏览器和一次性个人设置。日常只测单项时也可直接运行以下脚本。
