@@ -47,6 +47,7 @@ struct PlatformTuning {
     // Both must be positive. A recent, still reachable side contact is required.
     int wallGrace{};
     double wallReach{};
+    int dashBuffer{};  // only accept a queued press if charge is already available
 };
 struct Platformer {
     Bounds2D box;
@@ -61,6 +62,8 @@ struct Platformer {
     int wallLeft{}, wallSide{};
     std::string wallId;
     bool wallAssisted{};
+    int dashQueued{}, queuedDashX{}, queuedDashY{};
+    bool dashBuffered{};
     // Consume exactly one 1/60 s step. Reconstruct from a fresh box to retry.
     void step(const Controls2D& input, std::span<const Platform2D> solids,
               const PlatformTuning& tuning = {});

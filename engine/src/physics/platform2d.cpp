@@ -191,7 +191,8 @@ void validate(const PlatformTuning& t) {
     require(t.corner>=0 && t.corner<=16, "corner must be 0..16 pixels");
     require(t.wallGrace>=0 && t.wallReach>=0 && t.wallReach<=16,
             "expected nonnegative wallGrace and wallReach in [0,16]");
-    require(t.coyote>=0 && t.buffer>=0 && t.dashSteps>0 && t.wallLock>=0, "invalid platformer tick count");
+    require(t.coyote>=0 && t.buffer>=0 && t.dashSteps>0 && t.dashBuffer>=0 && t.wallLock>=0,
+            "invalid platformer tick count");
 }
 } // namespace
 
@@ -207,7 +208,9 @@ void Platformer::step(const Controls2D& controls, Solids solids, const PlatformT
     require(bounded(vx) && bounded(vy) && (face==1 || face==-1), "invalid velocity or facing");
     require(grace>=0 && queued>=0 && dashLeft>=0 && lockLeft>=0, "invalid platformer countdown");
     require(wallLeft>=0 && wallSide>=-1 && wallSide<=1, "invalid wall grace state");
-    jumped = landed = dashed = wallAssisted = false;
+    require(dashQueued>=0 && queuedDashX>=-1 && queuedDashX<=1 && queuedDashY>=-1 && queuedDashY<=1 &&
+            (!dashQueued || queuedDashX || queuedDashY), "invalid buffered dash state");
+    jumped = landed = dashed = wallAssisted = dashBuffered = false;
     canceled = controls.cancelled;
     const auto in = canceled ? Controls2D{} : controls;
     const int x = int(in.right)-int(in.left), y = int(in.down)-int(in.up);
@@ -223,16 +226,35 @@ void Platformer::step(const Controls2D& controls, Solids solids, const PlatformT
     }
     if (floor && !dashLeft) dashReady = true;
     if (!dashLeft && !lockLeft && x) face = x;
-    if (in.dash && !dashLeft && dashReady && t.dashSpeed>0) {
-        const double scale = t.dashSpeed*(x && y ? .7071067811865476 : 1.0);
-        vx = (x || y ? x : face)*scale;
-        vy = y*scale;
+    const bool charged=dashReady && t.dashSpeed>0;
+    const auto clearDash=[&] { dashQueued=queuedDashX=queuedDashY=0; };
+    if (canceled || !charged || !t.dashBuffer) clearDash();
+    if ((in.dash || dashQueued) && !dashLeft && charged) {
+        dashBuffered=!in.dash;
+        const int ax=dashBuffered ? queuedDashX : (x || y ? x : face);
+        const int ay=dashBuffered ? queuedDashY : y;
+        const double scale=t.dashSpeed*(ax && ay ? .7071067811865476 : 1.0);
+        vx=ax*scale;
+        vy=ay*scale;
+        if (dashBuffered && ax) face=ax;
+        clearDash();
         dashLeft = t.dashSteps;
         dashed = true;
         dashReady = cutting = false;
         grace = queued = lockLeft = 0;
         reason = "dash";
-    } else if (in.dash) reason = "dash_locked";
+    } else if (in.dash && charged && dashLeft && t.dashBuffer) {
+        // The pickup has already restored charge. Preserve the direction of
+        // the press, even if the player releases it before the lock ends.
+        dashQueued=t.dashBuffer;
+        queuedDashX=x || y ? x : face;
+        queuedDashY=y;
+        reason="dash_queued";
+    } else if (in.dash) reason="dash_locked";
+    else if (dashQueued && --dashQueued==0) {
+        clearDash();
+        reason="dash_expired";
+    }
 
     const bool wantsJump = in.jump || queued>0;
     auto launch = [&](const Platform2D* platform, const char* why) {

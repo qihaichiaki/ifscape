@@ -1,0 +1,33 @@
+{
+  "steps": [
+    {"op":"set","path":"/config/dashSpeed","value":180},
+    {"op":"set","path":"/config/dashSteps","value":5},
+    {"op":"set","path":"/config/dashBuffer","value":3},
+    {"op":"key","key":"X","down":true},
+    {"op":"advance","frames":1},
+    {"op":"key","key":"X","down":false},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/hero/dashLeft","eq":3},
+    {"op":"assert","path":"/state/hero/dashReady","eq":false},
+    {"op":"set","path":"/state/hero/dashReady","value":true},
+    {"op":"key","key":"UP","down":true},
+    {"op":"key","key":"X","down":true},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/hero/reason","eq":"dash_queued"},
+    {"op":"assert","path":"/state/hero/dashQueued","eq":3},
+    {"op":"key","key":"X","down":false},
+    {"op":"key","key":"UP","down":false},
+    {"op":"advance","frames":2},
+    {"op":"assert","path":"/state/hero/dashLeft","eq":0},
+    {"op":"assert","path":"/state/hero/dashQueued","eq":1},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/hero/dashBuffered","eq":true},
+    {"op":"assert","path":"/state/hero/dashed","eq":true},
+    {"op":"assert","path":"/state/hero/vy","eq":-180},
+    {"op":"assert","path":"/state/hero/vx","eq":0},
+    {"op":"assert","path":"/state/hero/dashQueued","eq":0},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/hero/dashed","eq":false},
+    {"op":"assert","path":"/state/hero/dashBuffered","eq":false}
+  ]
+}

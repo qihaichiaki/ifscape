@@ -1,5 +1,6 @@
 -- A minimal working example. Run right to leave the ledge on tick 4.
-local keys = {left={"LEFT","A"}, right={"RIGHT","D"}, jump={"SPACE","MOUSE:LEFT"}, dash={"X"}}
+local keys = {left={"LEFT","A"}, right={"RIGHT","D"}, up={"UP","W"}, down={"DOWN","S"},
+              jump={"SPACE","MOUSE:LEFT"}, dash={"X"}}
 local terrain = {
     {id="lip", x=0, y=60, w=32, h=8},
     {id="pane", x=96, y=24, w=1, h=95},

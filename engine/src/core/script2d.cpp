@@ -52,7 +52,7 @@ Json motion(Bounds2D b, const Contacts2D& c, bool stuck, double correction) {
 PlatformTuning tuning(const Json& j) {
     fields(j,"platformer tuning",{"speed","accel","brake","airAccel","airBrake","gravity","fall",
            "jump","cut","coyote","buffer","wallSlide","wallJump","wallLock","dashSpeed","dashSteps",
-           "dashEnd","corner","inherit","wallGrace","wallReach"});
+           "dashEnd","dashBuffer","corner","inherit","wallGrace","wallReach"});
     PlatformTuning t;
     t.speed=j.value("speed",t.speed);
     t.accel=j.value("accel",t.accel);
@@ -72,6 +72,7 @@ PlatformTuning tuning(const Json& j) {
     t.wallReach=j.value("wallReach",t.wallReach);
     t.dashSpeed=j.value("dashSpeed",t.dashSpeed);
     t.dashSteps=count(j,"dashSteps",t.dashSteps);
+    t.dashBuffer=count(j,"dashBuffer",t.dashBuffer);
     t.dashEnd=j.value("dashEnd",t.dashEnd);
     t.corner=count(j,"corner",t.corner);
     t.inherit=j.value("inherit",t.inherit);
@@ -112,6 +113,9 @@ Json platformer(const Json& state,const Json& actions,const Json& solids,const J
     p.grace=count(state,"grace");
     p.queued=count(state,"queued");
     p.dashLeft=count(state,"dashLeft");
+    p.dashQueued=count(state,"dashQueued");
+    p.queuedDashX=count(state,"queuedDashX");
+    p.queuedDashY=count(state,"queuedDashY");
     p.lockLeft=count(state,"lockLeft");
     p.wallLeft=count(state,"wallLeft");
     p.wallSide=count(state,"wallSide");
@@ -122,6 +126,8 @@ Json platformer(const Json& state,const Json& actions,const Json& solids,const J
     auto out=motion(p.box,p.contacts,p.stuck,p.correction);
     out.update({{"vx",p.vx},{"vy",p.vy},{"face",p.face},{"grace",p.grace},{"queued",p.queued},
                 {"dashLeft",p.dashLeft},{"lockLeft",p.lockLeft},{"dashReady",p.dashReady},
+                {"dashQueued",p.dashQueued},{"queuedDashX",p.queuedDashX},{"queuedDashY",p.queuedDashY},
+                {"dashBuffered",p.dashBuffered},
                 {"wallLeft",p.wallLeft},{"wallSide",p.wallSide},{"wallId",p.wallId},{"wallAssisted",p.wallAssisted},
                 {"cutting",p.cutting},{"jumped",p.jumped},{"landed",p.landed},{"dashed",p.dashed},
                 {"canceled",p.canceled},{"reason",p.reason}});
