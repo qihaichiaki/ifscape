@@ -18,7 +18,7 @@ uint32_t fadeFrames(float seconds) {
 #ifdef __EMSCRIPTEN__
 // Web Audio schedules whole clips independently of browser rendering cadence.
 // Clip keys are stable map node addresses until this Sound instance is destroyed.
-EM_JS(int, audioOpen, (uintptr_t id), {
+EM_JS(int, audioOpen, (uintptr_t id, int monitor), {
     try {
         if (!Module.audioContext) Module.audioContext = new AudioContext();
         const ctx = Module.audioContext;
@@ -26,8 +26,15 @@ EM_JS(int, audioOpen, (uintptr_t id), {
         if (!Module.mixers) Module.mixers = new Map();
         if (!Module.mixers.has(id)) {
             const gain = ctx.createGain();
-            gain.connect(ctx.destination);
-            Module.mixers.set(id, {gain:gain, clips:new Map(), song:null, active:new Set(), music:new Set()});
+            const mixer = {gain:gain, clips:new Map(), song:null, active:new Set(), music:new Set()};
+            if (monitor) {
+                mixer.meter = ctx.createAnalyser();
+                mixer.samples = new Float32Array(mixer.meter.fftSize);
+                mixer.mute = ctx.createGain();
+                mixer.mute.gain.value = 0;
+                gain.connect(mixer.meter).connect(mixer.mute).connect(ctx.destination);
+            } else gain.connect(ctx.destination);
+            Module.mixers.set(id, mixer);
         }
         return 1;
     } catch (e) { console.warn("Web Audio",e); return 0; }
@@ -36,8 +43,18 @@ EM_JS(void, audioClose, (uintptr_t id), {
     const m = Module.mixers.get(id);
     for (const source of m.active) source.stop();
     m.gain.disconnect();
+    if (m.meter) { m.meter.disconnect(); m.mute.disconnect(); }
     Module.mixers.delete(id);
 });
+#ifndef IFSCAPE_RELEASE
+EM_JS(float, audioMeter, (uintptr_t id), {
+    const m = Module.mixers.get(id);
+    m.meter.getFloatTimeDomainData(m.samples);
+    let peak = 0;
+    for (const sample of m.samples) peak = Math.max(peak,Math.abs(sample));
+    return peak;
+});
+#endif
 EM_JS(void, audioVolume, (uintptr_t id, float volume), {
     Module.mixers.get(id).gain.gain.value = volume;
 });
@@ -168,9 +185,10 @@ void Sound::transferDevice(Sound& previous) {
 }
 bool Sound::activate(bool silentMonitor) {
 #ifdef __EMSCRIPTEN__
-    if (output_) return audioOpen(output_->id)!=0;
+    if (output_) return audioOpen(output_->id,silentMonitor_)!=0;
     const auto id = reinterpret_cast<uintptr_t>(this);
-    if (!audioOpen(id)) return false;
+    if (!audioOpen(id,silentMonitor)) return false;
+    silentMonitor_=silentMonitor;
     output_ = std::make_unique<Device>();
     output_->id = id;
     audioVolume(id,master_);
@@ -309,6 +327,11 @@ void Sound::mix(float* out,size_t frames) {
     }
     mixedFrames_+=frames;
 }
+#if defined(__EMSCRIPTEN__) && !defined(IFSCAPE_RELEASE)
+void Sound::sampleMonitor() {
+    if (output_ && silentMonitor_) peak_=std::max(peak_,audioMeter(output_->id));
+}
+#endif
 Json Sound::stats() const {
     const std::lock_guard guard(lock_);
     Json status={{"activated",bool(output_)},{"decodedBytes",decodedBytes_},{"clips",clips_.size()},
@@ -317,6 +340,11 @@ Json Sound::stats() const {
     status["mixedFrames"]=mixedFrames_;
     status["signalPeak"]=peak_;
     status["monitorMuted"]=silentMonitor_;
+#elif !defined(IFSCAPE_RELEASE)
+    if (silentMonitor_) {
+        status["sampledPeak"]=peak_;
+        status["monitorMuted"]=true;
+    }
 #endif
     return status;
 }

@@ -154,7 +154,7 @@ def validate_replay(project: Project, script: dict, source: str) -> None:
 
 
 def needs_render(script: dict) -> bool:
-    return any(step["op"] == "capture" or (step["op"] == "benchmark" and step.get("render", False))
+    return "pace" in script or any(step["op"] == "capture" or (step["op"] == "benchmark" and step.get("render", False))
                for step in script["steps"])
 
 
@@ -165,6 +165,16 @@ def compose(project: Project, args, file: Path | None) -> dict:
         script = read_object(file) if file else {"steps": []}
     source = str(file or "CLI")
     validate_replay(project, script, source)
+    if "pace" in script:
+        raise Problem("bad_pace", "Use inspect --pace FIRST:LAST instead of adding timing options to a replay.")
+    pace = getattr(args, "pace", None)
+    if pace is not None:
+        match = re.fullmatch(r"([0-9]{1,10}):([0-9]{1,10})", pace)
+        if not match or not 1 <= int(match[1]) <= int(match[2]) <= 2**31 - 1:
+            raise Problem("bad_pace", "Expected --pace FIRST:LAST with 1 <= FIRST <= LAST <= 2147483647.")
+        if any(s["op"] == "benchmark" for s in script["steps"]):
+            raise Problem("bad_pace", "A benchmark cannot run during a paced replay.")
+        script["pace"] = {"start": int(match[1]), "end": int(match[2])}
     script.update(diagnostics(args, script))
     if args.seed is not None:
         script["seed"] = args.seed

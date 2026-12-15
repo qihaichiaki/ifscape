@@ -95,10 +95,17 @@ def replay(folder: Path, script: dict, width: int, height: int, timeout: int) ->
                     raise Problem("browser_startup", str(ready), browserLog=(errors + diagnostics)[-20:])
                 # Queue the call so Playwright can enforce a timeout while the engine is stepping.
                 page.evaluate("""script => {
-                    setTimeout(() => {
-                        try { window.__ifscapeCliResult = {report: window.ifscape.run(script)}; }
+                    const advance = start => {
+                        try {
+                            const report = script.pace
+                                ? window.ifscape.control(start ? {op:"pace",script} : {op:"paceFrame"})
+                                : window.ifscape.run(script);
+                            if (report.pending) requestAnimationFrame(() => advance(false));
+                            else window.__ifscapeCliResult = {report};
+                        }
                         catch (e) { window.__ifscapeCliResult = {error: String(e)}; }
-                    }, 0);
+                    };
+                    setTimeout(() => advance(true), 0);
                 }""", script)
                 result = page.wait_for_function(
                     "window.ifscapeError ? {error: window.ifscapeError} : window.__ifscapeCliResult"

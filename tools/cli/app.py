@@ -100,6 +100,8 @@ def parser():
             sub.add_argument("--serve-seconds", type=_integer(1), help="stop interactive Web hosting after N seconds")
         if name == "inspect":
             sub.add_argument("--select", action="append", metavar="POINTER", help="only print this JSON Pointer, repeatable")
+            sub.add_argument("--pace", metavar="FIRST:LAST",
+                             help="render these 1-based replay ticks at normal speed with muted audio monitoring")
             register_trace(sub)
         if name == "screenshot":
             sub.add_argument("--name", default="capture", help="capture basename when --out is a directory")

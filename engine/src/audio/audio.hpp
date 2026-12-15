@@ -25,6 +25,9 @@ public:
     Json stats() const;
     void mix(float* stereo,size_t frames);
 #ifndef IFSCAPE_RELEASE
+#ifdef __EMSCRIPTEN__
+    void sampleMonitor();
+#endif
     // Only the simulation thread emits cues. Device mixing is never observed.
     struct Trace {
         uint64_t tick{};

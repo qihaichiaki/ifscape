@@ -1,5 +1,4 @@
-#include "runtime.hpp"
-#include "step_trace.hpp"
+#include "paced_replay.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -213,10 +212,9 @@ Json Runtime::control(const Json& step,const fs::path& output) {
     if (live_) report["final"]=inspect();
     return report;
 }
-Json Runtime::replay(const Json& script,const fs::path& output,ReplayMedia media) {
-    Json report={{"version",version},{"ok",true},{"assertions",Json::array()},{"errors",Json::array()},
-                 {"snapshots",Json::array()},{"captures",Json::array()}};
-    size_t index=0;
+std::unique_ptr<StepTrace> Runtime::beginReplay(const Json& script,Json& report,ReplayMedia media) {
+    report={{"version",version},{"ok",true},{"assertions",Json::array()},{"errors",Json::array()},
+            {"snapshots",Json::array()},{"captures",Json::array()}};
     // Only Studio may opt into seeking on a known, unchanged Web mount. A
     // new world, game, physics, script, input, voices and saves are required
     // even here. Copy the same prepared resources as reset() before stop()
@@ -237,23 +235,18 @@ Json Runtime::replay(const Json& script,const fs::path& output,ReplayMedia media
     recording_.reset();
     logs_.clear(); errors_.clear(); warnings_.clear();
     clock_.reset(); saves_.clearSandbox(); overlay_=false;
-    try {
-        // A recorded key can change scene inside a tick. Count the actual
-        // transitions rather than inferring them from explicit reset events.
-        StepTrace collector(script,report);
-        auto* trace=collector.enabled()?&collector:nullptr;
-        if (script.value("trackSessions",false)) replayTimeline_.emplace();
-        beginCues(script);
-        std::optional<uint32_t> seed;
-        if (script.contains("seed")) seed=script.at("seed").get<uint32_t>();
-        replace(script.value("scene",""),seed,prepared.get());
-        prepared.reset();
-        checkBatch(script.at("steps"));
-        for (const auto& step:script.at("steps")) { apply(step,report,output,trace); ++index; }
-    } catch (const std::exception& e) {
-        report["ok"]=false;
-        report["errors"].push_back("step "+std::to_string(index)+": "+e.what());
-    }
+    // Count actual transitions, including scene changes from within a tick.
+    std::unique_ptr<StepTrace> trace;
+    if (script.contains("trace")) trace=std::make_unique<StepTrace>(script,report);
+    if (script.value("trackSessions",false)) replayTimeline_.emplace();
+    beginCues(script);
+    std::optional<uint32_t> seed;
+    if (script.contains("seed")) seed=script.at("seed").get<uint32_t>();
+    replace(script.value("scene",""),seed,prepared.get());
+    checkBatch(script.at("steps"));
+    return trace;
+}
+void Runtime::endReplay(Json& report) {
     if (replayTimeline_) {
         report["sessionTicks"]=std::move(replayTimeline_->sessions);
         replayTimeline_.reset();
@@ -264,6 +257,160 @@ Json Runtime::replay(const Json& script,const fs::path& output,ReplayMedia media
     }
     endCues(report);
     if (live_) report["final"]=inspect();
+}
+Json Runtime::replay(const Json& script,const fs::path& output,ReplayMedia media) {
+    Json report;
+    size_t index=0;
+    try {
+        auto trace=beginReplay(script,report,media);
+        for (const auto& step:script.at("steps")) { apply(step,report,output,trace.get()); ++index; }
+    } catch (const std::exception& e) {
+        report["ok"]=false;
+        report["errors"].push_back("step "+std::to_string(index)+": "+e.what());
+    }
+    endReplay(report);
     return report;
+}
+
+PacedReplay::PacedReplay(Runtime& runtime,Json script,fs::path output)
+    : runtime_(runtime),script_(std::move(script)),output_(std::move(output)) {
+    try {
+        const auto prepare=Clock::now();
+        trace_=runtime_.beginReplay(script_,report_,Runtime::ReplayMedia::fresh);
+        prepareMs_=std::chrono::duration<double,std::milli>(Clock::now()-prepare).count();
+        const auto& span=script_.at("pace");
+        first_=count(span,"start");
+        last_=count(span,"end");
+        if (first_<1 || last_<first_) throw std::invalid_argument("invalid pace interval");
+        consume(first_-1);
+        if (tick_!=first_-1) throw std::invalid_argument("pace starts beyond replay");
+        // Warm up graphics and the muted mixer before starting the wall clock.
+        runtime_.present(true);
+        runtime_.activateAudio(true);
+        knownAssets_=runtime_.live_->assets->stats().at("files");
+        generation_=runtime_.generation_;
+        observing_=true;
+    } catch (const std::exception& e) { fail(e); }
+}
+
+void PacedReplay::trackLoads(const char* phase) {
+    if (!observing_ || !runtime_.live_) return;
+    const auto& assets=*runtime_.live_->assets;
+    if (generation_==runtime_.generation_ && knownAssets_.size()==assets.count()) return;
+    generation_=runtime_.generation_;
+    auto files=assets.stats().at("files");
+    for (const auto& [path,size]:files.items()) {
+        if (!path.starts_with("assets/") || knownAssets_.contains(path)) continue;
+        if (loads_.size()==256) {
+            observing_=false;
+            loadsTruncated_=true;
+            break;
+        }
+        loads_.push_back({{"file",path},{"bytes",size},{"phase",phase},{"tick",tick_},{"generation",generation_}});
+    }
+    knownAssets_=std::move(files);
+}
+
+void PacedReplay::fail(const std::exception& e) {
+    failed_=true;
+    report_["ok"]=false;
+    report_["errors"].push_back("step "+std::to_string(index_)+": "+e.what());
+}
+
+void PacedReplay::consume(int64_t until) {
+    // A step can straddle either boundary, including between the two edges
+    // of a tap. Never quantize a key to the host's display refresh rate.
+    const auto& steps=script_.at("steps");
+    while (tick_<until && index_<steps.size()) {
+        const auto& step=steps[index_];
+        const auto& op=step.at("op");
+        if (op=="step" || op=="advance" || op=="tap") {
+            if (op=="tap") {
+                runtime_.context().input.key(step.at("key").get<std::string>(),tap_==0);
+                tap_=1-tap_;
+            } else {
+                if (!remaining_) remaining_=count(step,"frames");
+                if (!runtime_.active() || (runtime_.paused_ && op=="advance")) remaining_=0;
+                if (!remaining_) { ++index_; continue; }
+                --remaining_;
+            }
+            if (runtime_.active()) {
+                runtime_.tick();
+                ++tick_;
+                trackLoads("update");
+                if (trace_) trace_->sample(runtime_,runtime_.generation_);
+            }
+            if (tap_ || remaining_) continue;
+        } else {
+            if (op=="benchmark") throw std::invalid_argument("benchmark cannot run with pace");
+            runtime_.apply(step,report_,output_,trace_.get());
+            trackLoads("command");
+        }
+        ++index_;
+    }
+}
+
+bool PacedReplay::frame(double elapsed) {
+    if (failed_ || tick_>=last_) return false;
+    try {
+        if (!std::isfinite(elapsed) || elapsed<0) throw std::invalid_argument("invalid presentation time");
+        elapsed_+=elapsed;
+        if (intervals_.size()<120000) intervals_.push_back({elapsed*1000,tick_,advanceMs_,submitMs_});
+        const auto before=tick_;
+        const auto begin=Clock::now();
+        clock_.advance(elapsed,[&] {
+            if (tick_>=last_) return;
+            const auto next=tick_+1;
+            consume(next);
+            if (tick_!=next) throw std::invalid_argument("pace ends beyond replay");
+        });
+        if (tick_==before) ++duplications_;
+        else skipped_+=size_t(tick_-before-1);
+        const auto draw=Clock::now();
+        advanceMs_=std::chrono::duration<double,std::milli>(draw-begin).count();
+        runtime_.present();
+        trackLoads("draw");
+        submitMs_=std::chrono::duration<double,std::milli>(Clock::now()-draw).count();
+        advanceTotal_+=advanceMs_;
+        submitTotal_+=submitMs_;
+        const int calls=runtime_.live_->graphics->drawCalls();
+        maxCalls_=std::max(maxCalls_,calls);
+        calls_+=calls;
+#ifdef __EMSCRIPTEN__
+        runtime_.live_->sound.sampleMonitor();
+#endif
+        ++draws_;
+    } catch (const std::exception& e) { fail(e); }
+    return !failed_ && tick_<last_;
+}
+
+Json PacedReplay::finish() {
+    std::sort(intervals_.begin(),intervals_.end(),[](const auto& a,const auto& b) {
+        return a.milliseconds<b.milliseconds;
+    });
+    const auto p=[&](double fraction) {
+        return intervals_.empty()?0.:intervals_[size_t(std::ceil(fraction*intervals_.size()))-1].milliseconds;
+    };
+    auto& result=report_["pace"];
+    result={{"start",first_},{"end",last_},{"draws",draws_},{"elapsedMs",elapsed_*1000},
+            {"prepareMs",prepareMs_},{"loadsTruncated",loadsTruncated_},
+            {"meanAdvanceMs",draws_?advanceTotal_/draws_:0},{"meanSubmitMs",draws_?submitTotal_/draws_:0},
+            {"meanDrawCalls",draws_?double(calls_)/draws_:0},{"maxDrawCalls",maxCalls_},
+            {"repeatedFrames",duplications_},{"unshownTicks",skipped_},{"droppedSteps",clock_.dropped()},
+            {"intervalSamples",intervals_.size()},{"p50Ms",p(.50)},{"p95Ms",p(.95)},{"maxMs",p(1.)}};
+    auto& gaps=result["longIntervals"]=Json::array();
+    for (auto i=intervals_.rbegin();i!=intervals_.rend() && gaps.size()<8;++i) {
+        if (i->milliseconds<=2000*FixedClock::period) break;
+        gaps.push_back({{"afterTick",i->afterTick},{"ms",i->milliseconds},
+                        {"advanceMs",i->advanceMs},{"submitMs",i->submitMs}});
+    }
+    if (runtime_.live_) result["audio"]=runtime_.live_->sound.stats();
+    observing_=false;
+    result["loads"]=std::move(loads_);
+    try {
+        if (!failed_) consume(INT64_MAX);
+    } catch (const std::exception& e) { fail(e); }
+    runtime_.endReplay(report_);
+    return std::move(report_);
 }
 } // namespace ifscape

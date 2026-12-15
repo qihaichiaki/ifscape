@@ -62,7 +62,7 @@ def _scripts(args, project):
         files = [None]
     programs = [(file, compose(project, args, file)) for file in files]
     if args.headless and any(needs_render(script) for _, script in programs):
-        raise Problem("needs_render", "Capture and rendered benchmarks cannot use --headless.")
+        raise Problem("needs_render", "Capture, paced playback and rendered benchmarks cannot use --headless.")
     return programs
 
 
@@ -121,7 +121,7 @@ def _automate(args, project, binary, plan):
         case = _summary(data, result_path)
         if not is_suite:
             if args.command == "inspect":
-                case.update({k:data[k] for k in ("trace","audioEvents","audioOverflow") if k in data})
+                case.update({k:data[k] for k in ("trace","audioEvents","audioOverflow","pace") if k in data})
                 if args.select and data["ok"]:
                     try:
                         case["selected"] = {path: lookup(data["final"], path) for path in args.select}

@@ -1,4 +1,7 @@
 #include "core/runtime.hpp"
+#ifndef IFSCAPE_RELEASE
+#include "core/paced_replay.hpp"
+#endif
 #include "render/gl.hpp"
 #include <emscripten.h>
 #include <emscripten/html5.h>
@@ -10,6 +13,8 @@ std::unique_ptr<Runtime> runtime;
 double last{};
 #ifndef IFSCAPE_RELEASE
 bool testing=false;
+std::unique_ptr<PacedReplay> playback;
+double playbackTime{};
 std::string output;
 Json commandJson(const char* text) {
     return text?Json::parse(text):readJsonFile("/tmp/ifscape-command.json");
@@ -22,7 +27,27 @@ void resize() {
 }
 #ifndef IFSCAPE_RELEASE
 void ready() {
+    if (playback) throw std::invalid_argument("paced replay in progress");
     if (!runtime->active()) { runtime->start(); resize(); }
+}
+void clearPlayback() {
+    // A muted test device, pending script and capture buffers never carry
+    // over into the next control request, including an interrupted run.
+    playback.reset();
+    runtime=std::make_unique<Runtime>(Paths{"/data"},render::createRenderer,true);
+}
+Json finishTest(Json report) {
+    runtime->stop();
+    auto released=runtime->released();
+    released["gpuObjects"]=render::liveObjects;
+    report["released"]=released;
+    if (render::liveObjects || Assets::liveFiles() || Sound::liveDecodedBytes() ||
+        Script::liveCount() || Script::liveBytes()) {
+        report["ok"]=false;
+        report["errors"].push_back("resources retained after stop");
+    }
+    last=0;
+    return report;
 }
 #endif
 void error(const char* text) { EM_ASM({ Module.fail(UTF8ToString($0)); },text); }
@@ -57,6 +82,7 @@ EMSCRIPTEN_KEEPALIVE const char* ifscape_recording() {
 }
 EMSCRIPTEN_KEEPALIVE const char* ifscape_stop() {
     return respond([]{
+        if (playback) clearPlayback();
 #ifdef IFSCAPE_DEV
         runtime->endDevelop();
 #endif
@@ -68,6 +94,7 @@ EMSCRIPTEN_KEEPALIVE const char* ifscape_stop() {
 }
 EMSCRIPTEN_KEEPALIVE const char* ifscape_run(const char* script) {
     return respond([&]{
+        if (playback) throw std::invalid_argument("paced replay in progress");
         const auto commands=commandJson(script);
         resize();
         if (!testing) {
@@ -83,24 +110,32 @@ EMSCRIPTEN_KEEPALIVE const char* ifscape_run(const char* script) {
             last=0;
             return report;
         }
-        auto report=runtime->replay(commands,{});
-        runtime->stop();
-        auto released=runtime->released();
-        released["gpuObjects"]=render::liveObjects;
-        report["released"]=released;
-        if (render::liveObjects || Assets::liveFiles() || Sound::liveDecodedBytes() ||
-            Script::liveCount() || Script::liveBytes()) {
-            report["ok"]=false;
-            report["errors"].push_back("resources retained after stop");
-        }
-        last=0;
-        return report;
+        return finishTest(runtime->replay(commands,{}));
     });
 }
 EMSCRIPTEN_KEEPALIVE const char* ifscape_control(const char* command) {
     return respond([&]{
+        auto op=commandJson(command);
+        if (playback) {
+            if (op.value("op","")!="paceFrame") throw std::invalid_argument("paced replay in progress");
+            const double now=emscripten_get_now();
+            const bool more=playback->frame((now-playbackTime)*.001);
+            playbackTime=now;
+            if (more) return Json{{"pending",true}};
+            auto result=playback->finish();
+            auto report=finishTest(std::move(result));
+            clearPlayback();
+            return report;
+        }
+        if (testing && op.value("op","")=="pace") {
+            if (runtime->active()) throw std::invalid_argument("stop the current test before paced playback");
+            clearPlayback();
+            resize();
+            playback=std::make_unique<PacedReplay>(*runtime,std::move(op.at("script")),fs::path{});
+            playbackTime=emscripten_get_now();
+            return Json{{"pending",true}};
+        }
         ready(); resize();
-        const auto op=commandJson(command);
 #ifdef IFSCAPE_DEV
         if (testing && op.value("op","")=="observe") return runtime->observe(op);
         if (testing && op.value("op","")=="replayTo") {
@@ -127,6 +162,9 @@ EMSCRIPTEN_KEEPALIVE const char* ifscape_control(const char* command) {
 }
 #endif
 EMSCRIPTEN_KEEPALIVE void player_input(int kind,const char* key,double a,double b,double c) {
+#ifndef IFSCAPE_RELEASE
+    if (playback) return;
+#endif
     if (!runtime || !runtime->active()) return;
     try {
         auto& input=runtime->context().input;

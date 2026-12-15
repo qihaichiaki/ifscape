@@ -7,6 +7,7 @@
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
 #ifndef IFSCAPE_RELEASE
+#include "core/paced_replay.hpp"
 #include "live.hpp"
 #include "replay_files.hpp"
 #endif
@@ -115,6 +116,39 @@ public:
         glfwSwapInterval(scripted?0:1);
     }
     static Runtime& app(GLFWwindow* w) { return *static_cast<Runtime*>(glfwGetWindowUserPointer(w)); }
+    void makeTimer() {
+        // A hidden window cannot rely on vsync. Keep the timer process-local.
+        frameTimer=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
+                                         TIMER_MODIFY_STATE|SYNCHRONIZE);
+    }
+    void waitUntil(double deadline) {
+        const double spare=deadline-glfwGetTime();
+        if (spare<=0) return;
+        LARGE_INTEGER interval;
+        interval.QuadPart=-std::max<LONGLONG>(1,LONGLONG(spare*10000000));
+        if (frameTimer && SetWaitableTimer(frameTimer,&interval,0,nullptr,nullptr,FALSE))
+            WaitForSingleObject(frameTimer,100);
+        else glfwWaitEventsTimeout(spare);
+    }
+#ifndef IFSCAPE_RELEASE
+    Json pace(Runtime& runtime,const Json& script,const fs::path& output) {
+        if (!handle) throw std::invalid_argument("pace requires a graphics host");
+        makeTimer();
+        PacedReplay playback(runtime,script,output);
+        double last=glfwGetTime(), deadline=last;
+        bool more=true;
+        while (more) {
+            deadline=std::max(deadline+FixedClock::period,last);
+            waitUntil(deadline);
+            glfwPollEvents();
+            const double now=glfwGetTime();
+            more=playback.frame(now-last);
+            last=now;
+            glfwSwapBuffers(handle);
+        }
+        return playback.finish();
+    }
+#endif
     static void move(GLFWwindow* w,double x,double y) {
         int lw,lh,fw,fh;
         glfwGetWindowSize(w,&lw,&lh); glfwGetFramebufferSize(w,&fw,&fh);
@@ -186,10 +220,7 @@ public:
         glfwSetFramebufferSizeCallback(w,[](GLFWwindow* window,int fw,int fh){app(window).setViewport(fw,fh);});
         int fw,fh; glfwGetFramebufferSize(w,&fw,&fh); runtime.setViewport(fw,fh);
         if (!hidden) glfwShowWindow(w);
-        // A hidden window cannot rely on vsync. Use a process-local timer,
-        // without changing the system timer resolution.
-        if (hidden) frameTimer=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
-                                                     TIMER_MODIFY_STATE|SYNCHRONIZE);
+        if (hidden) makeTimer();
         runtime.activateAudio(hidden);
 #ifndef IFSCAPE_RELEASE
         live.ready();
@@ -213,13 +244,7 @@ public:
             glfwSwapBuffers(w);
             if (hidden) {
                 deadline=std::max(deadline+FixedClock::period,now);
-                const double spare=deadline-glfwGetTime();
-                if (spare<=0) continue;
-                LARGE_INTEGER interval;
-                interval.QuadPart=-std::max<LONGLONG>(1,LONGLONG(spare*10000000));
-                if (frameTimer && SetWaitableTimer(frameTimer,&interval,0,nullptr,nullptr,FALSE))
-                    WaitForSingleObject(frameTimer,100);
-                else glfwWaitEventsTimeout(spare);
+                waitUntil(deadline);
             }
         }
     }
@@ -242,7 +267,7 @@ int launch(const Args& args,const Json& script) {
     Runtime runtime(paths,renderer,scripted||!args.control.empty()||!args.record.empty());
 #endif
     if (scripted) {
-        Json result=runtime.replay(script,args.output);
+        Json result=script.contains("pace")?window.pace(runtime,script,args.output):runtime.replay(script,args.output);
         runtime.stop();
         auto released=runtime.released();
         released["gpuObjects"]=render::liveObjects;
