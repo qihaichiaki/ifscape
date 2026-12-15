@@ -51,6 +51,8 @@ def commands(args, revision):
         "showcase": ["tests/showcase.py", "--dist", dest, "--reports", reports],
         "paths": ["tests/path_players.py", "--bin", build/"skyway/windows-dev/bin", "--web", build/"skyway/web-dev/bin",
                   "--old", args.previous, "--project", ROOT/"games/skyway", "--report", studio/"paths.json"],
+        "upgrade030": ["tests/upgrade_studio.py", "--previous", args.studio_previous, "--hosts", dist,
+                       "--dist", dest, "--reports", studio/"v030", *jobs],
         "baseline": ["tests/studio_baseline.py", "--hosts", dist, "--projects", games, "--previous", args.previous,
                      "--kit", args.kit, "--reports", studio, *jobs],
         "legacy020": ["tests/legacy_inputs.py", "--old", args.previous, "--previous", "0.2.0", *common],
@@ -119,7 +121,7 @@ def prepare(args, revision):
     """Copy only the independent game's sources. Keep prior deliveries read-only."""
     job, dest, reports = args.work, args.dest, args.reports
     for target in (job, dest, reports):
-        for source in (args.project, args.ash, args.ash_old, args.review, args.old, args.previous,
+        for source in (args.project, args.ash, args.ash_old, args.review, args.old, args.previous, args.studio_previous,
                        args.iteration, args.kit, ROOT/"dist", ROOT/"reviews"):
             require(not source.is_relative_to(target) and not target.is_relative_to(source),
                     f"Output overlaps an existing source or delivery: {target}")
@@ -131,7 +133,9 @@ def prepare(args, revision):
             "Use reports/local for a new test batch")
     sources = {"ash": args.ash, "ashold": args.ash_old, "lumenrelay": args.project,
                **{name: ROOT/"games"/name for name in ("skyway", "tidal", "tide", "vale")}}
-    record = {"previous": str(args.previous), "ash": str(args.ash), "ashOld": str(args.ash_old), "revision": revision, "dist": str(dest), "reports": str(reports), "jobs": args.jobs,
+    record = {"previous": str(args.previous), "studioPrevious": str(args.studio_previous),
+              "ash": str(args.ash), "ashOld": str(args.ash_old), "revision": revision,
+              "dist": str(dest), "reports": str(reports), "jobs": args.jobs,
               "seconds": args.seconds, "interval": args.interval, "desktop": args.desktop,
               "project": str(args.project), "old": str(args.old), "review": str(args.review),
               "kit": str(args.kit), "iteration": str(args.iteration)}
@@ -141,7 +145,7 @@ def prepare(args, revision):
     else:
         require(all(not p.exists() or p.is_dir() and not any(p.iterdir()) for p in (job, dest, reports)),
                 "Use empty initial locations")
-        for p in (*sources.values(), args.old, args.previous, args.review, args.iteration):
+        for p in (*sources.values(), args.old, args.previous, args.studio_previous, args.review, args.iteration):
             require(p.is_dir(), f"Missing input: {p}")
         require(args.kit.is_file(), f"Missing shared DevKit: {args.kit}")
         before = inventory(args.iteration)
@@ -168,6 +172,7 @@ def main():
     for key in ("project", "ash", "ash-old", "work", "dest", "reports"):
         parser.add_argument("--" + key, type=Path, required=True)
     parser.add_argument("--previous", type=Path, default=ROOT/"dist/v0.2.0")
+    parser.add_argument("--studio-previous", type=Path, default=ROOT/"dist/v0.3.0")
     parser.add_argument("--old", type=Path, default=ROOT/"dist/v0.1.1")
     parser.add_argument("--kit", type=Path, default=ROOT/"dist/v0.1.1/Ifscape-v0.1.1-DevKit-win64-py314.zip")
     parser.add_argument("--review", type=Path, default=ROOT/"reviews/Ifscape-v0.1.0-review")

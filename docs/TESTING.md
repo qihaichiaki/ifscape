@@ -59,7 +59,9 @@ python -B tests/release_batch.py @options --list
 python -B tests/release_batch.py @options
 ```
 
-[批次入口](../tests/release_batch.py)核对同一提交和工程身份，创建七份副本。原生窗口消息仅发往测试启动的子进程。`--desktop` 在 Windows 检查真实显示区域。连接两块屏幕时会打开临时的可见 Chromium，把工作台与拆出的面板放到不同屏幕，测试选择联动、跨窗口编辑、撤销和找回。只捕获自身网页内容。单屏时记录跳过。需要全程无头运行 Studio 测试时去掉此选项。旧输入默认取 `dist/v0.1.1`、`dist/v0.2.0`、`reviews/Ifscape-v0.1.0-review` 与 `reports/v0.1.2/iteration`。换位置可传 `--old`、`--previous`、`--kit`、`--review` 与 `--iteration`。需要两版原始发行物、共享开发依赖、原版验收输入、原始迭代报告与历史 Git 版本。缺失资料按对应标签和[测量方法](ITERATION.md)恢复。不要用新生成的画面替代旧原图。
+[批次入口](../tests/release_batch.py)核对同一提交和工程身份，创建七份副本。原生窗口消息仅发往测试启动的子进程。`--desktop` 在 Windows 检查真实显示区域。连接两块屏幕时会打开临时的可见 Chromium，把工作台与拆出的面板放到不同屏幕，测试选择联动、跨窗口编辑、撤销和找回。只捕获自身网页内容。单屏时记录跳过。需要全程无头运行 Studio 测试时去掉此选项。
+
+旧输入默认取 `dist/v0.1.1`、`dist/v0.2.0`、`dist/v0.3.0`、`reviews/Ifscape-v0.1.0-review` 与 `reports/v0.1.2/iteration`。换位置分别传 `--old`、`--previous`、`--studio-previous`、`--review` 与 `--iteration`。共享开发依赖另传 `--kit`。三版发行物与原始录制按清单核对。历史工程和迭代报告参考对应标签及[测量方法](ITERATION.md)。不要用新生成的画面替代旧原图。
 
 每条命令单独记录到工作目录的 `logs`。失败先核对输出。`--start` 和 `--end` 选择闭区间，适合已具备全部前置输入的同批复测。已有输出要求空目录的步骤须用新批次。版本、输入或提交改变时换新位置。性能测量期间避免其他编译与图形任务。持续运行默认 1200 秒，每 60 秒采样。缩短的试跑不能替代完整交付。
 
@@ -71,9 +73,26 @@ python -B tests/release_batch.py @options
 | documents 至 launch | 文档模型、实际窗口交互、同 ID 副本、换根、飞行与改键、观察编辑、回看、定位、提案对照、性能和可试玩入口 |
 | source 至 verify | 无工作台离线恢复、安装组件、交互报告与[最终校验](EXPORT.md) |
 
+### v0.3.0 原包升级
+
+`upgrade030` 需要本批 `players` 生成的正式包、共创包和测试宿主。前版 `--previous` 参数沿用 v0.2.0，保留既有旧录制和同目录升级检查。单独执行[本次升级](../tests/upgrade_studio.py)时，直接给脚本的 `--previous` 指向 v0.3.0。
+
+```powershell
+python -B tests/release_batch.py @options --start upgrade030 --end upgrade030
+# 或单独指定已建好的包，报告放新目录
+python -B tests/upgrade_studio.py --previous dist/v0.3.0 --hosts "$job/run/hosts" --dist "$job/run/dist" --reports "$reports/standalone/v030" --jobs 3
+```
+
+- 依据 [v0.3.0 清单](../tools/evidence.py)核对 SHA256SUMS、Source、Studio、Review 和使用的玩家包。脚本自动在临时 Win32 桌面运行，使用独立源文件副本、构建目录和玩家数据。
+- 《汐光游记》两端分别在原版正式包用普通按键通关。Windows 两份解包副本关联同一临时数据根，Web 在同一临时来源切换页面。新版正式包重开，按 M 应反转旧偏好并保留成绩。
+- 《云笺驿站》在原版工作台保存布局，新版第一次启动时检查无个人键位文件、默认 V 和旧布局。两个 Windows 共创包各保存一份模拟意见。CLI 和工作台按旧编号读回原件，错版复现必须被拒。同一工程、同一构建目录升级后，用匹配版本在双端重放各自的意见。
+- 《汐光游记》和《风铃谷》的四份旧录制只交给双端测试宿主，各版本各跑一次。同端升级精确比较，跨端容差 0.0001。旧宿主从原 Source 重建，必须匹配原始内容身份。程序字节另与原 Review 的散列对照。批次只保存最小结果和校验数据，入口为 `studio/v030/upgrade.json`。
+
 ### Windows 隔离运行
 
 `python -B tests/isolated_desktop.py --check` 检查 Python 及子进程是否进入独立 Win32 桌面。运行可信的测试脚本时，用 `python -B tests/isolated_desktop.py --timeout 180 路径/脚本.py 参数`。脚本启动后只向自己创建的游戏窗口发送消息。包装器不会切换输入桌面，按 250 毫秒间隔检查输入桌面，超时会停止本次测试进程组。文件、网络和音频仍共享，继续使用独立玩家副本与进程级 `IFSCAPE_HOME`。
+
+包装器调用 [CreateDesktopW](https://learn.microsoft.com/zh-cn/windows/win32/api/winuser/nf-winuser-createdesktopw) 创建临时桌面，通过 [STARTUPINFOW.lpDesktop](https://learn.microsoft.com/zh-cn/windows/win32/api/processthreadsapi/ns-processthreadsapi-startupinfow) 指定测试进程的桌面。正式开始前再启动一个普通子进程，分别比较线程所属桌面和 [OpenInputDesktop](https://learn.microsoft.com/zh-cn/windows/win32/api/winuser/nf-winuser-openinputdesktop) 返回的输入桌面。未通过时不启动游戏。
 
 此模式适用于启动、按键、存档和退出检查。Windows 的窗口截图可能读取输入桌面的同一区域，因此 `retail.py` 和 `showcase.py` 在非输入桌面拒绝截图。需要正式包画面时，由使用者主动在输入桌面运行，并保持目标窗口完整可见。采集前后检查归属、前台、位置和上层遮挡，失败的帧不落盘。测试宿主从自己的渲染结果抓帧，其画面不能充当正式包的原图。
 

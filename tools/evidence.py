@@ -43,6 +43,24 @@ LEGACY_020 = {
 }
 LEGACY = {"0.1.1": LEGACY_011, "0.2.0": LEGACY_020}
 
+# v0.3.0 shipped ordinary games without a replay API. Its original Source
+# supplies matching test hosts. Never feed these recordings to release EXEs.
+STUDIO_REVISION_030 = "9c5d3828edee83d38a3bd3dac8ca06997e390361"
+STUDIO_SUMS_030 = "c7f15997bb02ee037c302ac9c45fbd85163563fff0b69dd641fe2e060f2636f0"
+# Canonical hash of Review/players.json hostPrograms, limited to tide and vale.
+HOST_PROGRAMS_030 = "512a5a302e424b49b0db8ce48dfd2aca572862fd74238344598748b4841019d8"
+IDENTITIES_030 = {
+    "tide": "9a58be5a7a6c036182e07f9ec6515c51c1e3d05877faf35ed37644a457d20f97",
+    "vale": "bc90bc6eacf3960aaedf52f813429637ea4b3515fff8848683dfa55efe127b67",
+    "skyway": "eebeb3e023db0ebed2a5af28560d91b44e72a9989624d80c5e41d18c564ce461",
+}
+TRACES_030 = {
+    "tide-windows": ("b02dfa993a3b01071475dc3f70f3373c418214217e2801534aa226fc1c180b68", 97),
+    "tide-web": ("5e5839fcd38adaf9afb32927be60f9143ea2c8157f1766330cddc02632ea9177", 33),
+    "vale-windows": ("c75f41ba06fecb9db564da64de64fe6f36f1e9af89f155eaa119604527ebbc0d", 97),
+    "vale-web": ("4862c5364ad062a257e500cc458b415a9601eebc89b2ee648335cd475db99c57", 33),
+}
+
 
 def require(condition, message):
     if not condition:
@@ -93,6 +111,11 @@ def check_legacy(report, players, previous="0.1.1"):
                 and status["developmentMetadata"] is False and not any(status["released"].values()),
                 f"Ordinary player mismatch in legacy tests: {name}")
 
+    check_trace_matrix(report, players, previous, reference, ordinary=len(expected))
+
+
+def check_trace_matrix(report, players, previous, reference, *, ordinary):
+    """The same simulation and release-count requirements apply to rebuilt hosts."""
     comparisons = []
 
     def checked(stats, tolerance, name):
@@ -115,11 +138,12 @@ def check_legacy(report, players, previous="0.1.1"):
                                           ("current", VERSION, players[stem])):
                 run = target[key]
                 require(run["version"] == version and run["packageSha256"] == archive and run["frame"] == ticks
-                        and not any(run["released"].values()), f"Legacy replay mismatch: {name} on {key} {stem}")
+                        and run["released"].get("sessionActive") is False and not any(run["released"].values()),
+                        f"Legacy replay mismatch: {name} on {key} {stem}")
             checked(target["comparison"], 0, name)
         for stats in trace["crossPlatform"].values():
             checked(stats, .0001, name)
-    counts = {"ordinaryPlayers": len(expected), "recordings": 4, "replays": 16, "upgrades": 8, "crossPlatform": 8,
+    counts = {"ordinaryPlayers": ordinary, "recordings": 4, "replays": 16, "upgrades": 8, "crossPlatform": 8,
               "compared": sum(c["compared"] for c in comparisons), "changed": 0,
               "maxAbsoluteDelta": max(c["maxAbsoluteDelta"] for c in comparisons)}
     require(all(report["counts"].get(k) == v for k, v in counts.items()), "Legacy replay count mismatch")

@@ -52,6 +52,9 @@ def measure(root):
             "games": {}, "layouts": LAYOUTS, "stages": STAGES, "players": [],
             "baseline": {k: baseline[k] for k in ("pairs", "assertions", "values", "checkpoints", "changed")}}
     screens = load("studio/shell/shell")["desktop"]
+    upgrade = load("studio/v030/upgrade")
+    data["upgrade"] = {**upgrade["counts"], "binaryChanges": sorted(
+        key for key, item in upgrade["previousPackages"].items() if not item["samePrograms"])}
     if screens["tested"]:
         def describe(key):
             view = screens[key]
@@ -96,7 +99,7 @@ def measure(root):
 
 def markdown(d):
     device, n, loops = d["device"], d["runs"], d["cycles"]
-    games, ref = d["games"], d["baseline"]
+    games, ref, upgrade = d["games"], d["baseline"], d["upgrade"]
     hardware = "、".join(row["Name"] for row in device["graphics"])
     rows = []
     for name, label in METRICS.items():
@@ -178,6 +181,12 @@ Windows {device['windows']}，{device['cpu']}，{round(device['ramBytes']/107374
 [残留文件测试](package-edges.json) · [旧反馈](studio/v020/beta.json) · [路径与隔离](studio/paths.json) · [离线恢复](devkit.json) · [启动入口](studio/launch.json)
 
 七个项目副本双端共有 {ref['pairs']} 对同输入回放、{ref['assertions']:,} 条断言、{ref['checkpoints']} 个检查点。比较 {ref['values']:,} 个模拟值，变化 {ref['changed']}。另用 v0.1.1 和 v0.2.0 原始录制对照。比较剔除项见原始摘要。[逐路线](studio/parity.json) · [v0.1.1](legacy.json) · [v0.2.0](legacy-020.json)
+
+### 从 v0.3.0 升级
+
+《汐光游记》在 Windows 与 Web 原正式包用普通按键通关。本版正式包读回成绩，切换静音后保留原成绩。《云笺驿站》用两个版本的共创包各保存一份模拟反馈，按编号读取，分别用匹配版本在双端重放。首次启动新版工作台沿用旧布局，未设个人键位时按 V 飞行。
+
+四条 v0.3.0 原始录制分别交给原版 Source 复建的测试宿主和本版测试宿主。共 {upgrade['replays']} 次回放，比较 {upgrade['compared']:,} 个模拟值，变化 {upgrade['changed']}。复建后程序字节与历史记录不同的宿主为{'、'.join(upgrade['binaryChanges']) or '零个'}。内容身份、两组程序散列和对照方法见[升级记录](studio/v030/upgrade.json)。
 
 ## 已知限制
 

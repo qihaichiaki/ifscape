@@ -27,10 +27,10 @@ from tools.evidence import LEGACY, check_legacy, personal
 IGNORED = (*OBSERVATIONS, "version", "generation")
 
 
-def recording(old, name, project, previous):
+def recording(old, name, project, previous, *, archived_digest=None):
     member = f"traces/{name}.json"
     report = ROOT / "reports" / ("v" + previous) / member
-    if report.is_file():
+    if archived_digest is None and report.is_file():
         raw = report.read_bytes()
         origin = report.relative_to(ROOT).as_posix()
     else:
@@ -39,7 +39,7 @@ def recording(old, name, project, previous):
             raw = archive.read(prefix + "/" + member)
         origin = prefix + ".zip/" + prefix + "/" + member
     digest = hashlib.sha256(raw).hexdigest()
-    require(digest == LEGACY[previous][name][1], f"Original recording changed: {origin}")
+    require(digest == (archived_digest or LEGACY[previous][name][1]), f"Original recording changed: {origin}")
     script = parse_object(raw, origin)
     validate_replay(project, script, origin)
     steps = script["steps"]
@@ -151,11 +151,22 @@ def check(args, temp):
                 result["previousPackages"][stem] = unpack(args.old, stem, temp / "previous" / stem)
             print(stem, "ordinary player verified", flush=True)
 
-    comparisons = []
+    inputs = {}
     for key in LEGACY[previous]:
+        project = game(key.rsplit("-", 1)[0])
+        inputs[key] = project, *recording(args.old, key, project, previous)
+    replay_matrix(result, temp, inputs, ordinary=len(result["packages"]))
+    result.update(ok=True, finishedUtc=now())
+    check_legacy(result, {key: value["sha256"] for key, value in result["packages"].items()}, previous)
+    return result
+
+
+def replay_matrix(result, temp, inputs, *, ordinary):
+    """Compare each recording on both generations of matching automation hosts."""
+    previous = result["previous"]
+    comparisons = []
+    for key, (project, script, trace) in inputs.items():
         name, source = key.rsplit("-", 1)
-        project = game(name)
-        script, trace = recording(args.old, key, project, previous)
         result["traces"][key] = trace
         states = {}
         for platform in PLATFORMS:
@@ -179,15 +190,12 @@ def check(args, temp):
         print(key, trace["ticks"], "ticks, original and current Windows/Web passed", flush=True)
 
     targets = [entry for trace in result["traces"].values() for entry in trace["targets"].values()]
-    result["counts"] = {"ordinaryPlayers": len(result["packages"]), "recordings": len(result["traces"]),
+    result["counts"] = {"ordinaryPlayers": ordinary, "recordings": len(result["traces"]),
                         "replays": 2 * len(targets), "upgrades": len(targets),
                         "crossPlatform": len(comparisons) - len(targets),
                         "compared": sum(c["compared"] for c in comparisons),
                         "changed": sum(c["changed"] for c in comparisons),
                         "maxAbsoluteDelta": max(c["maxAbsoluteDelta"] for c in comparisons)}
-    result.update(ok=True, finishedUtc=now())
-    check_legacy(result, {key: value["sha256"] for key, value in result["packages"].items()}, previous)
-    return result
 
 
 def main():

@@ -1,11 +1,15 @@
 """Verify player identities, interaction evidence and the installed Studio component."""
 from __future__ import annotations
 
+import hashlib
 import math
+import re
 
+from tools.cli.identity import fingerprint
 from tools.cli.package import sha256
 from tools.cli.project import VERSION, read_object, write_json
-from tools.evidence import PLATFORMS, check_legacy, require
+from tools.evidence import (HOST_PROGRAMS_030, IDENTITIES_030, PLATFORMS, STUDIO_REVISION_030,
+                            STUDIO_SUMS_030, TRACES_030, check_legacy, check_trace_matrix, require)
 
 GAMES = {"tide", "vale", "lumenrelay", "skyway", "tidal"}
 TESTS = {f"{game}-{host}" for game in GAMES for host in PLATFORMS}
@@ -93,6 +97,58 @@ def check_controls(base, projects, revision):
                                             "overrides", "restored", "staleIgnored")), "Location switching incomplete")
 
 
+def check_upgrade(report, hosts, players):
+    """Verify the v0.3.0 upgrade offline, without access to any previous installation."""
+    require(report["ok"] and report["previous"] == "0.3.0" and report["version"] == VERSION
+            and report["unchangedProjects"] and report["originalRevision"] == STUDIO_REVISION_030
+            and report["ignored"] == ["performance", "resources", "audio", "logs", "version", "generation"],
+            "Missing or mixed Studio upgrade")
+    sums = report["checksums"]
+    table = "".join(f"{sums[name]}  {name}\n" for name in sorted(sums))
+    require(hashlib.sha256(table.encode("ascii")).hexdigest() == STUDIO_SUMS_030, "Wrong v0.3.0 checksums")
+    old = report["previousPackages"]
+    require(old.keys() == report["packages"].keys() == report["traces"].keys() == TRACES_030.keys()
+            and fingerprint({s: p["archivedPrograms"] for s, p in old.items()}) == HOST_PROGRAMS_030,
+            "Missing or changed v0.3.0 test host records")
+    for stem, before in old.items():
+        after = report["packages"][stem]
+        require(before["profile"] == after["profile"] == "test" and after["sha256"] == hosts[stem]
+                and before["identity"] == IDENTITIES_030[stem.split("-")[0]]
+                and before["sha256"] not in (sums[stem+".zip"], after["sha256"])
+                and re.fullmatch("[0-9a-f]{64}", before["sha256"])
+                and before["programs"].keys() == before["archivedPrograms"].keys()
+                and all(re.fullmatch("[0-9a-f]{64}", value) for value in before["programs"].values())
+                and before["samePrograms"] is (before["programs"] == before["archivedPrograms"])
+                and after["identity"] == players[stem]["identity"], "Wrong rebuilt host: " + stem)
+    reference = {k: (old[k]["sha256"], *v) for k, v in TRACES_030.items()}
+    check_trace_matrix(report, hosts, "0.3.0", reference, ordinary=0)
+    require(report["players"].keys() == {"tide-windows", "tide-web", "skyway-dev-windows"},
+            "Missing upgrade player")
+    for stem, row in report["players"].items():
+        previous, current = row["previous"], row["current"]
+        require(previous["sha256"] == sums[stem+".zip"] and current["sha256"] == players[stem]["sha256"]
+                and previous["identity"] == IDENTITIES_030[stem.split("-")[0]]
+                and previous["profile"] == current["profile"] == ("dev" if "-dev-" in stem else "release")
+                and current["identity"] == players[stem]["identity"], "Wrong upgrade player: " + stem)
+    for host in PLATFORMS:
+        item = report["saves"][host]
+        require(item["sharedAssociation" if host == "windows" else "sameOrigin"] and item["events"] > 0
+                and item["saved"]["best"] > 0 and item["saved"]["muted"] is True
+                and item["afterToggle"] == {**item["saved"], "muted": False}, "Old save not retained: " + host)
+    data = report["upgrade"]
+    before, after = data["previous"], data["current"]
+    require(data["layoutLeft"] == 287 and before["layout"] == after["layout"]
+            and re.fullmatch("[0-9a-f]{64}", before["layout"]) and data["absentBindings"]
+            and data["firstFlightKey"] == "V" and data["sameBuildDirectories"] == [*PLATFORMS, "web-dev"]
+            and data["staleRejected"] and data["blocked"] == "version_mismatch" and data["preserved"]
+            and before["stamp"] == IDENTITIES_030["skyway"] and after["stamp"] == players["skyway-dev-windows"]["identity"]
+            and before["feedbackSha256"] != after["feedbackSha256"], "Studio preferences or old feedback lost")
+    for item in (before, after):
+        require(re.fullmatch("[0-9a-f]{64}", item["feedbackSha256"]) and item["replays"].keys() == set(PLATFORMS)
+                and all(stats["ok"] and stats["compared"] > 0 and stats["changed"] == stats["tolerance"] == 0
+                        for stats in item["replays"].values()), "Incomplete version-matched feedback replay")
+
+
 def check_players(root, tested, revision):
     """Separate the tested automation binaries from the games actually distributed."""
     built = read_object(root/"players.json")
@@ -103,6 +159,7 @@ def check_players(root, tested, revision):
             and built["packages"].keys() == TESTS | DEV and built["hosts"].keys() == TESTS
             and tested.keys() == TESTS | DEV | BUNDLES, "Incomplete player matrix")
     check_legacy(read_object(root/"legacy-020.json"), tested, "0.2.0")
+    check_upgrade(read_object(root/"studio/v030/upgrade.json"), tested, built["packages"])
     deliver = dict(tested)
     previous = read_object(root/"studio/parity.json")["packages"]
     require(previous.keys() == TESTS, "Missing 0.2.0 baseline")
