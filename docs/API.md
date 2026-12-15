@@ -69,7 +69,7 @@ std::unique_ptr<Game> createGame() { return std::make_unique<Counter>(); }
 - `held/pressed/released` 分别查询持续、按下、松开。`mouseHeld/mousePressed/mouseReleased` 默认左键。`input.mouse` 是设计位置，`delta` 是本步累计移动，`drag("RIGHT")` 只计右键按下期间，`wheel` 是滚动增量。用 `c.clicked(rect)` 判断左键按下，和绘制共用一个布局函数。也可调用 `c.input.mousePressedIn(rect,"RIGHT")`。命中按同一帧内每个真实按下点计算，移动、松开不会改写此前的点击。悬停和连续指向仍使用 `mouse`。
 - `c.screen().inset(24,24)` 生成安全区域。`anchor({1,0},{96,44},{-8,8})` 把按钮放在右上，`column(i,n,gap)`、`row(i,n,gap)` 从 0 开始分栏或分行。`ui.rect/image/text/button/bar` 按提交顺序覆盖。文字坐标为行顶，颜色用直通 alpha，`hex("#ffca7d",.9f)`。`ui.image` 的 UV 为归一化的左、上、宽、高。窗口缩放时画面等比适配。
 - `c.emit(p)` 复制一粒 `Particle`。设置 `in3D` 选择世界米制或 2D 世界像素。可写速度、加速度、旋转、寿命、末端颜色与大小。默认软圆纹理，同时最多 16,384 粒。
-- `c.audio.music(file,volume,loop[,fadeSeconds])`、`stopMusic([fadeSeconds])`、`play(file,volume,pan)`、`volume(master)` 和 `spatial(file,source,listener,volume,range)`。换曲渐变使用 0～60 秒的线性增益，同步淡出旧曲并淡入新曲。省略或传零立即生效。第三方旧音频实现仍可只实现瞬时切换。空间音效按距离线性衰减，X 差形成声像，适用于一次性反馈。浏览器等玩家按键或点击后启声。
+- `c.audio.music(file,volume,loop[,fadeSeconds])`、`stopMusic([fadeSeconds])`、`play(file,volume,pan[,playbackRate])`、`volume(master)` 和 `spatial(file,source,listener,volume,range)`。短音效倍率为 0.25～4，默认 1，同时改变音高和时长。换曲渐变使用 0～60 秒的线性增益，同步淡出旧曲并淡入新曲。省略或传零立即生效。旧的第三方音频实现可继续使用原速和瞬时切换。空间音效按距离线性衰减，X 差形成声像，适用于一次性反馈。浏览器等玩家按键或点击后启声。
 
 ## 可观测性和存储
 

@@ -5,8 +5,10 @@
 #include "audio/audio.hpp"
 #include "core/runtime.hpp"
 #include "core/hash.hpp"
+#include <cmath>
 #include <iostream>
 #include <limits>
+#include <numbers>
 #include <stdexcept>
 using namespace ifscape;
 
@@ -190,6 +192,47 @@ void worldTests() {
 // 48 kHz mono PCM, four samples with alternating polarities.
 const Bytes sound = {'R','I','F','F',44,0,0,0,'W','A','V','E','f','m','t',' ',16,0,0,0,
     1,0,1,0,128,187,0,0,0,119,1,0,2,0,16,0,'d','a','t','a',8,0,0,0,0,64,0,192,0,64,0,192};
+void effectRateTests(Assets& assets,const fs::path& folder) {
+    constexpr int frames=4800;
+    auto tone=[&](const std::string& file,double frequency) {
+        Bytes wave(sound.begin(),sound.begin()+44);
+        auto word=[&](int pos,unsigned value) {
+            for (int i=0;i<4;++i) wave[pos+i]=uint8_t(value>>(8*i));
+        };
+        word(4,36+2*frames); word(40,2*frames);
+        for (int i=0;i<frames;++i) {
+            const uint16_t sample=int16_t(8192*std::sin(i*2*std::numbers::pi*frequency/Sound::rate));
+            wave.push_back(uint8_t(sample)); wave.push_back(uint8_t(sample>>8));
+        }
+        writeBytes(folder/file,wave);
+    };
+    tone("tone.wav",480);
+    tone("high.wav",18000);
+    Sound audio(assets);
+    Audio& api=audio;
+    for (const float speed:{.25f,.5f,1.5f,4.f}) {
+        api.play("tone.wav",1,-1,speed);
+        const size_t count=size_t(frames/speed);
+        std::vector<float> pcm((count+16)*2);
+        // Non-aligned callback boundaries must retain the fractional position.
+        audio.mix(pcm.data(),73);
+        audio.mix(pcm.data()+146,count+16-73);
+        double error=0;
+        for (size_t i=64;i<count-64;++i) {
+            error=std::max(error,std::abs(pcm[2*i]-.25*std::sin(2*std::numbers::pi*speed*double(i)/100)));
+            check(pcm[2*i+1]==0,"preserve effect pan");
+        }
+        check(error<.002 && std::abs(pcm[2*count-2])>.0001f,"pitched tone frequency and duration");
+        for (size_t i=2*count;i<pcm.size();++i) check(pcm[i]==0,"pitched voice retired exactly");
+    }
+    api.play("high.wav",1,0,2);
+    std::vector<float> pcm(frames);
+    audio.mix(pcm.data(),frames/2);
+    for (int i=64;i<frames-64;++i) check(std::abs(pcm[i])<.01f,"attenuate frequencies above new Nyquist");
+    for (const float speed:{.24f,4.1f,std::numeric_limits<float>::quiet_NaN()})
+        rejects([&]{api.play("tone.wav",1,0,speed);},"invalid playback rate");
+    check(audio.stats()["clips"]==2 && audio.stats()["requests"]==5,"rate variants share one decoded clip");
+}
 void assetTests() {
     const fs::path folder = pathFromUtf8(TEST_OUTPUT);
     const auto before = Assets::liveBytes();
@@ -219,6 +262,7 @@ void assetTests() {
         rejects([&]{ dry.save("../slot",1); },"storage keys");
 
         writeBytes(folder/"ping.wav",sound);
+        effectRateTests(assets,folder);
         Sound audio(assets);
         audio.music("ping.wav",1,true); audio.volume(.5f);
         float data[16]{};

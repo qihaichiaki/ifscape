@@ -119,6 +119,18 @@ C++ 中调用 `ctx.ui.light2D(hex("#647fa5",.85f), {{{360,400},{260,180},hex("#f
 
 按归一化椭圆距离 d 计算 `max(0,1-d²)²`，乘灯色、透明度和强度，逐通道求和并限制到 1。暗部乘以环境色，白灯照足的地方恢复原本纹理亮度。保留已有透明度，后续命令使用原混合方式。需要发光的灯芯可在之后画 `glow` 或图片。这种屏幕合成不投影，不追踪遮挡，也没有法线和 HDR。不同渲染批次会在此处分开，一次合成提交一个全屏四边形。使用 [platform2d_render.py](../tests/platform2d_render.py) 核对椭圆边界、彩光重叠、半透明界面及损坏着色器的重载回退。
 
+## 短音效的变化
+
+用同一段 WAV 对应不同的动作力度。以下做法只在脚步事件发生时运行，步子连续时按固定顺序改变音高。
+
+```lua
+local speeds = {1, .96, 1.04, .98}
+s.foot = (s.foot or 0) % #speeds + 1
+ctx.play("assets/step.wav", .36, 0, speeds[s.foot])
+```
+
+最后一项为播放倍率，默认 1，范围 0.25～4。2 倍时长减半并升高八度。一个音效的倍率不影响后续调用、音乐或规则时钟。诊断的 `play` 事件仅在非原速时附 `rate`。Studio 会把音效倍率乘回放速度，并在定位时换算原音频中的起点。Windows 与浏览器的采样算法不同，波形可能有细微差异。
+
 ## 在反馈里指向脚本绘制的角色
 
 用 `ctx.region(id,x,y,w,h[,layer])` 在 `start/update/afterPhysics` 登记本步的设计屏幕矩形。C++ 对应 `ctx.region(id, Rect{x,y,w,h}, layer)`。先算镜头和实际画面位置，再登记。用相同坐标在 `draw` 绘制。区域在下一次固定步开始时清空，定格、检查或多次绘制都不会增加区域。
@@ -140,4 +152,4 @@ Studio 游戏视图点选与箭头落点优先取图层最高、同层最后登�
 
 `python -B studio/tests/regions.py --work "$job/probe" --reports "$reports/regions"` 通过真实 Studio 在空场景选择脚本对象，重新打开隔离的反馈文件，再用 Windows 和 Web 回放核对。
 
-`python -B tests/music_fades.py --work "$job/music" --reports "$reports/music"` 在全新临时目录生成测试音，核对双端事件、浏览器混音和 Studio 跳入渐变中段的两路音量。原生核心测试逐样本检查淡入、换曲和中途停止。
+`python -B tests/music_fades.py --work "$job/music" --reports "$reports/music"` 在全新临时目录生成测试音，核对双端事件、浏览器混音频率和 Studio 跳入渐变与变速片段中段的信号。原生核心测试逐样本检查淡入、换曲、中途停止、变速、声像和高频抑制。

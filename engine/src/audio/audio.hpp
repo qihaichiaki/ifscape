@@ -16,7 +16,8 @@ public:
     Sound(const Sound&) = delete;
     Sound& operator=(const Sound&) = delete;
     void preload(const std::string& file);
-    void play(const std::string& file,float volume=1,float pan=0) override;
+    void play(const std::string& file,float volume=1,float pan=0) override { play(file,volume,pan,1); }
+    void play(const std::string& file,float volume,float pan,float playbackRate) override;
     void spatial(const std::string& file,Vec3 source,Vec3 listener,float volume=1,float range=18) override;
     void music(const std::string& file,float volume=.5f,bool loop=true) override { music(file,volume,loop,0); }
     void stopMusic() override { stopMusic(0); }
@@ -71,6 +72,10 @@ private:
     std::map<std::string,Clip> clips_;
     Output output_;
     std::array<Voice,32> effects_{};
+#ifndef __EMSCRIPTEN__
+    struct Resampler;
+    std::array<std::unique_ptr<Resampler>,32> resamplers_{};
+#endif
     Voice music_{};
     std::array<Voice,2> tails_{};
     std::string song_;

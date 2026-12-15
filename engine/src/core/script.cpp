@@ -725,7 +725,7 @@ struct Script::Impl {
             return result(value);
         }
         else if (op == "readJson") return result(c.readJson(resource(1, "assets/", {".json"})));
-        else if (op == "play") c.audio.play(resource(1, "assets/", {".wav"}), scalar(2, 1), scalar(3, 0));
+        else if (op == "play") c.audio.play(resource(1, "assets/", {".wav"}), scalar(2, 1), scalar(3, 0), scalar(4, 1));
         else if (op == "music") c.audio.music(resource(1,"assets/",{".wav"}),scalar(2,.5f),flag(3,true),scalar(4,0));
         else if (op == "stopMusic") c.audio.stopMusic(scalar(1,0));
         else if (op == "log") c.log(str(1));

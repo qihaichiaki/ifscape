@@ -2,6 +2,7 @@
 #include "miniaudio_config.h"
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 #include <stdexcept>
 #ifdef __EMSCRIPTEN__
 #include <emscripten.h>
@@ -81,7 +82,7 @@ EM_JS(void, audioStopMusic, (uintptr_t id, float fade), {
     m.song = null;
 });
 EM_JS(void, audioStart, (uintptr_t id, const float* pcm, int frames, int rate,
-                        float gain, float pan, int song, int loop, float fade), {
+                        float gain, float pan, int song, int loop, float fade, float speed), {
     const m = Module.mixers.get(id);
     const ctx = Module.audioContext;
     let buffer = m.clips.get(pcm);
@@ -102,6 +103,7 @@ EM_JS(void, audioStart, (uintptr_t id, const float* pcm, int frames, int rate,
     volume.gain.value = fade ? 0 : gain;
     panner.pan.value = pan;
     source.buffer = buffer;
+    source.playbackRate.value = speed;
     source.loop = !!loop;
     if (song) {
         m.song = source;
@@ -123,6 +125,54 @@ EM_JS(void, audioStart, (uintptr_t id, const float* pcm, int frames, int rate,
 });
 #endif
 } // namespace
+
+#ifndef __EMSCRIPTEN__
+// The simulation thread prepares a small bank of fractional-delay filters.
+// Downsampling narrows the passband before discarding samples. No per-rate
+// copies of the clip, allocations or trigonometry in the audio callback.
+struct Sound::Resampler {
+    static constexpr int half=12, phases=64;
+    float kernel[phases+1][2*half];
+    double position{}, speed;
+    explicit Resampler(double multiplier) : speed(multiplier) {
+        constexpr double pi=std::numbers::pi;
+        const double cutoff=std::min(1.,1./speed);
+        for (int phase=0;phase<=phases;++phase) {
+            double sum=0;
+            for (int k=0;k<2*half;++k) {
+                const double x=pi*(k-half+1-double(phase)/phases);
+                const double sinc=x==0 ? cutoff : std::sin(cutoff*x)/x;
+                const double weight=sinc*(.5+.5*std::cos(x/half));
+                kernel[phase][k]=float(weight);
+                sum+=weight;
+            }
+            for (float& weight:kernel[phase]) weight/=float(sum);
+        }
+    }
+    void mix(Voice& voice,float* out,size_t frames) {
+        if (!voice.clip) return;
+        const auto* pcm=voice.clip->pcm.get();
+        const auto length=ptrdiff_t(voice.clip->samples/2);
+        for (size_t i=0;i<frames;++i) {
+            const auto current=ptrdiff_t(position);
+            const auto first=current-half+1;
+            const auto& weights=kernel[int((position-current)*phases+.5)];
+            float l=0, r=0;
+            // Zero outside the clip. Do not read the next voice at either edge.
+            const auto end=std::min<ptrdiff_t>(2*half,length-first);
+            for (auto k=std::max<ptrdiff_t>(0,-first); k<end; ++k) {
+                const auto frame=2*(first+k);
+                l+=weights[k]*pcm[frame];
+                r+=weights[k]*pcm[frame+1];
+            }
+            out[i*2]+=l*voice.left;
+            out[i*2+1]+=r*voice.right;
+            position+=speed;
+            if (position>=length) { voice.clip=nullptr; break; }
+        }
+    }
+};
+#endif
 
 struct Sound::Device {
 #ifdef __EMSCRIPTEN__
@@ -213,7 +263,7 @@ bool Sound::activate(bool silentMonitor,Output prepared) {
     if (music_.clip) {
         const auto& clip = *music_.clip;
         audioStart(id,clip.pcm.get(),int(clip.samples/2),rate,music_.left,0,1,music_.loop,
-                   float(music_.duration)/rate);
+                   float(music_.duration)/rate,1);
     }
 #else
     if (output_) return true;
@@ -229,18 +279,31 @@ bool Sound::activate(bool silentMonitor,Output prepared) {
 #endif
     return true;
 }
-void Sound::play(const std::string& file,float gain,float pan) {
+void Sound::play(const std::string& file,float gain,float pan,float speed) {
+    if (!(speed>=.25f && speed<=4.f))
+        throw std::invalid_argument("sound playback rate must be in [0.25,4]");
     preload(file); ++requests_;
     const auto& clip = clips_.at(file);
     gain = clamp(gain); pan = std::clamp(pan,-1.f,1.f);
 #ifndef IFSCAPE_RELEASE
-    if (trace) trace->push({{"kind","play"},{"file",file},{"gain",gain},{"pan",pan}});
+    if (trace) {
+        Json cue={{"kind","play"},{"file",file},{"gain",gain},{"pan",pan}};
+        if (speed!=1) cue["rate"]=speed;
+        trace->push(std::move(cue));
+    }
 #endif
 #ifdef __EMSCRIPTEN__
-    if (output_) audioStart(output_->id,clip.pcm.get(),int(clip.samples/2),rate,gain,pan,0,0,0);
+    if (output_) audioStart(output_->id,clip.pcm.get(),int(clip.samples/2),rate,gain,pan,0,0,0,speed);
+#else
+    auto sampler=speed!=1 ? std::make_unique<Resampler>(speed) : nullptr;
 #endif
     const std::lock_guard guard(lock_);
-    effects_[next_++ % effects_.size()] = {&clip,0,gain*clamp(1-pan),gain*clamp(1+pan),false};
+    const auto index=next_++ % effects_.size();
+#ifndef __EMSCRIPTEN__
+    // The displaced filter is destroyed on this thread after releasing the lock.
+    sampler.swap(resamplers_[index]);
+#endif
+    effects_[index] = {&clip,0,gain*clamp(1-pan),gain*clamp(1+pan),false};
 }
 void Sound::spatial(const std::string& file,Vec3 source,Vec3 listener,float gain,float range) {
     const Vec3 delta = source-listener;
@@ -277,7 +340,7 @@ void Sound::music(const std::string& file,float gain,bool loop,float fadeSeconds
 #ifdef __EMSCRIPTEN__
     if (output_) {
         audioStopMusic(output_->id,float(frames)/rate);
-        audioStart(output_->id,clip.pcm.get(),int(clip.samples/2),rate,gain,0,1,loop,float(frames)/rate);
+        audioStart(output_->id,clip.pcm.get(),int(clip.samples/2),rate,gain,0,1,loop,float(frames)/rate,1);
     }
 #endif
     const std::lock_guard guard(lock_);
@@ -333,7 +396,15 @@ void Sound::mix(float* out,size_t frames) {
     };
     append(music_);
     for (auto& tail:tails_) append(tail);
-    for (auto& voice : effects_) append(voice);
+    for (size_t i=0;i<effects_.size();++i) {
+#ifndef __EMSCRIPTEN__
+        if (resamplers_[i]) {
+            resamplers_[i]->mix(effects_[i],out,frames);
+            continue;
+        }
+#endif
+        append(effects_[i]);
+    }
     for (size_t i=0;i<frames*2;++i) {
         const float sample=std::clamp(out[i]*master_,-1.f,1.f);
         peak_=std::max(peak_,std::abs(sample));

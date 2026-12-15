@@ -230,6 +230,11 @@ class Audio {
 public:
     virtual ~Audio() = default;
     virtual void play(const std::string& file, float volume = 1, float pan = 0) = 0;
+    // One-shot pitch and speed multiplier, 0.25..4. Existing backends may
+    // fall back to their original playback speed.
+    virtual void play(const std::string& file, float volume, float pan, float /*playbackRate*/) {
+        play(file,volume,pan);
+    }
     virtual void spatial(const std::string& file, Vec3 source, Vec3 listener,
                          float volume = 1, float range = 18) = 0;
     virtual void music(const std::string& file, float volume = .5f, bool loop = true) = 0;

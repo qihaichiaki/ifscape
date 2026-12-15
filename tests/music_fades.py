@@ -1,4 +1,4 @@
-"""Cues on both hosts, rendered Web Audio, and a mid-crossfade Studio seek."""
+"""Sound cues, crossfades, pitched one-shots and Studio seek at half speed."""
 import argparse
 import math
 from pathlib import Path
@@ -21,6 +21,9 @@ def fixture(folder):
         if c.pressed("B") then c.music("assets/tone.wav",.4,true,.5) end
         if c.pressed("S") then c.stopMusic(.25) end
         if c.pressed("M") then c.stopMusic() end
+        if c.pressed("N") then c.play("assets/tone.wav",.6,0) end
+        if c.pressed("H") then c.play("assets/tone.wav",.6,0,.5) end
+        if c.pressed("F") then c.play("assets/tone.wav",.6,0,2) end
     end}
 """, encoding="utf-8")
     with wave.open(str(folder / "assets/tone.wav"),"wb") as source:
@@ -58,8 +61,18 @@ MEASURE = """async () => {
     const silence=levels();
     for(const k of 'ABBB')key(k);
     const burst=levels();key('M');
+    await wait(.08);
+    key('H');
+    const rate=[...m.active].at(-1).playbackRate.value;
+    await wait(.095);
+    meter.getFloatTimeDomainData(pcm);
+    const crossings=[];
+    for(let i=1;i<pcm.length;i++)if(pcm[i-1]<=0&&pcm[i]>0)crossings.push(i);
+    const hz=(crossings.length-1)*context.sampleRate/(crossings.at(-1)-crossings[0]);
+    await wait(.18);
+    const oneShot={rate,hz,voices:m.active.size,peak:levels().peak};
     m.gain.disconnect(meter);
-    return {initial,middle,end,fall,silence,burst,stopped:m.music.size,sampleRate:context.sampleRate};
+    return {initial,middle,end,fall,silence,burst,oneShot,stopped:m.music.size,sampleRate:context.sampleRate};
 }"""
 
 SEEK = """async () => {
@@ -87,8 +100,13 @@ SEEK = """async () => {
     }
     const midway=await sample(75,.5), before=await sample(30,1), tail=await sample(102,1);
     const silent=await sample(130,.5);
+    p.cues=[{tick:5,kind:'play',file:'fast',rate:2},{tick:5,kind:'play',file:'slow',rate:.5}];
+    await sample(15,.5);
+    const pitched=m.status().voices;
+    await sample(36,1);
+    const remaining=m.status().voices;
     m.close();
-    return {midway,before,tail,silent,errors};
+    return {midway,before,tail,silent,errors,pitched,remaining};
 }"""
 
 
@@ -99,6 +117,9 @@ def web_signals(binary):
         page.keyboard.press("Enter")
         page.wait_for_function("()=>window.ifscape.inspect().audio.activated && Module.audioContext.state==='running'")
         data=page.evaluate(MEASURE)
+        shot=data["oneShot"]
+        require(shot["rate"]==.5 and shot["hz"] and abs(shot["hz"]-240)<3 and
+                shot["voices"]==0 and shot["peak"]<.0001,shot)
         require(data["initial"]["peak"]>.04 and data["end"]["peak"]>.04, data)
         a,b=data["middle"]["levels"]
         require(.01<a<.6 and 0<b<.4 and abs(a/.6+b/.4-1)<.08, data)
@@ -112,6 +133,10 @@ def web_signals(binary):
             studio=tab.evaluate(SEEK)
             tab.close()
             require(not studio["errors"] and [r[0] for r in studio["midway"]]==["a","b"],studio)
+            fast,slow=studio["pitched"]
+            require(fast["rate"]==1 and abs(fast["offset"]-1/3)<1e-5 and
+                    slow["rate"]==.25 and abs(slow["offset"]-1/12)<1e-5 and
+                    [v["file"] for v in studio["remaining"]]==["slow"],studio)
             a,b=studio["midway"]
             require(abs(a[1]-(.3-1.2*a[3]))<.04 and abs(b[1]-(.2+.8*b[3]))<.04, studio)
             require(len(studio["before"])==1 and studio["before"][0][0]=="a" and
@@ -131,12 +156,14 @@ def main():
     report={"version":VERSION,"platforms":{}}
     for platform in ("windows","web"):
         binary=build(project,platform,args.work.resolve()/platform,clean=False,no_build=False,quiet=True,jobs=args.jobs)
-        result=execute(project,platform,binary,{"steps":[{"op":"tap","key":k} for k in "ABSM"],"trackAudio":True},
+        result=execute(project,platform,binary,{"steps":[{"op":"tap","key":k} for k in "ABSMNHF"],"trackAudio":True},
                        args.reports/platform,timeout=90,render=False)
         cues=result.get("audioEvents",[])
         require(result["ok"] and not result["audioOverflow"] and
                 [(e["tick"],e["kind"],e.get("fade")) for e in cues]==[
-                    (0,"reset",None),(1,"music",None),(3,"music",.5),(5,"stopMusic",.25),(7,"stopMusic",None)],
+                    (0,"reset",None),(1,"music",None),(3,"music",.5),(5,"stopMusic",.25),(7,"stopMusic",None),
+                    (9,"play",None),(11,"play",None),(13,"play",None)] and
+                [e.get("rate") for e in cues[-3:]]==[None,.5,2],
                 (result.get("errors"),cues))
         report["platforms"][platform]=cues
         if platform=="web":

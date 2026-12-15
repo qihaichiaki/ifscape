@@ -110,12 +110,13 @@ export class Monitor {
     this.nodes.add(voice);
     this.read(p.media+fileUrl(e.file)).then(buffer=>{
       if(!this.nodes.has(voice))return;
-      const offset=(this.tick-e.tick)/60;
+      const speed=e.kind==='play'?(e.rate??1):1;
+      const offset=(this.tick-e.tick)*speed/60;
       if(!buffer||offset<0||(!e.loop&&offset>=buffer.duration)){this.end(voice);return;}
       const node=voice.node=this.ctx.createBufferSource();
       node.buffer=buffer;
       node.loop=!!e.loop;
-      node.playbackRate.value=this.speed;
+      node.playbackRate.value=this.speed*speed;
       const volume=voice.volume=this.ctx.createGain(),pan=voice.pan=this.ctx.createStereoPanner();
       volume.gain.value=e.gain??1;
       pan.pan.value=e.pan||0;
@@ -143,6 +144,6 @@ export class Monitor {
   }
   status(){
     return {side:this.side,state:this.ctx?.state||'locked',peak:this.peak||0,playing:this.current?.side||null,
-      voices:[...this.nodes].filter(v=>v.node).map(v=>({file:v.cue.file,tick:v.cue.tick,offset:v.offset,rate:this.speed}))};
+      voices:[...this.nodes].filter(v=>v.node).map(v=>({file:v.cue.file,tick:v.cue.tick,offset:v.offset,rate:v.node.playbackRate.value}))};
   }
 }
