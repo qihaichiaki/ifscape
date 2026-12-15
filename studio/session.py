@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from pathlib import Path
 import re
 import secrets
 import threading
@@ -99,7 +100,11 @@ class Session:
         self.lock = threading.RLock()
         self.args = args
         self.shared = bool(args and args.collaborate)
-        self.folder = locations.location("studio")
+        # Capture all personal locations from one revision. Opening another project
+        # or refreshing the page keeps this process and its in-flight drafts alive.
+        paths = locations.resolve()
+        self.active_paths = {k: paths[k] for k in ("data", *locations.PERSISTENT)}
+        self.folder = self.active_paths["studio"]
         self.preferences = self.folder / "layout.json"
         self.shortcut_file = self.folder / "shortcuts.json"
         self.layout = layout()
@@ -123,7 +128,7 @@ class Session:
         binary, versions = project_host(project, self.args) if self.args else (None, identify(project))
         self.project, self.doc, self.binary, self.versions = project, document, binary, versions
         self.stamp = fingerprint(versions)
-        self.recent = writeback.recent(project, self.stamp)
+        self.recent = writeback.recent(project, self.stamp, self.folder)
         self.metrics = {}
         self.bookmarks = []
         self.runtime = {}
@@ -208,6 +213,15 @@ class Session:
                           runtime=r, trace=self.trace, metrics=self.metrics)
         return result
 
+    def settings(self, result):
+        """Report both this server's effective values and next-launch preferences."""
+        for key, path in self.active_paths.items():
+            row = result["paths"][key]
+            pending = Path(row["path"]) != path
+            row.update(active=str(path), pending=pending,
+                       activeWritable=locations.writable(path)[0] if pending else row["writable"])
+        return result
+
     def request(self, data, actor="cli"):
         """Mutations require the exact document revision and copy the caller observed."""
         with self.lock:
@@ -234,7 +248,7 @@ class Session:
             if op == "projects":
                 return projects()
             if op == "settings":
-                return locations.describe()
+                return self.settings(locations.describe())
             if op == "shortcuts.get":
                 return read_shortcuts(self.shortcut_file)[0]
             if op == "diff":
@@ -261,6 +275,19 @@ class Session:
                 require(actor == "ui", "请在本机工作台更改快捷键。", "local_only")
                 self.save_shortcuts(a)
                 return self.state(True)
+            if op in ("settings.change", "settings.open"):
+                # Directory settings have their own revision. Inspecting or changing
+                # them must not advance the document revision or touch recovery files.
+                require(actor == "ui", "请在本机设置中操作目录。", "local_only")
+                key = a.get("key")
+                if op == "settings.open":
+                    active = self.active_paths.get(key) if a.get("active") else None
+                    return locations.open_path(key, active=active, revision=a.get("revision"))
+                require(type(a.get("revision")) is int and type(a.get("preview", False)) is bool,
+                        "请刷新设置后再操作。", "stale_settings")
+                changed = locations.change(key, a.get("path"), revision=a["revision"],
+                                           preview=a.get("preview", False))
+                return {"settings": self.settings(changed)}
             extra = self.modify(op, a, actor)
             self.revision += 1
             try:
@@ -319,7 +346,7 @@ class Session:
                 "写入范围已变更。重新查看差异后再保存。", "source_conflict")
         if self.args:
             require(self.runtime.get("content") == self.doc.content, "请等预览生效或修复错误。", "preview_pending")
-        self.versions, self.recent = self.doc.save(self.stamp, actor)
+        self.versions, self.recent = self.doc.save(self.stamp, actor, self.folder)
         self.stamp = self.recent["after"]
         self.notice = ""
         return {"saved": self.recent}
@@ -383,13 +410,6 @@ class Session:
             require(isinstance(a.get("project"), str) and a["project"], "请指定工程。")
             require(self.args and not self.args.build_dir, "指定独立构建目录时，请另开会话。")
             self.load(Project.load(a["project"]))
-        elif op == "settings.change":
-            require(actor == "ui", "请在本机设置中更改路径。", "local_only")
-            return {"settings": locations.change(a.get("key"), a.get("path"), revision=a.get("revision"),
-                                                  preview=a.get("preview", False))}
-        elif op == "settings.open":
-            require(actor == "ui", "请在本机设置中打开路径。", "local_only")
-            return locations.open_path(a.get("key"))
         else:
             raise Problem("unknown_operation", "未知操作。", op=op)
 

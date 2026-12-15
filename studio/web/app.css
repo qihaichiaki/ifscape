@@ -232,6 +232,10 @@ dialog::backdrop{background:#070b1199}
 .dialog-actions [data-action="togglePaths"]{flex-shrink:0;gap:6px;color:var(--mint)}
 .setting-grid small{display:block;font-size:11px;margin-top:2px}
 .setting-grid .path{color:#c1ccd9;font:12px var(--mono)}
+.setting-grid .path b{font:600 11px/1.6 "Microsoft YaHei UI",sans-serif;color:var(--gold)}
+.setting-grid .location-active{display:flex;align-items:center;gap:6px;margin-bottom:4px}
+.setting-grid .location-active b{color:var(--mint)}
+.setting-grid .location-active button{margin-left:auto;height:20px}
 .setting-grid .path small{color:var(--mint)}
 .setting-grid .error small{color:var(--danger)}
 #toast{position:fixed;z-index:99;max-width:min(540px,90vw);bottom:40px;left:50%;transform:translateX(-50%);padding:9px 16px;color:var(--fg);background:#30353e;border:1px solid #525968;border-radius:6px;box-shadow:0 5px 22px #0007;overflow-wrap:anywhere}

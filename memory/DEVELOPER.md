@@ -5,7 +5,7 @@
 ## 已验证
 
 - 四款内置游戏已保存改前双端输入基线。新增[二维角色与动画](../docs/PLATFORM_2D.md)及 [Lua 小工程](../tests/platform2d/)。候选源码下，原生核心测试、离台最后一步及过期一步、按键取消和薄墙冲刺均已实测。四条回放的 Windows 与 Web 模拟值一致。双端图集过滤、翻转、重复绘制和重载恢复由 [render 测试](../tests/platform2d_render.py)复验。
-- 旧版位置问题已用隔离数据复现。切根后协作入口消失，反馈与写回备份提前换库，跟随目录被同名普通文件占用仍能提交。修复与专项复验并行推进。
+- [位置设置](../docs/LOCATIONS.md)两项遗留已修复。活动会话沿用启动地址，独立登记与协作开关联动。预览及提交检查跟随目录。用模拟库在真实 Studio 双会话、关联 Windows 双玩家验证，覆盖草稿、快速保存、切换与还原。系统目录选择器只做模拟。入口见 [location_switch.py](../studio/tests/location_switch.py) 和 [path_players.py](../tests/path_players.py)。
 
 ## 继续执行
 

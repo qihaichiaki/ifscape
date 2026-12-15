@@ -1,6 +1,6 @@
 # 若境 Studio · 本地工作台
 
-在 v0.3.0 引擎根目录用 PowerShell 运行。需要已安装的[开发工具链](../docs/DEVKIT.md)和支持 WebGL 2 的桌面浏览器。所有运行资源在本机。先用工程副本试做，打开工程会运行所选工程的代码。
+在配套版本的引擎根目录用 PowerShell 运行。需要已安装的[开发工具链](../docs/DEVKIT.md)和支持 WebGL 2 的桌面浏览器。所有运行资源在本机。先用工程副本试做，打开工程会运行所选工程的代码。
 
 ```powershell
 python ifscape.py studio open skyway
@@ -22,6 +22,7 @@ python ifscape.py studio sessions --json
 # 从结果选择预期工程的 session 和 copy，分别赋给 $sid 和 $copy
 $s = python ifscape.py studio state --session $sid --copy $copy --json | ConvertFrom-Json
 python ifscape.py studio op --session $sid --copy $copy --op describe --json
+python ifscape.py studio op --session $sid --copy $copy --op settings --select /paths/feedback --json
 python ifscape.py studio op --session $sid --copy $copy --base $s.revision --op edit --args '{"path":"/config/speed","value":276}' --json
 python ifscape.py studio state --session $sid --full --select /runtime/config --select /changes --json
 python ifscape.py studio capture --session $sid --view game --out "$reports/game.png" --json
@@ -39,9 +40,10 @@ python ifscape.py studio project skyway --op document --select /values/config --
 ```powershell
 python studio/tests/shell.py --project "$games/skyway" --reports "$reports/shell"
 python studio/tests/sessions.py "$games/ash" "$games/ashold" --reports "$reports/sessions"
+python studio/tests/location_switch.py --project "$games/skyway" --reports "$reports/locations"
 ```
 
-首项检查实际画面、数据位置、交互、协作和分辨率。第二项需要两个同 ID 工程副本，检查跨副本拒绝和关掉工作台后 CLI 独立测试。已构建当前共创版时可加 `--reuse`。在有多块显示器的 Windows 桌面给第一条命令加 `--desktop`，还会短暂打开独立的测试浏览器。它只在自己创建的窗口里移动检查器、修改并撤销参数，随后把工作台移到副屏、拆开层级树、操作右键菜单并停靠回来。没有第二块显示器时记录跳过原因。报告里的 `desktop` 给出实际屏幕尺寸与缩放。浏览器拦截拆窗时，普通用户可以允许当前本机页面打开弹窗。
+首项检查实际画面、数据位置、交互、协作和分辨率。第二项需要两个同 ID 工程副本，检查跨副本拒绝和关掉工作台后 CLI 独立测试。第三项用合成反馈检查换根、不可写目录、并行会话与重启后的实际位置。已构建当前共创版时可加 `--reuse`。在有多块显示器的 Windows 桌面给第一条命令加 `--desktop`，还会短暂打开独立的测试浏览器。它只在自己创建的窗口里移动检查器、修改并撤销参数，随后把工作台移到副屏、拆开层级树、操作右键菜单并停靠回来。没有第二块显示器时记录跳过原因。报告里的 `desktop` 给出实际屏幕尺寸与缩放。浏览器拦截拆窗时，普通用户可以允许当前本机页面打开弹窗。
 
 <a id="navigation"></a>
 

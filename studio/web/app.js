@@ -88,7 +88,7 @@ class Workbench{
     this.bindings=Object.keys(validateBindings(next)).length?resolveBindings():next;
     if(this.bindings!==next)this.toast('快捷键设置有冲突，暂用默认键位。请在设置中检查。',true);
   }
-  op(op,args={},base){
+  op(op,args={},base,onError){
     const copy=this.state.copy,started=performance.now();
     const task=async()=>{
       if(copy!==this.state.copy)throw Error('当前工程已切换。');
@@ -104,7 +104,7 @@ class Workbench{
     };
     const result=this.queue.then(task);
     this.queue=result.catch(async e=>{
-      this.error(e);
+      if(onError)onError(e);else this.error(e);
       if(e.info?.code==='stale_revision'||e.info?.code==='wrong_session')await this.install(await api('bootstrap'));
       else this.panels.inspector();
     });
@@ -260,16 +260,20 @@ class Workbench{
         const parent={engine:'引擎目录',data:'数据根',cache:'工具缓存'}[v.source];
         address=parent?parent+' / '+v.path.split(/[\\/]/).at(-1):'已隐藏';
       }
-      return `<div>
+      const active=v.pending?`<span class="location-active">
+          <span class="wrap"><b>本次启动</b> ${esc(hidden?'已隐藏':v.active)}${v.activeWritable?'':'<strong class="error"> · 不可写</strong>'}</span>
+          ${btn('active:'+key,'folder','打开本次启动时的目录','','',disabled)}
+        </span>`:'';
+      return `<div data-location="${key}">
         <div><b>${settingsNames[key]}</b><small>${origins[v.source]} · ${effect}</small></div>
-        <span class="wrap path ${v.writable?'':'error'}" title="${esc(hidden?status:v.reason||status)}">${esc(address)}<small>${status}</small></span>
+        <span class="path">${active}<span class="wrap ${v.writable?'':'error'}" title="${esc(hidden?status:v.reason||status)}">${v.pending?'<b>下次启动</b> ':''}${esc(address)}<small>${status}</small></span></span>
         ${btn('path:'+key,'inspector','设置位置','','',disabled)}
-        ${btn('explore:'+key,'folder','打开目录','','',disabled)}
+        ${btn('explore:'+key,'folder',v.pending?'打开下次启动时的目录':'打开目录','','',disabled)}
         ${btn('default:'+key,'reset','恢复默认','','',v.source==='local'?disabled:'disabled')}
       </div>`;
     }).join('');
     const label=hidden?'显示完整路径':'隐藏本机路径';
-    const help=hidden?'仅显示目录关系。要更改或打开目录，请先显示完整路径。':'更换目录只影响下一次读写。原文件仍留在原处，不会自动迁移。';
+    const help=hidden?'仅显示目录关系。要更改或打开目录，请先显示完整路径。':'工作台和玩家沿用各自启动时的长期数据目录。重启后使用新位置，原文件保留。';
     this.modal('设置 · 文件位置',btn('shortcuts','game','设置场景导航、飞行与编辑工具','快捷键…')+`<div class="setting-grid">${rows}</div>`,
       `<span class="muted location-hint">${help}</span>`+btn('togglePaths',hidden?'visible':'invisible',label,label));
     $('#modal [data-action="togglePaths"]').onclick=()=>{
@@ -279,16 +283,46 @@ class Workbench{
   }
   pathDialog(key,reset){
     const row=this.paths.paths[key];
-    this.modal(settingsNames[key],`<p class="wrap">当前位置　${esc(row.path)}</p>${reset?'':`<label class="file-input"><input id="pathInput" aria-label="新目录" value="${esc(row.path)}">${btn('browse','folder','选择目录')}</label>`}<div id="effects"></div>`,btn('settings','','取消','取消')+btn('previewPath','','查看影响','查看影响','primary'));
-    const args={key,revision:this.paths.revision,preview:true};
-    $('#modal [data-action="previewPath"]').onclick=async e=>{
-      if(!reset)args.path=$('#pathInput').value;
-      const preview=await this.op('settings.change',args);if(!preview)return;
-      $('#effects').innerHTML=Object.entries(preview.settings.changes).map(([k,v])=>`<p class="wrap"><b>${settingsNames[k]}</b><br>${esc(v.from)} → ${esc(v.to)}</p>`).join('')+'<p>只改变后续位置，原目录保留。</p>';
-      const action=$('#modal [data-action="previewPath"]');
-      action.textContent='应用设置';
-      if($('#pathInput'))$('#pathInput').readOnly=true;
-      action.onclick=async()=>{const r=await this.op('settings.change',{...args,preview:false});if(r)this.settings();};
+    const current=row.pending?`<p class="wrap">本次启动　${esc(row.active)}</p>`:'';
+    this.modal(settingsNames[key],current+`<p class="wrap">已设位置　${esc(row.path)}</p>${reset?'':`<label class="file-input"><input id="pathInput" aria-label="新目录" value="${esc(row.path)}">${btn('browse','folder','选择目录')}</label>`}<div id="effects" aria-live="polite"></div>`,btn('settings','','取消','取消')+btn('previewPath','','查看影响','查看影响','primary'));
+    const action=$('#modal [data-action="previewPath"]'),effects=$('#effects');
+    const input=$('#pathInput'),browse=$('#modal [data-action="browse"]');
+    let ready=false;
+    const label=ok=>{
+      ready=ok;
+      const text=ok?'应用设置':'查看影响';
+      action.textContent=action.title=text;
+      action.setAttribute('aria-label',text);
+    };
+    const conflicts=items=>items.map(c=>{
+      const reason=c.issue==='file'?'已有同名文件，无法用作目录。':'目录不可写，请检查磁盘和权限。';
+      const fix=c.key===key?'请选择其他可写目录。':'请另选位置，或先单独设置此项。';
+      return `<p class="wrap error"><b>${settingsNames[c.key]}</b>　${esc(c.path)}<br>${reason}${fix}</p>`;
+    }).join('');
+    const failed=e=>{
+      const info=e.info||{};
+      const message={stale_settings:'其他会话已修改位置。请返回文件位置列表，核对后再设置。',
+        overlap:'此位置与需要隔离的目录重叠。请选择其他目录。',
+        protected_path:'此处仍有需要保留的数据。请选择其他目录。',
+        invalid_path:'请填写有效的目录。'}[info.code]||errorLabel(e);
+      effects.innerHTML=info.conflicts?conflicts(info.conflicts):`<p class="wrap error">${esc(message)}</p>`;
+    };
+    input?.addEventListener('input',()=>{label(false);effects.replaceChildren();});
+    action.onclick=async()=>{
+      const args={key,revision:this.paths.revision,preview:!ready};
+      if(input){args.path=input.value;input.readOnly=browse.disabled=true;}
+      action.disabled=true;
+      const reply=await this.op('settings.change',args,undefined,failed);
+      if(!action.isConnected)return;
+      if(input)input.readOnly=browse.disabled=false;
+      action.disabled=false;
+      if(!reply){label(false);return;}
+      if(!args.preview){this.settings();return;}
+      const {changes,canApply,conflicts:issues}=reply.settings;
+      effects.innerHTML=conflicts(issues)+Object.entries(changes).map(([k,v])=>
+        `<p class="wrap"><b>${settingsNames[k]}</b><br>${esc(v.from)} → ${esc(v.to)}</p>`).join('')+
+        (canApply?`<p>${row.effective==='next-launch'?'已运行的工作台和玩家保持原位置，重新启动后生效。':'下次命令生效。'}原文件保留。</p>`:'');
+      label(canApply);
     };
   }
   async open(){
@@ -354,18 +388,21 @@ class Workbench{
     else if(action==='filter'){this.panels.assetType=key;this.panels.assets();}
     else if(action==='asset')this.panels.preview(key);
     else if(action==='jump'){$('#modal').close();this.select(key);}
-    else if(action==='collaborate'){await this.op('collaborate',{enabled:!s.collaborate});this.toast(!s.collaborate?'本机协作已开启。可用 studio sessions 查询。':'已关闭本机协作。');}
+    else if(action==='collaborate'){
+      const r=await this.op('collaborate',{enabled:!s.collaborate});
+      if(r)this.toast(r.collaborate?'本机协作已开启。可用 studio sessions 查询。':'已关闭本机协作。');
+    }
     else if(action==='open')this.open();
     else if(action==='browse'){
       const input=$('#pathInput'),r=await api('choose',{path:input.value});
-      if(r.path)input.value=r.path;
+      if(r.path){input.value=r.path;input.dispatchEvent(new Event('input'));}
     }else if(action==='chooseProject')$('#pathInput').value=key;
     else if(action==='openPath'){
       const project=$('#pathInput').value.trim();if(!project)return;
       $('#modal').close();this.busy('正在构建 '+project+' …');
       try{await this.op('open',{project});}finally{this.busy();}
     }else if(action==='settings')this.settings();
-    else if(action==='explore')this.op('settings.open',{key});
+    else if(action==='explore'||action==='active')this.op('settings.open',{key,active:action==='active',revision:this.paths.revision});
     else if(action==='path'||action==='default')this.pathDialog(key,action==='default');
     else if(action==='dismiss')$('#modal').close();
     else if(action==='session')this.modal('本机协作',`<div class="kv"><span>工程</span><span>${esc(s.path)}</span><span>副本</span><code>${s.copy}</code><span>会话</span><code>${s.session}</code><span>修订号</span><code>${s.revision}</code></div><p>${s.collaborate?'使用 CLI 查询本机会话。':'在顶部开启本机协作后，CLI 才能访问此会话。'}</p><pre>python ifscape.py studio state --session ${s.session} --json</pre>`);

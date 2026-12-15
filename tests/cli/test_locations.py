@@ -87,9 +87,74 @@ class Locations(unittest.TestCase):
             with self.assertRaisesRegex(Problem, "Another process"):
                 paths.change("studio", self.root / "parallel")
 
+    def test_data_root_checks_all_followers_and_rechecks_on_apply(self):
+        previous = self.root / "原 数据"
+        self.cli("paths", "set", "data", previous)
+        before = paths.settings().read_bytes()
+        for key in paths.PERSISTENT:
+            with self.subTest(key=key):
+                target = self.root / ("新根 " + key)
+                target.mkdir()
+                op = ("paths", "set", "data", target, "--revision", "1")
+                ready = self.cli(*op, "--preview")
+                marker = target / key
+                marker.write_bytes(b"do not replace")
+                failure = self.cli(*op, ok=False)["error"]
+                preview = self.cli(*op, "--preview")
+                self.assertTrue(ready["canApply"])
+                self.assertFalse(preview["canApply"])
+                self.assertEqual(failure["code"], "not_writable")
+                self.assertEqual(failure["conflicts"], preview["conflicts"])
+                issue, = preview["conflicts"]
+                self.assertEqual((issue["key"], Path(issue["path"])), (key, marker))
+                self.assertEqual(issue["issue"], "file")
+                self.assertTrue(issue["reason"] and issue["remedy"])
+                self.assertEqual(paths.settings().read_bytes(), before)
+                self.assertEqual(paths.location("data"), previous)
+                self.assertEqual(list(target.iterdir()), [marker])
+                self.assertEqual(marker.read_bytes(), b"do not replace")
+        alternate = self.root / "新根 可用"
+        self.assertEqual(self.cli("paths", "set", "data", alternate, "--revision", "1")["revision"], 2)
+        self.assertFalse(alternate.exists(), "Validation created the destination")
+
+    def test_reset_checks_new_targets_only_and_keeps_old_protection(self):
+        home = self.home / "userdata"
+        home.mkdir()
+        paths.change("data", self.root / "其他 数据")
+        pinned = self.root / "既有反馈"
+        paths.change("feedback", pinned)
+        pinned.write_bytes(b"offline")
+        for name in ("studio", "saves"):
+            (home / name).write_bytes(b"occupied")
+        before = paths.settings().read_bytes()
+        result = paths.change("data", preview=True)
+        self.assertEqual({issue["key"] for issue in result["conflicts"]}, {"studio", "saves"})
+        with self.assertRaises(Problem) as error:
+            paths.change("data")
+        self.assertEqual(error.exception.code, "not_writable")
+        self.assertEqual(paths.settings().read_bytes(), before)
+        for name in ("studio", "saves"):
+            self.assertEqual((home / name).read_bytes(), b"occupied")
+            (home / name).unlink()
+        result = paths.change("data", revision=2)
+        self.assertTrue(result["canApply"])
+        self.assertNotIn("feedback", result["changes"])
+        self.assertFalse(result["paths"]["feedback"]["writable"])
+        self.assertEqual(paths.location("feedback"), pinned)
+        self.assertEqual(pinned.read_bytes(), b"offline")
+        (home / "feedback").write_bytes(b"occupied")
+        with self.assertRaises(Problem) as error:
+            paths.change("feedback")
+        self.assertEqual(error.exception.code, "not_writable")
+        self.assertEqual(paths.location("feedback"), pinned)
+        with self.assertRaises(Problem) as error:
+            paths.protect_generated(self.root / "其他 数据")
+        self.assertEqual(error.exception.code, "protected_path")
+
     def test_overlap_and_previous_location(self):
         for key, path in (("data", paths.location("build") / "build"),
                           ("cache", paths.location("feedback")), ("saves", paths.location("studio")),
+                          ("studio", paths.session_registry()), ("cache", paths.session_registry() / "work"),
                           ("feedback", ROOT / "games/tide/assets/private")):
             with self.assertRaises(Problem):
                 paths.change(key, path)

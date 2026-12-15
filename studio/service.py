@@ -163,13 +163,17 @@ class Handler(BaseHTTPRequestHandler):
             elif path == "choose":
                 result = choose(data.get("path"))
             else:
-                if path == "cli":
-                    require(session.shared, "当前会话没有开启协作。", "private_session")
-                result = session.request(data, "cli" if path == "cli" else "ui")
+                # Serialize permission checks, project switches and registration.
+                # Never hold the lock while waiting for a browser command to finish.
+                with session.lock:
+                    require(not session.closed, "本机会话已结束。", "no_session")
+                    if path == "cli":
+                        require(session.shared, "当前会话没有开启协作。", "private_session")
+                    result = session.request(data, "cli" if path == "cli" else "ui")
+                    if data["op"] in ("open", "collaborate", "close"):
+                        app.register()
                 if "pending" in result:
                     result = session.wait(result["pending"])
-                if data["op"] in ("open", "collaborate"):
-                    app.register()
             self.reply({"ok": True, "v": PROTOCOL, **result})
         except (Problem, OSError, KeyError, ValueError, TypeError, IndexError, RecursionError) as exc:
             self.reply(error(exc))
@@ -188,18 +192,31 @@ class StudioServer(ThreadingHTTPServer):
         self.prefix = "/" + secrets.token_hex(20) + "/"
         self.url = "http://" + self.host + self.prefix
         self.launch = None
-        self.registry = session.folder / "sessions" / (session.id + ".json")
+        self.registry = locations.session_registry() / (session.id + ".json")
+        self.registered = False
         self.left = None
         self.timeout = .25
 
     def register(self):
         session = self.session
-        if session.shared:
-            locations.atomic_json(self.registry, {"session": session.id, "project": session.project.id,
-                "path": str(session.project.path), "copy": session.project.copy_id, "port": self.server_port,
-                "prefix": self.prefix, "pid": os.getpid(), "v": PROTOCOL})
-        else:
-            self.registry.unlink(missing_ok=True)
+        if session.closed:
+            session.shared = False
+        if not session.shared and not self.registered:
+            return
+        try:
+            require(not locations.linked(self.registry.parent) and not locations.linked(self.registry),
+                    "协作目录和登记文件不能是链接。", "linked_output")
+            if session.shared:
+                locations.atomic_json(self.registry, {"session": session.id, "copy": session.project.copy_id,
+                    "port": self.server_port, "prefix": self.prefix, "pid": os.getpid(), "v": PROTOCOL})
+                self.registered = True
+            else:
+                self.registry.unlink(missing_ok=True)
+                self.registered = False
+        except (OSError, Problem) as exc:
+            # A failed opt-in must never leave an undiscoverable, shared session.
+            session.shared = False
+            raise Problem("session_registry", "协作已关闭，请检查引擎目录下的 .ifscape-sessions 文件夹是否可写。") from exc
 
     def run(self, emit, args):
         self.register()
@@ -220,7 +237,9 @@ class StudioServer(ThreadingHTTPServer):
         except KeyboardInterrupt:
             pass
         finally:
-            self.registry.unlink(missing_ok=True)
+            with session.lock:
+                session.closed = True
+                self.register()
 
 
 def check_component():

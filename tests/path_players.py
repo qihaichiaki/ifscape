@@ -49,6 +49,41 @@ def capture(player, directory, note, *, fail=False):
         return file
 
 
+def root_switch(player, home, target):
+    """Keep a real player's F8 draft open through a failed and a successful switch."""
+    old = home / "userdata/feedback"
+    settings = home / ".ifscape.local.json"
+    before = settings.read_bytes()
+    note = "模拟·切换前未保存"
+    with host.native(player, associated=True) as game:
+        driver = Driver(game, old)
+        game.send({"op": "step", "frames": 7})
+        driver.tap("F8")
+        driver.note(note)
+        op = ("paths", "set", "data", target)
+        preview = cli(*op, "--preview")
+        require(preview["canApply"], "Unexpected conflict on initial preview")
+        target.mkdir()
+        marker = target / "saves"
+        marker.write_bytes(b"occupied")
+        failure = cli(*op, "--revision", preview["revision"], expect="not_writable")
+        require(failure["error"]["key"] == "saves" and settings.read_bytes() == before
+                and marker.read_bytes() == b"occupied" and driver.read(0) == note, "Failed apply changed state")
+        marker.unlink()
+        cli(*op, "--revision", preview["revision"])
+        new_file = capture(player, target / "feedback", "模拟·新玩家")
+        driver.button("保存反馈")
+        old_file = old / driver.state()["playtest"]["lastSaved"]
+        require(read_object(old_file)["note"] == note, "Running player switched stores")
+    old_id, new_id = read_object(old_file)["id"], read_object(new_file)["id"]
+    require(cli("feedback", "show", old_id, "--store", old)["note"] == note
+            and cli("feedback", "show", new_id)["note"] == "模拟·新玩家", "ID lookup after switch")
+    cli("feedback", "show", old_id, expect="feedback_not_found")
+    cli("paths", "reset", "data")
+    require(cli("feedback", "show", old_id)["note"] == note, "Restore lost player feedback")
+    cli("feedback", "show", new_id, expect="feedback_not_found")
+
+
 def live_check(project, binary, cwd, folder):
     """Start via CLI and address only that hidden window. A second CLI resolves the same ID."""
     options = ("live", project, "--dev", "--build-dir", binary.parent)
@@ -98,6 +133,8 @@ def exercise(args, temp):
         capture(exe, root / "feedback", "模拟·跟随数据根")
         cli("paths", "reset", "data")
         require(cli("feedback", "show", read_object(original)["id"])["note"] == result["zeroConfig"], "Reset failed")
+        root_switch(exe, home, temp / "待切换 数据")
+        result["concurrentPlayers"] = True
         disconnected = temp / "不可用"
         cli("paths", "set", "feedback", disconnected)
         disconnected.write_bytes(b"disconnected volume")

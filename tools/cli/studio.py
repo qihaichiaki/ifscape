@@ -9,7 +9,7 @@ from pathlib import Path
 import re
 import sys
 
-from .locations import location, install_bytes
+from .locations import install_bytes, linked, session_registry
 from .project import Problem, Project, parse_object, read_object
 from .replay import lookup
 from .runner import png_size
@@ -97,6 +97,21 @@ def operation(args, target):
     return request
 
 
+def session_record(file):
+    """Ignore records from a terminated server, even if its old port was reused."""
+    if (not re.fullmatch("[0-9a-f]{24}", file.stem) or linked(file.parent)
+            or not file.is_file() or linked(file)):
+        raise Problem("no_session", "Select a running session with collaboration enabled.")
+    record = read_object(file)
+    if record.get("session") != file.stem or not isinstance(record.get("copy"), str):
+        raise Problem("invalid_session", "Unexpected local session record.")
+    if sys.platform == "win32":
+        from .live import alive
+        if not alive(record.get("pid")):
+            raise Problem("no_session", "The Studio session has ended.")
+    return record
+
+
 def dispatch(args, emit):
     if args.action in ("open", "project"):
         try:
@@ -112,12 +127,13 @@ def dispatch(args, emit):
         request.setdefault("base", 0)
         result = model.request(request)
     else:
-        registry = location("studio") / "sessions"
+        registry = session_registry()
         if args.action == "sessions":
             items = []
-            for file in sorted(registry.glob("*.json")):
+            files = () if linked(registry) else sorted(registry.glob("*.json"))
+            for file in files:
                 try:
-                    record = read_object(file)
+                    record = session_record(file)
                     result = send(record, {"v": 1, "session": record["session"], "copy": record["copy"],
                                            "op": "state"}, timeout=2)
                     if result.get("session") == file.stem and result["collaborate"]:
@@ -126,11 +142,9 @@ def dispatch(args, emit):
                 except (KeyError, OSError, Problem):
                     continue
             return {"v": 1, "sessions": items}
-        if not re.fullmatch("[0-9a-f]{24}", args.session) or not (registry / (args.session + ".json")).is_file():
+        if not re.fullmatch("[0-9a-f]{24}", args.session):
             raise Problem("no_session", "Select a running session with collaboration enabled.")
-        target = read_object(registry / (args.session + ".json"))
-        if args.session != target.get("session"):
-            raise Problem("invalid_session", "Unexpected session id.")
+        target = session_record(registry / (args.session + ".json"))
         result = send(target, operation(args, target), 1200 if args.action == "op" else 25)
         if args.action == "capture":
             raw = base64.b64decode(result.pop("result")["png"].split(",", 1)[1], validate=True)

@@ -273,8 +273,13 @@ export class Review{
   async save(note){
     if(this.meta)throw Error('原件只读。接管试玩后可以提交另一条意见。');
     if(typeof note!=='string'||(!note.trim()&&!this.iv.markers.length))throw Error('请写下意见或添加标注。');
+    // F8 reveals two dock tabs. Their already queued layout writes can advance
+    // the revision before an immediate save reaches the server.
+    const clip=this.clip,stamp=this.app.state.stamp;
+    await this.app.queue;
     const state=this.app.state;
-    if(state.dirty||state.content!==this.clip.content)throw failure('unsaved','请先保存工程并重播需要的片段。');
+    if(!clip||this.clip!==clip||this.meta||state.dirty||stamp!==state.stamp||state.content!==clip.content)
+      throw failure('unsaved','请先保存工程并重播需要的片段。');
     this.pause();this.setTool('');
     const cursor=this.p.ticks;
     this.note=note;this.dirty=true;

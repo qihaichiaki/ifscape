@@ -15,8 +15,8 @@ from tools.cli.replay import validate_replay
 from .document import require
 
 
-def store():
-    return fb._store(locations.location("feedback"))
+def store(session):
+    return fb._store(session.active_paths["feedback"])
 
 
 def utc():
@@ -66,11 +66,11 @@ def publish(session, args):
                                    "entity":e, "resources":resources, "bounds":m["hit"]["bounds"]}
     fb._validate(packet)
     fb._origin(packet)
-    return write(packet)
+    return write(session, packet)
 
 
-def write(packet):
-    target = store() / fb._filename(packet)
+def write(session, packet):
+    target = store(session) / fb._filename(packet)
     raw = fb._encode(packet) + b"\n"
     with locations.lock(target.parent / ".ifscape-feedback.lock"):
         record = fb._group(fb._members(target.parent, packet["id"]), (packet, target))
@@ -79,7 +79,7 @@ def write(packet):
 
 
 def listing(session):
-    return fb._list(SimpleNamespace(project=session.project.id, status=None), store())
+    return fb._list(SimpleNamespace(project=session.project.id, status=None), store(session))
 
 
 def import_file(session, text):
@@ -91,12 +91,12 @@ def import_file(session, text):
     with tempfile.TemporaryDirectory(dir=scratch_dir(), prefix="import-") as tmp:
         file = Path(tmp) / ("import" + fb.SUFFIX)
         file.write_bytes(raw)
-        return {"receipt":fb._import(file,store())}
+        return {"receipt":fb._import(file,store(session))}
 
 
 def get(session, ref):
     require(isinstance(ref, str) and ref, "需要反馈 ID 或反馈包。")
-    rec = fb._resolve(ref,store())
+    rec = fb._resolve(ref,store(session))
     data = rec.data
     require(data["project"] == session.project.id, "请切换到所属工程。", "project_mismatch")
     info = {"record":data, "meta":rec.summary(), "history":rec.timeline}

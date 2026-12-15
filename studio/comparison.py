@@ -74,7 +74,7 @@ def decide(session, args):
     require(not session.doc.overrides, "请先结束编辑并重新核验。", "unsaved")
     fb._match(session.versions,identify(session.project))
     fb._match(c.versions,identify(c.project))
-    store = records.store()
+    store = records.store(session)
     with locations.lock(store/".ifscape-feedback.lock"):
         data = fb._resolve(c.ref,store).data
         require(data.get("revision",{}).get("id")==c.revision and "decision" not in data and

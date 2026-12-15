@@ -90,12 +90,12 @@ def check_version(project, stamp):
         raise Problem("source_conflict", "工程、脚本或引擎已在外部修改，请在新会话中核对。")
 
 
-def commit(doc, stamp, after, actor):
+def commit(doc, stamp, after, actor, studio_folder):
     project = doc.project
     affected = [k for k in after if after[k] != doc.raw[k]]
     if not affected:
         raise Problem("no_changes", "当前没有可写回的修改。")
-    folder = locations.location("studio") / "history" / project.copy_id
+    folder = studio_folder / "history" / project.copy_id
     key = str(time.time_ns()) + "-" + uuid.uuid4().hex[:8]
     receipt = {"v": 1, "id": key, "actor": actor, "before": stamp, "changes": doc.diff(),
                "files": {k: {"before": digest(doc.raw[k]), "after": digest(after[k])} for k in affected}}
@@ -134,8 +134,8 @@ def commit(doc, stamp, after, actor):
     return identity, receipt
 
 
-def recent(project, stamp):
-    folder = locations.location("studio") / "history" / project.copy_id
+def recent(project, stamp, studio_folder):
+    folder = studio_folder / "history" / project.copy_id
     if folder.is_dir():
         for path in sorted(folder.glob("*/saved.json"), reverse=True):
             try:

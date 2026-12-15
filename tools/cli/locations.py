@@ -31,6 +31,11 @@ def settings() -> Path:
     return home() / SETTINGS
 
 
+def session_registry() -> Path:
+    """Live sessions belong to this engine, independent of any switchable directory."""
+    return home() / ".ifscape-sessions"
+
+
 def absolute(path) -> Path:
     value = str(path)
     if not value.strip() or "\0" in value:
@@ -94,6 +99,7 @@ def protect_generated(*candidates):
     config = _config()
     paths = resolve(config)
     protected = {paths[k] for k in ("data", *PERSISTENT)}
+    protected.add(session_registry())
     protected.update(map(absolute, config["protected"]))
     for value in candidates:
         path = absolute(value)
@@ -111,19 +117,25 @@ def check_tree(path):
             check_tree(entry)
 
 
-def writable(path):
+def _probe(path):
     """Probe the closest existing ancestor without creating the proposed directory."""
     ancestor = path
     try:
         while not ancestor.exists() and ancestor.parent != ancestor:
             ancestor = ancestor.parent
         if not ancestor.is_dir():
-            return False, "directory or drive unavailable"
+            if ancestor.is_file():
+                return False, f"not a directory: {ancestor}", "file"
+            return False, "directory or drive unavailable", "unavailable"
         with tempfile.TemporaryFile(dir=ancestor):
             pass
-        return True, ""
+        return True, "", ""
     except OSError as exc:
-        return False, str(exc)
+        return False, str(exc), "write_error"
+
+
+def writable(path):
+    return _probe(path)[:2]
 
 
 def describe(config=None, key=None, override=None):
@@ -140,9 +152,9 @@ def describe(config=None, key=None, override=None):
                 source = "TMPDIR" if os.getenv("TMPDIR") else "cache"
         if override is not None:
             source, path = "argument", absolute(override)
-        can, reason = writable(path)
+        can, reason, issue = _probe(path)
         rows[name] = {"path": str(path), "source": source, "exists": path.is_dir(), "writable": can,
-                      "reason": reason, "effective": "next-launch" if name in ("saves", "feedback", "studio", "data")
+                      "reason": reason, "issue": issue, "effective": "next-launch" if name in ("data", *PERSISTENT)
                       else "next-command"}
     return {"schema": SCHEMA, "settings": str(settings()), "revision": config["revision"], "paths": rows}
 
@@ -196,6 +208,9 @@ def change(key, value=None, *, preview=False, revision=None):
             config["paths"][key] = str(absolute(value))
         paths = resolve(config)
         changes = {k: {"from": str(old[k]), "to": str(p)} for k, p in paths.items() if old[k] != p}
+        for name in changes:
+            if paths[name].is_relative_to(session_registry()):
+                raise Problem("overlap", "Keep the live session directory separate.", key=name)
         protected = set(config["protected"])
         protected.update(str(old[k]) for k in ("data", *PERSISTENT) if k in changes)
         config["protected"] = sorted(protected)
@@ -217,14 +232,26 @@ def change(key, value=None, *, preview=False, revision=None):
             for name in ("data", *PERSISTENT):
                 if overlap(paths[name], paths["games"]) or overlap(paths[name], ROOT / "games"):
                     raise Problem("overlap", "Do not place player data in game projects.", key=name)
-        if value is not None and not preview:
-            can, reason = writable(paths[key])
-            if not can:
-                raise Problem("not_writable", "Choose a writable location.", path=str(paths[key]), reason=reason)
+        # Validate the actual destinations, including followers on set *and* reset.
+        # A disconnected override that is not moving must not prevent unrelated edits.
+        # Preview uses the same checks; applying probes again under the settings lock.
+        result = describe(config)
+        conflicts = []
+        for name, row in result["paths"].items():
+            if (name == key or name in changes) and not row["writable"]:
+                remedy = ("Choose another directory or set this location separately."
+                          if name != key else "Choose an available, writable directory.")
+                conflicts.append({"key": name, "path": row["path"], "issue": row["issue"],
+                                  "reason": row["reason"], "remedy": remedy})
+        if conflicts and not preview:
+            first = conflicts[0]
+            raise Problem("not_writable", f"Cannot use {first['key']}. {first['remedy']}",
+                          **first, conflicts=conflicts)
         if not preview:
             config["revision"] += 1
             atomic_json(settings(), config)
-        return {**describe(config), "changes": changes, "preview": preview, "moved": False}
+        return {**result, "revision": config["revision"], "changes": changes, "preview": preview,
+                "moved": False, "canApply": not conflicts, "conflicts": conflicts}
 
 
 def migrate(kind, source, dest=None, mode="preview"):
@@ -341,10 +368,16 @@ def register(command):
             p.add_argument("--revision", type=int)
 
 
-def open_path(key):
+def open_path(key, *, active=None, revision=None):
     if key not in NAMES or os.name != "nt":
         raise Problem("unsupported", "Use the absolute path to open this location.")
-    path = location(key)
+    if active is None:
+        config = _config()
+        if revision is not None and revision != config["revision"]:
+            raise Problem("stale_settings", "Refresh settings before opening.", current=config["revision"])
+        path = resolve(config)[key]
+    else:
+        path = active
     path.mkdir(parents=True, exist_ok=True)
     os.startfile(path, "explore")
     return {"directory": str(path)}

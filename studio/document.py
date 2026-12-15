@@ -199,9 +199,9 @@ class Document:
         return {name: writeback.patched(raw, self.first[name], self.docs[name])
                 for name, raw in self.first_raw.items()}
 
-    def save(self, stamp, actor):
+    def save(self, stamp, actor, studio_folder):
         after = self.preview()
-        identity, receipt = writeback.commit(self, stamp, after, actor)
+        identity, receipt = writeback.commit(self, stamp, after, actor, studio_folder)
         # Rebase undo and redo onto the new disk revision. Going back across
         # a save restores inherited values as inherited, without flattening.
         def rebase(data):

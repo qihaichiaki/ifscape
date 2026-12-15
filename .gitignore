@@ -8,6 +8,7 @@
 /userdata/
 /.ifscape.local.json
 /.ifscape.local.json.lock
+/.ifscape-sessions/
 **/.ifscape-engine.json
 # Development reports and independent reviews, including earlier versions, stay local.
 /reports/
