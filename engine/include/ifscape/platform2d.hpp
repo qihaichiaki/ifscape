@@ -18,6 +18,7 @@ struct Platform2D {
 };
 struct Contacts2D {
     std::string floorId, leftId, rightId, ceilingId;
+    bool oneWayFloor{};         // every supporting top face is one-way
     bool grounded() const { return !floorId.empty(); }
 };
 struct Motion2D {
@@ -32,6 +33,7 @@ Motion2D move2D(Bounds2D box, double dx, double dy, std::span<const Platform2D> 
 
 struct Controls2D {
     bool left{}, right{}, up{}, down{}, jump{}, jumpHeld{}, dash{}, cancelled{};
+    bool drop{};                // explicit press, independent of dash direction
 };
 struct PlatformTuning {
     double speed = 240, accel = 2400, brake = 3000, airAccel = 1600, airBrake = 900;
@@ -48,6 +50,7 @@ struct PlatformTuning {
     int wallGrace{};
     double wallReach{};
     int dashBuffer{};  // only accept a queued press if charge is already available
+    double dropSpeed{}; // downwards velocity before gravity, 0 disables
 };
 struct Platformer {
     Bounds2D box;
@@ -64,6 +67,8 @@ struct Platformer {
     bool wallAssisted{};
     int dashQueued{}, queuedDashX{}, queuedDashY{};
     bool dashBuffered{};
+    bool dropped{};
+    std::string dropId;
     // Consume exactly one 1/60 s step. Reconstruct from a fresh box to retry.
     void step(const Controls2D& input, std::span<const Platform2D> solids,
               const PlatformTuning& tuning = {});

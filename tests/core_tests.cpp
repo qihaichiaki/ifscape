@@ -750,6 +750,48 @@ void platformTests() {
     m=move2D(box,0,0,rising);
     check(m.box.y==-18 && m.contacts.floorId=="lift","relative sweep from a moving platform");
     const std::vector<Platform2D> moving{{"lift",{4,6,30,2},4,-2}};
+    {
+        PlatformTuning options;
+        const Controls2D press{.jump=true,.jumpHeld=true,.drop=true};
+        const std::vector<Platform2D> seam{
+            {"a",{0,8,5,2},0,0,true},{"b",{5,8,5,2},0,0,true},{"c",{0,9,12,.2},0,0,true}};
+        Platformer p{box};
+        p.step(press,seam,options);
+        check(p.jumped && !p.dropped,"drop requires explicit tuning");
+        options.dropSpeed=130;
+        p=Platformer{box};
+        p.grace=p.queued=6;
+        p.step(press,seam,options);
+        check(p.dropped && p.reason=="drop" && p.dropId=="a" && !p.jumped && p.queued==0,
+              "consume both the drop and the jump at a platform seam");
+        check(p.landed && p.box.y==1 && p.contacts.floorId=="c" && p.contacts.oneWayFloor,
+              "sweep still hits a one-way surface one pixel below");
+        p.step({},seam,options);
+        check(!p.dropped && p.dropId.empty() && !p.jumped && p.contacts.floorId=="c","drop consumed once");
+        auto mixed=seam;
+        mixed[1].oneWay=false;
+        p=Platformer{box};
+        p.step({},mixed,options);
+        check(!p.contacts.oneWayFloor && p.contacts.floorId=="a","a solid under either foot prevents a drop");
+        p.step(press,mixed,options);
+        check(!p.dropped && p.jumped,"ordinary jump on a mixed seam");
+        p=Platformer{box};
+        p.step({.cancelled=true,.drop=true},seam,options);
+        check(!p.dropped && p.contacts.oneWayFloor && p.box.y==0,"cancel drop");
+        const std::vector<Platform2D> down{{"raft",{0,18,30,1},0,10,true}};
+        p=Platformer{box};
+        p.step(press,down,options);
+        check(p.box.y>10 && p.grace==0 && p.dropped && !p.contacts.grounded(),
+              "drop past the descending raft without inheriting jump grace");
+        p.step({},std::vector<Platform2D>{{"raft",{0,18,30,1},0,0,true}},options);
+        check(!p.contacts.grounded() && p.box.y>12,"no recapture on next step");
+        options.dashSpeed=240;
+        p=Platformer{box};
+        p.step({.dash=true,.drop=true},seam,options);
+        check(p.dashed && !p.dropped,"a legal dash takes priority over a drop");
+        options.dropSpeed=-1;
+        rejects([&] {p.step({},seam,options);},"invalid downward speed");
+    }
     Platformer player{box};
     player.step({},moving);
     check(player.box.x==4 && player.box.y==-2 && player.vy==0 && player.contacts.grounded(),"rider carry");

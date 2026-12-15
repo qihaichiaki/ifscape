@@ -1,0 +1,30 @@
+{
+  "steps": [
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/hero/oneWayFloor","eq":true},
+    {"op":"key","key":"DOWN","down":true},
+    {"op":"key","key":"SPACE","down":true},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/hero/dropped","eq":true},
+    {"op":"assert","path":"/state/hero/dropId","eq":"lip"},
+    {"op":"assert","path":"/state/hero/reason","eq":"drop"},
+    {"op":"assert","path":"/state/hero/vy","eq":145},
+    {"op":"assert","path":"/state/hero/grace","eq":0},
+    {"op":"assert","path":"/state/hero/queued","eq":0},
+    {"op":"advance","frames":9},
+    {"op":"assert","path":"/state/hero/dropped","eq":false},
+    {"op":"assert","path":"/state/hero/floorId","eq":"shelf"},
+    {"op":"assert","path":"/state/hero/oneWayFloor","eq":true},
+    {"op":"assert","path":"/state/jumps","eq":0},
+    {"op":"key","key":"SPACE","down":false},
+    {"op":"tap","key":"SPACE"},
+    {"op":"advance","frames":20},
+    {"op":"assert","path":"/state/hero/floorId","eq":"floor"},
+    {"op":"assert","path":"/state/hero/oneWayFloor","eq":false},
+    {"op":"key","key":"SPACE","down":true},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/hero/jumped","eq":true},
+    {"op":"assert","path":"/state/hero/dropped","eq":false},
+    {"op":"assert","path":"/state/jumps","eq":1}
+  ]
+}

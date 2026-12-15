@@ -6,6 +6,7 @@
   "preload": ["assets/strip.png"],
   "config": {
     "speed": 120, "accel": 7200, "brake": 7200, "airAccel": 7200, "airBrake": 7200,
-    "jump": 240, "gravity": 900, "coyote": 3, "buffer": 3, "dashSpeed": 7200, "dashSteps": 2
+    "jump": 240, "gravity": 900, "coyote": 3, "buffer": 3, "dashSpeed": 7200, "dashSteps": 2,
+    "dropSpeed": 130
   }
 }

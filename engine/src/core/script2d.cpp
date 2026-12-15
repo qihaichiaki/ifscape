@@ -47,12 +47,12 @@ Json motion(Bounds2D b, const Contacts2D& c, bool stuck, double correction) {
     return {{"x",b.x},{"y",b.y},{"w",b.w},{"h",b.h},{"grounded",c.grounded()},
             {"left",!c.leftId.empty()},{"right",!c.rightId.empty()},{"ceiling",!c.ceilingId.empty()},
             {"floorId",c.floorId},{"leftId",c.leftId},{"rightId",c.rightId},{"ceilingId",c.ceilingId},
-            {"stuck",stuck},{"correction",correction}};
+            {"oneWayFloor",c.oneWayFloor},{"stuck",stuck},{"correction",correction}};
 }
 PlatformTuning tuning(const Json& j) {
     fields(j,"platformer tuning",{"speed","accel","brake","airAccel","airBrake","gravity","fall",
            "jump","cut","coyote","buffer","wallSlide","wallJump","wallLock","dashSpeed","dashSteps",
-           "dashEnd","dashBuffer","corner","inherit","wallGrace","wallReach"});
+           "dashEnd","dashBuffer","corner","inherit","wallGrace","wallReach","dropSpeed"});
     PlatformTuning t;
     t.speed=j.value("speed",t.speed);
     t.accel=j.value("accel",t.accel);
@@ -74,6 +74,7 @@ PlatformTuning tuning(const Json& j) {
     t.dashSteps=count(j,"dashSteps",t.dashSteps);
     t.dashBuffer=count(j,"dashBuffer",t.dashBuffer);
     t.dashEnd=j.value("dashEnd",t.dashEnd);
+    t.dropSpeed=j.value("dropSpeed",t.dropSpeed);
     t.corner=count(j,"corner",t.corner);
     t.inherit=j.value("inherit",t.inherit);
     return t;
@@ -104,7 +105,7 @@ Json platformer(const Json& state,const Json& actions,const Json& solids,const J
         return actions.contains(key) && actions.at(key).value(edge,false);
     };
     Controls2D in{active("left"),active("right"),active("up"),active("down"),active("jump","pressed"),
-                  active("jump"),active("dash","pressed"),actions.value("cancelled",false)};
+                  active("jump"),active("dash","pressed"),actions.value("cancelled",false),active("drop","pressed")};
     Platformer p;
     p.box=bounds(state);
     p.vx=state.value("vx",0.);
@@ -127,7 +128,7 @@ Json platformer(const Json& state,const Json& actions,const Json& solids,const J
     out.update({{"vx",p.vx},{"vy",p.vy},{"face",p.face},{"grace",p.grace},{"queued",p.queued},
                 {"dashLeft",p.dashLeft},{"lockLeft",p.lockLeft},{"dashReady",p.dashReady},
                 {"dashQueued",p.dashQueued},{"queuedDashX",p.queuedDashX},{"queuedDashY",p.queuedDashY},
-                {"dashBuffered",p.dashBuffered},
+                {"dashBuffered",p.dashBuffered},{"dropped",p.dropped},{"dropId",p.dropId},
                 {"wallLeft",p.wallLeft},{"wallSide",p.wallSide},{"wallId",p.wallId},{"wallAssisted",p.wallAssisted},
                 {"cutting",p.cutting},{"jumped",p.jumped},{"landed",p.landed},{"dashed",p.dashed},
                 {"canceled",p.canceled},{"reason",p.reason}});

@@ -2,7 +2,8 @@
 local keys = {left={"LEFT","A"}, right={"RIGHT","D"}, up={"UP","W"}, down={"DOWN","S"},
               jump={"SPACE","MOUSE:LEFT"}, dash={"X"}}
 local terrain = {
-    {id="lip", x=0, y=60, w=32, h=8},
+    {id="lip", x=0, y=60, w=32, h=8, oneWay=true},
+    {id="shelf", x=0, y=82, w=32, h=4, oneWay=true},
     {id="pane", x=96, y=24, w=1, h=95},
     {id="floor", x=0, y=136, w=640, h=44}
 }
@@ -21,6 +22,7 @@ return {
     update=function(c)
         local s=c.state
         local a=c.actions(keys)
+        a.drop={pressed=a.down.held and a.jump.pressed}
         s.jumpInput=a.jump
         local p=c.platformer(s.hero,a,terrain,c.config)
         s.hero=p

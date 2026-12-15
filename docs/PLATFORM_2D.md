@@ -69,6 +69,7 @@ return {
 | `wallGrace=0, wallReach=0` | 脱离侧墙后可蹬离的额外步数与最大水平间隙（0～16 像素）。两者都为正且已开启墙跳时启用 |
 | `dashSpeed=0, dashSteps=9, dashEnd=0.35` | 启用时优先八向冲刺，无方向取朝向。结束后保留速度比例，落地恢复。零速度禁用 |
 | `dashBuffer=0` | 已恢复次数、上次冲刺尚未结束时，额外接受下一次按下的步数。零表示只接收当前可执行的按键 |
+| `dropSpeed=0` | 下穿时重力施加前的初始向下速度，仍受 `fall` 限制。两者均为正才可下穿 |
 | `corner=0, inherit=0` | 向上擦角最多横移 0～16 像素，两段路径都要畅通。起跳时按比例继承平台水平与向上速度 |
 
 返回矩形、速度、朝向 `face`（±1）、最终接触及 ID、`stuck`、带符号 `correction`、本步 `jumped/landed/dashed/canceled`、`grace/queued/dashLeft/lockLeft` 剩余步数、`dashReady/cutting`。无新决策时 `reason="none"`。起跳来源为 `ground/grace/wall/buffer`，其他包括 `queued/expired/no_support/dash/dash_locked/canceled`。用 `ctx.frame` 记录输入和消费步，可用 `ctx.post` 附对象标识。C++ 直接使用 `Platformer::step`、`move2D`、`Platform2D` 和 `PlatformTuning`。
@@ -76,6 +77,18 @@ return {
 若启用离墙宽限，必须实际贴过同一面墙。检查起跳步开始时的间距、垂直交叠和中间有无其他障碍。单向平台、仅靠近但没贴过的墙、消失或改 ID 的墙不能提供宽限。仅对蹬离起效，滑墙仍要真实接触。观察 `wallId,wallSide,wallLeft` 可知最近可用墙、方向（左 −1、右 1）与剩余步数。成功时 `reason="wall"`，靠宽限触发的那一步另有 `wallAssisted=true`。起跳、冲刺、着地或取消清除历史。参见[两像素间隙、最后一步](../tests/platform2d/tests/wall.json)。
 
 如果拾取物在冲刺中恢复次数，由游戏在返回的角色上设置 `dashReady=true`。启用 `dashBuffer` 后，尚在上一段冲刺时可缓存一次这之后的按下。`reason="dash_queued"` 时记下按键方向或缺省朝向 `queuedDashX/Y`，`dashQueued` 表示剩余步数。到期前第一个可执行步自动使用原方向，`dashBuffered` 仅此步为真。新鲜按下优先。清除输入、失去次数或重试会丢弃缓存，过期报告 `dash_expired`。没有次数时按下仍报告 `dash_locked`，无法借用将来的补充。见[模拟恢复次数的边界用例](../tests/platform2d/tests/dash_buffer.json)。
+
+### 下穿单向平台
+
+```lua
+local a = ctx.actions({down={"S","DOWN"},jump={"SPACE"}})
+a.drop = {pressed=a.down.held and a.jump.pressed}
+p = ctx.platformer(p,a,solids,{dropSpeed=130})
+```
+
+只在脚下所有支撑都是单向平台时允许下穿，查询结果的 `oneWayFloor` 会标明这一点。混合接缝保留正常跳跃，已触发的冲刺优先。已消费的下穿会清空跳跃缓存和旧宽限。本步返回 `dropped=true`、`reason="drop"` 以及原支撑的 `dropId`，其余步返回空串。C++ 对应 `Controls2D::drop`、`PlatformTuning::dropSpeed` 和 `Contacts2D::oneWayFloor`。
+
+本步只跳过脚下与角色相接的单向顶面。平台下降时增加它在这一帧的向下位移，仍扫掠下方障碍。相邻平台不需要命名约定，也不用延迟若干步恢复碰撞。示例 [drop.json](../tests/platform2d/tests/drop.json) 能连续下穿两层、在实地上正常起跳。
 
 ## 镜头、动作与演出
 

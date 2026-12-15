@@ -45,6 +45,7 @@ struct Support {
 // never grounds a character. Stable IDs settle ties at a platform seam.
 Support probe(Bounds2D b, Solids solids, double time) {
     Support p;
+    bool solidFloor=false;
     for (const auto& s : solids) {
         const auto r = at(s,time);
         const bool alongX = overlap(b.x,b.w,r.x,r.w);
@@ -54,7 +55,10 @@ Support probe(Bounds2D b, Solids solids, double time) {
             id = s.id;
             return true;
         };
-        if (alongX && face(p.touch.floorId, b.y+b.h-r.y)) p.floor = &s;
+        if (alongX && std::abs(b.y+b.h-r.y)<=eps) {
+            if (!s.oneWay) solidFloor=true;
+            if (face(p.touch.floorId, b.y+b.h-r.y)) p.floor = &s;
+        }
         if (s.oneWay) continue;
         if (alongX) face(p.touch.ceilingId, b.y-r.y-r.h);
         if (alongY) {
@@ -63,6 +67,7 @@ Support probe(Bounds2D b, Solids solids, double time) {
         }
         if (alongX && alongY) p.stuck = true;
     }
+    p.touch.oneWayFloor=p.floor && !solidFloor;
     return p;
 }
 
@@ -185,7 +190,7 @@ bool reachable(Bounds2D actor, int direction, std::string_view id, Solids solids
 }
 void validate(const PlatformTuning& t) {
     for (double n : {t.speed,t.accel,t.brake,t.airAccel,t.airBrake,t.gravity,t.fall,t.jump,
-                     t.wallSlide,t.wallJump,t.dashSpeed,t.inherit})
+                     t.wallSlide,t.wallJump,t.dashSpeed,t.inherit,t.dropSpeed})
         require(n>=0 && bounded(n), "expected nonnegative platformer speeds, rates and inheritance");
     require(t.cut>=0 && t.cut<=1 && t.dashEnd>=0 && t.dashEnd<=1, "cut and dashEnd must be in [0,1]");
     require(t.corner>=0 && t.corner<=16, "corner must be 0..16 pixels");
@@ -210,12 +215,13 @@ void Platformer::step(const Controls2D& controls, Solids solids, const PlatformT
     require(wallLeft>=0 && wallSide>=-1 && wallSide<=1, "invalid wall grace state");
     require(dashQueued>=0 && queuedDashX>=-1 && queuedDashX<=1 && queuedDashY>=-1 && queuedDashY<=1 &&
             (!dashQueued || queuedDashX || queuedDashY), "invalid buffered dash state");
-    jumped = landed = dashed = wallAssisted = dashBuffered = false;
+    jumped = landed = dashed = wallAssisted = dashBuffered = dropped = false;
+    dropId.clear();
     canceled = controls.cancelled;
     const auto in = canceled ? Controls2D{} : controls;
     const int x = int(in.right)-int(in.left), y = int(in.down)-int(in.up);
     const auto start = probe(box,solids,0);
-    const auto floor = vy>=0 ? start.floor : nullptr;
+    const auto* floor = vy>=0 ? start.floor : nullptr;
     const int wall=side(start.touch);
     const bool allowGrace=t.wallGrace>0 && t.wallReach>0 && t.wallJump>0;
     reason = "none";
@@ -256,7 +262,30 @@ void Platformer::step(const Controls2D& controls, Solids solids, const PlatformT
         reason="dash_expired";
     }
 
-    const bool wantsJump = in.jump || queued>0;
+    // At a seam, skip only the one-way tops actually touching our feet.
+    // A lower surface, however close, must still see the full sweep. Pass
+    // the descending support in relative space so no ignore timer is needed.
+    std::vector<Platform2D> retained;
+    double descent=0;
+    if (in.drop && floor && start.touch.oneWayFloor && !start.stuck && !dashLeft &&
+        t.dropSpeed>0 && t.fall>0) {
+        retained.reserve(solids.size());
+        for (const auto& s:solids) {
+            const auto r=at(s,0);
+            if (s.oneWay && std::abs(box.y+box.h-r.y)<=eps && overlap(box.x,box.w,r.x,r.w))
+                descent=std::max(descent,s.dy);
+            else retained.push_back(s);
+        }
+        dropId=floor->id;
+        dropped=true;
+        floor=nullptr;
+        solids=retained;
+        grace=queued=0;
+        cutting=false;
+        vy=t.dropSpeed;
+        reason="drop";
+    }
+    const bool wantsJump = !dropped && (in.jump || queued>0);
     auto launch = [&](const Platform2D* platform, const char* why) {
         jumped = true;
         vy = -t.jump;
@@ -301,7 +330,7 @@ void Platformer::step(const Controls2D& controls, Solids solids, const PlatformT
     }
     const bool carry = floor && !jumped && !dashing;
     const double dx = vx/hz + (carry ? floor->dx : 0);
-    const double dy = vy/hz + (carry ? floor->dy : 0);
+    const double dy = vy/hz + (carry ? floor->dy : descent);
     auto m = corrected(box,dx,dy,solids,t.corner);
     box = m.box;
     contacts = m.contacts;
@@ -319,6 +348,7 @@ void Platformer::step(const Controls2D& controls, Solids solids, const PlatformT
             launch(probe(box,solids,1).floor,"buffer");
             shorten();
             contacts.floorId.clear();
+            contacts.oneWayFloor=false;
         }
     }
     if (!jumped && !dashing && !canceled) {
@@ -337,7 +367,7 @@ void Platformer::step(const Controls2D& controls, Solids solids, const PlatformT
         if (!endWall && wallLeft && !reachable(box,wallSide,wallId,solids,1,t.wallReach)) wallLeft=0;
     }
     if (!wallLeft) { wallSide=0; wallId.clear(); }
-    if (!jumped && !canceled) {
+    if (!jumped && !canceled && !dropped) {
         if (in.jump && !dashed) {
             queued = t.buffer;
             reason = queued ? "queued" : "no_support";
