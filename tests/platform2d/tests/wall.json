@@ -1,0 +1,31 @@
+{
+  "steps": [
+    {"op":"set","path":"/config/wallJump","value":280},
+    {"op":"set","path":"/config/wallReach","value":2},
+    {"op":"set","path":"/config/wallGrace","value":2},
+    {"op":"key","key":"RIGHT","down":true},
+    {"op":"key","key":"SPACE","down":true},
+    {"op":"advance","frames":32},
+    {"op":"assert","path":"/state/hero/rightId","eq":"pane"},
+    {"op":"assert","path":"/state/hero/grounded","eq":false},
+    {"op":"key","key":"RIGHT","down":false},
+    {"op":"key","key":"SPACE","down":false},
+    {"op":"key","key":"LEFT","down":true},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/hero/right","eq":false},
+    {"op":"assert","path":"/state/hero/wallId","eq":"pane"},
+    {"op":"assert","path":"/state/hero/wallLeft","eq":2},
+    {"op":"assert","path":"/state/hero/x","eq":86},
+    {"op":"key","key":"LEFT","down":false},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/hero/wallLeft","eq":1},
+    {"op":"key","key":"SPACE","down":true},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/hero/wallAssisted","eq":true},
+    {"op":"assert","path":"/state/hero/vx","eq":-280},
+    {"op":"assert","path":"/state/hero/wallLeft","eq":0},
+    {"op":"assert","path":"/state/hero/reason","eq":"wall"},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/hero/wallAssisted","eq":false}
+  ]
+}

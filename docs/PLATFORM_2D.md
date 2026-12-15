@@ -66,10 +66,13 @@ return {
 | `gravity=1500, fall=700, jump=500, cut=0.45` | 重力、最大下落速度、起跳速度、松键后上升速度的保留比例，只截一次 |
 | `coyote=6, buffer=6` | 离台后与按下后的额外有效步数，包含最后一步。落地步消费缓存并赋起跳速度，下一步开始上升 |
 | `wallSlide=0, wallJump=0, wallLock=6` | 按向墙时限速、蹬离的水平速度和暂时锁定方向的步数。前两项各自为零时关闭 |
+| `wallGrace=0, wallReach=0` | 脱离侧墙后可蹬离的额外步数与最大水平间隙（0～16 像素）。两者都为正且已开启墙跳时启用 |
 | `dashSpeed=0, dashSteps=9, dashEnd=0.35` | 启用时优先八向冲刺，无方向取朝向。结束后保留速度比例，落地恢复。零速度禁用 |
 | `corner=0, inherit=0` | 向上擦角最多横移 0～16 像素，两段路径都要畅通。起跳时按比例继承平台水平与向上速度 |
 
 返回矩形、速度、朝向 `face`（±1）、最终接触及 ID、`stuck`、带符号 `correction`、本步 `jumped/landed/dashed/canceled`、`grace/queued/dashLeft/lockLeft` 剩余步数、`dashReady/cutting`。无新决策时 `reason="none"`。起跳来源为 `ground/grace/wall/buffer`，其他包括 `queued/expired/no_support/dash/dash_locked/canceled`。用 `ctx.frame` 记录输入和消费步，可用 `ctx.post` 附对象标识。C++ 直接使用 `Platformer::step`、`move2D`、`Platform2D` 和 `PlatformTuning`。
+
+若启用离墙宽限，必须实际贴过同一面墙。检查起跳步开始时的间距、垂直交叠和中间有无其他障碍。单向平台、仅靠近但没贴过的墙、消失或改 ID 的墙不能提供宽限。仅对蹬离起效，滑墙仍要真实接触。观察 `wallId,wallSide,wallLeft` 可知最近可用墙、方向（左 −1、右 1）与剩余步数。成功时 `reason="wall"`，靠宽限触发的那一步另有 `wallAssisted=true`。起跳、冲刺、着地或取消清除历史。参见[两像素间隙、最后一步](../tests/platform2d/tests/wall.json)。
 
 ## 镜头、动作与演出
 

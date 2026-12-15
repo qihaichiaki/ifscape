@@ -161,12 +161,36 @@ Motion2D corrected(Bounds2D box, double dx, double dy, Solids solids, int pixels
 double approach(double from, double to, double change) {
     return from + std::clamp(to-from,-change,change);
 }
+int side(const Contacts2D& contacts) {
+    return !contacts.leftId.empty() ? -1 : !contacts.rightId.empty() ? 1 : 0;
+}
+// A grace period is permission to use a recent wall, not a wider collider.
+// The actual side must still be present, in reach, and unobstructed.
+bool reachable(Bounds2D actor, int direction, std::string_view id, Solids solids, double time, double reach) {
+    if (!direction || id.empty()) return false;
+    for (const auto& target:solids) if (target.id==id && !target.oneWay) {
+        const auto r=at(target,time);
+        if (!overlap(actor.y,actor.h,r.y,r.h)) return false;
+        const double gap=direction<0 ? actor.x-r.x-r.w : r.x-actor.x-actor.w;
+        if (gap < -eps || gap>reach+eps) return false;
+        const double left=direction<0 ? r.x+r.w : actor.x+actor.w;
+        for (const auto& s:solids) if (&s!=&target && !s.oneWay) {
+            const auto other=at(s,time);
+            if (overlap(left,gap,other.x,other.w) && overlap(actor.y,actor.h,other.y,other.h))
+                return false;
+        }
+        return true;
+    }
+    return false;
+}
 void validate(const PlatformTuning& t) {
     for (double n : {t.speed,t.accel,t.brake,t.airAccel,t.airBrake,t.gravity,t.fall,t.jump,
                      t.wallSlide,t.wallJump,t.dashSpeed,t.inherit})
         require(n>=0 && bounded(n), "expected nonnegative platformer speeds, rates and inheritance");
     require(t.cut>=0 && t.cut<=1 && t.dashEnd>=0 && t.dashEnd<=1, "cut and dashEnd must be in [0,1]");
     require(t.corner>=0 && t.corner<=16, "corner must be 0..16 pixels");
+    require(t.wallGrace>=0 && t.wallReach>=0 && t.wallReach<=16,
+            "expected nonnegative wallGrace and wallReach in [0,16]");
     require(t.coyote>=0 && t.buffer>=0 && t.dashSteps>0 && t.wallLock>=0, "invalid platformer tick count");
 }
 } // namespace
@@ -182,12 +206,15 @@ void Platformer::step(const Controls2D& controls, Solids solids, const PlatformT
     validate(box,solids);
     require(bounded(vx) && bounded(vy) && (face==1 || face==-1), "invalid velocity or facing");
     require(grace>=0 && queued>=0 && dashLeft>=0 && lockLeft>=0, "invalid platformer countdown");
-    jumped = landed = dashed = false;
+    require(wallLeft>=0 && wallSide>=-1 && wallSide<=1, "invalid wall grace state");
+    jumped = landed = dashed = wallAssisted = false;
     canceled = controls.cancelled;
     const auto in = canceled ? Controls2D{} : controls;
     const int x = int(in.right)-int(in.left), y = int(in.down)-int(in.up);
     const auto start = probe(box,solids,0);
     const auto floor = vy>=0 ? start.floor : nullptr;
+    const int wall=side(start.touch);
+    const bool allowGrace=t.wallGrace>0 && t.wallReach>0 && t.wallJump>0;
     reason = "none";
     if (canceled) {
         queued = grace = lockLeft = 0;
@@ -232,13 +259,16 @@ void Platformer::step(const Controls2D& controls, Solids solids, const PlatformT
             const double rate = floor ? (x ? t.accel : t.brake) : (x ? t.airAccel : t.airBrake);
             vx = approach(vx,x*t.speed,rate/hz);
         }
-        const int wall = !start.touch.leftId.empty() ? -1 : !start.touch.rightId.empty() ? 1 : 0;
         if (wantsJump && t.jump>0 && (floor || grace)) launch(floor, floor ? "ground" : "grace");
-        else if (wantsJump && t.jump>0 && wall && t.wallJump>0) {
-            launch(nullptr,"wall");
-            vx = -wall*t.wallJump;
-            face = -wall;
-            lockLeft = t.wallLock;
+        else if (wantsJump && t.jump>0 && t.wallJump>0) {
+            wallAssisted=!wall && allowGrace && wallLeft>0 && !start.stuck &&
+                         reachable(box,wallSide,wallId,solids,0,t.wallReach);
+            if (wall || wallAssisted) {
+                launch(nullptr,"wall");
+                face=-(wall ? wall : wallSide);
+                vx=face*t.wallJump;
+                lockLeft=t.wallLock;
+            }
         }
         shorten();
         if (!jumped) {
@@ -273,6 +303,18 @@ void Platformer::step(const Controls2D& controls, Solids solids, const PlatformT
         if (contacts.grounded() || floor) grace = t.coyote;
         else if (grace) --grace;
     }
+    if (!allowGrace || jumped || dashing || canceled || stuck || contacts.grounded()) wallLeft=0;
+    else {
+        const int endWall=side(contacts);
+        if (endWall || wall) {
+            const auto& touch=endWall ? contacts : start.touch;
+            wallSide=endWall ? endWall : wall;
+            wallId=wallSide<0 ? touch.leftId : touch.rightId;
+            wallLeft=t.wallGrace;
+        } else if (wallLeft) --wallLeft;
+        if (!endWall && wallLeft && !reachable(box,wallSide,wallId,solids,1,t.wallReach)) wallLeft=0;
+    }
+    if (!wallLeft) { wallSide=0; wallId.clear(); }
     if (!jumped && !canceled) {
         if (in.jump && !dashed) {
             queued = t.buffer;

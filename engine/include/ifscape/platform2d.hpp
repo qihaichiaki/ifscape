@@ -44,6 +44,9 @@ struct PlatformTuning {
     double dashEnd = .35;
     int corner{};
     double inherit{};
+    // Both must be positive. A recent, still reachable side contact is required.
+    int wallGrace{};
+    double wallReach{};
 };
 struct Platformer {
     Bounds2D box;
@@ -55,6 +58,9 @@ struct Platformer {
     bool jumped{}, landed{}, dashed{}, canceled{}, stuck{};
     double correction{};
     std::string reason;
+    int wallLeft{}, wallSide{};
+    std::string wallId;
+    bool wallAssisted{};
     // Consume exactly one 1/60 s step. Reconstruct from a fresh box to retry.
     void step(const Controls2D& input, std::span<const Platform2D> solids,
               const PlatformTuning& tuning = {});

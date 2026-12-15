@@ -766,6 +766,53 @@ void platformTests() {
     check(player.vy==40 && player.contacts.rightId=="thin","controlled wall slide");
     player.step(press,wall,t);
     check(player.vx==-280 && player.vy==-500 && player.lockLeft==6 && player.face==-1,"wall rebound");
+    t.speed=60; t.airAccel=t.airBrake=3600;
+    player=Platformer{{42,0,8,8}};
+    player.step({.left=true},wall,t);
+    player.step(press,wall,t);
+    check(!player.jumped && !player.wallAssisted,"strict side contact by default");
+    t.wallReach=3; t.wallGrace=3;
+    player=Platformer{{42,0,8,8}};
+    player.step({.left=true},wall,t);
+    check(player.wallLeft==3 && player.wallId=="thin" && player.wallSide==1 && player.contacts.rightId.empty(),
+          "leaving a real wall arms grace without extending physical contacts");
+    auto detached=player;
+    for (int tick=1; tick<=4; ++tick) {
+        auto late=detached;
+        for (int n=1;n<tick;++n) late.step({},wall,t);
+        late.step(press,wall,t);
+        check(late.wallAssisted==(tick<=3) && late.jumped==(tick<=3),"inclusive wall grace boundary");
+        if (late.jumped) {
+            check(late.reason=="wall" && late.vx==-280 && late.wallLeft==0 && late.wallId.empty(),
+                  "assist launches from recorded side, consumed exactly once");
+            late.step(press,wall,t);
+            check(!late.jumped && !late.wallAssisted,"no repeated kick");
+        }
+    }
+    player=Platformer{{50.25,0,8,8}};
+    for (int i=0;i<3;++i) player.step({.right=true},wall,t);
+    auto beyond=player;
+    player.step(press,wall,t);
+    check(player.wallAssisted && player.vx==280,"left wall at reach limit");
+    beyond.box.x+=.01;
+    beyond.step(press,wall,t);
+    check(!beyond.jumped,"wall beyond reach");
+    player=Platformer{{41,0,8,8}};
+    player.step(press,wall,t);
+    check(!player.jumped,"proximity without prior contact is insufficient");
+    for (const auto& changed:std::vector<std::vector<Platform2D>>{
+         {{"other",{50,-50,.25,200}}}, {{"thin",{50,8,.25,200}}}, {{"thin",{50,-50,.25,200},0,0,true}},
+         {{"thin",{50,-50,.25,200}},{"intervening",{49.5,0,.25,200}}}}) {
+        auto invalid=detached;
+        invalid.step(press,changed,t);
+        check(!invalid.wallAssisted && !invalid.jumped,"no wall jump after lost or occluded support");
+    }
+    auto cleared=detached;
+    cleared.step({.cancelled=true},wall,t);
+    cleared.step(press,wall,t);
+    check(!cleared.jumped && cleared.wallLeft==0,"cancel clears wall history");
+    t.wallReach=16.1;
+    rejects([&] { detached.step(press,wall,t); },"bounded wall assist");
     t={}; t.dashSpeed=6000; t.dashSteps=2;
     player=Platformer{box};
     player.step({.right=true,.up=true,.dash=true},wall,t);
