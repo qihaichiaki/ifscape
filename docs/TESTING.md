@@ -6,6 +6,8 @@
 
 ## v0.4.0 二维实践与普通玩家
 
+两款外置工程的匹配版本、开局操作、关键时点和完整通关路线见[独立验收入口](REVIEW_040.md)。
+
 - 引擎自带 [Lua 小工程](PLATFORM_2D.md#验证)，含宽限边界、离墙、缓存冲刺、下穿、误落地和图集。原生核心用 `build skyway --tests`。用 [timing](CLI.md#比较按键时点)观察前后两步，用 [常速区间](CLI.md#常速检查一段回放)检查实际展示、声音请求和首次加载。
 - [平台动作模板](../templates/platformer/README.md)提供一份能调参的通关例子。双端分别跑 `python -B ifscape.py test templates/platformer -p windows` 和 `python -B ifscape.py test templates/platformer -p web`。两份外置工程另见[实践记录](BENCHMARKS.md#practice-040)。
 - 已有同版本的两套 `test --report` 时，可用 `python -B tests/paired_reports.py "$reports/windows/tests.json" "$reports/web/tests.json" --report "$reports/parity.json"` 一次核对全部用例、断言、资源释放、快照和末态。摘要文件与同名的 `-cases` 目录一起保留。对应版本、项目、平台与用例集合必须匹配，结果写入新文件。模拟采用 `compare --simulation` 的字段，数值零容差。脚本内容与构建身份须单独核对，图像、声音与实际帧间隔另验。
