@@ -62,6 +62,7 @@ def parser():
         "build": "Build the selected game and its runtime assets",
         "run": "Play a game interactively, or run a bounded script with --script or --frames",
         "inspect": "Read the game state at frame zero or after scripted input",
+        "timing": "Measure a key press a few ticks earlier and later in independent input-only trials",
         "test": "Execute a replay or all tests/*.json, with a fresh runtime per case",
         "screenshot": "Capture the actual framebuffer as a PNG",
         "benchmark": "Measure fixed updates or rendered frames after a warmup",
@@ -90,6 +91,20 @@ def parser():
             continue
         if name == "package":
             sub.add_argument("--dest", default=None, help="parent directory for local releases")
+            continue
+        if name == "timing":
+            sub.add_argument("--script", required=True, help="replay to take inputs from, or - for stdin")
+            sub.add_argument("--key", required=True, help="exact keyboard name, e.g. SPACE")
+            sub.add_argument("--press", type=_integer(1), default=1, help="which press of this key (1-based)")
+            sub.add_argument("--early", type=_integer(0, 12), default=2, help="how far to shift earlier, in ticks")
+            sub.add_argument("--late", type=_integer(0, 12), default=2, help="how far to shift later, in ticks")
+            sub.add_argument("--at", type=_integer(1), required=True, help="observe every variant after this tick")
+            sub.add_argument("--select", action="append", required=True, metavar="POINTER", help="field to compare")
+            sub.add_argument("--set", dest="settings", action="append", default=[], metavar="/config/KEY=JSON")
+            sub.add_argument("--report", help="output .json table of observations")
+            sub.add_argument("--out", help="also export replay inputs for each variant to this directory")
+            sub.add_argument("--timeout", type=_integer(1), default=120, help="timeout in seconds per trial")
+            sub.set_defaults(frames=None, seed=None, scene=None)
             continue
         if name == "run":
             sub.add_argument("--feedback", metavar="FILE", help="Open a local .iffeedback.json in the Windows development player")

@@ -19,6 +19,8 @@
 
 用 [二维小工程](PLATFORM_2D.md#复现一次没跳起来) 重放 `last.json` 和 `late.json`。给同一条 `inspect` 命令添加 [按步追踪](CLI.md#追踪一段操作) 参数 `--trace /state/jumpInput/pressed --trace /state/hero/grace --trace /state/hero/reason --trace /events`。第 4 步应只离开平台。第 7 步按下可消费最后一次宽限并发出 `takeoff`，晚一步则排队。若调整 `coyote`，用相同的纯输入片段复验，不覆盖原来的边界断言。
 
+用 [timing](CLI.md#比较按键时点)只移动某次按键，在同一步比较多条输入的起跳、命中或受击次数。先看 `rows` 的变化，再对临界两条用 [按步抓图](CLI.md#按步抓图与截取前段)和追踪定位。试验不执行原有断言，定稿要另跑原用例。
+
 通过 [常速区间](CLI.md#常速检查一段回放)把同一份录制用于节奏诊断。某一步的声音请求存在而屏幕上没有显示这一帧时，核对 `pace.longIntervals`、`unshownTicks` 和特效持续步数。另取同一输入抓单帧，区分渲染内容缺失、事件中断与两次展示之间已经结束的短反馈。
 
 ## 实施取舍

@@ -175,7 +175,10 @@ def dispatch(args, emit):
         if interactive and (args.report or args.out):
             raise Problem("usage", "Provide --frames or --script to run with --report or --out.")
     plan = None
-    if args.command not in ("build", "package") and not interactive:
+    if args.command == "timing":
+        from . import timing
+        plan = timing.plan(args, project)
+    elif args.command not in ("build", "package") and not interactive:
         plan = _plan(args, project, _scripts(args, project))
     tests = getattr(args, "tests", False)
     if args.no_build and args.jobs is not None:
@@ -195,7 +198,9 @@ def dispatch(args, emit):
         default = location("build") / "test-hosts" if args.test_host else location("dist") / f"v{VERSION}"
         dest = Path(args.dest).expanduser() if args.dest else default
         return package(project, args.platform, binary, dest, dev=args.dev, test_host=args.test_host)
-    if interactive:
+    if args.command == "timing":
+        result = timing.measure(args, project, binary, plan)
+    elif interactive:
         result = _interactive(args, project, binary, emit)
     else:
         result = _automate(args, project, binary, plan)

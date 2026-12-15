@@ -51,6 +51,7 @@ python ifscape.py test "D:\games\灯塔 01" --platform web --json
 | `build` | 构建可运行目录。仅 Windows 支持 `--tests` 一并执行引擎核心测试 |
 | `run` | 进入交互游戏。Windows 默认等待游戏退出，`--detach` 返回进程号。带 `--script` 或 `--frames` 时执行有限步回放后退出 |
 | `inspect` | 输出状态 `final`。使用可重复的 `--select` 仅返回指定字段 `selected` |
+| `timing` | [比较按键时点](#比较按键时点)。从一条回放提取输入，把一次按键提前或推后，在相同的模拟步上观察差异 |
 | `test` | 按文件名排序逐个执行 `tests/*.json`，每个用例使用独立进程或新浏览器。`--script` 只运行指定文件 |
 | `screenshot` | 在回放和附加帧完成后读取渲染结果。`--out` 可为 PNG 路径或目录，`--name` 指定目录内的文件主名 |
 | `benchmark` | 默认预热 60 帧后计时 600 帧。用 `--render` 测渲染路径，用 `--warmup` 与 `--frames` 调整采样 |
@@ -131,6 +132,22 @@ python -B ifscape.py inspect $game --script last.json --trace /state/hero/grace 
 - `--trace-start`、`--trace-end` 均含端点。`--trace-every N` 从起点每 N 步采样，可能跳过短事件。`--trace-all` 保留所有样本。最多 32 个不同路径，每个最多 1024 个 UTF-8 字节。默认 2048 行，`--trace-limit` 最多 8192 行，另有约 4 MiB 行数据上限。超限后 `truncated=true`、`firstOmitted` 标出第一处遗漏，模拟照常完成。`ticks` 统计模拟总步数，`sampled` 统计实际采样数。
 - `--track-audio` 另列 `audioEvents`、`audioOverflow`。它记录发声请求，含第 0 步的启动事件，独立于采样范围。声音是否真正播放仍需检查输出。以上任一诊断开启时默认省略终端的 `final`，可并用 `--select` 查看末态。完整 `inspect` 报告仍含末态。
 - 比较两次追踪可用 `compare A.json B.json --raw --select /trace`。先核对未截断、范围与路径一致。变化行数量不同时可改用 `--trace-all` 缩小区间。测速另跑 `benchmark`，禁止将其混入字段追踪。
+
+## 比较按键时点
+
+想知道「再晚一步还跳得起来吗」，可以让同一次按键在前后几步分别发生。下面五个试验各用一次新会话，观察时刻固定在第 9 步。第二条命令只改一次宽限设置。原始录制和工程保持原样。
+
+```powershell
+$probe = (Resolve-Path tests/platform2d).Path
+python -B ifscape.py timing "$probe" --script last.json --key SPACE --at 9 --select /state/jumps --select /state/firedAt --report "$reports/edge.json" --out "$reports/variants" --json
+python -B ifscape.py timing "$probe" --script last.json --key SPACE --at 9 --set /config/coyote=4 --select /state/jumps --select /state/firedAt --report "$reports/wider.json" --json
+python -B ifscape.py inspect "$probe" --script "$reports/variants/press-00008.json" --trace /state/hero/reason --trace /state/hero/grace --json
+```
+
+- `--key` 与录制中的键名严格匹配。`--press 1` 表示第一次按下，`--early 2 --late 2` 是默认范围，每侧 0～12 步。按下与配对的松开一起移动，保留按住时长。其他键鼠输入保持在原步，同步事件保持原顺序。不能早于第 1 步，不能与同键相邻动作重叠。
+- `--at N` 在第 N 步之后观察，必须包括最晚的按下。超过原录制末尾时保持最后的输入状态继续模拟。到此为止还没松开则 `releasedAt=null`。每个字段通过 `--select` 指定，最多 32 个，缺项记为 `missing`。所有试验都找不到某个字段时列入 `neverFound` 并返回失败。
+- 仅取开头一段连续的 `key/tap/mouse/advance/step` 输入。重置、清键、暂停、写状态、换场、重载或基准操作在观察步之前出现会报错。可用 `--set /config/...` 在开始后改参数。需要设置中途状态的案例请单独用 `inspect`。
+- 输出标明 `observationOnly=true`。原脚本中的断言、截图与快照在试验中略过，数量见 `ignoredCommands`。`ok` 表示观测完成。验收原路线另用 `test`。可选的 `--out` 会导出各时点的输入片段供再次追踪、抓帧或常速播放，文件名里的数字是按下步数。请使用新目录，已有同名片段会保留并报错。
 
 ## 按步抓图与截取前段
 
