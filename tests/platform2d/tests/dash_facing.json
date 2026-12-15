@@ -1,0 +1,32 @@
+{
+  "steps": [
+    {"op":"set","path":"/config/wallJump","value":120},
+    {"op":"set","path":"/config/wallLock","value":7},
+    {"op":"set","path":"/config/dashSpeed","value":180},
+    {"op":"set","path":"/config/dashSteps","value":3},
+    {"op":"set","path":"/config/dashBuffer","value":2},
+    {"op":"set","path":"/state/platforms","value":[{"id":"post","x":32,"y":59,"w":22,"h":42}]},
+    {"op":"key","key":"SPACE","down":true},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/hero/reason","eq":"wall"},
+    {"op":"assert","path":"/state/hero/face","eq":-1},
+    {"op":"assert","path":"/state/hero/lockLeft","eq":7},
+    {"op":"key","key":"RIGHT","down":true},
+    {"op":"key","key":"X","down":true},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/hero/vx","eq":180},
+    {"op":"assert","path":"/state/hero/face","eq":1},
+    {"op":"assert","path":"/state/hero/lockLeft","eq":0},
+    {"op":"key","key":"RIGHT","down":false},
+    {"op":"key","key":"X","down":false},
+    {"op":"set","path":"/state/hero/dashReady","value":true},
+    {"op":"advance","frames":1},
+    {"op":"key","key":"X","down":true},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/hero/queuedDashX","eq":1},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/hero/dashBuffered","eq":true},
+    {"op":"assert","path":"/state/hero/vx","eq":180},
+    {"op":"assert","path":"/state/hero/face","eq":1}
+  ]
+}

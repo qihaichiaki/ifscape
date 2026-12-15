@@ -19,13 +19,20 @@ struct Platform2D {
 struct Contacts2D {
     std::string floorId, leftId, rightId, ceilingId;
     bool oneWayFloor{};         // every supporting top face is one-way
+    // One-way tops crossed from below and exactly flush at step end.
+    // They do not provide support at the start of the next step.
+    std::vector<std::string> passing;
     bool grounded() const { return !floorId.empty(); }
+};
+struct Impacts2D {
+    std::string floorId, leftId, rightId, ceilingId; // first block on each side during the sweep
 };
 struct Motion2D {
     Bounds2D box;
     Contacts2D contacts;       // touching at rest after the move
     bool blockedX{}, blockedY{}, stuck{};
     double correction{};      // signed horizontal jump correction
+    Impacts2D hits;
 };
 // Sweep relative to moving solids. dx,dy are displacements, including any
 // desired carry. This low-level query does not add gravity or carry.
@@ -69,6 +76,7 @@ struct Platformer {
     bool dashBuffered{};
     bool dropped{};
     std::string dropId;
+    Impacts2D hits;
     // Consume exactly one 1/60 s step. Reconstruct from a fresh box to retry.
     void step(const Controls2D& input, std::span<const Platform2D> solids,
               const PlatformTuning& tuning = {});

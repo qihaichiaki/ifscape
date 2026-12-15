@@ -58,6 +58,10 @@ return {
 
 结果含新矩形、最终接触 `grounded/left/right/ceiling`、`floorId/leftId/rightId/ceilingId`（无则空串）和沿途受阻 `blockedX/blockedY`。单点擦角不算支撑。相同表面按 ID 取稳定结果。`stuck` 表示最终有实体重叠或多重挤压超过求解上限。出生点应留空，遇挤压由项目决定退回或重试。适用于小型场景的平移矩形，逐个检测。未处理旋转、斜坡、动态刚体互推，不改已有 Box2D 行为。
 
+两个移动接口都可读本步各方向首次阻挡的 `hitFloorId/hitCeilingId/hitLeftId/hitRightId`。没有阻挡时对应字段省略，C++ 读 `hits.floorId` 等空字符串。滑过矮墙后可能仍有 `hitRightId`，最终的 `rightId` 已为空。缓存跳跃在落地步立即触发时可查 `hitFloorId`。上升台顶住脚不会触发顶头擦角修正。
+
+相对平台从下方穿出并且刚好平齐时，`passing` 记录这些单向台的 ID，平时省略。下一步开始时它们不给角色跳跃、恢复冲刺或带动角色，但本步运动仍会扫过它们。平台掉头时能立即接住角色。保留控制器返回的完整状态，见[交错升降台](../tests/platform2d/tests/lift_boundary.json)。
+
 `p=ctx.platformer(p,a,solids[,tuning])` 在同一求解器上增加角色规则。初始传矩形和可选 `vx,vy,face`，之后将返回值整体传回。自有字段放在外层。读取 `left/right/up/down` 的按住，`jump` 的按下及按住，`dash` 的按下，缺项视为未按。支持参数如下。
 
 | 参数及默认值 | 用途 |
@@ -75,6 +79,8 @@ return {
 返回矩形、速度、朝向 `face`（±1）、最终接触及 ID、`stuck`、带符号 `correction`、本步 `jumped/landed/dashed/canceled`、`grace/queued/dashLeft/lockLeft` 剩余步数、`dashReady/cutting`。无新决策时 `reason="none"`。起跳来源为 `ground/grace/wall/buffer`，其他包括 `queued/expired/no_support/dash/dash_locked/canceled`。用 `ctx.frame` 记录输入和消费步，可用 `ctx.post` 附对象标识。C++ 直接使用 `Platformer::step`、`move2D`、`Platform2D` 和 `PlatformTuning`。
 
 若启用离墙宽限，必须实际贴过同一面墙。检查起跳步开始时的间距、垂直交叠和中间有无其他障碍。单向平台、仅靠近但没贴过的墙、消失或改 ID 的墙不能提供宽限。仅对蹬离起效，滑墙仍要真实接触。观察 `wallId,wallSide,wallLeft` 可知最近可用墙、方向（左 −1、右 1）与剩余步数。成功时 `reason="wall"`，靠宽限触发的那一步另有 `wallAssisted=true`。起跳、冲刺、着地或取消清除历史。参见[两像素间隙、最后一步](../tests/platform2d/tests/wall.json)。
+
+冲刺会解除蹬墙锁定。有水平分量时立即按冲刺方向更新朝向，纯竖直冲刺保留原朝向。参见[墙跳后反向冲刺及无方向接力](../tests/platform2d/tests/dash_facing.json)。
 
 如果拾取物在冲刺中恢复次数，由游戏在返回的角色上设置 `dashReady=true`。启用 `dashBuffer` 后，尚在上一段冲刺时可缓存一次这之后的按下。`reason="dash_queued"` 时记下按键方向或缺省朝向 `queuedDashX/Y`，`dashQueued` 表示剩余步数。到期前第一个可执行步自动使用原方向，`dashBuffered` 仅此步为真。新鲜按下优先。清除输入、失去次数或重试会丢弃缓存，过期报告 `dash_expired`。没有次数时按下仍报告 `dash_locked`，无法借用将来的补充。见[模拟恢复次数的边界用例](../tests/platform2d/tests/dash_buffer.json)。
 

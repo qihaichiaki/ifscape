@@ -1,0 +1,35 @@
+{
+  "steps": [
+    {"op":"set","path":"/config/corner","value":5},
+    {"op":"set","path":"/state/platforms","value":[{"id":"raft","x":31,"y":58,"w":48,"h":6,"dy":-2,"oneWay":true}]},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/hero/x","eq":24},
+    {"op":"assert","path":"/state/hero/y","eq":46},
+    {"op":"assert","path":"/state/hero/grounded","eq":true},
+    {"op":"assert","path":"/state/hero/correction","eq":0},
+    {"op":"assert","path":"/state/hero/hitFloorId","eq":"raft"},
+
+    {"op":"reset"},
+    {"op":"set","path":"/config/gravity","value":0},
+    {"op":"set","path":"/state/hero/vy","value":240},
+    {"op":"set","path":"/state/hero/dashReady","value":false},
+    {"op":"set","path":"/state/platforms","value":[{"id":"falling","x":0,"y":64,"w":100,"h":6,"dy":5,"oneWay":true}]},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/hero/y","eq":52},
+    {"op":"assert","path":"/state/hero/grounded","eq":false},
+    {"op":"assert","path":"/state/hero/passing/0","eq":"falling"},
+    {"op":"set","path":"/state/platforms/0/y","value":69},
+    {"op":"key","key":"SPACE","down":true},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/hero/reason","eq":"queued"},
+    {"op":"assert","path":"/state/hero/y","eq":56},
+    {"op":"assert","path":"/state/hero/dashReady","eq":false},
+    {"op":"assert","path":"/state/hero/grace","eq":0},
+    {"op":"set","path":"/state/platforms/0/dy","value":0},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/hero/reason","eq":"buffer"},
+    {"op":"assert","path":"/state/hero/hitFloorId","eq":"falling"},
+    {"op":"assert","path":"/state/hero/y","eq":57},
+    {"op":"assert","path":"/state/hero/dashReady","eq":true}
+  ]
+}

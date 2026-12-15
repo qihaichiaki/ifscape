@@ -43,13 +43,14 @@ struct Support {
 };
 // Classify the final surfaces separately from impacts. Touching one corner
 // never grounds a character. Stable IDs settle ties at a platform seam.
-Support probe(Bounds2D b, Solids solids, double time, std::optional<double> approachY = {}) {
+using Passing = std::span<const std::string>;
+bool crossed(Passing tops,const std::string& id) {
+    return std::find(tops.begin(),tops.end(),id)!=tops.end();
+}
+Support probe(Bounds2D b, Solids solids, double time, std::optional<double> approachY = {}, Passing passing = {}) {
     Support p;
     bool solidFloor=false;
     for (const auto& s : solids) {
-        // The last segment can end exactly flush while passing up through a
-        // one-way top. Compare in platform space, even on a descending lift.
-        if (s.oneWay && approachY && *approachY < s.dy-eps) continue;
         const auto r = at(s,time);
         const bool alongX = overlap(b.x,b.w,r.x,r.w);
         const bool alongY = overlap(b.y,b.h,r.y,r.h);
@@ -59,6 +60,13 @@ Support probe(Bounds2D b, Solids solids, double time, std::optional<double> appr
             return true;
         };
         if (alongX && std::abs(b.y+b.h-r.y)<=eps) {
+            // Remember the crossed top only at this exact boundary. The
+            // next sweep may still land on it, e.g. when a lift reverses.
+            if (s.oneWay && approachY && *approachY < s.dy-eps) {
+                p.touch.passing.push_back(s.id);
+                continue;
+            }
+            if (s.oneWay && crossed(passing,s.id)) continue;
             if (!s.oneWay) solidFloor=true;
             if (face(p.touch.floorId, b.y+b.h-r.y)) p.floor = &s;
         }
@@ -70,6 +78,7 @@ Support probe(Bounds2D b, Solids solids, double time, std::optional<double> appr
         }
         if (alongX && alongY) p.stuck = true;
     }
+    if (p.touch.passing.size()>1) std::sort(p.touch.passing.begin(),p.touch.passing.end());
     p.touch.oneWayFloor=p.floor && !solidFloor;
     return p;
 }
@@ -121,18 +130,22 @@ Motion2D sweep(Bounds2D box, double dx, double dy, Solids solids) {
         const auto& s = *hit.solid;
         const auto r = at(s,time);
         if (hit.horizontal) {
+            auto& id=dx>s.dx?m.hits.rightId:m.hits.leftId;
+            if (id.empty()) id=s.id;
             box.x = dx>s.dx ? r.x-box.w : r.x+r.w;
             dx = s.dx;
             m.blockedX = true;
         } else {
+            auto& id=dy>s.dy?m.hits.floorId:m.hits.ceilingId;
+            if (id.empty()) id=s.id;
             box.y = dy>s.dy ? r.y-box.h : r.y+r.h;
             dy = s.dy;
             m.blockedY = true;
         }
     }
-    const auto p = probe(box,solids,1,approachY);
+    auto p = probe(box,solids,1,approachY);
     m.box = box;
-    m.contacts = p.touch;
+    m.contacts = std::move(p.touch);
     m.stuck = p.stuck || time<1;
     return m;
 }
@@ -141,7 +154,7 @@ Motion2D sweep(Bounds2D box, double dx, double dy, Solids solids) {
 // path at the START of the step too, so correction cannot skip a thin wall.
 Motion2D corrected(Bounds2D box, double dx, double dy, Solids solids, int pixels) {
     const auto direct = sweep(box,dx,dy,solids);
-    if (!pixels || dy>=0 || !direct.blockedY || direct.stuck) return direct;
+    if (!pixels || dy>=0 || direct.hits.ceilingId.empty() || direct.stuck) return direct;
     for (int k=1; k<=pixels; ++k) {
         const int preferred = dx<0 ? -k : k;
         for (int offset : {preferred,-preferred}) {
@@ -224,7 +237,7 @@ void Platformer::step(const Controls2D& controls, Solids solids, const PlatformT
     canceled = controls.cancelled;
     const auto in = canceled ? Controls2D{} : controls;
     const int x = int(in.right)-int(in.left), y = int(in.down)-int(in.up);
-    const auto start = probe(box,solids,0);
+    const auto start = probe(box,solids,0,{},contacts.passing);
     const auto* floor = vy>=0 ? start.floor : nullptr;
     const int wall=side(start.touch);
     const bool allowGrace=t.wallGrace>0 && t.wallReach>0 && t.wallJump>0;
@@ -246,7 +259,7 @@ void Platformer::step(const Controls2D& controls, Solids solids, const PlatformT
         const double scale=t.dashSpeed*(ax && ay ? .7071067811865476 : 1.0);
         vx=ax*scale;
         vy=ay*scale;
-        if (dashBuffered && ax) face=ax;
+        if (ax) face=ax;
         clearDash();
         dashLeft = t.dashSteps;
         dashed = true;
@@ -276,7 +289,8 @@ void Platformer::step(const Controls2D& controls, Solids solids, const PlatformT
         retained.reserve(solids.size());
         for (const auto& s:solids) {
             const auto r=at(s,0);
-            if (s.oneWay && std::abs(box.y+box.h-r.y)<=eps && overlap(box.x,box.w,r.x,r.w))
+            if (s.oneWay && std::abs(box.y+box.h-r.y)<=eps && overlap(box.x,box.w,r.x,r.w) &&
+                !crossed(contacts.passing,s.id))
                 descent=std::max(descent,s.dy);
             else retained.push_back(s);
         }
@@ -337,7 +351,8 @@ void Platformer::step(const Controls2D& controls, Solids solids, const PlatformT
     const double dy = vy/hz + (carry ? floor->dy : descent);
     auto m = corrected(box,dx,dy,solids,t.corner);
     box = m.box;
-    contacts = m.contacts;
+    contacts = std::move(m.contacts);
+    hits = std::move(m.hits);
     correction = m.correction;
     stuck = m.stuck;
     if (m.blockedX) vx = 0;

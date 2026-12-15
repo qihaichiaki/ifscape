@@ -798,15 +798,18 @@ void platformTests() {
     const std::vector<Platform2D> wall{{"thin",{50,-50,.25,200}}};
     auto m=move2D(box,150,31,wall);
     check(m.box.x==42 && m.box.y==31 && m.blockedX && !m.blockedY && !m.stuck,"sweep and slide");
+    check(m.hits.rightId=="thin" && m.hits.leftId.empty(),"rightward sweep hit");
     check(m.contacts.rightId=="thin" && !m.contacts.grounded(),"side contact is not support");
     m=move2D({80,0,8,8},-100,0,wall);
     check(m.box.x==50.25 && m.contacts.leftId=="thin","sweep left");
+    check(m.hits.leftId=="thin","leftward sweep hit");
     m=move2D({42,150,8,8},0,0,wall);
     check(!m.contacts.grounded() && m.contacts.rightId.empty(),"point contact is not a surface");
     // An axis-at-a-time teleport would pass straight through this obstacle.
     const std::vector<Platform2D> post{{"post",{30,25,1,12}}};
     m=move2D(box,100,100,post);
     check(m.blockedX && m.box.x==22 && m.box.y==100 && m.contacts.rightId.empty(),"diagonal crossing");
+    check(m.hits.rightId==post[0].id,"impact survives sliding beyond the obstacle");
     const std::vector<Platform2D> gap{{"right",{20,16,40,5}},{"left",{-20,16,40,5}}};
     m=move2D({12,8,8,8},15,2,gap);
     check(m.box.x==27 && m.box.y==8 && m.contacts.floorId=="right" && !m.blockedX,"tile seam");
@@ -820,6 +823,31 @@ void platformTests() {
         {"a",{-15,12,60,1},8,5,true},{"b",{-15,12,60,1},2,0,true}};
     m=move2D(box,0,4,crossing);
     check(m.blockedY && m.contacts.floorId=="b","only the blocking top participates at a crossing");
+    check(m.hits.floorId=="b" && m.contacts.passing==std::vector<std::string>{"a"},"distinguish crossed lift");
+    {
+        Platformer p{box};
+        p.vy=240;
+        p.dashReady=false;
+        p.step({},sinking,{.gravity=0});
+        auto jump=p;
+        const std::vector<Platform2D> lower{{"lift",{-15,17,60,1},0,5,true}};
+        p.step({},lower,{.gravity=0});
+        check(!p.contacts.grounded() && p.box.y==8 && !p.dashReady && !p.grace,"no recapture while passing");
+        jump.step({.jump=true,.jumpHeld=true},lower,{.gravity=0});
+        check(!jump.jumped && !jump.dashReady && jump.reason=="queued","no jump from a receding top");
+        auto reverse=Platformer{box};
+        reverse.vy=240;
+        reverse.step({},sinking,{.gravity=0});
+        reverse.step({},std::vector<Platform2D>{{"lift",{-15,10,60,1},0,-2,true}},{.gravity=0});
+        check(reverse.landed && reverse.box.y==2 && reverse.hits.floorId=="lift","reversing lift can catch immediately");
+        auto rider=Platformer{box};
+        rider.vy=240;
+        rider.step({},crossing,{.gravity=0});
+        const std::vector<Platform2D> separate{
+            {"a",{-7,17,60,1},8,5,true},{"b",{-13,12,60,1},2,0,true}};
+        rider.step({.jump=true,.jumpHeld=true},separate,{.gravity=0,.inherit=.5});
+        check(rider.jumped && rider.vx==60,"inherit the actual support after overlapping a receding top");
+    }
     {
         Platformer p{box};
         p.vy=240;
@@ -833,6 +861,15 @@ void platformTests() {
     m=move2D(box,0,0,rising);
     check(m.box.y==-18 && m.contacts.floorId=="lift","relative sweep from a moving platform");
     const std::vector<Platform2D> moving{{"lift",{4,6,30,2},4,-2}};
+    {
+        Platformer rider{{0,0,30,36}};
+        const std::vector<Platform2D> raft{{"raft",{29,34,120,6},0,-2,true}};
+        rider.step({},raft,{.gravity=1920,.corner=5});
+        check(rider.box.x==0 && rider.box.y==-2 && rider.contacts.grounded() && rider.correction==0 &&
+              rider.hits.floorId=="raft" && rider.hits.ceilingId.empty(),"rising support is not a ceiling");
+        auto ceiling=move2D(box,0,-8,std::vector<Platform2D>{{"roof",{0,-7,20,4}}});
+        check(ceiling.hits.ceilingId=="roof" && ceiling.hits.floorId.empty(),"hit roof from below");
+    }
     {
         PlatformTuning options;
         const Controls2D press{.jump=true,.jumpHeld=true,.drop=true};

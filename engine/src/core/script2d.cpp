@@ -43,11 +43,17 @@ std::vector<Platform2D> platforms(const Json& j) {
     }
     return result;
 }
-Json motion(Bounds2D b, const Contacts2D& c, bool stuck, double correction) {
-    return {{"x",b.x},{"y",b.y},{"w",b.w},{"h",b.h},{"grounded",c.grounded()},
+Json motion(Bounds2D b, const Contacts2D& c, const Impacts2D& hits, bool stuck, double correction) {
+    Json out={{"x",b.x},{"y",b.y},{"w",b.w},{"h",b.h},{"grounded",c.grounded()},
             {"left",!c.leftId.empty()},{"right",!c.rightId.empty()},{"ceiling",!c.ceilingId.empty()},
             {"floorId",c.floorId},{"leftId",c.leftId},{"rightId",c.rightId},{"ceilingId",c.ceilingId},
             {"oneWayFloor",c.oneWayFloor},{"stuck",stuck},{"correction",correction}};
+    if (!hits.leftId.empty()) out["hitLeftId"]=hits.leftId;
+    if (!hits.rightId.empty()) out["hitRightId"]=hits.rightId;
+    if (!hits.floorId.empty()) out["hitFloorId"]=hits.floorId;
+    if (!hits.ceilingId.empty()) out["hitCeilingId"]=hits.ceilingId;
+    if (!c.passing.empty()) out["passing"]=c.passing;
+    return out;
 }
 PlatformTuning tuning(const Json& j) {
     fields(j,"platformer tuning",{"speed","accel","brake","airAccel","airBrake","gravity","fall",
@@ -95,7 +101,7 @@ Json actions(const Input& input, const Json& bindings, bool cancel) {
 }
 Json move(const Json& body,double dx,double dy,const Json& solids) {
     auto m=move2D(bounds(body),dx,dy,platforms(solids));
-    auto value=motion(m.box,m.contacts,m.stuck,m.correction);
+    auto value=motion(m.box,m.contacts,m.hits,m.stuck,m.correction);
     value.update({{"blockedX",m.blockedX},{"blockedY",m.blockedY}});
     return value;
 }
@@ -123,8 +129,12 @@ Json platformer(const Json& state,const Json& actions,const Json& solids,const J
     p.wallId=state.value("wallId","");
     p.dashReady=state.value("dashReady",true);
     p.cutting=state.value("cutting",false);
+    if (state.contains("passing")) {
+        list(state.at("passing"),"passing");
+        for (const auto& id:state.at("passing")) p.contacts.passing.push_back(id.get<std::string>());
+    }
     p.step(in,platforms(solids),tuning(options));
-    auto out=motion(p.box,p.contacts,p.stuck,p.correction);
+    auto out=motion(p.box,p.contacts,p.hits,p.stuck,p.correction);
     out.update({{"vx",p.vx},{"vy",p.vy},{"face",p.face},{"grace",p.grace},{"queued",p.queued},
                 {"dashLeft",p.dashLeft},{"lockLeft",p.lockLeft},{"dashReady",p.dashReady},
                 {"dashQueued",p.dashQueued},{"queuedDashX",p.queuedDashX},{"queuedDashY",p.queuedDashY},

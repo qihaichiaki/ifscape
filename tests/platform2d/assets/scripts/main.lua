@@ -24,7 +24,7 @@ return {
         local a=c.actions(keys)
         a.drop={pressed=a.down.held and a.jump.pressed}
         s.jumpInput=a.jump
-        local p=c.platformer(s.hero,a,terrain,c.config)
+        local p=c.platformer(s.hero,a,s.platforms or terrain,c.config)
         s.hero=p
         if a.jump.pressed then s.pressedAt=c.frame end
         if p.jumped then
