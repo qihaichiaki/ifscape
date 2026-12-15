@@ -13,8 +13,10 @@ public:
     void preload(const std::string& file);
     void play(const std::string& file,float volume=1,float pan=0) override;
     void spatial(const std::string& file,Vec3 source,Vec3 listener,float volume=1,float range=18) override;
-    void music(const std::string& file,float volume=.5f,bool loop=true) override;
-    void stopMusic() override;
+    void music(const std::string& file,float volume=.5f,bool loop=true) override { music(file,volume,loop,0); }
+    void stopMusic() override { stopMusic(0); }
+    void music(const std::string& file,float volume,bool loop,float fadeSeconds) override;
+    void stopMusic(float fadeSeconds) override;
     void volume(float master) override;
     bool activate(bool silentMonitor=false);
     void transferDevice(Sound& previous);
@@ -48,12 +50,22 @@ private:
         size_t cursor{};
         float left{}, right{};
         bool loop{};
+        float envelopeStart{1};
+        uint32_t duration{}, elapsed{};
+        bool outgoing{};
+        float envelope() const {
+            if (!duration) return 1;
+            const float to=outgoing ? 0.f : 1.f;
+            return envelopeStart+(to-envelopeStart)*(float(elapsed)/duration);
+        }
     };
+    void retireMusic(uint32_t frames);
     Assets& assets_;
     std::map<std::string,Clip> clips_;
     std::unique_ptr<Device> output_;
     std::array<Voice,32> effects_{};
     Voice music_{};
+    std::array<Voice,2> tails_{};
     std::string song_;
     float master_ = 1;
     size_t next_ = 0, decodedBytes_ = 0;

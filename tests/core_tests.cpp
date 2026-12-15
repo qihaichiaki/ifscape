@@ -216,6 +216,31 @@ void assetTests() {
         float data[16]{};
         audio.mix(data,8);
         check(data[0]>.2f && data[0]==data[8] && data[2]<-.2f,"PCM loop and gain");
+        const float sample=data[0],fade=4.f/Sound::rate;
+        audio.music("ping.wav",.5f,true,fade);
+        audio.mix(data,8);
+        check(data[0]==sample && data[4]==sample*.75f && data[8]==sample*.5f && data[12]==sample*.5f,
+              "crossfade preserves outgoing phase and reaches new gain after four samples");
+        audio.stopMusic(fade); audio.mix(data,8);
+        check(data[0]==sample*.5f && data[4]==sample*.25f && data[8]==0 && data[12]==0,
+              "fading stop retires the loop");
+        audio.music("ping.wav",1,true,fade);
+        audio.mix(data,2);
+        check(data[0]==0 && data[2]==-sample*.25f,"fade-in starts at silence");
+        audio.stopMusic(fade);
+        audio.mix(data,8);
+        check(data[0]==sample*.5f && data[4]==sample*.25f && data[8]==0,
+              "interrupted fade begins at the actual gain");
+        audio.music("ping.wav",1,true,fade);
+        audio.mix(data,2);
+        audio.music("ping.wav",1,true,fade);
+        audio.mix(data,2);
+        audio.music("ping.wav",1,true,fade);
+        audio.stopMusic(); audio.mix(data,8);
+        check(std::all_of(std::begin(data),std::end(data),[](float v){return v==0;}),
+              "an immediate stop cancels earlier fades");
+        rejects([&]{ audio.music("ping.wav",1,true,-.01f); },"reject negative music ramp");
+        rejects([&]{ audio.stopMusic(61); },"reject excessively long music ramp");
         audio.stopMusic(); audio.spatial("ping.wav",{.5f,0,0},{0,0,0},1,1);
         audio.mix(data,8);
         check(data[1]>data[0] && data[8]==0,"spatial playback and stop");

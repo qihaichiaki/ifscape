@@ -11,6 +11,10 @@ namespace ifscape {
 namespace {
 size_t livePcm{};
 float clamp(float x) { return std::clamp(x,0.f,1.f); }
+uint32_t fadeFrames(float seconds) {
+    if (!(seconds>=0 && seconds<=60)) throw std::invalid_argument("music fade must be 0..60 seconds");
+    return uint32_t(std::round(double(seconds)*Sound::rate));
+}
 #ifdef __EMSCRIPTEN__
 // Web Audio schedules whole clips independently of browser rendering cadence.
 // Clip keys are stable map node addresses until this Sound instance is destroyed.
@@ -23,7 +27,7 @@ EM_JS(int, audioOpen, (uintptr_t id), {
         if (!Module.mixers.has(id)) {
             const gain = ctx.createGain();
             gain.connect(ctx.destination);
-            Module.mixers.set(id, {gain:gain, clips:new Map(), song:null, active:new Set()});
+            Module.mixers.set(id, {gain:gain, clips:new Map(), song:null, active:new Set(), music:new Set()});
         }
         return 1;
     } catch (e) { console.warn("Web Audio",e); return 0; }
@@ -37,12 +41,30 @@ EM_JS(void, audioClose, (uintptr_t id), {
 EM_JS(void, audioVolume, (uintptr_t id, float volume), {
     Module.mixers.get(id).gain.gain.value = volume;
 });
-EM_JS(void, audioStopMusic, (uintptr_t id), {
+EM_JS(void, audioStopMusic, (uintptr_t id, float fade), {
     const m = Module.mixers.get(id);
-    if (m.song) { m.song.stop(); m.song = null; }
+    if (!fade) {
+        for (const s of m.music) { s.stop(); m.active.delete(s); }
+        m.music.clear();
+    } else if (m.song) {
+        const now = Module.audioContext.currentTime;
+        const g = m.song.ifscapeGain;
+        const current = g.value;
+        g.cancelScheduledValues(now);
+        g.setValueAtTime(current,now);
+        g.linearRampToValueAtTime(0,now+fade);
+        m.song.stop(now+fade);
+        if (m.music.size>2) {
+            const oldest = m.music.values().next().value;
+            oldest.stop();
+            m.music.delete(oldest);
+            m.active.delete(oldest);
+        }
+    }
+    m.song = null;
 });
 EM_JS(void, audioStart, (uintptr_t id, const float* pcm, int frames, int rate,
-                        float gain, float pan, int song, int loop), {
+                        float gain, float pan, int song, int loop, float fade), {
     const m = Module.mixers.get(id);
     const ctx = Module.audioContext;
     let buffer = m.clips.get(pcm);
@@ -58,16 +80,27 @@ EM_JS(void, audioStart, (uintptr_t id, const float* pcm, int frames, int rate,
     const source = ctx.createBufferSource();
     const volume = ctx.createGain();
     const panner = ctx.createStereoPanner();
-    volume.gain.value = gain;
+    // A second transition can arrive before Web Audio renders a quantum.
+    // Its outgoing level must not jump to the destination of this ramp.
+    volume.gain.value = fade ? 0 : gain;
     panner.pan.value = pan;
     source.buffer = buffer;
     source.loop = !!loop;
-    if (song) { if (m.song) m.song.stop(); m.song = source; }
-    if (m.active.size>=32 && !song) {
-        for (const s of m.active) { if (s!==m.song) { s.stop(); m.active.delete(s); break; } }
+    if (song) {
+        m.song = source;
+        m.music.add(source);
+        source.ifscapeGain = volume.gain;
+        if (fade) {
+            const now = ctx.currentTime;
+            volume.gain.setValueAtTime(0,now);
+            volume.gain.linearRampToValueAtTime(gain,now+fade);
+        }
+    }
+    if (m.active.size-m.music.size>=32 && !song) {
+        for (const s of m.active) { if (!m.music.has(s)) { s.stop(); m.active.delete(s); break; } }
     }
     m.active.add(source);
-    source.onended = () => { m.active.delete(source); if (m.song===source) m.song=null; };
+    source.onended = () => { m.active.delete(source); m.music.delete(source); if (m.song===source) m.song=null; };
     source.connect(volume).connect(panner).connect(m.gain);
     source.start();
 });
@@ -143,7 +176,8 @@ bool Sound::activate(bool silentMonitor) {
     audioVolume(id,master_);
     if (music_.clip) {
         const auto& clip = *music_.clip;
-        audioStart(id,clip.pcm.get(),int(clip.samples/2),rate,music_.left,0,1,music_.loop);
+        audioStart(id,clip.pcm.get(),int(clip.samples/2),rate,music_.left,0,1,music_.loop,
+                   float(music_.duration)/rate);
     }
 #else
     if (output_) return true;
@@ -171,7 +205,7 @@ void Sound::play(const std::string& file,float gain,float pan) {
     if (trace) trace->push({{"kind","play"},{"file",file},{"gain",gain},{"pan",pan}});
 #endif
 #ifdef __EMSCRIPTEN__
-    if (output_) audioStart(output_->id,clip.pcm.get(),int(clip.samples/2),rate,gain,pan,0,0);
+    if (output_) audioStart(output_->id,clip.pcm.get(),int(clip.samples/2),rate,gain,pan,0,0,0);
 #endif
     const std::lock_guard guard(lock_);
     effects_[next_++ % effects_.size()] = {&clip,0,gain*clamp(1-pan),gain*clamp(1+pan),false};
@@ -181,29 +215,59 @@ void Sound::spatial(const std::string& file,Vec3 source,Vec3 listener,float gain
     const float radius = std::max(.001f,range);
     play(file,gain*clamp(1-glm::length(delta)/radius),delta.x/radius);
 }
-void Sound::music(const std::string& file,float gain,bool loop) {
+void Sound::retireMusic(uint32_t frames) {
+    // At most two older tracks may be audible during rapid room changes.
+    // Start a new ramp at the current sample gain, even mid-fade.
+    if (!frames) tails_={};
+    else if (music_.clip) {
+        if (tails_[1].clip) tails_[0]=tails_[1];
+        auto& old=tails_[1];
+        old=music_;
+        old.envelopeStart=old.envelope();
+        old.duration=frames;
+        old.elapsed=0;
+        old.outgoing=true;
+    }
+    music_={};
+}
+void Sound::music(const std::string& file,float gain,bool loop,float fadeSeconds) {
+    const auto frames=fadeFrames(fadeSeconds);
     preload(file); ++requests_;
     const auto& clip = clips_.at(file);
     gain = clamp(gain);
 #ifndef IFSCAPE_RELEASE
-    if (trace) trace->push({{"kind","music"},{"file",file},{"gain",gain},{"loop",loop}});
+    if (trace) {
+        Json cue={{"kind","music"},{"file",file},{"gain",gain},{"loop",loop}};
+        if (frames) cue["fade"]=float(frames)/rate;
+        trace->push(std::move(cue));
+    }
 #endif
 #ifdef __EMSCRIPTEN__
-    if (output_) audioStart(output_->id,clip.pcm.get(),int(clip.samples/2),rate,gain,0,1,loop);
+    if (output_) {
+        audioStopMusic(output_->id,float(frames)/rate);
+        audioStart(output_->id,clip.pcm.get(),int(clip.samples/2),rate,gain,0,1,loop,float(frames)/rate);
+    }
 #endif
     const std::lock_guard guard(lock_);
+    retireMusic(frames);
     song_ = file;
-    music_ = {&clip,0,gain,gain,loop};
+    music_ = {&clip,0,gain,gain,loop,0,frames};
 }
-void Sound::stopMusic() {
+void Sound::stopMusic(float fadeSeconds) {
+    const auto frames=fadeFrames(fadeSeconds);
 #ifndef IFSCAPE_RELEASE
-    if (trace) trace->push({{"kind","stopMusic"}});
+    if (trace) {
+        Json cue={{"kind","stopMusic"}};
+        if (frames) cue["fade"]=float(frames)/rate;
+        trace->push(std::move(cue));
+    }
 #endif
 #ifdef __EMSCRIPTEN__
-    if (output_) audioStopMusic(output_->id);
+    if (output_) audioStopMusic(output_->id,float(frames)/rate);
 #endif
     const std::lock_guard guard(lock_);
-    song_.clear(); music_ = {};
+    song_.clear();
+    retireMusic(frames);
 }
 void Sound::volume(float value) {
     const std::lock_guard guard(lock_);
@@ -222,8 +286,13 @@ void Sound::mix(float* out,size_t frames) {
         if (!v.clip) return;
         const auto* samples = v.clip->pcm.get();
         for (size_t i=0;i<frames*2;i+=2) {
-            out[i] += samples[v.cursor++]*v.left;
-            out[i+1] += samples[v.cursor++]*v.right;
+            const float level=v.envelope();
+            out[i] += samples[v.cursor++]*v.left*level;
+            out[i+1] += samples[v.cursor++]*v.right*level;
+            if (v.duration && ++v.elapsed==v.duration) {
+                if (v.outgoing) { v.clip=nullptr; return; }
+                v.duration=0;
+            }
             if (v.cursor==v.clip->samples) {
                 if (!v.loop) { v.clip=nullptr; return; }
                 v.cursor=0;
@@ -231,6 +300,7 @@ void Sound::mix(float* out,size_t frames) {
         }
     };
     append(music_);
+    for (auto& tail:tails_) append(tail);
     for (auto& voice : effects_) append(voice);
     for (size_t i=0;i<frames*2;++i) {
         const float sample=std::clamp(out[i]*master_,-1.f,1.f);

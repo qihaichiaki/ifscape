@@ -219,6 +219,11 @@ public:
                          float volume = 1, float range = 18) = 0;
     virtual void music(const std::string& file, float volume = .5f, bool loop = true) = 0;
     virtual void stopMusic() = 0;
+    // Existing custom audio backends may fall back to an immediate change.
+    virtual void music(const std::string& file, float volume, bool loop, float /*fadeSeconds*/) {
+        music(file,volume,loop);
+    }
+    virtual void stopMusic(float /*fadeSeconds*/) { stopMusic(); }
     virtual void volume(float master) = 0;
 };
 

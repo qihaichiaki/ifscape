@@ -80,7 +80,9 @@ return {
 - `ctx.clip(previous,name,definition[,advance[,restart]])` 由调用方保存游标。命名片段默认 `{first=0,frames=1,steps=1,loop=true,events={}}`。步长和帧数为正整数。事件 `{step=0,name="enter"}` 按片段内模拟步从零计，范围小于 `frames*steps`。同一步按定义顺序返回，跨循环逐次派发。`advance` 默认 1，可为 0～4096。零步不派发，首次正步从第 0 步计。每次最多返回 4096 个事件。换名或 `restart=true` 立即丢弃旧进度和事件。返回 `name,frame,step,cycle,done,pending,events`，其中帧号是图集绝对序号，事件是本次穿过的名字数组。非循环最后一帧展示完整时长后才置 `done=true`。停顿期间调用零步清空当次事件，或跳过推进及事件处理。C++ 使用 `ClipPlayer::advance`。
 - `ctx.sprite(path,x,y,w,h,frame,columns,rows[,flipX,color,opacity,angle,flipY])` 只在 `draw` 调用。等格图集从左向右、从上向下，序号从零开始。缺省不翻转、白色、透明度 1、旋转 0 度。非等格图片可给 `ctx.image` 传第九项 `{u,v,w,h}` 归一化 UV，负宽高可翻转。`ctx.glow(x,y,w,h,color[,opacity])` 提交软边椭圆，使用普通透明度混合。C++ 对应 `ui.sprite/image/glow`。
 - `game.json` 顶层 `"pixelArt":true` 对游戏的非重复二维纹理用最近邻采样，保留引擎字体和三维重复材质过滤。改动后数据重载会重建渲染器。默认沿用线性过滤。规则、动画与音频放在更新中，重复绘制不触发事件。
-- `ctx.music("assets/music.wav"[,volume,loop])` 开始或替换背景音乐，默认 0.5、循环。用 `ctx.stopMusic()` 停止。短音效仍用 `ctx.play`。同一首曲子只在需要重新开始时调用。Web 需用户手势。声音请求与实际听感分别验证。
+- `ctx.music("assets/music.wav"[,volume,loop,fadeSeconds])` 开始或替换背景音乐，默认 0.5、循环、瞬间切换。可传 0～60 秒，让原曲从当前音量线性淡出，新曲同步淡入。用 `ctx.stopMusic([fadeSeconds])` 淡出当前曲目，省略时间立即停掉所有背景音乐。短音效仍用 `ctx.play`。同一首曲子只在需要重新开始时调用。Web 需用户手势。
+
+例如房间切换时调用一次 `ctx.music("assets/dusk.wav",.35,true,.45)`。同会话里可同时保留两首渐弱的旧曲，快速连续换曲时更早的曲子直接停止。场景重建会更换整套声音实例。实际播放按音频时间进行，与快进的模拟步分开。`--track-audio` 记录请求发生的步号和可选的 `fade` 秒数，Studio 按回看位置与倍速重建音量。
 
 ## 在反馈里指向脚本绘制的角色
 
@@ -102,3 +104,5 @@ Studio 游戏视图点选与箭头落点优先取图层最高、同层最后登�
 `python -B ifscape.py build skyway --tests` 包含独立原生检查。执行 `python -B tests/platform2d_render.py --work "$job/probe" --reports "$reports/probe"` 在两端分别检查图集取样、翻转、反向 UV、重复绘制和热重载。使用新的报告目录。测试条带为 4×2、两行相同的红绿蓝蓝四色 RGB 合成样本。
 
 `python -B studio/tests/regions.py --work "$job/probe" --reports "$reports/regions"` 通过真实 Studio 在空场景选择脚本对象，重新打开隔离的反馈文件，再用 Windows 和 Web 回放核对。
+
+`python -B tests/music_fades.py --work "$job/music" --reports "$reports/music"` 在全新临时目录生成测试音，核对双端事件、浏览器混音和 Studio 跳入渐变中段的两路音量。原生核心测试逐样本检查淡入、换曲和中途停止。

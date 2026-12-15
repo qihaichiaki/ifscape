@@ -65,17 +65,45 @@ export class Monitor {
     if(this.ctx&&this.ctx.state!=='closed')this.ctx.close().catch(()=>{});
     this.ctx=null;
   }
+  ramp(voice){
+    // Reconstruct both sides from simulation timestamps, including a seek
+    // into a fade and clips which finished decoding after the cue.
+    const e=voice.cue, stop=voice.stop;
+    const elapsed=(this.tick-e.tick)/60;
+    const current=stop?(stop.tick-e.tick)/60:elapsed;
+    const incoming=e.fade?Math.min(1,Math.max(0,current/e.fade)):1;
+    const remaining=stop?stop.fade-(this.tick-stop.tick)/60:(e.fade||0)-elapsed;
+    if(stop&&remaining<=0){this.end(voice);return;}
+    if(!voice.volume)return;
+    const gain=voice.volume.gain,at=this.ctx.currentTime;
+    gain.cancelScheduledValues(at);
+    gain.setValueAtTime(e.gain*incoming*(stop?remaining/stop.fade:1),at);
+    if(remaining>0){
+      const until=at+remaining/this.speed;
+      gain.linearRampToValueAtTime(stop?0:e.gain,until);
+      if(stop)voice.node.stop(until);
+    }
+  }
   cue(p,e){
     if(e.kind==='reset'){this.reset();return;}
     if(e.kind==='volume'){this.output.gain.value=e.gain;return;}
     if(e.kind==='music'||e.kind==='stopMusic'){
-      if(this.song)this.end(this.song);
+      if(!e.fade){
+        for(const old of this.nodes)if(old.cue.kind==='music')this.end(old);
+      }else if(this.song){
+        const old=this.song;
+        this.song=null;
+        old.stop=e;
+        this.ramp(old);
+        const tails=[...this.nodes].filter(v=>v.stop);
+        if(tails.length>2)this.end(tails[0]);
+      }
       if(e.kind==='stopMusic')return;
     }
     if(!e.file)return;
     if(this.nodes.size>=32&&e.kind!=='music'){
-      const oldest=Array.from(this.nodes).find(v=>v!==this.song);
-      if(oldest)this.end(oldest);
+      const effects=Array.from(this.nodes).filter(v=>v.cue.kind!=='music');
+      if(effects.length>=32)this.end(effects[0]);
     }
     const voice={cue:e};
     if(e.kind==='music')this.song=voice;
@@ -94,6 +122,7 @@ export class Monitor {
       node.connect(volume).connect(pan).connect(this.output);
       node.onended=()=>this.end(voice);
       node.start(0,offset%buffer.duration);
+      if(e.kind==='music')this.ramp(voice);
       voice.offset=offset;
     }).catch(error=>{this.end(voice);this.app.log(error.message,true);});
   }
