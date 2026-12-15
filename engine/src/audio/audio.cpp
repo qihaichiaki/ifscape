@@ -19,9 +19,19 @@ uint32_t fadeFrames(float seconds) {
 #ifdef __EMSCRIPTEN__
 // Web Audio schedules whole clips independently of browser rendering cadence.
 // Clip keys are stable map node addresses until this Sound instance is destroyed.
+EM_JS(void, audioPrepare, (), {
+    if (Module.audioContext || typeof AudioContext==='undefined') return;
+    try {
+        // Some browsers synchronously query the output device during construction.
+        // No mixer, destination connection or playback until the first gesture.
+        const ctx = new AudioContext();
+        Module.audioContext = ctx;
+        ctx.suspend().catch(()=>{});
+    } catch (_) { /* A browser may require construction inside the gesture. */ }
+});
 EM_JS(int, audioOpen, (uintptr_t id, int monitor), {
     try {
-        if (!Module.audioContext) Module.audioContext = new AudioContext();
+        if (!Module.audioContext || Module.audioContext.state==='closed') Module.audioContext = new AudioContext();
         const ctx = Module.audioContext;
         ctx.resume();
         if (!Module.mixers) Module.mixers = new Map();
@@ -238,7 +248,9 @@ void Sound::transferDevice(Sound& previous) {
 void Sound::CloseDevice::operator()(Device* device) const { delete device; }
 Sound::Output Sound::prepareOutput() {
     Output dev(new Device);
-#ifndef __EMSCRIPTEN__
+#ifdef __EMSCRIPTEN__
+    audioPrepare();
+#else
     // miniaudio leaves a new output stopped. Start the callback only once
     // the destination session has committed and its monitor mode is set.
     auto cfg = ma_device_config_init(ma_device_type_playback);

@@ -109,3 +109,5 @@ Studio 前端用本机 ES 模块，服务端复用 Python 和开发版 Web 玩�
 两份实践都需要高频重复的脚步、跳跃或交锋声。由游戏在事件步选择[播放倍率](docs/PLATFORM_2D.md#短音效的变化)，使同一录制可以复验。沿用每个文件一份解码缓存，原速保留直接混音。Windows 在主线程准备 24 点加窗 sinc 滤波器，64 个相位间隔，升速时降低截止频率。各音效独立，最多 32 份，每份约 6 KiB。代价是变速时的滤波计算。取舍参考 [miniaudio 的重采样讨论](https://miniaud.io/docs/manual/index.html)。
 
 浏览器用 [Web Audio 播放倍率](https://developer.mozilla.org/en-US/docs/Web/API/AudioBufferSourceNode/playbackRate)。[start 的起点](https://developer.mozilla.org/en-US/docs/Web/API/AudioBufferSourceNode/start)以源音频时间计。定位时用经过的模拟时间乘音效倍率，开始试听后再叠加用户选择的快慢。两端比较请求和时点，另用实际音频信号校验频率，不要求跨设备逐样本相等。
+
+两个普通 Web 包的第一段键盘操作都在初次手势后晚了几步，实际停在检查点前。隔离测量发现本机创建音频上下文占用主线程约 44 毫秒，指定采样率仍要约 41 毫秒。首次场景已解码音频的交互玩家改为加载期间准备并[暂停上下文](https://developer.mozilla.org/en-US/docs/Web/API/AudioContext/suspend)，按[浏览器的手势规则](https://developer.chrome.com/blog/autoplay/)在首次操作时恢复并连接混音器。若提前创建失败则在手势内再尝试。保留加载等待与首按处理两个指标。自动化快放不预先启声。

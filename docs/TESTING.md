@@ -4,6 +4,22 @@
 
 开发报告与独立验收报告分别留在本地 `reports/`、`reviews/`，不提交新报告。需要跨会话保留的结论按[交接规则](../AGENTS.md)提炼到文字记忆。已有 v0.3.0 文件可直接做[离线核对](EXPORT.md)。文末的 v0.1.1 归档导出适用于旧标签。
 
+## v0.4.0 二维实践与普通玩家
+
+- 引擎自带 [Lua 小工程](PLATFORM_2D.md#验证)，含宽限边界、离墙、缓存冲刺、下穿、误落地和图集。原生核心用 `build skyway --tests`。用 [timing](CLI.md#比较按键时点)观察前后两步，用 [常速区间](CLI.md#常速检查一段回放)检查实际展示、声音请求和首次加载。
+- Windows 与 Web 的普通游戏 ZIP 可用 [retail_route.py](../tests/retail_route.py)复查。只在可信的本轮产物上运行，使用匹配的引擎与游戏源码。`$game` 是外置工程，`$dest` 是包括 ZIP 与清单的同一打包目录。先按 [AGENTS](../AGENTS.md) 设置新的临时、长期数据替身和报告目录。下面用外置平台游戏首段示例，键位与存档字段按实际工程调整。
+
+```powershell
+$route = @($game, '--dist', $dest, '--script', 'firstlight.json', '--until', '288',
+           '--expect', '/windroost_v1/unlocked=2', '--resume-key', 'C')
+python -B tests/isolated_desktop.py --timeout 100 tests/retail_route.py @route -p windows --reports "$reports/first-win"
+python -B tests/retail_route.py @route -p web --reports "$reports/first-web"
+```
+
+脚本核对内容身份、压缩包和清单，在空目录解压，检查正式玩家边界。按真实时钟发送键盘操作，再核对首次存档与关闭重开的内容。时间单位是 1/60 秒，`--until` 指输入时长，之后释放还按着的键。限开头连续的纯键盘操作，不能中途改状态。略过原断言、抓图和快照。可多次传 `--expect` 检查存档内的 JSON 字段。结果不能代替固定步回归。
+
+Windows 要求隔离桌面，仅对已核验进程的窗口发消息，不抓桌面图。Web 在独立浏览器上下文用 HTTP 启动，保留页面首屏、到达、重开和可选继续按键后的图。检查 `player.json` 里的输入时刻、`openMs` 与 Web 的 `firstKey`，后者记录 DOM 事件处理区间与下一次动画回调，不等于设备到屏幕延迟。再次按键后的实际房间需结合图或另一处存档核对。
+
 ## v0.3.0 路径与双端基线
 
 先按[文件位置](LOCATIONS.md)隔离设置与玩家数据。使用干净的工程副本，双端都运行一遍。以下示例的 `$example` 指向《云笺驿站》副本，`$old` 指向只读的 v0.2.0 发行目录。

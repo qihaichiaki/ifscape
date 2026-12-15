@@ -225,6 +225,7 @@ int main() {
         resize();
         if (!testing) {
             runtime->start();
+            runtime->prepareAudio();
             if (recording) runtime->beginRecording();
 #ifdef IFSCAPE_DEV
             runtime->develop(createPlaytestIO(nullptr,{}));
@@ -249,6 +250,7 @@ int main() {
         runtime=std::make_unique<Runtime>(Paths{"/data"},render::createRenderer,false);
         resize();
         runtime->start();
+        runtime->prepareAudio();
         runtime->present();
         static char key[16];
         EM_ASM({

@@ -114,8 +114,15 @@ def web_signals(binary):
     with browser(binary,test=False) as player:
         player.send({"op":"pause","value":True})
         page=player.page
+        page.wait_for_function("()=>Module.audioContext?.state==='suspended'")
+        require(page.evaluate("()=>!window.ifscape.inspect().audio.activated && !Module.mixers?.size"),
+                "Audio was activated before the first gesture")
+        context=page.evaluate_handle("()=>Module.audioContext")
         page.keyboard.press("Enter")
         page.wait_for_function("()=>window.ifscape.inspect().audio.activated && Module.audioContext.state==='running'")
+        require(page.evaluate("original=>Module.audioContext===original",context),
+                "Did not reuse the prepared context on input")
+        context.dispose()
         data=page.evaluate(MEASURE)
         shot=data["oneShot"]
         require(shot["rate"]==.5 and shot["hz"] and abs(shot["hz"]-240)<3 and

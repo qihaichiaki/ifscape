@@ -53,7 +53,12 @@ public:
     void present(bool finish=false);
     void realtime(double seconds);
     bool active() const { return live_ && !live_->quit; }
-    void prepareAudio() { if (!audioActive_ && !preparedAudio_) preparedAudio_=Sound::prepareOutput(); }
+    void prepareAudio() {
+        // Native preparation precedes session loading. Browsers can wait
+        // until the initial scene has actually decoded a clip.
+        if (live_ && !live_->sound.clipCount()) return;
+        if (!audioActive_ && !preparedAudio_) preparedAudio_=Sound::prepareOutput();
+    }
     void activateAudio(bool silentMonitor=false);
     void saveRecovery(std::function<fs::path()> retry) { saves_.rescue=std::move(retry); }
     void setViewport(int width,int height);
