@@ -65,7 +65,18 @@ void Canvas::quad(const Texture& texture,Vec2 corner,Vec2 down,Vec2 across,Rect 
     auto push=[&](float u,float v){
         vertices_.push_back({Vec3(corner+across*u+down*v,depth),{uv.x+uv.w*u,uv.y+uv.h*v},tint,{u,v},size,mode});
     };
-    push(0,0); push(1,0); push(1,1); push(0,0); push(1,1); push(0,1);
+    // Clip unrotated quads before triangulation. Letting the device clip a
+    // large offscreen quad can leave a faint seam when its diagonal overlaps
+    // the next translucent quad in a multisampled framebuffer. Crop both UV
+    // and local coordinates, keeping the full extent for glows and corners.
+    float u0=0,v0=0,u1=1,v1=1;
+    if (across.y==0 && down.x==0 && across.x>0 && down.y>0) {
+        if (lo.x<0) u0=-corner.x/across.x;
+        if (lo.y<0) v0=-corner.y/down.y;
+        if (hi.x>resolution_.x) u1=(resolution_.x-corner.x)/across.x;
+        if (hi.y>resolution_.y) v1=(resolution_.y-corner.y)/down.y;
+    }
+    push(u0,v0); push(u1,v0); push(u1,v1); push(u0,v0); push(u1,v1); push(u0,v1);
     runs_.back().count+=6;
 }
 void Canvas::image(const Texture& texture,Rect r,Color tint,float angle,Rect uv,float mode,float z) {

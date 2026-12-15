@@ -148,7 +148,7 @@ Studio 游戏视图点选与箭头落点优先取图层最高、同层最后登�
 
 ## 验证
 
-`python -B ifscape.py build skyway --tests` 包含独立原生检查。执行 `python -B tests/platform2d_render.py --work "$job/probe" --reports "$reports/probe"` 在两端分别检查图集取样、翻转、反向 UV、重复绘制和热重载。使用新的报告目录。测试条带为 4×2、两行相同的红绿蓝蓝四色 RGB 合成样本。
+`python -B ifscape.py build skyway --tests` 包含独立原生检查。执行 `python -B tests/platform2d_render.py --work "$job/probe" --reports "$reports/probe"` 在两端分别检查图集取样、翻转、反向 UV、重复绘制和热重载。使用新的报告目录。测试条带为 4×2、两行相同的红绿蓝蓝四色 RGB 合成样本。另取一张 `clipped.png` 检查屏幕外光晕叠圆、四边裁切和翻转。未旋转的四边形在组成三角形前先裁切，保留原局部坐标与 UV，避免部分 WebGL 多重采样环境下叠出斜线。
 
 `python -B studio/tests/regions.py --work "$job/probe" --reports "$reports/regions"` 通过真实 Studio 在空场景选择脚本对象，重新打开隔离的反馈文件，再用 Windows 和 Web 回放核对。
 

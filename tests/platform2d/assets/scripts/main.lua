@@ -48,6 +48,15 @@ return {
         if p.jumped then c.region("edge",-6,48,10,12) end
     end,
     draw=function(c)
+        if c.config.seamCheck then
+            -- Nested diagonals and art clipped on all four sides.
+            c.rect(0,0,960,540,"#5e80a3")
+            c.glow(280,-50,400,400,"#9adce6",.37)
+            c.rect(434,104,92,92,"#f9ffe2",46,.87)
+            c.sprite("assets/strip.png",-48,-48,96,96,0,2,1)
+            c.sprite("assets/strip.png",912,492,96,96,0,2,1,true)
+            return
+        end
         local s=c.state
         local left=s.cam and s.cam.x or 0
         c.rect(0,0,320,180,"#102131")

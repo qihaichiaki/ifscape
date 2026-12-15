@@ -101,7 +101,23 @@ def check(host, manifest, directory):
             invalid["final"]["generation"] == lights["final"]["generation"], "Invalid light shader was committed")
     sample("retained")
     require(record["retained"]==record["lights"], "Rejected shader changed the active light pass")
-    return {"size":[w,h], "samples":256, "mixed":[r,g,b], "flashes":flashes, "lights":values, "images":record}
+    # Match the framebuffer size of the original multisample failure. The
+    # native test window stays at its launch resolution and downsamples.
+    if not isinstance(host, Native):
+        host.page.locator("#canvas").evaluate("c=>{c.width=960;c.height=540}")
+    check_clip = patch(host, dict(manifest, width=960, height=540, config=dict(manifest["config"],seamCheck=True)))
+    require(check_clip["ok"], check_clip.get("errors"))
+    crop = sample("clipped")
+    scale = crop.width/960
+    def at(x,y):
+        return crop.getpixel((int(x*scale),int(y*scale)))
+    require(at(8,8)==at(951,530)==green, "Clipped atlas or mirrored half stretched")
+    seam = [at(x,x-330) for x in range(454,507)]
+    require(all(max(abs(v-ref) for v,ref in zip(rgb,(232,243,221)))<=3 for rgb in seam),
+            ("Overlapping diagonal seam",seam))
+    require(max(abs(a-b) for a,b in zip(at(480,60),at(480,240)))<=2, "Clipping moved the glow")
+    return {"size":[w,h], "samples":256, "mixed":[r,g,b], "flashes":flashes, "lights":values,
+            "clippedSize":list(crop.size), "seamSamples":len(seam), "images":record}
 
 
 def main():
