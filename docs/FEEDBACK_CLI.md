@@ -104,4 +104,5 @@ python ifscape.py feedback compare $id --project "$original" --proposal "$change
 - `window` 默认取已标区间，两端包含。逐步报告变化范围、字段、是否回到相同末态。一次最多 600 步的跨度。较长片段用 `--start`、`--end` 分窗。单帧意见可向前扩展。`last` 另比整条录制的末态。
 - `moments` 包含起止、重点、前六段变化的前一刻和边缘，另可传至多 32 个 `--at`。`--select` 用 JSON Pointer 附加两侧的值，顺序为原版和提案。`--event`、`--above` 查找数值首次从不超过阈值变为大于阈值的原始时刻，正差表示提案较晚。未同时出现时 `available=false`。
 - `files` 单列内容改动。核验快照时完整比较散列，比较两版运动时只保留加载的脚本名，避免脚本内容变化遮住真正的动作差异。`audio` 比较每次模拟发声请求及累计步，包括音量、停止、场景重置，展示各自前 128 条。设备输出另在工作台试听。
+- `audio.changes` 的 `total` 统计全程变化，`within` 包含任一侧落入测量区间的变化。`rows` 优先列区间内的变化，最多 64 条，超过时 `truncated=true`。每项给出 `change`、`fields`、`original` 和 `proposal`。新增或移除时缺的一侧为 `null`，同一步数量相同而顺序变动时另给从 1 开始的 `originalOrder`、`proposalOrder`。同一重置段、类型、文件按相同累计步配对，相邻已配对点之间的其余事件按发生顺序对应。重复声音密集时这是定位线索，原始请求仍以 `audio` 内的记录为准。
 - 命令成功表示两份各自匹配的工程都能按原操作重现。是否更好由玩家在[动态对照](../studio/README.md#动态对照)中判断。CLI 不会写入玩家决定。

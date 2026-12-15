@@ -93,6 +93,7 @@ def moment(a, b, tick, paths):
 
 def compare(args, record, store):
     from .feedback import _replay
+    from .cues import cue_changes
     data = record.data
     require("revision" in data, "Choose a feedback package containing a proposal.", "missing_revision")
     iv = data.get("interval", {})
@@ -148,5 +149,6 @@ def compare(args, record, store):
             "event":event, "moments":[moment(a,b,t,args.select) for t in sorted(marked)],
             "last":differences(a.final, b.final, 0, 12),
             "audio":{"comparison":differences(a.events,b.events,0,16), "counts":[len(a.events),len(b.events)],
+                     "changes":cue_changes(a.events,b.events,start,end),
                      "original":a.events[:128], "proposal":b.events[:128],
                      "partialEvents":max(len(a.events),len(b.events))>128}}

@@ -8,6 +8,25 @@ const sides={original:'原版',proposal:'提案',mute:'静音'};
 const offsetText=d=>(d>0?'+':'')+d+' 步 · '+num(d*1000/60)+' ms';
 const time=p=>({tick:p.ticks,frame:p.last?.frame,generation:p.last?.generation,scene:p.last?.scene});
 
+const cueNames={play:'音效',music:'音乐',stopMusic:'停止音乐',volume:'总音量',reset:'重置'};
+const cueFields={tick:'累计步',gain:'增益',pan:'声像',loop:'循环',rate:'倍率',fade:'渐变秒数',order:'同一步内顺序'};
+function cueRow(row,i){
+  const {original:a,proposal:b}=row,e=a||b;
+  const fields=a&&b?row.fields:Object.keys(e).filter(k=>!['file','tick','kind'].includes(k));
+  const values=fields.map(k=>{
+    const value=(cue,order)=>k==='order'?order:(cue?.[k]??({rate:1,fade:0})[k]);
+    const av=value(a,row.originalOrder),bv=value(b,row.proposalOrder);
+    const format=x=>typeof x==='boolean'?(x?'是':'否'):num(av)===num(bv)?x:num(x);
+    return (cueFields[k]||k)+' '+(a&&b?format(av)+' → '+format(bv):format(a?av:bv));
+  });
+  const jump=(id,t)=>act(id+':'+i,'clock','按原始时序定位第 '+t+' 步','第 '+t+' 步');
+  const listen=(id,side)=>act(id+':'+i,'play','从声音前 12 步试听'+side,'试听'+side);
+  return `<section class="cue-row"><b>${a&&b?'调整':b?'新增':'移除'} · ${esc(cueNames[e.kind]||e.kind)}</b>
+    ${e.file?`<code>${esc(e.file)}</code>`:''}<div>${esc(values.join('　'))}</div>
+    <div class="bar">${jump('cue',e.tick)}${a&&b&&a.tick!==b.tick?jump('cueB',b.tick):''}
+      ${a?listen('listenA','原版'):''}${b?listen('listenB','提案'):''}</div></section>`;
+}
+
 export class Comparison{
   zoom=1;
   clean=true;
@@ -227,6 +246,7 @@ export class Comparison{
       <p>此处的新操作仅供试玩。返回后恢复原录制和对齐方式。</p>${act('back','back','返回同一条意见 (F8)','返回意见','primary')}</div>`;
     const data=this.pair.info,list=data.ranges;
     const first=list[0]?.start,meta=this.alignment;
+    const sound=data.audioChanges.rows[0];
     const status=decision?`<p class="decision" data-decision="${esc(decision.status)}">${decision.status==='accepted'?'已接受本提案':'已要求继续调整'}　${esc(decision.note)}</p>`:
       `<div class="pair-actions">${act('changes','edit','请作者继续调整','继续调整')}${act('accepted','check','确认接受这份提案','接受提案','primary')}</div>`;
     const jump=(t,label)=>act('at:'+t,'','定位到第 '+t+' 步',label);
@@ -235,6 +255,7 @@ export class Comparison{
       <p>${list.length?'变化在 '+list.slice(0,3).map(x=>x.start+'–'+x.end).join('、')+' 步'+(list.length>3?' 等':'')+' · '+(data.sameAtEnd?'末态相同':'末态不同'):'未检测到模拟差异'}</p>
       ${this.sideField?`<div class="watch-pair"><code class="clip" title="${esc(this.sideField)}">${esc(this.sideField)}</code><strong id="motionValues"></strong></div>`:''}
       <div class="bar jumps">${first===undefined?'':jump(Math.max(0,first-1),'前一帧')+jump(first,'变化开始')}${jump(r.iv.focus,'重点')+jump(data.end,'末尾')}</div>
+      ${sound?act('jumpCue','clock','定位声音变化 · 详情可逐条试听','声音变化 · 第 '+(sound.original||sound.proposal).tick+' 步','cue-jump'):''}
       <div class="bar align-info">${act('align','clock','按共同事件对齐','事件对齐')}
         ${meta?act('reset','reset','恢复两侧原始时序','原始时序','push'):''}</div>
       ${meta?`<small class="wrap">${esc(meta.label)}<br>${meta.original} → ${meta.proposal}　${offsetText(this.offset)}</small>`:''}
@@ -275,6 +296,14 @@ export class Comparison{
       </div><p class="error" id="eventError"></p>`,
       act('reset','reset','按原始累计步同步','恢复原始时序')+act('manual','clock','按指定时刻对齐','应用','primary'));
   }
+  locateSound(tick,side=null){
+    const r=this.r;
+    r.pause();this.alignment=null;
+    if(side)this.sound(side);
+    r.seek(side?Math.max(0,tick-12):tick,true);
+    this.decorate();r.changed();
+    if(side)r.play(tick+30);
+  }
   details(){
     this.r.pause();
     const p=this.r.packet,data=this.pair?.info;
@@ -286,6 +315,9 @@ export class Comparison{
       <h3>提案</h3><code>${esc(p.revision.id)}</code><blockquote>${esc(p.revision.note)}</blockquote>
       ${data?`<h3>改动文件</h3>${keys(this.bound.files.map(f=>f.path))||'内容身份一致'}
       <h3>原始时间 · ${data.start} – ${data.end} 步</h3>${keys(data.paths)||'此区间没有模拟差异'}
+      ${data.audioChanges.total?`<h3>声音变化 · 区间内 ${data.audioChanges.within} / 全程 ${data.audioChanges.total}</h3>
+      <p>按原始时序定位。试听从变化前 12 步开始，持续到变化后 30 步，保留标注区间。${data.audioChanges.truncated?'优先显示区间内的变化，共列 64 条。':''}</p>
+      ${data.audioChanges.rows.map(cueRow).join('')}`:''}
       <h3>原版声音 · 累计步</h3>${cues(data.originalCues)||'无播放请求'}
       <h3>提案声音 · 累计步</h3>${cues(data.proposalCues)||'无播放请求'}
       <p>每侧展示前 64 次发声。音量、停止和重置也参与核对。脚本散列计入文件改动。</p>`:''}
@@ -319,6 +351,12 @@ export class Comparison{
     else if(name==='refresh')await r.open(r.meta?.id||r.receipt.id);
     else if(name==='confirm')await this.confirm();
     else if(name==='details')this.details();
+    else if(['jumpCue','cue','cueB','listenA','listenB'].includes(name)){
+      const row=this.pair.info.audioChanges.rows[+(id||0)];
+      const cue=name==='cueB'||name==='listenB'?row.proposal:row.original||row.proposal;
+      $('#modal').close();
+      this.locateSound(cue.tick,name==='listenA'?'original':name==='listenB'?'proposal':null);
+    }
     else if(name==='images')r.evidence(r.packet,{code:'original'});
     else if(name==='sound')this.sound(id);
     else if(name==='exit')this.close();

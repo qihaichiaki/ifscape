@@ -38,7 +38,7 @@ export class Review{
   }
   reset(){
     this.compare.close(false);this.app.mix.silence();
-    this.active=false;this.playing=false;this.dirty=true;
+    this.active=false;this.playing=false;this.previewEnd=null;this.dirty=true;
     for(const node of $$('.view'))node.classList.remove('annotating');
     this.note='';this.views=[];this.inputs=[];this.iv={start:0,end:0,focus:0,markers:[],events:[]};
     this.loop=false;this.speed=1;this.ms=null;this.marking='';
@@ -147,14 +147,18 @@ export class Review{
   pause(){
     if(this.compare.takeover){this.compare.control('pause',{});return;}
     this.app.mix.silence();
-    this.playing=false;this.p.playing=false;
+    this.playing=false;this.p.playing=false;this.previewEnd=null;
     this.app.frame(this.p.current(),true);
   }
-  play(){
+  play(previewEnd=null){
     if(this.problem)throw failure('state_drift','该现场只能查看证据。');
     this.setTool('');
-    if(this.p.ticks<this.iv.start||this.p.ticks>=this.iv.end)this.seek(this.iv.start);
-    if(this.iv.start===this.iv.end)return;
+    if(previewEnd===null){
+      if(this.p.ticks<this.iv.start||this.p.ticks>=this.iv.end)this.seek(this.iv.start);
+      if(this.iv.start===this.iv.end)return;
+    }
+    this.previewEnd=previewEnd;
+    this.tail=0;
     this.playing=true;this.previous=performance.now();this.balance=0;
     this.compare.listen();
     this.app.frame(this.p.current(),true);
@@ -203,10 +207,18 @@ export class Review{
     const count=Math.floor(this.balance);if(!count)return;
     this.balance-=count;
     try{
-      if(this.p.ticks>=this.iv.end){
+      const end=this.previewEnd===null?this.iv.end:Math.min(this.previewEnd,this.limit());
+      if(this.p.ticks>=end){
+        // A sound on the very last step still needs time to play. Hold the
+        // picture without fabricating additional inputs or changing the range.
+        if(this.previewEnd!==null){
+          this.tail+=count;
+          if(end+this.tail>=this.previewEnd)this.pause();
+          return;
+        }
         if(!this.loop){this.pause();return;}
         this.seek(this.iv.start,false,true);this.previous=performance.now();
-      }else this.seek(Math.min(this.iv.end,this.p.ticks+count),false,true);
+      }else this.seek(Math.min(end,this.p.ticks+count),false,true);
     }catch(e){this.pause();this.app.error(e);}
   }
   setTool(tool){

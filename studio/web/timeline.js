@@ -67,6 +67,12 @@ export class Strip{
       if(!review.active)review.freeze(false);
       rail.focus();rail.setPointerCapture(e.pointerId);
       const x=e.clientX-rail.getBoundingClientRect().left;
+      const sound=this.soundAt(e);
+      if(sound){
+        try{review.compare.locateSound(sound.tick);}
+        catch(err){review.app.error(err);}
+        return;
+      }
       const {start,end}=review.iv;
       this.handle=e.offsetY>=25&&e.offsetY<=53&&Math.abs(x-this.x(start))<7?'start':
         e.offsetY>=25&&e.offsetY<=53&&Math.abs(x-this.x(end))<7?'end':'tick';
@@ -74,11 +80,24 @@ export class Strip{
     });
     rail.addEventListener('pointermove',e=>{
       if(this.handle)this.scrub(e);
-      else if(this.tickAt)rail.title='第 '+this.tickAt(e)+' 步 · '+clock(this.tickAt(e))+'　拖动游标或区间边缘';
+      else if(this.tickAt){
+        const sound=this.soundAt(e);
+        rail.title=sound?'声音变化 · 第 '+sound.tick+' 步 · '+(sound.file||sound.kind)+'　点击恢复原始时序并定位':
+          '第 '+this.tickAt(e)+' 步 · '+clock(this.tickAt(e))+'　拖动游标或区间边缘';
+      }
     });
     const up=()=>{this.handle=null;};
     rail.addEventListener('pointerup',up);rail.addEventListener('pointercancel',up);
     new ResizeObserver(()=>this.draw()).observe(rail);
+  }
+  soundAt(e){
+    if(!this.review.compare?.active||e.offsetY<70||e.offsetY>80)return;
+    let nearest,distance=6;
+    for(const cue of this.cues||[]){
+      const d=Math.abs(this.x(cue.tick)-e.offsetX);
+      if(d<distance){distance=d;nearest=cue;}
+    }
+    return nearest;
   }
   jump(t){
     try{
@@ -105,7 +124,7 @@ export class Strip{
     tick.max=r.limit();
     $('#rate',root).value=String(r.speed);
     $('.scene-time',root).textContent=`代次 ${state.generation} · 第 ${state.frame} 帧 · ${state.scene?.split('/').at(-1)}`;
-    $('.live-tag',root).textContent=r.active?(r.playing?'回放中':'回看'):'录制中';
+    $('.live-tag',root).textContent=r.active?(r.previewEnd!=null?'试听中':r.playing?'回放中':'回看'):'录制中';
     $('.duration',root).textContent=r.active?`${r.iv.start} — ${r.iv.end}　重点 ${r.iv.focus}　/　${r.limit()} 步`:'按 F8 回看 · 60 步 / 秒';
     $('.latency',root).textContent=r.active&&r.ms!=null?'定位 '+r.ms.toFixed(1)+' ms':'';
     const play=$('[data-action="review:toggle"]',root);
@@ -164,9 +183,17 @@ export class Strip{
       }
       rect(px,56,1.5,13,color);
     }
+    this.cues=[];
     if(r.active){
       const comp=r.compare;
       if(comp?.active){
+        for(const row of comp.pair.info.audioChanges.rows){
+          for(const cue of [row.original,row.proposal]){
+            if(!cue||cue.tick<lo||cue.tick>hi)continue;
+            this.cues.push(cue);
+            rect(Math.round(x(cue.tick))-2,71,5,8,'#f4a7ce');
+          }
+        }
         for(const interval of comp.pair.info.ranges){
           const left=x(interval.start),right=x(interval.end);
           rect(left,49,Math.max(2,right-left),3,'#efb86b');

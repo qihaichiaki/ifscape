@@ -342,6 +342,10 @@ dialog:has(.evidence){width:min(760px,94vw)}
 .pair-actions button:hover:not(.primary),.compare-cta button:hover:not(.primary){background:#424652}
 .pair-info small{color:var(--muted);font-size:11px}
 .pair-info .align-info{margin-top:7px}
+.cue-row{margin:6px 0;padding:9px 12px;line-height:1.7;border-left:2px solid #da92bc;background:#191c21;overflow-wrap:anywhere;user-select:text}
+.cue-row .bar{flex-wrap:wrap;margin-top:7px;gap:5px}
+.cue-row b,.pair-info .cue-jump{color:#f4b8d7}
+.pair-info .cue-jump{margin-top:5px}
 .jumps{gap:4px;flex-wrap:wrap}
 .jumps button{flex:auto;font-size:11px}
 .decision{color:var(--mint);padding:5px 0}

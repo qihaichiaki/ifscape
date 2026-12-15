@@ -1,6 +1,7 @@
 import {ptr} from './ui.js';
 import {instants,sampled} from './timeline.js';
 import {same} from './annotations.js';
+import {cueChanges} from './audio-diff.js';
 
 const omitted=new Set(['performance','resources','audio','logs','paused','generation','version','playtest']);
 export const clean=state=>Object.fromEntries(Object.entries(state).filter(([k])=>!omitted.has(k)));
@@ -58,7 +59,7 @@ export function eventPair(pair,path,above){
   if(original===undefined||proposal===undefined)return;
   return {path,above,label:path+' > '+above,original,proposal};
 }
-function candidates(pair,changes){
+function candidates(pair,changes,sounds){
   const rows=[],seen=new Set();
   function push(e){
     if(!e||e.original===e.proposal||rows.length>=16)return;
@@ -70,11 +71,9 @@ function candidates(pair,changes){
     const before=field(pair.a.rows.get(start-1).snapshot,path);
     if(typeof before==='number')push(eventPair(pair,path,before));
   }
-  const sounds=events=>events.filter(e=>e.file&&e.tick>=pair.start&&e.tick<=pair.end);
-  const clips=sounds(pair.b.cues);
-  for(const cue of sounds(pair.a.cues)){
-    const i=clips.findIndex(e=>e.file===cue.file&&e.kind===cue.kind);
-    if(i>=0)push({label:cue.file.split('/').at(-1),original:cue.tick,proposal:clips.splice(i,1)[0].tick});
+  for(const {original:a,proposal:b} of sounds.rows){
+    if(a?.file&&b?.file&&[a,b].every(e=>e.tick>=pair.start&&e.tick<=pair.end))
+      push({label:a.file.split('/').at(-1),original:a.tick,proposal:b.tick});
   }
   return rows;
 }
@@ -99,10 +98,11 @@ export function measure(primary,secondary,packet,iv){
     for(const k of changed)if(!keys.has(k)&&keys.size<128)keys.set(k,tick);
   }
   const pair={start,end,a,b};
+  const audioChanges=cueChanges(a.cues,b.cues,start,end);
   const cues=track=>track.cues.filter(e=>e.file).map(e=>({tick:e.tick,file:e.file}));
   const info={start,end,ranges,paths:[...keys.keys()],partial:start!==iv.start||end!==iv.end,
     sameAtEnd:ranges.at(-1)?.end!==end,audioSame:same(a.cues,b.cues),originalCues:cues(a).slice(0,64),
     proposalCues:cues(b).slice(0,64),checkpoints:packet.interval?.checkpoints.length||0,
-    events:candidates(pair,keys),ms:[a.ms,b.ms]};
+    events:candidates(pair,keys,audioChanges),audioChanges,ms:[a.ms,b.ms]};
   return {...pair,info};
 }

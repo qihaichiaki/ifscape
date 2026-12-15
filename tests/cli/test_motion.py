@@ -1,6 +1,7 @@
 """Motion comparisons distinguish source identity and transient simulation changes."""
 import unittest
 
+from tools.cli.cues import cue_changes
 from tools.cli.motion import Track, behavior, file_changes, moment, slices
 from tools.cli.project import Problem
 
@@ -14,6 +15,42 @@ def track(values, script="A"):
 
 
 class MotionTests(unittest.TestCase):
+    def test_gain_and_retiming_with_a_shared_anchor(self):
+        gust={"kind":"play","tick":35,"file":"gust.wav","gain":.6,"pan":0}
+        gold={**gust,"file":"gold.wav","tick":58}
+        a=[gust,gold]
+        self.assertEqual(cue_changes(a,a,26,49),{"total":0,"within":0,"truncated":False,"rows":[]})
+        softer={**gust,"gain":.35}
+        self.assertEqual(cue_changes(a,[softer,gold],26,49)["rows"],[
+            {"original":gust,"proposal":softer,"fields":["gain"],"change":"modified"}])
+        earlier={**gust,"tick":10}
+        shifted={**gust,"tick":48,"rate":1.1}
+        result=cue_changes([earlier,gust,{**gust,"tick":44},gold],[gust,shifted],45,49)
+        self.assertEqual([r["change"] for r in result["rows"]],["modified","removed","removed"])
+        self.assertEqual(result["rows"][0]["fields"],["rate","tick"])
+        self.assertEqual(result["within"],1)
+        self.assertEqual(result["rows"][1]["original"],earlier)
+        self.assertIsNone(result["rows"][1]["proposal"])
+
+    def test_cues_do_not_cross_resets_or_hide_same_tick_order(self):
+        music={"kind":"music","tick":4,"file":"a.wav","gain":1,"loop":True}
+        stop={"kind":"stopMusic","tick":4}
+        swapped=cue_changes([music,stop],[stop,music],0,10)["rows"]
+        self.assertEqual([r["fields"] for r in swapped],[["order"],["order"]])
+        self.assertEqual((swapped[1]["originalOrder"],swapped[1]["proposalOrder"]),(2,1))
+        reset={"kind":"reset","tick":5}
+        separate=cue_changes([music,reset],[reset,{**music,"tick":8}],0,10)
+        self.assertEqual([r["change"] for r in separate["rows"]],["removed","added"])
+        added=cue_changes([stop],[music,stop],4,4)
+        self.assertEqual(added["rows"],[{"original":None,"proposal":music,"fields":[],"change":"added"}])
+
+    def test_cue_detail_budget_prioritizes_late_window(self):
+        calls=[{"kind":"volume","tick":i,"gain":.4} for i in range(70)]
+        result=cue_changes([],calls,67,68)
+        self.assertEqual((result["total"],result["within"],result["truncated"]),(70,2,True))
+        self.assertEqual(len(result["rows"]),64)
+        self.assertEqual([r["proposal"]["tick"] for r in result["rows"][:3]],[67,68,0])
+
     def test_content_is_still_attributed_but_not_counted_as_motion(self):
         source={"engine":"0","engineSha256":"E","codeSha256":"C","scripts":{"a":"1"},"resources":{"b":"2"}}
         edited={**source,"scripts":{"a":"3"},"resources":{"c":"4"}}
