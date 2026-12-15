@@ -20,6 +20,19 @@
 | [audio_balance.py](../tests/audio_balance.py) | 同步触发分组、立体声平衡、离线超限步号与两端的声道峰值 |
 | [audio_changes.py](../studio/tests/audio_changes.py) | 反馈对照中的声音差异定位、区间标记和两侧试听 |
 
+### 截取带声音的短片
+
+源码侧可选的[预览脚本](../tests/replay_preview.py)给动作评审用。需要已构建的 Windows 测试宿主、匹配的 Studio、Chromium 和开发机上的 PyAV（本机使用 18.1.1，需能编码 libx264 和 AAC）。PyAV 不随工作包与游戏分发。先按接手指南隔离临时目录，再选新的输出目录。下面的 `$game` 是连续输入的外置工程，省略 `--cli "$cli"` 时使用当前源码和 Studio。
+
+```powershell
+python -B tests/replay_preview.py "$game" --cli "$cli" --build-dir "$b" --script finish.json --ticks 1 180 --out "$reports/opening"
+```
+
+- 取首尾都包含的 1～900 步，每秒 60 帧。使用偶数宽高，最多 1920 × 1080 个像素。保留原来的按键、鼠标、种子和前缀断言，用 `inspect` 的采样逻辑生成临时输入，替换原有快照与抓帧。拒绝改状态、暂停、重启和切场景命令。每步从游戏帧缓冲取一次图。长片段临时 PNG 可能需要数 GiB，正常结束即清理。
+- `preview.json` 记下输入和视频散列、原图按步排列的 SHA-256、音频帧数与编码前峰值。可与另一次 `inspect --capture-at` 的 `captures[].sha256` 对照。MP4 有损压缩，精确像素检查仍用原图。
+- 声音取自同次 `--track-audio` 的事件，用 Studio 的监听器和浏览器离线音频上下文重建，接续截入点前的乐曲。调度受浏览器音频块大小影响。首尾各最多 10 毫秒淡入淡出。没有录制桌面、麦克风或系统音频。此片用于观察动作先后和节奏，真实帧间隔用 `--pace` 测，原生削波另用 `--mix-audio` 查。
+- 输出目录供本地评审。项目含 `NOTICE.txt` 时一同复制。对外使用前另查游戏和资源的授权范围。
+
 ### 普通玩家的真实按键
 
 - Windows 与 Web 的普通游戏 ZIP 可用 [retail_route.py](../tests/retail_route.py)复查。只在可信的本轮产物上运行，使用匹配的引擎与游戏源码。`$game` 是外置工程，`$dest` 是包括 ZIP 与清单的同一打包目录。先按 [AGENTS](../AGENTS.md) 设置新的临时、长期数据替身和报告目录。下面用外置平台游戏首段示例，键位与存档字段按实际工程调整。
