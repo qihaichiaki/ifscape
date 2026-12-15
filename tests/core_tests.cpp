@@ -743,6 +743,20 @@ void platformTests() {
     check(m.box.x==27 && m.box.y==8 && m.contacts.floorId=="right" && !m.blockedX,"tile seam");
     const std::vector<Platform2D> bridge{{"bridge",{-15,12,60,1},0,0,true}};
     check(move2D({0,20,8,8},0,-30,bridge).box.y==-10,"one-way from below");
+    m=move2D({0,10,8,8},0,-6,bridge);
+    check(m.box.y==4 && !m.blockedY && !m.contacts.grounded(),"upward flush is not a landing");
+    const std::vector<Platform2D> sinking{{"lift",{-15,12,60,1},0,5,true}};
+    check(!move2D(box,0,4,sinking).contacts.grounded(),"descending through a faster descending top");
+    const std::vector<Platform2D> crossing{
+        {"a",{-15,12,60,1},8,5,true},{"b",{-15,12,60,1},2,0,true}};
+    m=move2D(box,0,4,crossing);
+    check(m.blockedY && m.contacts.floorId=="b","only the blocking top participates at a crossing");
+    {
+        Platformer p{box};
+        p.vy=240;
+        p.step({.jump=true,.jumpHeld=true},crossing,{.gravity=0,.inherit=.5});
+        check(p.jumped && p.reason=="buffer" && p.vx==60,"buffer takes momentum from the actual support");
+    }
     m=move2D(box,0,500,bridge);
     check(m.box.y==4 && m.contacts.floorId=="bridge","one-way high speed landing");
     check(move2D({-30,11,8,8},50,0,bridge).box.x==20,"one-way from the side");

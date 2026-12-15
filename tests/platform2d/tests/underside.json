@@ -1,0 +1,19 @@
+{
+  "steps": [
+    {"op":"set","path":"/state/hero/y","value":54},
+    {"op":"set","path":"/state/hero/vy","value":-375},
+    {"op":"set","path":"/state/hero/dashReady","value":false},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/hero/y","eq":48},
+    {"op":"assert","path":"/state/hero/vy","eq":-360},
+    {"op":"assert","path":"/state/hero/landed","eq":false},
+    {"op":"assert","path":"/state/hero/floorId","eq":""},
+    {"op":"assert","path":"/state/hero/dashReady","eq":false},
+    {"op":"assert","path":"/state/hero/grace","eq":0},
+    {"op":"key","key":"SPACE","down":true},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/hero/reason","eq":"queued"},
+    {"op":"assert","path":"/state/hero/queued","eq":3},
+    {"op":"assert","path":"/state/jumps","eq":0}
+  ]
+}

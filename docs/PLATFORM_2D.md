@@ -90,6 +90,8 @@ p = ctx.platformer(p,a,solids,{dropSpeed=130})
 
 本步只跳过脚下与角色相接的单向顶面。平台下降时增加它在这一帧的向下位移，仍扫掠下方障碍。相邻平台不需要命名约定，也不用延迟若干步恢复碰撞。示例 [drop.json](../tests/platform2d/tests/drop.json) 能连续下穿两层、在实地上正常起跳。
 
+由下方穿出时，即使脚底在某一步结束时恰好与平台顶面齐平，也不会落地、补充冲刺或得到离台宽限。方向按最后一段移动相对于平台的速度判断。两块移动平台交错时，缓存跳跃只继承实际支撑面的动量。用 [underside.json](../tests/platform2d/tests/underside.json) 重放穿出后立即按跳的情形，第二步应为 `queued`。
+
 ## 镜头、动作与演出
 
 - `ctx.follow2D(previous,x,y,room[,options])` 以目标中心和房间矩形计算镜头，写入世界相机。返回视口世界左上角 `x,y` 与 `zoom`，传回下一步。初次传 `nil` 或 `snap=true` 直接定位。默认 `smooth=0.14` 为每步追赶比例，`deadX/deadY` 是死区半宽与半高，`leadX/leadY` 是有符号提前量，均默认零，`zoom=1`。小房间居中。UI 可用 `ctx.worldToScreen` 投影，远景可用视口位置乘视差系数。C++ 的 `follow2D` 直接输入、返回以中心表示的 `Camera2D`。

@@ -43,10 +43,13 @@ struct Support {
 };
 // Classify the final surfaces separately from impacts. Touching one corner
 // never grounds a character. Stable IDs settle ties at a platform seam.
-Support probe(Bounds2D b, Solids solids, double time) {
+Support probe(Bounds2D b, Solids solids, double time, std::optional<double> approachY = {}) {
     Support p;
     bool solidFloor=false;
     for (const auto& s : solids) {
+        // The last segment can end exactly flush while passing up through a
+        // one-way top. Compare in platform space, even on a descending lift.
+        if (s.oneWay && approachY && *approachY < s.dy-eps) continue;
         const auto r = at(s,time);
         const bool alongX = overlap(b.x,b.w,r.x,r.w);
         const bool alongY = overlap(b.y,b.h,r.y,r.h);
@@ -105,11 +108,12 @@ Impact earliest(Bounds2D b, double dx, double dy, double time, Solids solids) {
 }
 Motion2D sweep(Bounds2D box, double dx, double dy, Solids solids) {
     Motion2D m;
-    double time = 0;
+    double time = 0, approachY = dy;
     // A single static corner needs at most two constraints. Keep extra
     // iterations for successive moving contacts and stop on a crush.
     for (int pass=0; pass<8 && time<1; ++pass) {
         const auto hit = earliest(box,dx,dy,time,solids);
+        if (hit.time>0) approachY=dy;
         box.x += dx*hit.time;
         box.y += dy*hit.time;
         time += hit.time;
@@ -126,7 +130,7 @@ Motion2D sweep(Bounds2D box, double dx, double dy, Solids solids) {
             m.blockedY = true;
         }
     }
-    const auto p = probe(box,solids,1);
+    const auto p = probe(box,solids,1,approachY);
     m.box = box;
     m.contacts = p.touch;
     m.stuck = p.stuck || time<1;
@@ -345,7 +349,9 @@ void Platformer::step(const Controls2D& controls, Solids solids, const PlatformT
         if (wantsJump && !jumped && !dashing && t.jump>0) {
             // A buffered launch consumes the landing tick. Movement starts
             // next tick, with no second opportunity to jump at this surface.
-            launch(probe(box,solids,1).floor,"buffer");
+            const auto support=std::find_if(solids.begin(),solids.end(),
+                                            [&](const auto& s){ return s.id==contacts.floorId; });
+            launch(&*support,"buffer");
             shorten();
             contacts.floorId.clear();
             contacts.oneWayFloor=false;
