@@ -13,8 +13,8 @@ def simulated(data):
     return {key: value for key, value in data.items() if key not in IGNORE}
 
 
-def compare(before, after):
-    require(before["version"] == "0.2.0" and after["version"] == VERSION, "Wrong version pair")
+def compare(before, after, *, original="0.2.0"):
+    require(before["version"] == original and after["version"] == VERSION, "Wrong version pair")
     for doc in (before, after):
         require(doc["ok"] and not doc["errors"] and doc["final"]["version"] == doc["version"], "Bad test run")
         released(doc["released"])
