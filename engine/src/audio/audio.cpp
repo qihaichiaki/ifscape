@@ -92,7 +92,8 @@ EM_JS(void, audioStopMusic, (uintptr_t id, float fade), {
     m.song = null;
 });
 EM_JS(void, audioStart, (uintptr_t id, const float* pcm, int frames, int rate,
-                        float gain, float pan, int song, int loop, float fade, float speed), {
+                        float gain, float pan, int song, int loop, float fade, float speed,
+                        double offset, float initial), {
     const m = Module.mixers.get(id);
     const ctx = Module.audioContext;
     let buffer = m.clips.get(pcm);
@@ -110,18 +111,20 @@ EM_JS(void, audioStart, (uintptr_t id, const float* pcm, int frames, int rate,
     const panner = ctx.createStereoPanner();
     // A second transition can arrive before Web Audio renders a quantum.
     // Its outgoing level must not jump to the destination of this ramp.
-    volume.gain.value = fade ? 0 : gain;
+    volume.gain.value = fade ? initial : gain;
     panner.pan.value = pan;
     source.buffer = buffer;
     source.playbackRate.value = speed;
     source.loop = !!loop;
     if (song) {
-        m.song = source;
+        // A resumed outgoing tail belongs to the music bus but must not
+        // replace the current song on the next transition.
+        if (song===1) m.song = source;
         m.music.add(source);
         source.ifscapeGain = volume.gain;
         if (fade) {
             const now = ctx.currentTime;
-            volume.gain.setValueAtTime(0,now);
+            volume.gain.setValueAtTime(initial,now);
             volume.gain.linearRampToValueAtTime(gain,now+fade);
         }
     }
@@ -131,7 +134,8 @@ EM_JS(void, audioStart, (uintptr_t id, const float* pcm, int frames, int rate,
     m.active.add(source);
     source.onended = () => { m.active.delete(source); m.music.delete(source); if (m.song===source) m.song=null; };
     source.connect(volume).connect(panner).connect(m.gain);
-    source.start();
+    source.start(0,offset);
+    if (song===2) source.stop(ctx.currentTime+fade);
 });
 #endif
 } // namespace
@@ -272,11 +276,27 @@ bool Sound::activate(bool silentMonitor,Output prepared) {
     output_=prepared?std::move(prepared):prepareOutput();
     output_->id = id;
     audioVolume(id,master_);
-    if (music_.clip) {
-        const auto& clip = *music_.clip;
-        audioStart(id,clip.pcm.get(),int(clip.samples/2),rate,music_.left,0,1,music_.loop,
-                   float(music_.duration)/rate,1);
+    const auto startSong=[&](const Voice& v) {
+        if (!v.clip) return;
+        const auto& clip=*v.clip;
+        audioStart(id,clip.pcm.get(),int(clip.samples/2),rate,v.outgoing?0:v.left,0,
+                   v.outgoing?2:1,v.loop,float(v.duration-v.elapsed)/rate,1,
+                   double(v.cursor/2)/rate,v.left*v.envelope());
+    };
+#ifndef IFSCAPE_RELEASE
+    if (silentMonitor_) {
+        for (const auto& tail:tails_) startSong(tail);
+        for (size_t i=0;i<effects_.size();++i) {
+            const auto& v=effects_[(next_+i)%effects_.size()];
+            if (!v.clip) continue;
+            const float gain=std::max(v.left,v.right);
+            const float pan=gain?(v.right-v.left)/gain:0;
+            audioStart(id,v.clip->pcm.get(),int(v.clip->samples/2),rate,gain,pan,0,0,0,
+                       v.speed,v.sourceFrame()/rate,0);
+        }
     }
+#endif
+    startSong(music_);
 #else
     if (output_) return true;
     silentMonitor_=silentMonitor;
@@ -305,7 +325,7 @@ void Sound::play(const std::string& file,float gain,float pan,float speed) {
     }
 #endif
 #ifdef __EMSCRIPTEN__
-    if (output_) audioStart(output_->id,clip.pcm.get(),int(clip.samples/2),rate,gain,pan,0,0,0,speed);
+    if (output_) audioStart(output_->id,clip.pcm.get(),int(clip.samples/2),rate,gain,pan,0,0,0,speed,0,0);
 #else
     auto sampler=speed!=1 ? std::make_unique<Resampler>(speed) : nullptr;
 #endif
@@ -316,6 +336,9 @@ void Sound::play(const std::string& file,float gain,float pan,float speed) {
     sampler.swap(resamplers_[index]);
 #endif
     effects_[index] = {&clip,0,gain*clamp(1-pan),gain*clamp(1+pan),false};
+#ifndef IFSCAPE_RELEASE
+    effects_[index].speed=speed;
+#endif
 }
 void Sound::spatial(const std::string& file,Vec3 source,Vec3 listener,float gain,float range) {
     const Vec3 delta = source-listener;
@@ -352,7 +375,7 @@ void Sound::music(const std::string& file,float gain,bool loop,float fadeSeconds
 #ifdef __EMSCRIPTEN__
     if (output_) {
         audioStopMusic(output_->id,float(frames)/rate);
-        audioStart(output_->id,clip.pcm.get(),int(clip.samples/2),rate,gain,0,1,loop,float(frames)/rate,1);
+        audioStart(output_->id,clip.pcm.get(),int(clip.samples/2),rate,gain,0,1,loop,float(frames)/rate,1,0,0);
     }
 #endif
     const std::lock_guard guard(lock_);
@@ -386,6 +409,52 @@ void Sound::volume(float value) {
     if (output_) audioVolume(output_->id,master_);
 #endif
 }
+#ifndef IFSCAPE_RELEASE
+void Sound::skipReplayTick() {
+    if (output_) throw std::logic_error("cannot skip a running audio device");
+    constexpr uint32_t frames=rate/60;
+    static_assert(rate%60==0);
+    const auto skip=[](Voice& v) {
+        if (!v.clip) return;
+        // The cursor counts interleaved output samples. sourceFrame maps it
+        // to the pitched clip without rounding each step independently.
+        v.cursor+=2*frames;
+        if (v.loop) v.cursor%=v.clip->samples;
+        else if (v.sourceFrame()>=double(v.clip->samples/2)) { v.clip=nullptr; return; }
+        if (v.duration && (v.elapsed+=frames)>=v.duration) {
+            if (v.outgoing) v.clip=nullptr;
+            v.duration=v.elapsed=0;
+        }
+    };
+    skip(music_);
+    for (auto& tail:tails_) skip(tail);
+    for (size_t i=0;i<effects_.size();++i) {
+        skip(effects_[i]);
+#ifndef __EMSCRIPTEN__
+        if (effects_[i].clip && resamplers_[i])
+            resamplers_[i]->position=effects_[i].sourceFrame();
+#endif
+    }
+}
+Json Sound::replayVoices() const {
+    if (output_) throw std::logic_error("inspect replay voices before device activation");
+    auto voices=Json::array();
+    const auto add=[&](const Voice& v,const char* kind) {
+        if (!v.clip) return;
+        for (const auto& [file,clip]:clips_) if (&clip==v.clip) {
+            const float gain=std::max(v.left,v.right);
+            voices.push_back({{"kind",kind},{"file",file},{"sourceFrame",v.sourceFrame()},
+                              {"rate",v.speed},{"loop",v.loop},{"gain",gain*v.envelope()},
+                              {"pan",gain?(v.right-v.left)/gain:0},{"rampFrames",v.duration-v.elapsed}});
+            break;
+        }
+    };
+    add(music_,"music");
+    for (const auto& tail:tails_) add(tail,"tail");
+    for (size_t i=0;i<effects_.size();++i) add(effects_[(next_+i)%effects_.size()],"play");
+    return voices;
+}
+#endif
 void Sound::mix(float* out,size_t frames) {
     std::fill(out,out+frames*2,0.f);
     const std::lock_guard guard(lock_);
@@ -398,7 +467,7 @@ void Sound::mix(float* out,size_t frames) {
             out[i+1] += samples[v.cursor++]*v.right*level;
             if (v.duration && ++v.elapsed==v.duration) {
                 if (v.outgoing) { v.clip=nullptr; return; }
-                v.duration=0;
+                v.duration=v.elapsed=0;
             }
             if (v.cursor==v.clip->samples) {
                 if (!v.loop) { v.clip=nullptr; return; }

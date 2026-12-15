@@ -31,6 +31,10 @@ public:
     Json stats() const;
     void mix(float* stereo,size_t frames);
 #ifndef IFSCAPE_RELEASE
+    // Used only before a paced replay starts its device. No PCM is mixed
+    // during the fast prefix, and no samples enter the interval peak meter.
+    void skipReplayTick();
+    Json replayVoices() const;
 #ifdef __EMSCRIPTEN__
     void sampleMonitor();
 #endif
@@ -61,6 +65,10 @@ private:
         float envelopeStart{1};
         uint32_t duration{}, elapsed{};
         bool outgoing{};
+#ifndef IFSCAPE_RELEASE
+        float speed{1};
+        double sourceFrame() const { return double(cursor/2)*speed; }
+#endif
         float envelope() const {
             if (!duration) return 1;
             const float to=outgoing ? 0.f : 1.f;

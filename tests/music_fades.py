@@ -152,6 +152,38 @@ def web_signals(binary):
     return {"webAudio":data,"studio":studio,"released":player.released}
 
 
+def check_offsets(project,platform,binary,folder):
+    def tap(key): return {"op":"tap","key":key}
+    def step(n): return {"op":"advance","frames":n}
+    cases={
+        "expired":([tap(k) for k in "ABSNHFNHFNHF"]+[step(34)],41,58),
+        "pitched":([tap(k) for k in "NHF"]+[step(24),tap("H"),step(22)],37,54),
+        "fading":([tap("A"),step(9),tap("B"),step(27)],24,40),
+    }
+    result={}
+    for name,(steps,start,end) in cases.items():
+        script={"steps":steps, "trackAudio":True, "pace":{"start":start,"end":end}}
+        run=execute(project,platform,binary,script,folder/name,render=True,timeout=30)
+        require(run["ok"],run["errors"])
+        pace=run["pace"]
+        voices,audio=pace["audioStart"],pace["audio"]
+        peak=audio.get("signalPeak",audio.get("sampledPeak"))
+        if name=="expired":
+            require(not voices and len(run["audioEvents"])==13, (voices,run["audioEvents"]))
+        elif name=="pitched":
+            require(len(voices)==1 and voices[0]["kind"]=="play" and voices[0]["rate"]==.5 and
+                    voices[0]["sourceFrame"]==2000, voices)
+        else:
+            require([(v["kind"],v["sourceFrame"],v["rampFrames"]) for v in voices]==
+                    [("music",4000,15200),("tail",3200,15200)], voices)
+            require(abs(voices[0]["gain"]-.4*11/30)<1e-6 and abs(voices[1]["gain"]-.38)<1e-6,voices)
+        if audio["activated"]:
+            require(audio["monitorMuted"],audio)
+            require(peak==0 if name=="expired" else .07<peak<.18,(name,audio))
+        result[name]={"voices":voices,"peak":peak,"activated":audio["activated"]}
+    return result
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work",type=Path,required=True,help="new disposable working directory")
@@ -160,7 +192,7 @@ def main():
     args=parser.parse_args()
     args.work.mkdir(parents=True,exist_ok=False)
     project=fixture(args.work/"fixture")
-    report={"version":VERSION,"platforms":{}}
+    report={"version":VERSION,"platforms":{},"offsets":{}}
     for platform in ("windows","web"):
         binary=build(project,platform,args.work.resolve()/platform,clean=False,no_build=False,quiet=True,jobs=args.jobs)
         result=execute(project,platform,binary,{"steps":[{"op":"tap","key":k} for k in "ABSMNHF"],"trackAudio":True},
@@ -173,9 +205,12 @@ def main():
                 [e.get("rate") for e in cues[-3:]]==[None,.5,2],
                 (result.get("errors"),cues))
         report["platforms"][platform]=cues
+        report["offsets"][platform]=check_offsets(project,platform,binary,args.reports/platform)
         if platform=="web":
             report.update(web_signals(binary))
     require(report["platforms"]["windows"]==report["platforms"]["web"],"Sound cues diverged")
+    for name,case in report["offsets"]["windows"].items():
+        require(case["voices"]==report["offsets"]["web"][name]["voices"],("Voice offset diverged",name))
     write_json(args.reports / "fades.json",report)
     print("Audio cues, Web Audio signal, interruption and Studio seek verified")
 

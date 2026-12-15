@@ -39,7 +39,7 @@ private:
     uint64_t calls_=0;
     int maxCalls_=0;
     double prepareMs_=0;
-    Json knownAssets_,loads_=Json::array();
+    Json knownAssets_,loads_=Json::array(),audioStart_=Json::array();
     uint32_t generation_=0;
     bool observing_=false,loadsTruncated_=false;
     void trackLoads(const char* phase);

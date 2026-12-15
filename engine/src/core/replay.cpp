@@ -307,6 +307,7 @@ PacedReplay::PacedReplay(Runtime& runtime,Json script,fs::path output)
         if (tick_!=first_-1) throw std::invalid_argument("pace starts beyond replay");
         // Warm up graphics and the muted mixer before starting the wall clock.
         runtime_.present(true);
+        audioStart_=runtime_.live_->sound.replayVoices();
         runtime_.activateAudio(true);
         knownAssets_=runtime_.live_->assets->stats().at("files");
         generation_=runtime_.generation_;
@@ -356,6 +357,9 @@ void PacedReplay::consume(int64_t until) {
                 --remaining_;
             }
             if (runtime_.active()) {
+                // The new tick can post sounds or replace the session. Age
+                // the previous tick's voices first, only before activation.
+                if (tick_<first_-1) runtime_.live_->sound.skipReplayTick();
                 runtime_.tick();
                 ++tick_;
                 trackLoads("update");
@@ -428,6 +432,7 @@ Json PacedReplay::finish() {
         gaps.push_back({{"afterTick",i->afterTick},{"ms",i->milliseconds},
                         {"advanceMs",i->advanceMs},{"submitMs",i->submitMs}});
     }
+    result["audioStart"]=std::move(audioStart_);
     if (runtime_.live_) result["audio"]=runtime_.live_->sound.stats();
     observing_=false;
     result["loads"]=std::move(loads_);

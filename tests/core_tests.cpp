@@ -232,6 +232,31 @@ void effectRateTests(Assets& assets,const fs::path& folder) {
     for (const float speed:{.24f,4.1f,std::numeric_limits<float>::quiet_NaN()})
         rejects([&]{api.play("tone.wav",1,0,speed);},"invalid playback rate");
     check(audio.stats()["clips"]==2 && audio.stats()["requests"]==5,"rate variants share one decoded clip");
+
+    // A seek must preserve the exact resampling phase and ongoing envelopes,
+    // without letting the skipped signal contribute to the monitored peak.
+    Sound reference(assets),seek(assets);
+    for (auto* track:{&reference,&seek}) {
+        track->music("tone.wav",.3f,true);
+        track->play("tone.wav",.5f,-.75f,.413f);
+        track->play("tone.wav",.6f,.2f,1.7f);
+        for (int step=0;step<8;++step) {
+            if (step==4) track->music("high.wav",.25f,true,.2f);
+            if (step==6) track->play("high.wav",.25f,1);
+            if (track==&seek) track->skipReplayTick();
+            else track->mix(pcm.data(),Sound::rate/60);
+        }
+    }
+    const Json voices=seek.replayVoices();
+    check(voices.size()==4 && voices[0]["kind"]=="music" && voices[0]["rampFrames"]==6400 &&
+          voices[1]["kind"]=="tail" && voices[1]["sourceFrame"]==1600 &&
+          voices[2]["kind"]=="play" && voices[3]["sourceFrame"]==1600,"fast prefix retains only active voices");
+    check(seek.stats()["mixedFrames"]==0 && seek.stats()["signalPeak"]==0,"prefix contributes no peaks");
+    std::vector<float> actual(4000*2),expected(actual.size());
+    seek.mix(actual.data(),actual.size()/2);
+    reference.mix(expected.data(),expected.size()/2);
+    for (size_t i=0;i<actual.size();++i)
+        check(std::abs(actual[i]-expected[i])<1e-6f,"silent seek and sequential mix must agree");
 }
 void assetTests() {
     const fs::path folder = pathFromUtf8(TEST_OUTPUT);
