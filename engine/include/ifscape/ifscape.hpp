@@ -205,6 +205,11 @@ struct Particle {
 struct Contact { std::string a, b; bool sensor = false; };
 struct Hit { std::string id; Vec3 point{0}, normal{0}; float distance = 0; };
 struct Event { std::string type; Json data; };
+struct ScreenRegion {
+    Rect bounds;
+    int layer{};
+    int order{};
+};
 
 class Audio {
 public:
@@ -245,6 +250,12 @@ public:
     Vec2 worldToScreen(Vec2 point) const;
     void emit(const Particle& particle);
     void post(std::string type, Json data = nullptr);
+    // Optional player-view feedback bounds for objects drawn by game code.
+    // Submit from start/update/afterPhysics. Regions last one simulation tick.
+    void region(std::string id, Rect screenBounds, int layer = 0);
+#ifndef IFSCAPE_RELEASE
+    const std::map<std::string,ScreenRegion>& regions() const { return regions_; }
+#endif
     Rect screen() const { return {0,0,float(width),float(height)}; }
     bool clicked(Rect bounds) const { return input.mousePressedIn(bounds); }
     void scene(std::string path); // deferred until after this tick
@@ -259,6 +270,9 @@ public:
     Json readJson(const std::string& relativePath) const;
 private:
     uint32_t rng_ = 1;
+#ifndef IFSCAPE_RELEASE
+    std::map<std::string,ScreenRegion> regions_;
+#endif
     friend class Runtime;
     class Runtime* runtime_ = nullptr;
     struct Session* session_ = nullptr;

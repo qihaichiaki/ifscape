@@ -59,8 +59,13 @@ def publish(session, args):
             packet["marks"].append({k:m[k] for k in ("kind","from","to")})
         elif m.get("hit"):
             key = m["hit"]["id"]
-            e = final["entities"][key]
             linked = final["state"].get("entities")
+            if "region" in m["hit"]:
+                packet["selection"] = {"id":key, "kind":"region", "entity":None, "resources":[],
+                                       "state":linked.get(key) if isinstance(linked,dict) else None,
+                                       **final["regions"][key]}
+                continue
+            e = final["entities"][key]
             resources = [e[k][f] for k in ("sprite","mesh") for f in ("texture","model") if e.get(k,{}).get(f)]
             packet["selection"] = {"id":key, "state":linked.get(key) if isinstance(linked,dict) else None,
                                    "entity":e, "resources":resources, "bounds":m["hit"]["bounds"]}

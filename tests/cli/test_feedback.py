@@ -115,6 +115,19 @@ class FeedbackTests(unittest.TestCase):
         self.assertEqual(raised.exception.code, code, str(raised.exception))
         return raised.exception.details
 
+    def test_script_object_selection_and_anchor(self):
+        obj = {"layer":-4, "order":0, "bounds":[0,0,4,3]}
+        self.doc["snapshot"]["regions"] = {"wind":obj}
+        self.doc["snapshot"]["state"]["entities"]["wind"] = {"gust":2}
+        selected = {"kind":"region","id":"wind","entity":None,"resources":[],"state":{"gust":2},**obj}
+        self.doc["selection"] = selected
+        feedback._validate(self.doc)
+        feedback._origin(self.doc)
+        for overrides in ({"state":None},{"layer":0},{"bounds":[1,0,4,3]},
+                          {"entity":{"id":"wind"}},{"resources":["assets/sprite.png"]}):
+            self.doc["selection"] = dict(selected, **overrides)
+            self.reject("anchor_mismatch", feedback._origin, self.doc)
+
     def test_cpp_line_endings_and_hidden_headers(self):
         from tools.cli.identity import hashes
         folder = self.project / "src"

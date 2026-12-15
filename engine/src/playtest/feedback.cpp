@@ -143,8 +143,14 @@ void validateTrace(const Json& doc) {
         const auto& state=doc.at("snapshot").at("state");
         Json linked=nullptr;
         if (state.contains("entities") && state.at("entities").contains(id)) linked=state.at("entities").at(id);
-        require(doc.at("snapshot").at("entities").at(id)==chosen.at("entity") && chosen.at("state")==linked,
-                "所选对象与标记状态不符");
+        require(chosen.at("state")==linked,"所选对象与标记状态不符");
+        if (chosen.value("kind","")=="region") {
+            const auto& region=doc.at("snapshot").at("regions").at(id);
+            require(chosen.at("entity").is_null() && chosen.at("resources")==Json::array() &&
+                    region.at("bounds")==chosen.at("bounds") && region.at("layer")==chosen.at("layer") &&
+                    region.at("order")==chosen.at("order"), "所选区域与标记状态不符");
+        } else require(doc.at("snapshot").at("entities").at(id)==chosen.at("entity"),
+                       "所选对象与标记状态不符");
     }
     for (const auto* key:{"frame","scene","seed","camera2d","camera3d"})
         require(doc.at("snapshot").at(key)==anchor.at(key),"现场与快照不一致");
@@ -191,12 +197,19 @@ void Playtest::sessionChanged() {
 Json Playtest::snapshot() const { return clean(rt_.inspect()); }
 
 Json Playtest::selection(const Json& state) const {
-    if (pick_.id.empty() || !state.at("entities").contains(pick_.id)) return nullptr;
-    const auto& e=state.at("entities").at(pick_.id);
+    if (pick_.id.empty()) return nullptr;
     const auto& s=state.at("state");
     Json linked=nullptr, resources=Json::array();
     if (s.contains("entities") && s.at("entities").contains(pick_.id))
         linked=s.at("entities").at(pick_.id);
+    if (!pick_.region.is_null()) {
+        const auto& region=state.at("regions").at(pick_.id);
+        return {{"id",pick_.id},{"kind","region"},{"entity",nullptr},{"state",std::move(linked)},
+                {"resources",std::move(resources)},{"bounds",region.at("bounds")},
+                {"layer",region.at("layer")},{"order",region.at("order")}};
+    }
+    if (!state.at("entities").contains(pick_.id)) return nullptr;
+    const auto& e=state.at("entities").at(pick_.id);
     for (const auto* component:{"sprite","mesh"}) if (e.contains(component))
         for (const auto* key:{"texture","model"}) {
             auto path=e.at(component).value(key,"");
@@ -222,8 +235,9 @@ void Playtest::describe() {
     } else if (!pick_.id.empty()) {
         const auto s=selection(snapshot());
         if (!s.is_null()) {
-            text=pick_.id+"\n\n关联状态\n"+s["state"].dump(2)+"\n\n相关资源\n"+s["resources"].dump(2)+
-                 "\n\n实体属性\n"+s["entity"].dump(2);
+            text=pick_.id+"\n\n关联状态\n"+s["state"].dump(2);
+            if (!pick_.region.is_null()) text+="\n\n屏幕区域\n"+s["bounds"].dump();
+            else text+="\n\n相关资源\n"+s["resources"].dump(2)+"\n\n实体属性\n"+s["entity"].dump(2);
         }
     }
     if (text.empty())

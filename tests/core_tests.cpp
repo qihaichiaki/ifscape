@@ -232,6 +232,20 @@ void assetTests() {
         check(ctx.worldToScreen(ctx.screenToWorld({7,9}))==Vec2(7,9),"camera inversion");
         check(glm::length(Vec2(ctx.project(ctx.world.camera3d.target))-Vec2(640,360))<.01f,"camera projection");
         ctx.post("ping",5); check(ctx.events.at(0).data==5,"event payload");
+        ctx.region("player",{-10,22,18,30},5);
+        ctx.region("offscreen",{1500,20,5,5});
+        ctx.region("tip",{1250,690,80,80},-1);
+        const auto& player=ctx.regions().at("player");
+        check(player.bounds.x==0 && player.bounds.w==8 && player.order==0 && player.layer==5,
+              "screen region clips negative x");
+        const auto& tip=ctx.regions().at("tip");
+        check(ctx.regions().size()==2 && tip.bounds.h==30 && tip.bounds.w==30 && tip.order==1,
+              "off-screen rectangles do not consume slots or extend past the viewport");
+        rejects([&]{ctx.region("player",{1,2,3,4});},"duplicate region");
+        rejects([&]{ctx.region("",{1,2,3,4});},"empty region name");
+        rejects([&]{ctx.region("zero",{1,2,0,4});},"invalid region rectangle");
+        ctx.world.create("path");
+        rejects([&]{ctx.region("path",{1,2,3,4});},"ambiguous region name");
     }
     check(Assets::liveBytes()==before && Assets::liveFiles()==0 && Sound::liveDecodedBytes()==0,"release");
 }

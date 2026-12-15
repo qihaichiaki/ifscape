@@ -32,12 +32,14 @@ def cli(*args, env=None, code=0, wait=1200):
 
 
 class Running:
-    def __init__(self, project, home, *, share=True, use_build=False, build_dir=None, feedback=None, proposal=None):
+    def __init__(self, project, home, *, share=True, use_build=False, build_dir=None, feedback=None, proposal=None,
+                 jobs=None):
         self.env = {**os.environ, "IFSCAPE_HOME": str(home), "PYTHONUTF8": "1"}
         self.begin = time.perf_counter()
         args = [*PYTHON, str(ROOT / "ifscape.py"), "studio", "open", str(project),
                 "--no-open", "--json", *(["--collaborate"] if share else []),
                 *(["--feedback",str(feedback)] if feedback else []), *(["--proposal",str(proposal)] if proposal else []),
+                *(["--jobs", str(jobs)] if jobs is not None and not use_build else []),
                 *(["--no-build"] if use_build else []), *(["--build-dir", str(build_dir)] if build_dir else [])]
         self.proc = subprocess.Popen(args, cwd=ROOT, env=self.env, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, encoding="utf-8")
@@ -105,7 +107,8 @@ def page_for(web, running, size=(1600, 900), dpr=1):
         page.wait_for_timeout(500)
         require(not errors, errors)
         page.wait_for_selector("#busy[hidden]", state="attached", timeout=45000)
-        page.wait_for_selector(".node")
+        # A scene can draw every object in code and have no entity rows.
+        page.wait_for_selector(".root-node")
         page.wait_for_function("document.querySelector('#currentTicks').textContent.includes('帧')")
     except Exception as exc:
         raise AssertionError((errors, page.locator("body").inner_text()[-1200:])) from exc

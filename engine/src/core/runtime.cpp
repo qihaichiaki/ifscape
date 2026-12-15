@@ -17,6 +17,13 @@ using Clock = std::chrono::steady_clock;
 double elapsed(Clock::time_point start) {
     return std::chrono::duration<double,std::milli>(Clock::now()-start).count();
 }
+#ifndef IFSCAPE_RELEASE
+void checkRegionIds(const Context& c) {
+    // A game can create an entity after registering its screen labels.
+    for (const auto& [id,_] : c.regions()) if (c.world.entities().contains(id))
+        throw std::invalid_argument("region id collides with a scene entity: "+id);
+}
+#endif
 // Match every lookup in Renderer::prepare and Stage::prepare. The manifest
 // preload list is compared separately, before any cache is shared.
 Session::Bindings bindings(const Context& c) {
@@ -170,6 +177,9 @@ void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Sessi
             s.scriptStarted=true;
         }
         c.world.validate();
+#ifndef IFSCAPE_RELEASE
+        checkRegionIds(c);
+#endif
         s.physics.sync(c.world);
         if (renderer_) {
             if (!s.graphics) s.graphics=renderer_(*s.assets);
@@ -349,6 +359,9 @@ void Runtime::tick() {
     const auto startTime=Clock::now();
     auto& c=context();
     c.events.clear();
+#ifndef IFSCAPE_RELEASE
+    c.regions_.clear();
+#endif
     ++c.frame; c.time=double(c.frame)*FixedClock::period;
 #ifndef IFSCAPE_RELEASE
     if (c.input.pressed("F3")) {
@@ -365,6 +378,9 @@ void Runtime::tick() {
     }
     live_->game->afterPhysics(c,dt);
     gameplay("afterPhysics");
+#ifndef IFSCAPE_RELEASE
+    checkRegionIds(c);
+#endif
     c.input.endFrame();
     updateMs_=elapsed(startTime);
     if (!active() || (live_->nextScene.empty() && !live_->reload)) return;
@@ -459,6 +475,10 @@ Json Runtime::inspect() const {
         objects[id]=std::move(e);
     }
     j.erase("prefabs");
+    for (const auto& [id,region] : c.regions()) {
+        const auto& r=region.bounds;
+        j["regions"][id]={{"bounds",{r.x,r.y,r.w,r.h}},{"layer",region.layer},{"order",region.order}};
+    }
     j["version"]=version; j["scene"]=live_->scene;
     j["frame"]=c.frame; j["time"]=c.time; j["paused"]=paused_; j["frozen"]=c.frozen;
     j["seed"]=c.seed; j["config"]=c.config; j["state"]=c.state; j["particles"]=c.particles.size();

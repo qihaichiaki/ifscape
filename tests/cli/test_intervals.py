@@ -6,6 +6,25 @@ from tools.cli.project import Problem
 
 
 class IntervalTests(unittest.TestCase):
+    def test_screen_regions_preserve_screen_coordinates_and_draw_order(self):
+        design = [320,180]
+        region = {"layer":3, "order":1, "bounds":[64,10,20,40]}
+        sample = {"regions":{"fox":region},"entities":{}}
+        view = {"origin":"game"}
+        hit = {"id":"fox","bounds":region["bounds"],"surface":None,"region":{"layer":3,"order":1}}
+        point = {"tick":12,"to":[75,25],"hit":hit}
+        box = {"tick":12,"from":[100,60],"to":[70,20],
+               "regions":[{"id":"fox","layer":3,"order":1,"area":420}]}
+        iv.verify_regions(point, view, sample, design)
+        iv.verify_regions(box, view, sample, design)
+        for mark, v, state in ((point,{"origin":"scene"},sample), (point,view,{"entities":{}}),
+                               (point,view,dict(sample,entities={"fox":{}})),
+                               (dict(point,to=[100,20]),view,sample), (dict(box,to=[80,21]),view,sample),
+                               (point,view,dict(sample,regions={"fox":dict(region,order=0)}))):
+            with self.assertRaises(Problem) as exc:
+                iv.verify_regions(mark, v, state, design)
+            self.assertEqual(exc.exception.code,"anchor_mismatch")
+
     def test_inclusive_post_edge_samples(self):
         trace = [{"op":"key","key":"A","down":True},{"op":"advance","frames":10},
                  {"op":"key","key":"A","down":False},{"op":"key","key":"B","down":True},

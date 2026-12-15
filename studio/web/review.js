@@ -6,7 +6,7 @@ import {clean,failure,rebuild} from './measure.js';
 import {Annotations,target,same} from './annotations.js';
 
 const names={point:'点选',arrow:'箭头',rect:'框选'};
-const selection={explicit:'明确点选',arrow:'箭头落点',coverage:'覆盖最多',manual:'手工指定',screen:'仅屏幕坐标'};
+const selection={explicit:'明确点选',arrow:'箭头落点',coverage:'覆盖最多',region:'区域相交最多',manual:'手工指定',screen:'仅屏幕坐标'};
 const artifact={open:'待修改',proposed:'待复验',accepted:'已接受',changes:'继续调整'};
 const isTick=(t,n)=>Number.isInteger(t)&&t>=0&&t<=n;
 const inputName=e=>e.op==='key'?e.key+(e.down?' 按下':' 松开'):e.op==='clear'?'清除输入':
@@ -225,7 +225,8 @@ export class Review{
   }
   choose(index,id){
     const m=this.iv.markers[index];
-    if(m?.kind!=='rect'||id!==null&&!m.candidates.some(x=>x.id===id))throw Error('该对象在所选区域不可见。');
+    if(m?.kind!=='rect'||id!==null&&![...(m.regions||[]),...m.candidates].some(x=>x.id===id))
+      throw Error('所选位置没有这个候选对象。');
     m.choice=id;this.changed();
   }
   remove(index){
@@ -350,7 +351,8 @@ export class Review{
       if(s){
         const [x,y,w,h]=s.bounds,point=[x+w/2,y+h/2];
         this.iv.markers.unshift({kind:'point',from:point,to:point,tick,view:0,candidates:[],choice:null,
-          hit:{id:s.id,bounds:s.bounds,surface:s.surface||null},uncertain:'legacy'});
+          hit:{id:s.id,bounds:s.bounds,surface:s.surface||null,
+            ...(s.kind==='region'?{region:{layer:s.layer,order:s.order}}:{})},uncertain:'legacy'});
       }
     }
     this.seek(this.iv.focus,true);this.panel();
@@ -455,14 +457,16 @@ export class Review{
   }
   markerRow(m,i){
     const t=target(m),surface=m.hit?.surface,view=this.views[m.view];
-    const layer=surface?.kind==='sprite'?' · 图层 '+surface.layer:'';
-    const coords=surface?'世界 '+surface.world.map(num).join(' , '):m.uncertain==='legacy'?'原件坐标 · 未做新推断':m.uncertain?'未取得表面 · 保留屏幕坐标':'';
+    const region=m.hit?.region||m.regions?.find(r=>r.id===t.id);
+    const layer=region?' · 屏幕区域 '+region.layer:surface?.kind==='sprite'?' · 图层 '+surface.layer:'';
+    const coords=region?'游戏声明的矩形，可能包含透明部分':surface?'世界 '+surface.world.map(num).join(' , '):m.uncertain==='legacy'?'原件坐标 · 未做新推断':m.uncertain?'未取得表面 · 保留屏幕坐标':'';
+    const choices=[...(m.regions||[]),...m.candidates];
     return `<div class="annotation" data-at="${m.tick}">
       <div class="bar">${act('jump:'+i,m.kind==='point'?'focus':m.kind,'定位并匹配视角',`${i+1}. ${names[m.kind]} · ${m.tick} 步`)}
       <small class="muted push">${view.origin==='game'?'游戏':'观察'}</small>${this.meta?'':act('remove:'+i,'close','移除标注')}</div>
       <div class="annotation-target"><strong class="clip">${esc(t.id||'未命中')}</strong>　${selection[t.by]}${layer}</div>
       ${coords?`<small class="muted wrap">${esc(coords)}</small>`:''}
-      ${m.candidates.length?`<select aria-label="框内可见对象" data-candidate="${i}" ${this.meta?'disabled':''}><option value="">按可见覆盖排序</option>${m.candidates.map(row=>`<option value="${esc(row.id)}" ${row.id===m.choice?'selected':''}>${esc(row.id)}　${row.pixels} px</option>`).join('')}</select>`:''}
+      ${choices.length?`<select aria-label="框内可见对象" data-candidate="${i}" ${this.meta?'disabled':''}><option value="">${m.regions?.length?'按相交区域推荐':'按可见覆盖排序'}</option>${choices.map(row=>`<option value="${esc(row.id)}" ${row.id===m.choice?'selected':''}>${esc(row.id)}　${row.area!==undefined?'区域 '+num(row.area)+' px²':row.pixels+' px'}</option>`).join('')}</select>`:''}
       </div>`;
   }
   panel(){

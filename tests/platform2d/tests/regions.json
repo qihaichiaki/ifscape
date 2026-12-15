@@ -1,0 +1,18 @@
+{
+  "steps": [
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/regions/hero/bounds","eq":[24,48,8,12]},
+    {"op":"assert","path":"/regions/green/layer","eq":2},
+    {"op":"assert","path":"/regions/edge","exists":false},
+    {"op":"key","key":"SPACE","down":true},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/regions/edge/bounds","eq":[0,48,4,12]},
+    {"op":"assert","path":"/regions/hero/bounds/1","lt":48},
+    {"op":"assert","path":"/state/entities/hero/action","eq":"hop"},
+    {"op":"key","key":"SPACE","down":false},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/regions/edge","exists":false},
+    {"op":"reset"},
+    {"op":"assert","path":"/regions","exists":false}
+  ]
+}

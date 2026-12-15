@@ -5,6 +5,7 @@ import {dist,sub,unit,mul,add} from './geometry.js';
 export function target(mark){
   if(mark.kind==='rect'){
     if(mark.choice)return {id:mark.choice,by:'manual'};
+    if(mark.regions?.length)return {id:mark.regions[0].id,by:'region'};
     if(mark.candidates[0])return {id:mark.candidates[0].id,by:'coverage'};
   }else if(mark.hit?.id)return {id:mark.hit.id,by:mark.kind==='point'?'explicit':'arrow'};
   return {id:'',by:'screen'};
@@ -134,10 +135,12 @@ export class Annotations{
       const hit=p.observer.pick(to,kind==='rect'?rect:null,origin);
       if(kind==='rect'){
         mark.candidates=hit.coverage;
-        if(!hit.coverage.length)mark.uncertain='no-visible-object';
+        if(hit.regions?.length)mark.regions=hit.regions;
+        else if(!hit.coverage.length)mark.uncertain='no-visible-object';
       }else if(hit.id){
         mark.hit={id:hit.id,bounds:hit.bounds,surface:hit.surface};
-        if(!hit.surface)mark.uncertain='surface-unavailable';
+        if(hit.region)mark.hit.region=hit.region;
+        else if(!hit.surface)mark.uncertain='surface-unavailable';
       }else mark.uncertain='no-visible-object';
     }catch(err){
       mark.uncertain='pick-unavailable';

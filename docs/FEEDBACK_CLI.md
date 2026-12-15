@@ -76,6 +76,8 @@ python ifscape.py feedback replay $id --project skyway --revision --json
 
 ## Studio 区间
 
+v0.4.0 候选允许游戏通过 [ctx.region](PLATFORM_2D.md#在反馈里指向脚本绘制的角色) 声明脚本对象。游戏视图中，`hit.region` 提供图层与登记顺序，`surface` 为空。框选的 `regions[].area` 按设计像素计算相交面积，`candidates[].pixels` 仍是实体可见覆盖。明确点选的末步对象可在 `selection.kind="region"` 下查看 `id,bounds,state`，此时 `entity` 为空。核实动作需使用同一步的 `snapshot.regions[id]` 和 `snapshot.state.entities[id]`，不能用末步代替早先的标注。
+
 v0.3.0 保留原有单帧格式。可选的 `interval.schema` 为 `ifscape.interval/1`。`anchor.ticks` 仍指暂停时的完整输入末端。`interval.start` 到 `end` 两端都包含，`focus` 在其间。每个累计步 t 指已推进 t 个固定步并依原顺序应用此处全部输入边缘、尚未推进下一步的时刻。重开不会清零累计步。切勿只截取中间的输入，区间起点可能已有按住的键。
 
 ```powershell

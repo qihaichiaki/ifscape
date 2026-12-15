@@ -16,6 +16,9 @@ struct Pick {
     Rect bounds;
     Json surface = nullptr;
     Json coverage = Json::array();
+    // Explicit screen-space bounds are geometric hints, never GPU surfaces.
+    Json region = nullptr;
+    Json regionCandidates = Json::array();
 };
 #endif
 

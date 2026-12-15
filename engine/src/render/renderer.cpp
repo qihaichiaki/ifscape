@@ -2,6 +2,8 @@
 #include "stage.hpp"
 #ifdef IFSCAPE_DEV
 #include "pick.hpp"
+#include <algorithm>
+#include <tuple>
 #endif
 #include <stdexcept>
 
@@ -52,12 +54,44 @@ public:
     Pick pick(const Context& c,Vec2 point,int w,int h,std::optional<Rect> area) override {
         if (w<=0 || h<=0 || !c.screen().contains(point)) return {};
         Pick result;
+        if (!area && !c.regions().empty()) {
+            const ScreenRegion* top=nullptr;
+            for (const auto& [id,region] : c.regions()) {
+                if (!region.bounds.contains(point)) continue;
+                if (top && std::pair{region.layer,region.order}<=std::pair{top->layer,top->order}) continue;
+                top=&region;
+                result.id=id;
+            }
+            if (top) {
+                result.bounds=top->bounds;
+                result.region={{"layer",top->layer},{"order",top->order}};
+                return result;
+            }
+        }
         {
             PickState restore;
             auto* meshes=hasMeshes(c.world)?&stage():nullptr;
             result=pickVisible(c,Viewport::fit(w,h,c.width,c.height),point,meshes,canvas_,area);
         }
         checkGL("restore picking state");
+        if (area) {
+            // Order by geometric intersection, then front-most layer and
+            // submission order. Do not add these to visible pixel counts.
+            struct Candidate { std::string id; double area; int layer,order; };
+            std::vector<Candidate> candidates;
+            for (const auto& [id,region] : c.regions()) {
+                const auto r=region.bounds;
+                const double x=std::min(double(r.x)+r.w,double(area->x)+area->w)-std::max(r.x,area->x);
+                const double y=std::min(double(r.y)+r.h,double(area->y)+area->h)-std::max(r.y,area->y);
+                if (x>0 && y>0) candidates.push_back({id,x*y,region.layer,region.order});
+            }
+            std::sort(candidates.begin(),candidates.end(),[](const auto& a,const auto& b) {
+                return std::tie(a.area,a.layer,a.order)>std::tie(b.area,b.layer,b.order);
+            });
+            for (const auto& item : candidates)
+                result.regionCandidates.push_back({{"id",item.id},{"area",item.area},
+                                                   {"layer",item.layer},{"order",item.order}});
+        }
         return result;
     }
     void reviewImages(const Bytes& before,const Bytes& after) override {

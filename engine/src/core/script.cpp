@@ -687,6 +687,10 @@ struct Script::Impl {
 
         if (drawing) throw std::runtime_error("ctx." + std::string(op) + " is unavailable in draw");
         if (op=="actions") return result(script2d::actions(input,json(1),flag(2)));
+        if (op=="region") {
+            c.region(str(1),rect(2),lua_isnoneornil(L,6)?0:integer(6));
+            return 0;
+        }
         if (op=="move2D") return result(script2d::move(json(1),num(2),num(3),json(4)));
         if (op=="platformer") return result(script2d::platformer(json(1),json(2),json(3),optionalData(4)));
         if (op=="clip") return result(script2d::clip(optionalData(1,nullptr),str(2),json(3),
@@ -743,7 +747,7 @@ struct Script::Impl {
                               "screenToWorld", "array", "image", "rect", "text", "random", "set", "create",
                               "destroy", "reset", "scene", "post", "save", "load", "readJson", "play",
                               "actions", "move2D", "platformer", "clip", "follow2D", "sprite",
-                              "glow", "music", "stopMusic", "log", "warn"}) {
+                              "region", "glow", "music", "stopMusic", "log", "warn"}) {
                 lua_pushstring(L, name);
                 lua_pushcclosure(L, guarded<&Impl::api>, 1);
                 lua_setfield(L, -2, name);

@@ -96,6 +96,49 @@ def compare_samples(expected, actual):
     return checks
 
 
+def _region_order(row):
+    return isinstance(row, dict) and type(row.get("layer")) is int and uint(row.get("order"))
+
+
+def screen_region(snapshot, name, design):
+    """Verify the declared bounds at this tick, without inventing a world-space surface."""
+    from .feedback import _numbers
+    table = snapshot.get("regions")
+    row = table.get(name) if isinstance(table, dict) else None
+    require(_region_order(row) and name not in snapshot["entities"] and _numbers(row.get("bounds"), 4),
+            "Missing or ambiguous screen region.", "anchor_mismatch", id=name)
+    x, y, w, h = row["bounds"]
+    require(x>=0 and y>=0 and w>0 and h>0 and x+w<=design[0]+.001 and y+h<=design[1]+.001,
+            "Invalid screen region bounds.", "anchor_mismatch", id=name)
+    return row
+
+
+def verify_regions(mark, view, snapshot, design):
+    hit = mark.get("hit")
+    rows = mark.get("regions", [])
+    if not rows and not (hit and "region" in hit):
+        return
+    require(view["origin"] == "game", "Screen regions only exist in the player view.", "anchor_mismatch")
+    if hit:
+        obj = screen_region(snapshot, hit["id"], design)
+        x,y,w,h = obj["bounds"]
+        u,v = mark["to"]
+        require(hit["bounds"] == obj["bounds"] and x-.001<=u<x+w+.001 and y-.001<=v<y+h+.001
+                and all(hit["region"][key] == obj[key] for key in ("layer","order")),
+                "Screen region no longer matches the selected point.", "anchor_mismatch", tick=mark["tick"])
+    else:
+        left,right = sorted((mark["from"][0],mark["to"][0]))
+        top,bottom = sorted((mark["from"][1],mark["to"][1]))
+        for candidate in rows:
+            obj = screen_region(snapshot, candidate["id"], design)
+            x,y,w,h = obj["bounds"]
+            dx,dy = min(x+w,right)-max(x,left), min(y+h,bottom)-max(y,top)
+            # Browser pointer coordinates may round to floats at the GL boundary.
+            require(min(dx,dy)>-.001 and abs(dx*dy-candidate["area"])<=.003*(w+h+1)
+                    and all(candidate[key] == obj[key] for key in ("layer","order")),
+                    "Screen region does not intersect the marked rectangle.", "anchor_mismatch", tick=mark["tick"])
+
+
 def validate(data, *, exact=False):
     from .feedback import _image, _numbers, _relative
     if "interval" not in data:
@@ -137,6 +180,13 @@ def validate(data, *, exact=False):
             require(_numbers(m.get(name), 2) and all(0 <= x <= n for x, n in zip(m[name], design)),
                     "Mark outside the design area.")
         candidates, hit = m.get("candidates"), m.get("hit")
+        regions = m.get("regions", [])
+        require(isinstance(regions, list) and len(regions) <= 4096
+                and all(_region_order(r) and isinstance(r.get("id"), str) and r["id"]
+                        and _numbers([r.get("area")], 1) and r["area"]>0 for r in regions)
+                and len({r["id"] for r in regions}) == len(regions)
+                and regions == sorted(regions, key=lambda r:(r["area"], r["layer"], r["order"]), reverse=True),
+                "Invalid screen region candidates.")
         require(isinstance(candidates, list) and all(isinstance(row, dict) and isinstance(row.get("id"), str)
                 and uint(row.get("pixels")) and row["pixels"] > 0 for row in candidates)
                 and [r["pixels"] for r in candidates] == sorted([r["pixels"] for r in candidates], reverse=True),
@@ -145,6 +195,9 @@ def validate(data, *, exact=False):
             require(isinstance(hit, dict) and m["kind"] != "rect" and isinstance(hit.get("id"), str)
                     and hit["id"] and _numbers(hit.get("bounds"), 4), "Invalid object hit.")
             surface = hit.get("surface")
+            if "region" in hit:
+                require(surface is None and _region_order(hit["region"]),
+                        "A screen region has no sampled world surface.")
             if surface is not None:
                 require(isinstance(surface, dict) and surface.get("kind") in ("mesh", "sprite"),
                         "Unknown surface type.")
@@ -154,10 +207,10 @@ def validate(data, *, exact=False):
                         and (mesh and _numbers([surface.get("depth")], 1) and 0 <= surface["depth"] <= 1
                              or not mesh and type(surface.get("layer")) is int), "Invalid surface point.")
         if m["kind"] == "rect":
-            require(not hit and (m.get("choice") is None or m["choice"] in [row["id"] for row in candidates]),
+            require(not hit and (m.get("choice") is None or m["choice"] in [row["id"] for row in candidates+regions]),
                     "The chosen candidate is not visible.")
         else:
-            require(not candidates and not m.get("choice"), "A point or arrow cannot select rectangle candidates.")
+            require(not candidates and not regions and not m.get("choice"), "A point or arrow cannot select rectangle candidates.")
     require(isinstance(iv.get("edits", []), list) and all(isinstance(row, dict) and _relative(row.get("file"))
             and isinstance(row.get("path"), str) and row["path"].startswith("/") for row in iv.get("edits", [])),
             "Invalid project edit provenance.")
@@ -177,8 +230,12 @@ def validate(data, *, exact=False):
                 require(not view["hidden"] and all(view[k] == ref["snapshot"][k] for k in ("camera2d", "camera3d")),
                         "The player camera changed at a marked sample.", "anchor_mismatch", tick=view["tick"])
         for mark in iv["markers"]:
-            entities = by_tick[mark["tick"]]["snapshot"]["entities"]
-            ids = [mark["hit"]["id"]] if mark.get("hit") else [c["id"] for c in mark["candidates"]]
+            snapshot = by_tick[mark["tick"]]["snapshot"]
+            entities = snapshot["entities"]
+            verify_regions(mark, iv["views"][mark["view"]], snapshot, design)
+            ids = [c["id"] for c in mark["candidates"]]
+            if mark.get("hit") and "region" not in mark["hit"]:
+                ids.append(mark["hit"]["id"])
             require(all(i in entities for i in ids), "Marked entity absent from the sample.", "anchor_mismatch")
             verify_surface(mark, iv["views"][mark["view"]], entities, design)
         if any("index" in e for e in iv["events"]):

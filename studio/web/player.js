@@ -67,6 +67,7 @@ export class Player {
     for (const c of this.secondary?[this.game]:[this.game,this.scene,this.overlay]) {
       c.width=this.canvas.width; c.height=this.canvas.height;
     }
+    this.textureScale(state);
     this.resize();
     this.content=null;
     this.resetTrace();
@@ -106,6 +107,11 @@ export class Player {
     else this.events.push({...op});
     this.traceDirty=true;
   }
+  textureScale(state){
+    const mode=state.document?.files?.['game.json']?.pixelArt?'pixelated':'auto';
+    this.game.style.imageRendering=mode;
+    if(!this.secondary)this.scene.style.imageRendering=mode;
+  }
   setDocument(state){
     if(!this.api||this.content===state.content)return;
     const t=performance.now();
@@ -119,6 +125,7 @@ export class Player {
     }
     // reloadData has validated the mounted data. Rebuild the simulation
     // from its configured origin without decoding these same assets twice.
+    this.textureScale(state);
     const {scene,seed=1}=state.document.files['game.json'];
     const reply=this.api.control({op:'replayTo',mounted:true,script:{scene,seed,steps:[],trackAudio:true}});
     this.content=state.content;

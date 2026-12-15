@@ -16,6 +16,9 @@ Json Runtime::observe(const Json& request) {
     view.particles=c.particles;
     view.frame=c.frame;
     view.time=c.time;
+    // Screen-space annotations belong only to the original player view.
+    if (!request.contains("camera2d") && !request.contains("camera3d") &&
+        !request.contains("preview") && !request.contains("hidden")) view.regions_=c.regions_;
     auto& world=view.world;
     const auto preview=request.value("preview",Json::object());
     if (request.contains("camera2d") || request.contains("camera3d") || !preview.empty()) {
@@ -60,6 +63,8 @@ Json Runtime::observe(const Json& request) {
         const auto& b=hit.bounds;
         result["pick"]={{"id",hit.id},{"surface",hit.surface},{"coverage",hit.coverage},
                         {"bounds",hit.id.empty()?Json(nullptr):Json::array({b.x,b.y,b.w,b.h})}};
+        if (!hit.region.is_null()) result["pick"]["region"]=hit.region;
+        if (!hit.regionCandidates.empty()) result["pick"]["regions"]=hit.regionCandidates;
     } else {
         live_->graphics->draw(view,width_,height_,false);
     }

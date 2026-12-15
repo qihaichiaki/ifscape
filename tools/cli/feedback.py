@@ -335,8 +335,13 @@ def _origin(data):
         sid = selection["id"]
         entities = snap["state"].get("entities")
         state = entities.get(sid) if isinstance(entities, dict) else None
-        _check(sid in snap["entities"] and differences(snap["entities"][sid], selection["entity"], 0, 1)["ok"]
-               and differences(state, selection["state"], 0, 1)["ok"],
+        if selection.get("kind") == "region":
+            region = intervals.screen_region(snap, sid, a["design"])
+            matches = (selection["entity"] is None and selection["resources"] == []
+                       and all(selection.get(k) == region[k] for k in ("bounds","layer","order")))
+        else:
+            matches = sid in snap["entities"] and differences(snap["entities"][sid], selection["entity"], 0, 1)["ok"]
+        _check(matches and differences(state, selection["state"], 0, 1)["ok"],
                "The selected object differs from the marked scene.", "anchor_mismatch", field="selection")
 
 

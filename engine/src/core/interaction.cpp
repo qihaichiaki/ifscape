@@ -205,4 +205,21 @@ void Context::emit(const Particle& p) {
     if (p.life>0 && particles.size()<16384) particles.push_back(p);
 }
 void Context::post(std::string type,Json data) { events.push_back({std::move(type),std::move(data)}); }
+void Context::region(std::string id,Rect bounds,int layer) {
+    if (id.empty() || id.size()>256 || !(bounds.w>0 && bounds.h>0) ||
+        !std::isfinite(bounds.x) || !std::isfinite(bounds.y) ||
+        !std::isfinite(bounds.w) || !std::isfinite(bounds.h))
+        throw std::invalid_argument("region needs a stable id and a finite positive screen rectangle");
+#ifndef IFSCAPE_RELEASE
+    const float x=std::max(0.f,bounds.x), y=std::max(0.f,bounds.y);
+    const float w=std::min(float(width),bounds.x+bounds.w)-x, h=std::min(float(height),bounds.y+bounds.h)-y;
+    if (w<=0 || h<=0) return;
+    if (regions_.size()>=4096) throw std::length_error("too many screen regions in one tick");
+    if (world.find(id) || regions_.contains(id))
+        throw std::invalid_argument("region id must be unique and distinct from scene entities: "+id);
+    regions_.emplace(std::move(id),ScreenRegion{{x,y,w,h},layer,int(regions_.size())});
+#else
+    (void)layer;
+#endif
+}
 } // namespace ifscape

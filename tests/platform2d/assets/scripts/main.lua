@@ -35,6 +35,11 @@ return {
         end
         s.cam=c.follow2D(s.cam,p.x+4,p.y+6,room,{leadX=20,deadX=4})
         s.sweep=c.move2D({x=0,y=80,w=6,h=10},256,0,terrain)
+        s.entities={hero={action=action,frame=s.clip.frame}}
+        c.region("hero",p.x-s.cam.x,p.y-s.cam.y,p.w,p.h,5)
+        c.region("strip",144,48,64,32)
+        c.region("green",176,48,32,32,2)
+        if p.jumped then c.region("edge",-6,48,10,12) end
     end,
     draw=function(c)
         local s=c.state

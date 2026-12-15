@@ -79,6 +79,23 @@ return {
 - `game.json` 顶层 `"pixelArt":true` 对游戏的非重复二维纹理用最近邻采样，保留引擎字体和三维重复材质过滤。改动后数据重载会重建渲染器。默认沿用线性过滤。规则、动画与音频放在更新中，重复绘制不触发事件。
 - `ctx.music("assets/music.wav"[,volume,loop])` 开始或替换背景音乐，默认 0.5、循环。用 `ctx.stopMusic()` 停止。短音效仍用 `ctx.play`。同一首曲子只在需要重新开始时调用。Web 需用户手势。声音请求与实际听感分别验证。
 
+## 在反馈里指向脚本绘制的角色
+
+用 `ctx.region(id,x,y,w,h[,layer])` 在 `start/update/afterPhysics` 登记本步的设计屏幕矩形。C++ 对应 `ctx.region(id, Rect{x,y,w,h}, layer)`。先算镜头和实际画面位置，再登记。用相同坐标在 `draw` 绘制。区域在下一次固定步开始时清空，定格、检查或多次绘制都不会增加区域。
+
+```lua
+local pos = ctx.worldToScreen(hero.x, hero.y)
+ctx.region("hero", pos[1], pos[2], hero.w * zoom, hero.h * zoom, 5)
+ctx.state.entities = ctx.state.entities or {}
+ctx.state.entities.hero = {action = name, contact = hero.floorId}
+```
+
+使用与场景实体不同的稳定 ID，长度 1～256 字节。宽高为正，超出屏幕的部分裁掉。每步最多 4096 个可见矩形，同一 ID 每步只提交一次。调试宿主通过 `/regions/hero` 提供 `bounds,layer,order`，关联状态从 `/state/entities/hero` 查。普通玩家包不保留这张表。
+
+Studio 游戏视图点选与箭头落点优先取图层最高、同层最后登记的区域。框选按相交面积、图层、登记顺序推荐，允许人工改选。区域可能包含透明和被遮住的部分，面积与场景实体的可见像素数分列。区域不参与碰撞或按钮点击，也不投射到自由观察镜头。详见[反馈复查](FEEDBACK_CLI.md#studio-区间)。
+
 ## 验证
 
 `python -B ifscape.py build skyway --tests` 包含独立原生检查。执行 `python -B tests/platform2d_render.py --work "$job/probe" --reports "$reports/probe"` 在两端分别检查图集取样、翻转、反向 UV、重复绘制和热重载。使用新的报告目录。测试条带为 4×2、两行相同的红绿蓝蓝四色 RGB 合成样本。
+
+`python -B studio/tests/regions.py --work "$job/probe" --reports "$reports/regions"` 通过真实 Studio 在空场景选择脚本对象，重新打开隔离的反馈文件，再用 Windows 和 Web 回放核对。
