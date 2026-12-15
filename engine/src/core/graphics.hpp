@@ -28,6 +28,11 @@ struct Graphics {
     virtual void prepare(const Context& ctx,const Json& preload) = 0;
     virtual void draw(const Context& ctx,int width,int height,bool finish) = 0;
     virtual Bytes capture() const = 0;
+#ifndef IFSCAPE_RELEASE
+    // Own a copy of this frame, without retaining a renderer or GL context.
+    // The player can encode it after a short timing-sensitive interval.
+    virtual std::function<Bytes()> deferPng() const { return {}; }
+#endif
 #ifdef IFSCAPE_DEV
     virtual Pick pick(const Context&,Vec2,int,int,std::optional<Rect> =std::nullopt) { return {}; }
     virtual void reviewImages(const Bytes&,const Bytes&) {}

@@ -3,6 +3,16 @@
 #include "step_trace.hpp"
 
 namespace ifscape {
+struct PendingFrames {
+    struct Entry {
+        size_t index;
+        std::function<Bytes()> encode;
+    };
+    std::vector<Entry> entries;
+    uint64_t bytes=0;
+    size_t synchronous=0;
+};
+
 // A private test-player run. One request owns the sandbox, trace and clock
 // until completion. The host only supplies presentation times, never inputs.
 class PacedReplay {
@@ -18,6 +28,7 @@ private:
     fs::path output_;
     std::unique_ptr<StepTrace> trace_;
     FixedClock clock_;
+    PendingFrames frames_;
     struct Interval {
         double milliseconds;
         int64_t afterTick;

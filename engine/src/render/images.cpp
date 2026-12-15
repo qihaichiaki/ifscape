@@ -119,7 +119,7 @@ size_t Textures::bytes() const {
     for (const auto& [key,t]:cache_) total+=t.bytes;
     return total;
 }
-Bytes readPng(int width,int height) {
+std::function<Bytes()> readFrame(int width,int height) {
     const size_t row=size_t(width)*4;
     Bytes raw(row*height);
     glPixelStorei(GL_PACK_ALIGNMENT,1);
@@ -127,9 +127,11 @@ Bytes readPng(int width,int height) {
     checkGL("capture");
     for (size_t y=0;y<size_t(height)/2;++y)
         std::swap_ranges(raw.data()+row*y,raw.data()+row*(y+1),raw.data()+row*(height-1-y));
-    Bytes png;
-    if (!stbi_write_png_to_func(pngWrite,&png,width,height,4,raw.data(),int(row)))
-        throw std::runtime_error("PNG encoding failed");
-    return png;
+    return [raw=std::move(raw),width,height,row] {
+        Bytes png;
+        if (!stbi_write_png_to_func(pngWrite,&png,width,height,4,raw.data(),int(row)))
+            throw std::runtime_error("PNG encoding failed");
+        return png;
+    };
 }
 } // namespace ifscape::render

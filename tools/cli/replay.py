@@ -146,6 +146,8 @@ def validate_replay(project: Project, script: dict, source: str) -> None:
                 require(isinstance(step["exists"], bool), "expected a boolean", here + "/exists")
         if op == "snapshot" and "name" in step:
             require(isinstance(step["name"], str), "expected a snapshot name", here + "/name")
+        if op in ("snapshot", "capture") and "atTick" in step:
+            require(_count(step["atTick"]), "expected a replay tick", here + "/atTick")
         if op == "capture":
             name = step.get("name")
             require(capture_name(name), "expected a portable capture name", here + "/name")
@@ -156,6 +158,88 @@ def validate_replay(project: Project, script: dict, source: str) -> None:
 def needs_render(script: dict) -> bool:
     return "pace" in script or any(step["op"] == "capture" or (step["op"] == "benchmark" and step.get("render", False))
                for step in script["steps"])
+
+
+def sample_replay(script, args, overrides):
+    """Insert ordinary checked commands. Retain frame-zero overrides and original input order."""
+    def ticks(values, limit):
+        result = set()
+        for group in values or ():
+            for token in group.split(","):
+                if not re.fullmatch(r"[0-9]{1,10}", token) or int(token) > 2**31-1:
+                    raise Problem("bad_tick", "Expected comma-separated ticks in 0..2147483647.")
+                result.add(int(token))
+                if len(result) > limit:
+                    raise Problem("bad_tick", f"Choose at most {limit} distinct ticks per option.")
+        return result
+
+    captures = ticks(getattr(args,"capture_at",None), 32)
+    snapshots = ticks(getattr(args,"snapshot_at",None), 128)
+    until = getattr(args,"until",None)
+    if until is not None:
+        if not _count(until):
+            raise Problem("bad_tick", "Expected --until in 0..2147483647.")
+        if script.get("pace", {}).get("end", 0) > until:
+            raise Problem("bad_tick", "The paced interval ends after --until.")
+        snapshots.add(until)
+    pending = sorted(captures | snapshots, reverse=True)
+    if not pending:
+        return
+    if until is not None and pending[0] > until:
+        raise Problem("bad_tick", "A sample is after --until.")
+    commands = script["steps"]
+    if any(s["op"] == "benchmark" for s in commands):
+        raise Problem("bad_tick", "Choose a replay without benchmark steps.")
+    names = {s["name"].casefold() for s in commands if s["op"] == "snapshot" and "name" in s}
+    result = commands[:overrides]
+    tick, paused = 0, False
+
+    def emit(at):
+        name = f"t{at:05d}"
+        if at in snapshots:
+            if name in names:
+                raise Problem("bad_tick", "Snapshot name already in use: " + name)
+            result.append({"op":"snapshot", "name":name, "atTick":at})
+        if at in captures:
+            result.append({"op":"capture", "name":name, "atTick":at, "gameOnly":True})
+
+    if pending[-1] == 0:
+        emit(pending.pop())
+    for step in commands[overrides:]:
+        if tick == until:
+            break
+        op = step["op"]
+        if op == "pause":
+            paused = step["value"]
+        if op == "tap" and pending and pending[-1] <= tick+2:
+            # tap advances twice even when paused, one tick per transition.
+            for down in (True, False):
+                result.extend(({"op":"key","key":step["key"],"down":down}, {"op":"step","frames":1}))
+                tick += 1
+                if pending and pending[-1] == tick:
+                    emit(pending.pop())
+                if tick == until:
+                    break
+        elif op == "step" or (op == "advance" and not paused):
+            end = tick + step["frames"]
+            while pending and pending[-1] <= end:
+                at = pending.pop()
+                result.append(dict(step,frames=at-tick))
+                tick = at
+                emit(tick)
+                if tick == until:
+                    break
+            if tick != until and end > tick:
+                result.append(dict(step,frames=end-tick))
+                tick = end
+        else:
+            result.append(step)
+            if op == "tap":
+                tick += 2
+    if pending:
+        raise Problem("bad_tick", f"Tick {pending[-1]} is beyond the replay ({tick} steps).")
+    script["trackSessions"] = True
+    script["steps"] = result
 
 
 def compose(project: Project, args, file: Path | None) -> dict:
@@ -198,5 +282,7 @@ def compose(project: Project, args, file: Path | None) -> dict:
         steps.append({"op": "advance", "frames": args.frames})
     if args.command == "screenshot":
         steps.append({"op": "capture", "name": args.name})
+    if args.command == "inspect":
+        sample_replay(script, args, len(overrides))
     validate_replay(project, script, source)
     return script

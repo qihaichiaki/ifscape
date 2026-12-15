@@ -132,6 +132,19 @@ python -B ifscape.py inspect $game --script last.json --trace /state/hero/grace 
 - `--track-audio` 另列 `audioEvents`、`audioOverflow`。它记录发声请求，含第 0 步的启动事件，独立于采样范围。声音是否真正播放仍需检查输出。以上任一诊断开启时默认省略终端的 `final`，可并用 `--select` 查看末态。完整 `inspect` 报告仍含末态。
 - 比较两次追踪可用 `compare A.json B.json --raw --select /trace`。先核对未截断、范围与路径一致。变化行数量不同时可改用 `--trace-all` 缩小区间。测速另跑 `benchmark`，禁止将其混入字段追踪。
 
+## 按步抓图与截取前段
+
+保留原始输入文件，用 `inspect` 只读观察。以下命令停在第 7 步刚起跳时，生成 `t00000.png`、`t00004.png`、`t00007.png`，并在报告中保存第 4、6、7 步的状态快照。
+
+```powershell
+$game = (Resolve-Path tests/platform2d).Path
+python -B ifscape.py inspect "$game" --script last.json --until 7 --capture-at 0,4,7 --snapshot-at 4,6 --out "$reports/jump" --report "$reports/edge.json" --select /state/hero/reason --json
+```
+
+- `--capture-at` 只抓游戏画面，`--snapshot-at` 保存完整状态。选项可重复，多个整数用逗号分隔。同类去重后分别最多 32 张图、128 个快照，名称为小写 t 加至少五位步号。避免与原脚本的同类名称重复。
+- 0 表示应用命令行 `--set` 后、原脚本开始前。其余数字按累计固定步 `tick` 从 1 计，采样发生在这一步完成后、下一条命令之前。暂停时 `advance` 不计步，`step` 计步，`tap` 可在按下与松开之间采样。换场与重置不会归零。每个指定样本另有当前场景的 `frame`。越界、提前退出没走到目标步或混入 `benchmark` 会报错。
+- `--until` 截止在指定步，自动加该步的快照。输出 `prefixOnly=true` 和 `until`，后续命令（含同一时刻排在后面的断言）不运行。核对整条路线请去掉此选项。
+
 ## 常速检查一段回放
 
 给 `inspect` 加 `--pace 起步:末步`，让测试宿主在指定区间按真实时间执行固定步、绘制和混音。Windows 用隐藏 OpenGL 窗口，Web 用后台浏览器的动画帧回调。输出静音，系统音量保持原样。原脚本、断言、追踪和抓帧继续生效。下面在离台前开始，观察跳跃与落地。
@@ -148,6 +161,7 @@ python -B ifscape.py inspect "$game" --script last.json --frames 60 --pace 3:63 
 - Windows 的 `nativeStartupMs` 从准备原生窗口开始，计至区间时钟启动前，包括图形上下文、音频设备准备、会话预载、快进、首次绘制和混音启动。隐藏窗口会在资源解码前提交一次清屏，让驱动有机会并行处理首次缓冲交换。小工程可能将部分等待留在准备阶段。评估启动体验时连同首段帧间隔一起看，`prepareMs` 已计入其中。
 - `prepareMs` 是启动会话与预载耗时，不含进程启动、快进与首次绘制。初次绘制后，`loads` 列出区间内新进入媒体缓存的 `assets/` 文件、原始字节数、步数及阶段，最多 256 条，超限看 `loadsTruncated`。同名文件在切换会话前后都存在时不重复列出。它不覆盖玩法脚本、已有文件的重复解码或向 Web Audio 复制的时间。若长间隔恰逢新资源进入，可尝试把它加入 `game.json` 的 `preload`，同时比较准备时间、峰值内存与原路线。
 - `pace.audio` 是区间结束时现有会话的混音观测。Windows 查看 `mixedFrames` 和 `signalPeak`，Web 的 `sampledPeak` 是每帧抽样的单声道峰值，可能漏掉短音。快进期间不会还原音乐播放位置。检查演出从第 1 步开始，`--track-audio` 可另查全程请求。音色、音量平衡与实际听感仍需试玩。
+- 常速循环中的截图即时读回像素，延后到区间结束再压缩为 PNG。`deferredCaptures` 和 `deferredBytes` 是延后压缩的数量和原始字节数。超过 32 MiB 队列预算的截图会直接压缩，计入 `synchronousCaptures`。区间外的快进与结束后的命令不计入这两类。绘制与读回仍有成本，评估帧间隔时尽量少抓图。
 
 验证入口为 [paced_replay.py](../tests/paced_replay.py)。可用 `python -B tests/paced_replay.py --work "$job/pace" --reports "$reports/pace"` 比较快放和常速区间的操作、断言、换场、像素及资源释放。
 

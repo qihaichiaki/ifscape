@@ -50,12 +50,17 @@ def check(project, binary, platform, folder):
                 "Missing window and device startup time")
     require(details["loads"] == [] and not details["loadsTruncated"], "preloaded atlas loaded again")
     require(details["maxDrawCalls"] >= details["meanDrawCalls"] > 0, "missing draw telemetry")
+    require(details["deferredCaptures"] == 1 and not details["synchronousCaptures"] and
+            details["deferredBytes"] == 320*180*4, "queued RGBA frame lost across reset")
     require(details["draws"] - details["repeatedFrames"] + details["unshownTicks"] == 33, details)
     require(details["elapsedMs"] >= 549 and details["p95Ms"] > 0, "missing frame intervals")
     if details["audio"]["activated"]:
         require(details["audio"]["monitorMuted"], "test sound was audible")
     invalid = run("short", {"steps":[{"op":"tap","key":"X"}], "pace":{"start":2,"end":3}})
     require(not invalid["ok"] and "pace ends beyond replay" in str(invalid["errors"]), invalid["errors"])
+    wrong = run("tick_mismatch", {"trackSessions":True, "steps":[{"op":"tap","key":"D"},
+                                  {"op":"snapshot","name":"miss","atTick":3}]})
+    require(not wrong["ok"] and "sample did not reach" in str(wrong["errors"]), wrong["errors"])
     if platform == "windows":
         # This failure precedes activation of the reserved output.
         early = run("early", {"steps":[{"op":"advance","frames":1}], "pace":{"start":3,"end":4}})

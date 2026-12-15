@@ -101,7 +101,10 @@ public:
         textures_.reviewImages(before,after);
     }
 #endif
-    Bytes capture() const override { return readPng(width_,height_); }
+    Bytes capture() const override { return readFrame(width_,height_)(); }
+#ifndef IFSCAPE_RELEASE
+    std::function<Bytes()> deferPng() const override { return readFrame(width_,height_); }
+#endif
     Json stats() const override {
         Json result={{"renderer",reinterpret_cast<const char*>(glGetString(GL_RENDERER))},
                 {"version",reinterpret_cast<const char*>(glGetString(GL_VERSION))},

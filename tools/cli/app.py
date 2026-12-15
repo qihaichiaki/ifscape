@@ -102,6 +102,12 @@ def parser():
             sub.add_argument("--select", action="append", metavar="POINTER", help="only print this JSON Pointer, repeatable")
             sub.add_argument("--pace", metavar="FIRST:LAST",
                              help="render these 1-based replay ticks at normal speed with muted audio monitoring")
+            sub.add_argument("--capture-at", metavar="TICKS", action="append",
+                             help="capture game pixels at comma-separated ticks, starting at 0")
+            sub.add_argument("--snapshot-at", metavar="TICKS", action="append",
+                             help="snapshot state at comma-separated ticks, starting at 0")
+            sub.add_argument("--until", type=_integer(0, 2**31-1), metavar="TICK",
+                             help="inspect only a prefix, immediately after this tick, before following commands")
             register_trace(sub)
         if name == "screenshot":
             sub.add_argument("--name", default="capture", help="capture basename when --out is a directory")

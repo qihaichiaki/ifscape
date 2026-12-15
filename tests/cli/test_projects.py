@@ -268,6 +268,40 @@ class ProjectTests(unittest.TestCase):
             with self.assertRaises(Problem):
                 inspect("1:2")
 
+    def test_observation_ticks_across_tap_pause_and_reset(self):
+        file = self.temp / "markers.json"
+        original = {"steps":[{"op":"pause","value":True},{"op":"advance","frames":100},
+                             {"op":"tap","key":"D"},{"op":"step","frames":3},{"op":"reset"},
+                             {"op":"pause","value":False},{"op":"advance","frames":9},
+                             {"op":"assert","path":"/frame","eq":9}]}
+        write_json(file, original)
+        def observe(*options):
+            args = parser().parse_args(["inspect",str(self.source),"--set","/config/x=5",*options])
+            return compose(self.game,args,file)
+        data = observe("--capture-at","0,1,5,7","--capture-at","5","--snapshot-at","2,14")
+        steps = data["steps"]
+        self.assertTrue(data["trackSessions"] and needs_render(data))
+        self.assertEqual(steps[0]["op"],"set")
+        self.assertEqual([s["atTick"] for s in steps if s["op"]=="capture"],[0,1,5,7])
+        self.assertEqual([s["atTick"] for s in steps if s["op"]=="snapshot"],[2,14])
+        self.assertEqual([s["down"] for s in steps if s["op"]=="key"],[True,False])
+        self.assertEqual(steps[-1],original["steps"][-1])
+        self.assertEqual(read_object(file),original)
+        prefix = observe("--until","1")["steps"]
+        self.assertEqual([s["op"] for s in prefix],["set","pause","advance","key","step","snapshot"])
+        self.assertTrue(prefix[-3]["down"])
+        self.assertEqual(observe("--until","0")["steps"][-1]["name"],"t00000")
+        self.assertEqual(observe("--capture-at","3")["steps"][-1]["op"],"assert")
+        for options in (("--capture-at","15"),("--snapshot-at","3,xyz"),
+                        ("--until","7","--pace","1:8"),("--until","2","--snapshot-at","5"),
+                        ("--capture-at",",".join(map(str,range(33))))):
+            with self.subTest(options=options), self.assertRaises(Problem):
+                observe(*options)
+        for op in ("snapshot","capture"):
+            write_json(file, {"steps":[{"op":op,"name":"T00001"},{"op":"tap","key":"A"}]})
+            with self.assertRaises(Problem):
+                observe("--capture-at","1","--snapshot-at","1")
+
     def test_step_trace_options_and_live_requests(self):
         from tools.cli.live import request_for
         flags = [str(self.source), "--trace", "/state/jumped", "--trace", "/events",

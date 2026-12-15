@@ -39,6 +39,7 @@ struct Session {
 };
 
 class StepTrace;
+struct PendingFrames;
 class Runtime {
 public:
     Runtime(Paths files,GraphicsFactory renderer,bool automated);
@@ -114,7 +115,7 @@ private:
     friend class PacedReplay;
     std::unique_ptr<StepTrace> beginReplay(const Json& script,Json& report,ReplayMedia media);
     void endReplay(Json& report);
-    void apply(const Json& step,Json& report,const fs::path& output,StepTrace* trace);
+    void apply(const Json& step,Json& report,const fs::path& output,StepTrace* trace,PendingFrames* frames=nullptr);
 #endif
     friend class Context;
 #ifdef IFSCAPE_DEV

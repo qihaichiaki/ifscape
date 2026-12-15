@@ -117,11 +117,14 @@ def _automate(args, project, binary, plan):
                 raise
             data = {"ok": False, "errors": [str(exc)], "error": {"code": exc.code, **exc.details}}
         data.update(details, script=str(file) if file else None)
+        if getattr(args,"until",None) is not None:
+            data["prefixOnly"] = True
+            data["until"] = args.until
         write_json(result_path, data)
         case = _summary(data, result_path)
         if not is_suite:
             if args.command == "inspect":
-                case.update({k:data[k] for k in ("trace","audioEvents","audioOverflow","pace") if k in data})
+                case.update({k:data[k] for k in ("trace","audioEvents","audioOverflow","pace","prefixOnly","until") if k in data})
                 if args.select and data["ok"]:
                     try:
                         case["selected"] = {path: lookup(data["final"], path) for path in args.select}

@@ -90,6 +90,6 @@ private:
     Texture white_;
     std::map<std::pair<std::string,bool>,Texture> cache_;
 };
-Bytes readPng(int width,int height);
+std::function<Bytes()> readFrame(int width,int height);
 std::unique_ptr<Graphics> createRenderer(Assets&);
 } // namespace ifscape::render

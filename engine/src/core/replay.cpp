@@ -70,6 +70,17 @@ int count(const Json& step,const char* key) {
     if (n<0 || n>2147483647) throw std::invalid_argument("invalid frame count");
     return int(n);
 }
+void publishCapture(Json& item,const Bytes& png,const fs::path& output) {
+    if (png.empty()) throw std::runtime_error("empty framebuffer capture");
+    item["bytes"]=png.size();
+#ifdef __EMSCRIPTEN__
+    item["dataUrl"]=pngUrl(png);
+#else
+    const auto file=output/(item.at("name").get<std::string>()+".png");
+    writeBytes(file,png);
+    item["file"]=utf8(file);
+#endif
+}
 } // namespace
 
 Json Runtime::benchmark(int frames,int warmup,bool render) {
@@ -95,9 +106,15 @@ Json Runtime::benchmark(int frames,int warmup,bool render) {
             {"p50Ms",percentile(.50)},{"p95Ms",percentile(.95)},{"p99Ms",percentile(.99)},
             {"maxMs",samples.back()},{"fps",total>0?frames*1000./total:0}};
 }
-void Runtime::apply(const Json& step,Json& report,const fs::path& output,StepTrace* trace) {
+void Runtime::apply(const Json& step,Json& report,const fs::path& output,StepTrace* trace,PendingFrames* pending) {
     const auto op=step.at("op").get<std::string>();
     auto& c=context();
+    // A player may quit early. Never label a shorter run as the requested tick.
+    if ((op=="snapshot" || op=="capture") && step.contains("atTick")) {
+        const auto target=count(step,"atTick");
+        if (!replayTimeline_ || replayTimeline_->ticks!=uint64_t(target))
+            throw std::invalid_argument("sample did not reach replay tick "+std::to_string(target));
+    }
     const auto advance=[&] {
         if (!active()) return;
         tick();
@@ -152,6 +169,7 @@ void Runtime::apply(const Json& step,Json& report,const fs::path& output,StepTra
         else throw std::invalid_argument("write only /state/ or /config/");
     } else if (op=="snapshot") {
         report["snapshots"].push_back({{"name",step.value("name","snapshot")},{"frame",c.frame},{"state",inspect()}});
+        if (step.contains("atTick")) report["snapshots"].back()["tick"]=step["atTick"];
     } else if (op=="capture") {
         const auto name=step.at("name").get<std::string>();
         if (step.value("gameOnly",false)) {
@@ -159,16 +177,19 @@ void Runtime::apply(const Json& step,Json& report,const fs::path& output,StepTra
             submit(false);
             live_->graphics->draw(c,width_,height_,true);
         } else present(true);
-        auto png=live_->graphics->capture();
-        if (png.empty()) throw std::runtime_error("empty framebuffer capture");
-        Json item={{"frame",c.frame},{"name",name},{"bytes",png.size()}};
-#ifdef __EMSCRIPTEN__
-        item["dataUrl"]=pngUrl(png);
-#else
-        const auto file=output/(name+".png");
-        writeBytes(file,png);
-        item["file"]=utf8(file);
-#endif
+        Json item={{"frame",c.frame},{"name",name}};
+        if (step.contains("atTick")) item["tick"]=step["atTick"];
+        const uint64_t bytes=uint64_t(width_)*height_*4;
+        if (pending && bytes<=32*1024*1024-pending->bytes) {
+            if (auto encode=live_->graphics->deferPng()) {
+                pending->entries.push_back({report["captures"].size(),std::move(encode)});
+                pending->bytes+=bytes;
+                report["captures"].push_back(std::move(item));
+                return;
+            }
+        }
+        if (pending) ++pending->synchronous;
+        publishCapture(item,live_->graphics->capture(),output);
         report["captures"].push_back(std::move(item));
     } else if (op=="benchmark") {
         report["benchmark"]=benchmark(count(step,"frames"),step.contains("warmup")?count(step,"warmup"):0,
@@ -343,7 +364,8 @@ void PacedReplay::consume(int64_t until) {
             if (tap_ || remaining_) continue;
         } else {
             if (op=="benchmark") throw std::invalid_argument("benchmark cannot run with pace");
-            runtime_.apply(step,report_,output_,trace_.get());
+            auto* queue=until>=first_ && until<=last_ ? &frames_ : nullptr;
+            runtime_.apply(step,report_,output_,trace_.get(),queue);
             trackLoads("command");
         }
         ++index_;
@@ -394,6 +416,8 @@ Json PacedReplay::finish() {
     auto& result=report_["pace"];
     result={{"start",first_},{"end",last_},{"draws",draws_},{"elapsedMs",elapsed_*1000},
             {"prepareMs",prepareMs_},{"loadsTruncated",loadsTruncated_},
+            {"deferredCaptures",frames_.entries.size()},{"deferredBytes",frames_.bytes},
+            {"synchronousCaptures",frames_.synchronous},
             {"meanAdvanceMs",draws_?advanceTotal_/draws_:0},{"meanSubmitMs",draws_?submitTotal_/draws_:0},
             {"meanDrawCalls",draws_?double(calls_)/draws_:0},{"maxDrawCalls",maxCalls_},
             {"repeatedFrames",duplications_},{"unshownTicks",skipped_},{"droppedSteps",clock_.dropped()},
@@ -408,6 +432,16 @@ Json PacedReplay::finish() {
     observing_=false;
     result["loads"]=std::move(loads_);
     try {
+        auto& captures=report_["captures"];
+        for (auto& entry:frames_.entries) {
+            try {
+                publishCapture(captures.at(entry.index),entry.encode(),output_);
+                entry.encode={};
+            } catch (...) {
+                captures.erase(captures.begin()+entry.index,captures.end());
+                throw;
+            }
+        }
         if (!failed_) consume(INT64_MAX);
     } catch (const std::exception& e) { fail(e); }
     runtime_.endReplay(report_);
