@@ -664,7 +664,7 @@ struct Script::Impl {
         if (op == "screenToWorld") return result(vector(c.screenToWorld({scalar(1), scalar(2)})));
         if (op == "array") return result(Json::array());
 
-        if (op == "image" || op == "rect" || op == "text" || op == "sprite" || op == "glow") {
+        if (op == "image" || op == "rect" || op == "text" || op == "sprite" || op == "glow" || op == "light2D") {
             check(drawing, "UI commands are only available in draw");
             if (op == "sprite") {
                 auto path = resource(1, "assets/", {".png", ".jpg", ".jpeg"});
@@ -679,7 +679,8 @@ struct Script::Impl {
                     uv={v.at(0).get<float>(),v.at(1).get<float>(),v.at(2).get<float>(),v.at(3).get<float>()};
                 }
                 c.ui.image(path, rect(2), hex(str(6, "#ffffff"), scalar(8, 1)), scalar(7, 0),uv,scalar(10,0));
-            } else if (op == "glow") c.ui.glow(rect(1),hex(str(5),scalar(6,1)));
+            } else if (op == "light2D") script2d::lights(c.ui,hex(str(1),scalar(3,1)),json(2));
+            else if (op == "glow") c.ui.glow(rect(1),hex(str(5),scalar(6,1)));
             else if (op == "rect") c.ui.rect(rect(1), hex(str(5), scalar(7, 1)), scalar(6, 0));
             else {
                 auto align = str(6, "left");
@@ -752,7 +753,7 @@ struct Script::Impl {
                               "screenToWorld", "array", "image", "rect", "text", "random", "set", "create",
                               "destroy", "reset", "scene", "post", "save", "load", "readJson", "play",
                               "actions", "move2D", "platformer", "clip", "follow2D", "sprite",
-                              "region", "glow", "music", "stopMusic", "log", "warn"}) {
+                              "region", "glow", "light2D", "music", "stopMusic", "log", "warn"}) {
                 lua_pushstring(L, name);
                 lua_pushcclosure(L, guarded<&Impl::api>, 1);
                 lua_setfield(L, -2, name);

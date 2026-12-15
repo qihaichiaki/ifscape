@@ -1,5 +1,6 @@
 #include "canvas.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <glm/gtc/matrix_transform.hpp>
@@ -26,7 +27,7 @@ uint32_t codepoint(std::string_view s,size_t& i) {
 } // namespace
 
 Canvas::Canvas(Assets& store,Textures& textures) :
-    program_(store,"quad.vert","quad.frag"),textures_(textures) {
+    program_(store,"quad.vert","quad.frag"),store_(store),textures_(textures) {
     const auto loadFont=[&](const std::string& base) {
         const auto& sheet=textures.get(base+".png");
         const Json data=store.json(base+".json");
@@ -190,7 +191,42 @@ void Canvas::pick(const Context& c,Program& program,const PickPalette& ids) {
     flush();
 }
 #endif
+void Canvas::prepareLighting() {
+    if (!lighting_) lighting_.emplace(store_,"quad.vert","light2d.frag");
+}
+int Canvas::illuminate(const UI& ui,const UI::Command& cmd) {
+    // A single multiplicative pass. No off-screen surface, readback or
+    // per-light draw. Keep following commands in their original order.
+    if (cmd.tint.a<=0) return 0;
+    prepareLighting();
+    int calls=flush();
+    auto& shader=*lighting_;
+    shader.use();
+    shader.set("resolution",resolution_);
+    shader.set("count",int(cmd.lightCount));
+    if (cmd.lightCount) {
+        std::array<float,4*UI::maxLights> ellipse{};
+        std::array<float,3*UI::maxLights> energy{};
+        for (size_t i=0;i<cmd.lightCount;++i) {
+            const auto& l=ui.light(cmd.firstLight+i);
+            for (int k=0;k<2;++k) {
+                ellipse[i*4+k]=l.center[k];
+                ellipse[i*4+2+k]=1.f/l.radius[k];
+            }
+            for (int k=0;k<3;++k) energy[i*3+k]=l.color[k]*l.color.a*l.strength;
+        }
+        glUniform4fv(shader.location("ellipse[0]"),GLsizei(cmd.lightCount),ellipse.data());
+        glUniform3fv(shader.location("energy[0]"),GLsizei(cmd.lightCount),energy.data());
+    }
+    glBlendFuncSeparate(GL_DST_COLOR,GL_ZERO,GL_ZERO,GL_ONE);
+    image(textures_.white(),{0,0,resolution_.x,resolution_.y},cmd.tint);
+    calls+=flush();
+    glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
+    program_.use();
+    return calls;
+}
 int Canvas::draw(const Context& c) {
+    vertices_.clear(); runs_.clear();
     resolution_={c.width,c.height};
     program_.use(); program_.set("resolution",resolution_); program_.set("image",0);
     glDisable(GL_CULL_FACE); glEnable(GL_BLEND);
@@ -215,6 +251,7 @@ int Canvas::draw(const Context& c) {
             break;
         }
         case UI::Command::Text: text(cmd); break;
+        case UI::Command::Lighting: calls+=illuminate(c.ui,cmd); break;
         case UI::Command::Box: image(textures_.white(),cmd.bounds,cmd.tint,0,{0,0,1,1},cmd.value); break;
         }
     }

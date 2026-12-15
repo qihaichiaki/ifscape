@@ -28,6 +28,19 @@ def patch(host, game):
     return status
 
 
+def broken_light_shader(host):
+    shader = "engine/shaders/light2d.frag"
+    if not isinstance(host, Native):
+        return host.page.evaluate("name=>window.ifscape.patch(name,'compile error','reload')",shader)
+    path = host.exe.parent / "data" / shader
+    old = path.read_bytes()
+    try:
+        path.write_bytes(b"compile error")
+        return host.send({"op":"reload"})
+    finally:
+        path.write_bytes(old)
+
+
 def check(host, manifest, directory):
     directory.mkdir(parents=True, exist_ok=False)
     record = {}
@@ -73,7 +86,22 @@ def check(host, manifest, directory):
     host.send({"op":"key","key":"SPACE","down":True},{"op":"step","frames":1})
     sample("restored")
     require(record["nearest"]==record["restored"], "Restored atlas differs")
-    return {"size":[w,h], "samples":256, "mixed":[r,g,b], "flashes":flashes, "images":record}
+    lights = patch(host, dict(manifest, config=dict(manifest["config"],lightCheck=True)))
+    require(lights["ok"] and not lights["reload"]["reusedGraphics"], lights.get("errors"))
+    bright = sample("lights")
+    probes = [(8,158,(64,96,128)), (64,158,(128,64,32)), (64,141,(32,24,16)),
+              (144,158,(255,96,128)), (220,158,(255,255,128)), (296,158,(160,176,192))]
+    values = []
+    for x,y,expected in probes:
+        actual = px(bright,x+.5,y+.5)
+        values.append(actual)
+        require(max(abs(a-b) for a,b in zip(actual,expected))<=2, ("light",x,y,actual,expected))
+    invalid = broken_light_shader(host)
+    require(not invalid["ok"] and "light2d.frag" in str(invalid["errors"]) and
+            invalid["final"]["generation"] == lights["final"]["generation"], "Invalid light shader was committed")
+    sample("retained")
+    require(record["retained"]==record["lights"], "Rejected shader changed the active light pass")
+    return {"size":[w,h], "samples":256, "mixed":[r,g,b], "flashes":flashes, "lights":values, "images":record}
 
 
 def main():

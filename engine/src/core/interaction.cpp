@@ -166,6 +166,28 @@ void UI::rect(Rect r,Color tint,float radius) {
 void UI::glow(Rect r,Color tint) {
     if (r.w>0 && r.h>0) commands_.push_back({Command::Box,{},r,{},tint,-2.f});
 }
+void UI::light2D(Color ambient,const std::vector<Light2D>& lights) {
+    auto color=[](Color c) {
+        for (int i=0;i<4;++i) if (!(c[i]>=0 && c[i]<=1))
+            throw std::invalid_argument("light2D color channels must be in [0,1]");
+    };
+    if (lights.size()>maxLights) throw std::invalid_argument("light2D allows up to 12 lights per pass");
+    color(ambient);
+    for (const auto& light:lights) {
+        color(light.color);
+        if (!(light.strength>=0 && light.strength<=4))
+            throw std::invalid_argument("light2D strength must be in [0,4]");
+        for (int i=0;i<2;++i) {
+            if (!(std::abs(light.center[i])<=1e9f && light.radius[i]>=.001f && light.radius[i]<=1e9f))
+                throw std::invalid_argument("light2D needs a finite center and positive radii");
+        }
+    }
+    Command command{Command::Lighting,{},{},{},ambient,0};
+    command.firstLight=lights_.size();
+    command.lightCount=lights.size();
+    lights_.insert(lights_.end(),lights.begin(),lights.end());
+    commands_.push_back(std::move(command));
+}
 void UI::text(const std::string& s,Vec2 p,float size,Color tint,Align align) {
     if (!s.empty() && size>0) commands_.push_back({Command::Text,s,{p.x,p.y,0,0},{},tint,size,align});
 }

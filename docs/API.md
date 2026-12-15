@@ -1,6 +1,6 @@
 # 游戏 API · v0.4.0 候选
 
-平台移动、相对扫掠、动作输入、镜头、图集绘制和固定步事件见[二维角色与动画](PLATFORM_2D.md)。原生游戏可额外包含 [platform2d.hpp](../engine/include/ifscape/platform2d.hpp)。
+平台移动、相对扫掠、动作输入、镜头、图集绘制、[二维布光](PLATFORM_2D.md#给已经画好的场景布光)和固定步事件见[二维角色与动画](PLATFORM_2D.md)。原生游戏可额外包含 [platform2d.hpp](../engine/include/ifscape/platform2d.hpp)。
 
 此页讲 C++。只用脚本也能实现完整玩法，详见 [Lua 接口](SCRIPT_API.md)。混合项目可以调用 `ctx.scripted()` 判断是否存在脚本实例。C++ 和脚本共享 `ctx.state`，每个脚本回调结束时可能整体替换 JSON。C++ 在下一次回调中需要重新取得子项引用。参考[潮汐花园](../games/tidal/)。
 

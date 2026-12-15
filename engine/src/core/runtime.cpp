@@ -33,8 +33,10 @@ Session::Bindings bindings(const Context& c) {
         if (e.mesh) result.insert({"mesh",e.mesh->model,e.mesh->texture,e.mesh->animation});
     }
     for (const auto& p:c.particles) result.insert({"image",p.texture,{},{}});
-    for (const auto& cmd:c.ui.commands())
+    for (const auto& cmd:c.ui.commands()) {
         if (cmd.kind==UI::Command::Image) result.insert({"image",cmd.content,{},{}});
+        if (cmd.kind==UI::Command::Lighting) result.insert({"light2D",{},{},{}});
+    }
     return result;
 }
 #ifndef IFSCAPE_RELEASE

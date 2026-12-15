@@ -1,6 +1,6 @@
 ## Lua 游戏接口
 
-v0.4.0 候选新增[二维角色与动画](PLATFORM_2D.md)。从可重放的小工程学习 `ctx.actions`、`ctx.move2D`、`ctx.platformer`、`ctx.clip`、`ctx.follow2D`、`ctx.sprite`、`ctx.glow`、`ctx.region` 与背景音乐。
+v0.4.0 候选新增[二维角色与动画](PLATFORM_2D.md)。从可重放的小工程学习 `ctx.actions`、`ctx.move2D`、`ctx.platformer`、`ctx.clip`、`ctx.follow2D`、`ctx.sprite`、`ctx.glow`、[`ctx.light2D`](PLATFORM_2D.md#给已经画好的场景布光)、`ctx.region` 与背景音乐。
 
 入口是 `assets/scripts/main.lua`。所有脚本用 UTF-8 文本，路径区分大小写。入口返回回调表，只有 `update` 必填。用点号调用 `ctx` 的函数。每个回调都接收 `(ctx, dt)`，其中 `dt` 为固定步长 1/60 秒。
 

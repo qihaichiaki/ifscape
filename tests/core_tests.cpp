@@ -953,6 +953,19 @@ void sequenceTests() {
     rejects([&]{ui.sprite("atlas",{},4,2,2);},"out of bounds atlas");
     rejects([&]{ui.sprite("atlas",{},0,2,2,false,Color(1),0,false,-.1f);},"invalid sprite flash");
     rejects([&]{ui.image("atlas",{},Color(1),0,{},1.1f);},"invalid image flash");
+    const Light2D lamp{{10,20},{48,32},hex("#ffeebc"),1.1f};
+    ui.light2D(hex("#484098"),{lamp});
+    ui.light2D(hex("#456088"),{lamp,lamp});
+    check(ui.commands().back().kind==UI::Command::Lighting && ui.commands().back().firstLight==1 &&
+          ui.commands().back().lightCount==2 && ui.light(2).radius==Vec2(48,32),"ordered light layers");
+    rejects([&]{ui.light2D(Color(1),std::vector<Light2D>(13));},"too many lights");
+    rejects([&]{ui.light2D(Color(1),{{{0,0},{4,0}}});},"zero light radius");
+    rejects([&]{ui.light2D(Color(1),{{{0,0},{1,1},Color(1),5}});},"invalid light strength");
+    rejects([&]{ui.light2D(Color(2),{});},"invalid ambient level");
+    check(ui.commands().size()==3,"invalid lights changed the batch");
+    ui.clear();
+    ui.light2D(Color(1),{lamp});
+    check(ui.commands().front().firstLight==0,"previous light list leaked");
 }
 
 void interactionTests() {

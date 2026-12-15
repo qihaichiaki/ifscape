@@ -163,6 +163,19 @@ Json clip(const Json& previous,const std::string& name,const Json& definition,in
     return {{"name",cursor.name},{"frame",cursor.frame},{"step",cursor.step},{"cycle",cursor.cycle},
             {"done",cursor.done},{"pending",cursor.pending},{"events",cursor.events}};
 }
+void lights(UI& ui,Color ambient,const Json& items) {
+    list(items,"lights");
+    if (items.size()>UI::maxLights) throw std::invalid_argument("light2D allows up to 12 lights per pass");
+    std::vector<Light2D> result;
+    result.reserve(items.size());
+    for (const auto& l:items) {
+        fields(l,"light2D",{"x","y","r","ry","color","strength"});
+        const auto radius=l.at("r").get<float>();
+        result.push_back({{l.at("x").get<float>(),l.at("y").get<float>()},{radius,l.value("ry",radius)},
+                          hex(l.value("color","#ffffff")),l.value("strength",1.f)});
+    }
+    ui.light2D(ambient,result);
+}
 Json follow(Context& c,const Json& previous,Vec2 target,const Json& room,const Json& options) {
     fields(options,"follow2D",{"smooth","deadX","deadY","leadX","leadY","zoom","snap"});
     Follow2D o;

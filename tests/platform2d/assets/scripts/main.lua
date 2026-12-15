@@ -64,6 +64,18 @@ return {
         c.sprite(tile,112,48,24,24,1,2,1,false,"#000000",1,0,false,.5)
         c.sprite(tile,112,88,24,24,0,2,1,true,"#000000",.5,0,false,1)
         c.image(tile,112,116,24,12,"#000000",0,1,nil,1)
+        if c.config.lightCheck then
+            c.rect(0,136,320,44,"#ffffff")
+            c.rect(55,136,20,44,"#804020")
+            c.light2D("#406080",{
+                {x=64.5,y=158.5,r=26,ry=16},
+                {x=144.5,y=158.5,r=24,color="#ff0000"},
+                {x=220.5,y=158.5,r=26,color="#ff0000"},
+                {x=220.5,y=158.5,r=26,color="#00ff00"}
+            })
+            -- Draw the HUD after lighting, with normal straight alpha.
+            c.rect(284,144,24,24,"#ffffff",0,.5)
+        end
         c.text(p.reason or "RIGHT / SPACE / X",12,8,12,"#ffffff")
     end
 }

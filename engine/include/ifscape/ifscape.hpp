@@ -166,6 +166,11 @@ private:
 };
 
 enum class Align { Left, Center, Right };
+struct Light2D {
+    Vec2 center{0}, radius{1};  // logical screen pixels
+    Color color{1};
+    float strength=1;
+};
 class UI {
 public:
     // All drawing uses screen pixels, in submission order. Text y is the line top.
@@ -177,13 +182,17 @@ public:
                 float flash = 0);
     void rect(Rect bounds, Color tint, float radius = 0);
     void glow(Rect bounds, Color tint); // soft ellipse, straight alpha
+    // Attenuate previously drawn RGB, preserving alpha and later commands.
+    // The ambient alpha controls the effect. Up to 12 lights per pass.
+    static constexpr int maxLights=12;
+    void light2D(Color ambient, const std::vector<Light2D>& lights);
     void text(const std::string& utf8, Vec2 position, float size, Color tint = Color(1),
               Align align = Align::Left);
     void bar(Rect bounds, float ratio, Color fill, Color track = Color(0,0,0,.6f), float radius = 0);
     void button(Rect bounds, const std::string& label, float size, bool hover,
                 Color fill, Color ink = Color(1), float radius = 8);
     struct Command {
-        enum Kind { Image, Text, Box } kind;
+        enum Kind { Image, Text, Box, Lighting } kind;
         std::string content;
         Rect bounds, uv;
         Color tint;
@@ -191,11 +200,14 @@ public:
         Align align{};
         int columns = 1, rows = 1;
         float flash = 0;
+        size_t firstLight{}, lightCount{};
     };
     const std::vector<Command>& commands() const { return commands_; }
-    void clear() { commands_.clear(); }
+    const Light2D& light(size_t offset) const { return lights_.at(offset); }
+    void clear() { commands_.clear(); lights_.clear(); }
 private:
     std::vector<Command> commands_;
+    std::vector<Light2D> lights_;
 };
 
 struct Particle {

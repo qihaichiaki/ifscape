@@ -7,6 +7,7 @@ namespace ifscape::render {
 class Canvas {
 public:
     Canvas(Assets& store,Textures& textures);
+    void prepareLighting();
     int draw(const Context& ctx);
 #ifdef IFSCAPE_DEV
     Program pickShader() const { return Program(program_,Program::PickShader::Sprite); }
@@ -18,6 +19,8 @@ private:
     struct Run { GLuint texture; int first, count; };
     struct Glyph { Rect uv; Vec2 offset, size; float advance; const Texture* texture; };
     Program program_;
+    Assets& store_;
+    std::optional<Program> lighting_;
     VertexArray vao_;
     Buffer vbo_;
     Textures& textures_;
@@ -27,6 +30,7 @@ private:
     std::vector<Run> runs_;
     Vec2 resolution_{};
     int flush();
+    int illuminate(const UI& ui,const UI::Command& cmd);
     void quad(const Texture& texture,Vec2 corner,Vec2 down,Vec2 across,Rect uv,Color tint,float mode,float depth);
     void image(const Texture& texture,Rect r,Color tint,float angle=0,Rect uv={0,0,1,1},float mode=0,float z=.5f);
     void text(const UI::Command& command);
