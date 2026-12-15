@@ -1,6 +1,6 @@
 #pragma once
 
-// Ifscape 0.3 · public game API. No platform, rendering or physics headers required.
+// Ifscape 0.4 · public game API. Optional 2D controls: <ifscape/platform2d.hpp>.
 #include <glm/glm.hpp>
 #include <nlohmann/json.hpp>
 #include <cstdint>
@@ -20,7 +20,7 @@ using Vec4 = glm::vec4;
 using Mat4 = glm::mat4;
 using Color = Vec4; // sRGB, straight alpha, each channel 0..1
 inline constexpr float dt = 1.f / 60.f;
-inline constexpr const char* version = "0.3.0";
+inline constexpr const char* version = "0.4.0";
 
 Color hex(std::string_view rgb, float opacity = 1.f);
 struct Rect {
@@ -119,8 +119,15 @@ private:
     std::map<std::string,Entity> objects_;
 };
 
+struct Action {
+    bool held{}, pressed{}, released{}, cancelled{};
+};
 class Input {
 public:
+    // Union of key names and MOUSE:button bindings. Transitions are for
+    // the logical action (first down, last up), including sub-tick taps.
+    Action action(const std::vector<std::string>& bindings, bool cancel = false) const;
+    bool cancelled() const { return cancelled_; }
     bool held(std::string_view key) const;
     bool pressed(std::string_view key) const;
     bool released(std::string_view key) const;
@@ -150,6 +157,9 @@ private:
     std::map<std::string,std::set<int>,std::less<>> sources_;
     struct Press { std::string name; Vec2 point; };
     std::vector<Press> presses_;
+    struct Edge { std::string name; bool down; };
+    std::vector<Edge> edges_;
+    bool cancelled_{};
     static Key read(const Keys&, std::string_view);
     static void set(Keys&, std::string_view, bool);
 };
@@ -161,7 +171,10 @@ public:
     // Rotation in degrees around center. uv is normalized {x,y,w,h}.
     void image(const std::string& texture, Rect bounds, Color tint = Color(1),
                float rotation = 0, Rect uv = {0,0,1,1});
+    void sprite(const std::string& texture, Rect bounds, int frame, int columns, int rows,
+                bool flipX = false, Color tint = Color(1), float rotation = 0, bool flipY = false);
     void rect(Rect bounds, Color tint, float radius = 0);
+    void glow(Rect bounds, Color tint); // soft ellipse, straight alpha
     void text(const std::string& utf8, Vec2 position, float size, Color tint = Color(1),
               Align align = Align::Left);
     void bar(Rect bounds, float ratio, Color fill, Color track = Color(0,0,0,.6f), float radius = 0);
@@ -174,6 +187,7 @@ public:
         Color tint;
         float value;
         Align align{};
+        int columns = 1, rows = 1;
     };
     const std::vector<Command>& commands() const { return commands_; }
     void clear() { commands_.clear(); }
@@ -212,6 +226,7 @@ public:
     Audio& audio;
     Json state = Json::object(), config = Json::object();
     int width = 1280, height = 720;
+    bool pixelArt = false;
     uint64_t frame = 0;
     double time = 0;
     uint32_t seed = 1;

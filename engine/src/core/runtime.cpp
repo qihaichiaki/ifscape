@@ -85,10 +85,17 @@ void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Sessi
     // file, scene and game-start operations roll back as a single replacement.
     auto data=reuse && !reload ? reuse->data : std::make_shared<Assets>(paths_);
     const auto cfg=data->json("game.json");
+    if (cfg.contains("pixelArt") && !cfg.at("pixelArt").is_boolean())
+        throw std::invalid_argument("game.json: expected a boolean at /pixelArt");
+    const bool pixelArt=cfg.value("pixelArt",false);
     auto preload=cfg.value("preload",Json::array());
     if (!preload.is_array()) throw std::invalid_argument("preload must be an array");
     std::optional<Assets::Trial> trial;
     if (reload) {
+        if (reuse && reuse->ctx.pixelArt!=pixelArt) {
+            (*reload)["pixelArtChanged"]=true;
+            reuse=nullptr;
+        }
         if (reuse && preload!=reuse->preload) {
             (*reload)["preloadChanged"]=true;
             reuse=nullptr;
@@ -111,6 +118,7 @@ void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Sessi
     auto& c = s.ctx;
     s.preload=std::move(preload);
     c.width=cfg.at("width"); c.height=cfg.at("height");
+    c.pixelArt=pixelArt;
     if (c.width<1 || c.height<1 || c.width>16384 || c.height>16384)
         throw std::invalid_argument("invalid design resolution");
     c.config=cfg.value("config",Json::object());

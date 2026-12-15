@@ -1,0 +1,55 @@
+-- A minimal working example. Run right to leave the ledge on tick 4.
+local keys = {left={"LEFT","A"}, right={"RIGHT","D"}, jump={"SPACE","MOUSE:LEFT"}, dash={"X"}}
+local terrain = {
+    {id="lip", x=0, y=60, w=32, h=8},
+    {id="pane", x=96, y=24, w=1, h=95},
+    {id="floor", x=0, y=136, w=640, h=44}
+}
+local clips = {
+    rest={frames=2,steps=4},
+    hop={first=2,frames=3,steps=2,loop=false,
+         events={{step=0,name="takeoff"},{step=3,name="trail"}}}
+}
+local room = {x=0,y=0,w=640,h=180}
+
+return {
+    start=function(c)
+        c.state={hero={x=24,y=48,w=8,h=12},jumps=0,cues=0}
+    end,
+    update=function(c)
+        local s=c.state
+        local a=c.actions(keys)
+        s.jumpInput=a.jump
+        local p=c.platformer(s.hero,a,terrain,c.config)
+        s.hero=p
+        if a.jump.pressed then s.pressedAt=c.frame end
+        if p.jumped then
+            s.firedAt=c.frame
+            s.jumps=s.jumps+1
+        end
+        local action=(p.grounded or p.canceled) and "rest" or "hop"
+        s.clip=c.clip(s.clip,action,clips[action],1,p.jumped)
+        for _,name in ipairs(s.clip.events) do
+            s.cues=s.cues+1
+            c.post(name,{id="hero",tick=c.frame})
+        end
+        s.cam=c.follow2D(s.cam,p.x+4,p.y+6,room,{leadX=20,deadX=4})
+        s.sweep=c.move2D({x=0,y=80,w=6,h=10},256,0,terrain)
+    end,
+    draw=function(c)
+        local s=c.state
+        local left=s.cam and s.cam.x or 0
+        c.rect(0,0,320,180,"#102131")
+        for _,r in ipairs(terrain) do c.rect(r.x-left,r.y,r.w,r.h,"#7fa3b0") end
+        local p=s.hero
+        c.glow(p.x-left-12,p.y-10,32,32,"#ffd485",.36)
+        c.rect(p.x-left,p.y,p.w,p.h,"#ffd485",2)
+        -- Two 2x2 cells: red/green, solid blue. Also exercise a negative UV.
+        local tile="assets/strip.png"
+        c.sprite(tile,144,48,64,32,0,2,1)
+        c.sprite(tile,144,88,64,32,0,2,1,true)
+        c.sprite(tile,216,48,64,32,1,2,1)
+        c.image(tile,216,88,64,32,nil,0,1,{.5,0,-.5,1})
+        c.text(p.reason or "RIGHT / SPACE / X",12,8,12,"#ffffff")
+    end
+}

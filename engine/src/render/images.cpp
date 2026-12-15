@@ -15,8 +15,8 @@ void upload(Texture& texture,int w,int h,const uint8_t* rgba,bool repeat,bool mi
     texture.bind();
     glPixelStorei(GL_UNPACK_ALIGNMENT,1);
     glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,rgba);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,mips?GL_LINEAR_MIPMAP_LINEAR:GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,texture.nearest?GL_NEAREST:mips?GL_LINEAR_MIPMAP_LINEAR:GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,texture.nearest?GL_NEAREST:GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,repeat?GL_REPEAT:GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,repeat?GL_REPEAT:GL_CLAMP_TO_EDGE);
     if (mips) {
@@ -52,7 +52,10 @@ const Texture& Textures::embedded(const std::string& key,std::span<const uint8_t
         stbi_load_from_memory(bytes.data(),int(bytes.size()),&w,&h,&n,4),stbi_image_free);
     if (!image) throw std::runtime_error("texture "+key+": "+stbi_failure_reason());
     Texture t;
-    upload(t,w,h,image.get(),repeat,true);
+    // Atlas texels must not blend with adjacent frames. Engine fonts,
+    // review images and repeating 3D materials keep their own filtering.
+    t.nearest=pixelArt && !repeat && key.starts_with("assets/");
+    upload(t,w,h,image.get(),repeat,!t.nearest);
     return cache_.emplace(std::make_pair(key,repeat),std::move(t)).first->second;
 }
 #ifdef IFSCAPE_DEV

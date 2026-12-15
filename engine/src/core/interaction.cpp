@@ -32,6 +32,28 @@ Input::Key Input::read(const Keys& keys,std::string_view name) {
     const auto it = keys.find(name);
     return it == keys.end() ? Key{} : it->second;
 }
+Action Input::action(const std::vector<std::string>& bindings,bool cancel) const {
+    Action result;
+    result.cancelled = cancelled_ || cancel;
+    if (result.cancelled) return result;
+    std::set<std::string_view> names;
+    int heldCount = 0;
+    for (const auto& name : bindings) {
+        if (name.empty() || name=="MOUSE:") throw std::invalid_argument("empty action binding");
+        if (!names.insert(name).second) continue;
+        heldCount += name.starts_with("MOUSE:") ? mouseHeld(std::string_view(name).substr(6)) : held(name);
+    }
+    result.held = heldCount>0;
+    // Walk transitions backwards from the final physical state. This also
+    // handles two different bindings changing during the same tick.
+    for (auto i=edges_.rbegin(); i!=edges_.rend(); ++i) {
+        if (!names.contains(i->name)) continue;
+        if (i->down) {
+            if (--heldCount==0) result.pressed = true;
+        } else if (heldCount++==0) result.released = true;
+    }
+    return result;
+}
 void Input::set(Keys& keys,std::string_view name,bool down) {
     auto& key = keys[std::string(name)];
     if (down == key.held) return;
@@ -53,6 +75,7 @@ void Input::physicalKey(std::string_view name,int source,bool down) {
 #ifndef IFSCAPE_RELEASE
     if (recording_) recording_->push({{"op","key"},{"key",std::string(name)},{"down",down}});
 #endif
+    edges_.push_back({std::string(name),down});
     set(keys_,name,down);
 }
 void Input::button(std::string_view name,bool down) {
@@ -62,6 +85,7 @@ void Input::button(std::string_view name,bool down) {
     if (recording_)
         recording_->push({{"op","mouse"},{"x",mouse.x},{"y",mouse.y},{"button",std::string(name)},{"down",down}});
 #endif
+    edges_.push_back({"MOUSE:"+std::string(name),down});
     set(buttons_,name,down);
 }
 bool Input::held(std::string_view k) const { return read(keys_,k).held; }
@@ -104,6 +128,8 @@ Json Input::toJson() const {
     return result;
 }
 void Input::endFrame() {
+    edges_.clear();
+    cancelled_ = false;
     presses_.clear();
     for (auto* source : {&keys_,&buttons_})
         for (auto& [name,key] : *source) {
@@ -116,14 +142,27 @@ void Input::clear() {
 #ifndef IFSCAPE_RELEASE
     if (recording_) recording_->push({{"op","clear"}});
 #endif
+    edges_.clear();
+    cancelled_ = true;
     sources_.clear(); keys_.clear(); buttons_.clear(); presses_.clear(); delta = Vec2(0); wheel = 0;
 }
 
 void UI::image(const std::string& file,Rect r,Color tint,float degrees,Rect uv) {
     commands_.push_back({Command::Image,file,r,uv,tint,degrees});
 }
+void UI::sprite(const std::string& file,Rect bounds,int frame,int columns,int rows,
+                bool flipX,Color tint,float degrees,bool flipY) {
+    if (columns<1 || rows<1 || frame<0 || frame/columns>=rows)
+        throw std::invalid_argument("sprite frame outside atlas grid");
+    const float w=1.f/columns, h=1.f/rows;
+    Rect uv{(frame%columns+int(flipX))*w,(frame/columns+int(flipY))*h,flipX?-w:w,flipY?-h:h};
+    commands_.push_back({Command::Image,file,bounds,uv,tint,degrees,Align::Left,columns,rows});
+}
 void UI::rect(Rect r,Color tint,float radius) {
     if (r.w>0 && r.h>0) commands_.push_back({Command::Box,{},r,{},tint,std::clamp(radius,0.f,.5f*std::min(r.w,r.h))});
+}
+void UI::glow(Rect r,Color tint) {
+    if (r.w>0 && r.h>0) commands_.push_back({Command::Box,{},r,{},tint,-2.f});
 }
 void UI::text(const std::string& s,Vec2 p,float size,Color tint,Align align) {
     if (!s.empty() && size>0) commands_.push_back({Command::Text,s,{p.x,p.y,0,0},{},tint,size,align});

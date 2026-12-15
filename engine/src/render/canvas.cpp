@@ -117,7 +117,8 @@ void Canvas::sprites(const Context& c) {
         const auto& texture=textures_.get(s.texture);
         const int tile=s.first+s.frame;
         const float col=1.f/s.columns,row=1.f/s.rows;
-        const float dx=s.columns>1?.5f/texture.width:0,dy=s.rows>1?.5f/texture.height:0;
+        const float dx=s.columns>1 && !texture.nearest?.5f/texture.width:0;
+        const float dy=s.rows>1 && !texture.nearest?.5f/texture.height:0;
         Rect uv{float(tile%s.columns)*col+dx,float(tile/s.columns)*row+dy,col-2*dx,row-2*dy};
         if (s.flipX) { uv.x+=uv.w; uv.w=-uv.w; }
         if (s.flipY) { uv.y+=uv.h; uv.h=-uv.h; }
@@ -199,7 +200,17 @@ int Canvas::draw(const Context& c) {
     particles(c,false);
     for (const auto& cmd : c.ui.commands()) {
         switch (cmd.kind) {
-        case UI::Command::Image: image(textures_.get(cmd.content),cmd.bounds,cmd.tint,cmd.value,cmd.uv); break;
+        case UI::Command::Image: {
+            const auto& texture=textures_.get(cmd.content);
+            auto uv=cmd.uv;
+            if (!texture.nearest && (cmd.columns>1 || cmd.rows>1)) {
+                const float dx=cmd.columns>1?std::copysign(.5f/texture.width,uv.w):0;
+                const float dy=cmd.rows>1?std::copysign(.5f/texture.height,uv.h):0;
+                uv={uv.x+dx,uv.y+dy,uv.w-2*dx,uv.h-2*dy};
+            }
+            image(texture,cmd.bounds,cmd.tint,cmd.value,uv);
+            break;
+        }
         case UI::Command::Text: text(cmd); break;
         case UI::Command::Box: image(textures_.white(),cmd.bounds,cmd.tint,0,{0,0,1,1},cmd.value); break;
         }

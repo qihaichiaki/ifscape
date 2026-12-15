@@ -1,0 +1,28 @@
+{
+  "steps": [
+    {"op":"key","key":"SPACE","down":true},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/clip/events/0","eq":"takeoff"},
+    {"op":"mouse","button":"LEFT","x":4,"y":3,"down":true},
+    {"op":"key","key":"SPACE","down":false},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/jumpInput/held","eq":true},
+    {"op":"assert","path":"/state/jumpInput/pressed","eq":false},
+    {"op":"assert","path":"/state/jumpInput/released","eq":false},
+    {"op":"mouse","button":"LEFT","x":4,"y":3,"down":false},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/jumpInput/released","eq":true},
+    {"op":"mouse","button":"LEFT","x":4,"y":3,"down":true},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/hero/queued","eq":3},
+    {"op":"assert","path":"/state/clip/events/0","eq":"trail"},
+    {"op":"clear"},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/hero/canceled","eq":true},
+    {"op":"assert","path":"/state/hero/queued","eq":0},
+    {"op":"assert","path":"/state/clip/name","eq":"rest"},
+    {"op":"advance","frames":40},
+    {"op":"assert","path":"/state/hero/grounded","eq":true},
+    {"op":"assert","path":"/state/jumps","eq":1}
+  ]
+}

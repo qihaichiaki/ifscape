@@ -37,3 +37,12 @@ class ScriptProjects(unittest.TestCase):
                 self.assertIn("/script", [issue["path"] for issue in result["issues"]])
         self.project.game.pop("script")
         self.assertFalse(validate(self.project)["ok"])
+
+    def test_pixel_art_requires_explicit_boolean(self):
+        for value in (True, False, "false", 1, 0, [], None):
+            with self.subTest(pixelArt=value):
+                self.project.game["pixelArt"] = value
+                result = validate(self.project)
+                self.assertEqual(result["ok"], type(value) is bool)
+                if not result["ok"]:
+                    self.assertIn("/pixelArt", [issue["path"] for issue in result["issues"]])

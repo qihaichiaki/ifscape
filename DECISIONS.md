@@ -89,3 +89,11 @@ v0.3.0 的正常发行以 `IFSCAPE_RELEASE` 独立编译。Windows 只接受正�
 两种测量各有边界。带仪表的测试宿主能给出精确的输入、逐步状态和资源计数。正式 ZIP 另行解压，用操作系统窗口消息或网页键鼠检查实际游玩、通关与存档。两侧核对源内容和资源身份，分别记录包散列、原图和结果。正式包不暴露自动化入口。
 
 Studio 前端用本机 ES 模块，服务端复用 Python 和开发版 Web 玩家。源码包保留可重建的组件。先移除工作台做离线双端 CLI 验证，再单独装回同一提交的 Studio 包，核对其内容并启动。正式发行不需要工作台服务。详见[玩家边界](docs/PLAYER_BOUNDARIES.md)。
+
+## 017 · 独立的二维运动查询与固定步片段
+
+两份外置实践都需要脚本控制的加减速、可靠的支撑与墙面分类和可调的动作时机。[Maddy Thorson 的容错说明](https://www.maddymakesgames.com/articles/celeste_and_forgiveness/index.html)和[移动平台案例](https://www.mattmakesgames.com/articles/celeste_and_towerfall_physics/index.html)提示应拆开输入时机、几何查询、搭乘及受推。参考 [Godot 角色体](https://docs.godotengine.org/en/stable/classes/class_characterbody2d.html)对离台速度的区分，起跳按比例继承水平与向上速度。宽限、预输入、加速度和修角数量均由若境项目自行定标，没有测量原作的具体数值。
+
+保留原有 Box2D，另提供按相对位移求最早碰撞时刻、沿切线滑动的轴对齐角色查询。对角穿越单独测，沿途受阻与最终接触分别输出。代价是小场景逐个检测、有限次约束和无斜坡。动画、镜头和控制器的进度都归调用方持有，进入 `ctx.state` 即可逐步核对。见[用法与复验](docs/PLATFORM_2D.md)。
+
+镜头的死区与有符号提前量参考 [Itay Keren 的横版镜头讲解](https://media.gdcvault.com/gdc2015/presentations/Keren_Itay_ScrollBack.pdf)。[Team Cherry 的前后场景](https://www.teamcherry.com.au/blog/hollow-knight-then-and-now)和[试玩调整记录](https://www.teamcherry.com.au/blog/hollow-knights-mega-may-update)提示同时检查环境深度与主路可读性。图集采样、软边光斑和事件时钟进入引擎，图层构图、攻击预兆和恢复窗口留给具体关卡。

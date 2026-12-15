@@ -1,4 +1,5 @@
 #include "script.hpp"
+#include "script2d.hpp"
 #include "hash.hpp"
 
 #include <lua.h>
@@ -268,6 +269,19 @@ struct Script::Impl {
     }
 
     float scalar(int i) { return float(num(i)); }
+    int integer(int i) {
+        const double n=num(i);
+        check(std::abs(n)<=2147483647 && std::trunc(n)==n,"expected an integer");
+        return int(n);
+    }
+    bool flag(int i,bool fallback=false) {
+        if (lua_isnoneornil(L,i)) return fallback;
+        check(lua_isboolean(L,i),"expected a boolean");
+        return lua_toboolean(L,i)!=0;
+    }
+    Json optionalData(int i,Json fallback=Json::object()) {
+        return lua_isnoneornil(L,i) ? std::move(fallback) : json(i);
+    }
     float scalar(int i, float fallback) { return lua_isnoneornil(L, i) ? fallback : scalar(i); }
     std::string str(int i, const char* fallback) { return lua_isnoneornil(L, i) ? fallback : str(i); }
 
@@ -645,12 +659,23 @@ struct Script::Impl {
         if (op == "screenToWorld") return result(vector(c.screenToWorld({scalar(1), scalar(2)})));
         if (op == "array") return result(Json::array());
 
-        if (op == "image" || op == "rect" || op == "text") {
+        if (op == "image" || op == "rect" || op == "text" || op == "sprite" || op == "glow") {
             check(drawing, "UI commands are only available in draw");
-            if (op == "image") {
+            if (op == "sprite") {
                 auto path = resource(1, "assets/", {".png", ".jpg", ".jpeg"});
-                c.ui.image(path, rect(2), hex(str(6, "#ffffff"), scalar(8, 1)), scalar(7, 0));
-            } else if (op == "rect") c.ui.rect(rect(1), hex(str(5), scalar(7, 1)), scalar(6, 0));
+                c.ui.sprite(path,rect(2),integer(6),integer(7),integer(8),flag(9),
+                            hex(str(10,"#ffffff"),scalar(11,1)),scalar(12,0),flag(13));
+            } else if (op == "image") {
+                auto path = resource(1, "assets/", {".png", ".jpg", ".jpeg"});
+                Rect uv{0,0,1,1};
+                if (!lua_isnoneornil(L,9)) {
+                    const auto v=json(9);
+                    check(v.is_array() && v.size()==4,"expected UV {u,v,w,h}");
+                    uv={v.at(0).get<float>(),v.at(1).get<float>(),v.at(2).get<float>(),v.at(3).get<float>()};
+                }
+                c.ui.image(path, rect(2), hex(str(6, "#ffffff"), scalar(8, 1)), scalar(7, 0),uv);
+            } else if (op == "glow") c.ui.glow(rect(1),hex(str(5),scalar(6,1)));
+            else if (op == "rect") c.ui.rect(rect(1), hex(str(5), scalar(7, 1)), scalar(6, 0));
             else {
                 auto align = str(6, "left");
                 check(align == "left" || align == "center" || align == "right", "invalid text alignment");
@@ -661,6 +686,13 @@ struct Script::Impl {
         }
 
         if (drawing) throw std::runtime_error("ctx." + std::string(op) + " is unavailable in draw");
+        if (op=="actions") return result(script2d::actions(input,json(1),flag(2)));
+        if (op=="move2D") return result(script2d::move(json(1),num(2),num(3),json(4)));
+        if (op=="platformer") return result(script2d::platformer(json(1),json(2),json(3),optionalData(4)));
+        if (op=="clip") return result(script2d::clip(optionalData(1,nullptr),str(2),json(3),
+                                                   lua_isnoneornil(L,4)?1:integer(4),flag(5)));
+        if (op=="follow2D") return result(script2d::follow(c,optionalData(1,nullptr),
+                                          {scalar(2),scalar(3)},json(4),optionalData(5)));
         if (op == "random") {
             float lo = scalar(1, 0), hi = scalar(2, 1);
             check(lo <= hi, "expected random(low, high) with low <= high");
@@ -684,6 +716,8 @@ struct Script::Impl {
         }
         else if (op == "readJson") return result(c.readJson(resource(1, "assets/", {".json"})));
         else if (op == "play") c.audio.play(resource(1, "assets/", {".wav"}), scalar(2, 1), scalar(3, 0));
+        else if (op == "music") c.audio.music(resource(1,"assets/",{".wav"}),scalar(2,.5f),flag(3,true));
+        else if (op == "stopMusic") c.audio.stopMusic();
         else if (op == "log") c.log(str(1));
         else if (op == "warn") c.warn(str(1));
         else throw std::runtime_error("unknown Lua API command");
@@ -708,7 +742,8 @@ struct Script::Impl {
                               "mouseReleased", "drag", "touching", "entity", "project", "worldToScreen",
                               "screenToWorld", "array", "image", "rect", "text", "random", "set", "create",
                               "destroy", "reset", "scene", "post", "save", "load", "readJson", "play",
-                              "log", "warn"}) {
+                              "actions", "move2D", "platformer", "clip", "follow2D", "sprite",
+                              "glow", "music", "stopMusic", "log", "warn"}) {
                 lua_pushstring(L, name);
                 lua_pushcclosure(L, guarded<&Impl::api>, 1);
                 lua_setfield(L, -2, name);

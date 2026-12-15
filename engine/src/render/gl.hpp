@@ -67,6 +67,7 @@ struct PickPalette {
 struct Texture {
     Image image;
     int width{}, height{};
+    bool nearest{};
     size_t bytes{};
     GLuint id() const { return image.id(); }
     void bind(int unit=0) const;
@@ -75,6 +76,7 @@ struct Texture {
 class Textures {
 public:
     explicit Textures(Assets& store);
+    bool pixelArt{};
     const Texture& get(const std::string& path,bool repeat=false);
     const Texture& embedded(const std::string& key,std::span<const uint8_t> bytes,bool repeat=true);
 #ifdef IFSCAPE_DEV

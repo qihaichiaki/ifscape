@@ -12,6 +12,7 @@ public:
     explicit Renderer(Assets& assets) : assets_(assets),textures_(assets),canvas_(assets,textures_) {}
     ~Renderer() override { glUseProgram(0); glBindVertexArray(0); }
     void prepare(const Context& c,const Json& preload) override {
+        textures_.pixelArt=c.pixelArt;
         for (const auto& item:preload) {
             const auto path=item.get<std::string>();
             const auto ext=assetExtension(path);

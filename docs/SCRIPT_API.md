@@ -1,5 +1,7 @@
 ## Lua 游戏接口
 
+v0.4.0 候选新增[二维角色与动画](PLATFORM_2D.md)。从可重放的小工程学习 `ctx.actions`、`ctx.move2D`、`ctx.platformer`、`ctx.clip`、`ctx.follow2D`、`ctx.sprite`、`ctx.glow` 与背景音乐。
+
 入口是 `assets/scripts/main.lua`。所有脚本用 UTF-8 文本，路径区分大小写。入口返回回调表，只有 `update` 必填。用点号调用 `ctx` 的函数。每个回调都接收 `(ctx, dt)`，其中 `dt` 为固定步长 1/60 秒。
 
 ```lua
@@ -109,7 +111,7 @@ end
 
 - `ctx.rect(x,y,w,h,color[,radius,opacity])` 绘制矩形，圆角半径默认 0。
 - `ctx.text(text,x,y,size,color[,align,opacity])` 绘制文字。y 表示行顶，x 按 `"left"`、`"center"` 或 `"right"` 对齐，默认左对齐。
-- `ctx.image(path,x,y,w,h[,color,angle,opacity])` 绘制 `assets/` 下的图片，默认白色、绕中心旋转 0 度。跳过中间的可选参数时传 `nil`。
+- `ctx.image(path,x,y,w,h[,color,angle,opacity,uv])` 绘制 `assets/` 下的图片，默认白色、绕中心旋转 0 度。跳过中间的可选参数时传 `nil`。可选 `uv` 为归一化的 `{u,v,w,h}`。
 
 ### 执行范围
 

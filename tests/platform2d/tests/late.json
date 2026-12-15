@@ -1,0 +1,15 @@
+{
+  "steps": [
+    {"op":"key","key":"RIGHT","down":true},
+    {"op":"advance","frames":4},
+    {"op":"assert","path":"/state/hero/grounded","eq":false},
+    {"op":"assert","path":"/state/hero/grace","eq":3},
+    {"op":"advance","frames":3},
+    {"op":"key","key":"SPACE","down":true},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/hero/jumped","eq":false},
+    {"op":"assert","path":"/state/hero/reason","eq":"queued"},
+    {"op":"assert","path":"/state/jumps","eq":0},
+    {"op":"assert","path":"/state/pressedAt","eq":8}
+  ]
+}

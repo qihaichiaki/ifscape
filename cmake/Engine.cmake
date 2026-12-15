@@ -25,8 +25,11 @@ add_library(ifscape_core STATIC
   engine/src/core/hash.cpp
   engine/src/core/runtime.cpp
   engine/src/core/script.cpp
+  engine/src/core/script2d.cpp
   engine/src/core/world.cpp
   engine/src/core/interaction.cpp
+  engine/src/core/sequence2d.cpp
+  engine/src/physics/platform2d.cpp
   engine/src/physics/physics.cpp
   engine/src/physics/plane.cpp
   engine/src/physics/space.cpp

@@ -1,4 +1,5 @@
 #include <ifscape/ifscape.hpp>
+#include <ifscape/platform2d.hpp>
 #include "core/timing.hpp"
 #include "physics/physics.hpp"
 #include "audio/audio.hpp"
@@ -622,6 +623,171 @@ void bodyReplacementTests() {
     physics.step(w,contacts);
     check(fresh.rotation.z==0 && contacts.empty(),"same ID cannot inherit angular velocity or contacts");
 }
+void platformTests() {
+    Input keys;
+    const std::vector<std::string> aliases{"SPACE","Z","MOUSE:LEFT","SPACE"};
+    keys.key("Z",true);
+    keys.button("LEFT",true);
+    keys.key("Z",false);
+    auto action=keys.action(aliases);
+    check(action.held && action.pressed && !action.released,"logical OR: hand-off within tick");
+    keys.endFrame();
+    keys.key("SPACE",true);
+    keys.button("LEFT",false);
+    check(!keys.action(aliases).pressed && !keys.action(aliases).released,"second binding does not retrigger");
+    keys.key("SPACE",false);
+    check(keys.action(aliases).released && !keys.action(aliases).held,"last binding releases");
+    keys.endFrame();
+    keys.key("Z",true);
+    keys.key("Z",false);
+    check(keys.action(aliases).pressed && keys.action(aliases).released,"logical tap between ticks");
+    keys.clear();
+    check(keys.action(aliases).cancelled && !keys.action(aliases).pressed,"clear cancels edges");
+    keys.endFrame();
+    check(!keys.cancelled() && keys.action(aliases,true).cancelled,"explicit one-tick cancellation");
+
+    const Bounds2D box{0,0,8,8};
+    const std::vector<Platform2D> wall{{"thin",{50,-50,.25,200}}};
+    auto m=move2D(box,150,31,wall);
+    check(m.box.x==42 && m.box.y==31 && m.blockedX && !m.blockedY && !m.stuck,"sweep and slide");
+    check(m.contacts.rightId=="thin" && !m.contacts.grounded(),"side contact is not support");
+    m=move2D({80,0,8,8},-100,0,wall);
+    check(m.box.x==50.25 && m.contacts.leftId=="thin","sweep left");
+    m=move2D({42,150,8,8},0,0,wall);
+    check(!m.contacts.grounded() && m.contacts.rightId.empty(),"point contact is not a surface");
+    // An axis-at-a-time teleport would pass straight through this obstacle.
+    const std::vector<Platform2D> post{{"post",{30,25,1,12}}};
+    m=move2D(box,100,100,post);
+    check(m.blockedX && m.box.x==22 && m.box.y==100 && m.contacts.rightId.empty(),"diagonal crossing");
+    const std::vector<Platform2D> gap{{"right",{20,16,40,5}},{"left",{-20,16,40,5}}};
+    m=move2D({12,8,8,8},15,2,gap);
+    check(m.box.x==27 && m.box.y==8 && m.contacts.floorId=="right" && !m.blockedX,"tile seam");
+    const std::vector<Platform2D> bridge{{"bridge",{-15,12,60,1},0,0,true}};
+    check(move2D({0,20,8,8},0,-30,bridge).box.y==-10,"one-way from below");
+    m=move2D(box,0,500,bridge);
+    check(m.box.y==4 && m.contacts.floorId=="bridge","one-way high speed landing");
+    check(move2D({-30,11,8,8},50,0,bridge).box.x==20,"one-way from the side");
+    const std::vector<Platform2D> rising{{"lift",{0,-10,30,1},0,-50,true}};
+    m=move2D(box,0,0,rising);
+    check(m.box.y==-18 && m.contacts.floorId=="lift","relative sweep from a moving platform");
+    const std::vector<Platform2D> moving{{"lift",{4,6,30,2},4,-2}};
+    Platformer player{box};
+    player.step({},moving);
+    check(player.box.x==4 && player.box.y==-2 && player.vy==0 && player.contacts.grounded(),"rider carry");
+    PlatformTuning t;
+    t.inherit=.5;
+    Controls2D press;
+    press.jump=press.jumpHeld=true;
+    player=Platformer{box};
+    player.step(press,moving,t);
+    check(player.vx==120 && player.vy==-560 && player.jumped,"inherit horizontal and upward lift only");
+    const std::vector<Platform2D> wedge{{"wall",{12,0,4,80}},{"push",{8,0,4,80},12,0}};
+    check(move2D(box,0,0,wedge).stuck,"opposing constraints report crush");
+    const std::vector<Platform2D> lip{{"lip",{0,8,8,4}}};
+    t={};
+    t.coyote=3; t.speed=480; t.accel=28800;
+    for (int tick=1; tick<=4; ++tick) {
+        player=Platformer{box};
+        player.step({.right=true},lip,t);
+        check(!player.contacts.grounded() && player.grace==3,"leave ledge on tick zero");
+        for (int i=1;i<tick;++i) player.step({},lip,t);
+        player.step(press,lip,t);
+        check(player.jumped==(tick<=3),"inclusive coyote boundary");
+    }
+    const std::vector<Platform2D> floor{{"deck",{-50,12,100,4}}};
+    t={};
+    t.gravity=0; t.buffer=3;
+    player=Platformer{box};
+    player.vy=60;
+    player.step(press,floor,t);
+    check(player.queued==3 && !player.jumped,"jump buffered before landing");
+    auto canceled=player;
+    canceled.step({.cancelled=true},floor,t);
+    check(canceled.queued==0 && canceled.canceled,"focus loss discards queue");
+    for (int i=0;i<3;++i) player.step({.jumpHeld=true},floor,t);
+    check(player.landed && player.jumped && !player.contacts.grounded() && player.queued==0 &&
+          player.reason=="buffer" && player.vy==-500,"buffer fired on last eligible landing");
+    player.step({.jumpHeld=true},floor,t);
+    check(!player.jumped && player.vy==-500 && player.box.y<4,"queued press consumed once");
+    player.step({},floor,t);
+    check(player.vy==-225,"release cuts ascent once");
+    player.step({},floor,t);
+    check(player.vy==-225,"cut does not accumulate");
+    player=Platformer{{42,0,8,8}};
+    t.wallJump=280; t.wallSlide=40;
+    player.vy=200;
+    player.step({.right=true},wall,t);
+    check(player.vy==40 && player.contacts.rightId=="thin","controlled wall slide");
+    player.step(press,wall,t);
+    check(player.vx==-280 && player.vy==-500 && player.lockLeft==6 && player.face==-1,"wall rebound");
+    t={}; t.dashSpeed=6000; t.dashSteps=2;
+    player=Platformer{box};
+    player.step({.right=true,.up=true,.dash=true},wall,t);
+    check(player.dashed && player.box.x==42 && player.box.y<-70 && player.dashLeft==1,"diagonal dash");
+    player.step({},wall,t);
+    check(!player.dashReady && !player.dashLeft && !player.dashed,"dash end and recovery");
+    player.step({.dash=true},wall,t);
+    check(!player.dashed && player.reason=="dash_locked","no repeated midair dash");
+    const std::vector<Platform2D> edge{{"ceiling",{6,-8,20,4}}};
+    player=Platformer{box}; player.vy=-420;
+    t={}; t.gravity=0; t.corner=1;
+    player.step({},edge,t);
+    check(player.contacts.ceilingId=="ceiling" && player.box.y==-4 && player.vy==0,"corner too wide");
+    player=Platformer{box}; player.vy=-420; t.corner=2;
+    player.step({},edge,t);
+    check(player.correction==-2 && player.box.y==-7 && player.vy==-420,"bounded upward correction");
+    auto narrow=edge;
+    narrow.push_back({"no-skip",{-1,0,.1,10}});
+    player=Platformer{box}; player.vy=-420;
+    player.step({},narrow,t);
+    check(player.correction==0 && player.box.y==-4,"correction cannot cross a wall");
+    rejects([&]{ move2D({0,0,-1,4},0,0,wall); },"negative bounds");
+    rejects([&]{ move2D(box,std::numeric_limits<double>::infinity(),0,wall); },"nonfinite sweep");
+    auto duplicate=gap; duplicate[1].id=duplicate[0].id;
+    rejects([&]{ move2D(box,0,0,duplicate); },"duplicate platform identity");
+}
+
+void sequenceTests() {
+    ClipPlayer p;
+    Clip2D clip{12,3,2,false,{{3,"hit"},{0,"ready"},{3,"sound"},{5,"recover"}}};
+    p.advance("act",clip,0);
+    check(p.frame==12 && p.events.empty() && p.pending,"paused on first frame");
+    p.advance("act",clip);
+    check(p.step==0 && p.events==std::vector<std::string>{"ready"},"first entry");
+    p.advance("act",clip,3);
+    check(p.frame==13 && p.events==std::vector<std::string>{"hit","sound"},"markers in stable order");
+    p.advance("act",clip,0);
+    check(p.events.empty() && p.step==3,"paused marker cannot repeat");
+    p.advance("act",clip,8);
+    check(p.frame==14 && p.done && p.events==std::vector<std::string>{"recover"},"clamped nonloop");
+    p.advance("act",clip);
+    check(p.done && p.events.empty(),"end holds without firing");
+    p.advance("act",clip,1,true);
+    check(!p.done && p.step==0 && p.events.size()==1,"explicit restart");
+    p.advance("stun",{0,1,2,false,{}},8);
+    check(p.events.empty() && p.name=="stun" && p.done,"interrupted marker discarded");
+    clip.loop=true;
+    p.advance("act",clip,13);
+    check(p.cycle==2 && p.step==0 && p.events.size()==9 && p.events.back()=="ready","multiple loops");
+    rejects([&]{p.advance("bad",{0,1,1,true,{{1,"late"}}});},"marker at exclusive end");
+    rejects([&]{p.advance("bad",{0,3,0});},"zero frame duration");
+    rejects([&]{p.advance("bad",clip,10000);},"unbounded clip advance");
+    const Bounds2D room{0,0,1000,100};
+    auto cam=follow2D({}, {30,0},{200,150},room);
+    check(cam.center==Vec2(100,50),"room clamp and center small axis");
+    cam=follow2D(cam,{105,60},{200,150},room,{.smooth=.5,.deadX=10});
+    check(cam.center==Vec2(100,50),"dead zone");
+    cam=follow2D(cam,{140,60},{200,150},room,{.smooth=.5,.deadX=10,.leadX=20});
+    check(cam.center==Vec2(125,50),"smoothed anticipation");
+    cam=follow2D(cam,{1200,60},{200,150},room,{.zoom=2,.snap=true});
+    check(cam.center==Vec2(950,60) && cam.zoom==2,"jump to another room");
+    UI ui;
+    ui.sprite("atlas",{0,0,32,32},3,2,2,true);
+    auto uv=ui.commands().front().uv;
+    check(uv.x==1 && uv.y==.5f && uv.w==-.5f && uv.h==.5f,"flipped subimage");
+    rejects([&]{ui.sprite("atlas",{},4,2,2);},"out of bounds atlas");
+}
+
 void interactionTests() {
     Input k; k.key("A",true); k.key("A",true);
     check(k.pressed("A") && k.held("A"),"first edge");
@@ -689,6 +855,7 @@ void interactionTests() {
 int main() {
     try {
         worldTests(); interactionTests(); physicsTests(); sleepingBodyTests(); bodyReplacementTests();
+        platformTests(); sequenceTests();
         assetTests(); runtimeTests(); dataReloadTests(); mediaReloadTests(); scriptTests();
         std::cout << Json{{"ok",true},{"checks",checks}}.dump() << '\n';
         return 0;

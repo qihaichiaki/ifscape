@@ -1,0 +1,19 @@
+{
+  "steps": [
+    {"op":"key","key":"X","down":true},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/hero/x","eq":88},
+    {"op":"assert","path":"/state/hero/dashed","eq":true},
+    {"op":"assert","path":"/state/hero/rightId","eq":"pane"},
+    {"op":"assert","path":"/state/hero/grounded","eq":false},
+    {"op":"assert","path":"/state/sweep/blockedX","eq":true},
+    {"op":"assert","path":"/state/sweep/x","eq":90},
+    {"op":"advance","frames":2},
+    {"op":"assert","path":"/state/hero/dashReady","eq":false},
+    {"op":"reset"},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/hero/x","eq":24},
+    {"op":"assert","path":"/state/hero/dashLeft","eq":0},
+    {"op":"assert","path":"/state/hero/dashed","eq":false}
+  ]
+}

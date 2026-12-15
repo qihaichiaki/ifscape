@@ -1,0 +1,84 @@
+# 固定步二维角色与动画 · v0.4.0 候选
+
+[直接看 Lua 示例](../tests/platform2d/assets/scripts/main.lua) · [C++ 定义和默认值](../engine/include/ifscape/platform2d.hpp) · [C++ 边界用例](../tests/core_tests.cpp)
+
+## 复现一次没跳起来
+
+从引擎根运行。示例不需要外置游戏，命令可以分别加 `-p web`。
+
+```powershell
+$probe = (Resolve-Path tests/platform2d).Path
+python -B ifscape.py inspect $probe --script last.json --select /state/hero --select /state/pressedAt --json
+python -B ifscape.py inspect $probe --script late.json --select /state/hero --select /state/pressedAt --json
+python -B ifscape.py test $probe --json
+```
+
+按右移动时，第 4 步结束已失去支撑。示例设 `coyote=3`，第 5、6、7 步仍可跳。第 8 步按下时，`jumped=false`、`reason="queued"`，等待落地。让第 8 步也能起跳，可以直接更改启动参数并重放。下例只提交操作，保持原用例及断言不变。
+
+```powershell
+'{"steps":[{"op":"key","key":"RIGHT","down":true},{"op":"advance","frames":7},{"op":"key","key":"SPACE","down":true},{"op":"advance","frames":1}]}' |
+  python -B ifscape.py inspect $probe --set /config/coyote=4 --script - --select /state/hero/reason --json
+```
+
+这组比较只测输入进入模拟后的固定步。设备、浏览器与显示器延迟另测。运行时每秒 60 步，距离单位为逻辑像素，速度为像素/秒，加速度为像素/秒²。左上角为原点，向右、向下为正。
+
+## 一个角色每步做什么
+
+```lua
+local bindings = {left={"A","LEFT"}, right={"D","RIGHT"}, jump={"SPACE","MOUSE:LEFT"},
+                  dash={"X"}, up={"W","UP"}, down={"S","DOWN"}}
+local ground = {{id="dock", x=0, y=140, w=500, h=20}}
+local run = {first=0,frames=6,steps=4,loop=true,events={{step=4,name="foot"}}}
+return {
+    start=function(c)
+        c.state={p={x=20,y=120,w=12,h=20}}
+    end,
+    update=function(c)
+        local s=c.state
+        local a=c.actions(bindings)
+        s.p=c.platformer(s.p,a,ground,{speed=175,jump=410,dashSpeed=540})
+        local p=s.p
+        local moving=p.grounded and p.vx~=0
+        s.anim=c.clip(s.anim,moving and "run" or "idle",moving and run or {first=6})
+        for _,cue in ipairs(s.anim.events) do c.post(cue,{id="runner",step=c.frame}) end
+        s.view=c.follow2D(s.view,p.x+6,p.y+10,{x=0,y=0,w=500,h=180},{deadX=16})
+    end
+}
+```
+
+### 键鼠动作与取消
+
+- `ctx.actions(bindings[,cancel])` 将动作名映射到非空字符串数组，键名沿用回放格式，鼠标用 `MOUSE:LEFT` 等。返回每项的 `held/pressed/released` 布尔值。一个动作的首个绑定按下和最后一个绑定松开才产生边缘。一步内按下再松开会同时报两种边缘。重复查询不消费输入。
+- `a.cancelled` 是保留名。失焦等产生的 `clear` 或显式传 `true` 时，本步三个标志都为假，控制器清除预输入、宽限、冲刺与蹬墙锁定。显式取消不改物理键，下一步按住仍可移动，不会产生新的按下边缘。重试请新建角色状态。如需全松才开始，在游戏侧等所有动作松开。暂停玩法时自行决定是否推进控制器。用同一份动作快照只结算一次。
+- C++ 用 `input.action({"SPACE","MOUSE:LEFT"})` 取得 `Action`，`input.cancelled()` 查询当前步的取消状态。原有原始键鼠接口保留。
+
+### 接触与角色
+
+`ctx.move2D(box,dx,dy,solids)` 扫掠轴对齐矩形，碰到障碍后沿切线滑动。角色和平台都使用 `{x=...,y=...,w=...,h=...}`，尺寸为正。每个平台还要有非空唯一字符串 `id`。平台 `x,y` 是本步结束的位置，`dx,dy` 为这一步的位移，默认零。可设 `oneWay=true` 只阻挡从上向下的相对运动。低层接口的位移由调用方提供，含需跟随的平台位移。
+
+结果含新矩形、最终接触 `grounded/left/right/ceiling`、`floorId/leftId/rightId/ceilingId`（无则空串）和沿途受阻 `blockedX/blockedY`。单点擦角不算支撑。相同表面按 ID 取稳定结果。`stuck` 表示最终有实体重叠或多重挤压超过求解上限。出生点应留空，遇挤压由项目决定退回或重试。适用于小型场景的平移矩形，逐个检测。未处理旋转、斜坡、动态刚体互推，不改已有 Box2D 行为。
+
+`p=ctx.platformer(p,a,solids[,tuning])` 在同一求解器上增加角色规则。初始传矩形和可选 `vx,vy,face`，之后将返回值整体传回。自有字段放在外层。读取 `left/right/up/down` 的按住，`jump` 的按下及按住，`dash` 的按下，缺项视为未按。支持参数如下。
+
+| 参数及默认值 | 用途 |
+| --- | --- |
+| `speed=240, accel=2400, brake=3000, airAccel=1600, airBrake=900` | 横移速度与地面、空中的加减速 |
+| `gravity=1500, fall=700, jump=500, cut=0.45` | 重力、最大下落速度、起跳速度、松键后上升速度的保留比例，只截一次 |
+| `coyote=6, buffer=6` | 离台后与按下后的额外有效步数，包含最后一步。落地步消费缓存并赋起跳速度，下一步开始上升 |
+| `wallSlide=0, wallJump=0, wallLock=6` | 按向墙时限速、蹬离的水平速度和暂时锁定方向的步数。前两项各自为零时关闭 |
+| `dashSpeed=0, dashSteps=9, dashEnd=0.35` | 启用时优先八向冲刺，无方向取朝向。结束后保留速度比例，落地恢复。零速度禁用 |
+| `corner=0, inherit=0` | 向上擦角最多横移 0～16 像素，两段路径都要畅通。起跳时按比例继承平台水平与向上速度 |
+
+返回矩形、速度、朝向 `face`（±1）、最终接触及 ID、`stuck`、带符号 `correction`、本步 `jumped/landed/dashed/canceled`、`grace/queued/dashLeft/lockLeft` 剩余步数、`dashReady/cutting`。无新决策时 `reason="none"`。起跳来源为 `ground/grace/wall/buffer`，其他包括 `queued/expired/no_support/dash/dash_locked/canceled`。用 `ctx.frame` 记录输入和消费步，可用 `ctx.post` 附对象标识。C++ 直接使用 `Platformer::step`、`move2D`、`Platform2D` 和 `PlatformTuning`。
+
+## 镜头、动作与演出
+
+- `ctx.follow2D(previous,x,y,room[,options])` 以目标中心和房间矩形计算镜头，写入世界相机。返回视口世界左上角 `x,y` 与 `zoom`，传回下一步。初次传 `nil` 或 `snap=true` 直接定位。默认 `smooth=0.14` 为每步追赶比例，`deadX/deadY` 是死区半宽与半高，`leadX/leadY` 是有符号提前量，均默认零，`zoom=1`。小房间居中。UI 可用 `ctx.worldToScreen` 投影，远景可用视口位置乘视差系数。C++ 的 `follow2D` 直接输入、返回以中心表示的 `Camera2D`。
+- `ctx.clip(previous,name,definition[,advance[,restart]])` 由调用方保存游标。命名片段默认 `{first=0,frames=1,steps=1,loop=true,events={}}`。步长和帧数为正整数。事件 `{step=0,name="enter"}` 按片段内模拟步从零计，范围小于 `frames*steps`。同一步按定义顺序返回，跨循环逐次派发。`advance` 默认 1，可为 0～4096。零步不派发，首次正步从第 0 步计。每次最多返回 4096 个事件。换名或 `restart=true` 立即丢弃旧进度和事件。返回 `name,frame,step,cycle,done,pending,events`，其中帧号是图集绝对序号，事件是本次穿过的名字数组。非循环最后一帧展示完整时长后才置 `done=true`。停顿期间调用零步清空当次事件，或跳过推进及事件处理。C++ 使用 `ClipPlayer::advance`。
+- `ctx.sprite(path,x,y,w,h,frame,columns,rows[,flipX,color,opacity,angle,flipY])` 只在 `draw` 调用。等格图集从左向右、从上向下，序号从零开始。缺省不翻转、白色、透明度 1、旋转 0 度。非等格图片可给 `ctx.image` 传第九项 `{u,v,w,h}` 归一化 UV，负宽高可翻转。`ctx.glow(x,y,w,h,color[,opacity])` 提交软边椭圆，使用普通透明度混合。C++ 对应 `ui.sprite/image/glow`。
+- `game.json` 顶层 `"pixelArt":true` 对游戏的非重复二维纹理用最近邻采样，保留引擎字体和三维重复材质过滤。改动后数据重载会重建渲染器。默认沿用线性过滤。规则、动画与音频放在更新中，重复绘制不触发事件。
+- `ctx.music("assets/music.wav"[,volume,loop])` 开始或替换背景音乐，默认 0.5、循环。用 `ctx.stopMusic()` 停止。短音效仍用 `ctx.play`。同一首曲子只在需要重新开始时调用。Web 需用户手势。声音请求与实际听感分别验证。
+
+## 验证
+
+`python -B ifscape.py build skyway --tests` 包含独立原生检查。执行 `python -B tests/platform2d_render.py --work "$job/probe" --reports "$reports/probe"` 在两端分别检查图集取样、翻转、反向 UV、重复绘制和热重载。使用新的报告目录。测试条带为 4×2、两行相同的红绿蓝蓝四色 RGB 合成样本。

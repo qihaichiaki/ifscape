@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.22)
 cmake_policy(SET CMP0091 NEW)
-project(Ifscape VERSION 0.3.0 LANGUAGES C CXX)
+project(Ifscape VERSION 0.4.0 LANGUAGES C CXX)
 # The version in recordings is part of the feedback contract on both platforms.
 set(api_header "${CMAKE_SOURCE_DIR}/engine/include/ifscape/ifscape.hpp")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${api_header}")

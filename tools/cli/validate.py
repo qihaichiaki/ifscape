@@ -83,6 +83,8 @@ class Check:
                 self.issue("/" + key, "expected an integer in 1..16384")
         if type(game.get("seed", 1)) is not int or not 0 <= game.get("seed", 1) <= 2**32 - 1:
             self.issue("/seed", "expected uint32")
+        if type(game.get("pixelArt", False)) is not bool:
+            self.issue("/pixelArt", "expected a boolean")
         self.obj("", game, "config")
         if isinstance(game.get("scene"), str) and not game["scene"].endswith(".json"):
             self.issue("/scene", "expected a .json scene")
