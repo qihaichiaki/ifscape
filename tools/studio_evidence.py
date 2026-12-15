@@ -1,16 +1,39 @@
-"""Verify v0.3.0 player identities, interaction evidence and the installed Studio component."""
+"""Verify player identities, interaction evidence and the installed Studio component."""
 from __future__ import annotations
 
+import math
+
 from tools.cli.package import sha256
-from tools.cli.project import VERSION, read_object
+from tools.cli.project import VERSION, read_object, write_json
 from tools.evidence import PLATFORMS, check_legacy, require
 
 GAMES = {"tide", "vale", "lumenrelay", "skyway", "tidal"}
 TESTS = {f"{game}-{host}" for game in GAMES for host in PLATFORMS}
 DEV = {f"{game}-dev-{host}" for game in ("skyway", "tidal") for host in PLATFORMS}
 BUNDLES = {f"Ifscape-v{VERSION}-{host.capitalize()}" for host in PLATFORMS}
-STEPS = {"baseline", "paths", "shell", "observe", "sessions", "editing", "interval",
+CONTROL_CAPTURES = {
+    "locations": {"locations/pending-hidden.png"},
+    "navigation": {"navigation/flight.png"},
+    "shortcuts": {"shortcuts/settings.png", "shortcuts/custom.png", "shortcuts/reopened.png"},
+}
+STEPS = {"baseline", "paths", "shell", "observe", "sessions", *CONTROL_CAPTURES, "editing", "interval",
          "seek", "handoff", "compare", "perform", "launch"}
+
+
+def register_captures(studio, name, revision):
+    """Register at capture time. Reruns can replace only their own images."""
+    receipt = studio/"captures.json"
+    data = read_object(receipt) if receipt.exists() else {"version": VERSION, "revision": revision, "steps": {}}
+    require(name in STEPS and data["version"] == VERSION and data["revision"] == revision
+            and data["steps"].keys() <= STEPS, "Different Studio batch")
+    others = {k: v for stage, part in data["steps"].items() if stage != name for k, v in part.items()}
+    images = {f.relative_to(studio).as_posix(): sha256(f) for f in studio.rglob("*.png")}
+    require(all(images.get(k) == v for k, v in others.items()), "An earlier screenshot changed")
+    part = {k: v for k, v in images.items() if k not in others}
+    if name in CONTROL_CAPTURES:
+        require(part.keys() == CONTROL_CAPTURES[name], f"Unexpected or missing screenshot for {name}")
+    data["steps"][name] = part
+    write_json(receipt, data)
 
 
 def images(root):
@@ -27,6 +50,47 @@ def images(root):
         for name, digest in run["captures"].items():
             yield f"retail/{stem}/{name}", digest
         yield f"retail/{stem}/reference.png", run["reference"]["sha256"]
+
+
+def check_controls(base, projects, revision):
+    """Verify the three independently runnable Studio checks, including original PNG receipts."""
+    receipt = read_object(base/"captures.json")
+    require(receipt["version"] == VERSION and receipt["revision"] == revision
+            and CONTROL_CAPTURES.keys() <= receipt["steps"].keys(), "Missing Studio control checks")
+    for step, names in CONTROL_CAPTURES.items():
+        recorded = receipt["steps"][step]
+        require(recorded.keys() == names and all(
+                (base/name).is_file() and sha256(base/name) == recorded[name] for name in names),
+                f"Missing or changed screenshot for {step}")
+
+    def report(path, project):
+        require((base/path).is_file(), f"Missing Studio report: {path}")
+        doc = read_object(base/path)
+        expected = projects[project]
+        require(doc["ok"] and doc["version"] == VERSION and doc["browser"]
+                and doc["project"] == expected["id"] and doc["stamp"] == expected["identity"],
+                f"Different build or failed Studio check: {path}")
+        return doc
+
+    nav = report("navigation/navigation.json", "ash")
+    bindings = report("shortcuts/bindings.json", "ash")
+    paths = report("locations/locations.json", "skyway")
+    before, after = nav["cameraBefore"], nav["cameraAfterEscape"]
+
+    def forward(camera):
+        return [t-e for t, e in zip(camera["target"], camera["eye"], strict=True)]
+
+    require(nav["ticks"] == 7 and nav["recording"] == [{"op": "advance", "frames": 7}]
+            and nav["playingInput"] == [{"op": "key", "key": "W", "down": True}, {"op": "clear"}]
+            and nav["simulationValues"] > 0 and nav["releasedOn"] == ["windowBlurEvent", "panelFocus", "F8"]
+            and len(before["eye"]) == len(after["eye"]) == 3 and before["eye"] != after["eye"]
+            and math.dist(forward(before), forward(after)) > 1e-5, "Flight isolation or camera check missing")
+    require(bindings["reopened"] == {"fly": "KeyB", "fly.forward": "KeyI", "tool:move": "Digit1", "look": "Mouse1"}
+            and all(bindings[key] for key in ("rightDragIgnored", "legacyOptIn", "restored", "conflicts")),
+            "Missing shortcut conflict, reset or reopen evidence")
+    require(paths["previewConflicts"] == 3 and paths["sessions"] == paths["oldNotes"] == 2 and paths["newNotes"] == 1
+            and all(paths[key] for key in ("rechecked", "draftRetained", "queuedLayout", "privateHidden",
+                                            "overrides", "restored", "staleIgnored")), "Location switching incomplete")
 
 
 def check_players(root, tested, revision):
@@ -186,13 +250,15 @@ def verify_batch(root, tested, revision, component):
                 "Incomplete multi-display interaction")
     else:
         require(displays["reason"] in {"singleMonitor", "notRequested"}, "Unexplained desktop omission")
-    require(paths["ok"] and paths["idAfterRestart"] and paths["browserImport"] and paths["webInputFocus"] and paths["backgroundCli"]
+    require(paths["ok"] and paths["concurrentPlayers"] and paths["idAfterRestart"] and paths["browserImport"]
+            and paths["webInputFocus"] and paths["backgroundCli"]
             and paths["legacyRead"] and paths["missingVersionRejected"] and paths["retryDeduplicated"]
             and inputs["ok"] and inputs["observerCameraAppliedAndUndone"] and inputs["hierarchy"]["ok"]
             and sessions["ok"] and sessions["crossCopyRejected"] and sessions["staleSessionRejected"]
             and sessions["copies"] == 2 and sessions["independentFrames"] == [61, 0], "Isolation checks missing")
     previous = read_object(base/"v020/beta.json")
     parity = read_object(base/"parity.json")
+    check_controls(base, parity["projects"], revision)
     require(previous["ok"] and previous["version"] == parity["original"] == "0.2.0"
             and previous["simulatedOnly"] and parity["ok"] and parity["changed"] == 0
             and parity["projects"].keys() == GAMES | {"ash", "ashold"} and parity["pairs"] == len(parity["cases"])

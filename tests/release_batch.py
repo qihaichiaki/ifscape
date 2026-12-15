@@ -1,4 +1,4 @@
-"""Run the v0.3.0 Studio, test-host and standalone release checks in a disposable, explicitly named batch.
+"""Run Studio, test-host and standalone release checks in a disposable, explicitly named batch.
 
 See docs/TESTING.md. No package or report is promoted to a final directory here.
 """
@@ -14,11 +14,12 @@ import time
 
 from host import ROOT, require
 import iteration_report
-from tools.cli.package import inventory, sha256
-from tools.cli.identity import identify
+from tools.cli.package import inventory
+from tools.cli.identity import fingerprint, identify
 from tools.cli.project import Project
 from studio.examples import copy_game
 from tools.cli.project import VERSION, read_object, write_json
+from tools.studio_evidence import CONTROL_CAPTURES, STEPS, check_controls, register_captures
 
 
 def commands(args, revision):
@@ -28,6 +29,7 @@ def commands(args, revision):
     handoff = ["--work", job/"handoff", "--reports", studio/"motion"]
     build, external = job / "build", games / "lumenrelay"
     jobs = ["--jobs", args.jobs]
+    flight = ["--project", games/"ash", "--build-dir", build/"ash/web-dev", *jobs]
     common = ["--dist", dist, "--reports", reports]
     release = ["--work", build, "--dest", dist, "--reports", reports, *jobs]
     players = ["--work", build, "--dest", dest, "--reports", reports, *jobs]
@@ -89,6 +91,10 @@ def commands(args, revision):
                   *(["--desktop"] if args.desktop else [])],
         "observe": ["studio/tests/input_observe.py", "--project", games/"skyway", "--reports", studio/"input"],
         "sessions": ["studio/tests/sessions.py", games/"ash", games/"ashold", "--reports", studio/"sessions"],
+        "locations": ["studio/tests/location_switch.py", "--project", ROOT/"games/skyway",
+                      "--build-dir", build/"skyway/web-dev", "--reports", studio/"locations", *jobs],
+        "navigation": ["studio/tests/navigation.py", *flight, "--reports", studio/"navigation"],
+        "shortcuts": ["studio/tests/shortcut_panel.py", *flight, "--reports", studio/"shortcuts"],
         "editing": ["studio/tests/editing.py", *examples, "--work", job/"editing", "--reports", studio/"editing"],
         "interval": ["studio/tests/interval.py", *examples, "--work", job/"interval", "--reports", studio/"interval"],
         "seek": ["studio/tests/seek.py", *examples, "--work", job/"seek", "--reports", studio, "--runs", 5],
@@ -215,18 +221,14 @@ def main():
             raise SystemExit(f"Failed at {name}. See {log}")
         check_source()
         print("  passed in %.1f s" % (time.perf_counter()-start), flush=True)
-        if name in {"baseline", "paths", "shell", "observe", "sessions", "editing", "interval",
-                    "seek", "handoff", "compare", "perform", "launch"}:
-            studio = args.reports/"studio"
-            # Register each image when the owning test finishes. Later tests
-            # cannot silently substitute earlier PNGs or introduce stale ones.
-            receipt = studio/"captures.json"
-            data = read_object(receipt) if receipt.exists() else {"version": VERSION, "revision": revision, "steps": {}}
-            others = {k: v for stage, part in data["steps"].items() if stage != name for k, v in part.items()}
-            images = {f.relative_to(studio).as_posix(): sha256(f) for f in studio.rglob("*.png")}
-            require(all(images.get(k) == v for k, v in others.items()), "An earlier screenshot changed")
-            data["steps"][name] = {k: v for k, v in images.items() if k not in others}
-            write_json(receipt, data)
+        if name in STEPS:
+            register_captures(args.reports/"studio", name, revision)
+        if name == "shortcuts" and CONTROL_CAPTURES.keys() <= set(selected):
+            projects = {}
+            for key in ("ash", "skyway"):
+                project = Project.load(str(args.work/"games"/key))
+                projects[key] = {"id": project.id, "identity": fingerprint(identify(project))}
+            check_controls(args.reports/"studio", projects, revision)
     require(inventory(args.work/"games") == original, "Input copy changed during the test")
 
 

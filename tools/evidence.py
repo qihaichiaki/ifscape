@@ -52,7 +52,7 @@ def require(condition, message):
 def personal(name: str):
     name = name.casefold()
     return (bool({"feedback", "userdata", ".ifscape.local.json", ".ifscape.local.json.lock",
-                  ".ifscape-engine.json"} & set(name.split("/")))
+                  ".ifscape-engine.json", ".ifscape-sessions"} & set(name.split("/")))
             or name.endswith((".iffeedback", ".iffeedback.json")))
 
 

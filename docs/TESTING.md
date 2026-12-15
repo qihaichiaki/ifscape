@@ -48,7 +48,7 @@ python -B tests/playtest_boundaries.py --dist $dist --reports "$reports/beta"
 
 <a id="v030-evidence"></a>
 
-## v0.3.0 完整批次
+## v0.4.0 完整批次
 
 在 Windows 桌面准备 OpenGL 3.3、音频设备、Chrome 或 Edge、开发与 Web 工具链。按 [AGENTS](../AGENTS.md) 创建本次 `$job`、`$reports` 与临时环境。设置 `$lumen`、`$dragon`、`$earlier` 分别指向《星灯回路》《灰烬长桥》龙醒版与上一版的可信副本。外置游戏不会写入仓库。使用干净的提交。
 
@@ -68,8 +68,24 @@ python -B tests/release_batch.py @options
 | build 至 showcase | 回放宿主、共创、正式 ZIP 和合集的独立启动、通关、开发入口边界、原图与包内容 |
 | paths 至 boundaries | 临时用户根、历史数据读取与旧版配套复现、七个工程双端回放、旧录制、共创转交 |
 | alpha 至 soak | 脚本错误与热改、增量构建、升级、模板、渲染、资源释放、实时输入与长期运行 |
-| documents 至 launch | 文档模型、实际窗口交互、同 ID 副本、观察编辑、回看、定位、提案对照、性能和可试玩入口 |
+| documents 至 launch | 文档模型、实际窗口交互、同 ID 副本、换根、飞行与改键、观察编辑、回看、定位、提案对照、性能和可试玩入口 |
 | source 至 verify | 无工作台离线恢复、安装组件、交互报告与[最终校验](EXPORT.md) |
+
+### 工作台位置、飞行和个人键位
+
+带齐上文批次输入后可在新批次单跑 `python -B tests/release_batch.py @options --start locations --end shortcuts`。这三步自行构建所需的 Web 开发玩家，使用无头浏览器和一次性个人设置。日常只测单项时也可直接运行以下脚本。
+
+```powershell
+python -B studio/tests/location_switch.py --project games/skyway --build-dir "$job/skyway/web-dev" --reports "$reports/standalone/locations" --jobs 3
+python -B studio/tests/navigation.py --project $dragon --build-dir "$job/ash/web-dev" --reports "$reports/standalone/navigation" --jobs 3
+python -B studio/tests/shortcut_panel.py --project $dragon --build-dir "$job/ash/web-dev" --reports "$reports/standalone/shortcuts" --jobs 3
+```
+
+- `locations` 使用两份模拟库，检查正在运行的会话、未保存文字、切换时机、跟随位置冲突和恢复。关联玩家另见 `paths`。
+- `navigation` 在 3D 副本上用 V 与左拖平移、转向，验证失焦、切换面板和 F8 会清除按住的输入。游戏录制和编辑镜头分别核对。
+- `shortcuts` 检查默认右拖无效、冲突禁止保存、重开后键鼠操作生效、传统方案和恢复默认。
+
+批次逐项登记五张原图的 SHA-256，在 `shortcuts` 结束时和离线核验时核对报告、内容身份、行为及原图归属。单跑脚本只产出各自的结果，不补记批次截图。缺报告、错图和换版的负例见 [test_studio_evidence.py](../tests/cli/test_studio_evidence.py)。
 
 `studio/tests/handoff.py` 让工作台内的作者操作与独立提案进程通过模拟意见编号交接。提案进程执行两个可重复的预设改动，便于核对修改范围、不同分支与声音。用户认可和创作判断留给真人。`studio/tests/compare.py` 复测对照、切换、决定和按编号重开。交付之外需要可持续试玩的入口时，指定新目录重新生成，保留其独立测试数据。
 

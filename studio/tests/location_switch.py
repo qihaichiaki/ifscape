@@ -92,12 +92,12 @@ def switch(page, running, home, target, out):
     require(cli("paths", env=running.env)["revision"] == 1, "Failed attempts advanced settings")
 
 
-def run(web, game, build, home, out, reuse):
+def run(web, game, build, home, out, reuse, jobs=None):
     old = home / "userdata"
     target = home / "新 数据根"
     custom = home / "单设 反馈"
     studio = home / "单设 工作台"
-    with server(game.path, home, build_dir=build, use_build=reuse) as first:
+    with server(game.path, home, build_dir=build, use_build=reuse, jobs=jobs) as first:
         page, errors = page_for(web, first)
         env = first.env
         sessions(env, first)
@@ -185,6 +185,7 @@ def run(web, game, build, home, out, reuse):
         interrupted.proc.wait(timeout=10)
     sessions(env)
     write_json(out / "locations.json", dict(ok=True, version=VERSION, browser=web.version,
+               project=game.id, stamp=first.info["stamp"],
                previewConflicts=3, rechecked=True, draftRetained=True, queuedLayout=True,
                oldNotes=2, newNotes=1, sessions=2,
                privateHidden=True, overrides=True, restored=True, staleIgnored=True))
@@ -194,10 +195,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", type=Path, required=True, help="A skyway project or copy")
     parser.add_argument("--build-dir", type=Path, help="Matching Web development player build")
+    parser.add_argument("--jobs", type=int)
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--reuse", action="store_true")
     args = parser.parse_args()
     project = Project.load(str(args.project))
     with tempfile.TemporaryDirectory(prefix="locations-", dir=scratch_dir()) as tmp, browser() as web:
-        run(web, project, args.build_dir or project.build_dir("web", None, True), Path(tmp), args.reports, args.reuse)
+        run(web, project, args.build_dir or project.build_dir("web", None, True), Path(tmp),
+            args.reports, args.reuse, args.jobs)
     print("Studio path switching, live sessions, drafts, independent stores and restart passed")

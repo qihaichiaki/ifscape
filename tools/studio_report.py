@@ -1,4 +1,4 @@
-"""Generate the v0.3 Studio landing page and a portable, human-readable test report."""
+"""Generate the Studio landing page and a portable, human-readable test report."""
 from __future__ import annotations
 
 import argparse
@@ -131,6 +131,14 @@ def markdown(d):
 3. 本轮用自动化模拟人手调参和标注。独立进程只收到工程、内容版本和反馈编号。复现、修改和验证由两个已知样例的确定性脚本完成。它们验证交接可行性，没有测试任意自然语言的自动理解能力。需要人提供想改的动作、幅度和需要保留的行为，无需补帧号、截图、镜头或完整按键历史。
 4. 提案准备好后，指定可信的另一份工程一次，或使用 `studio open 原件目录 --feedback 编号 --proposal 提案目录` 直达对照。无需重新走到现场。用时间轴逐步和循环，再切换两边的声音。接管后按 F8 返回原意见。决定独立保存，不会自动合并源文件。
 5. 复跑整批见源码里的 docs/EXPORT.md 和 tests/release_batch.py。真实工程和历史版本由本机保管。报告不包含用户反馈库、提案文件、决定文件、个人设置或可写会话。
+
+### 工作台操作
+
+在《灰烬长桥》副本中按 V 飞行，左键拖动转向，Esc 保留视角并退出。失焦、切换面板和 F8 要松开按键，游戏录制不应出现飞行指令。[飞行画面](studio/navigation/flight.png) · [输入记录](studio/navigation/navigation.json)
+
+在设置里试一次冲突按键，再改用 B 飞行、I 前进和中键转向，重开后核对。传统操作需要主动开启，恢复默认后用 V 复测。[初始键位](studio/shortcuts/settings.png) · [自定义](studio/shortcuts/custom.png) · [重开](studio/shortcuts/reopened.png) · [结果](studio/shortcuts/bindings.json)
+
+《云笺驿站》用两场协作会话和两份模拟库检查换根、单设、重启和恢复。已打开的会话沿用启动时的位置。[待重启提示](studio/locations/pending-hidden.png) · [切换记录](studio/locations/locations.json)
 
 ### 两个例子
 

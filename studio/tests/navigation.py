@@ -153,18 +153,20 @@ def exercise(page, running, out):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--project", type=Path, required=True)
+    parser.add_argument("--build-dir", type=Path)
+    parser.add_argument("--jobs", type=int)
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--reuse", action="store_true")
     args = parser.parse_args()
     project = Project.load(str(args.project))
-    target = project.build_dir("web", None, True)
+    target = args.build_dir or project.build_dir("web", None, True)
     with tempfile.TemporaryDirectory(prefix="navigation-", dir=scratch_dir()) as root, browser() as web, \
-            server(project.path, Path(root), build_dir=target, use_build=args.reuse) as running:
+            server(project.path, Path(root), build_dir=target, use_build=args.reuse, jobs=args.jobs) as running:
         page, errors = page_for(web, running)
         result = exercise(page, running, args.reports)
         require(not errors, errors)
         page.close()
-        result.update(ok=True, browser=web.version, version=VERSION, project=project.id)
+        result.update(ok=True, browser=web.version, version=VERSION, project=project.id, stamp=running.info["stamp"])
     write_json(args.reports / "navigation.json", result)
     print("3D flight, left drag, input release and gameplay isolation passed")
 

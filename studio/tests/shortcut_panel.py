@@ -6,7 +6,7 @@ import tempfile
 from browser import browser, page_for, require, scratch_dir, server, shot, write_json
 from editing import drag, inspect, point, press
 from navigation import flight, moving, still, SAMPLE
-from tools.cli.project import Project
+from tools.cli.project import Project, VERSION
 
 
 def panel(page):
@@ -120,21 +120,27 @@ def reopen(page, running, expected, out):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--project', type=Path, required=True)
+    parser.add_argument('--build-dir', type=Path)
+    parser.add_argument('--jobs', type=int)
     parser.add_argument('--reports', type=Path, required=True)
     parser.add_argument('--reuse', action='store_true')
     args = parser.parse_args()
     game = Project.load(str(args.project))
-    target = game.build_dir('web', None, True)
+    target = args.build_dir or game.build_dir('web', None, True)
     with browser() as web, tempfile.TemporaryDirectory(prefix='shortcut-panel-', dir=scratch_dir()) as root:
         for retry in [False, True]:
-            with server(game.path, Path(root), build_dir=target, use_build=args.reuse or retry) as running:
+            with server(game.path, Path(root), build_dir=target, use_build=args.reuse or retry,
+                        jobs=args.jobs) as running:
                 page, errors = page_for(web, running)
                 if retry:
+                    require(running.info['stamp'] == stamp, 'Different project after restart')
                     reopen(page, running, bindings, args.reports)
                 else:
+                    stamp = running.info['stamp']
                     bindings = remap(page, running, args.reports)
                 require(not errors, errors)
                 page.close()
         write_json(args.reports/'bindings.json', dict(ok=True, browser=web.version, reopened=bindings,
+                   version=VERSION, project=game.id, stamp=stamp,
                    rightDragIgnored=True, legacyOptIn=True, restored=True, conflicts=True))
         print('Binding capture, conflict, persistence, navigation, legacy and reset passed')
