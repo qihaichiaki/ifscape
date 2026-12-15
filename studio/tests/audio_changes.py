@@ -10,7 +10,7 @@ import time
 from browser import ROOT, browser, cli, page_for, require, server, shot, write_json
 from editing import change, command, press, save
 from fixtures import copy_game
-from interval import frames, key, select_range, wait_tick
+from interval import frames, key, wait_tick
 from tools.cli.feedback import SUFFIX
 from tools.cli.package import sha256
 from tools.cli.project import VERSION, read_object
@@ -23,8 +23,49 @@ SCRIPT = "assets/scripts/main.lua"
 
 
 def check_range(iv):
-    require((iv["start"], iv["focus"], iv["end"]) == (26, 29, 49), "Feedback range changed")
+    bounds = (iv["start"], iv["focus"], iv["end"])
+    require(bounds == (26, 29, 49), ("Feedback range changed", bounds))
     require([m["tick"] for m in iv["markers"]] == [29], "Focus mark lost")
+
+
+def edit_during_freeze(page):
+    # Delay the local layout acknowledgement until someone has started
+    # typing. A provisional layout must never remove this active input.
+    held = []
+    def hold_layout(route):
+        if route.request.post_data_json.get("op") == "layout" and not held:
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.route("**/ui", hold_layout)
+    try:
+        with page.expect_request("**/ui"):
+            page.keyboard.press("F8")
+        page.wait_for_selector("#note")
+        start = page.locator('[data-range="start"]')
+        start.click()
+        start.press("Control+a")
+        page.keyboard.type("26")
+        require(held and start.input_value() == "26", "Expected pending layout while typing")
+    finally:
+        if held:
+            held[0].continue_()
+        page.unroute("**/ui", hold_layout)
+    layout = held[0].request.response().json()
+    page.wait_for_function("n=>Number(document.querySelector('.revision').textContent.slice(1))>=n",
+                           arg=layout["revision"])
+    require(start.evaluate("el=>el===el.ownerDocument.activeElement && el.value==='26'"),
+            ("Lost range edit while showing feedback", layout["layout"]["tabs"]))
+    end = page.locator('[data-range="end"]')
+    end.click()
+    require(end.evaluate("el=>el===el.ownerDocument.activeElement"), "Lost next field on start change")
+    end.fill("49")
+    end.press("Enter")
+    focus = page.locator('[data-range="focus"]')
+    focus.fill("29")
+    focus.press("Enter")
+    require(start.input_value() == "26", "Lost start after editing the end")
 
 
 def record(original, home, jobs):
@@ -38,9 +79,7 @@ def record(original, home, jobs):
         state = command(page, running, "drive", {"steps": ROUTE})
         require(state["ticks"] == 92, state["ticks"])
         command(page, running, "view", {"mode": "game"})
-        page.keyboard.press("F8")
-        page.wait_for_selector("#note")
-        select_range(page, 26, 49, 29)
+        edit_during_freeze(page)
         command(page, running, "mark", {"origin": "game", "kind": "point", "from": [344, 360], "tick": 29})
         page.locator("#note").fill("模拟意见　把第一环穿环声调轻，保持其他声音、飞行和投递不变。")
         press(page, "review:save")
@@ -159,6 +198,8 @@ def review(original, proposal, ref, home, expected, out):
         rail.click(position={"x": x, "y": 75})
         located(page, running)
         shot(page, out / "located.png")
+        press(page, "compare:focus")
+        wait_tick(page, 29)
         page.locator("#rate").select_option("0.125")
         previews = {side: listen(page, running, key, side) for key, side in (("A", "original"), ("B", "proposal"))}
         require(not errors, errors)

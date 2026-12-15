@@ -141,7 +141,7 @@ export class Review{
       this.begin(clip,{snapshot:clean(this.p.last),generation:this.p.last.generation});
       this.panel();
     }else this.pause();
-    if(dock){this.app.docks.show('timeline');this.app.docks.show('feedback');}
+    if(dock)this.app.docks.show('timeline','feedback');
     this.changed(false);
   }
   pause(){
@@ -179,7 +179,10 @@ export class Review{
       throw failure('outside_marker','区间外仍有标注或事件。先移除它们再缩短区间。');
     this.options(a);
     Object.assign(this.iv,{start,end,focus});
-    this.changed();
+    // A change event often comes from clicking the next field. Keep that
+    // target in the document until the click has been delivered.
+    for(const el of $$('[data-range]',this.root))el.value=this.iv[el.dataset.range];
+    this.changed(false);
   }
   changed(panel=true){
     this.dirty=true;
@@ -369,7 +372,7 @@ export class Review{
     }
     this.seek(this.iv.focus,true);this.panel();
     if(dock){
-      this.app.docks.show('timeline');this.app.docks.show('feedback');
+      this.app.docks.show('timeline','feedback');
       await this.app.op('view',{mode:'game'});
     }
     if(iv&&!dock)this.annotations.render();

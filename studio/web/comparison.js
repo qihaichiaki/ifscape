@@ -254,7 +254,7 @@ export class Comparison{
       <small>${data.partial?'抽取重点附近':'逐步检查'}　${data.start} – ${data.end} 步 · ${data.audioSame?'声音调用相同':'声音调用有变化'}</small>
       <p>${list.length?'变化在 '+list.slice(0,3).map(x=>x.start+'–'+x.end).join('、')+' 步'+(list.length>3?' 等':'')+' · '+(data.sameAtEnd?'末态相同':'末态不同'):'未检测到模拟差异'}</p>
       ${this.sideField?`<div class="watch-pair"><code class="clip" title="${esc(this.sideField)}">${esc(this.sideField)}</code><strong id="motionValues"></strong></div>`:''}
-      <div class="bar jumps">${first===undefined?'':jump(Math.max(0,first-1),'前一帧')+jump(first,'变化开始')}${jump(r.iv.focus,'重点')+jump(data.end,'末尾')}</div>
+      <div class="bar jumps">${first===undefined?'':jump(Math.max(0,first-1),'前一帧')+jump(first,'变化开始')}${act('focus','','定位到当前区间重点','重点')+jump(data.end,'末尾')}</div>
       ${sound?act('jumpCue','clock','定位声音变化 · 详情可逐条试听','声音变化 · 第 '+(sound.original||sound.proposal).tick+' 步','cue-jump'):''}
       <div class="bar align-info">${act('align','clock','按共同事件对齐','事件对齐')}
         ${meta?act('reset','reset','恢复两侧原始时序','原始时序','push'):''}</div>
@@ -363,6 +363,7 @@ export class Comparison{
     else if(name==='clean'){this.clean=!this.clean;this.r.dirty=true;this.decorate();}
     else if(name==='zoom'){this.zoom=this.zoom===4?1:this.zoom*2;this.r.dirty=true;this.decorate();}
     else if(name==='at'){r.pause();r.seek(+id);}
+    else if(name==='focus'){r.pause();r.seek(r.iv.focus);}
     else if(name==='take')this.take(id);
     else if(name==='back')this.back();
     else if(name==='align')this.eventDialog();

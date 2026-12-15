@@ -92,8 +92,12 @@ export class Docks {
       const tabs=ids.map(name=>`<button draggable="true" data-tab="${name}" class="tab ${name===active?'active':''}" role="tab" aria-selected="${name===active}" title="${titles[name]} · 拖动停靠，右键更多">${icon(name,15)}<span>${titles[name]}</span></button>`).join('');
       bar.innerHTML=`<div class="tab-list">${tabs}</div>${btn('panelMenu:'+active,'more','面板菜单','','quiet')}`;
       const content=$('.content',dock);
-      if(active&&ids.includes(active))content.replaceChildren(this.panels.get(active));
-      else content.replaceChildren();
+      const panel=active&&ids.includes(active)?this.panels.get(active):null;
+      // Detaching an unchanged panel drops the focused field and can
+      // discard a partially typed value before its change event.
+      if(panel){
+        if(content.firstElementChild!==panel)content.replaceChildren(panel);
+      }else if(content.childNodes.length)content.replaceChildren();
       const selected=$('.active',bar);
       if(selected)selected.scrollIntoView({block:'nearest',inline:'nearest'});
     }
@@ -103,17 +107,24 @@ export class Docks {
   save(){
     return this.app.op('layout',structuredClone(this.layout));
   }
-  show(name){
-    const key=this.group(name);
-    if(!key){
-      const win=this.windows.get(name);
-      if(win&&!win.closed){win.focus();return;}
-      this.move(name,this.home(name));return;
+  show(...names){
+    // Commit one layout for the entire action. An intermediate layout
+    // arriving from the server must not hide a panel just opened by F8.
+    let changed=false,docked=false;
+    for(const name of names){
+      if(!titles[name])continue;
+      const key=this.group(name);
+      if(!key){
+        const win=this.windows.get(name);
+        if(win&&!win.closed){win.focus();continue;}
+        this.place(name,this.home(name));changed=true;
+      }else if(this.layout.tabs[key]!==name){
+        this.layout.tabs[key]=name;changed=true;
+      }
+      docked=true;
     }
-    if(this.layout.tabs[key]!==name){
-      this.layout.tabs[key]=name; this.render(); this.save();
-    }
-    if($('#workspace').classList.contains('maximized'))this.maximize();
+    if(changed){this.render();this.save();}
+    if(docked&&$('#workspace').classList.contains('maximized'))this.maximize();
   }
   place(name,target,before){
     const l=this.layout;
