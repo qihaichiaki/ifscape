@@ -1,6 +1,39 @@
 # 若境 Studio · 本地导出与离线复查
 
-适用于 v0.3.0。历史版本按对应 Source 或标签中的流程复查。开发自测、规划师独立验收和用户试玩各自保留原件。新版本交付前后都不自动迁移长期数据或清理旧发行包。
+开发自测、规划师独立验收和用户试玩各自保留原件。新版本交付前后都不自动迁移长期数据或清理旧发行包。
+
+## v0.4.0 开发候选
+
+在干净的源码提交上按 [AGENTS](../AGENTS.md) 设置独立的临时目录和报告位置。把 `$work` 设为外置游戏工作区，其下的 `Projects` 是游戏目录。按顺序执行，任一步失败先检查输出。始终选择新的工作包目录。
+
+```powershell
+$batch = "v0.4.0-candidate-$(git rev-parse --short HEAD)"
+$pair = Join-Path $PWD "dist/$batch"
+$install = Join-Path $work "Ifscape-$batch"
+python -B tools/export.py --source-only --dest "$pair"
+python -B tools/desktop/package.py --source "$pair/Ifscape-v0.4.0-Source.zip" --studio "$pair/Ifscape-v0.4.0-Studio.zip" --dest "$install"
+python -B tests/desktop_workbench.py "$install" --scratch "$job"
+$cli = Join-Path $install 'Ifscape.Cli.exe'
+& $cli --version
+& $cli paths get games --json
+& $cli list --json
+```
+
+给 `$game` 赋外置游戏的绝对路径，`$id` 取自其 `game.json`。每个游戏、平台各用新的测试与普通玩家构建目录。`$p` 取 `windows` 或 `web`。工作包只从自身读取运行时与工具链设置，测试输出位置单独指定。
+
+```powershell
+$dest = Join-Path $game "play/$batch"
+& $cli validate "$game" --json
+& $cli build "$game" -p $p --build-dir "$job/tests/$id/$p" --json
+& $cli test "$game" -p $p --no-build --build-dir "$job/tests/$id/$p" --report "$reports/$id/$p/tests.json" --json
+& $cli package "$game" -p $p --build-dir "$job/players/$id/$p" --dest "$dest" --json
+```
+
+核实[普通游戏](TESTING.md#v040-二维实践与普通玩家)从 ZIP 重新解压后可启动、保存和重开。Web 预览用 `& $cli serve "$dest/$id-web" --port 18441`，之后用相同来源继续存档。两份外置工程由各自仓库保管。`--source-only` 导出 Source 与 Studio 及其清单，未执行完整离线发行核验。
+
+## v0.3.0 发行归档
+
+以下历史版本按对应 Source 或标签中的流程复查。
 
 ## 交付目录
 

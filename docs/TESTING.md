@@ -7,6 +7,19 @@
 ## v0.4.0 二维实践与普通玩家
 
 - 引擎自带 [Lua 小工程](PLATFORM_2D.md#验证)，含宽限边界、离墙、缓存冲刺、下穿、误落地和图集。原生核心用 `build skyway --tests`。用 [timing](CLI.md#比较按键时点)观察前后两步，用 [常速区间](CLI.md#常速检查一段回放)检查实际展示、声音请求和首次加载。
+- [平台动作模板](../templates/platformer/README.md)提供一份能调参的通关例子。双端分别跑 `python -B ifscape.py test templates/platformer -p windows` 和 `python -B ifscape.py test templates/platformer -p web`。两份外置工程另见[实践记录](BENCHMARKS.md#practice-040)。
+- 根据改动选择下表的专题检查。先按 [AGENTS](../AGENTS.md) 初始化本批位置。每项使用未占用的子目录，例如 `python -B tests/music_fades.py --work "$job/music" --reports "$reports/music"`。
+
+| 脚本 | 检查内容 |
+|---|---|
+| [trace_coverage.py](../tests/trace_coverage.py) | 区分字段缺失、显式空值、没有样本和结果被截断 |
+| [platform2d_render.py](../tests/platform2d_render.py) | 实际帧的图集、透明闪白、局部光照、离屏裁切和重载 |
+| [paced_replay.py](../tests/paced_replay.py) | 指定区间按常速播放，核对前后模拟、跨重置和抓帧 |
+| [music_fades.py](../tests/music_fades.py) | 短音倍率、曲目切换、渐变与快进后的声源位置 |
+| [audio_changes.py](../studio/tests/audio_changes.py) | 反馈对照中的声音差异定位、区间标记和两侧试听 |
+
+### 普通玩家的真实按键
+
 - Windows 与 Web 的普通游戏 ZIP 可用 [retail_route.py](../tests/retail_route.py)复查。只在可信的本轮产物上运行，使用匹配的引擎与游戏源码。`$game` 是外置工程，`$dest` 是包括 ZIP 与清单的同一打包目录。先按 [AGENTS](../AGENTS.md) 设置新的临时、长期数据替身和报告目录。下面用外置平台游戏首段示例，键位与存档字段按实际工程调整。
 
 ```powershell

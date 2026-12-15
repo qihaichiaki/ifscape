@@ -1,12 +1,14 @@
 # Ifscape Engine · 若境引擎
 
-**v0.3.0 Ifscape Studio　·　Windows x64 / WebGL 2　·　C++20 / Lua 5.5.1**
+**v0.4.0 开发候选　·　Windows x64 / WebGL 2　·　C++20 / Lua 5.5.1**
 
 若境让玩家在游戏中指出想改的地方，让开发者用同一段输入核对修改。两端共用代码、脚本和素材。工程可以只写 C++、只写 Lua，或把两者用在同一场景里。
 
 **第一次和 AI 做游戏，或刚换了新对话？** 先读[《和 AI 一起用若境做游戏》](docs/COLLABORATION.md)。从新建和续做，到试玩反馈、验收与出包，附可直接使用的对话示例。
 
-**了解若境的发展方向**　[长期愿景](VISION.md) · [引擎路线图](ROADMAP.md#engine-040) · [v0.4.0 双原型开发任务书](plans/v0.4.0.md)。当前已交付版本仍为 v0.3.0。
+**从平台动作开始**　选择「平台动作 · Lua」，或运行 `python ifscape.py new starlight --template platformer`。按住空格跳上悬台，最后在高处按 X 冲刺。四条按键回放覆盖离台宽限、失误重试和通关。见[模板说明](templates/platformer/README.md)、[二维接口](docs/PLATFORM_2D.md)和[两个外置工程的实践结果](docs/BENCHMARKS.md#practice-040)。
+
+**了解若境的发展方向**　[长期愿景](VISION.md) · [引擎路线图](ROADMAP.md#engine-040) · [第五批任务书](plans/v0.4.0.md)。v0.4.0 仍待独立验收和用户试玩。上一批完整发行物为 v0.3.0。
 
 **从 GitHub 克隆后**　请按[从源码开始](#从源码开始)准备工具链。没有离线依赖包时，选择「在线安装」。文档中指向 `dist/`、`reports/` 和 `reviews/` 的链接需要相应的本地归档，包括早期版本的报告和截图。
 
