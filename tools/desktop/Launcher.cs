@@ -110,7 +110,8 @@ internal class Launcher {
         if (games.Any(g => g.Id == Id))
             throw new Exception("已有相同 ID 的工程，请换一个 ID。");
         string template = Find<RadioButton>("Three").IsChecked == true ? "3d" :
-                          Find<RadioButton>("Two").IsChecked == true ? "2d" : "lua";
+                          Find<RadioButton>("Two").IsChecked == true ? "2d" :
+                          Find<RadioButton>("Platformer").IsChecked == true ? "platformer" : "lua";
         Json result = await Query("new", Id, "--template", template, "--title=" + title);
         samples = false;
         Editing(false);

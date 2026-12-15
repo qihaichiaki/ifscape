@@ -119,6 +119,7 @@
      <RadioButton x:Name="Three" IsChecked="True" Content="3D 场景" Foreground="White"/>
      <RadioButton x:Name="Two" Content="2D 场景" Margin="26,0" Foreground="White"/>
      <RadioButton x:Name="Lua" Content="Lua 脚本" Foreground="White"/>
+     <RadioButton x:Name="Platformer" Content="平台动作 · Lua" Margin="26,0,0,0" Foreground="White"/>
     </StackPanel>
     <TextBlock x:Name="Destination" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Dim}"/>
     <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,20,0,0">

@@ -1,0 +1,22 @@
+{
+  "steps": [
+    {"op":"key","key":"RIGHT","down":true},
+    {"op":"advance","frames":86},
+    {"op":"assert","path":"/state/phase","eq":"fell"},
+    {"op":"key","key":"R","down":true},
+    {"op":"advance","frames":1},
+    {"op":"key","key":"R","down":false},
+    {"op":"advance","frames":5},
+    {"op":"assert","path":"/state/phase","eq":"play"},
+    {"op":"assert","path":"/state/wait","eq":true},
+    {"op":"assert","path":"/state/entities/pilot/x","eq":98},
+    {"op":"key","key":"RIGHT","down":false},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/wait","eq":false},
+    {"op":"key","key":"RIGHT","down":true},
+    {"op":"advance","frames":5},
+    {"op":"assert","path":"/state/entities/pilot/x","eq":110.5},
+    {"op":"assert","path":"/state/entities/pilot/grounded","eq":true},
+    {"op":"assert","path":"/state/entities/pilot/floorId","eq":"dock"}
+  ]
+}

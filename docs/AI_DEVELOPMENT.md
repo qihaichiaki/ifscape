@@ -17,6 +17,8 @@
 
 ## 可执行的例子
 
+只有工作包时，用 `Ifscape.Cli.exe new starlight --template platformer` 从[平台动作模板](../templates/platformer/README.md)起步。看 `/state/entities/pilot/hitFloorId` 判断途中撞到哪块地面，结合 `floorId` 确认步尾是否仍在上面。比较追踪时先核对 `trace.coverage`，区分没有采样、没有这个字段和字段相同。
+
 用 [二维小工程](PLATFORM_2D.md#复现一次没跳起来) 重放 `last.json` 和 `late.json`。给同一条 `inspect` 命令添加 [按步追踪](CLI.md#追踪一段操作) 参数 `--trace /state/jumpInput/pressed --trace /state/hero/grace --trace /state/hero/reason --trace /events`。第 4 步应只离开平台。第 7 步按下可消费最后一次宽限并发出 `takeoff`，晚一步则排队。若调整 `coyote`，用相同的纯输入片段复验，不覆盖原来的边界断言。
 
 用 [timing](CLI.md#比较按键时点)只移动某次按键，在同一步比较多条输入的起跳、命中或受击次数。先看 `rows` 的变化，再对临界两条用 [按步抓图](CLI.md#按步抓图与截取前段)和追踪定位。试验不执行原有断言，定稿要另跑原用例。

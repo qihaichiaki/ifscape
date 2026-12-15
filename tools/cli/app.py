@@ -54,7 +54,7 @@ def parser():
     command("list", "List games in the engine checkout")
     new = command("new", "Create a standalone game in games/<id> or at an explicit path")
     new.add_argument("target", help="id, ./relative/path or absolute path to a new directory")
-    new.add_argument("--template", choices=("2d", "3d", "lua"), default="2d")
+    new.add_argument("--template", choices=("2d", "3d", "lua", "platformer"), default="2d")
     new.add_argument("--id", help="override the game id derived from the folder name")
     new.add_argument("--title", help="game title, including Unicode")
     descriptions = {

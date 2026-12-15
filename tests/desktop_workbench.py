@@ -40,14 +40,14 @@ def verify(root, scratch):
         examples = cli("list")["games"]
         if not any(Path(g["path"]).parent == root / "Engine/games" for g in examples):
             raise ValueError("Missing built-in projects")
-        for template in ("2d", "3d", "lua"):
+        for template in ("2d", "3d", "lua", "platformer"):
             folder = Path(tmp) / ("工程 空格 " + template)
             title = '暮钟 "试玩" ' + template
             created = cli("new", folder, "--template", template, "--id", "desk_" + template, "--title", title)
             if created["title"] != title or Path(created["path"]) != folder:
                 raise ValueError("Quoted arguments were not preserved")
             cli("validate", folder)
-        print(f'Ifscape {receipt["version"]}: {len(files)} files and all three templates verified')
+        print(f'Ifscape {receipt["version"]}: {len(files)} files and all four templates verified')
 
 
 if __name__ == "__main__":

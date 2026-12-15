@@ -6,6 +6,8 @@
 
 **Ifscape.Cli.exe** 给开发者和 Agent 使用，与图形入口使用同一个引擎、设置和数据目录。在软件目录打开 PowerShell 即可执行以下命令。
 
+要从跳跃、悬台和空中冲刺开始，在新建工程中选「平台动作 · Lua」。也可运行 `.\Ifscape.Cli.exe new starlight --template platformer --title "星港"`。新项目的 README 说明如何比较早一步和晚一步的起跳。
+
 ```powershell
 .\Ifscape.Cli.exe list
 .\Ifscape.Cli.exe paths get

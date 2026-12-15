@@ -46,7 +46,7 @@ python ifscape.py test "D:\games\灯塔 01" --platform web --json
 |---|---|
 | `list` | 查看已有项目、入口场景和回放文件 |
 | `feedback` | 本地反馈的 `list`、`show`、`import`、`replay`、`propose`。见[完整交接](FEEDBACK_CLI.md) |
-| `new` | 复制 `--template 2d`、`3d` 或 [`lua`](SCRIPTING.md) 模板。默认 2d |
+| `new` | 复制 `--template 2d`、`3d`、[`lua`](SCRIPTING.md) 或 [`platformer`](PLATFORM_2D.md) 模板。默认 2d |
 | `validate` | 静态检查 JSON、引用、父子循环、组件、图集、部分文件头与回放格式，也会核对 glTF/GLB 依赖、缓冲区范围、三角形和骨骼数量。`issues` 含文件和字段路径。要确认实际解码和动态创建的对象，还需运行游戏 |
 | `build` | 构建可运行目录。仅 Windows 支持 `--tests` 一并执行引擎核心测试 |
 | `run` | 进入交互游戏。Windows 默认等待游戏退出，`--detach` 返回进程号。带 `--script` 或 `--frames` 时执行有限步回放后退出 |

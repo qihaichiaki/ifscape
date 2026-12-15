@@ -9,6 +9,19 @@ from tools.cli.validate import validate
 
 
 class ScriptProjects(unittest.TestCase):
+    def test_platformer_template_in_its_own_folder(self):
+        args=parser().parse_args(["new", "lantern", "--template", "platformer"])
+        destination=self.root.parent / "星港 试玩"
+        new_project(str(destination),args.template,"lantern","星港")
+        project=Project.load(str(destination))
+        self.assertTrue(validate(project)["ok"])
+        self.assertEqual(project.game["title"],"星港")
+        self.assertIn("coyote",project.game["config"]["motion"])
+        for name in project.game["preload"]:
+            self.assertTrue((destination/name).is_file())
+        for route in ("finish","retry","last","late"):
+            self.assertEqual(project.script(route+".json").parent,destination/"tests")
+
     def setUp(self):
         tmp = tempfile.TemporaryDirectory(prefix="cli-lua-", dir=scratch_dir())
         self.addCleanup(tmp.cleanup)

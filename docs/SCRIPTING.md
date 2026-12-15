@@ -3,6 +3,7 @@
 新项目可以直接用 `lua` 模板。已有 C++ 项目在 `game.json` 中加 `"script": "assets/scripts/main.lua"`，按需分配工作。两种方式都保留原来的场景、固定步、资源、输入与回放。Windows 和桌面 Web 都由引擎内的同一版 Lua 解释源码，无需另装 Lua。
 
 - [节拍接力](../templates/lua/)展示最短的可测分支。
+- [平台动作](../templates/platformer/README.md)从 `--template platformer` 开始，自带横向卷轴、起跳和冲刺，以及四条按键回放。
 - [云笺驿站](../games/skyway/)用 Lua 完成二维移动、投递、风环和界面。
 - [潮汐花园](../games/tidal/)由 C++ 负责三维交互与表现，由 Lua 计算潮汐规则和关卡状态。
 - [完整接口与配额](SCRIPT_API.md)列出了可调用的函数、数据类型、输入和屏幕坐标约定。

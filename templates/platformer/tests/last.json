@@ -1,0 +1,16 @@
+{
+  "steps": [
+    {"op":"key","key":"RIGHT","down":true},
+    {"op":"advance","frames":49},
+    {"op":"assert","path":"/state/entities/pilot/grounded","eq":false},
+    {"op":"assert","path":"/state/entities/pilot/grace","eq":6},
+    {"op":"advance","frames":5},
+    {"op":"assert","path":"/state/entities/pilot/grace","eq":1},
+    {"op":"key","key":"SPACE","down":true},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/entities/pilot/jumped","eq":true},
+    {"op":"assert","path":"/state/entities/pilot/reason","eq":"grace"},
+    {"op":"assert","path":"/state/jumps","eq":1},
+    {"op":"assert","path":"/events/0/type","eq":"launch"}
+  ]
+}

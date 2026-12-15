@@ -1,0 +1,21 @@
+{
+  "id": "lanternstep", "title": "星港试跳",
+  "width": 960, "height": 540, "seed": 7,
+  "scene": "scenes/main.json", "script": "assets/scripts/main.lua",
+  "preload": ["assets/night.png", "assets/pilot.png"],
+  "config": {
+    "motion": {
+      "speed": 300, "accel": 3000, "brake": 3300, "airAccel": 1750, "airBrake": 1100,
+      "gravity": 1680, "fall": 760, "jump": 595, "cut": 0.48, "coyote": 6, "buffer": 6,
+      "dashSpeed": 680, "dashSteps": 9, "dashEnd": 0.45, "corner": 4
+    },
+    "room": {"x":0,"y":0,"w":1480,"h":540},
+    "spawn": {"x":98,"y":350}, "goal": {"x":1340,"y":305},
+    "platforms": [
+      {"id":"dock","x":0,"y":400,"w":330,"h":140},
+      {"id":"float","x":438,"y":338,"w":198,"h":24,"oneWay":true},
+      {"id":"pier","x":760,"y":383,"w":214,"h":157},
+      {"id":"port","x":1156,"y":305,"w":324,"h":235}
+    ]
+  }
+}

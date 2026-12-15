@@ -1,6 +1,18 @@
 # 固定步二维角色与动画 · v0.4.0 候选
 
-[直接看 Lua 示例](../tests/platform2d/assets/scripts/main.lua) · [C++ 定义和默认值](../engine/include/ifscape/platform2d.hpp) · [C++ 边界用例](../tests/core_tests.cpp)
+[平台动作模板](../templates/platformer/README.md) · [C++ 定义和默认值](../engine/include/ifscape/platform2d.hpp) · [源码边界用例](../tests/core_tests.cpp)
+
+## 用工作包从零开始
+
+在新建工程中选择「平台动作 · Lua」，或用同包 CLI 执行以下命令。换一个未占用的工程 ID。通过 `list` 查看新目录，项目里的 `README.md` 给出修改宽限的两组对照命令。
+
+```powershell
+.\Ifscape.Cli.exe new starlight --template platformer --title "星港"
+.\Ifscape.Cli.exe test starlight -p windows --json
+.\Ifscape.Cli.exe inspect starlight --script finish.json --trace /events --select /state/phase --json
+```
+
+源码用户用 `python -B ifscape.py` 代替 `.\Ifscape.Cli.exe`。模板展示真实角色与灯台，默认第 55 步仍可跳，第 56 步只能排队。下节的[独立小工程](../tests/platform2d/assets/scripts/main.lua)用于源码回归，场地、参数和时间点另设。
 
 ## 复现一次没跳起来
 
