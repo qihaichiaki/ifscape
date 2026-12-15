@@ -8,7 +8,9 @@
 
 **从平台动作开始**　选择「平台动作 · Lua」，或运行 `python ifscape.py new starlight --template platformer`。按住空格跳上悬台，最后在高处按 X 冲刺。四条按键回放覆盖离台宽限、失误重试和通关。见[模板说明](templates/platformer/README.md)、[二维接口](docs/PLATFORM_2D.md)和[两个外置工程的实践结果](docs/BENCHMARKS.md#practice-040)。
 
-**了解若境的发展方向**　[长期愿景](VISION.md) · [引擎路线图](ROADMAP.md#engine-040) · [第五批任务书](plans/v0.4.0.md)。v0.4.0 仍待独立验收和用户试玩。上一批完整发行物为 v0.3.0。
+**了解若境的发展方向**　[长期愿景与设计原则](VISION.md) · [引擎成长路线图](ROADMAP.md#milestones) · [下一里程碑 v0.5.0「流光」](ROADMAP.md#engine-050)。
+
+**当前进度**　[v0.4.0 候选](ROADMAP.md#engine-040)独立技术验收有条件通过，创作者已试玩两款游戏。正式发行仍待复查，上一批完整发行物为 v0.3.0。[第五批任务书](plans/v0.4.0.md)保留当时的范围与时间安排。
 
 **从 GitHub 克隆后**　请按[从源码开始](#从源码开始)准备工具链。没有离线依赖包时，选择「在线安装」。文档中指向 `dist/`、`reports/` 和 `reviews/` 的链接需要相应的本地归档，包括早期版本的报告和截图。
 
