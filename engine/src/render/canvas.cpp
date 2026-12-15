@@ -6,6 +6,9 @@
 
 namespace ifscape::render {
 namespace {
+// Keep image effects in the flat style attribute. No new vertex data,
+// texture switches, or blend-state changes for flashing characters.
+float imageStyle(float flash) { return flash>0 ? -3.f-std::min(1.f,flash) : 0.f; }
 uint32_t codepoint(std::string_view s,size_t& i) {
     const auto lead=uint8_t(s[i++]);
     if (lead<0x80) return lead;
@@ -128,7 +131,7 @@ void Canvas::sprites(const Context& c) {
             continue;
         }
 #endif
-        quad(texture,corner,down,across,uv,s.color,0,.5f);
+        quad(texture,corner,down,across,uv,s.color,imageStyle(s.flash),.5f);
     }
 }
 void Canvas::particles(const Context& c,bool three) {
@@ -208,7 +211,7 @@ int Canvas::draw(const Context& c) {
                 const float dy=cmd.rows>1?std::copysign(.5f/texture.height,uv.h):0;
                 uv={uv.x+dx,uv.y+dy,uv.w-2*dx,uv.h-2*dy};
             }
-            image(texture,cmd.bounds,cmd.tint,cmd.value,uv);
+            image(texture,cmd.bounds,cmd.tint,cmd.value,uv,imageStyle(cmd.flash));
             break;
         }
         case UI::Command::Text: text(cmd); break;

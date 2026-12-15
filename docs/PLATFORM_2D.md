@@ -78,7 +78,8 @@ return {
 
 - `ctx.follow2D(previous,x,y,room[,options])` 以目标中心和房间矩形计算镜头，写入世界相机。返回视口世界左上角 `x,y` 与 `zoom`，传回下一步。初次传 `nil` 或 `snap=true` 直接定位。默认 `smooth=0.14` 为每步追赶比例，`deadX/deadY` 是死区半宽与半高，`leadX/leadY` 是有符号提前量，均默认零，`zoom=1`。小房间居中。UI 可用 `ctx.worldToScreen` 投影，远景可用视口位置乘视差系数。C++ 的 `follow2D` 直接输入、返回以中心表示的 `Camera2D`。
 - `ctx.clip(previous,name,definition[,advance[,restart]])` 由调用方保存游标。命名片段默认 `{first=0,frames=1,steps=1,loop=true,events={}}`。步长和帧数为正整数。事件 `{step=0,name="enter"}` 按片段内模拟步从零计，范围小于 `frames*steps`。同一步按定义顺序返回，跨循环逐次派发。`advance` 默认 1，可为 0～4096。零步不派发，首次正步从第 0 步计。每次最多返回 4096 个事件。换名或 `restart=true` 立即丢弃旧进度和事件。返回 `name,frame,step,cycle,done,pending,events`，其中帧号是图集绝对序号，事件是本次穿过的名字数组。非循环最后一帧展示完整时长后才置 `done=true`。停顿期间调用零步清空当次事件，或跳过推进及事件处理。C++ 使用 `ClipPlayer::advance`。
-- `ctx.sprite(path,x,y,w,h,frame,columns,rows[,flipX,color,opacity,angle,flipY])` 只在 `draw` 调用。等格图集从左向右、从上向下，序号从零开始。缺省不翻转、白色、透明度 1、旋转 0 度。非等格图片可给 `ctx.image` 传第九项 `{u,v,w,h}` 归一化 UV，负宽高可翻转。`ctx.glow(x,y,w,h,color[,opacity])` 提交软边椭圆，使用普通透明度混合。C++ 对应 `ui.sprite/image/glow`。
+- `ctx.sprite(path,x,y,w,h,frame,columns,rows[,flipX,color,opacity,angle,flipY,flash])` 只在 `draw` 调用。等格图集从左向右、从上向下，序号从零开始。缺省不翻转、白色、透明度 1、旋转 0 度。非等格图片可给 `ctx.image` 传第九项 `{u,v,w,h}` 归一化 UV，负宽高可翻转。`ctx.glow(x,y,w,h,color[,opacity])` 提交软边椭圆，使用普通透明度混合。C++ 对应 `ui.sprite/image/glow`。
+- `ctx.sprite` 第 14 项和 `ctx.image` 第 10 项 `flash` 在着色器中把已着色的 RGB 混向白色，范围 0～1，默认 0。保留贴图和着色的不透明度，单次绘制即可让深色轮廓闪白。实体精灵可通过 `sprite.flash` 或 `ctx.set("runner",{flash=.55})` 设置，结束时由游戏归零。未启用时旧版场景快照省略这一字段。拾取仍按原像素覆盖。
 - `game.json` 顶层 `"pixelArt":true` 对游戏的非重复二维纹理用最近邻采样，保留引擎字体和三维重复材质过滤。改动后数据重载会重建渲染器。默认沿用线性过滤。规则、动画与音频放在更新中，重复绘制不触发事件。
 - `ctx.music("assets/music.wav"[,volume,loop,fadeSeconds])` 开始或替换背景音乐，默认 0.5、循环、瞬间切换。可传 0～60 秒，让原曲从当前音量线性淡出，新曲同步淡入。用 `ctx.stopMusic([fadeSeconds])` 淡出当前曲目，省略时间立即停掉所有背景音乐。短音效仍用 `ctx.play`。同一首曲子只在需要重新开始时调用。Web 需用户手势。
 

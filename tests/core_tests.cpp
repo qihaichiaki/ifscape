@@ -85,7 +85,7 @@ void scriptTests() {
     auto manifest=Json::parse(R"({"id":"test","width":320,"height":180,"scene":"scenes/main.json",
         "script":"assets/scripts/main.lua","config":{"nested":{"step":4},"step":3}})");
     writeJsonFile(root/"game.json",manifest);
-    writeJsonFile(root/"scenes/main.json",Json::parse(R"({"name":"duet","entities":[{"id":"player"}]})"));
+    writeJsonFile(root/"scenes/main.json",Json::parse(R"({"name":"duet","entities":[{"id":"player","sprite":{}}]})"));
     const std::string source=R"lua(
 local draws=0
 return {
@@ -101,6 +101,8 @@ return {
     c.state.draws=draws
     c.state.cpp=c.entity("player").position[1]
     c.set("player", {position={c.state.cpp+c.config.nested.step,2}})
+    c.set("player",{flash=.75})
+    assert(c.entity("player").flash==.75)
  end,
  afterPhysics=function(c) c.state.after=c.entity("player").position[1] end,
  draw=function(c) draws=draws+1; c.text("OK",1,2,3,"#ffffff") end
@@ -155,6 +157,12 @@ void worldTests() {
     check(w.get("bud").properties.at("n")==7 && w.get("bud").sprite->layer==3 &&
           w.get("bud").sprite->size.y==12,"nested prefab overrides");
     check(World::fromJson(w.toJson()).toJson()==w.toJson(),"world round trip");
+    auto highlighted=source;
+    highlighted["entities"][1]["sprite"]["flash"]=.75;
+    auto lit=World::fromJson(highlighted);
+    check(World::fromJson(lit.toJson()).get("bud").sprite->flash==.75f,"sprite flash round trip");
+    highlighted["entities"][1]["sprite"]["flash"]=2;
+    rejects([&]{ World::fromJson(highlighted); },"out of range flash");
     check(w.create("sprout","leaf").sprite->color==hex("#deadbeef"),"runtime prefab");
     rejects([&]{ w.create("root"); },"duplicate");
     rejects([&]{ w.create("invalid","missing"); },"unknown template");
@@ -904,6 +912,8 @@ void sequenceTests() {
     auto uv=ui.commands().front().uv;
     check(uv.x==1 && uv.y==.5f && uv.w==-.5f && uv.h==.5f,"flipped subimage");
     rejects([&]{ui.sprite("atlas",{},4,2,2);},"out of bounds atlas");
+    rejects([&]{ui.sprite("atlas",{},0,2,2,false,Color(1),0,false,-.1f);},"invalid sprite flash");
+    rejects([&]{ui.image("atlas",{},Color(1),0,{},1.1f);},"invalid image flash");
 }
 
 void interactionTests() {

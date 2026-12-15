@@ -51,6 +51,8 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("layer",v.layer); a("columns",v.columns); a("rows",v.rows); a("frames",v.frames);
         a("frame",v.frame); a("first",v.first); a("fps",v.fps); a("time",v.time);
         a("loop",v.loop); a("flipX",v.flipX); a("flipY",v.flipY);
+        // Omit the neutral value so archived snapshots keep their schema.
+        if (std::is_same_v<Archive,Reader> || v.flash!=0) a("flash",v.flash);
     } else if constexpr (std::is_same_v<Type,Mesh>) {
         a("model",v.model); a("texture",v.texture); a("animation",v.animation); a("color",v.color);
         a("metallic",v.metallic); a("roughness",v.roughness); a("emissive",v.emissive);
@@ -227,6 +229,7 @@ void World::validate() const {
         if (e.mesh) require(!e.mesh->model.empty(),id + ": mesh has no model");
         if (e.sprite) {
             const auto& s = *e.sprite;
+            require(s.flash>=0 && s.flash<=1,id + ": sprite flash must be in [0,1]");
             require(s.size.x>0 && s.size.y>0 && s.columns>0 && s.rows>0 && s.first>=0 &&
                     s.frames>0 && int64_t(s.frames)+s.first<=int64_t(s.columns)*s.rows &&
                     s.frame>=0 && s.frame<s.frames && s.fps>=0,id + ": invalid sprite/atlas");

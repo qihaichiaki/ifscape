@@ -12,6 +12,8 @@ void main() {
         vec2 q=abs(coord-0.5)*size-size*0.5+style;
         float d=length(max(q,vec2(0.0)))+min(max(q.x,q.y),0.0)-style;
         frag.a*=1.0-smoothstep(-0.8,0.8,d);
+    } else if (style <= -3.0) {
+        frag.rgb=mix(frag.rgb,vec3(1.0),-style-3.0);
     } else if (style < -1.5) {
         frag.a*=1.0-smoothstep(0.02,0.5,length(coord-0.5));
     } else if (style < -0.5) {

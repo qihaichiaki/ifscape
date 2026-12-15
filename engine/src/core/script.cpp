@@ -572,6 +572,7 @@ struct Script::Impl {
             j["texture"] = s.texture;
             j["flipX"] = s.flipX;
             j["flipY"] = s.flipY;
+            j["flash"] = s.flash;
             j["frame"] = s.frame;
             j["size"] = vector(s.size);
         }
@@ -612,6 +613,10 @@ struct Script::Impl {
             } else if (key == "velocity" && e.body3d) e.body3d->velocity = xyz(v, false);
             else if (key == "flipX" && e.sprite) e.sprite->flipX = v.get<bool>();
             else if (key == "flipY" && e.sprite) e.sprite->flipY = v.get<bool>();
+            else if (key == "flash" && e.sprite) {
+                check(v.is_number() && v>=0 && v<=1, "sprite flash must be in [0,1]");
+                e.sprite->flash=v.get<float>();
+            }
             else if (key == "frame" && e.sprite) {
                 check(v.is_number_integer() && v.get<double>() >= 0 &&
                       v.get<double>() < e.sprite->frames, "invalid sprite frame");
@@ -664,7 +669,7 @@ struct Script::Impl {
             if (op == "sprite") {
                 auto path = resource(1, "assets/", {".png", ".jpg", ".jpeg"});
                 c.ui.sprite(path,rect(2),integer(6),integer(7),integer(8),flag(9),
-                            hex(str(10,"#ffffff"),scalar(11,1)),scalar(12,0),flag(13));
+                            hex(str(10,"#ffffff"),scalar(11,1)),scalar(12,0),flag(13),scalar(14,0));
             } else if (op == "image") {
                 auto path = resource(1, "assets/", {".png", ".jpg", ".jpeg"});
                 Rect uv{0,0,1,1};
@@ -673,7 +678,7 @@ struct Script::Impl {
                     check(v.is_array() && v.size()==4,"expected UV {u,v,w,h}");
                     uv={v.at(0).get<float>(),v.at(1).get<float>(),v.at(2).get<float>(),v.at(3).get<float>()};
                 }
-                c.ui.image(path, rect(2), hex(str(6, "#ffffff"), scalar(8, 1)), scalar(7, 0),uv);
+                c.ui.image(path, rect(2), hex(str(6, "#ffffff"), scalar(8, 1)), scalar(7, 0),uv,scalar(10,0));
             } else if (op == "glow") c.ui.glow(rect(1),hex(str(5),scalar(6,1)));
             else if (op == "rect") c.ui.rect(rect(1), hex(str(5), scalar(7, 1)), scalar(6, 0));
             else {

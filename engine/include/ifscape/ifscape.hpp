@@ -44,6 +44,7 @@ struct Sprite {
     int layer = 0, columns = 1, rows = 1, frames = 1, frame = 0, first = 0;
     float fps = 0, time = 0;
     bool loop = true, flipX = false, flipY = false;
+    float flash = 0;  // mix tinted RGB towards white, retaining texture and tint alpha
 };
 struct Mesh {
     std::string model, texture, animation;
@@ -170,9 +171,10 @@ public:
     // All drawing uses screen pixels, in submission order. Text y is the line top.
     // Rotation in degrees around center. uv is normalized {x,y,w,h}.
     void image(const std::string& texture, Rect bounds, Color tint = Color(1),
-               float rotation = 0, Rect uv = {0,0,1,1});
+               float rotation = 0, Rect uv = {0,0,1,1}, float flash = 0);
     void sprite(const std::string& texture, Rect bounds, int frame, int columns, int rows,
-                bool flipX = false, Color tint = Color(1), float rotation = 0, bool flipY = false);
+                bool flipX = false, Color tint = Color(1), float rotation = 0, bool flipY = false,
+                float flash = 0);
     void rect(Rect bounds, Color tint, float radius = 0);
     void glow(Rect bounds, Color tint); // soft ellipse, straight alpha
     void text(const std::string& utf8, Vec2 position, float size, Color tint = Color(1),
@@ -188,6 +190,7 @@ public:
         float value;
         Align align{};
         int columns = 1, rows = 1;
+        float flash = 0;
     };
     const std::vector<Command>& commands() const { return commands_; }
     void clear() { commands_.clear(); }

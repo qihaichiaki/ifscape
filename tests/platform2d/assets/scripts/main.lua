@@ -58,6 +58,11 @@ return {
         c.sprite(tile,144,88,64,32,0,2,1,true)
         c.sprite(tile,216,48,64,32,1,2,1)
         c.image(tile,216,88,64,32,nil,0,1,{.5,0,-.5,1})
+        -- Black tint deliberately removes source RGB. A flash still has to
+        -- produce mid-gray, or white through the original half opacity.
+        c.sprite(tile,112,48,24,24,1,2,1,false,"#000000",1,0,false,.5)
+        c.sprite(tile,112,88,24,24,0,2,1,true,"#000000",.5,0,false,1)
+        c.image(tile,112,116,24,12,"#000000",0,1,nil,1)
         c.text(p.reason or "RIGHT / SPACE / X",12,8,12,"#ffffff")
     end
 }

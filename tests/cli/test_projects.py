@@ -122,6 +122,16 @@ class ProjectTests(unittest.TestCase):
             with self.subTest(content=content), self.assertRaises(Problem):
                 read_object(path)
 
+    def test_sprite_flash_range(self):
+        scene = read_object(self.scene)
+        scene["entities"].append({"id":"glint","sprite":{"flash":.5}})
+        write_json(self.scene, scene)
+        self.assertTrue(validate(self.game)["ok"])
+        for wrong in (-.01, 1.1, True, "1"):
+            scene["entities"][-1]["sprite"]["flash"] = wrong
+            write_json(self.scene, scene)
+            self.assertTrue(any(i["path"].endswith("/sprite/flash") for i in validate(self.game)["issues"]))
+
     def test_reports_bad_fields_and_multiple_graph_errors(self):
         data = read_object(self.scene)
         data["camera3d"] = {"eye": [0, 1, 0], "target": [0, 1, 0], "near": -1}

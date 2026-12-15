@@ -52,6 +52,9 @@ def check(host, manifest, directory):
         for x,y,color in ((144,64,normal), (144,104,flipped), (216,64,blue), (216,104,flipped)):
             value = px(image, x+dx+.5, y)
             require(value == color, (x+dx,y,value,color))
+    flashes = [px(image,124,y) for y in (60,100,122)]
+    for actual, expected in zip(flashes, ((128,128,128),(136,144,152),(255,255,255))):
+        require(max(abs(a-b) for a,b in zip(actual,expected))<=1, ("RGB or opacity changed",actual,expected))
     sample("repeat")
     state = host.send({"op":"snapshot"})["final"]
     require(record["nearest"] == record["repeat"] and state["state"] == first["final"]["state"]
@@ -70,7 +73,7 @@ def check(host, manifest, directory):
     host.send({"op":"key","key":"SPACE","down":True},{"op":"step","frames":1})
     sample("restored")
     require(record["nearest"]==record["restored"], "Restored atlas differs")
-    return {"size":[w,h], "samples":256, "mixed":[r,g,b], "images":record}
+    return {"size":[w,h], "samples":256, "mixed":[r,g,b], "flashes":flashes, "images":record}
 
 
 def main():

@@ -147,16 +147,18 @@ void Input::clear() {
     sources_.clear(); keys_.clear(); buttons_.clear(); presses_.clear(); delta = Vec2(0); wheel = 0;
 }
 
-void UI::image(const std::string& file,Rect r,Color tint,float degrees,Rect uv) {
-    commands_.push_back({Command::Image,file,r,uv,tint,degrees});
+void UI::image(const std::string& file,Rect r,Color tint,float degrees,Rect uv,float flash) {
+    if (!(flash>=0 && flash<=1)) throw std::invalid_argument("image flash must be in [0,1]");
+    commands_.push_back({Command::Image,file,r,uv,tint,degrees,Align::Left,1,1,flash});
 }
 void UI::sprite(const std::string& file,Rect bounds,int frame,int columns,int rows,
-                bool flipX,Color tint,float degrees,bool flipY) {
+                bool flipX,Color tint,float degrees,bool flipY,float flash) {
     if (columns<1 || rows<1 || frame<0 || frame/columns>=rows)
         throw std::invalid_argument("sprite frame outside atlas grid");
     const float w=1.f/columns, h=1.f/rows;
     Rect uv{(frame%columns+int(flipX))*w,(frame/columns+int(flipY))*h,flipX?-w:w,flipY?-h:h};
-    commands_.push_back({Command::Image,file,bounds,uv,tint,degrees,Align::Left,columns,rows});
+    if (!(flash>=0 && flash<=1)) throw std::invalid_argument("sprite flash must be in [0,1]");
+    commands_.push_back({Command::Image,file,bounds,uv,tint,degrees,Align::Left,columns,rows,flash});
 }
 void UI::rect(Rect r,Color tint,float radius) {
     if (r.w>0 && r.h>0) commands_.push_back({Command::Box,{},r,{},tint,std::clamp(radius,0.f,.5f*std::min(r.w,r.h))});

@@ -131,7 +131,9 @@ class Check:
                 self.issue(where, "expected density > 0, friction >= 0 and restitution in [0, 1]")
         sprite = self.obj(path, obj, "sprite")
         self.fields(path + "/sprite", sprite, vectors={"size": 2, "anchor": 2}, flags="loop flipX flipY",
-                    numbers="fps time", colors="color")
+                    numbers="fps time flash", colors="color")
+        if number(sprite.get("flash")) and not 0<=sprite["flash"]<=1:
+            self.issue(path + "/sprite/flash", "flash must be in [0, 1]")
         if sprite.get("texture") != "" and "texture" in sprite:
             self.reference(path + "/sprite/texture", sprite["texture"])
         for key in ("first", "frame", "columns", "rows", "frames", "layer"):

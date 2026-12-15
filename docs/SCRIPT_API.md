@@ -93,6 +93,7 @@ end
 | `velocity` | 对应刚体的二维或三维速度数组 |
 | `color` | 精灵或网格写 `"#RRGGBB"` 或 `"#RRGGBBAA"`，读取为 0 到 1 的 RGBA 四维数组 |
 | `flipX`、`flipY`、`frame` | 精灵翻转布尔值、从 0 开始的有效帧号 |
+| `flash` | 精灵闪白强度 0～1，保留透明度，默认 0。[图集绘制](PLATFORM_2D.md#镜头动作与演出)也支持同一参数 |
 | `emissive` | 网格的自发光强度 |
 
 快照另含只读的 `id`、`parent`，并按组件提供 `texture`、`size`、`model`、`animation`。写入未知字段或不适用的组件会报错。
