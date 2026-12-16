@@ -36,11 +36,16 @@ def session_registry() -> Path:
     return home() / ".ifscape-sessions"
 
 
-def absolute(path) -> Path:
+def absolute(path, *, rules=None) -> Path:
     value = str(path)
     if not value.strip() or "\0" in value:
         raise Problem("invalid_path", "Choose a non-empty directory.")
-    return Path(value).expanduser().resolve()
+    # resolve() may enter a junction before a later comparison. In a scoped
+    # installation check exclusions first, including stale path overrides.
+    if rules is None:
+        from .workspace import policy
+        rules = policy()
+    return rules.guard(value) if rules.exclude else Path(value).expanduser().resolve()
 
 
 def overlap(a, b):
@@ -69,6 +74,8 @@ def _config():
 
 
 def resolve(config=None):
+    from .workspace import policy
+    rules = policy()
     explicit = (config or _config())["paths"]
     base = home()
     # TMPDIR is an explicit task-scoped override on Windows. Never change global settings.
@@ -86,7 +93,7 @@ def resolve(config=None):
             value = temp or paths["cache"] / "temp"
         else:
             value = default[key]
-        paths[key] = absolute(value)
+        paths[key] = absolute(value, rules=rules)
     return paths
 
 
@@ -377,7 +384,7 @@ def open_path(key, *, active=None, revision=None):
             raise Problem("stale_settings", "Refresh settings before opening.", current=config["revision"])
         path = resolve(config)[key]
     else:
-        path = active
+        path = absolute(active)
     path.mkdir(parents=True, exist_ok=True)
     os.startfile(path, "explore")
     return {"directory": str(path)}

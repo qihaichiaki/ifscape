@@ -1,0 +1,15 @@
+{
+  "name": "main",
+  "camera3d": {"eye": [4.8, 3.8, 7.2], "target": [0, 0.85, 0], "fov": 41},
+  "environment": {
+    "sky": "#5284aa", "horizon": "#cbdedc", "ground": "#7898a0",
+    "ambient": "#a6c1dc", "sun": "#fff1d2", "direction": [-0.45, 1, 0.6],
+    "shadowSize": 12, "shadows": true
+  },
+  "entities": [
+    {"id": "ground", "position": [0, -0.15, 0], "scale": [8, 0.3, 8],
+     "mesh": {"model": "@cube", "color": "#557584", "roughness": 0.85}},
+    {"id": "cube", "position": [0, 0.9, 0], "scale": [1.8, 1.8, 1.8],
+     "mesh": {"model": "@cube", "color": "#7de2bb", "roughness": 0.56}}
+  ]
+}

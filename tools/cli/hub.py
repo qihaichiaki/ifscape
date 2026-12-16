@@ -1,0 +1,200 @@
+"""Project selection shared by Ifscape Hub and its local CLI.
+
+The workspace index is a read-only snapshot. Only explicit opens and creates
+reach the short local history, which is never a source of project metadata.
+"""
+from __future__ import annotations
+
+import argparse
+import base64
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+from . import locations, workspace
+from .project import (ROOT, VERSION, Problem, Project, check_folder_name, new_project,
+                      projects, read_object)
+
+TEMPLATES = ("basic2d", "basic3d", "2d", "3d", "lua", "platformer")
+
+
+def register(command):
+    hub = command("hub", "Find workspaces, inspect storage and manage the local project list")
+    actions = hub.add_subparsers(dest="action", required=True)
+
+    def add(action, help):
+        parser = actions.add_parser(action, help=help, description=help, allow_abbrev=False)
+        parser.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+        return parser
+
+    for kind, label in (("list", "Read the workspace without measuring disk usage"),
+                        ("space", "Measure each file once and explain storage ownership")):
+        p = add(kind, label)
+        p.add_argument("--project", help="filter by project id, copy id or full path")
+        p.add_argument("--root", help="one-time workspace selection, retaining local exclusions")
+    add("settings", "Show Hub scope, installation and paths, without scanning")
+    library_path = add("set-library", "Set the default parent for new projects, without moving any files")
+    library_path.add_argument("path")
+    library_path.add_argument("--revision", required=True, type=int)
+    add("library", "Dashboard including recent projects and bundled examples")
+    add("cover", "Read the optional PNG of a selected project").add_argument("path")
+    create = add("create", "Create one project and add it to recent projects")
+    create.add_argument("title", help="display name and new folder name, including Unicode")
+    create.add_argument("--parent", help="existing or new parent folder, defaults to the game library")
+    create.add_argument("--template", choices=TEMPLATES, default="basic2d")
+    create.add_argument("--id", help="optional explicit internal id")
+    add("remember", "Validate project identity and add its current path to recents").add_argument("path")
+    add("forget", "Remove a recent location only; leave every file intact").add_argument("path")
+
+
+def _games():
+    return workspace.guard(locations._config()["paths"].get("games", ROOT / "games"))
+
+
+def settings(*, diagnose=True):
+    main = locations.home()
+    receipt = main / "package.json"
+    runtime = read_object(receipt) if receipt.is_file() else {}
+    result = {**workspace.scope(), "library": str(_games()), "home": str(main),
+              "version": VERSION, "revision": runtime.get("revision"),
+              "settingsRevision": locations._config()["revision"],
+              "python": sys.version.split()[0], "emsdk": runtime.get("emsdk")}
+    if diagnose:
+        from tools import toolchain
+        try:
+            env, _ = toolchain.environment("web")
+            result["tools"] = {key: shutil.which(key, path=env["PATH"]) for key in ("cmake", "ninja")}
+            result["tools"]["web"] = env["EMSDK"]
+            result["emsdk"] = result["emsdk"] or toolchain.SDK_VERSION
+        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+            result["tools"] = {"error": str(exc)}
+    return result
+
+
+def _history():
+    return workspace.guard(locations.location("studio") / "hub" / "recent.json")
+
+
+def _recent(path):
+    paths = read_object(path).get("paths") if path.is_file() else []
+    if not isinstance(paths, list) or not all(isinstance(p, str) and Path(p).is_absolute() for p in paths):
+        raise Problem("invalid_history", "最近工程记录格式不正确。请检查本机文件后重试。", file=str(path))
+    policy = workspace.policy()
+    visible = []
+    for value in paths[:32]:
+        try:
+            folder = policy.guard(value)
+        except (OSError, Problem):
+            continue
+        if folder not in visible:
+            visible.append(folder)
+    return visible
+
+
+def _record(folder, *, remove=False):
+    path = _history()
+    with locations.lock(path.with_suffix(".lock")):
+        items = [p for p in _recent(path) if p != folder]
+        if not remove:
+            items.insert(0, folder)
+        locations.atomic_json(path, {"schema": "ifscape.recent/1", "paths": list(map(str, items[:32]))})
+
+
+def _remember(row):
+    # The project already exists, even if a locked personal history cannot be updated.
+    try:
+        _record(Path(row["path"]))
+    except (Problem, OSError) as exc:
+        row["warning"] = f"工程已保留，最近列表未写入。{exc}"
+    return row
+
+
+def _row(game):
+    path = game.path
+    info = {"id": game.id, "copy": game.copy_id, "title": game.game.get("title") or path.name,
+            "path": str(path), "scene": game.game.get("scene")}
+    try:
+        cover = workspace.guard(path / "cover.png")
+        if cover.is_file() and cover.stat().st_size <= 16 * 1024 * 1024:
+            info["cover"] = str(cover)
+    except (OSError, Problem):
+        pass
+    return info
+
+
+def _cover(folder):
+    # A selection can outlive the scan that discovered it. Don't let the
+    # desktop reopen a cached file path after a policy or junction change.
+    project = Project.load(str(workspace.guard(folder)))
+    file = workspace.guard(project.path / "cover.png")
+    with file.open("rb") as stream:
+        if stream.read(8) != b"\x89PNG\r\n\x1a\n":
+            raise Problem("invalid_cover", "工程封面需要使用 PNG。")
+        stream.seek(0)
+        data = stream.read(16 * 1024 * 1024 + 1)
+    if len(data) > 16 * 1024 * 1024:
+        raise Problem("large_cover", "工程封面超过 16 MiB。")
+    return {"png": base64.b64encode(data).decode("ascii")}
+
+
+def library():
+    data = settings(diagnose=False)
+    issues = []
+    try:
+        snap = workspace.scan()
+        issues.extend(snap["issues"])
+        data["elapsedMs"] = snap["elapsedMs"]
+    except (OSError, Problem) as exc:
+        issues.append({"message": str(exc), "path": data["root"]})
+        snap = {"games": []}
+    indexed = {Path(g["path"]): g for g in snap["games"]}
+    try:
+        recent = _recent(_history())
+    except (OSError, Problem) as exc:
+        recent = []
+        issues.append({"message": str(exc)})
+    # An explicit open may be outside the workspace. Never add such rows to
+    # statistics. Re-read every descriptor and reapply current exclusions.
+    for folder in recent:
+        if folder not in indexed:
+            try:
+                indexed[folder] = _row(Project.load(str(folder)))
+            except (OSError, Problem) as exc:
+                if isinstance(exc, Problem) and exc.code in ("excluded", "linked_path"):
+                    continue
+                indexed[folder] = {"title": folder.name, "path": str(folder), "error": str(exc)}
+    for item in projects()["games"]:
+        path = Path(item["path"])
+        if path not in indexed:
+            indexed[path] = item if "error" in item else _row(Project.load(str(path)))
+    for folder, row in indexed.items():
+        row["sample"] = folder.parent == ROOT / "games"
+        row["recent"] = recent.index(folder) + 1 if folder in recent else None
+    data.update(games=sorted(indexed.values(), key=lambda row: (row["recent"] or 33, row["path"].casefold())),
+                issues=issues)
+    return data
+
+
+def dispatch(args):
+    if args.action == "settings":
+        return settings()
+    if args.action == "set-library":
+        path = workspace.guard(args.path)
+        locations.protect_generated(path)
+        return locations.change("games", str(path), revision=args.revision)
+    if args.action == "library":
+        return library()
+    if args.action == "cover":
+        return _cover(args.path)
+    if args.action in ("list", "space"):
+        return workspace.scan(root=args.root, project=args.project, space=args.action == "space")
+    if args.action == "create":
+        title = check_folder_name(args.title)
+        parent = workspace.guard(args.parent) if args.parent is not None else _games()
+        return _remember(new_project(str(parent / title), args.template, args.id, title, auto_id=args.id is None))
+    if args.action == "remember":
+        return _remember(_row(Project.load(str(workspace.guard(args.path)))))
+    folder = workspace.guard(args.path)
+    _record(folder, remove=True)
+    return {"path": str(folder), "removedFromRecent": True}

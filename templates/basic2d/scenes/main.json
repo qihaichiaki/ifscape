@@ -1,0 +1,12 @@
+{
+  "name": "main",
+  "camera2d": {"center": [640, 360], "zoom": 1},
+  "entities": [
+    {"id": "background", "position": [640, 360, 0],
+     "sprite": {"size": [1280, 720], "layer": -2, "color": "#162c42"}},
+    {"id": "ground", "position": [640, 480, 0],
+     "sprite": {"size": [480, 16], "layer": -1, "color": "#456276"}},
+    {"id": "tile", "position": [640, 360, 0], "rotation": [0, 0, 45],
+     "sprite": {"size": [116, 116], "color": "#81e6c5"}}
+  ]
+}

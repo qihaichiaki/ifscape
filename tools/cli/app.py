@@ -42,20 +42,25 @@ def parser():
     live.register(command)
     art.register(command)
     compare.register(command)
-    from . import feedback, studio
+    from . import feedback, studio, hub, sessions
     feedback.register(command)
     studio.register(command)
+    hub.register(command)
+    sessions.register(command)
     preview = command("serve", "Preview a packaged static site locally without building")
     preview.add_argument("directory", nargs="?", default=None,
                          help="folder containing index.html (default: Web collection)")
     preview.add_argument("--no-open", action="store_true", help="print the URL without launching a browser")
+    preview.add_argument("--persistent", action="store_true", help="keep hosting the original static files until Ctrl+C")
     preview.add_argument("--port", type=_integer(0, 65535), default=8174, help="loopback port, 0 chooses a free port")
     preview.add_argument("--serve-seconds", type=_integer(1), help="stop hosting after N seconds")
     command("list", "List games in the engine checkout")
     new = command("new", "Create a standalone game in games/<id> or at an explicit path")
     new.add_argument("target", help="id, ./relative/path or absolute path to a new directory")
-    new.add_argument("--template", choices=("2d", "3d", "lua", "platformer"), default="2d")
-    new.add_argument("--id", help="override the game id derived from the folder name")
+    new.add_argument("--template", choices=hub.TEMPLATES, default="2d")
+    ids = new.add_mutually_exclusive_group()
+    ids.add_argument("--id", help="choose a specific internal game id")
+    ids.add_argument("--auto-id", action="store_true", help="allocate a short independent save id, even for a valid folder id")
     new.add_argument("--title", help="game title, including Unicode")
     descriptions = {
         "validate": "Validate files, assets, scenes, references and scripts without running game code",
@@ -111,6 +116,7 @@ def parser():
             sub.add_argument("--record", metavar="NEW.json", help="Record interactive Windows game inputs with isolated saves")
             sub.add_argument("--detach", action="store_true", help="launch the interactive Windows game and return its pid")
             sub.add_argument("--no-open", action="store_true", help="serve Web locally without opening a browser")
+            sub.add_argument("--persistent", action="store_true", help="keep serving original Web files until Ctrl+C")
             sub.add_argument("--port", type=_integer(0, 65535), default=0, help="Web loopback port, 0 chooses a free port")
             sub.add_argument("--serve-seconds", type=_integer(1), help="stop interactive Web hosting after N seconds")
         if name == "inspect":
@@ -170,8 +176,9 @@ def main(argv=None):
 
     try:
         args = parser().parse_args(argv)
-        if args.command == "paths":
-            result = locations.dispatch(args)
+        if args.command in ("paths", "hub"):
+            from . import hub
+            result = (locations if args.command == "paths" else hub).dispatch(args)
             emit(result)
             return 0 if result.get("ok", True) else 1
         path = str(scratch_dir())
@@ -179,6 +186,9 @@ def main(argv=None):
         if args.command == "studio":
             from . import studio
             result = studio.dispatch(args, emit)
+        elif args.command == "session":
+            from . import sessions
+            result = sessions.dispatch(args)
         elif args.command == "live":
             result = live.control(args)
         elif args.command == "asset":

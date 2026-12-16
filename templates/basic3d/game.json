@@ -1,0 +1,8 @@
+{
+  "id": "basic3d",
+  "title": "3D 基础场景",
+  "width": 1280, "height": 720, "seed": 1,
+  "scene": "scenes/main.json",
+  "script": "assets/scripts/main.lua",
+  "config": {}
+}

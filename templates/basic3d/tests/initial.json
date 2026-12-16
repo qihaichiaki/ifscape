@@ -1,0 +1,7 @@
+{
+  "steps": [
+    {"op": "advance", "frames": 60},
+    {"op": "assert", "path": "/state/phase", "eq": "ready"},
+    {"op": "assert", "path": "/frame", "eq": 60}
+  ]
+}

@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+from bisect import bisect_right
 import hashlib
 import json
 import math
 import os
 from pathlib import Path
 import re
+import secrets
+import tempfile
 from dataclasses import dataclass
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -93,6 +96,54 @@ def check_id(name: str) -> str:
     return name
 
 
+def check_folder_name(value: str) -> str:
+    """The Hub title is a single portable directory name, never a path."""
+    if (not value.strip() or value != value.strip() or value.endswith(".")
+            or re.search(r'[<>:"/\\|?*\x00-\x1f]', value)
+            or re.fullmatch(r"(?i:con|prn|aux|nul|com[0-9¹²³]|lpt[0-9¹²³]|conin\$|conout\$)",
+                            value.split(".")[0].rstrip())
+            or len(value.encode("utf-16-le")) > 2 * 120):
+        raise Problem("invalid_name", "请输入 1 至 120 字符的工程名，避开设备名、路径符号、首尾空格和末尾句点。")
+    return value
+
+
+def _library():
+    from . import locations, workspace
+    return workspace.guard(locations._config()["paths"].get("games", ROOT / "games"))
+
+
+# GB2312's first-level characters are ordered by sound. Use their initials
+# only as a filename hint (polyphonic characters need not match pronunciation).
+_INITIALS = "abcdefghjklmnopqrstwxyz"
+_BOUNDARIES = tuple(c.encode("gb2312") for c in "啊芭擦搭蛾发噶哈击喀垃妈拿哦啪期然撒塌挖昔压匝")
+
+
+def _short_name(title: str) -> str:
+    def hint(c):
+        if c.isascii():
+            return c.lower() if c.isalnum() else " "
+        data = c.encode("gb2312", "ignore")
+        if _BOUNDARIES[0] <= data <= b"\xd7\xf9":
+            return _INITIALS[bisect_right(_BOUNDARIES, data) - 1]
+        return " "
+    return "_".join("".join(map(hint, title)).split())[:14].strip("_")
+
+
+def _descriptors(folder: Path):
+    """Listing via glob('*/game.json') would already follow links and exclusions."""
+    from .workspace import policy
+    rules = policy()
+    if not rules.guard(folder).is_dir():
+        return
+    for child in sorted(folder.iterdir()):
+        try:
+            file = rules.guard(child / "game.json")
+            if file.is_file():
+                yield file
+        except (OSError, Problem):
+            continue
+
+
 @dataclass(frozen=True)
 class Project:
     path: Path
@@ -104,15 +155,31 @@ class Project:
 
     @staticmethod
     def locate(arg: str | None) -> Path:
-        path = Path(arg or ".").expanduser()
-        if arg and ID.fullmatch(arg) and not (path / "game.json").is_file():
-            from .locations import location
-            path = ROOT / "games" / arg
-            if not (path / "game.json").is_file():
-                path = location("games") / arg
-        if path.name == "game.json" and path.is_file():
+        from .workspace import policy
+        rules = policy()
+        path = rules.guard(arg or ".")
+        if arg and ID.fullmatch(arg) and not rules.guard(path / "game.json").is_file():
+            path = rules.guard(ROOT / "games" / arg)
+            if not rules.guard(path / "game.json").is_file():
+                library = _library()
+                path = rules.guard(library / arg)
+                if not rules.guard(path / "game.json").is_file():
+                    # Hub folder names are human titles, not necessarily ids.
+                    matches = []
+                    for file in _descriptors(library):
+                        try:
+                            if read_object(file).get("id") == arg:
+                                matches.append(file.parent)
+                        except Problem:
+                            continue
+                    if len(matches) > 1:
+                        raise Problem("ambiguous_project", "同一 ID 有多个副本，请使用完整目录。", paths=list(map(str, matches)))
+                    if matches:
+                        path = matches[0]
+        if path.name.lower() == "game.json" and path.is_file():
             path = path.parent
-        return path.resolve()
+        rules.guard(path / "game.json")
+        return path
 
     @classmethod
     def load(cls, arg: str | None) -> Project:
@@ -134,28 +201,86 @@ class Project:
     def build_dir(self, platform: str, override: str | None, dev=False, release=False) -> Path:
         variant = platform + ("-dev" if dev else "-release" if release else "")
         from .locations import location
-        return (Path(override).expanduser() if override else location("build") / self.workspace / variant).resolve()
+        from .workspace import guard
+        return guard(override if override else location("build") / self.workspace / variant)
 
     def script(self, name: str) -> Path:
+        from .workspace import guard
         file = Path(name).expanduser()
         for path in (file, self.path / file, self.path / "tests" / file):
-            if path.is_file():
-                return path.resolve()
+            guarded = guard(path)
+            if guarded.is_file():
+                return guarded
         raise Problem("no_script", f"Replay script not found: {name}")
 
 
-def new_project(target: str, template: str, name: str | None, title: str | None) -> dict:
-    from .locations import location
-    dest = (location("games") / target if ID.fullmatch(target) else Path(target).expanduser()).absolute()
-    name = check_id(name if name is not None else dest.name)
+def _allocate_id(dest: Path, title: str, template: str) -> str:
+    """A short, file-safe stem for save directories and exported binaries."""
+    from . import workspace, locations
+    stem = _short_name(title)
+    if not stem or not stem[0].isalpha():
+        stem = {"basic2d": "scene2d", "basic3d": "scene3d", "2d": "stars", "3d": "lights",
+                "lua": "pulse", "platformer": "platform"}[template] + ("_" + stem if stem else "")
+    used = set()
+    for folder in {dest.parent, _library(), ROOT / "games"}:
+        for file in _descriptors(folder):
+            try:
+                used.add(check_id(read_object(file).get("id")))
+            except Problem:
+                continue
+    rules = workspace.policy()
+    if rules.root and rules.selected().is_dir():
+        used.update(row["id"] for row in workspace.scan()["games"])
+    saves = locations.location("saves")
+    for _ in range(24):
+        candidate = f"{stem}_{secrets.token_hex(3)}"
+        if candidate not in used and not workspace.guard(saves / candidate).exists():
+            return check_id(candidate)
+    raise Problem("id_conflict", "未能分配独立的存档 ID。请重试或显式指定 --id。")
+
+
+def new_project(target: str, template: str, name: str | None, title: str | None, *, auto_id=False) -> dict:
+    from . import workspace, locations
+    check_folder_name(Path(target).name)
+    dest = workspace.guard(_library() / target if ID.fullmatch(target) else target)
+    check_folder_name(dest.name)
     if title is not None and not title.strip():
         raise Problem("invalid_title", "The project title must not be empty.")
     if dest.exists() or dest.is_symlink():
-        raise Problem("exists", f"Choose a new project directory. Already exists: {dest}")
+        raise Problem("exists", "已存在同名文件夹或文件。请换名称或位置，或打开已有工程。", path=str(dest))
+    locations.protect_generated(dest)
+    if name is None and (auto_id or template in ("basic2d", "basic3d") or not ID.fullmatch(dest.name)):
+        title = title or dest.name
+        name = _allocate_id(dest, title, template)
+    name = check_id(name if name is not None else dest.name)
     source = ROOT / "templates" / template
     game = read_object(source / "game.json")
     game.update(id=name, title=title or name)
-    dest.mkdir(parents=True)
+    try:
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        # Windows rename is an atomic no-replace operation. A failed or
+        # competing writer never publishes a partial descriptor.
+        if os.name == "nt":
+            with tempfile.TemporaryDirectory(prefix=".ifscape-new-", dir=dest.parent) as tmp:
+                pending = Path(tmp) / "project"
+                _populate(pending, source, game)
+                workspace.guard(dest)
+                pending.rename(dest)
+        else:
+            _populate(dest, source, game)
+    except FileExistsError as exc:
+        if not dest.parent.is_dir():
+            raise Problem("create_failed", "父目录被文件占用，请选择其他位置。", path=str(dest.parent)) from exc
+        raise Problem("exists", "文件或文件夹已存在，请换名称或位置。", path=str(dest)) from exc
+    except OSError as exc:
+        raise Problem("create_failed", "无法写入工程。请检查父目录权限、路径长度和磁盘空间。", path=str(dest),
+                      reason=str(exc)) from exc
+    return {"project": name, "id": name, "copy": Project(dest, game).copy_id,
+            "path": str(dest), "template": template, "title": game["title"]}
+
+
+def _populate(dest, source, game):
+    dest.mkdir()
     (dest / "assets").mkdir()
     # Independent Git checkouts should preserve the exact scripts and JSON
     # seen by the player, including on machines with core.autocrlf=true.
@@ -167,21 +292,25 @@ def new_project(target: str, template: str, name: str | None, title: str | None)
         copy.parent.mkdir(parents=True, exist_ok=True)
         copy.write_bytes(file.read_bytes())
     write_json(dest / "game.json", game)
-    return {"project": name, "path": str(dest.resolve()), "template": template, "title": game["title"]}
 
 
 def projects() -> dict:
+    from .workspace import policy
     games = []
-    from .locations import location
-    folders = {ROOT / "games", location("games")}
-    for file in sorted(file for folder in folders for file in folder.glob("*/game.json")):
+    rules = policy()
+    folders = {ROOT / "games", _library()}
+    for file in sorted(file for folder in folders for file in _descriptors(folder)):
         try:
             project = Project.load(str(file))
+            tests = rules.guard(project.path / "tests")
             games.append({
                 "id": project.id, "title": project.game.get("title"), "scene": project.game.get("scene"),
-                "path": str(project.path), "copy": project.copy_id, "tests": [p.name for p in sorted((project.path / "tests").glob("*.json"))],
+                "path": str(project.path), "copy": project.copy_id,
+                "tests": [p.name for p in sorted(tests.glob("*.json")) if not rules.excluded(p)],
             })
         except Problem as exc:
+            if exc.code in ("excluded", "linked_path"):
+                continue
             games.append({"path": str(file.parent), "error": str(exc)})
     return {"games": games}
 
