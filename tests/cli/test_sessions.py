@@ -157,6 +157,30 @@ class SessionTests(unittest.TestCase):
             write_json(file, record)
         self.assertEqual(self.cli("list", "--id", sid)["sessions"][0]["state"], "waiting")
 
+    def test_copied_installation_cannot_resume_or_control_original(self):
+        original = self.start()["session"]
+        sid = original["id"]
+        clone = self.home / "另一套安装"
+        source = self.home / ".ifscape-sessions" / "web" / (sid + ".json")
+        copied = clone / source.relative_to(self.home)
+        copied.parent.mkdir(parents=True)
+        shutil.copyfile(source, copied)
+        with patch.dict(os.environ, {"IFSCAPE_HOME": str(clone)}):
+            notice, = self.cli("list")["sessions"]
+            self.assertEqual(set(notice), {"id", "state", "reason", "title"})
+            self.assertEqual((notice["state"], notice["reason"]), ("unknown", "foreign_install"))
+            self.assertFalse(self.cli("list", "--active")["sessions"])
+            self.assertFalse(self.cli("list", "--project", "sample")["sessions"])
+            self.cli("stop", sid, "--owner", "qa", "--revision", "1", failure="foreign_install")
+            self.cli("transfer", sid, "--owner", "qa", "--revision", "1", "--to", "hub", failure="foreign_install")
+            self.start(port=original["port"], failure="port_unavailable")
+            other = self.start()["session"]
+            self.assertNotEqual(other["id"], sid)
+            self.cli("stop", other["id"], "--owner", "qa", "--revision", "1")
+            self.owned.pop(other["id"])
+        self.assertEqual(copied.read_bytes(), source.read_bytes())
+        self.assertEqual(self.cli("list", "--active")["sessions"][0]["id"], sid)
+
     def test_browser_cannot_control_or_read_private_files(self):
         (self.site / "userdata").mkdir()
         (self.site / "userdata" / "save.json").write_bytes(b"private")
@@ -293,5 +317,24 @@ class SessionTests(unittest.TestCase):
                                 input=json.dumps(spec).encode() + b"\n", capture_output=True, timeout=8)
         row = json.loads(result.stdout)["session"]
         self.assertEqual(self.cli("list", "--id", row["id"])["sessions"][0]["reason"], "cancelled")
+        with socket.socket() as check:
+            check.bind(("127.0.0.1", row["port"]))
+
+    def test_open_startup_pipe_cannot_delay_expiry_or_handoff_an_unconfirmed_host(self):
+        spec = sessions._selection(argparse.Namespace(project=self.project, site=None, port=0))
+        spec.update(id="b" * 32, owner="pending", mode="test",
+                    firstPageSeconds=30, graceSeconds=1, testSeconds=2)
+        # A stalled launcher keeps its pipe open. Do not grant a transfer that
+        # would immediately be lost when the launch is cancelled.
+        with subprocess.Popen([sys.executable, "-B", "-S", "-m", "tools.cli.sessions"], cwd=ROOT,
+                              stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as worker:
+            worker.stdin.write(json.dumps(spec).encode() + b"\n")
+            worker.stdin.flush()
+            row = json.loads(worker.stdout.readline())["session"]
+            self.cli("transfer", row["id"], "--owner", "pending", "--revision", "1", "--to", "hub",
+                     failure="starting")
+            self.assertEqual(worker.wait(timeout=5), 0)
+        ended, = self.cli("list", "--id", row["id"])["sessions"]
+        self.assertEqual((ended["state"], ended["reason"], ended["owner"]), ("exited", "cancelled", "pending"))
         with socket.socket() as check:
             check.bind(("127.0.0.1", row["port"]))

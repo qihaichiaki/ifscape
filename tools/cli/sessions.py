@@ -174,6 +174,7 @@ class _Instance:
         if not _ID.fullmatch(spec["id"]):
             raise Problem("invalid_session", "请通过 session start 启动试玩。")
         self.file = _registry() / (spec["id"] + ".json")
+        self.confirmed = False
         self.lease = PageLease(spec["mode"], spec["firstPageSeconds"], spec["graceSeconds"], spec["testSeconds"])
         home = locations.home()
         receipt = workspace.guard(home / "package.json")
@@ -213,6 +214,8 @@ class _Instance:
                     _owner(record, request)
                     if self.lease.reason and action != "stop":
                         raise Problem("stopping", "试玩正在收尾，请等待端口释放后重试。")
+                    if not self.confirmed and action != "stop":
+                        raise Problem("starting", "启动尚未确认，请稍后刷新会话再试。")
                     if action == "stop":
                         self.lease.stop()
                     elif action == "transfer":
@@ -249,6 +252,32 @@ class _Instance:
         body = _encode({**reply, "nonce": request["nonce"]})
         return body, _proof(record["key"], body)
 
+    def _wait_for_launcher(self):
+        # A suspended launcher can keep its pipe open without sending an ACK.
+        # Never let it block the first-page timer, test limit or an explicit stop.
+        lease = self.lease
+        reply = None
+
+        def receive():
+            nonlocal reply
+            try:
+                # Only the initial spec uses buffered stdin. The launcher sends
+                # this fixed-size ACK after receiving the ready response.
+                data = os.read(sys.stdin.fileno(), 6)
+            except OSError:
+                data = b""
+            with lease.changed:
+                reply = data
+                lease.changed.notify_all()
+
+        with lease.changed:
+            until = min(time.monotonic() + 5, lease.first_until, lease.deadline or float("inf"))
+            threading.Thread(target=receive, daemon=True).start()
+            lease.changed.wait_for(lambda: reply is not None or lease.reason, timeout=until - time.monotonic())
+            self.confirmed = reply == b"start\n"
+            if not self.confirmed:
+                lease.stop("cancelled")
+
     def run(self):
         files = _payload(self.record)
         with preview(self.record["site"], self.record["requestedPort"], self.lease,
@@ -260,10 +289,7 @@ class _Instance:
             self.save()
             try:
                 _reply({"session": {**_public(self.record), **self.lease.snapshot()}})
-                # A launcher cancelled before acknowledging readiness must never
-                # leave a detached service, including a persistent one.
-                if sys.stdin.buffer.readline() != b"start\n":
-                    self.lease.stop("cancelled")
+                self._wait_for_launcher()
                 self.lease.wait()
             except (KeyboardInterrupt, OSError):
                 self.lease.stop("cancelled")
@@ -300,9 +326,18 @@ def _send(record, op="state", **fields):
 
 def _load(path, policy):
     record = read_object(policy.guard(path))
-    for name in ("path", "site", "manifest", "engineHome"):
+    fields = ("path", "site", "manifest", "engineHome")
+    for name in fields:
         if not Path(record[name]).is_absolute():
             raise ValueError()
+    if Path(record["engineHome"]) != locations.home():
+        # A copied installation can include the original registry and its
+        # private credentials. Do not probe that installation or its listener.
+        if any(policy.excluded(Path(record[name])) for name in fields):
+            raise Problem("excluded", "此位置已从工作区排除。")
+        return {"id": path.stem, "state": "unknown", "reason": "foreign_install",
+                "title": "来自其他安装位置的试玩登记"}
+    for name in fields:
         (policy.guard if name == "engineHome" else policy.guard_project)(record[name])
     if (record.get("id") != path.stem or record.get("state") not in _ACTIVE | {"stopping", "exited"} or
             any(not isinstance(record.get(k), str) for k in
@@ -370,6 +405,9 @@ def _list(args):
 
 def _operate(args):
     record = next(_records(args.id), None)
+    if record and record.get("reason") == "foreign_install":
+        raise Problem("foreign_install", "这条登记来自其他安装位置，当前工作包不能操作该试玩。",
+                      remedy="请原负责人在启动时的工作包位置核对并停止或移交。")
     if not record or "pid" not in record:
         raise Problem("no_session", "未找到可核对的会话，请刷新列表并检查当前工作包。")
     request = {"owner": args.owner, "revision": args.revision}
