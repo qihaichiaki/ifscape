@@ -1,0 +1,148 @@
+"""Local Hub scope. Check lexical exclusions *before* probing or resolving paths."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from functools import cached_property
+import os
+from pathlib import Path
+import re
+import stat
+
+from . import locations
+from .project import ROOT, Problem, parse_object
+
+
+def _absolute(value, *, local_setting=False):
+    if not isinstance(value, (str, os.PathLike)) or not str(value).strip() or "\0" in str(value):
+        raise Problem("invalid_path", "请选择有效的文件或文件夹。")
+    path = Path(value).expanduser()
+    if local_setting and not path.is_absolute():
+        raise Problem("workspace_config", "工作区设置中的目录须使用绝对路径。")
+    # resolve()/realpath() would already have followed junctions or entered
+    # an excluded child here. GetFullPathName / normpath are lexical only.
+    return Path(os.path.abspath(path))
+
+
+def _alias(path):
+    if os.name != "nt":
+        return False
+    # A DOS short name or a device/UNC namespace could otherwise bypass an
+    # exclusion before we have an opportunity to inspect a directory entry.
+    if (path.drive.startswith("\\\\") or
+            any(part.endswith((" ", ".")) or ":" in part or re.search(r"~\d+(?:\.[^.]*)?$", part)
+                for part in path.parts[1:])):
+        return True
+    # A SUBST drive is not marked as a junction. Query the DOS namespace
+    # rather than opening its root, which could itself be an excluded child.
+    import ctypes
+    target = ctypes.create_unicode_buffer(4096)
+    if ctypes.windll.kernel32.QueryDosDeviceW(path.drive, target, len(target)):
+        return target.value.lower().startswith(("\\??\\", "\\device\\mup\\", "\\device\\lanmanredirector\\"))
+    return False
+
+
+def redirected(info):
+    return (stat.S_ISLNK(info.st_mode) or
+            bool(getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT) or
+            (stat.S_ISREG(info.st_mode) and info.st_nlink > 1))
+
+
+def _unlinked(path):
+    for part in (*reversed(path.parents), path):
+        try:
+            info = part.lstat()
+        except (FileNotFoundError, NotADirectoryError):
+            break  # new project or missing entry, no descendants to inspect
+        if redirected(info):
+            raise Problem("linked_path", "请直接选择原目录，不经过链接、联接或重定向。")
+    return path
+
+
+@dataclass
+class Policy:
+    file: Path
+    root: Path | None
+    exclude: tuple[Path, ...]
+    materials: tuple[Path, ...]
+    ports: dict[Path, int]
+    sites: dict[Path, Path]
+
+    @cached_property
+    def _prefixes(self):
+        # Include a separator so "old" cannot accidentally hide "old-backup".
+        # Avoid allocating every Path.parent of every file in an SDK.
+        return tuple(os.path.normcase(str(p)).rstrip(os.sep) + os.sep for p in self.exclude)
+
+    def excluded(self, path):
+        return bool(self.exclude) and (os.path.normcase(str(path)) + os.sep).startswith(self._prefixes)
+
+    def guard(self, value):
+        path = _absolute(value)
+        if self.excluded(path):
+            raise Problem("excluded", "此位置已从工作区排除。请选择其他目录。")
+        if self.exclude and _alias(path):
+            raise Problem("linked_path", "请使用本机完整路径，避开别名、短路径或网络映射。")
+        return _unlinked(path)
+
+    def selected(self, root=None):
+        if root is None:
+            root = self.root or locations._config()["paths"].get("games", ROOT / "games")
+        return self.guard(root)
+
+
+def policy() -> Policy:
+    """One immutable choice of scope per scan. Never revive stale cached entries."""
+    override = os.environ.get("IFSCAPE_HUB_CONFIG")
+    path = _unlinked(_absolute(override, local_setting=True) if override is not None
+                     else locations.home() / "userdata/hub/workspace.json")
+    if override is None and not path.exists():
+        return Policy(path, None, (), (), {}, {})
+
+    def setting(raw):
+        value = _absolute(raw, local_setting=True)
+        if _alias(value):
+            raise Problem("workspace_config", "工作区设置须使用本机完整路径。")
+        return value
+
+    try:
+        doc = parse_object(path.read_text(encoding="utf-8-sig"), str(path))
+        if (not isinstance(doc.get("exclude"), list) or not isinstance(doc.get("materials", []), list)
+                or not isinstance(doc.get("ports", {}), dict) or not isinstance(doc.get("sites", {}), dict)
+                or any(type(port) is not int or not 1 <= port <= 65535 for port in doc.get("ports", {}).values())):
+            raise ValueError("invalid local policy")
+        return Policy(path, setting(doc["root"]), tuple(map(setting, doc["exclude"])),
+                      tuple(map(setting, doc.get("materials", []))),
+                      {setting(p): port for p, port in doc.get("ports", {}).items()},
+                      {setting(p): setting(site) for p, site in doc.get("sites", {}).items()})
+    except (OSError, Problem, ValueError, KeyError) as exc:
+        # Never silently fall back to an unrestricted scan after a bad edit.
+        raise Problem("workspace_config", "工作区设置无法读取。请修复 root、exclude 和路径设置后重试。",
+                      file=str(path)) from exc
+
+
+def guard(path) -> Path:
+    return policy().guard(path)
+
+
+def scope():
+    settings = policy()
+    return {"config": str(settings.file), "root": str(settings.selected()), "configured": settings.root is not None}
+
+
+def scan(*, space=False, project=None, root=None):
+    from .inventory import Inventory
+    settings = policy()
+    return Inventory(settings, settings.selected(root)).result(space, project)
+
+
+def playable(path):
+    """Re-read the selected copy and its eligible exports, never the whole SDK."""
+    settings = policy()
+    folder = settings.guard(path)
+    if folder.name.lower() == "game.json":
+        folder = folder.parent
+    settings.guard(folder / "game.json")
+    from .inventory import Inventory
+    result = Inventory(settings, folder).result(False, str(folder))
+    return result["games"][0]
