@@ -374,6 +374,51 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(scope()["root"], str(self.root))
             self.assertEqual(scope()["config"], str(self.rule))
 
+    def test_process_override_can_add_exclusions_but_cannot_clear_installed_ones(self):
+        old = game(self.root / "installed")
+        other = game(self.root / "additional")
+        visible = game(self.root / "visible")
+        self.configure(exclude=[str(old)], ports={str(visible): 12000})
+        override = self.temp / "scope.json"
+        put(override, {"root": str(self.root), "exclude": [str(other)], "ports": {str(visible): 12001}})
+        with patch.dict(os.environ, IFSCAPE_HUB_CONFIG=str(override)):
+            self.assertEqual(policy().exclude, (old, other))
+            self.assertEqual(policy().ports, {visible: 12001})
+            self.assertEqual(scope()["config"], str(override))
+            self.assertEqual([row["path"] for row in scan(space=True)["games"]], [str(visible)])
+            self.assertEqual(policy(config=override).exclude, (other,))  # package only selected paths
+            for root in (old, other):
+                with self.assertRaises(Problem) as fail:
+                    guard_project(root / "game.json")
+                self.assertEqual(fail.exception.code, "excluded")
+            put(self.rule, b"{")
+            with patch("os.scandir", side_effect=AssertionError), self.assertRaises(Problem) as fail:
+                scan()
+            self.assertEqual(fail.exception.code, "workspace_config")
+            self.rule.unlink()
+            self.assertEqual(policy().exclude, (other,))
+            put(override, b"{")
+            with self.assertRaises(Problem) as fail:
+                policy()
+            self.assertEqual(fail.exception.code, "workspace_config")
+
+    def test_override_location_checked_before_lstat_or_read(self):
+        hidden = self.root / "off-limits"
+        self.configure(exclude=[str(hidden)])
+        override = hidden / "workspace.json"
+        original = Path.lstat
+
+        def check(path):
+            self.assertFalse(path.is_relative_to(hidden))
+            return original(path)
+
+        with patch.dict(os.environ, IFSCAPE_HUB_CONFIG=str(override)), patch.object(Path, "lstat", check):
+            for options in ({}, {"config": override}):
+                with self.assertRaises(Problem) as fail:
+                    policy(**options)
+                self.assertEqual(fail.exception.code, "excluded")
+                self.assertNotIn(str(hidden), str(fail.exception))
+
     def test_sdk_overlap_distinguishes_matched_cache_from_other_members(self):
         left, right = (install(self.root / name) for name in ("left", "right"))
         sdk = Path("Engine/.tools/emsdk-1")

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import cached_property
 import os
 from pathlib import Path
@@ -115,14 +115,7 @@ class Policy:
         return path
 
 
-def policy(*, config=None) -> Policy:
-    """One immutable choice of scope per scan. Never revive stale cached entries."""
-    override = config if config is not None else os.environ.get("IFSCAPE_HUB_CONFIG")
-    path = _unlinked(_absolute(override, local_setting=True) if override is not None
-                     else locations.home() / "userdata/hub/workspace.json")
-    if override is None and not path.exists():
-        return Policy(path, None, (), (), {}, {})
-
+def _read_policy(path):
     def setting(raw):
         value = _absolute(raw, local_setting=True)
         if _alias(value):
@@ -143,6 +136,25 @@ def policy(*, config=None) -> Policy:
         # Never silently fall back to an unrestricted scan after a bad edit.
         raise Problem("workspace_config", "工作区设置无法读取。请修复 root、exclude 和路径设置后重试。",
                       file=str(path)) from exc
+
+
+def policy(*, config=None) -> Policy:
+    """The local install's exclusions remain a floor for process overrides."""
+    local = _unlinked(locations.home() / "userdata/hub/workspace.json")
+    installed = _read_policy(local) if local.exists() else Policy(local, None, (), (), {}, {})
+    override = config if config is not None else os.environ.get("IFSCAPE_HUB_CONFIG")
+    if override is None:
+        return installed
+    # An override in an excluded subtree must fail before even an lstat there.
+    path = installed.guard(_absolute(override, local_setting=True))
+    if path == local and installed.root is not None:
+        return installed
+    requested = _read_policy(path)
+    if config is not None:
+        # The packager explicitly selects a file to copy. Do not export the
+        # developer checkout's machine-local paths to another installation.
+        return requested
+    return replace(requested, exclude=tuple(dict.fromkeys((*installed.exclude, *requested.exclude))))
 
 
 def guard(path) -> Path:
