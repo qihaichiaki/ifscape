@@ -60,7 +60,8 @@ python ifscape.py test "D:\games\灯塔 01" --platform web --json
 | `live` | 启动、查询、单步控制或关闭同一 Windows 开发会话，详见 [实时调试](LIVE.md) |
 | `asset` | `model` 检查 glTF / GLB，`unpack` 提取 GLB，`atlas` 合成带回放参数的精灵图集，详见 [美术指南](ASSETS.md) |
 | `compare` | 对比两份完整状态报告、同名快照、原始 JSON 或 RGB 截图。差异超出容差时返回 1 |
-| `serve` | 在本机预览解压后的静态站点。默认打开 Web 合集，可传带 `index.html` 的目录，加 `--port 0` 自动选择端口 |
+| `serve` | 在本机预览带 `index.html` 的目录，默认打开 Web 合集。随页面退出，固定托管加 `--persistent` |
+| `session` | 与 Hub 共用[网页试玩](SESSIONS.md)。按工程副本启动、查询、移交或停止，支持临时测试、人工试玩和常驻 |
 
 ## 构建与迭代
 
@@ -72,7 +73,8 @@ python ifscape.py test "D:\games\灯塔 01" --platform web --json
 - 普通日常目录共享 `build/.engine/<平台>/`。非默认目录和 `--clean` 建立独立缓存，便于对照。一次干净重建后该目录沿用自己的副本。相同平台并行验证请分配独立目录，避免同时更新同一套库。
 - `build --json` 的 `work` 记录本轮工作。`engine` 是共享引擎检查，仅在使用时出现。`targets` 给出目标对象数、库和链接产物。`resources` 给出复制、删除数量，字形重扫及图集生成情况，`dataPacked` 表示是否重写 Web 资源包。长文件列表仅列前 20 项。内部阶段计时不含 Python 启动和退出，完整计时见[复测方法](ITERATION.md)。
 - Web 资源调整后执行 `build <项目> -p web`，保持原 HTTP 服务器运行，在原页面调用 `await ifscape.refresh()`。只改 JSON、纹理或字形时无需重新链接 Wasm。修改网页外壳、程序或设计窗口尺寸后请刷新整个页面。
-- `run --platform web` 用可用端口启动本机 HTTP 并打开浏览器。加 `--no-open --port 8080` 可固定端口并自行打开页面。按 Ctrl+C 停止，或用 `--serve-seconds 30` 限时运行。
+- `run --platform web` 和 `serve` 在本机提供网页，`--no-open` 仅表示自行打开浏览器。默认等待首个页面 45 秒，最后一页离开 6 秒后退出。用 `--port 0` 选择临时端口，用 `--persistent` 原样托管到 Ctrl+C，或用 `--serve-seconds 30` 原样托管 30 秒。普通玩家包与磁盘文件保持原样。
+- 与 Hub 共用实例时，运行 `session start <工程目录> --mode test --owner qa01 --json`，再访问返回的 `session.url`。用 `session list --owner qa01 --json` 核对状态。移交、停止与端口冲突处理见[网页试玩](SESSIONS.md)。
 - Web 回放使用 Playwright 和本地 Chrome 或 Edge。可用进程环境变量 `IFSCAPE_BROWSER` 指定 Chromium 可执行文件。普通玩家打开静态 Web 包无需 Playwright。
 
 ## 把游玩过程变成回归用例
