@@ -540,6 +540,24 @@ class WorkspaceTests(unittest.TestCase):
         self.assertTrue(any("redirected project input" in issue["message"] for issue in result["issues"]))
         self.assertNotIn(shortcut.name, str(result))
 
+    def test_model_dependency_rejected_before_resolving_an_excluded_parent(self):
+        from tools.cli.validate import validate
+        project = game(self.root / "public")
+        hidden = game(self.root / "private-sample")
+        self.configure(exclude=[str(hidden)])
+        put(project / "assets/model.gltf", {"asset": {"version": "2.0"}, "buffers": [
+            {"byteLength": 1, "uri": "../../private-sample/game.json"}]})
+        original = Path.resolve
+
+        def checked(path, *args, **kwargs):
+            self.assertFalse(Path(os.path.abspath(path)).is_relative_to(hidden))
+            return original(path, *args, **kwargs)
+
+        with patch.object(Path, "resolve", checked):
+            report = validate(Project.load(str(project)))
+        self.assertIn("/buffers/0/uri", [issue["path"] for issue in report["issues"]])
+        self.assertNotIn(hidden.name, str(report))
+
     def test_override_location_checked_before_lstat_or_read(self):
         hidden = self.root / "off-limits"
         self.configure(exclude=[str(hidden)])

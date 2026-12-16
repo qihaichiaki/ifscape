@@ -10,6 +10,7 @@ import struct
 from urllib.parse import unquote
 
 from .project import Problem, parse_object, read_object
+from .workspace import guard
 
 
 def _metadata(file: Path) -> tuple[dict, int | None]:
@@ -54,12 +55,18 @@ def _resource_length(file: Path, assets: Path, uri: str) -> int:
     relative = unquote(uri, errors="strict")
     if relative.startswith("/") or any(c in relative for c in "\\:\0"):
         raise ValueError("expected a project-local relative path")
-    ref = file.parent / relative
-    target = ref.resolve()
+    # Resolve only after checking lexical containment and rejecting redirects.
+    ref = Path(os.path.abspath(file.parent / relative))
+    if not ref.is_relative_to(assets):
+        raise ValueError("dependency outside the asset directory")
+    try:
+        target = guard(ref).resolve()
+    except (OSError, Problem) as exc:
+        raise ValueError("inaccessible or redirected model dependency") from exc
     if not target.is_relative_to(assets) or not target.is_file():
         raise ValueError(f"missing or out-of-project dependency {uri!r}")
     # Windows can open a mismatched case that the Web package cannot resolve.
-    if Path(os.path.abspath(ref)).as_posix() != target.as_posix():
+    if ref.as_posix() != target.as_posix():
         raise ValueError(f"non-canonical path or case mismatch {uri!r}")
     return target.stat().st_size
 
