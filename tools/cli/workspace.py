@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 import os
 from pathlib import Path
@@ -67,6 +67,7 @@ class Policy:
     materials: tuple[Path, ...]
     ports: dict[Path, int]
     sites: dict[Path, Path]
+    _protected: frozenset[Path] | None = field(default=None, init=False, repr=False)
 
     @cached_property
     def _prefixes(self):
@@ -89,6 +90,26 @@ class Policy:
         if root is None:
             root = self.root or locations._config()["paths"].get("games", ROOT / "games")
         return self.guard(root)
+
+    def protected(self):
+        """Load only location markers, at most once per request, never process-wide."""
+        if self._protected is None:
+            from .inventory import Inventory
+            if self.root and not self.excluded(self.root) and self.guard(self.root).is_dir():
+                index = Inventory(self, self.root)
+                index.collect()
+            else:
+                index = Inventory(self, locations.home())
+                index.current_paths()
+            self._protected = frozenset(index.protected)
+        return self._protected
+
+    def guard_project(self, value):
+        from .inventory import protected_location
+        path = self.guard(value)
+        if protected_location(path, self.protected()):
+            raise Problem("protected_path", "请在存档、反馈与个人设置目录以外选择工程。")
+        return path
 
 
 def policy() -> Policy:
@@ -125,24 +146,28 @@ def guard(path) -> Path:
     return policy().guard(path)
 
 
+def guard_project(path) -> Path:
+    return policy().guard_project(path)
+
+
 def scope():
     settings = policy()
     return {"config": str(settings.file), "root": str(settings.selected()), "configured": settings.root is not None}
 
 
-def scan(*, space=False, project=None, root=None):
+def scan(*, space=False, project=None, root=None, rules=None):
     from .inventory import Inventory
-    settings = policy()
+    settings = rules or policy()
     return Inventory(settings, settings.selected(root)).result(space, project)
 
 
 def playable(path):
     """Re-read the selected copy and its eligible exports, never the whole SDK."""
     settings = policy()
-    folder = settings.guard(path)
+    folder = settings.guard_project(path)
     if folder.name.lower() == "game.json":
         folder = folder.parent
-    settings.guard(folder / "game.json")
+    settings.guard_project(folder / "game.json")
     from .inventory import Inventory
     result = Inventory(settings, folder).result(False, str(folder))
     return result["games"][0]

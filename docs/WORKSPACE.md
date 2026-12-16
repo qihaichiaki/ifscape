@@ -53,6 +53,7 @@ $usage.issues
 - `root` 与 `exclude` 必填。无排除项时使用空数组。只排除指定路径及其后代，其他位置的同名目录仍可发现。其余字段可省略。
 - `materials` 指定独立保管的创作资料。`ports` 为指定副本保留本机网页存档来源。`sites` 可指定已发现的兼容 Web 展开目录。多套并存、选择未明确时，`web` 留空，`webs` 列出可选版本。启动前仍须重新核对清单和内容。
 - 发现时先排除再读取元数据。跳过链接、目录联接、其他重解析点与多重硬链接。启用排除时在 Windows 使用完整本地路径，避开 DOS 短路径、设备别名、映射盘与网络共享。相关约定见 [Windows 路径命名](https://learn.microsoft.com/en-us/windows/win32/fileio/naming-a-file)与 [DOS 设备映射](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-querydosdevicew)。
+- 旧安装可能把私人数据放在另一个目录。缩小统计范围、读取最近记录和选取工程时，仍核对已配置工作区中可识别的旧安装与玩家路径设置。同一次请求复用保护范围，下一次请求重新读取。若某处已用于长期数据，请到独立目录创建工程。
 - 本机设置损坏时返回 `workspace_config`。先修复设置，再刷新。隔离测试可仅为本进程设置 `IFSCAPE_HUB_CONFIG`，值为另一份完整配置文件的绝对路径。设置后配置文件必须存在。不要用空配置替代真实工作区的排除规则。
 
 ## 文件归属与校验

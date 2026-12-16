@@ -33,6 +33,11 @@ def private(path):
             or name.startswith(".ifscape.local.json") or (name.startswith("save-") and name.endswith(".json")))
 
 
+def protected_location(path, roots):
+    return (any(part.lower() in PRIVATE for part in path.parts)
+            or any(path.is_relative_to(root) for root in roots))
+
+
 class Inventory:
     """Resolve metadata first so output ownership does not depend on walk order."""
 
@@ -83,8 +88,7 @@ class Inventory:
             self.note(path, "unavailable", "无法列出目录。请检查位置或权限后刷新。")
 
     def hidden(self, path):
-        return (any(part.lower() in PRIVATE for part in path.parts)
-                or any(path.is_relative_to(root) for root in self.protected))
+        return protected_location(path, self.protected)
 
     def read(self, path):
         """Read designated public markers only. Never run a launcher or old script."""
@@ -107,31 +111,33 @@ class Inventory:
                 if key not in (None, "data", *locations.PERSISTENT, *locations.GENERATED):
                     continue
                 path = _absolute(raw, local_setting=True)
-                # Do not follow old settings out of the selected workspace, even
-                # to check existence. Protected ancestors still cover this root.
+                # Never probe an old data path. Keep its lexical extent to
+                # protect direct selections and stale history outside this root.
                 if self.policy.excluded(path):
                     continue
                 if key in (None, "data", *locations.PERSISTENT):
-                    if locations.overlap(path, self.root):
-                        self.protected.add(path)
+                    self.protected.add(path)
                 elif path.is_relative_to(self.root):
                     self.generated[path] = key
         except (ValueError, Problem):
             self.note(file, "bad_paths", "无法核对自定义目录，保留原件。")
 
-    def discover(self):
-        # Collect names first. An installation or a player later in directory
-        # order may designate an earlier sibling as private data.
-        pending = [self.root]
-        installs, games, manifests, players = {}, {}, [], set()
-        settings = set()
+    def current_paths(self):
         local = locations.settings()
         if not self.policy.excluded(local):
             try:
                 if self.policy.guard(local).is_file():
-                    settings.add(local)
+                    self.local_paths(local)
             except (OSError, Problem):
                 self.note(local, "bad_paths", "无法确认本机数据位置。请检查路径设置。")
+
+    def collect(self):
+        # Collect names first. An installation or a player later in directory
+        # order may designate an earlier sibling as private data.
+        self.current_paths()
+        pending = [self.root]
+        installs, games, manifests, players = {}, {}, [], set()
+        settings = set()
         while pending:
             path = pending.pop()
             if self.hidden(path):
@@ -166,8 +172,19 @@ class Inventory:
             manifests.extend(item for name, item in files.items() if name.endswith(RECEIPT))
             pending.extend(folder for name, folder in folders.items() if name not in skip)
 
+        settings.discard(locations.settings())
         for file in sorted(settings, key=lambda p: (len(p.parts), p)):
             self.local_paths(file)
+        return installs, games, manifests, players
+
+    def discover(self):
+        if self.policy.root and self.root != self.policy.root:
+            # Narrowing --root must not forget protections declared by a
+            # sibling workbench outside the smaller selection.
+            self.protected.update(self.policy.protected())
+        installs, games, manifests, players = self.collect()
+        if self.root == self.policy.root:
+            self.policy._protected = frozenset(self.protected)
         for path in self.policy.materials:
             if self.hidden(path):
                 self.groups["materials"].pop(path, None)

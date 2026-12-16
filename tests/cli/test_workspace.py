@@ -12,7 +12,7 @@ import unittest
 from unittest.mock import patch
 
 from tools.cli.project import ROOT, Problem, Project, scratch_dir
-from tools.cli.workspace import guard, playable, scan, scope
+from tools.cli.workspace import guard, guard_project, playable, policy, scan, scope
 
 with patch.object(sys, "path", [str(ROOT / "tests"), *sys.path]):
     from sdk_overlap import compare as sdk_overlap
@@ -220,6 +220,39 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(report["categories"]["userdata"]["files"], 13)
         self.assertNotIn("must stay private", str(report))
 
+    def test_narrowing_scope_and_direct_selection_preserve_neighboring_install_protection(self):
+        neighboring = install(self.root / "old-app")
+        current = game(self.root / "Projects/settings", name="private_example")
+        old = game(self.root / "former", name="previous_private_example")
+        outside = game(self.temp / "external")
+        put(neighboring / ".ifscape.local.json", {"paths": {"studio": str(current)}, "protected": [str(old)]})
+        original = Path.open
+
+        def checked(path, *args, **kwargs):
+            self.assertFalse(path.is_relative_to(old) or path.is_relative_to(current))
+            return original(path, *args, **kwargs)
+
+        with patch.object(Path, "open", checked):
+            rules = policy()
+            self.assertEqual(scan(rules=rules)["games"], [])
+            # Reading recent entries must reuse the scope, even for hundreds
+            # of older descriptors. The next independent request reloads it.
+            with patch("tools.cli.inventory.Inventory.collect", side_effect=AssertionError):
+                self.assertEqual(rules.guard_project(outside), outside)
+                self.assertEqual(rules.guard_project(outside / "new"), outside / "new")
+                for source in (current, old / "game.json"):
+                    with self.assertRaises(Problem) as issue:
+                        rules.guard_project(source)
+                    self.assertEqual(issue.exception.code, "protected_path")
+            narrowed = scan(root=current, space=True)
+            self.assertEqual(narrowed["games"], [])
+            self.assertEqual(narrowed["categories"]["userdata"]["files"], 2)
+            with self.assertRaises(Problem) as issue:
+                playable(old)
+            self.assertEqual(issue.exception.code, "protected_path")
+        put(neighboring / ".ifscape.local.json", {"paths": {}, "protected": []})
+        self.assertEqual(guard_project(current), current)
+
     def test_exclusion_precedes_stat_scan_and_cache_reuse(self):
         excluded = self.root / "Redacted Aggregate"
         private_game = game(excluded / "hidden", name="previously_visible")
@@ -242,7 +275,7 @@ class WorkspaceTests(unittest.TestCase):
                 result = scan(space=space)
                 self.assertEqual({g["id"] for g in result["games"]}, {"allowed", "another"})
                 self.assertNotIn("previously_visible", str(result))
-                self.assertNotIn(str(private_game), json.dumps(result))
+                self.assertNotIn(json.dumps(str(private_game)), json.dumps(result))
                 if space:
                     self.assertEqual(result["total"]["files"], 5)
             for call in (lambda: scan(root=private_game), lambda: scan(project=str(excluded)),
@@ -273,6 +306,19 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(result["games"], [])
             self.assertNotIn(target.name, str(result))
             self.assertEqual([i["code"] for i in result["issues"]], ["linked_path"])
+
+        # Model a substituted drive without creating a machine-wide mapping.
+        import ctypes
+        rules = policy()
+
+        def mapped(drive, buffer, length):
+            buffer.value = "\\??\\" + str(target)
+            return len(buffer.value) + 1
+
+        with patch.object(ctypes.windll.kernel32, "QueryDosDeviceW", mapped), \
+                patch.object(Path, "lstat", side_effect=AssertionError), self.assertRaises(Problem) as fail:
+            rules.guard("Z:/child")
+        self.assertEqual(fail.exception.code, "linked_path")
 
     def test_hardlinked_metadata_and_orphaned_install(self):
         app = self.root / "partial"
