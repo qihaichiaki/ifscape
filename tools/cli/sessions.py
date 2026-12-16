@@ -30,9 +30,10 @@ _PUBLIC = ("id", "project", "copy", "title", "path", "site", "version", "identit
            "engine", "engineRevision", "engineHome",
            "port", "requestedPort", "pid", "created", "startedAt", "endedAt", "creator", "owner",
            "revision", "mode", "state", "tabs", "remainingSeconds", "reason", "firstPageSeconds",
-           "graceSeconds", "testSeconds", "url", "transferredAt", "previousOwner")
+           "graceSeconds", "testSeconds", "url", "transferredAt", "previousOwner", "pongs")
 _ACTIVE = {"waiting", "running", "grace"}
 _TASK = re.compile(r"[\w.-]{1,64}")
+_IDENTITY = ("id", "project", "copy", "path", "site", "manifest", "engineHome", "pid", "created", "port", "startedAt")
 
 
 def register(command):
@@ -132,10 +133,10 @@ def _selection(args):
 def _payload(spec):
     """Validate every listed file and keep a read-only snapshot of just the player."""
     policy = workspace.policy()
-    root = policy.guard(spec["path"])
-    game = Project(root, read_object(policy.guard(root / "game.json")))
-    site = policy.guard(spec["site"])
-    manifest = policy.guard(spec["manifest"])
+    root = policy.guard_project(spec["path"])
+    game = Project(root, read_object(policy.guard_project(root / "game.json")))
+    site = policy.guard_project(spec["site"])
+    manifest = policy.guard_project(spec["manifest"])
     if (game.game.get("id") != spec["project"] or game.copy_id != spec["copy"] or
             not site.is_relative_to(root) or manifest != site.with_name(site.name + ".manifest.json")):
         raise Problem("wrong_site", "工程或试玩目录已改变，请刷新工程库后重试。")
@@ -152,7 +153,7 @@ def _payload(spec):
         if (name not in PLAYER_FILES | notices and
                 not re.fullmatch(r"LICENSES/[a-zA-Z0-9_.-]+\.(?:txt|md)", name)):
             raise Problem("private_site", "清单含未识别的文件，已保留原件。请核对后重新打包。")
-        path = policy.guard(site / name)
+        path = policy.guard_project(site / name)
         if not isinstance(expected, dict) or not path.is_file() or path.stat().st_size != expected.get("bytes"):
             raise Problem("site_changed", "Web 目录与清单大小不符。请检查文件或重新解压到新目录。", file=name)
         data = path.read_bytes()
@@ -287,6 +288,8 @@ def _send(record, op="state", **fields):
         result = json.loads(data)
         if not isinstance(result, dict) or result.get("nonce") != nonce:
             raise ValueError()
+        if "error" not in result and any(result.get("session", {}).get(k) != record[k] for k in _IDENTITY):
+            raise ValueError()
     except (OSError, ValueError, http.client.HTTPException) as exc:
         raise Problem("unconfirmed", "无法确认该进程仍在负责此地址，未按端口或 PID 结束程序。",
                       remedy="刷新会话，核对负责人和启动时间后重试。") from exc
@@ -301,7 +304,9 @@ def _send(record, op="state", **fields):
 def _load(path, policy):
     record = read_object(policy.guard(path))
     for name in ("path", "site", "manifest", "engineHome"):
-        policy.guard(record[name])
+        if not Path(record[name]).is_absolute():
+            raise ValueError()
+        (policy.guard if name == "engineHome" else policy.guard_project)(record[name])
     if (record.get("id") != path.stem or record.get("state") not in _ACTIVE | {"stopping", "exited"} or
             any(not isinstance(record.get(k), str) for k in
                 ("project", "title", "startedAt", "digest", "copy", "owner", "created")) or
@@ -338,7 +343,7 @@ def _records(instance=None):
             if policy.guard(path).is_file():
                 yield _load(path, policy)
         except Problem as exc:
-            if exc.code in ("excluded", "linked_path"):
+            if exc.code in ("excluded", "linked_path", "protected_path"):
                 continue
             yield {"id": path.stem, "state": "unknown", "reason": "invalid_record"}
         except (ValueError, TypeError, KeyError, OSError):
@@ -385,12 +390,21 @@ def _operate(args):
         return {"session": _send(record, "transfer", to=args.to, **request)}
     if current["state"] == "exited":
         return {"session": current, "reused": True}
-    _send(record, "stop", **request)
+    try:
+        _send(record, "stop", **request)
+    except Problem as exc:
+        # A concurrent normal exit can close the connection during the stop.
+        # Only its own matching receipt may confirm that the operation finished.
+        if exc.code != "unconfirmed":
+            raise
     end = time.monotonic() + 4
     while time.monotonic() < end:
         final = next(_records(args.id), {})
-        if final.get("state") == "exited" and _created(record["pid"]) != record["created"]:
-            return {"session": _public(final)}
+        if final.get("state") == "exited" and all(final[k] == record[k] for k in _IDENTITY):
+            _owner(final, request)
+            stamp = _created(record["pid"])
+            if stamp is not None and stamp != record["created"]:
+                return {"session": _public(final)}
         time.sleep(0.025)
     raise Problem("stop_pending", "停止请求已发送，尚未确认进程退出。请刷新此会话，不要按端口结束进程。")
 
@@ -405,7 +419,17 @@ def _launch(spec):
                              cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
                              creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), start_new_session=os.name != "nt")
     ready = queue.Queue()
-    threading.Thread(target=lambda: ready.put(child.stdout.readline()), daemon=True).start()
+
+    def receive():
+        # The reading thread owns the stream. Closing it from the caller on
+        # timeout would block on readline's lock and defeat the startup limit.
+        try:
+            with child.stdout:
+                ready.put(child.stdout.readline())
+        except OSError:
+            ready.put(b"")
+
+    threading.Thread(target=receive, daemon=True).start()
     try:
         child.stdin.write(_encode(spec) + b"\n")
         child.stdin.flush()
@@ -424,7 +448,6 @@ def _launch(spec):
         return result["session"]
     finally:
         child.stdin.close()
-        child.stdout.close()
 
 
 def _start(args):
@@ -436,7 +459,7 @@ def _start(args):
     spec.update(id=secrets.token_hex(16), owner=args.owner, mode=args.mode,
                 firstPageSeconds=args.first_page_seconds, graceSeconds=args.grace_seconds,
                 testSeconds=(args.serve_seconds or 600) if args.mode == "test" else None)
-    with locations.lock(_registry() / "start.lock"):
+    with locations.lock(workspace.guard(_registry() / "start.lock")):
         for record in _records():
             if ("pid" not in record or record["state"] == "exited" or
                     Path(record["site"]) != Path(spec["site"]) or any(

@@ -184,6 +184,30 @@ class SessionTests(unittest.TestCase):
         self.start(failure="private_site")
         self.assertFalse(self.cli("list")["sessions"])
 
+    def test_custom_protected_and_excluded_subtrees_stay_private(self):
+        private = self.site / "local-settings"
+        blocked = self.site / "ignored"
+        for folder in (private, blocked):
+            folder.mkdir()
+            (folder / "index.html").write_bytes(b"private")
+        self.scope(blocked)
+        write_json(self.home / ".ifscape.local.json", {
+            "schema": "ifscape.paths/1", "revision": 1, "paths": {"saves": str(private)}, "protected": []})
+        self.start(project=private, failure="protected_path")
+        command = [sys.executable, "-B", "-S", self.entry, "serve", self.site, "--port", "0",
+                   "--no-open", "--serve-seconds", "1", "--json"]
+        with subprocess.Popen(command, cwd=self.home, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as process:
+            result = json.loads(process.stdout.readline())
+            self.assertTrue(result["ok"], result)
+            self.assertEqual(result["lifetime"], "timed")
+            for path in ("/local-settings/index.html", "/ignored/", "/ignored/index.html"):
+                with closing(http.client.HTTPConnection(result["url"].split("/")[2], timeout=2)) as client:
+                    client.request("GET", path)
+                    response = client.getresponse()
+                    self.assertEqual(response.status, 403)
+                    self.assertNotIn(b"private", response.read())
+            self.assertEqual(process.wait(timeout=8), 0)
+
     def test_duplicate_id_stays_separate(self):
         second = self.home / "工程 乙"
         shutil.copytree(self.project, second)

@@ -11,6 +11,7 @@ import math
 from pathlib import Path
 import secrets
 import select
+import socket
 import threading
 import time
 from urllib.parse import unquote, urlsplit
@@ -31,6 +32,8 @@ class PageLease:
         self.mode, self.first, self.grace = mode, first, grace
         self.reason = None
         self.tabs = 0
+        self.pongs = 0
+        self.streams = set()
         self.changed = threading.Condition()
         self.grace_until = None
         self.begin(seconds)
@@ -59,7 +62,8 @@ class PageLease:
         with self.changed:
             state, until = self._current()
             left = None if until is None else max(0, math.ceil(until - time.monotonic()))
-            return dict(state=state, tabs=self.tabs, mode=self.mode, remainingSeconds=left, reason=self.reason)
+            return dict(state=state, tabs=self.tabs, mode=self.mode, remainingSeconds=left, reason=self.reason,
+                        pongs=self.pongs)
 
     def handoff(self):
         """A human taking over a test must not inherit its unattended timeout."""
@@ -72,11 +76,13 @@ class PageLease:
             self.changed.notify_all()
 
     @contextmanager
-    def connection(self):
+    def connection(self, stream=None):
         with self.changed:
             if self.reason:
                 raise ConnectionAbortedError()
             self.tabs += 1
+            if stream is not None:
+                self.streams.add(stream)
             self.grace_until = None
             self.changed.notify_all()
         try:
@@ -84,6 +90,7 @@ class PageLease:
         finally:
             with self.changed:
                 self.tabs -= 1
+                self.streams.discard(stream)
                 if not self.tabs:
                     self.grace_until = time.monotonic() + self.grace
                 self.changed.notify_all()
@@ -92,6 +99,20 @@ class PageLease:
         with self.changed:
             self.reason = self.reason or reason
             self.changed.notify_all()
+
+    def finish_connections(self):
+        # Tell every still-open page that this was an intentional stop, so
+        # none keeps retrying when a different instance reuses the port.
+        with self.changed:
+            streams = tuple(self.streams)
+        for stream in streams:
+            try:
+                stream.sendall(b"\x88\x02\x03\xe8")  # normal close, status 1000
+                stream.shutdown(socket.SHUT_WR)
+            except OSError:
+                pass
+        with self.changed:
+            self.changed.wait_for(lambda: not self.streams, timeout=.3)
 
     def wait(self):
         with self.changed:
@@ -114,9 +135,10 @@ _SCRIPT = b"""<script>(() => {
     if (leaving || socket) return;
     const tab = socket = new WebSocket('ws://' + location.host + '/_ifscape/tab/PAGE_KEY');
     tab.onopen = () => { retries = 0; };
-    tab.onclose = () => {
+    tab.onclose = event => {
       if (socket !== tab) return;
       socket = null;
+      if (event.code === 1000) return;
       if (!leaving && retries++ < 6) timer = setTimeout(connect, 500);
     };
   }
@@ -194,7 +216,7 @@ class _Preview(_StaticFiles):
         self.send_header("Connection", "Upgrade")
         self.send_header("Sec-WebSocket-Accept", base64.b64encode(accept).decode())
         self.end_headers()
-        with self.server.lease.connection():
+        with self.server.lease.connection(self.connection):
             # A native pong still arrives for a throttled or background page.
             # Closing the TCP connection (including a crash) breaks the read.
             while not self.server.lease.reason:
@@ -208,11 +230,15 @@ class _Preview(_StaticFiles):
                 if len(masked) != 4 + length:
                     return
                 if head[0] == 0x88:
-                    self.wfile.write(b"\x88\x00")
+                    if not self.server.lease.reason:
+                        self.wfile.write(b"\x88\x00")
                     return
                 if head[0] == 0x89:
                     body = bytes(x ^ masked[i % 4] for i, x in enumerate(masked[4:]))
                     self.wfile.write(bytes((0x8a, length)) + body)
+                if head[0] == 0x8a:
+                    with self.server.lease.changed:
+                        self.server.lease.pongs += 1
 
     def send_head(self):
         if not self._local() or self.headers.get("Origin") not in (None, "http://" + self.server.host):
@@ -247,7 +273,7 @@ class _Preview(_StaticFiles):
 
 
 @contextmanager
-def preview(folder, port, lease, *, files=None, control=None):
+def preview(folder, port, lease, *, files=None, control=None, protected=()):
     handler = partial(_Preview, directory=str(guard(folder)))
     try:
         app = LoopbackServer(("127.0.0.1", port), handler)
@@ -257,6 +283,7 @@ def preview(folder, port, lease, *, files=None, control=None):
     with app:
         app.host = "127.0.0.1" + (f":{app.server_port}" if app.server_port != 80 else "")
         app.lease, app.files, app.control = lease, files, control
+        app.protected = protected
         app.tab_key = secrets.token_hex(16)
         worker = threading.Thread(target=app.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         worker.start()
@@ -266,3 +293,4 @@ def preview(folder, port, lease, *, files=None, control=None):
             lease.stop()
             app.shutdown()
             worker.join()
+            lease.finish_connections()

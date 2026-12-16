@@ -16,7 +16,7 @@ from .runner import capture_paths, check_outputs, execute
 from .validate import validate
 from .web import serve
 from .web_preview import PageLease, preview
-from .workspace import guard
+from .workspace import policy
 
 
 def _interactive(args, project: Project, binary: Path, emit):
@@ -37,16 +37,21 @@ def _interactive(args, project: Project, binary: Path, emit):
     return _serve(args, binary, emit, project=project.id)
 
 
-def _serve(args, binary, emit, **details):
+def _serve(args, binary, emit, *, protected=(), **details):
     persistent = getattr(args, "persistent", False)
     if persistent and args.serve_seconds is not None:
         raise Problem("usage", "Use --persistent or --serve-seconds, not both.")
     lease = None if persistent or args.serve_seconds is not None else PageLease()
-    host = preview(binary, args.port, lease) if lease else serve(binary, args.port)
+    host = (preview(binary, args.port, lease, protected=protected) if lease
+            else serve(binary, args.port, protected=protected))
     with host as url:
-        opened = not args.no_open and webbrowser.open(url)
+        try:
+            opened = not args.no_open and webbrowser.open(url)
+        except (webbrowser.Error, OSError):
+            opened = False
         emit({"ok": True, **details, "platform": "web", "url": url,
               "opened": bool(opened), "stop": "Ctrl+C",
+              **({"remedy": "浏览器未能打开，请复制本机地址访问。"} if not args.no_open and not opened else {}),
               "lifetime": "page" if lease else "persistent" if persistent else "timed",
               **({"firstPageSeconds": lease.first, "graceSeconds": lease.grace} if lease else {})})
         try:
@@ -163,11 +168,12 @@ def dispatch(args, emit):
     if args.command == "list":
         return projects()
     if args.command == "serve":
-        site = guard(args.directory or location("dist") / f"v{VERSION}" / f"Ifscape-v{VERSION}-Web")
-        if not guard(site / "index.html").is_file():
+        rules = policy()
+        site = rules.guard_project(args.directory or location("dist") / f"v{VERSION}" / f"Ifscape-v{VERSION}-Web")
+        if not rules.guard_project(site / "index.html").is_file():
             raise Problem("missing_site", "Extract a Web package or choose a directory with index.html.",
                           directory=str(site))
-        return _serve(args, site, emit, directory=str(site))
+        return _serve(args, site, emit, protected=rules.protected(), directory=str(site))
     if args.project and args.directory:
         raise Problem("usage", "Specify the project once, either as an argument or with --project.")
     project = Project.load(args.project or args.directory)

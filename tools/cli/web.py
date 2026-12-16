@@ -29,15 +29,18 @@ class _StaticFiles(SimpleHTTPRequestHandler):
     }
 
     def target(self):
+        from .inventory import private, protected_location
         root = Path(self.directory)
         path = guard(self.translate_path(self.path))
-        if not path.is_relative_to(root) or any(
-                name.lower() in {"userdata", ".ifscape-sessions", ".ifscape.local.json", ".git"}
-                for name in path.relative_to(root).parts):
+        protected = self.server.protected
+        if (not path.is_relative_to(root) or protected_location(path, protected) or private(path) or
+                any(name.lower() == ".git" for name in path.relative_to(root).parts)):
             raise Problem("private_path", "Private data is not part of the Web player.")
         if path.is_dir():
             for name in ("index.html", "index.htm"):
                 candidate = guard(path / name)
+                if protected_location(candidate, protected):
+                    raise Problem("private_path", "Private data is not part of the Web player.")
                 if candidate.is_file():
                     return candidate
         return path
@@ -63,9 +66,10 @@ class _StaticFiles(SimpleHTTPRequestHandler):
 
 
 @contextmanager
-def serve(folder: Path, port: int = 0):
+def serve(folder: Path, port: int = 0, *, protected=()):
     handler = partial(_StaticFiles, directory=str(guard(folder)))
     with LoopbackServer(("127.0.0.1", port), handler) as server:
+        server.protected = protected
         worker = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         worker.start()
         try:

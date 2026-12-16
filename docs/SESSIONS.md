@@ -70,7 +70,7 @@ $run | Select-Object id, copy, path, site, state, mode, url, owner, revision
 ## 边界和复查
 
 - 启动时校验清单中的公开文件及 SHA-256，只向网页提供核验后的四个游戏文件。单实例在内存保留一份网页字节，后续磁盘编辑在下一次全新启动生效。清单只能核对内容一致性，请自行确认工程来源可信。
-- 本机 HTTP 响应临时插入连接脚本。每个页面只维持自己的连接，使用浏览器原生 [WebSocket 控制帧](https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API/Writing_WebSocket_servers) 和 [pagehide](https://developer.mozilla.org/en-US/docs/Web/API/Window/pagehide_event)。页面关闭或崩溃断线可独立释放。页数表示已连接页面数，不能据此推断渲染正常。禁用脚本、阻止本机 WebSocket、浏览器丢弃休眠标签或使用限制严格的内容安全策略都可能影响保活。
+- 本机 HTTP 响应临时插入连接脚本。每个页面只维持自己的连接，使用浏览器原生 [WebSocket 控制帧](https://developer.mozilla.org/en-US/docs/Web/API/WebSockets_API/Writing_WebSocket_servers) 和 [pagehide](https://developer.mozilla.org/en-US/docs/Web/API/Window/pagehide_event)。页面关闭或崩溃断线可独立释放。服务累计收到的原生心跳回应见 `pongs`，约每页每 15 秒一次。页数与回应数可检查后台连接，不能据此推断渲染正常。禁用脚本、阻止本机 WebSocket、浏览器丢弃休眠标签或使用限制严格的内容安全策略都可能影响保活。
 - 登记位于本工作包 `.ifscape-sessions/web/`。控制请求只到回环地址，使用登记中的私有密钥双向校验，拒绝来自浏览器页面的操作。页面连接标识不具有控制权。登记中的本地密钥不放入网页、列表或交接材料。按同一个本机账户下可信操作者设计，任务名与控制版本用于防误停，不能隔离能读写安装目录的恶意程序。
 - 旧入口及脚本仍由原启动者负责。前台 `serve`、`run -p web` 默认随页面退出，`--no-open` 只抑制自动打开。加 `--persistent` 或 `--serve-seconds N` 原样静态托管，前台可按 Ctrl+C。以上前台服务不加入 Hub 控制列表。Studio 仍用自己原有的协作开关。
 - 在源码目录执行 `python -B -m unittest discover -s tests/cli -p test_sessions.py -v` 检查小样本。实机脚本使用两个已核对的 Web 导出，第二款需支持 Enter 开始即存档。先按工作区规则配置范围和排除项，再指定独立临时目录与新的报告目录。脚本仅在自己启动的无界面浏览器里模拟冻结与渲染进程崩溃，退出后复核并移除本批测试登记。

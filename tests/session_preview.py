@@ -126,6 +126,88 @@ def ready(page, url):
     require(not page.evaluate("Boolean(window.ifscape || window.Module)"), "Expected a retail player")
 
 
+def foreground(test, browser, site):
+    """The original serve entry keeps its terminal and now follows the last tab."""
+    command = [*test.cli, "serve", site, "--port", "0", "--no-open", "--json"]
+    with subprocess.Popen(command, cwd=test.folder, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+                          stderr=subprocess.PIPE) as process:
+        data = json.loads(process.stdout.readline())
+        require(data["ok"] and data["lifetime"] == "page" and not data["opened"], data)
+        page = browser.new_page()
+        try:
+            ready(page, data["url"])
+        finally:
+            begin = time.monotonic()
+            page.close()
+        require(process.wait(timeout=15) == 0, "Foreground preview did not exit normally")
+        released(int(data["url"].rstrip("/").rsplit(":", 1)[1]))
+        return round(time.monotonic() - begin, 3)
+
+
+class BackgroundTab:
+    """Use real visibility in this disposable browser's default context.
+
+    Playwright emulates foreground focus for Page objects. Simply calling
+    bring_to_front on a second one would leave the first one visible.
+    """
+
+    def __init__(self, browser, url):
+        self.channel = browser.new_browser_cdp_session()
+        self.tab = self.channel.send("Target.createTarget", {"url": url})["targetId"]
+        self.session = self.channel.send("Target.attachToTarget", {"targetId": self.tab})["sessionId"]
+        self.pending = {}
+        self.index = 0
+        self.channel.on("Target.receivedMessageFromTarget", self.received)
+        until = time.monotonic() + 15
+        while not self.evaluate("Boolean(document.querySelector('#loader')?.hidden)"):
+            require(time.monotonic() < until, "Background player did not start")
+            time.sleep(.05)
+        self.evaluate("""const lifecycleEvents = [];
+            for (const name of ['visibilitychange', 'freeze', 'resume'])
+              document.addEventListener(name, () => lifecycleEvents.push(name + ':' + document.visibilityState));""")
+
+    def received(self, event):
+        if event["sessionId"] == self.session:
+            response = json.loads(event["message"])
+            if "id" in response:
+                self.pending[response["id"]] = response
+
+    def command(self, name, **params):
+        self.index += 1
+        message = json.dumps({"id": self.index, "method": name, "params": params})
+        self.channel.send("Target.sendMessageToTarget", {"sessionId": self.session, "message": message})
+        until = time.monotonic() + 4
+        while self.index not in self.pending:
+            require(time.monotonic() < until, f"No acknowledgement for {name}")
+            time.sleep(.015)
+            self.channel.send("Target.getTargetInfo", {"targetId": self.tab})
+        response = self.pending.pop(self.index)
+        require("result" in response, response)
+        return response["result"]
+
+    def evaluate(self, expression):
+        value = self.command("Runtime.evaluate", expression=expression, returnByValue=True)
+        require("exceptionDetails" not in value, value)
+        return value["result"].get("value")
+
+    def freeze(self):
+        self.blank = self.channel.send("Target.createTarget", {"url": "about:blank"})["targetId"]
+        until = time.monotonic() + 3
+        while not self.evaluate("document.hidden"):
+            require(time.monotonic() < until, "Expected an actual background tab")
+            time.sleep(.05)
+        self.command("Page.setWebLifecycleState", state="frozen")
+
+    def resume(self):
+        self.command("Page.setWebLifecycleState", state="active")
+        self.channel.send("Target.activateTarget", {"targetId": self.tab})
+        events = self.evaluate("lifecycleEvents")
+        require("freeze:hidden" in events and "resume:hidden" in events, events)
+        for target in (self.blank, self.tab):
+            self.channel.send("Target.closeTarget", {"targetId": target})
+        return events
+
+
 def run(test, browser, first, second, evidence):
     a, site_a, manifest_a = first
     b, site_b, manifest_b = second
@@ -181,9 +263,12 @@ def run(test, browser, first, second, evidence):
             {one["id"], absent["id"]} <= {r["id"] for r in listed}, "Wrong project filter")
 
     # Native WebSocket keepalive survives full page freezing (no JS timers).
-    tab = context.new_cdp_session(second_page)
-    survivor.bring_to_front()
-    tab.send("Page.setWebLifecycleState", {"state": "frozen"})
+    tab = BackgroundTab(browser, two["url"])
+    test.status(handoff, "running", 2)
+    require(second_page.evaluate(read, key) == saved, "Save changed before closing")
+    second_page.close()
+    before_freeze = test.status(handoff, "running", 1)
+    tab.freeze()
     start = time.monotonic()
     survivor.close()
     grace = test.status(one, "grace", 0)
@@ -212,7 +297,8 @@ def run(test, browser, first, second, evidence):
     test.status(crashed, "exited", 0, "last_page")
     isolated.close()
     test.status(handoff, "running", 1)
-    # Check several unrelated reads while the tab remains frozen.
+    # Check an independent foreground CLI host and a read while frozen.
+    report["foregroundLastPageSeconds"] = foreground(test, browser, site_a)
     with closing(http.client.HTTPConnection("127.0.0.1", handoff["port"], timeout=3)) as client:
         client.request("GET", "/game.wasm")
         response = client.getresponse()
@@ -220,12 +306,11 @@ def run(test, browser, first, second, evidence):
     remaining = start + 16 - time.monotonic()
     if remaining > 0:
         time.sleep(remaining)
-    test.status(handoff, "running", 1)
+    frozen = test.status(handoff, "running", 1)
+    require(frozen["pongs"] > before_freeze["pongs"], "No native heartbeat received while the page was frozen")
+    report["nativePongs"] = frozen["pongs"] - before_freeze["pongs"]
     report["frozenSeconds"] = round(time.monotonic() - start, 2)
-    tab.send("Page.setWebLifecycleState", {"state": "active"})
-    second_page.bring_to_front()
-    require(second_page.evaluate(read, key) == saved, "Save changed while frozen")
-    second_page.close()
+    report["lifecycleEvents"] = tab.resume()
     test.stop(handoff)
     released(handoff["port"])
 
@@ -241,8 +326,16 @@ def run(test, browser, first, second, evidence):
     resumed.close()
     time.sleep(1.3)
     test.status(steady, "running", 0)
+    still_open = context.new_page()
+    reconnects = []
+    still_open.on("websocket", lambda channel: reconnects.append(channel))
+    ready(still_open, steady["url"])
+    test.status(steady, "running", 1)
     test.stop(steady)
     released(steady["port"])
+    still_open.wait_for_timeout(700)
+    require(len(reconnects) == 1 and reconnects[0].is_closed(), "A stopped page retried the previous address")
+    report["normalCloseWithTabOpen"] = True
     context.close()
     report["unchanged"] = report["files"] == check()
     require(report["unchanged"], "Web export changed")
@@ -299,6 +392,7 @@ def main():
                     client.request("GET", "/")
                     require(client.getresponse().read() == (first[1] / "index.html").read_bytes(), "Static host changed")
                 report["independentStaticHost"] = True
+            released(int(static.rstrip("/").rsplit(":", 1)[1]))
             test.cleanup()
             report["ok"] = True
         except Exception as exc:
