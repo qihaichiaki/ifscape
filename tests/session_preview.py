@@ -100,24 +100,36 @@ class Trial:
         # The simulated handoff is part of this test. Leave changed ownership,
         # ambiguous identities, the shared start lock and other tasks alone.
         removed = self.report.setdefault("cleaned", [])
+        retained = []
         for sid, expected in self.owned.items():
             if sid in removed:
                 continue
-            actual = self.status(expected)
-            for key in ("id", "copy", "path", "site", "owner", "revision", "creator", "pid", "created", "startedAt"):
-                require(actual.get(key) == expected.get(key), f"Changed {key}; retained {sid}")
-            if actual["state"] in {"waiting", "running", "grace"}:
-                actual = self.stop(expected)["session"]
-            require(actual["state"] == "exited", f"Unconfirmed exit, retaining {sid}")
-            require(sessions._created(actual["pid"]) != actual["created"], f"Still running {sid}")
-            file = workspace.guard(self.home / ".ifscape-sessions/web" / (sid + ".json"))
-            saved = read_object(file)
-            require(saved.get("creator") == self.owner and saved.get("state") == "exited" and
-                    saved.get("id") == sid and saved.get("created") == actual["created"] and
-                    saved.get("owner") == expected["owner"] and saved.get("endedAt") == actual["endedAt"] and
-                    "key" not in saved, f"Unexpected local record, retained {sid}")
-            file.unlink()
-            removed.append(sid)
+            try:
+                self.close_owned(sid, expected)
+                removed.append(sid)
+            except Exception as exc:
+                # One ambiguous record must not orphan another test instance.
+                retained.append({"id": sid, "reason": str(exc)})
+        if retained:
+            self.report["retained"] = retained
+            raise RuntimeError(f"Unconfirmed session cleanup: {retained}")
+
+    def close_owned(self, sid, expected):
+        actual = self.status(expected)
+        for key in ("id", "copy", "path", "site", "owner", "revision", "creator", "pid", "created", "startedAt"):
+            require(actual.get(key) == expected.get(key), f"Changed {key}; retained {sid}")
+        if actual["state"] in {"waiting", "running", "grace"}:
+            actual = self.stop(expected)["session"]
+        require(actual["state"] == "exited", f"Unconfirmed exit, retaining {sid}")
+        stamp = sessions._created(actual["pid"])
+        require(stamp is not None and stamp != actual["created"], f"Unconfirmed process exit {sid}")
+        file = workspace.guard(self.home / ".ifscape-sessions/web" / (sid + ".json"))
+        saved = read_object(file)
+        require(saved.get("creator") == self.owner and saved.get("state") == "exited" and
+                saved.get("id") == sid and saved.get("created") == actual["created"] and
+                saved.get("owner") == expected["owner"] and saved.get("endedAt") == actual["endedAt"] and
+                "key" not in saved, f"Unexpected local record, retained {sid}")
+        file.unlink()
 
 
 def ready(page, url):
@@ -393,15 +405,15 @@ def main():
                     require(client.getresponse().read() == (first[1] / "index.html").read_bytes(), "Static host changed")
                 report["independentStaticHost"] = True
             released(int(static.rstrip("/").rsplit(":", 1)[1]))
-            test.cleanup()
-            report["ok"] = True
-        except Exception as exc:
-            report["error"] = str(exc)
-            if "cleaned" not in report:
-                test.cleanup()
+        except BaseException as exc:
+            report["error"] = str(exc) or type(exc).__name__
             raise
         finally:
-            write_json(evidence / "sessions.json", report)
+            try:
+                test.cleanup()
+                report["ok"] = "error" not in report
+            finally:
+                write_json(evidence / "sessions.json", report)
         print(f'Web session launch, handoff, crash recovery and storage passed. '
               f'Last page to port release: {report["lastPageToReusableSeconds"]} s.')
 

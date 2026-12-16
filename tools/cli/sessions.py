@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import contextmanager, ExitStack
 import ctypes
 from datetime import datetime, timezone
 import hashlib
@@ -22,6 +23,7 @@ from urllib.parse import urlsplit
 import webbrowser
 
 from . import locations, workspace
+from .package import sha256
 from .project import ROOT, VERSION, Problem, Project, parse_object, read_object
 from .web_preview import FIRST_PAGE, PLAYER_FILES, RECONNECT, PageLease, preview
 
@@ -130,8 +132,8 @@ def _selection(args):
                 requestedPort=port if args.port is None else args.port)
 
 
-def _payload(spec):
-    """Validate every listed file and keep a read-only snapshot of just the player."""
+def _payload(spec, *, snapshot=True):
+    """Validate every listed file, optionally keeping a snapshot of just the player."""
     policy = workspace.policy()
     root = policy.guard_project(spec["path"])
     game = Project(root, read_object(policy.guard_project(root / "game.json")))
@@ -156,11 +158,13 @@ def _payload(spec):
         path = policy.guard_project(site / name)
         if not isinstance(expected, dict) or not path.is_file() or path.stat().st_size != expected.get("bytes"):
             raise Problem("site_changed", "Web 目录与清单大小不符。请检查文件或重新解压到新目录。", file=name)
-        data = path.read_bytes()
-        if hashlib.sha256(data).hexdigest() != expected.get("sha256"):
+        if snapshot and name in PLAYER_FILES:
+            player[name] = path.read_bytes()
+            digest = hashlib.sha256(player[name]).hexdigest()
+        else:
+            digest = sha256(path)
+        if digest != expected.get("sha256"):
             raise Problem("site_changed", "文件内容与清单不符。请保留改动并在新目录打包。", file=name)
-        if name in PLAYER_FILES:
-            player[name] = data
     return player
 
 
@@ -450,6 +454,26 @@ def _launch(spec):
         child.stdin.close()
 
 
+@contextmanager
+def _start_gate():
+    # Serialize the short find-or-start transaction across Hub and the CLI.
+    # A simultaneous click should reuse the first launch, not fail or race it.
+    path = workspace.guard(_registry() / "start.lock")
+    until = time.monotonic() + 2
+    with ExitStack() as stack:
+        while True:
+            try:
+                stack.enter_context(locations.lock(path))
+                break
+            except Problem as exc:
+                if exc.code != "busy":
+                    raise
+                if time.monotonic() >= until:
+                    raise Problem("session_busy", "另一场试玩正在启动，请稍后刷新会话列表再重试。") from exc
+                time.sleep(.025)
+        yield
+
+
 def _start(args):
     if (args.port is not None and not 0 <= args.port <= 65535 or
             not 1 <= args.first_page_seconds <= 3600 or not 1 <= args.grace_seconds <= 3600 or
@@ -459,7 +483,7 @@ def _start(args):
     spec.update(id=secrets.token_hex(16), owner=args.owner, mode=args.mode,
                 firstPageSeconds=args.first_page_seconds, graceSeconds=args.grace_seconds,
                 testSeconds=(args.serve_seconds or 600) if args.mode == "test" else None)
-    with locations.lock(workspace.guard(_registry() / "start.lock")):
+    with _start_gate():
         for record in _records():
             if ("pid" not in record or record["state"] == "exited" or
                     Path(record["site"]) != Path(spec["site"]) or any(
@@ -470,6 +494,9 @@ def _start(args):
                 continue
             if state["state"] not in _ACTIVE or record["digest"] != spec["digest"]:
                 raise Problem("session_busy", "原试玩状态或文件已改变，请先刷新会话列表。")
+            # The current browser keeps its snapshot. Verify a new launch
+            # request against disk even if the export still has the same size.
+            _payload(spec, snapshot=False)
             session = _send(record, "resume", owner=args.owner, revision=state["revision"])
             reused = True
             break

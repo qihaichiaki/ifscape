@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 import http.client
 import json
@@ -184,6 +185,18 @@ class SessionTests(unittest.TestCase):
         self.start(failure="private_site")
         self.assertFalse(self.cli("list")["sessions"])
 
+    def test_repeat_start_rechecks_content_without_changing_a_live_player(self):
+        original = self.start()["session"]
+        path = self.site / "game.js"
+        path.write_bytes(b"changed")
+        self.start(failure="site_changed")
+        with closing(http.client.HTTPConnection("127.0.0.1", original["port"], timeout=4)) as client:
+            client.request("GET", "/game.js")
+            self.assertEqual(client.getresponse().read(), b"game.js")
+        self.assertEqual(path.read_bytes(), b"changed")
+        path.write_bytes(b"game.js")
+        self.assertEqual(self.start()["session"]["id"], original["id"])
+
     def test_custom_protected_and_excluded_subtrees_stay_private(self):
         private = self.site / "local-settings"
         blocked = self.site / "ignored"
@@ -218,6 +231,19 @@ class SessionTests(unittest.TestCase):
         rows = self.cli("list", "--project", "sample")["sessions"]
         self.assertEqual(len(rows), 2)
         self.assertEqual(self.cli("list", "--project", b["copy"])["sessions"][0]["id"], b["id"])
+
+    def test_concurrent_launches_merge_only_identical_requests(self):
+        second = self.home / "工程 乙"
+        shutil.copytree(self.project, second)
+        # Hub and a CLI may both launch the same selection while an unrelated
+        # project starts. Only identical requests should share a listener.
+        with ThreadPoolExecutor(max_workers=3) as pool:
+            calls = [pool.submit(self.start, project=p) for p in (self.project, self.project, second)]
+        a, b, c = (call.result() for call in calls)
+        self.assertEqual(a["session"]["id"], b["session"]["id"])
+        self.assertNotEqual(a["reused"], b["reused"])
+        self.assertNotEqual(a["session"]["id"], c["session"]["id"])
+        self.assertEqual(len(self.cli("list", "--active")["sessions"]), 2)
 
     def test_choose_a_specific_export_when_versions_are_ambiguous(self):
         other = self.site.parent / "another" / self.site.name
