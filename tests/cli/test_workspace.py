@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import sys
 import tempfile
 import unittest
@@ -445,3 +446,19 @@ class WorkspaceTests(unittest.TestCase):
         with self.assertRaises(Problem) as fail:
             sdk_overlap((left, right))
         self.assertEqual(fail.exception.code, "excluded")
+
+    def test_shared_sdk_fingerprint_uses_consistent_windows_executable_modes(self):
+        with patch.object(sys, "path", [str(ROOT / "tests"), *sys.path]):
+            from sdk_shared import snapshot as fingerprint
+        sample = self.temp / "sdk"
+        files = [sample / "launch.bat", sample / "node.exe", sample / "compiler.py"]
+        for path in files:
+            put(path, b"not executable")
+        try:
+            before = fingerprint(sample, freeze=True)
+            self.assertEqual(before, fingerprint(sample))
+            put(sample / "cache/extra.pyc", b"new")
+            self.assertNotEqual(before["treeSha256"], fingerprint(sample)["treeSha256"])
+        finally:
+            for path in files:
+                path.chmod(stat.S_IREAD | stat.S_IWRITE)

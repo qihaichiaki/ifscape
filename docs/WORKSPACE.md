@@ -78,3 +78,17 @@ $usage.issues
 
 - [合成工作区用例](../tests/cli/test_workspace.py)覆盖双副本、嵌套玩家、手动修改、移动、链接、旧登记、保护目录与排除先于访问。运行 `python -m unittest discover -s tests/cli -p test_workspace.py -v`。
 - [SDK 对照](../tests/sdk_overlap.py)只读取指定工作包内的 Web SDK。先设置同一份本机范围，确认没有正在修改 SDK 的构建任务，再运行 `python tests/sdk_overlap.py "$first" "$second" --json`。可追加多个安装，各自与第一套比较。`identical` 按相同相对路径、长度与 SHA-256 统计，`possibleStateMatches` 单列可能写入的缓存、配置与 Python 字节码。`otherMatches` 仍需验证只读兼容性。此检查不在 Hub 刷新时执行。
+
+### Web SDK 隔离实验
+
+在备好工作包依赖、浏览器和本机 SDK 的 Windows 源码仓中，按 [AGENTS](../AGENTS.md) 设置 `$job` 与 `$reports`。准备短路径和数 GB 临时空间。新建报告目录后运行以下命令，工作目录须尚未创建。
+
+~~~powershell
+python tests/sdk_shared.py --work "$job/sdk" --revision HEAD --jobs 2 --report "$reports/sdk-shared.json"
+~~~
+
+[实验脚本](../tests/sdk_shared.py)从同一 Git 提交提取三份源码。A 运行 2D Lua，B 和 C 运行相同的 3D C++ 示例。A、B 使用共享 SDK 副本和各自的 `EM_CACHE`、构建与临时目录，C 使用自带 SDK。先各自冷建、重建和回放，再改动 A 的 Lua。将临时 A 改名使旧路径不可用后，B 和 C 分别改动 C++ 并重建，用浏览器回放及 `compare --simulation` 对照。
+
+Windows SDK 的 Python 启动脚本带 `-E`，可能忽略进程环境中的禁写字节码设置。实验仅给共享副本的启动脚本增加 `-B`，再把现有文件标为只读。另选新工作和报告路径并加 `--stock-launchers` 可复现原脚本的写入。对照 `sharedBefore` 与 `sharedAfter` 的逐文件 SHA-256 汇总、时间戳和文件模式。此检查不监控瞬时写入。`sizes` 中的 `privateSdk` 已含 `cache`。保留报告，核对试验目录和进程后按临时文件规则收尾。正式工作包仍自带完整 SDK。
+
+2026-12-16 的源码样本 `84317b3` 与 SDK 4.0.16 中，原版启动器额外写入了 53 个字节码文件。试验调整后，共享目录 1,240,434,000 字节，B 私有 SDK 成本 673,076,153 字节，C 自带 SDK 成本 1,914,328,669 字节。两次 3D 模拟对照均未发现差异。这里仅计 SDK 与其私有缓存，未验证多版本并行升级或并发写入。实际工作包增量另查 `hub space`。
