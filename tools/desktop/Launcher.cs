@@ -46,7 +46,7 @@ internal partial class Launcher {
     private string autoMinimized;
     private readonly List<Row> projects = new List<Row>();
     private readonly DispatcherTimer timer = new DispatcherTimer();
-    private readonly Action<string> openAddress;
+    private readonly Action<string> openAddress, copyText;
     private T Find<T>(string id) where T : FrameworkElement { return (T)window.FindName(id); }
     private Button Btn(string id) { return Find<Button>(id); }
     private TextBox Field(string id) { return Find<TextBox>(id); }
@@ -98,15 +98,17 @@ internal partial class Launcher {
     public static void Main(string[] args) {
         try {
             var app = new Application();
-            var ui = new Launcher(args, address => Process.Start(new ProcessStartInfo(address) { UseShellExecute = true }));
+            var ui = new Launcher(args, address => Process.Start(new ProcessStartInfo(address) { UseShellExecute = true }),
+                                  text => Clipboard.SetText(text));
             app.Run(ui.window);
         } catch (Exception ex) {
             MessageBox.Show(ex.GetBaseException().Message, "若境中心 · 无法启动", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
-    private Launcher(string[] args, Action<string> browser) {
+    private Launcher(string[] args, Action<string> browser, Action<string> copy) {
         openAddress = browser;
+        copyText = copy;
         using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("Launcher.xaml"))
             window = (Window)XamlReader.Load(resource);
         // Fit the primary work area on common laptop scaling settings.
@@ -158,6 +160,7 @@ internal partial class Launcher {
             if (path != null) await Work(async () => { await Query("hub", "forget", path); await Refresh(null); }, "正在更新最近列表…");
         };
         Btn("Enter").Click += delegate { StartSelected(); };
+        Btn("CopyPath").Click += delegate { CopyProjectPath(); };
         Btn("ProjectUsage").Click += delegate { Go("Space"); };
         List("Projects").SelectionChanged += delegate { Details(); };
         List("Projects").MouseDoubleClick += delegate(object sender, MouseButtonEventArgs e) {
@@ -169,6 +172,7 @@ internal partial class Launcher {
                 if (e.Key == Key.N && page != "Create" && !busy) CreatePage();
                 else if (e.Key == Key.O && !busy) Btn("Browse").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
                 else if (e.Key == Key.F && page == "Library") { Field("Search").Focus(); Field("Search").SelectAll(); }
+                else if (e.Key == Key.C && page == "Library" && List("Projects").IsKeyboardFocusWithin) CopyProjectPath();
                 else return;
             } else if (e.Key == Key.Escape && page == "Library") Field("Search").Clear();
             else if (e.Key == Key.Escape && !busy) Go("Library");
@@ -208,7 +212,7 @@ internal partial class Launcher {
         }
         Show("Actions", name != "Create");
         if (page == "Library") Note("双击进入工作台。打开工程将运行其代码，请选择可信来源。");
-        if (page == "Run") SelectRuns(false);
+        if (page == "Run") SelectRuns(RunView.Web);
         if (page == "Space") Measure();
         if (page == "Setup") Diagnose();
         if (page == "Guide") Note("中心负责管理工程和试玩，工作台负责当前工程的编辑与预览。");
@@ -226,6 +230,7 @@ internal partial class Launcher {
     }
     private void CreatePage() {
         Go("Create");
+        Find<ScrollViewer>("CreateScroll").ScrollToTop();
         Cards(false);
         if (String.IsNullOrWhiteSpace(Field("Parent").Text)) Field("Parent").Text = library;
         Field("GameName").Focus();
@@ -241,7 +246,9 @@ internal partial class Launcher {
         var title = Field("GameName").Text;
         var parent = Field("Parent").Text;
         Btn("Save").IsEnabled = !busy && !String.IsNullOrWhiteSpace(title) && !String.IsNullOrWhiteSpace(parent);
-        Label("Destination").Text = "创建位置    " + parent.TrimEnd('\\', '/') + "\\" + (title.Length == 0 ? "〈作品名称〉" : title);
+        string path = parent.TrimEnd('\\', '/') + "\\" + (title.Length == 0 ? "〈作品名称〉" : title);
+        Label("Destination").Text = String.IsNullOrWhiteSpace(parent) ? "请选择父目录" : "创建位置    " + CompactPath(path);
+        Label("Destination").ToolTip = path;
     }
     private async Task Save() {
         string title = Field("GameName").Text;
@@ -279,7 +286,8 @@ internal partial class Launcher {
         string path = Get(game, "path");
         Row row = projects.Find(r => Same(r.Folder, path));
         if (row != null) projects.Remove(row);
-        game["sample"] = samples; game["recent"] = 1;
+        game["sample"] = samples;
+        if (Get(game, "warning").Length == 0) game["recent"] = 1;
         if (row != null) foreach (string k in new[] { "web", "webs", "port", "inWorkspace", "issues" })
             if (row.Data.ContainsKey(k)) game[k] = row.Data[k];
         projects.Insert(0, GameRow(game));
@@ -291,9 +299,20 @@ internal partial class Launcher {
         var row = List("Projects").SelectedItem as Row;
         return row == null ? null : row.Folder;
     }
+    private void CopyProjectPath() {
+        string folder = SelectedPath();
+        if (String.IsNullOrEmpty(folder)) return;
+        try {
+            copyText(folder);
+            Note("已复制工程完整路径，可在命令行中使用或交给协作者。");
+        } catch (System.Runtime.InteropServices.ExternalException) {
+            Note("剪贴板暂时不可用，请稍后重试。", true, folder);
+        }
+    }
     private static Row GameRow(Json game) {
         var path = Get(game, "path");
-        var badge = game.ContainsKey("error") ? "失效" : Get(game, "recent").Length > 0 ? "最近" :
+        var badge = game.ContainsKey("error") ? "失效" : Get(game, "warning").Length > 0 ? "未记入" :
+                    Get(game, "recent").Length > 0 ? "最近" :
                     Rows(game, "webs").Any() ? "可试玩" : "";
         return new Row(game, Get(game, "title", Path.GetFileName(path)), path, badge, "");
     }
@@ -351,9 +370,11 @@ internal partial class Launcher {
         bool ok = data != null && issue.Length == 0;
         Show("ProjectUsage", ok && Yes(data, "inWorkspace") && !samples);
         string[] warnings = Rows(data, "issues").Select(i => Get(i, "message")).Distinct().ToArray();
-        Show("GameIssue", warnings.Length > 0);
-        Label("GameIssue").Text = warnings.FirstOrDefault() ?? "";
-        Label("GameIssue").ToolTip = String.Join("\n", Rows(data, "issues").Select(i => Get(i, "path") + "   " + Get(i, "message")));
+        string warning = Get(data, "warning");
+        Show("GameIssue", warnings.Length > 0 || warning.Length > 0);
+        Label("GameIssue").Text = warning.Length > 0 ? "未能更新最近记录。请复制工程路径，稍后从磁盘打开。" : warnings.FirstOrDefault() ?? "";
+        Label("GameIssue").ToolTip = warning.Length > 0 ? warning :
+            String.Join("\n", Rows(data, "issues").Select(i => Get(i, "path") + "   " + Get(i, "message")));
         Btn("Enter").IsEnabled = ok && !busy;
         Btn("Enter").Content = studios.ContainsKey(path) ? "工作台已打开" : "进入工作台   →";
         Btn("Enter").IsEnabled &= !studios.ContainsKey(path);
@@ -365,6 +386,7 @@ internal partial class Launcher {
         Label("Info").ToolTip = issue.Length > 0 ? issue : Label("Info").Text;
         Label("PathInfo").Text = samples ? "内置游戏随安装更新，请另存后再长期修改。" : CompactPath(path);
         Label("PathInfo").ToolTip = path;
+        Show("CopyPath", path.Length > 0);
         var image = Find<Image>("Cover");
         string cover = Get(data, "cover").Length > 0 ? path : "";
         if (!Same(Convert.ToString(image.Tag), cover)) {
@@ -509,7 +531,7 @@ internal partial class Launcher {
         if (!Yes(result, "ok")) {
             var error = Child(result, "error");
             var reason = Get(error, "message", "本机命令失败。");
-            foreach (string key in new[] { "remedy", "reason", "path", "log" }) {
+            foreach (string key in new[] { "remedy", "reason", "path", "file", "log" }) {
                 string value = Get(error, key);
                 if (value.Length > 0) reason += "\n" + value.Substring(0, Math.Min(1600, value.Length));
             }

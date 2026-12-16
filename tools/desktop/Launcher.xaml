@@ -79,6 +79,9 @@
   </Style>
   <Style TargetType="ListBox">
    <Setter Property="Background" Value="Transparent"/><Setter Property="BorderThickness" Value="0"/>
+   <!-- These lists already use physical scrolling. Re-measure the row width
+        when the viewport shrinks so the badge stays beside the scrollbar. -->
+   <Setter Property="ItemsPanel"><Setter.Value><ItemsPanelTemplate><StackPanel/></ItemsPanelTemplate></Setter.Value></Setter>
    <Setter Property="ScrollViewer.HorizontalScrollBarVisibility" Value="Disabled"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ListBox">
     <ScrollViewer Focusable="False" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto"><ItemsPresenter/></ScrollViewer>
@@ -185,10 +188,14 @@
          <DockPanel>
           <Button x:Name="ProjectUsage" DockPanel.Dock="Right" Style="{StaticResource Small}" FontSize="12"
                   Height="25" Padding="9,0" Margin="6,0,0,0" Content="查看占用" ToolTip="在存储空间中定位这份工程"/>
-          <TextBlock x:Name="Name" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"/>
+          <TextBlock x:Name="Name" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" MaxHeight="54"/>
          </DockPanel>
          <TextBlock x:Name="Info" Foreground="{StaticResource Dim}" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,5,0,9"/>
-         <TextBlock x:Name="PathInfo" Foreground="{StaticResource Dim}" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,0,0,12"/>
+         <DockPanel Margin="0,0,0,10">
+          <Button x:Name="CopyPath" DockPanel.Dock="Right" Height="22" Width="25" Padding="0" Margin="5,0,0,0" FontSize="12"
+            AutomationProperties.Name="复制工程路径" FontFamily="Segoe MDL2 Assets" Content="&#xE8C8;" ToolTip="复制完整工程路径 · 在工程列表按 Ctrl + C"/>
+          <TextBlock x:Name="PathInfo" Foreground="{StaticResource Dim}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+         </DockPanel>
          <Button x:Name="Enter" Content="进入工作台   →" Style="{StaticResource Primary}" Height="39"/>
          <Button x:Name="Forget" Content="从最近列表移除记录" Visibility="Collapsed" Margin="0,6,0,0"/>
          <TextBlock x:Name="GameIssue" Visibility="Collapsed" Foreground="{StaticResource Gold}" TextWrapping="Wrap" Margin="0,8,0,0" FontSize="12"/>
@@ -212,8 +219,8 @@
       <Button x:Name="Back" Content="返回工程库" Style="{StaticResource Small}" DockPanel.Dock="Right"/>
       <TextBlock Style="{StaticResource Heading}" Text="新建工程"/>
      </DockPanel>
-     <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,12,0,4">
-      <StackPanel MaxWidth="700" VerticalAlignment="Center" Margin="0,3,0,12">
+     <ScrollViewer x:Name="CreateScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,9,0,3">
+      <StackPanel MaxWidth="700" VerticalAlignment="Center" Margin="0,3,0,4">
        <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
         <Button x:Name="Basic" Content="基础模板" Style="{StaticResource Small}"/>
         <Button x:Name="Examples" Content="示例工程" Margin="6,0,0,0" Style="{StaticResource Small}"/>
@@ -244,20 +251,26 @@
         <RadioButton x:Name="Lua" Tag="lua" Margin="0,0,6,0"><StackPanel><TextBlock Text="节拍接力" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="2D  ·  Lua  ·  按键时机" Margin="0,5,0,0"/></StackPanel></RadioButton>
         <RadioButton x:Name="Platformer" Tag="platformer" Margin="6,0,0,0"><StackPanel><TextBlock Text="平台动作" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="2D  ·  Lua  ·  跳跃与冲刺" Margin="0,5,0,0"/></StackPanel></RadioButton>
        </UniformGrid>
-       <TextBlock Margin="0,19,0,7" Text="作品名称"/>
-       <TextBox x:Name="GameName" MaxLength="120" ToolTip="支持中文和空格"/>
-       <TextBlock Margin="0,14,0,7" Text="父目录"/>
-       <DockPanel>
-        <Button x:Name="ChooseParent" DockPanel.Dock="Right" Margin="8,0,0,0" Content="浏览…"/>
-        <TextBox x:Name="Parent"/>
-       </DockPanel>
-       <TextBlock x:Name="Destination" Margin="0,12,0,0" Style="{StaticResource Hint}"/>
+       <Grid Margin="0,14,0,0">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="78"/><ColumnDefinition/></Grid.ColumnDefinitions>
+        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="10"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+        <TextBlock VerticalAlignment="Center" Text="作品名称"/>
+        <TextBox Grid.Column="1" x:Name="GameName" MaxLength="120" ToolTip="支持中文和空格" AutomationProperties.Name="作品名称"/>
+        <TextBlock Grid.Row="2" VerticalAlignment="Center" Text="父目录"/>
+        <DockPanel Grid.Row="2" Grid.Column="1">
+         <Button x:Name="ChooseParent" DockPanel.Dock="Right" Margin="8,0,0,0" Content="浏览…"/>
+         <TextBox x:Name="Parent" AutomationProperties.Name="父目录"/>
+        </DockPanel>
+       </Grid>
        <TextBlock x:Name="CreateIssue" Margin="0,8,0,0" Foreground="{StaticResource Gold}" FontSize="13" TextWrapping="Wrap" Visibility="Collapsed"/>
       </StackPanel>
      </ScrollViewer>
-     <DockPanel Grid.Row="2" Margin="0,10,0,0">
+     <DockPanel Grid.Row="2" Margin="0,8,0,0">
       <Button x:Name="Save" DockPanel.Dock="Right" Content="创建并打开工作台   →" Style="{StaticResource Primary}" Height="40"/>
-      <TextBlock Text="自动分配存档 ID。已有文件原样保留。" Style="{StaticResource Hint}" VerticalAlignment="Center"/>
+      <StackPanel VerticalAlignment="Center" Margin="0,0,14,0">
+       <TextBlock x:Name="Destination" FontSize="13" TextTrimming="CharacterEllipsis"/>
+       <TextBlock Text="自动分配存档 ID。已有文件原样保留。" Style="{StaticResource Hint}" Margin="0,4,0,0"/>
+      </StackPanel>
      </DockPanel>
     </Grid>
     <Grid x:Name="Space" Visibility="Collapsed">
@@ -293,12 +306,39 @@
      <DockPanel>
       <StackPanel Orientation="Horizontal" DockPanel.Dock="Right">
        <Button x:Name="WebRuns" Style="{StaticResource Small}" Content="网页试玩"/>
-       <Button x:Name="WindowsRuns" Style="{StaticResource Small}" Margin="3,0,13,0" Content="Windows 调试"/>
+       <Button x:Name="WindowsRuns" Style="{StaticResource Small}" Margin="3,0" Content="Windows 调试"/>
+       <Button x:Name="BudgetRuns" Style="{StaticResource Small}" Margin="0,0,13,0" Content="内存预算"/>
        <Button x:Name="Poll" Style="{StaticResource Small}" Content="刷新" ToolTip="F5 · 重新核对实例"/>
       </StackPanel>
       <TextBlock Style="{StaticResource Heading}" Text="试玩会话"/>
      </DockPanel>
      <TextBlock x:Name="RunSummary" Grid.Row="1" Style="{StaticResource Hint}" Margin="0,9,0,14"/>
+     <Grid Grid.Row="2" x:Name="BudgetPanel" Visibility="Collapsed">
+      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
+      <Border Background="#1B2630" CornerRadius="9" Padding="16,13">
+       <StackPanel>
+        <DockPanel>
+         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal">
+          <TextBlock Text="本次预算" VerticalAlignment="Center" Margin="0,0,9,0" FontSize="13"/>
+          <TextBox x:Name="BudgetMiB" Width="88" MaxLength="10" Padding="8,4" ToolTip="输入正整数，留空只看用量" AutomationProperties.Name="本次工作集预算 MiB"/>
+          <TextBlock Text="MiB" VerticalAlignment="Center" Margin="6,0,12,0" FontSize="13"/>
+          <Button x:Name="CompareBudget" Content="比较" Style="{StaticResource Primary}" Height="32" Padding="12,0"/>
+          <Button x:Name="ClearBudget" Content="清除" Style="{StaticResource Small}" Margin="6,0,0,0"/>
+         </StackPanel>
+         <TextBlock Text="进程工作集" FontSize="16" FontWeight="SemiBold" VerticalAlignment="Center"/>
+        </DockPanel>
+        <TextBlock x:Name="BudgetResult" TextWrapping="Wrap" Margin="0,11,0,0" FontSize="16" FontWeight="SemiBold"/>
+        <ProgressBar x:Name="BudgetBar" Visibility="Collapsed" Margin="0,10,0,4" Height="5" Background="#31414C" BorderThickness="0"/>
+        <TextBlock Text="只统计本安装的网页服务进程与 Windows 调试实例。工作集可能包含共享页，未计浏览器、编译器、Studio 和显存。"
+                   Style="{StaticResource Hint}" Margin="0,8,0,0"/>
+       </StackPanel>
+      </Border>
+      <Border Grid.Row="1" Background="#1B2630" CornerRadius="9" Padding="16,14,10,12" Margin="0,12,0,0">
+       <ScrollViewer x:Name="BudgetScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+        <StackPanel x:Name="BudgetInfo" Margin="0,0,6,0"/>
+       </ScrollViewer>
+      </Border>
+     </Grid>
      <Border Grid.Row="2" x:Name="LivePanel" Background="#1B2630" CornerRadius="9" Padding="16,14,10,12" Visibility="Collapsed">
       <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
        <StackPanel x:Name="LiveInfo" Margin="0,0,6,0"/>
@@ -308,11 +348,11 @@
       <Grid.ColumnDefinitions><ColumnDefinition Width="1.1*"/><ColumnDefinition Width="16"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
       <ListBox x:Name="Instances" ItemTemplate="{StaticResource ListRow}"/>
       <Border x:Name="SessionPanel" Grid.Column="2" Background="#1B2630" CornerRadius="9" Padding="16">
-       <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+       <ScrollViewer x:Name="RunScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
         <StackPanel>
          <StackPanel x:Name="SessionInfo"/>
          <TextBox x:Name="Address" FontSize="13" Margin="0,9,0,10" IsReadOnly="True"/>
-         <UniformGrid Columns="2">
+         <UniformGrid x:Name="RunButtons" Columns="2">
           <Button x:Name="Visit" Content="再开一页" Margin="0,0,4,0"/>
           <Button x:Name="Stop" Content="停止服务" Margin="4,0,0,0" Foreground="#FFBBAB" Background="#51363E"/>
          </UniformGrid>

@@ -26,6 +26,7 @@ python ifscape.py hub library --json
 | `hub library` | 返回桌面工程库，包含工作区工程、内置游戏和最近显式选择的外部工程。失效的最近记录含 `error`。 |
 | `hub verify` | 核对当前工作包关键文件与整个 Studio 组件的 SHA-256。成功给出修订号、检查数量与耗时。缺件或本地修改返回 `installation_changed` 与逐文件原因。源码仓库没有本机安装清单。 |
 | `hub live [--project ID或副本或路径] [--build-dir 目录]` | [只读检查 Windows 调试实例](LIVE.md)，核对进程身份和当前工作集。操作仍由原任务通过 `live` 发起。 |
+| `hub budget [--project ID或副本或路径] [--memory-mib N]` | 合计本安装已核对的网页服务与 Windows 调试进程工作集。传入正整数预算可查看 `status` 与缺测项，详见[内存预算](LIVE.md)。 |
 | `hub remember 路径`、`hub forget 路径` | 添加或移除最近记录，工程和工作区发现结果不变。`hub cover 路径` 读可选 PNG 封面。 |
 | `hub set-library 目录 --revision N` | 改新建父目录。版本取 `hub settings` 的 `settingsRevision`，旧值会被拒绝。 |
 

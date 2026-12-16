@@ -22,7 +22,7 @@ $cli = Join-Path $install 'Ifscape.Cli.exe'
 
 执行打包前，根据外部工作区指定的范围写好[本机配置](WORKSPACE.md)，上例为 `$job/workspace.json`。该文件只用于新安装的本机设置，首次启动前即生效。无需特定工作区的全新安装可省略 `--workspace-config`。制作包与原有工程目录分开保留。
 
-在交付前的独立测试安装中复验桌面行为。用两个唯一工程 ID 代入 `$a`、`$b`。先确认其普通 Web 包、配置和来源可信。脚本使用隔离桌面，只渲染工作台自身的控件。播放模式为这两个工程分配测试端口，不使用人的浏览器。
+在交付前的独立测试安装中复验桌面行为。用两个唯一工程 ID 代入 `$a`、`$b`。先确认其普通 Web 包、配置和来源可信。脚本使用隔离桌面，直接渲染若境中心的 WPF 控件。复制路径与打开浏览器的请求由测试接收，不写入系统剪贴板，不使用人的浏览器。播放模式仅在会话登记为空的新安装中运行，为这两个工程分配独立端口，比较两项服务的内存开销，再对本次常驻试玩分别演练取消和确认停止。
 
 ```powershell
 python -B tests/isolated_desktop.py --timeout 180 tests/desktop_hub.py "$install" --games $a $b --mode gallery --work "$job/gallery" --reports "$reports/gallery"

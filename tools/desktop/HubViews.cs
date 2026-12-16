@@ -6,13 +6,16 @@ using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 using Json = System.Collections.Generic.Dictionary<string, object>;
 
 internal partial class Launcher {
-    private bool measuring, polling, windowsRuns, readingLive, showingProof;
+    private enum RunView { Web, Windows, Budget }
+    private RunView runs;
+    private bool measuring, polling, readingLive, readingBudget, showingProof, refreshingRuns;
     private Json totals, settings;
-    private string focusStorage, focusSession;
+    private string focusStorage, focusSession, selectedSession;
     private string filterSpace = "All";
     private List<Row> spaceRows = new List<Row>();
     private readonly Dictionary<string, string> categories = new Dictionary<string, string> {
@@ -45,14 +48,26 @@ internal partial class Launcher {
             if (item != null && SelectedPath() != null) selectedSites[SelectedPath()] = item.Tag.ToString();
             Btn("Play").IsEnabled = item != null && !busy;
         };
-        List("Instances").SelectionChanged += delegate { SessionDetails(); };
+        List("Instances").SelectionChanged += delegate { if (!refreshingRuns) SessionDetails(); };
         timer.Interval = TimeSpan.FromSeconds(2);
         timer.Tick += delegate {
             if (!busy && window.IsVisible && window.WindowState != WindowState.Minimized) Poll();
         };
-        Btn("WebRuns").Click += delegate { SelectRuns(false); };
-        Btn("WindowsRuns").Click += delegate { SelectRuns(true); };
-        Btn("Poll").Click += delegate { if (windowsRuns) ReadLive(); else Poll(); };
+        Btn("WebRuns").Click += delegate { SelectRuns(RunView.Web); };
+        Btn("WindowsRuns").Click += delegate { SelectRuns(RunView.Windows); };
+        Btn("BudgetRuns").Click += delegate { SelectRuns(RunView.Budget); };
+        Btn("Poll").Click += delegate { ReadRuns(); };
+        Btn("CompareBudget").Click += delegate { ReadBudget(); };
+        Btn("ClearBudget").Click += delegate { Field("BudgetMiB").Clear(); ReadBudget(); };
+        Field("BudgetMiB").TextChanged += delegate {
+            if (runs != RunView.Budget || readingBudget) return;
+            Show("BudgetBar", false);
+            Label("BudgetResult").Foreground = (Brush)window.Resources["Dim"];
+            Label("BudgetResult").Text = "按 Enter 比较最新用量，留空只看用量。";
+        };
+        Field("BudgetMiB").KeyDown += delegate(object sender, KeyEventArgs e) {
+            if (e.Key == Key.Enter) { e.Handled = true; ReadBudget(); }
+        };
         Btn("Visit").Click += async delegate { await Work(Revisit, "正在确认会话…"); };
         Btn("Stop").Click += delegate { ControlSession(false); };
         Btn("Transfer").Click += delegate { ControlSession(true); };
@@ -93,6 +108,14 @@ internal partial class Launcher {
         var previous = List("Owners").SelectedItem as Row;
         string select = focusStorage ?? (previous == null ? SelectedPath() : previous.Folder);
         focusStorage = null;
+        // Do not keep displaying results from an earlier scope during a refresh.
+        totals = null;
+        spaceRows.Clear();
+        List("Owners").ItemsSource = null;
+        Breakdown();
+        Label("Scope").Text = "";
+        Label("Scope").ToolTip = null;
+        Label("Total").ToolTip = null;
         Btn("Measure").IsEnabled = false;
         Find<ProgressBar>("Busy").IsIndeterminate = true;
         Note("正在核对磁盘文件和清单，可以继续使用工程库。");
@@ -120,7 +143,9 @@ internal partial class Launcher {
                 }
             }
             spaceRows = rows;
-            FilterSpace(filterSpace, select);
+            // Navigation stays usable during a scan. A later click on another
+            // project's usage must win without starting a second traversal.
+            FilterSpace(filterSpace, focusStorage ?? select);
             if (page == "Space") Note("工作区按归属去重。可重建量为估算上限，现有文件全部保留。");
         } catch (Exception ex) {
             totals = null;
@@ -130,6 +155,7 @@ internal partial class Launcher {
             Label("Scope").Text = "";
             if (page == "Space") Error(ex);
         } finally {
+            focusStorage = null;
             measuring = false;
             Find<ProgressBar>("Busy").IsIndeterminate = busy;
             Btn("Measure").IsEnabled = true;
@@ -295,30 +321,107 @@ internal partial class Launcher {
     }
 
 
-    private void SelectRuns(bool windows) {
-        windowsRuns = windows;
-        Active("WindowsRuns", windows); Active("WebRuns", !windows);
-        Show("WebPanel", !windows); Show("LivePanel", windows);
-        Btn("Poll").IsEnabled = windows ? !readingLive : !polling;
+    private void SelectRuns(RunView view) {
+        runs = view;
+        timer.Stop();
+        Active("WindowsRuns", view == RunView.Windows);
+        Active("WebRuns", view == RunView.Web);
+        Active("BudgetRuns", view == RunView.Budget);
+        Show("WebPanel", view == RunView.Web);
+        Show("LivePanel", view == RunView.Windows);
+        Show("BudgetPanel", view == RunView.Budget);
+        Btn("Poll").IsEnabled = !(view == RunView.Windows ? readingLive : view == RunView.Web ? polling : readingBudget);
         Label("RunSummary").Text = "正在核对本安装的实例…";
-        if (windows) {
-            timer.Stop();
-            Note("只读取当前工作包的调试记录。使用原任务的 live 命令控制或关闭。");
-            ReadLive();
-        } else {
+        if (view == RunView.Web) {
             Note("此处列出本工作包登记的网页试玩。工作台与旧服务仍由各自入口管理。");
-            Poll(); timer.Start();
+            timer.Start();
+        } else if (view == RunView.Windows) Note("只读取当前工作包的调试记录。使用原任务的 live 命令控制或关闭。");
+        else Note("按 F5 更新。本次预算仅供比较，关闭中心后清空。不会限制进程或停止试玩。");
+        ReadRuns();
+    }
+    private void ReadRuns() {
+        if (runs == RunView.Web) Poll();
+        else if (runs == RunView.Windows) ReadLive();
+        else ReadBudget();
+    }
+    private async void ReadBudget() {
+        if (readingBudget || closed || runs != RunView.Budget) return;
+        var input = Field("BudgetMiB");
+        var result = Label("BudgetResult");
+        var panel = Find<StackPanel>("BudgetInfo");
+        var summary = Label("RunSummary");
+        string value = input.Text.Trim();
+        panel.Children.Clear();
+        Show("BudgetBar", false);
+        int limit;
+        if (value.Length != 0 && (!Int32.TryParse(value, NumberStyles.None, CultureInfo.InvariantCulture, out limit) || limit <= 0)) {
+            summary.Text = "尚未比较。";
+            result.Text = "请输入以 MiB 为单位的正整数，或清除预算只看用量。";
+            result.Foreground = (Brush)window.Resources["Gold"];
+            input.Focus(); input.SelectAll();
+            return;
+        }
+        readingBudget = true;
+        input.IsReadOnly = true;
+        Btn("CompareBudget").IsEnabled = Btn("ClearBudget").IsEnabled = Btn("Poll").IsEnabled = false;
+        result.Text = "正在读取工作集…";
+        result.Foreground = (Brush)window.Resources["Dim"];
+        try {
+            var data = value.Length == 0 ? await Query("hub", "budget") : await Query("hub", "budget", "--memory-mib", value);
+            if (closed || page != "Run" || runs != RunView.Budget) return;
+            long used = Count(data, "workingSetBytes"), budget = Count(data, "budgetBytes");
+            long missing = Count(data, "running") - Count(data, "measured"), unknown = Count(data, "unknown");
+            string status = Get(data, "status");
+            summary.Text = "本安装   ·   " + Count(data, "running") + " 个活动进程   ·   已测 " + Count(data, "measured") +
+                " 个   ·   未确认登记 " + unknown + " 条   ·   更新于 " + DateTime.Now.ToString("HH:mm:ss");
+            string detail = status == "over" ? "超出预算 " + Size(used - budget) :
+                status == "incomplete" ? "数据不全，暂无法判断" :
+                status == "within" ? "预算内，还余 " + Size(budget - used) : "未设预算";
+            string measured = missing > 0 && Count(data, "measured") == 0 ? "工作集未测得" : "已测合计  " + Size(used);
+            result.Text = measured + "    ·    " + detail;
+            result.Foreground = (Brush)window.Resources[status == "over" || status == "incomplete" ? "Gold" : "Mint"];
+            if (budget > 0 && Count(data, "measured") > 0) {
+                var bar = Find<ProgressBar>("BudgetBar");
+                bar.Maximum = budget; bar.Value = Math.Min(used, budget);
+                bar.Foreground = result.Foreground;
+                bar.ToolTip = Size(used) + " / " + Size(budget);
+                Show("BudgetBar", true);
+            }
+            if (missing > 0 || unknown > 0)
+                Line(panel, "未计入 " + missing + " 个未测得工作集的进程和 " + unknown + " 条未确认登记，请到对应会话页核对。", 13, "Gold", 0);
+            var rows = Rows(data, "processes").OrderByDescending(r => Count(r, "workingSetBytes")).ToList();
+            if (rows.Count == 0)
+                Line(panel, "尚未发现已核对的活动进程。可先在工程库启动网页试玩，再回来比较。", 14, "", 5);
+            foreach (Json row in rows) {
+                bool web = Get(row, "kind") == "web";
+                string size = Get(row, "workingSetBytes").Length == 0 ? "未测得" : Size(Count(row, "workingSetBytes"));
+                string peak = Get(row, "peakWorkingSetBytes").Length == 0 ? "未测得" : Size(Count(row, "peakWorkingSetBytes"));
+                string cpu = Get(row, "cpuMs").Length == 0 ? "未测得" : (Count(row, "cpuMs") / 1000d).ToString("N2") + " 秒";
+                Line(panel, Get(row, "title", Get(row, "project")) + "    ·    " + size, 15, "", panel.Children.Count == 0 ? 0 : 16);
+                Line(panel, (web ? "网页服务   ·   " + Get(row, "owner") : "Windows 调试") + "   ·   PID " + Get(row, "pid") +
+                    "   ·   副本 " + Get(row, "copy") + "   ·   峰值 " + peak + "   ·   累计处理器时间 " + cpu, 12);
+            }
+        } catch (Exception ex) {
+            if (page == "Run" && runs == RunView.Budget) {
+                summary.Text = "内存预算未更新。";
+                result.Text = ex.GetBaseException().Message;
+                result.Foreground = (Brush)window.Resources["Gold"];
+            }
+        } finally {
+            readingBudget = false; input.IsReadOnly = false;
+            Btn("CompareBudget").IsEnabled = Btn("ClearBudget").IsEnabled = true;
+            if (runs == RunView.Budget) Btn("Poll").IsEnabled = true;
         }
     }
     private async void ReadLive() {
-        if (readingLive || closed || !windowsRuns) return;
+        if (readingLive || closed || runs != RunView.Windows) return;
         readingLive = true;
         Btn("Poll").IsEnabled = false;
         var panel = Find<StackPanel>("LiveInfo");
         panel.Children.Clear();
         try {
             var data = await Query("hub", "live");
-            if (closed || page != "Run" || !windowsRuns) return;
+            if (closed || page != "Run" || runs != RunView.Windows) return;
             var names = new Dictionary<string, string> {
                 { "running", "运行中" }, { "exited", "已退出" }, { "legacy", "旧版登记" },
                 { "stale", "已过期" }, { "modified", "登记有变化" }, { "unknown", "状态未知" }
@@ -351,11 +454,11 @@ internal partial class Launcher {
                 Line(panel, Get(item, "message"), 12, active || state == "exited" ? "Dim" : "Gold");
             }
         } catch (Exception ex) {
-            if (page == "Run" && windowsRuns) {
+            if (page == "Run" && runs == RunView.Windows) {
                 Label("RunSummary").Text = "暂时无法核对调试实例。请检查构建目录后重试。";
                 Error(ex);
             }
-        } finally { readingLive = false; if (windowsRuns) Btn("Poll").IsEnabled = true; }
+        } finally { readingLive = false; if (runs == RunView.Windows) Btn("Poll").IsEnabled = true; }
     }
     private static bool Live(Json row) {
         string state = Get(row, "state");
@@ -369,26 +472,35 @@ internal partial class Launcher {
         if (state == "running") return label + " · " + Get(record, "tabs") + " 页";
         return label;
     }
+    private static string RunSubtitle(Json row) {
+        if (Get(row, "reason") == "foreign_install") return "请从原工作包查看";
+        if (!Live(row)) return Get(row, "owner", "未知") + "   ·   实例 " + Short(Get(row, "id"));
+        return Get(row, "owner", "未知") + "   ·   " + Get(row, "url", Short(Get(row, "id")));
+    }
     private Json Session() {
         var row = List("Instances").SelectedItem as Row;
         return row == null ? null : row.Data;
     }
     private async void Poll() {
-        if (polling || closed || windowsRuns) return;
+        if (polling || closed || runs != RunView.Web) return;
         polling = true;
         Btn("Poll").IsEnabled = false;
         try {
             var data = await Query("session", "list");
-            if (page != "Run" || closed || windowsRuns) return;
+            if (page != "Run" || closed || runs != RunView.Web) return;
             var rows = Rows(data, "sessions").OrderByDescending(item => Live(item))
                 .ThenByDescending(item => Get(item, "startedAt"))
-                .Select(item => new Row(item, Get(item, "title", "未知会话"),
-                    Get(item, "owner", "未知") + "   ·   " + Get(item, "url", Short(Get(item, "id"))), Status(item), Live(item) ? "▶" : "■")).ToList();
+                .Select(item => new Row(item, Get(item, "title", "未知会话"), RunSubtitle(item),
+                                         Status(item), Live(item) ? "▶" : "■")).ToList();
             int count = rows.Count(r => Live(r.Data));
             timer.Interval = TimeSpan.FromSeconds(count > 0 ? 1.5 : 6);
             string id = focusSession ?? Get(Session(), "id");
             focusSession = null;
-            SelectRows("Instances", rows, r => Get(r.Data, "id") == id);
+            // Rebinding briefly clears SelectedItem. Do not collapse the transfer
+            // form or discard a selected address while someone is using it.
+            refreshingRuns = true;
+            try { SelectRows("Instances", rows, r => Get(r.Data, "id") == id); }
+            finally { refreshingRuns = false; }
             Show("NoSessions", rows.Count == 0);
             Show("SessionPanel", rows.Count > 0);
             string memory = Count(data, "measured") == 0 ? "" : "   ·   服务工作集 " +
@@ -397,12 +509,12 @@ internal partial class Launcher {
                 " 条记录" + memory + "     普通试玩可短暂重连，常驻服务需手动停止。";
             SessionDetails();
         } catch (Exception ex) {
-            if (page == "Run" && !windowsRuns) {
+            if (page == "Run" && runs == RunView.Web) {
                 List("Instances").ItemsSource = null;
                 Label("RunSummary").Text = "无法核对会话。请刷新后重试。";
                 Error(ex);
             }
-        } finally { polling = false; if (!windowsRuns) Btn("Poll").IsEnabled = true; }
+        } finally { polling = false; if (runs == RunView.Web) Btn("Poll").IsEnabled = true; }
     }
     private void SessionDetails() {
         var current = Session();
@@ -410,12 +522,28 @@ internal partial class Launcher {
         panel.Children.Clear();
         bool active = Live(current);
         bool controlled = active && Get(current, "owner") == "hub";
+        string id = Get(current, "id");
+        string control = id + "/" + Get(current, "revision");
+        if (selectedSession != control) {
+            Field("Owner").Clear();
+            Find<ScrollViewer>("RunScroll").ScrollToTop();
+            selectedSession = control;
+        }
         Btn("Stop").IsEnabled = controlled && !busy;
         Btn("Visit").IsEnabled = controlled && !busy;
         Find<StackPanel>("Release").IsEnabled = controlled && !busy;
         Show("Release", controlled);
-        if (Field("Address").Text != Get(current, "url")) Field("Address").Text = Get(current, "url");
+        Show("RunButtons", controlled);
+        Show("Address", active);
+        string url = active ? Get(current, "url") : "";
+        if (Field("Address").Text != url) Field("Address").Text = url;
         if (current == null) return;
+        if (Get(current, "reason") == "foreign_install") {
+            Line(panel, "来自其他安装位置的试玩登记", 17, "", 1);
+            Line(panel, "此工作包无法控制该服务。请在启动它的原工作包中核对会话。", 13, "Gold", 12);
+            Line(panel, "实例 " + id, 12);
+            return;
+        }
         string mode = Get(current, "mode");
         string usage = mode == "persistent" ? "常驻" : mode == "test" ? "限时测试" : "随页面结束";
         Line(panel, Get(current, "title", "未知会话"), 17, "", 1);

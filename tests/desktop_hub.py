@@ -7,6 +7,7 @@ only two ports overridden, plus a dedicated, initially empty Web registry.
 import argparse
 import ctypes as ct
 from ctypes import wintypes as wt
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -23,6 +24,12 @@ from tools.cli.project import read_object, write_json
 from tools.cli.web import browser_path
 
 TITLE = "月落 星港"
+
+
+def created_files(folder):
+    """Only called on the new disposable basic template, never a user's project."""
+    return {f.relative_to(folder).as_posix(): [f.stat().st_mtime_ns, hashlib.sha256(f.read_bytes()).hexdigest()]
+            for f in folder.rglob("*") if f.is_file()}
 
 
 def launch_exe(install):
@@ -60,6 +67,54 @@ def launch_exe(install):
     require(user.PostMessageW(windows[0], 0x10, 0, 0), "Hub did not receive WM_CLOSE")
     require(process.wait(timeout=10) == 0, "Hub did not exit normally")
     return {"windowMs": elapsed, "exitCode": process.returncode}
+
+
+def answer_stop(worker, owner, *, confirm):
+    """Answer only this isolated driver's own modal confirmation."""
+    user = ct.WinDLL("user32", use_last_error=True)
+    user.GetWindow.argtypes = [wt.HWND, wt.UINT]
+    user.GetWindow.restype = wt.HWND
+    user.GetWindowThreadProcessId.argtypes = [wt.HWND, ct.POINTER(wt.DWORD)]
+    user.GetWindowTextW.argtypes = [wt.HWND, wt.LPWSTR, ct.c_int]
+    user.GetClassNameW.argtypes = [wt.HWND, wt.LPWSTR, ct.c_int]
+    user.GetDlgItem.argtypes = [wt.HWND, ct.c_int]
+    user.GetDlgItem.restype = wt.HWND
+    user.PostMessageW.argtypes = [wt.HWND, wt.UINT, wt.WPARAM, wt.LPARAM]
+    user.IsWindowVisible.argtypes = [wt.HWND]
+    pid = wt.DWORD()
+    title, kind = ct.create_unicode_buffer(120), ct.create_unicode_buffer(40)
+    thread = user.GetWindowThreadProcessId(owner, ct.byref(pid))
+    require(worker.poll() is None and pid.value == worker.pid, "Wrong test window")
+    user.GetWindowTextW(owner, title, 120)
+    require(title.value == "若境中心 · Ifscape Hub", "Wrong test owner")
+    dialogs = []
+    callback = ct.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+
+    @callback
+    def find(dialog, _):
+        # On a non-input desktop a dialog may never become the active popup.
+        if user.GetWindow(dialog, 4) == owner and user.IsWindowVisible(dialog):  # GW_OWNER
+            user.GetClassNameW(dialog, kind, 40)
+            if kind.value == "#32770":
+                dialogs.append(dialog)
+        return True
+
+    deadline = time.monotonic() + 7
+    while time.monotonic() < deadline and worker.poll() is None:
+        user.EnumThreadWindows(thread, find, 0)
+        if dialogs:
+            dialog, = dialogs
+            user.GetWindowThreadProcessId(dialog, ct.byref(pid))
+            user.GetClassNameW(dialog, kind, 40)
+            user.GetWindowTextW(dialog, title, 120)
+            require(pid.value == worker.pid and kind.value == "#32770" and title.value == "若境中心",
+                    "Unexpected dialog in test")
+            # BM_CLICK on the Yes/No push button, no keyboard or mouse input.
+            button = user.GetDlgItem(dialog, 6 if confirm else 7)
+            require(button and user.PostMessageW(button, 0xF5, 0, 0), "No confirmation button")
+            return
+        time.sleep(.025)
+    raise RuntimeError("Expected the test window's stop confirmation")
 
 
 def studio(page, folder, index):
@@ -167,7 +222,13 @@ def run(args, report, pw):
                 report["readyMs"] = int(arg)
             elif event in ("COPIES", "RELOAD"):
                 require(report["copies"] == arg.split(","), "WPF library differs from CLI")
-                report[event] = True
+                report[event.lower() + "Match"] = True
+            elif event == "LAST_SELECTION":
+                require(arg == ids[1], "Stale storage selection")
+                report["selectedDuringScan"] = arg
+                report["fullPaths"] = True
+            elif event == "COMPACT_OK":
+                report["compactLayout"] = True
             elif event == "BYTES":
                 require(int(arg) == report["space"]["bytes"], "WPF total differs from CLI")
                 report["spaceMatch"] = True
@@ -227,6 +288,15 @@ def run(args, report, pw):
                 tabs[0].reload()
                 tabs[0].wait_for_selector("#loader[hidden]", state="attached")
                 trial.status(next(iter(trial.owned.values())), "running", tabs=1)
+            elif event == "CHECK_BUDGET":
+                budget = query("hub", "budget", "--memory-mib", "1")
+                hosts = {r["pid"] for r in budget["processes"] if r["kind"] == "web"}
+                require(hosts == {r["pid"] for r in trial.owned.values()} and len(hosts) == 2, "Wrong Web workers")
+                require(budget["status"] == "over" and budget["workingSetBytes"] > 1024 ** 2,
+                        "Budget status differs between Hub and CLI")
+                report["memory"] = budget
+                worker.stdin.write(b"continue\n")
+                worker.stdin.flush()
             elif event == "CLOSE_FIRST":
                 tabs[0].close()
             elif event == "CLOSE_LAST":
@@ -237,15 +307,22 @@ def run(args, report, pw):
             elif event == "CLOSE_PERSISTENT":
                 require(persistent and len(tabs) == 3, "Missing persistent player")
                 tabs[2].close()
-            elif event == "STOP_PERSISTENT":
-                trial.status(persistent, "running", tabs=0)
-                trial.stop(persistent)
+            elif event in ("CANCEL_STOP", "CONFIRM_STOP"):
+                current = trial.status(persistent, "running", tabs=0)
+                require(current["owner"] == "hub" and current["revision"] == persistent["revision"],
+                        "Changed owner during confirmation")
+                answer_stop(worker, int(arg), confirm=event == "CONFIRM_STOP")
+                report["stopCancelled" if event == "CANCEL_STOP" else "stopConfirmed"] = True
+            elif event == "FORM_RETAINED":
+                report["selectionRetained"] = True
             elif event == "CREATED":
                 name = "Flat" if not report["created"] else "Depth"
                 folder = work / name / TITLE
                 require(read_object(folder / "game.json")["id"] == arg, "Wrong new ID")
                 require(query("validate", folder)["project"] == arg, "Invalid project")
                 report["created"].append(arg)
+                if name == "Flat":
+                    original = created_files(folder)
             elif event == "DONE":
                 done = True
             elif event == "FAILED":
@@ -256,6 +333,9 @@ def run(args, report, pw):
             require(len(set(report["created"])) == 2 and len(report["studio"]) == 4, "Missed a creation or reopen")
             require(report.get("exclusionRefresh"), "Missing exclusion refresh")
             require(not args.fail_first or report.get("retryId") == report["created"][0], "Wrong retry id")
+            require("game.json" in original and original == created_files(work / "Flat" / TITLE),
+                    "Creation conflict changed files in the original project")
+            report["conflictUnchangedFiles"] = len(original)
             require([g.get("id") for g in query("hub", "library")["games"][:2]] == report["created"][::-1],
                     "Recent copies did not survive Hub exit")
         if trial:
