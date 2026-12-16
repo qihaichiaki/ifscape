@@ -27,7 +27,7 @@ COUNTER = """local function start(ctx)
     ctx.save("visits", n + 1)
     ctx.state = {phase="ready", previous=n}
 end
-return {start=start}
+return {start=start, update=function(ctx) end}
 """
 
 
@@ -85,6 +85,10 @@ def main():
     initial = report["games"][0]
     current = Path(initial["path"])
     (current / "assets/scripts/main.lua").write_text(COUNTER, encoding="utf-8")
+    # Catch a broken test callback before any modal release-player startup.
+    check = cli("inspect", current, "--frames", "2", "--select", "/state/previous",
+                "--report", reports / "counter.json")
+    require(check["frame"] == 2, check)
     # Create both revisions first. Restart Windows with a copy of the first
     # player's private save and serve both Web builds at exactly one origin.
     revisions = []

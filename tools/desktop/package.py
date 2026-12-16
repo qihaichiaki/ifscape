@@ -15,6 +15,7 @@ import zipfile
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
 from tools import export
+from tools.cli.installation import core_files
 from tools.cli.locations import linked, protect_generated
 from tools.cli.package import sha256
 from tools.cli.project import ROOT, VERSION, Problem, read_object, write_json
@@ -122,6 +123,13 @@ def build(source, studio, dest, workspace_config=None):
                      "vcruntime140_1.dll", "LICENSE.txt", "DLLs", "Lib", "tcl")
     sdk_parts = ("LICENSE", ".emscripten", "upstream", "node", "python")
     desktop_parts = ("build.ps1", "README.md", "App.cs", "Launcher.cs", "HubViews.cs", "Launcher.xaml")
+    # The executable and its instructions must match the commit advertised
+    # by the pair. A local edit after export is not part of that commit.
+    with zipfile.ZipFile(source) as archive:
+        for path in (*(HERE / name for name in desktop_parts), HERE.parent / "branding/ifscape.ico"):
+            member = export.PREFIX + "/" + path.relative_to(ROOT).as_posix()
+            require(not linked(path) and member in archive.namelist() and path.read_bytes() == archive.read(member),
+                    f"Desktop input differs from Source: {path.name}. Re-export from a matching checkout.")
     for root, parts in ((runtime, runtime_parts), (SDK, sdk_parts), (HERE, desktop_parts)):
         for name in parts:
             require((root / name).exists() and not linked(root / name), f"Missing or linked {root / name}")
@@ -134,7 +142,6 @@ def build(source, studio, dest, workspace_config=None):
                     "-Dest", str(dest), "-Version", VERSION], check=True)
     for name in ("Ifscape.exe", "Ifscape.Cli.exe"):
         require((dest / name).is_file() and not linked(dest / name), f"Missing {name}")
-        hashes[name] = sha256(dest / name)
     engine = dest / "Engine"
     extract_engine(source, studio, engine)
     for name in runtime_parts:
@@ -147,7 +154,9 @@ def build(source, studio, dest, workspace_config=None):
     for name in sdk_parts:
         skip = {"Scripts", "site-packages"} if name == "python" else {"sanity.txt"}
         copy_tree(SDK / name, engine / ".tools" / SDK.name / name, skip)
-    shutil.copyfile(HERE / "README.md", dest / "README.md")
+    title, body = (HERE / "README.md").read_text(encoding="utf-8").split("\n", 1)
+    (dest / "README.md").write_text(f"{title}\n\n本机工作包 v{VERSION} · {revision[:7]}\n{body}",
+                                   encoding="utf-8", newline="\n")
     if workspace_config is not None:
         own = dest / "userdata/hub/workspace.json"
         write_json(own, {"root": str(rules.root), "exclude": list(map(str, rules.exclude)),
@@ -160,8 +169,7 @@ def build(source, studio, dest, workspace_config=None):
     env.pop("IFSCAPE_HUB_CONFIG", None)
     subprocess.run([str(dest / "Ifscape.Cli.exe"), "paths", "set", "games", str(library),
                     "--revision", "0", "--json"], check=True, stdout=subprocess.DEVNULL, env=env)
-    for name in ("Runtime/python.exe", "Engine/.tools/" + SDK.name + "/upstream/bin/clang.exe",
-                 "Engine/.tools/" + SDK.name + "/upstream/emscripten/emcc.py", "Engine/Studio.json"):
+    for name in core_files():
         hashes[name] = sha256(dest / name)
     write_json(dest / "package.json", {"version": VERSION, "revision": revision,
                "python": sys.version.split()[0], "emsdk": SDK_VERSION, "packages": versions, "sha256": hashes})

@@ -23,6 +23,7 @@ internal partial class Launcher {
         public Json Data { get; set; }
         public string Title { get; set; }
         public string Subtitle { get; set; }
+        public string Detail { get { return CompactPath(Subtitle); } }
         public string Badge { get; set; }
         public string Initial { get; set; }
         public Brush Tint { get; set; }
@@ -41,6 +42,8 @@ internal partial class Launcher {
     private bool busy, samples, examples, closed;
     private int refreshing, loadingCover;
     private readonly Dictionary<string, string> studios = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, string> selectedSites = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    private string autoMinimized;
     private readonly List<Row> projects = new List<Row>();
     private readonly DispatcherTimer timer = new DispatcherTimer();
     private readonly Action<string> openAddress;
@@ -63,6 +66,16 @@ internal partial class Launcher {
         return rows == null ? Enumerable.Empty<Json>() : rows.OfType<Json>();
     }
     private static string Short(string id) { return id.Substring(0, Math.Min(7, id.Length)); }
+    private static string CompactPath(string value) {
+        if (value.Length < 50 || value[1] != ':' || value[2] != '\\') return value;
+        // Distinguish long, similarly named copies while keeping the full
+        // path available in the tooltip and for selection / search.
+        string[] parts = value.Split('\\');
+        if (parts.Length < 4) return value;
+        string suffix = parts[parts.Length - 2] + "\\" + parts[parts.Length - 1];
+        if (suffix.Length > 43) suffix = suffix.Substring(0, 16) + "…" + suffix.Substring(suffix.Length - 24);
+        return parts[0] + "\\…\\" + suffix;
+    }
     private void Note(string text, bool error = false, string extra = "") {
         var status = Label("Status");
         details = String.IsNullOrWhiteSpace(extra) ? text : extra;
@@ -74,6 +87,11 @@ internal partial class Launcher {
     private void Error(Exception e) {
         string reason = e.GetBaseException().Message;
         Note(reason.Split('\n')[0], true, reason);
+        if (page == "Create" && busy) {
+            Label("CreateIssue").Text = reason.Split('\n')[0];
+            Show("CreateIssue", true);
+            Label("CreateIssue").BringIntoView();
+        }
     }
 
     [STAThread]
@@ -91,6 +109,12 @@ internal partial class Launcher {
         openAddress = browser;
         using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("Launcher.xaml"))
             window = (Window)XamlReader.Load(resource);
+        // Fit the primary work area on common laptop scaling settings.
+        var area = SystemParameters.WorkArea;
+        window.MinHeight = Math.Min(window.MinHeight, area.Height);
+        window.Height = Math.Min(window.Height, area.Height);
+        window.MinWidth = Math.Min(window.MinWidth, area.Width);
+        window.Width = Math.Min(window.Width, area.Width);
         Label("Version").Text = "v" + typeof(Launcher).Assembly.GetName().Version.ToString(3);
         Navigation();
         WireViews();
@@ -118,12 +142,15 @@ internal partial class Launcher {
         Btn("Mine").Click += delegate { samples = false; ShowGames(null); };
         Btn("Samples").Click += delegate { samples = true; ShowGames(null); };
         Btn("NewProject").Click += delegate { CreatePage(); };
+        Btn("GuideNew").Click += delegate { if (!busy) CreatePage(); };
+        Btn("GuideBack").Click += delegate { Go("Library"); };
+        Btn("GuideRuns").Click += delegate { Go("Run"); };
         Btn("Back").Click += delegate { Go("Library"); };
         Btn("ChooseParent").Click += delegate { Choose("Parent"); };
         Btn("Basic").Click += delegate { Cards(false); };
         Btn("Examples").Click += delegate { Cards(true); };
-        Field("GameName").TextChanged += delegate { ShowPath(); };
-        Field("Parent").TextChanged += delegate { ShowPath(); };
+        Field("GameName").TextChanged += delegate { Show("CreateIssue", false); ShowPath(); };
+        Field("Parent").TextChanged += delegate { Show("CreateIssue", false); ShowPath(); };
         Field("Search").TextChanged += delegate { ShowGames(SelectedPath()); };
         Btn("Save").Click += async delegate { await Work(Save, "正在创建工程…"); };
         Btn("Forget").Click += async delegate {
@@ -131,6 +158,7 @@ internal partial class Launcher {
             if (path != null) await Work(async () => { await Query("hub", "forget", path); await Refresh(null); }, "正在更新最近列表…");
         };
         Btn("Enter").Click += delegate { StartSelected(); };
+        Btn("ProjectUsage").Click += delegate { Go("Space"); };
         List("Projects").SelectionChanged += delegate { Details(); };
         List("Projects").MouseDoubleClick += delegate(object sender, MouseButtonEventArgs e) {
             if (ItemsControl.ContainerFromElement(List("Projects"), e.OriginalSource as DependencyObject) is ListBoxItem)
@@ -144,7 +172,7 @@ internal partial class Launcher {
                 else return;
             } else if (e.Key == Key.Escape && page == "Library") Field("Search").Clear();
             else if (e.Key == Key.Escape && !busy) Go("Library");
-            else if (e.Key == Key.F5 && page != "Create") {
+            else if (e.Key == Key.F5 && page != "Create" && page != "Guide") {
                 var action = Btn(page == "Library" ? "Refresh" : page == "Run" ? "Poll" : page == "Space" ? "Measure" : "Diagnose");
                 if (action.IsEnabled) action.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             } else if (e.Key == Key.Enter && !busy && !(Keyboard.FocusedElement is Button)) {
@@ -157,7 +185,7 @@ internal partial class Launcher {
     }
 
     private void Navigation() {
-        foreach (string name in new[] { "Library", "Run", "Space", "Setup" }) {
+        foreach (string name in new[] { "Library", "Run", "Space", "Setup", "Guide" }) {
             string target = name;
             Btn(target + "Nav").Click += delegate { Go(target); };
         }
@@ -169,19 +197,21 @@ internal partial class Launcher {
     }
     private void Go(string name) {
         timer.Stop();
+        if (page == "Library" && name == "Space" && !samples) {
+            focusStorage = SelectedPath();
+            filterSpace = "All";
+        }
         page = name;
-        foreach (string key in new[] { "Library", "Create", "Run", "Space", "Setup" }) {
+        foreach (string key in new[] { "Library", "Create", "Run", "Space", "Setup", "Guide" }) {
             Show(key, key == page);
             if (key != "Create") Active(key + "Nav", key == page || (page == "Create" && key == "Library"));
         }
         Show("Actions", name != "Create");
         if (page == "Library") Note("双击进入工作台。打开工程将运行其代码，请选择可信来源。");
-        if (page == "Run") {
-            Note("这里只列出本工作包登记的网页试玩。工作台与旧服务仍由各自入口管理。");
-            Poll(); timer.Start();
-        }
+        if (page == "Run") SelectRuns(false);
         if (page == "Space") Measure();
         if (page == "Setup") Diagnose();
+        if (page == "Guide") Note("中心负责管理工程和试玩，工作台负责当前工程的编辑与预览。");
     }
 
     private void Choose(string field) {
@@ -241,13 +271,16 @@ internal partial class Launcher {
         await StartStudio(Get(game, "path"));
     }
     private void SelectGame(Json game) {
+        // An earlier asynchronous library read must not overwrite this selection.
+        ++refreshing;
+        Btn("Refresh").IsEnabled = true;
         samples = Get(game, "path").StartsWith(Path.Combine(App.Engine, "games") + "\\", StringComparison.OrdinalIgnoreCase);
         Field("Search").Clear();
         string path = Get(game, "path");
         Row row = projects.Find(r => Same(r.Folder, path));
         if (row != null) projects.Remove(row);
         game["sample"] = samples; game["recent"] = 1;
-        if (row != null) foreach (string k in new[] { "web", "webs", "port" })
+        if (row != null) foreach (string k in new[] { "web", "webs", "port", "inWorkspace", "issues" })
             if (row.Data.ContainsKey(k)) game[k] = row.Data[k];
         projects.Insert(0, GameRow(game));
         ShowGames(path);
@@ -280,7 +313,9 @@ internal partial class Launcher {
             ShowGames(select ?? SelectedPath());
             if (page == "Library") {
                 string warning = String.Join("\n", Rows(data, "issues").Select(i => Get(i, "path") + "  " + Get(i, "message")).Take(15));
-                Note("工程库已更新。双击打开可信工程，或选择「存储空间」查看安装和历史产物。", false, warning);
+                int count = Rows(data, "issues").Count();
+                Note(count == 0 ? "工程库已更新。双击打开可信工程，或选择「存储空间」查看安装和历史产物。" :
+                    "工程库已更新。另有 " + count + " 项待核对，点击「查看详情」了解原因。", false, warning);
             }
         } catch (Exception ex) {
             if (run == refreshing) {
@@ -314,6 +349,11 @@ internal partial class Launcher {
         var data = current == null ? null : current.Data;
         string path = Get(data, "path"), issue = Get(data, "error");
         bool ok = data != null && issue.Length == 0;
+        Show("ProjectUsage", ok && Yes(data, "inWorkspace") && !samples);
+        string[] warnings = Rows(data, "issues").Select(i => Get(i, "message")).Distinct().ToArray();
+        Show("GameIssue", warnings.Length > 0);
+        Label("GameIssue").Text = warnings.FirstOrDefault() ?? "";
+        Label("GameIssue").ToolTip = String.Join("\n", Rows(data, "issues").Select(i => Get(i, "path") + "   " + Get(i, "message")));
         Btn("Enter").IsEnabled = ok && !busy;
         Btn("Enter").Content = studios.ContainsKey(path) ? "工作台已打开" : "进入工作台   →";
         Btn("Enter").IsEnabled &= !studios.ContainsKey(path);
@@ -323,7 +363,7 @@ internal partial class Launcher {
         Label("Info").Text = !ok ? (current == null ? "从模板开始，或打开已有工程。" : "位置已失效。请从磁盘重新打开。") :
             Get(data, "id") + "   ·   副本 " + Get(data, "copy");
         Label("Info").ToolTip = issue.Length > 0 ? issue : Label("Info").Text;
-        Label("PathInfo").Text = samples ? "内置游戏随安装更新，请另存后再长期修改。" : path;
+        Label("PathInfo").Text = samples ? "内置游戏随安装更新，请另存后再长期修改。" : CompactPath(path);
         Label("PathInfo").ToolTip = path;
         var image = Find<Image>("Cover");
         string cover = Get(data, "cover").Length > 0 ? path : "";
@@ -341,7 +381,10 @@ internal partial class Launcher {
             var parent = Path.GetFileName(Path.GetDirectoryName(directory));
             options.Items.Add(new ComboBoxItem { Content = parent + " / " + Path.GetFileName(directory), Tag = directory, ToolTip = directory });
         }
-        options.SelectedIndex = sites.FindIndex(item => Same(Get(item, "path"), Get(data, "web")));
+        string chosen;
+        if (!selectedSites.TryGetValue(path, out chosen) || !sites.Any(item => Same(Get(item, "path"), chosen)))
+            chosen = Get(data, "web");
+        options.SelectedIndex = sites.FindIndex(item => Same(Get(item, "path"), chosen));
         bool choose = sites.Count > 1 || options.SelectedIndex == -1;
         Show("Sites", choose);
         Label("PreviewHint").Text = choose ? "请选择试玩版本" :
@@ -360,7 +403,9 @@ internal partial class Launcher {
                 using (var stream = new MemoryStream(Convert.FromBase64String(Get(reply, "png")))) {
                     var image = new BitmapImage();
                     image.BeginInit(); image.StreamSource = stream; image.CacheOption = BitmapCacheOption.OnLoad;
-                    image.DecodePixelWidth = 820; image.EndInit(); image.Freeze();
+                    if (Count(reply, "height") > Count(reply, "width")) image.DecodePixelHeight = 820;
+                    else image.DecodePixelWidth = 820;
+                    image.EndInit(); image.Freeze();
                     return image;
                 }
             });
@@ -387,6 +432,16 @@ internal partial class Launcher {
         var process = Process.Start(command);
         var diagnostic = process.StandardError.ReadToEndAsync();
         bool watching = false;
+        var elapsed = Stopwatch.StartNew();
+        var clock = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
+        clock.Tick += delegate {
+            if (!closed && page == "Library" && Same(SelectedPath(), path)) {
+                string duration = ((int)elapsed.Elapsed.TotalSeconds).ToString() + " 秒";
+                Btn("Enter").Content = "准备工作台    ·    " + duration;
+                Note("正在准备工作台，已用 " + duration + "。首次编译可能需要几分钟，完成后会打开浏览器。");
+            }
+        };
+        clock.Start();
         try {
             string line = await process.StandardOutput.ReadLineAsync();
             Json reply = Parse(line, line == null ? await diagnostic : "");
@@ -399,10 +454,17 @@ internal partial class Launcher {
                 throw new Exception("未能启动浏览器。请检查默认浏览器设置，工作台在首次连接超时后会自动退出。");
             }
             Note("已打开工作台。在「文件」中选择「关闭工作台」可返回工程库。");
-            if (page == "Library") window.WindowState = WindowState.Minimized;
-        } finally { if (!watching) process.Dispose(); }
+            if (page == "Library" && Same(SelectedPath(), path) && window.WindowState != WindowState.Minimized) {
+                autoMinimized = path;
+                window.WindowState = WindowState.Minimized;
+            }
+        } finally {
+            clock.Stop();
+            if (!watching) process.Dispose();
+        }
     }
     private async void WatchStudio(string path, Process process, Task<string> diagnostic) {
+        bool released = false;
         try {
             var rest = process.StandardOutput.ReadToEndAsync();
             await Task.Run(() => process.WaitForExit());
@@ -410,17 +472,24 @@ internal partial class Launcher {
             string error = await diagnostic;
             if (closed) return;
             studios.Remove(path);
-            if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
-            if (page == "Library") await Refresh(path);
+            released = true;
+            if (Same(autoMinimized, path)) {
+                if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
+                autoMinimized = null;
+            }
+            if (page == "Library") await Refresh(SelectedPath());
             if (process.ExitCode != 0) Note("工作台异常退出。请检查工程和环境后重试。", true, error);
         } catch (Exception ex) { if (!closed) Error(ex); }
-        finally { studios.Remove(path); process.Dispose(); }
+        finally {
+            if (!released) studios.Remove(path);
+            process.Dispose();
+        }
     }
     private async Task Work(Func<Task> action, string message) {
         if (busy || closed) return;
         busy = true;
         try {
-            foreach (string id in new[] { "Actions", "Create", "Enter", "Play", "Release", "Stop", "UseLibrary" })
+            foreach (string id in new[] { "Actions", "GuideNew", "Create", "Enter", "Play", "Release", "Stop", "UseLibrary" })
                 Find<FrameworkElement>(id).IsEnabled = false;
             Find<ProgressBar>("Busy").IsIndeterminate = true;
             Note(message);
@@ -428,7 +497,7 @@ internal partial class Launcher {
         } catch (Exception ex) { if (!closed) Error(ex); }
         finally {
             busy = false;
-            foreach (string id in new[] { "Actions", "Create", "UseLibrary" }) Find<FrameworkElement>(id).IsEnabled = true;
+            foreach (string id in new[] { "Actions", "GuideNew", "Create", "UseLibrary" }) Find<FrameworkElement>(id).IsEnabled = true;
             Find<ProgressBar>("Busy").IsIndeterminate = measuring;
             ShowPath(); Details(); SessionDetails();
         }

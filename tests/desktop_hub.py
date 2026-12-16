@@ -114,10 +114,17 @@ def run(args, report, pw):
     selection = [g for ident in ids for g in games if g.get("id") == ident]
     require(len(selection) == 2 and [g["id"] for g in selection] == ids, "Need two unique project ids")
     browser = trial = None
+    obstruction = None
+    if args.fail_first:
+        require(args.mode == "create", "--fail-first is only for isolated creation tests")
     if args.mode == "gallery":
         report["executable"] = launch_exe(install)
+        report["integrity"] = query("hub", "verify")
+        require(report["integrity"]["revision"] == report["revision"], "Receipt and CLI disagree")
         report["copies"] = [g.get("copy", "") for g in games]
-        report["space"] = query("hub", "space")["total"]
+        usage = query("hub", "space")
+        report["space"] = usage["total"]
+        report["spaceMs"] = usage["elapsedMs"]
     else:
         browser = pw.chromium.launch(executable_path=browser_path(), headless=True)
     if args.mode == "create":
@@ -125,6 +132,18 @@ def run(args, report, pw):
         for key in ("studio", "feedback", "build", "saves"):
             require(Path(paths[key]["path"]).is_relative_to(Path(os.environ["TMPDIR"])),
                     "First isolate this new candidate's data and build locations")
+        # Exercise an actual refresh after a scope change, including the old
+        # recently opened path. Only this test process sees the edited copy.
+        policy = read_object(workspace.policy().file)
+        write_json(work / "scope.json", policy)
+        os.environ["IFSCAPE_HUB_CONFIG"] = str(work / "scope.json")
+        if args.fail_first:
+            # Force the engine to reject an unmanaged build directory once.
+            # No installed code or personal settings are patched.
+            root = workspace.guard(Path(paths["build"]["path"]) / ".engine/web-dev")
+            root.mkdir(parents=True, exist_ok=False)
+            obstruction = root / "recovery-fixture.txt"
+            obstruction.write_bytes(b"Hub test, refuse unmanaged build output")
     if args.mode == "play":
         require(not query("session", "list")["sessions"], "Choose a new test installation")
         policy = read_object(workspace.policy().file)
@@ -134,11 +153,13 @@ def run(args, report, pw):
         trial = Trial([cli], install, work, report)
         trial.owner = "hub"
 
-    env = dict(os.environ, IFSCAPE_TEST_TITLE=TITLE, IFSCAPE_TEST_GAMES=",".join(ids))
+    env = dict(os.environ, IFSCAPE_TEST_TITLE=TITLE, IFSCAPE_TEST_GAMES=",".join(ids),
+               IFSCAPE_TEST_VERIFIED=str(report.get("integrity", {}).get("checked", 0)))
+    env["IFSCAPE_TEST_RETRY"] = "1" if args.fail_first else "0"
     worker = subprocess.Popen(["powershell.exe", "-NoProfile", "-NonInteractive", "-STA", "-File",
                                Path(__file__).with_suffix(".ps1"), install, out, args.mode, work],
-                              cwd=work, stdout=subprocess.PIPE, env=env)
-    done, tabs = False, []
+                              cwd=work, stdin=subprocess.PIPE, stdout=subprocess.PIPE, env=env)
+    done, tabs, extra, persistent = False, [], None, None
     try:
         for line in worker.stdout:
             event, _, arg = line.decode("utf-8", errors="replace").strip().partition(" ")
@@ -150,6 +171,34 @@ def run(args, report, pw):
             elif event == "BYTES":
                 require(int(arg) == report["space"]["bytes"], "WPF total differs from CLI")
                 report["spaceMatch"] = True
+            elif event == "SPACE_MS":
+                report["wpfSpaceMs"] = int(arg)
+            elif event == "OPEN_MS":
+                report.setdefault("studioLaunchMs", []).append(int(arg))
+            elif event == "RETRY":
+                require(args.fail_first and obstruction is not None and
+                        workspace.guard(obstruction).read_bytes() == b"Hub test, refuse unmanaged build output",
+                        "Unexpected cache conflict")
+                folder = work / "Flat" / TITLE
+                require(read_object(folder / "game.json")["id"] == arg, "Failed launch lost the project")
+                report["retryId"] = arg
+                obstruction.rename(work / "verified-fixture.txt")
+                worker.stdin.write(b"continue\n")
+                worker.stdin.flush()
+            elif event == "HIDE_RECENT":
+                require(report["created"][-1] == arg, "Wrong selected copy before changing scope")
+                recent = [g.get("id") for g in query("hub", "library")["games"][:2]]
+                require(recent == report["created"][::-1], "Wrong recent projects")
+                hidden = work / "Depth" / TITLE
+                policy["exclude"].append(str(hidden))
+                write_json(work / "scope.json", policy)
+                require(arg not in [g.get("id") for g in query("hub", "library")["games"]],
+                        "Excluded recent still returned by CLI")
+                worker.stdin.write(b"continue\n")
+                worker.stdin.flush()
+            elif event == "HIDDEN":
+                require(report["created"][-1] == arg, "UI checked the wrong excluded record")
+                report["exclusionRefresh"] = True
             elif event == "OPEN":
                 require(arg.startswith("http://127.0.0.1:"), "Unexpected browser destination")
                 page = browser.new_page(viewport={"width": 1440, "height": 900})
@@ -158,13 +207,26 @@ def run(args, report, pw):
                     page.goto(arg, wait_until="domcontentloaded")
                     report["studio"].append(studio(page, out, len(report["studio"])))
                 else:
-                    game = selection[len(tabs)]
-                    row, = query("session", "list", "--project", game["path"])["sessions"]
+                    row, = [r for r in query("session", "list", "--active")["sessions"] if r["url"] == arg]
+                    game, = [g for g in selection if g["copy"] == row["copy"]]
                     require(row["url"] == arg and row["owner"] == "hub" and row["copy"] == game["copy"]
                             and row["port"] == policy["ports"][game["path"]], "Wrong Web origin or owner")
-                    trial.owned[row["id"]] = row
-                    ready(page, arg)
-                    tabs.append(page)
+                    if row["id"] in trial.owned:
+                        require(len(trial.owned) == 1 and extra is None, "Unexpected reused session")
+                        extra = page
+                        ready(extra, arg)
+                        trial.status(row, "running", tabs=2)
+                    else:
+                        trial.owned[row["id"]] = row
+                        ready(page, arg)
+                        tabs.append(page)
+                        if row["mode"] == "persistent":
+                            persistent = row
+            elif event == "CLOSE_EXTRA":
+                extra.close()
+                tabs[0].reload()
+                tabs[0].wait_for_selector("#loader[hidden]", state="attached")
+                trial.status(next(iter(trial.owned.values())), "running", tabs=1)
             elif event == "CLOSE_FIRST":
                 tabs[0].close()
             elif event == "CLOSE_LAST":
@@ -172,6 +234,12 @@ def run(args, report, pw):
                 tabs[1].reload()
                 tabs[1].wait_for_selector("#loader[hidden]", state="attached")
                 tabs[1].close()
+            elif event == "CLOSE_PERSISTENT":
+                require(persistent and len(tabs) == 3, "Missing persistent player")
+                tabs[2].close()
+            elif event == "STOP_PERSISTENT":
+                trial.status(persistent, "running", tabs=0)
+                trial.stop(persistent)
             elif event == "CREATED":
                 name = "Flat" if not report["created"] else "Depth"
                 folder = work / name / TITLE
@@ -184,18 +252,22 @@ def run(args, report, pw):
                 raise RuntimeError(arg)
         require(worker.wait(timeout=20) == 0 and done, "WPF driver did not finish")
         if args.mode == "create":
+            os.environ.pop("IFSCAPE_HUB_CONFIG", None)
             require(len(set(report["created"])) == 2 and len(report["studio"]) == 4, "Missed a creation or reopen")
-            require([g["id"] for g in query("hub", "library")["games"][:2]] == report["created"][::-1],
+            require(report.get("exclusionRefresh"), "Missing exclusion refresh")
+            require(not args.fail_first or report.get("retryId") == report["created"][0], "Wrong retry id")
+            require([g.get("id") for g in query("hub", "library")["games"][:2]] == report["created"][::-1],
                     "Recent copies did not survive Hub exit")
         if trial:
-            require(len(trial.owned) == 2, "Expected two independent Web instances")
+            require(len(trial.owned) == 3 and extra and persistent, "Expected two normal and one persistent instance")
             for row in trial.owned.values():
-                trial.status(row, "exited", reason="last_page")
+                trial.status(row, "exited", reason="stopped" if row == persistent else "last_page")
     finally:
         if browser:
             browser.close()
         if trial:
             trial.cleanup()
+        worker.stdin.close()
         worker.stdout.close()
 
 
@@ -206,6 +278,8 @@ def main():
     parser.add_argument("--work", required=True, type=Path)
     parser.add_argument("--reports", required=True, type=Path)
     parser.add_argument("--games", nargs=2, required=True)
+    parser.add_argument("--fail-first", action="store_true",
+                        help="Exercise recovery on a brand new, isolated Studio engine build")
     args = parser.parse_args()
     windows = isolated_desktop.Windows()
     name = windows.name(windows.current(windows.thread()))

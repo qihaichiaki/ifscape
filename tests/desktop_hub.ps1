@@ -63,6 +63,7 @@ function Wait-HubStudio {
     if ($type.GetField('studios', $flags).GetValue($launcher).Count -ne 1) {
         throw ("Studio failed to start. " + (Get-HubControl Status).ToolTip)
     }
+    [Console]::WriteLine('OPEN_MS ' + ($clock.ElapsedMilliseconds - $launched))
     Wait-HubReady { (Get-HubControl Enter).IsEnabled -and (Get-HubControl Refresh).IsEnabled } 120
 }
 try {
@@ -78,11 +79,30 @@ try {
             (Get-HubControl GameName).Text = $title
             (Get-HubControl Parent).Text = Join-Path $Work $kind
             Export-HubView "new-$kind"
+            $launched = $clock.ElapsedMilliseconds
             Invoke-HubButton Save
+            if ($kind -eq 'Flat' -and $env:IFSCAPE_TEST_RETRY -eq '1') {
+                Wait-HubReady { !(Get-HubControl Busy).IsIndeterminate } 90
+                if (!(Get-HubControl Enter).IsEnabled -or !(Get-HubControl More).IsVisible) {
+                    throw 'Expected recovery after a rejected engine cache'
+                }
+                Export-HubView 'retry'
+                [Console]::WriteLine('RETRY ' + $list.SelectedItem.Data.id)
+                if ([Console]::ReadLine() -ne 'continue') { throw 'Missing corrective action' }
+                $launched = $clock.ElapsedMilliseconds
+                Invoke-HubButton Enter
+            }
             Wait-HubStudio
             $expected = Join-Path (Join-Path $Work $kind) $title
             if ($list.SelectedItem.Folder -ne $expected) { throw 'Wrong recent project' }
-            Invoke-HubButton Enter
+            $launched = $clock.ElapsedMilliseconds
+            if ($kind -eq 'Depth') {
+                # Feed an absolute descriptor to the actual callback after
+                # file selection. Never control a real Explorer window.
+                $type.GetMethod('Browse', $flags).Invoke($launcher, @((Join-Path $expected 'game.json')))
+            } else {
+                Invoke-HubButton Enter
+            }
             Wait-HubStudio
             [Console]::WriteLine('CREATED ' + $list.SelectedItem.Data.id)
         }
@@ -93,6 +113,15 @@ try {
         Wait-HubReady { !(Get-HubControl Busy).IsIndeterminate }
         if (!(Get-HubControl More).IsVisible -or !(Get-HubControl Create).IsVisible) { throw 'Expected path conflict' }
         Export-HubView 'conflict'
+        Invoke-HubButton Back
+        $hide = $list.SelectedItem.Data.id
+        [Console]::WriteLine('HIDE_RECENT ' + $hide)
+        if ([Console]::ReadLine() -ne 'continue') { throw 'Missing scope change' }
+        Invoke-HubButton Refresh
+        Wait-HubReady { (Get-HubControl Refresh).IsEnabled }
+        if (@($list.Items | Where-Object { $_.Data.id -eq $hide }).Count -gt 0) { throw 'Stale recent still visible' }
+        [Console]::WriteLine('HIDDEN ' + $hide)
+        Export-HubView 'scope-refresh'
     } elseif ($Mode -eq 'play') {
         foreach ($id in $env:IFSCAPE_TEST_GAMES.Split(',')) {
             Select-HubRow Projects $id
@@ -100,6 +129,13 @@ try {
             Wait-HubReady { (Get-HubControl Instances).SelectedItem.Data.project -eq $id -and
                 (Get-HubControl Instances).SelectedItem.Data.tabs -ge 1 }
             Export-HubView "running-$id"
+            if ($id -eq $env:IFSCAPE_TEST_GAMES.Split(',')[0]) {
+                Invoke-HubButton Visit
+                Wait-HubReady { (Get-HubControl Instances).SelectedItem.Data.tabs -eq 2 }
+                Export-HubView 'two-tabs'
+                [Console]::WriteLine('CLOSE_EXTRA')
+                Wait-HubReady { (Get-HubControl Instances).SelectedItem.Data.tabs -eq 1 }
+            }
             Invoke-HubButton LibraryNav
         }
         Invoke-HubButton RunNav
@@ -112,13 +148,33 @@ try {
         [Console]::WriteLine('CLOSE_LAST')
         Wait-HubReady { @((Get-HubControl Instances).Items | Where-Object { $_.Data.state -eq 'exited' }).Count -eq 2 }
         Export-HubView 'ended'
+        Invoke-HubButton LibraryNav
+        Select-HubRow Projects $env:IFSCAPE_TEST_GAMES.Split(',')[0]
+        (Get-HubControl Persist).IsChecked = $true
+        Invoke-HubButton Play
+        Wait-HubReady { (Get-HubControl Instances).SelectedItem.Data.mode -eq 'persistent' -and
+            (Get-HubControl Instances).SelectedItem.Data.tabs -eq 1 }
+        [Console]::WriteLine('CLOSE_PERSISTENT')
+        Wait-HubReady { (Get-HubControl Instances).SelectedItem.Data.mode -eq 'persistent' -and
+            (Get-HubControl Instances).SelectedItem.Data.tabs -eq 0 }
+        Export-HubView persistent
+        [Console]::WriteLine('STOP_PERSISTENT')
+        Wait-HubReady { @((Get-HubControl Instances).Items | Where-Object { $_.Data.state -eq 'exited' }).Count -eq 3 }
+        Export-HubView 'persistent-ended'
     } else {
         [Console]::WriteLine('COPIES ' + (($list.Items | ForEach-Object { $_.Data.copy }) -join ','))
+        if ($list.SelectedItem.Data.cover) { Wait-HubReady { (Get-HubControl Cover).Source } }
         Export-HubView library
         Invoke-HubButton Refresh
         Wait-HubReady { (Get-HubControl Refresh).IsEnabled }
         [Console]::WriteLine('RELOAD ' + (($list.Items | ForEach-Object { $_.Data.copy }) -join ','))
-        Invoke-HubButton NewProject
+        (Get-HubControl Search).Text = [guid]::NewGuid().ToString('N')
+        if ($list.Items.Count -or !(Get-HubControl Empty).IsVisible) { throw 'Search did not show help' }
+        Export-HubView empty
+        (Get-HubControl Search).Clear()
+        Invoke-HubButton GuideNav
+        Export-HubView guide
+        Invoke-HubButton GuideNew
         (Get-HubControl GameName).Text = $env:IFSCAPE_TEST_TITLE
         Export-HubView basics
         Invoke-HubButton Examples
@@ -127,14 +183,21 @@ try {
         $ids = $env:IFSCAPE_TEST_GAMES.Split(',')
         foreach ($id in $ids) {
             Select-HubRow Projects $id
+            if ($list.SelectedItem.Data.cover) { Wait-HubReady { (Get-HubControl Cover).Source } }
             Export-HubView "library-$id"
         }
-        Invoke-HubButton SpaceNav
+        $measuring = $clock.ElapsedMilliseconds
+        Invoke-HubButton ProjectUsage
         Wait-HubReady { (Get-HubControl Owners).Items.Count -gt 0 } 90
+        if ((Get-HubControl Owners).SelectedItem.Data.id -ne $ids[1]) { throw 'Wrong storage selection' }
+        [Console]::WriteLine('SPACE_MS ' + ($clock.ElapsedMilliseconds - $measuring))
         [Console]::WriteLine('BYTES ' + $type.GetField('totals', $flags).GetValue($launcher).bytes)
         foreach ($id in $ids) {
             Select-HubRow Owners $id
             Export-HubView "space-$id"
+            Invoke-HubButton Proof
+            Export-HubView "exports-$id"
+            Invoke-HubButton Proof
         }
         Invoke-HubButton InstallSpace
         Export-HubView installs
@@ -142,10 +205,20 @@ try {
         Export-HubView others
         Invoke-HubButton SetupNav
         Wait-HubReady { (Get-HubControl EnvironmentInfo).Children.Count -gt 0 }
+        Invoke-HubButton Verify
+        Wait-HubReady { (Get-HubControl Verify).IsEnabled }
+        if (!(Get-HubControl VerifyDetails).Text.Contains(' ' + $env:IFSCAPE_TEST_VERIFIED + ' ')) {
+            throw 'Installation verification disagrees with CLI'
+        }
         Export-HubView settings
         Invoke-HubButton RunNav
         Wait-HubReady { (Get-HubControl Poll).IsEnabled }
         Export-HubView sessions
+        Invoke-HubButton WindowsRuns
+        Wait-HubReady { (Get-HubControl Poll).IsEnabled -and (Get-HubControl LiveInfo).Children.Count -gt 0 }
+        Export-HubView windows
+        Invoke-HubButton WebRuns
+        Wait-HubReady { (Get-HubControl Poll).IsEnabled }
         Invoke-HubButton LibraryNav
         $window.Width = 900
         $window.Height = 586

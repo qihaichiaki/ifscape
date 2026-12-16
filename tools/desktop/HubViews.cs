@@ -10,7 +10,7 @@ using System.Windows.Media;
 using Json = System.Collections.Generic.Dictionary<string, object>;
 
 internal partial class Launcher {
-    private bool measuring, polling;
+    private bool measuring, polling, windowsRuns, readingLive, showingProof;
     private Json totals, settings;
     private string focusStorage, focusSession;
     private string filterSpace = "All";
@@ -31,20 +31,28 @@ internal partial class Launcher {
             Btn(kind + "Space").Click += delegate { FilterSpace(choice, null); };
         }
         Btn("Measure").Click += delegate { Measure(); };
-        List("Owners").SelectionChanged += delegate { Breakdown(); };
+        Btn("Proof").Click += delegate { showingProof = !showingProof; Breakdown(); };
+        List("Owners").SelectionChanged += delegate { showingProof = false; Breakdown(); };
         Btn("Diagnose").Click += delegate { Diagnose(); };
+        Btn("Verify").Click += delegate { VerifyInstallation(); };
         Btn("PickLibrary").Click += delegate { Choose("DefaultParent"); };
         Btn("UseLibrary").Click += async delegate { await Work(SaveLibrary, "正在检查新位置…"); };
         Btn("Installs").Click += delegate { focusStorage = App.Home; filterSpace = "Install"; Go("Space"); };
         Btn("GoPlay").Click += delegate { Go("Library"); };
         Btn("Play").Click += async delegate { await Work(Play, "正在校验发布文件并启动本机试玩…"); };
         Find<ComboBox>("Sites").SelectionChanged += delegate {
-            Btn("Play").IsEnabled = Find<ComboBox>("Sites").SelectedItem != null && !busy;
+            var item = Find<ComboBox>("Sites").SelectedItem as ComboBoxItem;
+            if (item != null && SelectedPath() != null) selectedSites[SelectedPath()] = item.Tag.ToString();
+            Btn("Play").IsEnabled = item != null && !busy;
         };
         List("Instances").SelectionChanged += delegate { SessionDetails(); };
         timer.Interval = TimeSpan.FromSeconds(2);
-        timer.Tick += delegate { if (!busy) Poll(); };
-        Btn("Poll").Click += delegate { Poll(); };
+        timer.Tick += delegate {
+            if (!busy && window.IsVisible && window.WindowState != WindowState.Minimized) Poll();
+        };
+        Btn("WebRuns").Click += delegate { SelectRuns(false); };
+        Btn("WindowsRuns").Click += delegate { SelectRuns(true); };
+        Btn("Poll").Click += delegate { if (windowsRuns) ReadLive(); else Poll(); };
         Btn("Visit").Click += async delegate { await Work(Revisit, "正在确认会话…"); };
         Btn("Stop").Click += delegate { ControlSession(false); };
         Btn("Transfer").Click += delegate { ControlSession(true); };
@@ -130,6 +138,7 @@ internal partial class Launcher {
     private void Breakdown() {
         var panel = Find<StackPanel>("Breakdown");
         panel.Children.Clear();
+        Show("Proof", false);
         var row = List("Owners").SelectedItem as Row;
         Find<ScrollViewer>("DetailScroll").ScrollToTop();
         if (row == null) {
@@ -151,7 +160,14 @@ internal partial class Launcher {
             Line(panel, "安装目录文件合计   " + Summary(Child(data, "physical")) + "。匹配的缓存已计入对应工程，勿重复相加。", 12);
             Line(panel, "Emscripten " + Get(data, "emsdk", "未知") + "    ·    Python " + Get(data, "python", "未知"), 12);
         }
-        if (data.ContainsKey("copy")) Line(panel, "副本 " + Get(data, "copy") + "   ·   包含在其他位置找到的匹配缓存", 12);
+        if (data.ContainsKey("copy")) Line(panel, "副本 " + Get(data, "copy") + "   ·   已匹配的异地缓存按工程归属统计", 12);
+        if (data.ContainsKey("status") && Get(data, "status") != "ready")
+            Line(panel, Get(data, "status") == "changed" ? "启动器与安装清单不符，请核对原件。" : "安装文件不全，请核对工作包来源。", 13, "Gold");
+        if (Rows(data, "outputs").Any() || Rows(data, "evidence").Any() || CopyLinks(data).Any()) {
+            Show("Proof", true);
+            Btn("Proof").Content = showingProof ? "返回分类统计" : "查看产物与来源";
+            if (showingProof) { Evidence(panel, data); return; }
+        }
         var buckets = Child(data, "categories");
         foreach (string key in categories.Keys.Concat(buckets.Keys.Except(categories.Keys))) {
             var bucket = Child(buckets, key);
@@ -178,6 +194,71 @@ internal partial class Launcher {
         Line(panel, "保留安装、个人数据、历史交付与在用状态未确认的文件。这里只做统计。", 12);
     }
 
+    private IEnumerable<Row> CopyLinks(Json data) {
+        var copies = data.ContainsKey("uses") ? data["uses"] as System.Collections.IEnumerable : null;
+        if (copies == null) return Enumerable.Empty<Row>();
+        var ids = new HashSet<string>(copies.OfType<string>());
+        return spaceRows.Where(r => ids.Contains(Get(r.Data, "copy")));
+    }
+    private static string Integrity(Json check, string key) {
+        switch (Get(check, key)) {
+            case "verified": return "与清单一致";
+            case "protected": return "含个人数据，已单列";
+            case "changed": return "存在差异，请保留原件";
+            case "absent": return "范围内未发现";
+            default: return "未核对";
+        }
+    }
+    private void Evidence(StackPanel panel, Json data) {
+        foreach (var link in CopyLinks(data)) {
+            Line(panel, "已关联   " + link.Title, 14, "", 17);
+            Line(panel, "副本 " + Get(link.Data, "copy") + "    " + link.Folder, 12);
+        }
+        foreach (var item in Rows(data, "evidence")) {
+            Line(panel, Get(item, "reason"), 13, "", 17);
+            Line(panel, Get(item, "path"), 12);
+        }
+        var outputs = Rows(data, "outputs").ToList();
+        if (outputs.Count == 0) return;
+        Line(panel, "发行清单   ·   " + outputs.Count + " 份", 16, "", 17);
+        Line(panel, "展开目录与同名 ZIP 分开核对。历史交付原样保留，个人数据不参与内容校验。", 12);
+        foreach (var item in outputs) {
+            var check = Child(item, "integrity");
+            string profile = Get(item, "profile");
+            string folder = Get(item, "path");
+            string flavor = profile == "release" ? "玩家" : profile == "dev" ? "共创" : "测试";
+            Line(panel, (Get(item, "platform") == "web" ? "Web" : "Windows") + " " + flavor +
+                "   ·   v" + Get(item, "version") + "   ·   " + Short(Get(item, "identity")), 14, "", 17);
+            Line(panel, folder, 12).ToolTip = Get(item, "manifest");
+            foreach (string key in new[] { "expanded", "archive" }) {
+                var size = Child(item, key + "Size");
+                string usage = Count(size, "files") == 0 ? "" : Summary(size) + "   ·   ";
+                Line(panel, (key == "expanded" ? "展开   " : "ZIP     ") + usage + Integrity(check, key),
+                    12, Get(check, key) == "verified" ? "Mint" : Get(check, key) == "absent" ? "Dim" : "Gold");
+            }
+            if (Get(check, "expanded") == "changed")
+                Line(panel, "修改 " + Get(check, "changedFiles") + "    缺失 " + Get(check, "missingFiles") +
+                    "    新增 " + Get(check, "extraFiles"), 12, "Gold");
+        }
+    }
+
+    private async void VerifyInstallation() {
+        Btn("Verify").IsEnabled = false;
+        var label = Label("VerifyDetails");
+        Show("VerifyDetails", true);
+        label.Foreground = (Brush)window.Resources["Dim"];
+        label.Text = "正在按本包清单核对关键文件和 Studio 组件…";
+        try {
+            var result = await Query("hub", "verify");
+            label.Text = "通过 SHA-256 校验    ·    " + Get(result, "checked") + " 个文件    ·    " +
+                Get(result, "elapsedMs") + " ms    ·    " + Get(result, "scope");
+            label.Foreground = (Brush)window.Resources["Mint"];
+        } catch (Exception ex) {
+            label.Text = ex.GetBaseException().Message;
+            label.Foreground = (Brush)window.Resources["Gold"];
+            if (page == "Setup") Error(ex);
+        } finally { Btn("Verify").IsEnabled = true; }
+    }
     private async void Diagnose() {
         Btn("Diagnose").IsEnabled = false;
         Btn("UseLibrary").IsEnabled = false;
@@ -214,6 +295,68 @@ internal partial class Launcher {
     }
 
 
+    private void SelectRuns(bool windows) {
+        windowsRuns = windows;
+        Active("WindowsRuns", windows); Active("WebRuns", !windows);
+        Show("WebPanel", !windows); Show("LivePanel", windows);
+        Btn("Poll").IsEnabled = windows ? !readingLive : !polling;
+        Label("RunSummary").Text = "正在核对本安装的实例…";
+        if (windows) {
+            timer.Stop();
+            Note("只读取当前工作包的调试记录。使用原任务的 live 命令控制或关闭。");
+            ReadLive();
+        } else {
+            Note("此处列出本工作包登记的网页试玩。工作台与旧服务仍由各自入口管理。");
+            Poll(); timer.Start();
+        }
+    }
+    private async void ReadLive() {
+        if (readingLive || closed || !windowsRuns) return;
+        readingLive = true;
+        Btn("Poll").IsEnabled = false;
+        var panel = Find<StackPanel>("LiveInfo");
+        panel.Children.Clear();
+        try {
+            var data = await Query("hub", "live");
+            if (closed || page != "Run" || !windowsRuns) return;
+            var names = new Dictionary<string, string> {
+                { "running", "运行中" }, { "exited", "已退出" }, { "legacy", "旧版登记" },
+                { "stale", "已过期" }, { "modified", "登记有变化" }, { "unknown", "状态未知" }
+            };
+            var rows = Rows(data, "live").OrderByDescending(r => Get(r, "state") == "running").ToList();
+            string memory = Count(data, "measured") == 0 ? "" : "    ·    已测 " + Get(data, "measured") +
+                " 个进程的工作集合计 " + Size(Count(data, "workingSetBytes"));
+            Label("RunSummary").Text = Get(data, "running") + " 个活动实例    ·    " + rows.Count + " 条记录" + memory;
+            if (rows.Count == 0) Line(panel, "没有发现 Windows 调试实例", 17, "", 0);
+            Line(panel, "仅检查本安装的构建目录    " + Get(data, "buildRoot"), 12, "Dim", 2);
+            Line(panel, "按 F5 更新。工作集为进程当前驻留的内存，多个进程可能包含相同的共享页。", 12);
+            foreach (Json item in rows) {
+                string state = Get(item, "state");
+                bool active = state == "running";
+                Line(panel, Get(item, "title", Get(item, "project", "调试实例")) +
+                    "    ·    " + (names.ContainsKey(state) ? names[state] : "状态未知"), 16, active ? "Mint" : "", 19);
+                if (active) {
+                    string usage = item.ContainsKey("workingSetBytes") ? Size(Count(item, "workingSetBytes")) : "未测得";
+                    Line(panel, "PID " + Get(item, "pid") + "    ·    工作集 " + usage +
+                        "    ·    副本 " + Get(item, "copy", "—") + (Yes(item, "dev") ? "    ·    共创" : "    ·    测试"), 13, "");
+                    if (item.ContainsKey("peakWorkingSetBytes") && item.ContainsKey("cpuMs"))
+                        Line(panel, "工作集峰值 " + Size(Count(item, "peakWorkingSetBytes")) +
+                            "    ·    累计处理器时间 " + (Count(item, "cpuMs") / 1000d).ToString("N2") + " 秒", 12);
+                    DateTimeOffset started;
+                    if (DateTimeOffset.TryParse(Get(item, "startedAt"), out started))
+                        Line(panel, "启动于  " + started.LocalDateTime.ToString("yyyy-MM-dd HH:mm:ss"), 12);
+                }
+                if (Get(item, "path").Length > 0) Line(panel, "工程   " + Get(item, "path"), 12);
+                Line(panel, "构建   " + Get(item, "buildDir"), 12);
+                Line(panel, Get(item, "message"), 12, active || state == "exited" ? "Dim" : "Gold");
+            }
+        } catch (Exception ex) {
+            if (page == "Run" && windowsRuns) {
+                Label("RunSummary").Text = "暂时无法核对调试实例。请检查构建目录后重试。";
+                Error(ex);
+            }
+        } finally { readingLive = false; if (windowsRuns) Btn("Poll").IsEnabled = true; }
+    }
     private static bool Live(Json row) {
         string state = Get(row, "state");
         return state == "waiting" || state == "running" || state == "grace";
@@ -231,12 +374,12 @@ internal partial class Launcher {
         return row == null ? null : row.Data;
     }
     private async void Poll() {
-        if (polling || closed) return;
+        if (polling || closed || windowsRuns) return;
         polling = true;
         Btn("Poll").IsEnabled = false;
         try {
             var data = await Query("session", "list");
-            if (page != "Run" || closed) return;
+            if (page != "Run" || closed || windowsRuns) return;
             var rows = Rows(data, "sessions").OrderByDescending(item => Live(item))
                 .ThenByDescending(item => Get(item, "startedAt"))
                 .Select(item => new Row(item, Get(item, "title", "未知会话"),
@@ -248,16 +391,18 @@ internal partial class Launcher {
             SelectRows("Instances", rows, r => Get(r.Data, "id") == id);
             Show("NoSessions", rows.Count == 0);
             Show("SessionPanel", rows.Count > 0);
+            string memory = Count(data, "measured") == 0 ? "" : "   ·   服务工作集 " +
+                Size(Count(data, "workingSetBytes")) + "（不含浏览器）";
             Label("RunSummary").Text = "本安装   ·   " + count + " 个活动会话   ·   " + rows.Count +
-                " 条记录     关闭最后一页后可短暂重连。常驻服务需手动停止。";
+                " 条记录" + memory + "     普通试玩可短暂重连，常驻服务需手动停止。";
             SessionDetails();
         } catch (Exception ex) {
-            if (page == "Run") {
+            if (page == "Run" && !windowsRuns) {
                 List("Instances").ItemsSource = null;
                 Label("RunSummary").Text = "无法核对会话。请刷新后重试。";
                 Error(ex);
             }
-        } finally { polling = false; Btn("Poll").IsEnabled = true; }
+        } finally { polling = false; if (!windowsRuns) Btn("Poll").IsEnabled = true; }
     }
     private void SessionDetails() {
         var current = Session();
@@ -278,6 +423,8 @@ internal partial class Launcher {
         Line(panel, "负责人   " + Get(current, "owner", "未知") + "    ·    修订 " + Get(current, "revision", "—"));
         Line(panel, "实例 " + Get(current, "id"), 12);
         Line(panel, "副本 " + Get(current, "copy", "—") + "   ·   PID " + Get(current, "pid", "—"), 12);
+        if (active && current.ContainsKey("workingSetBytes"))
+            Line(panel, "服务进程工作集   " + Size(Count(current, "workingSetBytes")) + "    ·    不含浏览器", 12);
         Line(panel, "玩家 v" + Get(current, "version", "—") + "   ·   内容 " + Short(Get(current, "identity")) +
             "   ·   工作包 " + Short(Get(current, "engineRevision")), 12);
         Line(panel, Get(current, "site", Get(current, "path")), 12);

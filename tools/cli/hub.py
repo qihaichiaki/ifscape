@@ -12,7 +12,7 @@ import shutil
 import subprocess
 import sys
 
-from . import locations, workspace
+from . import locations, workspace, recent as history
 from .project import (ROOT, VERSION, Problem, Project, check_folder_name, new_project,
                       projects, read_object)
 
@@ -34,6 +34,10 @@ def register(command):
         p.add_argument("--project", help="filter by project id, copy id or full path")
         p.add_argument("--root", help="one-time workspace selection, retaining local exclusions")
     add("settings", "Show Hub scope, installation and paths, without scanning")
+    add("verify", "Verify key installed files and Studio against the local SHA-256 receipts")
+    live = add("live", "Check Windows live players without sending commands or opening a game")
+    live.add_argument("--project", help="filter by project id, copy id or full path")
+    live.add_argument("--build-dir", help="only examine one Windows build directory")
     library_path = add("set-library", "Set the default parent for new projects, without moving any files")
     library_path.add_argument("path")
     library_path.add_argument("--revision", required=True, type=int)
@@ -72,39 +76,10 @@ def settings(*, diagnose=True):
     return result
 
 
-def _history():
-    return workspace.guard(locations.location("studio") / "hub" / "recent.json")
-
-
-def _recent(path, rules=None):
-    paths = read_object(path).get("paths") if path.is_file() else []
-    if not isinstance(paths, list) or not all(isinstance(p, str) and Path(p).is_absolute() for p in paths):
-        raise Problem("invalid_history", "最近工程记录格式不正确。请检查本机文件后重试。", file=str(path))
-    policy = rules or workspace.policy()
-    visible = []
-    for value in paths[:32]:
-        try:
-            folder = policy.guard_project(value)
-        except (OSError, Problem):
-            continue
-        if folder not in visible:
-            visible.append(folder)
-    return visible
-
-
-def _record(folder, *, remove=False):
-    path = _history()
-    with locations.lock(path.with_suffix(".lock")):
-        items = [p for p in _recent(path) if p != folder]
-        if not remove:
-            items.insert(0, folder)
-        locations.atomic_json(path, {"schema": "ifscape.recent/1", "paths": list(map(str, items[:32]))})
-
-
 def _remember(row):
     # The project already exists, even if a locked personal history cannot be updated.
     try:
-        _record(Path(row["path"]))
+        history.record(Path(row["path"]))
     except (Problem, OSError) as exc:
         row["warning"] = f"工程已保留，最近列表未写入。{exc}"
     return row
@@ -130,13 +105,17 @@ def _cover(folder):
     project = Project.load(str(rules.guard_project(folder)), rules=rules)
     file = rules.guard_project(project.path / "cover.png")
     with file.open("rb") as stream:
-        if stream.read(8) != b"\x89PNG\r\n\x1a\n":
+        header = stream.read(24)
+        if len(header) != 24 or header[:16] != b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR":
             raise Problem("invalid_cover", "工程封面需要使用 PNG。")
+        width, height = int.from_bytes(header[16:20], "big"), int.from_bytes(header[20:24], "big")
+        if not (0 < width <= 16384 and 0 < height <= 16384 and width * height <= 32 * 1024 * 1024):
+            raise Problem("large_cover", "工程封面尺寸过大或无效，请缩小后重试。")
         stream.seek(0)
         data = stream.read(16 * 1024 * 1024 + 1)
     if len(data) > 16 * 1024 * 1024:
         raise Problem("large_cover", "工程封面超过 16 MiB。")
-    return {"png": base64.b64encode(data).decode("ascii")}
+    return {"png": base64.b64encode(data).decode("ascii"), "width": width, "height": height}
 
 
 def library():
@@ -151,8 +130,20 @@ def library():
         issues.append({"message": str(exc), "path": data["root"]})
         snap = {"games": []}
     indexed = {Path(g["path"]): g for g in snap["games"]}
+    # Link only issues belonging to this copy. A damaged historic export
+    # must not make a healthy sibling or the source project look unusable.
+    for row in indexed.values():
+        row["inWorkspace"] = True
+    for issue in issues:
+        if not issue.get("path"):
+            continue
+        origin = Path(issue["path"])
+        for parent in (origin, *origin.parents):
+            if parent in indexed:
+                indexed[parent].setdefault("issues", []).append(issue)
+                break
     try:
-        recent = _recent(_history(), rules)
+        recent = history.folders(history.history_file(), rules)
     except (OSError, Problem) as exc:
         recent = []
         issues.append({"message": str(exc)})
@@ -183,6 +174,12 @@ def library():
 def dispatch(args):
     if args.action == "settings":
         return settings()
+    if args.action == "verify":
+        from .installation import verify
+        return verify()
+    if args.action == "live":
+        from .live_status import snapshot
+        return snapshot(project=args.project, build_dir=args.build_dir)
     if args.action == "set-library":
         path = workspace.guard_project(args.path)
         locations.protect_generated(path)
@@ -200,5 +197,5 @@ def dispatch(args):
     if args.action == "remember":
         return _remember(_row(Project.load(str(workspace.guard(args.path)))))
     folder = workspace.guard(args.path)
-    _record(folder, remove=True)
+    history.record(folder, remove=True)
     return {"path": str(folder), "removedFromRecent": True}

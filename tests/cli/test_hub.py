@@ -8,7 +8,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.cli import hub, locations
+from tools.cli import hub, installation, locations, recent
+from tools.cli.package import sha256
 from tools.cli.app import parser
 from tools.cli.project import (Problem, Project, check_id, new_project, projects,
                                read_object, scratch_dir, write_json)
@@ -76,6 +77,23 @@ class HubTests(unittest.TestCase):
         self.assertEqual("garden", new_project("garden", "3d", None, None)["id"])
         self.assertEqual("custom", new_project("sample", "basic3d", "custom", None)["id"])
 
+    def test_id_collision_in_recent_project_outside_the_selected_root(self):
+        outside = self.home.parent / "elsewhere"
+        with patch("tools.cli.project.secrets.token_hex", side_effect=["aaaaaa", "aaaaaa", "bbbbbb"]):
+            first = self.run_hub("create", "Wind", "--parent", outside)
+            second = self.run_hub("create", "Wind", "--parent", outside / "other")
+        self.assertEqual(first["id"], "wind_aaaaaa")
+        self.assertEqual(second["id"], "wind_bbbbbb")
+        self.assertLessEqual(len(self.run_hub("create", "123456789012345")["id"]), 24)
+
+    def test_selected_cover_size_is_bounded_before_decoding(self):
+        path = Path(self.run_hub("create", "Vignette")["path"])
+        file = path / "cover.png"
+        file.write_bytes(b"invalid")
+        self.check_error("invalid_cover", "cover", path)
+        file.write_bytes(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + b"\xff" * 8)
+        self.check_error("large_cover", "cover", path)
+
     def test_safe_filename_and_creation_failure(self):
         for name in ["", " ", " a", "a ", "a.", "a\nb", "bad/name", "..", "CON.txt", "COM1", "aux", "LPT².a", "D:bad"]:
             with self.subTest(name=name):
@@ -130,8 +148,54 @@ class HubTests(unittest.TestCase):
             with self.assertRaises(Problem):
                 locations.change("games", path)
 
+    def test_excluded_descendant_cannot_be_created_as_a_template(self):
+        root = self.library / "a game"
+        self.configure([root / "assets"])
+        self.check_error("excluded", "create", root.name)
+        self.assertFalse(root.exists())
+
+    def test_package_check_reports_corruption_without_following_arbitrary_receipt_paths(self):
+        self.check_error("no_installation", "verify")
+        studio = self.home / "Engine/Studio.json"
+        launch = self.home / "Ifscape.exe"
+        registration = {"revision": "1" * 40, "version": installation.VERSION, "emsdk": installation.SDK_VERSION}
+        files = {"Studio.cmd": "", "studio/service.py": "", "studio/web/index.html": ""}
+        for name in files:
+            file = self.home / "Engine" / name
+            file.parent.mkdir(exist_ok=True, parents=True)
+            file.write_bytes(b"fixture")
+            files[name] = sha256(file)
+
+        def receipt():
+            write_json(studio, {"version": installation.VERSION, "component": "Studio", "files": files})
+            write_json(self.home / "package.json", dict(registration, sha256={
+                "Ifscape.exe": sha256(launch), "Engine/Studio.json": sha256(studio),
+                "../outside": "ignored"}))
+
+        with patch.object(installation, "core_files", return_value=("Ifscape.exe", "Engine/Studio.json")):
+            launch.write_bytes(b"original")
+            receipt()
+            self.assertEqual(5, self.run_hub("verify")["checked"])
+            launch.write_bytes(b"modified")
+            self.check_error("installation_changed", "verify")
+            self.assertEqual(b"modified", launch.read_bytes())
+            files["../outside"] = "0" * 64
+            receipt()
+            self.check_error("invalid_installation", "verify")
+
+    def test_library_attaches_only_this_copys_issues(self):
+        a = self.run_hub("create", "first")
+        self.run_hub("create", "first2")
+        note = {"path": str(Path(a["path"]) / "play/export-web"), "message": "needs review"}
+        snapshot = self.run_hub("list")
+        snapshot["issues"] = [note]
+        with patch("tools.cli.workspace.scan", return_value=snapshot):
+            rows = self.run_hub("library")["games"][:2]
+        self.assertEqual([note], rows[1]["issues"])
+        self.assertNotIn("issues", rows[0])
+
     def test_protected_preferences_and_failed_open_do_not_lose_project(self):
-        history = hub._history()
+        history = recent.history_file()
         history.parent.mkdir(parents=True)
         history.write_bytes(b"invalid")
         project = self.run_hub("create", "书签")

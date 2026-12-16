@@ -214,12 +214,13 @@ class Project:
 
 def _allocate_id(dest: Path, title: str, template: str, rules) -> str:
     """A short, file-safe stem for save directories and exported binaries."""
-    from . import workspace, locations
+    from . import workspace, locations, recent
     stem = _short_name(title)
     if not stem or not stem[0].isalpha():
         stem = {"basic2d": "scene2d", "basic3d": "scene3d", "2d": "stars", "3d": "lights",
                 "lua": "pulse", "platformer": "platform"}[template] + ("_" + stem if stem else "")
-    used = set()
+    stem = stem[:17].rstrip("_")
+    used = recent.known_ids(rules)
     for folder in {dest.parent, _library(), ROOT / "games"}:
         for file in _descriptors(folder, rules):
             try:
