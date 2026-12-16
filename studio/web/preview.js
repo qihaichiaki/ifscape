@@ -56,7 +56,8 @@ export class Preview {
       this.reset();this.refresh();
     });
     const observer=new ResizeObserver(()=>this.position());
-    observer.observe($('#viewbar'));observer.observe(this.panel);
+    // Once the viewport hits its minimum width, only its docks resize.
+    for(const dock of $$('#viewbar,#left,#right,#bottom'))observer.observe(dock);
   }
   configure(prefs){
     this.saved=prefs;
@@ -162,12 +163,32 @@ export class Preview {
   position(){
     const panel=this.panel;
     if(panel.hidden)return;
-    const rect=(this.button.isConnected?this.button:$('#viewbar')).getBoundingClientRect();
-    const edge=$('#viewport').getBoundingClientRect().right;
-    // Keep the game fully visible when there is room beside it.
-    const x=innerWidth-edge>=panel.offsetWidth+10?edge+4:rect.right-panel.offsetWidth;
-    panel.style.left=clamp(x,6,innerWidth-panel.offsetWidth-6)+'px';
-    panel.style.top=clamp(rect.bottom+5,6,innerHeight-panel.offsetHeight-6)+'px';
+    const bar=$('#viewbar').getBoundingClientRect();
+    const right=$('#right').getBoundingClientRect(),left=$('#left').getBoundingClientRect();
+    const bottom=$('#bottom').getBoundingClientRect();
+    const anchor=this.button.isConnected?this.button.getBoundingClientRect().right:bar.right;
+    // Compact controls, including their hit areas, need 210 × 208 px.
+    const side=[right,left].find(r=>r.width>=216&&r.bottom-bar.bottom>=212);
+    let width=Math.min(302,innerWidth-12),top=bar.bottom,end=innerHeight-6;
+    let x=anchor-width,placement='overlay';
+    if(side){
+      width=Math.min(width,side.width-6);
+      x=side===right?side.left:side.right-width;
+      placement=side===right?'right':'left';
+      end=side.bottom-4;
+    }else if(bottom.width>=530&&bottom.height>=188){
+      // Leave the dock tabs and the timeline transport accessible.
+      placement='bottom';
+      width=Math.min(680,bottom.width-12);
+      x=clamp(anchor-width,bottom.left+6,bottom.right-width-6);
+      top=bottom.top+72;end=bottom.bottom-4;
+    }
+    panel.dataset.placement=placement;
+    panel.classList.toggle('dense',width<272||end-top<322);
+    panel.style.width=width+'px';
+    panel.style.maxHeight=Math.max(0,end-top)+'px';
+    panel.style.left=clamp(x,6,innerWidth-width-6)+'px';
+    panel.style.top=top+'px';
   }
   open(){
     this.panel.hidden=false;
@@ -218,6 +239,6 @@ export class Preview {
     const scale=Math.max(35,...gaps);
     $('#previewChart polyline').setAttribute('points',live?gaps.map((n,i)=>
       round(i*280/(gaps.length-1))+','+round(38-36*n/scale)).join(' '):'');
-    if(live)$('#previewRange').textContent+=' · 最长 '+value(Math.max(...gaps))+' ms';
+    if(live)$('#previewRange').textContent+=' · 最长 '+value(Math.max(...gaps))+'\u00a0ms';
   }
 }

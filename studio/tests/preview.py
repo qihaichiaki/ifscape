@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from copy import deepcopy
 import hashlib
 import os
 from pathlib import Path
@@ -129,6 +130,60 @@ def measure(page, r, cap, duration, *, mode="review", speed=1):
     return result, snapshot
 
 
+def panel_layout(page, r, out):
+    # Check the game rectangle, button hit targets and overflow after each
+    # resize. Hiding a dock must not push settings onto the transport.
+    def check(width, height, placement):
+        page.set_viewport_size({"width": width, "height": height})
+        open_panel(page)
+        page.wait_for_selector(f'#previewPanel[data-placement="{placement}"]')
+        page.evaluate("()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))")
+        size = page.evaluate("""()=>{
+          const panel=document.querySelector('#previewPanel'),rect=panel.getBoundingClientRect();
+          const game=document.querySelector('#gamePixels').getBoundingClientRect();
+          const controls=document.querySelectorAll(
+            '#viewbar button,#previewPanel button,#previewPanel input,#tools button,.transport button');
+          const accessible=Array.from(controls).every(b=>{
+            const r=b.getBoundingClientRect();
+            return b.disabled||!r.width||b.contains(document.elementFromPoint(r.left+r.width/2,r.top+r.height/2));
+          });
+          return {accessible,placement:panel.dataset.placement,width:rect.width,
+                  inside:rect.left>=0&&rect.top>=0&&rect.right<=innerWidth&&rect.bottom<=innerHeight
+                    &&panel.scrollWidth===panel.clientWidth,
+                  beside:rect.left>=game.right||rect.right<=game.left||rect.top>=game.bottom};
+        }""")
+        require(size["accessible"] and size["inside"] and (placement == "overlay" or size["beside"]),
+                (width, height, size))
+        return size
+
+    sizes = {str(w): check(w, h, "right") for w, h in
+             ((1366, 768), (1024, 768), (900, 600), (800, 580), (768, 480))}
+    page.set_viewport_size({"width": 760, "height": 580})
+    page.keyboard.press("F5")
+    limit(page, 30)
+    wait_reading(page)
+    sizes["760"] = check(760, 580, "right")
+    shot(page, out/"preview-small.png")
+    page.keyboard.press("F6")
+    original = r.state(True)["layout"]
+    layout = deepcopy(original)
+    for key, placement in (("right", "left"), ("left", "bottom")):
+        layout["hidden"].extend(layout["docks"][key])
+        layout["docks"][key] = []
+        if placement == "bottom":
+            layout["tabs"]["bottom"] = "timeline"
+        command(page, r, "layout", layout)
+        sizes[placement] = check(760, 580, placement)
+    page.keyboard.press("Shift+Space")
+    sizes["maximized"] = check(760, 580, "overlay")
+    page.keyboard.press("Escape")
+    page.wait_for_selector("#previewPanel", state="hidden")
+    page.keyboard.press("Shift+Space")
+    command(page, r, "layout", original)
+    sizes["1600"] = check(1600, 900, "right")
+    return sizes
+
+
 def live(page, r, out):
     page.keyboard.press("F5")
     page.wait_for_function("document.activeElement.id==='game'")
@@ -178,21 +233,7 @@ def live(page, r, out):
     page.keyboard.press("F6")
     playing = page.evaluate("audit.capture")
     require(playing["visible"] == playing["actual"] > after["frame"], ("Stale throttled capture", playing))
-    open_panel(page)
-    sizes = {}
-    for width, height in ((1366, 768), (1024, 768), (760, 580), (1600, 900)):
-        page.set_viewport_size({"width": width, "height": height})
-        page.evaluate("()=>new Promise(done=>requestAnimationFrame(()=>requestAnimationFrame(()=>done(true))))")
-        size = page.evaluate("""()=>{
-          const rect=id=>document.querySelector(id).getBoundingClientRect();
-          const button=rect('#previewButton'),panel=rect('#previewPanel'),game=rect('#gamePixels');
-          return {accessible:document.querySelector('#previewButton').contains(document.elementFromPoint(
-                    button.x+button.width/2,button.y+button.height/2)),
-                  inside:panel.left>=0&&panel.top>=0&&panel.right<=innerWidth&&panel.bottom<=innerHeight,
-                  beside:panel.left>=game.right};
-        }""")
-        require(size["accessible"] and size["inside"] and (width < 1280 or size["beside"]), (width, size))
-        sizes[width] = size
+    sizes = panel_layout(page, r, out)
     page.keyboard.press("Shift+F5")
     page.wait_for_function("inspectPlayer().frame===0")
     limit(page, 0)

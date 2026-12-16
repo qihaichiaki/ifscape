@@ -69,5 +69,32 @@
 #previewCustom{width:52px}
 .preview-options label.push{gap:2px}
 #previewNotice:empty{display:none}
-#previewPanel small{display:block;margin-top:10px;line-height:1.65}
+#previewPanel small{display:block;margin-top:10px;line-height:1.65;text-wrap:balance}
 #previewLine{color:var(--mint);font-variant-numeric:tabular-nums}
+
+/* Keep the presets and custom controls in view above the dock's lower edge. */
+#previewPanel.dense{padding:6px 8px;font-size:11px}
+.dense #previewTitle{font-size:12px}
+.dense :is(.preview-values,.preview-options,.preview-limits){gap:3px}
+.dense .preview-values{margin:4px 0}
+.dense .preview-values strong{font-size:16px}
+.dense #previewChart{height:20px}
+.dense :is(#previewRange,#previewNotice){margin:3px 0;text-wrap:balance}
+.dense .preview-limits{margin:5px 0;padding-top:5px}
+.dense .preview-limits button,.dense #previewSet{padding:0 3px}
+.dense #previewCustom{width:44px}
+.dense #previewCompact{margin-inline:0}
+#previewPanel.dense small{margin-top:5px}
+
+#previewPanel[data-placement=bottom]{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:2px 18px;align-items:center;
+  grid-template-areas:"head head" "values limits" "range options" "chart note" "help help"
+}
+[data-placement=bottom] header{grid-area:head}
+[data-placement=bottom] .preview-values{grid-area:values;margin:0}
+[data-placement=bottom] .preview-limits{grid-area:limits;border:0;margin:0;padding:0}
+[data-placement=bottom] #previewRange{grid-area:range}
+[data-placement=bottom] .preview-options{grid-area:options}
+[data-placement=bottom] #previewChart{grid-area:chart}
+[data-placement=bottom] #previewNotice{grid-area:note}
+#previewPanel[data-placement=bottom] small{grid-area:help;margin:0}
