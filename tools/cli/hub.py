@@ -38,6 +38,9 @@ def register(command):
     live = add("live", "Check Windows live players without sending commands or opening a game")
     live.add_argument("--project", help="filter by project id, copy id or full path")
     live.add_argument("--build-dir", help="only examine one Windows build directory")
+    check = add("budget", "Read verified Web and Windows live process costs without changing any limits")
+    check.add_argument("--project", help="filter by project id, copy id or full path")
+    check.add_argument("--memory-mib", type=int, metavar="N", help="compare this snapshot with N MiB")
     library_path = add("set-library", "Set the default parent for new projects, without moving any files")
     library_path.add_argument("path")
     library_path.add_argument("--revision", required=True, type=int)
@@ -171,6 +174,60 @@ def library():
     return data
 
 
+def budget(project=None, memory_mib=None):
+    """One read-only comparison. Only the original session readers query processes."""
+    from . import live_status, sessions, windows_process
+    if memory_mib is not None and (type(memory_mib) is not int or memory_mib <= 0):
+        raise Problem("usage", "内存预算请输入正整数，单位为 MiB。")
+    limit = memory_mib * 1024 * 1024 if memory_mib is not None else None
+    known = {}
+    unknown = 0
+    for kind, reader, collection, active in (
+            ("windows", live_status.snapshot, "live", {"running"}),
+            ("web", sessions.snapshot, "sessions", sessions.ACTIVE)):
+        try:
+            rows = reader(project=project)[collection]
+        except OSError:
+            # An inaccessible registry is not evidence of an empty registry.
+            unknown += 1
+            continue
+        for row in rows:
+            state, reason = row.get("state"), row.get("reason")
+            if state == "exited" or reason in ("foreign_install", "release_incomplete"):
+                continue
+            # Missing build files leave the player's presence uncertain, even
+            # when the registration is stale. A proven exit is different.
+            if state == "stale" and reason not in ("missing_source", "missing_project", "engine_changed", "missing_binary"):
+                continue
+            pid, created = row.get("pid"), row.get("created")
+            if state not in active or type(pid) is not int or pid <= 0 or not isinstance(created, str) or not created:
+                unknown += 1
+                continue
+            # Whitelist only public identifiers and counters. A repeated
+            # observation can fill a missing sample, never add a second cost.
+            key = pid, created
+            if key not in known:
+                fields = ("project", "title", "copy", "pid", "created", "state")
+                known[key] = {"kind": kind, **{name: row.get(name) for name in fields}}
+                if kind == "web" and row.get("owner"):
+                    known[key]["owner"] = row["owner"]
+            for name in ("workingSetBytes", "peakWorkingSetBytes", "cpuMs"):
+                value = row.get(name)
+                if known[key].get(name) is None:
+                    known[key][name] = value if type(value) is int and value >= 0 else None
+    processes = list(known.values())
+    totals = windows_process.summary(processes, sessions.ACTIVE)
+    if limit is None:
+        status = "unlimited"
+    elif totals["workingSetBytes"] > limit:
+        status = "over"
+    elif unknown or totals["running"] != totals["measured"]:
+        status = "incomplete"
+    else:
+        status = "within"
+    return dict(**totals, unknown=unknown, budgetBytes=limit, status=status, processes=processes)
+
+
 def dispatch(args):
     if args.action == "settings":
         return settings()
@@ -180,6 +237,8 @@ def dispatch(args):
     if args.action == "live":
         from .live_status import snapshot
         return snapshot(project=args.project, build_dir=args.build_dir)
+    if args.action == "budget":
+        return budget(args.project, args.memory_mib)
     if args.action == "set-library":
         path = workspace.guard_project(args.path)
         locations.protect_generated(path)

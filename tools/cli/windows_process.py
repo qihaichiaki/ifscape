@@ -22,7 +22,7 @@ def started_at(created):
 def summary(rows, active):
     """Add current working sets only. Per-process peaks occur at different times."""
     running = [row for row in rows if row["state"] in active]
-    measured = [row["workingSetBytes"] for row in running if "workingSetBytes" in row]
+    measured = [row["workingSetBytes"] for row in running if row.get("workingSetBytes") is not None]
     return dict(running=len(running), measured=len(measured), workingSetBytes=sum(measured))
 
 

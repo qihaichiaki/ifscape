@@ -32,7 +32,7 @@ _PUBLIC = ("id", "project", "copy", "title", "path", "site", "version", "identit
            "port", "requestedPort", "pid", "created", "startedAt", "endedAt", "creator", "owner",
            "revision", "mode", "state", "tabs", "remainingSeconds", "reason", "firstPageSeconds",
            "graceSeconds", "testSeconds", "url", "transferredAt", "previousOwner", "pongs")
-_ACTIVE = {"waiting", "running", "grace"}
+ACTIVE = frozenset({"waiting", "running", "grace"})
 _TASK = re.compile(r"[\w.-]{1,64}")
 _IDENTITY = ("id", "project", "copy", "path", "site", "manifest", "engineHome", "pid", "created", "port", "startedAt")
 
@@ -339,7 +339,7 @@ def _load(path, policy):
                 "title": "来自其他安装位置的试玩登记"}
     for name in fields:
         (policy.guard if name == "engineHome" else policy.guard_project)(record[name])
-    if (record.get("id") != path.stem or record.get("state") not in _ACTIVE | {"stopping", "exited"} or
+    if (record.get("id") != path.stem or record.get("state") not in ACTIVE | {"stopping", "exited"} or
             any(not isinstance(record.get(k), str) for k in
                 ("project", "title", "startedAt", "digest", "copy", "owner", "created")) or
             type(record.get("port")) is not int or
@@ -368,8 +368,17 @@ def _observe(record):
 def _records(instance=None):
     policy = workspace.policy()
     root = _registry()
-    for path in ([root / (instance + ".json")] if instance else root.glob("*.json")):
-        if not _ID.fullmatch(path.stem):
+    if instance:
+        paths = [root / (instance + ".json")]
+    else:
+        # glob silently turns a permission error into an empty registry. An
+        # unreadable registry must not make the process budget look complete.
+        try:
+            paths = list(root.iterdir())
+        except FileNotFoundError:
+            return
+    for path in paths:
+        if path.suffix.lower() != ".json" or not _ID.fullmatch(path.stem):
             continue
         try:
             if policy.guard(path).is_file():
@@ -382,25 +391,26 @@ def _records(instance=None):
             yield {"id": path.stem, "state": "unknown", "reason": "invalid_record"}
 
 
-def _list(args):
+def snapshot(project=None, *, instance=None, owner=None, active=False):
+    """Read this installation's current, authenticated Web session view."""
     selected = None
-    if args.project:
-        selected = workspace.guard(args.project)
+    if project:
+        selected = workspace.guard(project)
         if selected.name.lower() == "game.json":
             selected = selected.parent
     rows = []
-    for record in _records(args.id):
-        if selected and args.project not in (record.get("project"), record.get("copy")) and (
+    for record in _records(instance):
+        if selected and project not in (record.get("project"), record.get("copy")) and (
                 "path" not in record or selected != Path(record["path"])):
             continue
-        if args.active and record["state"] == "exited":
+        if active and record["state"] == "exited":
             continue
         row = _observe(record) if "pid" in record else record
-        if (args.owner and args.owner != row.get("owner")) or (args.active and row["state"] not in _ACTIVE):
+        if (owner and owner != row.get("owner")) or (active and row["state"] not in ACTIVE):
             continue
         rows.append(row)
     rows.sort(key=lambda r: (r["state"] != "exited", r.get("startedAt", "")), reverse=True)
-    return {"sessions": rows, **windows_process.summary(rows, _ACTIVE)}
+    return {"sessions": rows, **windows_process.summary(rows, ACTIVE)}
 
 
 def _operate(args):
@@ -420,7 +430,7 @@ def _operate(args):
         return {"session": current, "reused": True}
     _owner(current, request)
     if args.action == "transfer":
-        if current["state"] not in _ACTIVE or args.owner == args.to:
+        if current["state"] not in ACTIVE or args.owner == args.to:
             raise Problem("bad_transfer", "请选择仍在运行的会话和不同的新负责人。")
         return {"session": _send(record, "transfer", to=args.to, **request)}
     if current["state"] == "exited":
@@ -523,7 +533,7 @@ def _start(args):
             state = _observe(record)
             if state["state"] == "stale":
                 continue
-            if state["state"] not in _ACTIVE or record["digest"] != spec["digest"]:
+            if state["state"] not in ACTIVE or record["digest"] != spec["digest"]:
                 raise Problem("session_busy", "原试玩状态或文件已改变，请先刷新会话列表。")
             # The current browser keeps its snapshot. Verify a new launch
             # request against disk even if the export still has the same size.
@@ -549,7 +559,10 @@ def dispatch(args):
             any(value is not None and not _TASK.fullmatch(value)
                 for value in (args.owner, getattr(args, "to", None)))):
         raise Problem("usage", "请选择有效实例。负责人为 1–64 个字母、汉字、数字、点、横线或下划线。")
-    result = {"start": _start, "list": _list}.get(args.action, _operate)(args)
+    if args.action == "list":
+        result = snapshot(args.project, instance=args.id, owner=args.owner, active=args.active)
+    else:
+        result = _start(args) if args.action == "start" else _operate(args)
     return {"v": 1, "action": args.action, **result}
 
 

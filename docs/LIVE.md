@@ -60,6 +60,29 @@ try {
 python -B tests/isolated_desktop.py --timeout 300 tests/live_diagnostics.py --install "$candidate" --work "$job" --report "$reports/live.json"
 ```
 
+## 检查当前内存预算
+
+在工作包目录查询本安装的[网页试玩服务](SESSIONS.md)和默认构建位置的 Windows 调试玩家。只想查看用量时省略 `--memory-mib`。指定正整数 MiB 后，只比较本次查询，不保存设置，也不会限制或停止任何进程。
+
+```powershell
+& .\Ifscape.Cli.exe hub budget --json
+& .\Ifscape.Cli.exe hub budget --memory-mib 512 --json
+& .\Ifscape.Cli.exe hub budget --project skyway --memory-mib 256 --json
+```
+
+`--project` 支持游戏 ID、副本编号或工程路径。`processes` 只列已核实的进程，按 PID 和创建时间去重。等待连接和重连中的 Web 服务仍占用内存，计入活动数 `running`。可测工作集的进程数为 `measured`，当前工作集合计为 `workingSetBytes`。每行还列出单个进程的历史工作集峰值与累计处理器时间，缺测字段为 `null`。不计浏览器、显存、编译器、其他安装或未登记进程。不同进程可能共享同一批内存页。
+
+`unknown` 记录身份或运行情况无法核实的登记数量。若一类登记整体无法读取，将该类记作一项未知。已确认退出、进程号已复用和来自其他安装的登记不计入。构建文件缺失时原进程可能还在，仍视为未知。排查时分别查看 `session list` 和 `hub live`。
+
+| `status` | 本次结果 |
+| --- | --- |
+| `unlimited` | 只读用量，未设置比较值，`budgetBytes` 为 `null` |
+| `over` | 已测合计超过预算，即使有缺测也能确认超额 |
+| `incomplete` | 尚未测出超额，但有未确认的登记或活动进程缺少工作集读数 |
+| `within` | 所选范围内读数完整，合计小于或等于预算 |
+
+超额或缺测仍可正常读取查询结果。自动化脚本应检查 `status`，不能单凭命令退出码判断是否超额。
+
 ## 录制
 
 在 `live --start` 或交互式 Windows `run` 后加 `--record reports/local/play.json`。从第零帧开始录制，正常退出时写入未占用的新 JSON 路径。Web 交互页用 `?record=1`，F9 下载，或读取 `window.ifscape.recording()`。`?test=1` 优先于录制模式。两端录制时都使用空的隔离存档，不写入个人进度。
