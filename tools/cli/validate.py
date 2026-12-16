@@ -10,6 +10,7 @@ import struct
 from .models import check_model
 from .project import Problem, Project, read_object
 from .replay import validate_replay
+from .workspace import policy
 
 COLOR = re.compile(r"#?[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?")
 
@@ -38,6 +39,7 @@ def merge(base: dict, patch: dict) -> dict:
 class Check:
     def __init__(self, project: Project):
         self.project = project
+        self.rules = policy()
         self.file = "game.json"
         self.issues = []
 
@@ -48,11 +50,32 @@ class Check:
         if not isinstance(name, str) or not name.startswith(prefix) or any(c in name for c in "\\:\0"):
             self.issue(path, f"expected a project-relative {prefix} path")
             return
-        target = (self.project.path / name).resolve()
-        if (any(part.startswith(".") or part == "__pycache__" for part in name.split("/"))
-                or not target.is_relative_to(self.project.path) or not target.is_file()
+        if any(part.startswith(".") or part == "__pycache__" for part in name.split("/")):
+            self.issue(path, f"missing, non-canonical or out-of-project path {name!r}")
+            return
+        try:
+            target = self.rules.guard(self.project.path / name).resolve()
+        except (OSError, Problem):
+            self.issue(path, "inaccessible or redirected project reference")
+            return
+        if (not target.is_relative_to(self.project.path) or not target.is_file()
                 or target.relative_to(self.project.path).as_posix() != name):
             self.issue(path, f"missing, non-canonical or out-of-project path {name!r}")
+
+    def inputs(self, folder):
+        # Path.rglob can enter a junction on Windows. Check every directory
+        # before listing it, including links not referenced by the manifest.
+        pending = [self.project.path / folder]
+        while pending:
+            try:
+                item = self.rules.guard_project(pending.pop())
+                if item.is_dir():
+                    pending.extend(item.iterdir())
+                elif (folder == "assets" or item.match("*.json")) and item.is_file():
+                    yield item
+            except (OSError, Problem):
+                self.file = folder
+                self.issue("", "inaccessible, protected or redirected project input")
 
     def fields(self, path: str, obj: dict, *, vectors=None, numbers="", flags="", colors=""):
         for key, size in (vectors or {}).items():
@@ -264,10 +287,7 @@ def validate(project: Project) -> dict:
     check.manifest()
     counts = {"scenes": 0, "tests": 0, "assets": 0}
     for folder in counts:
-        pattern = "*" if folder == "assets" else "*.json"
-        for file in sorted((project.path / folder).rglob(pattern)):
-            if not file.is_file():
-                continue
+        for file in sorted(check.inputs(folder)):
             if folder != "tests" and any(p.startswith(".") or p == "__pycache__"
                                          for p in file.relative_to(project.path / folder).parts):
                 continue

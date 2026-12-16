@@ -517,6 +517,29 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(fail.exception.code, "linked_path")
         self.assertEqual(scan()["games"], [])
 
+    @unittest.skipUnless(os.name == "nt", "Windows directory junctions")
+    def test_validate_never_lists_an_unreferenced_junction_under_scenes(self):
+        import _winapi
+        from tools.cli.validate import validate
+        project = game(self.root / "public")
+        hidden = game(self.root / "hidden")
+        self.configure(exclude=[str(hidden)])
+        shortcut = project / "scenes/door"
+        _winapi.CreateJunction(str(hidden), str(shortcut))
+        self.addCleanup(os.rmdir, shortcut)
+        original = os.scandir
+
+        def check(path):
+            self.assertFalse(Path(path).is_relative_to(shortcut))
+            self.assertFalse(Path(path).is_relative_to(hidden))
+            return original(path)
+
+        with patch("os.scandir", check):
+            result = validate(Project.load(str(project)))
+        self.assertEqual(result["scenes"], 1)
+        self.assertTrue(any("redirected project input" in issue["message"] for issue in result["issues"]))
+        self.assertNotIn(shortcut.name, str(result))
+
     def test_override_location_checked_before_lstat_or_read(self):
         hidden = self.root / "off-limits"
         self.configure(exclude=[str(hidden)])
