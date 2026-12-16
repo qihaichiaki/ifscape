@@ -35,6 +35,7 @@ def _size(files, names):
 
 def _inspect(policy, root, settings):
     catalog = Inventory(policy, root)
+    catalog.protected.update(policy.protected())
     for file in settings:
         if policy.guard(file).is_file():
             catalog.local_paths(file)

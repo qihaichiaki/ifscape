@@ -16,12 +16,15 @@ from .project import ROOT, Problem, parse_object
 def _absolute(value, *, local_setting=False):
     if not isinstance(value, (str, os.PathLike)) or not str(value).strip() or "\0" in str(value):
         raise Problem("invalid_path", "请选择有效的文件或文件夹。")
-    path = Path(value).expanduser()
+    path = Path(value)
     if local_setting and not path.is_absolute():
         raise Problem("workspace_config", "工作区设置中的目录须使用绝对路径。")
     # resolve()/realpath() would already have followed junctions or entered
     # an excluded child here. GetFullPathName / normpath are lexical only.
-    return Path(os.path.abspath(path))
+    try:
+        return Path(os.path.abspath(path.expanduser()))
+    except (RuntimeError, ValueError) as exc:
+        raise Problem("invalid_path", "无法识别路径，请使用完整目录。") from exc
 
 
 def _alias(path):
@@ -112,9 +115,9 @@ class Policy:
         return path
 
 
-def policy() -> Policy:
+def policy(*, config=None) -> Policy:
     """One immutable choice of scope per scan. Never revive stale cached entries."""
-    override = os.environ.get("IFSCAPE_HUB_CONFIG")
+    override = config if config is not None else os.environ.get("IFSCAPE_HUB_CONFIG")
     path = _unlinked(_absolute(override, local_setting=True) if override is not None
                      else locations.home() / "userdata/hub/workspace.json")
     if override is None and not path.exists():

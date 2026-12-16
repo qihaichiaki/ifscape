@@ -122,6 +122,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(rows[first]["categories"]["build"]["files"], 3)
         self.assertEqual(rows[first]["categories"]["reports"]["bytes"], 6)
         self.assertEqual(rows[first]["categories"]["zip"]["files"], 1)
+        self.assertEqual({e["kind"] for e in rows[first]["evidence"]}, {"metadata", "build", "reports"})
         self.assertFalse(rows[other]["categories"]["build"]["measured"])
         self.assertEqual(rows[other]["files"], 2)
         self.assertEqual(report["installs"][0]["categories"]["sdk"]["bytes"], 217)
@@ -149,6 +150,31 @@ class WorkspaceTests(unittest.TestCase):
         with self.assertRaises(Problem) as fail:
             scan(project=before["copy"])
         self.assertEqual(fail.exception.code, "no_project")
+
+    def test_partial_installations_and_players_are_not_creative_projects(self):
+        source = game(self.root / "Projects/Data", name="ifscape")
+        put(source / "play/ifscape-windows/ifscape.exe", b"retail")
+        game(source / "play/ifscape-windows/data", name="ifscape")
+        game(source / "play/renamed-windows/data", name="orphan")
+        missing = self.root / "incomplete"
+        game(missing / "Engine/games/sample")
+        put(missing / "package.json", {"version": "1.0", "revision": "old"})
+        report = scan(space=True)
+        self.assertEqual([p["path"] for p in report["games"]], [str(source)])
+        self.assertEqual([p["path"] for p in report["installs"]], [str(missing)])
+        self.assertEqual(report["installs"][0]["status"], "incomplete")
+
+    def test_interrupted_build_remains_attributed_without_rebuild_estimate(self):
+        project = game(self.root / "source")
+        cache = self.root / "build/test"
+        put(cache / ".ifscape-source.json", {"id": "garden", "project": str(project), "platform": "web"})
+        put(cache / "out.o", b"unfinished")
+        put(cache / ".ifscape-incomplete")
+        report = scan(space=True, project=project)
+        self.assertEqual(report["selection"]["files"], 5)
+        self.assertEqual(report["games"][0]["categories"]["build"]["files"], 3)
+        self.assertEqual(report["selection"]["estimatedBytes"], 0)
+        self.assertIn("unfinished_build", [issue["code"] for issue in report["issues"]])
 
     def test_light_discovery_does_not_recurse_into_sdk_or_hash_covered_outputs(self):
         app = install(self.root / "app")
@@ -195,6 +221,8 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(report["games"][0]["outputs"][0]["integrity"], {
             "changedFiles": 1, "extraFiles": 1, "protectedFiles": 1, "missingFiles": 0,
             "expanded": "changed", "archive": "changed"})
+        self.assertEqual(report["games"][0]["outputs"][0]["expandedSize"]["files"], 5)
+        self.assertEqual(report["games"][0]["outputs"][0]["archiveSize"], {"files": 1, "bytes": 9})
         self.assertEqual({"changed_output", "changed_archive"}, {i["code"] for i in report["issues"]})
 
     def test_never_open_private_contents_including_custom_and_previous_locations(self):

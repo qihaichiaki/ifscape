@@ -64,10 +64,11 @@ $usage.issues
 |---|---|
 | `files`、`bytes`、`categories` | 按归属汇总。嵌套工程单列，工作包的内置示例、模板和玩家包内的 `data/game.json` 不增加外置工程数量。 |
 | `installs[].physical` | 整个安装目录的文件总量，含已分给工程的缓存和报告。不可再加到工作区合计。安装识别依据为路径、启动器和 `package.json`。`status` 不代表已通过独立启动验收。 |
-| `games[].evidence`、`installs[].uses` | 构建标记要求工程绝对路径、ID 和平台匹配。报告按目录中的 ID 与副本编号关联。`uses` 列出从该安装找到的副本编号，反映历史关联。当前运行状态另查 `session list`。 |
+| `games[].evidence`、`installs[].uses` | 构建标记要求工程绝对路径、ID 和平台匹配。报告按目录中的 ID 与副本编号关联。脚本只列位置，未读取或执行。`uses` 列出从该安装找到的副本编号，反映历史关联。当前运行状态另查 `session list`。 |
+| `games[].outputs[].expandedSize`、`archiveSize` | 每份有清单的展开目录与 ZIP 分别列文件数和逻辑字节。展开目录内的个人数据单列在工程的 `userdata` 分类。 |
 | `games[].outputs[].integrity` | 以匹配的发行清单逐文件核对展开目录与归档的 SHA-256。`absent` 表示该项未发现，`verified` 表示与清单相符，`changed` 表示差异，`protected` 表示另有个人数据。只校验归档本身，不在旧位置解包。 |
 | `categories.*.measured`、`reason` | 说明统计范围内是否找到对应文件，以及保留原因。自定义与曾经使用的数据位置、嵌套存档和反馈仅计数量与长度。识别位置时读取路径设置，不读存档、反馈、私人配置正文。 |
-| `estimatedBytes` | 仅估算匹配构建标记的目标文件、预编译头和静态库大小。未核实占用者与重建条件。`readOnly` 为真，`reclaimableBytes` 为零。 |
+| `estimatedBytes` | 仅估算匹配构建标记的目标文件、预编译头和静态库大小。标记为编译中或尚未完成的目录只计入占用。未核实占用者与重建条件。`readOnly` 为真，`reclaimableBytes` 为零。 |
 | `issues`、`complete` | 缺清单、手动修改、未确认归属等均提示保留。遇到不可读取的位置或跳过链接时，`complete` 为假。排除范围从不计入。 |
 
 盘点只在所选范围内找证据。范围外的构建、报告或独立验收数据需要在其实际位置单独核对。目录名、版本相同或相同文件散列均不足以判定可以删除。

@@ -77,12 +77,16 @@ class Output:
         self.changed = 0
         self.extra = 0
         self.protected = 0
+        self.expanded_size = {"files": 0, "bytes": 0}
+        self.archive_size = {"files": 0, "bytes": 0}
         self.archive = "absent"
 
     def file(self, inventory, path, info, key):
         if key == "userdata":
             self.protected += 1
             return
+        self.expanded_size["files"] += 1
+        self.expanded_size["bytes"] += info.st_size
         name = path.relative_to(self.path).as_posix()
         files = self.receipt["files"]
         if name not in files:
@@ -181,9 +185,12 @@ class Meter:
         if name.endswith(("-windows", "-web")) and ctx.key in ("metadata", "other"):
             return replace(ctx, key="play")
         if ".ifscape-source.json" in names:
-            return self.build(ctx, path, names[".ifscape-source.json"])
-        if ctx.key == "build" and ".ifscape-engine" in names and path.parent.name == ".engine":
-            return replace(ctx, marked=True)
+            ctx = self.build(ctx, path, names[".ifscape-source.json"])
+        elif ctx.key == "build" and ".ifscape-engine" in names and path.parent.name == ".engine":
+            ctx = replace(ctx, marked=True)
+        if ctx.key == "build" and (".ifscape-incomplete" in names or ".ifscape-compiling" in names):
+            self.inv.note(path, "unfinished_build", "构建尚未结束或曾被中断，请待构建完成后重新统计。")
+            return replace(ctx, marked=False)
         return ctx
 
     def launcher(self, path, ctx):
@@ -218,6 +225,7 @@ class Meter:
             if path in self.archives:
                 key = "zip"
                 output = self.archives[path]
+                output.archive_size.update(files=1, bytes=info.st_size)
                 if _verified(self.inv, path, info, output.receipt):
                     output.archive = "verified"
                 else:
@@ -226,8 +234,12 @@ class Meter:
             elif key in ("other", "metadata") and path.suffix.lower() == ".zip":
                 key = "zip"
                 self.inv.note(path, "missing_manifest", "未匹配到发行清单，归档保留待核对。")
-            elif key == "content" and path.suffix.lower() in (".cmd", ".bat", ".ps1") and path.parent == owner:
+            elif (key in ("content", "metadata") and path.suffix.lower() in (".cmd", ".bat", ".ps1")
+                  and (key == "metadata" or path.parent == owner) and owner in self.inv.groups["games"]):
                 key = "metadata"
+                game = self.inv.groups["games"][owner]
+                game.setdefault("evidence", []).append({"path": str(path), "kind": key,
+                                                        "reason": "同目录的脚本线索，未读取或执行。"})
             elif path.name.lower() in ("ifscape.exe", "ifscape.cli.exe") and path.parent == ctx.install:
                 self.launcher(path, ctx)
         if ctx.output:
@@ -251,8 +263,14 @@ class Meter:
                     self.count(ctx, item, info)
         checks = {p: output.result(self.inv) for p, output in self.outputs.items()}
         for game in self.inv.groups["games"].values():
+            if "evidence" in game:
+                game["evidence"].sort(key=lambda item: item["path"])
             for output in game["outputs"]:
-                output["integrity"] = checks[Path(output["path"])]
+                path = Path(output["path"])
+                output.update(integrity=checks[path], expandedSize=self.outputs[path].expanded_size,
+                              archiveSize=self.outputs[path].archive_size)
+        for app in self.inv.groups["installs"].values():
+            app["uses"].sort()
         totals = defaultdict(_empty)
         for name, rows in self.inv.groups.items():
             for path, row in rows.items():

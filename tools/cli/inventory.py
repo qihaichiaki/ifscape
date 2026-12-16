@@ -150,9 +150,11 @@ class Inventory:
                 (folders if stat.S_ISDIR(info.st_mode) else files)[item.name.lower()] = item
                 if path == self.root:
                     self.top.append(item)
-            app = bool(LAUNCHERS.intersection(files)) or (
-                "package.json" in files and {"engine", "runtime"} <= folders.keys())
             player = "data" in folders and any(name.endswith(".exe") for name in files)
+            # A game may itself export ifscape.exe. Conversely an interrupted
+            # install can still contain the engine's examples without launchers.
+            app = ((not player and bool(LAUNCHERS.intersection(files))) or
+                   ("engine" in folders and ("runtime" in folders or "package.json" in files)))
             if ".ifscape.local.json" in files and (app or player or path == self.root):
                 settings.add(files[".ifscape.local.json"])
             skip = set(SKIP)
@@ -164,7 +166,7 @@ class Inventory:
                 if WEB <= files.keys():
                     self.web_files[path] = files
                 skip.update(("data", "licenses"))
-            elif "game.json" in files and path.name.lower() != "data":
+            elif "game.json" in files and not self.staged_payload(path):
                 games[path] = files
                 skip.update(("assets", "art", "src", "tests", "scenes", "build", "reports", "reviews"))
             if ".ifscape-source.json" in files or ".ifscape-engine" in files:
@@ -176,6 +178,15 @@ class Inventory:
         for file in sorted(settings, key=lambda p: (len(p.parts), p)):
             self.local_paths(file)
         return installs, games, manifests, players
+
+    @staticmethod
+    def staged_payload(path):
+        if path.name.lower() != "data":
+            return False
+        # A user may legitimately name a project Data. Use the export/build
+        # layout, in addition to the executable check in the parent directory.
+        parent = path.parent.name.lower()
+        return parent in ("bin", "staging") or parent.endswith("-windows")
 
     def discover(self):
         if self.policy.root and self.root != self.policy.root:
@@ -266,7 +277,8 @@ class Inventory:
         if self.policy.excluded(directory) or self.hidden(directory):
             return
         doc = self.read(file)
-        if doc.get("platform") not in ("web", "windows") or not isinstance(doc.get("files"), dict):
+        if (doc.get("platform") not in ("web", "windows") or not isinstance(doc.get("files"), dict)
+                or not doc["files"]):
             self.note(file, "invalid_manifest", "无法识别此发行清单。请保留原件。")
             return
         row = next((self.groups["games"][p] for p in file.parents if p in self.groups["games"]), None)
