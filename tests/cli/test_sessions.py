@@ -1,0 +1,235 @@
+"""Small standalone fixtures for the Hub Web preview contract."""
+
+from __future__ import annotations
+
+import argparse
+from contextlib import closing
+import http.client
+import json
+import os
+from pathlib import Path
+import shutil
+import socket
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from tools.cli import sessions
+from tools.cli.package import inventory
+from tools.cli.project import ROOT, read_object, scratch_dir, write_json
+from tools.cli.web_preview import FIRST_PAGE, RECONNECT, PageLease
+
+
+class LeaseTests(unittest.TestCase):
+    def test_timers_follow_the_last_connected_tab(self):
+        with patch("tools.cli.web_preview.time.monotonic", return_value=0) as clock:
+            lease = PageLease(first=30, grace=6)
+            self.assertEqual(lease.snapshot()["remainingSeconds"], 30)
+            with lease.connection():
+                clock.return_value = 100
+                with lease.connection():
+                    self.assertEqual(lease.snapshot()["tabs"], 2)
+                self.assertEqual(lease.snapshot()["state"], "running")
+            self.assertEqual(lease.snapshot()["remainingSeconds"], 6)
+            clock.return_value = 105
+            with lease.connection():
+                self.assertIsNone(lease.snapshot()["remainingSeconds"])
+            clock.return_value = 110
+            self.assertEqual(lease.snapshot()["remainingSeconds"], 1)
+            clock.return_value = 112
+            self.assertEqual(lease.wait(), "last_page")
+
+    def test_missing_page_test_deadline_and_transfer(self):
+        with patch("tools.cli.web_preview.time.monotonic", return_value=10) as clock:
+            absent, timed, kept = PageLease(), PageLease("test", seconds=9), PageLease("persistent")
+            other = PageLease("test", first=1, grace=1, seconds=2)
+            other.handoff()
+            self.assertEqual((other.first, other.grace, other.mode), (FIRST_PAGE, RECONNECT, "play"))
+            with timed.connection(), other.connection():
+                clock.return_value = 100
+                self.assertEqual(absent.wait(), "no_page")
+                self.assertEqual(timed.wait(), "timeout")
+                self.assertEqual(kept.snapshot()["state"], "running")
+                self.assertIsNone(other.snapshot()["remainingSeconds"])
+
+
+class SessionTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="play-session-", dir=scratch_dir())
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.entry = ROOT / "ifscape.py"
+        self.config = self.home / "workspace.json"
+        self.project = self.home / "工程 甲"
+        self.site = self.project / "play" / "sample-web"
+        self.metadata = self.site.with_name(self.site.name + ".manifest.json")
+        self.site.mkdir(parents=True)
+        write_json(self.project / "game.json", {"id": "sample", "title": "春天"})
+        for name in ("index.html", "game.js", "game.wasm", "game.data"):
+            (self.site / name).write_bytes(name.encode())
+        write_json(self.metadata, {"project": "sample", "platform": "web", "profile": "release",
+                                   "files": inventory(self.site), "version": "0.4.0"})
+        self.scope()
+        env = patch.dict(os.environ, {"IFSCAPE_HOME": str(self.home), "IFSCAPE_HUB_CONFIG": str(self.config)})
+        env.start()
+        self.addCleanup(env.stop)
+        self.owned = {}
+        self.addCleanup(self.stop_own)
+
+    def scope(self, *exclude):
+        write_json(self.config, {"root": str(self.home), "exclude": list(map(str, exclude))})
+
+    def cli(self, *args, failure=None):
+        result = subprocess.run([sys.executable, "-B", "-S", str(self.entry), "session", *args, "--json"],
+                                capture_output=True, timeout=12, cwd=self.home)
+        self.assertEqual(len(result.stdout.splitlines()), 1, result.stderr)
+        data = json.loads(result.stdout)
+        self.assertEqual(result.returncode == 0, failure is None, data)
+        if failure:
+            self.assertEqual(data["error"]["code"], failure)
+        elif "session" in data and data["session"]["state"] != "exited":
+            self.owned[data["session"]["id"]] = data["session"]
+        return data
+
+    def start(self, *args, owner="qa", port=0, project=None, failure=None):
+        return self.cli("start", project or self.project, "--owner", owner, "--no-open",
+                        "--port", str(port), *args, failure=failure)
+
+    def stop_own(self):
+        for row in self.owned.values():
+            self.cli("stop", row["id"], "--owner", row["owner"], "--revision", str(row["revision"]))
+
+    def test_transfer_revision_and_port_reuse(self):
+        args = ("--mode", "test", "--serve-seconds", "30", "--first-page-seconds", "8", "--grace-seconds", "1")
+        first = self.start(*args)["session"]
+        sid = first["id"]
+        self.assertEqual(first["state"], "waiting")
+        self.assertTrue(self.start(*args)["reused"])
+        self.assertNotIn("key", self.cli("list", "--id", sid)["sessions"][0])
+        self.start(owner="other", port=first["port"], failure="port_unavailable")
+        change = ("transfer", sid, "--owner", "qa", "--revision", "1", "--to", "hub")
+        handoff = self.cli(*change)["session"]
+        self.assertEqual((handoff["owner"], handoff["revision"], handoff["mode"]), ("hub", 2, "play"))
+        self.assertTrue(self.cli(*change)["reused"])
+        old = ("stop", sid, "--owner", "qa", "--revision", "1")
+        self.cli(*old, failure="ownership_changed")
+        self.cli("transfer", sid, "--owner", "hub", "--revision", "2", "--to", "qa")
+        self.cli(*old, failure="ownership_changed")
+        stop = ("stop", sid, "--owner", "qa", "--revision", "3")
+        self.assertEqual(self.cli(*stop)["session"]["state"], "exited")
+        second = self.start("--mode", "persistent", port=first["port"])["session"]
+        self.assertNotEqual(second["id"], sid)
+        self.assertTrue(self.cli(*stop)["reused"])
+        active = self.cli("list", "--active", "--project", str(self.project))["sessions"]
+        self.assertEqual([row["id"] for row in active], [second["id"]])
+
+    def test_failed_identity_check_does_not_stop_server(self):
+        opened = self.start()["session"]
+        sid = opened["id"]
+        file = self.home / ".ifscape-sessions" / "web" / (sid + ".json")
+        record = read_object(file)
+        try:
+            for change, expected in (({"created": "different"}, "stale"), ({"key": "0" * 64}, "unknown")):
+                write_json(file, {**record, **change})
+                self.assertEqual(self.cli("list", "--id", sid)["sessions"][0]["state"], expected)
+                self.cli("stop", sid, "--owner", "qa", "--revision", "1", failure="unconfirmed")
+            self.scope(self.project)
+            self.assertEqual(self.cli("list")["sessions"], [])
+            self.cli("stop", sid, "--owner", "qa", "--revision", "1", failure="no_session")
+            self.start(failure="excluded")
+        finally:
+            self.scope()
+            write_json(file, record)
+        self.assertEqual(self.cli("list", "--id", sid)["sessions"][0]["state"], "waiting")
+
+    def test_browser_cannot_control_or_read_private_files(self):
+        (self.site / "userdata").mkdir()
+        (self.site / "userdata" / "save.json").write_bytes(b"private")
+        opened = self.start()["session"]
+        file = self.home / ".ifscape-sessions" / "web" / (opened["id"] + ".json")
+        credential = read_object(file)["key"].encode()
+        self.assertNotIn(credential, json.dumps(opened).encode())
+        with closing(http.client.HTTPConnection("127.0.0.1", opened["port"], timeout=4)) as client:
+            for method, url, status, headers in (
+                    ("GET", "/", 200, {}),
+                    ("GET", "/game.wasm", 200, {}),
+                    ("GET", "/userdata/save.json", 404, {}),
+                    ("GET", "/../game.json", 404, {}),
+                    ("GET", "/", 403, {"Host": "unrelated.example"}),
+                    ("POST", "/_ifscape/control", 404, {"Origin": opened["url"][:-1]}),
+                    ("POST", "/_ifscape/control", 403, {})):
+                client.request(method, url, headers=headers)
+                result = client.getresponse()
+                self.assertEqual(result.status, status)
+                body = result.read()
+                self.assertNotIn(credential, body)
+                self.assertNotIn(b"private", body)
+                if method == "GET" and url == "/" and status == 200:
+                    self.assertIn(b"WebSocket", body)
+                if url == "/game.wasm":
+                    self.assertEqual(result.getheader("Content-Type"), "application/wasm")
+        self.assertEqual((self.site / "index.html").read_bytes(), b"index.html")
+
+    def test_changed_file_and_private_manifest(self):
+        path = self.site / "game.js"
+        original = path.read_bytes()
+        path.write_bytes(b"changed")
+        self.start(failure="site_changed")
+        path.write_bytes(original)
+        info = read_object(self.metadata)
+        info["files"]["../secret.txt"] = {"bytes": 0}
+        write_json(self.metadata, info)
+        self.start(failure="private_site")
+        self.assertFalse(self.cli("list")["sessions"])
+
+    def test_duplicate_id_stays_separate(self):
+        second = self.home / "工程 乙"
+        shutil.copytree(self.project, second)
+        a = self.start()["session"]
+        b = self.start(project=second)["session"]
+        self.assertNotEqual(a["copy"], b["copy"])
+        self.assertNotEqual(a["port"], b["port"])
+        rows = self.cli("list", "--project", "sample")["sessions"]
+        self.assertEqual(len(rows), 2)
+        self.assertEqual(self.cli("list", "--project", b["copy"])["sessions"][0]["id"], b["id"])
+
+    def test_choose_a_specific_export_when_versions_are_ambiguous(self):
+        other = self.site.parent / "another" / self.site.name
+        shutil.copytree(self.site, other)
+        shutil.copyfile(self.metadata, other.parent / self.metadata.name)
+        result = self.start(failure="ambiguous_site")
+        self.assertEqual(set(map(Path, result["error"]["sites"])), {self.site, other})
+        picked = self.start("--site", other)["session"]
+        self.assertEqual(Path(picked["site"]), other)
+
+    def test_source_without_studio_and_test_port_isolation(self):
+        # Even a CLI-only installation can host a trusted retail Web export.
+        base = self.home / "source"
+        (base / "tools/cli").mkdir(parents=True)
+        for file in [self.entry, ROOT / "CMakeLists.txt", *(ROOT / "tools/cli").glob("*.py")]:
+            shutil.copyfile(file, base / file.relative_to(ROOT))
+        self.entry = base / "ifscape.py"
+        with socket.socket() as user:
+            user.bind(("127.0.0.1", 0))
+            port = user.getsockname()[1]
+            user.listen()
+            write_json(self.config, {"root": str(self.home), "exclude": [], "ports": {str(self.project): port}})
+            self.cli("start", self.project, "--owner", "hub", failure="port_unavailable")
+            row = self.cli("start", self.project, "--owner", "test", "--mode", "test")["session"]
+            self.assertNotEqual(row["port"], port)
+            self.assertEqual(row["requestedPort"], 0)
+
+    def test_interrupted_launcher_does_not_orphan_persistent_host(self):
+        spec = sessions._selection(argparse.Namespace(project=self.project, site=None, port=0))
+        spec.update(id="c" * 32, owner="interrupted", mode="persistent",
+                    firstPageSeconds=45, graceSeconds=6, testSeconds=None)
+        # Closing the launch pipe without sending the acknowledgement simulates
+        # interruption between binding the socket and returning to the caller.
+        result = subprocess.run([sys.executable, "-B", "-S", "-m", "tools.cli.sessions"], cwd=ROOT,
+                                input=json.dumps(spec).encode() + b"\n", capture_output=True, timeout=8)
+        row = json.loads(result.stdout)["session"]
+        self.assertEqual(self.cli("list", "--id", row["id"])["sessions"][0]["reason"], "cancelled")
+        with socket.socket() as check:
+            check.bind(("127.0.0.1", row["port"]))

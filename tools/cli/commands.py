@@ -15,6 +15,8 @@ from .replay import compose, lookup, needs_render
 from .runner import capture_paths, check_outputs, execute
 from .validate import validate
 from .web import serve
+from .web_preview import PageLease, preview
+from .workspace import guard
 
 
 def _interactive(args, project: Project, binary: Path, emit):
@@ -36,12 +38,21 @@ def _interactive(args, project: Project, binary: Path, emit):
 
 
 def _serve(args, binary, emit, **details):
-    with serve(binary, args.port) as url:
+    persistent = getattr(args, "persistent", False)
+    if persistent and args.serve_seconds is not None:
+        raise Problem("usage", "Use --persistent or --serve-seconds, not both.")
+    lease = None if persistent or args.serve_seconds is not None else PageLease()
+    host = preview(binary, args.port, lease) if lease else serve(binary, args.port)
+    with host as url:
         opened = not args.no_open and webbrowser.open(url)
         emit({"ok": True, **details, "platform": "web", "url": url,
-              "opened": bool(opened), "stop": "Ctrl+C"})
+              "opened": bool(opened), "stop": "Ctrl+C",
+              "lifetime": "page" if lease else "persistent" if persistent else "timed",
+              **({"firstPageSeconds": lease.first, "graceSeconds": lease.grace} if lease else {})})
         try:
-            if args.serve_seconds is not None:
+            if lease:
+                lease.wait()
+            elif args.serve_seconds is not None:
                 time.sleep(args.serve_seconds)
             else:
                 while True:
@@ -148,13 +159,12 @@ def _automate(args, project, binary, plan):
 
 def dispatch(args, emit):
     if args.command == "new":
-        return new_project(args.target, args.template, args.id, args.title)
+        return new_project(args.target, args.template, args.id, args.title, auto_id=args.auto_id)
     if args.command == "list":
         return projects()
     if args.command == "serve":
-        site = (Path(args.directory).expanduser().resolve() if args.directory else
-                location("dist") / f"v{VERSION}" / f"Ifscape-v{VERSION}-Web")
-        if not (site / "index.html").is_file():
+        site = guard(args.directory or location("dist") / f"v{VERSION}" / f"Ifscape-v{VERSION}-Web")
+        if not guard(site / "index.html").is_file():
             raise Problem("missing_site", "Extract a Web package or choose a directory with index.html.",
                           directory=str(site))
         return _serve(args, site, emit, directory=str(site))
@@ -172,8 +182,9 @@ def dispatch(args, emit):
             raise Problem("usage", "--record writes an interactive Windows session. For Web, append ?record=1 to the URL.")
         if args.detach and (not interactive or args.platform != "windows"):
             raise Problem("usage", "--detach is for interactive Windows games.")
-        if (args.no_open or args.port or args.serve_seconds) and (not interactive or args.platform != "web"):
-            raise Problem("usage", "--no-open, --port and --serve-seconds are for interactive Web games.")
+        if ((args.no_open or args.port or args.serve_seconds or getattr(args, "persistent", False))
+                and (not interactive or args.platform != "web")):
+            raise Problem("usage", "--no-open, --port, --persistent and --serve-seconds are for interactive Web games.")
         if interactive and (args.report or args.out):
             raise Problem("usage", "Provide --frames or --script to run with --report or --out.")
     plan = None

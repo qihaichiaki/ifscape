@@ -12,6 +12,14 @@ import sys
 from threading import Thread
 
 from .project import ROOT, Problem
+from .workspace import guard
+
+
+class LoopbackServer(ThreadingHTTPServer):
+    # On Windows SO_REUSEADDR can attach to an already listening endpoint.
+    # Sharing a port would also share the browser's storage origin.
+    allow_reuse_address = os.name != "nt"
+    allow_reuse_port = False
 
 
 class _StaticFiles(SimpleHTTPRequestHandler):
@@ -20,11 +28,24 @@ class _StaticFiles(SimpleHTTPRequestHandler):
         ".wasm": "application/wasm", ".js": "text/javascript", ".data": "application/octet-stream",
     }
 
-    def send_head(self):
-        path = Path(self.translate_path(self.path))
+    def target(self):
+        root = Path(self.directory)
+        path = guard(self.translate_path(self.path))
+        if not path.is_relative_to(root) or any(
+                name.lower() in {"userdata", ".ifscape-sessions", ".ifscape.local.json", ".git"}
+                for name in path.relative_to(root).parts):
+            raise Problem("private_path", "Private data is not part of the Web player.")
         if path.is_dir():
-            path = path / "index.html"
-        if not path.resolve().is_relative_to(Path(self.directory).resolve()):
+            for name in ("index.html", "index.htm"):
+                candidate = guard(path / name)
+                if candidate.is_file():
+                    return candidate
+        return path
+
+    def send_head(self):
+        try:
+            self.target()
+        except (OSError, ValueError, Problem):
             self.send_error(403)
             return None
         return super().send_head()
@@ -43,8 +64,8 @@ class _StaticFiles(SimpleHTTPRequestHandler):
 
 @contextmanager
 def serve(folder: Path, port: int = 0):
-    handler = partial(_StaticFiles, directory=str(folder))
-    with ThreadingHTTPServer(("127.0.0.1", port), handler) as server:
+    handler = partial(_StaticFiles, directory=str(guard(folder)))
+    with LoopbackServer(("127.0.0.1", port), handler) as server:
         worker = Thread(target=server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
         worker.start()
         try:
