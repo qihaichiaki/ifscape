@@ -45,6 +45,14 @@ def forward(cam):
 
 def playing_handoff(page, running):
     """Start in the game with W held, then navigate while the simulation runs."""
+    command(page, running, "preview.limit", {"limit": 5})
+    page.evaluate("""()=>{
+      window.submits={scene:0, game:0};
+      for(const name of Object.keys(submits)){
+        const ctx=document.getElementById(name+'Pixels').getContext('2d'),draw=ctx.drawImage;
+        ctx.drawImage=function(...args){const result=draw.apply(this,args);submits[name]++;return result;};
+      }
+    }""")
     press(page, "play")
     page.wait_for_function("document.activeElement.id === 'game'")
     page.keyboard.down("w")
@@ -52,8 +60,9 @@ def playing_handoff(page, running):
     flight(page, True)
     page.keyboard.up("w")
     page.keyboard.down("a")
-    page.wait_for_function("time => document.querySelector('#currentTicks').innerText !== time",
-                           arg=page.locator("#currentTicks").inner_text())
+    page.wait_for_function("submits.game>=3")
+    counts = page.evaluate("({...submits})")
+    require(counts["scene"] > counts["game"], ("Scene was throttled with game", counts))
     page.keyboard.up("a")
     page.keyboard.press("v")
     flight(page, False)
@@ -65,12 +74,13 @@ def playing_handoff(page, running):
     require(inputs == [{"op": "key", "key": "W", "down": True}, {"op": "clear"}], inputs)
     require(not state["runtime"]["input"]["keys"], "Game retained W when entering flight")
     command(page, running, "stop")
-    return inputs
+    command(page, running, "preview.limit", {"limit": 0})
+    return inputs, counts
 
 
 def exercise(page, running, out):
     command(page, running, "view", {"mode": "split"})
-    handoff = playing_handoff(page, running)
+    handoff, counts = playing_handoff(page, running)
     command(page, running, "view", {"camera": {}})
     command(page, running, "step", {"frames": 7})
     command(page, running, "tool", {"name": "rotate"})
@@ -145,7 +155,8 @@ def exercise(page, running, out):
             "Camera navigation changed game time or player camera")
     require(final["trace"]["steps"] == initial["trace"]["steps"], "Camera movement reached the recording")
     count = same(final["runtime"], initial["runtime"], "Navigation changed gameplay")
-    return {"playingInput": handoff, "cameraBefore": origin, "cameraAfterEscape": camera, "ticks": final["ticks"],
+    return {"playingInput": handoff, "submitsAt5Fps": counts, "cameraBefore": origin,
+            "cameraAfterEscape": camera, "ticks": final["ticks"],
             "simulationValues": count, "recording": final["trace"]["steps"],
             "releasedOn": ["windowBlurEvent", "panelFocus", "F8"]}
 

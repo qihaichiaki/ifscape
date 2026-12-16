@@ -21,14 +21,15 @@ PROTOCOL = 1
 PANELS = ("tree", "inspector", "feedback", "assets", "console", "timeline", "history")
 TOOLS = ("hand", "move", "rotate", "scale")
 READS = {"state", "document", "settings", "projects", "diff", "inspect", "describe",
-         "feedback.list", "feedback.get", "shortcuts.get"}
+         "feedback.list", "feedback.get", "shortcuts.get", "preview.get"}
 TRANSPORT = ("play", "pause", "step", "stop", "capture", "pick", "replay", "drive", "freeze",
+             "preview.limit",
              "interval", "seek", "mark", "event", "choose", "unmark", "feedback.save", "feedback.open", "resume",
              "compare.open", "compare.align", "compare.sound", "compare.close", "compare.takeover", "compare.return")
 OPERATIONS = ("select", "tool", "edit", "undo", "redo", "discard", "layout", "resetLayout",
               "view", "bookmark", "applyCamera", "save", "transaction", *TRANSPORT,
               "compare.mount", "feedback.decide", "feedback.import", "feedback.publish", "settings.change", "settings.open",
-              "shortcuts.save", "collaborate", "open", "capture", "close")
+              "shortcuts.save", "preview.save", "collaborate", "open", "capture", "close")
 SCHEMA = "ifscape.studio/1"
 
 
@@ -68,21 +69,56 @@ def shortcut_settings(value):
     return {"v": 1, "bindings": dict(bindings), "revision": revision}
 
 
-def read_shortcuts(path):
+def preview_limit(value):
+    require(type(value) is int and (value == 0 or 5 <= value <= 60),
+            "预览上限请输入 5 至 60 的整数，0 表示自动。", "invalid_preview")
+    return value
+
+
+def preview_settings(value):
+    revision, compact = value.get("revision"), value.get("compact")
+    require(type(revision) is int and 0 <= revision < 2**53 and type(compact) is bool,
+            "预览设置格式无效。", "invalid_preview")
+    return {"v": 1, "revision": revision, "limit": preview_limit(value.get("limit")), "compact": compact}
+
+
+def read_preference(path, validate, default):
     """Reload on bootstrap or state queries without touching the game document."""
-    default = {"v": 1, "bindings": {}, "revision": 0}
     try:
         with path.open("rb") as f:
             raw = f.read(65537)
     except FileNotFoundError:
         return default, None
     try:
-        require(len(raw) <= 65536, "快捷键文件过大。", "invalid_shortcuts")
+        require(len(raw) <= 65536, "个人设置文件过大。")
         value = parse_object(raw, str(path))
-        require(type(value.get("v")) is int and value["v"] == 1, "快捷键设置版本不匹配。")
-        return shortcut_settings(value), None
+        require(type(value.get("v")) is int and value["v"] == 1, "个人设置版本不匹配。")
+        return validate(value), None
     except Problem:
         return default, raw
+
+
+def read_shortcuts(path):
+    return read_preference(path, shortcut_settings, {"v": 1, "bindings": {}, "revision": 0})
+
+
+def read_preview(path):
+    return read_preference(path, preview_settings, {"v": 1, "limit": 0, "compact": False, "revision": 0})
+
+
+def save_preference(path, value, read, label):
+    # Different project sessions may edit the same personal settings.
+    with locations.lock(path.with_suffix(".json.lock")):
+        current, invalid = read(path)
+        require(value["revision"] == current["revision"],
+                f"{label}已在另一会话修改，请重新打开设置。", "stale_" + path.stem,
+                current=current["revision"])
+        if invalid is not None:
+            require(len(invalid) <= 65536, f"请先备份并移走过大的{label}文件。", "invalid_" + path.stem)
+            locations.install_bytes(path.with_name(f"{path.stem}-{time.time_ns()}.bak"), invalid)
+        value["revision"] += 1
+        locations.atomic_json(path, value)
+        return value
 
 
 def project_host(project, args):
@@ -107,6 +143,7 @@ class Session:
         self.folder = self.active_paths["studio"]
         self.preferences = self.folder / "layout.json"
         self.shortcut_file = self.folder / "shortcuts.json"
+        self.preview_file = self.folder / "preview.json"
         self.layout = layout()
         self.notice = ""
         self.closed = False
@@ -195,6 +232,12 @@ class Session:
         notice = self.notice
         if invalid is not None:
             notice += "快捷键设置无法读取，已使用默认键位。"
+        try:
+            preview, invalid = read_preview(self.preview_file)
+        except OSError:
+            preview, invalid = {"v": 1, "limit": 0, "compact": False, "revision": 0}, b""
+        if invalid is not None:
+            notice += "预览设置无法读取，已使用自动帧率。"
         result = {"v": PROTOCOL, "schema": SCHEMA, "session": self.id, "revision": self.revision,
                   "version": VERSION, "stamp": self.stamp, "project": self.project.id,
                   "title": self.project.game["title"], "path": str(self.project.path),
@@ -205,12 +248,19 @@ class Session:
                   "editorCamera": self.view["camera"] or self.doc.current["camera" + self.dimension],
                   "view": self.view, "bookmarks": self.bookmarks, "collaborate": self.shared, "dirty": bool(self.doc.overrides),
                   "changes": self.doc.diff(), "playing": (self.interval or r).get("playing", False), "notice": notice,
-                  "shortcuts": shortcuts,
+                  "shortcuts": shortcuts, "preview": preview,
                   "connected": time.monotonic() - self.last_browser < 5, "content": self.doc.content,
                   "runtimeContent": r.get("content"), "lastSave": self.recent, "interval": self.interval}
         if full:
+            metrics = self.metrics
+            sample = metrics.get("preview")
+            if not result["connected"] and isinstance(sample, dict) and sample.get("state") == "running":
+                # A crashed tab cannot send a final sample. Don't advertise its
+                # last measured rate as a live reading during the reconnect grace.
+                metrics = {**metrics, "preview": {**sample, "state": "offline", "fps": None,
+                           "intervalMs": None, "stepsPerSecond": None}}
             result.update(document=self.doc.packet(), layout=self.layout, assets=self.files,
-                          runtime=r, trace=self.trace, metrics=self.metrics)
+                          runtime=r, trace=self.trace, metrics=metrics)
         return result
 
     def settings(self, result):
@@ -251,6 +301,8 @@ class Session:
                 return self.settings(locations.describe())
             if op == "shortcuts.get":
                 return read_shortcuts(self.shortcut_file)[0]
+            if op == "preview.get":
+                return read_preview(self.preview_file)[0]
             if op == "diff":
                 return {"revision": self.revision, "changes": self.doc.diff(), "hashes": self.doc.hashes}
             require(op in OPERATIONS, "未知操作。", "unknown_operation", op=op)
@@ -262,10 +314,12 @@ class Session:
                 require(len(a["steps"]) <= 250000 and all(item["op"] in ("key", "mouse", "advance", "clear")
                         for item in a["steps"]), "只接受普通键鼠和推进操作。", "unsupported_input")
                 require(sum(item.get("frames", 0) for item in a["steps"]) <= 216000, "输入超过一小时。")
+            if op == "preview.limit":
+                preview_limit(a.get("limit"))
             if op in TRANSPORT:
                 require(not self.requests, "上一条播放操作还未完成。", "viewport_busy")
                 result = self.send_command(op, a)
-                if op not in ("capture", "pick"):
+                if op not in ("capture", "pick", "preview.limit"):
                     self.revision += 1
                 return result
             if op == "close":
@@ -273,8 +327,11 @@ class Session:
                 return {"closed": True}
             if op == "shortcuts.save":
                 require(actor == "ui", "请在本机工作台更改快捷键。", "local_only")
-                self.save_shortcuts(a)
+                save_preference(self.shortcut_file, shortcut_settings(a), read_shortcuts, "快捷键")
                 return self.state(True)
+            if op == "preview.save":
+                require(actor == "ui", "请在工作台保存个人偏好。临时调帧请用 preview.limit。", "local_only")
+                return save_preference(self.preview_file, preview_settings(a), read_preview, "预览设置")
             if op in ("settings.change", "settings.open"):
                 # Directory settings have their own revision. Inspecting or changing
                 # them must not advance the document revision or touch recovery files.
@@ -295,21 +352,6 @@ class Session:
             except (OSError, Problem) as exc:
                 self.notice = f"个人设置未保存，修改仍在本会话。{exc}"
             return {**self.state(full=actor == "ui"), **(extra or {})}
-
-    def save_shortcuts(self, args):
-        # Different project sessions may edit the same personal settings.
-        value = shortcut_settings(args)
-        path = self.shortcut_file
-        with locations.lock(path.with_suffix(".json.lock")):
-            current, invalid = read_shortcuts(path)
-            require(value["revision"] == current["revision"],
-                    "快捷键已在另一会话修改，请重新打开快捷键设置。", "stale_shortcuts",
-                    current=current["revision"])
-            if invalid is not None:
-                require(len(invalid) <= 65536, "请先备份并移走过大的快捷键文件。", "invalid_shortcuts")
-                locations.install_bytes(path.with_name(f"shortcuts-{time.time_ns()}.bak"), invalid)
-            value["revision"] += 1
-            locations.atomic_json(path, value)
 
     def camera_value(self, camera):
         camera_key = "camera" + self.dimension

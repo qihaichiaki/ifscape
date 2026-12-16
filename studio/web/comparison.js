@@ -111,13 +111,13 @@ export class Comparison{
     }finally{this.app.busy();}
   }
   get offset(){return this.alignment?this.alignment.proposal-this.alignment.original:0;}
-  seek(tick,force=false){
+  seek(tick,force=false,draw=true){
     if(!this.active)return;
     const t=tick+this.offset;
     this.outOfRange=t<0||t>this.r.limit();
     $('#candidate').classList.toggle('outside',this.outOfRange);
-    if(!this.outOfRange)this.b.jump(this.r.clip,t,force);
-    this.labels();
+    if(!this.outOfRange)this.b.jump(this.r.clip,t,force,draw);
+    if(draw)this.labels();
   }
   listen(){
     if(this.mix.side==='original')this.mix.move(this.a,this.r.speed);
@@ -134,6 +134,7 @@ export class Comparison{
   }
   capture(){
     if(!this.active||this.outOfRange)throw failure('no_proposal_frame','当前没有对应的提案画面。');
+    this.b.flush();
     return {png:this.b.game.toDataURL('image/png')};
   }
   align(args){
@@ -230,6 +231,7 @@ export class Comparison{
     $('#viewbar').innerHTML=`<div class="pairbar"><strong>${solo?sides[solo.side]+' · 试玩中':'动态对照'}</strong>
       <span class="divider"></span>${solo?tab(solo.side):tab('original')+tab('proposal')}${tab('mute')}
       <span class="push"></span>${pop}${btn('expand','expand','最大化视口 (Shift+空格)')}</div>`;
+    this.app.preview.mount();
     this.a.resize();this.b.resize();this.magnify();this.labels();
   }
   panel(){

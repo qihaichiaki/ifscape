@@ -148,6 +148,8 @@ export class Review{
     if(this.compare.takeover){this.compare.control('pause',{});return;}
     this.app.mix.silence();
     this.playing=false;this.p.playing=false;this.previewEnd=null;
+    this.p.flush();
+    if(this.compare.active)this.compare.b.flush();
     this.app.frame(this.p.current(),true);
   }
   play(previewEnd=null){
@@ -189,13 +191,15 @@ export class Review{
     if(panel)this.panel();
     this.update(this.p.current(),true);
   }
-  seek(tick,force=false,auto=false){
+  seek(tick,force=false,auto=false,draw=true){
     if(!isTick(tick,this.limit()))throw failure('interval_bounds','累计步超出录制范围。');
     if(this.compare.takeover)throw Error('返回意见后可以拖动游标。');
-    const p=this.p,t=performance.now(),from=p.ticks;
-    p.jump(this.clip,tick,force);
-    this.compare.seek(tick,force);
+    if(!auto)this.app.preview.reset();
+    const p=this.p,t=performance.now(),from=p.displayed;
+    p.jump(this.clip,tick,force,draw);
+    this.compare.seek(tick,force,draw);
     if(this.playing)this.compare.listen();
+    if(!draw)return;
     if(!auto)this.ms=performance.now()-t;
     this.app.frame(p.current(),true);
     this.annotations.render();
@@ -215,13 +219,17 @@ export class Review{
         // A sound on the very last step still needs time to play. Hold the
         // picture without fabricating additional inputs or changing the range.
         if(this.previewEnd!==null){
+          if(!this.tail){
+            this.p.flush();
+            if(this.compare.active)this.compare.b.flush();
+          }
           this.tail+=count;
           if(end+this.tail>=this.previewEnd)this.pause();
           return;
         }
         if(!this.loop){this.pause();return;}
-        this.seek(this.iv.start,false,true);this.previous=performance.now();
-      }else this.seek(Math.min(end,this.p.ticks+count),false,true);
+        this.seek(this.iv.start,false,true,this.app.preview.due(count));this.previous=performance.now();
+      }else this.seek(Math.min(end,this.p.ticks+count),false,true,this.app.preview.due(count));
     }catch(e){this.pause();this.app.error(e);}
   }
   setTool(tool){
@@ -518,6 +526,9 @@ export class Review{
   resize(){this.annotations.resize();this.strip.draw();this.compare?.magnify();}
   update(s,force){
     if(!s.entities)return;
+    // The primary simulation reports before B advances. Leave annotations
+    // and both frame labels on the visible pair until the next presentation.
+    if(!force&&this.active&&this.p.deferred)return;
     const now=performance.now();
     if(!force&&now-this.lastPaint<65)return;
     this.lastPaint=now;

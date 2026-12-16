@@ -136,7 +136,7 @@ export class Player {
       this.app.panels.inspector();
     }
   }
-  receive(reply,base=0) {
+  receive(reply,base=0,draw=true,advanced=0) {
     if(!reply.ok)throw Error(reply.errors?.join('\n')||'游戏运行失败。');
     if(reply.audioOverflow)throw Error('声音事件超过 65536 条，请缩短录制。');
     for(const event of reply.audioEvents||[])this.cues.push({...event,tick:event.tick+base});
@@ -150,53 +150,68 @@ export class Player {
       this.timeline.push({ticks:this.ticks,generation:this.last.generation,scene:this.last.scene});
       this.traceDirty=true;
     }
-    this.game.getContext('2d',{alpha:false}).drawImage(this.canvas,0,0);
+    this.deferred=!draw;
+    if(draw)this.copySurface();
+    this.app.preview.progress(this,advanced,draw);
     if(this.playing)this.app.mix.move(this);
     if(!this.secondary){
       this.paint();
       this.app.frame(this.current());
     }
   }
+  copySurface(){
+    this.game.getContext('2d',{alpha:false}).drawImage(this.canvas,0,0);
+    this.displayed=this.ticks;
+    this.deferred=false;
+  }
+  flush(){
+    if(!this.deferred||!this.api)return;
+    // A stop, screenshot or precise seek needs this tick, even if playback
+    // skipped its draw. An empty batch presents without touching the input.
+    const reply=this.api.control({steps:[]});
+    if(!reply.ok)throw Error(reply.errors.join(' '));
+    this.copySurface();
+  }
   paint(){
     if(!this.canvas||!this.last)return;
     this.observer.render();
   }
-  replay(clip,quiet=false,mounted=false){
+  replay(clip,quiet=false,mounted=false,draw=true){
     if(!clip||!Array.isArray(clip.steps))throw Error('尚无可重复的片段。');
     const t=performance.now();
     this.playing=false;
-    const reply=this.api.control({op:'replayTo',mounted,script:{scene:clip.scene,seed:clip.seed,steps:clip.steps,trackSessions:true,trackAudio:true}});
+    const reply=this.api.control({op:'replayTo',mounted,deferPreview:!draw,script:{scene:clip.scene,seed:clip.seed,steps:clip.steps,trackSessions:true,trackAudio:true}});
     if(!reply.ok)throw Error(reply.errors?.join(' '));
     this.resetTrace();
     this.timeline=reply.sessionTicks.map((ticks,i)=>({generation:i+1,ticks}));
     this.startGeneration=reply.final.generation-this.timeline.length+1;
     this.seed=clip.seed;this.initialScene=clip.scene;
     this.events=structuredClone(clip.steps);this.ticks=clip.recordedTicks;
-    this.receive(reply);
+    this.receive(reply,0,draw);
     this.seekMs=performance.now()-t;
     if(!quiet)this.app.log('从开局定位到 '+this.ticks+' 步 · '+this.seekMs.toFixed(1)+' ms');
   }
-  jump(clip,tick,force=false){
+  jump(clip,tick,force=false,draw=true){
     if(force||tick<this.ticks||!this.last?.running){
-      this.replay(prefix(clip,tick),true,!force);
+      this.replay(prefix(clip,tick),true,!force,draw);
     }else if(tick>this.ticks){
       const base=this.ticks,steps=segment(clip.steps,base,tick);
-      const reply=this.api.control({steps,trackAudio:true});
+      const reply=this.api.control({steps,trackAudio:true,deferPreview:!draw});
       if(!reply.ok)throw Error(reply.errors.join(' '));
       for(const op of steps)this.record(op);
       this.ticks=tick;
-      this.receive(reply,base);
-    }
+      this.receive(reply,base,draw,tick-base);
+    }else if(draw)this.flush();
   }
-  step(frames=1){
+  step(frames=1,draw=frames>0||!this.playing){
     const steps=this.pending.splice(0);
     if(frames>0)steps.push({op:'advance',frames});
     if(!steps.length)return;
-    const result=this.api.control({steps,trackAudio:true});
+    const result=this.api.control({steps,trackAudio:true,deferPreview:!draw});
     if(!result.ok)throw Error(result.errors.join(' '));
     for(const op of steps)this.record(op);
     this.ticks+=frames;
-    this.receive(result,this.ticks-frames);
+    this.receive(result,this.ticks-frames,draw,frames);
   }
   release(){
     if(this.keys.size||this.buttons||this.pending.length) {
@@ -217,7 +232,7 @@ export class Player {
       this.app.mix.move(this);this.playing=true;this.previous=performance.now();this.balance=0;
       if(!this.target.hidden)this.target.focus({preventScroll:true});
     }else if(op==='pause'){
-      this.playing=false;this.release();
+      this.playing=false;this.release();this.flush();
     }else if(op==='step'){
       this.playing=false;
       if(!Number.isInteger(a.frames??1)||a.frames<1||a.frames>216000)throw Error('步数超出范围。');
@@ -242,6 +257,7 @@ export class Player {
       this.replay(this.lastClip);
     }else if(op==='capture'){
       const source=a.view==='game'?this.game:this.scene;
+      if(source===this.game)this.flush();
       if(source===this.scene&&this.app.state.view.mode==='game')this.observer.render(true);
       return {png:source.toDataURL('image/png')};
     }else throw Error('不支持的播放器操作。');
@@ -251,6 +267,7 @@ export class Player {
   animate(now){
     if(!this.api)return;
     this.frameLoop=requestAnimationFrame(t=>this.animate(t));
+    if(document.hidden)return;
     this.observer.fly(now);
     if(this.app.review.active){this.app.review.animate(now);return;}
     this.pump(now);
@@ -263,7 +280,7 @@ export class Player {
     const frames=Math.floor(this.balance);
     this.balance-=frames;
     if(!frames)return;
-    try{this.step(frames);}
+    try{this.step(frames,this.app.preview.due(frames));}
     catch(e){this.playing=false;this.app.error(e);}
   }
   bind(){
@@ -313,6 +330,6 @@ export class Player {
       if(this.secondary)this.app.releasedProposal=stats;
       else this.app.released=stats;
     }
-    this.frame?.remove();this.frame=this.api=this.canvas=this.last=null;
+    this.frame?.remove();this.frame=this.api=this.canvas=this.last=null;this.deferred=false;
   }
 }

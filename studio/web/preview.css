@@ -1,0 +1,73 @@
+/* Separate from both framebuffer canvases. Reserve space for changing digits
+   so surrounding camera controls don't slide while adjusting the viewport. */
+#viewbar #previewButton{
+  font:11.5px var(--mono);font-variant-numeric:tabular-nums;
+  background:#1b1f25;color:#bec8d4;height:23px;gap:4px;margin:0 5px;padding:0 5px;
+  min-width:220px;border:1px solid #323842
+}
+#previewButton .preview-interval:empty{display:none}
+#previewButton[data-state="running"] .preview-rate{color:var(--mint)}
+#viewbar #previewButton:is(:hover,[aria-expanded=true]){background:var(--select);color:var(--bright)}
+#viewbar #previewButton.compact{min-width:0}
+#previewButton.compact :is(.preview-interval,.preview-cap){display:none}
+@container (max-width:880px){
+  .pairbar #previewButton .preview-interval{display:none}
+  #viewbar .pairbar #previewButton{min-width:0}
+}
+@container (max-width:730px){
+  #viewbar:has(#previewButton) :is(.detail,.dim-label){display:none}
+  .pairbar strong,.pairbar .divider{display:none}
+}
+@container (max-width:680px){
+  #viewbar #previewButton{min-width:0}
+  #previewButton .preview-interval,.pairbar #previewButton .preview-cap{display:none}
+}
+@container (max-width:530px){
+  #previewButton .preview-cap,#previewButton svg{display:none}
+  #viewbar #previewButton{padding:0 4px;font-size:11px;margin:0 3px}
+  #viewbar:has(#previewButton) .tab svg{display:none}
+  #viewbar:has(#previewButton) .tab{padding:0 6px}
+  .pairbar [data-action^="compare:sound:"] svg{display:none}
+  .pairbar [data-action="compare:align"]{font-size:0;gap:0}
+}
+@container (max-width:385px){
+  .pairbar{gap:1px;padding:0 1px}
+  .pairbar [data-action="compare:zoom"]{font-size:0;gap:0}
+  .pairbar button{padding:0 2px}
+  #viewbar .pairbar #previewButton{margin:0 1px}
+}
+@container (max-width:345px){
+  #viewbar #previewButton .preview-rate{display:none}
+  #viewbar #previewButton::before{content:"FPS"}
+}
+@container (max-width:250px){
+  #viewbar:has(#previewButton) [data-action=sceneOptions]{display:none}
+}
+#previewPanel{
+  position:fixed;z-index:12;width:min(302px,100vw - 12px);max-height:calc(100vh - 12px);
+  overflow:auto;
+  background:#242930;border:1px solid #414852;border-radius:8px;color:var(--fg);
+  padding:10px 13px 13px;box-shadow:0 7px 26px #080a0f73
+}
+#previewPanel header,.preview-values,.preview-limits,.preview-options,.preview-options label{display:flex;align-items:center;gap:6px}
+#previewTitle{font-size:13px}
+#previewState{color:var(--muted);font-size:11px}
+#previewClose{font:18px var(--mono);margin-left:auto;width:23px;height:23px}
+.preview-values{justify-content:space-between;margin:10px 0;color:var(--muted);font-size:11px}
+.preview-values span{display:block}
+.preview-values strong{font:19px var(--mono);color:var(--bright)}
+#previewFps{color:var(--mint)}
+#previewChart{background:#1a1e24;border-radius:4px}
+#previewChart path,#previewChart polyline{fill:none;stroke:var(--hair);vector-effect:non-scaling-stroke}
+#previewChart polyline{stroke:var(--mint2);stroke-width:1.5}
+#previewRange,#previewNotice{font-size:11px;margin:6px 0;color:var(--muted)}
+#previewRange{font-variant-numeric:tabular-nums}
+.preview-limits{padding-top:11px;border-top:1px solid var(--hair);margin:10px 0 8px}
+.preview-limits button{flex:1}
+#previewPanel :is(.preview-limits,.preview-options) button:not(.on){background:#333a43}
+#previewPanel :is(.preview-limits,.preview-options) button:not(.on):hover{background:#454e5c}
+#previewCustom{width:52px}
+.preview-options label.push{gap:2px}
+#previewNotice:empty{display:none}
+#previewPanel small{display:block;margin-top:10px;line-height:1.65}
+#previewLine{color:var(--mint);font-variant-numeric:tabular-nums}

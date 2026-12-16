@@ -1,5 +1,6 @@
 import {$,$$,esc,icon,btn,titles,clock,api,clientId,errorLabel,clamp} from './ui.js';
 import {Player} from './player.js';
+import {Preview} from './preview.js';
 import {Monitor} from './sound.js';
 import {Panels} from './panels.js';
 import {Docks} from './docks.js';
@@ -21,6 +22,7 @@ class Workbench{
     this.mix=new Monitor(this);
     this.docks=new Docks(this);this.player=new Player(this);this.panels=new Panels(this);
     this.review=new Review(this);
+    this.preview=new Preview(this);
     this.wire(document);
     $('#modal').addEventListener('close',()=>{if(!$('#modal').open)$('#modal').replaceChildren();});
     window.addEventListener('pagehide',()=>{
@@ -31,6 +33,7 @@ class Workbench{
     addEventListener('unhandledrejection',e=>this.error(e.reason));
   }
   shutdown(){
+    this.preview.close();
     this.review.compare.close(false);
     this.player.close();this.mix.close();
   }
@@ -54,6 +57,7 @@ class Workbench{
     const started=prev?performance.now():0;
     if(prev&&s.revision<prev.revision)return;
     this.state=s;
+    if(!prev)this.preview.configure(s.preview);
     if(!prev||s.shortcuts?.revision!==prev.shortcuts?.revision)this.setBindings(s.shortcuts);
     this.docks.apply(s.layout);
     this.chrome();
@@ -119,7 +123,7 @@ class Workbench{
       this.fresh=this.player.traceDirty=false;
     }
     this.review.sync(payload);
-    payload.metrics=timings();
+    payload.metrics={...timings(),preview:this.preview.summary()};
     try{
       const result=await api('sync',payload);
       this.done.splice(0,payload.done.length);
@@ -140,6 +144,10 @@ class Workbench{
     }
   }
   operate(op,args={}){
+    if(op==='preview.limit')return this.preview.limit(args.limit);
+    if(op==='capture'&&this.review.compare.active){
+      this.player.flush();this.review.compare.b.flush();
+    }
     if(op==='capture'&&args.view==='proposal')return this.review.compare.capture();
     if(this.review.handles(op))return this.review.operate(op,args);
     return this.player.operate(op,args);
@@ -171,6 +179,7 @@ class Workbench{
     $('#sceneLabel').textContent='';$('#gameLabel').textContent=s.view.mode==='split'?'游戏':'';
     $('#status').innerHTML=`<span class="health ${this.connected?'':'offline'}"></span><span id="connection">${this.connected?'已连接':'已断开'}</span>${sep}<span class="clip" title="${esc(s.path)}">${esc(s.project)} · ${esc(s.scene)}</span><span id="statusInfo" class="clip"></span><span class="push"></span><span id="currentTicks" class="mono"></span>${sep}<span class="revision mono" title="副本 ${s.copy}">r${s.revision}</span><span class="version">v${s.version}</span>`;
     this.review?.compare.decorate();
+    this.preview.mount();
     this.player.resize();
     // Rebuilding the toolbar also replaces the footer. A paused player
     // may never draw another frame after opening or closing a comparison.
@@ -188,6 +197,7 @@ class Workbench{
     this.showTime(r);
   }
   showTime(r){
+    this.preview.refresh();
     if(this.review?.active)r={...r,playing:this.review.playing};
     $('#currentTicks').textContent=clock(r.ticks)+'  ·  第 '+r.frame+' 帧';
     $('#connection').textContent=!this.connected?'连接已断开':r.playing?'运行中':r.ticks?'已暂停':'就绪';
@@ -198,6 +208,7 @@ class Workbench{
     $('#busy').hidden=!text;
     $('#busy span').textContent=text||'';
     $('#busy progress').hidden=failed;
+    this.preview.refresh();
   }
   toast(text,error=false){
     const node=$('#toast');clearTimeout(this.toastTimer);
@@ -239,7 +250,7 @@ class Workbench{
       文件:[['打开工程…',act('open'),'folder','Ctrl+O'],['保存到工程…',act('save'),'save','Ctrl+S'],['文件位置…',act('settings'),'gear'],null,['关闭工作台',act('quit'),'close']],
       编辑:[['撤销',act('undo'),'undo','Ctrl+Z'],['重做',act('redo'),'redo','Ctrl+Y'],null,['快捷键…',act('shortcuts'),'gear'],['放弃临时修改',act('discard'),'reset']],
       视图:layoutMenu,
-      运行:[['播放',act('play'),'play','F5'],['暂停',act('pause'),'pause','F6'],['单步',act('step'),'step','F7'],['停止',act('stop'),'stop','Shift+F5'],['重播修改前的输入',act('replay'),'loop'],null,['标记这一帧',act('freeze'),'feedback','F8']],
+      运行:[['播放',act('play'),'play','F5'],['暂停',act('pause'),'pause','F6'],['单步',act('step'),'step','F7'],['停止',act('stop'),'stop','Shift+F5'],['重播修改前的输入',act('replay'),'loop'],null,['预览帧率…',act('preview'),'clock'],['标记这一帧',act('freeze'),'feedback','F8']],
       帮助:[['操作速查',act('help'),'info','?'],['协作会话',act('session'),'link'],['本次性能',act('timings'),'clock']]
     };
     this.pop(menu[name],a);
@@ -406,9 +417,11 @@ class Workbench{
     else if(action==='path'||action==='default')this.pathDialog(key,action==='default');
     else if(action==='dismiss')$('#modal').close();
     else if(action==='session')this.modal('本机协作',`<div class="kv"><span>工程</span><span>${esc(s.path)}</span><span>副本</span><code>${s.copy}</code><span>会话</span><code>${s.session}</code><span>修订号</span><code>${s.revision}</code></div><p>${s.collaborate?'使用 CLI 查询本机会话。':'在顶部开启本机协作后，CLI 才能访问此会话。'}</p><pre>python ifscape.py studio state --session ${s.session} --json</pre>`);
+    else if(action==='preview')this.preview.open();
     else if(action==='timings'){
       const rows=Object.values(timings()).map(row=>`<tr><td>${row.name}</td><td>${row.count}</td><td>${row.lastMs}</td><td>${row.medianMs}</td><td>${row.slowMs}</td></tr>`);
-      this.modal('本次性能 · 毫秒',`<table class="timing"><thead><tr><th>操作</th><th>次数</th><th>最近</th><th>中位</th><th>最慢</th></tr></thead><tbody>${rows.join('')}</tbody></table><p class="muted">各项取最近 120 次。工作区数据从页面载入算起，不含编译。步进计时到画面提交，播放时一次可能推进多个模拟步。</p>`);
+      this.modal('本次性能 · 毫秒',`<p id="previewLine"></p><table class="timing"><thead><tr><th>操作</th><th>次数</th><th>最近</th><th>中位</th><th>最慢</th></tr></thead><tbody>${rows.join('')}</tbody></table><p class="muted">各项取最近 120 次。工作区数据从页面载入算起，不含编译。步进计时到画面提交，播放时一次可能推进多个模拟步。</p>`);
+      this.preview.render();
     }
     else if(action==='help')this.help();
   }

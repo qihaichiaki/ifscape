@@ -7,6 +7,7 @@
 <link rel="icon" href="mark.svg">
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="shortcut-panel.css">
+<link rel="stylesheet" href="preview.css">
 <title>若境 · Ifscape Studio</title>
 </head>
 <body>
@@ -45,6 +46,36 @@
 <div id="engines" aria-hidden="true"></div>
 <div id="toast" role="status" hidden></div>
 <div id="popup" role="menu" hidden></div>
+<section id="previewPanel" class="scroll" role="dialog" aria-labelledby="previewTitle" hidden>
+  <header>
+    <strong id="previewTitle">游戏预览</strong><span id="previewState"></span>
+    <button id="previewClose" type="button" aria-label="收起预览设置" title="收起 (Esc)">×</button>
+  </header>
+  <div class="preview-values">
+    <div><span>提交帧率</span><strong id="previewFps"></strong> FPS</div>
+    <div><span>平均间隔</span><strong id="previewMs"></strong> ms</div>
+    <div><span>模拟步率</span><strong id="previewSteps"></strong> 步/s</div>
+  </div>
+  <svg id="previewChart" width="100%" height="40" viewBox="0 0 280 40" preserveAspectRatio="none" aria-label="逐帧提交间隔">
+    <path d="M0 20H280"></path>
+    <polyline></polyline>
+  </svg>
+  <div id="previewRange"></div>
+  <div class="preview-limits" role="group" aria-label="预览上限">
+    <span>画面上限</span>
+    <button type="button" data-limit="0" title="恢复默认预览节奏">自动</button>
+    <button type="button" data-limit="30">30 FPS</button>
+    <button type="button" data-limit="60">60 FPS</button>
+  </div>
+  <div class="preview-options">
+    <label for="previewCustom">自定义</label>
+    <input id="previewCustom" type="number" min="5" max="60" step="1" placeholder="5–60" aria-label="自定义预览上限">
+    <button id="previewSet" type="button">应用</button>
+    <label class="push"><input id="previewCompact" type="checkbox">收起读数</label>
+  </div>
+  <div id="previewNotice" role="status"></div>
+  <small>仅限制工作台游戏画面，常速每秒模拟 60 步。间隔按连续提交计算，不代表 GPU 耗时。双画面按一组计。</small>
+</section>
 <dialog id="modal"></dialog>
 <noscript>若境工作台需要 JavaScript 和 WebGL 2。</noscript>
 <script type="module" src="app.js"></script>

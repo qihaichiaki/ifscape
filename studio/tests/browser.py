@@ -23,9 +23,14 @@ def require(ok, reason):
         raise AssertionError(reason)
 
 
-def cli(*args, env=None, code=0, wait=1200):
-    p = subprocess.run([*PYTHON, str(ROOT / "ifscape.py"), *map(str, args), "--json"],
-                       env=env, cwd=ROOT, capture_output=True, encoding="utf-8", timeout=wait)
+def command(entry):
+    return [str(entry)] if entry else [*PYTHON, str(ROOT / "ifscape.py")]
+
+
+def cli(*args, env=None, code=0, wait=1200, entry=None):
+    p = subprocess.run([*command(entry), *map(str, args), "--json"],
+                       env=env, cwd=entry.parent if entry else ROOT,
+                       capture_output=True, encoding="utf-8", timeout=wait)
     result = json.loads(p.stdout)
     require(p.returncode == code, (result.get("error", result), p.stderr[-1000:]))
     return result
@@ -33,15 +38,17 @@ def cli(*args, env=None, code=0, wait=1200):
 
 class Running:
     def __init__(self, project, home, *, share=True, use_build=False, build_dir=None, feedback=None, proposal=None,
-                 jobs=None):
+                 jobs=None, entry=None, serve_seconds=None):
         self.env = {**os.environ, "IFSCAPE_HOME": str(home), "PYTHONUTF8": "1"}
+        self.entry = entry
         self.begin = time.perf_counter()
-        args = [*PYTHON, str(ROOT / "ifscape.py"), "studio", "open", str(project),
+        args = [*command(entry), "studio", "open", str(project),
                 "--no-open", "--json", *(["--collaborate"] if share else []),
+                *(["--serve-seconds", str(serve_seconds)] if serve_seconds else []),
                 *(["--feedback",str(feedback)] if feedback else []), *(["--proposal",str(proposal)] if proposal else []),
                 *(["--jobs", str(jobs)] if jobs is not None and not use_build else []),
                 *(["--no-build"] if use_build else []), *(["--build-dir", str(build_dir)] if build_dir else [])]
-        self.proc = subprocess.Popen(args, cwd=ROOT, env=self.env, stdout=subprocess.PIPE,
+        self.proc = subprocess.Popen(args, cwd=entry.parent if entry else ROOT, env=self.env, stdout=subprocess.PIPE,
                                      stderr=subprocess.PIPE, encoding="utf-8")
         first = self.proc.stdout.readline()
         if not first:
@@ -52,7 +59,7 @@ class Running:
         self.sid = self.info["session"]
 
     def cli(self, command, *args, **kwargs):
-        return cli("studio", command, "--session", self.sid, *args, env=self.env, **kwargs)
+        return cli("studio", command, "--session", self.sid, *args, env=self.env, entry=self.entry, **kwargs)
 
     def state(self, full=False):
         return self.cli("state", *(["--full"] if full else []))

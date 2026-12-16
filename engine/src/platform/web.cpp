@@ -137,16 +137,23 @@ EMSCRIPTEN_KEEPALIVE const char* ifscape_control(const char* command) {
         }
         ready(); resize();
 #ifdef IFSCAPE_DEV
+        // Studio still sends input and advances the fixed-step simulation on
+        // intermediate ticks. Only its test mount may defer the game draw.
+        const bool deferPreview=testing && op.value("deferPreview",false);
         if (testing && op.value("op","")=="observe") return runtime->observe(op);
         if (testing && op.value("op","")=="replayTo") {
             auto result=runtime->replay(op.at("script"),{},op.value("mounted",false)
                    ? Runtime::ReplayMedia::mounted : Runtime::ReplayMedia::fresh);
-            if (runtime->active()) runtime->present();
+            if (runtime->active() && !deferPreview) runtime->present();
             return result;
         }
 #endif
         auto report=runtime->control(op);
-        if (testing && runtime->active() && op.value("op","")!="capture") {
+        bool present=testing && runtime->active() && op.value("op","")!="capture";
+#ifdef IFSCAPE_DEV
+        if (deferPreview && op.contains("steps")) present=false;
+#endif
+        if (present) {
             try { runtime->present(); }
             catch (const std::exception& e) {
                 // Rendering follows the transaction. Keep the commit flag so

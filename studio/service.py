@@ -19,6 +19,7 @@ from .session import Session, PROTOCOL, require
 
 STATIC = Path(__file__).resolve().parent / "web"
 GAME = {"index.html", "game.data", "game.wasm", "game.js"}
+FIRST_PAGE_SECONDS = 90
 
 
 def error(exc):
@@ -149,6 +150,8 @@ class Handler(BaseHTTPRequestHandler):
                     require(client == session.client, "另一窗口已接管会话。", "replaced_window")
             if path == "bootstrap":
                 with session.lock:
+                    if session.client != client:
+                        session.metrics.pop("preview", None)
                     session.client = client
                     session.last_browser = time.monotonic()
                     app.left = None
@@ -225,14 +228,20 @@ class StudioServer(ThreadingHTTPServer):
             opened = False if args.no_open else webbrowser.open(self.url)
             serving = time.monotonic()
             emit({"ok": True, "action": "open", "url": self.url, "opened": opened,
+                  "firstPageSeconds": min(args.serve_seconds or FIRST_PAGE_SECONDS, FIRST_PAGE_SECONDS),
                   **session.state(), "startupMs": round((time.monotonic() - args.begin) * 1000, 2)})
             while not session.closed:
                 self.handle_request()
-                if self.left and time.monotonic() - self.left > 6 and session.last_browser <= self.left:
+                now = time.monotonic()
+                # A launcher may use --no-open and dispatch the URL itself.
+                # Count from the prepared server, never from the start of a build.
+                if not session.last_browser and now - serving > FIRST_PAGE_SECONDS:
                     break
-                if session.last_browser and time.monotonic() - session.last_browser > 240:
+                if self.left and now - self.left > 6 and session.last_browser <= self.left:
                     break
-                if args.serve_seconds and time.monotonic() - serving > args.serve_seconds:
+                if session.last_browser and now - session.last_browser > 240:
+                    break
+                if args.serve_seconds and now - serving > args.serve_seconds:
                     break
         except KeyboardInterrupt:
             pass
@@ -262,6 +271,7 @@ def start(args, emit):
     args.begin = time.monotonic()
     require(0 <= args.port <= 65535 and (args.jobs is None or 0 < args.jobs <= 128),
             "检查端口和编译并发数。", "usage")
+    require(args.serve_seconds is None or args.serve_seconds > 0, "服务总时长必须为正整数秒。", "usage")
     require(not args.proposal or args.feedback, "指定提案工程时请同时给出 --feedback。", "usage")
     check_component()
     project = Project.load(args.project)
