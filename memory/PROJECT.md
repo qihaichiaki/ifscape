@@ -20,7 +20,7 @@
 - **上一批**　[第四批 v0.3.0 Studio](../ROADMAP.md#studio-030) 发行物（`9c5d382`）本机独立技术验收有条件通过。用户肯定验收后的飞行与改键（`8a14b44`），原包仍用旧键位。[两项路径问题](../ROADMAP.md#post-studio-030)在 v0.4.0 候选通过独立隔离复验。整体签收另记，保留 v0.2.0 完整基线和原发行物。
 - **用户已定**　日常外置游戏默认用已安装的[若境工作包](../tools/desktop/README.md)制作。人用 Ifscape.exe，Agent 用同包 Ifscape.Cli.exe。验证新引擎时隔离候选，标明安装包和源码的版本与各自证据。优先经若境验证，保护用户桌面、个人数据和原有工程。
 - **用户已定**　[数据文件路径配置](../ROADMAP.md#local-data)已在 v0.3.0 落地。长期数据默认位于引擎根目录内的 `userdata/`，支持整体换根与按用途单设。v0.2.0 旧程序仍按旧路径读写。保留用户反馈、存档及历史包，真实迁移和旧版回收均须单独明确范围。
-- **工程管理**　引擎研发和外置游戏制作共用[八项职责与交接方法](../docs/PROJECT_MANAGEMENT.md)。现在执行[会话管理](../AGENTS.md#session-closeout)和[分批收尾](../AGENTS.md#storage-closeout)。统一任务管理、资源预算、环境共享和安全清理按[所属阶段](../ROADMAP.md#project-management)推进，保留独立离线工作包及用户数据保护。
+- **工程管理**　创作者确认[Hub 管工程库，Studio 管当前工程](../docs/PROJECT_MANAGEMENT.md#hub)，共用一份安装和 CLI 能力。基础模板分 2D、3D，示例另列，新建自动分配 ID。现在执行[会话管理](../AGENTS.md#session-closeout)和[分批收尾](../AGENTS.md#storage-closeout)。[八项职责](../docs/PROJECT_MANAGEMENT.md)按[所属阶段](../ROADMAP.md#project-management)推进，保留独立离线工作包及用户数据保护。
 - **体验依据**　用户已试玩外置《灰烬长桥》并正面评价首轮古龙苏醒提案。原件和提案已双端复现。问题发生在留言前十余秒，推动了区间标注和动态对照需求。实际反馈决定和版本签收仍由用户作出。
 
 ## 接手时如何判断
