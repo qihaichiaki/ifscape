@@ -12,228 +12,452 @@ using System.Windows.Input;
 using System.Windows.Markup;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 using Microsoft.Win32;
 using Json = System.Collections.Generic.Dictionary<string, object>;
 
-internal class Launcher {
-    public class Game {
+internal partial class Launcher {
+    // Rows contain presentation only. Every edit or launch goes back through
+    // the same Python command (including path checks) as Ifscape.Cli.exe.
+    public class Row {
+        public Json Data { get; set; }
         public string Title { get; set; }
-        public string Folder { get; set; }
-        public string Id { get; set; }
-        public int Cases { get; set; }
-        public bool Sample { get; set; }
+        public string Subtitle { get; set; }
+        public string Badge { get; set; }
+        public string Initial { get; set; }
+        public Brush Tint { get; set; }
+        public string Folder { get { return Get(Data, "path"); } }
+        public Row(Json data, string title, string subtitle, string badge, string icon) {
+            Data = data; Title = title; Subtitle = subtitle; Badge = badge;
+            Initial = String.IsNullOrEmpty(icon) ? System.Globalization.StringInfo.GetNextTextElement(title + "·") : icon;
+            var palette = new[] { "#2A6361", "#3B5079", "#705041", "#534D75", "#386079" };
+            var color = palette[(uint)subtitle.GetHashCode() % palette.Length];
+            Tint = new SolidColorBrush((Color)ColorConverter.ConvertFromString(color));
+        }
     }
 
     private readonly Window window;
-    private string library;
-    private bool samples, busy;
-    private readonly List<Game> games = new List<Game>();
+    private string library = "", page = "", details = "";
+    private bool busy, samples, examples, closed;
+    private int refreshing, loadingCover;
+    private readonly Dictionary<string, string> studios = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+    private readonly List<Row> projects = new List<Row>();
+    private readonly DispatcherTimer timer = new DispatcherTimer();
+    private readonly Action<string> openAddress;
     private T Find<T>(string id) where T : FrameworkElement { return (T)window.FindName(id); }
-    private ListBox List { get { return Find<ListBox>("Projects"); } }
-    private string Id { get { return Find<TextBox>("GameId").Text.Trim(); } }
-    private void Note(string text) {
-        var status = Find<TextBlock>("Status");
-        status.Text = text;
-        status.ToolTip = text;
+    private Button Btn(string id) { return Find<Button>(id); }
+    private TextBox Field(string id) { return Find<TextBox>(id); }
+    private TextBlock Label(string id) { return Find<TextBlock>(id); }
+    private ListBox List(string id) { return Find<ListBox>(id); }
+    private void Show(string id, bool on) { Find<FrameworkElement>(id).Visibility = on ? Visibility.Visible : Visibility.Collapsed; }
+    private static string Get(Json data, string key, string fallback = "") {
+        object value;
+        return data != null && data.TryGetValue(key, out value) && value != null ? Convert.ToString(value) : fallback;
+    }
+    private static Json Child(Json data, string key) {
+        return data != null && data.ContainsKey(key) ? data[key] as Json : null;
+    }
+    private static bool Yes(Json data, string key) { return Get(data, key) == Boolean.TrueString; }
+    private static IEnumerable<Json> Rows(Json data, string key) {
+        var rows = data != null && data.ContainsKey(key) ? data[key] as System.Collections.IEnumerable : null;
+        return rows == null ? Enumerable.Empty<Json>() : rows.OfType<Json>();
+    }
+    private static string Short(string id) { return id.Substring(0, Math.Min(7, id.Length)); }
+    private void Note(string text, bool error = false, string extra = "") {
+        var status = Label("Status");
+        details = String.IsNullOrWhiteSpace(extra) ? text : extra;
+        status.Text = text.Replace("\r", " ").Replace("\n", " ");
+        status.ToolTip = details;
+        status.Foreground = (Brush)window.Resources[error ? "Gold" : "Dim"];
+        Show("More", error || extra.Length != 0);
+    }
+    private void Error(Exception e) {
+        string reason = e.GetBaseException().Message;
+        Note(reason.Split('\n')[0], true, reason);
     }
 
     [STAThread]
     public static void Main(string[] args) {
         try {
-            var application = new Application();
-            var ui = new Launcher(args);
-            application.Run(ui.window);
+            var app = new Application();
+            var ui = new Launcher(args, address => Process.Start(new ProcessStartInfo(address) { UseShellExecute = true }));
+            app.Run(ui.window);
         } catch (Exception ex) {
-            MessageBox.Show(ex.GetBaseException().Message, "若境 · 无法启动", MessageBoxButton.OK, MessageBoxImage.Error);
+            MessageBox.Show(ex.GetBaseException().Message, "若境中心 · 无法启动", MessageBoxButton.OK, MessageBoxImage.Error);
         }
     }
 
-    private Launcher(string[] args) {
+    private Launcher(string[] args, Action<string> browser) {
+        openAddress = browser;
         using (var resource = Assembly.GetExecutingAssembly().GetManifestResourceStream("Launcher.xaml"))
             window = (Window)XamlReader.Load(resource);
-        Find<TextBlock>("Version").Text = "v" + typeof(Launcher).Assembly.GetName().Version.ToString(3);
+        Label("Version").Text = "v" + typeof(Launcher).Assembly.GetName().Version.ToString(3);
+        Navigation();
+        WireViews();
         window.ContentRendered += async delegate {
-            await Work(async () => {
-                await Refresh(null);
-                if (args.Length == 1) await Open(Path.GetFullPath(args[0]));
-            }, "正在读取工程…");
+            await Refresh(null);
+            if (args.Length == 1 && !closed)
+                await Work(() => Open(args[0]), "正在读取已有工程…");
         };
-        window.Closing += delegate(object s, System.ComponentModel.CancelEventArgs e) {
-            if (busy) { window.WindowState = WindowState.Minimized; e.Cancel = true; }
+        window.Closing += delegate(object sender, System.ComponentModel.CancelEventArgs e) {
+            if (busy) {
+                e.Cancel = MessageBox.Show(window, "操作正在进行。退出中心将不再自动打开新页面，已打开的工作台与常驻试玩仍会运行。确认退出？",
+                    "若境中心", MessageBoxButton.YesNo, MessageBoxImage.Question, MessageBoxResult.No) != MessageBoxResult.Yes;
+            }
+            if (!e.Cancel) { closed = true; timer.Stop(); }
         };
-        Find<Button>("Refresh").Click += async delegate { await Work(() => Refresh(null), "正在读取工程…"); };
-        Find<Button>("Browse").Click += async delegate {
-            var dialog = new OpenFileDialog { Title = "选择可信工程的 game.json", FileName = "game.json",
-                                             Filter = "若境工程 (game.json)|game.json", InitialDirectory = library };
-            if (dialog.ShowDialog(window) == true)
-                await Work(() => Open(dialog.FileName), "正在启动工作台…");
+        Btn("More").Click += delegate { MessageBox.Show(window, details, "若境中心 · 详细信息", MessageBoxButton.OK, MessageBoxImage.Information); };
+        Btn("Refresh").Click += async delegate { await Refresh(SelectedPath()); };
+        Btn("Browse").Click += delegate {
+            try {
+                var dialog = new OpenFileDialog { Title = "选择可信工程的 game.json", FileName = "game.json",
+                                                 Filter = "若境工程 (game.json)|game.json", InitialDirectory = library };
+                if (dialog.ShowDialog(window) == true) Browse(dialog.FileName);
+            } catch (Exception ex) { Error(ex); }
         };
-        Find<Button>("Mine").Click += delegate { samples = false; ShowGames(null); };
-        Find<Button>("Samples").Click += delegate { samples = true; ShowGames(null); };
-        Find<Button>("NewProject").Click += delegate { Editing(true); };
-        Find<Button>("Back").Click += delegate { Editing(false); };
-        Find<TextBox>("GameId").TextChanged += delegate { ShowPath(); };
-        Find<Button>("Save").Click += async delegate { await Work(Save, "正在创建工程…"); };
-        Find<Button>("Enter").Click += delegate { StartSelected(); };
-        List.SelectionChanged += delegate { Details(); };
-        List.MouseDoubleClick += delegate(object sender, MouseButtonEventArgs e) {
-            if (ItemsControl.ContainerFromElement(List, e.OriginalSource as DependencyObject) is ListBoxItem)
+        Btn("Mine").Click += delegate { samples = false; ShowGames(null); };
+        Btn("Samples").Click += delegate { samples = true; ShowGames(null); };
+        Btn("NewProject").Click += delegate { CreatePage(); };
+        Btn("Back").Click += delegate { Go("Library"); };
+        Btn("ChooseParent").Click += delegate { Choose("Parent"); };
+        Btn("Basic").Click += delegate { Cards(false); };
+        Btn("Examples").Click += delegate { Cards(true); };
+        Field("GameName").TextChanged += delegate { ShowPath(); };
+        Field("Parent").TextChanged += delegate { ShowPath(); };
+        Field("Search").TextChanged += delegate { ShowGames(SelectedPath()); };
+        Btn("Save").Click += async delegate { await Work(Save, "正在创建工程…"); };
+        Btn("Forget").Click += async delegate {
+            string path = SelectedPath();
+            if (path != null) await Work(async () => { await Query("hub", "forget", path); await Refresh(null); }, "正在更新最近列表…");
+        };
+        Btn("Enter").Click += delegate { StartSelected(); };
+        List("Projects").SelectionChanged += delegate { Details(); };
+        List("Projects").MouseDoubleClick += delegate(object sender, MouseButtonEventArgs e) {
+            if (ItemsControl.ContainerFromElement(List("Projects"), e.OriginalSource as DependencyObject) is ListBoxItem)
                 StartSelected();
         };
-        window.PreviewKeyDown += delegate(object s, KeyEventArgs e) {
-            if (busy) return;
-            if (Find<Grid>("Picker").IsVisible) {
-                if (e.Key == Key.Enter && !(Keyboard.FocusedElement is Button)) StartSelected();
-            } else if (e.Key == Key.Escape) Editing(false);
+        window.PreviewKeyDown += delegate(object sender, KeyEventArgs e) {
+            if (Keyboard.Modifiers == ModifierKeys.Control) {
+                if (e.Key == Key.N && page != "Create" && !busy) CreatePage();
+                else if (e.Key == Key.O && !busy) Btn("Browse").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                else if (e.Key == Key.F && page == "Library") { Field("Search").Focus(); Field("Search").SelectAll(); }
+                else return;
+            } else if (e.Key == Key.Escape && page == "Library") Field("Search").Clear();
+            else if (e.Key == Key.Escape && !busy) Go("Library");
+            else if (e.Key == Key.F5 && page != "Create") {
+                var action = Btn(page == "Library" ? "Refresh" : page == "Run" ? "Poll" : page == "Space" ? "Measure" : "Diagnose");
+                if (action.IsEnabled) action.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            } else if (e.Key == Key.Enter && !busy && !(Keyboard.FocusedElement is Button)) {
+                if (page == "Library" && (List("Projects").IsKeyboardFocusWithin || Field("Search").IsKeyboardFocused)) StartSelected();
+                else if (page == "Create" && Btn("Save").IsEnabled) Btn("Save").RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                else return;
+            } else return;
+            e.Handled = true;
         };
     }
 
+    private void Navigation() {
+        foreach (string name in new[] { "Library", "Run", "Space", "Setup" }) {
+            string target = name;
+            Btn(target + "Nav").Click += delegate { Go(target); };
+        }
+        Go("Library");
+    }
+    private void Active(string name, bool on) {
+        Btn(name).Background = on ? new SolidColorBrush(Color.FromRgb(33, 63, 62)) : Brushes.Transparent;
+        Btn(name).Foreground = (Brush)window.Resources[on ? "Mint" : "Dim"];
+    }
+    private void Go(string name) {
+        timer.Stop();
+        page = name;
+        foreach (string key in new[] { "Library", "Create", "Run", "Space", "Setup" }) {
+            Show(key, key == page);
+            if (key != "Create") Active(key + "Nav", key == page || (page == "Create" && key == "Library"));
+        }
+        Show("Actions", name != "Create");
+        if (page == "Library") Note("双击进入工作台。打开工程将运行其代码，请选择可信来源。");
+        if (page == "Run") {
+            Note("这里只列出本工作包登记的网页试玩。工作台与旧服务仍由各自入口管理。");
+            Poll(); timer.Start();
+        }
+        if (page == "Space") Measure();
+        if (page == "Setup") Diagnose();
+    }
+
+    private void Choose(string field) {
+        try {
+            using (var dialog = new System.Windows.Forms.FolderBrowserDialog()) {
+                dialog.Description = "选择工程的父目录";
+                dialog.SelectedPath = library;
+                if (dialog.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+                    Field(field).Text = dialog.SelectedPath;
+            }
+        } catch (Exception ex) { Error(ex); }
+    }
+    private void CreatePage() {
+        Go("Create");
+        Cards(false);
+        if (String.IsNullOrWhiteSpace(Field("Parent").Text)) Field("Parent").Text = library;
+        Field("GameName").Focus();
+        ShowPath();
+    }
+    private void Cards(bool useExamples) {
+        examples = useExamples;
+        Show("BasicCards", !examples); Show("ExampleCards", examples);
+        Active("Basic", !examples); Active("Examples", examples);
+        Note(examples ? "将示例复制到新的独立目录，打开后即可修改。" : "从静态场景开始，稍后可在工作台调整画面和玩法。");
+    }
     private void ShowPath() {
-        Find<TextBlock>("Destination").Text = library + Path.DirectorySeparatorChar + Id;
+        var title = Field("GameName").Text;
+        var parent = Field("Parent").Text;
+        Btn("Save").IsEnabled = !busy && !String.IsNullOrWhiteSpace(title) && !String.IsNullOrWhiteSpace(parent);
+        Label("Destination").Text = "创建位置    " + parent.TrimEnd('\\', '/') + "\\" + (title.Length == 0 ? "〈作品名称〉" : title);
     }
-
-    private void Editing(bool creating) {
-        Find<Grid>("Picker").Visibility = creating ? Visibility.Collapsed : Visibility.Visible;
-        Find<Border>("Create").Visibility = creating ? Visibility.Visible : Visibility.Collapsed;
-        Find<StackPanel>("Actions").Visibility = creating ? Visibility.Hidden : Visibility.Visible;
-        if (creating) {
-            ShowPath();
-            Find<TextBox>("GameName").Focus();
-            Note("创建后可在「我的工程」中打开。");
-        } else Note(library);
-    }
-
     private async Task Save() {
-        string title = Find<TextBox>("GameName").Text.Trim();
-        if (title.Length == 0 || !System.Text.RegularExpressions.Regex.IsMatch(Id, "^[a-z][a-z0-9_]{0,47}$"))
-            throw new Exception("请填写名称和有效的工程 ID，例如 lantern_01。");
-        if (games.Any(g => g.Id == Id))
-            throw new Exception("已有相同 ID 的工程，请换一个 ID。");
-        string template = Find<RadioButton>("Three").IsChecked == true ? "3d" :
-                          Find<RadioButton>("Two").IsChecked == true ? "2d" :
-                          Find<RadioButton>("Platformer").IsChecked == true ? "platformer" : "lua";
-        Json result = await Query("new", Id, "--template", template, "--title=" + title);
-        samples = false;
-        Editing(false);
-        Find<TextBox>("GameName").Clear();
-        Find<TextBox>("GameId").Clear();
-        await Refresh((string)result["path"]);
+        string title = Field("GameName").Text;
+        string parent = Field("Parent").Text;
+        CheckAbsolute(parent);
+        string template = Find<System.Windows.Controls.Primitives.UniformGrid>(examples ? "ExampleCards" : "BasicCards")
+            .Children.OfType<RadioButton>().First(item => item.IsChecked == true).Tag.ToString();
+        Json result = await Query("hub", "create", "--parent", parent, "--template", template, "--", title);
+        string path = Get(result, "path");
+        Field("GameName").Clear(); Field("Parent").Clear();
+        Go("Library");
+        SelectGame(result);
+        try { await StartStudio(path); }
+        catch (Exception ex) {
+            throw new Exception("工程已建好，可在工程库重试进入工作台。\n" + path + "\n" + ex.Message);
+        }
+    }
+    private static void CheckAbsolute(string path) {
+        if (path.Length < 3 || !Char.IsLetter(path[0]) || path[1] != ':' || (path[2] != '\\' && path[2] != '/'))
+            throw new Exception("请选择本机完整目录，也可点击「浏览」选择父目录。");
+    }
+    private async void Browse(string file) { await Work(() => Open(file), "正在读取已有工程…"); }
+    private async Task Open(string path) {
+        var game = await Query("hub", "remember", path);
+        Go("Library");
+        SelectGame(game);
+        await StartStudio(Get(game, "path"));
+    }
+    private void SelectGame(Json game) {
+        samples = Get(game, "path").StartsWith(Path.Combine(App.Engine, "games") + "\\", StringComparison.OrdinalIgnoreCase);
+        Field("Search").Clear();
+        string path = Get(game, "path");
+        Row row = projects.Find(r => Same(r.Folder, path));
+        if (row != null) projects.Remove(row);
+        game["sample"] = samples; game["recent"] = 1;
+        if (row != null) foreach (string k in new[] { "web", "webs", "port" })
+            if (row.Data.ContainsKey(k)) game[k] = row.Data[k];
+        projects.Insert(0, GameRow(game));
+        ShowGames(path);
+    }
+
+    private static bool Same(string a, string b) { return String.Equals(a, b, StringComparison.OrdinalIgnoreCase); }
+    private string SelectedPath() {
+        var row = List("Projects").SelectedItem as Row;
+        return row == null ? null : row.Folder;
+    }
+    private static Row GameRow(Json game) {
+        var path = Get(game, "path");
+        var badge = game.ContainsKey("error") ? "失效" : Get(game, "recent").Length > 0 ? "最近" :
+                    Rows(game, "webs").Any() ? "可试玩" : "";
+        return new Row(game, Get(game, "title", Path.GetFileName(path)), path, badge, "");
     }
 
     private async Task Refresh(string select) {
-        var data = await Query("paths", "get", "games");
-        library = (string)((Json)((Json)data["paths"])["games"])["path"];
-        var results = await Query("list");
-        games.Clear();
-        foreach (Json row in (System.Collections.IEnumerable)results["games"]) {
-            if (row.ContainsKey("error")) continue;
-            string path = (string)row["path"];
-            games.Add(new Game { Title = Convert.ToString(row["title"]), Folder = path, Id = (string)row["id"],
-                Cases = ((System.Collections.ICollection)row["tests"]).Count,
-                Sample = path.StartsWith(Path.Combine(App.Engine, "games") + "\\", StringComparison.OrdinalIgnoreCase) });
-        }
-        ShowGames(select);
+        int run = ++refreshing;
+        Btn("Refresh").IsEnabled = false;
+        if (page == "Library") Note("正在读取工程库…");
+        try {
+            var data = await Query("hub", "library");
+            if (run != refreshing || closed) return;
+            library = Get(data, "library");
+            if (page == "Create" && Field("Parent").Text.Length == 0) Field("Parent").Text = library;
+            Label("Version").Text = "v" + Get(data, "version") + "  " + Short(Get(data, "revision"));
+            projects.Clear();
+            projects.AddRange(Rows(data, "games").Select(GameRow));
+            ShowGames(select ?? SelectedPath());
+            if (page == "Library") {
+                string warning = String.Join("\n", Rows(data, "issues").Select(i => Get(i, "path") + "  " + Get(i, "message")).Take(15));
+                Note("工程库已更新。双击打开可信工程，或选择「存储空间」查看安装和历史产物。", false, warning);
+            }
+        } catch (Exception ex) {
+            if (run == refreshing) {
+                projects.Clear(); ShowGames(null);
+                Error(ex);
+            }
+        } finally { if (run == refreshing) Btn("Refresh").IsEnabled = true; }
     }
 
     private void ShowGames(string select) {
-        foreach (string tab in new[] { "Samples", "Mine" }) {
-            bool on = (tab == "Samples") == samples;
-            Find<Button>(tab).Background = on ? new SolidColorBrush(Color.FromRgb(49, 61, 74)) : Brushes.Transparent;
-            Find<Button>(tab).Foreground = (Brush)window.Resources[on ? "Mint" : "Dim"];
-        }
-        var rows = games.Where(g => g.Sample == samples).ToList();
-        List.ItemsSource = rows;
-        List.SelectedItem = rows.Find(g => g.Folder == select) ?? rows.FirstOrDefault();
-        if (List.SelectedItem != null) List.ScrollIntoView(List.SelectedItem);
-        Find<TextBlock>("Empty").Visibility = rows.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
-        Note(samples ? "内置示例随版本更新。长期创作时，请将示例复制到自己的工程目录。" : "工程目录    " + library);
+        Active("Samples", samples); Active("Mine", !samples);
+        Btn("Mine").Content = "我的工程  " + projects.Count(r => !Yes(r.Data, "sample"));
+        var filter = Field("Search").Text.Trim();
+        Show("SearchHint", filter.Length == 0);
+        var rows = projects.Where(r => Yes(r.Data, "sample") == samples &&
+            (r.Title + "\n" + r.Subtitle + "\n" + Get(r.Data, "id") + "\n" + Get(r.Data, "copy"))
+                    .IndexOf(filter, StringComparison.OrdinalIgnoreCase) >= 0).ToList();
+        SelectRows("Projects", rows, r => Same(r.Folder, select));
+        Label("Empty").Text = filter.Length > 0 ? "找不到相符的工程。按 Esc 清除搜索。" : "还没有工程。点击「新建工程」或打开已有的 game.json。";
+        Show("Empty", rows.Count == 0);
         Details();
     }
-
+    private void SelectRows(string name, List<Row> rows, Predicate<Row> preferred) {
+        var list = List(name);
+        list.ItemsSource = rows;
+        list.SelectedItem = rows.Find(preferred) ?? rows.FirstOrDefault();
+        if (list.SelectedItem != null) list.ScrollIntoView(list.SelectedItem);
+    }
     private void Details() {
-        var item = List.SelectedItem as Game;
-        Find<Button>("Enter").IsEnabled = item != null;
-        Find<TextBlock>("Name").Text = item == null ? "选择工程" : item.Title;
-        Find<TextBlock>("Info").Text = item == null ? "打开已有工程，或从模板开始" :
-            item.Id + "     ·     " + item.Cases + " 条回放";
-        var cover = Find<Image>("Cover");
-        cover.Source = null;
-        if (item == null) return;
-        string file = Path.Combine(item.Folder, "cover.png");
-        if (!File.Exists(file)) return;
+        var current = List("Projects").SelectedItem as Row;
+        var data = current == null ? null : current.Data;
+        string path = Get(data, "path"), issue = Get(data, "error");
+        bool ok = data != null && issue.Length == 0;
+        Btn("Enter").IsEnabled = ok && !busy;
+        Btn("Enter").Content = studios.ContainsKey(path) ? "工作台已打开" : "进入工作台   →";
+        Btn("Enter").IsEnabled &= !studios.ContainsKey(path);
+        Show("Forget", issue.Length > 0 && Get(data, "recent").Length > 0);
+        Label("Name").Text = current == null ? "选择工程" : current.Title;
+        Label("Name").ToolTip = Label("Name").Text;
+        Label("Info").Text = !ok ? (current == null ? "从模板开始，或打开已有工程。" : "位置已失效。请从磁盘重新打开。") :
+            Get(data, "id") + "   ·   副本 " + Get(data, "copy");
+        Label("Info").ToolTip = issue.Length > 0 ? issue : Label("Info").Text;
+        Label("PathInfo").Text = samples ? "内置游戏随安装更新，请另存后再长期修改。" : path;
+        Label("PathInfo").ToolTip = path;
+        var image = Find<Image>("Cover");
+        string cover = Get(data, "cover").Length > 0 ? path : "";
+        if (!Same(Convert.ToString(image.Tag), cover)) {
+            image.Tag = cover;
+            image.Source = null;
+            LoadCover(cover, ++loadingCover);
+        }
+        var sites = Rows(data, "webs").ToList();
+        Show("PreviewBox", ok && sites.Count > 0);
+        var options = Find<ComboBox>("Sites");
+        options.Items.Clear();
+        foreach (var site in sites) {
+            var directory = Get(site, "path");
+            var parent = Path.GetFileName(Path.GetDirectoryName(directory));
+            options.Items.Add(new ComboBoxItem { Content = parent + " / " + Path.GetFileName(directory), Tag = directory, ToolTip = directory });
+        }
+        options.SelectedIndex = sites.FindIndex(item => Same(Get(item, "path"), Get(data, "web")));
+        bool choose = sites.Count > 1 || options.SelectedIndex == -1;
+        Show("Sites", choose);
+        Label("PreviewHint").Text = choose ? "请选择试玩版本" :
+            "网页试玩   ·   " + (Get(data, "port", "0") == "0" ? "临时端口" : "端口 " + Get(data, "port"));
+        Label("PreviewHint").ToolTip = Get(data, "web");
+        Btn("Play").IsEnabled = options.SelectedItem != null && !busy;
+    }
+    private async void LoadCover(string folder, int generation) {
+        if (String.IsNullOrEmpty(folder)) return;
         try {
-            using (var stream = File.OpenRead(file)) {
-                var image = new BitmapImage();
-                image.BeginInit();
-                image.StreamSource = stream;
-                image.CacheOption = BitmapCacheOption.OnLoad;
-                image.DecodePixelWidth = 780;
-                image.EndInit();
-                cover.Source = image;
-            }
-        } catch (Exception) { /* Optional project cover. */ }
+            await Task.Delay(100);
+            if (generation != loadingCover || closed) return;
+            var reply = await Query("hub", "cover", folder);
+            if (generation != loadingCover || closed) return;
+            var bitmap = await Task.Run(() => {
+                using (var stream = new MemoryStream(Convert.FromBase64String(Get(reply, "png")))) {
+                    var image = new BitmapImage();
+                    image.BeginInit(); image.StreamSource = stream; image.CacheOption = BitmapCacheOption.OnLoad;
+                    image.DecodePixelWidth = 820; image.EndInit(); image.Freeze();
+                    return image;
+                }
+            });
+            if (generation == loadingCover && !closed) Find<Image>("Cover").Source = bitmap;
+        } catch (Exception) { /* The built-in illustration stays visible if a cover is unreadable. */ }
     }
-
     private async void StartSelected() {
-        var project = List.SelectedItem as Game;
-        if (project != null) await Work(() => Open(project.Folder), "正在准备工作台…");
+        if (!Btn("Enter").IsEnabled) return;
+        string path = SelectedPath();
+        if (path != null) await Work(() => Open(path), "正在确认工程路径…");
     }
 
-    private async Task Open(string path) {
-        Note("正在构建并启动工作台，首次编译可能需要几分钟。完成后将在默认浏览器中打开。");
-        await Query("studio", "open", path, "--no-open");
-        window.WindowState = WindowState.Normal;
-        await Refresh(path);
-    }
 
+    private void Visit(string value) {
+        var uri = new Uri(value);
+        if (uri.Scheme != "http" || uri.Host != "127.0.0.1" || uri.UserInfo.Length > 0)
+            throw new Exception("本机地址无效，请刷新后重试。");
+        openAddress(uri.AbsoluteUri);
+    }
+    private async Task StartStudio(string path) {
+        if (closed || studios.ContainsKey(path)) return;
+        Note("正在准备工作台。首次编译可能需要几分钟，完成后将在默认浏览器打开。");
+        var command = App.Launch(new[] { "studio", "open", path, "--no-open", "--json" }, true);
+        var process = Process.Start(command);
+        var diagnostic = process.StandardError.ReadToEndAsync();
+        bool watching = false;
+        try {
+            string line = await process.StandardOutput.ReadLineAsync();
+            Json reply = Parse(line, line == null ? await diagnostic : "");
+            if (closed) return;
+            studios[path] = Get(reply, "url");
+            WatchStudio(path, process, diagnostic);
+            watching = true;
+            try { Visit(studios[path]); }
+            catch (Exception) {
+                throw new Exception("未能启动浏览器。请检查默认浏览器设置，工作台在首次连接超时后会自动退出。");
+            }
+            Note("已打开工作台。在「文件」中选择「关闭工作台」可返回工程库。");
+            if (page == "Library") window.WindowState = WindowState.Minimized;
+        } finally { if (!watching) process.Dispose(); }
+    }
+    private async void WatchStudio(string path, Process process, Task<string> diagnostic) {
+        try {
+            var rest = process.StandardOutput.ReadToEndAsync();
+            await Task.Run(() => process.WaitForExit());
+            await rest;
+            string error = await diagnostic;
+            if (closed) return;
+            studios.Remove(path);
+            if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
+            if (page == "Library") await Refresh(path);
+            if (process.ExitCode != 0) Note("工作台异常退出。请检查工程和环境后重试。", true, error);
+        } catch (Exception ex) { if (!closed) Error(ex); }
+        finally { studios.Remove(path); process.Dispose(); }
+    }
     private async Task Work(Func<Task> action, string message) {
-        if (busy) return;
+        if (busy || closed) return;
         busy = true;
         try {
-            foreach (string id in new[] { "Picker", "Create", "Actions" }) Find<FrameworkElement>(id).IsEnabled = false;
+            foreach (string id in new[] { "Actions", "Create", "Enter", "Play", "Release", "Stop", "UseLibrary" })
+                Find<FrameworkElement>(id).IsEnabled = false;
             Find<ProgressBar>("Busy").IsIndeterminate = true;
             Note(message);
             await action();
-        } catch (Exception ex) {
-            window.WindowState = WindowState.Normal;
-            string reason = ex.GetBaseException().Message;
-            Note("操作未完成，请检查工程和开发环境。");
-            MessageBox.Show(window, reason, "若境 · 操作未完成", MessageBoxButton.OK, MessageBoxImage.Warning);
-        } finally {
-            foreach (string id in new[] { "Picker", "Create", "Actions" }) Find<FrameworkElement>(id).IsEnabled = true;
-            Find<ProgressBar>("Busy").IsIndeterminate = false;
+        } catch (Exception ex) { if (!closed) Error(ex); }
+        finally {
             busy = false;
+            foreach (string id in new[] { "Actions", "Create", "UseLibrary" }) Find<FrameworkElement>(id).IsEnabled = true;
+            Find<ProgressBar>("Busy").IsIndeterminate = measuring;
+            ShowPath(); Details(); SessionDetails();
         }
     }
-
-    private async Task<Json> Query(params string[] args) {
-        var config = App.Launch(args.Concat(new[] { "--json" }).ToArray(), true);
-        using (var p = Process.Start(config)) {
-            var diagnostic = p.StandardError.ReadToEndAsync();
-            string line = await p.StandardOutput.ReadLineAsync();
-            var rest = p.StandardOutput.ReadToEndAsync();
-            Json result = null;
-            if (line != null) result = new JavaScriptSerializer { MaxJsonLength = 16777216 }.Deserialize<Json>(line);
-            if (result != null && (bool)result["ok"] && args[0] == "studio") {
-                try {
-                    var address = new Uri((string)result["url"]);
-                    if (address.Scheme != "http" || address.Host != "127.0.0.1") throw new Exception("工作台地址无效。");
-                    Process.Start(new ProcessStartInfo(address.AbsoluteUri) { UseShellExecute = true });
-                } catch {
-                    if (!p.HasExited) p.Kill(); // No client was launched and no draft can exist yet.
-                    throw;
-                }
-                Note("工作台已在浏览器打开。请选择「文件 → 关闭工作台」返回工程列表。");
-                window.WindowState = WindowState.Minimized;
+    private static Json Parse(string line, string diagnostic) {
+        if (String.IsNullOrEmpty(line)) throw new Exception(String.IsNullOrWhiteSpace(diagnostic)
+            ? "没有收到本机响应。请确认 Runtime 和 Engine 目录完整。" : diagnostic.Trim());
+        var result = new JavaScriptSerializer { MaxJsonLength = 33554432 }.Deserialize<Json>(line);
+        if (!Yes(result, "ok")) {
+            var error = Child(result, "error");
+            var reason = Get(error, "message", "本机命令失败。");
+            foreach (string key in new[] { "remedy", "reason", "path", "log" }) {
+                string value = Get(error, key);
+                if (value.Length > 0) reason += "\n" + value.Substring(0, Math.Min(1600, value.Length));
             }
-            await Task.Run(() => p.WaitForExit());
-            await rest;
-            string detail = (await diagnostic).Trim();
-            if (result == null)
-                throw new Exception(detail.Length > 0 ? detail : "启动失败。请确认 Runtime 和 Engine 目录完整。");
-            if (!(bool)result["ok"]) throw new Exception(Convert.ToString(((Json)result["error"])["message"]));
-            if (p.ExitCode != 0) throw new Exception(detail.Length > 0 ? detail : "工作台异常退出。");
-            return result;
+            throw new Exception(reason);
+        }
+        return result;
+    }
+    private static async Task<Json> Query(params string[] args) {
+        // Put --json before positional arguments so a title beginning with
+        // a dash can be passed verbatim after an argparse end-of-options mark.
+        var config = App.Launch(new[] { "--json" }.Concat(args).ToArray(), true);
+        using (var process = Process.Start(config)) {
+            var diagnostic = process.StandardError.ReadToEndAsync();
+            var output = process.StandardOutput.ReadToEndAsync();
+            await Task.Run(() => process.WaitForExit());
+            string text = await output, detail = await diagnostic;
+            return await Task.Run(() => Parse(text, detail));
         }
     }
 }

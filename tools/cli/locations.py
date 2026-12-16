@@ -58,7 +58,8 @@ def linked(path):
 
 
 def _config():
-    path = settings()
+    from .workspace import guard
+    path = guard(settings())
     if not path.exists():
         if not path.parent.is_dir():
             raise Problem("missing_home", "The associated engine directory is unavailable.", directory=str(path.parent))

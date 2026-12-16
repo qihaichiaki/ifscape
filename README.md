@@ -6,7 +6,9 @@
 
 **第一次和 AI 做游戏，或刚换了新对话？** 先读[《和 AI 一起用若境做游戏》](docs/COLLABORATION.md)。从新建和续做，到试玩反馈、验收与出包，附可直接使用的对话示例。
 
-**从平台动作开始**　选择「平台动作 · Lua」，或运行 `python ifscape.py new starlight --template platformer`。按住空格跳上悬台，最后在高处按 X 冲刺。四条按键回放覆盖离台宽限、失误重试和通关。见[模板说明](templates/platformer/README.md)、[二维接口](docs/PLATFORM_2D.md)和[两个外置工程的实践结果](docs/BENCHMARKS.md#practice-040)。
+**从若境中心开始**　[工作包](tools/desktop/README.md)双击 Ifscape.exe。选择「新建工程」，用名称和父目录创建 2D 或 3D 场景，自动进入 Studio。源码可用 `python ifscape.py hub create "月落 星港"`。管理旧工程前核对[工作区与本机排除范围](docs/WORKSPACE.md)。网页试玩与退出见[会话指南](docs/SESSIONS.md)。
+
+**从平台动作开始**　选择「新建工程 → 示例工程 → 平台动作」，或运行 `python ifscape.py new starlight --template platformer`。按住空格跳上悬台，最后在高处按 X 冲刺。四条按键回放覆盖离台宽限、失误重试和通关。见[模板说明](templates/platformer/README.md)、[二维接口](docs/PLATFORM_2D.md)和[两个外置工程的实践结果](docs/BENCHMARKS.md#practice-040)。
 
 **了解若境的发展方向**　[长期愿景与设计原则](VISION.md) · [引擎成长路线图](ROADMAP.md#milestones) · [下一里程碑 v0.5.0「流光」](ROADMAP.md#engine-050)。
 

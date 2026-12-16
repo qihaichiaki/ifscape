@@ -5,10 +5,10 @@ using System.Linq;
 using System.Text;
 using System.Text.RegularExpressions;
 
-[assembly: System.Reflection.AssemblyProduct("Ifscape Studio")]
+[assembly: System.Reflection.AssemblyProduct("Ifscape Hub")]
 [assembly: System.Reflection.AssemblyCompany("Ifscape")]
 #if DESKTOP
-[assembly: System.Reflection.AssemblyTitle("若境 · Ifscape Studio")]
+[assembly: System.Reflection.AssemblyTitle("若境中心 · Ifscape Hub")]
 #else
 [assembly: System.Reflection.AssemblyTitle("Ifscape CLI")]
 #endif

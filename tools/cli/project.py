@@ -129,15 +129,13 @@ def _short_name(title: str) -> str:
     return "_".join("".join(map(hint, title)).split())[:14].strip("_")
 
 
-def _descriptors(folder: Path):
+def _descriptors(folder: Path, rules):
     """Listing via glob('*/game.json') would already follow links and exclusions."""
-    from .workspace import policy
-    rules = policy()
-    if not rules.guard(folder).is_dir():
+    if not rules.guard_project(folder).is_dir():
         return
     for child in sorted(folder.iterdir()):
         try:
-            file = rules.guard(child / "game.json")
+            file = rules.guard_project(child / "game.json")
             if file.is_file():
                 yield file
         except (OSError, Problem):
@@ -154,19 +152,19 @@ class Project:
         return self.game["id"]
 
     @staticmethod
-    def locate(arg: str | None) -> Path:
+    def locate(arg: str | None, *, rules=None) -> Path:
         from .workspace import policy
-        rules = policy()
-        path = rules.guard(arg or ".")
-        if arg and ID.fullmatch(arg) and not rules.guard(path / "game.json").is_file():
-            path = rules.guard(ROOT / "games" / arg)
-            if not rules.guard(path / "game.json").is_file():
+        rules = rules or policy()
+        path = rules.guard_project(arg or ".")
+        if arg and ID.fullmatch(arg) and not rules.guard_project(path / "game.json").is_file():
+            path = rules.guard_project(ROOT / "games" / arg)
+            if not rules.guard_project(path / "game.json").is_file():
                 library = _library()
-                path = rules.guard(library / arg)
-                if not rules.guard(path / "game.json").is_file():
+                path = rules.guard_project(library / arg)
+                if not rules.guard_project(path / "game.json").is_file():
                     # Hub folder names are human titles, not necessarily ids.
                     matches = []
-                    for file in _descriptors(library):
+                    for file in _descriptors(library, rules):
                         try:
                             if read_object(file).get("id") == arg:
                                 matches.append(file.parent)
@@ -178,12 +176,12 @@ class Project:
                         path = matches[0]
         if path.name.lower() == "game.json" and path.is_file():
             path = path.parent
-        rules.guard(path / "game.json")
+        rules.guard_project(path / "game.json")
         return path
 
     @classmethod
-    def load(cls, arg: str | None) -> Project:
-        path = cls.locate(arg)
+    def load(cls, arg: str | None, *, rules=None) -> Project:
+        path = cls.locate(arg, rules=rules)
         if not (path / "game.json").is_file():
             raise Problem("no_project", f"Missing {path / 'game.json'}. Use a project path or an id from 'ifscape list'.")
         game = read_object(path / "game.json")
@@ -196,7 +194,7 @@ class Project:
 
     @property
     def workspace(self):
-        return self.id if self.path == (ROOT / "games" / self.id).resolve() else self.id + "-" + self.copy_id
+        return self.id if self.path == ROOT / "games" / self.id else self.id + "-" + self.copy_id
 
     def build_dir(self, platform: str, override: str | None, dev=False, release=False) -> Path:
         variant = platform + ("-dev" if dev else "-release" if release else "")
@@ -214,7 +212,7 @@ class Project:
         raise Problem("no_script", f"Replay script not found: {name}")
 
 
-def _allocate_id(dest: Path, title: str, template: str) -> str:
+def _allocate_id(dest: Path, title: str, template: str, rules) -> str:
     """A short, file-safe stem for save directories and exported binaries."""
     from . import workspace, locations
     stem = _short_name(title)
@@ -223,14 +221,13 @@ def _allocate_id(dest: Path, title: str, template: str) -> str:
                 "lua": "pulse", "platformer": "platform"}[template] + ("_" + stem if stem else "")
     used = set()
     for folder in {dest.parent, _library(), ROOT / "games"}:
-        for file in _descriptors(folder):
+        for file in _descriptors(folder, rules):
             try:
                 used.add(check_id(read_object(file).get("id")))
             except Problem:
                 continue
-    rules = workspace.policy()
     if rules.root and rules.selected().is_dir():
-        used.update(row["id"] for row in workspace.scan()["games"])
+        used.update(row["id"] for row in workspace.scan(rules=rules)["games"])
     saves = locations.location("saves")
     for _ in range(24):
         candidate = f"{stem}_{secrets.token_hex(3)}"
@@ -242,7 +239,10 @@ def _allocate_id(dest: Path, title: str, template: str) -> str:
 def new_project(target: str, template: str, name: str | None, title: str | None, *, auto_id=False) -> dict:
     from . import workspace, locations
     check_folder_name(Path(target).name)
-    dest = workspace.guard(_library() / target if ID.fullmatch(target) else target)
+    rules = workspace.policy()
+    dest = rules.guard_project(_library() / target if ID.fullmatch(target) else target)
+    if any(item.is_relative_to(dest) for item in rules.exclude):
+        raise Problem("excluded", "新工程会包含已排除的位置。请另选名称或目录。")
     check_folder_name(dest.name)
     if title is not None and not title.strip():
         raise Problem("invalid_title", "The project title must not be empty.")
@@ -251,7 +251,7 @@ def new_project(target: str, template: str, name: str | None, title: str | None,
     locations.protect_generated(dest)
     if name is None and (auto_id or template in ("basic2d", "basic3d") or not ID.fullmatch(dest.name)):
         title = title or dest.name
-        name = _allocate_id(dest, title, template)
+        name = _allocate_id(dest, title, template, rules)
     name = check_id(name if name is not None else dest.name)
     source = ROOT / "templates" / template
     game = read_object(source / "game.json")
@@ -264,7 +264,7 @@ def new_project(target: str, template: str, name: str | None, title: str | None,
             with tempfile.TemporaryDirectory(prefix=".ifscape-new-", dir=dest.parent) as tmp:
                 pending = Path(tmp) / "project"
                 _populate(pending, source, game)
-                workspace.guard(dest)
+                workspace.guard_project(dest)
                 pending.rename(dest)
         else:
             _populate(dest, source, game)
@@ -294,14 +294,14 @@ def _populate(dest, source, game):
     write_json(dest / "game.json", game)
 
 
-def projects() -> dict:
+def projects(*, rules=None) -> dict:
     from .workspace import policy
     games = []
-    rules = policy()
+    rules = rules or policy()
     folders = {ROOT / "games", _library()}
-    for file in sorted(file for folder in folders for file in _descriptors(folder)):
+    for file in sorted(file for folder in folders for file in _descriptors(folder, rules)):
         try:
-            project = Project.load(str(file))
+            project = Project.load(str(file), rules=rules)
             tests = rules.guard(project.path / "tests")
             games.append({
                 "id": project.id, "title": project.game.get("title"), "scene": project.game.get("scene"),
@@ -309,7 +309,7 @@ def projects() -> dict:
                 "tests": [p.name for p in sorted(tests.glob("*.json")) if not rules.excluded(p)],
             })
         except Problem as exc:
-            if exc.code in ("excluded", "linked_path"):
+            if exc.code in ("excluded", "linked_path", "protected_path"):
                 continue
             games.append({"path": str(file.parent), "error": str(exc)})
     return {"games": games}

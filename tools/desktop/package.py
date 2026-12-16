@@ -95,14 +95,24 @@ def python_packages(wheels):
     return modules, versions
 
 
-def build(source, studio, dest):
+def build(source, studio, dest, workspace_config=None):
     require(sysconfig.get_platform() == "win-amd64" and sys.implementation.name == "cpython"
             and sys.version_info[:2] == (3, 14) and not sysconfig.get_config_var("Py_GIL_DISABLED"),
             "Run with regular Windows CPython 3.14 x64.")
+    library = dest.parent / "Projects"
+    from tools.cli.workspace import policy
+    rules = policy(config=workspace_config)
+    rules.guard(dest)
+    rules.guard(library)
     require(not dest.exists() and not any(linked(p) for p in (dest, *dest.parents)),
             "Choose a new directory without junctions or symbolic links.")
     protect_generated(dest)
-    library = dest.parent / "Projects"
+    if workspace_config is not None:
+        # Installation-local only. Apply before invoking either executable,
+        # without adding machine paths to Source, Studio or package receipts.
+        require(rules.root is not None, "Choose a configured workspace root.")
+        rules.guard_project(dest)
+        rules.guard_project(library)
     require(not linked(library) and (not library.exists() or library.is_dir()) and library != dest,
             "Invalid Projects directory")
     revision, wheels, hashes = releases(source, studio)
@@ -111,7 +121,7 @@ def build(source, studio, dest):
     runtime_parts = ("python.exe", "pythonw.exe", "python3.dll", "python314.dll", "vcruntime140.dll",
                      "vcruntime140_1.dll", "LICENSE.txt", "DLLs", "Lib", "tcl")
     sdk_parts = ("LICENSE", ".emscripten", "upstream", "node", "python")
-    desktop_parts = ("build.ps1", "README.md", "App.cs", "Launcher.cs", "Launcher.xaml")
+    desktop_parts = ("build.ps1", "README.md", "App.cs", "Launcher.cs", "HubViews.cs", "Launcher.xaml")
     for root, parts in ((runtime, runtime_parts), (SDK, sdk_parts), (HERE, desktop_parts)):
         for name in parts:
             require((root / name).exists() and not linked(root / name), f"Missing or linked {root / name}")
@@ -138,10 +148,18 @@ def build(source, studio, dest):
         skip = {"Scripts", "site-packages"} if name == "python" else {"sanity.txt"}
         copy_tree(SDK / name, engine / ".tools" / SDK.name / name, skip)
     shutil.copyfile(HERE / "README.md", dest / "README.md")
+    if workspace_config is not None:
+        own = dest / "userdata/hub/workspace.json"
+        write_json(own, {"root": str(rules.root), "exclude": list(map(str, rules.exclude)),
+                         "materials": list(map(str, rules.materials)),
+                         "ports": {str(path): port for path, port in rules.ports.items()},
+                         "sites": {str(path): str(site) for path, site in rules.sites.items()}})
     # Keep the advertised game library outside the software installation.
     library.mkdir(exist_ok=True)
+    env = os.environ.copy()
+    env.pop("IFSCAPE_HUB_CONFIG", None)
     subprocess.run([str(dest / "Ifscape.Cli.exe"), "paths", "set", "games", str(library),
-                    "--revision", "0", "--json"], check=True, stdout=subprocess.DEVNULL)
+                    "--revision", "0", "--json"], check=True, stdout=subprocess.DEVNULL, env=env)
     for name in ("Runtime/python.exe", "Engine/.tools/" + SDK.name + "/upstream/bin/clang.exe",
                  "Engine/.tools/" + SDK.name + "/upstream/emscripten/emcc.py", "Engine/Studio.json"):
         hashes[name] = sha256(dest / name)
@@ -154,9 +172,11 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ("source", "studio", "dest"):
         parser.add_argument("--" + option, required=True, type=Path)
+    parser.add_argument("--workspace-config", type=Path, help="apply this machine-local scope before first launch")
     args = parser.parse_args()
     try:
-        build(args.source.absolute(), args.studio.absolute(), args.dest.absolute())
+        build(args.source.absolute(), args.studio.absolute(), args.dest.absolute(),
+              args.workspace_config.absolute() if args.workspace_config else None)
     except (OSError, ValueError, Problem, zipfile.BadZipFile, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"Desktop package failed: {exc}\n")
 

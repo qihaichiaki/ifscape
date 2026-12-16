@@ -6,6 +6,29 @@
 
 `python ifscape.py paths --json` 列出每个用途的绝对路径、来源和可写性。用 `paths set data 目录 --preview` 查看影响，`paths reset feedback` 可让单设的反馈目录重新跟随数据根。更改设置不迁移文件。换机前先看[本机数据与保护](LOCATIONS.md)。
 
+## 从中心到工作台
+
+工作包使用同目录的 `Ifscape.Cli.exe`。源码使用 `python ifscape.py`。先核对[工程范围](WORKSPACE.md)和本机排除设置，再开始发现。默认工作区取游戏目录。`--root` 可临时选择其他目录，排除范围仍生效。
+
+```powershell
+python ifscape.py hub settings --json
+python ifscape.py hub list --json
+$new = python ifscape.py hub create '月落 星港' --template basic2d --json | ConvertFrom-Json
+if (!$new.ok) { throw $new.error.message }
+python ifscape.py studio open $new.path
+python ifscape.py hub library --json
+```
+
+| 调用 | 行为 |
+|---|---|
+| `hub create 名称 [--parent 父目录]` | 用作品名创建独立文件夹，默认 `basic2d`。3D 选 `basic3d`，四种旧示例也可用。返回 `path`、`id`、`copy` 并记入最近列表。CLI 单独执行 `studio open`。 |
+| `new 目录 --template basic3d` | 基础模板默认自动 ID。旧示例仍按合法目录名确定 ID，中文或空格目录自动分配。用 `--auto-id` 强制分配，或 `--id` 明确指定，两者互斥。 |
+| `hub library` | 返回桌面工程库，包含工作区工程、内置游戏和最近显式选择的外部工程。失效的最近记录含 `error`。 |
+| `hub remember 路径`、`hub forget 路径` | 添加或移除最近记录，工程和工作区发现结果不变。`hub cover 路径` 读可选 PNG 封面。 |
+| `hub set-library 目录 --revision N` | 改新建父目录。版本取 `hub settings` 的 `settingsRevision`，旧值会被拒绝。 |
+
+自动 ID 只在创建时写入。文件名使用拉丁字母、常用汉字读音首字母或模板短名，再附短随机后缀。多音字以实际值为准。改名和移动时保留 `game.json` 的 `id`。移动后副本编号改变，新位置使用独立构建目录。同 ID 副本可能共享存档，请在隔离数据位置测试。遇到 `exists` 可选择新名称或从原目录打开，`protected_path` 和 `excluded` 需改选允许的位置。
+
 ## Studio 协作
 
 ```powershell
@@ -46,7 +69,8 @@ python ifscape.py test "D:\games\灯塔 01" --platform web --json
 |---|---|
 | `list` | 查看已有项目、入口场景和回放文件 |
 | `feedback` | 本地反馈的 `list`、`show`、`import`、`replay`、`propose`。见[完整交接](FEEDBACK_CLI.md) |
-| `new` | 复制 `--template 2d`、`3d`、[`lua`](SCRIPTING.md) 或 [`platformer`](PLATFORM_2D.md) 模板。默认 2d |
+| `hub` | [工作区与安装](WORKSPACE.md)、工程库、存储统计、新建、最近记录和开发环境 |
+| `new` | 创建 `basic2d`、`basic3d` 或原有 `2d`、`3d`、[`lua`](SCRIPTING.md)、[`platformer`](PLATFORM_2D.md) 示例。旧命令默认 2d |
 | `validate` | 静态检查 JSON、引用、父子循环、组件、图集、部分文件头与回放格式，也会核对 glTF/GLB 依赖、缓冲区范围、三角形和骨骼数量。`issues` 含文件和字段路径。要确认实际解码和动态创建的对象，还需运行游戏 |
 | `build` | 构建可运行目录。仅 Windows 支持 `--tests` 一并执行引擎核心测试 |
 | `run` | 进入交互游戏。Windows 默认等待游戏退出，`--detach` 返回进程号。带 `--script` 或 `--frames` 时执行有限步回放后退出 |

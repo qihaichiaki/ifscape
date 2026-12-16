@@ -54,7 +54,7 @@ def _games():
 
 def settings(*, diagnose=True):
     main = locations.home()
-    receipt = main / "package.json"
+    receipt = workspace.guard(main / "package.json")
     runtime = read_object(receipt) if receipt.is_file() else {}
     result = {**workspace.scope(), "library": str(_games()), "home": str(main),
               "version": VERSION, "revision": runtime.get("revision"),
@@ -76,15 +76,15 @@ def _history():
     return workspace.guard(locations.location("studio") / "hub" / "recent.json")
 
 
-def _recent(path):
+def _recent(path, rules=None):
     paths = read_object(path).get("paths") if path.is_file() else []
     if not isinstance(paths, list) or not all(isinstance(p, str) and Path(p).is_absolute() for p in paths):
         raise Problem("invalid_history", "最近工程记录格式不正确。请检查本机文件后重试。", file=str(path))
-    policy = workspace.policy()
+    policy = rules or workspace.policy()
     visible = []
     for value in paths[:32]:
         try:
-            folder = policy.guard(value)
+            folder = policy.guard_project(value)
         except (OSError, Problem):
             continue
         if folder not in visible:
@@ -126,8 +126,9 @@ def _row(game):
 def _cover(folder):
     # A selection can outlive the scan that discovered it. Don't let the
     # desktop reopen a cached file path after a policy or junction change.
-    project = Project.load(str(workspace.guard(folder)))
-    file = workspace.guard(project.path / "cover.png")
+    rules = workspace.policy()
+    project = Project.load(str(rules.guard_project(folder)), rules=rules)
+    file = rules.guard_project(project.path / "cover.png")
     with file.open("rb") as stream:
         if stream.read(8) != b"\x89PNG\r\n\x1a\n":
             raise Problem("invalid_cover", "工程封面需要使用 PNG。")
@@ -141,8 +142,9 @@ def _cover(folder):
 def library():
     data = settings(diagnose=False)
     issues = []
+    rules = workspace.policy()
     try:
-        snap = workspace.scan()
+        snap = workspace.scan(rules=rules)
         issues.extend(snap["issues"])
         data["elapsedMs"] = snap["elapsedMs"]
     except (OSError, Problem) as exc:
@@ -150,7 +152,7 @@ def library():
         snap = {"games": []}
     indexed = {Path(g["path"]): g for g in snap["games"]}
     try:
-        recent = _recent(_history())
+        recent = _recent(_history(), rules)
     except (OSError, Problem) as exc:
         recent = []
         issues.append({"message": str(exc)})
@@ -159,19 +161,21 @@ def library():
     for folder in recent:
         if folder not in indexed:
             try:
-                indexed[folder] = _row(Project.load(str(folder)))
+                indexed[folder] = _row(Project.load(str(folder), rules=rules))
             except (OSError, Problem) as exc:
-                if isinstance(exc, Problem) and exc.code in ("excluded", "linked_path"):
+                if isinstance(exc, Problem) and exc.code in ("excluded", "linked_path", "protected_path"):
                     continue
                 indexed[folder] = {"title": folder.name, "path": str(folder), "error": str(exc)}
-    for item in projects()["games"]:
+    for item in projects(rules=rules)["games"]:
         path = Path(item["path"])
         if path not in indexed:
-            indexed[path] = item if "error" in item else _row(Project.load(str(path)))
+            indexed[path] = item if "error" in item else _row(Project.load(str(path), rules=rules))
     for folder, row in indexed.items():
         row["sample"] = folder.parent == ROOT / "games"
         row["recent"] = recent.index(folder) + 1 if folder in recent else None
-    data.update(games=sorted(indexed.values(), key=lambda row: (row["recent"] or 33, row["path"].casefold())),
+    # Recently opened copies first, followed by games with a saved Web origin.
+    data.update(games=sorted(indexed.values(), key=lambda row: (
+        row["recent"] or 33, row.get("port") or 65536, row["path"].casefold())),
                 issues=issues)
     return data
 
@@ -180,7 +184,7 @@ def dispatch(args):
     if args.action == "settings":
         return settings()
     if args.action == "set-library":
-        path = workspace.guard(args.path)
+        path = workspace.guard_project(args.path)
         locations.protect_generated(path)
         return locations.change("games", str(path), revision=args.revision)
     if args.action == "library":

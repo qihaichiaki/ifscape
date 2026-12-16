@@ -11,13 +11,24 @@ $batch = "v0.4.0-candidate-$(git rev-parse --short HEAD)"
 $pair = Join-Path $PWD "dist/$batch"
 $install = Join-Path $work "Ifscape-$batch"
 python -B tools/export.py --source-only --dest "$pair"
-python -B tools/desktop/package.py --source "$pair/Ifscape-v0.4.0-Source.zip" --studio "$pair/Ifscape-v0.4.0-Studio.zip" --dest "$install"
+python -B tools/desktop/package.py --source "$pair/Ifscape-v0.4.0-Source.zip" --studio "$pair/Ifscape-v0.4.0-Studio.zip" --dest "$install" --workspace-config "$job/workspace.json"
 python -B tests/desktop_workbench.py "$install" --scratch "$job"
 $cli = Join-Path $install 'Ifscape.Cli.exe'
 & $cli --version
 & $cli paths get games --json
 & $cli list --json
 ```
+
+执行打包前，根据外部工作区指定的范围写好[本机配置](WORKSPACE.md)，上例为 `$job/workspace.json`。该文件只用于新安装的本机设置，首次启动前即生效。无需特定工作区的全新安装可省略 `--workspace-config`。制作包与原有工程目录分开保留。
+
+在交付前的独立测试安装中复验桌面行为。用两个唯一工程 ID 代入 `$a`、`$b`。先确认其普通 Web 包、配置和来源可信。脚本使用隔离桌面，只渲染工作台自身的控件。播放模式为这两个工程分配测试端口，不使用人的浏览器。
+
+```powershell
+python -B tests/isolated_desktop.py --timeout 180 tests/desktop_hub.py "$install" --games $a $b --mode gallery --work "$job/gallery" --reports "$reports/gallery"
+python -B tests/isolated_desktop.py --timeout 180 tests/desktop_hub.py "$install" --games $a $b --mode play --work "$job/play" --reports "$reports/play"
+```
+
+对新包的临时测试设置，先把 data、build 和 cache 分别隔离到本批 TMPDIR 的独立子目录，再用同样的方式运行 `--mode create`，另选新工作和报告目录，超时设为 900 秒。用 `tests/hub_identity.py "$install" --work "$job/identity" --reports "$reports/identity"` 代替上述测试入口，可核对双端发行 ZIP、移动工程、改名和保留存档。脚本只修改自己创建的工程，安装仍须在交接前核对恢复初始配置。
 
 给 `$game` 赋外置游戏的绝对路径，`$id` 取自其 `game.json`。每个游戏、平台各用新的测试与普通玩家构建目录。`$p` 取 `windows` 或 `web`。工作包只从自身读取运行时与工具链设置，测试输出位置单独指定。
 
