@@ -181,11 +181,14 @@ class Project:
 
     @classmethod
     def load(cls, arg: str | None, *, rules=None) -> Project:
+        from .workspace import policy
+        rules = rules or policy()
         path = cls.locate(arg, rules=rules)
         if not (path / "game.json").is_file():
             raise Problem("no_project", f"Missing {path / 'game.json'}. Use a project path or an id from 'ifscape list'.")
         game = read_object(path / "game.json")
         check_id(game.get("id"))
+        rules.guard_inputs(path, game)
         return cls(path, game)
 
     @property

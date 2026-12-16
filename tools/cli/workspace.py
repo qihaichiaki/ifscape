@@ -27,6 +27,18 @@ def _absolute(value, *, local_setting=False):
         raise Problem("invalid_path", "无法识别路径，请使用完整目录。") from exc
 
 
+def _recorded_path(value):
+    """Normalize equivalent Windows drive spellings without probing old data."""
+    path = _absolute(value, local_setting=True)
+    if os.name == "nt" and path.drive.startswith(("\\\\?\\", "\\\\.\\")):
+        raw = str(path)[4:]
+        if raw[:4].upper() == "UNC\\":
+            raw = "\\\\" + raw[4:]
+        if Path(raw).is_absolute():
+            return _absolute(raw, local_setting=True)
+    return path
+
+
 def _alias(path):
     if os.name != "nt":
         return False
@@ -70,6 +82,7 @@ class Policy:
     materials: tuple[Path, ...]
     ports: dict[Path, int]
     sites: dict[Path, Path]
+    _installed: Policy | None = field(default=None, repr=False, compare=False)
     _protected: frozenset[Path] | None = field(default=None, init=False, repr=False)
 
     @cached_property
@@ -81,18 +94,24 @@ class Policy:
     def excluded(self, path):
         return bool(self.exclude) and (os.path.normcase(str(path)) + os.sep).startswith(self._prefixes)
 
-    def guard(self, value):
+    def guard(self, value, *, project=False):
         path = _absolute(value)
         if self.excluded(path):
             raise Problem("excluded", "此位置已从工作区排除。请选择其他目录。")
-        if self.exclude and _alias(path):
+        # An alternate spelling would also bypass a custom data root. Keep
+        # legacy unconfigured network libraries usable when there is no scope.
+        if (self.exclude or project) and _alias(path) and (self.exclude or self.protected()):
             raise Problem("linked_path", "请使用本机完整路径，避开别名、短路径或网络映射。")
         return _unlinked(path)
 
     def selected(self, root=None):
         if root is None:
             root = self.root or locations._config()["paths"].get("games", ROOT / "games")
-        return self.guard(root)
+        return self.guard(root, project=True)
+
+    def installed_protection(self):
+        """An override changes the view, not data ownership in the original workspace."""
+        return self._installed.protected() if self._installed else frozenset()
 
     def protected(self):
         """Load only location markers, at most once per request, never process-wide."""
@@ -109,10 +128,35 @@ class Policy:
 
     def guard_project(self, value):
         from .inventory import protected_location
-        path = self.guard(value)
+        path = self.guard(value, project=True)
         if protected_location(path, self.protected()):
             raise Problem("protected_path", "请在存档、反馈与个人设置目录以外选择工程。")
         return path
+
+    def guard_inputs(self, folder, game, *, protected=None):
+        """Before Studio or validation can read a scene, check the input boundaries.
+
+        Do not reject unrelated retained data such as a sibling userdata/
+        or nested exports. Keep catalog discovery independent of asset count.
+        """
+        private = self.protected() if protected is None else protected
+        if not self.exclude and not private:
+            return
+        inputs = ("assets", "scenes", "src", "tests")
+        for roots, code in ((self.exclude, "excluded"), (private, "protected_path")):
+            for root in roots:
+                if root.is_relative_to(folder):
+                    parts = root.relative_to(folder).parts
+                    if not parts or parts[0].lower() in inputs:
+                        raise Problem(code, "工程输入范围与排除项或个人数据重叠。请核对工程目录。")
+        for name in inputs:
+            self.guard(folder / name)
+        scene = game.get("scene")
+        if isinstance(scene, str) and scene.startswith("scenes/"):
+            from .inventory import protected_location
+            entry = self.guard(folder / scene, project=True)
+            if protected_location(entry, private):
+                raise Problem("protected_path", "启动场景位于个人数据目录。请核对场景路径。")
 
 
 def _read_policy(path):
@@ -154,7 +198,13 @@ def policy(*, config=None) -> Policy:
         # The packager explicitly selects a file to copy. Do not export the
         # developer checkout's machine-local paths to another installation.
         return requested
-    return replace(requested, exclude=tuple(dict.fromkeys((*installed.exclude, *requested.exclude))))
+    excluded = tuple(dict.fromkeys((*installed.exclude, *requested.exclude)))
+    # Load neighboring installations' data markers lazily, only if the
+    # override actually changes which locations discovery can inspect.
+    base = None
+    if installed.root and (installed.root != requested.root or installed.materials != requested.materials):
+        base = replace(installed, exclude=excluded)
+    return replace(requested, exclude=excluded, _installed=base)
 
 
 def guard(path) -> Path:

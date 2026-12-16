@@ -9,7 +9,7 @@ import time
 
 from . import locations
 from .project import Problem, Project, check_id, read_object
-from .workspace import Policy, _absolute, redirected
+from .workspace import Policy, _alias, _recorded_path, redirected
 
 
 PRIVATE = {"userdata", "feedback", "saves", ".ifscape-sessions"}
@@ -46,7 +46,7 @@ class Inventory:
         self.root = root
         self.groups = {key: {} for key in ("games", "installs", "materials", "others")}
         self.issues = {}
-        self.protected = set()
+        self.protected = set(policy.installed_protection())
         self.generated = {}
         self.releases = {}
         self.web_files = {}
@@ -104,23 +104,25 @@ class Inventory:
     def local_paths(self, file):
         config = self.read(file)
         paths, old = config.get("paths", {}), config.get("protected", [])
-        try:
-            if not isinstance(paths, dict) or not isinstance(old, list):
-                raise ValueError
-            for key, raw in [*paths.items(), *((None, path) for path in old)]:
-                if key not in (None, "data", *locations.PERSISTENT, *locations.GENERATED):
-                    continue
-                path = _absolute(raw, local_setting=True)
-                # Never probe an old data path. Keep its lexical extent to
-                # protect direct selections and stale history outside this root.
-                if self.policy.excluded(path):
-                    continue
-                if key in (None, "data", *locations.PERSISTENT):
-                    self.protected.add(path)
-                elif path.is_relative_to(self.root):
-                    self.generated[path] = key
-        except (ValueError, Problem):
+        # One damaged entry must not invalidate all later protected roots.
+        if not isinstance(paths, dict) or not isinstance(old, list):
             self.note(file, "bad_paths", "无法核对自定义目录，保留原件。")
+            paths = paths if isinstance(paths, dict) else {}
+            old = old if isinstance(old, list) else []
+        for key, raw in [*paths.items(), *((None, path) for path in old)]:
+            if key not in (None, "data", *locations.PERSISTENT, *locations.GENERATED):
+                continue
+            try:
+                path = _recorded_path(raw)
+            except (ValueError, Problem):
+                self.note(file, "bad_paths", "无法核对自定义目录，保留原件。")
+                continue
+            if self.policy.excluded(path):
+                continue
+            if key in (None, "data", *locations.PERSISTENT):
+                self.protected.add(path)
+            elif path.is_relative_to(self.root):
+                self.generated[path] = key
 
     def current_paths(self):
         local = locations.settings()
@@ -194,6 +196,9 @@ class Inventory:
             # sibling workbench outside the smaller selection.
             self.protected.update(self.policy.protected())
         installs, games, manifests, players = self.collect()
+        # An ad hoc --root may reveal custom data markers for the first time.
+        if self.protected and _alias(self.root):
+            raise Problem("linked_path", "此范围含个人数据。请使用本机完整路径。")
         if self.root == self.policy.root:
             self.policy._protected = frozenset(self.protected)
         for path in self.policy.materials:
@@ -254,6 +259,11 @@ class Inventory:
             check_id(config.get("id"))
         except Problem:
             self.note(path, "invalid_game", "工程文件不完整。请核对 game.json 后刷新。")
+            return
+        try:
+            self.policy.guard_inputs(path, config, protected=self.protected)
+        except (OSError, Problem):
+            self.note(path, "unavailable_input", "工程输入目录受保护、含重定向或无法读取。请核对工程位置。")
             return
         project = Project(path, config)
         row = {**_row(path), "id": project.id, "copy": project.copy_id, "title": _text(config.get("title"), path.name),

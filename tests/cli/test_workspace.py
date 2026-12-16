@@ -403,6 +403,120 @@ class WorkspaceTests(unittest.TestCase):
                 policy()
             self.assertEqual(fail.exception.code, "workspace_config")
 
+    def test_process_selection_retains_neighbor_data_protection_and_checks_cached_folders(self):
+        from tools.cli import recent
+        app = install(self.root / "old-install")
+        visible = game(self.root / "games/normal")
+        private = game(self.root / "games/local", name="private")
+        previous = game(self.temp / "retained", name="old")
+        extra = game(self.root / "ignore-this", name="excluded")
+        put(app / ".ifscape.local.json", {"paths": {"studio": str(private)}, "protected": [str(previous)]})
+        history = self.temp / "recent.json"
+        put(history, {"paths": list(map(str, (private, previous, extra, visible)))})
+        override = self.temp / "view.json"
+        original = Path.open
+
+        def checked(path, *args, **kwargs):
+            self.assertFalse(any(path.is_relative_to(folder) for folder in (private, previous, extra)))
+            return original(path, *args, **kwargs)
+
+        with patch.dict(os.environ, IFSCAPE_HUB_CONFIG=str(override)), patch.object(Path, "open", checked):
+            for view in ({"root": str(visible.parent)}, {"root": str(self.root), "materials": [str(app)]}):
+                put(override, {"exclude": [str(extra)], **view})
+                rules = policy()
+                result = scan(space=True, rules=rules)
+                self.assertEqual([row["path"] for row in result["games"]], [str(visible)])
+                # In the wider view the installation's local settings file is also private.
+                self.assertEqual(result["categories"]["userdata"]["files"], 3 if "materials" in view else 2)
+                with patch("tools.cli.inventory.Inventory.collect", side_effect=AssertionError):
+                    self.assertEqual(recent.folders(history, rules), [visible])
+                    for path in (private, previous / "game.json"):
+                        with self.assertRaises(Problem) as fail:
+                            Project.load(str(path), rules=rules)
+                        self.assertEqual(fail.exception.code, "protected_path")
+                self.assertEqual(scan(root=previous, space=True)["categories"]["userdata"]["files"], 2)
+
+    @unittest.skipUnless(os.name == "nt", "Windows device namespace")
+    def test_extended_paths_cannot_bypass_private_data_when_no_exclusions_are_configured(self):
+        app = install(self.root / "old-install")
+        private = game(self.root / "personal")
+        alias = "\\\\?\\" + str(private)
+        # Plain libraries without custom data markers retain legacy access.
+        self.assertEqual(Project.load(alias).id, "garden")
+        put(app / ".ifscape.local.json", {"paths": {"data": str(private)}})
+        for call in (lambda: Project.load(alias), lambda: scan(root=alias), lambda: playable(alias)):
+            with self.assertRaises(Problem) as fail:
+                call()
+            self.assertEqual(fail.exception.code, "linked_path")
+        # Legacy settings can themselves contain the device spelling, while
+        # the project chooser and directory enumeration use drive letters.
+        put(app / ".ifscape.local.json", {"paths": {"data": alias}})
+        self.assertEqual(scan()["games"], [])
+        with self.assertRaises(Problem) as fail:
+            Project.load(str(private))
+        self.assertEqual(fail.exception.code, "protected_path")
+        with patch.dict(os.environ):
+            os.environ.pop("IFSCAPE_HUB_CONFIG")
+            self.rule.unlink()
+            with self.assertRaises(Problem) as fail:
+                scan(root="\\\\?\\" + str(self.root), space=True)
+            self.assertEqual(fail.exception.code, "linked_path")
+
+    def test_damaged_location_entry_cannot_discard_other_valid_protected_roots(self):
+        app = install(self.root / "old-install")
+        private = game(self.root / "personal")
+        marker = app / ".ifscape.local.json"
+        for config in ({"paths": {"data": "bad", "studio": str(private)}},
+                       {"paths": {"data": str(private)}, "protected": None},
+                       {"paths": None, "protected": [str(private)]},
+                       {"paths": {"saves": None}, "protected": ["bad", str(private)]}):
+            with self.subTest(config=config):
+                put(marker, config)
+                report = scan()
+                self.assertEqual(report["games"], [])
+                self.assertIn("bad_paths", {item["code"] for item in report["issues"]})
+                with self.assertRaises(Problem) as fail:
+                    guard_project(private)
+                self.assertEqual(fail.exception.code, "protected_path")
+
+    def test_open_rejects_restricted_inputs_without_hiding_ordinary_nested_saves(self):
+        app = install(self.root / "old-install")
+        hidden = game(self.root / "hidden")
+        reserved = game(self.root / "reserved")
+        normal = game(self.root / "normal")
+        put(app / ".ifscape.local.json", {"paths": {"studio": str(reserved / "assets/personal")},
+                                          "protected": [str(normal / "play/custom")]})
+        put(normal / "userdata/saves/session", b"keep")
+        self.configure(exclude=[str(hidden / "scenes"), str(normal / "exports/legacy")])
+        original = Path.lstat
+
+        def check(path):
+            self.assertFalse(path.is_relative_to(hidden / "scenes"))
+            return original(path)
+
+        with patch.object(Path, "lstat", check):
+            for folder, code in ((hidden, "excluded"), (reserved, "protected_path")):
+                with self.assertRaises(Problem) as fail:
+                    Project.load(str(folder))
+                self.assertEqual(fail.exception.code, code)
+            self.assertEqual(Project.load(str(normal)).path, normal)
+            self.assertEqual([row["path"] for row in scan()["games"]], [str(normal)])
+
+    @unittest.skipUnless(os.name == "nt", "Windows directory junctions")
+    def test_entry_scene_cannot_follow_nested_junction_to_excluded_data(self):
+        import _winapi
+        project = game(self.root / "visible")
+        hidden = game(self.root / "hidden")
+        self.configure(exclude=[str(hidden)])
+        shortcut = project / "scenes/door"
+        _winapi.CreateJunction(str(hidden / "scenes"), str(shortcut))
+        self.addCleanup(os.rmdir, shortcut)
+        put(project / "game.json", {"id": "garden", "scene": "scenes/door/main.json"})
+        with self.assertRaises(Problem) as fail:
+            Project.load(str(project))
+        self.assertEqual(fail.exception.code, "linked_path")
+        self.assertEqual(scan()["games"], [])
+
     def test_override_location_checked_before_lstat_or_read(self):
         hidden = self.root / "off-limits"
         self.configure(exclude=[str(hidden)])
