@@ -7,7 +7,7 @@ import sys
 import time
 import uuid
 
-from .locations import location
+from . import live_status, workspace
 from .project import Project, Problem, ROOT, build, check_id, parse_object, read_object, recording_path, write_json
 from .replay import diagnostics, lookup, register_trace, validate_replay
 
@@ -94,16 +94,17 @@ def request_for(args,project):
     return {"steps":steps,**options}
 
 
-def current_project(args):
+def current_project(args, rules=None):
     """Locate a live player even while game.json is invalid or being replaced."""
+    rules = rules or workspace.policy()
     if not args.start:
-        source = Project.locate(args.directory)
-        candidates = ([Path(args.build_dir).expanduser().resolve()] if args.build_dir else
-                      (p.parent for p in location("build").glob("*/windows*/.ifscape-source.json")))
+        source = Project.locate(args.directory, rules=rules)
+        candidates = ([rules.guard_project(args.build_dir)] if args.build_dir else
+                      live_status.candidates(rules, live_status.build_root(rules)))
         matches = []
         for directory in candidates:
             try:
-                owner = read_object(directory / ".ifscape-source.json")
+                owner = read_object(rules.guard_project(directory / ".ifscape-source.json"))
                 if (owner.get("platform") != "windows" or not isinstance(owner.get("project"), str)
                         or Path(owner["project"]) != source):
                     continue
@@ -111,7 +112,7 @@ def current_project(args):
                 project = Project(source, {"id":name})
                 if directory != project.build_dir("windows", args.build_dir, args.dev):
                     continue
-                current = read_object(directory / "live/current.json")
+                current = read_object(rules.guard_project(directory / "live/current.json"))
                 if alive(current.get("pid")):
                     matches.append(project)
             except (OSError, Problem):
@@ -120,7 +121,7 @@ def current_project(args):
             raise Problem("ambiguous_live", "Multiple live builds for this project. Specify --build-dir.")
         if matches:
             return matches[0]
-    return Project.load(args.directory)
+    return Project.load(args.directory, rules=rules)
 
 
 def control(args):
@@ -130,16 +131,18 @@ def control(args):
         raise Problem("usage","Use --record only with --start.")
     if not (0<args.timeout<86400) or ((args.hidden or args.paused or args.no_build) and not args.start):
         raise Problem("usage","Check --timeout. Use --hidden, --paused and --no-build only with --start.")
-    project=current_project(args)
+    rules=workspace.policy()
+    project=current_project(args,rules)
     batch=request_for(args,project)
-    directory=project.build_dir("windows",args.build_dir,args.dev)
+    directory=rules.guard_project(project.build_dir("windows",args.build_dir,args.dev))
     sessions=directory/"live"
-    current=sessions/"current.json"
+    current=rules.guard_project(sessions/"current.json")
     record=read_object(current) if current.exists() else {}
+    record.pop("diagnostic", None)  # keep the existing live reply format
     token=record.get("session","")
     if not isinstance(token,str) or len(token)!=32 or any(c not in "0123456789abcdef" for c in token):
         token=""
-    active=bool(token) and not (sessions/token/"stopped.json").exists() and alive(record.get("pid"))
+    active=bool(token) and not rules.guard_project(sessions/token/"stopped.json").exists() and alive(record.get("pid"))
     if args.start and active:
         raise Problem("already_open","A player is already running. Omit --start to control it.",pid=record["pid"])
     if not args.start and not active:
@@ -165,7 +168,7 @@ def control(args):
         record={"session":token,"pid":proc.pid}
         if recording:
             record["recording"]=recording
-        write_json(current,record)
+        write_json(current, live_status.registration(project, directory, args.dev, record))
         wait_for(folder,folder/"ready.json",deadline,proc.pid)
     folder=sessions/token
     request=uuid.uuid4().hex

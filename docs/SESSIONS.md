@@ -59,6 +59,8 @@ $run | Select-Object id, copy, path, site, state, mode, url, owner, revision
 
 控制版本是 `revision`。游戏导出版本看 `version` 和 `identity`，托管软件看 `engine`、`engineHome` 和工作包的 `engineRevision`。同一游戏可以有不同工程副本，每次重新启动也有独立的 `id`。游戏别名或副本编号不等于实例标识。
 
+Windows 上，`session list` 查询已确认的活动服务时还能看到服务进程的当前工作集、工作集峰值和累计处理器用时。各项[计量口径](LIVE.md#在若境中心只读核对)与本机调试玩家相同。`running` 统计此次筛选中处于等待、运行或重连状态的服务，`measured` 统计测到工作集的服务，`workingSetBytes` 合计当前工作集。只计算这些服务进程，不含浏览器、游戏标签页和显存。旧记录、已退出或身份未确认的会话不显示实时读数。
+
 | `state` | 含义与建议 |
 | --- | --- |
 | `waiting` | 等第一个页面接入。请尽快访问 `url` |

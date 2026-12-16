@@ -29,6 +29,37 @@ try {
 - Windows 中控制请求改名后若暂时被占用，玩家会在后续帧重试读取，最长约半秒。读取失败会明确回复错误。已经执行的操作不会因这次重试而重复执行。
 - 开发玩家的存档保存在进程内。正常双击游戏或交互式 `run` 才会读写玩家存档。
 
+## 在若境中心只读核对
+
+在若境中心的运行页切换到 Windows 调试视图，按 F5 更新。也可以在同一工作包的 PowerShell 中执行以下操作。查询不会发出 `inspect`、步进或退出请求，不会创建构建或打开游戏。
+
+```powershell
+& .\Ifscape.Cli.exe hub live --json
+& .\Ifscape.Cli.exe hub live --project skyway --json
+& .\Ifscape.Cli.exe hub live --build-dir "$build" --json
+```
+
+默认只找本安装当前构建根目录下各工程的 `windows` 与 `windows-dev` 登记，每个构建只有最近一次登记。构建目录另有指定，或工作包改过构建位置时，传入实际的 `--build-dir` 就只核对那一个构建。`--project` 可按游戏 ID、`copy` 或完整目录筛选。同 ID 的两个副本分开显示。排除项、个人数据目录和重定向路径不能加入查询。普通玩家、桌面上的其他进程和未登记的调试窗口均不在范围内。
+
+| `live[].state` | 处理建议 |
+| --- | --- |
+| `running` | 已核对来源副本、安装、就绪回执、进程创建时间、程序路径及构建清单。由原任务继续使用或用原参数正常关闭 |
+| `exited` | 原进程已退出且有资源释放回执，保留最后结果 |
+| `legacy` | 旧登记缺少启动证据。回到原工作包检查，不能单凭 PID 接管 |
+| `modified` | 登记、来源或程序和原先不一致。保留改动，核对副本与构建目录 |
+| `stale` | 来源缺失、原进程消失或 PID 已复用，且没有足够证据证明正常退出 |
+| `unknown` | 尚未就绪、正在切换或无法核实。先看 `reason` 和 `message`，稍后刷新 |
+
+游戏可在 `running` 时暂停。该结果只确认进程身份和在场，不能判断画面是否仍在更新。新版本的 `live --start` 仅在本机构建登记增加校验字段，供同安装发现误改与错用副本。可改写登记和清单的本机程序仍能伪造数据。诊断输出不含控制信箱名或录制文件路径。
+
+已确认的实例可显示当前工作集 `workingSetBytes`、启动以来工作集峰值 `peakWorkingSetBytes` 及累计处理器用时 `cpuMs`。工作集以字节计，含共享页。多进程合计可能重复计入共享页。处理器用时包括内核态与用户态，不能直接作为当前 CPU 占比。汇总用 `running` 对照 `measured` 查看多少实例实际取得了当前工作集，缺测项不参与求和。口径参考 Windows [进程内存计数](https://learn.microsoft.com/en-us/windows/win32/api/psapi/ns-psapi-process_memory_counters)与[进程时间](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-getprocesstimes)。
+
+实机复验时，在源码根目录用独立临时目录和全新报告路径执行以下命令。脚本在隔离桌面上用两路编译生成测试玩家，核对读数、只读查询、旧登记、手改登记和正常退出。只在本次测试目录录入模拟操作。
+
+```powershell
+python -B tests/isolated_desktop.py --timeout 300 tests/live_diagnostics.py --install "$candidate" --work "$job" --report "$reports/live.json"
+```
+
 ## 录制
 
 在 `live --start` 或交互式 Windows `run` 后加 `--record reports/local/play.json`。从第零帧开始录制，正常退出时写入未占用的新 JSON 路径。Web 交互页用 `?record=1`，F9 下载，或读取 `window.ifscape.recording()`。`?test=1` 优先于录制模式。两端录制时都使用空的隔离存档，不写入个人进度。

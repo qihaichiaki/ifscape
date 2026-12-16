@@ -131,10 +131,22 @@ class SessionTests(unittest.TestCase):
         sid = opened["id"]
         file = self.home / ".ifscape-sessions" / "web" / (sid + ".json")
         record = read_object(file)
+        if os.name == "nt":
+            measured = self.cli("list", "--id", sid)
+            public = measured["sessions"][0]
+            self.assertEqual((measured["running"], measured["measured"]), (1, 1))
+            self.assertEqual(measured["workingSetBytes"], public["workingSetBytes"])
+            self.assertGreater(public["workingSetBytes"], 0)
+            self.assertGreaterEqual(public["peakWorkingSetBytes"], public["workingSetBytes"])
+            self.assertGreaterEqual(public["cpuMs"], 0)
         try:
             for change, expected in (({"created": "different"}, "stale"), ({"key": "0" * 64}, "unknown")):
-                write_json(file, {**record, **change})
-                self.assertEqual(self.cli("list", "--id", sid)["sessions"][0]["state"], expected)
+                write_json(file, {**record, "workingSetBytes": 100, **change})
+                missing = self.cli("list", "--id", sid)
+                row = missing["sessions"][0]
+                self.assertEqual((missing["running"], missing["measured"], missing["workingSetBytes"]), (0, 0, 0))
+                self.assertEqual(row["state"], expected)
+                self.assertNotIn("workingSetBytes", row)
                 self.cli("stop", sid, "--owner", "qa", "--revision", "1", failure="unconfirmed")
             self.scope(self.project)
             self.assertEqual(self.cli("list")["sessions"], [])

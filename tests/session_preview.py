@@ -83,9 +83,14 @@ class Trial:
                          "--mode", mode, "--no-open", "--port", str(port), *extra, failure=failure)
 
     def status(self, row, state=None, tabs=None, reason=None):
-        rows = self.call("list", "--id", row["id"])["sessions"]
+        listing = self.call("list", "--id", row["id"])
+        rows = listing["sessions"]
         require(len(rows) == 1 and rows[0]["copy"] == row["copy"], rows)
         now = rows[0]
+        if os.name == "nt" and state in {"waiting", "running", "grace"} and now["state"] == state:
+            require(listing["measured"] == listing["running"] == 1 and
+                    0 < now["workingSetBytes"] == listing["workingSetBytes"] <= now["peakWorkingSetBytes"],
+                    "Service working set could not be verified")
         for name, expected in (("state", state), ("tabs", tabs), ("reason", reason)):
             if expected is not None:
                 require(now[name] == expected, (name, expected, now))

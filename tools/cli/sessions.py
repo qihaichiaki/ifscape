@@ -3,8 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager, ExitStack
-import ctypes
+from contextlib import ExitStack, contextmanager
 from datetime import datetime, timezone
 import hashlib
 import hmac
@@ -22,7 +21,7 @@ import time
 from urllib.parse import urlsplit
 import webbrowser
 
-from . import locations, workspace
+from . import locations, windows_process, workspace
 from .package import sha256
 from .project import ROOT, VERSION, Problem, Project, parse_object, read_object
 from .web_preview import FIRST_PAGE, PLAYER_FILES, RECONNECT, PageLease, preview
@@ -92,21 +91,8 @@ def _created(pid):
             return "gone"
         except (OSError, IndexError):
             return None
-    api = ctypes.WinDLL("kernel32", use_last_error=True)
-    api.OpenProcess.restype = ctypes.c_void_p
-    handle = api.OpenProcess(0x100000 | 0x1000, False, ctypes.c_ulong(pid))
-    if not handle:
-        return "gone" if ctypes.get_last_error() == 87 else None
-    handle = ctypes.c_void_p(handle)
-    try:
-        if api.WaitForSingleObject(handle, 0) == 0:
-            return "gone"
-        values = [ctypes.c_uint64() for _ in range(4)]
-        if api.GetProcessTimes(handle, *(ctypes.byref(value) for value in values)):
-            return str(values[0].value)
-        return None
-    finally:
-        api.CloseHandle(handle)
+    state, fields = windows_process.query(pid)
+    return "gone" if state == "gone" else fields.get("created")
 
 
 def _selection(args):
@@ -251,6 +237,13 @@ class _Instance:
                         self.lease.grace_until = None
                         self.lease.changed.notify_all()
                 reply = {"session": {**_public(record), **self.lease.snapshot()}}
+                if action == "state" and not self.lease.reason and os.name == "nt":
+                    # Only the authenticated listener reports its own costs.
+                    # Never inspect a browser or trust a cached usage value.
+                    status, usage = windows_process.query(os.getpid(), created=record["created"],
+                                                          executable=sys.executable)
+                    if status == "running":
+                        reply["session"].update(usage)
             except Problem as exc:
                 reply = {"error": {"code": exc.code, "message": str(exc), **exc.details}}
         body = _encode({**reply, "nonce": request["nonce"]})
@@ -372,7 +365,7 @@ def _list(args):
             continue
         rows.append(row)
     rows.sort(key=lambda r: (r["state"] != "exited", r.get("startedAt", "")), reverse=True)
-    return {"sessions": rows}
+    return {"sessions": rows, **windows_process.summary(rows, _ACTIVE)}
 
 
 def _operate(args):
