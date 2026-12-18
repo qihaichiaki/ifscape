@@ -30,7 +30,33 @@ REPLAYS = (
 )
 
 
+# Source archives can be used before installing the independent Studio component.
+STUDIO = (ROOT / "apps/studio").is_dir()
+STUDIO_CHECKS = {
+    "studio",
+    "locations",
+    "navigation",
+    "shortcuts",
+    "audio_changes",
+    "regions",
+    "preview",
+    "music_fades",
+    "audio_balance",
+    "tooling",  # tooling checks every CLI case, including Studio export.
+}
+
+
+def unavailable(name):
+    return not STUDIO and name.partition(".")[0] in STUDIO_CHECKS
+
+
 def checks(work: Path, reports: Path, jobs: int, base="HEAD"):
+    for check in all_checks(work, reports, jobs, base):
+        if not unavailable(check.name):
+            yield check
+
+
+def all_checks(work, reports, jobs, base):
     # Keep discovery side-effect free, including on a machine without optional packages.
     for pattern in ("tests/*/test_*.py", "apps/studio/tests/test_*.py"):
         for file in sorted(ROOT.glob(pattern)):
@@ -207,6 +233,8 @@ def select(catalog, names=(), files=()):
         groups.setdefault(name.split(".")[0], set()).add(name)
 
     def expand(name):
+        if unavailable(name):
+            raise ValueError(f"Check {name!r} requires the optional Studio component")
         if name in groups:
             return groups[name]
         if name not in catalog:
@@ -225,7 +253,8 @@ def select(catalog, names=(), files=()):
             for prefix, targets in AREAS.items():
                 if path == prefix.rstrip("/") or path.startswith(prefix):
                     for name in targets.split():
-                        matches.update(expand(name))
+                        if not unavailable(name):
+                            matches.update(expand(name))
             for project in REPLAYS:
                 if path == project or path.startswith(project + "/"):
                     matches.add("replay." + Path(project).name)

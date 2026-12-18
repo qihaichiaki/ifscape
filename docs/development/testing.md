@@ -24,6 +24,8 @@ python -B -m tests
 | 指定范围 | 直接传一个或多个 ID。也可以传 `cli`、`studio`、`integration`、`e2e`、`performance` 选择该目录的 Python 单测。`unit` 或省略所有参数运行全套单测。 |
 | 交给 Agent | `--json` 输出一个 JSON 文档。看 `ok`、`checks`、`skipped`、`unmatched` 和 `suggested`。路径规则给出起点，跨模块调用、用户体验与漏测风险仍需开发者判断。 |
 
+在只有源码、尚未安装可选 Studio 的副本里，`--list` 和路径建议会省略依赖 Studio 的任务。直接指定这些 ID 会提示安装 Studio。`--find` 仍能找到源码中保留的专项脚本和辅助工具。
+
 **需要编译、浏览器或额外工具的项目按 ID 显式运行。** 按路径选出的 `suggested` 仅列为建议。先按[源码入门](../getting-started/source.md)准备依赖。`python` 单测包含使用 Pillow、NumPy 等库的用例，无需 C++ 编译器。`python+art` 还会重建示例资源。`windows` 和 `web` 分别使用本机编译与 Web 工具链，`both` 同时需要两端。Web 检查要有可用浏览器。`git+lint` 见[源码风格](style.md)。`--jobs` 控制每次构建的并发数。
 
 ```powershell

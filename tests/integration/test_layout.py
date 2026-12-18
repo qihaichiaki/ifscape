@@ -73,10 +73,13 @@ class LayoutTests(unittest.TestCase):
                                   seconds=1200, interval=60, desktop=False)
         for step, args in commands(options, "0" * 40).items():
             with self.subTest(step=step):
-                if args[0] != "-m":
-                    self.assertTrue((ROOT / args[0]).is_file(), args[0])
-                elif args[1] == "unittest":
-                    self.assertTrue((ROOT / args[args.index("-s") + 1]).is_dir())
+                if args[0] == "-m" and args[1] != "unittest":
+                    continue
+                target = args[args.index("-s") + 1] if args[0] == "-m" else args[0]
+                if target.startswith("apps/studio/") and not (ROOT / "apps/studio").is_dir():
+                    continue
+                path = ROOT / target
+                self.assertTrue(path.is_dir() if args[0] == "-m" else path.is_file(), target)
 
     def test_no_optional_python_packages_required_for_cli(self):
         output = subprocess.check_output(

@@ -20,7 +20,6 @@ from tests.performance import iteration_report
 from toolchain.build.package import inventory
 from toolchain.build.identity import fingerprint, identify
 from toolchain.workspace.locations import overlap
-from apps.studio.examples import copy_game
 from toolchain.projects.project import Project, VERSION, read_object, write_json
 from scripts.evidence import LEGACY
 from scripts.studio_evidence import CONTROL_CAPTURES, DEV, PLAYERS_030, STEPS, TESTS, check_controls, register_captures
@@ -147,6 +146,7 @@ def check_inputs(args, sources):
     files = [folder / "game.json" for folder in sources.values()]
     files.extend(
         (
+            ROOT / "apps/studio/examples.py",
             args.kit,
             args.review / "lumen/results.json",
             args.review / "release/tide-double.json",
@@ -206,6 +206,8 @@ def prepare(args, revision, *, check_only=False, full=True):
         require(summary == read_object(args.iteration/"comparison.json"), "Recreate the v0.1.2 comparison")
         if check_only:
             return
+        from apps.studio.examples import copy_game
+
         for key, source in sources.items():
             copy_game(source, job/"games"/key, documents=True)
         shutil.copytree(args.iteration, reports/"iteration")

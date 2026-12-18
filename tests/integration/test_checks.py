@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from tests.__main__ import execute
-from tests.catalog import AREAS, Check, checks, select
+from tests.catalog import AREAS, STUDIO, Check, checks, select
 from tests.style import owned, spans
 from tests.support.git import changed, git
 from toolchain.projects.project import ROOT, read_object, scratch_dir
@@ -39,13 +39,29 @@ class DeveloperChecks(unittest.TestCase):
         paths = ["engine/src/audio/audio.cpp", "toolchain/workspace/locations.py", "examples/vale/game.json"]
         selected, suggested, unmatched = select(self.catalog, files=paths)
         self.assertFalse(unmatched)
-        self.assertLessEqual({"cli.mix_audio", "cli.locations", "studio.active_paths", "cli.vale_route"}, selected)
-        self.assertLessEqual({"core", "audio_balance", "locations", "replay.vale"}, suggested)
+        self.assertLessEqual({"cli.mix_audio", "cli.locations", "cli.vale_route"}, selected)
+        self.assertLessEqual({"core", "replay.vale"}, suggested)
+        if STUDIO:
+            self.assertIn("studio.active_paths", selected)
+            self.assertLessEqual({"audio_balance", "locations"}, suggested)
         self.assertLessEqual(selected, self.units)
         selected, suggested, unmatched = select(self.catalog, ["core"], [*paths, "future/source.cpp"])
         self.assertEqual(selected, self.units | {"core"})
         self.assertNotIn("core", suggested)
         self.assertEqual(unmatched, ["future/source.cpp"])
+
+    def test_source_without_studio_keeps_cli_checks_and_omits_studio_suggestions(self):
+        with patch("tests.catalog.STUDIO", False):
+            catalog = {check.name: check for check in checks(Path("work"), Path("reports"), 2)}
+            for name in ("locations", "studio.active_paths", "audio_balance", "tooling"):
+                self.assertNotIn(name, catalog)
+                with self.assertRaisesRegex(ValueError, "Studio"):
+                    select(catalog, [name])
+            selected, suggested, unmatched = select(catalog, files=list(AREAS))
+            self.assertFalse(unmatched)
+            self.assertIn("cli.locations", selected)
+            self.assertIn("core", suggested)
+            self.assertNotIn("music_fades", suggested)
 
     def command(self, *args, status=0):
         result = subprocess.run(
@@ -60,8 +76,9 @@ class DeveloperChecks(unittest.TestCase):
         return json.loads(result.stdout)
 
     def test_list_and_find_need_no_site_packages_or_build(self):
-        plan = self.command("--list", "--for", "apps/studio/frontend/sound.js")
-        self.assertIn("music_fades", plan["suggested"])
+        plan = self.command("--list", "--for", "engine/src/audio/audio.cpp")
+        self.assertIn("core", plan["suggested"])
+        self.assertEqual("music_fades" in plan["suggested"], STUDIO)
         self.assertTrue(all(check["needs"] == "python" for check in plan["checks"]))
         self.assertNotIn("report", plan)
         hits = self.command("--find", "SWITCHING_LIBRARIES")["matches"]

@@ -69,6 +69,19 @@ def run(source, temp, kit, jobs, dist=None, studio=None):
         return result
 
     data = {"python": sys.version.split()[0], "pipNoIndex": True, "externalProxy": blocked, "players": {}}
+    plan = json.loads(
+        execute("-B", "-S", "-m", "tests", "--list", "--for", "toolchain/workspace/locations.py", "--json")
+    )
+    query = json.loads(execute("-B", "-S", "-m", "tests", "--find", "audio", "--json"))
+    require(
+        "cli.locations" in {item["id"] for item in plan["checks"]} and "locations" not in plan["suggested"],
+        "Expected a CLI-only test plan",
+    )
+    require(
+        any("cli.mix_audio" in hit["checks"] for hit in query["matches"]) and not (source / ".local").exists(),
+        "Expected read-only test discovery without Studio or DevKit",
+    )
+
     begin = time.perf_counter()
     log = execute("scripts/devkit.py", "install", kit)
     require("downloading:" not in log.lower(), "The installer attempted a download")
