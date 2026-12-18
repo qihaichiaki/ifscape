@@ -1,5 +1,6 @@
 """Disposable location settings. IFSCAPE_HOME alone leaves games in the checkout."""
 
+from contextlib import contextmanager, ExitStack
 import json
 from pathlib import Path
 
@@ -28,3 +29,21 @@ def isolated_home(home: Path) -> bytes:
         file.write(initial)
     (home / "games").mkdir()
     return initial
+
+
+@contextmanager
+def block_reads(path: Path, *, allow_rename=False):
+    """Hold a Windows file without read sharing. The caller may release it early."""
+    import _winapi
+
+    from toolchain.workspace.workspace import guard
+
+    def acquire():
+        share = 4 if allow_rename else 0  # FILE_SHARE_DELETE
+        return _winapi.CreateFile(str(path), _winapi.GENERIC_READ, share, 0, _winapi.OPEN_EXISTING, 0, 0)
+
+    path = guard(path)
+    with ExitStack() as hold:
+        handle = locations.retry_sharing(acquire, recheck=lambda: guard(path))
+        hold.callback(_winapi.CloseHandle, handle)
+        yield hold.close

@@ -11,7 +11,6 @@ from pathlib import Path
 import re
 import secrets
 import tempfile
-import time
 from dataclasses import dataclass
 
 from toolchain.paths import EXAMPLES, ROOT
@@ -291,19 +290,15 @@ def new_project(target: str, template: str, name: str | None, title: str | None,
 
 
 def _publish(pending: Path, dest: Path):
-    """Retry only the no-replace Windows rename when a reader briefly holds a new file."""
+    """Publish once, without overwriting a concurrent creator's project."""
     from toolchain.workspace import workspace, locations
 
-    for delay in (0.02, 0.04, 0.08, None):
+    def check():
         _destination(workspace.policy(), dest)
         locations.protect_generated(dest)
-        try:
-            pending.rename(dest)
-            return
-        except PermissionError as exc:
-            if getattr(exc, "winerror", None) not in (5, 32) or delay is None:
-                raise
-            time.sleep(delay)
+
+    check()
+    locations.retry_sharing(lambda: pending.rename(dest), recheck=check)
 
 
 def _populate(dest, source, game):

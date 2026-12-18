@@ -106,7 +106,18 @@ class Inventory:
             return {}
 
     def local_paths(self, file):
-        config = self.read(file)
+        if self.hidden(file):
+            return
+        try:
+            config = locations.read_settings(file, guard=self.policy.guard)
+        except Problem as exc:
+            # Preserve diagnostics for malformed legacy metadata in other installations.
+            if exc.code != "invalid_json" or file == locations.settings():
+                raise
+            self.note(file, "unreadable_metadata", "无法核对登记信息。请检查原件后刷新。")
+            return
+        if config is None:
+            return
         paths, old = config.get("paths", {}), config.get("protected", [])
         # One damaged entry must not invalidate all later protected roots.
         if not isinstance(paths, dict) or not isinstance(old, list):
@@ -131,11 +142,7 @@ class Inventory:
     def current_paths(self):
         local = locations.settings()
         if not self.policy.excluded(local):
-            try:
-                if self.policy.guard(local).is_file():
-                    self.local_paths(local)
-            except (OSError, Problem):
-                self.note(local, "bad_paths", "无法确认本机数据位置。请检查路径设置。")
+            self.local_paths(local)
 
     def collect(self):
         # Collect names first. An installation or a player later in directory

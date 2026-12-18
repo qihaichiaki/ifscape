@@ -17,7 +17,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tests.support.workspace import isolated_home, path_settings
+from tests.support.workspace import block_reads, isolated_home, path_settings
 from toolchain.sessions import sessions
 from toolchain.build.package import inventory
 from toolchain.projects.project import ROOT, read_object, scratch_dir, write_json
@@ -127,6 +127,16 @@ class SessionTests(unittest.TestCase):
         self.assertTrue(self.cli(*stop)["reused"])
         active = self.cli("list", "--active", "--project", str(self.project))["sessions"]
         self.assertEqual([row["id"] for row in active], [second["id"]])
+
+    @unittest.skipUnless(os.name == "nt", "Windows file sharing")
+    def test_reader_waits_for_the_published_session_record(self):
+        opened = self.start()["session"]
+        sid = opened["id"]
+        file = self.home / ".ifscape-sessions/web" / (sid + ".json")
+        with block_reads(file) as unlock, patch("time.sleep", side_effect=lambda _: unlock()):
+            (row,) = sessions.snapshot(instance=sid)["sessions"]
+        self.assertEqual((row["id"], row["owner"], row["revision"]), (sid, opened["owner"], 1))
+        self.assertNotIn("key", row)
 
     def test_failed_identity_check_does_not_stop_server(self):
         opened = self.start()["session"]

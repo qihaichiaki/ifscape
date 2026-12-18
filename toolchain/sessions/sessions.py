@@ -189,15 +189,7 @@ class _Instance:
         if ended:
             record.pop("key")
             record.update(state="exited", endedAt=_now(), tabs=0, remainingSeconds=None)
-        # A concurrent CLI reader can briefly hold a non-share-delete handle on Windows.
-        for attempt in range(10):
-            try:
-                locations.atomic_json(workspace.guard(self.file), record)
-                return
-            except PermissionError:
-                if attempt == 9:
-                    raise
-                time.sleep(0.01)
+        locations.atomic_json(workspace.guard(self.file), record)
 
     def control(self, raw, signature):
         record = self.record
@@ -326,7 +318,7 @@ def _send(record, op="state", **fields):
 
 
 def _load(path, policy):
-    record = read_object(policy.guard(path))
+    record = locations.read_local_json(path, guard=policy.guard)
     fields = ("path", "site", "manifest", "engineHome")
     for name in fields:
         if not Path(record[name]).is_absolute():

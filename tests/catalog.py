@@ -229,7 +229,7 @@ AREAS = {
     "tests/style.py": "integration.checks",
     "tests/support/git.py": "integration.checks performance",
     "tests/support/unit.py": "unit",
-    "tests/support/workspace.py": "cli.locations cli.hub cli.workspace cli.sessions integration.checks",
+    "tests/support/workspace.py": "cli.locations cli.hub cli.workspace cli.sessions cli.live integration.checks",
     "tests/support/feedback.py": "cli.feedback cli.locations",
     "tests/support/cli.py": (
         "cli.projects cli.locations cli.compare templates scripting tutorial audio_balance trace_coverage "
@@ -237,7 +237,7 @@ AREAS = {
     ),
     "ifscape.py": "cli templates",
     "toolchain/paths.py": "unit core templates",
-    "toolchain/workspace/": "cli.locations cli.hub cli.workspace cli.projects studio.active_paths locations",
+    "toolchain/workspace/": "cli.locations cli.hub cli.workspace cli.projects cli.sessions studio.active_paths locations",
     "apps/hub/": "cli.hub cli.workspace cli.budget cli.sessions cli.studio_export",
     "apps/cli/": "cli templates",
     "apps/studio/": "studio cli.studio_export preview",
@@ -265,6 +265,7 @@ AREAS = {
     "tests/fixtures/runtime/": "runtime_edges",
     "tests/integration/project_parity.py": "cli.paired_reports replay.tide",
     "tests/integration/replays.py": "cli.paired_reports",
+    "tests/integration/live_cycle.py": "cli.live cli.live_status",
     "tests/regression/build_identity.py": "cli.staging cli.feedback",
     "tests/regression/build_cache.py": "cli.staging performance",
     "tests/support/paired_reports.py": "cli.paired_reports replay.tide",

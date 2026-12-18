@@ -15,7 +15,7 @@ from toolchain.projects.project import Problem, Project, scratch_dir
 from toolchain.workspace.workspace import guard, guard_project, playable, policy, scan, scope
 
 from tests.performance.sdk_overlap import compare as sdk_overlap
-from tests.support.workspace import isolated_home
+from tests.support.workspace import block_reads, isolated_home, path_settings
 
 
 def put(path, value=b""):
@@ -473,6 +473,25 @@ class WorkspaceTests(unittest.TestCase):
             with self.assertRaises(Problem) as fail:
                 scan(root="\\\\?\\" + str(self.root), space=True)
             self.assertEqual(fail.exception.code, "linked_path")
+
+    @unittest.skipUnless(os.name == "nt", "Windows file sharing")
+    def test_locked_settings_never_disable_protection_when_opening_by_path(self):
+        private = game(self.root / "personal")
+        marker = self.home / ".ifscape.local.json"
+        other = install(self.root / "neighbor") / marker.name
+        for path in (marker, other):
+            with self.subTest(file=path):
+                put(marker, path_settings(self.home))
+                put(path, path_settings(path.parent, protected=[private / "scenes/slots"]))
+                with block_reads(path) as unlock, patch("time.sleep", side_effect=lambda _: unlock()):
+                    with self.assertRaises(Problem) as error:
+                        Project.load(str(private))
+                self.assertEqual(error.exception.code, "protected_path")
+                with block_reads(path), patch("time.sleep"), self.assertRaises(Problem) as error:
+                    Project.load(str(private))
+                self.assertEqual(error.exception.code, "invalid_settings")
+                put(path, path_settings(path.parent))
+                self.assertEqual(Project.load(str(private)).id, "garden")
 
     def test_damaged_location_entry_cannot_discard_other_valid_protected_roots(self):
         app = install(self.root / "old-install")

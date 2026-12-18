@@ -1,8 +1,6 @@
 """Repeat startup, recording, two-process live control and normal player exit on Windows."""
 from __future__ import annotations
 import argparse
-import ctypes
-from ctypes import wintypes
 import json
 from pathlib import Path
 import subprocess
@@ -16,6 +14,7 @@ if not __package__:
 from tests.support import host
 from tests.support.host import ROOT, require
 from tests.support.package_support import VERSION, GAMES, now
+from tests.support.workspace import block_reads
 from toolchain.sessions.live import alive
 from toolchain.projects.project import read_object, scratch_dir, write_json
 
@@ -52,20 +51,11 @@ def exercise(name, folder, temp, repeats):
 
 def delayed_request(player, release):
     """Allow rename but hold the read side of this test player's own request."""
-    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
-    kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p,
-                                   wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
-    kernel.CreateFileW.restype = wintypes.HANDLE
-    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
     token = uuid.uuid4().hex
     path = player.folder / (token + ".writing")
     claimed, response = path.with_suffix(".processing"), path.with_suffix(".response")
     write_json(path, {"steps": [{"op": "step", "frames": 1}]})
-    # GENERIC_READ, FILE_SHARE_DELETE, OPEN_EXISTING.
-    handle = kernel.CreateFileW(str(path), 0x80000000, 4, None, 3, 0, None)
-    if handle == wintypes.HANDLE(-1).value:
-        raise ctypes.WinError(ctypes.get_last_error())
-    try:
+    with block_reads(path, allow_rename=True):
         path.replace(path.with_suffix(".request"))
         deadline = time.monotonic() + 5
         while not claimed.exists() and not response.exists() and time.monotonic() < deadline:
@@ -78,8 +68,6 @@ def delayed_request(player, release):
             while not response.exists() and time.monotonic() < deadline:
                 time.sleep(.01)
             require(response.exists(), "A locked request stalled the mailbox")
-    finally:
-        kernel.CloseHandle(handle)
     return player.wait(response.name)
 
 

@@ -4,13 +4,15 @@ from __future__ import annotations
 
 from contextlib import contextmanager
 import argparse
+import errno
 import hashlib
 import os
 from pathlib import Path
 import stat
 import tempfile
+import time
 
-from toolchain.projects.project import ROOT, Problem, read_object, write_json
+from toolchain.projects.project import ROOT, Problem, parse_object, read_object, write_json
 
 SETTINGS = ".ifscape.local.json"
 PERSISTENT = ("feedback", "saves", "studio")
@@ -57,14 +59,32 @@ def linked(path):
                                                         & stat.FILE_ATTRIBUTE_REPARSE_POINT))
 
 
+def read_local_json(path: Path, *, guard) -> dict:
+    """Read one complete local snapshot. Only sharing failures warrant another open."""
+    path = guard(path)
+    raw = retry_sharing(path.read_bytes, recheck=lambda: guard(path))
+    return parse_object(raw, str(path))
+
+
+def read_settings(path: Path, *, guard) -> dict | None:
+    """Only a missing marker means no custom paths. A blocked read cannot lift protection."""
+    try:
+        return read_local_json(path, guard=guard)
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        raise Problem("invalid_settings", "Cannot read settings. Check access and retry.", file=str(path)) from exc
+
+
 def _config():
     from toolchain.workspace.workspace import guard
-    path = guard(settings())
-    if not path.exists():
+
+    path = settings()
+    doc = read_settings(path, guard=guard)
+    if doc is None:
         if not path.parent.is_dir():
             raise Problem("missing_home", "The associated engine directory is unavailable.", directory=str(path.parent))
         return {"schema": SCHEMA, "revision": 0, "paths": {}, "protected": []}
-    doc = read_object(path)
     if (doc.get("schema") != SCHEMA or type(doc.get("revision")) is not int
             or not isinstance(doc.get("paths"), dict) or set(doc["paths"]) - set(NAMES)
             or not isinstance(doc.get("protected"), list)
@@ -188,7 +208,31 @@ def lock(path):
         yield
 
 
-def atomic_json(path, doc):
+def retry_sharing(operation, *, recheck):
+    """Retry one open or rename, never its caller's edits, on brief Windows file contention."""
+    for delay in (0.02, 0.04, 0.08, None):
+        try:
+            return operation()
+        except PermissionError as exc:
+            # Windows open() can return EACCES without a native error number.
+            code = getattr(exc, "winerror", None)
+            busy = code in (5, 32) or (code is None and exc.errno == errno.EACCES)
+            if os.name != "nt" or not busy or delay is None:
+                raise
+        time.sleep(delay)
+        recheck()
+
+
+def atomic_json(path, doc, *, recheck=None):
+    def check_retry():
+        from toolchain.workspace.workspace import policy
+
+        rules = policy()
+        rules.guard(path)
+        rules.guard(pending)
+        if recheck is not None:
+            recheck()
+
     if linked(path):
         raise Problem("linked_output", "Refusing to replace a redirected file.", path=str(path))
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -196,7 +240,7 @@ def atomic_json(path, doc):
         pending = Path(f.name)
     try:
         write_json(pending, doc)
-        pending.replace(path)
+        retry_sharing(lambda: pending.replace(path), recheck=check_retry)
     finally:
         pending.unlink(missing_ok=True)
 
@@ -253,8 +297,12 @@ def change(key, value=None, *, preview=False, revision=None):
         for name in GENERATED:
             if name in changes and any(overlap(paths[name], absolute(p)) for p in protected):
                 raise Problem("protected_path", "This location is still protected as previous data.", key=name)
-        if key in ("data", *PERSISTENT, "games"):
-            _check_player_data(key, paths, changes)
+
+        def check_data():
+            if key in ("data", *PERSISTENT, "games"):
+                _check_player_data(key, paths, changes)
+
+        check_data()
         # Validate the actual destinations, including followers on set *and* reset.
         # A disconnected override that is not moving must not prevent unrelated edits.
         # Preview uses the same checks; applying probes again under the settings lock.
@@ -272,7 +320,7 @@ def change(key, value=None, *, preview=False, revision=None):
                           **first, conflicts=conflicts)
         if not preview:
             config["revision"] += 1
-            atomic_json(settings(), config)
+            atomic_json(settings(), config, recheck=check_data)
         return {**result, "revision": config["revision"], "changes": changes, "preview": preview,
                 "moved": False, "canApply": not conflicts, "conflicts": conflicts}
 

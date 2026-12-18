@@ -12,7 +12,7 @@ from toolchain.paths import DEPENDENCIES, TOOLS
 from toolchain.projects.project import ROOT, Project, Problem, scratch_dir, write_json
 from tests.support.cli import cli
 from tests.support.feedback import example
-from tests.support.workspace import isolated_home, path_settings
+from tests.support.workspace import block_reads, isolated_home, path_settings
 
 
 class Locations(unittest.TestCase):
@@ -96,6 +96,57 @@ class Locations(unittest.TestCase):
         with paths.lock(paths.home() / (paths.SETTINGS + ".lock")):
             with self.assertRaisesRegex(Problem, "Another process"):
                 paths.change("studio", self.root / "parallel")
+
+    @unittest.skipUnless(os.name == "nt", "Windows file sharing")
+    def test_settings_retry_replaces_once_after_reader_closes(self):
+        target = self.root / "saves"
+        with paths.settings().open("rb") as reader, patch("time.sleep", side_effect=lambda _: reader.close()) as wait:
+            result = paths.change("saves", target, revision=0)
+        self.assertTrue(wait.called)
+        self.assertEqual(result["revision"], 1)
+        self.assertEqual(paths.location("saves"), target)
+        self.assertFalse(list(self.home.glob("tmp*")))
+
+    @unittest.skipUnless(os.name == "nt", "Windows file sharing")
+    def test_settings_retry_stops_if_destination_becomes_a_project(self):
+        target = self.folder / "scenes/slots"
+
+        def create_project(_):
+            reader.close()
+            write_json(self.folder / "game.json", {"id": "late"})
+
+        with paths.settings().open("rb") as reader, patch("time.sleep", side_effect=create_project):
+            with self.assertRaises(Problem) as error:
+                paths.change("saves", target, revision=0)
+        self.assertEqual(error.exception.code, "overlap")
+        self.assertFalse(target.exists())
+        self.assertEqual(paths.settings().read_bytes(), self.initial)
+        self.assertFalse(list(self.home.glob("tmp*")))
+
+    @unittest.skipUnless(os.name == "nt", "Windows file sharing")
+    def test_settings_retry_is_bounded_and_retains_original_on_failure(self):
+        with paths.settings().open("rb"), patch("time.sleep") as wait, self.assertRaises(PermissionError):
+            paths.change("saves", self.root / "locked", revision=0)
+        self.assertEqual(wait.call_count, 3)
+        self.assertEqual(paths.settings().read_bytes(), self.initial)
+        self.assertFalse(list(self.home.glob("tmp*")))
+
+    @unittest.skipUnless(os.name == "nt", "Windows file sharing")
+    def test_settings_read_retries_sharing_without_falling_back_to_defaults(self):
+        with block_reads(paths.settings()) as unlock, patch("time.sleep", side_effect=lambda _: unlock()) as wait:
+            self.assertEqual(paths.location("games"), self.home / "games")
+        self.assertTrue(wait.called)
+        with block_reads(paths.settings()), patch("time.sleep") as wait, self.assertRaises(Problem) as error:
+            paths.change("saves", self.root / "blocked")
+        self.assertEqual((error.exception.code, wait.call_count), ("invalid_settings", 3))
+        self.assertEqual(paths.settings().read_bytes(), self.initial)
+
+    def test_corrupt_settings_are_reported_without_retry(self):
+        paths.settings().write_bytes(b"{")
+        with patch("time.sleep", side_effect=AssertionError), self.assertRaises(Problem) as error:
+            paths.location("games")
+        self.assertEqual(error.exception.code, "invalid_json")
+        self.assertEqual(paths.settings().read_bytes(), b"{")
 
     def test_data_root_checks_all_followers_and_rechecks_on_apply(self):
         previous = self.root / "原 数据"
