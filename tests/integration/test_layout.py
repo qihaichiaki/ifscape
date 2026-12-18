@@ -66,13 +66,29 @@ class LayoutTests(unittest.TestCase):
                     self.assertIn(target.relative_to(ROOT), entries, f"Missing {target}")
 
     def test_release_commands_exist(self):
-        from tests.e2e.release_batch import commands
+        from tests.e2e.release_batch import WORK_NAMES, commands
+
         # Only construct the command list. No release or external game is required.
-        options = SimpleNamespace(work=ROOT, dest=ROOT, reports=ROOT, jobs=1, kit=ROOT, review=ROOT,
-                                  previous=ROOT, studio_previous=ROOT, old=ROOT, iteration=ROOT,
-                                  seconds=1200, interval=60, desktop=False)
+        options = SimpleNamespace(
+            work=ROOT / "batch",
+            dest=ROOT,
+            reports=ROOT,
+            jobs=1,
+            kit=ROOT,
+            review=ROOT,
+            previous=ROOT,
+            studio_previous=ROOT,
+            old=ROOT,
+            iteration=ROOT,
+            seconds=1200,
+            interval=60,
+            desktop=False,
+        )
         for step, args in commands(options, "0" * 40).items():
             with self.subTest(step=step):
+                for arg in args:
+                    if isinstance(arg, Path) and arg.is_relative_to(options.work):
+                        self.assertIn(arg.relative_to(options.work).parts[0], WORK_NAMES)
                 if args[0] == "-m" and args[1] != "unittest":
                     continue
                 target = args[args.index("-s") + 1] if args[0] == "-m" else args[0]

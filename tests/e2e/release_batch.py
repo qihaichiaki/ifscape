@@ -20,7 +20,7 @@ from tests.performance import iteration_report
 from toolchain.build.package import inventory
 from toolchain.build.identity import fingerprint, identify
 from toolchain.workspace.locations import overlap
-from toolchain.projects.project import Project, VERSION, read_object, write_json
+from toolchain.projects.project import Problem, Project, VERSION, read_object, write_json
 from scripts.evidence import LEGACY
 from scripts.studio_evidence import CONTROL_CAPTURES, DEV, PLAYERS_030, STEPS, TESTS, check_controls, register_captures
 
@@ -120,15 +120,38 @@ def commands(args, revision):
     }
 
 
+# Keep legacy <work>/dist layouts usable while protecting every step's own directory.
+WORK_NAMES = {
+    "batch.json",
+    "local",
+    "logs",
+    "temp",
+    "games",
+    "hosts",
+    "build",
+    "editing",
+    "handoff",
+    "identity",
+    "interval",
+    "layouts",
+    "playgrounds",
+    "progress",
+    "proposals",
+    "render",
+    "runtime",
+    "script",
+    "seek",
+    "templates",
+}
+
+
 def check_locations(args):
     """Validate resolved paths even for --list, without creating a batch."""
     job, dest, reports = args.work, args.dest, args.reports
     require(not overlap(job, ROOT) and not overlap(dest, ROOT), "Choose --work and --dest outside the repository")
-    # Existing batches may publish into a dedicated child such as <work>/dist.
-    reserved = ("games", "hosts", "build", "local", "temp", "logs", "batch.json")
     require(
-        not job.is_relative_to(dest) and not any(dest.is_relative_to(job / name) for name in reserved),
-        "Keep --dest separate from the batch inputs, builds and test hosts",
+        not job.is_relative_to(dest) and not any(dest.is_relative_to(job / name) for name in WORK_NAMES),
+        "Keep --dest separate from batch inputs and step output directories",
     )
     require(not overlap(job, reports) and not overlap(dest, reports), "Keep --reports separate from --work and --dest")
     require(
@@ -139,6 +162,17 @@ def check_locations(args):
         for source in (args.project, args.ash, args.ash_old, args.review, args.old, args.previous, args.studio_previous,
                        args.iteration, args.kit, ROOT/"dist", ROOT/".local/reviews"):
             require(not overlap(source, target), f"Output overlaps an existing source or delivery: {target}")
+
+
+def check_projects(sources):
+    """Match the requirements of integration/compatibility.py and Studio's sessions test."""
+    project = Project.load(str(sources["lumenrelay"]))
+    require(project.id == "lumenrelay", "Use the LumenRelay project for --project")
+    current, previous = (Project.load(str(sources[key])) for key in ("ash", "ashold"))
+    require(
+        current.id == previous.id and current.copy_id != previous.copy_id,
+        "Use two distinct copies of the same game ID for --ash and --ash-old",
+    )
 
 
 def check_inputs(args, sources):
@@ -171,6 +205,7 @@ def check_inputs(args, sources):
             files.extend(directory / (stem + suffix) for suffix in (".zip", ".manifest.json"))
     missing = [str(path) for path in files if not path.is_file()]
     require(not missing, "Missing release inputs:\n" + "\n".join(missing))
+    check_projects(sources)
 
 
 def prepare(args, revision, *, check_only=False, full=True):
@@ -257,7 +292,7 @@ def main():
         return
     if args.check:
         prepare(args, revision, check_only=True)
-        print("Batch paths and input locations checked. Package integrity is verified during the run.")
+        print("Batch paths, project IDs and input locations checked. Package integrity is verified during the run.")
         return
 
     def check_source():
@@ -311,5 +346,5 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (AssertionError, OSError, ValueError) as error:
+    except (AssertionError, OSError, Problem, ValueError) as error:
         sys.exit(str(error))
