@@ -99,7 +99,8 @@ def evaluate(args):
         matches = list(find(catalog, args.find))
         if not args.json:
             for row in matches:
-                print(", ".join(row["checks"]) or "-", row["source"], row["about"])
+                location = row["source"] + (f":{row['line']}" if row["line"] else "")
+                print(", ".join(row["checks"]) or "-", location, row["about"])
                 for case in row["cases"]:
                     print("  ", case)
         return {"ok": True, "matches": matches}
@@ -159,7 +160,9 @@ def main():
     parser.add_argument("checks", nargs="*", help="check IDs or unit groups, e.g. cli.locations studio core")
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--list", action="store_true", help="show checks and requirements without writing")
-    mode.add_argument("--find", metavar="TEXT", help="search titles, file names and case names without running")
+    mode.add_argument(
+        "--find", metavar="TEXT", help="search source text, file names, check IDs and cases without running"
+    )
     scope = parser.add_mutually_exclusive_group()
     scope.add_argument("--for", dest="files", nargs="+", metavar="PATH", help="select fast checks by changed path")
     scope.add_argument("--changed", nargs="?", const="HEAD", metavar="REF", help="select by Git diff, default HEAD")

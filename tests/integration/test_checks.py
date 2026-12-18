@@ -91,6 +91,16 @@ class DeveloperChecks(unittest.TestCase):
         self.assertFalse(self.command("no-such-task", status=2)["ok"])
         self.assertFalse(self.command("--jobs", "0", status=2)["ok"])
 
+    def test_find_locates_assertions_in_native_python_and_replay_sources(self):
+        hits = {hit["source"]: hit for hit in self.command("--find", "jump")["matches"]}
+        self.assertIn("platformTests", hits["engine/tests/core_tests.cpp"]["cases"])
+        self.assertIn("ClipTests.test_fail_before_render", hits["tests/cli/test_replay_preview.py"]["cases"])
+        self.assertEqual(hits["templates/platformer/tests/last.json"]["checks"], ["replay.platformer"])
+        for source, row in hits.items():
+            if row["line"]:
+                content = (ROOT / source).read_text(encoding="utf-8-sig").splitlines()
+                self.assertIn("jump", content[row["line"] - 1].casefold())
+
     def test_replay_checks_cover_bundled_suites_without_scanning_personal_games(self):
         names = {name for name in self.catalog if name.startswith("replay.")}
         self.assertLessEqual({"replay.tide", "replay.lua", "replay.basic3d", "replay.runtime"}, names)

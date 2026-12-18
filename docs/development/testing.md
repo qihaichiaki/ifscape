@@ -9,7 +9,7 @@
 改引擎时，从仓库根目录运行 `python -B -m tests`。这个入口自动准备独立目录，**不需要**预先设置 `$job`。只想查找时，用标准 Python 即可。改某一款游戏时，用下文的 [`ifscape.py test`](#改一个游戏时)。
 
 ```powershell
-python -B -m tests --find audio
+python -B -m tests --find jump
 python -B -m tests --find feathers
 python -B -m tests --list --for toolchain/workspace/locations.py
 python -B -m tests --changed
@@ -19,7 +19,7 @@ python -B -m tests
 
 | 场景 | 行为 |
 | --- | --- |
-| 找同类检查 | `--find TEXT` 搜索路径、说明、Python 用例名和 C++ 测试函数，也列出单独脚本、辅助工具和游戏回放。左列是可运行的 ID。`-` 表示按文件自己的用法执行或引用。 |
+| 找同类检查 | `--find TEXT` 搜索路径、ID、说明和正文，包括脚本、辅助工具和回放中的断言。结果标出首个命中行、相关 Python 用例或 C++ 测试函数，JSON 中的 `line` 从 1 起算。左列是可运行的 ID。`-` 表示按文件自己的用法执行或引用。 |
 | 先看计划 | `--list` 显示 ID、环境和源文件。结合 `--for 路径…` 或 `--changed [提交]` 查看这次会跑哪些检查。查找和列计划都不会创建报告、编译或启动玩家。 |
 | 按改动验证 | `--changed` 默认比较 HEAD 和当前工作树，包括暂存、未暂存、移除和未跟踪文件。提交后可传上一个提交。无 Git 时用 `--for`。匹配项取并集，附带结构检查。遇到未映射路径或没有差异时，回到全套 Python 测试。 |
 | 指定范围 | 直接传一个或多个 ID。也可以传 `cli`、`studio`、`integration`、`e2e`、`performance` 选择该目录的 Python 单测。`unit` 或省略所有参数运行全套单测。 |

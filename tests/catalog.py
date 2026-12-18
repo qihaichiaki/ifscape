@@ -138,6 +138,37 @@ def all_checks(work, reports, jobs, base):
         yield Check(name, script, "web" if name == "preview" else "both", args)
 
 
+def search_source(path, query):
+    text = path.read_text(encoding="utf-8-sig", errors="replace")
+    lines = {number for number, line in enumerate(text.splitlines(), 1) if query in line.casefold()}
+    cases = []
+    about = ""
+    if path.suffix == ".py":
+        try:
+            tree = ast.parse(text, filename=str(path))
+        except SyntaxError:
+            # During edits even an incomplete module should be findable by path or content.
+            tree = ast.Module(body=[], type_ignores=[])
+        about = (ast.get_docstring(tree) or "").partition("\n")[0]
+        for cls in tree.body:
+            if not isinstance(cls, ast.ClassDef):
+                continue
+            for method in cls.body:
+                if not isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)) or not method.name.startswith(
+                    "test_"
+                ):
+                    continue
+                name = f"{cls.name}.{method.name}"
+                if query in name.casefold() or not lines.isdisjoint(range(method.lineno, method.end_lineno + 1)):
+                    cases.append(name)
+    elif path.suffix == ".cpp":
+        # The core test functions have a closing brace in the first column.
+        for block in re.finditer(r"^void (\w+Tests)\(.*?^}", text, re.MULTILINE | re.DOTALL):
+            if query in block[0].casefold():
+                cases.append(block[1])
+    return about, cases, min(lines, default=None)
+
+
 def find(catalog, query):
     """Search existing checks, standalone scripts, helpers and replays without importing them."""
     sources = {"engine/tests/core_tests.cpp": ["core"]}
@@ -169,26 +200,9 @@ def find(catalog, query):
         if not source_file(path):
             # Keep the rest searchable during moves. integration.checks flags stale entries.
             continue
-        about, cases = "", []
-        if path.suffix == ".py":
-            try:
-                tree = ast.parse(path.read_bytes(), filename=source)
-            except SyntaxError:
-                # During edits even an incomplete module should be findable by path.
-                tree = ast.Module(body=[], type_ignores=[])
-            about = ast.get_docstring(tree) or ""
-            cases = [
-                f"{cls.name}.{method.name}"
-                for cls in tree.body
-                if isinstance(cls, ast.ClassDef)
-                for method in cls.body
-                if isinstance(method, (ast.FunctionDef, ast.AsyncFunctionDef)) and method.name.startswith("test_")
-            ]
-        elif path.suffix == ".cpp":
-            cases = re.findall(r"^void (\w+Tests)\(", path.read_text(encoding="utf-8"), re.MULTILINE)
-        matched = [case for case in cases if query in case.casefold()]
-        if matched or any(query in value.casefold() for value in (source, about, *names)):
-            yield {"source": source, "checks": names, "about": about.partition("\n")[0], "cases": matched}
+        about, cases, line = search_source(path, query)
+        if line or cases or any(query in value.casefold() for value in (source, about, *names)):
+            yield {"source": source, "checks": names, "about": about, "cases": cases, "line": line}
 
 
 # Prefixes give review hints, not a dependency graph. Include all matching rules.
@@ -244,6 +258,7 @@ AREAS = {
     "tests/regression/audio_balance.py": "cli.mix_audio cli.replay_preview",
     "tests/performance/": "performance",
     "tests/compatibility/upgrade_studio.py": "cli.upgrade_studio_evidence e2e.release_batch",
+    "tests/e2e/offline.py": "integration.checks cli.studio_export cli.distribution e2e.release_batch",
     "tests/e2e/retail.py": "cli.vale_route cli.distribution",
     "tests/e2e/release_batch.py": "e2e.release_batch cli.distribution cli.evidence cli.studio_evidence",
     "scripts/": "cli.distribution cli.evidence cli.studio_export cli.studio_evidence cli.upgrade_studio_evidence",
