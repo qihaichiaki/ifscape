@@ -1,11 +1,9 @@
 """Local Studio contract tests. Every write goes into a disposable copy."""
 import math
-import os
 from pathlib import Path
 import shutil
 import stat
 import sys
-import tempfile
 import unittest
 from unittest import mock
 
@@ -16,17 +14,13 @@ from apps.studio.document import Document
 from apps.studio.session import Session
 from apps.studio.transforms import world_fields
 from apps.studio import writeback
-from toolchain.projects.project import Project, Problem, read_object, scratch_dir, write_json
+from apps.studio.tests.environment import studio_home
+from toolchain.projects.project import Project, Problem, read_object, write_json
 
 
 class Documents(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(dir=scratch_dir())
-        self.addCleanup(temp.cleanup)
-        self.home = Path(temp.name)
-        env = mock.patch.dict(os.environ, IFSCAPE_HOME=str(self.home))
-        env.start()
-        self.addCleanup(env.stop)
+        self.home = studio_home(self)
         self.root = self.home / "云笺 工作副本"
         shutil.copytree(ROOT / "examples/skyway", self.root)
         self.project = Project.load(str(self.root))

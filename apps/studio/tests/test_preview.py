@@ -1,8 +1,6 @@
 """Preview controls are local preferences. A missing first page must not leak the server."""
-import os
 from pathlib import Path
 import sys
-import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest import mock
@@ -11,17 +9,16 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from apps.studio.session import Session
 from apps.studio.service import FIRST_PAGE_SECONDS, StudioServer
+from apps.studio.tests.environment import example, studio_home
 from toolchain.workspace import locations
-from toolchain.projects.project import Project, Problem, read_object, scratch_dir
+from toolchain.projects.project import Problem, read_object
 
 
 class Preview(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir=scratch_dir())
-        self.addCleanup(tmp.cleanup)
-        self.enterContext(mock.patch.dict(os.environ, IFSCAPE_HOME=tmp.name))
-        self.session = Session(Project.load("skyway"))
-        self.path = Path(tmp.name) / "userdata/studio/preview.json"
+        home = studio_home(self)
+        self.session = Session(example("skyway"))
+        self.path = home / "userdata/studio/preview.json"
 
     def op(self, op, actor="ui", **args):
         s = self.session
@@ -34,7 +31,7 @@ class Preview(unittest.TestCase):
         self.assertEqual(before["preview"], {"v": 1, "revision": 0, "limit": 0, "compact": False})
         saved = self.op("preview.save", limit=30, compact=True, revision=0)
         self.assertEqual(self.session.state(True), {**before, "preview": saved})
-        self.assertEqual(Session(Project.load("tidal")).state()["preview"], saved)
+        self.assertEqual(Session(example("tidal")).state()["preview"], saved)
         self.assertEqual(self.op("preview.get", "cli"), saved)
         self.assertEqual(read_object(self.path), saved)
         self.assertFalse(self.session.preferences.exists())
@@ -48,7 +45,7 @@ class Preview(unittest.TestCase):
         locations.change("studio", self.path.parents[2] / "下次重启")
         self.op("preview.save", limit=24, revision=1, compact=False)
         self.assertEqual(read_object(self.path)["limit"], 24)
-        self.assertEqual(Session(Project.load("skyway")).state()["preview"]["limit"], 0)
+        self.assertEqual(Session(example("skyway")).state()["preview"]["limit"], 0)
 
     def test_recover_and_validate(self):
         self.path.parent.mkdir(parents=True)

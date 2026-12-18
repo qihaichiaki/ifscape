@@ -12,6 +12,7 @@ from scripts.evidence import (HOST_PROGRAMS_030, IDENTITIES_030, PLATFORMS, STUD
                             STUDIO_SUMS_030, TRACES_030, check_legacy, check_trace_matrix, require)
 
 GAMES = {"tide", "vale", "lumenrelay", "skyway", "tidal"}
+PLAYERS_030 = ("tide-windows", "tide-web", "skyway-dev-windows")
 TESTS = {f"{game}-{host}" for game in GAMES for host in PLATFORMS}
 DEV = {f"{game}-dev-{host}" for game in ("skyway", "tidal") for host in PLATFORMS}
 BUNDLES = {f"Ifscape-v{VERSION}-{host.capitalize()}" for host in PLATFORMS}
@@ -95,9 +96,25 @@ def check_controls(base, projects, revision):
     require(bindings["reopened"] == {"fly": "KeyB", "fly.forward": "KeyI", "tool:move": "Digit1", "look": "Mouse1"}
             and all(bindings[key] for key in ("rightDragIgnored", "legacyOptIn", "restored", "conflicts")),
             "Missing shortcut conflict, reset or reopen evidence")
-    require(paths["previewConflicts"] == 3 and paths["sessions"] == paths["oldNotes"] == 2 and paths["newNotes"] == 1
-            and all(paths[key] for key in ("rechecked", "draftRetained", "queuedLayout", "privateHidden",
-                                            "overrides", "restored", "staleIgnored")), "Location switching incomplete")
+    require(
+        paths["previewConflicts"] == 3
+        and paths["sessions"] == paths["oldNotes"] == 2
+        and paths["newNotes"] == 1
+        and paths.get("previousProjectProtected") is True
+        and all(
+            paths[key]
+            for key in (
+                "rechecked",
+                "draftRetained",
+                "queuedLayout",
+                "privateHidden",
+                "overrides",
+                "restored",
+                "staleIgnored",
+            )
+        ),
+        "Location switching incomplete",
+    )
 
 
 def check_upgrade(report, hosts, players):
@@ -125,8 +142,7 @@ def check_upgrade(report, hosts, players):
                 and after["identity"] == players[stem]["identity"], "Wrong rebuilt host: " + stem)
     reference = {k: (old[k]["sha256"], *v) for k, v in TRACES_030.items()}
     check_trace_matrix(report, hosts, "0.3.0", reference, ordinary=0)
-    require(report["players"].keys() == {"tide-windows", "tide-web", "skyway-dev-windows"},
-            "Missing upgrade player")
+    require(report["players"].keys() == set(PLAYERS_030), "Missing upgrade player")
     for stem, row in report["players"].items():
         previous, current = row["previous"], row["current"]
         require(previous["sha256"] == sums[stem+".zip"] and current["sha256"] == players[stem]["sha256"]

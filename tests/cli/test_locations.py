@@ -1,9 +1,6 @@
 """Exercise isolated machine settings, immutable history and output ownership."""
-import json
 import os
 from pathlib import Path
-import subprocess
-import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -13,7 +10,9 @@ from toolchain.inspection import feedback
 from toolchain.build.identity import identify
 from toolchain.paths import DEPENDENCIES, TOOLS
 from toolchain.projects.project import ROOT, Project, Problem, scratch_dir, write_json
-from test_feedback import example
+from tests.support.cli import cli
+from tests.support.feedback import example
+from tests.support.workspace import isolated_home, path_settings
 
 
 class Locations(unittest.TestCase):
@@ -22,24 +21,27 @@ class Locations(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.home = self.root / "若境 home"
-        self.home.mkdir()
+        self.initial = isolated_home(self.home)
         env = patch.dict(os.environ, IFSCAPE_HOME=str(self.home), TMPDIR=str(self.root / "tmp"))
         env.start()
         self.addCleanup(env.stop)
+        os.environ.pop("IFSCAPE_HUB_CONFIG", None)
         self.folder = self.root / "工作 副本"
         self.folder.mkdir()
 
     def cli(self, *args, ok=True):
-        proc = subprocess.run([sys.executable, "-B", str(ROOT / "ifscape.py"), *map(str, args), "--json"],
-                              cwd=self.folder, capture_output=True, encoding="utf-8", timeout=20)
-        self.assertEqual(proc.returncode == 0, ok, proc.stdout[-500:] + proc.stderr[-500:])
-        result = json.loads(proc.stdout)
-        self.assertEqual(result["ok"], ok)
-        return result
+        return cli(*args, cwd=self.folder, expected=0 if ok else 1, timeout=20)
+
+    def test_isolated_home_never_replaces_existing_settings(self):
+        self.assertEqual(paths.location("games"), self.home / "games")
+        self.assertEqual(list(paths.location("games").iterdir()), [])
+        with self.assertRaises(FileExistsError):
+            isolated_home(self.home)
+        self.assertEqual(paths.settings().read_bytes(), self.initial)
 
     def test_launch_defaults_effects_and_restart(self):
         first = self.cli("paths")
-        self.assertFalse(paths.settings().exists())
+        self.assertEqual(paths.settings().read_bytes(), self.initial)
         self.assertEqual(set(first["paths"]), set(paths.NAMES))
         self.assertEqual(TOOLS, ROOT / ".local/tools")
         self.assertEqual(DEPENDENCIES, ROOT / ".local/dependencies")
@@ -51,7 +53,7 @@ class Locations(unittest.TestCase):
             self.assertEqual(Path(first["paths"][key]["path"]), self.home / "userdata" / key)
         folder = self.root / "我的 意见"
         preview = self.cli("paths", "set", "feedback", folder, "--preview")
-        self.assertFalse(paths.settings().exists())
+        self.assertEqual(paths.settings().read_bytes(), self.initial)
         self.assertEqual(list(preview["changes"]), ["feedback"])
         self.cli("paths", "set", "feedback", folder, "--revision", 0)
         self.assertEqual(self.cli("paths", "reset", "feedback", "--revision", 0, ok=False)["error"]["code"],
@@ -84,7 +86,7 @@ class Locations(unittest.TestCase):
         with patch("tempfile.TemporaryFile", side_effect=PermissionError("read only")):
             with self.assertRaises(Problem):
                 paths.change("feedback", self.root / "denied")
-        self.assertFalse(paths.settings().exists())
+        self.assertEqual(paths.settings().read_bytes(), self.initial)
         paths.change("reports", self.root / "report")
         saved = paths.settings().read_bytes()
         with patch.object(Path, "replace", side_effect=OSError("offline")):
@@ -176,6 +178,76 @@ class Locations(unittest.TestCase):
         paths.change("games", self.folder)
         self.cli("new", "aquarium")
         self.assertEqual(Project.load("aquarium").path, self.folder / "aquarium")
+
+    def test_switching_libraries_keeps_the_previous_project_openable(self):
+        self.cli("hub", "set-library", self.folder, "--revision", 0)
+        game = self.cli("hub", "create", "旧工程")
+        root = Path(game["path"])
+        self.cli("hub", "set-library", self.root / "新库", "--revision", 1)
+        before = paths.settings().read_bytes()
+        dest = root / "scenes/slots"
+        for options in (("--preview",), ()):
+            error = self.cli("paths", "set", "saves", dest, "--revision", 2, *options, ok=False)["error"]
+            self.assertEqual((error["code"], error["key"]), ("overlap", "saves"))
+            self.assertEqual(paths.settings().read_bytes(), before)
+            self.assertFalse(dest.exists())
+        self.assertEqual(self.cli("hub", "remember", root)["copy"], game["copy"])
+        self.cli("validate", root)
+        self.cli("paths", "set", "saves", root.with_name("旧工程存档"), "--revision", 2)
+        self.assertEqual(Project.load(str(root)).copy_id, game["copy"])
+
+    def test_unlisted_projects_are_checked_before_probing_data_destinations(self):
+        game = self.root / "独立工程"
+        write_json(game / "game.json", {"id": "outside"})
+        (game / "assets").mkdir()
+        for key, target in (
+            ("data", game),
+            ("saves", game / "assets"),
+            ("feedback", game / "notes/new"),
+            ("studio", game / "src/other"),
+        ):
+            with self.subTest(key=key), patch.object(paths, "_probe", side_effect=AssertionError):
+                with self.assertRaises(Problem) as error:
+                    paths.change(key, target)
+                self.assertEqual(error.exception.code, "overlap")
+        self.assertEqual(paths.settings().read_bytes(), self.initial)
+
+    def test_data_switch_rechecks_followers_for_new_projects(self):
+        target = self.root / "new"
+        self.assertTrue(paths.change("data", target, preview=True)["canApply"])
+        game = target / "studio"
+        write_json(game / "game.json", {"id": "new_game"})
+        with self.assertRaises(Problem) as error:
+            paths.change("data", target)
+        self.assertEqual((error.exception.code, error.exception.details["key"]), ("overlap", "studio"))
+        self.assertEqual(paths.settings().read_bytes(), self.initial)
+        self.assertEqual(Project.load(str(game)).id, "new_game")
+
+    @unittest.skipUnless(os.name == "nt", "Windows directory junctions and extended paths")
+    def test_aliases_do_not_bypass_project_data_checks(self):
+        import _winapi
+
+        game = self.root / "game"
+        write_json(game / "game.json", {"id": "sample"})
+        (game / "scenes").mkdir()
+        alias = self.root / "shortcut"
+        _winapi.CreateJunction(str(game / "scenes"), str(alias))
+        self.addCleanup(os.rmdir, alias)
+        for path in (alias / "slots", "\\\\?\\" + str(game / "scenes/slots")):
+            with self.subTest(path=path), self.assertRaises(Problem) as error:
+                paths.change("saves", path)
+            self.assertEqual(error.exception.code, "overlap")
+        self.assertEqual(paths.settings().read_bytes(), self.initial)
+
+    def test_reset_out_of_a_legacy_project_keeps_the_history_protected(self):
+        game = self.root / "legacy"
+        write_json(game / "game.json", {"id": "old"})
+        old = game / "assets/private"
+        write_json(paths.settings(), path_settings(self.home, 3, saves=old))
+        self.assertEqual(paths.change("saves", revision=3)["revision"], 4)
+        with self.assertRaises(Problem) as error:
+            Project.load(str(game))
+        self.assertEqual(error.exception.code, "protected_path")
 
     def test_simulated_legacy_copy_conflicts_and_retry(self):
         old, new = self.root / "旧", self.root / "新"

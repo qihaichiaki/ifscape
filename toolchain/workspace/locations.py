@@ -201,6 +201,22 @@ def atomic_json(path, doc):
         pending.unlink(missing_ok=True)
 
 
+def _check_player_data(key, paths, changes):
+    from toolchain.workspace.workspace import policy
+
+    rules = policy()
+    for name in ("data", *PERSISTENT):
+        path = paths[name]
+        if overlap(path, paths["games"]) or overlap(path, ROOT / "examples"):
+            raise Problem("overlap", "Do not place player data in game projects.", key=name)
+        if name != key and name not in changes:
+            continue
+        # Old libraries and unlisted projects have no central registry. Inspect
+        # only the destination and its ancestors, without reading a descriptor.
+        if any(rules.guard(folder / "game.json").is_file() for folder in (path, *path.parents)):
+            raise Problem("overlap", "Choose a data directory outside the game project.", key=name)
+
+
 def change(key, value=None, *, preview=False, revision=None):
     if key not in NAMES:
         raise Problem("unknown_path", "Unknown path setting.", key=key)
@@ -237,10 +253,8 @@ def change(key, value=None, *, preview=False, revision=None):
         for name in GENERATED:
             if name in changes and any(overlap(paths[name], absolute(p)) for p in protected):
                 raise Problem("protected_path", "This location is still protected as previous data.", key=name)
-        if "data" in changes or key in (*PERSISTENT, "games"):
-            for name in ("data", *PERSISTENT):
-                if overlap(paths[name], paths["games"]) or overlap(paths[name], ROOT / "examples"):
-                    raise Problem("overlap", "Do not place player data in game projects.", key=name)
+        if key in ("data", *PERSISTENT, "games"):
+            _check_player_data(key, paths, changes)
         # Validate the actual destinations, including followers on set *and* reset.
         # A disconnected override that is not moving must not prevent unrelated edits.
         # Preview uses the same checks; applying probes again under the settings lock.

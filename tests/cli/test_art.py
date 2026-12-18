@@ -120,7 +120,7 @@ class ImportTests(unittest.TestCase):
         self.assertFalse(out.exists())
 
     def test_in_progress_or_failed_build_cannot_be_reused(self):
-        project = Project.load("vale")
+        project = Project.load(str(ROOT / "examples/vale"))
         target = self.directory / "build"
         write_json(target / ".ifscape-source.json", {"project": str(project.path),
                                                      "platform": "web", "id": project.id})

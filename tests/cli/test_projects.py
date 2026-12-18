@@ -7,13 +7,14 @@ import json
 import os
 from pathlib import Path
 import struct
-import subprocess
-import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
 from apps.cli.app import parser
+from tests.support.cli import cli
+from tests.support.workspace import isolated_home, path_settings
+from toolchain.workspace import locations
 from toolchain.projects.project import ROOT, Problem, Project, check_id, new_project, read_object, scratch_dir, write_json
 from toolchain.inspection.replay import compose, lookup, needs_render, validate_replay
 from toolchain.projects.validate import merge, validate
@@ -30,13 +31,7 @@ class ProjectTests(unittest.TestCase):
         self.scene = self.source / "scenes" / "main.json"
 
     def cli(self, *args, expected=0, stdin=None):
-        result = subprocess.run(
-            [sys.executable, str(ROOT / "ifscape.py"), "--json", *map(str, args)],
-            cwd=self.temp, capture_output=True, encoding="utf-8", input=stdin,
-        )
-        self.assertEqual(expected, result.returncode, result.stdout + result.stderr)
-        self.assertEqual(1, len(result.stdout.splitlines()))
-        return json.loads(result.stdout)
+        return cli(*args, cwd=self.temp, expected=expected, stdin=stdin, timeout=30)
 
     def test_new_project_and_unicode_paths(self):
         self.assertEqual('星夜 "航行"', self.game.game["title"])
@@ -60,6 +55,73 @@ class ProjectTests(unittest.TestCase):
         before = (self.source / "game.json").read_bytes()
         self.assertEqual("exists", self.cli("new", self.source, "--id", "other", expected=1)["error"]["code"])
         self.assertEqual(before, (self.source / "game.json").read_bytes())
+
+    @unittest.skipUnless(os.name == "nt", "Windows directory sharing")
+    def test_locked_new_project_is_published_once_and_never_overwrites_a_competitor(self):
+        rename = Path.rename
+        for competing in (False, True):
+            dest = self.temp / ("occupied" if competing else "free")
+            attempts = []
+
+            def publish(pending, target):
+                attempts.append(pending)
+                if len(attempts) == 1:
+                    # A reader of a newly created file blocks renaming its parent on Windows.
+                    with (pending / "game.json").open("rb"):
+                        return rename(pending, target)
+                if competing:
+                    target.mkdir()
+                    (target / "mine").write_bytes(b"keep")
+                return rename(pending, target)
+
+            with self.subTest(competing=competing), patch.object(Path, "rename", publish):
+                if competing:
+                    with self.assertRaises(Problem) as error:
+                        new_project(str(dest), "lua", "demo", None)
+                    self.assertEqual(error.exception.code, "exists")
+                    self.assertEqual((dest / "mine").read_bytes(), b"keep")
+                    self.assertFalse((dest / "game.json").exists())
+                else:
+                    new_project(str(dest), "lua", "demo", None)
+                    self.assertEqual(Project.load(str(dest)).id, "demo")
+                self.assertGreaterEqual(len(attempts), 2)
+                self.assertEqual(len(set(attempts)), 1)
+                self.assertFalse(list(self.temp.glob(".ifscape-new-*")))
+
+    @unittest.skipUnless(os.name == "nt", "Windows directory sharing")
+    def test_persistent_lock_is_reported_and_leaves_no_partial_project(self):
+        dest = self.temp / "locked"
+        denied = PermissionError("locked")
+        denied.winerror = 32
+        with patch.object(Path, "rename", side_effect=denied) as rename, patch("time.sleep") as wait:
+            with self.assertRaises(Problem) as caught:
+                new_project(str(dest), "lua", "demo", None)
+        self.assertEqual(caught.exception.code, "create_failed")
+        self.assertEqual((rename.call_count, wait.call_count), (4, 3))
+        self.assertFalse(dest.exists())
+        self.assertFalse(list(self.temp.glob(".ifscape-new-*")))
+
+    @unittest.skipUnless(os.name == "nt", "Windows directory sharing")
+    def test_retry_respects_newly_protected_data(self):
+        home = self.temp / "test-home"
+        dest = self.temp / "occupied"
+        isolated_home(home)
+        locked = PermissionError("locked")
+        locked.winerror = 5
+
+        def protect_while_waiting(_):
+            write_json(home / locations.SETTINGS, path_settings(home, 1, saves=dest / "scenes/slots"))
+
+        with (
+            patch.dict(os.environ, IFSCAPE_HOME=str(home)),
+            patch.object(Path, "rename", side_effect=locked) as rename,
+            patch("time.sleep", side_effect=protect_while_waiting),
+        ):
+            with self.assertRaises(Problem) as caught:
+                new_project(str(dest), "lua", "demo", None)
+        self.assertEqual(caught.exception.code, "protected_path")
+        self.assertEqual(rename.call_count, 1)
+        self.assertFalse(dest.exists())
 
     def test_short_id_cannot_silently_select_a_bundled_example(self):
         example = ROOT / "examples/skyway"

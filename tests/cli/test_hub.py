@@ -9,6 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from apps.cli import hub
+from tests.support.workspace import isolated_home
 from toolchain.workspace import installation, locations, recent
 from toolchain.build.package import sha256
 from apps.cli.app import parser
@@ -23,7 +24,7 @@ class HubTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         root = Path(temp.name)
         self.home = root / "install"
-        self.home.mkdir()
+        isolated_home(self.home)
         self.root = root / "work"
         self.library = self.root / "Projects"
         self.library.mkdir(parents=True)
@@ -52,8 +53,16 @@ class HubTests(unittest.TestCase):
         fresh = self.home.parent / "fresh"
         fresh.mkdir()
         library = fresh / "games"
-        with patch.dict(os.environ, IFSCAPE_HOME=str(fresh)), patch("toolchain.workspace.workspace.ROOT", fresh), \
-                patch("toolchain.projects.project.ROOT", fresh), patch("apps.cli.hub.ROOT", fresh):
+        with (
+            patch.dict(os.environ, IFSCAPE_HOME=str(fresh)),
+            patch.object(locations, "ROOT", fresh),
+            patch("toolchain.workspace.workspace.ROOT", fresh),
+            patch("toolchain.projects.project.ROOT", fresh),
+            patch("apps.cli.hub.ROOT", fresh),
+        ):
+            self.assertEqual(locations.describe()["paths"]["games"]["source"], "engine")
+            self.assertTrue(locations.change("feedback", fresh / "notes", preview=True)["canApply"])
+            self.assertFalse(locations.settings().exists())
             for action in ("list", "space"):
                 result = self.run_hub(action)
                 self.assertEqual(result["root"], str(library))

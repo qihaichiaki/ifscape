@@ -30,7 +30,7 @@ from toolchain.build.package import inventory, sha256
 from toolchain.projects.project import Project, parse_object, read_object, scratch_dir, write_json
 from scripts.evidence import IDENTITIES_030, STUDIO_REVISION_030, STUDIO_SUMS_030, TRACES_030
 from scripts.export import archive_info
-from scripts.studio_evidence import check_upgrade
+from scripts.studio_evidence import PLAYERS_030, check_upgrade
 from toolchain.build.toolchain import SDK
 from tests.compatibility.upgrade_build import cmake_home
 
@@ -252,7 +252,7 @@ def upgrade(args, old, temp):
 
 def players(args, temp, old, sums):
     releases = {}
-    for stem in ("tide-windows", "tide-web", "skyway-dev-windows"):
+    for stem in PLAYERS_030:
         game = stem.split("-")[0]
         project = Project.load(str(old/"games"/game))
         profile = "dev" if "-dev-" in stem else "release"

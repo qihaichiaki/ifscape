@@ -17,6 +17,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+from tests.support.workspace import isolated_home, path_settings
 from toolchain.sessions import sessions
 from toolchain.build.package import inventory
 from toolchain.projects.project import ROOT, read_object, scratch_dir, write_json
@@ -61,6 +62,7 @@ class SessionTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(prefix="play-session-", dir=scratch_dir())
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name)
+        isolated_home(self.home)
         self.entry = ROOT / "ifscape.py"
         self.config = self.home / "workspace.json"
         self.project = self.home / "工程 甲"
@@ -161,6 +163,7 @@ class SessionTests(unittest.TestCase):
         original = self.start()["session"]
         sid = original["id"]
         clone = self.home / "另一套安装"
+        isolated_home(clone)
         source = self.home / ".ifscape-sessions" / "web" / (sid + ".json")
         copied = clone / source.relative_to(self.home)
         copied.parent.mkdir(parents=True)
@@ -240,8 +243,7 @@ class SessionTests(unittest.TestCase):
             folder.mkdir()
             (folder / "index.html").write_bytes(b"private")
         self.scope(blocked)
-        write_json(self.home / ".ifscape.local.json", {
-            "schema": "ifscape.paths/1", "revision": 1, "paths": {"saves": str(private)}, "protected": []})
+        write_json(self.home / ".ifscape.local.json", path_settings(self.home, 1, saves=private))
         self.start(project=private, failure="protected_path")
         command = [sys.executable, "-B", "-S", self.entry, "serve", self.site, "--port", "0",
                    "--no-open", "--serve-seconds", "1", "--json"]

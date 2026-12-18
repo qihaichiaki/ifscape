@@ -11,6 +11,7 @@ from pathlib import Path
 import re
 import secrets
 import tempfile
+import time
 from dataclasses import dataclass
 
 from toolchain.paths import EXAMPLES, ROOT
@@ -239,6 +240,13 @@ def _allocate_id(dest: Path, title: str, template: str, rules) -> str:
     raise Problem("id_conflict", "未能分配独立的存档 ID。请重试或显式指定 --id。")
 
 
+def _destination(rules, target):
+    dest = rules.guard_project(target)
+    if any(item.is_relative_to(dest) for item in rules.exclude):
+        raise Problem("excluded", "新工程会包含已排除的位置。请另选名称或目录。")
+    return dest
+
+
 def new_project(target: str, template: str, name: str | None, title: str | None, *, auto_id=False) -> dict:
     from toolchain.workspace import workspace, locations
     check_folder_name(Path(target).name)
@@ -246,9 +254,7 @@ def new_project(target: str, template: str, name: str | None, title: str | None,
     short = ID.fullmatch(target)
     if short and rules.guard_project(EXAMPLES / target / "game.json").is_file():
         raise Problem("id_conflict", "内置示例已使用此名称。请选择其他名称，或用完整目录创建独立副本。", id=target)
-    dest = rules.guard_project(_library() / target if short else target)
-    if any(item.is_relative_to(dest) for item in rules.exclude):
-        raise Problem("excluded", "新工程会包含已排除的位置。请另选名称或目录。")
+    dest = _destination(rules, _library() / target if short else target)
     check_folder_name(dest.name)
     if title is not None and not title.strip():
         raise Problem("invalid_title", "The project title must not be empty.")
@@ -270,8 +276,7 @@ def new_project(target: str, template: str, name: str | None, title: str | None,
             with tempfile.TemporaryDirectory(prefix=".ifscape-new-", dir=dest.parent) as tmp:
                 pending = Path(tmp) / "project"
                 _populate(pending, source, game)
-                workspace.guard_project(dest)
-                pending.rename(dest)
+                _publish(pending, dest)
         else:
             _populate(dest, source, game)
     except FileExistsError as exc:
@@ -283,6 +288,22 @@ def new_project(target: str, template: str, name: str | None, title: str | None,
                       reason=str(exc)) from exc
     return {"project": name, "id": name, "copy": Project(dest, game).copy_id,
             "path": str(dest), "template": template, "title": game["title"]}
+
+
+def _publish(pending: Path, dest: Path):
+    """Retry only the no-replace Windows rename when a reader briefly holds a new file."""
+    from toolchain.workspace import workspace, locations
+
+    for delay in (0.02, 0.04, 0.08, None):
+        _destination(workspace.policy(), dest)
+        locations.protect_generated(dest)
+        try:
+            pending.rename(dest)
+            return
+        except PermissionError as exc:
+            if getattr(exc, "winerror", None) not in (5, 32) or delay is None:
+                raise
+            time.sleep(delay)
 
 
 def _populate(dest, source, game):

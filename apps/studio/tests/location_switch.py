@@ -46,10 +46,24 @@ def check_store(running, folder, expected):
         require(response["record"]["note"] == note and not response.get("blocked"), "Feedback lookup failed")
 
 
-def switch(page, running, home, target, out):
+def switch(page, running, home, target, out, previous):
     settings = home / ".ifscape.local.json"
+    initial = settings.read_bytes()
     page.locator("#note").fill("模拟·保留草稿")
     click(page, "settings")
+    click(page, "path:saves")
+    destination = previous / "scenes/slots"
+    page.locator("#pathInput").fill(str(destination))
+    click(page, "previewPath")
+    page.wait_for_selector("#effects .error")
+    require(
+        "重叠" in page.locator("#effects").inner_text()
+        and page.get_by_text("应用设置", exact=True).count() == 0
+        and settings.read_bytes() == initial
+        and not destination.exists(),
+        "Old library project not protected",
+    )
+    page.locator('#modal [data-action="settings"]').click()
     click(page, "path:data")
     field = page.locator("#pathInput")
     field.fill(str(target))
@@ -71,8 +85,13 @@ def switch(page, running, home, target, out):
     occupied[0].write_bytes(b"interrupted")
     apply.click()
     page.wait_for_selector("#effects .error")
-    require(occupied[0].read_bytes() == b"interrupted" and not settings.exists()
-            and field.is_editable() and field.input_value() == str(target), "Apply lost draft or committed")
+    require(
+        occupied[0].read_bytes() == b"interrupted"
+        and settings.read_bytes() == initial
+        and field.is_editable()
+        and field.input_value() == str(target),
+        "Apply lost draft or committed",
+    )
     occupied[0].unlink()
     click(page, "previewPath")
     apply.click()
@@ -89,7 +108,8 @@ def switch(page, running, home, target, out):
     shot(page, out / "pending-hidden.png")
     page.locator('#modal [data-action="dismiss"]').click()
     require(page.locator("#note").input_value() == "模拟·保留草稿", "Lost F8 draft")
-    require(cli("paths", env=running.env)["revision"] == 1, "Failed attempts advanced settings")
+    require(cli("paths", env=running.env)["revision"] == 3, "Failed attempts advanced settings")
+    cli("validate", previous, env=running.env)
 
 
 def run(web, game, build, home, out, reuse, jobs=None):
@@ -100,6 +120,10 @@ def run(web, game, build, home, out, reuse, jobs=None):
     with server(game.path, home, build_dir=build, use_build=reuse, jobs=jobs) as first:
         page, errors = page_for(web, first)
         env = first.env
+        # Keep even the settings dialog's writability probes in this test library.
+        cli("hub", "set-library", home / "old", "--revision", 0, env=env)
+        previous = Path(cli("hub", "create", "旧库工程", env=env)["path"])
+        cli("hub", "set-library", home / "new", "--revision", 1, env=env)
         sessions(env, first)
         # Change two independent preferences before switching directories.
         click(page, "settings")
@@ -122,7 +146,7 @@ def run(web, game, build, home, out, reuse, jobs=None):
         original = save(page, "模拟·原目录", pending=pending)
         original_file = old / "feedback" / (original + ".iffeedback.json")
         original_bytes = original_file.read_bytes()
-        switch(page, first, home, target, out)
+        switch(page, first, home, target, out, previous)
         sessions(env, first)
         require(first.op("settings")["paths"]["feedback"]["pending"], "Missing pending location")
         page.reload()
@@ -184,11 +208,28 @@ def run(web, game, build, home, out, reuse, jobs=None):
         interrupted.proc.terminate()
         interrupted.proc.wait(timeout=10)
     sessions(env)
-    write_json(out / "locations.json", dict(ok=True, version=VERSION, browser=web.version,
-               project=game.id, stamp=first.info["stamp"],
-               previewConflicts=3, rechecked=True, draftRetained=True, queuedLayout=True,
-               oldNotes=2, newNotes=1, sessions=2,
-               privateHidden=True, overrides=True, restored=True, staleIgnored=True))
+    write_json(
+        out / "locations.json",
+        dict(
+            ok=True,
+            version=VERSION,
+            browser=web.version,
+            project=game.id,
+            stamp=first.info["stamp"],
+            previewConflicts=3,
+            previousProjectProtected=True,
+            rechecked=True,
+            draftRetained=True,
+            queuedLayout=True,
+            oldNotes=2,
+            newNotes=1,
+            sessions=2,
+            privateHidden=True,
+            overrides=True,
+            restored=True,
+            staleIgnored=True,
+        ),
+    )
 
 
 if __name__ == "__main__":

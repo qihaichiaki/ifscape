@@ -1,16 +1,15 @@
 """Studio shortcut preferences belong to the user, outside any game or layout."""
-import os
 from pathlib import Path
 import sys
-import tempfile
 import unittest
 from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from apps.studio.session import Session
+from apps.studio.tests.environment import example, studio_home
 from toolchain.workspace import locations
-from toolchain.projects.project import Project, Problem, read_object, scratch_dir
+from toolchain.projects.project import Problem, read_object
 
 
 def request(session, op, actor="ui", **args):
@@ -20,11 +19,8 @@ def request(session, op, actor="ui", **args):
 
 class Shortcuts(unittest.TestCase):
     def setUp(self):
-        tmp = tempfile.TemporaryDirectory(dir=scratch_dir())
-        self.addCleanup(tmp.cleanup)
-        self.home = Path(tmp.name)
-        self.enterContext(mock.patch.dict(os.environ, IFSCAPE_HOME=tmp.name))
-        self.session = Session(Project.load("skyway"))
+        self.home = studio_home(self)
+        self.session = Session(example("skyway"))
         self.path = self.home / "userdata/studio/shortcuts.json"
 
     def test_persist_across_games_and_reset_without_editing(self):
@@ -40,7 +36,7 @@ class Shortcuts(unittest.TestCase):
             self.assertEqual(before[field], saved[field], field)
         self.assertEqual(read_object(self.path), {"v": 1, "bindings": bindings, "revision": 1})
         self.assertFalse(session.preferences.exists())
-        other = Session(Project.load("tidal"))
+        other = Session(example("tidal"))
         self.assertEqual(other.state()["shortcuts"], saved["shortcuts"])
         request(other, "resetLayout")
         self.assertEqual(request(session, "shortcuts.get"), saved["shortcuts"])
@@ -48,7 +44,7 @@ class Shortcuts(unittest.TestCase):
         self.assertEqual(session.state(True)["shortcuts"], {"v": 1, "bindings": {}, "revision": 2})
 
     def test_concurrent_sessions_reject_overwrite(self):
-        second = Session(Project.load("skyway"))
+        second = Session(example("skyway"))
         current = request(second, "shortcuts.get")
         saved = request(self.session, "shortcuts.save", bindings={"focus": "KeyJ"}, revision=0)
         with self.assertRaises(Problem) as error:
@@ -64,7 +60,7 @@ class Shortcuts(unittest.TestCase):
         self.path.parent.mkdir(parents=True, exist_ok=True)
         invalid = b'{"v": 1, "bindings": '
         self.path.write_bytes(invalid)
-        session = Session(Project.load("skyway"))
+        session = Session(example("skyway"))
         self.assertIn("快捷键", session.state(True)["notice"])
         self.assertEqual(request(session, "shortcuts.get")["bindings"], {})
         self.assertEqual(self.path.read_bytes(), invalid)
@@ -90,7 +86,7 @@ class Shortcuts(unittest.TestCase):
         locations.change("studio", folder)
         request(self.session, "shortcuts.save", bindings={"focus": "KeyJ"}, revision=0)
         self.assertEqual(read_object(self.path)["revision"], 1)
-        second = Session(Project.load("skyway"))
+        second = Session(example("skyway"))
         self.assertFalse(second.state()["shortcuts"]["bindings"])
         request(second, "shortcuts.save", bindings={"focus": "KeyF"}, revision=0)
         self.assertEqual(read_object(folder / "shortcuts.json")["bindings"]["focus"], "KeyF")

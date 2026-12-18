@@ -3,7 +3,6 @@ import os
 from pathlib import Path
 import shutil
 import sys
-import tempfile
 import unittest
 from unittest import mock
 
@@ -13,8 +12,9 @@ sys.path.insert(0, str(ROOT))
 from apps.studio.session import Session
 from apps.studio.service import StudioServer
 from apps.studio import records
+from apps.studio.tests.environment import example, studio_home
 from toolchain.workspace import locations
-from toolchain.projects.project import Project, Problem, scratch_dir
+from toolchain.projects.project import Project, Problem
 
 
 def request(session, op, **args):
@@ -24,13 +24,9 @@ def request(session, op, **args):
 
 class ActivePaths(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(dir=scratch_dir())
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name)
-        self.home = self.root / "引擎 home"
-        self.home.mkdir()
-        self.enterContext(mock.patch.dict(os.environ, IFSCAPE_HOME=str(self.home)))
-        self.project = Project.load("skyway")
+        self.home = studio_home(self)
+        self.root = self.home.parent
+        self.project = example("skyway")
         self.old = self.home / "userdata"
         self.new = self.root / "新 数据"
 
@@ -84,7 +80,7 @@ class ActivePaths(unittest.TestCase):
         for session, store, folder in ((first, self.old / "feedback", self.old / "studio"),
                                        (middle, self.new / "notes", self.old / "studio"),
                                        (newest, self.new / "notes", self.new / "preferences")):
-            session.load(Project.load("tidal"))
+            session.load(example("tidal"))
             self.assertEqual(records.store(session), store)
             self.assertEqual(session.recovery.parent.parent, folder)
             self.assertEqual(session.shortcut_file.parent, folder)

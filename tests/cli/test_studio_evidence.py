@@ -26,9 +26,24 @@ class ControlEvidence(unittest.TestCase):
                 (self.base/name/image).write_bytes(sample)
             register_captures(self.base, name, self.revision)
 
-        add("locations", "locations.json", ["pending-hidden.png"], "skyway",
-            previewConflicts=3, rechecked=True, draftRetained=True, queuedLayout=True, oldNotes=2, newNotes=1,
-            sessions=2, privateHidden=True, overrides=True, restored=True, staleIgnored=True)
+        add(
+            "locations",
+            "locations.json",
+            ["pending-hidden.png"],
+            "skyway",
+            previewConflicts=3,
+            rechecked=True,
+            draftRetained=True,
+            queuedLayout=True,
+            oldNotes=2,
+            newNotes=1,
+            sessions=2,
+            privateHidden=True,
+            overrides=True,
+            restored=True,
+            staleIgnored=True,
+            previousProjectProtected=True,
+        )
         add("navigation", "navigation.json", ["flight.png"],
             playingInput=[{"op": "key", "key": "W", "down": True}, {"op": "clear"}],
             cameraBefore={"eye": [0, 1, 2], "target": [0, 0, 0]},
@@ -70,12 +85,15 @@ class ControlEvidence(unittest.TestCase):
             self.check()
 
     def test_wrong_copy_and_missing_interaction(self):
-        for name, change in (("navigation/navigation.json", {"stamp": "e"*64}),
-                             ("navigation/navigation.json", {"releasedOn": ["panelFocus"]}),
-                             ("navigation/navigation.json", {"recording": [{"op": "clear"}]}),
-                             ("shortcuts/bindings.json", {"legacyOptIn": False}),
-                             ("shortcuts/bindings.json", {"conflicts": False}),
-                             ("locations/locations.json", {"oldNotes": 1})):
+        for name, change in (
+            ("navigation/navigation.json", {"stamp": "e" * 64}),
+            ("navigation/navigation.json", {"releasedOn": ["panelFocus"]}),
+            ("navigation/navigation.json", {"recording": [{"op": "clear"}]}),
+            ("shortcuts/bindings.json", {"legacyOptIn": False}),
+            ("shortcuts/bindings.json", {"conflicts": False}),
+            ("locations/locations.json", {"previousProjectProtected": False}),
+            ("locations/locations.json", {"oldNotes": 1}),
+        ):
             with self.subTest(name=name, change=change):
                 path = self.base/name
                 original = read_object(path)

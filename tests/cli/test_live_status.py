@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from tests.support.workspace import isolated_home, path_settings
 from toolchain.sessions import live, live_status, windows_process
 from toolchain.projects.project import Problem, Project, VERSION, read_object, scratch_dir, write_json
 
@@ -44,6 +45,7 @@ class LiveDiagnosticsTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(prefix="live-status-", dir=scratch_dir())
         self.addCleanup(tmp.cleanup)
         self.home = Path(tmp.name)
+        isolated_home(self.home)
         self.config = self.home / "workspace.json"
         self.library = self.home / "项目"
         self.scope()
@@ -111,8 +113,7 @@ class LiveDiagnosticsTests(unittest.TestCase):
         special = self.home / "explicit"
         self.fixture("特殊", directory=special)
         self.result("running")
-        write_json(self.home / ".ifscape.local.json", {"schema": "ifscape.paths/1", "revision": 1,
-                   "paths": {"build": str(self.home / "new")}, "protected": []})
+        write_json(self.home / ".ifscape.local.json", path_settings(self.home, 1, build=self.home / "new"))
         self.result()
         self.assertFalse((self.home / "new").exists())
         self.assertEqual(self.result("running", build_dir=special)["live"][0]["title"], "特殊")
@@ -191,14 +192,11 @@ class LiveDiagnosticsTests(unittest.TestCase):
             self.result(build_dir=self.build)
         self.assertEqual(error.exception.code, "excluded")
         self.scope()
-        write_json(self.home / ".ifscape.local.json", {"schema": "ifscape.paths/1", "revision": 1,
-                   "paths": {"saves": str(self.folder)}, "protected": []})
+        write_json(self.home / ".ifscape.local.json", path_settings(self.home, 1, saves=self.folder))
         self.result()
-        write_json(self.home / ".ifscape.local.json", {"schema": "ifscape.paths/1", "revision": 2,
-                   "paths": {}, "protected": [str(self.game.path)]})
+        write_json(self.home / ".ifscape.local.json", path_settings(self.home, 2, protected=[self.game.path]))
         self.result()
-        write_json(self.home / ".ifscape.local.json", {"schema": "ifscape.paths/1", "revision": 3,
-                   "paths": {}, "protected": []})
+        write_json(self.home / ".ifscape.local.json", path_settings(self.home, 3))
         os.link(self.current, self.home / "linked.json")
         self.result()
         self.query.assert_not_called()

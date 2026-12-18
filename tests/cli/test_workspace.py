@@ -15,6 +15,7 @@ from toolchain.projects.project import Problem, Project, scratch_dir
 from toolchain.workspace.workspace import guard, guard_project, playable, policy, scan, scope
 
 from tests.performance.sdk_overlap import compare as sdk_overlap
+from tests.support.workspace import isolated_home
 
 
 def put(path, value=b""):
@@ -62,6 +63,7 @@ class WorkspaceTests(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.temp = Path(temp.name)
         self.home = self.temp / "Home"
+        isolated_home(self.home)
         self.root = self.temp / "创作 工作区"
         self.root.mkdir()
         self.rule = self.home / "userdata/hub/workspace.json"

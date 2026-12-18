@@ -3,7 +3,7 @@ from pathlib import Path
 import argparse
 import tempfile
 
-from browser import browser, page_for, require, scratch_dir, server, shot, write_json
+from browser import browser, cli, page_for, require, scratch_dir, server, shot, write_json
 from editing import drag, inspect, point, press
 from navigation import flight, moving, still, SAMPLE
 from toolchain.projects.project import Project, VERSION
@@ -132,12 +132,13 @@ if __name__ == '__main__':
             with server(game.path, Path(root), build_dir=target, use_build=args.reuse or retry,
                         jobs=args.jobs) as running:
                 page, errors = page_for(web, running)
-                if retry:
-                    require(running.info['stamp'] == stamp, 'Different project after restart')
-                    reopen(page, running, bindings, args.reports)
-                else:
+                if not retry:
+                    cli("paths", "set", "games", Path(root) / "games", env=running.env)
                     stamp = running.info['stamp']
                     bindings = remap(page, running, args.reports)
+                else:
+                    require(running.info["stamp"] == stamp, "Different project after restart")
+                    reopen(page, running, bindings, args.reports)
                 require(not errors, errors)
                 page.close()
         write_json(args.reports/'bindings.json', dict(ok=True, browser=web.version, reopened=bindings,
