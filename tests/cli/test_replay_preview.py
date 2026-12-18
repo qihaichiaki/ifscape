@@ -1,13 +1,42 @@
-"""The preview is a frame-sampled prefix, with no commands added to the original."""
+"""Check replay sampling and the preview's matching Studio audio modules."""
+
 import copy
-import sys
+from pathlib import Path
+import tempfile
 import unittest
-from unittest.mock import patch
 
-from toolchain.projects.project import ROOT, Project, Problem
+from tests.regression.replay_preview import interval
+from tests.support.studio_audio import frontend
+from toolchain.build.package import sha256
+from toolchain.projects.project import ROOT, Project, Problem, scratch_dir, write_json
 
-with patch.object(sys, "path", [str(ROOT / "tests"), *sys.path]):
-    from tests.regression.replay_preview import interval
+
+class MonitorTests(unittest.TestCase):
+    @unittest.skipUnless((ROOT / "apps/studio/service.py").is_file(), "Studio is optional")
+    def test_source_uses_the_studio_server_files(self):
+        from apps.studio.service import STATIC
+
+        self.assertEqual(frontend(), STATIC)
+        for name in ("sound.js", "ui.js"):
+            self.assertTrue((frontend() / name).is_file(), name)
+
+    def test_selected_workbench_never_falls_back_to_other_modules(self):
+        with tempfile.TemporaryDirectory(dir=scratch_dir()) as tmp:
+            cli = Path(tmp) / "Ifscape.Cli.exe"
+            engine = cli.parent / "Engine"
+            for folder in ("studio/web", "apps/studio/frontend"):
+                with self.subTest(folder=folder):
+                    root = engine / folder
+                    root.mkdir(parents=True)
+                    files = {}
+                    for name in ("sound.js", "ui.js"):
+                        (root / name).write_bytes(b"test module")
+                        files[f"{folder}/{name}"] = sha256(root / name)
+                    write_json(engine / "Studio.json", {"component": "Studio", "files": files})
+                    self.assertEqual(frontend(cli), root)
+                    (root / "ui.js").write_bytes(b"altered")
+                    with self.assertRaisesRegex(AssertionError, "ui.js"):
+                        frontend(cli)
 
 
 class ClipTests(unittest.TestCase):

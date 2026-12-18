@@ -1,4 +1,5 @@
-"""Sound cues, crossfades, pitched one-shots and Studio seek at half speed."""
+"""Audio cues, crossfades, pitched one-shots and Studio seek at half speed."""
+
 import argparse
 import math
 from pathlib import Path
@@ -8,7 +9,8 @@ import sys
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.support.host import ROOT, browser, require, serve
+from tests.support.host import browser, require
+from tests.support.studio_audio import evaluate_monitor
 from toolchain.projects.project import Project, VERSION, build, write_json
 from toolchain.sessions.runner import execute
 
@@ -137,21 +139,27 @@ def web_signals(binary):
         require(not data["silence"]["levels"] and data["silence"]["peak"]<.0001 and
                 len(data["burst"]["levels"])<=3 and max(data["burst"]["levels"])<.1 and
                 data["stopped"]==0, data)
-        with serve(ROOT/"studio/web") as url:
-            tab=page.context.browser.new_page()
-            tab.goto(url+"sound.js")
-            studio=tab.evaluate(SEEK)
-            tab.close()
-            require(not studio["errors"] and [r[0] for r in studio["midway"]]==["a","b"],studio)
-            fast,slow=studio["pitched"]
-            require(fast["rate"]==1 and abs(fast["offset"]-1/3)<1e-5 and
-                    slow["rate"]==.25 and abs(slow["offset"]-1/12)<1e-5 and
-                    [v["file"] for v in studio["remaining"]]==["slow"],studio)
-            a,b=studio["midway"]
-            require(abs(a[1]-(.3-1.2*a[3]))<.04 and abs(b[1]-(.2+.8*b[3]))<.04, studio)
-            require(len(studio["before"])==1 and studio["before"][0][0]=="a" and
-                    len(studio["tail"])==1 and abs(studio["tail"][0][1]-(.24-1.6*studio["tail"][0][3]))<.04
-                    and not studio["silent"], studio)
+        studio = evaluate_monitor(page.context.browser, SEEK)
+        require(not studio["errors"] and [r[0] for r in studio["midway"]] == ["a", "b"], studio)
+        fast, slow = studio["pitched"]
+        require(
+            fast["rate"] == 1
+            and abs(fast["offset"] - 1 / 3) < 1e-5
+            and slow["rate"] == 0.25
+            and abs(slow["offset"] - 1 / 12) < 1e-5
+            and [v["file"] for v in studio["remaining"]] == ["slow"],
+            studio,
+        )
+        a, b = studio["midway"]
+        require(abs(a[1] - (0.3 - 1.2 * a[3])) < 0.04 and abs(b[1] - (0.2 + 0.8 * b[3])) < 0.04, studio)
+        require(
+            len(studio["before"]) == 1
+            and studio["before"][0][0] == "a"
+            and len(studio["tail"]) == 1
+            and abs(studio["tail"][0][1] - (0.24 - 1.6 * studio["tail"][0][3])) < 0.04
+            and not studio["silent"],
+            studio,
+        )
     return {"webAudio":data,"studio":studio,"released":player.released}
 
 

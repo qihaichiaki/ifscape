@@ -51,6 +51,16 @@ class DistributionTests(unittest.TestCase):
     def release(self):
         return package(self.project, "web", self.binary, self.output)
 
+    def test_player_rejects_current_and_legacy_studio_paths(self):
+        from tests.e2e.retail import check_program
+
+        check_program(b"player.js", "game.js")
+        for marker in ("apps/studio/frontend", r"apps\studio\frontend", "studio/web", r"studio\web"):
+            for encoding in ("utf-8", "utf-16-le"):
+                with self.subTest(marker=marker, encoding=encoding), self.assertRaises(AssertionError) as caught:
+                    check_program((marker + "/sound.js").encode(encoding), "game.wasm")
+                self.assertIn(marker, str(caught.exception))
+
     def test_source_keeps_build_code_and_examples_but_excludes_local_roots(self):
         from scripts import export
         files = {export.PREFIX + "/" + name for name in (

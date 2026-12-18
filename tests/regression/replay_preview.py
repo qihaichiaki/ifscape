@@ -16,7 +16,8 @@ import tempfile
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.support.host import ROOT, browser_path, require, serve
+from tests.support import studio_audio
+from tests.support.host import ROOT, browser_path, require
 from toolchain.workspace.locations import protect_generated
 from toolchain.build.package import sha256
 from toolchain.projects.project import Project, Problem, read_object, scratch_dir, write_json
@@ -79,7 +80,7 @@ def studio_mix(folder, studio, project, start, end, cues):
     from playwright.sync_api import sync_playwright
 
     folder.mkdir()
-    for file in ("ui.js", "sound.js"):
+    for file in studio_audio.MODULES:
         shutil.copyfile(studio / file, folder / file)
     # Serve only local WAVs referenced in this recording, never the project root.
     assets = project.path / "assets"
@@ -90,14 +91,9 @@ def studio_mix(folder, studio, project, start, end, cues):
         target = folder / "resource" / name
         target.parent.mkdir(parents=True, exist_ok=True)
         shutil.copyfile(source, target)
-    with serve(folder) as url, sync_playwright() as pw:
-        chrome = pw.chromium.launch(headless=True, executable_path=browser_path())
-        try:
-            page = chrome.new_page()
-            page.goto(url + "sound.js")
-            channels = page.evaluate(MIX, {"start": start, "end": end, "cues": cues})
-        finally:
-            chrome.close()
+    with sync_playwright() as pw, pw.chromium.launch(headless=True, executable_path=browser_path()) as chrome:
+        inputs = {"start": start, "end": end, "cues": cues}
+        channels = studio_audio.evaluate_monitor(chrome, MIX, inputs, folder=folder)
     audio = np.stack([np.frombuffer(base64.b64decode(c), dtype="<f4") for c in channels])
     require(audio.shape == (2, (end-start+1)*800) and np.isfinite(audio).all(), "Invalid offline audio")
     return audio
@@ -154,7 +150,7 @@ def render(args):
     protect_generated(out)
     require(not out.exists() and not out.is_symlink(), "Choose a new directory for this clip")
     command = [args.cli.resolve()] if args.cli else [sys.executable, "-B", ROOT / "ifscape.py"]
-    studio = (args.cli.resolve().parent / "Engine" if args.cli else ROOT) / "studio/web"
+    studio = studio_audio.frontend(args.cli)
     with tempfile.TemporaryDirectory(prefix="preview-", dir=scratch_dir()) as tmp:
         folder = Path(tmp)
         frames, report = folder / "frames", folder / "run.json"
@@ -176,10 +172,22 @@ def render(args):
         audio = studio_mix(folder / "audio", studio, game, start, end, raw["audioEvents"])
         clip = folder / "preview.mp4"
         stats = encode(clip, paths, audio, width, height)
-        result = {"project": game.id, "version": raw["version"], "script": script.name,
-                  "scriptSha256": sha256(script), "start": start, "end": end, "fps": 60, "frames": len(paths),
-                  "source": raw["host"], "size": [width, height], "audio": "Studio OfflineAudioContext",
-                  "monitorSha256": sha256(studio / "sound.js"), "videoSha256": sha256(clip), **stats}
+        result = {
+            "project": game.id,
+            "version": raw["version"],
+            "script": script.name,
+            "scriptSha256": sha256(script),
+            "start": start,
+            "end": end,
+            "fps": 60,
+            "frames": len(paths),
+            "source": raw["host"],
+            "size": [width, height],
+            "audio": "Studio OfflineAudioContext",
+            "monitorSha256": sha256(folder / "audio/sound.js"),
+            "videoSha256": sha256(clip),
+            **stats,
+        }
         out.mkdir(parents=True)
         shutil.copyfile(clip, out / "preview.mp4")
         if (game.path / "NOTICE.txt").is_file():

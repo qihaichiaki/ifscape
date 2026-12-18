@@ -8,8 +8,9 @@ import sys
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.support.host import ROOT, browser, require, serve, released
-from tests.cli.integration import cli
+from tests.support.host import browser, released, require
+from tests.support.studio_audio import evaluate_monitor
+from tests.support.cli import cli
 from toolchain.projects.project import Project, VERSION, build, write_json
 from toolchain.sessions.runner import execute
 
@@ -111,11 +112,7 @@ def web_mix(binary):
         page.keyboard.press("Enter")
         page.wait_for_function("()=>window.ifscape.inspect().audio.activated && Module.audioContext.state==='running'")
         measured = page.evaluate(PLAYER)
-        with serve(ROOT / "studio/web") as url:
-            tab = page.context.browser.new_page()
-            tab.goto(url + "sound.js")
-            studio = tab.evaluate(STUDIO)
-            tab.close()
+        studio = evaluate_monitor(page.context.browser, STUDIO)
     return {"web": measured, "studio": studio}
 
 

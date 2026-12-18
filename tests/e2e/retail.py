@@ -43,6 +43,23 @@ DEBUG = ("ifscape_control", "ifscape_inspect", "ifscape_stop", "ifscape_run", "i
 SHORTCUTS = ("F3", "F5", "F6", "F7", "F8", "F9")
 
 
+def check_program(blob, file):
+    """Reject developer-only interfaces and source paths in each shipped program."""
+    for pattern in (
+        *OPTIONS,
+        *DEBUG,
+        "Module.ccall",
+        "Module.FS",
+        "window.ifscape",
+        "apps/studio/frontend",
+        r"apps\studio\frontend",
+        "studio/web",
+        r"studio\web",
+    ):
+        require(all(pattern.encode(enc) not in blob for enc in ("utf8", "utf-16-le")), f"{pattern} in {file}")
+    require(not re.search(rb"[a-zA-Z]:[\\/][\x20-\x7e]{10,}", blob), f"Local path in {file}")
+
+
 def check_bytes(folder, project, platform):
     """Inspect the deployed payload, including the Web archive index and PE imports."""
     files = {p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file()}
@@ -74,10 +91,7 @@ def check_bytes(folder, project, platform):
                 expected.add(prefix + "/" + path.relative_to(base).as_posix())
     require(len(data) == len(expected) and set(data) == expected, sorted(set(data) ^ expected))
     for file in programs:
-        blob = (folder / file).read_bytes()
-        for pattern in (*OPTIONS, *DEBUG, "Module.ccall", "Module.FS", "window.ifscape", "studio/web"):
-            require(all(pattern.encode(enc) not in blob for enc in ("utf8", "utf-16-le")), f"{pattern} in {file}")
-        require(not re.search(rb"[a-zA-Z]:[\\/][\x20-\x7e]{10,}", blob), f"Local path in {file}")
+        check_program((folder / file).read_bytes(), file)
     return {**result, "resources": len(data), "files": len(files),
             "programBytes": {k: (folder / k).stat().st_size for k in programs}}
 
