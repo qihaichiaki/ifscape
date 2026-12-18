@@ -7,7 +7,7 @@ import os
 from pathlib import Path
 import time
 
-from browser import ROOT, browser, cli, page_for, require, server, shot, write_json
+from browser import ROOT, browser, cli, freeze_with_pending, page_for, require, server, shot, write_json
 from editing import change, command, press, save
 from fixtures import copy_game
 from interval import frames, key, wait_tick
@@ -31,32 +31,16 @@ def check_range(iv):
 def edit_during_freeze(page):
     # Delay the local layout acknowledgement until someone has started
     # typing. A provisional layout must never remove this active input.
-    held = []
-    def hold_layout(route):
-        if route.request.post_data_json.get("op") == "layout" and not held:
-            held.append(route)
-        else:
-            route.continue_()
-
-    page.route("**/ui", hold_layout)
-    try:
-        with page.expect_request("**/ui"):
-            page.keyboard.press("F8")
-        page.wait_for_selector("#note")
+    with freeze_with_pending(page, "layout"):
         start = page.locator('[data-range="start"]')
         start.click()
         start.press("Control+a")
         page.keyboard.type("26")
-        require(held and start.input_value() == "26", "Expected pending layout while typing")
-    finally:
-        if held:
-            held[0].continue_()
-        page.unroute("**/ui", hold_layout)
-    layout = held[0].request.response().json()
-    page.wait_for_function("n=>Number(document.querySelector('.revision').textContent.slice(1))>=n",
-                           arg=layout["revision"])
-    require(start.evaluate("el=>el===el.ownerDocument.activeElement && el.value==='26'"),
-            ("Lost range edit while showing feedback", layout["layout"]["tabs"]))
+        require(start.input_value() == "26", "Expected a range edit while opening feedback")
+    require(
+        start.evaluate("el=>el===el.ownerDocument.activeElement && el.value==='26'"),
+        "Lost range edit while showing feedback",
+    )
     end = page.locator('[data-range="end"]')
     end.click()
     require(end.evaluate("el=>el===el.ownerDocument.activeElement"), "Lost next field on start change")

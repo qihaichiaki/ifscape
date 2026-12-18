@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 import time
 
-from browser import browser, page_for, require, scratch_dir, server, shot, write_json
+from browser import browser, freeze_with_pending, page_for, require, scratch_dir, server, shot, write_json
 from editing import command, inspect, point, press, same
 from toolchain.projects.project import Project, VERSION
 
@@ -136,15 +136,16 @@ def exercise(page, running, out):
         elif reason == "panel":
             page.locator("#find").click()
         else:
-            page.keyboard.press("F8")
-            page.wait_for_selector("#note")
+            # Exit flight with a camera update in front of the F8 layout write.
+            with freeze_with_pending(page, "view"):
+                page.locator("#note").click()
+            require(page.locator("#note:focus").count(), "Camera acknowledgement interrupted feedback input")
         flight(page, False)
         page.keyboard.up("d")
         field = "#find" if reason == "panel" else "#note" if reason == "feedback" else None
         if field:
-            page.locator(field).focus()
             page.keyboard.type("vew")
-            require(page.locator(field).input_value().endswith("vew"), "Text became a shortcut")
+            require(page.locator(field).input_value().endswith("vew"), f"Text became a shortcut in {field}")
             page.locator(field).fill("")
             flight(page, False)
         still(page)

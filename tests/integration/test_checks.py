@@ -44,6 +44,8 @@ class DeveloperChecks(unittest.TestCase):
         if STUDIO:
             self.assertIn("studio.active_paths", selected)
             self.assertLessEqual({"audio_balance", "locations"}, suggested)
+            _, layout, _ = select(self.catalog, files=["apps/studio/frontend/docks.js"])
+            self.assertLessEqual({"navigation", "locations", "audio_changes"}, layout)
         self.assertLessEqual(selected, self.units)
         selected, suggested, unmatched = select(self.catalog, ["core"], [*paths, "future/source.cpp"])
         self.assertEqual(selected, self.units | {"core"})

@@ -125,6 +125,38 @@ def page_for(web, running, size=(1600, 900), dpr=1):
     return page, errors
 
 
+@contextmanager
+def freeze_with_pending(page, operation):
+    """Let someone interact with the F8 panel before a queued Studio write takes effect."""
+    held = []
+
+    def matches(request):
+        return request.url.endswith("/ui") and request.post_data_json.get("op") == operation
+
+    def intercept(route):
+        if not held and matches(route.request):
+            held.append(route)
+        else:
+            route.continue_()
+
+    page.route("**/ui", intercept)
+    try:
+        with page.expect_request(matches):
+            page.keyboard.press("F8")
+        page.wait_for_selector("#note")
+        require(held, f"Expected a pending {operation} request")
+        yield
+    finally:
+        if held:
+            held[0].continue_()
+        page.unroute("**/ui", intercept)
+    reply = held[0].request.response().json()
+    require(reply.get("ok"), (operation, reply.get("error")))
+    page.wait_for_function(
+        "n => Number(document.querySelector('.revision').textContent.slice(1)) >= n", arg=reply["revision"]
+    )
+
+
 def shot(page, target):
     target.parent.mkdir(parents=True, exist_ok=True)
     page.evaluate("document.fonts.ready")

@@ -231,6 +231,8 @@ AREAS = {
     "apps/studio/frontend/ui.js": "cli.replay_preview audio_changes locations",
     "apps/studio/frontend/shortcut": "shortcuts navigation",
     "apps/studio/frontend/panels.js": "locations",
+    "apps/studio/frontend/docks.js": "navigation locations audio_changes",
+    "apps/studio/tests/browser.py": "navigation locations audio_changes shortcuts regions preview",
     "toolchain/projects/": "cli.projects cli.scripts cli.workspace cli.locations templates",
     "toolchain/assets/": "cli.art tutorial",
     "toolchain/build/": "cli.staging cli.distribution build_identity build_cache",

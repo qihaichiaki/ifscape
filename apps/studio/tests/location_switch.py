@@ -5,7 +5,7 @@ import argparse
 from pathlib import Path
 import tempfile
 
-from browser import browser, cli, page_for, require, scratch_dir, server, shot, write_json
+from browser import browser, cli, freeze_with_pending, page_for, require, scratch_dir, server, shot, write_json
 from toolchain.projects.project import Project, VERSION
 
 
@@ -20,13 +20,12 @@ def sessions(env, *expected):
         require(s.state()["copy"] == s.info["copy"], "Changed session identity")
 
 
-def save(page, note, prior="", *, pending=None):
+def submit(page, note):
     page.locator("#note").fill(note)
     click(page, "review:save")
-    if pending is not None:
-        require(len(pending) == 1, "Expected an in-flight layout write on F8")
-        pending[0].continue_()
-        page.unroute("**/ui")
+
+
+def receipt(page, prior=""):
     page.wait_for_function("""last => {
         const id = document.querySelector('.receipt button')?.innerText;
         return id?.startsWith('fb-') && id !== last || document.querySelector('#toast.error:not([hidden])');
@@ -135,15 +134,9 @@ def run(web, game, build, home, out, reuse, jobs=None):
         first.op("layout", {**first.state(True)["layout"], "left": 287})
         first.op("step", {"frames": 12})
         # Reproduce a user pressing F8 and saving while the tabs are still opening.
-        pending = []
-        def hold_layout(route):
-            if route.request.post_data_json.get("op") == "layout" and not pending:
-                pending.append(route)
-            else:
-                route.continue_()
-        page.route("**/ui", hold_layout)
-        page.keyboard.press("F8")
-        original = save(page, "模拟·原目录", pending=pending)
+        with freeze_with_pending(page, "layout"):
+            submit(page, "模拟·原目录")
+        original = receipt(page)
         original_file = old / "feedback" / (original + ".iffeedback.json")
         original_bytes = original_file.read_bytes()
         switch(page, first, home, target, out, previous)
@@ -152,7 +145,8 @@ def run(web, game, build, home, out, reuse, jobs=None):
         page.reload()
         page.wait_for_selector("#note", timeout=45000)
         require(page.locator("#note").input_value() == "模拟·保留草稿", "Refresh lost draft")
-        later = save(page, "模拟·换根后旧会话", original)
+        submit(page, "模拟·换根后旧会话")
+        later = receipt(page, original)
         original_store = {original: "模拟·原目录", later: "模拟·换根后旧会话"}
         check_store(first, old / "feedback", original_store)
         require(cli("feedback", "list", env=env)["count"] == 0, "A new command did not follow settings")
@@ -163,7 +157,8 @@ def run(web, game, build, home, out, reuse, jobs=None):
                     "Preferences migrated unexpectedly")
             second.op("step", {"frames": 5})
             other.keyboard.press("F8")
-            fresh = save(other, "模拟·换根后新会话")
+            submit(other, "模拟·换根后新会话")
+            fresh = receipt(other)
             check_store(second, target / "feedback", {fresh: "模拟·换根后新会话"})
             require(second.op("feedback.get", {"ref": original}, code=1)["error"]["code"] == "feedback_not_found",
                     "Lookup silently crossed stores")

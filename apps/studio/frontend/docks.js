@@ -57,6 +57,9 @@ export class Docks {
     return Object.keys(this.layout.docks).find(d=>this.layout.docks[d].includes(name));
   }
   apply(layout){
+    // Earlier camera and layout replies still describe the old tabs. Detaching
+    // a newly opened panel, even for one reply, drops its active text field.
+    if(this.pending&&this.pending.copy===this.app.state.copy)return;
     if(this.layout && JSON.stringify(layout)===JSON.stringify(this.layout))return;
     this.layout=structuredClone(layout);
     // Restored browser sessions must never strand a panel on a removed monitor.
@@ -104,8 +107,17 @@ export class Docks {
     this.size();
     this.app.panels?.revealSelection();
   }
-  save(){
-    return this.app.op('layout',structuredClone(this.layout));
+  async save(){
+    const write={copy:this.app.state.copy};
+    this.pending=write;
+    try{
+      return await this.app.op('layout',structuredClone(this.layout));
+    }finally{
+      if(this.pending===write){
+        this.pending=null;
+        this.apply(this.app.state.layout);
+      }
+    }
   }
   show(...names){
     // Commit one layout for the entire action. An intermediate layout

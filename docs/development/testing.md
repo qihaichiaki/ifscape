@@ -45,6 +45,9 @@ python -B -m tests locations navigation shortcuts
 
 1. 先用 `--find` 查相似行为。能用固定输入表达的玩法，优先补游戏回放。要验证模块边界时，在对应的 `tests/<分类>/test_*.py` 或 `apps/studio/tests/test_*.py` 里写标准 `unittest`，下次列计划就能发现。长任务、真实窗口或依赖历史样本的脚本保留显式入口。
 2. 复用[单行 JSON 与退出码检查](../../tests/support/cli.py)、[临时工程库](../../tests/support/workspace.py)、[合成反馈与截图](../../tests/support/feedback.py)、[玩家宿主和资源释放](../../tests/support/host.py)、[包清单核对](../../tests/support/package_support.py)或 [Studio 浏览器操作](../../apps/studio/tests/browser.py)。跨端运行已有回放可直接用 [replays.py](../../tests/integration/replays.py)。不要导入另一个 `test_*.py` 的私有辅助函数。
+
+   验证界面时序时，等具体的请求或可见状态。例如 [自由飞行测试](../../apps/studio/tests/navigation.py)用 `freeze_with_pending(page, "view")` 暂缓相机写入，让输入焦点先进入 F8 反馈框，收到回复后再检查焦点和正文。
+
 3. 为新的跨模块关系补充[路径建议](../../tests/catalog.py)和适用的正反例。只有可用仓库自带输入独立运行的专项脚本才适合加成 ID。运行 `python -B -m tests integration.checks integration.layout` 核对发现、隔离、引用和依赖方向。
 4. 复验时记录提交、命令、目标平台和失败条件。开发自测、独立验收与创作者的体验判断[分开记录](../design/vision.md#acceptance)。
 
