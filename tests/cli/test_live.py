@@ -7,8 +7,8 @@ import threading
 import time
 import unittest
 
-from tools.cli.live import read_reply, wait_for
-from tools.cli.project import Problem, scratch_dir, write_json
+from toolchain.sessions.live import read_reply, wait_for
+from toolchain.projects.project import Problem, scratch_dir, write_json
 
 
 @unittest.skipUnless(sys.platform == "win32", "Windows file sharing")

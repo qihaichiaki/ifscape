@@ -7,16 +7,14 @@ import json
 import os
 from pathlib import Path
 import stat
-import sys
 import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.cli.project import ROOT, Problem, Project, scratch_dir
-from tools.cli.workspace import guard, guard_project, playable, policy, scan, scope
+from toolchain.projects.project import Problem, Project, scratch_dir
+from toolchain.workspace.workspace import guard, guard_project, playable, policy, scan, scope
 
-with patch.object(sys, "path", [str(ROOT / "tests"), *sys.path]):
-    from sdk_overlap import compare as sdk_overlap
+from tests.performance.sdk_overlap import compare as sdk_overlap
 
 
 def put(path, value=b""):
@@ -74,6 +72,18 @@ class WorkspaceTests(unittest.TestCase):
 
     def configure(self, **values):
         put(self.rule, {"root": str(self.root), "exclude": [], **values})
+
+    def test_new_layout_distinguishes_build_scripts_from_compiler_output(self):
+        app = install(self.root / "Workbench")
+        game(app / "Engine/examples/skyway", name="skyway")
+        put(app / "Engine/toolchain/build/build.py", b"source")
+        put(app / ".local/cache/objects", b"cache")
+        put(app / ".local/temp/job.log", b"log")
+        put(app / ".local/build/skyway/web/.ifscape-source.json",
+            {"project": str(app / "Engine/examples/skyway"), "id": "skyway", "platform": "web"})
+        report = scan(space=True)
+        self.assertEqual(report["installs"][0]["categories"]["build"]["files"], 3)
+        self.assertNotIn("unconfirmed_build", str(report["issues"]))
 
     def test_disjoint_totals_builds_and_external_reports(self):
         first = game(self.root / "Projects/原件")
@@ -187,7 +197,7 @@ class WorkspaceTests(unittest.TestCase):
             self.assertFalse(Path(path).is_relative_to(app / "Engine"))
             return visit(path)
 
-        with patch("os.scandir", checked), patch("tools.cli.storage.sha256", side_effect=AssertionError):
+        with patch("os.scandir", checked), patch("toolchain.workspace.storage.sha256", side_effect=AssertionError):
             report = scan()
         self.assertNotIn("total", report)
         self.assertEqual(len(report["games"]), 1)
@@ -266,7 +276,7 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(scan(rules=rules)["games"], [])
             # Reading recent entries must reuse the scope, even for hundreds
             # of older descriptors. The next independent request reloads it.
-            with patch("tools.cli.inventory.Inventory.collect", side_effect=AssertionError):
+            with patch("toolchain.workspace.inventory.Inventory.collect", side_effect=AssertionError):
                 self.assertEqual(rules.guard_project(outside), outside)
                 self.assertEqual(rules.guard_project(outside / "new"), outside / "new")
                 for source in (current, old / "game.json"):
@@ -404,7 +414,7 @@ class WorkspaceTests(unittest.TestCase):
             self.assertEqual(fail.exception.code, "workspace_config")
 
     def test_process_selection_retains_neighbor_data_protection_and_checks_cached_folders(self):
-        from tools.cli import recent
+        from toolchain.workspace import recent
         app = install(self.root / "old-install")
         visible = game(self.root / "games/normal")
         private = game(self.root / "games/local", name="private")
@@ -428,7 +438,7 @@ class WorkspaceTests(unittest.TestCase):
                 self.assertEqual([row["path"] for row in result["games"]], [str(visible)])
                 # In the wider view the installation's local settings file is also private.
                 self.assertEqual(result["categories"]["userdata"]["files"], 3 if "materials" in view else 2)
-                with patch("tools.cli.inventory.Inventory.collect", side_effect=AssertionError):
+                with patch("toolchain.workspace.inventory.Inventory.collect", side_effect=AssertionError):
                     self.assertEqual(recent.folders(history, rules), [visible])
                     for path in (private, previous / "game.json"):
                         with self.assertRaises(Problem) as fail:
@@ -520,7 +530,7 @@ class WorkspaceTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "Windows directory junctions")
     def test_validate_never_lists_an_unreferenced_junction_under_scenes(self):
         import _winapi
-        from tools.cli.validate import validate
+        from toolchain.projects.validate import validate
         project = game(self.root / "public")
         hidden = game(self.root / "hidden")
         self.configure(exclude=[str(hidden)])
@@ -541,7 +551,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertNotIn(shortcut.name, str(result))
 
     def test_model_dependency_rejected_before_resolving_an_excluded_parent(self):
-        from tools.cli.validate import validate
+        from toolchain.projects.validate import validate
         project = game(self.root / "public")
         hidden = game(self.root / "private-sample")
         self.configure(exclude=[str(hidden)])
@@ -603,8 +613,7 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(fail.exception.code, "excluded")
 
     def test_shared_sdk_fingerprint_uses_consistent_windows_executable_modes(self):
-        with patch.object(sys, "path", [str(ROOT / "tests"), *sys.path]):
-            from sdk_shared import snapshot as fingerprint
+        from tests.performance.sdk_shared import snapshot as fingerprint
         sample = self.temp / "sdk"
         files = [sample / "launch.bat", sample / "node.exe", sample / "compiler.py"]
         for path in files:

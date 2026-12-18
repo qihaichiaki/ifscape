@@ -1,8 +1,8 @@
 """Interval boundaries, ordered input and mid-clip drift."""
 import unittest
 
-from tools.cli import intervals as iv
-from tools.cli.project import Problem
+from toolchain.inspection import intervals as iv
+from toolchain.projects.project import Problem
 
 
 class IntervalTests(unittest.TestCase):

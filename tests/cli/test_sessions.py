@@ -17,15 +17,15 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.cli import sessions
-from tools.cli.package import inventory
-from tools.cli.project import ROOT, read_object, scratch_dir, write_json
-from tools.cli.web_preview import FIRST_PAGE, RECONNECT, PageLease
+from toolchain.sessions import sessions
+from toolchain.build.package import inventory
+from toolchain.projects.project import ROOT, read_object, scratch_dir, write_json
+from toolchain.sessions.web_preview import FIRST_PAGE, RECONNECT, PageLease
 
 
 class LeaseTests(unittest.TestCase):
     def test_timers_follow_the_last_connected_tab(self):
-        with patch("tools.cli.web_preview.time.monotonic", return_value=0) as clock:
+        with patch("toolchain.sessions.web_preview.time.monotonic", return_value=0) as clock:
             lease = PageLease(first=30, grace=6)
             self.assertEqual(lease.snapshot()["remainingSeconds"], 30)
             with lease.connection():
@@ -43,7 +43,7 @@ class LeaseTests(unittest.TestCase):
             self.assertEqual(lease.wait(), "last_page")
 
     def test_missing_page_test_deadline_and_transfer(self):
-        with patch("tools.cli.web_preview.time.monotonic", return_value=10) as clock:
+        with patch("toolchain.sessions.web_preview.time.monotonic", return_value=10) as clock:
             absent, timed, kept = PageLease(), PageLease("test", seconds=9), PageLease("persistent")
             other = PageLease("test", first=1, grace=1, seconds=2)
             other.handoff()
@@ -293,8 +293,9 @@ class SessionTests(unittest.TestCase):
     def test_source_without_studio_and_test_port_isolation(self):
         # Even a CLI-only installation can host a trusted retail Web export.
         base = self.home / "source"
-        (base / "tools/cli").mkdir(parents=True)
-        for file in [self.entry, ROOT / "CMakeLists.txt", *(ROOT / "tools/cli").glob("*.py")]:
+        for part in ("apps/cli", "toolchain"):
+            shutil.copytree(ROOT / part, base / part)
+        for file in [self.entry, ROOT / "CMakeLists.txt", ROOT / "apps/__init__.py"]:
             shutil.copyfile(file, base / file.relative_to(ROOT))
         self.entry = base / "ifscape.py"
         with socket.socket() as user:
@@ -313,7 +314,7 @@ class SessionTests(unittest.TestCase):
                     firstPageSeconds=45, graceSeconds=6, testSeconds=None)
         # Closing the launch pipe without sending the acknowledgement simulates
         # interruption between binding the socket and returning to the caller.
-        result = subprocess.run([sys.executable, "-B", "-S", "-m", "tools.cli.sessions"], cwd=ROOT,
+        result = subprocess.run([sys.executable, "-B", "-S", "-m", "toolchain.sessions.sessions"], cwd=ROOT,
                                 input=json.dumps(spec).encode() + b"\n", capture_output=True, timeout=8)
         row = json.loads(result.stdout)["session"]
         self.assertEqual(self.cli("list", "--id", row["id"])["sessions"][0]["reason"], "cancelled")
@@ -326,7 +327,7 @@ class SessionTests(unittest.TestCase):
                     firstPageSeconds=30, graceSeconds=1, testSeconds=2)
         # A stalled launcher keeps its pipe open. Do not grant a transfer that
         # would immediately be lost when the launch is cancelled.
-        with subprocess.Popen([sys.executable, "-B", "-S", "-m", "tools.cli.sessions"], cwd=ROOT,
+        with subprocess.Popen([sys.executable, "-B", "-S", "-m", "toolchain.sessions.sessions"], cwd=ROOT,
                               stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as worker:
             worker.stdin.write(json.dumps(spec).encode() + b"\n")
             worker.stdin.flush()

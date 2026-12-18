@@ -8,9 +8,11 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.cli import locations as paths, feedback
-from tools.cli.identity import identify
-from tools.cli.project import ROOT, Project, Problem, scratch_dir, write_json
+from toolchain.workspace import locations as paths
+from toolchain.inspection import feedback
+from toolchain.build.identity import identify
+from toolchain.paths import DEPENDENCIES, TOOLS
+from toolchain.projects.project import ROOT, Project, Problem, scratch_dir, write_json
 from test_feedback import example
 
 
@@ -39,6 +41,12 @@ class Locations(unittest.TestCase):
         first = self.cli("paths")
         self.assertFalse(paths.settings().exists())
         self.assertEqual(set(first["paths"]), set(paths.NAMES))
+        self.assertEqual(TOOLS, ROOT / ".local/tools")
+        self.assertEqual(DEPENDENCIES, ROOT / ".local/dependencies")
+        for key in ("build", "cache", "reports", "reviews"):
+            self.assertEqual(Path(first["paths"][key]["path"]), self.home / ".local" / key)
+        self.assertEqual(Path(first["paths"]["temp"]["path"]), self.root / "tmp")
+        self.assertEqual(Path(first["paths"]["dist"]["path"]), self.home / "dist")
         for key in paths.PERSISTENT:
             self.assertEqual(Path(first["paths"][key]["path"]), self.home / "userdata" / key)
         folder = self.root / "我的 意见"
@@ -155,7 +163,7 @@ class Locations(unittest.TestCase):
         for key, path in (("data", paths.location("build") / "build"),
                           ("cache", paths.location("feedback")), ("saves", paths.location("studio")),
                           ("studio", paths.session_registry()), ("cache", paths.session_registry() / "work"),
-                          ("feedback", ROOT / "games/tide/assets/private")):
+                          ("feedback", ROOT / "examples/tide/assets/private")):
             with self.assertRaises(Problem):
                 paths.change(key, path)
         custom = self.root / "feedback"

@@ -3,10 +3,18 @@
 import math
 from pathlib import Path
 import random
+import sys
 
+PROJECT = Path(__file__).resolve().parents[1]
+ROOT = PROJECT.parent.parent
+# A standalone copy of the template can use Pillow from its own environment.
+if (ROOT / "toolchain/paths.py").is_file():
+    sys.path.insert(0, str(ROOT))
+    from toolchain.paths import TOOLS
+    sys.path.insert(0, str(TOOLS / "python"))
 from PIL import Image, ImageDraw
 
-ASSETS = Path(__file__).resolve().parents[1] / "assets"
+ASSETS = PROJECT / "assets"
 ASSETS.mkdir(exist_ok=True)
 rng = random.Random(7)
 night = Image.new("RGB", (1280, 720))

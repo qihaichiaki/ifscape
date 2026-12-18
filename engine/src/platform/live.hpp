@@ -1,6 +1,6 @@
 #pragma once
-#include "core/runtime.hpp"
-#include "render/gl.hpp"
+#include "runtime/runtime.hpp"
+#include "rendering/gl.hpp"
 #include <windows.h>
 #include <chrono>
 

@@ -3,9 +3,9 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from tools.cli.app import parser
-from tools.cli.project import new_project, Project, scratch_dir, write_json
-from tools.cli.validate import validate
+from apps.cli.app import parser
+from toolchain.projects.project import new_project, Project, scratch_dir, write_json
+from toolchain.projects.validate import validate
 
 
 class ScriptProjects(unittest.TestCase):

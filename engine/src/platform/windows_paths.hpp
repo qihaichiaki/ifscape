@@ -1,5 +1,5 @@
 #pragma once
-#include "core/assets.hpp"
+#include "assets/assets.hpp"
 #include <windows.h>
 #include <shlobj.h>
 
@@ -27,7 +27,9 @@ inline LocalPaths localPaths(const fs::path& module) {
         root=module;
         if (!fs::exists(module/".ifscape.local.json")) {
             for (auto p=module; p.has_parent_path() && p!=p.parent_path(); p=p.parent_path()) {
-                if (fs::is_regular_file(p/"ifscape.py") && fs::is_regular_file(p/"tools/cli/locations.py")) {
+                if (fs::is_regular_file(p/"ifscape.py") &&
+                    (fs::is_regular_file(p/"toolchain/workspace/locations.py") ||
+                     fs::is_regular_file(p/"tools/cli/locations.py"))) {
                     root=p;
                     break;
                 }

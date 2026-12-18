@@ -1,15 +1,11 @@
 """Check paired reports without building a player or trusting archived absolute paths."""
 from pathlib import Path
-import sys
 import tempfile
 import unittest
-from unittest.mock import patch
 
-from tools.cli.project import ROOT, VERSION, read_object, scratch_dir, write_json
-
-with patch.object(sys, "path", [str(ROOT / "tests"), *sys.path]):
-    from paired_reports import paired
-    from project_parity import compare
+from toolchain.projects.project import VERSION, read_object, scratch_dir, write_json
+from tests.support.paired_reports import paired
+from tests.integration.project_parity import compare
 
 
 def fixture(root, platform):

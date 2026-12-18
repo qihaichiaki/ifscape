@@ -8,8 +8,9 @@ from pathlib import Path
 import unittest
 from unittest.mock import patch
 
-from tools.cli import app, hub, live_status, sessions, windows_process
-from tools.cli.project import Problem
+from apps.cli import app, hub
+from toolchain.sessions import live_status, sessions, windows_process
+from toolchain.projects.project import Problem
 
 
 MIB = 1024 * 1024

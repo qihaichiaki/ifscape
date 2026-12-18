@@ -8,12 +8,13 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.cli import hub, installation, locations, recent
-from tools.cli.package import sha256
-from tools.cli.app import parser
-from tools.cli.project import (Problem, Project, check_id, new_project, projects,
+from apps.cli import hub
+from toolchain.workspace import installation, locations, recent
+from toolchain.build.package import sha256
+from apps.cli.app import parser
+from toolchain.projects.project import (Problem, Project, check_id, new_project, projects,
                                read_object, scratch_dir, write_json)
-from tools.cli.validate import validate
+from toolchain.projects.validate import validate
 
 
 class HubTests(unittest.TestCase):
@@ -47,6 +48,25 @@ class HubTests(unittest.TestCase):
             self.run_hub(*args)
         self.assertEqual(code, error.exception.code)
 
+    def test_missing_implicit_library_is_empty_until_the_first_project(self):
+        fresh = self.home.parent / "fresh"
+        fresh.mkdir()
+        library = fresh / "games"
+        with patch.dict(os.environ, IFSCAPE_HOME=str(fresh)), patch("toolchain.workspace.workspace.ROOT", fresh), \
+                patch("toolchain.projects.project.ROOT", fresh), patch("apps.cli.hub.ROOT", fresh):
+            for action in ("list", "space"):
+                result = self.run_hub(action)
+                self.assertEqual(result["root"], str(library))
+                self.assertEqual(result["games"], [])
+                self.assertEqual(result["issues"], [])
+                self.assertTrue(result["complete"])
+            self.assertEqual(result["total"]["bytes"], 0)
+            self.assertEqual(self.run_hub("library")["issues"], [])
+            self.assertFalse(library.exists())
+            self.check_error("missing_workspace", "list", "--root", library)
+            locations.change("games", library)
+            self.check_error("missing_workspace", "space")
+
     def test_title_does_not_identify_a_copy(self):
         title = "长风 入夜"
         flat = self.run_hub("create", title)
@@ -70,7 +90,7 @@ class HubTests(unittest.TestCase):
     def test_collision_with_descriptors_and_saved_ids(self):
         new_project(str(self.library / "first"), "lua", "wind_123456", "Original")
         (locations.location("saves") / "wind_abcdef").mkdir(parents=True)
-        with patch("tools.cli.project.secrets.token_hex", side_effect=["123456", "abcdef", "654321"]):
+        with patch("toolchain.projects.project.secrets.token_hex", side_effect=["123456", "abcdef", "654321"]):
             row = self.run_hub("create", "Wind")
         self.assertEqual(row["id"], "wind_654321")
         self.assertEqual("wind_123456", Project.load("first").id)
@@ -79,7 +99,7 @@ class HubTests(unittest.TestCase):
 
     def test_id_collision_in_recent_project_outside_the_selected_root(self):
         outside = self.home.parent / "elsewhere"
-        with patch("tools.cli.project.secrets.token_hex", side_effect=["aaaaaa", "aaaaaa", "bbbbbb"]):
+        with patch("toolchain.projects.project.secrets.token_hex", side_effect=["aaaaaa", "aaaaaa", "bbbbbb"]):
             first = self.run_hub("create", "Wind", "--parent", outside)
             second = self.run_hub("create", "Wind", "--parent", outside / "other")
         self.assertEqual(first["id"], "wind_aaaaaa")
@@ -104,7 +124,7 @@ class HubTests(unittest.TestCase):
         self.assertEqual(occupied.read_bytes(), b"original")
         self.check_error("protected_path", "create", "Example", "--parent", self.home / "userdata")
         if os.name == "nt":
-            with patch("tools.cli.project._populate", side_effect=OSError("disk full")):
+            with patch("toolchain.projects.project._populate", side_effect=OSError("disk full")):
                 self.check_error("create_failed", "create", "Failure")
             self.assertEqual(list(self.library.iterdir()), [occupied])
 
@@ -159,7 +179,7 @@ class HubTests(unittest.TestCase):
         studio = self.home / "Engine/Studio.json"
         launch = self.home / "Ifscape.exe"
         registration = {"revision": "1" * 40, "version": installation.VERSION, "emsdk": installation.SDK_VERSION}
-        files = {"Studio.cmd": "", "studio/service.py": "", "studio/web/index.html": ""}
+        files = {"Studio.cmd": "", "apps/studio/service.py": "", "apps/studio/frontend/index.html": ""}
         for name in files:
             file = self.home / "Engine" / name
             file.parent.mkdir(exist_ok=True, parents=True)
@@ -189,7 +209,7 @@ class HubTests(unittest.TestCase):
         note = {"path": str(Path(a["path"]) / "play/export-web"), "message": "needs review"}
         snapshot = self.run_hub("list")
         snapshot["issues"] = [note]
-        with patch("tools.cli.workspace.scan", return_value=snapshot):
+        with patch("toolchain.workspace.workspace.scan", return_value=snapshot):
             rows = self.run_hub("library")["games"][:2]
         self.assertEqual([note], rows[1]["issues"])
         self.assertNotIn("issues", rows[0])

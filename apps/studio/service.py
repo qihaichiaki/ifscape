@@ -1,0 +1,286 @@
+"""Loopback-only Studio. One server owns one document and an opt-in CLI endpoint."""
+from __future__ import annotations
+
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import hashlib
+import mimetypes
+import os
+from pathlib import Path
+import secrets
+import sys
+import time
+from urllib.parse import urlsplit, unquote
+import webbrowser
+
+from toolchain.workspace import locations
+from toolchain.projects.project import Problem, Project, parse_object, read_object, VERSION
+from .session import Session, PROTOCOL, require
+
+STATIC = Path(__file__).resolve().parent / "frontend"
+GAME = {"index.html", "game.data", "game.wasm", "game.js"}
+FIRST_PAGE_SECONDS = 90
+
+
+def error(exc):
+    return {"ok": False, "v": PROTOCOL, "error": {"code": getattr(exc, "code", "studio_error"),
+                                                   "message": str(exc), **getattr(exc, "details", {})}}
+
+
+def choose(start):
+    try:
+        import tkinter as tk
+        from tkinter import filedialog
+    except ImportError as exc:
+        raise Problem("picker_unavailable", "本机没有目录选择器。请将目录路径粘贴到输入框。") from exc
+    root = tk.Tk()
+    root.withdraw()
+    try:
+        root.attributes("-topmost", True)
+        value = filedialog.askdirectory(parent=root, title="选择本机目录", initialdir=start or None)
+        return {"path": str(Path(value)) if value else ""}
+    finally:
+        root.destroy()
+
+
+class Handler(BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
+    def handle_one_request(self):
+        try:
+            super().handle_one_request()
+        except ConnectionError:
+            # Closing or reloading a tab can abort a persistent loopback connection.
+            self.close_connection = True
+
+    def log_message(self, *args):
+        pass
+
+    def reply(self, out, kind="application/json", status=200):
+        if isinstance(out, dict):
+            out = json.dumps(out, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(out)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Referrer-Policy", "no-referrer")
+        self.send_header("Cross-Origin-Resource-Policy", "same-origin")
+        self.send_header("X-Frame-Options", "SAMEORIGIN")
+        self.end_headers()
+        try:
+            self.wfile.write(out)
+        except (ConnectionError, OSError):
+            pass
+
+    def route(self):
+        app = self.server
+        path = unquote(urlsplit(self.path).path)
+        if self.headers.get("Host") != app.host or self.headers.get("Origin") not in (None, "http://" + app.host):
+            return None
+        return path[len(app.prefix):] if path.startswith(app.prefix) else None
+
+    def do_GET(self):
+        path = self.route()
+        if path is None:
+            return self.send_error(404)
+        session = self.server.session
+        try:
+            candidate = session.candidate
+            if candidate and path.startswith("proposal/"+candidate.key+"/"):
+                name = path.split("/",2)[2] or "index.html"
+                if name.startswith("resource/"):
+                    return self.clip(candidate,name[9:])
+                if name not in GAME:
+                    return self.send_error(404)
+                file = candidate.binary / name
+            elif path.startswith("game/"):
+                name = path[5:] or 'index.html'
+                if name not in GAME:
+                    return self.send_error(404)
+                file = session.binary / name
+            elif path.startswith("resource/"):
+                name = path[9:]
+                if not any(x["path"] == name and x["type"] in ("wav", "png") for x in session.files):
+                    return self.send_error(404)
+                if name.lower().endswith(".wav"):
+                    return self.clip(session,name)
+                file = session.project.path / name
+                if not file.resolve().is_relative_to(session.project.path) or locations.linked(file):
+                    return self.send_error(404)
+            else:
+                path = path or "index.html"
+                file = STATIC / path
+                if (not file.resolve().is_relative_to(STATIC) or file.suffix not in (".css", ".html", ".js", ".svg")
+                        or not file.is_file()):
+                    return self.send_error(404)
+            types = {".js": "text/javascript", ".wasm": "application/wasm", ".css": "text/css",
+                     ".html": "text/html; charset=utf-8", ".data": "application/octet-stream"}
+            self.reply(file.read_bytes(), types.get(file.suffix) or mimetypes.guess_type(str(file))[0] or
+                       "application/octet-stream")
+        except (OSError, ValueError):
+            self.send_error(404)
+
+    def clip(self, source, name):
+        expected = source.versions["resources"].get(name)
+        if not expected or not name.lower().endswith(".wav"):
+            return self.send_error(404)
+        path = source.project.path / name
+        if not path.resolve().is_relative_to(source.project.path) or locations.linked(path):
+            return self.send_error(404)
+        raw = path.read_bytes()
+        if hashlib.sha256(raw).hexdigest() != expected:
+            return self.send_error(409)
+        return self.reply(raw, "audio/wav")
+
+    def do_POST(self):
+        path = self.route()
+        app = self.server
+        if path not in {"bootstrap", "ui", "cli", "sync", "choose", "leave"}:
+            return self.send_error(404)
+        session = app.session
+        try:
+            length = int(self.headers.get("Content-Length", 0))
+            require(0 < length <= 56 * 1024 * 1024 and self.headers.get_content_type() == "application/json",
+                    "需要 JSON 请求。", "bad_request")
+            data = parse_object(self.rfile.read(length), "studio")
+            client = data.get("clientId")
+            if path != "cli":
+                require(isinstance(client, str) and 8 <= len(client) <= 64, "打开工作台后再操作。", "no_viewport")
+                if path not in ("bootstrap", "sync", "leave"):
+                    require(client == session.client, "另一窗口已接管会话。", "replaced_window")
+            if path == "bootstrap":
+                with session.lock:
+                    if session.client != client:
+                        session.metrics.pop("preview", None)
+                    session.client = client
+                    session.last_browser = time.monotonic()
+                    app.left = None
+                    result = {**session.state(True), "draft": session.draft, "launch": app.launch}
+                    app.launch = None
+            elif path == "sync":
+                result = session.sync(data)
+            elif path == "leave":
+                if client == session.client:
+                    app.left = time.monotonic()
+                result = {}
+            elif path == "choose":
+                result = choose(data.get("path"))
+            else:
+                # Serialize permission checks, project switches and registration.
+                # Never hold the lock while waiting for a browser command to finish.
+                with session.lock:
+                    require(not session.closed, "本机会话已结束。", "no_session")
+                    if path == "cli":
+                        require(session.shared, "当前会话没有开启协作。", "private_session")
+                    result = session.request(data, "cli" if path == "cli" else "ui")
+                    if data["op"] in ("open", "collaborate", "close"):
+                        app.register()
+                if "pending" in result:
+                    result = session.wait(result["pending"])
+            self.reply({"ok": True, "v": PROTOCOL, **result})
+        except (Problem, OSError, KeyError, ValueError, TypeError, IndexError, RecursionError) as exc:
+            self.reply(error(exc))
+
+
+class StudioServer(ThreadingHTTPServer):
+    daemon_threads = True
+    block_on_close = False
+    request_queue_size = 40
+    allow_reuse_address = False
+
+    def __init__(self, session, port):
+        super().__init__(("127.0.0.1", port), Handler)
+        self.session = session
+        self.host = f"127.0.0.1:{self.server_port}"
+        self.prefix = "/" + secrets.token_hex(20) + "/"
+        self.url = "http://" + self.host + self.prefix
+        self.launch = None
+        self.registry = locations.session_registry() / (session.id + ".json")
+        self.registered = False
+        self.left = None
+        self.timeout = .25
+
+    def register(self):
+        session = self.session
+        if session.closed:
+            session.shared = False
+        if not session.shared and not self.registered:
+            return
+        try:
+            require(not locations.linked(self.registry.parent) and not locations.linked(self.registry),
+                    "协作目录和登记文件不能是链接。", "linked_output")
+            if session.shared:
+                locations.atomic_json(self.registry, {"session": session.id, "copy": session.project.copy_id,
+                    "port": self.server_port, "prefix": self.prefix, "pid": os.getpid(), "v": PROTOCOL})
+                self.registered = True
+            else:
+                self.registry.unlink(missing_ok=True)
+                self.registered = False
+        except (OSError, Problem) as exc:
+            # A failed opt-in must never leave an undiscoverable, shared session.
+            session.shared = False
+            raise Problem("session_registry", "协作已关闭，请检查引擎目录下的 .ifscape-sessions 文件夹是否可写。") from exc
+
+    def run(self, emit, args):
+        self.register()
+        session = self.session
+        try:
+            opened = False if args.no_open else webbrowser.open(self.url)
+            serving = time.monotonic()
+            emit({"ok": True, "action": "open", "url": self.url, "opened": opened,
+                  "firstPageSeconds": min(args.serve_seconds or FIRST_PAGE_SECONDS, FIRST_PAGE_SECONDS),
+                  **session.state(), "startupMs": round((time.monotonic() - args.begin) * 1000, 2)})
+            while not session.closed:
+                self.handle_request()
+                now = time.monotonic()
+                # A launcher may use --no-open and dispatch the URL itself.
+                # Count from the prepared server, never from the start of a build.
+                if not session.last_browser and now - serving > FIRST_PAGE_SECONDS:
+                    break
+                if self.left and now - self.left > 6 and session.last_browser <= self.left:
+                    break
+                if session.last_browser and now - session.last_browser > 240:
+                    break
+                if args.serve_seconds and now - serving > args.serve_seconds:
+                    break
+        except KeyboardInterrupt:
+            pass
+        finally:
+            with session.lock:
+                session.closed = True
+                self.register()
+
+
+def check_component():
+    lock = read_object(STATIC.parent / "frontend.lock.json")
+    require(lock.get("version") == VERSION and lock.get("schema") == 1,
+            f"工作台和引擎版本不同。请安装配套的 Studio {VERSION}。", "studio_version")
+    receipt = STATIC.parents[2] / "Studio.json"
+    if receipt.is_file():
+        info = read_object(receipt)
+        require(info.get("version") == VERSION and info.get("component") == "Studio",
+                "请检查 Studio.json 并重新解压匹配的工作台。", "studio_version")
+        for name in lock["entries"]:
+            path = STATIC / name
+            require(path.is_file() and hashlib.sha256(path.read_bytes()).hexdigest()
+                    == info["files"].get("apps/studio/frontend/" + name),
+                    f"工作台文件不完整或已变更，请重新安装后再试。{name}", "studio_incomplete")
+
+
+def start(args, emit):
+    args.begin = time.monotonic()
+    require(0 <= args.port <= 65535 and (args.jobs is None or 0 < args.jobs <= 128),
+            "检查端口和编译并发数。", "usage")
+    require(args.serve_seconds is None or args.serve_seconds > 0, "服务总时长必须为正整数秒。", "usage")
+    require(not args.proposal or args.feedback, "指定提案工程时请同时给出 --feedback。", "usage")
+    check_component()
+    project = Project.load(args.project)
+    if not getattr(args, "json", False):
+        print(f"若境 Studio {VERSION}    {project.game['title']}\n"
+              + ("正在检查 Web 玩家…" if args.no_build else "正在准备 Web 玩家，首次编译需要几分钟。")
+              + "\n进入工作台后请保留这个窗口。在「文件」中关闭工作台即可退出。", file=sys.stderr, flush=True)
+    session = Session(project, args)
+    with StudioServer(session, args.port) as server:
+        if args.feedback:
+            server.launch = {"ref":args.feedback,"project":args.proposal}
+        server.run(emit, args)

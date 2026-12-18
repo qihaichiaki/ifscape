@@ -1,0 +1,82 @@
+set(third_party "${PROJECT_SOURCE_DIR}/third_party")
+set(CMAKE_POLICY_VERSION_MINIMUM 3.10)
+set(BOX2D_BUILD_UNIT_TESTS OFF CACHE BOOL "" FORCE)
+set(BOX2D_BUILD_TESTBED OFF CACHE BOOL "" FORCE)
+add_subdirectory("${third_party}/box2d" "${PROJECT_BINARY_DIR}/third_party/box2d" EXCLUDE_FROM_ALL)
+add_subdirectory("${third_party}/reactphysics3d" "${PROJECT_BINARY_DIR}/third_party/reactphysics3d" EXCLUDE_FROM_ALL)
+set_target_properties(box2d reactphysics3d PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 10)
+set_property(TARGET box2d reactphysics3d PROPERTY SYSTEM TRUE)
+
+add_library(ifscape_audio STATIC src/audio/miniaudio.c)
+target_include_directories(ifscape_audio PRIVATE "${third_party}/include")
+target_compile_definitions(ifscape_audio PRIVATE _CRT_SECURE_NO_WARNINGS)
+
+# Lua's native C++ error path unwinds the C++ bindings on both hosts. Keep
+# the same limited libraries in every build. No system Lua or dynamic loader.
+set(lua_sources
+  lapi.c lcode.c lctype.c ldebug.c ldo.c ldump.c lfunc.c lgc.c llex.c lmem.c
+  lobject.c lopcodes.c lparser.c lstate.c lstring.c ltable.c ltm.c lundump.c lvm.c lzio.c
+  lauxlib.c lbaselib.c lmathlib.c lstrlib.c ltablib.c lutf8lib.c)
+list(TRANSFORM lua_sources PREPEND "${third_party}/lua/")
+set_source_files_properties(${lua_sources} PROPERTIES LANGUAGE CXX)
+add_library(ifscape_lua STATIC ${lua_sources})
+target_include_directories(ifscape_lua SYSTEM PUBLIC "${third_party}/lua")
+target_compile_definitions(ifscape_lua PRIVATE _CRT_SECURE_NO_WARNINGS)
+
+add_library(ifscape_core STATIC
+  src/animation/sequence2d.cpp
+  src/assets/assets.cpp
+  src/audio/audio.cpp
+  src/core/hash.cpp
+  src/physics/physics.cpp
+  src/physics/plane.cpp
+  src/physics/platform2d.cpp
+  src/physics/space.cpp
+  src/runtime/interaction.cpp
+  src/runtime/runtime.cpp
+  src/scene/world.cpp
+  src/scripting/script.cpp
+  src/scripting/script2d.cpp
+)
+target_include_directories(ifscape_core PUBLIC include PRIVATE src)
+if(NOT IFSCAPE_RELEASE)
+  target_sources(ifscape_core PRIVATE src/replay/replay.cpp src/replay/step_trace.cpp)
+endif()
+if(IFSCAPE_DEV)
+  target_sources(ifscape_core PRIVATE src/playtest/panel.cpp src/playtest/feedback.cpp src/playtest/observe.cpp)
+endif()
+target_include_directories(ifscape_core SYSTEM PUBLIC "${third_party}/glm" "${third_party}/include")
+target_compile_features(ifscape_core PUBLIC cxx_std_20)
+target_link_libraries(ifscape_core PRIVATE box2d reactphysics3d ifscape_audio ifscape_lua)
+
+add_library(ifscape_codecs STATIC src/rendering/codecs.c)
+target_include_directories(ifscape_codecs PRIVATE "${third_party}/include")
+target_compile_definitions(ifscape_codecs PRIVATE _CRT_SECURE_NO_WARNINGS)
+
+add_library(ifscape_render STATIC
+  src/animation/animation.cpp
+  src/rendering/canvas.cpp
+  src/rendering/gl.cpp
+  src/rendering/gltf.cpp
+  src/rendering/images.cpp
+  src/rendering/primitives.cpp
+  src/rendering/renderer.cpp
+  src/rendering/stage.cpp
+)
+target_include_directories(ifscape_render PRIVATE src)
+target_link_libraries(ifscape_render PUBLIC ifscape_core ifscape_platform PRIVATE ifscape_codecs)
+if(MSVC)
+  foreach(target IN ITEMS ifscape_core ifscape_render)
+    target_precompile_headers(${target} PRIVATE <ifscape/ifscape.hpp>)
+    target_compile_options(${target} PRIVATE /W4 /permissive- /bigobj /wd4244 /wd4267)
+  endforeach()
+endif()
+
+if(IFSCAPE_EXPORT_ENGINE)
+  set(public_targets ifscape_core ifscape_render ifscape_platform ifscape_audio ifscape_codecs ifscape_lua box2d reactphysics3d)
+  if(NOT EMSCRIPTEN)
+    list(APPEND public_targets glad glfw)
+  endif()
+  # Player builds import the cache from the build root.
+  export(TARGETS ${public_targets} FILE "${PROJECT_BINARY_DIR}/IfscapeTargets.cmake")
+endif()

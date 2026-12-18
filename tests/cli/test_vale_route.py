@@ -6,14 +6,15 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tools.cli.project import ROOT, read_object, scratch_dir
-from tools.studio_evidence import check_vale, check_vale_timing
+from toolchain.paths import TOOLS
+from toolchain.projects.project import ROOT, read_object, scratch_dir
+from scripts.studio_evidence import check_vale, check_vale_timing
 
-with patch.object(sys, "path", [str(ROOT/"tests"), str(ROOT/".tools/python"), *sys.path]):
+with patch.object(sys, "path", [str(TOOLS / "python"), *sys.path]):
     import numpy as np
     from PIL import Image
-    import vale_route as vale
-    from retail import observe
+    from tests.e2e import vale_route as vale
+    from tests.e2e.retail import observe
 
 
 def frame(stage):
@@ -124,7 +125,7 @@ class ValeRoute(unittest.TestCase):
         self.assertEqual(self.player.record["checking"]["kind"], "save")
 
     def test_offsets_only_change_last_held_segment(self):
-        baseline = read_object(ROOT/"games/vale/tests/journey.json")["steps"]
+        baseline = read_object(ROOT/"examples/vale/tests/journey.json")["steps"]
         original = deepcopy(baseline)
         normal = vale.perturbed(baseline, [0]*6)
         shifted = vale.perturbed(baseline, [1, 0, 0, 0, 0, 0])

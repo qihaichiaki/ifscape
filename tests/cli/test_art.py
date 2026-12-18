@@ -5,11 +5,12 @@ import sys
 import tempfile
 import unittest
 
-from tools.cli import art
-from tools.cli.project import ROOT, Problem, Project, build, read_object, scratch_dir, write_json
-sys.path.insert(0, str(ROOT / ".tools/python"))
+from toolchain.paths import TOOLS
+from toolchain.assets import art
+from toolchain.projects.project import ROOT, Problem, Project, build, read_object, scratch_dir, write_json
+sys.path.insert(0, str(TOOLS / "python"))
 from PIL import Image
-from tools.ifscape_art import Mesh, Rig, BinaryScene
+from toolchain.assets import Mesh, Rig, BinaryScene
 
 
 class ImportTests(unittest.TestCase):
@@ -19,8 +20,8 @@ class ImportTests(unittest.TestCase):
         self.directory = Path(temp.name)
         self.assets = self.directory / "assets"
         self.assets.mkdir()
-        self.icons = ROOT / "games/tide/assets/ui"
-        self.models = ROOT / "games/vale/assets/models"
+        self.icons = ROOT / "examples/tide/assets/ui"
+        self.models = ROOT / "examples/vale/assets/models"
 
     def test_rig_info(self):
         courier = art.describe(self.models / "courier.glb")

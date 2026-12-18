@@ -8,9 +8,10 @@ import sys
 import tempfile
 import unittest
 
-from tools.cli.compare import differences
-from tools.cli.project import ROOT, scratch_dir, write_json
-sys.path.insert(0, str(ROOT / ".tools/python"))
+from toolchain.paths import TOOLS
+from toolchain.inspection.compare import differences
+from toolchain.projects.project import ROOT, scratch_dir, write_json
+sys.path.insert(0, str(TOOLS / "python"))
 
 
 class CompareTests(unittest.TestCase):
@@ -81,7 +82,7 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(self.compare("--raw", "--select", "/ok", code=1)["changed"], 1)
 
     def test_png_dimensions_and_real_changes(self):
-        source = ROOT / "games/tide/assets/ui"
+        source = ROOT / "examples/tide/assets/ui"
         files = list(sorted(source.glob("*.png")))
         from PIL import Image
 

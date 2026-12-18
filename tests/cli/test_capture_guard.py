@@ -1,18 +1,14 @@
 """Window privacy checks with simulated Win32 geometry. Never read desktop pixels."""
 import ctypes as ct
 from ctypes import wintypes as wt
-import sys
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from tools.cli.project import ROOT
-
 
 class CaptureGuard(unittest.TestCase):
     def setUp(self):
-        with patch.object(sys, "path", [str(ROOT/"tests"), *sys.path]):
-            import showcase
+        from tests.e2e import showcase
 
         def owner(window, pointer):
             ct.cast(pointer, ct.POINTER(wt.DWORD))[0] = 123

@@ -1,0 +1,28 @@
+# Ifscape Engine · 第三方来源与许可
+
+本目录与各发行包一同保留。各版权声明和条件见相邻文本。目录覆盖两个平台和示例游戏的依赖合集，部分库只用于其中一端。引擎及游戏自身的代码、音效和场景没有在本清单中另行授予开源许可。
+
+| 来源与版本 | 使用方式 | 许可文本 |
+|---|---|---|
+| [Lua 5.5.1](https://www.lua.org/ftp/lua-5.5.1.tar.gz) | 玩法虚拟机与受限标准库。源压缩包 SHA-256 为 `1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce` | [MIT](Lua.txt) |
+| [GLFW 3.4](https://github.com/glfw/glfw/tree/3.4) | Windows 窗口、输入和原生上下文 | [zlib/libpng](glfw.txt) |
+| [GLAD 2.0.8](https://github.com/Dav1dde/glad/tree/v2.0.8) | 生成桌面 OpenGL 3.3 Core 加载器 | [生成器及生成代码](glad.txt) · [Khronos](Khronos.txt) |
+| [GLM 1.0.1](https://github.com/g-truc/glm/tree/1.0.1) | 矩阵、四元数、向量。源码取自 [Debian 源归档](https://deb.debian.org/debian/pool/main/g/glm/glm_1.0.1+ds.orig.tar.xz) | [MIT 选项](glm.txt) |
+| [nlohmann/json 3.12.0](https://github.com/nlohmann/json/tree/v3.12.0) | 场景、命令、报告、存档 | [MIT](json.txt) |
+| [Box2D 2.4.1](https://github.com/erincatto/box2d/tree/v2.4.1) | 2D 刚体和触发器 | [MIT](box2d.txt) |
+| [ReactPhysics3D 0.10.2](https://github.com/DanielChappuis/reactphysics3d/tree/v0.10.2) | 3D 刚体、接触和射线 | [zlib](reactphysics3d.txt) |
+| [cgltf 1.15](https://github.com/jkuhlmann/cgltf/tree/v1.15) | glTF 和 GLB 解析 | [MIT](cgltf.h.txt) |
+| [stb f58f558c](https://github.com/nothings/stb/tree/f58f558c120e9b32c217290b80bad1a0729fbb2c) | 图片解码 2.30 与 PNG 写入 1.16 | [读取](stb_image.h.txt) · [写入](stb_image_write.h.txt) 采用 MIT 选项 |
+| [miniaudio 0.11.22](https://github.com/mackron/miniaudio/tree/0.11.22) | WAV 解码与 Windows 设备回调 | [MIT-0 选项](miniaudio.txt) |
+| [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) | 运行时字形图集、《风铃谷》部分静态文字 | [SIL OFL 1.1](NotoSansSC.txt) |
+| [Ma Shan Zheng](https://github.com/google/fonts/tree/main/ofl/mashanzheng) | 《汐光游记》标题，制作源里保留重命名的 TidekeeperDisplay 子集 | [SIL OFL 1.1](MaShanZheng.txt) |
+
+第三方目录仅保留构建或运行所需的文件。ReactPhysics3D 有两处标有 Ifscape 的改动。DefaultLogger.h 显式包含 chrono，TriangleVertexArray.cpp 在未识别的顶点类型分支提供确定的返回值。GLAD 可用 `python -m glad --api gl:core=3.3 --extensions="" --out-path third_party/glad --reproducible c` 重新生成。
+
+NotoSansSC.ttf 原始文件的 SHA-256 为 `a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da`。MaShanZheng-Regular.ttf 原始文件的 SHA-256 为 `6d2546bb189c732a8ca29af9e22457b152387d158aa459e4ac2ce1e51788b7fb`。生成脚本和字体子集的来源位于游戏的 art 目录。模型、角色、场景插图、图标、音乐和音效来自本项目的程序化创作。
+
+## 工具链
+
+Web 包用 [Emscripten 4.0.16](https://github.com/emscripten-core/emscripten/tree/4.0.16) 构建。保留 [Emscripten](Emscripten.txt)、[emsdk](emsdk.txt)、[musl](musl.txt) 与 LLVM 项目中 [libc++](libcxx.txt)、[libc++abi](libcxxabi.txt)、[libunwind](libunwind.txt)、[compiler-rt](compiler-rt.txt)、[libc](llvm-libc.txt) 的声明。SDK 版本和 Windows 下载校验值固定在 scripts/bootstrap.py。
+
+Windows 包使用 MSVC 的静态运行库和系统图形、窗口及音频 API。编译器、完整 SDK、Python、CMake、Ninja、Pillow、NumPy、Playwright、FontTools 和浏览器均留在开发端，游戏发行包中不分发这些工具。

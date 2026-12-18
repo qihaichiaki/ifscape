@@ -1,0 +1,1229 @@
+#include <ifscape/ifscape.hpp>
+#include <ifscape/platform2d.hpp>
+#include "core/timing.hpp"
+#include "physics/physics.hpp"
+#include "audio/audio.hpp"
+#include "runtime/runtime.hpp"
+#include "core/hash.hpp"
+#include <cmath>
+#include <iostream>
+#include <limits>
+#include <numbers>
+#include <stdexcept>
+using namespace ifscape;
+
+namespace ifscape {
+namespace {
+struct Fixture : Game {
+    inline static int discarded=0;
+    void start(Context& c) override {
+        c.state["seeded"]=c.random();
+        c.state["phase"]="start";
+        if (c.config.contains("diagnostic")) {
+            c.log(c.config.at("diagnostic").get<std::string>());
+            c.warn("candidate");
+            c.load("../invalid");
+        }
+        if (c.config.contains("particle")) {
+            Particle p; p.texture=c.config.at("particle").get<std::string>();
+            c.emit(p);
+        }
+        if (c.config.contains("tuning")) c.state["tuning"]=c.readJson(c.config.at("tuning").get<std::string>());
+        if (c.config.contains("sound")) c.audio.play(c.config.at("sound").get<std::string>());
+        if (c.world.name=="bad") {
+            c.save("slot",9);
+            c.quit();
+            throw std::runtime_error("reject startup");
+        }
+        if (c.world.name=="writing") {
+            c.save("slot",11);
+            c.state["preview"]=c.load("slot");
+        }
+        if (c.world.name=="invalidAfterStart") {
+            c.save("slot",55);
+            c.world.get("player").body2d.emplace().size.x=0;
+        }
+    }
+    void stop(Context& c) override {
+        if (c.world.name=="invalidAfterStart") {
+            ++discarded;
+            c.save("slot",77);
+            c.warn("discarded stop");
+        }
+        c.quit();
+        c.scene("never.json");
+    }
+    void update(Context& c,float) override {
+        if (c.clicked({1,1,10,10})) c.state["phase"]="click";
+        if (c.input.held("A")) c.world.get("player").position.x+=c.config.at("step").get<float>();
+        if (c.input.pressed("Q")) c.scene("second.json");
+        if (c.input.pressed("F")) c.emit(Particle{});
+        if (c.input.pressed("P")) c.post("entered",c.frame);
+    }
+};
+}
+std::unique_ptr<Game> createGame() { return std::make_unique<Fixture>(); }
+} // namespace ifscape
+namespace {
+int checks = 0;
+void check(bool ok, const char* label) {
+    ++checks;
+    if (!ok) throw std::runtime_error(label);
+}
+template<class F> void rejects(F fn, const char* label) {
+    try { fn(); } catch (const std::exception&) { check(true,label); return; }
+    check(false,label);
+}
+void scriptTests() {
+    check(sha256("")=="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","empty digest");
+    check(sha256("abc")=="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","short digest");
+    check(sha256("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq")==
+          "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1","digest padding");
+    check(sha256(std::string(1000000,'a'))=="cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0",
+          "long digest");
+    const auto root=pathFromUtf8(TEST_OUTPUT)/"scripts";
+    constexpr auto path="assets/scripts/main.lua";
+    auto write=[&](std::string_view code) { writeBytes(root/path,Bytes(code.begin(),code.end())); };
+    auto manifest=Json::parse(R"({"id":"test","width":320,"height":180,"scene":"scenes/main.json",
+        "script":"assets/scripts/main.lua","config":{"nested":{"step":4},"step":3}})");
+    writeJsonFile(root/"game.json",manifest);
+    writeJsonFile(root/"scenes/main.json",Json::parse(R"({"name":"duet","entities":[{"id":"player","sprite":{}}]})"));
+    const std::string source=R"lua(
+local draws=0
+return {
+ start=function(c)
+    assert(c.state.phase=="start")
+    assert(os==nil and debug==nil and io==nil and load==nil and math.random==nil)
+    local order=""
+    for k in pairs({b=true, a=true, [2]=true, [1]=true}) do order=order..k end
+    c.state.order=order
+    c.state.payload={empty=c.array(), array={true,c.null,3}, object={}}
+ end,
+ update=function(c)
+    c.state.draws=draws
+    c.state.cpp=c.entity("player").position[1]
+    c.set("player", {position={c.state.cpp+c.config.nested.step,2}})
+    c.set("player",{flash=.75})
+    assert(c.entity("player").flash==.75)
+ end,
+ afterPhysics=function(c) c.state.after=c.entity("player").position[1] end,
+ draw=function(c) draws=draws+1; c.text("OK",1,2,3,"#ffffff") end
+}
+)lua";
+    write(source);
+    Runtime app({root},{},true);
+    app.start();
+    auto& c=app.context();
+    check(c.scripted() && c.state["order"]=="12ab","mixed start and stable iteration");
+    check(c.state["payload"]==Json::parse(R"({"empty":[],"array":[true,null,3],"object":{}})"),
+          "lossless JSON");
+    check(app.inspect()["script"]["files"][path]==sha256(source),"exact script identity");
+    c.input.key("A",true); app.tick();
+    check(c.state["cpp"]==3 && c.state["after"]==7,"C++ and Lua callback order");
+    {
+        Assets assets({root});
+        Script script(assets,path);
+        script.call("draw",c);
+        script.call("draw",c);
+        script.call("update",c);
+        check(c.state["draws"]==0 && c.ui.commands().size()==2,"draw closure isolation");
+    }
+    auto before=app.inspect();
+    for (const auto invalid : {
+        "c.state.bad={1,[3]=3}", "c.state.bad=0/0", "c.state.bad=string.char(255)",
+        "c.config.nested.step=9", "c.state.bad={1,x=3}", "c.state.bad=c.state",
+        "c.state.bad=require('other')", "c.set('player',{visible=false,unknown=7})"}) {
+        write(std::string("return {update=function() end,start=function(c) ")+invalid+" end}");
+        auto failed=app.control({{"op","reloadData"}});
+        check(failed.at("ok")==false && Script::liveCount()==1,"invalid candidate rejected");
+        const auto& held=failed.at("final");
+        check(held.at("state")==before.at("state") && held.at("generation")==before.at("generation") &&
+              held.at("resources").at("lua")==before.at("resources").at("lua"),"candidate rollback");
+    }
+    app.reset();
+    check(app.context().state["order"]=="12ab","reset retains previous script bytes");
+    write("return {update=function(c) c.state.new=true end}");
+    check(app.control({{"op","reloadData"}}).at("ok")==true,"repaired script accepted");
+    app.tick();
+    check(app.context().state.at("new")==true,"fresh VM executes");
+    app.stop();
+    check(Script::liveCount()==0 && Script::liveBytes()==0,"script teardown");
+}
+void worldTests() {
+    const auto source = Json::parse(R"({
+      "name":"nest","prefabs":{"leaf":{"sprite":{"size":[10,12],"color":"#deadbeef"},"properties":{"n":7}}},
+      "entities":[{"id":"root","position":[2,3,0],"rotation":[0,0,90],"scale":[2,2,2]},
+      {"id":"bud","parent":"root","prefab":"leaf","position":[4,0,0],"sprite":{"layer":3}}]})");
+    World w = World::fromJson(source);
+    check(glm::length(Vec3(w.matrix("bud")[3])-Vec3(2,11,0))<1e-4f,"hierarchy TRS");
+    check(w.get("bud").properties.at("n")==7 && w.get("bud").sprite->layer==3 &&
+          w.get("bud").sprite->size.y==12,"nested prefab overrides");
+    check(World::fromJson(w.toJson()).toJson()==w.toJson(),"world round trip");
+    auto highlighted=source;
+    highlighted["entities"][1]["sprite"]["flash"]=.75;
+    auto lit=World::fromJson(highlighted);
+    check(World::fromJson(lit.toJson()).get("bud").sprite->flash==.75f,"sprite flash round trip");
+    highlighted["entities"][1]["sprite"]["flash"]=2;
+    rejects([&]{ World::fromJson(highlighted); },"out of range flash");
+    check(w.create("sprout","leaf").sprite->color==hex("#deadbeef"),"runtime prefab");
+    rejects([&]{ w.create("root"); },"duplicate");
+    rejects([&]{ w.create("invalid","missing"); },"unknown template");
+    check(!w.find("invalid"),"failed spawn leaves no object");
+    w.get("root").parent="bud";
+    rejects([&]{ w.validate(); },"cycle");
+    w.get("root").parent.clear();
+    w.destroy("root");
+    check(w.entities().size()==1 && w.find("sprout"),"recursive removal");
+    auto j = source;
+    j["entities"][1]["parent"]="absent";
+    rejects([&]{ World::fromJson(j); },"unknown parent");
+    j=source; j["entities"][1]["sprite"]["frames"]=4;
+    rejects([&]{ World::fromJson(j); },"invalid atlas");
+    j=source; j["entities"][0]["body3d"]={{"size",{1,0,1}}};
+    rejects([&]{ World::fromJson(j); },"degenerate body");
+    rejects([]{ hex("red"); },"invalid color");
+    rejects([]{ hex("#zz0000"); },"invalid hex");
+    check(std::abs(hex("#12345680",.5f).a-64.f/255)<1e-6f,"alpha");
+    Mesh mesh; mesh.play("run"); mesh.time=2; mesh.play("run");
+    check(mesh.time==2,"continuing animation");
+    mesh.play("idle",false);
+    check(!mesh.loop && mesh.time==0,"switch animation");
+}
+// 48 kHz mono PCM, four samples with alternating polarities.
+const Bytes sound = {'R','I','F','F',44,0,0,0,'W','A','V','E','f','m','t',' ',16,0,0,0,
+    1,0,1,0,128,187,0,0,0,119,1,0,2,0,16,0,'d','a','t','a',8,0,0,0,0,64,0,192,0,64,0,192};
+void effectRateTests(Assets& assets,const fs::path& folder) {
+    constexpr int frames=4800;
+    auto tone=[&](const std::string& file,double frequency) {
+        Bytes wave(sound.begin(),sound.begin()+44);
+        auto word=[&](int pos,unsigned value) {
+            for (int i=0;i<4;++i) wave[pos+i]=uint8_t(value>>(8*i));
+        };
+        word(4,36+2*frames); word(40,2*frames);
+        for (int i=0;i<frames;++i) {
+            const uint16_t sample=int16_t(8192*std::sin(i*2*std::numbers::pi*frequency/Sound::rate));
+            wave.push_back(uint8_t(sample)); wave.push_back(uint8_t(sample>>8));
+        }
+        writeBytes(folder/file,wave);
+    };
+    tone("tone.wav",480);
+    tone("high.wav",18000);
+    Sound audio(assets);
+    Audio& api=audio;
+    for (const float speed:{.25f,.5f,1.5f,4.f}) {
+        api.play("tone.wav",1,-1,speed);
+        const size_t count=size_t(frames/speed);
+        std::vector<float> pcm((count+16)*2);
+        // Non-aligned callback boundaries must retain the fractional position.
+        audio.mix(pcm.data(),73);
+        audio.mix(pcm.data()+146,count+16-73);
+        double error=0;
+        for (size_t i=64;i<count-64;++i) {
+            error=std::max(error,std::abs(pcm[2*i]-.25*std::sin(2*std::numbers::pi*speed*double(i)/100)));
+            check(pcm[2*i+1]==0,"preserve effect pan");
+        }
+        check(error<.002 && std::abs(pcm[2*count-2])>.0001f,"pitched tone frequency and duration");
+        for (size_t i=2*count;i<pcm.size();++i) check(pcm[i]==0,"pitched voice retired exactly");
+    }
+    api.play("high.wav",1,0,2);
+    std::vector<float> pcm(frames);
+    audio.mix(pcm.data(),frames/2);
+    for (int i=64;i<frames-64;++i) check(std::abs(pcm[i])<.01f,"attenuate frequencies above new Nyquist");
+    for (const float speed:{.24f,4.1f,std::numeric_limits<float>::quiet_NaN()})
+        rejects([&]{api.play("tone.wav",1,0,speed);},"invalid playback rate");
+    check(audio.stats()["clips"]==2 && audio.stats()["requests"]==5,"rate variants share one decoded clip");
+
+    Sound cues(assets);
+    Context ctx(cues);
+    rejects([&]{ctx.playOnce("","tone.wav");},"empty sound group");
+    rejects([&]{ctx.playOnce(std::string(257,'x'),"tone.wav");},"oversize group");
+    rejects([&]{ctx.playOnce("impact","tone.wav",1,0,5);},"failed cue should not reserve group");
+    check(ctx.playOnce("impact","tone.wav",1,.5f) &&
+          !ctx.playOnce("impact","high.wav") && ctx.playOnce("other","tone.wav",1,.5f),
+          "first valid cue wins in each group");
+    for (int i=0;i<4;++i) cues.play("tone.wav",1,.5f);
+    cues.mix(pcm.data(),100);
+    const auto report=cues.stats();
+    size_t clipped=0;
+    for (int i=0;i<100;++i) {
+        const float x=6*float(int16_t(8192*std::sin(i*2*std::numbers::pi/100)))/32768.f;
+        clipped+=std::abs(x)>1;
+        check(std::abs(pcm[2*i]-x*.5f)<.001f &&
+              std::abs(pcm[2*i+1]-std::clamp(x,-1.f,1.f))<.001f,"stereo balance and clipping");
+    }
+    check(report["requests"]==6 && report["signalPeak"]==1 && report["clippedSamples"]==clipped &&
+          report["channelPeaks"]==Json::array({.75,1.5}),"count raw per-channel peaks before clipping");
+
+    // A seek must preserve the exact resampling phase and ongoing envelopes,
+    // without letting the skipped signal contribute to the monitored peak.
+    Sound reference(assets),seek(assets);
+    for (auto* track:{&reference,&seek}) {
+        track->music("tone.wav",.3f,true);
+        track->play("tone.wav",.5f,-.75f,.413f);
+        track->play("tone.wav",.6f,.2f,1.7f);
+        for (int step=0;step<8;++step) {
+            if (step==4) track->music("high.wav",.25f,true,.2f);
+            if (step==6) track->play("high.wav",.25f,1);
+            if (track==&seek) track->skipReplayTick();
+            else track->mix(pcm.data(),Sound::rate/60);
+        }
+    }
+    const Json voices=seek.replayVoices();
+    check(voices.size()==4 && voices[0]["kind"]=="music" && voices[0]["rampFrames"]==6400 &&
+          voices[1]["kind"]=="tail" && voices[1]["sourceFrame"]==1600 &&
+          voices[2]["kind"]=="play" && voices[3]["sourceFrame"]==1600,"fast prefix retains only active voices");
+    check(seek.stats()["mixedFrames"]==0 && seek.stats()["signalPeak"]==0,"prefix contributes no peaks");
+    std::vector<float> actual(4000*2),expected(actual.size());
+    seek.mix(actual.data(),actual.size()/2);
+    reference.mix(expected.data(),expected.size()/2);
+    for (size_t i=0;i<actual.size();++i)
+        check(std::abs(actual[i]-expected[i])<1e-6f,"silent seek and sequential mix must agree");
+}
+void assetTests() {
+    const fs::path folder = pathFromUtf8(TEST_OUTPUT);
+    const auto before = Assets::liveBytes();
+    {
+        Assets assets({folder});
+        writeJsonFile(folder/"map.json",{{"message","若境"}});
+        check(assets.json("map.json").at("message")=="若境","UTF-8 files");
+        (void)assets.text("map.json");
+        check(assets.stats().at("hits")==1 && Assets::liveFiles()==1,"shared cache");
+        rejects([&]{ assets.bytes("../map.json"); },"restrict paths");
+        rejects([&]{ assets.bytes("/absolute"); },"reject absolute");
+        rejects([&]{ assets.bytes("missing.png"); },"missing file");
+        check(assetExtension("assets/a.b/TEST.PnG")==".png" && assetExtension("a.b/x").empty(),
+              "preload recognizes mixed-case extensions only on the file");
+        writeBytes(folder/"broken.json",Bytes{'{'});
+        const auto bytes=Assets::liveBytes();
+        rejects([&]{ assets.json("broken.json"); },"reject truncated JSON");
+        check(Assets::liveBytes()==bytes && Assets::liveFiles()==1,"malformed JSON not cached");
+        writeJsonFile(folder/"broken.json",{{"repaired",true}});
+        check(assets.json("broken.json")["repaired"]==true,"repair invalid JSON without clearing healthy files");
+        Saves saves(false); saves.configure(folder,"test");
+        saves.save("slot",1); saves.save("slot",2);
+        check(saves.load("slot",0)==2,"save replacement");
+        Saves dry(true); dry.configure(folder,"test");
+        check(dry.load("slot",0)==0,"sandbox isolated");
+        dry.save("slot",3); check(dry.load("slot",0)==3 && saves.load("slot",0)==2,"no mutation");
+        rejects([&]{ dry.save("../slot",1); },"storage keys");
+
+        writeBytes(folder/"ping.wav",sound);
+        effectRateTests(assets,folder);
+        Sound audio(assets);
+        audio.music("ping.wav",1,true); audio.volume(.5f);
+        float data[16]{};
+        audio.mix(data,8);
+        check(data[0]>.2f && data[0]==data[8] && data[2]<-.2f,"PCM loop and gain");
+        const float sample=data[0],fade=4.f/Sound::rate;
+        audio.music("ping.wav",.5f,true,fade);
+        audio.mix(data,8);
+        check(data[0]==sample && data[4]==sample*.75f && data[8]==sample*.5f && data[12]==sample*.5f,
+              "crossfade preserves outgoing phase and reaches new gain after four samples");
+        audio.stopMusic(fade); audio.mix(data,8);
+        check(data[0]==sample*.5f && data[4]==sample*.25f && data[8]==0 && data[12]==0,
+              "fading stop retires the loop");
+        audio.music("ping.wav",1,true,fade);
+        audio.mix(data,2);
+        check(data[0]==0 && data[2]==-sample*.25f,"fade-in starts at silence");
+        audio.stopMusic(fade);
+        audio.mix(data,8);
+        check(data[0]==sample*.5f && data[4]==sample*.25f && data[8]==0,
+              "interrupted fade begins at the actual gain");
+        audio.music("ping.wav",1,true,fade);
+        audio.mix(data,2);
+        audio.music("ping.wav",1,true,fade);
+        audio.mix(data,2);
+        audio.music("ping.wav",1,true,fade);
+        audio.stopMusic(); audio.mix(data,8);
+        check(std::all_of(std::begin(data),std::end(data),[](float v){return v==0;}),
+              "an immediate stop cancels earlier fades");
+        rejects([&]{ audio.music("ping.wav",1,true,-.01f); },"reject negative music ramp");
+        rejects([&]{ audio.stopMusic(61); },"reject excessively long music ramp");
+        audio.stopMusic(); audio.spatial("ping.wav",{.5f,0,0},{0,0,0},1,1);
+        audio.mix(data,8);
+        check(data[1]>data[0] && data[8]==0,"spatial playback and stop");
+        check(audio.stats().at("clips")==1,"sample reuse");
+        const auto decoded=Sound::liveDecodedBytes();
+        Sound next(assets,&audio);
+        next.music("ping.wav",1,true); next.mix(data,8);
+        check(decoded>0 && Sound::liveDecodedBytes()==decoded && data[0]>0,"share immutable PCM on restart");
+        rejects([&]{ audio.preload("map.json"); },"decode diagnostics");
+        Context ctx(audio);
+        ctx.reseed(123); float r=ctx.random(); ctx.reseed(123);
+        check(r==ctx.random() && r>=0 && r<1,"seed repeatability");
+        ctx.world.camera2d.zoom=2;ctx.world.camera2d.center={60,100};
+        check(ctx.worldToScreen(ctx.screenToWorld({7,9}))==Vec2(7,9),"camera inversion");
+        check(glm::length(Vec2(ctx.project(ctx.world.camera3d.target))-Vec2(640,360))<.01f,"camera projection");
+        ctx.post("ping",5); check(ctx.events.at(0).data==5,"event payload");
+        ctx.region("player",{-10,22,18,30},5);
+        ctx.region("offscreen",{1500,20,5,5});
+        ctx.region("tip",{1250,690,80,80},-1);
+        const auto& player=ctx.regions().at("player");
+        check(player.bounds.x==0 && player.bounds.w==8 && player.order==0 && player.layer==5,
+              "screen region clips negative x");
+        const auto& tip=ctx.regions().at("tip");
+        check(ctx.regions().size()==2 && tip.bounds.h==30 && tip.bounds.w==30 && tip.order==1,
+              "off-screen rectangles do not consume slots or extend past the viewport");
+        rejects([&]{ctx.region("player",{1,2,3,4});},"duplicate region");
+        rejects([&]{ctx.region("",{1,2,3,4});},"empty region name");
+        rejects([&]{ctx.region("zero",{1,2,0,4});},"invalid region rectangle");
+        ctx.world.create("path");
+        rejects([&]{ctx.region("path",{1,2,3,4});},"ambiguous region name");
+    }
+    check(Assets::liveBytes()==before && Assets::liveFiles()==0 && Sound::liveDecodedBytes()==0,"release");
+}
+void runtimeTests() {
+    auto base=pathFromUtf8(TEST_OUTPUT)/"game";
+    const auto file=base/"scenes/demo.json";
+    writeJsonFile(base/"game.json",Json::parse(R"({"id":"demo","width":320,"height":180,"scene":"scenes/demo.json","config":{"step":3}})"));
+    Json scene=Json::parse(R"({"name":"demo","entities":[{"id":"player","sprite":{"columns":4,"frames":4,"fps":12}}]})");
+    writeJsonFile(file,scene);
+    scene["name"]="other";
+    writeJsonFile(base/"second.json",scene);
+    Runtime app({base},GraphicsFactory{},true);
+    app.start("scenes/demo.json",91);
+    const auto duplicate=Json::parse(R"({"steps":[{"op":"advance","frames":3},
+        {"op":"capture","name":"Menu"},{"op":"capture","name":"menu"}]})");
+    const auto denied=app.control(duplicate,base);
+    check(!denied.at("ok").get<bool>() && denied.at("captures").empty() &&
+          denied.at("errors").at(0)=="duplicate capture name" && app.context().frame==0,
+          "capture names checked before executing a batch");
+    const auto reserved=app.control({{"op","capture"},{"name","Lpt3"}},base);
+    check(reserved.at("errors").at(0)=="reserved capture name","portable direct capture");
+    app.beginRecording();
+    app.context().input.physicalKey("A",17,true);
+    app.context().input.physicalKey("A",42,true);
+    app.context().input.physicalKey("A",17,false);
+    app.tick(); app.tick();
+    app.context().input.move({3,6});
+    app.context().input.button("LEFT",true);
+    app.context().input.move({40,40});
+    app.context().input.scroll(2);
+    app.tick();
+    app.context().input.clear();
+    app.tick();
+    auto captured=app.inspect(), trace=app.recording();
+    check(captured["state"]["phase"]=="click","recorded click stays at press position");
+    check(trace["recordedTicks"]==4 && trace["steps"][1]["frames"]==2,"compress recorded steps");
+    auto playback=app.replay(trace,base);
+    check(playback["ok"]==true && playback["final"]["state"]==captured["state"] &&
+          playback["final"]["entities"]==captured["entities"] &&
+          playback["final"]["input"]==captured["input"],"play recorded events");
+    rejects([&]{ app.recording(); },"recording opt-in");
+    auto script=Json::parse(R"({"seed":0,"steps":[
+      {"op":"pause","value":true},{"op":"advance","frames":66},{"op":"assert","path":"/frame","eq":0},
+      {"op":"set","path":"/config/step","value":5},
+      {"op":"mouse","x":4,"y":7,"button":"LEFT","down":true},{"op":"key","key":"A","down":true},
+      {"op":"step","frames":2},{"op":"assert","path":"/state/phase","eq":"click"},
+      {"op":"pause","value":false},{"op":"advance","frames":4},{"op":"snapshot","name":"walk"},
+      {"op":"assert","path":"/entities/player/position/0","near":30,"tolerance":0.01},
+      {"op":"assert","path":"/entities/player/sprite/frame","eq":1},
+      {"op":"tap","key":"F"},{"op":"assert","path":"/particles","eq":1},
+      {"op":"advance","frames":61},{"op":"assert","path":"/particles","eq":0},
+      {"op":"reset"},{"op":"assert","path":"/entities/player/position/0","eq":0},
+      {"op":"tap","key":"Q"},{"op":"assert","path":"/name","eq":"other"},
+      {"op":"scene","path":"scenes/demo.json"},{"op":"assert","path":"/frame","eq":0},
+      {"op":"benchmark","frames":18,"warmup":2}
+    ]})");
+    Json result=app.replay(script,base);
+    if (!result.at("ok").get<bool>()) std::cerr<<result.dump(2)<<std::endl;
+    check(result.at("ok").get<bool>() && result["assertions"].size()==9,"script semantics");
+    check(result["snapshots"].at(0)["state"]["frame"]==6 && result["final"]["frame"]==20,"snapshots");
+    check(result["benchmark"]["totalMs"]>0,"benchmark");
+    auto watched=Json::parse(R"({"trace":{"paths":["/state/maybe","/input/keys","/config/step"]},
+      "steps":[{"op":"pause","value":true},{"op":"advance","frames":9},
+      {"op":"step","frames":2},{"op":"set","path":"/state/maybe","value":null},
+      {"op":"step","frames":1},{"op":"tap","key":"L"},{"op":"reset"},{"op":"step","frames":2}]})");
+    auto summary=app.replay(watched,base);
+    const auto& changes=summary.at("trace");
+    const auto& rows=changes.at("rows");
+    check(summary["ok"] && changes.at("ticks")==7 && changes.at("sampled")==7 && rows.size()==5,
+          "sample only simulated ticks, compact identical values");
+    check(rows[0]["tick"]==1 && !rows[0]["values"].contains("/state/maybe") &&
+          rows[1]["tick"]==3 && rows[1]["values"].at("/state/maybe").is_null() &&
+          rows[2]["tick"]==4 && rows[2]["values"].at("/input/keys")==Json::array({"L"}) &&
+          rows[3]["tick"]==5 && rows[4]["tick"]==6 && rows[4]["frame"]==1 &&
+          rows[4]["generation"]!=rows[3]["generation"],"distinguish missing, null, tap edges and resets");
+    watched["trace"]=Json::parse(R"({"paths":["/entities/player/position/0","/state/phase"],
+                                    "start":2,"end":6,"every":2,"changes":false,"limit":2})");
+    auto limited=app.control(watched);
+    check(limited["ok"] && limited["trace"]["truncated"] && limited["trace"]["firstOmitted"]==6 &&
+          limited["trace"]["rows"].size()==2 && limited["trace"]["rows"][1]["tick"]==4 &&
+          limited["trace"]["rows"][0]["values"].contains("/entities/player/position/0") &&
+          limited["final"]["frame"]==2,"trace limit never shortens gameplay or returns partial rows");
+    for (const auto* invalid:{R"({"paths":["/state","/state"]})",R"({"paths":[]})",
+                              R"({"paths":["/bad~pointer"]})",R"({"paths":["/state"],"every":0})",
+                              R"({"paths":["/state"],"start":4,"end":3})"}) {
+        watched["trace"]=Json::parse(invalid);
+        const auto invalidTrace=app.control(watched);
+        check(!invalidTrace["ok"].get<bool>() && app.context().frame==2,"reject invalid trace before commands");
+    }
+    auto conflict=script;
+    conflict["trace"]={{"paths",Json::array({"/state"})}};
+    check(!app.control(conflict).at("ok").get<bool>() && app.context().frame==2,
+          "benchmark cannot be instrumented");
+    check(app.replay(script,base)["final"]["state"]==result["final"]["state"],"repeatable seeded replay");
+    check(!app.replay(Json::parse(R"({"steps":[{"op":"assert","path":"/missing","eq":1}]})"),base)["ok"].get<bool>(),"failed assertion");
+    check(!app.replay(Json::parse(R"({"steps":[{"op":"capture","name":"headless"}]})"),base)["ok"].get<bool>(),"reject headless capture");
+    app.setViewport(400,400);
+    check(glm::length(app.pointer({200,200})-Vec2(160,90))<1.f,"viewport inverse");
+    writeJsonFile(file,Json::object());
+    app.context().input.key("F5",true); app.tick();
+    check(app.context().world.name=="demo" && app.inspect()["errors"].size()==1,"rollback reload");
+    scene["name"]="edited"; writeJsonFile(file,scene);
+    app.context().input.key("F5",false); app.tick();
+    app.context().input.key("F5",true); app.tick();
+    check(app.context().world.name=="edited" && app.context().frame==0,"live reload");
+    app.control({{"op","pause"},{"value",true}});
+    app.context().save("slot",7);
+    scene["name"]="bad"; writeJsonFile(file,scene);
+    auto generation=app.inspect()["generation"];
+    auto bad=app.control({{"op","reload"}});
+    check(!bad.at("ok").get<bool>() && app.active() && app.context().world.name=="edited" &&
+          bad["final"]["generation"]==generation,"failed start cannot quit active player");
+    check(app.context().load("slot")==7,"failed start cannot overwrite saves");
+    scene["name"]="invalidAfterStart"; writeJsonFile(file,scene);
+    const auto beforeAbort=app.released();
+    auto abort=app.control({{"op","reload"}});
+    check(abort["ok"]==false && Fixture::discarded==1 && app.released()==beforeAbort,
+          "post-start failure balances stop and cache ownership");
+    check(app.context().load("slot")==7 && app.inspect()["generation"]==generation,
+          "discarded stop cannot overwrite save or commit generation");
+    scene["name"]="writing"; writeJsonFile(file,scene);
+    app.reset();
+    check(app.context().world.name=="edited" && app.context().load("slot")==7,"reset uses approved data");
+    app.start("scenes/demo.json");
+    check(app.context().load("slot")==11 && app.context().state["preview"]==11,"startup save commit");
+    check(app.inspect()["paused"]==true,"reload keeps debug pause");
+    app.tick();
+    check(app.active() && app.context().frame==1 && app.context().world.name=="writing","stop isolated from successor");
+    writeJsonFile(base/"game.json",{{"width",320},{"height",180},{"id","other"},{"scene","second.json"}});
+    rejects([&]{ app.start(); },"project id cannot change while playing");
+    check(app.context().load("slot")==11,"project id rollback");
+    app.stop(); check(app.released()["liveFiles"]==0,"session teardown");
+    app.stop(); app.tick(); app.realtime(.25);
+    rejects([&]{ app.reset(); },"reset while stopped is diagnosed");
+    rejects([&]{ app.inspect(); },"inspect while stopped is diagnosed");
+    rejects([&]{ app.present(); },"present while stopped is diagnosed");
+    app.start(); app.beginRecording();
+    check(app.inspect()["paused"]==false && app.inspect()["performance"]["droppedSteps"]==0,
+          "new session starts with fresh timing");
+    app.stop(); app.start();
+    rejects([&]{ app.recording(); },"independent restart does not append to old recording");
+    app.stop(); check(app.released()["liveBytes"]==0,"repeated teardown");
+}
+void dataReloadTests() {
+    const auto root=pathFromUtf8(TEST_OUTPUT)/"data-reload";
+    const auto manifest=root/"game.json", level=root/"scenes/main.json", tuning=root/"assets/tuning.JSON";
+    const auto image=root/"assets/blob.bin", extra=root/"assets/extra.json";
+    Json cfg=Json::parse(R"({"id":"demo","width":320,"height":180,"scene":"scenes/main.json",
+        "config":{"step":1,"tuning":"assets/tuning.JSON"},"preload":["assets/tuning.JSON","assets/blob.bin"]})");
+    Json scene=Json::parse(R"({"name":"old","entities":[{"id":"player"}]})");
+    writeJsonFile(manifest,cfg); writeJsonFile(level,scene);
+    writeJsonFile(tuning,1); writeJsonFile(extra,2); writeBytes(image,Bytes{1,2,3});
+    Runtime app({root},{},true);
+    app.start({},53);
+    check(app.inspect()["resources"]["count"]==4 && app.context().state["tuning"]==1,
+          "JSON preloads and readJson share one document");
+    check(app.context().readJson("assets/extra.json")==2,"cache optional JSON");
+    app.context().save("slot",7);
+    app.beginRecording();
+    app.control({{"op","pause"},{"value",true}});
+    const auto reload=[&]{return app.control({{"op","reloadData"}});};
+    const auto before=app.inspect();
+    writeBytes(tuning,Bytes{'{'});
+    auto bad=reload();
+    check(!bad["ok"].get<bool>() && bad["final"]["generation"]==before["generation"] &&
+          bad["final"]["resources"]==before["resources"] && app.context().readJson("assets/tuning.JSON")==1,
+          "invalid preloaded JSON keeps old data intact");
+    writeJsonFile(tuning,3); writeJsonFile(extra,4);
+    cfg["config"]["sound"]="assets/bad.wav"; cfg["config"]["diagnostic"]="failure";
+    writeBytes(root/"assets/bad.wav",Bytes{0}); writeJsonFile(manifest,cfg);
+    const auto prior=app.inspect()["resources"], counts=app.released();
+    bad=reload();
+    check(bad["ok"]==false && bad["reload"]["mode"]=="data" &&
+          bad["final"]["resources"]==prior && app.released()==counts,"discard media added by failed candidate");
+    check(bad["final"]["warnings"].empty() && bad["final"]["logs"].empty() &&
+          bad["reload"]["diagnostics"]["logs"]==Json::array({"failure"}) &&
+          bad["reload"]["diagnostics"]["warnings"].size()==2,"isolate failed start diagnostics");
+    cfg["config"].erase("sound"); cfg["config"]["step"]=7; writeJsonFile(manifest,cfg);
+    scene["name"]="invalidAfterStart"; writeJsonFile(level,scene);
+    bad=reload();
+    check(bad["ok"]==false && app.context().load("slot")==7 && app.released()==counts &&
+          app.recording()["steps"].empty(),"rejected data session discards saves, caches and reload event");
+    check(bad["final"]["warnings"].empty() && bad["reload"]["diagnostics"]["warnings"].back()=="discarded stop",
+          "candidate stop warnings are isolated");
+    cfg["config"]["diagnostic"]="success"; writeJsonFile(manifest,cfg);
+    scene["name"]="fixed"; writeJsonFile(level,scene);
+    const auto good=reload();
+    check(good["ok"]==true && good["reload"]["mode"]=="data" && good["reload"]["checkedFiles"]==1 &&
+          good["reload"]["checkedBytes"]==3 && good["final"]["generation"]==2 &&
+          good["final"]["paused"]==true && good["final"]["seed"]==53 && good["final"]["frame"]==0,
+          "reload retains pause and seed, replaces one generation without simulation");
+    check(app.context().world.name=="fixed" && app.context().state["tuning"]==3 &&
+          app.context().readJson("assets/extra.json")==4,"refresh scene, preloaded and later referenced JSON");
+    check(good["final"]["logs"]==Json::array({"success"}) && good["final"]["warnings"].size()==2,
+          "commit diagnostics once on successful replacement");
+    app.context().input.key("A",true); app.tick();
+    const auto trace=app.recording();
+    check(trace["steps"].at(0)["op"]=="reloadData" && trace["recordedTicks"]==1 &&
+          app.context().world.get("player").position.x==7,"new config effective on first tick");
+    const auto replay=app.replay(trace,root);
+    check(replay["ok"]==true && app.context().world.get("player").position.x==7,"replay data reload");
+    writeJsonFile(tuning,5); app.reset();
+    check(app.context().state["tuning"]==3,"reset uses approved data snapshot");
+    const auto time=fs::last_write_time(image);
+    writeBytes(image,Bytes{1,3,2}); fs::last_write_time(image,time);
+    const auto fresh=reload();
+    check(fresh["ok"]==true && fresh["reload"]["mode"]=="full" &&
+          fresh["reload"]["changedFile"]=="assets/blob.bin" && app.context().state["tuning"]==5,
+          "equal-size, equal-mtime media change forces full reload");
+    cfg["preload"]=Json::array(); writeJsonFile(manifest,cfg);
+    const auto removed=reload();
+    check(removed["ok"]==true && removed["reload"]["preloadChanged"]==true &&
+          !removed["final"]["resources"]["files"].contains("assets/blob.bin"),"removed preload evicts raw bytes");
+    app.stop();
+    check(Assets::liveBytes()==0 && Assets::liveFiles()==0 && Sound::liveDecodedBytes()==0,
+          "release all reload caches");
+}
+void mediaReloadTests() {
+    // No GL context is required to check how Runtime selects a renderer and
+    // tracks its raw dependencies. data_reload.py also uses both real GPUs.
+    struct Probe final : Graphics {
+        Assets& assets;
+        std::set<std::string> textures;
+        explicit Probe(Assets& source) : assets(source) {}
+        void prepare(const Context& c,const Json&) override {
+            for (const auto& p:c.particles)
+                if (textures.insert(p.texture).second) assets.bytes(p.texture);
+        }
+        void draw(const Context&,int,int,bool) override {}
+        Bytes capture() const override { return {}; }
+        Json stats() const override { return {{"textures",textures.size()}}; }
+        int drawCalls() const override { return 0; }
+    };
+    const auto root=pathFromUtf8(TEST_OUTPUT)/"media-reload", manifest=root/"game.json";
+    auto cfg=Json::parse(R"({"id":"demo","width":320,"height":180,"scene":"scenes/main.json",
+        "config":{"particle":"assets/a.png"},"preload":["assets/song.wav"]})");
+    writeJsonFile(manifest,cfg);
+    writeJsonFile(root/"scenes/main.json",Json::parse(R"({"name":"test","entities":[{"id":"player"}]})"));
+    for (const auto* name:{"a.png","b.png","c.png"}) writeBytes(root/"assets"/name,Bytes{1,2,3});
+    for (const auto* name:{"song.wav","start.wav","later.wav"}) writeBytes(root/"assets"/name,sound);
+    Runtime app({root},[](Assets& assets){ return std::make_unique<Probe>(assets); },true);
+    app.start();
+    const auto reload=[&]{writeJsonFile(manifest,cfg); return app.control({{"op","reloadData"}});};
+    const auto initial=app.inspect()["resources"];
+    cfg["config"]["particle"]="assets/absent.png";
+    const auto failed=reload();
+    check(failed["ok"]==false && failed["final"]["resources"]==initial,
+          "failed startup particle cannot mutate old renderer");
+    for (const auto* name:{"assets/b.png","assets/c.png","assets/a.png"}) {
+        cfg["config"]["particle"]=name;
+        const auto next=reload();
+        const auto& resources=next["final"]["resources"];
+        check(next["ok"]==true && next["reload"]["mode"]=="data" && next["reload"]["reusedGraphics"]==false &&
+              resources["count"]==4 && resources["files"].contains(name) && resources["files"].contains("assets/song.wav") &&
+              resources["gpu"]["textures"]==1,"replace startup texture without accumulating raw data or losing PCM input");
+    }
+    check(reload()["reload"]["reusedGraphics"]==true,"unchanged particle can reuse prepared renderer");
+    cfg["config"]["sound"]="assets/start.wav";
+    check(reload()["final"]["audio"]["clips"]==2,"play outside preload during startup");
+    auto cues=app.replay(Json::parse(R"({"trackAudio":true,"steps":[{"op":"advance","frames":3},{"op":"reset"}]})"),root);
+    check(cues["ok"]==true && cues["audioOverflow"]==false && cues["audioEvents"].size()==4 &&
+          cues["audioEvents"][0]["kind"]=="reset" && cues["audioEvents"][1]["file"]=="assets/start.wav" &&
+          cues["audioEvents"][2]["tick"]==3 && cues["audioEvents"][3]["tick"]==3,
+          "startup and repeat cues use cumulative simulation ticks");
+    auto batch=app.control(Json::parse(R"({"trackAudio":true,"steps":[{"op":"advance","frames":8},{"op":"reset"}]})"));
+    check(batch["audioEvents"][1]["tick"]==8 && !app.control({{"op","inspect"}}).contains("audioEvents"),
+          "audio trace is local to one control request");
+    cfg["config"]["sound"]="assets/later.wav";
+    const auto other=reload();
+    check(other["reload"]["dynamicMedia"]==true && other["reload"]["mode"]=="full" &&
+          other["final"]["audio"]["clips"]==2 && !other["final"]["resources"]["files"].contains("assets/start.wav"),
+          "discard no longer referenced startup audio");
+    cfg["config"].erase("sound");
+    check(reload()["final"]["audio"]["clips"]==1,"release non-preloaded audio on reload");
+    const Json seek={{"scene","scenes/main.json"},{"seed",app.context().seed},{"trackAudio",true},
+        {"trackSessions",true},{"steps",Json::array({{{"op","key"},{"key","W"},{"down",true}},
+                                                    {{"op","advance"},{"frames",3}}})}};
+    const auto cold=app.replay(seek,root);
+    const auto warm=app.replay(seek,root,Runtime::ReplayMedia::mounted);
+    check(cold["ok"]==true && warm["ok"]==true && warm["reusedMedia"]==true &&
+          warm["sessionTicks"]==cold["sessionTicks"] && warm["audioEvents"]==cold["audioEvents"] &&
+          warm["final"]["state"]==cold["final"]["state"] && warm["final"]["input"]==cold["final"]["input"] &&
+          warm["final"]["entities"]==cold["final"]["entities"],"mounted seek rebuilds the simulation");
+    app.context().audio.play("assets/later.wav");
+    check(app.replay(seek,root,Runtime::ReplayMedia::mounted)["reusedMedia"]==false,
+          "seek discards dynamically added media");
+    auto different=seek;
+    different["seed"]=app.context().seed+1;
+    check(app.replay(different,root,Runtime::ReplayMedia::mounted)["reusedMedia"]==false,
+          "new seed never uses the old renderer");
+    app.context().audio.play("assets/later.wav");
+    app.reset();
+    const auto clean=reload();
+    check(clean["reload"]["dynamicMedia"]==true && clean["final"]["audio"]["clips"]==1,
+          "reset cannot make lazily loaded audio permanent");
+    app.stop();
+    check(Assets::liveBytes()==0 && Sound::liveDecodedBytes()==0,"release media after switching dependencies");
+}
+void physicsTests() {
+    Physics physics;
+    World w; w.name="test";
+    std::vector<Contact> contacts;
+    auto& pilot=w.create("pilot"); auto& ball=pilot.body2d.emplace();
+    ball.type="dynamic"; ball.shape="circle"; ball.velocity={120,0};
+    auto& zone=w.create("zone"); zone.position.x=60; zone.body2d.emplace().sensor=true;
+    auto& floor=w.create("floor"); floor.position.y=-.5f; floor.body3d.emplace().size={12,1,12};
+    auto& hero=w.create("hero"); hero.position.y=3;
+    auto& body=hero.body3d.emplace(); body.type="dynamic"; body.shape="capsule"; body.size={1,2,1};
+    auto& trigger=w.create("ring"); trigger.position.y=2; trigger.body3d.emplace().sensor=true;
+    physics.sync(w);
+    check(physics.count()==5,"physics registrations");
+    auto hit=physics.raycast({0,5,0},{0,-1,0},10);
+    check(hit && hit->id=="hero" && std::abs(hit->distance-1)<.001f,"nearest shape");
+    hit=physics.raycast({0,5,0},{0,-2,0},10,"hero");
+    check(hit && hit->id=="floor" && std::abs(hit->distance-5)<.001f,"ray skips self and triggers");
+    check(!physics.raycast({0,5,0},{},10),"zero ray");
+    bool sensor2=false,sensor3=false,ground=false;
+    for (int i=0;i<120;++i) {
+        physics.step(w,contacts);
+        for (const auto& c : contacts) {
+            if (c.sensor && c.a=="pilot" && c.b=="zone") sensor2=true;
+            if (c.sensor && c.a=="hero" && c.b=="ring") sensor3=true;
+            if (!c.sensor && c.a=="floor" && c.b=="hero") ground=true;
+        }
+    }
+    check(sensor2 && std::abs(pilot.position.x-240)<.01f,"Box2D sensor and units");
+    check(sensor3,"3D overlap sensor");
+    check(ground && std::abs(hero.position.y-1)<.06f,"3D gravity and surface");
+    w.destroy("zone"); w.destroy("floor"); w.destroy("ring");
+    physics.step(w,contacts);
+    check(physics.count()==2 && contacts.empty(),"body removal");
+    body.gravity=false; body.velocity={3,0,0}; hero.position.y=6;
+    physics.step(w,contacts);
+    check(std::abs(hero.position.x-.05f)<.01f && std::abs(hero.position.y-6)<.01f,"teleport and velocity");
+    ball.velocity=Vec2(0);
+    auto& moving=w.create("moving");
+    moving.position.x=600;
+    auto& sensor=moving.body2d.emplace();
+    sensor.type="kinematic"; sensor.sensor=true;
+    for (int i=0;i<180;++i) physics.step(w,contacts);
+    moving.position=pilot.position;
+    for (int i=0;i<3;++i) physics.step(w,contacts);
+    check(contacts.size()==1 && contacts[0].sensor,"moving sensor reaches sleeping body");
+    moving.position.x+=100;
+    for (int i=0;i<3;++i) physics.step(w,contacts);
+    check(contacts.empty(),"moving sensor leaves sleeping body");
+}
+void sleepingBodyTests() {
+    Physics physics;
+    World w;
+    std::vector<Contact> contacts;
+    auto step=[&](int frames=1){ for (int i=0;i<frames;++i) physics.step(w,contacts); };
+    auto& sleeper=w.create("sleeper");
+    auto& b=sleeper.body2d.emplace();
+    b.type="dynamic"; b.gravityScale=0;
+    sleeper.position={100,100,0};
+    w.gravity2d={0,640};
+    step(89); b.gravityScale=1; step(61);
+    check(sleeper.position.y>400 && b.velocity.y>600,"gravityScale wakes sleeping body");
+    w.gravity2d={0,0}; b.velocity=Vec2(0); sleeper.position={100,100,0}; step(90);
+    w.gravity2d={0,-640}; step(10);
+    check(sleeper.position.y<95 && b.velocity.y<0,"world gravity wakes affected body");
+    w.gravity2d={0,0}; b.velocity=Vec2(0); sleeper.position={100,100,0}; step(90);
+    auto& trigger=w.create("trigger");
+    trigger.position=sleeper.position;
+    auto& sensor=trigger.body2d.emplace(); sensor.sensor=true;
+    auto detected=[&]{return contacts.size()==1 && contacts.front().sensor;};
+    step(); check(detected(),"new static trigger finds sleeping body");
+    step(90); sensor.offset={90,0}; step();
+    check(contacts.empty(),"moved trigger clears sleeping contact");
+    step(90); sensor.offset={0,0}; step(2);
+    check(detected(),"returned trigger wakes new neighbours");
+    step(90); sensor.size={100,100}; sensor.density=2; step();
+    check(detected(),"rebuilt static trigger finds sleeping body");
+    w.destroy("trigger"); step();
+    check(contacts.empty() && physics.count()==1,"destroyed trigger clears contact");
+    step(90); b.velocity={120,0}; step();
+    check(sleeper.position.x>101,"runtime velocity wakes sleeping body");
+    b.size.x=0;
+    rejects([&]{step();},"zero runtime collider size");
+    b.size.x=32; b.gravityScale=std::numeric_limits<float>::infinity();
+    rejects([&]{step();},"infinite runtime gravity scale");
+    b.gravityScale=0; sleeper.body3d.emplace();
+    rejects([&]{step();},"runtime mixed dimensions");
+    sleeper.body2d.reset(); sleeper.body3d->type="dynamic"; sleeper.body3d->gravity=false;
+    step(); check(physics.count()==1,"dimension change removes 2D registration");
+    sleeper.body3d->shape="capsule";
+    rejects([&]{step();},"invalid runtime capsule dimensions");
+    sleeper.body3d->shape="box"; sleeper.position={0,0,0}; sleeper.body3d->offset={2,0,0};
+    step();
+    auto ray=[&]{return physics.raycast({2,4,0},{0,-1,0},10);};
+    auto hit=ray();
+    check(hit && hit->id=="sleeper" && std::abs(hit->distance-3.5f)<.001f,"3D collider offset after replacement");
+    sleeper.body3d->sensor=true; step();
+    check(!ray(),"sensor change reflected in raycast");
+    sleeper.body3d->sensor=false; sleeper.body3d->gravity=true; step(10);
+    check(sleeper.position.y<-.1f && ray(),"3D gravity and solid restored");
+    const auto bad=std::numeric_limits<float>::infinity();
+    check(!physics.raycast({bad,0,0},{1,0,0},10) && !physics.raycast({0,0,0},{0,bad,0},10),
+          "reject non-finite ray before backend");
+}
+void bodyReplacementTests() {
+    Physics physics;
+    World w;
+    std::vector<Contact> contacts;
+    auto& floor=w.create("floor");
+    floor.position.y=32;
+    floor.body2d.emplace().size={640,32};
+    floor.body2d->friction=1;
+    auto& old=w.create("roller");
+    Body2D roller;
+    roller.type="dynamic"; roller.shape="circle"; roller.lockRotation=false; roller.friction=1;
+    old.body2d=roller;
+    old.body2d->velocity={150,100};
+    w.gravity2d={0,640};
+    for (int i=0;i<12;++i) physics.step(w,contacts);
+    check(std::abs(old.rotation.z)>1,"friction starts rotation");
+    w.destroy("roller");
+    auto& fresh=w.create("roller");
+    fresh.body2d=roller; fresh.position.y=-160;
+    physics.step(w,contacts);
+    check(fresh.rotation.z==0 && contacts.empty(),"same ID cannot inherit angular velocity or contacts");
+}
+void platformTests() {
+    Input keys;
+    const std::vector<std::string> aliases{"SPACE","Z","MOUSE:LEFT","SPACE"};
+    keys.key("Z",true);
+    keys.button("LEFT",true);
+    keys.key("Z",false);
+    auto action=keys.action(aliases);
+    check(action.held && action.pressed && !action.released,"logical OR: hand-off within tick");
+    keys.endFrame();
+    keys.key("SPACE",true);
+    keys.button("LEFT",false);
+    check(!keys.action(aliases).pressed && !keys.action(aliases).released,"second binding does not retrigger");
+    keys.key("SPACE",false);
+    check(keys.action(aliases).released && !keys.action(aliases).held,"last binding releases");
+    keys.endFrame();
+    keys.key("Z",true);
+    keys.key("Z",false);
+    check(keys.action(aliases).pressed && keys.action(aliases).released,"logical tap between ticks");
+    keys.clear();
+    check(keys.action(aliases).cancelled && !keys.action(aliases).pressed,"clear cancels edges");
+    keys.endFrame();
+    check(!keys.cancelled() && keys.action(aliases,true).cancelled,"explicit one-tick cancellation");
+
+    const Bounds2D box{0,0,8,8};
+    const std::vector<Platform2D> wall{{"thin",{50,-50,.25,200}}};
+    auto m=move2D(box,150,31,wall);
+    check(m.box.x==42 && m.box.y==31 && m.blockedX && !m.blockedY && !m.stuck,"sweep and slide");
+    check(m.hits.rightId=="thin" && m.hits.leftId.empty(),"rightward sweep hit");
+    check(m.contacts.rightId=="thin" && !m.contacts.grounded(),"side contact is not support");
+    m=move2D({80,0,8,8},-100,0,wall);
+    check(m.box.x==50.25 && m.contacts.leftId=="thin","sweep left");
+    check(m.hits.leftId=="thin","leftward sweep hit");
+    m=move2D({42,150,8,8},0,0,wall);
+    check(!m.contacts.grounded() && m.contacts.rightId.empty(),"point contact is not a surface");
+    // An axis-at-a-time teleport would pass straight through this obstacle.
+    const std::vector<Platform2D> post{{"post",{30,25,1,12}}};
+    m=move2D(box,100,100,post);
+    check(m.blockedX && m.box.x==22 && m.box.y==100 && m.contacts.rightId.empty(),"diagonal crossing");
+    check(m.hits.rightId==post[0].id,"impact survives sliding beyond the obstacle");
+    const std::vector<Platform2D> gap{{"right",{20,16,40,5}},{"left",{-20,16,40,5}}};
+    m=move2D({12,8,8,8},15,2,gap);
+    check(m.box.x==27 && m.box.y==8 && m.contacts.floorId=="right" && !m.blockedX,"tile seam");
+    const std::vector<Platform2D> bridge{{"bridge",{-15,12,60,1},0,0,true}};
+    check(move2D({0,20,8,8},0,-30,bridge).box.y==-10,"one-way from below");
+    m=move2D({0,10,8,8},0,-6,bridge);
+    check(m.box.y==4 && !m.blockedY && !m.contacts.grounded(),"upward flush is not a landing");
+    const std::vector<Platform2D> sinking{{"lift",{-15,12,60,1},0,5,true}};
+    check(!move2D(box,0,4,sinking).contacts.grounded(),"descending through a faster descending top");
+    const std::vector<Platform2D> crossing{
+        {"a",{-15,12,60,1},8,5,true},{"b",{-15,12,60,1},2,0,true}};
+    m=move2D(box,0,4,crossing);
+    check(m.blockedY && m.contacts.floorId=="b","only the blocking top participates at a crossing");
+    check(m.hits.floorId=="b" && m.contacts.passing==std::vector<std::string>{"a"},"distinguish crossed lift");
+    {
+        Platformer p{box};
+        p.vy=240;
+        p.dashReady=false;
+        p.step({},sinking,{.gravity=0});
+        auto jump=p;
+        const std::vector<Platform2D> lower{{"lift",{-15,17,60,1},0,5,true}};
+        p.step({},lower,{.gravity=0});
+        check(!p.contacts.grounded() && p.box.y==8 && !p.dashReady && !p.grace,"no recapture while passing");
+        jump.step({.jump=true,.jumpHeld=true},lower,{.gravity=0});
+        check(!jump.jumped && !jump.dashReady && jump.reason=="queued","no jump from a receding top");
+        auto reverse=Platformer{box};
+        reverse.vy=240;
+        reverse.step({},sinking,{.gravity=0});
+        reverse.step({},std::vector<Platform2D>{{"lift",{-15,10,60,1},0,-2,true}},{.gravity=0});
+        check(reverse.landed && reverse.box.y==2 && reverse.hits.floorId=="lift","reversing lift can catch immediately");
+        auto rider=Platformer{box};
+        rider.vy=240;
+        rider.step({},crossing,{.gravity=0});
+        const std::vector<Platform2D> separate{
+            {"a",{-7,17,60,1},8,5,true},{"b",{-13,12,60,1},2,0,true}};
+        rider.step({.jump=true,.jumpHeld=true},separate,{.gravity=0,.inherit=.5});
+        check(rider.jumped && rider.vx==60,"inherit the actual support after overlapping a receding top");
+    }
+    {
+        Platformer p{box};
+        p.vy=240;
+        p.step({.jump=true,.jumpHeld=true},crossing,{.gravity=0,.inherit=.5});
+        check(p.jumped && p.reason=="buffer" && p.vx==60,"buffer takes momentum from the actual support");
+    }
+    m=move2D(box,0,500,bridge);
+    check(m.box.y==4 && m.contacts.floorId=="bridge","one-way high speed landing");
+    check(move2D({-30,11,8,8},50,0,bridge).box.x==20,"one-way from the side");
+    const std::vector<Platform2D> rising{{"lift",{0,-10,30,1},0,-50,true}};
+    m=move2D(box,0,0,rising);
+    check(m.box.y==-18 && m.contacts.floorId=="lift","relative sweep from a moving platform");
+    const std::vector<Platform2D> moving{{"lift",{4,6,30,2},4,-2}};
+    {
+        Platformer rider{{0,0,30,36}};
+        const std::vector<Platform2D> raft{{"raft",{29,34,120,6},0,-2,true}};
+        rider.step({},raft,{.gravity=1920,.corner=5});
+        check(rider.box.x==0 && rider.box.y==-2 && rider.contacts.grounded() && rider.correction==0 &&
+              rider.hits.floorId=="raft" && rider.hits.ceilingId.empty(),"rising support is not a ceiling");
+        auto ceiling=move2D(box,0,-8,std::vector<Platform2D>{{"roof",{0,-7,20,4}}});
+        check(ceiling.hits.ceilingId=="roof" && ceiling.hits.floorId.empty(),"hit roof from below");
+    }
+    {
+        PlatformTuning options;
+        const Controls2D press{.jump=true,.jumpHeld=true,.drop=true};
+        const std::vector<Platform2D> seam{
+            {"a",{0,8,5,2},0,0,true},{"b",{5,8,5,2},0,0,true},{"c",{0,9,12,.2},0,0,true}};
+        Platformer p{box};
+        p.step(press,seam,options);
+        check(p.jumped && !p.dropped,"drop requires explicit tuning");
+        options.dropSpeed=130;
+        p=Platformer{box};
+        p.grace=p.queued=6;
+        p.step(press,seam,options);
+        check(p.dropped && p.reason=="drop" && p.dropId=="a" && !p.jumped && p.queued==0,
+              "consume both the drop and the jump at a platform seam");
+        check(p.landed && p.box.y==1 && p.contacts.floorId=="c" && p.contacts.oneWayFloor,
+              "sweep still hits a one-way surface one pixel below");
+        p.step({},seam,options);
+        check(!p.dropped && p.dropId.empty() && !p.jumped && p.contacts.floorId=="c","drop consumed once");
+        auto mixed=seam;
+        mixed[1].oneWay=false;
+        p=Platformer{box};
+        p.step({},mixed,options);
+        check(!p.contacts.oneWayFloor && p.contacts.floorId=="a","a solid under either foot prevents a drop");
+        p.step(press,mixed,options);
+        check(!p.dropped && p.jumped,"ordinary jump on a mixed seam");
+        p=Platformer{box};
+        p.step({.cancelled=true,.drop=true},seam,options);
+        check(!p.dropped && p.contacts.oneWayFloor && p.box.y==0,"cancel drop");
+        const std::vector<Platform2D> down{{"raft",{0,18,30,1},0,10,true}};
+        p=Platformer{box};
+        p.step(press,down,options);
+        check(p.box.y>10 && p.grace==0 && p.dropped && !p.contacts.grounded(),
+              "drop past the descending raft without inheriting jump grace");
+        p.step({},std::vector<Platform2D>{{"raft",{0,18,30,1},0,0,true}},options);
+        check(!p.contacts.grounded() && p.box.y>12,"no recapture on next step");
+        options.dashSpeed=240;
+        p=Platformer{box};
+        p.step({.dash=true,.drop=true},seam,options);
+        check(p.dashed && !p.dropped,"a legal dash takes priority over a drop");
+        options.dropSpeed=-1;
+        rejects([&] {p.step({},seam,options);},"invalid downward speed");
+    }
+    Platformer player{box};
+    player.step({},moving);
+    check(player.box.x==4 && player.box.y==-2 && player.vy==0 && player.contacts.grounded(),"rider carry");
+    PlatformTuning t;
+    t.inherit=.5;
+    Controls2D press;
+    press.jump=press.jumpHeld=true;
+    player=Platformer{box};
+    player.step(press,moving,t);
+    check(player.vx==120 && player.vy==-560 && player.jumped,"inherit horizontal and upward lift only");
+    const std::vector<Platform2D> wedge{{"wall",{12,0,4,80}},{"push",{8,0,4,80},12,0}};
+    check(move2D(box,0,0,wedge).stuck,"opposing constraints report crush");
+    const std::vector<Platform2D> lip{{"lip",{0,8,8,4}}};
+    t={};
+    t.coyote=3; t.speed=480; t.accel=28800;
+    for (int tick=1; tick<=4; ++tick) {
+        player=Platformer{box};
+        player.step({.right=true},lip,t);
+        check(!player.contacts.grounded() && player.grace==3,"leave ledge on tick zero");
+        for (int i=1;i<tick;++i) player.step({},lip,t);
+        player.step(press,lip,t);
+        check(player.jumped==(tick<=3),"inclusive coyote boundary");
+    }
+    const std::vector<Platform2D> floor{{"deck",{-50,12,100,4}}};
+    t={};
+    t.gravity=0; t.buffer=3;
+    player=Platformer{box};
+    player.vy=60;
+    player.step(press,floor,t);
+    check(player.queued==3 && !player.jumped,"jump buffered before landing");
+    auto canceled=player;
+    canceled.step({.cancelled=true},floor,t);
+    check(canceled.queued==0 && canceled.canceled,"focus loss discards queue");
+    for (int i=0;i<3;++i) player.step({.jumpHeld=true},floor,t);
+    check(player.landed && player.jumped && !player.contacts.grounded() && player.queued==0 &&
+          player.reason=="buffer" && player.vy==-500,"buffer fired on last eligible landing");
+    player.step({.jumpHeld=true},floor,t);
+    check(!player.jumped && player.vy==-500 && player.box.y<4,"queued press consumed once");
+    player.step({},floor,t);
+    check(player.vy==-225,"release cuts ascent once");
+    player.step({},floor,t);
+    check(player.vy==-225,"cut does not accumulate");
+    player=Platformer{{42,0,8,8}};
+    t.wallJump=280; t.wallSlide=40;
+    player.vy=200;
+    player.step({.right=true},wall,t);
+    check(player.vy==40 && player.contacts.rightId=="thin","controlled wall slide");
+    player.step(press,wall,t);
+    check(player.vx==-280 && player.vy==-500 && player.lockLeft==6 && player.face==-1,"wall rebound");
+    t.speed=60; t.airAccel=t.airBrake=3600;
+    player=Platformer{{42,0,8,8}};
+    player.step({.left=true},wall,t);
+    player.step(press,wall,t);
+    check(!player.jumped && !player.wallAssisted,"strict side contact by default");
+    t.wallReach=3; t.wallGrace=3;
+    player=Platformer{{42,0,8,8}};
+    player.step({.left=true},wall,t);
+    check(player.wallLeft==3 && player.wallId=="thin" && player.wallSide==1 && player.contacts.rightId.empty(),
+          "leaving a real wall arms grace without extending physical contacts");
+    auto detached=player;
+    for (int tick=1; tick<=4; ++tick) {
+        auto late=detached;
+        for (int n=1;n<tick;++n) late.step({},wall,t);
+        late.step(press,wall,t);
+        check(late.wallAssisted==(tick<=3) && late.jumped==(tick<=3),"inclusive wall grace boundary");
+        if (late.jumped) {
+            check(late.reason=="wall" && late.vx==-280 && late.wallLeft==0 && late.wallId.empty(),
+                  "assist launches from recorded side, consumed exactly once");
+            late.step(press,wall,t);
+            check(!late.jumped && !late.wallAssisted,"no repeated kick");
+        }
+    }
+    player=Platformer{{50.25,0,8,8}};
+    for (int i=0;i<3;++i) player.step({.right=true},wall,t);
+    auto beyond=player;
+    player.step(press,wall,t);
+    check(player.wallAssisted && player.vx==280,"left wall at reach limit");
+    beyond.box.x+=.01;
+    beyond.step(press,wall,t);
+    check(!beyond.jumped,"wall beyond reach");
+    player=Platformer{{41,0,8,8}};
+    player.step(press,wall,t);
+    check(!player.jumped,"proximity without prior contact is insufficient");
+    for (const auto& changed:std::vector<std::vector<Platform2D>>{
+         {{"other",{50,-50,.25,200}}}, {{"thin",{50,8,.25,200}}}, {{"thin",{50,-50,.25,200},0,0,true}},
+         {{"thin",{50,-50,.25,200}},{"intervening",{49.5,0,.25,200}}}}) {
+        auto invalid=detached;
+        invalid.step(press,changed,t);
+        check(!invalid.wallAssisted && !invalid.jumped,"no wall jump after lost or occluded support");
+    }
+    auto cleared=detached;
+    cleared.step({.cancelled=true},wall,t);
+    cleared.step(press,wall,t);
+    check(!cleared.jumped && cleared.wallLeft==0,"cancel clears wall history");
+    t.wallReach=16.1;
+    rejects([&] { detached.step(press,wall,t); },"bounded wall assist");
+    t={}; t.dashSpeed=6000; t.dashSteps=2;
+    player=Platformer{box};
+    player.step({.right=true,.up=true,.dash=true},wall,t);
+    check(player.dashed && player.box.x==42 && player.box.y<-70 && player.dashLeft==1,"diagonal dash");
+    player.step({},wall,t);
+    check(!player.dashReady && !player.dashLeft && !player.dashed,"dash end and recovery");
+    player.step({.dash=true},wall,t);
+    check(!player.dashed && player.reason=="dash_locked","no repeated midair dash");
+    t={}; t.dashSpeed=300; t.dashSteps=5;
+    player=Platformer{box};
+    player.step({.right=true,.dash=true},{},t);
+    const auto ongoing=player;
+    player.dashReady=true;
+    player.step({.dash=true},{},t);
+    check(player.reason=="dash_locked" && !player.dashQueued,"strict dash lock by default");
+    t.dashBuffer=4;
+    player=ongoing;
+    player.step({.dash=true},{},t);
+    check(player.reason=="dash_locked" && !player.dashQueued,"a future recharge cannot be borrowed");
+    player=ongoing;
+    player.dashReady=true;
+    player.step({.left=true,.up=true,.dash=true},{},t);
+    check(player.reason=="dash_queued" && player.dashQueued==4 && player.queuedDashX==-1 &&
+          player.queuedDashY==-1 && !player.dashed,"charged dash remembers early diagonal");
+    auto lost=player;
+    lost.step({.cancelled=true},{},t);
+    check(!lost.dashQueued && !lost.dashLeft && !lost.queuedDashX && !lost.dashed,"clear discards dash press");
+    lost=player; lost.dashReady=false;
+    lost.step({},{},t);
+    check(!lost.dashQueued && !lost.dashed,"lost charge cancels buffer");
+    for (int i=0;i<3;++i) player.step({},{},t);
+    check(!player.dashLeft && player.dashQueued==1 && !player.dashed,"exactly one eligible step left");
+    auto direct=player;
+    direct.step({.down=true,.dash=true},{},t);
+    check(direct.dashed && !direct.dashBuffered && direct.vy==300 && direct.vx==0,"new direction wins");
+    player.step({.right=true},{},t);
+    check(player.dashed && player.dashBuffered && player.face==-1 && player.vx<0 && player.vx==player.vy &&
+          !player.dashReady && !player.dashQueued && !player.queuedDashY,"release keeps buffered direction");
+    player.step({},{},t);
+    check(!player.dashed && !player.dashBuffered,"buffer consumed exactly once");
+    t.dashBuffer=3;
+    player=ongoing; player.dashReady=true;
+    player.step({.dash=true},{},t);
+    for (int i=0;i<3;++i) player.step({},{},t);
+    check(!player.dashLeft && !player.dashQueued && player.reason=="dash_expired","one step too early");
+    player.step({},{},t);
+    check(!player.dashed && player.dashReady,"expiration preserves charge");
+    const std::vector<Platform2D> edge{{"ceiling",{6,-8,20,4}}};
+    player=Platformer{box}; player.vy=-420;
+    t={}; t.gravity=0; t.corner=1;
+    player.step({},edge,t);
+    check(player.contacts.ceilingId=="ceiling" && player.box.y==-4 && player.vy==0,"corner too wide");
+    player=Platformer{box}; player.vy=-420; t.corner=2;
+    player.step({},edge,t);
+    check(player.correction==-2 && player.box.y==-7 && player.vy==-420,"bounded upward correction");
+    auto narrow=edge;
+    narrow.push_back({"no-skip",{-1,0,.1,10}});
+    player=Platformer{box}; player.vy=-420;
+    player.step({},narrow,t);
+    check(player.correction==0 && player.box.y==-4,"correction cannot cross a wall");
+    rejects([&]{ move2D({0,0,-1,4},0,0,wall); },"negative bounds");
+    rejects([&]{ move2D(box,std::numeric_limits<double>::infinity(),0,wall); },"nonfinite sweep");
+    auto duplicate=gap; duplicate[1].id=duplicate[0].id;
+    rejects([&]{ move2D(box,0,0,duplicate); },"duplicate platform identity");
+}
+
+void sequenceTests() {
+    ClipPlayer p;
+    Clip2D clip{12,3,2,false,{{3,"hit"},{0,"ready"},{3,"sound"},{5,"recover"}}};
+    p.advance("act",clip,0);
+    check(p.frame==12 && p.events.empty() && p.pending,"paused on first frame");
+    p.advance("act",clip);
+    check(p.step==0 && p.events==std::vector<std::string>{"ready"},"first entry");
+    p.advance("act",clip,3);
+    check(p.frame==13 && p.events==std::vector<std::string>{"hit","sound"},"markers in stable order");
+    p.advance("act",clip,0);
+    check(p.events.empty() && p.step==3,"paused marker cannot repeat");
+    p.advance("act",clip,8);
+    check(p.frame==14 && p.done && p.events==std::vector<std::string>{"recover"},"clamped nonloop");
+    p.advance("act",clip);
+    check(p.done && p.events.empty(),"end holds without firing");
+    p.advance("act",clip,1,true);
+    check(!p.done && p.step==0 && p.events.size()==1,"explicit restart");
+    p.advance("stun",{0,1,2,false,{}},8);
+    check(p.events.empty() && p.name=="stun" && p.done,"interrupted marker discarded");
+    clip.loop=true;
+    p.advance("act",clip,13);
+    check(p.cycle==2 && p.step==0 && p.events.size()==9 && p.events.back()=="ready","multiple loops");
+    rejects([&]{p.advance("bad",{0,1,1,true,{{1,"late"}}});},"marker at exclusive end");
+    rejects([&]{p.advance("bad",{0,3,0});},"zero frame duration");
+    rejects([&]{p.advance("bad",clip,10000);},"unbounded clip advance");
+    const Bounds2D room{0,0,1000,100};
+    auto cam=follow2D({}, {30,0},{200,150},room);
+    check(cam.center==Vec2(100,50),"room clamp and center small axis");
+    cam=follow2D(cam,{105,60},{200,150},room,{.smooth=.5,.deadX=10});
+    check(cam.center==Vec2(100,50),"dead zone");
+    cam=follow2D(cam,{140,60},{200,150},room,{.smooth=.5,.deadX=10,.leadX=20});
+    check(cam.center==Vec2(125,50),"smoothed anticipation");
+    cam=follow2D(cam,{1200,60},{200,150},room,{.zoom=2,.snap=true});
+    check(cam.center==Vec2(950,60) && cam.zoom==2,"jump to another room");
+    UI ui;
+    ui.sprite("atlas",{0,0,32,32},3,2,2,true);
+    auto uv=ui.commands().front().uv;
+    check(uv.x==1 && uv.y==.5f && uv.w==-.5f && uv.h==.5f,"flipped subimage");
+    rejects([&]{ui.sprite("atlas",{},4,2,2);},"out of bounds atlas");
+    rejects([&]{ui.sprite("atlas",{},0,2,2,false,Color(1),0,false,-.1f);},"invalid sprite flash");
+    rejects([&]{ui.image("atlas",{},Color(1),0,{},1.1f);},"invalid image flash");
+    const Light2D lamp{{10,20},{48,32},hex("#ffeebc"),1.1f};
+    ui.light2D(hex("#484098"),{lamp});
+    ui.light2D(hex("#456088"),{lamp,lamp});
+    check(ui.commands().back().kind==UI::Command::Lighting && ui.commands().back().firstLight==1 &&
+          ui.commands().back().lightCount==2 && ui.light(2).radius==Vec2(48,32),"ordered light layers");
+    rejects([&]{ui.light2D(Color(1),std::vector<Light2D>(13));},"too many lights");
+    rejects([&]{ui.light2D(Color(1),{{{0,0},{4,0}}});},"zero light radius");
+    rejects([&]{ui.light2D(Color(1),{{{0,0},{1,1},Color(1),5}});},"invalid light strength");
+    rejects([&]{ui.light2D(Color(2),{});},"invalid ambient level");
+    check(ui.commands().size()==3,"invalid lights changed the batch");
+    ui.clear();
+    ui.light2D(Color(1),{lamp});
+    check(ui.commands().front().firstLight==0,"previous light list leaked");
+}
+
+void interactionTests() {
+    Input k; k.key("A",true); k.key("A",true);
+    check(k.pressed("A") && k.held("A"),"first edge");
+    k.endFrame(); k.key("A",true);
+    check(!k.pressed("A") && k.held("A"),"repeat suppressed");
+    k.key("A",false); k.button("LEFT",true); k.move({20,30}); k.move({10,9});
+    check(k.released("A") && !k.held("A") && k.mousePressed() && k.delta==Vec2(10,9),"release / pointer");
+    k.key("Q",true); k.key("Q",false);
+    check(k.pressed("Q") && k.released("Q"),"short tap between ticks");
+    k.endFrame();
+    check(k.mouseHeld() && !k.mousePressed() && k.delta==Vec2(0),"surviving hold");
+    k.clear(); check(!k.mouseHeld(),"focus loss");
+    k.move({59,80}); k.button("RIGHT",true); k.move({17,95});
+    k.button("LEFT",true); k.move({30,110}); k.button("RIGHT",false); k.move({39,128});
+    check(k.drag("RIGHT")==Vec2(-29,30) && k.drag()==Vec2(22,33),"independent short and held drags");
+    check(k.toJson()["drag"]["RIGHT"][0]==-29 && k.toJson()["buttons"]==Json::array({"LEFT"}),"observe drag");
+    k.endFrame(); check(k.drag("RIGHT")==Vec2(0) && k.mouseHeld(),"consume drag once");
+    k.clear();
+    const Rect area{1,2,10,10};
+    k.move({11,8}); k.button("LEFT",true); k.move({10,8}); k.button("LEFT",true);
+    check(!k.mousePressedIn(area) && k.mouse==Vec2(10,8),"moving inside held does not click");
+    k.button("LEFT",false); k.button("LEFT",true); k.button("LEFT",false);
+    k.move({90,50}); k.button("RIGHT",true);
+    check(k.mousePressedIn(area) && !k.mousePressedIn(area,"RIGHT") && !k.mouseHeld() &&
+          k.mousePressedIn({11,8,1,1}) && k.toJson()["presses"].size()==3,
+          "all distinct press edges survive in order including down/up");
+    k.endFrame();
+    check(!k.mousePressedIn(area) && !k.toJson().contains("presses"),"press positions consumed once");
+    k.move({1,2}); k.button("LEFT",true); k.clear();
+    check(!k.mousePressedIn(area) && !k.mousePressed(),"blur cancels pending press");
+    for (const char* name:{"SHIFT","CTRL","ALT","ENTER"}) {
+        for (int first:{1,2}) {
+            k.physicalKey(name,first,true);
+            k.physicalKey(name,first,true);
+            check(k.pressed(name) && k.held(name),"first physical down");
+            k.endFrame();
+            k.physicalKey(name,3-first,true); k.physicalKey(name,first,false); k.physicalKey(name,first,false);
+            check(k.held(name) && !k.released(name) && !k.pressed(name),"one physical source still held");
+            k.physicalKey(name,3-first,false);
+            check(!k.held(name) && k.released(name),"last physical release");
+            k.physicalKey(name,first,true); k.clear(); k.physicalKey(name,first,false);
+            check(!k.held(name) && !k.released(name),"late key-up after focus loss");
+        }
+    }
+    UI ui; ui.bar({0,0,50,5},2,Color(1));
+    check(ui.commands().size()==2 && ui.commands()[1].bounds.w==50,"clamp progress");
+    ui.clear(); ui.button({20,30,80,40},"开始",18,false,Color(1));
+    check(ui.commands().size()==2 && ui.commands()[1].content=="开始","UTF-8 layout");
+    const Rect region=Rect{0,0,360,240}.inset(20,15);
+    check(region.at({.5f,.5f})==Vec2(180,120),"inset center");
+    const Rect button=region.anchor({1,1},{104,48},{-2,-3});
+    check(button.x==234 && button.y==174 && button.contains({236,201}),"anchor to corner");
+    check(region.column(2,3,10).x==240 && region.row(1,2,10).y==125,"grid layout");
+    rejects([&]{ region.column(2,2); },"invalid column");
+    rejects([&]{ region.row(1,3,140); },"invalid spacing");
+    FixedClock clock; int steps=0;
+    const auto tick = [&]{ ++steps; };
+    for (int n=0;n<120;++n) clock.advance(1.0/120,tick);
+    check(steps==60,"fixed rate");
+    check(clock.advance(.5,tick)==8 && clock.dropped()==22,"bounded catch-up");
+    check(clock.advance(-1,tick)==0,"negative time");
+}
+} // namespace
+
+int main() {
+    try {
+        worldTests(); interactionTests(); physicsTests(); sleepingBodyTests(); bodyReplacementTests();
+        platformTests(); sequenceTests();
+        assetTests(); runtimeTests(); dataReloadTests(); mediaReloadTests(); scriptTests();
+        std::cout << Json{{"ok",true},{"checks",checks}}.dump() << '\n';
+        return 0;
+    } catch (const std::exception& e) {
+        std::cerr << Json{{"ok",false},{"check",checks},{"error",e.what()}}.dump() << '\n';
+        return 1;
+    }
+}

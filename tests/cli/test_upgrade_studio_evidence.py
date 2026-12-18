@@ -4,10 +4,10 @@ import hashlib
 import unittest
 from unittest.mock import patch
 
-from tools import studio_evidence as checks
-from tools.cli.identity import fingerprint
-from tools.cli.project import VERSION
-from tools.evidence import IDENTITIES_030, PLATFORMS, STUDIO_REVISION_030, TRACES_030
+from scripts import studio_evidence as checks
+from toolchain.build.identity import fingerprint
+from toolchain.projects.project import VERSION
+from scripts.evidence import IDENTITIES_030, PLATFORMS, STUDIO_REVISION_030, TRACES_030
 
 
 class UpgradeEvidence(unittest.TestCase):

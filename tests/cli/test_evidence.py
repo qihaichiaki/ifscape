@@ -9,9 +9,9 @@ import unittest
 from unittest.mock import patch
 import zipfile
 
-from tools import evidence, export
-from tools.cli.package import sha256
-from tools.cli.project import ROOT, VERSION, read_object, scratch_dir, write_json
+from scripts import evidence, export
+from toolchain.build.package import sha256
+from toolchain.projects.project import ROOT, VERSION, read_object, scratch_dir, write_json
 
 
 REVISION = "a" * 40
@@ -50,8 +50,9 @@ class EvidenceTests(unittest.TestCase):
         return export.archive_info(path)
 
     def fake_git(self, command, *args):
-        tracked = ["ifscape.py", "AGENTS.md", "CMakeLists.txt", "engine/include/ifscape/ifscape.hpp",
-                   "tools/devkit.py", "docs/DEVKIT.md", "docs/EXPORT.md", "reports/v0.1.1/legacy",
+        tracked = ["ifscape.py", "AGENTS.md", "CMakeLists.txt", "engine/CMakeLists.txt", "engine/Player.cmake",
+                   "engine/include/ifscape/ifscape.hpp", "scripts/Studio.cmd", "scripts/Play-Web.cmd",
+                   "scripts/devkit.py", "docs/development/devkit.md", "docs/development/release.md", "reports/v0.1.1/legacy",
                    "reports/v0.2.0/local", "reviews/test", "feedback/personal", "secret.iffeedback.json"]
         if command == "rev-parse":
             return REVISION
@@ -169,7 +170,7 @@ class EvidenceTests(unittest.TestCase):
         path.write_bytes(self.png)
         self.data("development", revision=REVISION, packages={DEVELOPMENT: extra}, images={"dev.png": sha256(path)})
         # Isolate the generic archive checks from the real eight-player suite.
-        self.cocreation = patch("tools.cocreation.collect", return_value=read_object(self.reports / "development.json"))
+        self.cocreation = patch("scripts.cocreation.collect", return_value=read_object(self.reports / "development.json"))
         self.development = self.cocreation.start()
         self.addCleanup(self.cocreation.stop)
         self.gallery = {"version": VERSION, "links": {"development.json": "开发版"}, "repeat": None, "devkit": True,
@@ -182,15 +183,15 @@ class EvidenceTests(unittest.TestCase):
 
     def test_round_trip_without_original_reports_or_git(self):
         self.batch()
-        with patch("tools.review.collect", return_value=self.gallery), patch.object(export, "git", self.fake_git), \
-                patch.dict("sys.modules", {"devkit": SimpleNamespace(inputs=lambda: self.locked),
-                                           "toolchain": SimpleNamespace(SDK_VERSION="test")}), redirect_stdout(StringIO()):
+        with patch("scripts.review.collect", return_value=self.gallery), patch.object(export, "git", self.fake_git), \
+                patch.dict("sys.modules", {"scripts.devkit": SimpleNamespace(inputs=lambda: self.locked),
+                                           "toolchain.build.toolchain": SimpleNamespace(SDK_VERSION="test")}), redirect_stdout(StringIO()):
             for i in range(2):
                 work = self.root / f"export{i}"
                 work.mkdir()
                 export.export(self.args, work, self.dest, studio=False)
             source = read_object(self.dest / (export.SOURCE + ".manifest.json"))
-            self.assertEqual(len(source["files"]), 7)
+            self.assertEqual(len(source["files"]), 11)
             archive = self.dest / (export.REVIEW + ".zip")
             with zipfile.ZipFile(archive) as z:
                 self.assertEqual(z.read(export.REVIEW + "/summary.md"), b"[Comparison](dev.png)\r\n")
@@ -331,8 +332,8 @@ class EvidenceTests(unittest.TestCase):
             evidence.report_files(self.reports)
 
     def test_only_documentation_can_follow_a_build(self):
-        with patch.object(export, "git", side_effect=["", "docs/TESTING.md\0memory/DEVELOPER.md\0README.md\0"]):
+        with patch.object(export, "git", side_effect=["", "docs/development/testing.md\0docs/architecture/overview.md\0README.md\0"]):
             export.check_revision("old", "new")
-        with patch.object(export, "git", side_effect=["", "engine/src/core/runtime.cpp\0"]):
+        with patch.object(export, "git", side_effect=["", "engine/src/runtime/runtime.cpp\0"]):
             with self.assertRaisesRegex(ValueError, "Source changed"):
                 export.check_revision("old", "new")

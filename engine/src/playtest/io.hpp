@@ -1,5 +1,5 @@
 #pragma once
-#include "core/assets.hpp"
+#include "assets/assets.hpp"
 #include <array>
 #include <memory>
 #include <stdexcept>

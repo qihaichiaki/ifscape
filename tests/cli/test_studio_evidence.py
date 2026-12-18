@@ -3,9 +3,9 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from tools.cli.project import ROOT, VERSION, read_object, scratch_dir, write_json
-from tools.evidence import report_files
-from tools.studio_evidence import check_controls, register_captures
+from toolchain.projects.project import ROOT, VERSION, read_object, scratch_dir, write_json
+from scripts.evidence import report_files
+from scripts.studio_evidence import check_controls, register_captures
 
 
 class ControlEvidence(unittest.TestCase):

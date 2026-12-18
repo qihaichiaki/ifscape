@@ -14,8 +14,8 @@ import unittest
 from unittest.mock import patch
 import zlib
 
-from tools.cli import feedback
-from tools.cli.project import Problem, scratch_dir, write_json
+from toolchain.inspection import feedback
+from toolchain.projects.project import Problem, scratch_dir, write_json
 
 
 def png(value):
@@ -129,7 +129,7 @@ class FeedbackTests(unittest.TestCase):
             self.reject("anchor_mismatch", feedback._origin, self.doc)
 
     def test_cpp_line_endings_and_hidden_headers(self):
-        from tools.cli.identity import hashes
+        from toolchain.build.identity import hashes
         folder = self.project / "src"
         folder.mkdir()
         file = folder / ".internal.hpp"
@@ -145,7 +145,7 @@ class FeedbackTests(unittest.TestCase):
 
     def test_hash_batches_include_remainders_and_preserve_resource_bytes(self):
         import hashlib
-        from tools.cli.identity import hashes
+        from toolchain.build.identity import hashes
         folder = self.project / "src"
         folder.mkdir()
         expected = {}

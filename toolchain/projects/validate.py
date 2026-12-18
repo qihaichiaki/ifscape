@@ -1,0 +1,310 @@
+"""Static project diagnostics. Game code is never imported or executed here."""
+
+from __future__ import annotations
+
+import math
+from pathlib import Path
+import re
+import struct
+
+from toolchain.assets.models import check_model
+from toolchain.projects.project import Problem, Project, read_object
+from toolchain.inspection.replay import validate_replay
+from toolchain.workspace.workspace import policy
+
+COLOR = re.compile(r"#?[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?")
+
+
+def number(value):
+    return type(value) in (int, float) and -3.4e38 <= value <= 3.4e38
+
+
+def vector(value, size):
+    return isinstance(value, list) and len(value) == size and all(map(number, value))
+
+
+def merge(base: dict, patch: dict) -> dict:
+    """Apply the same object merge-patch rules as scene prefabs."""
+    result = dict(base)
+    for key, value in patch.items():
+        if value is None:
+            result.pop(key, None)
+        elif isinstance(value, dict):
+            result[key] = merge(result[key] if isinstance(result.get(key), dict) else {}, value)
+        else:
+            result[key] = value
+    return result
+
+
+class Check:
+    def __init__(self, project: Project):
+        self.project = project
+        self.rules = policy()
+        self.file = "game.json"
+        self.issues = []
+
+    def issue(self, path: str, message: str):
+        self.issues.append({"file": self.file, "path": path, "message": message})
+
+    def reference(self, path: str, name, prefix="assets/"):
+        if not isinstance(name, str) or not name.startswith(prefix) or any(c in name for c in "\\:\0"):
+            self.issue(path, f"expected a project-relative {prefix} path")
+            return
+        if any(part.startswith(".") or part == "__pycache__" for part in name.split("/")):
+            self.issue(path, f"missing, non-canonical or out-of-project path {name!r}")
+            return
+        try:
+            target = self.rules.guard(self.project.path / name).resolve()
+        except (OSError, Problem):
+            self.issue(path, "inaccessible or redirected project reference")
+            return
+        if (not target.is_relative_to(self.project.path) or not target.is_file()
+                or target.relative_to(self.project.path).as_posix() != name):
+            self.issue(path, f"missing, non-canonical or out-of-project path {name!r}")
+
+    def inputs(self, folder):
+        # Path.rglob can enter a junction on Windows. Check every directory
+        # before listing it, including links not referenced by the manifest.
+        pending = [self.project.path / folder]
+        while pending:
+            try:
+                item = self.rules.guard_project(pending.pop())
+                if item.is_dir():
+                    pending.extend(item.iterdir())
+                elif (folder == "assets" or item.match("*.json")) and item.is_file():
+                    yield item
+            except (OSError, Problem):
+                self.file = folder
+                self.issue("", "inaccessible, protected or redirected project input")
+
+    def fields(self, path: str, obj: dict, *, vectors=None, numbers="", flags="", colors=""):
+        for key, size in (vectors or {}).items():
+            if key in obj and not vector(obj[key], size):
+                self.issue(path + "/" + key, f"expected a vector of {size} finite numbers")
+        for key in numbers.split():
+            if key in obj and not number(obj[key]):
+                self.issue(path + "/" + key, "expected a finite number")
+        for key in flags.split():
+            if key in obj and not isinstance(obj[key], bool):
+                self.issue(path + "/" + key, "expected a boolean")
+        for key in colors.split():
+            if key in obj and not (vector(obj[key], 4) or (isinstance(obj[key], str) and COLOR.fullmatch(obj[key]))):
+                self.issue(path + "/" + key, "expected #RRGGBB, #RRGGBBAA or a numeric RGBA vector")
+
+    def obj(self, path: str, obj: dict, key: str) -> dict:
+        if isinstance(obj.get(key, {}), dict):
+            return obj.get(key, {})
+        self.issue(path + "/" + key, "expected an object")
+        return {}
+
+    def manifest(self):
+        game = self.project.game
+        if not isinstance(game.get("title"), str) or not game["title"].strip():
+            self.issue("/title", "expected a nonempty title")
+        for key in ("width", "height"):
+            if type(game.get(key)) is not int or not 1 <= game[key] <= 16384:
+                self.issue("/" + key, "expected an integer in 1..16384")
+        if type(game.get("seed", 1)) is not int or not 0 <= game.get("seed", 1) <= 2**32 - 1:
+            self.issue("/seed", "expected uint32")
+        if type(game.get("pixelArt", False)) is not bool:
+            self.issue("/pixelArt", "expected a boolean")
+        self.obj("", game, "config")
+        if isinstance(game.get("scene"), str) and not game["scene"].endswith(".json"):
+            self.issue("/scene", "expected a .json scene")
+        self.reference("/scene", game.get("scene"), "scenes/")
+        if isinstance(game.get("preload", []), list):
+            for i, name in enumerate(game.get("preload", [])):
+                self.reference(f"/preload/{i}", name)
+        else:
+            self.issue("/preload", "expected an array")
+        if "script" in game:
+            script = game["script"]
+            self.reference("/script", script, "assets/scripts/")
+            if not isinstance(script, str) or not script.endswith(".lua"):
+                self.issue("/script", "expected a .lua entry")
+        elif not any((self.project.path / "src").rglob("*.cpp")):
+            self.issue("", "missing src/*.cpp game code or a Lua script entry")
+
+    def entity(self, path: str, obj: dict):
+        self.fields(path, obj, vectors={"position": 3, "rotation": 3, "scale": 3}, flags="visible")
+        self.obj(path, obj, "properties")
+        if "body2d" in obj and "body3d" in obj:
+            self.issue(path, "an entity can only have one physics body")
+        for key, size, shapes in (("body2d", 2, ("box", "circle")), ("body3d", 3, ("box", "sphere", "capsule"))):
+            if key not in obj:
+                continue
+            if obj.get("parent"):
+                self.issue(path + "/parent", "physics bodies must be root entities")
+            body = self.obj(path, obj, key)
+            where = path + "/" + key
+            self.fields(where, body, vectors={"size": size, "velocity": size, "offset": size},
+                        flags="sensor lockRotation gravity", numbers="density friction restitution gravityScale")
+            if body.get("type", "static") not in ("static", "dynamic", "kinematic"):
+                self.issue(where + "/type", "expected static, dynamic or kinematic")
+            if body.get("shape", "box") not in shapes:
+                self.issue(where + "/shape", "expected " + ", ".join(shapes))
+            if vector(body.get("size"), size) and any(n <= 0 for n in body["size"]):
+                self.issue(where + "/size", "body size must be positive")
+            if (size == 3 and body.get("shape") == "capsule" and vector(body.get("size"), 3)
+                    and body["size"][1] <= body["size"][0]):
+                self.issue(where + "/size", "capsule height must exceed its diameter")
+            if (number(body.get("density")) and body["density"] <= 0
+                    or number(body.get("friction")) and body["friction"] < 0
+                    or number(body.get("restitution")) and not 0 <= body["restitution"] <= 1):
+                self.issue(where, "expected density > 0, friction >= 0 and restitution in [0, 1]")
+        sprite = self.obj(path, obj, "sprite")
+        self.fields(path + "/sprite", sprite, vectors={"size": 2, "anchor": 2}, flags="loop flipX flipY",
+                    numbers="fps time flash", colors="color")
+        if number(sprite.get("flash")) and not 0<=sprite["flash"]<=1:
+            self.issue(path + "/sprite/flash", "flash must be in [0, 1]")
+        if sprite.get("texture") != "" and "texture" in sprite:
+            self.reference(path + "/sprite/texture", sprite["texture"])
+        for key in ("first", "frame", "columns", "rows", "frames", "layer"):
+            if key in sprite and (type(sprite[key]) is not int or
+                                  (key != "layer" and sprite[key] < int(key in ("columns", "rows", "frames")))):
+                self.issue(path + "/sprite/" + key, "invalid atlas integer or layer")
+        if all(type(sprite.get(k, 0)) is int for k in ("first", "frames", "rows", "columns")):
+            if sprite.get("first", 0) + sprite.get("frames", 1) > sprite.get("rows", 1) * sprite.get("columns", 1):
+                self.issue(path + "/sprite/frames", "animation exceeds atlas bounds")
+            if type(sprite.get("frame")) is int and sprite["frame"] >= sprite.get("frames", 1):
+                self.issue(path + "/sprite/frame", "frame index exceeds animation length")
+        if vector(sprite.get("size"), 2) and min(sprite["size"]) <= 0:
+            self.issue(path + "/sprite/size", "sprite size must be positive")
+        if number(sprite.get("fps")) and sprite["fps"] < 0:
+            self.issue(path + "/sprite/fps", "fps cannot be negative")
+        if "mesh" in obj:
+            mesh = self.obj(path, obj, "mesh")
+            self.fields(path + "/mesh", mesh, flags="castShadow receiveShadow loop unlit doubleSided",
+                        numbers="metallic roughness emissive time speed", colors="color")
+            if mesh.get("model") not in ("@cube", "@sphere"):
+                self.reference(path + "/mesh/model", mesh.get("model"))
+            if mesh.get("texture") != "" and "texture" in mesh:
+                self.reference(path + "/mesh/texture", mesh["texture"])
+
+    def view(self, data):
+        flat = self.obj("", data, "camera2d")
+        self.fields("/camera2d", flat, vectors={"center": 2}, numbers="zoom")
+        if number(flat.get("zoom")) and flat["zoom"] <= 0:
+            self.issue("/camera2d/zoom", "zoom must be positive")
+        camera = self.obj("", data, "camera3d")
+        self.fields("/camera3d", camera, vectors={"eye": 3, "target": 3, "up": 3},
+                    numbers="fov height near far", flags="ortho")
+        near, far = camera.get("near", .1), camera.get("far", 150)
+        if (number(near) and number(far) and not 0 < near < far
+                or number(camera.get("fov")) and not 0 < camera["fov"] < 179
+                or number(camera.get("height")) and camera["height"] <= 0):
+            self.issue("/camera3d", "invalid projection. Use 0 < near < far, 0 < fov < 179, height > 0")
+        eye, target, up = camera.get("eye", [0, 4, 8]), camera.get("target", [0, 1, 0]), camera.get("up", [0, 1, 0])
+        if all(vector(v, 3) for v in (eye, target, up)):
+            a, b, c = (t - e for t, e in zip(target, eye))
+            x, y, z = up
+            if math.hypot(b*z-c*y, c*x-a*z, a*y-b*x) <= 1e-6:
+                self.issue("/camera3d", "view direction and up vector must span a plane")
+        env = self.obj("", data, "environment")
+        self.fields("/environment", env, vectors={"direction": 3}, colors="sky horizon ground sun ambient",
+                    numbers="intensity fogStart fogEnd shadowSize", flags="shadows")
+        start, end = env.get("fogStart", 28), env.get("fogEnd", 85)
+        if (number(start) and number(end) and end <= start
+                or vector(env.get("direction"), 3) and math.hypot(*env["direction"]) <= 1e-6
+                or number(env.get("shadowSize")) and env["shadowSize"] <= 0):
+            self.issue("/environment", "invalid fog range, sun direction or shadow size")
+
+    def scene(self, data: dict):
+        if not isinstance(data.get("name"), str) or not data.get("name"):
+            self.issue("/name", "expected a scene name")
+        self.fields("", data, vectors={"gravity2d": 2, "gravity3d": 3})
+        self.obj("", data, "properties")
+        self.view(data)
+        prefabs = self.obj("", data, "prefabs")
+        for key, prefab in prefabs.items():
+            if isinstance(prefab, dict):
+                if "prefab" in prefab:
+                    self.issue("/prefabs/" + key, "nested prefab references are not supported")
+                self.entity("/prefabs/" + key, prefab)
+            else:
+                self.issue("/prefabs/" + key, "expected a prefab object")
+        if not isinstance(data.get("entities"), list):
+            self.issue("/entities", "expected an array")
+            return
+        parents, locations = {}, {}
+        for i, item in enumerate(data["entities"]):
+            path = f"/entities/{i}"
+            if not isinstance(item, dict):
+                self.issue(path, "expected an object")
+                continue
+            name = item.get("id")
+            if "prefab" in item:
+                key = item["prefab"]
+                if not isinstance(key, str) or not isinstance(prefabs.get(key), dict):
+                    self.issue(path + "/prefab", f"unknown prefab {key!r}")
+                else:
+                    item = merge(prefabs[key], item)
+            self.entity(path, item)
+            parent = item.get("parent", "")
+            if not isinstance(name, str) or not name or name in parents:
+                self.issue(path + "/id", "expected a unique nonempty id")
+                continue
+            if not isinstance(parent, str):
+                self.issue(path + "/parent", "expected a parent id")
+                parent = ""
+            parents[name], locations[name] = parent, path
+        checked = set()
+        for name in parents:
+            chain = set()
+            while name and name not in checked:
+                if name in chain:
+                    self.issue(locations[name] + "/parent", f"parent cycle through {name!r}")
+                    break
+                chain.add(name)
+                if parents[name] and parents[name] not in parents:
+                    self.issue(locations[name] + "/parent", f"unknown parent {parents[name]!r}")
+                    break
+                name = parents[name]
+            checked.update(chain)
+
+    def asset(self, file: Path):
+        size = file.stat().st_size
+        if not size or size > 512 * 1024 * 1024:
+            self.issue("", "empty asset or asset exceeds 512 MiB")
+            return
+        ext = file.suffix.lower()
+        if ext in (".gltf", ".glb"):
+            check_model(file, self.project.path / "assets", self.issue)
+            return
+        if ext not in (".png", ".wav"):
+            return
+        with file.open("rb") as stream:
+            header = stream.read(24)
+        if ext == ".png" and (len(header) < 24 or not header.startswith(b"\x89PNG\r\n\x1a\n")
+                              or not all(struct.unpack(">II", header[16:24]))):
+            self.issue("", "invalid PNG header")
+        if ext == ".wav" and (header[:4] != b"RIFF" or header[8:12] != b"WAVE"):
+            self.issue("", "invalid WAV header")
+
+
+def validate(project: Project) -> dict:
+    check = Check(project)
+    check.manifest()
+    counts = {"scenes": 0, "tests": 0, "assets": 0}
+    for folder in counts:
+        for file in sorted(check.inputs(folder)):
+            if folder != "tests" and any(p.startswith(".") or p == "__pycache__"
+                                         for p in file.relative_to(project.path / folder).parts):
+                continue
+            check.file = file.relative_to(project.path).as_posix()
+            counts[folder] += 1
+            if not file.resolve().is_relative_to(project.path):
+                check.issue("", "file outside project")
+                continue
+            try:
+                if folder == "assets":
+                    check.asset(file)
+                elif folder == "scenes":
+                    check.scene(read_object(file))
+                else:
+                    validate_replay(project, read_object(file), check.file)
+            except Problem as exc:
+                check.issue(exc.details.get("path", ""), str(exc))
+            except (OSError, RecursionError) as exc:
+                check.issue("", str(exc))
+    return {"ok": not check.issues, **counts, "issues": check.issues}

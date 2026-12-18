@@ -1,0 +1,310 @@
+# Used only by desktop_hub.py in an isolated Windows desktop. Render the WPF
+# visual itself. Never capture the screen or navigate the default browser.
+param([string]$Install, [string]$Out, [string]$Mode, [string]$Work)
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
+if ($env:IFSCAPE_TEST_DESKTOP -notlike 'IfscapeQA-*') { throw 'Use tests/support/isolated_desktop.py.' }
+Add-Type -AssemblyName PresentationFramework,WindowsBase,PresentationCore
+
+$clock = [Diagnostics.Stopwatch]::StartNew()
+$api = [Reflection.Assembly]::LoadFrom("$Install\Ifscape.exe")
+$type = $api.GetType('Launcher')
+$flags = [Reflection.BindingFlags]'Instance,NonPublic,Public'
+$arguments = [object[]]::new(3)
+$arguments[0] = [string[]]@()
+# The parent consumes these private URLs in memory with its own Chromium.
+$arguments[1] = [Action[string]]{ param($url); [Console]::WriteLine('OPEN ' + $url) }
+# Keep the system clipboard untouched.
+$arguments[2] = [Action[string]]{ param($value); $script:copied = $value }
+$launcher = $type.GetConstructors($flags)[0].Invoke($arguments)
+$window = $type.GetField('window', $flags).GetValue($launcher)
+[Threading.SynchronizationContext]::SetSynchronizationContext(
+    [Windows.Threading.DispatcherSynchronizationContext]::new($window.Dispatcher))
+$window.ShowInTaskbar = $false
+$window.ShowActivated = $false
+
+function Get-HubControl([string]$id) { $window.FindName($id) }
+function Wait-HubReady([scriptblock]$predicate, [int]$seconds=15) {
+    $until = [datetime]::UtcNow.AddSeconds($seconds)
+    do {
+        $window.Dispatcher.Invoke([Action]{}, [Windows.Threading.DispatcherPriority]::ApplicationIdle)
+        if (& $predicate) { return }
+        if ([datetime]::UtcNow -gt $until) { throw ("Timeout. " + (Get-HubControl 'Status').Text) }
+        Start-Sleep -Milliseconds 25
+    } while ($true)
+}
+function Invoke-HubButton([string]$id) {
+    $control = Get-HubControl $id
+    if (!$control.IsEnabled -or !$control.IsVisible) { throw "Unavailable: $id" }
+    $control.RaiseEvent([Windows.RoutedEventArgs]::new([Windows.Controls.Button]::ClickEvent))
+}
+function Export-HubView([string]$id) {
+    $window.UpdateLayout()
+    $window.Dispatcher.Invoke([Action]{}, [Windows.Threading.DispatcherPriority]::ApplicationIdle)
+    $visual = $window.Content
+    $frame = [Windows.Media.Imaging.RenderTargetBitmap]::new(
+        [int]$visual.ActualWidth, [int]$visual.ActualHeight, 96, 96, [Windows.Media.PixelFormats]::Pbgra32)
+    $frame.Render($visual)
+    $encoder = [Windows.Media.Imaging.PngBitmapEncoder]::new()
+    $encoder.Frames.Add([Windows.Media.Imaging.BitmapFrame]::Create($frame))
+    $stream = [IO.File]::Open((Join-Path $Out ($id+'.png')), [IO.FileMode]::CreateNew)
+    try { $encoder.Save($stream) } finally { $stream.Dispose() }
+}
+function Select-HubRow([string]$list, [string]$id) {
+    $control = Get-HubControl $list
+    $choices = @($control.Items | Where-Object { $_.Data.id -eq $id })
+    if ($choices.Count -ne 1) { throw "Need exactly one project for $id" }
+    $control.SelectedItem = $choices[0]
+    $control.ScrollIntoView($choices[0])
+    if ($list -eq 'Projects' -and $choices[0].Data.cover) {
+        Wait-HubReady { $null -ne (Get-HubControl Cover).Source }
+    }
+}
+function Wait-HubStudio {
+    Wait-HubReady { !(Get-HubControl Busy).IsIndeterminate } 480
+    if ($type.GetField('studios', $flags).GetValue($launcher).Count -ne 1) {
+        throw ("Studio failed to start. " + (Get-HubControl Status).ToolTip)
+    }
+    [Console]::WriteLine('OPEN_MS ' + ($clock.ElapsedMilliseconds - $launched))
+    Wait-HubReady { (Get-HubControl Enter).IsEnabled -and (Get-HubControl Refresh).IsEnabled } 120
+}
+try {
+    $window.Show()
+    Wait-HubReady { (Get-HubControl Refresh).IsEnabled -and (Get-HubControl Projects).Items.Count -gt 0 }
+    [Console]::WriteLine('READY ' + $clock.ElapsedMilliseconds)
+    $list = Get-HubControl Projects
+    if ($Mode -eq 'create') {
+        $title = $env:IFSCAPE_TEST_TITLE
+        foreach ($kind in 'Flat', 'Depth') {
+            Invoke-HubButton NewProject
+            (Get-HubControl $kind).IsChecked = $true
+            (Get-HubControl GameName).Text = $title
+            (Get-HubControl Parent).Text = Join-Path $Work $kind
+            Export-HubView "new-$kind"
+            $launched = $clock.ElapsedMilliseconds
+            Invoke-HubButton Save
+            if ($kind -eq 'Flat' -and $env:IFSCAPE_TEST_RETRY -eq '1') {
+                Wait-HubReady { !(Get-HubControl Busy).IsIndeterminate } 90
+                if (!(Get-HubControl Enter).IsEnabled -or !(Get-HubControl More).IsVisible) {
+                    throw 'Expected recovery after a rejected engine cache'
+                }
+                Export-HubView 'retry'
+                [Console]::WriteLine('RETRY ' + $list.SelectedItem.Data.id)
+                if ([Console]::ReadLine() -ne 'continue') { throw 'Missing corrective action' }
+                $launched = $clock.ElapsedMilliseconds
+                Invoke-HubButton Enter
+            }
+            Wait-HubStudio
+            $expected = Join-Path (Join-Path $Work $kind) $title
+            if ($list.SelectedItem.Folder -ne $expected) { throw 'Wrong recent project' }
+            $launched = $clock.ElapsedMilliseconds
+            if ($kind -eq 'Depth') {
+                # Feed an absolute descriptor to the actual callback after
+                # file selection. Never control a real Explorer window.
+                # Join-Path wraps its pipeline output in PSObject on Windows
+                # PowerShell. Reflection needs the original .NET string.
+                $descriptor = [IO.Path]::Combine($expected, 'game.json')
+                $type.GetMethod('Browse', $flags).Invoke($launcher, @($descriptor))
+            } else {
+                Invoke-HubButton Enter
+            }
+            Wait-HubStudio
+            [Console]::WriteLine('CREATED ' + $list.SelectedItem.Data.id)
+        }
+        Invoke-HubButton NewProject
+        (Get-HubControl GameName).Text = $title
+        (Get-HubControl Parent).Text = Join-Path $Work 'Flat'
+        Invoke-HubButton Save
+        Wait-HubReady { !(Get-HubControl Busy).IsIndeterminate }
+        if (!(Get-HubControl More).IsVisible -or !(Get-HubControl Create).IsVisible) { throw 'Expected path conflict' }
+        Export-HubView 'conflict'
+        Invoke-HubButton Back
+        $hide = $list.SelectedItem.Data.id
+        [Console]::WriteLine('HIDE_RECENT ' + $hide)
+        if ([Console]::ReadLine() -ne 'continue') { throw 'Missing scope change' }
+        Invoke-HubButton Refresh
+        Wait-HubReady { (Get-HubControl Refresh).IsEnabled }
+        if (@($list.Items | Where-Object { $_.Data.id -eq $hide }).Count -gt 0) { throw 'Stale recent still visible' }
+        [Console]::WriteLine('HIDDEN ' + $hide)
+        Export-HubView 'scope-refresh'
+    } elseif ($Mode -eq 'play') {
+        foreach ($id in $env:IFSCAPE_TEST_GAMES.Split(',')) {
+            Select-HubRow Projects $id
+            Invoke-HubButton Play
+            Wait-HubReady { (Get-HubControl Instances).SelectedItem.Data.project -eq $id -and
+                (Get-HubControl Instances).SelectedItem.Data.tabs -ge 1 }
+            Export-HubView "running-$id"
+            if ($id -eq $env:IFSCAPE_TEST_GAMES.Split(',')[0]) {
+                Invoke-HubButton Visit
+                Wait-HubReady { (Get-HubControl Instances).SelectedItem.Data.tabs -eq 2 }
+                Export-HubView 'two-tabs'
+                [Console]::WriteLine('CLOSE_EXTRA')
+                Wait-HubReady { (Get-HubControl Instances).SelectedItem.Data.tabs -eq 1 }
+            }
+            Invoke-HubButton LibraryNav
+        }
+        Invoke-HubButton RunNav
+        Wait-HubReady { @((Get-HubControl Instances).Items | Where-Object { $_.Data.tabs -ge 1 }).Count -eq 2 }
+        $running = @((Get-HubControl Instances).Items | ForEach-Object { $_.Data.pid })
+        Invoke-HubButton BudgetRuns
+        Wait-HubReady { (Get-HubControl CompareBudget).IsEnabled }
+        foreach ($process in $running) {
+            if (!((Get-HubControl BudgetInfo).Children.Text -join '/').Contains('PID ' + $process)) {
+                throw 'Missing Web worker in memory overview'
+            }
+        }
+        (Get-HubControl BudgetMiB).Text = '0'
+        Invoke-HubButton CompareBudget
+        if ((Get-HubControl BudgetBar).IsVisible -or !(Get-HubControl BudgetResult).Text.Contains('MiB')) {
+            throw 'Expected budget input recovery'
+        }
+        (Get-HubControl BudgetMiB).Text = '1'
+        Invoke-HubButton CompareBudget
+        Wait-HubReady { (Get-HubControl CompareBudget).IsEnabled }
+        $bar = Get-HubControl BudgetBar
+        if (!$bar.IsVisible -or $bar.Maximum -ne 1048576 -or $bar.Value -ne $bar.Maximum) {
+            throw 'Expected a working set above 1 MiB'
+        }
+        Export-HubView budget-over
+        [Console]::WriteLine('CHECK_BUDGET')
+        if ([Console]::ReadLine() -ne 'continue') { throw 'Missing budget cross-check' }
+        (Get-HubControl BudgetMiB).Text = '512'
+        Invoke-HubButton CompareBudget
+        Wait-HubReady { (Get-HubControl CompareBudget).IsEnabled }
+        if (!$bar.IsVisible -or $bar.Maximum -ne 536870912 -or $bar.Value -le 0) { throw 'Wrong budget' }
+        Export-HubView budget
+        Invoke-HubButton ClearBudget
+        Wait-HubReady { (Get-HubControl CompareBudget).IsEnabled }
+        if ($bar.IsVisible -or (Get-HubControl BudgetMiB).Text.Length) { throw 'Budget not cleared' }
+        Invoke-HubButton WebRuns
+        Wait-HubReady { (Get-HubControl Poll).IsEnabled }
+        [Console]::WriteLine('CLOSE_FIRST')
+        Wait-HubReady { @((Get-HubControl Instances).Items | Where-Object { $_.Data.state -eq 'grace' }).Count -gt 0 }
+        Export-HubView 'reconnect'
+        Wait-HubReady { @((Get-HubControl Instances).Items | Where-Object { $_.Data.state -eq 'exited' }).Count -gt 0 }
+        Export-HubView 'independent'
+        [Console]::WriteLine('CLOSE_LAST')
+        Wait-HubReady { @((Get-HubControl Instances).Items | Where-Object { $_.Data.state -eq 'exited' }).Count -eq 2 }
+        Export-HubView 'ended'
+        Invoke-HubButton LibraryNav
+        Select-HubRow Projects $env:IFSCAPE_TEST_GAMES.Split(',')[0]
+        (Get-HubControl Persist).IsChecked = $true
+        Invoke-HubButton Play
+        Wait-HubReady { (Get-HubControl Instances).SelectedItem.Data.mode -eq 'persistent' -and
+            (Get-HubControl Instances).SelectedItem.Data.tabs -eq 1 }
+        [Console]::WriteLine('CLOSE_PERSISTENT')
+        Wait-HubReady { (Get-HubControl Instances).SelectedItem.Data.mode -eq 'persistent' -and
+            (Get-HubControl Instances).SelectedItem.Data.tabs -eq 0 }
+        Export-HubView persistent
+        $owner = Get-HubControl Owner
+        $owner.Text = 'qa-target'
+        $address = Get-HubControl Address
+        $address.SelectAll()
+        $previous = (Get-HubControl Instances).SelectedItem
+        Wait-HubReady { ![object]::ReferenceEquals($previous, (Get-HubControl Instances).SelectedItem) }
+        if (!$address.SelectedText -or $address.SelectedText -ne $address.Text -or $owner.Text -ne 'qa-target') {
+            throw 'A background refresh lost the selection'
+        }
+        [Console]::WriteLine('FORM_RETAINED')
+        $owner.Clear()
+        $handle = [Windows.Interop.WindowInteropHelper]::new($window).Handle.ToInt64()
+        [Console]::WriteLine('CANCEL_STOP ' + $handle)
+        Invoke-HubButton Stop
+        [Console]::WriteLine('CONFIRM_STOP ' + $handle)
+        Invoke-HubButton Stop
+        Wait-HubReady { @((Get-HubControl Instances).Items | Where-Object { $_.Data.state -eq 'exited' }).Count -eq 3 }
+        if ((Get-HubControl Address).Text -or (Get-HubControl Stop).IsVisible) { throw 'Inactive service still actionable' }
+        Export-HubView 'persistent-ended'
+    } else {
+        [Console]::WriteLine('COPIES ' + (($list.Items | ForEach-Object { $_.Data.copy }) -join ','))
+        if ($list.SelectedItem.Data.cover) { Wait-HubReady { (Get-HubControl Cover).Source } }
+        Export-HubView library
+        Invoke-HubButton Refresh
+        Wait-HubReady { (Get-HubControl Refresh).IsEnabled }
+        [Console]::WriteLine('RELOAD ' + (($list.Items | ForEach-Object { $_.Data.copy }) -join ','))
+        (Get-HubControl Search).Text = [guid]::NewGuid().ToString('N')
+        if ($list.Items.Count -or !(Get-HubControl Empty).IsVisible) { throw 'Search did not show help' }
+        Export-HubView empty
+        (Get-HubControl Search).Clear()
+        Invoke-HubButton GuideNav
+        Export-HubView guide
+        Invoke-HubButton GuideNew
+        (Get-HubControl GameName).Text = $env:IFSCAPE_TEST_TITLE
+        Export-HubView basics
+        Invoke-HubButton Examples
+        Export-HubView examples
+        Invoke-HubButton Back
+        $ids = $env:IFSCAPE_TEST_GAMES.Split(',')
+        foreach ($id in $ids) {
+            Select-HubRow Projects $id
+            Invoke-HubButton CopyPath
+            if ($script:copied -cne $list.SelectedItem.Folder) { throw 'Copied a partial or stale project path' }
+            if ($list.SelectedItem.Data.cover) { Wait-HubReady { (Get-HubControl Cover).Source } }
+            Export-HubView "library-$id"
+        }
+        Select-HubRow Projects $ids[0]
+        $measuring = $clock.ElapsedMilliseconds
+        Invoke-HubButton ProjectUsage
+        # A second choice while the background task runs must replace the first.
+        Invoke-HubButton LibraryNav
+        if (!(Get-HubControl NewProject).IsEnabled -or !(Get-HubControl Browse).IsEnabled) { throw 'Busy library' }
+        $list.SelectedItem = @($list.Items | Where-Object { $_.Data.id -eq $ids[1] })[0]
+        Invoke-HubButton ProjectUsage
+        Wait-HubReady { (Get-HubControl Owners).Items.Count -gt 0 } 90
+        if ((Get-HubControl Owners).SelectedItem.Data.id -ne $ids[1]) { throw 'Wrong storage selection' }
+        [Console]::WriteLine('LAST_SELECTION ' + $ids[1])
+        [Console]::WriteLine('SPACE_MS ' + ($clock.ElapsedMilliseconds - $measuring))
+        [Console]::WriteLine('BYTES ' + $type.GetField('totals', $flags).GetValue($launcher).bytes)
+        foreach ($id in $ids) {
+            Select-HubRow Owners $id
+            Export-HubView "space-$id"
+            Invoke-HubButton Proof
+            Export-HubView "exports-$id"
+            Invoke-HubButton Proof
+        }
+        Invoke-HubButton InstallSpace
+        Export-HubView installs
+        Invoke-HubButton OtherSpace
+        Export-HubView others
+        Invoke-HubButton SetupNav
+        Wait-HubReady { (Get-HubControl EnvironmentInfo).Children.Count -gt 0 }
+        Invoke-HubButton Verify
+        Wait-HubReady { (Get-HubControl Verify).IsEnabled }
+        if (!(Get-HubControl VerifyDetails).Text.Contains(' ' + $env:IFSCAPE_TEST_VERIFIED + ' ')) {
+            throw 'Installation verification disagrees with CLI'
+        }
+        Export-HubView settings
+        Invoke-HubButton RunNav
+        Wait-HubReady { (Get-HubControl Poll).IsEnabled }
+        Export-HubView sessions
+        Invoke-HubButton WindowsRuns
+        Wait-HubReady { (Get-HubControl Poll).IsEnabled -and (Get-HubControl LiveInfo).Children.Count -gt 0 }
+        Export-HubView windows
+        Invoke-HubButton WebRuns
+        Wait-HubReady { (Get-HubControl Poll).IsEnabled }
+        Invoke-HubButton LibraryNav
+        $window.Width = 900
+        $window.Height = 586
+        if ($list.SelectedItem.Data.cover) { Wait-HubReady { (Get-HubControl Cover).Source } }
+        Export-HubView small
+        $pane = [Windows.Media.VisualTreeHelper]::GetChild($list, 0)
+        $tile = $list.ItemContainerGenerator.ContainerFromItem($list.SelectedItem)
+        if ($tile.ActualWidth -gt $pane.ViewportWidth + 1) { throw 'Right-hand label clipped after resize' }
+        Invoke-HubButton NewProject
+        (Get-HubControl GameName).Text = $env:IFSCAPE_TEST_TITLE
+        Export-HubView small-create
+        Invoke-HubButton Examples
+        Export-HubView small-examples
+        $preview = Get-HubControl Destination
+        if (!$preview.IsVisible -or !$preview.Text.Contains($env:IFSCAPE_TEST_TITLE) -or
+            $preview.TranslatePoint([Windows.Point]::new(0,0),$window).Y + $preview.ActualHeight -gt $window.ActualHeight) {
+            throw 'Creation preview unavailable'
+        }
+        [Console]::WriteLine('COMPACT_OK')
+    }
+    $window.Close()
+    [Console]::WriteLine('DONE')
+} catch {
+    [Console]::WriteLine('FAILED ' + $_.Exception.Message + ' ' + $_.ScriptStackTrace)
+    exit 1
+}

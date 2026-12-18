@@ -1,9 +1,9 @@
 """Motion comparisons distinguish source identity and transient simulation changes."""
 import unittest
 
-from tools.cli.cues import cue_changes
-from tools.cli.motion import Track, behavior, file_changes, moment, slices
-from tools.cli.project import Problem
+from toolchain.inspection.cues import cue_changes
+from toolchain.inspection.motion import Track, behavior, file_changes, moment, slices
+from toolchain.projects.project import Problem
 
 
 def track(values, script="A"):

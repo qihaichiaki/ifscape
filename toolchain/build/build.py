@@ -1,0 +1,426 @@
+"""Reproducible out-of-source player build. Invoked by the CLI or directly."""
+from __future__ import annotations
+import argparse
+from contextlib import contextmanager, nullcontext
+import hashlib
+import html
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import time
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from toolchain.build.toolchain import ROOT, cmake, environment
+from toolchain.projects.project import Project, Problem, VERSION, scratch_dir, write_json
+from toolchain.build import identity
+from toolchain.workspace import locations
+from toolchain.build.font_atlas import bake
+
+
+@contextmanager
+def build_lock(directory: Path):
+    """Release on process exit, including interruption. Keep the lock outside --clean."""
+    locks = locations.location("cache") / "locks"
+    locations.protect_generated(locks)
+    locks.mkdir(parents=True, exist_ok=True)
+    key = hashlib.sha256(os.fsencode(os.path.normcase(str(directory)))).hexdigest()
+    with (locks / (key + ".lock")).open("a+b") as stream:
+        try:
+            if os.name == "nt":
+                import msvcrt
+                stream.seek(0)
+                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as error:
+            raise ValueError(f"Build already running at {directory}. Use a separate --build-dir.") from error
+        yield
+
+
+def own_build_dir(project, build: Path, platform: str, clean: bool, dev=False, release=False):
+    locations.protect_generated(build)
+    marker = build / ".ifscape-source.json"
+    identity = {"project": str(project.path), "id":project.id, "platform":platform}
+    if dev:
+        identity["dev"] = True
+    if release:
+        identity["release"] = True
+    if (build == ROOT or build in ROOT.parents or build == project.path or build in project.path.parents
+            or build.is_relative_to(project.path / "assets") or build.is_relative_to(project.path / "scenes")
+            or build.is_relative_to(project.path / "src") or (build / ".git").exists()):
+        raise ValueError(f"Build directory overlaps source: {build}")
+    if build.exists() and any(build.iterdir()):
+        if not marker.is_file() or json.loads(marker.read_bytes()) != identity:
+            raise ValueError(f"Unmarked or different project at {build}. Select an empty --build-dir.")
+        if clean:
+            # Only the caller-selected, resolved, matching generated directory may be removed.
+            locations.check_tree(build)
+            shutil.rmtree(build)
+    build.mkdir(parents=True,exist_ok=True)
+    if not marker.exists():
+        write_json(marker,identity)
+
+
+def write_changed(path: Path, data: str):
+    encoded = data.encode("utf-8")
+    if not path.exists() or path.read_bytes() != encoded:
+        path.write_bytes(encoded)
+
+
+def needs_reconfigure(build: Path):
+    """Only called after checking project/platform ownership and taking the build lock."""
+    cache = build / "CMakeCache.txt"
+    if not cache.is_file():
+        return False
+    stamp = build / ".ifscape-version"
+    if not stamp.is_file() or stamp.read_text(encoding="utf-8").strip() != VERSION:
+        return True
+    for line in cache.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("CMAKE_HOME_DIRECTORY:INTERNAL="):
+            return Path(line.split("=", 1)[1]).resolve() != ROOT
+    return True
+
+
+def sha256(path: Path):
+    digest = hashlib.sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1024 * 1024), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def check_output(path: Path):
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return
+    if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+        raise ValueError(f"Linked build output: {path}")
+    if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
+        raise ValueError(f"Hard-linked build output: {path}")
+    return info
+
+
+def resources(root: Path, prefix: str, *, code=False):
+    if not root.is_dir():
+        return
+    # Walk each component once. A link needs canonical-path verification;
+    # ordinary children of an already checked parent do not.
+    base = root.resolve()
+    if not base.is_relative_to(root.parent.resolve()):
+        raise ValueError(f"External resource root: {root}")
+    stack = [(root, prefix)]
+    while stack:
+        folder, parent = stack.pop()
+        with os.scandir(folder) as entries:
+            for item in entries:
+                if (item.name.startswith(".") and not code) or item.name in (".git", "__pycache__"):
+                    continue
+                if item.name.lower().endswith((".iffeedback", ".iffeedback.json")) or (
+                        prefix in ("assets", "scenes") and item.name.lower() in ("feedback", "userdata") and item.is_dir()):
+                    raise ValueError(f"Move personal playtest feedback outside project resources: {item.path}")
+                name = parent + "/" + item.name
+                info = item.stat(follow_symlinks=False)
+                if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                    if item.is_dir() or not Path(item.path).resolve().is_relative_to(base):
+                        raise ValueError(f"Linked directory or external resource link: {item.path}")
+                if item.is_dir():
+                    stack.append((item.path, name))
+                elif item.is_file():
+                    yield name, Path(item.path)
+
+
+def prune(data: Path, files: set[str]):
+    # WindowsPath equality folds case, but Emscripten preserves the spelling
+    # of each directory entry. Remove stale names *before* copying new ones.
+    directories = set()
+    for name in files:
+        parent = name.rpartition("/")[0]
+        while parent and parent not in directories:
+            directories.add(parent)
+            parent = parent.rpartition("/")[0]
+    removed, sizes = [], {}
+
+    def visit(folder: Path, prefix: str):
+        for path in folder.iterdir():
+            info = check_output(path)
+            name = prefix + path.name
+            if info is None:
+                continue
+            if stat.S_ISDIR(info.st_mode):
+                visit(path, name + "/")
+                if name not in directories:
+                    path.rmdir()
+            elif name not in files:
+                path.unlink()
+                removed.append(name)
+            else:
+                sizes[name] = info.st_size
+
+    if data.is_dir():
+        visit(data, "")
+    return removed, sizes
+
+
+def web_data(data: Path, binary: Path, entries: list, work: dict):
+    """Content-indexed read-only archive. No binding to the Wasm link command."""
+    target = binary / "game.data"
+    stamp = binary.parent / "data.sha256"
+    check_output(target)
+    check_output(stamp)
+    header = json.dumps(sorted(entries), ensure_ascii=False, separators=(",", ":")).encode("utf-8")
+    index = hashlib.sha256(header).hexdigest()
+    if stamp.is_file() and target.is_file():
+        saved = stamp.read_bytes().splitlines()
+        if len(saved) == 2 and saved[0] == index.encode() and saved[1] == sha256(target).encode():
+            return
+    with tempfile.NamedTemporaryFile(dir=binary.parent, delete=False) as stream:
+        pending = Path(stream.name)
+    try:
+        with pending.open("wb") as stream:
+            stream.write(b"IFSRES1\n" + struct.pack("<I", len(header)) + header)
+            for name, _, _ in sorted(entries):
+                file = data / name
+                with file.open("rb") as source:
+                    shutil.copyfileobj(source, stream, length=1024 * 1024)
+        pending.replace(target)
+    finally:
+        pending.unlink(missing_ok=True)
+    write_changed(stamp, index + "\n" + sha256(target) + "\n")
+    work["dataPacked"] = True
+
+
+def web_shell(project, release):
+    """The shipped player receives only the static bundle and DOM input."""
+    root = ROOT / "engine/web"
+    html_source = (root / "index.html").read_text(encoding="utf-8")
+    entry = "player.js" if release else "host.js"
+    html_source = html_source.replace("@LAUNCH@", (root / entry).read_text(encoding="utf-8").rstrip())
+    html_source = html_source.replace("@SCRIPT_TYPE@", ' type="module"' if release else "")
+    html_source = html_source.replace("@ON_ERROR@", "" if release else " window.ifscapeError=String(message);")
+    loader = """  <script src="game.js" onerror="fail('请在 HTTP 服务器中打开完整的 Web 发布目录。')"></script>"""
+    html_source = html_source.replace("@LOADER@", "" if release else loader)
+    for key in ("width", "height"):
+        name = key.upper()
+        size = str(int(project.game[key]))
+        html_source = html_source.replace(f"@TEST_{name}@", "" if release else f"testing?{size}:")
+        html_source = html_source.replace(f"@{name}@", size)
+    return html_source.replace("@TITLE@", html.escape(project.game["title"]))
+
+
+def stage(project, build: Path, platform: str, *, dev=False, release=False, receipt=None):
+    binary = build / "bin"
+    check_output(binary)
+    binary.mkdir(exist_ok=True)
+    data = (binary if platform=="windows" else build / "staging") / "data"
+    check_output(data.parent)
+    check_output(data)
+    if not data.resolve().is_relative_to(build):
+        raise ValueError("Invalid data directory")
+    locations.protect_generated(*(project.path / name for name in ("assets", "scenes", "src")))
+    mapping = {"game.json":project.path/"game.json"}
+    for root, prefix in [(project.path/"assets","assets"),(project.path/"scenes","scenes"),
+                         (ROOT/"engine/shaders","engine/shaders")]:
+        mapping.update(sorted(resources(root, prefix)))
+    generated = {"engine/font.png", "engine/font.json"}
+    if dev:
+        generated.update({"engine/playtest.json", "engine/playtest/font.png", "engine/playtest/font.json"})
+    removed, sizes = prune(data, mapping.keys() | generated)
+    changed, entries = [], []
+    work = {"files": len(mapping) + len(generated), "removed": len(removed), "deleted": removed[:20],
+            "dataPacked": False}
+    for rel, source in mapping.items():
+        dest = data / rel
+        # prune() verified every existing parent and file. Check content even when
+        # a replacement preserved size, timestamp and Windows' case-insensitive key.
+        digest = sha256(source)
+        if rel not in sizes or sha256(dest) != digest:
+            if rel not in sizes:
+                dest.parent.mkdir(parents=True,exist_ok=True)
+            shutil.copyfile(source,dest)
+            if sha256(dest) != digest:
+                raise ValueError(f"Source changed during staging: {rel}. Build again.")
+            sizes[rel] = dest.stat().st_size
+            changed.append(rel)
+        entries.append([rel, sizes[rel], digest])
+    cache = build / ".ifscape-glyphs"
+    check_output(cache)
+    if dev or receipt is not None:
+        source_hashes = {k: h for k, _, h in entries if not k.startswith("engine/")}
+        inputs = {}
+        versions = identity.identify(project, source_hashes, inputs=inputs)
+        if dev:
+            write_changed(data / "engine/playtest.json", identity.encode(versions).decode("utf-8"))
+    # Adding controls must not move game glyphs inside the texture. Even tiny
+    # UV changes can change text coverage in a saved, otherwise identical PNG.
+    bake(project.path, data/"engine", cache, mapping, work)
+    if dev:
+        sources = ROOT / "engine/src/playtest"
+        controls_cache = build / ".ifscape-panel-glyphs"
+        check_output(controls_cache)
+        controls = {"playtest/" + f.name: f for f in sources.glob("*.cpp")}
+        work["panel"] = {}
+        bake(sources, data/"engine/playtest", controls_cache, controls, work["panel"])
+    work.update(copied=len(changed), updated=changed[:20])
+    for name in generated:
+        target = data / name
+        entries.append([name, target.stat().st_size, sha256(target)])
+    if receipt is not None:
+        receipt.update(versions=versions, files=entries, inputs=inputs)
+    if platform=="web":
+        check_output(binary/"index.html")
+        write_changed(binary/"index.html", web_shell(project, release))
+        web_data(data, binary, entries, work)
+    return work
+
+
+def ninja_outputs(directory: Path):
+    log = directory / ".ninja_log"
+    if not log.is_file():
+        return {}
+    result = {}
+    for line in log.read_text(encoding="utf-8", errors="replace").splitlines():
+        fields = line.split("\t")
+        if len(fields) == 5:
+            result[fields[3].replace("\\", "/")] = (fields[2], fields[4])
+    return result
+
+
+def compile_targets(directory, platform, definitions, jobs, prepared, fresh, log):
+    before = ninja_outputs(directory)
+    start = time.perf_counter()
+    configured = cmake(directory, platform, definitions, jobs, fresh=fresh, prepared=prepared, incremental=True,
+                       log=log)
+    elapsed = round((time.perf_counter() - start) * 1000, 2)
+    changed = [name for name, key in ninja_outputs(directory).items() if before.get(name) != key]
+    objects = sorted(k for k in changed if k.endswith((".obj", ".o", ".res")))
+    return {"ms": elapsed, "configured": configured or "build.ninja" in changed,
+            "compiled": len(objects), "objects": objects[:20],
+            "libraries": sorted(Path(p).name for p in changed if p.endswith((".lib", ".a"))),
+            "links": sorted(Path(p).name for p in changed if p.endswith((".exe", "game.js")))}
+
+
+def engine_build(directory, platform, jobs, prepared, log, dev, release, inputs):
+    marker = directory / ".ifscape-engine"
+    check_output(directory.parent)
+    check_output(directory)
+    if directory.is_dir() and any(directory.iterdir()) and not marker.is_file():
+        raise ValueError(f"Unmanaged engine cache: {directory}")
+    directory.mkdir(parents=True, exist_ok=True)
+    write_changed(marker, platform + "\n")
+    engine_inputs = {k: v for k, v in inputs.items() if not k.startswith("project/")}
+    key = identity.begin_compile(None, directory, engine_inputs)
+    refresh = needs_reconfigure(directory) or ((directory / "CMakeCache.txt").exists()
+                                                and not (directory / "IfscapeTargets.cmake").exists())
+    result = compile_targets(directory, platform,
+                             ["-DIFSCAPE_EXPORT_ENGINE=ON", "-DIFSCAPE_PROJECT=", "-DIFSCAPE_TESTS=OFF",
+                              "-DIFSCAPE_RECOVERY=" + key,
+                              "-DIFSCAPE_RELEASE=" + ("ON" if release else "OFF"),
+                              "-DIFSCAPE_DEV=" + ("ON" if dev else "OFF")],
+                             jobs, prepared, refresh, log)
+    write_changed(directory / ".ifscape-version", VERSION + "\n")
+    identity.record_inputs(directory, engine_inputs, key, bool(result["compiled"]))
+    return result
+
+
+def build_player(project, build, platform, jobs, tests, clean, log, dev, release):
+    pending = build / ".ifscape-incomplete"
+    pending.write_text(f"pid={os.getpid()}\n", encoding="ascii")
+    start = time.perf_counter()
+    receipt = {}
+    work = {"resources": stage(project, build, platform, dev=dev, release=release, receipt=receipt),
+            "dev": dev, "release": release}
+    work["stageMs"] = round((time.perf_counter() - start) * 1000, 2)
+    # Explicit batch paths and --clean get a self-contained build. The ordinary
+    # daily cache is shared only within one engine checkout and target platform.
+    isolated = build / ".ifscape-isolated"
+    if clean:
+        write_changed(isolated, "clean\n")
+    shared = build == project.build_dir(platform, None, dev, release) and not isolated.exists()
+    engine = locations.location("build") / ".engine" / (platform + ("-dev" if dev else "-release" if release else "")) if shared else None
+    start = time.perf_counter()
+    cache = build / ".ifscape-vc.json"
+    check_output(cache)
+    prepared = environment(platform, cache=cache)
+    work["environmentMs"] = round((time.perf_counter() - start) * 1000, 2)
+    with (build_lock(engine) if shared else nullcontext()):
+        if engine:
+            locations.protect_generated(engine)
+            work["engine"] = engine_build(engine, platform, jobs, prepared, log, dev, release, receipt["inputs"])
+        key = identity.begin_compile(project, build, receipt["inputs"], platform)
+        definitions = [
+            "-DIFSCAPE_RECOVERY=" + key,
+            "-DIFSCAPE_PROJECT=" + project.path.as_posix(),
+            "-DIFSCAPE_PROBE_ONLY=OFF", "-DIFSCAPE_EXPORT_ENGINE=OFF",
+            "-DIFSCAPE_DEV=" + ("ON" if dev else "OFF"),
+            "-DIFSCAPE_RELEASE=" + ("ON" if release else "OFF"),
+            "-DIFSCAPE_ENGINE_CACHE=" + (engine.as_posix() if engine else ""),
+            "-DIFSCAPE_TESTS=" + ("ON" if tests else "OFF"),
+        ]
+        work["targets"] = compile_targets(build, platform, definitions, jobs, prepared,
+                                          needs_reconfigure(build), log)
+    if tests:
+        subprocess.run([str(build / "core_tests.exe")], check=True, stdout=log, stderr=subprocess.STDOUT)
+    rebuilt = bool(work["targets"]["links"] or work["targets"]["compiled"] or work.get("engine", {}).get("compiled"))
+    if rebuilt:
+        if identity.identify(project) != receipt["versions"]:
+            raise ValueError("Project or engine changed while compiling. Build again.")
+    identity.record(project, build, platform, **receipt, key=key, rebuilt=rebuilt,
+                    profile="release" if release else "dev" if dev else "test")
+    if platform == "windows":
+        # Local association is outside bin, never a build input or a ZIP member.
+        write_changed(build / ".ifscape-engine.json", identity.encode({"home": str(locations.home())}).decode())
+    write_json(build / ".ifscape-work.json", work)
+    write_changed(build / ".ifscape-version", VERSION + "\n")
+    pending.unlink()
+
+
+def build_project(project, build, platform, *, jobs=None, tests=False, clean=False, quiet=False, dev=False, release=False):
+    if release and (dev or tests):
+        raise Problem("usage", "A release build cannot include development tools or tests.")
+    # The Python CLI stays in one process. Only child tools write to this
+    # private, automatically closed file, keeping --json to a single line.
+    output = tempfile.TemporaryFile(dir=scratch_dir()) if quiet else nullcontext(sys.stderr)
+    with output as log:
+        try:
+            with build_lock(build):
+                own_build_dir(project, build, platform, clean, dev, release)
+                build_player(project, build, platform, jobs or min(8, os.cpu_count() or 4),
+                             tests and platform == "windows", clean, log, dev, release)
+        except (OSError, ValueError, RuntimeError, subprocess.CalledProcessError, KeyError) as exc:
+            detail = ""
+            if quiet:
+                log.seek(max(0, log.seek(0, os.SEEK_END) - 16000))
+                detail = log.read().decode("utf-8", "replace")[-8000:]
+            raise Problem("build_failed", str(exc), log=detail) from exc
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--project",required=True)
+    parser.add_argument("--platform",choices=("windows","web"),default="windows")
+    parser.add_argument("--build-dir")
+    parser.add_argument("--jobs",type=int,default=min(8,os.cpu_count() or 4))
+    parser.add_argument("--clean",action="store_true")
+    parser.add_argument("--tests",action="store_true",help="Also compile and run native tests")
+    args = parser.parse_args()
+    project = Project.load(args.project)
+    build = project.build_dir(args.platform,args.build_dir)
+    build_project(project, build, args.platform, jobs=args.jobs, tests=args.tests, clean=args.clean)
+    print(json.dumps({"ok":True,"id":project.id,"platform":args.platform,"bin":str(build/"bin")}))
+
+
+if __name__=="__main__":
+    try:
+        main()
+    except (OSError,ValueError,RuntimeError,Problem,subprocess.CalledProcessError,KeyError) as error:
+        print(f"Ifscape build failed: {error}",file=sys.stderr)
+        sys.exit(1)

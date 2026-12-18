@@ -11,8 +11,8 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from tools.cli import live, live_status, windows_process
-from tools.cli.project import Problem, Project, VERSION, read_object, scratch_dir, write_json
+from toolchain.sessions import live, live_status, windows_process
+from toolchain.projects.project import Problem, Project, VERSION, read_object, scratch_dir, write_json
 
 
 _CREATED = "134418587697327980"

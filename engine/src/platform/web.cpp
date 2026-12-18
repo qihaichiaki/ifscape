@@ -1,8 +1,8 @@
-#include "core/runtime.hpp"
+#include "runtime/runtime.hpp"
 #ifndef IFSCAPE_RELEASE
-#include "core/paced_replay.hpp"
+#include "replay/paced_replay.hpp"
 #endif
-#include "render/gl.hpp"
+#include "rendering/gl.hpp"
 #include <emscripten.h>
 #include <emscripten/html5.h>
 #include <stdexcept>

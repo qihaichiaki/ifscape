@@ -1,5 +1,5 @@
-#include "core/runtime.hpp"
-#include "render/gl.hpp"
+#include "runtime/runtime.hpp"
+#include "rendering/gl.hpp"
 #include <GLFW/glfw3.h>
 #include <windows.h>
 #include <shellapi.h>
@@ -7,7 +7,7 @@
 #define GLFW_EXPOSE_NATIVE_WIN32
 #include <GLFW/glfw3native.h>
 #ifndef IFSCAPE_RELEASE
-#include "core/paced_replay.hpp"
+#include "replay/paced_replay.hpp"
 #include <chrono>
 #include "live.hpp"
 #include "replay_files.hpp"

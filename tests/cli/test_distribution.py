@@ -12,11 +12,11 @@ from unittest.mock import patch
 from urllib.parse import urlparse
 import zipfile
 
-from tools.cli import identity
-from tools.cli.package import package, publish, sha256
-from tools.cli.project import ROOT, Problem, Project, read_object, scratch_dir, write_json
-from tools.cli.runner import png_size
-from tools.cli.web import serve
+from toolchain.build import identity
+from toolchain.build.package import package, publish, sha256
+from toolchain.projects.project import ROOT, Problem, Project, read_object, scratch_dir, write_json
+from toolchain.sessions.runner import png_size
+from toolchain.sessions.web import serve
 
 
 class DistributionTests(unittest.TestCase):
@@ -51,6 +51,23 @@ class DistributionTests(unittest.TestCase):
     def release(self):
         return package(self.project, "web", self.binary, self.output)
 
+    def test_source_keeps_build_code_and_examples_but_excludes_local_roots(self):
+        from scripts import export
+        files = {export.PREFIX + "/" + name for name in (
+            "ifscape.py", "AGENTS.md", "CMakeLists.txt", "engine/CMakeLists.txt", "engine/Player.cmake",
+            "engine/include/ifscape/ifscape.hpp", "scripts/Studio.cmd", "scripts/Play-Web.cmd",
+            "scripts/devkit.py", "docs/development/devkit.md", "docs/development/release.md",
+            "examples/skyway/game.json", "toolchain/build/build.py")}
+        export.check_source({"files": files})
+        for name in ("CMakeLists.txt", "engine/CMakeLists.txt", "engine/Player.cmake",
+                     "scripts/Studio.cmd", "scripts/Play-Web.cmd"):
+            with self.subTest(missing=name), self.assertRaisesRegex(ValueError, "Incomplete source export"):
+                export.check_source({"files": files - {export.PREFIX + "/" + name}})
+        for local in ("games/user/game.json", ".local/tools/bin", ".DEPS/cache", ".tools/python",
+                      "reports/summary.md", "build/objects", "userdata/saves/player.json"):
+            with self.subTest(path=local), self.assertRaisesRegex(ValueError, "Unexpected source entry"):
+                export.check_source({"files": files | {export.PREFIX + "/" + local}})
+
     def test_reproducible_archive_and_inventory(self):
         release = self.release()
         manifest = read_object(Path(release["manifest"]))
@@ -84,7 +101,7 @@ class DistributionTests(unittest.TestCase):
         with zipfile.ZipFile(ordinary["archive"]) as z:
             self.assertNotIn("PLAYTEST.md", z.namelist())
         with zipfile.ZipFile(developer["archive"]) as z:
-            self.assertEqual(z.read("PLAYTEST.md"), (ROOT / "tools/showcase/PLAYTEST.md").read_bytes())
+            self.assertEqual(z.read("PLAYTEST.md"), (ROOT / "scripts/showcase/PLAYTEST.md").read_bytes())
 
     def test_release_rejects_wrong_profiles_and_changed_program(self):
         original = self.release()
@@ -144,6 +161,16 @@ class DistributionTests(unittest.TestCase):
                 response = client.getresponse()
                 self.assertEqual(response.status, 404)
                 response.read()
+
+    @unittest.skipUnless(sys.platform == "win32", "Windows launcher")
+    def test_web_shortcut_accepts_relative_directory_from_another_working_directory(self):
+        result = subprocess.run([ROOT / "scripts/Play-Web.cmd", "bin", "--no-open", "--json", "--port", "0",
+                                 "--serve-seconds", "1"], cwd=self.temp, stdin=subprocess.DEVNULL,
+                                capture_output=True, encoding="utf-8", timeout=15)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        reply = json.loads(result.stdout.splitlines()[-1])
+        self.assertFalse(reply["opened"])
+        self.assertEqual(Path(reply["directory"]), self.binary)
 
     def test_serve_package_without_compiler(self):
         cli = [sys.executable, str(ROOT / "ifscape.py"), "serve", "--no-open", "--json", "--port", "0"]

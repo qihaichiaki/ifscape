@@ -1,5 +1,5 @@
 #include "panel.hpp"
-#include "core/runtime.hpp"
+#include "runtime/runtime.hpp"
 
 #include <algorithm>
 #include <cmath>

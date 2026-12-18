@@ -1,5 +1,5 @@
 #pragma once
-#include "core/assets.hpp"
+#include "assets/assets.hpp"
 #include <windows.h>
 #include <stdexcept>
 

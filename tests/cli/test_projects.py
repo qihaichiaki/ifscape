@@ -11,11 +11,12 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
-from tools.cli.app import parser
-from tools.cli.project import ROOT, Problem, Project, check_id, new_project, read_object, scratch_dir, write_json
-from tools.cli.replay import compose, lookup, needs_render, validate_replay
-from tools.cli.validate import merge, validate
+from apps.cli.app import parser
+from toolchain.projects.project import ROOT, Problem, Project, check_id, new_project, read_object, scratch_dir, write_json
+from toolchain.inspection.replay import compose, lookup, needs_render, validate_replay
+from toolchain.projects.validate import merge, validate
 
 
 class ProjectTests(unittest.TestCase):
@@ -59,6 +60,41 @@ class ProjectTests(unittest.TestCase):
         before = (self.source / "game.json").read_bytes()
         self.assertEqual("exists", self.cli("new", self.source, "--id", "other", expected=1)["error"]["code"])
         self.assertEqual(before, (self.source / "game.json").read_bytes())
+
+    def test_short_id_cannot_silently_select_a_bundled_example(self):
+        example = ROOT / "examples/skyway"
+        library = self.temp / "games"
+        with patch("toolchain.projects.project._library", return_value=library):
+            self.assertEqual(Project.load("skyway").path, example)
+            with self.assertRaises(Problem) as collision:
+                new_project("skyway", "2d", None, None)
+            self.assertEqual(collision.exception.code, "id_conflict")
+            self.assertFalse(library.exists())
+            copy = library / "skyway"
+            new_project(str(copy), "2d", "skyway", None)
+            for directory in (copy, library / "私人副本"):
+                if directory != copy:
+                    copy.rename(directory)
+                with self.assertRaises(Problem) as ambiguous:
+                    Project.load("skyway")
+                self.assertEqual(ambiguous.exception.code, "ambiguous_project")
+                self.assertEqual(set(ambiguous.exception.details["paths"]), {str(example), str(directory)})
+                self.assertEqual(Project.load(str(example)).path, example)
+                self.assertEqual(Project.load(str(directory / "game.json")).path, directory)
+
+    def test_named_directory_does_not_shadow_another_projects_id(self):
+        library = self.temp / "library"
+        with patch("toolchain.projects.project._library", return_value=library):
+            named = library / "glade"
+            by_id = library / "林地"
+            new_project(str(named), "2d", "another", None)
+            new_project(str(by_id), "2d", "glade", None)
+            with self.assertRaises(Problem) as error:
+                Project.load("glade")
+            self.assertEqual(error.exception.code, "ambiguous_project")
+            self.assertEqual(set(error.exception.details["paths"]), {str(named), str(by_id)})
+            self.assertEqual(Project.load(str(named)).id, "another")
+            self.assertEqual(Project.load(str(by_id)).id, "glade")
 
     def test_no_build_rejects_previous_engine(self):
         build_dir = self.temp / "old"
@@ -303,7 +339,7 @@ class ProjectTests(unittest.TestCase):
                 observe("--capture-at","1","--snapshot-at","1")
 
     def test_step_trace_options_and_live_requests(self):
-        from tools.cli.live import request_for
+        from toolchain.sessions.live import request_for
         flags = [str(self.source), "--trace", "/state/jumped", "--trace", "/events",
                  "--trace-start", "3", "--trace-end", "9", "--trace-every", "2", "--trace-all",
                  "--trace-limit", "5", "--track-audio"]

@@ -14,9 +14,10 @@ import tempfile
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tools.cli.package import sha256
-from tools.cli.project import ROOT, Project, read_object, scratch_dir, write_json
-from tools.cli.runner import execute
+from toolchain.paths import TOOLS
+from toolchain.build.package import sha256
+from toolchain.projects.project import ROOT, Project, read_object, scratch_dir, write_json
+from toolchain.sessions.runner import execute
 
 
 def require(ok, detail):
@@ -54,7 +55,7 @@ def action(template: str):
 
 
 def check_frame(capture):
-    sys.path.insert(0, str(ROOT / ".tools" / "python"))
+    sys.path.insert(0, str(TOOLS / "python"))
     from PIL import Image
     with Image.open(capture["file"]) as image:
         require(image.size == (1280, 720), image.size)
@@ -264,7 +265,7 @@ def main():
     parser.add_argument("--platform", choices=("windows", "web", "both"), default="both")
     parser.add_argument("--template", choices=("2d", "3d", "both"), default="both")
     parser.add_argument("--jobs", type=int, default=4)
-    parser.add_argument("--out", type=Path, default=ROOT / "reports" / "local" / "cli-integration")
+    parser.add_argument("--out", type=Path, default=ROOT / ".local/reports/local" / "cli-integration")
     parser.add_argument("--summary-dir", type=Path, help="copy a compact JSON summary and unpacked screenshots here")
     args = parser.parse_args()
     out = args.out.resolve()

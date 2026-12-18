@@ -4,15 +4,15 @@ import sys
 import unittest
 from unittest.mock import patch
 
-from tools.cli.project import ROOT, Project, Problem
+from toolchain.projects.project import ROOT, Project, Problem
 
 with patch.object(sys, "path", [str(ROOT / "tests"), *sys.path]):
-    from replay_preview import interval
+    from tests.regression.replay_preview import interval
 
 
 class ClipTests(unittest.TestCase):
     def setUp(self):
-        self.game = Project.load(str(ROOT / "tests/platform2d"))
+        self.game = Project.load(str(ROOT / "tests/fixtures/platform2d"))
         self.input = {"seed": 216, "steps": [
             {"op": "key", "key": "D", "down": True},
             {"op": "advance", "frames": 31},

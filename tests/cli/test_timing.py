@@ -5,9 +5,9 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from tools.cli.app import parser
-from tools.cli.project import ROOT, Problem, Project, read_object, scratch_dir, write_json
-from tools.cli.timing import measure, plan
+from apps.cli.app import parser
+from toolchain.projects.project import ROOT, Problem, Project, read_object, scratch_dir, write_json
+from toolchain.inspection.timing import measure, plan
 
 
 class TimingTests(unittest.TestCase):
@@ -15,7 +15,7 @@ class TimingTests(unittest.TestCase):
         work = tempfile.TemporaryDirectory(prefix="timing-", dir=scratch_dir())
         self.addCleanup(work.cleanup)
         self.root = Path(work.name)
-        self.game = Project.load(str(ROOT / "tests/platform2d"))
+        self.game = Project.load(str(ROOT / "tests/fixtures/platform2d"))
         self.source = self.root / "original.json"
         self.steps = [{"op":"key","key":"D","down":True},
                       {"op":"advance","frames":3},
@@ -79,7 +79,7 @@ class TimingTests(unittest.TestCase):
                 plan(self.arguments(),self.game)
         self.assertFalse((self.root / "table.json").exists())
 
-    @patch("tools.cli.timing.execute")
+    @patch("toolchain.inspection.timing.execute")
     def test_missing_fields_export_and_failed_sample(self, execute):
         execute.side_effect = [{"ok":True,"final":{"state":{"jumps":1}}},
                                {"ok":True,"final":{"state":{}}},

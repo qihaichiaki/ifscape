@@ -1,6 +1,6 @@
 #pragma once
 
-#include "core/graphics.hpp"
+#include "rendering/graphics.hpp"
 #include "io.hpp"
 
 namespace ifscape {

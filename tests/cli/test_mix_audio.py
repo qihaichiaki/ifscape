@@ -3,9 +3,9 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.cli.app import parser
-from tools.cli.project import ROOT, Problem, Project, scratch_dir, write_json
-from tools.cli.replay import compose
+from apps.cli.app import parser
+from toolchain.projects.project import ROOT, Problem, Project, scratch_dir, write_json
+from toolchain.inspection.replay import compose
 
 
 class MixAudioTests(unittest.TestCase):
@@ -13,7 +13,7 @@ class MixAudioTests(unittest.TestCase):
         tmp = tempfile.TemporaryDirectory(prefix="mix-", dir=scratch_dir())
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name) / "run.json"
-        self.game = Project.load(str(ROOT / "tests/platform2d"))
+        self.game = Project.load(str(ROOT / "tests/fixtures/platform2d"))
         self.script = {"steps": [{"op": "tap", "key": "J"}]}
         write_json(self.path, self.script)
 

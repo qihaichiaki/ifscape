@@ -1,0 +1,238 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0a1922">
+<title>若境引擎 · 双端实机对照</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg%20xmlns=%22http://www.w3.org/2000/svg%22%20viewBox=%220%200%20100%20100%22%3E%3Crect%20width=%22100%22%20height=%22100%22%20rx=%2223%22%20fill=%22%230C2330%22/%3E%3Cg%20transform=%22translate%286%207%29%20scale%28.88%29%22%3E%3Cpath%20fill=%22%2391F2CF%22%20d=%22M2%2077%2036%209%2053%2036C45%2037%2040%2043%2040%2052V64L26%2089Z%22/%3E%3Cpath%20fill=%22%23FFDB8C%22%20d=%22M60%2064V52Q60%2045%2055%2041L72%2025%2098%2077%2074%2089Z%22/%3E%3Cpath%20fill=%22%2336BDAC%22%20d=%22M2%2077%2036%209%2029%2050Z%22/%3E%3Cpath%20fill=%22%23FFA558%22%20d=%22M98%2077%2072%2025%2075%2052Z%22/%3E%3Cpath%20fill=%22%2323998D%22%20d=%22M2%2077%2040%2064%2026%2089Z%22/%3E%3Cpath%20fill=%22%23F28543%22%20d=%22M98%2077%2060%2064%2074%2089Z%22/%3E%3Ccircle%20fill=%22%23ECFFF7%22%20cx=%2260%22%20cy=%2215%22%20r=%228.5%22/%3E%3C/g%3E%3C/svg%3E">
+<style>
+:root{color-scheme:dark;--base:#091820;--panel:#122831;--edge:#304751;--body:#eef7f6;--soft:#aec4c8;--mint:#92edc9;--amber:#ffca7d}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse 800px 530px at 5% 0%,#15363c,transparent),var(--base);
+ color:var(--body);font:15px/1.6 "Segoe UI","Microsoft YaHei UI",system-ui,sans-serif}
+main{width:min(94vw,1360px);margin:0 auto;padding:22px 0 56px}
+header,.brand,nav,.tabs,.summary,.row,footer,.thumbs{display:flex;align-items:center;gap:16px}
+header,.row,footer{justify-content:space-between}
+header{padding-bottom:18px;border-bottom:1px solid var(--edge)}
+svg{width:44px;display:block}
+.brand{font-weight:700;font-size:27px;letter-spacing:-1px;gap:12px;line-height:1}
+.brand small{display:block;font-size:10px;letter-spacing:2px;margin-top:6px;color:var(--soft)}
+nav{gap:20px;flex-wrap:wrap}
+h1,h2,p{margin:0}h1{font-size:clamp(24px,2.2vw,34px);letter-spacing:.02em}h2{font-size:22px}
+.intro{display:flex;align-items:center;gap:24px;justify-content:space-between;margin:24px 0 18px}
+#version,.label,figcaption,small,footer,p{font-size:14px;color:var(--soft)}
+.summary{gap:18px;flex-wrap:wrap;color:var(--soft);font-size:14px}
+strong{font-variant-numeric:tabular-nums;color:var(--mint);font-size:1.25em;margin-right:5px}
+a{color:var(--mint);text-decoration:none;border-bottom:1px solid #52776e}
+button,select{background:var(--panel);color:var(--body);border:1px solid #3c535b;border-radius:10px;
+ font:inherit;line-height:1.4;padding:10px 16px;cursor:pointer}
+button:hover,select:hover,a:hover{border-color:var(--mint);color:var(--mint)}
+:focus-visible{outline:3px solid var(--amber);outline-offset:2px}
+button[aria-pressed=true]{color:#0b2b2c;background:var(--mint);border-color:var(--mint);font-weight:650}
+button[data-game=vale][aria-pressed=true]{background:var(--amber);border-color:var(--amber)}
+.grid{display:grid;grid-template-columns:minmax(0,1fr) 290px;gap:22px;align-items:stretch}
+figure{margin:0;min-width:0}
+.shot{--cut:50%;position:relative;aspect-ratio:16/9;border-radius:16px;overflow:hidden;background:#11262d}
+.shot img{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;user-select:none}
+#native{clip-path:inset(0 calc(100% - var(--cut)) 0 0)}
+#line{position:absolute;top:0;bottom:0;left:var(--cut);width:2px;transform:translateX(-50%);background:#fff;
+ box-shadow:0 0 10px #041721;display:grid;align-items:center}
+#line span{background:#fff;color:#0b212e;border-radius:50%;font-size:20px;font-weight:700;text-align:center;
+ position:absolute;top:84%;width:40px;height:40px;line-height:37px;transform:translate(-19px,-50%);box-shadow:0 2px 12px #14272f54}
+.shot input{appearance:none;position:absolute;inset:0;width:100%;height:100%;margin:0;opacity:0;cursor:ew-resize;touch-action:pan-y}
+.shot:focus-within{outline:3px solid var(--amber);outline-offset:3px}
+.shot input::-webkit-slider-thumb{appearance:none;width:1px;height:100%}
+.tag{position:absolute;top:14px;border-radius:6px;padding:4px 10px;font-size:12px;font-weight:650;
+ background:#071926dd;color:#fff;letter-spacing:.04em}
+#nt{left:14px}#wt{right:14px} [hidden]{display:none!important}
+figcaption{display:flex;margin-top:10px;justify-content:space-between;gap:16px;flex-wrap:wrap}
+aside{background:var(--panel);border:1px solid var(--edge);border-radius:16px;padding:21px;
+ display:flex;flex-direction:column;gap:18px;align-self:start}
+.tabs{gap:6px}.tabs button{flex:1;padding:10px 0;white-space:nowrap;font-size:14px}
+aside select{width:100%;margin-top:6px;padding-right:7px;font-size:16px}
+aside .row{gap:8px}aside .row button{flex:1;padding:9px}
+#meta{display:grid;gap:5px;font-variant-numeric:tabular-nums}
+#meta div{display:flex;justify-content:space-between}
+#meta b{font-weight:600}
+#meta span{color:var(--soft);font-size:14px}
+#delta{border-top:1px solid var(--edge);padding-top:12px;margin-top:6px}
+#delta b{color:var(--amber)}
+.links{display:flex;gap:18px;flex-wrap:wrap;font-size:14px}
+.thumbs{margin:14px 0 26px;overflow-x:auto;gap:10px;padding:5px 4px 12px;scrollbar-width:thin}
+.thumbs button{padding:0;flex:1 0 90px;max-width:156px;overflow:hidden;background:transparent;color:var(--soft);
+ border:2px solid transparent;line-height:1.4;font-size:13px}
+.thumbs button[aria-pressed=true]{color:var(--body);border-color:var(--amber);background:#20353c}
+.thumbs img{width:100%;height:auto;display:block;aspect-ratio:16/9;object-fit:cover;border-radius:6px}
+.thumbs span{display:block;padding:6px 0}
+.thumbs button:hover{border-color:var(--mint);color:var(--body)}
+section{border-top:1px solid var(--edge);padding:24px 0}
+.table{overflow:auto;margin:14px 0}
+table{border-collapse:collapse;white-space:nowrap;width:100%;font-variant-numeric:tabular-nums}
+td,th{text-align:right;padding:11px 12px;border-bottom:1px solid var(--edge)}
+th{color:var(--soft);font-weight:400;background:var(--panel)}
+td:first-child,th:first-child{text-align:left}
+.linkset{display:flex;gap:14px 22px;margin-top:12px;flex-wrap:wrap}
+footer{border-top:1px solid var(--edge);padding-top:18px;flex-wrap:wrap}
+@media(max-width:1040px){
+ .grid{grid-template-columns:minmax(0,1fr)}aside{display:grid;grid-template-columns:1fr 1fr;align-items:center}
+ .intro{align-items:start;flex-direction:column;gap:3px}.summary{gap:5px 16px}
+ .links{grid-column:2;grid-row:4}.intro{margin-top:18px}
+ #meta{grid-column:2;grid-row:1/4}
+}
+@media(max-width:660px){
+ main{width:92vw}header nav,figcaption span:last-child{display:none}
+ .brand{font-size:22px}svg{width:35px}.summary span{font-size:13px}
+ .grid{gap:8px}aside{padding:14px;gap:12px;grid-template-columns:1fr}#meta,.links{grid-area:auto}
+ .tabs button{font-size:14px}.tag{font-size:10px;top:6px;padding:3px 6px}#nt{left:6px}#wt{right:6px}
+ .thumbs{margin:8px 0 10px}h2{font-size:20px}
+}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="brand"><svg data-ifscape="mark" viewBox="0 0 100 100" aria-hidden="true"><path fill="#91F2CF" d="M2 77 36 9 53 36C45 37 40 43 40 52V64L26 89Z"/><path fill="#FFDB8C" d="M60 64V52Q60 45 55 41L72 25 98 77 74 89Z"/><path fill="#36BDAC" d="M2 77 36 9 29 50Z"/><path fill="#FFA558" d="M98 77 72 25 75 52Z"/><path fill="#23998D" d="M2 77 40 64 26 89Z"/><path fill="#F28543" d="M98 77 60 64 74 89Z"/><circle fill="#ECFFF7" cx="60" cy="15" r="8.5"/></svg>
+<div>Ifscape<small>ENGINE</small></div></div>
+<nav id="nav"><a href="index.html">Studio</a><a href="#timing">运行性能</a><a href="#files">原始报告</a></nav><div id="version"></div>
+</header>
+<div class="intro">
+<h1>双端实机对照</h1>
+<div class="summary"><span><strong id="shots"></strong>对截图</span><span><strong id="states"></strong>组状态</span>
+<span><strong id="cases"></strong>次回放</span><span><strong id="asserts"></strong>条断言通过</span></div>
+</div>
+<div class="grid">
+<figure>
+<div class="shot" id="stage">
+<img id="browser" alt="WebGL 2 实机截图"><img id="native" alt="Windows OpenGL 实机截图">
+<span id="nt" class="tag">WINDOWS</span><span id="wt" class="tag">WEBGL 2</span>
+<div id="line"><span>↔</span></div>
+<input id="split" aria-label="调整 Windows 截图占比" type="range" min="0" max="100" value="50">
+</div>
+<figcaption><span id="caption" aria-live="polite"></span><span>左右拖动分界线，或用方向键微调</span></figcaption>
+</figure>
+<aside aria-label="截图选择和数据">
+<div class="tabs" id="games"></div>
+<label for="scene" class="label">回放画面<select id="scene"></select></label>
+<div class="row"><button id="prev">← 上一张</button><button id="next">下一张 →</button></div>
+<div class="tabs" id="modes"><button data-pos="100">原生</button><button data-pos="50">对照</button><button data-pos="0">Web</button></div>
+<div id="meta">
+<div><span>逻辑帧</span><b id="tick"></b></div><div><span>分辨率</span><b id="size"></b></div>
+<div id="delta"><span>平均通道差</span><b id="mean"></b></div>
+<div><span>最大通道差</span><b id="max"></b></div>
+<div><span>差异像素</span><b id="count"></b></div></div>
+<div class="links"><a id="winlink" target="_blank" rel="noopener">Windows 原图</a><a id="weblink" target="_blank" rel="noopener">Web 原图</a></div>
+</aside>
+</div>
+<div class="thumbs" id="thumbs" aria-label="画面缩略图"></div>
+<section id="timing"><h2>运行性能</h2>
+<div class="table"><table><thead>
+<tr><th>游戏 / 平台</th><th>回放</th><th>断言</th><th>逻辑均值</th><th>含渲染均值</th><th>含渲染 P95</th><th>内存</th><th>测试宿主 ZIP</th></tr>
+</thead><tbody id="rows"></tbody></table></div>
+<p id="notes"></p>
+<p>Windows 记录进程工作集，Web 记录 Wasm 线性内存容量。二者统计口径不同。帧耗时包含逻辑更新，渲染列还包括绘制与 glFinish，不含窗口交换或浏览器刷新等待。</p>
+</section>
+<section id="files">
+<h2>原始报告</h2><p id="extra"></p>
+<div class="linkset">
+<a href="games.json">回放与图像</a><a href="benchmark.json">性能样本</a><a href="realtime.json">实时输入、音频与存档</a>
+<a href="recording.json">跨端录制</a><a href="tooling.json">工具与素材复现</a><a href="build.json">干净构建</a>
+<a href="bundles.json">发行包散列</a><a href="showcase.json">启动与退出</a><a href="live-cycles.json">连续启停</a>
+</div></section>
+<footer><span>若境引擎 · 实机帧由 Windows 和 Web 测试宿主分别渲染</span><span id="revision"></span></footer>
+</main>
+<script type="application/json" id="evidence">@EVIDENCE@</script>
+<script>
+'use strict';
+const byId = id => document.getElementById(id);
+const put = (id, value) => { byId(id).textContent = value; };
+const data = JSON.parse(byId('evidence').textContent);
+if (data.links["COCREATION.html"]) {
+  const a=document.createElement('a');
+  a.href='COCREATION.html';a.textContent='共创实机复验';byId('nav').prepend(a);
+}
+const num = value => value.toLocaleString('zh-CN');
+const mib = bytes => (bytes / 1048576).toFixed(1)+' MiB';
+put('version', 'v'+data.version+'　/　'+data.date);
+put('revision', '构建版本　'+data.revision);
+put('shots', data.frames.length); put('states', data.points); put('cases', data.runs); put('asserts', num(data.assertions));
+const scene = byId('scene'), thumbs = byId('thumbs'), split = byId('split');
+function ratio(value) {
+  split.value = value;
+  byId('stage').style.setProperty('--cut', value+'%');
+  byId('nt').hidden = value < 18; byId('wt').hidden = value > 82;
+  byId('line').hidden = value == 100 || value == 0;
+  for (const b of byId('modes').children) b.setAttribute('aria-pressed', b.dataset.pos == value);
+}
+split.oninput = () => ratio(split.value);
+for (const b of byId('modes').children) b.onclick = () => ratio(b.dataset.pos);
+let active, choices, index;
+function path(frame, platform) { return frame.directory+'/'+platform+'/'+frame.id+'.png'; }
+function center() {
+  const button = thumbs.children[index];
+  if (button) thumbs.scrollLeft = button.offsetLeft - thumbs.offsetLeft - (thumbs.clientWidth-button.clientWidth)/2;
+}
+window.addEventListener('resize', center);
+function render(frame) {
+  if (active !== frame.game) {
+    active = frame.game;
+    choices = data.frames.filter(i => i.game === active);
+    for (const b of byId('games').children) b.setAttribute('aria-pressed',b.dataset.game === active);
+    scene.replaceChildren(); thumbs.replaceChildren();
+    for (const [i, option] of choices.entries()) {
+      scene.add(new Option(String(i+1).padStart(2,'0')+'　'+option.label,option.id));
+      const b = document.createElement('button'), img = new Image(), label = document.createElement('span');
+      img.src = path(option,'windows'); img.alt=''; label.textContent = option.label;
+      b.append(img,label); b.onclick = () => move(option); thumbs.append(b);
+    }
+  }
+  index = choices.indexOf(frame);
+  scene.value = frame.id;
+  for (const [i, b] of [...thumbs.children].entries()) b.setAttribute('aria-pressed', i === index);
+  center();
+  byId('native').src = byId('winlink').href = path(frame,'windows');
+  byId('browser').src = byId('weblink').href = path(frame,'web');
+  put('caption',frame.title+'　/　'+frame.label+'　·　'+frame.id);
+  put('tick',num(frame.frame)); put('size',frame.dimensions.join(' × '));
+  put('mean',frame.rgb.toFixed(4)+' / 255'); put('max',frame.max+' / 255'); put('count',num(frame.pixels));
+}
+function fromHash() {
+  render(data.frames.find(s => '#'+s.id === location.hash) || data.frames.find(s => s.id === 'vale_vista') || data.frames[0]);
+}
+function move(item) {
+  render(item);
+  try {history.replaceState(null,'','#'+item.id);} catch {location.hash = item.id;}
+}
+window.onhashchange = () => {if (data.frames.some(s => '#'+s.id===location.hash)) fromHash();};
+scene.onchange = () => move(choices[scene.selectedIndex]);
+byId('prev').onclick = () => move(choices[(index+choices.length-1)%choices.length]);
+byId('next').onclick = () => move(choices[(index+1)%choices.length]);
+for (const [game,title] of new Map(data.frames.map(f=>[f.game,f.title]))) {
+  const b=document.createElement('button');
+  b.dataset.game=game; b.textContent=title;
+  b.onclick=()=>move(data.frames.find(f=>f.game===game)); byId('games').appendChild(b);
+}
+ratio(50); fromHash();
+for (const item of data.players) {
+  const tr = byId('rows').insertRow();
+  for (const text of [item.game+' / '+item.platform, item.cases, item.assertions,
+    ...[item.logic,item.render,item.p95].map(n=>n.toFixed(4)+' ms'), mib(item.bytes), mib(item.zip)])
+    tr.insertCell().textContent = text;
+}
+put('notes','1280 × 720，每组 '+data.samples+' 次独立运行，表内耗时取多轮中位数。实时操作实测浏览器为 '+data.browsers.map(b=>b.name+' '+b.version).join('、')+'。');
+put('extra','逐项核对 '+num(data.fields)+' 个状态值。另完成 '+data.traces+' 次跨端录制回放、'+data.cli+' 项工具测试和 '+data.art+' 个文件的重新生成校验。');
+function reportLink(path,label){
+  const a=document.createElement('a');a.href=path;a.textContent=label;
+  document.querySelector('#files a').parentElement.appendChild(a);
+}
+if(data.repeat){
+  reportLink('repeatability.json','同端复测');
+  const r=data.repeat;
+  document.getElementById('extra').append(document.createElement('br'),
+    '另行复测 '+r.runs+' 次通关，采集 '+r.captures+' 帧。同一版本、同一平台的状态完全一致，重绘时最大通道差为 '+r.max+' / 255。');
+}
+if(data.devkit)reportLink('devkit.json','离线重建');
+for (const [path,label] of Object.entries(data.links)) reportLink(path,label);
+</script>
+</body>
+</html>
