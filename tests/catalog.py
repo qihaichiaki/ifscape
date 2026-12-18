@@ -2,6 +2,7 @@
 
 import ast
 from dataclasses import dataclass
+import os
 from pathlib import Path
 import re
 
@@ -24,6 +25,17 @@ class Check:
 
 def source_file(path):
     return path.is_file() and path.resolve() == path and not redirected(path.lstat())
+
+
+def source_glob(root, pattern):
+    # A multi-level glob can enter a Windows junction before we see the result.
+    part, _, rest = pattern.partition("/")
+    for path in root.glob(part):
+        if rest:
+            if not linked(path) and path.is_dir():
+                yield from source_glob(path, rest)
+        elif source_file(path):
+            yield path
 
 
 def bundled_tests():
@@ -80,9 +92,7 @@ def checks(work: Path, reports: Path, jobs: int, base="HEAD"):
 def all_checks(work, reports, jobs, base):
     # Keep discovery side-effect free, including on a machine without optional packages.
     for pattern in ("tests/*/test_*.py", "apps/studio/tests/test_*.py"):
-        for file in sorted(ROOT.glob(pattern)):
-            if not source_file(file):
-                continue
+        for file in sorted(source_glob(ROOT, pattern)):
             group = "studio" if file.parent.name == "tests" else file.parent.name
             name = group + "." + file.stem.removeprefix("test_")
             yield Check(name, file.relative_to(ROOT).as_posix())
@@ -176,10 +186,14 @@ def find(catalog, query):
         sources.setdefault(check.source, []).append(check.name)
     for folder in bundled_tests():
         suite = REPLAYS.get(folder.parent.relative_to(ROOT).as_posix())
-        for path in folder.rglob("*"):
-            if path.suffix in (".py", ".json"):
-                default_case = path.parent == folder and path.suffix == ".json"
-                sources[path.relative_to(ROOT).as_posix()] = [suite] if default_case and suite else []
+        for base, dirs, files in os.walk(folder):
+            here = Path(base)
+            dirs[:] = [name for name in dirs if not linked(here / name)]
+            for filename in files:
+                path = here / filename
+                if path.suffix in (".py", ".json"):
+                    default_case = here == folder and path.suffix == ".json"
+                    sources[path.relative_to(ROOT).as_posix()] = [suite] if default_case and suite else []
     for pattern in (
         "tests/*.py",
         "tests/*/*.py",
@@ -191,7 +205,7 @@ def find(catalog, query):
         "scripts/test_probe.py",
         "engine/tests/*.cpp",
     ):
-        for path in ROOT.glob(pattern):
+        for path in source_glob(ROOT, pattern):
             sources.setdefault(path.relative_to(ROOT).as_posix(), [])
 
     query = query.casefold()

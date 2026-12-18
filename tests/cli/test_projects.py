@@ -190,6 +190,16 @@ class ProjectTests(unittest.TestCase):
                                   expected=1)["error"]["code"], "overlap")
         self.assertEqual(replay.read_bytes(), protected)
 
+    def test_discovered_and_explicit_replays_reject_links_before_parsing(self):
+        other = self.temp / "unrelated.json"
+        other.write_bytes(b"not a replay")
+        replay = self.source / "tests" / "linked.json"
+        os.link(other, replay)
+        for flags in ((), ("--script", replay)):
+            with self.subTest(flags=flags):
+                result = self.cli("test", self.source, "--no-build", *flags, expected=1)
+                self.assertEqual(result["error"]["code"], "linked_path")
+
     def test_unrelated_hardlinked_output_is_not_truncated(self):
         reference = self.temp / "prior.json"
         reference.write_bytes(b"unchanged")

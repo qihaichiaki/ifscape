@@ -124,14 +124,23 @@ class DeveloperChecks(unittest.TestCase):
             (game / "game.json").write_bytes(b"{}")
             (game / "tests/private.json").write_bytes(b"{}")
             (game / "tests/test_private.py").write_bytes(b'"""Private specimen"""')
+            sample = root / "examples/sample/tests"
+            sample.mkdir(parents=True)
+            scan = os.scandir
+
+            def checked_scan(path):
+                self.assertFalse(Path(path).resolve().is_relative_to(game), path)
+                return scan(path)
+
             with patch("tests.catalog.ROOT", root):
-                for link in ("examples/alias", "templates/copy/tests", "tests/linked"):
+                for link in ("examples/alias", "templates/copy/tests", "tests/linked", "examples/sample/tests/nested"):
                     path = root / link
                     path.parent.mkdir(parents=True, exist_ok=True)
                     _winapi.CreateJunction(str(game if link == "examples/alias" else game / "tests"), str(path))
-                self.assertFalse(list(bundled_tests()))
-                self.assertFalse(list(find({}, "private")))
-                self.assertFalse(any(item.unit for item in checks(root, root, 1)))
+                with patch("os.scandir", checked_scan):
+                    self.assertEqual(list(bundled_tests()), [sample])
+                    self.assertFalse(list(find({}, "private")))
+                    self.assertFalse(any(item.unit for item in checks(root, root, 1)))
 
     def test_child_ignores_personal_settings_and_reports_empty_or_broken_tests(self):
         with tempfile.TemporaryDirectory(dir=scratch_dir()) as folder:

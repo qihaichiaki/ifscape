@@ -71,7 +71,9 @@ def _scripts(args, project):
     if args.script:
         files = [Path("-") if args.script == "-" else project.script(args.script)]
     elif args.command == "test":
-        files = sorted((project.path / "tests").glob("*.json"))
+        rules = policy()
+        folder = rules.guard(project.path / "tests")
+        files = [rules.guard(path) for path in sorted(folder.glob("*.json"))]
         if not files:
             raise Problem("no_tests", "No tests/*.json files. Use --script to specify a replay.")
     else:

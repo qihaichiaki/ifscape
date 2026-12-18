@@ -36,7 +36,7 @@ python -B -m tests audio_balance music_fades audio_changes --jobs 4
 python -B -m tests locations navigation shortcuts
 ```
 
-- 对 `examples/`、`templates/`、`tests/fixtures/` 下有 `game.json` 和 `tests/*.json` 的工程，按目录名自动生成 `replay.<目录名>`，不扫描个人游戏库。检索与单测发现会跳过重定向文件，工程目录和测试目录也会跳过联接。例如 `--find feathers` 能找到现成的 `examples/vale/tests/feathers.json`，运行 `python -B -m tests replay.vale` 会验证它所在的整套回放。只跑某一条见下文的[游戏测试](#改一个游戏时)。
+- 对 `examples/`、`templates/`、`tests/fixtures/` 下有 `game.json` 和 `tests/*.json` 的工程，按目录名自动生成 `replay.<目录名>`，不扫描个人游戏库。检索与单测发现会跳过重定向文件，不经目录联接继续搜索。例如 `--find feathers` 能找到现成的 `examples/vale/tests/feathers.json`，运行 `python -B -m tests replay.vale` 会验证它所在的整套回放。只跑某一条见下文的[游戏测试](#改一个游戏时)。
 - 双端回放调用原 CLI，在 `parity.json` 核对断言、资源释放、快照和末态。`replay.tide` 和 `replay.vale` 沿用[双端验收](../../tests/integration/acceptance.py)的模拟数值绝对容差 0.0001，记录最大偏差和字段路径。其他套件用零容差。断言记录须一致。视觉子目录、压力脚本、听感与真实时序另验。
 - 结果在 `.local/reports/check-*/summary.json`，每项保留独立日志，失败时另含末尾诊断。一次失败不会掩盖后续项目。退出码 0 表示所选检查通过，1 表示检查失败或全未执行，2 表示参数或启动错误。总测试数和跳过数只统计单测。发生跳过时看具体原因。
 - 每轮使用独立设置、游戏库与临时文件，子进程不继承个人 `IFSCAPE_HUB_CONFIG`。成功后清理本轮临时目录，失败或传 `--keep` 时保留并返回 `work`。耗时对照、完整发行与需要原始资料的检查仍按各自的流程执行。
@@ -69,7 +69,7 @@ python ifscape.py compare "$reports/windows.png" "$reports/web.png" --mean-rgb 3
 python ifscape.py benchmark tide --script visual/reef.json --render --warmup 120 --frames 900
 ```
 
-用 `test` 检查玩法，用 `inspect --select /state` 读取关键结果。测试按文件名扫描项目 `tests/*.json`，嵌套的视觉用例需显式指定。默认 Windows 纯逻辑脚本不创建窗口。带 `capture` 的脚本执行真实渲染。Web 自动化运行真实无头浏览器与 WebGL 2。截图 PNG 从实际帧缓冲读出。字节相同可用 SHA-256 验证，跨后端建议同时看状态和原图。
+用 `test` 检查玩法，用 `inspect --select /state` 读取关键结果。测试按文件名扫描项目 `tests/*.json`，嵌套的视觉用例需显式指定。整套测试和 `--script` 都会在读取回放前拒绝链接或联接。默认 Windows 纯逻辑脚本不创建窗口。带 `capture` 的脚本执行真实渲染。Web 自动化运行真实无头浏览器与 WebGL 2。截图 PNG 从实际帧缓冲读出。字节相同可用 SHA-256 验证，跨后端建议同时看状态和原图。
 
 - 设计输入序列、初始场景与种子。让回放通过正常操作达到目标，在关键帧添加 `snapshot` 和 `assert`。用 `tap` 时记入按下与释放两帧。参考 [九珠通关](../../examples/tide/tests/win.json)、[九羽通关](../../examples/vale/tests/feathers.json)。
 - 保存一份基线和改动后的 `--report`，用 `compare` 限定路径、误差与输出条数。不要用 `--set /state` 直接设置通关结果。实际游玩可录制，见 [实时指南](../manual/live.md)。
