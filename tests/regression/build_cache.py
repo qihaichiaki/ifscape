@@ -3,11 +3,9 @@ from __future__ import annotations
 
 import argparse
 from contextlib import nullcontext
-import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 import tempfile
 import time
@@ -15,7 +13,8 @@ import time
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.support import host
-from tests.support.host import ROOT, require, released
+from tests.support.cli import cli as source_cli
+from tests.support.host import require, released
 from tests.performance.iteration import save_inputs
 from tests.support.package_support import PLATFORMS, now
 from toolchain.paths import TOOLS
@@ -46,12 +45,8 @@ def run(args, scratch, engine, platform):
         {"op": "assert", "path": "/state/score", "eq": 1}]})
 
     def cli(cmd, *flags, game=project):
-        call = [sys.executable, "-B", "ifscape.py", cmd, str(game), "-p", platform, *map(str, flags), "--json"]
         started = time.perf_counter()
-        response = subprocess.run(call, env=env, cwd=engine, capture_output=True, timeout=1200)
-        require(response.returncode == 0, (response.stdout[-4000:], response.stderr[-1000:]))
-        result = json.loads(response.stdout)
-        require(result["ok"], result)
+        result = source_cli(cmd, game, "-p", platform, *flags, engine=engine, env=env, timeout=1200)
         result["wallMs"] = round((time.perf_counter()-started)*1000, 2)
         return result
 

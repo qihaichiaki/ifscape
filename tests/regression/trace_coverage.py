@@ -8,7 +8,7 @@ import sys
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.support.host import ROOT, released, require
-from tests.cli.integration import cli
+from tests.support.cli import cli
 from toolchain.projects.project import VERSION, read_object, write_json
 
 

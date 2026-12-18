@@ -3,12 +3,10 @@ from __future__ import annotations
 
 import argparse
 import hashlib
-import json
 from pathlib import Path
 import re
 import shutil
 from statistics import median
-import subprocess
 import sys
 import tempfile
 import time
@@ -16,6 +14,7 @@ import time
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.support import host
+from tests.support.cli import cli
 from tests.support.host import ROOT, require
 from tests.regression.data_reload import mean_rgb, patch, simulation
 from tests.support.package_support import PLATFORMS, VERSION, now
@@ -240,12 +239,6 @@ def exercise(player, out, runs, cycles):
 
 
 def compile_pair(work, jobs, platform):
-    def command(*args):
-        p = subprocess.run([sys.executable, "-B", str(ROOT / "ifscape.py"), *map(str, args), "--json"],
-                           cwd=ROOT, timeout=1200, capture_output=True, encoding="utf-8")
-        require(p.returncode == 0, (p.stdout[-3200:], p.stderr[-800:]))
-        return json.loads(p.stdout)
-
     src = work / "projects" / platform
     cpp = src.with_name(platform+"-cpp")
     def inventory(folder):
@@ -253,7 +246,7 @@ def compile_pair(work, jobs, platform):
     # Retry interrupted builds without silently overwriting an edited project.
     with tempfile.TemporaryDirectory(dir=scratch_dir(), prefix="pulse-reference-") as tmp:
         fresh = Path(tmp) / "pulse"
-        command("new", fresh, "--id", "pulse", "--template", "lua", "--title", "节拍接力")
+        cli("new", fresh, "--id", "pulse", "--template", "lua", "--title", "节拍接力")
         for project in (src, cpp):
             if project == cpp:
                 game = read_object(fresh / "game.json")
@@ -266,10 +259,10 @@ def compile_pair(work, jobs, platform):
             else:
                 shutil.copytree(fresh, project)
     for name, project in (("lua", src), ("cpp", cpp)):
-        command("validate", project)
+        cli("validate", project)
         args = [project, "-p", platform, "--build-dir", work / name / platform]
-        command("build", *args, "--jobs", jobs)
-        command("test", *args, "--no-build", "--report", work / f"{platform}-{name}.json")
+        cli("build", *args, "--jobs", jobs, timeout=1200)
+        cli("test", *args, "--no-build", "--report", work / f"{platform}-{name}.json")
 
 
 def main():
@@ -290,7 +283,7 @@ def main():
         if not args.no_build:
             compile_pair(work, args.jobs, platform)
         with tempfile.TemporaryDirectory(prefix="scripts-", dir=scratch_dir()) as tmp:
-            platform_result = {}
+            measurements = {}
             controls = {}
             for name in ("cpp", "lua"):
                 binary = Path(tmp) / name
@@ -304,19 +297,19 @@ def main():
                     if name == "lua":
                         platform_result, comparable[platform] = exercise(
                             player, args.reports / platform, args.runs, args.cycles)
-                        platform_result["reference"] = reference
                     send(player, {"op": "pause", "value": True})
                     measurement, controls[name] = benchmark(player, args.runs, args.frames)
                 require(code == inventory(), "Reload changed the executable")
                 measurement["codeSha256"] = {k: v[0] for k, v in code.items()}
                 measurement["released"] = player.released
-                if name == "cpp":
-                    reference = measurement
-                else:
+                measurements[name] = measurement
+                if name == "lua":
                     require(player.released["luaBytes"] == player.released["luaVMs"] == 0, "Lua VM leaked")
-                    platform_result["script"] = measurement
-                    platform_result["extraUs"] = measurement["medianMeanUs"]-reference["medianMeanUs"]
             require(controls["cpp"] == controls["lua"], "Reference step differs")
+            reference, script = measurements["cpp"], measurements["lua"]
+            platform_result.update(
+                reference=reference, script=script, extraUs=script["medianMeanUs"] - reference["medianMeanUs"]
+            )
             report["platforms"][platform] = platform_result
             write_json(args.reports / "alpha.json", report)
     report["parity"] = differences(comparable["windows"], comparable["web"], 0, 8)

@@ -16,7 +16,7 @@ def simulated(data):
     return {key: value for key, value in data.items() if key not in IGNORE}
 
 
-def compare(before, after, *, original="0.2.0"):
+def compare(before, after, *, original="0.2.0", tolerance=0):
     require(before["version"] == original and after["version"] == VERSION, "Wrong version pair")
     for doc in (before, after):
         require(doc["ok"] and not doc["errors"] and doc["final"]["version"] == doc["version"], "Bad test run")
@@ -25,10 +25,18 @@ def compare(before, after, *, original="0.2.0"):
     def observations(doc):
         return [{"name": s["name"], "frame": s["frame"], "state": simulated(s["state"])}
                 for s in doc["snapshots"]] + [{"name": "final", "state": simulated(doc["final"])}]
-    result = differences(observations(before), observations(after), 0, 4)
+
+    result = differences(observations(before), observations(after), tolerance, 4)
     require(result["ok"], result)
-    return {"values": result["compared"], "checkpoints": len(after["snapshots"]) + 1,
-            "assertions": len(after["assertions"]), "frame": after["final"]["frame"]}
+    summary = {
+        "values": result["compared"],
+        "checkpoints": len(after["snapshots"]) + 1,
+        "assertions": len(after["assertions"]),
+        "frame": after["final"]["frame"],
+    }
+    if tolerance:
+        summary.update(maxAbsoluteDelta=result["maxAbsoluteDelta"], maxPath=result["maxPath"])
+    return summary
 
 
 def batch(folder, names):

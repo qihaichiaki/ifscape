@@ -1,0 +1,8 @@
+# Source development only. Keep user projects and downloaded SDKs out of editor checks.
+target-version = "py310"
+line-length = 120
+cache-dir = ".local/cache/ruff"
+exclude = [".git", ".local", ".deps", ".tools", ".vs", "./build", "dist", "games", "out", "reports", "reviews", "feedback", "third_party", "userdata", "__pycache__"]
+
+[lint]
+select = ["E9", "E703", "E711", "E712", "E722", "F5", "F6", "F7", "F8"]

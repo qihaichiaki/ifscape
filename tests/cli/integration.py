@@ -8,31 +8,17 @@ import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 import tempfile
 import zipfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tests.support.cli import cli
+from tests.support.host import require
 from toolchain.paths import TOOLS
 from toolchain.build.package import sha256
 from toolchain.projects.project import ROOT, Project, read_object, scratch_dir, write_json
 from toolchain.sessions.runner import execute
-
-
-def require(ok, detail):
-    if not ok:
-        raise RuntimeError(json.dumps(detail, ensure_ascii=False, default=str))
-
-
-def cli(*args, expected=0, stdin=None):
-    command = [sys.executable, str(ROOT / "ifscape.py"), "--json", *map(str, args)]
-    response = subprocess.run(command, cwd=ROOT, capture_output=True, encoding="utf-8", timeout=1800, input=stdin)
-    require(response.returncode == expected, [args, response.stdout, response.stderr])
-    require(len(response.stdout.splitlines()) == 1, response.stdout)
-    data = json.loads(response.stdout)
-    require(data["ok"] == (expected == 0), data)
-    return data
 
 
 def action(template: str):

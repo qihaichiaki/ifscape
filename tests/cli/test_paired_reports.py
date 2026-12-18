@@ -44,6 +44,23 @@ class PairedReportsTests(unittest.TestCase):
         with self.assertRaisesRegex(AssertionError, "/0/state/state/hero/jumps"):
             paired(self.win, self.web)
 
+    def test_cross_platform_tolerance_is_opt_in_and_does_not_mask_assertions(self):
+        case = read_object(self.second)
+        case["snapshots"][0]["state"]["state"]["hero"]["jumps"] += 0.00003
+        write_json(self.second, case)
+        with self.assertRaisesRegex(AssertionError, "jumps"):
+            paired(self.win, self.web)
+        result = paired(self.win, self.web, tolerance=0.0001)
+        self.assertAlmostEqual(result["maxAbsoluteDelta"], 0.00003)
+        self.assertEqual(result["cases"]["last.json"]["maxPath"], "/0/state/state/hero/jumps")
+        case["assertions"][0]["actual"] += 0.00001
+        write_json(self.second, case)
+        with self.assertRaisesRegex(AssertionError, "Assertion results"):
+            paired(self.win, self.web, tolerance=0.0001)
+        for invalid in (-1, float("nan"), float("inf")):
+            with self.assertRaisesRegex(AssertionError, "tolerance"):
+                paired(self.win, self.web, tolerance=invalid)
+
     def test_bool_not_numeric_and_no_hidden_failures(self):
         case = read_object(self.second)
         case["assertions"][0]["actual"] = True

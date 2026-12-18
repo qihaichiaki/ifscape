@@ -1,0 +1,137 @@
+"""Guard discovery, suggested checks, child isolation and failure reporting."""
+
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from tests.__main__ import execute
+from tests.catalog import AREAS, Check, checks, select
+from tests.style import owned, spans
+from tests.support.git import changed, git
+from toolchain.projects.project import ROOT, read_object, scratch_dir
+
+
+class DeveloperChecks(unittest.TestCase):
+    def setUp(self):
+        self.entries = list(checks(Path("work"), Path("reports"), 2))
+        self.catalog = {check.name: check for check in self.entries}
+        self.units = {name for name, check in self.catalog.items() if check.unit}
+
+    def test_unique_names_and_runnable_sources(self):
+        self.assertEqual(len(self.catalog), len(self.entries))
+        for check in self.entries:
+            with self.subTest(check=check.name):
+                self.assertTrue((ROOT / check.source).is_file())
+                self.assertEqual(select(self.catalog, [check.name])[0], {check.name})
+        selected, suggested, unmatched = select(self.catalog, files=list(AREAS))
+        self.assertFalse(unmatched)
+        self.assertLessEqual(selected, self.units)
+        self.assertTrue(suggested.isdisjoint(self.units))
+
+    def test_scope_never_silently_runs_builds_and_unmapped_files_expand_coverage(self):
+        self.assertEqual(select(self.catalog), (self.units, set(), []))
+        paths = ["engine/src/audio/audio.cpp", "toolchain/workspace/locations.py", "examples/vale/game.json"]
+        selected, suggested, unmatched = select(self.catalog, files=paths)
+        self.assertFalse(unmatched)
+        self.assertLessEqual({"cli.mix_audio", "cli.locations", "studio.active_paths", "cli.vale_route"}, selected)
+        self.assertLessEqual({"core", "audio_balance", "locations", "replay.vale"}, suggested)
+        self.assertLessEqual(selected, self.units)
+        selected, suggested, unmatched = select(self.catalog, ["core"], [*paths, "future/source.cpp"])
+        self.assertEqual(selected, self.units | {"core"})
+        self.assertNotIn("core", suggested)
+        self.assertEqual(unmatched, ["future/source.cpp"])
+
+    def command(self, *args, status=0):
+        result = subprocess.run(
+            [sys.executable, "-B", "-S", "-m", "tests", "--json", *args],
+            cwd=ROOT,
+            capture_output=True,
+            encoding="utf-8",
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, status, result.stderr or result.stdout)
+        self.assertEqual(len(result.stdout.splitlines()), 1)
+        return json.loads(result.stdout)
+
+    def test_list_and_find_need_no_site_packages_or_build(self):
+        plan = self.command("--list", "--for", "apps/studio/frontend/sound.js")
+        self.assertIn("music_fades", plan["suggested"])
+        self.assertTrue(all(check["needs"] == "python" for check in plan["checks"]))
+        self.assertNotIn("report", plan)
+        hits = self.command("--find", "SWITCHING_LIBRARIES")["matches"]
+        self.assertTrue(any("cli.locations" in hit["checks"] and hit["cases"] for hit in hits))
+        self.assertIn(
+            "examples/vale/tests/feathers.json",
+            {hit["source"] for hit in self.command("--find", "feathers")["matches"]},
+        )
+        self.assertFalse(self.command("no-such-task", status=2)["ok"])
+        self.assertFalse(self.command("--jobs", "0", status=2)["ok"])
+
+    def test_child_ignores_personal_settings_and_reports_empty_or_broken_tests(self):
+        with tempfile.TemporaryDirectory(dir=scratch_dir()) as folder:
+            work, reports = Path(folder) / "run", Path(folder) / "report"
+            tasks = [
+                Check("empty", "tests/__init__.py"),
+                Check("absent", "tests/absent.py"),
+                Check("paths", "ifscape.py", "cli", ("paths", "get", "games", "--json")),
+            ]
+            with patch.dict(os.environ, IFSCAPE_HUB_CONFIG=str(work / "missing.json"), IFSCAPE_HOME="invalid"):
+                empty, broken, success = execute(tasks, work, reports, quiet=True)
+            self.assertFalse(empty["ok"])
+            self.assertEqual(empty["tests"], 0)
+            self.assertFalse(broken["ok"])
+            self.assertTrue(broken["failed"] and broken["error"])
+            self.assertTrue(success["ok"], success)
+            self.assertEqual(Path(read_object(Path(success["log"]))["paths"]["games"]["path"]), work / "home/games")
+            with self.assertRaises(FileExistsError):
+                execute(tasks, work, reports, quiet=True)
+
+    def test_cleanup_problem_retains_a_readable_report(self):
+        from argparse import Namespace
+        from tests.__main__ import evaluate
+
+        with tempfile.TemporaryDirectory(dir=scratch_dir()) as temp:
+            args = Namespace(
+                changed=None, find=None, checks=["cli.timing"], files=[], list=False, json=True, jobs=1, keep=False
+            )
+            with patch("tests.__main__.LOCAL", Path(temp)), patch("shutil.rmtree", side_effect=PermissionError("busy")):
+                result = evaluate(args)
+            self.assertTrue(result["ok"], result)
+            self.assertTrue(Path(result["work"]).is_dir())
+            self.assertIn("busy", result["cleanupError"])
+            self.assertEqual(read_object(Path(result["report"])), result)
+
+    def test_style_scope_and_ranges_exclude_generated_and_deleted_lines(self):
+        for path in ("toolchain/build/build.py", "engine/src/core/time.cpp", "CMakeLists.txt", "ifscape.py"):
+            self.assertTrue(owned(Path(path)))
+        for path in ("games/a.py", "dist/a.py", "third_party/a.cpp", "apps/.local/a.py", "tests/feedback/a.py"):
+            self.assertFalse(owned(Path(path)))
+        patch_text = "@@ -2 +2 @@\n-old\n+new\n@@ -5,3 +5,0 @@\n@@ -10 +7,2 @@ method"
+        self.assertEqual(spans(patch_text), [(2, 2), (7, 8)])
+        self.assertEqual(spans("@@ -1 +0,0 @@\n-gone"), [])
+        self.assertEqual(spans("diff --git a/a b/a\nnew file mode 100644\n"), [None])
+        self.assertEqual(spans(""), [None])
+
+    @unittest.skipUnless(shutil.which("git"), "Git is optional in a source archive")
+    def test_git_diff_includes_both_sides_of_moves_and_new_files(self):
+        with tempfile.TemporaryDirectory(dir=scratch_dir()) as folder:
+            root = Path(folder)
+            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+            with patch.dict(os.environ, env, clear=True):
+                git("init", "-q", root=root)
+                for name in ("old", "modified", "staged", "unchanged"):
+                    (root / name).write_bytes(b"original")
+                git("add", ".", root=root)
+                before = git("write-tree", root=root).strip()
+                (root / "old").rename(root / "new")
+                (root / "staged").write_bytes(b"second")
+                git("add", "-A", root=root)
+                (root / "modified").write_bytes(b"third")
+                (root / "新 文件").write_bytes(b"added")
+                self.assertEqual(changed(before, root=root), ["modified", "new", "old", "staged", "新 文件"])

@@ -1,12 +1,54 @@
 # 测试与复验
 
-在仓库根目录打开 PowerShell，[准备开发环境](../getting-started/source.md)。日常修改从[游戏回放](#改一个游戏时)或[引擎测试](#改引擎或工具时)选起。完整发行还需要外置工程与已有归档，见[完整批次](#batch)。
+在仓库根目录打开 PowerShell，[准备开发环境](../getting-started/source.md)。日常修改从[现有测试](#checks)或[游戏回放](#改一个游戏时)选起。完整发行还需要外置工程与已有归档，见[完整批次](#batch)。
+
+<a id="checks"></a>
+
+## 先找现成的验证办法
+
+改引擎时，从仓库根目录运行 `python -B -m tests`。这个入口自动准备独立目录，**不需要**预先设置 `$job`。只想查找时，用标准 Python 即可。改某一款游戏时，用下文的 [`ifscape.py test`](#改一个游戏时)。
+
+```powershell
+python -B -m tests --find audio
+python -B -m tests --list --for toolchain/workspace/locations.py
+python -B -m tests --changed
+python -B -m tests cli.locations studio.active_paths --json
+python -B -m tests
+```
+
+| 场景 | 行为 |
+| --- | --- |
+| 找同类检查 | `--find TEXT` 搜索路径、说明、Python 用例名和 C++ 测试函数，也列出单独脚本、辅助工具和游戏回放。左列是可运行的 ID。`-` 表示按文件自己的用法执行或引用。 |
+| 先看计划 | `--list` 显示 ID、环境和源文件。结合 `--for 路径…` 或 `--changed [提交]` 查看这次会跑哪些检查。查找和列计划都不会创建报告、编译或启动玩家。 |
+| 按改动验证 | `--changed` 默认比较 HEAD 和当前工作树，包括暂存、未暂存、移除和未跟踪文件。提交后可传上一个提交。无 Git 时用 `--for`。匹配项取并集，附带结构检查。遇到未映射路径或没有差异时，回到全套 Python 测试。 |
+| 指定范围 | 直接传一个或多个 ID。也可以传 `cli`、`studio`、`integration`、`e2e`、`performance` 选择该目录的 Python 单测。`unit` 或省略所有参数运行全套单测。 |
+| 交给 Agent | `--json` 输出一个 JSON 文档。看 `ok`、`checks`、`skipped`、`unmatched` 和 `suggested`。路径规则给出起点，跨模块调用、用户体验与漏测风险仍需开发者判断。 |
+
+**需要编译、浏览器或额外工具的项目按 ID 显式运行。** 按路径选出的 `suggested` 仅列为建议。先按[源码入门](../getting-started/source.md)准备依赖。`python` 单测包含使用 Pillow、NumPy 等库的用例，无需 C++ 编译器。`python+art` 还会重建示例资源。`windows` 和 `web` 分别使用本机编译与 Web 工具链，`both` 同时需要两端。Web 检查要有可用浏览器。`git+lint` 见[源码风格](style.md)。`--jobs` 控制每次构建的并发数。
+
+```powershell
+python -B -m tests core
+python -B -m tests replay.platform2d
+python -B -m tests audio_balance music_fades audio_changes --jobs 4
+python -B -m tests locations navigation shortcuts
+```
+
+- `replay.tide`、`replay.vale`、`replay.skyway`、`replay.tidal`、`replay.platformer` 和 `replay.platform2d` 调用原 CLI 在两端运行各自的 `tests/*.json`。在 `parity.json` 核对断言、资源释放、快照和末态。前两款沿用[双端验收](../../tests/integration/acceptance.py)的模拟数值绝对容差 0.0001，记录最大偏差和字段路径。其他四项用零容差。断言记录须一致。视觉子目录、听感与真实时序另验。
+- 结果在 `.local/reports/check-*/summary.json`，每项保留独立日志，失败时另含末尾诊断。一次失败不会掩盖后续项目。退出码 0 表示所选检查通过，1 表示检查失败或全未执行，2 表示参数或启动错误。总测试数和跳过数只统计单测。发生跳过时看具体原因。
+- 每轮使用独立设置、游戏库与临时文件，子进程不继承个人 `IFSCAPE_HUB_CONFIG`。成功后清理本轮临时目录，失败或传 `--keep` 时保留并返回 `work`。耗时对照、完整发行与需要原始资料的检查仍按各自的流程执行。
+
+### 补一项可复用的测试
+
+1. 先用 `--find` 查相似行为。能用固定输入表达的玩法，优先补游戏回放。要验证模块边界时，在对应的 `tests/<分类>/test_*.py` 或 `apps/studio/tests/test_*.py` 里写标准 `unittest`，下次列计划就能发现。长任务、真实窗口或依赖历史样本的脚本保留显式入口。
+2. 复用[单行 JSON 与退出码检查](../../tests/support/cli.py)、[临时工程库](../../tests/support/workspace.py)、[合成反馈与截图](../../tests/support/feedback.py)、[玩家宿主和资源释放](../../tests/support/host.py)、[包清单核对](../../tests/support/package_support.py)或 [Studio 浏览器操作](../../apps/studio/tests/browser.py)。跨端运行已有回放可直接用 [replays.py](../../tests/integration/replays.py)。不要导入另一个 `test_*.py` 的私有辅助函数。
+3. 为新的跨模块关系补充[路径建议](../../tests/catalog.py)和适用的正反例。只有可用仓库自带输入独立运行的专项脚本才适合加成 ID。运行 `python -B -m tests integration.checks integration.layout` 核对发现、隔离、引用和依赖方向。
+4. 复验时记录提交、命令、目标平台和失败条件。开发自测、独立验收与创作者的体验判断[分开记录](../design/vision.md#acceptance)。
 
 <a id="scratch"></a>
 
 ## 准备测试目录
 
-先按[源码入门的临时目录示例](../getting-started/source.md#scratch)设置 `$job`、`$reports`、`IFSCAPE_HOME` 与进程临时目录。开发报告和独立验收资料分别放在 `.local/reports/` 与 `.local/reviews/`。工作树只保留可复用的结论、测试及方法。
+直接调用下方脚本时，先按[源码入门的临时目录示例](../getting-started/source.md#scratch)设置 `$job`、`$reports`、`IFSCAPE_HOME` 与进程临时目录。开发报告和独立验收资料分别放在 `.local/reports/` 与 `.local/reviews/`。工作树只保留可复用的结论、测试及方法。
 
 ## 改一个游戏时
 
@@ -29,7 +71,7 @@ python ifscape.py benchmark tide --script visual/reef.json --render --warmup 120
 
 ## 改引擎或工具时
 
-根目录的 [.editorconfig](../../.editorconfig) 统一缩进、编码和换行。[.clang-format](../../.clang-format) 适用于自有 C/C++ 源码，编辑器可直接读取。只格式化本次修改的代码，不批量改动第三方库、用户工程或生成文件。提交前用 `git diff --check` 检查空白错误，已暂存的改动用 `git diff --cached --check`。
+修改约定和按行检查见[源码风格](style.md)。下列命令便于单独复现底层脚本，常规验证直接用[日常入口](#checks)。
 
 下方的 `test_layout` 检查文档中的本地链接、发行批次使用的脚本路径和最小 Python 环境下的命令行入口。检查链接前，先把要提交的新文档和代码加入 Git 索引。
 
@@ -81,7 +123,7 @@ python tests/visual/check.py $work --report "$reports/renderer/verification.json
 
 - 引擎自带的 [Lua 小工程](../../tests/fixtures/platform2d/assets/scripts/main.lua)和[边界回放](../../tests/fixtures/platform2d/tests)，含宽限边界、离墙、缓存冲刺、下穿、误落地和图集。原生核心用 `build skyway --tests`。用 [timing](../reference/cli.md#比较按键时点)观察前后两步，用 [常速区间](../reference/cli.md#常速检查一段回放)检查实际展示、声音请求和首次加载。
 - [平台动作模板](../../templates/platformer/README.md)提供一份能调参的通关例子。双端分别跑 `python -B ifscape.py test templates/platformer -p windows` 和 `python -B ifscape.py test templates/platformer -p web`。两份外置工程另见[实践记录](../design/benchmarks.md#practice-040)。
-- 已有同版本的两套 `test --report` 时，可用 `python -B tests/support/paired_reports.py "$reports/windows/tests.json" "$reports/web/tests.json" --report "$reports/parity.json"` 一次核对全部用例、断言、资源释放、快照和末态。摘要文件与同名的 `-cases` 目录一起保留。对应版本、项目、平台与用例集合必须匹配，结果写入新文件。模拟采用 `compare --simulation` 的字段，数值零容差。脚本内容与构建身份须单独核对，图像、声音与实际帧间隔另验。
+- 已有同版本的两套 `test --report` 时，可用 `python -B tests/support/paired_reports.py "$reports/windows/tests.json" "$reports/web/tests.json" --report "$reports/parity.json"` 一次核对全部用例、断言、资源释放、快照和末态。摘要文件与同名的 `-cases` 目录一起保留。对应版本、项目、平台与用例集合必须匹配，结果写入新文件。模拟采用 `compare --simulation` 的字段，默认数值零容差，明确传 `--tolerance` 时只放宽模拟数值。脚本内容与构建身份须单独核对，图像、声音与实际帧间隔另验。
 - 根据改动选择下表的专题检查。先[准备测试目录](#scratch)。每项使用未占用的子目录，例如 `python -B tests/regression/music_fades.py --work "$job/music" --reports "$reports/music"`。
 
 | 脚本 | 检查内容 |
@@ -95,7 +137,7 @@ python tests/visual/check.py $work --report "$reports/renderer/verification.json
 
 ### 截取带声音的短片
 
-源码侧可选的[预览脚本](../../tests/regression/replay_preview.py)给动作评审用。需要已构建的 Windows 测试宿主、匹配的 Studio、Chromium 和开发机上的 PyAV（本机使用 18.1.1，需能编码 libx264 和 AAC）。PyAV 不随工作包与游戏分发。先[隔离临时目录](#scratch)，再选新的输出目录。下面的 `$game` 是连续输入的外置工程，省略 `--cli "$cli"` 时使用当前源码和 Studio。
+源码侧可选的[预览脚本](../../tests/regression/replay_preview.py)给动作评审用。需要已构建的 Windows 测试宿主、匹配的 Studio、Chromium 和开发机上的 PyAV（本机使用 18.1.1，需能编码 libx264 和 AAC）。PyAV 不随工作包与游戏分发。先[隔离临时目录](#scratch)，再选新的输出目录。下面的 `$game` 是连续输入的外置工程。省略 `--cli "$cli"` 时使用当前源码和 Studio 服务的静态目录。指定工作包 CLI 时，从同包 `Engine/Studio.json` 定位并核对监听模块，支持重构前后的资源路径。缺件或内容不匹配时停止。
 
 ```powershell
 python -B tests/regression/replay_preview.py "$game" --cli "$cli" --build-dir "$b" --script finish.json --ticks 1 180 --out "$reports/opening"
@@ -133,14 +175,26 @@ Windows 要求隔离桌面，仅对已核验进程的窗口发消息，不抓桌
 
 ## 完整批次
 
-在 Windows 桌面准备 OpenGL 3.3、音频设备、Chrome 或 Edge、开发与 Web 工具链。先[准备测试目录](#scratch)。如果运行过其他测试，请另开一轮。`--list` 仅列出命令。实际运行前确认已备齐下方的历史材料，注意正式玩家的[窗口截图条件](#windows-隔离运行)。设置 `$lumen`、`$dragon`、`$earlier` 分别指向《星灯回路》《灰烬长桥》龙醒版与上一版的可信副本。外置游戏不会写入仓库。使用干净的提交。
+在 Windows 桌面准备 OpenGL 3.3、音频设备、Chrome 或 Edge、开发与 Web 工具链。使用干净的提交，确认已备齐下方的历史材料，注意正式玩家的[窗口截图条件](#windows-隔离运行)。设置 `$lumen`、`$dragon`、`$earlier` 分别指向《星灯回路》《灰烬长桥》龙醒版与上一版的可信副本。
+
+**发行批次单独准备目录。** 在仓库根目录新开 PowerShell。工作目录与发行物必须在仓库外，以下示例使用仓库旁的新目录，可换到有足够空间的短路径。报告放在独立的 `.local/reports/local/<批次>` 或仓库外。三处输出都要避开原工程和历史资料。不要沿用日常测试的 `$job` 和 `$reports`。
 
 ```powershell
+$tag = 'ifs-' + [guid]::NewGuid().ToString('N').Substring(0, 8)
+$job = Join-Path (Split-Path -Parent $PWD.Path) $tag
+$reports = Join-Path $PWD ".local/reports/local/$tag"
+$env:IFSCAPE_HOME = (New-Item -ItemType Directory -Path "$job/home" -ErrorAction Stop).FullName
+$env:TMPDIR = $env:TEMP = $env:TMP = (New-Item -ItemType Directory -Path "$job/temp" -ErrorAction Stop).FullName
 $options = @('--project', $lumen, '--ash', $dragon, '--ash-old', $earlier,
-             '--work', "$job/run", '--dest', "$job/run/dist", '--reports', $reports, '--jobs', 8, '--desktop')
+             '--work', "$job/run", '--dest', "$job/dist", '--reports', $reports, '--jobs', 8, '--desktop')
 python -B tests/e2e/release_batch.py @options --list
+if ($LASTEXITCODE) { throw 'Check the batch directories' }
+python -B tests/e2e/release_batch.py @options --check
+if ($LASTEXITCODE) { throw 'Check the batch inputs' }
 python -B tests/e2e/release_batch.py @options
 ```
+
+`--list` 检查路径关系并列出命令，`--check` 另查初始空目录或已有批次记录、工程清单和历史材料入口。两者都不创建批次或启动玩家。实际运行时才核对工作树、包内文件和游戏行为。
 
 [批次入口](../../tests/e2e/release_batch.py)核对同一提交和工程身份，创建七份副本。原生窗口消息仅发往测试启动的子进程。`--desktop` 在 Windows 检查真实显示区域。连接两块屏幕时会打开临时的可见 Chromium，把工作台与拆出的面板放到不同屏幕，测试选择联动、跨窗口编辑、撤销和找回。只捕获自身网页内容。单屏时记录跳过。需要全程无头运行 Studio 测试时去掉此选项。
 
@@ -170,7 +224,7 @@ python -B tests/e2e/release_batch.py @options
 ```powershell
 python -B tests/e2e/release_batch.py @options --start upgrade030 --end upgrade030
 # 或单独指定已建好的包，报告放新目录
-python -B tests/compatibility/upgrade_studio.py --previous dist/v0.3.0 --hosts "$job/run/hosts" --dist "$job/run/dist" --reports "$reports/standalone/v030" --jobs 3
+python -B tests/compatibility/upgrade_studio.py --previous dist/v0.3.0 --hosts "$job/run/hosts" --dist "$job/dist" --reports "$($reports)-standalone/v030" --jobs 3
 ```
 
 - 依据 [v0.3.0 清单](../../scripts/evidence.py)核对 SHA256SUMS、Source、Studio、Review 和使用的玩家包。脚本自动在临时 Win32 桌面运行，使用独立源文件副本、构建目录和玩家数据。
@@ -194,7 +248,7 @@ python -B tests/compatibility/upgrade_studio.py --previous dist/v0.3.0 --hosts "
 
 ```powershell
 foreach ($mode in 'timing', 'solo', 'parallel') {
-    python -B tests/e2e/vale_route.py --mode $mode --hosts "$job/run/hosts" --dist "$job/run/dist" --reports "$($reports)-vale/$mode"
+    python -B tests/e2e/vale_route.py --mode $mode --hosts "$job/run/hosts" --dist "$job/dist" --reports "$($reports)-vale/$mode"
     if ($LASTEXITCODE -ne 0) { throw "Vale $mode failed" }
 }
 ```
@@ -205,7 +259,7 @@ foreach ($mode in 'timing', 'solo', 'parallel') {
 
 ### 工作台位置、飞行和个人键位
 
-带齐上文批次输入后可在新批次单跑 `python -B tests/e2e/release_batch.py @options --start locations --end shortcuts`。这三步自行构建所需的 Web 开发玩家，使用无头浏览器和一次性个人设置。日常只测单项时也可直接运行以下脚本。
+带齐上文批次输入后可在新批次单跑 `python -B tests/e2e/release_batch.py @options --start locations --end shortcuts`。这三步自行构建所需的 Web 开发玩家，使用无头浏览器和一次性个人设置。日常的 `python -B -m tests locations navigation shortcuts` 使用内置《云笺驿站》和《风铃谷》。核对发行所用的外置 3D 工程时，可直接运行以下脚本。
 
 ```powershell
 python -B apps/studio/tests/location_switch.py --project examples/skyway --build-dir "$job/skyway/web-dev" --reports "$reports/standalone/locations" --jobs 3
@@ -213,7 +267,7 @@ python -B apps/studio/tests/navigation.py --project $dragon --build-dir "$job/as
 python -B apps/studio/tests/shortcut_panel.py --project $dragon --build-dir "$job/ash/web-dev" --reports "$reports/standalone/shortcuts" --jobs 3
 ```
 
-- `locations` 使用两份模拟库，检查正在运行的会话、未保存文字、切换时机、跟随位置冲突和恢复。关联玩家另见 `paths`。
+- `locations` 切换模拟游戏库后尝试把存档设到旧工程场景目录，确认被拒且旧工程仍可校验。另查运行中的会话、未保存文字、切换时机、跟随位置冲突和恢复。关联玩家另见 `paths`。
 - `navigation` 在 3D 副本上按 V 飞行，W 前进，左键拖动转向。验证失焦、切换面板和 F8 会清除按住的输入。游戏录制和编辑镜头分别核对。
 - `shortcuts` 检查默认右拖无效、冲突禁止保存、重开后键鼠操作生效、传统方案和恢复默认。
 

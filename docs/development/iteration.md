@@ -4,7 +4,7 @@
 
 ## 比较不同规模的构建
 
-在仓库根目录打开 PowerShell，按[测试准备](testing.md#scratch)设置 `$job` 和 `$reports`。先从当前工作树测一轮。若要比较改动前后，分别在两个版本使用独立输出目录。需要固定某个 Git 提交时传 `--ref`，源码 ZIP 可以直接运行下面的命令。
+在仓库根目录打开 PowerShell。先用 `python -B -m tests performance` 快速检查源码选择和日志读取，无需编译。实际测量前按[测试准备](testing.md#scratch)设置 `$job` 和 `$reports`。每次指定新的输出文件。下面的命令测量当前工作树，解压的源码 ZIP 也可以运行。
 
 ```powershell
 $iter = Join-Path $reports 'iteration'
@@ -13,6 +13,19 @@ python -B tests/performance/iteration.py --runs 3 --jobs 8 --sizes 10 100 1000 -
 python -B tests/performance/iteration.py --daily --runs 3 --jobs 8 --out "$iter/daily.json"
 python -B tests/regression/build_cache.py --reports "$reports/cache" --jobs 8
 ```
+
+跨目录重构对照时，用 `--ref` 指定本地 Git 仓库中的可信提交。以下命令各跑一轮，检查两种目录下的共享构建和实际画面。比较耗时时，另选输出文件，把两边的 `--runs` 都提高到至少 3。
+
+```powershell
+foreach ($ref in '28709a6', 'a75f3e9') {
+    python -B tests/performance/iteration.py --ref $ref --daily --runs 1 --jobs 8 --out "$iter/$ref.json"
+    if ($LASTEXITCODE) { throw "Iteration failed for $ref" }
+}
+```
+
+脚本从目标提交识别旧版的 `tools/`、`cmake/` 与新版的 `apps/`、`toolchain/`，按各自的目录提取源码。报告的 `engine.ref` 记录完整提交号，`engine.treeSha256` 记录提取内容的摘要。省略 `--ref` 时包含工作树里的未提交改动，无需 Git。
+
+先核对两份报告中的环境、模式、样本数和生成工程的 `inputSha256`。上例的模板美术脚本随目录迁移而变化，两份工程摘要会不同。用 `git diff 28709a6 a75f3e9 -- templates/2d` 查明差异后，按同平台、同阶段对照 `observed`、`rgbSha256` 和重编记录。[历史汇总脚本](../../tests/performance/iteration_report.py)仅用于 v0.1.1 与 v0.1.2 的配套测量。
 
 [测量脚本](../../tests/performance/iteration.py) 从各提交提取最小构建输入，按轮次创建新源码与构建树，保留已安装的 SDK 和系统缓存。在 [2D 模板](../../templates/2d) 中加入两处可观察的探针，用种子 7 向右移动十步。每轮先干净构建，再在原目录无修改构建，依次修改玩法函数、引擎公共头、速度参数和可见的背景纹理。分档项目以 10、100、1,000 为总翻译单元数，额外素材数是其四倍，每个 1 KiB。附加函数只有一个小项目头依赖。规模数据反映文件调度和依赖跟踪，实际业务代码的单文件成本参看原模板。
 

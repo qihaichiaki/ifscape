@@ -17,7 +17,7 @@ from tests.support.host import require, ROOT, released
 from tests.support.package_support import now, VERSION
 from toolchain.projects.project import read_object, write_json, scratch_dir
 from toolchain.build.package import sha256
-from tests.cli.integration import cli
+from tests.support.cli import cli
 
 
 def sample(document, language):

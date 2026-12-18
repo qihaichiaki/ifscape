@@ -1,4 +1,5 @@
 """Check navigation and source entry points without a compiler or network."""
+import ast
 from pathlib import Path
 import re
 import subprocess
@@ -7,16 +8,49 @@ from types import SimpleNamespace
 import unittest
 from urllib.parse import unquote, urlsplit
 
+from tests.style import CPP, owned
+from tests.support.git import git
 from toolchain.paths import ROOT
 
 
 class LayoutTests(unittest.TestCase):
-    def test_local_links(self):
-        # Only versioned files count. A local report can conceal a broken link.
+    def tracked(self):
         if not (ROOT / ".git").exists():
             self.skipTest("Requires the source checkout")
-        files = {Path(p) for p in subprocess.check_output(
-            ["git", "ls-files", "-z"], cwd=ROOT).decode().split("\0") if p}
+        return {Path(p) for p in git("ls-files", "-z").split("\0") if p}
+
+    def test_first_party_source_text(self):
+        extensions = CPP | {".py", ".cs", ".js", ".css", ".html", ".lua", ".cmake", ".vert", ".frag", ".glsl"}
+        for path in sorted(self.tracked()):
+            if not owned(path) or (path.suffix not in extensions and path.name != "CMakeLists.txt"):
+                continue
+            with self.subTest(source=path):
+                data = (ROOT / path).read_bytes().decode("utf-8")
+                self.assertFalse(data.startswith("\ufeff"), "Use UTF-8 without a BOM")
+                self.assertTrue(not data or data.endswith("\n"), "Missing final LF")
+                for number, line in enumerate(data.split("\n"), 1):
+                    if "\r" in line or "\t" in line or line.endswith(" "):
+                        self.fail(f"{path}:{number} Use LF, spaces and no trailing whitespace")
+
+    def test_toolchain_does_not_import_apps_or_development_scripts(self):
+        for file in (ROOT / "toolchain").rglob("*.py"):
+            for node in ast.walk(ast.parse(file.read_bytes(), filename=str(file))):
+                if isinstance(node, ast.Import):
+                    modules = [alias.name for alias in node.names]
+                elif isinstance(node, ast.ImportFrom) and node.module and not node.level:
+                    modules = [node.module]
+                else:
+                    continue
+                for module in modules:
+                    self.assertNotIn(
+                        module.split(".")[0],
+                        {"apps", "tests", "scripts", "examples", "templates"},
+                        f"{file}:{node.lineno} Keep toolchain reusable",
+                    )
+
+    def test_local_links(self):
+        # Only versioned files count. A local report can conceal a broken link.
+        files = self.tracked()
         entries = files | {folder for p in files for folder in p.parents}
         for doc in sorted(files):
             if doc.suffix.lower() != ".md" or doc.parts[0] == "third_party":

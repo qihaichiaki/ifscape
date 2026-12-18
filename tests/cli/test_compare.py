@@ -1,13 +1,12 @@
 """Check bounded differences, named replay snapshots, and real PNG inputs."""
 from __future__ import annotations
 
-import json
 from pathlib import Path
-import subprocess
 import sys
 import tempfile
 import unittest
 
+from tests.support.cli import cli
 from toolchain.paths import TOOLS
 from toolchain.inspection.compare import differences
 from toolchain.projects.project import ROOT, scratch_dir, write_json
@@ -25,14 +24,7 @@ class CompareTests(unittest.TestCase):
         write_json(self.a, {"ok": True, "final": self.payload, "snapshots": [self.snapshot]})
 
     def compare(self, *args, code=0):
-        result = subprocess.run([sys.executable, str(ROOT / "ifscape.py"), "compare", str(self.a),
-                                 str(self.b), *args, "--json"], cwd=self.a.parent,
-                                encoding="utf-8", capture_output=True, timeout=20)
-        self.assertEqual(result.returncode, code, result.stdout + result.stderr)
-        self.assertEqual(len(result.stdout.splitlines()), 1)
-        response = json.loads(result.stdout)
-        self.assertEqual(response["ok"], code == 0)
-        return response
+        return cli("compare", self.a, self.b, *args, cwd=self.a.parent, expected=code, timeout=20)
 
     def test_named_checkpoint_and_volatile_fields(self):
         altered = {**self.payload, "frame": 30, "performance": {"fps": 60}}

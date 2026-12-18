@@ -39,7 +39,7 @@ ifscape/
 └── ifscape.py               源码命令行入口
 ```
 
-根目录还保留编辑器与 Git 配置。换行和编码见 [.editorconfig](../../.editorconfig)，C/C++ 格式与排除范围见 [.clang-format](../../.clang-format) 和 [.clang-format-ignore](../../.clang-format-ignore)，文件属性与忽略规则见 [.gitattributes](../../.gitattributes) 和 [.gitignore](../../.gitignore)。
+根目录还保留编辑器与 Git 配置。日常改动按[源码风格](../development/style.md)检查。Python 规则见 [ruff.toml](../../ruff.toml)，换行和编码见 [.editorconfig](../../.editorconfig)，C/C++ 格式与排除范围见 [.clang-format](../../.clang-format) 和 [.clang-format-ignore](../../.clang-format-ignore)，文件属性与忽略规则见 [.gitattributes](../../.gitattributes) 和 [.gitignore](../../.gitignore)。
 
 ## 模块边界
 
@@ -80,7 +80,7 @@ ifscape/
 
 ### 测试放在哪里？
 
-游戏回放放在各自工程的 `tests/`，内核测试和 Studio 专用测试分别放在 [engine/tests](../../engine/tests/) 和 [apps/studio/tests](../../apps/studio/tests/)。命令行、集成、端到端、回归、兼容、性能和画面测试集中在[仓库根目录的 tests](../../tests/)。运行方法见[测试与复验](../development/testing.md)。
+游戏回放放在各自工程的 `tests/`，内核测试和 Studio 专用测试分别放在 [engine/tests](../../engine/tests/) 和 [apps/studio/tests](../../apps/studio/tests/)。命令行、集成、端到端、回归、兼容、性能和画面测试集中在[仓库根目录的 tests](../../tests/)。执行 `python -B -m tests --list` 查看日常入口。[测试目录与路径建议](../../tests/catalog.py)负责发现用例，[tests/support](../../tests/support/)保存复用的宿主和样本。运行方法见[测试与复验](../development/testing.md#checks)。
 
 ## 本机目录
 

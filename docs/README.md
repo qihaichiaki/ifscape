@@ -31,8 +31,8 @@
 
 ## 开发引擎
 
-1. 从[工程结构](architecture/structure.md)查目录职责、代码归属和本机文件位置。修改前阅读[工程约定](../AGENTS.md)，按需查阅[系统架构](architecture/overview.md)、[设计决策](architecture/decisions.md)和[三类玩家的区别](architecture/players.md)。
-2. 准备[在线环境](getting-started/source.md)或[离线开发依赖](development/devkit.md)。按改动选择[测试与复验](development/testing.md)，需要比较耗时再做[构建与热重载测量](development/iteration.md)。
+1. 从[工程结构](architecture/structure.md)查目录职责、代码归属和本机文件位置。修改前阅读[工程约定](../AGENTS.md)与[源码风格](development/style.md)，按需查阅[系统架构](architecture/overview.md)、[设计决策](architecture/decisions.md)和[三类玩家的区别](architecture/players.md)。
+2. 准备[在线环境](getting-started/source.md)或[离线开发依赖](development/devkit.md)。用 `python -B -m tests --find audio` 等命令[查找并复用测试](development/testing.md#checks)，需要比较耗时再做[构建与热重载测量](development/iteration.md)。
 3. 交付前核对[工作包与本地发行](development/release.md)和[第三方来源与许可](../licenses/README.md)。
 
 ## 规划一轮开发

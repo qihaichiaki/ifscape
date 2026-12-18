@@ -1,6 +1,7 @@
 """Compare existing Windows and Web test suites, including every simulation snapshot."""
 import argparse
 import json
+import math
 from pathlib import Path, PureWindowsPath
 import sys
 
@@ -43,7 +44,8 @@ def suite(path, platform):
     return project, selected
 
 
-def paired(windows, web):
+def paired(windows, web, *, tolerance=0):
+    require(math.isfinite(tolerance) and tolerance >= 0, "Expected a finite, non-negative state tolerance")
     project, left = suite(windows, "windows")
     other, right = suite(web, "web")
     require(project == other, "Project IDs differ")
@@ -53,22 +55,33 @@ def paired(windows, web):
         try:
             require(differences(left[name]["assertions"], right[name]["assertions"], 0, 1)["ok"],
                     "Assertion results or types differ")
-            results[name] = compare(left[name], right[name], original=VERSION)
+            results[name] = compare(left[name], right[name], original=VERSION, tolerance=tolerance)
         except AssertionError as error:
             raise AssertionError(name, *error.args) from error
     totals = {k: sum(row[k] for row in results.values()) for k in ("assertions", "checkpoints", "values")}
-    return {"ok": True, "project": project, "version": VERSION, "ignored": sorted(IGNORE),
-            "pairs": len(results), **totals, "changed": 0, "cases": results}
+    return {
+        "ok": True,
+        "project": project,
+        "version": VERSION,
+        "ignored": sorted(IGNORE),
+        "pairs": len(results),
+        **totals,
+        "changed": 0,
+        "tolerance": tolerance,
+        "maxAbsoluteDelta": max(case.get("maxAbsoluteDelta", 0) for case in results.values()),
+        "cases": results,
+    }
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("windows", type=Path)
     parser.add_argument("web", type=Path)
+    parser.add_argument("--tolerance", type=float, default=0, help="absolute state tolerance, assertions always exact")
     parser.add_argument("--report", type=Path, help="New summary file outside the case directories")
     args = parser.parse_args()
     try:
-        result = paired(args.windows, args.web)
+        result = paired(args.windows, args.web, tolerance=args.tolerance)
         if args.report:
             path = args.report.absolute()
             protect_generated(path)

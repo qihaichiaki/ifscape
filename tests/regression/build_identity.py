@@ -7,17 +7,16 @@ from __future__ import annotations
 
 import argparse
 import base64
-import json
 import os
 from pathlib import Path
 import shutil
 import stat
-import subprocess
 import sys
 import tempfile
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tests.support.cli import cli as source_cli
 from tests.support.host import ROOT, released, require
 from tests.support.package_support import PLATFORMS, now
 from toolchain.inspection import feedback
@@ -67,20 +66,15 @@ def exercise(root, platform, jobs, result):
     refused = result["refused"] = {}
 
     def cli(*args, directory=normal, reject=None):
-        cmd = [sys.executable, "-B", "ifscape.py", *map(str, args), "--project", str(game),
-               "-p", platform, "--build-dir", str(directory), "--json"]
-        proc = subprocess.run(cmd, cwd=ROOT, env=env, capture_output=True, timeout=1800, encoding="utf-8")
-        require(len(proc.stdout.splitlines()) == 1, (cmd, proc.stdout[-2000:], proc.stderr[-1000:]))
-        reply = json.loads(proc.stdout)
+        reply = source_cli(
+            *args, "--project", game, "-p", platform, "--build-dir", directory, env=env, expected=1 if reject else 0
+        )
         if reject:
             label, code = reject
-            require(proc.returncode == 1 and reply["ok"] is False and reply["error"]["code"] == code,
-                    (label, cmd, reply))
+            require(reply["error"]["code"] == code, (label, args, reply))
             if args[0] == "feedback":
                 require(reply["error"]["reproduced"] is False, reply)
             refused[label] = code
-        else:
-            require(proc.returncode == 0 and reply["ok"] is True, (cmd, reply, proc.stderr[-1000:]))
         return reply
 
     def build(label, versions, directory=normal, clean=False):

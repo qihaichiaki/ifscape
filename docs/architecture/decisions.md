@@ -133,3 +133,11 @@ Studio 前端用本机 ES 模块，服务端复用 Python 和开发版 Web 玩�
 这一取舍借鉴 [Unity Entities 的创作数据转换](https://docs.unity3d.com/Packages/com.unity.entities@1.3/manual/baking-overview.html)和 [Unreal Engine 的目标平台资源处理](https://dev.epicgames.com/documentation/en-us/unreal-engine/cooking-content-in-unreal-engine)。代价是多了构建、映射和失效管理。小型数据已有合适格式时可直接加载。新格式用真实负载验证收益、增量更新和旧数据迁移。
 
 开发宿主与正式玩家共用游戏规则。纯开发观测按需启用，尽量从正式构建排除采集、遍历、参数组装、序列化与编辑元数据。发布验证要在真实普通包中进行。AI 可以由配置和组合深入到 Lua、专用制作工具、自定义着色器或 C++，保留作者扩展底层的能力。执行方法见[模块设计审查](../design/ai-development.md#module-review)。
+
+## 022 · 开发验证沿用已有测试入口
+
+游戏已有 JSON 回放、C++ 内核断言、Python 单测、真实玩家和 Studio 脚本，完整批次另依赖历史包与外置工程。保留每种检查的原始入口，统一从 [`python -B -m tests`](../development/testing.md#checks) 发现和调用日常检查。规则只维护模块与用例组的关系。单测按文件发现，未知路径回到全套单测，编译和浏览器任务由开发者显式选择。跨端状态比较复用已有报告校验，记录容差和实测最大差值。
+
+每个单测模块单独启动 Python，便于复用原脚本并隔离导入和进程状态。代价是多次启动解释器。临时设置还要单独指定游戏库，单设 `IFSCAPE_HOME` 仍会让工具查找源码旁的 `games/`。开发辅助代码留在测试目录，格式工具可选，游戏运行和工作包不依赖它们。
+
+位置保护共用[工具链中的检查](../../toolchain/workspace/locations.py)。用户切换游戏库后，旧库和外置工程没有完整清单。设置长期资料目录时只检查目标及其上级的工程标志，成本随路径深度增长，避免遍历其他工程。已保护的旧目录仍需按[恢复说明](../manual/locations.md)处理。

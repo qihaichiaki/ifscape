@@ -50,7 +50,8 @@ python ifscape.py studio open
 | 编写和验证玩法 | [Lua](docs/reference/lua.md) · [C++](docs/reference/cpp.md) · [命令行与回放](docs/reference/cli.md) |
 | 管理工程和存档 | [工程库](docs/manual/workspace.md) · [文件位置](docs/manual/locations.md) |
 | 阅读引擎源码 | [工程结构](docs/architecture/structure.md) · [系统架构](docs/architecture/overview.md) · [设计决策](docs/architecture/decisions.md) |
-| 参与引擎开发 | [工程约定](AGENTS.md) · [能力与缺口](docs/manual/capabilities.md) · [如何确定本轮目标](docs/design/vision.md#iteration) · [测试与复验](docs/development/testing.md) |
+| 参与引擎开发 | [工程约定](AGENTS.md) · [源码风格](docs/development/style.md) · [能力与缺口](docs/manual/capabilities.md) · [如何确定本轮目标](docs/design/vision.md#iteration) |
+| 验证引擎改动 | `python -B -m tests --list` 查看现有检查，`python -B -m tests --changed` 按改动选测。见[测试与复验](docs/development/testing.md#checks)。 |
 
 第三方代码、工具和字体的来源见[许可清单](licenses/README.md)。引擎、示例及其原创内容的对外许可由所有者决定。
 
