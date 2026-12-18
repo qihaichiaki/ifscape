@@ -29,6 +29,7 @@ from toolchain.build.package import sha256
 from toolchain.projects.project import Problem
 from apps.hub.package import copy_tree
 from scripts.evidence import require
+from tests.performance.sources import archive_inputs, select_inputs
 from toolchain.build.toolchain import SDK, SDK_VERSION
 
 
@@ -40,19 +41,13 @@ def prepare(work, revision):
     """Provision only new copies. Never use old installs, junctions or a shared build."""
     work = workspace.guard(work)
     require(not work.is_relative_to(ROOT), "Choose a new directory outside this checkout.")
-    revision = subprocess.check_output(
-        ["git", "rev-parse", "--verify", "--end-of-options", revision + "^{commit}"],
-        cwd=ROOT, text=True).strip()
-    require(re.fullmatch("[a-f0-9]{40}", revision), "Choose a local source commit.")
+    revision, paths = select_inputs(ROOT, revision, sdk=True)
     config = workspace.guard(SDK / ".emscripten").read_text(encoding="utf-8")
     require("EM_CONFIG" in config and not re.search(r"[A-Za-z]:[\\/]", config),
             "A relocatable local SDK is required.")
     work.mkdir()
     archive = work / "source.zip"
-    subprocess.run(["git", "archive", "--format=zip", "--output", str(archive), revision,
-                    "--", ".gitattributes", "ifscape.py", "CMakeLists.txt", "engine",
-                    "apps", "scripts", "toolchain", "third_party", "templates", "licenses", "tests/fixtures/probe.html"],
-                   cwd=ROOT, check=True)
+    archive_inputs(ROOT, revision, paths, archive)
     log(f"Copying the relocatable SDK {SDK_VERSION} without the Emscripten cache")
     shared = work / "sdk"
     skip = {"python": {"Scripts", "site-packages"}, "upstream": {"cache"}}
@@ -63,9 +58,13 @@ def prepare(work, revision):
     return {"revision": revision, "sourceZipSha256": sha256(archive), "emsdk": SDK_VERSION}
 
 
+def tools_dir(base):
+    return base / (".local/tools" if (base / "toolchain").is_dir() else ".tools")
+
+
 def layout(base):
     if base.name == "C":
-        bundled = base / ".local/tools" / SDK.name
+        bundled = tools_dir(base) / SDK.name
         return bundled, bundled / "upstream/emscripten/cache"
     return base.parent / "sdk", base / "cache"
 
@@ -75,7 +74,7 @@ def prepare_source(base):
     with zipfile.ZipFile(base.parent / "source.zip") as z:
         z.extractall(base)
     for part in ("PIL", "greenlet", "playwright", "pyee", "typing_extensions.py"):
-        copy_tree(TOOLS / "python" / part, base / ".local/tools/python" / part)
+        copy_tree(TOOLS / "python" / part, tools_dir(base) / "python" / part)
     sdk, cache = layout(base)
     if base.name == "C":
         copy_tree(base.parent / "sdk", sdk)

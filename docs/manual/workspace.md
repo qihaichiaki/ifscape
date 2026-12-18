@@ -82,10 +82,11 @@ $usage.issues
 
 ### Web SDK 隔离实验
 
-在备好工作包依赖、浏览器和本机 SDK 的 Windows 源码仓中，按[测试准备](../getting-started/source.md#scratch)设置 `$job` 与 `$reports`。准备短路径和数 GB 临时空间。工作目录须尚未创建。
+在备好工作包依赖、浏览器和本机 SDK 的 Windows 源码仓中，按[测试准备](../getting-started/source.md#scratch)设置 `$job` 与 `$reports`。为三份源码和 SDK 副本准备数 GB 临时空间。`--work` 必须指向仓库外尚未创建的短路径。可用 `--revision` 选择包含 `basic2d` 和 `3d` 模板的可信提交，脚本会按该提交的目录结构放置工具。
 
 ~~~powershell
-python tests/performance/sdk_shared.py --work "$job/sdk" --revision HEAD --jobs 2 --report "$reports/sdk-shared.json"
+$sdkWork = Join-Path ([Environment]::GetFolderPath('LocalApplicationData')) ("if-sdk-" + [guid]::NewGuid().ToString('N').Substring(0, 8))
+python -B tests/performance/sdk_shared.py --work "$sdkWork" --revision HEAD --jobs 2 --report "$reports/sdk-shared.json"
 ~~~
 
 实验脚本从同一 Git 提交提取三份源码。A 运行 2D Lua，B 和 C 运行相同的 3D C++ 示例。A、B 使用共享 SDK 副本和各自的 `EM_CACHE`、构建与临时目录，C 使用自带 SDK。先各自冷建、重建和回放，再改动 A 的 Lua。将临时 A 改名使旧路径不可用后，B 和 C 分别改动 C++ 并重建，用浏览器回放及 `compare --simulation` 对照。

@@ -15,12 +15,15 @@ import time
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.support.host import ROOT, require
+from tests.support.workspace import isolated_home
 from tests.performance import iteration_report
 from toolchain.build.package import inventory
 from toolchain.build.identity import fingerprint, identify
+from toolchain.workspace.locations import overlap
 from apps.studio.examples import copy_game
 from toolchain.projects.project import Project, VERSION, read_object, write_json
-from scripts.studio_evidence import CONTROL_CAPTURES, STEPS, check_controls, register_captures
+from scripts.evidence import LEGACY
+from scripts.studio_evidence import CONTROL_CAPTURES, DEV, PLAYERS_030, STEPS, TESTS, check_controls, register_captures
 
 
 def commands(args, revision):
@@ -118,22 +121,66 @@ def commands(args, revision):
     }
 
 
-def prepare(args, revision):
-    """Copy only the independent game's sources. Keep prior deliveries read-only."""
+def check_locations(args):
+    """Validate resolved paths even for --list, without creating a batch."""
     job, dest, reports = args.work, args.dest, args.reports
+    require(not overlap(job, ROOT) and not overlap(dest, ROOT), "Choose --work and --dest outside the repository")
+    # Existing batches may publish into a dedicated child such as <work>/dist.
+    reserved = ("games", "hosts", "build", "local", "temp", "logs", "batch.json")
+    require(
+        not job.is_relative_to(dest) and not any(dest.is_relative_to(job / name) for name in reserved),
+        "Keep --dest separate from the batch inputs, builds and test hosts",
+    )
+    require(not overlap(job, reports) and not overlap(dest, reports), "Keep --reports separate from --work and --dest")
+    require(
+        not overlap(reports, ROOT) or reports.is_relative_to(ROOT / ".local/reports/local"),
+        "Use --reports .local/reports/local/<batch> or a directory outside the repository",
+    )
     for target in (job, dest, reports):
         for source in (args.project, args.ash, args.ash_old, args.review, args.old, args.previous, args.studio_previous,
                        args.iteration, args.kit, ROOT/"dist", ROOT/".local/reviews"):
-            require(not source.is_relative_to(target) and not target.is_relative_to(source),
-                    f"Output overlaps an existing source or delivery: {target}")
-    require(not job.is_relative_to(ROOT) and not dest.is_relative_to(ROOT)
-            and not dest.is_relative_to(reports) and not reports.is_relative_to(dest)
-            and not reports.is_relative_to(job) and not job.is_relative_to(reports),
-            "Choose a separate work location outside the repository and a distinct report directory")
-    require(not reports.is_relative_to(ROOT) or reports.is_relative_to(ROOT/".local/reports/local"),
-            "Use .local/reports/local for a new test batch")
+            require(not overlap(source, target), f"Output overlaps an existing source or delivery: {target}")
+
+
+def check_inputs(args, sources):
+    """Catch missing inputs up front. Each consumer still verifies the original bytes."""
+    files = [folder / "game.json" for folder in sources.values()]
+    files.extend(
+        (
+            args.kit,
+            args.review / "lumen/results.json",
+            args.review / "release/tide-double.json",
+            args.review / "release/vale-double.json",
+            args.iteration / "comparison.json",
+            args.old / "Ifscape-v0.1.1-Review.zip",
+            args.previous / "Ifscape-v0.2.0-Review.zip",
+            args.previous / "Ifscape-v0.2.0-Source.zip",
+            args.studio_previous / "SHA256SUMS.txt",
+        )
+    )
+    for name in ("replayed.json", "native-input.json", "visual.json"):
+        files.append(args.review / "lumen" / name)
+    # Use the same original player sets as the upgrade and recording checks.
+    components = [f"Ifscape-v0.3.0-{kind}" for kind in ("Source", "Studio", "Review")]
+    for directory, stems in (
+        (args.old, LEGACY["0.1.1"]),
+        (args.previous, TESTS | DEV),
+        (args.studio_previous, (*PLAYERS_030, *components)),
+    ):
+        for stem in sorted(stems):
+            files.extend(directory / (stem + suffix) for suffix in (".zip", ".manifest.json"))
+    missing = [str(path) for path in files if not path.is_file()]
+    require(not missing, "Missing release inputs:\n" + "\n".join(missing))
+
+
+def prepare(args, revision, *, check_only=False, full=True):
+    """Copy only the independent game's sources. Keep prior deliveries read-only."""
+    check_locations(args)
+    job, dest, reports = args.work, args.dest, args.reports
     sources = {"ash": args.ash, "ashold": args.ash_old, "lumenrelay": args.project,
                **{name: ROOT / "examples"/name for name in ("skyway", "tidal", "tide", "vale")}}
+    if full:
+        check_inputs(args, sources)
     record = {"previous": str(args.previous), "studioPrevious": str(args.studio_previous),
               "ash": str(args.ash), "ashOld": str(args.ash_old), "revision": revision,
               "dist": str(dest), "reports": str(reports), "jobs": args.jobs,
@@ -146,8 +193,8 @@ def prepare(args, revision):
     else:
         require(all(not p.exists() or p.is_dir() and not any(p.iterdir()) for p in (job, dest, reports)),
                 "Use empty initial locations")
-        for p in (*sources.values(), args.old, args.previous, args.studio_previous, args.review, args.iteration):
-            require(p.is_dir(), f"Missing input: {p}")
+        for path in (*sources.values(), args.old, args.previous, args.studio_previous, args.review, args.iteration):
+            require(path.is_dir(), f"Missing input: {path}")
         require(args.kit.is_file(), f"Missing shared DevKit: {args.kit}")
         before = inventory(args.iteration)
         needed = {"comparison.json", "ITERATION.md", "daily.json", "before/small.json", "before/scale.json",
@@ -157,6 +204,8 @@ def prepare(args, revision):
                                                  iteration_report.read(args.iteration/"after"),
                                                  read_object(args.iteration/"daily.json"))
         require(summary == read_object(args.iteration/"comparison.json"), "Recreate the v0.1.2 comparison")
+        if check_only:
+            return
         for key, source in sources.items():
             copy_game(source, job/"games"/key, documents=True)
         shutil.copytree(args.iteration, reports/"iteration")
@@ -184,7 +233,9 @@ def main():
     parser.add_argument("--desktop", action="store_true", help="Also test real multi-display windows in Studio")
     parser.add_argument("--start", default="build")
     parser.add_argument("--end", default="verify")
-    parser.add_argument("--list", action="store_true", help="print the ordered commands without running them")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--list", action="store_true", help="check directory layout and print ordered commands")
+    mode.add_argument("--check", action="store_true", help="check batch paths and required inputs without writing")
     args = parser.parse_args()
     for key, path in vars(args).items():
         if isinstance(path, Path):
@@ -198,23 +249,40 @@ def main():
         parser.error("Choose --start and --end in order from " + " ".join(names))
     selected = names[names.index(args.start):names.index(args.end)+1]
     if args.list:
+        check_locations(args)
         for name in selected:
             print(name, subprocess.list2cmdline([sys.executable, "-B", *map(str, steps[name])]))
         return
+    if args.check:
+        prepare(args, revision, check_only=True)
+        print("Batch paths and input locations checked. Package integrity is verified during the run.")
+        return
+
     def check_source():
         require(subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip() == revision
                 and not subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT),
                 "Use a clean checkout and the same revision throughout the batch")
 
     check_source()
-    original = prepare(args, revision)
+    original = prepare(args, revision, full=selected == names)
     logs = args.work/"logs"
     logs.mkdir(exist_ok=True)
     scratch = args.work/"temp"
     scratch.mkdir(exist_ok=True)
-    (args.work/"local").mkdir(exist_ok=True)
-    env = dict(os.environ, IFSCAPE_HOME=str(args.work/"local"), TEMP=str(scratch), TMP=str(scratch), TMPDIR=str(scratch),
-               PYTHONUTF8="1", PYTHONUNBUFFERED="1", PYTHONDONTWRITEBYTECODE="1")
+    home = args.work / "local"
+    if not home.exists() or not any(home.iterdir()):
+        isolated_home(home)
+    env = dict(
+        os.environ,
+        IFSCAPE_HOME=str(home),
+        TEMP=str(scratch),
+        TMP=str(scratch),
+        TMPDIR=str(scratch),
+        PYTHONUTF8="1",
+        PYTHONUNBUFFERED="1",
+        PYTHONDONTWRITEBYTECODE="1",
+    )
+    env.pop("IFSCAPE_HUB_CONFIG", None)
     for name in selected:
         start = time.perf_counter()
         log = logs / f"{name}-{time.time_ns()}.log"
@@ -239,4 +307,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except (AssertionError, OSError, ValueError) as error:
+        sys.exit(str(error))

@@ -19,12 +19,13 @@ import zipfile
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from apps.hub.package import copy_tree
+from tests.performance.sources import archive_inputs, select_inputs
 from tests.support.host import ROOT, require, released
 from toolchain.paths import TOOLS
 from toolchain.projects.project import read_object, scratch_dir, write_json
 from toolchain.build.toolchain import SDK, environment
 
-INPUTS = ("ifscape.py", "CMakeLists.txt", "templates/2d", "engine", "apps", "toolchain", "scripts", "third_party", "licenses")
 PHASES = ("clean", "unchanged", "game", "public", "json", "asset")
 
 
@@ -73,21 +74,15 @@ def digest(folder):
 
 def save_inputs(ref, root):
     source = root / "inputs"
-    if ref:
+    ref, paths = select_inputs(ROOT, ref)
+    if ref is not None:
         zip_path = root / "engine.zip"
-        ref = subprocess.check_output(["git", "rev-parse", "--verify", ref + "^{commit}"], cwd=ROOT, text=True).strip()
-        subprocess.run(["git", "archive", "--format=zip", "--output", zip_path, ref, "--", *INPUTS],
-                       check=True, cwd=ROOT)
+        archive_inputs(ROOT, ref, paths, zip_path)
         with zipfile.ZipFile(zip_path) as archive:
             archive.extractall(source)
     else:
-        for name in INPUTS:
-            path = ROOT / name
-            if path.is_dir():
-                shutil.copytree(path, source / name, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-            else:
-                (source / name).parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(path, source / name)
+        for name in paths:
+            copy_tree(ROOT / name, source / name, skip={".local", ".tools", ".deps"})
     return source, {"ref": ref or "workspace", "treeSha256": digest(source)}
 
 
@@ -111,13 +106,17 @@ def generate(source, root, count):
     original = cpp.read_text(encoding="utf-8")
     extra_value = "::part_0()" if extra else "0"
     marker = 'ctx.state["score"] = 0;'
-    require(marker in original, "2d template has changed")
-    cpp.write_text(("int part_0();\n" if extra else "") + original.replace(marker, marker +
-                   '\n        ctx.state["gameProbe"] = 0 + ' + extra_value + ';' +
-                   '\n        ctx.state["headerProbe"] = probe;'), encoding="utf-8")
+    require(original.count(marker) == 1, "2d template has changed")
+    preamble = "int part_0();\n" if extra else ""
+    probes = (
+        f"{marker}\n"
+        f'        ctx.state["gameProbe"] = 0 + {extra_value};\n'
+        '        ctx.state["headerProbe"] = ::ifscape_iteration::headerProbe;'
+    )
+    cpp.write_text(preamble + original.replace(marker, probes), encoding="utf-8")
     public = source / "engine/include/ifscape/ifscape.hpp"
     with public.open("a", encoding="utf-8") as stream:
-        stream.write("\nnamespace ifscape { inline constexpr int probe = 0; }\n")
+        stream.write("\nnamespace ifscape_iteration { inline constexpr int headerProbe = 0; }\n")
     return game, cpp, public
 
 
@@ -127,6 +126,15 @@ def outputs(folder):
         return {}
     return {cols[3]: cols[2] for line in path.read_text(encoding="utf-8", errors="replace").splitlines()
             if len(cols := line.split("\t")) == 5}
+
+
+def build_outputs(build, daily):
+    log = outputs(build)
+    if daily:
+        # Both layouts place .engine beside the game's workspace under the actual build root.
+        shared = outputs(build.parents[1] / ".engine" / build.name)
+        log.update({"sdk/" + name: stamp for name, stamp in shared.items()})
+    return log
 
 
 def cycle(engine, target, count, args, trial):
@@ -147,6 +155,7 @@ def cycle(engine, target, count, args, trial):
                                             {"op": "advance", "frames": 10}]})
     expected = [0, 0, 360]
     last_pixels = None
+    previous = {}
     job = {"inputSha256": digest(game), "sources": count, "assetFiles": 2 + (count*4 if count > 1 else 0),
            "projectBytes": sum(p.stat().st_size for p in game.rglob("*") if p.is_file()), "cases": {}}
     for phase in PHASES:
@@ -159,7 +168,7 @@ def cycle(engine, target, count, args, trial):
                 cpp.write_bytes(cpp.read_bytes().replace(b'gameProbe"] = 0', b'gameProbe"] = 1'))
         elif phase == "public":
             expected[1] = 1
-            public.write_bytes(public.read_bytes().replace(b"int probe = 0", b"int probe = 1"))
+            public.write_bytes(public.read_bytes().replace(b"int headerProbe = 0", b"int headerProbe = 1"))
         elif phase == "json":
             expected[2] = 420
             obj = read_object(game / "game.json")
@@ -184,12 +193,8 @@ def cycle(engine, target, count, args, trial):
         if last_pixels:
             require((last_pixels != pixels) == (phase in ("asset", "json")), f"Unexpected picture for {phase}")
         last_pixels = pixels
-        build = Path(result["buildDir"])
-        log = outputs(build)
-        if args.daily:
-            shared = outputs(engine / ".local/build/.engine" / target)
-            log.update({"sdk/" + k: v for k, v in shared.items()})
-        changes = [name for name, stamp in log.items() if previous.get(name) != stamp] if phase != "clean" else list(log)
+        log = build_outputs(Path(result["buildDir"]), args.daily)
+        changes = [name for name, stamp in log.items() if previous.get(name) != stamp]
         previous = log
         job["cases"][phase] = {
             "buildMs": ms, "peakCommitBytes": peak, "untilRenderedMs": total, "renderCommandMs": show_ms,
