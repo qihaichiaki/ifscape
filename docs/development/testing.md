@@ -10,6 +10,7 @@
 
 ```powershell
 python -B -m tests --find audio
+python -B -m tests --find feathers
 python -B -m tests --list --for toolchain/workspace/locations.py
 python -B -m tests --changed
 python -B -m tests cli.locations studio.active_paths --json
@@ -24,7 +25,7 @@ python -B -m tests
 | 指定范围 | 直接传一个或多个 ID。也可以传 `cli`、`studio`、`integration`、`e2e`、`performance` 选择该目录的 Python 单测。`unit` 或省略所有参数运行全套单测。 |
 | 交给 Agent | `--json` 输出一个 JSON 文档。看 `ok`、`checks`、`skipped`、`unmatched` 和 `suggested`。路径规则给出起点，跨模块调用、用户体验与漏测风险仍需开发者判断。 |
 
-在只有源码、尚未安装可选 Studio 的副本里，`--list` 和路径建议会省略依赖 Studio 的任务。直接指定这些 ID 会提示安装 Studio。`--find` 仍能找到源码中保留的专项脚本和辅助工具。
+在移除可选 Studio 的源码副本里，`--list` 和路径建议会省略依赖 Studio 的任务。直接指定这些 ID 会提示安装 Studio。`--find` 仍能找到源码中保留的专项脚本和辅助工具。`tooling` 要求全部 CLI 用例执行，包括 Studio 的打包测试。请在原始源码树中运行，安装独立 Studio 组件后可用 `cli` 检查可执行的用例。
 
 **需要编译、浏览器或额外工具的项目按 ID 显式运行。** 按路径选出的 `suggested` 仅列为建议。先按[源码入门](../getting-started/source.md)准备依赖。`python` 单测包含使用 Pillow、NumPy 等库的用例，无需 C++ 编译器。`python+art` 还会重建示例资源。`windows` 和 `web` 分别使用本机编译与 Web 工具链，`both` 同时需要两端。Web 检查要有可用浏览器。`git+lint` 见[源码风格](style.md)。`--jobs` 控制每次构建的并发数。
 
@@ -35,7 +36,8 @@ python -B -m tests audio_balance music_fades audio_changes --jobs 4
 python -B -m tests locations navigation shortcuts
 ```
 
-- `replay.tide`、`replay.vale`、`replay.skyway`、`replay.tidal`、`replay.platformer` 和 `replay.platform2d` 调用原 CLI 在两端运行各自的 `tests/*.json`。在 `parity.json` 核对断言、资源释放、快照和末态。前两款沿用[双端验收](../../tests/integration/acceptance.py)的模拟数值绝对容差 0.0001，记录最大偏差和字段路径。其他四项用零容差。断言记录须一致。视觉子目录、听感与真实时序另验。
+- 对 `examples/`、`templates/`、`tests/fixtures/` 下有 `game.json` 和 `tests/*.json` 的工程，按目录名自动生成 `replay.<目录名>`，不扫描个人游戏库。检索与单测发现会跳过重定向文件，工程目录和测试目录也会跳过联接。例如 `--find feathers` 能找到现成的 `examples/vale/tests/feathers.json`，运行 `python -B -m tests replay.vale` 会验证它所在的整套回放。只跑某一条见下文的[游戏测试](#改一个游戏时)。
+- 双端回放调用原 CLI，在 `parity.json` 核对断言、资源释放、快照和末态。`replay.tide` 和 `replay.vale` 沿用[双端验收](../../tests/integration/acceptance.py)的模拟数值绝对容差 0.0001，记录最大偏差和字段路径。其他套件用零容差。断言记录须一致。视觉子目录、压力脚本、听感与真实时序另验。
 - 结果在 `.local/reports/check-*/summary.json`，每项保留独立日志，失败时另含末尾诊断。一次失败不会掩盖后续项目。退出码 0 表示所选检查通过，1 表示检查失败或全未执行，2 表示参数或启动错误。总测试数和跳过数只统计单测。发生跳过时看具体原因。
 - 每轮使用独立设置、游戏库与临时文件，子进程不继承个人 `IFSCAPE_HUB_CONFIG`。成功后清理本轮临时目录，失败或传 `--keep` 时保留并返回 `work`。耗时对照、完整发行与需要原始资料的检查仍按各自的流程执行。
 

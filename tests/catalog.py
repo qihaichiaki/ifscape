@@ -6,6 +6,8 @@ from pathlib import Path
 import re
 
 from toolchain.paths import ROOT
+from toolchain.workspace.locations import linked
+from toolchain.workspace.workspace import redirected
 
 
 @dataclass(frozen=True)
@@ -20,14 +22,30 @@ class Check:
         return self.needs == "python"
 
 
-REPLAYS = (
-    "examples/tide",
-    "examples/vale",
-    "examples/skyway",
-    "examples/tidal",
-    "templates/platformer",
-    "tests/fixtures/platform2d",
-)
+def source_file(path):
+    return path.is_file() and path.resolve() == path and not redirected(path.lstat())
+
+
+def bundled_tests():
+    # Do not follow a junction from a sample into somebody's private game library.
+    for base in ("examples", "templates", "tests/fixtures"):
+        root = ROOT / base
+        if root.resolve() != root:
+            continue
+        for project in sorted(root.glob("*")):
+            if linked(project) or not project.is_dir():
+                continue
+            folder = project / "tests"
+            if not linked(folder) and folder.is_dir():
+                yield folder
+
+
+# Match the CLI's default test suite. Nested visual scripts have different drivers.
+REPLAYS = {
+    folder.parent.relative_to(ROOT).as_posix(): "replay." + folder.parent.name
+    for folder in bundled_tests()
+    if source_file(folder.parent / "game.json") and any(map(source_file, folder.glob("*.json")))
+}
 
 
 # Source archives can be used before installing the independent Studio component.
@@ -47,7 +65,10 @@ STUDIO_CHECKS = {
 
 
 def unavailable(name):
-    return not STUDIO and name.partition(".")[0] in STUDIO_CHECKS
+    if not STUDIO and name.partition(".")[0] in STUDIO_CHECKS:
+        return "the optional Studio component"
+    if name == "tooling" and (ROOT / "Studio.json").is_file():
+        return "the original Source tree with its Studio sources"
 
 
 def checks(work: Path, reports: Path, jobs: int, base="HEAD"):
@@ -60,6 +81,8 @@ def all_checks(work, reports, jobs, base):
     # Keep discovery side-effect free, including on a machine without optional packages.
     for pattern in ("tests/*/test_*.py", "apps/studio/tests/test_*.py"):
         for file in sorted(ROOT.glob(pattern)):
+            if not source_file(file):
+                continue
             group = "studio" if file.parent.name == "tests" else file.parent.name
             name = group + "." + file.stem.removeprefix("test_")
             yield Check(name, file.relative_to(ROOT).as_posix())
@@ -68,8 +91,7 @@ def all_checks(work, reports, jobs, base):
     yield Check("style", "tests/style.py", "git+lint", ("--base", base))
     yield Check("tooling", "tests/integration/tooling.py", "python+art", ("--reports", reports / "tooling"))
     yield Check("core", "ifscape.py", "windows", ("build", "examples/tide", "--tests", "--json", *parallel))
-    for project in REPLAYS:
-        name = "replay." + Path(project).name
+    for project, name in REPLAYS.items():
         # Follow integration/acceptance.py for the original two cross-platform games.
         tolerance = ("--tolerance", "0.0001") if project in ("examples/tide", "examples/vale") else ()
         args = (project, "--reports", reports / name, *parallel, *tolerance)
@@ -121,14 +143,22 @@ def find(catalog, query):
     sources = {"engine/tests/core_tests.cpp": ["core"]}
     for check in catalog.values():
         sources.setdefault(check.source, []).append(check.name)
+    for folder in bundled_tests():
+        suite = REPLAYS.get(folder.parent.relative_to(ROOT).as_posix())
+        for path in folder.rglob("*"):
+            if path.suffix in (".py", ".json"):
+                default_case = path.parent == folder and path.suffix == ".json"
+                sources[path.relative_to(ROOT).as_posix()] = [suite] if default_case and suite else []
     for pattern in (
+        "tests/*.py",
         "tests/*/*.py",
+        "tests/*/*.ps1",
+        "tests/fixtures/*.cpp",
+        "tests/fixtures/*.html",
+        "tests/fixtures/*/src/*.cpp",
         "apps/studio/tests/*.py",
         "scripts/test_probe.py",
         "engine/tests/*.cpp",
-        "examples/*/tests/**/*.json",
-        "templates/*/tests/**/*.json",
-        "tests/fixtures/*/tests/**/*.json",
     ):
         for path in ROOT.glob(pattern):
             sources.setdefault(path.relative_to(ROOT).as_posix(), [])
@@ -136,6 +166,9 @@ def find(catalog, query):
     query = query.casefold()
     for source, names in sorted(sources.items()):
         path = ROOT / source
+        if not source_file(path):
+            # Keep the rest searchable during moves. integration.checks flags stale entries.
+            continue
         about, cases = "", []
         if path.suffix == ".py":
             try:
@@ -233,8 +266,8 @@ def select(catalog, names=(), files=()):
         groups.setdefault(name.split(".")[0], set()).add(name)
 
     def expand(name):
-        if unavailable(name):
-            raise ValueError(f"Check {name!r} requires the optional Studio component")
+        if reason := unavailable(name):
+            raise ValueError(f"Check {name!r} requires {reason}")
         if name in groups:
             return groups[name]
         if name not in catalog:
@@ -255,9 +288,9 @@ def select(catalog, names=(), files=()):
                     for name in targets.split():
                         if not unavailable(name):
                             matches.update(expand(name))
-            for project in REPLAYS:
+            for project, name in REPLAYS.items():
                 if path == project or path.startswith(project + "/"):
-                    matches.add("replay." + Path(project).name)
+                    matches.add(name)
             if not matches:
                 unmatched.append(path)
             selected.update(matches & groups["unit"])

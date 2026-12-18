@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from tests.__main__ import execute
-from tests.catalog import AREAS, STUDIO, Check, checks, select
+from tests.catalog import AREAS, STUDIO, Check, bundled_tests, checks, find, select
 from tests.style import owned, spans
 from tests.support.git import changed, git
 from toolchain.projects.project import ROOT, read_object, scratch_dir
@@ -53,6 +53,7 @@ class DeveloperChecks(unittest.TestCase):
     def test_source_without_studio_keeps_cli_checks_and_omits_studio_suggestions(self):
         with patch("tests.catalog.STUDIO", False):
             catalog = {check.name: check for check in checks(Path("work"), Path("reports"), 2)}
+            self.assertFalse(any(check.source.startswith("apps/studio/") for check in catalog.values()))
             for name in ("locations", "studio.active_paths", "audio_balance", "tooling"):
                 self.assertNotIn(name, catalog)
                 with self.assertRaisesRegex(ValueError, "Studio"):
@@ -83,12 +84,42 @@ class DeveloperChecks(unittest.TestCase):
         self.assertNotIn("report", plan)
         hits = self.command("--find", "SWITCHING_LIBRARIES")["matches"]
         self.assertTrue(any("cli.locations" in hit["checks"] and hit["cases"] for hit in hits))
-        self.assertIn(
-            "examples/vale/tests/feathers.json",
-            {hit["source"] for hit in self.command("--find", "feathers")["matches"]},
-        )
+        hits = {hit["source"]: hit["checks"] for hit in self.command("--find", "vale/tests/")["matches"]}
+        self.assertEqual(hits["examples/vale/tests/feathers.json"], ["replay.vale"])
+        self.assertEqual(hits["examples/vale/tests/visual/album.json"], [])
+        self.assertEqual(hits["examples/vale/tests/stress.py"], [])
         self.assertFalse(self.command("no-such-task", status=2)["ok"])
         self.assertFalse(self.command("--jobs", "0", status=2)["ok"])
+
+    def test_replay_checks_cover_bundled_suites_without_scanning_personal_games(self):
+        names = {name for name in self.catalog if name.startswith("replay.")}
+        self.assertLessEqual({"replay.tide", "replay.lua", "replay.basic3d", "replay.runtime"}, names)
+        for name in names:
+            project = Path(self.catalog[name].args[0])
+            self.assertIn(project.parent.as_posix(), {"examples", "templates", "tests/fixtures"})
+            self.assertEqual(name, "replay." + project.name)
+        plan = self.command("--list", "--for", "templates/basic3d/tests/initial.json")
+        self.assertIn("replay.basic3d", plan["suggested"])
+
+    @unittest.skipUnless(os.name == "nt", "Windows directory junctions")
+    def test_discovery_ignores_linked_games_and_tests(self):
+        import _winapi
+
+        with tempfile.TemporaryDirectory(dir=scratch_dir()) as temp:
+            root = Path(temp)
+            game = root / "games/private"
+            (game / "tests").mkdir(parents=True)
+            (game / "game.json").write_bytes(b"{}")
+            (game / "tests/private.json").write_bytes(b"{}")
+            (game / "tests/test_private.py").write_bytes(b'"""Private specimen"""')
+            with patch("tests.catalog.ROOT", root):
+                for link in ("examples/alias", "templates/copy/tests", "tests/linked"):
+                    path = root / link
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    _winapi.CreateJunction(str(game if link == "examples/alias" else game / "tests"), str(path))
+                self.assertFalse(list(bundled_tests()))
+                self.assertFalse(list(find({}, "private")))
+                self.assertFalse(any(item.unit for item in checks(root, root, 1)))
 
     def test_child_ignores_personal_settings_and_reports_empty_or_broken_tests(self):
         with tempfile.TemporaryDirectory(dir=scratch_dir()) as folder:
