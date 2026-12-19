@@ -41,11 +41,12 @@ fs::path pathFromUtf8(std::string_view value) {
     std::u8string text(value.begin(),value.end());
     return fs::path(text);
 }
-Bytes readBytes(const fs::path& path) {
+Bytes readBytes(const fs::path& path, size_t byteLimit) {
     std::ifstream input(path,std::ios::binary|std::ios::ate);
     if (!input) throw std::runtime_error("cannot open " + utf8(path));
     const auto size = input.tellg();
-    if (size<0 || size>std::streamoff(512*1024*1024)) throw std::runtime_error("invalid asset size: "+utf8(path));
+    if (size < 0 || size > std::streamoff(std::min(byteLimit, maxAssetBytes)))
+        throw std::runtime_error("invalid asset size: " + utf8(path));
     Bytes result(static_cast<size_t>(size));
     input.seekg(0);
     if (size && !input.read(reinterpret_cast<char*>(result.data()),size))
@@ -97,11 +98,16 @@ void Assets::clear() {
 }
 uint64_t Assets::liveBytes() { return totalBytes; }
 uint64_t Assets::liveFiles() { return totalFiles; }
-const Bytes& Assets::bytes(const std::string& name) {
+const Bytes& Assets::bytes(const std::string& name, size_t byteLimit) {
     if (tracking_) tracking_->insert(name);
     const auto found = cache_.find(name);
-    if (found!=cache_.end()) { ++hits_; return found->second; }
-    auto data = readBytes(paths_.resolve(name,assetExtension(name)==".lua"));
+    if (found != cache_.end()) {
+        if (found->second.size() > byteLimit)
+            throw std::runtime_error("invalid asset size: " + name);
+        ++hits_;
+        return found->second;
+    }
+    auto data = readBytes(paths_.resolve(name, assetExtension(name) == ".lua"), byteLimit);
     const auto& value = cache_.emplace(name,std::move(data)).first->second;
     size_ += value.size(); totalBytes += value.size(); ++totalFiles;
     return value;

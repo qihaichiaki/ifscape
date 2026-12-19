@@ -62,6 +62,8 @@ target_include_directories(ifscape_core SYSTEM PUBLIC "${third_party}/glm" "${th
 target_compile_features(ifscape_core PUBLIC cxx_std_20)
 target_link_libraries(ifscape_core PRIVATE box2d reactphysics3d ifscape_audio ifscape_lua ifscape_codecs)
 
+include(src/navigation/Navigation.cmake)
+
 add_library(ifscape_render STATIC
   src/rendering/canvas.cpp
   src/rendering/clouds.cpp
@@ -91,7 +93,7 @@ if(MSVC)
 endif()
 
 if(IFSCAPE_EXPORT_ENGINE)
-  set(public_targets ifscape_core ifscape_render ifscape_platform ifscape_audio ifscape_codecs ifscape_lua box2d reactphysics3d)
+  set(public_targets ifscape_navigation ifscape_core ifscape_render ifscape_platform ifscape_audio ifscape_codecs ifscape_lua box2d reactphysics3d)
   if(NOT EMSCRIPTEN)
     list(APPEND public_targets glad glfw)
   endif()

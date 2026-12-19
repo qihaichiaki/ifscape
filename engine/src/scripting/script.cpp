@@ -1,6 +1,7 @@
 #include "script.hpp"
 #include "script2d.hpp"
 #include "script3d.hpp"
+#include "navigation.hpp"
 #include <ifscape/sequence3d.hpp>
 #include "core/hash.hpp"
 #include "scene/components.hpp"
@@ -174,6 +175,7 @@ int traceback(lua_State* L) {
 struct Script::Impl {
     Assets& data;
     script3d::Paths paths;
+    script3d::Navigation navigation;
     std::map<std::string,Sequence3D> sequences;
     size_t sequenceKeys=0;
     std::string entry, folder;
@@ -782,6 +784,35 @@ struct Script::Impl {
         }
 
         if (drawing) throw std::runtime_error("ctx." + std::string(op) + " is unavailable in draw");
+        if (op == "navBake3D")
+            return result(navigation.bake(str(1), c.world, optionalData(2), optionalData(3, Json::array()),
+                                          optionalData(4, nullptr)));
+        if (op == "navLoad3D") {
+            if (lua_type(L, 2) == LUA_TSTRING)
+                return result(navigation.loadAsset(str(1), data, resource(2, "assets/", {".json"})));
+            return result(navigation.load(str(1), json(2)));
+        }
+        if (op == "navSave3D")
+            return result(navigation.map(str(1)).save());
+        if (op == "navInspect3D")
+            return result(navigation.map(str(1)).inspect());
+        if (op == "navNearest3D")
+            return nullable(navigation.nearest(str(1), json(2), scalar(3, .7f), scalar(4, .65f)));
+        if (op == "navPath3D")
+            return result(navigation.path(str(1), json(2), json(3)));
+        if (op == "navBlock3D")
+            return result(navigation.block(str(1), str(2), optionalData(3, nullptr)));
+        if (op == "navLink3D") {
+            auto& map = navigation.map(str(1));
+            check(lua_isboolean(L, 3), "expected a link state");
+            map.enable(str(2), flag(3));
+            return result(map.revision());
+        }
+        if (op == "navSteer3D")
+            return result(
+                navigation.steer(str(1), str(2), json(3), json(4), optionalData(5), optionalData(6, Json::array())));
+        if (op == "navReset3D")
+            return boolean(navigation.reset(str(1), str(2)));
         if (op=="sequence3D") {
             const auto name=str(1);
             check(!name.empty() && name.size()<=256,"expected a sequence name of 1..256 bytes");
@@ -894,19 +925,22 @@ struct Script::Impl {
         if (methods == LUA_NOREF) {
             lua_newtable(L);
             lua_newtable(L);
-            for (auto name : {"held", "pressed", "released", "gamepad", "clicked", "mouseHeld", "mousePressed",
-                              "mouseReleased", "drag", "touching", "entity", "project", "worldToScreen",
-                              "screenToWorld", "array", "image", "rect", "text", "random", "set", "create",
-                              "line", "arc", "gradient", "menu",
-                              "destroy", "reset", "scene", "post", "save", "load", "readJson", "play", "playOnce",
-                              "actions", "move2D", "platformer", "clip", "follow2D", "sprite",
-                              "camera3D", "environment", "ocean", "light3D", "probe3D", "material3D", "cameraRay", "raycast",
-                              "sweep3D", "sweepAll3D", "overlap3D", "character3D", "cameraBoom",
-                              "path3D", "along3D", "nearest3D", "look3D", "animate", "socket",
-                              "sequence3D", "sample3D", "waterAt",
-                              "trail", "emit", "freeze",
-                              "region", "glow", "light2D", "music", "stopMusic", "spatial", "loop", "stopLoop",
-                              "volume", "spatialLoop", "log", "warn"}) {
+            for (auto name :
+                 {"held",          "pressed",       "released",     "gamepad",      "clicked",    "mouseHeld",
+                  "mousePressed",  "mouseReleased", "drag",         "touching",     "entity",     "project",
+                  "worldToScreen", "screenToWorld", "array",        "image",        "rect",       "text",
+                  "random",        "set",           "create",       "line",         "arc",        "gradient",
+                  "menu",          "destroy",       "reset",        "scene",        "post",       "save",
+                  "load",          "readJson",      "play",         "playOnce",     "actions",    "move2D",
+                  "platformer",    "clip",          "follow2D",     "sprite",       "camera3D",   "environment",
+                  "ocean",         "light3D",       "probe3D",      "material3D",   "cameraRay",  "raycast",
+                  "sweep3D",       "sweepAll3D",    "overlap3D",    "character3D",  "cameraBoom", "path3D",
+                  "along3D",       "nearest3D",     "look3D",       "animate",      "socket",     "navBake3D",
+                  "navLoad3D",     "navSave3D",     "navInspect3D", "navNearest3D", "navPath3D",  "navBlock3D",
+                  "navLink3D",     "navSteer3D",    "navReset3D",   "sequence3D",   "sample3D",   "waterAt",
+                  "trail",         "emit",          "freeze",       "region",       "glow",       "light2D",
+                  "music",         "stopMusic",     "spatial",      "loop",         "stopLoop",   "volume",
+                  "spatialLoop",   "log",           "warn"}) {
                 lua_pushstring(L, name);
                 lua_pushcclosure(L, guarded<&Impl::api>, 1);
                 lua_setfield(L, -2, name);

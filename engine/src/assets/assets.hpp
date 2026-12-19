@@ -7,11 +7,12 @@
 namespace ifscape {
 namespace fs = std::filesystem;
 using Bytes = std::vector<uint8_t>;
+inline constexpr size_t maxAssetBytes = 512 * 1024 * 1024;
 
 std::string utf8(const fs::path& path);
 std::string assetExtension(std::string_view path);
 fs::path pathFromUtf8(std::string_view value);
-Bytes readBytes(const fs::path& path);
+Bytes readBytes(const fs::path& path, size_t byteLimit = maxAssetBytes);
 Json readJsonFile(const fs::path& path);
 void writeBytes(const fs::path& path,std::span<const uint8_t> bytes);
 void writeJsonFile(const fs::path& path,const Json& value);
@@ -33,7 +34,7 @@ public:
     ~Assets();
     Assets(const Assets&) = delete;
     Assets& operator=(const Assets&) = delete;
-    const Bytes& bytes(const std::string& name);
+    const Bytes& bytes(const std::string& name, size_t byteLimit = maxAssetBytes);
     std::string text(const std::string& name);
     Json json(const std::string& name);
     Json stats(const Assets* data=nullptr) const;
