@@ -1,6 +1,7 @@
 #include "panel.hpp"
 #include "core/hash.hpp"
 #include "runtime/runtime.hpp"
+#include "runtime/gamepads.hpp"
 
 #include <algorithm>
 #include <array>
@@ -94,6 +95,8 @@ void validateTrace(const Json& doc) {
         } else if (name=="key") {
             require(step.at("key").is_string() && step.at("key").get_ref<const std::string&>().size()<=64 &&
                     step.at("down").is_boolean());
+        } else if (name=="pad") {
+            Gamepads::validate(step);
         } else if (name=="mouse") {
             require(std::isfinite(step.at("x").get<float>()) && std::isfinite(step.at("y").get<float>()));
             if (step.contains("button")) require(step.at("button").is_string() && step.at("down").is_boolean());

@@ -1,4 +1,5 @@
 #include "paced_replay.hpp"
+#include "runtime/gamepads.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -160,6 +161,8 @@ void Runtime::apply(const Json& step,Json& report,const fs::path& output,StepTra
         c.quit();
     } else if (op=="key") {
         c.input.key(step.at("key").get<std::string>(),step.at("down"));
+    } else if (op=="pad") {
+        Gamepads::replay(c.input,step);
     } else if (op=="clear") {
         c.input.clear();
     } else if (op=="mouse") {

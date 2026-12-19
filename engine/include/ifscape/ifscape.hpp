@@ -3,6 +3,7 @@
 // Ifscape 0.5 · public game API. Optional 2D controls: <ifscape/platform2d.hpp>.
 #include <glm/glm.hpp>
 #include <nlohmann/json.hpp>
+#include <array>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -154,9 +155,23 @@ private:
 struct Action {
     bool held{}, pressed{}, released{}, cancelled{};
 };
+struct Gamepad {
+    bool connected{};
+    Vec2 left{0}, right{0}; // unit disks, positive right and down
+    float lt{}, rt{};      // triggers in [0,1]
+    bool operator==(const Gamepad&) const = default;
+    Json toJson() const;
+private:
+    friend class Gamepads;
+    uint32_t buttons_{};
+};
 class Input {
 public:
-    // Union of key names and MOUSE:button bindings. Transitions are for
+    // Players 1..4. Buttons use held/pressed/released/action like keyboard
+    // keys, e.g. PAD:A, PAD:RT, PAD2:START. Unplugged pads read as zero.
+    static constexpr unsigned maxGamepads=4;
+    const Gamepad& gamepad(unsigned player=1) const;
+    // Union of key names, PAD:button and MOUSE:button bindings. Transitions are for
     // the logical action (first down, last up), including sub-tick taps.
     Action action(const std::vector<std::string>& bindings, bool cancel = false) const;
     bool cancelled() const { return cancelled_; }
@@ -182,7 +197,10 @@ public:
     void clear();
 private:
     friend class Runtime;
+    friend class Gamepads;
     struct Recording* recording_ = nullptr;
+    std::array<Gamepad,maxGamepads> pads_{};
+    void changeKey(std::string_view name,int source,bool down,bool record);
     struct Key { bool held{}, pressed{}, released{}; Vec2 motion{0}; };
     using Keys = std::map<std::string,Key,std::less<>>;
     Keys keys_, buttons_;

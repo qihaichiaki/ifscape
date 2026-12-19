@@ -23,6 +23,7 @@ export class Player {
   ticks=0;
   playing=false;
   keys=new Map();
+  gamepads=new Set();
   buttons=0;
   events=[];
   timeline=[];
@@ -92,7 +93,7 @@ export class Player {
     return {...this.last,ticks:this.ticks,playing:this.playing,content:this.content};
   }
   resetTrace(){
-    this.keys.clear(); this.buttons=0;
+    this.keys.clear(); this.gamepads.clear(); this.buttons=0;
     this.events=[];this.timeline=[];this.pending=[];this.ticks=0;this.cues=[];
     this.traceDirty=true;
     this.startGeneration=0;
@@ -207,15 +208,23 @@ export class Player {
     const steps=this.pending.splice(0);
     if(frames>0)steps.push({op:'advance',frames});
     if(!steps.length)return;
-    const result=this.api.control({steps,trackAudio:true,deferPreview:!draw});
+    const sampleGamepads=frames>0&&this.playing&&document.hasFocus()&&document.activeElement===this.target;
+    const result=this.api.control({steps,trackAudio:true,deferPreview:!draw,sampleGamepads});
     if(!result.ok)throw Error(result.errors.join(' '));
+    if(result.padSteps?.length){
+      steps.splice(steps.length-1,0,...result.padSteps);
+      for(const pad of result.padSteps){
+        if(pad.connected===false)this.gamepads.delete(pad.player??1);
+        else this.gamepads.add(pad.player??1);
+      }
+    }
     for(const op of steps)this.record(op);
     this.ticks+=frames;
     this.receive(result,this.ticks-frames,draw,frames);
   }
   release(){
-    if(this.keys.size||this.buttons||this.pending.length) {
-      this.keys.clear();this.buttons=0;
+    if(this.keys.size||this.gamepads.size||this.buttons||this.pending.length) {
+      this.keys.clear();this.gamepads.clear();this.buttons=0;
       this.pending.push({op:'clear'});
       if(this.api)this.step(0);
     }

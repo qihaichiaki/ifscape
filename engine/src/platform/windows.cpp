@@ -1,4 +1,5 @@
 #include "runtime/runtime.hpp"
+#include "glfw_gamepads.hpp"
 #include "rendering/gl.hpp"
 #include <GLFW/glfw3.h>
 #include <windows.h>
@@ -244,6 +245,7 @@ public:
 #endif
         double last=glfwGetTime();
         double deadline=last;
+        Gamepads pads;
         while (!glfwWindowShouldClose(w) && runtime.active()) {
             glfwPollEvents();
 #ifndef IFSCAPE_RELEASE
@@ -251,10 +253,14 @@ public:
             if (!runtime.active()) break;
 #endif
             if (glfwGetWindowAttrib(w,GLFW_ICONIFIED)) {
+                pads.suspend();
                 glfwWaitEventsTimeout(.2);
                 last=glfwGetTime();
                 continue;
             }
+            if (!hidden && runtime.acceptsGamepads() && glfwGetWindowAttrib(w,GLFW_FOCUSED))
+                pads.poll(runtime.context().input,glfwGamepads<GLFWgamepadstate>(glfwGetGamepadState));
+            else pads.suspend();
             const double now=glfwGetTime();
             runtime.realtime(now-last);
             last=now;

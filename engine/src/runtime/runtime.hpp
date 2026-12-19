@@ -56,6 +56,7 @@ public:
     void present(bool finish=false);
     void realtime(double seconds);
     bool active() const { return live_ && !live_->quit; }
+    bool acceptsGamepads() const { return active() && !paused_; }
     void prepareAudio() {
         // Native preparation precedes session loading. Browsers can wait
         // until the initial scene has actually decoded a clip.

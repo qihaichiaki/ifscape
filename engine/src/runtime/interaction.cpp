@@ -64,6 +64,9 @@ void Input::key(std::string_view name,bool down) {
     physicalKey(name,0,down);
 }
 void Input::physicalKey(std::string_view name,int source,bool down) {
+    changeKey(name,source,down,true);
+}
+void Input::changeKey(std::string_view name,int source,bool down,bool record) {
     if (down) {
         auto& sources=sources_[std::string(name)];
         if (!sources.insert(source).second || sources.size()>1) return;
@@ -73,7 +76,9 @@ void Input::physicalKey(std::string_view name,int source,bool down) {
         sources_.erase(it);
     }
 #ifndef IFSCAPE_RELEASE
-    if (recording_) recording_->push({{"op","key"},{"key",std::string(name)},{"down",down}});
+    if (record && recording_) recording_->push({{"op","key"},{"key",std::string(name)},{"down",down}});
+#else
+    (void)record;
 #endif
     edges_.push_back({std::string(name),down});
     set(keys_,name,down);
@@ -119,6 +124,8 @@ Json Input::toJson() const {
     Json result={{"mouse",{mouse.x,mouse.y}},{"delta",{delta.x,delta.y}},{"wheel",wheel},
                  {"keys",Json::array()},{"buttons",Json::array()},{"drag",Json::object()}};
     for (const auto& [name,key]:keys_) if (key.held) result["keys"].push_back(name);
+    for (size_t i=0;i<pads_.size();++i)
+        if (pads_[i].connected) result["gamepads"][std::to_string(i+1)]=pads_[i].toJson();
     for (const auto& press:presses_)
         result["presses"].push_back({{"button",press.name},{"position",{press.point.x,press.point.y}}});
     for (const auto& [name,key]:buttons_) {
@@ -144,6 +151,7 @@ void Input::clear() {
 #endif
     edges_.clear();
     cancelled_ = true;
+    pads_={};
     sources_.clear(); keys_.clear(); buttons_.clear(); presses_.clear(); delta = Vec2(0); wheel = 0;
 }
 

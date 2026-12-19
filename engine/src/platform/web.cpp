@@ -1,4 +1,5 @@
 #include "runtime/runtime.hpp"
+#include "runtime/gamepads.hpp"
 #ifndef IFSCAPE_RELEASE
 #include "replay/paced_replay.hpp"
 #endif
@@ -10,6 +11,32 @@
 using namespace ifscape;
 namespace {
 std::unique_ptr<Runtime> runtime;
+Gamepads pads;
+EM_JS(void,readGamepads,(void* target,int limit),{
+    let devices;
+    try {
+        if (!navigator.getGamepads) return;
+        devices=navigator.getGamepads();
+    } catch (_) { return; } // Permissions Policy or an unavailable device API.
+    for (let i=0;i<Math.min(limit,devices.length);++i) {
+        const device=devices[i];
+        if (!device || !device.connected || device.mapping!=='standard') continue;
+        const base=(target>>>2)+i*8;
+        let mask=0;
+        for (let j=0;j<Math.min(17,device.buttons.length);++j)
+            if (device.buttons[j].pressed) mask|=1<<j;
+        HEAPU32[base]=1;
+        HEAPU32[base+1]=mask;
+        for (let j=0;j<4;++j) HEAPF32[base+2+j]=device.axes[j] || 0;
+        for (let j=6;j<8;++j) HEAPF32[base+j]=device.buttons[j]?device.buttons[j].value:0;
+    }
+});
+Gamepads::Devices webGamepads() {
+    static_assert(sizeof(Gamepads::Raw)==32 && offsetof(Gamepads::Raw,lx)==8);
+    Gamepads::Devices result{};
+    readGamepads(result.data(),int(result.size()));
+    return result;
+}
 double last{};
 #ifndef IFSCAPE_RELEASE
 bool testing=false;
@@ -64,6 +91,9 @@ EM_BOOL frame(double now,void*) {
     try {
         if (runtime->active()) {
             resize();
+            if (runtime->acceptsGamepads() && EM_ASM_INT({return !document.hidden && document.hasFocus();}))
+                pads.poll(runtime->context().input,webGamepads());
+            else pads.suspend();
             runtime->realtime(last==0?0:std::min(.15,(now-last)*.001));
         }
         last=now;
@@ -147,10 +177,21 @@ EMSCRIPTEN_KEEPALIVE const char* ifscape_control(const char* command) {
             if (runtime->active() && !deferPreview) runtime->present();
             return result;
         }
+        // Only the focused Studio viewport opts in. Inject the normalized
+        // states before its final advance, returning them for Studio's trace.
+        auto padSteps=Json::array();
+        if (testing && op.value("sampleGamepads",false)) {
+            auto& steps=op.at("steps");
+            if (!steps.is_array() || steps.empty() || steps.back().at("op")!="advance")
+                throw std::invalid_argument("gamepad sampling requires a final advance");
+            pads.poll(runtime->context().input,webGamepads(),&padSteps);
+            if (!padSteps.empty()) steps.insert(steps.end()-1,padSteps.begin(),padSteps.end());
+        }
 #endif
         auto report=runtime->control(op);
         bool present=testing && runtime->active() && op.value("op","")!="capture";
 #ifdef IFSCAPE_DEV
+        if (!padSteps.empty()) report["padSteps"]=std::move(padSteps);
         if (deferPreview && op.contains("steps")) present=false;
 #endif
         if (present) {
@@ -194,6 +235,7 @@ EMSCRIPTEN_KEEPALIVE void player_input(int kind,const char* key,double a,double 
             if (c) runtime->activateAudio();
             if (key[0]) input.button(key,c!=0);
         } else if (kind==2) {
+            pads.suspend();
 #ifdef IFSCAPE_DEV
             if (auto* panel=runtime->playtest()) panel->blur();
 #endif

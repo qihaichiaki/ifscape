@@ -664,6 +664,7 @@ struct Script::Impl {
         if (op == "held") return boolean(input.held(str(1)));
         if (op == "pressed") return boolean(input.pressed(str(1)));
         if (op == "released") return boolean(input.released(str(1)));
+        if (op == "gamepad") return result(input.gamepad(lua_isnoneornil(L,1)?1u:unsigned(integer(1))).toJson());
         if (op == "clicked") return boolean(input.mousePressedIn(rect(1), str(5, "LEFT")));
         if (op == "mouseHeld") return boolean(input.mouseHeld(str(1, "LEFT")));
         if (op == "mousePressed") return boolean(input.mousePressed(str(1, "LEFT")));
@@ -816,7 +817,7 @@ struct Script::Impl {
         if (methods == LUA_NOREF) {
             lua_newtable(L);
             lua_newtable(L);
-            for (auto name : {"held", "pressed", "released", "clicked", "mouseHeld", "mousePressed",
+            for (auto name : {"held", "pressed", "released", "gamepad", "clicked", "mouseHeld", "mousePressed",
                               "mouseReleased", "drag", "touching", "entity", "project", "worldToScreen",
                               "screenToWorld", "array", "image", "rect", "text", "random", "set", "create",
                               "destroy", "reset", "scene", "post", "save", "load", "readJson", "play", "playOnce",

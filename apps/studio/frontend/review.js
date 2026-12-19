@@ -10,6 +10,9 @@ const selection={explicit:'明确点选',arrow:'箭头落点',coverage:'覆盖�
 const artifact={open:'待修改',proposed:'待复验',accepted:'已接受',changes:'继续调整'};
 const isTick=(t,n)=>Number.isInteger(t)&&t>=0&&t<=n;
 const inputName=e=>e.op==='key'?e.key+(e.down?' 按下':' 松开'):e.op==='clear'?'清除输入':
+  e.op==='pad'?'手柄 '+(e.player??1)+' · '+(e.connected===false?'已断开':
+    [e.buttons?.join('+'),e.left&&'左 '+e.left.map(num).join(','),e.right&&'右 '+e.right.map(num).join(','),
+     e.lt&&'LT '+num(e.lt),e.rt&&'RT '+num(e.rt)].filter(Boolean).join(' ')||'回中'):
   e.op==='mouse'?(e.button?e.button+(e.down?' 按下':' 松开'):e.wheel?'滚轮':'指针移动'):e.op;
 
 export class Review{

@@ -351,8 +351,8 @@ class Session:
                         "已有新修改，请刷新后再操作。", "stale_revision", current=self.revision)
             if op == "drive":
                 validate_replay(self.project, a, "drive")
-                require(len(a["steps"]) <= 250000 and all(item["op"] in ("key", "mouse", "advance", "clear")
-                        for item in a["steps"]), "只接受普通键鼠和推进操作。", "unsupported_input")
+                require(len(a["steps"]) <= 250000 and all(item["op"] in ("key", "mouse", "pad", "advance", "clear")
+                        for item in a["steps"]), "只接受键鼠、手柄和推进操作。", "unsupported_input")
                 require(sum(item.get("frames", 0) for item in a["steps"]) <= 216000, "输入超过一小时。")
             if op == "preview.limit":
                 preview_limit(a.get("limit"))

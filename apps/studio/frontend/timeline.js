@@ -55,7 +55,7 @@ export class Strip{
       <span class="divider"></span>${transport('in','','在此设起点 (I)','[ 起点') }${transport('focus','bookmark','设重点帧 (K)','重点') }${transport('out','','在此设终点 (O)','终点 ]')}
       <span class="push"></span>${transport('event','timeline','添加事件 (M)','事件')}${transport('inputs','history','跳到输入事件','输入')}
       <small class="latency muted"></small></nav>
-      <div class="rail-row"><div class="track-names"><span>累计步</span><span>区间</span><span>键鼠</span><span>标注</span></div>
+      <div class="rail-row"><div class="track-names"><span>累计步</span><span>区间</span><span>输入</span><span>标注</span></div>
         <canvas id="rail" role="slider" aria-label="时间游标" aria-valuemin="0" tabindex="0"></canvas></div>
       <div class="time-foot"><span class="live-tag"></span><span class="scene-time"></span><span class="push"></span><span class="duration"></span></div>`;
     const rail=this.rail=$('#rail',panel);
