@@ -6,6 +6,9 @@
 
 namespace ifscape::render {
 namespace {
+bool usesSkyNoise(const Environment& env) {
+    return env.clouds>0 || env.moon>0 || env.nebula>0 || env.aurora>0;
+}
 bool inFrustum(const Primitive& p,const Mat4& mvp) {
     const Mat4 rows=glm::transpose(mvp);
     for (int axis=0;axis<3;axis++) for (float side : {-1.f,1.f}) {
@@ -32,7 +35,7 @@ Model& Stage::asset(const std::string& file) {
 }
 void Stage::prepare(const World& world) {
     if (world.ocean && !sea_) sea_.emplace(assets_);
-    if (world.environment.clouds>0 && !clouds_) clouds_.emplace(assets_);
+    if (usesSkyNoise(world.environment) && !clouds_) clouds_.emplace(assets_);
     for (const auto& [id,e]:world.entities()) if (e.mesh) {
         const auto& mesh=*e.mesh;
         for (const auto* file:{&mesh.model,&mesh.lodModel}) if (!file->empty()) {
@@ -199,8 +202,8 @@ void Stage::view(const Context& c,const Target& target,const Mat4& vp,Vec3 eye,b
     rotational[3]=c.world.camera3d.ortho?Vec4(0,0,0,1):
         Vec4(0,0,-2*c.world.camera3d.nearPlane,0);
     const auto inverse=glm::inverse(rotational);
+    if (usesSkyNoise(env) && !clouds_) clouds_.emplace(assets_);
     if (env.clouds>0) {
-        if (!clouds_) clouds_.emplace(assets_);
         clouds_->march(c,target,inverse,eye,pipeline_.hdr(),mirror);
         ++calls_;
     } else textures_.white().bind(8);
@@ -214,6 +217,9 @@ void Stage::view(const Context& c,const Target& target,const Mat4& vp,Vec3 eye,b
     sky_.set("cloudMap",8); sky_.set("cloudy",int(env.clouds>0));
     sky_.set("sunSize",env.sunSize); sky_.set("stars",env.stars);
     sky_.set("haze",env.haze);
+    sky_.set("night",Vec4(env.moon,env.nebula,env.aurora,float(c.worldTime)));
+    sky_.set("noiseVolume",7);
+    if (clouds_ && env.clouds<=0) clouds_->bind(sky_,c);
     glBindVertexArray(empty_.id());
     glDrawArrays(GL_TRIANGLES,0,3); ++calls_;
     lights_.build(vp,target.width(),target.height());

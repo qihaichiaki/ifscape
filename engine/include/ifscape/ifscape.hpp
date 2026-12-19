@@ -117,6 +117,7 @@ struct Environment {
     bool fxaa = true;
     float clouds = 0, cloudScale = 1, cloudSpeed = 1, stars = 0, shafts = 0;
     float haze = 0, sunSize = 1;
+    float moon = 0, nebula = 0, aurora = 0;
 };
 struct Ocean {
     Color deep = hex("#0d526b"), shallow = hex("#22bfb9"), foam = hex("#dff9ff");

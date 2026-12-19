@@ -45,7 +45,7 @@ Environment blend(const Environment& a,const Environment& b,float t) {
     fields(r,a,b,t,{&E::intensity,&E::fogStart,&E::fogEnd,&E::shadowSize,&E::shadowSoftness,
                     &E::exposure,&E::bloom,&E::bloomThreshold,&E::vignette,&E::saturation,&E::ambientOcclusion,
                     &E::occlusionRadius,&E::clouds,&E::cloudScale,&E::cloudSpeed,&E::stars,&E::shafts,
-                    &E::haze,&E::sunSize});
+                    &E::haze,&E::sunSize,&E::moon,&E::nebula,&E::aurora});
     r.direction=direction(a.direction,b.direction,t);
     return r;
 }

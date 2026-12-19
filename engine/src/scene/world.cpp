@@ -90,6 +90,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("ambientOcclusion",v.ambientOcclusion); a("occlusionRadius",v.occlusionRadius); a("fxaa",v.fxaa);
         a("clouds",v.clouds); a("cloudScale",v.cloudScale); a("cloudSpeed",v.cloudSpeed);
         a("stars",v.stars); a("shafts",v.shafts); a("haze",v.haze); a("sunSize",v.sunSize);
+        a("moon",v.moon); a("nebula",v.nebula); a("aurora",v.aurora);
     } else if constexpr (std::is_same_v<Type,Ocean>) {
         a("deep",v.deep); a("shallow",v.shallow); a("foam",v.foam); a("height",v.height);
         a("waveHeight",v.waveHeight); a("waveScale",v.waveScale); a("speed",v.speed);
@@ -284,6 +285,7 @@ void validateComponent(const Environment& environment) {
     const auto& env=environment;
     require(env.shadowCascades>=1 && env.shadowCascades<=3,"shadowCascades must be 1..3");
     require(env.shadowSoftness>=0 && env.shadowSoftness<=1,"shadowSoftness must be in [0,1]");
+    require(env.moon>=0 && env.moon<=1 && env.nebula>=0 && env.aurora>=0,"invalid night sky");
     require(env.exposure>=-12 && env.exposure<=12 && env.bloom>=0 && env.bloomThreshold>=0 &&
             env.vignette>=0 && env.vignette<=1 && env.saturation>=0 &&
             env.ambientOcclusion>=0 && env.ambientOcclusion<=1 && env.occlusionRadius>0,
