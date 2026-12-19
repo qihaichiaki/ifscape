@@ -36,7 +36,7 @@ def variants(script, args):
             for down in (True, False):
                 events.append((tick, {"op":"key", "key":step["key"], "down":down}))
                 tick += 1
-        elif op in ("key", "mouse"):
+        elif op in ("key", "mouse", "pad"):
             events.append((tick, step))
         else:
             # Do not infer a press across reset, focus loss, pause or an edit.

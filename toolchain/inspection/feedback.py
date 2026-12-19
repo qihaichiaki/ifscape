@@ -20,7 +20,7 @@ from toolchain.inspection import intervals
 from toolchain.inspection.compare import differences
 from toolchain.build.identity import identify, verify_build
 from toolchain.projects.project import Problem, Project, build, check_id, parse_object, scratch_dir
-from toolchain.inspection.replay import lookup, pointer, validate_replay
+from toolchain.inspection.replay import lookup, pad_error, pointer, validate_replay
 from toolchain.sessions.runner import execute, png_size
 
 SCHEMA = "ifscape.feedback/1"
@@ -34,7 +34,7 @@ PNG = "data:image/png;base64,"
 ID = re.compile(r"fb-[0-9a-f]{24}")
 SHA = re.compile(r"[0-9a-f]{64}")
 OPS = {
-    "key": {"key", "down"}, "mouse": {"x", "y"}, "clear": set(), "advance": {"frames"},
+    "key": {"key", "down"}, "mouse": {"x", "y"}, "pad": set(), "clear": set(), "advance": {"frames"},
     "set": {"path", "value"}, "reset": set(), "reload": set(), "reloadData": set(), "scene": {"path"},
 }
 
@@ -273,6 +273,8 @@ def _recording(data):
                 (keys == {"x", "y", "button", "down"} and type(step["down"]) is bool and
                  step["button"] in ("LEFT", "RIGHT", "MIDDLE")) or
                 (keys == {"x", "y", "wheel"} and _numbers([step["wheel"]], 1)))
+        elif op == "pad":
+            valid = pad_error(step) is None
         elif op == "key" and valid:
             valid = isinstance(step["key"], str) and 0 < len(step["key"]) <= 64 and type(step["down"]) is bool
         elif op == "advance" and valid:

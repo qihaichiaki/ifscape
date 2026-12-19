@@ -10,7 +10,7 @@ import sys
 from toolchain.projects.project import Problem, Project, RESERVED, parse_object, read_object
 
 CAPTURE = re.compile(r"[A-Za-z0-9_-]+")
-OPS = {"key", "tap", "mouse", "clear", "advance", "step", "pause", "reset", "reload", "reloadData",
+OPS = {"key", "tap", "mouse", "pad", "clear", "advance", "step", "pause", "reset", "reload", "reloadData",
        "scene", "set", "assert", "snapshot", "capture", "benchmark"}
 COMPARATORS = {"eq", "ne", "gt", "gte", "lt", "lte", "near", "exists"}
 
@@ -41,6 +41,39 @@ def lookup(state, path: str):
 
 def _count(number, minimum=0, maximum=2**31-1) -> bool:
     return type(number) is int and minimum <= number <= maximum
+
+
+PAD_BUTTONS = frozenset("A B X Y LB RB LT RT BACK START LS RS UP DOWN LEFT RIGHT GUIDE".split())
+
+
+def pad_error(step):
+    """One normalized, complete state. Feedback and CLI scripts share this boundary."""
+    if not _count(step.get("player", 1), 1, 4):
+        return "pad player must be an integer in 1..4"
+    if type(step.get("connected", True)) is not bool:
+        return "pad connected must be a boolean"
+    fields = step.keys() - {"op", "player", "connected"}
+    if not step.get("connected", True) and fields:
+        return "disconnected pad cannot have controls"
+    if fields - {"left", "right", "lt", "rt", "buttons"}:
+        return "unknown pad field"
+    buttons = step.get("buttons", [])
+    if (not isinstance(buttons, list) or len(buttons) > len(PAD_BUTTONS)
+            or not all(isinstance(name, str) and name in PAD_BUTTONS for name in buttons)
+            or len(set(buttons)) != len(buttons)):
+        return "pad buttons must be distinct standard names, e.g. A, START, UP"
+    for field in ("left", "right"):
+        stick = step.get(field, [0, 0])
+        if not (isinstance(stick, list) and len(stick) == 2 and
+                all(type(n) in (int, float) and -1 <= n <= 1 for n in stick)):
+            return f"pad {field} requires [x,y] in [-1,1]"
+    for field in ("lt", "rt"):
+        value = step.get(field, 0)
+        if type(value) not in (int, float) or not 0 <= value <= 1:
+            return f"pad {field} requires a value in [0,1]"
+        if field in step and field.upper() in buttons:
+            return f"specify pad {field} only once"
+    return None
 
 
 def register_trace(parser):
@@ -118,6 +151,9 @@ def validate_replay(project: Project, script: dict, source: str) -> None:
             require(isinstance(step.get("render", False), bool), "expected a boolean", here + "/render")
         if op in ("tap", "key"):
             require(isinstance(step.get("key"), str) and step["key"], "expected a key", here + "/key")
+        if op == "pad":
+            error = pad_error(step)
+            require(not error, error, here)
         if op == "mouse":
             require(all(type(step.get(k)) in (int, float) for k in ("x", "y")), "expected numeric x and y", here)
             require(type(step.get("wheel", 0)) in (int, float), "expected numeric wheel", here + "/wheel")
