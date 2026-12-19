@@ -299,6 +299,7 @@ public:
 private:
     friend class Runtime;
     friend class Gamepads;
+    friend class InputTrack;
     struct Recording* recording_ = nullptr;
     std::array<Gamepad,maxGamepads> pads_{};
     void changeKey(std::string_view name,int source,bool down,bool record);

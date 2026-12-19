@@ -1,6 +1,7 @@
 #include <ifscape/ifscape.hpp>
 #include <ifscape/platform2d.hpp>
 #include <ifscape/menu.hpp>
+#include <ifscape/input_track.hpp>
 #include <ifscape/motion3d.hpp>
 #include <ifscape/collision3d.hpp>
 #include <ifscape/character3d.hpp>
@@ -1611,7 +1612,49 @@ void sequenceTests() {
     check(ui.commands().front().firstLight==0,"previous light list leaked");
 }
 
+void trackTests() {
+    const auto steps=Json::parse(R"([
+        {"op":"key","key":"UP","down":true},
+        {"op":"mouse","button":"LEFT","x":100,"y":50,"down":true},
+        {"op":"mouse","x":116,"y":62,"wheel":-1.5},
+        {"op":"pad","player":2,"buttons":["RB"],"left":[0.2,0.3]},
+        {"op":"tap","key":"Q"},
+        {"op":"advance","frames":10000},
+        {"op":"key","key":"UP","down":false},
+        {"op":"key","key":"UP","down":true},
+        {"op":"step","frames":1},
+        {"op":"clear"},
+        {"op":"advance","frames":2}
+    ])");
+    InputTrack track(steps);
+    const auto& input=track.input();
+    check(!input.held("UP") && track.frame()==0 && track.duration()==10005,"input duration");
+    check(track.step() && input.pressed("Q") && input.held("UP") && input.pressed("PAD2:RB") &&
+          input.gamepad(2).left==Vec2(.2f,.3f) && input.drag()==Vec2(16,12) && input.wheel==-1.5f,"sample input");
+    const auto first=track.snapshot();
+    check(first["pressed"]["MOUSE:LEFT"] && first["held"]["PAD2:RB"],"virtual button names");
+    check(track.step() && input.released("Q") && !input.pressed("UP") && input.drag()==Vec2(0),"second tap tick");
+    track.seek(10002);
+    check(!input.released("Q") && input.held("UP") && input.mouseHeld() && input.wheel==0,"constant span");
+    check(track.step() && input.pressed("UP") && input.released("UP"),"coincident input edges");
+    check(track.step() && !input.gamepad(2).connected && input.cancelled(),"playback cancellation");
+    check(track.step() && !input.cancelled() && !track.step() && track.snapshot()["ended"],"neutral on end");
+    track.seek(1);
+    check(track.snapshot()==first,"seek reproduces initial edges");
+    track.seek(10003);
+    const auto j=track.snapshot();
+    check(j["pressed"]["UP"] && j["released"]["UP"] && !input.released("Q"),"seek across simultaneous edges");
+    rejects([&]{track.seek(10006);},"beyond clip");
+    for (const auto& text:{R"([{"op":"set"},{"op":"tap","key":"W"}])",
+                          R"([{"op":"scene"},{"op":"tap","key":"W"}])",
+                          R"([{"op":"advance","frames":-1}])",
+                          R"([{"op":"advance","frames":2.2}])",
+                          R"([{"op":"advance","frames":10000000},{"op":"tap","key":"W"}])",
+                          R"([{"op":"pad","left":[1,2]},{"op":"tap","key":"W"}])"})
+        rejects([&]{InputTrack invalid(Json::parse(text));},"invalid controller script");
+}
 void menuTests() {
+    trackTests();
     Input keys;
     MenuItem rows[]={{"start",{10,20,40,12}},{"locked",{10,32,40,12},false},{"quit",{10,44,40,12}}};
     MenuCursor cursor;

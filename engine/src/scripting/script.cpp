@@ -4,6 +4,7 @@
 #include "script_audio.hpp"
 #include "navigation.hpp"
 #include <ifscape/sequence3d.hpp>
+#include <ifscape/input_track.hpp>
 #include "core/hash.hpp"
 #include "scene/components.hpp"
 
@@ -180,6 +181,8 @@ struct Script::Impl {
     SoundBank sounds;
     std::map<std::string,Sequence3D> sequences;
     size_t sequenceKeys=0;
+    std::map<std::string,InputTrack> tracks;
+    size_t inputSteps=0;
     std::string entry, folder;
     Json files = Json::object();
     std::map<std::string, int> modules;
@@ -716,6 +719,28 @@ struct Script::Impl {
         if (op == "pressed") return boolean(input.pressed(str(1)));
         if (op == "released") return boolean(input.released(str(1)));
         if (op == "gamepad") return result(input.gamepad(lua_isnoneornil(L,1)?1u:unsigned(integer(1))).toJson());
+        if (op=="inputTrack") {
+            check(!drawing,"inputTrack is unavailable in draw");
+            const auto name=str(1);
+            check(!name.empty() && name.size()<=256,"expected an input track name of 1..256 bytes");
+            const auto data=json(2);
+            const auto found=tracks.find(name);
+            const auto count=inputSteps-(found==tracks.end()?0:found->second.size())+
+                             (data.is_object()?data.at("steps"):data).size();
+            check(count<=8192,"Lua input tracks exceed 8192 steps");
+            auto stored=tracks.insert_or_assign(name,InputTrack(data));
+            inputSteps=count;
+            return result(stored.first->second.duration());
+        }
+        if (op=="playInput") {
+            check(!drawing,"playInput is unavailable in draw");
+            const auto found=tracks.find(str(1));
+            check(found!=tracks.end(),"unknown input track");
+            auto& track=found->second;
+            if (lua_isnoneornil(L,2)) track.step();
+            else track.seek(unsigned(integer(2)));
+            return result(track.snapshot());
+        }
         if (op == "menu") {
             check(!drawing,"menu input is unavailable in draw");
             return result(script2d::menu(input,optionalData(1,nullptr),json(2)));
@@ -1037,6 +1062,7 @@ struct Script::Impl {
             lua_newtable(L);
             for (auto name :
                  {"held",          "pressed",       "released",     "gamepad",      "clicked",    "mouseHeld",
+                  "inputTrack",    "playInput",
                   "mousePressed",  "mouseReleased", "drag",         "touching",     "entity",     "project",
                   "worldToScreen", "screenToWorld", "array",        "image",        "rect",       "text",
                   "random",        "set",           "create",       "line",         "arc",        "gradient",

@@ -53,6 +53,7 @@ Json event(unsigned player,const Gamepad& pad,uint32_t mask) {
     if (pad.rt) step["rt"]=pad.rt;
     return step;
 }
+#endif
 float axis(const Json& value,float low) {
     if (!value.is_number() || !(value>=low && value<=1))
         throw std::invalid_argument("pad stick components require [-1,1] and triggers [0,1]");
@@ -100,7 +101,6 @@ struct Step {
         if (mask & rtBit) pad.rt=1;
     }
 };
-#endif
 } // namespace
 
 const Gamepad& Input::gamepad(unsigned player) const {
@@ -184,7 +184,6 @@ void Gamepads::poll(Input& input,const Devices& devices,Json* changes) {
     }
     resuming_=false;
 }
-#ifndef IFSCAPE_RELEASE
 void Gamepads::replay(Input& input,const Json& step) {
     // Captured controls are already filtered. Preserve even a tiny deliberate
     // movement near the inner edge of a physical stick's dead zone.
@@ -193,5 +192,4 @@ void Gamepads::replay(Input& input,const Json& step) {
     apply(input,parsed.player,parsed.pad,nullptr);
 }
 void Gamepads::validate(const Json& step) { (void)Step(step); }
-#endif
 } // namespace ifscape

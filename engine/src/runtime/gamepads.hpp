@@ -16,10 +16,8 @@ public:
     // Studio queues the returned changes alongside keyboard and pointer input.
     // Interactive players apply the exact same samples directly.
     void poll(Input& input,const Devices& devices,Json* changes=nullptr);
-#ifndef IFSCAPE_RELEASE
     static void replay(Input& input,const Json& step);
     static void validate(const Json& step);
-#endif
 private:
     struct Seat {
         int device=-1;

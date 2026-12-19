@@ -2,6 +2,45 @@
 
 按 **F5** 运行游戏，点击游戏画面，再拨动摇杆。Studio 只在游戏视口聚焦且正在播放时采样。浏览器建议使用 HTTPS 或 localhost，有些浏览器要等第一次手柄操作才向页面提供设备。Web 音频还需要键盘或鼠标操作来激活。参见 [MDN 手柄接入指南](https://developer.mozilla.org/en-US/docs/Web/API/Gamepad_API/Using_the_Gamepad_API)。
 
+## 虚拟控制器
+
+用 `InputTrack` 可以把一次操作交给演示角色、教学伙伴或关卡中的第二个人物。作品只需打包控制器事件，正式播放器里也可使用。它不会替换玩家的输入、修改世界、写入存档或自动切场。演示中的伤害、计分、存档策略、暂停和退出均由游戏决定。若想复现相同结果，需同时固定初始场景、配置、随机种子及每一步更新的先后顺序。
+
+下面的 `assets/demo.json` 让角色按住 W 向前，40 步时按下 E，下一步松开。前后共 60 步。
+
+```json
+[
+  {"op":"key","key":"W","down":true},
+  {"op":"advance","frames":39},
+  {"op":"tap","key":"E"},
+  {"op":"advance","frames":18},
+  {"op":"key","key":"W","down":false},
+  {"op":"advance","frames":1}
+]
+```
+
+```lua
+return {
+  start=function(c)
+    c.state.duration=c.inputTrack("guide",c.readJson("assets/demo.json"))
+  end,
+  update=function(c)
+    if c.held("P") then return end
+    local a=c.playInput("guide")
+    if a.ended then return end
+    c.state.t=a.frame
+    c.state.forward=a.held.W or false
+    if a.pressed.E then c.post("reach") end
+  end
+}
+```
+
+每次 `c.playInput("guide")` 前进一个模拟步。传第二个参数可直接取指定步，例如 `c.playInput("guide",0)` 恢复未开始状态。第 1 步开始时接收首批按键。最后一步之后再前进会返回 `ended=true` 和中立输入。只在需要推进控制器时调用一次，暂停期间跳过。返回字段包括 `held`、`pressed`、`released`（按键名、`PAD:A`、`MOUSE:LEFT` 等作键）、`mouse`、`delta`、`drag`、`wheel`、`gamepads["1"]`、`frame`、`duration`、`cancelled` 和 `ended`。布尔表只写入值为真的键。
+
+C++ 引入 `<ifscape/input_track.hpp>`，在开始时用 `InputTrack(c.readJson("assets/demo.json"))` 构造并保存对象。每次 `track.step()` 成功后从 `track.input()` 读取同一个 `Input` 接口，也可以调用 `track.seek(frame)` 只移动输入游标。硬件始终从 `c.input` 读取。
+
+支持数组或带 `steps` 数组的录制文件。仅接受 `key`、`pad`、`mouse`、`clear`、`tap`、`advance` 和 `step`。两种推进操作等价，末尾没有推进的按键不会多算一步。带断言、改状态或切场命令的开发脚本需要先提取操作。每条轨道最多 1000 万步时长和 12 万条指令，Lua 每场景所有轨道共用 8192 条指令额度。重复移动到很早的步数需要从头应用事件，运行时顺序播放只处理当步的变化。完整双控制器示例见 `tests/regression/input_tracks.py`。
+
 ## 用同一套动作支持多种输入
 
 在 Lua 的 `update(c)` 中，左摇杆决定转向，右扳机控制推力。空格与手柄下方的面键都能触发冲刺。长按其中一个再按另一个，冲刺只触发一次。
