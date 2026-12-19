@@ -11,10 +11,29 @@ from toolchain.projects.project import ROOT, Problem, Project, build, read_objec
 sys.path.insert(0, str(TOOLS / "python"))
 from PIL import Image
 import numpy as np
-from toolchain.assets import Mesh, Rig, BinaryScene, SurfaceMesh, catmull_rom, curve_frames
+from toolchain.assets import Mesh, Rig, BinaryScene, SurfaceMesh, catmull_rom, curve_frames, Route
 
 
 class ImportTests(unittest.TestCase):
+    def test_route(self):
+        line = Route([[0,1,1],[0,1,-2],[0,1,-3],[0,1,-80]])
+        np.testing.assert_allclose(line.knots, [0,3,4,81])
+        np.testing.assert_allclose(line.offset(34, 2, 3), [2,4,-33])
+        p, forward = line.at([0,2,100])
+        np.testing.assert_allclose(p[:,2], [1,-1,-80])
+        np.testing.assert_allclose(forward[:,2], [-1]*3)
+        points = [[0,0,0],[4,2,1],[6,1,-6],[0,0,-5]]
+        loop = Route(dict(points=points,closed=True))
+        np.testing.assert_allclose(loop.at(loop.knots)[0][:-1], points, atol=1.e-7)
+        np.testing.assert_allclose(loop.at(-1)[0], loop.at(loop.length-1)[0])
+        d, p, f = loop.samples(.1)
+        self.assertLessEqual(np.max(np.diff(d)), .1)
+        self.assertLessEqual(np.max(np.linalg.norm(np.diff(p,axis=0),axis=1)), .1)
+        np.testing.assert_allclose(np.linalg.norm(f,axis=1), np.ones(len(p)))
+        for invalid in ([[0,0,0]], [[0,0,0],[0,0,0]], [[0,0,0],[1,2,3],[0,0,0]]):
+            with self.assertRaises(ValueError):
+                Route(invalid)
+
     def setUp(self):
         temp = tempfile.TemporaryDirectory(prefix="art-", dir=scratch_dir())
         self.addCleanup(temp.cleanup)

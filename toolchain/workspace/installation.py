@@ -34,7 +34,7 @@ def core_files():
         "apps": (),
         "apps/cli": ("app", "commands", "hub", "studio"),
         "toolchain": ("paths",),
-        "toolchain/assets": ("art", "gltf", "mesh", "models", "surface"),
+        "toolchain/assets": ("art", "gltf", "mesh", "models", "route", "surface"),
         "toolchain/build": ("build", "font_atlas", "identity", "package", "toolchain", "web_sdk"),
         "toolchain/inspection": ("compare", "cues", "feedback", "intervals", "motion", "replay", "study", "study_view", "timing"),
         "toolchain/projects": ("project", "validate"),
