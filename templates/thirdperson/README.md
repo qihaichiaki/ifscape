@@ -37,6 +37,7 @@
 | 跑速、刹车、空中转向 | `game.json` 的 `config.motion` 下调节 `speed`、`brake` 和 `airAccel` |
 | 跳跃容错 | `jump` 是向上的初速，`cut` 控制松键截断，`coyote` 设置走出边缘后还可起跳的步数，`buffer` 设置着陆前可提前按键的步数 |
 | 跟随镜头 | `config.view` 下的 `distance`、`pitch`、`turnSpeed` 和 `recovery` 控制臂长、俯角、转速和避障后恢复 |
+| 双脚贴合台阶 | `assets/scripts/pilot.lua` 中的 `boot` 声明关节名和鞋底尺寸，`landFeet` 调用 `c.footing3D` 计算姿势。观察 `footCount`、`drop` 和 `actor.feet` 区分视觉补偿与碰撞位置 |
 | 岛屿、灯塔和光照 | 在 Studio 移动 `scenes/main.json` 中的实体。低配置可先把 `environment.samples` 从 4 调成 1 |
 | 渡舟路线和复活点 | `ferry` 和 `dock` 是起点与终点，`islandSpawn` 和 `harbourSpawn` 要放在对应平台表面 |
 | 输入和声音 | `assets/scripts/main.lua` 绑定操作，`pilot.lua` 管步声和镜头，`course.lua` 管交互反馈，`config.music` 调音乐音量 |

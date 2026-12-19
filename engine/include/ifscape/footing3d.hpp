@@ -1,0 +1,55 @@
+#pragma once
+#include <ifscape/ifscape.hpp>
+#include <functional>
+#include <span>
+
+namespace ifscape {
+
+// Optional forecast of the sole centre at two consecutive contacts of ONE
+// foot, in world XZ. Keep swing at 0 throughout stance, then advance to 1.
+struct FootStride3D {
+    Vec2 from{0}, to{0};
+    float swing=0;
+};
+
+// A sampled chain in world space. The side vector extends from the sole's
+// centreline to one edge. The toe may bend independently of the ankle.
+struct FootPose3D {
+    std::string ankle;
+    Vec3 hip{0}, knee{0}, joint{0}, heel{0}, ball{0}, tip{0}, side{0};
+    std::optional<FootStride3D> stride;
+};
+
+// Model-specific measurements in joint-local coordinates. With no toe
+// node the tip, like the heel and ball, is relative to the ankle.
+struct Foot3D {
+    std::string hip, knee, ankle, toe;
+    Vec3 heel{0,-.08f,-.06f}, ball{0,-.08f,.13f}, tip{0,-.08f,.21f};
+    float halfWidth=.05f; // ankle-local X
+    std::optional<FootStride3D> stride;
+    FootPose3D sample(const Context& context,const std::string& id) const;
+};
+
+struct FootingTuning3D {
+    // Distances in world units. The visual root is at floor level unless
+    // floorOffset is set (negative for an actor centred above the floor).
+    float floorOffset=0, above=.34f, below=.42f, slope=48;
+    float maxShift=.22f, maxLift=.28f, maxDrop=.12f, dropSpeed=1.5f;
+    float softness=.001f; // reach softness in model units
+    uint16_t mask=0xffff;
+};
+
+// Retain one per actor. Start each fixed tick with the uncorrected root
+// and pose. Apply the returned drop along world -Y to the visual only, then
+// append these constraints. The solver never mutates the world or controller.
+struct Footing3D {
+    using Ground=std::function<std::optional<float>(Vec2)>; // world XZ -> world Y
+    float drop=0;
+    std::vector<PoseConstraint3D> constraints;
+    void step(const Context&,const std::string& id,std::span<const Foot3D> feet,
+              const FootingTuning3D& tuning={});
+    void solve(Mat4 model,std::span<const FootPose3D> feet,const Ground& ground,
+               const FootingTuning3D& tuning={});
+};
+
+} // namespace ifscape

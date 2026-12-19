@@ -42,6 +42,26 @@ function M.input(c, actions)
     if s.mustRelease or s.stage == "sailing" then s.input = {move={0,0}, cancelled=true} end
 end
 
+-- Joint-local measurements in metres, including the curled lip of the boot.
+local function boot(side)
+    return {hip="thigh"..side, knee="shin"..side, ankle="boot"..side, halfWidth=.08,
+            heel={0,-.134,.073}, ball={0,-.134,-.12}, tip={0,-.126,-.203}}
+end
+
+local function landFeet(c)
+    local s = c.state
+    -- Reserve slots 1 and 2 for feet. Sample the authored pose every tick.
+    for i = s.footCount or 0, 1, -1 do c.constraint3D("courier", i, false) end
+    s.footCount = 0
+    if s.airborne then s.drop=0; return end
+    local fit = c.footing3D("courier", {boot("L"),boot("R")},
+                           {drop=s.drop or 0, maxDrop=.068, mask=c.config.motion.mask})
+    local p = s.actor.feet
+    s.drop, s.footCount = fit.drop, #fit.constraints
+    if s.drop > 0 then c.set("courier", {position={p[1],p[2]-s.drop,p[3]}}) end
+    for index, rule in ipairs(fit.constraints) do c.constraint3D("courier", index, rule) end
+end
+
 local function animate(c)
     local s, actor = c.state, c.state.actor
     local vx, vz = actor.velocity[1], actor.velocity[3]
@@ -74,6 +94,7 @@ local function animate(c)
     s.pose = pose
     c.set("courier", {position=actor.feet, rotation={0,s.yaw,0}})
     c.animate("courier", pose, {fade=.085, speed=rate, loop=pose ~= "jump" and pose ~= "land"})
+    landFeet(c)
     if s.airborne then
         for _, hand in ipairs({"mittL","mittR"}) do
             c.trail(hand, c.socket("courier", hand).position, "#ffda75", .056, .17, 1.8)

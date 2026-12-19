@@ -30,6 +30,7 @@ target_compile_definitions(ifscape_codecs PRIVATE _CRT_SECURE_NO_WARNINGS)
 add_library(ifscape_core STATIC
   src/animation/animation.cpp
   src/animation/constraints.cpp
+  src/animation/footing3d.cpp
   src/animation/document.cpp
   src/animation/sequence2d.cpp
   src/assets/assets.cpp

@@ -4,6 +4,7 @@
 #include <ifscape/motion3d.hpp>
 #include <ifscape/collision3d.hpp>
 #include <ifscape/character3d.hpp>
+#include <ifscape/footing3d.hpp>
 #include <ifscape/navigation3d.hpp>
 #include <ifscape/sequence3d.hpp>
 #include "core/timing.hpp"
@@ -307,12 +308,16 @@ void socketTests() {
     writeJsonFile(root/"game.json",Json::parse(R"({"id":"rig","width":320,"height":180,"scene":"scenes/main.json"})"));
     writeJsonFile(root/"scenes/main.json",Json::parse(R"({"name":"test","entities":[
       {"id":"root","position":[-1,3,1],"rotation":[0,90,0]},
-      {"id":"actor","parent":"root","position":[1,0,0],"mesh":{"model":"assets/rig.gltf"}}]})"));
-    // A two-node glTF, deliberately without geometry. The core is independent
+      {"id":"actor","parent":"root","position":[1,0,0],"mesh":{"model":"assets/rig.gltf"}},
+      {"id":"ledge","position":[-1,3.9,-1],"body3d":{"size":[2,0.2,2]}}]})"));
+    // A tiny glTF, deliberately without geometry. The core is independent
     // of the graphics service, including animation and external buffers.
     writeJsonFile(root/"assets/rig.gltf",Json::parse(R"({
       "asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],
-      "nodes":[{"translation":[1,0,0],"children":[1]},{"name":"tip","translation":[0,1,0]}],
+      "nodes":[{"translation":[1,0,0],"children":[1,2]},{"name":"tip","translation":[0,1,0]},
+               {"name":"hip","translation":[0,0.9,0],"children":[3]},
+               {"name":"knee","translation":[0,-0.42,0.09],"children":[4]},
+               {"name":"boot","translation":[0,-0.467,-0.09]}],
       "buffers":[{"uri":"track.bin","byteLength":32}],"bufferViews":[
         {"buffer":0,"byteLength":8},{"buffer":0,"byteOffset":8,"byteLength":24}],
       "accessors":[{"bufferView":0,"componentType":5126,"count":2,"type":"SCALAR"},
@@ -412,6 +417,12 @@ return {
     assert(c.entity("actor").constraints[1].weight==.5)
     c.constraint3D("actor",1,false)
     assert(c.constraint3D("actor",1)==nil)
+    local sole={hip="hip",knee="knee",ankle="boot",stride={from={-1,-1},to={-1,-2},swing=0}}
+    local ground=c.footing3D("actor",{sole},{drop=0})
+    assert(ground.drop==0 and #ground.constraints==1 and c.constraint3D("actor",1)==nil)
+    c.constraint3D("actor",1,ground.constraints[1])
+    assert(math.abs(c.socket("actor","boot").position[2]-4.08)<.0001)
+    c.constraint3D("actor",1,false)
     local overlay=c.layer3D("actor",1,{animation="wave",root="tip",time=.5,loop=false})
     assert(overlay.weight==1 and not overlay.loop and overlay.time==.5)
     assert(c.socket("actor","tip").position[2]==7)
@@ -449,6 +460,7 @@ return {
     c.particles.pop_back();
     for (const auto bad:{"c.layer3D('actor',3,{animation='wave'})","c.layer3D('actor',1,{animation='wave',weight=2})",
                          "c.camera3D({eye={0,2,-2}})","c.environment({blom=2})",
+                         "c.footing3D('actor',{})","c.footing3D('actor',{{hip='hip',knee='knee',ankle='boot'}},{slop=4})",
                          "c.environment({shadowCascades=1.2})","c.ocean({waveScale=-1})",
                          "c.light3D('actor',{cone=150})","c.animate('actor','wave',{weight=5})",
                          "c.probe3D('actor',{map='assets/../secret.ibl'})",
@@ -655,6 +667,7 @@ void effectRateTests(Assets& assets,const fs::path& folder) {
 #include "gamepads.hpp"
 #include "collision3d.hpp"
 #include "character3d.hpp"
+#include "footing3d.hpp"
 #include "navigation3d.hpp"
 #include "cluster.hpp"
 void assetTests() {
@@ -1647,7 +1660,7 @@ void interactionTests() {
 int main() {
     try {
         worldTests(); interactionTests(); gamepadTests(); physicsTests(); sleepingBodyTests(); bodyReplacementTests();
-        collision3DTests(); motionContactTests(); character3DTests(); navigation3DTests(); clusterTests();
+        collision3DTests(); motionContactTests(); character3DTests(); footing3DTests(); navigation3DTests(); clusterTests();
         platformTests(); sequenceTests(); socketTests(); motionTests(); menuTests();
         assetTests(); runtimeTests(); dataReloadTests(); mediaReloadTests(); arrivalTests(); scriptTests();
         std::cout << Json{{"ok",true},{"checks",checks}}.dump() << '\n';

@@ -821,6 +821,7 @@ struct Script::Impl {
             return nullable(script3d::contact(json(1),json(2),json(3),lua_isnoneornil(L,4)?Json(nullptr):json(4)));
         if (op=="overlap3D") return result(script3d::sweep(c,json(1),Vec3(0),optionalData(2),true));
         if (op=="character3D") return result(script3d::character(c,json(1),optionalData(2),optionalData(3)));
+        if (op=="footing3D") return result(script3d::footing(c,str(1),json(2),optionalData(3)));
         if (op=="cameraBoom")
             return result(script3d::cameraBoom(c,xyz(json(1),false),xyz(json(2),false),optionalData(3)));
         if (op=="along3D") return result(script3d::frame(paths.get(str(1)).at(num(2),flag(3)),scalar(4,0)));
@@ -1037,7 +1038,7 @@ struct Script::Impl {
                   "sweep3D",       "sweepAll3D",    "overlap3D",    "character3D",  "cameraBoom", "path3D",
                   "trace3D",       "traceAll3D",    "contact3D",
                   "along3D",       "nearest3D",     "look3D",       "animate",      "layer3D",    "socket",     "navBake3D",
-                  "constraint3D",  "worldPoint",    "localPoint",
+                  "constraint3D",  "worldPoint",    "localPoint",   "footing3D",
                   "navLoad3D",     "navSave3D",     "navInspect3D", "navNearest3D", "navPath3D",  "navBlock3D",
                   "navLink3D",     "navSteer3D",    "navReset3D",   "sequence3D",   "sample3D",   "waterAt",
                   "trail",         "ribbon",        "emit",         "freeze",       "region",     "glow", "light2D",

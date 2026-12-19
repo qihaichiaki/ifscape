@@ -13,6 +13,7 @@ Json raycast(const Context&, Vec3 origin, Vec3 direction, float range, const std
 Json sweep(const Context&, const Json& shape, Vec3 delta, const Json& filter, bool all, const Json* end=nullptr);
 Json contact(const Json& startA, const Json& endA, const Json& startB, const Json& endB);
 Json character(const Context&, const Json& state, const Json& input, const Json& tuning);
+Json footing(const Context&, const std::string& actor, const Json& feet, const Json& options);
 Json cameraBoom(const Context&, Vec3 pivot, Vec3 desired, const Json& options);
 Json frame(const Frame3D& pose, float bank = 0);
 void animate(Entity& e, const std::string& clip, const Json& options);
