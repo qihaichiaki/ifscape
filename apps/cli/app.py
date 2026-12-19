@@ -71,6 +71,7 @@ def parser():
         "build": "Build the selected game and its runtime assets",
         "run": "Play a game interactively, or run a bounded script with --script or --frames",
         "inspect": "Read the game state at frame zero or after scripted input",
+        "study": "Review replay moments as a contact sheet, a compact index and an offline A/B viewer",
         "timing": "Measure a key press a few ticks earlier and later in independent input-only trials",
         "test": "Execute a replay or all tests/*.json, with a fresh runtime per case",
         "screenshot": "Capture the actual framebuffer as a PNG",
@@ -148,6 +149,52 @@ def parser():
         sub.add_argument("--frames", "--frame", type=_integer(1 if name == "benchmark" else 0),
                          default=600 if name == "benchmark" else None,
                          help="extra fixed updates following the replay, or measured frames for benchmark")
+        if name == "study":
+            sub.add_argument(
+                "--at",
+                action="append",
+                metavar="TICKS",
+                help="comma-separated replay ticks from 0 or start:end:stride, at most 16 in total",
+            )
+            sub.add_argument(
+                "--mark", action="append", metavar="TICK=NOTE", help="include and label a moment, repeatable"
+            )
+            sub.add_argument(
+                "--event", metavar="TYPE", help="locate a posted event in a preliminary replay and sample around it"
+            )
+            sub.add_argument(
+                "--occurrence",
+                type=_integer(1),
+                metavar="N",
+                help="which occurrence of --event to locate, starting at 1",
+            )
+            sub.add_argument(
+                "--around",
+                type=_integer(0),
+                metavar="N",
+                help="also sample N ticks before and after --event (default 12)",
+            )
+            sub.add_argument(
+                "--select",
+                action="append",
+                metavar="POINTER",
+                help="track a field at each moment, e.g. /state/phase, repeatable",
+            )
+            sub.add_argument(
+                "--entity",
+                action="append",
+                metavar="ID",
+                help="track an entity's world and screen coordinates, repeatable",
+            )
+            sub.add_argument(
+                "--until", type=_integer(0), metavar="TICK", help="stop immediately after this tick and include it"
+            )
+            sub.add_argument(
+                "--against", metavar="FOLDER", help="compare with a previous study of the same inputs and project"
+            )
+            sub.add_argument("--out", "-o", help="new output directory (default: unique folder under reports)")
+            sub.add_argument("--timeout", type=_integer(1), default=120, help="timeout in seconds per replay")
+            continue
         rendering = sub.add_mutually_exclusive_group()
         rendering.add_argument("--render", action="store_true", help="request the graphics host and rendered benchmarks")
         if name != "screenshot":

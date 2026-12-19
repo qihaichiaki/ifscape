@@ -199,6 +199,10 @@ def dispatch(args, emit):
     if args.command == "timing":
         from toolchain.inspection import timing
         plan = timing.plan(args, project)
+    elif args.command == "study":
+        from toolchain.inspection import study
+
+        plan = study.plan(args, project)
     elif args.command not in ("build", "package") and not interactive:
         plan = _plan(args, project, _scripts(args, project))
     tests = getattr(args, "tests", False)
@@ -221,6 +225,8 @@ def dispatch(args, emit):
         return package(project, args.platform, binary, dest, dev=args.dev, test_host=args.test_host)
     if args.command == "timing":
         result = timing.measure(args, project, binary, plan)
+    elif args.command == "study":
+        result = study.measure(args, project, binary, plan)
     elif interactive:
         result = _interactive(args, project, binary, emit)
     else:

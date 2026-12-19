@@ -160,7 +160,7 @@ def needs_render(script: dict) -> bool:
                for step in script["steps"])
 
 
-def sample_replay(script, args, overrides):
+def sample_replay(script, args, overrides, *, capture_first=False):
     """Insert ordinary checked commands. Retain frame-zero overrides and original input order."""
     def ticks(values, limit):
         result = set()
@@ -196,12 +196,16 @@ def sample_replay(script, args, overrides):
 
     def emit(at):
         name = f"t{at:05d}"
+        before = len(result)
         if at in snapshots:
             if name in names:
                 raise Problem("bad_tick", "Snapshot name already in use: " + name)
             result.append({"op":"snapshot", "name":name, "atTick":at})
         if at in captures:
-            result.append({"op":"capture", "name":name, "atTick":at, "gameOnly":True})
+            # Study needs the draw counts of this exact image. Inspect preserves
+            # its ordinary pre-draw state semantics, including at tick zero.
+            capture = {"op": "capture", "name": name, "atTick": at, "gameOnly": True}
+            result.insert(before if capture_first else len(result), capture)
 
     if pending[-1] == 0:
         emit(pending.pop())

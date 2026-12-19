@@ -1,0 +1,635 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; script-src 'unsafe-inline'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+  <title>若境 · 画面研读</title>
+  <style>
+    :root {
+      color-scheme: dark;
+      --bg: #14171d; --pane: #1d222b; --line: #343d48; --soft: #a1adbf;
+      --ink: #ebeff6; --mint: #8ceaca; --gold: #ffdb8c; --red: #ffa28e;
+      --mono: "Cascadia Mono", Consolas, monospace;
+      font: 14px/1.55 "Segoe UI Variable", "Microsoft YaHei UI", "Microsoft YaHei", sans-serif;
+      background: var(--bg); color: var(--ink); accent-color: var(--mint);
+    }
+    * { box-sizing: border-box; scrollbar-width: thin; scrollbar-color: #586479 transparent; }
+    [hidden] { display:none !important; }
+    body { margin: 0 auto; padding: 0 clamp(14px, 2.3vw, 46px) 34px; max-width: 2020px; }
+    h1, h2, h3, p { margin: 0; }
+    h1 { font-size: 19px; max-width: 55vw; line-height: 1.25; }
+    h2 { font-size: 17px; font-weight: 600; }
+    h3, summary { font-size: 14px; font-weight: 600; }
+    small, .muted, .label { font-size: 12px; color: var(--soft); }
+    .mint, a, .active { color: var(--mint); }
+    .gold { color: var(--gold); }
+    .bad { color: var(--red); }
+    code, .mono { font: 13px/1.5 var(--mono); font-variant-numeric: tabular-nums; }
+    code, p, .wrap { overflow-wrap: anywhere; }
+    a { text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    button, input, select, textarea { font: inherit; color: inherit; }
+    button, select {
+      background: #252c36; padding: 6px 11px; cursor: pointer; white-space: nowrap;
+      border-radius: 6px; border: 1px solid var(--line); font-size: 13px;
+    }
+    button:not(:disabled):hover, select:hover { border-color: #697d90; color: white; }
+    button[aria-pressed="true"] { background: #203d3a; color: var(--mint); border-color: #478575; }
+    :focus-visible { outline: 2px solid var(--gold); outline-offset: 2px; }
+    button:disabled { color: #626b7c; cursor: default; }
+    .primary, .primary:not(:disabled):hover { background: var(--mint); color: #103c34; font-weight: 600; }
+    .line { display: flex; align-items: center; gap: 10px; }
+    .spread { justify-content: space-between; }
+    .break { flex-wrap: wrap; }
+    .clip { white-space: nowrap; text-overflow: ellipsis; overflow: hidden; min-width: 0; }
+    header { min-height: 82px; border-bottom: 1px solid var(--line); padding: 15px 0; }
+    .brand { min-width: 0; gap: 13px; }
+    .brand svg { flex: none; }
+    .brand small { letter-spacing: .055em; }
+    nav { gap: 20px !important; }
+    .alert { padding: 10px 14px; margin-top: 12px; background: #372822; border-left: 3px solid var(--gold); }
+    .alert:empty { display: none; }
+    main { display: grid; grid-template-columns: minmax(0, 1fr) clamp(292px, 24vw, 396px); gap: clamp(16px, 2vw, 32px); }
+    article, aside { min-width: 0; }
+    .bar { padding: 16px 0 12px; }
+    #stamp { flex: none; font: 600 19px/1.4 var(--mono); letter-spacing: .02em; }
+    .keys { flex: none; gap: 5px; }
+    #stage { position: relative; width: 100%; margin: auto; overflow: hidden; background: #06090e; }
+    #frame, #reference { display: block; width: 100%; object-fit: contain; user-select: none; pointer-events: none; }
+    #reference, #pins, #wipe { position: absolute; inset: 0; }
+    #stage.comparing { cursor: col-resize; touch-action: pan-y; }
+    #stage.locating { cursor: crosshair; }
+    #wipe { border-left: 2px solid white; width: 2px; box-shadow: 0 0 9px #0b0c20cc; }
+    #wipe::after {
+      content: "↔"; position: absolute; top: calc(50% - 15px); left: -16px; display: grid; place-items: center;
+      width: 30px; height: 30px; border-radius: 50%; background: #ffffffeb; color: #121a28;
+      box-shadow: 0 0 12px #12151c55; font-weight: bold;
+    }
+    .side { position: absolute; top: 12px; padding: 4px 9px; border-radius: 4px; background: #0d131ede; font-size: 12px; }
+    #lhs { left: 12px; color: var(--gold); }
+    #rhs { right: 12px; color: var(--mint); }
+    #pins, #wipe, .side { pointer-events: none; }
+    .pin {
+      position: absolute; transform: translate(-50%, -50%); border: 2px solid; width: 17px; height: 17px;
+      border-radius: 50%; box-shadow: 0 0 0 2px #141a23a8, inset 0 0 0 2px #141a23a8;
+    }
+    .pin b {
+      position: absolute; left: 16px; top: -7px; padding: 1px 6px;
+      background: #101622d9; border-radius: 3px; font-size: 11px; white-space: nowrap;
+    }
+    #mix { width: 100%; margin: 8px 0 0; }
+    .info { padding: 11px 0; font-size: 13px; }
+    .film {
+      display: grid; grid-auto-flow: column; grid-auto-columns: clamp(112px, calc((100% - 40px)/6), 205px);
+      gap: 8px; overflow-x: auto; padding: 3px 2px 10px;
+    }
+    .film button { display: block; padding: 4px; background: transparent; text-align: left; }
+    .film img { display: block; width: 100%; object-fit: contain; background: #0c0f14; aspect-ratio: 16/9; }
+    .film span { display: block; margin: 4px 3px 0; }
+    .film button[aria-current="true"] { border-color: var(--mint); background: #223834; color: var(--mint); }
+    section, details { border-top: 1px solid var(--line); margin-top: 13px; padding-top: 13px; }
+    aside > section:first-child { border: 0; margin: 0; padding-top: 19px; }
+    .line + .rows, h3 + .rows, .rows + .line { margin-top: 8px; }
+    .row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 3px 0; }
+    .row > :first-child { color: var(--soft); min-width: 0; overflow-wrap: anywhere; }
+    .row > :last-child { text-align: right; max-width: 64%; }
+    .entity { margin: 8px 0 4px; border-left: 2px solid; padding-left: 10px; }
+    .entity p { margin-top: 2px; }
+    #map { display: block; width: 100%; height: 126px; margin-top: 10px; background: #10141a; border-radius: 6px; }
+    #plane { padding: 3px 7px; font-size: 12px; }
+    .timeline { max-height: 184px; overflow-y: auto; padding-right: 3px; }
+    .timeline .cue { display: grid; grid-template-columns: 55px 37px 1fr; gap: 6px; align-items: baseline; margin: 6px 0; }
+    .timeline .cue code { word-break: break-word; }
+    .timeline .cue button { padding: 0; background: transparent; border: 0; color: var(--mint); text-align: left; }
+    .timeline .cue button:hover { text-decoration: underline; }
+    summary { cursor: pointer; color: var(--soft); }
+    details p { margin-top: 6px; }
+    .foot { margin-top: 22px; padding-top: 12px; border-top: 1px solid var(--line); }
+    dialog { width: min(560px, 95vw); padding: 22px; background: var(--pane); color: inherit; border-radius: 12px; border: 1px solid #455060; }
+    dialog::backdrop { background: #050913bf; }
+    textarea { width: 100%; resize: vertical; padding: 10px; margin: 12px 0; background: #10141a; border: 1px solid var(--line); border-radius: 5px; }
+    #payload { height: 185px; color: var(--soft); }
+    @media (max-width: 1000px) {
+      main { grid-template-columns: minmax(0,1fr); gap: 0; }
+      header, .bar { flex-wrap: wrap; }
+      aside > section:first-child { border-top: 1px solid var(--line); }
+      h1 { max-width: 76vw; }
+      .keys { flex-wrap: wrap; }
+    }
+    @media (min-width: 1001px) and (max-height: 800px) {
+      header { min-height: 60px; padding: 8px 0; }
+      .bar { padding: 8px 0; }
+      .info { padding: 6px 0; }
+    }
+  </style>
+</head>
+<body>
+  <header class="line spread">
+    <div class="brand line">
+      <svg viewBox="0 0 100 100" width="40" height="40" aria-hidden="true">
+        <path fill="#91F2CF" d="M2 77 36 9 53 36C45 37 40 43 40 52V64L26 89Z"/>
+        <path fill="#FFDB8C" d="M60 64V52Q60 45 55 41L72 25 98 77 74 89Z"/>
+        <path fill="#36BDAC" d="M2 77 36 9 29 50Z"/><path fill="#FFA558" d="M98 77 72 25 75 52Z"/>
+        <path fill="#23998D" d="M2 77 40 64 26 89Z"/><path fill="#F28543" d="M98 77 60 64 74 89Z"/>
+        <circle fill="#ECFFF7" cx="60" cy="15" r="8.5"/>
+      </svg>
+      <div>
+        <small class="mint">若境　 /　画面研读</small>
+        <h1 class="clip" id="title"></h1>
+      </div>
+    </div>
+    <nav class="line">
+      <a href="sheet.png" target="_blank" rel="noopener">总览图</a>
+      <a href="index.json" target="_blank" rel="noopener">数据</a>
+      <button class="primary" id="share">交给 AI</button>
+    </nav>
+  </header>
+  <div id="problems" class="alert"></div>
+  <main>
+    <article>
+      <div class="line spread bar">
+        <div class="line clip">
+          <button id="prev" title="上一个时刻" aria-label="上一个时刻">←</button>
+          <button id="next" title="下一个时刻" aria-label="下一个时刻">→</button>
+          <span id="stamp" class="mint" aria-live="polite"></span>
+          <h2 id="note" class="clip"></h2>
+        </div>
+        <div class="keys line">
+          <button aria-pressed="false" id="origins" title="实体原点的投影，不检测遮挡">原点</button>
+          <button aria-pressed="false" id="locate" title="在图中点选一个位置，用于交接">标点</button>
+          <select id="choice" aria-label="对照画面"></select>
+          <button aria-pressed="false" id="compare" title="按 C 切换">对照</button>
+        </div>
+      </div>
+      <div id="stage">
+        <img id="frame" alt="当前时刻">
+        <img id="reference" alt="对照时刻" hidden>
+        <div id="pins"></div>
+        <div id="wipe" hidden></div>
+        <b class="side" id="lhs" hidden></b>
+        <b class="side" id="rhs" hidden></b>
+      </div>
+      <input id="mix" type="range" min="0" max="100" step=".2" value="50" aria-label="对照分界线" hidden>
+      <div class="line spread info break">
+        <span id="time"></span>
+        <span id="metric" class="gold"></span>
+        <a id="original" target="_blank" rel="noopener">查看原图 ↗</a>
+      </div>
+      <div id="film" class="film" role="group" aria-label="选择时刻"></div>
+      <div class="muted">← → 切换时刻　·　C 切换对照　·　拖动画面调整分界线　·　标点仅保留在本页</div>
+      <section>
+        <div class="line spread break"><h3>事件与声音</h3><small id="span"></small></div>
+        <div id="signals" class="timeline"></div>
+        <details>
+          <summary id="allTitle">整段记录</summary>
+          <div id="all" class="timeline"></div>
+        </details>
+      </section>
+    </article>
+    <aside>
+      <section>
+        <div class="line spread"><h3>游戏状态</h3><span id="status"></span></div>
+        <div class="rows" id="values"></div>
+      </section>
+      <section>
+        <div class="line spread">
+          <h3>空间轨迹</h3>
+          <div class="line">
+            <span class="muted" id="axes">金色为相机</span>
+            <select id="plane" aria-label="轨迹投影平面">
+              <option value="xz">俯视 XZ</option>
+              <option value="xy">正视 XY</option>
+              <option value="zy">侧视 ZY</option>
+            </select>
+          </div>
+        </div>
+        <svg id="map" viewBox="0 0 320 126" aria-label="所选实体和相机在当前场景中的移动轨迹"></svg>
+        <div id="objects"></div>
+        <div id="camera" class="rows"></div>
+        <small>只连接所选时刻。原点落在画面内仍可能被遮挡。</small>
+      </section>
+      <section>
+        <h3>绘制与混音</h3>
+        <div id="stats" class="rows"></div>
+      </section>
+      <details open>
+        <summary>场景与源码</summary>
+        <div id="files"></div>
+      </details>
+      <details id="hints">
+        <summary>同名代码位置</summary>
+        <p class="muted">按字段或事件名搜索得到，仅供定位。</p>
+        <div id="matches" class="rows"></div>
+      </details>
+      <details id="versions">
+        <summary>本次与参考设置</summary>
+        <div id="variants" class="rows"></div>
+      </details>
+      <details>
+        <summary>复现这段操作</summary>
+        <p class="muted">在相同工程上用 <a href="replay.json" target="_blank" rel="noopener">replay.json</a> 重放。请替换下方占位符。使用源码时把命令开头换成 python ifscape.py。</p>
+        <p><code id="rerun"></code></p>
+        <p id="build" class="muted wrap"></p>
+      </details>
+    </aside>
+  </main>
+  <footer class="foot line spread break muted">
+    <span id="version"></span><span>按 60 Hz 固定步长记录　·　不含平均帧率测量</span>
+  </footer>
+  <dialog id="handoff">
+    <div class="line spread"><h2>交接这个时刻</h2><button id="close">关闭</button></div>
+    <textarea id="comment" rows="3" aria-label="描述想法" placeholder="这里是什么感受？你希望怎样变化？"></textarea>
+    <p>把下方信息和这份研读目录交给能访问工程的 AI。</p>
+    <textarea id="payload" class="mono" readonly aria-label="交接内容"></textarea>
+    <div class="line spread"><small>复制前请核对备注和游戏数据。本页不会发送内容。</small><button id="copy" class="primary">复制</button></div>
+  </dialog>
+  <script id="record" type="application/json">%%STUDY%%</script>
+  <script>
+    "use strict";
+    const data = JSON.parse(document.getElementById("record").textContent);
+    const rows = data.moments;
+    const $ = id => document.getElementById(id);
+    const label = (id, value) => $(id).textContent = value;
+    const elem = (tag, text, cls = "") => {
+      const node = document.createElement(tag);
+      node.className = cls;
+      node.textContent = text;
+      return node;
+    };
+    const add = (id, title, text, cls = "") => {
+      const block = elem("div", "", "row");
+      block.append(elem("span", title, "label"), elem("code", text, cls));
+      $(id).append(block);
+    };
+    const number = n => Number(n.toFixed(3)).toString();
+    const xyz = v => v ? v.map(number).join("  ") : "—";
+    const shown = value => {
+      if (value === undefined) return "未出现";
+      if (typeof value === "number") return String(+value.toPrecision(6));
+      if (typeof value === "string" && value) return value;
+      if (value && value.omittedBytes && value.sha256) return "已略去 " + value.omittedBytes + " B";
+      return JSON.stringify(value);
+    };
+    const stamp = tick => "T " + String(tick).padStart(4, "0");
+    const palette = ["#86eccc", "#ffae8b", "#a9bcff", "#edadec"];
+    const hue = id => palette[data.entities.indexOf(id)];
+    const entityAt = (row, id) => Object.hasOwn(row.entities, id) ? row.entities[id] : null;
+    let index = 0, comparison = !!data.against, locating = false, origins = false;
+    const points = new Map(), comments = new Map();
+    const current = () => rows[index];
+    const other = () => {
+      const value = $("choice").value;
+      if (value === "ref") return current().reference;
+      return value === "prior" ? rows[index ? index - 1 : 1] : rows[Number(value)];
+    };
+    const button = (id, enabled) => $(id).setAttribute("aria-pressed", String(enabled));
+
+    label("title", data.title);
+    document.title = data.title + " · 若境画面研读";
+    label("version", ["Ifscape " + data.engine, data.platform.toUpperCase(), data.size.join(" × "), data.renderer].join("    /    "));
+    label("status", data.ok ? (data.assertions ? data.assertions + " 项断言通过" : rows.length + " 个时刻") : "请检查记录");
+    $("status").className = data.ok ? "muted" : "bad";
+    const warn = message => $("problems").append(elem("p", message));
+    [...data.errors, ...data.warnings].forEach(warn);
+    if (data.failedAssertions.length) {
+      const issues = elem("details","");
+      issues.append(elem("summary","查看未通过的断言"));
+      for (const check of data.failedAssertions) issues.append(elem("p",shown(check),"mono"));
+      $("problems").append(issues);
+    }
+    const target = data.against?.event;
+    if (target && target.current !== target.before) {
+      const now = target.current !== null ? stamp(target.current) : target.incomplete ? "记录已截短，无法确认" : "未记录到";
+      warn(target.type + " 第 " + target.occurrence + " 次触发　·　参考 " + stamp(target.before) + "　·　本次 " + now);
+    }
+    const trace = data.timeline, dropped = trace.omitted;
+    if (trace.eventOverflow || trace.audioOverflow || dropped.events || dropped.cues) {
+      warn("事件或音频清单已截短。可用更短的回放区间重新观察。");
+    }
+    if (data.audioMix?.clippedSamples) warn("离线混音有 " + data.audioMix.clippedSamples + " 个采样超过范围。");
+    const overflow = rows.filter(row => row.counts.lightOverflow).map(row => stamp(row.tick));
+    if (overflow.length) warn("下列时刻有局部光源超出分簇容量　" + overflow.join("　"));
+    const events = trace.events.map(e => [e.tick,"事件",e.type + (e.data == null ? "" : " · " + shown(e.data))]);
+    for (const cue of trace.cues) {
+      const title = cue.kind + (cue.slot != null ? " #" + cue.slot : "") + (cue.file ? "  " + cue.file : "")
+        + (cue.gain != null ? "  × " + number(cue.gain) : "") + (cue.rate && cue.rate !== 1 ? "　速率 " + number(cue.rate) : "");
+      events.push([cue.tick, "音频", title]);
+    }
+    events.sort((a,b) => a[0] - b[0]);
+    function signals(id, list) {
+      const panel = $(id);
+      panel.replaceChildren();
+      if (!list.length) panel.append(elem("p","此段未记录到事件或声音请求。","muted"));
+      list.forEach(([tick,kind,text]) => {
+        const line = elem("div","","cue");
+        const sample = rows.findIndex(m => m.tick === tick);
+        const time = elem(sample < 0 ? "code" : "button",stamp(tick),"mono muted");
+        if (sample >= 0) {
+          time.title = "查看这一刻的画面";
+          time.onclick = () => { display(sample); $("stamp").scrollIntoView({block:"nearest"}); };
+        }
+        line.append(time,elem("small",kind,kind === "事件" ? "mint" : "gold"),elem("code",text));
+        panel.append(line);
+      });
+    }
+    signals("all",events);
+    label("allTitle", "整段记录 · " + events.length + " 条" + (dropped.ramps ? "　省略连续调音 " + dropped.ramps + " 次" : ""));
+    if (data.against) $("choice").add(new Option("上次研读", "ref"));
+    if (rows.length > 1) $("choice").add(new Option("相邻时刻", "prior"));
+    rows.forEach((item,i) => {
+      const el = elem("button","");
+      const img = document.createElement("img");
+      img.src = item.image;
+      img.alt = "";
+      const text = stamp(item.tick) + (item.note ? " · " + item.note : "");
+      el.append(img,elem("span",text,"mono clip" + (item.note ? " gold" : "")));
+      el.title = text;
+      el.onclick = () => display(i);
+      $("film").append(el);
+      $("choice").add(new Option(stamp(item.tick),String(i)));
+    });
+    $("origins").disabled = !data.entities.length;
+    $("choice").hidden = $("compare").hidden = !data.against && rows.length < 2;
+    $("hints").hidden = !Object.keys(data.sameNames).length;
+    for (const [key, matches] of Object.entries(data.sameNames)) add("matches", key, matches.join("　"));
+    $("versions").hidden = !data.against && data.route.settings.length === 0;
+    function variant(title, build, settings) {
+      add("variants", title, build.platform + "  " + build.build.slice(0,10));
+      if (Array.isArray(settings)) {
+        for (const s of settings) if (typeof s?.path === "string") add("variants", s.path, shown(s.value));
+      } else add("variants","参数",build === data ? "见 replay.json" : "见参考目录");
+    }
+    if (data.against) variant("A 参考",data.against,data.against.settings);
+    variant("B 本次",data,data.route.settings);
+    const args = [".\\Ifscape.Cli.exe inspect <工程>", "-p " + data.platform, "--script <研读目录>/replay.json"];
+    if (data.dev) args.push("--dev");
+    if (data.audioMix) args.push("--mix-audio");
+    label("rerun",args.join(" "));
+    label("build","构建指纹  " + data.build);
+
+    function track(m) {
+      const svg = $("map");
+      svg.replaceChildren();
+      const flat = m.mode === "2d";
+      $("plane").hidden = flat;
+      label("axes", flat ? "XY 平面　·　金色为相机" : "金色为相机");
+      const plane = $("plane").value;
+      const draw = (tag, values) => {
+        const el = document.createElementNS("http://www.w3.org/2000/svg", tag);
+        Object.entries(values).forEach(([k,v]) => el.setAttribute(k,v));
+        svg.append(el);
+      };
+      const lines = [...data.entities, null].map(id => rows.map(item => {
+        if (item.generation !== m.generation || item.mode !== m.mode || item.scene !== m.scene) return null;
+        const entity = entityAt(item,id);
+        if (id !== null && entity?.mode !== m.mode) return null;
+        const p = id === null ? (flat ? item.camera.center : item.camera.eye) : entity.world;
+        if (flat) return [p[0],p[1]];
+        return plane === "xz" ? [p[0],p[2]] : [p[plane === "xy" ? 0 : 2],-p[1]];
+      }));
+      const points = lines.flat().filter(Boolean);
+      const limits = n => {
+        const a = points.map(v => v[n]);
+        return [Math.min(...a), Math.max(...a)];
+      };
+      const [minX,maxX] = limits(0), [minY,maxY] = limits(1);
+      const scale = Math.min(286 / Math.max(1,maxX-minX), 94 / Math.max(1,maxY-minY));
+      const at = p => [160 + (p[0]-(maxX+minX)/2)*scale, 63 + (p[1]-(maxY+minY)/2)*scale];
+      for (let n = 0; n < 320; n += 20) draw("path",{d:"M"+n+",0v126",stroke:"#202832"});
+      for (let n = 3; n < 126; n += 20) draw("path",{d:"M0,"+n+"h320",stroke:"#202832"});
+      lines.forEach((series,k) => {
+        const color = palette[k] && k < data.entities.length ? palette[k] : "#ffdb8c";
+        let segment = "";
+        series.forEach((p,i) => {
+          if (!p) return;
+          const [cx,cy] = at(p);
+          segment += (series[i-1] ? "L" : "M") + cx + "," + cy;
+          draw("circle",{cx,cy,r:2.5,fill:color,opacity:.75});
+        });
+        draw("path",{d:segment,stroke:color,fill:"none","stroke-width":1.5});
+        if (series[index]) {
+          const [cx,cy] = at(series[index]);
+          draw("circle",{cx,cy,r:5,fill:"#10141a",stroke:color,"stroke-width":2.5});
+        }
+      });
+    }
+
+    function pins() {
+      $("pins").replaceChildren();
+      const pin = (name,point,color) => {
+        const el = elem("div","","pin");
+        el.style.left = point[0]/data.size[0]*100 + "%";
+        el.style.top = point[1]/data.size[1]*100 + "%";
+        el.style.color = color;
+        const id = elem("b",name);
+        if (point[0] > .75*data.size[0]) { id.style.left = "auto"; id.style.right = "16px"; }
+        el.append(id);
+        $("pins").append(el);
+      };
+      if (origins && !comparison) Object.entries(current().entities).forEach(([id,obj]) => {
+        if (obj.inside) pin(id,obj.screen,hue(id));
+      });
+      if (points.has(index) && !comparison) pin("标点",points.get(index),"#ffdb8c");
+    }
+
+    function wipe() {
+      const value = Number($("mix").value);
+      $("reference").style.clipPath = "inset(0 " + (100-value) + "% 0 0)";
+      $("wipe").style.left = value + "%";
+    }
+
+    function panels() {
+      const row = current(), ref = other();
+      button("compare", comparison);
+      button("locate", locating);
+      button("origins", origins);
+      label("locate", points.has(index) ? "清除标点" : locating ? "取消" : "标点");
+      $("stage").classList.toggle("comparing",comparison);
+      $("stage").classList.toggle("locating",locating);
+      ["reference","lhs","rhs","wipe","mix"].forEach(id => $(id).hidden = !comparison);
+      $("values").replaceChildren();
+      if (comparison) {
+        $("reference").src = ref.image;
+        label("lhs", "A  ·  " + (ref === row.reference ? "上次研读" : stamp(ref.tick)));
+        label("rhs","B  ·  " + stamp(row.tick));
+        wipe();
+      }
+      const extra = [];
+      if (comparison && ref === row.reference) {
+        if (!ref.aligned) extra.push("场景或进度有差异");
+        extra.push("平均 RGB 差 " + number(ref.meanRGB), ref.changedPixels.toLocaleString() + " 像素变化");
+      }
+      if (locating) extra.push("点选画面位置");
+      else if (points.has(index)) extra.push("标点 " + xyz(points.get(index)));
+      label("metric",extra.join("　·　"));
+      data.fields.forEach(path => {
+        const external = comparison && ref === row.reference;
+        const watched = !external || data.against.fields.includes(path);
+        let value = shown(row.selected[path]);
+        let old = comparison ? watched ? shown(ref.selected[path]) : "未跟踪" : value;
+        const changed = external ? ref.changed.includes(path) : comparison && JSON.stringify(ref.selected[path]) !== JSON.stringify(row.selected[path]);
+        if (changed && old === value) {
+          old = JSON.stringify(ref.selected[path]) ?? "未出现";
+          value = JSON.stringify(row.selected[path]) ?? "未出现";
+        }
+        add("values",path,changed || !watched ? old + " → " + value : value,changed ? "gold" : "");
+      });
+      add("values","按住",row.held.join(" + ") || "—");
+      pins();
+    }
+
+    function display(i) {
+      if (i < 0 || i >= rows.length) return;
+      index = i;
+      const m = current();
+      $("prev").disabled = index === 0;
+      $("next").disabled = index === rows.length-1;
+      label("stamp",stamp(m.tick));
+      label("note",m.note);
+      $("note").title = m.note;
+      label("time", (m.tick/60).toFixed(3) + " s　 /　会话 " + m.generation + "　 /　场景帧 " + m.frame);
+      $("frame").src = $("original").href = m.image;
+      $("frame").alt = stamp(m.tick) + "  " + m.note;
+      const ratio = data.size[0]/data.size[1];
+      $("stage").style.maxWidth = "min(100%, " + 66*ratio + "vh, max(280px, calc((100vh - 315px)*" + ratio + ")))";
+      [...$("film").children].forEach((tile,j) => tile.setAttribute("aria-current",String(i === j)));
+      reveal();
+      const first = i ? rows[i-1].tick+1 : 0;
+      label("span",stamp(first) + " – " + stamp(m.tick));
+      signals("signals",events.filter(e => e[0] >= first && e[0] <= m.tick));
+      track(m);
+      panels();
+      ["objects","camera","stats","files"].forEach(id => $(id).replaceChildren());
+      for (const id of data.entities) {
+        const obj = entityAt(m,id), panel = elem("div","","entity");
+        panel.style.borderColor = hue(id);
+        const name = elem("b",id,"wrap");
+        name.style.color = hue(id);
+        panel.append(name);
+        if (!obj) panel.append(elem("small","　未出现"));
+        else {
+          const clip = obj.blend ? (obj.clip || "静态") + " → " + obj.blend + "  " + Math.round(100*obj.weight) + "%" : obj.clip;
+          const state = [clip || "",obj.visible ? "" : "隐藏",obj.inside ? "" : "原点出画"].filter(Boolean);
+          panel.append(elem("small","　" + state.join(" · ")));
+          panel.append(elem("p","世界　" + xyz(obj.world),"mono"));
+          panel.append(elem("p","画面　" + xyz(obj.screen),"mono muted"));
+          if (obj.cullDistance || obj.lodModel) {
+            const distance = ["相距 " + number(obj.distance)];
+            if (obj.lodModel) distance.push("降级 " + number(obj.lodDistance));
+            if (obj.cullDistance) distance.push("剔除 " + number(obj.cullDistance));
+            panel.append(elem("p", distance.join("　"),"mono muted"));
+          }
+          [obj.source || "场景中无对应声明",obj.prefab,obj.model,obj.texture].filter(Boolean).forEach(v => panel.append(elem("p",v,"mono muted")));
+        }
+        $("objects").append(panel);
+      }
+      if (m.mode === "3d") {
+        add("camera","相机",xyz(m.camera.eye),"gold");
+        add("camera","目标",xyz(m.camera.target));
+        add("camera",m.camera.ortho ? "正交高度" : "垂直视角",m.camera.ortho ? number(m.camera.height) : number(m.camera.fov)+"°");
+      } else {
+        add("camera","相机",xyz(m.camera.center),"gold");
+        add("camera","缩放",number(m.camera.zoom));
+      }
+      add("stats","绘制调用",m.counts.draws.toLocaleString());
+      if ("triangles" in m.counts) add("stats","三角形（含阴影）", m.counts.triangles.toLocaleString());
+      add("stats","实体 / 粒子",m.counts.objects + " / " + m.counts.particles);
+      if ("hdr" in m.counts) {
+        const c = m.counts;
+        add("stats","色彩 / 阴影级数",(c.hdr ? "HDR" : "LDR") + " / " + c.shadowCascades);
+        add("stats","渲染目标估算",(c.targetBytes / 1048576).toFixed(1) + " MiB");
+        if (c.savedDraws) add("stats","合批省去的调用",c.savedDraws);
+        if (c.distanceCulled || c.reducedDetails) add("stats","距离剔除 / 低精度",c.distanceCulled + " / " + c.reducedDetails);
+        if (c.reflectionDraws) add("stats","反射绘制调用",c.reflectionDraws);
+        if (c.localLights) add("stats","入簇 / 局部光源",c.gridLights + " / " + c.localLights);
+        if (c.lightOverflow) add("stats","光源溢出计数",c.lightOverflow,"bad");
+      }
+      if (m.audio.volume != null) add("stats","主音量",number(m.audio.volume));
+      if (m.audio.music) add("stats","配乐",m.audio.music);
+      for (const slot of m.audio.loops || []) {
+        add("stats","循环声 #" + slot.slot,slot.file);
+        add("stats","目标增益 / 声像 / 速率",[slot.gain,slot.pan,slot.rate].map(number).join(" / "));
+      }
+      if (data.audioMix) {
+        add("stats","整段峰值 L / R",data.audioMix.channelPeaks.map(number).join(" / "));
+        if (data.audioMix.peakTicks.some(Boolean)) add("stats","峰值时刻",data.audioMix.peakTicks.map(stamp).join(" / "));
+      } else add("stats","音频","记录播放请求");
+      [m.scene, "game.json", ...data.sourceFiles].forEach(path => $("files").append(elem("p",path,"mono")));
+    }
+
+    function reveal() {
+      const thumb = $("film").children[index];
+      const left = thumb.getBoundingClientRect().left - $("film").getBoundingClientRect().left;
+      if (left < 0 || left+thumb.offsetWidth > $("film").clientWidth) {
+        $("film").scrollLeft += left - $("film").clientWidth/2 + thumb.offsetWidth/2;
+      }
+    }
+    window.addEventListener("resize",reveal);
+    $("plane").onchange = () => track(current());
+    $("prev").onclick = () => display(index-1);
+    $("next").onclick = () => display(index+1);
+    $("choice").onchange = () => { comparison = true; locating = false; panels(); };
+    $("compare").onclick = () => { comparison = !comparison; locating = false; panels(); };
+    $("locate").onclick = () => { locating = !points.delete(index) && !locating; comparison = false; panels(); };
+    $("origins").onclick = () => { origins = !origins; comparison = false; panels(); };
+    $("mix").oninput = wipe;
+    function pick(event) {
+      const box = $("stage").getBoundingClientRect();
+      const fraction = n => Math.max(0,Math.min(1,n));
+      const x = fraction((event.clientX-box.left)/box.width);
+      const y = fraction((event.clientY-box.top)/box.height);
+      if (locating) {
+        points.set(index,[x,y].map((n,i) => Math.min(data.size[i]-1, Math.floor(n*data.size[i]))));
+        locating = false;
+        panels();
+      } else if (comparison) {
+        $("mix").value = x*100;
+        wipe();
+      }
+    }
+    $("stage").onpointerdown = event => {
+      if (comparison) $("stage").setPointerCapture(event.pointerId);
+      pick(event);
+    };
+    $("stage").onpointermove = event => {
+      if ($("stage").hasPointerCapture(event.pointerId)) pick(event);
+    };
+    document.addEventListener("keydown",event => {
+      if (event.altKey || event.ctrlKey || event.metaKey || $("handoff").open || event.target.matches("input,select,textarea")) return;
+      if (event.key === "ArrowRight") display(index+1);
+      else if (event.key === "ArrowLeft") display(index-1);
+      else if (event.key.toLowerCase() === "c" && !$("compare").hidden) $("compare").click();
+      else return;
+      event.preventDefault();
+    });
+    function payload() {
+      const m = current();
+      const baseline = comparison ? other() : null;
+      const note = $("comment").value;
+      comments.set(index,note);
+      $("payload").value = JSON.stringify({
+        project:data.project, copy:data.copy, build:data.build, platform:data.platform, tick:m.tick, frame:m.frame,
+        scene:m.scene, generation:m.generation, note, screen:points.get(index), size:data.size, image:m.image,
+        selected:m.selected, entities:m.entities, camera:m.camera, audio:m.audio, held:m.held, replay:"replay.json", input:data.route.input,
+        reference:baseline ? {tick:baseline.tick ?? m.tick, image:baseline.image, selected:baseline.selected,
+          event:baseline === m.reference ? target : undefined} : undefined
+      },null,2);
+      label("copy","复制");
+    }
+    $("share").onclick = () => {
+      $("comment").value = comments.get(index) ?? current().note;
+      payload();
+      $("handoff").showModal();
+    };
+    $("comment").oninput = payload;
+    $("close").onclick = () => $("handoff").close();
+    $("copy").onclick = async () => {
+      try { await navigator.clipboard.writeText($("payload").value); label("copy","已复制"); }
+      catch { $("payload").select(); label("copy","按 Ctrl+C 复制"); }
+    };
+    const focus = rows.findIndex(m => m.tick === (data.route.event?.tick ?? target?.before));
+    display(focus >= 0 ? focus : Math.max(0,rows.findIndex(m => m.note)));
+  </script>
+</body>
+</html>
