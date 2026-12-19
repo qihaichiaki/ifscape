@@ -22,20 +22,31 @@ class MonitorTests(unittest.TestCase):
 
     def test_selected_workbench_never_falls_back_to_other_modules(self):
         with tempfile.TemporaryDirectory(dir=scratch_dir()) as tmp:
-            cli = Path(tmp) / "Ifscape.Cli.exe"
-            engine = cli.parent / "Engine"
             for folder in ("studio/web", "apps/studio/frontend"):
                 with self.subTest(folder=folder):
+                    cli = Path(tmp) / folder / "Ifscape.Cli.exe"
+                    engine = cli.parent / "Engine"
                     root = engine / folder
                     root.mkdir(parents=True)
                     files = {}
                     for name in ("sound.js", "ui.js"):
-                        (root / name).write_bytes(b"test module")
+                        (root / name).write_bytes(b"original")
                         files[f"{folder}/{name}"] = sha256(root / name)
-                    write_json(engine / "Studio.json", {"component": "Studio", "files": files})
+                    studio = engine / "Studio.json"
+                    write_json(studio, {"component": "Studio", "files": files})
+                    self.assertEqual(frontend(cli), root)
+                    manifest = cli.parent / "package.json"
+                    write_json(manifest, {"sha256": {}})
+                    with self.assertRaisesRegex(AssertionError, "Studio.json"):
+                        frontend(cli)
+                    write_json(manifest, {"sha256": {"Engine/Studio.json": sha256(studio)}})
                     self.assertEqual(frontend(cli), root)
                     (root / "ui.js").write_bytes(b"altered")
                     with self.assertRaisesRegex(AssertionError, "ui.js"):
+                        frontend(cli)
+                    files[f"{folder}/ui.js"] = sha256(root / "ui.js")
+                    write_json(studio, {"component": "Studio", "files": files})
+                    with self.assertRaisesRegex(AssertionError, "Studio.json"):
                         frontend(cli)
 
 

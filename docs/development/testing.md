@@ -150,7 +150,7 @@ python tests/visual/check.py $work --report "$reports/renderer/verification.json
 
 ### 截取带声音的短片
 
-源码侧可选的[预览脚本](../../tests/regression/replay_preview.py)给动作评审用。需要已构建的 Windows 测试宿主、匹配的 Studio、Chromium 和开发机上的 PyAV（本机使用 18.1.1，需能编码 libx264 和 AAC）。PyAV 不随工作包与游戏分发。先[隔离临时目录](#scratch)，再选新的输出目录。下面的 `$game` 是连续输入的外置工程。省略 `--cli "$cli"` 时使用当前源码和 Studio 服务的静态目录。指定工作包 CLI 时，从同包 `Engine/Studio.json` 定位并核对监听模块，支持重构前后的资源路径。缺件或内容不匹配时停止。
+源码侧可选的[预览脚本](../../tests/regression/replay_preview.py)给动作评审用。需要已构建的 Windows 测试宿主、匹配的 Studio、Chromium 和开发机上的 PyAV（本机使用 18.1.1，需能编码 libx264 和 AAC）。PyAV 不随工作包与游戏分发。先[隔离临时目录](#scratch)，再选新的输出目录。下面的 `$game` 是连续输入的外置工程。省略 `--cli "$cli"` 时使用当前源码和 Studio 服务的静态目录。指定工作包 CLI 时，从同包 `Engine/Studio.json` 定位并核对监听模块。工作包有 `package.json` 时还会核对其中的 Studio 清单摘要。缺件或内容不匹配时停止。
 
 ```powershell
 python -B tests/regression/replay_preview.py "$game" --cli "$cli" --build-dir "$b" --script finish.json --ticks 1 180 --out "$reports/opening"
