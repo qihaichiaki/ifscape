@@ -7,6 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from tests.e2e import release_batch
+from toolchain.build.package import sha256
 from toolchain.projects.project import write_json
 
 
@@ -75,6 +76,36 @@ class BatchTests(unittest.TestCase):
         write_json(self.args.ash_old / "game.json", {"id": "ash"})
         release_batch.check_projects(games)
         self.assertFalse(self.args.work.parent.exists())
+
+    def test_preflight_checks_reference_images_on_both_platforms(self):
+        audit = self.args.review / "lumen"
+        frames = {}
+        for index in range(12):
+            name = f"shot{index}"
+            frames[name] = {}
+            for platform, key in (("windows", "native"), ("web", "web")):
+                image = audit / platform / (name + ".png")
+                image.parent.mkdir(parents=True, exist_ok=True)
+                image.write_bytes(f"{name}-{platform}".encode())
+                frames[name][key] = sha256(image)
+        write_json(audit / "results.json", {"frames": frames})
+        release_batch.check_frames(audit)
+        for platform in ("windows", "web"):
+            with self.subTest(platform=platform):
+                image = audit / platform / "shot11.png"
+                original = image.read_bytes()
+                image.unlink()
+                with self.assertRaisesRegex(AssertionError, "Missing.*shot11.png"):
+                    release_batch.check_frames(audit)
+                image.write_bytes(b"modified")
+                with self.assertRaisesRegex(AssertionError, "match.*shot11.png"):
+                    release_batch.check_frames(audit)
+                image.write_bytes(original)
+        del frames["shot11"]
+        for extra in ({}, {"../escape": {}}, {"SHOT0": {}}):
+            write_json(audit / "results.json", {"frames": frames | extra})
+            with self.subTest(extra=extra), self.assertRaisesRegex(AssertionError, "12 distinct"):
+                release_batch.check_frames(audit)
 
     def test_preflight_lists_missing_archives_together_without_creating_outputs(self):
         with self.assertRaises(AssertionError) as caught:

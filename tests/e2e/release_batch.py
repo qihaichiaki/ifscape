@@ -17,8 +17,9 @@ if not __package__:
 from tests.support.host import ROOT, require
 from tests.support.workspace import isolated_home
 from tests.performance import iteration_report
-from toolchain.build.package import inventory
+from toolchain.build.package import inventory, sha256
 from toolchain.build.identity import fingerprint, identify
+from toolchain.inspection.replay import capture_name
 from toolchain.workspace.locations import overlap
 from toolchain.projects.project import Problem, Project, VERSION, read_object, write_json
 from scripts.evidence import LEGACY
@@ -175,6 +176,26 @@ def check_projects(sources):
     )
 
 
+def check_frames(audit: Path):
+    """Check the archived inputs before starting any builds or players."""
+    frames = read_object(audit / "results.json").get("frames")
+    require(
+        isinstance(frames, dict)
+        and len(frames) == 12
+        and all(map(capture_name, frames))
+        and len({name.casefold() for name in frames}) == len(frames),
+        f"Expected 12 distinct reference frames in {audit / 'results.json'}",
+    )
+    for name, reference in frames.items():
+        for platform, key in (("windows", "native"), ("web", "web")):
+            image = audit / platform / (name + ".png")
+            require(image.is_file(), f"Missing reference image: {image}")
+            require(
+                isinstance(reference, dict) and sha256(image) == reference.get(key),
+                f"Reference image does not match results.json: {image}",
+            )
+
+
 def check_inputs(args, sources):
     """Catch missing inputs up front. Each consumer still verifies the original bytes."""
     files = [folder / "game.json" for folder in sources.values()]
@@ -205,6 +226,7 @@ def check_inputs(args, sources):
             files.extend(directory / (stem + suffix) for suffix in (".zip", ".manifest.json"))
     missing = [str(path) for path in files if not path.is_file()]
     require(not missing, "Missing release inputs:\n" + "\n".join(missing))
+    check_frames(args.review / "lumen")
     check_projects(sources)
 
 
