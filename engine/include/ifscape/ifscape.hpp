@@ -56,6 +56,7 @@ struct Material3D {
     Vec2 uvScale{1}, uvOffset{0}, scroll{0};
     float metallic=-1, roughness=-1, normalScale=-1, occlusion=-1;
     float sway=0, transmission=0;
+    float mirror=0; // replace this fraction of specular environment light with the live mirror
     bool pin=false; // wind weight from TEXCOORD_0.y, 0 fixed, 1 free
     bool operator==(const Material3D&) const = default;
 };
@@ -160,6 +161,9 @@ struct Environment {
     Vec2 wind{1,0}; // horizontal gusts, world X/Z
     std::string ibl; // prefiltered panorama, optional
     float iblIntensity=1, iblRotation=0, iblBackground=0;
+    // A shared planar reflection for designated material slots. Zero scale disables it.
+    Vec3 mirrorPoint{0}, mirrorNormal{0,1,0};
+    float mirrorScale=0;
 };
 struct WaterSample {
     float height=0, verticalSpeed=0;

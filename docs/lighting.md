@@ -40,6 +40,26 @@ Lua 可用 `c.light3D("rose", {scatter=.02, intensity=860})` 试光。C++ 修改
 
 一般每只鞋一个，膝盖上方一至两个。靠近关节处过黑时减弱 `strength` 或减小半径。实体关闭 `castShadow` 或切换到远处简化模型时，胶囊停止参与。一个网格最多 64 个，视图最多 512 个，每个空间分区最多 16 个。查看 `stage.indirectShadows` 与 `indirectOverflow`。此近似针对柔和的环境遮蔽，参考[胶囊阴影](https://dev.epicgames.com/documentation/en-us/unreal-engine/capsule-shadows-in-unreal-engine)。
 
+## 地面与镜子
+
+需要看到正在移动的人物倒影时，在 `environment` 设置共享反射面。再在参与反射的材质槽内设置 `mirror`。这段场景可用于从上方观察一块抛光地板。
+
+```json
+{
+  "name": "镜厅",
+  "environment": {"mirrorPoint": [0, 0, 0], "mirrorNormal": [0, 1, 0], "mirrorScale": 0.5},
+  "entities": [
+    {"id": "floor", "position": [0, -0.1, 0], "scale": [10, 0.2, 10],
+     "mesh": {"model": "@cube", "roughness": 0.18, "metallic": 0.5, "materials": {"*": {"mirror": 0.9}}}},
+    {"id": "lamp", "position": [0, 1, 0], "mesh": {"model": "@sphere", "color": "#ffa752", "emissive": 2}}
+  ]
+}
+```
+
+- 通过世界坐标中的一点和朝向相机一侧的法线确定反射面。竖直镜子可以用 `[0, 0, 1]`，让镜面朝 +Z。相机在背面时跳过这一遍渲染。多个共面网格可共用同一幅倒影。让实际反光表面和数学平面对齐，避免物体底部出现缝隙。
+- `mirrorScale` 是长宽相对屏幕的比例，0 关闭，1 全分辨率。开销包括一次场景重绘、深度和颜色贴图、逐级缩小。通常从 0.5 开始测试。每帧查看 `stage.reflectionDraws` 和 `stage.targetBytes`。镜头序列平滑移动平面点和法线，在关键帧切换分辨率。
+- 材质的 `mirror` 在 0 到 1 之间，决定用多少实时倒影替代环境镜面反射。金属度、观看角度、法线、粗糙度仍会影响实际表现。粗糙度对应的模糊在屏幕空间近似，斜面上的法线扰动限制在画面的 ±4.5%。镜像通道只绘制天空与不透明网格，在平面正面一厘米处裁切，避免反复绘制自身。不含屏幕空间效果、透明网格或递归镜像。海面的反射单独计算。
+
 ## 环境光照
 
 场景里的铜壶、釉面和抛光石材，最容易从倒影看出周围的明暗。准备一幅 2∶1 的等距柱状全景，图像上方朝天，画面中心是 −Z，右侧四分之三处是 +X。用未做色调映射的 Radiance RGBE 文件保留窗外和灯具的高亮。也可以用 PNG 或 JPEG 草拟色彩，命令会将 sRGB 转到线性空间。

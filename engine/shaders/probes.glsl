@@ -36,7 +36,7 @@ vec3 projectRay(vec3 origin,vec3 dir,vec3 extent) {
     vec3 hit=origin+dir*min(min(t.x,t.y),t.z);
     return dot(hit,hit)<1.e-12?dir:hit;
 }
-vec3 indirectLight(vec3 fallback,vec3 n,vec3 v,vec3 r,vec3 diffuse,vec3 f0,float rough) {
+vec3 indirectLight(vec3 fallback,vec3 n,vec3 v,vec3 r,vec3 diffuse,vec3 f0,float rough,float specularWeight) {
     if (distant.z<0.0 && roomCount==0) return fallback;
     vec2 dfg=textureLod(dfgMap,vec2(clamp(dot(n,v),0.0,1.0),rough),0.0).rg;
     vec3 spec=f0*dfg.x+dfg.y;
@@ -46,6 +46,7 @@ vec3 indirectLight(vec3 fallback,vec3 n,vec3 v,vec3 r,vec3 diffuse,vec3 f0,float
     vec3 average=f0+(1.0-f0)/21.0;
     vec3 multiple=lost*spec*average/max(vec3(.001),1.0-lost*average);
     vec3 matte=diffuse*max(vec3(0),1.0-spec-multiple)+multiple;
+    spec*=specularWeight;
     vec3 total=vec3(0);
     float weight=0.0;
     if (roomCount>0) {

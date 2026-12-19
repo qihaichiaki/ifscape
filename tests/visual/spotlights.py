@@ -53,6 +53,19 @@ end }
     solid = dict(id="counterweight",position=[3,0,1],mesh=dict(model="@cube",occluders=volumes))
     write_json(project/"scenes/shade.json",dict(name="shade",environment=env,camera3d=camera,
                entities=[entities[0],clock,solid]))
+    # The colored lamps are behind the camera. A blue beam behind the
+    # reflecting plane must be clipped even though it is near the virtual eye.
+    env.update(ambient="#000000",ground="#000000",sky="#000000",mirrorPoint=[0,0,0],mirrorNormal=[0,0,1],mirrorScale=.625)
+    camera.update(ortho=False,eye=[0,0,5],fov=60)
+    objects = [
+        dict(id="mirror",position=[0,0,-.1],scale=[11,7,.2],
+             mesh=dict(model="@cube",metallic=1,roughness=.08,materials={"*":dict(mirror=1)})),
+        dict(id="hidden",position=[0,0,-1],scale=[12,8,.25],mesh=dict(model="@cube",unlit=True,color="#1244ff")),
+        clock,
+    ]
+    for i,(x,y,color) in enumerate(((-1.45,1,"#f71123"),(1.45,-1,"#21f824"))):
+        objects.append(dict(id=f"lamp{i}",position=[x,y,7],mesh=dict(model="@cube",unlit=True,color=color)))
+    write_json(project/"scenes/mirror.json",dict(name="mirror",environment=env,camera3d=camera,entities=objects))
 
 
 def run(work, reports, jobs):
@@ -93,7 +106,17 @@ def run(work, reports, jobs):
         assert shade[240,560].mean()<.5*shade[240,480].mean()
         assert shade[240,560].mean()<shade[240,536].mean()<shade[240,480].mean()
         images[host,4] = shade
-    for frame in (1,2,3,4):
+        path = reports/f"{host}_mirror.png"
+        report = path.with_suffix(".json")
+        cli("screenshot",project,"--scene","mirror","--platform",host,"--frames",1,
+            "-o",path,"--report",report,"-j",jobs)
+        data = json.loads(report.read_text(encoding="utf-8"))
+        assert data["final"]["resources"]["gpu"]["stage"]["reflectionDraws"]>=1
+        mirror = np.asarray(Image.open(path).convert("RGB"),dtype=float)
+        assert mirror[205,350,0]>200 and mirror[275,450,1]>200
+        assert mirror[240,400].max()<5 and mirror[...,2].max()<85
+        images[host,5] = mirror
+    for frame in (1,2,3,4,5):
         delta = abs(images["windows",frame]-images["web",frame])
         assert delta.mean()<.6 and (delta.max(axis=2)>12).mean()<.01, delta.mean()
         results[f"mae{frame}"]=float(delta.mean())

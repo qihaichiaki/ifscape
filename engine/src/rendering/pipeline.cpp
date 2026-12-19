@@ -39,7 +39,7 @@ void Target::resize(int w,int h,bool hdr,bool depth) {
     if (status!=GL_FRAMEBUFFER_COMPLETE)
         throw std::runtime_error("incomplete scene framebuffer "+std::to_string(status)+" at "+
                                  std::to_string(w)+"x"+std::to_string(h));
-    width_=w; height_=h; floatColor_=hdr;
+    width_=w; height_=h; floatColor_=hdr; mipped_=false;
 }
 void Target::bind() const {
     glBindFramebuffer(GL_FRAMEBUFFER,fbo_.id());
@@ -56,8 +56,19 @@ void Target::resolve(GLuint source) const {
     glBlitFramebuffer(0,0,width_,height_,0,0,width_,height_,GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT,GL_NEAREST);
 }
 void Target::color(int unit) const { sample(color_.id(),unit); }
+void Target::prefilter() {
+    glBindFramebuffer(GL_FRAMEBUFFER,0);
+    color(8);
+    glGenerateMipmap(GL_TEXTURE_2D);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR_MIPMAP_LINEAR);
+    mipped_=true;
+    checkGL("mirror prefilter");
+}
 void Target::depth(int unit) const { sample(depth_.value().id(),unit); }
-size_t Target::bytes() const { return size_t(width_)*height_*((floatColor_?8:4)+(depth_?4:0)); }
+size_t Target::bytes() const {
+    const size_t pixels=size_t(width_)*height_,color=pixels*(floatColor_?8:4);
+    return color+(mipped_?color/3:0)+(depth_?4*pixels:0);
+}
 
 void Multisample::resize(int w,int h,bool hdr,int samples) {
     if (width_==w && height_==h && hdr==floatColor_ && samples==requested_) return;
@@ -144,6 +155,12 @@ void Pipeline::resize(Viewport v,const World& w) {
             reflection->resize((v.width+1)/2,(v.height+1)/2,hdr_,true);
         } else reflection.reset();
     } else { water.reset(); reflection.reset(); }
+    const auto& env=w.environment;
+    const float scale=glm::clamp(env.mirrorScale,0.f,1.f);
+    if (scale>0 && glm::dot(env.mirrorNormal,w.camera3d.eye-env.mirrorPoint)>0) {
+        if (!mirror) mirror.emplace();
+        mirror->resize(int(std::ceil(v.width*scale)),int(std::ceil(v.height*scale)),hdr_,true);
+    } else mirror.reset();
 }
 void Pipeline::beginWater() const {
     if (coverage.samples()>1) {
@@ -159,6 +176,7 @@ size_t Pipeline::bytes() const {
     if (bloom_) for (const auto& t:*bloom_) result+=t.bytes();
     if (water) result+=water->bytes();
     if (reflection) result+=reflection->bytes();
+    if (mirror) result+=mirror->bytes();
     if (volume_) result+=volume_->bytes();
     return result;
 }

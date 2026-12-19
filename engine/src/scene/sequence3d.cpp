@@ -48,6 +48,8 @@ Environment blend(const Environment& a,const Environment& b,float t) {
                     &E::haze,&E::sunSize,&E::moon,&E::nebula,&E::aurora,
                     &E::iblRotation,&E::iblIntensity,&E::iblBackground});
     r.direction=direction(a.direction,b.direction,t);
+    r.mirrorPoint=glm::mix(a.mirrorPoint,b.mirrorPoint,t);
+    r.mirrorNormal=direction(a.mirrorNormal,b.mirrorNormal,t);
     r.wind=glm::mix(a.wind,b.wind,t);
     return r;
 }

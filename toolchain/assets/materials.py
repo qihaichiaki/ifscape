@@ -31,8 +31,8 @@ def problems(value, *, embedded=False):
                 yield key, "expected RGBA color channels in [0,1]"
             elif key == "emission" and min(data) < 0:
                 yield key, "expected nonnegative linear radiance"
-        elif key in ("metallic", "roughness", "occlusion", "transmission", "normalScale", "sway"):
-            if data == -1 and key not in ("transmission", "sway"):
+        elif key in ("metallic", "roughness", "occlusion", "transmission", "normalScale", "sway", "mirror"):
+            if data == -1 and key not in ("transmission", "sway", "mirror"):
                 continue
             if not _number(data) or data < 0 or (key not in ("normalScale", "sway") and data > 1):
                 yield key, "invalid material factor"

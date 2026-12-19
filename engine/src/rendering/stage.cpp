@@ -292,6 +292,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
             program.set("maps",Vec2(mat.normal || !s.normal.empty()?normal:0,mat.occlusion || !s.orm.empty()?ao:0));
             program.set("emissive",mat.emissive+s.emission);
             program.set("transmission",s.transmission);
+            program.set("mirrorAmount",s.mirror);
             program.set("coverage",int(coverage));
             program.set("glow",m.emissive);
             program.set("unlit",int(m.unlit||mat.unlit));
@@ -323,7 +324,8 @@ void Stage::pick(const Context& c,Program& program,const PickPalette& ids) {
     culled_=beforeCull; reduced_=beforeLod;
 }
 #endif
-void Stage::view(const Context& c,const Target& target,const Mat4& vp,Vec3 eye,bool mirror) {
+void Stage::view(const Context& c,const Target& target,const Mat4& vp,Vec3 eye,std::optional<Vec4> clip) {
+    const bool mirror=clip.has_value();
     const auto& env=c.world.environment;
     const Vec3 dir=glm::normalize(env.direction);
     // Eliminate large world translations before inverting for sky rays.
@@ -365,7 +367,13 @@ void Stage::view(const Context& c,const Target& target,const Mat4& vp,Vec3 eye,b
     shader_.set("eye",eye); shader_.set("toSun",dir); shader_.set("sunlight",radiance(Vec3(env.sun))*env.intensity);
     shader_.set("atmosphere",radiance(Vec3(env.ambient))); shader_.set("ground",radiance(Vec3(env.ground)));
     shader_.set("fogColor",radiance(Vec3(env.horizon))); shader_.set("fogRange",Vec2(env.fogStart,env.fogEnd));
-    shader_.set("clipBelow",mirror?c.world.ocean->height:-1.e20f);
+    shader_.set("clipPlane",clip.value_or(Vec4(0,0,0,1)));
+    const bool live=!mirror && pipeline_.mirror.has_value();
+    if (live) pipeline_.mirror->color(8);
+    else textures_.white().bind(8);
+    shader_.set("mirrorMap",8);
+    shader_.set("mirrorView",Vec4(live?glm::normalize(env.mirrorNormal):Vec3(0),live?1.f:0.f));
+    shader_.set("invSize",Vec2(1.f/target.width(),1.f/target.height()));
     shader_.set("haze",env.haze);
     shader_.set("sky",radiance(Vec3(env.sky)));
     renderPass(shader_,vp,mirror?Pass::Reflection:Pass::Opaque);
@@ -390,9 +398,18 @@ const Target& Stage::lightFrame(const Context& c,Viewport viewport) {
     if (pipeline_.reflection) {
         Mat4 mirror(1.f);
         mirror[1].y=-1; mirror[3].y=2*c.world.ocean->height;
-        view(c,*pipeline_.reflection,vp*mirror,Vec3(mirror*Vec4(camera.eye,1)),true);
+        view(c,*pipeline_.reflection,vp*mirror,Vec3(mirror*Vec4(camera.eye,1)),Vec4(0,1,0,-c.world.ocean->height));
     }
-    view(c,pipeline_.scene,vp,camera.eye,false);
+    if (pipeline_.mirror) {
+        const auto& env=c.world.environment;
+        const auto n=glm::normalize(env.mirrorNormal);
+        const float d=glm::dot(n,env.mirrorPoint);
+        Mat4 mirror=Mat4(1)-2.f*glm::outerProduct(Vec4(n,0),Vec4(n,0));
+        mirror[3]=Vec4(2.f*d*n,1);
+        view(c,*pipeline_.mirror,vp*mirror,Vec3(mirror*Vec4(camera.eye,1)),Vec4(n,-d-.01f));
+        pipeline_.mirror->prefilter();
+    }
+    view(c,pipeline_.scene,vp,camera.eye);
     if (pipeline_.water) {
         if (!sea_) sea_.emplace(assets_);
         triangles_+=sea_->draw(c,vp,pipeline_,shadows_,lights_);

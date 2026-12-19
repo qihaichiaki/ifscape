@@ -76,11 +76,11 @@ class ImportTests(unittest.TestCase):
         m = Mesh("sail")
         m.mat = "linen"
         m.box((0, 0, 0), (1, 2, .05), "f7dda9")
-        settings = dict(sway=.3, transmission=.6, pin=True, scroll=[0, -.15])
+        settings = dict(sway=.3, transmission=.6, pin=True, scroll=[0, -.15], mirror=.48)
         scene = BinaryScene(m, materials={"linen": {"roughness": .88, "ifscape": settings}})
         self.assertEqual(scene.doc["materials"][0]["extras"]["ifscape"], settings)
         for bad in ({"normal": "assets/map.png"}, {"transmission": 1.5}, {"pin": 1},
-                    {"uvScale": [1]}, {"sway": -1}, {"nonsense": 1}, {"color": "hello"}):
+                    {"uvScale": [1]}, {"sway": -1}, {"nonsense": 1}, {"color": "hello"}, {"mirror": -1}, {"mirror": 1.01}):
             with self.subTest(settings=bad), self.assertRaisesRegex(ValueError, "linen.ifscape"):
                 BinaryScene(m, materials={"linen": {"roughness": .8, "ifscape": bad}})
 

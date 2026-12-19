@@ -73,7 +73,7 @@ private:
                     ,const PickPalette* ids=nullptr
 #endif
     );
-    void view(const Context& ctx,const Target& target,const Mat4& vp,Vec3 eye,bool mirror);
+    void view(const Context& ctx,const Target& target,const Mat4& vp,Vec3 eye,std::optional<Vec4> clip={});
     void uploadGroup(const Primitive& geometry);
 };
 } // namespace ifscape::render

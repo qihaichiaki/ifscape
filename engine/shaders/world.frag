@@ -16,7 +16,12 @@ uniform vec3 emissive;
 uniform float glow;
 uniform float transmission;
 uniform float alphaCutoff;
-uniform float clipBelow;
+uniform vec4 clipPlane;
+uniform sampler2D mirrorMap;
+uniform vec4 mirrorView;
+uniform vec2 invSize;
+uniform float mirrorAmount;
+uniform mat4 viewProjection;
 uniform bool receiveShadow;
 uniform bool unlit;
 uniform bool blendMode;
@@ -49,6 +54,20 @@ vec3 mappedNormal(vec3 n) {
     value.xy*=maps.x;
     return normalize(mat3(t,cross(n,t)*handed,n)*value);
 }
+vec4 liveReflection(vec3 r,float rough) {
+    if (mirrorView.w==0.0 || mirrorAmount<=0.0) return vec4(0);
+    vec2 center=gl_FragCoord.xy*invSize;
+    vec4 along=viewProjection*vec4(reflect(r,mirrorView.xyz),0.0);
+    // Normal-map perturbations are bounded in screen space. Flat mirrors
+    // sample their exact projected pixel, including in orthographic views.
+    vec2 at=center;
+    if (along.w>.0001) at+=clamp(along.xy/along.w*.5+.5-center,vec2(-.045),vec2(.045));
+    float edge=min(min(at.x,at.y),1.0-max(at.x,at.y));
+    float weight=mirrorAmount*smoothstep(-.03,.002,edge);
+    float width=max(1.0,rough*rough*.11*float(textureSize(mirrorMap,0).y));
+    vec3 radiance=textureLod(mirrorMap,at,log2(width)).rgb;
+    return vec4(radiance,weight);
+}
 vec3 shade(vec3 base,vec3 n,vec3 v) {
     vec2 mr=texture(metalRoughMap,uv).bg;
     float metal=clamp(material.x*mr.x,0.0,1.0);
@@ -78,14 +97,17 @@ vec3 shade(vec3 base,vec3 n,vec3 v) {
     // hemisphere. A perfect mirror's unit grazing term washes out rough cloth.
     float grazing=1.0-clamp(dot(n,v),0.0,1.0);
     vec3 f=mix(f0,max(vec3(1.0-rough),f0),grazing*grazing*grazing*grazing*grazing);
-    vec3 indirect=ambient*diffuse*(1.0-f*.75)+env*f*(1.0-.67*rough);
-    indirect=indirectLight(indirect,n,v,r,diffuse,f0,rough);
+    vec4 planar=liveReflection(r,rough);
+    vec3 reflectance=f*(1.0-.67*rough);
+    vec3 indirect=ambient*diffuse*(1.0-f*.75)+env*reflectance*(1.0-planar.a);
+    indirect=indirectLight(indirect,n,v,r,diffuse,f0,rough,1.0-planar.a);
+    indirect+=planar.rgb*reflectance*planar.a;
     float ao=mix(1.0,texture(occlusionMap,uv).r,maps.y);
     if (receiveShadow) ao*=indirectVisibility(world,n);
     return direct+indirect*ao;
 }
 void main() {
-    if (world.y<clipBelow || !lodVisible()) discard;
+    if (dot(clipPlane,vec4(world,1))<0.0 || !lodVisible()) discard;
     vec4 texel=texture(albedoMap,uv);
     float alpha=texel.a*factor.a*vertex.a;
     if (coverage) {

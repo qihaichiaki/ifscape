@@ -13,6 +13,7 @@ public:
     void copyTo(const Target& dst) const;
     void resolve(GLuint source) const;
     void color(int unit) const;
+    void prefilter();
     void depth(int unit) const;
     int width() const { return width_; }
     int height() const { return height_; }
@@ -22,7 +23,7 @@ private:
     Image color_;
     std::optional<Image> depth_;
     int width_=0,height_=0;
-    bool floatColor_=false;
+    bool floatColor_=false,mipped_=false;
 };
 
 // Hold coverage across the opaque scene and sea pass. The single-sample
@@ -47,7 +48,7 @@ public:
     // Opaque scene, separate destination for depth-aware water, planar reflection.
     Target scene;
     Multisample coverage;
-    std::optional<Target> water, reflection;
+    std::optional<Target> water, reflection, mirror;
     void resize(Viewport viewport,const World& world);
     void beginWater() const;
     int finish(const Context& c,Viewport viewport,const Target& surface,const LightGrid& lights);

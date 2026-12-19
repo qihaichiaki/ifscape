@@ -103,6 +103,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("uvScale",v.uvScale); a("uvOffset",v.uvOffset); a("scroll",v.scroll);
         a("metallic",v.metallic); a("roughness",v.roughness); a("normalScale",v.normalScale);
         a("occlusion",v.occlusion); a("sway",v.sway); a("transmission",v.transmission); a("pin",v.pin);
+        a("mirror",v.mirror);
     } else if constexpr (std::is_same_v<Type,Mesh>) {
         a("model",v.model); a("texture",v.texture); a("animation",v.animation); a("color",v.color);
         a("metallic",v.metallic); a("roughness",v.roughness); a("emissive",v.emissive);
@@ -155,6 +156,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("wind",v.wind);
         a("ibl",v.ibl); a("iblIntensity",v.iblIntensity); a("iblRotation",v.iblRotation);
         a("iblBackground",v.iblBackground);
+        a("mirrorPoint",v.mirrorPoint); a("mirrorNormal",v.mirrorNormal); a("mirrorScale",v.mirrorScale);
     } else if constexpr (std::is_same_v<Type,Ocean>) {
         a("deep",v.deep); a("shallow",v.shallow); a("foam",v.foam); a("height",v.height);
         a("waveHeight",v.waveHeight); a("waveScale",v.waveScale); a("speed",v.speed);
@@ -373,6 +375,7 @@ void validateComponent(const Material3D& m) {
     require(factor(m.metallic) && factor(m.roughness) && factor(m.occlusion) &&
             (m.normalScale==-1 || (m.normalScale>=0 && std::isfinite(m.normalScale))),"invalid material factor");
     require(unit(m.transmission) && m.sway>=0 && std::isfinite(m.sway),"invalid transmission or sway");
+    require(unit(m.mirror),"mirror strength must be in [0,1]");
 }
 bool assetPath(std::string_view path) {
     if (!path.starts_with("assets/") || path.size()>240 ||
@@ -395,6 +398,9 @@ void validateComponent(const Environment& environment) {
     require(environment.shadowSize>0 && glm::length(environment.direction)>1e-6f &&
             environment.fogEnd>environment.fogStart,"invalid shadow size, sun direction or fog range");
     const auto& env=environment;
+    require(env.mirrorScale>=0 && env.mirrorScale<=1 && finiteVector(env.mirrorPoint) &&
+            finiteVector(env.mirrorNormal) && glm::length(env.mirrorNormal)>1.e-6f,
+            "invalid mirror plane or render scale");
     require(env.ibl.empty() || probePath(env.ibl),"expected a baked assets/*.ibl environment");
     require(env.iblIntensity>=0 && std::isfinite(env.iblIntensity) && std::isfinite(env.iblRotation) &&
             env.iblBackground>=0 && env.iblBackground<=1,"invalid probe intensity, rotation or background");

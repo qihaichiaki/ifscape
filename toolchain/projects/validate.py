@@ -297,14 +297,17 @@ class Check:
             self.ranges("/ocean", ocean, positive="waveScale clarity", nonnegative="waveHeight foamWidth",
                         unit="reflection")
         env = self.obj("", data, "environment")
-        self.fields("/environment", env, vectors={"direction": 3, "wind": 2}, colors="sky horizon ground sun ambient",
+        self.fields("/environment", env, vectors={"direction": 3, "wind": 2, "mirrorPoint": 3, "mirrorNormal": 3},
+                    colors="sky horizon ground sun ambient",
                     numbers="intensity fogStart fogEnd shadowSize exposure bloom bloomThreshold vignette saturation "
                             "ambientOcclusion occlusionRadius clouds cloudScale cloudSpeed stars shafts haze sunSize "
-                            "shadowSoftness moon nebula aurora iblIntensity iblRotation iblBackground",
+                            "shadowSoftness moon nebula aurora iblIntensity iblRotation iblBackground mirrorScale",
                     flags="shadows fxaa")
         self.ranges("/environment", env, positive="occlusionRadius cloudScale sunSize",
                     nonnegative="intensity bloom bloomThreshold saturation stars shafts haze nebula aurora iblIntensity",
-                    unit="vignette ambientOcclusion clouds shadowSoftness moon iblBackground")
+                    unit="vignette ambientOcclusion clouds shadowSoftness moon iblBackground mirrorScale")
+        if vector(env.get("mirrorNormal"), 3) and math.hypot(*env["mirrorNormal"]) <= 1.e-6:
+            self.issue("/environment/mirrorNormal", "expected a nonzero plane normal")
         if env.get("ibl", "") != "":
             self.probe_file("/environment/ibl", env["ibl"])
         count = env.get("shadowCascades", 1)
