@@ -1,5 +1,6 @@
 #include <ifscape/ifscape.hpp>
 #include <ifscape/platform2d.hpp>
+#include <ifscape/motion3d.hpp>
 #include "core/timing.hpp"
 #include "physics/physics.hpp"
 #include "audio/audio.hpp"
@@ -148,6 +149,46 @@ return {
     check(app.context().state.at("new")==true,"fresh VM executes");
     app.stop();
     check(Script::liveCount()==0 && Script::liveBytes()==0,"script teardown");
+}
+void motionTests() {
+    const auto line=Path3D::fromJson({{0,1,1},{0,1,-2},{0,1,-3},{0,1,-80}});
+    check(std::abs(line.length()-81)<1.e-6 && std::abs(line.knot(2)-4)<1.e-6,"arc length of uneven knots");
+    check(glm::length(line.at(34).point({2,3,4})-Vec3(2,4,-29))<1.e-5f,"local offsets and inversion");
+    check(line.at(-10,true).position.z==11 && line.at(90).position.z==-80,"open path extensions");
+    check(std::abs(line.closest({2,3,-4})-5)<1.e-5 && line.closest({2,3,-4},6,20)==6,"constrained projection");
+    const Vec3 knots[]={{0,0,0},{0,5,0},{0,15,0},{12,17,-2},{14,19,-18},{10,0,-21},{0,-5,-5}};
+    Path3D ring(knots,true);
+    check(ring.size()==7 && ring.length()>65,"closed path length");
+    for (size_t i=0;i<ring.size();++i)
+        check(glm::length(ring.at(ring.knot(i)).position-knots[i])<.00001f,"interpolate each knot");
+    const auto seam=ring.at(-.0001);
+    check(glm::length(seam.up-ring.at(0).up)<.0001f,"seam twist corrected");
+    auto prev=seam;
+    for (double d=0;d<ring.length();d+=.124) {
+        const auto f=ring.at(d);
+        check(std::abs(glm::length(f.forward)-1)<.00001f && std::abs(glm::dot(f.up,f.forward))<.00001f &&
+              glm::dot(prev.right,f.right)>.95f,"orthonormal frames through vertical section");
+        if (d>0) check(std::abs(glm::length(f.position-prev.position)-.124f)<.0001f,"constant speed");
+        check(std::abs(ring.closest(f.position)-d)<.001,"arc distance round trip");
+        Transform t; t.rotation=f.rotation(23);
+        check(glm::length(t.matrix()[1]-f.matrix(23)[1])<.001f,"entity orientation follows transported basis");
+        prev=f;
+    }
+    rejects([]{ Path3D::fromJson({{1,2,3},{1,2,3}}); },"duplicate knots");
+    rejects([]{ Path3D::fromJson({{0,0,0},{1,2,3},{0,0,0}}); },"ambiguous reversal");
+    rejects([&]{ line.at(std::numeric_limits<double>::infinity()); },"nonfinite distance");
+    Spring<Vec3> a,b;
+    a.step({1,2,3},.25f,.25f);
+    for (int i=0;i<15;++i) b.step({1,2,3},.25f);
+    check(std::abs(a.value.x-.99f)<.0001f && glm::length(a.value-b.value)<.0001f,"analytic spring");
+    Camera3D camera;
+    const Vec2 size(1600,900);
+    auto ray=cameraRay(camera,size*.5f,size);
+    check(ray.origin==camera.eye && glm::dot(ray.direction,glm::normalize(camera.target-camera.eye))>.99999f,
+          "perspective center ray");
+    camera.ortho=true;
+    auto top=cameraRay(camera,{0,0},size), bottom=cameraRay(camera,size,size);
+    check(top.origin.y>bottom.origin.y && top.direction==bottom.direction,"parallel orthographic rays");
 }
 void socketTests() {
     const auto root=pathFromUtf8(TEST_OUTPUT)/"sockets";
@@ -1292,7 +1333,7 @@ void interactionTests() {
 int main() {
     try {
         worldTests(); interactionTests(); physicsTests(); sleepingBodyTests(); bodyReplacementTests();
-        platformTests(); sequenceTests(); socketTests();
+        platformTests(); sequenceTests(); socketTests(); motionTests();
         assetTests(); runtimeTests(); dataReloadTests(); mediaReloadTests(); scriptTests();
         std::cout << Json{{"ok",true},{"checks",checks}}.dump() << '\n';
         return 0;

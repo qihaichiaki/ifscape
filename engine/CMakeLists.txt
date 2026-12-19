@@ -40,6 +40,7 @@ add_library(ifscape_core STATIC
   src/physics/space.cpp
   src/runtime/interaction.cpp
   src/runtime/runtime.cpp
+  src/scene/motion3d.cpp
   src/scene/world.cpp
   src/scripting/script.cpp
   src/scripting/script2d.cpp
