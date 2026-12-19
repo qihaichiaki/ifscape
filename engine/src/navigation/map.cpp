@@ -130,7 +130,6 @@ void detach(dtNavMesh& mesh, Tile& tile) {
 } // namespace
 
 Navigation3D::Impl::Impl(Data input, uint64_t revision) : data(std::move(input)), version(revision), links(data.links) {
-    validate(data);
     dtNavMeshParams params{};
     for (int i = 0; i < 3; ++i)
         params.orig[i] = data.origin[i];
@@ -149,8 +148,15 @@ Navigation3D::Impl::Impl(Data input, uint64_t revision) : data(std::move(input))
         attach(mesh, tile);
     }
     require(bytes > 0, "no traversable polygons");
-    for (const auto& link : links)
-        require(project(link.from).ref && project(link.to).ref, "link endpoint outside walkable ground");
+    for (auto& link : links) {
+        const auto from = project(link.from), to = project(link.to);
+        require(from.ref && to.ref && glm::distance(from.position, to.position) > .001f,
+                "link needs two distinct points on walkable ground");
+        // Resolve authored spots against the unobstructed map once. A future
+        // blocker over the landing must close it instead of silently moving it.
+        link.from = from.position;
+        link.to = to.position;
+    }
 }
 
 void Navigation3D::Impl::replace(Blocks next, const Block* previous, const Block* requested) {
@@ -254,8 +260,10 @@ void Navigation3D::enable(const std::string& id, bool enabled) {
         }
     throw std::invalid_argument("navigation: unknown link " + id);
 }
-Json Navigation3D::inspect() const {
+Json Navigation3D::inspect(int first, int limit) const {
     const auto& m = map();
+    require(first >= 0 && limit >= 0 && limit <= maxPolys, "invalid polygon page");
+    int count = 0, bytes = 0;
     Json obstacles = Json::array(), polygons = Json::array();
     for (const auto& [id, b] : m.blockers)
         obstacles.push_back({{"id", id}, {"center", vector(b.center)}, {"size", vector(b.size)}, {"yaw", b.yaw}});
@@ -263,7 +271,10 @@ Json Navigation3D::inspect() const {
         if (!t.ref)
             continue;
         const auto* tile = m.mesh.getTileByRef(t.ref);
-        for (int i = 0; i < tile->header->polyCount; ++i) {
+        bytes += t.count;
+        const int start = std::max(0, first - count);
+        count += tile->header->polyCount;
+        for (int i = start; i < tile->header->polyCount && int(polygons.size()) < limit; ++i) {
             const auto& p = tile->polys[i];
             Json points = Json::array();
             for (int j = 0; j < p.vertCount; ++j) {
@@ -275,6 +286,9 @@ Json Navigation3D::inspect() const {
     }
     return {{"revision", m.version},
             {"tiles", m.tiles.size()},
+            {"meshBytes", bytes},
+            {"polygonCount", count},
+            {"first", first},
             {"links", linksJson(m.links)},
             {"blockers", std::move(obstacles)},
             {"polygons", std::move(polygons)}};

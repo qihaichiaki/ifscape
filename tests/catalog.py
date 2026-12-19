@@ -159,6 +159,7 @@ def all_checks(work, reports, jobs, base):
         "tests/regression/music_fades.py",
         "tests/regression/audio_balance.py",
         "tests/regression/build_identity.py",
+        "tests/regression/navigation3d.py",
         "tests/integration/scripting.py",
         "tests/visual/platform2d_render.py",
         "tests/visual/probes.py",
@@ -258,7 +259,7 @@ AREAS = {
     "tests/support/feedback.py": "cli.feedback cli.locations",
     "tests/support/cli.py": (
         "cli.projects cli.locations cli.compare templates scripting tutorial audio_balance trace_coverage "
-        "build_cache build_identity"
+        "build_cache build_identity navigation3d"
     ),
     "ifscape.py": "cli templates",
     "toolchain/paths.py": "unit core templates",
@@ -281,6 +282,16 @@ AREAS = {
     "engine/": "core runtime_edges",
     "engine/include/": "cli.projects cli.timing replay.platform2d replay.3d",
     "engine/src/physics/": "cli.timing replay.platform2d replay.platformer",
+    "engine/src/physics/character3d.cpp": "navigation3d",
+    "engine/include/ifscape/navigation3d.hpp": "navigation3d",
+    "engine/src/navigation/": "navigation3d",
+    "engine/src/scripting/navigation": "navigation3d",
+    "engine/src/replay/replay.cpp": "navigation3d",
+    "engine/tests/navigation3d.hpp": "navigation3d",
+    "third_party/recastnavigation/": "core navigation3d",
+    "toolchain/inspection/navigation.py": "cli.projects navigation3d",
+    "toolchain/inspection/replay.py": "cli.projects navigation3d",
+    "docs/navigation3d.md": "navigation3d",
     "engine/src/audio/": "cli.mix_audio cli.replay_preview audio_balance music_fades audio_changes",
     "engine/src/replay/": "cli.projects cli.timing trace_coverage paced_replay",
     "engine/src/scripting/": "cli.scripts scripting regions",

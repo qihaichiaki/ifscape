@@ -31,3 +31,6 @@ target_sources(ifscape_core PRIVATE
   src/navigation/steer.cpp
   src/scripting/navigation.cpp
 )
+if(NOT IFSCAPE_RELEASE)
+  target_sources(ifscape_core PRIVATE src/navigation/offline.cpp)
+endif()

@@ -10,8 +10,26 @@ import sys
 from toolchain.projects.project import Problem, Project, RESERVED, parse_object, read_object
 
 CAPTURE = re.compile(r"[A-Za-z0-9_-]+")
-OPS = {"key", "tap", "mouse", "pad", "clear", "advance", "step", "pause", "reset", "reload", "reloadData",
-       "scene", "set", "assert", "snapshot", "capture", "benchmark"}
+OPS = {
+    "key",
+    "tap",
+    "mouse",
+    "pad",
+    "clear",
+    "advance",
+    "step",
+    "pause",
+    "reset",
+    "reload",
+    "reloadData",
+    "scene",
+    "set",
+    "assert",
+    "snapshot",
+    "capture",
+    "benchmark",
+    "navBake3D",
+}
 COMPARATORS = {"eq", "ne", "gt", "gte", "lt", "lte", "near", "exists"}
 
 
@@ -139,11 +157,18 @@ def validate_replay(project: Project, script: dict, source: str) -> None:
         require(trace.get("start",1)<=trace.get("end",2**31-1), "end precedes start", "/trace/end")
         require(isinstance(trace.get("changes",True),bool), "expected a boolean", "/trace/changes")
     names = set()
+    baked = False
     for index, step in enumerate(script["steps"]):
         here = f"/steps/{index}"
         require(isinstance(step, dict), "expected an object", here)
         op = step.get("op")
         require(isinstance(op, str) and op in OPS, f"unknown operation {op!r}", here + "/op")
+        if op == "navBake3D":
+            from toolchain.inspection import navigation
+
+            require(not baked, "one navigation bake per replay", here)
+            navigation.validate(step, here, require)
+            baked = True
         if op in ("advance", "step", "benchmark"):
             require(_count(step.get("frames"), int(op == "benchmark")), "invalid frame count", here + "/frames")
         if op == "benchmark":

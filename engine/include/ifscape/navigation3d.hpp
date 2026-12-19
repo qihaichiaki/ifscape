@@ -49,7 +49,8 @@ class Navigation3D {
     void load(const Json& baked);
     void loadBytes(std::span<const uint8_t> json); // finite file, nesting and value budgets
     Json save() const;                             // portable static layers and initial links
-    Json inspect() const;                          // current polygons, blockers and link states
+    // Bounded page of current polygons, plus total costs, blockers and link states.
+    Json inspect(int first = 0, int limit = 1024) const;
 
     void block(const std::string& id, Vec3 center, Vec3 size, float yawDegrees = 0);
     bool unblock(const std::string& id);
@@ -96,6 +97,6 @@ class NavAgent3D {
     Vec3 goal_{0}, anchor_{0};
     size_t next_{};
     int age_{};
-    const Navigation3D* owner_{};
+    const Navigation3D::Impl* owner_{};
 };
 } // namespace ifscape

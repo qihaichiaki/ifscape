@@ -129,6 +129,11 @@ def parser():
             sub.add_argument("--port", type=_integer(0, 65535), default=0, help="Web loopback port, 0 chooses a free port")
             sub.add_argument("--serve-seconds", type=_integer(1), help="stop interactive Web hosting after N seconds")
         if name == "inspect":
+            sub.add_argument(
+                "--nav-out",
+                metavar="FILE.nav.json",
+                help="bake 3D navigation into a new project asset at the last frame or navBake3D step",
+            )
             sub.add_argument("--select", action="append", metavar="POINTER", help="only print this JSON Pointer, repeatable")
             sub.add_argument("--pace", metavar="FIRST:LAST",
                              help="render these 1-based replay ticks at normal speed with muted audio monitoring")

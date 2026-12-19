@@ -104,7 +104,7 @@ NavStep3D NavAgent3D::steer(const Navigation3D& map, const Character3D& actor, V
     const auto& s = map.settings();
     const Vec2 at = flat(actor.feet);
     const float drift = glm::distance(goal, goal_);
-    bool changed = owner_ != &map || route_.revision != map.revision() || drift >= o.repathDistance ||
+    bool changed = owner_ != map.impl_.get() || route_.revision != map.revision() || drift >= o.repathDistance ||
                    std::abs(goal.y - goal_.y) > .5f || (age_ >= 24 && drift > .025f) ||
                    std::abs(actor.feet.y - anchor_.y) > std::max(1.f, s.stepHeight * 2);
     if (!changed && next_ < route_.points.size()) {
@@ -119,7 +119,7 @@ NavStep3D NavAgent3D::steer(const Navigation3D& map, const Character3D& actor, V
     if (changed) {
         route_ = map.path(actor.feet, goal);
         goal_ = goal;
-        owner_ = &map;
+        owner_ = map.impl_.get();
         next_ = 0;
         age_ = 0;
     }

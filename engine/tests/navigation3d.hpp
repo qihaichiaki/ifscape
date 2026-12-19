@@ -43,6 +43,12 @@ void navigation3DTests() {
         rejects([&] { loadText(std::string(200, '[') + std::string(200, ']')); }, "nested asset");
         rejects([&] { loadText("[1,"); }, "truncated asset");
         const auto version = map.revision();
+        const auto page = map.inspect(2, 3);
+        check(page["polygonCount"] > 5 && page["polygons"].size() == 3 &&
+                  page["polygons"][0] == map.inspect()["polygons"][2] && page["meshBytes"] > 0,
+              "inspection page");
+        rejects([&] { map.inspect(-1, 0); }, "negative polygon index");
+        rejects([&] { map.inspect(0, 2049); }, "oversized polygon page");
         map.block("crate", {0, .5f, 0}, {2, 1, 3}, 33);
         const auto around = map.path(start, goal);
         check(around.status == Status::ready && around.length > 16.2f && around.points.size() > 2,
@@ -73,6 +79,13 @@ void navigation3DTests() {
         bad([](Json& j) { j["layers"][0]["runs"] = "00ff00"; }, "short layer");
         bad([](Json& j) { j["layers"][0]["runs"] = "ffff00ffff00ffff00ffff0000ff00"; }, "run overflow");
         bad([](Json& j) { j["layers"][0]["runs"] = "ff0001ff0001ff0001ff0001"; }, "cross-border connection");
+        bad(
+            [](Json& j) {
+                j["layers"][0]["runs"] = "ff0010ff0010ff0010ff0010";
+                j.erase("checksum");
+                j["checksum"] = sha256(j.dump());
+            },
+            "unpaired portal with valid checksum");
         bad([](Json& j) { j["layers"][0]["x"] = -1; }, "negative tile");
         bad([](Json& j) { j["layers"][0]["level"] = 2147483648u; }, "tile layer overflow");
         bad([](Json& j) { j["layers"][1] = j["layers"][0]; }, "duplicate tile");
@@ -149,6 +162,9 @@ void navigation3DTests() {
                   route.length > 16,
               "directed crossing between distant tiles with weighted cost");
         check(h.nav.path(east, start).status == Status::partial, "one-way crossing");
+        h.nav.block("arrival", {6, 4, 0}, {.1f, 2, .1f});
+        check(h.nav.path(start, east).status == Status::partial, "blocked link must not slide to a nearby exit");
+        h.nav.unblock("arrival");
         NavAgent3D agent;
         Character3D actor;
         actor.feet = start;
@@ -165,6 +181,37 @@ void navigation3DTests() {
         actor.feet = east;
         agent.reset();
         check(agent.steer(h.nav, actor, east).status == Status::arrived, "end of trip");
+    }
+    {
+        Hall h;
+        h.ground();
+        const NavLink3D links[] = {{"east", {-7, 0, 0}, {-1, 0, 0}, true, true, 1},
+                                   {"west", {1, 0, 0}, {7, 0, 0}, true, true, 1}};
+        h.nav.bake(h.world, {}, links);
+        const auto express = h.nav.path(start, goal);
+        check(express.points.size() == 6 && express.points[1].link == "east" && express.points[3].link == "west" &&
+                  std::abs(express.cost - 6) < .01f && std::abs(express.length - 16) < .01f,
+              "compose cheap crossings on connected ground");
+        const auto back = h.nav.path(goal, start);
+        check(back.points.size() == 6 && back.points[1].link == "west" && back.points[3].link == "east" &&
+                  std::abs(back.cost - 6) < .01f,
+              "reverse a chained trip");
+        h.nav.enable("west", false);
+        check(std::abs(h.nav.path(start, goal).cost - 11) < .01f, "invalidate intermediate crossing costs");
+    }
+    {
+        Hall h;
+        h.ground();
+        auto& orb = h.box("orb", {-2, 1.2f, 0}, {2.4f, 2.4f, 2.4f});
+        orb.body3d->shape = "sphere";
+        auto& arch = h.box("arch", {2, 1.5f, 5}, {1, 3, 1});
+        arch.body3d->shape = "capsule";
+        arch.body3d->offset = {0, 0, -5};
+        arch.rotation.z = 32;
+        h.nav.bake(h.world);
+        const auto path = h.nav.path(start, goal);
+        check(path.status == Status::ready && path.points.size() > 2 && !h.nav.nearest({2, 0, 0}, .1f),
+              "sphere and rotated world-offset capsule appear in the baked floor plan");
     }
     {
         Hall h;

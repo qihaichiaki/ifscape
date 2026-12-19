@@ -29,28 +29,9 @@ template <class F> uint64_t Navigation::define(const std::string& id, F fill) {
 
 uint64_t Navigation::bake(const std::string& id, const World& world, const Json& options, const Json& links,
                           const Json& geometry) {
-    const auto settings = readSettings(options);
-    const auto crossings = readLinks(links.is_object() && links.empty() ? Json::array() : links);
-    std::vector<Vec3> vertices;
-    std::vector<uint32_t> indices;
-    if (!geometry.is_null()) {
-        keys(geometry, {"vertices", "indices"});
-        const auto& points = geometry.at("vertices");
-        const auto& faces = geometry.at("indices");
-        require(points.is_array() && points.size() <= maxTriangles * 3 && faces.is_array() &&
-                    faces.size() <= maxTriangles * 3 && faces.size() % 3 == 0,
-                "invalid ground geometry");
-        vertices.reserve(points.size());
-        indices.reserve(faces.size());
-        for (const auto& p : points)
-            vertices.push_back(point(p));
-        for (const auto& v : faces) {
-            const int n = navigation::index(v, int(vertices.size()));
-            require(n > 0, "Lua triangle indices start at one");
-            indices.push_back(uint32_t(n - 1));
-        }
-    }
-    return define(id, [&](Navigation3D& map) { map.bake(world, settings, crossings, {vertices, indices}); });
+    return define(id, [&](Navigation3D& map) {
+        bakeJson(map, world, options, links.is_object() && links.empty() ? Json::array() : links, geometry, 1);
+    });
 }
 uint64_t Navigation::load(const std::string& id, const Json& data) {
     return define(id, [&](Navigation3D& map) { map.load(data); });

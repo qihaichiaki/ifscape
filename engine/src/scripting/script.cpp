@@ -795,7 +795,8 @@ struct Script::Impl {
         if (op == "navSave3D")
             return result(navigation.map(str(1)).save());
         if (op == "navInspect3D")
-            return result(navigation.map(str(1)).inspect());
+            return result(navigation.map(str(1)).inspect(lua_isnoneornil(L, 2) ? 0 : integer(2),
+                                                         lua_isnoneornil(L, 3) ? 1024 : integer(3)));
         if (op == "navNearest3D")
             return nullable(navigation.nearest(str(1), json(2), scalar(3, .7f), scalar(4, .65f)));
         if (op == "navPath3D")

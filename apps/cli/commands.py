@@ -12,6 +12,7 @@ from toolchain.workspace.locations import location, protect_generated
 from toolchain.build.package import package
 from toolchain.projects.project import ROOT, VERSION, Problem, Project, build, new_project, projects, read_object, recording_path, write_json
 from toolchain.inspection.replay import compose, lookup, needs_render
+from toolchain.inspection import navigation
 from toolchain.sessions.runner import capture_paths, check_outputs, execute
 from toolchain.projects.validate import validate
 from toolchain.sessions.web import serve
@@ -107,6 +108,13 @@ def _plan(args, project, programs):
         screenshot, out = out, out.parent
     is_suite = args.command == "test"
     actions, targets = [], [report] if is_suite else []
+    nav_file = None
+    if getattr(args, "nav_out", None) is not None:
+        nav_file = navigation.destination(project, args.nav_out)
+        targets.append(nav_file)
+        steps = programs[0][1]["steps"]
+        if not any(step["op"] == "navBake3D" for step in steps):
+            steps.append({"op": "navBake3D"})
     for file, script in programs:
         case_name = "stdin.json" if file == Path("-") else file.name if file else "command.json"
         result_path = report.parent / (report.stem + "-cases") / case_name if is_suite else report
@@ -116,11 +124,11 @@ def _plan(args, project, programs):
         actions.append((file, script, result_path, folder))
     protect_generated(*targets)
     check_outputs(targets, (file for file, _ in programs if file and file != Path("-")))
-    return report, screenshot, actions
+    return report, screenshot, actions, nav_file
 
 
 def _automate(args, project, binary, plan):
-    report, screenshot, actions = plan
+    report, screenshot, actions, nav_file = plan
     is_suite = args.command == "test"
     cases = []
     details = {"command": args.command, "project": project.id, "platform": args.platform}
@@ -151,8 +159,10 @@ def _automate(args, project, binary, plan):
                     except Problem as exc:
                         exc.details["report"] = str(result_path)
                         raise
-                elif not any(k in case for k in ("trace","audioEvents","audioMix")):
+                elif "navigation" not in data and not any(k in case for k in ("trace", "audioEvents", "audioMix")):
                     case["final"] = data.get("final")
+                if data["ok"] and (nav_file is not None or "navigation" in data):
+                    case["navigation"] = navigation.summary(data, nav_file)
             if args.command == "benchmark" and data["ok"] and not data.get("benchmark"):
                 raise Problem("no_benchmark", "The player did not return benchmark measurements.")
             return case

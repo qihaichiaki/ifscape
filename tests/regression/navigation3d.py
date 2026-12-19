@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import math
 from pathlib import Path
 import sys
@@ -10,8 +11,9 @@ import sys
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.support.host import require
+from tests.support.cli import cli
 from toolchain.inspection.compare import differences
-from toolchain.projects.project import Project, VERSION, build, write_json
+from toolchain.projects.project import Project, VERSION, build, read_object, write_json
 from toolchain.projects.validate import validate
 from toolchain.sessions.runner import execute
 
@@ -35,11 +37,13 @@ local function prepare(c)
     assert(math.abs(c.navNearest3D(hall,{7.5,1.5,0})[2]-1.5)<.1)
     c.navLink3D(hall,"ferry",false)
     assert(c.navPath3D(hall,start,destination).status=="partial")
-    c.navLink3D(hall,"ferry",true)
+    s.revision=c.navLink3D(hall,"ferry",true)
     if c.held("B") then
         s.layers=c.navSave3D(hall)
         c.navLoad3D("copy",s.layers)
         s.inspection=c.navInspect3D("copy")
+        local page=c.navInspect3D("copy",2,3)
+        assert(#page.polygons==3 and page.first==2 and page.polygonCount==#s.inspection.polygons)
         s.direct=c.navPath3D("copy",start,destination)
         local shape={center={-2.5,1.3,0},size={.5,2.6,2.5}}
         c.navBlock3D("copy","portcullis",shape)
@@ -203,16 +207,76 @@ def fixture(folder):
         },
     )
     write_json(folder / "scenes/main.json", scene())
+    write_json(
+        folder / "scenes/other.json",
+        {"name": "other", "entities": [{"id": "base", "position": [0, -0.5, 0], "body3d": {"size": [8, 1, 8]}}]},
+    )
     write_json(folder / "tests/chase.json", replay())
     (folder / "assets/scripts/main.lua").write_text(GUARD, encoding="utf-8")
     return Project.load(str(folder))
 
 
+def offline(project, binary, folder, filename="hall.nav.json"):
+    step = {
+        "op": "navBake3D",
+        "settings": {"mask": 1},
+        "links": [{"id": "ferry", "from": [11.75, 2, 0], "to": [19.25, 4.5, 0], "bidirectional": False}],
+        "blockers": [{"id": "gate", "center": [-2.5, 1.3, 0], "size": [0.5, 2.6, 2.5]}],
+        "routes": [{"from": [-11, 0, 0], "to": [22, 4.5, 0]}],
+        "inspect": True,
+    }
+    common = ("inspect", project.path, "--build-dir", binary.parent, "--no-build")
+    script = {"steps": [step]}
+    write_json(folder / "request.json", script)
+    options = (*common, "--script", "-", "--nav-out", filename, "--report", folder / "report.json")
+    case = cli(*options, stdin=json.dumps(script))
+    result = case["navigation"]
+    require(result["routes"][0]["status"] == "ready" and result["routes"][0]["length"] > 34.5, result)
+    report = read_object(folder / "report.json")["navigation"]
+    require(len(report["inspection"]["blockers"]) == 1, report["inspection"])
+    layers = read_object(project.path / "assets" / filename)
+    require(layers == report["map"] and "blockers" not in layers, "dynamic obstacles leaked into the static asset")
+    error = cli(*options, stdin=json.dumps(script), expected=1)["error"]
+    require(error["code"] == "exists", error)
+    error = cli(*common, "--nav-out", "../escape.nav.json", expected=1)["error"]
+    require(error["code"] == "bad_navigation", error)
+    for bad in ({"settings": {"mask": -1}}, {"settings": {"mask": 65536}}, {"inspect": {"limit": 2049}}):
+        error = cli(*common, "--script", "-", stdin=json.dumps({"steps": [step | bad]}), expected=1)["error"]
+        require(error["code"] == "invalid_script", error)
+    other = cli(
+        *common, "--scene", "scenes/other.json", "--nav-out", "other-" + filename, "--report", folder / "other.json"
+    )
+    require(other["navigation"]["scene"] == "scenes/other.json" and other["navigation"]["tiles"] == 4, other)
+    return layers
+
+
 def bake(project, platform, binary, folder):
-    request = {"steps": [{"op": "key", "key": "B", "down": True}, {"op": "advance", "frames": 1}]}
+    request = {
+        "steps": [
+            {"op": "key", "key": "B", "down": True},
+            {"op": "advance", "frames": 1},
+            {
+                "op": "navBake3D",
+                "settings": {"mask": 0},
+                "geometry": {
+                    "vertices": [[-6, -2, -3], [-6, -2, 3], [6, 2, 3], [6, 2, -3]],
+                    "indices": [0, 1, 2, 2, 3, 0],
+                },
+                "inspect": {"first": 1, "limit": 2},
+                "routes": [{"from": [-5, -1.67, 0], "to": [5, 1.67, 0]}],
+            },
+        ]
+    }
     result = execute(project, platform, binary, request, folder, render=False, timeout=90)
     require(result["ok"], result.get("errors"))
     state = result["final"]["state"]
+    terrain = result["navigation"]
+    require(
+        terrain["frame"] == 1
+        and terrain["routes"][0]["status"] == "ready"
+        and len(terrain["inspection"]["polygons"]) == 2,
+        terrain["inspection"],
+    )
     write_json(folder / "inspection.json", {k: state[k] for k in ("inspection", "closed", "direct", "detour")})
     return state["layers"]
 
@@ -273,11 +337,12 @@ def main():
             no_build=False,
             quiet=True,
             jobs=args.jobs,
-            tests=platform == "windows",
+            tests=False,
         )
 
-    layers = bake(project, "windows", compile_for("windows"), reports / "windows")
-    write_json(work / "game/assets/hall.nav.json", layers)
+    binary = compile_for("windows")
+    layers = offline(project, binary, reports / "offline")
+    require(bake(project, "windows", binary, reports / "windows") == layers, "CLI and Lua bakes differ")
     run(project, {name: compile_for(name) for name in ("windows", "web")}, reports, layers)
 
 

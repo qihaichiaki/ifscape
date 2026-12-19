@@ -55,6 +55,7 @@ def core_files():
             "feedback",
             "intervals",
             "motion",
+            "navigation",
             "replay",
             "study",
             "study_view",

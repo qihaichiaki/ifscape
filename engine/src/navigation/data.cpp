@@ -83,7 +83,50 @@ void validate(const NavSettings3D& s) {
                 s.height <= 254 * s.cellHeight && s.height >= 3 * s.cellHeight,
             "invalid voxel size for this agent");
 }
-void validate(const Data& data) {
+namespace {
+// A tile border is rasterized twice. At an exact climb/clearance threshold,
+// one side may lose a cell. Drop a one-sided portal during the original bake
+// and reject such records in a saved file. Never infer a cross-floor edge.
+void portals(Data& data, bool fresh) {
+    using Column = std::vector<const Layer*>;
+    std::map<std::pair<int, int>, Column> columns;
+    for (const auto& t : data.layers)
+        columns[{t.x, t.z}].push_back(&t);
+    const int rise = 2 * climb(data.settings) + 1;
+    for (auto& t : data.layers) {
+        const auto column = [&](int x, int z) -> const Column* {
+            auto it = columns.find({x, z});
+            return it == columns.end() ? nullptr : &it->second;
+        };
+        const Column* here = column(t.x, t.z);
+        const Column* adjacent[4];
+        for (int d = 0; d < 4; ++d)
+            adjacent[d] = column(t.x + dx[d], t.z + dz[d]);
+        for (int i = 0; i < cells; ++i) {
+            if (!(t.connections[i] >> 4))
+                continue;
+            for (int d = 0; d < 4; ++d) {
+                const int portal = 16 << d;
+                if (!(t.connections[i] & portal))
+                    continue;
+                const int x = i % side + dx[d], z = i / side + dz[d];
+                const auto* options = x < 0 || z < 0 || x >= side || z >= side ? adjacent[d] : here;
+                const int j = (x + side) % side + side * ((z + side) % side);
+                const bool paired =
+                    options && std::any_of(options->begin(), options->end(), [&](const Layer* other) {
+                        return other != &t && (other->connections[j] & (16 << ((d + 2) % 4))) &&
+                               std::abs(t.base + t.heights[i] - other->base - other->heights[j]) <= rise;
+                    });
+                if (!paired) {
+                    require(fresh, "unpaired portal");
+                    t.connections[i] &= static_cast<unsigned char>(~portal);
+                }
+            }
+        }
+    }
+}
+} // namespace
+void validate(Data& data, bool fresh) {
     validate(data.settings);
     coordinate(data.origin);
     require(!data.layers.empty() && data.layers.size() <= maxTiles, "no walkable layers or too many tiles");
@@ -98,6 +141,7 @@ void validate(const Data& data) {
                 "invalid crossing cost or endpoints");
     }
     int previous = -1, lastLevel = -1;
+    const int rise = climb(data.settings);
     for (const auto& t : data.layers) {
         require(t.x >= 0 && t.z >= 0 && t.x < maxTiles && t.z < maxTiles && t.level >= 0 && t.level < maxLayers &&
                     t.base >= 0 && t.base <= maxHeight,
@@ -125,10 +169,13 @@ void validate(const Data& data) {
                 const int neighbor = x + z * side;
                 require(t.heights[neighbor] != empty && (t.connections[neighbor] & (1 << ((dir + 2) % 4))),
                         "unpaired floor connection");
+                const int allowance = (con >> 4 || t.connections[neighbor] >> 4) ? rise * 2 : rise;
+                require(std::abs(t.heights[i] - t.heights[neighbor]) <= allowance, "floor edge exceeds climb");
             }
         }
         require(occupied, "empty layer");
     }
+    portals(data, fresh);
 }
 
 NavSettings3D readSettings(const Json& obj) {
@@ -154,6 +201,31 @@ std::vector<NavLink3D> readLinks(const Json& array) {
                        obj.value("bidirectional", true), obj.value("enabled", true), number(obj, "cost", 0)});
     }
     return out;
+}
+void bakeJson(Navigation3D& map, const World& world, const Json& options, const Json& links, const Json& geometry,
+              int base) {
+    const auto settings = readSettings(options);
+    const auto crossings = readLinks(links);
+    std::vector<Vec3> vertices;
+    std::vector<uint32_t> indices;
+    if (!geometry.is_null()) {
+        keys(geometry, {"vertices", "indices"});
+        const auto& points = geometry.at("vertices");
+        const auto& faces = geometry.at("indices");
+        require(points.is_array() && points.size() <= maxTriangles * 3 && faces.is_array() &&
+                    faces.size() <= maxTriangles * 3 && faces.size() % 3 == 0,
+                "invalid ground geometry");
+        vertices.reserve(points.size());
+        indices.reserve(faces.size());
+        for (const auto& p : points)
+            vertices.push_back(point(p));
+        for (const auto& v : faces) {
+            const int n = index(v, int(vertices.size()) + base - 1);
+            require(n >= base, "Lua triangle indices start at one");
+            indices.push_back(uint32_t(n - base));
+        }
+    }
+    map.bake(world, settings, crossings, {vertices, indices});
 }
 Json linksJson(std::span<const NavLink3D> links) {
     Json out = Json::array();
@@ -207,7 +279,7 @@ Data decode(const Json& doc) {
         t.base = index(obj.at("base"), maxHeight);
         unpack(t, text(obj.at("runs"), 6 * cells));
     }
-    validate(data);
+    validate(data, false);
     // Derive the digest from bounded canonical data. Never trust native
     // pointers, offsets, polygon references or allocation sizes from disk.
     require(encode(data).at("checksum") == hash, "layer checksum mismatch");

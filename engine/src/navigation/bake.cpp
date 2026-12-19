@@ -213,6 +213,7 @@ Data bake(const World& world, const NavSettings3D& s, std::span<const NavLink3D>
     for (int z = 0; z < nz; ++z)
         for (int x = 0; x < nx; ++x)
             raster.tile(x, z, model.hi.y + 2 * s.cellHeight, model.triangles, bins[x + z * nx]);
+    validate(out, true);
     return out;
 }
 } // namespace ifscape::navigation

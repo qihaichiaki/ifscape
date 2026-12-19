@@ -187,7 +187,7 @@ NavPath3D Navigation3D::Impl::search(Vec3 start, Vec3 goal) const {
     int count = 1;
     for (const auto& link : links)
         if (link.enabled) {
-            const auto a = project(link.from), b = project(link.to);
+            const auto a = locate(link.from, .01f, .1f), b = locate(link.to, .01f, .1f);
             if (!a.ref || !b.ref)
                 continue;
             const float cost = link.cost > 0 ? link.cost : glm::distance(a.position, b.position);

@@ -1,4 +1,5 @@
 #include "paced_replay.hpp"
+#include "navigation/offline.hpp"
 #include "runtime/gamepads.hpp"
 #include <algorithm>
 #include <chrono>
@@ -157,40 +158,47 @@ void Runtime::apply(const Json& step,Json& report,const fs::path& output,StepTra
     };
     if (op=="inspect") {
         return;
-    } else if (op=="quit") {
+    } else if (op == "navBake3D") {
+        if (report.contains("navigation"))
+            throw std::invalid_argument("one navigation bake per replay");
+        auto nav = navigation::offline(c.world, step);
+        nav["frame"] = c.frame;
+        nav["scene"] = live_->scene;
+        report["navigation"] = std::move(nav);
+    } else if (op == "quit") {
         c.quit();
-    } else if (op=="key") {
+    } else if (op == "key") {
         c.input.key(step.at("key").get<std::string>(),step.at("down"));
-    } else if (op=="pad") {
+    } else if (op == "pad") {
         Gamepads::replay(c.input,step);
-    } else if (op=="clear") {
+    } else if (op == "clear") {
         c.input.clear();
-    } else if (op=="mouse") {
+    } else if (op == "mouse") {
         c.input.move({step.at("x").get<float>(),step.at("y").get<float>()});
         if (step.contains("button")) c.input.button(step.at("button").get<std::string>(),step.at("down"));
         c.input.scroll(step.value("wheel",0.f));
-    } else if (op=="tap") {
+    } else if (op == "tap") {
         const auto key=step.at("key").get<std::string>();
         c.input.key(key,true); advance(); context().input.key(key,false); advance();
-    } else if (op=="advance" || op=="step") {
+    } else if (op == "advance" || op == "step") {
         const auto frames=count(step,"frames");
         if (!paused_ || op=="step") for (int i=0;i<frames && active();++i) advance();
-    } else if (op=="reset") {
+    } else if (op == "reset") {
         reset();
-    } else if (op=="reload" || op=="reloadData") {
+    } else if (op == "reload" || op == "reloadData") {
         const auto started=Clock::now();
         auto& result=report["reload"]=Json{{"op",op},{"accepted",false}};
         replace(live_->scene,c.seed,op=="reloadData"?live_.get():nullptr,&result);
         result["accepted"]=true;
         result["elapsedMs"]=std::chrono::duration<double,std::milli>(Clock::now()-started).count();
-    } else if (op=="scene") {
+    } else if (op == "scene") {
         start(step.at("path").get<std::string>(),c.seed);
-    } else if (op=="pause") {
+    } else if (op == "pause") {
         paused_=step.at("value").get<bool>() || !live_->scriptFault.empty();
 #ifdef IFSCAPE_DEV
         if (!paused_ && playtest_ && playtest_->opened()) playtest_->resume();
 #endif
-    } else if (op=="assert") {
+    } else if (op == "assert") {
         Json result;
         bool ok=compare(inspect(),step,result);
         result["ok"]=ok;
@@ -199,15 +207,15 @@ void Runtime::apply(const Json& step,Json& report,const fs::path& output,StepTra
             report["ok"]=false;
             report["errors"].push_back("assertion failed at frame "+std::to_string(c.frame)+" on "+step.at("path").get<std::string>());
         }
-    } else if (op=="set") {
+    } else if (op == "set") {
         const auto name=step.at("path").get<std::string>();
         if (name.starts_with("/state/")) c.state[Json::json_pointer(name.substr(6))]=step.at("value");
         else if (name.starts_with("/config/")) c.config[Json::json_pointer(name.substr(7))]=step.at("value");
         else throw std::invalid_argument("write only /state/ or /config/");
-    } else if (op=="snapshot") {
+    } else if (op == "snapshot") {
         report["snapshots"].push_back({{"name",step.value("name","snapshot")},{"frame",c.frame},{"state",inspect()}});
         if (step.contains("atTick")) report["snapshots"].back()["tick"]=step["atTick"];
-    } else if (op=="capture") {
+    } else if (op == "capture") {
         const auto name=step.at("name").get<std::string>();
         if (step.value("gameOnly",false)) {
             if (!live_->graphics) throw std::runtime_error("capture needs a renderer");
@@ -228,10 +236,11 @@ void Runtime::apply(const Json& step,Json& report,const fs::path& output,StepTra
         if (pending) ++pending->synchronous;
         publishCapture(item,live_->graphics->capture(),output);
         report["captures"].push_back(std::move(item));
-    } else if (op=="benchmark") {
+    } else if (op == "benchmark") {
         report["benchmark"]=benchmark(count(step,"frames"),step.contains("warmup")?count(step,"warmup"):0,
                                       step.value("render",false));
-    } else throw std::invalid_argument("unsupported op: "+op);
+    } else
+        throw std::invalid_argument("unsupported op: " + op);
     if (recording_ && (op=="reset" || op=="reload" || op=="reloadData" || op=="scene" || op=="set"))
         recording_->push(step);
 }

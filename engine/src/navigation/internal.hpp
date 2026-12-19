@@ -56,13 +56,14 @@ struct Data {
     }
 };
 void validate(const NavSettings3D& settings);
-void validate(const Data& data);
+void validate(Data& data, bool fresh);
 Data bake(const World&, const NavSettings3D&, std::span<const NavLink3D>, NavTriangles3D);
 Data decode(const Json& baked);
 Json encode(const Data& data);
 Json linksJson(std::span<const NavLink3D> links);
 NavSettings3D readSettings(const Json& object);
 std::vector<NavLink3D> readLinks(const Json& array);
+void bakeJson(Navigation3D&, const World&, const Json& settings, const Json& links, const Json& geometry, int base);
 void keys(const Json&, std::initializer_list<std::string_view> names);
 float number(const Json&, const char* field, float fallback);
 int index(const Json&, int max);
