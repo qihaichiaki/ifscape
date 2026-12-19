@@ -32,6 +32,11 @@ void audioRoomTests(Assets& assets,const fs::path& folder) {
     rejects([&]{routes.reverb({.gain=1,.preDelay=.13f});},"reject delay beyond ring capacity");
     rejects([&]{routes.loop(0,"ping.wav",.5f,0,1,0,{fx,0,-1});},"reject bad occlusion");
     rejects([&]{routes.play("ping.wav",1,0,1,{fx,2});},"reject excessive send");
+    constexpr float nan=std::numeric_limits<float>::quiet_NaN();
+    rejects([&]{routes.play("ping.wav",nan);},"reject non-finite gain before the feedback network");
+    rejects([&]{routes.play("ping.wav",.2f,nan);},"reject non-finite balance");
+    rejects([&]{routes.music("ping.wav",nan,true);},"reject non-finite music gain");
+    rejects([&]{routes.volume(nan);},"reject non-finite master gain");
 
     Sound wall(assets);
     wall.loop(0,"ping.wav",1,0,1,0,{fx});
@@ -42,6 +47,15 @@ void audioRoomTests(Assets& assets,const fs::path& folder) {
     const auto half=wall.replayVoices().at(0);
     check(half["occlusion"]==.5f && half["send"]==.25f && half["sourceFrame"]==2,
           "occlusion and send follow the replay cursor");
+    Sound retire(assets);
+    retire.loop(0,"ping.wav",1,0,1,0,{fx});
+    retire.loop(0,"ping.wav",1,0,1,.1f,{fx,.5f,1});
+    for (int i=0;i<3;++i) retire.skipReplayTick();
+    retire.stopLoop(0,.3f);
+    for (int i=0;i<6;++i) retire.skipReplayTick();
+    const auto fading=retire.replayVoices().at(0);
+    check(fading["kind"]=="loopTail" && fading["send"]==.25f && fading["occlusion"]==.5f,
+          "the fading loop keeps the mix heard when the player stopped it");
     wall.mix(out,4);
     check(out[0]>.25f && out[0]<.28f,"occlusion moves smoothly across an uninterrupted loop");
     wall.loop(0,"ping.wav",1,0,1,0,{fx,0,1});

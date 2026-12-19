@@ -253,6 +253,10 @@ EM_JS(void, audioLoop, (uintptr_t id, int slot, uintptr_t key,
             if (fade) {
                 ramp(v.l.gain,0); ramp(v.r.gain,0);
                 ramp(v.source.playbackRate,v.source.playbackRate.value);
+                // Freeze the environmental mix just like retireLoop(). A
+                // disappearing source must not drift to a new obstruction.
+                for (const g of [v.route.direct,v.route.low,v.route.send])
+                    if (g) ramp(g.gain,g.gain.value);
                 m.tails[slot]=v;
             }
             m.halt(v.source,now+fade);
@@ -695,6 +699,8 @@ void Sound::reverb(Reverb room,float rampSeconds) {
 }
 void Sound::play(const std::string& file,float gain,float pan,float speed,AudioMix mix) {
     audio::validate(mix);
+    if (!std::isfinite(gain) || !std::isfinite(pan))
+        throw std::invalid_argument("sound gain and pan must be finite");
     if (!(speed>=.25f && speed<=4.f))
         throw std::invalid_argument("sound playback rate must be in [0.25,4]");
     preload(file); ++requests_;
@@ -894,6 +900,7 @@ void Sound::retireMusic(uint32_t frames) {
 }
 void Sound::music(const std::string& file,float gain,bool loop,float fadeSeconds,AudioMix mix) {
     audio::validate(mix);
+    if (!std::isfinite(gain)) throw std::invalid_argument("music gain must be finite");
     const auto frames=fadeFrames(fadeSeconds);
     preload(file); ++requests_;
     const auto& clip = clips_.at(file);
@@ -941,6 +948,7 @@ void Sound::stopMusic(float fadeSeconds) {
     retireMusic(frames);
 }
 void Sound::volume(float value) {
+    if (!std::isfinite(value)) throw std::invalid_argument("master gain must be finite");
     const std::lock_guard guard(lock_);
     master_ = clamp(value);
 #ifndef IFSCAPE_RELEASE
