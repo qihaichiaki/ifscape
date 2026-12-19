@@ -307,6 +307,30 @@ void motionTests() {
         bad=keys; bad[0]["environment"][key]=-1;
         rejects([&]{Sequence3D wrong(scene,bad);},"invalid height fog parameter");
     }
+    // At an unevenly spaced through-key both velocity and angular velocity
+    // must be continuous. The hold cut must not influence the incoming rail.
+    auto fly=Json::parse(R"([
+        {"at":0,"ease":"spline","camera3d":{"eye":[0,0,0],"target":[0,0,-2],"fov":39}},
+        {"at":2,"ease":"spline","camera3d":{"eye":[3,2,0],"target":[4,2,-1],"fov":54}},
+        {"at":2.7,"ease":"hold","camera3d":{"eye":[5,1,1],"target":[6,1,1],"fov":78}},
+        {"at":4,"camera3d":{"eye":[61,42,13],"target":[61,42,14],"fov":24}}
+    ])");
+    Sequence3D track(scene,fly);
+    auto pose=[&](float time){track.sample(scene,time);return scene.camera3d;};
+    const auto l=pose(1.999f),k=pose(2),r=pose(2.001f);
+    const auto norm=[](const Camera3D& c){return glm::normalize(c.target-c.eye);};
+    check(glm::length(k.eye-l.eye)>.001f && glm::length(l.eye+r.eye-2.f*k.eye)<.00003f,
+          "through-key position velocity");
+    check(glm::length(norm(l)-norm(k))>.0002f && glm::length(norm(l)+norm(r)-2.f*norm(k))<.00002f,
+          "through-key angular velocity");
+    check(std::abs(l.fov+r.fov-2*k.fov)<.0002f && r.fov>k.fov,"through-key lens velocity");
+    check(glm::length(pose(2.699f).eye-pose(3.99f).eye)<.0001f &&
+          pose(4).eye.x==61,"camera cut holds without borrowing the next tangent");
+    for (int i=0;i<=270;++i) {
+        const auto view=pose(i/100.f);
+        check(std::isfinite(view.target.x) && view.fov>=39 && view.fov<=78 &&
+              std::abs(glm::dot(norm(view),view.up))<.00001f,"smooth camera frame and bounded lens");
+    }
 }
 #include "layer_tests.hpp"
 #include "pose_tests.hpp"
