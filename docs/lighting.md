@@ -22,6 +22,24 @@
 
 Lua 可用 `c.light3D("rose", {scatter=.02, intensity=860})` 试光。C++ 修改实体的 `Light3D`。运行 `python -B -m tests spotlights` 验证跨端投影方向、颜色、透明滤光、遮挡、动态开关和优先级。方案参考[投影贴图](https://docs.unity.com/en-us/engine/6000.3/manual/lighting-overview/lighting-light-sources/cookies/introduction)、[体积光照](https://bartwronski.com/publications/)和[等角采样](https://diglib.eg.org/server/api/core/bitstreams/2143dfde-e77d-4507-a9fa-c82e529b7bbb/content#page=3)。若境的积分针对点光源附近的视线区间，先裁剪到光锥，再用等角采样降低近光源的噪声。
 
+## 角色与地面之间的柔和阴影
+
+在 `mesh` 上添加 `occluders`。每个胶囊的两个端点独立跟随指定的 glTF 节点，`a` 和 `b` 是各自局部坐标下的偏移。省略节点名时使用实体坐标。以下例子要求模型里有 `foot.R`、`toe.R` 两个挂点。
+
+```json
+{
+  "model": "assets/dancer.glb",
+  "occluders": [
+    {"nodeA": "foot.R", "nodeB": "toe.R", "b": [0, 0.03, 0], "radius": 0.09, "strength": 0.95},
+    {"a": [0, 0.8, 0], "b": [0, 1.3, 0], "radius": 0.27}
+  ]
+}
+```
+
+原理是按接收面法线和胶囊最近点估算被遮住的环境光，能在屏幕外或暗处给地面留下一层柔和的阴影。半径按实体三轴缩放中的最大值计算。半径为正，强度在 0 到 1 之间。两端重合时是球体。随动画混合时，渲染器复用蒙皮当前姿势，无需另做一次碰撞检测。它只影响接收阴影的 PBR 表面上的间接光，不影响直射光、发光体或天空。
+
+一般每只鞋一个，膝盖上方一至两个。靠近关节处过黑时减弱 `strength` 或减小半径。实体关闭 `castShadow` 或切换到远处简化模型时，胶囊停止参与。一个网格最多 64 个，视图最多 512 个，每个空间分区最多 16 个。查看 `stage.indirectShadows` 与 `indirectOverflow`。此近似针对柔和的环境遮蔽，参考[胶囊阴影](https://dev.epicgames.com/documentation/en-us/unreal-engine/capsule-shadows-in-unreal-engine)。
+
 ## 环境光照
 
 场景里的铜壶、釉面和抛光石材，最容易从倒影看出周围的明暗。准备一幅 2∶1 的等距柱状全景，图像上方朝天，画面中心是 −Z，右侧四分之三处是 +X。用未做色调映射的 Radiance RGBE 文件保留窗外和灯具的高亮。也可以用 PNG 或 JPEG 草拟色彩，命令会将 sRGB 转到线性空间。

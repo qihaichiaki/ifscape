@@ -59,6 +59,13 @@ struct Material3D {
     bool pin=false; // wind weight from TEXCOORD_0.y, 0 fixed, 1 free
     bool operator==(const Material3D&) const = default;
 };
+// Soft occlusion of indirect light. Endpoints follow an optional animated node
+// or the mesh origin. Offsets are in those local frames, radius in model units.
+struct Occluder3D {
+    Vec3 a{0}, b{0};
+    float radius=.15f, strength=.8f;
+    std::string nodeA, nodeB;
+};
 struct Mesh {
     std::string model, texture, animation;
     Color color{1};
@@ -74,6 +81,7 @@ struct Mesh {
     float lodDistance = 0, cullDistance = 0;
     float fadeDistance = 0; // fade width before LOD and distance cuts, zero for hard cuts
     std::map<std::string,Material3D> materials; // exact name wins, "*" applies to all remaining slots
+    std::vector<Occluder3D> occluders;
     void play(std::string clip, bool repeat = true, float rate = 1);
     void crossFade(std::string clip, float seconds, bool repeat = true, float rate = 1);
     void advance(float seconds);

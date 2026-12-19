@@ -65,7 +65,7 @@ private:
     int calls_{}, triangles_{}, visible_{}, batched_{}, culled_{}, reduced_{}, mirrorCalls_{};
     Model& asset(const std::string& file);
     const Target& lightFrame(const Context& ctx,Viewport viewport);
-    void enqueue(const Mesh& mesh,const Mat4& matrix,Vec3 eye,bool far,float transition);
+    void enqueue(const Mesh& mesh,const Mat4& matrix,Vec3 eye,bool far,float transition,bool lit);
     void gather(const Context& ctx,bool effects);
     void fragments(const Context& ctx);
     void renderPass(Program& program,const Mat4& vp,Pass pass

@@ -231,6 +231,20 @@ class Check:
                         numbers="metallic roughness emissive time speed blendWeight blendTime blendSpeed "
                                 "fadeSeconds lodDistance cullDistance fadeDistance", colors="color")
             self.ranges(where, mesh, nonnegative="fadeSeconds lodDistance cullDistance fadeDistance", unit="blendWeight")
+            volumes = mesh.get("occluders", [])
+            if not isinstance(volumes, list) or len(volumes) > 64:
+                self.issue(where + "/occluders", "expected an array of up to 64 indirect shadow capsules")
+            else:
+                for i, capsule in enumerate(volumes):
+                    loc = f"{where}/occluders/{i}"
+                    if not isinstance(capsule, dict):
+                        self.issue(loc, "expected an indirect shadow capsule")
+                        continue
+                    self.fields(loc, capsule, vectors={"a": 3, "b": 3}, numbers="radius strength")
+                    self.ranges(loc, capsule, positive="radius", unit="strength")
+                    for key in ("nodeA", "nodeB"):
+                        if key in capsule and not isinstance(capsule[key], str):
+                            self.issue(loc + "/" + key, "expected a glTF node name")
             for slot, settings in self.obj(where, mesh, "materials").items():
                 sub = where + "/materials/" + slot
                 if not slot:

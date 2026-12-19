@@ -81,6 +81,7 @@ vec3 shade(vec3 base,vec3 n,vec3 v) {
     vec3 indirect=ambient*diffuse*(1.0-f*.75)+env*f*(1.0-.67*rough);
     indirect=indirectLight(indirect,n,v,r,diffuse,f0,rough);
     float ao=mix(1.0,texture(occlusionMap,uv).r,maps.y);
+    if (receiveShadow) ao*=indirectVisibility(world,n);
     return direct+indirect*ao;
 }
 void main() {

@@ -45,6 +45,14 @@ end }
         entities.append(dict(id=f"extra{i}",position=[0,9,3],
                              light=dict(intensity=.001,cone=10,range=3,cookie="assets/cross.png",priority=-1)))
     write_json(project/"scenes/lamp.json",dict(name="lantern",environment=env,camera3d=camera,entities=entities))
+    # A capsule on the left of the cube isolates indirect visibility. There
+    # are no direct lights and screen-space AO is explicitly switched off.
+    env.update(ambient="#b7cce3",ground="#bdcfe3")
+    volumes = [dict(a=[-1,-.6,-.58],b=[-1,.6,-.58],radius=.4,strength=1)]
+    clock = dict(id="lamp",light=dict(cone=40,intensity=0,cookie="assets/cross.png"))
+    solid = dict(id="counterweight",position=[3,0,1],mesh=dict(model="@cube",occluders=volumes))
+    write_json(project/"scenes/shade.json",dict(name="shade",environment=env,camera3d=camera,
+               entities=[entities[0],clock,solid]))
 
 
 def run(work, reports, jobs):
@@ -74,7 +82,18 @@ def run(work, reports, jobs):
         assert beam[220,480].max()<5 and beam[220,340,1]>shadow[220,340,1]+8
         assert abs(beam[:20]-shadow[:20]).mean()<1
         results[host]=dict(shadow=shadow[220,480].tolist(),scatter=beam[220,340].tolist())
-    for frame in (1,2,3):
+        path = reports/f"{host}_indirect.png"
+        report = path.with_suffix(".json")
+        cli("screenshot",project,"--scene","shade","--platform",host,"--frames",1,
+            "-o",path,"--report",report,"-j",jobs)
+        data = json.loads(report.read_text(encoding="utf-8"))
+        gpu = data["final"]["resources"]["gpu"]["stage"]
+        assert gpu["localLights"]==0 and gpu["indirectShadows"]==1 and gpu["indirectOverflow"]==0
+        shade = np.asarray(Image.open(path).convert("RGB"),dtype=float)
+        assert shade[240,560].mean()<.5*shade[240,480].mean()
+        assert shade[240,560].mean()<shade[240,536].mean()<shade[240,480].mean()
+        images[host,4] = shade
+    for frame in (1,2,3,4):
         delta = abs(images["windows",frame]-images["web",frame])
         assert delta.mean()<.6 and (delta.max(axis=2)>12).mean()<.01, delta.mean()
         results[f"mae{frame}"]=float(delta.mean())

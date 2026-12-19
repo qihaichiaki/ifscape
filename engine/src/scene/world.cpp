@@ -51,6 +51,29 @@ Json encode(const Materials& slots) {
     return value;
 }
 
+using Occluders=std::vector<Occluder3D>;
+void decode(const Json& value,Occluders& volumes) {
+    require(value.is_array() && value.size()<=64,"expected up to 64 indirect shadow capsules");
+    volumes.clear();
+    for (const auto& entry:value) {
+        require(entry.is_object(),"expected an indirect shadow capsule");
+        auto& v=volumes.emplace_back();
+        if (entry.contains("a")) decode(entry.at("a"),v.a);
+        if (entry.contains("b")) decode(entry.at("b"),v.b);
+        v.radius=entry.value("radius",v.radius);
+        v.strength=entry.value("strength",v.strength);
+        v.nodeA=entry.value("nodeA",std::string());
+        v.nodeB=entry.value("nodeB",std::string());
+    }
+}
+Json encode(const Occluders& volumes) {
+    auto result=Json::array();
+    for (const auto& v:volumes)
+        result.push_back({{"a",encode(v.a)},{"b",encode(v.b)},{"radius",v.radius},{"strength",v.strength},
+                          {"nodeA",v.nodeA},{"nodeB",v.nodeB}});
+    return result;
+}
+
 // Each component declares its fields once, for both scene loading and inspection.
 struct Reader {
     const Json& object;
@@ -95,6 +118,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
             a("fadeDistance",v.fadeDistance);
         }
         if (std::is_same_v<Archive,Reader> || !v.materials.empty()) a("materials",v.materials);
+        if (std::is_same_v<Archive,Reader> || !v.occluders.empty()) a("occluders",v.occluders);
     } else if constexpr (std::is_same_v<Type,Light3D>) {
         a("color",v.color); a("intensity",v.intensity); a("range",v.range);
         a("cone",v.cone); a("softness",v.softness);
@@ -467,6 +491,10 @@ void World::validate() const {
         if (e.mesh) {
             const auto& m=*e.mesh;
             require(!m.model.empty(),id + ": mesh has no model");
+            require(m.occluders.size()<=64,id+": too many indirect shadow capsules");
+            for (const auto& v:m.occluders)
+                require(finiteVector(v.a) && finiteVector(v.b) && v.radius>0 && std::isfinite(v.radius) &&
+                        v.strength>=0 && v.strength<=1,id+": invalid indirect shadow capsule");
             require(m.blendWeight>=0 && m.blendWeight<=1 && m.fadeSeconds>=0 &&
                     (!m.blendAnimation.empty() || (m.blendWeight==0 && m.fadeSeconds==0)),id+": invalid clip blend");
             require(m.cullDistance>=0 && m.lodDistance>=0 && m.fadeDistance>=0 && (m.lodModel.empty()==(m.lodDistance==0)) &&

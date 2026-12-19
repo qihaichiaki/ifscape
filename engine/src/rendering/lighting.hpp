@@ -20,6 +20,7 @@ private:
 class Shadows {
 public:
     static constexpr int resolution=2048;
+    void clearFrame() { count_=0; }
     void prepare(const Camera3D& camera,const Environment& environment);
     const Mat4& begin(int index);
     void apply(Program& shader) const;
@@ -39,15 +40,24 @@ private:
 class LightGrid {
 public:
     static constexpr int columns=32,rows=18,slices=48,perTile=16,capacity=512;
-    static constexpr int clusters=columns*rows*slices, stride=16;
+    static constexpr int clusters=columns*rows*slices, stride=32;
     static constexpr int maxSpots=8, resolution=1024, cookieSize=512;
     void gather(const World& world,Textures& textures);
+    void clearFrame() {
+        lights_.clear();
+        occluders_.clear();
+        count_=overflow_=contacts_=excess_=0;
+        shadows_=spots_=dropped_=lampCount_=skippedVolumes_=0;
+    }
+    void occlude(Vec3 a,Vec3 b,float radius,float strength);
     const Mat4& begin(int shadow) const;
     void build(const Mat4& viewProjection,int width,int height);
     void apply(Program& shader) const;
     size_t total() const { return lights_.size(); }
     int count() const { return count_; }
     int overflow() const { return overflow_; }
+    int occluders() const { return contacts_; }
+    int occlusionOverflow() const { return excess_; }
     int shadows() const { return shadows_; }
     int projections() const { return spots_; }
     int dropped() const { return dropped_; }
@@ -75,9 +85,10 @@ private:
     int lampCount_{},skippedVolumes_{};
     Image atlas_;
     std::vector<Light> lights_;
+    struct Capsule { Vec4 centerRadius,a,b; };
+    std::vector<Capsule> occluders_;
     std::vector<std::array<Vec4,4>> data_;
     Vec2 scale_{};
-    int count_{},overflow_{};
-    bool initialized_{};
+    int count_{},overflow_{},contacts_{},excess_{},banks_{};
 };
 } // namespace ifscape::render

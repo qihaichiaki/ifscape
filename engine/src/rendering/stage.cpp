@@ -53,6 +53,12 @@ void Stage::prepare(const World& world) {
         if (e.light && !e.light->cookie.empty()) textures_.get(e.light->cookie,true);
     for (const auto& [id,e]:world.entities()) if (e.mesh) {
         const auto& mesh=*e.mesh;
+        if (!mesh.occluders.empty()) {
+            const auto& nodes=asset(mesh.model).nodeNames;
+            for (const auto& v:mesh.occluders) for (const auto* key:{&v.nodeA,&v.nodeB})
+                if (!key->empty() && !nodes.contains(*key))
+                    throw std::runtime_error(id+": unknown indirect shadow node "+*key+" in "+mesh.model);
+        }
         for (const auto* file:{&mesh.model,&mesh.lodModel}) if (!file->empty()) {
             const auto& model=asset(*file);
             if (file==&mesh.lodModel && model.clips.empty()) continue;
@@ -69,14 +75,30 @@ void Stage::prepare(const World& world) {
 }
 void Stage::clearFrame() {
     items_.clear(); queue_.clear(); poses_.clear();
+    lights_.clearFrame(); shadows_.clearFrame(); probes_.clearFrame();
     calls_=triangles_=visible_=batched_=culled_=reduced_=mirrorCalls_=0;
 }
-void Stage::enqueue(const Mesh& mesh,const Mat4& matrix,Vec3 eye,bool far,float transition) {
+void Stage::enqueue(const Mesh& mesh,const Mat4& matrix,Vec3 eye,bool far,float transition,bool lit) {
     const auto& file=far?mesh.lodModel:mesh.model;
     const auto& model=asset(file);
     const Pose* pose=&model.bindPose;
     if ((!mesh.animation.empty() || !mesh.blendAnimation.empty()) && !(far && model.clips.empty()))
         pose=&poses_.emplace_back(model.evaluate(mesh));
+    if (lit && !far && mesh.castShadow && !mesh.occluders.empty()) {
+        const auto point=[&](Vec3 offset,const std::string& node) {
+            Vec4 p(offset,1);
+            if (!node.empty()) {
+                const auto it=model.nodeNames.find(node);
+                if (it==model.nodeNames.end()) throw std::runtime_error(file+": unknown indirect shadow node "+node);
+                p=pose->matrices[it->second]*p;
+            }
+            return Vec3(matrix*p);
+        };
+        const float scale=std::max({glm::length(Vec3(matrix[0])),glm::length(Vec3(matrix[1])),glm::length(Vec3(matrix[2]))});
+        for (const auto& v:mesh.occluders)
+            lights_.occlude(point(v.a,v.nodeA),point(v.b,v.nodeB),scale*v.radius,
+                            v.strength*transition*mesh.color.a);
+    }
     const Texture* overrideTexture=mesh.texture.empty()?nullptr:&textures_.get(mesh.texture,true);
     for (const auto& p:model.geometry) {
         const bool skinned=p.skin>=0;
@@ -115,7 +137,7 @@ void Stage::fragments(const Context& c) {
         mesh.emissive=p.glow;
         mesh.castShadow=false;
         const Transform transform{p.position,p.angles,size};
-        enqueue(mesh,transform.matrix(),c.world.camera3d.eye,false,color.a);
+        enqueue(mesh,transform.matrix(),c.world.camera3d.eye,false,color.a,false);
     }
 }
 void Stage::gather(const Context& c,bool effects) {
@@ -138,9 +160,9 @@ void Stage::gather(const Context& c,bool effects) {
         };
         if (!farModel && !mesh.lodModel.empty()) {
             const float keep=weight(0,mesh.lodDistance);
-            enqueue(mesh,matrix,eye,false,keep);
-            if (keep<1.f) enqueue(mesh,matrix,eye,true,-keep);
-        } else enqueue(mesh,matrix,eye,farModel,weight(mesh.lodDistance,mesh.cullDistance));
+            enqueue(mesh,matrix,eye,false,keep,effects);
+            if (keep<1.f) enqueue(mesh,matrix,eye,true,-keep,effects);
+        } else enqueue(mesh,matrix,eye,farModel,weight(mesh.lodDistance,mesh.cullDistance),effects);
     }
     if (effects) {
         fragments(c);
@@ -401,6 +423,7 @@ Json Stage::stats() const {
             {"targetBytes",pipeline_.bytes()+shadows_.bytes()+lights_.bytes()+(clouds_?clouds_->bytes():0)},
             {"spotShadows",lights_.shadows()},{"projectors",lights_.projections()},{"projectorOverflow",lights_.dropped()},
             {"volumeLights",lights_.volumes()},{"volumeOverflow",lights_.volumeOverflow()},
+            {"indirectShadows",lights_.occluders()},{"indirectOverflow",lights_.occlusionOverflow()},
             {"skinnedRigs",skins},{"animations",animations},{"visibleDraws",visible_},
             {"savedDraws",batched_},{"distanceCulled",culled_},{"reducedDetails",reduced_},
             {"reflectionDraws",mirrorCalls_},{"localLights",lights_.total()},{"gridLights",lights_.count()},

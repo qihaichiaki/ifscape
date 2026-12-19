@@ -427,6 +427,17 @@ void worldTests() {
         "cookie":"assets/leaf.png","scatter":0.02,"priority":3},
         "mesh":{"model":"@cube","lodModel":"@sphere","lodDistance":19,"cullDistance":55}}]})");
     const auto scene=World::fromJson(outdoor);
+    auto studio=outdoor;
+    auto& capsules=studio["entities"][0]["mesh"]["occluders"];
+    capsules=Json::parse(R"([{"a":[0,1,0],"nodeB":"chest","radius":0.25}])");
+    const auto indoor=World::fromJson(studio);
+    const auto& indirect=indoor.get("pier").mesh->occluders.at(0);
+    check(indirect.a==Vec3(0,1,0) && indirect.radius==.25f && indirect.nodeB=="chest" &&
+          indoor.toJson()==World::fromJson(indoor.toJson()).toJson(),"indirect shadow attachments");
+    for (auto bad:Json::parse(R"([[{"radius":0}],[{"strength":2}],[{"nodeA":7}],[{"b":[1,2]}],{}])")) {
+        capsules=bad;
+        rejects([&]{ World::fromJson(studio); },"invalid indirect shadow capsule");
+    }
     const auto& spot=*scene.get("pier").light;
     check(spot.shadows && spot.cookie=="assets/leaf.png" && spot.scatter==.02f && spot.priority==3,
           "projected spotlight parameters");

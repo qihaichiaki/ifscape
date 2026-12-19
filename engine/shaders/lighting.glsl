@@ -6,6 +6,7 @@ uniform int cascadeCount;
 uniform sampler2D lightGrid;
 uniform vec2 gridScale;
 uniform int localLights;
+uniform int indirectShadows;
 uniform vec3 eye;
 uniform vec3 toSun;
 uniform vec3 sunlight;
@@ -101,15 +102,42 @@ vec3 lighting(vec3 n,vec3 v,vec3 l,vec3 diffuse,vec3 f0,float rough) {
     return ((1.0-f)*diffuse/PI+f*(distribution*smith))*nl;
 }
 vec4 recordAt(int row,int i) {
-    return texelFetch(lightGrid,ivec2((row%16)*4+i,row/16),0);
+    return texelFetch(lightGrid,ivec2((row%32)*4+i,row/32),0);
+}
+int cluster() {
+    ivec2 tile=clamp(ivec2(gl_FragCoord.xy*gridScale),ivec2(0),ivec2(31,17));
+    int slice=min(47,int(log2(1.0+1.0/gl_FragCoord.w)*4.0));
+    return tile.x+32*(tile.y+18*slice);
+}
+// Approximate the blocked projected solid angle using the closest sphere
+// along each posed capsule. Fade the small tail before its cluster bound.
+float indirectVisibility(vec3 point,vec3 n) {
+    if (indirectShadows==0) return 1.0;
+    int row=cluster()+32*18*48;
+    float value=1.0;
+    for (int i=0;i<4;++i) {
+        ivec4 records=ivec4(recordAt(row,i));
+        for (int j=0;j<4;++j) {
+            int id=records[j];
+            if (id<0) return value;
+            vec4 a=recordAt(id,0),b=recordAt(id,1);
+            vec3 axis=b.xyz-a.xyz;
+            float t=clamp(dot(point-a.xyz,axis)/max(dot(axis,axis),.000001),0.0,1.0);
+            vec3 delta=a.xyz+axis*t-point;
+            float rr=a.w*a.w,dd=dot(delta,delta);
+            if (dd>=25.0*rr) continue;
+            float ratio=min(1.0,rr/max(dd,.000001));
+            float cosine=clamp(dot(delta,n)*inversesqrt(max(dd,.000001)),0.0,1.0);
+            value*=1.0-b.w*ratio*cosine*(1.0-smoothstep(12.0*rr,25.0*rr,dd));
+        }
+    }
+    return value;
 }
 vec3 nearby(vec3 point,vec3 n,vec3 v,vec3 diffuse,vec3 f0,float rough,bool receives) {
     vec3 light=vec3(0);
     if (localLights==0) return light;
     vec3 dx=dFdx(point),dy=dFdy(point);
-    ivec2 tile=clamp(ivec2(gl_FragCoord.xy*gridScale),ivec2(0),ivec2(31,17));
-    int slice=min(47,int(log2(1.0+1.0/gl_FragCoord.w)*4.0));
-    int row=tile.x+32*(tile.y+18*slice);
+    int row=cluster();
     for (int i=0;i<4;++i) {
         ivec4 records=ivec4(recordAt(row,i));
         for (int j=0;j<4;++j) {
