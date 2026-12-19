@@ -30,7 +30,7 @@ struct Surfaces {
     }
     void solid(const Entity& e) {
         const auto& shape = *e.body3d;
-        const Vec3 center = e.position + shape.offset;
+        const Vec3 center = e.position + shape.displacement(e.rotation);
         const glm::mat3 basis = glm::mat3_cast(glm::quat(glm::radians(e.rotation)));
         const Vec3 half = shape.size * .5f;
         require(half.x > 0 && half.y > 0 && half.z > 0, "invalid body dimensions");

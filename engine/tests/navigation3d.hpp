@@ -15,6 +15,17 @@ void navigation3DTests() {
     const Vec3 start{-8, 0, 0}, goal{8, 0, 0};
     {
         Hall h;
+        auto& e=h.box("pier",{0,0,0},{5,1,9});
+        e.body3d->localOffset={0,-.5f,8};
+        e.body3d->offset={0,0,1};
+        e.rotation.y=90;
+        e.scale={4,8,2};
+        h.nav.bake(h.world);
+        check(h.nav.nearest({8,0,1}) && !h.nav.nearest({0,0,9}),
+              "navigation uses rotated local body pivot in physical units");
+    }
+    {
+        Hall h;
         auto& map = h.nav;
         rejects([&] { map.path(start, goal); }, "unbuilt map");
         rejects([&] { map.bake(h.world); }, "empty world");

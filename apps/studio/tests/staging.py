@@ -107,6 +107,7 @@ def collision_guides(page):
           bounds(shape('capsule')),
           bounds(shape('sphere')),
           bounds(shape('box')),
+          bounds({body3d:{...shape('box').body3d,localOffset:[.5,3,1]}}),
           bounds(shape('capsule'),[{id:'prop',position:[1,1,1],rotation:[0,0,0]}]),
           bounds({body2d:{shape:'box',size:[2,6],offset:[2,1]}}),
           bounds({body2d:{shape:'circle',size:[2,6],offset:[2,1]}})
@@ -118,6 +119,7 @@ def collision_guides(page):
             [[1, 4, 6], [7, 6, 8]],
             [[3, 4, 6], [5, 6, 8]],
             [[1, 4, 5], [7, 6, 9]],
+            [[-2, 4.5, 6], [4, 6.5, 10]],
             [[2, -1, -1], [4, 5, 1]],
             [[1, 4, 8], [7, 6, 8]],
             [[3, 4, 8], [5, 6, 8]],

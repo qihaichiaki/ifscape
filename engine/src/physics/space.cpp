@@ -90,7 +90,7 @@ void Physics::Space::sync(World& world) {
         const auto& b = *e.body3d;
         auto [it,created] = items.try_emplace(name);
         auto& item = it->second;
-        const Vec3 center = e.position+b.offset;
+        const Vec3 center = e.position+b.displacement(e.rotation);
         if (created) {
             item.instance=e.instance;
             item.definition = b;
@@ -132,14 +132,17 @@ void Physics::Space::simulate(World& world,std::vector<Contact>& contacts) {
         if (item.definition.type=="static") continue;
         auto& e = world.get(name);
         const auto& t = item.handle->getTransform();
-        e.position = gv(t.getPosition())-e.body3d->offset;
         if (!e.body3d->lockRotation) {
             const auto& q = t.getOrientation();
             e.rotation = glm::degrees(glm::eulerAngles(glm::quat(q.w,q.x,q.y,q.z)));
         }
+        const auto shift=e.body3d->displacement(e.rotation);
+        // Subtract after resolving orientation. Respect the authored pivot
+        // on even a freely rotating dynamic body.
+        e.position = gv(t.getPosition())-shift;
         e.body3d->velocity = gv(item.handle->getLinearVelocity());
         updateProbe(item);
-        item.lastPosition = e.position+e.body3d->offset; item.lastRotation = e.rotation;
+        item.lastPosition = e.position+shift; item.lastRotation = e.rotation;
     }
 }
 std::optional<Hit> Physics::Space::raycast(Vec3 start,Vec3 direction,float length,const std::string& ignore,

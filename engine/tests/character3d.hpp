@@ -131,6 +131,33 @@ void character3DTests() {
     }
     {
         Course c;
+        auto& hand=c.box("hand",{1,0,-2},{3.66f,.54f,10.267f});
+        hand.body3d->type="kinematic";
+        hand.body3d->localOffset={0,-.27f,2.9235f};
+        hand.body3d->offset={.42f,0,0};
+        hand.scale={.44f,2,1};
+        auto& a=c.actor;
+        a.feet={1.42f,0,-1.5f};
+        c.step();
+        for (int i=1;i<=72;++i) {
+            const auto last=a.feet;
+            hand.rotation.y=5.f*i;
+            hand.position.y+=.025f;
+            c.step();
+            const auto phi=glm::radians(hand.rotation.y);
+            const Vec3 target=hand.position+Vec3(.42f+.5f*std::sin(phi),.002f,.5f*std::cos(phi));
+            check(a.floorId=="hand" && glm::length(a.feet-target)<.0004f,
+                  "offset lift pivots with its authored axle through a full revolution");
+            check(glm::length(a.feet-last-a.carried)<.00005f,"platform movement distinct from stride");
+        }
+        c.step();
+        check(glm::length(a.carried)<.00001f,"stopped platform resets carried displacement");
+        hand.body3d->localOffset={0,-.27f,9};
+        c.step();
+        check(a.grounded() && std::abs(a.carried.z-6.0765f)<.00002f,"runtime pivot edit updates contacts");
+    }
+    {
+        Course c;
         auto& base=c.box("platform",{0,-.5f,0},{6,1,6});
         auto& a=c.actor;
         a.feet.x=1; c.step();

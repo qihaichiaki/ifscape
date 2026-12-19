@@ -222,6 +222,7 @@ class Check:
                     and body["size"][1] <= body["size"][0]):
                 self.issue(where + "/size", "capsule height must exceed its diameter")
             if size == 3:
+                self.fields(where, body, vectors={"localOffset": 3})
                 for field in ("category", "mask"):
                     if field in body and (type(body[field]) is not int or not 0 <= body[field] <= 65535):
                         self.issue(where + "/" + field, "expected an unsigned 16-bit integer")

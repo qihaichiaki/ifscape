@@ -154,6 +154,8 @@ struct Body3D {
     float restitution = 0, friction = .2f, density = 1;
     bool sensor = false, lockRotation = true, gravity = true;
     uint16_t category = 1, mask = 0xffff; // Both bodies must accept the other's category.
+    Vec3 localOffset{0}; // metres in body axes, independent of mesh scale
+    Vec3 displacement(Vec3 rotation) const;
 };
 struct Entity : Transform {
     std::string id, parent;

@@ -7,13 +7,14 @@ const edge='#0e1419c9';
 const square=(p,r)=>[[p[0]-r,p[1]-r],[p[0]+r,p[1]-r],[p[0]+r,p[1]+r],[p[0]-r,p[1]+r]];
 const circle=(fn,n=64)=>Array.from({length:n},(_,i)=>fn(Math.cos(i*2*Math.PI/n),Math.sin(i*2*Math.PI/n)));
 
-// Physics bodies are roots. Their offsets are in world axes and their
-// dimensions are independent of visual scale in both physics backends.
+// Physics bodies are roots. Neither dimensions nor pivot offsets inherit
+// visual scale. Only localOffset turns with the 3D body.
 export function colliderGeometry(entity,preview){
   const row=Array.isArray(preview)?preview.find(e=>e.id===entity.id):preview;
   const e=row?.id===entity.id?{...entity,...row}:entity,b=e.body2d||e.body3d;
-  const origin=add(e.position,e.body2d?[...b.offset,0]:b.offset);
   const axes=rotation(e.body2d?[0,0,e.rotation[2]]:e.rotation);
+  const base=add(e.position,e.body2d?[...b.offset,0]:b.offset);
+  const origin=e.body3d&&b.localOffset?world({origin:base,axes},b.localOffset):base;
   const point=p=>world({origin,axes},p);
   const s=mul(b.size,.5),r=s[0];
   if(e.body2d){

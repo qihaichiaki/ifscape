@@ -141,7 +141,7 @@ void Character3D::step(Collision3D scene,const Controls3D& input,const Character
 
     // Carry the same point, including yaw of the supporting body. Entity
     // replacement and explicit teleports both invalidate the old anchor.
-    Vec3 platform(0);
+    carried=Vec3(0);
     if (wasGrounded && supportInstance && feet==supportWorld) {
         const auto pose=scene.support(floorId);
         if (pose && pose->instance==supportInstance) {
@@ -150,7 +150,7 @@ void Character3D::step(Collision3D scene,const Controls3D& input,const Character
                 if (const auto hit=scene.collect(move.shape(feet),carry,solid,nullptr,floorId))
                     carry=glm::normalize(carry)*std::max(0.f,hit->distance-t.skin);
                 move.move(carry);
-                platform=carry/dt;
+                carried=carry;
             }
         }
     }
@@ -174,6 +174,7 @@ void Character3D::step(Collision3D scene,const Controls3D& input,const Character
     if (wantsJump && (ground || grace>0) && t.jump>0) {
         jumped=true; cutting=true; queued=grace=0;
         velocity.y=t.jump;
+        Vec3 platform=carried/dt;
         platform.y=std::max(0.f,platform.y);
         velocity+=t.inherit*platform;
     } else if (!ground && grace>0) --grace;

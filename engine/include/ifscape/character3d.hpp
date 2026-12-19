@@ -20,6 +20,7 @@ struct CharacterTuning3D {
 // bind a visual root at the feet. No rigid body or proxy object is required.
 struct Character3D {
     Vec3 feet{0}, velocity{0};
+    Vec3 carried{0}; // actual support motion this step, in world units
     std::string floorId, wallId, ceilingId;
     Vec3 floorNormal{0,1,0}, wallNormal{0};
     bool jumped{}, landed{}, stepped{}, stuck{};

@@ -166,7 +166,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("density",v.density); a("sensor",v.sensor); a("lockRotation",v.lockRotation);
         if constexpr (std::is_same_v<Type,Body2D>) a("gravityScale",v.gravityScale);
         else {
-            a("gravity",v.gravity);
+            a("gravity",v.gravity); a("localOffset",v.localOffset);
             a("category",v.category); a("mask",v.mask);
         }
     } else if constexpr (std::is_same_v<Type,Camera2D>) {
@@ -258,6 +258,8 @@ template<class Body> void validateBody(const Entity& e, const Body& b) {
         check(b.shape=="box" || b.shape=="circle","expected box or circle");
         check(std::isfinite(b.gravityScale),"non-finite gravity scale");
     } else {
+        check(finiteVector(b.localOffset) && finiteVector(e.position+b.displacement(e.rotation)),
+              "invalid local physics offset");
         check(b.shape=="box" || b.shape=="sphere" || b.shape=="capsule","expected box, sphere or capsule");
         if (b.shape=="capsule") check(b.size.y>b.size.x,"capsule height must exceed diameter");
     }
@@ -277,6 +279,9 @@ Color hex(std::string_view rgb, float opacity) {
     }
     c.a *= opacity;
     return c;
+}
+Vec3 Body3D::displacement(Vec3 rotation) const {
+    return localOffset==Vec3(0)?offset:offset+glm::quat(glm::radians(rotation))*localOffset;
 }
 Mat4 Transform::matrix() const {
     return glm::translate(Mat4(1),position) * glm::mat4_cast(glm::quat(glm::radians(rotation)))

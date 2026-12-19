@@ -157,7 +157,8 @@ Json character(const Context& c,const Json& state,const Json& input,const Json& 
         actor.supportWorld=point(state.at("supportWorld"));
     }
     actor.step(c.collision3D(),controls,t,options.value("ignore",""));
-    Json out={{"feet",vec(actor.feet)},{"velocity",vec(actor.velocity)},{"floorId",actor.floorId},
+    Json out={{"feet",vec(actor.feet)},{"velocity",vec(actor.velocity)},{"carried",vec(actor.carried)},
+              {"floorId",actor.floorId},
               {"wallId",actor.wallId},{"ceilingId",actor.ceilingId},{"grounded",actor.grounded()},
               {"floorNormal",vec(actor.floorNormal)},{"wallNormal",vec(actor.wallNormal)},
               {"jumped",actor.jumped},{"landed",actor.landed},{"stepped",actor.stepped},{"stuck",actor.stuck},
