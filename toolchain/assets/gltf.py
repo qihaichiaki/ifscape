@@ -7,7 +7,8 @@ to one joint. Every clip contains explicit local quaternion/TRS channels.
 from dataclasses import dataclass, field
 from .materials import problems
 import json
-from math import cos, radians, sin
+from math import cos, isfinite, radians, sin
+from numbers import Real
 from struct import pack
 
 import numpy as np
@@ -126,7 +127,22 @@ class BinaryScene:
         self.doc["buffers"] = [{"byteLength": len(self.data)}]
 
     def material(self, name, fields):
-        pbr = {"roughnessFactor": fields["roughness"], "metallicFactor": fields.get("metallic", 0)}
+        if not isinstance(fields, dict):
+            raise ValueError(f"{name}: expected material settings")
+
+        def channel(key, v, unit=True):
+            if (isinstance(v, bool) or not isinstance(v, Real) or not isfinite(v) or v < 0 or (unit and v > 1)):
+                raise ValueError(f"{name}.{key}: expected a finite value " + ("in [0, 1]" if unit else ">= 0"))
+            return v if type(v) in (float, int) else float(v)
+
+        def color(key, n, unit=True):
+            values = fields[key]
+            if not isinstance(values, (tuple, list, np.ndarray)) or np.shape(values) != (n,):
+                raise ValueError(f"{name}.{key}: expected {n} color channels")
+            return [channel(key, v, unit) for v in values]
+
+        pbr = {"roughnessFactor": channel("roughness", fields.get("roughness", 1)),
+               "metallicFactor": channel("metallic", fields.get("metallic", 0))}
         mat = {"name": name, "pbrMetallicRoughness": pbr}
         if "ifscape" in fields:
             settings = fields["ifscape"]
@@ -134,7 +150,7 @@ class BinaryScene:
                 raise ValueError(f"{name}.ifscape.{key}: {error}")
             mat["extras"] = {"ifscape": settings}
         if "factor" in fields:
-            pbr["baseColorFactor"] = list(fields["factor"])
+            pbr["baseColorFactor"] = color("factor", 4)
         if fields.get("doubleSided"):
             mat["doubleSided"] = True
         if "alpha" in fields:
@@ -143,7 +159,7 @@ class BinaryScene:
                 raise ValueError("Expected OPAQUE, MASK or BLEND for the glTF alpha mode")
             mat["alphaMode"] = mode
             if mode == "MASK":
-                mat["alphaCutoff"] = fields.get("cutoff", .5)
+                mat["alphaCutoff"] = channel("cutoff", fields.get("cutoff", .5), False)
 
         def extension(key, values):
             used = self.doc.setdefault("extensionsUsed", [])
@@ -154,9 +170,7 @@ class BinaryScene:
         if fields.get("unlit"):
             extension("KHR_materials_unlit", {})
         if "emissive" in fields:
-            rgb = fields["emissive"]
-            if len(rgb) != 3 or min(rgb) < 0:
-                raise ValueError("Expected three nonnegative emissive channels")
+            rgb = color("emissive", 3, False)
             strength = max(rgb)
             if strength > 1:
                 extension("KHR_materials_emissive_strength", {"emissiveStrength": strength})
@@ -178,11 +192,15 @@ class BinaryScene:
         if "texture" in fields:
             pbr["baseColorTexture"] = texture(fields["texture"])
         if "normal" in fields:
-            mat["normalTexture"] = dict(texture(fields["normal"]), scale=fields.get("normalScale", 1))
+            scale = fields.get("normalScale", 1)
+            if not isinstance(scale, Real) or isinstance(scale, bool) or not isfinite(scale):
+                raise ValueError(f"{name}.normalScale: expected a finite number")
+            mat["normalTexture"] = dict(texture(fields["normal"]), scale=scale if type(scale) in (float, int) else float(scale))
         if "orm" in fields:
             packed = texture(fields["orm"])
             pbr["metallicRoughnessTexture"] = packed
-            mat["occlusionTexture"] = dict(packed, strength=fields.get("occlusionStrength", 1))
+            ao = channel("occlusionStrength", fields.get("occlusionStrength", 1))
+            mat["occlusionTexture"] = dict(packed, strength=ao)
         if "glow" in fields:
             mat["emissiveTexture"] = texture(fields["glow"])
         self.doc["materials"].append(mat)

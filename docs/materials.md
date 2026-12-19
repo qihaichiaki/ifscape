@@ -24,6 +24,8 @@ with Path("lintel.glb").open("xb") as output:
     output.write(asset.bytes())
 ```
 
+也可以只给材质设置自发光，例如 `BinaryScene(m, materials={"flame": {"emissive": [5, 3, .5]}})`。三通道使用非负的线性强度，超过 1 会写入 glTF 的 `KHR_materials_emissive_strength`。省略时粗糙度取 1、金属度取 0。`factor` 为 0 到 1 的 RGBA 四通道。自发光影响自身和泛光，要照亮周围还需一盏灯或一次探针烘焙。
+
 ## 空间和通道
 
 - `Tile((宽, 高), span=(水平米数, 垂直米数))` 提供以像素中心为采样点的 `u`、`v`。左上为原点，V 向下。单值表示正方形。示例将两米映射到一次重复，物理高度采用米，换分辨率后凹凸强度基本不变。

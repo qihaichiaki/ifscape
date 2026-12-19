@@ -84,6 +84,21 @@ class ImportTests(unittest.TestCase):
             with self.subTest(settings=bad), self.assertRaisesRegex(ValueError, "linen.ifscape"):
                 BinaryScene(m, materials={"linen": {"roughness": .8, "ifscape": bad}})
 
+    def test_minimal_emitter(self):
+        m = SurfaceMesh("votive")
+        m.mat = "flame"
+        m.box((0, 1, 0), (.1, .3, .1), "ffffff")
+        scene = BinaryScene(m, materials={"flame": {"emissive": np.array([5, 3, .5], dtype="f")}})
+        material = scene.doc["materials"][0]
+        self.assertEqual(material["pbrMetallicRoughness"], {"roughnessFactor": 1, "metallicFactor": 0})
+        self.assertEqual(material["emissiveFactor"], [1, .6, .1])
+        self.assertEqual(material["extensions"]["KHR_materials_emissive_strength"]["emissiveStrength"], 5)
+        self.assertIn(b"flame", scene.bytes())
+        for key, invalid in (("metallic", -1), ("roughness", float("inf")), ("emissive", [0, 1, float("nan")]),
+                             ("emissive", -1), ("factor", [0, 0, 1]), ("factor", [0, 1.1, 1, 1]), ("metallic", True)):
+            with self.subTest(key=key, invalid=invalid), self.assertRaisesRegex(ValueError, "flame." + key):
+                BinaryScene(m, materials={"flame": {key: invalid}})
+
     def test_route(self):
         line = Route([[0,1,1],[0,1,-2],[0,1,-3],[0,1,-80]])
         np.testing.assert_allclose(line.knots, [0,3,4,81])
