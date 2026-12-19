@@ -12,6 +12,7 @@ import {showLighting} from './lighting.js';
 import {showMaterials} from './materials.js';
 import {compose} from './composition.js';
 import {Scenes} from './scenes.js';
+import {reviewResources,reloadResources} from './resources.js';
 
 const labels={hand:'平移',move:'移动',rotate:'旋转',scale:'缩放'};
 const settingsNames={data:'长期数据根目录',feedback:'反馈原件与提案',saves:'Windows 存档',studio:'工作台个人设置',build:'构建产物',cache:'工具缓存',temp:'临时文件',reports:'开发报告',reviews:'独立验收',dist:'发行归档',games:'新建游戏'};
@@ -57,8 +58,8 @@ class Workbench{
       this.sync();
     }catch(e){this.busy('无法载入工程 · '+errorLabel(e),true);this.error(e);}
   }
-  async install(s,navigation=''){
-    const prev=this.state,changed=!prev||prev.copy!==s.copy;
+  async install(s,navigation='',prepared=null){
+    const prev=this.state,changed=!prev||prev.copy!==s.copy||prev.resourceEpoch!==s.resourceEpoch;
     if(changed)clearTiming();
     const started=prev?performance.now():0;
     if(prev&&s.revision<prev.revision)return;
@@ -80,11 +81,11 @@ class Workbench{
       this.review.reset();
       this.busy('载入 '+s.title+' · WebGL 2');
       try{
-        await this.player.load(s);
+        await this.player.load(s,'game/',prepared);
         this.busy();
         sample('ready',started,{project:s.project});
         if(s.notice)this.toast(s.notice,true);
-        if(this.player.failure)return;
+        if(this.player.failure||prepared)return;
         if(s.draft?.stamp===s.stamp&&s.draft.content===s.content){
           await this.review.restore(s.draft,s.interval);
         }else if(s.trace?.recordedTicks&&s.trace.content===s.content){
@@ -176,6 +177,7 @@ class Workbench{
     }
   }
   operate(op,args={}){
+    if(op==='resources.reload')return reloadResources(this,args);
     if(op==='preview.limit')return this.preview.limit(args.limit);
     if(this.player.failure){
       const error=Error(this.player.failure);error.info={code:'preview_failed'};throw error;
@@ -303,7 +305,7 @@ class Workbench{
       null,['恢复默认布局',()=>this.op('resetLayout'),'reset'],['找回独立窗口',()=>{for(const id of [...d.layout.floating])d.move(id,d.home(id));},'float']];
     const act=id=>()=>this.action(id,a);
     const menu={
-      文件:[['打开工程…',act('open'),'folder','Ctrl+O'],['打开场景…',act('scenes'),'scene','Ctrl+Shift+O'],['保存到工程…',act('save'),'save','Ctrl+S'],['文件位置…',act('settings'),'gear'],null,['关闭工作台',act('quit'),'close']],
+      文件:[['打开工程…',act('open'),'folder','Ctrl+O'],['打开场景…',act('scenes'),'scene','Ctrl+Shift+O'],['检查资源更新…',act('resources'),'reset','Ctrl+Shift+U'],['保存到工程…',act('save'),'save','Ctrl+S'],['文件位置…',act('settings'),'gear'],null,['关闭工作台',act('quit'),'close']],
       编辑:[['撤销',act('undo'),'undo','Ctrl+Z'],['重做',act('redo'),'redo','Ctrl+Y'],null,['快捷键…',act('shortcuts'),'gear'],['放弃临时修改',act('discard'),'reset']],
       视图:layoutMenu,
       运行:[['播放',act('play'),'play','F5'],['暂停',act('pause'),'pause','F6'],['单步',act('step'),'step','F7'],['停止',act('stop'),'stop','Shift+F5'],['重播修改前的输入',act('replay'),'loop'],null,['预览帧率…',act('preview'),'clock'],['标记这一帧',act('freeze'),'feedback','F8']],
@@ -400,6 +402,7 @@ class Workbench{
     this.modal('打开本地工程',`<p>选择已信任的若境工程。共创试玩会使用临时存档。</p><div class="file-input"><input id="pathInput" placeholder="工程路径或游戏 ID" aria-label="工程目录">${btn('browse','folder','选择目录')}</div><h3>已有工程</h3>${listing.games.filter(g=>g.id).map(g=>`<button class="project-row" title="${esc(g.path)}" data-action="chooseProject:${esc(g.path)}">${icon('scene')} ${esc(g.title)}<span class="muted push">${esc(g.id)}</span></button>`).join('')}`,btn('dismiss','','取消','取消')+btn('openPath','','打开','打开','primary'));
   }
   async action(id,a){
+    if(this.reloading)return;
     const j=id.indexOf(':'),action=j<0?id:id.slice(0,j),key=id.slice(j+1);
     const s=this.state,d=this.docks;
     if(this.player.failure&&['play','step','replay','freeze','save','mountDetails'].includes(action)){
@@ -414,6 +417,7 @@ class Workbench{
       try{await this.review.action(key,a);}catch(e){this.error(e);}
     }
     else if(action==='menu')this.menu(key,a);
+    else if(action==='resources')await reviewResources(this);
     else if(action==='fly')this.player.observer.toggleFlight();
     else if(action==='shortcuts')await showShortcutPanel(this);
     else if(action==='layouts')this.menu('视图',a);
@@ -529,6 +533,10 @@ class Workbench{
         $('#modal').close();this.toast('已保存 '+s.changes.length+' 项修改。');this.log('保存成功 · '+result.saved.after.slice(0,12));
       }else if($('#saveError')){
         $('#saveError').textContent=this.lastError||'无法保存。工作区草稿仍保留。';button.disabled=false;
+        if(this.lastFailure?.info?.code==='source_conflict'&&!this.review.active){
+          $('#saveError').insertAdjacentHTML('beforeend',btn('resolveConflict','reset','检查资源更新','检查资源更新'));
+          $('[data-action="resolveConflict"]').onclick=()=>{$('#modal').close();reviewResources(this);};
+        }
       }
     };
   }
@@ -562,6 +570,7 @@ class Workbench{
       <span>试调材质</span><span>点击物体后在检查器打开材质，Alt 单击可在预览中选取材质。播放画面下方的动态预览可检查摆动和纹理流动。</span>
       <span>${show('focus')} / ${show('grid')} / ${show('projection')}</span><span>聚焦 / 网格 / 正交与透视</span>
       <span>F5 / F6</span><span>运行 / 暂停</span><span>F7 / F8</span><span>前进一帧 / 标记当前帧</span><span>Shift + F5</span><span>停止</span><span>Shift + 空格</span><span>最大化视口</span>
+      <span>Ctrl + Shift + U</span><span>检查外部资源更新，试载并重播游戏输入。</span>
       <span>Ctrl + Z / Y</span><span>撤销 / 重做</span><span>Ctrl + S</span><span>检查差异并保存</span><span>面板</span><span>拖动标签停靠，右键拆到独立窗口</span></div>
       <p>单击游戏视口接管键鼠，切出自动释放。按键仅作用于当前模式。</p>`,btn('shortcuts','gear','修改快捷键','修改快捷键'));
   }
@@ -596,6 +605,7 @@ class Workbench{
       }
     });
     doc.addEventListener('keydown',e=>{
+      if(this.reloading)return;
       if(!e.isComposing&&(e.ctrlKey||e.metaKey)&&e.code==='KeyS'){
         e.preventDefault();
         if(this.state&&!$('#modal').open){e.target.blur?.();this.queue.then(()=>this.saveDialog());}
@@ -612,7 +622,8 @@ class Workbench{
         if(e.code==='Delete'&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey)action='remove';
       }
       if(action){e.preventDefault();this.action(action);return;}
-      if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.code==='KeyO')action='scenes';
+      if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.code==='KeyU')action='resources';
+      else if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.code==='KeyO')action='scenes';
       else if(e.ctrlKey||e.metaKey)action=({KeyZ:e.shiftKey?'redo':'undo',KeyY:'redo',KeyO:'open',KeyF:'find'})[e.code];
       else if(!e.altKey){
         action=e.shiftKey?({F5:'stop',Space:'expand',Slash:'help'})[e.code]:

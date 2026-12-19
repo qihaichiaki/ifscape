@@ -19,6 +19,25 @@ export function fit(canvas,container) {
   Object.assign(canvas.style,{width:Math.round(scale*canvas.width)+'px',height:Math.round(scale*canvas.height)+'px'});
 }
 
+export function openFrame(title,stamp,path) {
+  const iframe=document.createElement('iframe');
+  iframe.tabIndex=-1;iframe.inert=true;
+  iframe.title='WebGL 2 · '+title;
+  iframe.src=path+'?test=1&source='+stamp;
+  $('#engines').append(iframe);
+  return iframe;
+}
+
+export async function waitForPlayer(iframe){
+  const started=performance.now();
+  while(iframe.isConnected&&!iframe.contentWindow?.ifscape){
+    if(iframe.contentWindow?.ifscapeError)throw Error(iframe.contentWindow.ifscapeError);
+    if(performance.now()-started>90000)throw Error('玩家载入超时。检查 WebGL 2 与构建输出。');
+    await new Promise(r=>setTimeout(r,30));
+  }
+  return iframe.contentWindow?.ifscape;
+}
+
 export class Player {
   ticks=0;
   playing=false;
@@ -47,23 +66,14 @@ export class Player {
     new ResizeObserver(()=>this.resize()).observe($('#views'));
     for(const id of ['game','scene']) new ResizeObserver(()=>this.resize()).observe($('#'+id));
   }
-  async load(state, path='game/') {
+  async load(state,path='game/',prepared=null) {
     this.close();
     this.copy=state.copy;this.media=this.secondary?path:'';
-    const iframe=document.createElement('iframe');
-    iframe.tabIndex=-1;iframe.inert=true;
-    iframe.title='WebGL 2 · '+state.title;
-    iframe.src=path+'?test=1&source='+state.stamp;
+    const t=performance.now(),iframe=prepared?.frame||openFrame(state.title,state.stamp,path);
     this.frame=iframe;
-    $('#engines').append(iframe);
-    const t=performance.now();
-    while(this.frame===iframe&&!iframe.contentWindow?.ifscape) {
-      if(iframe.contentWindow?.ifscapeError) throw Error(iframe.contentWindow.ifscapeError);
-      if(performance.now()-t>90000)throw Error('玩家载入超时。检查 WebGL 2 与构建输出。');
-      await new Promise(r=>setTimeout(r,30));
-    }
-    if(iframe!==this.frame) return;
-    this.api=iframe.contentWindow.ifscape;
+    const endpoint=prepared?.endpoint||await waitForPlayer(iframe);
+    if(iframe!==this.frame)return;
+    this.api=endpoint;
     this.canvas=iframe.contentDocument.querySelector('#canvas');
     for (const c of this.secondary?[this.game]:[this.game,this.scene,this.overlay]) {
       c.width=this.canvas.width; c.height=this.canvas.height;
@@ -75,7 +85,12 @@ export class Player {
     this.lastClip=null;
     this.source=state.stamp;
     if(this.secondary)return;
-    this.setDocument(state);
+    if(prepared){
+      this.content=state.content;
+      this.lastClip=prepared.lastClip;
+      this.acceptReplay(prepared.reply,prepared.clip,true);
+      this.app.previewIssue('');
+    }else this.setDocument(state);
     $(state.view.mode==='game'?'#game':'#scene').focus({preventScroll:true});
     this.frameLoop=window.requestAnimationFrame(t=>this.animate(t));
     this.app.log('WebGL 2  ·  '+state.title+'  ·  '+this.canvas.width+' × '+this.canvas.height+'  ·  '+Math.round(performance.now()-t)+' ms');
@@ -237,14 +252,17 @@ export class Player {
     this.playing=false;
     const reply=this.api.control({op:'replayTo',mounted,deferPreview:!draw,script:{scene:clip.scene,seed:clip.seed,steps:clip.steps,trackSessions:true,trackAudio:true}});
     if(!reply.ok)throw Error(reply.errors?.join(' '));
+    this.acceptReplay(reply,clip,draw);
+    this.seekMs=performance.now()-t;
+    if(!quiet)this.app.log('从开局定位到 '+this.ticks+' 步 · '+this.seekMs.toFixed(1)+' ms');
+  }
+  acceptReplay(reply,clip,draw){
     this.resetTrace();
     this.timeline=reply.sessionTicks.map((ticks,i)=>({generation:i+1,ticks,scene:reply.sessionScenes?.[i]}));
     this.startGeneration=reply.final.generation-this.timeline.length+1;
     this.seed=clip.seed;this.initialScene=clip.scene;
     this.events=structuredClone(clip.steps);this.ticks=clip.recordedTicks;
     this.receive(reply,0,draw);
-    this.seekMs=performance.now()-t;
-    if(!quiet)this.app.log('从开局定位到 '+this.ticks+' 步 · '+this.seekMs.toFixed(1)+' ms');
   }
   jump(clip,tick,force=false,draw=true){
     if(force||tick<this.ticks||!this.last?.running){

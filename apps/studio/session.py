@@ -12,8 +12,7 @@ from toolchain.workspace import locations
 from toolchain.build.identity import identify, fingerprint, verify_build
 from toolchain.projects.project import Project, Problem, VERSION, build, parse_object, read_object, projects
 from .document import CAMERAS, Document, require, valid_value
-from . import writeback, records, comparison, composition, lighting
-from .bounds import model_info
+from . import writeback, records, comparison, composition, lighting, resources
 from .scenes import SceneLibrary
 from toolchain.projects.validate import Check
 from toolchain.inspection.replay import validate_replay
@@ -31,6 +30,7 @@ READS = {
     "describe",
     "materials",
     "lighting",
+    "resources.scan",
     "catalog",
     "plan",
     "scenes",
@@ -50,6 +50,7 @@ OPERATIONS = (
     "edit",
     "compose",
     "scene.open",
+    "resources.reload",
     "undo",
     "redo",
     "discard",
@@ -199,6 +200,8 @@ class Session:
         self.trace = {}
         self.requests = {}
         self.latest = 0
+        self.pending_resources = self.bundle = None
+        self.resource_epoch = 0
         if self.preferences.exists():
             try:
                 self.layout = validate_layout(read_object(self.preferences)["layout"])
@@ -209,6 +212,8 @@ class Session:
     def load(self, project):
         document = Document(project)
         binary, versions = project_host(project, self.args) if self.args else (None, identify(project))
+        self.program = resources.program(binary)
+        self.release_resources()
         self.project, self.doc, self.binary, self.versions = project, document, binary, versions
         self.library = SceneLibrary(self)
         self.route = self.doc.scene
@@ -244,36 +249,7 @@ class Session:
             "solo": [],
         }
         self.default_view = deepcopy(self.view)
-        self.files = []
-        for name in ("assets", "scenes", "src"):
-            parent = self.project.path / name
-            for item in sorted(parent.rglob("*")):
-                if item.is_file() and item.resolve().is_relative_to(self.project.path) and not locations.linked(item):
-                    suffix = item.suffix.lower()
-                    if suffix not in (
-                        ".glb",
-                        ".gltf",
-                        ".ibl",
-                        ".png",
-                        ".jpg",
-                        ".jpeg",
-                        ".wav",
-                        ".json",
-                        ".lua",
-                        ".cpp",
-                        ".hpp",
-                        ".h",
-                    ):
-                        continue
-                    self.files.append(
-                        {
-                            "path": item.relative_to(self.project.path).as_posix(),
-                            "type": suffix[1:],
-                            "bytes": item.stat().st_size,
-                            **(model_info(item) if suffix in (".glb", ".gltf") else {}),
-                            **(lighting.info(item, self.project.path) if suffix == ".ibl" else {}),
-                        }
-                    )
+        self.files = list(resources.files(project, versions))
         self.catalog = composition.catalog(document.docs[document.scene], self.files) if self.dimension == "3d" else {}
         self.recovery = self.folder / "workspaces" / (project.copy_id + ".json")
         if self.args and self.recovery.is_file():
@@ -414,6 +390,7 @@ class Session:
             "editorScene": self.doc.scene,
             "entryScene": self.project.game["scene"],
             "sceneEpoch": self.scene_epoch,
+            "resourceEpoch": self.resource_epoch,
             "generation": r.get("generation"),
             "ticks": r.get("ticks", 0),
             "frame": r.get("frame"),
@@ -483,6 +460,8 @@ class Session:
                                     "base": self.revision, "op": "select", "args": {"id": ""}}}
             if op == "state":
                 return self.state(bool(a.get("full")))
+            if op == "resources.scan":
+                return resources.scan(self, a)
             if op == "scenes":
                 return self.library.list()
             if op == "source":
@@ -561,10 +540,15 @@ class Session:
                 return read_preview(self.preview_file)[0]
             if op == "diff":
                 return {"revision": self.revision, "changes": self.doc.diff(), "hashes": self.doc.hashes}
-            require(op in OPERATIONS, "未知操作。", "unknown_operation", op=op)
+            accept = actor == "ui" and op == "resources.accept"
+            require(accept or op in OPERATIONS, "未知操作。", "unknown_operation", op=op)
+            switching = any(task["op"] == "resources.reload" for task, _, _ in self.requests.values())
+            require(accept or not switching or op == "close", "资源正在试载，请稍候。", "viewport_busy")
             if op not in ("capture", "close"):
                 require(type(data.get("base")) is int and data["base"] == self.revision,
                         "已有新修改，请刷新后再操作。", "stale_revision", current=self.revision)
+            if op == "resources.reload":
+                return self.reload_resources(a)
             if op == "drive":
                 validate_replay(self.project, a, "drive")
                 require(len(a["steps"]) <= 250000 and all(item["op"] in ("key", "mouse", "pad", "advance", "clear")
@@ -746,6 +730,9 @@ class Session:
                 "unsaved_interval",
             )
             self.open_scene(a)
+        elif op == "resources.accept":
+            require(self.pending_resources, "候选包已过期。", "stale_resources")
+            self.pending_resources.accept(self, a.get("key"))
         elif op == "select":
             self.select(a)
         elif op == "tool":
@@ -815,6 +802,31 @@ class Session:
         else:
             raise Problem("unknown_operation", "未知操作。", op=op)
 
+    def release_resources(self):
+        if self.pending_resources:
+            self.pending_resources.work.cleanup()
+            self.pending_resources = None
+        if self.bundle:
+            self.bundle.cleanup()
+            self.bundle = None
+
+    def reload_resources(self, args):
+        require(not self.requests, "请等当前播放操作完成。", "viewport_busy")
+        require(not self.interval and not self.draft, "请先结束反馈回看。", "review_active")
+        require(self.route == self.doc.scene, "请先回到编辑场景或打开现场源文件。", "wrong_scene")
+        # Reserve the viewport before packing. The session lock keeps sync
+        # from receiving this command until all files have been verified.
+        task = self.send_command("resources.reload", {})
+        try:
+            pending = resources.Pending(self, args)
+            pending.build(self)
+            self.pending_resources = pending
+            self.requests[task["pending"]][0]["args"] = pending.command
+        except Exception:
+            del self.requests[task["pending"]]
+            raise
+        return task
+
     def send_command(self, op, a):
         require(self.args and time.monotonic() - self.last_browser < 5, "编辑器画面未连接。", "no_viewport")
         self.latest += 1
@@ -833,6 +845,9 @@ class Session:
         finally:
             with self.lock:
                 self.requests.pop(serial, None)
+                if task["op"] == "resources.reload" and self.pending_resources:
+                    self.pending_resources.work.cleanup()
+                    self.pending_resources = None
 
     def sync(self, data):
         with self.lock:

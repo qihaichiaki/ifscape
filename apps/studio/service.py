@@ -86,13 +86,19 @@ class Handler(BaseHTTPRequestHandler):
         session = self.server.session
         try:
             candidate = session.candidate
+            pending = session.pending_resources
             if candidate and path.startswith("proposal/"+candidate.key+"/"):
                 name = path.split("/",2)[2] or "index.html"
                 if name.startswith("resource/"):
-                    return self.clip(candidate,name[9:])
+                    return self.media(candidate, name[9:])
                 if name not in GAME:
                     return self.send_error(404)
                 file = candidate.binary / name
+            elif pending and path.startswith("reload/" + pending.key + "/game/"):
+                name = path.split("/", 3)[3] or "index.html"
+                if name not in GAME:
+                    return self.send_error(404)
+                file = pending.binary / name
             elif path.startswith("game/"):
                 name = path[5:] or 'index.html'
                 if name not in GAME:
@@ -102,11 +108,7 @@ class Handler(BaseHTTPRequestHandler):
                 name = path[9:]
                 if not any(x["path"] == name and x["type"] in ("wav", "png", "jpg", "jpeg") for x in session.files):
                     return self.send_error(404)
-                if name.lower().endswith(".wav"):
-                    return self.clip(session,name)
-                file = session.project.path / name
-                if not file.resolve().is_relative_to(session.project.path) or locations.linked(file):
-                    return self.send_error(404)
+                return self.media(session, name)
             else:
                 path = path or "index.html"
                 file = STATIC / path
@@ -120,17 +122,22 @@ class Handler(BaseHTTPRequestHandler):
         except (OSError, ValueError):
             self.send_error(404)
 
-    def clip(self, source, name):
+    def media(self, source, name):
         expected = source.versions["resources"].get(name)
-        if not expected or not name.lower().endswith(".wav"):
+        suffix = Path(name).suffix.lower()
+        if not expected or not name.startswith("assets/") or suffix not in (".wav", ".png", ".jpg", ".jpeg"):
             return self.send_error(404)
-        path = source.project.path / name
-        if not path.resolve().is_relative_to(source.project.path) or locations.linked(path):
-            return self.send_error(404)
-        raw = path.read_bytes()
-        if hashlib.sha256(raw).hexdigest() != expected:
-            return self.send_error(409)
-        return self.reply(raw, "audio/wav")
+        # Match the mounted player while the source is being replaced in an
+        # external tool. Some portable builds retain only the packed data.
+        for root in (source.binary.parent / "staging/data", source.project.path):
+            path = root / name
+            if not path.resolve().is_relative_to(root.resolve()) or locations.linked(path) or not path.is_file():
+                continue
+            raw = path.read_bytes()
+            if hashlib.sha256(raw).hexdigest() == expected:
+                kind = "audio/wav" if suffix == ".wav" else mimetypes.guess_type(name)[0]
+                return self.reply(raw, kind)
+        return self.send_error(409)
 
     def do_POST(self):
         path = self.route()
@@ -254,6 +261,7 @@ class StudioServer(ThreadingHTTPServer):
         finally:
             with session.lock:
                 session.closed = True
+                session.release_resources()
                 self.register()
 
 

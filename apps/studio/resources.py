@@ -1,0 +1,216 @@
+"""Stage a checked resource snapshot without replacing a live build or editing project files."""
+
+from pathlib import Path
+import secrets
+import shutil
+import tempfile
+
+from toolchain.build.build import resources, sha256, stage
+from toolchain.build.identity import fingerprint, identify
+from toolchain.projects.project import Problem, Project, scratch_dir
+from toolchain.projects.validate import validate
+from toolchain.workspace import locations
+from . import composition, lighting, writeback
+from .bounds import model_info
+from .document import Addition, Document, require
+from .scenes import SceneLibrary
+
+
+def files(project, versions):
+    """Only list mounted assets. Hidden and linked inputs must not leak into the palette."""
+    mounted = {**versions["resources"], **versions["scripts"]}
+    paths = {name: project.path / name for name in mounted if name.startswith(("assets/", "scenes/"))}
+    paths.update(resources(project.path / "src", "src", code=True))
+    for name, item in sorted(paths.items()):
+        suffix = item.suffix.lower()
+        if suffix not in (
+            ".glb",
+            ".gltf",
+            ".ibl",
+            ".png",
+            ".jpg",
+            ".jpeg",
+            ".wav",
+            ".json",
+            ".lua",
+            ".cpp",
+            ".hpp",
+            ".h",
+        ):
+            continue
+        if not item.resolve().is_relative_to(project.path) or locations.linked(item):
+            continue
+        yield {
+            "path": name,
+            "type": suffix[1:],
+            "bytes": item.stat().st_size,
+            **(model_info(item) if suffix in (".glb", ".gltf") else {}),
+            **(lighting.info(item, project.path) if suffix == ".ibl" else {}),
+        }
+
+
+def program(binary):
+    return {name: sha256(binary / name) for name in ("game.js", "game.wasm")} if binary else {}
+
+
+def sources_match(doc, versions):
+    return all(versions["resources"].get(k) == v for k, v in doc.hashes.items())
+
+
+def scan(session, args, versions=None):
+    offset, limit = args.get("offset", 0), args.get("limit", 80)
+    require(type(offset) is int and offset >= 0 and type(limit) is int and 0 < limit <= 200, "请检查分页范围。")
+    old = session.versions
+    versions = versions or identify(session.project)
+    before = {**old["resources"], **old["scripts"]}
+    after = {**versions["resources"], **versions["scripts"]}
+    names = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
+    kinds = ["added" if k not in before else "removed" if k not in after else "changed" for k in names]
+    docs = [session.doc, *session.library.cache.values()]
+    reset = [doc.scene for doc in docs if (doc.undo or doc.redo) and not sources_match(doc, versions)]
+    result = {
+        "revision": session.revision,
+        "stamp": session.stamp,
+        "target": fingerprint(versions),
+        "total": len(names),
+        "counts": {kind: kinds.count(kind) for kind in ("added", "removed", "changed")},
+        "files": [{"path": names[i], "kind": kinds[i]} for i in range(offset, min(offset + limit, len(names)))],
+        "resetHistory": reset,
+        "draft": len(session.doc.overrides),
+    }
+    blocked = None
+    if any(old[key] != versions[key] for key in ("engine", "engineSha256", "codeSha256")):
+        blocked = ("rebuild_required", "引擎或 C++ 源码已变动。请重新构建并打开工作台。")
+    elif not sources_match(session.doc, versions) and session.doc.overrides:
+        blocked = ("source_conflict", "工程配置或编辑中的场景也在外部改过。请先核对草稿和外部版本。")
+    elif session.doc.scene not in after:
+        blocked = ("missing_scene", "编辑中的场景已被移走。请先打开其他场景或恢复源文件。")
+    if blocked:
+        result["blocked"] = {"code": blocked[0], "message": blocked[1]}
+    return result
+
+
+def check_history(doc, removed):
+    """Deleting an asset used only by an undo or redo must not strand that action."""
+    doc.check(doc.docs)
+    if not removed or not (doc.undo or doc.redo):
+        return
+
+    def referenced(value):
+        if isinstance(value, str):
+            return value in removed
+        if isinstance(value, Addition):
+            return referenced(value.row)
+        if isinstance(value, dict):
+            return any(referenced(v) for v in value.values())
+        return isinstance(value, list) and any(referenced(v) for v in value)
+
+    initial = referenced(doc.first)
+    for actions, direction in ((doc.undo, "before"), (doc.redo, "after")):
+        for action in reversed(actions):
+            patch = getattr(action, direction)
+            if initial or referenced(patch):
+                try:
+                    doc.materialize(patch)
+                except Problem as exc:
+                    raise Problem(
+                        "history_conflict",
+                        "撤销或重做仍需已移走的资源。请先恢复对应文件。",
+                        scene=doc.scene,
+                        action=action.label,
+                        issues=exc.details.get("issues", []),
+                    ) from exc
+
+
+class Pending:
+    """The existing player and document remain authoritative until the browser can boot this pack."""
+
+    def __init__(self, session, args):
+        versions = self.versions = identify(session.project)
+        plan = scan(session, {}, versions)
+        self.target = plan["target"]
+        self.revision = plan["revision"]
+        require(args.get("target") == self.target, "资源又有变动，请重新检查。", "stale_resources")
+        require(self.target != session.stamp, "工程资源没有变化。", "unchanged_resources")
+        if "blocked" in plan:
+            error = plan["blocked"]
+            raise Problem(error["code"], error["message"])
+        require(
+            not plan["resetHistory"] or args.get("resetHistory") is True,
+            "外部修改会重置对应文件的撤销历史，请先核对。",
+            "history_reset_required",
+            scenes=plan["resetHistory"],
+        )
+        require(type(args.get("replay", False)) is bool, "重播选项无效。")
+        project = self.project = Project.load(str(session.project.path))
+        require(
+            project.id == session.project.id and ("script" in project.game) == ("script" in session.project.game),
+            "工程 ID 或脚本入口模式已变动。请重新构建并打开工作台。",
+            "rebuild_required",
+        )
+        report = validate(project)
+        require(report["ok"], "更新后的工程未通过校验。", "invalid_resources", issues=report["issues"][:8])
+        self.doc = session.doc if sources_match(session.doc, versions) else Document(project, session.doc.scene)
+        self.cache = {k: d for k, d in session.library.cache.items() if sources_match(d, versions)}
+        removed = session.versions["resources"].keys() - versions["resources"].keys()
+        for doc in [self.doc, *self.cache.values()]:
+            check_history(doc, removed)
+        self.files = list(files(project, versions))
+        self.catalog = composition.catalog(self.doc.docs[self.doc.scene], self.files) if self.doc.three else {}
+        self.key = secrets.token_hex(16)
+        self.command = {
+            "key": self.key,
+            "revision": self.revision,
+            "target": self.target,
+            "scene": self.doc.scene,
+            "seed": self.doc.docs["game.json"].get("seed", 1),
+            "replay": args.get("replay", False),
+            "count": plan["total"],
+        }
+
+    def build(self, session):
+        self.work = tempfile.TemporaryDirectory(prefix="studio-reload-", dir=scratch_dir(), ignore_cleanup_errors=True)
+        root = Path(self.work.name).resolve()
+        try:
+            locations.protect_generated(root)
+            require(not root.is_relative_to(self.project.path), "临时目录不能设在当前工程中。", "protected_path")
+            receipt = {}
+            stage(self.project, root, "web", dev=True, receipt=receipt)
+            require(receipt["versions"] == self.versions, "打包期间资源有变动，请重新检查。", "stale_resources")
+            self.binary = root / "bin"
+            for name, digest in session.program.items():
+                target = self.binary / name
+                shutil.copyfile(session.binary / name, target)
+                require(sha256(target) == digest, "玩家程序已更改，请重新打开工作台。", "rebuild_required")
+        except Exception:
+            self.work.cleanup()
+            raise
+
+    def accept(self, session, key):
+        require(self.key == key and self.revision == session.revision, "候选包已过期。", "stale_resources")
+        require(identify(self.project) == self.versions, "试载期间源文件已变化，请重新检查。", "stale_resources")
+        recent = writeback.recent(self.project, self.target, session.folder)
+        changed = self.doc is not session.doc
+        previous = session.bundle
+        session.bundle, session.pending_resources = self.work, None
+        session.binary, session.versions, session.stamp = self.binary, self.versions, self.target
+        session.project, session.doc = self.project, self.doc
+        session.files, session.catalog = self.files, self.catalog
+        library = SceneLibrary(session)
+        library.cache = self.cache
+        library.views = {k: v for k, v in session.library.views.items() if k in library.names}
+        session.library = library
+        session.recent, session.notice = recent, ""
+        session.scene_epoch += 1
+        session.resource_epoch += 1
+        session.runtime, session.trace, session.metrics = {}, {}, {}
+        session.failed_preview = session.published = session.candidate = None
+        if changed:
+            dimension = "3d" if self.doc.three else "2d"
+            if dimension != session.dimension:
+                library.views.pop(self.doc.scene, None)
+                session.dimension = dimension
+                session.visit(self.doc.scene, editing=True)
+            session.reconcile(session.selected_ids)
+        if previous:
+            previous.cleanup()

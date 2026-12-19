@@ -55,9 +55,10 @@ export class Hierarchy{
     const s=this.app.state,three=s.dimension==='3d',id=s.selection;
     const remote=s.scene!==s.editorScene;
     const all=remote?this.app.player.last?.entities||{}:s.document.values.entities;
-    let build=!prev||prev.copy!==s.copy||prev.editorScene!==s.editorScene||prev.scene!==s.scene;
+    const room=!prev||prev.copy!==s.copy||prev.editorScene!==s.editorScene||prev.scene!==s.scene;
+    let build=room||prev.resourceEpoch!==s.resourceEpoch;
     if(build){
-      this.scope='all';this.search.value='';this.collapsed.clear();
+      if(room||prev.dimension!==s.dimension){this.scope='all';this.search.value='';this.collapsed.clear();}
       this.slots=new Map(s.assets.filter(a=>a.materials?.length).map(a=>[a.path,a.materials.map(m=>m.name).join(' ')]));
       this.search.placeholder=three?'对象或模型 · Ctrl+F':'搜索对象';
       $('.tree-scopes',this.root).hidden=!three;

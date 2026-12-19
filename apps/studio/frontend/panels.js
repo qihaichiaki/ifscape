@@ -12,7 +12,7 @@ export class Panels{
     this.roots=app.docks.panels;
     this.tree=new Hierarchy(app,this.roots.get('tree'));
     const assets=this.roots.get('assets');
-    assets.innerHTML=`<div class="assetbar"><button id="paletteLink" hidden data-action="catalog" title="显示可拖入场景的模型、基本体和预制体">${icon('plus',14)} 布景</button><span class="crumb">${icon('folder',14)} 工程 <i>›</i> <span id="assetFolder">全部资源</span></span><div class="filter push"><label>${icon('search',14)}<input id="assetSearch" placeholder="筛选资源" aria-label="筛选资源"></label></div></div><div class="assetbody"><div class="assetnav scroll"></div><div class="assetgrid scroll"></div></div>`;
+    assets.innerHTML=`<div class="assetbar"><button id="paletteLink" hidden data-action="catalog" title="显示可拖入场景的模型、基本体和预制体">${icon('plus',14)} 布景</button>${btn('resources','reset','检查资源更新 (Ctrl+Shift+U)')}<span class="crumb">${icon('folder',14)} 工程 <i>›</i> <span id="assetFolder">全部资源</span></span><div class="filter push"><label>${icon('search',14)}<input id="assetSearch" placeholder="筛选资源" aria-label="筛选资源"></label></div></div><div class="assetbody"><div class="assetnav scroll"></div><div class="assetgrid scroll"></div></div>`;
     this.catalog=new Catalog(app,assets);
     $('#assetSearch',assets).oninput=e=>{this.assetFilter=e.target.value;this.assets();};
     const inspector=this.roots.get('inspector');
@@ -36,12 +36,15 @@ export class Panels{
   refresh(prev){
     const s=this.app.state;
     const room=!prev||prev.copy!==s.copy||prev.scene!==s.scene||prev.editorScene!==s.editorScene;
-    if(room){
-      this.assetType='all';this.assetFilter='';
+    const reloaded=prev&&prev.resourceEpoch!==s.resourceEpoch;
+    if(room||reloaded){
+      if(room){this.assetType='all';this.assetFilter='';}
       this.catalog.load(s.scene===s.editorScene?s:{...s,catalog:[]});
+      this.catalog.search.value=this.assetFilter;
       this.assets();
+      if(!$('.assetnav .selected',this.catalog.root)){this.assetType='all';this.assets();}
     }
-    const changed=room||prev.content!==s.content||prev.copy!==s.copy||prev.dirty!==s.dirty;
+    const changed=room||reloaded||prev.content!==s.content||prev.copy!==s.copy||prev.dirty!==s.dirty;
     const selected=room||prev.copy!==s.copy||JSON.stringify(prev.selectedIds)!==JSON.stringify(s.selectedIds);
     this.tree.refresh(prev,selected);
     if(changed||selected||prev.view.space!==s.view.space||!!prev.view.solo.length!==!!s.view.solo.length)this.inspector();

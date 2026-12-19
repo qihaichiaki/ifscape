@@ -62,7 +62,7 @@ REPLAYS = {
 
 # Source archives can be used before installing the independent Studio component.
 STUDIO = (ROOT / "apps/studio").is_dir()
-STUDIO_SCENES = ("staging", "materials", "atelier", "rooms", "illumination")
+STUDIO_SCENES = ("staging", "materials", "atelier", "rooms", "illumination", "refresh")
 STUDIO_CHECKS = {
     "studio",
     *STUDIO_SCENES,
@@ -279,12 +279,17 @@ AREAS = {
     "apps/studio/frontend/lighting.js": "illumination staging",
     "apps/studio/frontend/mirror.js": "illumination",
     "apps/studio/frontend/trial.js": "staging illumination materials",
+    "apps/studio/frontend/resources.js": "refresh",
+    "apps/studio/frontend/player.js": "refresh rooms",
     "apps/studio/frontend/material": "materials",
     "apps/studio/frontend/scene": "staging rooms",
     "apps/studio/frontend/catalog.js": "atelier illumination",
     "apps/studio/frontend/placement.js": "atelier",
     "apps/studio/scenes.py": "rooms",
     "apps/studio/lighting.py": "illumination",
+    "apps/studio/resources.py": "refresh",
+    "apps/studio/service.py": "refresh",
+    "apps/studio/session.py": "refresh rooms",
     "apps/studio/composition.py": "atelier",
     "engine/src/playtest/observe.cpp": "staging materials atelier illumination",
     "apps/studio/frontend/docks.js": "navigation locations audio_changes",
