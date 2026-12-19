@@ -55,7 +55,10 @@ def render(project, work, platform):
 
 
 def reloads(player, source):
-    before = player.send({"op": "pause", "value": True}, {"op": "tap", "key": "1"})["final"]
+    # Web may acknowledge input before the first draw. Compare live GPU
+    # objects after allocating the same render targets as the failed reloads.
+    before = player.send({"op": "pause", "value": True}, {"op": "tap", "key": "1"},
+                         {"op": "capture", "name": "warmup"})["final"]
     generation = before["generation"]
     require(before["frame"] == 2 and before["state"]["lit"] == 1, "Invalid initial session")
     baseline = host.capture(player, "baseline")
@@ -73,7 +76,8 @@ def reloads(player, source):
             require(state[key] == before[key], f"Failed reload changed {key}")
         for key in ("count", "bytes"):
             require(state["resources"][key] == before["resources"][key], f"Resource count changed: {path}")
-        require(state["resources"]["gpu"]["objects"] == before["resources"]["gpu"]["objects"], "GPU leak")
+        live, original = (v["resources"]["gpu"]["objects"] for v in (state, before))
+        require(live == original, f"GPU object count after rejecting {path}: {original} -> {live}")
         require(host.capture(player, f"retained{i}") == baseline, f"Visual state lost after {path}")
 
     def edit(name, payload):
