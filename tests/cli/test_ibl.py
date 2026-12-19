@@ -115,6 +115,24 @@ class ProbeTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 inspect_probe(path)
 
+    def test_projected_spot_cookie(self):
+        project = self.path / "room"
+        new_project(str(project), "basic3d", "studio", "Studio")
+        scene = project / "scenes/main.json"
+        raw = read_object(scene)
+        light = {"cone": 35, "cookie": "assets/灯片.JPEG"}
+        raw["entities"].append({"id": "lamp", "light": light})
+        Image.new("RGB", (32, 32)).save(project / light["cookie"])
+        write_json(scene, raw)
+        loaded = Project.load(str(project))
+        self.assertTrue(validate(loaded)["ok"])
+        for bad in ("assets/leaf.png.json", "assets/leaf", "assets/" + "灯" * 77 + ".jpg"):
+            (project / bad).write_bytes(b"{}")
+            light["cookie"] = bad
+            write_json(scene, raw)
+            paths = [i["path"] for i in validate(loaded)["issues"]]
+            self.assertTrue(any(p.endswith("/light/cookie") for p in paths), bad)
+
     def test_cli_scene_and_protected_output(self):
         project = self.path / "灯光 检验"
         new_project(str(project), "basic3d", "studio", "Studio")

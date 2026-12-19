@@ -1,5 +1,6 @@
 #include "components.hpp"
 #include "swell.hpp"
+#include "assets/assets.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <algorithm>
@@ -396,7 +397,11 @@ void validateComponent(const Light3D& l) {
             "invalid local light or priority");
     require((!l.shadows && l.cookie.empty()) || (l.cone>=.1f && l.range>=.01f),
             "projected lights need a spot cone >= 0.1 degrees and range >= 0.01");
-    require(l.cookie.empty() || assetPath(l.cookie),"expected an assets/ light cookie");
+    if (!l.cookie.empty()) {
+        require(assetPath(l.cookie), "expected an assets/ light cookie");
+        const auto ext = assetExtension(l.cookie);
+        require(ext == ".png" || ext == ".jpg" || ext == ".jpeg", "expected a PNG or JPEG light cookie");
+    }
 }
 void validateComponent(const Particle& p) {
     require(p.life>0 && p.size>=0 && p.endSize>=0 && p.glow>=0 && p.stretch>=0,

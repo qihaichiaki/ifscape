@@ -200,8 +200,17 @@ class Check:
                 cone, reach = light.get("cone", 0), light.get("range", 8)
                 if number(cone) and cone < .1 or number(reach) and reach < .01:
                     self.issue(path + "/light", "projected lights need a spot cone >= 0.1 degrees and range >= 0.01")
-            if light.get("cookie", "") != "":
-                self.reference(path + "/light/cookie", light["cookie"])
+            cookie = light.get("cookie", "")
+            if cookie != "":
+                if (
+                    not isinstance(cookie, str)
+                    or not cookie.lower().endswith((".png", ".jpg", ".jpeg"))
+                    or len(cookie.encode("utf-8", "replace")) > 240
+                    or any(part.endswith((".", " ")) for part in cookie.split("/"))
+                ):
+                    self.issue(path + "/light/cookie", "expected a PNG or JPEG light cookie under assets/")
+                else:
+                    self.reference(path + "/light/cookie", cookie)
             priority = light.get("priority", 0)
             if type(priority) is not int or not -32768 <= priority <= 32767:
                 self.issue(path + "/light/priority", "expected an integer in -32768..32767")

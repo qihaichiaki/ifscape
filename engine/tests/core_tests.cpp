@@ -430,8 +430,10 @@ void worldTests() {
     const auto& spot=*scene.get("pier").light;
     check(spot.shadows && spot.cookie=="assets/leaf.png" && spot.scatter==.02f && spot.priority==3,
           "projected spotlight parameters");
-    for (const auto& patch:Json::parse(R"([{"cone":0},{"cookie":"assets/../leaf.png"},
-                                          {"priority":40000},{"scatter":-1},{"range":0.001}])").get<std::vector<Json>>()) {
+    for (const auto& patch : Json::parse(R"([{"cone":0},{"cookie":"assets/../leaf.png"},
+                                          {"cookie":"assets/leaf.png.json"},{"cookie":"assets/leaf"},
+                                          {"priority":40000},{"scatter":-1},{"range":0.001}])")
+                                 .get<std::vector<Json>>()) {
         auto invalid=outdoor;
         invalid["entities"][0]["light"].update(patch);
         rejects([&]{ World::fromJson(invalid); },"invalid light projection");
