@@ -80,6 +80,10 @@ Material material(Textures& bank,const cgltf_data& data,const cgltf_material* sr
     out.base=loadImage(bank,data,p.base_color_texture,file);
     out.metalRough=loadImage(bank,data,p.metallic_roughness_texture,file);
     out.glow=loadImage(bank,data,src->emissive_texture,file);
+    out.normal=loadImage(bank,data,src->normal_texture,file);
+    out.occlusion=loadImage(bank,data,src->occlusion_texture,file);
+    out.normalScale=src->normal_texture.scale;
+    out.occlusionStrength=src->occlusion_texture.scale;
     out.factor=glm::make_vec4(p.base_color_factor);
     out.metallic=p.metallic_factor; out.roughness=p.roughness_factor;
     out.doubleSided=src->double_sided!=0; out.unlit=src->unlit!=0;
@@ -108,6 +112,7 @@ void loadGeometry(Primitive& dst,const cgltf_primitive& primitive,size_t joints)
     };
     fill(cgltf_attribute_type_position,&MeshVertex::position,3,3);
     fill(cgltf_attribute_type_normal,&MeshVertex::normal,3,3);
+    fill(cgltf_attribute_type_tangent,&MeshVertex::tangent,4,4);
     fill(cgltf_attribute_type_color,&MeshVertex::color,3,4);
     fill(cgltf_attribute_type_texcoord,&MeshVertex::uv,2,2);
     if (joints) {
@@ -144,6 +149,7 @@ void loadGeometry(Primitive& dst,const cgltf_primitive& primitive,size_t joints)
 void loadRig(Model& model,const cgltf_data& data) {
     for (size_t i=0;i<data.nodes_count;++i) {
         const auto& node=data.nodes[i];
+        if (node.name && *node.name) model.nodeNames.try_emplace(node.name,i);
         auto& n=model.nodes.emplace_back();
         if (node.parent) n.parent=int(cgltf_node_index(&data,node.parent));
         if (node.has_matrix) { n.baked=true; n.matrix=glm::make_mat4(node.matrix); }

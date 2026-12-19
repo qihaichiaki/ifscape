@@ -23,6 +23,7 @@ void Primitive::upload(std::span<const MeshVertex> v,std::span<const uint32_t> i
     attrib(0,3,offsetof(MeshVertex,position)); attrib(1,3,offsetof(MeshVertex,normal));
     attrib(2,2,offsetof(MeshVertex,uv)); attrib(3,4,offsetof(MeshVertex,color));
     attrib(4,4,offsetof(MeshVertex,joints)); attrib(5,4,offsetof(MeshVertex,weights));
+    attrib(6,4,offsetof(MeshVertex,tangent));
     glBindVertexArray(0);
     checkGL("mesh upload");
 }

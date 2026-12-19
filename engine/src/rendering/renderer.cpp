@@ -116,6 +116,7 @@ public:
     int drawCalls() const override { return calls_; }
 private:
     static bool hasMeshes(const World& world) {
+        if (world.ocean) return true;
         for (const auto& [id,e]:world.entities()) if (e.mesh) return true;
         return false;
     }

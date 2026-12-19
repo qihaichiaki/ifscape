@@ -1,6 +1,7 @@
 #pragma once
 #include "model.hpp"
 #include "pipeline.hpp"
+#include "lighting.hpp"
 #include <deque>
 
 namespace ifscape::render {
@@ -16,6 +17,7 @@ public:
 #endif
     Json stats() const;
 private:
+    enum class Pass { Shadow, Reflection, Opaque, Transparent, Pick };
     struct Item {
         const Primitive* geometry;
         const Mesh* mesh;
@@ -23,28 +25,32 @@ private:
         const std::vector<Mat4>* palette;
         Mat4 transform;
         float distance;
-        bool transparent;
+        bool transparent, mirrored;
     };
+    struct Instance { Mat4 transform; Vec4 color; };
     Assets& assets_;
     Textures& textures_;
     Program shader_, depth_, sky_;
     Pipeline pipeline_;
+    Shadows shadows_;
+    LightGrid lights_;
     VertexArray empty_;
-    Buffer bones_;
-    Framebuffer shadow_;
-    Image shadowDepth_;
+    Buffer bones_,instances_;
     std::map<std::string,Model> models_;
     std::vector<Item> items_;
+    std::vector<const Item*> queue_;
+    std::vector<Instance> group_;
     std::deque<Pose> poses_;
-    int calls_{}, triangles_{}, visible_{};
-    bool shadows_{};
-    static constexpr int mapSize=2048;
+    unsigned serial_{};
+    int calls_{}, triangles_{}, visible_{}, batched_{}, culled_{}, reduced_{}, mirrorCalls_{};
     Model& asset(const std::string& file);
     void gather(const Context& ctx);
+    void renderPass(Program& program,const Mat4& vp,Pass pass
 #ifdef IFSCAPE_DEV
-    void renderPass(Program& program,const Mat4& vp,bool shadow,const PickPalette* ids=nullptr);
-#else
-    void renderPass(Program& program,const Mat4& vp,bool shadow);
+                    ,const PickPalette* ids=nullptr
 #endif
+    );
+    void view(const Context& ctx,const Target& target,const Mat4& vp,Vec3 eye,bool mirror);
+    void uploadGroup(const Primitive& geometry);
 };
 } // namespace ifscape::render

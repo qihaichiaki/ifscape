@@ -1,24 +1,11 @@
 #include "stage.hpp"
 #include <glm/gtc/matrix_transform.hpp>
-#include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
 namespace ifscape::render {
 namespace {
-Vec3 linear(Vec3 color) { return glm::pow(glm::max(color,Vec3(0)),Vec3(2.2f)); }
-Mat4 sunMatrix(Vec3 center,Vec3 toward,float span,int resolution) {
-    const Vec3 up=std::abs(toward.y)>.97f?Vec3(0,0,1):Vec3(0,1,0);
-    const Mat4 view=glm::lookAt(center+toward*span*1.8f,center,up);
-    const float radius=span*.5f;
-    auto result=glm::ortho(-radius,radius,-radius,radius,.02f,span*4.f)*view;
-    // Keep a world-space point on whole shadow texels as the camera follows a character.
-    const Vec2 projected=Vec2(result*Vec4(0,0,0,1))*float(resolution)*.5f;
-    const Vec2 adjustment=(glm::round(projected)-projected)*(2.f/resolution);
-    result[3].x+=adjustment.x; result[3].y+=adjustment.y;
-    return result;
-}
 bool inFrustum(const Primitive& p,const Mat4& mvp) {
     const Mat4 rows=glm::transpose(mvp);
     for (int axis=0;axis<3;axis++) for (float side : {-1.f,1.f}) {
@@ -35,29 +22,13 @@ Stage::Stage(Assets& assets,Textures& bank) : assets_(assets),textures_(bank),
     glBindBuffer(GL_UNIFORM_BUFFER,bones_.id());
     glBufferData(GL_UNIFORM_BUFFER,64*sizeof(Mat4),nullptr,GL_DYNAMIC_DRAW);
     glBindBufferBase(GL_UNIFORM_BUFFER,0,bones_.id());
-    // Bones is the only uniform block in each shader. New programs bind it to index 0.
-    glActiveTexture(GL_TEXTURE0);
-    glBindTexture(GL_TEXTURE_2D,shadowDepth_.id());
-    glTexImage2D(GL_TEXTURE_2D,0,GL_DEPTH_COMPONENT24,mapSize,mapSize,0,
-                 GL_DEPTH_COMPONENT,GL_UNSIGNED_INT,nullptr);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_COMPARE_MODE,GL_COMPARE_REF_TO_TEXTURE);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_COMPARE_FUNC,GL_LEQUAL);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
-    glBindFramebuffer(GL_FRAMEBUFFER,shadow_.id());
-    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,shadowDepth_.id(),0);
-    const GLenum none=GL_NONE;
-    glDrawBuffers(1,&none); glReadBuffer(GL_NONE);
-    const auto status=glCheckFramebufferStatus(GL_FRAMEBUFFER);
-    glBindFramebuffer(GL_FRAMEBUFFER,0);
-    if (status!=GL_FRAMEBUFFER_COMPLETE) throw std::runtime_error("incomplete shadow framebuffer: "+std::to_string(status));
     checkGL("3D initialization");
 }
 Model& Stage::asset(const std::string& file) {
     if (const auto it=models_.find(file);it!=models_.end()) return it->second;
-    return models_.emplace(file,Model::load(assets_,textures_,file)).first->second;
+    auto& model=models_.emplace(file,Model::load(assets_,textures_,file)).first->second;
+    for (auto& p:model.geometry) p.drawOrder=++serial_;
+    return model;
 }
 void Stage::prepare(const World& world) {
     for (const auto& [id,e]:world.entities()) if (e.mesh) {
@@ -68,24 +39,24 @@ void Stage::prepare(const World& world) {
                 if (!clip->empty() && !model.clips.contains(*clip))
                     throw std::runtime_error(id+": unknown clip "+*clip+" in "+*file);
         }
-        if (!e.mesh->texture.empty()) textures_.get(e.mesh->texture,true);
+        if (!mesh.texture.empty()) textures_.get(mesh.texture,true);
     }
 }
 void Stage::clearFrame() {
-    // Draw items borrow mesh pointers from a single world. Only model assets
-    // may outlive it when the renderer is reused for a reset.
-    items_.clear(); poses_.clear();
-    calls_=triangles_=visible_=0; shadows_=false;
+    items_.clear(); queue_.clear(); poses_.clear();
+    calls_=triangles_=visible_=batched_=culled_=reduced_=mirrorCalls_=0;
 }
 void Stage::gather(const Context& c) {
     for (const auto& [id,e] : c.world.entities()) {
         if (!e.mesh || !e.visible || e.mesh->color.a<=0) continue;
         const auto& mesh=*e.mesh;
-        const auto matrix=c.world.matrix(id);
+        const auto matrix=e.parent.empty()?e.matrix():c.world.matrix(id);
         if (std::abs(glm::determinant(glm::mat3(matrix)))<1e-10f) continue;
         const auto range=glm::length(c.world.camera3d.eye-Vec3(matrix[3]));
-        if (mesh.cullDistance>0 && range>=mesh.cullDistance) continue;
-        const auto& model=asset(!mesh.lodModel.empty() && range>=mesh.lodDistance?mesh.lodModel:mesh.model);
+        if (mesh.cullDistance>0 && range>=mesh.cullDistance) { ++culled_; continue; }
+        const bool farModel=!mesh.lodModel.empty() && range>=mesh.lodDistance;
+        if (farModel) ++reduced_;
+        const auto& model=asset(farModel?mesh.lodModel:mesh.model);
         const Pose* pose=&model.bindPose;
         if (!mesh.animation.empty() || !mesh.blendAnimation.empty()) pose=&poses_.emplace_back(model.evaluate(mesh));
         const Texture* overrideTexture=mesh.texture.empty()?nullptr:&textures_.get(mesh.texture,true);
@@ -95,125 +66,178 @@ void Stage::gather(const Context& c) {
             const auto* base=overrideTexture?overrideTexture:p.material.base;
             const auto distance=glm::length(c.world.camera3d.eye-Vec3(world*Vec4(p.center,1)));
             const bool transparent=p.material.blend || mesh.color.a<.999f;
-            items_.push_back({&p,&mesh,base,skinned?&pose->palettes[p.skin]:nullptr,world,distance,transparent});
+            const bool mirrored=glm::determinant(glm::mat3(world))<0;
+            items_.push_back({&p,&mesh,base,skinned?&pose->palettes[p.skin]:nullptr,world,distance,transparent,mirrored});
         }
     }
     std::stable_sort(items_.begin(),items_.end(),[](const Item& a,const Item& b) {
         if (a.transparent!=b.transparent) return !a.transparent;
-        return a.transparent && a.distance>b.distance;
+        if (a.transparent) return a.distance>b.distance;
+        return a.geometry->drawOrder<b.geometry->drawOrder;
     });
 }
+void Stage::uploadGroup(const Primitive&) {
+    glBindBuffer(GL_ARRAY_BUFFER,instances_.id());
+    glBufferData(GL_ARRAY_BUFFER,GLsizeiptr(group_.size()*sizeof(Instance)),group_.data(),GL_STREAM_DRAW);
+    for (GLuint i=0;i<5;++i) {
+        glVertexAttribPointer(7+i,4,GL_FLOAT,GL_FALSE,sizeof(Instance),reinterpret_cast<void*>(i*sizeof(Vec4)));
+        glEnableVertexAttribArray(7+i);
+        glVertexAttribDivisor(7+i,1);
+    }
+}
+void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
 #ifdef IFSCAPE_DEV
-void Stage::renderPass(Program& program,const Mat4& vp,bool shadow,const PickPalette* ids) {
-#else
-void Stage::renderPass(Program& program,const Mat4& vp,bool shadow) {
+                       ,const PickPalette* ids
 #endif
+) {
+    const bool picking=pass==Pass::Pick,shadow=pass==Pass::Shadow,mirror=pass==Pass::Reflection;
     program.use();
-    program.set("viewProjection",vp);
-    program.set("albedoMap",0);
+    program.set("viewProjection",vp); program.set("albedoMap",0);
     glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LESS); glDepthMask(GL_TRUE); glDisable(GL_BLEND);
     glBindBufferBase(GL_UNIFORM_BUFFER,0,bones_.id());
     glBindBuffer(GL_UNIFORM_BUFFER,bones_.id());
-    const std::vector<Mat4>* previous=nullptr;
-    bool translucent=false;
+    if (pass==Pass::Transparent) {
+        glEnable(GL_BLEND);
+        glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
+        glDepthMask(GL_FALSE);
+    }
+    queue_.clear();
     for (const auto& item:items_) {
+        if (!picking && item.transparent!=(pass==Pass::Transparent)) continue;
+        if (shadow && !item.mesh->castShadow) continue;
+        if (!item.palette && !inFrustum(*item.geometry,vp*item.transform)) continue;
+        queue_.push_back(&item);
+    }
+    const std::vector<Mat4>* previous=nullptr;
+    for (size_t i=0;i<queue_.size();) {
+        const auto& item=*queue_[i++];
         const auto& p=*item.geometry;
         const auto& m=*item.mesh;
         const auto& mat=p.material;
-        if (shadow && (!m.castShadow || item.transparent)) continue;
-        if (!item.palette && !inFrustum(p,vp*item.transform)) continue;
-        if (item.transparent && !translucent) {
-            glEnable(GL_BLEND);
-            glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
-            glDepthMask(GL_FALSE); translucent=true;
+        // Never batch across blend order, different skin palettes, or entity
+        // IDs. A single geometry can carry distinct tints in one draw.
+        const auto compatible=[&](const Item& other) {
+            const auto& n=*other.mesh;
+            return other.geometry==&p && other.base==item.base && other.mirrored==item.mirrored &&
+                n.doubleSided==m.doubleSided && (shadow ||
+                (n.metallic==m.metallic && n.roughness==m.roughness && n.emissive==m.emissive &&
+                 n.unlit==m.unlit && n.receiveShadow==m.receiveShadow));
+        };
+        const auto instance=[](const Item& part) {
+            const auto color=part.mesh->color;
+            return Instance{part.transform,Vec4(radiance(Vec3(color)),color.a)};
+        };
+        const auto first=instance(item);
+        group_.clear();
+        if (!item.palette && !item.transparent && !picking && i<queue_.size() && compatible(*queue_[i])) {
+            group_.push_back(first);
+            do { group_.push_back(instance(*queue_[i++])); } while (i<queue_.size() && compatible(*queue_[i]));
         }
+        const auto count=group_.empty()?1:int(group_.size());
         if (mat.doubleSided || m.doubleSided) glDisable(GL_CULL_FACE);
         else { glEnable(GL_CULL_FACE); glCullFace(GL_BACK); }
-        glFrontFace(glm::determinant(glm::mat3(item.transform))<0?GL_CW:GL_CCW);
+        glFrontFace(item.mirrored!=mirror?GL_CW:GL_CCW);
         if (item.palette && item.palette!=previous) {
             glBufferSubData(GL_UNIFORM_BUFFER,0,GLsizeiptr(item.palette->size()*sizeof(Mat4)),item.palette->data());
             previous=item.palette;
         }
-        program.set("model",item.transform);
-        program.set("skinned",int(item.palette!=nullptr));
-        program.set("factor",mat.factor*Vec4(linear(Vec3(m.color)),m.color.a));
-        program.set("alphaCutoff",mat.cutoff);
+        program.set("model",first.transform); program.set("tint",first.color);
+        program.set("instanced",int(count>1)); program.set("skinned",int(item.palette!=nullptr));
+        program.set("factor",mat.factor); program.set("alphaCutoff",mat.cutoff);
         (item.base?*item.base:textures_.white()).bind(0);
 #ifdef IFSCAPE_DEV
-        if (ids) {
+        if (picking) {
             program.set("entityId",ids->meshes.at(&m));
             program.set("blendMode",int(item.transparent));
         } else
 #endif
         if (!shadow) {
-            ++visible_;
+            if (!mirror) visible_+=count;
             (mat.metalRough?*mat.metalRough:textures_.white()).bind(1);
             (mat.glow?*mat.glow:textures_.white()).bind(2);
+            (mat.normal?*mat.normal:textures_.white()).bind(4);
+            (mat.occlusion?*mat.occlusion:textures_.white()).bind(5);
             program.set("material",Vec2(m.metallic<0?mat.metallic:m.metallic,m.roughness<0?mat.roughness:m.roughness));
-            program.set("emissive",mat.emissive+linear(Vec3(m.color))*m.emissive);
+            program.set("maps",Vec2(mat.normal?mat.normalScale:0,mat.occlusion?mat.occlusionStrength:0));
+            program.set("emissive",mat.emissive);
+            program.set("glow",m.emissive);
             program.set("unlit",int(m.unlit||mat.unlit));
-            program.set("receiveShadow",int(m.receiveShadow && shadows_));
+            program.set("receiveShadow",int(m.receiveShadow));
             program.set("blendMode",int(item.transparent));
         }
         glBindVertexArray(p.vao.id());
-        glDrawElements(GL_TRIANGLES,p.count,GL_UNSIGNED_INT,nullptr);
-#ifdef IFSCAPE_DEV
-        if (ids) continue;
-#endif
-        ++calls_; triangles_+=p.count/3;
+        if (count>1) {
+            uploadGroup(p);
+            glDrawElementsInstanced(GL_TRIANGLES,p.count,GL_UNSIGNED_INT,nullptr,count);
+            // VAOs keep array enables. Disable so a later single-item pass
+            // (in particular picking) cannot read a recycled stream.
+            for (GLuint a=7;a<12;++a) glDisableVertexAttribArray(a);
+            batched_+=count-1;
+        } else glDrawElements(GL_TRIANGLES,p.count,GL_UNSIGNED_INT,nullptr);
+        if (picking) continue;
+        if (mirror) ++mirrorCalls_;
+        ++calls_; triangles_+=p.count/3*count;
     }
     glFrontFace(GL_CCW); glDisable(GL_CULL_FACE); glDisable(GL_BLEND); glDepthMask(GL_TRUE);
 }
 #ifdef IFSCAPE_DEV
 void Stage::pick(const Context& c,Program& program,const PickPalette& ids) {
-    // Keep the frame's performance counters intact. The prepared items include
-    // node animation and skinning, with the same depth order as the color pass.
+    const int beforeCull=culled_,beforeLod=reduced_;
     items_.clear(); poses_.clear();
     gather(c);
-    renderPass(program,c.world.camera3d.matrix(float(c.width)/c.height),false,&ids);
+    renderPass(program,c.world.camera3d.matrix(float(c.width)/c.height),Pass::Pick,&ids);
+    culled_=beforeCull; reduced_=beforeLod;
 }
 #endif
-int Stage::draw(const Context& c,Viewport viewport) {
-    const auto& camera=c.world.camera3d;
+void Stage::view(const Context& c,const Target& target,const Mat4& vp,Vec3 eye,bool mirror) {
     const auto& env=c.world.environment;
-    const auto vp=camera.matrix(float(c.width)/c.height);
     const Vec3 dir=glm::normalize(env.direction);
-    const auto light=sunMatrix(camera.target,dir,env.shadowSize,mapSize);
-    clearFrame();
-    shadows_=env.shadows;
-    gather(c);
-    if (shadows_) {
-        glBindFramebuffer(GL_FRAMEBUFFER,shadow_.id());
-        glViewport(0,0,mapSize,mapSize);
-        glClear(GL_DEPTH_BUFFER_BIT);
-        glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(1.4f,2.f);
-        renderPass(depth_,light,true);
-        glDisable(GL_POLYGON_OFFSET_FILL);
-        glBindFramebuffer(GL_FRAMEBUFFER,0);
-        checkGL("shadow pass");
-    }
-    pipeline_.resize(viewport,c.world);
-    pipeline_.scene.bind();
-    glDepthMask(GL_TRUE);
-    glClear(GL_DEPTH_BUFFER_BIT);
+    target.bind();
+    glDepthMask(GL_TRUE); glClear(GL_DEPTH_BUFFER_BIT);
     glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDepthMask(GL_FALSE);
     sky_.use();
-    sky_.set("inverseView",glm::inverse(vp)); sky_.set("sky",linear(Vec3(env.sky)));
-    sky_.set("horizon",linear(Vec3(env.horizon))); sky_.set("ground",linear(Vec3(env.ground)));
-    sky_.set("sun",linear(Vec3(env.sun))); sky_.set("toSun",dir);
+    sky_.set("inverseView",glm::inverse(vp)); sky_.set("sky",radiance(Vec3(env.sky)));
+    sky_.set("horizon",radiance(Vec3(env.horizon))); sky_.set("ground",radiance(Vec3(env.ground)));
+    sky_.set("sun",radiance(Vec3(env.sun))); sky_.set("toSun",dir);
     glBindVertexArray(empty_.id());
     glDrawArrays(GL_TRIANGLES,0,3); ++calls_;
+    lights_.build(vp,target.width(),target.height());
     shader_.use();
-    shader_.set("lightProjection",light);
-    shader_.set("metalRoughMap",1); shader_.set("emissiveMap",2); shader_.set("shadowMap",3);
-    glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D,shadowDepth_.id());
-    shader_.set("eye",camera.eye); shader_.set("toSun",dir); shader_.set("sunlight",linear(Vec3(env.sun))*env.intensity);
-    shader_.set("atmosphere",linear(Vec3(env.ambient))); shader_.set("ground",linear(Vec3(env.ground)));
-    shader_.set("fogColor",linear(Vec3(env.horizon))); shader_.set("fogRange",Vec2(env.fogStart,env.fogEnd));
-    renderPass(shader_,vp,false);
+    shader_.set("metalRoughMap",1); shader_.set("emissiveMap",2);
+    shader_.set("normalMap",4); shader_.set("occlusionMap",5);
+    lights_.apply(shader_); shadows_.apply(shader_);
+    shader_.set("eye",eye); shader_.set("toSun",dir); shader_.set("sunlight",radiance(Vec3(env.sun))*env.intensity);
+    shader_.set("atmosphere",radiance(Vec3(env.ambient))); shader_.set("ground",radiance(Vec3(env.ground)));
+    shader_.set("fogColor",radiance(Vec3(env.horizon))); shader_.set("fogRange",Vec2(env.fogStart,env.fogEnd));
+    shader_.set("clipBelow",mirror?c.world.ocean->height:-1.e20f);
+    shader_.set("haze",env.haze);
+    renderPass(shader_,vp,mirror?Pass::Reflection:Pass::Opaque);
     glActiveTexture(GL_TEXTURE0);
     checkGL("PBR pass");
-    calls_+=pipeline_.finish(c,viewport,pipeline_.scene);
+}
+int Stage::draw(const Context& c,Viewport viewport) {
+    const auto& camera=c.world.camera3d;
+    const auto vp=camera.matrix(float(c.width)/c.height);
+    clearFrame();
+    gather(c); lights_.gather(c.world);
+    pipeline_.resize(viewport,c.world);
+    shadows_.prepare(camera,c.world.environment);
+    if (shadows_.count()) {
+        glDepthMask(GL_TRUE);
+        glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(1.2f,1.6f);
+        for (int i=0;i<shadows_.count();++i) renderPass(depth_,shadows_.begin(i),Pass::Shadow);
+        glDisable(GL_POLYGON_OFFSET_FILL);
+        checkGL("shadow pass");
+    }
+    if (pipeline_.reflection) {
+        Mat4 mirror(1.f);
+        mirror[1].y=-1; mirror[3].y=2*c.world.ocean->height;
+        view(c,*pipeline_.reflection,vp*mirror,Vec3(mirror*Vec4(camera.eye,1)),true);
+    }
+    view(c,pipeline_.scene,vp,camera.eye,false);
+    const Target& surface=pipeline_.scene;
+    renderPass(shader_,vp,Pass::Transparent);
+    calls_+=pipeline_.finish(c,viewport,surface);
     return calls_;
 }
 Json Stage::stats() const {
@@ -225,8 +249,11 @@ Json Stage::stats() const {
         skins+=model.skins.size();
     }
     return {{"modelCount",models_.size()},{"primitiveCount",parts},{"meshBytes",bytes},
-            {"hdr",pipeline_.hdr()},{"targetBytes",pipeline_.bytes()},
+            {"hdr",pipeline_.hdr()},{"targetBytes",pipeline_.bytes()+shadows_.bytes()},
             {"skinnedRigs",skins},{"animations",animations},{"visibleDraws",visible_},
-            {"drawnTrianglesWithShadows",triangles_},{"shadowMapSize",shadows_?mapSize:0}};
+            {"savedDraws",batched_},{"distanceCulled",culled_},{"reducedDetails",reduced_},
+            {"reflectionDraws",mirrorCalls_},{"localLights",lights_.total()},{"gridLights",lights_.count()},
+            {"lightOverflow",lights_.overflow()},{"shadowCascades",shadows_.count()},
+            {"drawnTrianglesWithShadows",triangles_},{"shadowMapSize",shadows_.count()?Shadows::resolution:0}};
 }
 } // namespace ifscape::render

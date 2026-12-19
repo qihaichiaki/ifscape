@@ -5,10 +5,23 @@
 namespace ifscape::render {
 namespace {
 #ifdef __EMSCRIPTEN__
-constexpr const char* preamble="#version 300 es\nprecision highp float;\nprecision highp int;\nprecision highp sampler2D;\nprecision highp sampler2DShadow;\n";
+constexpr const char* preamble="#version 300 es\nprecision highp float;\nprecision highp int;\n"
+    "precision highp sampler2D;\nprecision highp sampler2DShadow;\n"
+    "precision highp sampler2DArrayShadow;\nprecision highp sampler3D;\n";
 #else
 constexpr const char* preamble="#version 330 core\n";
 #endif
+std::string source(Assets& assets,const std::string& file) {
+    std::string code=assets.text("engine/shaders/"+file);
+    // Only engine-owned libraries are included. Shared code is tracked by
+    // the same asset cache and development reload as the top-level shader.
+    for (const std::string name:{"lighting.glsl","atmosphere.glsl"}) {
+        const auto token="#include \""+name+"\"";
+        if (const auto at=code.find(token);at!=std::string::npos)
+            code.replace(at,token.size(),assets.text("engine/shaders/"+name));
+    }
+    return code;
+}
 void attach(GLuint program,GLenum stage,const std::string& file,const std::string& text) {
     const GLchar* src[]={preamble,text.c_str()};
     const auto shader=glCreateShader(stage);
@@ -55,12 +68,12 @@ void release(Kind kind,GLuint id) {
 }
 Program::Program(Assets& assets,const std::string& vertex,const std::string& fragment) {
 #ifdef IFSCAPE_DEV
-    vertexSource_=assets.text("engine/shaders/"+vertex);
+    vertexSource_=source(assets,vertex);
     attach(name_.id(),GL_VERTEX_SHADER,vertex,vertexSource_);
 #else
-    attach(name_.id(),GL_VERTEX_SHADER,vertex,assets.text("engine/shaders/"+vertex));
+    attach(name_.id(),GL_VERTEX_SHADER,vertex,source(assets,vertex));
 #endif
-    attach(name_.id(),GL_FRAGMENT_SHADER,fragment,assets.text("engine/shaders/"+fragment));
+    attach(name_.id(),GL_FRAGMENT_SHADER,fragment,source(assets,fragment));
     link(vertex,fragment);
 }
 #ifdef IFSCAPE_DEV
