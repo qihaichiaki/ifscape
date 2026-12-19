@@ -54,8 +54,9 @@ Canvas::Canvas(Assets& store,Textures& textures) :
     glBindVertexArray(0);
     vertices_.reserve(4096); runs_.reserve(128);
 }
-void Canvas::quad(const Texture& texture,Vec2 corner,Vec2 down,Vec2 across,Rect uv,Color tint,float mode,float depth) {
-    if (tint.a<=0) return;
+void Canvas::quad(const Texture& texture,Vec2 corner,Vec2 down,Vec2 across,Rect uv,Color tint,float mode,float depth,
+                  const UI::Command* gradient) {
+    if (tint.a<=0 && (!gradient || gradient->endTint.a<=0)) return;
     const Vec2 lo=corner+glm::min(down,Vec2(0))+glm::min(across,Vec2(0));
     const Vec2 hi=corner+glm::max(down,Vec2(0))+glm::max(across,Vec2(0));
     if (hi.x<0 || hi.y<0 || lo.x>resolution_.x || lo.y>resolution_.y) return;
@@ -63,7 +64,8 @@ void Canvas::quad(const Texture& texture,Vec2 corner,Vec2 down,Vec2 across,Rect 
         runs_.push_back({texture.id(),int(vertices_.size()),0});
     const Vec2 size(glm::length(across),glm::length(down));
     auto push=[&](float u,float v){
-        vertices_.push_back({Vec3(corner+across*u+down*v,depth),{uv.x+uv.w*u,uv.y+uv.h*v},tint,{u,v},size,mode});
+        const Color color=gradient?glm::mix(tint,gradient->endTint,gradient->horizontal?u:v):tint;
+        vertices_.push_back({Vec3(corner+across*u+down*v,depth),{uv.x+uv.w*u,uv.y+uv.h*v},color,{u,v},size,mode});
     };
     // Clip unrotated quads before triangulation. Letting the device clip a
     // large offscreen quad can leave a faint seam when its diagonal overlaps
@@ -98,7 +100,10 @@ void Canvas::text(const UI::Command& command) {
             return it!=font_.end()?it->second:font_.at('?');
         };
         float width=0;
-        for (size_t i=0;i<line.size();) width+=glyph(codepoint(line,i)).advance*scale;
+        for (size_t i=0;i<line.size();) {
+            if (i) width+=command.tracking;
+            width+=glyph(codepoint(line,i)).advance*scale;
+        }
         float x=command.bounds.x;
         if (command.align==Align::Center) x-=width*.5f;
         if (command.align==Align::Right) x-=width;
@@ -106,7 +111,7 @@ void Canvas::text(const UI::Command& command) {
             const auto& g=glyph(codepoint(line,i));
             if (g.size.x>0 && g.size.y>0)
                 quad(*g.texture,Vec2(x,y)+g.offset*scale,{0,g.size.y*scale},{g.size.x*scale,0},g.uv,command.tint,-1,.5f);
-            x+=g.advance*scale;
+            x+=g.advance*scale+command.tracking;
         }
         if (newline==std::string_view::npos) break;
         remaining.remove_prefix(newline+1);
@@ -264,6 +269,11 @@ int Canvas::draw(const Context& c) {
         case UI::Command::Text: text(cmd); break;
         case UI::Command::Lighting: calls+=illuminate(c.ui,cmd); break;
         case UI::Command::Box: image(textures_.white(),cmd.bounds,cmd.tint,0,{0,0,1,1},cmd.value); break;
+        case UI::Command::Stroke: image(textures_.white(),cmd.bounds,cmd.tint,cmd.rotation,cmd.uv,cmd.value); break;
+        case UI::Command::Gradient:
+            quad(textures_.white(),{cmd.bounds.x,cmd.bounds.y},{0,cmd.bounds.h},{cmd.bounds.w,0},
+                 {0,0,1,1},cmd.tint,cmd.value,.5f,&cmd);
+            break;
         }
     }
     calls+=flush();

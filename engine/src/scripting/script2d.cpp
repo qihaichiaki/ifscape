@@ -1,5 +1,7 @@
 #include "script2d.hpp"
 #include <ifscape/platform2d.hpp>
+#include <ifscape/menu.hpp>
+#include <set>
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -87,6 +89,31 @@ PlatformTuning tuning(const Json& j) {
 }
 } // namespace
 
+Json menu(const Input& input,const Json& previous,const Json& rows) {
+    list(rows,"menu items");
+    MenuCursor cursor;
+    if (!previous.is_null()) {
+        object(previous,"menu cursor");
+        cursor.focus=previous.value("focus","");
+        cursor.direction=count(previous,"direction");
+        cursor.delay=count(previous,"delay");
+    }
+    std::set<std::string_view> ids;
+    std::vector<MenuItem> list;
+    list.reserve(rows.size());
+    for (const auto& r:rows) {
+        fields(r,"menu item",{"id","x","y","w","h","enabled"});
+        const auto& name=r.at("id").get_ref<const std::string&>();
+        if (!ids.insert(name).second) throw std::invalid_argument("duplicate menu item "+name);
+        const auto b=bounds(r);
+        if (b.w<0 || b.h<0) throw std::invalid_argument("expected non-negative menu size");
+        list.push_back({name,{float(b.x),float(b.y),float(b.w),float(b.h)},r.value("enabled",true)});
+    }
+    const auto e=cursor.poll(input,list);
+    return {{"focus",cursor.focus},{"direction",cursor.direction},{"delay",cursor.delay},
+            {"changed",e.changed},{"accepted",e.accepted},{"clicked",e.clicked},
+            {"back",e.back},{"adjust",e.adjust}};
+}
 Json actions(const Input& input, const Json& bindings, bool cancel) {
     object(bindings,"actions");
     Json result={{"cancelled",cancel || input.cancelled()}};

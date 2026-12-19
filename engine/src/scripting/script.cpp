@@ -669,6 +669,10 @@ struct Script::Impl {
         if (op == "pressed") return boolean(input.pressed(str(1)));
         if (op == "released") return boolean(input.released(str(1)));
         if (op == "gamepad") return result(input.gamepad(lua_isnoneornil(L,1)?1u:unsigned(integer(1))).toJson());
+        if (op == "menu") {
+            check(!drawing,"menu input is unavailable in draw");
+            return result(script2d::menu(input,optionalData(1,nullptr),json(2)));
+        }
         if (op == "clicked") return boolean(input.mousePressedIn(rect(1), str(5, "LEFT")));
         if (op == "mouseHeld") return boolean(input.mouseHeld(str(1, "LEFT")));
         if (op == "mousePressed") return boolean(input.mousePressed(str(1, "LEFT")));
@@ -743,7 +747,8 @@ struct Script::Impl {
         if (op == "screenToWorld") return result(vector(c.screenToWorld({scalar(1), scalar(2)})));
         if (op == "array") return result(Json::array());
 
-        if (op == "image" || op == "rect" || op == "text" || op == "sprite" || op == "glow" || op == "light2D") {
+        if (op == "image" || op == "rect" || op == "text" || op == "sprite" || op == "glow" || op == "light2D" ||
+            op == "gradient" || op == "arc" || op == "line") {
             check(drawing, "UI commands are only available in draw");
             if (op == "sprite") {
                 auto path = resource(1, "assets/", {".png", ".jpg", ".jpeg"});
@@ -761,11 +766,16 @@ struct Script::Impl {
             } else if (op == "light2D") script2d::lights(c.ui,hex(str(1),scalar(3,1)),json(2));
             else if (op == "glow") c.ui.glow(rect(1),hex(str(5),scalar(6,1)));
             else if (op == "rect") c.ui.rect(rect(1), hex(str(5), scalar(7, 1)), scalar(6, 0));
+            else if (op == "gradient") c.ui.gradient(rect(1),hex(str(5)),hex(str(6)),flag(7),scalar(8,0));
+            else if (op == "line") c.ui.line({scalar(1),scalar(2)},{scalar(3),scalar(4)},scalar(5),
+                                             hex(str(6),scalar(7,1)));
+            else if (op == "arc") c.ui.arc({scalar(1),scalar(2)},scalar(3),scalar(4),scalar(5),scalar(6),
+                                           hex(str(7),scalar(8,1)));
             else {
                 auto align = str(6, "left");
                 check(align == "left" || align == "center" || align == "right", "invalid text alignment");
                 c.ui.text(str(1), {scalar(2), scalar(3)}, scalar(4), hex(str(5), scalar(7, 1)),
-                          align == "left" ? Align::Left : align == "center" ? Align::Center : Align::Right);
+                          align == "left" ? Align::Left : align == "center" ? Align::Center : Align::Right,scalar(8,0));
             }
             return 0;
         }
@@ -881,6 +891,7 @@ struct Script::Impl {
             for (auto name : {"held", "pressed", "released", "gamepad", "clicked", "mouseHeld", "mousePressed",
                               "mouseReleased", "drag", "touching", "entity", "project", "worldToScreen",
                               "screenToWorld", "array", "image", "rect", "text", "random", "set", "create",
+                              "line", "arc", "gradient", "menu",
                               "destroy", "reset", "scene", "post", "save", "load", "readJson", "play", "playOnce",
                               "actions", "move2D", "platformer", "clip", "follow2D", "sprite",
                               "camera3D", "environment", "ocean", "light3D", "material3D", "cameraRay", "raycast",

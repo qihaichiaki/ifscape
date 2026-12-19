@@ -42,6 +42,7 @@ add_library(ifscape_core STATIC
   src/physics/space.cpp
   src/runtime/gamepads.cpp
   src/runtime/interaction.cpp
+  src/runtime/menu.cpp
   src/runtime/runtime.cpp
   src/scene/motion3d.cpp
   src/scene/sequence3d.cpp

@@ -5,6 +5,7 @@ namespace ifscape::script2d {
 // Translate snapshots at the Lua boundary. The simulation has no dependency
 // on the VM and can be driven from native games and headless tests.
 Json actions(const Input&, const Json& bindings, bool cancel);
+Json menu(const Input&, const Json& previous, const Json& rows);
 void lights(UI& ui, Color ambient, const Json& lights);
 Json move(const Json& body, double dx, double dy, const Json& solids);
 Json platformer(const Json& state, const Json& actions, const Json& solids, const Json& tuning);

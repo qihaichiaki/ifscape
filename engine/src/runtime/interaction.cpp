@@ -180,6 +180,31 @@ void UI::sprite(const std::string& file,Rect bounds,int frame,int columns,int ro
 void UI::rect(Rect r,Color tint,float radius) {
     if (r.w>0 && r.h>0) commands_.push_back({Command::Box,{},r,{},tint,std::clamp(radius,0.f,.5f*std::min(r.w,r.h))});
 }
+void UI::gradient(Rect r,Color from,Color to,bool horizontal,float radius) {
+    if (!(r.w>0 && r.h>0)) return;
+    Command cmd{Command::Gradient,{},r,{},from,std::clamp(radius,0.f,.5f*std::min(r.w,r.h))};
+    cmd.endTint=to;
+    cmd.horizontal=horizontal;
+    commands_.push_back(std::move(cmd));
+}
+void UI::line(Vec2 from,Vec2 to,float thickness,Color tint) {
+    if (!(thickness>0)) return;
+    const Vec2 center=(from+to)*.5f;
+    const float radius=thickness*.5f,length=glm::distance(from,to);
+    const float h=thickness+3.f,w=h+length;
+    Command cmd{Command::Stroke,{},{center.x-w*.5f,center.y-h*.5f,w,h},{radius,length*.5f,0,0},tint,-6};
+    if (length>0) cmd.rotation=glm::degrees(std::atan2(to.y-from.y,to.x-from.x));
+    commands_.push_back(std::move(cmd));
+}
+void UI::arc(Vec2 center,float radius,float start,float sweep,float thickness,Color tint) {
+    if (!(thickness>0 && radius>0 && std::abs(sweep)>0)) return;
+    sweep=std::clamp(sweep,-360.f,360.f);
+    const float half=radius+thickness*.5f+1.5f;
+    Command cmd{Command::Stroke,{},{center.x-half,center.y-half,half*2,half*2},
+                {thickness*.5f,glm::radians(std::abs(sweep)*.5f),0,0},tint,-5};
+    cmd.rotation=start+sweep*.5f;
+    commands_.push_back(std::move(cmd));
+}
 void UI::glow(Rect r,Color tint) {
     if (r.w>0 && r.h>0) commands_.push_back({Command::Box,{},r,{},tint,-2.f});
 }
@@ -205,8 +230,11 @@ void UI::light2D(Color ambient,const std::vector<Light2D>& lights) {
     lights_.insert(lights_.end(),lights.begin(),lights.end());
     commands_.push_back(std::move(command));
 }
-void UI::text(const std::string& s,Vec2 p,float size,Color tint,Align align) {
-    if (!s.empty() && size>0) commands_.push_back({Command::Text,s,{p.x,p.y,0,0},{},tint,size,align});
+void UI::text(const std::string& s,Vec2 p,float size,Color tint,Align align,float tracking) {
+    if (s.empty() || !(size>0)) return;
+    Command cmd{Command::Text,s,{p.x,p.y,0,0},{},tint,size,align};
+    cmd.tracking=tracking;
+    commands_.push_back(std::move(cmd));
 }
 void UI::bar(Rect r,float ratio,Color fill,Color track,float radius) {
     rect(r,track,radius);

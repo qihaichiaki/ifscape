@@ -255,18 +255,22 @@ public:
                 bool flipX = false, Color tint = Color(1), float rotation = 0, bool flipY = false,
                 float flash = 0);
     void rect(Rect bounds, Color tint, float radius = 0);
+    void gradient(Rect bounds, Color from, Color to, bool horizontal = false, float radius = 0);
+    void line(Vec2 from, Vec2 to, float thickness, Color tint);
+    // Clockwise degrees, starting at +X. A negative sweep goes counterclockwise.
+    void arc(Vec2 center, float radius, float start, float sweep, float thickness, Color tint);
     void glow(Rect bounds, Color tint); // soft ellipse, straight alpha
     // Attenuate previously drawn RGB, preserving alpha and later commands.
     // The ambient alpha controls the effect. Up to 12 lights per pass.
     static constexpr int maxLights=12;
     void light2D(Color ambient, const std::vector<Light2D>& lights);
     void text(const std::string& utf8, Vec2 position, float size, Color tint = Color(1),
-              Align align = Align::Left);
+              Align align = Align::Left, float tracking = 0);
     void bar(Rect bounds, float ratio, Color fill, Color track = Color(0,0,0,.6f), float radius = 0);
     void button(Rect bounds, const std::string& label, float size, bool hover,
                 Color fill, Color ink = Color(1), float radius = 8);
     struct Command {
-        enum Kind { Image, Text, Box, Lighting } kind;
+        enum Kind { Image, Text, Box, Lighting, Gradient, Stroke } kind;
         std::string content;
         Rect bounds, uv;
         Color tint;
@@ -275,6 +279,9 @@ public:
         int columns = 1, rows = 1;
         float flash = 0;
         size_t firstLight{}, lightCount{};
+        Color endTint{1};
+        float rotation=0, tracking=0;
+        bool horizontal=false;
     };
     const std::vector<Command>& commands() const { return commands_; }
     const Light2D& light(size_t offset) const { return lights_.at(offset); }

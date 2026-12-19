@@ -31,7 +31,8 @@ private:
     Vec2 resolution_{};
     int flush();
     int illuminate(const UI& ui,const UI::Command& cmd);
-    void quad(const Texture& texture,Vec2 corner,Vec2 down,Vec2 across,Rect uv,Color tint,float mode,float depth);
+    void quad(const Texture& texture,Vec2 corner,Vec2 down,Vec2 across,Rect uv,Color tint,float mode,float depth,
+              const UI::Command* gradient=nullptr);
     void image(const Texture& texture,Rect r,Color tint,float angle=0,Rect uv={0,0,1,1},float mode=0,float z=.5f);
     void text(const UI::Command& command);
 #ifdef IFSCAPE_DEV

@@ -1,5 +1,6 @@
 #include <ifscape/ifscape.hpp>
 #include <ifscape/platform2d.hpp>
+#include <ifscape/menu.hpp>
 #include <ifscape/motion3d.hpp>
 #include <ifscape/collision3d.hpp>
 #include <ifscape/character3d.hpp>
@@ -106,6 +107,8 @@ return {
  end,
  update=function(c)
     c.state.draws=draws
+    c.state.menu=c.menu(c.state.menu,{{id="one",x=0,y=0,w=24,h=8,enabled=false},{id="two",x=0,y=10,w=24,h=8}})
+    assert(c.state.menu.focus=="two")
     c.state.cpp=c.entity("player").position[1]
     c.set("player", {position={c.state.cpp+c.config.nested.step,2}})
     c.set("player",{flash=.75})
@@ -1360,6 +1363,18 @@ void sequenceTests() {
     cam=follow2D(cam,{1200,60},{200,150},room,{.zoom=2,.snap=true});
     check(cam.center==Vec2(950,60) && cam.zoom==2,"jump to another room");
     UI ui;
+    ui.gradient({2,3,20,10},Color(0),Color(1),true,11);
+    check(ui.commands().size()==1 && ui.commands()[0].horizontal && ui.commands()[0].value==5 &&
+          ui.commands()[0].endTint==Color(1),"gradient clamps corners and retains transparent stop");
+    ui.line({1,2},{1,12},2,Color(1));
+    check(std::abs(ui.commands().back().rotation-90)<.001f,"vertical line");
+    ui.arc({8,12},15,70,-90,2,Color(1));
+    check(ui.commands().back().rotation==25,"negative sector sweep");
+    ui.arc({8,12},15,70,0,2,Color(1));
+    check(ui.commands().size()==3,"empty arc");
+    ui.text("abc",{0,0},16,Color(1),Align::Center,3);
+    check(ui.commands().back().tracking==3,"tracking in logical screen pixels");
+    ui.clear();
     ui.sprite("atlas",{0,0,32,32},3,2,2,true);
     auto uv=ui.commands().front().uv;
     check(uv.x==1 && uv.y==.5f && uv.w==-.5f && uv.h==.5f,"flipped subimage");
@@ -1379,6 +1394,42 @@ void sequenceTests() {
     ui.clear();
     ui.light2D(Color(1),{lamp});
     check(ui.commands().front().firstLight==0,"previous light list leaked");
+}
+
+void menuTests() {
+    Input keys;
+    MenuItem rows[]={{"start",{10,20,40,12}},{"locked",{10,32,40,12},false},{"quit",{10,44,40,12}}};
+    MenuCursor cursor;
+    auto tick=[&] {
+        const auto e=cursor.poll(keys,rows);
+        keys.endFrame();
+        return e;
+    };
+    check(tick().changed && cursor.focus=="start","menu initial focus");
+    keys.key("DOWN",true);
+    check(tick().changed && cursor.focus=="quit","menu skips disabled");
+    for (int i=0;i<21;++i) check(!tick().changed,"menu repeat delay");
+    check(tick().changed && cursor.focus=="start","menu held wrap");
+    for (int i=0;i<5;++i) check(!tick().changed,"menu repeat interval");
+    check(tick().changed && cursor.focus=="quit","menu held second repeat");
+    keys.key("DOWN",false);
+    keys.key("A",true); keys.key("A",false);
+    check(tick().adjust==-1 && !tick().adjust,"horizontal tap");
+    keys.move({20,24}); keys.button("LEFT",true); keys.button("LEFT",false); keys.move({20,49});
+    const auto hit=tick();
+    check(hit.clicked && hit.accepted && cursor.focus=="start","menu press location before drag");
+    keys.move({20,37}); keys.button("LEFT",true); keys.button("LEFT",false);
+    check(!tick().accepted && cursor.focus=="start","menu disabled clicks");
+    keys.move({20,51});
+    check(tick().changed && cursor.focus=="quit","menu pointer hover");
+    keys.scroll(1);
+    check(tick().changed && cursor.focus=="start" && !tick().changed,"wheel owns focus");
+    keys.key("ENTER",true); keys.key("ENTER",false);
+    check(tick().accepted && !tick().accepted,"activation only once on down edge");
+    keys.key("DOWN",true); keys.clear();
+    check(!tick().changed,"menu cancelled on blur");
+    keys.key("ESCAPE",true);
+    check(cursor.poll(keys,{}).back && cursor.focus.empty(),"empty menu permits back");
 }
 
 void interactionTests() {
@@ -1449,7 +1500,7 @@ int main() {
     try {
         worldTests(); interactionTests(); gamepadTests(); physicsTests(); sleepingBodyTests(); bodyReplacementTests();
         collision3DTests(); character3DTests();
-        platformTests(); sequenceTests(); socketTests(); motionTests();
+        platformTests(); sequenceTests(); socketTests(); motionTests(); menuTests();
         assetTests(); runtimeTests(); dataReloadTests(); mediaReloadTests(); scriptTests();
         std::cout << Json{{"ok",true},{"checks",checks}}.dump() << '\n';
         return 0;
