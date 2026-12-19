@@ -152,10 +152,16 @@ class Handler(BaseHTTPRequestHandler):
                 with session.lock:
                     if session.client != client:
                         session.metrics.pop("preview", None)
+                        session.last_sample = 0
                     session.client = client
                     session.last_browser = time.monotonic()
                     app.left = None
-                    result = {**session.state(True), "draft": session.draft, "launch": app.launch}
+                    result = {
+                        **session.state(True),
+                        "draft": session.draft,
+                        "launch": app.launch,
+                        "savedFiles": session.library.bootstrap(),
+                    }
                     app.launch = None
             elif path == "sync":
                 result = session.sync(data)

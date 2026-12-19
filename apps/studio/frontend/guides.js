@@ -192,6 +192,7 @@ export class Guides {
     if(v.frustum)this.boundary(player.last['camera'+s.dimension]);
     if(v.colliders)this.colliders(entities,hidden);
     if(v.axes&&canvas.clientWidth>290)this.axes();
+    if(player.last.scene!==s.scene)return;
     if(scene.placement.active){scene.placement.guide(this);return;}
     if(!this.lens.flat)this.lights(entities,hidden,id);
     const group=s.selectedIds.length>1?bounds(scene,entities,s.selectedIds,scene.preview):null;
@@ -222,7 +223,7 @@ export class Guides {
     const anchor=group?.center||scene.anchor(e,tr),pivot=this.lens.project(anchor);
     if(!pivot)return;
     this.pivot={pivot,tr,anchor,box};
-    if(s.tool!=='hand'&&s.document.values.entities[id]&&!scene.app.review.active)this.gizmo(s,anchor,pivot,tr);
+    if(!scene.app.scenes.foreign&&s.tool!=='hand'&&s.document.values.entities[id]&&!scene.app.review.active)this.gizmo(s,anchor,pivot,tr);
     else this.dot(pivot,4,select);
   }
   gizmo(s,anchor,pivot,tr){

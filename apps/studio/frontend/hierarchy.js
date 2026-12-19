@@ -15,7 +15,7 @@ export class Hierarchy{
   constructor(app,root){
     this.app=app;
     this.root=root;
-    root.innerHTML=`<div class="filter">
+    root.innerHTML=`<button id="sceneChooser" data-action="scenes" hidden></button><div class="filter">
       <label>${icon('search',14)}<input id="find" type="search" placeholder="搜索对象" aria-label="搜索场景对象"
         title="按名称、ID、预制体、材质名和资源路径搜索。方向键浏览，Enter 定位。" autocomplete="off"></label>
       ${btn('lightIcons','sun','显示或隐藏未选中的灯光图标','','lamp-toggle')}
@@ -53,13 +53,15 @@ export class Hierarchy{
   }
   refresh(prev,selected){
     const s=this.app.state,three=s.dimension==='3d',id=s.selection;
-    const all=s.document.values.entities;
-    let build=!prev||prev.copy!==s.copy;
+    const remote=s.scene!==s.editorScene;
+    const all=remote?this.app.player.last?.entities||{}:s.document.values.entities;
+    let build=!prev||prev.copy!==s.copy||prev.editorScene!==s.editorScene||prev.scene!==s.scene;
     if(build){
       this.scope='all';this.search.value='';this.collapsed.clear();
       this.slots=new Map(s.assets.filter(a=>a.materials?.length).map(a=>[a.path,a.materials.map(m=>m.name).join(' ')]));
       this.search.placeholder=three?'对象或模型 · Ctrl+F':'搜索对象';
       $('.tree-scopes',this.root).hidden=!three;
+      $('[data-scope="live"]',this.root).hidden=remote;
       $('.lamp-toggle',this.root).hidden=!three;
       this.list.setAttribute('aria-multiselectable',String(three));
     }else if(prev.content!==s.content){
@@ -114,12 +116,14 @@ export class Hierarchy{
     if(selected)this.reveal();
   }
   live(now){
-    if(this.scope!=='live')return;
-    const doc=this.app.state.document.values.entities;
+    const s=this.app.state,remote=s.scene!==s.editorScene;
+    if(s.scene!==this.app.player.last?.scene||!remote&&this.scope!=='live')return;
+    const doc=remote?{}:s.document.values.entities;
     const keys=Object.keys(now).filter(id=>!Object.hasOwn(doc,id));
     if(!this.dynamic||keys.length!==this.dynamic.length||keys.some((id,i)=>id!==this.dynamic[i]))this.render();
   }
   changedPaths(s){
+    if(s.scene!==s.editorScene)return new Set();
     return new Set(s.changes.map(c=>c.path.split('/').slice(0,3).join('/')+'/'));
   }
   matches(e,terms=this.terms()){
@@ -138,10 +142,10 @@ export class Hierarchy{
   }
   render(){
     const s=this.app.state,doc=s.document,live=this.scope==='live',terms=this.terms();
-    const scene=doc.files[doc.files['game.json'].scene];
-    const all=live?(this.app.player.last?.entities||{}):doc.values.entities;
+    const scene=doc.files[s.editorScene],remote=s.scene!==s.editorScene;
+    const all=remote||live?(this.app.player.last?.entities||{}):doc.values.entities;
     const entities=Object.values(all).filter(e=>!live||!Object.hasOwn(doc.values.entities,e.id));
-    if(live)this.dynamic=entities.map(e=>e.id);
+    if(live||remote)this.dynamic=entities.map(e=>e.id);
     const filtering=live||terms.length||this.scope!=='all';
     const groups=new Map(),include=new Set(),matches=new Set();
     for(const e of entities){
@@ -160,7 +164,7 @@ export class Hierarchy{
       const children=groups.get(e.id)||[],open=filtering||!this.collapsed.has(e.id);
       const type=e.mesh&&live?'cube':e.light?'sun':e.prefab?'prefab':e.mesh?'cube':e.sprite?'image':'axis';
       const id=esc(e.id),name=esc(label(e)),on=selected.has(e.id),dim=hidden.has(e.id);
-      const title=[label(e),label(e)!==e.id?e.id:'',file(e),live?'动态对象 · 只读':''].filter(Boolean).join(' · ');
+      const title=[label(e),label(e)!==e.id?e.id:'',file(e),remote?s.scene+' · 现场只读':live?'动态对象 · 只读':''].filter(Boolean).join(' · ');
       if(matches.has(e.id))this.results.push(e.id);
       const html=`<div role="treeitem" tabindex="0" aria-selected="${on}" data-node="${id}"
         class="node ${on?'selected':''} ${s.selection===e.id?'primary-node':''} ${dim?'dim':''} ${name!==id?'named':''}"
@@ -173,12 +177,12 @@ export class Hierarchy{
       return html+(open?children.map(v=>row(v,indent+1)).join(''):'');
     };
     const rows=(groups.get('')||[]).map(e=>row(e,1)).join('');
-    const empty=!filtering&&!entities.length&&s.dimension==='3d'?
+    const empty=!remote&&!filtering&&!entities.length&&s.dimension==='3d'?
       '<div class="empty">从资源面板拖入第一个对象<br>'+btn('catalog','plus','打开布景目录','选择资源','stage-link')+'</div>':
       '<div class="empty">没有匹配的对象</div>';
     this.list.innerHTML=`<button class="root-node ${s.selection?'':'selected'}" data-action="root">
-      ${icon(live?'console':'scene',16)}<strong class="clip">${live?'动态对象 · 只读':esc(scene.name)}</strong>
-      <i class="changed-dot" ${s.dirty?'':'hidden'}></i><span class="push counter">${entities.length}</span>
+      ${icon(live?'console':'scene',16)}<strong class="clip">${remote?'现场 · 只读':live?'动态对象 · 只读':esc(scene.name)}</strong>
+      <i class="changed-dot" ${s.dirty&&!remote?'':'hidden'}></i><span class="push counter">${entities.length}</span>
       </button>${rows||empty}`;
     this.rows=new Map($$('[data-node]',this.list).map(item=>[item.dataset.node,item]));
     for(const button of $$('[data-scope]',this.root)){
@@ -192,7 +196,7 @@ export class Hierarchy{
     const s=this.app.state,filter=this.search.value||this.scope!=='all';
     $('.treefoot',this.root).textContent=this.count+' 个对象'+(s.view.hidden.length?' · 隐藏 '+s.view.hidden.length:'')+
       (s.selectedIds.length>1?' · 已选 '+s.selectedIds.length:filter?' · ↑ ↓ 浏览，Enter 定位':
-        s.dimension==='3d'?' · Shift 加选或拖框':'');
+        s.scene!==s.editorScene?' · 现场只读':s.dimension==='3d'?' · Shift 加选或拖框':'');
   }
   reveal(id=this.app.state?.selection){
     const item=this.rows.get(id),list=this.list;
@@ -215,7 +219,7 @@ export class Hierarchy{
       this.reveal(key);
     }else if(e.key==='Enter'&&!e.repeat){
       e.preventDefault();
-      if(e.ctrlKey&&this.app.state.dimension==='3d'&&this.scope!=='live'){
+      if(e.ctrlKey&&!this.app.scenes.foreign&&this.app.state.dimension==='3d'&&this.scope!=='live'){
         if(this.results.length>64){this.app.toast('匹配超过 64 项。请缩小范围。',true);return;}
         await this.app.selectMany(this.results);
       }else await this.app.select(this.results[Math.max(this.cursor,0)],e.shiftKey);

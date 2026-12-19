@@ -32,7 +32,9 @@ export class Scene{
   }
   camera(){
     const s=this.app.state;
-    return this.draft||s.editorCamera;
+    const live=this.player.last;
+    const remote=live&&(s.scene!==live.scene||live.scene!==s.editorScene&&!Object.keys(s.view.camera).length);
+    return this.draft||(remote&&live['camera'+s.dimension])||s.editorCamera;
   }
   box(e){
     if(['@cube','@sphere'].includes(e.mesh?.model))return [[-.5,-.5,-.5],[.5,.5,.5]];
@@ -45,6 +47,7 @@ export class Scene{
   }
   hidden(excluded=[]){
     const s=this.app.state,v=s.view;
+    if(this.player.last?.scene!==s.scene)return excluded;
     if(!v.hidden.length&&!v.hiddenLayers.length&&!v.solo.length&&!excluded.length)return [];
     const set=new Set([...v.hidden,...excluded]),entities=this.player.last?.entities||{};
     const list=Object.values(entities),solo=new Set(v.solo.filter(id=>Object.hasOwn(entities,id)));
@@ -181,7 +184,7 @@ export class Scene{
   }
   arrange(action){
     const s=this.app.state;
-    if(!s.selection||s.dimension!=='3d'||!this.player.last)return;
+    if(this.app.scenes.foreign||!s.selection||s.dimension!=='3d'||!this.player.last)return;
     if(this.app.review.active){this.app.toast('先结束回看，再调整场景。');return;}
     if((s.view.mode==='game'||s.view.solo.length)&&action==='surface'){
       this.app.op('view',{mode:s.view.mode==='game'?'scene':s.view.mode,solo:[]}).then(r=>{if(r)this.arrange(action);});return;
@@ -350,7 +353,7 @@ export class Scene{
     else if(!l.flat&&button===b.orbit)kind='orbit';
     else if(button===b.pan||e.button===0&&(this.keys.has(b.panKey)||s.tool==='hand'))kind='pan';
     else if(e.button===0&&inside(p,this.canvas)){
-      if(!l.flat&&e.shiftKey&&!this.app.review.active){
+      if(!l.flat&&e.shiftKey&&!this.app.review.active&&!this.app.scenes.foreign){
         this.drag={kind:'marquee',start:p,p,subtract:e.ctrlKey,pointer:e.pointerId,revision:s.revision};
         this.root.setPointerCapture(e.pointerId);this.root.style.cursor='crosshair';return;
       }
@@ -358,7 +361,7 @@ export class Scene{
       handle=guides.hit(p);
       if(!handle){
         const hit=guides.lampAt(p)||this.pick(p);
-        if(!hit.id||!s.selectedIds.includes(hit.id)||!guides.pivot||!s.document.values.entities[hit.id]||this.app.review.active){
+        if(this.app.scenes.foreign||!hit.id||!s.selectedIds.includes(hit.id)||!guides.pivot||!s.document.values.entities[hit.id]||this.app.review.active){
           this.hit=hit;this.app.select(hit.id);
           if(this.draft)this.finishView();
           return;
@@ -366,7 +369,7 @@ export class Scene{
         handle={index:s.tool==='rotate'?2:-1,dir:units[2]};
       }
       const id=s.selection,doc=s.document.values.entities;
-      if(this.app.review.active||!doc[id])return;
+      if(this.app.scenes.foreign||this.app.review.active||!doc[id])return;
       const entries=roots(doc,s.selectedIds);
       const center=s.selectedIds.length>1?bounds(this,doc,s.selectedIds).center:null;
       this.drag={kind:s.tool,p,handle,id,start:p,lens:l,initial:doc[id],entries,center,revision:s.revision,...guides.pivot};

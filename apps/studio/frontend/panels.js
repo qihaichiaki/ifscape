@@ -35,9 +35,14 @@ export class Panels{
   }
   refresh(prev){
     const s=this.app.state;
-    if(!prev||prev.copy!==s.copy){this.assetType='all';this.assetFilter='';this.catalog.load(s);this.assets();}
-    const changed=!prev||prev.content!==s.content||prev.copy!==s.copy||prev.dirty!==s.dirty;
-    const selected=!prev||prev.copy!==s.copy||JSON.stringify(prev.selectedIds)!==JSON.stringify(s.selectedIds);
+    const room=!prev||prev.copy!==s.copy||prev.scene!==s.scene||prev.editorScene!==s.editorScene;
+    if(room){
+      this.assetType='all';this.assetFilter='';
+      this.catalog.load(s.scene===s.editorScene?s:{...s,catalog:[]});
+      this.assets();
+    }
+    const changed=room||prev.content!==s.content||prev.copy!==s.copy||prev.dirty!==s.dirty;
+    const selected=room||prev.copy!==s.copy||JSON.stringify(prev.selectedIds)!==JSON.stringify(s.selectedIds);
     this.tree.refresh(prev,selected);
     if(changed||selected||prev.view.space!==s.view.space||!!prev.view.solo.length!==!!s.view.solo.length)this.inspector();
     if(changed)this.history();
@@ -107,11 +112,25 @@ export class Panels{
     const panel=this.roots.get('inspector'),s=this.app.state,doc=s.document,game=doc.files['game.json'];
     const id=s.selection,e=doc.values.entities[id],src=doc.source.entities[id]||doc.created[id];
     const runtime=this.app.player?.last;
-    const scene=doc.files[game.scene];
+    const scene=doc.files[s.editorScene];
     const title=e?(e.properties?.name||id):id||scene.name;
     const objectKind=e?(e.light?'灯光':e.mesh?'网格':e.sprite?'精灵':'空对象'):id?'动态对象':'场景';
     const group=(title,ic,body)=>`<details class="property" open><summary>${icon('down',13)}${icon(ic,15)} ${title}</summary><div class="section">${body}</div></details>`;
-    let html=`<div class="object-head"><span class="object-icon">${icon(e?.mesh?'cube':e?.sprite?'image':'scene',20)}</span><div class="clip"><strong class="clip" title="${esc(title)}">${esc(title)}</strong><small class="clip">${objectKind} · ${esc(id||game.scene)}</small></div>${e?.prefab?'<span class="tag push" title="预制体">'+esc(e.prefab)+'</span>':''}</div>`;
+    if(s.scene!==s.editorScene){
+      panel.innerHTML=`<div class="object-head"><span class="object-icon">${icon('game',20)}</span>
+        <div class="clip"><strong>${esc(id||s.scene.split('/').at(-1))}</strong><small class="clip">现场只读 · ${esc(s.scene)}</small></div></div>`+
+        group('来源','scene',id?'<div id="sourceItem">正在查找对应的源对象…</div>':
+          '<code class="wrap">'+esc(s.scene)+'</code>'+btn('openLive','folder','打开现场场景','打开来源','stage-link'))+
+        (id?group('现场对象','info','<div id="dynamicFields" class="kv"></div>'+
+          btn('focus','focus','聚焦当前对象','聚焦','stage-link')):'')+
+        group('运行时','console','<div id="runtimeFields" class="kv"></div><pre id="linkedState"></pre>');
+      if(id)this.app.scenes.identify($('#sourceItem',panel),id);
+      this.time(runtime||{},true);
+      return;
+    }
+    let html=`<div class="object-head"><span class="object-icon">${icon(e?.mesh?'cube':e?.sprite?'image':'scene',20)}</span><div class="clip"><strong class="clip" title="${esc(title)}">${esc(title)}</strong><small class="clip">${objectKind} · ${esc(id||s.editorScene)}</small></div>${e?.prefab?'<span class="tag push" title="预制体">'+esc(e.prefab)+'</span>':''}</div>`;
+    if(s.scenes.length>1)html+=`<button class="source-link" data-action="scenes" title="${esc(s.editorScene)}">
+      ${icon('file',13)}<span>${esc(s.editorScene)}</span></button>`;
     if(e&&s.selectedIds.length>1){
       html=`<div class="object-head"><span class="object-icon">${icon('layers',20)}</span><div class="clip"><strong>已选 ${s.selectedIds.length} 个对象</strong><small class="clip">主对象　${esc(id)}</small></div></div>`;
       html+=this.materialLink(e)+this.arrangement(s,group);
@@ -219,7 +238,7 @@ export class Panels{
   preview(path){
     const file=this.catalog.files.get(path),entry=this.catalog.cards.get(path);
     const kind=kinds[file?.type];
-    const uses=Object.values(this.app.state.document.values.entities).filter(e=>
+    const uses=Object.values(this.app.scenes.foreign?this.app.player.last?.entities||{}:this.app.state.document.values.entities).filter(e=>
       entry?.kind==='prefab'?e.prefab===entry.label:references(e).includes(path));
     let html='';
     if(file?.materials?.length)html+='<h3>模型材质</h3><p class="wrap">'+

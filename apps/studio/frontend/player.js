@@ -115,8 +115,8 @@ export class Player {
     this.game.style.imageRendering=mode;
     if(!this.secondary)this.scene.style.imageRendering=mode;
   }
-  setDocument(state){
-    if(!this.api||this.content===state.content&&!this.failure)return;
+  setDocument(state,force=false){
+    if(!this.api||!force&&this.content===state.content&&!this.failure)return;
     const retry=!!this.failure;
     this.failure='';
     try{
@@ -124,11 +124,11 @@ export class Player {
     }catch(error){
       // A valid scene can still be rejected by the startup script. Never
       // attribute the previous frame to that draft or stop the sync loop.
-      if(!state.dirty&&!this.last)throw error;
+      if(!state.dirty&&!this.last&&state.editorScene===state.entryScene)throw error;
       this.content=null;
       this.failure=String(error.message||error).slice(0,4096);
       this.app.log(this.failure,true);
-      if(!this.last){
+      if(!this.last||state.editorScene!==state.entryScene){
         // On recovery the rejected edit may be the first thing attempted.
         // A failed patch leaves the original game files mounted.
         const base=this.api.control({op:'replayTo',mounted:true,script:{steps:[],trackAudio:true}});
@@ -143,26 +143,27 @@ export class Player {
     if(previous&&this.ticks)this.lastClip=structuredClone(this.trace());
     this.playing=false;
     this.app.mix.silence();
-    if(retry||previous||state.dirty||state.document.saved.length){
-      const reload=this.api.patchFiles(state.document.files,'reloadData');
+    if(retry||previous||state.dirty||state.document.saved.length||Object.keys(state.savedFiles||{}).length){
+      const reload=this.api.patchFiles({...state.savedFiles,...state.document.files},'reloadData');
       if(!reload.ok||!reload.reload?.accepted)throw Error(reload.errors?.join('\n')||'预览失败，保留上一次画面。');
     }
     // reloadData has validated the mounted data. Rebuild the simulation
     // from its configured origin without decoding these same assets twice.
     this.textureScale(state);
-    const {scene,seed=1}=state.document.files['game.json'];
+    const scene=state.editorScene,{seed=1}=state.document.files['game.json'];
     const reply=this.api.control({op:'replayTo',mounted:true,script:{scene,seed,steps:[],trackAudio:true}});
     if(!reply.ok)throw Error(reply.errors?.join('\n')||'开局预览失败。');
     this.content=state.content;
     this.resetTrace();
     this.receive(reply);
     if(previous||retry){
-      this.app.log('预览已更新  ·  从开局重新运行  ·  '+(performance.now()-t).toFixed(1)+' ms');
+      this.app.log('预览已更新  ·  '+scene+'  ·  '+(performance.now()-t).toFixed(1)+' ms');
       this.app.panels.inspector();
     }
   }
   snapshot(value){
     this.needsSnapshot=false;
+    if(!this.secondary&&this.last?.scene!==value.scene)this.observer.reset();
     if(!this.startGeneration) {
       this.startGeneration=value.generation;
       this.initialScene=value.scene;this.seed=value.seed;
@@ -185,6 +186,16 @@ export class Player {
     if(!reply.ok)throw Error(reply.errors?.join('\n')||'游戏运行失败。');
     if(reply.audioOverflow)throw Error('声音事件超过 65536 条，请缩短录制。');
     for(const event of reply.audioEvents||[])this.cues.push({...event,tick:event.tick+base});
+    if(reply.sessionScenes?.length&&reply.final&&this.startGeneration){
+      // A single frame, seek or drive can traverse several scenes. Use the
+      // engine's transition ticks instead of the end of the input batch.
+      const first=reply.final.generation-this.startGeneration+2-reply.sessionTicks.length;
+      for(const [i,scene] of reply.sessionScenes.entries()){
+        const generation=first+i;
+        if(generation>(this.timeline.at(-1)?.generation||0))
+          this.timeline.push({generation,scene,ticks:base+reply.sessionTicks[i]});
+      }
+    }
     if(reply.progress)this.needsSnapshot=true;
     else this.snapshot(reply.final);
     this.deferred=!draw;
@@ -227,7 +238,7 @@ export class Player {
     const reply=this.api.control({op:'replayTo',mounted,deferPreview:!draw,script:{scene:clip.scene,seed:clip.seed,steps:clip.steps,trackSessions:true,trackAudio:true}});
     if(!reply.ok)throw Error(reply.errors?.join(' '));
     this.resetTrace();
-    this.timeline=reply.sessionTicks.map((ticks,i)=>({generation:i+1,ticks}));
+    this.timeline=reply.sessionTicks.map((ticks,i)=>({generation:i+1,ticks,scene:reply.sessionScenes?.[i]}));
     this.startGeneration=reply.final.generation-this.timeline.length+1;
     this.seed=clip.seed;this.initialScene=clip.scene;
     this.events=structuredClone(clip.steps);this.ticks=clip.recordedTicks;
@@ -240,7 +251,7 @@ export class Player {
       this.replay(prefix(clip,tick),true,!force,draw);
     }else if(tick>this.ticks){
       const base=this.ticks,steps=segment(clip.steps,base,tick);
-      const reply=this.api.control({steps,trackAudio:true,deferPreview:!draw});
+      const reply=this.api.control({steps,trackAudio:true,trackSessions:true,deferPreview:!draw});
       if(!reply.ok)throw Error(reply.errors.join(' '));
       for(const op of steps)this.record(op);
       this.ticks=tick;
@@ -252,7 +263,7 @@ export class Player {
     if(frames>0)steps.push({op:'advance',frames});
     if(!steps.length)return;
     const sampleGamepads=frames>0&&this.playing&&document.hasFocus()&&document.activeElement===this.target;
-    const result=this.api.control({steps,trackAudio:true,deferPreview:!draw,sampleGamepads,studioPlayback});
+    const result=this.api.control({steps,trackAudio:true,trackSessions:true,deferPreview:!draw,sampleGamepads,studioPlayback});
     if(!result.ok)throw Error(result.errors.join(' '));
     if(result.padSteps?.length){
       steps.splice(steps.length-1,0,...result.padSteps);
@@ -292,11 +303,12 @@ export class Player {
     }else if(op==='stop'){
       this.playing=false;
       this.resetTrace();
-      this.receive(this.api.control({op:'replayTo',script:{steps:[],trackAudio:true}}));
+      const scene=this.secondary?this.initialScene:this.app.state.editorScene;
+      this.receive(this.api.control({op:'replayTo',script:{scene,steps:[],trackAudio:true}}));
     }else if(op==='drive'){
       this.playing=false;this.release();
       const base=this.ticks;
-      const reply=this.api.control({steps:a.steps,trackAudio:true});
+      const reply=this.api.control({steps:a.steps,trackAudio:true,trackSessions:true});
       if(!reply.ok)throw Error(reply.errors?.join(' '));
       for(const event of a.steps){
         this.record(event);

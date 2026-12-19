@@ -20,7 +20,7 @@ export async function showTrial(app,Type){
   await scene.finishView();
   await app.queue;
   if($('#modal').open||app.state.dimension!=='3d')return;
-  if(app.state.content!==player.content||app.state.document.files['game.json'].scene!==player.last?.scene){
+  if(app.state.content!==player.content||app.state.editorScene!==player.last?.scene){
     app.toast('请回到当前草稿的开局场景后再试调。',true);return;
   }
   player.operate('pause');

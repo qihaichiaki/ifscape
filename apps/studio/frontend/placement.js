@@ -26,7 +26,7 @@ export class Placement{
     if(!player.api||!player.last||scene.drag||s.dimension!=='3d')return;
     if(app.review.active){app.toast('请先结束回看，再放置对象。');return;}
     if(s.view.mode==='game'){app.toast('请拖到场景或并排视口，或单击打开资源。');return;}
-    if(s.content!==player.content||player.last.scene!==s.document.files['game.json'].scene){
+    if(s.content!==player.content||player.last.scene!==s.editorScene){
       app.toast('请先返回当前草稿的开局场景。',true);return;
     }
     scene.cancelPlace();

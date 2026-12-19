@@ -67,6 +67,8 @@ export class Strip{
       if(!review.active)review.freeze(false);
       rail.focus();rail.setPointerCapture(e.pointerId);
       const x=e.clientX-rail.getBoundingClientRect().left;
+      const room=this.roomAt(e);
+      if(room){this.jump(room.ticks);return;}
       const sound=this.soundAt(e);
       if(sound){
         try{review.compare.locateSound(sound.tick);}
@@ -81,14 +83,17 @@ export class Strip{
     rail.addEventListener('pointermove',e=>{
       if(this.handle)this.scrub(e);
       else if(this.tickAt){
-        const sound=this.soundAt(e);
-        rail.title=sound?'声音变化 · 第 '+sound.tick+' 步 · '+(sound.file||sound.kind)+'　点击恢复原始时序并定位':
+        const sound=this.soundAt(e),room=this.roomAt(e);
+        rail.title=room?'切场 · 第 '+room.ticks+' 步 · '+room.scene+'　点击定位':sound?'声音变化 · 第 '+sound.tick+' 步 · '+(sound.file||sound.kind)+'　点击恢复原始时序并定位':
           '第 '+this.tickAt(e)+' 步 · '+clock(this.tickAt(e))+'　拖动游标或区间边缘';
       }
     });
     const up=()=>{this.handle=null;};
     rail.addEventListener('pointerup',up);rail.addEventListener('pointercancel',up);
     new ResizeObserver(()=>this.draw()).observe(rail);
+  }
+  roomAt(e){
+    if(e.offsetY>=17&&e.offsetY<=26)return this.rooms?.find(row=>Math.abs(this.x(row.ticks)-e.offsetX)<5);
   }
   soundAt(e){
     if(!this.review.compare?.active||e.offsetY<70||e.offsetY>80)return;
@@ -163,6 +168,16 @@ export class Strip{
     const a=r.active?x(r.iv.start):12,b=r.active?x(r.iv.end):x(limit);
     rect(a,29,Math.max(2,b-a),18,r.active?'#30655e':'#35526b');
     for(const q of [a,b])rect(q-2,27,4,22,r.active?'#80d8c4':'#639dd3');
+    this.rooms=[];
+    const history=r.active?r.clip.history:r.p.timeline;
+    for(const step of history||[]){
+      if(!step.ticks||step.ticks<lo||step.ticks>hi||!step.scene)continue;
+      const px=Math.round(x(step.ticks));
+      if(this.rooms.length&&px-Math.round(x(this.rooms.at(-1).ticks))<2)continue;
+      this.rooms.push(step);
+      rect(px,24,1,24,'#97bde3');
+      rect(px-3,19,7,6,'#99cbfc');
+    }
     const events=r.active?r.inputs:indexed(r.p.events);
     const last=new Map();
     for(const event of events){

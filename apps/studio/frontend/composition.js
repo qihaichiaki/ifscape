@@ -22,7 +22,7 @@ export async function compose(app,action){
   if(s.dimension!=='3d'||!ids.length||!ids.every(id=>Object.hasOwn(s.document.values.entities,id))){
     app.toast('请先选择场景中的三维对象。');return;
   }
-  if(s.content!==player.content||player.last.scene!==s.document.files['game.json'].scene){
+  if(s.content!==player.content||player.last.scene!==s.editorScene){
     app.toast('请先回到当前草稿的开局场景。',true);return;
   }
   player.operate('pause');

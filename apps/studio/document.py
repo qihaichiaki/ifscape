@@ -160,11 +160,18 @@ class SceneCheck(Check):
 
 
 class Document:
-    def __init__(self, project: Project):
+    def __init__(self, project: Project, scene=None):
         self.project = project
-        self.scene = project.game.get("scene")
-        require(isinstance(self.scene, str) and self.scene.startswith("scenes/") and self.scene.endswith(".json"),
-                "启动场景路径无效。", "bad_scene")
+        self.scene = project.game.get("scene") if scene is None else scene
+        require(
+            isinstance(self.scene, str)
+            and self.scene.startswith("scenes/")
+            and self.scene.endswith(".json")
+            and not any(ch in self.scene for ch in ("\\", ":", "\0"))
+            and not any(part in ("", ".", "..") for part in self.scene.split("/")),
+            "场景路径无效。",
+            "bad_scene",
+        )
         self.files = {"game.json": project.path / "game.json", self.scene: project.path / self.scene}
         self.undo: list[Action] = []
         self.redo: list[Action] = []
@@ -175,8 +182,12 @@ class Document:
 
     def read(self):
         for file in self.files.values():
-            require(file.resolve().is_relative_to(self.project.path) and file.is_file() and not linked(file)
-                    and file.stat().st_nlink == 1, "请选择独立工程副本。", "invalid_source", file=file.name)
+            require(
+                file.resolve() == file and file.is_file() and not linked(file) and file.stat().st_nlink == 1,
+                "请选择独立工程副本。",
+                "invalid_source",
+                file=file.name,
+            )
         self.raw = {name: path.read_bytes() for name, path in self.files.items()}
         self.source = {name: parse_object(data, name) for name, data in self.raw.items()}
         self.first = self.source
@@ -420,6 +431,9 @@ class Document:
             require(isinstance(change, dict), "无效修改。")
             path = change.get("path")
             fields = split(path)
+            if "file" in change:
+                expected = "game.json" if fields[0] == "config" else self.scene
+                require(change["file"] == expected, "这条修改属于其他源文件。", "wrong_scene", file=expected)
             if recovery and len(fields) == 2 and fields[0] == "entities":
                 # The workspace journal stores whole newly-created rows. This
                 # format is never accepted as an arbitrary public field edit.
@@ -511,6 +525,7 @@ class Document:
             scene = {**self.source[self.scene], "entities": [self.origins[key] for key in new]}
             created = self.fields({**self.source, self.scene: scene})["entities"]
         return {
+            "scene": self.scene,
             "source": source,
             "created": created,
             "values": self.current,

@@ -24,7 +24,7 @@ export class Review{
     this.compare=new Comparison(this);
     this.reset();
     this.root.addEventListener('input',e=>{
-      if(e.target.id==='note'){this.note=e.target.value;this.dirty=true;}
+      if(e.target.id==='note'){this.note=e.target.value;this.dirty=true;this.receipt=null;}
     });
     this.root.addEventListener('change',e=>{
       const el=e.target;
@@ -189,8 +189,9 @@ export class Review{
     for(const el of $$('[data-range]',this.root))el.value=this.iv[el.dataset.range];
     this.changed(false);
   }
-  changed(panel=true){
+  changed(panel=true,modified=true){
     this.dirty=true;
+    if(modified)this.receipt=null;
     if(panel)this.panel();
     this.update(this.p.current(),true);
   }
@@ -276,11 +277,13 @@ export class Review{
     this.pause();this.setTool('');
     const m=this.iv.markers[index],view=this.views[m.view];
     if(this.compare.active&&view.origin==='scene')this.compare.close();
+    this.seek(m.tick);
+    if(this.p.last.scene!==view.scene||!await this.app.scenes.ready(view.scene))
+      throw failure('anchor_mismatch','标注与当前场景不匹配。');
     const mode=this.app.state.view.mode==='split'?'split':view.origin;
     if(view.origin==='scene'){
       await this.app.op('view',{mode,camera:view['camera'+this.app.state.dimension],hidden:view.hidden,hiddenLayers:[],solo:[]});
     }else if(this.app.state.view.mode!==mode)await this.app.op('view',{mode});
-    this.seek(m.tick);
     if(this.compare.active){this.compare.clean=false;this.compare.decorate();}
     const id=target(m).id;
     if(id)await this.app.op('select',{id});
@@ -358,6 +361,7 @@ export class Review{
       const err={code:'state_drift',message:changed?'累计第 '+changed.tick+' 步的状态不一致。':'重播与原始现场不一致。'};
       this.evidence(packet,err);throw failure(err.code,err.message);
     }
+    clip.history=report.sessionTicks.map((ticks,i)=>({ticks,generation:i+1,scene:report.sessionScenes?.[i]}));
     this.begin(clip,{snapshot:packet.snapshot,generation:packet.anchor.generation});
     this.meta=data.meta;this.packet=packet;this.note=packet.note;this.ref=ref;
     this.app.mix.warm(this.p,report.audioEvents);
@@ -383,12 +387,17 @@ export class Review{
     }
     this.seek(this.iv.focus,true);this.panel();
     if(dock){
+      await this.app.scenes.ready();
       this.app.docks.show('timeline','feedback');
       await this.app.op('view',{mode:'game'});
     }
     if(iv&&!dock)this.annotations.render();
     if(iv&&dock){
-      const chosen=iv.markers.find(m=>m.choice)?.choice||iv.markers.find(m=>m.kind==='point'&&m.hit)?.hit.id;
+      const matches=iv.markers.filter(m=>{
+        const view=iv.views[m.view];
+        return view.scene===this.p.last.scene&&view.generation===this.p.last.generation;
+      });
+      const chosen=matches.find(m=>m.choice)?.choice||matches.find(m=>m.kind==='point'&&m.hit)?.hit.id;
       if(chosen&&this.p.last.entities[chosen])await this.app.op('select',{id:chosen});
     }
     this.app.log('原件复现通过 · '+packet.id+' · '+checkpoints.length+' 个区间检查点');
@@ -460,8 +469,8 @@ export class Review{
     if(!this.active)this.freeze(name!=='next'&&name!=='back');
     const iv=this.iv,t=this.p.ticks;
     if(name==='toggle'){if(this.playing)this.pause();else this.play();return;}
-    if(name==='fit'){this.strip.zoom=!this.strip.zoom;this.changed(false);return;}
-    if(name==='loop'){this.loop=!this.loop;this.changed(false);return;}
+    if(name==='fit'){this.strip.zoom=!this.strip.zoom;this.changed(false,false);return;}
+    if(name==='loop'){this.loop=!this.loop;this.changed(false,false);return;}
     if(name==='save'){await this.save(this.note);return;}
     if(name==='resume'){this.resume();return;}
     this.pause();
@@ -490,6 +499,7 @@ export class Review{
     return `<div class="annotation" data-at="${m.tick}">
       <div class="bar">${act('jump:'+i,m.kind==='point'?'focus':m.kind,'定位并匹配视角',`${i+1}. ${names[m.kind]} · ${m.tick} 步`)}
       <small class="muted push">${view.origin==='game'?'游戏':'观察'}</small>${this.meta?'':act('remove:'+i,'close','移除标注')}</div>
+      ${this.app.state.scenes.length>1?`<small class="muted wrap">${esc(view.scene)} · 代次 ${view.generation} · 帧 ${view.frame}</small>`:''}
       <div class="annotation-target"><strong class="clip">${esc(t.id||'未命中')}</strong>　${selection[t.by]}${layer}</div>
       ${!region&&surface?.material&&m.hit.id===t.id?`<small class="muted wrap">材质 · ${esc(surface.material)}　${esc(surface.usedModel?.split('/').at(-1))}</small>`:''}
       ${coords?`<small class="muted wrap">${esc(coords)}</small>`:''}

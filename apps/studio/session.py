@@ -14,6 +14,7 @@ from toolchain.projects.project import Project, Problem, VERSION, build, parse_o
 from .document import CAMERAS, Document, require, valid_value
 from . import writeback, records, comparison, composition
 from .bounds import model_info
+from .scenes import SceneLibrary
 from toolchain.projects.validate import Check
 from toolchain.inspection.replay import validate_replay
 
@@ -31,6 +32,8 @@ READS = {
     "materials",
     "catalog",
     "plan",
+    "scenes",
+    "source",
     "feedback.list",
     "feedback.get",
     "shortcuts.get",
@@ -45,6 +48,7 @@ OPERATIONS = (
     "tool",
     "edit",
     "compose",
+    "scene.open",
     "undo",
     "redo",
     "discard",
@@ -70,6 +74,7 @@ OPERATIONS = (
     "close",
 )
 SCHEMA = "ifscape.studio/1"
+AUTHORING = {"edit", "compose", "plan", "materials", "undo", "redo", "discard", "applyCamera", "save", "transaction"}
 
 
 def layout():
@@ -187,6 +192,7 @@ class Session:
         self.notice = ""
         self.closed = False
         self.client = None
+        self.last_sample = 0
         self.last_browser = 0
         self.runtime = {}
         self.trace = {}
@@ -203,6 +209,9 @@ class Session:
         document = Document(project)
         binary, versions = project_host(project, self.args) if self.args else (None, identify(project))
         self.project, self.doc, self.binary, self.versions = project, document, binary, versions
+        self.library = SceneLibrary(self)
+        self.route = self.doc.scene
+        self.scene_epoch = 0
         self.stamp = fingerprint(versions)
         self.recent = writeback.recent(project, self.stamp, self.folder)
         self.metrics = {}
@@ -210,6 +219,7 @@ class Session:
         self.runtime = {}
         self.trace = {}
         self.failed_preview = None
+        self.published = None
         self.draft = None
         self.interval = None
         self.candidate = None
@@ -232,6 +242,7 @@ class Session:
             "lightIcons": False,
             "solo": [],
         }
+        self.default_view = deepcopy(self.view)
         self.files = []
         for name in ("assets", "scenes", "src"):
             parent = self.project.path / name
@@ -266,6 +277,14 @@ class Session:
             try:
                 saved = read_object(self.recovery)
                 if saved.get("project") == str(project.path) and saved.get("stamp") == self.stamp:
+                    self.open_scene({"scene": saved.get("scene", self.doc.scene)})
+                    views = saved.get("views", {})
+                    if isinstance(views, dict):
+                        self.library.views = {
+                            k: v
+                            for k, v in list(views.items())[-24:]
+                            if k in self.library.names and isinstance(v, dict)
+                        }
                     self.view = self.checked_view(saved["view"])
                     self.bookmarks = [self.checked_bookmark(b) for b in saved.get("bookmarks", [])[:24]]
                     self.tool = saved.get("tool", "move")
@@ -281,18 +300,78 @@ class Session:
             except (Problem, TypeError, KeyError):
                 self.notice = "上次会话不适用于当前内容，未载入。"
 
-    def persist(self):
-        if not self.args:
-            return
-        data = {
-            "project": str(self.project.path),
-            "stamp": self.stamp,
+    def remember(self):
+        views = self.library.views
+        views.pop(self.route, None)
+        views[self.route] = {
             "view": self.view,
             "selection": self.selection,
             "selectedIds": self.selected_ids,
             "tool": self.tool,
-            "changes": self.doc.diff(),
             "bookmarks": self.bookmarks,
+        }
+        if len(views) > 24:
+            del views[next(k for k in views if k != self.doc.scene)]
+
+    def visit(self, path, *, editing=False):
+        """Navigation state belongs to a scene. Never retarget a draft on a runtime transition."""
+        mode = self.view["mode"]
+        self.route = path
+        self.view = deepcopy(self.default_view)
+        self.tool, self.selected_ids, self.bookmarks = "move", [], []
+        saved = self.library.views.get(path)
+        if saved:
+            try:
+                view = self.checked_view(saved["view"])
+                bookmarks = [self.checked_bookmark(b) for b in saved["bookmarks"][:24]]
+                require(saved["tool"] in TOOLS, "不支持的工具。")
+                valid = self.doc.rows if path == self.doc.scene else self.runtime.get("entities", {})
+                self.select({"ids": [key for key in saved["selectedIds"] if key in valid]})
+                self.view, self.tool, self.bookmarks = view, saved["tool"], bookmarks
+            except (KeyError, TypeError, Problem):
+                self.notice = "已重置不适用于此场景的视图。"
+        if not editing:
+            self.view = {**self.view, "mode": mode}
+
+    def open_scene(self, args):
+        require(not self.doc.overrides, "请先保存或放弃当前场景的修改。", "unsaved", scene=self.doc.scene)
+        require(not self.requests, "请等当前播放操作完成。", "viewport_busy")
+        path = args.get("scene")
+        target = self.library.get(path)
+        key = args.get("id")
+        if key is not None:
+            require(isinstance(key, str) and key in target.rows, "该场景没有这个对象。", "unknown_entity")
+        self.remember()
+        self.library.activate(target)
+        self.scene_epoch += 1
+        self.dimension = "3d" if self.doc.three else "2d"
+        self.catalog = composition.catalog(self.doc.docs[path], self.files) if self.doc.three else {}
+        self.runtime, self.trace = {}, {}
+        self.failed_preview = self.interval = self.draft = None
+        self.visit(path, editing=True)
+        if key is not None:
+            self.select({"id": key})
+
+    @property
+    def editor_camera(self):
+        key = "camera" + self.dimension
+        default = self.doc.current[key]
+        if self.route != self.doc.scene:
+            default = self.runtime.get(key, default)
+        return self.view["camera"] or default
+
+    def persist(self):
+        if not self.args:
+            return
+        self.remember()
+        views = self.library.views
+        data = {
+            "project": str(self.project.path),
+            "stamp": self.stamp,
+            "scene": self.doc.scene,
+            "changes": self.doc.diff(),
+            "views": {k: v for k, v in views.items() if k != self.doc.scene},
+            **views[self.doc.scene],
         }
         if self.recovery.exists():
             old = read_object(self.recovery)
@@ -328,7 +407,10 @@ class Session:
             "title": self.project.game["title"],
             "path": str(self.project.path),
             "copy": self.project.copy_id,
-            "scene": r.get("scene", self.doc.scene),
+            "scene": self.route,
+            "editorScene": self.doc.scene,
+            "entryScene": self.project.game["scene"],
+            "sceneEpoch": self.scene_epoch,
             "generation": r.get("generation"),
             "ticks": r.get("ticks", 0),
             "frame": r.get("frame"),
@@ -337,7 +419,7 @@ class Session:
             "dimension": self.dimension,
             "tool": self.tool,
             "gameCamera": r.get("camera" + self.dimension, self.doc.current["camera" + self.dimension]),
-            "editorCamera": self.view["camera"] or self.doc.current["camera" + self.dimension],
+            "editorCamera": self.editor_camera,
             "view": self.view,
             "bookmarks": self.bookmarks,
             "collaborate": self.shared,
@@ -366,6 +448,7 @@ class Session:
                 document=self.doc.packet(),
                 layout=self.layout,
                 assets=self.files,
+                scenes=self.library.names,
                 catalog=[{k: v for k, v in entry.items() if k != "row"} for entry in self.catalog.values()],
                 runtime=r,
                 trace=self.trace,
@@ -397,6 +480,33 @@ class Session:
                                     "base": self.revision, "op": "select", "args": {"id": ""}}}
             if op == "state":
                 return self.state(bool(a.get("full")))
+            if op == "scenes":
+                return self.library.list()
+            if op == "source":
+                return self.library.source(a)
+            if op in AUTHORING or op in ("document", "catalog", "diff"):
+                requested = a.get("scene", self.doc.scene)
+                if not self.args and requested != self.doc.scene:
+                    require(op in READS or data.get("base") == self.revision, "请刷新后再操作。", "stale_revision")
+                    self.open_scene({"scene": requested})
+                require(requested == self.doc.scene, "请先打开目标场景。", "wrong_scene", editor=self.doc.scene)
+            if op in AUTHORING:
+                require(
+                    self.route == self.doc.scene and data.get("liveScene", self.route) == self.doc.scene,
+                    "现场与编辑场景不同。请先打开现场源文件，或停止播放回到编辑场景。",
+                    "wrong_scene",
+                    editor=self.doc.scene,
+                    live=self.route,
+                )
+            if op in AUTHORING or op in ("select", "view", "bookmark"):
+                require(
+                    data.get("editorScene", self.doc.scene) == self.doc.scene
+                    and data.get("liveScene", self.route) == self.route,
+                    "现场已切换，请重新选择。",
+                    "wrong_scene",
+                    editor=self.doc.scene,
+                    live=self.route,
+                )
             if op == "document":
                 return self.doc.packet()
             if op == "catalog":
@@ -419,6 +529,7 @@ class Session:
                 return {
                     "revision": self.revision,
                     "id": key,
+                    "scene": self.doc.scene,
                     "model": mesh["model"],
                     "path": root,
                     "surfaces": {path: index.get(path, []) for path in names},
@@ -494,20 +605,22 @@ class Session:
             # The browser has the exact base revision. A navigation gesture
             # never changes the document, layout, resources or runtime.
             if actor == "ui" and data.get("navigation") is True and op in ("select", "view", "tool", "bookmark"):
-                return {
-                    "navigation": {
-                        "copy": self.project.copy_id,
-                        "revision": self.revision,
-                        "notice": self.notice,
-                        "selection": self.selection,
-                        "selectedIds": self.selected_ids,
-                        "tool": self.tool,
-                        "view": self.view,
-                        "bookmarks": self.bookmarks,
-                        "editorCamera": self.view["camera"] or self.doc.current["camera" + self.dimension],
-                    }
-                }
+                return {"navigation": self.navigation()}
             return {**self.state(full=actor == "ui"), **(extra or {})}
+
+    def navigation(self):
+        return {
+            "copy": self.project.copy_id,
+            "revision": self.revision,
+            "notice": self.notice,
+            "scene": self.route,
+            "selection": self.selection,
+            "selectedIds": self.selected_ids,
+            "tool": self.tool,
+            "view": self.view,
+            "bookmarks": self.bookmarks,
+            "editorCamera": self.editor_camera,
+        }
 
     def camera_value(self, camera):
         camera_key = "camera" + self.dimension
@@ -561,6 +674,7 @@ class Session:
             require(not self.preview_error, "请先修复草稿预览。", "preview_failed", reason=self.preview_error)
             require(self.runtime.get("content") == self.doc.content, "请等预览生效或修复错误。", "preview_pending")
         self.versions, self.recent = self.doc.save(self.stamp, actor, self.folder)
+        self.library.updated.update(self.recent["files"])
         self.stamp = self.recent["after"]
         self.notice = ""
         return {"saved": self.recent}
@@ -587,7 +701,10 @@ class Session:
             ids = [key] if key else []
         for key in ids:
             require(
-                key in self.doc.current["entities"] or len(ids) == 1 and key in self.runtime.get("entities", {}),
+                self.route == self.doc.scene
+                and key in self.doc.current["entities"]
+                or len(ids) == 1
+                and key in self.runtime.get("entities", {}),
                 "多选仅支持场景对象。" if len(ids) > 1 else "找不到对象。",
                 "unknown_entity",
                 id=key,
@@ -612,7 +729,19 @@ class Session:
         return {"created": [row["id"] for row in plan["additions"]], "removed": plan["removals"]}
 
     def modify(self, op, a, actor):
-        if op == "select":
+        if op == "scene.open":
+            published = actor == "ui" and self.published and a.get("receipt") == self.published
+            require(
+                published
+                or not self.interval
+                or self.interval.get("id")
+                or not self.draft
+                or not (self.draft.get("note") or self.interval.get("markers") or self.interval.get("events")),
+                "请先保存带标注的回看，或主动结束回看。",
+                "unsaved_interval",
+            )
+            self.open_scene(a)
+        elif op == "select":
             self.select(a)
         elif op == "tool":
             require(a.get("name") in TOOLS, "工具不存在。")
@@ -651,7 +780,9 @@ class Session:
             return records.import_file(self, a.get("text"))
         elif op == "feedback.publish":
             require(actor == "ui", "请通过 feedback.save 保存当前画面。", "local_only")
-            return records.publish(self, a)
+            result = records.publish(self, a)
+            self.published = result["receipt"]["id"]
+            return result
         elif op == "save":
             return self.save(a, actor)
         elif op == "transaction":
@@ -704,19 +835,32 @@ class Session:
                 return {"superseded": True}
             self.last_browser = time.monotonic()
             refresh = data.get("revision") != self.revision or data.get("copy") != self.project.copy_id
-            if data.get("copy") == self.project.copy_id:
+            if data.get("copy") == self.project.copy_id and data.get("epoch", self.scene_epoch) == self.scene_epoch:
+                sample = data.get("sample", self.last_sample + 1)
+                fresh = type(sample) is int and sample > self.last_sample
+                if fresh:
+                    self.last_sample = sample
                 failure = data.get("previewError")
                 if (
-                    isinstance(failure, dict)
+                    fresh
+                    and isinstance(failure, dict)
                     and failure.get("content") == self.doc.content
                     and isinstance(failure.get("message"), str)
                     and failure["message"]
                 ):
                     self.failed_preview = {"content": self.doc.content, "message": failure["message"][:4096]}
-                elif isinstance(data.get("runtime"), dict) and data["runtime"].get("content") == self.doc.content:
+                elif (
+                    fresh
+                    and isinstance(data.get("runtime"), dict)
+                    and data["runtime"].get("content") == self.doc.content
+                ):
                     self.failed_preview = None
                     self.runtime = data["runtime"]
-                if isinstance(data.get("trace"), dict) and data["trace"].get("content") == self.doc.content:
+                    path = self.runtime.get("scene", self.doc.scene)
+                    if isinstance(path, str) and path != self.route:
+                        self.remember()
+                        self.visit(path)
+                if fresh and isinstance(data.get("trace"), dict) and data["trace"].get("content") == self.doc.content:
                     self.trace = data["trace"]
                 if isinstance(data.get("metrics"), dict):
                     self.metrics = data["metrics"]
@@ -729,6 +873,10 @@ class Session:
                     if match:
                         match[2].update(item)
                         match[1].set()
-            return {"revision": self.revision, "state": self.state(True) if refresh else None,
-                    "commands": [task for task, flag, _ in self.requests.values() if not flag.is_set()],
-                    "closed": self.closed}
+            return {
+                "revision": self.revision,
+                "state": self.state(True) if refresh else None,
+                "navigation": self.navigation() if data.get("route", self.route) != self.route else None,
+                "commands": [task for task, flag, _ in self.requests.values() if not flag.is_set()],
+                "closed": self.closed,
+            }

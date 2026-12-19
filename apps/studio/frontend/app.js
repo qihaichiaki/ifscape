@@ -11,18 +11,21 @@ import {showShortcutPanel} from './shortcut-panel.js';
 import {showLighting} from './lighting.js';
 import {showMaterials} from './materials.js';
 import {compose} from './composition.js';
+import {Scenes} from './scenes.js';
 
 const labels={hand:'平移',move:'移动',rotate:'旋转',scale:'缩放'};
 const settingsNames={data:'长期数据根目录',feedback:'反馈原件与提案',saves:'Windows 存档',studio:'工作台个人设置',build:'构建产物',cache:'工具缓存',temp:'临时文件',reports:'开发报告',reviews:'独立验收',dist:'发行归档',games:'新建游戏'};
 const origins={engine:'引擎默认',local:'本机指定',data:'跟随数据根',cache:'跟随缓存',TMPDIR:'进程临时根'};
 const sep='<span class="divider"></span>';
 class Workbench{
+  sampleId=0;
   queue=Promise.resolve();
   connected=true;
   done=[];
   seen=new Set();
   constructor(){
     this.mix=new Monitor(this);
+    this.scenes=new Scenes(this);
     this.docks=new Docks(this);this.player=new Player(this);this.panels=new Panels(this);
     this.review=new Review(this);
     this.preview=new Preview(this);
@@ -91,11 +94,13 @@ class Workbench{
         }
       }catch(e){this.busy('载入失败 · '+errorLabel(e),true);throw e;}
     }else{
-      if(prev.content!==s.content){
+      const opened=prev.sceneEpoch!==s.sceneEpoch;
+      if(prev.content!==s.content||opened){
         if(this.review.active){this.review.reset();this.toast('工程已修改。请用新内容重播再标注。');}
-        this.player.setDocument(s);
+        this.player.setDocument(s,opened);
+        this.scenes.header();
       }
-      if(JSON.stringify(prev.view)!==JSON.stringify(s.view)||JSON.stringify(prev.selectedIds)!==JSON.stringify(s.selectedIds)||prev.tool!==s.tool)this.player.paint();
+      if(prev.scene!==s.scene||JSON.stringify(prev.view)!==JSON.stringify(s.view)||JSON.stringify(prev.selectedIds)!==JSON.stringify(s.selectedIds)||prev.tool!==s.tool)this.player.paint();
     }
     if(this.player.last)this.frame(this.player.current(),true);
   }
@@ -105,10 +110,10 @@ class Workbench{
     if(this.bindings!==next)this.toast('快捷键设置有冲突，暂用默认键位。请在设置中检查。',true);
   }
   op(op,args={},base,onError){
-    const copy=this.state.copy,started=performance.now();
+    const {copy,editorScene}=this.state,liveScene=this.scenes.live,started=performance.now();
     const task=async()=>{
       if(copy!==this.state.copy)throw Error('当前工程已切换。');
-      const result=await api('ui',{v:1,session:this.session,copy,op,base:base??this.state.revision,args,navigation:true});
+      const result=await api('ui',{v:1,session:this.session,copy,editorScene,liveScene,op,base:base??this.state.revision,args,navigation:true});
       if(result.document)await this.install(result);
       else if(result.navigation?.copy===this.state.copy&&result.navigation.revision>this.state.revision)
         await this.install({...this.state,...result.navigation},op);
@@ -128,28 +133,36 @@ class Workbench{
     });
     return result.catch(()=>null);
   }
-  async sync(){
+  async sync(routeOnly=false){
     if(this.closed)return;
-    const payload={copy:this.state.copy,revision:this.state.revision,done:this.done.slice()};
+    const payload={copy:this.state.copy,revision:this.state.revision,done:routeOnly?[]:this.done.slice(),
+      route:this.state.scene,epoch:this.state.sceneEpoch,sample:++this.sampleId};
     try{
       if(this.player.failure)payload.previewError={content:this.state.content,message:this.player.failure};
       else if(this.player.last&&this.player.copy===this.state.copy){
-        if(this.fresh||this.player.playing||this.player.traceDirty){
+        if(routeOnly||this.fresh||this.player.playing||this.player.traceDirty){
           const sample=this.player.needsSnapshot;
           payload.runtime=this.player.current();
           if(sample)this.panels.time(payload.runtime);
         }
-        if(this.player.traceDirty)payload.trace=this.player.trace();
+        if(routeOnly||this.player.traceDirty)payload.trace=this.player.trace();
         this.fresh=this.player.traceDirty=false;
       }
-      this.review.sync(payload);
-      payload.metrics={...timings(),preview:this.preview.summary()};
+      if(!routeOnly){
+        this.review.sync(payload);
+        payload.metrics={...timings(),preview:this.preview.summary()};
+      }
       const result=await api('sync',payload);
       this.done.splice(0,payload.done.length);
       if(!this.connected){this.connected=true;this.chrome();this.log('已重新连接到当前会话。');}
       if(result.superseded){this.closed=true;this.shutdown();this.busy('另一窗口已接管此会话。刷新页面可接回。',true);return;}
       if(result.closed){this.closed=true;this.shutdown();this.busy('本机会话已关闭',true);return;}
       if(result.state&&result.state.revision>this.state.revision)await this.install(result.state);
+      const nav=result.navigation;
+      if(nav&&nav.copy===this.state.copy&&nav.revision===this.state.revision&&
+          nav.scene===this.scenes.live&&nav.scene!==this.state.scene)
+        await this.install({...this.state,...nav});
+      if(routeOnly)return;
       for(const c of result.commands)if(!this.seen.has(c.id)){
         this.seen.add(c.id);
         try{this.done.push({id:c.id,ok:true,result:await this.operate(c.op,c.args)});}
@@ -159,7 +172,7 @@ class Workbench{
       this.fresh=this.player.traceDirty=this.review.dirty=true;
       if(this.connected){this.connected=false;this.player.playing=false;this.player.release();if(this.review.active)this.review.pause();this.mix.silence();this.chrome();this.error(Error('已断开，保留当前画面。正在重连…'));}
     }finally{
-      if(!this.closed)setTimeout(()=>this.sync(),this.done.length?0:this.connected?135:1300);
+      if(!routeOnly&&!this.closed)setTimeout(()=>this.sync(),this.done.length?0:this.connected?135:1300);
     }
   }
   operate(op,args={}){
@@ -202,7 +215,14 @@ class Workbench{
     if(s.view.mode==='game'||!this.connected)observer.exitFlight();
     observer.flightUI();
     observer.labels();$('#gameLabel').textContent=s.view.mode==='split'?'游戏':'';
-    $('#status').innerHTML=`<span class="health ${this.connected?'':'offline'}"></span><span id="connection">${this.connected?'已连接':'已断开'}</span>${sep}<span class="clip" title="${esc(s.path)}">${esc(s.project)} · ${esc(s.scene)}</span><span id="statusInfo" class="clip"></span><span class="push"></span><span id="currentTicks" class="mono"></span>${sep}<span class="revision mono" title="副本 ${s.copy}">r${s.revision}</span><span class="version">v${s.version}</span>`;
+    $('#status').innerHTML=`<span class="health ${this.connected?'':'offline'}"></span><span id="connection">${this.connected?'已连接':'已断开'}</span>${sep}<button id="routeLabel" class="clip" data-action="scenes"></button><span id="statusInfo" class="clip"></span><span class="push"></span><span id="currentTicks" class="mono"></span>${sep}<span class="revision mono" title="副本 ${s.copy}">r${s.revision}</span><span class="version">v${s.version}</span>`;
+    this.scenes.header();
+    if(this.scenes.foreign){
+      for(const key of ['save','undo','redo','lighting']){
+        const b=$('#tools [data-action="'+key+'"],#viewbar [data-action="'+key+'"]');
+        if(b)b.disabled=true;
+      }
+    }
     this.review?.compare.decorate();
     this.preview.mount();
     this.player.resize();
@@ -216,6 +236,10 @@ class Workbench{
     this.fresh=true;
     if(!r.entities)return;
     if(this.review.active)r={...r,playing:this.review.playing};
+    if(r.scene!==this.shownScene||!!this.review.active!==this.shownReview){
+      this.shownScene=r.scene;this.shownReview=!!this.review.active;
+      this.scenes.header();
+    }
     this.panels.time(r,force);
     this.review.update(r,force);
     if(!force&&performance.now()-this.lastFrame<90)return;
@@ -279,7 +303,7 @@ class Workbench{
       null,['恢复默认布局',()=>this.op('resetLayout'),'reset'],['找回独立窗口',()=>{for(const id of [...d.layout.floating])d.move(id,d.home(id));},'float']];
     const act=id=>()=>this.action(id,a);
     const menu={
-      文件:[['打开工程…',act('open'),'folder','Ctrl+O'],['保存到工程…',act('save'),'save','Ctrl+S'],['文件位置…',act('settings'),'gear'],null,['关闭工作台',act('quit'),'close']],
+      文件:[['打开工程…',act('open'),'folder','Ctrl+O'],['打开场景…',act('scenes'),'scene','Ctrl+Shift+O'],['保存到工程…',act('save'),'save','Ctrl+S'],['文件位置…',act('settings'),'gear'],null,['关闭工作台',act('quit'),'close']],
       编辑:[['撤销',act('undo'),'undo','Ctrl+Z'],['重做',act('redo'),'redo','Ctrl+Y'],null,['快捷键…',act('shortcuts'),'gear'],['放弃临时修改',act('discard'),'reset']],
       视图:layoutMenu,
       运行:[['播放',act('play'),'play','F5'],['暂停',act('pause'),'pause','F6'],['单步',act('step'),'step','F7'],['停止',act('stop'),'stop','Shift+F5'],['重播修改前的输入',act('replay'),'loop'],null,['预览帧率…',act('preview'),'clock'],['标记这一帧',act('freeze'),'feedback','F8']],
@@ -445,13 +469,20 @@ class Workbench{
     }else if(action==='clearLog'){this.panels.logRows=[];$('.log',this.panels.roots.get('console')).replaceChildren();}
     else if(action==='filter'){this.panels.assetType=key;this.panels.assets();}
     else if(action==='catalog')this.panels.catalog.open();
-    else if(action==='asset')this.panels.preview(key);
+    else if(action==='asset'){
+      if(s.scenes.includes(key))await this.scenes.picker(key);
+      else this.panels.preview(key);
+    }
     else if(action==='assetSearch'){$('#modal').close();this.panels.tree.asset(key);}
     else if(action==='jump'){$('#modal').close();this.select(key);}
     else if(action==='collaborate'){
       const r=await this.op('collaborate',{enabled:!s.collaborate});
       if(r)this.toast(r.collaborate?'本机协作已开启。可用 studio sessions 查询。':'已关闭本机协作。');
     }
+    else if(action==='scenes')await this.scenes.picker();
+    else if(action==='openLive')await this.scenes.open(this.scenes.live,true);
+    else if(action==='backToScene')await this.scenes.back();
+    else if(action==='playEntry')await this.scenes.entry();
     else if(action==='open')this.open();
     else if(action==='browse'){
       const input=$('#pathInput'),r=await api('choose',{path:input.value});
@@ -502,7 +533,8 @@ class Workbench{
     };
   }
   select(id,toggle=false){
-    if(toggle&&this.state.dimension==='3d'&&id&&Object.hasOwn(this.state.document.values.entities,id)){
+    if(this.scenes.live!==this.state.scene)return this.scenes.ready().then(ok=>ok&&this.select(id,toggle));
+    if(toggle&&!this.scenes.foreign&&this.state.dimension==='3d'&&id&&Object.hasOwn(this.state.document.values.entities,id)){
       const ids=new Set(this.state.selectedIds.filter(key=>Object.hasOwn(this.state.document.values.entities,key)));
       if(ids.has(id))ids.delete(id);else ids.add(id);
       return this.selectMany([...ids]);
@@ -557,7 +589,7 @@ class Workbench{
           if(!this.state.selectedIds.includes(key))await this.select(key);
           if(this.state.selectedIds.includes(key))this.action(action);
         };
-        if(this.state.dimension==='3d'&&Object.hasOwn(this.state.document.values.entities,key)&&!this.review.active)
+        if(!this.scenes.foreign&&this.state.dimension==='3d'&&Object.hasOwn(this.state.document.values.entities,key)&&!this.review.active)
           rows.push(null,['原位复制',run('duplicate'),'duplicate','Ctrl+D'],['阵列…',run('array'),'layers'],
             ['移除…',run('remove'),'trash','Delete']);
         this.pop(rows,e);
@@ -580,7 +612,8 @@ class Workbench{
         if(e.code==='Delete'&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey)action='remove';
       }
       if(action){e.preventDefault();this.action(action);return;}
-      if(e.ctrlKey||e.metaKey)action=({KeyZ:e.shiftKey?'redo':'undo',KeyY:'redo',KeyO:'open',KeyF:'find'})[e.code];
+      if((e.ctrlKey||e.metaKey)&&e.shiftKey&&e.code==='KeyO')action='scenes';
+      else if(e.ctrlKey||e.metaKey)action=({KeyZ:e.shiftKey?'redo':'undo',KeyY:'redo',KeyO:'open',KeyF:'find'})[e.code];
       else if(!e.altKey){
         action=e.shiftKey?({F5:'stop',Space:'expand',Slash:'help'})[e.code]:
           ({F5:'play',F6:'pause',F7:'step',F8:'freeze'})[e.code];

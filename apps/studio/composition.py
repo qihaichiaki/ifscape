@@ -74,7 +74,12 @@ def listing(session, args):
         text = " ".join(entry[k] for k in ("source", "label", "kind")).casefold()
         if all(word in text for word in terms):
             items.append({k: entry[k] for k in ("source", "kind", "label", "box")})
-    return {"revision": session.revision, "total": len(items), "items": items[offset : offset + limit]}
+    return {
+        "revision": session.revision,
+        "scene": session.doc.scene,
+        "total": len(items),
+        "items": items[offset : offset + limit],
+    }
 
 
 def new_id(used, stem, explicit=None):
@@ -182,7 +187,8 @@ def copies(doc, args, used):
 def plan(session, args):
     """Resolve all identities and references before touching the document."""
     require(session.dimension == "3d", "请在三维场景中布景。")
-    require(set(args) - {"label"} in ({"add"}, {"copy"}, {"remove"}), "每批请指定一项 add、copy 或 remove。")
+    require(args.get("scene", session.doc.scene) == session.doc.scene, "布景目标与当前场景不符。", "wrong_scene")
+    require(set(args) - {"scene", "label"} in ({"add"}, {"copy"}, {"remove"}), "每批请指定一项 add、copy 或 remove。")
     used = session.doc.origins.keys() | session.runtime.get("entities", {}).keys()
     additions, removals, selected = [], [], []
     if "add" in args:
@@ -206,6 +212,7 @@ def plan(session, args):
         label = f"移除 {len(removals)} 个对象"
     return {
         "revision": session.revision,
+        "scene": session.doc.scene,
         "label": args.get("label", label),
         "additions": deepcopy(additions),
         "removals": removals,
