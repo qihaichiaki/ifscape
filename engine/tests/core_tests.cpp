@@ -82,6 +82,60 @@ template<class F> void rejects(F fn, const char* label) {
     try { fn(); } catch (const std::exception&) { check(true,label); return; }
     check(false,label);
 }
+void arrivalTests() {
+    const auto root=pathFromUtf8(TEST_OUTPUT)/"arrival";
+    const auto cfg=Json::parse(R"({"id":"arrival","width":320,"height":180,"scene":"scenes/hall.json",
+        "script":"assets/scripts/main.lua"})");
+    writeJsonFile(root/"game.json",cfg);
+    for (const auto* room:{"hall","spire"})
+        writeJsonFile(root/"scenes"/(std::string(room)+".json"),{{"name",room},{"entities",Json::array()}});
+    const std::string source=R"lua(
+return {
+  start=function(c)
+    local a=c.arrival()
+    c.state.start=a.gate or "home"
+    a.gate="changed"
+    assert(c.arrival().gate~="changed")
+  end,
+  update=function(c)
+    if c.pressed("E") then
+      local pack={gate="top", inventory={"bell","rose"}}
+      c.scene("scenes/spire.json",pack)
+      pack.inventory[1]="lost"
+    end
+    if c.pressed("R") then c.reset() end
+  end
+}
+)lua";
+    writeBytes(root/"assets/scripts/main.lua",Bytes(source.begin(),source.end()));
+    Runtime app({root},{},true);
+    app.start();
+    check(app.context().arrival().empty() && app.context().state["start"]=="home","empty scene entry");
+    app.context().input.key("E",true);
+    app.tick();
+    check(app.context().state["start"]=="top" && app.inspect()["arrival"]["inventory"][0]=="bell" &&
+          app.context().frame==0,"Lua arrival snapshot precedes start");
+    const auto first=app.context().arrival();
+    app.beginRecording();
+    check(app.recording()["arrival"]==first,"record the starting room data");
+    app.context().input.key("R",true);
+    app.tick();
+    app.reset();
+    const auto refreshed=app.control({{"op","reloadData"}});
+    check(refreshed.at("ok")==true && app.context().arrival()==first,"retry and refresh keep entry");
+    auto trace=app.recording();
+    check(app.replay(trace,root).at("ok")==true && app.context().arrival()==first,"room entry replays");
+    const auto reject=app.control({{"op","scene"},{"path","scenes/hall.json"},{"arrival",3}});
+    check(reject.at("ok")==false && app.context().arrival()==first,"reject malformed transition atomically");
+    auto& c=app.context();
+    rejects([&]{c.scene("scenes/hall.json",{{"bad",std::numeric_limits<double>::infinity()}});},"nonfinite entry");
+    auto deep=Json::object();
+    for (int i=0;i<34;++i) deep={{"more",std::move(deep)}};
+    rejects([&]{c.scene("scenes/hall.json",deep);},"deep entry");
+    c.scene("scenes/spire.json");
+    app.tick();
+    check(app.context().arrival().empty() && app.context().state["start"]=="home","explicit scene clears arrival");
+}
 void scriptTests() {
     check(sha256("")=="e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855","empty digest");
     check(sha256("abc")=="ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad","short digest");
@@ -1558,7 +1612,7 @@ int main() {
         worldTests(); interactionTests(); gamepadTests(); physicsTests(); sleepingBodyTests(); bodyReplacementTests();
         collision3DTests(); motionContactTests(); character3DTests(); navigation3DTests(); clusterTests();
         platformTests(); sequenceTests(); socketTests(); motionTests(); menuTests();
-        assetTests(); runtimeTests(); dataReloadTests(); mediaReloadTests(); scriptTests();
+        assetTests(); runtimeTests(); dataReloadTests(); mediaReloadTests(); arrivalTests(); scriptTests();
         std::cout << Json{{"ok",true},{"checks",checks}}.dump() << '\n';
         return 0;
     } catch (const std::exception& e) {

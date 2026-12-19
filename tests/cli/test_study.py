@@ -56,6 +56,13 @@ class StudyTests(unittest.TestCase):
     def plan(self, *options):
         return study.plan(self.command(*options), self.project)
 
+    def test_scene_arrival_is_part_of_the_study_and_its_input_identity(self):
+        baseline = self.plan("--at", "2").route["input"]
+        write_json(self.source, {"steps": self.steps, "arrival": {"gate": "west"}})
+        shifted = self.plan("--at", "2")
+        self.assertEqual(study._sample(shifted)["arrival"], {"gate": "west"})
+        self.assertNotEqual(shifted.route["input"], baseline)
+
     def test_exact_captures_even_across_pauses_and_resets(self):
         plan = self.plan("--at", "0:8:2,1", "--mark", "5=起跳", "--set", "/state/wind=1")
         self.assertEqual(plan.ticks, [0, 1, 2, 4, 5, 6, 8])

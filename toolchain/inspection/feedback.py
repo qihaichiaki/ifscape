@@ -296,7 +296,11 @@ def _recording(data):
     recent = data["recent"]
     _check(not recent or differences(recent, steps[-len(recent):], 0, 1)["ok"],
            "The recorded tail does not match the recent inputs.", code)
-    return {k: rec[k] for k in ("scene", "seed", "steps", "recordedWith", "recordedTicks")}
+    replay = {k: rec[k] for k in ("scene", "seed", "steps", "recordedWith", "recordedTicks")}
+    if "arrival" in rec:
+        _check(isinstance(rec["arrival"], dict), "Invalid scene arrival.", code)
+        replay["arrival"] = rec["arrival"]
+    return replay
 
 
 def _origin(data):

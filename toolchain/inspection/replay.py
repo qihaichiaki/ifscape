@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import math
 from pathlib import Path
 import re
 import sys
@@ -136,6 +137,25 @@ def validate_replay(project: Project, script: dict, source: str) -> None:
         if not valid:
             raise Problem("invalid_script", f"{source} {path}: {message}", file=source, path=path)
 
+    def arrival(record, prefix):
+        if "arrival" not in record:
+            return
+        data, at = record["arrival"], prefix + "/arrival"
+        require(isinstance(data, dict), "expected an object", at)
+        remaining = 16384
+        pending = [(data, 0)]
+        while pending:
+            value, depth = pending.pop()
+            remaining -= 1
+            require(remaining >= 0 and depth <= 32, "exceeds 32 levels or 16384 values", at)
+            if isinstance(value, (dict, list)):
+                require(len(value) <= remaining, "exceeds 16384 values", at)
+                children = value.values() if isinstance(value, dict) else value
+                pending.extend((child, depth + 1) for child in children)
+            elif isinstance(value, float):
+                require(math.isfinite(value), "expected finite numbers", at)
+
+    arrival(script, "")
     require("_probe" not in script, "request an HDR capture with the bake command", "/_probe")
     if "seed" in script:
         require(_count(script["seed"], maximum=2**32-1), "expected uint32", "/seed")
@@ -191,6 +211,7 @@ def validate_replay(project: Project, script: dict, source: str) -> None:
             require(isinstance(step.get("value"), bool), "expected a boolean", here + "/value")
         if op == "scene":
             require(_scene(project, step.get("path")), "missing or invalid scene path", here + "/path")
+            arrival(step, here)
         if op == "set":
             require(pointer(step.get("path")) and step["path"].startswith(("/state/", "/config/")),
                     "expected /config/... or /state/...", here + "/path")

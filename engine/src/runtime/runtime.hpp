@@ -39,6 +39,7 @@ struct Session {
     std::unique_ptr<Script> script;
     bool scriptStarted = false;
     std::string project,scene,nextScene,scriptFault;
+    Json nextArrival=Json::object();
     bool reload = false, quit = false, starting = true;
     std::map<std::string,Json> pendingSaves;
     std::deque<std::string> pendingLogs, pendingWarnings;
@@ -122,7 +123,8 @@ private:
     void beginCues(const Json& request);
     void endCues(Json& report);
 #endif
-    void replace(std::string scene,std::optional<uint32_t> seed,const Session* reuse,Json* reload=nullptr);
+    void replace(std::string scene,std::optional<uint32_t> seed,const Session* reuse,Json* reload=nullptr,
+                 Json arrival=Json::object());
     void finish(Session& session);
     void message(std::deque<std::string>& collection,std::string text);
     void diagnostic(Session& session,bool warning,std::string text);

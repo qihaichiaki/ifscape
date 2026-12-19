@@ -343,6 +343,16 @@ class ProjectTests(unittest.TestCase):
         merged = merge({"model": "m", "style": {"x": 1, "y": 2}}, {"style": {"x": None, "z": 4}})
         self.assertEqual({"model": "m", "style": {"y": 2, "z": 4}}, merged)
 
+    def test_scene_entry_is_a_bounded_object_at_launch_and_during_replay(self):
+        for data in [{"entry": "north", "coins": [1, 2]}, None, [], 42, {"bad": float("inf")}, {"x": [0] * 16384}]:
+            switch = {"op": "scene", "path": "scenes/main.json", "arrival": data}
+            for script in [{"steps": [], "arrival": data}, {"steps": [switch]}]:
+                if isinstance(data, dict) and "entry" in data:
+                    validate_replay(self.game, script, "two-rooms")
+                else:
+                    with self.assertRaises(Problem):
+                        validate_replay(self.game, script, "two-rooms")
+
     def test_cli_overrides_preserve_script_and_capture_order(self):
         script = self.game.script("collect.json")
         base = script.read_bytes()

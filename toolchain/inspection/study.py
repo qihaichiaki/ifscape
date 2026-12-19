@@ -216,11 +216,14 @@ def plan(args, project):
     }
     # A/B may vary startup settings, content or engine code. Replay inputs, their order,
     # the initial scene and seed must still be identical.
-    route["input"] = fingerprint([seed, scene, args.until, [s for s in steps[count:] if s["op"] != "assert"]])
+    identity = [seed, scene, args.until, [s for s in steps[count:] if s["op"] != "assert"]]
+    if original.get("arrival"):
+        identity.append(original["arrival"])
+    route["input"] = fingerprint(identity)
     if reference:
         _require(
             route["input"] == defaults["route"].get("input"),
-            "Replay inputs, starting scene, seed or --until differ. Use --set for a controlled variant.",
+            "Replay inputs, starting scene, arrival, seed or --until differ. Use --set for a controlled variant.",
             "input_mismatch",
         )
         previous = {r["tick"]: r.get("note", "") for r in defaults["moments"]}
@@ -251,6 +254,8 @@ def plan(args, project):
     # Preserve assertions and replay ordering, replacing the source's diagnostic output
     # commands with paired game-only captures and snapshots on one shared tick clock.
     replay = {"steps": steps, "scene": scene, "seed": seed, "trackAudio": True, "trace": {"paths": ["/events"]}}
+    if "arrival" in original:
+        replay["arrival"] = original["arrival"]
     validate_replay(project, replay, "study")
     unique = f"{args.platform}-{datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(3)}"
     folder = policy().guard_project(args.out or location("reports") / "study" / project.workspace / unique)

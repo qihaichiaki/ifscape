@@ -104,7 +104,19 @@ void Runtime::diagnostic(Session& session,bool warning,std::string text) {
 void Runtime::start(std::string scene,std::optional<uint32_t> seed) {
     replace(std::move(scene),seed,nullptr);
 }
-void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Session* reuse,Json* reload) {
+static void checkArrival(const Json& value) {
+    if (!value.is_object()) throw std::invalid_argument("arrival must be a JSON object");
+    int remaining=16384;
+    const auto visit=[&](auto&& self,const Json& item,int depth)->void {
+        if (depth>32 || --remaining<0) throw std::invalid_argument("arrival exceeds 32 levels or 16384 values");
+        if (item.is_discarded() || item.is_binary() || (item.is_number_float() && !std::isfinite(item.get<double>())))
+            throw std::invalid_argument("arrival must contain finite JSON values");
+        if (item.is_structured()) for (const auto& child:item) self(self,child,depth+1);
+    };
+    visit(visit,value,0);
+}
+void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Session* reuse,Json* reload,Json arrival) {
+    checkArrival(arrival);
     // Build the next session while the old one is still usable. Failed shader,
     // file, scene and game-start operations roll back as a single replacement.
     auto data=reuse && !reload ? reuse->data : std::make_shared<Assets>(paths_);
@@ -146,6 +158,7 @@ void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Sessi
     if (c.width<1 || c.height<1 || c.width>16384 || c.height>16384)
         throw std::invalid_argument("invalid design resolution");
     c.config=cfg.value("config",Json::object());
+    c.arrival_=std::move(arrival);
     if (!c.config.is_object()) throw std::invalid_argument("config must be an object");
     c.reseed(seed.value_or(cfg.value("seed",1u)));
     c.runtime_=this;
@@ -282,13 +295,13 @@ void Runtime::stop() {
 }
 void Runtime::reset() {
     if (!live_) throw std::logic_error("cannot reset a stopped session");
-    replace(live_->scene,context().seed,live_.get());
+    replace(live_->scene,context().seed,live_.get(),nullptr,context().arrival());
 }
 #ifndef IFSCAPE_RELEASE
 void Runtime::beginRecording() {
     if (!active() || context().frame || recording_)
         throw std::invalid_argument("start recording on a fresh player at frame zero");
-    recording_=std::make_unique<Recording>(live_->scene,context().seed);
+    recording_=std::make_unique<Recording>(live_->scene,context().seed,context().arrival());
     context().input.recording_=recording_.get();
 }
 Json Runtime::recording() const {
@@ -410,16 +423,17 @@ void Runtime::tick() {
     updateMs_=elapsed(startTime);
     if (!active() || (live_->nextScene.empty() && !live_->reload)) return;
     const std::string name=live_->nextScene.empty() ? live_->scene : live_->nextScene;
+    Json arrival=live_->nextScene.empty()?c.arrival():std::move(live_->nextArrival);
     const bool cached=!live_->reload && name==live_->scene;
-    live_->nextScene.clear(); live_->reload=false;
+    live_->nextScene.clear(); live_->nextArrival=Json::object(); live_->reload=false;
 #ifndef IFSCAPE_RELEASE
-    try { replace(name,c.seed,cached?live_.get():nullptr); }
+    try { replace(name,c.seed,cached?live_.get():nullptr,nullptr,std::move(arrival)); }
     catch (const std::exception& e) {
         message(errors_,std::string("retained previous scene after reload failure: ")+e.what());
         showError_=true;
     }
 #else
-    replace(name,c.seed,cached?live_.get():nullptr);
+    replace(name,c.seed,cached?live_.get():nullptr,nullptr,std::move(arrival));
 #endif
 }
 void Runtime::submit(bool diagnostics) {
@@ -535,6 +549,7 @@ Json Runtime::inspect() const {
         j["regions"][id]={{"bounds",{r.x,r.y,r.w,r.h}},{"layer",region.layer},{"order",region.order}};
     }
     j["version"]=version; j["scene"]=live_->scene;
+    if (!c.arrival().empty()) j["arrival"]=c.arrival();
     j["frame"]=c.frame; j["time"]=c.time; j["paused"]=paused_; j["frozen"]=c.frozen;
     j["worldTime"]=c.worldTime;
     if (!c.trails.empty()) {
@@ -581,8 +596,12 @@ std::optional<Hit> Context::raycast(Vec3 o,Vec3 d,float range,const std::string&
     return session_->physics.raycast(o,d,range,ignore,mask);
 }
 Collision3D Context::collision3D() const { return Collision3D(session_->physics); }
-void Context::scene(std::string path) { session_->nextScene=std::move(path); }
-void Context::reset() { session_->nextScene=session_->scene; }
+void Context::scene(std::string path,Json data) {
+    checkArrival(data);
+    session_->nextScene=std::move(path);
+    session_->nextArrival=std::move(data);
+}
+void Context::reset() { scene(session_->scene,arrival()); }
 void Context::reload() { session_->reload=true; }
 bool Context::scripted() const { return session_ && bool(session_->script); }
 void Context::quit() { session_->quit=true; }

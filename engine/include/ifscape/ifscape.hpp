@@ -439,7 +439,10 @@ public:
 #endif
     Rect screen() const { return {0,0,float(width),float(height)}; }
     bool clicked(Rect bounds) const { return input.mousePressedIn(bounds); }
-    void scene(std::string path); // deferred until after this tick
+    // Deferred until after this tick. The next scene receives its own
+    // snapshot. Reset and reload restart from that same snapshot.
+    void scene(std::string path, Json arrival = Json::object());
+    const Json& arrival() const { return arrival_; }
     void reset();
     void reload();
     bool scripted() const;
@@ -451,6 +454,7 @@ public:
     Json readJson(const std::string& relativePath) const;
 private:
     uint32_t rng_ = 1;
+    Json arrival_ = Json::object();
     std::set<std::string> playedThisStep_;
 #ifndef IFSCAPE_RELEASE
     std::map<std::string,ScreenRegion> regions_;

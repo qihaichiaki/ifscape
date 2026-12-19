@@ -188,11 +188,11 @@ void Runtime::apply(const Json& step,Json& report,const fs::path& output,StepTra
     } else if (op == "reload" || op == "reloadData") {
         const auto started=Clock::now();
         auto& result=report["reload"]=Json{{"op",op},{"accepted",false}};
-        replace(live_->scene,c.seed,op=="reloadData"?live_.get():nullptr,&result);
+        replace(live_->scene,c.seed,op=="reloadData"?live_.get():nullptr,&result,c.arrival());
         result["accepted"]=true;
         result["elapsedMs"]=std::chrono::duration<double,std::milli>(Clock::now()-started).count();
     } else if (op == "scene") {
-        start(step.at("path").get<std::string>(),c.seed);
+        replace(step.at("path").get<std::string>(),c.seed,nullptr,nullptr,step.value("arrival",Json::object()));
     } else if (op == "pause") {
         paused_=step.at("value").get<bool>() || !live_->scriptFault.empty();
 #ifdef IFSCAPE_DEV
@@ -333,7 +333,7 @@ std::unique_ptr<StepTrace> Runtime::beginReplay(const Json& script,Json& report,
     beginCues(script);
     std::optional<uint32_t> seed;
     if (script.contains("seed")) seed=script.at("seed").get<uint32_t>();
-    replace(script.value("scene",""),seed,prepared.get());
+    replace(script.value("scene",""),seed,prepared.get(),nullptr,script.value("arrival",Json::object()));
     checkBatch(script.at("steps"));
     if (script.value("mixAudio",false)) {
 #ifdef __EMSCRIPTEN__

@@ -755,6 +755,7 @@ struct Script::Impl {
         if (op == "worldToScreen") return result(vector(c.worldToScreen({scalar(1), scalar(2)})));
         if (op == "screenToWorld") return result(vector(c.screenToWorld({scalar(1), scalar(2)})));
         if (op == "array") return result(Json::array());
+        if (op == "arrival") return result(c.arrival());
 
         if (op == "image" || op == "rect" || op == "text" || op == "sprite" || op == "glow" || op == "light2D" ||
             op == "gradient" || op == "arc" || op == "line") {
@@ -892,7 +893,7 @@ struct Script::Impl {
         else if (op == "create") return snapshot(&c.world.create(str(1), str(2, "")));
         else if (op == "destroy") c.world.destroy(str(1));
         else if (op == "reset") c.reset();
-        else if (op == "scene") c.scene(resource(1, "scenes/", {".json"}));
+        else if (op == "scene") c.scene(resource(1, "scenes/", {".json"}),optionalData(2));
         else if (op == "post") c.post(str(1), lua_isnoneornil(L, 2) ? Json(nullptr) : json(2));
         else if (op == "save") c.save(str(1), json(2));
         else if (op == "load") {
@@ -942,7 +943,7 @@ struct Script::Impl {
                   "mousePressed",  "mouseReleased", "drag",         "touching",     "entity",     "project",
                   "worldToScreen", "screenToWorld", "array",        "image",        "rect",       "text",
                   "random",        "set",           "create",       "line",         "arc",        "gradient",
-                  "menu",          "destroy",       "reset",        "scene",        "post",       "save",
+                  "menu",          "destroy",       "reset",        "scene",        "arrival",    "post", "save",
                   "load",          "readJson",      "play",         "playOnce",     "actions",    "move2D",
                   "platformer",    "clip",          "follow2D",     "sprite",       "camera3D",   "environment",
                   "ocean",         "light3D",       "probe3D",      "material3D",   "cameraRay",  "raycast",
