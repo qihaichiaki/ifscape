@@ -113,14 +113,18 @@ Rig Rig::load(Assets& assets,const std::string& file) {
     result.bindPose=result.evaluate({});
     return result;
 }
+const Rig& Sockets::rig(Assets& assets, const std::string& file) {
+    auto it = rigs_.find(file);
+    if (it == rigs_.end())
+        it = rigs_.emplace(file, Rig::load(assets, file)).first;
+    return it->second;
+}
 Mat4 Sockets::sample(Assets& assets,const World& world,const std::string& id,std::string_view node) {
     const auto& entity=world.get(id);
     if (!entity.mesh) throw std::invalid_argument(id+": socket requires a mesh");
     const auto& mesh=*entity.mesh;
     if (mesh.model.starts_with("@")) throw std::invalid_argument(id+": primitives have no sockets");
-    auto it=rigs_.find(mesh.model);
-    if (it==rigs_.end()) it=rigs_.emplace(mesh.model,Rig::load(assets,mesh.model)).first;
-    const auto& rig=it->second;
+    const auto& rig=this->rig(assets,mesh.model);
     const auto found=rig.nodeNames.find(node);
     if (found==rig.nodeNames.end())
         throw std::invalid_argument(id+": missing glTF node "+std::string(node)+" in "+mesh.model);

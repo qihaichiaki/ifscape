@@ -42,6 +42,7 @@ struct Rig {
 // same pose share one hierarchy traversal, even during a headless replay.
 class Sockets {
 public:
+    const Rig& rig(Assets& assets,const std::string& file);
     Mat4 sample(Assets& assets,const World& world,const std::string& entity,std::string_view node);
 private:
     struct Sample {
