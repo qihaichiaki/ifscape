@@ -6,6 +6,7 @@ namespace ifscape {
 // No hardware identifier or per-device mapping escapes this boundary.
 class Gamepads {
 public:
+    static constexpr int keySource=-1; // distinct from replay keys and OS key codes
     struct Raw {
         uint32_t connected{}, buttons{};
         float lx{}, ly{}, rx{}, ry{}, lt{}, rt{};

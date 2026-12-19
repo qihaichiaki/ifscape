@@ -94,10 +94,10 @@ struct Step {
                 }
             } else throw std::invalid_argument("unknown pad field: "+key);
         }
-        if (((mask&ltBit) && step.contains("lt")) || ((mask&rtBit) && step.contains("rt")))
+        if (((mask & ltBit) && step.contains("lt")) || ((mask & rtBit) && step.contains("rt")))
             throw std::invalid_argument("specify each pad trigger only once");
-        if (mask&ltBit) pad.lt=1;
-        if (mask&rtBit) pad.rt=1;
+        if (mask & ltBit) pad.lt=1;
+        if (mask & rtBit) pad.rt=1;
     }
 };
 #endif
@@ -128,15 +128,15 @@ Gamepad Gamepads::sample(const Raw& raw,Seat& seat,bool resuming) {
     seat.blocked=resuming?active:seat.blocked&active;
     if (seat.blocked&stickL) pad.left=Vec2(0);
     if (seat.blocked&stickR) pad.right=Vec2(0);
-    if (seat.blocked&ltBit) pad.lt=0;
-    if (seat.blocked&rtBit) pad.rt=0;
+    if (seat.blocked & ltBit) pad.lt=0;
+    if (seat.blocked & rtBit) pad.rt=0;
     pad.buttons_=raw.buttons&digital&~seat.blocked;
     return pad;
 }
 void Gamepads::apply(Input& input,unsigned player,Gamepad value,Json* changes) {
     auto& old=input.pads_[player-1];
-    if (value.lt>=((old.buttons_&ltBit)?.45f:.55f)) value.buttons_|=ltBit;
-    if (value.rt>=((old.buttons_&rtBit)?.45f:.55f)) value.buttons_|=rtBit;
+    if (value.lt>=((old.buttons_ & ltBit)?.45f:.55f)) value.buttons_|=ltBit;
+    if (value.rt>=((old.buttons_ & rtBit)?.45f:.55f)) value.buttons_|=rtBit;
     if (value==old) return;
 #ifndef IFSCAPE_RELEASE
     if (changes) {
@@ -150,22 +150,27 @@ void Gamepads::apply(Input& input,unsigned player,Gamepad value,Json* changes) {
     const auto diff=old.buttons_^value.buttons_;
     if (diff) {
         const std::string prefix=player==1?"PAD:":"PAD"+std::to_string(player)+":";
-        for (size_t i=0;i<names.size();++i) if (diff&(1u<<i))
-            input.changeKey(prefix+std::string(names[i]),-1,(value.buttons_&(1u<<i))!=0,false);
+        // A device sample is atomic. If two buttons share an action, changing
+        // hand from one to the other must not create a release/press pair.
+        for (const bool down:{true,false}) for (size_t i=0;i<names.size();++i) {
+            const uint32_t bit=1u<<i;
+            if ((diff&bit) && bool(value.buttons_&bit)==down)
+                input.changeKey(prefix+std::string(names[i]),keySource,down,false);
+        }
     }
     old=value;
 }
 void Gamepads::poll(Input& input,const Devices& devices,Json* changes) {
-    std::array<bool,Devices{}.size()> taken{};
+    std::array<bool,std::tuple_size_v<Devices>> taken{};
     for (const auto& seat:seats_)
         if (seat.device>=0 && devices[seat.device].connected) taken[seat.device]=true;
     for (unsigned i=0;i<seats_.size();++i) {
         auto& seat=seats_[i];
-        if (seat.device>=0 && !devices[seat.device].connected) {
-            seat={};
-            apply(input,i+1,{},changes);
-            continue;
-        }
+        const bool assigned=seat.device>=0;
+        // The simulation may have consumed clear() during an extended blur,
+        // or changed scenes while an old button was still physically held.
+        const bool reset=assigned && !input.gamepad(i+1).connected;
+        if (assigned && !devices[seat.device].connected) seat={};
         if (seat.device<0) {
             for (size_t j=0;j<devices.size();++j) if (devices[j].connected && !taken[j]) {
                 seat.device=int(j);
@@ -174,7 +179,8 @@ void Gamepads::poll(Input& input,const Devices& devices,Json* changes) {
             }
         }
         if (seat.device>=0)
-            apply(input,i+1,sample(devices[seat.device],seat,resuming_ || input.cancelled()),changes);
+            apply(input,i+1,sample(devices[seat.device],seat,resuming_ || reset || input.cancelled()),changes);
+        else if (assigned) apply(input,i+1,{},changes);
     }
     resuming_=false;
 }

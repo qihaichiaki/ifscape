@@ -1,4 +1,5 @@
 #include <ifscape/ifscape.hpp>
+#include "gamepads.hpp"
 #ifndef IFSCAPE_RELEASE
 #include "replay/recording.hpp"
 #endif
@@ -67,19 +68,27 @@ void Input::physicalKey(std::string_view name,int source,bool down) {
     changeKey(name,source,down,true);
 }
 void Input::changeKey(std::string_view name,int source,bool down,bool record) {
+    bool changed;
     if (down) {
         auto& sources=sources_[std::string(name)];
-        if (!sources.insert(source).second || sources.size()>1) return;
+        if (!sources.insert(source).second) return;
+        changed=sources.size()==1;
+        // A synthetic key/tap may hold PAD:A independently of a physical
+        // pad. Preserve both sources in the recording, but one gameplay edge.
+        record=record && (changed || (sources.size()==2 && sources.contains(Gamepads::keySource)));
     } else {
         auto it=sources_.find(name);
-        if (it==sources_.end() || !it->second.erase(source) || !it->second.empty()) return;
-        sources_.erase(it);
+        if (it==sources_.end() || !it->second.erase(source)) return;
+        changed=it->second.empty();
+        record=record && (changed || (it->second.size()==1 && it->second.contains(Gamepads::keySource)));
+        if (changed) sources_.erase(it);
     }
 #ifndef IFSCAPE_RELEASE
     if (record && recording_) recording_->push({{"op","key"},{"key",std::string(name)},{"down",down}});
 #else
     (void)record;
 #endif
+    if (!changed) return;
     edges_.push_back({std::string(name),down});
     set(keys_,name,down);
 }
