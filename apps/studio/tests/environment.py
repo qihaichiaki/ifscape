@@ -6,7 +6,7 @@ from pathlib import Path
 import tempfile
 from unittest.mock import patch
 
-from toolchain.paths import EXAMPLES
+from toolchain.paths import ROOT
 from toolchain.projects.project import Project, scratch_dir
 from toolchain.workspace import locations
 
@@ -24,5 +24,5 @@ def studio_home(case) -> Path:
     return home
 
 
-def example(name):
-    return Project.load(str(EXAMPLES / name))
+def template(name):
+    return Project.load(str(ROOT / "templates" / name))

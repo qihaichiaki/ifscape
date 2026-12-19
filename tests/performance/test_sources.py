@@ -51,25 +51,26 @@ class SourceTests(unittest.TestCase):
 
     @unittest.skipUnless((ROOT / ".git").exists(), "Requires the source checkout")
     def test_archive_paths_exist_in_the_measured_revision(self):
-        for ref, inputs, probe in (
-            ("HEAD", {"apps", "toolchain", "scripts", "licenses"}, "tests/fixtures/probe.html"),
-            ("28709a6", {"tools", "cmake", "LICENSES"}, "tests/probe.html"),
+        for sdk in (False, True):
+            revision, paths = select_inputs(ROOT, "HEAD", sdk=sdk)
+            self.assertRegex(revision, r"^[0-9a-f]{40}$")
+            actual = subprocess.check_output(["git", "ls-tree", "--name-only", "-z", revision, "--", *paths], cwd=ROOT)
+            self.assertEqual(set(paths), set(actual.decode().rstrip("\0").split("\0")))
+            self.assertTrue({"apps", "toolchain", "scripts", "licenses"}.issubset(paths))
+            self.assertIn("tests/fixtures/probe.html" if sdk else "templates/2d", paths)
+            self.assertTrue({"games", ".local", "reports", "userdata"}.isdisjoint(paths))
+
+    def test_explicit_comparison_can_recognize_earlier_trees_without_local_history(self):
+        earlier = "tools\0cmake\0LICENSES\0templates/2d\0templates/3d\0templates/basic2d\0"
+        with (
+            patch("tests.performance.sources.revision", return_value="a" * 40),
+            patch("tests.performance.sources.git", return_value=earlier),
         ):
-            with self.subTest(ref=ref):
-                if subprocess.run(
-                    ["git", "rev-parse", "--quiet", "--verify", ref], cwd=ROOT, stdout=subprocess.DEVNULL
-                ).returncode:
-                    self.skipTest(f"Missing local history for {ref}")
-                for sdk in (False, True):
-                    revision, paths = select_inputs(ROOT, ref, sdk=sdk)
-                    self.assertRegex(revision, r"^[0-9a-f]{40}$")
-                    actual = subprocess.check_output(
-                        ["git", "ls-tree", "--name-only", "-z", revision, "--", *paths], cwd=ROOT
-                    )
-                    self.assertEqual(set(paths), set(actual.decode().rstrip("\0").split("\0")))
-                    self.assertTrue(inputs.issubset(paths))
-                    self.assertIn(probe if sdk else "templates/2d", paths)
-                    self.assertTrue({"games", ".local", "reports", "userdata"}.isdisjoint(paths))
+            for sdk in (False, True):
+                _, paths = select_inputs(self.root, "comparison", sdk=sdk)
+                self.assertTrue({"tools", "cmake", "LICENSES"}.issubset(paths))
+                self.assertIn("tests/probe.html" if sdk else "templates/2d", paths)
+                self.assertTrue({"apps", "toolchain", "scripts", "licenses"}.isdisjoint(paths))
 
     def test_daily_build_includes_shared_objects_in_both_layouts(self):
         for path in ("build", ".local/build"):

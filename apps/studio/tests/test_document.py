@@ -21,8 +21,8 @@ from toolchain.projects.project import Project, Problem, read_object, write_json
 class Documents(unittest.TestCase):
     def setUp(self):
         self.home = studio_home(self)
-        self.root = self.home / "云笺 工作副本"
-        shutil.copytree(ROOT / "examples/skyway", self.root)
+        self.root = self.home / "二维 工作副本"
+        shutil.copytree(ROOT / "templates/2d", self.root)
         self.project = Project.load(str(self.root))
         self.config = self.root / "game.json"
         self.scene = self.root / self.project.game["scene"]
@@ -57,16 +57,28 @@ class Documents(unittest.TestCase):
         scene = self.scene.read_bytes()
         model = Session(self.project)
         doc = model.doc
-        doc.edit({"changes": [{"path": "/config/speed", "value": 276},
-                              {"path": "/entities/wind2/rotation", "value": [0, 0, 7]}]}, "ui")
+        doc.edit(
+            {
+                "changes": [
+                    {"path": "/config/speed", "value": 276},
+                    {"path": "/entities/two/rotation", "value": [0, 0, 7]},
+                ]
+            },
+            "ui",
+        )
         reply = model.save({"stamp": model.stamp, "content": doc.content}, "cli")
-        self.assertEqual(self.config.read_bytes(), before.replace(b'"speed": 240', b'"speed": 276'))
-        self.assertEqual(self.scene.read_bytes(), scene.replace(
-            b'[752, 200, 0], "prefab": "gust"}', b'[752, 200, 0], "prefab": "gust", "rotation": [0, 0, 7]}'))
+        self.assertEqual(self.config.read_bytes(), before.replace(b'"speed": 360', b'"speed": 276'))
+        self.assertEqual(
+            self.scene.read_bytes(),
+            scene.replace(
+                b'"prefab": "star", "position": [690, 360, 0]}',
+                b'"prefab": "star", "position": [690, 360, 0], "rotation": [0, 0, 7]}',
+            ),
+        )
         self.assertFalse(doc.diff())
         reopened = Session(Project.load(str(self.root)))
         self.assertEqual(reopened.recent["id"], reply["saved"]["id"])
-        self.assertEqual(reopened.doc.current["entities"]["wind2"]["rotation"], [0, 0, 7])
+        self.assertEqual(reopened.doc.current["entities"]["two"]["rotation"], [0, 0, 7])
         doc.travel(True)
         self.assertEqual(len(doc.diff()), 2)
         model.save({"stamp": model.stamp, "content": doc.content}, "ui")
@@ -84,13 +96,15 @@ class Documents(unittest.TestCase):
         self.failure("source_conflict", model.save, pending, "cli")
         self.assertEqual(self.scene.read_bytes(), another)
         self.assertEqual(model.doc.diff()[0]["value"], 260)
-        self.assertEqual(read_object(self.config)["config"]["speed"], 240)
+        self.assertEqual(read_object(self.config)["config"]["speed"], 360)
 
     def test_partial_replace_rolls_back(self):
         model = Session(self.project)
         old = [self.config.read_bytes(), self.scene.read_bytes()]
-        model.doc.edit({"changes": [{"path": "/config/speed", "value": 276},
-                                     {"path": "/entities/wind1/scale", "value": [2, 2, 1]}]}, "cli")
+        model.doc.edit(
+            {"changes": [{"path": "/config/speed", "value": 276}, {"path": "/entities/one/scale", "value": [2, 2, 1]}]},
+            "cli",
+        )
         replace = writeback.substitute
         calls = []
 
@@ -114,7 +128,7 @@ class Documents(unittest.TestCase):
             self.failure("read_only", model.save, {"stamp": model.stamp, "content": model.doc.content}, "ui")
         finally:
             self.config.chmod(stat.S_IWRITE | stat.S_IREAD)
-        self.assertEqual(read_object(self.config)["config"]["speed"], 240)
+        self.assertEqual(read_object(self.config)["config"]["speed"], 360)
 
     def test_stale_and_invalid_stay_atomic(self):
         model = Session(self.project)

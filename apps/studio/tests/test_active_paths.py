@@ -12,7 +12,7 @@ sys.path.insert(0, str(ROOT))
 from apps.studio.session import Session
 from apps.studio.service import StudioServer
 from apps.studio import records
-from apps.studio.tests.environment import example, studio_home
+from apps.studio.tests.environment import studio_home, template
 from toolchain.workspace import locations
 from toolchain.projects.project import Project, Problem
 
@@ -26,7 +26,7 @@ class ActivePaths(unittest.TestCase):
     def setUp(self):
         self.home = studio_home(self)
         self.root = self.home.parent
-        self.project = example("skyway")
+        self.project = template("2d")
         self.old = self.home / "userdata"
         self.new = self.root / "新 数据"
 
@@ -80,7 +80,7 @@ class ActivePaths(unittest.TestCase):
         for session, store, folder in ((first, self.old / "feedback", self.old / "studio"),
                                        (middle, self.new / "notes", self.old / "studio"),
                                        (newest, self.new / "notes", self.new / "preferences")):
-            session.load(example("tidal"))
+            session.load(template("3d"))
             self.assertEqual(records.store(session), store)
             self.assertEqual(session.recovery.parent.parent, folder)
             self.assertEqual(session.shortcut_file.parent, folder)

@@ -124,9 +124,13 @@ class ProjectTests(unittest.TestCase):
         self.assertFalse(dest.exists())
 
     def test_short_id_cannot_silently_select_a_bundled_example(self):
-        example = ROOT / "examples/skyway"
+        example = self.temp / "bundled/skyway"
+        write_json(example / "game.json", {"id": "skyway"})
         library = self.temp / "games"
-        with patch("toolchain.projects.project._library", return_value=library):
+        with (
+            patch("toolchain.projects.project.EXAMPLES", example.parent),
+            patch("toolchain.projects.project._library", return_value=library),
+        ):
             self.assertEqual(Project.load("skyway").path, example)
             with self.assertRaises(Problem) as collision:
                 new_project("skyway", "2d", None, None)

@@ -9,7 +9,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from apps.studio.session import Session
 from apps.studio.service import FIRST_PAGE_SECONDS, StudioServer
-from apps.studio.tests.environment import example, studio_home
+from apps.studio.tests.environment import studio_home, template
 from toolchain.workspace import locations
 from toolchain.projects.project import Problem, read_object
 
@@ -17,7 +17,7 @@ from toolchain.projects.project import Problem, read_object
 class Preview(unittest.TestCase):
     def setUp(self):
         home = studio_home(self)
-        self.session = Session(example("skyway"))
+        self.session = Session(template("2d"))
         self.path = home / "userdata/studio/preview.json"
 
     def op(self, op, actor="ui", **args):
@@ -31,7 +31,7 @@ class Preview(unittest.TestCase):
         self.assertEqual(before["preview"], {"v": 1, "revision": 0, "limit": 0, "compact": False})
         saved = self.op("preview.save", limit=30, compact=True, revision=0)
         self.assertEqual(self.session.state(True), {**before, "preview": saved})
-        self.assertEqual(Session(example("tidal")).state()["preview"], saved)
+        self.assertEqual(Session(template("3d")).state()["preview"], saved)
         self.assertEqual(self.op("preview.get", "cli"), saved)
         self.assertEqual(read_object(self.path), saved)
         self.assertFalse(self.session.preferences.exists())
@@ -45,7 +45,7 @@ class Preview(unittest.TestCase):
         locations.change("studio", self.path.parents[2] / "下次重启")
         self.op("preview.save", limit=24, revision=1, compact=False)
         self.assertEqual(read_object(self.path)["limit"], 24)
-        self.assertEqual(Session(example("skyway")).state()["preview"]["limit"], 0)
+        self.assertEqual(Session(template("2d")).state()["preview"]["limit"], 0)
 
     def test_recover_and_validate(self):
         self.path.parent.mkdir(parents=True)

@@ -7,7 +7,7 @@ import unittest
 from unittest.mock import patch
 
 from toolchain.paths import TOOLS
-from toolchain.projects.project import ROOT, read_object, scratch_dir
+from toolchain.projects.project import scratch_dir
 from scripts.studio_evidence import check_vale, check_vale_timing
 
 with patch.object(sys, "path", [str(TOOLS / "python"), *sys.path]):
@@ -125,7 +125,16 @@ class ValeRoute(unittest.TestCase):
         self.assertEqual(self.player.record["checking"]["kind"], "save")
 
     def test_offsets_only_change_last_held_segment(self):
-        baseline = read_object(ROOT/"examples/vale/tests/journey.json")["steps"]
+        baseline = []
+        for key in "WDADWS":
+            baseline.extend(
+                [
+                    {"op": "key", "key": key, "down": True},
+                    {"op": "advance", "frames": 4},
+                    {"op": "advance", "frames": 40},
+                    {"op": "key", "key": key, "down": False},
+                ]
+            )
         original = deepcopy(baseline)
         normal = vale.perturbed(baseline, [0]*6)
         shifted = vale.perturbed(baseline, [1, 0, 0, 0, 0, 0])
