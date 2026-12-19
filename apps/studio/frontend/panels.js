@@ -189,7 +189,8 @@ export class Panels{
     if(!id){
       const camera='camera'+s.dimension;
       const fields=Object.entries(doc.values[camera]).map(([k,v])=>this.field('/'+camera+'/'+k,k,v,doc.source[camera][k])).join('');
-      html+=group('游戏镜头','camera',fields+'<div class="hint">场景源值 · 运行时脚本可能接管镜头</div>');
+      const sequence=s.dimension==='3d'?btn('sequence','timeline','编辑镜头、光照与海面序列','打开镜头序列','stage-link'):'';
+      html+=group('游戏镜头','camera',sequence+fields+'<div class="hint">场景源值 · 运行时脚本可能接管镜头</div>');
       const env=Object.entries(scene.environment||{}).filter(([,v])=>typeof v!=='object'||Array.isArray(v));
       if(s.dimension==='3d'||env.length)html+=group('光照与环境','scene',
         (s.dimension==='3d'?btn('lighting','sun','试调镜头、光照和环境','打开镜头与光照','stage-link'):'')+

@@ -1,5 +1,6 @@
 #include "runtime/runtime.hpp"
 #include "playtest/motion.hpp"
+#include "playtest/sequence.hpp"
 #include "scene/components.hpp"
 #include <algorithm>
 #include <cmath>
@@ -86,6 +87,13 @@ Json Runtime::observe(const Json& request) {
     const auto& c=context();
     Json result = {{"ok", true}, {"frame", c.frame}, {"generation", generation_}};
     const bool isolated = request.value("isolated", false);
+    const bool sequence = request.contains("sequence");
+    if (sequence && (isolated || request.contains("motion")))
+        throw std::invalid_argument("sequence requires a live scene and no motion overrides");
+    if (request.value("onlySequence", false)) {
+        result["sequence"] = playtest::sampleSequence(request.at("sequence"), c.world);
+        return result;
+    }
     const auto sample = [&](const World& source, World* edit) {
         const auto& args = request.at("motion");
         const bool held = !isolated && c.frozen && !args.value("advanceFrozen", false);
@@ -132,10 +140,21 @@ Json Runtime::observe(const Json& request) {
             throw std::invalid_argument("observer time offset must be 0 to 60 seconds");
         view.worldTime += seconds;
     }
+    if (sequence) {
+        result["sequence"] = playtest::sampleSequence(request.at("sequence"), c.world, &view.world);
+        // Optional animation phase for wind, clouds, water and UV motion. The
+        // gameplay clock and all entity poses still belong to the frozen tick.
+        if (request.value("sequenceClock", false)) {
+            const double at = result.at("sequence").at("at").get<double>();
+            if (!(at >= 0 && at <= 86400))
+                throw std::invalid_argument("sequence clock must be within 0..86400 seconds");
+            view.worldTime = at;
+        }
+    }
     // Screen-space annotations belong only to the original player view.
     const bool camera = request.contains("camera2d") || request.contains("camera3d");
     const bool lighting = request.contains("environment") || request.contains("ocean");
-    if (!camera && !lighting && !request.contains("preview") && !request.contains("previews") &&
+    if (!sequence && !camera && !lighting && !request.contains("preview") && !request.contains("previews") &&
         !request.contains("hidden") && !request.contains("additions"))
         view.regions_ = c.regions_;
     auto& world=view.world;

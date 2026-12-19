@@ -110,6 +110,39 @@ F8 点选反馈记录实际取样的模型和材质名。细节层级交替时�
 - 打开「对比」并拖动中线。两侧使用相同镜头和时刻，左侧为原光照，右侧为试调。各项旁的回转箭头可还原单项。Esc 放弃本次试调。
 - 勾选「一并写入开局镜头」才会把取景写入场景。点「应用到草稿」后，所有改动作为一次编辑，从开局重新运行。照明预览只覆盖调过的字段。脚本仍可能在开局或运行中接管相机、灯光与环境，请在游戏视口重播核对。对话期间若协作者更新了工作区或推进了游戏，需重新打开试调。
 
+## 用关键帧拍一段镜头
+
+先在 **工程副本** 里打开 `examples/vale`，从「编辑 → 镜头序列」进入，宽视口也可直接点「序列」。工作台会暂停游戏，从当前取景生成一段四秒的轻推镜头。按空格即可预览，尚未写入工程。
+
+1. 在第 2 秒单击轨道，拖动画面环绕，Shift 拖动平移，滚轮推拉。点「取目标」后单击可见模型表面，或按住 Ctrl 直接单击，镜头会对准该处，之后围绕这个世界坐标环绕。也可用左上角选单取玩家镜头、开局镜头或本场景书签。修改机位或视角会自动记下这个时刻的镜头。
+2. 选择「日光」里的「暮金」，再到末尾选择「月夜」。按「对比」左右擦看首帧和当前时刻。「同步风浪」让风、云、海面和流动材质使用当前序列的秒数。角色、物理、脚本和输入仍停在原来的试玩步数。
+3. 点击菱形定位。左右键按每秒 60 步移动，Shift 加左右键跳到相邻键。拖动菱形或编辑右侧的秒数来改变时刻。同一时刻的镜头、光照和海面共用一个组合键，一起移动，出键插值也共用。选「保持」可以直接切镜。删键只影响当前轨道。还没调整参数时，可用「＋ 镜头键」等按钮把采样值固定下来。「＋1 s」将当前取景复制到末尾一秒后。
+4. 在「运镜」中查看 XZ 俯视图，点轨迹回到相应的取样位置。展开「路径转镜头」，用已有机位或 `assets` 中的 [Path3D 数据](motion3d.md) 生成等距机位。保持看向当前目标或沿曲线前进。转换会替换镜头轨，保留其他轨道及重合时刻的出键插值。键间按 [Sequence3D](motion3d.md#镜头和光照序列) 采样，直线段是曲线的近似，转角过硬时可增加键数。
+5. Ctrl + Z / Ctrl + Y 撤销或重做，整次拖动或路径转换各占一步。输入文件名，点「保存序列」或按 Ctrl + S，将关键帧数组写入 `assets/sequences/文件名.json`。保存前会在独立 Web 播放器中试载候选资源、挂载场景草稿并重播原输入。保存成功后仍可在本窗口撤销并再次保存。关窗或换序列前请保存尚需保留的修改。序列历史和场景历史相互独立。
+
+选择「继承开局」时，各轨道首键省略的字段取自当前场景草稿的原始组件。这样，即使现场已播放过这段序列，也不会把当前插值结果再次用作初值。若准备在玩法中途建立序列，先暂停在预期时刻并选「继承现场」。这个选项只影响预览，实际初值取决于游戏何时构建 `Sequence3D`。未定义的轨道沿用暂停现场。序列一旦含海面键，整个时段都会启用海面。
+
+保存操作只涉及这一个独立的序列文件。要让游戏播放它，先在 Lua 的 `start(c)` 中注册，再在 `update(c)` 或 `afterPhysics(c)` 中采样。后续镜头逻辑可能覆盖结果。工作台的「在 Lua 中播放」可复制当前路径。C++ 也能读取同一个 JSON。
+
+```lua
+-- start(c)
+c.sequence3D("opening", c.readJson("assets/sequences/shot.json"))
+-- update(c)
+c.sample3D("opening", c.worldTime)
+```
+
+```cpp
+#include <ifscape/sequence3d.hpp>
+// 作为游戏实例的成员
+std::optional<ifscape::Sequence3D> opening;
+// start
+opening.emplace(c.world, c.readJson("assets/sequences/shot.json"));
+// afterPhysics
+opening->sample(c.world, static_cast<float>(c.worldTime));
+```
+
+工作台只编辑专用目录下一层的标准数组，不接管未知结构、链接、大小写别名或已在外部修改的文件。原件会保存在个人 Studio 历史目录中。改名保存只创建新文件。遇到冲突可用「复制键」保留 JSON，关闭后检查工程资源更新，再核对外部版本。工作台最多编辑 512 键、24000 个值、512 KiB，时刻在 ±86400 秒内。路径输入 2 到 128 个点，闭合至少 3 点，输出 2 到 128 键。开发者预览不保证关卡任意后续状态，请用实际脚本重播确认。
+
 ## 用全景、反射探针和彩窗布置一间房
 
 1. 按[给房间布光](lighting.md)用 `asset ibl` 从全景烘焙，或用 `bake` 在房间内采集。将小写 `.ibl` 放入工程 `assets/` 后打开 Studio 或按 Ctrl + Shift + U 检查更新。资源面板的「光照图」会用一个金属球和一个漫反射球展示效果。单击卡片后，点「全景」可在采集点环视。
@@ -206,6 +239,28 @@ ifscape studio op --session ID --base N --op compose --args "@layout.json" --jso
 实战结果 `space` 为 `replay-world`。`tick`、`range`、峰值时刻与 `changes` 的动作切换、冻结状态均为录制的累计步。`ticks` 仍是现场游标，`frame` 是所查姿势在当前代次内的帧号，`worldTime` 是世界时钟。省略 `tick` 时选区间内离现场游标最近的一步。指定 `"samples":true` 还会逐步返回挂点坐标 `samples`、实体原点 `origins` 和世界时钟 `worldTimes`。若对象被替换、场景代次变化或重播无法重现当前姿势，查询会失败并保留现场。
 
 有动作层或约束时，当前姿势附带顶层 `layers` 或 `constraints`。重播会核对暂停时刻的这些字段。`changes` 记录层片段、分支与约束节点的切换，省略每步变化的时间、权重与目标坐标。可用 `tick` 直接读取关心的那一步。
+
+### 采样和保存序列
+
+暂停当前 3D 场景后调用以下操作。`sequence.sample` 和 `sequence.save` 都需要已连接的协作会话及当前 `--base`，采样本身不改变修订号。参数较多时使用 `--args "@文件路径"` 读取 JSON。
+
+- `sequence.read` 不传文件时每页列出最多 100 个序列名，`offset` 从 0 开始。传 `{"file":"assets/sequences/shot.json"}` 可读 `keys`、文件摘要 `source`、工程摘要 `stamp`。传 `{"kind":"path","file":"assets/paths/rail.json"}` 读取已挂载的路径数据。
+- `sequence.sample` 可传 `file` 或直接提供 `keys`，用 `at` 定位。也可传 `path` 或 `kind:"path"` 加 `file`，可选 `start`、`duration`、`count` 和 `target`。返回的 `result.generated` 即可用作序列，`distance` 为曲线长度。`basis` 默认 `scene`，可选 `live`。还可提供 `scene`、`generation` 和 `ticks` 防止取到其他现场。
+- `times` 最多 64 项，`cameraOnly:true` 可使附加样本只带时刻与相机。`image:true` 会另在 `result.png` 返回 `at` 时刻的 PNG 数据 URL，可加 `sequenceClock:true` 让动态材质使用该时刻，范围 0 至 86400 秒。只需数字时建议用 `--select /result/samples`。
+- `sequence.save` 需要 `file`、`keys`、`stamp` 和 `source`。新建时显式传 `source:null`，替换时传上次读取到的文件摘要。可选的 `scene`、`generation` 和 `ticks` 也会在保存前核对。成功返回新的 `stamp`、`revision` 和 `result.source`。当前播放、未结束的回看、已过期的来源、无效键和试载失败都会阻止写入。CLI 与人类界面共用写入保护。
+
+```json
+{
+  "file": "assets/paths/rail.json",
+  "kind": "path",
+  "duration": 4,
+  "count": 20,
+  "target": [0, 1.5, 0],
+  "at": 2,
+  "times": [0, 1, 2, 3, 4],
+  "cameraOnly": true
+}
+```
 
 ### 变换、材质和光照
 

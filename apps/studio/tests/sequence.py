@@ -1,0 +1,369 @@
+"""Edit actual Sequence3D channels, audition mounted JSON, exercise guarded save and replay."""
+
+import argparse
+import base64
+from pathlib import Path
+
+from browser import ROOT, browser, page_for, require, server, shot, write_json
+from editing import command, drag, inspect, press
+from fixtures import build_web
+from apps.studio.examples import copy_game
+from toolchain.build.build import stage
+from toolchain.build.identity import digest, identify
+
+LIVE = "assets/sequences/Room.json"
+RAIL = "assets/paths/长廊.json"
+NEW = "assets/sequences/长廊.json"
+ORIGINAL = [
+    {"at": 0, "ease": "linear", "camera3d": {"fov": 40}, "environment": {"intensity": 1.0}},
+    {"at": 1, "environment": {"intensity": 3.0}, "ease": "hold"},
+    {"at": 2, "camera3d": {"fov": 54}, "environment": {"intensity": 2.0}},
+]
+PATH = {"points": [[5, 2, 6], [1, 4, 7], [-3, 3, 5.5], [-5, 1.5, 3]]}
+PRIVATE = {
+    "Wrapper": {"owner": "creator", "shots": ORIGINAL},
+    "Tagged": [{"at": 0, "camera3d": {"eye": [1, 2, 3]}, "slate": "A"}],
+    "Extended": [{"at": 0, "camera3d": {"fov": 51, "guides": {"ratio": 2}}}],
+}
+SCRIPT = """
+return {
+    start = function(c)
+        local finish = c.sequence3D("fly", c.readJson("assets/sequences/Room.json"))
+        if finish > 12 then error("shot outside director interval") end
+        c.state = {finish=finish, tick=0, presses=0}
+    end,
+    update = function(c)
+        c.state.tick = c.state.tick + 1
+        if c.pressed("E") then c.state.presses = c.state.presses + 1 end
+        c.sample3D("fly", c.state.tick / 60)
+        local cam = c.camera3D()
+        c.state.fov = cam.fov
+        c.state.eye = cam.eye
+        c.state.intensity = c.environment().intensity
+        c.state.wave = c.ocean() and c.ocean().waveHeight or -1
+    end
+}
+"""
+
+
+def fixture(work):
+    game = copy_game(ROOT / "templates/basic3d", work / "game")
+    (game.path / game.game["script"]).write_text(SCRIPT, encoding="utf-8")
+    write_json(game.path / LIVE, ORIGINAL)
+    write_json(game.path / RAIL, PATH)
+    for name, contents in PRIVATE.items():
+        write_json(game.path / f"assets/sequences/{name}.json", contents)
+    return game
+
+
+def staging(game, root):
+    """A candidate uses the normal sort order, identity, glyphs and invalidation paths."""
+    root.mkdir()
+    original = identify(game)
+    source = root / ".sequence" / Path(NEW).name
+    write_json(source, ORIGINAL)
+    before, preview, after = {}, {}, {}
+    stage(game, root, "web", dev=True, receipt=before)
+    baseline = digest((root / "bin/game.data").read_bytes())
+    stage(game, root, "web", dev=True, receipt=preview, sequence=source)
+    trial = digest((root / "bin/game.data").read_bytes())
+    require(before["versions"] == original and preview["versions"] != original, "Candidate identity missing")
+    require(not (game.path / NEW).exists() and baseline != trial, "Preview wrote the asset or missed the pack")
+    destination = game.path / NEW
+    with destination.open("xb") as stream:
+        stream.write(source.read_bytes())
+    try:
+        require(identify(game) == preview["versions"], "Virtual source had another identity")
+        unchanged = stage(game, root, "web", dev=True, receipt=after)
+        require(
+            not unchanged["dataPacked"]
+            and unchanged["copied"] == unchanged["glyphRescans"] == 0
+            and digest((root / "bin/game.data").read_bytes()) == trial,
+            unchanged,
+        )
+    finally:
+        if destination.read_bytes() == source.read_bytes():
+            destination.unlink()
+    stage(game, root, "web", dev=True, receipt=after)
+    require(identify(game) == original and digest((root / "bin/game.data").read_bytes()) == baseline, "Preview leaked")
+    alias = source.with_name("room.json")
+    write_json(alias, ORIGINAL)
+    for location, dev in ((game.path / RAIL, True), (source, False), (alias, True)):
+        try:
+            stage(game, root, "web", dev=dev, sequence=location)
+        except ValueError:
+            continue
+        raise AssertionError("Invalid virtual input was accepted")
+
+
+def reject(run, op, code, **args):
+    failure = run.op(op, args, code=1)
+    require(failure["error"]["code"] == code, failure["error"])
+
+
+def sample(run, **args):
+    return run.op("sequence.sample", args)["result"]
+
+
+def verify_api(page, run, game, reports):
+    first = run.op("sequence.read")
+    stamp = first["stamp"]
+    expected = {"keys": ORIGINAL, "source": None, "stamp": stamp}
+    require(LIVE in first["files"] and RAIL not in first["files"], first)
+    existing = run.op("sequence.read", {"file": LIVE})
+    require(existing["keys"] == ORIGINAL and existing["source"] == digest((game.path / LIVE).read_bytes()), existing)
+    reject(run, "sequence.save", "source_conflict", file=LIVE, **expected)
+    reject(run, "sequence.save", "sequence_name_conflict", file=LIVE.lower(), **expected)
+    reject(run, "sequence.save", "wrong_tick", file=NEW, ticks=1, **expected)
+    require(not (game.path / NEW).exists(), "Wrong frame published")
+    for file in ("assets/Sequences/Room.json", RAIL, "assets/sequences/../other.json", "assets/sequences/COM1.json"):
+        reject(run, "sequence.save", "invalid_sequence_path", file=file, **expected)
+    for name in PRIVATE:
+        file = f"assets/sequences/{name}.json"
+        raw = (game.path / file).read_bytes()
+        reject(run, "sequence.read", "unsupported_sequence", file=file)
+        reject(run, "sequence.save", "unsupported_sequence", file=file, **{**expected, "source": digest(raw)})
+        require((game.path / file).read_bytes() == raw, "Changed protected metadata")
+    prior = inspect(run)
+    half = sample(run, file=LIVE, at=0.5, times=[0, 0.5, 1.75, 2], image=True)
+    require(half["camera3d"]["fov"] == 43.5 and half["environment"]["intensity"] == 2, "Native sampler mismatch")
+    require([row["environment"]["intensity"] for row in half["samples"]] == [1, 2, 3, 2], "Hold not respected")
+    png = base64.b64decode(half["png"].split(",")[1], validate=True)
+    require(png.startswith(b"\x89PNG") and len(png) > 1000, "Missing sequence image")
+    (reports / "sample.png").write_bytes(png)
+    rail = sample(run, file=RAIL, kind="path", count=9, target=[0, 1, 0], times=[0, 2, 4], cameraOnly=True)
+    rows = rail["samples"]
+    require(rail["distance"] > 10 and len(rail["generated"]) == 9, "Wrong native path length or count")
+    require(
+        rows[0]["camera3d"]["eye"] == PATH["points"][0]
+        and rows[2]["camera3d"]["eye"] == PATH["points"][-1]
+        and rows[1]["camera3d"]["target"] == [0, 1, 0]
+        and "environment" not in rows[1],
+        rows,
+    )
+    reject(run, "sequence.sample", "wrong_tick", keys=ORIGINAL, ticks=1)
+    reject(run, "sequence.sample", "invalid_sequence", keys=ORIGINAL, times=list(range(65)))
+    reject(run, "sequence.sample", "invalid_sequence", path=PATH, count=129)
+    reject(run, "sequence.sample", "invalid_sequence", keys=[ORIGINAL[0], ORIGINAL[0]])
+    reject(run, "sequence.sample", "invalid_sequence", keys=[{"at": 0, "environment": {"ibl": "assets/fake.ibl"}}])
+    reject(run, "sequence.sample", "sequence_limit", keys=[{"at": i, "camera3d": {}} for i in range(513)])
+    after = inspect(run)
+    require(after["runtime"] == prior["runtime"] and after["revision"] == prior["revision"], "Read changed player")
+    # Even a valid track may be rejected by the game's own code.
+    bad = [*ORIGINAL, {"at": 14, "camera3d": {"fov": 63}}]
+    raw = (game.path / LIVE).read_bytes()
+    reject(run, "sequence.save", "resource_preview_failed", keys=bad, file=LIVE, stamp=stamp, source=existing["source"])
+    require((game.path / LIVE).read_bytes() == raw and len(page.frames) == 2, "Rejected candidate replaced baseline")
+    require(run.state()["stamp"] == stamp and run.op("resources.scan")["total"] == 0, "Staging escaped into source")
+    command(page, run, "edit", {"path": "/entities/cube/position", "value": [0.2, 0.85, 0.1]})
+    command(
+        page,
+        run,
+        "drive",
+        {"steps": [{"op": "key", "key": "E", "down": True}, {"op": "advance", "frames": 30}, {"op": "clear"}]},
+    )
+    state = inspect(run)
+    require(
+        state["runtime"]["state"]["presses"] == 1
+        and state["runtime"]["state"]["fov"] == half["camera3d"]["fov"]
+        and state["runtime"]["state"]["intensity"] == half["environment"]["intensity"],
+        state["runtime"]["state"],
+    )
+    return state
+
+
+def number(page, selector, value):
+    item = page.locator(selector)
+    item.fill(str(value))
+    item.press("Enter")
+    item.blur()
+    page.wait_for_timeout(120)
+
+
+def saved(page, file):
+    page.wait_for_function(
+        "file=>document.querySelector('.lighting-notice').textContent.includes('已保存 '+file)",
+        arg=file,
+        timeout=30000,
+    )
+    require(len(page.frames) == 2, "Player left mounted after save")
+
+
+def exercise(page, run, game, reports):
+    before = verify_api(page, run, game, reports)
+    original = (game.path / LIVE).read_bytes()
+    untouched = (game.path / RAIL).read_bytes()
+    scene = game.path / game.game["scene"]
+    source = scene.read_bytes()
+    press(page, "sequence")
+    page.wait_for_selector("#seqTracks")
+    frame = page.locator("#lightFrame").bounding_box()
+    aim = '[data-camera="target"][data-axis="2"]'
+    saved_target = page.locator(aim).input_value()
+    page.click("#seqAim")
+    page.mouse.click(frame["x"] + frame["width"] / 2, frame["y"] + frame["height"] / 2)
+    page.wait_for_function("()=>document.querySelector('.lighting-notice').textContent.includes('cube')")
+    require(page.locator(aim).input_value() != saved_target, "Visible surface was not acquired")
+    page.keyboard.press("Control+z")
+    page.wait_for_function(
+        "v=>document.querySelector('[data-camera=target][data-axis=\"2\"]').value===v", arg=saved_target
+    )
+    track = page.locator("#seqTracks").bounding_box()
+    end, start, y = track["x"] + track["width"] - 20, track["x"] + 58, track["y"] + 30
+    drag(page, (end, y), ((start + end) / 2, y))
+    require(abs(float(page.locator("#seqAt").input_value()) - 2) < 0.03, "Drag did not move the final key")
+    page.keyboard.press("Control+z")
+    page.wait_for_function("()=>document.querySelector('#seqEnd').textContent.includes('4 s')")
+    page.select_option("#seqOpen", LIVE)
+    page.wait_for_function("()=>document.querySelector('#seqName').value==='Room'")
+    require(page.locator("#lightApply").is_disabled(), "Opening a source already marked it dirty")
+    number(page, "#seqAt", 0.5)
+    page.wait_for_function("()=>+document.querySelector('#lightFov input[type=number]').value===43.5")
+    frame = page.locator("#lightFrame").bounding_box()
+    pos = frame["x"] + frame["width"] / 2, frame["y"] + frame["height"] / 2
+    drag(page, pos, (pos[0] - 65, pos[1] + 5))
+    page.wait_for_function("()=>document.querySelector('#seqCount').textContent.includes('4')")
+    page.select_option("#seqEase", "linear")
+    number(page, "#seqKeyAt", 0.75)
+    require(page.locator("#seqAt").input_value() == "0.75", "Key did not move")
+    page.click('[data-light-tab="sun"]')
+    page.click('[data-preset="3"]')
+    page.click('[data-light-tab="ocean"]')
+    number(page, '[data-light="waveHeight"]', 0.12)
+    page.click("#seqClock")
+    page.click("#lightSplit")
+    page.wait_for_timeout(180)
+    shot(page, reports / "tracks.png")
+    page.click("#lightSplit")
+    page.click("#trialPlay")
+    page.wait_for_function("()=>+document.querySelector('#seqAt').value>.8")
+    page.click("#trialPlay")
+    require(inspect(run)["runtime"] == before["runtime"], "Preview advanced gameplay")
+    page.click('[data-light-tab="camera"]')
+    page.click("#seqPathPanel summary")
+    page.select_option("#seqPath", RAIL)
+    number(page, "#seqKeys", 5)
+    page.click("#seqGenerate")
+    page.wait_for_function("()=>document.querySelector('.lighting-notice').textContent.includes('5 个镜头键')")
+    require(page.locator("#seqCount").inner_text() == "6 个时刻", "Non-camera channels were lost")
+    page.click("#seqUndo")
+    page.wait_for_function("()=>document.querySelector('#seqCount').textContent==='4 个时刻'")
+    page.click("#seqRedo")
+    page.wait_for_selector("#lightApply:enabled")
+    shot(page, reports / "path.png")
+    page.click("#lightApply")
+    saved(page, LIVE)
+    user = run.op("sequence.read", {"file": LIVE})
+    require(len(user["keys"]) == 6 and user["source"] != digest(original), "No authored sequence")
+    half = sample(run, file=LIVE, at=0.5, image=True, sequenceClock=True)
+    data = inspect(run)
+    require(
+        data["ticks"] == 30
+        and data["trace"]["steps"] == before["trace"]["steps"]
+        and data["changes"] == before["changes"]
+        and data["dirty"]
+        and scene.read_bytes() == source,
+        "Sequence publish affected the scene draft or input",
+    )
+    state = data["runtime"]["state"]
+    require(
+        state["eye"] == half["camera3d"]["eye"]
+        and state["fov"] == half["camera3d"]["fov"]
+        and state["wave"] == half["ocean"]["waveHeight"]
+        and state["presses"] == 1,
+        state,
+    )
+    live = sample(run, file=LIVE, at=0.5, basis="live")
+    require(
+        live["ocean"]["waveHeight"] != half["ocean"]["waveHeight"],
+        "Sampling a sparse key from the live world did not differ from authored scene defaults",
+    )
+    receipt = data["lastSave"]
+    require(
+        receipt["files"][LIVE] == {"before": digest(original), "after": user["source"]},
+        "Missing archive identity",
+    )
+    # A saved edit remains undoable and still requires a fresh file identity.
+    page.click("#seqUndo")
+    page.wait_for_selector("#lightApply:enabled")
+    page.locator("#seqName").fill("长廊")
+
+    def collision(route):
+        with (game.path / NEW).open("xb") as stream:
+            stream.write(untouched)
+        route.continue_()
+
+    page.route("**/reload/**/game/game.data", collision, times=1)
+    page.click("#lightApply")
+    page.wait_for_selector(".lighting-notice.error", timeout=30000)
+    require(
+        (game.path / NEW).read_bytes() == untouched and run.state()["stamp"] == data["stamp"],
+        "A file created during preflight was overwritten",
+    )
+    (game.path / NEW).unlink()
+    page.click("#lightApply")
+    saved(page, NEW)
+    require((game.path / RAIL).read_bytes() == untouched, "Path with the same leaf was overwritten")
+    require(len(run.op("sequence.read", {"file": NEW})["keys"]) == 4, "Undo did not survive publish")
+    saved_bytes = (game.path / NEW).read_bytes()
+    current = inspect(run)
+    page.click("#seqRedo")
+    page.wait_for_selector("#lightApply:enabled")
+
+    def conflict(route):
+        (game.path / NEW).write_bytes(saved_bytes + b"\n")
+        route.continue_()
+
+    page.route("**/reload/**/game/game.data", conflict, times=1)
+    page.click("#lightApply")
+    page.wait_for_selector(".lighting-notice.error", timeout=30000)
+    shot(page, reports / "conflict.png")
+    require(
+        (game.path / NEW).read_bytes() == saved_bytes + b"\n"
+        and inspect(run)["stamp"] == current["stamp"]
+        and len(page.frames) == 2,
+        "Late source change was lost",
+    )
+    page.click("#seqUndo")
+    page.click("#seqUndo")
+    page.wait_for_selector("#lightApply:enabled")
+    page.click("#lightApply")
+    page.wait_for_selector(".lighting-notice.error")
+    require((game.path / NEW).read_bytes() == saved_bytes + b"\n", "Undo bypassed conflict check")
+    page.keyboard.press("Escape")
+    page.click("#seqDiscard")
+    page.wait_for_selector("#modal", state="hidden")
+    require(inspect(run)["runtime"] == current["runtime"], "Rejected sequence affected the active player")
+    command(page, run, "undo")
+    require(not run.state()["dirty"] and scene.read_bytes() == source, "Scene undo was consumed or reset")
+    require((game.path / NEW).read_bytes() == saved_bytes + b"\n", "Scene change affected external data")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--work", type=Path, required=True)
+    parser.add_argument("--reports", type=Path, required=True)
+    parser.add_argument("--jobs", type=int, default=4)
+    args = parser.parse_args()
+    args.work.mkdir(parents=True)
+    args.reports.mkdir(parents=True)
+    game = fixture(args.work)
+    staging(game, args.work / "staging")
+    build = build_web(game, args.work, jobs=args.jobs)
+    home = args.work / "home"
+    home.mkdir()
+    with server(game.path, home, use_build=True, build_dir=build) as run, browser() as web:
+        page, errors = page_for(web, run)
+        try:
+            exercise(page, run, game, args.reports)
+        except Exception:
+            shot(page, args.reports / "failure.png")
+            print(errors)
+            raise
+        require(not errors, errors)
+        page.close()
+    print("Studio sequence checks passed")
+
+
+if __name__ == "__main__":
+    main()

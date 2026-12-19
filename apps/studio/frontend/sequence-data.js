@@ -1,0 +1,148 @@
+// The player owns all timing and interpolation. Studio handles only file
+// intent, edit history and the independent arrangement of the three tracks.
+function invalid(message,code='invalid_sequence'){
+  const error=Error(message);error.info={code};throw error;
+}
+
+export function sample(endpoint,sequence,render=false,sequenceClock=false){
+  const result=endpoint.control({op:'observe',onlySequence:!render,sequence,sequenceClock});
+  if(!result.ok||!result.sequence)invalid(result.errors?.join(' ')||'序列采样失败。');
+  return result;
+}
+
+export function initial(app,basis='scene'){
+  if(basis==='live')return {};
+  if(basis!=='scene')invalid('basis 只能为 scene 或 live。');
+  const {editorScene,document}=app.state;
+  if(editorScene!==app.player.last.scene)invalid('请先打开现场源文件，或传入 basis:"live"。','wrong_scene');
+  const {camera3d,environment,ocean}=document.files[editorScene];
+  return {initial:{camera3d,environment,ocean}};
+}
+
+export function checkFrame(app,{scene,generation,ticks}){
+  const p=app.player;
+  if(!p.api||!p.last||p.playing||app.review.playing||app.review.compare.active)
+    invalid('请先结束对比并暂停画面。','viewport_busy');
+  if(scene!==undefined&&scene!==p.last.scene)invalid('当前运行场景已切换。','wrong_scene');
+  if(generation!==undefined&&generation!==p.last.generation)invalid('场景已重新载入。','wrong_generation');
+  if(ticks!==undefined&&ticks!==p.ticks)invalid('现场时刻已变化。','wrong_tick');
+}
+
+export function readSequence(app,{scene,generation,ticks,image=false,sequenceClock=false,basis='scene',...args}){
+  const p=app.player;
+  checkFrame(app,{scene,generation,ticks});
+  if(typeof image!=='boolean'||typeof sequenceClock!=='boolean'||sequenceClock&&!image)
+    invalid('image 和 sequenceClock 需要布尔值。同步材质时钟需同时提供 image:true。');
+  if('initial' in args)invalid('请使用 basis 选择继承来源。');
+  const r=sample(p.api,{...initial(app,basis),...args},image,sequenceClock);
+  if(r.generation-p.startGeneration+1!==p.last.generation||r.frame!==p.last.frame)
+    invalid('现场时刻已变化。','wrong_tick');
+  return {scene:p.last.scene,basis,ticks:p.ticks,generation:p.last.generation,frame:r.frame,...r.sequence,
+    ...(image?{png:p.canvas.toDataURL('image/png')}:{})};
+}
+
+export const tracks={camera3d:'镜头',environment:'光照',ocean:'海面'};
+export const channels=Object.keys(tracks);
+export const precision=at=>Number(at.toFixed(6));
+export const coincides=(a,b)=>Math.fround(a)===Math.fround(b);
+const sorted=rows=>rows.sort((a,b)=>a.at-b.at);
+const keyAt=(keys,at)=>keys.find(k=>coincides(k.at,at));
+const nonempty=row=>channels.some(k=>row[k]);
+const copy=values=>Object.fromEntries(Object.entries(values).map(([k,v])=>[k,structuredClone(v)]));
+const utf8=new TextEncoder();
+
+export function cameraKey({eye,target,up,fov,ortho,height,near,far}){
+  return {eye,target,up,fov,ortho,height,near,far};
+}
+export function startKeys(camera,push=true){
+  const a=cameraKey(camera);
+  if(!push)return [{at:0,camera3d:a}];
+  const b=a.ortho?{...a,height:Math.max(.01,a.height*.89)}:
+    {...a,eye:a.eye.map((v,i)=>v+.11*(a.target[i]-v))};
+  return [{at:0,camera3d:a},{at:4,camera3d:b}];
+}
+
+export class SequenceDraft{
+  constructor(keys){
+    this.current=this.initial={keys,at:keys[0].at,text:JSON.stringify(keys)};
+    this.at=keys[0].at;
+    this.undo=[];
+    this.redo=[];
+  }
+  get keys(){return this.current.keys;}
+  get active(){return keyAt(this.keys,this.at);}
+  get dirty(){return this.initial.text!==this.current.text;}
+  get begin(){return this.keys[0].at;}
+  get end(){return this.keys.at(-1).at;}
+  seek(at){
+    if(!Number.isFinite(at)||Math.abs(at)>86400)invalid('时刻需在 ±86400 秒内。');
+    this.at=keyAt(this.keys,at)?.at??at;
+    this.group=null;
+  }
+  change(keys,at,group){
+    if(!keys.length)invalid('至少保留一个关键帧。');
+    if(keys.length>512)invalid('最多 512 个关键帧。');
+    if(!(Math.abs(at)<=86400)||keys.some(k=>!(Math.abs(k.at)<=86400)))invalid('时刻需在 ±86400 秒内。');
+    sorted(keys);
+    if(keys.some((k,i)=>i&&coincides(k.at,keys[i-1].at)))invalid('该时刻已有关键帧。');
+    const text=JSON.stringify(keys);
+    if(text===this.current.text)return;
+    if(utf8.encode(text).length>512*1024)invalid('序列过大，请拆分成多个镜头。');
+    if(!group||group!==this.group){
+      this.undo.push({...this.current,at:this.at});
+      let bytes=this.undo.reduce((n,s)=>n+s.text.length,0);
+      while(this.undo.length>64||bytes>4*1024*1024)bytes-=this.undo.shift().text.length;
+    }
+    this.group=group;
+    this.redo=[];
+    this.current={keys,text,at};
+    this.at=at;
+  }
+  travel(back=true){
+    const [from,to]=back?[this.undo,this.redo]:[this.redo,this.undo];
+    if(!from.length)return;
+    to.push({...this.current,at:this.at});
+    this.current=from.pop();
+    this.seek(this.current.at);
+  }
+  // A new light key inside an existing fade must keep the other animated
+  // channels at their sampled values. Leave untouched scene defaults sparse.
+  record(channel,patch,values,group,at=this.at){
+    const keys=[...this.keys],present=keyAt(keys,at),row={...present,at:present?.at??at};
+    let base=row[channel];
+    if(!base){
+      const fields=new Set(keys.flatMap(k=>Object.keys(k[channel]||{})));
+      base=channel==='camera3d'?cameraKey(values):
+        Object.fromEntries([...fields].map(k=>[k,values[k]]));
+      if(!keys.some(k=>k[channel])&&at>this.begin){
+        keys[0]={...keys[0],[channel]:{}};
+      }
+    }
+    row[channel]=copy({...base,...patch});
+    if(present)keys[keys.indexOf(present)]=row;else keys.push(row);
+    this.change(keys,row.at,group);
+  }
+  retime(at,ease){
+    if(!this.active)return;
+    const next={...this.active,at};
+    if(ease)next.ease=ease;
+    this.change(this.keys.map(k=>k===this.active?next:k),at);
+  }
+  remove(channel){
+    const next={...this.active};
+    delete next[channel];
+    const rows=this.keys.map(k=>k===this.active?next:k).filter(nonempty);
+    this.change(rows,this.at);
+  }
+  path(generated){
+    // Preserve non-camera channels and their outgoing interpolation at
+    // coincident keys. Replacing an entire path is one reversible edit.
+    const keys=this.keys.map(({camera3d,...rest})=>rest).filter(nonempty);
+    for(const key of generated){
+      const row=keyAt(keys,key.at);
+      if(row)row.camera3d=key.camera3d;
+      else keys.push(key);
+    }
+    this.change(keys,generated[0].at);
+  }
+}

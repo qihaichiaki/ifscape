@@ -12,7 +12,7 @@ from toolchain.workspace import locations
 from toolchain.build.identity import identify, fingerprint, verify_build
 from toolchain.projects.project import Project, Problem, VERSION, build, parse_object, read_object, projects
 from .document import CAMERAS, Document, require, valid_value
-from . import writeback, records, comparison, composition, lighting, resources
+from . import writeback, records, comparison, composition, lighting, resources, sequences
 from .scenes import SceneLibrary
 from toolchain.projects.validate import Check
 from toolchain.inspection.replay import validate_replay
@@ -31,6 +31,7 @@ READS = {
     "materials",
     "lighting",
     "resources.scan",
+    "sequence.read",
     "catalog",
     "plan",
     "scenes",
@@ -52,6 +53,7 @@ TRANSPORT = (
     "freeze",
     "preview.limit",
     "motion",
+    "sequence.sample",
     "interval",
     "seek",
     "mark",
@@ -75,6 +77,7 @@ OPERATIONS = (
     "compose",
     "scene.open",
     "resources.reload",
+    "sequence.save",
     "undo",
     "redo",
     "discard",
@@ -100,7 +103,19 @@ OPERATIONS = (
     "close",
 )
 SCHEMA = "ifscape.studio/1"
-AUTHORING = {"edit", "compose", "plan", "materials", "undo", "redo", "discard", "applyCamera", "save", "transaction"}
+AUTHORING = {
+    "edit",
+    "compose",
+    "plan",
+    "materials",
+    "undo",
+    "redo",
+    "discard",
+    "applyCamera",
+    "save",
+    "transaction",
+    "sequence.save",
+}
 
 
 def layout():
@@ -491,6 +506,8 @@ class Session:
                                     "base": self.revision, "op": "select", "args": {"id": ""}}}
             if op == "state":
                 return self.state(bool(a.get("full")))
+            if op == "sequence.read":
+                return sequences.read(self, a)
             if op == "resources.scan":
                 return resources.scan(self, a)
             if op == "scenes":
@@ -587,6 +604,11 @@ class Session:
                         "已有新修改，请刷新后再操作。", "stale_revision", current=self.revision)
             if op == "resources.reload":
                 return self.reload_resources(a)
+            if op == "sequence.save":
+                require(self.doc.three, "序列需要 3D 场景。", "wrong_scene")
+                return self.reload_resources({"replay": True}, sequences.Draft(self, a, actor))
+            if op == "sequence.sample":
+                a = sequences.sample(self, a)
             if op == "drive":
                 validate_replay(self.project, a, "drive")
                 require(len(a["steps"]) <= 250000 and all(item["op"] in ("key", "mouse", "pad", "advance", "clear")
@@ -597,7 +619,7 @@ class Session:
             if op in TRANSPORT:
                 require(not self.requests, "上一条播放操作还未完成。", "viewport_busy")
                 result = self.send_command(op, a)
-                if op not in ("capture", "pick", "preview.limit", "motion"):
+                if op not in ("capture", "pick", "preview.limit", "motion", "sequence.sample"):
                     self.revision += 1
                 return result
             if op == "close":
@@ -848,7 +870,7 @@ class Session:
             self.bundle.cleanup()
             self.bundle = None
 
-    def reload_resources(self, args):
+    def reload_resources(self, args, sequence=None):
         require(not self.requests, "请等当前播放操作完成。", "viewport_busy")
         require(not self.interval and not self.draft, "请先结束反馈回看。", "review_active")
         require(self.route == self.doc.scene, "请先回到编辑场景或打开现场源文件。", "wrong_scene")
@@ -856,7 +878,7 @@ class Session:
         # from receiving this command until all files have been verified.
         task = self.send_command("resources.reload", {})
         try:
-            pending = resources.Pending(self, args)
+            pending = resources.Pending(self, args, sequence)
             pending.build(self)
             self.pending_resources = pending
             self.requests[task["pending"]][0]["args"] = pending.command
@@ -869,7 +891,7 @@ class Session:
         require(self.args and time.monotonic() - self.last_browser < 5, "编辑器画面未连接。", "no_viewport")
         self.latest += 1
         task = {"id": self.latest, "op": op, "args": a}
-        if op == "motion":
+        if op in ("motion", "sequence.sample"):
             task["revision"] = self.revision
         flag = threading.Event()
         self.requests[self.latest] = (task, flag, {})
@@ -881,7 +903,7 @@ class Session:
         try:
             require(flag.wait(1200 if task["op"] == "compare.open" else 90), "等待画面处理超时。请检查页面。", "viewport_timeout")
             require(reply.get("ok"), reply.get("message", "执行失败。"), reply.get("code") or "viewport_error")
-            if task["op"] == "motion":
+            if task["op"] in ("motion", "sequence.sample"):
                 require(self.revision == task["revision"], "现场已变化，请重新取样。", "stale_revision")
                 return {"revision": self.revision, "stamp": self.stamp, "result": reply["result"]}
             return {**self.state(), "result": reply.get("result")}

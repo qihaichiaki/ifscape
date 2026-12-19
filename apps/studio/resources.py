@@ -126,12 +126,16 @@ def check_history(doc, removed):
 class Pending:
     """The existing player and document remain authoritative until the browser can boot this pack."""
 
-    def __init__(self, session, args):
+    def __init__(self, session, args, sequence=None):
         versions = self.versions = identify(session.project)
+        self.sequence = sequence
+        if sequence:
+            require(versions == session.versions, "工程已有外部改动，请先检查资源更新。", "source_conflict")
+            versions["resources"][sequence.file] = sequence.after
         plan = scan(session, {}, versions)
         self.target = plan["target"]
         self.revision = plan["revision"]
-        require(args.get("target") == self.target, "资源又有变动，请重新检查。", "stale_resources")
+        require(sequence or args.get("target") == self.target, "资源又有变动，请重新检查。", "stale_resources")
         require(self.target != session.stamp, "工程资源没有变化。", "unchanged_resources")
         if "blocked" in plan:
             error = plan["blocked"]
@@ -156,7 +160,12 @@ class Pending:
         removed = session.versions["resources"].keys() - versions["resources"].keys()
         for doc in [self.doc, *self.cache.values()]:
             check_history(doc, removed)
-        self.files = list(files(project, versions))
+        if sequence:
+            updated = {f["path"]: f for f in session.files}
+            updated[sequence.file] = {"path": sequence.file, "type": "json", "bytes": len(sequence.payload)}
+            self.files = [updated[k] for k in sorted(updated)]
+        else:
+            self.files = list(files(project, versions))
         self.catalog = composition.catalog(self.doc.docs[self.doc.scene], self.files) if self.doc.three else {}
         self.key = secrets.token_hex(16)
         self.command = {
@@ -168,6 +177,8 @@ class Pending:
             "replay": args.get("replay", False),
             "count": plan["total"],
         }
+        if sequence:
+            self.command["sequence"] = sequence.command
 
     def build(self, session):
         self.work = tempfile.TemporaryDirectory(prefix="studio-reload-", dir=scratch_dir(), ignore_cleanup_errors=True)
@@ -176,7 +187,8 @@ class Pending:
             locations.protect_generated(root)
             require(not root.is_relative_to(self.project.path), "临时目录不能设在当前工程中。", "protected_path")
             receipt = {}
-            stage(self.project, root, "web", dev=True, receipt=receipt)
+            source = self.sequence.stage(root) if self.sequence else None
+            stage(self.project, root, "web", dev=True, receipt=receipt, sequence=source)
             require(receipt["versions"] == self.versions, "打包期间资源有变动，请重新检查。", "stale_resources")
             self.binary = root / "bin"
             for name, digest in session.program.items():
@@ -189,8 +201,11 @@ class Pending:
 
     def accept(self, session, key):
         require(self.key == key and self.revision == session.revision, "候选包已过期。", "stale_resources")
-        require(identify(self.project) == self.versions, "试载期间源文件已变化，请重新检查。", "stale_resources")
-        recent = writeback.recent(self.project, self.target, session.folder)
+        if self.sequence:
+            recent = self.sequence.publish(session, self.target)
+        else:
+            require(identify(self.project) == self.versions, "试载期间源文件已变化，请重新检查。", "stale_resources")
+            recent = writeback.recent(self.project, self.target, session.folder)
         changed = self.doc is not session.doc
         previous = session.bundle
         session.bundle, session.pending_resources = self.work, None

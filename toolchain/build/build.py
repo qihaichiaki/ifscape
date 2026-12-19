@@ -216,7 +216,7 @@ def web_shell(project, release):
     return html_source.replace("@TITLE@", html.escape(project.game["title"]))
 
 
-def stage(project, build: Path, platform: str, *, dev=False, release=False, receipt=None):
+def stage(project, build: Path, platform: str, *, dev=False, release=False, receipt=None, sequence: Path | None = None):
     binary = build / "bin"
     check_output(binary)
     binary.mkdir(exist_ok=True)
@@ -229,7 +229,29 @@ def stage(project, build: Path, platform: str, *, dev=False, release=False, rece
     mapping = {"game.json":project.path/"game.json"}
     for root, prefix in [(project.path/"assets","assets"),(project.path/"scenes","scenes"),
                          (ROOT/"engine/shaders","engine/shaders")]:
-        mapping.update(sorted(resources(root, prefix)))
+        paths = resources(root, prefix)
+        if sequence is not None and prefix == "assets":
+            # Only Studio's isolated candidate can supply a single, unpublished sequence.
+            # Use the usual sort, hash ledger, glyph cache and Web packer for the preview.
+            if (
+                not dev
+                or platform != "web"
+                or release
+                or not sequence.name.endswith(".json")
+                or sequence.name.startswith(".")
+                or ":" in sequence.name
+                or "\\" in sequence.name
+                or sequence.resolve().parent != build.resolve() / ".sequence"
+                or locations.linked(sequence)
+            ):
+                raise ValueError("Invalid Studio sequence candidate")
+            paths = dict(paths)
+            name = "assets/sequences/" + sequence.name
+            if any(k != name and k.casefold() == name.casefold() for k in paths):
+                raise ValueError("Studio sequence path differs in case")
+            paths[name] = sequence
+            paths = paths.items()
+        mapping.update(sorted(paths))
     generated = {"engine/font.png", "engine/font.json"}
     if dev:
         generated.update({"engine/playtest.json", "engine/playtest/font.png", "engine/playtest/font.json"})

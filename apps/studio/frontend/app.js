@@ -10,6 +10,8 @@ import {resolveBindings,validateBindings,formatKey,editAction,flightHint} from '
 import {showShortcutPanel} from './shortcut-panel.js';
 import {showLighting} from './lighting.js';
 import {readMotion} from './motion-replay.js';
+import {readSequence} from './sequence-data.js';
+import {showSequence} from './sequence.js';
 import {showMotion} from './motion.js';
 import {showMaterials} from './materials.js';
 import {compose} from './composition.js';
@@ -185,6 +187,7 @@ class Workbench{
       const error=Error(this.player.failure);error.info={code:'preview_failed'};throw error;
     }
     if(op==='motion')return readMotion(this,args);
+    if(op==='sequence.sample')return readSequence(this,args);
     if(op==='capture'&&this.review.compare.active){
       this.player.flush();this.review.compare.b.flush();
     }
@@ -204,7 +207,8 @@ class Workbench{
     $('#scene').hidden=s.view.mode==='game';$('#game').hidden=s.view.mode==='scene';
     const observer=this.player.observer;
     if(s.dimension==='3d'){
-      $('#viewbar .dim-label').insertAdjacentHTML('beforebegin',btn('lighting','sun','试调镜头、光照和环境','镜头与光照','lighting'));
+      $('#viewbar .dim-label').insertAdjacentHTML('beforebegin',btn('lighting','sun','试调镜头、光照和环境','镜头与光照','lighting')+
+        btn('sequence','timeline','编辑镜头、光照与海面序列','序列','sequence-link'));
     }
     if(s.dimension==='3d'&&!$('#scene').hidden){
       const key=this.bindings.fly;
@@ -316,7 +320,7 @@ class Workbench{
     };
     if(this.state.dimension==='3d')menu.编辑.splice(3,0,['添加场景对象',act('catalog'),'plus'],
       ['原位复制',act('duplicate'),'duplicate','Ctrl+D'],['阵列…',act('array'),'layers','Ctrl+Shift+D'],
-      ['移除所选…',act('remove'),'trash','Delete'],null);
+      ['移除所选…',act('remove'),'trash','Delete'],null,['镜头序列…',act('sequence'),'timeline'],null);
     this.pop(menu[name],a);
   }
   async settings(){
@@ -433,6 +437,7 @@ class Workbench{
     else if(action==='lighting')await showLighting(this,{tab:j>=0?key:''});
     else if(action==='materials')await showMaterials(this);
     else if(action==='motion')await showMotion(this);
+    else if(action==='sequence')await showSequence(this);
     else if(action==='only')this.select(s.selection);
     else if(action==='view')this.op('view',{mode:key});
     else if(action==='space')this.op('view',{space:s.view.space==='local'?'world':'local'});
@@ -481,6 +486,7 @@ class Workbench{
     else if(action==='catalog')this.panels.catalog.open();
     else if(action==='asset'){
       if(s.scenes.includes(key))await this.scenes.picker(key);
+      else if(s.dimension==='3d'&&/^assets\/sequences\/[^/]+\.json$/.test(key))await showSequence(this,key);
       else this.panels.preview(key);
     }
     else if(action==='assetSearch'){$('#modal').close();this.panels.tree.asset(key);}

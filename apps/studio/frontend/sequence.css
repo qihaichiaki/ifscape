@@ -1,0 +1,61 @@
+#viewbar .sequence-link{color:#a0dbc9}
+@container (max-width:840px){#viewbar .sequence-link{font-size:0;gap:0;padding-inline:3px}}
+@container (max-width:655px){#viewbar .sequence-link{display:none}}
+
+.sequence-desk aside{min-width:0}
+.sequence-time{background:#151a20;min-width:0}
+#seqTracks{display:block;width:100%;height:85px;touch-action:none;outline:none;cursor:crosshair}
+#seqTracks:focus-visible{box-shadow:inset 0 0 0 1px #71bcba}
+.seq-bar,.seq-line,.seq-confirm,.seq-vec,.seq-bar label,.seq-line label{display:flex;align-items:center;gap:6px}
+.seq-bar{gap:5px;background:var(--panel2);padding:5px 10px;border-block:1px solid var(--line);color:var(--muted)}
+.seq-bar button{height:25px;padding:0 5px;white-space:nowrap}
+.seq-bar #trialPlay,.seq-bar #seqStamp,.seq-head svg,#seqMarker{color:var(--mint)}
+.seq-bar #seqStamp,.seq-bar #seqAppend,.seq-template button,#seqGenerate{
+  border-color:#3f4952;background:#313940
+}
+.seq-bar #seqStamp:enabled{background:#21413e;border-color:#38655d}
+.seq-bar #seqStamp:hover:enabled,.seq-bar #seqAppend:hover,.seq-template button:hover,#seqGenerate:hover{background:#405257}
+#seqAt{width:80px;height:24px}
+#seqEnd{margin-right:8px;white-space:nowrap}
+.seq-head,.seq-key{padding:7px 12px;background:#22282f;border-bottom:1px solid var(--line)}
+.seq-head{background:var(--panel2);padding-block:9px}
+.seq-line{min-width:0;color:var(--muted);white-space:nowrap}
+.seq-line+.seq-line{margin-top:6px}
+.seq-line input:not([type=checkbox]),.seq-line select{flex:1;min-width:0;width:0}
+.seq-head #seqBasis{flex:none;width:89px;padding-inline:4px}
+.seq-key .seq-line label{width:34%}
+.seq-key .seq-line select{padding-inline:3px}
+#seqRemove,#seqNew{padding-inline:5px}
+#seqRemove:enabled{color:#ffbaa0}
+.seq-template{margin-block:6px 10px}
+.seq-template button{flex:1}
+.seq-vec{margin:5px 0}
+.seq-vec>span{width:30px;color:var(--muted);white-space:nowrap}
+.seq-vec label{flex:1;min-width:0}
+.seq-vec label input{width:100%;min-width:0}
+.sequence-desk .lighting-fields h3{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.sequence-desk .lighting-fields h3 span{font-size:11px;color:var(--muted);font-weight:400;margin-left:auto}
+#seqAim{height:23px;padding:0 7px;border-color:#49545e;font-weight:400}
+#seqAim[aria-pressed=true]{background:#23473e;color:var(--mint)}
+#seqPlot{width:100%;height:116px;display:block;border-radius:3px;background:#161b20;cursor:crosshair}
+#seqPathPanel,#seqScript{border-top:1px solid var(--hair);margin-top:9px}
+#seqPathPanel summary,#seqScript summary{padding:7px 0;color:#d5dfeb;cursor:pointer}
+#seqPath,#seqGenerate{width:100%;margin:4px 0 7px}
+#seqPathPanel .seq-line label{flex:1;min-width:0}
+#seqScript textarea,.sequence-desk .lighting-fields>textarea{width:100%;background:#12171e;color:#92e0d7;resize:vertical;user-select:text;font:12px/1.5 var(--mono)}
+.seq-confirm{background:#3b3026;color:#ffd095;padding:8px 14px}
+#seqDiscard{color:#ffb48e}
+@container (max-width:600px){
+  .seq-bar{gap:3px;padding-inline:4px}
+  .seq-bar label,#seqEnd{display:none}
+}
+@container (max-width:410px){
+  .seq-bar{flex-wrap:wrap}
+  #seqAt{width:65px}
+  .seq-bar button{padding-inline:3px}
+}
+@media (max-width:750px),(max-height:610px){
+  .sequence-desk .lighting-info{display:none}
+  .seq-head,.seq-key{padding-block:5px}
+  #seqTracks{height:74px}
+}

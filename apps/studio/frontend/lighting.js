@@ -15,7 +15,7 @@ const presets=[
 ];
 // The slider covers a useful working range. Its numeric partner also
 // accepts more extreme values, checked by the regular scene decoder.
-const tabs=[
+export const lightingTabs=[
   ['sun','日光','environment',[
     '日月', ['azimuth','方位 °',-180,180,1],['elevation','高度 °',-90,90,1],
     ['intensity','强度',0,8],['sunSize','日月大小',.1,6],['sun','光源色'],['ambient','环境色'],
@@ -56,11 +56,11 @@ const tabs=[
   ]]
 ];
 const towards=(a,h)=>round([Math.cos(rad(h))*Math.sin(rad(a)),Math.sin(rad(h)),Math.cos(rad(h))*Math.cos(rad(a))]);
-const angles=v=>({azimuth:num(deg(Math.atan2(v[0],v[2]))),elevation:num(deg(Math.asin(unit(v)[1])))});
+export const angles=v=>({azimuth:num(deg(Math.atan2(v[0],v[2]))),elevation:num(deg(Math.asin(unit(v)[1])))});
 
 export const showLighting=(app,options)=>showTrial(app,Lighting,options);
 
-class Lighting extends Trial{
+export class Lighting extends Trial{
   title='镜头与光照';
   beforeName='原光照';
   aimHint='Alt 拖动日月';
@@ -76,7 +76,7 @@ class Lighting extends Trial{
     this.files=new Map(this.s.assets.map(a=>[a.path,a]));
     this.header='<div class="lighting-budget" hidden></div>';
     this.sun=this.startSun=angles(environment.direction);
-    this.tabs=tabs.filter(([, ,key])=>this.original[key]);
+    this.tabs=lightingTabs.filter(([, ,key])=>this.original[key]);
     this.tab=this.tabs.some(t=>t[0]===tab)?tab:this.original.light?'light':this.original.probe?'probe':'sun';
   }
   reset(){
@@ -164,7 +164,7 @@ class Lighting extends Trial{
     const file=$('[data-key="cookie"],[data-key="map"],[data-key="ibl"]',this.panel);
     if(file)file.insertAdjacentHTML('afterend','<div class="lighting-map"></div>');
     if(tab==='probe')this.panel.insertAdjacentHTML('beforeend','<p class="hint" id="probeExtent"></p>');
-    this.mirror.mount(tab==='ibl');
+    this.mirror.mount(tab==='ibl'&&this.editPlane!==false);
     this.panel.scrollTop=0;
     this.refresh();
   }
