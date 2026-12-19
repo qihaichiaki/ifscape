@@ -79,7 +79,7 @@ def fixture(folder):
     shutil.copyfile(ROOT / "tests/fixtures/media/pair.ogg", assets / "air.ogg")
     for name in ["stone1", "stone2", "stone3", "grate1", "grate2", "glass", "drums", "spare"]:
         with wave.open(str(assets / (name + ".wav")), "wb") as stream:
-            stream.setparams((1, 2, 16000, 0, "NONE", "NONE"))
+            stream.setparams((1, 2, 22050 if name == "glass" else 16000, 0, "NONE", "NONE"))
             stream.writeframes(struct.pack("<h", 8192) * (8 * 16000 if name == "drums" else 1200))
     (assets / "scripts/main.lua").write_text(GAME, encoding="utf8")
     write_json(folder / FILE, BANK)
@@ -89,6 +89,7 @@ def fixture(folder):
     summary = result["soundBanks"][0]
     meta = summary["media"]
     require(len(meta) == 8 and meta["assets/air.ogg"]["paged"] and
+            meta["assets/glass.wav"]["webBufferBytes"] == 2613*8 and
             meta["assets/drums.wav"]["webBufferBytes"] == 16000*8*8 and
             summary["scenes"]["hall"]["prepareBytes"] == 16000*8*8 + meta["assets/air.ogg"]["webBufferBytes"] and
             summary["events"]["step"]["surfaces"] == {"grate": 2}, summary)
@@ -144,6 +145,9 @@ def test_player(project, platform, binary, folder):
     require(commands == ["prepare", "prepare", "loop", "loop", "loop", "loop", "loop",
                          "stopLoop", "stopLoop", "loop", "stopLoop"], commands)
     state = report["final"]["state"]["bank"]
+    # 5 short 16 kHz effects, a fractional 22.05 kHz resample and 2 page caches.
+    audio = report["final"]["audio"]
+    require(audio["decodedBytes"] == (5*3600 + 2613)*8 + 2*65536, audio)
     require(state["scene"] == "" and state["played"] == 9 and state["fallbacks"] == 6 and
             state["skipped"] == {"distance": 1, "muted": 1, "cooldown": 2, "capacity": 0}, state)
     context = native(binary / (project.id + ".exe")) if platform == "windows" else browser(binary)

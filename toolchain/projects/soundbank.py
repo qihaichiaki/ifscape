@@ -80,7 +80,8 @@ def _inspect(file: Path):
         channels, rate, frames, paged = (_vorbis if vorbis else _wave)(stream, size)
     result = {"bytes": size, "channels": channels, "rate": rate, "paged": paged}
     if frames is not None:
-        output = frames if paged else (frames*48000 + rate//2) // rate
+        # The 48 kHz WAV path also emits the last fractional source interval.
+        output = frames if paged else (frames*48000 + rate - 1) // rate
         if not 1 <= output <= 16 * MIB:
             raise ValueError("empty audio or clip exceeds 16,777,216 frames")
         result.update(seconds=round(frames / rate, 6), webBufferBytes=8 * output)
