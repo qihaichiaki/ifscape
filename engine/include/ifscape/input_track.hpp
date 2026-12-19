@@ -7,9 +7,11 @@ namespace ifscape {
 // hardware input stays available for pause, skip and player takeover.
 class InputTrack {
 public:
-    // Accepts an array or a recording with a "steps" array. One tap lasts
-    // two ticks. Edges are applied immediately before the next simulated tick.
+    // Accepts an array or a recording with "steps" and optional "initial"
+    // controls. The latter establish held states without first-frame edges.
+    // One tap lasts two ticks. Edges are applied just before the next tick.
     explicit InputTrack(const Json& recording);
+    static size_t commandCount(const Json& recording);
     // Seek within the input only. It does not rewind or advance the world.
     void seek(uint32_t frame);
     bool step(); // false after the final tick, with a neutral controller
@@ -18,6 +20,9 @@ public:
     uint32_t duration() const { return duration_; }
     size_t size() const { return count_; }
     Json snapshot() const;
+    // Return a standalone input recording for ticks (begin, end]. It
+    // contains no unrelated metadata or events outside the selected span.
+    Json slice(uint32_t begin,uint32_t end) const;
 private:
     struct Change { uint32_t frame; Json event; };
     std::vector<Change> changes_;

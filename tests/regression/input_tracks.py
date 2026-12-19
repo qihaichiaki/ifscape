@@ -19,7 +19,9 @@ def booth(path):
            dict(op="mouse",button="LEFT",down=True,x=2,y=73),dict(op="mouse",x=11,y=75,wheel=-1.25),
            dict(op="tap",key="E"),dict(op="advance",frames=6),
            dict(op="clear"),dict(op="advance",frames=2)]
-    write_json(path/"assets/lead.json",dict(steps=steps))
+    initial=[dict(op="key",key="H",down=True),dict(op="mouse",x=1,y=71),
+             dict(op="pad",player=2,rt=1),dict(op="pad",player=2,rt=.5)]
+    write_json(path/"assets/lead.json",dict(initial=initial,steps=steps))
     script.write_text("""return {
     start=function(c)
         c.state.duration=c.inputTrack("lead",c.readJson("assets/lead.json"))
@@ -39,10 +41,13 @@ def booth(path):
         s.stopped=f.cancelled
         s.ended=f.ended
         if f.frame==1 then
+            s.prepared=f.held.H and f.held["PAD2:RT"] and not f.pressed.H and not f.pressed["PAD2:RT"] and f.delta[1]==10
             s.delta=f.drag.LEFT[1]
             s.stick=f.gamepads["1"].left[1]
             s.wheel=f.wheel
         elseif f.ended then
+            local z=c.playInput("lead",0)
+            s.primed=z.held.H and z.held["PAD2:RT"] and not z.pressed.H and z.mouse[1]==1 and z.delta[1]==0
             local a=c.playInput("lead",1)
             s.restart=a.pressed.E and a.held["PAD:B"] and a.held["MOUSE:LEFT"]
         end
@@ -52,14 +57,14 @@ def booth(path):
     def sample(frames,**expected):
         replay.append(dict(op="advance",frames=frames))
         replay.extend(dict(op="assert",path="/state/"+key,eq=value) for key,value in expected.items())
-    sample(1,step=1,duration=10,move=True,held=False,down=True,player=False,echo=True,delta=9,wheel=-1.25)
+    sample(1,step=1,duration=10,move=True,held=False,down=True,player=False,echo=True,delta=9,wheel=-1.25,prepared=True)
     replay.append(dict(op="assert",path="/state/stick",near=.33,tolerance=.001))
     replay.append(dict(op="key",key="S",down=True))
     sample(1,down=False,up=True,player=True,echo=False,held=False)
     sample(6,step=8,length=8,move=True,up=False)
     sample(1,step=9,length=8,move=False,stopped=True)
     sample(1,step=10,stopped=False,ended=False)
-    sample(1,step=10,restart=True,ended=True)
+    sample(1,step=10,restart=True,ended=True,primed=True)
     sample(1,step=2,up=True,echo=False,player=True)
     write_json(path/"tests/duet.json",dict(steps=replay))
 

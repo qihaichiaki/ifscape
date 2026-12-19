@@ -1,5 +1,8 @@
 #include "runtime/runtime.hpp"
 #include "runtime/gamepads.hpp"
+#ifdef IFSCAPE_DEV
+#include <ifscape/input_track.hpp>
+#endif
 #ifndef IFSCAPE_RELEASE
 #include "replay/paced_replay.hpp"
 #endif
@@ -172,6 +175,13 @@ EMSCRIPTEN_KEEPALIVE const char* ifscape_control(const char* command) {
         // intermediate ticks. Only its test mount may defer the game draw.
         const bool deferPreview=testing && op.value("deferPreview",false);
         if (testing && op.value("op","")=="observe") return runtime->observe(op);
+        if (testing && op.value("op","")=="primeInput") {
+            if (!runtime->active() || runtime->context().frame)
+                throw std::invalid_argument("prime input only on a fresh test scene");
+            const InputTrack preview(op.at("recording"));
+            runtime->context().input=preview.input();
+            return Json{{"ok",true}};
+        }
         if (testing && op.value("op","")=="replayTo") {
             auto result=runtime->replay(op.at("script"),{},op.value("mounted",false)
                    ? Runtime::ReplayMedia::mounted : Runtime::ReplayMedia::fresh);

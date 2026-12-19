@@ -231,8 +231,9 @@ def stage(project, build: Path, platform: str, *, dev=False, release=False, rece
                          (ROOT/"engine/shaders","engine/shaders")]:
         paths = resources(root, prefix)
         if sequence is not None and prefix == "assets":
-            # Only Studio's isolated candidate can supply a single, unpublished sequence.
+            # Only Studio's isolated candidate can supply one unpublished track.
             # Use the usual sort, hash ledger, glyph cache and Web packer for the preview.
+            folder = {".sequence": "sequences", ".input": "inputs"}.get(sequence.parent.name)
             if (
                 not dev
                 or platform != "web"
@@ -241,14 +242,15 @@ def stage(project, build: Path, platform: str, *, dev=False, release=False, rece
                 or sequence.name.startswith(".")
                 or ":" in sequence.name
                 or "\\" in sequence.name
-                or sequence.resolve().parent != build.resolve() / ".sequence"
+                or not folder
+                or sequence.resolve().parent != build.resolve() / sequence.parent.name
                 or locations.linked(sequence)
             ):
-                raise ValueError("Invalid Studio sequence candidate")
+                raise ValueError("Invalid Studio track candidate")
             paths = dict(paths)
-            name = "assets/sequences/" + sequence.name
+            name = f"assets/{folder}/" + sequence.name
             if any(k != name and k.casefold() == name.casefold() for k in paths):
-                raise ValueError("Studio sequence path differs in case")
+                raise ValueError("Studio track path differs in case")
             paths[name] = sequence
             paths = paths.items()
         mapping.update(sorted(paths))

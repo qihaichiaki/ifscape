@@ -1,7 +1,7 @@
 // Re-simulate the original inputs on a separate testing mount. The game
 // canvas, controller state, unsaved edits and F8 cursor remain untouched.
-import {api,clamp,errorLabel} from './ui.js';
-import {openFrame,waitForPlayer} from './player.js';
+import {clamp,errorLabel} from './ui.js';
+import {trialPlayer} from './trial-player.js';
 import {prefix,segment} from './timeline.js';
 import {hz,measure,requireKeys,motionError,motionSession,inspectMotion,sample,windowLimit} from './motion-data.js';
 
@@ -78,26 +78,12 @@ class Replay{
       motionError('工作区或现场时刻已变化，请重新取样。','stale_revision');
   }
   async mount(){
-    const s=this.state;
-    const result=await api('ui',{v:1,op:'motion.source',session:s.session,copy:s.copy,base:s.revision,args:{stamp:s.stamp}});
-    this.check();
-    this.frame=openFrame('动作回放',s.stamp,'game/');
-    this.abort=()=>this.close();
-    this.signal?.addEventListener('abort',this.abort,{once:true});
-    this.endpoint=await waitForPlayer(this.frame);
-    this.check();
-    if(!this.endpoint)motionError('无法载入独立回放。','preview_failed');
-    this.canvas=this.frame.contentDocument.querySelector('#canvas');
-    if(s.dirty||s.document.saved.length||Object.keys(result.files).length){
-      const patch=this.endpoint.patchFiles({...result.files,...s.document.files},'reloadData');
-      if(!patch.ok||!patch.reload?.accepted)
-        motionError(patch.errors?.join(' ')||'无法载入当前草稿。','preview_failed');
-    }
+    this.mountPlayer=await trialPlayer(this.app,this.state,'动作回放',()=>this.check(),this.signal);
+    this.endpoint=this.mountPlayer.endpoint;
+    this.canvas=this.mountPlayer.canvas;
   }
   close(){
-    if(this.abort)this.signal?.removeEventListener('abort',this.abort);
-    try{this.endpoint?.stop();}catch(e){this.app.log(errorLabel(e),true);}
-    this.frame?.remove();this.endpoint=null;
+    this.mountPlayer?.close();this.endpoint=null;
   }
   seek(tick){
     if(this.cursor===tick)return;

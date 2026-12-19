@@ -9,11 +9,7 @@ const names={point:'点选',arrow:'箭头',rect:'框选'};
 const selection={explicit:'明确点选',arrow:'箭头落点',coverage:'覆盖最多',region:'区域相交最多',manual:'手工指定',screen:'仅屏幕坐标'};
 const artifact={open:'待修改',proposed:'待复验',accepted:'已接受',changes:'继续调整'};
 const isTick=(t,n)=>Number.isInteger(t)&&t>=0&&t<=n;
-const inputName=e=>e.op==='key'?e.key+(e.down?' 按下':' 松开'):e.op==='clear'?'清除输入':
-  e.op==='pad'?'手柄 '+(e.player??1)+' · '+(e.connected===false?'已断开':
-    [e.buttons?.join('+'),e.left&&'左 '+e.left.map(num).join(','),e.right&&'右 '+e.right.map(num).join(','),
-     e.lt&&'LT '+num(e.lt),e.rt&&'RT '+num(e.rt)].filter(Boolean).join(' ')||'回中'):
-  e.op==='mouse'?(e.button?e.button+(e.down?' 按下':' 松开'):e.wheel?'滚轮':'指针移动'):e.op;
+import {inputName} from './controller-data.js';
 
 export class Review{
   constructor(app){
@@ -435,7 +431,7 @@ export class Review{
     const entries=this.inputs.filter(e=>e.op!=='mouse'||e.button||e.wheel);
     const around=entries.filter(e=>e.tick>=this.iv.start&&e.tick<=this.iv.end);
     const rows=(entries.length>800?around:entries).slice(0,800);
-    this.app.modal('输入事件 · 原始顺序',`<p class="hint">同一累计步内按输入序号排序。指针移动保留在完整录制中。</p><div class="input-log">${rows.map(e=>`<div><button data-time="${e.tick}"><code>${e.tick}</code>　${esc(inputName(e))}</button><small class="muted push">#${e.index}</small> <button title="设为区间事件" data-add="${e.index}">标记</button></div>`).join('')||'<p>当前区间没有键鼠边缘事件。</p>'}</div>`);
+    this.app.modal('输入事件 · 原始顺序',`<div class="bar"><p class="hint">同一累计步按录制顺序排列，移动保留在记录里。</p><button class="primary push" data-action="controller">提取输入轨道</button></div><div class="input-log">${rows.map(e=>`<div><button data-time="${e.tick}"><code>${e.tick}</code>　${esc(inputName(e))}</button><small class="muted push">#${e.index}</small> <button title="设为区间事件" data-add="${e.index}">标记</button></div>`).join('')||'<p>当前区间没有输入事件。</p>'}</div>`);
     $('.input-log').onclick=e=>{
       const b=e.target.closest('button');if(!b)return;
       $('#modal').close();

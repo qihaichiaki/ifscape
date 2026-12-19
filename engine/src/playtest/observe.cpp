@@ -2,6 +2,7 @@
 #include "playtest/motion.hpp"
 #include "playtest/sequence.hpp"
 #include "scene/components.hpp"
+#include <ifscape/input_track.hpp>
 #include <algorithm>
 #include <cmath>
 #include <set>
@@ -9,6 +10,40 @@
 
 namespace ifscape {
 namespace {
+// Parse with the same controller used by Lua and C++. Only its private
+// state advances. A query never applies these events to the active scene.
+Json sampleInput(const Json& query) {
+    InputTrack track(query.at("recording"));
+    auto tick = [&](const Json& value) {
+        if (!value.is_number_integer() || value < 0 || value > track.duration())
+            throw std::invalid_argument("input tick out of range");
+        return value.get<uint32_t>();
+    };
+    Json result = {{"duration", track.duration()}, {"commands", track.size()}};
+    if (query.contains("start") || query.contains("end")) {
+        const auto start = query.contains("start") ? tick(query.at("start")) : 0u;
+        const auto end = query.contains("end") ? tick(query.at("end")) : track.duration();
+        result["recording"] = track.slice(start, end);
+    }
+    if (query.contains("times")) {
+        const auto& times = query.at("times");
+        if (!times.is_array() || times.size() > 64)
+            throw std::invalid_argument("expected up to 64 input ticks");
+        auto& rows = result["samples"] = Json::array();
+        size_t bytes = 0;
+        for (const auto& at : times) {
+            const auto frame = tick(at);
+            if (frame < track.frame()) throw std::invalid_argument("input ticks must be sorted");
+            track.seek(frame);
+            auto row = track.snapshot();
+            bytes += row.dump().size();
+            if (bytes > 1024 * 1024) throw std::invalid_argument("input sample too large");
+            rows.push_back(std::move(row));
+        }
+    }
+    return result;
+}
+
 // Merge a partial component on top of the running scene's values. Only
 // serialize the component(s) being edited, never the full level per drag.
 void patchComponent(Json& values, const Json& changes) {
@@ -86,6 +121,10 @@ Json Runtime::observe(const Json& request) {
     if (!live_ || !live_->graphics) throw std::runtime_error("observer needs an active renderer");
     const auto& c=context();
     Json result = {{"ok", true}, {"frame", c.frame}, {"generation", generation_}};
+    if (request.contains("inputTrack")) {
+        result["inputTrack"] = sampleInput(request.at("inputTrack"));
+        return result;
+    }
     const bool isolated = request.value("isolated", false);
     const bool sequence = request.contains("sequence");
     if (sequence && (isolated || request.contains("motion")))

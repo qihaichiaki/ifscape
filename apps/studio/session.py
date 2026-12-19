@@ -13,6 +13,7 @@ from toolchain.build.identity import identify, fingerprint, verify_build
 from toolchain.projects.project import Project, Problem, VERSION, build, parse_object, read_object, projects
 from .document import CAMERAS, Document, require, valid_value
 from . import writeback, records, comparison, composition, lighting, resources, sequences, collision
+from . import inputs
 from .scenes import SceneLibrary
 from toolchain.projects.validate import Check
 from toolchain.inspection.replay import validate_replay
@@ -33,6 +34,7 @@ READS = {
     "colliders",
     "resources.scan",
     "sequence.read",
+    "input.read",
     "catalog",
     "plan",
     "scenes",
@@ -44,7 +46,7 @@ READS = {
 }
 # Samples require a connected, revision-matched frame but do not advance
 # the revision or need another copy of the entire scene in their reply.
-SAMPLES = ("motion", "focus", "sequence.sample")
+SAMPLES = ("motion", "focus", "sequence.sample", "input.sample", "input.extract")
 TRANSPORT = (
     "play",
     "pause",
@@ -81,6 +83,7 @@ OPERATIONS = (
     "scene.open",
     "resources.reload",
     "sequence.save",
+    "input.save",
     "undo",
     "redo",
     "discard",
@@ -118,6 +121,7 @@ AUTHORING = {
     "save",
     "transaction",
     "sequence.save",
+    "input.save",
 }
 
 
@@ -511,6 +515,8 @@ class Session:
                 return self.state(bool(a.get("full")))
             if op == "sequence.read":
                 return sequences.read(self, a)
+            if op == "input.read":
+                return inputs.read(self, a)
             if op == "resources.scan":
                 return resources.scan(self, a)
             if op == "scenes":
@@ -600,7 +606,7 @@ class Session:
                 return read_shortcuts(self.shortcut_file)[0]
             if op == "preview.get":
                 return read_preview(self.preview_file)[0]
-            if actor == "ui" and op == "motion.source":
+            if actor == "ui" and op == "trial.source":
                 require(
                     data.get("base") == self.revision and a.get("stamp") == self.stamp,
                     "现场已变化，请重新取样。",
@@ -620,7 +626,11 @@ class Session:
                 return self.reload_resources(a)
             if op == "sequence.save":
                 require(self.doc.three, "序列需要 3D 场景。", "wrong_scene")
-                return self.reload_resources({"replay": True}, sequences.Draft(self, a, actor))
+                return self.reload_resources({"replay": True}, sequences.draft(self, a, actor))
+            if op == "input.save":
+                return self.reload_resources({"replay": True}, inputs.draft(self, a, actor))
+            if op in ("input.sample", "input.extract"):
+                a = inputs.prepare(self, a, extract=op == "input.extract")
             if op in ("sequence.sample", "focus"):
                 a = sequences.sample(self, a)
             if op == "drive":
@@ -884,7 +894,7 @@ class Session:
             self.bundle.cleanup()
             self.bundle = None
 
-    def reload_resources(self, args, sequence=None):
+    def reload_resources(self, args, candidate=None):
         require(not self.requests, "请等当前播放操作完成。", "viewport_busy")
         require(not self.interval and not self.draft, "请先结束反馈回看。", "review_active")
         require(self.route == self.doc.scene, "请先回到编辑场景或打开现场源文件。", "wrong_scene")
@@ -892,7 +902,7 @@ class Session:
         # from receiving this command until all files have been verified.
         task = self.send_command("resources.reload", {})
         try:
-            pending = resources.Pending(self, args, sequence)
+            pending = resources.Pending(self, args, candidate)
             pending.build(self)
             self.pending_resources = pending
             self.requests[task["pending"]][0]["args"] = pending.command

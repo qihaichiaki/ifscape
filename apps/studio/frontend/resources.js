@@ -3,6 +3,7 @@
 import {$,api,btn,esc,errorLabel} from './ui.js';
 import {openFrame,waitForPlayer} from './player.js';
 import {sample,initial,checkFrame} from './sequence-data.js';
+import {sampleInput} from './controller-data.js';
 
 function ready(app,sequence){
   const observer=app.player.observer;
@@ -79,13 +80,18 @@ export async function reviewResources(app){
 export async function reloadResources(app,args){
   const p=app.player,s=app.state;
   if(s.revision!==args.revision||s.editorScene!==args.scene)throw Error('工程已变动，请重新检查。');
-  const {sequence}=args;
-  ready(app,sequence);
-  if(sequence){
-    checkFrame(app,sequence.expected);
+  const {sequence,input}=args,track=sequence||input;
+  ready(app,track);
+  if(track){
+    checkFrame(app,track.expected);
     if(p.failure||s.content!==p.content)throw Error('请确认当前草稿可以预览。');
-    if(sequence.previous)sample(p.api,{...initial(app),keys:sequence.previous});
-    sample(p.api,{...initial(app),keys:sequence.keys});
+    if(input){
+      if(input.previous)sampleInput(p.api,input.previous);
+      sampleInput(p.api,input.recording);
+    }else{
+      if(sequence.previous)sample(p.api,{...initial(app),keys:sequence.previous});
+      sample(p.api,{...initial(app),keys:sequence.keys});
+    }
   }
   if(p.observer.flying||p.observer.draft)throw Error('请先完成当前镜头移动。');
   app.scenes.pause();
@@ -108,9 +114,10 @@ export async function reloadResources(app,args){
     if(!reply.ok||!reply.final||reply.audioOverflow)throw Error(reply.errors?.join('\n')||'更新后的试玩未通过。');
     const reached=reply.final.frame+(reply.sessionTicks?.at(-1)??0);
     if(reached!==clip.recordedTicks)throw Error('只重播到第 '+reached+' 步。请取消重播后重新试载。');
-    if(sequence){
+    if(track){
       if(reply.final.scene!==args.scene)throw Error('更新后重播切换了场景，请回到开局再保存。');
-      sample(endpoint,{...initial(app),keys:sequence.keys},true);
+      if(input)sampleInput(endpoint,input.recording);
+      else sample(endpoint,{...initial(app),keys:sequence.keys},true);
     }
     const accepted=await api('ui',{v:1,session:s.session,copy:s.copy,base:s.revision,
       op:'resources.accept',args:{key:args.key}});
@@ -118,7 +125,7 @@ export async function reloadResources(app,args){
     const message='已更新 '+args.count+' 个文件 · '+p.last.scene+' · 第 '+p.ticks+' 步';
     app.toast(message);app.log(message);
     return {files:args.count,ticks:p.ticks,scene:p.last.scene,replayed:clip===lastClip,
-      ...(sequence?{file:sequence.file,source:sequence.source}:{})};
+      ...(track?{file:track.file,source:track.source}:{})};
   }catch(error){
     if(!(error instanceof Error))error=Error(String(error));
     error.info??={code:'resource_preview_failed'};

@@ -16,6 +16,9 @@ import {showMotion} from './motion.js';
 import {showMaterials} from './materials.js';
 import {showCollision} from './collision.js';
 import {readFocus} from './focus-data.js';
+import {extractInput} from './controller-data.js';
+import {readController} from './controller-preview.js';
+import {showController} from './controller.js';
 import {compose} from './composition.js';
 import {Scenes} from './scenes.js';
 import {reviewResources,reloadResources} from './resources.js';
@@ -190,6 +193,8 @@ class Workbench{
     }
     if(op==='motion')return readMotion(this,args);
     if(op==='focus')return readFocus(this,args);
+    if(op==='input.extract')return extractInput(this,args);
+    if(op==='input.sample')return readController(this,args);
     if(op==='sequence.sample')return readSequence(this,args);
     if(op==='capture'&&this.review.compare.active){
       this.player.flush();this.review.compare.b.flush();
@@ -324,6 +329,7 @@ class Workbench{
     if(this.state.dimension==='3d')menu.编辑.splice(3,0,['添加场景对象',act('catalog'),'plus'],
       ['原位复制',act('duplicate'),'duplicate','Ctrl+D'],['阵列…',act('array'),'layers','Ctrl+Shift+D'],
       ['移除所选…',act('remove'),'trash','Delete'],null,['镜头序列…',act('sequence'),'timeline'],null);
+    menu.运行.push(['输入轨道…',act('controller'),'timeline']);
     this.pop(menu[name],a);
   }
   async settings(){
@@ -444,6 +450,7 @@ class Workbench{
       mode:s.view.mode==='game'?'scene':s.view.mode});
     else if(action==='motion')await showMotion(this);
     else if(action==='sequence')await showSequence(this);
+    else if(action==='controller')await showController(this);
     else if(action==='only')this.select(s.selection);
     else if(action==='view')this.op('view',{mode:key});
     else if(action==='space')this.op('view',{space:s.view.space==='local'?'world':'local'});
@@ -492,6 +499,7 @@ class Workbench{
     else if(action==='catalog')this.panels.catalog.open();
     else if(action==='asset'){
       if(s.scenes.includes(key))await this.scenes.picker(key);
+      else if(/^assets\/inputs\/[^/]+\.json$/.test(key))await showController(this,key);
       else if(s.dimension==='3d'&&/^assets\/sequences\/[^/]+\.json$/.test(key))await showSequence(this,key);
       else this.panels.preview(key);
     }

@@ -725,8 +725,7 @@ struct Script::Impl {
             check(!name.empty() && name.size()<=256,"expected an input track name of 1..256 bytes");
             const auto data=json(2);
             const auto found=tracks.find(name);
-            const auto count=inputSteps-(found==tracks.end()?0:found->second.size())+
-                             (data.is_object()?data.at("steps"):data).size();
+            const auto count=inputSteps-(found==tracks.end()?0:found->second.size())+InputTrack::commandCount(data);
             check(count<=8192,"Lua input tracks exceed 8192 steps");
             auto stored=tracks.insert_or_assign(name,InputTrack(data));
             inputSteps=count;

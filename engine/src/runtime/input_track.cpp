@@ -30,17 +30,26 @@ void applyChange(Input& input,const Json& step) {
 }
 } // namespace
 
-InputTrack::InputTrack(const Json& recording) {
+size_t InputTrack::commandCount(const Json& recording) {
     const auto& steps=recording.is_object()?recording.at("steps"):recording;
-    if (!steps.is_array() || steps.empty() || steps.size()>120000)
+    const auto* initial=recording.contains("initial")?&recording.at("initial"):nullptr;
+    if (!steps.is_array() || steps.empty() || (initial && !initial->is_array()))
+        throw std::invalid_argument("expected non-empty steps and optional initial controls");
+    return steps.size()+(initial?initial->size():0);
+}
+
+InputTrack::InputTrack(const Json& recording) {
+    if (commandCount(recording)>120000)
         throw std::invalid_argument("expected 1..120000 input steps");
     auto wait=[&](uint32_t n) {
         if (n>10000000-duration_) throw std::invalid_argument("input exceeds 10000000 frames");
         duration_+=n;
     };
-    for (const auto& step:steps) {
+    auto parse=[&](const Json& step,bool initial) {
         try {
             const auto& op=step.at("op").get_ref<const std::string&>();
+            if (initial && (op=="advance" || op=="step" || op=="tap"))
+                throw std::invalid_argument("initial controls cannot advance time");
             if (op=="advance" || op=="step") {
                 fields(step,{"frames"});
                 const auto& n=step.at("frames");
@@ -74,14 +83,18 @@ InputTrack::InputTrack(const Json& recording) {
                         if (!step.at("down").is_boolean()) throw std::invalid_argument("expected a button state");
                     }
                 } else throw std::invalid_argument("not a controller action: "+op);
-                changes_.push_back({duration_+1,step});
+                changes_.push_back({initial?0u:duration_+1,step});
             }
             ++count_;
         } catch (const std::exception& e) {
             throw std::invalid_argument("input step "+std::to_string(count_)+": "+e.what());
         }
-    }
+    };
+    if (recording.contains("initial"))
+        for (const auto& step:recording.at("initial")) parse(step,true);
+    for (const auto& step:(recording.is_object()?recording.at("steps"):recording)) parse(step,false);
     if (!duration_) throw std::invalid_argument("input has no ticks");
+    seek(0);
 }
 
 void InputTrack::seek(uint32_t target) {
@@ -98,7 +111,7 @@ void InputTrack::seek(uint32_t target) {
         frame_=change.frame;
         applyChange(input_,change.event);
     }
-    if (target>frame_) input_.endFrame();
+    if (!target || target>frame_) input_.endFrame();
     frame_=target;
 }
 bool InputTrack::step() {
@@ -122,6 +135,60 @@ Json InputTrack::snapshot() const {
     for (const auto& name:output["keys"]) held[name.get_ref<const std::string&>()]=true;
     for (const auto& name:output["buttons"]) held["MOUSE:"+name.get<std::string>()]=true;
     for (const auto& edge:input_.edges_) (edge.down?pressed:released)[edge.name]=true;
+    return output;
+}
+
+Json InputTrack::slice(uint32_t begin,uint32_t end) const {
+    if (begin>=end || end>duration_) throw std::out_of_range("expected a non-empty interval within the input track");
+    Input state;
+    Json initial=Json::array(),steps=Json::array();
+    uint32_t tick=begin;
+    auto advance=[&](uint32_t until) {
+        if (until>tick) steps.push_back({{"op","advance"},{"frames",until-tick}});
+        tick=until;
+    };
+    for (const auto& change:changes_) {
+        if (change.frame<=begin) {
+            // No edge or pointer delta at or before the cut is part of
+            // this clip. Keep physical sources and trigger hysteresis.
+            applyChange(state,change.event);
+        } else if (change.frame<=end) {
+            advance(change.frame-1);
+            steps.push_back(change.event);
+            if (steps.size()>120000) throw std::invalid_argument("input slice exceeds 120000 commands");
+        } else break;
+    }
+    advance(end);
+    for (const auto& [key,sources]:state.sources_)
+        if (sources.contains(0)) initial.push_back({{"op","key"},{"key",key},{"down",true}});
+    const auto mouse=state.mouse;
+    bool positioned=false;
+    for (const auto& [button,status]:state.buttons_) if (status.held) {
+        initial.push_back({{"op","mouse"},{"x",mouse.x},{"y",mouse.y},{"button",button},{"down",true}});
+        positioned=true;
+    }
+    if (!positioned && mouse!=Vec2(0)) initial.push_back({{"op","mouse"},{"x",mouse.x},{"y",mouse.y}});
+    for (unsigned player=1;player<=Input::maxGamepads;++player) {
+        const auto& pad=state.gamepad(player);
+        if (!pad.connected) continue;
+        Json value=pad.toJson(),prime={{"op","pad"},{"player",player}};
+        auto& buttons=value.at("buttons");
+        // The same analogue trigger position can be either held or up.
+        // Ramp held triggers down to their recorded values from 1.
+        for (auto it=buttons.begin();it!=buttons.end();) {
+            if (*it=="LT" || *it=="RT") {
+                prime[*it=="LT"?"lt":"rt"]=1;
+                it=buttons.erase(it);
+            } else ++it;
+        }
+        if (prime.size()>2) initial.push_back(std::move(prime));
+        value["op"]="pad";
+        value["player"]=player;
+        initial.push_back(std::move(value));
+    }
+    if (initial.size()+steps.size()>120000) throw std::invalid_argument("input slice exceeds 120000 commands");
+    Json output={{"steps",std::move(steps)}};
+    if (!initial.empty()) output["initial"]=std::move(initial);
     return output;
 }
 

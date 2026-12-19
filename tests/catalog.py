@@ -135,6 +135,7 @@ def all_checks(work, reports, jobs, base):
     yield Check("style", "tests/style.py", "git+lint", ("--base", base))
     yield Check("tooling", "tests/integration/tooling.py", "python+art", ("--reports", reports / "tooling"))
     yield Check("core", "ifscape.py", "windows", ("build", "templates/2d", "--tests", "--json", *parallel))
+    yield Check("input_tracks", "tests/regression/input_tracks.py", "both", ("--work", work / "input_tracks", *parallel))
     for project, name in REPLAYS.items():
         # Follow integration/acceptance.py for the original two cross-platform games.
         tolerance = ("--tolerance", "0.0001") if project in ("examples/tide", "examples/vale") else ()
@@ -345,7 +346,9 @@ AREAS = {
     "toolchain/projects/soundbank.py": "soundbank",
     "engine/web/acoustics.js": "audio_rooms audio_streams audio_balance music_fades",
     "engine/src/runtime/interaction.cpp": "audio_rooms",
-    "engine/src/scripting/script.cpp": "audio_streams audio_rooms",
+    "engine/src/runtime/input_track.cpp": "core input_tracks",
+    "engine/include/ifscape/input_track.hpp": "core input_tracks",
+    "engine/src/scripting/script.cpp": "audio_streams audio_rooms input_tracks",
     "engine/tests/audio_rooms.hpp": "core audio_rooms",
     "engine/tests/audio_streams.hpp": "audio_streams",
     "third_party/include/stb_vorbis.c": "core audio_streams",

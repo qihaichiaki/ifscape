@@ -1645,7 +1645,47 @@ void trackTests() {
     const auto j=track.snapshot();
     check(j["pressed"]["UP"] && j["released"]["UP"] && !input.released("Q"),"seek across simultaneous edges");
     rejects([&]{track.seek(10006);},"beyond clip");
+    rejects([&]{track.slice(2,2);},"empty slice");
+    rejects([&]{track.slice(0,10006);},"beyond source");
+    InputTrack tail(track.slice(1,4));
+    check(tail.duration()==3 && tail.input().held("Q") && tail.input().mouseHeld() &&
+          !tail.input().pressed("Q") && tail.input().drag()==Vec2(0),"cut inside a tap");
+    check(tail.step() && tail.input().released("Q") && !tail.input().pressed("UP"),"first slice tick");
+    const InputTrack original(Json::parse(R"([
+        {"op":"key","key":"PAD2:A","down":true},
+        {"op":"pad","player":2,"rt":0.8,"buttons":["A"]},
+        {"op":"mouse","x":14,"y":17,"button":"LEFT","down":true},
+        {"op":"advance","frames":2},
+        {"op":"pad","player":2,"rt":0.5,"buttons":["A"]},
+        {"op":"advance","frames":3},
+        {"op":"pad","player":2,"rt":0.5},
+        {"op":"mouse","x":18,"y":10},
+        {"op":"advance","frames":1},
+        {"op":"key","key":"PAD2:A","down":false},
+        {"op":"pad","player":2,"rt":0.1},
+        {"op":"step","frames":2},
+        {"op":"clear"},
+        {"op":"advance","frames":1}
+    ])"));
+    const auto recording=original.slice(5,9);
+    InputTrack cut(recording);
+    const auto initial=cut.snapshot();
+    check(original.frame()==0 && cut.size()==InputTrack::commandCount(recording) &&
+          cut.input().held("PAD2:RT") && cut.input().held("PAD2:A") && initial["pressed"].empty() &&
+          cut.input().mouse==Vec2(14,17),"slice preserves pads and trigger hysteresis");
+    check(cut.step() && !cut.input().released("PAD2:A") && cut.input().drag()==Vec2(4,-7),"slice source overlap");
+    check(cut.step() && cut.input().released("PAD2:A") && cut.input().released("PAD2:RT"),"slice release");
+    cut.seek(4);
+    check(cut.input().cancelled() && !cut.step(),"slice end");
+    cut.seek(0);
+    check(cut.snapshot()==initial,"slice baseline survives rewind");
+    InputTrack nested(cut.slice(1,3));
+    check(nested.step() && nested.input().released("PAD2:A") && nested.input().released("PAD2:RT"),"slice a slice");
     for (const auto& text:{R"([{"op":"set"},{"op":"tap","key":"W"}])",
+                          R"({"initial":{},"steps":[{"op":"tap","key":"Q"}]})",
+                          R"({"initial":[{"op":"tap","key":"X"}],"steps":[{"op":"tap","key":"Q"}]})",
+                          R"({"initial":[{"op":"advance","frames":1}],"steps":[{"op":"tap","key":"Q"}]})",
+                          R"({"initial":[{"op":"pad","player":5}],"steps":[{"op":"tap","key":"Q"}]})",
                           R"([{"op":"scene"},{"op":"tap","key":"W"}])",
                           R"([{"op":"advance","frames":-1}])",
                           R"([{"op":"advance","frames":2.2}])",
