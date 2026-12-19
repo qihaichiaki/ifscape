@@ -174,10 +174,17 @@ class Session:
         self.interval = None
         self.candidate = None
         self.tool = "move"
-        self.selection = ""
+        self.selected_ids = []
         self.camera = {}
         self.mode = "scene"
-        self.dimension = "3d" if any("mesh" in e for e in document.current["entities"].values()) else "2d"
+        self.dimension = (
+            "3d"
+            if (
+                "ocean" in document.current
+                or any("mesh" in e or "light" in e for e in document.current["entities"].values())
+            )
+            else "2d"
+        )
         self.view = {"mode": self.mode, "camera": self.camera, "space": "world", "grid": True,
                      "snap": False, "axes": True, "colliders": False, "frustum": False, "hidden": [],
                      "hiddenLayers": []}
@@ -199,10 +206,13 @@ class Session:
                 if saved.get("project") == str(project.path) and saved.get("stamp") == self.stamp:
                     self.view = self.checked_view(saved["view"])
                     self.bookmarks = [self.checked_bookmark(b) for b in saved.get("bookmarks", [])[:24]]
-                    self.selection = saved.get("selection", "")
+                    ids = saved.get("selectedIds", [saved.get("selection", "")])
+                    self.select({"ids": [key for key in ids if key in self.doc.current["entities"]]})
                     self.tool = saved.get("tool", "move")
                     if saved.get("changes"):
-                        self.doc.edit({"changes": saved["changes"], "label": "恢复上次未保存修改"}, "recovery")
+                        self.doc.edit(
+                            {"changes": saved["changes"], "label": "恢复上次未保存修改"}, "recovery", recovery=True
+                        )
                         self.notice = "已恢复未保存的修改。"
                 else:
                     self.notice = "工程内容已变化，上次会话仅供核对。"
@@ -212,9 +222,16 @@ class Session:
     def persist(self):
         if not self.args:
             return
-        data = {"project": str(self.project.path), "stamp": self.stamp, "view": self.view,
-                "selection": self.selection, "tool": self.tool, "changes": self.doc.diff(),
-                "bookmarks": self.bookmarks}
+        data = {
+            "project": str(self.project.path),
+            "stamp": self.stamp,
+            "view": self.view,
+            "selection": self.selection,
+            "selectedIds": self.selected_ids,
+            "tool": self.tool,
+            "changes": self.doc.diff(),
+            "bookmarks": self.bookmarks,
+        }
         if self.recovery.exists():
             old = read_object(self.recovery)
             if old.get("stamp") != self.stamp and old.get("changes"):
@@ -238,19 +255,42 @@ class Session:
             preview, invalid = {"v": 1, "limit": 0, "compact": False, "revision": 0}, b""
         if invalid is not None:
             notice += "预览设置无法读取，已使用自动帧率。"
-        result = {"v": PROTOCOL, "schema": SCHEMA, "session": self.id, "revision": self.revision,
-                  "version": VERSION, "stamp": self.stamp, "project": self.project.id,
-                  "title": self.project.game["title"], "path": str(self.project.path),
-                  "copy": self.project.copy_id, "scene": r.get("scene", self.doc.scene),
-                  "generation": r.get("generation"), "ticks": r.get("ticks", 0), "frame": r.get("frame"),
-                  "selection": self.selection, "dimension": self.dimension, "tool": self.tool,
-                  "gameCamera": r.get("camera" + self.dimension, self.doc.current["camera" + self.dimension]),
-                  "editorCamera": self.view["camera"] or self.doc.current["camera" + self.dimension],
-                  "view": self.view, "bookmarks": self.bookmarks, "collaborate": self.shared, "dirty": bool(self.doc.overrides),
-                  "changes": self.doc.diff(), "playing": (self.interval or r).get("playing", False), "notice": notice,
-                  "shortcuts": shortcuts, "preview": preview,
-                  "connected": time.monotonic() - self.last_browser < 5, "content": self.doc.content,
-                  "runtimeContent": r.get("content"), "lastSave": self.recent, "interval": self.interval}
+        result = {
+            "v": PROTOCOL,
+            "schema": SCHEMA,
+            "session": self.id,
+            "revision": self.revision,
+            "version": VERSION,
+            "stamp": self.stamp,
+            "project": self.project.id,
+            "title": self.project.game["title"],
+            "path": str(self.project.path),
+            "copy": self.project.copy_id,
+            "scene": r.get("scene", self.doc.scene),
+            "generation": r.get("generation"),
+            "ticks": r.get("ticks", 0),
+            "frame": r.get("frame"),
+            "selection": self.selection,
+            "selectedIds": self.selected_ids,
+            "dimension": self.dimension,
+            "tool": self.tool,
+            "gameCamera": r.get("camera" + self.dimension, self.doc.current["camera" + self.dimension]),
+            "editorCamera": self.view["camera"] or self.doc.current["camera" + self.dimension],
+            "view": self.view,
+            "bookmarks": self.bookmarks,
+            "collaborate": self.shared,
+            "dirty": bool(self.doc.overrides),
+            "changes": self.doc.diff(),
+            "playing": (self.interval or r).get("playing", False),
+            "notice": notice,
+            "shortcuts": shortcuts,
+            "preview": preview,
+            "connected": time.monotonic() - self.last_browser < 5,
+            "content": self.doc.content,
+            "runtimeContent": r.get("content"),
+            "lastSave": self.recent,
+            "interval": self.interval,
+        }
         if full:
             metrics = self.metrics
             sample = metrics.get("preview")
@@ -393,12 +433,38 @@ class Session:
         self.notice = ""
         return {"saved": self.recent}
 
+    @property
+    def selection(self):
+        return self.selected_ids[-1] if self.selected_ids else ""
+
+    def select(self, args):
+        if "ids" in args:
+            ids = args["ids"]
+            require(
+                "id" not in args
+                and isinstance(ids, list)
+                and len(ids) <= 64
+                and all(isinstance(key, str) and key for key in ids)
+                and len(set(ids)) == len(ids),
+                "请选取至多 64 个不同的场景对象。",
+            )
+            require(self.dimension == "3d" or len(ids) <= 1, "仅三维场景支持多选。")
+        else:
+            key = args.get("id")
+            require(isinstance(key, str), "找不到对象。", "unknown_entity")
+            ids = [key] if key else []
+        for key in ids:
+            require(
+                key in self.doc.current["entities"] or len(ids) == 1 and key in self.runtime.get("entities", {}),
+                "多选仅支持场景对象。" if len(ids) > 1 else "找不到对象。",
+                "unknown_entity",
+                id=key,
+            )
+        self.selected_ids = list(ids)
+
     def modify(self, op, a, actor):
         if op == "select":
-            key = a.get("id")
-            require(isinstance(key, str) and (not key or key in self.doc.current["entities"]
-                    or key in self.runtime.get("entities", {})), "找不到对象。", "unknown_entity")
-            self.selection = key
+            self.select(a)
         elif op == "tool":
             require(a.get("name") in TOOLS, "工具不存在。")
             self.tool = a["name"]
@@ -407,9 +473,7 @@ class Session:
         elif op in ("undo", "redo"):
             self.doc.travel(op == "undo")
         elif op == "discard":
-            if self.doc.overrides:
-                self.doc.edit({"label": "放弃临时修改", "changes": [
-                    {"path": path, "restore": True} for path in self.doc.overrides]}, actor)
+            self.doc.record({}, "放弃临时修改", actor)
         elif op == "view":
             self.view = self.checked_view(a)
         elif op == "bookmark":

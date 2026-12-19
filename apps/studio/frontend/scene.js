@@ -1,7 +1,8 @@
-import {$,btn,esc,clamp,ptr,num} from './ui.js';
+import {$,btn,esc,clamp,num} from './ui.js';
 import {mapPoint} from './player.js';
-import {add,sub,unit,units,dot,len,mul,dist,pose,world,midpoint,rad,deg,rotate,cameraBasis,
-        lens,round,angles,rotation,mm,transpose,inverseVec} from './geometry.js';
+import {add,sub,unit,units,dot,len,mul,dist,pose,world,midpoint,rad,deg,navigateCamera,cameraBasis,
+        lens,round} from './geometry.js';
+import {roots,bounds,moveBy,align,turn,stretch,edits,slide,planeMove,ringAngle} from './staging.js';
 import {Guides} from './guides.js';
 import {captureKey,formatKey,flightHint} from './shortcuts.js';
 
@@ -24,6 +25,7 @@ export class Scene{
     clearTimeout(this.wheelTimer);
     this.clearFlight();
     this.draft=this.preview=this.drag=this.hit=null;
+    this.cancelPlace();
     this.keys.clear();
   }
   camera(){
@@ -31,6 +33,7 @@ export class Scene{
     return this.draft||s.editorCamera;
   }
   box(e){
+    if(['@cube','@sphere'].includes(e.mesh?.model))return [[-.5,-.5,-.5],[.5,.5,.5]];
     return e.mesh&&this.app.state.assets.find(f=>f.path===e.mesh.model)?.box;
   }
   anchor(e,tr){
@@ -38,18 +41,18 @@ export class Scene{
     return box?world(tr,midpoint(...box)):e.mesh&&this.hit?.id===e.id&&this.hit.surface?.local?
       world(tr,this.hit.surface.local):tr.origin;
   }
-  hidden(){
+  hidden(excluded=[]){
     const s=this.app.state,v=s.view;
-    const set=new Set(v.hidden),entities=this.player.last?.entities||{};
+    const set=new Set([...v.hidden,...excluded]),entities=this.player.last?.entities||{};
     for(const e of Object.values(entities)){
       if(e.sprite&&v.hiddenLayers.includes(e.sprite.layer))set.add(e.id);
       for(let p=e.parent;p;p=entities[p]?.parent)if(set.has(p)){set.add(e.id);break;}
     }
     return [...set];
   }
-  request(game=false){
+  request(game=false,excluded=[]){
     return game?{op:'observe'}:{op:'observe',['camera'+this.app.state.dimension]:this.camera(),
-      hidden:this.hidden(),preview:this.preview||{}};
+      hidden:this.hidden(excluded),...(this.preview?.length>1?{previews:this.preview}:{preview:this.preview?.[0]||{}})};
   }
   render(force=false){
     if(!this.player.api||!this.player.last||!force&&this.app.state.view.mode==='game')return;
@@ -60,10 +63,10 @@ export class Scene{
     const cam=this.camera();
     $('#sceneLabel').textContent=cam.center?'2D  ·  '+Math.round(cam.zoom*100)+'%':cam.ortho?'正交':'透视  ·  '+num(cam.fov)+'°';
   }
-  pick(point,rect,view='scene'){
+  pick(point,rect,view='scene',excluded=[]){
     if(!Array.isArray(point)||point.length!==2||!point.every(Number.isFinite))throw Error('需要设计像素坐标。');
     if(!inside(point,this.canvas))return {id:'',surface:null,bounds:null,coverage:[],reason:'outside'};
-    const args={...this.request(view==='game'),point};
+    const args={...this.request(view==='game',excluded),point};
     if(rect)args.rect=rect;
     const result=this.player.api.control(args);
     if(!result.ok)throw Error(result.errors?.join(' ')||'拾取失败。');
@@ -89,14 +92,16 @@ export class Scene{
   focus(){
     const id=this.app.state.selection,entities=this.player.last.entities,e=entities[id],cam=this.camera();
     if(!e)return this.setCamera({});
-    const tr=pose(entities,id),p=this.anchor(e,tr),box=this.box(e);
+    const ids=this.app.state.selectedIds;
+    const group=ids.length>1?bounds(this,entities,ids):null;
+    const tr=pose(entities,id),p=group?.center||this.anchor(e,tr),box=this.box(e);
     let next;
     if(cam.center){
       const size=e.sprite?.size||[180,180];
       const zoom=clamp(Math.min(this.canvas.width/(size[0]*len(tr.axes[0])),this.canvas.height/(size[1]*len(tr.axes[1])))*.52,.02,32);
       next={center:p.slice(0,2),zoom};
     }else{
-      const span=box?len(sub(...box).map((v,i)=>v*len(tr.axes[i]))):3;
+      const span=group?Math.max(len(group.size),.5):box?len(sub(...box).map((v,i)=>v*len(tr.axes[i]))):3;
       const distance=clamp(.61*span/Math.tan(rad(cam.fov)/2),cam.near*4,cam.far*.85);
       // Move along the line of sight. Keeping the old off-axis tilt when
       // focusing a low object would often put the camera below the floor.
@@ -113,8 +118,100 @@ export class Scene{
     this.setCamera({...cam,ortho:!cam.ortho,...(cam.ortho?
       {eye:sub(cam.target,mul(front,cam.height/k))}:{height:dist(cam.eye,cam.target)*k})});
   }
+  standard(name){
+    const cam=this.camera();
+    if(cam.center)return;
+    const offset={front:units[2],top:units[1],right:units[0]}[name];
+    const d=dist(cam.eye,cam.target),height=cam.ortho?cam.height:2*d*Math.tan(rad(cam.fov)/2);
+    this.setCamera({...cam,ortho:true,height,eye:add(cam.target,mul(offset,d)),up:name==='top'?[0,0,-1]:units[1]});
+  }
+  commit(rows,label,revision){
+    if(revision!==this.app.state.revision){
+      this.app.toast('工作区已有新修改，已保留其他更改。',true);return;
+    }
+    const changes=edits(rows,this.app.state.document.values.entities);
+    if(!changes.length)return;
+    return this.app.op('edit',{changes,label},revision);
+  }
+  selection(){
+    const s=this.app.state,doc=s.document.values.entities;
+    return {entries:roots(doc,s.selectedIds),box:bounds(this,doc,s.selectedIds)};
+  }
+  arrange(action){
+    const s=this.app.state;
+    if(!s.selection||s.dimension!=='3d'||!this.player.last)return;
+    if(this.app.review.active){this.app.toast('先结束回看，再调整场景。');return;}
+    if(s.view.mode==='game'&&action==='surface'){
+      this.app.op('view',{mode:'scene'}).then(r=>{if(r)this.arrange(action);});return;
+    }
+    const {entries,box}=this.selection();
+    if(!entries.length)return;
+    try{
+      const axis=['x','y','z'].indexOf(action);
+      if(axis>=0){
+        const primary=entries.find(r=>r.id===s.selection);
+        if(!primary){this.app.toast('主对象随父级移动。请重新选择一个独立对象。',true);return;}
+        this.commit(align(entries,primary.tr.origin,axis),'按主对象对齐 '+'XYZ'[axis],s.revision);
+      }else if(action==='offset'){
+        const panel=this.app.panels.roots.get('inspector');
+        const values=[...panel.querySelectorAll('[data-offset]')].map(el=>el.valueAsNumber);
+        if(values.length!==3||!values.every(Number.isFinite))throw Error('请输入有效的世界坐标偏移量。');
+        this.commit(moveBy(entries,values),'整体偏移',s.revision);
+      }else if(action==='floor'){
+        this.commit(moveBy(entries,[0,-box.lo[1],0]),'底部对齐地面',s.revision);
+      }else if(action==='surface'){
+        if(this.placing){this.cancelPlace();return;}
+        this.exitFlight();
+        this.player.operate('pause');
+        this.placing={revision:s.revision,ids:s.selectedIds,entries,box};
+        this.root.focus({preventScroll:true});
+        this.root.classList.add('placing');
+        $('#placeHint').hidden=false;
+      }
+    }catch(e){this.app.error(e);}
+  }
+  cancelPlace(){
+    this.placing=null;
+    this.root.classList.remove('placing');
+    $('#placeHint').hidden=true;
+  }
+  place(point){
+    const {ids,entries,box,revision}=this.placing;
+    try{
+      const hit=this.pick(point,null,'scene',ids);
+      if(hit.surface?.kind!=='mesh'){this.app.toast('没有拾取到模型表面。可选择另一个位置，Esc 取消。');return;}
+      this.cancelPlace();
+      const foot=[box.center[0],box.lo[1],box.center[2]];
+      this.commit(moveBy(entries,sub(hit.surface.world,foot)),'贴放至 '+hit.id.slice(0,100),revision);
+    }catch(e){this.cancelPlace();this.app.error(e);}
+  }
+  marquee(d){
+    const {width,height}=this.canvas;
+    const [x,y]=d.start,[a,b]=[clamp(d.p[0],0,width),clamp(d.p[1],0,height)];
+    if(!d.changed||Math.abs(x-a)<2||Math.abs(y-b)<2){
+      const hit=this.guides.lampAt(d.start)||this.pick(d.start);
+      if(hit.id&&(!d.subtract||this.app.state.selectedIds.includes(hit.id)))this.app.select(hit.id,true);
+      return;
+    }
+    const hit=this.pick(midpoint([x,y],[a,b]),[Math.min(x,a),Math.min(y,b),Math.abs(x-a),Math.abs(y-b)]);
+    const s=this.app.state,objects=s.document.values.entities;
+    const ids=new Set(s.selectedIds.filter(id=>Object.hasOwn(objects,id)));
+    const contains=p=>p&&p[0]>=Math.min(x,a)&&p[0]<=Math.max(x,a)&&p[1]>=Math.min(y,b)&&p[1]<=Math.max(y,b);
+    // Left-to-right catches centres. Reverse the stroke to include partly
+    // intersected geometry. Both require visible pixels, or a visible light icon.
+    const candidates=new Set(hit.coverage.map(c=>c.id));
+    for(const lamp of this.guides.lamps)if(contains(lamp.p))candidates.add(lamp.id);
+    const entities=this.player.last.entities;
+    for(const id of candidates){
+      if(!Object.hasOwn(objects,id)||!Object.hasOwn(entities,id))continue;
+      if(a>x&&!contains(this.guides.lens.project(this.anchor(entities[id],pose(entities,id)))))continue;
+      if(d.subtract)ids.delete(id);else ids.add(id);
+    }
+    if(ids.size>64){this.app.toast('框内超过 64 个对象。请缩小选区。',true);return;}
+    this.app.selectMany([...ids]);
+  }
   wheel(e){
-    if(!this.player.api||this.drag||this.app.review?.marking)return;
+    if(!this.player.api||this.drag||this.placing||this.app.review?.marking)return;
     e.preventDefault();
     const cam=this.camera(),k=Math.exp(-clamp(e.deltaY*(e.deltaMode?20:1),-360,360)*.0018);
     if(cam.center){
@@ -130,20 +227,7 @@ export class Scene{
     this.wheelTimer=setTimeout(()=>this.finishView(),145);
   }
   navigate(dx,dy){
-    const {kind}=this.drag,cam=this.camera();
-    const l=lens(cam,this.canvas.width,this.canvas.height);
-    if(kind==='pan'){
-      const delta=mul(sub(mul(l.up,dy),mul(l.right,dx)),l.pixel(cam.target));
-      this.update(cam.center?{...cam,center:add(cam.center,delta)}:
-        {...cam,eye:add(cam.eye,delta),target:add(cam.target,delta)});
-    }else {
-      const dir=sub(cam.target,cam.eye),axis=unit(cam.up);
-      let v=rotate(dir,axis,-dx*.004/this.guides.u);
-      const right=cameraBasis({...cam,target:add(cam.eye,v)}).right;
-      const raised=rotate(v,right,-dy*.004/this.guides.u);
-      if(Math.abs(dot(unit(raised),axis))<.998)v=raised;
-      this.update({...cam,...(kind==='orbit'?{eye:sub(cam.target,v)}:{target:add(cam.eye,v)})});
-    }
+    this.update(navigateCamera(this.camera(),this.drag.kind,dx,dy,this.canvas.width,this.canvas.height,this.guides.u));
   }
   canFly(){
     return this.app.state?.dimension==='3d'&&!this.root.hidden&&this.player.last&&
@@ -212,6 +296,7 @@ export class Scene{
     this.root.focus({preventScroll:true});
     const p=mapPoint(this.canvas,e),l=this.guides.lens;
     if(!l)return;
+    if(this.placing){if(e.button===0)this.place(p);return;}
     clearTimeout(this.wheelTimer);
     let kind='hit',handle;
     if(this.flying)kind='fly';
@@ -219,11 +304,15 @@ export class Scene{
     else if(!l.flat&&button===b.orbit)kind='orbit';
     else if(button===b.pan||e.button===0&&(this.keys.has(b.panKey)||s.tool==='hand'))kind='pan';
     else if(e.button===0&&inside(p,this.canvas)){
+      if(!l.flat&&e.shiftKey&&!this.app.review.active){
+        this.drag={kind:'marquee',start:p,p,subtract:e.ctrlKey,pointer:e.pointerId,revision:s.revision};
+        this.root.setPointerCapture(e.pointerId);this.root.style.cursor='crosshair';return;
+      }
       const guides=this.guides;
       handle=guides.hit(p);
       if(!handle){
-        const hit=this.pick(p);
-        if(!hit.id||hit.id!==s.selection||!guides.pivot||!s.document.values.entities[hit.id]){
+        const hit=guides.lampAt(p)||this.pick(p);
+        if(!hit.id||!s.selectedIds.includes(hit.id)||!guides.pivot||!s.document.values.entities[hit.id]||this.app.review.active){
           this.hit=hit;this.app.select(hit.id);
           if(this.draft)this.finishView();
           return;
@@ -231,9 +320,10 @@ export class Scene{
         handle={index:s.tool==='rotate'?2:-1,dir:units[2]};
       }
       const id=s.selection,doc=s.document.values.entities;
-      const parent=pose(doc,doc[id].parent);
-      this.drag={kind:s.tool,p,handle,id,start:p,lens:l,initial:doc[id],parent,revision:s.revision,
-        coordinates:s.view.space,localOrientation:rotation(doc[id].rotation),...guides.pivot};
+      if(this.app.review.active||!doc[id])return;
+      const entries=roots(doc,s.selectedIds);
+      const center=s.selectedIds.length>1?bounds(this,doc,s.selectedIds).center:null;
+      this.drag={kind:s.tool,p,handle,id,start:p,lens:l,initial:doc[id],entries,center,revision:s.revision,...guides.pivot};
       this.player.operate('pause');
     }else return;
     if(kind!=='hit')this.drag={kind,p,start:p};
@@ -243,45 +333,45 @@ export class Scene{
     this.root.style.cursor=kind==='hit'?'grabbing':kind==='fly'?'crosshair':'grab';
   }
   transform(e,p){
-    const d=this.drag,{kind,initial,handle,anchor,parent,pivot,lens:l}=d,axis=handle.index;
+    const d=this.drag,{kind,initial,handle,anchor,entries,center,pivot,lens:l}=d,axis=handle.index;
     const v=sub(p,d.start),snap=this.app.state.view.snap||e.ctrlKey;
     const field=property[kind],base=initial[field],amount=(x,step)=>snap?Math.round(x/step)*step:x;
-    let value;
+    let items;
     if(kind==='move'){
       let delta;
       if(axis===-1){
         const each=l.flat?8:.25;
         delta=mul(sub(mul(l.right,v[0]),mul(l.up,v[1])),l.pixel(anchor));
         if(snap)delta=delta.map(x=>amount(x,each));
-      }else{
+      }else if(handle.plane)delta=planeMove(d,p,amount);
+      else{
         const screen=sub(handle.points[1],handle.points[0]);
-        const k=amount(dot(v,screen)/dot(screen,screen)*76*l.pixel(anchor)*this.guides.u,l.flat?8:.25);
+        const projected=dot(v,screen)/dot(screen,screen)*76*l.pixel(anchor)*this.guides.u;
+        const k=amount(l.flat||handle.fallback?projected:slide(d,p)??projected,l.flat?8:.25);
         delta=mul(handle.dir,k);
       }
-      value=add(base,inverseVec(parent.axes,delta));
+      items=moveBy(entries,delta);
     }else if(kind==='scale'){
       const k=axis===-1?(v[0]-v[1])/(100*this.guides.u):dot(v,unit(sub(handle.points[1],pivot)))/(76*this.guides.u);
       const ratio=Math.max(.01,amount(1+k,.1));
-      value=base.map((x,i)=>axis===-1||i===axis?x*ratio:x);
+      items=stretch(entries,axis,ratio,center);
     }else{
       const start=sub(d.start,pivot),now=sub(p,pivot);
       let diff=Math.atan2(now[1],now[0])-Math.atan2(start[1],start[0]);
       if(!l.flat){
         const facing=dot(handle.dir,l.front);
         if(Math.abs(facing)<.12)diff=(v[0]-v[1])/(58*this.guides.u);
-        else diff*=Math.sign(facing);
+        else diff=ringAngle(d,p)??diff*Math.sign(facing);
       }
       diff=rad(amount(deg(diff),15));
-      const orientation=mm(parent.orientation,d.localOrientation);
-      value=l.flat?[base[0],base[1],base[2]+deg(diff)]:
-        angles(mm(transpose(parent.orientation),orientation.map(row=>rotate(row,handle.dir,diff))));
+      items=l.flat?[{id:d.id,rotation:round([base[0],base[1],base[2]+deg(diff)])}]:turn(entries,handle.dir,diff,center);
     }
-    this.preview={id:d.id,[field]:round(value)};
+    this.preview=items;
     this.render();
-    $('#statusInfo').textContent=names[kind]+'  '+round(value).map(num).join('   ');
+    $('#statusInfo').textContent=names[kind]+'  '+(center?entries.length+' 个根对象':items[0][field].map(num).join('   '));
   }
   move(e){
-    if(!this.player.last||this.app.review?.marking)return;
+    if(!this.player.last||this.app.review?.marking||this.placing)return;
     const d=this.drag,p=mapPoint(this.canvas,e);
     if(!d){
       if(this.flying)return;
@@ -292,8 +382,11 @@ export class Scene{
     }
     if(!d.changed&&dist(d.start,p)<2*this.guides.u)return;
     d.changed=true;
-    if(property[d.kind])this.transform(e,p);
-    else this.navigate(...sub(p,d.p));
+    try{
+      if(property[d.kind])this.transform(e,p);
+      else if(d.kind==='marquee'){d.p=p;this.guides.draw();}
+      else this.navigate(...sub(p,d.p));
+    }catch(error){this.end(true);this.app.error(error);return;}
     d.p=p;
   }
   async end(cancel=false){
@@ -303,13 +396,13 @@ export class Scene{
     this.drag=null;
     this.root.style.cursor='';
     $('#statusInfo').textContent='';
-    if(property[d.kind]){
+    if(d.kind==='marquee'){
+      this.guides.draw();
+      if(!cancel&&this.app.state.revision===d.revision)this.marquee(d);
+    }else if(property[d.kind]){
       const change=this.preview;
       if(change&&!cancel){
-        const field=property[d.kind];
-        if(d.revision!==this.app.state.revision)this.app.toast('属性已变化，未覆盖其他修改。',true);
-        else await this.app.op('edit',{path:'/entities/'+ptr(d.id)+'/'+field,value:change[field],
-          label:names[d.kind]+' · '+d.id},d.revision);
+        await this.commit(change,names[d.kind]+' · '+(d.center?d.entries.length+' 个对象':d.id.slice(0,100)),d.revision);
       }
       if(this.preview===change)this.preview=null;
       this.render();
@@ -343,7 +436,8 @@ export class Scene{
       }
       // Unmapped letters must not switch tools underneath the camera.
       if(!/^F[5-8]$/.test(code))consume();
-    }else if(code==='Escape'&&this.drag){consume();this.end(true);}
+    }else if(code==='Escape'&&this.placing){consume();this.cancelPlace();}
+    else if(code==='Escape'&&this.drag){consume();this.end(true);}
     else if(code===b.panKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey&&
       !(code==='Space'&&this.app.review?.active)&&!this.app.review?.marking){
       consume();if(!e.repeat)this.keys.add(code);
@@ -352,6 +446,7 @@ export class Scene{
   bind(){
     const root=this.root;
     const interrupt=()=>{
+      this.cancelPlace();
       if(this.flying||this.drag?.kind==='fly')this.exitFlight();
       else this.end(true);
     };
@@ -377,7 +472,9 @@ export class Scene{
       ['将观察镜头应用到场景…',()=>this.apply(),'camera'],null,
       toggle('axes','参考轴'),toggle('grid','网格',hint('grid')),toggle('frustum',flat?'玩家画面边界':'玩家相机视锥'),
       toggle('colliders','碰撞体'),toggle('snap','吸附','Ctrl')];
-    if(!flat)rows.splice(1,0,[this.camera().ortho?'切换透视':'切换正交',()=>this.projection(),'cube',hint('projection')]);
+    if(!flat)rows.splice(1,0,[this.camera().ortho?'切换透视':'切换正交',()=>this.projection(),'cube',hint('projection')],
+      ['正视图 · XY',()=>this.standard('front'),'axis'],['俯视图 · XZ',()=>this.standard('top'),'axis'],
+      ['右视图 · YZ',()=>this.standard('right'),'axis']);
     const layers=[...new Set(Object.values(this.player.last.entities).filter(e=>e.sprite).map(e=>e.sprite.layer))].sort((a,b)=>b-a);
     if(layers.length)rows.push(null,['精灵图层…',()=>this.layers(layers),'layers']);
     rows.push(['镜头书签…',()=>this.bookmarks(),'bookmark']);

@@ -18,6 +18,51 @@ DEFAULTS = {"position": ZERO, "rotation": ZERO, "scale": [1, 1, 1], "visible": T
 CAMERAS = {"camera2d": {"center": [640, 360], "zoom": 1},
            "camera3d": {"eye": [0, 4, 8], "target": [0, 1, 0], "up": [0, 1, 0], "fov": 55,
                         "height": 12, "near": .1, "far": 150, "ortho": False}}
+# Scene defaults mirror the renderer for offline edits, too. A field that
+# was absent in the source stays absent until its value actually changes.
+ENVIRONMENT = {
+    "sky": "#73abe1",
+    "horizon": "#fff3de",
+    "ground": "#afbad2",
+    "sun": "#fff1d6",
+    "ambient": "#b6cae5",
+    "direction": [-0.5, 0.85, 0.45],
+    "intensity": 2.2,
+    "fogStart": 28,
+    "fogEnd": 85,
+    "shadowSize": 34,
+    "shadows": True,
+    "shadowCascades": 1,
+    "shadowSoftness": 0,
+    "exposure": 0,
+    "bloom": 0.1,
+    "bloomThreshold": 1,
+    "vignette": 0.08,
+    "saturation": 1,
+    "ambientOcclusion": 0.55,
+    "occlusionRadius": 0.65,
+    "fxaa": True,
+    "clouds": 0,
+    "cloudScale": 1,
+    "cloudSpeed": 1,
+    "stars": 0,
+    "shafts": 0,
+    "haze": 0,
+    "sunSize": 1,
+}
+OCEAN = {
+    "deep": "#0d526b",
+    "shallow": "#22bfb9",
+    "foam": "#dff9ff",
+    "height": 0,
+    "waveHeight": 0.24,
+    "waveScale": 1,
+    "speed": 1,
+    "clarity": 5,
+    "foamWidth": 1.4,
+    "reflection": 1,
+}
+LIGHT = {"color": "#ffffff", "intensity": 10, "range": 8, "cone": 0, "softness": 0.3}
 
 
 def require(ok, message, code="invalid_edit", **info):
@@ -77,6 +122,8 @@ class Document:
         self.hashes = {name: sha(data) for name, data in self.raw.items()}
         self.baseline = fingerprint(self.hashes)
         self.check(self.source)
+        # No structural edits. All versions share the same stable ID-to-row map.
+        self.indices = {e["id"]: i for i, e in enumerate(self.source[self.scene]["entities"])}
         self.replace({})
 
     def check(self, docs):
@@ -96,20 +143,35 @@ class Document:
         if "center" not in scene.get("camera2d", {}):
             view["camera2d"]["center"] = [docs["game.json"][k] / 2 for k in ("width", "height")]
         objects = {key: {**DEFAULTS, **item} for key, item in self.expanded(scene).items()}
-        return {**view, "entities": objects, "config": docs["game.json"].get("config", {}),
-                "environment": scene.get("environment", {})}
+        for entity in objects.values():
+            if "light" in entity:
+                entity["light"] = {**LIGHT, **entity["light"]}
+        three = "ocean" in scene or any("mesh" in e or "light" in e for e in objects.values())
+        return {
+            **view,
+            "entities": objects,
+            "config": docs["game.json"].get("config", {}),
+            "environment": {**(ENVIRONMENT if three else {}), **scene.get("environment", {})},
+            **({"ocean": {**OCEAN, **scene["ocean"]}} if "ocean" in scene else {}),
+        }
 
-    def target(self, path, docs):
+    def target(self, path, docs, *, write=False):
         """Pointers use entity IDs, never array positions. Expand for reading, write to the instance."""
         fields = split(path)
         category = fields[0]
         scene = docs[self.scene]
-        if category == "entities" and len(fields) == 3 and fields[2] in DEFAULTS:
-            _, key, name = fields
-            obj = next((item for item in scene["entities"] if item["id"] == key), None)
-            require(obj is not None, "该对象由运行时生成，无法写回场景。", "generated_entity", id=key)
+        if category == "entities" and len(fields) in (3, 4):
+            key, name = fields[1], fields[-1]
+            require(key in self.indices, "该对象由运行时生成，无法写回场景。", "generated_entity", id=key)
+            obj = scene["entities"][self.indices[key]]
             prefab = scene.get("prefabs", {}).get(obj.get("prefab"), {})
-            return obj, name, obj.get(name, prefab.get(name, DEFAULTS[name])), self.scene
+            if len(fields) == 3 and name in DEFAULTS:
+                return obj, name, obj.get(name, prefab.get(name, DEFAULTS[name])), self.scene
+            if len(fields) == 4 and fields[2] == "light" and name in LIGHT:
+                active = merge(prefab, obj).get("light")
+                require(isinstance(active, dict), "只能调整已有的灯光。", path=path)
+                dest = obj.setdefault("light", {}) if write else obj.get("light", {})
+                return dest, name, active.get(name, LIGHT[name]), self.scene
         if category == "config" and len(fields) >= 2:
             obj = docs["game.json"].get("config", {})
             for name in fields[1:-1]:
@@ -117,9 +179,12 @@ class Document:
                 obj = obj[name]
             require(isinstance(obj, dict) and fields[-1] in obj, "只可修改已有参数。")
             return obj, fields[-1], obj[fields[-1]], "game.json"
-        if category in CAMERAS and len(fields) == 2 and fields[1] in CAMERAS[category]:
-            obj = scene.setdefault(category, {})
-            default = CAMERAS[category][fields[1]]
+        sections = {**CAMERAS, "environment": ENVIRONMENT}
+        if "ocean" in scene:
+            sections["ocean"] = OCEAN
+        if category in sections and len(fields) == 2 and fields[1] in sections[category]:
+            obj = scene.setdefault(category, {}) if write else scene.get(category, {})
+            default = sections[category][fields[1]]
             if category == "camera2d" and fields[1] == "center":
                 default = [docs["game.json"][k] / 2 for k in ("width", "height")]
             return obj, fields[1], obj.get(fields[1], default), self.scene
@@ -131,9 +196,9 @@ class Document:
     def materialize(self, overrides):
         docs = deepcopy(self.first)
         for path, value in {**self.persisted, **overrides}.items():
-            if value == self.target(path, deepcopy(self.first))[2]:
+            if value == self.target(path, self.first)[2]:
                 continue
-            obj, key, original, _ = self.target(path, docs)
+            obj, key, original, _ = self.target(path, docs, write=True)
             require(valid_value(value, original), "字段类型或范围无效。", path=path)
             if key == "scale" and path.startswith("/entities/"):
                 require(all(abs(v) >= 1e-6 for v in value), "缩放不能为零。", path=path)
@@ -148,14 +213,14 @@ class Document:
         self.current = self.fields(docs)
         self.content = fingerprint(docs)
 
-    def edit(self, args, actor):
+    def edit(self, args, actor, *, recovery=False):
         rows = args.get("changes", [args])
-        require(isinstance(rows, list) and 0 < len(rows) <= 128, "一次操作需要 1 到 128 个改动。")
+        require(isinstance(rows, list) and rows and (recovery or len(rows) <= 128), "一次操作需要 1 到 128 个改动。")
         after = dict(self.overrides)
         for change in rows:
             require(isinstance(change, dict), "无效修改。")
             path = change.get("path")
-            _, _, old, _ = self.target(path, deepcopy(self.source))
+            _, _, old, _ = self.target(path, self.source)
             if change.get("restore") is True:
                 after.pop(path, None)
                 continue
@@ -174,6 +239,9 @@ class Document:
             else:
                 after[path] = deepcopy(value)
         label = args.get("label", rows[0]["path"])
+        self.record(after, label, actor)
+
+    def record(self, after, label, actor):
         require(isinstance(label, str) and len(label) <= 256, "修改名称过长。")
         if after != self.overrides:
             before = self.overrides
@@ -191,7 +259,7 @@ class Document:
     def diff(self):
         result = []
         for path, value in self.overrides.items():
-            _, _, old, file = self.target(path, deepcopy(self.source))
+            _, _, old, file = self.target(path, self.source)
             result.append({"path": path, "file": file, "before": old, "value": value})
         return result
 
@@ -207,7 +275,7 @@ class Document:
         def rebase(data):
             result = {}
             for path in data.keys() | self.overrides.keys():
-                old = self.target(path, deepcopy(self.source))[2]
+                old = self.target(path, self.source)[2]
                 value = data.get(path, old)
                 if value != self.overrides.get(path, old):
                     result[path] = value

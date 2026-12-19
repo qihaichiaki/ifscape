@@ -1,4 +1,5 @@
 import {$,$$,esc,icon,btn,titles,ptr,num,clock,fileUrl} from './ui.js';
+import {bounds,roots} from './staging.js';
 const kinds={glb:'cube',gltf:'cube',png:'image',wav:'audio',cpp:'code',hpp:'code',h:'code',lua:'code',json:'file'};
 export const propNames={position:'位置',rotation:'旋转',scale:'缩放',visible:'可见',speed:'速度',strideCm:'步长 (cm)',ringCm:'鸣钟距离 (cm)'};
 export class Panels{
@@ -19,6 +20,9 @@ export class Panels{
     inspector.addEventListener('change',e=>this.commitInput(e.target));
     inspector.addEventListener('keydown',e=>{
       const input=e.target;
+      if(input.hasAttribute('data-offset')&&e.key==='Enter'&&!e.isComposing){
+        e.preventDefault();this.app.player.observer.arrange('offset');return;
+      }
       if(!input.dataset.path||e.isComposing)return;
       if(e.key==='Enter'){e.preventDefault();input.blur();}
       if(e.key==='Escape'){input.value=input.defaultValue;input.blur();}
@@ -36,7 +40,7 @@ export class Panels{
       this.collapsed.clear();this.assetType='all';this.assets();
     }
     const changed=!prev||prev.content!==s.content||prev.copy!==s.copy||prev.dirty!==s.dirty;
-    const selected=!prev||prev.copy!==s.copy||prev.selection!==s.selection;
+    const selected=!prev||prev.copy!==s.copy||JSON.stringify(prev.selectedIds)!==JSON.stringify(s.selectedIds);
     if(selected && s.selection){
       const all=s.document.values.entities,seen=new Set();
       for(let id=all[s.selection]?.parent;id&&!seen.has(id);id=all[id]?.parent){
@@ -52,7 +56,7 @@ export class Panels{
     this.time(this.app.player?.current()||{},true);
   }
   revealSelection(){
-    const list=$('.treebody',this.roots.get('tree')),item=$('.node.selected',list);
+    const list=$('.treebody',this.roots.get('tree')),item=$('.node.primary-node',list);
     if(!item||!list.clientHeight)return;
     const row=item.getBoundingClientRect(),box=list.getBoundingClientRect();
     if(row.top<box.top)list.scrollTop-=Math.ceil(box.top-row.top);
@@ -74,18 +78,20 @@ export class Panels{
     const render=(e,indent)=>{
       if(!match(e))return '';
       const children=groups.get(e.id)||[],open=!this.collapsed.has(e.id)||q;
-      const type=e.prefab?'prefab':e.mesh?'cube':e.sprite?'image':'axis';
-      const hidden=s.view.hidden.includes(e.id),isSelected=selected===e.id;
+      const type=e.light?'sun':e.prefab?'prefab':e.mesh?'cube':e.sprite?'image':'axis';
+      const hidden=s.view.hidden.includes(e.id),isSelected=s.selectedIds.includes(e.id);
       const id=esc(e.id),name=esc(label(e));
       const changed=doc.changes.some(c=>c.path.startsWith('/entities/'+ptr(e.id)+'/'));
       const named=label(e)!==e.id;
-      const row=`<div role="treeitem" tabindex="0" aria-selected="${isSelected}" class="node ${isSelected?'selected':''} ${hidden?'dim':''} ${named?'named':''}" data-node="${id}" style="--indent:${indent}" title="${named?name+' · '+id:id}"><button class="fold" data-action="fold:${id}" aria-label="展开或折叠" ${children.length?'':'disabled'}>${children.length?icon(open?'down':'right',12):''}</button><span class="node-icon ${type}">${icon(type,15)}</span><span class="node-label clip"><span class="clip">${name}</span>${named?`<small class="clip">${id}</small>`:''}</span>${changed?'<i class="changed-dot"></i>':''}<span class="push"></span>${btn('eye:'+e.id,hidden?'invisible':'visible',hidden?'在场景中显示':'在场景中隐藏','','eye')}</div>`;
+      const row=`<div role="treeitem" tabindex="0" aria-selected="${isSelected}" class="node ${isSelected?'selected':''} ${selected===e.id?'primary-node':''} ${hidden?'dim':''} ${named?'named':''}" data-node="${id}" style="--indent:${indent}" title="${named?name+' · '+id:id}"><button class="fold" data-action="fold:${id}" aria-label="展开或折叠" ${children.length?'':'disabled'}>${children.length?icon(open?'down':'right',12):''}</button><span class="node-icon ${type}">${icon(type,15)}</span><span class="node-label clip"><span class="clip">${name}</span>${named?`<small class="clip">${id}</small>`:''}</span>${changed?'<i class="changed-dot"></i>':''}<span class="push"></span>${btn('eye:'+e.id,hidden?'invisible':'visible',hidden?'在场景中显示':'在场景中隐藏','','eye')}</div>`;
       return row+(open?children.map(v=>render(v,indent+1)).join(''):'');
     };
     const scene=doc.files[doc.files['game.json'].scene];
     const rows=(groups.get('')||[]).map(e=>render(e,1)).join('');
     $('.treebody',root).innerHTML=`<button class="root-node ${selected?'':'selected'}" data-action="root">${icon('scene',16)}<strong class="clip">${esc(scene.name)}</strong>${s.dirty?'<span class="changed-dot"></span>':''}<span class="push counter">${entities.length}</span></button>${rows||'<div class="empty">没有匹配的对象</div>'}`;
-    $('.treefoot',root).textContent=entities.filter(direct).length+' 个对象'+(q?' · 已筛选':'')+(s.view.hidden.length?' · 已隐藏 '+s.view.hidden.length:'');
+    $('.treebody',root).setAttribute('aria-multiselectable',String(s.dimension==='3d'));
+    $('.treefoot',root).textContent=entities.filter(direct).length+' 个对象'+(q?' · 已筛选':'')+(s.view.hidden.length?' · 已隐藏 '+s.view.hidden.length:'')+
+      (s.dimension==='3d'?(s.selectedIds.length>1?'　·　已选 '+s.selectedIds.length:'　·　Shift 加选或拖框'):'');
   }
   toggle(id){
     this.collapsed.has(id)?this.collapsed.delete(id):this.collapsed.add(id);this.tree();
@@ -114,20 +120,49 @@ export class Panels{
     }
     this.app.op('edit',{path,value,space,label:(propNames[path.split('/').at(-1)]||path.split('/').at(-1))+' · '+(this.app.state.selection||'场景')});
   }
+  arrangement(s,group){
+    const ids=s.selectedIds,doc=s.document.values.entities,observer=this.app.player.observer;
+    const box=bounds(observer,doc,ids),entries=roots(doc,ids),many=ids.length>1;
+    const xyz=v=>v.map(num).join('　');
+    const axis=['X','Y','Z'];
+    let html='';
+    if(many){
+      html+=`<div class="kv"><span>包围中心</span><code>${xyz(box.center)}</code><span>整体尺寸</span><code>${xyz(box.size)}</code></div>
+        <div class="stage-caption">世界坐标偏移</div><div class="components stage-offset">
+          ${axis.map((name,i)=>`<label class="component axis-${i}"><span>${name}</span><input type="number" data-offset="${i}" aria-label="整体偏移 ${name}" value="0" step="any"></label>`).join('')}
+          ${btn('arrange:offset','move','应用偏移')}</div>
+        <div class="stage-caption">按主对象原点对齐</div><div class="stage-row">
+          ${axis.map(name=>btn('arrange:'+name.toLowerCase(),'','对齐世界 '+name,name)).join('')}
+        </div>`;
+    }
+    html+=`<div class="stage-row">${btn('arrange:floor','grid','底部对齐世界 Y = 0','落地')}
+      ${btn('arrange:surface','focus','选择另一个模型的表面放置','贴放')}
+      ${many?btn('only','','只选择主对象','只选主项'):''}</div>
+      <div class="hint">${box.approximate?'部分对象缺少包围盒，按原点估算。':'贴放以包围盒底面中心为准。'}
+      ${many?'以整组中心旋转和等比缩放。'+(entries.length<ids.length?'选中的子对象跟随父级。':''):''}</div>`;
+    return group(many?'整体变换':'布景','move',html);
+  }
   inspector(){
     const panel=this.roots.get('inspector'),s=this.app.state,doc=s.document,game=doc.files['game.json'];
     const id=s.selection,e=doc.values.entities[id],src=doc.source.entities[id];
     const runtime=this.app.player?.last;
     const scene=doc.files[game.scene];
     const title=e?(e.properties?.name||id):id||scene.name;
-    const objectKind=e?(e.mesh?'网格':e.sprite?'精灵':'空对象'):'场景';
+    const objectKind=e?(e.light?'灯光':e.mesh?'网格':e.sprite?'精灵':'空对象'):'场景';
     const group=(title,ic,body)=>`<details class="property" open><summary>${icon('down',13)}${icon(ic,15)} ${title}</summary><div class="section">${body}</div></details>`;
     let html=`<div class="object-head"><span class="object-icon">${icon(e?.mesh?'cube':e?.sprite?'image':'scene',20)}</span><div class="clip"><strong class="clip" title="${esc(title)}">${esc(title)}</strong><small class="clip">${objectKind} · ${esc(id||game.scene)}</small></div>${e?.prefab?'<span class="tag push" title="预制体">'+esc(e.prefab)+'</span>':''}</div>`;
-    if(e){
+    if(e&&s.selectedIds.length>1){
+      html=`<div class="object-head"><span class="object-icon">${icon('layers',20)}</span><div class="clip"><strong>已选 ${s.selectedIds.length} 个对象</strong><small class="clip">主对象　${esc(id)}</small></div></div>`;
+      html+=this.arrangement(s,group);
+    }else if(e){
       const global=s.view.space==='world';
       const values=global?doc.world[id]:e,original=global?doc.originalWorld[id]:src;
       const fields=['position','rotation','scale'].map(k=>this.field('/entities/'+ptr(id)+'/'+k,propNames[k],values[k],original[k],k==='rotation'?' °':'',s.view.space)).join('')+this.field('/entities/'+ptr(id)+'/visible','可见',e.visible,src.visible);
       html+=group('变换','axis',fields+`<div class="hint">${global?'世界坐标':'局部坐标'} · Enter 预览 · Esc 取消</div><div id="driverHint" class="hint"></div>`);
+      if(e.light)html+=group(e.light.cone?'聚光灯':'点光源','sun',
+        `<div class="kv"><span>强度</span><code>${num(e.light.intensity)}</code><span>范围</span><code>${num(e.light.range)}</code></div>`+
+        btn('lighting','sun','试调选中灯光','调整灯光','stage-link'));
+      if(s.dimension==='3d')html+=this.arrangement(s,group);
       const res=e.sprite?.texture||e.mesh?.model;
       if(res)html+=group(objectKind,e.mesh?'cube':'image',`<div class="kv"><span>资源</span><span title="${esc(res)}">${esc(res.split('/').at(-1))}</span>${e.sprite?`<span>图层</span><span>${e.sprite.layer??0}</span><span>尺寸</span><span>${e.sprite.size?.join(' × ')??'自动'}</span>`:''}${e.parent?`<span>父级</span><span>${esc(e.parent)}</span>`:''}</div>`);
     }else if(id){
@@ -151,8 +186,10 @@ export class Panels{
       const camera='camera'+s.dimension;
       const fields=Object.entries(doc.values[camera]).map(([k,v])=>this.field('/'+camera+'/'+k,k,v,doc.source[camera][k])).join('');
       html+=group('游戏镜头','camera',fields+'<div class="hint">场景源值 · 运行时脚本可能接管镜头</div>');
-      const env=Object.entries(doc.values.environment).filter(([,v])=>typeof v!=='object'||Array.isArray(v));
-      if(env.length)html+=group('光照与环境','scene',env.map(([k,v])=>this.field('/environment/'+ptr(k),k,v,doc.source.environment[k])).join(''));
+      const env=Object.entries(scene.environment||{}).filter(([,v])=>typeof v!=='object'||Array.isArray(v));
+      if(s.dimension==='3d'||env.length)html+=group('光照与环境','scene',
+        (s.dimension==='3d'?btn('lighting','sun','试调镜头、光照和环境','打开镜头与光照','stage-link'):'')+
+        env.map(([k,v])=>this.field('/environment/'+ptr(k),k,v,doc.source.environment[k])).join(''));
     }
     html+=group('运行时','console','<div id="runtimeFields" class="kv"></div><pre id="linkedState"></pre>');
     const closed=$$('details',panel).filter(el=>!el.open).map(el=>el.querySelector('summary').textContent);

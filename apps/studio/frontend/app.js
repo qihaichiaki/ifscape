@@ -8,6 +8,7 @@ import {Review} from './review.js';
 import {sample,timings,clearTiming} from './timing.js';
 import {resolveBindings,validateBindings,formatKey,editAction,flightHint} from './shortcuts.js';
 import {showShortcutPanel} from './shortcut-panel.js';
+import {showLighting} from './lighting.js';
 
 const labels={hand:'平移',move:'移动',rotate:'旋转',scale:'缩放'};
 const settingsNames={data:'长期数据根目录',feedback:'反馈原件与提案',saves:'Windows 存档',studio:'工作台个人设置',build:'构建产物',cache:'工具缓存',temp:'临时文件',reports:'开发报告',reviews:'独立验收',dist:'发行归档',games:'新建游戏'};
@@ -56,6 +57,7 @@ class Workbench{
     if(changed)clearTiming();
     const started=prev?performance.now():0;
     if(prev&&s.revision<prev.revision)return;
+    if(prev&&prev.revision!==s.revision)this.player.observer.cancelPlace();
     this.state=s;
     if(!prev)this.preview.configure(s.preview);
     if(!prev||s.shortcuts?.revision!==prev.shortcuts?.revision)this.setBindings(s.shortcuts);
@@ -83,7 +85,7 @@ class Workbench{
         if(this.review.active){this.review.reset();this.toast('工程已修改。请用新内容重播再标注。');}
         this.player.setDocument(s);
       }
-      if(JSON.stringify(prev.view)!==JSON.stringify(s.view)||prev.selection!==s.selection||prev.tool!==s.tool)this.player.paint();
+      if(JSON.stringify(prev.view)!==JSON.stringify(s.view)||JSON.stringify(prev.selectedIds)!==JSON.stringify(s.selectedIds)||prev.tool!==s.tool)this.player.paint();
     }
     if(this.player.last)this.frame(this.player.current(),true);
   }
@@ -164,6 +166,7 @@ class Workbench{
     $('#scene').hidden=s.view.mode==='game';$('#game').hidden=s.view.mode==='scene';
     const observer=this.player.observer;
     if(s.dimension==='3d'&&!$('#scene').hidden){
+      $('#viewbar .dim-label').insertAdjacentHTML('beforebegin',btn('lighting','sun','试调镜头、光照和环境','镜头与光照','lighting'));
       const key=this.bindings.fly;
       const fly=document.createElement('button');
       fly.dataset.action='fly';
@@ -187,6 +190,7 @@ class Workbench{
     if(player.last)this.showTime(player.current());
   }
   frame(r,force){
+    this.lighting?.guard();
     this.fresh=true;
     if(!r.entities)return;
     if(this.review.active)r={...r,playing:this.review.playing};
@@ -354,6 +358,9 @@ class Workbench{
     else if(action==='shortcuts')await showShortcutPanel(this);
     else if(action==='layouts')this.menu('视图',a);
     else if(action==='tool')this.op('tool',{name:key});
+    else if(action==='arrange')this.player.observer.arrange(key);
+    else if(action==='lighting')await showLighting(this);
+    else if(action==='only')this.select(s.selection);
     else if(action==='view')this.op('view',{mode:key});
     else if(action==='space')this.op('view',{space:s.view.space==='local'?'world':'local'});
     else if(action==='grid'||action==='snap')this.op('view',{[action]:!s.view[action]});
@@ -442,8 +449,16 @@ class Workbench{
       }
     };
   }
-  select(id){
-    this.op('select',{id}).then(()=>this.docks.show('inspector'));
+  select(id,toggle=false){
+    if(toggle&&this.state.dimension==='3d'&&id){
+      const ids=new Set(this.state.selectedIds);
+      if(ids.has(id))ids.delete(id);else ids.add(id);
+      return this.selectMany([...ids]);
+    }
+    return this.op('select',{id}).then(()=>this.docks.show('inspector'));
+  }
+  selectMany(ids){
+    return this.op('select',{ids},this.state.revision).then(ok=>{if(ok)this.docks.show('inspector');});
   }
   syncSoon(){this.fresh=true;}
   help(){
@@ -454,6 +469,9 @@ class Workbench{
       ${this.bindings.holdFly?'<span>按住飞行</span><span>'+show('holdFly')+' 转向，松开退出</span>':''}
       <span>环绕 / 平移</span><span>${show('orbit')} / ${show('pan')}，也可按住 ${show('panKey')} 拖动左键平移。滚轮缩放。</span>
       <span>${toolKeys}</span><span>平移 / 移动 / 旋转 / 缩放</span>
+      <span>三维多选</span><span>Shift 单击加选或移出，向右拖框按中心加入，向左按相交加入。Ctrl + Shift 拖框移出。拖动彩色方块沿平面移动。</span>
+      <span>布景</span><span>检查器中可按主对象对齐，或点「贴放」后点击另一个模型的表面。按 Esc 取消。</span>
+      <span>镜头与光照</span><span>在暂停的游戏上试光、对比和构图。选中场景灯光还可调整该灯。应用到草稿后可一次撤销。</span>
       <span>${show('focus')} / ${show('grid')} / ${show('projection')}</span><span>聚焦 / 网格 / 正交与透视</span>
       <span>F5 / F6</span><span>运行 / 暂停</span><span>F7 / F8</span><span>前进一帧 / 标记当前帧</span><span>Shift + F5</span><span>停止</span><span>Shift + 空格</span><span>最大化视口</span>
       <span>Ctrl + Z / Y</span><span>撤销 / 重做</span><span>Ctrl + S</span><span>检查差异并保存</span><span>面板</span><span>拖动标签停靠，右键拆到独立窗口</span></div>
@@ -470,7 +488,7 @@ class Workbench{
       const action=e.target.closest('[data-action]'),tab=e.target.closest('[data-tab]'),row=e.target.closest('[data-node]');
       if(action){this.action(action.dataset.action,action);return;}
       if(tab)this.docks.show(tab.dataset.tab);
-      else if(row)this.select(row.dataset.node);
+      else if(row)this.select(row.dataset.node,e.shiftKey);
     });
     doc.addEventListener('contextmenu',e=>{
       const tab=e.target.closest('[data-tab]'),row=e.target.closest('[data-node]');
@@ -499,7 +517,7 @@ class Workbench{
           action=editAction(this.bindings,e);
       }
       if(action){e.preventDefault();this.action(action);}
-      if(e.target.dataset.node&&e.key==='Enter')this.select(e.target.dataset.node);
+      if(e.target.dataset.node&&e.key==='Enter')this.select(e.target.dataset.node,e.shiftKey);
     });
   }
 }

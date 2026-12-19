@@ -4,6 +4,20 @@
 #include <stdexcept>
 
 namespace ifscape {
+namespace {
+// Merge a partial component on top of the running scene's values. Only
+// serialize the component(s) being edited, never the full level per drag.
+void patchComponent(Json& values, const Json& changes) {
+    if (!changes.is_object())
+        throw std::invalid_argument("observer component must be an object");
+    for (const auto& [name, value] : changes.items()) {
+        if (!values.contains(name))
+            throw std::invalid_argument("unknown observer field: " + name);
+        values[name] = value;
+    }
+}
+} // namespace
+
 // A transient render-only world. Never call game hooks, physics, input, save
 // or recording here. Even an invalid camera cannot change the playing session.
 Json Runtime::observe(const Json& request) {
@@ -17,29 +31,68 @@ Json Runtime::observe(const Json& request) {
     view.frame=c.frame;
     view.time=c.time;
     // Screen-space annotations belong only to the original player view.
-    if (!request.contains("camera2d") && !request.contains("camera3d") &&
-        !request.contains("preview") && !request.contains("hidden")) view.regions_=c.regions_;
+    const bool camera = request.contains("camera2d") || request.contains("camera3d");
+    const bool lighting = request.contains("environment") || request.contains("ocean");
+    if (!camera && !lighting && !request.contains("preview") && !request.contains("previews") &&
+        !request.contains("hidden"))
+        view.regions_ = c.regions_;
     auto& world=view.world;
-    const auto preview=request.value("preview",Json::object());
-    if (request.contains("camera2d") || request.contains("camera3d") || !preview.empty()) {
-        // Use the normal scene decoder and validation for camera fields.
+    auto edits = request.value("previews", Json::array());
+    if (!edits.is_array() || edits.size() > 128)
+        throw std::invalid_argument("observer needs at most 128 entity previews");
+    if (request.contains("preview") && !request.at("preview").empty()) {
+        if (!edits.empty())
+            throw std::invalid_argument("use preview or previews");
+        edits.push_back(request.at("preview"));
+    }
+    if (camera || lighting || !edits.empty()) {
+        // Validate the complete proposed batch with the ordinary scene decoder.
         Json setup={{"name","observer"},{"entities",Json::array()}};
         for (const auto* key:{"camera2d","camera3d"})
             if (request.contains(key)) setup[key]=request.at(key);
-        if (!preview.empty()) {
+        if (lighting) {
+            World sample;
+            sample.environment = world.environment;
+            sample.ocean = world.ocean;
+            const auto source = sample.toJson();
+            for (const auto* key : {"environment", "ocean"})
+                if (request.contains(key)) {
+                    if (!source.contains(key))
+                        throw std::invalid_argument("no ocean in this scene");
+                    setup[key] = source.at(key);
+                    patchComponent(setup[key], request.at(key));
+                }
+        }
+        for (const auto& preview : edits) {
             auto& e=world.get(preview.at("id").get<std::string>());
             auto& entry=setup.at("entities").emplace_back(Json{{"id",e.id}});
             for (const auto* key:{"position","rotation","scale"})
                 if (preview.contains(key)) entry[key]=preview.at(key);
+            if (preview.contains("light")) {
+                if (!e.light)
+                    throw std::invalid_argument(e.id + ": no light to preview");
+                World sample;
+                sample.create(e.id).light = e.light;
+                entry["light"] = sample.toJson().at("entities").at(0).at("light");
+                patchComponent(entry["light"], preview.at("light"));
+            }
         }
         const auto settings=World::fromJson(setup);
         if (setup.contains("camera2d")) world.camera2d=settings.camera2d;
         if (setup.contains("camera3d")) world.camera3d=settings.camera3d;
-        for (const auto& [id,e]:settings.entities()) {
+        if (setup.contains("environment"))
+            world.environment = settings.environment;
+        if (setup.contains("ocean"))
+            world.ocean = settings.ocean;
+        for (const auto& preview : edits) {
+            const auto id = preview.at("id").get<std::string>();
+            const auto& e = settings.get(id);
             auto& target=world.get(id);
             if (preview.contains("position")) target.position=e.position;
             if (preview.contains("rotation")) target.rotation=e.rotation;
             if (preview.contains("scale")) target.scale=e.scale;
+            if (preview.contains("light"))
+                target.light = e.light;
         }
     }
     if (request.contains("hidden")) {

@@ -6,6 +6,7 @@
 <meta name="color-scheme" content="dark">
 <link rel="icon" href="mark.svg">
 <link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="stage.css">
 <link rel="stylesheet" href="shortcut-panel.css">
 <link rel="stylesheet" href="preview.css">
 <title>若境 · Ifscape Studio</title>
@@ -24,6 +25,7 @@
           <canvas class="surface" id="scenePixels"></canvas><canvas id="overlay"></canvas>
           <div class="viewlabel" id="sceneLabel"></div>
           <div id="flightHint" role="status" hidden></div>
+          <div id="placeHint" role="status" hidden>选择另一件模型的表面放置　·　Esc 取消</div>
         </div>
         <div class="view" id="game" tabindex="0" aria-label="游戏视口" hidden>
           <canvas class="surface" id="gamePixels"></canvas>

@@ -171,8 +171,10 @@ export class Docks {
     const doc=win.document;
     doc.documentElement.lang=document.documentElement.lang;
     doc.title=titles[name]+' · '+this.app.state.title;
-    const style=doc.createElement('link');style.rel='stylesheet';style.href=new URL('app.css',location.href).href;
-    doc.head.appendChild(style);
+    for(const file of ['app.css','stage.css']){
+      const style=doc.createElement('link');style.rel='stylesheet';style.href=new URL(file,location.href).href;
+      doc.head.appendChild(style);
+    }
     doc.body.className='detached';
     doc.body.innerHTML=`<nav class="tabs">${icon(name)} ${titles[name]}<button class="push" id="dockAgain">${icon('split')} 返回工作台</button></nav><div class="content"></div>`;
     const menu=$('#popup').cloneNode(false);

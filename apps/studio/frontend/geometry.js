@@ -33,7 +33,8 @@ export function angles([x,y,z]){
 }
 export function pose(entities,key,preview){
   if(!key||!entities[key])return {origin:[0,0,0],axes:units,orientation:units};
-  const e=key===preview?.id?{...entities[key],...preview}:entities[key];
+  const row=Array.isArray(preview)?preview.find(item=>item.id===key):preview;
+  const e=key===row?.id?{...entities[key],...row}:entities[key];
   const parent=pose(entities,e.parent,preview),turn=rotation(e.rotation);
   return {
     origin:add(parent.origin,combine(parent.axes,e.position)),
@@ -47,6 +48,19 @@ export function cameraBasis(camera){
   const front=unit(sub(camera.target,camera.eye));
   const right=unit(cross(front,camera.up));
   return {front,right,up:unit(cross(right,front))};
+}
+export function navigateCamera(cam,kind,dx,dy,width,height,u){
+  if(kind==='pan'){
+    const l=lens(cam,width,height),delta=mul(sub(mul(l.up,dy),mul(l.right,dx)),l.pixel(cam.target));
+    return cam.center?{...cam,center:add(cam.center,delta)}:
+      {...cam,eye:add(cam.eye,delta),target:add(cam.target,delta)};
+  }
+  const dir=sub(cam.target,cam.eye),axis=unit(cam.up);
+  let v=rotate(dir,axis,-dx*.004/u);
+  const right=cameraBasis({...cam,target:add(cam.eye,v)}).right;
+  const raised=rotate(v,right,-dy*.004/u);
+  if(Math.abs(dot(unit(raised),axis))<.998)v=raised;
+  return {...cam,...(kind==='orbit'?{eye:sub(cam.target,v)}:{target:add(cam.eye,v)})};
 }
 export function lens(camera,w,h){
   if(camera.center){

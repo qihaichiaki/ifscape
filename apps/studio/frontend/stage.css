@@ -1,0 +1,104 @@
+/* Controls shared by the workspace and detached panels. */
+#scene.placing{cursor:crosshair}
+#scene.placing:after{box-shadow:inset 0 0 0 2px var(--gold)}
+#placeHint{
+  position:absolute;bottom:16px;left:50%;transform:translateX(-50%);color:#ffe3a3;
+  background:#12161eeb;border:1px solid #ca995a88;border-radius:5px;padding:6px 12px;
+  z-index:3;pointer-events:none;white-space:nowrap
+}
+#viewbar .lighting{color:#e4cf9d;margin-right:5px}
+#viewbar .lighting svg,.node-icon.sun{color:#f2c278}
+.node.selected.primary-node{box-shadow:inset 2px 0 var(--mint)}
+.stage-row,.stage-offset{display:flex;align-items:center;gap:5px;margin:8px 0 5px}
+.stage-offset .component{min-width:0;flex:1}
+.stage-caption{color:var(--muted);margin:10px 0 4px}
+.stage-row button,.stage-offset button,.stage-link{background:#323942;border-color:#414853;height:25px}
+.stage-row button{flex:1}
+.stage-link{width:100%;margin:6px 0;color:var(--gold)}
+@container (max-width:690px){#viewbar .lighting{font-size:0;gap:0}}
+@container (max-width:325px){#viewbar .lighting{display:none}}
+@container (max-width:255px){.stage-row{flex-wrap:wrap}.stage-row button{padding:0 4px}}
+
+/* The preview always fits the game's native aspect, including portrait projects. */
+dialog:has(.lighting-desk){
+  width:96vw;height:92vh;max-height:94vh;max-width:1920px;background:var(--panel)
+}
+dialog:has(.lighting-desk) .dialog-body{padding:0;flex:1;display:flex}
+dialog:has(.lighting-desk) .dialog-actions{flex:none;background:var(--panel2)}
+.lighting-desk{display:grid;grid-template-columns:minmax(0,1fr) clamp(304px,23%,365px);width:100%;min-height:0}
+.lighting-stage{min-width:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto;container-type:inline-size}
+.lighting-toolbar,.lighting-info,.lighting-tabs,.lighting-write,.lighting-lamp,#lightFov{
+  display:flex;align-items:center;gap:7px
+}
+.lighting-toolbar{padding:7px 11px;background:var(--panel2)}
+.lighting-toolbar select{width:103px}
+.lighting-toolbar>svg{color:var(--muted)}
+.lighting-info{padding:5px 12px;color:var(--muted)}
+#lightHistogram{width:128px;height:31px;background:#15191e;border:1px solid var(--hair);border-radius:2px}
+#lightFov{white-space:nowrap;margin-left:5px;color:var(--muted);flex:1;min-width:0}
+#lightFov input[type=range]{flex:1;max-width:160px}
+#lightFov input[type=number]{width:60px;color:var(--fg)}
+.lighting-desk input[type=range]{min-width:0;margin:0;padding:0;background:none;box-shadow:none;cursor:pointer}
+.lighting-desk input[type=range]:focus-visible{outline:1px solid var(--mint)}
+.lighting-mat{position:relative;display:grid;place-items:center;background:#101317;min-height:0;overflow:hidden}
+#lightFrame{position:absolute;--divide:50%;cursor:grab;touch-action:none;overflow:hidden}
+#lightFrame:active{cursor:grabbing}
+#lightFrame canvas,#lightWipe{position:absolute;width:100%;height:100%;left:0;top:0;pointer-events:none}
+#lightFrame.compare #lightAfter{clip-path:inset(0 0 0 var(--divide))}
+#lightRule{
+  position:absolute;inset:0;pointer-events:none;
+  background:linear-gradient(to right,#fff7 1px,#0003 1px,#0003 2px,transparent 2px) -1px 0/33.33333% 100%,
+    linear-gradient(to bottom,#fff7 1px,#0003 1px,#0003 2px,transparent 2px) 0 -1px/100% 33.33333%
+}
+#lightWipe{display:flex;justify-content:space-between;align-items:flex-start;padding:10px}
+#lightWipe span{padding:3px 9px;color:#fff;background:#080e17b3;border-radius:4px}
+#lightWipe:before{
+  content:"";position:absolute;left:var(--divide);background:#fff;box-shadow:0 0 2px #000a;
+  width:1px;height:100%;top:0
+}
+#lightWipe input{
+  appearance:none;position:absolute;left:-12px;top:calc(50% - 19px);width:calc(100% + 24px);
+  height:38px;border:none;pointer-events:none
+}
+#lightWipe input::-webkit-slider-thumb{
+  appearance:none;background:linear-gradient(90deg,#171f28 35%,#fff 35% 41%,#171f28 41% 59%,#fff 59% 65%,#171f28 65%);
+  box-shadow:0 1px 3px #0004;border-radius:5px;cursor:ew-resize;pointer-events:auto;
+  border:1px solid #fff;width:24px;height:32px
+}
+.lighting-desk aside{display:flex;flex-direction:column;min-height:0;border-left:1px solid var(--line)}
+.lighting-tabs{padding:7px 10px;gap:2px;background:var(--panel2);border-bottom:1px solid var(--line)}
+.lighting-tabs button{flex:1;min-width:0}
+.lighting-fields{flex:1;padding:0 13px 10px}
+.lighting-fields h3{border-top:1px solid var(--hair);padding-top:10px;color:#cfd7e3}
+.lighting-fields h3:first-child{padding-top:0;border:0}
+.lighting-presets{display:flex;gap:6px;margin:14px 0 8px}
+.lighting-presets button{
+  flex:1;flex-direction:column;height:auto;gap:5px;padding:0 0 4px;background:var(--panel2);border-color:var(--hair)
+}
+.lighting-presets button i{width:100%;height:29px;border-radius:3px 3px 0 0}
+.lighting-presets button:hover{border-color:var(--mint2)}
+.lighting-lamp{color:var(--gold);margin:13px 0 8px;font-size:13px;font-weight:600}
+.lighting-row{display:grid;grid-template-columns:72px 1fr 61px 19px;gap:6px;align-items:center;min-height:32px}
+.lighting-row span{color:#b9c4d2}
+.lighting-row.touched span{color:var(--gold)}
+.lighting-row button{padding:0;color:var(--muted)}
+.lighting-row button:disabled{visibility:hidden}
+.lighting-row input{width:100%;height:24px}
+.lighting-row input[type=checkbox]{grid-column:2/4;margin:0}
+.lighting-row input[type=color]{padding:0 2px;cursor:pointer}
+.lighting-row code{font-size:12px;text-align:center;color:#ccd3dc}
+#lightRevert{background:#31363e;height:29px;border-color:#424a55;margin:8px 12px 10px;color:#c7d0d9}
+#lightRevert:hover{background:#3b424a}
+.lighting-write{flex:none}
+.lighting-notice{color:var(--muted);margin:0 6px}
+@container (max-width:570px){
+  .lighting-toolbar>svg,.lighting-info .mono,#lightFov input[type=range]{display:none}
+  .lighting-toolbar,.lighting-info{flex-wrap:wrap;gap:3px}
+  #lightFov{flex:none}
+  #lightHistogram{margin-left:auto}
+}
+@media(max-width:750px){
+  .lighting-desk{grid-template-columns:1fr;grid-template-rows:minmax(232px,52%) minmax(200px,1fr)}
+  .lighting-notice{order:-1;width:100%;white-space:normal}
+  dialog:has(.lighting-desk) .dialog-actions{flex-wrap:wrap}
+}

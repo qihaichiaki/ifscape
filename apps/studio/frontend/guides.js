@@ -1,4 +1,5 @@
-import {add,sub,mul,unit,len,dist,dot,midpoint,pose,world,units,lens,distanceToLine,boxCorners,spriteCorners} from './geometry.js';
+import {add,sub,mul,unit,len,dist,dot,pose,world,units,lens,distanceToLine,boxCorners,spriteCorners,rad} from './geometry.js';
+import {bounds} from './staging.js';
 
 const colors=['#ff747c','#74df8f','#62a6ff'];
 const select='#65f1d4';
@@ -87,10 +88,10 @@ export class Guides {
     }
     c.setLineDash([]);
   }
-  colliders(entities){
+  colliders(entities,hidden){
     for(const [k,e] of Object.entries(entities)){
       const b=e.body2d||e.body3d;
-      if(!b||this.scene.hidden().includes(k))continue;
+      if(!b||hidden.has(k))continue;
       const tr=pose(entities,k,this.scene.preview);
       const color=b.sensor?'#ffd880ec':'#8ff455ef',s=mul(b.size,.5);
       const point=p=>world(tr,add([...b.offset,0].slice(0,3),[...p,0].slice(0,3)));
@@ -106,6 +107,33 @@ export class Guides {
       }else this.box(boxCorners([mul(s,-1),s]).map(point),color,1.2);
     }
   }
+  lights(entities,hidden,active){
+    const gold='#ffda86',u=this.u;
+    for(const e of Object.values(entities)){
+      if(!e.light||!e.visible||hidden.has(e.id))continue;
+      const tr=pose(entities,e.id,this.scene.preview),p=this.lens.project(tr.origin);
+      if(!p)continue;
+      this.lamps.push({id:e.id,p});
+      if(active===e.id){
+        const {range,cone}=e.light;
+        const [a,b,v]=tr.orientation;
+        const at=cone?sub(tr.origin,mul(v,range)):tr.origin;
+        const ring=(x,y,r)=>circle((c,s)=>add(at,mul(add(mul(x,c),mul(y,s)),r)));
+        const rings=cone?[ring(a,b,range*Math.tan(rad(cone)))]:[ring(a,b,range),ring(b,v,range),ring(v,a,range)];
+        for(const points of rings)points.forEach((q,i)=>{
+          this.line(q,points[(i+1)%points.length],gold+'c0');
+          if(cone&&i%16===0)this.line(tr.origin,q,gold+'98');
+        });
+      }
+      this.dot(p,10,'#24212ad8',gold+'b5');
+      this.dot(p,3.5,gold);
+      for(let i=0;i<8;i++){
+        const dir=[Math.cos(i*Math.PI/4)*u,Math.sin(i*Math.PI/4)*u];
+        this.path([add(p,mul(dir,5.5)),add(p,mul(dir,7.5))],gold,1.3);
+      }
+    }
+  }
+  lampAt(point){return this.lamps.find(row=>dist(row.p,point)<=11*this.u);}
   axes(){
     const l=this.lens,u=this.u,o=[this.width-u*46,46*u];
     this.dot(o,32,'#1219229c','#c7e8ff30');
@@ -121,7 +149,7 @@ export class Guides {
   draw(){
     const {canvas,ctx:c,scene}=this,{width:w,height:h}=canvas;
     c.clearRect(0,0,w,h);
-    this.handles=[];this.pivot=null;
+    this.handles=[];this.lamps=[];this.pivot=null;
     const s=scene.app.state,player=scene.player;
     if(!s||!player.last||!canvas.clientWidth||s.view.mode==='game')return;
     this.u=w/canvas.clientWidth;
@@ -129,19 +157,42 @@ export class Guides {
     this.camera=scene.camera();
     this.lens=lens(this.camera,w,h);
     const v=s.view,entities=player.last.entities,id=s.selection,e=entities[id];
+    const hidden=new Set(scene.hidden());
     c.lineCap='round';c.lineJoin='round';
     if(v.grid)this.grid();
     if(v.frustum)this.boundary(player.last['camera'+s.dimension]);
-    if(v.colliders)this.colliders(entities);
+    if(v.colliders)this.colliders(entities,hidden);
     if(v.axes&&canvas.clientWidth>290)this.axes();
-    if(!e||scene.hidden().includes(id))return;
+    if(v.axes&&!this.lens.flat)this.lights(entities,hidden,id);
+    const group=s.selectedIds.length>1?bounds(scene,entities,s.selectedIds,scene.preview):null;
+    if(group){
+      for(const key of s.selectedIds){
+        const obj=entities[key];
+        if(!obj||hidden.has(key))continue;
+        const b=scene.box(obj),poseNow=pose(entities,key,scene.preview);
+        const ink=key===id?'#ffdb86':select;
+        if(b)this.box(boxCorners(b).map(q=>world(poseNow,q)),ink+'d4',1.2);
+        this.dot(this.lens.project(poseNow.origin),3.5,ink);
+      }
+      c.setLineDash([5*this.u,4*this.u]);
+      this.box(boxCorners([group.lo,group.hi]),'#f5fcff99');
+      c.setLineDash([]);
+    }
+    if(scene.drag?.kind==='marquee'){
+      const {start:[x,y],p:[a,b],subtract}=scene.drag,ink=subtract?'#ffb58d':select;
+      this.path([[x,y],[a,y],[a,b],[x,b]],ink,1.3,true,ink+'26');
+      const caption=(a>x?'按中心':'按相交')+(subtract?'移出':'加入');
+      this.text([(x+a)/2,Math.max(13*this.u,Math.min(y,b)-11*this.u)],caption,ink);
+      return;
+    }
+    if(!e||hidden.has(id))return;
     const tr=pose(entities,id,scene.preview),box=scene.box(e);
-    if(e.sprite)this.path(spriteCorners(e.sprite).map(v=>this.lens.project(world(tr,v))),select,1.5,true,select+'12');
-    else if(box)this.box(boxCorners(box).map(v=>world(tr,v)),select+'c4',1.1);
-    const anchor=scene.anchor(e,tr),pivot=this.lens.project(anchor);
+    if(!group&&e.sprite)this.path(spriteCorners(e.sprite).map(v=>this.lens.project(world(tr,v))),select,1.5,true,select+'12');
+    else if(!group&&box)this.box(boxCorners(box).map(v=>world(tr,v)),select+'c4',1.1);
+    const anchor=group?.center||scene.anchor(e,tr),pivot=this.lens.project(anchor);
     if(!pivot)return;
     this.pivot={pivot,tr,anchor,box};
-    if(s.tool!=='hand'&&s.document.values.entities[id])this.gizmo(s,anchor,pivot,tr);
+    if(s.tool!=='hand'&&s.document.values.entities[id]&&!scene.app.review.active)this.gizmo(s,anchor,pivot,tr);
     else this.dot(pivot,4,select);
   }
   gizmo(s,anchor,pivot,tr){
@@ -157,18 +208,34 @@ export class Guides {
         if(ring.every(Boolean))this.handles.push({index:i,dir:directions[i],points:[...ring,ring[0]]});
       }
     }else {
-      for(const i of (l.flat?[0,1]:[0,1,2])){
+      if(!l.flat&&tool==='move'){
+        const facing=unit(sub(anchor,this.camera.eye));
+        for(let i=0;i<3;i++){
+          if(Math.abs(dot(directions[i],this.camera.ortho?l.front:facing))<.2)continue;
+          const a=directions[(i+1)%3],b=directions[(i+2)%3];
+          const points=[[15,15],[33,15],[33,33],[15,33]].map(([x,y])=>
+            l.project(add(anchor,mul(add(mul(a,x),mul(b,y)),size))));
+          if(!points.every(Boolean))continue;
+          const ink=this.hover===3+i?'#ffcf60':colors[i];
+          this.path(points,edge,2.6,true);
+          this.path(points,ink,1.1,true,ink+(this.hover===3+i?'bd':'6b'));
+          this.handles.push({index:3+i,dir:directions[i],plane:[a,b],points});
+        }
+      }
+      const all=tool==='scale'&&s.selectedIds.length>1;
+      for(const i of (all?[]:l.flat?[0,1]:[0,1,2])){
         const dir=directions[i];
         let tip=l.project(add(anchor,mul(dir,76*size)));
         if(!tip)continue;
-        if(dist(tip,pivot)<25*u)tip=add(pivot,mul([-.68,.68],55*u*Math.sign(-dot(dir,l.front)||1)));
+        const fallback=dist(tip,pivot)<25*u;
+        if(fallback)tip=add(pivot,mul([-.68,.68],55*u*Math.sign(-dot(dir,l.front)||1)));
         const v=unit(sub(tip,pivot)),side=[v[1],-v[0]],p=sub(tip,mul(v,11*u));
         this.path([pivot,tip],edge,4);this.path([pivot,tip],axisColor(i),2);
         this.path(tool==='move'?[tip,add(p,mul(side,5*u)),sub(p,mul(side,5*u))]:square(tip,5*u),edge,.7,true,axisColor(i));
-        this.handles.push({index:i,dir,points:[pivot,tip]});
+        this.handles.push({index:i,dir,points:[pivot,tip],fallback});
       }
       const handle=tool==='move'?'#f1f8ff':'#f5db82';
-      this.path(square(pivot,6*u),edge,1.2,true,this.hover===-1?'#ffcf60':handle);
+      this.path(square(pivot,(all?9:6)*u),edge,1.2,true,this.hover===-1?'#ffcf60':handle);
     }
   }
   hit(p){
@@ -177,6 +244,14 @@ export class Guides {
     let min=8*this.u,found=null;
     for(const handle of this.handles){
       const pts=handle.points;
+      if(handle.plane){
+        const sides=pts.map((a,i)=>{
+          const b=pts[(i+1)%4];
+          return (b[0]-a[0])*(p[1]-a[1])-(b[1]-a[1])*(p[0]-a[0]);
+        });
+        if(sides.every(n=>n>=0)||sides.every(n=>n<=0))return handle;
+        continue;
+      }
       for(let i=1;i<pts.length;i++){
         const d=distanceToLine(p,pts[i-1],pts[i]);
         if(d<min){min=d;found=handle;}
