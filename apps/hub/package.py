@@ -44,8 +44,18 @@ def releases(source, studio):
 def extract_engine(source, studio, engine):
     # Only ship the runtime, creation tools and user guides. The Hub is compiled
     # separately and CMake needs just its icon when building a Windows game.
-    trees = ("engine/", "examples/", "templates/", "third_party/", "toolchain/", "licenses/",
-             "apps/cli/", "docs/getting-started/", "docs/manual/", "docs/reference/", "docs/tutorials/")
+    trees = (
+        "engine/",
+        "templates/",
+        "third_party/",
+        "toolchain/",
+        "licenses/",
+        "apps/cli/",
+        "docs/getting-started/",
+        "docs/manual/",
+        "docs/reference/",
+        "docs/tutorials/",
+    )
     files = {".gitattributes", "CMakeLists.txt", "ifscape.py", "apps/__init__.py", "apps/hub/branding/ifscape.ico",
              "scripts/requirements.txt", "scripts/showcase/launcher.cpp", "scripts/showcase/PLAY.md",
              "scripts/showcase/PLAYTEST.md"}

@@ -53,8 +53,7 @@ def parser():
     hub.register(command)
     sessions.register(command)
     preview = command("serve", "Preview a packaged static site locally without building")
-    preview.add_argument("directory", nargs="?", default=None,
-                         help="folder containing index.html (default: Web collection)")
+    preview.add_argument("directory", help="trusted game folder containing index.html")
     preview.add_argument("--no-open", action="store_true", help="print the URL without launching a browser")
     preview.add_argument("--persistent", action="store_true", help="keep hosting the original static files until Ctrl+C")
     preview.add_argument("--port", type=_integer(0, 65535), default=8174, help="loopback port, 0 chooses a free port")

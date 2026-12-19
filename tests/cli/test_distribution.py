@@ -185,6 +185,9 @@ class DistributionTests(unittest.TestCase):
 
     def test_serve_package_without_compiler(self):
         cli = [sys.executable, str(ROOT / "ifscape.py"), "serve", "--no-open", "--json", "--port", "0"]
+        missing = subprocess.run(cli, cwd=self.temp, encoding="utf-8", capture_output=True, timeout=10)
+        self.assertEqual(missing.returncode, 2)
+        self.assertEqual(json.loads(missing.stdout)["error"]["code"], "usage")
         failure = subprocess.run([*cli, str(self.temp)], encoding="utf-8", capture_output=True, timeout=10)
         self.assertEqual(failure.returncode, 1)
         self.assertEqual(json.loads(failure.stdout)["error"]["code"], "missing_site")

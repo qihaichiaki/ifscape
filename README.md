@@ -35,7 +35,7 @@
 
 ### 从源码启动
 
-在 Windows x64 上[准备开发环境](docs/getting-started/source.md)，然后在仓库根目录打开 PowerShell。第一条命令安装开发依赖，第二条命令编译并打开默认示例。
+在 Windows x64 上[准备开发环境](docs/getting-started/source.md)，然后在仓库根目录打开 PowerShell。第一条命令安装开发依赖，第二条命令编译并打开平台动作模板。创作时请先[新建独立工程](docs/getting-started/source.md#创建自己的工程)。
 
 ```powershell
 python scripts/bootstrap.py --python --web
@@ -46,11 +46,11 @@ python ifscape.py studio open
 
 | 想做什么 | 从这里开始 |
 | --- | --- |
-| 做一款游戏 | [工程模板](templates/) · [示例源码](examples/) · [平台动作教程](docs/tutorials/platformer.md) |
+| 做一款游戏 | [工程模板](templates/) · [创建工程](docs/getting-started/source.md#创建自己的工程) · [平台动作教程](docs/tutorials/platformer.md) |
 | 编写和验证玩法 | [Lua](docs/reference/lua.md) · [C++](docs/reference/cpp.md) · [命令行与回放](docs/reference/cli.md) |
 | 管理工程和存档 | [工程库](docs/manual/workspace.md) · [文件位置](docs/manual/locations.md) |
 | 阅读引擎源码 | [工程结构](docs/architecture/structure.md) · [系统架构](docs/architecture/overview.md) · [设计决策](docs/architecture/decisions.md) |
-| 参与引擎开发 | [工程约定](AGENTS.md) · [源码风格](docs/development/style.md) · [能力与缺口](docs/manual/capabilities.md) · [如何确定本轮目标](docs/design/vision.md#iteration) |
+| 参与引擎开发 | [工程约定](AGENTS.md) · [研发阶段](docs/design/vision.md#stage) · [源码风格](docs/development/style.md) · [能力与缺口](docs/manual/capabilities.md) · [如何确定本轮目标](docs/design/vision.md#iteration) |
 | 验证引擎改动 | `python -B -m tests --list` 查看现有检查，`python -B -m tests --changed` 按改动选测。见[测试与复验](docs/development/testing.md#checks)。 |
 
 第三方代码、工具和字体的来源见[许可清单](licenses/README.md)。引擎、示例及其原创内容的对外许可由所有者决定。

@@ -43,6 +43,14 @@ class ProjectTests(unittest.TestCase):
         self.assertEqual((1, 1, 2), (report["scenes"], report["tests"], report["assets"]))
         self.assertEqual("pilot", report["project"])
 
+    def test_default_studio_project_does_not_depend_on_bundled_games_or_the_library(self):
+        args = parser().parse_args(["studio", "open"])
+        project = Project.load(args.project)
+        self.assertEqual(project.path, ROOT / "templates/platformer")
+        self.assertTrue(validate(project)["ok"])
+        explicit = parser().parse_args(["studio", "open", str(self.source)])
+        self.assertEqual(Project.load(explicit.project).copy_id, self.game.copy_id)
+
     def test_3d_starter_is_independent(self):
         path = self.temp / "lanterns"
         self.assertEqual("lanterns", self.cli("new", path, "--template", "3d")["project"])

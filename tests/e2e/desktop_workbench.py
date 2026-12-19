@@ -37,18 +37,17 @@ def verify(root, scratch):
         paths = cli("paths", "get", "games")
         if Path(paths["settings"]).parent.resolve() != root:
             raise ValueError("The CLI and launcher use different homes")
-        examples = cli("list")["games"]
-        bundled = {g["id"] for g in examples if Path(g["path"]).parent == root / "Engine/examples"}
-        if not {"skyway", "tidal", "tide", "vale"} <= bundled:
-            raise ValueError("Missing built-in projects")
-        for template in ("2d", "3d", "lua", "platformer"):
+        if not isinstance(cli("list")["games"], list):
+            raise ValueError("Invalid game library")
+        templates = ("basic2d", "basic3d", "2d", "3d", "lua", "platformer")
+        for template in templates:
             folder = Path(tmp) / ("工程 空格 " + template)
             title = '暮钟 "试玩" ' + template
             created = cli("new", folder, "--template", template, "--id", "desk_" + template, "--title", title)
             if created["title"] != title or Path(created["path"]) != folder:
                 raise ValueError("Quoted arguments were not preserved")
             cli("validate", folder)
-        print(f'Ifscape {receipt["version"]}: {len(files)} files and all four templates verified')
+        print(f"Ifscape {receipt['version']}: {len(files)} files and all {len(templates)} templates verified")
 
 
 if __name__ == "__main__":

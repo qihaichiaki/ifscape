@@ -9,6 +9,7 @@ from pathlib import Path
 import re
 import sys
 
+from toolchain.paths import ROOT
 from toolchain.workspace.locations import install_bytes, linked, session_registry
 from toolchain.projects.project import Problem, Project, parse_object, read_object
 from toolchain.inspection.replay import lookup
@@ -24,7 +25,8 @@ def register(command):
         if action == "sessions":
             continue
         if action in ("open", "project"):
-            p.add_argument("project", **({"nargs": "?", "default": "skyway"} if action == "open" else {}))
+            default = {"nargs": "?", "default": str(ROOT / "templates/platformer")} if action == "open" else {}
+            p.add_argument("project", **default)
         else:
             p.add_argument("--session", required=True)
             p.add_argument("--copy", help="Require the expected project copy")

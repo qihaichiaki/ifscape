@@ -72,14 +72,35 @@ class StudioComponentTests(unittest.TestCase):
         from apps.hub.package import extract_engine
         from toolchain.workspace.installation import core_files, _studio_files
 
-        include = {"apps/__init__.py", "apps/cli/hub.py", "apps/hub/branding/ifscape.ico",
-                   "CMakeLists.txt", "engine/CMakeLists.txt", "engine/Player.cmake",
-                   "toolchain/build/build.py", "toolchain/paths.py", "examples/skyway/game.json",
-                   "scripts/showcase/PLAYTEST.md", "scripts/showcase/PLAY.md", "licenses/glm.txt",
-                   "docs/manual/workspace.md", "docs/reference/cli.md"}
-        exclude = {"README.md", "apps/hub/Launcher.cs", "apps/hub/README.md", "apps/hub/branding/icon.py",
-                   "docs/development/release.md", "docs/design/vision.md", "scripts/export.py", "games/mine/game.json",
-                   ".local/tools/old.py", "reports/build.json"}
+        include = {
+            "apps/__init__.py",
+            "apps/cli/hub.py",
+            "apps/hub/branding/ifscape.ico",
+            "CMakeLists.txt",
+            "engine/CMakeLists.txt",
+            "engine/Player.cmake",
+            "toolchain/build/build.py",
+            "toolchain/paths.py",
+            "templates/basic3d/game.json",
+            "scripts/showcase/PLAYTEST.md",
+            "scripts/showcase/PLAY.md",
+            "licenses/glm.txt",
+            "docs/manual/workspace.md",
+            "docs/reference/cli.md",
+        }
+        exclude = {
+            "examples/prototype/game.json",
+            "README.md",
+            "apps/hub/Launcher.cs",
+            "apps/hub/README.md",
+            "apps/hub/branding/icon.py",
+            "docs/development/release.md",
+            "docs/design/vision.md",
+            "scripts/export.py",
+            "games/mine/game.json",
+            ".local/tools/old.py",
+            "reports/build.json",
+        }
         source = self.source(extra=include | exclude)
         export.studio_component(self.root, source, self.commit, create=True)
         engine = self.root / "Engine"

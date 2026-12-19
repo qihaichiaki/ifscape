@@ -87,7 +87,7 @@ python ifscape.py test "D:\games\灯塔 01" --platform web --json
 | `live` | 启动、查询、单步控制或关闭同一 Windows 开发会话，详见 [实时调试](../manual/live.md) |
 | `asset` | `model` 检查 glTF / GLB，`unpack` 提取 GLB，`atlas` 合成带回放参数的精灵图集，详见 [美术指南](../tutorials/assets.md) |
 | `compare` | 对比两份完整状态报告、同名快照、原始 JSON 或 RGB 截图。差异超出容差时返回 1 |
-| `serve` | 在本机预览带 `index.html` 的目录，默认打开 Web 合集。随页面退出，固定托管加 `--persistent` |
+| `serve` | 传入含 `index.html` 的可信游戏目录，在本机预览。随页面退出，固定托管加 `--persistent` |
 | `session` | 与 Hub 共用[网页试玩](../manual/sessions.md)。按工程副本启动、查询、移交或停止，支持临时测试、人工试玩和常驻 |
 
 ## 构建与迭代

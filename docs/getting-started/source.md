@@ -16,34 +16,34 @@ python ifscape.py --version
 python ifscape.py list --json
 ```
 
-确认命令成功并在列表里找到 `skyway`、`tidal`、`tide` 和 `vale`。`.local/` 保存源码开发所需的本机依赖、构建和报告。若已有自定义设置，用 `python ifscape.py paths --json` 核对[实际位置](../manual/locations.md)。
+确认命令成功。新安装可以没有任何游戏，`list` 返回空列表也能新建工程。`.local/` 保存源码开发所需的本机依赖、构建和报告。若已有自定义设置，用 `python ifscape.py paths --json` 核对[实际位置](../manual/locations.md)。
 
 ## 打开工作台
 
 ```powershell
-python ifscape.py studio open skyway
+python ifscape.py studio open
 ```
 
-也可以双击 [scripts/Studio.cmd](../../scripts/Studio.cmd)，或把可信工程目录拖到它上面。首次编译需要一些时间。浏览器里选「游戏」，按 F5 并点击画面，向右飞过第一个风环。按 F8 可回看和标记。离开时用「文件 → 关闭工作台」。更多操作见[工作台指南](../../apps/studio/README.md)。
+省略路径时直接打开随引擎提供的平台动作模板。模板是新工程的原稿，想保存改动请先[创建副本](#创建自己的工程)。也可以双击 [scripts/Studio.cmd](../../scripts/Studio.cmd)，或把可信工程目录拖到它上面。首次编译需要一些时间。浏览器里选「游戏」，按 F5 并点击画面，按住右方向键并用空格跳跃。按 F8 可回看和标记。离开时用「文件 → 关闭工作台」。更多操作见[工作台指南](../../apps/studio/README.md)。
 
 要直接运行游戏，可选一条命令。开发体验版支持 F8，使用临时存档。Web 版通过 HTTP 访问，第一次点击或按键后启声。关闭最后一个游戏页面后留有短暂的重连时间。
 
 ```powershell
-python ifscape.py run skyway --dev
-python ifscape.py run tidal -p web --dev
+python ifscape.py run templates/platformer --dev
+python ifscape.py run templates/3d -p web --dev
 ```
 
-已有打包好的 Web 游戏时，将解压后含 `index.html` 的目录拖到 [scripts/Play-Web.cmd](../../scripts/Play-Web.cmd) 上，也可以运行 `python ifscape.py serve "解压目录"`。直接双击脚本会打开当前版本的 Web 合集，需先将合集解压到发行目录。
+已有打包好的 Web 游戏时，将解压后含 `index.html` 的目录拖到 [scripts/Play-Web.cmd](../../scripts/Play-Web.cmd) 上，也可以运行 `python ifscape.py serve "解压目录"`。请明确指定目标目录。
 
 ## 用回放验证安装
 
 ```powershell
-python ifscape.py build tide --tests --json
-python ifscape.py inspect vale --script feathers.json --select /state/phase --select /state/feathers --json
-python ifscape.py screenshot vale -p web --script feathers.json --out .local/reports/finish.png
+python ifscape.py build templates/2d --tests --json
+python ifscape.py inspect templates/2d --script collect.json --select /state/score --json
+python ifscape.py screenshot templates/2d -p web --script collect.json --out .local/reports/finish.png
 ```
 
-第一条命令构建 Windows 示例并运行内核测试。第二条用固定输入跑完《风铃谷》的[九羽路线](../../examples/vale/tests/feathers.json)，检查 `ok`、阶段和羽毛数。最后一条取得同一路线的 Web 画面，需要 Web 工具链。失败时先看第一条报错，检查[构建参数](../reference/cli.md#构建与迭代)。
+第一条命令构建 Windows 示例并运行内核测试。第二条执行[收集与重置](../../templates/2d/tests/collect.json)，核对三颗星的分数和重置后的零分。最后一条取得同一路线的 Web 画面，需要 Web 工具链。失败时先看第一条报错，检查[构建参数](../reference/cli.md#构建与迭代)。
 
 ## 创建自己的工程
 

@@ -171,7 +171,7 @@ def dispatch(args, emit):
         return projects()
     if args.command == "serve":
         rules = policy()
-        site = rules.guard_project(args.directory or location("dist") / f"v{VERSION}" / f"Ifscape-v{VERSION}-Web")
+        site = rules.guard_project(args.directory)
         if not rules.guard_project(site / "index.html").is_file():
             raise Problem("missing_site", "Extract a Web package or choose a directory with index.html.",
                           directory=str(site))
