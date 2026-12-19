@@ -80,6 +80,19 @@ class SourceTests(unittest.TestCase):
                 self.assertEqual(iteration.build_outputs(build, False), {"game.obj": "3"})
                 self.assertEqual(iteration.build_outputs(build, True), {"game.obj": "3", "sdk/core.obj": "4"})
 
+    def test_measurement_rejects_missing_and_incomplete_logs(self):
+        build = self.root / "build/sample/windows"
+        with self.assertRaisesRegex(AssertionError, "ninja_log"):
+            iteration.build_outputs(build, False)
+        self.write(build / ".ninja_log", "1\t2\t3\tgame.o\thash\n")
+        with self.assertRaisesRegex(AssertionError, "engine.*ninja_log"):
+            iteration.build_outputs(build, True)
+        for data in ("", "# ninja log v5\n", "1\t2\t3\tgame.js\thash\n", "1\t2\t3\tgame.o\thash\npartial"):
+            with self.subTest(data=data):
+                self.write(build / ".ninja_log", data)
+                with self.assertRaisesRegex(AssertionError, "ninja_log"):
+                    iteration.build_outputs(build, False)
+
     def test_sdk_requires_both_templates_before_copying_dependencies(self):
         earlier = "tools\0cmake\0LICENSES\0templates/3d\0"
         with (

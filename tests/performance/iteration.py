@@ -122,10 +122,19 @@ def generate(source, root, count):
 
 def outputs(folder):
     path = folder / ".ninja_log"
-    if not path.exists():
-        return {}
-    return {cols[3]: cols[2] for line in path.read_text(encoding="utf-8", errors="replace").splitlines()
-            if len(cols := line.split("\t")) == 5}
+    require(path.is_file(), f"Missing build log: {path}")
+    result = {}
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if line.startswith("# ninja log "):
+            continue
+        fields = line.split("\t")
+        require(
+            len(fields) == 5 and all(fields) and fields[2].isdigit(),
+            f"Incomplete build record: {path}:{number}",
+        )
+        result[fields[3]] = fields[2]
+    require(any(name.endswith((".obj", ".o")) for name in result), f"No object records in {path}")
+    return result
 
 
 def build_outputs(build, daily):
