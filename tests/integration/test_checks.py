@@ -7,13 +7,15 @@ import shutil
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from tests.__main__ import execute
+from tests import style
+from tests.__main__ import evaluate, execute
 from tests.catalog import AREAS, STUDIO, Check, bundled_tests, checks, find, select
 from tests.style import owned, spans
-from tests.support.git import changed, git
+from tests.support.git import changed, changes, git
 from toolchain.projects.project import ROOT, read_object, scratch_dir
 
 
@@ -162,11 +164,8 @@ class DeveloperChecks(unittest.TestCase):
                 execute(tasks, work, reports, quiet=True)
 
     def test_cleanup_problem_retains_a_readable_report(self):
-        from argparse import Namespace
-        from tests.__main__ import evaluate
-
         with tempfile.TemporaryDirectory(dir=scratch_dir()) as temp:
-            args = Namespace(
+            args = SimpleNamespace(
                 changed=None, find=None, checks=["cli.timing"], files=[], list=False, json=True, jobs=1, keep=False
             )
             with patch("tests.__main__.LOCAL", Path(temp)), patch("shutil.rmtree", side_effect=PermissionError("busy")):
@@ -187,20 +186,112 @@ class DeveloperChecks(unittest.TestCase):
         self.assertEqual(spans("diff --git a/a b/a\nnew file mode 100644\n"), [None])
         self.assertEqual(spans(""), [None])
 
-    @unittest.skipUnless(shutil.which("git"), "Git is optional in a source archive")
+
+@unittest.skipUnless(shutil.which("git"), "Git is optional in a source archive")
+class GitChanges(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory(dir=scratch_dir())
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+        env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+        isolated = patch.dict(os.environ, env, clear=True)
+        isolated.start()
+        self.addCleanup(isolated.stop)
+        self.repo("init", "-q")
+        self.repo("config", "core.hooksPath", ".git/no-hooks")
+        self.name = "toolchain/workspace/scope_case.py"
+        self.file = self.root / self.name
+        self.file.parent.mkdir(parents=True)
+        self.file.write_bytes(b"value = 0\n")
+        for name in ("old", "modified", "staged", "unchanged"):
+            (self.root / name).write_bytes(b"original")
+        self.repo("add", ".")
+        self.repo("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "fixture")
+
+    def repo(self, *args):
+        return git(*args, root=self.root)
+
     def test_git_diff_includes_both_sides_of_moves_and_new_files(self):
-        with tempfile.TemporaryDirectory(dir=scratch_dir()) as folder:
-            root = Path(folder)
-            env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-            with patch.dict(os.environ, env, clear=True):
-                git("init", "-q", root=root)
-                for name in ("old", "modified", "staged", "unchanged"):
-                    (root / name).write_bytes(b"original")
-                git("add", ".", root=root)
-                before = git("write-tree", root=root).strip()
-                (root / "old").rename(root / "new")
-                (root / "staged").write_bytes(b"second")
-                git("add", "-A", root=root)
-                (root / "modified").write_bytes(b"third")
-                (root / "新 文件").write_bytes(b"added")
-                self.assertEqual(changed(before, root=root), ["modified", "new", "old", "staged", "新 文件"])
+        root = self.root
+        (root / "old").rename(root / "new")
+        (root / "staged").write_bytes(b"second")
+        self.repo("add", "-A")
+        (root / "modified").write_bytes(b"third")
+        (root / "新 文件").write_bytes(b"added")
+        self.assertEqual(changed("HEAD", root=root), ["modified", "new", "old", "staged", "新 文件"])
+
+    def test_partially_staged_file_selects_checks_but_worktree_success_is_incomplete(self):
+        self.file.write_bytes(b"value=  1\n")
+        self.repo("add", "--", self.name)
+        self.file.write_bytes(b"value = 0\n")
+        (self.root / "README.md").write_bytes(b"edited")
+        scope = changes("HEAD", root=self.root)
+        self.assertEqual(scope.files, ["README.md", self.name])
+        self.assertEqual(scope.split, [self.name])
+        args = SimpleNamespace(
+            changed="HEAD", find=None, checks=[], files=None, list=True, json=True, jobs=1, keep=True
+        )
+        with (
+            patch("tests.__main__.changes", return_value=scope),
+            patch("tests.__main__.revision", return_value=self.repo("rev-parse", "HEAD").strip()),
+            patch("tests.__main__.LOCAL", self.root),
+        ):
+            plan = evaluate(args)
+            self.assertIn("cli.locations", {c["id"] for c in plan["checks"]})
+            self.assertEqual(plan["unverifiedStaged"], [self.name])
+            args.list = False
+            with patch("tests.__main__.execute", return_value=[dict(ok=True, tests=1, seconds=0)]):
+                result = evaluate(args)
+        self.assertTrue(result["checksPassed"])
+        self.assertEqual(result["testTarget"], "worktree")
+        self.assertFalse(result["ok"])
+        self.assertEqual(read_object(Path(result["report"]))["unverifiedStaged"], [self.name])
+
+    def test_style_reads_staged_bytes_without_touching_index_or_restored_file(self):
+        staged = b"value=  1\n"
+        self.file.write_bytes(staged)
+        self.repo("add", "--", self.name)
+        self.file.write_bytes(b"value = 0\n")
+        index = self.root / ".git/index"
+        original = index.read_bytes()
+        with (
+            patch.object(style, "ROOT", self.root),
+            patch.object(style, "formatter", return_value="ruff"),
+            patch.object(style, "subprocess") as runner,
+            patch.object(sys, "argv", ["style"]),
+        ):
+            runner.run.return_value.returncode = 0
+            self.assertEqual(style.main(), 0)
+            calls = [c for c in runner.run.call_args_list if c.args[0][0] == "ruff"]
+            self.assertEqual([c.args[0][1] for c in calls], ["format", "check"])
+            self.assertTrue(all(c.kwargs["input"] == staged for c in calls))
+            sys.argv.append("--fix")
+            with self.assertRaisesRegex(ValueError, "Staged"):
+                style.main()
+        self.assertEqual(index.read_bytes(), original)
+        self.assertEqual(self.file.read_bytes(), b"value = 0\n")
+
+    def test_staged_deletion_recreated_on_disk_and_staged_addition_removed_on_disk(self):
+        self.repo("rm", "--cached", "--", self.name)
+        new = self.file.with_name("新 文件.py")
+        new.write_bytes(b"value=  1\n")
+        self.repo("add", "--", str(new))
+        new.unlink()
+        scope = changes("HEAD", root=self.root)
+        self.assertEqual(scope.split, sorted([self.name, new.relative_to(self.root).as_posix()]))
+        self.assertEqual(scope.files, scope.split)
+
+    def test_older_base_keeps_current_staging_without_mislabeling_unstaged_changes(self):
+        self.file.write_bytes(b"value = 1\n")
+        self.repo("add", "--", self.name)
+        self.repo("-c", "user.name=Test", "-c", "user.email=test@example.invalid", "commit", "-qm", "next")
+        self.file.write_bytes(b"value = 0\n")
+        edits = changes("HEAD~1", root=self.root)
+        self.assertEqual(edits.files, [self.name])
+        self.assertFalse(edits.staged or edits.split)
+        self.repo("add", "--", self.name)
+        staged = changes("HEAD~1", root=self.root)
+        self.assertEqual(staged.files, [self.name])
+        self.assertEqual(staged.staged, {self.name})
+        self.assertFalse(staged.split)

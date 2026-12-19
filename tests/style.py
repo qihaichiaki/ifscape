@@ -10,7 +10,7 @@ import sys
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from tests.support.git import changed, git, revision
+from tests.support.git import GIT, changes, git, revision
 from toolchain.build.toolchain import vs_root
 from toolchain.paths import ROOT, TOOLS
 
@@ -51,16 +51,39 @@ def formatter(name):
     raise ValueError(f"Missing {name}. See docs/development/style.md")
 
 
+def patch_ranges(name, *target):
+    patch = git(
+        "--literal-pathspecs",
+        "diff",
+        "--no-color",
+        "--no-renames",
+        "--no-ext-diff",
+        "--no-textconv",
+        "--diff-filter=d",
+        "-U0",
+        *target,
+        "--",
+        name,
+        root=ROOT,
+    )
+    # A staged edit can be absent from the working-tree diff. Only untracked
+    # files use the whole file when Git has no patch.
+    return spans(patch) if patch else None
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("paths", nargs="*", help="limit to the named source files or directories")
     parser.add_argument("--base", default="HEAD", help="compare to this Git commit, including local edits")
     parser.add_argument("--fix", action="store_true", help="format changed ranges in place, then inspect git diff")
     args = parser.parse_args()
-    base = revision(args.base)
+    base = revision(args.base, root=ROOT)
     scope = [Path(os.path.abspath(name)).relative_to(ROOT) for name in args.paths]
+    delta = changes(base, root=ROOT)
     sources = {}
-    for name in changed(base):
+    staged = {}
+    head = revision("HEAD", root=ROOT)
+    for name in delta.files:
         path = Path(name)
         if scope and not any(path.is_relative_to(folder) for folder in scope):
             continue
@@ -69,49 +92,67 @@ def main():
         file = ROOT / path
         if file.resolve() != file or file.is_symlink():
             raise ValueError(f"Refusing linked source: {path}")
+        if name in delta.split and args.fix:
+            raise ValueError(f"Staged and working versions differ for {name}. No edits made.")
+        # With the same base and identical contents the normal check covers both.
+        if not args.fix and name in delta.staged and (name in delta.split or head != base or not file.is_file()):
+            ranges = patch_ranges(name, "--cached")
+            if ranges is not None:
+                staged[name] = ranges
         if not file.is_file():
             continue
         if args.fix and file.stat().st_nlink > 1:
             raise ValueError(f"Refusing hard-linked source: {path}")
-        patch = git(
-            "--literal-pathspecs",
-            "diff",
-            "--no-color",
-            "--no-renames",
-            "--no-ext-diff",
-            "--no-textconv",
-            "-U0",
-            base,
-            "--",
-            name,
-        )
-        if ranges := spans(patch):
+        ranges = [None] if name in delta.untracked else patch_ranges(name, base)
+        if ranges is not None:
             sources[name] = ranges
 
-    python = [name for name in sources if name.endswith(".py")]
-    cpp = [name for name in sources if name not in python]
+    names = sources.keys() | staged.keys()
+    python = {name for name in names if name.endswith(".py")}
+    cpp = names - python
     ruff = formatter("ruff") if python else None
     clang = formatter("clang-format") if cpp else None
     failures = 0
 
-    def check(*command):
+    def check(*command, data=None):
         nonlocal failures
-        status = subprocess.run(command, cwd=ROOT).returncode
+        status = subprocess.run(command, cwd=ROOT, input=data).returncode
         if status:
             print(f"Failed ({status})", subprocess.list2cmdline(list(map(str, command))), file=sys.stderr)
             failures += 1
 
-    for name in python:
-        # Ruff accepts one range at a time. Work backwards so earlier line numbers stay valid.
-        for span in reversed(sources[name]):
-            lines = [f"--range={span[0]}-{span[1] + 1}"] if span else []
-            check(ruff, "format", "--no-cache", *([] if args.fix else ["--quiet", "--diff"]), *lines, name)
-    if python:
-        check(ruff, "check", "--no-cache", *python)
-    for name in cpp:
-        lines = [f"--lines={start}:{end}" for start, end in filter(None, sources[name])]
-        check(clang, *(["-i"] if args.fix else ["--dry-run", "--Werror"]), *lines, name)
-    check("git", "--literal-pathspecs", "diff", "--check", base, "--", *map(str, scope))
+    def inspect(name, ranges, data=None):
+        if name in python:
+            target = [name] if data is None else ["--stdin-filename", name, "-"]
+            # Ruff accepts one range at a time. Work backwards so earlier line numbers stay valid.
+            for span in reversed(ranges):
+                lines = [f"--range={span[0]}-{span[1] + 1}"] if span else []
+                check(
+                    ruff,
+                    "format",
+                    "--no-cache",
+                    *([] if args.fix else ["--quiet", "--diff"]),
+                    *lines,
+                    *target,
+                    data=data,
+                )
+            check(ruff, "check", "--no-cache", "--no-fix", "--quiet", *target, data=data)
+        elif ranges:
+            lines = [f"--lines={start}:{end}" for start, end in filter(None, ranges)]
+            target = name if data is None else f"--assume-filename={name}"
+            check(clang, *(["-i"] if args.fix else ["--dry-run", "--Werror"]), *lines, target, data=data)
+
+    for name, ranges in sources.items():
+        inspect(name, ranges)
+    for name, ranges in staged.items():
+        print("Checking staged version", name, flush=True)
+        inspect(name, ranges, git("cat-file", "blob", ":0:" + name, root=ROOT).encode("utf-8"))
+    whitespace = [*GIT, "--literal-pathspecs", "diff", "--check"]
+    check(*whitespace, base, "--", *map(str, scope))
+    if not args.fix and delta.staged:
+        check(*whitespace, "--cached", "--", *map(str, scope))
+    if args.fix:
+        print("Formatted working tree only. Index unchanged. Review both diffs before committing.")
     print(f"Compared with {base[:10]}: {len(python)} Python and {len(cpp)} C/C++ files, {failures} failures")
     return int(bool(failures))
 

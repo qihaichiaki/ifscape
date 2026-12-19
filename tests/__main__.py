@@ -11,7 +11,7 @@ import time
 import uuid
 
 from tests.catalog import checks, find, select
-from tests.support.git import changed, revision
+from tests.support.git import changes, revision
 from tests.support.workspace import isolated_home
 from toolchain.paths import LOCAL, ROOT
 from toolchain.projects.project import read_object, write_json
@@ -105,12 +105,26 @@ def evaluate(args):
                     print("  ", case)
         return {"ok": True, "matches": matches}
 
-    files = changed(base) if base else [Path(os.path.abspath(p)).relative_to(ROOT).as_posix() for p in args.files or ()]
+    scope = changes(base) if base else None
+    files = scope.files if scope else [Path(os.path.abspath(p)).relative_to(ROOT).as_posix() for p in args.files or ()]
     selected, suggested, unmatched = select(catalog, args.checks, files)
     if args.list and not (args.checks or args.files or base):
         selected = set(catalog)
     tasks = [item for name, item in catalog.items() if name in selected]
-    result = dict(ok=True, base=base, files=files, suggested=sorted(suggested), unmatched=unmatched)
+    split = scope.split if scope else []
+    result = dict(
+        ok=True,
+        base=base,
+        files=files,
+        suggested=sorted(suggested),
+        unmatched=unmatched,
+        testTarget="worktree",
+        unverifiedStaged=split,
+    )
+    if split:
+        result["warning"] = "Tests use the working tree. Staged versions differ and are not tested."
+        if not args.json:
+            print(result["warning"], *split, sep="\n", file=sys.stderr)
     if args.list:
         result["checks"] = [describe(task) for task in tasks]
         if not args.json:
@@ -121,12 +135,19 @@ def evaluate(args):
         tests = sum(row.get("tests", 0) for row in rows)
         skipped = sum(len(row.get("skipped", [])) for row in rows)
         ran = tests > skipped or any(not task.unit for task in tasks)
-        ok = ran and all(row["ok"] for row in rows)
+        passed = ran and all(row["ok"] for row in rows)
+        ok = passed and not split
         seconds = round(sum(row["seconds"] for row in rows), 3)
         result.update(
-            ok=ok, checks=rows, tests=tests, skipped=skipped, seconds=seconds, report=str(reports / "summary.json")
+            ok=ok,
+            checksPassed=passed,
+            checks=rows,
+            tests=tests,
+            skipped=skipped,
+            seconds=seconds,
+            report=str(reports / "summary.json"),
         )
-        if ok and not args.keep and work.resolve() == work and not linked(work):
+        if passed and not args.keep and work.resolve() == work and not linked(work):
             try:
                 shutil.rmtree(work)
             except OSError as error:
@@ -135,9 +156,8 @@ def evaluate(args):
             result["work"] = str(work)
         write_json(reports / "summary.json", result)
         if not args.json:
-            print(
-                "Passed" if ok else "Failed", f"({len(rows)} checks, {tests} unit tests, {skipped} skipped, {seconds}s)"
-            )
+            status = "Passed" if ok else "Incomplete" if passed else "Failed"
+            print(status, f"(worktree, {len(rows)} checks, {tests} unit tests, {skipped} skipped, {seconds}s)")
             print("Report", result["report"])
             if "work" in result:
                 print("Kept", result["work"], result.get("cleanupError", ""))
