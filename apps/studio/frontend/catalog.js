@@ -5,6 +5,7 @@ import {add,sub,mul,dot,unit,boxCorners,cameraBasis,rad,deg} from './geometry.js
 import {bounds} from './staging.js';
 import {visual,liftOf} from './placement.js';
 import {showLighting} from './lighting.js';
+import {showMotion} from './motion.js';
 
 const labels={shape:'基本体',light:'灯光',prefab:'预制体',model:'模型',probe:'光照图'};
 const studioLight={
@@ -62,6 +63,7 @@ function render(player,canvas,entry,yaw=heading(entry),rise=15,zoom=1,panorama=f
   const result=player.api.control(request);
   if(!result.ok)throw Error(result.errors?.join(' ')||'模型预览失败。');
   canvas.getContext('2d',{alpha:false}).drawImage(src,(src.width-dw)*.5,(src.height-dh)*.5,dw,dh,0,0,w,h);
+  return request;
 }
 
 export class Catalog{
@@ -207,19 +209,31 @@ export class Catalog{
       <p class="hint">点击场景放置，Shift 单击可连续布景。${probe?'新建 8 × 4 × 8 米局部探针，采集点在中心。':entry.kind==='prefab'?'将保留预制体引用。':''}</p>
       <div id="placeError" class="error"></div>${extra}`,
       (probe?btn('useEnvironment','sun','在镜头与光照中试用这张光照图','用作环境'):'')+
+      (entry.kind==='model'?btn('assetMotion','timeline','在独立灯光中查看此模型动作','动作与挂点'):'')+
       btn('atOrigin','axis','将底面中心放在世界原点，保留抬高','放在原点')+
       btn('placeModel','plus','用场景视口定位',probe?'放置探针':'放置到场景','primary'));
     const canvas=$('#modelView'),error=$('#placeError'),apply=$('#modal [data-action="placeModel"]'),
       origin=$('#modal [data-action="atOrigin"]');
     const use=$('#modal [data-action="useEnvironment"]');
+    const openTrial=launch=>{
+      // A dialog's close event is queued. Let it arrive before opening
+      // another desk in that element, or it may tear down the new preview.
+      const dialog=$('#modal');
+      dialog.addEventListener('close',launch,{once:true});
+      dialog.close();
+    };
     if(use)use.onclick=()=>{
       if(app.state.copy!==s.copy||app.state.content!==s.content){error.textContent='工程内容已变动，请重新打开资源。';return;}
-      $('#modal').close();
-      showLighting(app,{tab:'ibl',map:entry.source});
+      openTrial(()=>showLighting(app,{tab:'ibl',map:entry.source}));
     };
-    let yaw=heading(entry),rise=15,zoom=1,panorama=false;
+    let yaw=heading(entry),rise=15,zoom=1,panorama=false,request;
+    const inspect=$('#modal [data-action="assetMotion"]');
+    if(inspect)inspect.onclick=()=>{
+      if(!request||app.state.copy!==s.copy||app.state.stamp!==s.stamp){error.textContent='资源已变动，请重新打开。';return;}
+      openTrial(()=>showMotion(app,{model:entry.source,request}));
+    };
     const paint=()=>{
-      try{render(player,canvas,entry,yaw,rise,zoom,panorama);}
+      try{request=render(player,canvas,entry,yaw,rise,zoom,panorama);}
       catch(e){error.textContent=errorLabel(e);apply.disabled=origin.disabled=true;if(use)use.disabled=true;}
     };
     const reset=()=>{yaw=heading(entry);rise=panorama?0:15;zoom=1;paint();};

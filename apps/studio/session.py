@@ -40,10 +40,34 @@ READS = {
     "shortcuts.get",
     "preview.get",
 }
-TRANSPORT = ("play", "pause", "step", "stop", "capture", "pick", "replay", "drive", "freeze",
-             "preview.limit",
-             "interval", "seek", "mark", "event", "choose", "unmark", "feedback.save", "feedback.open", "resume",
-             "compare.open", "compare.align", "compare.sound", "compare.close", "compare.takeover", "compare.return")
+TRANSPORT = (
+    "play",
+    "pause",
+    "step",
+    "stop",
+    "capture",
+    "pick",
+    "replay",
+    "drive",
+    "freeze",
+    "preview.limit",
+    "motion",
+    "interval",
+    "seek",
+    "mark",
+    "event",
+    "choose",
+    "unmark",
+    "feedback.save",
+    "feedback.open",
+    "resume",
+    "compare.open",
+    "compare.align",
+    "compare.sound",
+    "compare.close",
+    "compare.takeover",
+    "compare.return",
+)
 OPERATIONS = (
     "select",
     "tool",
@@ -559,7 +583,7 @@ class Session:
             if op in TRANSPORT:
                 require(not self.requests, "上一条播放操作还未完成。", "viewport_busy")
                 result = self.send_command(op, a)
-                if op not in ("capture", "pick", "preview.limit"):
+                if op not in ("capture", "pick", "preview.limit", "motion"):
                     self.revision += 1
                 return result
             if op == "close":
@@ -841,6 +865,8 @@ class Session:
         try:
             require(flag.wait(1200 if task["op"] == "compare.open" else 90), "等待画面处理超时。请检查页面。", "viewport_timeout")
             require(reply.get("ok"), reply.get("message", "执行失败。"), reply.get("code") or "viewport_error")
+            if task["op"] == "motion":
+                return {"revision": self.revision, "stamp": self.stamp, "result": reply["result"]}
             return {**self.state(), "result": reply.get("result")}
         finally:
             with self.lock:

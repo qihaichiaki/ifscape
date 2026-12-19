@@ -21,7 +21,7 @@ export async function showTrial(app,Type,options){
   await scene.finishView();
   await app.queue;
   if($('#modal').open||app.state.dimension!=='3d')return;
-  if(app.state.content!==player.content||app.state.editorScene!==player.last?.scene){
+  if(app.state.content!==player.content||(!Type.liveInspection&&app.state.editorScene!==player.last?.scene)){
     app.toast('请回到当前草稿的开局场景后再试调。',true);return;
   }
   player.operate('pause');
@@ -122,7 +122,7 @@ export class Trial{
     };
     if(this.write)this.write.onchange=()=>this.schedule();
     $('#trialFocus')?.addEventListener('click',()=>{
-      const camera=this.player.observer.framedCamera(this.id,this.camera,[this.id]);
+      const camera=this.focusCamera();
       if(camera)this.setCamera(camera);
     });
     this.apply.onclick=()=>this.commit();
@@ -130,6 +130,7 @@ export class Trial{
     this.setCamera(this.camera,this.initialSource);
     this.fields(this.tab);
   }
+  focusCamera(){return this.player.observer.framedCamera(this.id,this.camera,[this.id]);}
   clock(value){
     this.timeOffset=value;
     $('#trialTime').value=value;

@@ -93,6 +93,9 @@ def model_info(file):
             if file.stat().st_size > limit:
                 return result
             doc = json.loads(file.read_bytes())
+        # Keep the full track and socket hierarchy in the Web player. Only
+        # names are needed here for search and safe source edits.
+        result["clips"] = list(dict.fromkeys(a.get("name", str(i)) for i, a in enumerate(doc.get("animations", []))))
         primitives = [p for mesh in doc["meshes"] for p in mesh["primitives"]]
         indexes = {p.get("material") for p in primitives}
         uv = {p.get("material") for p in primitives if "TEXCOORD_0" in p.get("attributes", {})}

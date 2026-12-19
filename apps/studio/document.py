@@ -12,6 +12,7 @@ from toolchain.workspace.locations import linked
 from toolchain.projects.project import Project, Problem, parse_object
 from toolchain.projects.validate import Check, merge, vector
 from . import writeback
+from .bounds import model_info
 from .transforms import world_fields, to_local
 
 ZERO = [0, 0, 0]
@@ -88,6 +89,19 @@ LIGHT = {
 }
 PROBE = {"map": "", "size": [10, 10, 10], "intensity": 1, "fade": 1, "projected": True, "priority": 0}
 VOLUMES = {"light": LIGHT, "probe": PROBE}
+ANIMATION = {
+    "animation": "",
+    "time": 0,
+    "speed": 1,
+    "loop": True,
+    "blendAnimation": "",
+    "blendTime": 0,
+    "blendSpeed": 1,
+    "blendLoop": True,
+    "blendWeight": 0,
+    "fadeSeconds": 0,
+}
+COMPONENTS = {**VOLUMES, "mesh": ANIMATION}
 
 
 def require(ok, message, code="invalid_edit", **info):
@@ -271,11 +285,13 @@ class Document:
             if len(fields) == 3 and name in DEFAULTS:
                 return obj, name, obj.get(name, prefab.get(name, DEFAULTS[name])), self.scene
             section = fields[2]
-            if len(fields) == 4 and name in VOLUMES.get(section, {}):
+            if len(fields) == 4 and name in COMPONENTS.get(section, {}):
                 active = merge(prefab, obj).get(section)
-                require(isinstance(active, dict), "只能调整已有的灯光或探针。", path=path)
+                require(isinstance(active, dict), "只能调整已有组件。", path=path)
+                if section == "mesh":
+                    require(not active.get("model", "@").startswith("@"), "基本体没有动画。", path=path)
                 dest = obj.setdefault(section, {}) if write else obj.get(section, {})
-                return dest, name, active.get(name, VOLUMES[section][name]), self.scene
+                return dest, name, active.get(name, COMPONENTS[section][name]), self.scene
             if material_slot(fields):
                 mesh = merge(prefab, obj).get("mesh")
                 require(isinstance(mesh, dict) and name and "\0" not in name, "请选择模型与材质名。", path=path)
@@ -451,6 +467,7 @@ class Document:
         rows = args.get("changes", [args])
         require(isinstance(rows, list) and rows and (recovery or len(rows) <= 128), "一次操作需要 1 到 128 个改动。")
         after = dict(self.patch)
+        clips = {}
         for change in rows:
             require(isinstance(change, dict), "无效修改。")
             path = change.get("path")
@@ -489,6 +506,22 @@ class Document:
             require("value" in change, "缺少新值。", path=path)
             value = change["value"]
             check_value(path, value, old)
+            if value and fields[0] == "entities" and fields[2:] in (["mesh", "animation"], ["mesh", "blendAnimation"]):
+                mesh = self.current["entities"][fields[1]]["mesh"]
+                for file in filter(None, (mesh["model"], mesh.get("lodModel"))):
+                    if file not in clips:
+                        source = self.project.path / file
+                        require(
+                            source.resolve().is_relative_to(self.project.path) and not linked(source),
+                            "无法安全读取动画。",
+                            path=path,
+                        )
+                        clips[file] = model_info(source).get("clips")
+                    # Extremely large headers are left to runtime validation.
+                    if clips[file] is not None:
+                        require(
+                            value in clips[file], "模型没有该动作。", "missing_clip", path=path, model=file, clip=value
+                        )
             space = change.get("space", args.get("space", "local"))
             require(space in ("world", "local"), "坐标系无效。")
             if space == "world":

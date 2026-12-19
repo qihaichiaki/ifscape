@@ -1,4 +1,5 @@
 #include "runtime/runtime.hpp"
+#include "playtest/motion.hpp"
 #include "scene/components.hpp"
 #include <algorithm>
 #include <cmath>
@@ -83,6 +84,17 @@ void addVisuals(World& world, const Json& rows) {
 Json Runtime::observe(const Json& request) {
     if (!live_ || !live_->graphics) throw std::runtime_error("observer needs an active renderer");
     const auto& c=context();
+    Json result = {{"ok", true}, {"frame", c.frame}, {"generation", generation_}};
+    if (request.value("onlyMotion", false)) {
+        const World* source = &c.world;
+        World isolated;
+        if (request.value("isolated", false)) {
+            addVisuals(isolated, request.at("additions"));
+            source = &isolated;
+        }
+        result["motion"] = playtest::sampleMotion(request.at("motion"), *live_->assets, live_->sockets, *source);
+        return result;
+    }
     Context view(c.audio);
     view.width=c.width;
     view.height=c.height;
@@ -205,7 +217,8 @@ Json Runtime::observe(const Json& request) {
             if (auto* e=world.find(key.get<std::string>())) e->visible=false;
         }
     }
-    Json result={{"ok",true},{"frame",c.frame},{"generation",generation_}};
+    if (request.contains("motion"))
+        result["motion"] = playtest::sampleMotion(request.at("motion"), *live_->assets, live_->sockets, world, &world);
     // A later inspect must describe the game camera even after a different
     // view has replaced the GPU's transient counters. Reuse across all
     // observer gestures and thumbnails until the next player presentation.

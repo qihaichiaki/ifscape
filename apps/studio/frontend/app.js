@@ -9,6 +9,8 @@ import {sample,timings,clearTiming} from './timing.js';
 import {resolveBindings,validateBindings,formatKey,editAction,flightHint} from './shortcuts.js';
 import {showShortcutPanel} from './shortcut-panel.js';
 import {showLighting} from './lighting.js';
+import {inspectMotion} from './motion-data.js';
+import {showMotion} from './motion.js';
 import {showMaterials} from './materials.js';
 import {compose} from './composition.js';
 import {Scenes} from './scenes.js';
@@ -182,6 +184,7 @@ class Workbench{
     if(this.player.failure){
       const error=Error(this.player.failure);error.info={code:'preview_failed'};throw error;
     }
+    if(op==='motion')return inspectMotion(this,args);
     if(op==='capture'&&this.review.compare.active){
       this.player.flush();this.review.compare.b.flush();
     }
@@ -427,6 +430,7 @@ class Workbench{
     else if(action==='solo'||action==='soloExit')this.player.observer.solo();
     else if(action==='lighting')await showLighting(this,{tab:j>=0?key:''});
     else if(action==='materials')await showMaterials(this);
+    else if(action==='motion')await showMotion(this);
     else if(action==='only')this.select(s.selection);
     else if(action==='view')this.op('view',{mode:key});
     else if(action==='space')this.op('view',{space:s.view.space==='local'?'world':'local'});

@@ -109,7 +109,11 @@ export class Panels{
     const hit=this.app.player.observer.hit;
     const slot=hit?.id===e.id?hit.surface?.material:'';
     return '<div class="material-link">'+btn('materials','cube','编辑本实例的材质设置',
-      '试调材质'+(slot?' · '+slot:''),'stage-link')+'</div>';
+      '试调材质'+(slot?' · '+slot:''),'stage-link')+this.motionLink(e)+'</div>';
+  }
+  motionLink(e){
+    if(!e?.mesh?.model||e.mesh.model.startsWith('@'))return '';
+    return btn('motion','timeline','查看动作、骨架与挂点轨迹','动作与挂点','stage-link');
   }
   inspector(){
     const panel=this.roots.get('inspector'),s=this.app.state,doc=s.document,game=doc.files['game.json'];
@@ -125,7 +129,7 @@ export class Panels{
         group('来源','scene',id?'<div id="sourceItem">正在查找对应的源对象…</div>':
           '<code class="wrap">'+esc(s.scene)+'</code>'+btn('openLive','folder','打开现场场景','打开来源','stage-link'))+
         (id?group('现场对象','info','<div id="dynamicFields" class="kv"></div>'+
-          btn('focus','focus','聚焦当前对象','聚焦','stage-link')):'')+
+          btn('focus','focus','聚焦当前对象','聚焦','stage-link')+this.motionLink(runtime?.entities[id])):'')+
         group('运行时','console','<div id="runtimeFields" class="kv"></div><pre id="linkedState"></pre>');
       if(id)this.app.scenes.identify($('#sourceItem',panel),id);
       this.time(runtime||{},true);
@@ -164,7 +168,7 @@ export class Panels{
       const res=e.sprite?.texture||e.mesh?.model;
       if(res)html+=group(objectKind,e.mesh?'cube':'image',`<div class="kv"><span>资源</span><span title="${esc(res)}">${esc(res.split('/').at(-1))}</span>${e.sprite?`<span>图层</span><span>${e.sprite.layer??0}</span><span>尺寸</span><span>${e.sprite.size?.join(' × ')??'自动'}</span>`:''}${e.parent?`<span>父级</span><span>${esc(e.parent)}</span>`:''}</div>`);
     }else if(id){
-      html+=group('运行时对象','info',`<div class="hint">由游戏动态生成。请从脚本或玩法代码修改，不能写回场景。</div>
+      html+=this.motionLink(runtime?.entities[id])+group('运行时对象','info',`<div class="hint">由游戏动态生成。请从脚本或玩法代码修改，不能写回场景。</div>
         <div id="dynamicFields" class="kv"></div>
         <div class="stage-row">${btn('focus','focus','定位对象','聚焦') }${s.dimension==='3d'?this.isolate(s):''}</div>`);
     }else{
@@ -239,7 +243,7 @@ export class Panels{
     const kind=item=>item.kind==='model'?'cube':item.kind||kinds[item.type];
     const items=choices.filter(f=>{
       if(type!=='all'&&type!==kind(f)&&!(type==='catalog'&&f.source))return false;
-      const text=[f.path,f.label,f.source,f.visual?.mesh?.model,...(this.catalog.files.get(f.source)?.materials||[])
+      const text=[f.path,f.label,f.source,f.visual?.mesh?.model,...(this.catalog.files.get(f.source)?.clips||[]),...(this.catalog.files.get(f.source)?.materials||[])
         .map(m=>m.name)].join(' ').toLowerCase();
       return terms.every(word=>text.includes(word));
     });

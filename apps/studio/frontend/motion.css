@@ -1,0 +1,111 @@
+.material-link{display:flex;gap:4px}
+.material-link .stage-link{min-width:0;flex:1}
+.material-link .stage-link[data-action=motion]{flex:0 0 auto;width:auto;color:var(--gold)}
+.motion-desk .lighting-stage{grid-template-rows:auto minmax(0,1fr) auto auto auto}
+.motion-desk .lighting-toolbar .push{margin-left:auto}
+#lightFrame.compare #motionOverlay{clip-path:inset(0 0 0 var(--divide))}
+.motion-desk .lighting-info{gap:12px;min-height:36px}
+.motion-desk .lighting-info .mono,.motion-desk #lightHistogram{display:none}
+.motion-desk #trialTimeValue{min-width:128px;color:var(--fg);font-variant-numeric:tabular-nums}
+.motion-desk #motionRate{width:66px}
+.motion-desk .trial-motion{gap:4px;padding:6px 11px 7px}
+.motion-desk #trialTime{margin:0 7px}
+.motion-desk .lighting-fields{position:relative}
+.motion-desk .lighting-tabs button{padding-inline:4px}
+.motion-desk button.on{color:var(--mint);background:#254341}
+.motion-desk select,.motion-desk input[type=number]{min-width:0;background-color:#181d23}
+.motion-desk .motion-meta,.motion-guides,.motion-sockets,.motion-base,.motion-vectors,
+.motion-pair,.motion-stats,#motionCurrent,.motion-data>div{display:flex;align-items:center;gap:6px}
+.motion-meta{padding:9px 13px;background:var(--panel2);border-bottom:1px solid var(--hair)}
+.motion-meta b{font-size:13px;color:var(--bright)}
+.motion-meta span{margin-left:auto;white-space:nowrap;color:var(--muted)}
+.motion-guides{gap:3px}
+.motion-monitor{padding:5px 10px 3px;background:#1a1f26;border-top:1px solid var(--line);min-width:0}
+.motion-stats{height:29px;margin-bottom:3px}
+.motion-stats button{font-variant-numeric:tabular-nums;height:23px}
+.motion-stats span.mono{font-variant-numeric:tabular-nums;color:var(--bright)}
+.motion-span{color:var(--muted);padding-left:7px}
+#motionCurrent{min-width:0}
+#motionCurrent button{flex-shrink:1;max-width:116px;min-width:28px}
+#motionCurrent button.on,[data-slot].on{color:var(--fg);background:#353c46}
+[data-track="0"] b,[data-slot="0"] b,.motion-data>div:first-child b{color:#6eebcd}
+[data-track="1"] b,[data-slot="1"] b,.motion-data>div:nth-child(2) b{color:#ffbf64}
+#motionPlot{width:100%;display:block;height:68px;background:#11171d;border-radius:4px;touch-action:none;cursor:crosshair}
+.motion-base,.motion-sockets{padding:12px 0 0}
+.motion-base button,.motion-sockets [data-slot]{flex:1;min-width:0;border:1px solid var(--hair)}
+#adoptMotion,#shiftOrigin,#copyMotion{width:100%;margin-top:8px;background:var(--highlight)}
+#adoptMotion{color:var(--gold)}
+.motion-group{padding:11px 0 9px}
+.motion-group+.motion-group{border-top:1px solid var(--hair)}
+.motion-group .hint{color:var(--muted);margin:5px 0}
+.motion-value{display:grid;grid-template-columns:66px minmax(0,1fr);align-items:center;gap:4px;min-height:33px}
+.motion-value span{color:#bac6d5}
+.motion-value input,.motion-value select,#boneFilter,#weightFader{width:100%;font-variant-numeric:tabular-nums}
+.motion-pair .motion-value{flex:1}
+.motion-pair label:last-child{display:flex;align-items:center;gap:4px;margin:0 4px}
+.motion-vectors label{display:flex;align-items:center;gap:4px;color:var(--muted)}
+.motion-vectors input{width:100%}
+#motionPosition,.motion-data code{user-select:text;white-space:pre-wrap;color:#bfd7ef}
+#boneFilter{position:sticky;top:0;z-index:1}
+.motion-desk .lighting-fields:has(.bone-list){display:flex;flex-direction:column}
+.motion-desk .lighting-fields:has(.bone-list)>:not(.bone-list){flex:none}
+.bone-list{position:relative;min-height:110px;overflow:auto;padding:6px 0 0}
+.bone-list button{width:100%;justify-content:flex-start;gap:7px;height:24px}
+.bone-list button.selected{background:var(--select);color:var(--mint)}
+.bone-list code{margin-left:auto;color:var(--muted);font-size:11px}
+.bone-list i{display:block;width:7px;height:7px;flex:none;border:1px solid currentColor;border-radius:50%}
+.bone-list i.joint{border:0;background:#8fc4ea}
+#motionArgs{width:100%;height:246px;resize:vertical;color:#c8e6e5;white-space:pre;font:12px/1.5 var(--mono)}
+@container (max-width:900px){
+  .motion-stats{gap:3px}
+  .motion-span{display:none}
+  #motionCurrent button{max-width:80px}
+}
+@container (max-width:795px){
+  #motionCurrent button span{display:none}
+  .motion-stats button{font-size:11px;padding-inline:5px}
+  .motion-desk .lighting-info>span{display:none}
+  .motion-desk .lighting-toolbar button{padding-inline:5px}
+}
+@container (max-width:635px){
+  #motionCurrent span.mono{display:none}
+  .motion-stats button{font-size:10px;padding-inline:3px}
+  .motion-desk #trialTimeValue{min-width:105px;font-size:10px}
+  .motion-desk #motionRate{width:57px}
+  .motion-desk .trial-motion{padding-inline:4px}
+}
+@container (max-width:430px){
+  .motion-desk #trialTimeValue,.motion-desk #trialZero{display:none}
+  .motion-monitor{padding-inline:4px}
+  .motion-stats{gap:0}
+  #motionCurrent{gap:0}
+  #motionCurrent button{min-width:20px}
+}
+@media (max-height:775px),(max-width:750px){
+  #motionPlot{height:43px}
+  .motion-desk .lighting-info{min-height:26px;padding-block:0}
+  .motion-desk .lighting-toolbar,.motion-desk .trial-motion,.motion-meta{padding-block:3px}
+}
+@media (max-width:625px),(max-width:750px) and (min-height:700px){
+  .motion-desk{grid-template-rows:minmax(0,60%) minmax(0,1fr)}
+  .motion-desk .lighting-tabs{padding-block:2px}
+  .motion-desk aside{overflow:hidden}
+  .motion-meta{display:none!important}
+  .motion-desk .lighting-fields:has(.bone-list){display:grid;grid-template-columns:1fr 1fr;
+    grid-template-rows:auto minmax(0,1fr);padding:4px 8px;gap:4px 8px}
+  .motion-desk .motion-sockets{padding:0;grid-row:1;grid-column:1}
+  .motion-desk .lighting-fields:has(.bone-list) .motion-group{grid-row:2;grid-column:1;padding-top:2px}
+  .motion-desk .lighting-fields:has(.bone-list) .hint{display:none}
+  .motion-desk #boneFilter{grid-row:1;grid-column:2}
+  .motion-desk .bone-list{grid-row:2;grid-column:2;min-height:54px}
+  .motion-desk #lightRevert{height:21px;margin:2px 8px}
+  #motionPosition{font-size:10px}
+  .motion-desk #lightGrid{display:none}
+  .motion-desk .lighting-info{display:flex}
+}
+@media (max-width:750px) and (max-height:735px){
+  #motionPlot{height:25px}
+  .motion-desk:has(.bone-list) #motionPlot{display:none}
+  .motion-stats{height:21px}
+  .motion-desk .lighting-notice{margin:0;font-size:11px}
+}
