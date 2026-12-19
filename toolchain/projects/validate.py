@@ -121,6 +121,7 @@ class Check:
         if type(game.get("pixelArt", False)) is not bool:
             self.issue("/pixelArt", "expected a boolean")
         self.obj("", game, "config")
+        self.fields("/player", self.obj("", game, "player"), flags="fullscreen screenshots")
         if isinstance(game.get("scene"), str) and not game["scene"].endswith(".json"):
             self.issue("/scene", "expected a .json scene")
         self.reference("/scene", game.get("scene"), "scenes/")

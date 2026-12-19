@@ -14,6 +14,7 @@
 #include "replay_files.hpp"
 #endif
 #include "windows_paths.hpp"
+#include "window_controls.hpp"
 #include <algorithm>
 #include <cstdio>
 #include <stdexcept>
@@ -86,6 +87,8 @@ std::string keyName(int key) {
     }
 }
 class Window {
+    WindowControls controls_;
+    Runtime* running_{};
 public:
     GLFWwindow* handle{};
     HANDLE frameTimer{};
@@ -101,7 +104,8 @@ public:
         }
         if (initialized) glfwTerminate();
     }
-    void open(const Json& config,bool scripted) {
+    void open(const Json& config,bool scripted,const fs::path& photos) {
+        controls_.setup(config,photos);
         initialized=glfwInit()==GLFW_TRUE;
         if (!initialized) throw std::runtime_error("GLFW initialization failed");
         glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,3); glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,3);
@@ -129,7 +133,8 @@ public:
         glClear(GL_COLOR_BUFFER_BIT);
         glfwSwapBuffers(handle);
     }
-    static Runtime& app(GLFWwindow* w) { return *static_cast<Runtime*>(glfwGetWindowUserPointer(w)); }
+    static Window& owner(GLFWwindow* w) { return *static_cast<Window*>(glfwGetWindowUserPointer(w)); }
+    static Runtime& app(GLFWwindow* w) { return *owner(w).running_; }
     void makeTimer() {
         // A hidden window cannot rely on vsync. Keep the timer process-local.
         frameTimer=CreateWaitableTimerExW(nullptr,nullptr,CREATE_WAITABLE_TIMER_HIGH_RESOLUTION,
@@ -201,9 +206,11 @@ public:
         constexpr bool hidden=false;
 #endif
         auto* w=handle;
-        glfwSetWindowUserPointer(w,&runtime);
+        running_=&runtime;
+        glfwSetWindowUserPointer(w,this);
         glfwSetKeyCallback(w,[](GLFWwindow* window,int key,int,int action,int){
             if (action==GLFW_REPEAT) return;
+            if (owner(window).controls_.key(key,action==GLFW_PRESS)) return;
             const auto k=keyName(key);
 #ifdef IFSCAPE_DEV
             if (auto* panel=app(window).playtest();panel && panel->key(k,action==GLFW_PRESS)) return;
@@ -261,8 +268,10 @@ public:
             if (!hidden && runtime.acceptsGamepads() && glfwGetWindowAttrib(w,GLFW_FOCUSED))
                 pads.poll(runtime.context().input,glfwGamepads<GLFWgamepadstate>(glfwGetGamepadState));
             else pads.suspend();
+            controls_.beforeFrame(w,runtime);
             const double now=glfwGetTime();
             runtime.realtime(now-last);
+            controls_.afterFrame(w,runtime);
             last=now;
             glfwSwapBuffers(w);
             if (hidden) {
@@ -281,7 +290,7 @@ int launch(const Args& args,const Json& script) {
     const bool scripted=!args.script.empty();
     GraphicsFactory renderer;
     if (!args.headless) {
-        window.open(readJsonFile(paths.resolve("game.json")),scripted||args.hidden);
+        window.open(readJsonFile(paths.resolve("game.json")),scripted||args.hidden,local.photos);
         renderer=render::createRenderer;
     }
 #ifdef IFSCAPE_DEV
@@ -333,9 +342,10 @@ int launch(const Args& args,const Json& script) {
 #else
 int launch() {
     const auto module=moduleDirectory();
-    Paths paths{module/"data",{},{},localPaths(module).saves};
+    const auto local=localPaths(module);
+    Paths paths{module/"data",{},{},local.saves};
     Window window;
-    window.open(readJsonFile(paths.resolve("game.json")),false);
+    window.open(readJsonFile(paths.resolve("game.json")),false,local.photos);
     Runtime runtime(paths,render::createRenderer,false);
     window.prepareOutput(runtime);
     runtime.saveRecovery([&] {

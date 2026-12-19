@@ -447,6 +447,13 @@ void Runtime::present(bool finish) {
 #ifdef IFSCAPE_DEV
     if (playtest_) playtest_->draw();
 #endif
+    if (!playerNotice_.empty()) {
+        auto& c=context();
+        const float font=std::min(21.f,float(c.width)/std::max(40.f,float(playerNotice_.size())*.72f));
+        const float width=font*std::max(15.f,float(playerNotice_.size())*.66f);
+        c.ui.rect({(c.width-width)*.5f,font*1.4f,width,font*2.3f},hex("#0b1727",.93f),font*.55f);
+        c.ui.text(playerNotice_,{c.width*.5f,font*1.9f},font,hex("#c1ffef"),Align::Center);
+    }
     live_->graphics->draw(context(),width_,height_,finish);
     renderMs_=elapsed(startTime);
     ++draws_;

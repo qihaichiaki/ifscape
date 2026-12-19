@@ -2,6 +2,7 @@
   "id": "skycourier",
   "title": "云桥信使",
   "width": 1280, "height": 720, "seed": 730,
+  "player": {"fullscreen": true, "screenshots": true},
   "scene": "scenes/main.json",
   "script": "assets/scripts/main.lua",
   "config": {

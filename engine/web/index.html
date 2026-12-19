@@ -14,6 +14,8 @@
     h1 {margin:.9rem 0;font-size:clamp(23px,4vw,39px);letter-spacing:.05em;font-weight:600}
     #brand {color:#97ecd0;font:600 12px system-ui;letter-spacing:.25em;margin-top:1rem}
     #status {color:#abcacf;white-space:pre-wrap;max-width:85vw;overflow-wrap:anywhere;font-size:14px}
+    #photo {position:fixed;top:5%;left:50%;transform:translateX(-50%);background:#0b1727ed;color:#c1ffef;
+      padding:.7em 1.1em;border-radius:.6em;font-size:clamp(12px,1.65vw,20px);pointer-events:none}
     progress {appearance:none;border:0;display:block;border-radius:6px;overflow:hidden;width:240px;height:3px;margin:1.7rem auto .8rem}
     progress::-webkit-progress-bar {background:#325059}
     progress::-webkit-progress-value {background:#93ebc8}
@@ -21,6 +23,7 @@
 </head>
 <body>
   <canvas id="canvas" width="@WIDTH@" height="@HEIGHT@" tabindex="0" aria-label="@TITLE@"></canvas>
+  <div id="photo" role="status" hidden></div>
   <div id="loader" role="status">
     <div>
       <svg data-ifscape="mark" viewBox="0 0 100 100" aria-hidden="true"><path fill="#91F2CF" d="M2 77 36 9 53 36C45 37 40 43 40 52V64L26 89Z"/><path fill="#FFDB8C" d="M60 64V52Q60 45 55 41L72 25 98 77 74 89Z"/><path fill="#36BDAC" d="M2 77 36 9 29 50Z"/><path fill="#FFA558" d="M98 77 72 25 75 52Z"/><path fill="#23998D" d="M2 77 40 64 26 89Z"/><path fill="#F28543" d="M98 77 60 64 74 89Z"/><circle fill="#ECFFF7" cx="60" cy="15" r="8.5"/></svg>
@@ -33,6 +36,25 @@
   <script@SCRIPT_TYPE@>
   const canvas=document.getElementById('canvas'), loader=document.getElementById('loader');
   const statusLine=document.getElementById('status'), progressBar=document.getElementById('progress');
+  let photoName='', photoTimer, photoPending=false;
+  function photoNotice(message) {
+    const notice=document.getElementById('photo');
+    notice.textContent=message; notice.hidden=false;
+    clearTimeout(photoTimer); photoTimer=setTimeout(()=>notice.hidden=true,2800);
+  }
+  function takePhoto() {
+    if (photoPending) return;
+    photoPending=true;
+    const name=photoName+'-'+new Date().toISOString().replace(/[^0-9]/g,'')+'.png';
+    canvas.toBlob(blob=>{
+      photoPending=false;
+      if (!blob) {photoNotice('截图保存失败');return;}
+      const link=document.createElement('a');
+      link.href=URL.createObjectURL(blob); link.download=name; link.click();
+      setTimeout(()=>URL.revokeObjectURL(link.href),12000);
+      photoNotice('已请求下载截图  ·  '+name);
+    },'image/png');
+  }
   function fail(message) {
     loader.hidden=false; progressBar.hidden=true; statusLine.textContent=String(message);
     console.error(message);@ON_ERROR@
@@ -75,12 +97,19 @@
     }
     await Promise.all(checks);
     if (offset!==bytes.length || !files.has('game.json')) throw Error('Incomplete game.data');
+    const game=JSON.parse(decode.decode(files.get('game.json')));
+    if (game.player?.screenshots===true && /^[a-z][a-z0-9_]{0,47}$/.test(game.id)) photoName=game.id;
     return files;
   }
   function listen(input,specialKey) {
     function key(e) {
       if (specialKey?.(e)) return;
       if (e.type==='keydown' && (e.metaKey || (e.ctrlKey && e.code!=='ControlLeft' && e.code!=='ControlRight'))) return;
+      if (e.code==='F10' && photoName && e.isTrusted) {
+        e.preventDefault();
+        if (!e.repeat && e.type==='keydown') takePhoto();
+        return;
+      }
       let name=keyMap[e.code];
       if (/^(Key[A-Z]|Digit[0-9])$/.test(e.code)) name=e.code.slice(-1);
       if (/^F([1-9]|10|12)$/.test(e.code)) name=e.code;

@@ -66,6 +66,7 @@ public:
     void activateAudio(bool silentMonitor=false);
     void saveRecovery(std::function<fs::path()> retry) { saves_.rescue=std::move(retry); }
     void setViewport(int width,int height);
+    void playerNotice(std::string text) { playerNotice_=std::move(text); }
     Vec2 pointer(Vec2 p) const;
     Context& context();
     const Context& context() const;
@@ -100,6 +101,7 @@ private:
     Sound::Output preparedAudio_;
     std::deque<std::string> logs_, warnings_, errors_;
     int width_{}, height_{};
+    std::string playerNotice_;
     double updateMs_{}, renderMs_{}, fps_{}, sampleSeconds_{};
     uint64_t sampleFrames_{}, draws_{};
     uint32_t generation_{};

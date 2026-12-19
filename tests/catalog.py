@@ -162,6 +162,7 @@ def all_checks(work, reports, jobs, base):
         "tests/integration/scripting.py",
         "tests/visual/platform2d_render.py",
         "tests/visual/probes.py",
+        "tests/visual/player_keys.py",
         "apps/studio/tests/audio_changes.py",
         "apps/studio/tests/regions.py",
         "apps/studio/tests/preview.py",

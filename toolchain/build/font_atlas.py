@@ -21,6 +21,10 @@ def metrics_hash(data):
 
 def glyphs(project: Path, cache: Path, resources: dict, work: dict) -> str:
     text = set(DEFAULT)
+    if resources.get("game.json"):
+        game = json.loads(resources["game.json"].read_text(encoding="utf-8-sig"))
+        if isinstance(game.get("player"),dict) and game["player"].get("screenshots"):
+            text.update("截图已保存失败正在")
     extensions = {".cpp", ".h", ".hpp", ".json", ".inc", ".lua"}
     sources = {name: path for name, path in resources.items()
                if not name.startswith("engine/") and (name == "assets/glyphs.txt" or path.suffix.lower() in extensions)}
