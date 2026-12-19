@@ -1,4 +1,28 @@
-# 用环境光照亮一间屋子
+# 给房间布光
+
+## 彩窗和光束
+
+将下面的实体放在窗外或灯具里。局部 −Z 指向照射方向，+Y 指向图像上端。例中绕 X 转 −55°，再绕 Y 转 90°，光束落在左下方的地板上。投影前可用一张分成红绿蓝白四块的 PNG 验证方向。光源和接收面之间需要有光路，若用灯片代替彩窗，请将灯片网格的 `castShadow` 设为 `false`，保留窗框和人物投影。
+
+```json
+{
+  "id": "rose", "position": [4.5, 7, 5], "rotation": [-55, 90, 0],
+  "light": {
+    "color": "#fffaf7", "intensity": 1200, "range": 15,
+    "cone": 26, "softness": 0.12, "priority": 4,
+    "cookie": "assets/glass/rose.png", "shadows": true, "scatter": 0.012
+  }
+}
+```
+
+- `intensity` 控制线性能量，随距离平方衰减，在 `range` 米内平滑衰减到零。`cone` 是半角，取值 0 到小于 90°，零代表点光。边缘从半角的 `1 - softness` 处开始渐暗。
+- `cookie` 和 `shadows` 仅支持半角至少 0.1°、范围至少 0.01 米的聚光灯。两者相互独立。图片缩放到 512×512，RGB 从 sRGB 近似还原为线性滤色，透明处完全遮光。图案可随实体的旋转与父级动画运动。关掉网格 `receiveShadow` 可以忽略遮挡，仍能接收图案。每盏投影阴影灯有独立的 1024² 深度层，需要重绘光锥内的投影网格。
+- 点光和聚光灯均可设 `scatter` 控制单次散射，建议从 0.01 开始。零表示关闭。此效果在半分辨率上采样到不透明表面，再按深度合成。它不进入探针烘焙，不模拟多重散射、玻璃折射或透明物体遮挡。小灯前过亮时同时降低强度与散射。所有灯均关闭时不执行该通道。
+- 一个视图上限 512 盏局部灯，每个空间分区取 16 盏。最多 8 盏保留投影细节，另有 8 盏可参与体积散射。超出时按 `priority` 从高到低、再按相机处估算的亮度取舍。超出投影预算的灯仍可能以普通灯照亮表面。重要投影应保留预算。查看报告 `resources.gpu.stage` 下的 `lightOverflow`、`projectorOverflow`、`volumeOverflow`，配合 `spotShadows` 与 `volumeLights` 调整。
+
+Lua 可用 `c.light3D("rose", {scatter=.02, intensity=860})` 试光。C++ 修改实体的 `Light3D`。运行 `python -B -m tests spotlights` 验证跨端投影方向、颜色、透明滤光、遮挡、动态开关和优先级。方案参考[投影贴图](https://docs.unity.com/en-us/engine/6000.3/manual/lighting-overview/lighting-light-sources/cookies/introduction)、[体积光照](https://bartwronski.com/publications/)和[等角采样](https://diglib.eg.org/server/api/core/bitstreams/2143dfde-e77d-4507-a9fa-c82e529b7bbb/content#page=3)。若境的积分针对点光源附近的视线区间，先裁剪到光锥，再用等角采样降低近光源的噪声。
+
+## 环境光照
 
 场景里的铜壶、釉面和抛光石材，最容易从倒影看出周围的明暗。准备一幅 2∶1 的等距柱状全景，图像上方朝天，画面中心是 −Z，右侧四分之三处是 +X。用未做色调映射的 Radiance RGBE 文件保留窗外和灯具的高亮。也可以用 PNG 或 JPEG 草拟色彩，命令会将 sRGB 转到线性空间。
 

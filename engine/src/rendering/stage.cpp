@@ -49,6 +49,8 @@ void Stage::prepare(const World& world) {
     probes_.prepare(world);
     if (world.ocean && !sea_) sea_.emplace(assets_);
     if (usesSkyNoise(world.environment) && !clouds_) clouds_.emplace(assets_);
+    for (const auto& [id,e]:world.entities())
+        if (e.light && !e.light->cookie.empty()) textures_.get(e.light->cookie,true);
     for (const auto& [id,e]:world.entities()) if (e.mesh) {
         const auto& mesh=*e.mesh;
         for (const auto* file:{&mesh.model,&mesh.lodModel}) if (!file->empty()) {
@@ -352,13 +354,14 @@ const Target& Stage::lightFrame(const Context& c,Viewport viewport) {
     const auto& camera=c.world.camera3d;
     const auto vp=camera.matrix(float(c.width)/c.height);
     clearFrame();
-    gather(c,true); lights_.gather(c.world);
+    gather(c,true); lights_.gather(c.world,textures_);
     pipeline_.resize(viewport,c.world);
     shadows_.prepare(camera,c.world.environment);
-    if (shadows_.count()) {
+    if (shadows_.count() || lights_.shadows()) {
         glDepthMask(GL_TRUE);
         glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(1.2f,1.6f);
         for (int i=0;i<shadows_.count();++i) renderPass(depth_,shadows_.begin(i),Pass::Shadow);
+        for (int i=0;i<lights_.shadows();++i) renderPass(depth_,lights_.begin(i),Pass::Shadow);
         glDisable(GL_POLYGON_OFFSET_FILL);
         checkGL("shadow pass");
     }
@@ -381,7 +384,7 @@ int Stage::draw(const Context& c,Viewport viewport) {
     const auto& surface=lightFrame(c,viewport);
     const auto vp=c.world.camera3d.matrix(float(c.width)/c.height);
     calls_+=effects_.draw(c,vp);
-    calls_+=pipeline_.finish(c,viewport,surface);
+    calls_+=pipeline_.finish(c,viewport,surface,lights_);
     return calls_;
 }
 Json Stage::stats() const {
@@ -395,7 +398,9 @@ Json Stage::stats() const {
     return {{"modelCount",models_.size()},{"primitiveCount",parts},{"meshBytes",bytes},
             {"hdr",pipeline_.hdr()},{"samples",pipeline_.coverage.samples()},
             {"probeCount",probes_.count()},{"probeBytes",probes_.bytes()},{"probeVolumes",probes_.volumes()},
-            {"targetBytes",pipeline_.bytes()+shadows_.bytes()+(clouds_?clouds_->bytes():0)},
+            {"targetBytes",pipeline_.bytes()+shadows_.bytes()+lights_.bytes()+(clouds_?clouds_->bytes():0)},
+            {"spotShadows",lights_.shadows()},{"projectors",lights_.projections()},{"projectorOverflow",lights_.dropped()},
+            {"volumeLights",lights_.volumes()},{"volumeOverflow",lights_.volumeOverflow()},
             {"skinnedRigs",skins},{"animations",animations},{"visibleDraws",visible_},
             {"savedDraws",batched_},{"distanceCulled",culled_},{"reducedDetails",reduced_},
             {"reflectionDraws",mirrorCalls_},{"localLights",lights_.total()},{"gridLights",lights_.count()},

@@ -422,9 +422,19 @@ void worldTests() {
     auto outdoor = Json::parse(R"({
       "name":"coast","environment":{"shadowCascades":3,"bloom":0.23,"clouds":0.46,"haze":1.1},
       "ocean":{"height":4.8,"foam":"#effafe","reflection":0.65},
-      "entities":[{"id":"pier","light":{"softness":0.5,"cone":38},
+      "entities":[{"id":"pier","light":{"softness":0.5,"cone":38,"shadows":true,
+        "cookie":"assets/leaf.png","scatter":0.02,"priority":3},
         "mesh":{"model":"@cube","lodModel":"@sphere","lodDistance":19,"cullDistance":55}}]})");
     const auto scene=World::fromJson(outdoor);
+    const auto& spot=*scene.get("pier").light;
+    check(spot.shadows && spot.cookie=="assets/leaf.png" && spot.scatter==.02f && spot.priority==3,
+          "projected spotlight parameters");
+    for (const auto& patch:Json::parse(R"([{"cone":0},{"cookie":"assets/../leaf.png"},
+                                          {"priority":40000},{"scatter":-1},{"range":0.001}])").get<std::vector<Json>>()) {
+        auto invalid=outdoor;
+        invalid["entities"][0]["light"].update(patch);
+        rejects([&]{ World::fromJson(invalid); },"invalid light projection");
+    }
     check(scene.ocean->height==4.8f && scene.environment.shadowCascades==3 &&
           scene.get("pier").light->cone==38 && scene.get("pier").mesh->lodDistance==19 &&
           World::fromJson(scene.toJson()).toJson()==scene.toJson(),"outdoor scene round trip");

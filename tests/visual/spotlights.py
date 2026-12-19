@@ -1,0 +1,91 @@
+"""Check colored projectors, occlusion, budget priority and in-scattering on both hosts."""
+import argparse
+import json
+from pathlib import Path
+import sys
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tests.support.cli import cli
+from toolchain.paths import TOOLS
+from toolchain.projects.project import write_json
+
+sys.path.insert(0, str(TOOLS / "python"))
+import numpy as np
+from PIL import Image
+
+
+def booth(project):
+    write_json(project / "game.json", dict(id="lantern", title="Lantern", width=800, height=480,
+               scene="scenes/lamp.json", script="assets/scripts/main.lua"))
+    assets = project / "assets"
+    (assets / "scripts").mkdir(parents=True,exist_ok=True)
+    (assets / "scripts/main.lua").write_text("""
+local tick=0
+return { update=function(c)
+    tick=tick+1
+    local state = c.light3D("lamp",{shadows=tick>1,scatter=(tick>2 and .06 or 0)})
+    c.state.shadow=state.shadows
+    c.state.cookie=state.cookie
+end }
+""", encoding="utf-8")
+    color = np.asarray([[[255,50,50,255],[50,255,50,255]],[[50,50,255,255],[255,255,255,120]]],np.uint8)
+    Image.fromarray(color).resize((256,256),Image.Resampling.NEAREST).save(assets/"cross.png")
+    env = dict(horizon="#000000",ground="#000000",ambient="#000000",intensity=0,shadows=False,bloom=0,
+               ambientOcclusion=0,fxaa=False,vignette=0,samples=1,fogStart=30,fogEnd=55)
+    camera = dict(eye=[0,0,8],target=[0,0,0],near=.1,far=35,ortho=True,height=6)
+    entities = [
+        dict(id="card",position=[0,0,-.1],scale=[12,8,.2],mesh=dict(model="@cube",roughness=.8)),
+        dict(id="sphere",position=[0,.12,2],scale=[.5]*3,mesh=dict(model="@sphere")),
+        dict(id="lamp",position=[-1,0,4],light=dict(intensity=36,cone=34,range=8,
+             softness=.06,priority=10,cookie="assets/cross.png")),
+    ]
+    # Keep the hot light, even if all eight other projections would fit first by ID.
+    for i in range(8):
+        entities.append(dict(id=f"extra{i}",position=[0,9,3],
+                             light=dict(intensity=.001,cone=10,range=3,cookie="assets/cross.png",priority=-1)))
+    write_json(project/"scenes/lamp.json",dict(name="lantern",environment=env,camera3d=camera,entities=entities))
+
+
+def run(work, reports, jobs):
+    project = work / "lantern"
+    reports.mkdir(parents=True,exist_ok=True)
+    booth(project)
+    images = {}
+    results = {}
+    for host in ("windows","web"):
+        for frame in (1,2,3):
+            path = reports / f"{host}{frame}.png"
+            report = path.with_suffix(".json")
+            cli("screenshot",project,"--platform",host,"--frames",frame,"-o",path,"--report",report,"-j",jobs)
+            data = json.loads(report.read_text(encoding="utf-8"))
+            assert data["released"]["gpuObjects"]==0 and not data["errors"]
+            assert data["final"]["state"]=={"shadow":frame>1,"cookie":"assets/cross.png"}
+            gpu = data["final"]["resources"]["gpu"]["stage"]
+            assert gpu["spotShadows"]==int(frame>1) and gpu["volumeLights"]==int(frame>2)
+            assert gpu["projectors"]==8 and gpu["projectorOverflow"]==1
+            images[host,frame] = np.asarray(Image.open(path).convert("RGB"),dtype=float)
+        flat,shadow,beam = (images[host,i] for i in (1,2,3))
+        for i,(x,y) in enumerate(((240,160),(400,160),(240,320))):
+            rgb = flat[y,x]
+            assert rgb[i]>140 and np.delete(rgb,i).max()<80, (i,rgb)
+        assert 90<flat[320,400].mean()<155
+        assert flat[220,480,1]>100 and shadow[220,480].max()<5
+        assert beam[220,480].max()<5 and beam[220,340,1]>shadow[220,340,1]+8
+        assert abs(beam[:20]-shadow[:20]).mean()<1
+        results[host]=dict(shadow=shadow[220,480].tolist(),scatter=beam[220,340].tolist())
+    for frame in (1,2,3):
+        delta = abs(images["windows",frame]-images["web",frame])
+        assert delta.mean()<.6 and (delta.max(axis=2)>12).mean()<.01, delta.mean()
+        results[f"mae{frame}"]=float(delta.mean())
+    write_json(reports/"lighting.json",dict(ok=True,**results))
+    print(json.dumps(results))
+
+
+if __name__=="__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--work",type=Path,required=True)
+    parser.add_argument("--reports",type=Path,required=True)
+    parser.add_argument("--jobs",type=int,default=4)
+    args = parser.parse_args()
+    run(args.work.resolve(),args.reports.resolve(),args.jobs)

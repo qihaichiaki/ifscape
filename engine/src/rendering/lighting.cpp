@@ -22,22 +22,45 @@ Mat4 sunMatrix(Vec3 center,Vec3 toward,float span,int resolution) {
 }
 } // namespace
 
+void DepthLayers::bind(int unit) const {
+    glActiveTexture(GL_TEXTURE0+unit);
+    glBindTexture(GL_TEXTURE_2D_ARRAY,depths_.id());
+}
+void DepthLayers::prepare(int size,int count,int unit) {
+    if (layers_ && count<=layers_ && (!count || size==size_)) return;
+    // A complete texture is required on WebGL even for inactive samplers.
+    size_=count?size:1;
+    layers_=std::max(1,count);
+    bind(unit);
+    glTexImage3D(GL_TEXTURE_2D_ARRAY,0,GL_DEPTH_COMPONENT24,size_,size_,layers_,0,
+                 GL_DEPTH_COMPONENT,GL_UNSIGNED_INT,nullptr);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_COMPARE_MODE,GL_COMPARE_REF_TO_TEXTURE);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_COMPARE_FUNC,GL_LEQUAL);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    glBindFramebuffer(GL_FRAMEBUFFER,target_.id());
+    glFramebufferTextureLayer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,depths_.id(),0,0);
+    const GLenum none=GL_NONE;
+    glDrawBuffers(1,&none); glReadBuffer(GL_NONE);
+    const auto status=glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    glBindFramebuffer(GL_FRAMEBUFFER,0);
+    if (status!=GL_FRAMEBUFFER_COMPLETE)
+        throw std::runtime_error("incomplete shadow framebuffer: "+std::to_string(status));
+}
+void DepthLayers::begin(int layer) const {
+    glBindFramebuffer(GL_FRAMEBUFFER,target_.id());
+    glFramebufferTextureLayer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,depths_.id(),0,layer);
+    glViewport(0,0,size_,size_);
+    glClear(GL_DEPTH_BUFFER_BIT);
+}
+
 void Shadows::prepare(const Camera3D& camera,const Environment& env) {
     count_=env.shadows?std::clamp(env.shadowCascades,1,3):0;
     angularRadius_=std::min(.072f,.031f*env.shadowSoftness*env.sunSize);
-    // A complete sampler is required by WebGL even when shadows are disabled.
-    const int layers=std::max(count_,1);
-    if (layers!=layers_) {
-        glActiveTexture(GL_TEXTURE3);
-        glBindTexture(GL_TEXTURE_2D_ARRAY,depths_.id());
-        glTexImage3D(GL_TEXTURE_2D_ARRAY,0,GL_DEPTH_COMPONENT24,resolution,resolution,layers,0,
-                     GL_DEPTH_COMPONENT,GL_UNSIGNED_INT,nullptr);
-        glTexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
-        glTexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_COMPARE_MODE,GL_COMPARE_REF_TO_TEXTURE);
-        glTexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_COMPARE_FUNC,GL_LEQUAL);
-        glTexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
-        glTexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    layers_.prepare(resolution,count_,3);
+    if (!initialized_) {
         // The same immutable depth layers serve a comparison sampler for
         // filtering and a non-comparison sampler for blocker estimation.
         glSamplerParameteri(raw_.id(),GL_TEXTURE_MIN_FILTER,GL_NEAREST);
@@ -45,15 +68,7 @@ void Shadows::prepare(const Camera3D& camera,const Environment& env) {
         glSamplerParameteri(raw_.id(),GL_TEXTURE_COMPARE_MODE,GL_NONE);
         glSamplerParameteri(raw_.id(),GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
         glSamplerParameteri(raw_.id(),GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
-        glBindFramebuffer(GL_FRAMEBUFFER,shadow_.id());
-        glFramebufferTextureLayer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,depths_.id(),0,0);
-        const GLenum none=GL_NONE;
-        glDrawBuffers(1,&none); glReadBuffer(GL_NONE);
-        const auto status=glCheckFramebufferStatus(GL_FRAMEBUFFER);
-        glBindFramebuffer(GL_FRAMEBUFFER,0);
-        if (status!=GL_FRAMEBUFFER_COMPLETE)
-            throw std::runtime_error("incomplete shadow framebuffer: "+std::to_string(status));
-        layers_=layers;
+        initialized_=true;
     }
     const auto toward=glm::normalize(env.direction);
     const auto forward=glm::normalize(camera.target-camera.eye);
@@ -67,23 +82,20 @@ void Shadows::prepare(const Camera3D& camera,const Environment& env) {
     }
 }
 const Mat4& Shadows::begin(int index) {
-    glBindFramebuffer(GL_FRAMEBUFFER,shadow_.id());
-    glFramebufferTextureLayer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,depths_.id(),0,index);
-    glViewport(0,0,resolution,resolution);
-    glClear(GL_DEPTH_BUFFER_BIT);
+    layers_.begin(index);
     return matrices_[index];
 }
 void Shadows::apply(Program& shader) const {
-    glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D_ARRAY,depths_.id());
+    layers_.bind(3);
     shader.set("shadowMap",3); shader.set("cascadeCount",count_);
-    glActiveTexture(GL_TEXTURE9); glBindTexture(GL_TEXTURE_2D_ARRAY,depths_.id());
+    layers_.bind(9);
     glBindSampler(9,raw_.id());
     shader.set("shadowDepth",9); shader.set("angularRadius",angularRadius_);
     const char* names[]={"shadowMatrices[0]","shadowMatrices[1]","shadowMatrices[2]"};
     for (int i=0;i<count_;++i) shader.set(names[i],matrices_[i]);
 }
 
-void LightGrid::gather(const World& world) {
+void LightGrid::gather(const World& world,Textures& textures) {
     lights_.clear();
     for (const auto& [id,e]:world.entities()) {
         if (!e.light || !e.visible || e.light->intensity<=0 || e.light->range<=0) continue;
@@ -96,10 +108,14 @@ void LightGrid::gather(const World& world) {
         const Vec3 energy=radiance(Vec3(lamp.color))*lamp.intensity;
         const float outer=angle>0?std::cos(angle):-2.f;
         const float inner=std::cos(angle*(1-lamp.softness));
-        lights_.push_back({Vec4(pos,lamp.range),Vec4(energy,outer),Vec4(axis,inner),
-                           glm::length(energy)/(1+glm::dot(delta,delta))});
+        lights_.push_back({Vec4(pos,lamp.range),Vec4(energy,outer),Vec4(axis,inner),Vec3(transform[1]),
+                           glm::length(energy)/(1+glm::dot(delta,delta)),&lamp});
     }
-    std::stable_sort(lights_.begin(),lights_.end(),[](const Light& a,const Light& b){return a.score>b.score;});
+    std::stable_sort(lights_.begin(),lights_.end(),[](const Light& a,const Light& b) {
+        if (a.source->priority!=b.source->priority) return a.source->priority>b.source->priority;
+        return a.score>b.score;
+    });
+    project(textures);
 }
 void LightGrid::build(const Mat4& vp,int width,int height) {
     scale_=Vec2(float(columns)/std::max(1,width),float(rows)/std::max(1,height));
@@ -135,7 +151,7 @@ void LightGrid::build(const Mat4& vp,int width,int height) {
         };
         const auto first=tile(low),last=tile(high);
         const int row=int(data_.size());
-        data_.push_back({l.centerRadius,l.energyCosOuter,l.axisCosInner,Vec4(0)});
+        data_.push_back({l.centerRadius,l.energyCosOuter,l.axisCosInner,l.projection});
         ++count_;
         // Perspective clip W is view distance along the camera axis. In an
         // orthographic view W=1 everywhere, giving an ordinary 2D grid.
@@ -161,6 +177,10 @@ void LightGrid::build(const Mat4& vp,int width,int height) {
 void LightGrid::apply(Program& shader) const {
     glActiveTexture(GL_TEXTURE6);
     glBindTexture(GL_TEXTURE_2D,atlas_.id());
+    layers_.bind(14); shader.set("spotDepth",14);
+    glActiveTexture(GL_TEXTURE15); glBindTexture(GL_TEXTURE_2D_ARRAY,filters_.id());
+    shader.set("spotCookie",15);
+    if (spots_) glUniformMatrix4fv(shader.location("spotMatrix[0]"),spots_,GL_FALSE,&matrices_.front()[0][0]);
     shader.set("lightGrid",6); shader.set("gridScale",scale_); shader.set("localLights",count_);
 }
 } // namespace ifscape::render

@@ -2,6 +2,8 @@ in vec2 clip;
 uniform sampler2D source;
 uniform sampler2D bloomMap;
 uniform sampler2D depthMap;
+uniform sampler2D scatterMap;
+uniform bool medium;
 uniform vec4 grading;
 uniform vec2 occlusion;
 uniform vec2 fogRange;
@@ -19,6 +21,25 @@ float viewDepth(vec2 uv) {
 vec3 viewPos(vec2 uv) {
     float z=viewDepth(uv);
     return vec3((uv*2.0-1.0)*viewScale*(ortho?1.0:z),-z);
+}
+// Joint bilateral upsampling keeps a bright beam behind nearby silhouettes.
+vec3 mediumLight(vec2 uv) {
+    float depth=log2(1.0+viewDepth(uv))/log2(1.0+planes.y);
+    ivec2 size=textureSize(scatterMap,0);
+    vec2 center=uv*vec2(size)-.5;
+    ivec2 first=ivec2(floor(center));
+    vec3 color=vec3(0);
+    float total=0.0;
+    for (int j=-1;j<=2;++j) for (int i=-1;i<=2;++i) {
+        ivec2 at=first+ivec2(i,j);
+        vec4 s=texelFetch(scatterMap,clamp(at,ivec2(0),size-1),0);
+        vec2 delta=vec2(at)-center;
+        float z=(s.a-depth)*94.0;
+        float weight=exp2(-dot(delta,delta)-z*z);
+        color+=s.rgb*weight;
+        total+=weight;
+    }
+    return color/max(.001,total);
 }
 float obscurance(vec2 uv) {
     vec3 p=viewPos(uv);
@@ -67,6 +88,7 @@ void main() {
     vec2 uv=clip*.5+.5;
     vec3 c=texture(source,uv).rgb;
     if (occlusion.x>0.0) c*=1.0-obscurance(uv)*occlusion.x;
+    if (medium) c+=mediumLight(uv);
     c+=texture(bloomMap,uv).rgb*grading.y;
     if (sunBeam.z>0.0) {
         vec2 ray=sunBeam.xy-uv;

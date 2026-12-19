@@ -68,7 +68,7 @@ vec3 shade(vec3 base,vec3 n,vec3 v) {
         lit+=diffuse*transmission*side*(.23+.52*forward);
     }
     vec3 direct=lit*sunlight*visible*cloudShadow(world,toSun);
-    direct+=nearby(world,n,v,diffuse,f0,rough);
+    direct+=nearby(world,n,v,diffuse,f0,rough,receiveShadow);
     float hemi=.5+.5*n.y;
     vec3 ambient=mix(ground*.32,atmosphere*.8,hemi);
     vec3 r=reflect(-v,n);

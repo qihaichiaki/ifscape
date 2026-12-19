@@ -191,10 +191,20 @@ class Check:
             self.issue(path + "/sprite/fps", "fps cannot be negative")
         if "light" in obj:
             light = self.obj(path, obj, "light")
-            self.fields(path + "/light", light, numbers="intensity range cone softness", colors="color")
-            self.ranges(path + "/light", light, nonnegative="intensity", positive="range", unit="softness")
+            self.fields(path + "/light", light, numbers="intensity range cone softness scatter",
+                        colors="color", flags="shadows")
+            self.ranges(path + "/light", light, nonnegative="intensity scatter", positive="range", unit="softness")
             if number(light.get("cone")) and not 0 <= light["cone"] < 90:
                 self.issue(path + "/light/cone", "expected 0 for a point light or a half-angle below 90 degrees")
+            if light.get("shadows") or light.get("cookie"):
+                cone, reach = light.get("cone", 0), light.get("range", 8)
+                if number(cone) and cone < .1 or number(reach) and reach < .01:
+                    self.issue(path + "/light", "projected lights need a spot cone >= 0.1 degrees and range >= 0.01")
+            if light.get("cookie", "") != "":
+                self.reference(path + "/light/cookie", light["cookie"])
+            priority = light.get("priority", 0)
+            if type(priority) is not int or not -32768 <= priority <= 32767:
+                self.issue(path + "/light/priority", "expected an integer in -32768..32767")
         if "probe" in obj:
             probe = self.obj(path, obj, "probe")
             self.fields(path + "/probe", probe, vectors={"size": 3}, numbers="intensity fade", flags="projected")

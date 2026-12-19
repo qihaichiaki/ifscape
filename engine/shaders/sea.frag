@@ -65,7 +65,7 @@ void main() {
     vec3 body=mix(deep,shallows,min(1.0,shoal+.39*bath*bath));
     vec3 light=atmosphere*.80+sunlight*(nl*.36*sunVisibility);
     vec3 scatter=body*light;
-    scatter+=nearby(world,n,v,body,vec3(.021),.22);
+    scatter+=nearby(world,n,v,body,vec3(.021),.22,true);
     vec3 sub=texture(underwater,refractUV).rgb;
     scatter=mix(scatter,sub*mix(vec3(.58,.91,.96),vec3(1),shoal),pow(shoal,2.2)*.85);
     // Project points on the undeformed mirror. The distortion is in camera

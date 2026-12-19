@@ -1,4 +1,5 @@
 #include "pipeline.hpp"
+#include "lighting.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -116,7 +117,7 @@ size_t Multisample::bytes() const {
 }
 
 Pipeline::Pipeline(Assets& assets)
-    : down_(assets,"sky.vert","downsample.frag"),up_(assets,"sky.vert","upsample.frag"),
+    : assets_(assets),down_(assets,"sky.vert","downsample.frag"),up_(assets,"sky.vert","upsample.frag"),
       grade_(assets,"sky.vert","grade.frag"),present_(assets,"sky.vert","present.frag") {
 #ifdef __EMSCRIPTEN__
     // WebGL 2 allows filtering RGBA16F, but rendering into it is optional.
@@ -158,9 +159,10 @@ size_t Pipeline::bytes() const {
     if (bloom_) for (const auto& t:*bloom_) result+=t.bytes();
     if (water) result+=water->bytes();
     if (reflection) result+=reflection->bytes();
+    if (volume_) result+=volume_->bytes();
     return result;
 }
-int Pipeline::finish(const Context& c,Viewport v,const Target& surface) {
+int Pipeline::finish(const Context& c,Viewport v,const Target& surface,const LightGrid& lights) {
     coverage.resolve(surface);
     const auto& env=c.world.environment;
     const auto& camera=c.world.camera3d;
@@ -169,6 +171,27 @@ int Pipeline::finish(const Context& c,Viewport v,const Target& surface) {
     glDisable(GL_CULL_FACE); glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); glDisable(GL_BLEND);
     int calls=0;
     const auto draw=[&]{ glDrawArrays(GL_TRIANGLES,0,3); ++calls; };
+    const float aspect=float(c.width)/c.height;
+    if (lights.volumes()) {
+        if (!volume_) volume_.emplace();
+        if (!scatter_) scatter_.emplace(assets_,"sky.vert","scatter.frag");
+        volume_->resize((v.width+1)/2,(v.height+1)/2,hdr_,false);
+        volume_->bind();
+        surface.depth(0);
+        auto& program=*scatter_;
+        program.use();
+        program.set("depthMap",0);
+        program.set("planes",Vec2(camera.nearPlane,camera.farPlane));
+        program.set("ortho",int(camera.ortho));
+        auto relative=camera;
+        relative.target-=relative.eye;
+        relative.eye=Vec3(0);
+        program.set("inverseVP",Mat4(glm::inverse(glm::dmat4(relative.matrix(aspect)))));
+        program.set("eye",camera.eye);
+        program.set("extinction",Vec2(1,-env.fogStart)/(env.fogEnd-env.fogStart));
+        lights.medium(program);
+        draw();
+    } else volume_.reset();
     if (bloom_) {
         down_.use();
         down_.set("source",0);
@@ -192,11 +215,12 @@ int Pipeline::finish(const Context& c,Viewport v,const Target& surface) {
     grade_.use();
     surface.color(0); surface.depth(1);
     (bloom_?(*bloom_)[0]:surface).color(2);
+    (volume_?*volume_:surface).color(3);
+    grade_.set("scatterMap",3); grade_.set("medium",int(bool(volume_)));
     grade_.set("source",0); grade_.set("depthMap",1); grade_.set("bloomMap",2);
     grade_.set("grading",Vec4(exposure,env.bloom,env.vignette,env.saturation));
     grade_.set("occlusion",Vec2(env.ambientOcclusion,env.occlusionRadius));
     grade_.set("fogRange",Vec2(env.fogStart,env.fogEnd));
-    const float aspect=float(c.width)/c.height;
     const float halfHeight=camera.ortho?camera.height*.5f:std::tan(glm::radians(camera.fov)*.5f);
     grade_.set("viewScale",Vec2(aspect,1)*halfHeight);
     grade_.set("planes",Vec2(camera.nearPlane,camera.farPlane));

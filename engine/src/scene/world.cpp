@@ -97,6 +97,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
     } else if constexpr (std::is_same_v<Type,Light3D>) {
         a("color",v.color); a("intensity",v.intensity); a("range",v.range);
         a("cone",v.cone); a("softness",v.softness);
+        a("shadows",v.shadows); a("cookie",v.cookie); a("priority",v.priority); a("scatter",v.scatter);
     } else if constexpr (std::is_same_v<Type,Probe3D>) {
         a("map",v.map); a("intensity",v.intensity); a("size",v.size);
         a("fade",v.fade); a("priority",v.priority); a("projected",v.projected);
@@ -348,8 +349,8 @@ void validateComponent(const Material3D& m) {
             (m.normalScale==-1 || (m.normalScale>=0 && std::isfinite(m.normalScale))),"invalid material factor");
     require(unit(m.transmission) && m.sway>=0 && std::isfinite(m.sway),"invalid transmission or sway");
 }
-bool probePath(std::string_view path) {
-    if (!path.starts_with("assets/") || !path.ends_with(".ibl") || path.size()>240 ||
+bool assetPath(std::string_view path) {
+    if (!path.starts_with("assets/") || path.size()>240 ||
         path.find_first_of(":\\")!=path.npos || path.find('\0')!=path.npos) return false;
     for (;;) {
         const auto part=path.substr(0,path.find('/'));
@@ -358,6 +359,7 @@ bool probePath(std::string_view path) {
         path.remove_prefix(part.size()+1);
     }
 }
+bool probePath(std::string_view path) { return assetPath(path) && path.ends_with(".ibl"); }
 void validateComponent(const Probe3D& p) {
     require(probePath(p.map),"expected a baked assets/*.ibl probe");
     require(p.intensity>=0 && p.fade>=0 && std::isfinite(p.intensity+p.fade) &&
@@ -389,7 +391,12 @@ void validateComponent(const Ocean& ocean) {
 }
 void validateComponent(const Light3D& l) {
     require(l.range>0 && l.intensity>=0 && l.cone>=0 && l.cone<90 &&
-            l.softness>=0 && l.softness<=1,"invalid local light");
+            l.softness>=0 && l.softness<=1 && l.priority>=-32768 && l.priority<=32767 &&
+            l.scatter>=0 && std::isfinite(l.scatter),
+            "invalid local light or priority");
+    require((!l.shadows && l.cookie.empty()) || (l.cone>=.1f && l.range>=.01f),
+            "projected lights need a spot cone >= 0.1 degrees and range >= 0.01");
+    require(l.cookie.empty() || assetPath(l.cookie),"expected an assets/ light cookie");
 }
 void validateComponent(const Particle& p) {
     require(p.life>0 && p.size>=0 && p.endSize>=0 && p.glow>=0 && p.stretch>=0,

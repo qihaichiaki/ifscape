@@ -3,6 +3,7 @@
 #include <array>
 
 namespace ifscape::render {
+class LightGrid;
 // Handles own their GL names. Reallocate storage only on changes in output
 // dimensions or attachment formats, and never sample an attached image.
 class Target {
@@ -49,14 +50,17 @@ public:
     std::optional<Target> water, reflection;
     void resize(Viewport viewport,const World& world);
     void beginWater() const;
-    int finish(const Context& c,Viewport viewport,const Target& surface);
+    int finish(const Context& c,Viewport viewport,const Target& surface,const LightGrid& lights);
     bool hdr() const { return hdr_; }
     size_t bytes() const;
 private:
     static constexpr int levels=5;
     bool hdr_=true;
     VertexArray screen_;
+    Assets& assets_;
     Program down_,up_,grade_,present_;
+    std::optional<Program> scatter_;
+    std::optional<Target> volume_;
     std::optional<std::array<Target,levels>> bloom_;
     Target graded_;
 };

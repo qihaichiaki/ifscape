@@ -15,6 +15,7 @@ uniform vec3 fogColor;
 uniform vec2 fogRange;
 uniform float haze;
 #include "horizon.glsl"
+#include "project.glsl"
 const float PI=3.14159265359;
 
 float contactShadow(vec3 p,float layer,vec2 texel,vec2 slope,float bias) {
@@ -102,9 +103,10 @@ vec3 lighting(vec3 n,vec3 v,vec3 l,vec3 diffuse,vec3 f0,float rough) {
 vec4 recordAt(int row,int i) {
     return texelFetch(lightGrid,ivec2((row%16)*4+i,row/16),0);
 }
-vec3 nearby(vec3 point,vec3 n,vec3 v,vec3 diffuse,vec3 f0,float rough) {
+vec3 nearby(vec3 point,vec3 n,vec3 v,vec3 diffuse,vec3 f0,float rough,bool receives) {
     vec3 light=vec3(0);
     if (localLights==0) return light;
+    vec3 dx=dFdx(point),dy=dFdy(point);
     ivec2 tile=clamp(ivec2(gl_FragCoord.xy*gridScale),ivec2(0),ivec2(31,17));
     int slice=min(47,int(log2(1.0+1.0/gl_FragCoord.w)*4.0));
     int row=tile.x+32*(tile.y+18*slice);
@@ -125,6 +127,8 @@ vec3 nearby(vec3 point,vec3 n,vec3 v,vec3 diffuse,vec3 f0,float rough) {
             if (energy.w> -1.0) {
                 vec4 axis=recordAt(id,2);
                 strength*=smoothstep(energy.w,max(energy.w+.00001,axis.w),dot(-l,axis.xyz));
+                if (strength<=0.0) continue;
+                energy.rgb*=projected(recordAt(id,3),point,n,dot(l,n),receives,false,dx,dy);
             }
             light+=lighting(n,v,l,diffuse,f0,rough)*energy.rgb*strength;
         }
