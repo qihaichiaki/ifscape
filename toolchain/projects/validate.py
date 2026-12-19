@@ -257,6 +257,9 @@ class Check:
                     nonnegative="intensity bloom bloomThreshold saturation stars shafts haze nebula aurora",
                     unit="vignette ambientOcclusion clouds shadowSoftness moon")
         count = env.get("shadowCascades", 1)
+        samples = env.get("samples", 1)
+        if type(samples) is not int or samples not in (1, 2, 4):
+            self.issue("/environment/samples", "expected an integer of 1, 2 or 4")
         if type(count) is not int or count not in (1, 2, 3):
             self.issue("/environment/shadowCascades", "expected an integer from 1 to 3")
         if number(env.get("exposure")) and not -12 <= env["exposure"] <= 12:

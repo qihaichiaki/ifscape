@@ -18,8 +18,7 @@ int Sea::draw(const Context& c,const Mat4& vp,const Pipeline& pipeline,const Sha
     const auto& camera=c.world.camera3d;
     const auto& env=c.world.environment;
     const auto& ocean=*c.world.ocean;
-    pipeline.scene.copyTo(*pipeline.water);
-    pipeline.water->bind();
+    pipeline.beginWater();
     glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LESS); glDepthMask(GL_TRUE);
     glDisable(GL_BLEND); glDisable(GL_CULL_FACE);
     shader_.use();

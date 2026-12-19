@@ -10,6 +10,7 @@ public:
     void resize(int w,int h,bool hdr,bool depth);
     void bind() const;
     void copyTo(const Target& dst) const;
+    void resolve(GLuint source) const;
     void color(int unit) const;
     void depth(int unit) const;
     int width() const { return width_; }
@@ -23,13 +24,31 @@ private:
     bool floatColor_=false;
 };
 
+// Hold coverage across the opaque scene and sea pass. The single-sample
+// scene texture is a snapshot for refraction, never the active attachment.
+class Multisample {
+public:
+    void resize(int w,int h,bool hdr,int samples);
+    void bind() const;
+    void resolve(const Target& target) const;
+    int samples() const { return samples_; }
+    size_t bytes() const;
+private:
+    Framebuffer fbo_;
+    std::optional<Renderbuffer> color_,depth_;
+    int width_=0,height_=0,requested_=1,samples_=1;
+    bool floatColor_=false;
+};
+
 class Pipeline {
 public:
     explicit Pipeline(Assets& assets);
     // Opaque scene, separate destination for depth-aware water, planar reflection.
     Target scene;
+    Multisample coverage;
     std::optional<Target> water, reflection;
     void resize(Viewport viewport,const World& world);
+    void beginWater() const;
     int finish(const Context& c,Viewport viewport,const Target& surface);
     bool hdr() const { return hdr_; }
     size_t bytes() const;

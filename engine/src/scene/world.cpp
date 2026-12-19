@@ -110,6 +110,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("exposure",v.exposure); a("bloom",v.bloom);
         a("bloomThreshold",v.bloomThreshold); a("vignette",v.vignette); a("saturation",v.saturation);
         a("ambientOcclusion",v.ambientOcclusion); a("occlusionRadius",v.occlusionRadius); a("fxaa",v.fxaa);
+        a("samples",v.samples);
         a("clouds",v.clouds); a("cloudScale",v.cloudScale); a("cloudSpeed",v.cloudSpeed);
         a("stars",v.stars); a("shafts",v.shafts); a("haze",v.haze); a("sunSize",v.sunSize);
         a("moon",v.moon); a("nebula",v.nebula); a("aurora",v.aurora);
@@ -317,6 +318,7 @@ void validateComponent(const Environment& environment) {
             environment.fogEnd>environment.fogStart,"invalid shadow size, sun direction or fog range");
     const auto& env=environment;
     require(env.shadowCascades>=1 && env.shadowCascades<=3,"shadowCascades must be 1..3");
+    require(env.samples==1 || env.samples==2 || env.samples==4,"samples must be 1, 2 or 4");
     require(env.shadowSoftness>=0 && env.shadowSoftness<=1,"shadowSoftness must be in [0,1]");
     require(env.moon>=0 && env.moon<=1 && env.nebula>=0 && env.aurora>=0,"invalid night sky");
     require(finiteVector(env.wind),"invalid wind");

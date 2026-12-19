@@ -49,9 +49,71 @@ void Target::copyTo(const Target& dst) const {
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER,dst.fbo_.id());
     glBlitFramebuffer(0,0,width_,height_,0,0,dst.width_,dst.height_,GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT,GL_NEAREST);
 }
+void Target::resolve(GLuint source) const {
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,source);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,fbo_.id());
+    glBlitFramebuffer(0,0,width_,height_,0,0,width_,height_,GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT,GL_NEAREST);
+}
 void Target::color(int unit) const { sample(color_.id(),unit); }
 void Target::depth(int unit) const { sample(depth_.value().id(),unit); }
 size_t Target::bytes() const { return size_t(width_)*height_*((floatColor_?8:4)+(depth_?4:0)); }
+
+void Multisample::resize(int w,int h,bool hdr,int samples) {
+    if (width_==w && height_==h && hdr==floatColor_ && samples==requested_) return;
+    width_=w; height_=h; floatColor_=hdr; requested_=samples;
+    samples_=1;
+    // A non-bound FBO can retain deleted renderbuffers until its own name
+    // is released. Drop the attachments even when toggling back to 1x.
+    if (color_ || depth_) fbo_=Framebuffer{};
+    color_.reset(); depth_.reset();
+    if (samples<=1) return;
+    const GLenum format=hdr?GL_RGBA16F:GL_RGBA8;
+    GLint limit=0;
+    glGetIntegerv(GL_MAX_SAMPLES,&limit);
+#ifdef __EMSCRIPTEN__
+    // RGBA16F rendering does not imply RGBA16F *multisample* support.
+    // Query the actual intersection, avoiding WebGL errors on mobile.
+    std::array<GLint,16> rgb{},z{};
+    glGetInternalformativ(GL_RENDERBUFFER,format,GL_SAMPLES,GLsizei(rgb.size()),rgb.data());
+    glGetInternalformativ(GL_RENDERBUFFER,GL_DEPTH_COMPONENT24,GL_SAMPLES,GLsizei(z.size()),z.data());
+    for (int n=std::min(samples,limit);n>1;--n) {
+        if (std::find(rgb.begin(),rgb.end(),n)!=rgb.end() && std::find(z.begin(),z.end(),n)!=z.end()) break;
+        limit=n-1;
+    }
+#endif
+    if (limit<=1) return;
+    checkGL("before multisample allocation");
+    glBindFramebuffer(GL_FRAMEBUFFER,fbo_.id());
+    for (int n=std::min(samples,limit);n>1;n/=2) {
+        const auto attach=[&](Renderbuffer& buffer,GLenum internal,GLenum point) {
+            glBindRenderbuffer(GL_RENDERBUFFER,buffer.id());
+            glRenderbufferStorageMultisample(GL_RENDERBUFFER,n,internal,w,h);
+            if (glGetError()!=GL_NO_ERROR) return false;
+            glFramebufferRenderbuffer(GL_FRAMEBUFFER,point,GL_RENDERBUFFER,buffer.id());
+            return true;
+        };
+        if (attach(color_.emplace(),format,GL_COLOR_ATTACHMENT0) &&
+            attach(depth_.emplace(),GL_DEPTH_COMPONENT24,GL_DEPTH_ATTACHMENT) &&
+            glCheckFramebufferStatus(GL_FRAMEBUFFER)==GL_FRAMEBUFFER_COMPLETE) {
+            glGetRenderbufferParameteriv(GL_RENDERBUFFER,GL_RENDERBUFFER_SAMPLES,&samples_);
+            break;
+        }
+        color_.reset(); depth_.reset();
+    }
+    glBindRenderbuffer(GL_RENDERBUFFER,0);
+    glBindFramebuffer(GL_FRAMEBUFFER,0);
+    checkGL("multisample allocation");
+}
+void Multisample::bind() const {
+    glBindFramebuffer(GL_FRAMEBUFFER,fbo_.id());
+    glViewport(0,0,width_,height_);
+}
+void Multisample::resolve(const Target& target) const {
+    if (samples_>1) target.resolve(fbo_.id());
+}
+size_t Multisample::bytes() const {
+    return samples_>1?size_t(width_)*height_*samples_*(floatColor_?12:8):0;
+}
 
 Pipeline::Pipeline(Assets& assets)
     : down_(assets,"sky.vert","downsample.frag"),up_(assets,"sky.vert","upsample.frag"),
@@ -63,6 +125,7 @@ Pipeline::Pipeline(Assets& assets)
 }
 void Pipeline::resize(Viewport v,const World& w) {
     scene.resize(v.width,v.height,hdr_,true);
+    coverage.resize(scene.width(),scene.height(),hdr_,w.environment.samples);
     graded_.resize(v.width,v.height,false,false);
     if (w.environment.bloom>0) {
         if (!bloom_) bloom_.emplace();
@@ -81,14 +144,24 @@ void Pipeline::resize(Viewport v,const World& w) {
         } else reflection.reset();
     } else { water.reset(); reflection.reset(); }
 }
+void Pipeline::beginWater() const {
+    if (coverage.samples()>1) {
+        coverage.resolve(scene);
+        coverage.bind();
+    } else {
+        scene.copyTo(*water);
+        water->bind();
+    }
+}
 size_t Pipeline::bytes() const {
-    size_t result=scene.bytes()+graded_.bytes();
+    size_t result=scene.bytes()+graded_.bytes()+coverage.bytes();
     if (bloom_) for (const auto& t:*bloom_) result+=t.bytes();
     if (water) result+=water->bytes();
     if (reflection) result+=reflection->bytes();
     return result;
 }
 int Pipeline::finish(const Context& c,Viewport v,const Target& surface) {
+    coverage.resolve(surface);
     const auto& env=c.world.environment;
     const auto& camera=c.world.camera3d;
     const float exposure=std::exp2(env.exposure);

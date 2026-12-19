@@ -20,6 +20,7 @@ uniform float clipBelow;
 uniform bool receiveShadow;
 uniform bool unlit;
 uniform bool blendMode;
+uniform bool coverage;
 out vec4 frag;
 #include "lighting.glsl"
 #include "atmosphere.glsl"
@@ -83,7 +84,10 @@ void main() {
     if (world.y<clipBelow) discard;
     vec4 texel=texture(albedoMap,uv);
     float alpha=texel.a*factor.a*vertex.a;
-    if (alpha<alphaCutoff) discard;
+    if (coverage) {
+        alpha=clamp((alpha-alphaCutoff)/max(.18,fwidth(alpha))+.5,0.0,1.0);
+        if (alpha==0.0) discard;
+    } else if (alpha<alphaCutoff) discard;
     vec3 base=linearColor(texel.rgb)*factor.rgb*vertex.rgb;
     vec3 n=mappedNormal(normalize(normalWS));
     if (!gl_FrontFacing) n=-n;
@@ -91,5 +95,5 @@ void main() {
     if (transmission>0.0 && dot(n,v)<0.0) n=-n;
     vec3 color=unlit?base:shade(base,n,v);
     color+=(emissive+objectColor*glow)*linearColor(texture(emissiveMap,uv).rgb);
-    frag=vec4(aerial(world,v,min(color,vec3(128))),blendMode?alpha:1.0);
+    frag=vec4(aerial(world,v,min(color,vec3(128))),blendMode||coverage?alpha:1.0);
 }

@@ -175,6 +175,8 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         program.set("instanced",int(count>1)); program.set("skinned",int(item.palette!=nullptr));
         program.set("factor",mat.factor*Vec4(radiance(Vec3(s.color)),s.color.a));
         program.set("alphaCutoff",mat.cutoff);
+        const bool coverage=mat.cutoff>0 && pass==Pass::Opaque && pipeline_.coverage.samples()>1;
+        if (coverage) glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
         const auto uv=s.uvOffset+Vec2(glm::fract(glm::dvec2(s.scroll)*time_));
         program.set("mapping",Vec4(s.uvScale,uv));
         program.set("sway",s.pin?-s.sway:s.sway);
@@ -199,6 +201,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
             program.set("maps",Vec2(mat.normal || !s.normal.empty()?normal:0,mat.occlusion || !s.orm.empty()?ao:0));
             program.set("emissive",mat.emissive+s.emission);
             program.set("transmission",s.transmission);
+            program.set("coverage",int(coverage));
             program.set("glow",m.emissive);
             program.set("unlit",int(m.unlit||mat.unlit));
             program.set("receiveShadow",int(m.receiveShadow));
@@ -213,6 +216,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
             for (GLuint a=7;a<12;++a) glDisableVertexAttribArray(a);
             batched_+=count-1;
         } else glDrawElements(GL_TRIANGLES,p.count,GL_UNSIGNED_INT,nullptr);
+        if (coverage) glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
         if (picking) continue;
         if (mirror) ++mirrorCalls_;
         ++calls_; triangles_+=p.count/3*count;
@@ -241,7 +245,8 @@ void Stage::view(const Context& c,const Target& target,const Mat4& vp,Vec3 eye,b
         clouds_->march(c,target,inverse,eye,pipeline_.hdr(),mirror);
         ++calls_;
     } else textures_.white().bind(8);
-    target.bind();
+    if (!mirror && pipeline_.coverage.samples()>1) pipeline_.coverage.bind();
+    else target.bind();
     glDepthMask(GL_TRUE); glClear(GL_DEPTH_BUFFER_BIT);
     glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDepthMask(GL_FALSE);
     sky_.use();
@@ -314,7 +319,8 @@ Json Stage::stats() const {
         skins+=model.skins.size();
     }
     return {{"modelCount",models_.size()},{"primitiveCount",parts},{"meshBytes",bytes},
-            {"hdr",pipeline_.hdr()},{"targetBytes",pipeline_.bytes()+shadows_.bytes()+(clouds_?clouds_->bytes():0)},
+            {"hdr",pipeline_.hdr()},{"samples",pipeline_.coverage.samples()},
+            {"targetBytes",pipeline_.bytes()+shadows_.bytes()+(clouds_?clouds_->bytes():0)},
             {"skinnedRigs",skins},{"animations",animations},{"visibleDraws",visible_},
             {"savedDraws",batched_},{"distanceCulled",culled_},{"reducedDetails",reduced_},
             {"reflectionDraws",mirrorCalls_},{"localLights",lights_.total()},{"gridLights",lights_.count()},

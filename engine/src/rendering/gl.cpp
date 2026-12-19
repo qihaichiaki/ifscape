@@ -51,6 +51,7 @@ GLuint acquire(Kind kind) {
     case Kind::Texture: glGenTextures(1,&id); break;
     case Kind::Sampler: glGenSamplers(1,&id); break;
     case Kind::Framebuffer: glGenFramebuffers(1,&id); break;
+    case Kind::Renderbuffer: glGenRenderbuffers(1,&id); break;
     case Kind::Program: id=glCreateProgram(); break;
     }
     if (!id) throw std::runtime_error("GPU object allocation failed");
@@ -64,6 +65,7 @@ void release(Kind kind,GLuint id) {
     case Kind::Texture: glDeleteTextures(1,&id); break;
     case Kind::Sampler: glDeleteSamplers(1,&id); break;
     case Kind::Framebuffer: glDeleteFramebuffers(1,&id); break;
+    case Kind::Renderbuffer: glDeleteRenderbuffers(1,&id); break;
     case Kind::Program: glDeleteProgram(id); break;
     }
     --liveObjects;
