@@ -32,6 +32,8 @@ export const lightingTabs=[
     '云层',['clouds','云量',0,1],['cloudScale','云尺度',.05,5],['cloudSpeed','云速',-4,4],
     '空气透视',['fogStart','起雾距离',0,100,.1],['fogEnd','雾尽距离',1,300,.1],
     ['haze','薄雾',0,2],['shafts','光束',0,2],
+    '高度雾',['mistDensity','消光 / m',0,.1,.0005],['mistHeight','基准高度 m',-20,20,.1],
+    ['mistHalfHeight','半浓度高差 m',.001,30,.001],['mistColor','雾色'],['mistSun','向日散射',0,1],
     '夜空',['moon','月面',0,1],['stars','星光',0,3],['nebula','星云',0,2],['aurora','极光',0,2]
   ]],
   ['grade','成像','environment',[

@@ -40,6 +40,7 @@ return {
         c.state.fov = cam.fov
         c.state.eye = cam.eye
         c.state.intensity = c.environment().intensity
+        c.state.mist = c.environment().mistDensity
         c.state.wave = c.ocean() and c.ocean().waveHeight or -1
     end
 }
@@ -146,6 +147,8 @@ def verify_api(page, run, game, reports):
     reject(run, "sequence.sample", "invalid_sequence", path=PATH, count=129)
     reject(run, "sequence.sample", "invalid_sequence", keys=[ORIGINAL[0], ORIGINAL[0]])
     reject(run, "sequence.sample", "invalid_sequence", keys=[{"at": 0, "environment": {"ibl": "assets/fake.ibl"}}])
+    for field, value in (("mistDensity", -0.1), ("mistHalfHeight", 0.0001), ("mistSun", 1.1)):
+        reject(run, "sequence.sample", "invalid_sequence", keys=[{"at": 0, "environment": {field: value}}])
     reject(run, "sequence.sample", "sequence_limit", keys=[{"at": i, "camera3d": {}} for i in range(513)])
     after = inspect(run)
     require(after["runtime"] == prior["runtime"] and after["revision"] == prior["revision"], "Read changed player")
@@ -228,6 +231,10 @@ def exercise(page, run, game, reports):
     require(page.locator("#seqAt").input_value() == "0.75", "Key did not move")
     page.click('[data-light-tab="sun"]')
     page.click('[data-preset="3"]')
+    page.click('[data-light-tab="air"]')
+    for name, value in (("mistDensity", 0.06), ("mistHeight", -0.2), ("mistHalfHeight", 1.75), ("mistSun", 0.6)):
+        number(page, f'[data-light="{name}"]', value)
+    page.locator('[data-light="mistColor"]').fill("#859aca")
     page.click('[data-light-tab="ocean"]')
     number(page, '[data-light="waveHeight"]', 0.12)
     page.click("#seqClock")
@@ -255,6 +262,15 @@ def exercise(page, run, game, reports):
     saved(page, LIVE)
     user = run.op("sequence.read", {"file": LIVE})
     require(len(user["keys"]) == 6 and user["source"] != digest(original), "No authored sequence")
+    fog = next(key["environment"] for key in user["keys"] if key["at"] == 0.75)
+    require(
+        fog["mistDensity"] == 0.06
+        and fog["mistHeight"] == -0.2
+        and fog["mistHalfHeight"] == 1.75
+        and fog["mistSun"] == 0.6
+        and abs(fog["mistColor"][0] - 133 / 255) < 0.0001,
+        fog,
+    )
     half = sample(run, file=LIVE, at=0.5, image=True, sequenceClock=True)
     data = inspect(run)
     require(
@@ -270,6 +286,8 @@ def exercise(page, run, game, reports):
         state["eye"] == half["camera3d"]["eye"]
         and state["fov"] == half["camera3d"]["fov"]
         and state["wave"] == half["ocean"]["waveHeight"]
+        and abs(state["mist"] - 0.04) < 1e-6
+        and state["mist"] == half["environment"]["mistDensity"]
         and state["presses"] == 1,
         state,
     )

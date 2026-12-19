@@ -91,6 +91,21 @@ class Lighting(unittest.TestCase):
         self.save()
         self.assertEqual(self.source.read_bytes(), self.raw)
 
+    def test_height_fog(self):
+        values = {"mistDensity": 0.05, "mistColor": "#879aac", "mistHeight": -3, "mistHalfHeight": 0.2, "mistSun": 0}
+        initial = self.op("lighting")["environment"]
+        self.assertEqual(initial["mistDensity"], 0)
+        self.assertEqual(initial["mistHalfHeight"], 6)
+        self.op("edit", changes=[{"path": "/environment/" + k, "value": v} for k, v in values.items()])
+        self.save()
+        self.assertEqual(read_object(self.source)["environment"], values)
+        for key, value in (("mistDensity", -1), ("mistHalfHeight", 0), ("mistSun", 1.1), ("mistColor", "invalid")):
+            with self.assertRaises(Problem):
+                self.op("edit", path="/environment/" + key, value=value)
+        self.op("undo")
+        self.save()
+        self.assertEqual(self.source.read_bytes(), self.raw)
+
     def test_shared_mirror_and_material_are_one_edit(self):
         self.op("compose", add=[{"source": "@cube", "id": "wall", "position": [0, 1, 0]}])
         prefix = "/entities/wall/mesh/materials/*"

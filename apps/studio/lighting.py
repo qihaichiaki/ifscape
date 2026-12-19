@@ -59,7 +59,7 @@ def listing(session, args):
         "revision": session.revision,
         "total": count,
         "items": items,
-        "environment": {k: v for k, v in doc.current["environment"].items() if k.startswith(("ibl", "mirror"))},
+        "environment": {k: v for k, v in doc.current["environment"].items() if k.startswith(("ibl", "mirror", "mist"))},
     }
     frame = session.runtime
     if frame.get("scene") == doc.scene and frame.get("content") == doc.content:
