@@ -142,6 +142,30 @@ struct Probe3D {
     bool projected=true;
     int priority=0;
 };
+struct Reverb {
+    float gain = 0;         // Wet return, 0..1. Zero disables processing.
+    float decay = 3.2f;     // Low-frequency decay to -60 dB, 0.2..6 s.
+    float hfRatio = .42f;   // High-frequency fraction of decay, 0.1..1.
+    float preDelay = .019f; // Seconds before diffusion, 0..0.12.
+    bool operator==(const Reverb&) const = default;
+};
+// A positional loop at the entity's world origin. Child entities follow
+// their parent. A zero mask skips occlusion, a zero radius uses one ray.
+struct Emitter3D {
+    std::string file;
+    float gain=.35f, range=18, rate=1, send=.25f, radius=.22f;
+    int priority=0;
+    uint16_t mask=0xffff;
+    bool enabled=true;
+};
+// An oriented box in local space. Fade is measured inward from each face.
+struct AcousticZone {
+    Vec3 size{10};
+    float fade=1, dry=1;
+    int priority=0;
+    bool enabled=true;
+    Reverb reverb{.55f};
+};
 struct Body2D {
     std::string type = "static", shape = "box";
     Vec2 size{32,32}, offset{0}, velocity{0};
@@ -235,6 +259,12 @@ public:
     Entity& create(std::string id, std::string prefab = {});
     void destroy(const std::string& id); // includes descendants
     const std::map<std::string,Entity>& entities() const { return objects_; }
+    // Sparse, keyed by entity ID. Pass std::nullopt to remove a component.
+    static constexpr size_t maxEmitters3D=256, maxAcousticZones=64;
+    const auto& emitters3D() const { return emitters_; }
+    const auto& acousticZones() const { return zones_; }
+    void setEmitter3D(const std::string& id,std::optional<Emitter3D> value);
+    void setAcousticZone(const std::string& id,std::optional<AcousticZone> value);
     Mat4 matrix(const std::string& id) const;
     Vec3 localPoint(const std::string& id,Vec3 worldPoint) const;
     Vec3 worldPoint(const std::string& id,Vec3 localPoint) const;
@@ -246,6 +276,9 @@ private:
     void validatePhysics() const;
     uint64_t nextInstance_ = 1;
     std::map<std::string,Entity> objects_;
+    std::map<std::string,Emitter3D> emitters_;
+    std::map<std::string,AcousticZone> zones_;
+    void loadAcoustics(const std::string& id,const Json& source);
 };
 
 struct Action {
@@ -399,14 +432,8 @@ struct AudioMix {
     AudioBus bus = AudioBus::Effects;
     float send = 0;      // Post-fader send to the shared room, 0..1.
     float occlusion = 0; // 0..1, softens and darkens the direct path.
+    float dry = 1;       // Direct path only. The room still receives the full send.
     bool operator==(const AudioMix&) const = default;
-};
-struct Reverb {
-    float gain = 0;         // Wet return, 0..1. Zero disables processing.
-    float decay = 3.2f;     // Low-frequency decay to -60 dB, 0.2..6 s.
-    float hfRatio = .42f;   // High-frequency fraction of decay, 0.1..1.
-    float preDelay = .019f; // Seconds before diffusion, 0..0.12.
-    bool operator==(const Reverb&) const = default;
 };
 
 class Audio {
@@ -504,6 +531,7 @@ public:
     // uses just the centre ray. Call at a chosen rate and ramp the result.
     float soundOcclusion(Vec3 source, float radius = .28f, const std::string& ignore = {},
                          uint16_t mask = 0xffff) const;
+    Json acousticInfo() const; // Last completed listener update, including voice and ray budgets.
     // Optional player-view feedback bounds for objects drawn by game code.
     // Submit from start/update/afterPhysics. Regions last one simulation tick.
     void region(std::string id, Rect screenBounds, int layer = 0);

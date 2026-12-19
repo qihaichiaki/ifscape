@@ -697,6 +697,7 @@ void effectRateTests(Assets& assets,const fs::path& folder) {
 #include "audio_loops.hpp"
 #include "audio_streams.hpp"
 #include "audio_rooms.hpp"
+#include "acoustic_scenes.hpp"
 #include "soundbank.hpp"
 #include "gamepads.hpp"
 #include "collision3d.hpp"
@@ -737,6 +738,7 @@ void assetTests() {
         audioLoopTests(assets,folder);
         audioStreamTests(assets,folder);
         audioRoomTests(assets,folder);
+        acousticSceneTests(assets,folder);
         soundBankTests(assets,folder);
         Sound audio(assets);
         audio.music("ping.wav",1,true); audio.volume(.5f);

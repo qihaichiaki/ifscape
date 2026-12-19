@@ -221,6 +221,7 @@ void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Sessi
         checkRegionIds(c);
 #endif
         s.physics.sync(c.world);
+        s.acoustics.step(c,s.sound,true);
         if (renderer_) {
             if (!s.graphics) s.graphics=renderer_(*s.assets);
             // Resolve UI assets too, before accepting a replacement session.
@@ -442,6 +443,7 @@ void Runtime::tick() {
     }
     live_->game->afterPhysics(c,dt);
     gameplay("afterPhysics");
+    live_->acoustics.step(c,live_->sound);
 #ifndef IFSCAPE_RELEASE
     checkRegionIds(c);
 #endif
@@ -597,6 +599,7 @@ Json Runtime::inspect() const {
     auto& events=j["events"]=Json::array();
     for (const auto& e : c.events) events.push_back({{"type",e.type},{"data",e.data}});
     j["resources"]=live_->assets->stats(live_->data.get()); j["audio"]=live_->sound.stats(); j["input"]=c.input.toJson();
+    if (live_->acoustics.used()) j["audio"]["acoustics"]=c.acousticInfo();
     auto& perf=j["performance"];
     perf = {{"fps", fps_},
             {"updateMs", updateMs_},
@@ -624,6 +627,9 @@ Json Runtime::released() const {
 #endif
 std::optional<Hit> Context::raycast(Vec3 o,Vec3 d,float range,const std::string& ignore,uint16_t mask) const {
     return session_->physics.raycast(o,d,range,ignore,mask);
+}
+Json Context::acousticInfo() const {
+    return session_ ? session_->acoustics.inspect(*this,session_->sound) : Json::object();
 }
 Collision3D Context::collision3D() const { return Collision3D(session_->physics); }
 void Context::scene(std::string path,Json data) {

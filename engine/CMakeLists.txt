@@ -37,6 +37,7 @@ add_library(ifscape_core STATIC
   src/audio/acoustics.cpp
   src/audio/audio.cpp
   src/audio/clips.cpp
+  src/audio/scene.cpp
   src/audio/soundbank.cpp
   src/core/hash.cpp
   src/physics/character3d.cpp

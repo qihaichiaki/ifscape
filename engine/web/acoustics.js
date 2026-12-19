@@ -118,46 +118,63 @@
   // A loop can move behind a wall without replacing its playing source.
   // Allocate the filter and the send only when the game first needs them.
   class Route {
-    constructor(graph,node,bus,send,occlusion){
+    constructor(graph,node,bus,send,occlusion,dry){
       this.graph=graph;
       this.node=node;
-      this.update(bus,send,occlusion,0);
+      this.update(bus,send,occlusion,0,dry);
     }
-    update(bus,send=0,occlusion=0,fade=0) {
+    update(bus,send=0,occlusion=0,fade=0,dry=1,from=null) {
       const g=this.graph,ctx=g.ctx,now=ctx.currentTime,layer=g.lane(bus);
-      if(!this.direct&&(send||occlusion)){
+      const trim=dry!==1||(from&&from.dry!==1);
+      if(!this.direct&&(send||occlusion||trim||from?.send||from?.occlusion)){
         if(this.lane)this.node.disconnect(this.lane.dry);
         this.lane=null;
         this.direct=this.node.connect(gain(ctx));
       }
-      if(occlusion&&!this.low){
+      if(!this.trim&&trim){
+        // Trim the sum of the open and filtered paths. A changing dry gain
+        // must not alter the room send or an independent occlusion ramp.
+        if(this.lane){
+          this.direct.disconnect(this.lane.dry);
+          this.low?.disconnect(this.lane.dry);
+        }
+        this.trim=this.direct.connect(gain(ctx));
+        this.low?.connect(this.trim);
+        if(this.lane)this.trim.connect(this.lane.dry);
+      }
+      if((occlusion||from?.occlusion)&&!this.low){
         const a=Math.exp(-2*Math.PI*1100/ctx.sampleRate);
         this.filter=ctx.createIIRFilter([1-a],[1,-a]);
         this.low=this.node.connect(this.filter).connect(gain(ctx,0));
-        if(this.lane)this.low.connect(this.lane.dry);
+        if(this.trim)this.low.connect(this.trim);
+        else if(this.lane)this.low.connect(this.lane.dry);
       }
-      if(send&&!this.send){
+      if((send||from?.send)&&!this.send){
         this.send=this.node.connect(gain(ctx,0));
         if(this.lane)this.send.connect(this.lane.send);
       }
       if(layer!==this.lane){
         if(this.lane){
-          (this.direct||this.node).disconnect(this.lane.dry);
+          (this.trim||this.direct||this.node).disconnect(this.lane.dry);
           this.send?.disconnect(this.lane.send);
-          this.low?.disconnect(this.lane.dry);
+          if(!this.trim)this.low?.disconnect(this.lane.dry);
         }
-        (this.direct||this.node).connect(layer.dry);
+        (this.trim||this.direct||this.node).connect(layer.dry);
         this.send?.connect(layer.send);
-        this.low?.connect(layer.dry);
+        if(!this.trim)this.low?.connect(layer.dry);
         this.lane=layer;
       }
-      if(this.direct)ramp(this.direct.gain,1-occlusion,fade,now);
-      if(this.low)ramp(this.low.gain,.38*occlusion,fade,now);
-      if(this.send)ramp(this.send.gain,send,fade,now);
+      // AudioParam.value can still contain the node's default in the first
+      // quantum. Seeking supplies the exact starting mix for each ramp.
+      if(this.direct)ramp(this.direct.gain,1-occlusion,fade,now,from?1-from.occlusion:-1);
+      if(this.low)ramp(this.low.gain,.38*occlusion,fade,now,from ? .38*from.occlusion : -1);
+      if(this.trim)ramp(this.trim.gain,dry,fade,now,from?.dry);
+      if(this.send)ramp(this.send.gain,send,fade,now,from?.send);
     }
     close(){
       this.node.disconnect();
       this.direct?.disconnect();
+      this.trim?.disconnect();
       this.send?.disconnect();
       this.filter?.disconnect();
       this.low?.disconnect();
@@ -240,8 +257,8 @@
       }
       return this.lanes[i];
     }
-    route(node,bus=0,send=0,occlusion=0){
-      return new Route(this,node,bus,send,occlusion);
+    route(node,bus=0,send=0,occlusion=0,dry=1){
+      return new Route(this,node,bus,send,occlusion,dry);
     }
     bus(bus,level,seconds=0,initial=-1){
       const lane=this.lane(bus),now=this.ctx.currentTime;
@@ -263,10 +280,25 @@
       const s=this.settings,ctx=this.ctx;
       const cache=ctx[prepared];
       ctx[prepared]=null;
-      const node=(matches(cache?.settings,s)&&cache.node)||convolver(ctx,s);
-      this.detach();
-      this.input.connect(node).connect(this.wet);
+      // Crossing a doorway repeatedly must not rebuild the response or the
+      // browser's FFT plan. Keep one outgoing room with its input removed.
+      // Its return fades to zero while the old tail drains on the audio clock.
+      const back=s.fade&&matches(this.spare?.settings,s)?this.spare:null;
+      if(back)this.spare=null;
+      else this.dropSpare();
+      const node=back?.node||(matches(cache?.settings,s)&&cache.node)||convolver(ctx,s);
+      const now=ctx.currentTime;
+      if(this.processor&&s.fade&&this.processor.buffer.length*8<=3*1024*1024){
+        this.input.disconnect(this.processor);
+        ramp(this.path.gain,0,s.fade,now);
+        this.spare={node:this.processor,path:this.path,settings:this.shape};
+      }else this.detach();
+      this.input.connect(node);
+      this.path=back?.path||node.connect(gain(ctx,this.spare?0:1));
+      if(!back)this.path.connect(this.wet);
+      ramp(this.path.gain,1,this.spare?s.fade:0,now);
       this.processor=node;
+      this.shape=s;
       this.backend='convolution';
     }
     async start(){
@@ -281,6 +313,7 @@
           });
           this.input.connect(node).connect(this.wet);
           this.processor=node;
+          this.shape=this.settings;
           this.backend='worklet';
           return;
         }catch{ /* use convolution below */ }
@@ -298,7 +331,6 @@
       this.timer=null;
     }
     room(s,initial=-1){
-      const old=this.settings;
       this.settings=s;
       if(!this.input){
         if(!s.gain)return;
@@ -324,21 +356,33 @@
         return;
       }
       if(this.backend==='off')this.ready=this.start();
-      else if(!old?.gain||!matches(old,s)){
-        if(this.backend==='worklet')this.processor.port.postMessage(s);
+      else if(!matches(this.shape,s)){
+        if(this.backend==='worklet'){
+          this.processor.port.postMessage(s);
+          this.shape=s;
+        }
         if(this.backend==='convolution'){
           try{this.convolve();}
           catch(error){console.warn('Web Audio reverb unchanged',error);}
         }
       }
     }
+    dropSpare(){
+      this.spare?.node.disconnect();
+      this.spare?.path.disconnect();
+      this.spare=null;
+    }
     detach(){
+      this.dropSpare();
       if(this.processor){
+        this.path?.disconnect();
+        this.path=null;
         this.processor.port?.postMessage(null);
         this.processor.port?.close();
         this.input.disconnect(this.processor);
         this.processor.disconnect();
         this.processor=null;
+        this.shape=null;
       }
       this.backend='off';
     }

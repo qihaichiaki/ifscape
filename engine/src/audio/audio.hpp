@@ -6,6 +6,7 @@
 #include <stdexcept>
 
 namespace ifscape {
+namespace audio { class AcousticScene; }
 class Sound final : public Audio {
     struct Device;
     struct CloseDevice { void operator()(Device*) const; };
@@ -78,6 +79,12 @@ public:
 #endif
     static constexpr int rate = 48000;
 private:
+    friend class audio::AcousticScene;
+    static constexpr unsigned sceneSlots=8, allSlots=maxLoops+sceneSlots;
+    bool manualRoom_{};
+    void setRoom(Reverb,float fade,std::optional<std::string_view> zone=std::nullopt);
+    void setLoop(unsigned,const std::string&,float gain,float pan,float speed,float fade,AudioMix,std::string_view);
+    void clearLoop(unsigned,float fade,std::string_view);
     struct Pages;
     struct Block {
         const float* pcm{};
@@ -155,7 +162,7 @@ private:
         void mix(float* out,size_t frames,bool tail);
     };
     void retireLoop(unsigned slot,uint32_t frames);
-    std::array<LoopVoice,maxLoops> loops_{},loopTails_{};
+    std::array<LoopVoice,allSlots> loops_{},loopTails_{};
     void retireMusic(uint32_t frames);
     Assets& assets_;
     std::map<std::string,Clip> clips_;

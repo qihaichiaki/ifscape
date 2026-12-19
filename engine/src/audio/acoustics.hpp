@@ -28,12 +28,12 @@ struct Ramp {
 
 struct Route {
     AudioBus bus=AudioBus::Effects;
-    Ramp send{}, occlusion{};
+    Ramp send{}, occlusion{}, dry{1};
     Vec2 low{0};
-    AudioMix target() const { return {bus,send.target,occlusion.target}; }
-    AudioMix current() const { return {bus,send.value(),occlusion.value()}; }
+    AudioMix target() const { return {bus,send.target,occlusion.target,dry.target}; }
+    AudioMix current() const { return {bus,send.value(),occlusion.value(),dry.value()}; }
     void set(AudioMix next,uint32_t frames=0);
-    void advance(uint32_t frames) { send.advance(frames); occlusion.advance(frames); }
+    void advance(uint32_t frames) { send.advance(frames); occlusion.advance(frames); dry.advance(frames); }
 };
 
 // Allocated on demand on the simulation thread. Ordinary dry projects do
@@ -77,14 +77,15 @@ public:
     void append(Route& voice,float* out,size_t frames,F render) {
         if (!block_) { render(out); return; }
         auto& lane=block_->bus[size_t(voice.bus)];
-        if (!voice.send.target && !voice.send.value() && !voice.occlusion.target && !voice.occlusion.value()) {
+        if (!voice.send.target && !voice.send.value() && !voice.occlusion.target && !voice.occlusion.value() &&
+            voice.dry.target==1 && voice.dry.value()==1) {
             render(lane.stereo.data());
             return;
         }
         std::fill_n(block_->scratch.data(),frames*2,0.f);
         const bool ended=render(block_->scratch.data());
         route(lane,voice,frames);
-        if (ended) lanes_[size_t(voice.bus)].tail+=voice.low*(.38f*voice.occlusion.value());
+        if (ended) lanes_[size_t(voice.bus)].tail+=voice.low*(.38f*voice.occlusion.value()*voice.dry.value());
     }
     void finish(float* out,size_t frames);
 };

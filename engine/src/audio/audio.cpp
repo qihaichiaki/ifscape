@@ -317,7 +317,8 @@ EM_JS(void, audioForgetRoom, (uintptr_t id), {
 EM_JS(void, audioLoop, (uintptr_t id, int slot, uintptr_t key,
                         float left, float right, float speed, float fade, double offset,
                         float startL, float startR, float startRate, int tail,
-                        int bus, float send, float occlusion, float startSend, float startOcclusion), {
+                        int bus, float send, float occlusion, float startSend, float startOcclusion,
+                        float dry, float startDry), {
     const m=Module.mixers.get(id), ctx=Module.audioContext;
     const now=ctx.currentTime;
     const ramp=(p,value)=>{
@@ -326,7 +327,7 @@ EM_JS(void, audioLoop, (uintptr_t id, int slot, uintptr_t key,
         p.setValueAtTime(fade?current:value,now);
         if (fade) p.linearRampToValueAtTime(value,now+fade);
     };
-    let v=tail?null:m.loops[slot];
+    let v=tail?null:m.loops[slot], initial=null;
     const old=m.tails[slot];
     if (!tail && (!key || !v || v.key!==key)) {
         if (old && (!fade || v)) { m.halt(old.source); m.tails[slot]=null; }
@@ -336,7 +337,7 @@ EM_JS(void, audioLoop, (uintptr_t id, int slot, uintptr_t key,
                 ramp(v.source.playbackRate,v.source.playbackRate.value);
                 // Freeze the environmental mix just like retireLoop(). A
                 // disappearing source must not drift to a new obstruction.
-                for (const g of [v.route.direct,v.route.low,v.route.send])
+                for (const g of [v.route.direct,v.route.low,v.route.send,v.route.trim])
                     if (g) ramp(g.gain,g.gain.value);
                 m.tails[slot]=v;
             }
@@ -357,7 +358,8 @@ EM_JS(void, audioLoop, (uintptr_t id, int slot, uintptr_t key,
         source.connect(split);
         split.connect(l,0); split.connect(r,1);
         l.connect(merge,0,0); r.connect(merge,0,1);
-        const route=m.graph.route(merge,bus,startSend,startOcclusion);
+        const route=m.graph.route(merge,bus,startSend,startOcclusion,startDry);
+        initial={send:startSend,occlusion:startOcclusion,dry:startDry};
         const voice={source,key,l,r,route};
         (tail?m.tails:m.loops)[slot]=v=voice;
         source.onended=()=>{
@@ -369,7 +371,7 @@ EM_JS(void, audioLoop, (uintptr_t id, int slot, uintptr_t key,
         };
         m.schedule(source,offset,tail?fade:0);
     }
-    v.route.update(bus,send,occlusion,fade);
+    v.route.update(bus,send,occlusion,fade,dry,initial);
     ramp(v.l.gain,left); ramp(v.r.gain,right); ramp(v.source.playbackRate,speed);
 });
 EM_JS(void, audioStopMusic, (uintptr_t id, float fade), {
@@ -396,7 +398,7 @@ EM_JS(void, audioStopMusic, (uintptr_t id, float fade), {
 });
 EM_JS(void, audioStart, (uintptr_t id, uintptr_t key,
                         float gain, float pan, int song, int loop, float fade, float speed,
-                        double offset, float initial, int bus, float send, float occlusion), {
+                        double offset, float initial, int bus, float send, float occlusion, float dry), {
     const m = Module.mixers.get(id);
     const ctx = Module.audioContext;
     const source = ctx.createBufferSource();
@@ -437,7 +439,7 @@ EM_JS(void, audioStart, (uintptr_t id, uintptr_t key,
         split.connect(merge,1-side,1-side);
         balance=[split,trim,merge];
     }
-    const route=m.graph.route(balance?balance[2]:volume,bus,send,occlusion);
+    const route=m.graph.route(balance?balance[2]:volume,bus,send,occlusion,dry);
     source.onended = () => {
         route.close();
         source.releaseBuffer();
@@ -784,7 +786,7 @@ bool Sound::openWeb(bool silentMonitor,Output prepared,Sound* previous,bool ente
         audioStart(id,reinterpret_cast<uintptr_t>(&clip),v.outgoing?0:v.left,0,
                    v.outgoing?2:1,v.loop,float(v.duration-v.elapsed)/rate,1,
                    double(v.cursor/2)/rate,v.left*v.envelope(),int(v.route.bus),
-                   v.route.send.target,v.route.occlusion.target);
+                   v.route.send.target,v.route.occlusion.target,v.route.dry.target);
     };
     if (silentMonitor_) for (const auto& tail:tails_) startSong(tail);
     if (silentMonitor_ || entering) {
@@ -794,7 +796,8 @@ bool Sound::openWeb(bool silentMonitor,Output prepared,Sound* previous,bool ente
             const float gain=std::max(v.left,v.right);
             const float pan=gain?(v.right-v.left)/gain:0;
             audioStart(id,reinterpret_cast<uintptr_t>(v.clip),gain,pan,0,0,0,
-                       v.speed,v.sourceFrame()/rate,0,int(v.route.bus),v.route.send.target,v.route.occlusion.target);
+                       v.speed,v.sourceFrame()/rate,0,int(v.route.bus),v.route.send.target,v.route.occlusion.target,
+                       v.route.dry.target);
         }
     }
     startSong(music_);
@@ -804,9 +807,9 @@ bool Sound::openWeb(bool silentMonitor,Output prepared,Sound* previous,bool ente
         audioLoop(id,slot,reinterpret_cast<uintptr_t>(v.clip),target.x,target.y,target.z,
                   float(v.duration-v.elapsed)/rate,v.position/rate,begin.x,begin.y,begin.z,tail,
                   int(v.route.bus),v.route.send.target,v.route.occlusion.target,
-                  v.route.send.value(),v.route.occlusion.value());
+                  v.route.send.value(),v.route.occlusion.value(),v.route.dry.target,v.route.dry.value());
     };
-    for (unsigned slot=0;slot<maxLoops;++slot) {
+    for (unsigned slot=0;slot<allSlots;++slot) {
         resumeLoop(loops_[slot],slot,false);
         if (silentMonitor_) resumeLoop(loopTails_[slot],slot,true);
     }
@@ -848,12 +851,20 @@ void Sound::bus(AudioBus bus,float gain,float rampSeconds) {
 #endif
 }
 void Sound::reverb(Reverb room,float rampSeconds) {
+    setRoom(room,rampSeconds);
+    manualRoom_=true;
+}
+void Sound::setRoom(Reverb room,float rampSeconds,std::optional<std::string_view> zone) {
     const auto frames=fadeFrames(rampSeconds);
     const std::lock_guard guard(lock_);
     if (!mixer_.setRoom(room,frames)) return;
 #ifndef IFSCAPE_RELEASE
-    if (trace) trace->push({{"kind","reverb"},{"gain",room.gain},{"decay",room.decay},{"hfRatio",room.hfRatio},
-                            {"preDelay",room.preDelay},{"fade",float(frames)/rate}});
+    if (trace) {
+        Json cue={{"kind","reverb"},{"gain",room.gain},{"decay",room.decay},{"hfRatio",room.hfRatio},
+                  {"preDelay",room.preDelay},{"fade",float(frames)/rate}};
+        if (zone) cue["acousticZone"]=*zone;
+        trace->push(std::move(cue));
+    }
 #endif
 #ifdef __EMSCRIPTEN__
     audioRoom(reinterpret_cast<uintptr_t>(this),room.gain,room.decay,room.hfRatio,room.preDelay,float(frames)/rate,-1);
@@ -880,7 +891,7 @@ void Sound::play(const std::string& file,float gain,float pan,float speed,AudioM
     if (output_) {
         prepareBuffer(clip);
         audioStart(output_->id,reinterpret_cast<uintptr_t>(&clip),gain,pan,0,0,0,speed,0,0,
-                   int(mix.bus),mix.send,mix.occlusion);
+                   int(mix.bus),mix.send,mix.occlusion,mix.dry);
     }
 #else
     if (clip.pages) (void)Resampler::loopFilters();
@@ -989,8 +1000,12 @@ void Sound::retireLoop(unsigned slot,uint32_t frames) {
     voice={};
 }
 void Sound::loop(unsigned slot,const std::string& file,float gain,float pan,float speed,float rampSeconds,AudioMix mix) {
-    audio::validate(mix);
     if (slot>=maxLoops) throw std::invalid_argument("audio loop slot out of range");
+    setLoop(slot,file,gain,pan,speed,rampSeconds,mix,{});
+}
+void Sound::setLoop(unsigned slot,const std::string& file,float gain,float pan,float speed,float rampSeconds,
+                    AudioMix mix,std::string_view emitter) {
+    audio::validate(mix);
     if (!std::isfinite(gain) || !std::isfinite(pan) || !(speed>=.25f && speed<=4.f))
         throw std::invalid_argument("audio loop requires finite gain and pan and a rate in [0.25,4]");
     const auto frames=fadeFrames(rampSeconds);
@@ -1000,7 +1015,9 @@ void Sound::loop(unsigned slot,const std::string& file,float gain,float pan,floa
     const Vec3 target{gain*clamp(1-pan),gain*clamp(1+pan),speed};
     auto& voice=loops_[slot];
     if (voice.clip==clip && voice.target==target && voice.duration==frames && voice.route.target()==mix) return;
-#ifndef __EMSCRIPTEN__
+#ifdef __EMSCRIPTEN__
+    if (output_) prepareBuffer(*clip);
+#else
     // Build the filter bank on the game thread, outside the mixer lock.
     (void)Resampler::loopFilters();
 #endif
@@ -1009,16 +1026,16 @@ void Sound::loop(unsigned slot,const std::string& file,float gain,float pan,floa
     if (trace) {
         Json cue={{"kind","loop"},{"slot",slot},{"file",file},{"gain",gain},{"pan",pan},
                   {"rate",speed},{"fade",float(frames)/rate}};
+        if (!emitter.empty()) cue["emitter3d"]=emitter;
         audio::annotate(cue,mix);
         trace->push(std::move(cue));
     }
 #endif
 #ifdef __EMSCRIPTEN__
     if (output_) {
-        prepareBuffer(*clip);
         audioLoop(output_->id,slot,reinterpret_cast<uintptr_t>(clip),
                   target.x,target.y,target.z,float(frames)/rate,0,0,0,speed,0,
-                  int(mix.bus),mix.send,mix.occlusion,mix.send,mix.occlusion);
+                  int(mix.bus),mix.send,mix.occlusion,mix.send,mix.occlusion,mix.dry,mix.dry);
     }
 #endif
     const std::lock_guard guard(lock_);
@@ -1033,12 +1050,19 @@ void Sound::loop(unsigned slot,const std::string& file,float gain,float pan,floa
 }
 void Sound::stopLoop(unsigned slot,float fadeSeconds) {
     if (slot>=maxLoops) throw std::invalid_argument("audio loop slot out of range");
+    clearLoop(slot,fadeSeconds,{});
+}
+void Sound::clearLoop(unsigned slot,float fadeSeconds,std::string_view emitter) {
     const auto frames=fadeFrames(fadeSeconds);
 #ifndef IFSCAPE_RELEASE
-    if (trace) trace->push({{"kind","stopLoop"},{"slot",slot},{"fade",float(frames)/rate}});
+    if (trace) {
+        Json cue={{"kind","stopLoop"},{"slot",slot},{"fade",float(frames)/rate}};
+        if (!emitter.empty()) cue["emitter3d"]=emitter;
+        trace->push(std::move(cue));
+    }
 #endif
 #ifdef __EMSCRIPTEN__
-    if (output_) audioLoop(output_->id,slot,0,0,0,1,float(frames)/rate,0,0,0,1,0,0,0,0,0,0);
+    if (output_) audioLoop(output_->id,slot,0,0,0,1,float(frames)/rate,0,0,0,1,0,0,0,0,0,0,1,1);
 #endif
     const std::lock_guard guard(lock_);
     retireLoop(slot,frames);
@@ -1078,7 +1102,7 @@ void Sound::music(const std::string& file,float gain,bool loop,float fadeSeconds
         prepareBuffer(clip);
         audioStopMusic(output_->id,float(frames)/rate);
         audioStart(output_->id,reinterpret_cast<uintptr_t>(&clip),gain,0,1,loop,float(frames)/rate,1,0,0,
-                   int(mix.bus),mix.send,mix.occlusion);
+                   int(mix.bus),mix.send,mix.occlusion,mix.dry);
     }
 #endif
 #ifndef __EMSCRIPTEN__
@@ -1178,7 +1202,7 @@ Json Sound::replayVoices() const {
             break;
         }
     };
-    for (unsigned n=0;n<maxLoops;++n) {
+    for (unsigned n=0;n<allSlots;++n) {
         addLoop(loops_[n],n,"loop"); addLoop(loopTails_[n],n,"loopTail");
     }
     for (size_t i=0;i<effects_.size();++i) add(effects_[(next_+i)%effects_.size()],"play");
@@ -1304,7 +1328,7 @@ Json Sound::stats() const {
     }
 #endif
     auto& tracks=status["loops"]=Json::array();
-    for (unsigned slot=0;slot<maxLoops;++slot) {
+    for (unsigned slot=0;slot<allSlots;++slot) {
         const auto& voice=loops_[slot];
         if (!voice.clip) continue;
         for (const auto& [file,clip]:clips_) if (&clip==voice.clip) {

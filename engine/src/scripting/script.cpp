@@ -681,6 +681,7 @@ struct Script::Impl {
                 if (k=="bus") mix.bus=audioBus(v.get<std::string>());
                 else if (k=="send") mix.send=v.get<float>();
                 else if (k=="occlusion") mix.occlusion=v.get<float>();
+                else if (k=="dry") mix.dry=v.get<float>();
                 else throw std::invalid_argument("unknown audio mix field: "+k);
             }
         }
@@ -784,6 +785,27 @@ struct Script::Impl {
             }
             slots[slot]=s;
             return result(scene::snapshot(s));
+        }
+        if (op=="acousticInfo") return result(c.acousticInfo());
+        if (op=="emitter3D" || op=="acousticZone") {
+            check(!drawing || lua_isnoneornil(L,2),"component writes are unavailable in draw");
+            const auto id=str(1);
+            c.world.get(id);
+            const auto component=[&](const auto& entries,auto setter) {
+                const auto it=entries.find(id);
+                if (lua_isnoneornil(L,2))
+                    return nullable(it==entries.end()?Json(nullptr):scene::snapshot(it->second));
+                if (lua_isboolean(L,2) && !lua_toboolean(L,2)) {
+                    (c.world.*setter)(id,std::nullopt);
+                    return 0;
+                }
+                auto value=it==entries.end()?typename std::decay_t<decltype(entries)>::mapped_type{}:it->second;
+                scene::patch(value,json(2));
+                (c.world.*setter)(id,value);
+                return result(scene::snapshot(value));
+            };
+            return op=="emitter3D" ? component(c.world.emitters3D(),&World::setEmitter3D)
+                                   : component(c.world.acousticZones(),&World::setAcousticZone);
         }
         if (op=="camera3D" || op=="environment" || op=="ocean" || op=="light3D" || op=="probe3D") {
             const int arg=(op=="light3D" || op=="probe3D")?2:1;
@@ -1053,6 +1075,7 @@ struct Script::Impl {
                   "trail",         "ribbon",        "emit",         "freeze",       "region",     "glow", "light2D",
                   "music",         "stopMusic",     "spatial",      "loop",         "stopLoop",   "volume",
                   "spatialLoop",   "prepareAudio",  "bus",          "reverb",       "soundOcclusion",
+                  "emitter3D",     "acousticZone",  "acousticInfo",
                   "soundBank",     "cue",           "soundScene",   "soundLayer",   "stopSoundScene",
                   "prepareSoundScene", "soundInfo",
                   "log",           "warn"}) {

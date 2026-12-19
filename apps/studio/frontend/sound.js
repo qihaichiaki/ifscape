@@ -128,8 +128,8 @@ export class Monitor {
   acoustics(p){
     return p.frame?.contentWindow?.IfscapeAcoustics??globalThis.IfscapeAcoustics;
   }
-  connect(node,voice,bus,send=0,occlusion=0){
-    if(this.graph)voice.route=this.graph.route(node,bus,send,occlusion);
+  connect(node,voice,bus,send=0,occlusion=0,dry=1){
+    if(this.graph)voice.route=this.graph.route(node,bus,send,occlusion,dry);
     else node.connect(this.output);
   }
   fader(e){
@@ -180,8 +180,8 @@ export class Monitor {
     if(!v.node)return;
     const at=this.ctx.currentTime,until=at+state.remaining/this.speed;
     const params=[v.left.gain,v.right.gain,v.node.playbackRate];
-    v.route?.update(v.bus,state.values[3],state.values[4],0);
-    v.route?.update(v.bus,v.to[3],v.to[4],state.remaining/this.speed);
+    v.route?.update(v.bus,v.to[3],v.to[4],state.remaining/this.speed,v.to[5],
+                    {send:state.values[3],occlusion:state.values[4],dry:state.values[5]});
     params.forEach((param,i)=>{
       const factor=i===2?this.speed:1;
       param.cancelScheduledValues(at);
@@ -193,7 +193,7 @@ export class Monitor {
   loopCue(p,e){
     const slot=e.slot,old=this.loops.get(slot),tail=this.tails.get(slot);
     const span=Math.round((e.fade||0)*48000),rate=e.rate??1,pan=e.pan??0,gain=e.gain??0;
-    const to=[gain*(1-Math.max(pan,0)),gain*(1+Math.min(pan,0)),rate,e.send??0,e.occlusion??0];
+    const to=[gain*(1-Math.max(pan,0)),gain*(1+Math.min(pan,0)),rate,e.send??0,e.occlusion??0,e.dry??1];
     if(old){
       const {offset,values}=loopState(old,e.tick);
       Object.assign(old,{step:e.tick,phase:offset,from:values,span});
@@ -231,7 +231,7 @@ export class Monitor {
       node.connect(volume).connect(split);
       split.connect(left,0);split.connect(right,1);
       left.connect(merge,0,0);right.connect(merge,0,1);
-      this.connect(merge,v,v.bus,v.from[3],v.from[4]);
+      this.connect(merge,v,v.bus,v.from[3],v.from[4],v.from[5]);
       v.balance=[split,merge,left,right];
       node.onended=()=>this.end(v);
       v.offset=loopState(v,this.tick).offset;
@@ -284,7 +284,7 @@ export class Monitor {
       node.connect(volume);
       voice.balance=balance(this.ctx,volume,e.pan||0);
       this.connect(voice.balance.at(-1)||volume,voice,e.bus??(e.kind==='music'?'music':'effects'),
-                   e.send,e.occlusion);
+                   e.send,e.occlusion,e.dry);
       node.onended=()=>this.end(voice);
       node.start(0,offset%buffer.duration);
       if(e.kind==='music')this.ramp(voice);

@@ -19,18 +19,20 @@ float peak(float previous,float l,float r) {
 const char* busName(AudioBus bus) { return names[size_t(bus)]; }
 void validate(AudioMix route) {
     checkBus(route.bus);
-    if (!level(route.send) || !level(route.occlusion))
-        throw std::invalid_argument("reverb send and occlusion must be in [0,1]");
+    if (!level(route.send) || !level(route.occlusion) || !level(route.dry))
+        throw std::invalid_argument("reverb send, occlusion and dry gain must be in [0,1]");
 }
 void annotate(Json& cue,AudioMix route,AudioBus fallback) {
     if (route.bus!=fallback) cue["bus"]=names[size_t(route.bus)];
     if (route.send) cue["send"]=route.send;
     if (route.occlusion) cue["occlusion"]=route.occlusion;
+    if (route.dry!=1) cue["dry"]=route.dry;
 }
 void Route::set(AudioMix next,uint32_t frames) {
     bus=next.bus;
     send.set(next.send,frames);
     occlusion.set(next.occlusion,frames);
+    dry.set(next.dry,frames);
 }
 
 struct Mixer::Room {
@@ -136,7 +138,10 @@ bool Mixer::setRoom(Reverb next,uint32_t frames) {
     if (next.gain>0) {
         const bool cold=!processor_ || !(wet.value() || wet.target);
         if (cold) processor_=std::make_unique<Room>();
-        processor_->set(next,cold ? 0 : frames);
+        // Moving through a soft edge changes gain frequently. Preserve any
+        // in-flight pre-delay transition until the room shape changes.
+        if (cold || room.hfRatio!=next.hfRatio || room.decay!=next.decay || room.preDelay!=next.preDelay)
+            processor_->set(next,cold ? 0 : frames);
     }
 #endif
     room=next;
@@ -180,7 +185,7 @@ void Mixer::route(Buffer& lane,Route& voice,size_t frames) {
         const Vec2 dry(block_->scratch[2*i],block_->scratch[2*i+1]);
         const float blocked=voice.occlusion.value();
         voice.low=dry+(voice.low-dry)*obstructionPole;
-        const Vec2 direct=dry*(1-blocked)+voice.low*(.38f*blocked);
+        const Vec2 direct=(dry*(1-blocked)+voice.low*(.38f*blocked))*voice.dry.value();
         lane.stereo[2*i]+=direct.x;
         lane.stereo[2*i+1]+=direct.y;
         lane.send[i]+=(dry.x+dry.y)*.5f*voice.send.value();
