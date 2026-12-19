@@ -4,6 +4,8 @@
 
 namespace ifscape::render {
 struct Material {
+    std::string name;
+    Material3D surface;
     const Texture* base{};
     const Texture* metalRough{};
     const Texture* glow{};

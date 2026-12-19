@@ -47,6 +47,18 @@ struct Sprite {
     bool loop = true, flipX = false, flipY = false;
     float flash = 0;  // mix tinted RGB towards white, retaining texture and tint alpha
 };
+// Overrides for one named glTF material. Empty map paths retain the source
+// textures. Tint is sRGB, additive emission is linear HDR radiance.
+struct Material3D {
+    std::string albedo, normal, orm, emissionMap;
+    Color color{1};
+    Vec3 emission{0};
+    Vec2 uvScale{1}, uvOffset{0}, scroll{0};
+    float metallic=-1, roughness=-1, normalScale=-1, occlusion=-1;
+    float sway=0, transmission=0;
+    bool pin=false; // wind weight from TEXCOORD_0.y, 0 fixed, 1 free
+    bool operator==(const Material3D&) const = default;
+};
 struct Mesh {
     std::string model, texture, animation;
     Color color{1};
@@ -60,6 +72,7 @@ struct Mesh {
     // Optional lower-detail asset and world-space distance cuts. Zero disables a cut.
     std::string lodModel;
     float lodDistance = 0, cullDistance = 0;
+    std::map<std::string,Material3D> materials; // exact name wins, "*" applies to all remaining slots
     void play(std::string clip, bool repeat = true, float rate = 1);
     void crossFade(std::string clip, float seconds, bool repeat = true, float rate = 1);
     void advance(float seconds);
@@ -118,6 +131,7 @@ struct Environment {
     float clouds = 0, cloudScale = 1, cloudSpeed = 1, stars = 0, shafts = 0;
     float haze = 0, sunSize = 1;
     float moon = 0, nebula = 0, aurora = 0;
+    Vec2 wind{1,0}; // horizontal gusts, world X/Z
 };
 struct Ocean {
     Color deep = hex("#0d526b"), shallow = hex("#22bfb9"), foam = hex("#dff9ff");

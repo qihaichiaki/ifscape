@@ -14,6 +14,7 @@ uniform vec2 material;
 uniform vec2 maps;
 uniform vec3 emissive;
 uniform float glow;
+uniform float transmission;
 uniform float alphaCutoff;
 uniform float clipBelow;
 uniform bool receiveShadow;
@@ -55,7 +56,15 @@ vec3 shade(vec3 base,vec3 n,vec3 v) {
     vec3 f0=mix(vec3(.04),base,metal);
     vec3 diffuse=base*(1.0-metal);
     float visible=receiveShadow?visibility(world,n):1.0;
-    vec3 direct=lighting(n,v,toSun,diffuse,f0,rough)*sunlight*visible*cloudShadow(world,toSun);
+    vec3 lit=lighting(n,v,toSun,diffuse,f0,rough);
+    if (transmission>0.0) {
+        // Thin cloth and foliage. Backlighting is diffuse, modulated by the
+        // same sun occlusion as the front, with a soft forward scatter lobe.
+        float side=clamp(.32-.68*dot(n,toSun),0.0,1.0);
+        float forward=pow(max(0.0,dot(v,-toSun)),4.0);
+        lit+=diffuse*transmission*side*(.23+.52*forward);
+    }
+    vec3 direct=lit*sunlight*visible*cloudShadow(world,toSun);
     direct+=nearby(world,n,v,diffuse,f0,rough);
     float hemi=.5+.5*n.y;
     vec3 ambient=mix(ground*.32,atmosphere*.8,hemi);

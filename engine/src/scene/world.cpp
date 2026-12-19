@@ -29,6 +29,21 @@ template<int N> Json encode(const glm::vec<N,float>& v) {
     for (int i=0; i<N; ++i) a.push_back(v[i]);
     return a;
 }
+using Materials=std::map<std::string,Material3D>;
+void decode(const Json& value, Materials& slots) {
+    require(value.is_object(),"expected a material dictionary");
+    slots.clear();
+    for (const auto& [name,props]:value.items()) {
+        require(!name.empty(),"missing material name");
+        try { scene::patch(slots[name],props); }
+        catch (const std::exception& e) { throw std::invalid_argument(name+": "+e.what()); }
+    }
+}
+Json encode(const Materials& slots) {
+    auto value=Json::object();
+    for (const auto& [name,props]:slots) value[name]=scene::snapshot(props);
+    return value;
+}
 
 // Each component declares its fields once, for both scene loading and inspection.
 struct Reader {
@@ -53,6 +68,12 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("loop",v.loop); a("flipX",v.flipX); a("flipY",v.flipY);
         // Omit the neutral value so archived snapshots keep their schema.
         if (std::is_same_v<Archive,Reader> || v.flash!=0) a("flash",v.flash);
+    } else if constexpr (std::is_same_v<Type,Material3D>) {
+        a("albedo",v.albedo); a("normal",v.normal); a("orm",v.orm); a("emissionMap",v.emissionMap);
+        a("color",v.color); a("emission",v.emission);
+        a("uvScale",v.uvScale); a("uvOffset",v.uvOffset); a("scroll",v.scroll);
+        a("metallic",v.metallic); a("roughness",v.roughness); a("normalScale",v.normalScale);
+        a("occlusion",v.occlusion); a("sway",v.sway); a("transmission",v.transmission); a("pin",v.pin);
     } else if constexpr (std::is_same_v<Type,Mesh>) {
         a("model",v.model); a("texture",v.texture); a("animation",v.animation); a("color",v.color);
         a("metallic",v.metallic); a("roughness",v.roughness); a("emissive",v.emissive);
@@ -66,6 +87,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         if (std::is_same_v<Archive,Reader> || !v.lodModel.empty() || v.cullDistance>0) {
             a("lodModel",v.lodModel); a("lodDistance",v.lodDistance); a("cullDistance",v.cullDistance);
         }
+        if (std::is_same_v<Archive,Reader> || !v.materials.empty()) a("materials",v.materials);
     } else if constexpr (std::is_same_v<Type,Light3D>) {
         a("color",v.color); a("intensity",v.intensity); a("range",v.range);
         a("cone",v.cone); a("softness",v.softness);
@@ -91,6 +113,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("clouds",v.clouds); a("cloudScale",v.cloudScale); a("cloudSpeed",v.cloudSpeed);
         a("stars",v.stars); a("shafts",v.shafts); a("haze",v.haze); a("sunSize",v.sunSize);
         a("moon",v.moon); a("nebula",v.nebula); a("aurora",v.aurora);
+        a("wind",v.wind);
     } else if constexpr (std::is_same_v<Type,Ocean>) {
         a("deep",v.deep); a("shallow",v.shallow); a("foam",v.foam); a("height",v.height);
         a("waveHeight",v.waveHeight); a("waveScale",v.waveScale); a("speed",v.speed);
@@ -279,6 +302,16 @@ void validateComponent(const Camera3D& c) {
     require(c.nearPlane>0 && c.farPlane>c.nearPlane && c.fov>0 && c.fov<179 && c.height>0 &&
             glm::length(glm::cross(c.target-c.eye,c.up))>1e-6f,"invalid camera3d projection or view");
 }
+void validateComponent(const Material3D& m) {
+    const auto unit=[](float x){ return x>=0 && x<=1; };
+    const auto factor=[&](float x){ return x==-1 || unit(x); };
+    require(unit(m.color.r) && unit(m.color.g) && unit(m.color.b) && unit(m.color.a),"invalid material tint");
+    require(finiteVector(m.emission) && glm::all(glm::greaterThanEqual(m.emission,Vec3(0))),"invalid emission");
+    require(finiteVector(m.uvScale) && finiteVector(m.uvOffset) && finiteVector(m.scroll),"invalid UV transform");
+    require(factor(m.metallic) && factor(m.roughness) && factor(m.occlusion) &&
+            (m.normalScale==-1 || (m.normalScale>=0 && std::isfinite(m.normalScale))),"invalid material factor");
+    require(unit(m.transmission) && m.sway>=0 && std::isfinite(m.sway),"invalid transmission or sway");
+}
 void validateComponent(const Environment& environment) {
     require(environment.shadowSize>0 && glm::length(environment.direction)>1e-6f &&
             environment.fogEnd>environment.fogStart,"invalid shadow size, sun direction or fog range");
@@ -286,6 +319,7 @@ void validateComponent(const Environment& environment) {
     require(env.shadowCascades>=1 && env.shadowCascades<=3,"shadowCascades must be 1..3");
     require(env.shadowSoftness>=0 && env.shadowSoftness<=1,"shadowSoftness must be in [0,1]");
     require(env.moon>=0 && env.moon<=1 && env.nebula>=0 && env.aurora>=0,"invalid night sky");
+    require(finiteVector(env.wind),"invalid wind");
     require(env.exposure>=-12 && env.exposure<=12 && env.bloom>=0 && env.bloomThreshold>=0 &&
             env.vignette>=0 && env.vignette<=1 && env.saturation>=0 &&
             env.ambientOcclusion>=0 && env.ambientOcclusion<=1 && env.occlusionRadius>0,
@@ -340,6 +374,8 @@ template Json snapshot(const Ocean&);
 template void patch(Ocean&,const Json&);
 template Json snapshot(const Light3D&);
 template void patch(Light3D&,const Json&);
+template Json snapshot(const Material3D&);
+template void patch(Material3D&,const Json&);
 template Json snapshot(const Particle&);
 template void patch(Particle&,const Json&);
 } // namespace scene
@@ -362,6 +398,11 @@ void World::validate() const {
                     (!m.blendAnimation.empty() || (m.blendWeight==0 && m.fadeSeconds==0)),id+": invalid clip blend");
             require(m.cullDistance>=0 && m.lodDistance>=0 && (m.lodModel.empty()==(m.lodDistance==0)) &&
                     (m.cullDistance==0 || m.cullDistance>m.lodDistance),id+": invalid mesh LOD distances");
+            for (const auto& [slot,surface]:m.materials) {
+                require(!slot.empty(),id+": missing material name");
+                try { validateComponent(surface); }
+                catch (const std::exception& err) { throw std::invalid_argument(id+"."+slot+": "+err.what()); }
+            }
         }
         if (e.light) {
             try { validateComponent(*e.light); }

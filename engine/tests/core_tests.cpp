@@ -284,6 +284,13 @@ return {
     assert(c.environment().exposure==1)
     assert(c.ocean({height=1.25}).height==1.25 and c.ocean(false)==nil)
     assert(c.light3D("actor",{intensity=52,color="#bbddff"}).intensity==52)
+    assert(c.material3D("actor","cloth")==nil)
+    c.material3D("actor","cloth",{color="#eeddcc",pin=true,sway=0.25,scroll={0,-0.5}})
+    local cloth=c.material3D("actor","cloth",{emission={1.5,0,0}})
+    assert(cloth.pin and cloth.sway==0.25 and cloth.scroll[2]==-0.5 and cloth.emission[1]==1.5)
+    c.material3D("actor","*", {metallic=1})
+    c.material3D("actor","*", false)
+    assert(c.material3D("actor","*")==nil and c.material3D("actor","cloth").pin)
     c.animate("actor","wave",{time=0.25,speed=0})
     assert(c.entity("actor").time==0.25)
     c.emit({in3D=true,position=pose.position,size=0.25,glow=4,stretch=0.2})
@@ -307,6 +314,10 @@ return {
     for (const auto bad:{"c.camera3D({eye={0,2,-2}})","c.environment({blom=2})",
                          "c.environment({shadowCascades=1.2})","c.ocean({waveScale=-1})",
                          "c.light3D('actor',{cone=150})","c.animate('actor','wave',{weight=5})",
+                         "c.material3D('actor','cloth',{sway=1,orm='../escape.png'})",
+                         "c.material3D('actor','cloth',{sway=1,transmission=2})",
+                         "c.material3D('actor','cloth',{sway=1,emission={-1,0,2}})",
+                         "c.material3D('actor','cloth',{swya=1})","c.environment({moon=2})",
                          "c.emit({texture='../escape.png'})","c.emit({life=-1})"}) {
         const auto code=std::string("return {update=function(c) ")+bad+" end}";
         writeBytes(root/file,Bytes(code.begin(),code.end()));
@@ -316,6 +327,8 @@ return {
     }
     check(!c.world.ocean && c.world.camera3d.eye==Vec3(0,3,6) && c.particles.size()==1 && actor.light->cone==0,
           "failed component patches are atomic");
+    check(actor.mesh->materials.size()==1 && actor.mesh->materials.at("cloth").sway==.25f,
+          "failed material patches preserve earlier settings");
     app.stop();
 }
 void worldTests() {

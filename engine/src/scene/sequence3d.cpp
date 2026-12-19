@@ -47,6 +47,7 @@ Environment blend(const Environment& a,const Environment& b,float t) {
                     &E::occlusionRadius,&E::clouds,&E::cloudScale,&E::cloudSpeed,&E::stars,&E::shafts,
                     &E::haze,&E::sunSize,&E::moon,&E::nebula,&E::aurora});
     r.direction=direction(a.direction,b.direction,t);
+    r.wind=glm::mix(a.wind,b.wind,t);
     return r;
 }
 Ocean blend(const Ocean& a,const Ocean& b,float t) {

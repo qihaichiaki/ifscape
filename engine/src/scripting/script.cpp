@@ -3,6 +3,7 @@
 #include "script3d.hpp"
 #include <ifscape/sequence3d.hpp>
 #include "core/hash.hpp"
+#include "scene/components.hpp"
 
 #include <lua.h>
 #include <lauxlib.h>
@@ -675,6 +676,30 @@ struct Script::Impl {
         if (op == "drag") return result(vector(input.drag(str(1, "LEFT"))));
         if (op == "touching") return boolean(c.touching(str(1), str(2)));
         if (op == "entity") return snapshot(c.world.find(str(1)));
+        if (op=="material3D") {
+            check(!drawing || lua_isnoneornil(L,3),"component writes are unavailable in draw");
+            auto& e=c.world.get(str(1));
+            check(e.mesh.has_value(),"material3D requires a mesh");
+            const std::string slot=str(2);
+            check(!slot.empty(),"missing material name");
+            auto& slots=e.mesh->materials;
+            auto it=slots.find(slot);
+            if (lua_isnoneornil(L,3))
+                return nullable(it==slots.end()?Json(nullptr):scene::snapshot(it->second));
+            if (lua_isboolean(L,3) && !lua_toboolean(L,3)) {
+                slots.erase(slot);
+                return 0;
+            }
+            auto s=it==slots.end()?Material3D{}:it->second;
+            scene::patch(s,json(3));
+            for (const auto* path:{&s.albedo,&s.orm,&s.normal,&s.emissionMap}) if (!path->empty()) {
+                validPath(*path,"assets/");
+                const auto ext=assetExtension(*path);
+                check(ext==".png" || ext==".jpg" || ext==".jpeg","expected a material image");
+            }
+            slots[slot]=s;
+            return result(scene::snapshot(s));
+        }
         if (op=="camera3D" || op=="environment" || op=="ocean" || op=="light3D") {
             const int arg=op=="light3D"?2:1;
             check(!drawing || lua_isnoneornil(L,arg),"component writes are unavailable in draw");
@@ -843,7 +868,7 @@ struct Script::Impl {
                               "screenToWorld", "array", "image", "rect", "text", "random", "set", "create",
                               "destroy", "reset", "scene", "post", "save", "load", "readJson", "play", "playOnce",
                               "actions", "move2D", "platformer", "clip", "follow2D", "sprite",
-                              "camera3D", "environment", "ocean", "light3D", "cameraRay", "raycast",
+                              "camera3D", "environment", "ocean", "light3D", "material3D", "cameraRay", "raycast",
                               "path3D", "along3D", "nearest3D", "look3D", "animate", "socket",
                               "sequence3D", "sample3D",
                               "trail", "emit", "freeze",

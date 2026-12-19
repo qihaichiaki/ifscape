@@ -1,5 +1,6 @@
 #include "model.hpp"
 #include "animation/document.hpp"
+#include "scene/components.hpp"
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
 #include <cstdlib>
@@ -42,6 +43,16 @@ const Texture* loadImage(Textures& bank,const cgltf_data& data,const cgltf_textu
 Material material(Textures& bank,const cgltf_data& data,const cgltf_material* src,const std::string& file) {
     Material out;
     if (!src) return out;
+    if (src->name) out.name=src->name;
+    if (src->extras.data) {
+        const auto extras=Json::parse(src->extras.data);
+        if (extras.contains("ifscape")) {
+            auto& s=out.surface;
+            scene::patch(s,extras.at("ifscape"));
+            expect(s.albedo.empty() && s.normal.empty() && s.orm.empty() && s.emissionMap.empty(),
+                   "use glTF texture slots for embedded materials");
+        }
+    }
     const auto& p=src->pbr_metallic_roughness;
     out.base=loadImage(bank,data,p.base_color_texture,file);
     out.metalRough=loadImage(bank,data,p.metallic_roughness_texture,file);

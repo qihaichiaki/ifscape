@@ -11,6 +11,7 @@ from urllib.parse import unquote
 
 from toolchain.projects.project import Problem, parse_object, read_object
 from toolchain.workspace.workspace import guard
+from .materials import problems
 
 
 def _metadata(file: Path) -> tuple[dict, int | None]:
@@ -89,11 +90,16 @@ def check_model(file: Path, assets: Path, issue):
             yield i, path, item
 
     # Check element types even for arrays whose detailed decoding belongs to cgltf.
-    for name in ("nodes", "textures", "materials", "animations"):
+    for name in ("nodes", "textures", "animations"):
         if not isinstance(data.get(name, []), list):
             issue("/" + name, "expected an array")
         elif not all(isinstance(item, dict) for item in data.get(name, [])):
             issue("/" + name, "expected object elements")
+    for _, path, item in objects("materials"):
+        extras = item.get("extras")
+        if isinstance(extras, dict) and "ifscape" in extras:
+            for key, message in problems(extras["ifscape"], embedded=True):
+                issue(path + "/extras/ifscape/" + key, message)
     accessors = set()
     for i, path, item in objects("accessors"):
         accessors.add(i)

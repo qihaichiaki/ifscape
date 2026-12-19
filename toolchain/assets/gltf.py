@@ -5,6 +5,7 @@ to one joint. Every clip contains explicit local quaternion/TRS channels.
 """
 
 from dataclasses import dataclass, field
+from .materials import problems
 import json
 from math import cos, radians, sin
 from struct import pack
@@ -127,6 +128,11 @@ class BinaryScene:
     def material(self, name, fields):
         pbr = {"roughnessFactor": fields["roughness"], "metallicFactor": fields.get("metallic", 0)}
         mat = {"name": name, "pbrMetallicRoughness": pbr}
+        if "ifscape" in fields:
+            settings = fields["ifscape"]
+            for key, error in problems(settings, embedded=True):
+                raise ValueError(f"{name}.ifscape.{key}: {error}")
+            mat["extras"] = {"ifscape": settings}
         if "factor" in fields:
             pbr["baseColorFactor"] = list(fields["factor"])
         if fields.get("doubleSided"):

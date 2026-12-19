@@ -9,11 +9,19 @@ namespace {
 bool usesSkyNoise(const Environment& env) {
     return env.clouds>0 || env.moon>0 || env.nebula>0 || env.aurora>0;
 }
-bool inFrustum(const Primitive& p,const Mat4& mvp) {
+const Material3D& settings(const Material& mat,const Mesh& mesh) {
+    if (!mesh.materials.empty()) {
+        auto it=mesh.materials.find(mat.name);
+        if (it==mesh.materials.end()) it=mesh.materials.find("*");
+        if (it!=mesh.materials.end()) return it->second;
+    }
+    return mat.surface;
+}
+bool inFrustum(const Primitive& p,const Mat4& mvp,const Vec3& margin,float gust) {
     const Mat4 rows=glm::transpose(mvp);
     for (int axis=0;axis<3;axis++) for (float side : {-1.f,1.f}) {
         const Vec4 plane=rows[3]+rows[axis]*side;
-        if (glm::dot(plane,Vec4(p.center,1)) < -p.radius*glm::length(Vec3(plane))) return false;
+        if (glm::dot(plane,Vec4(p.center,1)) < -p.radius*glm::length(Vec3(plane))-margin[axis]*gust) return false;
     }
     return true;
 }
@@ -40,11 +48,16 @@ void Stage::prepare(const World& world) {
         const auto& mesh=*e.mesh;
         for (const auto* file:{&mesh.model,&mesh.lodModel}) if (!file->empty()) {
             const auto& model=asset(*file);
+            if (file==&mesh.lodModel && model.clips.empty()) continue;
             for (const auto* clip:{&mesh.animation,&mesh.blendAnimation})
                 if (!clip->empty() && !model.clips.contains(*clip))
                     throw std::runtime_error(id+": unknown clip "+*clip+" in "+*file);
         }
         if (!mesh.texture.empty()) textures_.get(mesh.texture,true);
+        for (const auto& [name,s]:mesh.materials) {
+            for (const auto* path:{&s.albedo,&s.normal,&s.orm,&s.emissionMap})
+                if (!path->empty()) textures_.get(*path,true);
+        }
     }
 }
 void Stage::clearFrame() {
@@ -52,6 +65,8 @@ void Stage::clearFrame() {
     calls_=triangles_=visible_=batched_=culled_=reduced_=mirrorCalls_=0;
 }
 void Stage::gather(const Context& c) {
+    wind_=c.world.environment.wind;
+    time_=c.worldTime;
     for (const auto& [id,e] : c.world.entities()) {
         if (!e.mesh || !e.visible || e.mesh->color.a<=0) continue;
         const auto& mesh=*e.mesh;
@@ -63,16 +78,19 @@ void Stage::gather(const Context& c) {
         if (farModel) ++reduced_;
         const auto& model=asset(farModel?mesh.lodModel:mesh.model);
         const Pose* pose=&model.bindPose;
-        if (!mesh.animation.empty() || !mesh.blendAnimation.empty()) pose=&poses_.emplace_back(model.evaluate(mesh));
+        if ((!mesh.animation.empty() || !mesh.blendAnimation.empty()) && !(farModel && model.clips.empty()))
+            pose=&poses_.emplace_back(model.evaluate(mesh));
         const Texture* overrideTexture=mesh.texture.empty()?nullptr:&textures_.get(mesh.texture,true);
         for (const auto& p:model.geometry) {
             const bool skinned=p.skin>=0;
             const auto world=skinned?matrix:matrix*pose->matrices[p.node];
-            const auto* base=overrideTexture?overrideTexture:p.material.base;
+            const auto& s=settings(p.material,mesh);
+            const auto* base=!s.albedo.empty()?&textures_.get(s.albedo,true):
+                (overrideTexture?overrideTexture:p.material.base);
             const auto distance=glm::length(c.world.camera3d.eye-Vec3(world*Vec4(p.center,1)));
-            const bool transparent=p.material.blend || mesh.color.a<.999f;
+            const bool transparent=p.material.blend || mesh.color.a*s.color.a<.999f;
             const bool mirrored=glm::determinant(glm::mat3(world))<0;
-            items_.push_back({&p,&mesh,base,skinned?&pose->palettes[p.skin]:nullptr,world,distance,transparent,mirrored});
+            items_.push_back({&p,&mesh,&s,base,skinned?&pose->palettes[p.skin]:nullptr,world,distance,transparent,mirrored});
         }
     }
     std::stable_sort(items_.begin(),items_.end(),[](const Item& a,const Item& b) {
@@ -98,6 +116,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
     const bool picking=pass==Pass::Pick,shadow=pass==Pass::Shadow,mirror=pass==Pass::Reflection;
     program.use();
     program.set("viewProjection",vp); program.set("albedoMap",0);
+    program.set("wind",Vec3(wind_,float(time_)));
     glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LESS); glDepthMask(GL_TRUE); glDisable(GL_BLEND);
     glBindBufferBase(GL_UNIFORM_BUFFER,0,bones_.id());
     glBindBuffer(GL_UNIFORM_BUFFER,bones_.id());
@@ -107,10 +126,14 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         glDepthMask(GL_FALSE);
     }
     queue_.clear();
+    const auto rows=glm::transpose(vp);
+    Vec3 margin;
+    for (int axis=0;axis<3;++axis)
+        margin[axis]=(glm::length(Vec3(rows[3]))+glm::length(Vec3(rows[axis])))*glm::length(wind_)*1.25f;
     for (const auto& item:items_) {
         if (!picking && item.transparent!=(pass==Pass::Transparent)) continue;
         if (shadow && !item.mesh->castShadow) continue;
-        if (!item.palette && !inFrustum(*item.geometry,vp*item.transform)) continue;
+        if (!item.palette && !inFrustum(*item.geometry,vp*item.transform,margin,item.surface->sway)) continue;
         queue_.push_back(&item);
     }
     const std::vector<Mat4>* previous=nullptr;
@@ -119,11 +142,13 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         const auto& p=*item.geometry;
         const auto& m=*item.mesh;
         const auto& mat=p.material;
+        const auto& s=*item.surface;
         // Never batch across blend order, different skin palettes, or entity
         // IDs. A single geometry can carry distinct tints in one draw.
         const auto compatible=[&](const Item& other) {
             const auto& n=*other.mesh;
             return other.geometry==&p && other.base==item.base && other.mirrored==item.mirrored &&
+                (other.surface==&s || *other.surface==s) &&
                 n.doubleSided==m.doubleSided && (shadow ||
                 (n.metallic==m.metallic && n.roughness==m.roughness && n.emissive==m.emissive &&
                  n.unlit==m.unlit && n.receiveShadow==m.receiveShadow));
@@ -148,7 +173,11 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         }
         program.set("model",first.transform); program.set("tint",first.color);
         program.set("instanced",int(count>1)); program.set("skinned",int(item.palette!=nullptr));
-        program.set("factor",mat.factor); program.set("alphaCutoff",mat.cutoff);
+        program.set("factor",mat.factor*Vec4(radiance(Vec3(s.color)),s.color.a));
+        program.set("alphaCutoff",mat.cutoff);
+        const auto uv=s.uvOffset+Vec2(glm::fract(glm::dvec2(s.scroll)*time_));
+        program.set("mapping",Vec4(s.uvScale,uv));
+        program.set("sway",s.pin?-s.sway:s.sway);
         (item.base?*item.base:textures_.white()).bind(0);
 #ifdef IFSCAPE_DEV
         if (picking) {
@@ -158,13 +187,18 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
 #endif
         if (!shadow) {
             if (!mirror) visible_+=count;
-            (mat.metalRough?*mat.metalRough:textures_.white()).bind(1);
-            (mat.glow?*mat.glow:textures_.white()).bind(2);
-            (mat.normal?*mat.normal:textures_.white()).bind(4);
-            (mat.occlusion?*mat.occlusion:textures_.white()).bind(5);
-            program.set("material",Vec2(m.metallic<0?mat.metallic:m.metallic,m.roughness<0?mat.roughness:m.roughness));
-            program.set("maps",Vec2(mat.normal?mat.normalScale:0,mat.occlusion?mat.occlusionStrength:0));
-            program.set("emissive",mat.emissive);
+            const auto map=[&](const std::string& path,const Texture* fallback,int unit) {
+                (path.empty()?(fallback?*fallback:textures_.white()):textures_.get(path,true)).bind(unit);
+            };
+            map(s.orm,mat.metalRough,1); map(s.emissionMap,mat.glow,2);
+            map(s.normal,mat.normal,4); map(s.orm,mat.occlusion,5);
+            const float metallic=s.metallic<0?m.metallic:s.metallic, roughness=s.roughness<0?m.roughness:s.roughness;
+            program.set("material",Vec2(metallic<0?mat.metallic:metallic,roughness<0?mat.roughness:roughness));
+            const float normal=s.normalScale<0?(s.normal.empty()?mat.normalScale:1):s.normalScale;
+            const float ao=s.occlusion<0?(s.orm.empty()?mat.occlusionStrength:1):s.occlusion;
+            program.set("maps",Vec2(mat.normal || !s.normal.empty()?normal:0,mat.occlusion || !s.orm.empty()?ao:0));
+            program.set("emissive",mat.emissive+s.emission);
+            program.set("transmission",s.transmission);
             program.set("glow",m.emissive);
             program.set("unlit",int(m.unlit||mat.unlit));
             program.set("receiveShadow",int(m.receiveShadow));

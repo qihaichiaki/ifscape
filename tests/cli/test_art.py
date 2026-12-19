@@ -15,6 +15,18 @@ from toolchain.assets import Mesh, Rig, BinaryScene, SurfaceMesh, catmull_rom, c
 
 
 class ImportTests(unittest.TestCase):
+    def test_surface_metadata(self):
+        m = Mesh("sail")
+        m.mat = "linen"
+        m.box((0, 0, 0), (1, 2, .05), "f7dda9")
+        settings = dict(sway=.3, transmission=.6, pin=True, scroll=[0, -.15])
+        scene = BinaryScene(m, materials={"linen": {"roughness": .88, "ifscape": settings}})
+        self.assertEqual(scene.doc["materials"][0]["extras"]["ifscape"], settings)
+        for bad in ({"normal": "assets/map.png"}, {"transmission": 1.5}, {"pin": 1},
+                    {"uvScale": [1]}, {"sway": -1}, {"nonsense": 1}, {"color": "hello"}):
+            with self.subTest(settings=bad), self.assertRaisesRegex(ValueError, "linen.ifscape"):
+                BinaryScene(m, materials={"linen": {"roughness": .8, "ifscape": bad}})
+
     def test_route(self):
         line = Route([[0,1,1],[0,1,-2],[0,1,-3],[0,1,-80]])
         np.testing.assert_allclose(line.knots, [0,3,4,81])

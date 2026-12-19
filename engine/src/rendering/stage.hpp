@@ -24,6 +24,7 @@ private:
     struct Item {
         const Primitive* geometry;
         const Mesh* mesh;
+        const Material3D* surface;
         const Texture* base;
         const std::vector<Mat4>* palette;
         Mat4 transform;
@@ -48,6 +49,8 @@ private:
     std::vector<Instance> group_;
     std::deque<Pose> poses_;
     unsigned serial_{};
+    Vec2 wind_{};
+    double time_{};
     int calls_{}, triangles_{}, visible_{}, batched_{}, culled_{}, reduced_{}, mirrorCalls_{};
     Model& asset(const std::string& file);
     void gather(const Context& ctx);

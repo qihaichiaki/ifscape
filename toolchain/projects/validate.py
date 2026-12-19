@@ -8,6 +8,7 @@ import re
 import struct
 
 from toolchain.assets.models import check_model
+from toolchain.assets.materials import MAPS, problems as material_problems
 from toolchain.projects.project import Problem, Project, read_object
 from toolchain.inspection.replay import validate_replay
 from toolchain.workspace.workspace import policy
@@ -195,6 +196,16 @@ class Check:
                         numbers="metallic roughness emissive time speed blendWeight blendTime blendSpeed "
                                 "fadeSeconds lodDistance cullDistance", colors="color")
             self.ranges(where, mesh, nonnegative="fadeSeconds lodDistance cullDistance", unit="blendWeight")
+            for slot, settings in self.obj(where, mesh, "materials").items():
+                sub = where + "/materials/" + slot
+                if not slot:
+                    self.issue(sub, "missing material name")
+                for key, message in material_problems(settings):
+                    self.issue(sub + "/" + key, message)
+                if isinstance(settings, dict):
+                    for key in MAPS:
+                        if settings.get(key):
+                            self.reference(sub + "/" + key, settings[key])
             for key in ("animation", "blendAnimation", "lodModel"):
                 if key in mesh and not isinstance(mesh[key], str):
                     self.issue(where + "/" + key, "expected a string")
@@ -237,7 +248,7 @@ class Check:
             self.ranges("/ocean", ocean, positive="waveScale clarity", nonnegative="waveHeight foamWidth",
                         unit="reflection")
         env = self.obj("", data, "environment")
-        self.fields("/environment", env, vectors={"direction": 3}, colors="sky horizon ground sun ambient",
+        self.fields("/environment", env, vectors={"direction": 3, "wind": 2}, colors="sky horizon ground sun ambient",
                     numbers="intensity fogStart fogEnd shadowSize exposure bloom bloomThreshold vignette saturation "
                             "ambientOcclusion occlusionRadius clouds cloudScale cloudSpeed stars shafts haze sunSize "
                             "shadowSoftness moon nebula aurora",
