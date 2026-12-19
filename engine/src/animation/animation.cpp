@@ -33,14 +33,15 @@ Vec4 Track::sample(float time) const {
     return {q.x,q.y,q.z,q.w};
 }
 Pose Model::evaluate(const Mesh& mesh) const {
-    std::vector<Node> local=nodes;
-    if (!mesh.animation.empty()) {
-        const auto found=clips.find(mesh.animation);
-        if (found==clips.end()) throw std::runtime_error(mesh.model+": unknown animation "+mesh.animation);
+    const auto sample=[&](const std::string& name,float at,bool loop) {
+        std::vector<Node> local=nodes;
+        if (name.empty()) return local;
+        const auto found=clips.find(name);
+        if (found==clips.end()) throw std::runtime_error(mesh.model+": unknown animation "+name);
         const auto& clip=found->second;
-        float time=std::clamp(mesh.time,0.f,clip.duration);
-        if (mesh.loop && clip.duration>0) {
-            time=std::fmod(mesh.time,clip.duration);
+        float time=std::clamp(at,0.f,clip.duration);
+        if (loop && clip.duration>0) {
+            time=std::fmod(at,clip.duration);
             if (time<0) time+=clip.duration;
         }
         for (const Track& track:clip.tracks) {
@@ -51,6 +52,20 @@ Pose Model::evaluate(const Mesh& mesh) const {
             case Track::Scale: n.scale=Vec3(v); break;
             case Track::Rotation: n.rotation=quat(v); break;
             }
+        }
+        return local;
+    };
+    auto local=sample(mesh.animation,mesh.time,mesh.loop);
+    if (!mesh.blendAnimation.empty() && mesh.blendWeight>0) {
+        // Blend local TRS before traversing the hierarchy so distant joints
+        // follow a rotating parent along an arc rather than a straight line.
+        const auto target=sample(mesh.blendAnimation,mesh.blendTime,mesh.blendLoop);
+        const auto t=std::min(1.f,mesh.blendWeight);
+        for (size_t i=0;i<local.size();++i) {
+            auto& n=local[i];
+            n.translation=glm::mix(n.translation,target[i].translation,t);
+            n.scale=glm::mix(n.scale,target[i].scale,t);
+            n.rotation=glm::normalize(glm::slerp(n.rotation,target[i].rotation,t));
         }
     }
     Pose pose;

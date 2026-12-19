@@ -1,6 +1,6 @@
 #pragma once
 
-// Ifscape 0.4 · public game API. Optional 2D controls: <ifscape/platform2d.hpp>.
+// Ifscape 0.5 · public game API. Optional 2D controls: <ifscape/platform2d.hpp>.
 #include <glm/glm.hpp>
 #include <nlohmann/json.hpp>
 #include <cstdint>
@@ -20,7 +20,7 @@ using Vec4 = glm::vec4;
 using Mat4 = glm::mat4;
 using Color = Vec4; // sRGB, straight alpha, each channel 0..1
 inline constexpr float dt = 1.f / 60.f;
-inline constexpr const char* version = "0.4.0";
+inline constexpr const char* version = "0.5.0";
 
 Color hex(std::string_view rgb, float opacity = 1.f);
 struct Rect {
@@ -51,7 +51,23 @@ struct Mesh {
     Color color{1};
     float metallic = -1, roughness = -1, emissive = 0, time = 0, speed = 1;
     bool castShadow = true, receiveShadow = true, loop = true, unlit = false, doubleSided = false;
+    // Independently sampled target pose. A nonzero fade duration advances the
+    // weight automatically. With a zero duration the caller owns the weight.
+    std::string blendAnimation;
+    float blendTime = 0, blendSpeed = 1, blendWeight = 0, fadeSeconds = 0;
+    bool blendLoop = true;
+    // Optional lower-detail asset and world-space distance cuts. Zero disables a cut.
+    std::string lodModel;
+    float lodDistance = 0, cullDistance = 0;
     void play(std::string clip, bool repeat = true, float rate = 1);
+    void crossFade(std::string clip, float seconds, bool repeat = true, float rate = 1);
+    void advance(float seconds);
+};
+struct Light3D {
+    Color color{1};
+    // Inverse-square falloff with a smooth cutoff. Cone half-angle in degrees,
+    // zero for an omnidirectional light. A spot shines down local -Z.
+    float intensity = 10, range = 8, cone = 0, softness = .3f;
 };
 struct Body2D {
     std::string type = "static", shape = "box";
@@ -73,6 +89,7 @@ struct Entity : Transform {
     std::optional<Mesh> mesh;
     std::optional<Body2D> body2d;
     std::optional<Body3D> body3d;
+    std::optional<Light3D> light;
     uint64_t instance = 0; // assigned by World, read-only and not serialized
 };
 struct Camera2D {
@@ -91,6 +108,18 @@ struct Environment {
     Vec3 direction{-.5f,.85f,.45f};
     float intensity = 2.2f, fogStart = 28, fogEnd = 85, shadowSize = 34;
     bool shadows = true;
+    int shadowCascades = 1;
+    // Exposure in stops. Bloom threshold is measured in exposed linear light.
+    float exposure = 0, bloom = .10f, bloomThreshold = 1, vignette = .08f, saturation = 1;
+    float ambientOcclusion = .55f, occlusionRadius = .65f;
+    bool fxaa = true;
+    float clouds = 0, cloudScale = 1, cloudSpeed = 1, stars = 0, shafts = 0;
+    float haze = 0, sunSize = 1;
+};
+struct Ocean {
+    Color deep = hex("#0d526b"), shallow = hex("#22bfb9"), foam = hex("#dff9ff");
+    float height = 0, waveHeight = .24f, waveScale = 1, speed = 1;
+    float clarity = 5, foamWidth = 1.4f, reflection = 1;
 };
 
 class World {
@@ -99,6 +128,7 @@ public:
     Camera2D camera2d;
     Camera3D camera3d;
     Environment environment;
+    std::optional<Ocean> ocean;
     Vec2 gravity2d{0};
     Vec3 gravity3d{0,-9.81f,0};
     Json properties = Json::object(), prefabs = Json::object();
@@ -261,6 +291,7 @@ public:
     bool pixelArt = false;
     uint64_t frame = 0;
     double time = 0;
+    double worldTime = 0; // Pauses with frozen, drives water, clouds and wind.
     uint32_t seed = 1;
     bool frozen = false;
     std::vector<Contact> contacts;

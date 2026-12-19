@@ -188,6 +188,29 @@ void worldTests() {
     check(mesh.time==2,"continuing animation");
     mesh.play("idle",false);
     check(!mesh.loop && mesh.time==0,"switch animation");
+    mesh.crossFade("run",1,true,2);
+    mesh.advance(.25f);
+    check(mesh.time==.25f && mesh.blendWeight==.25f && mesh.blendTime==.5f,"independent clip clocks");
+    mesh.crossFade("idle",.5f,false,1);
+    check(mesh.time==.5f && mesh.blendTime==.25f && mesh.blendWeight==.75f,"reverse without snapping");
+    mesh.advance(.125f);
+    check(mesh.animation=="idle" && mesh.time==.375f && !mesh.loop && mesh.blendAnimation.empty(),
+          "promote incoming pose");
+    rejects([&]{ mesh.crossFade("invalid",-1); },"negative crossfade");
+    auto outdoor = Json::parse(R"({
+      "name":"coast","environment":{"shadowCascades":3,"bloom":0.23,"clouds":0.46,"haze":1.1},
+      "ocean":{"height":4.8,"foam":"#effafe","reflection":0.65},
+      "entities":[{"id":"pier","light":{"softness":0.5,"cone":38},
+        "mesh":{"model":"@cube","lodModel":"@sphere","lodDistance":19,"cullDistance":55}}]})");
+    const auto scene=World::fromJson(outdoor);
+    check(scene.ocean->height==4.8f && scene.environment.shadowCascades==3 &&
+          scene.get("pier").light->cone==38 && scene.get("pier").mesh->lodDistance==19 &&
+          World::fromJson(scene.toJson()).toJson()==scene.toJson(),"outdoor scene round trip");
+    for (auto path:{"/environment/shadowCascades","/ocean/reflection","/entities/0/mesh/cullDistance",
+                    "/entities/0/light/softness"}) {
+        auto bad=outdoor; bad[Json::json_pointer(path)]=4;
+        rejects([&]{ World::fromJson(bad); },path);
+    }
 }
 // 48 kHz mono PCM, four samples with alternating polarities.
 const Bytes sound = {'R','I','F','F',44,0,0,0,'W','A','V','E','f','m','t',' ',16,0,0,0,

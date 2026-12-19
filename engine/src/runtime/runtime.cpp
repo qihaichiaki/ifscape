@@ -30,7 +30,13 @@ Session::Bindings bindings(const Context& c) {
     Session::Bindings result;
     for (const auto& [id,e]:c.world.entities()) {
         if (e.sprite) result.insert({"image",e.sprite->texture,{},{}});
-        if (e.mesh) result.insert({"mesh",e.mesh->model,e.mesh->texture,e.mesh->animation});
+        if (e.mesh) {
+            const auto& m=*e.mesh;
+            for (const auto* model:{&m.model,&m.lodModel}) if (!model->empty()) {
+                result.insert({"mesh",*model,m.texture,m.animation});
+                if (!m.blendAnimation.empty()) result.insert({"mesh",*model,m.texture,m.blendAnimation});
+            }
+        }
     }
     for (const auto& p:c.particles) result.insert({"image",p.texture,{},{}});
     for (const auto& cmd:c.ui.commands()) {
@@ -317,6 +323,7 @@ Vec2 Runtime::pointer(Vec2 point) const {
 }
 void Runtime::animate() {
     auto& c=context();
+    c.worldTime+=FixedClock::period;
     for (const auto& [id,object] : c.world.entities()) {
         if ((!object.sprite || object.sprite->fps<=0) && !object.mesh) continue;
         auto& e=c.world.get(id);
@@ -327,7 +334,7 @@ void Runtime::animate() {
             s.time=s.loop ? std::fmod(s.time,duration) : std::min(s.time,duration);
             s.frame=std::min(s.frames-1,int(s.time*s.fps));
         }
-        if (e.mesh) e.mesh->time+=dt*e.mesh->speed;
+        if (e.mesh) e.mesh->advance(dt);
     }
     for (auto& p : c.particles) {
         p.age+=dt; p.velocity+=p.acceleration*dt; p.position+=p.velocity*dt; p.rotation+=p.spin*dt;
@@ -484,6 +491,7 @@ Json Runtime::inspect() const {
     }
     j["version"]=version; j["scene"]=live_->scene;
     j["frame"]=c.frame; j["time"]=c.time; j["paused"]=paused_; j["frozen"]=c.frozen;
+    j["worldTime"]=c.worldTime;
     j["seed"]=c.seed; j["config"]=c.config; j["state"]=c.state; j["particles"]=c.particles.size();
     j["generation"]=generation_; j["running"]=active();
     auto& contacts=j["contacts"]=Json::array();

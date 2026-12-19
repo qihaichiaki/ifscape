@@ -97,6 +97,16 @@ class Check:
         self.issue(path + "/" + key, "expected an object")
         return {}
 
+    def ranges(self, path, obj, *, positive="", nonnegative="", unit=""):
+        for names, valid, expected in (
+            (positive, lambda v: v > 0, "positive"),
+            (nonnegative, lambda v: v >= 0, "nonnegative"),
+            (unit, lambda v: 0 <= v <= 1, "in [0, 1]"),
+        ):
+            for key in names.split():
+                if number(obj.get(key)) and not valid(obj[key]):
+                    self.issue(path + "/" + key, "expected a number " + expected)
+
     def manifest(self):
         game = self.project.game
         if not isinstance(game.get("title"), str) or not game["title"].strip():
@@ -172,12 +182,32 @@ class Check:
             self.issue(path + "/sprite/size", "sprite size must be positive")
         if number(sprite.get("fps")) and sprite["fps"] < 0:
             self.issue(path + "/sprite/fps", "fps cannot be negative")
+        if "light" in obj:
+            light = self.obj(path, obj, "light")
+            self.fields(path + "/light", light, numbers="intensity range cone softness", colors="color")
+            self.ranges(path + "/light", light, nonnegative="intensity", positive="range", unit="softness")
+            if number(light.get("cone")) and not 0 <= light["cone"] < 90:
+                self.issue(path + "/light/cone", "expected 0 for a point light or a half-angle below 90 degrees")
         if "mesh" in obj:
             mesh = self.obj(path, obj, "mesh")
-            self.fields(path + "/mesh", mesh, flags="castShadow receiveShadow loop unlit doubleSided",
-                        numbers="metallic roughness emissive time speed", colors="color")
-            if mesh.get("model") not in ("@cube", "@sphere"):
-                self.reference(path + "/mesh/model", mesh.get("model"))
+            where = path + "/mesh"
+            self.fields(where, mesh, flags="castShadow receiveShadow loop unlit doubleSided blendLoop",
+                        numbers="metallic roughness emissive time speed blendWeight blendTime blendSpeed "
+                                "fadeSeconds lodDistance cullDistance", colors="color")
+            self.ranges(where, mesh, nonnegative="fadeSeconds lodDistance cullDistance", unit="blendWeight")
+            for key in ("animation", "blendAnimation", "lodModel"):
+                if key in mesh and not isinstance(mesh[key], str):
+                    self.issue(where + "/" + key, "expected a string")
+            if not mesh.get("blendAnimation") and (mesh.get("fadeSeconds") or mesh.get("blendWeight")):
+                self.issue(where + "/blendAnimation", "expected a target clip for blending")
+            for key in ("model", "lodModel"):
+                if key == "lodModel" and not mesh.get(key):
+                    continue
+                if mesh.get(key) not in ("@cube", "@sphere"):
+                    self.reference(where + "/" + key, mesh.get(key))
+            lod, cull = mesh.get("lodDistance", 0), mesh.get("cullDistance", 0)
+            if number(lod) and number(cull) and (bool(mesh.get("lodModel")) != (lod > 0) or 0 < cull <= lod):
+                self.issue(where, "pair lodModel with a positive lodDistance below any cullDistance")
             if mesh.get("texture") != "" and "texture" in mesh:
                 self.reference(path + "/mesh/texture", mesh["texture"])
 
@@ -200,9 +230,25 @@ class Check:
             x, y, z = up
             if math.hypot(b*z-c*y, c*x-a*z, a*y-b*x) <= 1e-6:
                 self.issue("/camera3d", "view direction and up vector must span a plane")
+        if "ocean" in data:
+            ocean = self.obj("", data, "ocean")
+            self.fields("/ocean", ocean, colors="deep shallow foam",
+                        numbers="height waveHeight waveScale speed clarity foamWidth reflection")
+            self.ranges("/ocean", ocean, positive="waveScale clarity", nonnegative="waveHeight foamWidth",
+                        unit="reflection")
         env = self.obj("", data, "environment")
         self.fields("/environment", env, vectors={"direction": 3}, colors="sky horizon ground sun ambient",
-                    numbers="intensity fogStart fogEnd shadowSize", flags="shadows")
+                    numbers="intensity fogStart fogEnd shadowSize exposure bloom bloomThreshold vignette saturation "
+                            "ambientOcclusion occlusionRadius clouds cloudScale cloudSpeed stars shafts haze sunSize",
+                    flags="shadows fxaa")
+        self.ranges("/environment", env, positive="occlusionRadius cloudScale sunSize",
+                    nonnegative="intensity bloom bloomThreshold saturation stars shafts haze",
+                    unit="vignette ambientOcclusion clouds")
+        count = env.get("shadowCascades", 1)
+        if type(count) is not int or count not in (1, 2, 3):
+            self.issue("/environment/shadowCascades", "expected an integer from 1 to 3")
+        if number(env.get("exposure")) and not -12 <= env["exposure"] <= 12:
+            self.issue("/environment/exposure", "expected -12 to 12 stops")
         start, end = env.get("fogStart", 28), env.get("fogEnd", 85)
         if (number(start) and number(end) and end <= start
                 or vector(env.get("direction"), 3) and math.hypot(*env["direction"]) <= 1e-6

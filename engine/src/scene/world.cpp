@@ -58,6 +58,17 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("metallic",v.metallic); a("roughness",v.roughness); a("emissive",v.emissive);
         a("time",v.time); a("speed",v.speed); a("castShadow",v.castShadow);
         a("receiveShadow",v.receiveShadow); a("loop",v.loop); a("unlit",v.unlit); a("doubleSided",v.doubleSided);
+        if (std::is_same_v<Archive,Reader> || !v.blendAnimation.empty()) {
+            a("blendAnimation",v.blendAnimation); a("blendTime",v.blendTime);
+            a("blendWeight",v.blendWeight); a("blendSpeed",v.blendSpeed);
+            a("blendLoop",v.blendLoop); a("fadeSeconds",v.fadeSeconds);
+        }
+        if (std::is_same_v<Archive,Reader> || !v.lodModel.empty() || v.cullDistance>0) {
+            a("lodModel",v.lodModel); a("lodDistance",v.lodDistance); a("cullDistance",v.cullDistance);
+        }
+    } else if constexpr (std::is_same_v<Type,Light3D>) {
+        a("color",v.color); a("intensity",v.intensity); a("range",v.range);
+        a("cone",v.cone); a("softness",v.softness);
     } else if constexpr (std::is_same_v<Type,Body2D> || std::is_same_v<Type,Body3D>) {
         a("type",v.type); a("shape",v.shape); a("size",v.size); a("offset",v.offset);
         a("velocity",v.velocity); a("restitution",v.restitution); a("friction",v.friction);
@@ -73,6 +84,15 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("sky",v.sky); a("horizon",v.horizon); a("ground",v.ground); a("sun",v.sun);
         a("ambient",v.ambient); a("direction",v.direction); a("intensity",v.intensity);
         a("fogStart",v.fogStart); a("fogEnd",v.fogEnd); a("shadowSize",v.shadowSize); a("shadows",v.shadows);
+        a("shadowCascades",v.shadowCascades); a("exposure",v.exposure); a("bloom",v.bloom);
+        a("bloomThreshold",v.bloomThreshold); a("vignette",v.vignette); a("saturation",v.saturation);
+        a("ambientOcclusion",v.ambientOcclusion); a("occlusionRadius",v.occlusionRadius); a("fxaa",v.fxaa);
+        a("clouds",v.clouds); a("cloudScale",v.cloudScale); a("cloudSpeed",v.cloudSpeed);
+        a("stars",v.stars); a("shafts",v.shafts); a("haze",v.haze); a("sunSize",v.sunSize);
+    } else if constexpr (std::is_same_v<Type,Ocean>) {
+        a("deep",v.deep); a("shallow",v.shallow); a("foam",v.foam); a("height",v.height);
+        a("waveHeight",v.waveHeight); a("waveScale",v.waveScale); a("speed",v.speed);
+        a("clarity",v.clarity); a("foamWidth",v.foamWidth); a("reflection",v.reflection);
     } else if constexpr (std::is_same_v<Type,Entity>) {
         a("id",v.id); a("parent",v.parent); a("position",v.position); a("rotation",v.rotation);
         a("scale",v.scale); a("visible",v.visible); a("properties",v.properties);
@@ -98,6 +118,7 @@ void loadEntity(Entity& entity, const Json& source) {
     fields(Reader{source},entity);
     read(source,"sprite",entity.sprite); read(source,"mesh",entity.mesh);
     read(source,"body2d",entity.body2d); read(source,"body3d",entity.body3d);
+    read(source,"light",entity.light);
 }
 Json expand(const Json& templates, const Json& source) {
     if (!source.contains("prefab")) return source;
@@ -161,6 +182,40 @@ Mat4 Camera3D::matrix(float aspect) const {
 void Mesh::play(std::string clip, bool repeat, float rate) {
     if (animation != clip) time = 0;
     animation = std::move(clip); loop = repeat; speed = rate;
+    blendAnimation.clear(); blendWeight=fadeSeconds=blendTime=0;
+}
+void Mesh::crossFade(std::string clip,float seconds,bool repeat,float rate) {
+    require(std::isfinite(seconds) && seconds>=0 && std::isfinite(rate),"invalid animation transition");
+    if (seconds==0 || clip.empty()) { play(std::move(clip),repeat,rate); return; }
+    if (clip==blendAnimation) {
+        blendLoop=repeat; blendSpeed=rate; fadeSeconds=seconds;
+        return;
+    }
+    if (clip==animation) {
+        if (blendAnimation.empty()) { loop=repeat; speed=rate; return; }
+        // Reversing an in-progress transition must not pop to a different pose.
+        std::swap(animation,blendAnimation); std::swap(loop,blendLoop);
+        std::swap(time,blendTime); std::swap(speed,blendSpeed);
+        blendWeight=1-blendWeight;
+    } else {
+        if (blendWeight>=.5f && !blendAnimation.empty()) {
+            animation=std::move(blendAnimation); time=blendTime; speed=blendSpeed; loop=blendLoop;
+        }
+        blendAnimation=std::move(clip); blendTime=blendWeight=0;
+    }
+    blendLoop=repeat; blendSpeed=rate; fadeSeconds=seconds;
+}
+void Mesh::advance(float seconds) {
+    time+=seconds*speed;
+    if (blendAnimation.empty()) return;
+    blendTime+=seconds*blendSpeed;
+    if (fadeSeconds<=0) return;
+    blendWeight+=seconds/fadeSeconds;
+    if (blendWeight>=1.f-1e-6f) {
+        time=blendTime; speed=blendSpeed; loop=blendLoop;
+        animation=std::move(blendAnimation); blendAnimation.clear();
+        blendTime=blendWeight=fadeSeconds=0;
+    }
 }
 Entity& World::get(const std::string& id) {
     if (auto* e = find(id)) return *e;
@@ -222,11 +277,33 @@ void World::validate() const {
             glm::length(glm::cross(c.target-c.eye,c.up))>1e-6f,"invalid camera3d projection or view");
     require(environment.shadowSize>0 && glm::length(environment.direction)>1e-6f &&
             environment.fogEnd>environment.fogStart,"invalid shadow size, sun direction or fog range");
+    const auto& env=environment;
+    require(env.shadowCascades>=1 && env.shadowCascades<=3,"shadowCascades must be 1..3");
+    require(env.exposure>=-12 && env.exposure<=12 && env.bloom>=0 && env.bloomThreshold>=0 &&
+            env.vignette>=0 && env.vignette<=1 && env.saturation>=0 &&
+            env.ambientOcclusion>=0 && env.ambientOcclusion<=1 && env.occlusionRadius>0,
+            "invalid exposure, bloom, vignette, saturation or ambient occlusion");
+    require(env.clouds>=0 && env.clouds<=1 && env.cloudScale>0 && env.stars>=0 && env.shafts>=0 &&
+            env.haze>=0 && env.sunSize>0 && env.intensity>=0,"invalid atmosphere or sunlight");
+    if (ocean) require(ocean->waveHeight>=0 && ocean->waveScale>0 && ocean->clarity>0 && ocean->foamWidth>=0 &&
+                       ocean->reflection>=0 && ocean->reflection<=1,"invalid ocean surface parameters");
     for (const auto& [id,e] : objects_) {
         require(id==e.id && !id.empty(),"invalid entity id: " + id);
         require(e.properties.is_object(),id + ": properties must be an object");
         if (!e.parent.empty()) matrix(id);
-        if (e.mesh) require(!e.mesh->model.empty(),id + ": mesh has no model");
+        if (e.mesh) {
+            const auto& m=*e.mesh;
+            require(!m.model.empty(),id + ": mesh has no model");
+            require(m.blendWeight>=0 && m.blendWeight<=1 && m.fadeSeconds>=0 &&
+                    (!m.blendAnimation.empty() || (m.blendWeight==0 && m.fadeSeconds==0)),id+": invalid clip blend");
+            require(m.cullDistance>=0 && m.lodDistance>=0 && (m.lodModel.empty()==(m.lodDistance==0)) &&
+                    (m.cullDistance==0 || m.cullDistance>m.lodDistance),id+": invalid mesh LOD distances");
+        }
+        if (e.light) {
+            const auto& l=*e.light;
+            require(l.range>0 && l.intensity>=0 && l.cone>=0 && l.cone<90 &&
+                    l.softness>=0 && l.softness<=1,id+": invalid local light");
+        }
         if (e.sprite) {
             const auto& s = *e.sprite;
             require(s.flash>=0 && s.flash<=1,id + ": sprite flash must be in [0,1]");
@@ -241,6 +318,7 @@ World World::fromJson(const Json& description) {
     fields(Reader{description},w);
     read(description,"camera2d",w.camera2d); read(description,"camera3d",w.camera3d);
     read(description,"environment",w.environment);
+    read(description,"ocean",w.ocean);
     const auto& entities = description.at("entities");
     require(entities.is_array(),"scene entities must be an array");
     for (const auto& source : entities) {
@@ -254,11 +332,13 @@ World World::fromJson(const Json& description) {
 Json World::toJson() const {
     Json j = write(*this);
     j["camera2d"] = write(camera2d); j["camera3d"] = write(camera3d); j["environment"] = write(environment);
+    if (ocean) j["ocean"]=write(*ocean);
     auto& entities = j["entities"] = Json::array();
     for (const auto& [id,e] : objects_) {
         auto object = write(e);
         if (e.sprite) object["sprite"] = write(*e.sprite);
         if (e.mesh) object["mesh"] = write(*e.mesh);
+        if (e.light) object["light"] = write(*e.light);
         if (e.body2d) object["body2d"] = write(*e.body2d);
         if (e.body3d) object["body3d"] = write(*e.body3d);
         entities.push_back(std::move(object));
