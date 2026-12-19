@@ -2,8 +2,10 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 import hashlib
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -14,28 +16,80 @@ import zipfile
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from scripts.bootstrap import DOWNLOADS, ROOT, SDK, SDK_SHA256, SDK_VERSION, WIN64, digest, install_web
+from scripts.bootstrap import (
+    BASE,
+    DOWNLOADS,
+    ROOT,
+    SDK,
+    SDK_SHA256,
+    SDK_URL,
+    SDK_VERSION,
+    WIN64,
+    digest,
+    install_archive,
+    install_web,
+)
 from toolchain.paths import DEPENDENCIES, TOOLS
 from toolchain.projects.project import scratch_dir
+from toolchain.workspace.locations import linked, protect_generated
 
 WHEELS = DEPENDENCIES / "wheels-cp314-win_amd64"
 LOCK = json.loads((ROOT / "scripts/wheels-cp314-win_amd64.json").read_text(encoding="utf-8"))
 
 
 def inputs():
-    paths = {DOWNLOADS / f"emsdk-{SDK_VERSION}.zip": SDK_SHA256}
-    for name, (_, _, checksum) in WIN64.items():
-        paths[SDK / "downloads" / name] = checksum
-    for name, checksum in LOCK.items():
-        paths[WHEELS / name] = checksum
-    # The DevKit archive format is independent of the local installation layout.
-    return {(".deps/" + p.relative_to(DEPENDENCIES).as_posix() if p.is_relative_to(DEPENDENCIES)
-             else ".tools/" + p.relative_to(TOOLS).as_posix()): value for p, value in paths.items()}
+    return {
+        f"sdk/emsdk-{SDK_VERSION}.zip": SDK_SHA256,
+        **{f"sdk/{name}": checksum for name, (_, _, checksum) in WIN64.items()},
+        **{f"wheels/{name}": checksum for name, checksum in LOCK.items()},
+    }
 
 
 def cache_path(name):
-    prefix, _, suffix = name.partition("/")
-    return {".deps": DEPENDENCIES, ".tools": TOOLS}[prefix] / suffix
+    # Only names from the source lock are used as paths.
+    folder, filename = name.split("/")
+    if folder == "wheels":
+        return WHEELS / filename
+    return (DOWNLOADS if filename.startswith("emsdk-") else SDK / "downloads") / filename
+
+
+def prepare(archive: Path):
+    """Build directly from the locked upstream inputs, without a pre-existing SDK or wheel cache."""
+    compatible()
+    protect_generated(archive)
+    if archive.exists() or archive.is_symlink():
+        raise FileExistsError(f"Choose a new file: {archive}")
+    with tempfile.TemporaryDirectory(dir=scratch_dir(), prefix="kit-source-") as tmp:
+        root = Path(tmp)
+        requirements = root / "wheels.txt"
+        pins = []
+        for name, checksum in LOCK.items():
+            package, version, *_ = name.split("-")
+            pins.append(f"{package}=={version} --hash=sha256:{checksum}")
+        requirements.write_text("\n".join(pins) + "\n", encoding="ascii")
+        subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "pip",
+                "--isolated",
+                "download",
+                "--disable-pip-version-check",
+                "--no-cache-dir",
+                "--no-deps",
+                "--only-binary=:all:",
+                "--require-hashes",
+                "-r",
+                requirements,
+                "--dest",
+                root / "wheels",
+            ],
+            check=True,
+        )
+        install_archive(SDK_URL, root / "sdk" / f"emsdk-{SDK_VERSION}.zip", SDK_SHA256)
+        for name, (path, size, sha) in WIN64.items():
+            install_archive(BASE + path, root / "sdk" / name, sha, size, cache=root)
+        pack(archive, root)
 
 
 def compatible():
@@ -45,53 +99,76 @@ def compatible():
                            "For another Python version use scripts/bootstrap.py --python --web.")
 
 
-def pack(archive):
+def notices():
+    files = [ROOT / "docs/development/devkit.md", *sorted((ROOT / "licenses").glob("*"))]
+    return {item.relative_to(ROOT).as_posix(): item for item in files if item.is_file()}
+
+
+def pack(archive, local=None):
     compatible()
     files = inputs()
     for name, expected in files.items():
-        source = cache_path(name)
+        source = local / name if local else cache_path(name)
         if not source.is_file() or digest(source) != expected:
             raise RuntimeError(f"Missing or changed {name}. See docs/development/devkit.md to prepare the original files.")
+    protect_generated(archive)
     archive.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_STORED) as z:
         for name in sorted(files):
             info = zipfile.ZipInfo(name, (2026, 1, 1, 0, 0, 0))
-            with cache_path(name).open("rb") as source, z.open(info, "w") as target:
+            source_path = local / name if local else cache_path(name)
+            with source_path.open("rb") as source, z.open(info, "w") as target:
                 shutil.copyfileobj(source, target, 1 << 20)
-        for item in [ROOT / "docs/development/devkit.md", *sorted((ROOT / "licenses").glob("*"))]:
-            z.writestr(zipfile.ZipInfo(item.relative_to(ROOT).as_posix()), item.read_bytes())
+        for name, item in notices().items():
+            z.writestr(zipfile.ZipInfo(name), item.read_bytes())
 
 
-def verify(archive, install):
+def install_path(name):
+    target = cache_path(name)
+    if not target.is_relative_to(ROOT) or target.resolve() != target or linked(target):
+        raise ValueError(f"Redirected project cache at {name}")
+    protect_generated(target)
+    return target
+
+
+def verify(archive, install=False):
     files = inputs()
     if install:
         compatible()
-    # The list and all expected hashes come from the source checkout. Do not
-    # derive an output path or execute an installer named by untrusted metadata.
-    with zipfile.ZipFile(archive) as z, tempfile.TemporaryDirectory(dir=scratch_dir(), prefix="kit-") as staging:
+    # Only install needs a scratch directory. A preflight can use a read-only checkout.
+    staging = tempfile.TemporaryDirectory(dir=scratch_dir(), prefix="kit-") if install else nullcontext()
+    with zipfile.ZipFile(archive) as z, staging as folder:
         names = z.namelist()
-        if len(set(names)) != len(names) or not files.keys() <= set(names):
-            raise ValueError("Missing or repeated offline kit entries")
+        notes = notices()
+        if len(set(names)) != len(names) or set(names) != files.keys() | notes.keys():
+            raise ValueError("Missing, extra or repeated offline kit entries")
+        for name, path in notes.items():
+            if z.getinfo(name).file_size != path.stat().st_size or z.read(name) != path.read_bytes():
+                raise ValueError(f"Changed DevKit notice: {name}")
+        pending = {}
         for name, expected in files.items():
-            h = hashlib.sha256()
-            target = cache_path(name)
-            if not target.resolve().is_relative_to(ROOT):
-                raise ValueError(f"Cache would escape the project at {name}")
-            candidate = Path(staging) / target.name
-            with z.open(name) as stream, candidate.open("xb") as output:
-                for data in iter(lambda: stream.read(1 << 20), b""):
-                    output.write(data)
-                    h.update(data)
-            if h.hexdigest() != expected:
+            with z.open(name) as stream:
+                if not install:
+                    actual = hashlib.file_digest(stream, "sha256").hexdigest()
+                else:
+                    # Stage every locked entry before touching any destination.
+                    candidate = Path(folder) / name
+                    candidate.parent.mkdir(exist_ok=True)
+                    with candidate.open("xb") as output:
+                        shutil.copyfileobj(stream, output, 1 << 20)
+                    actual = digest(candidate)
+                    target = install_path(name)
+                    if not target.exists():
+                        pending[name] = candidate
+                    elif not target.is_file() or digest(target) != expected:
+                        raise FileExistsError(f"{name} differs from the verified cache. Use a clean checkout.")
+            if actual != expected:
                 raise ValueError(f"Wrong SHA-256 for {name}")
-            if install and target.exists() and digest(target) != expected:
-                raise FileExistsError(f"{name} differs from the verified cache. Use a clean checkout.")
-        if install:
-            for name in files:
-                target = cache_path(name)
-                if not target.exists():
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    shutil.copyfile(Path(staging) / target.name, target)
+        for name, candidate in pending.items():
+            target = install_path(name)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with candidate.open("rb") as source, target.open("xb") as out:
+                shutil.copyfileobj(source, out, 1 << 20)
     return len(files)
 
 
@@ -104,10 +181,17 @@ def restore():
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["pack", "check", "install"])
+    parser.add_argument("action", choices=["prepare", "pack", "check", "install"])
     parser.add_argument("archive", type=Path)
+    parser.add_argument("--direct", action="store_true", help="connect directly to upstream during prepare")
     args = parser.parse_args()
-    if args.action == "pack":
+    if args.direct and args.action != "prepare":
+        parser.error("--direct applies only to prepare")
+    if args.action == "prepare":
+        if args.direct:
+            os.environ["NO_PROXY"] = "storage.googleapis.com,codeload.github.com,pypi.org,files.pythonhosted.org"
+        prepare(args.archive)
+    elif args.action == "pack":
         pack(args.archive)
     checked = verify(args.archive, args.action == "install")
     if args.action == "install":

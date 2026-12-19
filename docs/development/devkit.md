@@ -19,25 +19,29 @@ python scripts/devkit.py check $kit
 if ($LASTEXITCODE) { throw "DevKit check failed" }
 python scripts/devkit.py install $kit
 if ($LASTEXITCODE) { throw "DevKit installation failed" }
-python ifscape.py build tide --tests --json
-python ifscape.py test vale -p web --json
+python ifscape.py build templates/2d --tests --json
+python ifscape.py test templates/3d -p web --json
 ```
 
-`check` 按源码内的固定 SHA-256 校验四份 SDK 相关归档与六个 wheel。`install` 在校验全部成功后填充 `.local/dependencies/` 和 `.local/tools/`，使用 pip 的 `--no-index --no-deps --target` 参数和 emsdk 的本地缓存。ZIP 内的 `.deps/` 与 `.tools/` 是归档路径，安装器会把它们映射到[本机目录](../manual/locations.md)。只在这份源码中使用 SDK 和 Python 包，无需改系统 PATH。已存在的缓存若与预期不同会停止。建议用新解压的源码目录，避免混合旧包。
+`check` 按源码内的固定 SHA-256 校验四份 SDK 相关归档与六个 wheel。`install` 在校验全部成功后填充 `.local/dependencies/` 和 `.local/tools/`，使用 pip 的 `--no-index --no-deps --target` 参数和 emsdk 的本地缓存。ZIP 中的 `sdk/` 和 `wheels/` 按源码锁定的文件名安装到[本机目录](../manual/locations.md)。只在这份源码中使用 SDK 和 Python 包，无需改系统 PATH。已存在的缓存若与预期不同会停止。建议用新解压的源码目录，避免混合旧包。
 
 其他 Python 版本可尝试通过 `python scripts/bootstrap.py --python --web` 在线安装。若已有兼容 SDK，可在当前终端将 `IFSCAPE_EMSDK` 指向其根目录。普通增量构建无需重新安装。
 
 ## 重新制作依赖包
 
-在新解压的源码目录中联网取得原始文件，用下面的 `$kit` 指定新的输出位置。以下流程保留上游分发文件的字节和内附声明，制作新 ZIP 时会拒绝覆盖已有文件。下载以固定版本和校验值为准。
+在当前源码根目录运行以下命令。标准 CPython 3.14 x64 和 pip 即可准备依赖 ZIP，无需安装若境或准备以前的发行物。把 `$kit` 换成新的输出文件，保留它供同一锁定版本重复使用。请为下载、校验和离线恢复预留足够的临时空间。
 
 ```powershell
-$kit = "D:/Kits/Ifscape-DevKit-4.0.16-win64-py314.zip"
-python scripts/bootstrap.py --web
-python -m pip download --only-binary ":all:" --dest .local/dependencies/wheels-cp314-win_amd64 -r scripts/requirements.txt greenlet==3.5.6 pyee==13.0.1 typing_extensions==4.16.0
-python scripts/devkit.py pack $kit
-python scripts/devkit.py check $kit
+$kit = Join-Path $PWD '.local/dependencies/Ifscape-DevKit-4.0.16-win64-py314.zip'
+python -B scripts/devkit.py prepare "$kit"
+if ($LASTEXITCODE) { throw 'DevKit download failed' }
+python -B scripts/devkit.py check "$kit"
+if ($LASTEXITCODE) { throw 'DevKit check failed' }
 ```
+
+`prepare` 在临时目录从上游取得四份 SDK 归档，并由 pip 按固定版本和 SHA-256 取得六个 wheel。校验后新建 ZIP，再逐项复核。不会激活 SDK，也不会修改系统环境。网络允许直连且本机代理不可用时，可在 `prepare` 后加 `--direct`，仅对本次准备的上游连接生效。
+
+已有完整的当前缓存时，可以在源码根目录运行 `python -B scripts/devkit.py pack "$kit"`。离线安装后即可按此方式从本机重建。只有已安装的 Python 模块、没有原始 wheel 时请用 `prepare`。离线验证和制作 Windows 工作包还需要前述编译工具和浏览器。
 
 ## 依赖来源
 
@@ -49,4 +53,4 @@ python scripts/devkit.py check $kit
 
 完整 Source 已带 `apps/studio/` 和 `scripts/Studio.cmd`。在只需 CLI 的新安装中可以不解出这两项。保留 `scripts/Play-Web.cmd` 即可用脚本预览已解压的 Web 游戏。构建、回放、打包 Windows 与 Web 游戏都可独立运行。已有正式游戏无须安装 SDK、Python、Node.js 或 Studio。
 
-为纯 CLI 安装加回工作台时，先核对[同版交付校验值](release.md)。将同版的 `Ifscape-v<版本>-Studio.zip` 解压到含 `ifscape.py` 的配套引擎根目录，得到 `Studio.cmd`、`Studio.json` 和 `apps/studio/`。请使用没有旧组件的新目录，避免覆盖自行修改过的文件。运行 `python -B apps/studio/build.py` 校验前端清单，或用 `--out` 指定尚不存在的 ZIP 重建。运行 `python ifscape.py studio open skyway` 打开工作台。桌面浏览器需支持 WebGL 2。首次编译使用已安装的 Emscripten 工具。前端资源均随包提供，运行时没有外部模块下载。
+为纯 CLI 安装加回工作台时，先核对[同版交付校验值](release.md)。将同版的 `Ifscape-v<版本>-Studio.zip` 解压到含 `ifscape.py` 的配套引擎根目录，得到 `Studio.cmd`、`Studio.json` 和 `apps/studio/`。请使用没有旧组件的新目录，避免覆盖自行修改过的文件。运行 `python -B apps/studio/build.py` 校验前端清单，或用 `--out` 指定尚不存在的 ZIP 重建。运行 `python ifscape.py studio open` 打开工作台。桌面浏览器需支持 WebGL 2。首次编译使用已安装的 Emscripten 工具。前端资源均随包提供，运行时没有外部模块下载。

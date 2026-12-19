@@ -29,6 +29,7 @@ WIN64={
                                     "e3cc92b6b55604fd9c2017a7659cd5ecc234e9522f9bfccb1454130c6189e309")
 }
 DOWNLOADS=DEPENDENCIES / "downloads"
+SDK_URL = "https://codeload.github.com/emscripten-core/emsdk/zip/refs/tags/" + SDK_VERSION
 
 
 def digest(path:Path):
@@ -39,7 +40,7 @@ def digest(path:Path):
     return h.hexdigest()
 
 
-def install_archive(url, destination:Path, sha256, size=None):
+def install_archive(url, destination: Path, sha256, size=None, *, cache=DOWNLOADS):
     if destination.exists() and digest(destination)==sha256:
         return
     print("Fetching",destination.name,flush=True)
@@ -50,7 +51,7 @@ def install_archive(url, destination:Path, sha256, size=None):
             shutil.copyfileobj(src,dst)
     else:
         # Cache validated byte ranges to resume slow links without starting over.
-        folder=DOWNLOADS/"ranges"/sha256
+        folder = cache / "ranges" / sha256
         folder.mkdir(parents=True,exist_ok=True)
         stride=2*1024*1024
         def fetch(start):
@@ -86,8 +87,7 @@ def install_archive(url, destination:Path, sha256, size=None):
 
 def install_web():
     archive=DOWNLOADS/f"emsdk-{SDK_VERSION}.zip"
-    install_archive("https://codeload.github.com/emscripten-core/emsdk/zip/refs/tags/"+SDK_VERSION,
-                    archive,SDK_SHA256)
+    install_archive(SDK_URL, archive, SDK_SHA256)
     if not (SDK/"emsdk.py").exists():
         with zipfile.ZipFile(archive) as z:
             z.extractall(SDK.parent)
