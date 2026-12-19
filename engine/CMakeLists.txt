@@ -32,6 +32,7 @@ add_library(ifscape_core STATIC
   src/animation/document.cpp
   src/animation/sequence2d.cpp
   src/assets/assets.cpp
+  src/audio/acoustics.cpp
   src/audio/audio.cpp
   src/audio/clips.cpp
   src/core/hash.cpp

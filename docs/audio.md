@@ -39,6 +39,9 @@ if c.pressed("E") then c.spatial("assets/bell.wav", 10, 3, -8, .6, 18) end
 | Lua 调用与缺省值 | C++ 对应方法 |
 | --- | --- |
 | `c.prepareAudio(file)` | `c.audio.prepare(file)` |
+| `c.bus(name, gain, .06)` | `c.audio.bus(bus, gain, rampSeconds)` |
+| `c.reverb(settings, .18)` | `c.audio.reverb(room, rampSeconds)` |
+| `c.soundOcclusion(x, y, z, .28, "", 65535)` | `c.soundOcclusion(position, radius, ignore, mask)` |
 | `c.play(file, 1, 0, 1)` | `c.audio.play(file, gain, pan, rate)` |
 | `c.playOnce(group, file, 1, 0, 1)` | `c.playOnce(group, file, gain, pan, rate)`，每组每步最多一次 |
 | `c.spatial(file, x, y, z, 1, 18, 1)` | `c.audio.spatialFromCamera(file, position, c.world.camera3d, gain, range, rate)` |
@@ -49,7 +52,63 @@ if c.pressed("E") then c.spatial("assets/bell.wav", 10, 3, -8, .6, 18) end
 | `c.stopMusic(0)` | `c.audio.stopMusic(fadeSeconds)` |
 | `c.volume(gain)` | `c.audio.volume(gain)` |
 
-槽位为 0 至 15，与 32 个短音声部及独立音乐轨分开。声音增益和总音量的范围为 0 至 1。声像从 −1 到 +1，仅衰减另一声道。倍率 0.25 至 4 同时改变音高和速度。渐变时间为 0 至 60 秒。从镜头计算声像时，右方由视线与上方向的叉积确定，音量在正的 `range` 半径内平滑降至零。持续声源的位置和镜头需要随动作重新提交。空间声音采用双声道平衡和距离衰减，前后同距离的音源没有耳廓或遮挡模拟。
+槽位为 0 至 15，与 32 个短音声部及独立音乐轨分开。声音增益和总音量的范围为 0 至 1。声像从 −1 到 +1，仅衰减另一声道。倍率 0.25 至 4 同时改变音高和速度。渐变时间为 0 至 60 秒。从镜头计算声像时，右方由视线与上方向的叉积确定，音量在正的 `range` 半径内平滑降至零。持续声源的位置和镜头需要随动作重新提交。空间声音采用双声道平衡和距离衰减，不模拟耳廓。
+
+## 区分音乐、对白、音效和界面
+
+`play`、`playOnce`、`spatial`、`loop`、`spatialLoop`、`music` 及对应的 C++ 方法在表中参数之后还接受一份混音设置。Lua 用 `{bus="dialogue", send=.3, occlusion=.25}`，C++ 用 `ifscape::AudioMix{ifscape::AudioBus::Dialogue, .3f, .25f}`。省略时，`music` 使用音乐总线，其他声源走音效总线。初始总线增益均为 1，混响发送与遮挡均为零。
+
+| Lua 总线 | C++ 枚举 | 推荐内容 |
+| --- | --- | --- |
+| `"effects"` | `AudioBus::Effects` | 脚步、环境和机关 |
+| `"music"` | `AudioBus::Music` | `music` 以及用 `loop` 同步的音乐声部 |
+| `"dialogue"` | `AudioBus::Dialogue` | 对白、旁白和重要声音提示 |
+| `"ui"` | `AudioBus::UI` | 菜单反馈和界面提示 |
+
+例如，在角色开口时压低背景音乐，话音落下后平缓恢复。只在对应状态变化时调用总线推子。
+
+```lua
+c.bus("music", .35, .12)
+c.play("assets/line.ogg", .8, 0, 1, {bus="dialogue", send=.17})
+-- 对白结束后
+c.bus("music", 1, .55)
+```
+
+## 走过门廊时听见墙后的机械声
+
+每个会话有一个共享的立体声混响器。进入大厅时调用 `c.reverb({gain=.76, decay=3.2, hfRatio=.42, preDelay=.019}, .28)`。接近机关时在 `afterPhysics` 更新它的空间位置，并让物理系统每 6 步采样一次遮挡。
+
+```lua
+local x, y, z = 2, 3, -8
+local s = c.state
+if s.wall == nil or c.frame % 6 == 0 then
+    s.wall = c.soundOcclusion(x, y, z, .28, "pendulum", 1)
+end
+c.spatialLoop(3, "assets/clock.ogg", x, y, z, .52, 35, 1, .11,
+              {send=.43, occlusion=s.wall})
+```
+
+`soundOcclusion` 从镜头位置向声源中心和两侧发射三条射线，中心占一半权重。半径为零时只取中心。传感器、`ignore` 指定的实体和 `mask` 未选中的碰撞层不参与。示例用第 1 层表示建筑。若未划分碰撞层可省略 `mask`。持续声源复用槽位并平滑过渡。短声只需在触发时取一次样。镜头和声源之间的实体厚度、材质、绕射路径不会自动改变结果。
+
+声音先经自身的增益和左右平衡，再按 `send` 将一份信号送往房间。直达声按 `occlusion` 从原声过渡到经 1,100 Hz 低通、增益 .38 的声音。两条路径都受该总线推子控制，所以遮挡只会压暗直达声，关小总线则同时减少后续送入房间的能量。已激发的尾音自然衰减。总音量同时控制干湿两路。
+
+```cpp
+using namespace ifscape;
+c.audio.reverb({.gain=.61f, .decay=1.4f, .hfRatio=.77f, .preDelay=.005f}, .3f);
+c.audio.loop(0, "assets/strings.ogg", .48f, 0, 1, .3f, {AudioBus::Music});
+c.audio.play("assets/gear.wav", .5f, .4f, 1, {AudioBus::Effects, .35f, .5f});
+```
+
+| 声场起点 | `gain` 返回增益 | `decay` 低频衰减 60 dB 的秒数 | `hfRatio` 高频衰减时间比例 | `preDelay` 扩散前等待秒数 |
+| --- | --- | --- | --- | --- |
+| 范围 | 0–1 | 0.2–6 | 0.1–1 | 0–0.12 |
+| 沉钟厅 | .76 | 3.2 | .42 | .019 |
+| 机芯塔 | .61 | 1.4 | .77 | .005 |
+| 天台 | .29 | .58 | .50 | .021 |
+
+返回增益默认为零，其他参数默认取沉钟厅一行。初次反射还包含约 15.48 ms 的最短延迟线。`send` 取 0 至 1，可从脚步 .45、衣物 .22、钟声 .25 开始试听。已经带有室内混响的录音宜降低发送量。`c.reverb({gain=0}, .3)` 在 .3 秒内淡出整个房间。将总线或总音量设为零不会冻结播放位置。游戏暂停时可主动压低音乐和音效总线，保留界面音。若要让房间也静音，应一并淡出返回。
+
+Windows 实时和离线混音使用同一组四级全通扩散与八路反馈延迟网络。Web 和 Studio 复用相同结构，优先在 [AudioWorklet](https://developer.mozilla.org/en-US/docs/Web/API/AudioWorkletNode) 中运行。非安全源或浏览器策略限制工作线程时，会用同一模型的有限时长冲激响应进行卷积。建议在场景开始时指定房间，便于浏览器提前准备。场景内可连续调整发送量与返回增益。改变衰减或预延迟会让卷积模式重建响应，宜在切换空间时调用。
 
 ## 找到问题发生的那一步
 
@@ -62,3 +121,5 @@ Windows 离线混音每步推进 800 个立体声采样帧。`audioMix` 中的 `
 Windows 和 Web 的定时回放及 Studio 的跳转都会累积变速段中的进度。Windows 使用分数采样滤波，Web 播放交给 Web Audio。检查事件与起始位置可以跨端对照，设备时钟、采样率和滤波差异仍会影响最终波形。浏览器的定时监测读到的是间歇采样的峰值。
 
 `prepare` 事件也会在无设备回放中记录。它没有声音，Studio 回看不会把预热当作播放。`final.audio` 中 `pagedClips`、`decodedBytes` 和 `decoderBytes` 可以帮助估算常驻内存。`pageFaults` 记录解码失败后输出静音的页数，正常应为 0。Web 还可检查 `bufferBytes`、`idleBufferBytes`、`pendingBufferBytes` 和 `preparedClips`。这些统计反映真实播放环境，自动化跨端比对请使用 `audioEvents` 和 `pace.audioStart` 的 48 kHz 逻辑游标。
+
+启用混音设置后，`final.audio.buses` 给出各路的目标增益，`final.audio.reverb` 给出房间设置。Windows 的 `peak` 与 Web 静音监测的 `sampledPeak` 分别表示逐采样和间歇测量的总线、混响返回峰值，均在总音量之前。`reverb.backend` 在 Web 上可区分 `loading`、`worklet`、`convolution` 和 `off`。回放跳转会恢复控制事件、当前渐变进度和声部位置。快速跳过的区间没有实际混音，滤波记忆和此前的混响尾音不会跨跳转恢复。需要精确判断尾音时请从声源触发前开始连续回放或从头离线混音。

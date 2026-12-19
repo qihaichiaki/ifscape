@@ -73,7 +73,11 @@ if(IFSCAPE_PROJECT)
     add_custom_command(TARGET ifscape_player POST_BUILD
       BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/bin/game.wasm"
       COMMAND "${CMAKE_COMMAND}" -E true)
-    target_link_options(ifscape_player PRIVATE "-sFORCE_FILESYSTEM=1")
+    # Keep the worklet's self-contained source intact through link-time JS
+    # minification. The same module is served to Studio for audio review.
+    set(acoustics "${CMAKE_CURRENT_SOURCE_DIR}/engine/web/acoustics.js")
+    set_property(TARGET ifscape_player APPEND PROPERTY LINK_DEPENDS "${acoustics}")
+    target_link_options(ifscape_player PRIVATE "-sFORCE_FILESYSTEM=1" "--extern-pre-js" "${acoustics}")
     if(IFSCAPE_RELEASE)
       target_link_options(ifscape_player PRIVATE "-sMODULARIZE=1" "-sEXPORT_ES6=1" "-sEXPORT_NAME=createPlayer")
     else()

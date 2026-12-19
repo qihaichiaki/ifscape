@@ -301,13 +301,31 @@ void Context::ribbon(std::string id,Vec3 base,Vec3 tip,Color low,Color high,floa
     appendStrip(*this,std::move(id),{tip,high,glm::length(tip-base),life,glow,0,base,low});
 }
 void Context::post(std::string type,Json data) { events.push_back({std::move(type),std::move(data)}); }
-bool Context::playOnce(std::string group,const std::string& file,float volume,float pan,float rate) {
+bool Context::playOnce(std::string group,const std::string& file,float volume,float pan,float rate,AudioMix mix) {
     if (group.empty() || group.size()>256)
         throw std::invalid_argument("playOnce needs a group of 1..256 bytes");
     if (playedThisStep_.contains(group)) return false;
-    audio.play(file,volume,pan,rate);
+    audio.play(file,volume,pan,rate,mix);
     playedThisStep_.insert(std::move(group));
     return true;
+}
+float Context::soundOcclusion(Vec3 source,float radius,const std::string& ignore,uint16_t mask) const {
+    const auto& camera=world.camera3d;
+    const Vec3 path=source-camera.eye;
+    const float distance=glm::length(path);
+    if (!std::isfinite(distance) || !(radius>=0 && std::isfinite(radius)))
+        throw std::invalid_argument("sound occlusion expects finite positions and a nonnegative radius");
+    if (distance<=.002f || !mask || !session_) return 0;
+    const auto blocked=[&](Vec3 direction) {
+        return bool(raycast(camera.eye,direction,glm::length(direction)-.001f,ignore,mask));
+    };
+    const bool centre=blocked(path);
+    if (!radius) return centre ? 1.f : 0.f;
+    Vec3 side=glm::cross(path,camera.up);
+    if (!(glm::length(side)>1e-6f))
+        side=glm::cross(path,std::abs(path.x)<.8f*distance ? Vec3(1,0,0) : Vec3(0,0,1));
+    side=glm::normalize(side)*std::min(radius,distance*.5f);
+    return (2*int(centre)+int(blocked(path+side))+int(blocked(path-side)))*.25f;
 }
 void Context::region(std::string id,Rect bounds,int layer) {
     if (id.empty() || id.size()>256 || !(bounds.w>0 && bounds.h>0) ||

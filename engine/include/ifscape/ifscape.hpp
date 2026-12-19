@@ -370,11 +370,28 @@ struct ScreenRegion {
     int order{};
 };
 
+enum class AudioBus { Effects, Music, Dialogue, UI };
+struct AudioMix {
+    AudioBus bus = AudioBus::Effects;
+    float send = 0;      // Post-fader send to the shared room, 0..1.
+    float occlusion = 0; // 0..1, softens and darkens the direct path.
+    bool operator==(const AudioMix&) const = default;
+};
+struct Reverb {
+    float gain = 0;         // Wet return, 0..1. Zero disables processing.
+    float decay = 3.2f;     // Low-frequency decay to -60 dB, 0.2..6 s.
+    float hfRatio = .42f;   // High-frequency fraction of decay, 0.1..1.
+    float preDelay = .019f; // Seconds before diffusion, 0..0.12.
+    bool operator==(const Reverb&) const = default;
+};
+
 class Audio {
 public:
     virtual ~Audio() = default;
     // Request a clip before a transition. Does not create a playing voice.
     virtual void prepare(const std::string& /*file*/) {}
+    virtual void bus(AudioBus, float /*gain*/, float /*rampSeconds*/ = .06f) {}
+    virtual void reverb(Reverb, float /*rampSeconds*/ = .18f) {}
     // Stereo balance in [-1,1]. Attenuates the opposite channel linearly
     // without mixing channels. Mono sources are copied to both channels.
     virtual void play(const std::string& file, float volume = 1, float pan = 0) = 0;
@@ -383,22 +400,33 @@ public:
     virtual void play(const std::string& file, float volume, float pan, float /*playbackRate*/) {
         play(file,volume,pan);
     }
+    virtual void play(const std::string& file, float volume, float pan, float rate, AudioMix) {
+        play(file,volume,pan,rate);
+    }
     virtual void spatial(const std::string& file, Vec3 source, Vec3 listener,
                          float volume = 1, float range = 18) = 0;
     void spatialFromCamera(const std::string& file, Vec3 source, const Camera3D& listener,
-                           float gain = 1, float range = 18, float rate = 1);
+                           float gain = 1, float range = 18, float rate = 1, AudioMix mix = {});
     // Updating an active slot with the same file preserves playback position.
     static constexpr unsigned maxLoops = 16;
     virtual void loop(unsigned slot, const std::string& file, float gain = 1, float pan = 0,
                       float rate = 1, float rampSeconds = .04f) = 0;
+    virtual void loop(unsigned slot, const std::string& file, float gain, float pan,
+                      float rate, float rampSeconds, AudioMix) {
+        loop(slot,file,gain,pan,rate,rampSeconds);
+    }
     virtual void stopLoop(unsigned slot, float fadeSeconds = .12f) = 0;
     void loopFromCamera(unsigned slot, const std::string& file, Vec3 source, const Camera3D& listener,
-                        float gain = 1, float range = 18, float rate = 1, float rampSeconds = .04f);
+                        float gain = 1, float range = 18, float rate = 1, float rampSeconds = .04f,
+                        AudioMix mix = {});
     virtual void music(const std::string& file, float volume = .5f, bool loop = true) = 0;
     virtual void stopMusic() = 0;
     // Existing custom audio backends may fall back to an immediate change.
     virtual void music(const std::string& file, float volume, bool loop, float /*fadeSeconds*/) {
         music(file,volume,loop);
+    }
+    virtual void music(const std::string& file, float volume, bool loop, float fadeSeconds, AudioMix) {
+        music(file,volume,loop,fadeSeconds);
     }
     virtual void stopMusic(float /*fadeSeconds*/) { stopMusic(); }
     virtual void volume(float master) = 0;
@@ -447,7 +475,11 @@ public:
     // Only the first request in each named group plays during a simulation
     // step, including afterPhysics. Ordinary audio.play is independent.
     bool playOnce(std::string group, const std::string& file, float volume = 1,
-                  float pan = 0, float playbackRate = 1);
+                  float pan = 0, float playbackRate = 1, AudioMix mix = {});
+    // Sample solid geometry between the camera and an emitter. A zero radius
+    // uses just the centre ray. Call at a chosen rate and ramp the result.
+    float soundOcclusion(Vec3 source, float radius = .28f, const std::string& ignore = {},
+                         uint16_t mask = 0xffff) const;
     // Optional player-view feedback bounds for objects drawn by game code.
     // Submit from start/update/afterPhysics. Regions last one simulation tick.
     void region(std::string id, Rect screenBounds, int layer = 0);

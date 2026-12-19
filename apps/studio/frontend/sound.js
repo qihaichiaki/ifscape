@@ -2,10 +2,10 @@ import {fileUrl} from './ui.js';
 
 // Match the engine's two-channel balance. Browser decoding preserves a
 // mono source, so upmix it before splitting into discrete left and right.
-function balance(ctx,volume,output,pan){
+function balance(ctx,volume,pan){
   volume.channelCount=2;
   volume.channelCountMode='explicit';
-  if(!pan){volume.connect(output);return [];}
+  if(!pan)return [];
   const side=pan>0?0:1,split=ctx.createChannelSplitter(2);
   const trim=ctx.createGain(),merge=ctx.createChannelMerger(2);
   trim.gain.value=1-Math.min(1,Math.abs(pan));
@@ -13,7 +13,6 @@ function balance(ctx,volume,output,pan){
   split.connect(trim,side);
   trim.connect(merge,0,side);
   split.connect(merge,1-side,1-side);
-  merge.connect(output);
   return [split,trim,merge];
 }
 
@@ -35,6 +34,7 @@ export class Monitor {
   nodes=new Set();
   loops=new Map();
   tails=new Map();
+  faders=new Map();
   constructor(app){this.app=app;}
   unlock(){
     try{
@@ -96,6 +96,7 @@ export class Monitor {
   }
   warm(p,events){
     if(!this.ctx)return;
+    if(events.some(e=>e.kind==='reverb'&&e.gain))this.acoustics(p)?.prime(this.ctx);
     const paths=new Set(events.filter(e=>e.file&&e.kind!=='prepare'&&e.tick<=120).map(e=>e.file));
     for(const path of [...paths].slice(0,8))this.read(p.media+fileUrl(path));
   }
@@ -107,6 +108,7 @@ export class Monitor {
     if(!this.nodes.delete(voice))return;
     try{voice.node?.stop();}catch{}
     voice.node?.disconnect();voice.volume?.disconnect();
+    voice.route?.close();
     for(const node of voice.balance||[])node.disconnect();
     if(this.song===voice)this.song=null;
     const slot=voice.cue.slot;
@@ -116,7 +118,30 @@ export class Monitor {
   }
   reset(){
     for(const v of this.nodes)this.end(v);
+    this.graph?.close();
+    this.graph=null;
+    this.faders.clear();
     if(this.output)this.output.gain.value=1;
+  }
+  // Use the mounted player's graph, including for a candidate from another
+  // build. Older players have no bus controls and can still be reviewed dry.
+  acoustics(p){
+    return p.frame?.contentWindow?.IfscapeAcoustics??globalThis.IfscapeAcoustics;
+  }
+  connect(node,voice,bus,send=0,occlusion=0){
+    if(this.graph)voice.route=this.graph.route(node,bus,send,occlusion);
+    else node.connect(this.output);
+  }
+  fader(e){
+    if(!this.graph)return;
+    const key=e.bus||'reverb',old=this.faders.get(key);
+    const level=(v,t)=>v.from+(v.to-v.from)*(v.span?Math.min(1,(t-v.tick)/v.span):1);
+    const from=old?level(old,e.tick):(e.bus?1:0);
+    const f={tick:e.tick,from,to:e.gain,span:e.fade*60};
+    this.faders.set(key,f);
+    const start=level(f,this.tick),fade=Math.max(0,e.fade-(this.tick-e.tick)/60)/this.speed;
+    if(e.bus)this.graph.bus(e.bus,e.gain,fade,start);
+    else this.graph.room({...e,fade},start);
   }
   silence(){
     this.reset();this.current=null;
@@ -155,6 +180,8 @@ export class Monitor {
     if(!v.node)return;
     const at=this.ctx.currentTime,until=at+state.remaining/this.speed;
     const params=[v.left.gain,v.right.gain,v.node.playbackRate];
+    v.route?.update(v.bus,state.values[3],state.values[4],0);
+    v.route?.update(v.bus,v.to[3],v.to[4],state.remaining/this.speed);
     params.forEach((param,i)=>{
       const factor=i===2?this.speed:1;
       param.cancelScheduledValues(at);
@@ -166,11 +193,12 @@ export class Monitor {
   loopCue(p,e){
     const slot=e.slot,old=this.loops.get(slot),tail=this.tails.get(slot);
     const span=Math.round((e.fade||0)*48000),rate=e.rate??1,pan=e.pan??0,gain=e.gain??0;
-    const to=[gain*(1-Math.max(pan,0)),gain*(1+Math.min(pan,0)),rate];
+    const to=[gain*(1-Math.max(pan,0)),gain*(1+Math.min(pan,0)),rate,e.send??0,e.occlusion??0];
     if(old){
       const {offset,values}=loopState(old,e.tick);
       Object.assign(old,{step:e.tick,phase:offset,from:values,span});
       if(e.kind==='loop'&&e.file===old.cue.file){
+        old.bus=e.bus??'effects';
         old.to=to;
         this.loopRamp(old);
         return;
@@ -183,12 +211,12 @@ export class Monitor {
         this.loops.delete(slot);
         this.tails.set(slot,old);
         old.tail=true;
-        old.to=[0,0,old.from[2]];
+        old.to=[0,0,...old.from.slice(2)];
         this.loopRamp(old);
       }
     }
     if(e.kind==='stopLoop')return;
-    const v={cue:e,step:e.tick,phase:0,from:[0,0,rate],to,span};
+    const v={cue:e,step:e.tick,phase:0,from:[0,0,...to.slice(2)],to,span,bus:e.bus??'effects'};
     this.loops.set(slot,v);
     this.nodes.add(v);
     this.readVoice(p,v).then(buffer=>{
@@ -203,7 +231,8 @@ export class Monitor {
       node.connect(volume).connect(split);
       split.connect(left,0);split.connect(right,1);
       left.connect(merge,0,0);right.connect(merge,0,1);
-      merge.connect(this.output);v.balance=[split,merge,left,right];
+      this.connect(merge,v,v.bus,v.from[3],v.from[4]);
+      v.balance=[split,merge,left,right];
       node.onended=()=>this.end(v);
       v.offset=loopState(v,this.tick).offset;
       node.start(0,v.offset%buffer.duration);
@@ -213,6 +242,11 @@ export class Monitor {
   cue(p,e){
     if(e.kind==='prepare')return;
     if(e.kind==='reset'){this.reset();return;}
+    if(!this.graph){
+      const Graph=this.acoustics(p);
+      if(Graph)this.graph=new Graph(this.ctx,this.output);
+    }
+    if(e.kind==='bus'||e.kind==='reverb'){this.fader(e);return;}
     if(e.kind==='volume'){this.output.gain.value=e.gain;return;}
     if(e.kind==='loop'||e.kind==='stopLoop'){this.loopCue(p,e);return;}
     if(e.kind==='music'||e.kind==='stopMusic'){
@@ -248,7 +282,9 @@ export class Monitor {
       const volume=voice.volume=this.ctx.createGain();
       volume.gain.value=e.gain??1;
       node.connect(volume);
-      voice.balance=balance(this.ctx,volume,this.output,e.pan||0);
+      voice.balance=balance(this.ctx,volume,e.pan||0);
+      this.connect(voice.balance.at(-1)||volume,voice,e.bus??(e.kind==='music'?'music':'effects'),
+                   e.send,e.occlusion);
       node.onended=()=>this.end(voice);
       node.start(0,offset%buffer.duration);
       if(e.kind==='music')this.ramp(voice);

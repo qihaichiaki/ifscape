@@ -659,6 +659,40 @@ struct Script::Impl {
     }
 
     std::string audioFile(int i) { return resource(i,"assets/",{".wav",".ogg"}); }
+    static AudioBus audioBus(View name) {
+        if (name=="effects") return AudioBus::Effects;
+        if (name=="music") return AudioBus::Music;
+        if (name=="dialogue") return AudioBus::Dialogue;
+        if (name=="ui") return AudioBus::UI;
+        throw std::invalid_argument("expected effects, music, dialogue or ui for the audio bus");
+    }
+    AudioMix audioMix(int i,AudioBus fallback=AudioBus::Effects) {
+        AudioMix mix{fallback};
+        if (!lua_isnoneornil(L,i)) {
+            const auto opts=json(i);
+            check(opts.is_object(),"expected an audio mix table");
+            for (const auto& [k,v]:opts.items()) {
+                if (k=="bus") mix.bus=audioBus(v.get<std::string>());
+                else if (k=="send") mix.send=v.get<float>();
+                else if (k=="occlusion") mix.occlusion=v.get<float>();
+                else throw std::invalid_argument("unknown audio mix field: "+k);
+            }
+        }
+        return mix;
+    }
+    Reverb room(int i) {
+        Reverb r;
+        const auto opts=json(i);
+        check(opts.is_object(),"expected a reverb table");
+        for (const auto& [k,v]:opts.items()) {
+            if (k=="gain") r.gain=v.get<float>();
+            else if (k=="decay") r.decay=v.get<float>();
+            else if (k=="hfRatio") r.hfRatio=v.get<float>();
+            else if (k=="preDelay") r.preDelay=v.get<float>();
+            else throw std::invalid_argument("unknown reverb field: "+k);
+        }
+        return r;
+    }
     Rect rect(int i) { return {scalar(i), scalar(i+1), scalar(i+2), scalar(i+3)}; }
     int boolean(bool value) { lua_pushboolean(L, value); return 1; }
     int result(const Json& value) { pushJson(value); return 1; }
@@ -753,6 +787,11 @@ struct Script::Impl {
             return result({{"height",s.height},{"verticalSpeed",s.verticalSpeed},{"normal",vector(s.normal)}});
         }
         if (op=="cameraRay") return result(script3d::ray(c,{scalar(1),scalar(2)}));
+        if (op=="soundOcclusion") {
+            const int mask=lua_isnoneornil(L,6)?65535:integer(6);
+            check(mask>=0 && mask<=65535,"expected a 16-bit collision mask");
+            return result(c.soundOcclusion({scalar(1),scalar(2),scalar(3)},scalar(4,.28f),str(5,""),uint16_t(mask)));
+        }
         if (op=="raycast") {
             const int mask=lua_isnoneornil(L,5)?65535:integer(5);
             check(mask>=0 && mask<=65535,"expected a 16-bit collision mask");
@@ -936,18 +975,22 @@ struct Script::Impl {
         }
         else if (op == "readJson") return result(c.readJson(resource(1, "assets/", {".json"})));
         else if (op == "prepareAudio") c.audio.prepare(audioFile(1));
-        else if (op == "play") c.audio.play(audioFile(1),scalar(2,1),scalar(3,0),scalar(4,1));
+        else if (op == "bus") c.audio.bus(audioBus(str(1)),scalar(2),scalar(3,.06f));
+        else if (op == "reverb") c.audio.reverb(room(1),scalar(2,.18f));
+        else if (op == "play") c.audio.play(audioFile(1),scalar(2,1),scalar(3,0),scalar(4,1),audioMix(5));
         else if (op == "playOnce") return result(c.playOnce(str(1),audioFile(2),
-                                                           scalar(3,1),scalar(4,0),scalar(5,1)));
+                                                           scalar(3,1),scalar(4,0),scalar(5,1),audioMix(6)));
         else if (op == "spatial") c.audio.spatialFromCamera(audioFile(1),
-            {scalar(2),scalar(3),scalar(4)},c.world.camera3d,scalar(5,1),scalar(6,18),scalar(7,1));
+            {scalar(2),scalar(3),scalar(4)},c.world.camera3d,scalar(5,1),scalar(6,18),scalar(7,1),audioMix(8));
         else if (op == "spatialLoop") c.audio.loopFromCamera(unsigned(integer(1)),audioFile(2),
-            {scalar(3),scalar(4),scalar(5)},c.world.camera3d,scalar(6,1),scalar(7,18),scalar(8,1),scalar(9,.04f));
+            {scalar(3),scalar(4),scalar(5)},c.world.camera3d,scalar(6,1),scalar(7,18),scalar(8,1),scalar(9,.04f),
+            audioMix(10));
         else if (op == "loop") c.audio.loop(unsigned(integer(1)),audioFile(2),
-            scalar(3,1),scalar(4,0),scalar(5,1),scalar(6,.04f));
+            scalar(3,1),scalar(4,0),scalar(5,1),scalar(6,.04f),audioMix(7));
         else if (op == "stopLoop") c.audio.stopLoop(unsigned(integer(1)),scalar(2,.12f));
         else if (op == "volume") c.audio.volume(scalar(1));
-        else if (op == "music") c.audio.music(audioFile(1),scalar(2,.5f),flag(3,true),scalar(4,0));
+        else if (op == "music") c.audio.music(audioFile(1),scalar(2,.5f),flag(3,true),scalar(4,0),
+                                              audioMix(5,AudioBus::Music));
         else if (op == "stopMusic") c.audio.stopMusic(scalar(1,0));
         else if (op == "log") c.log(str(1));
         else if (op == "warn") c.warn(str(1));
@@ -985,7 +1028,8 @@ struct Script::Impl {
                   "navLink3D",     "navSteer3D",    "navReset3D",   "sequence3D",   "sample3D",   "waterAt",
                   "trail",         "ribbon",        "emit",         "freeze",       "region",     "glow", "light2D",
                   "music",         "stopMusic",     "spatial",      "loop",         "stopLoop",   "volume",
-                  "spatialLoop",   "prepareAudio",  "log",          "warn"}) {
+                  "spatialLoop",   "prepareAudio",  "bus",          "reverb",       "soundOcclusion",
+                  "log",           "warn"}) {
                 lua_pushstring(L, name);
                 lua_pushcclosure(L, guarded<&Impl::api>, 1);
                 lua_setfield(L, -2, name);

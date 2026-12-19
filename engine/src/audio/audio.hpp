@@ -1,5 +1,6 @@
 #pragma once
 #include "assets/assets.hpp"
+#include "acoustics.hpp"
 #include <array>
 #include <mutex>
 
@@ -17,18 +18,26 @@ public:
     Sound& operator=(const Sound&) = delete;
     void preload(const std::string& file);
     void prepare(const std::string& file) override;
+    void bus(AudioBus bus,float gain,float rampSeconds=.06f) override;
+    void reverb(Reverb room,float rampSeconds=.18f) override;
 #ifdef __EMSCRIPTEN__
     void pumpPreparation();
 #endif
     void play(const std::string& file,float volume=1,float pan=0) override { play(file,volume,pan,1); }
-    void play(const std::string& file,float volume,float pan,float playbackRate) override;
+    void play(const std::string& file,float volume,float pan,float speed) override { play(file,volume,pan,speed,{}); }
+    void play(const std::string& file,float volume,float pan,float speed,AudioMix mix) override;
     void spatial(const std::string& file,Vec3 source,Vec3 listener,float volume=1,float range=18) override;
     void loop(unsigned slot,const std::string& file,float gain=1,float pan=0,
-              float speed=1,float rampSeconds=.04f) override;
+              float speed=1,float rampSeconds=.04f) override { loop(slot,file,gain,pan,speed,rampSeconds,{}); }
+    void loop(unsigned slot,const std::string& file,float gain,float pan,
+              float speed,float rampSeconds,AudioMix mix) override;
     void stopLoop(unsigned slot,float fadeSeconds=.12f) override;
     void music(const std::string& file,float volume=.5f,bool loop=true) override { music(file,volume,loop,0); }
     void stopMusic() override { stopMusic(0); }
-    void music(const std::string& file,float volume,bool loop,float fadeSeconds) override;
+    void music(const std::string& file,float volume,bool loop,float fadeSeconds) override {
+        music(file,volume,loop,fadeSeconds,{AudioBus::Music});
+    }
+    void music(const std::string& file,float volume,bool loop,float fadeSeconds,AudioMix mix) override;
     void stopMusic(float fadeSeconds) override;
     void volume(float master) override;
     bool activate(bool silentMonitor=false,Output prepared={});
@@ -108,6 +117,7 @@ private:
         float envelopeStart{1};
         uint32_t duration{}, elapsed{};
         bool outgoing{};
+        audio::Route route{};
 #ifndef IFSCAPE_RELEASE
         float speed{1};
         double sourceFrame() const { return double(cursor/2)*speed; }
@@ -122,6 +132,7 @@ private:
         const Clip* clip{};
         double position{}; // fractional source frames, wrapped at clip length
         Vec3 from{0,0,1}, target{0,0,1}; // left, right and playback rate
+        audio::Route route{};
         uint32_t duration{}, elapsed{};
         Vec3 current() const;
         void ramp(Vec3 next,uint32_t frames);
@@ -134,6 +145,7 @@ private:
     Assets& assets_;
     std::map<std::string,Clip> clips_;
     Output output_;
+    audio::Mixer mixer_;
     std::array<Voice,32> effects_{};
 #ifndef __EMSCRIPTEN__
     struct Resampler;
