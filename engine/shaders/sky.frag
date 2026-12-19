@@ -1,6 +1,7 @@
 in vec2 clip;
 uniform mat4 inverseView;
-uniform vec3 sky;
+#include "horizon.glsl"
+uniform float haze;
 uniform vec3 horizon;
 uniform vec3 ground;
 uniform vec3 toSun;
@@ -24,13 +25,10 @@ void main() {
     vec4 b=inverseView*vec4(clip,1,1);
     vec3 ray=normalize(b.xyz/b.w-a.xyz/a.w);
     float altitude=max(ray.y,0.0);
-    float toward=clamp(dot(toSun,ray),0.0,1.0);
-    vec3 high=mix(sky,sky*vec3(.51,.63,.77),smoothstep(.23,.95,altitude));
-    vec3 color=mix(horizon,high,1.0-exp(-altitude*10.4));
+    vec3 color=airLight(ray,toSun,sun,horizon,haze);
     color=mix(color,ground,smoothstep(0.0,.95,-ray.y)*.84);
     if (stars>0.0) color+=stars*(dust(ray*199.0)+.53*dust(ray*378.0))*smoothstep(.045,.3,altitude);
     float disc=length(toSun-ray)/sunSize;
-    color+=sun*(.052*pow(toward,9.0)+.10*pow(toward,80.0)+.38*pow(toward,640.0));
     color+=sun*(1.0-smoothstep(.0185,.0205,disc))*2.0;
     if (cloudy) {
         vec2 uv=clip*.5+.5;

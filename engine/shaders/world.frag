@@ -54,7 +54,7 @@ vec3 shade(vec3 base,vec3 n,vec3 v) {
     rough=sqrt(min(1.0,rough*rough+min(.12,.18*(dot(dx,dx)+dot(dy,dy)))));
     vec3 f0=mix(vec3(.04),base,metal);
     vec3 diffuse=base*(1.0-metal);
-    float visible=receiveShadow?visibility(world,dot(n,toSun)):1.0;
+    float visible=receiveShadow?visibility(world,n):1.0;
     vec3 direct=lighting(n,v,toSun,diffuse,f0,rough)*sunlight*visible*cloudShadow(world,toSun);
     direct+=nearby(world,n,v,diffuse,f0,rough);
     float hemi=.5+.5*n.y;

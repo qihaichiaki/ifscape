@@ -194,7 +194,11 @@ void Stage::pick(const Context& c,Program& program,const PickPalette& ids) {
 void Stage::view(const Context& c,const Target& target,const Mat4& vp,Vec3 eye,bool mirror) {
     const auto& env=c.world.environment;
     const Vec3 dir=glm::normalize(env.direction);
-    const auto inverse=glm::inverse(vp);
+    // Eliminate large world translations before inverting for sky rays.
+    auto rotational=vp;
+    rotational[3]=c.world.camera3d.ortho?Vec4(0,0,0,1):
+        Vec4(0,0,-2*c.world.camera3d.nearPlane,0);
+    const auto inverse=glm::inverse(rotational);
     if (env.clouds>0) {
         if (!clouds_) clouds_.emplace(assets_);
         clouds_->march(c,target,inverse,eye,pipeline_.hdr(),mirror);
@@ -209,6 +213,7 @@ void Stage::view(const Context& c,const Target& target,const Mat4& vp,Vec3 eye,b
     sky_.set("sun",radiance(Vec3(env.sun))*env.intensity); sky_.set("toSun",dir);
     sky_.set("cloudMap",8); sky_.set("cloudy",int(env.clouds>0));
     sky_.set("sunSize",env.sunSize); sky_.set("stars",env.stars);
+    sky_.set("haze",env.haze);
     glBindVertexArray(empty_.id());
     glDrawArrays(GL_TRIANGLES,0,3); ++calls_;
     lights_.build(vp,target.width(),target.height());
@@ -224,6 +229,7 @@ void Stage::view(const Context& c,const Target& target,const Mat4& vp,Vec3 eye,b
     shader_.set("fogColor",radiance(Vec3(env.horizon))); shader_.set("fogRange",Vec2(env.fogStart,env.fogEnd));
     shader_.set("clipBelow",mirror?c.world.ocean->height:-1.e20f);
     shader_.set("haze",env.haze);
+    shader_.set("sky",radiance(Vec3(env.sky)));
     renderPass(shader_,vp,mirror?Pass::Reflection:Pass::Opaque);
     glActiveTexture(GL_TEXTURE0);
     checkGL("PBR pass");

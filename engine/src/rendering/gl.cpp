@@ -15,7 +15,7 @@ std::string source(Assets& assets,const std::string& file) {
     std::string code=assets.text("engine/shaders/"+file);
     // Only engine-owned libraries are included. Shared code is tracked by
     // the same asset cache and development reload as the top-level shader.
-    for (const std::string name:{"lighting.glsl","atmosphere.glsl"}) {
+    for (const std::string name:{"lighting.glsl","atmosphere.glsl","horizon.glsl"}) {
         const auto token="#include \""+name+"\"";
         if (const auto at=code.find(token);at!=std::string::npos)
             code.replace(at,token.size(),assets.text("engine/shaders/"+name));
@@ -49,6 +49,7 @@ GLuint acquire(Kind kind) {
     case Kind::Array: glGenVertexArrays(1,&id); break;
     case Kind::Buffer: glGenBuffers(1,&id); break;
     case Kind::Texture: glGenTextures(1,&id); break;
+    case Kind::Sampler: glGenSamplers(1,&id); break;
     case Kind::Framebuffer: glGenFramebuffers(1,&id); break;
     case Kind::Program: id=glCreateProgram(); break;
     }
@@ -61,6 +62,7 @@ void release(Kind kind,GLuint id) {
     case Kind::Array: glDeleteVertexArrays(1,&id); break;
     case Kind::Buffer: glDeleteBuffers(1,&id); break;
     case Kind::Texture: glDeleteTextures(1,&id); break;
+    case Kind::Sampler: glDeleteSamplers(1,&id); break;
     case Kind::Framebuffer: glDeleteFramebuffers(1,&id); break;
     case Kind::Program: glDeleteProgram(id); break;
     }

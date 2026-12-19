@@ -15,9 +15,11 @@ public:
     size_t bytes() const { return size_t(resolution)*resolution*layers_*4; }
 private:
     int count_{}, layers_{};
+    float angularRadius_{};
     std::array<Mat4,3> matrices_{};
     Framebuffer shadow_;
     Image depths_;
+    Sampler raw_;
 };
 
 // A CPU-built screen grid is usable on WebGL 2 as well as desktop GL 3.3.

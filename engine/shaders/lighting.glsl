@@ -1,4 +1,6 @@
 uniform sampler2DArrayShadow shadowMap;
+uniform highp sampler2DArray shadowDepth;
+uniform float angularRadius;
 uniform mat4 shadowMatrices[3];
 uniform int cascadeCount;
 uniform sampler2D lightGrid;
@@ -12,9 +14,43 @@ uniform vec3 ground;
 uniform vec3 fogColor;
 uniform vec2 fogRange;
 uniform float haze;
+#include "horizon.glsl"
 const float PI=3.14159265359;
 
-float visibility(vec3 point,float nl) {
+float contactShadow(vec3 p,float layer,vec2 texel,vec2 slope,float bias) {
+    // Search a sparse disk for surfaces between the receiver and the light.
+    // Depth is normalized to four cascade widths. Receiver-plane correction
+    // keeps a sloping surface from counting as its own occluder.
+    const mat2 turn=mat2(-.737369,.67549,-.67549,-.737369);
+    float search=min(.013,angularRadius*.54);
+    vec2 q=vec2(.72,.69);
+    float weight=0.0;
+    float mean=0.0;
+    for (int i=0;i<11;++i) {
+        float t=float(i)*.10;
+        vec2 offset=q*(search*t*t);
+        float z=textureLod(shadowDepth,vec3(p.xy+offset,layer),0.0).r;
+        float delta=p.z+dot(offset,slope)-z;
+        float w=smoothstep(1.5*bias,3.0*bias,delta);
+        mean+=w*delta;
+        weight+=w;
+        q=turn*q;
+    }
+    float radius=clamp((mean/max(weight,.0001))*4.0*angularRadius,1.39*texel.x,.021);
+    if (weight<.01) return texture(shadowMap,vec4(p.xy,layer,p.z-bias));
+    float sum=0.0;
+    float jitter=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+    q=vec2(cos(3.14159*jitter),sin(3.14159*jitter));
+    for (int i=0;i<20;++i) {
+        vec2 offset=q*(radius*sqrt((float(i)+.5)/20.0));
+        float depth=p.z+dot(offset,slope)-bias;
+        sum+=texture(shadowMap,vec4(p.xy+offset,layer,depth));
+        q=turn*q;
+    }
+    return sum*.05;
+}
+float visibility(vec3 point,vec3 normal) {
+    float nl=dot(normal,toSun);
     if (nl<=0.0) return 1.0;
     vec2 texel=1.0/vec2(textureSize(shadowMap,0).xy);
     float weight=1.0;
@@ -26,12 +62,19 @@ float visibility(vec3 point,float nl) {
         if (p.z<=0.0 || p.z>=1.0 || edge>=.499) continue;
         float bias=max(.00005,.00037*(1.0-nl));
         float vis=0.0;
-        for (int y=-1;y<=1;++y) for (int x=-1;x<=1;++x) {
-            vec2 q=p.xy+texel*vec2(x,y);
-            vis+=texture(shadowMap,vec4(q,float(layer),p.z-bias));
+        if (angularRadius>.0001) {
+            vec3 h=mat3(shadowMatrices[layer])*normal;
+            vec2 slope=clamp(-h.xy/(16.0*min(-1.e-8,h.z)),vec2(-2.0),vec2(2.0));
+            vis=contactShadow(p,float(layer),texel,slope,bias);
+        } else {
+            for (int y=-1;y<=1;++y) for (int x=-1;x<=1;++x) {
+                vec2 q=p.xy+texel*vec2(x,y);
+                vis+=texture(shadowMap,vec4(q,float(layer),p.z-bias));
+            }
+            vis/=9.0;
         }
         float t=weight*(1.0-smoothstep(.415,.498,edge));
-        value+=vis*(t/9.0);
+        value+=vis*t;
         weight-=t;
     }
     return value+weight;
@@ -91,10 +134,14 @@ vec3 nearby(vec3 point,vec3 n,vec3 v,vec3 diffuse,vec3 f0,float rough) {
 vec3 aerial(vec3 point,vec3 v,vec3 c) {
     float distanceToEye=length(eye-point);
     float d=clamp((distanceToEye-fogRange.x)/(fogRange.y-fogRange.x),0.0,1.0);
-    float t=smoothstep(0.0,1.0,d);
-    float warmth=pow(max(0.0,dot(-v,toSun)),6.0);
-    vec3 mist=mix(atmosphere*.52,fogColor,.06+.37*warmth);
-    float air=1.0-exp(-d*haze);
-    vec3 color=mix(c,mist+.024*warmth*sunlight,air);
-    return mix(color,mix(mist,fogColor,t),t);
+    if (d==0.0) return c;
+    float t=smoothstep(.045,1.0,d);
+    if (haze==0.0) return mix(c,fogColor,t);
+    vec3 boundary=airLight(-v,toSun,sunlight,fogColor,haze);
+    float forward=pow(clamp(dot(-v,toSun),0.0,1.0),8.0);
+    vec3 mist=mix(atmosphere*.27+sky*.13,boundary,.12+.28*forward);
+    // Aerial perspective builds up in depth. The second term gradually
+    // brings distant objects into the same gradient as the sky behind them.
+    float air=1.0-exp(-d*haze*(.8+.54*forward));
+    return mix(mix(c,mist,air),mix(mist,boundary,t*t),t);
 }

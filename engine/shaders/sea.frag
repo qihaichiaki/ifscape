@@ -53,7 +53,7 @@ void main() {
     vec3 n=normalize(vec3(-gradient.x,1.0,-gradient.y));
     float nv=max(dot(n,v),0.0);
     float nl=max(0.0,dot(n,toSun));
-    float sunVisibility=visibility(world,nl)*cloudShadow(world,toSun);
+    float sunVisibility=visibility(world,vec3(0,1,0))*cloudShadow(world,toSun);
     vec3 floorPoint=bottom(uv);
     // At a grazing angle far banks are a long way through the water even
     // if they lie just below its surface. Vertical depth alone draws false shelves.

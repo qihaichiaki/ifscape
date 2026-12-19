@@ -84,7 +84,8 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("sky",v.sky); a("horizon",v.horizon); a("ground",v.ground); a("sun",v.sun);
         a("ambient",v.ambient); a("direction",v.direction); a("intensity",v.intensity);
         a("fogStart",v.fogStart); a("fogEnd",v.fogEnd); a("shadowSize",v.shadowSize); a("shadows",v.shadows);
-        a("shadowCascades",v.shadowCascades); a("exposure",v.exposure); a("bloom",v.bloom);
+        a("shadowCascades",v.shadowCascades); a("shadowSoftness",v.shadowSoftness);
+        a("exposure",v.exposure); a("bloom",v.bloom);
         a("bloomThreshold",v.bloomThreshold); a("vignette",v.vignette); a("saturation",v.saturation);
         a("ambientOcclusion",v.ambientOcclusion); a("occlusionRadius",v.occlusionRadius); a("fxaa",v.fxaa);
         a("clouds",v.clouds); a("cloudScale",v.cloudScale); a("cloudSpeed",v.cloudSpeed);
@@ -282,6 +283,7 @@ void validateComponent(const Environment& environment) {
             environment.fogEnd>environment.fogStart,"invalid shadow size, sun direction or fog range");
     const auto& env=environment;
     require(env.shadowCascades>=1 && env.shadowCascades<=3,"shadowCascades must be 1..3");
+    require(env.shadowSoftness>=0 && env.shadowSoftness<=1,"shadowSoftness must be in [0,1]");
     require(env.exposure>=-12 && env.exposure<=12 && env.bloom>=0 && env.bloomThreshold>=0 &&
             env.vignette>=0 && env.vignette<=1 && env.saturation>=0 &&
             env.ambientOcclusion>=0 && env.ambientOcclusion<=1 && env.occlusionRadius>0,

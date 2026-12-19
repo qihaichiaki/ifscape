@@ -109,6 +109,7 @@ struct Environment {
     float intensity = 2.2f, fogStart = 28, fogEnd = 85, shadowSize = 34;
     bool shadows = true;
     int shadowCascades = 1;
+    float shadowSoftness = 0; // 0: fixed PCF, 0..1: blocker-dependent penumbra
     // Exposure in stops. Bloom threshold is measured in exposed linear light.
     float exposure = 0, bloom = .10f, bloomThreshold = 1, vignette = .08f, saturation = 1;
     float ambientOcclusion = .55f, occlusionRadius = .65f;

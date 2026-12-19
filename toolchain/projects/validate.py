@@ -239,11 +239,11 @@ class Check:
         env = self.obj("", data, "environment")
         self.fields("/environment", env, vectors={"direction": 3}, colors="sky horizon ground sun ambient",
                     numbers="intensity fogStart fogEnd shadowSize exposure bloom bloomThreshold vignette saturation "
-                            "ambientOcclusion occlusionRadius clouds cloudScale cloudSpeed stars shafts haze sunSize",
+                            "ambientOcclusion occlusionRadius clouds cloudScale cloudSpeed stars shafts haze sunSize shadowSoftness",
                     flags="shadows fxaa")
         self.ranges("/environment", env, positive="occlusionRadius cloudScale sunSize",
                     nonnegative="intensity bloom bloomThreshold saturation stars shafts haze",
-                    unit="vignette ambientOcclusion clouds")
+                    unit="vignette ambientOcclusion clouds shadowSoftness")
         count = env.get("shadowCascades", 1)
         if type(count) is not int or count not in (1, 2, 3):
             self.issue("/environment/shadowCascades", "expected an integer from 1 to 3")

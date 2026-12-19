@@ -24,6 +24,7 @@ Mat4 sunMatrix(Vec3 center,Vec3 toward,float span,int resolution) {
 
 void Shadows::prepare(const Camera3D& camera,const Environment& env) {
     count_=env.shadows?std::clamp(env.shadowCascades,1,3):0;
+    angularRadius_=std::min(.072f,.031f*env.shadowSoftness*env.sunSize);
     // A complete sampler is required by WebGL even when shadows are disabled.
     const int layers=std::max(count_,1);
     if (layers!=layers_) {
@@ -37,6 +38,13 @@ void Shadows::prepare(const Camera3D& camera,const Environment& env) {
         glTexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_COMPARE_FUNC,GL_LEQUAL);
         glTexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D_ARRAY,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+        // The same immutable depth layers serve a comparison sampler for
+        // filtering and a non-comparison sampler for blocker estimation.
+        glSamplerParameteri(raw_.id(),GL_TEXTURE_MIN_FILTER,GL_NEAREST);
+        glSamplerParameteri(raw_.id(),GL_TEXTURE_MAG_FILTER,GL_NEAREST);
+        glSamplerParameteri(raw_.id(),GL_TEXTURE_COMPARE_MODE,GL_NONE);
+        glSamplerParameteri(raw_.id(),GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+        glSamplerParameteri(raw_.id(),GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
         glBindFramebuffer(GL_FRAMEBUFFER,shadow_.id());
         glFramebufferTextureLayer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,depths_.id(),0,0);
         const GLenum none=GL_NONE;
@@ -68,6 +76,9 @@ const Mat4& Shadows::begin(int index) {
 void Shadows::apply(Program& shader) const {
     glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D_ARRAY,depths_.id());
     shader.set("shadowMap",3); shader.set("cascadeCount",count_);
+    glActiveTexture(GL_TEXTURE9); glBindTexture(GL_TEXTURE_2D_ARRAY,depths_.id());
+    glBindSampler(9,raw_.id());
+    shader.set("shadowDepth",9); shader.set("angularRadius",angularRadius_);
     const char* names[]={"shadowMatrices[0]","shadowMatrices[1]","shadowMatrices[2]"};
     for (int i=0;i<count_;++i) shader.set(names[i],matrices_[i]);
 }

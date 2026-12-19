@@ -29,7 +29,7 @@ int Sea::draw(const Context& c,const Mat4& vp,const Pipeline& pipeline,const Sha
     shader_.set("underwater",0); shader_.set("opaqueDepth",1); shader_.set("planar",2);
     lights.apply(shader_); shadows.apply(shader_);
     shader_.set("viewProjection",vp);
-    shader_.set("inverseView",glm::inverse(vp));
+    shader_.set("inverseView",Mat4(glm::inverse(glm::dmat4(vp))));
     shader_.set("sectors",sectors); shader_.set("rings",rings);
     shader_.set("extent",camera.farPlane*1.5f);
     shader_.set("eye",camera.eye);
@@ -40,6 +40,7 @@ int Sea::draw(const Context& c,const Mat4& vp,const Pipeline& pipeline,const Sha
     shader_.set("atmosphere",radiance(Vec3(env.ambient)));
     shader_.set("ground",radiance(Vec3(env.ground)));
     shader_.set("haze",env.haze);
+    shader_.set("sky",radiance(Vec3(env.sky)));
     shader_.set("tide",Vec4(ocean.height,ocean.waveHeight,ocean.waveScale,float(c.worldTime)*ocean.speed));
     shader_.set("noiseVolume",7);
     shader_.set("weather",Vec3(env.clouds,env.cloudScale,float(c.worldTime)*env.cloudSpeed));
