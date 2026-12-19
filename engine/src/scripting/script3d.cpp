@@ -80,11 +80,17 @@ Capsule3D capsule(const Json& shape) {
 }
 Json surface(const ShapeHit3D& hit) {
     return {{"id",hit.id},{"point",vec(hit.point)},{"normal",vec(hit.normal)},{"distance",hit.distance},
-            {"depth",hit.depth},{"sensor",hit.sensor}};
+            {"depth",hit.depth},{"sensor",hit.sensor},{"fraction",hit.fraction}};
 }
 } // namespace
 
-Json sweep(const Context& c,const Json& shape,Vec3 delta,const Json& options,bool all) {
+Json contact(const Json& a,const Json& a1,const Json& b,const Json& b1) {
+    const auto target=capsule(b);
+    const auto hit=contact3D(capsule(a),capsule(a1),target,b1.is_null()?target:capsule(b1));
+    if (!hit) return nullptr;
+    return {{"point",vec(hit->point)},{"normal",vec(hit->normal)},{"depth",hit->depth},{"fraction",hit->fraction}};
+}
+Json sweep(const Context& c,const Json& shape,Vec3 delta,const Json& options,bool all,const Json* end) {
     fields(options,{"ignore","mask","mode"});
     const auto ignore=options.value("ignore","");
     const auto mode=options.value("mode","solids");
@@ -95,11 +101,12 @@ Json sweep(const Context& c,const Json& shape,Vec3 delta,const Json& options,boo
     const auto scene=c.collision3D();
     const auto probe=capsule(shape);
     if (!all) {
-        const auto hit=scene.sweep(probe,delta,filter);
+        const auto hit=end?scene.trace(probe,capsule(*end),filter):scene.sweep(probe,delta,filter);
         return hit?surface(*hit):Json(nullptr);
     }
     auto hits=Json::array();
-    for (const auto& hit:scene.sweepAll(probe,delta,filter)) hits.push_back(surface(hit));
+    const auto touches=end?scene.traceAll(probe,capsule(*end),filter):scene.sweepAll(probe,delta,filter);
+    for (const auto& hit:touches) hits.push_back(surface(hit));
     return hits;
 }
 Json cameraBoom(const Context& c,Vec3 pivot,Vec3 desired,const Json& options) {

@@ -731,6 +731,12 @@ struct Script::Impl {
         }
         if (op=="sweep3D" || op=="sweepAll3D")
             return nullable(script3d::sweep(c,json(1),xyz(json(2),false),optionalData(3),op=="sweepAll3D"));
+        if (op=="trace3D" || op=="traceAll3D") {
+            const auto end=json(2);
+            return nullable(script3d::sweep(c,json(1),Vec3(0),optionalData(3),op=="traceAll3D",&end));
+        }
+        if (op=="contact3D")
+            return nullable(script3d::contact(json(1),json(2),json(3),lua_isnoneornil(L,4)?Json(nullptr):json(4)));
         if (op=="overlap3D") return result(script3d::sweep(c,json(1),Vec3(0),optionalData(2),true));
         if (op=="character3D") return result(script3d::character(c,json(1),optionalData(2),optionalData(3)));
         if (op=="cameraBoom")
@@ -936,6 +942,7 @@ struct Script::Impl {
                   "platformer",    "clip",          "follow2D",     "sprite",       "camera3D",   "environment",
                   "ocean",         "light3D",       "probe3D",      "material3D",   "cameraRay",  "raycast",
                   "sweep3D",       "sweepAll3D",    "overlap3D",    "character3D",  "cameraBoom", "path3D",
+                  "trace3D",       "traceAll3D",    "contact3D",
                   "along3D",       "nearest3D",     "look3D",       "animate",      "socket",     "navBake3D",
                   "navLoad3D",     "navSave3D",     "navInspect3D", "navNearest3D", "navPath3D",  "navBlock3D",
                   "navLink3D",     "navSteer3D",    "navReset3D",   "sequence3D",   "sample3D",   "waterAt",

@@ -98,3 +98,78 @@ void collision3DTests() {
         rejects([&]{World::fromJson(invalid);},"invalid collision bit field");
     }
 }
+
+void motionContactTests() {
+    const auto sphere=Capsule3D::sphere;
+    const auto close=[](float a,float b){ return std::abs(a-b)<.0001f; };
+    const auto a=sphere({-2,0,0},.25f),b=sphere({2,0,0},.25f);
+    const auto crossing=contact3D(a,b,b,a);
+    check(crossing && close(crossing->fraction,.4375f) && crossing->normal.x<-.999f &&
+          close(crossing->point.x,0) && !crossing->depth,"opposed velocities and time of contact");
+    const auto fixed=sphere({0,0,0},.5f);
+    const auto grazing=contact3D(sphere({-2,1,0},.5f),sphere({2,1,0},.5f),fixed,fixed);
+    check(grazing && std::abs(grazing->fraction-.5f)<.0002f,"grazing point");
+    check(!contact3D(sphere({-2,1.01f,0},.5f),sphere({2,1.01f,0},.5f),fixed,fixed),"grazing miss");
+    const auto grow=contact3D(a,sphere(a.a,2.75f),fixed,fixed);
+    check(grow && close(grow->fraction,.5f),"expanding radius");
+    const auto overlap=contact3D(a,b,a,a);
+    check(overlap && !overlap->fraction && close(overlap->depth,.5f),"start overlap when moving away");
+    check(!contact3D(a,b,fixed,sphere({4,0,0},.5f)),"constant separation");
+    const Capsule3D hinge{{0,0,0},{2,0,-3},.05f},end{{0,0,0},{2,0,3},.05f};
+    const auto upright=Capsule3D::standing({1,-1,0},.05f,2);
+    auto hit=contact3D(hinge,end,upright,upright);
+    check(hit && close(hit->fraction,.5f-.1f/(3*std::sqrt(.99f))) && close(hit->point.y,0),
+          "rotating blade crosses the middle of a vertical shaft");
+    rejects([&]{contact3D(a,b,fixed,sphere({},-1));},"invalid end radius");
+
+    Physics physics;
+    World world; world.name="rotor";
+    for (auto id:{"near","far","middle"}) {
+        auto& body=world.create(id);
+        const char key=id[0];
+        body.position=Vec3(1,0,key=='n'?-.51f:key=='f'?.49f:0.f);
+        auto& shape=body.body3d.emplace();
+        shape.shape=key=='n'?"box":key=='f'?"sphere":"capsule";
+        shape.size=Vec3(.1f,key=='f'?.1f:1.f,.1f);
+        shape.sensor=key=='m';
+        body.rotation.y=32;
+    }
+    physics.sync(world);
+    Collision3D query(physics);
+    auto all=query.traceAll(hinge,end,{"",65535,QueryMode::all});
+    check(all.size()==3 && all[0].id=="near" && all[1].id=="middle" && all[2].id=="far" &&
+          all[1].sensor && close(all[1].fraction,hit->fraction) && close(all[1].distance,3*hit->fraction),
+          "trace changing endpoints against box, capsule and sphere");
+    auto far=query.trace(hinge,end,{"near"});
+    check(far && far->id=="far" && far->fraction>.5f,"trace ignore and sensors");
+    auto sweep=query.sweep(hinge,end.b-hinge.b,{"",65535,QueryMode::sensors});
+    auto parallel=query.trace(hinge,{hinge.a+end.b-hinge.b,end.b,hinge.radius},{"",65535,QueryMode::sensors});
+    check(sweep && parallel && close(sweep->fraction,parallel->fraction) && close(sweep->distance,parallel->distance),
+          "linear sweeps and pair trace agree");
+    rejects([&]{query.trace(hinge,sphere({},0));},"trace validates end");
+    // Plant simultaneous interior crossings rather than trusting a fixed
+    // number of time samples to spot a much shorter contact interval.
+    uint32_t bits=0x43f5e1;
+    auto unit=[&]{ bits=1664525u*bits+1013904223u; return float(bits>>8)/16777216.f; };
+    auto random=[&] { return Vec3{unit(),unit(),unit()}*20.f-10.f; };
+    for (int i=0;i<8000;++i) {
+        float t=unit()*.998f+.001f;
+        const auto center=random();
+        auto pass=[&] {
+            auto dir=random(),va=random(),vb=random();
+            const auto a=center-dir*unit(),b=center+dir*unit();
+            return std::array<Capsule3D,2>{Capsule3D{a-va*t,b-vb*t,.001f+unit()*.027f},
+                                          Capsule3D{a+va*(1-t),b+vb*(1-t),.001f+unit()*.027f}};
+        };
+        auto m=pass(),n=pass();
+        auto h=contact3D(m[0],m[1],n[0],n[1]);
+        auto reverse=contact3D(n[0],n[1],m[0],m[1]);
+        if (!h || h->fraction>t || !reverse || !close(h->fraction,reverse->fraction)) {
+            std::cerr<<"i="<<i<<" planted="<<t<<" a="<<(h?h->fraction:-1)<<" b="<<(reverse?reverse->fraction:-1)<<"\n";
+            for (const auto& p:{m[0],m[1],n[0],n[1]})
+                std::cerr<<p.a.x<<","<<p.a.y<<","<<p.a.z<<" -> "<<p.b.x<<","<<p.b.y<<","<<p.b.z<<" r="<<p.radius<<"\n";
+            throw std::runtime_error("fast crossing lost or time asymmetric");
+        }
+        check(close(h->fraction,reverse->fraction),"symmetric trace time");
+    }
+}

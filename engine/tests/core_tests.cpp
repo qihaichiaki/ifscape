@@ -300,6 +300,11 @@ return {
     local camera=c.camera3D({eye={0,3,6},target=pose.position,fov=65})
     assert(camera.fov==65 and c.cameraRay(160,90).direction[3]<-0.9)
     assert(c.raycast({0,3,6},{0,0,-1},100)==nil)
+    local a={center={0,0,0},radius=.25}
+    local b={center={2,0,0},radius=.25}
+    assert(c.contact3D(a,b,b,a).fraction==.375)
+    assert(c.contact3D(a,b,b).point[1]==1.75 and c.contact3D(a,a,b)==nil)
+    assert(c.trace3D(a,b)==nil and #c.traceAll3D(a,b,{mode="sensors"})==0)
     assert(c.environment({bloom=0.25}).bloom==0.25 and c.ocean()==nil)
     assert(c.sequence3D("light", {{at=0,environment={exposure=0}}, {at=1,environment={exposure=2}}})==1)
     c.sample3D("light",0.5)
@@ -1543,7 +1548,7 @@ void interactionTests() {
 int main() {
     try {
         worldTests(); interactionTests(); gamepadTests(); physicsTests(); sleepingBodyTests(); bodyReplacementTests();
-        collision3DTests(); character3DTests(); navigation3DTests(); clusterTests();
+        collision3DTests(); motionContactTests(); character3DTests(); navigation3DTests(); clusterTests();
         platformTests(); sequenceTests(); socketTests(); motionTests(); menuTests();
         assetTests(); runtimeTests(); dataReloadTests(); mediaReloadTests(); scriptTests();
         std::cout << Json{{"ok",true},{"checks",checks}}.dump() << '\n';

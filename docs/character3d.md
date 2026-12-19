@@ -69,6 +69,32 @@ local zones = c.overlap3D(body, {mode="sensors"})
 - `sweepAll3D` 按距离、ID 返回沿途所有命中。它会包含墙后的结果，弹丸应在第一个实体命中处停止。`overlap3D` 检查当前位置，包含恰好接触表面的物体。两者未命中时都返回空表。过滤项 `mode` 可取 `"solids"`（默认）、`"sensors"` 或 `"all"`。
 - `c.cameraBoom` 用球体扫掠保护近裁面，半径默认 0.18，设为零时使用射线。遇阻时立即缩短，恢复时剩余距离差每 `recovery` 秒减半。支点要留在几何体外，`radius` 要足以容纳近裁面的半对角线。
 
+## 扫过一帧的刀刃
+
+在 `afterPhysics` 里保存前后两次挂点坐标。下面的例子把刃根和刃尖作为胶囊两端，敌人也可以在这一步移动。用 `fraction` 比较同一步中先碰到的墙和敌人。
+
+```lua
+local blade = {
+  a=c.socket("hero","weapon").position,
+  b=c.socket("hero","tip").position, radius=.06
+}
+local guard = {feet=c.entity("guard").position, height=2.2, radius=.4}
+if previousBlade and active and not dealt then
+  local touch=c.contact3D(previousBlade,blade,previousGuard,guard)
+  local wall=c.trace3D(previousBlade,blade,{ignore="hero",mask=1})
+  if touch and (not wall or touch.fraction<wall.fraction) then
+    dealt=true
+    c.emit({in3D=true,position=touch.point,size=.22,life=.12,glow=3})
+  end
+end
+previousBlade,previousGuard=blade,guard
+```
+
+- `contact3D(a0,a1,b0,b1)` 比较两条随时间变化的胶囊，不需要物理实体。Lua 省略最后一项时第二个胶囊静止。C++ 使用同名函数，返回 `std::optional<Impact3D>`，静止目标传两次相同的形状。
+- `trace3D(from,to,filter)` 和 `traceAll3D` 在当前碰撞世界里检测胶囊变化，场景中的目标固定在上一次物理同步时的位置。C++ 对应 `Collision3D::trace` 和 `traceAll`。支持与普通扫掠相同的过滤器，包含起点接触，按首次接触时间、ID 排序。这里的 `distance` 指胶囊中心移动距离。纯旋转时它可能一直为零。
+- `fraction` 从 0 到 1，`point` 在目标表面，`normal` 从目标指向探测形状，初始重叠时 `depth` 给出穿透量。每次出招重置 `dealt`，多人命中可按目标记录。传送或切换场景后清掉旧挂点。
+- 两端和半径按时间线性插值。收敛较慢的擦边接触会检查端点和边的距离方程。两次采样间的真实旋转弧线仍可能偏离弦线。快速大角度转动时可在动作的中间时刻增加采样，依次检查每小段。
+
 ## 关卡制作与限制
 
 3D 刚体挂在根实体上，支持 `box`、`sphere`、`capsule`。碰撞中心为实体位置加世界坐标偏移 `offset`，方向随实体旋转。`size` 是独立的物理尺寸，模型缩放只影响画面。球的直径取 X，胶囊直径取 X、总高取 Y，沿局部 Y 轴，刚体胶囊总高须大于直径。

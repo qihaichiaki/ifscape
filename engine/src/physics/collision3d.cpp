@@ -1,5 +1,6 @@
 #include <ifscape/collision3d.hpp>
 #include "space.hpp"
+#include "contact_roots.hpp"
 #include <glm/gtc/quaternion.hpp>
 #include <algorithm>
 #include <cmath>
@@ -110,6 +111,112 @@ Gap boxGap(D a,D b,D half) {
     return {boxPair(a+outward*(best+tolerance),dir,half).box,outward,-best};
 }
 
+struct Motion {
+    D a,b,va,vb;
+    double r,dr;
+    Motion(const Capsule3D& from,const Capsule3D& to)
+        :a(from.a),b(from.b),va(D(to.a)-a),vb(D(to.b)-b),r(from.radius),dr(double(to.radius)-r) {}
+    Motion(D a,D b,double radius):a(a),b(b),va(0),vb(0),r(radius),dr(0) {}
+    void local(const glm::dmat3& inverse,D origin) {
+        a=inverse*(a-origin); b=inverse*(b-origin);
+        va=inverse*va; vb=inverse*vb;
+    }
+};
+void valid(const Capsule3D& shape) {
+    if (!finite(shape.a) || !finite(shape.b) || !(shape.radius>0 && std::isfinite(shape.radius)))
+        throw std::invalid_argument("trace needs finite coordinates and positive radius");
+}
+
+// On the remaining interval, solve for contact with endpoints, edge
+// interiors, and (for boxes) flat faces. Reject roots outside the finite
+// features by measuring the true separation at each candidate time.
+std::optional<Impact3D> featureContact(const Motion& m,const Motion& n,const D* half,double start) {
+    using namespace contact_roots;
+    const double span=1-start;
+    const auto a=line(m.a+start*m.va,span*m.va),b=line(m.b+start*m.vb,span*m.vb);
+    const double dr=m.dr+n.dr;
+    const Polynomial r{{m.r+n.r+start*dr,dr*span}};
+    const auto rr=r*r;
+    double best=2;
+    std::optional<Impact3D> hit;
+    const auto test=[&](const Polynomial& p) {
+        Cuts roots;
+        roots.insert(p);
+        for (int i=1;i<roots.size && roots.value[i]<best;++i) {
+            const double t=start+roots.value[i]*span;
+            const auto x=m.a+m.va*t,y=m.b+m.vb*t;
+            const auto gap=half?boxGap(x,y,*half):roundGap(x,y,n.a+n.va*t,n.b+n.vb*t,n.r+n.dr*t);
+            if (gap.separation-(m.r+m.dr*t)>tolerance) continue;
+            hit=Impact3D{Vec3(gap.point),Vec3(gap.normal),float(t),0};
+            best=roots.value[i];
+            break;
+        }
+    };
+    if (half) {
+        for (int i=0;i<3;++i) {
+            const auto width=Polynomial{{(*half)[i]}}+r;
+            for (const auto* endpoint:{&a,&b}) {
+                test((*endpoint)[i]-width);
+                test((*endpoint)[i]+width);
+            }
+            const int j=(i+1)%3,k=(i+2)%3;
+            for (double s:{-1.,1.}) for (double t:{-1.,1.}) {
+                const D middle=(*half)[j]*s*axes[j]+(*half)[k]*t*axes[k];
+                const D side=(*half)[i]*axes[i];
+                pair(a,b,line(middle-side),line(middle+side),rr,test);
+            }
+        }
+    } else {
+        pair(a,b,line(n.a+start*n.va,span*n.va),line(n.b+start*n.vb,span*n.vb),rr,test);
+    }
+    return hit;
+}
+
+// Each supporting point moves linearly on the current separating axis.
+// A contact needs at least one endpoint pair to close its projected gap.
+// Jump directly to the earliest possible time, then find the new axis.
+std::optional<Impact3D> advanceMotion(const Motion& moving,const Motion& other,const D* half=nullptr) {
+    double time=0;
+    for (int k=0;k<24;++k) {
+        const D a=moving.a+time*moving.va,b=moving.b+time*moving.vb;
+        const D c=other.a+time*other.va,d=other.b+time*other.vb;
+        const double radius=moving.r+time*moving.dr,second=other.r+time*other.dr;
+        const auto gap=half?boxGap(a,b,*half):roundGap(a,b,c,d,second);
+        const double remaining=gap.separation-radius;
+        if (remaining<=tolerance)
+            return Impact3D{Vec3(gap.point),Vec3(gap.normal),float(time),float(!k?std::max(0.,-remaining):0.)};
+        if (time>=1) return {};
+        double next=2;
+        const auto check=[&](D delta,D velocity) {
+            const double closing=moving.dr+other.dr-glm::dot(velocity,gap.normal);
+            if (closing<=0) return;
+            const double space=glm::dot(delta,gap.normal)-radius-second;
+            next=std::min(next,time+std::max(remaining,space)/closing);
+        };
+        if (half) {
+            check(a-gap.point,moving.va); check(b-gap.point,moving.vb);
+        } else {
+            check(a-c,moving.va-other.va); check(a-d,moving.va-other.vb);
+            check(b-c,moving.vb-other.va); check(b-d,moving.vb-other.vb);
+        }
+        if (next>1.+1.e-12 || next<=time) return {};
+        time=std::min(next,1.);
+    }
+    return featureContact(moving,other,half,time);
+}
+std::optional<ShapeHit3D> traceBody(Motion motion,const Body3D& target,const rp::Transform& pose,
+                                    const std::string& name) {
+    const D origin=center(pose),half=D(target.size)*.5;
+    const auto basis=rotation(pose);
+    motion.local(glm::transpose(basis),origin);
+    const bool box=target.shape=="box";
+    const D tip(0,target.shape=="capsule"?half.y-half.x:0,0);
+    const auto hit=advanceMotion(motion,Motion(-tip,tip,box?0:half.x),box?&half:nullptr);
+    if (!hit) return {};
+    return ShapeHit3D{name,Vec3(origin+basis*D(hit->point)),Vec3(basis*D(hit->normal)),
+                      float(glm::length(motion.va+motion.vb)*.5*hit->fraction),hit->depth,target.sensor,hit->fraction};
+}
+
 // For a convex target the current separating plane bounds travel from
 // below. Re-evaluating it at that bound catches thin and rounded features
 // without subdividing the displacement into speed-dependent time steps.
@@ -131,7 +238,7 @@ std::optional<ShapeHit3D> cast(const Capsule3D& shape,D direction,double length,
             // Resting on a surface must not block tangential or outward motion.
             if (!step && length>0 && remaining>=-tolerance && approach<=1.e-9 && !target.sensor) return {};
             return ShapeHit3D{name,Vec3(origin+basis*gap.point),Vec3(basis*gap.normal),float(distance),
-                              float(step?0:std::max(0.,-remaining)),target.sensor};
+                              float(step?0:std::max(0.,-remaining)),target.sensor,float(length>0?distance/length:0.)};
         }
         if (approach<=1.e-12) return {};
         distance+=remaining/approach;
@@ -141,23 +248,30 @@ std::optional<ShapeHit3D> cast(const Capsule3D& shape,D direction,double length,
     return {};
 }
 bool earlier(const ShapeHit3D& a,const ShapeHit3D& b) {
-    return std::tie(a.distance,a.id)<std::tie(b.distance,b.id);
+    return std::tie(a.fraction,a.distance,a.id)<std::tie(b.fraction,b.distance,b.id);
 }
 } // namespace
 
+std::optional<Impact3D> contact3D(const Capsule3D& a0,const Capsule3D& a1,
+                                  const Capsule3D& b0,const Capsule3D& b1) {
+    valid(a0); valid(a1); valid(b0); valid(b1);
+    return advanceMotion(Motion(a0,a1),Motion(b0,b1));
+}
 Capsule3D Capsule3D::standing(Vec3 feet,float radius,float height) {
     if (!(radius>0 && height>=2*radius && std::isfinite(height)))
         throw std::invalid_argument("standing capsule needs positive radius and height >= diameter");
     return {feet+Vec3(0,radius,0),feet+Vec3(0,height-radius,0),radius};
 }
 std::optional<ShapeHit3D> Collision3D::collect(const Capsule3D& shape,Vec3 delta,Filter3D filter,
-                                             std::vector<ShapeHit3D>* hits,std::string_view skip) const {
-    const Vec3 extent(shape.radius+1.e-5f);
-    const Vec3 lo=glm::min(shape.a,shape.b)+glm::min(delta,Vec3(0))-extent;
-    const Vec3 hi=glm::max(shape.a,shape.b)+glm::max(delta,Vec3(0))+extent;
-    const double length=glm::length(D(delta));
-    if (!(shape.radius>0 && finite(shape.a) && finite(shape.b) && finite(lo) && finite(hi) &&
-          length<=std::numeric_limits<float>::max()))
+                                             std::vector<ShapeHit3D>* hits,std::string_view skip,const Capsule3D* end) const {
+    valid(shape);
+    if (end) valid(*end);
+    const Vec3 extent(std::max(shape.radius,end?end->radius:0.f)+1.e-5f);
+    const Vec3 a=glm::min(shape.a,shape.b),b=glm::max(shape.a,shape.b);
+    const Vec3 lo=glm::min(a,end?glm::min(end->a,end->b):a+delta)-extent;
+    const Vec3 hi=glm::max(b,end?glm::max(end->a,end->b):b+delta)+extent;
+    const double length=end?glm::length((D(end->a)-D(shape.a)+D(end->b)-D(shape.b))*.5):glm::length(D(delta));
+    if (!(finite(delta) && finite(lo) && finite(hi) && length<=std::numeric_limits<float>::max()))
         throw std::invalid_argument("cast needs finite coordinates, displacement and positive radius");
     auto* space=physics_.space_.get();
     if (!space || space->items.empty() || !filter.mask) return {};
@@ -174,7 +288,8 @@ std::optional<ShapeHit3D> Collision3D::collect(const Capsule3D& shape,Vec3 delta
             (!body.sensor && filter.mode==QueryMode::sensors)) continue;
         const auto& id=*static_cast<const std::string*>(item.handle->getUserData());
         if (id==filter.ignore || id==skip) continue;
-        auto hit=cast(shape,direction,length,body,item.handle->getTransform(),id);
+        auto hit=end?traceBody(Motion(shape,*end),body,item.handle->getTransform(),id):
+                     cast(shape,direction,length,body,item.handle->getTransform(),id);
         if (!hit) continue;
         if (hits) hits->push_back(std::move(*hit));
         else if (!first || earlier(*hit,*first)) first=std::move(hit);
@@ -188,6 +303,14 @@ std::optional<ShapeHit3D> Collision3D::sweep(const Capsule3D& shape,Vec3 delta,F
 std::vector<ShapeHit3D> Collision3D::sweepAll(const Capsule3D& shape,Vec3 delta,Filter3D filter) const {
     std::vector<ShapeHit3D> hits;
     collect(shape,delta,filter,&hits);
+    return hits;
+}
+std::optional<ShapeHit3D> Collision3D::trace(const Capsule3D& from,const Capsule3D& to,Filter3D filter) const {
+    return collect(from,Vec3(0),filter,nullptr,{},&to);
+}
+std::vector<ShapeHit3D> Collision3D::traceAll(const Capsule3D& from,const Capsule3D& to,Filter3D filter) const {
+    std::vector<ShapeHit3D> hits;
+    collect(from,Vec3(0),filter,&hits,{},&to);
     return hits;
 }
 std::optional<Collision3D::Support> Collision3D::support(const std::string& id) const {

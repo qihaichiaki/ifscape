@@ -12,6 +12,15 @@ struct Capsule3D {
     static Capsule3D standing(Vec3 feet,float radius,float height);
 };
 
+// A continuous test between two changing capsules, independent of the
+// physics world. Interpolate both endpoints and the radius linearly.
+struct Impact3D {
+    Vec3 point{0}, normal{0}; // surface of second capsule, outward toward first
+    float fraction{}, depth{}; // time in [0,1], penetration only at time 0
+};
+std::optional<Impact3D> contact3D(const Capsule3D& a0,const Capsule3D& a1,
+                                  const Capsule3D& b0,const Capsule3D& b1);
+
 enum class QueryMode { solids, sensors, all };
 struct Filter3D {
     std::string_view ignore;
@@ -23,6 +32,7 @@ struct ShapeHit3D {
     Vec3 point{0}, normal{0}; // surface of the target, outward toward the moving shape
     float distance{}, depth{}; // distance travelled, or penetration at the starting pose
     bool sensor{};
+    float fraction{}; // first time of impact over this motion
 };
 
 class Physics;
@@ -33,6 +43,11 @@ public:
     explicit Collision3D(const Physics& physics): physics_(physics) {}
     std::optional<ShapeHit3D> sweep(const Capsule3D&,Vec3 displacement,Filter3D filter = {}) const;
     std::vector<ShapeHit3D> sweepAll(const Capsule3D&,Vec3 displacement,Filter3D filter = {}) const;
+    // Trace independently moving endpoints against stationary scene shapes.
+    // Includes initial contact. Distance measures midpoint travel, so sort
+    // by fraction when combining with freely moving targets.
+    std::optional<ShapeHit3D> trace(const Capsule3D& from,const Capsule3D& to,Filter3D filter = {}) const;
+    std::vector<ShapeHit3D> traceAll(const Capsule3D& from,const Capsule3D& to,Filter3D filter = {}) const;
     std::vector<ShapeHit3D> overlap(const Capsule3D& shape,Filter3D filter = {}) const {
         return sweepAll(shape,Vec3(0),filter);
     }
@@ -40,7 +55,7 @@ private:
     friend struct Character3D;
     const Physics& physics_;
     std::optional<ShapeHit3D> collect(const Capsule3D&,Vec3,Filter3D,std::vector<ShapeHit3D>*,
-                                      std::string_view skip = {}) const;
+                                      std::string_view skip = {},const Capsule3D* end = nullptr) const;
     struct Support {
         Vec3 center;
         glm::mat3 rotation;
