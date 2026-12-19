@@ -37,6 +37,10 @@ export class Scene{
     return this.draft||(remote&&live['camera'+s.dimension])||s.editorCamera;
   }
   box(e){
+    if(e.probe&&!e.mesh){
+      const s=e.probe.size||[10,10,10];
+      return [mul(s,-.5),mul(s,.5)];
+    }
     if(['@cube','@sphere'].includes(e.mesh?.model))return [[-.5,-.5,-.5],[.5,.5,.5]];
     return e.mesh&&this.app.state.assets.find(f=>f.path===e.mesh.model)?.box;
   }
@@ -526,7 +530,7 @@ export class Scene{
       toggle('colliders','碰撞体'),toggle('snap','吸附','Ctrl')];
     if(!flat)rows.splice(1,0,[this.camera().ortho?'切换透视':'切换正交',()=>this.projection(),'cube',hint('projection')],
       ['正视图 · XY',()=>this.standard('front'),'axis'],['俯视图 · XZ',()=>this.standard('top'),'axis'],
-      ['右视图 · YZ',()=>this.standard('right'),'axis'],toggle('lightIcons','显示未选中的灯光图标'),
+      ['右视图 · YZ',()=>this.standard('right'),'axis'],toggle('lightIcons','显示未选中的灯光与探针图标'),
       [v.solo.length?'退出隔离':'隔离所选对象',()=>this.solo(),'layers']);
     const layers=[...new Set(Object.values(this.player.last.entities).filter(e=>e.sprite).map(e=>e.sprite.layer))].sort((a,b)=>b-a);
     if(layers.length)rows.push(null,['精灵图层…',()=>this.layers(layers),'layers']);

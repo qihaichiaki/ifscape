@@ -18,7 +18,7 @@ export class Hierarchy{
     root.innerHTML=`<button id="sceneChooser" data-action="scenes" hidden></button><div class="filter">
       <label>${icon('search',14)}<input id="find" type="search" placeholder="搜索对象" aria-label="搜索场景对象"
         title="按名称、ID、预制体、材质名和资源路径搜索。方向键浏览，Enter 定位。" autocomplete="off"></label>
-      ${btn('lightIcons','sun','显示或隐藏未选中的灯光图标','','lamp-toggle')}
+      ${btn('lightIcons','sun','显示或隐藏未选中的灯光与探针图标','','lamp-toggle')}
       ${btn('unfold','layers','展开所有层级')}
     </div>
     <div class="tree-scopes" hidden>${scopes.map(([key,text])=>
@@ -128,9 +128,9 @@ export class Hierarchy{
   }
   matches(e,terms=this.terms()){
     if(!e)return false;
-    if(this.scope==='mesh'&&!e.mesh||this.scope==='light'&&!e.light)return false;
+    if(this.scope==='mesh'&&!e.mesh||this.scope==='light'&&!e.light&&!e.probe)return false;
     if(!terms.length)return true;
-    const name=[label(e),e.id,e.prefab,...references(e),...Object.keys(e.mesh?.materials||{}),
+    const name=[label(e),e.id,e.prefab,e.probe?'探针 probe':'',e.light?'灯光 light':'',...references(e),...Object.keys(e.mesh?.materials||{}),
       this.slots.get(e.mesh?.model),this.slots.get(e.mesh?.lodModel)].join(' ').toLowerCase();
     return terms.every(k=>name.includes(k));
   }
@@ -162,7 +162,7 @@ export class Hierarchy{
     const row=(e,indent)=>{
       if(!include.has(e.id))return '';
       const children=groups.get(e.id)||[],open=filtering||!this.collapsed.has(e.id);
-      const type=e.mesh&&live?'cube':e.light?'sun':e.prefab?'prefab':e.mesh?'cube':e.sprite?'image':'axis';
+      const type=e.mesh&&live?'cube':e.probe?'probe':e.light?'sun':e.prefab?'prefab':e.mesh?'cube':e.sprite?'image':'axis';
       const id=esc(e.id),name=esc(label(e)),on=selected.has(e.id),dim=hidden.has(e.id);
       const title=[label(e),label(e)!==e.id?e.id:'',file(e),remote?s.scene+' · 现场只读':live?'动态对象 · 只读':''].filter(Boolean).join(' · ');
       if(matches.has(e.id))this.results.push(e.id);

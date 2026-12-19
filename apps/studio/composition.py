@@ -9,7 +9,7 @@ from .document import require, valid_value, ZERO
 from .transforms import pose, to_local
 
 LIMIT = 64
-VISUAL = ("mesh", "light", "rotation", "scale")
+VISUAL = ("mesh", "light", "probe", "rotation", "scale")
 SHAPES = {
     "@cube": ("方块", {"mesh": {"model": "@cube"}}),
     "@sphere": ("球体", {"mesh": {"model": "@sphere"}}),
@@ -23,7 +23,7 @@ UNIT_BOX = [[-0.5] * 3, [0.5] * 3]
 def visual(entity):
     fields = ["id", "parent", "position", "rotation", "scale"]
     if entity["visible"]:
-        fields.extend(["mesh", "light"])
+        fields.extend(["mesh", "light", "probe"])
     return {name: entity[name] for name in fields if name in entity}
 
 
@@ -35,7 +35,7 @@ def vector(value, name):
 
 
 def catalog(scene, files):
-    """Only offer registered models, visual prefabs and built-ins. Keep prefab links sparse."""
+    """Only offer registered 3D assets, visual prefabs and built-ins. Keep prefab links sparse."""
     models = {f["path"]: f for f in files if f["type"] in ("glb", "gltf") and f["path"].startswith("assets/")}
     book = {}
 
@@ -49,7 +49,7 @@ def catalog(scene, files):
     for key, (label, row) in SHAPES.items():
         add(key, label, "light" if "light" in row else "shape", row)
     for name, item in scene.get("prefabs", {}).items():
-        if not name or not ("mesh" in item or "light" in item):
+        if not name or not ("mesh" in item or "light" in item or "probe" in item):
             continue
         row = {"prefab": name}
         # A palette drop creates an independent, visible instance at the
@@ -61,6 +61,10 @@ def catalog(scene, files):
         add("prefab:" + name, name, "prefab", row, item)
     for path in models:
         add(path, PurePosixPath(path).name, "model", {"mesh": {"model": path}})
+    for item in files:
+        if "probe" in item:
+            path = item["path"]
+            add(path, PurePosixPath(path).name, "probe", {"probe": {"map": path, "size": [8, 4, 8]}})
     return book
 
 

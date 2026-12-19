@@ -31,6 +31,10 @@ struct Session {
     Physics physics;
     animation::Sockets sockets;
     std::shared_ptr<Graphics> graphics;
+#ifdef IFSCAPE_DEV
+    // Retain the last game draw while the editor uses the same renderer.
+    Json beforeObserver;
+#endif
     std::unique_ptr<Game> game;
     std::unique_ptr<Script> script;
     bool scriptStarted = false;
@@ -72,6 +76,7 @@ public:
     const Context& context() const;
 #ifndef IFSCAPE_RELEASE
     Json inspect() const;
+    void renderStats(Json& frame) const;
     void beginRecording();
 #ifdef IFSCAPE_DEV
     Json observe(const Json& request);

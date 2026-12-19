@@ -55,6 +55,10 @@ ENVIRONMENT = {
     "haze": 0,
     "sunSize": 1,
     "wind": [1, 0],
+    "ibl": "",
+    "iblIntensity": 1,
+    "iblRotation": 0,
+    "iblBackground": 0,
 }
 OCEAN = {
     "deep": "#0d526b",
@@ -68,7 +72,19 @@ OCEAN = {
     "foamWidth": 1.4,
     "reflection": 1,
 }
-LIGHT = {"color": "#ffffff", "intensity": 10, "range": 8, "cone": 0, "softness": 0.3}
+LIGHT = {
+    "color": "#ffffff",
+    "intensity": 10,
+    "range": 8,
+    "cone": 0,
+    "softness": 0.3,
+    "shadows": False,
+    "cookie": "",
+    "priority": 0,
+    "scatter": 0,
+}
+PROBE = {"map": "", "size": [10, 10, 10], "intensity": 1, "fade": 1, "projected": True, "priority": 0}
+VOLUMES = {"light": LIGHT, "probe": PROBE}
 
 
 def require(ok, message, code="invalid_edit", **info):
@@ -92,8 +108,11 @@ def entity_path(key):
 def stage3d(scene, entities):
     # A scene under construction may only have a camera or a prefab.
     # Purely scripted and unqualified empty scenes retain the 2D default.
+    if scene.get("environment", {}).get("ibl"):
+        return True
     return any(k in scene for k in ("camera3d", "ocean", "gravity3d")) or any(
-        "mesh" in e or "light" in e or "body3d" in e for e in (*entities.values(), *scene.get("prefabs", {}).values())
+        "mesh" in e or "probe" in e or "light" in e or "body3d" in e
+        for e in (*entities.values(), *scene.get("prefabs", {}).values())
     )
 
 
@@ -224,8 +243,9 @@ class Document:
             view["camera2d"]["center"] = [docs["game.json"][k] / 2 for k in ("width", "height")]
         objects = {key: {**DEFAULTS, **item} for key, item in self.expanded(scene).items()}
         for entity in objects.values():
-            if "light" in entity:
-                entity["light"] = {**LIGHT, **entity["light"]}
+            for section, defaults in VOLUMES.items():
+                if section in entity:
+                    entity[section] = {**defaults, **entity[section]}
         three = self.three
         return {
             **view,
@@ -247,11 +267,12 @@ class Document:
             prefab = scene.get("prefabs", {}).get(obj.get("prefab"), {})
             if len(fields) == 3 and name in DEFAULTS:
                 return obj, name, obj.get(name, prefab.get(name, DEFAULTS[name])), self.scene
-            if len(fields) == 4 and fields[2] == "light" and name in LIGHT:
-                active = merge(prefab, obj).get("light")
-                require(isinstance(active, dict), "只能调整已有的灯光。", path=path)
-                dest = obj.setdefault("light", {}) if write else obj.get("light", {})
-                return dest, name, active.get(name, LIGHT[name]), self.scene
+            section = fields[2]
+            if len(fields) == 4 and name in VOLUMES.get(section, {}):
+                active = merge(prefab, obj).get(section)
+                require(isinstance(active, dict), "只能调整已有的灯光或探针。", path=path)
+                dest = obj.setdefault(section, {}) if write else obj.get(section, {})
+                return dest, name, active.get(name, VOLUMES[section][name]), self.scene
             if material_slot(fields):
                 mesh = merge(prefab, obj).get("mesh")
                 require(isinstance(mesh, dict) and name and "\0" not in name, "请选择模型与材质名。", path=path)

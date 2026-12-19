@@ -29,6 +29,8 @@ dialog:has(.catalog-stage){width:min(560px,95vw)}
 .catalog-stage{position:relative;overflow:hidden;border-radius:5px;background:#1d2630}
 .catalog-stage canvas{width:100%;display:block;cursor:grab;touch-action:none;max-height:47vh;object-fit:contain}
 .catalog-stage canvas:active{cursor:grabbing}
+#panorama{position:absolute;right:10px;bottom:8px;background:#0c1018ce;color:#deedf9;border-color:#bddfff42}
+#panorama:hover{color:var(--mint);border-color:var(--mint)}
 .catalog-stage small{position:absolute;bottom:8px;left:10px;color:#e1ecf6;background:#0c1018bc;padding:4px 8px;
   border-radius:4px;font-size:11px;pointer-events:none}
 .catalog-info{display:flex;justify-content:space-between;align-items:baseline;gap:8px;flex-wrap:wrap;margin:10px 0 14px}

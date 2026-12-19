@@ -458,6 +458,9 @@ void Runtime::present(bool finish) {
         c.ui.text(playerNotice_,{c.width*.5f,font*1.9f},font,hex("#c1ffef"),Align::Center);
     }
     live_->graphics->draw(context(),width_,height_,finish);
+#ifdef IFSCAPE_DEV
+    live_->beforeObserver = nullptr;
+#endif
     renderMs_=elapsed(startTime);
     ++draws_;
 }
@@ -495,6 +498,26 @@ void Runtime::realtime(double seconds) {
 #endif
 }
 #ifndef IFSCAPE_RELEASE
+void Runtime::renderStats(Json& frame) const {
+    // Studio presents after control or replay. A private observer may have
+    // drawn a different camera or a thumbnail since the previous game draw.
+    if (!live_ || frame.at("frame") != context().frame || frame.at("generation") != generation_ ||
+        frame.at("scene") != live_->scene)
+        return;
+    auto& perf = frame["performance"];
+    perf["renderMs"] = renderMs_;
+    perf["renderedFrames"] = draws_;
+#ifdef IFSCAPE_DEV
+    if (!live_->beforeObserver.is_null()) {
+        perf["drawCalls"] = live_->beforeObserver.at("calls");
+        frame["resources"]["gpu"] = live_->beforeObserver.at("gpu");
+        return;
+    }
+#endif
+    perf["drawCalls"] = live_->graphics ? live_->graphics->drawCalls() : 0;
+    if (live_->graphics)
+        frame["resources"]["gpu"] = live_->graphics->stats();
+}
 Json Runtime::inspect() const {
     const auto& c=context();
     Json j=c.world.toJson();
@@ -529,10 +552,12 @@ Json Runtime::inspect() const {
     for (const auto& e : c.events) events.push_back({{"type",e.type},{"data",e.data}});
     j["resources"]=live_->assets->stats(live_->data.get()); j["audio"]=live_->sound.stats(); j["input"]=c.input.toJson();
     auto& perf=j["performance"];
-    perf={{"fps",fps_},{"updateMs",updateMs_},{"renderMs",renderMs_},{"renderedFrames",draws_},
-          {"droppedSteps",clock_.dropped()},{"drawCalls",live_->graphics?live_->graphics->drawCalls():0},
-          {"bodies",live_->physics.count()},{"viewport",{width_,height_}}};
-    if (live_->graphics) j["resources"]["gpu"]=live_->graphics->stats();
+    perf = {{"fps", fps_},
+            {"updateMs", updateMs_},
+            {"droppedSteps", clock_.dropped()},
+            {"bodies", live_->physics.count()},
+            {"viewport", {width_, height_}}};
+    renderStats(j);
     if (live_->script) {
         j["script"]=live_->script->inspect();
         if (!live_->scriptFault.empty()) j["script"]["fault"]=live_->scriptFault;

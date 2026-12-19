@@ -54,7 +54,7 @@ void addVisuals(World& world, const Json& rows) {
             setup["entities"].push_back({{"id", parent}});
         for (const auto& [key, value] : row.items()) {
             if (key != "id" && key != "parent" && key != "position" && key != "rotation" && key != "scale" &&
-                key != "mesh" && key != "light")
+                key != "mesh" && key != "light" && key != "probe")
                 throw std::invalid_argument("unsupported observer addition field: " + key);
         }
     }
@@ -92,8 +92,9 @@ Json Runtime::observe(const Json& request) {
         view.world = c.world;
         view.particles = c.particles;
         view.trails = c.trails;
-    } else if (!request.contains("additions")) {
-        throw std::invalid_argument("isolated preview needs visual additions");
+    } else if (!request.contains("additions") &&
+               (!request.contains("environment") || !request.at("environment").contains("ibl"))) {
+        throw std::invalid_argument("isolated preview needs visual additions or an environment map");
     }
     view.frame=c.frame;
     view.time=c.time;
@@ -148,10 +149,14 @@ Json Runtime::observe(const Json& request) {
             if (preview.contains("light")) {
                 if (!e.light)
                     throw std::invalid_argument(e.id + ": no light to preview");
-                World sample;
-                sample.create(e.id).light = e.light;
-                entry["light"] = sample.toJson().at("entities").at(0).at("light");
+                entry["light"] = scene::snapshot(*e.light);
                 patchComponent(entry["light"], preview.at("light"));
+            }
+            if (preview.contains("probe")) {
+                if (!e.probe)
+                    throw std::invalid_argument(e.id + ": no probe to preview");
+                entry["probe"] = scene::snapshot(*e.probe);
+                patchComponent(entry["probe"], preview.at("probe"));
             }
             if (preview.contains("materials")) {
                 const auto& slots = preview.at("materials");
@@ -189,6 +194,8 @@ Json Runtime::observe(const Json& request) {
             if (preview.contains("scale")) target.scale=e.scale;
             if (preview.contains("light"))
                 target.light = e.light;
+            if (preview.contains("probe"))
+                target.probe = e.probe;
         }
     }
     if (request.contains("additions"))
@@ -199,6 +206,12 @@ Json Runtime::observe(const Json& request) {
         }
     }
     Json result={{"ok",true},{"frame",c.frame},{"generation",generation_}};
+    // A later inspect must describe the game camera even after a different
+    // view has replaced the GPU's transient counters. Reuse across all
+    // observer gestures and thumbnails until the next player presentation.
+    if (live_->beforeObserver.is_null()) {
+        live_->beforeObserver = {{"calls", live_->graphics->drawCalls()}, {"gpu", live_->graphics->stats()}};
+    }
     if (request.contains("point")) {
         const auto& p=request.at("point");
         const Vec2 point{p.at(0).get<float>(),p.at(1).get<float>()};
@@ -218,6 +231,16 @@ Json Runtime::observe(const Json& request) {
         if (!hit.regionCandidates.empty()) result["pick"]["regions"]=hit.regionCandidates;
     } else {
         live_->graphics->draw(view,width_,height_,false);
+        if (request.value("lightingStats", false)) {
+            const auto stats = live_->graphics->stats();
+            if (stats.contains("stage")) {
+                const auto& stage = stats.at("stage");
+                for (const char* key : {"probeVolumes", "localLights", "lightOverflow", "spotShadows", "projectors",
+                                        "projectorOverflow", "volumeLights", "volumeOverflow"})
+                    if (stage.contains(key))
+                        result["lighting"][key] = stage.at(key);
+            }
+        }
     }
     return result;
 }

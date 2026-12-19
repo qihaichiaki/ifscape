@@ -4,14 +4,25 @@ import {$,$$,btn,esc,icon,clamp,num,errorLabel} from './ui.js';
 import {add,sub,mul,dot,unit,boxCorners,cameraBasis,rad,deg} from './geometry.js';
 import {bounds} from './staging.js';
 import {visual,liftOf} from './placement.js';
+import {showLighting} from './lighting.js';
 
-const labels={shape:'基本体',light:'灯光',prefab:'预制体',model:'模型'};
+const labels={shape:'基本体',light:'灯光',prefab:'预制体',model:'模型',probe:'光照图'};
 const studioLight={
   sky:'#3f536a',horizon:'#5b6c80',ground:'#233146',sun:'#fff4df',ambient:'#bdd4f7',
   direction:[.64,.9,.58],intensity:2.4,bloom:.08,vignette:.08,shadows:false,ambientOcclusion:.25
 };
 function sample(entry,scene){
   const item=visual(entry),obj={id:'subject',...item};
+  if(item.probe&&!item.mesh){
+    // White diffuse and chrome, with no direct light or local capture.
+    const ball=(id,x,metallic,roughness)=>({id,position:[x,0,0],scale:[1.7,1.7,1.7],
+      mesh:{model:'@sphere',metallic,roughness}});
+    const base={id:'plinth',position:[0,-.944,0],scale:[4.5,.21,2.45],
+      mesh:{model:'@sphere',color:'#444f61',roughness:.65}};
+    return {additions:[ball('mirror',-.95,1,.03),ball('diffuse',.95,0,.72),base],
+      environment:{...studioLight,ibl:item.probe.map,iblBackground:.36,intensity:0,bloom:0,vignette:0},
+      box:{center:[0,-.08,0],lo:[-1.9,-1,-.95],hi:[1.9,.85,.95]}};
+  }
   if(!item.mesh){
     // A pair of matte objects makes a point or spot light readable in isolation.
     const prop=(id,position,scale,model)=>({id,position,scale,mesh:{model,roughness:.66}});
@@ -26,15 +37,15 @@ function sample(entry,scene){
   return {additions:[obj],box,environment:studioLight};
 }
 
-const heading=entry=>entry.visual.mesh&&!entry.visual.mesh.model.startsWith('@')?150:28;
-function render(player,canvas,entry,yaw=heading(entry),rise=15,zoom=1){
+const heading=entry=>entry.visual.probe?0:entry.visual.mesh&&!entry.visual.mesh.model.startsWith('@')?150:28;
+function render(player,canvas,entry,yaw=heading(entry),rise=15,zoom=1,panorama=false){
   const {box,additions,environment}=sample(entry,player.observer),target=box.center;
   const y=rad(yaw),r=rad(rise),back=unit([Math.sin(y)*Math.cos(r),Math.sin(r),Math.cos(y)*Math.cos(r)]);
   const camera={eye:add(target,back),target,up:[0,1,0]};
   const {right,up,front}=cameraBasis(camera);
   const src=player.canvas,{width:w,height:h}=canvas;
   const ratio=Math.min(src.width/w,src.height/h),dw=w*ratio,dh=h*ratio;
-  const slope=Math.tan(rad(18));
+  const slope=panorama?Math.tan(rad(39))/zoom:Math.tan(rad(18));
   let fit=.01;
   for(const p of boxCorners([box.lo,box.hi])){
     const v=sub(p,target),side=Math.max(Math.abs(dot(v,right))*h/w,Math.abs(dot(v,up)));
@@ -44,8 +55,11 @@ function render(player,canvas,entry,yaw=heading(entry),rise=15,zoom=1){
   const camera3d={...camera,eye:add(target,mul(back,distance)),fov:Math.min(165,deg(Math.atan(slope*src.height/dh))*2),
     near:distance*.001,far:distance+fit*6};
   const direction=add([0,.95,0],add(mul(back,.66),mul(right,-.52)));
-  const result=player.api.control({op:'observe',isolated:true,camera3d,additions,
-    environment:{...environment,direction,fogStart:distance+fit*2,fogEnd:distance+fit*5}});
+  const request={op:'observe',isolated:true,camera3d,
+    environment:{...environment,direction,fogStart:distance+fit*2,fogEnd:distance+fit*5}};
+  if(panorama)request.environment.iblBackground=1;
+  else request.additions=additions;
+  const result=player.api.control(request);
   if(!result.ok)throw Error(result.errors?.join(' ')||'模型预览失败。');
   canvas.getContext('2d',{alpha:false}).drawImage(src,(src.width-dw)*.5,(src.height-dh)*.5,dw,dh,0,0,w,h);
 }
@@ -86,12 +100,12 @@ export class Catalog{
     this.search.focus();
   }
   card(item){
-    const {source,label,kind}=item,ic=kind==='light'?'sun':kind==='prefab'?'prefab':'cube';
-    const path=esc(source),tip=kind==='model'?source:labels[kind]+' · '+label;
+    const {source,label,kind}=item,ic=kind==='light'?'sun':kind==='probe'?'probe':kind==='prefab'?'prefab':'cube';
+    const path=esc(source),tip=kind==='model'||kind==='probe'?source:labels[kind]+' · '+label;
     return `<button class="asset placeable" data-source="${path}" data-action="asset:${path}"
       title="${esc(tip)} · 拖到场景放置，单击查看">
       <span class="thumb ${kind}">${icon(ic,28)}</span>
-      ${kind==='prefab'?'<i class="badge">'+icon('prefab',12)+'</i>':''}
+      ${kind==='prefab'||kind==='probe'?'<i class="badge">'+icon(kind,12)+'</i>':''}
       <span class="clip">${esc(label)}</span></button>`;
   }
   mount(){
@@ -121,7 +135,7 @@ export class Catalog{
       }
       const button=this.visible.values().next().value;
       const key=button.dataset.source,item=this.cards.get(key);
-      const bytes=this.files.get(item?.visual.mesh?.model)?.bytes||0;
+      const bytes=this.files.get(item?.visual.mesh?.model||item?.visual.probe?.map)?.bytes||0;
       // Avoid opening an unbounded model library in the game's media cache.
       // Large entries remain available by explicit click.
       if(item&&!this.cache.has(key)&&this.cache.size<80&&bytes<=4*1024**2&&this.bytes+bytes<=32*1024**2){
@@ -179,24 +193,41 @@ export class Catalog{
     }
     scene.cancelPlace();scene.exitFlight();player.operate('pause');
     const kind=labels[entry.kind],file=this.files.get(entry.source);
-    const size=entry.box?bounds(scene,{item:visual(entry)},['item']).size.map(num).join(' × '):'按原点放置';
+    const probe=file?.probe;
+    const size=probe?`${probe.size}² · ${probe.levels} 级 · 镜面与漫反射`:entry.box||entry.visual.probe?
+      bounds(scene,{item:visual(entry)},['item']).size.map(num).join(' × '):'按原点放置';
     const identity=file?entry.source+' · '+(file.bytes/1024).toFixed(1)+' KB':entry.source;
     const fields=[['placeYaw','转向 °',0,15],['placeSize','大小 ×',1,.1],['placeLift','抬高',liftOf(entry),.25]];
-    app.modal(kind+' · '+entry.label,`<div class="catalog-stage"><canvas id="modelView" width="960" height="530" aria-label="旋转查看模型"></canvas>
-      <small>拖动环绕 · 滚轮推拉 · 双击复位</small></div>
+    app.modal(kind+' · '+entry.label,`<div class="catalog-stage"><canvas id="modelView" width="960" height="530" aria-label="旋转查看资源"></canvas>
+      <small>拖动环绕 · 滚轮推拉 · 双击复位</small>
+      ${probe?'<button id="panorama" aria-pressed="false">全景</button>':''}</div>
       <div class="catalog-info"><code>${esc(identity)}</code><small>${esc(size)}</small></div>
       <div class="catalog-params"><label>对象 ID<input id="placeName" placeholder="自动分配" maxlength="128" autocomplete="off"></label>
       ${fields.map(([id,label,value,step])=>`<label>${label}<input type="number" id="${id}" value="${value}" step="${step}"></label>`).join('')}</div>
-      <p class="hint">点击场景放置，Shift 单击可连续布景。${entry.kind==='prefab'?'将保留预制体引用。':''}</p>
+      <p class="hint">点击场景放置，Shift 单击可连续布景。${probe?'新建 8 × 4 × 8 米局部探针，采集点在中心。':entry.kind==='prefab'?'将保留预制体引用。':''}</p>
       <div id="placeError" class="error"></div>${extra}`,
+      (probe?btn('useEnvironment','sun','在镜头与光照中试用这张光照图','用作环境'):'')+
       btn('atOrigin','axis','将底面中心放在世界原点，保留抬高','放在原点')+
-      btn('placeModel','plus','用场景视口定位','放置到场景','primary'));
+      btn('placeModel','plus','用场景视口定位',probe?'放置探针':'放置到场景','primary'));
     const canvas=$('#modelView'),error=$('#placeError'),apply=$('#modal [data-action="placeModel"]'),
       origin=$('#modal [data-action="atOrigin"]');
-    let yaw=heading(entry),rise=15,zoom=1;
+    const use=$('#modal [data-action="useEnvironment"]');
+    if(use)use.onclick=()=>{
+      if(app.state.copy!==s.copy||app.state.content!==s.content){error.textContent='工程内容已变动，请重新打开资源。';return;}
+      $('#modal').close();
+      showLighting(app,{tab:'ibl',map:entry.source});
+    };
+    let yaw=heading(entry),rise=15,zoom=1,panorama=false;
     const paint=()=>{
-      try{render(player,canvas,entry,yaw,rise,zoom);}
-      catch(e){error.textContent=errorLabel(e);apply.disabled=origin.disabled=true;}
+      try{render(player,canvas,entry,yaw,rise,zoom,panorama);}
+      catch(e){error.textContent=errorLabel(e);apply.disabled=origin.disabled=true;if(use)use.disabled=true;}
+    };
+    const reset=()=>{yaw=heading(entry);rise=panorama?0:15;zoom=1;paint();};
+    if(probe)$('#panorama').onclick=e=>{
+      panorama=!panorama;
+      e.currentTarget.setAttribute('aria-pressed',panorama);
+      e.currentTarget.textContent=panorama?'参考球':'全景';
+      reset();
     };
     paint();
     canvas.onpointerdown=e=>{
@@ -210,7 +241,7 @@ export class Catalog{
       };
     };
     canvas.onlostpointercapture=()=>canvas.onpointermove=null;
-    canvas.ondblclick=()=>{yaw=heading(entry);rise=15;zoom=1;paint();};
+    canvas.ondblclick=reset;
     canvas.onwheel=e=>{e.preventDefault();zoom=clamp(zoom*Math.exp(-e.deltaY*.0015),.15,6);paint();};
     const place=async atOrigin=>{
       const [heading,ratio,lift]=fields.map(([id])=>$('#'+id).valueAsNumber);

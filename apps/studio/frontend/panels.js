@@ -3,7 +3,7 @@ import {bounds,roots} from './staging.js';
 import {Hierarchy} from './hierarchy.js';
 import {Catalog} from './catalog.js';
 import {references} from './material-values.js';
-const kinds={glb:'cube',gltf:'cube',png:'image',jpg:'image',jpeg:'image',wav:'audio',cpp:'code',hpp:'code',h:'code',lua:'code',json:'file'};
+const kinds={glb:'cube',gltf:'cube',ibl:'probe',png:'image',jpg:'image',jpeg:'image',wav:'audio',cpp:'code',hpp:'code',h:'code',lua:'code',json:'file'};
 export const propNames={position:'位置',rotation:'旋转',scale:'缩放',visible:'可见',speed:'速度',strideCm:'步长 (cm)',ringCm:'鸣钟距离 (cm)'};
 export class Panels{
   assetFilter='';assetType='all';logRows=[];hiddenGroups=new Set();
@@ -114,7 +114,7 @@ export class Panels{
     const runtime=this.app.player?.last;
     const scene=doc.files[s.editorScene];
     const title=e?(e.properties?.name||id):id||scene.name;
-    const objectKind=e?(e.light?'灯光':e.mesh?'网格':e.sprite?'精灵':'空对象'):id?'动态对象':'场景';
+    const objectKind=e?(e.light?'灯光':e.probe?'探针':e.mesh?'网格':e.sprite?'精灵':'空对象'):id?'动态对象':'场景';
     const group=(title,ic,body)=>`<details class="property" open><summary>${icon('down',13)}${icon(ic,15)} ${title}</summary><div class="section">${body}</div></details>`;
     if(s.scene!==s.editorScene){
       panel.innerHTML=`<div class="object-head"><span class="object-icon">${icon('game',20)}</span>
@@ -140,9 +140,23 @@ export class Panels{
       const values=global?doc.world[id]:e,original=global?doc.originalWorld[id]:src;
       const fields=['position','rotation','scale'].map(k=>this.field('/entities/'+ptr(id)+'/'+k,propNames[k],values[k],original[k],k==='rotation'?' °':'',s.view.space)).join('')+this.field('/entities/'+ptr(id)+'/visible','可见',e.visible,src.visible);
       html+=group('变换','axis',fields+`<div class="hint">${global?'世界坐标':'局部坐标'} · Enter 预览 · Esc 取消</div><div id="driverHint" class="hint"></div>`);
-      if(e.light)html+=group(e.light.cone?'聚光灯':'点光源','sun',
-        `<div class="kv"><span>强度</span><code>${num(e.light.intensity)}</code><span>范围</span><code>${num(e.light.range)}</code></div>`+
-        btn('lighting','sun','试调选中灯光','调整灯光','stage-link'));
+      if(e.light){
+        const lamp=e.light;
+        html+=group(lamp.cone?'聚光灯':'点光源','sun',
+          `<div class="kv"><span>强度</span><code>${num(lamp.intensity)}</code><span>范围</span><code>${num(lamp.range)} m</code>
+          <span>散射</span><code>${num(lamp.scatter)}</code><span>优先级</span><code>${lamp.priority}</code>
+          ${lamp.cone?`<span>投影</span><code>${num(lamp.cone)}°${lamp.shadows?' · 阴影':''}</code>`:''}
+          ${lamp.cookie?`<span>灯片</span><code class="clip" title="${esc(lamp.cookie)}">${esc(lamp.cookie.split('/').at(-1))}</code>`:''}</div>`+
+          btn('lighting','sun','试调选中灯光','调整灯光','stage-link'));
+      }
+      if(e.probe){
+        const p=e.probe;
+        html+=group('局部环境探针','probe',
+          `<div class="kv"><span>光照图</span><code class="clip" title="${esc(p.map)}">${esc(p.map.split('/').at(-1))}</code>
+          <span>局部尺寸</span><code>${p.size.map(num).join(' × ')}</code><span>过渡带</span><code>${num(p.fade)} m</code>
+          <span>优先级</span><code>${p.priority}</code></div>`+
+          btn('lighting:probe','probe','试调选中探针','调整探针','stage-link'));
+      }
       if(s.dimension==='3d')html+=this.arrangement(s,group);
       const res=e.sprite?.texture||e.mesh?.model;
       if(res)html+=group(objectKind,e.mesh?'cube':'image',`<div class="kv"><span>资源</span><span title="${esc(res)}">${esc(res.split('/').at(-1))}</span>${e.sprite?`<span>图层</span><span>${e.sprite.layer??0}</span><span>尺寸</span><span>${e.sprite.size?.join(' × ')??'自动'}</span>`:''}${e.parent?`<span>父级</span><span>${esc(e.parent)}</span>`:''}</div>`);
@@ -215,7 +229,7 @@ export class Panels{
   assets(){
     const s=this.app.state,root=this.roots.get('assets'),cards=this.catalog.cards;
     const groups={all:['全部资源','folder'],catalog:['布景','plus'],prefab:['预制体','prefab'],cube:['模型','cube'],
-      image:['图像','image'],audio:['音频','audio'],code:['代码','code'],file:['数据','file']};
+      probe:['光照图','probe'],image:['图像','image'],audio:['音频','audio'],code:['代码','code'],file:['数据','file']};
     const type=this.assetType,terms=this.assetFilter.toLowerCase().trim().split(/\s+/).filter(Boolean);
     const sprites=s.assets.filter(f=>!cards.has(f.path));
     const choices=[...cards.values(),...sprites];
@@ -241,6 +255,8 @@ export class Panels{
     const uses=Object.values(this.app.scenes.foreign?this.app.player.last?.entities||{}:this.app.state.document.values.entities).filter(e=>
       entry?.kind==='prefab'?e.prefab===entry.label:references(e).includes(path));
     let html='';
+    if(file?.probe&&!this.app.scenes.foreign&&this.app.state.document.values.environment.ibl===path)
+      html+='<p class="hint">当前场景的环境光照图</p>';
     if(file?.materials?.length)html+='<h3>模型材质</h3><p class="wrap">'+
       file.materials.map(v=>esc(v.name||'未命名')+(v.ifscape?' · 内置效果':'')).join('　')+'</p>';
     if(uses.length)html+='<h3>场景中的引用 · '+uses.length+'</h3>'+

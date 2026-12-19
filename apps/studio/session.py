@@ -12,7 +12,7 @@ from toolchain.workspace import locations
 from toolchain.build.identity import identify, fingerprint, verify_build
 from toolchain.projects.project import Project, Problem, VERSION, build, parse_object, read_object, projects
 from .document import CAMERAS, Document, require, valid_value
-from . import writeback, records, comparison, composition
+from . import writeback, records, comparison, composition, lighting
 from .bounds import model_info
 from .scenes import SceneLibrary
 from toolchain.projects.validate import Check
@@ -30,6 +30,7 @@ READS = {
     "inspect",
     "describe",
     "materials",
+    "lighting",
     "catalog",
     "plan",
     "scenes",
@@ -252,6 +253,7 @@ class Session:
                     if suffix not in (
                         ".glb",
                         ".gltf",
+                        ".ibl",
                         ".png",
                         ".jpg",
                         ".jpeg",
@@ -269,6 +271,7 @@ class Session:
                             "type": suffix[1:],
                             "bytes": item.stat().st_size,
                             **(model_info(item) if suffix in (".glb", ".gltf") else {}),
+                            **(lighting.info(item, self.project.path) if suffix == ".ibl" else {}),
                         }
                     )
         self.catalog = composition.catalog(document.docs[document.scene], self.files) if self.dimension == "3d" else {}
@@ -484,7 +487,7 @@ class Session:
                 return self.library.list()
             if op == "source":
                 return self.library.source(a)
-            if op in AUTHORING or op in ("document", "catalog", "diff"):
+            if op in AUTHORING or op in ("document", "catalog", "lighting", "diff"):
                 requested = a.get("scene", self.doc.scene)
                 if not self.args and requested != self.doc.scene:
                     require(op in READS or data.get("base") == self.revision, "请刷新后再操作。", "stale_revision")
@@ -511,6 +514,8 @@ class Session:
                 return self.doc.packet()
             if op == "catalog":
                 return composition.listing(self, a)
+            if op == "lighting":
+                return lighting.listing(self, a)
             if op == "plan":
                 plan = composition.plan(self, a)
                 candidate = self.doc.materialize(self.doc.composed(plan["additions"], plan["removals"]))

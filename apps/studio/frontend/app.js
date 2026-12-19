@@ -421,7 +421,7 @@ class Workbench{
     else if(action==='arrange')this.player.observer.arrange(key);
     else if(['duplicate','array','remove'].includes(action))await compose(this,action);
     else if(action==='solo'||action==='soloExit')this.player.observer.solo();
-    else if(action==='lighting')await showLighting(this);
+    else if(action==='lighting')await showLighting(this,{tab:j>=0?key:''});
     else if(action==='materials')await showMaterials(this);
     else if(action==='only')this.select(s.selection);
     else if(action==='view')this.op('view',{mode:key});

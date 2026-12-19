@@ -12,7 +12,7 @@ export function tint(original,color){
   return [...round([1,3,5].map(i=>parseInt(color.slice(i,i+2),16)/255)),original[3]];
 }
 
-export async function showTrial(app,Type){
+export async function showTrial(app,Type,options){
   const {player}=app,scene=player.observer;
   if(!player.api||!player.last||scene.drag||$('#modal').open)return;
   if(app.review.active){app.toast('请先结束回看，再试调场景。');return;}
@@ -25,7 +25,7 @@ export async function showTrial(app,Type){
   }
   player.operate('pause');
   try{
-    const trial=new Type(app);
+    const trial=new Type(app,options);
     trial.open();
     app.trial=trial;
   }catch(error){app.toast(errorLabel(error),true);}
@@ -59,8 +59,8 @@ export class Trial{
               <option value="source">开局镜头</option><option value="custom" disabled>自由取景</option></select>
             <label id="lightFov"></label>
             ${this.canFrame?'<button id="trialFocus" title="聚焦主对象">'+icon('focus',14)+'聚焦</button>':''}
-            <button id="lightGrid" class="push" aria-pressed="false">${icon('grid',14)}三分线</button>
-            <button id="lightSplit" aria-pressed="false">${icon('split',14)}对比</button>
+            <button id="lightGrid" class="push" title="三分线" aria-pressed="false">${icon('grid',14)}三分线</button>
+            <button id="lightSplit" title="对比试调前后" aria-pressed="false">${icon('split',14)}对比</button>
           </div>
           <div class="lighting-mat">
             <div id="lightFrame">
@@ -256,6 +256,7 @@ export class Trial{
     const r=this.player.api.control(request);
     if(!r.ok)throw Error(r.errors?.join(' ')||'无法预览，请检查参数。');
     canvas.getContext('2d',{alpha:false}).drawImage(this.player.canvas,0,0);
+    return r;
   }
   draw(){
     if(!this.desk.isConnected||this.saving)return;

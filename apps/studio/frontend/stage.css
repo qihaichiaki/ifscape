@@ -62,7 +62,7 @@ dialog:has(.lighting-desk) .dialog-actions{flex:none;background:var(--panel2)}
 #lightFrame.aiming{cursor:crosshair}
 #lightAim{color:var(--gold)}
 #lightFrame canvas,#lightWipe{position:absolute;width:100%;height:100%;left:0;top:0;pointer-events:none}
-#lightFrame.compare #lightAfter{clip-path:inset(0 0 0 var(--divide))}
+#lightFrame.compare :is(#lightAfter,#trialVolume){clip-path:inset(0 0 0 var(--divide))}
 #lightRule{
   position:absolute;inset:0;pointer-events:none;
   background:linear-gradient(to right,#fff7 1px,#0003 1px,#0003 2px,transparent 2px) -1px 0/33.33333% 100%,
@@ -86,6 +86,16 @@ dialog:has(.lighting-desk) .dialog-actions{flex:none;background:var(--panel2)}
 .lighting-desk aside{display:flex;flex-direction:column;min-height:0;border-left:1px solid var(--line)}
 .lighting-tabs{padding:7px 10px;gap:2px;background:var(--panel2);border-bottom:1px solid var(--line)}
 .lighting-tabs button{flex:1;min-width:0}
+.lighting-tabs:has([data-light-tab="ibl"]) button{padding:0 3px;white-space:nowrap}
+.lighting-budget{padding:8px 12px;line-height:1.4;color:#99d5ec;background:#1d2a34;font-size:11px}
+.lighting-budget.error,.lighting-fields .hint.error{color:#ffb08f}
+.lighting-map{display:flex;align-items:center;gap:10px;margin:4px 0 8px;padding:7px 9px;
+  background:#1f262e;border-radius:4px;color:var(--muted);font-size:11px}
+.lighting-map img{width:44px;height:44px;background:#121923;object-fit:contain}
+.lighting-map span{color:#99d5ec;white-space:nowrap}
+.lighting-map code{font-size:11px;min-width:0}
+#volumeToggle{flex:none;font-size:12px;font-weight:400}
+#spotPreset{margin-left:5px;color:var(--mint)}
 .lighting-fields{flex:1;padding:0 13px 10px}
 .lighting-fields h3{border-top:1px solid var(--hair);padding-top:10px;color:#cfd7e3}
 .lighting-fields h3:first-child{padding-top:0;border:0}
@@ -104,21 +114,32 @@ dialog:has(.lighting-desk) .dialog-actions{flex:none;background:var(--panel2)}
 .lighting-row button:disabled{visibility:hidden}
 .lighting-row input{width:100%;height:24px}
 .lighting-row input[type=checkbox]{grid-column:2/4;margin:0}
-.lighting-row select{grid-column:2/4;width:100%}
+.lighting-row select{grid-column:2/4;width:100%;max-width:100%;min-width:0}
 .lighting-row input[type=color]{padding:0 2px;cursor:pointer}
 .lighting-row code{font-size:12px;text-align:center;color:#ccd3dc}
 #lightRevert{background:#31363e;height:29px;border-color:#424a55;margin:8px 12px 10px;color:#c7d0d9}
 #lightRevert:hover{background:#3b424a}
 .lighting-write{flex:none}
 .lighting-notice{color:var(--muted);margin:0 6px}
-@container (max-width:570px){
+@container (max-width:635px){
   .lighting-toolbar>svg,.lighting-info .mono,#lightFov input[type=range]{display:none}
   .lighting-toolbar,.lighting-info{flex-wrap:wrap;gap:3px}
   #lightFov{flex:none}
   #lightHistogram{margin-left:auto}
 }
-@media(max-width:750px){
-  .lighting-desk{grid-template-columns:1fr;grid-template-rows:minmax(232px,52%) minmax(200px,1fr)}
+@container (max-width:425px){
+  .lighting-toolbar select{width:92px}
+  .lighting-toolbar button{padding-inline:4px;font-size:0;gap:0}
+  .lighting-info .mono,.trial-motion span:last-child{display:none}
+  .lighting-info #lightHistogram{width:84px}
+}
+@media(max-width:625px),(max-width:750px) and (min-height:700px){
+  .lighting-desk{grid-template-columns:1fr;grid-template-rows:minmax(0,48%) minmax(0,1fr)}
   .lighting-notice{order:-1;width:100%;white-space:normal}
   dialog:has(.lighting-desk) .dialog-actions{flex-wrap:wrap}
+}
+@media(max-width:625px) and (max-height:650px){
+  .lighting-desk .lighting-info{display:none}
+  .lighting-desk #lightRevert{margin:3px 10px;height:23px}
+  .lighting-budget,.lighting-tabs{padding-block:3px}
 }

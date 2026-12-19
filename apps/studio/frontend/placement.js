@@ -2,11 +2,11 @@
 // Every hit is sampled without the ghosts, including earlier brush stamps.
 import {$,uid,num,clamp} from './ui.js';
 import {mapPoint} from './player.js';
-import {add,sub,mul,rotation,angles,mm,round,boxCorners} from './geometry.js';
+import {add,sub,mul,pose,rotation,angles,mm,round,boxCorners} from './geometry.js';
 import {bounds,intersect} from './staging.js';
 
 const origin=[0,0,0],up=[0,1,0];
-export const liftOf=entry=>entry.visual.mesh?0:entry.visual.light?.cone?3:1.8;
+export const liftOf=entry=>entry.visual.mesh||entry.visual.probe?0:entry.visual.light?.cone?3:1.8;
 const inside=([x,y],canvas)=>x>=0&&y>=0&&x<canvas.width&&y<canvas.height;
 
 export function visual(entry,heading=0,ratio=1){
@@ -178,11 +178,12 @@ export class Placement{
     for(const row of this.active.repeated)g.dot(g.lens.project(row.target),3,ink);
     if(!this.current)return;
     const {target,box,ghost}=this.current,{position}=ghost;
+    if(ghost.probe||ghost.light)g.volume(pose({[ghost.id]:ghost},ghost.id),ghost);
     if(ghost.mesh){
       if(!box.approximate)g.box(boxCorners([box.lo,box.hi]).map(p=>add(p,position)),ink+'bf',1.2);
     }else{
       g.line(target,position,'#ffde9b',1.3);
-      g.dot(g.lens.project(position),8,'#ffde9b');
+      g.dot(g.lens.project(position),8,ghost.probe?'#75c7ff':'#ffde9b');
     }
     g.dot(g.lens.project(target),5,'#183134',ink);
   }

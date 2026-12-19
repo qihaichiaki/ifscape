@@ -1,4 +1,4 @@
-import {add,sub,mul,unit,len,dist,dot,pose,world,rotation,units,lens,distanceToLine,boxCorners,spriteCorners,rad} from './geometry.js';
+import {add,sub,mul,unit,len,dist,dot,cross,pose,world,rotation,units,lens,distanceToLine,boxCorners,spriteCorners,rad} from './geometry.js';
 import {bounds} from './staging.js';
 
 const colors=['#ff747c','#74df8f','#62a6ff'];
@@ -40,9 +40,9 @@ export function colliderGeometry(entity,preview){
 }
 
 export class Guides {
-  constructor(scene){
+  constructor(scene,canvas=scene.player.overlay){
     this.scene=scene;
-    this.canvas=scene.player.overlay;
+    this.canvas=canvas;
     this.ctx=this.canvas.getContext('2d');
   }
   path(points,color,width=1,close=false,fill=''){
@@ -134,31 +134,84 @@ export class Guides {
       }
     }
   }
+  volume(tr,e){
+    const {origin,axes}=tr,u=this.u;
+    if(e.probe){
+      const half=mul(e.probe.size||[10,10,10],.5),fade=e.probe.fade??1;
+      const box=(v,ink)=>this.box(boxCorners([mul(v,-1),v]).map(q=>world(tr,q)),ink,1.25);
+      box(half,'#75c7ffdf');
+      // The renderer normalizes the columns of the world matrix. The
+      // blend distance is in metres, even on non-uniformly scaled rooms.
+      const full=half.map((v,i)=>v-fade/len(axes[i]));
+      if(fade>0&&full.every(v=>v>0)){
+        this.ctx.setLineDash([5*u,4*u]);
+        box(full,'#a4eaffae');
+        this.ctx.setLineDash([]);
+      }
+      this.line(origin,world(tr,[0,0,-half[2]]),'#c2f5ffbb',1.5);
+    }
+    if(!e.light)return;
+    const {range=8,cone=0,softness=.3}=e.light;
+    const gold='#ffda86';
+    const loop=(points,ink)=>points.forEach((q,i)=>this.line(q,points[(i+1)%points.length],ink));
+    if(!cone){
+      for(let i=0;i<3;i++)loop(circle((c,s)=>
+        add(origin,mul(add(mul(units[i],c),mul(units[(i+1)%3],s)),range))),gold+'c0');
+      return;
+    }
+    // Match the projector's local -Z, normalized even under a scaled parent.
+    // Inverse-square light cuts off on a sphere, not on the far plane.
+    const axis=unit(mul(axes[2],-1)),right=unit(cross(axis,axes[1])),up=cross(right,axis);
+    const point=(dir,angle)=>add(origin,mul(add(mul(axis,Math.cos(angle)),mul(dir,Math.sin(angle))),range));
+    const rim=half=>circle((c,s)=>point(add(mul(right,c),mul(up,s)),rad(half)));
+    const outer=rim(cone);
+    loop(outer,gold+'df');
+    for(const dir of [right,up]){
+      for(const sign of [-1,1])this.line(origin,point(dir,rad(cone)*sign),gold+'c0');
+      let last=point(dir,-rad(cone));
+      for(let i=1;i<=24;i++){
+        const next=point(dir,rad(cone)*(i/12-1));
+        this.line(last,next,gold+'84');last=next;
+      }
+    }
+    if(softness>0&&softness<1){
+      this.ctx.setLineDash([4*u,4*u]);
+      loop(rim(cone*(1-softness)),gold+'99');
+      this.ctx.setLineDash([]);
+    }
+    const top=outer[16],center=add(origin,mul(axis,range*Math.cos(rad(cone))));
+    this.line(center,top,'#ffeeb5cc',1.5);
+    this.dot(this.lens.project(top),3,gold);
+  }
+  previewVolume(camera,tr,entity){
+    const {width,height}=this.canvas;
+    this.camera=camera;
+    this.lens=lens(camera,width,height);
+    this.u=width/(this.canvas.clientWidth||width);
+    this.ctx.clearRect(0,0,width,height);
+    this.volume(tr,entity);
+    this.dot(this.lens.project(tr.origin),4,entity.probe?'#75c7ff':'#ffda86');
+  }
   lights(entities,hidden,active){
     const gold='#ffda86',u=this.u;
     const s=this.scene.app.state;
     const list=s.view.lightIcons?Object.values(entities):s.selectedIds.map(id=>entities[id]);
     for(const e of list){
-      if(!e?.light||!e.visible||hidden.has(e.id))continue;
+      if(!(e?.light||e?.probe)||!e.visible||hidden.has(e.id))continue;
       const tr=pose(entities,e.id,this.scene.preview),p=this.lens.project(tr.origin);
+      if(active===e.id)this.volume(tr,e);
       if(!p)continue;
       this.lamps.push({id:e.id,p});
-      if(active===e.id){
-        const {range,cone}=e.light;
-        const [a,b,v]=tr.orientation;
-        const at=cone?sub(tr.origin,mul(v,range)):tr.origin;
-        const ring=(x,y,r)=>circle((c,s)=>add(at,mul(add(mul(x,c),mul(y,s)),r)));
-        const rings=cone?[ring(a,b,range*Math.tan(rad(cone)))]:[ring(a,b,range),ring(b,v,range),ring(v,a,range)];
-        for(const points of rings)points.forEach((q,i)=>{
-          this.line(q,points[(i+1)%points.length],gold+'c0');
-          if(cone&&i%16===0)this.line(tr.origin,q,gold+'98');
-        });
-      }
-      this.dot(p,10,'#24212ad8',gold+'b5');
-      this.dot(p,3.5,gold);
-      for(let i=0;i<8;i++){
-        const dir=[Math.cos(i*Math.PI/4)*u,Math.sin(i*Math.PI/4)*u];
-        this.path([add(p,mul(dir,5.5)),add(p,mul(dir,7.5))],gold,1.3);
+      if(e.probe){
+        this.path(square(p,u*8),'#9ddaff',1.5,true,'#112137db');
+        this.dot(p,4,e.light?gold:'#75c7ff');
+      }else{
+        this.dot(p,10,'#24212ad8',gold+'b5');
+        this.dot(p,3.5,gold);
+        for(let i=0;i<8;i++){
+          const dir=[Math.cos(i*Math.PI/4)*u,Math.sin(i*Math.PI/4)*u];
+          this.path([add(p,mul(dir,5.5)),add(p,mul(dir,7.5))],gold,1.3);
+        }
       }
     }
   }
@@ -219,7 +272,7 @@ export class Guides {
     if(!e||hidden.has(id))return;
     const tr=pose(entities,id,scene.preview),box=scene.box(e);
     if(!group&&e.sprite)this.path(spriteCorners(e.sprite).map(v=>this.lens.project(world(tr,v))),select,1.5,true,select+'12');
-    else if(!group&&box)this.box(boxCorners(box).map(v=>world(tr,v)),select+'c4',1.1);
+    else if(!group&&box&&(!e.probe||e.mesh))this.box(boxCorners(box).map(v=>world(tr,v)),select+'c4',1.1);
     const anchor=group?.center||scene.anchor(e,tr),pivot=this.lens.project(anchor);
     if(!pivot)return;
     this.pivot={pivot,tr,anchor,box};

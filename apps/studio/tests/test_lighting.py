@@ -1,0 +1,124 @@
+"""File-scoped light and probe overrides without optional baker dependencies."""
+
+import shutil
+import unittest
+
+from apps.studio.session import Session
+from apps.studio.tests.environment import ROOT, studio_home
+from toolchain.assets.iblfile import HEADER, LUT, MAGIC
+from toolchain.projects.project import Problem, Project, read_object, write_json
+
+
+def dark_room():
+    edge, levels = 16, 5
+    header = HEADER.pack(MAGIC, edge, levels, LUT, *([0] * 27))
+    return header + bytes(LUT * LUT * 4 + 48 * sum((edge >> i) ** 2 for i in range(levels)))
+
+
+class Lighting(unittest.TestCase):
+    def setUp(self):
+        self.root = studio_home(self) / "house"
+        shutil.copytree(ROOT / "templates/basic3d", self.root)
+        self.project = Project.load(str(self.root))
+        self.source = self.root / self.project.game["scene"]
+        self.map = "assets/窗.ibl"
+        (self.root / self.map).write_bytes(dark_room())
+        self.scene = {
+            "name": "room",
+            "prefabs": {"entry": {"light": {"cone": 28}, "probe": {"map": self.map}}},
+            "entities": [{"id": "a/~", "prefab": "entry"}, {"id": "b", "prefab": "entry"}],
+        }
+        write_json(self.source, self.scene)
+        self.raw = self.source.read_bytes()
+        self.session = Session(self.project)
+
+    def op(self, op, **args):
+        s = self.session
+        return s.request(
+            {"v": 1, "session": s.id, "copy": s.project.copy_id, "base": s.revision, "op": op, "args": args}
+        )
+
+    def save(self):
+        self.op("save", stamp=self.session.stamp, content=self.session.doc.content)
+
+    def test_inherited_probe_and_lamp_share_one_undo(self):
+        listing = self.op("lighting", query="probe 窗", limit=1)
+        self.assertEqual((listing["total"], len(listing["items"])), (2, 1))
+        self.assertNotIn("runtime", listing)
+        item = listing["items"][0]
+        self.assertEqual(item["probe"]["size"], [10, 10, 10])
+        self.assertTrue(item["probe"]["projected"])
+        self.assertFalse(item["light"]["shadows"])
+        self.assertEqual(item["path"], "/entities/a~1~0/")
+        self.assertEqual(listing["environment"]["ibl"], "")
+        prefix = item["path"]
+        self.op(
+            "edit",
+            changes=[
+                {"path": prefix + "probe/size", "value": [5, 4, 8]},
+                {"path": prefix + "probe/projected", "value": False},
+                {"path": prefix + "light/shadows", "value": True},
+                {"path": prefix + "light/scatter", "value": 0.015},
+                {"path": "/environment/ibl", "value": self.map},
+                {"path": "/environment/iblBackground", "value": 0.65},
+            ],
+        )
+        self.save()
+        saved = read_object(self.source)
+        self.assertEqual(saved["environment"], {"ibl": self.map, "iblBackground": 0.65})
+        self.assertEqual(saved["prefabs"], self.scene["prefabs"])
+        self.assertEqual(saved["entities"][0]["probe"], {"size": [5, 4, 8], "projected": False})
+        self.assertEqual(saved["entities"][0]["light"], {"shadows": True, "scatter": 0.015})
+        self.assertEqual(saved["entities"][1], self.scene["entities"][1])
+        self.op("undo")
+        self.save()
+        self.assertEqual(self.source.read_bytes(), self.raw)
+
+    def test_probe_catalog_and_create(self):
+        self.assertIn("prefab:entry", self.session.catalog)
+        self.assertEqual(self.op("catalog", query="probe")["items"][0]["source"], self.map)
+        require_path = {"source": self.map, "id": "west", "position": [0, 2, -1]}
+        self.op("compose", add=[require_path])
+        self.op("edit", path="/entities/west/probe/priority", value=2)
+        self.assertEqual(self.op("lighting", offset=2)["items"][0]["probe"]["priority"], 2)
+        self.save()
+        self.assertEqual(
+            read_object(self.source)["entities"][-1],
+            {"id": "west", "position": [0, 2, -1], "probe": {"map": self.map, "size": [8, 4, 8], "priority": 2}},
+        )
+        self.op("undo")
+        self.op("undo")
+        self.save()
+        self.assertEqual(self.source.read_bytes(), self.raw)
+
+    def test_reject_invalid_and_unmounted_lighting(self):
+        for key, value in [
+            ("probe/map", "../house/assets/窗.ibl"),
+            ("probe/map", "assets/missing.ibl"),
+            ("probe/size", [1, 2, 0]),
+            ("probe/priority", 2.1),
+            ("probe/priority", 32768),
+            ("probe/fade", -0.1),
+            ("probe/projected", 1),
+            ("light/cookie", self.map),
+            ("light/scatter", -0.01),
+            ("light/priority", True),
+            ("light/cookie", "assets/missing.png"),
+        ]:
+            with self.subTest(key=key, value=value), self.assertRaises(Problem):
+                self.op("edit", path="/entities/b/" + key, value=value)
+        with self.assertRaises(Problem):
+            self.op(
+                "edit",
+                changes=[
+                    {"path": "/entities/b/light/shadows", "value": True},
+                    {"path": "/entities/b/light/cone", "value": 0},
+                ],
+            )
+        with self.assertRaises(Problem):
+            self.op("lighting", limit=1000)
+        (self.root / "assets/bad.ibl").write_bytes(b"broken")
+        session = Session(self.project)
+        self.assertNotIn("assets/bad.ibl", session.catalog)
+        self.assertFalse(self.session.doc.diff())
+        self.assertEqual(self.source.read_bytes(), self.raw)

@@ -174,7 +174,11 @@ EMSCRIPTEN_KEEPALIVE const char* ifscape_control(const char* command) {
         if (testing && op.value("op","")=="replayTo") {
             auto result=runtime->replay(op.at("script"),{},op.value("mounted",false)
                    ? Runtime::ReplayMedia::mounted : Runtime::ReplayMedia::fresh);
-            if (runtime->active() && !deferPreview) runtime->present();
+            if (runtime->active() && !deferPreview) {
+                runtime->present();
+                if (result.contains("final"))
+                    runtime->renderStats(result.at("final"));
+            }
             return result;
         }
         // Only the focused Studio viewport opts in. Inject the normalized
@@ -200,8 +204,13 @@ EMSCRIPTEN_KEEPALIVE const char* ifscape_control(const char* command) {
         if (deferPreview && op.contains("steps")) present=false;
 #endif
         if (present) {
-            try { runtime->present(); }
-            catch (const std::exception& e) {
+            try {
+                runtime->present();
+#ifdef IFSCAPE_DEV
+                if (report.contains("final"))
+                    runtime->renderStats(report.at("final"));
+#endif
+            } catch (const std::exception& e) {
                 // Rendering follows the transaction. Keep the commit flag so
                 // the Web mount cannot revert underneath an accepted session.
                 report["ok"]=false;
