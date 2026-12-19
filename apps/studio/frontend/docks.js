@@ -105,7 +105,7 @@ export class Docks {
       if(selected)selected.scrollIntoView({block:'nearest',inline:'nearest'});
     }
     this.size();
-    this.app.panels?.revealSelection();
+    this.app.panels?.tree.reveal();
   }
   async save(){
     const write={copy:this.app.state.copy};

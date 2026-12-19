@@ -90,6 +90,7 @@ export class Player {
     this.app.review?.resize();
   }
   current() {
+    this.ensureSnapshot();
     return {...this.last,ticks:this.ticks,playing:this.playing,content:this.content};
   }
   resetTrace(){
@@ -97,6 +98,7 @@ export class Player {
     this.events=[];this.timeline=[];this.pending=[];this.ticks=0;this.cues=[];
     this.traceDirty=true;
     this.startGeneration=0;
+    this.needsSnapshot=false;
   }
   trace(){
     return {steps:this.events,recordedTicks:this.ticks,seed:this.seed,scene:this.initialScene,
@@ -137,11 +139,8 @@ export class Player {
       this.app.panels.inspector();
     }
   }
-  receive(reply,base=0,draw=true,advanced=0) {
-    if(!reply.ok)throw Error(reply.errors?.join('\n')||'游戏运行失败。');
-    if(reply.audioOverflow)throw Error('声音事件超过 65536 条，请缩短录制。');
-    for(const event of reply.audioEvents||[])this.cues.push({...event,tick:event.tick+base});
-    const value=reply.final;
+  snapshot(value){
+    this.needsSnapshot=false;
     if(!this.startGeneration) {
       this.startGeneration=value.generation;
       this.initialScene=value.scene;this.seed=value.seed;
@@ -151,11 +150,31 @@ export class Player {
       this.timeline.push({ticks:this.ticks,generation:this.last.generation,scene:this.last.scene});
       this.traceDirty=true;
     }
+  }
+  ensureSnapshot(){
+    // Keep the full graph off intermediate frames. Sampling for the live
+    // inspector, pausing or freezing must read the exact current world.
+    if(!this.needsSnapshot||!this.api)return;
+    const state=this.api.inspect();
+    if(state.ok===false)throw Error(state.errors?.join('\n')||'读取游戏现场失败。');
+    this.snapshot(state);
+  }
+  receive(reply,base=0,draw=true,advanced=0) {
+    if(!reply.ok)throw Error(reply.errors?.join('\n')||'游戏运行失败。');
+    if(reply.audioOverflow)throw Error('声音事件超过 65536 条，请缩短录制。');
+    for(const event of reply.audioEvents||[])this.cues.push({...event,tick:event.tick+base});
+    if(reply.progress)this.needsSnapshot=true;
+    else this.snapshot(reply.final);
     this.deferred=!draw;
     if(draw)this.copySurface();
     this.app.preview.progress(this,advanced,draw);
     if(this.playing)this.app.mix.move(this);
-    if(!this.secondary){
+    if(reply.progress){
+      if(performance.now()-this.app.lastFrame>90){
+        this.app.lastFrame=performance.now();
+        this.app.showTime({...reply.progress,ticks:this.ticks,playing:this.playing});
+      }
+    }else if(!this.secondary){
       this.paint();
       this.app.frame(this.current());
     }
@@ -166,11 +185,13 @@ export class Player {
     this.deferred=false;
   }
   flush(){
-    if(!this.deferred||!this.api)return;
+    if(!this.api)return;
+    if(!this.deferred){this.ensureSnapshot();return;}
     // A stop, screenshot or precise seek needs this tick, even if playback
     // skipped its draw. An empty batch presents without touching the input.
     const reply=this.api.control({steps:[]});
     if(!reply.ok)throw Error(reply.errors.join(' '));
+    this.snapshot(reply.final);
     this.copySurface();
   }
   paint(){
@@ -204,12 +225,12 @@ export class Player {
       this.receive(reply,base,draw,tick-base);
     }else if(draw)this.flush();
   }
-  step(frames=1,draw=frames>0||!this.playing){
+  step(frames=1,draw=frames>0||!this.playing,studioPlayback=false){
     const steps=this.pending.splice(0);
     if(frames>0)steps.push({op:'advance',frames});
     if(!steps.length)return;
     const sampleGamepads=frames>0&&this.playing&&document.hasFocus()&&document.activeElement===this.target;
-    const result=this.api.control({steps,trackAudio:true,deferPreview:!draw,sampleGamepads});
+    const result=this.api.control({steps,trackAudio:true,deferPreview:!draw,sampleGamepads,studioPlayback});
     if(!result.ok)throw Error(result.errors.join(' '));
     if(result.padSteps?.length){
       steps.splice(steps.length-1,0,...result.padSteps);
@@ -289,7 +310,8 @@ export class Player {
     const frames=Math.floor(this.balance);
     this.balance-=frames;
     if(!frames)return;
-    try{this.step(frames,this.app.preview.due(frames));}
+    const gameOnly=!this.secondary&&!this.app.review.active&&this.app.state.view.mode==='game';
+    try{this.step(frames,this.app.preview.due(frames),gameOnly);}
     catch(e){this.playing=false;this.app.error(e);}
   }
   bind(){

@@ -1,19 +1,23 @@
 // One paused player and two transient renders. Only Apply reaches Document.
 import {$,$$,btn,esc,icon,clamp,num,ptr,errorLabel} from './ui.js';
-import {sub,mul,unit,len,dist,deg,rad,round,navigateCamera,cameraBasis} from './geometry.js';
+import {sub,mul,unit,dist,deg,rad,round,navigateCamera,cameraBasis,lens} from './geometry.js';
 
 const presets=[
-  ['朝霞',-59,12,'#f9dbab','#fde2bf','#6f92bc','#a0b0d7',2.35,.33,.28,.17,0],
-  ['晴昼',-35,53,'#fff1d6','#fff3de','#73abe1','#b6cae5',2.7,.12,.08,.06,0],
-  ['暮金',104,8,'#ffbc76','#ffb384','#78649d','#8e82bc',3.1,.4,.45,.24,0],
-  ['月夜',-75,32,'#90bcff','#354362','#111a3b','#536896',.65,.14,.05,.13,1.3]
+  {name:'朝霞',azimuth:-59,elevation:12,sun:'#f9dbab',horizon:'#fde2bf',sky:'#6f92bc',ambient:'#a0b0d7',
+    intensity:2.35,sunSize:1.25,clouds:.33,shafts:.28,haze:.17},
+  {name:'晴昼',azimuth:-35,elevation:53,sun:'#fff1d6',horizon:'#fff3de',sky:'#73abe1',ambient:'#b6cae5',
+    intensity:2.7,sunSize:1,clouds:.12,shafts:.08,haze:.06},
+  {name:'暮金',azimuth:104,elevation:8,sun:'#ffbc76',horizon:'#ffb384',sky:'#78649d',ambient:'#8e82bc',
+    intensity:3.1,sunSize:1.6,clouds:.4,shafts:.45,haze:.24},
+  {name:'月夜',azimuth:-155,elevation:12,sun:'#90bcff',horizon:'#354362',sky:'#111a3b',ambient:'#536896',
+    intensity:.65,sunSize:2.2,clouds:.14,shafts:.05,haze:.13,stars:1.3,moon:1,nebula:.7,aurora:.55}
 ];
 // The slider covers a useful working range. Its numeric partner also
 // accepts more extreme values, checked by the regular scene decoder.
 const tabs=[
   ['sun','日光','environment',[
-    '太阳', ['azimuth','方位 °',-180,180,1],['elevation','高度 °',-90,90,1],
-    ['intensity','强度',0,8],['sunSize','日轮',.1,6],['sun','日光色'],['ambient','环境色'],
+    '日月', ['azimuth','方位 °',-180,180,1],['elevation','高度 °',-90,90,1],
+    ['intensity','强度',0,8],['sunSize','日月大小',.1,6],['sun','光源色'],['ambient','环境色'],
     '天空与地面',['sky','天顶色'],['horizon','地平线'],['ground','地面色'],
     '阴影',['shadows','开启阴影'],['shadowSize','覆盖范围',1,120,.1],['shadowCascades','阴影级数',1,3,1],
     ['shadowSoftness','阴影柔度',0,1]
@@ -21,7 +25,8 @@ const tabs=[
   ['air','大气','environment',[
     '云层',['clouds','云量',0,1],['cloudScale','云尺度',.05,5],['cloudSpeed','云速',-4,4],
     '空气透视',['fogStart','起雾距离',0,100,.1],['fogEnd','雾尽距离',1,300,.1],
-    ['haze','薄雾',0,2],['shafts','光束',0,2],['stars','星光',0,3]
+    ['haze','薄雾',0,2],['shafts','光束',0,2],
+    '夜空',['moon','月面',0,1],['stars','星光',0,3],['nebula','星云',0,2],['aurora','极光',0,2]
   ]],
   ['grade','成像','environment',[
     '色调',['exposure','曝光 EV',-4,4,.05],['saturation','饱和度',0,2],['vignette','暗角',0,1],
@@ -71,11 +76,13 @@ class Lighting{
     this.player=app.player;
     this.s=app.state;
     this.live=this.player.last;
-    this.hidden=this.player.observer.hidden();
+    const game=this.s.view.mode==='game';
+    this.hidden=game?[]:this.player.observer.hidden();
     this.id=this.s.selection;
     const {environment,ocean,camera3d,entities}=this.s.document.values;
     this.sourceCamera=camera3d;
-    this.camera=this.s.editorCamera;
+    this.initialSource=game?'game':'editor';
+    this.camera=this.initialCamera=game?this.live.camera3d:this.s.editorCamera;
     this.original={environment,ocean,light:entities[this.id]?.light};
     this.values=structuredClone(this.original);
     this.sun=this.startSun=angles(environment.direction);
@@ -108,7 +115,7 @@ class Lighting{
               </div>
             </div>
           </div>
-          <div class="lighting-info"><span>拖动环绕 · Shift 拖动平移 · 滚轮推拉</span>
+          <div class="lighting-info"><span>拖动环绕 · Shift 平移 · 滚轮推拉<span id="lightAim"> · Alt 拖动日月</span></span>
             <span class="push mono">${width} × ${height}</span>
             <canvas id="lightHistogram" width="144" height="34" title="画面亮度分布 · 不含辅助线和标注"></canvas>
           </div>
@@ -150,14 +157,14 @@ class Lighting{
     $('#lightRevert').onclick=()=>{
       this.values=structuredClone(this.original);
       this.sun=this.startSun;
-      this.setCamera(this.s.editorCamera,'editor');
+      this.setCamera(this.initialCamera,this.initialSource);
       this.write.checked=false;
       this.fields(this.tab);
     };
     this.write.onchange=()=>this.schedule();
     this.apply.onclick=()=>this.commit();
     this.bindFrame();
-    this.setCamera(this.camera,'editor');
+    this.setCamera(this.camera,this.initialSource);
     this.fields(this.tab);
   }
   fields(tab){
@@ -172,7 +179,7 @@ class Lighting{
     }
     let html='';
     if(tab==='sun'){
-      html='<div class="lighting-presets">'+presets.map(([name,,,sun,horizon,sky],i)=>
+      html='<div class="lighting-presets">'+presets.map(({name,sun,horizon,sky},i)=>
         `<button data-preset="${i}" title="试用${name}的日光和大气设置">
            <i style="background:linear-gradient(to bottom,${sky},${horizon} 80%,${sun})"></i>${name}
          </button>`).join('')+'</div>';
@@ -191,7 +198,7 @@ class Lighting{
       if(typeof set[key]==='boolean')input=`<input type="checkbox" ${target}>`;
       else if(min===undefined)input=`<input type="color" ${target}><code></code>`;
       else input=`<input type="range" min="${min}" max="${max}" step="${step}" data-slide="${key}" aria-label="${label}滑块">
-                  <input type="number" step="any" ${target}>`;
+                  <input type="number" step="any" required ${target}>`;
       return `<div class="lighting-row" data-key="${key}"><span>${label}</span>${input}
         <button data-restore="${key}" title="还原${label}" aria-label="还原${label}">${icon('reset',13)}</button></div>`;
     }).join('');
@@ -230,15 +237,27 @@ class Lighting{
     let value=input.valueAsNumber;
     if(input.type==='checkbox')value=input.checked;
     else if(input.type==='color')value=tint(this.original[this.section][key],input.value);
-    else if(!Number.isFinite(value))return;
+    else if(!Number.isFinite(value)){this.schedule();return;}
     this.change(key,value,input);
   }
   preset(index){
-    const [,azimuth,elevation,sun,horizon,sky,ambient,intensity,clouds,shafts,haze,stars]=presets[index];
-    this.sun={azimuth,elevation};
+    const {name,azimuth,elevation,sun,horizon,sky,ambient,...settings}=presets[index];
+    this.sun=settings.moon&&!this.camera.ortho?this.aim(.35,.18):{azimuth,elevation};
+    this.sun.elevation=Math.max(6,this.sun.elevation);
     const env=this.values.environment;
-    Object.assign(env,{direction:towards(azimuth,elevation),intensity,clouds,shafts,haze,stars});
+    Object.assign(env,{direction:towards(this.sun.azimuth,this.sun.elevation),stars:0,moon:0,nebula:0,aurora:0},settings);
     for(const [key,v] of Object.entries({sun,horizon,sky,ambient}))env[key]=tint(this.original.environment[key],v);
+    this.refresh();
+  }
+  aim(x,y){
+    const {width,height}=this.after;
+    const view=lens(this.camera,width,height);
+    return angles(sub(view.unproject([x*width,y*height],1),this.camera.eye));
+  }
+  pointSun(e){
+    const rect=this.frame.getBoundingClientRect();
+    this.sun=this.aim((e.clientX-rect.left)/rect.width,(e.clientY-rect.top)/rect.height);
+    this.values.environment.direction=towards(this.sun.azimuth,this.sun.elevation);
     this.refresh();
   }
   bindFrame(){
@@ -267,11 +286,16 @@ class Lighting{
       if(e.target===divider||e.button>1||!e.isPrimary)return;
       e.preventDefault();
       this.frame.setPointerCapture(e.pointerId);
+      if(e.altKey&&!this.camera.ortho){
+        drag={kind:'sun'};
+        this.frame.classList.add('aiming');this.pointSun(e);return;
+      }
       drag={x:e.clientX,y:e.clientY,kind:e.shiftKey||e.button===1?'pan':'orbit'};
     };
-    this.frame.onlostpointercapture=()=>{drag=null;};
+    this.frame.onlostpointercapture=()=>{drag=null;this.frame.classList.remove('aiming');};
     this.frame.onpointermove=e=>{
       if(!drag||!this.frame.hasPointerCapture(e.pointerId))return;
+      if(drag.kind==='sun'){this.pointSun(e);return;}
       this.setCamera(navigateCamera(this.camera,drag.kind,e.clientX-drag.x,e.clientY-drag.y,
         this.frame.clientWidth,this.frame.clientHeight,1));
       drag.x=e.clientX;drag.y=e.clientY;
@@ -286,9 +310,9 @@ class Lighting{
       }
     };
     const lens=$('#lightFov');
-    lens.innerHTML='<span></span><input type="range"><input type="number" step="any">';
+    lens.innerHTML='<span></span><input type="range"><input type="number" step="any" required>';
     lens.oninput=e=>{
-      if(!Number.isFinite(e.target.valueAsNumber))return;
+      if(!Number.isFinite(e.target.valueAsNumber)){this.schedule();return;}
       const key=this.camera.ortho?'height':'fov';
       this.setCamera({...this.camera,[key]:e.target.valueAsNumber},'custom',e.target);
     };
@@ -296,6 +320,7 @@ class Lighting{
   setCamera(cam,which='custom',active=null){
     this.camera=cam;
     $('#lightSource').value=which;
+    $('#lightAim').hidden=cam.ortho;
     const lens=$('#lightFov'),label=cam.ortho?'正交高度':'视角 °';
     $('span',lens).textContent=label;
     for(const input of $$('input',lens)){
@@ -354,6 +379,8 @@ class Lighting{
     if(!this.desk.isConnected||this.saving)return;
     if(this.stale()){this.guard();return;}
     try{
+      const invalid=$('input[type="number"]:invalid',this.desk);
+      if(invalid)throw Error('请输入有效数值（'+invalid.getAttribute('aria-label')+'）。');
       const {changes,request}=this.proposal(),env=this.values.environment;
       if(env.fogEnd<=env.fogStart)throw Error('雾尽距离需大于起雾距离。');
       if(this.camera.ortho?this.camera.height<=0:this.camera.fov<=0||this.camera.fov>=179)

@@ -1,6 +1,6 @@
 import {$,btn,esc,clamp,num} from './ui.js';
 import {mapPoint} from './player.js';
-import {add,sub,unit,units,dot,len,mul,dist,pose,world,midpoint,rad,deg,navigateCamera,cameraBasis,
+import {add,sub,unit,units,dot,len,mul,dist,pose,world,midpoint,boxCorners,rad,deg,navigateCamera,cameraBasis,
         lens,round} from './geometry.js';
 import {roots,bounds,moveBy,align,turn,stretch,edits,slide,planeMove,ringAngle} from './staging.js';
 import {Guides} from './guides.js';
@@ -43,12 +43,36 @@ export class Scene{
   }
   hidden(excluded=[]){
     const s=this.app.state,v=s.view;
+    if(!v.hidden.length&&!v.hiddenLayers.length&&!v.solo.length&&!excluded.length)return [];
     const set=new Set([...v.hidden,...excluded]),entities=this.player.last?.entities||{};
-    for(const e of Object.values(entities)){
-      if(e.sprite&&v.hiddenLayers.includes(e.sprite.layer))set.add(e.id);
-      for(let p=e.parent;p;p=entities[p]?.parent)if(set.has(p)){set.add(e.id);break;}
+    const list=Object.values(entities),solo=new Set(v.solo.filter(id=>Object.hasOwn(entities,id)));
+    if(v.hiddenLayers.length){
+      for(const e of list)if(e.sprite&&v.hiddenLayers.includes(e.sprite.layer))set.add(e.id);
+    }
+    if(solo.size){
+      const keep=new Set(solo);
+      for(const id of solo)for(let p=entities[id].parent;p;p=entities[p]?.parent)keep.add(p);
+      for(const e of list){
+        if(keep.has(e.id))continue;
+        for(let p=e.parent;p;p=entities[p]?.parent)if(solo.has(p)){keep.add(e.id);break;}
+        if(!keep.has(e.id))set.add(e.id);
+      }
+    }
+    if(set.size)for(const e of list)for(let p=e.parent;p;p=entities[p]?.parent){
+      if(set.has(p)){set.add(e.id);break;}
     }
     return [...set];
+  }
+  solo(){
+    const {view,selectedIds}=this.app.state,solo=view.solo.length?[]:selectedIds;
+    if(!view.solo.length&&!solo.length){this.app.toast('请先选择场景对象。');return;}
+    return this.app.op('view',{solo,mode:view.mode==='game'?'scene':view.mode});
+  }
+  labels(){
+    const cam=this.camera(),solo=this.app.state.view.solo;
+    $('#sceneLabel').textContent=cam.center?'2D  ·  '+Math.round(cam.zoom*100)+'%':cam.ortho?'正交':'透视  ·  '+num(cam.fov)+'°';
+    $('#soloHint').hidden=!solo.length;
+    $('#soloHint').textContent='隔离 '+solo.length+' 项　×';
   }
   request(game=false,excluded=[]){
     return game?{op:'observe'}:{op:'observe',['camera'+this.app.state.dimension]:this.camera(),
@@ -60,8 +84,7 @@ export class Scene{
     if(!result.ok)throw Error(result.errors?.join(' ')||'场景绘制失败。');
     this.player.scene.getContext('2d',{alpha:false}).drawImage(this.player.canvas,0,0);
     this.guides.draw();
-    const cam=this.camera();
-    $('#sceneLabel').textContent=cam.center?'2D  ·  '+Math.round(cam.zoom*100)+'%':cam.ortho?'正交':'透视  ·  '+num(cam.fov)+'°';
+    this.labels();
   }
   pick(point,rect,view='scene',excluded=[]){
     if(!Array.isArray(point)||point.length!==2||!point.every(Number.isFinite))throw Error('需要设计像素坐标。');
@@ -101,13 +124,22 @@ export class Scene{
       const zoom=clamp(Math.min(this.canvas.width/(size[0]*len(tr.axes[0])),this.canvas.height/(size[1]*len(tr.axes[1])))*.52,.02,32);
       next={center:p.slice(0,2),zoom};
     }else{
-      const span=group?Math.max(len(group.size),.5):box?len(sub(...box).map((v,i)=>v*len(tr.axes[i]))):3;
-      const distance=clamp(.61*span/Math.tan(rad(cam.fov)/2),cam.near*4,cam.far*.85);
-      // Move along the line of sight. Keeping the old off-axis tilt when
-      // focusing a low object would often put the camera below the floor.
-      const dir=unit(sub(p,cam.eye));
-      const ray=len(dir)&&Math.abs(dot(dir,unit(cam.up)))<.997?dir:cameraBasis(cam).front;
-      next={...cam,target:p,height:Math.max(span*1.24,.1),eye:sub(p,mul(ray,distance))};
+      // Preserve the editor's orientation rather than looking from the old
+      // eye towards a distant group (which can put the camera under water).
+      // Fit depth as well as width / height, including in portrait games.
+      const {front,right,up}=cameraBasis(cam),aspect=this.canvas.width/this.canvas.height;
+      const points=group?boxCorners([group.lo,group.hi]):box?boxCorners(box).map(q=>world(tr,q)):[];
+      const slope=Math.tan(rad(cam.fov)/2);
+      let half=points.length ? .25 : 1.8,distance=half/slope,far=0;
+      for(const point of points){
+        const v=sub(point,p),z=dot(v,front);
+        const lateral=Math.max(Math.abs(dot(v,right))/aspect,Math.abs(dot(v,up)))*1.27;
+        half=Math.max(half,lateral);
+        distance=Math.max(distance,lateral/slope-z,cam.near*2-z);
+        far=Math.max(far,z);
+      }
+      distance=Math.max(cam.near*2,distance);
+      next={...cam,target:p,height:2*half,eye:sub(p,mul(front,distance)),far:Math.max(cam.far,(distance+far)*1.05)};
     }
     this.setCamera(next);
   }
@@ -141,8 +173,8 @@ export class Scene{
     const s=this.app.state;
     if(!s.selection||s.dimension!=='3d'||!this.player.last)return;
     if(this.app.review.active){this.app.toast('先结束回看，再调整场景。');return;}
-    if(s.view.mode==='game'&&action==='surface'){
-      this.app.op('view',{mode:'scene'}).then(r=>{if(r)this.arrange(action);});return;
+    if((s.view.mode==='game'||s.view.solo.length)&&action==='surface'){
+      this.app.op('view',{mode:s.view.mode==='game'?'scene':s.view.mode,solo:[]}).then(r=>{if(r)this.arrange(action);});return;
     }
     const {entries,box}=this.selection();
     if(!entries.length)return;
@@ -284,7 +316,7 @@ export class Scene{
     this.update({...cam,eye:add(cam.eye,delta),target:add(cam.target,delta)});
   }
   begin(e){
-    if(!e.isPrimary||this.drag||!this.player.last||this.app.review?.marking)return;
+    if(!e.isPrimary||this.drag||!this.player.last||this.app.review?.marking||e.target.closest('button'))return;
     const b=this.app.bindings,button=captureKey(e);
     const plain=b['fly.boost']==='Shift'&&e.shiftKey?button?.replace('Shift+',''):button;
     const hold=b.holdFly&&(button===b.holdFly||plain===b.holdFly);
@@ -438,6 +470,7 @@ export class Scene{
       if(!/^F[5-8]$/.test(code))consume();
     }else if(code==='Escape'&&this.placing){consume();this.cancelPlace();}
     else if(code==='Escape'&&this.drag){consume();this.end(true);}
+    else if(code==='Escape'&&this.app.state.view.solo.length){consume();this.solo();}
     else if(code===b.panKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey&&
       !(code==='Space'&&this.app.review?.active)&&!this.app.review?.marking){
       consume();if(!e.repeat)this.keys.add(code);
@@ -474,7 +507,8 @@ export class Scene{
       toggle('colliders','碰撞体'),toggle('snap','吸附','Ctrl')];
     if(!flat)rows.splice(1,0,[this.camera().ortho?'切换透视':'切换正交',()=>this.projection(),'cube',hint('projection')],
       ['正视图 · XY',()=>this.standard('front'),'axis'],['俯视图 · XZ',()=>this.standard('top'),'axis'],
-      ['右视图 · YZ',()=>this.standard('right'),'axis']);
+      ['右视图 · YZ',()=>this.standard('right'),'axis'],toggle('lightIcons','显示未选中的灯光图标'),
+      [v.solo.length?'退出隔离':'隔离所选对象',()=>this.solo(),'layers']);
     const layers=[...new Set(Object.values(this.player.last.entities).filter(e=>e.sprite).map(e=>e.sprite.layer))].sort((a,b)=>b-a);
     if(layers.length)rows.push(null,['精灵图层…',()=>this.layers(layers),'layers']);
     rows.push(['镜头书签…',()=>this.bookmarks(),'bookmark']);

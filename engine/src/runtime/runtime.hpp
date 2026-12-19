@@ -81,7 +81,8 @@ public:
     Json recording() const;
     enum class ReplayMedia { fresh, mounted };
     Json replay(const Json& script,const fs::path& output,ReplayMedia media=ReplayMedia::fresh);
-    Json control(const Json& step,const fs::path& output={});
+    enum class Inspection { full, progress };
+    Json control(const Json& step, const fs::path& output = {}, Inspection inspection = Inspection::full);
     Json released() const;
 #endif
 private:

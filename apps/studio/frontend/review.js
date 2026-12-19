@@ -278,7 +278,7 @@ export class Review{
     if(this.compare.active&&view.origin==='scene')this.compare.close();
     const mode=this.app.state.view.mode==='split'?'split':view.origin;
     if(view.origin==='scene'){
-      await this.app.op('view',{mode,camera:view['camera'+this.app.state.dimension],hidden:view.hidden,hiddenLayers:[]});
+      await this.app.op('view',{mode,camera:view['camera'+this.app.state.dimension],hidden:view.hidden,hiddenLayers:[],solo:[]});
     }else if(this.app.state.view.mode!==mode)await this.app.op('view',{mode});
     this.seek(m.tick);
     if(this.compare.active){this.compare.clean=false;this.compare.decorate();}

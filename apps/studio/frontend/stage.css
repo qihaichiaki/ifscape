@@ -1,5 +1,8 @@
 /* Controls shared by the workspace and detached panels. */
 #scene.placing{cursor:crosshair}
+#soloHint{position:absolute;left:12px;top:39px;z-index:3;background:#183e40f0;color:#acffed;border-color:#467e77}
+#soloHint:hover{background:#285755}
+#scene.annotating #soloHint{pointer-events:none;opacity:.4}
 #scene.placing:after{box-shadow:inset 0 0 0 2px var(--gold)}
 #placeHint{
   position:absolute;bottom:16px;left:50%;transform:translateX(-50%);color:#ffe3a3;
@@ -9,6 +12,13 @@
 #viewbar .lighting{color:#e4cf9d;margin-right:5px}
 #viewbar .lighting svg,.node-icon.sun{color:#f2c278}
 .node.selected.primary-node{box-shadow:inset 2px 0 var(--mint)}
+.node.match{background:#374b5a;color:#e8f8ff;box-shadow:inset 2px 0 var(--blue)}
+.tree-scopes{display:flex;gap:2px;padding:4px 6px;border-bottom:1px solid var(--line)}
+.tree-scopes button{flex:1;font-size:11px;min-width:0;padding:0 2px;height:22px;color:var(--muted)}
+.tree-scopes button.on{color:var(--mint)}
+.treefoot{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#panel-tree .lamp-toggle.on{background:#58452f;color:#ffd794}
+@container (max-width:158px){.tree-scopes{display:grid;grid-template-columns:1fr 1fr}}
 .stage-row,.stage-offset{display:flex;align-items:center;gap:5px;margin:8px 0 5px}
 .stage-offset .component{min-width:0;flex:1}
 .stage-caption{color:var(--muted);margin:10px 0 4px}
@@ -16,6 +26,8 @@
 .stage-row button{flex:1}
 .stage-link{width:100%;margin:6px 0;color:var(--gold)}
 @container (max-width:690px){#viewbar .lighting{font-size:0;gap:0}}
+@container (max-width:815px){#viewbar:has(#previewButton) .lighting{font-size:0;gap:0}}
+@container (max-width:392px){#viewbar:has(#previewButton) .lighting{display:none}}
 @container (max-width:325px){#viewbar .lighting{display:none}}
 @container (max-width:255px){.stage-row{flex-wrap:wrap}.stage-row button{padding:0 4px}}
 
@@ -43,6 +55,8 @@ dialog:has(.lighting-desk) .dialog-actions{flex:none;background:var(--panel2)}
 .lighting-mat{position:relative;display:grid;place-items:center;background:#101317;min-height:0;overflow:hidden}
 #lightFrame{position:absolute;--divide:50%;cursor:grab;touch-action:none;overflow:hidden}
 #lightFrame:active{cursor:grabbing}
+#lightFrame.aiming{cursor:crosshair}
+#lightAim{color:var(--gold)}
 #lightFrame canvas,#lightWipe{position:absolute;width:100%;height:100%;left:0;top:0;pointer-events:none}
 #lightFrame.compare #lightAfter{clip-path:inset(0 0 0 var(--divide))}
 #lightRule{
@@ -78,7 +92,8 @@ dialog:has(.lighting-desk) .dialog-actions{flex:none;background:var(--panel2)}
 .lighting-presets button i{width:100%;height:29px;border-radius:3px 3px 0 0}
 .lighting-presets button:hover{border-color:var(--mint2)}
 .lighting-lamp{color:var(--gold);margin:13px 0 8px;font-size:13px;font-weight:600}
-.lighting-row{display:grid;grid-template-columns:72px 1fr 61px 19px;gap:6px;align-items:center;min-height:32px}
+.lighting-row{display:grid;grid-template-columns:70px 1fr 72px 19px;gap:6px;align-items:center;min-height:32px}
+.lighting-desk input[type=number]:invalid{border-color:#fd9278}
 .lighting-row span{color:#b9c4d2}
 .lighting-row.touched span{color:var(--gold)}
 .lighting-row button{padding:0;color:var(--muted)}

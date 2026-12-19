@@ -1,17 +1,14 @@
 import {$,$$,esc,icon,btn,titles,ptr,num,clock,fileUrl} from './ui.js';
 import {bounds,roots} from './staging.js';
+import {Hierarchy} from './hierarchy.js';
 const kinds={glb:'cube',gltf:'cube',png:'image',wav:'audio',cpp:'code',hpp:'code',h:'code',lua:'code',json:'file'};
 export const propNames={position:'位置',rotation:'旋转',scale:'缩放',visible:'可见',speed:'速度',strideCm:'步长 (cm)',ringCm:'鸣钟距离 (cm)'};
 export class Panels{
-  query='';collapsed=new Set();assetFilter='';assetType='all';logRows=[];hiddenGroups=new Set();
+  assetFilter='';assetType='all';logRows=[];hiddenGroups=new Set();
   constructor(app){
     this.app=app;
     this.roots=app.docks.panels;
-    const tree=this.roots.get('tree');
-    tree.innerHTML=`<div class="filter"><label>${icon('search',14)}<input id="find" placeholder="搜索对象" aria-label="搜索场景对象" autocomplete="off"></label><button title="展开所有层级" data-action="unfold">${icon('layers',15)}</button></div><div class="treebody scroll" role="tree"></div><div class="treefoot"></div>`;
-    $('#find',tree).oninput=e=>{this.query=e.target.value;this.tree();};
-    this.treeSize=new ResizeObserver(()=>this.revealSelection());
-    this.treeSize.observe($('.treebody',tree));
+    this.tree=new Hierarchy(app,this.roots.get('tree'));
     const assets=this.roots.get('assets');
     assets.innerHTML=`<div class="assetbar"><span class="crumb">${icon('folder',14)} 工程 <i>›</i> <span id="assetFolder">全部资源</span></span><div class="filter push"><label>${icon('search',14)}<input id="assetSearch" placeholder="筛选资源" aria-label="筛选资源"></label></div></div><div class="assetbody"><div class="assetnav scroll"></div><div class="assetgrid scroll"></div></div>`;
     $('#assetSearch',assets).oninput=e=>{this.assetFilter=e.target.value;this.assets();};
@@ -35,66 +32,13 @@ export class Panels{
   }
   refresh(prev){
     const s=this.app.state;
-    if(!prev||prev.copy!==s.copy){
-      this.query='';$('#find',this.roots.get('tree')).value='';
-      this.collapsed.clear();this.assetType='all';this.assets();
-    }
+    if(!prev||prev.copy!==s.copy){this.assetType='all';this.assets();}
     const changed=!prev||prev.content!==s.content||prev.copy!==s.copy||prev.dirty!==s.dirty;
     const selected=!prev||prev.copy!==s.copy||JSON.stringify(prev.selectedIds)!==JSON.stringify(s.selectedIds);
-    if(selected && s.selection){
-      const all=s.document.values.entities,seen=new Set();
-      for(let id=all[s.selection]?.parent;id&&!seen.has(id);id=all[id]?.parent){
-        seen.add(id);this.collapsed.delete(id);
-      }
-    }
-    if(changed||selected||prev.view.space!==s.view.space||
-        JSON.stringify(prev.view.hidden)!==JSON.stringify(s.view.hidden)){
-      this.tree();this.inspector();
-      if(selected)this.revealSelection();
-    }
+    this.tree.refresh(prev,selected);
+    if(changed||selected||prev.view.space!==s.view.space||!!prev.view.solo.length!==!!s.view.solo.length)this.inspector();
     if(changed)this.history();
     this.time(this.app.player?.current()||{},true);
-  }
-  revealSelection(){
-    const list=$('.treebody',this.roots.get('tree')),item=$('.node.primary-node',list);
-    if(!item||!list.clientHeight)return;
-    const row=item.getBoundingClientRect(),box=list.getBoundingClientRect();
-    if(row.top<box.top)list.scrollTop-=Math.ceil(box.top-row.top);
-    else if(row.bottom>box.bottom)list.scrollTop+=Math.ceil(row.bottom-box.bottom);
-  }
-  tree(){
-    const s=this.app.state,root=this.roots.get('tree'),doc=s.document;
-    const entities=Object.values(doc.values.entities),q=this.query.trim().toLowerCase();
-    const groups=new Map();
-    for(const e of entities){
-      const k=e.parent||'';
-      if(!groups.has(k))groups.set(k,[]);
-      groups.get(k).push(e);
-    }
-    const label=e=>e.properties?.name||e.id;
-    const direct=e=>!q||(label(e)+' '+e.id+' '+(e.prefab||'')).toLowerCase().includes(q);
-    const match=e=>direct(e)||groups.get(e.id)?.some(match);
-    const selected=s.selection;
-    const render=(e,indent)=>{
-      if(!match(e))return '';
-      const children=groups.get(e.id)||[],open=!this.collapsed.has(e.id)||q;
-      const type=e.light?'sun':e.prefab?'prefab':e.mesh?'cube':e.sprite?'image':'axis';
-      const hidden=s.view.hidden.includes(e.id),isSelected=s.selectedIds.includes(e.id);
-      const id=esc(e.id),name=esc(label(e));
-      const changed=doc.changes.some(c=>c.path.startsWith('/entities/'+ptr(e.id)+'/'));
-      const named=label(e)!==e.id;
-      const row=`<div role="treeitem" tabindex="0" aria-selected="${isSelected}" class="node ${isSelected?'selected':''} ${selected===e.id?'primary-node':''} ${hidden?'dim':''} ${named?'named':''}" data-node="${id}" style="--indent:${indent}" title="${named?name+' · '+id:id}"><button class="fold" data-action="fold:${id}" aria-label="展开或折叠" ${children.length?'':'disabled'}>${children.length?icon(open?'down':'right',12):''}</button><span class="node-icon ${type}">${icon(type,15)}</span><span class="node-label clip"><span class="clip">${name}</span>${named?`<small class="clip">${id}</small>`:''}</span>${changed?'<i class="changed-dot"></i>':''}<span class="push"></span>${btn('eye:'+e.id,hidden?'invisible':'visible',hidden?'在场景中显示':'在场景中隐藏','','eye')}</div>`;
-      return row+(open?children.map(v=>render(v,indent+1)).join(''):'');
-    };
-    const scene=doc.files[doc.files['game.json'].scene];
-    const rows=(groups.get('')||[]).map(e=>render(e,1)).join('');
-    $('.treebody',root).innerHTML=`<button class="root-node ${selected?'':'selected'}" data-action="root">${icon('scene',16)}<strong class="clip">${esc(scene.name)}</strong>${s.dirty?'<span class="changed-dot"></span>':''}<span class="push counter">${entities.length}</span></button>${rows||'<div class="empty">没有匹配的对象</div>'}`;
-    $('.treebody',root).setAttribute('aria-multiselectable',String(s.dimension==='3d'));
-    $('.treefoot',root).textContent=entities.filter(direct).length+' 个对象'+(q?' · 已筛选':'')+(s.view.hidden.length?' · 已隐藏 '+s.view.hidden.length:'')+
-      (s.dimension==='3d'?(s.selectedIds.length>1?'　·　已选 '+s.selectedIds.length:'　·　Shift 加选或拖框'):'');
-  }
-  toggle(id){
-    this.collapsed.has(id)?this.collapsed.delete(id):this.collapsed.add(id);this.tree();
   }
   field(path,label,value,source,unit='',space='local'){
     const changed=JSON.stringify(value)!==JSON.stringify(source),escPath=esc(path);
@@ -133,14 +77,18 @@ export class Panels{
           ${btn('arrange:offset','move','应用偏移')}</div>
         <div class="stage-caption">按主对象原点对齐</div><div class="stage-row">
           ${axis.map(name=>btn('arrange:'+name.toLowerCase(),'','对齐世界 '+name,name)).join('')}
+          ${btn('only','','只选择主对象','只选主项')}
         </div>`;
     }
     html+=`<div class="stage-row">${btn('arrange:floor','grid','底部对齐世界 Y = 0','落地')}
       ${btn('arrange:surface','focus','选择另一个模型的表面放置','贴放')}
-      ${many?btn('only','','只选择主对象','只选主项'):''}</div>
+      ${this.isolate(s)}</div>
       <div class="hint">${box.approximate?'部分对象缺少包围盒，按原点估算。':'贴放以包围盒底面中心为准。'}
       ${many?'以整组中心旋转和等比缩放。'+(entries.length<ids.length?'选中的子对象跟随父级。':''):''}</div>`;
     return group(many?'整体变换':'布景','move',html);
+  }
+  isolate(s){
+    return btn('solo','layers','仅在场景视口查看所选对象及其子树，保留已隐藏项',s.view.solo.length?'退出隔离':'隔离');
   }
   inspector(){
     const panel=this.roots.get('inspector'),s=this.app.state,doc=s.document,game=doc.files['game.json'];
@@ -148,7 +96,7 @@ export class Panels{
     const runtime=this.app.player?.last;
     const scene=doc.files[game.scene];
     const title=e?(e.properties?.name||id):id||scene.name;
-    const objectKind=e?(e.light?'灯光':e.mesh?'网格':e.sprite?'精灵':'空对象'):'场景';
+    const objectKind=e?(e.light?'灯光':e.mesh?'网格':e.sprite?'精灵':'空对象'):id?'动态对象':'场景';
     const group=(title,ic,body)=>`<details class="property" open><summary>${icon('down',13)}${icon(ic,15)} ${title}</summary><div class="section">${body}</div></details>`;
     let html=`<div class="object-head"><span class="object-icon">${icon(e?.mesh?'cube':e?.sprite?'image':'scene',20)}</span><div class="clip"><strong class="clip" title="${esc(title)}">${esc(title)}</strong><small class="clip">${objectKind} · ${esc(id||game.scene)}</small></div>${e?.prefab?'<span class="tag push" title="预制体">'+esc(e.prefab)+'</span>':''}</div>`;
     if(e&&s.selectedIds.length>1){
@@ -166,7 +114,9 @@ export class Panels{
       const res=e.sprite?.texture||e.mesh?.model;
       if(res)html+=group(objectKind,e.mesh?'cube':'image',`<div class="kv"><span>资源</span><span title="${esc(res)}">${esc(res.split('/').at(-1))}</span>${e.sprite?`<span>图层</span><span>${e.sprite.layer??0}</span><span>尺寸</span><span>${e.sprite.size?.join(' × ')??'自动'}</span>`:''}${e.parent?`<span>父级</span><span>${esc(e.parent)}</span>`:''}</div>`);
     }else if(id){
-      html+=group('运行时对象','info','由游戏动态生成。请从脚本或玩法代码修改，不能写回场景。');
+      html+=group('运行时对象','info',`<div class="hint">由游戏动态生成。请从脚本或玩法代码修改，不能写回场景。</div>
+        <div id="dynamicFields" class="kv"></div>
+        <div class="stage-row">${btn('focus','focus','定位对象','聚焦') }${s.dimension==='3d'?this.isolate(s):''}</div>`);
     }else{
       html+=group('场景信息','scene',`<div class="kv"><span>设计分辨率</span><span>${game.width} × ${game.height}</span><span>种子</span><span>${game.seed??0}</span><span>入口</span><span>${esc(game.script?.split('/').at(-1)||'C++')}</span><span>对象</span><span>${scene.entities.length}</span></div>`);
     }
@@ -202,8 +152,17 @@ export class Panels{
     const s=this.app.state,now=performance.now();
     if(!force&&this.lastRefresh&&now-this.lastRefresh<130)return;
     this.lastRefresh=now;
+    this.tree.live(r.entities);
     const inspector=this.roots.get('inspector'),fields=$('#runtimeFields',inspector);
     const e=r.entities[s.selection];
+    const dynamic=$('#dynamicFields',inspector);
+    if(dynamic){
+      const values=e?[
+        ['父级',e.parent],['模型',e.mesh?.model],['精灵',e.sprite?.texture],['动画',e.mesh?.animation],
+        ['局部位置',e.position],['局部旋转',e.rotation],['局部缩放',e.scale]
+      ].filter(([,v])=>v!=null&&v!==''):[['现场','对象已离开']];
+      dynamic.innerHTML=values.map(([k,v])=>`<span>${k}</span><code class="wrap">${esc(Array.isArray(v)?v.map(num).join(' , '):v)}</code>`).join('');
+    }
     const driven=$('#driverHint',inspector);
     if(driven){
       const source=s.document.values.entities[s.selection];
@@ -234,7 +193,9 @@ export class Panels{
     let html=kind==='image'?`<img class="large-preview" src="${esc(fileUrl(path))}" alt="">`:kind==='audio'?`<audio controls src="${esc(fileUrl(path))}"></audio>`:icon(kind,42);
     const uses=Object.values(this.app.state.document.values.entities).filter(e=>e.sprite?.texture===path||e.mesh?.model===path||e.mesh?.texture===path);
     html+=`<p class="wrap">${esc(path)}</p><span class="muted">${(file.bytes/1024).toFixed(1)} KB</span>`;
-    if(uses.length)html+='<h3>场景中的引用</h3>'+uses.map(e=>btn('jump:'+e.id,'focus',e.id,e.id)).join('');
+    if(uses.length)html+='<h3>场景中的引用 · '+uses.length+'</h3>'+
+      btn('assetSearch:'+path,'search','在层级中查找引用','查找全部实例','stage-link')+
+      uses.slice(0,20).map(e=>btn('jump:'+e.id,'focus',e.id,e.id)).join('');
     this.app.modal('资源信息',html);
   }
   history(){

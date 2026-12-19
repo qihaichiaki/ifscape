@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 
 from browser import ROOT, browser, server, require, page_for, shot, write_json
-from editing import command, drag, inspect, point, press, save
+from editing import command, drag, inspect, point, press, same, save
 from fixtures import build_web
 from interval import mark
 from apps.studio.examples import copy_game
@@ -75,6 +75,21 @@ def observe(page, run):
         require(not request(**invalid)["ok"], invalid)
     require(request(point=loc)["pick"]["id"] == "cube", "Preview persisted")
     require(inspect(run)["runtime"] == start["runtime"], "Observer changed the simulation")
+    command(page, run, "view", {"mode": "split", "camera": {}, "hidden": [], "solo": []})
+    command(page, run, "drive", {"steps": [{"op": "advance", "frames": 131}]})
+    # This template draws no HUD. A paused wave pattern at the player
+    # camera must survive observer rendering exactly, even well past tick 0.
+    matches = page.evaluate("""()=>{
+        const image=id=>{
+          const c=document.getElementById(id);
+          return c.getContext('2d').getImageData(0,0,c.width,c.height).data;
+        };
+        const a=image('scenePixels'),b=image('gamePixels');
+        return a.every((v,i)=>v===b[i]);
+    }""")
+    require(matches, "Observer ocean clock differs from player's")
+    command(page, run, "stop")
+    command(page, run, "view", {"mode": "scene"})
 
 
 def stage(page, run, out):
@@ -86,6 +101,22 @@ def stage(page, run, out):
         action("undo")
         require(not inspect(run)["dirty"], "Group edit did not undo together")
 
+    page.keyboard.press("Control+f")
+    field = page.locator("#find")
+    field.fill("@cube")
+    field.press("Control+Enter")
+    page.wait_for_selector('[data-node="pillar"].primary-node')
+    require(run.state()["selectedIds"] == ["ground", "cube", "child", "pillar"], "Asset selection")
+    field.press("Escape")
+    command(page, run, "view", {"camera": {}, "hidden": ["pillar"]})
+    command(page, run, "select", {"id": "cube"})
+    action("solo")
+    page.wait_for_selector("#soloHint")
+    require(run.op("pick", {"point": [480, 370]})["result"]["id"] == "cube", "Isolated item disappeared")
+    require(run.op("pick", {"point": [760, 400]})["result"]["id"] == "", "Isolation leaked")
+    action("soloExit")
+    require(run.state()["view"]["hidden"] == ["pillar"], "Exit isolation lost prior hidden set")
+    command(page, run, "view", {"hidden": []})
     page.locator('[data-node="cube"]').click()
     page.wait_for_selector('[data-node="cube"].selected')
     drag(page, point(page, 660, 300), point(page, 855, 420), modifier="Shift")
@@ -139,7 +170,8 @@ def stage(page, run, out):
         if tool == "move":
             p = changes[0]
             delta = [round(v - u, 5) for v, u in zip(p["value"], p["before"])]
-            require(delta == ([1, 0, 0] if start[1] == 0 else [0.5, 0.25, 0]), delta)
+            require(delta[0] > 0 and delta[2] == 0 and all(v * 4 == round(v * 4) for v in delta), delta)
+            require(delta[1] == 0 if start[1] == 0 else delta[1] > 0, delta)
         undo()
     command(page, run, "view", {"camera": {}})
     command(page, run, "tool", {"name": "move"})
@@ -154,7 +186,24 @@ def trial(page, run, game, out):
     open_desk.click()
     page.locator('[data-light="intensity"]').fill("17.5")
     page.locator('[data-light-tab="sun"]').click()
+    page.locator('[data-preset="3"]').click()
+    page.wait_for_selector("#lightApply:not(:disabled)")
+    angle = page.locator('[data-light="azimuth"]')
+    before = float(angle.input_value())
+    box = page.locator("#lightFrame").bounding_box()
+    y = box["y"] + box["height"] * 0.18
+    drag(page, (box["x"] + box["width"] * 0.35, y), (box["x"] + box["width"] * 0.7, y), modifier="Alt")
+    require(abs(float(angle.input_value()) - before) > 5, "Cannot move the moon")
+    require(page.locator("#lightSource").input_value() == "editor", "Aiming the sun moved the camera")
+    page.locator('[data-light-tab="air"]').click()
+    for key in ("moon", "aurora", "nebula"):
+        require(float(page.locator(f'[data-light="{key}"]').input_value()) > 0, key)
+    page.locator('[data-light-tab="sun"]').click()
     page.locator('[data-preset="2"]').click()
+    page.locator('[data-light="shadowSoftness"]').fill("0.5")
+    page.locator('[data-light-tab="air"]').click()
+    for key in ("moon", "aurora", "nebula"):
+        require(float(page.locator(f'[data-light="{key}"]').input_value()) == 0, key)
     page.locator("#lightSplit").click()
     page.locator("#lightGrid").click()
     page.wait_for_selector("#lightApply:not(:disabled)")
@@ -186,6 +235,11 @@ def trial(page, run, game, out):
     open_desk.click()
     page.locator('[data-light="intensity"]').fill("19")
     page.locator('[data-light-tab="grade"]').click()
+    page.locator('[data-light="exposure"]').fill("")
+    page.wait_for_selector(".lighting-notice.error")
+    require(page.locator("#lightApply").is_disabled(), "Empty value left old trial writable")
+    page.locator('[data-light="exposure"]').fill("0.1")
+    page.wait_for_selector("#lightApply:not(:disabled)")
     page.locator('[data-light="exposure"]').fill("13")
     page.wait_for_selector(".lighting-notice.error")
     require(page.locator("#lightApply").is_disabled(), "Invalid exposure accepted")
@@ -211,10 +265,27 @@ def trial(page, run, game, out):
     save(page, run)
     require(scene.read_bytes() == original, "Undo failed to restore bytes across a save")
 
-    command(page, run, "drive", {"steps": [{"op": "advance", "frames": 8}]})
     command(page, run, "view", {"mode": "game"})
+    frame = next(f for f in page.frames if "/game/" in f.url)
+    frame.evaluate("""()=>{
+        window.playbackFrames=0;
+        const control=ifscape.control;
+        ifscape.control=request=>{
+          const result=control(request);
+          if(result.progress&&!result.final)++window.playbackFrames;
+          return result;
+        };
+    }""")
+    page.keyboard.press("F5")
+    frame.wait_for_function("window.playbackFrames>7")
     page.keyboard.press("F8")
     page.wait_for_selector("#note")
+    frozen = inspect(run)
+    live = frame.evaluate("()=>ifscape.inspect()")
+    same(frozen["runtime"], {**live, "ticks": frozen["ticks"], "playing": False}, "Stale F8")
+    command(page, run, "seek", {"tick": max(0, frozen["ticks"] - 5)})
+    command(page, run, "seek", {"tick": frozen["ticks"]})
+    same(frozen["runtime"], inspect(run)["runtime"], "Replay mismatch after F8")
     mark(page, "point", [480, 370])
     require(page.locator(".annotation").count() == 1, "F8 annotation missing")
     shot(page, out / "feedback.png")

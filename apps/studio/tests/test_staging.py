@@ -73,12 +73,41 @@ class Staging(unittest.TestCase):
         doc.travel(False)
         self.assertEqual(doc.docs[doc.scene], saved)
 
+    def test_trials_preserve_material_slots_and_wind(self):
+        data = read_object(self.file)
+        data["environment"] = {"wind": [-0.4, 1.8]}
+        mesh = data["entities"][1]["mesh"]
+        mesh["materials"] = {"*": {"roughness": 0.3, "uvScale": [2, 1]}}
+        write_json(self.file, data)
+        raw = self.file.read_bytes()
+        session = Session(self.project)
+        session.doc.edit(
+            {
+                "changes": [
+                    {"path": "/entities/cube/position", "value": [1, 1, 0]},
+                    {"path": "/environment/moon", "value": 1},
+                ]
+            },
+            "ui",
+        )
+        session.save({"stamp": session.stamp, "content": session.doc.content}, "ui")
+        saved = read_object(self.file)
+        self.assertEqual(saved["environment"], {"wind": [-0.4, 1.8], "moon": 1})
+        self.assertEqual(saved["entities"][1]["mesh"], mesh)
+        session.doc.travel(True)
+        session.save({"stamp": session.stamp, "content": session.doc.content}, "ui")
+        self.assertEqual(self.file.read_bytes(), raw)
+
     def test_invalid_trial_is_atomic(self):
         doc = Session(self.project).doc
         original = doc.content
         for path, value in (
             ("/environment/shadowCascades", 1.5),
+            ("/environment/shadowSoftness", 2),
             ("/environment/exposure", 13),
+            ("/environment/moon", 1.1),
+            ("/environment/nebula", -1),
+            ("/environment/aurora", -1),
             ("/environment/fogEnd", 4),
             ("/environment/direction", [0, 0, 0]),
             ("/entities/cube/light/range", 2),
@@ -97,6 +126,44 @@ class Staging(unittest.TestCase):
         self.assertEqual(doc.preview()[doc.scene], self.source)
         with self.assertRaises(Problem):
             Session(template("basic3d")).doc.edit({"path": "/ocean/height", "value": 0}, "cli")
+
+    def test_navigation_uses_exact_base_and_omits_immutable_scene(self):
+        session = Session(self.project)
+        original = session.state(True)["document"]
+
+        def request(op, args, base=0, actor="ui"):
+            return session.request(
+                {
+                    "v": 1,
+                    "session": session.id,
+                    "copy": session.project.copy_id,
+                    "op": op,
+                    "base": base,
+                    "args": args,
+                    "navigation": True,
+                },
+                actor,
+            )
+
+        response = request("select", {"ids": ["cube", "other"]})
+        self.assertEqual(set(response), {"navigation"})
+        self.assertNotIn("document", response["navigation"])
+        self.assertEqual(response["navigation"]["selection"], "other")
+        with self.assertRaises(Problem) as exc:
+            request("view", {"solo": ["cube"]})
+        self.assertEqual(exc.exception.code, "stale_revision")
+        camera = {"eye": [0, 5, 10]}
+        result = request("view", {"solo": ["cube"], "lightIcons": True, "camera": camera}, 1)
+        self.assertEqual(result["navigation"]["editorCamera"]["eye"], camera["eye"])
+        self.assertEqual(session.state(True)["document"], original)
+        with self.assertRaises(Problem):
+            request("view", {"solo": [None]}, 2)
+        cli = request("select", {"id": ""}, 2, "cli")
+        self.assertNotIn("navigation", cli)
+        self.assertEqual(cli["view"]["solo"], ["cube"])
+        self.assertTrue(cli["view"]["lightIcons"])
+        edited = request("edit", {"path": "/environment/moon", "value": 1}, 3)
+        self.assertEqual(edited["document"]["values"]["environment"]["moon"], 1)
 
     def test_selection_primary_and_validation(self):
         session = Session(self.project)

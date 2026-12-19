@@ -26,10 +26,14 @@ Json Runtime::observe(const Json& request) {
     Context view(c.audio);
     view.width=c.width;
     view.height=c.height;
+    view.pixelArt = c.pixelArt;
     view.world=c.world;
     view.particles=c.particles;
+    view.trails = c.trails;
     view.frame=c.frame;
     view.time=c.time;
+    view.worldTime = c.worldTime;
+    view.frozen = c.frozen;
     // Screen-space annotations belong only to the original player view.
     const bool camera = request.contains("camera2d") || request.contains("camera3d");
     const bool lighting = request.contains("environment") || request.contains("ocean");

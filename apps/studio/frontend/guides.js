@@ -109,8 +109,10 @@ export class Guides {
   }
   lights(entities,hidden,active){
     const gold='#ffda86',u=this.u;
-    for(const e of Object.values(entities)){
-      if(!e.light||!e.visible||hidden.has(e.id))continue;
+    const s=this.scene.app.state;
+    const list=s.view.lightIcons?Object.values(entities):s.selectedIds.map(id=>entities[id]);
+    for(const e of list){
+      if(!e?.light||!e.visible||hidden.has(e.id))continue;
       const tr=pose(entities,e.id,this.scene.preview),p=this.lens.project(tr.origin);
       if(!p)continue;
       this.lamps.push({id:e.id,p});
@@ -163,7 +165,7 @@ export class Guides {
     if(v.frustum)this.boundary(player.last['camera'+s.dimension]);
     if(v.colliders)this.colliders(entities,hidden);
     if(v.axes&&canvas.clientWidth>290)this.axes();
-    if(v.axes&&!this.lens.flat)this.lights(entities,hidden,id);
+    if(!this.lens.flat)this.lights(entities,hidden,id);
     const group=s.selectedIds.length>1?bounds(scene,entities,s.selectedIds,scene.preview):null;
     if(group){
       for(const key of s.selectedIds){

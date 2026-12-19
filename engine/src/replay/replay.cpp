@@ -247,7 +247,8 @@ void Runtime::endCues(Json& report) {
     report["audioOverflow"]=audioTrace_->overflow;
     audioTrace_.reset();
 }
-Json Runtime::control(const Json& step,const fs::path& output) {
+Json Runtime::control(const Json& step, const fs::path& output, Inspection inspection) {
+    const auto before = generation_;
     Json report={{"ok",true},{"errors",Json::array()},{"assertions",Json::array()},
                  {"snapshots",Json::array()},{"captures",Json::array()}};
     try {
@@ -267,7 +268,15 @@ Json Runtime::control(const Json& step,const fs::path& output) {
         report["errors"].push_back(e.what());
     }
     endCues(report);
-    if (live_) report["final"]=inspect();
+    // On intermediate Studio playback frames the client only needs the
+    // clock and cues. A scene switch, stop or failure always gets a full
+    // inspection, as do ordinary controls, seeks and replay verification.
+    if (live_) {
+        if (inspection == Inspection::progress && active() && generation_ == before && report.at("ok") == true)
+            report["progress"] = {{"frame", context().frame}, {"generation", generation_}};
+        else
+            report["final"] = inspect();
+    }
     return report;
 }
 std::unique_ptr<StepTrace> Runtime::beginReplay(const Json& script,Json& report,ReplayMedia media) {

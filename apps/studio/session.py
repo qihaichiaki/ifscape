@@ -185,9 +185,20 @@ class Session:
             )
             else "2d"
         )
-        self.view = {"mode": self.mode, "camera": self.camera, "space": "world", "grid": True,
-                     "snap": False, "axes": True, "colliders": False, "frustum": False, "hidden": [],
-                     "hiddenLayers": []}
+        self.view = {
+            "mode": self.mode,
+            "camera": self.camera,
+            "space": "world",
+            "grid": True,
+            "snap": False,
+            "axes": True,
+            "colliders": False,
+            "frustum": False,
+            "hidden": [],
+            "hiddenLayers": [],
+            "lightIcons": False,
+            "solo": [],
+        }
         self.files = []
         for name in ("assets", "scenes", "src"):
             parent = self.project.path / name
@@ -391,6 +402,22 @@ class Session:
                 self.persist()
             except (OSError, Problem) as exc:
                 self.notice = f"个人设置未保存，修改仍在本会话。{exc}"
+            # The browser has the exact base revision. A navigation gesture
+            # never changes the document, layout, resources or runtime.
+            if actor == "ui" and data.get("navigation") is True and op in ("select", "view", "tool", "bookmark"):
+                return {
+                    "navigation": {
+                        "copy": self.project.copy_id,
+                        "revision": self.revision,
+                        "notice": self.notice,
+                        "selection": self.selection,
+                        "selectedIds": self.selected_ids,
+                        "tool": self.tool,
+                        "view": self.view,
+                        "bookmarks": self.bookmarks,
+                        "editorCamera": self.view["camera"] or self.doc.current["camera" + self.dimension],
+                    }
+                }
             return {**self.state(full=actor == "ui"), **(extra or {})}
 
     def camera_value(self, camera):
@@ -408,12 +435,21 @@ class Session:
     def checked_view(self, a):
         require(isinstance(a, dict) and set(a) <= set(self.view), "不支持的视图设置。")
         view = {**self.view, **a}
-        require(view["mode"] in ("scene", "game", "split") and view["space"] in ("local", "world")
-                and isinstance(view["camera"], dict) and isinstance(view["hidden"], list)
-                and all(isinstance(i, str) for i in view["hidden"])
-                and isinstance(view["hiddenLayers"], list) and all(type(i) is int for i in view["hiddenLayers"])
-                and all(type(view[k]) is bool for k in ("grid", "snap", "axes", "colliders", "frustum")),
-                "视图参数无效。")
+        require(
+            view["mode"] in ("scene", "game", "split")
+            and view["space"] in ("local", "world")
+            and isinstance(view["camera"], dict)
+            and isinstance(view["hidden"], list)
+            and all(isinstance(i, str) for i in view["hidden"])
+            and isinstance(view["solo"], list)
+            and len(view["solo"]) <= 64
+            and all(isinstance(i, str) and i for i in view["solo"])
+            and (not view["solo"] or self.dimension == "3d")
+            and isinstance(view["hiddenLayers"], list)
+            and all(type(i) is int for i in view["hiddenLayers"])
+            and all(type(view[k]) is bool for k in ("grid", "snap", "axes", "colliders", "frustum", "lightIcons")),
+            "视图参数无效。",
+        )
         if view["camera"]:
             view["camera"] = self.camera_value(view["camera"])
         return view

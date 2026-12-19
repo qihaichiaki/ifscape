@@ -52,13 +52,20 @@ class Workbench{
       this.sync();
     }catch(e){this.busy('无法载入工程 · '+errorLabel(e),true);this.error(e);}
   }
-  async install(s){
+  async install(s,navigation=''){
     const prev=this.state,changed=!prev||prev.copy!==s.copy;
     if(changed)clearTiming();
     const started=prev?performance.now():0;
     if(prev&&s.revision<prev.revision)return;
     if(prev&&prev.revision!==s.revision)this.player.observer.cancelPlace();
     this.state=s;
+    if(navigation==='select'){
+      $('.revision').textContent='r'+s.revision;
+      this.panels.refresh(prev);
+      this.player.observer.guides.draw();
+      this.lighting?.guard();
+      return;
+    }
     if(!prev)this.preview.configure(s.preview);
     if(!prev||s.shortcuts?.revision!==prev.shortcuts?.revision)this.setBindings(s.shortcuts);
     this.docks.apply(s.layout);
@@ -98,14 +105,16 @@ class Workbench{
     const copy=this.state.copy,started=performance.now();
     const task=async()=>{
       if(copy!==this.state.copy)throw Error('当前工程已切换。');
-      const result=await api('ui',{v:1,session:this.session,copy,op,base:base??this.state.revision,args});
+      const result=await api('ui',{v:1,session:this.session,copy,op,base:base??this.state.revision,args,navigation:true});
       if(result.document)await this.install(result);
+      else if(result.navigation?.copy===this.state.copy&&result.navigation.revision>this.state.revision)
+        await this.install({...this.state,...result.navigation},op);
       else if(op==='shortcuts.get'&&result.revision!==this.state.shortcuts?.revision){
         this.state.shortcuts=result;
         this.setBindings(result);
         this.chrome();
       }
-      if(result.document&&['edit','select'].includes(op))sample(op,started,{revision:result.revision});
+      if((result.document||result.navigation)&&['edit','select'].includes(op))sample(op,started,{revision:this.state.revision});
       return result;
     };
     const result=this.queue.then(task);
@@ -119,14 +128,18 @@ class Workbench{
   async sync(){
     if(this.closed)return;
     const payload={copy:this.state.copy,revision:this.state.revision,done:this.done.slice()};
-    if(this.player.last&&this.player.copy===this.state.copy){
-      if(this.fresh||this.player.playing||this.player.traceDirty)payload.runtime=this.player.current();
-      if(this.player.traceDirty)payload.trace=this.player.trace();
-      this.fresh=this.player.traceDirty=false;
-    }
-    this.review.sync(payload);
-    payload.metrics={...timings(),preview:this.preview.summary()};
     try{
+      if(this.player.last&&this.player.copy===this.state.copy){
+        if(this.fresh||this.player.playing||this.player.traceDirty){
+          const sample=this.player.needsSnapshot;
+          payload.runtime=this.player.current();
+          if(sample)this.panels.time(payload.runtime);
+        }
+        if(this.player.traceDirty)payload.trace=this.player.trace();
+        this.fresh=this.player.traceDirty=false;
+      }
+      this.review.sync(payload);
+      payload.metrics={...timings(),preview:this.preview.summary()};
       const result=await api('sync',payload);
       this.done.splice(0,payload.done.length);
       if(!this.connected){this.connected=true;this.chrome();this.log('已重新连接到当前会话。');}
@@ -165,8 +178,10 @@ class Workbench{
     $('#viewbar').innerHTML=`<div class="tabs">${[['scene','场景'],['game','游戏'],['split','并排']].map(([id,label])=>btn('view:'+id,id,label,label,'tab '+(s.view.mode===id?'active':''))).join('')}</div><span class="push"></span><span class="dim-label">${s.dimension.toUpperCase()}</span>${btn('focus','focus',withKey('聚焦选择','focus'),'','detail')}${btn('snap','snap','移动、旋转、缩放吸附 (Ctrl)','','detail '+(s.view.snap?'on':''))}${btn('grid','grid',withKey('切换网格','grid'),'','detail '+(s.view.grid?'on':''))}${btn('bookmarks','bookmark','镜头书签','','detail')}${btn('sceneOptions','layers','镜头、图层与辅助显示')}${btn('expand','expand','最大化视口 (Shift+空格)')}`;
     $('#scene').hidden=s.view.mode==='game';$('#game').hidden=s.view.mode==='scene';
     const observer=this.player.observer;
-    if(s.dimension==='3d'&&!$('#scene').hidden){
+    if(s.dimension==='3d'){
       $('#viewbar .dim-label').insertAdjacentHTML('beforebegin',btn('lighting','sun','试调镜头、光照和环境','镜头与光照','lighting'));
+    }
+    if(s.dimension==='3d'&&!$('#scene').hidden){
       const key=this.bindings.fly;
       const fly=document.createElement('button');
       fly.dataset.action='fly';
@@ -179,7 +194,7 @@ class Workbench{
     }
     if(s.view.mode==='game'||!this.connected)observer.exitFlight();
     observer.flightUI();
-    $('#sceneLabel').textContent='';$('#gameLabel').textContent=s.view.mode==='split'?'游戏':'';
+    observer.labels();$('#gameLabel').textContent=s.view.mode==='split'?'游戏':'';
     $('#status').innerHTML=`<span class="health ${this.connected?'':'offline'}"></span><span id="connection">${this.connected?'已连接':'已断开'}</span>${sep}<span class="clip" title="${esc(s.path)}">${esc(s.project)} · ${esc(s.scene)}</span><span id="statusInfo" class="clip"></span><span class="push"></span><span id="currentTicks" class="mono"></span>${sep}<span class="revision mono" title="副本 ${s.copy}">r${s.revision}</span><span class="version">v${s.version}</span>`;
     this.review?.compare.decorate();
     this.preview.mount();
@@ -359,11 +374,13 @@ class Workbench{
     else if(action==='layouts')this.menu('视图',a);
     else if(action==='tool')this.op('tool',{name:key});
     else if(action==='arrange')this.player.observer.arrange(key);
+    else if(action==='solo'||action==='soloExit')this.player.observer.solo();
     else if(action==='lighting')await showLighting(this);
     else if(action==='only')this.select(s.selection);
     else if(action==='view')this.op('view',{mode:key});
     else if(action==='space')this.op('view',{space:s.view.space==='local'?'world':'local'});
-    else if(action==='grid'||action==='snap')this.op('view',{[action]:!s.view[action]});
+    else if(['grid','snap','lightIcons'].includes(action))this.op('view',{[action]:!s.view[action]});
+    else if(action==='find')this.panels.tree.focus();
     else if(action==='sceneOptions')this.player.observer.options(a);
     else if(action==='bookmarks')this.player.observer.bookmarks();
     else if(action==='focus'||action==='projection'){
@@ -396,8 +413,8 @@ class Workbench{
       if(action==='play'&&s.view.mode==='scene')await this.op('view',{mode:'game'});
       try{await this.operate(action);this.syncSoon();}catch(e){this.error(e);}
     }else if(action==='freeze'){try{if(this.review.compare.takeover)this.review.compare.back();else await this.review.freeze();}catch(e){this.error(e);}}
-    else if(action==='fold')this.panels.toggle(key);
-    else if(action==='unfold'){this.panels.collapsed.clear();this.panels.tree();}
+    else if(action==='fold')this.panels.tree.toggle(key);
+    else if(action==='unfold')this.panels.tree.toggle();
     else if(action==='eye'){
       const hidden=new Set(s.view.hidden);
       if(hidden.has(key))hidden.delete(key);else hidden.add(key);
@@ -405,6 +422,7 @@ class Workbench{
     }else if(action==='clearLog'){this.panels.logRows=[];$('.log',this.panels.roots.get('console')).replaceChildren();}
     else if(action==='filter'){this.panels.assetType=key;this.panels.assets();}
     else if(action==='asset')this.panels.preview(key);
+    else if(action==='assetSearch'){$('#modal').close();this.panels.tree.asset(key);}
     else if(action==='jump'){$('#modal').close();this.select(key);}
     else if(action==='collaborate'){
       const r=await this.op('collaborate',{enabled:!s.collaborate});
@@ -450,8 +468,8 @@ class Workbench{
     };
   }
   select(id,toggle=false){
-    if(toggle&&this.state.dimension==='3d'&&id){
-      const ids=new Set(this.state.selectedIds);
+    if(toggle&&this.state.dimension==='3d'&&id&&Object.hasOwn(this.state.document.values.entities,id)){
+      const ids=new Set(this.state.selectedIds.filter(key=>Object.hasOwn(this.state.document.values.entities,key)));
       if(ids.has(id))ids.delete(id);else ids.add(id);
       return this.selectMany([...ids]);
     }
@@ -470,6 +488,7 @@ class Workbench{
       <span>环绕 / 平移</span><span>${show('orbit')} / ${show('pan')}，也可按住 ${show('panKey')} 拖动左键平移。滚轮缩放。</span>
       <span>${toolKeys}</span><span>平移 / 移动 / 旋转 / 缩放</span>
       <span>三维多选</span><span>Shift 单击加选或移出，向右拖框按中心加入，向左按相交加入。Ctrl + Shift 拖框移出。拖动彩色方块沿平面移动。</span>
+      <span>查找与隔离</span><span>Ctrl + F 搜索对象或资源。↑ ↓ 浏览，Enter 聚焦，Ctrl + Enter 选中所有匹配的三维场景对象。检查器可隔离所选，场景视口按 Esc 退出。</span>
       <span>布景</span><span>检查器中可按主对象对齐，或点「贴放」后点击另一个模型的表面。按 Esc 取消。</span>
       <span>镜头与光照</span><span>在暂停的游戏上试光、对比和构图。选中场景灯光还可调整该灯。应用到草稿后可一次撤销。</span>
       <span>${show('focus')} / ${show('grid')} / ${show('projection')}</span><span>聚焦 / 网格 / 正交与透视</span>
@@ -509,7 +528,7 @@ class Workbench{
       if($('#modal').open)return;
       if(this.review.keys(e))return;
       let action;
-      if(e.ctrlKey||e.metaKey)action=({KeyZ:e.shiftKey?'redo':'undo',KeyY:'redo',KeyO:'open'})[e.code];
+      if(e.ctrlKey||e.metaKey)action=({KeyZ:e.shiftKey?'redo':'undo',KeyY:'redo',KeyO:'open',KeyF:'find'})[e.code];
       else if(!e.altKey){
         action=e.shiftKey?({F5:'stop',Space:'expand',Slash:'help'})[e.code]:
           ({F5:'play',F6:'pause',F7:'step',F8:'freeze'})[e.code];

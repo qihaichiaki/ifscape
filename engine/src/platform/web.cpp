@@ -188,7 +188,12 @@ EMSCRIPTEN_KEEPALIVE const char* ifscape_control(const char* command) {
             if (!padSteps.empty()) steps.insert(steps.end()-1,padSteps.begin(),padSteps.end());
         }
 #endif
-        auto report=runtime->control(op);
+        auto inspection = Runtime::Inspection::full;
+#ifdef IFSCAPE_DEV
+        if (testing && op.value("studioPlayback", false) && op.contains("steps"))
+            inspection = Runtime::Inspection::progress;
+#endif
+        auto report = runtime->control(op, {}, inspection);
         bool present=testing && runtime->active() && op.value("op","")!="capture";
 #ifdef IFSCAPE_DEV
         if (!padSteps.empty()) report["padSteps"]=std::move(padSteps);
