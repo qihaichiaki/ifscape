@@ -5,6 +5,7 @@ from __future__ import annotations
 import base64
 import binascii
 from pathlib import Path
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -110,10 +111,33 @@ def check_outputs(paths, inputs=()):
                 raise Problem("overlap", f"Output directory would also be a file: {parent}")
 
 
+def _store_wave(source: Path, out: Path, mix: dict) -> None:
+    """Accept only a whole native mix with exactly 800 stereo frames per simulation tick."""
+    frames = mix.get("mixedFrames") if isinstance(mix, dict) else None
+    if (type(frames) is not int or not 0 < frames <= (2**32 - 37) // 4
+            or type(mix.get("ticks")) is not int or mix["ticks"] * 800 != frames
+            or mix.get("sampleRate") != 48000 or not source.is_file() or source.is_symlink()):
+        raise Problem("bad_wave", "Missing native audio capture. Rebuild the player and advance at least one tick.")
+    size = 4 * frames
+    expected = struct.pack("<4sI8sIHHIIHH4sI", b"RIFF", 36 + size, b"WAVEfmt ", 16,
+                           1, 2, 48000, 192000, 4, 16, b"data", size)
+    with source.open("rb") as pcm:
+        if source.stat().st_size != size + 44 or pcm.read(44) != expected:
+            raise Problem("bad_wave", "WAV header or duration differs from the measured replay mix.")
+        out.parent.mkdir(parents=True, exist_ok=True)
+        with out.open("xb") as target:
+            target.write(expected)
+            shutil.copyfileobj(pcm, target, length=256 * 1024)
+
+
 def execute(project: Project, platform: str, binary: Path, script: dict, out: Path, *,
-            timeout: int, render: bool, screenshot: Path | None = None) -> dict:
+            timeout: int, render: bool, screenshot: Path | None = None, wav: Path | None = None) -> dict:
     render = render or needs_render(script)
     targets = capture_paths(script, out, screenshot)
+    if wav is not None:
+        if platform != "windows" or not script.get("mixAudio"):
+            raise Problem("bad_wave", "WAV capture requires the Windows offline mixer.")
+        script = dict(script, _wave=True)
     check_outputs(targets.values())
     requested = list(targets)
     with tempfile.TemporaryDirectory(prefix="ifscape-run-", dir=scratch_dir()) as temporary:
@@ -137,4 +161,6 @@ def execute(project: Project, platform: str, binary: Path, script: dict, out: Pa
             raise Problem("missing_capture", "Rendered capture list differs from requested captures.", requested=requested)
         for item in captures:
             _store_capture(item, temp, targets[item["name"]], platform)
+        if wav is not None and (data["ok"] or data.get("waveComplete") is True):
+            _store_wave(temp / "ifscape-mix.wav", wav, data.get("audioMix", {}))
         return data

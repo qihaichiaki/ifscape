@@ -1,6 +1,9 @@
 #include "paced_replay.hpp"
 #include "navigation/offline.hpp"
 #include "runtime/gamepads.hpp"
+#ifndef __EMSCRIPTEN__
+#include "wave.hpp"
+#endif
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -88,6 +91,9 @@ void publishCapture(Json& item,const Bytes& png,const fs::path& output) {
 // Only explicit offline replays advance the native mixer here. Keep the
 // accumulator outside the session so resets cannot erase earlier peaks.
 struct OfflineMix {
+#ifndef __EMSCRIPTEN__
+    replay::WaveWriter wave;
+#endif
     static constexpr size_t frames=Sound::rate/60;
     std::array<float,2> peaks{};
     std::array<uint64_t,2> peakTicks{};
@@ -97,6 +103,9 @@ struct OfflineMix {
     void sample(Sound& sound) {
         std::array<float,frames*2> pcm;
         const auto levels=sound.mix(pcm.data(),frames);
+#ifndef __EMSCRIPTEN__
+        wave.append(pcm);
+#endif
         ++ticks;
         for (size_t n=0;n<2;++n) if (levels.peaks[n]>peaks[n]) {
             peaks[n]=levels.peaks[n];
@@ -363,11 +372,18 @@ Json Runtime::replay(const Json& script,const fs::path& output,ReplayMedia media
     try {
         auto trace=beginReplay(script,report,media);
         if (script.value("mixAudio",false)) mix.emplace();
+#ifndef __EMSCRIPTEN__
+        if (mix && script.value("_wave",false)) mix->wave.open(output);
+#endif
         for (const auto& step:script.at("steps")) {
             apply(step,report,output,trace.get(),nullptr,mix ? &*mix : nullptr);
             ++index;
         }
 #ifndef __EMSCRIPTEN__
+        if (mix && script.value("_wave",false)) {
+            mix->wave.finish(Sound::rate);
+            report["waveComplete"]=true;
+        }
         if (report.at("ok")==true && script.contains("_probe")) {
             if (!active() || !live_->graphics || output.empty())
                 throw std::runtime_error("probe capture requires an active native graphics host");

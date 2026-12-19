@@ -1,11 +1,13 @@
 """Offline mixing is an explicit Windows inspect option, never stored in a route."""
 import tempfile
 import unittest
+import wave
 from pathlib import Path
 
 from apps.cli.app import parser
 from toolchain.projects.project import ROOT, Problem, Project, scratch_dir, write_json
 from toolchain.inspection.replay import compose
+from toolchain.sessions.runner import _store_wave
 
 
 class MixAudioTests(unittest.TestCase):
@@ -39,3 +41,25 @@ class MixAudioTests(unittest.TestCase):
         write_json(self.path, {"steps": [{"op": "benchmark", "frames": 10}]})
         with self.assertRaisesRegex(Problem, "benchmark"):
             self.make("--mix-audio")
+
+    def test_wave_capture_is_private_and_sample_aligned(self):
+        write_json(self.path, dict(self.script, _wave=True))
+        with self.assertRaisesRegex(Problem, "study --wav"):
+            self.make()
+        source, out = self.path.parent / "raw.wav", self.path.parent / "result.wav"
+        with wave.open(str(source), "wb") as pcm:
+            pcm.setparams((2, 2, 48000, 0, "NONE", ""))
+            pcm.writeframes(b"\x01\x00\xff\xff" * 1600)
+        valid = {"ticks": 2, "mixedFrames": 1600, "sampleRate": 48000}
+        for bad in [None, {}, dict(valid, ticks=3), dict(valid, mixedFrames=800), dict(valid, sampleRate=44100)]:
+            with self.subTest(metadata=bad), self.assertRaises(Problem):
+                _store_wave(source, out, bad)
+            self.assertFalse(out.exists())
+        _store_wave(source, out, valid)
+        self.assertEqual(out.read_bytes(), source.read_bytes())
+        with self.assertRaises(FileExistsError):
+            _store_wave(source, out, valid)
+        for content in [out.read_bytes()[:-1], b"FORM" + out.read_bytes()[4:]]:
+            source.write_bytes(content)
+            with self.assertRaises(Problem):
+                _store_wave(source, out, valid)

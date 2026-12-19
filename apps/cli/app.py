@@ -213,6 +213,7 @@ def parser():
             sub.add_argument(
                 "--against", metavar="FOLDER", help="compare with a previous study of the same inputs and project"
             )
+            sub.add_argument("--wav", action="store_true", help="listen to the rendered 48 kHz stereo mix (Windows)")
             sub.add_argument("--out", "-o", help="new output directory (default: unique folder under reports)")
             sub.add_argument("--timeout", type=_integer(1), default=120, help="timeout in seconds per replay")
             continue

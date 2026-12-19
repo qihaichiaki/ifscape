@@ -63,6 +63,18 @@ class StudyTests(unittest.TestCase):
         self.assertEqual(study._sample(shifted)["arrival"], {"gate": "west"})
         self.assertNotEqual(shifted.route["input"], baseline)
 
+    def test_wav_only_on_bounded_native_replays_without_altering_input(self):
+        plain = self.plan("--at", "2")
+        listening = self.plan("--wav", "--at", "2")
+        self.assertEqual(plain.route["input"], listening.route["input"])
+        self.assertNotIn("_wave", study._sample(listening))
+        write_json(self.source, {"steps": [{"op": "step", "frames": 2}]})
+        for options in [("-p", "web"), ("--until", "0"), ("--frames", "216000")]:
+            with self.subTest(options=options):
+                with self.assertRaises(Problem) as issue:
+                    self.plan("--wav", *options)
+                self.assertEqual(issue.exception.code, "bad_wave")
+
     def test_exact_captures_even_across_pauses_and_resets(self):
         plan = self.plan("--at", "0:8:2,1", "--mark", "5=起跳", "--set", "/state/wind=1")
         self.assertEqual(plan.ticks, [0, 1, 2, 4, 5, 6, 8])

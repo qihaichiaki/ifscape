@@ -201,6 +201,9 @@ def plan(args, project):
     steps = [s for s in original["steps"] if s["op"] not in omitted]
     duration = _duration(steps)
     end = args.until if args.until is not None else duration
+    if args.wav:
+        _require(args.platform == "windows", "Use study --wav with the Windows player.", "bad_wave")
+        _require(0 < end <= 216000, "Choose a nonempty replay of up to one hour or set --until.", "bad_wave")
     _require(end <= min(duration, 2**31 - 1), "Choose a shorter --until within the replay.", "bad_tick")
     seed = original.get("seed", project.game.get("seed", 1))
     scene = original.get("scene", project.game.get("scene"))
@@ -773,11 +776,16 @@ def measure(args, project, binary, prepared):
         run = dict(replay)
         if args.platform == "windows":
             run["mixAudio"] = True
-        result = execute(project, args.platform, binary, run, out / "frames", timeout=args.timeout, render=True)
+        result = execute(project, args.platform, binary, run, out / "frames", timeout=args.timeout, render=True,
+                         wav=out / "mix.wav" if args.wav else None)
         _require(
             read_object(receipt).get("versions") == versions, "Build changed while studying. Retry.", "stale_build"
         )
         index = _index(args, project, result, prepared, versions, sources)
+        if args.wav and (out / "mix.wav").is_file():
+            index["audioMix"]["wave"] = "mix.wav"
+            index["audioMix"]["frames"] = result["audioMix"]["mixedFrames"]
+            index["audioMix"]["sampleRate"] = result["audioMix"]["sampleRate"]
         if args.event:
             actual = _find_event(args, result)
             expected = prepared.route["event"]["tick"]
@@ -808,6 +816,8 @@ def measure(args, project, binary, prepared):
         "cues": len(index["timeline"]["cues"]),
         "errors": index["errors"],
     }
+    if "wave" in index.get("audioMix", {}):
+        response["wave"] = str(folder / "mix.wav")
     if prepared.reference:
         response["meanRGB"] = [m["reference"]["meanRGB"] for m in index["moments"]]
         if "event" in index["against"]:
