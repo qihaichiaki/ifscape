@@ -53,6 +53,14 @@ class TimingTests(unittest.TestCase):
                                             (tick+1,"SPACE",False),(9,"D",False)], key=lambda e:e[0]))
         self.assertEqual(read_object(self.source)["steps"],self.steps)
 
+    def test_keep_entry_state_and_scene_in_every_input_trial(self):
+        arrival = {"chapter": 2, "equipment": ["lamp"], "checkpoint": {"id": 3}}
+        scene = self.game.game["scene"]
+        write_json(self.source, {"scene": scene, "arrival": arrival, "steps": self.steps})
+        for _, trial in plan(self.arguments(), self.game)[2]:
+            self.assertEqual(trial["scene"], scene)
+            self.assertEqual(trial["arrival"], arrival)
+
     def test_choose_press_and_stop_before_reset(self):
         write_json(self.source, {"steps":[*self.steps, {"op":"tap","key":"SPACE"},
                                           {"op":"reset"},{"op":"tap","key":"SPACE"}]})

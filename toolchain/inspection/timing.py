@@ -57,7 +57,7 @@ def variants(script, args):
     if position+2 < len(edges):
         _require(last+args.late < events[edges[position+2]][0],
                  "Release would overlap the next press. Reduce --late.")
-    base = {key:script[key] for key in ("scene", "seed") if key in script}
+    base = {key:script[key] for key in ("scene", "arrival", "seed") if key in script}
     cases = []
     for offset in range(-args.early, args.late+1):
         schedule = [(when+offset if i in moved else when, step) for i,(when,step) in enumerate(events)]
