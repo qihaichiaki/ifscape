@@ -67,30 +67,29 @@ python ifscape.py compare .local/reports/local/bell.png .local/reports/local/bel
 - [骨骼与导出](../../toolchain/assets/gltf.py) 以模型空间支点创建单根树。设置 `m.joint` 后生成的刚性部件跟随该关节。`channel` 时间用秒，旋转用局部欧拉度数，位移为绑定姿态上的增量，缩放为三元组。导出器写 LINEAR 轨道，运行时还支持 STEP 和 CUBICSPLINE。验证动作名称时查 `asset model` 的 `animations`。
 - 外部工具可导出 glTF 2.0，右手系、+Y 向上、米制、逆时针三角形，推荐单文件 GLB。使用普通 POSITION、NORMAL、TEXCOORD_0、COLOR_0，蒙皮用 JOINTS_0 / WEIGHTS_0，单皮肤最多 64 个关节。支持基础色、金属粗糙度、发光与透明裁剪，贴图为 PNG/JPEG。限制见 [已知问题](../manual/limitations.md)。
 - `asset unpack` 把自包含 GLB 输出到新目录。默认写 `.gltf` 和外部二进制/图片，加 `--embedded` 改成 data URI。文本 glTF 的相对依赖随目录一起复制。禁止使用网络资源和越界路径。`validate` 检查引用、缓冲范围和图片头，真实解码请用截图回放确认。
-- 参考 [风铃谷地图](../../examples/vale/art/layout.py)、[地形](../../examples/vale/art/landscape.py)、[植被](../../examples/vale/art/trees.py)、[建筑](../../examples/vale/art/architecture.py)、[道具](../../examples/vale/art/bells.py)、[角色](../../examples/vale/art/courier.py)。共用布局来生成几何和碰撞，避免两份手调坐标。
+- 用[独立样本](../../tests/fixtures/media/README.md)练习导入真实骨骼和纹理。制作自己的关卡时，可用同一份布局生成几何和碰撞，避免两份手调坐标。
 
 ```powershell
-python ifscape.py asset model examples/vale/assets/models/courier.glb --json
-python ifscape.py asset unpack examples/vale/assets/models/tower_maple.glb --out games/workshop/assets/maple
+python ifscape.py asset model tests/fixtures/media/models/courier.glb --json
+python ifscape.py asset unpack tests/fixtures/media/models/tower_maple.glb --out games/workshop/assets/maple
 ```
 
 ## 2D、文字和声音
 
 ```powershell
-python ifscape.py asset atlas examples/tide/assets/ui/sound.png examples/tide/assets/ui/muted.png --columns 2 --fps 0 --out games/workshop/assets/ui/sound.png
+python ifscape.py asset atlas tests/fixtures/media/ui/sound.png tests/fixtures/media/ui/muted.png --columns 2 --fps 0 --out games/workshop/assets/ui/sound.png
 ```
 
-图集按输入顺序从左到右、从上到下排列。输入需同尺寸，工具限制为 4096×4096。将输出的 `sound.sprite.json` 内容用作实体的 `sprite`，`frame` 取 0 或 1。精灵尺寸以设计像素计，`layer` 越大越靠前，同层按实体 ID。`fps` 大于 0 可自动推进。也可以直接使用 `ui.image` 的 UV。视差、帧动画、光晕与粒子见 [汐光游记工坊](../../examples/tide/art/README.md)。
+图集按输入顺序从左到右、从上到下排列。输入需同尺寸，工具限制为 4096×4096。将输出的 `sound.sprite.json` 内容用作实体的 `sprite`，`frame` 取 0 或 1。精灵尺寸以设计像素计，`layer` 越大越靠前，同层按实体 ID。`fps` 大于 0 可自动推进。也可以直接使用 `ui.image` 的 UV。图集实例见[渲染样本](../../tests/visual/fixture.py)。
 
 构建时 [字形脚本](../../toolchain/build/font_atlas.py) 从 `game.json`、`src/`、`scenes/` 和 `assets/` 中扩展名为 `.cpp`、`.h`、`.hpp`、`.json`、`.inc`、`.lua` 的文件收集字形，另外读取 `assets/glyphs.txt`。动态拼接或外部提供的中文提前列入该文件。使用随仓库提供的 Noto Sans SC，单图集最大 4096²。新增字形需要增量构建，直接 F5 不会运行字形生成器。Windows 可将自制图标放入 `assets/icon.ico`。
 
-音频采用未压缩 PCM WAV，示例以单声道 24 kHz、16 位整型为主。运行时解码到双声道 48 kHz 浮点，长音乐会占用较多内存。把启动即用的文件列入 `game.json` 的 `preload`，在实际更新中通过 `ctx.audio` 播放。参见 [海底乐曲](../../examples/tide/art/soundtrack.py) 与 [风铃谷乐曲](../../examples/vale/art/sound.py)。
+音频采用未压缩 PCM WAV，示例以单声道 24 kHz、16 位整型为主。运行时解码到双声道 48 kHz 浮点，长音乐会占用较多内存。把启动即用的文件列入 `game.json` 的 `preload`，在实际更新中通过 `ctx.audio` 播放。独立声道的测试音生成方法见[混音检查](../../tests/regression/audio_balance.py)。
 
 ## 再生成和许可
 
 ```powershell
-python examples/tide/art/generate.py --check
-python examples/vale/art/generate.py --check --scene
+python -B -m tests tooling
 ```
 
-两条命令都在临时目录重建后逐文件核对 SHA-256。`--output 新目录` 可导出预览。去掉 `--check` 和 `--output` 会更新原项目，先确认没有要保留的手工修改。`--scene` 同步生成风铃谷地图。自有素材保留生成脚本、依赖版本、布局和种子。引入外部素材时记录原始链接、作者、许可、改动和随包声明，依赖见[第三方清单](../../licenses/README.md)。
+在引擎源码目录运行。工具会在临时目录重建当前 2D 模板的图片，按 SHA-256 比对。自有素材保留生成脚本、依赖版本、布局和种子。引入外部素材时记录原始链接、作者、许可、改动和随包声明，依赖见[第三方清单](../../licenses/README.md)。

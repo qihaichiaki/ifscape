@@ -38,9 +38,8 @@ def author(path):
     subprocess.run([sys.executable, str(script)], cwd=ROOT, check=True, timeout=40)
     info = cli("asset", "model", path / "assets/models/bell.glb")
     require(info["joints"] == [2] and "sway" in info["animations"] and info["materials"] == 3, info)
-    tower = cli("asset", "unpack", ROOT / "examples/vale/assets/models/tower_maple.glb",
-                "--out", path / "assets/maple")
-    icons = ROOT / "examples/tide/assets/ui"
+    tower = cli("asset", "unpack", ROOT / "tests/fixtures/media/models/tower_maple.glb", "--out", path / "assets/maple")
+    icons = ROOT / "tests/fixtures/media/ui"
     atlas = cli("asset", "atlas", icons / "sound.png", icons / "muted.png", "--columns", "2",
                 "--fps", "0", "--out", path / "assets/ui/sound.png")
     require(atlas["sprite"]["frames"] == 2 and tower["triangles"] > 0, "Asset import failed")

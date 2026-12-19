@@ -1,4 +1,5 @@
-"""Run CLI tests and re-create the sample art in temporary directories, keeping digest evidence."""
+"""Run CLI tests and re-create current template art in temporary directories, keeping digest evidence."""
+
 from __future__ import annotations
 
 import argparse
@@ -9,8 +10,10 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import unittest
 
@@ -18,6 +21,8 @@ if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.support.host import ROOT, require
 from tests.support.package_support import VERSION, GAMES, now
+from toolchain.paths import TOOLS
+from toolchain.build.package import sha256
 from toolchain.projects.project import scratch_dir, write_json
 
 
@@ -55,10 +60,28 @@ def regenerate(name):
     return report
 
 
+def template_art():
+    """Never run a writing generator against the checkout."""
+    source = ROOT / "templates/2d"
+    with tempfile.TemporaryDirectory(dir=scratch_dir(), prefix="art-") as temp:
+        project = Path(temp) / "2d"
+        script = project / "art/rebuild.py"
+        script.parent.mkdir(parents=True)
+        shutil.copyfile(source / "art/rebuild.py", script)
+        env = dict(os.environ, PYTHONPATH=str(TOOLS / "python"))
+        subprocess.run([sys.executable, "-B", script], cwd=project, check=True, env=env, timeout=60)
+        inputs = {p.name: sha256(p) for p in (source / "assets").glob("*.png")}
+        outputs = {p.name: sha256(p) for p in (project / "assets").glob("*.png")}
+        require(inputs == outputs and inputs, f"2D starter art mismatch: {outputs}")
+        print("2d", len(outputs), "reproduced images", flush=True)
+        return {"files": len(outputs), "sourceFiles": outputs}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reports", type=Path, default=ROOT / ".local/reports/local/release")
     parser.add_argument("--art-only", action="store_true", help="only recreate art and write art.json")
+    parser.add_argument("--samples", action="store_true", help="also reproduce the four optional prototype games")
     args = parser.parse_args()
     temp = str(scratch_dir())
     os.environ.update(TEMP=temp, TMP=temp, TMPDIR=temp, PYTHONUTF8="1")
@@ -72,7 +95,9 @@ def main():
             "Some CLI tests failed or were skipped",
         )
         result["cli"] = {"tests": outcome.testsRun, "passed": outcome.passed}
-    result["art"] = {name: regenerate(name) for name in (*GAMES, "skyway", "tidal")}
+    result["art"] = {"2d": template_art()}
+    if args.samples:
+        result["art"].update({name: regenerate(name) for name in (*GAMES, "skyway", "tidal")})
     result.update(finishedUtc=now(), ok=True)
     write_json(args.reports / ("art.json" if args.art_only else "tooling.json"), result)
 

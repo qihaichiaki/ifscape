@@ -20,8 +20,8 @@ class ImportTests(unittest.TestCase):
         self.directory = Path(temp.name)
         self.assets = self.directory / "assets"
         self.assets.mkdir()
-        self.icons = ROOT / "examples/tide/assets/ui"
-        self.models = ROOT / "examples/vale/assets/models"
+        self.icons = ROOT / "tests/fixtures/media/ui"
+        self.models = ROOT / "tests/fixtures/media/models"
 
     def test_rig_info(self):
         courier = art.describe(self.models / "courier.glb")
@@ -120,7 +120,7 @@ class ImportTests(unittest.TestCase):
         self.assertFalse(out.exists())
 
     def test_in_progress_or_failed_build_cannot_be_reused(self):
-        project = Project.load(str(ROOT / "examples/vale"))
+        project = Project.load(str(ROOT / "templates/3d"))
         target = self.directory / "build"
         write_json(target / ".ifscape-source.json", {"project": str(project.path),
                                                      "platform": "web", "id": project.id})

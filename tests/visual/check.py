@@ -94,7 +94,7 @@ def reloads(player, source):
     shader = (source / "engine/shaders/sky.frag").read_bytes()
     edits = [
         ("scene", "scenes/main.json", (source / "scenes/material.json").read_bytes()),
-        ("texture", "assets/icons.png", (ROOT / "examples/tide/assets/ui/wave.png").read_bytes()),
+        ("texture", "assets/icons.png", (ROOT / "tests/fixtures/media/ui/wave.png").read_bytes()),
         ("shader", "engine/shaders/sky.frag", shader.replace(b"vec4(color,1.0)", b"vec4(color.bgr,1.0)")),
     ]
     for label, path, new in edits:

@@ -74,7 +74,7 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(self.compare("--raw", "--select", "/ok", code=1)["changed"], 1)
 
     def test_png_dimensions_and_real_changes(self):
-        source = ROOT / "examples/tide/assets/ui"
+        source = ROOT / "tests/fixtures/media/ui"
         files = list(sorted(source.glob("*.png")))
         from PIL import Image
 

@@ -82,6 +82,7 @@ class StudioComponentTests(unittest.TestCase):
             "toolchain/build/build.py",
             "toolchain/paths.py",
             "templates/basic3d/game.json",
+            "tests/fixtures/media/ui/sound.png",
             "scripts/showcase/PLAYTEST.md",
             "scripts/showcase/PLAY.md",
             "licenses/glm.txt",

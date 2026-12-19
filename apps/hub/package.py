@@ -47,6 +47,7 @@ def extract_engine(source, studio, engine):
     trees = (
         "engine/",
         "templates/",
+        "tests/fixtures/media/",
         "third_party/",
         "toolchain/",
         "licenses/",

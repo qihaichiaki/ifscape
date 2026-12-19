@@ -22,11 +22,11 @@ def setup(work: Path):
     new_project(str(game), "3d", "showroom", "材质与动画验证")
     root = game / "assets"
     for stem in ("courier", "tower_maple"):
-        file = ROOT / f"examples/vale/assets/models/{stem}.glb"
+        file = ROOT / f"tests/fixtures/media/models/{stem}.glb"
         shutil.copyfile(file, root / file.name)
         for kind in ("external", "embedded"):
             unpack(file, root / kind / stem, kind == "embedded")
-    icons = ROOT / "examples/tide/assets/ui"
+    icons = ROOT / "tests/fixtures/media/ui"
     sprite = atlas([icons / f"{n}.png" for n in ("heart", "gem", "time", "dash")],
                    root / "icons.png", 2, 0)["sprite"]
     base = read_object(game / "scenes/main.json")
