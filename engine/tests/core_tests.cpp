@@ -302,6 +302,7 @@ void effectRateTests(Assets& assets,const fs::path& folder) {
     for (size_t i=0;i<actual.size();++i)
         check(std::abs(actual[i]-expected[i])<1e-6f,"silent seek and sequential mix must agree");
 }
+#include "audio_loops.hpp"
 void assetTests() {
     const fs::path folder = pathFromUtf8(TEST_OUTPUT);
     const auto before = Assets::liveBytes();
@@ -332,6 +333,7 @@ void assetTests() {
 
         writeBytes(folder/"ping.wav",sound);
         effectRateTests(assets,folder);
+        audioLoopTests(assets,folder);
         Sound audio(assets);
         audio.music("ping.wav",1,true); audio.volume(.5f);
         float data[16]{};

@@ -269,6 +269,15 @@ public:
     }
     virtual void spatial(const std::string& file, Vec3 source, Vec3 listener,
                          float volume = 1, float range = 18) = 0;
+    void spatialFromCamera(const std::string& file, Vec3 source, const Camera3D& listener,
+                           float gain = 1, float range = 18, float rate = 1);
+    // Updating an active slot with the same file preserves playback position.
+    static constexpr unsigned maxLoops = 16;
+    virtual void loop(unsigned slot, const std::string& file, float gain = 1, float pan = 0,
+                      float rate = 1, float rampSeconds = .04f) = 0;
+    virtual void stopLoop(unsigned slot, float fadeSeconds = .12f) = 0;
+    void loopFromCamera(unsigned slot, const std::string& file, Vec3 source, const Camera3D& listener,
+                        float gain = 1, float range = 18, float rate = 1, float rampSeconds = .04f);
     virtual void music(const std::string& file, float volume = .5f, bool loop = true) = 0;
     virtual void stopMusic() = 0;
     // Existing custom audio backends may fall back to an immediate change.

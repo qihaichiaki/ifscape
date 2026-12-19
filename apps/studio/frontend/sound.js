@@ -17,12 +17,24 @@ function balance(ctx,volume,output,pan){
   return [split,trim,merge];
 }
 
+// Integrate pitch in 48 kHz source frames, as the game does when skipping
+// an unplayed prefix. Each simulation tick spans exactly 800 output frames.
+function loopState(v,tick){
+  const n=(tick-v.step)*800, m=Math.min(n,v.span), t=v.span?m/v.span:1;
+  const a=v.from[2],b=v.to[2];
+  const frames=(n-m)*b+m*a+(m?(b-a)*m*(m-1)/(2*v.span):0);
+  return {offset:v.phase+frames/48000,remaining:(v.span-m)/48000,
+    values:v.from.map((start,i)=>start+(v.to[i]-start)*t)};
+}
+
 // One listener, one clock. Seek from the logged simulation calls, including
 // clips started before the in point. Muted sides never reach the destination.
 export class Monitor {
   side='original';
   buffers=new Map();
   nodes=new Set();
+  loops=new Map();
+  tails=new Map();
   constructor(app){this.app=app;}
   unlock(){
     try{
@@ -66,6 +78,9 @@ export class Monitor {
     voice.node?.disconnect();voice.volume?.disconnect();
     for(const node of voice.balance||[])node.disconnect();
     if(this.song===voice)this.song=null;
+    const slot=voice.cue.slot;
+    if(this.loops.get(slot)===voice)this.loops.delete(slot);
+    if(this.tails.get(slot)===voice)this.tails.delete(slot);
   }
   reset(){
     for(const v of this.nodes)this.end(v);
@@ -102,9 +117,71 @@ export class Monitor {
       if(stop)voice.node.stop(until);
     }
   }
+  loopRamp(v){
+    const state=loopState(v,this.tick);
+    if(v.tail&&!state.remaining){this.end(v);return;}
+    if(!v.node)return;
+    const at=this.ctx.currentTime,until=at+state.remaining/this.speed;
+    const params=[v.left.gain,v.right.gain,v.node.playbackRate];
+    params.forEach((param,i)=>{
+      const factor=i===2?this.speed:1;
+      param.cancelScheduledValues(at);
+      param.setValueAtTime(state.values[i]*factor,at);
+      if(state.remaining)param.linearRampToValueAtTime(v.to[i]*factor,until);
+    });
+    if(v.tail)v.node.stop(until);
+  }
+  loopCue(p,e){
+    const slot=e.slot,old=this.loops.get(slot),tail=this.tails.get(slot);
+    const span=Math.round((e.fade||0)*48000),rate=e.rate??1,pan=e.pan??0,gain=e.gain??0;
+    const to=[gain*(1-Math.max(pan,0)),gain*(1+Math.min(pan,0)),rate];
+    if(old){
+      const {offset,values}=loopState(old,e.tick);
+      Object.assign(old,{step:e.tick,phase:offset,from:values,span});
+      if(e.kind==='loop'&&e.file===old.cue.file){
+        old.to=to;
+        this.loopRamp(old);
+        return;
+      }
+    }
+    if(tail&&(!span||old))this.end(tail);
+    if(old){
+      if(!span)this.end(old);
+      else{
+        this.loops.delete(slot);
+        this.tails.set(slot,old);
+        old.tail=true;
+        old.to=[0,0,old.from[2]];
+        this.loopRamp(old);
+      }
+    }
+    if(e.kind==='stopLoop')return;
+    const v={cue:e,step:e.tick,phase:0,from:[0,0,rate],to,span};
+    this.loops.set(slot,v);
+    this.nodes.add(v);
+    this.read(p.media+fileUrl(e.file)).then(buffer=>{
+      if(!this.nodes.has(v))return;
+      if(!buffer){this.end(v);return;}
+      const ctx=this.ctx,node=v.node=ctx.createBufferSource();
+      node.buffer=buffer;node.loop=true;
+      const split=ctx.createChannelSplitter(2),merge=ctx.createChannelMerger(2);
+      const volume=v.volume=ctx.createGain();
+      volume.channelCount=2;volume.channelCountMode='explicit';
+      const left=v.left=ctx.createGain(),right=v.right=ctx.createGain();
+      node.connect(volume).connect(split);
+      split.connect(left,0);split.connect(right,1);
+      left.connect(merge,0,0);right.connect(merge,0,1);
+      merge.connect(this.output);v.balance=[split,merge,left,right];
+      node.onended=()=>this.end(v);
+      v.offset=loopState(v,this.tick).offset;
+      node.start(0,v.offset%buffer.duration);
+      this.loopRamp(v);
+    }).catch(error=>{this.end(v);this.app.log(error.message,true);});
+  }
   cue(p,e){
     if(e.kind==='reset'){this.reset();return;}
     if(e.kind==='volume'){this.output.gain.value=e.gain;return;}
+    if(e.kind==='loop'||e.kind==='stopLoop'){this.loopCue(p,e);return;}
     if(e.kind==='music'||e.kind==='stopMusic'){
       if(!e.fade){
         for(const old of this.nodes)if(old.cue.kind==='music')this.end(old);
@@ -120,7 +197,7 @@ export class Monitor {
     }
     if(!e.file)return;
     if(this.nodes.size>=32&&e.kind!=='music'){
-      const effects=Array.from(this.nodes).filter(v=>v.cue.kind!=='music');
+      const effects=Array.from(this.nodes).filter(v=>v.cue.kind==='play');
       if(effects.length>=32)this.end(effects[0]);
     }
     const voice={cue:e};

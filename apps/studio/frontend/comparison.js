@@ -8,8 +8,8 @@ const sides={original:'原版',proposal:'提案',mute:'静音'};
 const offsetText=d=>(d>0?'+':'')+d+' 步 · '+num(d*1000/60)+' ms';
 const time=p=>({tick:p.ticks,frame:p.last?.frame,generation:p.last?.generation,scene:p.last?.scene});
 
-const cueNames={play:'音效',music:'音乐',stopMusic:'停止音乐',volume:'总音量',reset:'重置'};
-const cueFields={tick:'累计步',gain:'增益',pan:'声像',loop:'循环',rate:'倍率',fade:'渐变秒数',order:'同一步内顺序'};
+const cueNames={play:'音效',music:'音乐',stopMusic:'停止音乐',loop:'持续声源',stopLoop:'停止声源',volume:'总音量',reset:'重置'};
+const cueFields={tick:'累计步',gain:'增益',pan:'声像',loop:'循环',slot:'声源槽位',rate:'倍率',fade:'渐变秒数',order:'同一步内顺序'};
 function cueRow(row,i){
   const {original:a,proposal:b}=row,e=a||b;
   const fields=a&&b?row.fields:Object.keys(e).filter(k=>!['file','tick','kind'].includes(k));

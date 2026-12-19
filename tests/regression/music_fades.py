@@ -1,4 +1,4 @@
-"""Audio cues, crossfades, pitched one-shots and Studio seek at half speed."""
+"""Audio cues, persistent emitters, crossfades, pitched one-shots and Studio seeks."""
 
 import argparse
 import math
@@ -29,11 +29,18 @@ def fixture(folder):
         if c.pressed("N") then c.play("assets/tone.wav",.6,0) end
         if c.pressed("H") then c.play("assets/tone.wav",.6,0,.5) end
         if c.pressed("F") then c.play("assets/tone.wav",.6,0,2) end
+        if c.pressed("L") then c.loop(0,"assets/tone.wav",.8,.5,.5,0) end
+        if c.pressed("R") then c.loop(0,"assets/tone.wav",.5,-1,1.5,.5) end
+        if c.pressed("T") then c.loop(0,"assets/wind.wav",.7,1,1,.5) end
+        if c.pressed("X") then c.stopLoop(0,.5) end
+        if c.pressed("Y") then c.stopLoop(0,0) end
+        if c.pressed("P") then c.spatial("assets/tone.wav",8,4,8,.6,16) end
     end}
 """, encoding="utf-8")
     with wave.open(str(folder / "assets/tone.wav"),"wb") as source:
         source.setparams((1,2,48000,0,"NONE","NONE"))
         source.writeframes(b"".join(struct.pack("<h",int(8100*math.sin(i*math.tau/100))) for i in range(4800)))
+    (folder / "assets/wind.wav").write_bytes((folder / "assets/tone.wav").read_bytes())
     return Project.load(str(folder))
 
 
@@ -76,8 +83,35 @@ MEASURE = """async () => {
     const hz=(crossings.length-1)*context.sampleRate/(crossings.at(-1)-crossings[0]);
     await wait(.18);
     const oneShot={rate,hz,voices:m.active.size,peak:levels().peak};
+    // Capture individual channels at the mixer, including a slot change.
+    const split=context.createChannelSplitter(2), meters=[context.createAnalyser(),context.createAnalyser()];
+    m.gain.connect(split);
+    meters.forEach((node,i)=>split.connect(node,i));
+    function peaks(){
+        return meters.map(node=>{
+            node.getFloatTimeDomainData(pcm);
+            return Math.max(...pcm.map(Math.abs));
+        });
+    }
+    key('L');await wait(.12);
+    const initialLoop=peaks(), source=m.loops[0].source;
+    key('R');await wait(.62);
+    const movedLoop=peaks(),retained=m.loops[0].source===source;
+    key('T');await wait(.25);
+    const mix=peaks();
+    await wait(.38);
+    const replacement=peaks();
+    key('X');await wait(.2);
+    const fading=peaks();
+    key('Y');await wait(.10);
+    const muted=peaks();
+    key('P');await wait(.05);
+    const spatial=peaks();
+    m.gain.disconnect(split);
+    split.disconnect();
     m.gain.disconnect(meter);
-    return {initial,middle,end,fall,silence,burst,oneShot,stopped:m.music.size,sampleRate:context.sampleRate};
+    return {initial,middle,end,fall,silence,burst,oneShot,stopped:m.music.size,sampleRate:context.sampleRate,
+            initialLoop,movedLoop,retained,mix,replacement,fading,muted,spatial};
 }"""
 
 SEEK = """async () => {
@@ -110,8 +144,15 @@ SEEK = """async () => {
     const pitched=m.status().voices;
     await sample(36,1);
     const remaining=m.status().voices;
+    p.cues=[
+        {tick:0,kind:'loop',slot:2,file:'a',gain:.8,pan:.5,rate:.5,fade:0},
+        {tick:60,kind:'loop',slot:2,file:'a',gain:.5,pan:-1,rate:1.5,fade:.5},
+        {tick:100,kind:'loop',slot:2,file:'b',gain:.7,pan:1,rate:1,fade:.5},
+        {tick:150,kind:'stopLoop',slot:2,fade:.5}
+    ];
+    const ramp=await sample(75,.5),both=await sample(115,1),tailOnly=await sample(165,1),after=await sample(185,1);
     m.close();
-    return {midway,before,tail,silent,errors,pitched,remaining};
+    return {midway,before,tail,silent,errors,pitched,remaining,ramp,both,tailOnly,after};
 }"""
 
 
@@ -139,8 +180,16 @@ def web_signals(binary):
         require(not data["silence"]["levels"] and data["silence"]["peak"]<.0001 and
                 len(data["burst"]["levels"])<=3 and max(data["burst"]["levels"])<.1 and
                 data["stopped"]==0, data)
+        require(data["retained"] and .08<data["initialLoop"][0]<.12 and .17<data["initialLoop"][1]<.21
+                and data["movedLoop"][0]>.1 and data["movedLoop"][1]<1e-4 and min(data["mix"])>.02
+                and data["replacement"][0]<1e-4 and data["replacement"][1]>.15
+                and .03<data["fading"][1]<.15 and max(data["muted"])<1e-4
+                and data["spatial"][0]<1e-4 and data["spatial"][1]>.04, data)
         studio = evaluate_monitor(page.context.browser, SEEK)
         require(not studio["errors"] and [r[0] for r in studio["midway"]] == ["a", "b"], studio)
+        require(abs(studio["ramp"][0][2]-(.6875-.25/48000))<1e-6
+                and [r[0] for r in studio["both"]]==["a","b"] and [r[0] for r in studio["tailOnly"]]==["b"]
+                and not studio["after"],studio)
         fast, slow = studio["pitched"]
         require(
             fast["rate"] == 1
@@ -170,6 +219,7 @@ def check_offsets(project,platform,binary,folder):
         "expired":([tap(k) for k in "ABSNHFNHFNHF"]+[step(34)],41,58),
         "pitched":([tap(k) for k in "NHF"]+[step(24),tap("H"),step(22)],37,54),
         "fading":([tap("A"),step(9),tap("B"),step(27)],24,40),
+        "loop":([tap("L"),step(7),tap("R"),step(50)],24,55),
     }
     result={}
     for name,(steps,start,end) in cases.items():
@@ -184,6 +234,9 @@ def check_offsets(project,platform,binary,folder):
         elif name=="pitched":
             require(len(voices)==1 and voices[0]["kind"]=="play" and voices[0]["rate"]==.5 and
                     voices[0]["sourceFrame"]==2000, voices)
+        elif name=="loop":
+            require(len(voices)==1 and voices[0]["kind"]=="loop" and voices[0]["slot"]==0
+                    and abs(voices[0]["sourceFrame"]-1453.116666667)<.001 and voices[0]["rampFrames"]==13600, voices)
         else:
             require([(v["kind"],v["sourceFrame"],v["rampFrames"]) for v in voices]==
                     [("music",4000,15200),("tail",3200,15200)], voices)

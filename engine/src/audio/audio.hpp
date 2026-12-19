@@ -19,6 +19,9 @@ public:
     void play(const std::string& file,float volume=1,float pan=0) override { play(file,volume,pan,1); }
     void play(const std::string& file,float volume,float pan,float playbackRate) override;
     void spatial(const std::string& file,Vec3 source,Vec3 listener,float volume=1,float range=18) override;
+    void loop(unsigned slot,const std::string& file,float gain=1,float pan=0,
+              float speed=1,float rampSeconds=.04f) override;
+    void stopLoop(unsigned slot,float fadeSeconds=.12f) override;
     void music(const std::string& file,float volume=.5f,bool loop=true) override { music(file,volume,loop,0); }
     void stopMusic() override { stopMusic(0); }
     void music(const std::string& file,float volume,bool loop,float fadeSeconds) override;
@@ -80,6 +83,18 @@ private:
             return envelopeStart+(to-envelopeStart)*(float(elapsed)/duration);
         }
     };
+    struct LoopVoice {
+        const Clip* clip{};
+        double position{}; // fractional source frames, wrapped at clip length
+        Vec3 from{0,0,1}, target{0,0,1}; // left, right and playback rate
+        uint32_t duration{}, elapsed{};
+        Vec3 current() const;
+        void ramp(Vec3 next,uint32_t frames);
+        void advance(size_t frames);
+        void mix(float* out,size_t frames,bool tail);
+    };
+    void retireLoop(unsigned slot,uint32_t frames);
+    std::array<LoopVoice,maxLoops> loops_{},loopTails_{};
     void retireMusic(uint32_t frames);
     Assets& assets_;
     std::map<std::string,Clip> clips_;
