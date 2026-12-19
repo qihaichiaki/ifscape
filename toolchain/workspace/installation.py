@@ -36,6 +36,8 @@ def core_files():
         "toolchain": ("paths",),
         "toolchain/assets": (
             "art",
+            "blender",
+            "blender_export",
             "capture",
             "gltf",
             "ibl",
@@ -44,6 +46,8 @@ def core_files():
             "mesh",
             "models",
             "panorama",
+            "preflight",
+            "preflight_data",
             "route",
             "surface",
             "texture",
@@ -61,7 +65,7 @@ def core_files():
             "study_view",
             "timing",
         ),
-        "toolchain/projects": ("project", "validate"),
+        "toolchain/projects": ("project", "soundbank", "validate"),
         "toolchain/sessions": ("live", "live_status", "runner", "sessions", "web", "web_preview", "windows_process"),
         "toolchain/workspace": ("installation", "inventory", "locations", "recent", "storage", "workspace"),
     }
