@@ -36,11 +36,11 @@ EM_JS(void, audioPrepare, (), {
         }
     } catch (_) { /* A browser may require construction inside the gesture. */ }
 });
-EM_JS(int, audioOpen, (uintptr_t id, int monitor), {
+EM_JS(int, audioOpen, (uintptr_t id, int monitor, int replacing), {
     try {
         if (!Module.audioContext || Module.audioContext.state==='closed') Module.audioContext = new AudioContext();
         const ctx = Module.audioContext;
-        ctx.resume();
+        if (!replacing) ctx.resume();
         if (!Module.mixers) Module.mixers = new Map();
         if (!Module.mixers.has(id)) {
             const gain = ctx.createGain();
@@ -48,22 +48,68 @@ EM_JS(int, audioOpen, (uintptr_t id, int monitor), {
                            loops:[], tails:[]};
             mixer.bytes=0;
             mixer.idle=0;
-            mixer.graph=new globalThis.IfscapeAcoustics(ctx,gain,monitor);
+            mixer.staging=true;
+            // Keep the session envelope independent of user volume automation.
+            mixer.gate=ctx.createGain();
+            mixer.gate.connect(gain);
+            mixer.graph=new globalThis.IfscapeAcoustics(ctx,mixer.gate,monitor);
             // Layered music and loops submitted in one task share one
             // downbeat even when a later file still needs decoding.
             const waiting=new Map();
-            mixer.schedule=(source,offset,tail=0)=>{
-                if (!waiting.size) queueMicrotask(async()=>{
+            mixer.retire=()=>{
+                if (mixer.timer) {
+                    mixer.timer.onended=null;
+                    mixer.timer.disconnect();
+                    mixer.timer=null;
+                }
+                if (mixer.previous) {
+                    mixer.previous.close();
+                    mixer.previous=null;
+                }
+            };
+            mixer.flush=(immediate=false)=>{
+                if (mixer.closed) return;
+                const start=ctx.currentTime+(immediate?0:.003);
+                for (const [s,play] of waiting) {
+                    s.start(start,play.offset);
+                    if (play.tail) s.stop(start+play.tail);
+                }
+                waiting.clear();
+                if (!mixer.previous) return;
+                const enter=mixer.gate.gain;
+                if (immediate) {
+                    // Even two replacements in the same task have at most
+                    // one outgoing graph. Promote the committed one now.
+                    enter.cancelScheduledValues(start);
+                    enter.setValueAtTime(1,start);
+                    mixer.retire();
+                } else if (!mixer.timer) {
+                    const leave=mixer.previous.gate.gain;
+                    const end=start+.008;
+                    leave.setValueAtTime(1,start);
+                    leave.linearRampToValueAtTime(0,end);
+                    enter.setValueAtTime(0,start);
+                    enter.linearRampToValueAtTime(1,end);
+                    const timer=mixer.timer=ctx.createConstantSource();
+                    timer.offset.value=0;
+                    timer.connect(gain);
+                    timer.onended=mixer.retire;
+                    timer.start();
+                    timer.stop(end);
+                }
+            };
+            mixer.requestStart=()=>{
+                if (mixer.queued) return;
+                mixer.queued=true;
+                queueMicrotask(async()=>{
                     if (mixer.graph.backend==='loading') await mixer.graph.ready;
-                    if (mixer.closed) return;
-                    const start=ctx.currentTime+.003;
-                    for (const [s,play] of waiting) {
-                        s.start(start,play.offset);
-                        if (play.tail) s.stop(start+play.tail);
-                    }
-                    waiting.clear();
+                    mixer.queued=false;
+                    mixer.flush();
                 });
+            };
+            mixer.schedule=(source,offset,tail=0)=>{
                 waiting.set(source,{offset,tail});
+                if (!mixer.staging) mixer.requestStart();
             };
             mixer.halt=(source,at=0)=>{
                 // A replacement can refer to the same buffer in this task.
@@ -118,6 +164,22 @@ EM_JS(int, audioOpen, (uintptr_t id, int monitor), {
                     node.connect(mixer.mute);
                 });
             } else gain.connect(ctx.destination);
+            mixer.close=()=>{
+                mixer.closed=true;
+                mixer.retire();
+                for (const source of mixer.active) mixer.halt(source);
+                for (const v of [...mixer.loops,...mixer.tails]) if (v) mixer.halt(v.source);
+                mixer.graph.close();
+                mixer.gate.disconnect();
+                gain.disconnect();
+                if (mixer.meter) {
+                    mixer.meter.disconnect();
+                    mixer.split.disconnect();
+                    for (const node of mixer.channels) node.disconnect();
+                    mixer.mute.disconnect();
+                }
+                mixer.clips.clear();
+            };
             Module.mixers.set(id, mixer);
         }
         return 1;
@@ -125,6 +187,25 @@ EM_JS(int, audioOpen, (uintptr_t id, int monitor), {
 });
 EM_JS(int, audioHasBuffer, (uintptr_t id, uintptr_t key), {
     return Module.mixers.get(id).clips.has(key);
+});
+EM_JS(void, audioBeginHandoff, (uintptr_t id), {
+    const m=Module.mixers.get(id);
+    if (m.previous) m.flush(true);
+});
+EM_JS(void, audioCommit, (uintptr_t id,uintptr_t previous), {
+    const m=Module.mixers.get(id);
+    if (previous) {
+        const old=Module.mixers.get(previous);
+        Module.mixers.delete(previous);
+        if (m.meter) old.close();
+        else {
+            // A source can round to the sample just before its envelope.
+            m.gate.gain.value=0;
+            m.previous=old;
+        }
+    }
+    m.staging=false;
+    m.requestStart();
 });
 EM_JS(int, audioPrepareBuffer, (uintptr_t key, int frames, int rate), {
     if (!Module.audioPrepared) Module.audioPrepared=new Map();
@@ -141,20 +222,23 @@ EM_JS(void, audioDropPreparation, (uintptr_t key), {
 });
 // Buffer identity is the stable address of a Sound::Clip, including for
 // compressed clips whose source pages can move or be replaced.
-EM_JS(int, audioReserve, (uintptr_t id, uintptr_t key, int frames, int rate, int paged), {
+EM_JS(int, audioReserve, (uintptr_t id, uintptr_t key, int frames, int rate, int paged,
+                          uintptr_t previous, uintptr_t shared), {
     const m=Module.mixers.get(id);
     if (m.clips.has(key)) return 0;
     const bytes=frames*8;
-    m.trim(bytes);
+    if (!m.staging) m.trim(bytes);
     if (m.bytes+bytes>201326592) return -1;
     try {
+        const old=shared && Module.mixers.get(previous).clips.get(shared);
+        const warm=shared && Module.audioPrepared && Module.audioPrepared.get(shared);
         const cached=Module.audioPrepared && Module.audioPrepared.get(key);
-        const buffer=cached || Module.audioContext.createBuffer(2,frames,rate);
+        const buffer=(old && old.buffer) || warm || cached || Module.audioContext.createBuffer(2,frames,rate);
         if (cached) Module.audioPrepared.delete(key);
-        m.clips.set(key,{buffer,bytes,paged,active:0});
+        m.clips.set(key,{buffer,bytes,paged,active:0,shared:old?shared:0});
         m.bytes+=bytes;
         m.idle+=bytes;
-        return 1;
+        return old?2:warm?3:1;
     } catch (e) {
         console.warn("Web Audio buffer",e);
         return -1;
@@ -173,21 +257,18 @@ EM_JS(int, audioBytes, (uintptr_t id, int idle), {
     const m=Module.mixers.get(id);
     return idle?m.idle:m.bytes;
 });
+EM_JS(int, audioOutgoing, (uintptr_t id), {
+    const m=Module.mixers.get(id);
+    if (!m.previous) return -1;
+    // Count the union, even if a one-shot has already ended on either side.
+    let bytes=m.previous.bytes;
+    for (const c of m.clips.values())
+        if (c.shared && m.previous.clips.has(c.shared)) bytes-=c.bytes;
+    return bytes;
+});
 #endif
 EM_JS(void, audioClose, (uintptr_t id), {
-    const m = Module.mixers.get(id);
-    for (const source of m.active) m.halt(source);
-    for (const v of [...m.loops,...m.tails]) if (v) m.halt(v.source);
-    m.graph.close();
-    m.gain.disconnect();
-    if (m.meter) {
-        m.meter.disconnect();
-        m.split.disconnect();
-        for (const node of m.channels) node.disconnect();
-        m.mute.disconnect();
-    }
-    m.closed=true;
-    m.clips.clear();
+    Module.mixers.get(id).close();
     Module.mixers.delete(id);
 });
 #ifndef IFSCAPE_RELEASE
@@ -365,7 +446,8 @@ EM_JS(void, audioStart, (uintptr_t id, uintptr_t key,
         source.disconnect(); volume.disconnect();
         if (balance) for (const node of balance) node.disconnect();
     };
-    if (song || (send && m.graph.backend==='loading')) m.schedule(source,offset,song===2?fade:0);
+    if (song || m.staging || (m.previous && !m.timer) || (send && m.graph.backend==='loading'))
+        m.schedule(source,offset,song===2?fade:0);
     else source.start(0,offset);
 });
 #endif
@@ -555,10 +637,10 @@ void Sound::pumpPreparation() {
         ++it;
     }
 }
-void Sound::prepareBuffer(const Clip& clip) {
+void Sound::prepareBuffer(const Clip& clip,uintptr_t previous,uintptr_t shared) {
     const auto key=reinterpret_cast<uintptr_t>(&clip);
     const auto id=output_->id;
-    const int state=audioReserve(id,key,int(clip.frames),int(clip.frequency),clip.pages!=nullptr);
+    const int state=audioReserve(id,key,int(clip.frames),int(clip.frequency),clip.pages!=nullptr,previous,shared);
     if (state<0) throw std::runtime_error("Web Audio buffer allocation failed or exceeded 192 MiB");
     if (!state) return;
     size_t first=0;
@@ -567,6 +649,13 @@ void Sound::prepareBuffer(const Clip& clip) {
         pendingBytes_-=clip.frames*8;
         pending_.erase(it);
         break;
+    }
+    if (state>1) {
+#ifndef IFSCAPE_RELEASE
+        ++handoff_.borrowed;
+        (state==2 ? handoff_.sharedBytes : handoff_.warmBytes)+=clip.frames*8;
+#endif
+        return;
     }
     while (first<clip.frames) {
         const auto block=clip.block(first);
@@ -584,7 +673,12 @@ void Sound::transferDevice(Sound& previous) {
     device.target=this;
     output_=std::move(previous.output_);
 #else
-    (void)previous; // Web Audio shares one AudioContext, with separate per-session voices.
+    if (!output_ || !previous.output_) return;
+    audioCommit(output_->id,previous.output_->id);
+    // The JS graph now owns the bounded outgoing tail. No callback or
+    // pointer into the retiring Sound or its Assets is required.
+    previous.output_->id=0;
+    previous.output_.reset();
 #endif
 }
 void Sound::CloseDevice::operator()(Device* device) const { delete device; }
@@ -605,14 +699,75 @@ Sound::Output Sound::prepareOutput() {
 #endif
     return dev;
 }
-bool Sound::activate(bool silentMonitor,Output prepared) {
 #ifdef __EMSCRIPTEN__
-    if (output_) return audioOpen(output_->id,silentMonitor_)!=0;
+void Sound::stageHandoff(Sound& previous,bool entering) {
+    if (!previous.output_) return;
+#ifndef IFSCAPE_RELEASE
+    const double begin=emscripten_get_now();
+#endif
+    try {
+        if (!openWeb(previous.silentMonitor_,{},&previous,entering))
+            throw std::runtime_error("cannot prepare Web Audio graph");
+#ifndef IFSCAPE_RELEASE
+        handoff_.stageMs=emscripten_get_now()-begin;
+#endif
+    } catch (const std::exception& e) {
+#ifndef IFSCAPE_RELEASE
+        ++previous.handoff_.retained;
+        previous.handoff_.rejected=handoff_.needed;
+#endif
+        throw HandoffFailure(e.what());
+    }
+}
+bool Sound::openWeb(bool silentMonitor,Output prepared,Sound* previous,bool entering) try {
+    if (output_) return true;
+    // Browser input may be delayed indefinitely. Only an already unlocked
+    // scene entry or a paced replay can have meaningful pending one-shots.
+    std::map<const Clip*,uintptr_t> plan;
+    const auto add=[&](const auto& v){ if (v.clip) plan.emplace(v.clip,0); };
+    if (silentMonitor) {
+        for (const auto& v:tails_) add(v);
+        for (const auto& v:loopTails_) add(v);
+    }
+    if (silentMonitor || entering) for (const auto& v:effects_) add(v);
+    add(music_);
+    for (const auto& v:loops_) add(v);
+    uint64_t needed=0;
+    for (const auto& item:plan) needed+=uint64_t(item.first->frames)*8;
+#ifndef IFSCAPE_RELEASE
+    handoff_.needed=needed;
+#endif
+    if (needed>192*1024*1024)
+        throw std::runtime_error("Web Audio needs "+std::to_string(needed)+" bytes, exceeding 192 MiB");
+    const uintptr_t old=previous ? previous->output_->id : 0;
+    if (previous) {
+        audioBeginHandoff(old);
+#ifndef IFSCAPE_RELEASE
+        handoff_.oldBytes=audioBytes(old,0);
+        for (const auto& p:previous->pending_) if (p.written) handoff_.oldWarmBytes+=p.clip->frames*8;
+#endif
+        for (const auto& [file,clip]:clips_) {
+            const auto entry=plan.find(&clip);
+            if (entry==plan.end()) continue;
+            const auto found=previous->clips_.find(file);
+            if (found==previous->clips_.end()) continue;
+            const auto* candidate=&found->second;
+            const auto key=reinterpret_cast<uintptr_t>(candidate);
+            if (!audioHasBuffer(old,key) &&
+                std::none_of(previous->pending_.begin(),previous->pending_.end(),[&](const Pending& p){
+                    return p.clip==candidate && p.written==candidate->frames;
+                })) continue;
+            if (clip.equivalent(*candidate)) entry->second=key;
+        }
+    }
     const auto id = reinterpret_cast<uintptr_t>(this);
-    if (!audioOpen(id,silentMonitor)) return false;
+    auto output=prepared?std::move(prepared):Output(new Device);
+    if (!audioOpen(id,silentMonitor,previous!=nullptr)) return false;
     silentMonitor_=silentMonitor;
-    output_=prepared?std::move(prepared):prepareOutput();
+    output_=std::move(output);
     output_->id = id;
+    // Finish every decode before starting any envelopes or transient voices.
+    for (const auto& [clip,shared]:plan) prepareBuffer(*clip,old,shared);
     audioVolume(id,master_);
     if (mixer_.active()) {
         for (int i=0;i<4;++i) {
@@ -626,31 +781,26 @@ bool Sound::activate(bool silentMonitor,Output prepared) {
     const auto startSong=[&](const Voice& v) {
         if (!v.clip) return;
         const auto& clip=*v.clip;
-        prepareBuffer(clip);
         audioStart(id,reinterpret_cast<uintptr_t>(&clip),v.outgoing?0:v.left,0,
                    v.outgoing?2:1,v.loop,float(v.duration-v.elapsed)/rate,1,
                    double(v.cursor/2)/rate,v.left*v.envelope(),int(v.route.bus),
                    v.route.send.target,v.route.occlusion.target);
     };
-#ifndef IFSCAPE_RELEASE
-    if (silentMonitor_) {
-        for (const auto& tail:tails_) startSong(tail);
+    if (silentMonitor_) for (const auto& tail:tails_) startSong(tail);
+    if (silentMonitor_ || entering) {
         for (size_t i=0;i<effects_.size();++i) {
             const auto& v=effects_[(next_+i)%effects_.size()];
             if (!v.clip) continue;
             const float gain=std::max(v.left,v.right);
             const float pan=gain?(v.right-v.left)/gain:0;
-            prepareBuffer(*v.clip);
             audioStart(id,reinterpret_cast<uintptr_t>(v.clip),gain,pan,0,0,0,
                        v.speed,v.sourceFrame()/rate,0,int(v.route.bus),v.route.send.target,v.route.occlusion.target);
         }
     }
-#endif
     startSong(music_);
     const auto resumeLoop=[&](const LoopVoice& v,unsigned slot,bool tail) {
         if (!v.clip) return;
         const auto begin=v.current(), target=v.target;
-        prepareBuffer(*v.clip);
         audioLoop(id,slot,reinterpret_cast<uintptr_t>(v.clip),target.x,target.y,target.z,
                   float(v.duration-v.elapsed)/rate,v.position/rate,begin.x,begin.y,begin.z,tail,
                   int(v.route.bus),v.route.send.target,v.route.occlusion.target,
@@ -660,6 +810,18 @@ bool Sound::activate(bool silentMonitor,Output prepared) {
         resumeLoop(loops_[slot],slot,false);
         if (silentMonitor_) resumeLoop(loopTails_[slot],slot,true);
     }
+    if (!previous) audioCommit(id,0);
+    return true;
+} catch (...) {
+    // No staged source can start before audioCommit(), even on a partial
+    // allocation. Leave the previous graph and all of its buffers intact.
+    output_.reset();
+    throw;
+}
+#endif
+bool Sound::activate(bool silentMonitor,Output prepared) {
+#ifdef __EMSCRIPTEN__
+    return openWeb(silentMonitor,std::move(prepared),nullptr,false);
 #else
     if (output_) return true;
     silentMonitor_=silentMonitor;
@@ -733,7 +895,7 @@ void Sound::play(const std::string& file,float gain,float pan,float speed,AudioM
 #endif
     effects_[index] = {&clip,0,gain*clamp(1-pan),gain*clamp(1+pan),false};
     effects_[index].route.set(mix);
-#ifndef IFSCAPE_RELEASE
+#if !defined(IFSCAPE_RELEASE) || defined(__EMSCRIPTEN__)
     effects_[index].speed=speed;
 #endif
 }
@@ -1118,6 +1280,19 @@ Json Sound::stats() const {
     status["pendingBufferBytes"]=pendingBytes_;
     status["bufferBytes"]=output_ ? audioBytes(output_->id,0) : 0;
     status["idleBufferBytes"]=output_ ? audioBytes(output_->id,1) : 0;
+    if (output_) {
+        const int outgoing=audioOutgoing(output_->id);
+        status["handoff"]={{"active",outgoing>=0},{"outgoingBytes",std::max(outgoing,0)},
+            {"combinedBytes",audioBytes(output_->id,0)+std::max(outgoing,0)},
+            {"previousBytes",handoff_.oldBytes},{"previousPreparedBytes",handoff_.oldWarmBytes},
+            {"startupBytes",handoff_.needed},
+            {"stagedBytes",handoff_.oldBytes+handoff_.needed-handoff_.sharedBytes},
+            {"stagedTotalBytes",handoff_.oldBytes+handoff_.oldWarmBytes+handoff_.needed-
+                                 handoff_.sharedBytes-handoff_.warmBytes},
+            {"borrowedClips",handoff_.borrowed},{"sharedBytes",handoff_.sharedBytes},
+            {"preparedBytes",handoff_.warmBytes},{"stageMs",handoff_.stageMs},
+            {"retained",handoff_.retained},{"rejectedBytes",handoff_.rejected}};
+    }
     if (output_ && mixer_.active()) {
         static constexpr const char* modes[]={"off","loading","worklet","convolution"};
         status["reverb"]["backend"]=modes[audioRoomMode(output_->id)];

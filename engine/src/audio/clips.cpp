@@ -244,6 +244,19 @@ Sound::Block Sound::Clip::block(size_t frame) const noexcept {
     return pages ? pages->block(frame) : Block{pcm.get(),0,frames};
 }
 
+#ifdef __EMSCRIPTEN__
+// A hot edit may replace the contents without changing the name, length or
+// time stamp. Only share a browser buffer when the underlying data match.
+bool Sound::Clip::equivalent(const Clip& other) const {
+    if (frames!=other.frames || frequency!=other.frequency || bool(pages)!=bool(other.pages)) return false;
+    if (!pages) return pcm==other.pcm || !std::memcmp(pcm.get(),other.pcm.get(),frames*2*sizeof(float));
+    const auto& a=pages->source;
+    const auto& b=other.pages->source;
+    return a.vorbis==b.vorbis && a.channels==b.channels && a.data.size()==b.data.size() &&
+           (a.data.data()==b.data.data() || !std::memcmp(a.data.data(),b.data.data(),a.data.size()));
+}
+#endif
+
 size_t Sound::liveDecodedBytes() { return livePcm; }
 
 void Sound::preload(const std::string& file) {

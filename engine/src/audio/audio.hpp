@@ -3,6 +3,7 @@
 #include "acoustics.hpp"
 #include <array>
 #include <mutex>
+#include <stdexcept>
 
 namespace ifscape {
 class Sound final : public Audio {
@@ -22,6 +23,9 @@ public:
     void reverb(Reverb room,float rampSeconds=.18f) override;
 #ifdef __EMSCRIPTEN__
     void pumpPreparation();
+    struct HandoffFailure : std::runtime_error { using std::runtime_error::runtime_error; };
+    // Validate and build a silent candidate before the session is committed.
+    void stageHandoff(Sound& previous,bool entering);
 #endif
     void play(const std::string& file,float volume=1,float pan=0) override { play(file,volume,pan,1); }
     void play(const std::string& file,float volume,float pan,float speed) override { play(file,volume,pan,speed,{}); }
@@ -88,6 +92,9 @@ private:
         double ratio{1};
         size_t decoded{}, decoder{};
         Block block(size_t frame) const noexcept;
+#ifdef __EMSCRIPTEN__
+        bool equivalent(const Clip& other) const;
+#endif
     };
     struct Reader {
         const Clip& clip;
@@ -101,7 +108,15 @@ private:
     };
     void streamStats(Json& status) const;
 #ifdef __EMSCRIPTEN__
-    void prepareBuffer(const Clip& clip);
+    bool openWeb(bool monitor,Output prepared,Sound* previous,bool entering);
+    void prepareBuffer(const Clip& clip,uintptr_t previous=0,uintptr_t shared=0);
+#ifndef IFSCAPE_RELEASE
+    struct Handoff {
+        uint64_t needed{}, rejected{}, retained{};
+        size_t oldBytes{}, oldWarmBytes{}, sharedBytes{}, warmBytes{}, borrowed{};
+        double stageMs{};
+    } handoff_;
+#endif
     struct Pending {
         const Clip* clip;
         size_t written{};
@@ -118,7 +133,7 @@ private:
         uint32_t duration{}, elapsed{};
         bool outgoing{};
         audio::Route route{};
-#ifndef IFSCAPE_RELEASE
+#if !defined(IFSCAPE_RELEASE) || defined(__EMSCRIPTEN__)
         float speed{1};
         double sourceFrame() const { return double(cursor/2)*speed; }
 #endif

@@ -22,13 +22,24 @@ def fixture(folder):
                                      "height": 180, "scene": "scenes/main.json",
                                      "script": "assets/scripts/main.lua",
                                      "preload": ["assets/pair.OGG", "assets/long.wav"]})
-    write_json(folder / "scenes/main.json", {"name": "test", "entities": []})
+    for mode in ("main", "bed", "warm", "cold", "entry", "reject"):
+        write_json(folder / f"scenes/{mode}.json", {"name": mode, "entities": [
+            {"id": "marker", "properties": {"mode": mode}}]})
     shutil.copyfile(ROOT / "tests/fixtures/media/pair.ogg", assets / "pair.OGG")
-    with wave.open(str(assets / "long.wav"), "wb") as f:
-        f.setparams((1, 2, 16000, 0, "NONE", "NONE"))
-        f.writeframes(struct.pack("<h", 4096) * (8 * 16000))
+    for name, level, samples in (("long", 4096, 128000), ("cold", 8192, 128000), ("cue", 20480, 2000)):
+        with wave.open(str(assets / f"{name}.wav"), "wb") as f:
+            f.setparams((1, 2, 16000, 0, "NONE", "NONE"))
+            f.writeframes(struct.pack("<h", level) * samples)
     (assets / "scripts/main.lua").write_text("""local ogg,wav='assets/pair.OGG','assets/long.wav'
-return {update=function(c)
+return {
+start=function(c)
+    local mode=c.entity('marker').properties.mode
+    if mode=='bed' then c.loop(0,wav,1,0,1,0) end
+    if mode=='cold' then c.loop(0,'assets/cold.wav',1,0,1,0) end
+    if mode=='warm' or mode=='reject' then c.loop(0,ogg,1,0,1,0) end
+    if mode=='entry' or mode=='reject' then c.play('assets/cue.wav',1,0,1.25) end
+end,
+update=function(c)
     if c.pressed("P") then c.prepareAudio(ogg) c.prepareAudio(wav) end
     if c.pressed("L") then c.loop(0,ogg,.46,0,1,0) end
     if c.pressed("R") then c.loop(0,ogg,.24,.5,1.35,.22) end
@@ -114,6 +125,107 @@ def cache(binary):
     return {"reserved": reserved, "cross": cross, "stopped": stopped}
 
 
+# Measure on the audio thread so a main-thread stall cannot hide a gap.
+# The worklet produces silence and a second zero gain protects the device.
+MONITOR = """async () => {
+    const c=Module.audioContext, url=URL.createObjectURL(new Blob([
+      "registerProcessor('probe',class extends AudioWorkletProcessor{process(input){"+
+      "const x=input[0][0];this.port.postMessage([currentFrame,x?Math.min(...x):0,x?Math.max(...x):0]);"+
+      "return true}})"
+    ],{type:'text/javascript'}));
+    await c.audioWorklet.addModule(url);
+    URL.revokeObjectURL(url);
+    const tap=new AudioWorkletNode(c,'probe'), mute=c.createGain();
+    mute.gain.value=0;
+    tap.connect(mute).connect(c.destination);
+    const starts=[], samples=[], connect=AudioNode.prototype.connect;
+    tap.port.onmessage=e=>samples.push(e.data);
+    AudioNode.prototype.connect=function(to,...rest){
+        return connect.call(this,to===c.destination?tap:to,...rest);
+    };
+    const play=AudioBufferSourceNode.prototype.start;
+    AudioBufferSourceNode.prototype.start=function(...args){
+        starts.push([this.buffer.duration,this.playbackRate.value]);
+        return play.apply(this,args);
+    };
+    const create=c.createBuffer.bind(c);
+    window.probe={samples,starts,slow:false,fail:0};
+    c.createBuffer=(...args)=>{
+        if(probe.fail && --probe.fail===0) throw Error('simulated allocation failure');
+        if(probe.slow){
+            probe.slow=false;
+            const end=performance.now()+95;
+            while(performance.now()<end){}
+        }
+        return create(...args);
+    };
+}"""
+
+
+def handoff(binary):
+    def scene(name):
+        return {"op": "scene", "path": f"scenes/{name}.json"}
+
+    with browser(binary, test=False) as host:
+        p = host.page
+        host.send({"op": "pause", "value": True}, scene("entry"))
+        p.evaluate(MONITOR)
+        p.keyboard.press("Enter")
+        p.wait_for_function("()=>ifscape.inspect().audio.activated && probe.samples.length>10")
+        require(p.evaluate("()=>probe.starts.length") == 0, "Gesture replayed a stale one-shot")
+        host.send(scene("bed"))
+        p.wait_for_function("()=>probe.samples.at(-1)[1]>.12 && !ifscape.inspect().audio.handoff.active")
+        p.evaluate("()=>{probe.samples.length=0;probe.slow=true}")
+        incoming = host.send(scene("cold"))["final"]["audio"]["handoff"]
+        p.wait_for_function("()=>probe.samples.at(-1)?.[1]>.24 && !ifscape.inspect().audio.handoff.active")
+        minimum, count = p.evaluate("()=>[Math.min(...probe.samples.map(x=>x[1])),probe.samples.length]")
+        require(incoming["active"] and incoming["outgoingBytes"] == 1024000 and
+                incoming["combinedBytes"] == 2048000 and minimum > .08 and count > 10,
+                (minimum, count, incoming))
+        # Same name, duration, sample rate and size, different PCM payload.
+        changed = p.evaluate("""()=>{
+            const name='assets/cold.wav', b=Module.FS.readFile('/data/'+name);
+            for(let i=45;i<b.length;i+=2)b[i]=16;
+            return ifscape.patch(name,b).final.audio.handoff;
+        }""")
+        require(changed["borrowedClips"] == 0 and changed["stagedBytes"] == 2048000, changed)
+        p.wait_for_function("()=>!ifscape.inspect().audio.handoff.active && probe.samples.at(-1)[2]<.13")
+        before = p.evaluate("()=>[ifscape.inspect().generation,probe.starts.length]")
+        p.evaluate("()=>{probe.fail=2}")
+        rejected = p.evaluate("step=>ifscape.control({steps:[step],trackAudio:true})", scene("reject"))
+        state = rejected["final"]
+        failure = state["audio"]["handoff"]
+        require(not rejected["ok"] and "buffer" in str(rejected["errors"]) and not rejected["audioEvents"] and
+                state["name"] == "cold" and state["generation"] == before[0] and failure["retained"] == 1 and
+                failure["rejectedBytes"] == 8*(28224+6000) and failure["combinedBytes"] == 1024000,
+                (rejected["errors"], state["name"], failure))
+        require(p.evaluate("()=>[Module.mixers.size,probe.starts.length]") == [1, before[1]], "Source escaped rollback")
+        host.send(scene("entry"))
+        p.wait_for_function("()=>probe.samples.some(x=>x[2]>.6)")
+        starts = p.evaluate("()=>probe.starts")
+        require(len(starts) == before[1]+1 and starts[-1] == [.125, 1.25], starts)
+        host.send({"op": "tap", "key": "P"})
+        p.wait_for_function("()=>ifscape.inspect().audio.preparedClips===2")
+        warm = host.send(scene("warm"))["final"]["audio"]["handoff"]
+        p.wait_for_function("()=>!ifscape.inspect().audio.handoff.active")
+        p.evaluate("()=>Module.audioContext.suspend()")
+        reused = host.send({"op": "reset"})["final"]["audio"]["handoff"]
+        require(warm["preparedBytes"] == reused["sharedBytes"] == reused["stagedBytes"] == 28224*8 and
+                warm["previousPreparedBytes"] == (28224+128000)*8 and
+                warm["stagedTotalBytes"] == warm["previousBytes"]+warm["previousPreparedBytes"] and
+                reused["borrowedClips"] == 1, (warm, reused))
+        p.wait_for_timeout(45)
+        require(p.evaluate("()=>Module.audioContext.state==='suspended' && ifscape.inspect().audio.handoff.active"),
+                "Transition advanced while the audio clock was suspended")
+        p.evaluate("()=>Module.audioContext.resume()")
+        p.wait_for_function("()=>!ifscape.inspect().audio.handoff.active")
+        host.send(*[scene(name) for name in ("cold", "bed", "warm", "bed")])
+        p.wait_for_function("()=>!ifscape.inspect().audio.handoff.active")
+        require(p.evaluate("()=>[Module.mixers.size,Module.audioPrepared.size]") == [1, 0],
+                "Rapid replacement retained an outgoing mixer or preparation")
+    return {"cold": incoming, "minimum": minimum, "retained": failure, "warm": warm, "reset": reused}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work", type=Path, required=True)
@@ -129,10 +241,11 @@ def main():
         results[platform] = track(project, platform, binary, args.reports / platform)
         if platform == "web":
             results["cache"] = cache(binary)
+            results["handoff"] = handoff(binary)
     for field in ("cues", "voices"):
         require(results["windows"][field] == results["web"][field], f"Paged {field} differed")
     write_json(args.reports / "streams.json", results)
-    print("Verified paged Vorbis and PCM, synchronized seeking, preparation and Web cache release")
+    print("Verified paged Vorbis and PCM, synchronized seeking, preparation, scene handoff and Web cache release")
 
 
 if __name__ == "__main__":

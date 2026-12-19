@@ -236,6 +236,11 @@ void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Sessi
             s.graphics->prepare(c,s.preload);
             c.ui.clear();
         }
+#ifdef __EMSCRIPTEN__
+        // Allocation and decoding can still fail after gameplay start.
+        // Keep the old scene playing until all startup sources are ready.
+        if (audioActive_ && live_) s.sound.stageHandoff(live_->sound,true);
+#endif
     } catch (...) {
         // Discard staged saves and diagnostics, including those from stop().
         if (started) finish(s);
@@ -328,6 +333,9 @@ void Runtime::adoptReplay(Runtime& candidate) {
     // Only the fully checked player is promoted. The candidate retained its
     // own assets, physics objects, recording and in-memory saves throughout.
     auto& next=*candidate.live_;
+#ifdef __EMSCRIPTEN__
+    if (audioActive_) next.sound.stageHandoff(live_->sound,false);
+#endif
     next.sound.transferDevice(live_->sound);
     stop();
     live_=std::move(candidate.live_);
@@ -348,7 +356,15 @@ void Runtime::adoptReplay(Runtime& candidate) {
 void Runtime::activateAudio(bool silentMonitor) {
     if (!live_ || audioActive_) return;
     silentMonitor_=silentMonitor;
+#ifdef __EMSCRIPTEN__
+    try { audioActive_=live_->sound.activate(silentMonitor,std::move(preparedAudio_)); }
+    catch (const std::exception& e) {
+        message(warnings_,std::string("audio device unavailable: ")+e.what());
+        return;
+    }
+#else
     audioActive_=live_->sound.activate(silentMonitor,std::move(preparedAudio_));
+#endif
     if (!audioActive_) message(warnings_,"audio device unavailable");
 }
 void Runtime::setViewport(int w,int h) { width_=std::max(1,w); height_=std::max(1,h); }
@@ -436,9 +452,13 @@ void Runtime::tick() {
     Json arrival=live_->nextScene.empty()?c.arrival():std::move(live_->nextArrival);
     const bool cached=!live_->reload && name==live_->scene;
     live_->nextScene.clear(); live_->nextArrival=Json::object(); live_->reload=false;
-#ifndef IFSCAPE_RELEASE
+#if !defined(IFSCAPE_RELEASE) || defined(__EMSCRIPTEN__)
     try { replace(name,c.seed,cached?live_.get():nullptr,nullptr,std::move(arrival)); }
+#ifndef IFSCAPE_RELEASE
     catch (const std::exception& e) {
+#else
+    catch (const Sound::HandoffFailure& e) {
+#endif
         message(errors_,std::string("retained previous scene after reload failure: ")+e.what());
         showError_=true;
     }
