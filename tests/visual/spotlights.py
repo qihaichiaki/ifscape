@@ -66,6 +66,13 @@ end }
     for i,(x,y,color) in enumerate(((-1.45,1,"#f71123"),(1.45,-1,"#21f824"))):
         objects.append(dict(id=f"lamp{i}",position=[x,y,7],mesh=dict(model="@cube",unlit=True,color=color)))
     write_json(project/"scenes/mirror.json",dict(name="mirror",environment=env,camera3d=camera,entities=objects))
+    # The front faces are 2.5 units from the eye on the central axis. All
+    # three meshes share geometry and material, but their fade radii differ.
+    env.update(mirrorScale=0)
+    panes = [dict(id=f"tile{i}",position=[i*1.05,0,2],mesh=dict(model="@cube",
+                  nearFade=radius,unlit=True,color="#ff2200"))
+             for i,radius in ((-1,6.5),(0,10/3),(1,0))]
+    write_json(project/"scenes/near.json",dict(name="near",environment=env,camera3d=camera,entities=[clock,*panes]))
 
 
 def run(work, reports, jobs):
@@ -116,7 +123,15 @@ def run(work, reports, jobs):
         assert mirror[205,350,0]>200 and mirror[275,450,1]>200
         assert mirror[240,400].max()<5 and mirror[...,2].max()<85
         images[host,5] = mirror
-    for frame in (1,2,3,4,5):
+        path = reports/f"{host}_near.png"
+        cli("screenshot",project,"--scene","near","--platform",host,"--frames",1,
+            "-o",path,"--report",path.with_suffix(".json"),"-j",jobs)
+        near = np.asarray(Image.open(path).convert("RGB"),dtype=float)
+        assert near[220:260,200:230,0].max()<6
+        assert near[220:260,560:590,0].min()>200
+        assert .46<(near[224:256,384:416,0]>180).mean()<.54
+        images[host,6] = near
+    for frame in range(1,7):
         delta = abs(images["windows",frame]-images["web",frame])
         assert delta.mean()<.6 and (delta.max(axis=2)>12).mean()<.01, delta.mean()
         results[f"mae{frame}"]=float(delta.mean())

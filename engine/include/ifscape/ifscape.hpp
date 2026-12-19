@@ -83,6 +83,9 @@ struct Mesh {
     float fadeDistance = 0; // fade width before LOD and distance cuts, zero for hard cuts
     std::map<std::string,Material3D> materials; // exact name wins, "*" applies to all remaining slots
     std::vector<Occluder3D> occluders;
+    // World-space eye distance for full coverage. Hidden inside half that
+    // distance. Only affects the main view. Zero disables proximity fading.
+    float nearFade = 0;
     void play(std::string clip, bool repeat = true, float rate = 1);
     void crossFade(std::string clip, float seconds, bool repeat = true, float rate = 1);
     void advance(float seconds);

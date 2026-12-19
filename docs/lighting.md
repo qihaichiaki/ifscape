@@ -22,6 +22,12 @@
 
 Lua 可用 `c.light3D("rose", {scatter=.02, intensity=860})` 试光。C++ 修改实体的 `Light3D`。运行 `python -B -m tests spotlights` 验证跨端投影方向、颜色、透明滤光、遮挡、动态开关和优先级。方案参考[投影贴图](https://docs.unity.com/en-us/engine/6000.3/manual/lighting-overview/lighting-light-sources/cookies/introduction)、[体积光照](https://bartwronski.com/publications/)和[等角采样](https://diglib.eg.org/server/api/core/bitstreams/2143dfde-e77d-4507-a9fa-c82e529b7bbb/content#page=3)。若境的积分针对点光源附近的视线区间，先裁剪到光锥，再用等角采样降低近光源的噪声。
 
+## 在狭窄空间布置第三人称镜头
+
+先用 `CameraBoom` 从角色胸口向预期机位做球体扫掠。贴墙时，把视线方向加到实际机位上来确定 `camera.target`，避免镜头缩回后突然转向。再给可能遮挡镜头的角色或前景叶片设 `mesh.nearFade`。若值为 1.4 米，表面到机位的距离小于 0.7 米时完全消失，0.7 到 1.4 米间以屏幕网点过渡，超过 1.4 米正常显示。默认零表示关闭。
+
+距离按片元测量，骨骼动画、长武器和大物件均按实际表面处理。阴影和镜中倒影保留。拾取和材质调试以一半覆盖率为界，避开逐像素交错的网点。大面积平面淡出会看见规则网纹，优先用正确的碰撞形状限制机位。
+
 ## 角色与地面之间的柔和阴影
 
 在 `mesh` 上添加 `occluders`。每个胶囊的两个端点独立跟随指定的 glTF 节点，`a` 和 `b` 是各自局部坐标下的偏移。省略节点名时使用实体坐标。以下例子要求模型里有 `foot.R`、`toe.R` 两个挂点。

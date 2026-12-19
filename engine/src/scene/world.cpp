@@ -120,6 +120,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         }
         if (std::is_same_v<Archive,Reader> || !v.materials.empty()) a("materials",v.materials);
         if (std::is_same_v<Archive,Reader> || !v.occluders.empty()) a("occluders",v.occluders);
+        if (std::is_same_v<Archive,Reader> || v.nearFade!=0) a("nearFade",v.nearFade);
     } else if constexpr (std::is_same_v<Type,Light3D>) {
         a("color",v.color); a("intensity",v.intensity); a("range",v.range);
         a("cone",v.cone); a("softness",v.softness);
@@ -497,6 +498,7 @@ void World::validate() const {
         if (e.mesh) {
             const auto& m=*e.mesh;
             require(!m.model.empty(),id + ": mesh has no model");
+            require(m.nearFade>=0 && std::isfinite(m.nearFade),id+": invalid mesh nearFade");
             require(m.occluders.size()<=64,id+": too many indirect shadow capsules");
             for (const auto& v:m.occluders)
                 require(finiteVector(v.a) && finiteVector(v.b) && v.radius>0 && std::isfinite(v.radius) &&

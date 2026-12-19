@@ -229,8 +229,8 @@ class Check:
             where = path + "/mesh"
             self.fields(where, mesh, flags="castShadow receiveShadow loop unlit doubleSided blendLoop",
                         numbers="metallic roughness emissive time speed blendWeight blendTime blendSpeed "
-                                "fadeSeconds lodDistance cullDistance fadeDistance", colors="color")
-            self.ranges(where, mesh, nonnegative="fadeSeconds lodDistance cullDistance fadeDistance", unit="blendWeight")
+                                "fadeSeconds lodDistance cullDistance fadeDistance nearFade", colors="color")
+            self.ranges(where, mesh, nonnegative="fadeSeconds lodDistance cullDistance fadeDistance nearFade", unit="blendWeight")
             volumes = mesh.get("occluders", [])
             if not isinstance(volumes, list) or len(volumes) > 64:
                 self.issue(where + "/occluders", "expected an array of up to 64 indirect shadow capsules")

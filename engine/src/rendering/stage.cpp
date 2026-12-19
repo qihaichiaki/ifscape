@@ -235,7 +235,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
             const auto& n=*other.mesh;
             return other.geometry==&p && other.base==item.base && other.mirrored==item.mirrored &&
                 (other.surface==&s || *other.surface==s) &&
-                n.doubleSided==m.doubleSided && (shadow ||
+                n.doubleSided==m.doubleSided && (shadow || mirror || n.nearFade==m.nearFade) && (shadow ||
                 (other.probes==item.probes && n.metallic==m.metallic && n.roughness==m.roughness && n.emissive==m.emissive &&
                  n.unlit==m.unlit && n.receiveShadow==m.receiveShadow));
         };
@@ -262,6 +262,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         program.set("instanced",int(count>1)); program.set("skinned",int(item.palette!=nullptr));
         program.set("factor",mat.factor*Vec4(radiance(Vec3(s.color)),s.color.a));
         program.set("alphaCutoff",mat.cutoff);
+        if (!shadow) program.set("nearFade",mirror?0.f:m.nearFade);
         const bool coverage=mat.cutoff>0 && pass==Pass::Opaque && pipeline_.coverage.samples()>1;
         if (coverage) glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
         const auto uv=s.uvOffset+Vec2(glm::fract(glm::dvec2(s.scroll)*time_));
@@ -320,6 +321,8 @@ void Stage::pick(const Context& c,Program& program,const PickPalette& ids) {
     const int beforeCull=culled_,beforeLod=reduced_;
     items_.clear(); poses_.clear();
     gather(c,false);
+    program.use();
+    program.set("eye",c.world.camera3d.eye);
     renderPass(program,c.world.camera3d.matrix(float(c.width)/c.height),Pass::Pick,&ids);
     culled_=beforeCull; reduced_=beforeLod;
 }

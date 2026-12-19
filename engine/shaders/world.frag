@@ -16,6 +16,7 @@ uniform vec3 emissive;
 uniform float glow;
 uniform float transmission;
 uniform float alphaCutoff;
+uniform float nearFade;
 uniform vec4 clipPlane;
 uniform sampler2D mirrorMap;
 uniform vec4 mirrorView;
@@ -108,6 +109,10 @@ vec3 shade(vec3 base,vec3 n,vec3 v) {
 }
 void main() {
     if (dot(clipPlane,vec4(world,1))<0.0 || !lodVisible()) discard;
+    if (nearFade>0.0) {
+        float proximity=distance(eye,world)/nearFade;
+        if (proximity<1.0 && smoothstep(.5,1.0,proximity)<coverageThreshold(uvec2(gl_FragCoord.yx))) discard;
+    }
     vec4 texel=texture(albedoMap,uv);
     float alpha=texel.a*factor.a*vertex.a;
     if (coverage) {
