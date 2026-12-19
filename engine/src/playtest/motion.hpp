@@ -1,6 +1,7 @@
 #pragma once
 
 #include "animation/rig.hpp"
+#include "scene/components.hpp"
 #include "core/timing.hpp"
 #include <cmath>
 #include <stdexcept>
@@ -167,6 +168,11 @@ inline Json sampleMotion(const Json& args, Assets& assets, animation::Sockets& c
     if (!held)
         motion::advance(mesh, tick);
     result["pose"] = motion::settings(mesh);
+    if (!mesh.layers.empty()) {
+        auto& layers = result["layers"] = Json::array();
+        for (const auto& layer : mesh.layers)
+            layers.push_back(scene::snapshot(layer));
+    }
     const bool skeleton = args.value("skeleton", false);
     if (skeleton || !sockets.empty()) {
         const auto pose = rig.evaluate(mesh);

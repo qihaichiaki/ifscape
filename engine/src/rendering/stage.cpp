@@ -63,6 +63,7 @@ void Stage::prepare(const World& world) {
         for (const auto* file:{&mesh.model,&mesh.lodModel}) if (!file->empty()) {
             const auto& model=asset(*file);
             if (file==&mesh.lodModel && model.clips.empty()) continue;
+            if (!mesh.layers.empty()) model.evaluate(mesh);
             for (const auto* clip:{&mesh.animation,&mesh.blendAnimation})
                 if (!clip->empty() && !model.clips.contains(*clip))
                     throw std::runtime_error(id+": unknown clip "+*clip+" in "+*file);
@@ -84,7 +85,7 @@ void Stage::enqueue(const Mesh& mesh,const Mat4& matrix,Vec3 eye,bool far,float 
     const auto& file=far?mesh.lodModel:mesh.model;
     const auto& model=asset(file);
     const Pose* pose=&model.bindPose;
-    if ((!mesh.animation.empty() || !mesh.blendAnimation.empty()) && !(far && model.clips.empty()))
+    if ((!mesh.animation.empty() || !mesh.blendAnimation.empty() || !mesh.layers.empty()) && !(far && model.clips.empty()))
         pose=&poses_.emplace_back(model.evaluate(mesh));
     if (lit && !far && mesh.castShadow && !mesh.occluders.empty()) {
         const auto point=[&](Vec3 offset,const std::string& node) {

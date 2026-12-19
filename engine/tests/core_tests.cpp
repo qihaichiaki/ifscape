@@ -7,6 +7,7 @@
 #include <ifscape/navigation3d.hpp>
 #include <ifscape/sequence3d.hpp>
 #include "core/timing.hpp"
+#include "animation/rig.hpp"
 #include "physics/physics.hpp"
 #include "audio/audio.hpp"
 #include "runtime/runtime.hpp"
@@ -297,7 +298,9 @@ void motionTests() {
     bad=keys; bad[0]["environment"]["shadowSoftness"]=1.1;
     rejects([&]{Sequence3D wrong(scene,bad);},"invalid shadow penumbra");
 }
+#include "layer_tests.hpp"
 void socketTests() {
+    layerTests();
     const auto root=pathFromUtf8(TEST_OUTPUT)/"sockets";
     writeJsonFile(root/"game.json",Json::parse(R"({"id":"rig","width":320,"height":180,"scene":"scenes/main.json"})"));
     writeJsonFile(root/"scenes/main.json",Json::parse(R"({"name":"test","entities":[
@@ -330,6 +333,14 @@ void socketTests() {
     check(std::abs(tip().y-5.5f)<1.e-5f,"pose invalidated by weight");
     actor.position.y=1;
     check(std::abs(tip().y-6.5f)<1.e-5f,"cached pose follows scene transforms");
+    auto& overlay=actor.mesh->layers.emplace_back();
+    overlay.animation="wave";
+    overlay.root="tip";
+    overlay.time=.75f;
+    check(std::abs(tip().y-8.f)<1.e-5f,"pose invalidated by masked overlay");
+    overlay.weight=.5f;
+    check(std::abs(tip().y-7.25f)<1.e-5f,"layer weight invalidates attachment cache");
+    actor.mesh->layers.clear();
     rejects([&]{ c.socket("actor","missing"); },"missing attachment");
     rejects([&]{ c.socket("root","tip"); },"non-mesh attachment");
     c.trail("left",tip(),Color(1),1,.04f);
@@ -388,6 +399,15 @@ return {
     assert(c.material3D("actor","*")==nil and c.material3D("actor","cloth").pin)
     c.animate("actor","wave",{time=0.25,speed=0})
     assert(c.entity("actor").time==0.25)
+    assert(c.layer3D("actor",1)==nil)
+    local overlay=c.layer3D("actor",1,{animation="wave",root="tip",time=.5,loop=false})
+    assert(overlay.weight==1 and not overlay.loop and overlay.time==.5)
+    assert(c.socket("actor","tip").position[2]==7)
+    assert(c.layer3D("actor",1,{weight=.5}).time==.5)
+    assert(c.entity("actor").layers[1].root=="tip")
+    assert(c.socket("actor","tip").position[2]==6.5)
+    c.layer3D("actor",1,false)
+    assert(c.layer3D("actor",1)==nil)
     c.emit({in3D=true,position=pose.position,size=0.25,glow=4,stretch=0.2})
     c.emit({in3D=true,model="@cube",velocity={8,0,0},drag=2,aspect={1,3,2},
             angles={-10,0,0},angularVelocity={60,0,0},size=0.5})
@@ -415,7 +435,8 @@ return {
     check(shard.model=="@cube" && shard.angles.x==20 && shard.aspect.y==3 &&
           std::abs(shard.position.x-4*std::exp(-1.f))<.00001f,"rotating mesh particle with drag");
     c.particles.pop_back();
-    for (const auto bad:{"c.camera3D({eye={0,2,-2}})","c.environment({blom=2})",
+    for (const auto bad:{"c.layer3D('actor',3,{animation='wave'})","c.layer3D('actor',1,{animation='wave',weight=2})",
+                         "c.camera3D({eye={0,2,-2}})","c.environment({blom=2})",
                          "c.environment({shadowCascades=1.2})","c.ocean({waveScale=-1})",
                          "c.light3D('actor',{cone=150})","c.animate('actor','wave',{weight=5})",
                          "c.probe3D('actor',{map='assets/../secret.ibl'})",

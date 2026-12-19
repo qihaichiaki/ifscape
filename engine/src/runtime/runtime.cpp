@@ -41,6 +41,12 @@ Session::Bindings bindings(const Context& c) {
             for (const auto* model:{&m.model,&m.lodModel}) if (!model->empty()) {
                 result.insert({"mesh",*model,m.texture,m.animation});
                 if (!m.blendAnimation.empty()) result.insert({"mesh",*model,m.texture,m.blendAnimation});
+                for (const auto& layer:m.layers) {
+                    result.insert({"mesh",*model,m.texture,layer.animation});
+                    if (!layer.reference.empty()) result.insert({"mesh",*model,m.texture,layer.reference});
+                    result.insert({"branch",*model,layer.root,{}});
+                    for (const auto& node:layer.exclude) result.insert({"branch",*model,layer.root,node});
+                }
             }
         }
     }

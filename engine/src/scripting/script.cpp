@@ -596,6 +596,10 @@ struct Script::Impl {
             j["blendAnimation"] = m.blendAnimation;
             j["blendTime"] = m.blendTime;
             j["blendWeight"] = m.blendWeight;
+            if (!m.layers.empty()) {
+                auto& list=j["layers"]=Json::array();
+                for (const auto& layer:m.layers) list.push_back(scene::snapshot(layer));
+            }
         }
         if (e->sprite || e->mesh) {
             Color c = e->mesh ? e->mesh->color : e->sprite->color;
@@ -683,6 +687,31 @@ struct Script::Impl {
         if (op == "drag") return result(vector(input.drag(str(1, "LEFT"))));
         if (op == "touching") return boolean(c.touching(str(1), str(2)));
         if (op == "entity") return snapshot(c.world.find(str(1)));
+        if (op=="layer3D") {
+            check(!drawing || lua_isnoneornil(L,3),"layer writes are unavailable in draw");
+            auto& e=c.world.get(str(1));
+            check(e.mesh && !e.mesh->model.starts_with("@"),"layer3D requires a glTF mesh");
+            const int slot=integer(2);
+            check(slot>=1 && slot<=8,"expected an animation layer number from 1 to 8");
+            auto& layers=e.mesh->layers;
+            const auto i=size_t(slot-1);
+            if (lua_isnoneornil(L,3))
+                return nullable(i>=layers.size()?Json(nullptr):scene::snapshot(layers[i]));
+            if (lua_isboolean(L,3) && !lua_toboolean(L,3)) {
+                if (i<layers.size()) layers.erase(layers.begin()+i);
+                return 0;
+            }
+            check(i<=layers.size(),"animation layers are ordered, append without gaps");
+            auto value=i<layers.size()?layers[i]:AnimationLayer3D{};
+            auto patch=json(3);
+            if (patch.contains("exclude") && patch["exclude"].is_object() && patch["exclude"].empty())
+                patch["exclude"]=Json::array();
+            scene::patch(value,patch);
+            if (i<layers.size() && layers[i].animation!=value.animation && !patch.contains("time")) value.time=0;
+            if (i==layers.size()) layers.push_back(value);
+            else layers[i]=value;
+            return result(scene::snapshot(value));
+        }
         if (op=="material3D") {
             check(!drawing || lua_isnoneornil(L,3),"component writes are unavailable in draw");
             auto& e=c.world.get(str(1));
@@ -951,7 +980,7 @@ struct Script::Impl {
                   "ocean",         "light3D",       "probe3D",      "material3D",   "cameraRay",  "raycast",
                   "sweep3D",       "sweepAll3D",    "overlap3D",    "character3D",  "cameraBoom", "path3D",
                   "trace3D",       "traceAll3D",    "contact3D",
-                  "along3D",       "nearest3D",     "look3D",       "animate",      "socket",     "navBake3D",
+                  "along3D",       "nearest3D",     "look3D",       "animate",      "layer3D",    "socket",     "navBake3D",
                   "navLoad3D",     "navSave3D",     "navInspect3D", "navNearest3D", "navPath3D",  "navBlock3D",
                   "navLink3D",     "navSteer3D",    "navReset3D",   "sequence3D",   "sample3D",   "waterAt",
                   "trail",         "ribbon",        "emit",         "freeze",       "region",     "glow", "light2D",

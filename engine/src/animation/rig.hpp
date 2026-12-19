@@ -50,6 +50,7 @@ private:
         std::string clip,blend;
         float time{},blendTime{},weight{};
         bool loop{},blendLoop{};
+        std::vector<AnimationLayer3D> layers;
         Pose pose;
     };
     std::map<std::string,Rig> rigs_;

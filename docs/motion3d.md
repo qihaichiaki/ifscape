@@ -51,6 +51,36 @@ c.freeze(true) -- 当前回调中的 c.frozen 是进入时的值
 
 `c.animate(id,"run",{fade=0.18,loop=true,speed=1})` 在局部骨骼空间过渡。重复指定同一片段可调速。用 `time` 显式跳到某秒。用 `weight` 替代 `fade` 可持续手控第二段的权重，例如用移动速度控制走跑混合。主片段和第二段都有独立时钟。可在 `c.entity(id)` 读取 `animation, time, speed, loop, blendAnimation, blendTime, blendWeight`。
 
+### 让角色边走边举剑
+
+先让基础两轨按同一步相混合前进与侧移，再叠一层上身格挡。示例取自《第十三声》的守钟人，节点名请换成自己的模型所用的名字。
+
+```lua
+-- 进入防御时。保留两条围巾和背后沙漏的步行动作。
+c.layer3D("keeper", 1, {
+    animation="guard", loop=false, root="spine", modelSpaceRotation=true,
+    exclude={"glass","ribbon.0.L","ribbon.0.R"}, weight=0
+})
+-- 每个固定步，amount 由玩法从 0 过渡到 1，松开时逐渐还原。
+c.layer3D("keeper", 1, {weight=amount})
+-- 退出防御、权重已归零时移除。
+c.layer3D("keeper", 1, false)
+```
+
+在场景 `mesh.layers` 用同名字段的数组，C++ 使用 `Mesh::layers` 中的 `AnimationLayer3D`。最多 8 层，从前往后处理。Lua 下标从 1 开始，连续追加，删除后后面的层前移。省略第三参读取，缺失时返回 `nil`。传表只改所列字段，切换片段会从 0 秒开始，也可传 `time`。基础轨切换不会清除这些层。研读页选择实体即可看到层名、遮罩根、时间与权重。
+
+| 字段 | 行为 |
+|---|---|
+| `animation`、`time`、`speed`、`loop` | 片段名必填。初始时间为 0 秒，默认以 1 倍速循环。非循环片段播放到末帧保持。权重为 0 仍走时，冻结世界会同时停止所有层。 |
+| `root`、`exclude` | 根节点及其后代。省略根时包含整副骨架。最多排除 32 棵子树。重名节点取第一项。基础轨之上的每一层只处理该片段实际写入的通道。 |
+| `weight` | 默认 1。0 到 1 之间，用局部位置和缩放的线性插值、局部旋转的球面插值。 |
+| `modelSpaceRotation` | 有根的覆盖层可选。对遮罩根的旋转通道补偿父级旋转，避免侧身步态带偏瞄准。子节点和其他通道仍保留局部空间语义。父链应使用正的均匀缩放、正交坐标轴。 |
+| `additive`、`reference`、`referenceTime` | 开启叠加后把这一层相对参考姿势的局部变化施加在已有姿态上。位置和缩放取差，旋转右乘相对旋转。默认以绑定姿势为参考。也可以给出参考片段名和秒数，按非循环采样。不能与 `modelSpaceRotation` 同开。 |
+
+例如给前臂加后坐力，用 `{animation="kick", root="forearm.R", additive=true, reference="kick", referenceTime=0, loop=false}`。若 `kick` 的首尾一致，播到末尾时覆盖量自然归零。保留动画的远景模型需要相同片段和遮罩节点。没有片段的静态远景模型会显示绑定姿势。
+
+### 跟踪骨骼与尾迹
+
 在 `afterPhysics` 可以读到本帧画面使用的姿态。以下片段假设有一个名为 `tip.L` 的 glTF 节点。模型局部基向量变换到世界后保留缩放，位于返回值的 `x, y, z`。请为挂点取唯一的名字，重名时使用第一项。逻辑采样始终采用完整模型，即使处于远景或没有窗口。
 
 ```lua

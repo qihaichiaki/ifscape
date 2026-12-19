@@ -547,6 +547,11 @@
           const clip = obj.blend ? (obj.clip || "静态") + " → " + obj.blend + "  " + Math.round(100*obj.weight) + "%" : obj.clip;
           const state = [clip || "",obj.visible ? "" : "隐藏",obj.inside ? "" : "原点出画"].filter(Boolean);
           panel.append(elem("small","　" + state.join(" · ")));
+          for (const layer of obj.layers || []) {
+            const unit = (layer.additive ? "叠加 " : "覆盖 ") + (layer.root || "全身");
+            panel.append(elem("p", unit + "　" + layer.animation + "  " + number(layer.time) + " s　" +
+              Math.round(100*layer.weight) + "%","mono muted"));
+          }
           panel.append(elem("p","世界　" + xyz(obj.world),"mono"));
           panel.append(elem("p","画面　" + xyz(obj.screen),"mono muted"));
           if (obj.cullDistance || obj.lodModel) {

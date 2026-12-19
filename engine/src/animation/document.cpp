@@ -130,11 +130,13 @@ Mat4 Sockets::sample(Assets& assets,const World& world,const std::string& id,std
         throw std::invalid_argument(id+": missing glTF node "+std::string(node)+" in "+mesh.model);
     const auto& s=last_;
     const auto matrix=world.matrix(id);
-    if (mesh.animation.empty() && mesh.blendAnimation.empty()) return matrix*rig.bindPose.matrices.at(found->second);
+    if (mesh.animation.empty() && mesh.blendAnimation.empty() && mesh.layers.empty())
+        return matrix*rig.bindPose.matrices.at(found->second);
     if (s.rig!=&rig || s.clip!=mesh.animation || s.blend!=mesh.blendAnimation || s.time!=mesh.time ||
-        s.blendTime!=mesh.blendTime || s.weight!=mesh.blendWeight || s.loop!=mesh.loop || s.blendLoop!=mesh.blendLoop) {
+        s.blendTime!=mesh.blendTime || s.weight!=mesh.blendWeight || s.loop!=mesh.loop ||
+        s.blendLoop!=mesh.blendLoop || s.layers!=mesh.layers) {
         last_={&rig,mesh.animation,mesh.blendAnimation,mesh.time,mesh.blendTime,mesh.blendWeight,
-               mesh.loop,mesh.blendLoop,rig.evaluate(mesh)};
+               mesh.loop,mesh.blendLoop,mesh.layers,rig.evaluate(mesh)};
     }
     return matrix*last_.pose.matrices.at(found->second);
 }

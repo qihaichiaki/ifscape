@@ -1,4 +1,5 @@
 #include "rig.hpp"
+#include "layer.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
@@ -67,6 +68,18 @@ Pose Rig::evaluate(const Mesh& mesh) const {
             n.scale=glm::mix(n.scale,target[i].scale,t);
             n.rotation=glm::normalize(glm::slerp(n.rotation,target[i].rotation,t));
         }
+    }
+    if (mesh.layers.size()>8) throw std::invalid_argument(mesh.model+": too many animation layers");
+    for (const auto& layer:mesh.layers) {
+        const layers::Mask mask(*this,layer,mesh.model);
+        if (layer.weight==0) {
+            for (const auto* name:{&layer.animation,&layer.reference}) if (!name->empty() && !clips.contains(*name))
+                throw std::runtime_error(mesh.model+": unknown animation "+*name);
+            continue;
+        }
+        const auto target=sample(layer.animation,layer.time,layer.loop);
+        if (layer.reference.empty()) layers::apply(*this,local,layer,mask,target,nodes);
+        else layers::apply(*this,local,layer,mask,target,sample(layer.reference,layer.referenceTime,false));
     }
     Pose pose;
     pose.matrices.resize(nodes.size());

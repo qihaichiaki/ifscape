@@ -67,6 +67,20 @@ struct Occluder3D {
     float radius=.15f, strength=.8f;
     std::string nodeA, nodeB;
 };
+// Ordered overlays above the primary cross-fade. A root selects that node and
+// all descendants (empty = entire model). Exclusions cut off entire branches.
+struct AnimationLayer3D {
+    std::string animation, root;
+    std::vector<std::string> exclude;
+    float time=0, speed=1, weight=1;
+    bool loop=true;
+    bool modelSpaceRotation=false; // compensate the parent's rotation at the mask root
+    bool additive=false; // local change from bind pose or a named reference pose
+    std::string reference;
+    float referenceTime=0;
+    bool operator==(const AnimationLayer3D&) const = default;
+    void validate() const;
+};
 struct Mesh {
     std::string model, texture, animation;
     Color color{1};
@@ -86,6 +100,7 @@ struct Mesh {
     // World-space eye distance for full coverage. Hidden inside half that
     // distance. Only affects the main view. Zero disables proximity fading.
     float nearFade = 0;
+    std::vector<AnimationLayer3D> layers;
     void play(std::string clip, bool repeat = true, float rate = 1);
     void crossFade(std::string clip, float seconds, bool repeat = true, float rate = 1);
     void advance(float seconds);

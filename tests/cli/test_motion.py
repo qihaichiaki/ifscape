@@ -4,6 +4,7 @@ import unittest
 from toolchain.inspection.cues import cue_changes
 from toolchain.inspection.motion import Track, behavior, file_changes, moment, slices
 from toolchain.projects.project import Problem
+from toolchain.projects.validate import Check
 
 
 def track(values, script="A"):
@@ -15,6 +16,24 @@ def track(values, script="A"):
 
 
 class MotionTests(unittest.TestCase):
+    def test_layer_validation_precedes_asset_loading(self):
+        checks = Check(None)
+        aim = {"animation": "aim", "root": "spine", "modelSpaceRotation": True, "exclude": ["coat"]}
+        kick = {"animation": "kick", "additive": True, "reference": "relaxed", "referenceTime": .2}
+        checks.animation_layers("/mesh/layers", [aim, kick], "assets/actor.glb")
+        self.assertEqual(checks.issues, [])
+        for layers in [None, [1], [{}], [aim] * 9, [dict(aim, weight=1.1)], [dict(aim, root="")],
+                       [dict(aim, exclude=["coat", "coat"])], [dict(aim, exclude=["spine"])],
+                       [dict(aim, exclude=[{}])], [dict(aim, additive=True)], [dict(aim, typo=1)],
+                       [dict(kick, reference="")], [dict(kick, additive=False)]]:
+            with self.subTest(layers=layers):
+                checks.issues.clear()
+                checks.animation_layers("/mesh/layers", layers, "assets/actor.glb")
+                self.assertTrue(checks.issues)
+        checks.issues.clear()
+        checks.animation_layers("/mesh/layers", [aim], "@cube")
+        self.assertTrue(checks.issues)
+
     def test_gain_and_retiming_with_a_shared_anchor(self):
         gust={"kind":"play","tick":35,"file":"gust.wav","gain":.6,"pan":0}
         gold={**gust,"file":"gold.wav","tick":58}

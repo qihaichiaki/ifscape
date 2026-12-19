@@ -109,6 +109,38 @@ class Check:
                 if number(obj.get(key)) and not valid(obj[key]):
                     self.issue(path + "/" + key, "expected a number " + expected)
 
+    def animation_layers(self, path, layers, model):
+        if not isinstance(layers, list) or len(layers) > 8 or (layers and model in ("@cube", "@sphere")):
+            self.issue(path, "expected up to 8 animation layers on a glTF model")
+            return
+        allowed = {"animation", "root", "exclude", "time", "speed", "weight", "loop", "modelSpaceRotation",
+                   "additive", "reference", "referenceTime"}
+        for i, layer in enumerate(layers):
+            loc = f"{path}/{i}"
+            if not isinstance(layer, dict):
+                self.issue(loc, "expected an animation layer")
+                continue
+            for key in layer.keys() - allowed:
+                self.issue(loc + "/" + key, "unknown animation layer field")
+            self.fields(loc, layer, numbers="time speed weight referenceTime", flags="loop modelSpaceRotation additive")
+            self.ranges(loc, layer, unit="weight")
+            if not isinstance(layer.get("animation"), str) or not layer["animation"]:
+                self.issue(loc + "/animation", "expected an animation clip name")
+            for key in ("root", "reference"):
+                if not isinstance(layer.get(key, ""), str):
+                    self.issue(loc + "/" + key, "expected a name")
+            if layer.get("modelSpaceRotation") and (not layer.get("root") or layer.get("additive")):
+                self.issue(loc + "/modelSpaceRotation", "requires a non-additive layer with a root")
+            if layer.get("reference") and not layer.get("additive"):
+                self.issue(loc + "/reference", "requires an additive layer")
+            if layer.get("referenceTime") and not layer.get("reference"):
+                self.issue(loc + "/referenceTime", "requires a reference clip")
+            exclude = layer.get("exclude", [])
+            if (not isinstance(exclude, list) or len(exclude) > 32 or
+                    any(not isinstance(key, str) or not key or key == layer.get("root") for key in exclude)
+                    or len(set(exclude)) != len(exclude)):
+                self.issue(loc + "/exclude", "expected up to 32 distinct branches below the layer root")
+
     def manifest(self):
         game = self.project.game
         if not isinstance(game.get("title"), str) or not game["title"].strip():
@@ -231,6 +263,7 @@ class Check:
                         numbers="metallic roughness emissive time speed blendWeight blendTime blendSpeed "
                                 "fadeSeconds lodDistance cullDistance fadeDistance nearFade", colors="color")
             self.ranges(where, mesh, nonnegative="fadeSeconds lodDistance cullDistance fadeDistance nearFade", unit="blendWeight")
+            self.animation_layers(where + "/layers", mesh.get("layers", []), mesh.get("model"))
             volumes = mesh.get("occluders", [])
             if not isinstance(volumes, list) or len(volumes) > 64:
                 self.issue(where + "/occluders", "expected an array of up to 64 indirect shadow capsules")

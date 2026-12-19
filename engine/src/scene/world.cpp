@@ -51,6 +51,20 @@ Json encode(const Materials& slots) {
     return value;
 }
 
+using Layers=std::vector<AnimationLayer3D>;
+void decode(const Json& value,Layers& layers) {
+    require(value.is_array() && value.size()<=8,"expected up to 8 animation layers");
+    layers.clear();
+    for (const auto& entry:value) {
+        try { scene::patch(layers.emplace_back(),entry); }
+        catch (const std::exception& e) { throw std::invalid_argument(std::to_string(layers.size()-1)+": "+e.what()); }
+    }
+}
+Json encode(const Layers& layers) {
+    auto result=Json::array();
+    for (const auto& layer:layers) result.push_back(scene::snapshot(layer));
+    return result;
+}
 using Occluders=std::vector<Occluder3D>;
 void decode(const Json& value,Occluders& volumes) {
     require(value.is_array() && value.size()<=64,"expected up to 64 indirect shadow capsules");
@@ -104,6 +118,11 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("metallic",v.metallic); a("roughness",v.roughness); a("normalScale",v.normalScale);
         a("occlusion",v.occlusion); a("sway",v.sway); a("transmission",v.transmission); a("pin",v.pin);
         a("mirror",v.mirror);
+    } else if constexpr (std::is_same_v<Type,AnimationLayer3D>) {
+        a("animation",v.animation); a("root",v.root); a("exclude",v.exclude);
+        a("time",v.time); a("speed",v.speed); a("weight",v.weight); a("loop",v.loop);
+        a("modelSpaceRotation",v.modelSpaceRotation); a("additive",v.additive);
+        a("reference",v.reference); a("referenceTime",v.referenceTime);
     } else if constexpr (std::is_same_v<Type,Mesh>) {
         a("model",v.model); a("texture",v.texture); a("animation",v.animation); a("color",v.color);
         a("metallic",v.metallic); a("roughness",v.roughness); a("emissive",v.emissive);
@@ -121,6 +140,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         if (std::is_same_v<Archive,Reader> || !v.materials.empty()) a("materials",v.materials);
         if (std::is_same_v<Archive,Reader> || !v.occluders.empty()) a("occluders",v.occluders);
         if (std::is_same_v<Archive,Reader> || v.nearFade!=0) a("nearFade",v.nearFade);
+        if (std::is_same_v<Archive,Reader> || !v.layers.empty()) a("layers",v.layers);
     } else if constexpr (std::is_same_v<Type,Light3D>) {
         a("color",v.color); a("intensity",v.intensity); a("range",v.range);
         a("cone",v.cone); a("softness",v.softness);
@@ -274,6 +294,16 @@ WaterSample Ocean::sample(Vec2 xz,double worldTime,float radius) const {
     water.normal=glm::normalize(Vec3(-slope.x,1,-slope.y));
     return water;
 }
+void AnimationLayer3D::validate() const {
+    require(!animation.empty(),"animation layer needs a clip");
+    require(weight>=0 && weight<=1 && std::isfinite(speed) && std::isfinite(time) &&
+            std::isfinite(referenceTime),"invalid animation layer weight, speed or time");
+    require(!modelSpaceRotation || (!root.empty() && !additive),"modelSpaceRotation needs a non-additive root");
+    require(additive || reference.empty(),"reference requires an additive layer");
+    require(!reference.empty() || referenceTime==0,"referenceTime requires a reference clip");
+    require(exclude.size()<=32,"expected up to 32 excluded animation branches");
+    for (const auto& node:exclude) require(!node.empty() && node!=root,"invalid excluded animation branch");
+}
 void Mesh::play(std::string clip, bool repeat, float rate) {
     if (animation != clip) time = 0;
     animation = std::move(clip); loop = repeat; speed = rate;
@@ -301,6 +331,7 @@ void Mesh::crossFade(std::string clip,float seconds,bool repeat,float rate) {
     blendLoop=repeat; blendSpeed=rate; fadeSeconds=seconds;
 }
 void Mesh::advance(float seconds) {
+    for (auto& layer:layers) layer.time+=seconds*layer.speed;
     time+=seconds*speed;
     if (blendAnimation.empty()) return;
     blendTime+=seconds*blendSpeed;
@@ -434,6 +465,7 @@ void validateComponent(const Light3D& l) {
         require(ext == ".png" || ext == ".jpg" || ext == ".jpeg", "expected a PNG or JPEG light cookie");
     }
 }
+void validateComponent(const AnimationLayer3D& layer) { layer.validate(); }
 void validateComponent(const Particle& p) {
     require(p.life>0 && p.size>=0 && p.endSize>=0 && p.glow>=0 && p.stretch>=0,
             "invalid particle lifetime, size, glow or stretch");
@@ -480,6 +512,8 @@ template Json snapshot(const Probe3D&);
 template void patch(Probe3D&,const Json&);
 template Json snapshot(const Material3D&);
 template void patch(Material3D&,const Json&);
+template Json snapshot(const AnimationLayer3D&);
+template void patch(AnimationLayer3D&,const Json&);
 template Json snapshot(const Particle&);
 template void patch(Particle&,const Json&);
 } // namespace scene
@@ -498,6 +532,12 @@ void World::validate() const {
         if (e.mesh) {
             const auto& m=*e.mesh;
             require(!m.model.empty(),id + ": mesh has no model");
+            require(m.layers.size()<=8 && (m.layers.empty() || !m.model.starts_with("@")),
+                    id+": expected up to 8 animation layers on a glTF model");
+            for (const auto& layer:m.layers) {
+                try { layer.validate(); }
+                catch (const std::exception& err) { throw std::invalid_argument(id+": "+err.what()); }
+            }
             require(m.nearFade>=0 && std::isfinite(m.nearFade),id+": invalid mesh nearFade");
             require(m.occluders.size()<=64,id+": too many indirect shadow capsules");
             for (const auto& v:m.occluders)

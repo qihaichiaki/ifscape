@@ -203,6 +203,7 @@ class StudyTests(unittest.TestCase):
                 "time": 0.2,
                 "blendAnimation": "fly",
                 "blendWeight": 0.4,
+                "layers": [{"animation": "aim", "root": "arm", "weight": .25, "time": .1}],
             },
         }
         state = {
@@ -250,6 +251,7 @@ class StudyTests(unittest.TestCase):
         self.assertEqual(entity["world"], [0, 0, -6])
         self.assertEqual(entity["screen"], [160, 90])
         self.assertEqual(entity["blend"], "fly")
+        self.assertEqual(entity["layers"], model["mesh"]["layers"])
         result["captures"][0]["tick"] = 1
         with self.assertRaisesRegex(Problem, "collect every"):
             study._index(args, self.project, result, plan, versions, {})
