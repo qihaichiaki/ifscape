@@ -4,6 +4,7 @@
 #include <array>
 
 namespace ifscape::audio {
+std::pair<float,float> cameraBalance(Vec3 source,const Camera3D& listener,float gain,float range);
 void validate(AudioMix route);
 const char* busName(AudioBus bus);
 void annotate(Json& cue,AudioMix route,AudioBus fallback=AudioBus::Effects);

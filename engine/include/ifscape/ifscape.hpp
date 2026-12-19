@@ -530,6 +530,7 @@ private:
     std::map<std::string,ScreenRegion> regions_;
 #endif
     friend class Runtime;
+    friend class SoundBank;
     class Runtime* runtime_ = nullptr;
     struct Session* session_ = nullptr;
 };

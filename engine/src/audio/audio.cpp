@@ -742,8 +742,7 @@ void Sound::spatial(const std::string& file,Vec3 source,Vec3 listener,float gain
     const float radius = std::max(.001f,range);
     play(file,gain*clamp(1-glm::length(delta)/radius),delta.x/radius);
 }
-namespace {
-std::pair<float,float> cameraBalance(Vec3 source,const Camera3D& listener,float gain,float range) {
+std::pair<float,float> audio::cameraBalance(Vec3 source,const Camera3D& listener,float gain,float range) {
     const auto delta=source-listener.eye;
     const auto right=glm::cross(listener.target-listener.eye,listener.up);
     const float width=glm::length(right), distance=glm::length(delta);
@@ -756,15 +755,14 @@ std::pair<float,float> cameraBalance(Vec3 source,const Camera3D& listener,float 
     const float t=clamp(distance/range);
     return {gain*(1-t*t*(3-2*t)),pan};
 }
-} // namespace
 void Audio::spatialFromCamera(const std::string& file,Vec3 source,const Camera3D& listener,
                               float gain,float range,float speed,AudioMix mix) {
-    const auto [level,pan]=cameraBalance(source,listener,gain,range);
+    const auto [level,pan]=audio::cameraBalance(source,listener,gain,range);
     play(file,level,pan,speed,mix);
 }
 void Audio::loopFromCamera(unsigned slot,const std::string& file,Vec3 source,const Camera3D& listener,
                            float gain,float range,float speed,float rampSeconds,AudioMix mix) {
-    const auto [level,pan]=cameraBalance(source,listener,gain,range);
+    const auto [level,pan]=audio::cameraBalance(source,listener,gain,range);
     loop(slot,file,level,pan,speed,rampSeconds,mix);
 }
 Vec3 Sound::LoopVoice::current() const {

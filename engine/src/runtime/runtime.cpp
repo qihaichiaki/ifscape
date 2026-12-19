@@ -1,4 +1,5 @@
 #include "runtime.hpp"
+#include "audio/soundbank.hpp"
 #include <ifscape/collision3d.hpp>
 #include <algorithm>
 #include <chrono>
@@ -134,6 +135,7 @@ void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Sessi
     const bool pixelArt=cfg.value("pixelArt",false);
     auto preload=cfg.value("preload",Json::array());
     if (!preload.is_array()) throw std::invalid_argument("preload must be an array");
+    audio::expandSoundBanks(*data,preload);
     std::optional<Assets::Trial> trial;
     if (reload) {
         if (reuse && reuse->ctx.pixelArt!=pixelArt) {

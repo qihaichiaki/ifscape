@@ -5,6 +5,7 @@
 #include <ifscape/collision3d.hpp>
 #include <ifscape/character3d.hpp>
 #include <ifscape/footing3d.hpp>
+#include <ifscape/soundbank.hpp>
 #include <ifscape/navigation3d.hpp>
 #include <ifscape/sequence3d.hpp>
 #include "core/timing.hpp"
@@ -664,6 +665,7 @@ void effectRateTests(Assets& assets,const fs::path& folder) {
 #include "audio_loops.hpp"
 #include "audio_streams.hpp"
 #include "audio_rooms.hpp"
+#include "soundbank.hpp"
 #include "gamepads.hpp"
 #include "collision3d.hpp"
 #include "character3d.hpp"
@@ -703,6 +705,7 @@ void assetTests() {
         audioLoopTests(assets,folder);
         audioStreamTests(assets,folder);
         audioRoomTests(assets,folder);
+        soundBankTests(assets,folder);
         Sound audio(assets);
         audio.music("ping.wav",1,true); audio.volume(.5f);
         float data[16]{};

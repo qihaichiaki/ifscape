@@ -37,6 +37,7 @@ add_library(ifscape_core STATIC
   src/audio/acoustics.cpp
   src/audio/audio.cpp
   src/audio/clips.cpp
+  src/audio/soundbank.cpp
   src/core/hash.cpp
   src/physics/character3d.cpp
   src/physics/collision3d.cpp
@@ -54,6 +55,7 @@ add_library(ifscape_core STATIC
   src/scripting/script.cpp
   src/scripting/script2d.cpp
   src/scripting/script3d.cpp
+  src/scripting/script_audio.cpp
 )
 target_include_directories(ifscape_core PUBLIC include PRIVATE src)
 if(NOT IFSCAPE_RELEASE)

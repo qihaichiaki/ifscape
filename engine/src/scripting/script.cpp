@@ -1,6 +1,7 @@
 #include "script.hpp"
 #include "script2d.hpp"
 #include "script3d.hpp"
+#include "script_audio.hpp"
 #include "navigation.hpp"
 #include <ifscape/sequence3d.hpp>
 #include "core/hash.hpp"
@@ -176,6 +177,7 @@ struct Script::Impl {
     Assets& data;
     script3d::Paths paths;
     script3d::Navigation navigation;
+    SoundBank sounds;
     std::map<std::string,Sequence3D> sequences;
     size_t sequenceKeys=0;
     std::string entry, folder;
@@ -873,6 +875,7 @@ struct Script::Impl {
             return 0;
         }
 
+        if (op=="soundInfo") return result(sounds.inspect());
         if (drawing) throw std::runtime_error("ctx." + std::string(op) + " is unavailable in draw");
         if (op == "navBake3D")
             return result(navigation.bake(str(1), c.world, optionalData(2), optionalData(3, Json::array()),
@@ -988,6 +991,12 @@ struct Script::Impl {
             return result(value);
         }
         else if (op == "readJson") return result(c.readJson(resource(1, "assets/", {".json"})));
+        else if (op == "soundBank") sounds.load(c,resource(1,"assets/",{".json"}));
+        else if (op == "cue") return boolean(sounds.play(c,str(1),script_audio::options(optionalData(2))));
+        else if (op == "soundScene") sounds.scene(c,str(1),scalar(2,0),scalar(3,-1));
+        else if (op == "soundLayer") sounds.layer(c,str(1),scalar(2),scalar(3,.08f));
+        else if (op == "stopSoundScene") sounds.stop(c,scalar(1,.18f));
+        else if (op == "prepareSoundScene") sounds.prepare(c,str(1));
         else if (op == "prepareAudio") c.audio.prepare(audioFile(1));
         else if (op == "bus") c.audio.bus(audioBus(str(1)),scalar(2),scalar(3,.06f));
         else if (op == "reverb") c.audio.reverb(room(1),scalar(2,.18f));
@@ -1044,6 +1053,8 @@ struct Script::Impl {
                   "trail",         "ribbon",        "emit",         "freeze",       "region",     "glow", "light2D",
                   "music",         "stopMusic",     "spatial",      "loop",         "stopLoop",   "volume",
                   "spatialLoop",   "prepareAudio",  "bus",          "reverb",       "soundOcclusion",
+                  "soundBank",     "cue",           "soundScene",   "soundLayer",   "stopSoundScene",
+                  "prepareSoundScene", "soundInfo",
                   "log",           "warn"}) {
                 lua_pushstring(L, name);
                 lua_pushcclosure(L, guarded<&Impl::api>, 1);

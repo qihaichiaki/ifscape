@@ -11,6 +11,7 @@ from toolchain.assets.models import check_model
 from toolchain.assets.iblfile import inspect_probe
 from toolchain.assets.materials import MAPS, problems as material_problems
 from toolchain.projects.project import Problem, Project, read_object
+from toolchain.projects.soundbank import check_sound_bank
 from toolchain.inspection.replay import validate_replay
 from toolchain.workspace.workspace import policy
 
@@ -44,6 +45,7 @@ class Check:
         self.rules = policy()
         self.file = "game.json"
         self.issues = []
+        self.sound_banks = []
 
     def issue(self, path: str, message: str):
         self.issues.append({"file": self.file, "path": path, "message": message})
@@ -452,6 +454,9 @@ class Check:
             self.issue("", "empty asset or asset exceeds 512 MiB")
             return
         ext = file.suffix.lower()
+        if file.name.endswith(".sound.json"):
+            self.sound_banks.append(check_sound_bank(self, file))
+            return
         if ext == ".ibl":
             try:
                 inspect_probe(file)
@@ -505,4 +510,5 @@ def validate(project: Project) -> dict:
                 check.issue(exc.details.get("path", ""), str(exc))
             except (OSError, RecursionError) as exc:
                 check.issue("", str(exc))
-    return {"ok": not check.issues, **counts, "issues": check.issues}
+    return {"ok": not check.issues, **counts, "issues": check.issues,
+            **({"soundBanks": check.sound_banks} if check.sound_banks else {})}
