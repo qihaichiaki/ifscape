@@ -31,6 +31,8 @@ Model& Stage::asset(const std::string& file) {
     return model;
 }
 void Stage::prepare(const World& world) {
+    if (world.ocean && !sea_) sea_.emplace(assets_);
+    if (world.environment.clouds>0 && !clouds_) clouds_.emplace(assets_);
     for (const auto& [id,e]:world.entities()) if (e.mesh) {
         const auto& mesh=*e.mesh;
         for (const auto* file:{&mesh.model,&mesh.lodModel}) if (!file->empty()) {
@@ -192,13 +194,21 @@ void Stage::pick(const Context& c,Program& program,const PickPalette& ids) {
 void Stage::view(const Context& c,const Target& target,const Mat4& vp,Vec3 eye,bool mirror) {
     const auto& env=c.world.environment;
     const Vec3 dir=glm::normalize(env.direction);
+    const auto inverse=glm::inverse(vp);
+    if (env.clouds>0) {
+        if (!clouds_) clouds_.emplace(assets_);
+        clouds_->march(c,target,inverse,eye,pipeline_.hdr(),mirror);
+        ++calls_;
+    } else textures_.white().bind(8);
     target.bind();
     glDepthMask(GL_TRUE); glClear(GL_DEPTH_BUFFER_BIT);
     glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDepthMask(GL_FALSE);
     sky_.use();
-    sky_.set("inverseView",glm::inverse(vp)); sky_.set("sky",radiance(Vec3(env.sky)));
+    sky_.set("inverseView",inverse); sky_.set("sky",radiance(Vec3(env.sky)));
     sky_.set("horizon",radiance(Vec3(env.horizon))); sky_.set("ground",radiance(Vec3(env.ground)));
-    sky_.set("sun",radiance(Vec3(env.sun))); sky_.set("toSun",dir);
+    sky_.set("sun",radiance(Vec3(env.sun))*env.intensity); sky_.set("toSun",dir);
+    sky_.set("cloudMap",8); sky_.set("cloudy",int(env.clouds>0));
+    sky_.set("sunSize",env.sunSize); sky_.set("stars",env.stars);
     glBindVertexArray(empty_.id());
     glDrawArrays(GL_TRIANGLES,0,3); ++calls_;
     lights_.build(vp,target.width(),target.height());
@@ -206,6 +216,9 @@ void Stage::view(const Context& c,const Target& target,const Mat4& vp,Vec3 eye,b
     shader_.set("metalRoughMap",1); shader_.set("emissiveMap",2);
     shader_.set("normalMap",4); shader_.set("occlusionMap",5);
     lights_.apply(shader_); shadows_.apply(shader_);
+    shader_.set("noiseVolume",7);
+    if (clouds_) clouds_->bind(shader_,c);
+    else shader_.set("weather",Vec3(0));
     shader_.set("eye",eye); shader_.set("toSun",dir); shader_.set("sunlight",radiance(Vec3(env.sun))*env.intensity);
     shader_.set("atmosphere",radiance(Vec3(env.ambient))); shader_.set("ground",radiance(Vec3(env.ground)));
     shader_.set("fogColor",radiance(Vec3(env.horizon))); shader_.set("fogRange",Vec2(env.fogStart,env.fogEnd));
@@ -235,7 +248,12 @@ int Stage::draw(const Context& c,Viewport viewport) {
         view(c,*pipeline_.reflection,vp*mirror,Vec3(mirror*Vec4(camera.eye,1)),true);
     }
     view(c,pipeline_.scene,vp,camera.eye,false);
-    const Target& surface=pipeline_.scene;
+    if (pipeline_.water) {
+        if (!sea_) sea_.emplace(assets_);
+        triangles_+=sea_->draw(c,vp,pipeline_,shadows_,lights_);
+        ++calls_;
+    }
+    const Target& surface=pipeline_.water?*pipeline_.water:pipeline_.scene;
     renderPass(shader_,vp,Pass::Transparent);
     calls_+=pipeline_.finish(c,viewport,surface);
     return calls_;
@@ -249,7 +267,7 @@ Json Stage::stats() const {
         skins+=model.skins.size();
     }
     return {{"modelCount",models_.size()},{"primitiveCount",parts},{"meshBytes",bytes},
-            {"hdr",pipeline_.hdr()},{"targetBytes",pipeline_.bytes()+shadows_.bytes()},
+            {"hdr",pipeline_.hdr()},{"targetBytes",pipeline_.bytes()+shadows_.bytes()+(clouds_?clouds_->bytes():0)},
             {"skinnedRigs",skins},{"animations",animations},{"visibleDraws",visible_},
             {"savedDraws",batched_},{"distanceCulled",culled_},{"reducedDetails",reduced_},
             {"reflectionDraws",mirrorCalls_},{"localLights",lights_.total()},{"gridLights",lights_.count()},

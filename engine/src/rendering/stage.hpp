@@ -2,6 +2,8 @@
 #include "model.hpp"
 #include "pipeline.hpp"
 #include "lighting.hpp"
+#include "sea.hpp"
+#include "clouds.hpp"
 #include <deque>
 
 namespace ifscape::render {
@@ -34,6 +36,8 @@ private:
     Pipeline pipeline_;
     Shadows shadows_;
     LightGrid lights_;
+    std::optional<Sea> sea_;
+    std::optional<Clouds> clouds_;
     VertexArray empty_;
     Buffer bones_,instances_;
     std::map<std::string,Model> models_;

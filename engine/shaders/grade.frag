@@ -7,6 +7,7 @@ uniform vec2 occlusion;
 uniform vec2 planes;
 uniform vec2 viewScale;
 uniform bool ortho;
+uniform vec3 sunBeam;
 out vec4 frag;
 
 float viewDepth(vec2 uv) {
@@ -63,6 +64,21 @@ void main() {
     vec3 c=texture(source,uv).rgb;
     if (occlusion.x>0.0) c*=1.0-obscurance(uv)*occlusion.x;
     c+=texture(bloomMap,uv).rgb*grading.y;
+    if (sunBeam.z>0.0) {
+        vec2 ray=sunBeam.xy-uv;
+        float jitter=fract(52.982*fract(dot(gl_FragCoord.xy,vec2(.06711056,.00583715))));
+        vec3 light=vec3(0);
+        for (int i=0;i<24;++i) {
+            float t=(float(i)+jitter)/24.0;
+            vec2 at=uv+ray*(.91*t);
+            vec3 s=texture(source,at).rgb;
+            float intensity=dot(s,vec3(.25,.64,.11));
+            if (texture(depthMap,at).r>.999999)
+                light+=min(vec3(3),s)*smoothstep(.62,1.52,intensity)*(1.0-.75*t);
+        }
+        float dist=length(ray*vec2(viewScale.x/viewScale.y,1.0));
+        c+=sunBeam.z*light*(.075/24.0)/(dist*dist+.14);
+    }
     c*=grading.x*(1.0-grading.z*smoothstep(.28,1.85,dot(clip,clip)));
     float l=dot(c,vec3(.2126,.7152,.0722));
     c=tone(max(vec3(0),mix(vec3(l),c,grading.w)));

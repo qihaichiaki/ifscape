@@ -21,6 +21,7 @@ uniform bool unlit;
 uniform bool blendMode;
 out vec4 frag;
 #include "lighting.glsl"
+#include "atmosphere.glsl"
 
 vec3 linearColor(vec3 c) {
     return mix(c/12.92,pow((c+.055)/1.055,vec3(2.4)),greaterThan(c,vec3(.04045)));
@@ -54,7 +55,7 @@ vec3 shade(vec3 base,vec3 n,vec3 v) {
     vec3 f0=mix(vec3(.04),base,metal);
     vec3 diffuse=base*(1.0-metal);
     float visible=receiveShadow?visibility(world,dot(n,toSun)):1.0;
-    vec3 direct=lighting(n,v,toSun,diffuse,f0,rough)*sunlight*visible;
+    vec3 direct=lighting(n,v,toSun,diffuse,f0,rough)*sunlight*visible*cloudShadow(world,toSun);
     direct+=nearby(world,n,v,diffuse,f0,rough);
     float hemi=.5+.5*n.y;
     vec3 ambient=mix(ground*.32,atmosphere*.8,hemi);

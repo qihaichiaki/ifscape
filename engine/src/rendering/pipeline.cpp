@@ -127,6 +127,14 @@ int Pipeline::finish(const Context& c,Viewport v,const Target& surface) {
     grade_.set("viewScale",Vec2(aspect,1)*halfHeight);
     grade_.set("planes",Vec2(camera.nearPlane,camera.farPlane));
     grade_.set("ortho",int(camera.ortho));
+    const auto sun=camera.matrix(aspect)*Vec4(glm::normalize(env.direction),0);
+    Vec3 shafts(0);
+    if (!camera.ortho && sun.w>.1f) {
+        const Vec2 center=Vec2(sun)/sun.w;
+        const float edge=std::max(std::abs(center.x),std::abs(center.y));
+        shafts=Vec3(center*.5f+.5f,env.shafts*(1-glm::smoothstep(.85f,1.15f,edge)));
+    }
+    grade_.set("sunBeam",shafts);
     draw();
 
     glBindFramebuffer(GL_FRAMEBUFFER,0);

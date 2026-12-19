@@ -56,6 +56,7 @@ target_compile_definitions(ifscape_codecs PRIVATE _CRT_SECURE_NO_WARNINGS)
 add_library(ifscape_render STATIC
   src/animation/animation.cpp
   src/rendering/canvas.cpp
+  src/rendering/clouds.cpp
   src/rendering/gl.cpp
   src/rendering/gltf.cpp
   src/rendering/images.cpp
@@ -63,6 +64,7 @@ add_library(ifscape_render STATIC
   src/rendering/pipeline.cpp
   src/rendering/primitives.cpp
   src/rendering/renderer.cpp
+  src/rendering/sea.cpp
   src/rendering/stage.cpp
 )
 target_include_directories(ifscape_render PRIVATE src)
