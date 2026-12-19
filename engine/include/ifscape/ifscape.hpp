@@ -342,6 +342,9 @@ struct TrailSample {
     Vec3 point;
     Color color;
     float width, life, glow, age{};
+    // A second edge fixes the strip in world space instead of facing the eye.
+    std::optional<Vec3> base;
+    Color baseColor{1};
 };
 struct Contact { std::string a, b; bool sensor = false; };
 struct Hit { std::string id; Vec3 point{0}, normal{0}; float distance = 0; };
@@ -420,6 +423,9 @@ public:
     void emit(const Particle& particle);
     // Append a world-space sample each simulation tick. Expired strips are removed.
     void trail(std::string id, Vec3 point, Color color, float width, float life = .35f, float glow = 1);
+    // Span two moving points, for example the grip and tip of a sword.
+    void ribbon(std::string id, Vec3 base, Vec3 tip, Color baseColor, Color tipColor,
+                float life = .15f, float glow = 1);
     void post(std::string type, Json data = nullptr);
     // Only the first request in each named group plays during a simulation
     // step, including afterPhysics. Ordinary audio.play is independent.

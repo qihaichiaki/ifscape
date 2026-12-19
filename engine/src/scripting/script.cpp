@@ -850,6 +850,11 @@ struct Script::Impl {
             c.trail(str(1),xyz(json(2),false),hex(str(3)),scalar(4),scalar(5,.35f),scalar(6,1));
             return 0;
         }
+        if (op=="ribbon") {
+            c.ribbon(str(1),xyz(json(2),false),xyz(json(3),false),hex(str(4)),hex(str(5)),
+                     scalar(6,.15f),scalar(7,1));
+            return 0;
+        }
         if (op=="emit") {
             const auto p=script3d::particle(json(1));
             if (!p.model.empty() && p.model!="@cube" && p.model!="@sphere") {
@@ -946,7 +951,7 @@ struct Script::Impl {
                   "along3D",       "nearest3D",     "look3D",       "animate",      "socket",     "navBake3D",
                   "navLoad3D",     "navSave3D",     "navInspect3D", "navNearest3D", "navPath3D",  "navBlock3D",
                   "navLink3D",     "navSteer3D",    "navReset3D",   "sequence3D",   "sample3D",   "waterAt",
-                  "trail",         "emit",          "freeze",       "region",       "glow",       "light2D",
+                  "trail",         "ribbon",        "emit",         "freeze",       "region",     "glow", "light2D",
                   "music",         "stopMusic",     "spatial",      "loop",         "stopLoop",   "volume",
                   "spatialLoop",   "log",           "warn"}) {
                 lua_pushstring(L, name);

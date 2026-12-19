@@ -34,15 +34,22 @@ int Effects::draw(const Context& c,const Mat4& vp) {
             const auto& s=strip[i];
             const auto prev=i?i-1:0;
             const auto next=std::min(i+1,strip.size()-1);
+            const float t=1-std::clamp(s.age/s.life,0.f,1.f);
+            const Vec4 tint(radiance(Vec3(s.color))*s.glow,s.color.a*t*t);
+            if (s.base) {
+                const Vec4 inner(radiance(Vec3(s.baseColor))*s.glow,s.baseColor.a*t*t);
+                const Vertex u{*s.base,{0,0},inner,3}, v{s.point,{1,0},tint,3};
+                if (i && strip[prev].base && strip[prev].age-s.age<3*dt) submit(textures_.white().id(),a,b,u,v);
+                a=u; b=v;
+                continue;
+            }
             auto side=glm::cross(strip[next].point-strip[prev].point,camera.ortho?forward:s.point-camera.eye);
             side=glm::length(side)>1e-6f?glm::normalize(side):last;
             if (glm::dot(side,last)<0) side=-side;
             last=side;
-            const float t=1-std::clamp(s.age/s.life,0.f,1.f);
             const auto offset=side*(s.width*.5f*std::sqrt(t));
-            const Vec4 tint(radiance(Vec3(s.color))*s.glow,s.color.a*t*t);
             const Vertex u{s.point-offset,{0,0},tint,2},v{s.point+offset,{1,0},tint,2};
-            if (i && strip[prev].age-s.age<3*dt) submit(textures_.white().id(),a,b,u,v);
+            if (i && !strip[prev].base && strip[prev].age-s.age<3*dt) submit(textures_.white().id(),a,b,u,v);
             a=u; b=v;
         }
     }

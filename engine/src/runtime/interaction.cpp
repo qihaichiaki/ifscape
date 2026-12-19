@@ -281,15 +281,24 @@ void Particle::advance(float seconds) {
 void Context::emit(const Particle& p) {
     if (p.life>0 && particles.size()<16384) particles.push_back(p);
 }
-void Context::trail(std::string id,Vec3 point,Color color,float stripWidth,float life,float glow) {
-    if (id.empty() || id.size()>256 || !(stripWidth>=0 && stripWidth<=10000 && life>0 && life<=30 &&
-        glow>=0 && glow<=1024) || !std::isfinite(glm::dot(point,point)) || !std::isfinite(glm::dot(color,color)))
-        throw std::invalid_argument("trail needs an id, finite vectors, width 0..10000, life (0,30] and glow 0..1024");
+static void appendStrip(Context& ctx,std::string id,const TrailSample& sample) {
+    const auto finite=[](auto v){return std::isfinite(glm::dot(v,v));};
+    if (id.empty() || id.size()>256 || !(sample.width>=0 && sample.width<=10000 && sample.life>0 &&
+        sample.life<=30 && sample.glow>=0 && sample.glow<=1024) || !finite(sample.point) ||
+        !finite(sample.color) || (sample.base && (!finite(*sample.base) || !finite(sample.baseColor))))
+        throw std::invalid_argument("trail or ribbon needs an id, finite vectors, width 0..10000, life (0,30] and glow 0..1024");
+    auto& trails=ctx.trails;
     if (trails.size()>=512 && !trails.contains(id)) return;
     auto& points=trails[std::move(id)];
-    const TrailSample sample{point,color,stripWidth,life,glow};
+    if (!points.empty() && points.back().base.has_value()!=sample.base.has_value()) points.clear();
     if (!points.empty() && points.back().age==0) points.back()=sample;
     else points.push_back(sample);
+}
+void Context::trail(std::string id,Vec3 point,Color color,float stripWidth,float life,float glow) {
+    appendStrip(*this,std::move(id),{point,color,stripWidth,life,glow});
+}
+void Context::ribbon(std::string id,Vec3 base,Vec3 tip,Color low,Color high,float life,float glow) {
+    appendStrip(*this,std::move(id),{tip,high,glm::length(tip-base),life,glow,0,base,low});
 }
 void Context::post(std::string type,Json data) { events.push_back({std::move(type),std::move(data)}); }
 bool Context::playOnce(std::string group,const std::string& file,float volume,float pan,float rate) {

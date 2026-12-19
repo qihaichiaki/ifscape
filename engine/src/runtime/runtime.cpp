@@ -542,6 +542,7 @@ Json Runtime::inspect() const {
         for (const auto& [name,samples]:c.trails) if (!samples.empty()) {
             const Vec3 tip=samples.back().point;
             trails[name]={{"samples",samples.size()},{"tip",{tip.x,tip.y,tip.z}},{"width",samples.back().width}};
+            if (const auto& base=samples.back().base) trails[name]["base"]={base->x,base->y,base->z};
         }
     }
     j["seed"]=c.seed; j["config"]=c.config; j["state"]=c.state; j["particles"]=c.particles.size();

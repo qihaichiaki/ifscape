@@ -282,12 +282,18 @@ void socketTests() {
     c.trail("left",tip(),Color(1),2,.04f);
     check(c.trails.at("left").size()==1 && c.trails.at("left")[0].width==2,"one sample per tick");
     rejects([&]{ c.trail("bad",tip(),Color(1),1,-1); },"invalid ribbon");
+    c.ribbon("steel",tip(),tip()+Vec3(1,0,0),Color(0),Color(1),.04f,2);
+    rejects([&]{ c.ribbon("bad",tip(),tip()+Vec3(11000),Color(0),Color(1)); },"ribbon span too large");
     c.frozen=true;
     app.tick(); app.tick(); app.tick();
     check(c.trails.at("left")[0].age==0 && c.worldTime==0,"frozen world halts effects");
     c.frozen=false;
     app.tick();
     check(app.inspect()["trails"]["left"]["width"]==2,"ribbon observation");
+    check(app.inspect()["trails"]["steel"]["base"][1]==6.5f && c.trails.at("steel")[0].age==dt,
+          "fixed-edge strip follows simulation time");
+    c.trail("steel",tip(),Color(1),1,.02f);
+    check(c.trails.at("steel").size()==1 && !c.trails.at("steel")[0].base,"strip mode change breaks the trail");
     app.tick(); app.tick();
     check(c.trails.empty() && c.worldTime>0,"expired ribbons release slots");
     const std::string lua=R"lua(
@@ -335,6 +341,7 @@ return {
   update=function(c)
     local p=c.socket("actor","tip")
     c.trail("wing",p.position,"#ffcc11",0.03)
+    c.ribbon("edge",{0,1,0},p.position,"#26afff00","#bdfffe",.2,3)
     c.state.y=p.position[2]
   end
 }
@@ -346,6 +353,7 @@ return {
     script.call("start",c);
     script.call("update",c);
     check(std::abs(c.state.at("y").get<float>()-6)<1.e-5f && c.trails.contains("wing") &&
+          c.trails.at("edge").back().base==Vec3(0,1,0) && c.trails.at("edge").back().baseColor.a==0 &&
           c.particles.size()==2 && c.particles.front().glow==4 && actor.light->intensity==52,
           "Lua path, camera, light, animation and effects");
     auto& shard=c.particles.back();
