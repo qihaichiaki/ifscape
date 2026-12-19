@@ -5,6 +5,7 @@ import re
 import time
 
 from toolchain.build.identity import CMAKE_FILES
+from toolchain.build import web_sdk
 from toolchain.build.toolchain import SDK_VERSION
 from toolchain.workspace import locations, workspace
 from toolchain.build.package import sha256
@@ -29,13 +30,12 @@ def packaged_studio_launcher(source: bytes) -> bytes:
 
 def core_files():
     """Fixed, installation-relative inputs. Never follow a receipt to other roots."""
-    sdk = f"Engine/{PACKAGE_TOOLS}/emsdk-{SDK_VERSION}"
     modules = {
         "apps": (),
         "apps/cli": ("app", "commands", "hub", "studio"),
         "toolchain": ("paths",),
         "toolchain/assets": ("art", "gltf", "mesh", "models"),
-        "toolchain/build": ("build", "font_atlas", "identity", "package", "toolchain"),
+        "toolchain/build": ("build", "font_atlas", "identity", "package", "toolchain", "web_sdk"),
         "toolchain/inspection": ("compare", "cues", "feedback", "intervals", "motion", "replay", "timing"),
         "toolchain/projects": ("project", "validate"),
         "toolchain/sessions": ("live", "live_status", "runner", "sessions", "web", "web_preview", "windows_process"),
@@ -44,7 +44,7 @@ def core_files():
     return (
         "Ifscape.exe", "Ifscape.Cli.exe", "README.md",
         "Runtime/python.exe", "Runtime/python314.dll",
-        f"{sdk}/upstream/bin/clang.exe", f"{sdk}/upstream/emscripten/emcc.py", f"{sdk}/.emscripten",
+        web_sdk.BINDING, "Engine/toolchain/build/emsdk-python.cmd",
         "Engine/Studio.json", "Engine/ifscape.py",
         *(f"Engine/{name}" for name in CMAKE_FILES),
         "Engine/apps/hub/branding/ifscape.ico", "Engine/scripts/showcase/PLAYTEST.md",
@@ -110,6 +110,11 @@ def verify():
     if failures:
         raise Problem("installation_changed", f"有 {len(failures)} 个安装项目未通过校验。保留本地改动，在新目录核对同版工作包。",
                       checked=checked, failures=failures, reason="\n".join(list(failures)[:12]))
-    return {"revision": package["revision"], "checked": checked, "algorithm": "sha256",
+    try:
+        sdk, mode = web_sdk.installed(home, files)
+    except (OSError, ValueError, Problem) as error:
+        raise Problem("invalid_web_sdk", f"Web SDK 校验未通过。{error}") from error
+    return {"revision": package["revision"], "checked": checked + len(web_sdk.REQUIRED),
+            "webSDK": {"mode": mode, "root": str(sdk), "version": SDK_VERSION, "checked": len(web_sdk.REQUIRED)}, "algorithm": "sha256",
             "elapsedMs": round((time.monotonic() - start) * 1000),
-            "scope": "工作包关键文件及 Studio 组件。未检查整个 SDK、系统组件或外置工程。"}
+            "scope": "工作包、Studio 和 Web SDK 关键文件。未校验全部依赖、系统组件或外置工程。"}

@@ -21,6 +21,7 @@ from toolchain.workspace.locations import linked, protect_generated
 from toolchain.build.package import sha256
 from toolchain.projects.project import ROOT, VERSION, Problem, read_object, write_json
 from scripts.evidence import personal, require
+from toolchain.build import web_sdk
 from toolchain.build.toolchain import SDK, SDK_VERSION
 
 
@@ -113,7 +114,7 @@ def python_packages(wheels):
     return modules, versions
 
 
-def build(source, studio, dest, workspace_config=None):
+def build(source, studio, dest, workspace_config=None, *, standalone=False):
     require(sysconfig.get_platform() == "win-amd64" and sys.implementation.name == "cpython"
             and sys.version_info[:2] == (3, 14) and not sysconfig.get_config_var("Py_GIL_DISABLED"),
             "Run with regular Windows CPython 3.14 x64.")
@@ -138,6 +139,8 @@ def build(source, studio, dest, workspace_config=None):
     runtime = Path(sys.base_prefix)
     runtime_parts = ("python.exe", "pythonw.exe", "python3.dll", "python314.dll", "vcruntime140.dll",
                      "vcruntime140_1.dll", "LICENSE.txt", "DLLs", "Lib", "tcl")
+    sdk = web_sdk.source()
+    require(not dest.resolve().is_relative_to(sdk), "Choose a workbench outside the shared SDK")
     sdk_parts = ("LICENSE", ".emscripten", "upstream", "node", "python")
     desktop_parts = ("build.ps1", "README.md", "App.cs", "Launcher.cs", "HubViews.cs", "Launcher.xaml",
                      "branding/ifscape.ico")
@@ -149,10 +152,10 @@ def build(source, studio, dest, workspace_config=None):
             member = export.PREFIX + "/" + path.relative_to(ROOT).as_posix()
             require(not linked(path) and member in archive.namelist() and path.read_bytes() == archive.read(member),
                     f"Desktop input differs from Source: {path.name}. Re-export from a matching checkout.")
-    for root, parts in ((runtime, runtime_parts), (SDK, sdk_parts), (HERE, desktop_parts)):
+    for root, parts in ((runtime, runtime_parts), (sdk, sdk_parts), (HERE, desktop_parts)):
         for name in parts:
             require((root / name).exists() and not linked(root / name), f"Missing or linked {root / name}")
-    config = (SDK / ".emscripten").read_text(encoding="utf-8")
+    config = (sdk / ".emscripten").read_text(encoding="utf-8")
     require("EM_CONFIG" in config and not re.search(r"[A-Za-z]:[\\/]", config), "Need a relocatable SDK")
     shell = shutil.which("pwsh.exe") or shutil.which("powershell.exe")
     require(shell, "Cannot find PowerShell")
@@ -169,11 +172,13 @@ def build(source, studio, dest, workspace_config=None):
     for name in modules:
         copy_tree(TOOLS / "python" / name, tools / "python" / name,
                   {"direct_url.json", "RECORD"})
-    # The SDK config computes paths relative to EM_CONFIG. Preserve sysroot
-    # and omit the previous location's sanity stamp and installer downloads.
-    for name in sdk_parts:
-        skip = {"Scripts", "site-packages"} if name == "python" else {"sanity.txt"}
-        copy_tree(SDK / name, tools / SDK.name / name, skip)
+    if standalone:
+        # The activation config computes paths relative to EM_CONFIG. Keep the prebuilt sysroot.
+        for name in sdk_parts:
+            skip = {"Scripts", "site-packages"} if name == "python" else {"sanity.txt", "symbol_lists"}
+            copy_tree(sdk / name, tools / SDK.name / name, skip)
+        sdk = tools / SDK.name
+    web_sdk.bind(dest, sdk, standalone=standalone)
     title, body = (HERE / "README.md").read_text(encoding="utf-8").split("\n", 1)
     (dest / "README.md").write_text(f"{title}\n\n本机工作包 v{VERSION} · {revision[:7]}\n{body}",
                                    encoding="utf-8", newline="\n")
@@ -191,8 +196,18 @@ def build(source, studio, dest, workspace_config=None):
                     "--revision", "0", "--json"], check=True, stdout=subprocess.DEVNULL, env=env)
     for name in core_files():
         hashes[name] = sha256(dest / name)
-    write_json(dest / "package.json", {"version": VERSION, "revision": revision,
-               "python": sys.version.split()[0], "emsdk": SDK_VERSION, "packages": versions, "sha256": hashes})
+    write_json(
+        dest / "package.json",
+        {
+            "version": VERSION,
+            "revision": revision,
+            "python": sys.version.split()[0],
+            "emsdk": SDK_VERSION,
+            "sdkMode": "standalone" if standalone else "shared",
+            "packages": versions,
+            "sha256": hashes,
+        },
+    )
     print(f"Built Ifscape {VERSION} ({revision[:7]}) at {dest}")
 
 
@@ -200,11 +215,17 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for option in ("source", "studio", "dest"):
         parser.add_argument("--" + option, required=True, type=Path)
+    parser.add_argument("--standalone", action="store_true", help="include an independent relocatable SDK")
     parser.add_argument("--workspace-config", type=Path, help="apply this machine-local scope before first launch")
     args = parser.parse_args()
     try:
-        build(args.source.absolute(), args.studio.absolute(), args.dest.absolute(),
-              args.workspace_config.absolute() if args.workspace_config else None)
+        build(
+            args.source.absolute(),
+            args.studio.absolute(),
+            args.dest.absolute(),
+            args.workspace_config.absolute() if args.workspace_config else None,
+            standalone=args.standalone,
+        )
     except (OSError, ValueError, Problem, zipfile.BadZipFile, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"Desktop package failed: {exc}\n")
 

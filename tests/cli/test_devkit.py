@@ -59,6 +59,15 @@ class DevKitTests(unittest.TestCase):
                 devkit.verify(self.kit, True)
             self.assertFalse((self.root / "cache").exists())
 
+    def test_reuse_checks_sdk_archive_but_only_installs_python_files(self):
+        self.archive(self.entries | self.notes)
+        devkit.verify(self.kit, True, reuse=True)
+        self.assertFalse(devkit.cache_path("sdk/emsdk.zip").exists())
+        self.assertEqual(devkit.cache_path("wheels/lib.whl").read_bytes(), b"wheel")
+        self.archive(self.entries | self.notes | {"sdk/emsdk.zip": b"wrong"})
+        with self.assertRaisesRegex(ValueError, "SHA-256"):
+            devkit.verify(self.kit, True, reuse=True)
+
     def test_conflicting_local_file_stops_entire_restore(self):
         self.archive(self.entries | self.notes)
         wheel = devkit.cache_path("wheels/lib.whl")

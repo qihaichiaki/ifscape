@@ -4,7 +4,7 @@
 
 ## 第一次打开
 
-完整保留 `Engine` 和 `Runtime` 两个目录，把工作包放在可写位置。工作包带有 Python、Web SDK、引擎和工作台。开发机还需 Windows x64、.NET Framework、CMake、Ninja 和支持 WebGL 2 的桌面浏览器。构建 Windows 游戏另需 Visual Studio C++ 桌面开发工具和 Windows SDK。
+完整保留 `Engine` 和 `Runtime` 两个目录，把工作包放在可写位置。工作包带有 Python、引擎和工作台。本机包使用打包时绑定的 Web SDK 4.0.16，独立包自带 SDK。请在「开发环境」核对路径和安装状态。开发机还需 Windows x64、.NET Framework、CMake、Ninja 和支持 WebGL 2 的桌面浏览器。构建 Windows 游戏另需 Visual Studio C++ 桌面开发工具和 Windows SDK。
 
 1. 点「新建工程」。想从空场景起步，选 2D 或 3D。想玩一段关卡，选「示例工程 → 平台动作」。
 2. 输入「月落 星港」这样的作品名，确认父目录和完整路径，点「创建并打开工作台」。默认在工作包旁边的 `Projects` 文件夹创建。首次编译可能需要几分钟。

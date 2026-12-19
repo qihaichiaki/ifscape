@@ -26,6 +26,7 @@ from scripts.bootstrap import (
     SDK_VERSION,
     WIN64,
     digest,
+    existing_web,
     install_archive,
     install_web,
 )
@@ -131,7 +132,7 @@ def install_path(name):
     return target
 
 
-def verify(archive, install=False):
+def verify(archive, install=False, *, reuse=False):
     files = inputs()
     if install:
         compatible()
@@ -148,7 +149,7 @@ def verify(archive, install=False):
         pending = {}
         for name, expected in files.items():
             with z.open(name) as stream:
-                if not install:
+                if not install or (reuse and name.startswith("sdk/")):
                     actual = hashlib.file_digest(stream, "sha256").hexdigest()
                 else:
                     # Stage every locked entry before touching any destination.
@@ -193,7 +194,8 @@ def main():
         prepare(args.archive)
     elif args.action == "pack":
         pack(args.archive)
-    checked = verify(args.archive, args.action == "install")
+    reuse = args.action == "install" and existing_web() is not None
+    checked = verify(args.archive, args.action == "install", reuse=reuse)
     if args.action == "install":
         restore()
     print(json.dumps({"ok": True, "action": args.action, "verified": checked,

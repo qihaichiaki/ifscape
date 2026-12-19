@@ -73,8 +73,9 @@ def settings(*, diagnose=True):
             env, _ = toolchain.environment("web")
             result["tools"] = {key: shutil.which(key, path=env["PATH"]) for key in ("cmake", "ninja")}
             result["tools"]["web"] = env["EMSDK"]
+            result["tools"]["webMode"] = env["IFSCAPE_SDK_MODE"]
             result["emsdk"] = result["emsdk"] or toolchain.SDK_VERSION
-        except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+        except (OSError, ValueError, RuntimeError, Problem, subprocess.SubprocessError) as exc:
             result["tools"] = {"error": str(exc)}
     return result
 

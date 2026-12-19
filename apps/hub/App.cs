@@ -38,7 +38,8 @@ internal static class App {
         }
         var env = psi.EnvironmentVariables;
         foreach (string k in new [] { "PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP", "PYTHONUSERBASE",
-                    "EM_CONFIG", "EM_CACHE", "EMSDK", "IFSCAPE_EMSDK", "TCL_LIBRARY", "TK_LIBRARY" })
+                    "EM_CONFIG", "EM_CACHE", "EMSDK", "IFSCAPE_EMSDK", "EMSDK_PYTHON", "EM_FROZEN_CACHE",
+                    "IFSCAPE_BUILD_PYTHON", "TCL_LIBRARY", "TK_LIBRARY" })
             env.Remove(k);
         env["IFSCAPE_HOME"] = Home;
         env["PYTHONNOUSERSITE"] = "1";

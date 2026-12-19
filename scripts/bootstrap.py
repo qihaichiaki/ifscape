@@ -15,6 +15,7 @@ import zipfile
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from toolchain.paths import DEPENDENCIES, TOOLS
+from toolchain.build import web_sdk
 from toolchain.build.toolchain import ROOT,SDK,SDK_VERSION
 
 REVISION="e68ea3dc5ca3eda4e2bba62359b033074e506925"
@@ -85,7 +86,17 @@ def install_archive(url, destination: Path, sha256, size=None, *, cache=DOWNLOAD
                 f.unlink()
 
 
+def existing_web():
+    # A chosen external SDK is a read-only input. Never repair or activate it implicitly.
+    if os.environ.get("IFSCAPE_EMSDK") or (SDK / ".emscripten").exists() or (SDK / "upstream").exists():
+        return web_sdk.source()
+    return None
+
+
 def install_web():
+    if ready := existing_web():
+        print(f"Reusing Emscripten {SDK_VERSION} at {ready}", flush=True)
+        return
     archive=DOWNLOADS/f"emsdk-{SDK_VERSION}.zip"
     install_archive(SDK_URL, archive, SDK_SHA256)
     if not (SDK/"emsdk.py").exists():
@@ -111,7 +122,10 @@ def main():
         subprocess.run([sys.executable,"-m","pip","install","--disable-pip-version-check","--no-cache-dir",
                         "--target",str(TOOLS / "python"),"-r",str(ROOT/"scripts/requirements.txt")],check=True)
     if args.web:
-        install_web()
+        try:
+            install_web()
+        except (ValueError, RuntimeError, OSError) as error:
+            parser.exit(1, f"Web SDK: {error}\n")
     if not args.python and not args.web:
         parser.print_help()
 

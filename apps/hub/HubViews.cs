@@ -301,6 +301,9 @@ internal partial class Launcher {
             Line(panel, "开发工具", 15, "", 16);
             Line(panel, "Python " + Get(settings, "python") + "   ·   Emscripten " + Get(settings, "emsdk", "未发现"), 13, "Mint");
             var tools = Child(settings, "tools");
+            string mode = Get(tools, "webMode");
+            if (mode == "shared" || mode == "standalone")
+                Line(panel, mode == "shared" ? "Web SDK · 本机共享" : "Web SDK · 工作包自带", 12);
             foreach (string name in new[] { "cmake", "ninja", "web" })
                 if (Get(tools, name).Length > 0) Line(panel, name + "    " + Get(tools, name), 12);
             if (Get(tools, "error").Length > 0) Line(panel, Get(tools, "error"), 13, "Gold");

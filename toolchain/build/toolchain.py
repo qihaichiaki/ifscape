@@ -10,10 +10,11 @@ import sys
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from toolchain.paths import ROOT, TOOLS
+from toolchain.paths import ROOT
+from toolchain.build import web_sdk
 
-SDK_VERSION = "4.0.16"
-SDK = TOOLS / f"emsdk-{SDK_VERSION}"
+SDK_VERSION = web_sdk.SDK_VERSION
+SDK = web_sdk.SDK
 
 
 def vs_root() -> Path | None:
@@ -92,17 +93,25 @@ def environment(platform: str, *, cache: Path | None = None) -> tuple[dict[str, 
             extra += [tools / "CMake/bin", tools / "Ninja"]
     flags = []
     if platform == "web":
-        sdk = Path(os.environ.get("IFSCAPE_EMSDK", SDK))
-        if not (sdk / "upstream/emscripten/emcc.py").exists():
-            sdk = Path(os.environ.get("EMSDK", SDK))
+        sdk, mode = web_sdk.select()
         em = sdk / "upstream/emscripten"
-        if not (em / "emcc.py").is_file():
-            raise RuntimeError("Install Emscripten with python scripts/bootstrap.py --web or set IFSCAPE_EMSDK")
         extra += [sdk, em]
-        if (sdk / ".emscripten").exists():
-            env["EM_CONFIG"] = str(sdk / ".emscripten")
-        env["EMSDK"] = str(sdk)
-        env["EMSDK_PYTHON"] = sys.executable
+        env.update(
+            EM_CONFIG=str(sdk / ".emscripten"),
+            EMSDK=str(sdk),
+            IFSCAPE_SDK_MODE=mode,
+            EMSDK_PYTHON=sys.executable,
+            PYTHONDONTWRITEBYTECODE="1",
+        )
+        if sys.platform == "win32":
+            # This pinned release ships the complete sysroot. Do not let compiler probes,
+            # symbol caches or Python bytecode change even a freshly shared installation.
+            env.update(
+                EM_FROZEN_CACHE="1",
+                EM_CACHE=str(em / "cache"),
+                IFSCAPE_BUILD_PYTHON=sys.executable,
+                EMSDK_PYTHON=str(Path(__file__).with_name("emsdk-python.cmd")),
+            )
         flags.append(f"-DCMAKE_TOOLCHAIN_FILE={(em / 'cmake/Modules/Platform/Emscripten.cmake').as_posix()}")
     env["PATH"] = os.pathsep.join([*(str(p) for p in extra), env.get("PATH", "")])
     for tool in ["cmake", "ninja"] + (["cl"] if platform == "windows" and sys.platform == "win32" else []):
@@ -119,11 +128,29 @@ def cmake(build: Path, platform: str, definitions: list[str], jobs: int, target:
     config = [executable, "-S", str(ROOT), "-B", str(build), "-G", "Ninja",
               "-DCMAKE_BUILD_TYPE=Release", *flags, *definitions]
     stamp = build / ".ifscape-config"
-    variables = ("CC", "CXX", "CFLAGS", "CXXFLAGS", "LDFLAGS", "CL", "_CL_", "LINK", "INCLUDE",
-                 "LIB", "VCTOOLSVERSION", "WINDOWSSDKVERSION", "EM_CONFIG", "EMSDK", "EMCC_CFLAGS")
+    variables = (
+        "CC",
+        "CXX",
+        "CFLAGS",
+        "CXXFLAGS",
+        "LDFLAGS",
+        "CL",
+        "_CL_",
+        "LINK",
+        "INCLUDE",
+        "LIB",
+        "VCTOOLSVERSION",
+        "WINDOWSSDKVERSION",
+        "EM_CONFIG",
+        "EMSDK",
+        "EM_CACHE",
+        "EM_FROZEN_CACHE",
+        "EMSDK_PYTHON",
+        "EMCC_CFLAGS",
+    )
     tools = [Path(executable), Path(ninja)]
     if platform == "web":
-        tools.append(Path(env["EMSDK"]) / "upstream/emscripten/emcc.py")
+        tools.extend((Path(env["EMSDK"]) / "upstream/emscripten/emcc.py", Path(env["EMSDK_PYTHON"])))
     elif sys.platform == "win32":
         tools.append(Path(shutil.which("cl", path=env["PATH"])))
     fingerprint = hashlib.sha256(json.dumps(

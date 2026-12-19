@@ -290,10 +290,13 @@ class HubTests(unittest.TestCase):
                 "Ifscape.exe": sha256(launch), "Engine/Studio.json": sha256(studio),
                 "../outside": "ignored"}))
 
-        with patch.object(installation, "core_files", return_value=("Ifscape.exe", "Engine/Studio.json")):
+        with (
+            patch.object(installation, "core_files", return_value=("Ifscape.exe", "Engine/Studio.json")),
+            patch.object(installation.web_sdk, "installed", return_value=(self.home / "sdk", "shared")),
+        ):
             launch.write_bytes(b"original")
             receipt()
-            self.assertEqual(5, self.run_hub("verify")["checked"])
+            self.assertEqual(5 + len(installation.web_sdk.REQUIRED), self.run_hub("verify")["checked"])
             launch.write_bytes(b"modified")
             self.check_error("installation_changed", "verify")
             self.assertEqual(b"modified", launch.read_bytes())
