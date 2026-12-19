@@ -29,6 +29,8 @@ python -B -m tests
 
 在移除可选 Studio 的源码副本里，`--list` 和路径建议会省略依赖 Studio 的任务。直接指定这些 ID 会提示安装 Studio。`--find` 仍能找到源码中保留的专项脚本和辅助工具。`tooling` 要求全部 CLI 用例执行，包括 Studio 的打包测试。请在原始源码树中运行，安装独立 Studio 组件后可用 `cli` 检查可执行的用例。
 
+单独运行 `python -B -m tests tooling` 或发行脚本时，`tooling.json` 包含完整 CLI 结果与素材摘要。与任意 CLI 单测合跑时，例如 `python -B -m tests unit tooling`，计划会补齐全部 CLI 模块，每个只执行一次，跳过也判为失败。此时 `tooling` 的 `artOnly` 为真，单测记录在 `summary.json` 和各模块日志中，素材单独写入 `tooling/art.json`。
+
 **需要编译、浏览器或额外工具的项目按 ID 显式运行。** 按路径选出的 `suggested` 仅列为建议。先按[源码入门](../getting-started/source.md)准备依赖。`python` 单测包含使用 Pillow、NumPy 等库的用例，无需 C++ 编译器。`python+art` 还会重建示例资源。`windows` 和 `web` 分别使用本机编译与 Web 工具链，`both` 同时需要两端。Web 检查要有可用浏览器。`git+lint` 见[源码风格](style.md)。`--jobs` 控制每次构建的并发数。
 
 ```powershell

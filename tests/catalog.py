@@ -1,7 +1,7 @@
 """Discover unit tests and describe opt-in checks that need no historical releases."""
 
 import ast
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import os
 from pathlib import Path
 import re
@@ -87,6 +87,22 @@ def checks(work: Path, reports: Path, jobs: int, base="HEAD"):
     for check in all_checks(work, reports, jobs, base):
         if not unavailable(check.name):
             yield check
+
+
+def plan(catalog, selected):
+    """Keep per-module CLI logs, including when tooling needs the same suite."""
+    cli = {name for name in catalog if name.startswith("cli.")}
+    combined = "tooling" in selected and bool(cli & selected)
+    if combined:
+        selected = selected | cli
+    for name, check in catalog.items():
+        if name not in selected:
+            continue
+        if combined and name == "tooling":
+            check = replace(check, args=(*check.args, "--art-only"))
+        elif combined and name in cli:
+            check = replace(check, args=("--require-all",))
+        yield check
 
 
 def all_checks(work, reports, jobs, base):

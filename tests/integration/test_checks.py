@@ -13,7 +13,7 @@ from unittest.mock import patch
 
 from tests import style
 from tests.__main__ import evaluate, execute
-from tests.catalog import AREAS, STUDIO, Check, bundled_tests, checks, find, select
+from tests.catalog import AREAS, STUDIO, Check, bundled_tests, checks, find, plan, select
 from tests.style import owned, spans
 from tests.support.git import changed, changes, git
 from toolchain.projects.project import ROOT, read_object, scratch_dir
@@ -67,6 +67,47 @@ class DeveloperChecks(unittest.TestCase):
             self.assertIn("cli.locations", selected)
             self.assertIn("core", suggested)
             self.assertNotIn("music_fades", suggested)
+
+    def test_tooling_runs_cli_once_in_joint_plans_and_in_full_when_alone(self):
+        catalog = {**self.catalog, "tooling": Check("tooling", "tests/integration/tooling.py", "python+art")}
+        cli = {name for name in self.units if name.startswith("cli.")}
+        for selected in (set(catalog), {"cli.locations", "tooling"}):
+            tasks = list(plan(catalog, selected))
+            names = [task.name for task in tasks]
+            self.assertEqual(len(names), len(set(names)))
+            self.assertEqual(set(names), selected | cli)
+            for task in tasks:
+                if task.name in cli:
+                    self.assertIn("--require-all", task.args)
+                elif task.name == "tooling":
+                    self.assertIn("--art-only", task.args)
+        self.assertEqual(list(plan(catalog, {"tooling"})), [catalog["tooling"]])
+        self.assertEqual(list(plan(catalog, {"cli.locations"})), [catalog["cli.locations"]])
+
+    def test_tooling_rejects_a_skipped_cli_case_even_in_a_passing_module(self):
+        with tempfile.TemporaryDirectory(dir=scratch_dir()) as temp:
+            root = Path(temp)
+            (root / "sample.py").write_text(
+                "import unittest\n"
+                "class Sample(unittest.TestCase):\n"
+                "    def test_ran(self): pass\n"
+                "    @unittest.skip('fixture')\n"
+                "    def test_skipped(self): pass\n",
+                encoding="utf-8",
+            )
+            for strict in (False, True):
+                command = [sys.executable, "-B", "-S", "-m", "tests.support.unit", "sample", "receipt.json"]
+                if strict:
+                    command.append("--require-all")
+                result = subprocess.run(
+                    command, cwd=root, env=dict(os.environ, PYTHONPATH=str(ROOT)), capture_output=True, timeout=30
+                )
+                self.assertEqual(result.returncode, int(strict), result.stderr)
+                receipt = read_object(root / "receipt.json")
+                self.assertEqual(receipt["tests"], 2)
+                self.assertEqual(receipt["skipped"][0]["reason"], "fixture")
+                if strict:
+                    self.assertIn(b"Tooling requires", result.stderr)
 
     def command(self, *args, status=0):
         result = subprocess.run(

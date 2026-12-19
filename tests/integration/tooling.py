@@ -58,19 +58,23 @@ def regenerate(name):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--reports", type=Path, default=ROOT / ".local/reports/local/release")
+    parser.add_argument("--art-only", action="store_true", help="only recreate art and write art.json")
     args = parser.parse_args()
     temp = str(scratch_dir())
     os.environ.update(TEMP=temp, TMP=temp, TMPDIR=temp, PYTHONUTF8="1")
     result = {"version": VERSION, "startedUtc": now(), "python": platform.python_version(),
               "tools": {k: version(k) for k in ("Pillow", "numpy", "playwright")}}
-    tests = unittest.defaultTestLoader.discover(str(ROOT / "tests/cli"))
-    outcome = unittest.TextTestRunner(resultclass=Cases, verbosity=1).run(tests)
-    require(outcome.wasSuccessful() and outcome.testsRun > 0 and outcome.testsRun == len(outcome.passed),
-            "Some CLI tests failed or were skipped")
-    result.update(cli={"tests": outcome.testsRun, "passed": outcome.passed},
-                  art={name: regenerate(name) for name in (*GAMES, "skyway", "tidal")},
-                  finishedUtc=now(), ok=outcome.wasSuccessful())
-    write_json(args.reports / "tooling.json", result)
+    if not args.art_only:
+        tests = unittest.defaultTestLoader.discover(str(ROOT / "tests/cli"))
+        outcome = unittest.TextTestRunner(resultclass=Cases, verbosity=1).run(tests)
+        require(
+            outcome.wasSuccessful() and outcome.testsRun > 0 and outcome.testsRun == len(outcome.passed),
+            "Some CLI tests failed or were skipped",
+        )
+        result["cli"] = {"tests": outcome.testsRun, "passed": outcome.passed}
+    result["art"] = {name: regenerate(name) for name in (*GAMES, "skyway", "tidal")}
+    result.update(finishedUtc=now(), ok=True)
+    write_json(args.reports / ("art.json" if args.art_only else "tooling.json"), result)
 
 
 if __name__ == "__main__":

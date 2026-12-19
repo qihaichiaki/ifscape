@@ -10,7 +10,7 @@ import sys
 import time
 import uuid
 
-from tests.catalog import checks, find, select
+from tests.catalog import checks, find, plan, select
 from tests.support.git import changes, revision
 from tests.support.workspace import isolated_home
 from toolchain.paths import LOCAL, ROOT
@@ -19,7 +19,10 @@ from toolchain.workspace.locations import linked
 
 
 def describe(check):
-    return {"id": check.name, "needs": check.needs, "source": check.source}
+    row = {"id": check.name, "needs": check.needs, "source": check.source}
+    if check.name == "tooling":
+        row["artOnly"] = "--art-only" in check.args
+    return row
 
 
 def run(check, work, reports, env):
@@ -29,7 +32,7 @@ def run(check, work, reports, env):
     if check.unit:
         receipt = work / (check.name + ".json")
         module = ".".join(Path(check.source).with_suffix("").parts)
-        args = ("-m", "tests.support.unit", module, receipt)
+        args = ("-m", "tests.support.unit", module, receipt, *check.args)
     else:
         args = (check.source, *check.args)
     command = [sys.executable, "-B", *map(str, args)]
@@ -110,7 +113,7 @@ def evaluate(args):
     selected, suggested, unmatched = select(catalog, args.checks, files)
     if args.list and not (args.checks or args.files or base):
         selected = set(catalog)
-    tasks = [item for name, item in catalog.items() if name in selected]
+    tasks = list(plan(catalog, selected))
     split = scope.split if scope else []
     result = dict(
         ok=True,
