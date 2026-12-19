@@ -60,7 +60,21 @@ def core_files():
             for template in ("basic2d", "basic3d")
             for asset in ("game.json", "assets/scripts/main.lua", "scenes/main.json", "tests/initial.json")
         ),
-        *(f"Engine/templates/{template}/game.json" for template in ("2d", "3d", "lua", "platformer")),
+        *(f"Engine/templates/{template}/game.json" for template in ("2d", "3d", "lua", "platformer", "thirdperson")),
+        *(
+            f"Engine/templates/thirdperson/{asset}"
+            for asset in (
+                "assets/scripts/main.lua",
+                "assets/scripts/pilot.lua",
+                "assets/scripts/course.lua",
+                "assets/scripts/hud.lua",
+                "assets/models/courier.glb",
+                "assets/sound/harbour.wav",
+                "scenes/main.json",
+                "tests/finish.json",
+                "art/bake.py",
+            )
+        ),
     )
 
 

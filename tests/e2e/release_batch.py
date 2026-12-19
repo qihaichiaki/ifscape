@@ -90,7 +90,10 @@ def check_inputs(args):
 
     web_sdk.source()
     needed = [args.kit, ROOT / "apps/studio/build.py", ROOT / "licenses/README.md"]
-    needed.extend(ROOT / "templates" / name / "game.json" for name in ("basic2d", "basic3d", "2d", "3d", "lua", "platformer"))
+    needed.extend(
+        ROOT / "templates" / name / "game.json"
+        for name in ("basic2d", "basic3d", "2d", "3d", "lua", "platformer", "thirdperson")
+    )
     for step in commands(args).values():
         needed.extend(ROOT / part for part in step if isinstance(part, str) and part.endswith(".py"))
     missing = [str(path) for path in dict.fromkeys(needed) if not path.is_file() or path.resolve() != path]

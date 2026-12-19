@@ -40,7 +40,7 @@ def verify(root, scratch):
         library = cli("list")["games"]
         if not isinstance(library, list):
             raise ValueError("Invalid game library")
-        templates = ("basic2d", "basic3d", "2d", "3d", "lua", "platformer")
+        templates = ("basic2d", "basic3d", "2d", "3d", "lua", "platformer", "thirdperson")
         for template in templates:
             folder = Path(tmp) / ("工程 空格 " + template)
             title = '暮钟 "试玩" ' + template

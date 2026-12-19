@@ -102,6 +102,32 @@ class HubTests(unittest.TestCase):
         self.check_error("exists", "create", title)
         self.assertEqual(before, (self.library / title / "game.json").read_bytes())
 
+    def test_third_person_course_is_independent_and_editable(self):
+        row = self.run_hub("create", "7号邮局", "--template", "thirdperson")
+        game = Project.load(row["path"])
+        self.assertRegex(game.id, r"^courier_7[a-z]+_[0-9a-f]{6}$")
+        self.assertEqual(game.game["title"], "7号邮局")
+        self.assertEqual(game.path, self.library / "7号邮局")
+        result = validate(game)
+        self.assertTrue(result["ok"], result["issues"])
+        cover = self.run_hub("cover", game.path)
+        self.assertEqual((cover["width"], cover["height"]), (672, 378))
+        for asset in (
+            "README.md",
+            "cover.png",
+            "scenes/main.json",
+            "assets/scripts/pilot.lua",
+            "assets/models/courier.glb",
+            "assets/sound/harbour.wav",
+            "art/bake.py",
+            "art/courier.py",
+            "tests/finish.json",
+        ):
+            self.assertEqual(
+                (game.path / asset).read_bytes(), (hub.ROOT / "templates/thirdperson" / asset).read_bytes()
+            )
+        self.assertEqual(game.script("finish.json"), game.path / "tests/finish.json")
+
     def test_collision_with_descriptors_and_saved_ids(self):
         new_project(str(self.library / "first"), "lua", "wind_123456", "Original")
         (locations.location("saves") / "wind_abcdef").mkdir(parents=True)

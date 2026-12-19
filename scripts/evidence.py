@@ -441,8 +441,8 @@ def packages(root, files, revision, source, source_sha, component):
         installed["ok"]
         and installed["launch"]["exitCode"] == installed["initialProjects"] == 0
         and installed["checked"] > 0
-        and len(installed["templates"]) == 6
-        and set(installed["templates"]) == {"2d", "3d", "basic2d", "basic3d", "lua", "platformer"}
+        and len(installed["templates"]) == 7
+        and set(installed["templates"]) == {"2d", "3d", "basic2d", "basic3d", "lua", "platformer", "thirdperson"}
         and installed["archives"] == {prefix + "-Source.zip": source_sha, prefix + "-Studio.zip": studio_sha},
         "Installed workbench mismatch",
     )

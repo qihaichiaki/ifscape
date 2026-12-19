@@ -1,0 +1,25 @@
+{
+  "id": "skycourier",
+  "title": "云桥信使",
+  "width": 1280, "height": 720, "seed": 730,
+  "scene": "scenes/main.json",
+  "script": "assets/scripts/main.lua",
+  "config": {
+    "motion": {
+      "speed": 6, "accel": 45, "brake": 56, "airAccel": 18, "airBrake": 3,
+      "jump": 8.2, "gravity": 24, "cut": 0.45, "coyote": 6, "buffer": 6,
+      "height": 1.8, "radius": 0.35, "stepHeight": 0.32, "snap": 0.18, "mask": 5
+    },
+    "view": {
+      "distance": 5.6, "pitch": 20, "turnSpeed": 126, "dragScale": 0.23,
+      "radius": 0.22, "recovery": 0.1, "mask": 3
+    },
+    "crossing": {"ferryTicks": 150, "gateTicks": 42, "gateLift": 3.61, "rescueY": -3.7},
+    "music": 0.32
+  },
+  "preload": [
+    "assets/sound/harbour.wav", "assets/sound/hop.wav", "assets/sound/step.wav",
+    "assets/sound/letter.wav", "assets/sound/signal.wav", "assets/sound/drop.wav",
+    "assets/sound/arrival.wav", "assets/models/paper.glb"
+  ]
+}

@@ -241,11 +241,12 @@
          </StackPanel>
         </RadioButton>
        </UniformGrid>
-       <UniformGrid x:Name="ExampleCards" Columns="2" Visibility="Collapsed">
-        <RadioButton x:Name="Two" Tag="2d" IsChecked="True" Margin="0,0,6,7"><StackPanel><TextBlock Text="星点收集" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="2D  ·  C++  ·  移动与拾取" Margin="0,5,0,0"/></StackPanel></RadioButton>
-        <RadioButton x:Name="Three" Tag="3d" Margin="6,0,0,7"><StackPanel><TextBlock Text="三盏灯" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="3D  ·  C++  ·  点亮灯阵" Margin="0,5,0,0"/></StackPanel></RadioButton>
-        <RadioButton x:Name="Lua" Tag="lua" Margin="0,0,6,0"><StackPanel><TextBlock Text="节拍接力" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="2D  ·  Lua  ·  按键时机" Margin="0,5,0,0"/></StackPanel></RadioButton>
-        <RadioButton x:Name="Platformer" Tag="platformer" Margin="6,0,0,0"><StackPanel><TextBlock Text="平台动作" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="2D  ·  Lua  ·  跳跃与冲刺" Margin="0,5,0,0"/></StackPanel></RadioButton>
+       <UniformGrid x:Name="ExampleCards" Columns="3" Visibility="Collapsed">
+        <RadioButton x:Name="Two" Tag="2d" IsChecked="True" Margin="0,0,8,7"><StackPanel><TextBlock Text="星点收集" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="2D  ·  C++  ·  移动与拾取" Margin="0,5,0,0"/></StackPanel></RadioButton>
+        <RadioButton x:Name="Three" Tag="3d" Margin="4,0,4,7"><StackPanel><TextBlock Text="三盏灯" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="3D  ·  C++  ·  点亮灯阵" Margin="0,5,0,0"/></StackPanel></RadioButton>
+        <RadioButton x:Name="Lua" Tag="lua" Margin="8,0,0,7"><StackPanel><TextBlock Text="节拍接力" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="2D  ·  Lua  ·  按键时机" Margin="0,5,0,0"/></StackPanel></RadioButton>
+        <RadioButton x:Name="Platformer" Tag="platformer" Margin="0,0,8,0"><StackPanel><TextBlock Text="平台动作" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="2D  ·  Lua  ·  跳跃与冲刺" Margin="0,5,0,0"/></StackPanel></RadioButton>
+        <RadioButton x:Name="ThirdPerson" Tag="thirdperson" Margin="4,0,4,0"><StackPanel><TextBlock Text="云桥信使" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="3D  ·  Lua  ·  第三人称探索" Margin="0,5,0,0"/></StackPanel></RadioButton>
        </UniformGrid>
        <Grid Margin="0,14,0,0">
         <Grid.ColumnDefinitions><ColumnDefinition Width="78"/><ColumnDefinition/></Grid.ColumnDefinitions>

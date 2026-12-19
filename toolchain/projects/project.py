@@ -219,8 +219,15 @@ def _allocate_id(dest: Path, title: str, template: str, rules) -> str:
     from toolchain.workspace import workspace, locations, recent
     stem = _short_name(title)
     if not stem or not stem[0].isalpha():
-        stem = {"basic2d": "scene2d", "basic3d": "scene3d", "2d": "stars", "3d": "lights",
-                "lua": "pulse", "platformer": "platform"}[template] + ("_" + stem if stem else "")
+        stem = {
+            "basic2d": "scene2d",
+            "basic3d": "scene3d",
+            "2d": "stars",
+            "3d": "lights",
+            "lua": "pulse",
+            "platformer": "platform",
+            "thirdperson": "courier",
+        }[template] + ("_" + stem if stem else "")
     stem = stem[:17].rstrip("_")
     used = recent.known_ids(rules)
     for folder in {dest.parent, _library(), EXAMPLES}:

@@ -16,7 +16,7 @@ from toolchain.workspace import locations, workspace, recent as history
 from toolchain.projects.project import (ROOT, VERSION, Problem, Project, check_folder_name, new_project,
                       projects, read_object)
 
-TEMPLATES = ("basic2d", "basic3d", "2d", "3d", "lua", "platformer")
+TEMPLATES = ("basic2d", "basic3d", "2d", "3d", "lua", "platformer", "thirdperson")
 
 
 def register(command):
