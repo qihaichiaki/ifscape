@@ -2,6 +2,7 @@
 // Only Apply reaches Document. Camera navigation never moves the player.
 import {$,$$,btn,icon,clamp,num,errorLabel} from './ui.js';
 import {sub,mul,dist,round,navigateCamera,cameraBasis} from './geometry.js';
+import {MirrorPlane} from './mirror.js';
 
 export const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
 export const rgb=color=>typeof color==='string'?'#'+color.replace(/^#/,'').slice(0,6).toLowerCase():
@@ -108,9 +109,11 @@ export class Trial{
       this.frame.style.height=Math.round(scale*height)+'px';
     });
     this.watch.observe(this.frame.parentElement);
+    this.mirror=new MirrorPlane(this);
     this.bindFields();
     $('#lightRevert').onclick=()=>{
       this.reset();
+      this.mirror.reset();
       this.setCamera(this.initialCamera,this.initialSource);
       this.stopClock();
       this.clock(0);
@@ -183,6 +186,7 @@ export class Trial{
       if(e.target===divider||e.button>1||!e.isPrimary)return;
       e.preventDefault();
       this.frame.setPointerCapture(e.pointerId);
+      if(this.mirror.picking&&e.button===0){this.stopClock();this.mirror.capture(e);return;}
       if(e.altKey&&this.pickAt){this.stopClock();this.pickAt(e);return;}
       if(e.altKey&&!this.camera.ortho){
         drag={kind:'sun'};
@@ -232,6 +236,19 @@ export class Trial{
   baseRequest(){
     return {op:'observe',camera3d:this.camera,hidden:this.hidden,timeOffset:this.timeOffset};
   }
+  pickSamples(e){
+    const rect=this.frame.getBoundingClientRect(),u=(e.clientX-rect.left)/rect.width,v=(e.clientY-rect.top)/rect.height;
+    const before=this.frame.classList.contains('compare')&&u<+$('#lightWipe input').value/100;
+    const request=before?this.baseRequest():this.proposal().request;
+    const {width,height}=this.s.document.files['game.json'];
+    return (dx=0,dy=0)=>{
+      const point=[u*width+dx,v*height+dy];
+      if(point[0]<0||point[1]<0||point[0]>=width||point[1]>=height)return {};
+      const result=this.player.api.control({...request,point});
+      if(!result.ok)throw Error(result.errors?.join(' ')||'无法选取表面。');
+      return result.pick;
+    };
+  }
   stale(){
     return this.app.state.copy!==this.s.copy||this.app.state.revision!==this.s.revision||
       this.live!==this.player.last||this.player.playing||this.app.review.active;
@@ -264,7 +281,9 @@ export class Trial{
     try{
       const invalid=$('input[type="number"]:invalid',this.desk);
       if(invalid)throw Error('请输入有效数值（'+invalid.getAttribute('aria-label')+'）。');
-      const {changes,request,hint}=this.proposal();
+      const plan=this.proposal();
+      this.mirror.prepare(plan);
+      const {changes,request,hint}=plan;
       if(changes.length>128)throw Error('一次最多应用 128 项。请减少选择的材质或对象。');
       if(this.camera.ortho?this.camera.height<=0:this.camera.fov<=0||this.camera.fov>=179)
         throw Error('视角需在 0° 到 179° 之间，正交高度应大于 0。');
@@ -273,14 +292,15 @@ export class Trial{
         this.baseCamera=this.camera;
         this.baseTime=this.timeOffset;
       }
-      this.render(request,this.after);
+      const result=this.render(request,this.after);
+      this.mirror.draw(request,result);
       if(!this.playClock){
         clearTimeout(this.meter);
         this.meter=setTimeout(()=>this.histogram(),110);
       }
       this.notice.classList.remove('error');
       this.notice.textContent=this.notice.title=hint;
-      this.apply.disabled=!changes.length;
+      this.apply.disabled=!changes.length||this.mirror.picking;
       this.apply.textContent=changes.length?'应用 '+changes.length+' 项到草稿':'应用到草稿';
       return changes;
     }catch(error){this.fail(errorLabel(error));}
@@ -303,7 +323,7 @@ export class Trial{
   async commit(){
     this.stopClock();
     const changes=this.draw();
-    if(!changes?.length)return;
+    if(!changes?.length||this.mirror.picking)return;
     this.saving=true;
     this.apply.disabled=true;
     const result=await this.app.op('edit',{changes,label:this.title},this.s.revision,e=>this.fail(errorLabel(e)));

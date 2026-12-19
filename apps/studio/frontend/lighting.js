@@ -164,6 +164,7 @@ class Lighting extends Trial{
     const file=$('[data-key="cookie"],[data-key="map"],[data-key="ibl"]',this.panel);
     if(file)file.insertAdjacentHTML('afterend','<div class="lighting-map"></div>');
     if(tab==='probe')this.panel.insertAdjacentHTML('beforeend','<p class="hint" id="probeExtent"></p>');
+    this.mirror.mount(tab==='ibl');
     this.panel.scrollTop=0;
     this.refresh();
   }

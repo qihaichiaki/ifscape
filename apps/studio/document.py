@@ -59,6 +59,9 @@ ENVIRONMENT = {
     "iblIntensity": 1,
     "iblRotation": 0,
     "iblBackground": 0,
+    "mirrorPoint": [0, 0, 0],
+    "mirrorNormal": [0, 1, 0],
+    "mirrorScale": 0,
 }
 OCEAN = {
     "deep": "#0d526b",

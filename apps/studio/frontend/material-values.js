@@ -6,7 +6,7 @@ import {same} from './trial.js';
 export const maps=['albedo','normal','orm','emissionMap'];
 export const neutral={
   color:'#ffffff',emission:[0,0,0],metallic:-1,roughness:-1,occlusion:-1,normalScale:-1,
-  transmission:0,sway:0,pin:false,uvScale:[1,1],uvOffset:[0,0],scroll:[0,0],
+  transmission:0,mirror:0,sway:0,pin:false,uvScale:[1,1],uvOffset:[0,0],scroll:[0,0],
   albedo:'',normal:'',orm:'',emissionMap:''
 };
 

@@ -131,6 +131,95 @@ def observe(page):
     require(initial["performance"]["drawCalls"] == restored["performance"]["drawCalls"], "Wrong draw count")
 
 
+def mirrors(page, run, game, reports):
+    import math
+
+    def aim(x, y):
+        rect = page.locator("#lightFrame").bounding_box()
+        page.mouse.click(rect["x"] + rect["width"] * x / 1280, rect["y"] + rect["height"] * y / 720)
+
+    def pick():
+        page.locator(".plane-editor summary").click()
+        page.locator("#planePick").click()
+        page.wait_for_selector('#planePick[aria-pressed="true"]')
+
+    def vector(key):
+        return page.eval_on_selector_all(f'[data-plane="{key}"]', "(all)=>all.map(v=>v.valueAsNumber)")
+
+    def surface(name):
+        command(page, run, "select", {"id": name})
+        press(page, "materials")
+        pick()
+
+    def cancel():
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#modal", state="hidden")
+
+    def target():
+        page.wait_for_selector("#trialPlane")
+        page.wait_for_selector("#lightApply:enabled")
+        require("640 × 360" in page.locator("#planeHint").inner_text(), "Wrong reflection dimensions")
+        return page.locator("#lightAfter").evaluate("el=>el.toDataURL()")
+
+    source = game.path / game.game["scene"]
+    original = source.read_bytes()
+    surface("orb2")
+    aim(640, 370)
+    page.wait_for_selector(".lighting-notice.error")
+    require(vector("mirrorScale") == [0, 0], "Curved surface accepted")
+    cancel()
+    surface("floor")
+    aim(640, 380)
+    page.wait_for_selector(".lighting-notice.error")
+    require(vector("mirrorScale") == [0, 0], "Occluded floor accepted")
+    aim(640, 662)
+    target()
+    require(abs(vector("mirrorPoint")[1]) < 0.0005, "Picked floor center instead of visible face")
+    require(vector("mirrorNormal") == [0, 1, 0], "Wrong floor normal")
+    page.locator('[data-mat="roughness"]').fill("0.09")
+    page.locator('[data-mat="metallic"]').fill("0.85")
+    reflected = target()
+    shot(page, reports / "floor.png")
+    page.locator("#planeFlip").click()
+    page.wait_for_selector("#planeStatus.error")
+    require(page.locator("#lightAfter").evaluate("el=>el.toDataURL()") != reflected, "Backface still reflects")
+    page.locator("#planeFlip").click()
+    page.locator("#planeGrid").click()
+    page.locator("#lightSplit").click()
+    page.wait_for_selector("#lightApply:enabled")
+    shot(page, reports / "reflection.png")
+    page.locator("#lightApply").click()
+    page.wait_for_selector("#modal", state="hidden")
+    draft = inspect(run)
+    require(len(draft["changes"]) == 3, draft["changes"])
+    require(run.op("lighting")["runtime"]["reflectionDraws"] > 0, "No mirror draws reported")
+    require(page.locator("#gamePixels").evaluate("el=>el.toDataURL()") == reflected, "Applied mirror differs")
+    save(page, run)
+    result = read_object(source)
+    require(result["entities"][0]["mesh"]["materials"]["*"]["mirror"] == 0.9, "Wrong slot")
+    require(result["environment"]["mirrorScale"] == 0.5 and "mirrorNormal" not in result["environment"], "Sparse edit")
+    command(page, run, "undo")
+    save(page, run)
+    require(source.read_bytes() == original, "Undo did not restore the shared plane and its material")
+
+    command(page, run, "edit", {"path": "/entities/wall/rotation", "value": [0, 17, 0]})
+    press(page, "lighting")
+    page.locator('[data-light-tab="ibl"]').click()
+    pick()
+    aim(305, 145)
+    target()
+    angle = math.radians(17)
+    nx, nz = math.sin(angle), math.cos(angle)
+    n, p = vector("mirrorNormal"), vector("mirrorPoint")
+    require(math.dist(n, [nx, 0, nz]) < 0.002, n)
+    require(abs(nx * p[0] + nz * (p[2] + 1.7) - 0.1) < 0.002, p)
+    page.locator("#planeReset").click()
+    page.wait_for_selector("#lightApply:disabled")
+    cancel()
+    command(page, run, "undo")
+    require(not inspect(run)["dirty"], "Cancel left an edit behind")
+
+
 def exercise(page, run, game, reports):
     from interval import mark
 
@@ -277,6 +366,7 @@ def main():
     with server(game.path, home, build_dir=build, use_build=True) as run, browser() as web:
         page, errors = page_for(web, run)
         try:
+            mirrors(page, run, game, args.reports)
             observe(page)
             exercise(page, run, game, args.reports)
         except Exception:

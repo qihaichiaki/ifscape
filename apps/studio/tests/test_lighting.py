@@ -91,6 +91,32 @@ class Lighting(unittest.TestCase):
         self.save()
         self.assertEqual(self.source.read_bytes(), self.raw)
 
+    def test_shared_mirror_and_material_are_one_edit(self):
+        self.op("compose", add=[{"source": "@cube", "id": "wall", "position": [0, 1, 0]}])
+        prefix = "/entities/wall/mesh/materials/*"
+        settings = {"mirrorNormal": [0, 0, 1], "mirrorPoint": [0, 1, 0.5], "mirrorScale": 0.75}
+        changes = [{"path": "/environment/" + key, "value": value} for key, value in settings.items()]
+        self.op("edit", changes=[*changes, {"path": prefix, "value": {"mirror": 0.9}}])
+        self.assertEqual(self.op("lighting")["environment"]["mirrorScale"], 0.75)
+        self.save()
+        saved = read_object(self.source)
+        self.assertEqual(saved["environment"], settings)
+        self.assertEqual(saved["entities"][-1]["mesh"]["materials"], {"*": {"mirror": 0.9}})
+        for path, value in [
+            ("/environment/mirrorNormal", [0, 0, 0]),
+            ("/environment/mirrorPoint", [0, 1]),
+            ("/environment/mirrorScale", 1.01),
+            (prefix, {"mirror": -0.1}),
+        ]:
+            with self.subTest(path=path), self.assertRaises(Problem):
+                self.op("edit", path=path, value=value)
+        self.assertFalse(self.session.doc.diff())
+        self.op("undo")
+        self.assertEqual(self.op("lighting")["environment"]["mirrorNormal"], [0, 1, 0])
+        self.op("undo")
+        self.save()
+        self.assertEqual(self.source.read_bytes(), self.raw)
+
     def test_reject_invalid_and_unmounted_lighting(self):
         for key, value in [
             ("probe/map", "../house/assets/窗.ibl"),

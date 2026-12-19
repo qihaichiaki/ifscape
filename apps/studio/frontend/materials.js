@@ -128,13 +128,7 @@ class Materials extends Trial{
   pickAt(e){
     const m=this.model;
     try{
-      const rect=this.frame.getBoundingClientRect(),u=(e.clientX-rect.left)/rect.width,v=(e.clientY-rect.top)/rect.height;
-      const before=this.frame.classList.contains('compare')&&u<+$('#lightWipe input').value/100;
-      const request=before?this.baseRequest():this.proposal().request;
-      const game=this.s.document.files['game.json'];
-      const result=this.player.api.control({...request,point:[u*game.width,v*game.height]});
-      if(!result.ok)throw Error(result.errors?.join(' ')||'无法选取材质。');
-      const hit=result.pick;
+      const hit=this.pickSamples(e)();
       if(hit.id!==this.id||!hit.surface||!m.choose(hit.surface)){
         this.notice.textContent=this.notice.title='请单击主对象 '+this.id+' 上的可见表面。';
         return;
@@ -155,7 +149,8 @@ class Materials extends Trial{
         <i style="--tone:${v.color}"></i>${name}</button>`).join('')+'</div>'+
         color('color','染色')+scalar('alpha','不透明度')+'<h3>高光与透光</h3>'+
         weight('roughness','粗糙度')+weight('metallic','金属度')+scalar('transmission','透光度')+
-        '<p class="hint">染色与模型底色相乘。点击粗糙度或金属度标签，可恢复自动取值。薄片背光时透光效果更明显。</p>';
+        scalar('mirror','倒影比例')+
+        '<p class="hint">点击粗糙度或金属度标签恢复自动取值。倒影比例控制实时反射对环境镜面反射的替代程度。</p>';
     }else if(tab==='glow'){
       html='<h3>附加自发光</h3>'+color('hue','发光色')+scalar('power','亮度',15,.05)+
         vector('emission','线性强度','RGB')+
@@ -177,6 +172,7 @@ class Materials extends Trial{
         '<p class="hint">用画面下方的播放键或滑杆查看变化。试调时间只影响外观，游戏进度保持暂停。</p>';
     }
     this.panel.innerHTML=html+'<p id="matHint" class="hint"></p>';
+    this.mirror.mount(tab==='surface');
     this.panel.scrollTop=0;
     this.refresh();
   }
@@ -296,7 +292,7 @@ class Materials extends Trial{
   }
   proposal(){
     const m=this.model,{changes,previews}=m.proposal();
-    const scope=previews.length?previews.length+' 个对象 · '+changes.length+' 处覆盖。':'只改场景实例，保留原模型。';
+    const scope=previews.length?previews.length+' 个对象 · '+changes.length+' 处覆盖。':'保留原模型。';
     let hint=scope+'应用后从开局重新运行，可整体撤销。';
     if(this.flash){
       // Visual locator only. Never add the highlight to the edit list.

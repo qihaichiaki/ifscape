@@ -236,7 +236,7 @@ Json Runtime::observe(const Json& request) {
             if (stats.contains("stage")) {
                 const auto& stage = stats.at("stage");
                 for (const char* key : {"probeVolumes", "localLights", "lightOverflow", "spotShadows", "projectors",
-                                        "projectorOverflow", "volumeLights", "volumeOverflow"})
+                                        "projectorOverflow", "volumeLights", "volumeOverflow", "reflectionDraws"})
                     if (stage.contains(key))
                         result["lighting"][key] = stage.at(key);
             }
