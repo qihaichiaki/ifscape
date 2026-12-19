@@ -15,7 +15,7 @@ from fontTools.ttLib import TTFont
 
 def subset_logo(source):
     if sha256(source.read_bytes()).hexdigest() != '6d2546bb189c732a8ca29af9e22457b152387d158aa459e4ac2ce1e51788b7fb':
-        raise ValueError('Expected the source MaShanZheng-Regular.ttf revision named in README.md')
+        raise ValueError("MaShanZheng-Regular.ttf does not match the source hash in licenses/README.md")
     font = TTFont(source,recalcTimestamp=False)
     opts = subset.Options()
     opts.name_IDs = ['*']

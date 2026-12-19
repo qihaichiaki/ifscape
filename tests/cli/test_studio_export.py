@@ -68,7 +68,16 @@ class StudioComponentTests(unittest.TestCase):
         with patch.object(build, "ROOT", engine), patch.object(build, "BASE", engine / "apps/studio"):
             self.assertEqual(build.assemble()["sha256"], delivery[export.STUDIO + ".zip"])
 
-    def test_workbench_extracts_runtime_and_user_guides(self):
+    def test_workbench_startup_guide_matches_sdk_mode(self):
+        from apps.hub.package import startup_guide
+
+        for standalone, mode in ((False, "本机共享"), (True, "工作包自带")):
+            with self.subTest(standalone=standalone):
+                guide = startup_guide(self.commit, standalone=standalone)
+                for term in (self.commit[:7], mode, "Ifscape.exe", "Ifscape.Cli.exe"):
+                    self.assertIn(term, guide)
+
+    def test_workbench_extracts_runtime_and_licenses(self):
         from apps.hub.package import extract_engine
         from toolchain.workspace.installation import core_files, _studio_files
 
@@ -83,20 +92,18 @@ class StudioComponentTests(unittest.TestCase):
             "toolchain/paths.py",
             "templates/basic3d/game.json",
             "tests/fixtures/media/ui/sound.png",
-            "scripts/showcase/PLAYTEST.md",
-            "scripts/showcase/PLAY.md",
+            "scripts/showcase/launcher.cpp",
             "licenses/glm.txt",
-            "docs/manual/workspace.md",
-            "docs/reference/cli.md",
+            "licenses/README.md",
         }
         exclude = {
             "examples/prototype/game.json",
             "README.md",
+            "VISION.md",
+            "AGENTS.md",
             "apps/hub/Launcher.cs",
-            "apps/hub/README.md",
             "apps/hub/branding/icon.py",
-            "docs/development/release.md",
-            "docs/design/vision.md",
+            "apps/hub/branding/banner.svg",
             "scripts/export.py",
             "games/mine/game.json",
             ".local/tools/old.py",

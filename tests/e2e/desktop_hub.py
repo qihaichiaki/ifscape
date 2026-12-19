@@ -1,4 +1,4 @@
-"""Verify the installed Hub on a private Windows desktop. See docs/development/release.md.
+"""Verify the installed Hub on a private Windows desktop.
 
 Run via tests/support/isolated_desktop.py. Gallery reads the actual scope; create
 requires disposable settings/build paths. Play uses a copy of the scope with

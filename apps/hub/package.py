@@ -43,8 +43,7 @@ def releases(source, studio):
 
 
 def extract_engine(source, studio, engine):
-    # Only ship the runtime, creation tools and user guides. The Hub is compiled
-    # separately and CMake needs just its icon when building a Windows game.
+    # The Hub is compiled separately. CMake only needs its icon to build a Windows game.
     trees = (
         "engine/",
         "templates/",
@@ -53,14 +52,16 @@ def extract_engine(source, studio, engine):
         "toolchain/",
         "licenses/",
         "apps/cli/",
-        "docs/getting-started/",
-        "docs/manual/",
-        "docs/reference/",
-        "docs/tutorials/",
     )
-    files = {".gitattributes", "CMakeLists.txt", "ifscape.py", "apps/__init__.py", "apps/hub/branding/ifscape.ico",
-             "scripts/requirements.txt", "scripts/showcase/launcher.cpp", "scripts/showcase/PLAY.md",
-             "scripts/showcase/PLAYTEST.md"}
+    files = {
+        ".gitattributes",
+        "CMakeLists.txt",
+        "ifscape.py",
+        "apps/__init__.py",
+        "apps/hub/branding/ifscape.ico",
+        "scripts/requirements.txt",
+        "scripts/showcase/launcher.cpp",
+    }
     with zipfile.ZipFile(source) as archive:
         for entry in archive.infolist():
             name = entry.filename.removeprefix(export.PREFIX + "/")
@@ -114,6 +115,26 @@ def python_packages(wheels):
     return modules, versions
 
 
+def startup_guide(revision: str, *, standalone: bool) -> str:
+    sdk = "工作包自带" if standalone else "本机共享"
+    return rf"""# 若境中心 · Ifscape Hub
+
+Windows 工作包 v{VERSION} · {revision[:7]} · Web SDK {SDK_VERSION}（{sdk}）
+
+请保留 `Engine` 和 `Runtime` 目录，把工作包放在可写位置。
+准备好 Windows x64、.NET Framework、CMake、Ninja 和支持 WebGL 2 的桌面浏览器。
+构建 Windows 游戏还需 Visual Studio C++ 桌面开发工具和 Windows SDK。
+
+1. 双击 **Ifscape.exe**，在「开发环境」中点「校验安装」。
+2. 点「新建工程」，选择 2D、3D 或「示例工程」。填写名称并确认位置，点「创建并打开工作台」。首次编译可能需要几分钟。
+3. 在浏览器里的 Studio 按 **F5** 运行，点击游戏画面开始操作。按 **F8** 暂停并标记，按 **Shift + F5** 停止。
+
+按 **Ctrl + O** 选择已有工程的 `game.json`，只打开可信工程。更多操作见若境中心的「三分钟上手」。
+在工作包目录打开 PowerShell，运行 `.\Ifscape.Cli.exe --help` 查看命令，运行 `.\Ifscape.Cli.exe paths --json` 核对资料位置。
+升级前请备份工程、存档、设置和反馈。
+"""
+
+
 def build(source, studio, dest, workspace_config=None, *, standalone=False):
     require(sysconfig.get_platform() == "win-amd64" and sys.implementation.name == "cpython"
             and sys.version_info[:2] == (3, 14) and not sysconfig.get_config_var("Py_GIL_DISABLED"),
@@ -142,8 +163,15 @@ def build(source, studio, dest, workspace_config=None, *, standalone=False):
     sdk = web_sdk.source()
     require(not dest.resolve().is_relative_to(sdk), "Choose a workbench outside the shared SDK")
     sdk_parts = ("LICENSE", ".emscripten", "upstream", "node", "python")
-    desktop_parts = ("build.ps1", "README.md", "App.cs", "Launcher.cs", "HubViews.cs", "Launcher.xaml",
-                     "branding/ifscape.ico")
+    desktop_parts = (
+        "build.ps1",
+        "package.py",
+        "App.cs",
+        "Launcher.cs",
+        "HubViews.cs",
+        "Launcher.xaml",
+        "branding/ifscape.ico",
+    )
     # The executable and its instructions must match the commit advertised
     # by the pair. A local edit after export is not part of that commit.
     with zipfile.ZipFile(source) as archive:
@@ -179,9 +207,7 @@ def build(source, studio, dest, workspace_config=None, *, standalone=False):
             copy_tree(sdk / name, tools / SDK.name / name, skip)
         sdk = tools / SDK.name
     web_sdk.bind(dest, sdk, standalone=standalone)
-    title, body = (HERE / "README.md").read_text(encoding="utf-8").split("\n", 1)
-    (dest / "README.md").write_text(f"{title}\n\n本机工作包 v{VERSION} · {revision[:7]}\n{body}",
-                                   encoding="utf-8", newline="\n")
+    (dest / "README.md").write_text(startup_guide(revision, standalone=standalone), encoding="utf-8", newline="\n")
     if workspace_config is not None:
         own = dest / "userdata/hub/workspace.json"
         write_json(own, {"root": str(rules.root), "exclude": list(map(str, rules.exclude)),

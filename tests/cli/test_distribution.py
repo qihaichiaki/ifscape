@@ -87,6 +87,7 @@ class DistributionTests(unittest.TestCase):
             for name in (
                 "ifscape.py",
                 "AGENTS.md",
+                "licenses/README.md",
                 "CMakeLists.txt",
                 "engine/CMakeLists.txt",
                 "engine/Player.cmake",
@@ -94,8 +95,6 @@ class DistributionTests(unittest.TestCase):
                 "scripts/Studio.cmd",
                 "scripts/Play-Web.cmd",
                 "scripts/devkit.py",
-                "docs/development/devkit.md",
-                "docs/development/release.md",
                 "templates/2d/game.json",
                 "templates/3d/game.json",
                 "templates/platformer/game.json",
@@ -105,8 +104,15 @@ class DistributionTests(unittest.TestCase):
             )
         }
         export.check_source({"files": files})
-        for name in ("CMakeLists.txt", "engine/CMakeLists.txt", "engine/Player.cmake",
-                     "scripts/Studio.cmd", "scripts/Play-Web.cmd"):
+        for name in (
+            "AGENTS.md",
+            "licenses/README.md",
+            "CMakeLists.txt",
+            "engine/CMakeLists.txt",
+            "engine/Player.cmake",
+            "scripts/Studio.cmd",
+            "scripts/Play-Web.cmd",
+        ):
             with self.subTest(missing=name), self.assertRaisesRegex(ValueError, "Incomplete source export"):
                 export.check_source({"files": files - {export.PREFIX + "/" + name}})
         for local in (
@@ -155,7 +161,9 @@ class DistributionTests(unittest.TestCase):
         with zipfile.ZipFile(ordinary["archive"]) as z:
             self.assertNotIn("PLAYTEST.md", z.namelist())
         with zipfile.ZipFile(developer["archive"]) as z:
-            self.assertEqual(z.read("PLAYTEST.md"), (ROOT / "scripts/showcase/PLAYTEST.md").read_bytes())
+            instructions = z.read("PLAYTEST.md").decode("utf-8")
+            for term in ("F8", ".iffeedback.json", "保存反馈并继续", "打开反馈包"):
+                self.assertIn(term, instructions)
 
     def test_release_rejects_wrong_profiles_and_changed_program(self):
         original = self.release()

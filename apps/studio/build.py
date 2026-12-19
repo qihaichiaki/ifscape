@@ -32,7 +32,7 @@ def sources():
     scripts = list(BASE.glob("*.py")) + list((BASE / "tests").glob("*.py"))
     frontend = BASE / "frontend"
     check(sorted(p.name for p in frontend.iterdir()) == sorted(lock["entries"]), "Update frontend.lock.json")
-    for file in [*scripts, BASE / "README.md", BASE / "frontend.lock.json", *(frontend / k for k in lock["entries"])]:
+    for file in [*scripts, BASE / "frontend.lock.json", *(frontend / k for k in lock["entries"])]:
         check(file.is_file() and not linked(file) and file.resolve().is_relative_to(BASE), f"Unexpected {file}")
         data = file.read_text(encoding="utf-8")
         if file.suffix == ".py":

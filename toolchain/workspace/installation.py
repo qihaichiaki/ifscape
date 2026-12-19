@@ -42,15 +42,23 @@ def core_files():
         "toolchain/workspace": ("installation", "inventory", "locations", "recent", "storage", "workspace"),
     }
     return (
-        "Ifscape.exe", "Ifscape.Cli.exe", "README.md",
-        "Runtime/python.exe", "Runtime/python314.dll",
-        web_sdk.BINDING, "Engine/toolchain/build/emsdk-python.cmd",
-        "Engine/Studio.json", "Engine/ifscape.py",
+        "Ifscape.exe",
+        "Ifscape.Cli.exe",
+        "README.md",
+        "Runtime/python.exe",
+        "Runtime/python314.dll",
+        web_sdk.BINDING,
+        "Engine/toolchain/build/emsdk-python.cmd",
+        "Engine/Studio.json",
+        "Engine/ifscape.py",
         *(f"Engine/{name}" for name in CMAKE_FILES),
-        "Engine/apps/hub/branding/ifscape.ico", "Engine/scripts/showcase/PLAYTEST.md",
+        "Engine/apps/hub/branding/ifscape.ico",
         *(f"Engine/{folder}/{name}.py" for folder, names in modules.items() for name in ("__init__", *names)),
-        *(f"Engine/templates/{template}/{asset}" for template in ("basic2d", "basic3d")
-          for asset in ("game.json", "assets/scripts/main.lua", "scenes/main.json", "tests/initial.json")),
+        *(
+            f"Engine/templates/{template}/{asset}"
+            for template in ("basic2d", "basic3d")
+            for asset in ("game.json", "assets/scripts/main.lua", "scenes/main.json", "tests/initial.json")
+        ),
         *(f"Engine/templates/{template}/game.json" for template in ("2d", "3d", "lua", "platformer")),
     )
 

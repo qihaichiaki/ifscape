@@ -49,14 +49,16 @@ class LayoutTests(unittest.TestCase):
                     )
 
     def test_local_links(self):
-        # Only versioned files count. A local report can conceal a broken link.
+        # Include pending moves in the checkout, but never use ignored local reports.
         files = self.tracked()
+        files.update(Path(p) for p in git("ls-files", "--others", "--exclude-standard", "-z").split("\0") if p)
+        files.difference_update(Path(p) for p in git("ls-files", "--deleted", "-z").split("\0") if p)
         entries = files | {folder for p in files for folder in p.parents}
         for doc in sorted(files):
             if doc.suffix.lower() != ".md" or doc.parts[0] == "third_party":
                 continue
             body = (ROOT / doc).read_text(encoding="utf-8")
-            for match in re.finditer(r"\]\(([^)\n]+)\)", body):
+            for match in re.finditer(r"""(?:\]\(|(?:href|src)=["'])([^)"'\n]+)[)"']""", body):
                 url = urlsplit(match[1].strip("<>"))
                 if url.scheme or url.netloc or not url.path:
                     continue
@@ -75,16 +77,8 @@ class LayoutTests(unittest.TestCase):
             reports=ROOT,
             jobs=1,
             kit=ROOT,
-            review=ROOT,
-            previous=ROOT,
-            studio_previous=ROOT,
-            old=ROOT,
-            iteration=ROOT,
-            seconds=1200,
-            interval=60,
-            desktop=False,
         )
-        for step, args in commands(options, "0" * 40).items():
+        for step, args in commands(options).items():
             with self.subTest(step=step):
                 for arg in args:
                     if isinstance(arg, Path) and arg.is_relative_to(options.work):

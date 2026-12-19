@@ -5,7 +5,7 @@
 
 The desktop isolates windows only. Use disposable player copies and an isolated
 IFSCAPE_HOME as usual. Use only tests that address their own windows and
-require no desktop capture. See docs/development/testing.md for the screenshot boundary.
+require no desktop capture.
 """
 from __future__ import annotations
 

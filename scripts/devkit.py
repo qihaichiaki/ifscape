@@ -101,7 +101,7 @@ def compatible():
 
 
 def notices():
-    files = [ROOT / "docs/development/devkit.md", *sorted((ROOT / "licenses").glob("*"))]
+    files = sorted((ROOT / "licenses").glob("*"))
     return {item.relative_to(ROOT).as_posix(): item for item in files if item.is_file()}
 
 
@@ -111,7 +111,10 @@ def pack(archive, local=None):
     for name, expected in files.items():
         source = local / name if local else cache_path(name)
         if not source.is_file() or digest(source) != expected:
-            raise RuntimeError(f"Missing or changed {name}. See docs/development/devkit.md to prepare the original files.")
+            raise RuntimeError(
+                f"Missing or changed {name}. Run 'python scripts/devkit.py prepare .local/dependencies/DevKit.zip' "
+                "with a new archive path."
+            )
     protect_generated(archive)
     archive.parent.mkdir(parents=True, exist_ok=True)
     with zipfile.ZipFile(archive, "x", compression=zipfile.ZIP_STORED) as z:

@@ -89,14 +89,13 @@ def check_inputs(args):
     from toolchain.sessions.web import browser_path
 
     web_sdk.source()
-    needed = [args.kit, ROOT / "apps/studio/build.py",
-              ROOT / "tests/fixtures/media/README.md"]
+    needed = [args.kit, ROOT / "apps/studio/build.py", ROOT / "licenses/README.md"]
     needed.extend(ROOT / "templates" / name / "game.json" for name in ("basic2d", "basic3d", "2d", "3d", "lua", "platformer"))
     for step in commands(args).values():
         needed.extend(ROOT / part for part in step if isinstance(part, str) and part.endswith(".py"))
     missing = [str(path) for path in dict.fromkeys(needed) if not path.is_file() or path.resolve() != path]
-    require(not missing, "Missing or redirected current inputs: " + ", ".join(missing)
-            + ". See docs/development/devkit.md to prepare and install today's dependencies.")
+    hint = "" if args.kit.exists() else f'. To create the DevKit, run python scripts/devkit.py prepare "{args.kit}"'
+    require(not missing, "Missing or redirected current inputs: " + ", ".join(missing) + hint)
     devkit.compatible()
     python_packages(devkit.LOCK)
     browser_path()

@@ -125,7 +125,20 @@ def package(project: Project, platform: str, binary: Path, dest: Path, *, dev=Fa
             text += "\n" + play.read_text(encoding="utf-8").strip() + "\n"
         if dev:
             text += "\n按 F8 留言，使用方法见 PLAYTEST.md。此版本的游戏存档只保留在本局内存。\n"
-            shutil.copyfile(ROOT / "scripts/showcase/PLAYTEST.md", tree / "PLAYTEST.md")
+            location = (
+                "在 userdata/feedback 中查找反馈。关联引擎时可用 paths get feedback 查询位置。"
+                if platform == "windows"
+                else "请检查浏览器的下载记录。"
+            )
+            (tree / "PLAYTEST.md").write_text(
+                f"# {title} · 反馈与复验\n\n"
+                "1. 在想调整的时刻按 F8，选中对象或画出标记，写下你的想法。\n"
+                f"2. 点「保存反馈并继续」。{location}\n"
+                "3. 将 .iffeedback.json 文件交给开发者。分享前请检查其中的画面、操作和游戏状态。\n"
+                "4. 收到修改版后，按 F8 选择「打开反馈包」，对照原画面并继续试玩。\n",
+                encoding="utf-8",
+                newline="\n",
+            )
         (tree / "README.md").write_text(text, encoding="utf-8", newline="\n")
         for name in ("NOTICE.txt", "LICENSE", "LICENSE.txt", "LICENSE.md"):
             source = project.path / name

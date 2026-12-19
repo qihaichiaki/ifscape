@@ -285,6 +285,7 @@ AREAS = {
     "engine/shaders/": "platform2d_render",
     "tests/fixtures/platform2d/": "cli.replay_preview trace_coverage paced_replay platform2d_render regions",
     "tests/fixtures/media/": "cli.art cli.compare tutorial",
+    "tests/fixtures/workshop/": "tutorial",
     "tests/fixtures/motion/": "cli.replay_preview preview audio_changes replay.motion",
     "tests/fixtures/runtime/": "runtime_edges",
     "tests/integration/project_parity.py": "cli.paired_reports replay.motion",
@@ -316,12 +317,10 @@ AREAS = {
     "templates/basic3d/": "navigation shortcuts",
     "examples/": "cli.projects",
     "examples/vale/": "cli.vale_route",
-    "docs/": "integration.layout",
-    "docs/reference/cpp.md": "tutorial",
-    "docs/tutorials/assets.md": "tutorial",
-    "docs/development/testing.md": "e2e.release_batch",
     "README.md": "integration.layout",
-    "CHANGELOG.md": "integration.layout",
+    "VISION.md": "integration.layout",
+    "AGENTS.md": "integration.layout",
+    "licenses/": "integration.layout cli.distribution cli.devkit",
 }
 
 

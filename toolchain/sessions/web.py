@@ -102,7 +102,7 @@ def replay(folder: Path, script: dict, width: int, height: int, timeout: int) ->
     try:
         from playwright.sync_api import Error, sync_playwright
     except ImportError as exc:
-        raise Problem("missing_playwright", "Web automation needs Playwright. See docs/reference/cli.md.") from exc
+        raise Problem("missing_playwright", "Web automation requires the Playwright Python package.") from exc
     diagnostics = []
     errors = []
     try:

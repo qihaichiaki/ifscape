@@ -1,11 +1,9 @@
-"""Build the literal examples in docs/reference/cpp.md and docs/tutorials/assets.md as an external project."""
+"""Build an external 3D project with generated art and replay it on Windows and Web."""
+
 from __future__ import annotations
 
 import argparse
-import hashlib
-import json
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -19,23 +17,17 @@ from toolchain.projects.project import read_object, write_json, scratch_dir
 from toolchain.build.package import sha256
 from tests.support.cli import cli
 
-
-def sample(document, language):
-    text = (ROOT / "docs" / document).read_text(encoding="utf-8")
-    matches = re.findall(r"^\x60{3}" + language + r"\n(.*?)^\x60{3}$", text, re.MULTILINE | re.DOTALL)
-    require(len(matches) == 1, f"Expected one {language} example in {document}")
-    return matches[0]
+WORKSHOP = ROOT / "tests/fixtures/workshop"
 
 
 def author(path):
     cli("new", path, "--id", "workshop", "--template", "3d", "--title", "钟摆工坊")
-    code = sample("reference/cpp.md", "cpp")
-    creator = sample("tutorials/assets.md", "python")
-    (path / "src/game.cpp").write_text(code, encoding="utf-8")
-    (path / "art").mkdir(exist_ok=True)
+    scene = "scenes/workshop.json"
+    for name in ("src/game.cpp", "art/bell.py", scene):
+        (path / name).parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(WORKSHOP / name, path / name)
     script = path / "art/bell.py"
-    script.write_text(creator, encoding="utf-8")
-    subprocess.run([sys.executable, str(script)], cwd=ROOT, check=True, timeout=40)
+    subprocess.run([sys.executable, "-B", str(script)], cwd=ROOT, check=True, timeout=40)
     info = cli("asset", "model", path / "assets/models/bell.glb")
     require(info["joints"] == [2] and "sway" in info["animations"] and info["materials"] == 3, info)
     tower = cli("asset", "unpack", ROOT / "tests/fixtures/media/models/tower_maple.glb", "--out", path / "assets/maple")
@@ -43,12 +35,11 @@ def author(path):
     atlas = cli("asset", "atlas", icons / "sound.png", icons / "muted.png", "--columns", "2",
                 "--fps", "0", "--out", path / "assets/ui/sound.png")
     require(atlas["sprite"]["frames"] == 2 and tower["triangles"] > 0, "Asset import failed")
-    scene = "scenes/workshop.json"
-    write_json(path / scene, json.loads(sample("tutorials/assets.md", "json")))
     write_json(path / "game.json", {**read_object(path / "game.json"), "scene": scene})
     test = next((path / "tests").glob("*.json"))
-    program = json.loads(sample("reference/cpp.md", "json"))
-    program["steps"] += [
+    steps = [
+        {"op": "tap", "key": "SPACE"},
+        {"op": "assert", "path": "/state/count", "eq": 1},
         {"op": "capture", "name": "counted"},
         {"op": "assert", "path": "/resources/gpu/stage/skinnedRigs", "eq": 1},
         {"op": "mouse", "x": 640, "y": 634, "button": "LEFT", "down": True},
@@ -58,14 +49,19 @@ def author(path):
         {"op": "assert", "path": "/state/count", "eq": 2},
         {"op": "capture", "name": "clicked"},
     ]
-    write_json(test, program)
+    write_json(test, {"steps": steps})
     valid = cli("validate", path)
-    def digest(data):
-        return hashlib.sha256(data.encode("utf-8")).hexdigest()
-    return test, {"codeSHA256": digest(code), "generatorSHA256": digest(creator),
-                  "scene": scene, "assets": valid["assets"], "joints": info["joints"],
-                  "animations": info["animations"], "triangles": info["triangles"],
-                  "modelSHA256": sha256(path / "assets/models/bell.glb"), "atlas": atlas["sprite"]}
+    return test, {
+        "codeSHA256": sha256(path / "src/game.cpp"),
+        "generatorSHA256": sha256(script),
+        "scene": scene,
+        "assets": valid["assets"],
+        "joints": info["joints"],
+        "animations": info["animations"],
+        "triangles": info["triangles"],
+        "modelSHA256": sha256(path / "assets/models/bell.glb"),
+        "atlas": atlas["sprite"],
+    }
 
 
 def main():
@@ -76,12 +72,12 @@ def main():
     report = args.reports.resolve()
     report.mkdir(parents=True, exist_ok=True)
     result = {"version": VERSION, "startedUtc": now(), "players": {}}
-    with tempfile.TemporaryDirectory(prefix="manual-", dir=scratch_dir()) as work:
+    with tempfile.TemporaryDirectory(prefix="workshop-", dir=scratch_dir()) as work:
         temp = Path(work)
         project = temp / "工坊 示例"
         test, result["authoring"] = author(project)
         for platform in ("windows", "web"):
-            print("Compiling the manual example for", platform, flush=True)
+            print("Compiling the workshop project for", platform, flush=True)
             output = temp / platform
             replay = cli("inspect", project, "-p", platform, "--script", test, "--select", "/state/count",
                          "--build-dir", temp / ("build-" + platform), "--jobs", args.jobs,
@@ -106,7 +102,7 @@ def main():
         }
     result.update(ok=True, finishedUtc=now())
     write_json(report / "summary.json", result)
-    print("Verified tutorial source, art, input, rendering, state parity and cleanup.")
+    print("Verified workshop source, art, input, rendering, state parity and cleanup.")
 
 
 if __name__ == "__main__":

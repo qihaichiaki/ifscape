@@ -48,7 +48,7 @@ def formatter(name):
         binary = vs / "VC/Tools/Llvm/x64/bin/clang-format.exe"
         if binary.is_file():
             return binary
-    raise ValueError(f"Missing {name}. See docs/development/style.md")
+    raise ValueError(f"Missing {name}. Install it and make it available on PATH.")
 
 
 def patch_ranges(name, *target):

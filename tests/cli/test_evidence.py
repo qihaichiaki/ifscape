@@ -16,6 +16,25 @@ from toolchain.projects.project import ROOT, VERSION, read_object, scratch_dir, 
 
 REVISION = "a" * 40
 DEVELOPMENT = export.PREFIX + "-Playtest"
+SOURCE_FILES = (
+    "ifscape.py",
+    "AGENTS.md",
+    "README.md",
+    "VISION.md",
+    "licenses/README.md",
+    "CMakeLists.txt",
+    "engine/CMakeLists.txt",
+    "engine/Player.cmake",
+    "engine/include/ifscape/ifscape.hpp",
+    "scripts/Studio.cmd",
+    "scripts/Play-Web.cmd",
+    "scripts/devkit.py",
+    "templates/2d/game.json",
+    "templates/3d/game.json",
+    "templates/platformer/game.json",
+    "tests/fixtures/motion/game.json",
+    "tests/e2e/release_batch.py",
+)
 
 
 class EvidenceTests(unittest.TestCase):
@@ -50,10 +69,14 @@ class EvidenceTests(unittest.TestCase):
         return export.archive_info(path)
 
     def fake_git(self, command, *args):
-        tracked = ["ifscape.py", "AGENTS.md", "CMakeLists.txt", "engine/CMakeLists.txt", "engine/Player.cmake",
-                   "engine/include/ifscape/ifscape.hpp", "scripts/Studio.cmd", "scripts/Play-Web.cmd",
-                   "scripts/devkit.py", "docs/development/devkit.md", "docs/development/release.md", "reports/v0.1.1/legacy",
-                   "reports/v0.2.0/local", "reviews/test", "feedback/personal", "secret.iffeedback.json"]
+        tracked = [
+            *SOURCE_FILES,
+            "reports/v0.1.1/legacy",
+            "reports/v0.2.0/local",
+            "reviews/test",
+            "feedback/personal",
+            "secret.iffeedback.json",
+        ]
         if command == "rev-parse":
             return REVISION
         if command == "status":
@@ -191,7 +214,7 @@ class EvidenceTests(unittest.TestCase):
                 work.mkdir()
                 export.export(self.args, work, self.dest, studio=False)
             source = read_object(self.dest / (export.SOURCE + ".manifest.json"))
-            self.assertEqual(len(source["files"]), 11)
+            self.assertEqual(set(source["files"]), {export.PREFIX + "/" + path for path in SOURCE_FILES})
             archive = self.dest / (export.REVIEW + ".zip")
             with zipfile.ZipFile(archive) as z:
                 self.assertEqual(z.read(export.REVIEW + "/summary.md"), b"[Comparison](dev.png)\r\n")
@@ -331,9 +354,13 @@ class EvidenceTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Private"):
             evidence.report_files(self.reports)
 
-    def test_only_documentation_can_follow_a_build(self):
-        with patch.object(export, "git", side_effect=["", "docs/development/testing.md\0docs/architecture/overview.md\0README.md\0"]):
-            export.check_revision("old", "new")
-        with patch.object(export, "git", side_effect=["", "engine/src/runtime/runtime.cpp\0"]):
-            with self.assertRaisesRegex(ValueError, "Source changed"):
-                export.check_revision("old", "new")
+    def test_source_archive_includes_root_guides_and_licenses(self):
+        with patch.object(export, "git", side_effect=self.fake_git):
+            source = export.source_archive(self.root, REVISION)
+        self.assertEqual(set(source["files"]), {export.PREFIX + "/" + path for path in SOURCE_FILES})
+
+    def test_export_requires_clean_revision_even_for_documentation(self):
+        for result in ([REVISION, "b" * 40], [REVISION, REVISION, " M VISION.md"]):
+            with self.subTest(result=result), patch.object(export, "git", side_effect=result):
+                with self.assertRaisesRegex(ValueError, "clean committed source"):
+                    export.export(self.args, self.root, self.dest)

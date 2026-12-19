@@ -21,6 +21,12 @@
 
 NotoSansSC.ttf 原始文件的 SHA-256 为 `a3041811a78c361b1de50f953c805e0244951c21c5bd412f7232ef0d899af0da`。MaShanZheng-Regular.ttf 原始文件的 SHA-256 为 `6d2546bb189c732a8ca29af9e22457b152387d158aa459e4ac2ce1e51788b7fb`。生成脚本和字体子集的来源位于游戏的 art 目录。模型、角色、场景插图、图标、音乐和音效来自本项目的程序化创作。
 
+## 若境原创素材与测试样本
+
+若境的示例游戏与模板中的原创素材供本地体验，其他用途由项目所有者授权。《汐光游记》的静态标题使用重命名字形子集 `TidekeeperDisplay.ttf`。原字体版权归 The Ma Shan Zheng Project Authors（2018）所有，子集保留 [SIL OFL 1.1 声明](MaShanZheng.txt)。
+
+`tests/fixtures/media` 的模型和图标取自《风铃谷》和《汐光游记》（提交 `d799c43`）。`tests/fixtures/motion` 的两段短音取自《云笺驿站》。这些样本保留原有权利，未另行授予分发许可。
+
 ## 工具链
 
 Web 包用 [Emscripten 4.0.16](https://github.com/emscripten-core/emscripten/tree/4.0.16) 构建。保留 [Emscripten](Emscripten.txt)、[emsdk](emsdk.txt)、[musl](musl.txt) 与 LLVM 项目中 [libc++](libcxx.txt)、[libc++abi](libcxxabi.txt)、[libunwind](libunwind.txt)、[compiler-rt](compiler-rt.txt)、[libc](llvm-libc.txt) 的声明。SDK 版本和 Windows 下载校验值固定在 scripts/bootstrap.py。

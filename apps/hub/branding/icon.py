@@ -90,7 +90,7 @@ def assets():
         header = source.partition(">")[0] + ">"
         yield HERE / f"ifscape-{suffix}.svg", f"{header}\n  {body}\n</svg>\n".encode()
 
-    banner = ROOT / "docs/assets/ifscape.svg"
+    banner = HERE / "banner.svg"
     yield banner, sync_mark(banner, r'(<g [^>]*id="ifscape-mark"[^>]*>).*?(</g>)', mark).encode()
 
     favicon = "data:image/svg+xml," + quote(icon, safe="/:=,")
