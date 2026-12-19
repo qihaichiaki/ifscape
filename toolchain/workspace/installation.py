@@ -46,6 +46,7 @@ def core_files():
             "panorama",
             "route",
             "surface",
+            "texture",
         ),
         "toolchain/build": ("build", "font_atlas", "identity", "package", "toolchain", "web_sdk"),
         "toolchain/inspection": (

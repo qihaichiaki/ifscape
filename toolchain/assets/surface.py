@@ -55,6 +55,37 @@ def catmull_rom(points, divisions=6):
 class SurfaceMesh(Mesh):
     """Smooth patches coexist with Mesh's hard-edged boxes and polygons."""
 
+    def box_uv(self, material, span=1., *, offset=(0., 0.)):
+        """Map one finished slot using metric, axis-aligned planar projections.
+
+        Split vertices only where adjacent triangles select different faces.
+        The original surface normals, colors and bone indices are retained.
+        """
+        source = self.parts[material]
+        extent = np.broadcast_to(np.asarray(span, dtype=float), (2,))
+        shift = np.broadcast_to(np.asarray(offset, dtype=float), (2,))
+        if np.any(extent <= 0) or not (np.isfinite(extent) & np.isfinite(shift)).all():
+            raise ValueError("Expected positive UV span and finite offset")
+        points = np.asarray(source.position, dtype=float)
+        faces = np.asarray(source.indices).reshape(-1, 3)
+        a, b, c = points[faces.T]
+        normal = np.cross(b - a, c - a)
+        axes = np.argmax(abs(normal), axis=1)
+        negative = normal[np.arange(len(faces)), axes] < 0
+        code = axes * 2 + negative
+        indices, inverse = np.unique(faces * 6 + code[:, None], return_inverse=True)
+        vertices, sides = np.divmod(indices, 6)
+        x, y, z = points[vertices].T
+        uv = np.column_stack((
+            np.choose(sides, (-z, z, x, -x, x, -x)),
+            np.choose(sides, (-y, -y, z, z, -y, -y)),
+        ))
+        remapped = Part(indices=inverse.ravel().tolist(), uvs=(uv / extent + shift).tolist())
+        for name in ("position", "color", "normal", "joints"):
+            data = getattr(source, name)
+            setattr(remapped, name, [data[i] for i in vertices])
+        self.parts[material] = remapped
+
     def face(self, points, color, **kwargs):
         part = self.parts.get(self.mat)
         if part and part.uvs and kwargs.get("uv") is None:

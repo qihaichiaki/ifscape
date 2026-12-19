@@ -1,5 +1,6 @@
 """Round trips on project assets; all output stays in per-test directories."""
 from pathlib import Path
+from io import BytesIO
 import json
 import sys
 import tempfile
@@ -11,7 +12,63 @@ from toolchain.projects.project import ROOT, Problem, Project, build, read_objec
 sys.path.insert(0, str(TOOLS / "python"))
 from PIL import Image
 import numpy as np
-from toolchain.assets import Mesh, Rig, BinaryScene, SurfaceMesh, catmull_rom, curve_frames, Route
+from toolchain.assets import Mesh, Rig, BinaryScene, SurfaceMesh, catmull_rom, curve_frames, Route, Tile
+from toolchain.assets.texture import blend, smooth
+
+
+class TextureTests(unittest.TestCase):
+    def test_box_uv(self):
+        m = SurfaceMesh("block")
+        m.joint = 3
+        m.indexed([(0,0,0), (2,0,0), (0,2,0), (0,0,2)], [(0,1,2),(0,3,1)], "ffffff")
+        m.box_uv("clay", 2, offset=(.25,.5))
+        part = m.parts["clay"]
+        self.assertEqual(len(part.position), 6)
+        self.assertEqual(part.joints, [3]*6)
+        uv = np.asarray(part.uvs)[part.indices]
+        np.testing.assert_allclose(uv, [[.25,.5],[1.25,.5],[.25,-.5],[.25,.5],[.25,1.5],[1.25,.5]])
+        with self.assertRaises(ValueError):
+            m.box_uv("clay", 0)
+
+    def test_seam_and_seed(self):
+        tile = Tile((64, 48), span=(1., 2.), seed=17)
+        a = tile.noise((5, 9), 15, octaves=4)
+        b = tile.noise((5, 9), 15, octaves=4, offset=(1., -1.))
+        np.testing.assert_allclose(a, b, atol=3.e-6)
+        self.assertGreater(np.abs(a - tile.noise((5, 9), 16, octaves=4)).mean(), .1)
+        first, edge, tone = tile.cells((3, 7), 13)
+        self.assertTrue((edge >= 0).all() and (first >= 0).all() and tone.std() > .15)
+        for left, right in zip((first, edge, tone), tile.cells((3, 7), 13, offset=(-2., 3.))):
+            np.testing.assert_allclose(left, right, atol=4.e-6)
+
+    def test_physical_slopes(self):
+        tile = Tile((128, 256), span=(1., 4.))
+        n = 2 * tile.normal(.1 * tile.u - .2 * tile.v) - 1
+        direction = np.array([-.1, .05, 1.])
+        np.testing.assert_allclose(n[30, 80], direction / np.linalg.norm(direction), atol=2.e-6)
+        np.testing.assert_allclose(np.linalg.norm(n, axis=-1), 1., atol=2.e-6)
+        self.assertGreater(n[40, 0, 0], 0)
+
+    def test_layers(self):
+        tile = Tile(64)
+        bump = tile.noise(6, 2)
+        colors = blend("ff7020", "40cdfe", smooth(-.3, .4, bump))
+        maps = tile.material(colors, height=bump * .01, roughness=.6, metallic=.3, occlusion=.9)
+        data = np.asarray(Image.open(BytesIO(maps["orm"])))
+        np.testing.assert_allclose(data[0, 0], [230, 153, 76], atol=1)
+        m = SurfaceMesh("sign")
+        m.mat = "blue"
+        m.face([(0, 0, 0), (1, 0, 0), (1, 1, 0)], "ffffff", uv=[(0, 0), (1, 0), (1, 1)])
+        doc = BinaryScene(m, materials={"blue": maps}).doc
+        self.assertEqual(len(doc["images"]), 3)
+        self.assertEqual(doc["materials"][0]["pbrMetallicRoughness"]["metallicFactor"], 1.)
+        for invalid in (0, 4097, (4, 0), -1):
+            with self.assertRaises(ValueError):
+                Tile(invalid)
+        with self.assertRaises(ValueError):
+            tile.noise(33, octaves=12)
+        with self.assertRaises(ValueError):
+            tile.material("ffee99", height=float("nan"))
 
 
 class ImportTests(unittest.TestCase):

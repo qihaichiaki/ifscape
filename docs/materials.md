@@ -1,0 +1,34 @@
+# 从一块石头做一组材质
+
+`toolchain.assets` 提供可组合的 Python 几何、材质和动画接口。以下独立脚本在若境源码根目录或工作包的 Engine 目录运行。准备 Python、NumPy 和 Pillow 后执行。输出是带贴图的标准 GLB，可导入美术工具，也能直接放入游戏的 `assets/`。
+
+```python
+from pathlib import Path
+from toolchain.assets import BinaryScene, SurfaceMesh, Tile
+from toolchain.assets.texture import blend, smooth
+
+t = Tile(512, span=2, seed=92)
+warp = t.noise(6, 1, octaves=5)
+stone = t.noise((5, 9), 2, octaves=5, offset=(warp * .12, 0))
+vein = smooth(.05, .005, abs(stone + .18))
+color = blend("284d50", "799388", .46 + stone * .5)
+copper = blend(color, "dc9a51", vein)
+surface = t.material(copper, height=.0016 * warp - .001 * vein,
+                     roughness=.43 + .11 * warp - .17 * vein, metallic=vein)
+m = SurfaceMesh("Lintel")
+m.mat = "slate"
+m.box((0, .3, 0), (4, .6, .45), "ffffff")
+m.box_uv("slate", 2)
+asset = BinaryScene(m, materials={"slate": surface})
+with Path("lintel.glb").open("xb") as output:
+    output.write(asset.bytes())
+```
+
+## 空间和通道
+
+- `Tile((宽, 高), span=(水平米数, 垂直米数))` 提供以像素中心为采样点的 `u`、`v`。左上为原点，V 向下。单值表示正方形。示例将两米映射到一次重复，物理高度采用米，换分辨率后凹凸强度基本不变。
+- `noise` 是周期值噪声，范围 −1 至 1。第一个参数为初始格数，第二个为随机流编号。相同种子和流编号允许不同脚本复现同一层。每个八度将格数加倍，`gain` 控制振幅。用周期场扭曲坐标可保留接缝连续性。
+- `distance, edge, tone = t.cells((8, 4), 3, jitter=.3)` 提供最近点距离、次近与最近距离之差、同一区块共享的随机色阶。用小于阈值的 `edge` 绘制石缝。距离单位为该轴的格宽，第二项只近似描述缝宽。
+- `material` 返回 `texture`、`orm` 和可选的 `normal` PNG 字节，配套因子为 1。颜色为 0 至 1 的 sRGB，ORM 三个线性通道依次存放遮蔽、粗糙度和金属度。高度图的中心差分跨边界循环，切线空间法线的绿色通道沿 +V。计算阶段是浮点数，输出量化到每通道 8 位。单边上限 4096，制作阶段的多层数组占用远大于图片大小，宜先用 256 或 512 调试。
+- `box_uv` 在构造完一个材质槽后调用，会覆盖该槽的旧 UV。三角形按面法线最大分量决定投影轴。投影边界拆点并保留法线、色彩和关节。适合硬表面，弧面连续的花纹宜由 `SurfaceMesh.grid` 或 `indexed` 自己铺设 UV。白色顶点保留贴图色彩，可按局部遮蔽渐暗顶点。
+- 同一材质跨多个模型复用时，把字节分别输出为游戏中的 PNG，并用 `mesh.materials` 按名字绑定 `albedo`、`normal`、`orm`。使用 `mesh.materials["*"]` 可设置其余槽。材质内留出高光和暗部，参照[室内布光](lighting.md)从同一角度检查材质在不同灯光下的反射。

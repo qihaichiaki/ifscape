@@ -1,11 +1,14 @@
 """Compose geometry, materials, skinning and animation without requiring a DCC application."""
 from .mesh import Mesh
 
-__all__ = ["Mesh", "Rig", "BinaryScene", "SurfaceMesh", "catmull_rom", "curve_frames", "Route"]
+__all__ = ["Mesh", "Rig", "BinaryScene", "SurfaceMesh", "catmull_rom", "curve_frames", "Route", "Tile"]
 
 
 def __getattr__(name):
     # Parsing an existing game and using the CLI must work without NumPy.
+    if name == "Tile":
+        from .texture import Tile
+        return Tile
     if name == "Route":
         from .route import Route
         return Route
