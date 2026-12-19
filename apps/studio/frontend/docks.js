@@ -171,7 +171,7 @@ export class Docks {
     const doc=win.document;
     doc.documentElement.lang=document.documentElement.lang;
     doc.title=titles[name]+' · '+this.app.state.title;
-    for(const file of ['app.css','stage.css']){
+    for(const file of ['app.css','stage.css','catalog.css']){
       const style=doc.createElement('link');style.rel='stylesheet';style.href=new URL(file,location.href).href;
       doc.head.appendChild(style);
     }

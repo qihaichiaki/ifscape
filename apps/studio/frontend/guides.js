@@ -192,6 +192,7 @@ export class Guides {
     if(v.frustum)this.boundary(player.last['camera'+s.dimension]);
     if(v.colliders)this.colliders(entities,hidden);
     if(v.axes&&canvas.clientWidth>290)this.axes();
+    if(scene.placement.active){scene.placement.guide(this);return;}
     if(!this.lens.flat)this.lights(entities,hidden,id);
     const group=s.selectedIds.length>1?bounds(scene,entities,s.selectedIds,scene.preview):null;
     if(group){

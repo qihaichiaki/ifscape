@@ -85,6 +85,18 @@ def split(path):
     return [p.replace("~1", "/").replace("~0", "~") for p in path[1:].split("/")]
 
 
+def entity_path(key):
+    return "/entities/" + key.replace("~", "~0").replace("/", "~1")
+
+
+def stage3d(scene, entities):
+    # A scene under construction may only have a camera or a prefab.
+    # Purely scripted and unqualified empty scenes retain the 2D default.
+    return any(k in scene for k in ("camera3d", "ocean", "gravity3d")) or any(
+        "mesh" in e or "light" in e or "body3d" in e for e in (*entities.values(), *scene.get("prefabs", {}).values())
+    )
+
+
 def valid_value(value, original):
     if isinstance(original, bool):
         return isinstance(value, bool)
@@ -114,6 +126,37 @@ class Action:
     before: dict
     after: dict
     actor: str
+    selection: tuple[list[str], list[str]] | None = None
+
+
+@dataclass(frozen=True)
+class Addition:
+    row: dict
+    # A saved removal undone just before a restart must not silently put
+    # the restored row at the end of the file on journal recovery.
+    before_id: str | None = None
+
+
+class SceneCheck(Check):
+    """Validate a mounted path once per draft, even if 1,000 rows share it.
+
+    Keep no state across edits. Failures are reported at every bad reference
+    and the independent whole-project check still runs at save time.
+    """
+
+    def __init__(self, project):
+        super().__init__(project)
+        self.references = set()
+
+    def reference(self, path, name, prefix="assets/"):
+        if not isinstance(name, str):
+            return super().reference(path, name, prefix)
+        key = prefix, name
+        if key not in self.references:
+            count = len(self.issues)
+            super().reference(path, name, prefix)
+            if len(self.issues) == count:
+                self.references.add(key)
 
 
 class Document:
@@ -141,12 +184,19 @@ class Document:
         self.hashes = {name: sha(data) for name, data in self.raw.items()}
         self.baseline = fingerprint(self.hashes)
         self.check(self.source)
-        # No structural edits. All versions share the same stable ID-to-row map.
-        self.indices = {e["id"]: i for i, e in enumerate(self.source[self.scene]["entities"])}
+        # Histories reference immutable initial rows by ID. A newly introduced
+        # ID keeps its creation defaults even across deletions, saves and undo.
+        self.source_rows = self.index(self.source)
+        self.origins = dict(self.source_rows)
+        self.initial_ids = tuple(self.source_rows)
+        self.three = stage3d(self.source[self.scene], self.expanded(self.source[self.scene]))
         self.replace({})
 
+    def index(self, docs):
+        return {obj["id"]: obj for obj in docs[self.scene]["entities"]}
+
     def check(self, docs):
-        check = Check(self.project)
+        check = SceneCheck(self.project)
         check.file = self.scene
         check.scene(docs[self.scene])
         require(not check.issues, "场景校验未通过。", "invalid_scene", issues=check.issues[:8])
@@ -165,7 +215,7 @@ class Document:
         for entity in objects.values():
             if "light" in entity:
                 entity["light"] = {**LIGHT, **entity["light"]}
-        three = "ocean" in scene or any("mesh" in e or "light" in e for e in objects.values())
+        three = self.three
         return {
             **view,
             "entities": objects,
@@ -174,15 +224,15 @@ class Document:
             **({"ocean": {**OCEAN, **scene["ocean"]}} if "ocean" in scene else {}),
         }
 
-    def target(self, path, docs, *, write=False):
+    def target(self, path, docs, rows, *, write=False):
         """Pointers use entity IDs, never array positions. Expand for reading, write to the instance."""
         fields = split(path)
         category = fields[0]
         scene = docs[self.scene]
         if category == "entities" and len(fields) in (3, 4, 5):
             key, name = fields[1], fields[-1]
-            require(key in self.indices, "该对象由运行时生成，无法写回场景。", "generated_entity", id=key)
-            obj = scene["entities"][self.indices[key]]
+            require(key in rows, "该对象由运行时生成，无法写回场景。", "generated_entity", id=key)
+            obj = rows[key]
             prefab = scene.get("prefabs", {}).get(obj.get("prefab"), {})
             if len(fields) == 3 and name in DEFAULTS:
                 return obj, name, obj.get(name, prefab.get(name, DEFAULTS[name])), self.scene
@@ -225,9 +275,8 @@ class Document:
             return obj, fields[1], obj[fields[1]], self.scene
         raise Problem("read_only", "脚本状态、动态对象和生成资源只读。请修改来源。", path=path)
 
-    def material(self, scene, fields, slots, value):
+    def material(self, scene, obj, fields, slots, value):
         """Keep inherited settings inherited. Null masks only apply to prefab instances."""
-        obj = scene["entities"][self.indices[fields[1]]]
         name = fields[-1]
         prefab = scene.get("prefabs", {}).get(obj.get("prefab"), {})
         inherited = prefab.get("mesh", {}).get("materials", {}).get(name)
@@ -251,16 +300,40 @@ class Document:
             if not obj["mesh"]:
                 obj.pop("mesh")
 
-    def materialize(self, overrides):
+    def materialize(self, patch):
         docs = deepcopy(self.first)
-        for path, value in {**self.persisted, **overrides}.items():
-            if value == self.target(path, self.first)[2]:
-                continue
-            obj, key, original, _ = self.target(path, docs, write=True)
-            check_value(path, value, original)
+        rows = self.index(docs)
+        leaves = []
+        insertions = {}
+        # Construct the complete row set before touching a single field. A
+        # prefab instance stays a sparse instance, including any null masks.
+        for path, value in patch.items():
             fields = split(path)
+            if len(fields) == 2 and fields[0] == "entities":
+                key = fields[1]
+                if value is None:
+                    rows.pop(key)
+                else:
+                    rows[key] = deepcopy(value.row)
+                    if value.before_id is not None:
+                        insertions.setdefault(value.before_id, []).append(key)
+            else:
+                leaves.append((path, fields, value))
+        if insertions:
+            ordered = {}
+            for key in self.initial_ids:
+                for new in insertions.get(key, ()):
+                    ordered[new] = rows.pop(new)
+                if key in rows:
+                    ordered[key] = rows.pop(key)
+            rows = {**ordered, **rows}
+        scene = docs[self.scene]
+        scene["entities"] = list(rows.values())
+        for path, fields, value in leaves:
+            obj, key, original, _ = self.target(path, docs, rows, write=True)
+            check_value(path, value, original)
             if material_slot(fields):
-                self.material(docs[self.scene], fields, obj, value)
+                self.material(scene, rows[fields[1]], fields, obj, value)
                 continue
             if key == "scale" and path.startswith("/entities/"):
                 require(all(abs(v) >= 1e-6 for v in value), "缩放不能为零。", path=path)
@@ -268,23 +341,112 @@ class Document:
         self.check(docs)
         return docs
 
-    def replace(self, changes):
-        docs = self.materialize(changes)
-        self.overrides = changes
+    def differences(self, patch, docs, rows):
+        """One whole row per addition/removal. Keep leaf diffs for existing IDs."""
+        missing = object()
+        result = []
+        anchors = None
+        added = {}
+        for path in {**patch, **self.persisted}:
+            if patch.get(path, missing) == self.persisted.get(path, missing):
+                continue
+            fields = split(path)
+            if fields[0] == "entities":
+                key = fields[1]
+                if len(fields) == 2:
+                    if anchors is None:
+                        before, _ = writeback.insertions(self.source_rows, rows)
+                        anchors = {new: anchor for anchor, keys in before.items() for new in keys}
+                    row = {
+                        "path": path,
+                        "file": self.scene,
+                        "before": self.source_rows.get(key),
+                        "value": rows.get(key),
+                    }
+                    if key in anchors:
+                        row["beforeId"] = anchors[key]
+                    if key in rows:
+                        added[key] = row
+                    else:
+                        result.append(row)
+                    continue
+                if key not in rows or key not in self.source_rows:
+                    continue
+            _, _, old, file = self.target(path, self.source, self.source_rows)
+            value = self.target(path, docs, rows)[2]
+            result.append({"path": path, "file": file, "before": old, "value": value})
+        return [added[key] for key in rows if key in added] + result if added else result
+
+    def replace(self, patch):
+        docs = self.materialize(patch)
+        rows = self.index(docs)
+        current = self.fields(docs)
+        content = fingerprint(docs)
+        changes = self.differences(patch, docs, rows)
+        for key in rows.keys() - self.origins.keys():
+            self.origins[key] = patch[entity_path(key)].row
+        self.patch = patch
+        self.rows = rows
+        self.changes = changes
+        self.overrides = {r["path"]: r["value"] for r in changes}
         self.docs = docs
-        self.current = self.fields(docs)
-        self.content = fingerprint(docs)
+        self.current = current
+        self.content = content
+
+    def composed(self, additions, removals):
+        """Accept validated placement rows or removals. Never replace a row in place."""
+        after = dict(self.patch)
+        for key in removals:
+            require(key in self.rows, "只能移除已有的场景对象。", "unknown_entity", id=key)
+            root = entity_path(key)
+            after = {k: v for k, v in after.items() if not k.startswith(root + "/")}
+            if root in after:
+                del after[root]  # Unmake an addition from this session.
+            else:
+                after[root] = None
+        for row in additions:
+            key = row.get("id")
+            require(isinstance(key, str) and key, "场景对象缺少 ID。")
+            root = entity_path(key)
+            require(key not in self.origins and root not in after, "此 ID 已在使用。", "duplicate_id", id=key)
+            after[root] = Addition(deepcopy(row))
+        return after
 
     def edit(self, args, actor, *, recovery=False):
         rows = args.get("changes", [args])
         require(isinstance(rows, list) and rows and (recovery or len(rows) <= 128), "一次操作需要 1 到 128 个改动。")
-        after = dict(self.overrides)
+        after = dict(self.patch)
         for change in rows:
             require(isinstance(change, dict), "无效修改。")
             path = change.get("path")
-            _, _, old, _ = self.target(path, self.source)
+            fields = split(path)
+            if recovery and len(fields) == 2 and fields[0] == "entities":
+                # The workspace journal stores whole newly-created rows. This
+                # format is never accepted as an arbitrary public field edit.
+                key, row = fields[1], change.get("value")
+                require(
+                    path == entity_path(key)
+                    and "value" in change
+                    and path not in after
+                    and change.get("before") == self.source_rows.get(key)
+                    and (
+                        (row is None and key in self.source_rows)
+                        or (isinstance(row, dict) and key not in self.origins and row.get("id") == key)
+                    ),
+                    "恢复记录与当前场景不一致。",
+                )
+                anchor = change.get("beforeId")
+                require(anchor is None or isinstance(anchor, str) and anchor in self.source_rows, "恢复位置无效。")
+                after[path] = None if row is None else Addition(deepcopy(row), anchor)
+                continue
+            if fields[0] == "entities" and len(fields) >= 2:
+                require(fields[1] in self.rows, "该对象不在场景草稿中。", "generated_entity", id=fields[1])
+            _, _, old, _ = self.target(path, self.first, self.origins)
             if change.get("restore") is True:
-                after.pop(path, None)
+                if path in self.persisted:
+                    after[path] = self.persisted[path]
+                else:
+                    after.pop(path, None)
                 continue
             require("value" in change, "缺少新值。", path=path)
             value = change["value"]
@@ -292,7 +454,6 @@ class Document:
             space = change.get("space", args.get("space", "local"))
             require(space in ("world", "local"), "坐标系无效。")
             if space == "world":
-                fields = split(path)
                 require(len(fields) == 3 and fields[0] == "entities" and fields[2] in ("position", "rotation", "scale"),
                         "只有变换支持世界坐标。")
                 entities = self.fields(self.materialize(after))["entities"]
@@ -301,13 +462,12 @@ class Document:
                 after.pop(path, None)
             else:
                 after[path] = deepcopy(value)
-        label = args.get("label", rows[0]["path"])
-        self.record(after, label, actor)
+        self.record(after, args.get("label", rows[0]["path"]), actor)
 
     def record(self, after, label, actor):
         require(isinstance(label, str) and len(label) <= 256, "修改名称过长。")
-        if after != self.overrides:
-            before = self.overrides
+        if after != self.patch:
+            before = self.patch
             self.replace(after)
             self.undo.append(Action(label, before, after, actor))
             del self.undo[:-128]
@@ -318,13 +478,10 @@ class Document:
         require(bool(actions), "没有可撤销或重做的修改。", "empty_history")
         self.replace(actions[-1].before if reverse else actions[-1].after)
         other.append(actions.pop())
+        return other[-1]
 
     def diff(self):
-        result = []
-        for path, value in self.overrides.items():
-            _, _, old, file = self.target(path, self.source)
-            result.append({"path": path, "file": file, "before": old, "value": value})
-        return result
+        return self.changes
 
     def preview(self):
         return {name: writeback.patched(raw, self.first[name], self.docs[name])
@@ -333,32 +490,37 @@ class Document:
     def save(self, stamp, actor, studio_folder):
         after = self.preview()
         identity, receipt = writeback.commit(self, stamp, after, actor, studio_folder)
-        # Rebase undo and redo onto the new disk revision. Going back across
-        # a save restores inherited values as inherited, without flattening.
-        def rebase(data):
-            result = {}
-            for path in data.keys() | self.overrides.keys():
-                old = self.target(path, self.source)[2]
-                value = data.get(path, old)
-                if value != self.overrides.get(path, old):
-                    result[path] = value
-            return result
-
-        for action in (*self.undo, *self.redo):
-            action.before, action.after = rebase(action.before), rebase(action.after)
-        self.persisted.update(self.overrides)
+        # Histories stay relative to the initial bytes. Only move the saved
+        # cursor so undo can restore original ordering, masks and formatting.
+        self.persisted = self.patch
         self.saved_changes = receipt["changes"]
         self.raw = after
         self.hashes = {k: sha(b) for k, b in after.items()}
         self.source = self.docs
+        self.source_rows = self.rows
         self.baseline = fingerprint(self.hashes)
-        self.replace({})
+        self.changes = []
+        self.overrides = {}
         return identity, receipt
 
     def packet(self):
         source = self.fields(self.source)
-        return {"source": source, "values": self.current,
-                "world": world_fields(self.current["entities"]), "originalWorld": world_fields(source["entities"]),
-                "files": self.docs, "hashes": self.hashes, "content": self.content, "changes": self.diff(),
-                "history": [{"label": a.label, "actor": a.actor} for a in self.undo],
-                "redo": len(self.redo), "saved": self.saved_changes}
+        new = self.rows.keys() - self.source_rows.keys()
+        created = {}
+        if new:
+            scene = {**self.source[self.scene], "entities": [self.origins[key] for key in new]}
+            created = self.fields({**self.source, self.scene: scene})["entities"]
+        return {
+            "source": source,
+            "created": created,
+            "values": self.current,
+            "world": world_fields(self.current["entities"]),
+            "originalWorld": world_fields({**source["entities"], **created}),
+            "files": self.docs,
+            "hashes": self.hashes,
+            "content": self.content,
+            "changes": self.diff(),
+            "history": [{"label": a.label, "actor": a.actor} for a in self.undo],
+            "redo": len(self.redo),
+            "saved": self.saved_changes,
+        }

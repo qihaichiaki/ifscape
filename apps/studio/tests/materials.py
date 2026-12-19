@@ -306,6 +306,30 @@ def materials(page, run, game, reports):
     require(source.read_bytes() == original, "Preview modified source")
 
 
+def broken_reference(page, run, out):
+    """The startup script depends on a socket of 'main'. Deletion must stay recoverable."""
+    before = inspect(run)
+    command(page, run, "select", {"id": "main"})
+    page.keyboard.press("Delete")
+    page.wait_for_selector(".remove-list")
+    page.locator('[data-action="confirmRemove"]').click()
+    page.wait_for_selector("#mountWarning")
+    page.wait_for_timeout(360)
+    draft = run.state()
+    require("main" in draft["previewError"] and draft["runtimeContent"] != draft["content"], draft["previewError"])
+    reply = run.op("save", {"stamp": draft["stamp"], "content": draft["content"]}, code=1)
+    require(reply["error"]["code"] == "preview_failed", reply)
+    page.reload(wait_until="domcontentloaded")
+    page.wait_for_selector("#busy[hidden]", state="attached", timeout=45000)
+    page.wait_for_selector("#mountWarning")
+    shot(page, out / "recovered-error.png")
+    page.locator('#mountWarning [data-action="undo"]').click()
+    page.wait_for_selector("#mountWarning", state="hidden")
+    current = inspect(run)
+    require(not current["previewError"] and current["content"] == before["content"], "Cannot undo a rejected deletion")
+    require("main" in current["runtime"]["entities"], "Socket owner disappeared after recovery")
+
+
 def feedback(page, run, out):
     from interval import mark
 
@@ -345,6 +369,7 @@ def main():
         try:
             camera_and_pick(page, run)
             materials(page, run, game, args.reports)
+            broken_reference(page, run, args.reports)
             feedback(page, run, args.reports)
         except Exception:
             shot(page, args.reports / "failure.png")

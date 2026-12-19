@@ -1,6 +1,23 @@
 # Studio 三维布景、取景与试光
 
-在工作包打开 `Studio.cmd`，选择可信工程。源码版可在引擎目录运行 `python ifscape.py studio open examples/vale`。首次体验请使用工程副本。使用本版构建的 Web 开发版才支持批量变换和试光预览。
+在工作包打开 `Studio.cmd`，选择可信工程。源码版可在引擎目录运行 `python ifscape.py studio open examples/vale`。首次体验请使用工程副本。使用本版构建的 Web 开发版才支持布景预览、批量变换和试光。
+
+## 从空场景开始
+
+可用 `basic3d` 模板的副本。也可把现有可信工程的启动场景设为 `{"name":"庭院","camera3d":{},"entities":[]}`，前提是脚本允许空场景。显式的 `camera3d` 能让工作台在没有模型时就显示三维网格。完全没有维度信息的空场景默认沿用二维工作流。
+
+1. 在「资源」中点「＋ 布景」。搜索文件名、路径、预制体名或模型材质名。点「地台」，选「放在原点」。工作台会让地台底面中心落在世界原点。
+2. 从面板拖动方块、球体、已有 glTF 模型或预制体到场景。松开前可看到实物、光影和落点。优先放在可见模型表面，未命中时落到世界 Y = 0。Alt 忽略已有模型，Ctrl 将 X、Z 吸附到 0.25 单位。正视和右视正交镜头平行于地面时，空处使用穿过观察目标的视图平面。
+3. 单击卡片可拖动环绕、滚轮推拉、双击恢复取景。可指定新对象 ID、绕世界 Y 轴的附加角度、等比缩放倍数和抬高量。点「放置到场景」后再单击视口定位。独立窗口中的资源面板也可用这种方式。点光源和聚光灯的卡片用一组参考物展示受光效果。
+4. 放置中滚轮每次转向 15°，Shift 加滚轮调整大小。按住 Shift 逐个点击位置，预览整组实例。后续点击会穿过本组待放置的模型。Backspace 或 Ctrl + Z 收回最近一个点。Enter 提交这一组，普通单击会再放一个并提交，Esc 全部取消。显式 ID 用于第一个，其余自动分配。每组最多 64 个，达到上限时自动提交。
+5. 新对象已经选中。按 F 聚焦，或在检查器调整位置、材质和灯光。Ctrl + D 原位复制。Ctrl + Shift + D 打开阵列，调节新增份数和每份世界坐标步进，核对实景后点「添加到草稿」。可在完整阵列和原观察镜头之间切换。复制保留子层级，被复制的子对象自动指向新父级。
+6. 按 Delete 检查将移除的对象和子对象，确认后从草稿移除。Ctrl + Z、Ctrl + Y 按整组撤销、重做。Ctrl + S 可展开每个增删条目，查看实际写入的场景数据，确认后才改磁盘文件。即使经过保存，也可在本次会话撤销后再次保存。
+
+模型与灯光预览沿用 WebGL 画面，放置前不会运行新增对象的物理、动画逻辑或脚本。缩略图在暂停时为可见项分批生成，自动打开的条目最多 80 项、单个模型文件至多 4 MiB、累计模型文件至多 32 MiB。其余可单击预览。它们与试玩共享媒体缓存，外部贴图和解码后的显存用量另计。模型边界取自所选 glTF 场景的节点与几何包围盒，蒙皮按绑定数据估算。缺失边界时以模型原点定位。
+
+预制体作为独立、可见的根实例放置，保留预制体引用。拖入裸模型只创建网格。碰撞、逻辑和属性可从已有预制体继承，或通过复制现有实例保留。复制与删除不重写脚本和自定义属性中的 ID。原始资源文件和预制体定义不受影响。
+
+若删除了启动脚本依赖的对象，工作台可能显示上一次有效画面。顶部会提示预览失败并暂停保存。查看原因后可直接撤销，再核对开局。重新连接时未保存的草稿仍可恢复。启动通过后，请继续试玩核对只在后续剧情、物理或动态生成中使用的引用。
 
 ## 先找出要改的对象
 
@@ -45,6 +62,35 @@ F8 点选反馈记录实际取样的模型和材质名。细节层级交替时�
 ## 让 Agent 和人检查同一批修改
 
 在 Studio 开启「本机协作」后，`ifscape studio state --session ID --json` 查看修订号与当前选择。`selection` 是主项，`selectedIds` 按加入顺序列出所选项。用 `ifscape studio op --session ID --base N --op select --args "@selection.json" --json` 切换多选。`selection.json` 的内容例如 `{"ids":["cube","ground"]}`。
+
+### 布景计划与草稿
+
+用 `ifscape studio op --session ID --op catalog --json` 取得紧凑的来源目录和模型本地包围盒。可提供 `query`、`offset`、`limit` 筛选和分页。把以下内容存为 `layout.json`。这里的 `position` 是局部原点坐标，直接传给引擎。视口拖放时，工作台会先把底面落点换算为这个坐标。
+
+```json
+{
+  "label": "搭一盏引路灯",
+  "add": [
+    {"source": "@cube", "id": "guide", "position": [2, 1, 0], "scale": [0.18, 2, 0.18]},
+    {"source": "@point", "id": "guide.light", "parent": "guide", "position": [0, 0.65, 0]}
+  ]
+}
+```
+
+```text
+ifscape studio op --session ID --op plan --args "@layout.json" --json
+ifscape studio op --session ID --base N --op compose --args "@layout.json" --json
+```
+
+`plan` 会校验并列出将增加或移除的完整行或 ID，保持草稿不变。把返回的 `revision` 用作第二条命令的 `N`。未指定 ID 时工作台会分配可用名称，最终以 `created` 为准。已有 ID 和本会话曾用 ID 会保留。一次只做一种操作，包含子对象最多 64 项。
+
+- `add` 接受目录中的 `source`，如 `@cube`、`@sphere`、`@floor`、`@point`、`@spot`、`assets/trees/pine.glb`、`prefab:灯笼`。可选提供 `id`、`parent`、`position`、`rotation`、`scale`。
+- `{"copy":{"ids":["guide"],"count":3,"step":[2,0,0]}}` 复制三份灯柱和各自的灯。省略步进时原位复制。
+- `{"remove":{"ids":["guide"]}}` 有未选中的子对象时返回 `has_children`。检查返回的子对象后，可显式设置 `"subtree":true` 一起移除。
+
+在线修改后检查 `state`。确认 `previewError` 为空，且 `runtimeContent` 与 `content` 一致，再用 `capture`、`pick` 或 F5 试玩核对。旧版本写入会被拒绝。离线 `studio project 工程 --op transaction` 也可在参数中提供 `"compose":{...}` 与当前 `stamp` 试算，再附上返回的 `content` 和 `"save":true` 明确写回。离线模式只做数据校验，不能验证游戏启动脚本。
+
+### 变换、材质和光照
 
 每次修改使用刚读到的修订号。把操作改成 `--op edit --args "@edits.json"` 可在检查器中预览一批修改。以下为基础三维模板可用的 `edits.json`。
 

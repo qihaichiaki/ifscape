@@ -81,7 +81,7 @@ function ray(lens,p){
   return {origin,dir:unit(sub(lens.unproject(p,2),origin))};
 }
 
-function intersect(lens,p,anchor,normal){
+export function intersect(lens,p,anchor,normal){
   const {origin,dir}=ray(lens,p);
   const k=dot(normal,dir);
   if(Math.abs(k)<.04)return null;

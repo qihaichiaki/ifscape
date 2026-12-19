@@ -8,6 +8,7 @@
 <link rel="stylesheet" href="app.css">
 <link rel="stylesheet" href="stage.css">
 <link rel="stylesheet" href="materials.css">
+<link rel="stylesheet" href="catalog.css">
 <link rel="stylesheet" href="shortcut-panel.css">
 <link rel="stylesheet" href="preview.css">
 <title>若境 · Ifscape Studio</title>
@@ -21,6 +22,10 @@
     <div class="splitter vertical" id="split-left" role="separator" aria-label="左侧面板宽度"></div>
     <section id="viewport">
       <nav id="viewbar"></nav>
+      <div id="mountWarning" role="alert" hidden>
+        <div><strong>草稿预览失败，已暂停保存</strong><span id="mountReason" class="clip"></span></div>
+        <button data-action="mountDetails">查看原因</button><button data-action="undo">撤销</button>
+      </div>
       <div id="views">
         <div class="view" id="scene" tabindex="0" aria-label="场景视口">
           <canvas class="surface" id="scenePixels"></canvas><canvas id="overlay"></canvas>

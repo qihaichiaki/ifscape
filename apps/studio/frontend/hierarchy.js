@@ -62,6 +62,10 @@ export class Hierarchy{
       $('.tree-scopes',this.root).hidden=!three;
       $('.lamp-toggle',this.root).hidden=!three;
       this.list.setAttribute('aria-multiselectable',String(three));
+    }else if(prev.content!==s.content){
+      const old=prev.document.values.entities,keys=Object.keys(all);
+      build=!!this.search.value||keys.length!==Object.keys(old).length||keys.some(key=>!Object.hasOwn(old,key));
+      if(build)for(const key of this.collapsed)if(!Object.hasOwn(all,key))this.collapsed.delete(key);
     }
     const lamp=$('.lamp-toggle',this.root);
     lamp.classList.toggle('on',s.view.lightIcons);
@@ -169,10 +173,13 @@ export class Hierarchy{
       return html+(open?children.map(v=>row(v,indent+1)).join(''):'');
     };
     const rows=(groups.get('')||[]).map(e=>row(e,1)).join('');
+    const empty=!filtering&&!entities.length&&s.dimension==='3d'?
+      '<div class="empty">从资源面板拖入第一个对象<br>'+btn('catalog','plus','打开布景目录','选择资源','stage-link')+'</div>':
+      '<div class="empty">没有匹配的对象</div>';
     this.list.innerHTML=`<button class="root-node ${s.selection?'':'selected'}" data-action="root">
       ${icon(live?'console':'scene',16)}<strong class="clip">${live?'动态对象 · 只读':esc(scene.name)}</strong>
       <i class="changed-dot" ${s.dirty?'':'hidden'}></i><span class="push counter">${entities.length}</span>
-      </button>${rows||'<div class="empty">没有匹配的对象</div>'}`;
+      </button>${rows||empty}`;
     this.rows=new Map($$('[data-node]',this.list).map(item=>[item.dataset.node,item]));
     for(const button of $$('[data-scope]',this.root)){
       const on=button.dataset.scope===this.scope;

@@ -4,6 +4,7 @@ import {add,sub,unit,units,dot,len,mul,dist,pose,world,midpoint,boxCorners,rad,d
         lens,round} from './geometry.js';
 import {roots,bounds,moveBy,align,turn,stretch,edits,slide,planeMove,ringAngle} from './staging.js';
 import {Guides} from './guides.js';
+import {Placement} from './placement.js';
 import {captureKey,formatKey,flightHint} from './shortcuts.js';
 
 const property={move:'position',rotate:'rotation',scale:'scale'};
@@ -19,13 +20,14 @@ export class Scene{
     this.root=$('#scene');
     this.canvas=player.overlay;
     this.guides=new Guides(this);
+    this.placement=new Placement(this);
     this.bind();
   }
   reset(){
     clearTimeout(this.wheelTimer);
     this.clearFlight();
     this.draft=this.preview=this.drag=this.hit=null;
-    this.cancelPlace();
+    this.cancelPlace(false);
     this.keys.clear();
   }
   camera(){
@@ -80,7 +82,9 @@ export class Scene{
   }
   render(force=false){
     if(!this.player.api||!this.player.last||!force&&this.app.state.view.mode==='game')return;
-    const result=this.player.api.control(this.request());
+    const request=this.request(),rows=this.placement.rows;
+    if(rows)request.additions=rows;
+    const result=this.player.api.control(request);
     if(!result.ok)throw Error(result.errors?.join(' ')||'场景绘制失败。');
     this.player.scene.getContext('2d',{alpha:false}).drawImage(this.player.canvas,0,0);
     this.guides.draw();
@@ -130,21 +134,24 @@ export class Scene{
       // Preserve the editor's orientation rather than looking from the old
       // eye towards a distant group (which can put the camera under water).
       // Fit depth as well as width / height, including in portrait games.
-      const {front,right,up}=cameraBasis(cam),aspect=this.canvas.width/this.canvas.height;
       const points=group?boxCorners([group.lo,group.hi]):box?boxCorners(box).map(q=>world(tr,q)):[];
-      const slope=Math.tan(rad(cam.fov)/2);
-      let half=points.length ? .25 : 1.8,distance=half/slope,far=0;
-      for(const point of points){
-        const v=sub(point,p),z=dot(v,front);
-        const lateral=Math.max(Math.abs(dot(v,right))/aspect,Math.abs(dot(v,up)))*1.27;
-        half=Math.max(half,lateral);
-        distance=Math.max(distance,lateral/slope-z,cam.near*2-z);
-        far=Math.max(far,z);
-      }
-      distance=Math.max(cam.near*2,distance);
-      next={...cam,target:p,height:2*half,eye:sub(p,mul(front,distance)),far:Math.max(cam.far,(distance+far)*1.05)};
+      next=this.fitCamera(cam,p,points);
     }
     return next;
+  }
+  fitCamera(cam,p,points){
+    const {front,right,up}=cameraBasis(cam),aspect=this.canvas.width/this.canvas.height;
+    const slope=Math.tan(rad(cam.fov)/2);
+    let half=points.length ? .25 : 1.8,distance=half/slope,far=0;
+    for(const point of points){
+      const v=sub(point,p),z=dot(v,front);
+      const lateral=Math.max(Math.abs(dot(v,right))/aspect,Math.abs(dot(v,up)))*1.27;
+      half=Math.max(half,lateral);
+      distance=Math.max(distance,lateral/slope-z,cam.near*2-z);
+      far=Math.max(far,z);
+    }
+    distance=Math.max(cam.near*2,distance);
+    return {...cam,target:p,height:2*half,eye:sub(p,mul(front,distance)),far:Math.max(cam.far,(distance+far)*1.05)};
   }
   projection(){
     const cam=this.camera();
@@ -201,11 +208,13 @@ export class Scene{
         this.placing={revision:s.revision,ids:s.selectedIds,entries,box};
         this.root.focus({preventScroll:true});
         this.root.classList.add('placing');
+        $('#placeHint').textContent='选择另一件模型的表面放置　·　Esc 取消';
         $('#placeHint').hidden=false;
       }
     }catch(e){this.app.error(e);}
   }
-  cancelPlace(){
+  cancelPlace(repaint=true){
+    this.placement.stop(repaint);
     this.placing=null;
     this.root.classList.remove('placing');
     $('#placeHint').hidden=true;
@@ -246,6 +255,7 @@ export class Scene{
     this.app.selectMany([...ids]);
   }
   wheel(e){
+    if(this.placement.active)return this.placement.wheel(e);
     if(!this.player.api||this.drag||this.placing||this.app.review?.marking)return;
     e.preventDefault();
     const cam=this.camera(),k=Math.exp(-clamp(e.deltaY*(e.deltaMode?20:1),-360,360)*.0018);
@@ -320,6 +330,7 @@ export class Scene{
   }
   begin(e){
     if(!e.isPrimary||this.drag||!this.player.last||this.app.review?.marking||e.target.closest('button'))return;
+    if(this.placement.active)return this.placement.click(e);
     const b=this.app.bindings,button=captureKey(e);
     const plain=b['fly.boost']==='Shift'&&e.shiftKey?button?.replace('Shift+',''):button;
     const hold=b.holdFly&&(button===b.holdFly||plain===b.holdFly);
@@ -406,6 +417,7 @@ export class Scene{
     $('#statusInfo').textContent=names[kind]+'  '+(center?entries.length+' 个根对象':items[0][field].map(num).join('   '));
   }
   move(e){
+    if(this.placement.active)return this.placement.hover(e);
     if(!this.player.last||this.app.review?.marking||this.placing)return;
     const d=this.drag,p=mapPoint(this.canvas,e);
     if(!d){
@@ -446,6 +458,7 @@ export class Scene{
   }
   key(e){
     if(locked(e))return;
+    if(this.placement.active&&this.placement.key(e))return;
     const b=this.app.bindings,code=e.code,up=e.type==='keyup';
     const consume=()=>{e.preventDefault();e.stopPropagation();};
     if(up){

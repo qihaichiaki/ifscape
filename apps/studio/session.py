@@ -12,7 +12,7 @@ from toolchain.workspace import locations
 from toolchain.build.identity import identify, fingerprint, verify_build
 from toolchain.projects.project import Project, Problem, VERSION, build, parse_object, read_object, projects
 from .document import CAMERAS, Document, require, valid_value
-from . import writeback, records, comparison
+from . import writeback, records, comparison, composition
 from .bounds import model_info
 from toolchain.projects.validate import Check
 from toolchain.inspection.replay import validate_replay
@@ -29,6 +29,8 @@ READS = {
     "inspect",
     "describe",
     "materials",
+    "catalog",
+    "plan",
     "feedback.list",
     "feedback.get",
     "shortcuts.get",
@@ -38,10 +40,35 @@ TRANSPORT = ("play", "pause", "step", "stop", "capture", "pick", "replay", "driv
              "preview.limit",
              "interval", "seek", "mark", "event", "choose", "unmark", "feedback.save", "feedback.open", "resume",
              "compare.open", "compare.align", "compare.sound", "compare.close", "compare.takeover", "compare.return")
-OPERATIONS = ("select", "tool", "edit", "undo", "redo", "discard", "layout", "resetLayout",
-              "view", "bookmark", "applyCamera", "save", "transaction", *TRANSPORT,
-              "compare.mount", "feedback.decide", "feedback.import", "feedback.publish", "settings.change", "settings.open",
-              "shortcuts.save", "preview.save", "collaborate", "open", "capture", "close")
+OPERATIONS = (
+    "select",
+    "tool",
+    "edit",
+    "compose",
+    "undo",
+    "redo",
+    "discard",
+    "layout",
+    "resetLayout",
+    "view",
+    "bookmark",
+    "applyCamera",
+    "save",
+    "transaction",
+    *TRANSPORT,
+    "compare.mount",
+    "feedback.decide",
+    "feedback.import",
+    "feedback.publish",
+    "settings.change",
+    "settings.open",
+    "shortcuts.save",
+    "preview.save",
+    "collaborate",
+    "open",
+    "capture",
+    "close",
+)
 SCHEMA = "ifscape.studio/1"
 
 
@@ -182,6 +209,7 @@ class Session:
         self.bookmarks = []
         self.runtime = {}
         self.trace = {}
+        self.failed_preview = None
         self.draft = None
         self.interval = None
         self.candidate = None
@@ -189,14 +217,7 @@ class Session:
         self.selected_ids = []
         self.camera = {}
         self.mode = "scene"
-        self.dimension = (
-            "3d"
-            if (
-                "ocean" in document.current
-                or any("mesh" in e or "light" in e for e in document.current["entities"].values())
-            )
-            else "2d"
-        )
+        self.dimension = "3d" if document.three else "2d"
         self.view = {
             "mode": self.mode,
             "camera": self.camera,
@@ -239,6 +260,7 @@ class Session:
                             **(model_info(item) if suffix in (".glb", ".gltf") else {}),
                         }
                     )
+        self.catalog = composition.catalog(document.docs[document.scene], self.files) if self.dimension == "3d" else {}
         self.recovery = self.folder / "workspaces" / (project.copy_id + ".json")
         if self.args and self.recovery.is_file():
             try:
@@ -246,14 +268,14 @@ class Session:
                 if saved.get("project") == str(project.path) and saved.get("stamp") == self.stamp:
                     self.view = self.checked_view(saved["view"])
                     self.bookmarks = [self.checked_bookmark(b) for b in saved.get("bookmarks", [])[:24]]
-                    ids = saved.get("selectedIds", [saved.get("selection", "")])
-                    self.select({"ids": [key for key in ids if key in self.doc.current["entities"]]})
                     self.tool = saved.get("tool", "move")
                     if saved.get("changes"):
                         self.doc.edit(
                             {"changes": saved["changes"], "label": "恢复上次未保存修改"}, "recovery", recovery=True
                         )
                         self.notice = "已恢复未保存的修改。"
+                    ids = saved.get("selectedIds", [saved.get("selection", "")])
+                    self.select({"ids": [key for key in ids if key in self.doc.current["entities"]]})
                 else:
                     self.notice = "工程内容已变化，上次会话仅供核对。"
             except (Problem, TypeError, KeyError):
@@ -328,6 +350,7 @@ class Session:
             "connected": time.monotonic() - self.last_browser < 5,
             "content": self.doc.content,
             "runtimeContent": r.get("content"),
+            "previewError": self.preview_error,
             "lastSave": self.recent,
             "interval": self.interval,
         }
@@ -339,8 +362,15 @@ class Session:
                 # last measured rate as a live reading during the reconnect grace.
                 metrics = {**metrics, "preview": {**sample, "state": "offline", "fps": None,
                            "intervalMs": None, "stepsPerSecond": None}}
-            result.update(document=self.doc.packet(), layout=self.layout, assets=self.files,
-                          runtime=r, trace=self.trace, metrics=metrics)
+            result.update(
+                document=self.doc.packet(),
+                layout=self.layout,
+                assets=self.files,
+                catalog=[{k: v for k, v in entry.items() if k != "row"} for entry in self.catalog.values()],
+                runtime=r,
+                trace=self.trace,
+                metrics=metrics,
+            )
         return result
 
     def settings(self, result):
@@ -369,6 +399,15 @@ class Session:
                 return self.state(bool(a.get("full")))
             if op == "document":
                 return self.doc.packet()
+            if op == "catalog":
+                return composition.listing(self, a)
+            if op == "plan":
+                plan = composition.plan(self, a)
+                candidate = self.doc.materialize(self.doc.composed(plan["additions"], plan["removals"]))
+                if actor == "ui" and plan["additions"]:
+                    objects = self.doc.fields(candidate)["entities"]
+                    plan["visuals"] = [composition.visual(objects[row["id"]]) for row in plan["additions"]]
+                return plan
             if op == "materials":
                 key = a.get("id", self.selection)
                 require(isinstance(key, str), "请选择模型。")
@@ -386,7 +425,12 @@ class Session:
                     "overrides": mesh.get("materials", {}),
                 }
             if op == "inspect":
-                return {"revision": self.revision, "runtime": self.runtime, "trace": self.trace}
+                return {
+                    "revision": self.revision,
+                    "runtime": self.runtime,
+                    "trace": self.trace,
+                    "previewError": self.preview_error,
+                }
             if op == "feedback.list":
                 return records.listing(self)
             if op == "feedback.get":
@@ -504,10 +548,17 @@ class Session:
                 "请为书签取一个短名称。")
         return {"name": a["name"].strip(), "camera": self.camera_value(a.get("camera", self.view["camera"]))}
 
+    @property
+    def preview_error(self):
+        if self.failed_preview and self.failed_preview["content"] == self.doc.content:
+            return self.failed_preview["message"]
+        return None
+
     def save(self, a, actor):
         require(a.get("stamp") == self.stamp and a.get("content") == self.doc.content,
                 "写入范围已变更。重新查看差异后再保存。", "source_conflict")
         if self.args:
+            require(not self.preview_error, "请先修复草稿预览。", "preview_failed", reason=self.preview_error)
             require(self.runtime.get("content") == self.doc.content, "请等预览生效或修复错误。", "preview_pending")
         self.versions, self.recent = self.doc.save(self.stamp, actor, self.folder)
         self.stamp = self.recent["after"]
@@ -543,6 +594,23 @@ class Session:
             )
         self.selected_ids = list(ids)
 
+    def reconcile(self, selected):
+        self.selected_ids = [key for key in selected if key in self.doc.rows]
+        for flag in ("hidden", "solo"):
+            self.view[flag] = [key for key in self.view[flag] if key in self.doc.rows or key not in self.doc.origins]
+        # Keep the result of a placement visible, even after duplicating
+        # an isolated object. Never change individual visibility settings.
+        if self.view["solo"] and any(key not in self.view["solo"] for key in self.selected_ids):
+            self.view["solo"] = []
+
+    def compose(self, args, actor):
+        plan = composition.plan(self, args)
+        patch = self.doc.composed(plan["additions"], plan["removals"])
+        self.doc.record(patch, plan["label"], actor)
+        self.doc.undo[-1].selection = (self.selected_ids, plan["selectedIds"])
+        self.reconcile(plan["selectedIds"])
+        return {"created": [row["id"] for row in plan["additions"]], "removed": plan["removals"]}
+
     def modify(self, op, a, actor):
         if op == "select":
             self.select(a)
@@ -551,10 +619,17 @@ class Session:
             self.tool = a["name"]
         elif op == "edit":
             self.doc.edit(a, actor)
+        elif op == "compose":
+            return self.compose(a, actor)
         elif op in ("undo", "redo"):
-            self.doc.travel(op == "undo")
+            action = self.doc.travel(op == "undo")
+            if action.selection:
+                self.reconcile(action.selection[0 if op == "undo" else 1])
+            elif any(key in self.doc.origins and key not in self.doc.rows for key in self.selected_ids):
+                self.reconcile(self.selected_ids)
         elif op == "discard":
-            self.doc.record({}, "放弃临时修改", actor)
+            self.doc.record(self.doc.persisted, "放弃临时修改", actor)
+            self.reconcile(self.selected_ids)
         elif op == "view":
             self.view = self.checked_view(a)
         elif op == "bookmark":
@@ -582,7 +657,11 @@ class Session:
         elif op == "transaction":
             require(not self.args, "在线操作请先预览再保存。")
             require(a.get("stamp") == self.stamp, "工程版本已变更。", "source_conflict")
-            self.doc.edit(a, actor)
+            if "compose" in a:
+                require(isinstance(a["compose"], dict) and "changes" not in a, "请指定一批布景操作。")
+                self.compose(a["compose"], actor)
+            else:
+                self.doc.edit(a, actor)
             if a.get("save") is True:
                 return self.save(a, actor)
         elif op in ("layout", "resetLayout"):
@@ -626,7 +705,16 @@ class Session:
             self.last_browser = time.monotonic()
             refresh = data.get("revision") != self.revision or data.get("copy") != self.project.copy_id
             if data.get("copy") == self.project.copy_id:
-                if isinstance(data.get("runtime"), dict) and data["runtime"].get("content") == self.doc.content:
+                failure = data.get("previewError")
+                if (
+                    isinstance(failure, dict)
+                    and failure.get("content") == self.doc.content
+                    and isinstance(failure.get("message"), str)
+                    and failure["message"]
+                ):
+                    self.failed_preview = {"content": self.doc.content, "message": failure["message"][:4096]}
+                elif isinstance(data.get("runtime"), dict) and data["runtime"].get("content") == self.doc.content:
+                    self.failed_preview = None
                     self.runtime = data["runtime"]
                 if isinstance(data.get("trace"), dict) and data["trace"].get("content") == self.doc.content:
                     self.trace = data["trace"]

@@ -6,8 +6,76 @@ The live renderer remains authoritative for picking, including LOD.
 from __future__ import annotations
 
 import json
+from math import hypot
+
 from toolchain.assets.materials import problems
 from toolchain.projects.validate import vector
+from .transforms import UNITS, matrix, mul
+
+
+def local(node):
+    if "matrix" in node:
+        m = node["matrix"]
+        if not vector(m, 16):
+            raise ValueError("invalid node matrix")
+        return m[12:15], [m[i : i + 3] for i in (0, 4, 8)]
+    translation = node.get("translation", [0, 0, 0])
+    scale = node.get("scale", [1, 1, 1])
+    q = node.get("rotation", [0, 0, 0, 1])
+    if not vector(translation, 3) or not vector(scale, 3) or not vector(q, 4) or not (length := hypot(*q)):
+        raise ValueError("invalid node transform")
+    x, y, z, w = (v / length for v in q)
+    axes = [
+        [1 - 2 * (y * y + z * z), 2 * (x * y + z * w), 2 * (x * z - y * w)],
+        [2 * (x * y - z * w), 1 - 2 * (x * x + z * z), 2 * (y * z + x * w)],
+        [2 * (x * z + y * w), 2 * (y * z - x * w), 1 - 2 * (x * x + y * y)],
+    ]
+    return translation, [[v * s for v in axis] for axis, s in zip(axes, scale)]
+
+
+def model_box(doc):
+    """Bound the selected glTF scene, including transformed and repeated nodes."""
+    nodes = doc["nodes"]
+    if doc.get("scenes"):
+        roots = doc["scenes"][doc.get("scene", 0)].get("nodes", [])
+    else:
+        children = {i for node in nodes for i in node.get("children", [])}
+        roots = [i for i in range(len(nodes)) if i not in children]
+    pending = [(i, [0, 0, 0], UNITS) for i in roots]
+    seen, meshes = set(), {}
+    lo, hi = [float("inf")] * 3, [-float("inf")] * 3
+    while pending:
+        i, origin, axes = pending.pop()
+        if i in seen:
+            return None
+        seen.add(i)
+        node = nodes[i]
+        point, basis = local(node)
+        point = [a + b for a, b in zip(origin, mul(axes, point))]
+        basis = matrix(axes, basis)
+        pending.extend((child, point, basis) for child in node.get("children", []))
+        if "mesh" not in node:
+            continue
+        mesh = node["mesh"]
+        if mesh not in meshes:
+            access = [doc["accessors"][p["attributes"]["POSITION"]] for p in doc["meshes"][mesh]["primitives"]]
+            corners = [a[key] for a in access for key in ("min", "max")]
+            if not corners or not all(vector(p, 3) for p in corners):
+                return None
+            meshes[mesh] = [list(map(min, zip(*corners))), list(map(max, zip(*corners)))]
+        # Skinned vertices are transformed by joint palettes in the renderer,
+        # without another mesh-node transform. Use the accessor bind bounds.
+        if "skin" in node:
+            point, basis = [0, 0, 0], UNITS
+        low, high = meshes[mesh]
+        for k in range(3):
+            a = b = point[k]
+            for axis, left, right in zip(basis, low, high):
+                x, y = axis[k] * left, axis[k] * right
+                a += min(x, y)
+                b += max(x, y)
+            lo[k], hi[k] = min(lo[k], a), max(hi[k], b)
+    return [lo, hi] if vector(lo, 3) and vector(hi, 3) else None
 
 
 def model_info(file):
@@ -56,15 +124,7 @@ def model_info(file):
                     **({"ifscape": settings} if settings and not any(problems(settings, embedded=True)) else {}),
                 }
             )
-        # A node transform would require evaluating the hierarchy. Fall back
-        # to the picked point or pivot in that case.
-        if any(any(k in n for k in ("translation", "scale", "rotation", "matrix", "children"))
-               for n in doc["nodes"] if "mesh" in n or "children" in n and "name" not in n):
-            return result
-        access = [doc["accessors"][p["attributes"]["POSITION"]] for p in primitives]
-        corners = [a[key] for a in access for key in ("min", "max")]
-        if corners and all(vector(p, 3) for p in corners):
-            result["box"] = [list(map(min, zip(*corners))), list(map(max, zip(*corners)))]
-    except (ValueError, KeyError, IndexError, OSError, TypeError, AttributeError, RecursionError):
+        result["box"] = model_box(doc)
+    except (ValueError, KeyError, IndexError, OSError, TypeError, AttributeError, RecursionError, OverflowError):
         pass
     return result

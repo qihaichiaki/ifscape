@@ -2,6 +2,7 @@
 #include "scene/components.hpp"
 #include <algorithm>
 #include <cmath>
+#include <set>
 #include <stdexcept>
 
 namespace ifscape {
@@ -17,6 +18,64 @@ void patchComponent(Json& values, const Json& changes) {
         values[name] = value;
     }
 }
+
+void checkFile(std::string_view file, bool model = false) {
+    if (model ? file == "@cube" || file == "@sphere" : file.empty())
+        return;
+    const auto ext = assetExtension(file);
+    const bool type = model ? ext == ".glb" || ext == ".gltf" : ext == ".png" || ext == ".jpg" || ext == ".jpeg";
+    if (!type || !file.starts_with("assets/") || file.find_first_of(":\\") != file.npos || file.find('\0') != file.npos)
+        throw std::invalid_argument("expected an observer model or texture under assets/");
+    while (true) {
+        const auto part = file.substr(0, file.find('/'));
+        if (part.empty() || part.ends_with('.') || part.ends_with(' '))
+            throw std::invalid_argument("invalid observer resource path");
+        if (part.size() == file.size())
+            return;
+        file.remove_prefix(part.size() + 1);
+    }
+}
+
+void checkMaps(const Material3D& surface) {
+    for (const auto* file : {&surface.albedo, &surface.normal, &surface.orm, &surface.emissionMap})
+        checkFile(*file);
+}
+
+// Decode with the normal scene rules. A duplicated child may keep its
+// existing parent. Use placeholders only while validating the batch.
+void addVisuals(World& world, const Json& rows) {
+    if (!rows.is_array() || rows.empty() || rows.size() > 64)
+        throw std::invalid_argument("observer needs 1 to 64 visual additions");
+    Json setup = {{"name", "preview"}, {"entities", rows}};
+    std::set<std::string> anchors;
+    for (const auto& row : rows) {
+        const auto parent = row.value("parent", "");
+        if (!parent.empty() && world.find(parent) && anchors.insert(parent).second)
+            setup["entities"].push_back({{"id", parent}});
+        for (const auto& [key, value] : row.items()) {
+            if (key != "id" && key != "parent" && key != "position" && key != "rotation" && key != "scale" &&
+                key != "mesh" && key != "light")
+                throw std::invalid_argument("unsupported observer addition field: " + key);
+        }
+    }
+    const auto additions = World::fromJson(setup);
+    for (const auto& row : rows) {
+        const auto& source = additions.get(row.at("id").get<std::string>());
+        if (source.mesh) {
+            const auto& mesh = *source.mesh;
+            checkFile(mesh.model, true);
+            if (!mesh.lodModel.empty())
+                checkFile(mesh.lodModel, true);
+            checkFile(mesh.texture);
+            for (const auto& [key, material] : mesh.materials)
+                checkMaps(material);
+        }
+        auto& entity = world.create(source.id);
+        const auto instance = entity.instance;
+        entity = source;
+        entity.instance = instance;
+    }
+}
 } // namespace
 
 // A transient render-only world. Never call game hooks, physics, input, save
@@ -28,9 +87,14 @@ Json Runtime::observe(const Json& request) {
     view.width=c.width;
     view.height=c.height;
     view.pixelArt = c.pixelArt;
-    view.world=c.world;
-    view.particles=c.particles;
-    view.trails = c.trails;
+    const bool isolated = request.value("isolated", false);
+    if (!isolated) {
+        view.world = c.world;
+        view.particles = c.particles;
+        view.trails = c.trails;
+    } else if (!request.contains("additions")) {
+        throw std::invalid_argument("isolated preview needs visual additions");
+    }
     view.frame=c.frame;
     view.time=c.time;
     view.worldTime = c.worldTime;
@@ -47,7 +111,7 @@ Json Runtime::observe(const Json& request) {
     const bool camera = request.contains("camera2d") || request.contains("camera3d");
     const bool lighting = request.contains("environment") || request.contains("ocean");
     if (!camera && !lighting && !request.contains("preview") && !request.contains("previews") &&
-        !request.contains("hidden"))
+        !request.contains("hidden") && !request.contains("additions"))
         view.regions_ = c.regions_;
     auto& world=view.world;
     auto edits = request.value("previews", Json::array());
@@ -103,6 +167,7 @@ Json Runtime::observe(const Json& request) {
                     } else {
                         Material3D material;
                         scene::patch(material, value);
+                        checkMaps(material);
                         e.mesh->materials.insert_or_assign(slot, std::move(material));
                     }
                 }
@@ -126,6 +191,8 @@ Json Runtime::observe(const Json& request) {
                 target.light = e.light;
         }
     }
+    if (request.contains("additions"))
+        addVisuals(world, request.at("additions"));
     if (request.contains("hidden")) {
         for (const auto& key:request.at("hidden")) {
             if (auto* e=world.find(key.get<std::string>())) e->visible=false;

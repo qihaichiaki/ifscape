@@ -1,0 +1,236 @@
+"""Placement and structural writeback across undo, recovery and disk revisions."""
+
+from itertools import combinations
+import json
+from pathlib import Path
+import shutil
+import sys
+from types import SimpleNamespace
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT))
+
+from apps.studio.session import Session
+from apps.studio.bounds import model_box
+from apps.studio.tests.environment import studio_home, template
+from apps.studio.writeback import patched
+from toolchain.build.identity import identify
+from toolchain.projects.project import Problem, Project, read_object, write_json
+
+
+class Composition(unittest.TestCase):
+    def setUp(self):
+        self.root = studio_home(self) / "场景 布景"
+        shutil.copytree(ROOT / "templates/basic3d", self.root)
+        self.project = Project.load(str(self.root))
+        self.scene = self.root / self.project.game["scene"]
+        data = read_object(self.scene)
+        data["prefabs"] = {
+            "灯~环/01": {
+                "light": {"range": 12},
+                "mesh": {"model": "@sphere", "materials": {"*": {"color": "#ffad6e", "roughness": 0.4}}},
+                "scale": [1, 2, 1],
+            },
+        }
+        data["entities"] = []
+        write_json(self.scene, data)
+        self.raw = self.scene.read_bytes()
+        self.session = Session(self.project)
+
+    def op(self, op, **args):
+        s = self.session
+        return s.request(
+            {"op": op, "base": s.revision, "v": 1, "copy": self.project.copy_id, "session": s.id, "args": args}
+        )
+
+    def save(self):
+        return self.op("save", stamp=self.session.stamp, content=self.session.doc.content)
+
+    def test_empty_scene_forecast_placement_and_leaf_per_save(self):
+        self.assertEqual(self.op("state")["dimension"], "3d")
+        self.assertEqual(self.op("catalog", query="灯~")["items"][0]["source"], "prefab:灯~环/01")
+        add = [{"id": "a/b~c", "source": "prefab:灯~环/01", "position": [1, 2, 0]}]
+        self.assertEqual(self.op("plan", add=add)["selectedIds"], ["a/b~c"])
+        self.assertFalse(self.op("state")["dirty"])
+        result = self.op("compose", add=add)
+        self.assertEqual(result["created"], ["a/b~c"])
+        self.assertEqual(result["selectedIds"], result["created"])
+        self.assertEqual(self.op("document")["created"]["a/b~c"]["light"]["range"], 12)
+        field = "/entities/a~1b~0c/light/range"
+        self.op("edit", path=field, value=18)
+        self.op("edit", path="/entities/a~1b~0c/mesh/materials/*", value={"roughness": 0.4})
+        delta = self.op("diff")["changes"]
+        self.assertEqual(len(delta), 1)
+        self.assertEqual(delta[0]["path"], "/entities/a~1b~0c")
+        self.assertEqual(delta[0]["value"]["mesh"], {"materials": {"*": {"color": None}}})
+        self.assertIsNone(delta[0]["before"])
+        self.save()
+        self.assertFalse(self.op("state")["dirty"])
+        self.assertEqual(read_object(self.scene)["entities"], [delta[0]["value"]])
+        self.op("edit", path=field, value=8)
+        self.assertEqual(self.op("diff")["changes"][0]["path"], field)
+        self.op("edit", path=field, restore=True)
+        self.assertFalse(self.op("state")["dirty"])
+        for _ in range(5):
+            reverted = self.op("undo")
+        self.assertFalse(reverted["selection"])
+        self.assertIsNone(reverted["changes"][0]["value"])
+        self.save()
+        self.assertEqual(self.scene.read_bytes(), self.raw)
+        for _ in range(5):
+            replayed = self.op("redo")
+        self.assertEqual(replayed["changes"], delta)
+        self.assertEqual(replayed["selection"], "a/b~c")
+
+    def test_copy_preserves_hierarchy_prefab_masks_and_world_step(self):
+        self.op(
+            "compose",
+            add=[
+                {"id": "anchor", "source": "@cube", "scale": [2, 2, 3], "rotation": [0, 90, 0]},
+                {"id": "post", "source": "@cube", "parent": "anchor"},
+                {"id": "lamp", "source": "prefab:灯~环/01", "parent": "post", "position": [0, 1, 0]},
+            ],
+        )
+        self.op("edit", path="/entities/lamp/mesh/materials/*", value=None)
+        self.save()
+        before = self.scene.read_bytes()
+        args = {"ids": ["post", "lamp"], "count": 3, "step": [3, 0, 0]}
+        forecast = self.op("plan", copy=args)
+        result = self.op("compose", copy=args)
+        self.assertEqual([v["id"] for v in forecast["additions"]], result["created"])
+        self.assertEqual(len(result["created"]), 6)
+        doc = self.op("document")
+        for i in range(2, 5):
+            key = f"lamp_{i:02}"
+            row = self.session.doc.rows[key]
+            self.assertEqual(row["parent"], f"post_{i:02}")
+            self.assertEqual(row["prefab"], "灯~环/01")
+            self.assertEqual(row["mesh"]["materials"], {"*": None})
+            self.assertAlmostEqual(doc["world"][key]["position"][0], 3 * (i - 1))
+        self.save()
+        with self.assertRaises(Problem) as error:
+            self.op("compose", remove={"ids": ["anchor"]})
+        self.assertEqual(error.exception.code, "has_children")
+        self.op("compose", remove={"ids": ["anchor"], "subtree": True})
+        self.assertFalse(self.op("document")["values"]["entities"])
+        self.save()
+        self.assertEqual(self.raw, self.scene.read_bytes())
+        self.op("undo")
+        self.op("undo")
+        self.save()
+        self.assertEqual(before, self.scene.read_bytes())
+
+    def test_structure_recovery_external_conflict_and_redo(self):
+        args = SimpleNamespace(collaborate=True)
+        with mock.patch("apps.studio.session.project_host", return_value=(None, identify(self.project))):
+            self.session = Session(self.project, args)
+            self.op("compose", add=[{"source": "@spot"}, {"source": "@point"}])
+            self.op("compose", remove={"ids": ["spot"]})
+            self.op("select", id="point")
+            self.op("edit", path="/entities/point/light/range", value=26)
+            content = self.session.doc.content
+            self.session = Session(self.project, args)
+        self.assertEqual(self.session.selection, "point")
+        self.assertEqual(self.session.doc.content, content)
+        self.assertEqual(self.op("discard")["selectedIds"], [])
+        self.assertEqual(self.op("undo")["content"], content)
+        self.session.runtime = {"content": content}
+        self.scene.write_bytes(self.raw + b" \n")
+        with self.assertRaises(Problem) as exc:
+            self.save()
+        self.assertEqual(exc.exception.code, "source_conflict")
+        self.assertEqual(self.scene.read_bytes(), self.raw + b" \n")
+        self.assertTrue(self.op("state")["dirty"])
+
+    def test_invalid_proposals_are_atomic_and_do_not_poison_ids(self):
+        self.session.runtime = {"entities": {"temporary": {}}}
+        base = {"source": "@cube"}
+        for args in (
+            {"add": [base, {"source": "../assets/model.glb"}]},
+            {"add": [base, {**base, "parent": "missing"}]},
+            {"add": [base, {**base, "id": "cube"}]},
+            {"add": [{"source": "assets/empty.glb"}]},
+            {"add": [{**base, "id": "temporary"}]},
+            {"add": [{**base, "id": "__proto__"}]},
+            {"add": [{**base, "scale": [0, 1, 1]}]},
+            {"add": [{**base, "position": [0, "?", 0]}]},
+            {"add": [base] * 65},
+            {"add": [base], "remove": {"ids": ["cube"]}},
+            {"remove": {"ids": ["temporary"]}},
+            {"copy": {"ids": ["temporary"]}},
+        ):
+            with self.subTest(args=args), self.assertRaises(Problem):
+                self.op("compose", **args)
+        self.assertFalse(self.session.revision)
+        self.assertFalse(self.op("state")["dirty"])
+        self.assertFalse(self.session.doc.undo)
+        self.assertEqual(self.op("compose", add=[base])["created"], ["cube"])
+        self.op("undo")
+        self.assertEqual(self.op("compose", add=[base])["created"], ["cube_02"])
+        with self.assertRaises(Problem):
+            self.op("edit", path="/entities/cube", value={"id": "cube", "properties": {"bad": 1}})
+        self.assertFalse(Session(template("2d")).catalog)
+
+    def test_every_subset_preserves_irregular_surviving_bytes(self):
+        snippets = [f'{{ "id" : "e{i}" , "position":[ {i}.00000, -0, 0e9 ] }}' for i in range(6)]
+        raw = ('{\r\n  "entities": [\r\n   ' + ", \r\n\t".join(snippets) + '\n ], "other": 1e+0 }\n').encode()
+        before = json.loads(raw)
+        for length in range(7):
+            for selected in combinations(range(6), length):
+                rows = [before["entities"][i] for i in selected]
+                for extra in ([], [{"id": "x"}, {"id": "y"}]):
+                    after = {**before, "entities": rows + extra}
+                    result = patched(raw, before, after)
+                    self.assertEqual(json.loads(result), after)
+                    self.assertIn(b'"other": 1e+0', result)
+                    for i in selected:
+                        self.assertIn(snippets[i].encode(), result)
+                    if length == 6 and not extra:
+                        self.assertEqual(result, raw)
+
+    def test_saved_removals_recovered_in_original_order(self):
+        data = read_object(self.scene)
+        data["entities"] = [{"id": key, "mesh": {"model": "@sphere"}} for key in "abcde"]
+        write_json(self.scene, data)
+        self.session = Session(self.project)
+        for key in "cb":
+            self.op("compose", remove={"ids": [key]})
+        self.save()
+        self.op("undo")
+        expected = self.op("undo")["content"]
+        args = SimpleNamespace(collaborate=True)
+        self.session.args = args
+        self.session.persist()
+        with mock.patch("apps.studio.session.project_host", return_value=(None, identify(self.project))):
+            self.session = Session(self.project, args)
+        self.assertEqual(expected, self.session.doc.content)
+        self.assertEqual(list(self.session.doc.rows), list("abcde"))
+        self.op("undo")
+        self.assertEqual(list(self.session.doc.rows), list("ade"))
+        self.op("redo")
+        self.session.runtime = {"content": expected}
+        self.save()
+        self.assertEqual(read_object(self.scene), data)
+
+    def test_gltf_bounds_follow_parents_rotations_and_active_scene(self):
+        model = {
+            "nodes": [
+                {"translation": [0, 4, 0], "children": [1], "rotation": [0, 0, 1, 1]},
+                {"mesh": 0, "scale": [-2, 1, 1]},
+                {"mesh": 0, "matrix": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 10, 3, 0, 1]},
+                {"mesh": 0, "translation": [100, 0, 0]},
+            ],
+            "scenes": [{"nodes": [3]}, {"nodes": [0, 2]}],
+            "scene": 1,
+            "meshes": [{"primitives": [{"attributes": {"POSITION": 0}}]}],
+            "accessors": [{"min": [0, 0, 0], "max": [2, 1, 1]}],
+        }
+        lo, hi = model_box(model)
+        self.assertEqual([round(x, 6) for x in lo], [-1, 0, 0])
+        self.assertEqual([round(x, 6) for x in hi], [12, 4, 1])
+
+
+if __name__ == "__main__":
+    unittest.main()

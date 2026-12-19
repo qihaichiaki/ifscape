@@ -10,6 +10,7 @@ import {resolveBindings,validateBindings,formatKey,editAction,flightHint} from '
 import {showShortcutPanel} from './shortcut-panel.js';
 import {showLighting} from './lighting.js';
 import {showMaterials} from './materials.js';
+import {compose} from './composition.js';
 
 const labels={hand:'平移',move:'移动',rotate:'旋转',scale:'缩放'};
 const settingsNames={data:'长期数据根目录',feedback:'反馈原件与提案',saves:'Windows 存档',studio:'工作台个人设置',build:'构建产物',cache:'工具缓存',temp:'临时文件',reports:'开发报告',reviews:'独立验收',dist:'发行归档',games:'新建游戏'};
@@ -80,6 +81,7 @@ class Workbench{
         this.busy();
         sample('ready',started,{project:s.project});
         if(s.notice)this.toast(s.notice,true);
+        if(this.player.failure)return;
         if(s.draft?.stamp===s.stamp&&s.draft.content===s.content){
           await this.review.restore(s.draft,s.interval);
         }else if(s.trace?.recordedTicks&&s.trace.content===s.content){
@@ -115,7 +117,7 @@ class Workbench{
         this.setBindings(result);
         this.chrome();
       }
-      if((result.document||result.navigation)&&['edit','select'].includes(op))sample(op,started,{revision:this.state.revision});
+      if((result.document||result.navigation)&&['edit','compose','select'].includes(op))sample(op,started,{revision:this.state.revision});
       return result;
     };
     const result=this.queue.then(task);
@@ -130,7 +132,8 @@ class Workbench{
     if(this.closed)return;
     const payload={copy:this.state.copy,revision:this.state.revision,done:this.done.slice()};
     try{
-      if(this.player.last&&this.player.copy===this.state.copy){
+      if(this.player.failure)payload.previewError={content:this.state.content,message:this.player.failure};
+      else if(this.player.last&&this.player.copy===this.state.copy){
         if(this.fresh||this.player.playing||this.player.traceDirty){
           const sample=this.player.needsSnapshot;
           payload.runtime=this.player.current();
@@ -161,6 +164,9 @@ class Workbench{
   }
   operate(op,args={}){
     if(op==='preview.limit')return this.preview.limit(args.limit);
+    if(this.player.failure){
+      const error=Error(this.player.failure);error.info={code:'preview_failed'};throw error;
+    }
     if(op==='capture'&&this.review.compare.active){
       this.player.flush();this.review.compare.b.flush();
     }
@@ -230,6 +236,12 @@ class Workbench{
     $('#busy progress').hidden=failed;
     this.preview.refresh();
   }
+  previewIssue(error){
+    $('#mountWarning').hidden=!error;
+    const reason=$('#mountReason');
+    reason.title=error;
+    reason.textContent=error.split('\n')[0];
+  }
   toast(text,error=false){
     const node=$('#toast');clearTimeout(this.toastTimer);
     node.textContent=text;node.hidden=false;node.classList.toggle('error',error);
@@ -273,6 +285,9 @@ class Workbench{
       运行:[['播放',act('play'),'play','F5'],['暂停',act('pause'),'pause','F6'],['单步',act('step'),'step','F7'],['停止',act('stop'),'stop','Shift+F5'],['重播修改前的输入',act('replay'),'loop'],null,['预览帧率…',act('preview'),'clock'],['标记这一帧',act('freeze'),'feedback','F8']],
       帮助:[['操作速查',act('help'),'info','?'],['协作会话',act('session'),'link'],['本次性能',act('timings'),'clock']]
     };
+    if(this.state.dimension==='3d')menu.编辑.splice(3,0,['添加场景对象',act('catalog'),'plus'],
+      ['原位复制',act('duplicate'),'duplicate','Ctrl+D'],['阵列…',act('array'),'layers','Ctrl+Shift+D'],
+      ['移除所选…',act('remove'),'trash','Delete'],null);
     this.pop(menu[name],a);
   }
   async settings(){
@@ -363,7 +378,12 @@ class Workbench{
   async action(id,a){
     const j=id.indexOf(':'),action=j<0?id:id.slice(0,j),key=id.slice(j+1);
     const s=this.state,d=this.docks;
-    if(action==='compare'){
+    if(this.player.failure&&['play','step','replay','freeze','save','mountDetails'].includes(action)){
+      this.modal('草稿未能通过开局预览',
+        '<p>请修复草稿或撤销最近一次修改，再运行和保存。下方是引擎返回的错误。</p><pre class="mount-detail">'+esc(this.player.failure)+'</pre>',
+        btn('dismiss','','返回草稿','返回草稿'));
+    }
+    else if(action==='compare'){
       try{await this.review.compare.action(key);}catch(e){this.error(e);}
     }
     else if(action==='review'){
@@ -375,6 +395,7 @@ class Workbench{
     else if(action==='layouts')this.menu('视图',a);
     else if(action==='tool')this.op('tool',{name:key});
     else if(action==='arrange')this.player.observer.arrange(key);
+    else if(['duplicate','array','remove'].includes(action))await compose(this,action);
     else if(action==='solo'||action==='soloExit')this.player.observer.solo();
     else if(action==='lighting')await showLighting(this);
     else if(action==='materials')await showMaterials(this);
@@ -423,6 +444,7 @@ class Workbench{
       this.op('view',{hidden:[...hidden]});
     }else if(action==='clearLog'){this.panels.logRows=[];$('.log',this.panels.roots.get('console')).replaceChildren();}
     else if(action==='filter'){this.panels.assetType=key;this.panels.assets();}
+    else if(action==='catalog')this.panels.catalog.open();
     else if(action==='asset')this.panels.preview(key);
     else if(action==='assetSearch'){$('#modal').close();this.panels.tree.asset(key);}
     else if(action==='jump'){$('#modal').close();this.select(key);}
@@ -454,9 +476,19 @@ class Workbench{
   }
   saveDialog(){
     const s=this.state;
+    if(this.player.failure){this.action('mountDetails');return;}
     if(!s.dirty){this.toast('没有未保存的修改。');return;}
     this.player.operate('pause');
-    const rows=s.changes.map(x=>`<div class="save-row"><b>${esc(x.file)}</b><code>${esc(x.path)}</code><div><del>${esc(JSON.stringify(x.before))}</del> → <ins>${esc(JSON.stringify(x.value))}</ins></div></div>`).join('');
+    const rows=s.changes.map(x=>{
+      if(/^\/entities\/[^/]+$/.test(x.path)){
+        const adding=x.before===null,row=adding?x.value:x.before,tag=adding?'ins':'del';
+        return `<details class="save-row entity-change">
+          <summary><${tag}>${adding?'新增':'移除'}</${tag}> <strong>${esc(row.id)}</strong>
+          <span class="muted">${esc(row.prefab||row.mesh?.model||x.file)}</span></summary>
+          <b>${esc(x.file)}</b> <code>${esc(x.path)}</code><pre>${esc(JSON.stringify(row,null,2))}</pre></details>`;
+      }
+      return `<div class="save-row"><b>${esc(x.file)}</b><code>${esc(x.path)}</code><div><del>${esc(JSON.stringify(x.before))}</del> → <ins>${esc(JSON.stringify(x.value))}</ins></div></div>`;
+    }).join('');
     this.modal('保存到工程 · '+s.changes.length+' 项修改',rows+'<p class="hint">只写回上面的源值。保存前会核对磁盘版本，原文件留在个人设置目录的 history 中。</p><p id="saveError" class="error"></p>',
       btn('dismiss','','取消','取消')+btn('confirmSave','save','确认保存','确认保存','primary'));
     $('#modal [data-action="confirmSave"]').onclick=async e=>{
@@ -492,6 +524,8 @@ class Workbench{
       <span>三维多选</span><span>Shift 单击加选或移出，向右拖框按中心加入，向左按相交加入。Ctrl + Shift 拖框移出。拖动彩色方块沿平面移动。</span>
       <span>查找与隔离</span><span>Ctrl + F 搜索对象或资源。↑ ↓ 浏览，Enter 聚焦，Ctrl + Enter 选中所有匹配的三维场景对象。检查器可隔离所选，场景视口按 Esc 退出。</span>
       <span>布景</span><span>检查器中可按主对象对齐，或点「贴放」后点击另一个模型的表面。按 Esc 取消。</span>
+      <span>添加对象</span><span>将模型、预制体或灯光从资源面板拖到场景。单击资源可设置大小、朝向与 ID，Shift 单击场景可连续放置。Enter 提交，Esc 取消。</span>
+      <span>Ctrl + D / Delete</span><span>原位复制 / 移除所选对象及子层级。Ctrl + Shift + D 预览复制阵列。</span>
       <span>镜头与光照</span><span>在暂停的游戏上试光、对比和构图。选中场景灯光还可调整该灯。应用到草稿后可一次撤销。</span>
       <span>试调材质</span><span>点击物体后在检查器打开材质，Alt 单击可在预览中选取材质。播放画面下方的动态预览可检查摆动和纹理流动。</span>
       <span>${show('focus')} / ${show('grid')} / ${show('projection')}</span><span>聚焦 / 网格 / 正交与透视</span>
@@ -517,7 +551,17 @@ class Workbench{
       if(!tab&&!row)return;
       e.preventDefault();
       if(tab)this.pop(this.docks.menu(tab.dataset.tab),e);
-      if(row)this.pop([['检查对象',()=>this.select(row.dataset.node),'inspector'],['切换可见性',()=>this.action('eye:'+row.dataset.node),'visible']],e);
+      if(row){
+        const key=row.dataset.node,rows=[['检查对象',()=>this.select(key),'inspector'],['切换可见性',()=>this.action('eye:'+key),'visible']];
+        const run=action=>async()=>{
+          if(!this.state.selectedIds.includes(key))await this.select(key);
+          if(this.state.selectedIds.includes(key))this.action(action);
+        };
+        if(this.state.dimension==='3d'&&Object.hasOwn(this.state.document.values.entities,key)&&!this.review.active)
+          rows.push(null,['原位复制',run('duplicate'),'duplicate','Ctrl+D'],['阵列…',run('array'),'layers'],
+            ['移除…',run('remove'),'trash','Delete']);
+        this.pop(rows,e);
+      }
     });
     doc.addEventListener('keydown',e=>{
       if(!e.isComposing&&(e.ctrlKey||e.metaKey)&&e.code==='KeyS'){
@@ -531,6 +575,11 @@ class Workbench{
       if($('#modal').open)return;
       if(this.review.keys(e))return;
       let action;
+      if(this.state.dimension==='3d'&&!this.review.active&&!e.target.closest('#game,#candidate')&&!e.altKey){
+        if((e.ctrlKey||e.metaKey)&&e.code==='KeyD')action=e.shiftKey?'array':'duplicate';
+        if(e.code==='Delete'&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey)action='remove';
+      }
+      if(action){e.preventDefault();this.action(action);return;}
       if(e.ctrlKey||e.metaKey)action=({KeyZ:e.shiftKey?'redo':'undo',KeyY:'redo',KeyO:'open',KeyF:'find'})[e.code];
       else if(!e.altKey){
         action=e.shiftKey?({F5:'stop',Space:'expand',Slash:'help'})[e.code]:

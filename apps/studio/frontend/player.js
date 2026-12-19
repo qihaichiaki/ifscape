@@ -116,25 +116,47 @@ export class Player {
     if(!this.secondary)this.scene.style.imageRendering=mode;
   }
   setDocument(state){
-    if(!this.api||this.content===state.content)return;
+    if(!this.api||this.content===state.content&&!this.failure)return;
+    const retry=!!this.failure;
+    this.failure='';
+    try{
+      this.mount(state,retry);
+    }catch(error){
+      // A valid scene can still be rejected by the startup script. Never
+      // attribute the previous frame to that draft or stop the sync loop.
+      if(!state.dirty&&!this.last)throw error;
+      this.content=null;
+      this.failure=String(error.message||error).slice(0,4096);
+      this.app.log(this.failure,true);
+      if(!this.last){
+        // On recovery the rejected edit may be the first thing attempted.
+        // A failed patch leaves the original game files mounted.
+        const base=this.api.control({op:'replayTo',mounted:true,script:{steps:[],trackAudio:true}});
+        if(base.ok){this.resetTrace();this.receive(base);}
+      }
+    }
+    this.app.previewIssue(this.failure);
+  }
+  mount(state,retry){
     const t=performance.now();
     const previous=this.content;
     if(previous&&this.ticks)this.lastClip=structuredClone(this.trace());
     this.playing=false;
     this.app.mix.silence();
-    if(previous||state.dirty||state.document.saved.length){
+    if(retry||previous||state.dirty||state.document.saved.length){
       const reload=this.api.patchFiles(state.document.files,'reloadData');
-      if(!reload.ok)throw Error(reload.errors?.join('\n')||'预览失败，保留上一次画面。');
+      if(!reload.ok||!reload.reload?.accepted)throw Error(reload.errors?.join('\n')||'预览失败，保留上一次画面。');
     }
     // reloadData has validated the mounted data. Rebuild the simulation
     // from its configured origin without decoding these same assets twice.
     this.textureScale(state);
     const {scene,seed=1}=state.document.files['game.json'];
     const reply=this.api.control({op:'replayTo',mounted:true,script:{scene,seed,steps:[],trackAudio:true}});
+    if(!reply.ok)throw Error(reply.errors?.join('\n')||'开局预览失败。');
     this.content=state.content;
     this.resetTrace();
     this.receive(reply);
-    if(previous){
+    if(previous||retry){
       this.app.log('预览已更新  ·  从开局重新运行  ·  '+(performance.now()-t).toFixed(1)+' ms');
       this.app.panels.inspector();
     }
@@ -351,6 +373,7 @@ export class Player {
     target.addEventListener('contextmenu',e=>e.preventDefault());
   }
   close(){
+    this.failure='';
     this.observer?.reset();
     this.app.mix.unload(this);
     cancelAnimationFrame(this.frameLoop);

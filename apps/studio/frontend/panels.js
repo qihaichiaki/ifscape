@@ -1,6 +1,7 @@
 import {$,$$,esc,icon,btn,titles,ptr,num,clock,fileUrl} from './ui.js';
 import {bounds,roots} from './staging.js';
 import {Hierarchy} from './hierarchy.js';
+import {Catalog} from './catalog.js';
 import {references} from './material-values.js';
 const kinds={glb:'cube',gltf:'cube',png:'image',jpg:'image',jpeg:'image',wav:'audio',cpp:'code',hpp:'code',h:'code',lua:'code',json:'file'};
 export const propNames={position:'位置',rotation:'旋转',scale:'缩放',visible:'可见',speed:'速度',strideCm:'步长 (cm)',ringCm:'鸣钟距离 (cm)'};
@@ -11,7 +12,8 @@ export class Panels{
     this.roots=app.docks.panels;
     this.tree=new Hierarchy(app,this.roots.get('tree'));
     const assets=this.roots.get('assets');
-    assets.innerHTML=`<div class="assetbar"><span class="crumb">${icon('folder',14)} 工程 <i>›</i> <span id="assetFolder">全部资源</span></span><div class="filter push"><label>${icon('search',14)}<input id="assetSearch" placeholder="筛选资源" aria-label="筛选资源"></label></div></div><div class="assetbody"><div class="assetnav scroll"></div><div class="assetgrid scroll"></div></div>`;
+    assets.innerHTML=`<div class="assetbar"><button id="paletteLink" hidden data-action="catalog" title="显示可拖入场景的模型、基本体和预制体">${icon('plus',14)} 布景</button><span class="crumb">${icon('folder',14)} 工程 <i>›</i> <span id="assetFolder">全部资源</span></span><div class="filter push"><label>${icon('search',14)}<input id="assetSearch" placeholder="筛选资源" aria-label="筛选资源"></label></div></div><div class="assetbody"><div class="assetnav scroll"></div><div class="assetgrid scroll"></div></div>`;
+    this.catalog=new Catalog(app,assets);
     $('#assetSearch',assets).oninput=e=>{this.assetFilter=e.target.value;this.assets();};
     const inspector=this.roots.get('inspector');
     inspector.classList.add('scroll');
@@ -33,7 +35,7 @@ export class Panels{
   }
   refresh(prev){
     const s=this.app.state;
-    if(!prev||prev.copy!==s.copy){this.assetType='all';this.assets();}
+    if(!prev||prev.copy!==s.copy){this.assetType='all';this.assetFilter='';this.catalog.load(s);this.assets();}
     const changed=!prev||prev.content!==s.content||prev.copy!==s.copy||prev.dirty!==s.dirty;
     const selected=!prev||prev.copy!==s.copy||JSON.stringify(prev.selectedIds)!==JSON.stringify(s.selectedIds);
     this.tree.refresh(prev,selected);
@@ -84,6 +86,9 @@ export class Panels{
     html+=`<div class="stage-row">${btn('arrange:floor','grid','底部对齐世界 Y = 0','落地')}
       ${btn('arrange:surface','focus','选择另一个模型的表面放置','贴放')}
       ${this.isolate(s)}</div>
+      <div class="stage-row">${btn('duplicate','duplicate','原位复制所选及子对象 (Ctrl+D)','复制')}
+        ${btn('array','layers','阵列复制 (Ctrl+Shift+D)','阵列')}
+        ${btn('remove','trash','移除所选及子对象 (Delete)','移除')}</div>
       <div class="hint">${box.approximate?'部分对象缺少包围盒，按原点估算。':'贴放以包围盒底面中心为准。'}
       ${many?'以整组中心旋转和等比缩放。'+(entries.length<ids.length?'选中的子对象跟随父级。':''):''}</div>`;
     return group(many?'整体变换':'布景','move',html);
@@ -100,7 +105,7 @@ export class Panels{
   }
   inspector(){
     const panel=this.roots.get('inspector'),s=this.app.state,doc=s.document,game=doc.files['game.json'];
-    const id=s.selection,e=doc.values.entities[id],src=doc.source.entities[id];
+    const id=s.selection,e=doc.values.entities[id],src=doc.source.entities[id]||doc.created[id];
     const runtime=this.app.player?.last;
     const scene=doc.files[game.scene];
     const title=e?(e.properties?.name||id):id||scene.name;
@@ -189,25 +194,43 @@ export class Panels{
 
   }
   assets(){
-    const s=this.app.state,root=this.roots.get('assets');
-    const groups={all:['全部资源','folder'],image:['图像','image'],cube:['模型','cube'],audio:['音频','audio'],code:['代码','code'],file:['数据','file']};
-    const items=s.assets.filter(f=>(this.assetType==='all'||kinds[f.type]===this.assetType)&&f.path.toLowerCase().includes(this.assetFilter.toLowerCase()));
-    $('.assetnav',root).innerHTML=Object.entries(groups).filter(([k])=>k==='all'||s.assets.some(f=>kinds[f.type]===k)).map(([k,[label,ic]])=>btn('filter:'+k,ic,label,label,this.assetType===k?'selected':'')).join('');
-    $('#assetFolder',root).textContent=groups[this.assetType][0]+'  ('+items.length+')';
-    $('.assetgrid',root).innerHTML=items.map(f=>`<button class="asset" data-action="asset:${esc(f.path)}" title="${esc(f.path)} · ${(f.bytes/1024).toFixed(1)} KB"><span class="thumb ${kinds[f.type]}">${kinds[f.type]==='image'?`<img loading="lazy" alt="" src="${esc(fileUrl(f.path))}">`:icon(kinds[f.type],32)}</span><span class="clip">${esc(f.path.split('/').at(-1))}</span></button>`).join('')||'<div class="empty">没有匹配资源</div>';
+    const s=this.app.state,root=this.roots.get('assets'),cards=this.catalog.cards;
+    const groups={all:['全部资源','folder'],catalog:['布景','plus'],prefab:['预制体','prefab'],cube:['模型','cube'],
+      image:['图像','image'],audio:['音频','audio'],code:['代码','code'],file:['数据','file']};
+    const type=this.assetType,terms=this.assetFilter.toLowerCase().trim().split(/\s+/).filter(Boolean);
+    const sprites=s.assets.filter(f=>!cards.has(f.path));
+    const choices=[...cards.values(),...sprites];
+    const kind=item=>item.kind==='model'?'cube':item.kind||kinds[item.type];
+    const items=choices.filter(f=>{
+      if(type!=='all'&&type!==kind(f)&&!(type==='catalog'&&f.source))return false;
+      const text=[f.path,f.label,f.source,f.visual?.mesh?.model,...(this.catalog.files.get(f.source)?.materials||[])
+        .map(m=>m.name)].join(' ').toLowerCase();
+      return terms.every(word=>text.includes(word));
+    });
+    $('.assetnav',root).innerHTML=Object.entries(groups)
+      .filter(([k])=>k==='all'||k==='catalog'&&cards.size||choices.some(f=>kind(f)===k))
+      .map(([k,[label,ic]])=>btn('filter:'+k,ic,label,label,type===k?'selected':'')).join('');
+    $('#paletteLink',root).classList.toggle('on',type==='catalog');
+    $('#assetFolder',root).textContent=groups[type][0]+'  ('+items.length+')';
+    $('.assetgrid',root).innerHTML=items.map(f=>f.source?this.catalog.card(f):
+      `<button class="asset" data-action="asset:${esc(f.path)}" title="${esc(f.path)} · ${(f.bytes/1024).toFixed(1)} KB"><span class="thumb ${kinds[f.type]}">${kinds[f.type]==='image'?`<img loading="lazy" alt="" src="${esc(fileUrl(f.path))}">`:icon(kinds[f.type],32)}</span><span class="clip">${esc(f.path.split('/').at(-1))}</span></button>`).join('')||'<div class="empty">没有匹配资源</div>';
+    this.catalog.mount();
   }
   preview(path){
-    const file=this.app.state.assets.find(f=>f.path===path);
-    const kind=kinds[file.type];
-    let html=kind==='image'?`<img class="large-preview" src="${esc(fileUrl(path))}" alt="">`:kind==='audio'?`<audio controls src="${esc(fileUrl(path))}"></audio>`:icon(kind,42);
-    const uses=Object.values(this.app.state.document.values.entities).filter(e=>references(e).includes(path));
-    html+=`<p class="wrap">${esc(path)}</p><span class="muted">${(file.bytes/1024).toFixed(1)} KB</span>`;
-    if(file.materials?.length)html+='<h3>模型材质</h3><p class="wrap">'+
+    const file=this.catalog.files.get(path),entry=this.catalog.cards.get(path);
+    const kind=kinds[file?.type];
+    const uses=Object.values(this.app.state.document.values.entities).filter(e=>
+      entry?.kind==='prefab'?e.prefab===entry.label:references(e).includes(path));
+    let html='';
+    if(file?.materials?.length)html+='<h3>模型材质</h3><p class="wrap">'+
       file.materials.map(v=>esc(v.name||'未命名')+(v.ifscape?' · 内置效果':'')).join('　')+'</p>';
     if(uses.length)html+='<h3>场景中的引用 · '+uses.length+'</h3>'+
-      btn('assetSearch:'+path,'search','在层级中查找引用','查找全部实例','stage-link')+
+      btn('assetSearch:'+(entry?.kind==='prefab'?entry.label:path),'search','在层级中查找引用','查找全部实例','stage-link')+
       uses.slice(0,20).map(e=>btn('jump:'+e.id,'focus',e.id,e.id)).join('');
-    this.app.modal('资源信息',html);
+    if(entry)return this.catalog.preview(entry,html);
+    const lead=kind==='image'?`<img class="large-preview" src="${esc(fileUrl(path))}" alt="">`:
+      kind==='audio'?`<audio controls src="${esc(fileUrl(path))}"></audio>`:icon(kind,42);
+    this.app.modal('资源信息',lead+`<p class="wrap">${esc(path)}</p><span class="muted">${(file.bytes/1024).toFixed(1)} KB</span>`+html);
   }
   history(){
     const d=this.app.state.document;
