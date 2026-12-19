@@ -606,6 +606,10 @@ struct Script::Impl {
                 auto& list=j["constraints"]=Json::array();
                 for (const auto& control:m.constraints) list.push_back(scene::snapshot(control));
             }
+            if (!m.morphs.empty()) {
+                auto& list=j["morphs"]=Json::array();
+                for (const auto& value:m.morphs) list.push_back(scene::snapshot(value));
+            }
         }
         if (e->sprite || e->mesh) {
             Color c = e->mesh ? e->mesh->color : e->sprite->color;
@@ -731,6 +735,16 @@ struct Script::Impl {
             const auto id=str(1);
             const auto p=xyz(json(2),false);
             return result(vector(op=="worldPoint"?c.world.worldPoint(id,p):c.world.localPoint(id,p)));
+        }
+        if (op=="morph3D") {
+            const auto id=str(1), node=str(2), target=str(3);
+            if (lua_isnoneornil(L,4)) return result(c.morph3D(id,node,target));
+            check(!drawing,"morph writes are unavailable in draw");
+            auto& e=c.world.get(id);
+            check(e.mesh.has_value(),"morph3D requires a mesh");
+            if (lua_isboolean(L,4) && !lua_toboolean(L,4)) e.mesh->morph3D(node,target,std::nullopt);
+            else e.mesh->morph3D(node,target,scalar(4));
+            return 0;
         }
         if (op=="layer3D" || op=="constraint3D") {
             check(!drawing || lua_isnoneornil(L,3),"pose writes are unavailable in draw");
@@ -1047,7 +1061,7 @@ struct Script::Impl {
                   "sweep3D",       "sweepAll3D",    "overlap3D",    "character3D",  "cameraBoom", "path3D",
                   "trace3D",       "traceAll3D",    "contact3D",
                   "along3D",       "nearest3D",     "look3D",       "animate",      "layer3D",    "socket",     "navBake3D",
-                  "constraint3D",  "worldPoint",    "localPoint",   "footing3D",
+                  "constraint3D",  "worldPoint",    "localPoint",   "footing3D",    "morph3D",
                   "navLoad3D",     "navSave3D",     "navInspect3D", "navNearest3D", "navPath3D",  "navBlock3D",
                   "navLink3D",     "navSteer3D",    "navReset3D",   "sequence3D",   "sample3D",   "waterAt",
                   "trail",         "ribbon",        "emit",         "freeze",       "region",     "glow", "light2D",

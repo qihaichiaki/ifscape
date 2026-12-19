@@ -97,6 +97,14 @@ struct PoseConstraint3D {
     void validate() const;
     bool operator==(const PoseConstraint3D&) const = default;
 };
+// A named glTF morph target on a mesh node. Values may be negative.
+// "#0", "#1", ... address zero-based GLB node / target indices explicitly.
+struct MorphWeight3D {
+    std::string node, target;
+    float weight=0;
+    bool operator==(const MorphWeight3D&) const = default;
+    void validate() const;
+};
 struct Mesh {
     std::string model, texture, animation;
     Color color{1};
@@ -118,6 +126,9 @@ struct Mesh {
     float nearFade = 0;
     std::vector<AnimationLayer3D> layers;
     std::vector<PoseConstraint3D> constraints;
+    std::vector<MorphWeight3D> morphs;
+    // Overrides are applied after clips and layers. Clear one with std::nullopt.
+    void morph3D(std::string_view node, std::string_view target, std::optional<float> weight);
     void play(std::string clip, bool repeat = true, float rate = 1);
     void crossFade(std::string clip, float seconds, bool repeat = true, float rate = 1);
     void advance(float seconds);
@@ -487,6 +498,7 @@ public:
     // Animated glTF node in world space, sampled from the full-detail rig.
     // afterPhysics sees the same pose that will be rendered this tick.
     Mat4 socket(const std::string& entity, std::string_view node) const;
+    float morph3D(const std::string& entity, std::string_view node, std::string_view target) const;
     Vec2 screenToWorld(Vec2 point) const;
     Vec2 worldToScreen(Vec2 point) const;
     void emit(const Particle& particle);

@@ -41,6 +41,8 @@ def select_objects(collection):
         raise ValueError("No exportable objects in the requested collection")
     seen = set()
     members = set(selected)
+    morph = any(obj.type == "MESH" and obj.data.shape_keys and len(obj.data.shape_keys.key_blocks) > 1
+                for obj in selected)
     for obj in context.view_layer.objects:
         obj.select_set(False)
     for obj in selected:
@@ -53,8 +55,14 @@ def select_objects(collection):
             raise ValueError(f"{obj.name}: object is hidden or excluded from selection")
         if obj.type != "MESH":
             continue
-        if obj.data.shape_keys and len(obj.data.shape_keys.key_blocks) > 1:
-            raise ValueError(f"{obj.name}: shape keys cannot be animated by Ifscape. Bake them first.")
+        if morph:
+            if obj.data.shape_keys and not obj.data.shape_keys.use_relative:
+                raise ValueError(f"{obj.name}: export relative shape keys")
+            # Applying modifiers removes Blender's shape keys. Turn it off
+            # for the whole export and make any remaining omission explicit.
+            for modifier in obj.modifiers:
+                if modifier.type != "ARMATURE" and modifier.show_viewport:
+                    raise ValueError(f"{obj.name}: bake {modifier.name!r} before exporting shape keys")
         for slot in obj.material_slots:
             if slot.material:
                 check_images(slot.material.node_tree, slot.material.name, seen)
@@ -69,7 +77,7 @@ def select_objects(collection):
         for vertex in obj.data.vertices:
             if sum(g.group in indices and g.weight > 0 for g in vertex.groups) > 4:
                 raise ValueError(f"{obj.name} vertex {vertex.index}: reduce to four joint influences")
-    return len(selected)
+    return len(selected), morph
 
 
 def export(job):
@@ -80,16 +88,19 @@ def export(job):
         raise ValueError("Cannot open the source .blend")
     if bpy.context.mode != "OBJECT":
         bpy.ops.object.mode_set(mode="OBJECT")
-    count = select_objects(job.get("collection"))
+    count, morph = select_objects(job.get("collection"))
     mode = job.get("animations", "actions")
     options = dict(
         filepath=job["destination"], check_existing=False, export_format="GLB",
-        use_selection=True, export_yup=True, export_apply=True,
+        use_selection=True, export_yup=True, export_apply=not morph,
         export_materials="EXPORT", export_image_format="AUTO", export_tangents=True,
-        export_skins=True, export_all_influences=True, export_morph=False,
+        export_skins=True, export_all_influences=True, export_morph=morph,
         export_animations=mode != "none", export_animation_mode="NLA_TRACKS" if mode == "tracks" else "ACTIONS",
         export_force_sampling=True, export_frame_step=1, export_anim_slide_to_zero=True,
     )
+    if morph:
+        options.update(export_morph_normal=True, export_morph_tangent=True,
+                       export_morph_animation=mode != "none", export_try_sparse_sk=True)
     if "FINISHED" not in bpy.ops.export_scene.gltf(**options):
         raise ValueError("glTF export was cancelled")
     scene = bpy.context.scene

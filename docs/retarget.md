@@ -30,10 +30,10 @@ python ifscape.py asset retarget "$case/courier.glb" "$case/automaton.glb" `
 ```
 
 - `root` 用源骨架名称，通常选骨盆。该节点和子树内的同名节点自动配对。`map` 的键为源节点，值为目标名称，填 `null` 可跳过同名节点。参与配对的名字须唯一。工具允许跳过辅助骨，要求最近的已配对祖先一致。
-- `clips` 以源动作名为键。`as` 改输出名，默认沿用源名。输出不可与目标现有动作或其他新动作重名。`base` 指定目标已有动作，按归一化时间采样，可保留胸灯、尾巴等未配对节点的表演。`loop` 默认关闭，开启后检查首尾位置、旋转和缩放接缝。运行时仍需由播放器指定循环。
+- `clips` 以源动作名为键。`as` 改输出名，默认沿用源名。输出不可与目标现有动作或其他新动作重名。`base` 指定目标已有动作，按归一化时间采样，可保留胸灯、尾巴等未配对节点的表演以及目标的[形态键](morph3d.md)动画。`loop` 默认关闭，开启后检查首尾位置、旋转、缩放和形态权重接缝。运行时仍需由播放器指定循环。
 - 默认以两边各自的 glTF 节点静态姿态校准。若一边是 A 姿、另一边是 T 姿，先各自做一个相同的中立姿势，再用 `"sourcePose": {"clip": "lineup", "time": 0}` 与 `"targetPose": {"clip": "ready", "time": 0.4}` 指定参考帧。`time` 是秒，可省略。两边都使用 Y 轴向上，水平朝向不同时用 `yaw` 给出从源角色转向目标角色的角度，单位为度。
 - 工具在模型空间比较源动作和参考帧，将旋转差应用于目标参考帧，再换回目标父子空间。源骨盆以上的转动、位移也会计入。只有所选根节点直接接收平移变化，四肢沿用目标尺寸。`scale` 控制平移与步幅的比例，默认用目标、源双腿总长度的比值，未配置腿链时默认 1。
-- `fps` 可取 1 至 240 的整数，默认 60。输入支持 STEP、LINEAR、CUBICSPLINE。输出为 LINEAR 轨道，额外保留接触边界与 STEP 切换时刻。快速奔跑、双手近景可尝试 120，再比较文件体积和脚底误差。
+- `fps` 可取 1 至 240 的整数，默认 60。输入支持 STEP、LINEAR、CUBICSPLINE。输出为 LINEAR 轨道，额外保留接触边界与 STEP 切换时刻。若一条 LINEAR 轨道的键数不超过采样点数，也会保留该轨的原始关键时刻。快速奔跑、双手近景可尝试 120，再比较文件体积和脚底误差。
 
 
 ## 脚底稳定与实际走速
@@ -100,6 +100,6 @@ python ifscape.py asset retarget "$case/courier.glb" "$case/automaton.glb" `
 
 ## 输入范围
 
-只接受独立 GLB、内嵌资源和非稀疏的浮点 TRS 动画。参与求解的节点需要正的均匀静态缩放。目标配对节点须能写入 TRS，静态祖先可含无剪切的变换矩阵。源骨架可以超过运行时的 64 关节蒙皮预算，目标仍须通过引擎预检。遇到 `retarget_joint` 时先看节点名和匹配个数，`retarget_clip` 会列出可用动作，`invalid_retarget` 会指出配对表字段或不兼容的父链。
+只接受独立 GLB、内嵌资源和非稀疏的浮点 TRS 动画。可同时含有形态键与权重轨，源模型的表情不会映射到目标角色。需要目标角色的表情时，可指定含表情的 `base` 动作或在运行时覆盖权重。参与求解的节点需要正的均匀静态缩放。目标配对节点须能写入 TRS，静态祖先可含无剪切的变换矩阵。源骨架可以超过运行时的 64 关节蒙皮预算，目标仍须通过引擎预检。遇到 `retarget_joint` 时先看节点名和匹配个数，`retarget_clip` 会列出可用动作，`invalid_retarget` 会指出配对表字段或不兼容的父链。
 
 设计借鉴 [Godot 对骨骼参考姿态和平移轨道的处理](https://docs.godotengine.org/en/stable/tutorials/assets_pipeline/retargeting_3d_skeletons.html) 和 [Unreal 的链映射与 IK 校准](https://dev.epicgames.com/documentation/en-us/unreal-engine/ik-rig-animation-retargeting-in-unreal-engine)。烘焙输出遵循 [glTF 2.0 动画通道规范](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#animations)。

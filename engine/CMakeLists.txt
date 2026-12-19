@@ -32,6 +32,7 @@ add_library(ifscape_core STATIC
   src/animation/constraints.cpp
   src/animation/footing3d.cpp
   src/animation/document.cpp
+  src/animation/morph.cpp
   src/animation/sequence2d.cpp
   src/assets/assets.cpp
   src/audio/acoustics.cpp
@@ -78,6 +79,7 @@ add_library(ifscape_render STATIC
   src/rendering/gltf.cpp
   src/rendering/images.cpp
   src/rendering/lighting.cpp
+  src/rendering/morph.cpp
   src/rendering/projectors.cpp
   src/rendering/pipeline.cpp
   src/rendering/primitives.cpp

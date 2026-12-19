@@ -493,6 +493,8 @@ def _entity(item, state, mode, size, declaration):
             row["layers"] = mesh["layers"]
         if mesh.get("constraints"):
             row["constraints"] = mesh["constraints"]
+        if mesh.get("morphs"):
+            row["morphs"] = mesh["morphs"]
         if mesh.get("lodModel"):
             row.update(lodModel=mesh["lodModel"], lodDistance=mesh["lodDistance"])
         if mesh.get("cullDistance"):

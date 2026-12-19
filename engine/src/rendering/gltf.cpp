@@ -1,4 +1,5 @@
 #include "model.hpp"
+#include "morph.hpp"
 #include "animation/document.hpp"
 #include "scene/components.hpp"
 #include <glm/gtc/type_ptr.hpp>
@@ -84,8 +85,7 @@ void loadGeometry(Primitive& dst,const cgltf_primitive& primitive,size_t joints)
         const int dim=int(cgltf_num_components(accessor->type));
         expect(accessor->count==vertices.size() && dim>=minDim && dim<=maxDim,"invalid attribute shape");
         std::vector<float> data(vertices.size()*dim);
-        expect(cgltf_accessor_unpack_floats(accessor,data.data(),data.size())==data.size(),"invalid attribute");
-        expect(std::all_of(data.begin(),data.end(),[](float n){return std::isfinite(n);}),"non-finite attribute");
+        animation::unpackFloats(*accessor,data);
         for (size_t i=0;i<vertices.size();++i)
             std::copy_n(data.data()+i*dim,dim,glm::value_ptr(vertices[i].*field));
     };
@@ -114,7 +114,23 @@ void loadGeometry(Primitive& dst,const cgltf_primitive& primitive,size_t joints)
         if (k>=vertices.size()) throw std::runtime_error("index outside vertex buffer");
         indices[i]=uint32_t(k);
     }
+    std::vector<uint32_t> sourceRows;
     if (!attribute(cgltf_attribute_type_normal)) {
+        if (primitive.targets_count) {
+            // A morph without authored normals must remain flat, including
+            // across indexed edges. Split corners only in this special case.
+            if (index) {
+                sourceRows=indices;
+                std::vector<MeshVertex> split;
+                split.reserve(indices.size());
+                for (auto& i:indices) {
+                    split.push_back(vertices[i]);
+                    i=uint32_t(split.size()-1);
+                }
+                vertices.swap(split);
+            }
+            for (auto& v:vertices) v.tangent=Vec4(0);
+        }
         for (auto& v:vertices) v.normal=Vec3(0);
         for (size_t i=0;i<indices.size();i+=3) {
             auto& a=vertices[indices[i]]; auto& b=vertices[indices[i+1]]; auto& c=vertices[indices[i+2]];
@@ -123,6 +139,7 @@ void loadGeometry(Primitive& dst,const cgltf_primitive& primitive,size_t joints)
         }
         for (auto& v:vertices) v.normal=glm::length(v.normal)>1e-8f?glm::normalize(v.normal):Vec3(0,1,0);
     }
+    if (primitive.targets_count) loadMorph(dst,primitive,vertices,sourceRows);
     dst.upload(vertices,indices);
 }
 
@@ -153,6 +170,7 @@ Model Model::load(Assets& assets,Textures& textures,const std::string& name) {
                 if (node.skin) dst.skin=int(cgltf_skin_index(data.get(),node.skin));
                 dst.material=material(textures,*data,p.material,name);
                 loadGeometry(dst,p,node.skin?node.skin->joints_count:0);
+                if (dst.morph) dst.morph->first=model.morphSlot(i).offset;
             }
         }
         expect(!model.geometry.empty(),"no renderable nodes");

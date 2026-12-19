@@ -334,9 +334,11 @@ void motionTests() {
 }
 #include "layer_tests.hpp"
 #include "pose_tests.hpp"
+#include "morph_tests.hpp"
 void socketTests() {
     layerTests();
     constraintTests();
+    morphTests();
     const auto root=pathFromUtf8(TEST_OUTPUT)/"sockets";
     writeJsonFile(root/"game.json",Json::parse(R"({"id":"rig","width":320,"height":180,"scene":"scenes/main.json"})"));
     writeJsonFile(root/"scenes/main.json",Json::parse(R"({"name":"test","entities":[

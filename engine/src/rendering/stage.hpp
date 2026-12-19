@@ -1,5 +1,6 @@
 #pragma once
 #include "model.hpp"
+#include "morph.hpp"
 #include "pipeline.hpp"
 #include "lighting.hpp"
 #include "sea.hpp"
@@ -35,6 +36,7 @@ private:
         const Material3D* surface;
         const Texture* base;
         const std::vector<Mat4>* palette;
+        MorphStreams::Binding* morph;
         Mat4 transform;
         Box box;
         float distance,transition;
@@ -55,6 +57,7 @@ private:
     VertexArray empty_;
     Buffer bones_,instances_;
     std::map<std::string,Model> models_;
+    MorphStreams morphs_;
     std::vector<Item> items_;
     std::vector<Mesh> fragments_;
     std::vector<const Item*> queue_;

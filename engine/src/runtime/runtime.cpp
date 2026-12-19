@@ -50,6 +50,8 @@ Session::Bindings bindings(const Context& c) {
                 }
                 for (const auto& constraint:m.constraints)
                     result.insert({"constraint",*model,constraint.node,constraint.type});
+                for (const auto& morph:m.morphs)
+                    result.insert({"morph",*model,morph.node,morph.target});
             }
         }
     }
@@ -618,6 +620,12 @@ void Context::quit() { session_->quit=true; }
 Mat4 Context::socket(const std::string& id,std::string_view node) const {
     if (!session_) throw std::logic_error("socket requires an active session");
     return session_->sockets.sample(*session_->assets,world,id,node);
+}
+float Context::morph3D(const std::string& id,std::string_view node,std::string_view target) const {
+    if (!session_) throw std::logic_error("morph3D requires an active session");
+    const auto& e=world.get(id);
+    if (!e.mesh || e.mesh->model.starts_with("@")) throw std::invalid_argument(id+": morph3D requires a glTF mesh");
+    return session_->sockets.morph(*session_->assets,*e.mesh,node,target);
 }
 void Context::log(std::string s) { runtime_->diagnostic(*session_,false,std::move(s)); }
 void Context::warn(std::string s) { runtime_->diagnostic(*session_,true,std::move(s)); }

@@ -1,8 +1,10 @@
-"""Bounded, read-only views of dense accessors in a self-contained GLB."""
+"""Bounded, read-only views of GLB accessors and sparse morph replacements."""
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from array import array
+from bisect import bisect_left
+from dataclasses import dataclass, replace
 import math
 import struct
 
@@ -36,17 +38,29 @@ class Rows:
     component: int
     shape: str
     divisor: int
+    indices: array | None = None
+    replacements: Rows | None = None
 
     def __getitem__(self, index):
         if index < 0 or index >= self.count:
             raise IndexError(index)
+        if self.indices is not None:
+            i = bisect_left(self.indices, index)
+            if i < len(self.indices) and self.indices[i] == index:
+                return self.replacements[i]
+        if self.data is None:
+            return self.unpacker.unpack(bytes(self.unpacker.size))
         value = self.unpacker.unpack_from(self.data, self.offset + index * self.stride)
         if not self.divisor:
             return value
         return tuple(max(-1., v / self.divisor) for v in value)
 
     def check_finite(self, path):
-        if self.component == 5126 and any(not math.isfinite(x) for row in self for x in row):
+        dense = self
+        if self.replacements is not None:
+            self.replacements.check_finite(path + "/sparse/values")
+            dense = replace(self, indices=None, replacements=None)
+        if self.data is not None and self.component == 5126 and any(not math.isfinite(x) for row in dense for x in row):
             require(False, path, "Non-finite accessor data")
 
 
@@ -75,8 +89,10 @@ class Streams:
         start = self.start + v.get("byteOffset", 0)
         return start, v["byteLength"], v.get("byteStride")
 
-    def rows(self, index, path, shapes, types=(5126,)):
+    def rows(self, index, path, shapes, types=(5126,), *, sparse=False):
         item = ref(self.accessors, index, path)
+        if not sparse:
+            require("sparse" not in item and "bufferView" in item, path, "Use a dense accessor for this attribute")
         if index not in self.cache:
             rows = self._rows(item, f"/accessors/{index}")
             rows.check_finite(path)
@@ -89,8 +105,8 @@ class Streams:
         return result
 
     def _rows(self, item, path):
-        require("sparse" not in item, path, "Preflight needs dense accessors. Export without sparse data.")
-        begin, size, stride = self.view(item.get("bufferView"), path + "/bufferView")
+        dense = "bufferView" in item
+        begin, size, stride = self.view(item.get("bufferView"), path + "/bufferView") if dense else (0, 0, None)
         kind = item.get("componentType")
         shape = item.get("type")
         fields = {5120: "b", 5121: "B", 5122: "h", 5123: "H", 5125: "I", 5126: "f"}
@@ -107,10 +123,37 @@ class Streams:
         else:
             require(type(stride) is int and unpacker.size <= stride <= 252 and stride % 4 == 0,
                     path, "Invalid buffer view stride")
-        require(offset + (count - 1) * stride + unpacker.size <= size, path, "Accessor outside its buffer view")
+        if dense:
+            require(offset + (count - 1) * stride + unpacker.size <= size, path, "Accessor outside its buffer view")
+        else:
+            require(not offset, path, "An implicit zero base has no offset")
         normalized = item.get("normalized", False)
         divisors = {5120: 127, 5121: 255, 5122: 32767, 5123: 65535}
         require(type(normalized) is bool and (not normalized or kind in divisors),
                 path + "/normalized", "Invalid normalization")
-        return Rows(self.data, begin + offset, stride, unpacker, count, kind, shape,
+        rows = Rows(self.data if dense else None, begin + offset, stride, unpacker, count, kind, shape,
                     divisors[kind] if normalized else 0)
+        if "sparse" not in item:
+            return rows
+        patch, path = item["sparse"], path + "/sparse"
+        require(isinstance(patch, dict) and type(patch.get("count")) is int and 0 < patch["count"] <= count,
+                path, "Invalid sparse replacement count")
+
+        def part(name):
+            loc = path + "/" + name
+            block = patch.get(name)
+            require(isinstance(block, dict), loc, "Missing sparse data")
+            view = ref(self.views, block.get("bufferView"), loc + "/bufferView")
+            require("byteStride" not in view and "target" not in view, loc, "Sparse blocks must be tightly packed")
+            idx = name == "indices"
+            component = block.get("componentType") if idx else kind
+            require(not idx or component in (5121, 5123, 5125), loc, "Expected unsigned sparse indices")
+            return self._rows(dict(bufferView=block["bufferView"], byteOffset=block.get("byteOffset", 0),
+                                   count=patch["count"], componentType=component, type="SCALAR" if idx else shape,
+                                   normalized=False if idx else normalized), loc)
+
+        ids = array("I")
+        for i, in part("indices"):
+            require(i < count and (not ids or ids[-1] < i), path, "Expect increasing in-range sparse indices")
+            ids.append(i)
+        return replace(rows, indices=ids, replacements=part("values"))

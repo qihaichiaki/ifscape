@@ -103,7 +103,7 @@ class AssetChecks(unittest.TestCase):
             {"edit": lambda d: d["nodes"][0].update(name="tip")},
             {"edit": lambda d: d["nodes"][1].update(children=[1])},
             {"edit": lambda d: d["skins"][0].update(joints=[1]*65)},
-            {"edit": lambda d: d["meshes"][0]["primitives"][0].update(targets=[{"POSITION": 0}])},
+            {"edit": lambda d: d["meshes"][0]["primitives"][0].update(targets=[{"POSITION": 1}])},
             {"edit": lambda d: d["meshes"][0]["primitives"][0]["attributes"].update(JOINTS_1=1)},
             {"edit": lambda d: d.update(images=[{"uri": "absent.png"}])},
             {"edit": lambda d: d.update(extensionsRequired=["KHR_draco_mesh_compression"])},
