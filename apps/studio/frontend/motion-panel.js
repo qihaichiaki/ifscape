@@ -25,7 +25,7 @@ function updateStack(host,pose){
   }
   for(const c of constraints){
     const target=Array.isArray(c.target)?formatPoint(c.target):JSON.stringify(c.target);
-    add((c.type==='reach'?'触及':'瞄准')+'　'+c.node,c.weight,'目标　'+target);
+    add((c.type==='reach'?'触及':'瞄准')+'　'+c.node,c.weight,'模型目标　'+target);
   }
   $('section',host).innerHTML=rows.join('');
 }

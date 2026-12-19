@@ -30,6 +30,8 @@ return {
         if c.pressed("J") then c.animate("arm/1~", [=[CLIP]=], {fade=.1,loop=false}) end
         if c.pressed("L") then
             c.layer3D("arm/1~",1,{animation="rest",root=[=[PIVOT]=],exclude={"tip"},weight=.24})
+            c.constraint3D("arm/1~",1,{type="aim",node=[=[PIVOT]=],target={.3,1,1.8},limit=20,weight=.3})
+            c.constraint3D("arm/1~",2,{type="reach",node="tip",target={.5,1,-.8},pole={.3,1,.6},weight=.42})
         end
         if c.pressed("F") then c.freeze(not c.frozen) end
         if c.pressed("R") then c.reset() end
@@ -320,6 +322,9 @@ def recorded_motion(page, run, game, reports):
     overlay = held["layers"][0]
     require(overlay["root"] == PIVOT and overlay["exclude"] == ["tip"], overlay)
     require(abs(overlay["weight"] - 0.24) < 1e-6 and overlay["time"] == thaw["layers"][0]["time"], overlay)
+    aim, reach = held["constraints"]
+    require(aim["type"] == "aim" and aim["node"] == PIVOT and aim["limit"] == 20, aim)
+    require(reach["type"] == "reach" and reach["node"] == "tip" and reach["target"][0] == 0.5, reach)
     live = drive(*key("F", 10), *key("W", 21))
     window = {"start": 7, "end": 51}
     for values, code in (
@@ -335,6 +340,8 @@ def recorded_motion(page, run, game, reports):
     require(result["skeleton"][1] == result["points"][0], "Joint and attachment differ")
     require([v["tick"] for v in result["changes"]] == [7, 11, 15, 21, 22], result["changes"])
     require(result["changes"][1]["layers"] == ["rest"], "Missing animation layer")
+    require(result["changes"][1]["constraints"] == [PIVOT, "tip"], "Missing constraints")
+    require(result["constraints"] == held["constraints"], "Constraints changed during replay")
     require(len(set(result["worldTimes"][7:14])) == 1, "Clock advanced while frozen")
     require(result["origins"][0] != result["origins"][-1], "Missing actor displacement")
     require(result["points"] == result["samples"][-1], "Wrong endpoint")
@@ -368,7 +375,7 @@ def recorded_motion(page, run, game, reports):
     page.locator('[data-instant="15"]').click()
     page.wait_for_function("()=>document.querySelector('#motionStatus').textContent.includes('冻结')")
     labels = page.locator("#motionStack").inner_text()
-    require(all(label in labels for label in ("rest", PIVOT, "24%", "tip")), labels)
+    require(all(label in labels for label in ("rest", PIVOT, "24%", "tip", "瞄准", "触及", "42%")), labels)
     shot(page, reports / "take.png")
     page.locator('[data-light-tab="query"]').click()
     page.wait_for_function("()=>document.querySelector('#motionArgs')?.value")
