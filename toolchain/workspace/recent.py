@@ -2,18 +2,31 @@
 from pathlib import Path
 
 from toolchain.workspace import locations, workspace
-from toolchain.projects.project import Problem, Project, read_object
+from toolchain.projects.project import Problem, Project
 
 
 def history_file():
     return workspace.guard(locations.location("studio") / "hub" / "recent.json")
 
 
-def folders(path, rules=None):
-    paths = read_object(path).get("paths") if path.is_file() else []
-    if not isinstance(paths, list) or not all(isinstance(p, str) and Path(p).is_absolute() for p in paths):
+def _paths(path, rules):
+    try:
+        paths = locations.read_local_json(path, guard=rules.guard).get("paths")
+    except FileNotFoundError:
+        return []
+    if not isinstance(paths, list) or not all(
+        isinstance(p, str) and "\0" not in p and Path(p).is_absolute() for p in paths
+    ):
         raise Problem("invalid_history", "最近工程记录格式不正确。请检查本机文件后重试。", file=str(path))
+    return paths
+
+
+def folders(path, rules=None):
     policy = rules or workspace.policy()
+    paths = _paths(path, policy)
+    # A failed workspace check applies to the entire list, not just one path.
+    if paths:
+        policy.protected()
     visible = []
     for value in paths[:32]:
         try:
@@ -27,11 +40,19 @@ def folders(path, rules=None):
 
 def record(folder, *, remove=False):
     path = history_file()
+
+    def check():
+        workspace.guard_project(folder)
+
     with locations.lock(path.with_suffix(".lock")):
-        items = [p for p in folders(path) if p != folder]
+        # Edit the stored paths, never the filtered view. An exclusion can be
+        # temporary and must not cause unrelated entries to disappear.
+        items = [p for p in _paths(path, workspace.policy()) if Path(p) != folder]
+        check()
         if not remove:
-            items.insert(0, folder)
-        locations.atomic_json(path, {"schema": "ifscape.recent/1", "paths": list(map(str, items[:32]))})
+            items.insert(0, str(folder))
+            items = items[:32]
+        locations.atomic_json(path, {"schema": "ifscape.recent/1", "paths": items}, recheck=check)
 
 
 def known_ids(rules):

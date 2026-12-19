@@ -9,7 +9,7 @@ import unittest
 from unittest.mock import patch
 
 from apps.cli import hub
-from tests.support.workspace import isolated_home
+from tests.support.workspace import block_reads, isolated_home, path_settings
 from toolchain.workspace import installation, locations, recent
 from toolchain.build.package import sha256
 from apps.cli.app import parser
@@ -48,6 +48,12 @@ class HubTests(unittest.TestCase):
         with self.assertRaises(Problem) as error:
             self.run_hub(*args)
         self.assertEqual(code, error.exception.code)
+
+    def neighbor_settings(self):
+        neighbor = self.root / "Workbench"
+        isolated_home(neighbor)
+        (neighbor / "Ifscape.exe").touch()
+        return neighbor / locations.SETTINGS
 
     def test_missing_implicit_library_is_empty_until_the_first_project(self):
         fresh = self.home.parent / "fresh"
@@ -153,6 +159,89 @@ class HubTests(unittest.TestCase):
         self.run_hub("forget", renamed)
         self.assertTrue((renamed / "game.json").is_file())
         self.assertFalse(any(g["recent"] for g in self.run_hub("library")["games"]))
+
+    def test_writing_recents_never_prunes_hidden_entries_or_probes_them(self):
+        a, b, c = [Path(self.run_hub("create", name)["path"]) for name in "ABC"]
+        history = recent.history_file()
+        self.configure([a])
+        original = Path.lstat
+
+        def guard(path, *args, **kwargs):
+            self.assertFalse(path.is_relative_to(a), path)
+            return original(path, *args, **kwargs)
+
+        with patch.object(Path, "lstat", guard):
+            self.assertEqual(recent.folders(history), [c, b])
+            self.assertNotIn("warning", self.run_hub("remember", b))
+            self.run_hub("forget", c)
+            self.assertEqual(recent.folders(history), [b])
+        self.configure([])
+        self.assertEqual(recent.folders(history), [b, a])
+
+    @unittest.skipUnless(os.name == "nt", "Windows file sharing")
+    def test_locked_neighbor_blocks_forget_and_remember_without_rewriting_recents(self):
+        a, b, c = [Path(self.run_hub("create", name)["path"]) for name in "ABC"]
+        marker = self.neighbor_settings()
+        history = recent.history_file()
+        before = history.read_bytes()
+        self.assertEqual(recent.folders(history), [c, b, a])
+        with block_reads(marker), patch("time.sleep"):
+            self.check_error("invalid_settings", "forget", c)
+            self.check_error("invalid_settings", "remember", a)
+            self.assertEqual(history.read_bytes(), before)
+        with block_reads(marker) as release, patch("time.sleep", side_effect=lambda _: release()):
+            self.run_hub("forget", c)
+        self.assertEqual(recent.folders(history), [b, a])
+        self.assertTrue((c / "game.json").is_file())
+
+    @unittest.skipUnless(os.name == "nt", "Windows file sharing")
+    def test_late_lock_warns_after_open_or_create_but_keeps_original_history(self):
+        project = self.run_hub("create", "Existing")
+        marker = self.neighbor_settings()
+        history = recent.history_file()
+        before = history.read_bytes()
+        record = recent.record
+
+        def after_open(folder):
+            with block_reads(marker), patch("time.sleep"):
+                record(folder)
+
+        with patch.object(recent, "record", side_effect=after_open):
+            for action, target in (("remember", project["path"]), ("create", "New")):
+                with self.subTest(action=action):
+                    row = self.run_hub(action, target)
+                    self.assertIn("warning", row)
+                    self.assertEqual(history.read_bytes(), before)
+                    self.assertEqual(Project.load(row["path"]).id, row["id"])
+
+    @unittest.skipUnless(os.name == "nt", "Windows file sharing")
+    def test_recheck_scope_before_retrying_a_recent_write(self):
+        project = self.run_hub("create", "Existing")
+        marker = self.neighbor_settings()
+        history = recent.history_file()
+        before = history.read_bytes()
+        with history.open("rb") as reader:
+
+            def change_scope(_):
+                reader.close()
+                write_json(marker, path_settings(marker.parent, protected=[project["path"]]))
+
+            with patch("time.sleep", side_effect=change_scope):
+                self.check_error("protected_path", "forget", project["path"])
+        self.assertEqual(history.read_bytes(), before)
+
+    def test_current_settings_apply_even_inside_a_private_parent(self):
+        folder = Path(self.run_hub("create", "Garden")["path"])
+        for name in ("userdata", "feedback", "saves", ".ifscape-sessions"):
+            home = self.home.parent / name / "install"
+            isolated_home(home)
+            write_json(home / locations.SETTINGS, path_settings(home, protected=[folder / "scenes/old"]))
+            with self.subTest(parent=name), patch.dict(os.environ, IFSCAPE_HOME=str(home)):
+                with self.assertRaises(Problem) as failure:
+                    Project.load(str(folder))
+                self.assertEqual(failure.exception.code, "protected_path")
+                self.check_error("protected_path", "remember", folder)
+                self.assertFalse(recent.history_file().exists())
 
     def test_excluded_parent_and_stale_records_are_not_probed(self):
         previous = self.run_hub("create", "previous")

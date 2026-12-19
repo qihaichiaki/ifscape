@@ -106,8 +106,6 @@ class Inventory:
             return {}
 
     def local_paths(self, file):
-        if self.hidden(file):
-            return
         try:
             config = locations.read_settings(file, guard=self.policy.guard)
         except Problem as exc:
@@ -140,6 +138,8 @@ class Inventory:
                 self.generated[path] = key
 
     def current_paths(self):
+        # The selected installation's own marker is a known input even if its
+        # parent happens to be named "saves". Only discovery skips such trees.
         local = locations.settings()
         if not self.policy.excluded(local):
             self.local_paths(local)
@@ -189,7 +189,8 @@ class Inventory:
 
         settings.discard(locations.settings())
         for file in sorted(settings, key=lambda p: (len(p.parts), p)):
-            self.local_paths(file)
+            if not self.hidden(file):
+                self.local_paths(file)
         return installs, games, manifests, players
 
     @staticmethod
