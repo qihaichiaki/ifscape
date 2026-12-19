@@ -11,14 +11,25 @@ constexpr const char* preamble="#version 300 es\nprecision highp float;\nprecisi
 #else
 constexpr const char* preamble="#version 330 core\n";
 #endif
-std::string source(Assets& assets,const std::string& file) {
+std::string source(Assets& assets,const std::string& file,int depth=0) {
+    if (depth>8) throw std::runtime_error("recursive shader include: "+file);
     std::string code=assets.text("engine/shaders/"+file);
     // Only engine-owned libraries are included. Shared code is tracked by
     // the same asset cache and development reload as the top-level shader.
-    for (const std::string name:{"lighting.glsl","atmosphere.glsl","horizon.glsl"}) {
-        const auto token="#include \""+name+"\"";
-        if (const auto at=code.find(token);at!=std::string::npos)
-            code.replace(at,token.size(),assets.text("engine/shaders/"+name));
+    constexpr std::string_view include="#include \"";
+    size_t at=0;
+    while ((at=code.find(include,at))!=std::string::npos) {
+        if (at>0 && code[at-1]!='\n') { at+=include.size(); continue; }
+        const auto start=at+include.size();
+        const auto end=code.find('"',start);
+        const auto name=code.substr(start,end-start);
+        if (end==std::string::npos || !name.ends_with(".glsl") || name.find('.')!=name.size()-5 ||
+            name.find_first_not_of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.-")!=std::string::npos)
+            throw std::runtime_error("invalid shader include in "+file);
+        const auto block=source(assets,name,depth+1);
+        if (block.size()+code.size()>1024*1024) throw std::runtime_error("expanded shader too large: "+file);
+        code.replace(at,end+1-at,block);
+        at+=block.size();
     }
     return code;
 }

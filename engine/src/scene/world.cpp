@@ -86,6 +86,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         }
         if (std::is_same_v<Archive,Reader> || !v.lodModel.empty() || v.cullDistance>0) {
             a("lodModel",v.lodModel); a("lodDistance",v.lodDistance); a("cullDistance",v.cullDistance);
+            a("fadeDistance",v.fadeDistance);
         }
         if (std::is_same_v<Archive,Reader> || !v.materials.empty()) a("materials",v.materials);
     } else if constexpr (std::is_same_v<Type,Light3D>) {
@@ -398,7 +399,7 @@ void World::validate() const {
             require(!m.model.empty(),id + ": mesh has no model");
             require(m.blendWeight>=0 && m.blendWeight<=1 && m.fadeSeconds>=0 &&
                     (!m.blendAnimation.empty() || (m.blendWeight==0 && m.fadeSeconds==0)),id+": invalid clip blend");
-            require(m.cullDistance>=0 && m.lodDistance>=0 && (m.lodModel.empty()==(m.lodDistance==0)) &&
+            require(m.cullDistance>=0 && m.lodDistance>=0 && m.fadeDistance>=0 && (m.lodModel.empty()==(m.lodDistance==0)) &&
                     (m.cullDistance==0 || m.cullDistance>m.lodDistance),id+": invalid mesh LOD distances");
             for (const auto& [slot,surface]:m.materials) {
                 require(!slot.empty(),id+": missing material name");

@@ -72,6 +72,7 @@ struct Mesh {
     // Optional lower-detail asset and world-space distance cuts. Zero disables a cut.
     std::string lodModel;
     float lodDistance = 0, cullDistance = 0;
+    float fadeDistance = 0; // fade width before LOD and distance cuts, zero for hard cuts
     std::map<std::string,Material3D> materials; // exact name wins, "*" applies to all remaining slots
     void play(std::string clip, bool repeat = true, float rate = 1);
     void crossFade(std::string clip, float seconds, bool repeat = true, float rate = 1);

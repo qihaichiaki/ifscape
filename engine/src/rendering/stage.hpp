@@ -24,14 +24,17 @@ private:
     struct Item {
         const Primitive* geometry;
         const Mesh* mesh;
+#ifdef IFSCAPE_DEV
+        const std::string* modelFile;
+#endif
         const Material3D* surface;
         const Texture* base;
         const std::vector<Mat4>* palette;
         Mat4 transform;
-        float distance;
+        float distance,transition;
         bool transparent, mirrored;
     };
-    struct Instance { Mat4 transform; Vec4 color; };
+    struct Instance { Mat4 transform; Vec4 color; float transition; };
     Assets& assets_;
     Textures& textures_;
     Program shader_, depth_, sky_;
@@ -53,6 +56,7 @@ private:
     double time_{};
     int calls_{}, triangles_{}, visible_{}, batched_{}, culled_{}, reduced_{}, mirrorCalls_{};
     Model& asset(const std::string& file);
+    void enqueue(const Mesh& mesh,const Mat4& matrix,Vec3 eye,bool far,float transition);
     void gather(const Context& ctx);
     void renderPass(Program& program,const Mat4& vp,Pass pass
 #ifdef IFSCAPE_DEV

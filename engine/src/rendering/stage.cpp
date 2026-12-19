@@ -64,6 +64,29 @@ void Stage::clearFrame() {
     items_.clear(); queue_.clear(); poses_.clear();
     calls_=triangles_=visible_=batched_=culled_=reduced_=mirrorCalls_=0;
 }
+void Stage::enqueue(const Mesh& mesh,const Mat4& matrix,Vec3 eye,bool far,float transition) {
+    const auto& file=far?mesh.lodModel:mesh.model;
+    const auto& model=asset(file);
+    const Pose* pose=&model.bindPose;
+    if ((!mesh.animation.empty() || !mesh.blendAnimation.empty()) && !(far && model.clips.empty()))
+        pose=&poses_.emplace_back(model.evaluate(mesh));
+    const Texture* overrideTexture=mesh.texture.empty()?nullptr:&textures_.get(mesh.texture,true);
+    for (const auto& p:model.geometry) {
+        const bool skinned=p.skin>=0;
+        const auto world=skinned?matrix:matrix*pose->matrices[p.node];
+        const auto& s=settings(p.material,mesh);
+        const auto* base=!s.albedo.empty()?&textures_.get(s.albedo,true):
+            (overrideTexture?overrideTexture:p.material.base);
+        const auto distance=glm::length(eye-Vec3(world*Vec4(p.center,1)));
+        const bool transparent=p.material.blend || mesh.color.a*s.color.a<.999f;
+        const bool mirrored=glm::determinant(glm::mat3(world))<0;
+        items_.push_back({&p,&mesh,
+#ifdef IFSCAPE_DEV
+                         &file,
+#endif
+                         &s,base,skinned?&pose->palettes[p.skin]:nullptr,world,distance,transition,transparent,mirrored});
+    }
+}
 void Stage::gather(const Context& c) {
     wind_=c.world.environment.wind;
     time_=c.worldTime;
@@ -76,22 +99,16 @@ void Stage::gather(const Context& c) {
         if (mesh.cullDistance>0 && range>=mesh.cullDistance) { ++culled_; continue; }
         const bool farModel=!mesh.lodModel.empty() && range>=mesh.lodDistance;
         if (farModel) ++reduced_;
-        const auto& model=asset(farModel?mesh.lodModel:mesh.model);
-        const Pose* pose=&model.bindPose;
-        if ((!mesh.animation.empty() || !mesh.blendAnimation.empty()) && !(farModel && model.clips.empty()))
-            pose=&poses_.emplace_back(model.evaluate(mesh));
-        const Texture* overrideTexture=mesh.texture.empty()?nullptr:&textures_.get(mesh.texture,true);
-        for (const auto& p:model.geometry) {
-            const bool skinned=p.skin>=0;
-            const auto world=skinned?matrix:matrix*pose->matrices[p.node];
-            const auto& s=settings(p.material,mesh);
-            const auto* base=!s.albedo.empty()?&textures_.get(s.albedo,true):
-                (overrideTexture?overrideTexture:p.material.base);
-            const auto distance=glm::length(c.world.camera3d.eye-Vec3(world*Vec4(p.center,1)));
-            const bool transparent=p.material.blend || mesh.color.a*s.color.a<.999f;
-            const bool mirrored=glm::determinant(glm::mat3(world))<0;
-            items_.push_back({&p,&mesh,&s,base,skinned?&pose->palettes[p.skin]:nullptr,world,distance,transparent,mirrored});
-        }
+        const auto eye=c.world.camera3d.eye;
+        const auto weight=[&](float a,float b) {
+            if (mesh.fadeDistance<=0 || b<=a) return 1.f;
+            return std::min(1.f,(b-range)/std::min(b-a,mesh.fadeDistance));
+        };
+        if (!farModel && !mesh.lodModel.empty()) {
+            const float keep=weight(0,mesh.lodDistance);
+            enqueue(mesh,matrix,eye,false,keep);
+            if (keep<1.f) enqueue(mesh,matrix,eye,true,-keep);
+        } else enqueue(mesh,matrix,eye,farModel,weight(mesh.lodDistance,mesh.cullDistance));
     }
     std::stable_sort(items_.begin(),items_.end(),[](const Item& a,const Item& b) {
         if (a.transparent!=b.transparent) return !a.transparent;
@@ -107,6 +124,8 @@ void Stage::uploadGroup(const Primitive&) {
         glEnableVertexAttribArray(7+i);
         glVertexAttribDivisor(7+i,1);
     }
+    glVertexAttribPointer(12,1,GL_FLOAT,GL_FALSE,sizeof(Instance),reinterpret_cast<void*>(offsetof(Instance,transition)));
+    glEnableVertexAttribArray(12); glVertexAttribDivisor(12,1);
 }
 void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
 #ifdef IFSCAPE_DEV
@@ -131,6 +150,9 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
     for (int axis=0;axis<3;++axis)
         margin[axis]=(glm::length(Vec3(rows[3]))+glm::length(Vec3(rows[axis])))*glm::length(wind_)*1.25f;
     for (const auto& item:items_) {
+        // Picking chooses the dominant surface throughout a blend. Scene
+        // IDs, point edits and material names must not flicker between pixels.
+        if (picking && (item.transition<0 ? item.transition<=-.5f : item.transition<.5f)) continue;
         if (!picking && item.transparent!=(pass==Pass::Transparent)) continue;
         if (shadow && !item.mesh->castShadow) continue;
         if (!item.palette && !inFrustum(*item.geometry,vp*item.transform,margin,item.surface->sway)) continue;
@@ -155,7 +177,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         };
         const auto instance=[](const Item& part) {
             const auto color=part.mesh->color;
-            return Instance{part.transform,Vec4(radiance(Vec3(color)),color.a)};
+            return Instance{part.transform,Vec4(radiance(Vec3(color)),color.a),part.transition};
         };
         const auto first=instance(item);
         group_.clear();
@@ -172,6 +194,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
             previous=item.palette;
         }
         program.set("model",first.transform); program.set("tint",first.color);
+        program.set("transition",first.transition);
         program.set("instanced",int(count>1)); program.set("skinned",int(item.palette!=nullptr));
         program.set("factor",mat.factor*Vec4(radiance(Vec3(s.color)),s.color.a));
         program.set("alphaCutoff",mat.cutoff);
@@ -213,7 +236,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
             glDrawElementsInstanced(GL_TRIANGLES,p.count,GL_UNSIGNED_INT,nullptr,count);
             // VAOs keep array enables. Disable so a later single-item pass
             // (in particular picking) cannot read a recycled stream.
-            for (GLuint a=7;a<12;++a) glDisableVertexAttribArray(a);
+            for (GLuint a=7;a<13;++a) glDisableVertexAttribArray(a);
             batched_+=count-1;
         } else glDrawElements(GL_TRIANGLES,p.count,GL_UNSIGNED_INT,nullptr);
         if (coverage) glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);

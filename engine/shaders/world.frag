@@ -24,6 +24,7 @@ uniform bool coverage;
 out vec4 frag;
 #include "lighting.glsl"
 #include "atmosphere.glsl"
+#include "lod.glsl"
 
 vec3 linearColor(vec3 c) {
     return mix(c/12.92,pow((c+.055)/1.055,vec3(2.4)),greaterThan(c,vec3(.04045)));
@@ -81,7 +82,7 @@ vec3 shade(vec3 base,vec3 n,vec3 v) {
     return direct+indirect*ao;
 }
 void main() {
-    if (world.y<clipBelow) discard;
+    if (world.y<clipBelow || !lodVisible()) discard;
     vec4 texel=texture(albedoMap,uv);
     float alpha=texel.a*factor.a*vertex.a;
     if (coverage) {

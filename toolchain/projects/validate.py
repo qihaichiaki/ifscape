@@ -194,8 +194,8 @@ class Check:
             where = path + "/mesh"
             self.fields(where, mesh, flags="castShadow receiveShadow loop unlit doubleSided blendLoop",
                         numbers="metallic roughness emissive time speed blendWeight blendTime blendSpeed "
-                                "fadeSeconds lodDistance cullDistance", colors="color")
-            self.ranges(where, mesh, nonnegative="fadeSeconds lodDistance cullDistance", unit="blendWeight")
+                                "fadeSeconds lodDistance cullDistance fadeDistance", colors="color")
+            self.ranges(where, mesh, nonnegative="fadeSeconds lodDistance cullDistance fadeDistance", unit="blendWeight")
             for slot, settings in self.obj(where, mesh, "materials").items():
                 sub = where + "/materials/" + slot
                 if not slot:

@@ -7,9 +7,11 @@ layout(location=5) in vec4 weights;
 layout(location=6) in vec4 tangent;
 layout(location=7) in mat4 instanceTransform;
 layout(location=11) in vec4 instanceColor;
+layout(location=12) in float instanceTransition;
 layout(std140) uniform Bones { mat4 palette[64]; };
 uniform bool skinned;
 uniform bool instanced;
+uniform float transition;
 uniform mat4 model;
 uniform vec4 tint;
 uniform mat4 viewProjection;
@@ -22,8 +24,10 @@ out vec3 world;
 out vec3 normalWS;
 out vec4 tangentWS;
 flat out vec3 objectColor;
+flat out float lodWeight;
 void main() {
     mat4 transform=instanced?instanceTransform:model;
+    lodWeight=instanced?instanceTransition:transition;
     if (skinned) {
         ivec4 j=ivec4(joints);
         mat4 skin=palette[j.x]*weights.x+palette[j.y]*weights.y
