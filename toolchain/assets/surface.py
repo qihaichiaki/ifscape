@@ -1,0 +1,169 @@
+"""Indexed, smooth procedural surfaces for Ifscape glTF assets. Right-handed, Y up."""
+
+from __future__ import annotations
+
+from math import cos, sin, tau
+
+import numpy as np
+
+from .mesh import Mesh, Part, linear
+
+
+def unit_rows(points):
+    norms = np.linalg.norm(points, axis=-1, keepdims=True)
+    if not np.isfinite(norms).all() or np.any(norms < 1e-10):
+        raise ValueError("Expected finite nonzero vectors")
+    return points / norms
+
+
+def curve_frames(points, reference=(0, 1, 0)):
+    """Carry a perpendicular frame down a polyline without Frenet flips at bends."""
+    points = np.asarray(points, dtype=float)
+    if points.ndim != 2 or points.shape[1] != 3 or len(points) < 2:
+        raise ValueError("A sweep needs at least two 3D points")
+    segments = unit_rows(np.diff(points, axis=0))
+    tangents = np.vstack((segments[0], unit_rows(segments[:-1] + segments[1:]), segments[-1]))
+    u = np.empty_like(points)
+    hint = unit_rows(np.asarray(reference, float))
+    if abs(hint @ tangents[0]) > .995:
+        hint = np.eye(3)[np.argmin(abs(tangents[0]))]
+    u[0] = unit_rows(np.cross(hint, tangents[0]))
+    for i in range(1, len(points)):
+        # The shortest rotation between two consecutive tangents.
+        a, b = tangents[i - 1:i + 1]
+        d = 1 + a @ b
+        if d < 1e-8:
+            raise ValueError("Cannot sweep across a sharp reversal")
+        u[i] = u[i - 1] - (u[i - 1] @ b / d) * (a + b)
+    return u, np.cross(tangents, u)
+
+
+def catmull_rom(points, divisions=6):
+    """Interpolating open Catmull-Rom, including both endpoints once."""
+    key = np.asarray(points, dtype=float)
+    if len(key) < 2 or divisions < 1:
+        raise ValueError("Need two points and positive subdivisions")
+    padded = np.concatenate(([2 * key[0] - key[1]], key, [2 * key[-1] - key[-2]]))
+    t = np.arange(divisions, dtype=float).reshape((-1,) + (1,) * (key.ndim - 1)) / divisions
+    samples = []
+    for i in range(len(key) - 1):
+        a, b, c, d = padded[i:i + 4]
+        samples.append(b + .5 * t * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a))))
+    return np.concatenate([*samples, key[-1:]])
+
+
+class SurfaceMesh(Mesh):
+    """Smooth patches coexist with Mesh's hard-edged boxes and polygons."""
+
+    def face(self, points, color, **kwargs):
+        part = self.parts.get(self.mat)
+        if part and part.uvs and kwargs.get("uv") is None:
+            kwargs["uv"] = [(0., 0.)] * len(points)
+        elif part and not part.uvs and kwargs.get("uv") is not None:
+            part.uvs.extend([(0., 0.)] * len(part.position))
+        super().face(points, color, **kwargs)
+
+    def indexed(self, vertices, triangles, color, *, normals=None, uv=None):
+        """Add triangles. Optional per-vertex hex colors; infer area-weighted normals."""
+        points = np.asarray(vertices, float)
+        faces = np.asarray(triangles)
+        if points.ndim != 2 or points.shape[1] != 3 or not np.isfinite(points).all():
+            raise ValueError("Invalid vertex positions")
+        n = len(points)
+        if (faces.ndim != 2 or faces.shape[1] != 3 or not len(faces) or faces.dtype.kind not in "iu"
+                or faces.min() < 0 or faces.max() >= n):
+            raise ValueError("Invalid triangle indices")
+        if normals is None:
+            a, b, c = points[faces.T]
+            surface = np.cross(b - a, c - a)
+            normals = np.zeros_like(points)
+            for index in faces.T:
+                np.add.at(normals, index, surface)
+        if np.shape(normals) != (n, 3):
+            raise ValueError("Need one normal per vertex")
+        normals = unit_rows(np.asarray(normals, float))
+        colors = [linear(color)] * n if isinstance(color, str) else list(map(linear, color))
+        if len(colors) != n:
+            raise ValueError("Need one color per vertex")
+        if uv is not None and (np.shape(uv) != (n, 2) or not np.isfinite(uv).all()):
+            raise ValueError("Need one UV per vertex")
+        part = self.parts.setdefault(self.mat, Part())
+        first = len(part.position)
+        if uv is not None:
+            if not part.uvs:
+                part.uvs.extend([(0., 0.)] * first)
+            part.uvs.extend(uv)
+        elif part.uvs:
+            part.uvs.extend([(0., 0.)] * n)
+        part.position.extend(points)
+        part.normal.extend(normals)
+        part.color.extend(colors)
+        part.joints.extend([self.joint] * n)
+        part.indices.extend((faces.astype(np.int64).ravel() + first).tolist())
+
+    def grid(self, grid, color, *, wrap=False, reverse=False, uv_scale=None, normals=None):
+        """Connect rows, optionally wrapping the last column onto the first."""
+        grid = np.asarray(grid, dtype=float)
+        if grid.ndim != 3 or grid.shape[2] != 3 or min(grid.shape[:2]) < 2:
+            raise ValueError("Expected an M x N x 3 grid")
+        rows, columns = grid.shape[:2]
+        if wrap and columns < 3:
+            raise ValueError("Wrapped grids need at least three columns")
+        if wrap and uv_scale is not None:
+            raise ValueError("For a UV seam provide a duplicated column and matching normals")
+        starts = np.arange((rows - 1) * columns).reshape(rows - 1, columns)
+        ends = np.roll(starts, -1, axis=1)
+        if not wrap:
+            starts, ends = starts[:, :-1], ends[:, :-1]
+        a, b = starts.ravel(), ends.ravel()
+        faces = np.stack((a, b, a + columns, b, b + columns, a + columns), axis=-1).reshape(-1, 3)
+        uv = None
+        if uv_scale is not None:
+            u, v = np.meshgrid(np.linspace(0, uv_scale[0], columns), np.linspace(0, uv_scale[1], rows))
+            uv = np.stack((u, v), axis=-1).reshape(-1, 2)
+        if not isinstance(color, str):
+            color = np.broadcast_to(color, (rows, columns)).ravel()
+        if normals is not None:
+            normals = np.asarray(normals, dtype=float).reshape(-1, 3)
+        self.indexed(grid.reshape(-1, 3), faces[:, ::-1] if reverse else faces, color, normals=normals, uv=uv)
+
+    def sweep(self, path, radii, color, sides=8, *, reference=(0, 1, 0), caps=False, twist=0.):
+        """Open tube with round or elliptical cross sections. Radii are positive."""
+        path = np.asarray(path, dtype=float)
+        u, v = curve_frames(path, reference)
+        radii = np.asarray(radii, dtype=float)
+        if radii.ndim == 1:
+            radii = radii[:, None]
+        radii = np.broadcast_to(radii, (len(path), 2))
+        if np.min(radii) <= 0 or sides < 3:
+            raise ValueError("Tube requires positive radii and at least three sides")
+        u, v = u * radii[:, :1], v * radii[:, 1:]
+        angles = np.arange(sides) * (tau / sides) + np.broadcast_to(twist, len(path))[:, None]
+        grid = path[:, None] + np.cos(angles)[..., None] * u[:, None] + np.sin(angles)[..., None] * v[:, None]
+        colors = np.broadcast_to(color, len(path))
+        self.grid(grid, colors[:, None], wrap=True)
+        if caps:
+            for i in (0, -1):
+                self.face(list(map(tuple, grid[i])), colors[i], reverse=i == 0)
+
+    def ellipsoid(self, center, scale, color, sides=16, layers=10):
+        """Smooth ellipsoid with single, non-degenerate poles."""
+        if min(scale) <= 0 or sides < 3 or layers < 2:
+            raise ValueError("Invalid ellipsoid")
+        points = [(0., -1., 0.)]
+        indices = []
+        for k in range(1, layers):
+            a = k * tau / (2 * layers)
+            points.extend((sin(a) * cos(tau * i / sides), -cos(a), sin(a) * sin(tau * i / sides))
+                          for i in range(sides))
+        points.append((0., 1., 0.))
+        for i in range(sides):
+            a, b = 1 + i, 1 + (i + 1) % sides
+            indices.append((0, a, b))
+            for _ in range(layers - 2):
+                indices.extend(((a, a + sides, b), (b, a + sides, b + sides)))
+                a += sides
+                b += sides
+            indices.append((len(points) - 1, b, a))
+        xyz = np.asarray(points)
+        self.indexed(xyz * scale + center, indices, color, normals=xyz / scale)

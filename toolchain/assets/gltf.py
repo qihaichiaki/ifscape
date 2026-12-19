@@ -127,14 +127,58 @@ class BinaryScene:
     def material(self, name, fields):
         pbr = {"roughnessFactor": fields["roughness"], "metallicFactor": fields.get("metallic", 0)}
         mat = {"name": name, "pbrMetallicRoughness": pbr}
+        if "factor" in fields:
+            pbr["baseColorFactor"] = list(fields["factor"])
+        if fields.get("doubleSided"):
+            mat["doubleSided"] = True
+        if "alpha" in fields:
+            mode = fields["alpha"]
+            if mode not in ("OPAQUE", "MASK", "BLEND"):
+                raise ValueError("Expected OPAQUE, MASK or BLEND for the glTF alpha mode")
+            mat["alphaMode"] = mode
+            if mode == "MASK":
+                mat["alphaCutoff"] = fields.get("cutoff", .5)
+
+        def extension(key, values):
+            used = self.doc.setdefault("extensionsUsed", [])
+            if key not in used:
+                used.append(key)
+            mat.setdefault("extensions", {})[key] = values
+
+        if fields.get("unlit"):
+            extension("KHR_materials_unlit", {})
         if "emissive" in fields:
-            mat["emissiveFactor"] = fields["emissive"]
-        if "texture" in fields:
+            rgb = fields["emissive"]
+            if len(rgb) != 3 or min(rgb) < 0:
+                raise ValueError("Expected three nonnegative emissive channels")
+            strength = max(rgb)
+            if strength > 1:
+                extension("KHR_materials_emissive_strength", {"emissiveStrength": strength})
+                rgb = [v / strength for v in rgb]
+            mat["emissiveFactor"] = list(rgb)
+
+        def texture(data):
+            if data.startswith(b"\x89PNG\r\n\x1a\n"):
+                mime = "image/png"
+            elif data.startswith(b"\xff\xd8\xff"):
+                mime = "image/jpeg"
+            else:
+                raise ValueError("Expected an encoded PNG or JPEG texture")
             idx = len(self.doc.setdefault("images", []))
-            view = self.view(fields["texture"])
-            self.doc["images"].append({"bufferView": view, "mimeType": "image/png"})
+            self.doc["images"].append({"bufferView": self.view(data), "mimeType": mime})
             self.doc.setdefault("textures", []).append({"source": idx})
-            pbr["baseColorTexture"] = {"index": idx}
+            return {"index": idx}
+
+        if "texture" in fields:
+            pbr["baseColorTexture"] = texture(fields["texture"])
+        if "normal" in fields:
+            mat["normalTexture"] = dict(texture(fields["normal"]), scale=fields.get("normalScale", 1))
+        if "orm" in fields:
+            packed = texture(fields["orm"])
+            pbr["metallicRoughnessTexture"] = packed
+            mat["occlusionTexture"] = dict(packed, strength=fields.get("occlusionStrength", 1))
+        if "glow" in fields:
+            mat["emissiveTexture"] = texture(fields["glow"])
         self.doc["materials"].append(mat)
 
     def view(self, data):

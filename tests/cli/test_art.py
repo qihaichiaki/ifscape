@@ -10,7 +10,8 @@ from toolchain.assets import art
 from toolchain.projects.project import ROOT, Problem, Project, build, read_object, scratch_dir, write_json
 sys.path.insert(0, str(TOOLS / "python"))
 from PIL import Image
-from toolchain.assets import Mesh, Rig, BinaryScene
+import numpy as np
+from toolchain.assets import Mesh, Rig, BinaryScene, SurfaceMesh, catmull_rom, curve_frames
 
 
 class ImportTests(unittest.TestCase):
@@ -70,6 +71,36 @@ class ImportTests(unittest.TestCase):
         self.assertIn("open", description["animations"])
         self.assertEqual(description["materials"], 2)
         self.assertEqual(scene.bytes(), asset.read_bytes())
+
+    def test_indexed_shapes_and_materials(self):
+        mesh = SurfaceMesh("filigree")
+        mesh.ellipsoid((0, 0, 0), (3, 1, 2), "ddbb77")
+        part = mesh.parts["clay"]
+        p = np.asarray(part.position)
+        a, b, c = p[np.asarray(part.indices).reshape(-1, 3).T]
+        self.assertTrue((np.sum(a * np.cross(b - a, c - a), axis=1) > 0).all())
+        path = catmull_rom([(0, 0, 0), (0, 1, 0), (1, 2, 1), (2, 3, 1)])
+        u, v = curve_frames(path)
+        self.assertTrue(np.allclose((u * v).sum(axis=1), 0))
+        self.assertTrue(np.allclose(np.linalg.norm(u, axis=1), 1))
+        mesh.sweep(path, .1, "7799cc", caps=True)
+        mesh.grid([[(0, 0, 1), (1, 0, 1)], [(0, 1, 1), (1, 1, 1)]], "ffffff", uv_scale=(2, 2))
+        png = (self.icons / "wave.png").read_bytes()
+        scene = BinaryScene(mesh, materials={"clay": {"roughness": .7, "emissive": [5, 2, 0],
+                                                     "normal": png, "orm": png, "doubleSided": True}})
+        material = scene.doc["materials"][0]
+        self.assertEqual(len(part.uvs), len(part.position))
+        self.assertEqual(material["emissiveFactor"], [1, .4, 0])
+        self.assertEqual(material["extensions"]["KHR_materials_emissive_strength"]["emissiveStrength"], 5)
+        self.assertEqual(material["occlusionTexture"]["index"],
+                         material["pbrMetallicRoughness"]["metallicRoughnessTexture"]["index"])
+        target = self.assets / "filigree.glb"
+        target.write_bytes(scene.bytes())
+        self.assertEqual(art.describe(target)["triangles"], mesh.triangles)
+        with self.assertRaises(ValueError):
+            mesh.sweep([(0, 0, 0), (0, 0, 0)], 1, "ffffff")
+        with self.assertRaises(ValueError):
+            mesh.grid([[(0, 0, 0)] * 3] * 2, "ffffff")
 
     def test_invalid_bones_and_samples(self):
         rig = Rig()
