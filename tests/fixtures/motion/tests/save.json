@@ -1,0 +1,8 @@
+{
+  "steps": [
+    {"op": "tap", "key": "SPACE"},
+    {"op": "advance", "frames": 40},
+    {"op": "assert", "path": "/state/presses", "eq": 1},
+    {"op": "assert", "path": "/frame", "eq": 42}
+  ]
+}

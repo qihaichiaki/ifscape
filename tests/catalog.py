@@ -122,18 +122,18 @@ def all_checks(work, reports, jobs, base):
     parallel = ("--jobs", str(jobs))
     yield Check("style", "tests/style.py", "git+lint", ("--base", base))
     yield Check("tooling", "tests/integration/tooling.py", "python+art", ("--reports", reports / "tooling"))
-    yield Check("core", "ifscape.py", "windows", ("build", "examples/tide", "--tests", "--json", *parallel))
+    yield Check("core", "ifscape.py", "windows", ("build", "templates/2d", "--tests", "--json", *parallel))
     for project, name in REPLAYS.items():
         # Follow integration/acceptance.py for the original two cross-platform games.
         tolerance = ("--tolerance", "0.0001") if project in ("examples/tide", "examples/vale") else ()
         args = (project, "--reports", reports / name, *parallel, *tolerance)
         yield Check(name, "tests/integration/replays.py", "both", args)
     for name, script, game in (
-        ("locations", "location_switch", "skyway"),
-        ("navigation", "navigation", "vale"),
-        ("shortcuts", "shortcut_panel", "vale"),
+        ("locations", "location_switch", "2d"),
+        ("navigation", "navigation", "basic3d"),
+        ("shortcuts", "shortcut_panel", "basic3d"),
     ):
-        args = ("--project", f"examples/{game}", "--build-dir", work / game, "--reports", reports / name, *parallel)
+        args = ("--project", f"templates/{game}", "--build-dir", work / game, "--reports", reports / name, *parallel)
         yield Check(name, f"apps/studio/tests/{script}.py", "web", args)
     yield Check(
         "templates",
@@ -276,21 +276,23 @@ AREAS = {
     "toolchain/inspection/": "cli.compare cli.paired_reports cli.feedback cli.intervals cli.timing cli.motion trace_coverage",
     "CMakeLists.txt": "cli.staging core build_identity build_cache",
     "engine/": "core runtime_edges",
-    "engine/include/": "cli.projects cli.timing replay.platform2d replay.vale",
-    "engine/src/physics/": "cli.timing replay.platform2d replay.skyway",
+    "engine/include/": "cli.projects cli.timing replay.platform2d replay.3d",
+    "engine/src/physics/": "cli.timing replay.platform2d replay.platformer",
     "engine/src/audio/": "cli.mix_audio cli.replay_preview audio_balance music_fades audio_changes",
     "engine/src/replay/": "cli.projects cli.timing trace_coverage paced_replay",
     "engine/src/scripting/": "cli.scripts scripting regions",
-    "engine/src/rendering/": "platform2d_render replay.tide",
+    "engine/src/rendering/": "platform2d_render replay.2d replay.3d",
     "engine/shaders/": "platform2d_render",
     "tests/fixtures/platform2d/": "cli.replay_preview trace_coverage paced_replay platform2d_render regions",
+    "tests/fixtures/media/": "cli.art cli.compare tutorial",
+    "tests/fixtures/motion/": "cli.replay_preview preview audio_changes replay.motion",
     "tests/fixtures/runtime/": "runtime_edges",
-    "tests/integration/project_parity.py": "cli.paired_reports replay.tide",
+    "tests/integration/project_parity.py": "cli.paired_reports replay.motion",
     "tests/integration/replays.py": "cli.paired_reports",
     "tests/integration/live_cycle.py": "cli.live cli.live_status",
     "tests/regression/build_identity.py": "cli.staging cli.feedback",
     "tests/regression/build_cache.py": "cli.staging performance",
-    "tests/support/paired_reports.py": "cli.paired_reports replay.tide",
+    "tests/support/paired_reports.py": "cli.paired_reports replay.motion",
     "tests/support/studio_audio.py": "cli.replay_preview audio_changes audio_balance music_fades",
     "tests/regression/replay_preview.py": "cli.replay_preview",
     "tests/regression/music_fades.py": "cli.mix_audio cli.replay_preview",
@@ -302,8 +304,10 @@ AREAS = {
     "tests/e2e/release_batch.py": "e2e.release_batch cli.distribution cli.evidence cli.studio_evidence",
     "scripts/": "cli.distribution cli.evidence cli.studio_export cli.studio_evidence cli.upgrade_studio_evidence",
     "templates/": "cli.projects cli.scripts templates",
-    "examples/": "cli.art tooling",
-    "examples/vale/": "cli.vale_route navigation shortcuts",
+    "templates/2d/": "tooling locations",
+    "templates/basic3d/": "navigation shortcuts",
+    "examples/": "cli.projects",
+    "examples/vale/": "cli.vale_route",
     "docs/": "integration.layout",
     "docs/reference/cpp.md": "tutorial",
     "docs/tutorials/assets.md": "tutorial",

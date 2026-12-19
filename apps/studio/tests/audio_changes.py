@@ -1,4 +1,5 @@
-"""Reproduce Skyway's gain-only proposal through F8, both CLI players and Studio."""
+"""Reproduce a gain-only proposal through F8, both CLI players and Studio."""
+
 from __future__ import annotations
 
 import argparse
@@ -53,7 +54,7 @@ def edit_during_freeze(page):
 
 
 def record(original, home, jobs):
-    copy_game(ROOT / "examples/skyway", original)
+    copy_game(ROOT / "tests/fixtures/motion", original)
     with browser() as web, server(original, home, jobs=jobs) as running:
         page, errors = page_for(web, running)
         change(page, "/config/speed", 271)
@@ -65,7 +66,7 @@ def record(original, home, jobs):
         command(page, running, "view", {"mode": "game"})
         edit_during_freeze(page)
         command(page, running, "mark", {"origin": "game", "kind": "point", "from": [344, 360], "tick": 29})
-        page.locator("#note").fill("模拟意见　把第一环穿环声调轻，保持其他声音、飞行和投递不变。")
+        page.locator("#note").fill("模拟意见　把第一环穿环声调轻，保持其他声音、运动和计数不变。")
         press(page, "review:save")
         page.wait_for_selector(".receipt", timeout=30000)
         ref = page.locator(".receipt button").inner_text()
@@ -84,7 +85,7 @@ def propose(original, proposal, ref, env, jobs):
     script = proposal / SCRIPT
     raw = script.read_bytes()
     call = b'ctx.play("assets/audio/gust.wav", 0.6)'
-    require(raw.count(call) == 1, "Expected one gust call in Skyway")
+    require(raw.count(call) == 1, "Expected one gust call in the motion fixture")
     script.write_bytes(raw.replace(call, b'ctx.play("assets/audio/gust.wav", id == "wind1" and 0.35 or 0.6)'))
     result = cli("feedback", "propose", ref, "--project", proposal, "--note", "仅调低第一环的穿环声。",
                  "-j", jobs, env=env)
@@ -217,7 +218,7 @@ def main():
         cli("build", project, "--dev", "-p", "web", "-j", args.jobs, env=env)
     review(original, proposal, ref, home, results[0], out)
     require({p: sha256(p) for p in store.glob("*" + SUFFIX)} == packets, "Review modified feedback")
-    print("Skyway gain change verified at tick 35 on both CLI players and in Studio")
+    print("Fixture gain change verified at tick 35 on both CLI players and in Studio")
 
 
 if __name__ == "__main__":

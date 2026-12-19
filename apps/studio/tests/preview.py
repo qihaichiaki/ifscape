@@ -1,4 +1,5 @@
-"""Measure Studio at the actual game canvas and the Wasm presenter, using an isolated Skyway copy."""
+"""Measure Studio at the actual game canvas and the Wasm presenter, using an isolated motion fixture."""
+
 from __future__ import annotations
 
 import argparse
@@ -242,7 +243,7 @@ def live(page, r, out):
 
 
 def single(page, r, out, seconds):
-    # Cross the first wind ring repeatedly. Alternate laps trigger a sound,
+    # Cross the gate repeatedly. Each entry triggers a sound,
     # with no generation reset or automatic end to mask drift.
     steps = [key("RIGHT", True), frames(50), key("RIGHT", False),
              key("LEFT", True), frames(50), key("LEFT", False)]*36
@@ -302,7 +303,7 @@ def pair(page, r, project, work, out, jobs, store):
     script = prop.path/"assets/scripts/main.lua"
     raw = script.read_bytes()
     marker = b'ctx.play("assets/audio/gust.wav", 0.6)'
-    require(raw.count(marker) == 1, "Skyway sound fixture changed")
+    require(raw.count(marker) == 1, "Motion sound fixture changed")
     script.write_bytes(raw.replace(marker, marker.replace(b"0.6", b"0.35")))
     build = work/"build/proposal-dev"
     cli("feedback", "propose", ref, "--project", prop.path, "--store", store, "-p", "web",
@@ -437,11 +438,11 @@ def main():
     home = work/"home"
     home.mkdir(parents=True)
     out.mkdir(parents=True)
-    entry, source, data, revision = None, ROOT, home/"userdata", None
+    entry, data, revision = None, home / "userdata", None
     if args.install:
         require(args.data_root and args.data_root.is_dir(), "Use isolated candidate studio and feedback directories")
         root = args.install.resolve()
-        entry, source, data = root/"Ifscape.Cli.exe", root/"Engine", args.data_root.resolve()
+        entry, data = root / "Ifscape.Cli.exe", args.data_root.resolve()
         revision = read_object(root/"package.json")["revision"]
         require(not data.is_relative_to(root) and not root.is_relative_to(data), "Keep fixture data separate")
     env = dict(os.environ, IFSCAPE_HOME=str(home))
@@ -450,7 +451,7 @@ def main():
         paths[name] = path = Path(cli("paths", "get", name, env=env, entry=entry)["paths"][name]["path"]).resolve()
         require(path != data and path.is_relative_to(data) and (not path.exists() or not any(path.iterdir())),
                 "Expected empty, isolated studio and feedback directories")
-    project = copy_game(source/"examples/skyway", work/"original")
+    project = copy_game(ROOT / "tests/fixtures/motion", work / "original")
     original = identify(project)
     opts = dict(entry=entry, jobs=args.jobs, build_dir=work/"build/original-dev", serve_seconds=540)
     with browser() as web:

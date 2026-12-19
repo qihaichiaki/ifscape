@@ -38,11 +38,11 @@ class DeveloperChecks(unittest.TestCase):
 
     def test_scope_never_silently_runs_builds_and_unmapped_files_expand_coverage(self):
         self.assertEqual(select(self.catalog), (self.units, set(), []))
-        paths = ["engine/src/audio/audio.cpp", "toolchain/workspace/locations.py", "examples/vale/game.json"]
+        paths = ["engine/src/audio/audio.cpp", "toolchain/workspace/locations.py", "templates/platformer/game.json"]
         selected, suggested, unmatched = select(self.catalog, files=paths)
         self.assertFalse(unmatched)
-        self.assertLessEqual({"cli.mix_audio", "cli.locations", "cli.vale_route"}, selected)
-        self.assertLessEqual({"core", "replay.vale"}, suggested)
+        self.assertLessEqual({"cli.mix_audio", "cli.locations", "cli.projects"}, selected)
+        self.assertLessEqual({"core", "replay.platformer"}, suggested)
         if STUDIO:
             self.assertIn("studio.active_paths", selected)
             self.assertLessEqual({"audio_balance", "locations"}, suggested)
@@ -129,10 +129,8 @@ class DeveloperChecks(unittest.TestCase):
         self.assertNotIn("report", plan)
         hits = self.command("--find", "SWITCHING_LIBRARIES")["matches"]
         self.assertTrue(any("cli.locations" in hit["checks"] and hit["cases"] for hit in hits))
-        hits = {hit["source"]: hit["checks"] for hit in self.command("--find", "vale/tests/")["matches"]}
-        self.assertEqual(hits["examples/vale/tests/feathers.json"], ["replay.vale"])
-        self.assertEqual(hits["examples/vale/tests/visual/album.json"], [])
-        self.assertEqual(hits["examples/vale/tests/stress.py"], [])
+        hits = {hit["source"]: hit["checks"] for hit in self.command("--find", "motion/tests/")["matches"]}
+        self.assertEqual(hits["tests/fixtures/motion/tests/move.json"], ["replay.motion"])
         self.assertFalse(self.command("no-such-task", status=2)["ok"])
         self.assertFalse(self.command("--jobs", "0", status=2)["ok"])
 
@@ -148,13 +146,26 @@ class DeveloperChecks(unittest.TestCase):
 
     def test_replay_checks_cover_bundled_suites_without_scanning_personal_games(self):
         names = {name for name in self.catalog if name.startswith("replay.")}
-        self.assertLessEqual({"replay.tide", "replay.lua", "replay.basic3d", "replay.runtime"}, names)
+        self.assertLessEqual({"replay.motion", "replay.lua", "replay.basic3d", "replay.runtime"}, names)
         for name in names:
             project = Path(self.catalog[name].args[0])
             self.assertIn(project.parent.as_posix(), {"examples", "templates", "tests/fixtures"})
             self.assertEqual(name, "replay." + project.name)
         plan = self.command("--list", "--for", "templates/basic3d/tests/initial.json")
         self.assertIn("replay.basic3d", plan["suggested"])
+
+    def test_replay_lookup_distinguishes_manual_files_from_automatic_cases(self):
+        with tempfile.TemporaryDirectory(dir=scratch_dir()) as tmp:
+            root = Path(tmp)
+            for name in ("tests/play.json", "tests/visual/album.json", "tests/stress.py"):
+                path = root / "templates/2d" / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"{}")
+            with patch("tests.catalog.ROOT", root):
+                hits = {hit["source"]: hit["checks"] for hit in find({}, "2d/tests/")}
+            self.assertEqual(hits["templates/2d/tests/play.json"], ["replay.2d"])
+            self.assertEqual(hits["templates/2d/tests/visual/album.json"], [])
+            self.assertEqual(hits["templates/2d/tests/stress.py"], [])
 
     def test_duplicate_replay_id_names_both_projects_before_selection(self):
         aliases = {"examples/probe": "replay.probe", "templates/probe": "replay.probe"}
@@ -164,7 +175,11 @@ class DeveloperChecks(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt", "Windows path spelling")
     def test_path_selection_retains_case_but_matches_windows_files(self):
-        for path in ("apps/studio/frontend/shortcuts.js", "examples/vale/tests/feathers.json", "tests/cli/test_hub.py"):
+        for path in (
+            "apps/studio/frontend/shortcuts.js",
+            "templates/platformer/tests/last.json",
+            "tests/cli/test_hub.py",
+        ):
             with self.subTest(path=path):
                 self.assertEqual(select(self.catalog, files=[path.upper()]), select(self.catalog, files=[path]))
 

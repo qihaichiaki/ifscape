@@ -1,0 +1,15 @@
+{
+  "name": "Motion",
+  "camera2d": {"center": [640, 360], "zoom": 1},
+  "prefabs": {
+    "gate": {"sprite": {"size": [96, 132], "color": "#30786f", "layer": -1}}
+  },
+  "entities": [
+    {"id": "sky", "position": [640, 360, 0], "sprite": {"size": [1280, 720], "layer": -3, "color": "#122439"}},
+    {"id": "track", "position": [640, 360, 0], "sprite": {"size": [1130, 5], "layer": -2, "color": "#9fbcd4"}},
+    {"id": "wind1", "prefab": "gate", "position": [344, 360, 0]},
+    {"id": "wind2", "prefab": "gate", "position": [752, 200, 0]},
+    {"id": "goal", "position": [560, 360, 0], "sprite": {"size": [112, 112], "layer": -1, "color": "#d89634"}},
+    {"id": "pilot", "position": [152, 360, 0], "sprite": {"size": [56, 56], "color": "#e4fff8", "layer": 1}}
+  ]
+}

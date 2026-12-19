@@ -1,0 +1,9 @@
+{
+  "id": "motion_probe",
+  "title": "若境 · 动作与声音校验",
+  "width": 1280, "height": 720, "seed": 7,
+  "scene": "scenes/main.json",
+  "script": "assets/scripts/main.lua",
+  "config": {"speed": 240},
+  "preload": ["assets/audio/gust.wav", "assets/audio/gold.wav"]
+}

@@ -229,7 +229,7 @@ def run(web, game, build, home, out, reuse, jobs=None):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--project", type=Path, required=True, help="A skyway project or copy")
+    parser.add_argument("--project", type=Path, required=True, help="A trusted project or copy")
     parser.add_argument("--build-dir", type=Path, help="Matching Web development player build")
     parser.add_argument("--jobs", type=int)
     parser.add_argument("--reports", type=Path, required=True)
