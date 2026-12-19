@@ -455,7 +455,7 @@ Json Stage::stats() const {
             {"savedDraws",batched_},{"distanceCulled",culled_},{"reducedDetails",reduced_},
             {"reflectionDraws",mirrorCalls_},{"localLights",lights_.total()},{"gridLights",lights_.count()},
             {"shadowDraws",shadowCalls_},{"shadowTriangles",shadowTriangles_},{"frustumCulled",rejected_},
-            {"lightOverflow",lights_.overflow()},{"shadowCascades",shadows_.count()},
+            {"lightOverflow",lights_.overflow()},{"lightUploadBytes",lights_.uploadBytes()},{"shadowCascades",shadows_.count()},
             {"drawnTrianglesWithShadows",triangles_},{"shadowMapSize",shadows_.count()?Shadows::resolution:0}};
 }
 } // namespace ifscape::render

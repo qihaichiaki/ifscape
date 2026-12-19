@@ -26,6 +26,10 @@ Lua 可用 `c.light3D("rose", {scatter=.02, intensity=860})` 试光。C++ 修改
 
 实机报告里的 `resources.gpu.stage.drawnTrianglesWithShadows` 统计主视图、倒影、海面和阴影通道提交的三角形，包含重复绘制。单独查看 `shadowTriangles` 和 `shadowDraws` 评估投影网格的成本。`frustumCulled` 统计各通道中被视锥排除的网格图元组，同一组可能计数多次。
 
+局部光照按 32×18 个屏幕区域、48 层对数深度组织，正交视图使用其中一层。先将灯的球形或扇形范围投影到视图三轴，再按深度层裁剪。透视视图还用包围球排除光锥以外的分区。设计参考 [Clustered Deferred and Forward Shading](https://research.chalmers.se/en/publication/161725) 和 [Bart Wronski 的聚光灯裁剪分析](https://bartwronski.com/2017/04/13/cull-that-cone/)。
+
+直接照明与柔和阴影各有一份索引。每区两个以内的编号直接写入表头，更多编号使用附加表。`lightUploadBytes` 是本帧所有视图向显卡更新索引和光照数据的总字节数，不含阴影深度图或彩窗纹理。分区计数以最后绘制的主视图为准。某个分区超过 16 个候选时，`lightOverflow` 或 `indirectOverflow` 记录被舍弃的分配次数，同一盏灯可能计入多个分区。先检查有效范围，再为主光指定优先级。
+
 静态几何用局部包围盒做平面测试。蒙皮模型在导入时记录每根关节影响的顶点范围，每帧用实际姿势变换、合并，主视图、镜面和每个光源复用这组范围。要保证包围盒覆盖混合后的位置，骨骼权重必须非负，总和大于零。引擎会归一化权重。
 
 ## 在狭窄空间布置第三人称镜头

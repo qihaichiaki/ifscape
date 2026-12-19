@@ -1,5 +1,6 @@
 #pragma once
 #include "gl.hpp"
+#include "cluster.hpp"
 #include <array>
 
 namespace ifscape::render {
@@ -36,11 +37,14 @@ private:
 };
 
 // A CPU-built screen grid is usable on WebGL 2 as well as desktop GL 3.3.
-// It stores indices after the light records, so a fragment visits only its tile.
+// Each bank has a 32-bit entry per tile, with longer lists in an overflow area.
 class LightGrid {
 public:
-    static constexpr int columns=32,rows=18,slices=48,perTile=16,capacity=512;
-    static constexpr int clusters=columns*rows*slices, stride=32;
+    static constexpr int columns=ClusterView::columns,rows=ClusterView::rows,clusters=ClusterView::count;
+    static constexpr int perTile=16,capacity=512,stride=128,headers=capacity*2*4;
+    static constexpr int atlasRows(int banks) {
+        return (headers+banks*(clusters/4+clusters*2)+stride-1)/stride;
+    }
     static constexpr int maxSpots=8, resolution=1024, cookieSize=512;
     void gather(const World& world,Textures& textures);
     void clearFrame() {
@@ -48,6 +52,7 @@ public:
         occluders_.clear();
         count_=overflow_=contacts_=excess_=0;
         shadows_=spots_=dropped_=lampCount_=skippedVolumes_=0;
+        uploaded_=0;
     }
     void occlude(Vec3 a,Vec3 b,float radius,float strength);
     const Mat4& begin(int shadow) const;
@@ -65,6 +70,7 @@ public:
     int volumeOverflow() const { return skippedVolumes_; }
     void medium(Program& shader) const;
     size_t bytes() const;
+    size_t uploadBytes() const { return uploaded_; }
 private:
     struct Light {
         Vec4 centerRadius,energyCosOuter,axisCosInner;
@@ -87,7 +93,9 @@ private:
     std::vector<Light> lights_;
     struct Capsule { Vec4 centerRadius,a,b; };
     std::vector<Capsule> occluders_;
-    std::vector<std::array<Vec4,4>> data_;
+    std::vector<Vec4> data_;
+    std::vector<std::array<uint16_t,perTile>> slots_;
+    size_t uploaded_{};
     Vec2 scale_{};
     int count_{},overflow_{},contacts_{},excess_{},banks_{};
 };

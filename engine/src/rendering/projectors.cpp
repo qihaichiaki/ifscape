@@ -97,6 +97,6 @@ const Mat4& LightGrid::begin(int shadow) const {
 }
 size_t LightGrid::bytes() const {
     return layers_.bytes()+size_t(std::max(filtersAllocated_,0))*cookieSize*cookieSize*4*4/3+
-        size_t(banks_)*(clusters+capacity)*4*sizeof(Vec4);
+        (banks_?size_t(atlasRows(banks_))*stride*sizeof(Vec4):0);
 }
 } // namespace ifscape::render

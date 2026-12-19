@@ -130,60 +130,63 @@ void LightGrid::build(const Mat4& vp,int width,int height) {
     glBindTexture(GL_TEXTURE_2D,atlas_.id());
     if (banks_<needed) {
         banks_=needed;
-        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA32F,4*stride,banks_*(clusters+capacity)/stride,0,GL_RGBA,GL_FLOAT,nullptr);
+        glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA32F,stride,atlasRows(banks_),0,GL_RGBA,GL_FLOAT,nullptr);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_NEAREST);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
     }
     if (lights_.empty() && occluders_.empty()) return;
-    data_.assign(needed*clusters,{Vec4(-1),Vec4(-1),Vec4(-1),Vec4(-1)});
-    std::array<unsigned char,clusters> counts{};
-    const Mat4 planes=glm::transpose(vp);
-    const Vec3 span(glm::length(Vec3(planes[0])),glm::length(Vec3(planes[1])),glm::length(Vec3(planes[3])));
-    const auto index=[&](Vec4 bounds,std::array<Vec4,4> record,int base,int& count,int& overflow) {
-        const Vec4 p=vp*Vec4(Vec3(bounds),1);
-        const Vec3 r=span*bounds.w;
-        if (p.w+r.z<=0) return;
-        Vec2 low(-1),high(1);
-        if (p.w>r.z) {
-            const Vec2 a=Vec2(p)-Vec2(r),b=Vec2(p)+Vec2(r);
-            low=glm::min(a/(p.w-r.z),a/(p.w+r.z)); high=glm::max(b/(p.w-r.z),b/(p.w+r.z));
-            if (low.x>1 || low.y>1 || high.x< -1 || high.y< -1) return;
-        }
-        if (count>=capacity) { ++overflow; return; }
-        const auto tile=[](Vec2 v) {
-            return glm::ivec2(glm::clamp((v*.5f+.5f)*Vec2(columns,rows),Vec2(0),Vec2(columns-1,rows-1)));
-        };
-        const auto first=tile(low),last=tile(high);
-        const int row=int(data_.size());
-        data_.push_back(record);
-        ++count;
-        // Perspective clip W is view distance along the camera axis. In an
-        // orthographic view W=1 everywhere, giving an ordinary 2D grid.
-        const auto slice=[](float w) {
-            return std::min(slices-1,int(std::log2(1+std::max(0.f,w))*4));
-        };
-        const int start=slice(p.w-r.z),end=slice(p.w+r.z);
-        for (int z=start;z<=end;++z) {
-            for (int y=first.y;y<=last.y;++y) for (int x=first.x;x<=last.x;++x) {
-                const int at=(z*rows+y)*columns+x;
-                auto& used=counts[at];
-                if (used>=perTile) { ++overflow; continue; }
-                data_[base+at][used/4][used%4]=float(row);
-                ++used;
+    data_.assign(headers+needed*clusters/4,Vec4(0));
+    slots_.resize(clusters);
+    std::array<uint8_t,clusters> counts{};
+    const ClusterView view(vp);
+    const auto index=[&](Vec4 bounds,std::array<Vec4,4> record,int bank,int& count,int& overflow) {
+        int id=-1;
+        view.visit(bounds,Vec3(record[2]),bank==0?record[1].w:-2.f,[&](int at) {
+            if (id<0) {
+                if (count>=capacity) { id=0; ++overflow; return; }
+                // One-based ids leave zero as a terminator for the list.
+                id=bank*capacity+(++count);
+                std::copy(record.begin(),record.end(),data_.begin()+4*(id-1));
             }
+            if (!id) return;
+            auto& used=counts[at];
+            if (used>=perTile) { ++overflow; return; }
+            slots_[at][used++]=uint16_t(id);
+        });
+    };
+    const auto compact=[&](int bank) {
+        for (int k=0;k<clusters;++k) {
+            const int n=counts[k];
+            if (!n) continue;
+            const auto& ids=slots_[k];
+            const int key=headers+(bank*clusters+k)/4;
+            // Two 11-bit ids fit exactly in a float. For longer lists the
+            // negative header points to one or two additional RGBA texels.
+            if (n<=2) {
+                data_[key][k%4]=float(ids[0]+(n>1?2048*ids[1]:0));
+                continue;
+            }
+            const int start=int(data_.size());
+            data_[key][k%4]=-float(16*start+n-1);
+            data_.resize(start+(n+7)/8,Vec4(0));
+            for (int i=0;i<n;i+=2)
+                data_[start+i/8][i/2%4]=float(ids[i]+(i+1<n?2048*ids[i+1]:0));
         }
     };
     for (const auto& l:lights_)
         index(l.centerRadius,{l.centerRadius,l.energyCosOuter,l.axisCosInner,l.projection},0,count_,overflow_);
+    if (count_) compact(0);
     if (!occluders_.empty()) {
         counts.fill(0);
-        for (const auto& v:occluders_) index(v.centerRadius,{v.a,v.b,Vec4(0),Vec4(0)},clusters,contacts_,excess_);
+        for (const auto& v:occluders_) index(v.centerRadius,{v.a,v.b,Vec4(0),Vec4(0)},1,contacts_,excess_);
+        if (contacts_) compact(1);
     }
     if (count_ || contacts_) {
         data_.resize((data_.size()+stride-1)/stride*stride);
-        glTexSubImage2D(GL_TEXTURE_2D,0,0,0,4*stride,GLsizei(data_.size()/stride),GL_RGBA,GL_FLOAT,data_.data());
+        uploaded_+=data_.size()*sizeof(Vec4);
+        glTexSubImage2D(GL_TEXTURE_2D,0,0,0,stride,GLsizei(data_.size()/stride),GL_RGBA,GL_FLOAT,data_.data());
     }
 }
 void LightGrid::apply(Program& shader) const {

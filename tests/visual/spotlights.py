@@ -73,6 +73,27 @@ end }
                   nearFade=radius,unlit=True,color="#ff2200"))
              for i,radius in ((-1,6.5),(0,10/3),(1,0))]
     write_json(project/"scenes/near.json",dict(name="near",environment=env,camera3d=camera,entities=[clock,*panes]))
+    # Keep 496 records in a corner. The centre has either a single light
+    # or 16 equal shares. Its final light and occluder use ids 512 and 1024.
+    env.update(ambient="#a4a4a4")
+    camera.update(ortho=True,eye=[0,0,8])
+    for packed in (False,True):
+        group = [entities[0],clock]
+        if packed:
+            group.extend(dict(id=f"edge{i}",position=[-4.4,2.64,.04],light=dict(intensity=.01,range=.1,priority=5))
+                         for i in range(496))
+        n = 16 if packed else 1
+        group.extend(dict(id=f"lit{i}",position=[0,0,3],light=dict(color="#fa3600",intensity=21/n,range=6))
+                     for i in range(n))
+        for i in range(8 if packed else 1):
+            small = dict(a=[0,0,0],b=[0,0,0],radius=.024)
+            volumes = [small]*64 if packed else [small]
+            if i==(7 if packed else 0):
+                volumes[-1]=dict(a=[5.4,-3.1,.27],b=[5.4,-2.10,.27],radius=.25,strength=1)
+            group.append(dict(id=f"weight{i}",position=[-4.4,2.6,.04],
+                         mesh=dict(model="@cube",occluders=volumes)))
+        name = "packed" if packed else "reference"
+        write_json(project/f"scenes/{name}.json",dict(name=name,environment=env,camera3d=camera,entities=group))
 
 
 def run(work, reports, jobs):
@@ -131,7 +152,24 @@ def run(work, reports, jobs):
         assert near[220:260,560:590,0].min()>200
         assert .46<(near[224:256,384:416,0]>180).mean()<.54
         images[host,6] = near
-    for frame in range(1,7):
+        for name in ("reference","packed"):
+            path = reports/f"{host}_{name}.png"
+            report = path.with_suffix(".json")
+            cli("screenshot",project,"--scene",name,"--platform",host,"--frames",1,
+                "-o",path,"--report",report,"-j",jobs)
+            image = np.asarray(Image.open(path).convert("RGB"),dtype=float)
+            gpu = json.loads(report.read_text(encoding="utf8"))["final"]["resources"]["gpu"]["stage"]
+            if name=="reference":
+                assert image[240,400,0]>image[240,400,2]+35
+                assert image[240,480,2]<image[240,320,2]*.65
+                ref = image
+            else:
+                assert gpu["gridLights"]==gpu["indirectShadows"]==512
+                assert gpu["lightOverflow"]>0 and gpu["indirectOverflow"]>0
+                assert 0<gpu["lightUploadBytes"]<400000
+                assert abs(image[140:340,240:560]-ref[140:340,240:560]).max()<=1
+                images[host,7] = image
+    for frame in range(1,8):
         delta = abs(images["windows",frame]-images["web",frame])
         assert delta.mean()<.6 and (delta.max(axis=2)>12).mean()<.01, delta.mean()
         results[f"mae{frame}"]=float(delta.mean())

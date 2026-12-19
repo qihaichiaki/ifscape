@@ -104,32 +104,45 @@ vec3 lighting(vec3 n,vec3 v,vec3 l,vec3 diffuse,vec3 f0,float rough) {
 vec4 recordAt(int row,int i) {
     return texelFetch(lightGrid,ivec2((row%32)*4+i,row/32),0);
 }
-int cluster() {
+// Each nonnegative header stores two one-based ids. Negative headers
+// encode the address and length of a packed list, including ids 512,1024.
+vec4 gridTexel(int i) {
+    return texelFetch(lightGrid,ivec2(i&127,i>>7),0);
+}
+int clusterList(int bank) {
     ivec2 tile=clamp(ivec2(gl_FragCoord.xy*gridScale),ivec2(0),ivec2(31,17));
     int slice=min(47,int(log2(1.0+1.0/gl_FragCoord.w)*4.0));
-    return tile.x+32*(tile.y+18*slice);
+    int index=tile.x+32*(tile.y+18*(slice+48*bank));
+    return int(gridTexel(4096+(index>>2))[index&3]);
+}
+int lightAt(int header,int i,inout ivec4 pairs) {
+    if ((i&7)==0) pairs=header>=0 ? ivec4(header,0,0,0) : ivec4(gridTexel((-header>>4)+(i>>3)));
+    int pair=pairs[(i>>1)&3];
+    return ((pair>>((i&1)*11))&2047)-1;
+}
+int listLength(int header) {
+    return header>=0?(header==0?0:2):1+(-header&15);
 }
 // Approximate the blocked projected solid angle using the closest sphere
 // along each posed capsule. Fade the small tail before its cluster bound.
 float indirectVisibility(vec3 point,vec3 n) {
     if (indirectShadows==0) return 1.0;
-    int row=cluster()+32*18*48;
+    int header=clusterList(1);
     float value=1.0;
-    for (int i=0;i<4;++i) {
-        ivec4 records=ivec4(recordAt(row,i));
-        for (int j=0;j<4;++j) {
-            int id=records[j];
-            if (id<0) return value;
-            vec4 a=recordAt(id,0),b=recordAt(id,1);
-            vec3 axis=b.xyz-a.xyz;
-            float t=clamp(dot(point-a.xyz,axis)/max(dot(axis,axis),.000001),0.0,1.0);
-            vec3 delta=a.xyz+axis*t-point;
-            float rr=a.w*a.w,dd=dot(delta,delta);
-            if (dd>=25.0*rr) continue;
-            float ratio=min(1.0,rr/max(dd,.000001));
-            float cosine=clamp(dot(delta,n)*inversesqrt(max(dd,.000001)),0.0,1.0);
-            value*=1.0-b.w*ratio*cosine*(1.0-smoothstep(12.0*rr,25.0*rr,dd));
-        }
+    ivec4 pairs=ivec4(0);
+    int count=listLength(header);
+    for (int i=0;i<count;++i) {
+        int id=lightAt(header,i,pairs);
+        if (id<0) return value;
+        vec4 a=recordAt(id,0),b=recordAt(id,1);
+        vec3 axis=b.xyz-a.xyz;
+        float t=clamp(dot(point-a.xyz,axis)/max(dot(axis,axis),.000001),0.0,1.0);
+        vec3 delta=a.xyz+axis*t-point;
+        float rr=a.w*a.w,dd=dot(delta,delta);
+        if (dd>=25.0*rr) continue;
+        float ratio=min(1.0,rr/max(dd,.000001));
+        float cosine=clamp(dot(delta,n)*inversesqrt(max(dd,.000001)),0.0,1.0);
+        value*=1.0-b.w*ratio*cosine*(1.0-smoothstep(12.0*rr,25.0*rr,dd));
     }
     return value;
 }
@@ -137,29 +150,28 @@ vec3 nearby(vec3 point,vec3 n,vec3 v,vec3 diffuse,vec3 f0,float rough,bool recei
     vec3 light=vec3(0);
     if (localLights==0) return light;
     vec3 dx=dFdx(point),dy=dFdy(point);
-    int row=cluster();
-    for (int i=0;i<4;++i) {
-        ivec4 records=ivec4(recordAt(row,i));
-        for (int j=0;j<4;++j) {
-            int id=records[j];
-            if (id<0) return light;
-            vec4 pr=recordAt(id,0);
-            vec3 delta=pr.xyz-point;
-            float dd=dot(delta,delta);
-            float u=dd/(pr.w*pr.w);
-            if (u>=1.0 || dot(delta,n)<=0.0) continue;
-            vec3 l=delta*inversesqrt(max(dd,.00001));
-            vec4 energy=recordAt(id,1);
-            float falloff=(1.0-u*u);
-            float strength=falloff*falloff/(.04+dd);
-            if (energy.w> -1.0) {
-                vec4 axis=recordAt(id,2);
-                strength*=smoothstep(energy.w,max(energy.w+.00001,axis.w),dot(-l,axis.xyz));
-                if (strength<=0.0) continue;
-                energy.rgb*=projected(recordAt(id,3),point,n,dot(l,n),receives,false,dx,dy);
-            }
-            light+=lighting(n,v,l,diffuse,f0,rough)*energy.rgb*strength;
+    int header=clusterList(0);
+    ivec4 pairs=ivec4(0);
+    int count=listLength(header);
+    for (int i=0;i<count;++i) {
+        int id=lightAt(header,i,pairs);
+        if (id<0) return light;
+        vec4 pr=recordAt(id,0);
+        vec3 delta=pr.xyz-point;
+        float dd=dot(delta,delta);
+        float u=dd/(pr.w*pr.w);
+        if (u>=1.0 || dot(delta,n)<=0.0) continue;
+        vec3 l=delta*inversesqrt(max(dd,.00001));
+        vec4 energy=recordAt(id,1);
+        float falloff=(1.0-u*u);
+        float strength=falloff*falloff/(.04+dd);
+        if (energy.w> -1.0) {
+            vec4 axis=recordAt(id,2);
+            strength*=smoothstep(energy.w,max(energy.w+.00001,axis.w),dot(-l,axis.xyz));
+            if (strength<=0.0) continue;
+            energy.rgb*=projected(recordAt(id,3),point,n,dot(l,n),receives,false,dx,dy);
         }
+        light+=lighting(n,v,l,diffuse,f0,rough)*energy.rgb*strength;
     }
     return light;
 }

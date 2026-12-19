@@ -12,6 +12,7 @@
 #include "runtime/runtime.hpp"
 #include "platform/glfw_gamepads.hpp"
 #include "core/hash.hpp"
+#include "rendering/cluster.hpp"
 #include <cmath>
 #include <iostream>
 #include <limits>
@@ -553,6 +554,7 @@ void effectRateTests(Assets& assets,const fs::path& folder) {
 #include "collision3d.hpp"
 #include "character3d.hpp"
 #include "navigation3d.hpp"
+#include "cluster.hpp"
 void assetTests() {
     const fs::path folder = pathFromUtf8(TEST_OUTPUT);
     const auto before = Assets::liveBytes();
@@ -1541,7 +1543,7 @@ void interactionTests() {
 int main() {
     try {
         worldTests(); interactionTests(); gamepadTests(); physicsTests(); sleepingBodyTests(); bodyReplacementTests();
-        collision3DTests(); character3DTests(); navigation3DTests();
+        collision3DTests(); character3DTests(); navigation3DTests(); clusterTests();
         platformTests(); sequenceTests(); socketTests(); motionTests(); menuTests();
         assetTests(); runtimeTests(); dataReloadTests(); mediaReloadTests(); scriptTests();
         std::cout << Json{{"ok",true},{"checks",checks}}.dump() << '\n';
