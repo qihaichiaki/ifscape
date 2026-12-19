@@ -4,6 +4,7 @@ uniform sampler2D bloomMap;
 uniform sampler2D depthMap;
 uniform vec4 grading;
 uniform vec2 occlusion;
+uniform vec2 fogRange;
 uniform vec2 planes;
 uniform vec2 viewScale;
 uniform bool ortho;
@@ -25,7 +26,10 @@ float obscurance(vec2 uv) {
     float scale=ortho?1.0:-p.z;
     vec2 disc=.5*occlusion.y/(viewScale*scale);
     float radius=disc.y/px.y;
-    if (-p.z>=planes.y*.999 || radius<1.5) return 0.0;
+    // Fog already replaced distant geometry with the sky boundary. Avoid
+    // reintroducing its silhouette by darkening the composited haze.
+    float fog=clamp((length(p)-fogRange.x)/(fogRange.y-fogRange.x),0.0,1.0);
+    if (-p.z>=planes.y*.999 || fog>=1.0 || radius<1.5) return 0.0;
     // At silhouettes use the shorter depth difference on each axis.
     vec3 a=p-viewPos(uv-vec2(px.x,0)), b=viewPos(uv+vec2(px.x,0))-p;
     vec3 d=p-viewPos(uv-vec2(0,px.y)), e=viewPos(uv+vec2(0,px.y))-p;
@@ -43,7 +47,7 @@ float obscurance(vec2 uv) {
         sum+=facing*max(0.0,1.0-dist2/rr);
         direction=mat2(-.737369,.67549,-.67549,-.737369)*direction;
     }
-    return min(.78,sum*(2.65/12.0))*smoothstep(1.5,5.0,radius);
+    return min(.78,sum*(2.65/12.0))*smoothstep(1.5,5.0,radius)*(1.0-smoothstep(.045,1.0,fog));
 }
 // A linear midrange keeps authored hues stable. Compress highlights by peak
 // channel, then gradually let very bright emitters tend towards white.

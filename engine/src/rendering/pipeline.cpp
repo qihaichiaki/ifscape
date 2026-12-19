@@ -195,6 +195,7 @@ int Pipeline::finish(const Context& c,Viewport v,const Target& surface) {
     grade_.set("source",0); grade_.set("depthMap",1); grade_.set("bloomMap",2);
     grade_.set("grading",Vec4(exposure,env.bloom,env.vignette,env.saturation));
     grade_.set("occlusion",Vec2(env.ambientOcclusion,env.occlusionRadius));
+    grade_.set("fogRange",Vec2(env.fogStart,env.fogEnd));
     const float aspect=float(c.width)/c.height;
     const float halfHeight=camera.ortho?camera.height*.5f:std::tan(glm::radians(camera.fov)*.5f);
     grade_.set("viewScale",Vec2(aspect,1)*halfHeight);
