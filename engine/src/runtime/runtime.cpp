@@ -256,7 +256,10 @@ void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Sessi
     updateMs_=renderMs_=fps_=sampleSeconds_=0;
     draws_=sampleFrames_=0; ++generation_;
 #ifndef IFSCAPE_RELEASE
-    if (replayTimeline_) replayTimeline_->sessions.push_back(replayTimeline_->ticks);
+    if (replayTimeline_) {
+        replayTimeline_->sessions.push_back(replayTimeline_->ticks);
+        replayTimeline_->scenes.push_back(s.scene);
+    }
 #endif
 #ifdef IFSCAPE_DEV
     if (playtest_) playtest_->sessionChanged();

@@ -109,8 +109,10 @@ private:
     struct Timeline {
         uint64_t ticks{};
         std::vector<uint64_t> sessions;
+        std::vector<std::string> scenes;
     };
     std::optional<Timeline> replayTimeline_;
+    void endTimeline(Json& report);
     std::optional<Sound::Trace> audioTrace_;
     void beginCues(const Json& request);
     void endCues(Json& report);

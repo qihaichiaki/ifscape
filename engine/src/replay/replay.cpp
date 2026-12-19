@@ -247,14 +247,27 @@ void Runtime::endCues(Json& report) {
     report["audioOverflow"]=audioTrace_->overflow;
     audioTrace_.reset();
 }
+void Runtime::endTimeline(Json& report) {
+    if (!replayTimeline_)
+        return;
+    report["sessionTicks"] = std::move(replayTimeline_->sessions);
+    report["sessionScenes"] = std::move(replayTimeline_->scenes);
+    replayTimeline_.reset();
+}
 Json Runtime::control(const Json& step, const fs::path& output, Inspection inspection) {
     const auto before = generation_;
+    bool track = false;
     Json report={{"ok",true},{"errors",Json::array()},{"assertions",Json::array()},
                  {"snapshots",Json::array()},{"captures",Json::array()}};
     try {
         StepTrace collector(step,report);
         auto* trace=collector.enabled()?&collector:nullptr;
         beginCues(step);
+        // A drive can cross several rooms, including repeated loads of a
+        // room with the same IDs. Batch times are relative to this request.
+        track = !replayTimeline_ && step.value("trackSessions", false);
+        if (track)
+            replayTimeline_.emplace();
         if (!live_) start();
         if (step.contains("steps")) {
             checkBatch(step.at("steps"));
@@ -268,6 +281,8 @@ Json Runtime::control(const Json& step, const fs::path& output, Inspection inspe
         report["errors"].push_back(e.what());
     }
     endCues(report);
+    if (track)
+        endTimeline(report);
     // On intermediate Studio playback frames the client only needs the
     // clock and cues. A scene switch, stop or failure always gets a full
     // inspection, as do ordinary controls, seeks and replay verification.
@@ -324,10 +339,7 @@ std::unique_ptr<StepTrace> Runtime::beginReplay(const Json& script,Json& report,
     return trace;
 }
 void Runtime::endReplay(Json& report) {
-    if (replayTimeline_) {
-        report["sessionTicks"]=std::move(replayTimeline_->sessions);
-        replayTimeline_.reset();
-    }
+    endTimeline(report);
     if (!errors_.empty()) {
         report["ok"]=false;
         for (const auto& msg:errors_) report["errors"].push_back(msg);
