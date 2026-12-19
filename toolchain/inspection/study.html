@@ -321,6 +321,8 @@
     const events = trace.events.map(e => [e.tick,"事件",e.type + (e.data == null ? "" : " · " + shown(e.data))]);
     for (const cue of trace.cues) {
       const title = cue.kind + (cue.slot != null ? " #" + cue.slot : "") + (cue.file ? "  " + cue.file : "")
+        + (cue.emitter3d ? "  • " + cue.emitter3d : "")
+        + (cue.acousticZone != null ? "  • " + (cue.acousticZone || "室外") : "")
         + (cue.gain != null ? "  × " + number(cue.gain) : "") + (cue.rate && cue.rate !== 1 ? "　速率 " + number(cue.rate) : "");
       events.push([cue.tick, "音频", title]);
     }
@@ -592,8 +594,23 @@
       }
       if (m.audio.volume != null) add("stats","主音量",number(m.audio.volume));
       if (m.audio.music) add("stats","配乐",m.audio.music);
+      const acoustics = m.audio.acoustics;
+      if (acoustics) {
+        add("stats","混响控制",acoustics.roomOwner === "manual" ? "手动" : acoustics.dominant || "室外");
+        add("stats","环境直达 / 混响返回",[acoustics.dry,acoustics.wet].map(number).join(" / "));
+        add("stats","播放中 / 范围内",acoustics.voices.length + " / " + acoustics.inRange);
+        add("stats","环境缓冲估算",number(acoustics.bufferBytes/1048576) + " / " +
+          number(acoustics.bufferLimit/1048576) + " MiB");
+        add("stats","本步遮挡射线",acoustics.rays + " / " + acoustics.rayLimit);
+        if (acoustics.deferred) add("stats","等待读取",acoustics.deferred);
+        if (acoustics.overBudget) add("stats","超出缓冲预算",acoustics.overBudget,"bad");
+        if (acoustics.failures) add("stats","声音载入异常",acoustics.lastError,"bad");
+      }
       for (const slot of m.audio.loops || []) {
-        add("stats","循环声 #" + slot.slot,slot.file);
+        const emitter = acoustics?.voices.find(v => v.slot === slot.slot);
+        add("stats",emitter ? "声源 " + emitter.id : "循环声 #" + slot.slot,slot.file);
+        if (emitter) add("stats","距离 / 遮挡",number(emitter.distance) + " m / " +
+          (emitter.pending ? "待采样" : Math.round(emitter.occlusion * 100) + "%"));
         add("stats","目标增益 / 声像 / 速率",[slot.gain,slot.pan,slot.rate].map(number).join(" / "));
       }
       if (data.audioMix) {

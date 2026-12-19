@@ -47,6 +47,8 @@ if ($b.ok) { Start-Process -FilePath $b.page }
 
 ## 接续和复验
 
+在使用[场景声源](acoustic-scenes.md)的工程中，研读页会列出主房间、干湿目标、可听声源、距离和遮挡。`moments[].audio.acoustics` 可对照每张图的声场，`timeline.cues` 用 `emitter3d` 和 `acousticZone` 标明来源。连续改变同一区域的混响增益会合并显示。
+
 AI 可以先读 `index.json` 和 `sheet.png`，只打开有疑问的原图。索引中的 `moments` 给出相机、实体、观察字段、绘制计数和图片路径。按 `tick` 关联 `timeline.events` 与 `timeline.cues`，便能找到抽帧间的一次性触发。实体的 `source` 指向场景 JSON。根级 `sameNames` 仅提供字段和事件的同名代码行，不能证明执行位置。生成的 `replay.json` 可直接交给 `inspect` 复验。
 
 ```powershell
