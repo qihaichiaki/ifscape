@@ -1,10 +1,12 @@
 #include <ifscape/ifscape.hpp>
 #include <ifscape/platform2d.hpp>
 #include <ifscape/motion3d.hpp>
+#include <ifscape/sequence3d.hpp>
 #include "core/timing.hpp"
 #include "physics/physics.hpp"
 #include "audio/audio.hpp"
 #include "runtime/runtime.hpp"
+#include "platform/glfw_gamepads.hpp"
 #include "core/hash.hpp"
 #include <cmath>
 #include <iostream>
@@ -189,6 +191,35 @@ void motionTests() {
     camera.ortho=true;
     auto top=cameraRay(camera,{0,0},size), bottom=cameraRay(camera,size,size);
     check(top.origin.y>bottom.origin.y && top.direction==bottom.direction,"parallel orthographic rays");
+    const auto keys=Json::parse(R"([
+        {"at":0,"ease":"linear","camera3d":{"eye":[0,0,0],"target":[0,0,-1]},
+         "environment":{"intensity":2,"direction":[0,1,0]}},
+        {"at":1,"ocean":{"height":1}},
+        {"at":2,"ease":"hold","camera3d":{"target":[0,0,1]},
+         "environment":{"intensity":8,"direction":[0,-1,0],"shadows":false}},
+        {"at":3,"environment":{"intensity":7},"ocean":{"height":3}}])");
+    World scene; scene.name="sequence";
+    Sequence3D movie(scene,keys);
+    movie.sample(scene,1);
+    scene.validate();
+    check(scene.environment.intensity==5 && scene.environment.shadows &&
+          std::abs(glm::length(scene.environment.direction)-1)<1.e-5f && scene.ocean->height==1,
+          "separate component channels and opposite directions");
+    const auto first=scene.toJson();
+    movie.sample(scene,2.75f);
+    check(scene.environment.intensity==8 && !scene.environment.shadows && scene.ocean->height>2.8f,
+          "step interpolation and inherited values");
+    movie.sample(scene,1);
+    check(first==scene.toJson(),"sequence sample independent of history");
+    movie.sample(scene,100);
+    check(scene.environment.intensity==7 && !scene.environment.shadows,"hold last value");
+    auto bad=keys;
+    bad[2]["at"]=.7;
+    rejects([&]{Sequence3D wrong(scene,bad);},"unordered keys");
+    bad=keys; bad[1]["ocean"]["sky"]=true;
+    rejects([&]{Sequence3D wrong(scene,bad);},"unrecognized scene channel property");
+    bad=keys; bad[0]["environment"]["shadowSoftness"]=1.1;
+    rejects([&]{Sequence3D wrong(scene,bad);},"invalid shadow penumbra");
 }
 void socketTests() {
     const auto root=pathFromUtf8(TEST_OUTPUT)/"sockets";
@@ -248,6 +279,9 @@ return {
     assert(camera.fov==65 and c.cameraRay(160,90).direction[3]<-0.9)
     assert(c.raycast({0,3,6},{0,0,-1},100)==nil)
     assert(c.environment({bloom=0.25}).bloom==0.25 and c.ocean()==nil)
+    assert(c.sequence3D("light", {{at=0,environment={exposure=0}}, {at=1,environment={exposure=2}}})==1)
+    c.sample3D("light",0.5)
+    assert(c.environment().exposure==1)
     assert(c.ocean({height=1.25}).height==1.25 and c.ocean(false)==nil)
     assert(c.light3D("actor",{intensity=52,color="#bbddff"}).intensity==52)
     c.animate("actor","wave",{time=0.25,speed=0})
@@ -438,6 +472,7 @@ void effectRateTests(Assets& assets,const fs::path& folder) {
         check(std::abs(actual[i]-expected[i])<1e-6f,"silent seek and sequential mix must agree");
 }
 #include "audio_loops.hpp"
+#include "gamepads.hpp"
 void assetTests() {
     const fs::path folder = pathFromUtf8(TEST_OUTPUT);
     const auto before = Assets::liveBytes();
@@ -1377,7 +1412,7 @@ void interactionTests() {
 
 int main() {
     try {
-        worldTests(); interactionTests(); physicsTests(); sleepingBodyTests(); bodyReplacementTests();
+        worldTests(); interactionTests(); gamepadTests(); physicsTests(); sleepingBodyTests(); bodyReplacementTests();
         platformTests(); sequenceTests(); socketTests(); motionTests();
         assetTests(); runtimeTests(); dataReloadTests(); mediaReloadTests(); scriptTests();
         std::cout << Json{{"ok",true},{"checks",checks}}.dump() << '\n';

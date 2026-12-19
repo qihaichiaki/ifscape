@@ -65,6 +65,27 @@ end
 
 尾迹参数依次为名称、世界位置、颜色、全宽、寿命秒数和亮度。同帧重写一次会替换末点。每条最长 30 秒，最多 512 条。中断采样三帧以上会断开。每场景最多 16384 个粒子。仅 `in3D` 且 `glow>0` 的粒子用 HDR 加法混合并测试场景深度，`stretch` 乘以视平面内速度产生拖影。普通粒子保留画布绘制语义。
 
+## 镜头和光照序列
+
+在 `start` 定义关键帧。下面的序列从场景当前光照渐变到日落，十秒后保持最后一帧。放进 `assets/*.json` 后可以用 `c.readJson` 读取。
+
+```lua
+c.sequence3D("sunset", {
+  {at=0,environment={},ocean={}},
+  {at=10,environment={sky="#543c84",horizon="#ee9571",stars=0.5,
+          direction={0.48,0.13,-1},intensity=3.4},
+         ocean={deep="#273164",shallow="#42afb1"}}
+})
+-- update 或 afterPhysics
+c.sample3D("sunset",c.worldTime)
+```
+
+- `at` 必须严格递增，单位可以是秒、米或自定义参数。每个 Lua 会话最多 8192 个序列关键帧。定义返回最后一个时刻，同名重新定义会替换原序列。
+- `environment`、`ocean`、`camera3d` 分别采样。一个通道不出现在某帧时，会在它自己的前后关键帧之间直接插值。序列没有定义的通道不会被修改。只要出现海面通道，采样就会开启海面。
+- 指定通道内省略的字段从上一个同通道关键帧继承，首帧从定义时的场景继承。超出范围保持首尾值。采样独立于历史，重放时可直接跳到某一秒。相机取景方向与上方向作为整体旋转，镜头路径需要按距离移动时可结合 `along3D`。
+- 每个起始关键帧的 `ease` 作用到该通道的下一帧，可取 `smooth`（默认）、`linear` 或 `hold`。开关与级联数在目标关键帧处切换。云和海浪的相位基于世界时间乘速度，调速度会同时移动相位。连续过渡优先调覆盖率、波高和颜色。
+- 对应原生接口为 `<ifscape/sequence3d.hpp>` 的 `Sequence3D(initialWorld, keys)` 与 `sample(world, at)`。
+
 ## C++ 入口
 
 包含 `<ifscape/motion3d.hpp>`。`Path3D::fromJson`、`at`、`length`、`knot`、`closest`、`Frame3D::look` 与上述 Lua 接口共用实现。`Frame3D::point` 把局部偏移映射到世界。`response(halfLife, seconds)` 为指数平滑因子。`Spring<Vec3>::step(target, settle, seconds)` 用[临界阻尼](https://www.ryanjuckett.com/damped-springs/)平滑目标，从静止接近固定目标到 99% 用时 `settle` 秒。切镜时用 `snap` 重置速度。

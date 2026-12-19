@@ -1,6 +1,7 @@
 #include "script.hpp"
 #include "script2d.hpp"
 #include "script3d.hpp"
+#include <ifscape/sequence3d.hpp>
 #include "core/hash.hpp"
 
 #include <lua.h>
@@ -172,6 +173,8 @@ int traceback(lua_State* L) {
 struct Script::Impl {
     Assets& data;
     script3d::Paths paths;
+    std::map<std::string,Sequence3D> sequences;
+    size_t sequenceKeys=0;
     std::string entry, folder;
     Json files = Json::object();
     std::map<std::string, int> modules;
@@ -728,6 +731,24 @@ struct Script::Impl {
         }
 
         if (drawing) throw std::runtime_error("ctx." + std::string(op) + " is unavailable in draw");
+        if (op=="sequence3D") {
+            const auto name=str(1);
+            check(!name.empty() && name.size()<=256,"expected a sequence name of 1..256 bytes");
+            const auto keys=json(2);
+            const auto found=sequences.find(name);
+            const auto count=sequenceKeys-(found==sequences.end()?0:found->second.size())+keys.size();
+            check(count<=8192,"Lua sequences exceed 8192 keys");
+            auto stored=sequences.insert_or_assign(name,Sequence3D(c.world,keys));
+            sequenceKeys=count;
+            lua_pushnumber(L,stored.first->second.end());
+            return 1;
+        }
+        if (op=="sample3D") {
+            const auto found=sequences.find(str(1));
+            check(found!=sequences.end(),"unknown 3D sequence");
+            found->second.sample(c.world,scalar(2));
+            return 0;
+        }
         if (op=="path3D") {
             lua_pushnumber(L,paths.define(str(1),json(2)));
             return 1;
@@ -824,6 +845,7 @@ struct Script::Impl {
                               "actions", "move2D", "platformer", "clip", "follow2D", "sprite",
                               "camera3D", "environment", "ocean", "light3D", "cameraRay", "raycast",
                               "path3D", "along3D", "nearest3D", "look3D", "animate", "socket",
+                              "sequence3D", "sample3D",
                               "trail", "emit", "freeze",
                               "region", "glow", "light2D", "music", "stopMusic", "spatial", "loop", "stopLoop",
                               "volume", "spatialLoop", "log", "warn"}) {
