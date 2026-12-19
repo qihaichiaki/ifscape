@@ -1,0 +1,272 @@
+"""Motion library transfer, sampled contacts, rig calibration and safe publication."""
+
+from argparse import ArgumentParser
+from copy import deepcopy
+import json
+from pathlib import Path
+from runpy import run_path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from toolchain.assets import art
+from toolchain.build.package import sha256
+from toolchain.projects.project import ROOT, Problem, scratch_dir, write_json
+
+fixture = run_path(str(ROOT / "tests" / "fixtures" / "dcc" / "make_automaton.py"))
+import numpy as np
+from toolchain.assets.gltf import quaternion
+from toolchain.assets.retarget_io import library
+from toolchain.assets.retarget_pose import Body, interpolate, lock_sole, rotate
+
+
+class Motion(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(dir=scratch_dir())
+        self.addCleanup(tmp.cleanup)
+        self.path = Path(tmp.name) / "take"
+        fixture["make"](self.path)
+        self.source, self.target = self.path / "courier.glb", self.path / "automaton.glb"
+        self.profile = self.path / "profile.json"
+        self.out = self.path / "playable.glb"
+        self.cfg = json.loads(self.profile.read_bytes())
+        parser = ArgumentParser()
+        art.register(lambda _, help_text: parser)
+        self.args = parser.parse_args(["retarget", str(self.source), str(self.target), "--profile",
+                                       str(self.profile), "--out", str(self.out), "--json"])
+
+    def bake(self):
+        write_json(self.profile, self.cfg)
+        return art.dispatch(self.args)
+
+    def fails(self, code):
+        with self.assertRaises(Problem) as problem:
+            self.bake()
+        self.assertEqual(code, problem.exception.code)
+        return problem.exception.details
+
+    def test_motion_only_library_taller_actor_original_channels_and_binary(self):
+        before = [sha256(self.source), sha256(self.target)]
+        r = self.bake()
+        self.assertEqual(before, [sha256(self.source), sha256(self.target)])
+        self.assertEqual(before, [r["sourceSha256"], r["targetSha256"]])
+        self.assertEqual(r["sha256"], sha256(self.out))
+        self.assertEqual(["pulse", "patrol", "raise"], r["animations"])
+        xfer = r["transfer"]
+        self.assertEqual("boot.R", xfer["map"]["foot.R"])
+        self.assertIn("spine", xfer["unmapped"])
+        self.assertAlmostEqual(1.3260015, xfer["scale"], places=5)
+        self.assertAlmostEqual(1.1*xfer["scale"], xfer["clips"][0]["travel"][1])
+        with library(self.out) as actor, library(self.target) as base:
+            n = base.doc["buffers"][0]["byteLength"]
+            for field in ("nodes", "skins", "meshes", "materials", "animations", "bufferViews", "accessors"):
+                self.assertEqual(base.doc[field], actor.doc[field][:len(base.doc[field])])
+            a, b = actor.streams, base.streams
+            self.assertEqual(a.data[a.start:a.start+n], b.data[b.start:b.start+n])
+            sample = actor.sample("patrol", np.array([0., .5, 1.]))
+            np.testing.assert_allclose(sample[actor.node("lamp"), "scale"][:, 0], [1., 1.45, 1.])
+            self.assertNotIn((actor.node("boot.L"), "translation"), sample)
+        self.args.replace = r["sha256"]
+        self.assertEqual(self.bake()["sha256"], r["sha256"])
+
+    def test_stance_and_grips_including_interpolated_playback(self):
+        walk, raise_clip = self.bake()["transfer"]["clips"]
+        self.assertGreater(min(x["slideBefore"] for x in walk["legs"]), .005)
+        self.assertLess(max(x["slideAfter"] for x in walk["legs"]), .00002)
+        self.assertLess(max(x["penetration"] for x in walk["legs"]), .00004)
+        self.assertGreater(min(x["before"] for x in raise_clip["grips"]), .4)
+        self.assertLess(max(x["after"] for x in raise_clip["grips"]), .00001)
+        with library(self.out) as actor:
+            def pose(clip, times):
+                model = Body(actor, [actor.node(k) for k in ("boot.R", "hand.L", "baton")], None)
+                return model.fk(actor.sample(clip, times), len(times))
+
+            t = np.linspace(.023, .409, 179)
+            p = pose("patrol", t)
+            shoe = p[actor.node("boot.R")].point([0, -.105, .09])
+            shoe[:, 2] += t * walk["travel"][1]
+            self.assertLess(np.ptp(shoe[:, 2]), .00002)
+            self.assertLess(np.abs(shoe[:, 1]).max(), .00004)
+            p = pose("raise", np.linspace(.64, .8, 37))
+            np.testing.assert_allclose(p[actor.node("hand.L")].p,
+                                       p[actor.node("baton")].point([0, 0, .44]), atol=.00001)
+            np.testing.assert_allclose(p[actor.node("hand.R")].p,
+                                       p[actor.node("chest")].point([-.22, -.1, .44]), atol=.00001)
+            # An explicit elbow pole may not rotate an inactive arm.
+            p = pose("raise", np.array([0.]))
+            np.testing.assert_allclose(p[actor.node("elbow.R")].p[0], [-.33, 1.4, -.085], atol=1e-6)
+
+
+    def test_distinct_reference_poses_include_unmapped_spine(self):
+        target = fixture["actor"](True)
+        pulse = target.doc["animations"][0]
+        pulse["channels"][0]["target"] = {"node": 1, "path": "rotation"}
+        pulse["samplers"][0]["output"] = target.accessor(
+            [quaternion(), quaternion(x=-31), quaternion()], "VEC4")
+        target.doc["buffers"][0]["byteLength"] = len(target.data)
+        self.target.write_bytes(target.bytes())
+        self.cfg = {"root": "pelvis", "map": self.cfg["map"], "clips": {"raise": {}},
+                    "sourcePose": {"clip": "raise", "time": .32}, "targetPose": {"clip": "pulse", "time": 1}}
+        self.bake()
+        with library(self.out) as actor:
+            chest = actor.node("chest")
+            t = np.array([.32, .8])
+            q = actor.sample("raise", t)[chest, "rotation"]
+            # Delta +33 degrees about model Y, composed *above* the target's X tilt.
+            expected = np.array([quaternion(x=-31), quaternion(x=-31, y=33)])
+            np.testing.assert_allclose(rotate(q, np.array([0., 0., 1.])),
+                                       rotate(expected, np.array([0., 0., 1.])), atol=.006)
+
+    def test_uniform_matrix_ancestor_yaw_scale_and_motion_root_only(self):
+        source = fixture["actor"](False)
+        source.doc["scenes"][0]["nodes"] = [len(source.doc["nodes"])]
+        source.doc["nodes"].append({"children": [0], "matrix": [0, 0, -2, 0, 0, 2, 0, 0, 2, 0, 0, 0, 5, 2, 1, 1]})
+        step = source.doc["animations"][0]
+        step["samplers"][0]["output"] = source.accessor([(i*.003, 1., 0) for i in range(61)], "VEC3")
+        source.doc["buffers"][0]["byteLength"] = len(source.data)
+        self.source.write_bytes(source.bytes())
+        self.cfg = {"root": "pelvis", "map": self.cfg["map"], "clips": {"step": {"travel": [0, 1]}},
+                    "yaw": -90, "scale": .5}
+        r = self.bake()
+        np.testing.assert_allclose(r["transfer"]["clips"][0]["travel"], [-.5, 0], atol=1.e-7)
+        with library(self.out) as actor:
+            sample = actor.sample("step", np.array([0., .5, 1.]))
+            np.testing.assert_allclose(sample[actor.node("hips"), "translation"],
+                                       [[0, 1.3, 0], [.09, 1.3, 0], [.18, 1.3, 0]], atol=1.e-6)
+
+    def test_wrapped_and_adjacent_contacts(self):
+        phase = np.linspace(0., 1., 101)
+        points = np.column_stack((phase, phase, phase))
+        floor = np.repeat(.1, len(phase))
+        stride = np.array([0., 0., 1.])
+        locked, _ = lock_sole(points, phase, [(.8, .1), (.12, .32)], floor, stride, True)
+        np.testing.assert_allclose(locked[[0, 10, 80, 100], 1], .1)
+        np.testing.assert_allclose(locked[0], locked[-1])
+        self.assertAlmostEqual(locked[10, 2]+.1, locked[80, 2]-.2)
+        self.assertAlmostEqual(locked[12, 2]+.12, locked[32, 2]+.32)
+        with self.assertRaises(Problem):
+            lock_sole(points, phase, [(.8, .1), (.05, .32)], floor, stride, True)
+
+    def test_pelvis_drop_is_bounded_and_a_budget_can_reject_unreachable_contacts(self):
+        contact = self.cfg["clips"]["step"]
+        contact["travel"] = [0., 2.38]
+        self.cfg["clips"] = {"step": contact}
+        self.cfg["maxDrop"] = .11
+        del self.cfg["maxError"]
+        report = self.bake()["transfer"]["clips"][0]
+        self.assertGreater(report["drop"], .02)
+        self.assertLessEqual(report["drop"], .11)
+        self.cfg.update(maxError=.003, maxDrop=0)
+        self.args.replace = sha256(self.out)
+        error = self.fails("retarget_reach")
+        self.assertIn(error["node"], ("boot.L", "boot.R"))
+        self.assertEqual("step", error["animation"])
+        self.assertEqual(sha256(self.out), self.args.replace)
+
+    def test_held_keys_and_cubic_tangents_in_seconds(self):
+        keys = np.array([1., 3.])
+        rows = np.array([[2., 0, 0], [6., 0, 0]])
+        times = np.arange(5.)
+        sampled = interpolate(keys, rows, times, "STEP", "translation")
+        np.testing.assert_allclose(sampled[:, 0], [2, 2, 2, 6, 6])
+        tangents = np.zeros((6, 3))
+        tangents[1::3] = rows
+        tangents[2, 0] = 4.
+        tangents[3, 0] = 2.
+        cubic = interpolate(keys, tangents, times, "CUBICSPLINE", "translation")
+        np.testing.assert_allclose(cubic[:, 0], [2, 2, 4.5, 6, 6])
+        antipodal = np.array([quaternion(), np.negative(quaternion())])
+        rotation = interpolate(keys, antipodal, times, "LINEAR", "rotation")
+        np.testing.assert_allclose(rotation[:, 3], 1.)
+
+
+    def test_source_skin_can_exceed_target_budget_and_step_keys_are_held(self):
+        source = fixture["actor"](False)
+        nodes = source.doc["nodes"]
+        nodes[0]["children"].extend(range(len(nodes), 80))
+        nodes.extend({"name": f"extra_{i}"} for i in range(len(nodes), 80))
+        source.doc["skins"] = [{"joints": list(range(80))}]
+        source.doc["animations"][1]["samplers"][0]["interpolation"] = "STEP"
+        self.source.write_bytes(source.bytes())
+        self.cfg = {"root": "pelvis", "map": self.cfg["map"], "clips": {"raise": {}}}
+        self.bake()
+        with library(self.out) as actor:
+            edge = np.float32(.32)
+            t = np.array([np.nextafter(edge, np.float32(0)), edge])
+            q = actor.sample("raise", t)[actor.node("chest"), "rotation"]
+            np.testing.assert_allclose(q, [quaternion(), quaternion(y=-25)], atol=1.e-6)
+
+    def test_invalid_profile_points_to_bad_key_or_chain(self):
+        for key, value, path in (
+            ("fps", 0, "/fps"),
+            ("rotate", 3, "/rotate"),
+            ("maxError", -1, "/maxError"),
+            ("sourcePose", {"clip": "raise", "time": 5}, "/reference"),
+            ("clips", {"step": {"as": "pulse"}}, "/clips"),
+            ("clips", {"step": {"contacts": {"foot.R": [[.9, .1]]}}}, "/clips/step/contacts/foot.R"),
+            ("map", {**self.cfg["map"], "hip.R": "boot.R"}, "/map/foot.R"),
+            ("map", {**self.cfg["map"], "hip.R": "arm.R", "arm.R": None}, "/map/hip.R"),
+        ):
+            with self.subTest(key=key, value=value):
+                self.cfg = fixture["profile"]()
+                self.cfg[key] = value
+                self.assertEqual(path, self.fails("invalid_retarget")["path"])
+        self.cfg = fixture["profile"]()
+        self.cfg["clips"]["raise"]["grips"].reverse()
+        self.assertEqual("/grips", self.fails("invalid_retarget")["path"])
+        self.assertFalse(self.out.exists())
+
+    def test_unknown_and_duplicate_bones_unknown_clip_scale_and_broken_loop(self):
+        good = deepcopy(self.cfg)
+        self.cfg["map"]["foot.L"] = "absent"
+        self.assertEqual(0, self.fails("retarget_joint")["matches"])
+        self.cfg = deepcopy(good)
+        self.cfg["clips"] = {"unknown": {}}
+        self.assertEqual(["step", "raise"], self.fails("retarget_clip")["available"])
+        self.cfg = deepcopy(good)
+        self.cfg["clips"]["raise"]["loop"] = True
+        self.assertEqual("raise", self.fails("preflight_failed")["issues"][0]["animation"])
+        self.cfg = good
+        target = fixture["actor"](True)
+        target.doc["nodes"].append({"name": "elbow.L"})
+        self.target.write_bytes(target.bytes())
+        self.assertEqual(2, self.fails("retarget_joint")["matches"])
+        target.doc["nodes"].pop()
+        target.doc["nodes"][0]["scale"] = [1., 2., 1.]
+        self.target.write_bytes(target.bytes())
+        self.assertEqual("hips", self.fails("retarget_scale")["node"])
+        self.assertFalse(self.out.exists())
+
+    def test_cannot_overwrite_either_original_or_an_alias(self):
+        for original in (self.source, self.target):
+            before = sha256(original)
+            self.args.out, self.args.replace = original, before
+            self.fails("original")
+            self.assertEqual(sha256(original), before)
+        self.out.hardlink_to(self.target)
+        self.args.out = self.out
+        with self.assertRaises(Problem) as caught:
+            self.bake()
+        self.assertIn(caught.exception.code, ("original", "linked_path"))
+        self.assertEqual(sha256(self.target), self.args.replace)
+
+    def test_recheck_input_hashes_and_replace_digest_before_publish(self):
+        from toolchain.assets.preflight import inspect
+
+        def edit_profile(*a, **kw):
+            ready = inspect(*a, **kw)
+            self.profile.write_text("{}", encoding="utf-8")
+            return ready
+
+        with patch("toolchain.assets.preflight.inspect", side_effect=edit_profile):
+            self.fails("changed")
+        self.assertFalse(self.out.exists())
+        self.out.write_bytes(b"artist's work")
+        self.fails("exists")
+        self.args.replace = "0"*64
+        self.fails("changed")
+        self.assertEqual(self.out.read_bytes(), b"artist's work")
+
+
+if __name__ == "__main__":
+    unittest.main()

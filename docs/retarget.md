@@ -1,0 +1,105 @@
+# 把动作烘焙到另一副骨架
+
+`asset retarget` 把一套 GLB 里的选定动作移植到另一套角色 GLB，生成可直接播放的新模型。游戏端只加载这个文件。源文件可以只有骨架和动画，适合让多个角色共用一个动作库。目标已有的网格、蒙皮、材质、贴图及动画保留，新增动作可照常[混合、挂接物件或分层播放](motion3d.md)。
+
+## 跑通一个样例
+
+在若境源码根目录运行下列 PowerShell 命令。需要若境美术工具所用的 NumPy。示例在新目录生成两份微型 GLB 和一份配对表，不需要 Blender。
+
+```powershell
+$case = Join-Path $env:TEMP ("ifscape-rig-" + [guid]::NewGuid())
+python tests/fixtures/dcc/make_automaton.py $case
+python ifscape.py asset retarget "$case/courier.glb" "$case/automaton.glb" `
+    --profile "$case/profile.json" --out "$case/playable.glb" --json
+```
+
+打开 `playable.glb`，播放循环的 `patrol`。机械人的腿比信使长约 32.6%，行走时胸灯沿用机械人自己的 `pulse` 动画。按角色局部 +Z 每秒约 1.459 米移动，脚掌应稳稳停在地上。再从头播放一次 `raise`，观察宽肩机械人右手横起指挥杖，左手追上杖的另一端。源动作只写入了脊柱转身，持杖的双手关系由配对表定义。
+
+两个输入和配对表都是只读文件。输出使用独立的 `.glb` 路径。再次生成时传入上次成功报告中的 `--replace <sha256>`，若内容已经改变，工具会保留现有文件并报告 `changed`。输入输出不可同名或通过链接互指。新文件先经过[模型预检](blender.md)，输入摘要与替换条件复核通过后再发布到目标路径。
+
+## 从一段动作做起
+
+以下配对表可直接替换上例的 JSON，先验证动作方向和四肢比例。
+
+```json
+{
+  "root": "pelvis",
+  "map": {"pelvis": "hips", "foot.R": "boot.R", "foot.L": "boot.L"},
+  "clips": {"step": {"as": "patrol", "loop": true, "base": "pulse"}}
+}
+```
+
+- `root` 用源骨架名称，通常选骨盆。该节点和子树内的同名节点自动配对。`map` 的键为源节点，值为目标名称，填 `null` 可跳过同名节点。参与配对的名字须唯一。工具允许跳过辅助骨，要求最近的已配对祖先一致。
+- `clips` 以源动作名为键。`as` 改输出名，默认沿用源名。输出不可与目标现有动作或其他新动作重名。`base` 指定目标已有动作，按归一化时间采样，可保留胸灯、尾巴等未配对节点的表演。`loop` 默认关闭，开启后检查首尾位置、旋转和缩放接缝。运行时仍需由播放器指定循环。
+- 默认以两边各自的 glTF 节点静态姿态校准。若一边是 A 姿、另一边是 T 姿，先各自做一个相同的中立姿势，再用 `"sourcePose": {"clip": "lineup", "time": 0}` 与 `"targetPose": {"clip": "ready", "time": 0.4}` 指定参考帧。`time` 是秒，可省略。两边都使用 Y 轴向上，水平朝向不同时用 `yaw` 给出从源角色转向目标角色的角度，单位为度。
+- 工具在模型空间比较源动作和参考帧，将旋转差应用于目标参考帧，再换回目标父子空间。源骨盆以上的转动、位移也会计入。只有所选根节点直接接收平移变化，四肢沿用目标尺寸。`scale` 控制平移与步幅的比例，默认用目标、源双腿总长度的比值，未配置腿链时默认 1。
+- `fps` 可取 1 至 240 的整数，默认 60。输入支持 STEP、LINEAR、CUBICSPLINE。输出为 LINEAR 轨道，额外保留接触边界与 STEP 切换时刻。快速奔跑、双手近景可尝试 120，再比较文件体积和脚底误差。
+
+
+## 脚底稳定与实际走速
+
+给配对表增加下列顶层字段，替换原来的 `clips`。坐标按米给出。每条腿用**源骨名**依次列出大腿、膝和脚踝。源链之间可以有辅助节点，映射到目标后须为直接父子。
+
+```json
+{
+  "legs": [
+    {"chain": ["hip.R", "knee.R", "foot.R"], "pole": [0, 0, 1],
+     "sourceSole": [0, -0.09, 0.08], "targetSole": [0, -0.105, 0.09],
+     "probes": [[0, -0.105, -0.104], [0, -0.105, 0.238]]},
+    {"chain": ["hip.L", "knee.L", "foot.L"], "pole": [0, 0, 1],
+     "sourceSole": [0, -0.09, 0.08], "targetSole": [0, -0.105, 0.09],
+     "probes": [[0, -0.105, -0.104], [0, -0.105, 0.238]]}
+  ],
+  "clips": {
+    "step": {
+      "as": "patrol", "base": "pulse", "loop": true, "travel": [0, 1.1],
+      "contacts": {"foot.R": [[0.02, 0.41]], "foot.L": [[0.52, 0.91]]}
+    }
+  }
+}
+```
+
+1. 用源、目标各自脚踝坐标系下的 `sourceSole`、`targetSole` 标出同一个承重点，默认是关节原点。长靴应加上 `probes`，以目标脚踝局部坐标给出鞋跟、鞋尖或鞋底四角。此时会防止滚动的刚性鞋底穿地。地面默认取目标参考帧最低的承重点或探针，也可在腿定义里用 `floor` 指定模型空间高度。单独指定 `floor` 时也会检查承重点是否穿地。
+2. 用 `contacts` 标记脚掌承重的区间，键为源脚踝名，时间按动作全长归一化。每只脚可以有多段互不重叠的区间。循环动作可用 `[[0.89, 0.14]]` 跨过首尾。保留迈步的摆动期，也可省去 `contacts`，仅按比例跟随源脚轨迹。
+3. `travel` 是**源角色控制器**在一次完整动作中额外走过的局部 `[X, Z]` 距离。已在源骨盆上烘焙的位移不重复计入。工具在求解承重脚时加入走速，随后扣回，角色移动仍由玩法控制。目标角色以 1 倍速播放时，可直接采用报告里的 `transfer.clips[].velocity`。改变播放速率或实体缩放后同步调整走速。
+4. `pole` 给出目标模型空间中膝或肘的弯曲方向，省略时沿用当前弯曲面。双腿接近伸直时可适当降低骨盆，顶层 `maxDrop` 为下沉上限，默认取目标平均腿长的 12%。骨段不会拉长。复杂地形的高差留给运行时[地面采样与足部 IK](footing3d.md)。
+
+## 双手握持
+
+把以下片段加入 `clips`。目标模型的 `baton` 是右手的子节点。先在胸口前方安放右手，再用已经更新的杖身作为左手目标。
+
+```json
+{
+  "raise": {
+    "grips": [
+      {"chain": ["arm.R", "elbow.R", "hand.R"], "anchor": "chest",
+       "point": [-0.22, -0.1, 0.44], "rotation": [0, 0.70710678, 0, 0.70710678],
+       "pole": [-1, -0.4, -0.8], "engage": [0.1, 0.58]},
+      {"chain": ["arm.L", "elbow.L", "hand.L"], "anchor": "baton",
+       "point": [0, 0, 0.44], "pole": [1, -0.4, -0.8], "engage": [0.31, 0.8]}
+    ]
+  }
+}
+```
+
+`chain` 使用源骨名。`anchor` 必须是目标模型的节点名。`point` 为锚点局部坐标，`offset` 为目标手腕到掌心的手腕局部偏移，二者默认都为零。两点重合时握稳。若要控制手腕方向，给出相对锚点的单位四元数 `rotation`，顺序为 XYZW。`engage`、`release` 可选，各用归一化时间的开始、结束值控制接近和松开。省略时从首帧握到末帧。各条链依次求解，锚点不能依赖当前或后面的手。要保留目标武器自己的局部姿态，可在 `map` 中跳过源武器及其挂点。
+
+## 用报告决定是否重烘
+
+`--json` 报告附带源、目标、配对表及输出的 SHA256。`transfer.map` 与 `transfer.unmapped` 用于核对配对情况。每段动作都会列出以下量，距离单位为米。
+
+| 字段 | 使用方式 |
+| --- | --- |
+| `legs[].slideBefore`、`slideAfter` | 比较支撑窗内加入控制器移动后的水平包围盒对角线。没有标承重时为 0。 |
+| `legs[].stanceError`、`reachError` | 分别检查承重点与目标的最大距离、全片脚踝在烘焙键上的最大未达距离。 |
+| `legs[].penetration` | 设置 `floor` 或 `probes` 时检查最低点下探深度。 |
+| `grips[].before`、`after` | 当前握持强度对应的目标点距手掌的最大距离。 |
+| `drop`、`travel`、`velocity` | 最大骨盆下沉、目标每周期平移和每秒速度。 |
+
+校正后的滑移、承重误差、穿地和完全握稳后的偏差还会抽查相邻键的中点。超过 1 厘米会产生 `warnings`。顶层加入 `"maxError": 0.003` 可令超过 3 毫米的结果以 `retarget_reach` 失败。应结合实际控制器和相机检查连续播放，尤其是鞋尖、肘部、道具与衣摆。抽样不会检测所有时刻，也不处理关节限位、手指包覆或场景避碰。
+
+## 输入范围
+
+只接受独立 GLB、内嵌资源和非稀疏的浮点 TRS 动画。参与求解的节点需要正的均匀静态缩放。目标配对节点须能写入 TRS，静态祖先可含无剪切的变换矩阵。源骨架可以超过运行时的 64 关节蒙皮预算，目标仍须通过引擎预检。遇到 `retarget_joint` 时先看节点名和匹配个数，`retarget_clip` 会列出可用动作，`invalid_retarget` 会指出配对表字段或不兼容的父链。
+
+设计借鉴 [Godot 对骨骼参考姿态和平移轨道的处理](https://docs.godotengine.org/en/stable/tutorials/assets_pipeline/retargeting_3d_skeletons.html) 和 [Unreal 的链映射与 IK 校准](https://dev.epicgames.com/documentation/en-us/unreal-engine/ik-rig-animation-retargeting-in-unreal-engine)。烘焙输出遵循 [glTF 2.0 动画通道规范](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#animations)。
