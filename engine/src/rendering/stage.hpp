@@ -5,6 +5,7 @@
 #include "sea.hpp"
 #include "clouds.hpp"
 #include "effects.hpp"
+#include "probes.hpp"
 #include <deque>
 
 namespace ifscape::render {
@@ -12,7 +13,7 @@ class Stage {
 public:
     Stage(Assets& assets,Textures& bank);
     void prepare(const World& world);
-    void preload(const std::string& file) { asset(file); }
+    void preload(const std::string& file);
     void clearFrame();
     int draw(const Context& ctx,Viewport viewport);
 #ifdef IFSCAPE_DEV
@@ -34,6 +35,7 @@ private:
         Mat4 transform;
         float distance,transition;
         bool transparent, mirrored;
+        Probes::Pair probes{};
     };
     struct Instance { Mat4 transform; Vec4 color; float transition; };
     Assets& assets_;
@@ -45,6 +47,7 @@ private:
     std::optional<Sea> sea_;
     std::optional<Clouds> clouds_;
     Effects effects_;
+    Probes probes_;
     VertexArray empty_;
     Buffer bones_,instances_;
     std::map<std::string,Model> models_;

@@ -704,13 +704,14 @@ struct Script::Impl {
             slots[slot]=s;
             return result(scene::snapshot(s));
         }
-        if (op=="camera3D" || op=="environment" || op=="ocean" || op=="light3D") {
-            const int arg=op=="light3D"?2:1;
+        if (op=="camera3D" || op=="environment" || op=="ocean" || op=="light3D" || op=="probe3D") {
+            const int arg=(op=="light3D" || op=="probe3D")?2:1;
             check(!drawing || lua_isnoneornil(L,arg),"component writes are unavailable in draw");
             const auto patch=optionalData(arg,nullptr);
             if (op=="camera3D") return result(script3d::camera(c.world,patch));
             if (op=="environment") return result(script3d::environment(c.world,patch));
             if (op=="ocean") return nullable(script3d::ocean(c.world,patch));
+            if (op=="probe3D") return nullable(script3d::probe(c.world.get(str(1)),patch));
             return nullable(script3d::light(c.world.get(str(1)),patch));
         }
         if (op=="socket") return result(script3d::socket(c.socket(str(1),str(2))));
@@ -899,7 +900,7 @@ struct Script::Impl {
                               "line", "arc", "gradient", "menu",
                               "destroy", "reset", "scene", "post", "save", "load", "readJson", "play", "playOnce",
                               "actions", "move2D", "platformer", "clip", "follow2D", "sprite",
-                              "camera3D", "environment", "ocean", "light3D", "material3D", "cameraRay", "raycast",
+                              "camera3D", "environment", "ocean", "light3D", "probe3D", "material3D", "cameraRay", "raycast",
                               "sweep3D", "sweepAll3D", "overlap3D", "character3D", "cameraBoom",
                               "path3D", "along3D", "nearest3D", "look3D", "animate", "socket",
                               "sequence3D", "sample3D", "waterAt",

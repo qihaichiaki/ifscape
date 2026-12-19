@@ -8,7 +8,7 @@ namespace {
 #ifdef __EMSCRIPTEN__
 constexpr const char* preamble="#version 300 es\nprecision highp float;\nprecision highp int;\n"
     "precision highp sampler2D;\nprecision highp sampler2DShadow;\n"
-    "precision highp sampler2DArrayShadow;\nprecision highp sampler3D;\n";
+    "precision highp sampler2DArrayShadow;\nprecision highp sampler3D;\nprecision highp samplerCube;\n";
 #else
 constexpr const char* preamble="#version 330 core\n";
 #endif

@@ -97,6 +97,9 @@ template<class Archive, class T> void fields(Archive a, T& v) {
     } else if constexpr (std::is_same_v<Type,Light3D>) {
         a("color",v.color); a("intensity",v.intensity); a("range",v.range);
         a("cone",v.cone); a("softness",v.softness);
+    } else if constexpr (std::is_same_v<Type,Probe3D>) {
+        a("map",v.map); a("intensity",v.intensity); a("size",v.size);
+        a("fade",v.fade); a("priority",v.priority); a("projected",v.projected);
     } else if constexpr (std::is_same_v<Type,Body2D> || std::is_same_v<Type,Body3D>) {
         a("type",v.type); a("shape",v.shape); a("size",v.size); a("offset",v.offset);
         a("velocity",v.velocity); a("restitution",v.restitution); a("friction",v.friction);
@@ -124,6 +127,8 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("stars",v.stars); a("shafts",v.shafts); a("haze",v.haze); a("sunSize",v.sunSize);
         a("moon",v.moon); a("nebula",v.nebula); a("aurora",v.aurora);
         a("wind",v.wind);
+        a("ibl",v.ibl); a("iblIntensity",v.iblIntensity); a("iblRotation",v.iblRotation);
+        a("iblBackground",v.iblBackground);
     } else if constexpr (std::is_same_v<Type,Ocean>) {
         a("deep",v.deep); a("shallow",v.shallow); a("foam",v.foam); a("height",v.height);
         a("waveHeight",v.waveHeight); a("waveScale",v.waveScale); a("speed",v.speed);
@@ -161,6 +166,7 @@ void loadEntity(Entity& entity, const Json& source) {
     read(source,"sprite",entity.sprite); read(source,"mesh",entity.mesh);
     read(source,"body2d",entity.body2d); read(source,"body3d",entity.body3d);
     read(source,"light",entity.light);
+    read(source,"probe",entity.probe);
 }
 Json expand(const Json& templates, const Json& source) {
     if (!source.contains("prefab")) return source;
@@ -342,10 +348,29 @@ void validateComponent(const Material3D& m) {
             (m.normalScale==-1 || (m.normalScale>=0 && std::isfinite(m.normalScale))),"invalid material factor");
     require(unit(m.transmission) && m.sway>=0 && std::isfinite(m.sway),"invalid transmission or sway");
 }
+bool probePath(std::string_view path) {
+    if (!path.starts_with("assets/") || !path.ends_with(".ibl") || path.size()>240 ||
+        path.find_first_of(":\\")!=path.npos || path.find('\0')!=path.npos) return false;
+    for (;;) {
+        const auto part=path.substr(0,path.find('/'));
+        if (part.empty() || part[0]=='.' || part.back()=='.' || part.back()==' ') return false;
+        if (part.size()==path.size()) return true;
+        path.remove_prefix(part.size()+1);
+    }
+}
+void validateComponent(const Probe3D& p) {
+    require(probePath(p.map),"expected a baked assets/*.ibl probe");
+    require(p.intensity>=0 && p.fade>=0 && std::isfinite(p.intensity+p.fade) &&
+            p.priority>=-32768 && p.priority<=32767 && finiteVector(p.size) &&
+            glm::all(glm::greaterThan(p.size,Vec3(0))),"invalid probe box, priority, fade or intensity");
+}
 void validateComponent(const Environment& environment) {
     require(environment.shadowSize>0 && glm::length(environment.direction)>1e-6f &&
             environment.fogEnd>environment.fogStart,"invalid shadow size, sun direction or fog range");
     const auto& env=environment;
+    require(env.ibl.empty() || probePath(env.ibl),"expected a baked assets/*.ibl environment");
+    require(env.iblIntensity>=0 && std::isfinite(env.iblIntensity) && std::isfinite(env.iblRotation) &&
+            env.iblBackground>=0 && env.iblBackground<=1,"invalid probe intensity, rotation or background");
     require(env.shadowCascades>=1 && env.shadowCascades<=3,"shadowCascades must be 1..3");
     require(env.samples==1 || env.samples==2 || env.samples==4,"samples must be 1, 2 or 4");
     require(env.shadowSoftness>=0 && env.shadowSoftness<=1,"shadowSoftness must be in [0,1]");
@@ -408,6 +433,8 @@ template Json snapshot(const Ocean&);
 template void patch(Ocean&,const Json&);
 template Json snapshot(const Light3D&);
 template void patch(Light3D&,const Json&);
+template Json snapshot(const Probe3D&);
+template void patch(Probe3D&,const Json&);
 template Json snapshot(const Material3D&);
 template void patch(Material3D&,const Json&);
 template Json snapshot(const Particle&);
@@ -440,6 +467,10 @@ void World::validate() const {
         }
         if (e.light) {
             try { validateComponent(*e.light); }
+            catch (const std::invalid_argument& error) { throw std::invalid_argument(id+": "+error.what()); }
+        }
+        if (e.probe) {
+            try { validateComponent(*e.probe); }
             catch (const std::invalid_argument& error) { throw std::invalid_argument(id+": "+error.what()); }
         }
         if (e.sprite) {
@@ -477,6 +508,7 @@ Json World::toJson() const {
         if (e.sprite) object["sprite"] = write(*e.sprite);
         if (e.mesh) object["mesh"] = write(*e.mesh);
         if (e.light) object["light"] = write(*e.light);
+        if (e.probe) object["probe"] = write(*e.probe);
         if (e.body2d) object["body2d"] = write(*e.body2d);
         if (e.body3d) object["body3d"] = write(*e.body3d);
         entities.push_back(std::move(object));

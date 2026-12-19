@@ -25,6 +25,7 @@ out vec4 frag;
 #include "lighting.glsl"
 #include "atmosphere.glsl"
 #include "lod.glsl"
+#include "probes.glsl"
 
 vec3 linearColor(vec3 c) {
     return mix(c/12.92,pow((c+.055)/1.055,vec3(2.4)),greaterThan(c,vec3(.04045)));
@@ -78,6 +79,7 @@ vec3 shade(vec3 base,vec3 n,vec3 v) {
     float grazing=1.0-clamp(dot(n,v),0.0,1.0);
     vec3 f=mix(f0,max(vec3(1.0-rough),f0),grazing*grazing*grazing*grazing*grazing);
     vec3 indirect=ambient*diffuse*(1.0-f*.75)+env*f*(1.0-.67*rough);
+    indirect=indirectLight(indirect,n,v,r,diffuse,f0,rough);
     float ao=mix(1.0,texture(occlusionMap,uv).r,maps.y);
     return direct+indirect*ao;
 }

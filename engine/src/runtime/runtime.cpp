@@ -29,7 +29,9 @@ void checkRegionIds(const Context& c) {
 // preload list is compared separately, before any cache is shared.
 Session::Bindings bindings(const Context& c) {
     Session::Bindings result;
+    if (!c.world.environment.ibl.empty()) result.insert({"probe",c.world.environment.ibl,{},{}});
     for (const auto& [id,e]:c.world.entities()) {
+        if (e.probe) result.insert({"probe",e.probe->map,{},{}});
         if (e.sprite) result.insert({"image",e.sprite->texture,{},{}});
         if (e.mesh) {
             const auto& m=*e.mesh;

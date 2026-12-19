@@ -1,6 +1,7 @@
 in vec2 clip;
 uniform mat4 inverseView;
 #include "horizon.glsl"
+#include "panorama.glsl"
 uniform float haze;
 uniform vec3 horizon;
 uniform vec3 ground;
@@ -81,6 +82,8 @@ void main() {
     vec3 body=color+sun*2.0;
     if (night.x>0.0 && disc<1.04) body=mix(body,lunarDisc(delta),night.x);
     color=mix(body,color,smoothstep(.964,1.038,disc));
+    if (distant.w>0.0)
+        color=mix(color,textureLod(panorama,skyDirection(ray),0.0).rgb*distant.z,distant.w);
     if (cloudy) {
         vec2 uv=clip*.5+.5;
         vec2 offset=.75/vec2(textureSize(cloudMap,0));

@@ -84,6 +84,15 @@ struct Light3D {
     // zero for an omnidirectional light. A spot shines down local -Z.
     float intensity = 10, range = 8, cone = 0, softness = .3f;
 };
+// Baked, oriented box volume. Its entity is the capture centre. The two
+// best matching volumes per primitive blend into the distant environment.
+struct Probe3D {
+    std::string map;
+    Vec3 size{10};
+    float intensity=1, fade=1;
+    bool projected=true;
+    int priority=0;
+};
 struct Body2D {
     std::string type = "static", shape = "box";
     Vec2 size{32,32}, offset{0}, velocity{0};
@@ -106,6 +115,7 @@ struct Entity : Transform {
     std::optional<Body2D> body2d;
     std::optional<Body3D> body3d;
     std::optional<Light3D> light;
+    std::optional<Probe3D> probe;
     uint64_t instance = 0; // assigned by World, read-only and not serialized
 };
 struct Camera2D {
@@ -135,6 +145,8 @@ struct Environment {
     float haze = 0, sunSize = 1;
     float moon = 0, nebula = 0, aurora = 0;
     Vec2 wind{1,0}; // horizontal gusts, world X/Z
+    std::string ibl; // prefiltered panorama, optional
+    float iblIntensity=1, iblRotation=0, iblBackground=0;
 };
 struct WaterSample {
     float height=0, verticalSpeed=0;

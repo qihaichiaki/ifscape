@@ -307,6 +307,11 @@ return {
     assert(water.height==1.25 and water.normal[2]==1 and water.verticalSpeed==0)
     assert(c.ocean(false)==nil and c.waterAt(0,0)==nil)
     assert(c.light3D("actor",{intensity=52,color="#bbddff"}).intensity==52)
+    local p=c.probe3D("actor",{map="assets/sunset.ibl",size={12,4,6},priority=2})
+    assert(p.size[1]==12 and p.projected and p.priority==2)
+    assert(c.probe3D("actor",{fade=0.25}).map==p.map and c.probe3D("actor",false)==nil)
+    assert(c.environment({ibl=p.map,iblRotation=90,iblIntensity=2,iblBackground=1}).ibl==p.map)
+    c.environment({ibl=""})
     assert(c.material3D("actor","cloth")==nil)
     c.material3D("actor","cloth",{color="#eeddcc",pin=true,sway=0.25,scroll={0,-0.5}})
     local cloth=c.material3D("actor","cloth",{emission={1.5,0,0}})
@@ -344,6 +349,9 @@ return {
     for (const auto bad:{"c.camera3D({eye={0,2,-2}})","c.environment({blom=2})",
                          "c.environment({shadowCascades=1.2})","c.ocean({waveScale=-1})",
                          "c.light3D('actor',{cone=150})","c.animate('actor','wave',{weight=5})",
+                         "c.probe3D('actor',{map='assets/../secret.ibl'})",
+                         "c.probe3D('actor',{map='assets/x.ibl',size={1,0,3}})",
+                         "c.environment({ibl='assets/x.hdr'})","c.environment({iblBackground=2})",
                          "c.material3D('actor','cloth',{sway=1,orm='../escape.png'})",
                          "c.material3D('actor','cloth',{sway=1,transmission=2})",
                          "c.material3D('actor','cloth',{sway=1,emission={-1,0,2}})",

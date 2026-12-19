@@ -75,6 +75,7 @@ add_library(ifscape_render STATIC
   src/rendering/renderer.cpp
   src/rendering/sea.cpp
   src/rendering/stage.cpp
+  src/rendering/probes.cpp
 )
 target_include_directories(ifscape_render PRIVATE src)
 target_link_libraries(ifscape_render PUBLIC ifscape_core ifscape_platform PRIVATE ifscape_codecs)

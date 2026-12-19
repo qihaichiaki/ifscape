@@ -8,6 +8,7 @@ import re
 import struct
 
 from toolchain.assets.models import check_model
+from toolchain.assets.iblfile import inspect_probe
 from toolchain.assets.materials import MAPS, problems as material_problems
 from toolchain.projects.project import Problem, Project, read_object
 from toolchain.inspection.replay import validate_replay
@@ -193,6 +194,16 @@ class Check:
             self.ranges(path + "/light", light, nonnegative="intensity", positive="range", unit="softness")
             if number(light.get("cone")) and not 0 <= light["cone"] < 90:
                 self.issue(path + "/light/cone", "expected 0 for a point light or a half-angle below 90 degrees")
+        if "probe" in obj:
+            probe = self.obj(path, obj, "probe")
+            self.fields(path + "/probe", probe, vectors={"size": 3}, numbers="intensity fade", flags="projected")
+            self.ranges(path + "/probe", probe, nonnegative="intensity fade")
+            if vector(probe.get("size"), 3) and min(probe["size"]) <= 0:
+                self.issue(path + "/probe/size", "expected a positive probe box")
+            priority = probe.get("priority", 0)
+            if type(priority) is not int or not -32768 <= priority <= 32767:
+                self.issue(path + "/probe/priority", "expected an integer in -32768..32767")
+            self.probe_file(path + "/probe/map", probe.get("map"))
         if "mesh" in obj:
             mesh = self.obj(path, obj, "mesh")
             where = path + "/mesh"
@@ -255,11 +266,13 @@ class Check:
         self.fields("/environment", env, vectors={"direction": 3, "wind": 2}, colors="sky horizon ground sun ambient",
                     numbers="intensity fogStart fogEnd shadowSize exposure bloom bloomThreshold vignette saturation "
                             "ambientOcclusion occlusionRadius clouds cloudScale cloudSpeed stars shafts haze sunSize "
-                            "shadowSoftness moon nebula aurora",
+                            "shadowSoftness moon nebula aurora iblIntensity iblRotation iblBackground",
                     flags="shadows fxaa")
         self.ranges("/environment", env, positive="occlusionRadius cloudScale sunSize",
-                    nonnegative="intensity bloom bloomThreshold saturation stars shafts haze nebula aurora",
-                    unit="vignette ambientOcclusion clouds shadowSoftness moon")
+                    nonnegative="intensity bloom bloomThreshold saturation stars shafts haze nebula aurora iblIntensity",
+                    unit="vignette ambientOcclusion clouds shadowSoftness moon iblBackground")
+        if env.get("ibl", "") != "":
+            self.probe_file("/environment/ibl", env["ibl"])
         count = env.get("shadowCascades", 1)
         samples = env.get("samples", 1)
         if type(samples) is not int or samples not in (1, 2, 4):
@@ -327,12 +340,24 @@ class Check:
                 name = parents[name]
             checked.update(chain)
 
+    def probe_file(self, path, name):
+        if not isinstance(name, str) or not name.endswith(".ibl") or len(name.encode("utf-8", "replace")) > 240:
+            self.issue(path, "expected a baked assets/*.ibl probe")
+            return
+        self.reference(path, name)
+
     def asset(self, file: Path):
         size = file.stat().st_size
         if not size or size > 512 * 1024 * 1024:
             self.issue("", "empty asset or asset exceeds 512 MiB")
             return
         ext = file.suffix.lower()
+        if ext == ".ibl":
+            try:
+                inspect_probe(file)
+            except (ValueError, OSError) as exc:
+                self.issue("", str(exc))
+            return
         if ext in (".gltf", ".glb"):
             check_model(file, self.project.path / "assets", self.issue)
             return

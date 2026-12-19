@@ -16,10 +16,11 @@ from toolchain.projects.project import ROOT, Problem, write_json
 
 
 def register(command):
-    cli = command("asset", "Inspect models, unpack GLB or build a sprite atlas")
+    cli = command("asset", "Inspect models, unpack GLB, bake image lighting or build a sprite atlas")
     actions = cli.add_subparsers(dest="action", required=True)
     for name, help_text in (
         ("model", "Inspect glTF 2.0 format, geometry, clips and skins"),
+        ("ibl", "Bake an HDR, PNG or JPEG panorama to a prefiltered .ibl probe"),
         ("unpack", "Convert a self-contained GLB to an editable glTF in a new directory"),
         ("atlas", "Assemble equal-sized frames into a row-major PNG and a sprite JSON file"),
     ):
@@ -32,6 +33,11 @@ def register(command):
             p.add_argument("--out", required=True, type=Path, help="new .png file inside project assets/")
         else:
             p.add_argument("file", type=Path)
+        if name == "ibl":
+            p.add_argument("--out", required=True, type=Path, help="new .ibl file under assets/")
+            p.add_argument("--size", type=int, default=128, help="cube face size, a power of two in 16..512")
+            p.add_argument("--samples", type=int, default=192, help="16..4096 directional samples per texel")
+            p.add_argument("--exposure", type=float, default=0, help="additional exposure in stops")
         if name == "unpack":
             p.add_argument("--out", required=True, type=Path, help="new directory")
             p.add_argument("--embedded", action="store_true", help="encode buffer and images as data URIs")
@@ -158,6 +164,22 @@ def atlas(frames: list[Path], out: Path, columns: int | None, fps: float) -> dic
 
 
 def dispatch(args):
+    if args.action == "ibl":
+        out = args.out.absolute()
+        if out.suffix != ".ibl" or not any(d.name == "assets" for d in out.parents):
+            raise Problem("bad_probe", "Specify a new file like <project>/assets/sky.ibl.")
+        if out.exists():
+            raise Problem("exists", f"Use a new file for the light probe: {out}")
+        sys.path.insert(0, str(TOOLS / "python"))
+        from .iblfile import inspect_probe
+        try:
+            from .ibl import bake_file
+            bake_file(args.file, out, args.size, args.samples, args.exposure)
+        except ImportError as exc:
+            raise Problem("missing_tools", "Baking needs the Python art tools (NumPy and Pillow).") from exc
+        except (ValueError, OSError) as exc:
+            raise Problem("bad_probe", str(exc)) from exc
+        return {"file": str(out), **inspect_probe(out), "sha256": sha256(out)}
     if args.action == "model":
         return describe(args.file.resolve())
     if args.action == "unpack":

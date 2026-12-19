@@ -29,7 +29,7 @@ bool inFrustum(const Primitive& p,const Mat4& mvp,const Vec3& margin,float gust)
 
 Stage::Stage(Assets& assets,Textures& bank) : assets_(assets),textures_(bank),
     shader_(assets,"world.vert","world.frag"),depth_(assets,"world.vert","depth.frag"),
-    sky_(assets,"sky.vert","sky.frag"),pipeline_(assets),effects_(assets,bank) {
+    sky_(assets,"sky.vert","sky.frag"),pipeline_(assets),effects_(assets,bank),probes_(assets) {
     glBindBuffer(GL_UNIFORM_BUFFER,bones_.id());
     glBufferData(GL_UNIFORM_BUFFER,64*sizeof(Mat4),nullptr,GL_DYNAMIC_DRAW);
     glBindBufferBase(GL_UNIFORM_BUFFER,0,bones_.id());
@@ -41,7 +41,12 @@ Model& Stage::asset(const std::string& file) {
     for (auto& p:model.geometry) p.drawOrder=++serial_;
     return model;
 }
+void Stage::preload(const std::string& file) {
+    if (assetExtension(file)==".ibl") probes_.preload(file);
+    else asset(file);
+}
 void Stage::prepare(const World& world) {
+    probes_.prepare(world);
     if (world.ocean && !sea_) sea_.emplace(assets_);
     if (usesSkyNoise(world.environment) && !clouds_) clouds_.emplace(assets_);
     for (const auto& [id,e]:world.entities()) if (e.mesh) {
@@ -112,6 +117,7 @@ void Stage::fragments(const Context& c) {
     }
 }
 void Stage::gather(const Context& c,bool effects) {
+    if (effects) probes_.gather(c.world);
     wind_=c.world.environment.wind;
     time_=c.worldTime;
     for (const auto& [id,e] : c.world.entities()) {
@@ -134,7 +140,15 @@ void Stage::gather(const Context& c,bool effects) {
             if (keep<1.f) enqueue(mesh,matrix,eye,true,-keep);
         } else enqueue(mesh,matrix,eye,farModel,weight(mesh.lodDistance,mesh.cullDistance));
     }
-    if (effects) fragments(c);
+    if (effects) {
+        fragments(c);
+        if (probes_.regional()) for (auto& item:items_) {
+            const auto& p=*item.geometry;
+            const auto& m=item.transform;
+            const float scale=std::max({glm::length(Vec3(m[0])),glm::length(Vec3(m[1])),glm::length(Vec3(m[2]))});
+            item.probes=probes_.select(Vec3(m*Vec4(p.center,1)),p.radius*scale);
+        }
+    }
     std::stable_sort(items_.begin(),items_.end(),[](const Item& a,const Item& b) {
         if (a.transparent!=b.transparent) return !a.transparent;
         if (a.transparent) return a.distance>b.distance;
@@ -184,6 +198,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         queue_.push_back(&item);
     }
     const std::vector<Mat4>* previous=nullptr;
+    std::optional<Probes::Pair> bound;
     for (size_t i=0;i<queue_.size();) {
         const auto& item=*queue_[i++];
         const auto& p=*item.geometry;
@@ -197,7 +212,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
             return other.geometry==&p && other.base==item.base && other.mirrored==item.mirrored &&
                 (other.surface==&s || *other.surface==s) &&
                 n.doubleSided==m.doubleSided && (shadow ||
-                (n.metallic==m.metallic && n.roughness==m.roughness && n.emissive==m.emissive &&
+                (other.probes==item.probes && n.metallic==m.metallic && n.roughness==m.roughness && n.emissive==m.emissive &&
                  n.unlit==m.unlit && n.receiveShadow==m.receiveShadow));
         };
         const auto instance=[](const Item& part) {
@@ -236,6 +251,10 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         } else
 #endif
         if (!shadow) {
+            if (probes_.regional() && bound!=item.probes) {
+                probes_.local(program,item.probes);
+                bound=item.probes;
+            }
             if (!mirror) visible_+=count;
             const auto map=[&](const std::string& path,const Texture* fallback,int unit) {
                 (path.empty()?(fallback?*fallback:textures_.white()):textures_.get(path,true)).bind(unit);
@@ -298,6 +317,7 @@ void Stage::view(const Context& c,const Target& target,const Mat4& vp,Vec3 eye,b
     glDepthMask(GL_TRUE); glClear(GL_DEPTH_BUFFER_BIT);
     glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDepthMask(GL_FALSE);
     sky_.use();
+    probes_.sky(sky_);
     sky_.set("inverseView",inverse); sky_.set("sky",radiance(Vec3(env.sky)));
     sky_.set("horizon",radiance(Vec3(env.horizon))); sky_.set("ground",radiance(Vec3(env.ground)));
     sky_.set("sun",radiance(Vec3(env.sun))*env.intensity); sky_.set("toSun",dir);
@@ -311,6 +331,7 @@ void Stage::view(const Context& c,const Target& target,const Mat4& vp,Vec3 eye,b
     glDrawArrays(GL_TRIANGLES,0,3); ++calls_;
     lights_.build(vp,target.width(),target.height());
     shader_.use();
+    probes_.environment(shader_);
     shader_.set("metalRoughMap",1); shader_.set("emissiveMap",2);
     shader_.set("normalMap",4); shader_.set("occlusionMap",5);
     lights_.apply(shader_); shadows_.apply(shader_);
@@ -368,6 +389,7 @@ Json Stage::stats() const {
     }
     return {{"modelCount",models_.size()},{"primitiveCount",parts},{"meshBytes",bytes},
             {"hdr",pipeline_.hdr()},{"samples",pipeline_.coverage.samples()},
+            {"probeCount",probes_.count()},{"probeBytes",probes_.bytes()},{"probeVolumes",probes_.volumes()},
             {"targetBytes",pipeline_.bytes()+shadows_.bytes()+(clouds_?clouds_->bytes():0)},
             {"skinnedRigs",skins},{"animations",animations},{"visibleDraws",visible_},
             {"savedDraws",batched_},{"distanceCulled",culled_},{"reducedDetails",reduced_},

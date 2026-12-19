@@ -1,0 +1,60 @@
+# 用环境光照亮一间屋子
+
+场景里的铜壶、釉面和抛光石材，最容易从倒影看出周围的明暗。准备一幅 2∶1 的等距柱状全景，图像上方朝天，画面中心是 −Z，右侧四分之三处是 +X。用未做色调映射的 Radiance RGBE 文件保留窗外和灯具的高亮。也可以用 PNG 或 JPEG 草拟色彩，命令会将 sRGB 转到线性空间。
+
+```powershell
+python ifscape.py asset ibl .\art\window.hdr --out .\assets\light\window.ibl --size 128 --samples 192 --json
+```
+
+工作包中用 `Ifscape.Cli.exe` 替换 `python ifscape.py`。烘焙需要 NumPy 和 Pillow，运行时与 `validate` 不依赖它们。输入最大 8192×4096，HDR 支持 `-Y +X` 行序的原始或现代分通道 RLE。源图上的曝光保留原样，`--exposure` 另加 −24 到 24 档。输出须为 `assets/` 下新的小写 `.ibl` 文件，重复执行请选择新文件名。
+
+## 先观察单一光源
+
+将以下对象放入场景的 `environment`。先关掉直射光和泛光，确认高光与背景中的窗户对齐，再逐渐加入太阳、灯和雾。光照图中的太阳本身不会产生阴影，若另设太阳投影，宜在全景中压低日盘能量。
+
+```json
+{
+  "ibl": "assets/light/window.ibl", "iblIntensity": 1, "iblRotation": 0,
+  "iblBackground": 1, "intensity": 0, "shadows": false, "bloom": 0,
+  "samples": 4
+}
+```
+
+- `iblIntensity` 线性缩放环境辐亮度。独立的 `exposure` 控制最终相机曝光。
+- `iblRotation` 将背景与照明一起绕 Y 轴旋转，单位为度。+90° 使原来位于 −Z 的窗移向 −X。
+- `iblBackground` 控制全景在天空背景中的可见比例，默认 0。体积云仍可叠加，设 `clouds=0` 可只看背景。
+- `ibl` 为空时，场景使用半球环境光。接入光照图会替换该项。直射、局部灯、模型自发光、雾、遮蔽与相机效果仍然生效。
+- [镜头序列](motion3d.md)可插值强度、角度和背景权重。文件名在目标关键帧处切换。用 `preload` 提前加载下一站的图。
+
+## 局部反射和混合
+
+把实体放在全景拍摄点，旋转使其朝向与拍摄时一致。以下探针覆盖宽 8、高 5、深 12 的体积，最后 0.8 米平滑过渡到外围光照。
+
+```json
+{
+  "id": "hall", "position": [0, 2.5, -4], "rotation": [0, 30, 0],
+  "probe": {
+    "map": "assets/light/window.ibl", "size": [8, 5, 12],
+    "intensity": 0.84, "fade": 0.8, "projected": true, "priority": 2
+  }
+}
+```
+
+`projected` 默认开启，按反射线与房间包围盒的交点采样，能缓解平移相机时墙面反射随视点一起滑动。开阔场地可关掉。体积继承实体变换，避免由非均匀缩放与子节点旋转造成的剪切。相同优先级的探针按权重混合，较高优先级先占用权重，余量传给下一级和远景。每个 glTF 图元最多选两个相交体积，先比较优先级，再比较中心距离。横跨多间屋的地板应按房间分开。形状细长、离开绑定姿态很远的骨骼几何体也要注意包围球筛选。
+
+```lua
+-- 在 start、update 或 afterPhysics 中运行
+local hall = c.probe3D("hall")
+if hall then
+    c.probe3D("hall", {intensity=0.75, fade=1.2})
+end
+c.environment({iblRotation=25})
+```
+
+C++ 用 `world.environment.ibl` 和实体上的 `std::optional<Probe3D> probe`。Lua 查询缺省值返回 `nil`，新增时要带 `map`，传 `false` 移除。隐藏探针实体会停用其贡献。静态反射不会跟随移动人物或开关门更新，水面另有平面反射。
+
+## 分辨率、预算和验证
+
+边长可选 16、32、64、128、256、512。单图约占 `64 × 边长²` 字节的半浮点立方体纹理，加上全局共享的 16 KiB 积分表。128 是约 1 MiB，256 是约 4 MiB。文件也保留一份积分表。调高 `--samples`（16 到 4096）可减轻小而明亮的灯在粗糙表面的噪点，文件大小不变。实际开销还包括进程中的文件缓存。渲染报告的 `stage.probeCount`、`probeBytes`、`probeVolumes` 分别给出已上传图数、纹理字节估计及本帧有效体积数。
+
+烘焙器为漫反射保留三阶共九项实球谐，预乘余弦核及 1/π。镜面使用 GGX 重要性采样、按粗糙度分级的预滤波和高度相关 Smith 可见性积分，加入多次散射能量补偿。大面积明暗断层仍可能出现球谐振铃。运行 `python -B -m unittest tests.cli.test_ibl` 检查白炉、三轴渐变、立方体方向、文件和场景诊断。设计参考 [Filament 光照模型](https://google.github.io/filament/Filament.html)、[盒投影](https://docs.unity3d.com/ja/current/ScriptReference/ReflectionProbe-boxProjection.html)、[OpenGL 立方体约定](https://registry.khronos.org/OpenGL/specs/gl/glspec46.core.pdf#page=275) 与 [Radiance 文件格式](https://radsite.lbl.gov/radiance/refer/Notes/picture_format.html)。
