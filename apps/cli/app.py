@@ -69,6 +69,7 @@ def parser():
     descriptions = {
         "validate": "Validate files, assets, scenes, references and scripts without running game code",
         "build": "Build the selected game and its runtime assets",
+        "bake": "Capture scene lighting in six directions into a filtered .ibl probe",
         "run": "Play a game interactively, or run a bounded script with --script or --frames",
         "inspect": "Read the game state at frame zero or after scripted input",
         "study": "Review replay moments as a contact sheet, a compact index and an offline A/B viewer",
@@ -84,7 +85,10 @@ def parser():
         sub.add_argument("--project", help="alternative to positional PROJECT")
         if name == "validate":
             continue
-        sub.add_argument("--platform", "-p", choices=("windows", "web"), default="windows")
+        if name=="bake":
+            sub.set_defaults(platform="windows")
+        else:
+            sub.add_argument("--platform", "-p", choices=("windows", "web"), default="windows")
         profile = sub.add_mutually_exclusive_group()
         profile.add_argument("--dev", action="store_true", help="Use a separate player with in-game playtest tools")
         if name == "build":
@@ -149,6 +153,18 @@ def parser():
         sub.add_argument("--frames", "--frame", type=_integer(1 if name == "benchmark" else 0),
                          default=600 if name == "benchmark" else None,
                          help="extra fixed updates following the replay, or measured frames for benchmark")
+        if name == "bake":
+            centre = sub.add_mutually_exclusive_group(required=True)
+            centre.add_argument("--at", type=float, nargs=3, metavar=("X","Y","Z"), help="world position in metres")
+            centre.add_argument("--anchor", help="use the position and orientation of this entity")
+            sub.add_argument("--exclude", action="append", default=[], help="omit this entity and its children, repeatable")
+            sub.add_argument("--size", type=int, default=128, help="cube face size, a power of two in 16..512")
+            sub.add_argument("--samples", type=_integer(16,4096), default=192, help="GGX prefilter samples per texel")
+            sub.add_argument("--exposure", type=float, default=0, help="additional exposure in stops")
+            sub.add_argument("--out", "-o", required=True, help="new .ibl path, relative to the project's assets/ or absolute")
+            sub.add_argument("--preview", help="new PNG path for a tone-mapped latitude-longitude preview")
+            sub.add_argument("--timeout", type=_integer(1), default=120, help="timeout for capturing the six faces")
+            continue
         if name == "study":
             sub.add_argument(
                 "--at",

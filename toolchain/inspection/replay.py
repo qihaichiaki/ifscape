@@ -118,6 +118,7 @@ def validate_replay(project: Project, script: dict, source: str) -> None:
         if not valid:
             raise Problem("invalid_script", f"{source} {path}: {message}", file=source, path=path)
 
+    require("_probe" not in script, "request an HDR capture with the bake command", "/_probe")
     if "seed" in script:
         require(_count(script["seed"], maximum=2**32-1), "expected uint32", "/seed")
     if "scene" in script:

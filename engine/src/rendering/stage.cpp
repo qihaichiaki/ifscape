@@ -348,7 +348,7 @@ void Stage::view(const Context& c,const Target& target,const Mat4& vp,Vec3 eye,b
     glActiveTexture(GL_TEXTURE0);
     checkGL("PBR pass");
 }
-int Stage::draw(const Context& c,Viewport viewport) {
+const Target& Stage::lightFrame(const Context& c,Viewport viewport) {
     const auto& camera=c.world.camera3d;
     const auto vp=camera.matrix(float(c.width)/c.height);
     clearFrame();
@@ -375,6 +375,11 @@ int Stage::draw(const Context& c,Viewport viewport) {
     }
     const Target& surface=pipeline_.water?*pipeline_.water:pipeline_.scene;
     renderPass(shader_,vp,Pass::Transparent);
+    return surface;
+}
+int Stage::draw(const Context& c,Viewport viewport) {
+    const auto& surface=lightFrame(c,viewport);
+    const auto vp=c.world.camera3d.matrix(float(c.width)/c.height);
     calls_+=effects_.draw(c,vp);
     calls_+=pipeline_.finish(c,viewport,surface);
     return calls_;

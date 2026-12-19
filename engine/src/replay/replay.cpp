@@ -346,6 +346,18 @@ Json Runtime::replay(const Json& script,const fs::path& output,ReplayMedia media
             apply(step,report,output,trace.get(),nullptr,mix ? &*mix : nullptr);
             ++index;
         }
+#ifndef __EMSCRIPTEN__
+        if (report.at("ok")==true && script.contains("_probe")) {
+            if (!active() || !live_->graphics || output.empty())
+                throw std::runtime_error("probe capture requires an active native graphics host");
+            auto& record=report["probe"];
+            const auto data=live_->graphics->probe(context(),script.at("_probe"),record);
+            if (data.empty()) throw std::runtime_error("renderer does not support HDR probe capture");
+            const auto file=output/"ifscape-probe.rgba16f";
+            if (fs::exists(file) || fs::is_symlink(file)) throw std::invalid_argument("probe output exists");
+            writeBytes(file,data);
+        }
+#endif
     } catch (const std::exception& e) {
         report["ok"]=false;
         report["errors"].push_back("step "+std::to_string(index)+": "+e.what());

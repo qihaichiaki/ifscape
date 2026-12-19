@@ -21,6 +21,11 @@ inline Json readReplay(const fs::path& source,const fs::path& report,const fs::p
         return !dest.empty() && CompareStringOrdinal(dest.c_str(),-1,path.c_str(),-1,TRUE)==CSTR_EQUAL;
     };
     const auto folder=fs::weakly_canonical(fs::absolute(output));
+    if (script.contains("_probe")) {
+        const auto file=folder/"ifscape-probe.rgba16f";
+        check(file);
+        if (fs::exists(file) || matchesReport(file)) throw std::invalid_argument("probe needs a new output file");
+    }
     for (const auto& step:script.at("steps")) {
         if (!step.is_object() || !step.contains("op") || step["op"]!="capture") continue;
         const auto file=pathFromUtf8(step.at("name").get<std::string>()+".png");

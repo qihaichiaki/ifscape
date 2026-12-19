@@ -77,6 +77,9 @@ add_library(ifscape_render STATIC
   src/rendering/stage.cpp
   src/rendering/probes.cpp
 )
+if(NOT IFSCAPE_RELEASE AND NOT EMSCRIPTEN)
+  target_sources(ifscape_render PRIVATE src/rendering/capture.cpp)
+endif()
 target_include_directories(ifscape_render PRIVATE src)
 target_link_libraries(ifscape_render PUBLIC ifscape_core ifscape_platform PRIVATE ifscape_codecs)
 if(MSVC)

@@ -8,6 +8,20 @@ python ifscape.py asset ibl .\art\window.hdr --out .\assets\light\window.ibl --s
 
 工作包中用 `Ifscape.Cli.exe` 替换 `python ifscape.py`。烘焙需要 NumPy 和 Pillow，运行时与 `validate` 不依赖它们。输入最大 8192×4096，HDR 支持 `-Y +X` 行序的原始或现代分通道 RLE。源图上的曝光保留原样，`--exposure` 另加 −24 到 24 档。输出须为 `assets/` 下新的小写 `.ibl` 文件，重复执行请选择新文件名。
 
+## 直接采集关卡光照
+
+也可以从实际游戏的指定时刻生成一张图。在房间中央放一个空实体 `hall`，先留空它的 `probe`，以便在还没有 `.ibl` 文件时启动游戏。此处的 `player` 是要从倒影里移除的角色实体。
+
+```powershell
+python ifscape.py bake . --anchor hall --exclude player --frames 60 --out light/window.ibl --preview .\hall.png --json
+```
+
+采集运行在 Windows 测试播放器上，结果可同时用于 Windows 和 Web。用 `--scene` 选关卡，`--script` 提供回放，`--frames` 在回放结束后再推进若干步。支持 `--at 0 2.5 -4` 代替 `--anchor hall`，按世界坐标轴取景。锚点使用实体的实际世界坐标与朝向，避免镜像或剪切。返回的 `capture` 记录了采集帧、位置、场景名和采样面宽。
+
+播放器复制该时刻的世界，移除 `--exclude` 所指定的整棵子树，可重复此选项。现有局部探针不参与采集，远景环境仍然生效。六个相机各渲染一张两倍面宽的线性 HDR 图，不推进游戏，不含界面、粒子、尾迹、屏幕空间遮蔽、泛光和相机调色。镜面最高精度级直接从六个面降采样，其余级别重新积分。`--preview` 仅供查看方位、亮斑和穿墙情况，使用简单色调映射，与游戏最终调色不同。
+
+相对的 `--out` 路径从工程 `assets/` 开始，允许写明 `assets/` 前缀。预览路径相对于当前目录。两个文件都需要新路径。若更改房间装饰后重烘焙，可指定另一个版本名，查看预览后再改场景的 `map`。完成后在引擎仓库用 `python -B -m tests probes` 可复验六个自发光面、旋转锚点、排除项和跨端材质图。
+
 ## 先观察单一光源
 
 将以下对象放入场景的 `environment`。先关掉直射光和泛光，确认高光与背景中的窗户对齐，再逐渐加入太阳、灯和雾。光照图中的太阳本身不会产生阴影，若另设太阳投影，宜在全景中压低日盘能量。

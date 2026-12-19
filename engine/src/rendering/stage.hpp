@@ -16,6 +16,9 @@ public:
     void preload(const std::string& file);
     void clearFrame();
     int draw(const Context& ctx,Viewport viewport);
+#if !defined(IFSCAPE_RELEASE) && !defined(__EMSCRIPTEN__)
+    Bytes probe(const Context& ctx,const Json& settings,Json& report);
+#endif
 #ifdef IFSCAPE_DEV
     Program pickShader() const { return Program(shader_,Program::PickShader::Mesh); }
     void pick(const Context& ctx,Program& program,const PickPalette& ids);
@@ -61,6 +64,7 @@ private:
     double time_{};
     int calls_{}, triangles_{}, visible_{}, batched_{}, culled_{}, reduced_{}, mirrorCalls_{};
     Model& asset(const std::string& file);
+    const Target& lightFrame(const Context& ctx,Viewport viewport);
     void enqueue(const Mesh& mesh,const Mat4& matrix,Vec3 eye,bool far,float transition);
     void gather(const Context& ctx,bool effects);
     void fragments(const Context& ctx);

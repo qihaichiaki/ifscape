@@ -199,6 +199,9 @@ def dispatch(args, emit):
     if args.command == "timing":
         from toolchain.inspection import timing
         plan = timing.plan(args, project)
+    elif args.command == "bake":
+        from toolchain.assets import capture
+        plan = capture.plan(args, project)
     elif args.command == "study":
         from toolchain.inspection import study
 
@@ -225,6 +228,8 @@ def dispatch(args, emit):
         return package(project, args.platform, binary, dest, dev=args.dev, test_host=args.test_host)
     if args.command == "timing":
         result = timing.measure(args, project, binary, plan)
+    elif args.command == "bake":
+        result = capture.measure(args, project, binary, plan)
     elif args.command == "study":
         result = study.measure(args, project, binary, plan)
     elif interactive:

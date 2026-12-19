@@ -32,6 +32,10 @@ struct Graphics {
     // Own a copy of this frame, without retaining a renderer or GL context.
     // The player can encode it after a short timing-sensitive interval.
     virtual std::function<Bytes()> deferPng() const { return {}; }
+#ifndef __EMSCRIPTEN__
+    // A native authoring operation. The runtime never filters probes at play time.
+    virtual Bytes probe(const Context&,const Json&,Json&) { return {}; }
+#endif
 #endif
 #ifdef IFSCAPE_DEV
     virtual Pick pick(const Context&,Vec2,int,int,std::optional<Rect> =std::nullopt) { return {}; }

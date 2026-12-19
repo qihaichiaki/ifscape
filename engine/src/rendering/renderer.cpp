@@ -108,6 +108,11 @@ public:
     Bytes capture() const override { return readFrame(width_,height_)(); }
 #ifndef IFSCAPE_RELEASE
     std::function<Bytes()> deferPng() const override { return readFrame(width_,height_); }
+#ifndef __EMSCRIPTEN__
+    Bytes probe(const Context& c,const Json& settings,Json& report) override {
+        return stage().probe(c,settings,report);
+    }
+#endif
 #endif
     Json stats() const override {
         Json result={{"renderer",reinterpret_cast<const char*>(glGetString(GL_RENDERER))},

@@ -36,6 +36,7 @@ def core_files():
         "toolchain": ("paths",),
         "toolchain/assets": (
             "art",
+            "capture",
             "gltf",
             "ibl",
             "iblfile",

@@ -147,7 +147,7 @@ def _specular(pyramid, vectors, rough, samples):
     return out
 
 
-def bake(rgb, size=128, *, samples=192, exposure=0.0) -> bytes:
+def bake(rgb, size=128, *, samples=192, exposure=0.0, base_faces=None) -> bytes:
     """Bake linear floating-point RGB radiance, clamped to finite RGBA16F."""
     if type(size) is not int or size not in SIZES:
         raise ValueError(f"Cube face size must be one of {SIZES}")
@@ -157,7 +157,15 @@ def bake(rgb, size=128, *, samples=192, exposure=0.0) -> bytes:
     if (image.ndim != 3 or image.shape[2] != 3 or image.shape[1] != 2*image.shape[0]
             or not 2 <= image.shape[0] <= 4096 or not np.isfinite(image).all() or image.min() < 0):
         raise ValueError("Expected a finite non-negative 2:1 linear RGB panorama up to 8192 x 4096")
-    image = np.minimum(image, 65504/2.**exposure)*np.float32(2.**exposure)
+    def expose(values):
+        return np.minimum(values, 65504/2.**exposure)*np.float32(2.**exposure)
+    image = expose(image)
+    if base_faces is not None:
+        base_faces = np.asarray(base_faces, dtype=np.float32)
+        if (base_faces.shape != (6, size, size, 3) or not np.isfinite(base_faces).all()
+                or base_faces.min() < 0):
+            raise ValueError("Expected six finite linear RGB cube faces")
+        base_faces = expose(base_faces)
     levels = size.bit_length()
     diffuse = _diffuse(image)
     data = bytearray(HEADER.pack(MAGIC, size, levels, LUT, *diffuse.ravel()))
@@ -169,8 +177,12 @@ def bake(rgb, size=128, *, samples=192, exposure=0.0) -> bytes:
         rough = level/(levels-1)
         rgba = np.ones((edge*edge, 4), np.float32)
         for face in range(6):
-            n = _cube(face, edge)
-            rgb = _latlong(source, n) if not level else _specular(pyramid, n, rough, samples)
+            if level:
+                rgb = _specular(pyramid, _cube(face, edge), rough, samples)
+            elif base_faces is not None:
+                rgb = base_faces[face].reshape(-1, 3)
+            else:
+                rgb = _latlong(source, _cube(face, edge))
             rgba[:, :3] = np.minimum(rgb, 65504)
             data.extend(rgba.astype("<f2").tobytes())
     return bytes(data)

@@ -5,6 +5,7 @@ import tempfile
 import unittest
 
 from tests.support.cli import cli
+from toolchain.assets.capture import unwrap
 from toolchain.assets.iblfile import HEADER, LUT, inspect_probe
 from toolchain.paths import TOOLS
 from toolchain.projects.project import Project, new_project, read_object, scratch_dir, write_json
@@ -13,7 +14,7 @@ from toolchain.projects.validate import validate
 sys.path.insert(0, str(TOOLS / "python"))
 import numpy as np
 from PIL import Image
-from toolchain.assets.ibl import bake, directions
+from toolchain.assets.ibl import _cube, bake, directions
 from toolchain.assets.panorama import load
 
 
@@ -89,6 +90,15 @@ class ProbeTests(unittest.TestCase):
             path.write_bytes(bad)
             with self.assertRaises(ValueError):
                 load(path)
+
+    def test_capture_round_trip(self):
+        rgb = np.stack([1+_cube(i, 32).reshape(32, 32, 3) for i in range(6)])
+        panorama = unwrap(rgb)
+        np.testing.assert_allclose(panorama, 1+directions(128, 64), atol=.016)
+        _, _, cubes = data(bake(panorama, 32, samples=32, exposure=1, base_faces=rgb))
+        np.testing.assert_allclose(cubes[0], 2*rgb, atol=.001)
+        with self.assertRaises(ValueError):
+            bake(panorama, 32, base_faces=rgb[:-1])
 
     def test_invalid_fields_and_corruption(self):
         rgb = np.ones((8, 16, 3), np.float32)
