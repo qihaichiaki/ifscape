@@ -238,6 +238,62 @@ def exercise(page, run, game, reports):
     require(not inspect(run)["dirty"] and scene.read_bytes() == original, "Asset preview changed the scene")
 
 
+def verify_focus(page, run, game, reports):
+    path = game.path / game.game["scene"]
+    original = path.read_bytes()
+    command(page, run, "stop")
+    command(page, run, "select", {"id": ACTOR})
+    command(page, run, "step", {"frames": 11})
+    before = inspect(run)
+    reply = run.op("focus", {"id": ACTOR, "node": "tip", "ticks": 11})
+    require(
+        reply["revision"] == before["revision"] and "runtime" not in reply and "document" not in reply, "Focus reply"
+    )
+    r = reply["result"]
+    point = before["runtime"]["state"]["socket"]["position"]
+    require(math.dist(point, r["world"]) < 1e-5, "Node measurement differs from gameplay")
+    eye, target = [before["editorCamera"][k] for k in ("eye", "target")]
+    depth = sum((b - a) * (x - a) for a, b, x in zip(eye, target, point)) / math.dist(eye, target)
+    require(abs(depth - r["focus"]) < 1e-5 and r["pixel"], "Expected axial depth")
+    require(run.op("focus", {"id": ACTOR, "ticks": 10}, code=1)["error"]["code"] == "wrong_tick", "Stale focus target")
+    press(page, "lighting")
+    page.click('[data-light-tab="lens"]')
+    page.click("#lensAnchor summary")
+    page.wait_for_selector("#lensNode:enabled")
+    page.fill("#lensNode", "tip")
+    page.click("#lensJoint")
+    page.wait_for_selector("#lensHold:checked")
+    require(abs(float(page.locator("[data-lens=focus]").input_value()) - depth) < 1e-5, "GUI and CLI depth differ")
+    page.locator("#lightFrame").hover()
+    page.mouse.wheel(0, -120)
+    near = depth + math.dist(eye, target) * (math.exp(-120 * 0.0018) - 1)
+    page.wait_for_function("d=>Math.abs(+document.querySelector('[data-lens=focus]').value-d)<1e-5", arg=near)
+    # The player view uses float32 (e.g. near=0.100000001...), while
+    # the document omits defaults. A lens edit must not rewrite them.
+    page.select_option("#lightSource", "game")
+    page.wait_for_selector("#lensPoint", state="hidden")
+    page.click("#lensJoint")
+    page.wait_for_selector("#lensHold:checked")
+    page.fill("[data-lens=aperture]", "42")
+    page.click("#lightSplit")
+    page.wait_for_selector("#lightApply:enabled")
+    page.wait_for_function(
+        "() => document.querySelector('#lightBefore').toDataURL()!==document.querySelector('#lightAfter').toDataURL()"
+    )
+    shot(page, reports / "focus.png")
+    require(inspect(run)["runtime"] == before["runtime"], "Focus preview changed the live frame")
+    page.click("#lightApply")
+    page.wait_for_selector("#modal", state="hidden")
+    changed = inspect(run)
+    require({c["path"] for c in changed["changes"]} == {"/camera3d/focus", "/camera3d/aperture"}, changed["changes"])
+    require(abs(changed["runtime"]["camera3d"]["focus"] - depth) < 1e-5, "Preview did not use the new lens")
+    save(page, run)
+    require(read_object(path)["camera3d"]["aperture"] == 42, "Lens edit was lost")
+    command(page, run, "undo")
+    save(page, run)
+    require(path.read_bytes() == original, "Could not undo lens edit exactly")
+
+
 def input_ownership(page, run):
     # Only the parent controls a Studio mount. A standalone testing host
     # should keep receiving its own browser keyboard and blur events.
@@ -439,6 +495,7 @@ def main():
         page, errors = page_for(web, run)
         try:
             exercise(page, run, game, args.reports)
+            verify_focus(page, run, game, args.reports)
             input_ownership(page, run)
             recorded_motion(page, run, game, args.reports)
         except Exception:

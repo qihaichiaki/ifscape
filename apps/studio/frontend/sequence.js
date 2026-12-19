@@ -23,6 +23,7 @@ class SequenceEditor extends Lighting{
     this.setup();
   }
   setup(){
+    this.optics?.reset();
     this.base=initial(this.app,this.basis);
     const source=sample(this.player.api,{...this.base,keys:[{at:0,environment:{},ocean:{}}]}).sequence;
     this.initialOcean=!!(this.base.initial?this.base.initial.ocean:this.live.ocean);
@@ -137,6 +138,7 @@ class SequenceEditor extends Lighting{
     this.pane=new SequencePane(this);
   }
   aimMode(on){
+    if(on)this.optics.mode(false);
     this.aiming=on;
     this.frame.classList.toggle('sampling',on);
     const button=$('#seqAim',this.panel);
@@ -146,20 +148,24 @@ class SequenceEditor extends Lighting{
     }
     if(on)this.message('单击可见的模型表面，将该处设为当前镜头的注视目标。');
   }
+  surfaceAt(e){
+    const r=this.frame.getBoundingClientRect(),{width,height}=this.s.document.files['game.json'];
+    const x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;
+    const before=this.frame.classList.contains('compare')&&x<+$('#lightWipe input').value/100;
+    const sequence={...this.base,keys:this.seq.keys,at:before?this.seq.begin:this.seq.at};
+    const clock=$('#seqClock');
+    const hit=this.player.api.control({op:'observe',hidden:this.hidden,sequence,point:[x*width,y*height],
+      sequenceClock:clock.checked&&!clock.disabled});
+    if(!hit.ok)throw Error(hit.errors?.join(' ')||'无法读取画面。');
+    return hit.pick;
+  }
   targetAt(e){
     try{
       if(this.stale()){this.guard();return;}
-      const r=this.frame.getBoundingClientRect(),{width,height}=this.s.document.files['game.json'];
-      const x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;
-      const before=this.frame.classList.contains('compare')&&x<+$('#lightWipe input').value/100;
-      const sequence={...this.base,keys:this.seq.keys,at:before?this.seq.begin:this.seq.at};
-      const clock=$('#seqClock');
-      const hit=this.player.api.control({op:'observe',hidden:this.hidden,sequence,point:[x*width,y*height],
-        sequenceClock:clock.checked&&!clock.disabled});
-      const point=hit.pick?.surface?.world;
-      if(!hit.ok||!point)throw Error(hit.errors?.join(' ')||'没有命中可取点的模型表面。');
+      const hit=this.surfaceAt(e),point=hit?.surface?.world;
+      if(!point)throw Error('没有命中可取点的模型表面。');
       this.setCamera({...this.camera,target:point});
-      this.message('已对准 '+hit.pick.id+' 表面 · 环绕将以该处为中心');
+      this.message('已对准 '+hit.id+' 表面 · 环绕将以该处为中心');
     }catch(error){this.message(errorLabel(error),true);}
   }
   fields(tab){
@@ -232,7 +238,7 @@ class SequenceEditor extends Lighting{
     super.setCamera(view,source,active);
     if(!this.ready)return;
     this.pane.coordinates(active);
-    this.capture('camera3d',source==='custom'?delta(cameraKey(before),cameraKey(view)):cameraKey(view));
+    this.capture('camera3d',source==='custom'?delta(cameraKey(before),cameraKey(this.camera)):cameraKey(this.camera));
   }
   input(field){
     if(this.tab!=='camera')return super.input(field);

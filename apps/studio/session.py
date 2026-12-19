@@ -42,6 +42,9 @@ READS = {
     "shortcuts.get",
     "preview.get",
 }
+# Samples require a connected, revision-matched frame but do not advance
+# the revision or need another copy of the entire scene in their reply.
+SAMPLES = ("motion", "focus", "sequence.sample")
 TRANSPORT = (
     "play",
     "pause",
@@ -53,8 +56,7 @@ TRANSPORT = (
     "drive",
     "freeze",
     "preview.limit",
-    "motion",
-    "sequence.sample",
+    *SAMPLES,
     "interval",
     "seek",
     "mark",
@@ -619,7 +621,7 @@ class Session:
             if op == "sequence.save":
                 require(self.doc.three, "序列需要 3D 场景。", "wrong_scene")
                 return self.reload_resources({"replay": True}, sequences.Draft(self, a, actor))
-            if op == "sequence.sample":
+            if op in ("sequence.sample", "focus"):
                 a = sequences.sample(self, a)
             if op == "drive":
                 validate_replay(self.project, a, "drive")
@@ -631,7 +633,7 @@ class Session:
             if op in TRANSPORT:
                 require(not self.requests, "上一条播放操作还未完成。", "viewport_busy")
                 result = self.send_command(op, a)
-                if op not in ("capture", "pick", "preview.limit", "motion", "sequence.sample"):
+                if op not in ("capture", "pick", "preview.limit", *SAMPLES):
                     self.revision += 1
                 return result
             if op == "close":
@@ -903,7 +905,7 @@ class Session:
         require(self.args and time.monotonic() - self.last_browser < 5, "编辑器画面未连接。", "no_viewport")
         self.latest += 1
         task = {"id": self.latest, "op": op, "args": a}
-        if op in ("motion", "sequence.sample"):
+        if op in SAMPLES:
             task["revision"] = self.revision
         flag = threading.Event()
         self.requests[self.latest] = (task, flag, {})
@@ -915,7 +917,7 @@ class Session:
         try:
             require(flag.wait(1200 if task["op"] == "compare.open" else 90), "等待画面处理超时。请检查页面。", "viewport_timeout")
             require(reply.get("ok"), reply.get("message", "执行失败。"), reply.get("code") or "viewport_error")
-            if task["op"] in ("motion", "sequence.sample"):
+            if task["op"] in SAMPLES:
                 require(self.revision == task["revision"], "现场已变化，请重新取样。", "stale_revision")
                 return {"revision": self.revision, "stamp": self.stamp, "result": reply["result"]}
             return {**self.state(), "result": reply.get("result")}

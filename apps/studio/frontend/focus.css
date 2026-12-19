@@ -1,0 +1,50 @@
+#lightFrame.picking-focus{cursor:crosshair}
+.focus-layer{position:absolute;inset:0;pointer-events:none}
+#lightFrame.compare .focus-layer{clip-path:inset(0 0 0 var(--divide))}
+.focus-layer span{
+  position:absolute;transform:translate(-50%,-50%);width:26px;height:26px;
+  color:#ffcc78;border:2px solid currentColor;border-radius:50%;
+  box-shadow:0 0 0 1px #15181a9c,inset 0 0 0 1px #15181a9c
+}
+.focus-layer span:after{
+  content:'';position:absolute;inset:9px;background:currentColor;
+  border-radius:50%;box-shadow:0 0 0 1px #15181a9c
+}
+.focus-layer span.focused{color:#7dffcd}
+.optics h3,.optics-tools,.optics-row,#lensPoint,#lensAnchor>div,#lensPoint label{
+  display:flex;gap:6px;align-items:center
+}
+.optics h3{margin:12px 0 9px;color:var(--fg)}
+.optics h3 span{color:var(--mint);font:11px var(--mono);margin-left:auto}
+.optics-tools{gap:4px;margin:3px 0 8px}
+.optics button{
+  height:26px;padding:0 6px;border-color:#434d58;background:#303840;
+  font-size:12px;white-space:nowrap
+}
+.optics button:hover:enabled{background:#404957}
+.optics-tools button{flex:1}
+#lensPick,#lensBake{color:var(--mint)}
+#lensPick[aria-pressed=true]{background:#26463e;border-color:#4aaf99}
+.optics-row{height:32px}
+.optics-row span{width:64px;color:#bbc7d3}
+.optics-row input[type=range]{flex:1}
+.optics-row input[type=number]{width:82px}
+.optics .hint{line-height:1.55;margin:8px 0}
+#lensStatus:empty{display:none}
+#lensStatus{color:var(--gold)}
+#lensPoint{flex-wrap:wrap;background:#1b272d;padding:7px 8px;margin-top:6px;border-radius:5px}
+#lensPoint label{white-space:nowrap;color:#c9d6db}
+#lensSubject{color:var(--mint);font-size:11px;flex:1}
+#lensBake{width:100%}
+#lensAnchor{border-top:1px solid var(--hair);margin-top:10px}
+#lensAnchor summary{cursor:pointer;line-height:30px;color:#d5dfeb}
+#lensAnchor>div{margin-bottom:6px}
+#lensAnchor input{flex:1;min-width:0}
+#lensAnchor button{width:74px}
+#seqOptics{border-top:1px solid var(--hair);margin-top:10px}
+#seqOptics .hint{font-size:11px}
+#seqOptics #lensDistance{color:var(--mint)}
+@media (max-height:680px){
+  .optics .hint{font-size:11px}
+  .optics-row{height:29px}
+}

@@ -2,6 +2,17 @@ import {$,$$,esc,icon,num,ptr,fileUrl} from './ui.js';
 import {sub,unit,deg,rad,round,lens,pose,len} from './geometry.js';
 import {Trial,showTrial,same,rgb,tint} from './trial.js';
 import {Guides} from './guides.js';
+import {Optics} from './focus.js';
+
+// Runtime cameras contain single-precision numbers. Preserve the source's
+// authored decimal whenever the player would render the same value.
+function cameraValue(live,original){
+  if(Array.isArray(live))return live.map((v,i)=>cameraValue(v,original[i]));
+  if(typeof live!=='number')return live;
+  if(Math.fround(live)===Math.fround(original))return original;
+  const short=+live.toFixed(6);
+  return Math.fround(live)===Math.fround(short)?short:live;
+}
 
 const presets=[
   {name:'朝霞',azimuth:-59,elevation:12,sun:'#f9dbab',horizon:'#fde2bf',sky:'#6f92bc',ambient:'#a0b0d7',
@@ -64,7 +75,7 @@ export const showLighting=(app,options)=>showTrial(app,Lighting,options);
 
 export class Lighting extends Trial{
   title='镜头与光照';
-  beforeName='原光照';
+  beforeName='原光照与景深';
   aimHint='Alt 拖动日月';
   writeCamera=true;
   constructor(app,{tab,map}={}){
@@ -79,13 +90,16 @@ export class Lighting extends Trial{
     this.header='<div class="lighting-budget" hidden></div>';
     this.sun=this.startSun=angles(environment.direction);
     this.tabs=lightingTabs.filter(([, ,key])=>this.original[key]);
+    this.tabs.unshift(['lens','镜头','camera3d',[]]);
     this.tab=this.tabs.some(t=>t[0]===tab)?tab:this.original.light?'light':this.original.probe?'probe':'sun';
   }
   reset(){
     this.values=structuredClone(this.original);
     this.sun=this.startSun;
+    this.optics.reset();
   }
   bindFields(){
+    this.optics=new Optics(this);
     const canvas=document.createElement('canvas');
     canvas.width=this.after.width;canvas.height=this.after.height;
     canvas.id='trialVolume';canvas.hidden=true;
@@ -111,6 +125,12 @@ export class Lighting extends Trial{
       }
     };
   }
+  surfaceAt(e){return this.pickSamples(e)();}
+  setCamera(view,source='custom',active=null){
+    if(this.writeCamera&&source!=='custom')this.baseline={focus:view.focus||0,aperture:view.aperture||0};
+    super.setCamera(this.optics.project(view,source),source,active);
+    this.optics.refresh(active);
+  }
   fields(tab){
     this.tab=tab;
     const [,,section,rows]=this.tabs.find(([id])=>id===tab);
@@ -121,6 +141,15 @@ export class Lighting extends Trial{
       button.classList.toggle('on',on);
       button.setAttribute('aria-pressed',on);
     }
+    if(tab==='lens'){
+      this.mirror.mount(false);
+      this.panel.innerHTML='<section></section>';
+      this.optics.mount($('section',this.panel));
+      this.panel.scrollTop=0;
+      this.schedule();
+      return;
+    }
+    this.optics.mount(null);
     let html='';
     if(tab==='sun'){
       html='<div class="lighting-presets">'+presets.map(({name,sun,horizon,sky},i)=>
@@ -260,6 +289,16 @@ export class Lighting extends Trial{
     this.refresh();
   }
   render(request,canvas){
+    if(this.writeCamera&&canvas===this.before){
+      const camera3d={...request.camera3d,...this.baseline};
+      const identity=JSON.stringify([camera3d,request.timeOffset]);
+      // Avoid switching the GPU's lens buffers off and back on for each
+      // aperture slider event. Only the right image changed.
+      if(identity===this.lastReference)return;
+      super.render({...request,camera3d},canvas);
+      this.lastReference=identity;
+      return;
+    }
     const result=super.render(request,canvas);
     if(canvas!==this.after)return result;
     const stats=result.lighting;
@@ -305,11 +344,11 @@ export class Lighting extends Trial{
     if(this.write.checked){
       for(const [key,initial] of Object.entries(this.sourceCamera)){
         if(!Object.hasOwn(this.camera,key))continue;
-        const v=this.camera[key],value=Array.isArray(v)&&!same(v,initial)?round(v):v;
+        const value=cameraValue(this.camera[key],initial);
         if(!same(value,initial))changes.push({path:'/camera3d/'+key,value});
       }
     }
-    const hint=this.write.checked?'将更新开局镜头，运行时脚本仍可接管。':
+    const hint=this.write.checked?'将更新完整开局镜头（含机位），运行时脚本仍可接管。':
       '仅预览取景。应用后从开局重新运行，可整体撤销。';
     return {changes,request,hint};
   }

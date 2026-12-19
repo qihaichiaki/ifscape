@@ -28,6 +28,11 @@ export function checkFrame(app,{scene,generation,ticks}){
   if(ticks!==undefined&&ticks!==p.ticks)invalid('现场时刻已变化。','wrong_tick');
 }
 
+export function checkSample(player,result){
+  if(result.generation-player.startGeneration+1!==player.last.generation||result.frame!==player.last.frame)
+    invalid('现场时刻已变化。','wrong_tick');
+}
+
 export function readSequence(app,{scene,generation,ticks,image=false,sequenceClock=false,basis='scene',...args}){
   const p=app.player;
   checkFrame(app,{scene,generation,ticks});
@@ -35,8 +40,7 @@ export function readSequence(app,{scene,generation,ticks,image=false,sequenceClo
     invalid('image 和 sequenceClock 需要布尔值。同步材质时钟需同时提供 image:true。');
   if('initial' in args)invalid('请使用 basis 选择继承来源。');
   const r=sample(p.api,{...initial(app,basis),...args},image,sequenceClock);
-  if(r.generation-p.startGeneration+1!==p.last.generation||r.frame!==p.last.frame)
-    invalid('现场时刻已变化。','wrong_tick');
+  checkSample(p,r);
   return {scene:p.last.scene,basis,ticks:p.ticks,generation:p.last.generation,frame:r.frame,...r.sequence,
     ...(image?{png:p.canvas.toDataURL('image/png')}:{})};
 }
@@ -51,8 +55,8 @@ const nonempty=row=>channels.some(k=>row[k]);
 const copy=values=>Object.fromEntries(Object.entries(values).map(([k,v])=>[k,structuredClone(v)]));
 const utf8=new TextEncoder();
 
-export function cameraKey({eye,target,up,fov,ortho,height,near,far}){
-  return {eye,target,up,fov,ortho,height,near,far};
+export function cameraKey({eye,target,up,fov,ortho,height,near,far,focus=0,aperture=0}){
+  return {eye,target,up,fov,ortho,height,near,far,focus,aperture};
 }
 export function startKeys(camera,push=true){
   const a=cameraKey(camera);

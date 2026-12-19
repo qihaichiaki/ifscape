@@ -17,9 +17,21 @@ from .transforms import world_fields, to_local
 
 ZERO = [0, 0, 0]
 DEFAULTS = {"position": ZERO, "rotation": ZERO, "scale": [1, 1, 1], "visible": True}
-CAMERAS = {"camera2d": {"center": [640, 360], "zoom": 1},
-           "camera3d": {"eye": [0, 4, 8], "target": [0, 1, 0], "up": [0, 1, 0], "fov": 55,
-                        "height": 12, "near": .1, "far": 150, "ortho": False}}
+CAMERAS = {
+    "camera2d": {"center": [640, 360], "zoom": 1},
+    "camera3d": {
+        "eye": [0, 4, 8],
+        "target": [0, 1, 0],
+        "up": [0, 1, 0],
+        "fov": 55,
+        "height": 12,
+        "near": 0.1,
+        "far": 150,
+        "ortho": False,
+        "focus": 0,
+        "aperture": 0,
+    },
+}
 # Scene defaults mirror the renderer for offline edits, too. A field that
 # was absent in the source stays absent until its value actually changes.
 ENVIRONMENT = {

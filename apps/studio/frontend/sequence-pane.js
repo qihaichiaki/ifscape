@@ -124,6 +124,7 @@ export class SequencePane{
         <button id="seqAim" aria-pressed="false" title="点选画面中的物体表面，设为注视目标。Ctrl + 单击也可直接取点。">取目标</button></h3>
       ${vec('eye','机位')+vec('target','目标')+vec('up','上方')}
       <label class="seq-line"><input id="seqOrtho" type="checkbox">正交投影</label>
+      <section id="seqOptics"></section>
       <details id="seqPathPanel"><summary>路径转镜头</summary>
         <select id="seqPath" aria-label="路径来源">
           <option value="">本序列的机位点</option>
@@ -141,6 +142,7 @@ export class SequencePane{
         <p class="hint">先保存文件，再把两行分别放到脚本 start 和 update 中。取样后不要再用其他逻辑覆盖镜头。</p>
       </details>
       <p class="hint">直接拖动画面即可记键。左右键单步，按住 Shift 跳到相邻键。拖动菱形可移动整个组合键。</p>`;
+    t.optics.mount($('#seqOptics'));
     for(const [id,push] of [['seqStill',false],['seqPush',true]]){
       $('#'+id).onclick=()=>t.edit(()=>{
         const keys=startKeys(t.camera,push),{begin,end}=t.seq;

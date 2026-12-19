@@ -38,6 +38,8 @@ return {
         c.sample3D("fly", c.state.tick / 60)
         local cam = c.camera3D()
         c.state.fov = cam.fov
+        c.state.focus = cam.focus
+        c.state.aperture = cam.aperture
         c.state.eye = cam.eye
         c.state.intensity = c.environment().intensity
         c.state.mist = c.environment().mistDensity
@@ -149,6 +151,18 @@ def verify_api(page, run, game, reports):
     reject(run, "sequence.sample", "invalid_sequence", keys=[{"at": 0, "environment": {"ibl": "assets/fake.ibl"}}])
     for field, value in (("mistDensity", -0.1), ("mistHalfHeight", 0.0001), ("mistSun", 1.1)):
         reject(run, "sequence.sample", "invalid_sequence", keys=[{"at": 0, "environment": {field: value}}])
+    for field, value in (("aperture", -1), ("aperture", 257), ("focus", -1), ("focus", 1_000_001)):
+        reject(run, "sequence.sample", "invalid_sequence", keys=[{"at": 0, "camera3d": {field: value}}])
+    reject(run, "focus", "focus_out_of_range", world=[5, 10, 30])
+    reject(run, "focus", "invalid_focus", point=[1280, 720])
+    reject(run, "focus", "invalid_focus", point=[640, 360], id="cube")
+    reject(run, "focus", "missing_subject", id="missing")
+    reject(run, "focus", "invalid_focus", world=[0, 0, 0], sequenceClock=True)
+    lens = run.op("focus", {"file": LIVE, "at": 0.5, "point": [640, 360], "sequenceClock": True})["result"]
+    require(lens["id"] == "cube" and [x["at"] for x in lens["track"]] == [0, 2], lens)
+    chain = [{"at": i, "camera3d": {"eye": [5, 3, 7 + i / 10]}} for i in range(65)]
+    depths = run.op("focus", {"id": "cube", "keys": chain})["result"]["track"]
+    require(len(depths) == 65 and depths[0]["focus"] < depths[-1]["focus"], "Lost chunk of focus keys")
     reject(run, "sequence.sample", "sequence_limit", keys=[{"at": i, "camera3d": {}} for i in range(513)])
     after = inspect(run)
     require(after["runtime"] == prior["runtime"] and after["revision"] == prior["revision"], "Read changed player")
@@ -229,6 +243,29 @@ def exercise(page, run, game, reports):
     page.select_option("#seqEase", "linear")
     number(page, "#seqKeyAt", 0.75)
     require(page.locator("#seqAt").input_value() == "0.75", "Key did not move")
+    page.select_option("#seqEase", "spline")
+    page.click("#lensPick")
+    page.keyboard.press("Escape")
+    page.wait_for_selector('#lensPick[aria-pressed="false"]')
+    page.click("#lensPick")
+    page.mouse.click(*pos)
+    page.wait_for_selector("#lensHold:checked")
+    require("cube" in page.locator("#lensSubject").inner_text(), "Focus did not pick the displayed mesh")
+    number(page, "#seqAt", 0)
+    page.wait_for_function("()=>+document.querySelector('[data-lens=focus]').value===0")
+    number(page, "[data-lens=aperture]", 12)
+    require(page.locator("[data-lens=focus]").input_value() == "0", "Aperture edit changed another key's focus")
+    page.click("#seqUndo")
+    page.wait_for_function("()=>+document.querySelector('[data-lens=aperture]').value===0")
+    number(page, "#seqAt", 0.75)
+    page.wait_for_function("()=>+document.querySelector('[data-lens=focus]').value>0")
+    number(page, "[data-lens=aperture]", 36)
+    page.click("#lensBake")
+    page.wait_for_function("()=>document.querySelector('.lighting-notice').textContent.includes('对焦距离')")
+    page.click("#seqUndo")
+    page.click("#seqRedo")
+    page.wait_for_selector("#lightApply:enabled")
+    shot(page, reports / "focus.png")
     page.click('[data-light-tab="sun"]')
     page.click('[data-preset="3"]')
     page.click('[data-light-tab="air"]')
@@ -247,6 +284,8 @@ def exercise(page, run, game, reports):
     page.click("#trialPlay")
     require(inspect(run)["runtime"] == before["runtime"], "Preview advanced gameplay")
     page.click('[data-light-tab="camera"]')
+    number(page, "#seqAt", 0.75)
+    page.wait_for_function("()=>+document.querySelector('[data-lens=aperture]').value===36")
     page.click("#seqPathPanel summary")
     page.select_option("#seqPath", RAIL)
     number(page, "#seqKeys", 5)
@@ -285,6 +324,8 @@ def exercise(page, run, game, reports):
     require(
         state["eye"] == half["camera3d"]["eye"]
         and state["fov"] == half["camera3d"]["fov"]
+        and state["focus"] == half["camera3d"]["focus"] > 0
+        and state["aperture"] == half["camera3d"]["aperture"] == 36
         and state["wave"] == half["ocean"]["waveHeight"]
         and abs(state["mist"] - 0.04) < 1e-6
         and state["mist"] == half["environment"]["mistDensity"]
@@ -322,7 +363,13 @@ def exercise(page, run, game, reports):
     page.click("#lightApply")
     saved(page, NEW)
     require((game.path / RAIL).read_bytes() == untouched, "Path with the same leaf was overwritten")
-    require(len(run.op("sequence.read", {"file": NEW})["keys"]) == 4, "Undo did not survive publish")
+    prior_keys = run.op("sequence.read", {"file": NEW})["keys"]
+    require(len(prior_keys) == 4, "Undo did not survive publish")
+    require(
+        all(k["camera3d"]["focus"] > 0 for k in prior_keys if "camera3d" in k)
+        and next(k["ease"] for k in prior_keys if k["at"] == 0.75) == "spline",
+        "Focal track or outgoing camera curve lost",
+    )
     saved_bytes = (game.path / NEW).read_bytes()
     current = inspect(run)
     page.click("#seqRedo")

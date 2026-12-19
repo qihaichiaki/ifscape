@@ -15,6 +15,7 @@ import {showSequence} from './sequence.js';
 import {showMotion} from './motion.js';
 import {showMaterials} from './materials.js';
 import {showCollision} from './collision.js';
+import {readFocus} from './focus-data.js';
 import {compose} from './composition.js';
 import {Scenes} from './scenes.js';
 import {reviewResources,reloadResources} from './resources.js';
@@ -188,6 +189,7 @@ class Workbench{
       const error=Error(this.player.failure);error.info={code:'preview_failed'};throw error;
     }
     if(op==='motion')return readMotion(this,args);
+    if(op==='focus')return readFocus(this,args);
     if(op==='sequence.sample')return readSequence(this,args);
     if(op==='capture'&&this.review.compare.active){
       this.player.flush();this.review.compare.b.flush();

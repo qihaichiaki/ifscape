@@ -294,6 +294,7 @@ AREAS = {
     "apps/studio/frontend/mirror.js": "illumination",
     "apps/studio/frontend/trial.js": "staging illumination materials motion sequence collision",
     "apps/studio/frontend/collision": "collision",
+    "apps/studio/frontend/focus": "motion sequence",
     "apps/studio/frontend/guides.js": "collision staging",
     "apps/studio/frontend/sequence": "sequence",
     "apps/studio/frontend/motion": "motion",
