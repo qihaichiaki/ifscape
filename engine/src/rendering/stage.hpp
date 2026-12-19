@@ -25,7 +25,7 @@ public:
 #endif
     Json stats() const;
 private:
-    enum class Pass { Shadow, Reflection, Opaque, Transparent, Pick };
+    enum class Pass { Shadow, Reflection, Opaque, Transparent, Focus, Pick };
     struct Item {
         const Primitive* geometry;
         const Mesh* mesh;
@@ -45,6 +45,7 @@ private:
     Assets& assets_;
     Textures& textures_;
     Program shader_, depth_, sky_;
+    std::optional<Program> focus_;
     Pipeline pipeline_;
     Shadows shadows_;
     LightGrid lights_;

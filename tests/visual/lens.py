@@ -47,6 +47,18 @@ def booth(folder):
     scene("parallel")
     camera["aperture"]=0
     scene("parallelOff")
+    # Silk, optically thin gauze, and focused silk *behind* a near wall.
+    # Only the first surface should carry its own focal depth.
+    camera.update(ortho=False,aperture=132,focus=2)
+    entries.clear()
+    for i,alpha in enumerate(("c0","30","ff")):
+        for j in range(54):
+            value="#191919" if j%2==0 else "#bbbbbb"
+            card(214*i+j*4,0,min(4,214-j*4),270,1 if i==2 else 2,value+alpha)
+    card(428,0,214,270,2,"#ff3300e0")
+    scene("silk")
+    camera["aperture"]=0
+    scene("silkOff")
 
 
 def run(work,reports,jobs,platforms):
@@ -57,7 +69,7 @@ def run(work,reports,jobs,platforms):
     seen={}
     for platform in platforms:
         shots={}
-        for name in ("pinhole","near","target","far","parallel","parallelOff"):
+        for name in ("pinhole","near","target","far","parallel","parallelOff","silk","silkOff"):
             target=reports/f"{platform}-{name}.png"
             report=target.with_suffix(".json")
             cli("screenshot",project,"--scene",name,"--platform",platform,"--frames",2,"-o",target,
@@ -83,6 +95,10 @@ def run(work,reports,jobs,platforms):
                         assert value<16,(name,i,contrast)
         assert np.array_equal(shots["pinhole"][295:355,15:214],shots["near"][295:355,15:214])
         assert np.array_equal(shots["parallel"],shots["parallelOff"])
+        assert np.array_equal(shots["silk"][27:235,24:191],shots["silkOff"][27:235,24:191])
+        assert np.std(shots["silkOff"][27:235,238:405])>24
+        assert np.std(shots["silk"][27:235,238:405])<12
+        assert np.std(shots["silk"][27:235,452:619])<16
         # A foreground disc must cover neighbouring pixels and reveal
         # part of the other card as it loses focus. No dark gap allowed.
         strip=shots["target"][295:355,198:230]

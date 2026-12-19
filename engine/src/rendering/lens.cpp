@@ -26,7 +26,7 @@ void Lens::prepare(int w,int h,bool hdr) {
     checkGL("lens allocation");
 }
 
-void Lens::begin(Program& grade,const Camera3D& camera) const {
+Vec2 Lens::begin(Program& grade,const Camera3D& camera) const {
     // An entrance pupil of diameter D subtends a view-space disc of
     // diameter D * abs(z/focus - 1) at depth z. Store its signed radius
     // divided by the cap. Positive means beyond the plane of focus.
@@ -34,7 +34,9 @@ void Lens::begin(Program& grade,const Camera3D& camera) const {
     const float halfHeight=std::tan(.5f*glm::radians(camera.fov));
     const float reach=.00025f*camera.aperture*float(light.height())/(halfHeight*radius_);
     light.bind();
-    grade.set("lens",Vec2(reach,1/std::max(camera.nearPlane,camera.focusDistance())));
+    const Vec2 params(reach,1/std::max(camera.nearPlane,camera.focusDistance()));
+    grade.set("lens",params);
+    return params;
 }
 
 int Lens::resolve(const Target& output,Vec4 grading) {

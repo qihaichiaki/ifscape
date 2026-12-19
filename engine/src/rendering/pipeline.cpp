@@ -193,7 +193,8 @@ size_t Pipeline::bytes() const {
     if (lens_) result+=lens_->bytes();
     return result;
 }
-int Pipeline::finish(const Context& c,Viewport v,const Target& surface,const LightGrid& lights) {
+int Pipeline::finish(const Context& c,Viewport v,const Target& surface,const LightGrid& lights,
+                     const std::function<void(Vec2)>& focus) {
     coverage.resolve(surface);
     const auto& env=c.world.environment;
     const auto& camera=c.world.camera3d;
@@ -245,7 +246,8 @@ int Pipeline::finish(const Context& c,Viewport v,const Target& surface,const Lig
     }
     const bool dof=camera.aperture>0 && !camera.ortho;
     grade_.use();
-    if (dof) lens_->begin(grade_,camera);
+    Vec2 params{};
+    if (dof) params=lens_->begin(grade_,camera);
     else {
         graded_.bind();
         grade_.set("lens",Vec2(0));
@@ -278,7 +280,12 @@ int Pipeline::finish(const Context& c,Viewport v,const Target& surface,const Lig
     }
     grade_.set("sunBeam",shafts);
     draw();
-    if (dof) calls+=lens_->resolve(graded_,grading);
+    if (dof) {
+        focus(params);
+        glBindVertexArray(screen_.id());
+        glDepthMask(GL_FALSE);
+        calls+=lens_->resolve(graded_,grading);
+    }
 
     glBindFramebuffer(GL_FRAMEBUFFER,0);
     glViewport(v.x,v.y,v.width,v.height);

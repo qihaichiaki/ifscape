@@ -49,7 +49,7 @@ class Lens {
 public:
     explicit Lens(Assets& assets);
     void prepare(int w,int h,bool hdr);
-    void begin(Program& grade,const Camera3D& camera) const;
+    Vec2 begin(Program& grade,const Camera3D& camera) const;
     int resolve(const Target& output,Vec4 grading);
     size_t bytes() const;
     void release() { buffers_.reset(); }
@@ -70,7 +70,8 @@ public:
     std::optional<Target> water, reflection, mirror;
     void resize(Viewport viewport,const World& world);
     void beginWater() const;
-    int finish(const Context& c,Viewport viewport,const Target& surface,const LightGrid& lights);
+    int finish(const Context& c,Viewport viewport,const Target& surface,const LightGrid& lights,
+               const std::function<void(Vec2)>& focus);
     bool hdr() const { return hdr_; }
     size_t bytes() const;
 private:

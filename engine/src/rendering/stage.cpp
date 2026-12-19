@@ -202,6 +202,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
 #endif
 ) {
     const bool picking=pass==Pass::Pick,shadow=pass==Pass::Shadow,mirror=pass==Pass::Reflection;
+    const bool focus=pass==Pass::Focus;
     program.use();
     program.set("viewProjection",vp); program.set("albedoMap",0);
     program.set("wind",Vec3(wind_,float(time_)));
@@ -213,22 +214,28 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         glBlendFuncSeparate(GL_SRC_ALPHA,GL_ONE_MINUS_SRC_ALPHA,GL_ONE,GL_ONE_MINUS_SRC_ALPHA);
         glDepthMask(GL_FALSE);
     }
-    queue_.clear();
-    const auto rows=glm::transpose(vp);
-    Vec3 margin;
-    for (int axis=0;axis<3;++axis)
-        margin[axis]=(glm::length(Vec3(rows[3]))+glm::length(Vec3(rows[axis])))*glm::length(wind_)*1.25f;
-    for (const auto& item:items_) {
-        // Picking chooses the dominant surface throughout a blend. Scene
-        // IDs, point edits and material names must not flicker between pixels.
-        if (picking && (item.transition<0 ? item.transition<=-.5f : item.transition<.5f)) continue;
-        if (!picking && item.transparent!=(pass==Pass::Transparent)) continue;
-        if (shadow && !item.mesh->castShadow) continue;
-        if (!inFrustum(item.box,vp*item.transform,margin,item.surface->sway)) {
-            if (!picking) ++rejected_;
-            continue;
+    if (focus) {
+        // Reuse the exact back-to-front queue of the transparent pass.
+        glDisable(GL_DEPTH_TEST);
+        glDepthMask(GL_FALSE);
+    } else {
+        queue_.clear();
+        const auto rows=glm::transpose(vp);
+        Vec3 margin;
+        for (int axis=0;axis<3;++axis)
+            margin[axis]=(glm::length(Vec3(rows[3]))+glm::length(Vec3(rows[axis])))*glm::length(wind_)*1.25f;
+        for (const auto& item:items_) {
+            // Picking chooses the dominant surface throughout a blend. Scene
+            // IDs, point edits and material names must not flicker between pixels.
+            if (picking && (item.transition<0 ? item.transition<=-.5f : item.transition<.5f)) continue;
+            if (!picking && item.transparent!=(pass==Pass::Transparent)) continue;
+            if (shadow && !item.mesh->castShadow) continue;
+            if (!inFrustum(item.box,vp*item.transform,margin,item.surface->sway)) {
+                if (!picking) ++rejected_;
+                continue;
+            }
+            queue_.push_back(&item);
         }
-        queue_.push_back(&item);
     }
     const std::vector<Mat4>* previous=nullptr;
     std::optional<Probes::Pair> bound;
@@ -270,7 +277,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         program.set("transition",first.transition);
         program.set("instanced",int(count>1)); program.set("skinned",int(item.palette!=nullptr));
         program.set("factor",mat.factor*Vec4(radiance(Vec3(s.color)),s.color.a));
-        program.set("alphaCutoff",mat.cutoff);
+        program.set("alphaCutoff",focus?std::max(.4f,mat.cutoff):mat.cutoff);
         if (!shadow) program.set("nearFade",mirror?0.f:m.nearFade);
         const bool coverage=mat.cutoff>0 && pass==Pass::Opaque && pipeline_.coverage.samples()>1;
         if (coverage) glEnable(GL_SAMPLE_ALPHA_TO_COVERAGE);
@@ -284,7 +291,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
             program.set("blendMode",int(item.transparent));
         } else
 #endif
-        if (!shadow) {
+        if (!shadow && !focus) {
             if (probes_.regional() && bound!=item.probes) {
                 probes_.local(program,item.probes);
                 bound=item.probes;
@@ -439,7 +446,20 @@ int Stage::draw(const Context& c,Viewport viewport) {
     const auto& surface=lightFrame(c,viewport);
     const auto vp=c.world.camera3d.matrix(float(c.width)/c.height);
     calls_+=effects_.draw(c,vp);
-    calls_+=pipeline_.finish(c,viewport,surface,lights_);
+    calls_+=pipeline_.finish(c,viewport,surface,lights_,[&](Vec2 lens) {
+        if (queue_.empty()) return;
+        if (!focus_) focus_.emplace(assets_,"world.vert","focus.frag");
+        focus_->use();
+        focus_->set("lens",lens);
+        focus_->set("eye",c.world.camera3d.eye);
+        focus_->set("depthMap",1);
+        surface.depth(1);
+        // Replace only the signed circle of confusion. Never change scene
+        // depth, which also drives fog, occlusion and world-space sprites.
+        struct Mask { ~Mask() { glColorMask(GL_TRUE,GL_TRUE,GL_TRUE,GL_TRUE); } } mask;
+        glColorMask(GL_FALSE,GL_FALSE,GL_FALSE,GL_TRUE);
+        renderPass(*focus_,vp,Pass::Focus);
+    });
     return calls_;
 }
 Json Stage::stats() const {
