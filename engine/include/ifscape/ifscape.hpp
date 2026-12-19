@@ -358,6 +358,8 @@ struct ScreenRegion {
 class Audio {
 public:
     virtual ~Audio() = default;
+    // Request a clip before a transition. Does not create a playing voice.
+    virtual void prepare(const std::string& /*file*/) {}
     // Stereo balance in [-1,1]. Attenuates the opposite channel linearly
     // without mixing channels. Mono sources are copied to both channels.
     virtual void play(const std::string& file, float volume = 1, float pan = 0) = 0;

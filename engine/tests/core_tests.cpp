@@ -617,6 +617,7 @@ void effectRateTests(Assets& assets,const fs::path& folder) {
         check(std::abs(actual[i]-expected[i])<1e-6f,"silent seek and sequential mix must agree");
 }
 #include "audio_loops.hpp"
+#include "audio_streams.hpp"
 #include "gamepads.hpp"
 #include "collision3d.hpp"
 #include "character3d.hpp"
@@ -653,6 +654,7 @@ void assetTests() {
         writeBytes(folder/"ping.wav",sound);
         effectRateTests(assets,folder);
         audioLoopTests(assets,folder);
+        audioStreamTests(assets,folder);
         Sound audio(assets);
         audio.music("ping.wav",1,true); audio.volume(.5f);
         float data[16]{};

@@ -11,7 +11,6 @@
 
 namespace ifscape {
 namespace {
-size_t livePcm{};
 float clamp(float x) { return std::clamp(x,0.f,1.f); }
 uint32_t fadeFrames(float seconds) {
     if (!(seconds>=0 && seconds<=60)) throw std::invalid_argument("audio ramp must be 0..60 seconds");
@@ -40,16 +39,58 @@ EM_JS(int, audioOpen, (uintptr_t id, int monitor), {
             const gain = ctx.createGain();
             const mixer = {gain:gain, clips:new Map(), song:null, active:new Set(), music:new Set(),
                            loops:[], tails:[]};
-            mixer.buffer=(pcm,frames,rate)=>{
-                if (mixer.clips.has(pcm)) return mixer.clips.get(pcm);
-                const buffer=ctx.createBuffer(2,frames,rate);
-                for (let channel=0; channel<2; ++channel) {
-                    const data=buffer.getChannelData(channel);
-                    let index=(pcm>>>2)+channel;
-                    for (let i=0;i<frames;++i,index+=2) data[i]=HEAPF32[index];
+            mixer.bytes=0;
+            mixer.idle=0;
+            // Layered music and loops submitted in one task share one
+            // downbeat even when a later file still needs decoding.
+            const waiting=new Map();
+            mixer.schedule=(source,offset,tail=0)=>{
+                if (!waiting.size) queueMicrotask(()=>{
+                    const start=ctx.currentTime+.003;
+                    for (const [s,play] of waiting) {
+                        s.start(start,play.offset);
+                        if (play.tail) s.stop(start+play.tail);
+                    }
+                    waiting.clear();
+                });
+                waiting.set(source,{offset,tail});
+            };
+            mixer.halt=(source,at=0)=>{
+                // A replacement can refer to the same buffer in this task.
+                // Retain it until attach(), as a real onended event would.
+                if (source.canceled) return;
+                if (waiting.delete(source)) {
+                    source.canceled=true;
+                    queueMicrotask(()=>source.onended());
                 }
-                mixer.clips.set(pcm,buffer);
-                return buffer;
+                else source.stop(at);
+            };
+            mixer.trim=(incoming)=>{
+                // Only short effects may remain idle. Evict oldest first.
+                for (const [key,c] of mixer.clips) {
+                    if (mixer.idle<=4194304 && mixer.bytes+incoming<=201326592) break;
+                    if (!c.active) {
+                        mixer.bytes-=c.bytes;
+                        mixer.idle-=c.bytes;
+                        mixer.clips.delete(key);
+                    }
+                }
+            };
+            mixer.attach=(source,key)=>{
+                const c=mixer.clips.get(key);
+                if (!c.active++) mixer.idle-=c.bytes;
+                source.buffer=c.buffer;
+                source.releaseBuffer=()=>{
+                    if (--c.active || mixer.closed) return;
+                    mixer.clips.delete(key);
+                    if (c.paged) {
+                        mixer.bytes-=c.bytes;
+                    } else {
+                        mixer.idle+=c.bytes;
+                        mixer.clips.set(key,c);
+                        mixer.trim(0);
+                    }
+                };
             };
             if (monitor) {
                 mixer.meter = ctx.createAnalyser();
@@ -72,10 +113,61 @@ EM_JS(int, audioOpen, (uintptr_t id, int monitor), {
         return 1;
     } catch (e) { console.warn("Web Audio",e); return 0; }
 });
+EM_JS(int, audioHasBuffer, (uintptr_t id, uintptr_t key), {
+    return Module.mixers.get(id).clips.has(key);
+});
+EM_JS(int, audioPrepareBuffer, (uintptr_t key, int frames, int rate), {
+    if (!Module.audioPrepared) Module.audioPrepared=new Map();
+    try {
+        // A buffer can exist before the first input gesture. It is not
+        // connected to a destination until a real playback request.
+        const b=new AudioBuffer({numberOfChannels:2,length:frames,sampleRate:rate});
+        Module.audioPrepared.set(key,b);
+        return 1;
+    } catch (e) { return 0; }
+});
+EM_JS(void, audioDropPreparation, (uintptr_t key), {
+    if (Module.audioPrepared) Module.audioPrepared.delete(key);
+});
+// Buffer identity is the stable address of a Sound::Clip, including for
+// compressed clips whose source pages can move or be replaced.
+EM_JS(int, audioReserve, (uintptr_t id, uintptr_t key, int frames, int rate, int paged), {
+    const m=Module.mixers.get(id);
+    if (m.clips.has(key)) return 0;
+    const bytes=frames*8;
+    m.trim(bytes);
+    if (m.bytes+bytes>201326592) return -1;
+    try {
+        const cached=Module.audioPrepared && Module.audioPrepared.get(key);
+        const buffer=cached || Module.audioContext.createBuffer(2,frames,rate);
+        if (cached) Module.audioPrepared.delete(key);
+        m.clips.set(key,{buffer,bytes,paged,active:0});
+        m.bytes+=bytes;
+        m.idle+=bytes;
+        return 1;
+    } catch (e) {
+        console.warn("Web Audio buffer",e);
+        return -1;
+    }
+});
+EM_JS(void, audioFill, (uintptr_t id, uintptr_t key, const float* pcm, int offset, int frames), {
+    const buffer=id?Module.mixers.get(id).clips.get(key).buffer:Module.audioPrepared.get(key);
+    for (let channel=0; channel<2; ++channel) {
+        const data=buffer.getChannelData(channel);
+        let index=(pcm>>>2)+channel;
+        for (let i=offset;i<offset+frames;++i,index+=2) data[i]=HEAPF32[index];
+    }
+});
+#ifndef IFSCAPE_RELEASE
+EM_JS(int, audioBytes, (uintptr_t id, int idle), {
+    const m=Module.mixers.get(id);
+    return idle?m.idle:m.bytes;
+});
+#endif
 EM_JS(void, audioClose, (uintptr_t id), {
     const m = Module.mixers.get(id);
-    for (const source of m.active) source.stop();
-    for (const v of [...m.loops,...m.tails]) if (v) v.source.stop();
+    for (const source of m.active) m.halt(source);
+    for (const v of [...m.loops,...m.tails]) if (v) m.halt(v.source);
     m.gain.disconnect();
     if (m.meter) {
         m.meter.disconnect();
@@ -83,6 +175,8 @@ EM_JS(void, audioClose, (uintptr_t id), {
         for (const node of m.channels) node.disconnect();
         m.mute.disconnect();
     }
+    m.closed=true;
+    m.clips.clear();
     Module.mixers.delete(id);
 });
 #ifndef IFSCAPE_RELEASE
@@ -106,7 +200,7 @@ EM_JS(void, audioVolume, (uintptr_t id, float volume), {
 });
 // A slot owns at most one playing source and one outgoing tail. Retarget
 // its automation without new AudioBufferSourceNodes or a playback seek.
-EM_JS(void, audioLoop, (uintptr_t id, int slot, const float* pcm, int frames, int rate,
+EM_JS(void, audioLoop, (uintptr_t id, int slot, uintptr_t key,
                         float left, float right, float speed, float fade, double offset,
                         float startL, float startR, float startRate, int tail), {
     const m=Module.mixers.get(id), ctx=Module.audioContext;
@@ -119,23 +213,23 @@ EM_JS(void, audioLoop, (uintptr_t id, int slot, const float* pcm, int frames, in
     };
     let v=tail?null:m.loops[slot];
     const old=m.tails[slot];
-    if (!tail && (!pcm || !v || v.pcm!==pcm)) {
-        if (old && (!fade || v)) { old.source.stop(); m.tails[slot]=null; }
+    if (!tail && (!key || !v || v.key!==key)) {
+        if (old && (!fade || v)) { m.halt(old.source); m.tails[slot]=null; }
         if (v) {
             if (fade) {
                 ramp(v.l.gain,0); ramp(v.r.gain,0);
                 ramp(v.source.playbackRate,v.source.playbackRate.value);
                 m.tails[slot]=v;
             }
-            v.source.stop(now+fade);
+            m.halt(v.source,now+fade);
             m.loops[slot]=null;
             v=null;
         }
-        if (!pcm) return;
+        if (!key) return;
     }
     if (!v) {
         const source=ctx.createBufferSource();
-        source.buffer=m.buffer(pcm,frames,rate);
+        m.attach(source,key);
         source.loop=true;
         source.playbackRate.value=startRate;
         const split=ctx.createChannelSplitter(2), merge=ctx.createChannelMerger(2);
@@ -145,22 +239,22 @@ EM_JS(void, audioLoop, (uintptr_t id, int slot, const float* pcm, int frames, in
         split.connect(l,0); split.connect(r,1);
         l.connect(merge,0,0); r.connect(merge,0,1);
         merge.connect(m.gain);
-        const voice={source,pcm,l,r};
+        const voice={source,key,l,r};
         (tail?m.tails:m.loops)[slot]=v=voice;
         source.onended=()=>{
+            source.releaseBuffer();
             if (m.loops[slot]===voice) m.loops[slot]=null;
             if (m.tails[slot]===voice) m.tails[slot]=null;
             for (const node of [source,split,merge,l,r]) node.disconnect();
         };
-        source.start(now,offset);
-        if (tail) source.stop(now+fade);
+        m.schedule(source,offset,tail?fade:0);
     }
     ramp(v.l.gain,left); ramp(v.r.gain,right); ramp(v.source.playbackRate,speed);
 });
 EM_JS(void, audioStopMusic, (uintptr_t id, float fade), {
     const m = Module.mixers.get(id);
     if (!fade) {
-        for (const s of m.music) { s.stop(); m.active.delete(s); }
+        for (const s of m.music) { m.halt(s); m.active.delete(s); }
         m.music.clear();
     } else if (m.song) {
         const now = Module.audioContext.currentTime;
@@ -169,28 +263,27 @@ EM_JS(void, audioStopMusic, (uintptr_t id, float fade), {
         g.cancelScheduledValues(now);
         g.setValueAtTime(current,now);
         g.linearRampToValueAtTime(0,now+fade);
-        m.song.stop(now+fade);
+        m.halt(m.song,now+fade);
         if (m.music.size>2) {
             const oldest = m.music.values().next().value;
-            oldest.stop();
+            m.halt(oldest);
             m.music.delete(oldest);
             m.active.delete(oldest);
         }
     }
     m.song = null;
 });
-EM_JS(void, audioStart, (uintptr_t id, const float* pcm, int frames, int rate,
+EM_JS(void, audioStart, (uintptr_t id, uintptr_t key,
                         float gain, float pan, int song, int loop, float fade, float speed,
                         double offset, float initial), {
     const m = Module.mixers.get(id);
     const ctx = Module.audioContext;
-    const buffer=m.buffer(pcm,frames,rate);
     const source = ctx.createBufferSource();
     const volume = ctx.createGain();
     // A second transition can arrive before Web Audio renders a quantum.
     // Its outgoing level must not jump to the destination of this ramp.
     volume.gain.value = fade ? initial : gain;
-    source.buffer = buffer;
+    m.attach(source,key);
     source.playbackRate.value = speed;
     source.loop = !!loop;
     if (song) {
@@ -225,13 +318,14 @@ EM_JS(void, audioStart, (uintptr_t id, const float* pcm, int frames, int rate,
         balance=[split,trim,merge];
     } else volume.connect(m.gain);
     source.onended = () => {
+        source.releaseBuffer();
         m.active.delete(source); m.music.delete(source);
         if (m.song===source) m.song=null;
         source.disconnect(); volume.disconnect();
         if (balance) for (const node of balance) node.disconnect();
     };
-    source.start(0,offset);
-    if (song===2) source.stop(ctx.currentTime+fade);
+    if (song) m.schedule(source,offset,song===2?fade:0);
+    else source.start(0,offset);
 });
 #endif
 } // namespace
@@ -244,9 +338,9 @@ struct Sound::Resampler {
     static constexpr int half=12, phases=64;
     float kernel[phases+1][2*half];
     double position{}, speed;
-    explicit Resampler(double multiplier) : speed(multiplier) {
+    explicit Resampler(double multiplier,double ratio=1) : speed(multiplier) {
         constexpr double pi=std::numbers::pi;
-        const double cutoff=std::min(1.,1./speed);
+        const double cutoff=std::min(1.,1./(speed*ratio));
         for (int phase=0;phase<=phases;++phase) {
             double sum=0;
             for (int k=0;k<2*half;++k) {
@@ -263,23 +357,16 @@ struct Sound::Resampler {
     static std::span<const Resampler> loopFilters();
     void mix(Voice& voice,float* out,size_t frames) {
         if (!voice.clip) return;
-        const auto* pcm=voice.clip->pcm.get();
-        const auto length=ptrdiff_t(voice.clip->samples/2);
+        Reader reader(*voice.clip);
+        const double length=double(voice.clip->samples/2);
         for (size_t i=0;i<frames;++i) {
-            const auto current=ptrdiff_t(position);
-            const auto first=current-half+1;
-            const auto& weights=kernel[int((position-current)*phases+.5)];
-            float l=0, r=0;
-            // Zero outside the clip. Do not read the next voice at either edge.
-            const auto end=std::min<ptrdiff_t>(2*half,length-first);
-            for (auto k=std::max<ptrdiff_t>(0,-first); k<end; ++k) {
-                const auto frame=2*(first+k);
-                l+=weights[k]*pcm[frame];
-                r+=weights[k]*pcm[frame+1];
-            }
-            out[i*2]+=l*voice.left;
-            out[i*2+1]+=r*voice.right;
+            const double source=position*voice.clip->ratio;
+            const auto* weights=kernel[int((source-std::floor(source))*phases+.5)];
+            const auto sample=reader.sample(position,speed,false,weights);
+            out[2*i]+=sample.x*voice.left;
+            out[2*i+1]+=sample.y*voice.right;
             position+=speed;
+            voice.cursor+=2;
             if (position>=length) { voice.clip=nullptr; break; }
         }
     }
@@ -293,6 +380,56 @@ std::span<const Sound::Resampler> Sound::Resampler::loopFilters() {
     return filters;
 }
 #endif
+
+// Keep replay, ramps, fades and device cursors on the 48 kHz clock. Read
+// the original signal at its own rate so a pitched stream is filtered once.
+Vec2 Sound::Reader::sample(double position,double speed,bool wrap,const float* filter) {
+    const auto source=position*clip.ratio;
+    const auto length=ptrdiff_t(clip.frames);
+    const auto index=std::min(length-1,ptrdiff_t(source));
+#ifndef __EMSCRIPTEN__
+    speed*=clip.ratio;
+    if (filter || speed>1 || source!=index) {
+        const float* high=filter;
+        float amount=0;
+        if (!filter) {
+            const auto bank=Resampler::loopFilters();
+            const auto phase=int((source-index)*Resampler::phases+.5);
+            const auto row=std::max(0.,speed-1.)*Resampler::stepsPerUnit;
+            const auto a=std::min(size_t(row),bank.size()-2);
+            filter=bank[a].kernel[phase];
+            high=bank[a+1].kernel[phase];
+            amount=float(row-a);
+        }
+        Vec2 result(0);
+        auto seek=index-Resampler::half+1;
+        if (wrap) while (seek<0) seek+=length;
+        if (seek>=0) {
+            const auto* start=at(size_t(seek));
+            if (size_t(seek)+2*Resampler::half<=page.first+page.count) {
+                for (int k=0;k<2*Resampler::half;++k) {
+                    const auto weight=filter[k]+amount*(high[k]-filter[k]);
+                    result.x+=weight*start[2*k];
+                    result.y+=weight*start[2*k+1];
+                }
+                return result;
+            }
+        }
+        for (int k=0;k<2*Resampler::half;++k) {
+            if (seek>=0 && seek<length) {
+                const float weight=filter[k]+amount*(high[k]-filter[k]);
+                const auto* frame=at(size_t(seek));
+                result.x+=weight*frame[0];
+                result.y+=weight*frame[1];
+            }
+            if (++seek==length && wrap) seek=0;
+        }
+        return result;
+    }
+#endif
+    const auto* frame=at(size_t(index));
+    return {frame[0],frame[1]};
+}
 
 struct Sound::Device {
 #ifdef __EMSCRIPTEN__
@@ -314,35 +451,88 @@ struct Sound::Device {
 #endif
 };
 Sound::Sound(Assets& assets,const Sound* reuse) : assets_(assets) {
-    if (reuse) {
-        clips_=reuse->clips_;
-        decodedBytes_=reuse->decodedBytes_;
+    if (reuse) for (const auto& [name,clip]:reuse->clips_) {
+        // The previous device may still be using its decoder during reload.
+        if (clip.pages) preload(name);
+        else {
+            clips_.emplace(name,clip);
+            decodedBytes_+=clip.decoded;
+        }
     }
 }
-size_t Sound::liveDecodedBytes() { return livePcm; }
 Sound::~Sound() {
     // The native callback must join before voices or their samples disappear.
     output_.reset();
+#ifdef __EMSCRIPTEN__
+    for (const auto& item:pending_) audioDropPreparation(reinterpret_cast<uintptr_t>(item.clip));
+#endif
 }
-void Sound::preload(const std::string& file) {
-    if (clips_.contains(file)) return;
-    const auto& raw = assets_.bytes(file);
-    ma_decoder_config conf = ma_decoder_config_init(ma_format_f32,2,rate);
-    ma_uint64 frames = 0;
-    void* pcm = nullptr;
-    if (ma_decode_memory(raw.data(),raw.size(),&conf,&frames,&pcm)!=MA_SUCCESS || !pcm || !frames) {
-        if (pcm) ma_free(pcm,nullptr);
-        throw std::runtime_error("cannot decode WAV: "+file);
+void Sound::prepare(const std::string& file) {
+    preload(file);
+    ++preparations_;
+#ifndef IFSCAPE_RELEASE
+    if (trace) trace->push({{"kind","prepare"},{"file",file}});
+#endif
+#ifdef __EMSCRIPTEN__
+    const auto* clip=&clips_.at(file);
+    constexpr size_t limit=32*1024*1024;
+    const auto size=clip->frames*8;
+    if (!clip->pages || size>limit ||
+        (output_ && audioHasBuffer(output_->id,reinterpret_cast<uintptr_t>(clip)))) return;
+    for (const auto& item:pending_) if (item.clip==clip) return;
+    while (pendingBytes_+size>limit) {
+        const auto* old=pending_.front().clip;
+        audioDropPreparation(reinterpret_cast<uintptr_t>(old));
+        pendingBytes_-=old->frames*8;
+        pending_.erase(pending_.begin());
     }
-    const size_t count=size_t(frames)*2, bytes=count*sizeof(float);
-    livePcm+=bytes;
-    Clip clip{std::shared_ptr<const float[]>(static_cast<float*>(pcm),[bytes](float* p){
-        ma_free(p,nullptr);
-        livePcm-=bytes;
-    }),count};
-    clips_.emplace(file,std::move(clip));
-    decodedBytes_+=bytes;
+    pending_.push_back({clip});
+    pendingBytes_+=size;
+#endif
 }
+#ifdef __EMSCRIPTEN__
+void Sound::pumpPreparation() {
+    // Warm incrementally on real display frames, never on replay ticks.
+    // Pending buffers cannot play or change the deterministic voice clocks.
+    const auto deadline=emscripten_get_now()+1;
+    unsigned pages=0;
+    for (auto it=pending_.begin();it!=pending_.end();) {
+        const auto& clip=*it->clip;
+        const auto key=reinterpret_cast<uintptr_t>(&clip);
+        if (!it->written && !audioPrepareBuffer(key,int(clip.frames),int(clip.frequency))) {
+            pendingBytes_-=clip.frames*8;
+            it=pending_.erase(it);
+            continue;
+        }
+        while (it->written<clip.frames) {
+            const auto block=clip.block(it->written);
+            audioFill(0,key,block.pcm,int(it->written),int(block.count));
+            it->written+=block.count;
+            if (++pages==12 || emscripten_get_now()>=deadline) return;
+        }
+        ++it;
+    }
+}
+void Sound::prepareBuffer(const Clip& clip) {
+    const auto key=reinterpret_cast<uintptr_t>(&clip);
+    const auto id=output_->id;
+    const int state=audioReserve(id,key,int(clip.frames),int(clip.frequency),clip.pages!=nullptr);
+    if (state<0) throw std::runtime_error("Web Audio buffer allocation failed or exceeded 192 MiB");
+    if (!state) return;
+    size_t first=0;
+    for (auto it=pending_.begin();it!=pending_.end();++it) if (it->clip==&clip) {
+        first=it->written;
+        pendingBytes_-=clip.frames*8;
+        pending_.erase(it);
+        break;
+    }
+    while (first<clip.frames) {
+        const auto block=clip.block(first);
+        audioFill(id,key,block.pcm,int(first),int(block.count));
+        first+=block.count;
+    }
+}
+#endif
 void Sound::transferDevice(Sound& previous) {
 #ifndef __EMSCRIPTEN__
     if (!previous.output_) return;
@@ -385,7 +575,8 @@ bool Sound::activate(bool silentMonitor,Output prepared) {
     const auto startSong=[&](const Voice& v) {
         if (!v.clip) return;
         const auto& clip=*v.clip;
-        audioStart(id,clip.pcm.get(),int(clip.samples/2),rate,v.outgoing?0:v.left,0,
+        prepareBuffer(clip);
+        audioStart(id,reinterpret_cast<uintptr_t>(&clip),v.outgoing?0:v.left,0,
                    v.outgoing?2:1,v.loop,float(v.duration-v.elapsed)/rate,1,
                    double(v.cursor/2)/rate,v.left*v.envelope());
     };
@@ -397,7 +588,8 @@ bool Sound::activate(bool silentMonitor,Output prepared) {
             if (!v.clip) continue;
             const float gain=std::max(v.left,v.right);
             const float pan=gain?(v.right-v.left)/gain:0;
-            audioStart(id,v.clip->pcm.get(),int(v.clip->samples/2),rate,gain,pan,0,0,0,
+            prepareBuffer(*v.clip);
+            audioStart(id,reinterpret_cast<uintptr_t>(v.clip),gain,pan,0,0,0,
                        v.speed,v.sourceFrame()/rate,0);
         }
     }
@@ -406,7 +598,8 @@ bool Sound::activate(bool silentMonitor,Output prepared) {
     const auto resumeLoop=[&](const LoopVoice& v,unsigned slot,bool tail) {
         if (!v.clip) return;
         const auto begin=v.current(), target=v.target;
-        audioLoop(id,slot,v.clip->pcm.get(),int(v.clip->samples/2),rate,target.x,target.y,target.z,
+        prepareBuffer(*v.clip);
+        audioLoop(id,slot,reinterpret_cast<uintptr_t>(v.clip),target.x,target.y,target.z,
                   float(v.duration-v.elapsed)/rate,v.position/rate,begin.x,begin.y,begin.z,tail);
     };
     for (unsigned slot=0;slot<maxLoops;++slot) {
@@ -441,9 +634,13 @@ void Sound::play(const std::string& file,float gain,float pan,float speed) {
     }
 #endif
 #ifdef __EMSCRIPTEN__
-    if (output_) audioStart(output_->id,clip.pcm.get(),int(clip.samples/2),rate,gain,pan,0,0,0,speed,0,0);
+    if (output_) {
+        prepareBuffer(clip);
+        audioStart(output_->id,reinterpret_cast<uintptr_t>(&clip),gain,pan,0,0,0,speed,0,0);
+    }
 #else
-    auto sampler=speed!=1 ? std::make_unique<Resampler>(speed) : nullptr;
+    if (clip.pages) (void)Resampler::loopFilters();
+    auto sampler=speed!=1 ? std::make_unique<Resampler>(speed,clip.ratio) : nullptr;
 #endif
     const std::lock_guard guard(lock_);
     const auto index=next_++ % effects_.size();
@@ -513,13 +710,10 @@ void Sound::LoopVoice::mix(float* out,size_t frames,bool tail) {
     if (tail) frames=std::min(frames,size_t(duration-elapsed));
     const Vec3 first=current();
     if (out && (first.x || first.y || target.x || target.y)) {
-        const auto* pcm=clip->pcm.get();
+        Reader reader(*clip);
         const auto length=ptrdiff_t(clip->samples/2);
         const auto rising=std::min(frames,size_t(duration-elapsed));
         double source=position;
-#ifndef __EMSCRIPTEN__
-        const auto filters=Resampler::loopFilters();
-#endif
         for (size_t i=0;i<frames;++i) {
             Vec3 value=target;
             double speed=target.z;
@@ -528,29 +722,9 @@ void Sound::LoopVoice::mix(float* out,size_t frames,bool tail) {
                 value=from+(target-from)*float(t);
                 speed=from.z+(double(target.z)-from.z)*t;
             }
-            const ptrdiff_t index=ptrdiff_t(source);
-            float left=pcm[2*index],right=pcm[2*index+1];
-#ifndef __EMSCRIPTEN__
-            if (speed>1 || index!=source) {
-                const auto phase=int((source-index)*Resampler::phases+.5);
-                const double row=std::max(0.,speed-1.)*Resampler::stepsPerUnit;
-                const auto a=std::min(size_t(row),filters.size()-2);
-                const auto& low=filters[a].kernel[phase];
-                const auto& high=filters[a+1].kernel[phase];
-                const float fraction=float(row-a);
-                left=right=0;
-                auto seek=(index-Resampler::half+1);
-                while (seek<0) seek+=length;
-                for (int k=0;k<2*Resampler::half;++k) {
-                    const float weight=low[k]+fraction*(high[k]-low[k]);
-                    left+=weight*pcm[2*seek];
-                    right+=weight*pcm[2*seek+1];
-                    if (++seek==length) seek=0;
-                }
-            }
-#endif
-            out[2*i]+=left*value.x;
-            out[2*i+1]+=right*value.y;
+            const auto sample=reader.sample(source,speed,true);
+            out[2*i]+=sample.x*value.x;
+            out[2*i+1]+=sample.y*value.y;
             source+=speed;
             while (source>=length) source-=length;
         }
@@ -589,8 +763,11 @@ void Sound::loop(unsigned slot,const std::string& file,float gain,float pan,floa
                             {"rate",speed},{"fade",float(frames)/rate}});
 #endif
 #ifdef __EMSCRIPTEN__
-    if (output_) audioLoop(output_->id,slot,clip->pcm.get(),int(clip->samples/2),rate,
-                           target.x,target.y,target.z,float(frames)/rate,0,0,0,speed,0);
+    if (output_) {
+        prepareBuffer(*clip);
+        audioLoop(output_->id,slot,reinterpret_cast<uintptr_t>(clip),
+                  target.x,target.y,target.z,float(frames)/rate,0,0,0,speed,0);
+    }
 #endif
     const std::lock_guard guard(lock_);
     if (voice.clip!=clip) {
@@ -607,7 +784,7 @@ void Sound::stopLoop(unsigned slot,float fadeSeconds) {
     if (trace) trace->push({{"kind","stopLoop"},{"slot",slot},{"fade",float(frames)/rate}});
 #endif
 #ifdef __EMSCRIPTEN__
-    if (output_) audioLoop(output_->id,slot,nullptr,0,rate,0,0,1,float(frames)/rate,0,0,0,1,0);
+    if (output_) audioLoop(output_->id,slot,0,0,0,1,float(frames)/rate,0,0,0,1,0);
 #endif
     const std::lock_guard guard(lock_);
     retireLoop(slot,frames);
@@ -641,9 +818,13 @@ void Sound::music(const std::string& file,float gain,bool loop,float fadeSeconds
 #endif
 #ifdef __EMSCRIPTEN__
     if (output_) {
+        prepareBuffer(clip);
         audioStopMusic(output_->id,float(frames)/rate);
-        audioStart(output_->id,clip.pcm.get(),int(clip.samples/2),rate,gain,0,1,loop,float(frames)/rate,1,0,0);
+        audioStart(output_->id,reinterpret_cast<uintptr_t>(&clip),gain,0,1,loop,float(frames)/rate,1,0,0);
     }
+#endif
+#ifndef __EMSCRIPTEN__
+    if (clip.pages) (void)Resampler::loopFilters();
 #endif
     const std::lock_guard guard(lock_);
     retireMusic(frames);
@@ -745,11 +926,19 @@ Sound::Levels Sound::mix(float* out,size_t frames) {
     const std::lock_guard guard(lock_);
     auto append = [=](Voice& v) {
         if (!v.clip) return;
-        const auto* samples = v.clip->pcm.get();
+        Reader reader(*v.clip);
+        const auto* samples=v.clip->pcm.get();
         for (size_t i=0;i<frames*2;i+=2) {
             const float level=v.envelope();
-            out[i] += samples[v.cursor++]*v.left*level;
-            out[i+1] += samples[v.cursor++]*v.right*level;
+            if (samples) {
+                out[i]+=samples[v.cursor]*v.left*level;
+                out[i+1]+=samples[v.cursor+1]*v.right*level;
+            } else {
+                const auto sample=reader.sample(double(v.cursor/2),1,v.loop);
+                out[i]+=sample.x*v.left*level;
+                out[i+1]+=sample.y*v.right*level;
+            }
+            v.cursor+=2;
             if (v.duration && ++v.elapsed==v.duration) {
                 if (v.outgoing) { v.clip=nullptr; return; }
                 v.duration=v.elapsed=0;
@@ -799,6 +988,16 @@ Json Sound::stats() const {
     const std::lock_guard guard(lock_);
     Json status={{"activated",bool(output_)},{"decodedBytes",decodedBytes_},{"clips",clips_.size()},
             {"requests",requests_},{"music",song_},{"volume",master_},{"loop",music_.loop}};
+    streamStats(status);
+    status["preparations"]=preparations_;
+#if defined(__EMSCRIPTEN__) && !defined(IFSCAPE_RELEASE)
+    size_t ready=0;
+    for (const auto& item:pending_) if (item.written==item.clip->frames) ++ready;
+    status["preparedClips"]=ready;
+    status["pendingBufferBytes"]=pendingBytes_;
+    status["bufferBytes"]=output_ ? audioBytes(output_->id,0) : 0;
+    status["idleBufferBytes"]=output_ ? audioBytes(output_->id,1) : 0;
+#endif
     auto& tracks=status["loops"]=Json::array();
     for (unsigned slot=0;slot<maxLoops;++slot) {
         const auto& voice=loops_[slot];

@@ -14,6 +14,7 @@
 | [Recast Navigation 1.6.0](https://github.com/recastnavigation/recastnavigation/tree/6dc1667f580357e8a2154c28b7867bea7e8ad3a7) | 分层导航烘焙、寻路、动态障碍和局部避让 | [zlib](recastnavigation.txt) |
 | [cgltf 1.15](https://github.com/jkuhlmann/cgltf/tree/v1.15) | glTF 和 GLB 解析 | [MIT](cgltf.h.txt) |
 | [stb f58f558c](https://github.com/nothings/stb/tree/f58f558c120e9b32c217290b80bad1a0729fbb2c) | 图片解码 2.30 与 PNG 写入 1.16 | [读取](stb_image.h.txt) · [写入](stb_image_write.h.txt) 采用 MIT 选项 |
+| [stb_vorbis 1.25](https://github.com/nothings/stb/blob/033efa1bcb750136ac98e997d53833b758e0089b/stb_vorbis.c) | Ogg Vorbis 分页解码。若境加了使用只读 CRC 表的编译选项，避免并发打开与跳转时写共享表 | [MIT 选项](stb_vorbis.c.txt) |
 | [miniaudio 0.11.22](https://github.com/mackron/miniaudio/tree/0.11.22) | WAV 解码与 Windows 设备回调 | [MIT-0 选项](miniaudio.txt) |
 | [Noto Sans SC](https://github.com/google/fonts/tree/main/ofl/notosanssc) | 运行时字形图集、《风铃谷》部分静态文字 | [SIL OFL 1.1](NotoSansSC.txt) |
 | [Ma Shan Zheng](https://github.com/google/fonts/tree/main/ofl/mashanzheng) | 《汐光游记》标题，制作源里保留重命名的 TidekeeperDisplay 子集 | [SIL OFL 1.1](MaShanZheng.txt) |

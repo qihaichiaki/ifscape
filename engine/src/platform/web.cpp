@@ -91,6 +91,7 @@ EM_BOOL frame(double now,void*) {
     try {
         if (runtime->active()) {
             resize();
+            static_cast<Sound&>(runtime->context().audio).pumpPreparation();
             if (runtime->acceptsGamepads() && EM_ASM_INT({return !document.hidden && document.hasFocus();}))
                 pads.poll(runtime->context().input,webGamepads());
             else pads.suspend();

@@ -398,15 +398,23 @@ class Check:
         if ext in (".gltf", ".glb"):
             check_model(file, self.project.path / "assets", self.issue)
             return
-        if ext not in (".png", ".wav"):
+        if ext not in (".png", ".wav", ".ogg"):
             return
         with file.open("rb") as stream:
-            header = stream.read(24)
+            header = stream.read(58)
         if ext == ".png" and (len(header) < 24 or not header.startswith(b"\x89PNG\r\n\x1a\n")
                               or not all(struct.unpack(">II", header[16:24]))):
             self.issue("", "invalid PNG header")
         if ext == ".wav" and (header[:4] != b"RIFF" or header[8:12] != b"WAVE"):
             self.issue("", "invalid WAV header")
+        if ext == ".ogg":
+            # The identification packet occupies the entire first page.
+            # The player checks every page's length and checksum on load.
+            if (size <= 58 or header[:6] != b"OggS\x00\x02" or
+                    header[26:39] != b"\x01\x1e\x01vorbis\x00\x00\x00\x00"):
+                self.issue("", "expected an Ogg Vorbis stream")
+            elif header[39] not in (1, 2) or not 8000 <= int.from_bytes(header[40:44], "little") <= 48000:
+                self.issue("", "expected mono or stereo Vorbis at 8–48 kHz")
 
 
 def validate(project: Project) -> dict:

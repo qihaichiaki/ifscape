@@ -16,6 +16,10 @@ public:
     Sound(const Sound&) = delete;
     Sound& operator=(const Sound&) = delete;
     void preload(const std::string& file);
+    void prepare(const std::string& file) override;
+#ifdef __EMSCRIPTEN__
+    void pumpPreparation();
+#endif
     void play(const std::string& file,float volume=1,float pan=0) override { play(file,volume,pan,1); }
     void play(const std::string& file,float volume,float pan,float playbackRate) override;
     void spatial(const std::string& file,Vec3 source,Vec3 listener,float volume=1,float range=18) override;
@@ -61,10 +65,41 @@ public:
 #endif
     static constexpr int rate = 48000;
 private:
+    struct Pages;
+    struct Block {
+        const float* pcm{};
+        size_t first{}, count{};
+    };
     struct Clip {
         std::shared_ptr<const float[]> pcm;
-        size_t samples;
+        std::shared_ptr<Pages> pages;
+        size_t samples{};  // logical 48 kHz interleaved samples, also used by replay
+        size_t frames{};   // actual source frames in PCM or a paged stream
+        unsigned frequency{rate};
+        double ratio{1};
+        size_t decoded{}, decoder{};
+        Block block(size_t frame) const noexcept;
     };
+    struct Reader {
+        const Clip& clip;
+        Block page;
+        explicit Reader(const Clip& c) : clip(c),page{c.pcm.get(),0,c.pcm ? c.frames : 0} {}
+        const float* at(size_t frame) noexcept {
+            if (frame-page.first>=page.count) page=clip.block(frame);
+            return page.pcm+2*(frame-page.first);
+        }
+        Vec2 sample(double position,double speed,bool wrap,const float* filter=nullptr);
+    };
+    void streamStats(Json& status) const;
+#ifdef __EMSCRIPTEN__
+    void prepareBuffer(const Clip& clip);
+    struct Pending {
+        const Clip* clip;
+        size_t written{};
+    };
+    std::vector<Pending> pending_;
+    size_t pendingBytes_{};
+#endif
     struct Voice {
         const Clip* clip{};
         size_t cursor{};
@@ -109,7 +144,9 @@ private:
     std::string song_;
     float master_ = 1;
     size_t next_ = 0, decodedBytes_ = 0;
+    size_t decoderBytes_ = 0;
     uint64_t requests_ = 0;
+    uint64_t preparations_ = 0;
     uint64_t mixedFrames_ = 0;
     float peak_ = 0;
 #ifndef IFSCAPE_RELEASE

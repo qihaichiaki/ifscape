@@ -654,6 +654,7 @@ struct Script::Impl {
         return path;
     }
 
+    std::string audioFile(int i) { return resource(i,"assets/",{".wav",".ogg"}); }
     Rect rect(int i) { return {scalar(i), scalar(i+1), scalar(i+2), scalar(i+3)}; }
     int boolean(bool value) { lua_pushboolean(L, value); return 1; }
     int result(const Json& value) { pushJson(value); return 1; }
@@ -905,18 +906,19 @@ struct Script::Impl {
             return result(value);
         }
         else if (op == "readJson") return result(c.readJson(resource(1, "assets/", {".json"})));
-        else if (op == "play") c.audio.play(resource(1, "assets/", {".wav"}), scalar(2, 1), scalar(3, 0), scalar(4, 1));
-        else if (op == "playOnce") return result(c.playOnce(str(1),resource(2,"assets/",{".wav"}),
+        else if (op == "prepareAudio") c.audio.prepare(audioFile(1));
+        else if (op == "play") c.audio.play(audioFile(1),scalar(2,1),scalar(3,0),scalar(4,1));
+        else if (op == "playOnce") return result(c.playOnce(str(1),audioFile(2),
                                                            scalar(3,1),scalar(4,0),scalar(5,1)));
-        else if (op == "spatial") c.audio.spatialFromCamera(resource(1,"assets/",{".wav"}),
+        else if (op == "spatial") c.audio.spatialFromCamera(audioFile(1),
             {scalar(2),scalar(3),scalar(4)},c.world.camera3d,scalar(5,1),scalar(6,18),scalar(7,1));
-        else if (op == "spatialLoop") c.audio.loopFromCamera(unsigned(integer(1)),resource(2,"assets/",{".wav"}),
+        else if (op == "spatialLoop") c.audio.loopFromCamera(unsigned(integer(1)),audioFile(2),
             {scalar(3),scalar(4),scalar(5)},c.world.camera3d,scalar(6,1),scalar(7,18),scalar(8,1),scalar(9,.04f));
-        else if (op == "loop") c.audio.loop(unsigned(integer(1)),resource(2,"assets/",{".wav"}),
+        else if (op == "loop") c.audio.loop(unsigned(integer(1)),audioFile(2),
             scalar(3,1),scalar(4,0),scalar(5,1),scalar(6,.04f));
         else if (op == "stopLoop") c.audio.stopLoop(unsigned(integer(1)),scalar(2,.12f));
         else if (op == "volume") c.audio.volume(scalar(1));
-        else if (op == "music") c.audio.music(resource(1,"assets/",{".wav"}),scalar(2,.5f),flag(3,true),scalar(4,0));
+        else if (op == "music") c.audio.music(audioFile(1),scalar(2,.5f),flag(3,true),scalar(4,0));
         else if (op == "stopMusic") c.audio.stopMusic(scalar(1,0));
         else if (op == "log") c.log(str(1));
         else if (op == "warn") c.warn(str(1));
@@ -954,7 +956,7 @@ struct Script::Impl {
                   "navLink3D",     "navSteer3D",    "navReset3D",   "sequence3D",   "sample3D",   "waterAt",
                   "trail",         "ribbon",        "emit",         "freeze",       "region",     "glow", "light2D",
                   "music",         "stopMusic",     "spatial",      "loop",         "stopLoop",   "volume",
-                  "spatialLoop",   "log",           "warn"}) {
+                  "spatialLoop",   "prepareAudio",  "log",          "warn"}) {
                 lua_pushstring(L, name);
                 lua_pushcclosure(L, guarded<&Impl::api>, 1);
                 lua_setfield(L, -2, name);

@@ -53,20 +53,51 @@ export class Monitor {
     }
   }
   read(url){
-    if(!this.buffers.has(url)){
-      this.buffers.set(url,fetch(url).then(r=>{
-        if(!r.ok)throw Error('声音资源版本不符或无法读取。');
-        return r.arrayBuffer();
-      }).then(data=>this.ctx.decodeAudioData(data)).catch(err=>{
-        this.app.log('无法解码声音 · '+err.message,true);return null;
-      }));
+    const hit=this.buffers.get(url);
+    if(hit){
+      this.buffers.delete(url);
+      this.buffers.set(url,hit);
+      return hit.promise;
     }
-    return this.buffers.get(url);
+    const ctx=this.ctx,entry={bytes:0};
+    entry.promise=fetch(url).then(r=>{
+      if(!r.ok)throw Error('声音资源版本不符或无法读取。');
+      return r.arrayBuffer();
+    }).then(data=>ctx.decodeAudioData(data)).then(buffer=>{
+      entry.bytes=buffer.length*buffer.numberOfChannels*4;
+      this.trim();
+      return buffer;
+    }).catch(err=>{
+      if(this.buffers.get(url)===entry){
+        this.buffers.delete(url);
+        this.app.log('无法解码声音 · '+err.message,true);
+      }
+      return null;
+    });
+    this.buffers.set(url,entry);
+    return entry.promise;
+  }
+  trim(){
+    // Voice nodes retain their own buffers. Limit the pool available for
+    // seeking back and forth instead of holding an entire two-sided session.
+    const active=new Set([...this.nodes].map(v=>v.url));
+    let idle=0,count=0;
+    for(const [url,entry] of [...this.buffers].reverse()){
+      if(active.has(url)||!entry.bytes)continue;
+      if(idle+entry.bytes>16*1024*1024||++count>48)this.buffers.delete(url);
+      else idle+=entry.bytes;
+    }
+  }
+  readVoice(p,v){
+    v.url=p.media+fileUrl(v.cue.file);
+    if(v.cue.tick===this.tick)return this.read(v.url);
+    // A seek may replace a voice before this batch of cues finishes.
+    return Promise.resolve().then(()=>this.nodes.has(v)?this.read(v.url):null);
   }
   warm(p,events){
     if(!this.ctx)return;
-    const paths=new Set(events.filter(e=>e.file).map(e=>e.file));
-    for(const path of [...paths].slice(0,48))this.read(p.media+fileUrl(path));
+    const paths=new Set(events.filter(e=>e.file&&e.kind!=='prepare'&&e.tick<=120).map(e=>e.file));
+    for(const path of [...paths].slice(0,8))this.read(p.media+fileUrl(path));
   }
   choose(side){
     if(!['original','proposal','mute'].includes(side))throw Error('请选择原版、提案或静音。');
@@ -81,6 +112,7 @@ export class Monitor {
     const slot=voice.cue.slot;
     if(this.loops.get(slot)===voice)this.loops.delete(slot);
     if(this.tails.get(slot)===voice)this.tails.delete(slot);
+    this.trim();
   }
   reset(){
     for(const v of this.nodes)this.end(v);
@@ -159,7 +191,7 @@ export class Monitor {
     const v={cue:e,step:e.tick,phase:0,from:[0,0,rate],to,span};
     this.loops.set(slot,v);
     this.nodes.add(v);
-    this.read(p.media+fileUrl(e.file)).then(buffer=>{
+    this.readVoice(p,v).then(buffer=>{
       if(!this.nodes.has(v))return;
       if(!buffer){this.end(v);return;}
       const ctx=this.ctx,node=v.node=ctx.createBufferSource();
@@ -179,6 +211,7 @@ export class Monitor {
     }).catch(error=>{this.end(v);this.app.log(error.message,true);});
   }
   cue(p,e){
+    if(e.kind==='prepare')return;
     if(e.kind==='reset'){this.reset();return;}
     if(e.kind==='volume'){this.output.gain.value=e.gain;return;}
     if(e.kind==='loop'||e.kind==='stopLoop'){this.loopCue(p,e);return;}
@@ -203,7 +236,7 @@ export class Monitor {
     const voice={cue:e};
     if(e.kind==='music')this.song=voice;
     this.nodes.add(voice);
-    this.read(p.media+fileUrl(e.file)).then(buffer=>{
+    this.readVoice(p,voice).then(buffer=>{
       if(!this.nodes.has(voice))return;
       const speed=e.kind==='play'?(e.rate??1):1;
       const offset=(this.tick-e.tick)*speed/60;

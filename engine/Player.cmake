@@ -1,7 +1,8 @@
 if(IFSCAPE_TESTS)
   enable_testing()
   add_executable(core_tests engine/tests/core_tests.cpp)
-  target_compile_definitions(core_tests PRIVATE TEST_OUTPUT="${CMAKE_CURRENT_BINARY_DIR}/test-output")
+  target_compile_definitions(core_tests PRIVATE TEST_OUTPUT="${CMAKE_CURRENT_BINARY_DIR}/test-output"
+    TEST_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures")
   target_link_libraries(core_tests PRIVATE ifscape_core)
   target_include_directories(core_tests PRIVATE engine/src)
   add_test(NAME core COMMAND core_tests)

@@ -124,6 +124,7 @@ SEEK = """async () => {
     m.read=async()=>clip;
     const p={media:'',side:'original',ticks:75,cues:[
       {tick:0,kind:'reset'},
+      {tick:1,kind:'prepare',file:'prefetch-only'},
       {tick:1,kind:'music',file:'a',gain:.6,loop:true},
       {tick:60,kind:'music',file:'b',gain:.4,loop:true,fade:.5},
       {tick:96,kind:'stopMusic',fade:.25}]};

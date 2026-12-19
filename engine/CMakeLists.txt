@@ -7,7 +7,7 @@ add_subdirectory("${third_party}/reactphysics3d" "${PROJECT_BINARY_DIR}/third_pa
 set_target_properties(box2d reactphysics3d PROPERTIES UNITY_BUILD ON UNITY_BUILD_BATCH_SIZE 10)
 set_property(TARGET box2d reactphysics3d PROPERTY SYSTEM TRUE)
 
-add_library(ifscape_audio STATIC src/audio/miniaudio.c)
+add_library(ifscape_audio STATIC src/audio/miniaudio.c src/audio/vorbis.c)
 target_include_directories(ifscape_audio PRIVATE "${third_party}/include")
 target_compile_definitions(ifscape_audio PRIVATE _CRT_SECURE_NO_WARNINGS)
 
@@ -33,6 +33,7 @@ add_library(ifscape_core STATIC
   src/animation/sequence2d.cpp
   src/assets/assets.cpp
   src/audio/audio.cpp
+  src/audio/clips.cpp
   src/core/hash.cpp
   src/physics/character3d.cpp
   src/physics/collision3d.cpp

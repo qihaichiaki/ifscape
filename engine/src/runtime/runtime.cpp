@@ -176,8 +176,8 @@ void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Sessi
     for (const auto& entry : s.preload) {
         const auto name = entry.get<std::string>();
         const auto ext=assetExtension(name);
-        if (ext==".wav") {
-            // A shared PCM clip does not otherwise look up its backing file.
+        if (ext==".wav" || ext==".ogg") {
+            // Shared media may not otherwise look up their backing files.
             if (trial) s.assets->bytes(name);
             s.sound.preload(name);
         }
