@@ -1,4 +1,5 @@
 #include "runtime/runtime.hpp"
+#include "scene/components.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -34,6 +35,14 @@ Json Runtime::observe(const Json& request) {
     view.time=c.time;
     view.worldTime = c.worldTime;
     view.frozen = c.frozen;
+    // A visual clock for comparing moving surfaces at one simulation tick.
+    // The player, audio, transforms and input trace stay completely paused.
+    if (request.contains("timeOffset")) {
+        const double seconds = request.at("timeOffset").get<double>();
+        if (!(seconds >= 0 && seconds <= 60))
+            throw std::invalid_argument("observer time offset must be 0 to 60 seconds");
+        view.worldTime += seconds;
+    }
     // Screen-space annotations belong only to the original player view.
     const bool camera = request.contains("camera2d") || request.contains("camera3d");
     const bool lighting = request.contains("environment") || request.contains("ocean");
@@ -79,6 +88,24 @@ Json Runtime::observe(const Json& request) {
                 sample.create(e.id).light = e.light;
                 entry["light"] = sample.toJson().at("entities").at(0).at("light");
                 patchComponent(entry["light"], preview.at("light"));
+            }
+            if (preview.contains("materials")) {
+                const auto& slots = preview.at("materials");
+                if (!e.mesh || !slots.is_object())
+                    throw std::invalid_argument(e.id + ": expected material slots for a mesh");
+                // Replace only the specified overrides. A missing slot falls
+                // through to the wildcard or the model's embedded material.
+                for (const auto& [slot, value] : slots.items()) {
+                    if (slot.empty())
+                        throw std::invalid_argument("missing material name");
+                    if (value.is_null()) {
+                        e.mesh->materials.erase(slot);
+                    } else {
+                        Material3D material;
+                        scene::patch(material, value);
+                        e.mesh->materials.insert_or_assign(slot, std::move(material));
+                    }
+                }
             }
         }
         const auto settings=World::fromJson(setup);

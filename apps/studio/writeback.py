@@ -29,26 +29,50 @@ def patched(raw, original, current):
 
     def visit(i, a, b):
         start = skip(i)
-        if a == b or not isinstance(a, (list, dict)):
+        if (
+            a == b
+            or not isinstance(a, (list, dict))
+            or type(a) is not type(b)
+            or (isinstance(a, list) and len(a) != len(b))
+        ):
             _, end = decoder.raw_decode(text, start)
             if a != b:
                 changes.append((start, end, encode(b)))
             return end
         i = start + 1
+        first_removed = None
+        kept = False
         for n, key in enumerate(a if isinstance(a, dict) else range(len(a))):
+            previous = i
             if n:
                 i = skip(i) + 1
             if isinstance(a, dict):
+                head = i
                 _, i = decoder.raw_decode(text, skip(i))
                 i = skip(i) + 1
+                if key not in b:
+                    # Also remove one adjacent comma. Keep all surviving
+                    # entries, whitespace and number spellings byte-exact.
+                    _, i = decoder.raw_decode(text, skip(i))
+                    if kept:
+                        changes.append((previous, i, ""))
+                    elif first_removed is None:
+                        first_removed = previous
+                    continue
+                if first_removed is not None:
+                    changes.append((first_removed, head, ""))
+                    first_removed = None
             i = visit(i, a[key], b[key])
+            kept = True
         if isinstance(a, dict):
+            if first_removed is not None:
+                changes.append((first_removed, i, ""))
             extra = [k for k in b if k not in a]
             if extra:
                 first = text[start + 1:skip(start + 1)]
                 sep = first if "\n" in first else " "
                 value = ("," + sep).join(encode(k) + ": " + encode(b[k]) for k in extra)
-                changes.append((i, i, ("," + sep if a else "") + value))
+                changes.append((i, i, ("," + sep if kept else "") + value))
         return skip(i) + 1
 
     visit(0, original, current)

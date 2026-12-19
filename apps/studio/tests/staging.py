@@ -92,6 +92,40 @@ def observe(page, run):
     command(page, run, "view", {"mode": "scene"})
 
 
+def collision_guides(page):
+    """Compare visual physics dimensions with known unscaled world bounds."""
+    bounds = page.evaluate("""async()=>{
+        const {colliderGeometry}=await import('./guides.js');
+        const entity={id:'prop',position:[2,4,8],scale:[3,-4,2],rotation:[0,0,90]};
+        const bounds=(body,preview)=>{
+          const {loops,box}=colliderGeometry({...entity,...body},preview);
+          const points=box||loops.flat();
+          return [Math.min,Math.max].map(f=>[0,1,2].map(i=>+f(...points.map(v=>v[i])).toFixed(4)));
+        };
+        const shape=shape=>({body3d:{shape,size:[2,6,4],offset:[2,1,-1]}});
+        return [
+          bounds(shape('capsule')),
+          bounds(shape('sphere')),
+          bounds(shape('box')),
+          bounds(shape('capsule'),[{id:'prop',position:[1,1,1],rotation:[0,0,0]}]),
+          bounds({body2d:{shape:'box',size:[2,6],offset:[2,1]}}),
+          bounds({body2d:{shape:'circle',size:[2,6],offset:[2,1]}})
+        ];
+    }""")
+    require(
+        bounds
+        == [
+            [[1, 4, 6], [7, 6, 8]],
+            [[3, 4, 6], [5, 6, 8]],
+            [[1, 4, 5], [7, 6, 9]],
+            [[2, -1, -1], [4, 5, 1]],
+            [[1, 4, 8], [7, 6, 8]],
+            [[3, 4, 8], [5, 6, 8]],
+        ],
+        bounds,
+    )
+
+
 def stage(page, run, out):
     def action(name):
         press(page, name)
@@ -305,6 +339,7 @@ def main():
     with server(game.path, home, build_dir=build, use_build=True) as run, browser() as web:
         page, errors = page_for(web, run)
         try:
+            collision_guides(page)
             observe(page, run)
             stage(page, run, args.reports)
             trial(page, run, game, args.reports)

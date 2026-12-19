@@ -13,15 +13,27 @@ from toolchain.build.identity import identify, fingerprint, verify_build
 from toolchain.projects.project import Project, Problem, VERSION, build, parse_object, read_object, projects
 from .document import CAMERAS, Document, require, valid_value
 from . import writeback, records, comparison
-from .bounds import focus_box
+from .bounds import model_info
 from toolchain.projects.validate import Check
 from toolchain.inspection.replay import validate_replay
 
 PROTOCOL = 1
 PANELS = ("tree", "inspector", "feedback", "assets", "console", "timeline", "history")
 TOOLS = ("hand", "move", "rotate", "scale")
-READS = {"state", "document", "settings", "projects", "diff", "inspect", "describe",
-         "feedback.list", "feedback.get", "shortcuts.get", "preview.get"}
+READS = {
+    "state",
+    "document",
+    "settings",
+    "projects",
+    "diff",
+    "inspect",
+    "describe",
+    "materials",
+    "feedback.list",
+    "feedback.get",
+    "shortcuts.get",
+    "preview.get",
+}
 TRANSPORT = ("play", "pause", "step", "stop", "capture", "pick", "replay", "drive", "freeze",
              "preview.limit",
              "interval", "seek", "mark", "event", "choose", "unmark", "feedback.save", "feedback.open", "resume",
@@ -205,11 +217,28 @@ class Session:
             for item in sorted(parent.rglob("*")):
                 if item.is_file() and item.resolve().is_relative_to(self.project.path) and not locations.linked(item):
                     suffix = item.suffix.lower()
-                    if suffix not in (".glb", ".gltf", ".png", ".wav", ".json", ".lua", ".cpp", ".hpp", ".h"):
+                    if suffix not in (
+                        ".glb",
+                        ".gltf",
+                        ".png",
+                        ".jpg",
+                        ".jpeg",
+                        ".wav",
+                        ".json",
+                        ".lua",
+                        ".cpp",
+                        ".hpp",
+                        ".h",
+                    ):
                         continue
-                    self.files.append({"path": item.relative_to(self.project.path).as_posix(),
-                                       "type": suffix[1:], "bytes": item.stat().st_size,
-                                       **({"box": focus_box(item)} if suffix in (".glb", ".gltf") else {})})
+                    self.files.append(
+                        {
+                            "path": item.relative_to(self.project.path).as_posix(),
+                            "type": suffix[1:],
+                            "bytes": item.stat().st_size,
+                            **(model_info(item) if suffix in (".glb", ".gltf") else {}),
+                        }
+                    )
         self.recovery = self.folder / "workspaces" / (project.copy_id + ".json")
         if self.args and self.recovery.is_file():
             try:
@@ -340,6 +369,22 @@ class Session:
                 return self.state(bool(a.get("full")))
             if op == "document":
                 return self.doc.packet()
+            if op == "materials":
+                key = a.get("id", self.selection)
+                require(isinstance(key, str), "请选择模型。")
+                mesh = self.doc.current["entities"].get(key, {}).get("mesh")
+                require(mesh is not None, "请选择带模型的场景对象。", "unknown_entity", id=key)
+                names = [mesh[k] for k in ("model", "lodModel") if mesh.get(k)]
+                index = {item["path"]: item.get("materials", []) for item in self.files}
+                root = "/entities/" + key.replace("~", "~0").replace("/", "~1") + "/mesh/materials/"
+                return {
+                    "revision": self.revision,
+                    "id": key,
+                    "model": mesh["model"],
+                    "path": root,
+                    "surfaces": {path: index.get(path, []) for path in names},
+                    "overrides": mesh.get("materials", {}),
+                }
             if op == "inspect":
                 return {"revision": self.revision, "runtime": self.runtime, "trace": self.trace}
             if op == "feedback.list":

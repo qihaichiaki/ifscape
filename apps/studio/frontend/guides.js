@@ -1,4 +1,4 @@
-import {add,sub,mul,unit,len,dist,dot,pose,world,units,lens,distanceToLine,boxCorners,spriteCorners,rad} from './geometry.js';
+import {add,sub,mul,unit,len,dist,dot,pose,world,rotation,units,lens,distanceToLine,boxCorners,spriteCorners,rad} from './geometry.js';
 import {bounds} from './staging.js';
 
 const colors=['#ff747c','#74df8f','#62a6ff'];
@@ -6,6 +6,38 @@ const select='#65f1d4';
 const edge='#0e1419c9';
 const square=(p,r)=>[[p[0]-r,p[1]-r],[p[0]+r,p[1]-r],[p[0]+r,p[1]+r],[p[0]-r,p[1]+r]];
 const circle=(fn,n=64)=>Array.from({length:n},(_,i)=>fn(Math.cos(i*2*Math.PI/n),Math.sin(i*2*Math.PI/n)));
+
+// Physics bodies are roots. Their offsets are in world axes and their
+// dimensions are independent of visual scale in both physics backends.
+export function colliderGeometry(entity,preview){
+  const row=Array.isArray(preview)?preview.find(e=>e.id===entity.id):preview;
+  const e=row?.id===entity.id?{...entity,...row}:entity,b=e.body2d||e.body3d;
+  const origin=add(e.position,e.body2d?[...b.offset,0]:b.offset);
+  const axes=rotation(e.body2d?[0,0,e.rotation[2]]:e.rotation);
+  const point=p=>world({origin,axes},p);
+  const s=mul(b.size,.5),r=s[0];
+  if(e.body2d){
+    const ring=b.shape==='circle'?circle((x,y)=>point([x*r,y*r,0])):
+      [[-1,-1],[1,-1],[1,1],[-1,1]].map(([x,y])=>point([x*r,y*s[1],0]));
+    return {loops:[ring]};
+  }
+  if(b.shape==='sphere'){
+    return {loops:[0,1,2].map(i=>
+      circle((x,y)=>point(add(mul(units[i],x*r),mul(units[(i+1)%3],y*r)))))};
+  }
+  if(b.shape==='capsule'){
+    const half=s[1]-r;
+    const rim=y=>circle((x,z)=>point([x*r,y,z*r]));
+    const arc=(axis,sign)=>Array.from({length:33},(_,i)=>{
+      const a=i*Math.PI/32;
+      const p=mul(axis,r*sign*Math.cos(a));
+      p[1]=sign*(half+r*Math.sin(a));
+      return point(p);
+    });
+    return {loops:[rim(half),rim(-half),...[units[0],units[2]].map(axis=>[...arc(axis,1),...arc(axis,-1)])]};
+  }
+  return {box:boxCorners([mul(s,-1),s]).map(point)};
+}
 
 export class Guides {
   constructor(scene){
@@ -92,19 +124,14 @@ export class Guides {
     for(const [k,e] of Object.entries(entities)){
       const b=e.body2d||e.body3d;
       if(!b||hidden.has(k))continue;
-      const tr=pose(entities,k,this.scene.preview);
-      const color=b.sensor?'#ffd880ec':'#8ff455ef',s=mul(b.size,.5);
-      const point=p=>world(tr,add([...b.offset,0].slice(0,3),[...p,0].slice(0,3)));
-      if(e.body2d){
-        const points=b.shape==='circle'?circle((x,y)=>point([x*s[0],y*s[0]])):
-          [[-1,-1],[1,-1],[1,1],[-1,1]].map(v=>point(v.map((x,i)=>x*s[i])));
-        this.path(points.map(this.lens.project),color,1.4,true,color.slice(0,7)+'12');
-      }else if(b.shape==='sphere'){
-        for(const i of [0,1,2]){
-          const points=circle((x,y)=>point(add(mul(units[i],x*s[0]),mul(units[(i+1)%3],y*s[0]))));
-          this.path(points.map(this.lens.project),color,1.2,true);
-        }
-      }else this.box(boxCorners([mul(s,-1),s]).map(point),color,1.2);
+      const color=b.sensor?'#ffd880ec':'#8ff455ef';
+      const {loops,box}=colliderGeometry(e,this.scene.preview);
+      if(box)this.box(box,color,1.2);
+      else for(const points of loops){
+        const projected=points.map(this.lens.project);
+        if(projected.some(p=>!p))points.forEach((p,i)=>this.line(p,points[(i+1)%points.length],color,1.2));
+        else this.path(projected,color,1.3,true,e.body2d?color.slice(0,7)+'12':'');
+      }
     }
   }
   lights(entities,hidden,active){

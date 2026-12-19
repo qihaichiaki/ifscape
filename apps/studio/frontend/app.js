@@ -9,6 +9,7 @@ import {sample,timings,clearTiming} from './timing.js';
 import {resolveBindings,validateBindings,formatKey,editAction,flightHint} from './shortcuts.js';
 import {showShortcutPanel} from './shortcut-panel.js';
 import {showLighting} from './lighting.js';
+import {showMaterials} from './materials.js';
 
 const labels={hand:'平移',move:'移动',rotate:'旋转',scale:'缩放'};
 const settingsNames={data:'长期数据根目录',feedback:'反馈原件与提案',saves:'Windows 存档',studio:'工作台个人设置',build:'构建产物',cache:'工具缓存',temp:'临时文件',reports:'开发报告',reviews:'独立验收',dist:'发行归档',games:'新建游戏'};
@@ -63,7 +64,7 @@ class Workbench{
       $('.revision').textContent='r'+s.revision;
       this.panels.refresh(prev);
       this.player.observer.guides.draw();
-      this.lighting?.guard();
+      this.trial?.guard();
       return;
     }
     if(!prev)this.preview.configure(s.preview);
@@ -205,7 +206,7 @@ class Workbench{
     if(player.last)this.showTime(player.current());
   }
   frame(r,force){
-    this.lighting?.guard();
+    this.trial?.guard();
     this.fresh=true;
     if(!r.entities)return;
     if(this.review.active)r={...r,playing:this.review.playing};
@@ -376,6 +377,7 @@ class Workbench{
     else if(action==='arrange')this.player.observer.arrange(key);
     else if(action==='solo'||action==='soloExit')this.player.observer.solo();
     else if(action==='lighting')await showLighting(this);
+    else if(action==='materials')await showMaterials(this);
     else if(action==='only')this.select(s.selection);
     else if(action==='view')this.op('view',{mode:key});
     else if(action==='space')this.op('view',{space:s.view.space==='local'?'world':'local'});
@@ -491,6 +493,7 @@ class Workbench{
       <span>查找与隔离</span><span>Ctrl + F 搜索对象或资源。↑ ↓ 浏览，Enter 聚焦，Ctrl + Enter 选中所有匹配的三维场景对象。检查器可隔离所选，场景视口按 Esc 退出。</span>
       <span>布景</span><span>检查器中可按主对象对齐，或点「贴放」后点击另一个模型的表面。按 Esc 取消。</span>
       <span>镜头与光照</span><span>在暂停的游戏上试光、对比和构图。选中场景灯光还可调整该灯。应用到草稿后可一次撤销。</span>
+      <span>试调材质</span><span>点击物体后在检查器打开材质，Alt 单击可在预览中选取材质。播放画面下方的动态预览可检查摆动和纹理流动。</span>
       <span>${show('focus')} / ${show('grid')} / ${show('projection')}</span><span>聚焦 / 网格 / 正交与透视</span>
       <span>F5 / F6</span><span>运行 / 暂停</span><span>F7 / F8</span><span>前进一帧 / 标记当前帧</span><span>Shift + F5</span><span>停止</span><span>Shift + 空格</span><span>最大化视口</span>
       <span>Ctrl + Z / Y</span><span>撤销 / 重做</span><span>Ctrl + S</span><span>检查差异并保存</span><span>面板</span><span>拖动标签停靠，右键拆到独立窗口</span></div>

@@ -113,9 +113,12 @@ export class Scene{
     return this.app.op('view',{camera});
   }
   focus(){
-    const id=this.app.state.selection,entities=this.player.last.entities,e=entities[id],cam=this.camera();
-    if(!e)return this.setCamera({});
-    const ids=this.app.state.selectedIds;
+    const s=this.app.state;
+    return this.setCamera(this.framedCamera(s.selection,this.camera(),s.selectedIds)||{});
+  }
+  framedCamera(id,cam,ids){
+    const entities=this.player.last.entities,e=entities[id];
+    if(!e)return;
     const group=ids.length>1?bounds(this,entities,ids):null;
     const tr=pose(entities,id),p=group?.center||this.anchor(e,tr),box=this.box(e);
     let next;
@@ -141,7 +144,7 @@ export class Scene{
       distance=Math.max(cam.near*2,distance);
       next={...cam,target:p,height:2*half,eye:sub(p,mul(front,distance)),far:Math.max(cam.far,(distance+far)*1.05)};
     }
-    this.setCamera(next);
+    return next;
   }
   projection(){
     const cam=this.camera();

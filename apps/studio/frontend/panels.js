@@ -1,7 +1,8 @@
 import {$,$$,esc,icon,btn,titles,ptr,num,clock,fileUrl} from './ui.js';
 import {bounds,roots} from './staging.js';
 import {Hierarchy} from './hierarchy.js';
-const kinds={glb:'cube',gltf:'cube',png:'image',wav:'audio',cpp:'code',hpp:'code',h:'code',lua:'code',json:'file'};
+import {references} from './material-values.js';
+const kinds={glb:'cube',gltf:'cube',png:'image',jpg:'image',jpeg:'image',wav:'audio',cpp:'code',hpp:'code',h:'code',lua:'code',json:'file'};
 export const propNames={position:'位置',rotation:'旋转',scale:'缩放',visible:'可见',speed:'速度',strideCm:'步长 (cm)',ringCm:'鸣钟距离 (cm)'};
 export class Panels{
   assetFilter='';assetType='all';logRows=[];hiddenGroups=new Set();
@@ -90,6 +91,13 @@ export class Panels{
   isolate(s){
     return btn('solo','layers','仅在场景视口查看所选对象及其子树，保留已隐藏项',s.view.solo.length?'退出隔离':'隔离');
   }
+  materialLink(e){
+    if(!e.mesh)return '';
+    const hit=this.app.player.observer.hit;
+    const slot=hit?.id===e.id?hit.surface?.material:'';
+    return '<div class="material-link">'+btn('materials','cube','编辑本实例的材质设置',
+      '试调材质'+(slot?' · '+slot:''),'stage-link')+'</div>';
+  }
   inspector(){
     const panel=this.roots.get('inspector'),s=this.app.state,doc=s.document,game=doc.files['game.json'];
     const id=s.selection,e=doc.values.entities[id],src=doc.source.entities[id];
@@ -101,8 +109,9 @@ export class Panels{
     let html=`<div class="object-head"><span class="object-icon">${icon(e?.mesh?'cube':e?.sprite?'image':'scene',20)}</span><div class="clip"><strong class="clip" title="${esc(title)}">${esc(title)}</strong><small class="clip">${objectKind} · ${esc(id||game.scene)}</small></div>${e?.prefab?'<span class="tag push" title="预制体">'+esc(e.prefab)+'</span>':''}</div>`;
     if(e&&s.selectedIds.length>1){
       html=`<div class="object-head"><span class="object-icon">${icon('layers',20)}</span><div class="clip"><strong>已选 ${s.selectedIds.length} 个对象</strong><small class="clip">主对象　${esc(id)}</small></div></div>`;
-      html+=this.arrangement(s,group);
+      html+=this.materialLink(e)+this.arrangement(s,group);
     }else if(e){
+      html+=this.materialLink(e);
       const global=s.view.space==='world';
       const values=global?doc.world[id]:e,original=global?doc.originalWorld[id]:src;
       const fields=['position','rotation','scale'].map(k=>this.field('/entities/'+ptr(id)+'/'+k,propNames[k],values[k],original[k],k==='rotation'?' °':'',s.view.space)).join('')+this.field('/entities/'+ptr(id)+'/visible','可见',e.visible,src.visible);
@@ -185,14 +194,16 @@ export class Panels{
     const items=s.assets.filter(f=>(this.assetType==='all'||kinds[f.type]===this.assetType)&&f.path.toLowerCase().includes(this.assetFilter.toLowerCase()));
     $('.assetnav',root).innerHTML=Object.entries(groups).filter(([k])=>k==='all'||s.assets.some(f=>kinds[f.type]===k)).map(([k,[label,ic]])=>btn('filter:'+k,ic,label,label,this.assetType===k?'selected':'')).join('');
     $('#assetFolder',root).textContent=groups[this.assetType][0]+'  ('+items.length+')';
-    $('.assetgrid',root).innerHTML=items.map(f=>`<button class="asset" data-action="asset:${esc(f.path)}" title="${esc(f.path)} · ${(f.bytes/1024).toFixed(1)} KB"><span class="thumb ${kinds[f.type]}">${f.type==='png'?`<img loading="lazy" alt="" src="${esc(fileUrl(f.path))}">`:icon(kinds[f.type],32)}</span><span class="clip">${esc(f.path.split('/').at(-1))}</span></button>`).join('')||'<div class="empty">没有匹配资源</div>';
+    $('.assetgrid',root).innerHTML=items.map(f=>`<button class="asset" data-action="asset:${esc(f.path)}" title="${esc(f.path)} · ${(f.bytes/1024).toFixed(1)} KB"><span class="thumb ${kinds[f.type]}">${kinds[f.type]==='image'?`<img loading="lazy" alt="" src="${esc(fileUrl(f.path))}">`:icon(kinds[f.type],32)}</span><span class="clip">${esc(f.path.split('/').at(-1))}</span></button>`).join('')||'<div class="empty">没有匹配资源</div>';
   }
   preview(path){
     const file=this.app.state.assets.find(f=>f.path===path);
     const kind=kinds[file.type];
     let html=kind==='image'?`<img class="large-preview" src="${esc(fileUrl(path))}" alt="">`:kind==='audio'?`<audio controls src="${esc(fileUrl(path))}"></audio>`:icon(kind,42);
-    const uses=Object.values(this.app.state.document.values.entities).filter(e=>e.sprite?.texture===path||e.mesh?.model===path||e.mesh?.texture===path);
+    const uses=Object.values(this.app.state.document.values.entities).filter(e=>references(e).includes(path));
     html+=`<p class="wrap">${esc(path)}</p><span class="muted">${(file.bytes/1024).toFixed(1)} KB</span>`;
+    if(file.materials?.length)html+='<h3>模型材质</h3><p class="wrap">'+
+      file.materials.map(v=>esc(v.name||'未命名')+(v.ifscape?' · 内置效果':'')).join('　')+'</p>';
     if(uses.length)html+='<h3>场景中的引用 · '+uses.length+'</h3>'+
       btn('assetSearch:'+path,'search','在层级中查找引用','查找全部实例','stage-link')+
       uses.slice(0,20).map(e=>btn('jump:'+e.id,'focus',e.id,e.id)).join('');

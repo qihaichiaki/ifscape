@@ -491,6 +491,7 @@ export class Review{
       <div class="bar">${act('jump:'+i,m.kind==='point'?'focus':m.kind,'定位并匹配视角',`${i+1}. ${names[m.kind]} · ${m.tick} 步`)}
       <small class="muted push">${view.origin==='game'?'游戏':'观察'}</small>${this.meta?'':act('remove:'+i,'close','移除标注')}</div>
       <div class="annotation-target"><strong class="clip">${esc(t.id||'未命中')}</strong>　${selection[t.by]}${layer}</div>
+      ${!region&&surface?.material&&m.hit.id===t.id?`<small class="muted wrap">材质 · ${esc(surface.material)}　${esc(surface.usedModel?.split('/').at(-1))}</small>`:''}
       ${coords?`<small class="muted wrap">${esc(coords)}</small>`:''}
       ${choices.length?`<select aria-label="框内可见对象" data-candidate="${i}" ${this.meta?'disabled':''}><option value="">${m.regions?.length?'按相交区域推荐':'按可见覆盖排序'}</option>${choices.map(row=>`<option value="${esc(row.id)}" ${row.id===m.choice?'selected':''}>${esc(row.id)}　${row.area!==undefined?'区域 '+num(row.area)+' px²':row.pixels+' px'}</option>`).join('')}</select>`:''}
       </div>`;

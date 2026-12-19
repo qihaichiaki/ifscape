@@ -100,7 +100,7 @@ class Handler(BaseHTTPRequestHandler):
                 file = session.binary / name
             elif path.startswith("resource/"):
                 name = path[9:]
-                if not any(x["path"] == name and x["type"] in ("wav", "png") for x in session.files):
+                if not any(x["path"] == name and x["type"] in ("wav", "png", "jpg", "jpeg") for x in session.files):
                     return self.send_error(404)
                 if name.lower().endswith(".wav"):
                     return self.clip(session,name)

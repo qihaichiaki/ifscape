@@ -6,6 +6,7 @@ from dataclasses import dataclass
 import hashlib
 from typing import Any
 
+from toolchain.assets.materials import problems as material_problems
 from toolchain.build.identity import fingerprint
 from toolchain.workspace.locations import linked
 from toolchain.projects.project import Project, Problem, parse_object
@@ -41,6 +42,7 @@ ENVIRONMENT = {
     "saturation": 1,
     "ambientOcclusion": 0.55,
     "occlusionRadius": 0.65,
+    "samples": 1,
     "fxaa": True,
     "clouds": 0,
     "cloudScale": 1,
@@ -52,6 +54,7 @@ ENVIRONMENT = {
     "shafts": 0,
     "haze": 0,
     "sunSize": 1,
+    "wind": [1, 0],
 }
 OCEAN = {
     "deep": "#0d526b",
@@ -90,6 +93,19 @@ def valid_value(value, original):
     if isinstance(original, list):
         return vector(value, len(original)) and all(abs(x) <= 1e9 for x in value)
     return isinstance(original, str) and isinstance(value, str) and len(value) <= 4096 and "\0" not in value
+
+
+def material_slot(fields):
+    return len(fields) == 5 and fields[0] == "entities" and fields[2:4] == ["mesh", "materials"]
+
+
+def check_value(path, value, original):
+    if material_slot(split(path)):
+        if value is not None:
+            for field, reason in material_problems(value):
+                raise Problem("invalid_edit", reason, path=path, field=field)
+    else:
+        require(valid_value(value, original), "请检查数据类型和长度。", path=path)
 
 
 @dataclass
@@ -163,7 +179,7 @@ class Document:
         fields = split(path)
         category = fields[0]
         scene = docs[self.scene]
-        if category == "entities" and len(fields) in (3, 4):
+        if category == "entities" and len(fields) in (3, 4, 5):
             key, name = fields[1], fields[-1]
             require(key in self.indices, "该对象由运行时生成，无法写回场景。", "generated_entity", id=key)
             obj = scene["entities"][self.indices[key]]
@@ -175,6 +191,19 @@ class Document:
                 require(isinstance(active, dict), "只能调整已有的灯光。", path=path)
                 dest = obj.setdefault("light", {}) if write else obj.get("light", {})
                 return dest, name, active.get(name, LIGHT[name]), self.scene
+            if material_slot(fields):
+                mesh = merge(prefab, obj).get("mesh")
+                require(isinstance(mesh, dict) and name and "\0" not in name, "请选择模型与材质名。", path=path)
+                dest = None
+                if write:
+                    local = obj.setdefault("mesh", {})
+                    if local.setdefault("materials", {}) is None:
+                        # A null instance dictionary masks every slot. Keep
+                        # the masks for names outside this edit.
+                        inherited = prefab.get("mesh", {}).get("materials", {})
+                        local["materials"] = {k: None for k in inherited}
+                    dest = local["materials"]
+                return dest, name, mesh.get("materials", {}).get(name), self.scene
         if category == "config" and len(fields) >= 2:
             obj = docs["game.json"].get("config", {})
             for name in fields[1:-1]:
@@ -196,13 +225,43 @@ class Document:
             return obj, fields[1], obj[fields[1]], self.scene
         raise Problem("read_only", "脚本状态、动态对象和生成资源只读。请修改来源。", path=path)
 
+    def material(self, scene, fields, slots, value):
+        """Keep inherited settings inherited. Null masks only apply to prefab instances."""
+        obj = scene["entities"][self.indices[fields[1]]]
+        name = fields[-1]
+        prefab = scene.get("prefabs", {}).get(obj.get("prefab"), {})
+        inherited = prefab.get("mesh", {}).get("materials", {}).get(name)
+        if value is None:
+            if inherited is None:
+                slots.pop(name, None)
+            else:
+                slots[name] = None
+        elif inherited is None:
+            slots[name] = deepcopy(value)
+        else:
+            original = slots.get(name) or {}
+            delta = {k: deepcopy(v) for k, v in value.items() if v != inherited.get(k) or v == original.get(k)}
+            delta.update({k: None for k in inherited if k not in value})
+            if delta:
+                slots[name] = delta
+            else:
+                slots.pop(name, None)
+        if not slots:
+            obj["mesh"].pop("materials")
+            if not obj["mesh"]:
+                obj.pop("mesh")
+
     def materialize(self, overrides):
         docs = deepcopy(self.first)
         for path, value in {**self.persisted, **overrides}.items():
             if value == self.target(path, self.first)[2]:
                 continue
             obj, key, original, _ = self.target(path, docs, write=True)
-            require(valid_value(value, original), "字段类型或范围无效。", path=path)
+            check_value(path, value, original)
+            fields = split(path)
+            if material_slot(fields):
+                self.material(docs[self.scene], fields, obj, value)
+                continue
             if key == "scale" and path.startswith("/entities/"):
                 require(all(abs(v) >= 1e-6 for v in value), "缩放不能为零。", path=path)
             obj[key] = deepcopy(value)
@@ -227,8 +286,9 @@ class Document:
             if change.get("restore") is True:
                 after.pop(path, None)
                 continue
-            require("value" in change and valid_value(change["value"], old), "请检查数据类型和长度。", path=path)
+            require("value" in change, "缺少新值。", path=path)
             value = change["value"]
+            check_value(path, value, old)
             space = change.get("space", args.get("space", "local"))
             require(space in ("world", "local"), "坐标系无效。")
             if space == "world":

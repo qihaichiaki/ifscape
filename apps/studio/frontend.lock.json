@@ -4,5 +4,5 @@
   "target": "ES2022",
   "runtime": {},
   "tests": { "playwright": "1.58.0" },
-  "entries": ["index.html", "mark.svg", "app.css", "app.js", "ui.js", "player.js", "docks.js", "panels.js", "hierarchy.js", "scene.js", "guides.js", "geometry.js", "staging.js", "stage.css", "lighting.js", "review.js", "timeline.js", "annotations.js", "sound.js", "audio-diff.js", "comparison.js", "measure.js", "timing.js", "shortcuts.js", "shortcut-panel.js", "shortcut-panel.css", "preview.js", "preview.css"]
+  "entries": ["index.html", "mark.svg", "app.css", "app.js", "ui.js", "player.js", "docks.js", "panels.js", "hierarchy.js", "scene.js", "guides.js", "geometry.js", "staging.js", "stage.css", "trial.js", "lighting.js", "material-values.js", "materials.js", "materials.css", "review.js", "timeline.js", "annotations.js", "sound.js", "audio-diff.js", "comparison.js", "measure.js", "timing.js", "shortcuts.js", "shortcut-panel.js", "shortcut-panel.css", "preview.js", "preview.css"]
 }

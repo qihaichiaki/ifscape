@@ -38,7 +38,11 @@ dialog:has(.lighting-desk){
 dialog:has(.lighting-desk) .dialog-body{padding:0;flex:1;display:flex}
 dialog:has(.lighting-desk) .dialog-actions{flex:none;background:var(--panel2)}
 .lighting-desk{display:grid;grid-template-columns:minmax(0,1fr) clamp(304px,23%,365px);width:100%;min-height:0}
-.lighting-stage{min-width:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto;container-type:inline-size}
+.lighting-stage{min-width:0;display:grid;grid-template-rows:auto minmax(0,1fr) auto auto;container-type:inline-size}
+.trial-motion{display:flex;align-items:center;background:var(--panel2);gap:8px;padding:4px 10px;color:var(--muted)}
+.trial-motion input{flex:1}
+.trial-motion button{color:var(--mint);width:25px;height:25px}
+.trial-motion .mono{min-width:61px;text-align:right}
 .lighting-toolbar,.lighting-info,.lighting-tabs,.lighting-write,.lighting-lamp,#lightFov{
   display:flex;align-items:center;gap:7px
 }
@@ -100,6 +104,7 @@ dialog:has(.lighting-desk) .dialog-actions{flex:none;background:var(--panel2)}
 .lighting-row button:disabled{visibility:hidden}
 .lighting-row input{width:100%;height:24px}
 .lighting-row input[type=checkbox]{grid-column:2/4;margin:0}
+.lighting-row select{grid-column:2/4;width:100%}
 .lighting-row input[type=color]{padding:0 2px;cursor:pointer}
 .lighting-row code{font-size:12px;text-align:center;color:#ccd3dc}
 #lightRevert{background:#31363e;height:29px;border-color:#424a55;margin:8px 12px 10px;color:#c7d0d9}

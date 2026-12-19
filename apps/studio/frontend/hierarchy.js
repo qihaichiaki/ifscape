@@ -1,6 +1,7 @@
 // Search and selection stay local to the displayed hierarchy. Runtime
 // instances are a separate read-only collection, never extra scene rows.
 import {$,$$,icon,btn,esc,ptr} from './ui.js';
+import {references} from './material-values.js';
 
 const scopes=[['all','全部'],['mesh','模型'],['light','灯光'],['live','动态']];
 const label=e=>e.properties?.name||e.id;
@@ -16,7 +17,7 @@ export class Hierarchy{
     this.root=root;
     root.innerHTML=`<div class="filter">
       <label>${icon('search',14)}<input id="find" type="search" placeholder="搜索对象" aria-label="搜索场景对象"
-        title="按名称、ID、预制体和资源路径搜索。方向键浏览，Enter 定位。" autocomplete="off"></label>
+        title="按名称、ID、预制体、材质名和资源路径搜索。方向键浏览，Enter 定位。" autocomplete="off"></label>
       ${btn('lightIcons','sun','显示或隐藏未选中的灯光图标','','lamp-toggle')}
       ${btn('unfold','layers','展开所有层级')}
     </div>
@@ -56,6 +57,7 @@ export class Hierarchy{
     let build=!prev||prev.copy!==s.copy;
     if(build){
       this.scope='all';this.search.value='';this.collapsed.clear();
+      this.slots=new Map(s.assets.filter(a=>a.materials?.length).map(a=>[a.path,a.materials.map(m=>m.name).join(' ')]));
       this.search.placeholder=three?'对象或模型 · Ctrl+F':'搜索对象';
       $('.tree-scopes',this.root).hidden=!three;
       $('.lamp-toggle',this.root).hidden=!three;
@@ -119,7 +121,9 @@ export class Hierarchy{
   matches(e,terms=this.terms()){
     if(!e)return false;
     if(this.scope==='mesh'&&!e.mesh||this.scope==='light'&&!e.light)return false;
-    const name=[label(e),e.id,e.prefab,file(e)].join(' ').toLowerCase();
+    if(!terms.length)return true;
+    const name=[label(e),e.id,e.prefab,...references(e),...Object.keys(e.mesh?.materials||{}),
+      this.slots.get(e.mesh?.model),this.slots.get(e.mesh?.lodModel)].join(' ').toLowerCase();
     return terms.every(k=>name.includes(k));
   }
   terms(){

@@ -10,6 +10,16 @@ namespace {
 void expect(bool ok,const std::string& error) {
     if (!ok) throw std::runtime_error(error);
 }
+void decodeName(char* text) {
+    // cgltf owns a mutable copy of the JSON token, including escapes.
+    // Resolve them once here so a material, bone or clip has exactly the
+    // same name as in scene JSON, including UTF-16 surrogate pairs.
+    if (!text || !std::strchr(text, '\\'))
+        return;
+    const auto name = Json::parse(std::string("\"") + text + "\"").get<std::string>();
+    expect(name.size() <= std::strlen(text) && name.find('\0') == std::string::npos, "invalid glTF name");
+    std::memcpy(text, name.c_str(), name.size() + 1);
+}
 } // namespace
 std::string normalized(const std::string& file) {
     const auto path=pathFromUtf8(file).lexically_normal().generic_u8string();
@@ -38,6 +48,12 @@ Document openDocument(Assets& assets,const std::string& name) {
     auto result=cgltf_parse(&options,bytes.data(),bytes.size(),&raw);
     expect(result==cgltf_result_success,"parse failed (cgltf "+std::to_string(result)+")");
     Document data(raw,cgltf_free);
+    for (size_t i = 0; i < raw->materials_count; ++i)
+        decodeName(raw->materials[i].name);
+    for (size_t i = 0; i < raw->nodes_count; ++i)
+        decodeName(raw->nodes[i].name);
+    for (size_t i = 0; i < raw->animations_count; ++i)
+        decodeName(raw->animations[i].name);
     result=cgltf_load_buffers(&options,raw,name.c_str());
     expect(result==cgltf_result_success,"cannot load buffers (cgltf "+std::to_string(result)+")");
     for (size_t i=0;i<raw->buffers_count;++i) expect(raw->buffers[i].data!=nullptr,"empty buffer");
