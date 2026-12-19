@@ -1,5 +1,6 @@
 #include "gl.hpp"
 #include <glm/gtc/type_ptr.hpp>
+#include <algorithm>
 #include <stdexcept>
 
 namespace ifscape::render {
@@ -92,6 +93,18 @@ Program::Program(Assets& assets,const std::string& vertex,const std::string& fra
     link(vertex,fragment);
 }
 #ifdef IFSCAPE_DEV
+Vec4 PickPalette::MeshKey::encode(Surface surface) const {
+    // RGB still measures whole entities across all primitives. Alpha is a
+    // per-mesh index into this pick's visible (LOD file, material) pairs.
+    // The names live in the scene and model cache until readback finishes.
+    const auto found = std::find(surfaces.begin(), surfaces.end(), surface);
+    const auto index = size_t(found - surfaces.begin());
+    if (index >= 254)
+        return Vec4(id, 0);
+    if (found == surfaces.end())
+        surfaces.push_back(surface);
+    return Vec4(id, float(index + 1) / 255.f);
+}
 Program::Program(const Program& base,PickShader kind) {
     // Use the real vertex shaders, including the animation palette. IDs are
     // opaque even for translucent geometry, so overlapping IDs never blend.
@@ -113,13 +126,13 @@ Program::Program(const Program& base,PickShader kind) {
         uniform vec4 factor;
         uniform float alphaCutoff;
         uniform bool blendMode;
-        uniform vec3 entityId;
+        uniform vec4 entityId;
         layout(location=0) out vec4 frag;
         layout(location=1) out vec4 surface;
         void main() {
             float alpha=texture(albedoMap,uv).a*factor.a*vertex.a;
             if (alpha<alphaCutoff || (blendMode && alpha<1.0/255.0)) discard;
-            frag=vec4(entityId,1.0);
+            frag=entityId;
             // WebGL cannot read a depth texture using glReadPixels. Write the
             // depth of this very fragment, including skinning and alpha tests.
             uint d=uint(round(gl_FragCoord.z*16777215.0));

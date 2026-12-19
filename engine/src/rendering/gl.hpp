@@ -61,7 +61,14 @@ private:
 #ifdef IFSCAPE_DEV
 // The same entity can have several primitives and a sprite.
 struct PickPalette {
-    std::map<const Mesh*,Vec3> meshes;
+    struct MeshKey {
+        using Surface = std::pair<std::string_view, std::string_view>;
+        Vec3 id;
+        mutable std::vector<Surface> surfaces;
+        explicit MeshKey(Vec3 rgb) : id(rgb) {}
+        Vec4 encode(Surface surface) const;
+    };
+    std::map<const Mesh*, MeshKey> meshes;
     std::map<const Sprite*,Vec3> sprites;
 };
 #endif

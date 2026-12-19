@@ -199,6 +199,15 @@ Pick pickVisible(const Context& c,Viewport v,Vec2 point,Stage* stage,Canvas& can
                 }
                 result.id=*names[selected];
                 result.surface=locate(c,result.id,v,px,py,depth);
+                if (const auto& object = c.world.get(result.id); depth[3] && object.mesh && !result.surface.is_null()) {
+                    const auto slot = target.pixels[(size_t(py - y) * w + px - x) * 4 + 3];
+                    const auto& keys = ids.meshes.at(&*object.mesh).surfaces;
+                    if (slot && slot <= keys.size()) {
+                        const auto& [file, name] = keys[slot - 1];
+                        result.surface["usedModel"] = file;
+                        result.surface["material"] = name;
+                    }
+                }
             }
         }
         if (area) {

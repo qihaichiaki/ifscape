@@ -206,7 +206,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         (item.base?*item.base:textures_.white()).bind(0);
 #ifdef IFSCAPE_DEV
         if (picking) {
-            program.set("entityId",ids->meshes.at(&m));
+            program.set("entityId", ids->meshes.at(&m).encode({*item.modelFile, mat.name}));
             program.set("blendMode",int(item.transparent));
         } else
 #endif
