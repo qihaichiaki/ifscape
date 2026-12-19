@@ -139,6 +139,28 @@ def verify_regions(mark, view, snapshot, design):
                     "Screen region does not intersect the marked rectangle.", "anchor_mismatch", tick=mark["tick"])
 
 
+def validate_surface(surface):
+    from toolchain.inspection.feedback import _numbers, _relative
+
+    require(isinstance(surface, dict) and surface.get("kind") in ("mesh", "sprite"), "Unknown surface type.")
+    mesh = surface["kind"] == "mesh"
+    resource = surface.get("model" if mesh else "texture")
+    # Solid sprites have an explicit empty texture. Replay still checks it against the entity.
+    require(
+        (_relative(resource) or not mesh and resource == "")
+        and _numbers(surface.get("sample"), 2)
+        and all(_numbers(surface.get(k), 3 if mesh else 2) for k in ("world", "local"))
+        and (
+            mesh
+            and _numbers([surface.get("depth")], 1)
+            and 0 <= surface["depth"] <= 1
+            or not mesh
+            and type(surface.get("layer")) is int
+        ),
+        "Invalid surface point.",
+    )
+
+
 def validate(data, *, exact=False):
     from toolchain.inspection.feedback import _image, _numbers, _relative
     if "interval" not in data:
@@ -199,13 +221,7 @@ def validate(data, *, exact=False):
                 require(surface is None and _region_order(hit["region"]),
                         "A screen region has no sampled world surface.")
             if surface is not None:
-                require(isinstance(surface, dict) and surface.get("kind") in ("mesh", "sprite"),
-                        "Unknown surface type.")
-                mesh = surface["kind"] == "mesh"
-                require(_relative(surface.get("model" if mesh else "texture")) and _numbers(surface.get("sample"), 2)
-                        and all(_numbers(surface.get(k), 3 if mesh else 2) for k in ("world", "local"))
-                        and (mesh and _numbers([surface.get("depth")], 1) and 0 <= surface["depth"] <= 1
-                             or not mesh and type(surface.get("layer")) is int), "Invalid surface point.")
+                validate_surface(surface)
         if m["kind"] == "rect":
             require(not hit and (m.get("choice") is None or m["choice"] in [row["id"] for row in candidates+regions]),
                     "The chosen candidate is not visible.")

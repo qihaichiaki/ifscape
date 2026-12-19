@@ -6,6 +6,27 @@ from toolchain.projects.project import Problem
 
 
 class IntervalTests(unittest.TestCase):
+    def test_solid_sprite_surface_still_binds_to_exact_object_and_layer(self):
+        point = [80, 45]
+        surface = {"kind": "sprite", "texture": "", "layer": -1, "world": point, "local": [0, 0], "sample": point}
+        mark = {"tick": 2, "to": point, "hit": {"surface": surface, "id": "box"}}
+        view = {"hidden": [], "camera2d": {"center": point, "zoom": 1}}
+        sprite = {"layer": -1, "texture": ""}
+
+        def check(body):
+            iv.verify_surface(mark, view, {"box": {"visible": True, "sprite": body}}, [160, 90])
+
+        iv.validate_surface(surface)
+        check(sprite)
+        for bad in (dict(sprite, texture="a.png"), dict(sprite, layer=1)):
+            with self.subTest(bad=bad), self.assertRaises(Problem):
+                check(bad)
+        for value in (None, "../private", "C:/game", "/settings", False):
+            with self.subTest(texture=value), self.assertRaises(Problem):
+                iv.validate_surface(dict(surface, texture=value))
+        with self.assertRaises(Problem):
+            iv.validate_surface(dict(surface, kind="mesh", model="", depth=0, world=[0, 0, 0], local=[0, 0, 0]))
+
     def test_screen_regions_preserve_screen_coordinates_and_draw_order(self):
         design = [320,180]
         region = {"layer":3, "order":1, "bounds":[64,10,20,40]}
