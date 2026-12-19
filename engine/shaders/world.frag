@@ -71,7 +71,10 @@ vec3 shade(vec3 base,vec3 n,vec3 v) {
     vec3 r=reflect(-v,n);
     vec3 env=mix(ground*.48,atmosphere,smoothstep(-.55,.65,r.y));
     env=mix(env,fogColor,.48*exp(-abs(r.y)*4.5));
-    vec3 f=fresnel(f0,max(0.0,dot(n,v)));
+    // At grazing angles a broad distribution still samples the whole
+    // hemisphere. A perfect mirror's unit grazing term washes out rough cloth.
+    float grazing=1.0-clamp(dot(n,v),0.0,1.0);
+    vec3 f=mix(f0,max(vec3(1.0-rough),f0),grazing*grazing*grazing*grazing*grazing);
     vec3 indirect=ambient*diffuse*(1.0-f*.75)+env*f*(1.0-.67*rough);
     float ao=mix(1.0,texture(occlusionMap,uv).r,maps.y);
     return direct+indirect*ao;
@@ -85,6 +88,7 @@ void main() {
     vec3 n=mappedNormal(normalize(normalWS));
     if (!gl_FrontFacing) n=-n;
     vec3 v=normalize(eye-world);
+    if (transmission>0.0 && dot(n,v)<0.0) n=-n;
     vec3 color=unlit?base:shade(base,n,v);
     color+=(emissive+objectColor*glow)*linearColor(texture(emissiveMap,uv).rgb);
     frag=vec4(aerial(world,v,min(color,vec3(128))),blendMode?alpha:1.0);
