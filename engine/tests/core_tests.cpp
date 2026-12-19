@@ -153,6 +153,21 @@ return {
     check(Script::liveCount()==0 && Script::liveBytes()==0,"script teardown");
 }
 void motionTests() {
+    Ocean sea;
+    sea.height=2.f; sea.waveHeight=.85f; sea.waveScale=.8f; sea.speed=.72f;
+    const Vec2 xz{2.1f,-3.76f};
+    for (float radius:{0.f,.25f,1.4f,5.f}) {
+        const auto value=sea.sample(xz,7,radius);
+        const auto height=[&](Vec2 p,double t){return sea.sample(p,t,radius).height;};
+        constexpr float h=.002f;
+        auto normal=glm::normalize(Vec3(height(xz-Vec2(h,0),7)-height(xz+Vec2(h,0),7),2*h,
+                                        height(xz-Vec2(0,h),7)-height(xz+Vec2(0,h),7)));
+        check(glm::length(normal-value.normal)<.001f,"ocean normal matches height gradient");
+        const float velocity=(height(xz,7+h)-height(xz,7-h))/(2*h);
+        check(std::abs(velocity-value.verticalSpeed)<.001f,"vertical wave speed matches animation");
+    }
+    check(sea.sample(xz,9,100).height==sea.height,"large footprints converge to sea level");
+    rejects([&]{sea.sample(xz,0,-1);},"invalid ocean query");
     const auto line=Path3D::fromJson({{0,1,1},{0,1,-2},{0,1,-3},{0,1,-80}});
     check(std::abs(line.length()-81)<1.e-6 && std::abs(line.knot(2)-4)<1.e-6,"arc length of uneven knots");
     check(glm::length(line.at(34).point({2,3,4})-Vec3(2,4,-29))<1.e-5f,"local offsets and inversion");
@@ -282,7 +297,10 @@ return {
     assert(c.sequence3D("light", {{at=0,environment={exposure=0}}, {at=1,environment={exposure=2}}})==1)
     c.sample3D("light",0.5)
     assert(c.environment().exposure==1)
-    assert(c.ocean({height=1.25}).height==1.25 and c.ocean(false)==nil)
+    assert(c.ocean({height=1.25,waveHeight=0}).height==1.25)
+    local water=c.waterAt(30,-15,2)
+    assert(water.height==1.25 and water.normal[2]==1 and water.verticalSpeed==0)
+    assert(c.ocean(false)==nil and c.waterAt(0,0)==nil)
     assert(c.light3D("actor",{intensity=52,color="#bbddff"}).intensity==52)
     assert(c.material3D("actor","cloth")==nil)
     c.material3D("actor","cloth",{color="#eeddcc",pin=true,sway=0.25,scroll={0,-0.5}})

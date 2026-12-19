@@ -710,6 +710,11 @@ struct Script::Impl {
             return nullable(script3d::light(c.world.get(str(1)),patch));
         }
         if (op=="socket") return result(script3d::socket(c.socket(str(1),str(2))));
+        if (op=="waterAt") {
+            if (!c.world.ocean) return nullable(nullptr);
+            const auto s=c.world.ocean->sample({scalar(1),scalar(2)},c.worldTime,scalar(3,0));
+            return result({{"height",s.height},{"verticalSpeed",s.verticalSpeed},{"normal",vector(s.normal)}});
+        }
         if (op=="cameraRay") return result(script3d::ray(c,{scalar(1),scalar(2)}));
         if (op=="raycast") return nullable(script3d::raycast(c,xyz(json(1),false),xyz(json(2),false),
                                                             scalar(3),str(4,"")));
@@ -870,7 +875,7 @@ struct Script::Impl {
                               "actions", "move2D", "platformer", "clip", "follow2D", "sprite",
                               "camera3D", "environment", "ocean", "light3D", "material3D", "cameraRay", "raycast",
                               "path3D", "along3D", "nearest3D", "look3D", "animate", "socket",
-                              "sequence3D", "sample3D",
+                              "sequence3D", "sample3D", "waterAt",
                               "trail", "emit", "freeze",
                               "region", "glow", "light2D", "music", "stopMusic", "spatial", "loop", "stopLoop",
                               "volume", "spatialLoop", "log", "warn"}) {

@@ -1,4 +1,5 @@
 #include "components.hpp"
+#include "swell.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <algorithm>
@@ -210,6 +211,24 @@ Mat4 Camera3D::matrix(float aspect) const {
     const Mat4 projection = ortho ? glm::ortho(-h*aspect,h*aspect,-h,h,nearPlane,farPlane)
                                   : glm::perspective(glm::radians(fov),aspect,nearPlane,farPlane);
     return projection * glm::lookAt(eye,target,up);
+}
+WaterSample Ocean::sample(Vec2 xz,double worldTime,float radius) const {
+    require(std::isfinite(worldTime) && finiteVector(xz) && std::isfinite(radius) && radius>=0 &&
+            waveScale>0,"invalid wave query");
+    WaterSample water;
+    water.height=height;
+    Vec2 slope(0);
+    for (const auto& [wave,rate]:scene::spectrum(*this,worldTime)) {
+        const auto k=Vec2(wave);
+        const auto phase=glm::dot(k,xz)+wave.z;
+        const float amplitude=wave.w*std::exp(-.5f*glm::dot(k,k)*radius*radius);
+        water.height+=amplitude*std::sin(phase);
+        const float derivative=amplitude*std::cos(phase);
+        water.verticalSpeed+=derivative*rate;
+        slope+=derivative*k;
+    }
+    water.normal=glm::normalize(Vec3(-slope.x,1,-slope.y));
+    return water;
 }
 void Mesh::play(std::string clip, bool repeat, float rate) {
     if (animation != clip) time = 0;

@@ -1,4 +1,5 @@
 #include "sea.hpp"
+#include "scene/swell.hpp"
 #include <cmath>
 
 namespace ifscape::render {
@@ -41,6 +42,9 @@ int Sea::draw(const Context& c,const Mat4& vp,const Pipeline& pipeline,const Sha
     shader_.set("haze",env.haze);
     shader_.set("sky",radiance(Vec3(env.sky)));
     shader_.set("tide",Vec4(ocean.height,ocean.waveHeight,ocean.waveScale,float(c.worldTime)*ocean.speed));
+    const auto waves=scene::spectrum(ocean,c.worldTime);
+    constexpr const char* keys[]={"waves[0]","waves[1]","waves[2]","waves[3]"};
+    for (size_t i=0;i<waves.size();++i) shader_.set(keys[i],waves[i].field);
     shader_.set("noiseVolume",7);
     shader_.set("weather",Vec3(env.clouds,env.cloudScale,float(c.worldTime)*env.cloudSpeed));
     shader_.set("deep",radiance(Vec3(ocean.deep)));

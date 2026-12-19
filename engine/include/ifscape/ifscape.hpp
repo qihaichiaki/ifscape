@@ -135,10 +135,17 @@ struct Environment {
     float moon = 0, nebula = 0, aurora = 0;
     Vec2 wind{1,0}; // horizontal gusts, world X/Z
 };
+struct WaterSample {
+    float height=0, verticalSpeed=0;
+    Vec3 normal{0,1,0};
+};
 struct Ocean {
     Color deep = hex("#0d526b"), shallow = hex("#22bfb9"), foam = hex("#dff9ff");
     float height = 0, waveHeight = .24f, waveScale = 1, speed = 1;
     float clarity = 5, foamWidth = 1.4f, reflection = 1;
+    // Camera-independent mean surface over a Gaussian footprint in world metres.
+    // Radius zero follows the displaced vertices in the near field.
+    WaterSample sample(Vec2 xz, double worldTime, float radius=0) const;
 };
 
 class World {
