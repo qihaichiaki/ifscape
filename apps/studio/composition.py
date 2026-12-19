@@ -18,6 +18,10 @@ SHAPES = {
     "@spot": ("聚光灯", {"light": {"color": "#ffebca", "intensity": 36, "cone": 28}, "rotation": [-55, 0, 0]}),
 }
 UNIT_BOX = [[-0.5] * 3, [0.5] * 3]
+ZONES = {
+    "@blocker": ("阻挡盒", {"size": [2, 2, 0.25]}, "#72d6b780"),
+    "@sensor": ("触发区", {"size": [2, 1.8, 2], "sensor": True}, "#ffbd6380"),
+}
 
 
 def visual(entity):
@@ -48,6 +52,12 @@ def catalog(scene, files):
 
     for key, (label, row) in SHAPES.items():
         add(key, label, "light" if "light" in row else "shape", row)
+    for key, (label, body, color) in ZONES.items():
+        add(key, label, "collider", {"body3d": body})
+        # The temporary volume is visible during placement only. Its size is
+        # stored on the body, never as an entity scale or an in-game mesh.
+        book[key]["box"] = UNIT_BOX
+        book[key]["visual"] = {"scale": body["size"], "mesh": {"model": "@cube", "color": color, "castShadow": False}}
     for name, item in scene.get("prefabs", {}).items():
         if not name or not ("mesh" in item or "light" in item or "probe" in item):
             continue
@@ -115,7 +125,7 @@ def placements(items, book, used):
     additions = []
     for item in items:
         require(
-            isinstance(item, dict) and set(item) <= {"source", "id", "position", "rotation", "scale", "parent"},
+            isinstance(item, dict) and set(item) <= {"source", "id", "position", "rotation", "scale", "parent", "size"},
             "放置参数无效。",
         )
         source = item.get("source")
@@ -124,6 +134,12 @@ def placements(items, book, used):
         stem = entry["label"] if entry["kind"] == "prefab" else PurePosixPath(source.lstrip("@")).stem
         key = new_id(used, stem, item.get("id"))
         row = {"id": key, **entry["row"]}
+        if entry["kind"] == "collider":
+            require(not item.get("parent") and "scale" not in item, "独立碰撞体不能有父级，请用 size 指定米数。")
+            if "size" in item:
+                row["body3d"] = {**row["body3d"], "size": vector(item["size"], "size")}
+        else:
+            require("size" not in item, "仅独立碰撞体可指定物理尺寸。")
         if "parent" in item:
             require(isinstance(item["parent"], str), "请指定父对象 ID。")
             row["parent"] = item["parent"]

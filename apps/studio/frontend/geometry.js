@@ -44,6 +44,21 @@ export function pose(entities,key,preview){
 }
 export const world=(pose,p)=>add(pose.origin,combine(pose.axes,p));
 export const midpoint=(a,b)=>mul(add(a,b),.5);
+
+// A Body3D is a root, in metres. Its two offsets and dimensions never
+// inherit visual scale. The local component follows the body's orientation.
+export function bodyFrame(e,tr){
+  const b=e.body3d,axes=tr?.orientation||rotation(e.rotation);
+  const base=add(tr?.origin||e.position,b.offset||[0,0,0]);
+  return {origin:b.localOffset?add(base,combine(axes,b.localOffset)):base,axes};
+}
+export function bodyExtent(b,axes){
+  const size=b.size||[1,1,1],r=size[0]/2;
+  if(b.shape==='sphere')return [r,r,r];
+  if(b.shape==='capsule')return axes[1].map(n=>r+Math.abs(n)*(size[1]/2-r));
+  return transpose(axes).map(row=>dot(row.map(Math.abs),size)/2);
+}
+
 export function cameraBasis(camera){
   const front=unit(sub(camera.target,camera.eye));
   const right=unit(cross(front,camera.up));

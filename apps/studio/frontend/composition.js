@@ -3,6 +3,7 @@
 import {$,$$,btn,esc,num,errorLabel} from './ui.js';
 import {boxCorners,navigateCamera} from './geometry.js';
 import {bounds} from './staging.js';
+import {Guides} from './guides.js';
 
 function errorText(error){
   const info=error.info;
@@ -70,7 +71,7 @@ function array(app,s){
       ${['X','Y','Z'].map((axis,i)=>field('步进 '+axis,'array'+axis,i?0:spacing(0),'step="any"')).join('')}
     </div>
     <p id="arrayResult" aria-live="polite"></p>
-    <p class="hint">每份保留子层级、预制体、自定义属性和碰撞。自动更新复制组内的父对象 ID，其他引用请自行核对。预览只显示模型与灯光。</p>`,
+    <p class="hint">每份保留子层级、预制体、自定义属性和碰撞。自动更新复制组内的父对象 ID，其他引用请自行核对。线框显示副本的碰撞体。</p>`,
     btn('dismiss','','取消','取消')+btn('applyArray','plus','添加到场景草稿','添加到草稿','primary','disabled'));
   const modal=$('#modal'),canvas=$('#arrayView'),count=$('#arrayCount'),fields=$$('#modal .catalog-params input').slice(1);
   const apply=$('#modal [data-action="applyArray"]'),message=$('#arrayResult'),changeView=$('#arrayCamera');
@@ -84,10 +85,10 @@ function array(app,s){
   function paint(reset=false){
     if(!valid())return stale();
     if(!plan)return;
+    const entries=Object.fromEntries(plan.visuals.map(row=>[row.id,{...row,body3d:plan.bodies?.[row.id]}]));
     if(reset){
       camera=scene.camera();
       if(full){
-        const entries=Object.fromEntries(plan.visuals.map(row=>[row.id,row]));
         const box=bounds(scene,{...doc,...entries},[...ids,...Object.keys(entries)]);
         camera=scene.fitCamera(camera,box.center,boxCorners([box.lo,box.hi]));
       }
@@ -96,6 +97,11 @@ function array(app,s){
       const result=player.api.control({op:'observe',camera3d:camera,hidden:scene.hidden(),additions:plan.visuals});
       if(!result.ok)throw Error(result.errors?.join(' ')||'无法预览阵列。');
       canvas.getContext('2d',{alpha:false}).drawImage(player.canvas,0,0);
+      if(Object.keys(plan.bodies||{}).length){
+        const guides=new Guides(scene,canvas);
+        guides.viewpoint(camera,width/(canvas.clientWidth||width));
+        guides.colliders(entries,new Set(),[],null);
+      }
       const step=args.copy.step.map(num);
       message.className='';
       message.textContent='将新增 '+plan.additions.length+' 个对象　·　每份步进 [ '+step.join(', ')+' ]'+

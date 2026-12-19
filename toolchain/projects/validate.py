@@ -220,8 +220,13 @@ class Check:
                 self.issue(where + "/shape", "expected " + ", ".join(shapes))
             if vector(body.get("size"), size) and any(n <= 0 for n in body["size"]):
                 self.issue(where + "/size", "body size must be positive")
-            if (size == 3 and body.get("shape") == "capsule" and vector(body.get("size"), 3)
-                    and body["size"][1] <= body["size"][0]):
+            dimensions = body.get("size", [1, 1, 1])
+            if (
+                size == 3
+                and body.get("shape") == "capsule"
+                and vector(dimensions, 3)
+                and dimensions[1] <= dimensions[0]
+            ):
                 self.issue(where + "/size", "capsule height must exceed its diameter")
             if size == 3:
                 self.fields(where, body, vectors={"localOffset": 3})

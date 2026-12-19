@@ -1,7 +1,7 @@
 import {$,btn,esc,clamp,num} from './ui.js';
 import {mapPoint} from './player.js';
 import {add,sub,unit,units,dot,len,mul,dist,pose,world,midpoint,boxCorners,rad,deg,navigateCamera,cameraBasis,
-        lens,round} from './geometry.js';
+        lens,round,bodyFrame} from './geometry.js';
 import {roots,bounds,moveBy,align,turn,stretch,edits,slide,planeMove,ringAngle} from './staging.js';
 import {Guides} from './guides.js';
 import {Placement} from './placement.js';
@@ -46,6 +46,7 @@ export class Scene{
   }
   anchor(e,tr){
     const box=this.box(e);
+    if(!box&&e.body3d&&!e.mesh)return bodyFrame(e,tr).origin;
     return box?world(tr,midpoint(...box)):e.mesh&&this.hit?.id===e.id&&this.hit.surface?.local?
       world(tr,this.hit.surface.local):tr.origin;
   }
@@ -106,6 +107,37 @@ export class Scene{
     if(!result.ok)throw Error(result.errors?.join(' ')||'拾取失败。');
     return result.pick;
   }
+  selectAt(point){
+    const hit=this.guides.lampAt(point);
+    if(hit)return hit;
+    if(this.app.state.view.colliders){
+      const body=this.guides.colliderAt(point,this.player.last.entities,new Set(this.hidden()));
+      if(body)return body;
+    }
+    return this.pick(point);
+  }
+  collisionView(point){
+    if(this.app.state.dimension!=='3d'||this.drag||this.placement.active)
+      throw Error('请在三维场景中完成当前拖动，再查询碰撞层。');
+    const player=this.player,{width,height}=this.canvas,canvas=document.createElement('canvas');
+    canvas.width=width;canvas.height=height;
+    const g=new Guides(this,canvas),hidden=new Set(this.hidden()),{entities,scene,frame,generation}=player.last;
+    g.viewpoint(this.camera());
+    const source={ticks:player.ticks,scene,frame,generation,camera3d:g.camera};
+    if(point!==undefined){
+      if(!Array.isArray(point)||point.length!==2||!point.every(Number.isFinite)||!inside(point,this.canvas))
+        throw Error('需要画面内的设计像素坐标。');
+      return {...source,...(g.colliderAt(point,entities,hidden)||{id:'',reason:'no_collider_edge'})};
+    }
+    this.render(true);
+    g.ctx.drawImage(player.scene,0,0);
+    g.colliders(entities,hidden,this.app.state.selectedIds,null);
+    const active=new Set(this.app.state.selectedIds);
+    const centers=g.bodyCenters.filter(({p,id})=>inside(p,canvas)&&!entities[id].mesh);
+    const markers=centers.sort((a,b)=>Number(active.has(b.id))-Number(active.has(a.id))).slice(0,32)
+      .map(({id,p})=>({id,point:p.map(Math.floor)}));
+    return {...source,markerCount:centers.length,markers,png:canvas.toDataURL('image/png')};
+  }
   update(camera){
     this.draft=camera;
     this.render();
@@ -130,7 +162,7 @@ export class Scene{
   framedCamera(id,cam,ids){
     const entities=this.player.last.entities,e=entities[id];
     if(!e)return;
-    const group=ids.length>1?bounds(this,entities,ids):null;
+    const group=ids.length>1||e.body3d&&!e.mesh?bounds(this,entities,ids):null;
     const tr=pose(entities,id),p=group?.center||this.anchor(e,tr),box=this.box(e);
     let next;
     if(cam.center){
@@ -240,7 +272,7 @@ export class Scene{
     const {width,height}=this.canvas;
     const [x,y]=d.start,[a,b]=[clamp(d.p[0],0,width),clamp(d.p[1],0,height)];
     if(!d.changed||Math.abs(x-a)<2||Math.abs(y-b)<2){
-      const hit=this.guides.lampAt(d.start)||this.pick(d.start);
+      const hit=this.selectAt(d.start);
       if(hit.id&&(!d.subtract||this.app.state.selectedIds.includes(hit.id)))this.app.select(hit.id,true);
       return;
     }
@@ -252,6 +284,7 @@ export class Scene{
     // intersected geometry. Both require visible pixels, or a visible light icon.
     const candidates=new Set(hit.coverage.map(c=>c.id));
     for(const lamp of this.guides.lamps)if(contains(lamp.p))candidates.add(lamp.id);
+    if(s.view.colliders)for(const body of this.guides.bodyCenters)if(contains(body.p))candidates.add(body.id);
     const entities=this.player.last.entities;
     for(const id of candidates){
       if(!Object.hasOwn(objects,id)||!Object.hasOwn(entities,id))continue;
@@ -364,7 +397,7 @@ export class Scene{
       const guides=this.guides;
       handle=guides.hit(p);
       if(!handle){
-        const hit=guides.lampAt(p)||this.pick(p);
+        const hit=this.selectAt(p);
         if(this.app.scenes.foreign||!hit.id||!s.selectedIds.includes(hit.id)||!guides.pivot||!s.document.values.entities[hit.id]||this.app.review.active){
           this.hit=hit;this.app.select(hit.id);
           if(this.draft)this.finishView();

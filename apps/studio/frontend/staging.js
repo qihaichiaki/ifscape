@@ -2,7 +2,7 @@
 // A child of another selected instance already inherits that transform.
 import {ptr} from './ui.js';
 import {add,sub,mul,unit,dot,cross,len,pose,world,boxCorners,midpoint,round,
-        inverseVec,rotate,angles,mm,transpose} from './geometry.js';
+        inverseVec,rotate,angles,mm,transpose,bodyFrame,bodyExtent} from './geometry.js';
 
 export function roots(doc,ids){
   const all=new Set(ids);
@@ -28,6 +28,9 @@ export function bounds(scene,entities,ids,preview=null){
       include(add(tr.origin,extent));include(sub(tr.origin,extent));
     }else if(box){
       for(const p of boxCorners(box))include(world(tr,p));
+    }else if(e.body3d){
+      const body=bodyFrame(e,tr),extent=bodyExtent(e.body3d,body.axes);
+      include(add(body.origin,extent));include(sub(body.origin,extent));
     }else{include(tr.origin);approximate=true;}
   }
   return lo?{lo,hi,center:midpoint(lo,hi),size:sub(hi,lo),approximate}:null;

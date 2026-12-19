@@ -12,7 +12,7 @@ from toolchain.workspace import locations
 from toolchain.build.identity import identify, fingerprint, verify_build
 from toolchain.projects.project import Project, Problem, VERSION, build, parse_object, read_object, projects
 from .document import CAMERAS, Document, require, valid_value
-from . import writeback, records, comparison, composition, lighting, resources, sequences
+from . import writeback, records, comparison, composition, lighting, resources, sequences, collision
 from .scenes import SceneLibrary
 from toolchain.projects.validate import Check
 from toolchain.inspection.replay import validate_replay
@@ -30,6 +30,7 @@ READS = {
     "describe",
     "materials",
     "lighting",
+    "colliders",
     "resources.scan",
     "sequence.read",
     "catalog",
@@ -514,7 +515,11 @@ class Session:
                 return self.library.list()
             if op == "source":
                 return self.library.source(a)
-            if op in AUTHORING or op in ("document", "catalog", "lighting", "diff"):
+            if (
+                op in AUTHORING
+                or op in ("document", "catalog", "lighting", "diff")
+                or (op == "colliders" and a.get("scope", "draft") == "draft")
+            ):
                 requested = a.get("scene", self.doc.scene)
                 if not self.args and requested != self.doc.scene:
                     require(op in READS or data.get("base") == self.revision, "请刷新后再操作。", "stale_revision")
@@ -543,12 +548,19 @@ class Session:
                 return composition.listing(self, a)
             if op == "lighting":
                 return lighting.listing(self, a)
+            if op == "colliders":
+                return collision.listing(self, a)
             if op == "plan":
                 plan = composition.plan(self, a)
                 candidate = self.doc.materialize(self.doc.composed(plan["additions"], plan["removals"]))
                 if actor == "ui" and plan["additions"]:
                     objects = self.doc.fields(candidate)["entities"]
                     plan["visuals"] = [composition.visual(objects[row["id"]]) for row in plan["additions"]]
+                    plan["bodies"] = {
+                        row["id"]: objects[row["id"]]["body3d"]
+                        for row in plan["additions"]
+                        if "body3d" in objects[row["id"]]
+                    }
                 return plan
             if op == "materials":
                 key = a.get("id", self.selection)

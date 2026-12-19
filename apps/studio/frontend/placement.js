@@ -88,7 +88,7 @@ export class Placement{
     const change={source:entry.source,position};
     if(!a.repeated.length&&a.id)change.id=a.id;
     if(heading)change.rotation=ghost.rotation;
-    if(ratio!==1)change.scale=ghost.scale;
+    if(ratio!==1)change[entry.kind==='collider'?'size':'scale']=ghost.scale;
     return {ghost,change,target,box,site};
   }
   origin(){
@@ -170,6 +170,11 @@ export class Placement{
     const result=await app.op('compose',{add,label:('放置 '+entry.label+' × '+add.length).slice(0,240)},revision);
     if(result&&!app.player.failure){
       app.docks.show('inspector');
+      if(entry.kind==='collider'){
+        if(!result.view.colliders)await app.op('view',{colliders:true},result.revision);
+        app.toast('已放置 '+add.length+' 个'+entry.label+' · 在检查器调整形状与尺寸。');
+        return;
+      }
       app.toast(add.length===1?'已放置 '+result.created[0]:'已放置 '+add.length+' 项，可整体撤销。');
     }
   }

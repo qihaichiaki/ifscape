@@ -62,7 +62,17 @@ REPLAYS = {
 
 # Source archives can be used before installing the independent Studio component.
 STUDIO = (ROOT / "apps/studio").is_dir()
-STUDIO_SCENES = ("staging", "materials", "atelier", "rooms", "illumination", "refresh", "motion", "sequence")
+STUDIO_SCENES = (
+    "staging",
+    "materials",
+    "atelier",
+    "rooms",
+    "illumination",
+    "refresh",
+    "motion",
+    "sequence",
+    "collision",
+)
 STUDIO_CHECKS = {
     "studio",
     *STUDIO_SCENES,
@@ -282,13 +292,15 @@ AREAS = {
     "apps/studio/frontend/panels.js": "locations",
     "apps/studio/frontend/lighting.js": "illumination staging sequence",
     "apps/studio/frontend/mirror.js": "illumination",
-    "apps/studio/frontend/trial.js": "staging illumination materials motion sequence",
+    "apps/studio/frontend/trial.js": "staging illumination materials motion sequence collision",
+    "apps/studio/frontend/collision": "collision",
+    "apps/studio/frontend/guides.js": "collision staging",
     "apps/studio/frontend/sequence": "sequence",
     "apps/studio/frontend/motion": "motion",
     "apps/studio/frontend/resources.js": "refresh sequence",
     "apps/studio/frontend/player.js": "refresh rooms",
     "apps/studio/frontend/material": "materials",
-    "apps/studio/frontend/scene": "staging rooms",
+    "apps/studio/frontend/scene": "staging rooms collision",
     "apps/studio/frontend/catalog.js": "atelier illumination motion",
     "apps/studio/frontend/placement.js": "atelier",
     "apps/studio/scenes.py": "rooms",
@@ -296,8 +308,9 @@ AREAS = {
     "apps/studio/resources.py": "refresh sequence",
     "apps/studio/sequences.py": "sequence",
     "apps/studio/service.py": "refresh",
-    "apps/studio/session.py": "refresh rooms sequence",
-    "apps/studio/composition.py": "atelier",
+    "apps/studio/session.py": "refresh rooms sequence collision",
+    "apps/studio/composition.py": "atelier collision",
+    "apps/studio/collision.py": "collision",
     "engine/src/playtest/observe.cpp": "staging materials atelier illumination motion sequence",
     "engine/src/playtest/sequence.hpp": "sequence",
     "engine/src/scene/sequence3d.cpp": "sequence",

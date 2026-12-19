@@ -44,7 +44,7 @@ def register(command):
             p.add_argument("--full", action="store_true")
         if action == "capture":
             p.add_argument("--out", type=Path, required=True)
-            p.add_argument("--view", choices=("scene", "game", "proposal"), default="scene")
+            p.add_argument("--view", choices=("scene", "game", "proposal", "collision"), default="scene")
         if action in ("state", "op", "project"):
             p.add_argument("--select", action="append", metavar="POINTER")
         if action in ("op", "project"):
@@ -149,12 +149,16 @@ def dispatch(args, emit):
         target = session_record(registry / (args.session + ".json"))
         result = send(target, operation(args, target), 1200 if args.action == "op" else 25)
         if args.action == "capture":
-            raw = base64.b64decode(result.pop("result")["png"].split(",", 1)[1], validate=True)
+            capture = result.pop("result")
+            raw = base64.b64decode(capture["png"].split(",", 1)[1], validate=True)
             width, height = png_size(raw)
             if args.out.exists() or args.out.suffix.lower() != ".png":
                 raise Problem("bad_output", "Use a new PNG file.")
             install_bytes(args.out.resolve(), raw)
             result.update(file=str(args.out.resolve()), width=width, height=height)
+            if args.view == "collision":
+                result["source"] = {k: capture.get(k) for k in ("scene", "frame", "generation", "ticks", "camera3d")}
+                result.update(markers=capture["markers"], markerCount=capture["markerCount"])
     if getattr(args, "select", None):
         return {"v": 1, "selected": {p: lookup(result, p) for p in args.select}}
     return {"v": 1, **result}

@@ -3,7 +3,7 @@
 import {$,$$,icon,btn,esc,ptr} from './ui.js';
 import {references} from './material-values.js';
 
-const scopes=[['all','全部'],['mesh','模型'],['light','灯光'],['live','动态']];
+const scopes=[['all','全部'],['mesh','模型'],['light','灯光'],['body3d','碰撞'],['live','动态']];
 const label=e=>e.properties?.name||e.id;
 const file=e=>e.mesh?.model||e.sprite?.texture||'';
 const source=id=>'/entities/'+ptr(id)+'/';
@@ -19,6 +19,7 @@ export class Hierarchy{
       <label>${icon('search',14)}<input id="find" type="search" placeholder="搜索对象" aria-label="搜索场景对象"
         title="按名称、ID、预制体、材质名和资源路径搜索。方向键浏览，Enter 定位。" autocomplete="off"></label>
       ${btn('lightIcons','sun','显示或隐藏未选中的灯光与探针图标','','lamp-toggle')}
+      ${btn('colliderLayer','collision','显示或隐藏碰撞层 · 选取线框或中心点','','body-toggle')}
       ${btn('unfold','layers','展开所有层级')}
     </div>
     <div class="tree-scopes" hidden>${scopes.map(([key,text])=>
@@ -31,6 +32,10 @@ export class Hierarchy{
     this.search.onkeydown=e=>this.key(e);
     for(const button of $$('[data-scope]',root))button.onclick=()=>{
       this.scope=button.dataset.scope;
+      if(this.scope==='body3d'){
+        const {mode,colliders}=this.app.state.view;
+        if(!colliders||mode==='game')this.app.op('view',{colliders:true,mode:mode==='game'?'scene':mode});
+      }
       this.render();this.list.scrollTop=0;
     };
     this.resize=new ResizeObserver(()=>this.reveal());
@@ -64,15 +69,20 @@ export class Hierarchy{
       $('.tree-scopes',this.root).hidden=!three;
       $('[data-scope="live"]',this.root).hidden=remote;
       $('.lamp-toggle',this.root).hidden=!three;
+      $('.body-toggle',this.root).hidden=!three;
       this.list.setAttribute('aria-multiselectable',String(three));
     }else if(prev.content!==s.content){
       const old=prev.document.values.entities,keys=Object.keys(all);
-      build=!!this.search.value||keys.length!==Object.keys(old).length||keys.some(key=>!Object.hasOwn(old,key));
+      build=!!this.search.value||keys.length!==Object.keys(old).length||
+        keys.some(key=>!Object.hasOwn(old,key)||!!all[key].body3d!==!!old[key].body3d);
       if(build)for(const key of this.collapsed)if(!Object.hasOwn(all,key))this.collapsed.delete(key);
     }
     const lamp=$('.lamp-toggle',this.root);
     lamp.classList.toggle('on',s.view.lightIcons);
     lamp.setAttribute('aria-pressed',s.view.lightIcons);
+    const body=$('.body-toggle',this.root);
+    body.classList.toggle('on',s.view.colliders);
+    body.setAttribute('aria-pressed',s.view.colliders);
     if(selected&&id){
       for(let key=all[id]?.parent;key;key=all[key]?.parent){
         if(this.collapsed.delete(key))build=true;
@@ -130,8 +140,10 @@ export class Hierarchy{
   matches(e,terms=this.terms()){
     if(!e)return false;
     if(this.scope==='mesh'&&!e.mesh||this.scope==='light'&&!e.light&&!e.probe)return false;
+    if(this.scope==='body3d'&&!e.body3d)return false;
     if(!terms.length)return true;
     const name=[label(e),e.id,e.prefab,e.probe?'探针 probe':'',e.light?'灯光 light':'',...references(e),...Object.keys(e.mesh?.materials||{}),
+      ...(e.body3d?[e.body3d.sensor?'触发区 sensor':'阻挡 solid',e.body3d.shape||'box',e.body3d.type||'static']:[]),
       this.slots.get(e.mesh?.model),this.slots.get(e.mesh?.lodModel)].join(' ').toLowerCase();
     return terms.every(k=>name.includes(k));
   }
@@ -163,7 +175,7 @@ export class Hierarchy{
     const row=(e,indent)=>{
       if(!include.has(e.id))return '';
       const children=groups.get(e.id)||[],open=filtering||!this.collapsed.has(e.id);
-      const type=e.mesh&&live?'cube':e.probe?'probe':e.light?'sun':e.prefab?'prefab':e.mesh?'cube':e.sprite?'image':'axis';
+      const type=e.body3d&&!e.mesh?'collision':e.mesh&&live?'cube':e.probe?'probe':e.light?'sun':e.prefab?'prefab':e.mesh?'cube':e.sprite?'image':'axis';
       const id=esc(e.id),name=esc(label(e)),on=selected.has(e.id),dim=hidden.has(e.id);
       const title=[label(e),label(e)!==e.id?e.id:'',file(e),remote?s.scene+' · 现场只读':live?'动态对象 · 只读':''].filter(Boolean).join(' · ');
       if(matches.has(e.id))this.results.push(e.id);

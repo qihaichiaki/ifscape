@@ -104,12 +104,20 @@ export class Panels{
   isolate(s){
     return btn('solo','layers','仅在场景视口查看所选对象及其子树，保留已隐藏项',s.view.solo.length?'退出隔离':'隔离');
   }
-  materialLink(e){
-    if(!e.mesh)return '';
+  componentLinks(e){
+    const s=this.app.state,b=e.body3d;
+    const names={box:'盒',sphere:'球',capsule:'胶囊'};
+    let body='';
+    if(s.dimension==='3d'&&!e.body2d){
+      const label=s.selectedIds.length>1?'批量调整碰撞':e.parent?'前往根对象调整碰撞':
+        b?(b.sensor?'触发区':'碰撞体')+' · '+(names[b.shape||'box']||b.shape):'添加碰撞体';
+      body='<div class="body-link">'+btn('collision','collision','编辑物理尺寸、触发和筛选',label,'stage-link')+'</div>';
+    }
+    if(!e.mesh)return body;
     const hit=this.app.player.observer.hit;
     const slot=hit?.id===e.id?hit.surface?.material:'';
     return '<div class="material-link">'+btn('materials','cube','编辑本实例的材质设置',
-      '试调材质'+(slot?' · '+slot:''),'stage-link')+this.motionLink(e)+'</div>';
+      '试调材质'+(slot?' · '+slot:''),'stage-link')+this.motionLink(e)+'</div>'+body;
   }
   motionLink(e){
     if(!e?.mesh?.model||e.mesh.model.startsWith('@'))return '';
@@ -121,7 +129,7 @@ export class Panels{
     const runtime=this.app.player?.last;
     const scene=doc.files[s.editorScene];
     const title=e?(e.properties?.name||id):id||scene.name;
-    const objectKind=e?(e.light?'灯光':e.probe?'探针':e.mesh?'网格':e.sprite?'精灵':'空对象'):id?'动态对象':'场景';
+    const objectKind=e?(e.light?'灯光':e.probe?'探针':e.mesh?'网格':e.sprite?'精灵':e.body3d?'碰撞体':'空对象'):id?'动态对象':'场景';
     const group=(title,ic,body)=>`<details class="property" open><summary>${icon('down',13)}${icon(ic,15)} ${title}</summary><div class="section">${body}</div></details>`;
     if(s.scene!==s.editorScene){
       panel.innerHTML=`<div class="object-head"><span class="object-icon">${icon('game',20)}</span>
@@ -140,13 +148,13 @@ export class Panels{
       ${icon('file',13)}<span>${esc(s.editorScene)}</span></button>`;
     if(e&&s.selectedIds.length>1){
       html=`<div class="object-head"><span class="object-icon">${icon('layers',20)}</span><div class="clip"><strong>已选 ${s.selectedIds.length} 个对象</strong><small class="clip">主对象　${esc(id)}</small></div></div>`;
-      html+=this.materialLink(e)+this.arrangement(s,group);
+      html+=this.componentLinks(e)+this.arrangement(s,group);
     }else if(e){
-      html+=this.materialLink(e);
+      html+=this.componentLinks(e);
       const global=s.view.space==='world';
       const values=global?doc.world[id]:e,original=global?doc.originalWorld[id]:src;
       const fields=['position','rotation','scale'].map(k=>this.field('/entities/'+ptr(id)+'/'+k,propNames[k],values[k],original[k],k==='rotation'?' °':'',s.view.space)).join('')+this.field('/entities/'+ptr(id)+'/visible','可见',e.visible,src.visible);
-      html+=group('变换','axis',fields+`<div class="hint">${global?'世界坐标':'局部坐标'} · Enter 预览 · Esc 取消</div><div id="driverHint" class="hint"></div>`);
+      html+=group('变换','axis',fields+`<div class="hint">${global?'世界坐标':'局部坐标'} · Enter 预览 · Esc 取消${e.body3d?'<br>缩放不改变碰撞体，请单独调整物理尺寸。':''}</div><div id="driverHint" class="hint"></div>`);
       if(e.light){
         const lamp=e.light;
         html+=group(lamp.cone?'聚光灯':'点光源','sun',
@@ -228,6 +236,14 @@ export class Panels{
     }
     if(fields){
       fields.innerHTML=e?`<span>世界位置</span><span>${e.worldPosition.map(num).join(' , ')}</span><span>可见</span><span>${e.visible?'是':'否'}</span>`:`<span>帧</span><span>${r.frame}</span><span>代次</span><span>${r.generation}</span>`;
+      if(e?.body3d){
+        const b=e.body3d;
+        const hits=(r.contacts||[]).filter(c=>c.a===e.id||c.b===e.id).map(c=>c.a===e.id?c.b:c.a);
+        const dims=b.shape==='sphere'?'Ø '+num(b.size[0]):b.shape==='capsule'?
+          'Ø '+num(b.size[0])+' × '+num(b.size[1]):b.size.map(num).join(' × ');
+        fields.innerHTML+=`<span>${b.sensor?'触发区':'碰撞体'}</span><code>${dims} m</code>`+
+          `<span>接触</span><code class="wrap">${esc(hits.slice(0,6).join(' · ')||'—')}${hits.length>6?' 等 '+hits.length+' 项':''}</code>`;
+      }
       const sub=$('#linkedState',inspector);
       sub.textContent=JSON.stringify((s.selection?r.state?.entities?.[s.selection]:Object.fromEntries(Object.entries(r.state||{}).filter(([,v])=>typeof v!=='object').slice(0,9)))||{},null,2);
       sub.hidden=sub.textContent==='{}';

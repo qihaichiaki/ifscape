@@ -7,7 +7,7 @@ import {visual,liftOf} from './placement.js';
 import {showLighting} from './lighting.js';
 import {showMotion} from './motion.js';
 
-const labels={shape:'基本体',light:'灯光',prefab:'预制体',model:'模型',probe:'光照图'};
+const labels={shape:'基本体',light:'灯光',prefab:'预制体',model:'模型',probe:'光照图',collider:'独立碰撞体'};
 const studioLight={
   sky:'#3f536a',horizon:'#5b6c80',ground:'#233146',sun:'#fff4df',ambient:'#bdd4f7',
   direction:[.64,.9,.58],intensity:2.4,bloom:.08,vignette:.08,shadows:false,ambientOcclusion:.25
@@ -206,7 +206,9 @@ export class Catalog{
       <div class="catalog-info"><code>${esc(identity)}</code><small>${esc(size)}</small></div>
       <div class="catalog-params"><label>对象 ID<input id="placeName" placeholder="自动分配" maxlength="128" autocomplete="off"></label>
       ${fields.map(([id,label,value,step])=>`<label>${label}<input type="number" id="${id}" value="${value}" step="${step}"></label>`).join('')}</div>
-      <p class="hint">点击场景放置，Shift 单击可连续布景。${probe?'新建 8 × 4 × 8 米局部探针，采集点在中心。':entry.kind==='prefab'?'将保留预制体引用。':''}</p>
+      <p class="hint">点击场景放置，Shift 单击可连续布景。${probe?'新建 8 × 4 × 8 米局部探针，采集点在中心。':
+        entry.kind==='collider'?'半透明盒仅供定位。游戏中不可见，放置后可在检查器调整碰撞。':
+        entry.kind==='prefab'?'将保留预制体引用。':''}</p>
       <div id="placeError" class="error"></div>${extra}`,
       (probe?btn('useEnvironment','sun','在镜头与光照中试用这张光照图','用作环境'):'')+
       (entry.kind==='model'?btn('assetMotion','timeline','在独立灯光中查看此模型动作','动作与挂点'):'')+

@@ -14,6 +14,7 @@ import {readSequence} from './sequence-data.js';
 import {showSequence} from './sequence.js';
 import {showMotion} from './motion.js';
 import {showMaterials} from './materials.js';
+import {showCollision} from './collision.js';
 import {compose} from './composition.js';
 import {Scenes} from './scenes.js';
 import {reviewResources,reloadResources} from './resources.js';
@@ -436,6 +437,9 @@ class Workbench{
     else if(action==='solo'||action==='soloExit')this.player.observer.solo();
     else if(action==='lighting')await showLighting(this,{tab:j>=0?key:''});
     else if(action==='materials')await showMaterials(this);
+    else if(action==='collision')await showCollision(this);
+    else if(action==='colliderLayer')await this.op('view',{colliders:!s.view.colliders,
+      mode:s.view.mode==='game'?'scene':s.view.mode});
     else if(action==='motion')await showMotion(this);
     else if(action==='sequence')await showSequence(this);
     else if(action==='only')this.select(s.selection);

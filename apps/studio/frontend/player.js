@@ -338,10 +338,19 @@ export class Player {
       }
       this.receive(reply,base);
     }else if(op==='pick'){
+      if(a.view==='collision'){
+        if(!a.point||a.rect)throw Error('碰撞层拾取需要单个像素点。');
+        this.ensureSnapshot();
+        return this.observer.collisionView(a.point);
+      }
       return this.observer.pick(a.point,a.rect,a.view);
     }else if(op==='replay'){
       this.replay(this.lastClip);
     }else if(op==='capture'){
+      if(a.view==='collision'){
+        this.ensureSnapshot();
+        return this.observer.collisionView();
+      }
       const source=a.view==='game'?this.game:this.scene;
       if(source===this.game)this.flush();
       if(source===this.scene&&this.app.state.view.mode==='game')this.observer.render(true);

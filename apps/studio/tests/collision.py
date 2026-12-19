@@ -1,0 +1,323 @@
+"""Fit a gate, place invisible triggers and check real contacts in a running WebGL game."""
+
+import argparse
+from pathlib import Path
+
+from browser import ROOT, browser, page_for, require, server, shot, write_json
+from editing import command, drag, inspect, point, press, save, same
+from fixtures import build_web
+from apps.studio.examples import copy_game
+from toolchain.projects.project import read_object
+
+SCRIPT = """
+return {
+    start = function(c) c.state = {} end,
+    update = function(c) end,
+    afterPhysics = function(c)
+        local door = c.sweep3D({center={-.2,1,3},radius=.1}, {0,0,-6}, {mask=2})
+        c.state.solid = door and door.id or "-"
+        c.state.distance = door and door.distance or -1
+        local zones = c.overlap3D({center={1.65,1,0},radius=.1},{mode="sensors",mask=4})
+        c.state.trigger = zones[1] and zones[1].id or "-"
+    end
+}
+"""
+
+
+def fixture(work):
+    from toolchain.assets import SurfaceMesh, BinaryScene
+
+    game = copy_game(ROOT / "templates/basic3d", work / "game")
+    (game.path / game.game["script"]).write_text(SCRIPT, encoding="utf-8")
+    model = "assets/beacon.glb"
+    mesh = SurfaceMesh("beacon")
+    mesh.box((0, 0.75, 0), (0.6, 1.5, 0.6), "5e7585")
+    mesh.box((0, 1.6, 0), (0.52, 0.2, 0.52), "ffca83")
+    (game.path / model).write_bytes(BinaryScene(mesh).bytes())
+    scene = read_object(game.path / game.game["scene"])
+    scene["camera3d"] = {"eye": [4.8, 3.8, 8.4], "target": [0, 1.2, 0], "fov": 41}
+    scene["environment"].update(sky="#567caa", horizon="#fdcead", shadows=True, shadowSoftness=0.4)
+    scene["prefabs"] = {"door": {"rotation": [0, 90, 0], "properties": {"note": "preserve"}}}
+    scene["entities"] = [
+        {
+            "id": "floor",
+            "position": [0, -0.15, 0],
+            "scale": [10, 0.3, 7],
+            "mesh": {"model": "@cube", "color": "#496176"},
+            "body3d": {"size": [10, 0.3, 7]},
+        },
+        {"id": "hinge", "prefab": "door", "position": [-1, 0, 0]},
+        {
+            "id": "panel",
+            "parent": "hinge",
+            "position": [0.01, 1, 0.8],
+            "scale": [0.38, 2, 1.6],
+            "mesh": {"model": "@cube", "color": "#995a34"},
+        },
+        {
+            "id": "inlay",
+            "parent": "hinge",
+            "position": [-0.19, 1, 0.8],
+            "scale": [0.02, 1.7, 1.3],
+            "mesh": {"model": "@cube", "color": "#e3b665", "metallic": 0.35},
+        },
+        {"id": "beacon", "position": [-2.4, 0, 0], "mesh": {"model": model}},
+        {"id": "second", "position": [-3.6, 0, 0], "mesh": {"model": model}, "scale": [1.5, 1.5, 1.5]},
+        {
+            "id": "beam",
+            "position": [-0.4, 2.25, -0.08],
+            "scale": [3, 0.35, 0.68],
+            "mesh": {"model": "@cube", "color": "#758797"},
+        },
+        {
+            "id": "zone",
+            "position": [1.65, 1, 0],
+            "body3d": {"size": [1.4, 2, 1.4], "sensor": True, "category": 4, "mask": 8},
+        },
+        {
+            "id": "weight",
+            "position": [1.65, 3.1, 0],
+            "scale": [0.6, 0.6, 0.6],
+            "mesh": {"model": "@sphere", "color": "#7de2bb", "roughness": 0.34},
+            "body3d": {"shape": "sphere", "size": [0.6, 0.6, 0.6], "type": "dynamic", "category": 8, "mask": 5},
+        },
+    ]
+    write_json(game.path / game.game["scene"], scene)
+    return game
+
+
+def exercise(page, run, game, reports):
+    source = game.path / game.game["scene"]
+    original = source.read_bytes()
+
+    def close():
+        press(page, "dismiss")
+        page.wait_for_selector("#modal", state="hidden")
+
+    def desk():
+        press(page, "collision")
+        page.wait_for_selector(".body-desk")
+        page.wait_for_function("document.querySelector('.lighting-notice').textContent.length > 0")
+
+    def accept():
+        page.locator("#lightApply").click()
+        page.wait_for_selector("#modal", state="hidden")
+        return inspect(run)
+
+    def field(name, axis=None):
+        key = f'[data-axis="{axis}"]' if axis is not None else ""
+        return page.locator(f'[data-field="{name}"]' + key)
+
+    def data(name):
+        return field(name).evaluate_all("nodes => nodes.map(e => e.valueAsNumber)")
+
+    def tab(name):
+        page.locator(f'[data-light-tab="{name}"]').click()
+
+    def bit(key, index):
+        page.locator(f'[data-bits="{key}"][data-bit="{index}"]').click()
+
+    draft = run.op("colliders", {"ids": ["hinge"], "fit": "box", "set": {"type": "kinematic", "category": 2}})
+    require(draft["items"][0]["fit"]["models"] == 2, draft)
+    command(page, run, "select", {"id": "panel"})
+    desk()
+    require(run.state()["selection"] == "hinge", "Child body did not resolve to a root")
+    require(data("size") == [0.4, 2, 1.6] and data("localOffset") == [0, 1, 0.8], data("size"))
+    page.locator("#bodySolo").click()
+    shot(page, reports / "fit.png")
+    page.locator("#bodySolo").click()
+    page.locator('[data-axis-view="side"]').click()
+    page.wait_for_timeout(180)
+    area = page.locator("#lightFrame").bounding_box()
+    cx, cy = area["x"] + area["width"] / 2, area["y"] + area["height"] / 2
+    metre = area["height"] / 2.54
+    drag(page, (cx, cy - metre), (cx, cy - metre * 0.5), modifier="Control")
+    require(data("size") == [0.4, 1.5, 1.6] and data("localOffset") == [0, 0.75, 0.8], "Opposite face moved")
+    drag(page, (cx, cy + 0.25 * metre), (cx, cy + metre * 0.75), modifier="Control")
+    require(data("localOffset") == [0, 0.25, 0.8], data("localOffset"))
+    page.locator('[data-body="fit"]').click()
+    tab("motion")
+    field("type").select_option("kinematic")
+    tab("filter")
+    bit("category", 0)
+    bit("category", 1)
+    require(field("category").input_value() == "2", "Bit toggles did not update numeric input")
+    shot(page, reports / "filters.png")
+    result = accept()
+    require(result["dirty"] and source.read_bytes() == original, "Unexpected disk write")
+    require(
+        result["document"]["values"]["entities"]["hinge"]["body3d"] == draft["changes"][0]["value"],
+        result["document"]["values"]["entities"]["hinge"],
+    )
+    command(page, run, "drive", {"steps": [{"op": "advance", "frames": 36}]})
+    state = inspect(run)
+    actual = state["runtime"]["state"]
+    require(actual["solid"] == "hinge" and abs(actual["distance"] - 2.7) < 1e-4 and actual["trigger"] == "zone", actual)
+    live = run.op("colliders", {"ids": ["zone", "hinge"], "scope": "live", "ticks": 36})
+    require(live["contactCount"] == 1 and live["contacts"][0]["sensor"], live)
+    require({live["contacts"][0][key] for key in ("a", "b")} == {"zone", "weight"}, live)
+    require(all("path" not in item for item in live["items"]), "Live values offered write paths")
+    require(
+        run.op("colliders", {"scope": "live", "ticks": 35}, code=1)["error"]["code"] == "wrong_tick",
+        "Missing tick guard",
+    )
+
+    page.locator('[data-scope="body3d"]').click()
+    page.wait_for_selector('[data-action="colliderLayer"].on')
+    require(page.locator("[data-node]").count() == 4, "Wrong physical-body filter")
+    capture = run.cli("capture", "--view", "collision", "--out", reports / "layer.png")
+    require(capture["source"]["ticks"] == 36 and capture["source"]["scene"] == state["scene"], capture["source"])
+    pixel = next(m["point"] for m in capture["markers"] if m["id"] == "zone")
+    picked = run.op("pick", {"view": "collision", "point": pixel})["result"]
+    require(picked["id"] == "zone" and picked["body3d"]["sensor"], picked)
+    page.mouse.click(*point(page, *pixel))
+    page.wait_for_selector('[data-node="zone"].selected')
+    shot(page, reports / "scene.png")
+    desk()
+    tab("filter")
+    page.wait_for_function(
+        "() => /weight ↔ zone|zone ↔ weight/.test(document.querySelector('.body-pairs').textContent)"
+    )
+    field("mask").fill("65536")
+    page.wait_for_selector(".lighting-notice.error")
+    require(page.locator("#lightApply").is_disabled(), "Invalid 16-bit mask was accepted")
+    close()
+    command(page, run, "select", {"id": "weight"})
+    desk()
+    source_center = page.locator("#bodyCenter").inner_text()
+    page.locator("#bodyPose").select_option("live")
+    page.wait_for_function("a=>document.querySelector('#bodyCenter').innerText!==a", arg=source_center)
+    page.locator("#bodyContext").click()
+    page.locator("#lightSplit").click()
+    page.wait_for_timeout(150)
+    shot(page, reports / "contact.png")
+    close()
+    same(state["runtime"], inspect(run)["runtime"], "Inspection advanced the physics world")
+    command(page, run, "stop")
+    saved = save(page, run)
+    require(
+        not saved["dirty"] and read_object(source)["entities"][1]["body3d"] == draft["changes"][0]["value"],
+        "Mismatch between CLI plan and saved body",
+    )
+    command(page, run, "undo")
+    save(page, run)
+    require(source.read_bytes() == original, "Undo did not restore the source bytes")
+
+    ids = ["beacon", "second"]
+    command(page, run, "select", {"ids": ids})
+    desk()
+    page.locator('[data-body="add"]').click()
+    page.locator('[data-body="character"]').click()
+    require(field("shape").input_value() == "capsule", "Character fit produced a non-capsule")
+    field("shape").select_option("sphere")
+    field("shape").select_option("capsule")
+    page.locator('[data-body="fit"]').click()
+    field("sensor").check()
+    tab("motion")
+    field("friction").fill("0.42")
+    tab("shape")
+    page.locator("#bodySubject").select_option("0")
+    require(abs(data("size")[1] - 1.7) < 1e-5, data("size"))
+    field("size", 0).fill("2.3")
+    page.wait_for_selector(".lighting-notice.error")
+    require(page.locator("#lightApply").is_disabled(), "Accepted a short capsule")
+    page.locator('[data-body="fit"]').click()
+    page.locator("#bodySubject").select_option("all")
+    shot(page, reports / "batch.png")
+    batch = accept()
+    values = batch["document"]["values"]["entities"]
+    expected = run.op("colliders", {"ids": ids, "fit": "capsule", "set": {"sensor": True, "friction": 0.42}})
+    require(not expected["changes"], "UI and CLI fit differ")
+    for i, key in enumerate(ids):
+        body = values[key]["body3d"]
+        require(abs(body["size"][1] - 1.7 * (1 + i * 0.5)) < 1e-5 and body["sensor"] and body["friction"] == 0.42, body)
+    command(page, run, "undo")
+    require(not inspect(run)["dirty"], "Batch edit spread over undo entries")
+
+    page.locator('[data-source="@sensor"]').click()
+    page.wait_for_selector("#modelView")
+    page.locator("#placeName").fill("threshold")
+    page.locator("#placeSize").fill(".5")
+    press(page, "atOrigin")
+    page.wait_for_selector('[data-node="threshold"].selected')
+    added = inspect(run)
+    zone = added["runtime"]["entities"]["threshold"]
+    require(
+        "mesh" not in zone and abs(zone["body3d"]["size"][1] - 0.9) < 1e-5 and abs(zone["position"][1] - 0.45) < 1e-5,
+        zone,
+    )
+    press(page, "array")
+    page.wait_for_selector('[data-action="applyArray"]:enabled')
+    shot(page, reports / "array.png")
+    press(page, "applyArray")
+    page.wait_for_selector("#modal", state="hidden")
+    array = inspect(run)
+    require(
+        len(array["selectedIds"]) == 3
+        and all(array["runtime"]["entities"][k]["body3d"]["sensor"] for k in array["selectedIds"]),
+        array["selectedIds"],
+    )
+    command(page, run, "undo")
+    command(page, run, "undo")
+    require(not inspect(run)["dirty"] and source.read_bytes() == original, "Array or placement could not be undone")
+
+    command(page, run, "select", {"id": "zone"})
+    desk()
+    page.locator('[data-body="remove"]').click()
+    removed = accept()
+    require("body3d" not in removed["runtime"]["entities"]["zone"], "Removed trigger still simulated")
+    command(page, run, "undo")
+    command(page, run, "select", {"id": "zone"})
+    desk()
+    field("size", 0).fill("2")
+    latest = run.op("edit", {"changes": draft["changes"]})
+    page.wait_for_selector(".lighting-notice.error")
+    require(page.locator("#lightApply").is_disabled(), "Concurrent edit bypassed the stale guard")
+    close()
+    require(inspect(run)["content"] == latest["content"], "Stale trial overwrote a concurrent edit")
+    command(page, run, "undo")
+    require(not inspect(run)["dirty"] and source.read_bytes() == original, "Concurrent trial wrote through")
+
+    command(page, run, "select", {"id": ""})
+    command(page, run, "edit", {"changes": draft["changes"]})
+    command(page, run, "view", {"mode": "game"})
+    page.keyboard.press("F5")
+    page.wait_for_selector("#studio.playing")
+    page.wait_for_timeout(360)
+    page.keyboard.press("F8")
+    page.wait_for_selector("#note")
+    frozen = inspect(run)
+    require(frozen["runtime"]["state"]["solid"] == "hinge", "Kinematic body missing in game")
+    command(page, run, "seek", {"tick": 0})
+    command(page, run, "seek", {"tick": frozen["ticks"]})
+    same(frozen["runtime"], inspect(run)["runtime"], "F8 did not replay the collision edit")
+    require(source.read_bytes() == original, "Feedback or replay wrote over the original")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--work", type=Path, required=True)
+    parser.add_argument("--reports", type=Path, required=True)
+    parser.add_argument("--jobs", type=int, default=4)
+    args = parser.parse_args()
+    args.work.mkdir(parents=True)
+    args.reports.mkdir(parents=True)
+    game = fixture(args.work)
+    build = build_web(game, args.work, jobs=args.jobs)
+    home = args.work / "home"
+    home.mkdir()
+    with server(game.path, home, build_dir=build, use_build=True) as run, browser() as web:
+        page, errors = page_for(web, run)
+        try:
+            exercise(page, run, game, args.reports)
+        except Exception:
+            shot(page, args.reports / "failure.png")
+            print(errors)
+            raise
+        require(not errors, errors)
+        page.close()
+    print("Studio collision editing and live contacts passed")
+
+
+if __name__ == "__main__":
+    main()

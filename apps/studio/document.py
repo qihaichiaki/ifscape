@@ -107,6 +107,22 @@ ANIMATION = {
     "fadeSeconds": 0,
 }
 COMPONENTS = {**VOLUMES, "mesh": ANIMATION}
+BODY = {
+    "type": "static",
+    "shape": "box",
+    "size": [1, 1, 1],
+    "offset": ZERO,
+    "localOffset": ZERO,
+    "velocity": ZERO,
+    "friction": 0.2,
+    "restitution": 0,
+    "density": 1,
+    "lockRotation": True,
+    "gravity": True,
+    "sensor": False,
+    "category": 1,
+    "mask": 65535,
+}
 
 
 def require(ok, message, code="invalid_edit", **info):
@@ -152,8 +168,29 @@ def material_slot(fields):
     return len(fields) == 5 and fields[0] == "entities" and fields[2:4] == ["mesh", "materials"]
 
 
+def body_slot(fields):
+    return len(fields) == 3 and fields[0] == "entities" and fields[2] == "body3d"
+
+
+def body_fields(row):
+    data = row.get("body3d")
+    return {k: v for k, v in data.items() if k in BODY} if data is not None else None
+
+
 def check_value(path, value, original):
-    if material_slot(split(path)):
+    fields = split(path)
+    if body_slot(fields):
+        if value is None:
+            return
+        require(isinstance(value, dict) and value.keys() <= BODY.keys(), "请提供三维刚体属性或 null。", path=path)
+        for k, v in value.items():
+            require(
+                valid_value(v, BODY[k]) and (k not in ("mask", "category") or type(v) is int),
+                "请检查刚体属性类型和数值。",
+                path=path,
+                field=k,
+            )
+    elif material_slot(fields):
         if value is not None:
             for field, reason in material_problems(value):
                 raise Problem("invalid_edit", reason, path=path, field=field)
@@ -289,6 +326,9 @@ class Document:
             prefab = scene.get("prefabs", {}).get(obj.get("prefab"), {})
             if len(fields) == 3 and name in DEFAULTS:
                 return obj, name, obj.get(name, prefab.get(name, DEFAULTS[name])), self.scene
+            if body_slot(fields):
+                require(self.three, "请选择三维场景。", path=path)
+                return obj, name, body_fields(merge(prefab, obj)), self.scene
             section = fields[2]
             if len(fields) == 4 and name in COMPONENTS.get(section, {}):
                 active = merge(prefab, obj).get(section)
@@ -356,6 +396,29 @@ class Document:
             if not obj["mesh"]:
                 obj.pop("mesh")
 
+    @staticmethod
+    def body(scene, row, before, value):
+        """Change only known fields. Keep custom metadata and unrelated prefab masks intact."""
+        inherited = scene.get("prefabs", {}).get(row.get("prefab"), {}).get("body3d")
+        if value is None:
+            if inherited is None:
+                row.pop("body3d", None)
+            else:
+                row["body3d"] = None
+            return
+        local = row.get("body3d") or {}
+        for name in BODY:
+            if (before or {}).get(name) == value.get(name) and before is not None:
+                continue
+            if (inherited or {}).get(name) == value.get(name):
+                local.pop(name, None)
+            else:
+                local[name] = deepcopy(value.get(name))
+        if local or inherited is None:
+            row["body3d"] = local
+        else:
+            row.pop("body3d", None)
+
     def materialize(self, patch):
         docs = deepcopy(self.first)
         rows = self.index(docs)
@@ -390,6 +453,9 @@ class Document:
             check_value(path, value, original)
             if material_slot(fields):
                 self.material(scene, rows[fields[1]], fields, obj, value)
+                continue
+            if body_slot(fields):
+                self.body(scene, obj, original, value)
                 continue
             if key == "scale" and path.startswith("/entities/"):
                 require(all(abs(v) >= 1e-6 for v in value), "缩放不能为零。", path=path)

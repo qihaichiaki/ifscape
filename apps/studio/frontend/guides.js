@@ -1,4 +1,4 @@
-import {add,sub,mul,unit,len,dist,dot,cross,pose,world,rotation,units,lens,distanceToLine,boxCorners,spriteCorners,rad} from './geometry.js';
+import {add,sub,mul,unit,len,dist,dot,cross,pose,world,rotation,units,lens,distanceToLine,boxCorners,spriteCorners,rad,bodyFrame} from './geometry.js';
 import {bounds} from './staging.js';
 
 const colors=['#ff747c','#74df8f','#62a6ff'];
@@ -12,11 +12,9 @@ const circle=(fn,n=64)=>Array.from({length:n},(_,i)=>fn(Math.cos(i*2*Math.PI/n),
 export function colliderGeometry(entity,preview){
   const row=Array.isArray(preview)?preview.find(e=>e.id===entity.id):preview;
   const e=row?.id===entity.id?{...entity,...row}:entity,b=e.body2d||e.body3d;
-  const axes=rotation(e.body2d?[0,0,e.rotation[2]]:e.rotation);
-  const base=add(e.position,e.body2d?[...b.offset,0]:b.offset);
-  const origin=e.body3d&&b.localOffset?world({origin:base,axes},b.localOffset):base;
+  const {origin,axes}=e.body2d?{axes:rotation([0,0,e.rotation[2]]),origin:add(e.position,[...b.offset,0])}:bodyFrame(e);
   const point=p=>world({origin,axes},p);
-  const s=mul(b.size,.5),r=s[0];
+  const s=mul(b.size||[1,1,1],.5),r=s[0];
   if(e.body2d){
     const ring=b.shape==='circle'?circle((x,y)=>point([x*r,y*r,0])):
       [[-1,-1],[1,-1],[1,1],[-1,1]].map(([x,y])=>point([x*r,y*s[1],0]));
@@ -56,7 +54,7 @@ export class Guides {
     if(fill){c.fillStyle=fill;c.fill();}
     if(width){c.lineWidth=width*this.u;c.strokeStyle=color;c.stroke();}
   }
-  line(a,b,color,width=1){
+  segment(a,b){
     if(!this.lens.flat){
       const {depth}=this.lens,near=this.camera.near+.0001,far=this.camera.far;
       const x=depth(a),y=depth(b);
@@ -65,7 +63,12 @@ export class Guides {
       const a1=x<near?at(near):x>far?at(far):a;
       b=y<near?at(near):y>far?at(far):b;a=a1;
     }
-    this.path([this.lens.project(a),this.lens.project(b)],color,width);
+    const p=this.lens.project(a),q=this.lens.project(b);
+    if(p&&q)return [p,q];
+  }
+  line(a,b,color,width=1){
+    const segment=this.segment(a,b);
+    if(segment)this.path(segment,color,width);
   }
   box(corners,color,width=1){
     for(let i=0;i<8;i++)for(const bit of [1,2,4])if(!(i&bit))this.line(corners[i],corners[i|bit],color,width);
@@ -121,19 +124,59 @@ export class Guides {
     }
     c.setLineDash([]);
   }
-  colliders(entities,hidden){
+  viewpoint(camera,u=1){
+    this.width=this.canvas.width;this.height=this.canvas.height;
+    this.camera=camera;this.u=u;
+    this.lens=lens(camera,this.width,this.height);
+  }
+  colliders(entities,hidden,selected=[],preview=this.scene.preview){
+    this.bodyCenters=[];
     for(const [k,e] of Object.entries(entities)){
       const b=e.body2d||e.body3d;
       if(!b||hidden.has(k))continue;
-      const color=b.sensor?'#ffd880ec':'#8ff455ef';
-      const {loops,box}=colliderGeometry(e,this.scene.preview);
-      if(box)this.box(box,color,1.2);
+      const active=e.body3d&&selected.includes(k);
+      const color=b.sensor?(active?'#ffce73':'#ffd880c5'):(active?'#81ffe4':'#8ff455db');
+      const {loops,box}=colliderGeometry(e,preview),w=e.body2d?1.3:active?2.4:1.2;
+      if(box)this.box(box,color,w);
       else for(const points of loops){
         const projected=points.map(this.lens.project);
-        if(projected.some(p=>!p))points.forEach((p,i)=>this.line(p,points[(i+1)%points.length],color,1.2));
-        else this.path(projected,color,1.3,true,e.body2d?color.slice(0,7)+'12':'');
+        if(projected.some(p=>!p))points.forEach((p,i)=>this.line(p,points[(i+1)%points.length],color,w));
+        else this.path(projected,color,w,true,e.body2d?color.slice(0,7)+'12':'');
+      }
+      if(e.body3d&&!this.lens.flat){
+        const edit=preview?.find?.(v=>v.id===k);
+        const center=bodyFrame(edit?{...e,...edit}:e).origin,p=this.lens.project(center);
+        if(!p)continue;
+        this.bodyCenters.push({id:k,p,center});
+        if(!e.mesh||active)this.dot(p,active?4:3,color);
       }
     }
+  }
+  // Deliberately test the displayed wire, not the interior of a large
+  // trigger or floor. Only pay for this projection on a pointer press.
+  colliderAt(point,entities,hidden){
+    if(this.lens.flat)return;
+    let best=6*this.u,depth=Infinity,hit;
+    for(const [id,e] of Object.entries(entities)){
+      if(!e.body3d||hidden.has(id))continue;
+      const center=bodyFrame(e).origin,p=this.lens.project(center);
+      let d=!e.mesh&&p?dist(point,p):Infinity;
+      const edge=(a,b)=>{
+        const s=this.segment(a,b);
+        if(s)d=Math.min(d,distanceToLine(point,...s));
+      };
+      const {loops,box}=colliderGeometry(e);
+      if(box){
+        for(let i=0;i<8;i++)for(const bit of [1,2,4])if(!(i&bit))edge(box[i],box[i|bit]);
+      }else for(const loop of loops)loop.forEach((q,i)=>edge(q,loop[(i+1)%loop.length]));
+      if(d>best)continue;
+      const z=this.lens.depth(center);
+      if(d<best||z<depth){
+        hit={id,center,body3d:e.body3d,kind:'collider'};
+        best=d;depth=z;
+      }
+    }
+    return hit;
   }
   volume(tr,e){
     const {origin,axes}=tr,u=this.u;
@@ -232,19 +275,20 @@ export class Guides {
   draw(){
     const {canvas,ctx:c,scene}=this,{width:w,height:h}=canvas;
     c.clearRect(0,0,w,h);
-    this.handles=[];this.lamps=[];this.pivot=null;
+    this.handles=[];this.lamps=[];this.bodyCenters=[];this.pivot=null;
     const s=scene.app.state,player=scene.player;
     if(!s||!player.last||!canvas.clientWidth||s.view.mode==='game')return;
-    this.u=w/canvas.clientWidth;
-    this.width=w;this.height=h;
-    this.camera=scene.camera();
-    this.lens=lens(this.camera,w,h);
+    this.viewpoint(scene.camera(),w/canvas.clientWidth);
     const v=s.view,entities=player.last.entities,id=s.selection,e=entities[id];
     const hidden=new Set(scene.hidden());
     c.lineCap='round';c.lineJoin='round';
     if(v.grid)this.grid();
     if(v.frustum)this.boundary(player.last['camera'+s.dimension]);
-    if(v.colliders)this.colliders(entities,hidden);
+    if(v.colliders)this.colliders(entities,hidden,s.selectedIds);
+    else if(!this.lens.flat){
+      const volumes=s.selectedIds.filter(k=>entities[k]?.body3d&&!entities[k].mesh);
+      if(volumes.length)this.colliders(Object.fromEntries(volumes.map(k=>[k,entities[k]])),hidden,volumes);
+    }
     if(v.axes&&canvas.clientWidth>290)this.axes();
     if(player.last.scene!==s.scene)return;
     if(scene.placement.active){scene.placement.guide(this);return;}

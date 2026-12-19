@@ -24,7 +24,8 @@ export const editorHead=`<div class="lighting-budget" hidden></div>
     <div class="seq-line">
       <label title="移动整个组合键">秒 <input id="seqKeyAt" type="number" step="any" aria-label="组合键秒数"></label>
       <select id="seqEase" aria-label="出键插值" title="从这个组合键到各轨道的下个键">
-        <option value="smooth">缓入缓出</option><option value="linear">线性</option><option value="hold">保持 · 切换</option>
+        <option value="smooth">缓入缓出</option><option value="spline">镜头曲线</option>
+        <option value="linear">线性</option><option value="hold">保持 · 切换</option>
       </select>
       <button id="seqRemove" title="移除当前轨道此处的键">${icon('trash',13)}删键</button>
     </div>
