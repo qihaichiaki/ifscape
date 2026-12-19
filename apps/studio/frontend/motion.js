@@ -1,9 +1,10 @@
 import {$,$$,esc,ptr,icon,clamp} from './ui.js';
-import {add,dist,rad,navigateCamera} from './geometry.js';
+import {add,sub,dist,rad,navigateCamera} from './geometry.js';
 import {Trial,showTrial} from './trial.js';
 import {hz,windowLimit,motionFields,sample,measure,targetFor} from './motion-data.js';
 import {MotionView,letter} from './motion-view.js';
 import {showPanel,updatePanel,bindPanel} from './motion-panel.js';
+import {MotionTake} from './motion-take.js';
 
 const matches=(a,b)=>typeof a==='number'?Math.fround(a)===Math.fround(b):a===b;
 const changes=(source,values)=>Object.keys(values).filter(k=>!matches(source[k],values[k]));
@@ -39,6 +40,7 @@ export function showMotion(app,options={}){return showTrial(app,Motion,options);
 
 class Motion extends Trial{
   static liveInspection=true;
+  static reviewInspection=true;
   title='动作与挂点';
   aimHint='Alt 单击挂点';
   canFrame=true;
@@ -55,7 +57,7 @@ class Motion extends Trial{
     this.limit=Math.min(windowLimit,Math.max(1,Math.floor(1500000/Math.max(1,this.tree.length))-1));
     this.beforeName=request?'绑定姿势':'现场动作';
     const entity=this.s.document.values.entities[this.id];
-    if(!request&&this.live.scene===this.s.editorScene&&entity?.mesh?.model===this.meta.model)
+    if(!request&&!this.reviewClip&&this.live.scene===this.s.editorScene&&entity?.mesh?.model===this.meta.model)
       this.source=motionFields(entity.mesh);
     this.initialMode=this.source&&!changes(this.source,this.meta.pose).length?'source':'live';
     const name=request?model.split('/').at(-1):this.id;
@@ -63,6 +65,7 @@ class Motion extends Trial{
       <span>${this.meta.clips.length} 片段 · ${this.tree.length} 节点</span></div>`;
     this.tab=this.meta.clips.length?'clips':'bones';
     this.reset();
+    if(!request)this.take=new MotionTake(this);
     if(request)this.camera=this.initialCamera=request.camera3d;
     else{
       const camera=navigateCamera({...this.camera,fov:36,ortho:false},'orbit',-146,-42,1,1,1);
@@ -72,6 +75,8 @@ class Motion extends Trial{
     this.initialSource='custom';
   }
   reset(){
+    this.take?.leave();
+    this.advanceFrozen=false;
     this.mode=this.initialMode;
     this.settings=this.initialSettings(this.mode);
     this.tick=0;this.end=this.duration();this.trace=null;
@@ -80,6 +85,7 @@ class Motion extends Trial{
     this.guides.skeleton=this.tab==='bones';
     if(this.desk)this.syncGuides();
   }
+  get held(){return this.meta.frozen&&!this.advanceFrozen&&!this.take?.run;}
   initialSettings(mode){
     const settings={...(mode==='source'?this.source:this.meta.pose)};
     if(this.isolated)settings.animation=this.meta.clips[0]?.name||'';
@@ -89,14 +95,34 @@ class Motion extends Trial{
     this.mode=mode;this.settings={...values};
     this.tick=0;this.setEnd(this.duration());this.fields('clips');
   }
+  setCamera(camera,source,active){
+    const row=this.take?.run?.rows[this.tick];
+    if(row){
+      if(source===undefined&&$('#lightSource').value==='follow')source='follow';
+      if(source==='game'&&row.camera)camera=row.camera;
+      if(source==='follow'){
+        // Translation only, so direction changes do not swing the camera.
+        if(!camera){camera=this.initialCamera;this.followAt=null;}
+        const delta=sub(row.origin,this.followAt||this.meta.origin);
+        camera={...camera,eye:add(camera.eye,delta),target:add(camera.target,delta)};
+        this.followAt=row.origin;
+      }
+    }
+    super.setCamera(camera||this.camera,source,active);
+  }
   duration(){
     const m=this.settings;
     const length=(name,speed)=>this.meta.clips.find(c=>c.name===name)?.duration/(Math.abs(speed)||1)||0;
-    const duration=Math.max(length(m.animation,m.speed),length(m.blendAnimation,m.blendSpeed),m.fadeSeconds);
+    const duration=Math.max(length(m.animation,m.speed),length(m.blendAnimation,m.blendSpeed),m.fadeSeconds,
+      ...(this.meta.layers||[]).map(l=>length(l.animation,l.speed)));
     return clamp(Math.ceil((duration||1)*hz-.0001),1,this.limit);
   }
   focusCamera(){
     const cam=this.isolated?this.initialCamera:super.focusCamera()||this.initialCamera;
+    if(this.take?.run&&$('#lightSource').value==='follow'){
+      this.followAt=null;
+      return cam;
+    }
     if(!this.trace)return cam;
     const {eye,target}=cam;
     const fit=this.player.observer.fitCamera(cam,target,this.trace.points.flat());
@@ -196,7 +222,7 @@ class Motion extends Trial{
       }
     }
     this.showSkeleton();this.schedule();
-    const skeleton=this.lastPose.skeleton||sample(this.player.api,this.target,{
+    const skeleton=this.lastPose.skeleton||sample(this.take?.run?.endpoint||this.player.api,this.target,{
       settings:this.lastPose.pose,skeleton:true
     }).motion.skeleton;
     const index=this.view.nearest(e,skeleton);
@@ -204,23 +230,37 @@ class Motion extends Trial{
     this.chooseBone(index);
   }
   setEnd(end){this.end=clamp(Math.round(end),1,this.limit);this.trace=null;this.clock(this.tick);}
-  invalidate(){this.trace=null;this.schedule();}
+  invalidate(){
+    if(this.take?.run){
+      this.take.leave();this.app.toast('挂点已变动，请在「实战」重新取样。');
+    }
+    this.trace=null;this.schedule();
+  }
   step(delta){this.stopClock();this.clock(this.tick+delta);}
   clock(value){
-    this.tick=clamp(Math.round(value),0,this.end);
-    this.caption.textContent=this.title+'　·　'+(this.isolated?'独立模型':'现场 T'+this.player.ticks)+'　·　预览 +'+this.tick+' 帧';
+    this.tick=this.held?0:clamp(Math.round(value),0,this.end);
+    const take=this.take?.run,absolute=take?take.start+this.tick:this.tick;
+    const source=$('#lightSource').value;
+    if(take&&['game','follow'].includes(source))this.setCamera(this.camera,source);
+    const label=take?'实战 T'+absolute+(take.rows[this.tick].frozen?' · 冻结':''):
+      this.held?'现场冻结':'预览 +'+this.tick+' 帧';
+    this.caption.textContent=this.title+'　·　'+(this.isolated?'独立模型':'现场 T'+this.player.ticks)+'　·　'+label;
     const slider=$('#trialTime');
     slider.max=this.end;slider.value=this.tick;
-    $('#trialTimeValue').textContent=`${this.tick} / ${this.end}　${(this.tick/hz).toFixed(3)} s`;
+    for(const el of $$('#motionPrev,#motionNext,#trialTime,#trialPlay',this.desk))el.disabled=!!this.held;
+    $('#trialTimeValue').textContent=take?'T'+absolute+' / '+take.end:
+      `${this.tick} / ${this.end}　${(this.tick/hz).toFixed(3)} s`;
     this.schedule();
   }
   toggleClock(){
+    if(this.held)return;
     if(this.playClock){this.stopClock();this.schedule();return;}
     if(this.tick>=this.end)this.clock(0);
     const now=performance.now(),start=this.tick,rate=Number($('#motionRate').value);
     const run=time=>{
+      if(!this.dialog.open||!this.desk.isConnected){this.stopClock();return;}
       const raw=start+Math.floor(Math.max(0,time-now)*hz*rate/1000);
-      if(raw>this.end&&!this.settings.loop){this.stopClock();this.clock(this.end);return;}
+      if(raw>this.end&&(!this.settings.loop||this.take?.run)){this.stopClock();this.clock(this.end);return;}
       const tick=raw>this.end?raw%this.end:raw;
       if(this.tick!==tick)this.clock(tick);
       this.playClock=requestAnimationFrame(run);
@@ -233,19 +273,25 @@ class Motion extends Trial{
     return this.isolated?{...this.isolated,camera3d:this.camera}:super.baseRequest();
   }
   proposal(){
+    if(this.take?.run){
+      const motion={id:this.id,sockets:this.sockets,skeleton:this.guides.skeleton};
+      return {request:{...this.baseRequest(),motion},changes:[],
+        hint:'原输入实战轨迹 · 只读 · 第 '+this.live.generation+' 次载入 · 挂点按主模型测量'};
+    }
     const editable=this.source&&this.mode==='source';
     const edits=editable?changes(this.source,this.settings).map(key=>({
       file:this.s.editorScene,path:'/entities/'+ptr(this.id)+'/mesh/'+key,value:this.settings[key]
     })):[];
-    const hint=this.isolated?'独立模型 · 不写入资源':
+    const hint=this.isolated?'独立模型 · 不写入资源':this.held?'现场冻结 · 如需推进，请在「动作试调」单独启用预览':
       (editable?'开局动作 · 会重载草稿':'现场动作 · 只读')+' · 固定实体位置和朝向 · 主模型';
-    const motion={id:this.id,primary:true,settings:this.settings,sockets:this.sockets,tick:this.tick,
+    const motion={id:this.id,primary:true,settings:this.settings,sockets:this.sockets,tick:this.tick,advanceFrozen:this.advanceFrozen,
       skeleton:this.guides.skeleton};
     if(!this.trace&&this.sockets.length)motion.range={start:0,end:this.end};
     return {request:{...this.baseRequest(),motion},changes:edits,hint};
   }
   render(request,canvas){
-    const result=super.render(request,canvas);
+    const result=this.take?.run&&canvas===this.after?
+      this.take.run.draw(this.tick,request,canvas):super.render(request,canvas);
     if(canvas!==this.after)return result;
     const pose=this.lastPose=result.motion;
     if(pose.samples){
@@ -273,6 +319,7 @@ class Motion extends Trial{
     }
   }
   close(){
+    this.take?.close();
     this.dialog.removeEventListener('keydown',this.key);
     this.view?.close();super.close();
   }

@@ -120,6 +120,13 @@ export class MotionView{
     for(const value of [0,peak/2,peak])line([8,y(value)],[width-8,y(value)],'#37404c');
     const every=t.end<12?1:t.end<70?5:Math.ceil(t.end/16/10)*10;
     for(let i=0;i<=t.end;i+=every)line([x(i),6],[x(i),height-4],'#2a333d');
+    const run=t.take?.run;
+    if(run){
+      c.fillStyle='#60a7ff31';
+      for(const [i,r] of run.rows.entries())if(r.frozen){
+        const from=x(Math.max(0,i-1));c.fillRect(from,0,Math.max(1,x(i)-from),height);
+      }
+    }
     for(const [j,p] of peaks[key].entries()){
       c.lineJoin=c.lineCap='round';
       c.beginPath();

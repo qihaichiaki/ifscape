@@ -26,9 +26,9 @@ export class Scenes{
     const {state:s,player,review}=this.app,path=this.live,foreign=path!==s.editorScene;
     const node=$('#sceneNotice'),route=$('#routeLabel');
     const crumb=$('#sceneChooser',this.app.docks.panels.get('tree'));
-    const custom=s.editorScene!==s.entryScene;
+    const custom=s.editorScene!==s.entryScene||!!s.editorArrival;
     if(crumb){
-      crumb.hidden=s.scenes.length<2&&!foreign;
+      crumb.hidden=s.scenes.length<2&&!foreign&&!custom;
       crumb.title='打开场景 · '+path+'  (Ctrl+Shift+O)';
       crumb.classList.toggle('live',foreign);
       crumb.innerHTML=icon('scene')+'<strong class="clip">'+esc(short(path))+'</strong><small class="push">'+
@@ -41,7 +41,8 @@ export class Scenes{
     node.hidden=!foreign&&!custom||!!player.failure;
     if(node.hidden){node.replaceChildren();return;}
     node.classList.toggle('live',foreign);
-    const prefix=foreign?'现场只读':'编辑场景',other=foreign?'编辑中 '+s.editorScene:'入口 '+s.entryScene;
+    const prefix=foreign?'现场只读':s.editorArrival?'指定入场':'编辑场景';
+    const other=foreign?'编辑中 '+s.editorScene:'入口 '+s.entryScene;
     const back=foreign?btn('backToScene','stop','结束当前试玩，回到 '+s.editorScene,'回编辑'):
       review.active?'':btn('playEntry','play','从 '+s.entryScene+' 试玩，不改变编辑对象','入口试玩');
     const last=player.lastClip;
@@ -64,12 +65,38 @@ export class Scenes{
     app.modal('场景　·　'+s.scenes.length,`<div class="scene-picker">
       <div class="filter"><label>${icon('search')}<input type="search" id="sceneSearch" autocomplete="off" placeholder="筛选路径　·　↑ ↓ 浏览　Enter 打开"></label></div>
       <div class="scene-list scroll"></div><div class="scene-info"></div>
+      <details class="scene-arrival"><summary>本次入场参数 <small></small></summary>
+        <textarea id="arrivalJson" spellcheck="false" placeholder="{}" aria-label="入场参数 JSON 对象"></textarea>
+        <div><button id="useArrival">使用现场参数</button><button id="clearArrival">清空</button>
+          <span class="muted">只影响试玩与录制，关闭会话后清除。</span></div>
+        <p id="arrivalError" class="error" hidden></p></details>
       <div class="scene-track"></div></div>`,
       btn('dismiss','','取消','取消')+'<button id="switchScene" class="primary">打开场景</button>');
     const input=$('#sceneSearch'),list=$('.scene-list'),info=$('.scene-info'),track=$('.scene-track'),go=$('#switchScene');
     let selected=path||this.live,rows,sequence=0;
+    const entry=$('#arrivalJson'),use=$('#useArrival'),issue=$('#arrivalError'),drafts=new Map();
+    if(s.editorArrival)drafts.set(s.editorScene,JSON.stringify(s.editorArrival,null,2));
+    if(app.player.failure&&s.editorArrival)$('.scene-arrival').open=true;
+    const read=()=>{
+      try{
+        const value=JSON.parse(entry.value.trim()||'{}');
+        if(!value||typeof value!=='object'||Array.isArray(value))throw Error('请输入一个 JSON 对象。');
+        issue.hidden=true;
+        $('.scene-arrival small').textContent=Object.keys(value).length?'· 已指定':'';
+        return value;
+      }catch(e){
+        issue.hidden=false;issue.textContent=errorLabel(e);
+        $('.scene-arrival small').textContent='· 请检查';
+      }
+    };
+    entry.oninput=()=>{drafts.set(selected,entry.value);read();};
+    $('#clearArrival').onclick=()=>{entry.value='';entry.oninput();};
+    use.onclick=()=>{entry.value=JSON.stringify(app.player.last.arrival,null,2);entry.oninput();};
     const choose=name=>{
       selected=name;
+      entry.value=drafts.get(name)||'';
+      use.disabled=!app.player.last?.arrival||name!==this.live;
+      read();
       const n=++sequence;
       for(const row of $$('.scene-item',list)){
         const on=row.dataset.path===name;
@@ -104,7 +131,11 @@ export class Scenes{
     };
     list.onclick=e=>{const b=e.target.closest('.scene-item');if(b)choose(b.dataset.path);};
     list.ondblclick=e=>{if(e.target.closest('.scene-item'))go.click();};
-    go.onclick=()=>this.open(selected);
+    go.onclick=()=>{
+      const arrival=read();
+      if(arrival)this.open(selected,false,arrival);
+      else{$('.scene-arrival').open=true;entry.focus();}
+    };
     render();input.focus();
     const r=app.review,history=(r.active?r.clip?.history:app.player.timeline)||[];
     if(history.length>1){
@@ -134,7 +165,7 @@ export class Scenes{
         '该场景源文件中没有同名对象，请检查生成它的脚本或玩法代码。';
     }catch(e){node.textContent=errorLabel(e);}
   }
-  async open(scene,follow=false){
+  async open(scene,follow=false,arrival){
     const app=this.app,{state:s,review:r,player:p}=app;
     if(!s.scenes.includes(scene))return app.toast('现场未对应到工程内的场景。',true);
     this.pause();
@@ -149,7 +180,7 @@ export class Scenes{
         btn('dismiss','','继续回看','继续回看')+'<button id="saveAndOpen" class="primary">保存反馈并打开</button>');
       $('#saveAndOpen').onclick=async()=>{
         $('#modal').close();
-        try{await r.save(r.note);await this.open(scene,follow);}
+        try{await r.save(r.note);await this.open(scene,follow,arrival);}
         catch(e){app.error(e);}
       };
       return;
@@ -158,7 +189,7 @@ export class Scenes{
     try{
       const id=follow&&app.state.selection;
       const linked=id&&(await this.source(scene,id)).origin==='scene';
-      const result=await app.op('scene.open',{scene,receipt:r.receipt?.id,...(linked?{id}:{})});
+      const result=await app.op('scene.open',{scene,arrival,receipt:r.receipt?.id,...(linked?{id}:{})});
       if(!result||p.failure)return;
       if(app.state.view.mode==='game')await app.op('view',{mode:'scene'});
       app.docks.show('tree','inspector');
@@ -171,7 +202,7 @@ export class Scenes{
     const {review:r,state:s,player:p}=this.app;
     if(r.active){
       if(s.dirty){r.pause();r.seek(0);return;}
-      await this.open(s.editorScene);
+      await this.open(s.editorScene,false,s.editorArrival);
     }else{
       p.operate('stop');
       this.app.syncSoon();

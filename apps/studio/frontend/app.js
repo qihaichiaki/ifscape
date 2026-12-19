@@ -9,7 +9,7 @@ import {sample,timings,clearTiming} from './timing.js';
 import {resolveBindings,validateBindings,formatKey,editAction,flightHint} from './shortcuts.js';
 import {showShortcutPanel} from './shortcut-panel.js';
 import {showLighting} from './lighting.js';
-import {inspectMotion} from './motion-data.js';
+import {readMotion} from './motion-replay.js';
 import {showMotion} from './motion.js';
 import {showMaterials} from './materials.js';
 import {compose} from './composition.js';
@@ -184,7 +184,7 @@ class Workbench{
     if(this.player.failure){
       const error=Error(this.player.failure);error.info={code:'preview_failed'};throw error;
     }
-    if(op==='motion')return inspectMotion(this,args);
+    if(op==='motion')return readMotion(this,args);
     if(op==='capture'&&this.review.compare.active){
       this.player.flush();this.review.compare.b.flush();
     }
@@ -409,9 +409,11 @@ class Workbench{
     const j=id.indexOf(':'),action=j<0?id:id.slice(0,j),key=id.slice(j+1);
     const s=this.state,d=this.docks;
     if(this.player.failure&&['play','step','replay','freeze','save','mountDetails'].includes(action)){
+      const arrival=s.editorArrival&&!s.dirty;
+      const hint=arrival?'请检查本次入场参数，或清空后从默认入口重试。':'请修复草稿或撤销最近一次修改，再运行和保存。';
       this.modal('草稿未能通过开局预览',
-        '<p>请修复草稿或撤销最近一次修改，再运行和保存。下方是引擎返回的错误。</p><pre class="mount-detail">'+esc(this.player.failure)+'</pre>',
-        btn('dismiss','','返回草稿','返回草稿'));
+        '<p>'+hint+'下方是引擎返回的错误。</p><pre class="mount-detail">'+esc(this.player.failure)+'</pre>',
+        btn('dismiss','','返回草稿','返回草稿')+(arrival?btn('scenes','scene','检查入场参数','检查入场参数','primary'):''));
     }
     else if(action==='compare'){
       try{await this.review.compare.action(key);}catch(e){this.error(e);}

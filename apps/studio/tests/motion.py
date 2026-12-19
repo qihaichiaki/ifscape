@@ -20,9 +20,21 @@ OFFSET = [0.07, -0.04, 0.08]
 SOCKETS = [{"node": PIVOT, "offset": [0, 0, 0]}, {"node": "tip", "offset": OFFSET}]
 SCRIPT = """
 return {
-    start=function(c) c.state={x=0} end,
+    start=function(c)
+        local entry=c.arrival()
+        c.state={x=entry.x or 0,gate=entry.gate or "start",prior=c.load("slot",0)}
+        c.set("support",{position={c.state.x,.12,0}})
+    end,
     update=function(c)
+        c.state.cancelled=c.state.cancelled or c.actions({forward={"W"}}).cancelled
         if c.pressed("J") then c.animate("arm/1~", [=[CLIP]=], {fade=.1,loop=false}) end
+        if c.pressed("L") then
+            c.layer3D("arm/1~",1,{animation="rest",root=[=[PIVOT]=],exclude={"tip"},weight=.24})
+        end
+        if c.pressed("F") then c.freeze(not c.frozen) end
+        if c.pressed("R") then c.reset() end
+        if c.pressed("G") then c.save("slot",c.state.x) end
+        if c.pressed("E") then c.scene("scenes/main.json",{gate="east",x=.8}) end
         if c.held("W") then
             c.state.x=c.state.x+.024
             c.set("support",{position={c.state.x,.12,0}})
@@ -129,7 +141,9 @@ def exercise(page, run, game, reports):
         failure = run.op("motion", bad, code=1)
         require(failure["error"]["code"] == code, failure["error"])
     require(run.state()["revision"] == before["revision"] and frozen == pixels(), "Queries changed the session")
-    verify_state(run, step(6), first["samples"][6])
+    stepped = step(6)
+    require(not stepped["runtime"]["state"]["cancelled"], "Hidden player injected an input release")
+    verify_state(run, stepped, first["samples"][6])
     command(page, run, "drive", {"steps": [{"op": "key", "key": "J", "down": True}, {"op": "advance", "frames": 1}]})
     blend = cli(range={"start": 0, "end": 8}, tick=8, samples=True)
     require(blend["pose"]["animation"] == SWING and not blend["pose"]["blendAnimation"], "Fade did not complete")
@@ -222,6 +236,186 @@ def exercise(page, run, game, reports):
     require(not inspect(run)["dirty"] and scene.read_bytes() == original, "Asset preview changed the scene")
 
 
+def input_ownership(page, run):
+    # Only the parent controls a Studio mount. A standalone testing host
+    # should keep receiving its own browser keyboard and blur events.
+    hidden = next(f for f in page.frames if "/game/" in f.url)
+    probe = """()=>{
+        const keys=()=>ifscape.inspect().input.keys;
+        const initial=keys();
+        window.dispatchEvent(new KeyboardEvent('keydown',{code:'KeyW',key:'w',bubbles:true}));
+        const down=keys();
+        window.dispatchEvent(new Event('blur'));
+        return [initial,down,keys()];
+    }"""
+    require(hidden.evaluate(probe) == [[], [], []], "Hidden player accepted window input")
+    command(page, run, "view", {"mode": "game"})
+    command(page, run, "play")
+    page.locator("#game").focus()
+    page.keyboard.down("w")
+    page.wait_for_function("()=>frames[0].ifscape.inspect().input.keys.includes('W')")
+    page.evaluate("()=>window.dispatchEvent(new Event('blur'))")
+    page.keyboard.up("w")
+    page.wait_for_function("()=>frames[0].ifscape.inspect().state.cancelled")
+    command(page, run, "pause")
+    steps = inspect(run)["trace"]["steps"]
+    require(
+        [s for s in steps if s["op"] != "advance"] == [{"op": "key", "key": "W", "down": True}, {"op": "clear"}], steps
+    )
+    command(page, run, "stop")
+    standalone = page.context.browser.new_page()
+    try:
+        standalone.goto(hidden.url.split("?")[0] + "?test=1")
+        standalone.wait_for_function("()=>!!window.ifscape")
+        require(standalone.evaluate(probe) == [[], ["W"], []], "Standalone host lost window input")
+    finally:
+        standalone.close()
+
+
+def recorded_motion(page, run, game, reports):
+    source = game.path / game.game["scene"]
+    original = source.read_bytes()
+    west = {"gate": "west", "x": -0.125}
+    # A well-formed arrival may still be rejected by the game's start hook.
+    # The editor must remain usable across a page reload in that state.
+    command(page, run, "scene.open", {"scene": game.game["scene"], "arrival": {"x": "bad"}})
+    page.wait_for_selector("#mountWarning")
+    page.reload()
+    page.wait_for_selector("#mountWarning", timeout=45000)
+    press(page, "mountDetails")
+    page.locator('#modal [data-action="scenes"]').click()
+    page.locator("#clearArrival").click()
+    page.locator("#arrivalJson").fill("[]")
+    page.locator("#switchScene").click()
+    page.wait_for_selector("#arrivalError")
+    page.locator("#arrivalJson").fill(json.dumps(west))
+    shot(page, reports / "arrival.png")
+    page.locator("#switchScene").click()
+    page.wait_for_selector("#modal", state="hidden")
+    page.wait_for_selector("#sceneNotice")
+    command(page, run, "select", {"id": ACTOR})
+    start = inspect(run)
+    require(start["editorArrival"] == start["runtime"]["arrival"] == west, "Wrong entry")
+
+    def key(name, count):
+        return [{"op": "key", "key": name, "down": True}, {"op": "advance", "frames": count}, {"op": "clear"}]
+
+    def drive(*events):
+        command(page, run, "drive", {"steps": list(events)})
+        return inspect(run)
+
+    def ask(**args):
+        return run.op("motion", {"id": ACTOR, "sockets": SOCKETS, **args})["result"]
+
+    entered = drive(*key("W", 3), *key("G", 1), *key("R", 2), *key("E", 4))
+    runtime = entered["runtime"]
+    require([s["ticks"] for s in entered["trace"]["history"]] == [0, 5, 7], "Retry and re-entry")
+    require(runtime["frame"] == 3 and runtime["arrival"] == {"gate": "east", "x": 0.8}, "Lost arrival")
+    require(abs(runtime["state"]["prior"] + 0.053) < 1e-6, "Game did not read its earlier save")
+    drive({"op": "key", "key": "J", "down": True}, {"op": "key", "key": "L", "down": True}, *key("W", 4), *key("F", 6))
+    held = ask(range={"start": 0, "end": 4}, samples=True, tick=4)
+    require(held["held"] and held["peaks"]["speed"][1]["value"] == 0, "Advanced frozen mesh")
+    thaw = ask(range={"start": 0, "end": 4}, advanceFrozen=True)
+    require(thaw["peaks"]["speed"][1]["value"] > 0, "Explicit animation clock did not advance")
+    overlay = held["layers"][0]
+    require(overlay["root"] == PIVOT and overlay["exclude"] == ["tip"], overlay)
+    require(abs(overlay["weight"] - 0.24) < 1e-6 and overlay["time"] == thaw["layers"][0]["time"], overlay)
+    live = drive(*key("F", 10), *key("W", 21))
+    window = {"start": 7, "end": 51}
+    for values, code in (
+        ({"replay": {"start": 0, "end": 51}}, "wrong_generation"),
+        ({"replay": window, "generation": 1}, "wrong_generation"),
+        ({"replay": window, "tick": 6}, "interval_bounds"),
+        ({"replay": window, "settings": {}}, "invalid_motion"),
+    ):
+        err = run.op("motion", {"id": ACTOR, "sockets": SOCKETS, **values}, code=1)["error"]
+        require(err["code"] == code, err)
+    result = ask(replay=window, samples=True, skeleton=True, generation=3, ticks=51)
+    require(result["space"] == "replay-world" and result["frame"] == 44, result["range"])
+    require(result["skeleton"][1] == result["points"][0], "Joint and attachment differ")
+    require([v["tick"] for v in result["changes"]] == [7, 11, 15, 21, 22], result["changes"])
+    require(result["changes"][1]["layers"] == ["rest"], "Missing animation layer")
+    require(len(set(result["worldTimes"][7:14])) == 1, "Clock advanced while frozen")
+    require(result["origins"][0] != result["origins"][-1], "Missing actor displacement")
+    require(result["points"] == result["samples"][-1], "Wrong endpoint")
+    verify_state(run, live, result["points"])
+    earlier = ask(replay={"start": 9, "end": 15}, samples=True)
+    require(earlier["tick"] == 15 and earlier["samples"] == result["samples"][2:9], "Range before cursor")
+    require(live["runtime"]["state"] == inspect(run)["runtime"]["state"], "Replay changed live session")
+    require(len(page.frames) == 2, "CLI leaked a player")
+
+    command(page, run, "freeze")
+    page.wait_for_selector("#note")
+    command(page, run, "seek", {"tick": 18})
+    anchor = inspect(run)
+    pose = ask(replay=window, tick=18, samples=True)
+    require(pose["samples"] == result["samples"], "F8 replay changed samples")
+    verify_state(run, anchor, pose["points"])
+    page.locator('button[data-tab="inspector"]').click()
+    press(page, "motion")
+    page.wait_for_selector("#takeStart")
+    require(page.locator("#trialPlay").is_disabled(), "Playing during freeze")
+    page.locator('[data-light-tab="bones"]').click()
+    for i, value in enumerate(OFFSET):
+        page.locator(f'[data-offset="{i}"]').fill(str(value))
+    page.locator('[data-light-tab="take"]').click()
+    page.locator("#takeStart").click()
+    page.wait_for_selector("#motionStatus")
+    require(not page.locator("#lightApply").is_visible(), "Can write live replay to source")
+    page.locator('[data-peak="speed"]').click()
+    peak = result["peaks"]["speed"][1]["tick"]
+    page.wait_for_function("t=>document.querySelector('#trialTimeValue').textContent.startsWith('T'+t+' ')", arg=peak)
+    page.locator('[data-instant="15"]').click()
+    page.wait_for_function("()=>document.querySelector('#motionStatus').textContent.includes('冻结')")
+    labels = page.locator("#motionStack").inner_text()
+    require(all(label in labels for label in ("rest", PIVOT, "24%", "tip")), labels)
+    shot(page, reports / "take.png")
+    page.locator('[data-light-tab="query"]').click()
+    page.wait_for_function("()=>document.querySelector('#motionArgs')?.value")
+    query = json.loads(page.locator("#motionArgs").input_value())
+    require(query["ticks"] == 18 and query["tick"] == 15 and query["replay"] == window, query)
+    require(run.op("motion", query)["result"]["points"] == result["samples"][8], "CLI and UI differ")
+    page.locator('[data-light-tab="take"]').click()
+    page.locator("#lightSource").select_option("game")
+    page.locator('[data-instant="22"]').click()
+    page.wait_for_function("()=>!document.querySelector('#motionStatus').textContent.includes('冻结')")
+    page.locator("#motionPrev").click()
+    page.locator("#motionPrev").click()
+    page.wait_for_function("()=>document.querySelector('#motionStatus').textContent.includes('冻结')")
+    require(not page.locator(".lighting-notice.error").count(), "Backward seek failed")
+    page.locator("#takeStart").click()
+    require(page.locator("#trialPlay").is_disabled() and len(page.frames) == 2, "Did not restore frozen frame")
+    page.wait_for_selector("#motionStack")
+    require(PIVOT in page.locator("#motionStack").inner_text(), "Motion trial dropped overlay")
+    page.locator("#advanceFrozen").check()
+    page.locator("#motionNext").click()
+    require(page.locator("#trialTime").input_value() == "1", "Did not advance explicit preview")
+    page.locator("#trialPlay").click()
+    page.wait_for_function("()=>Number(document.querySelector('#trialTime').value)>1")
+    page.keyboard.press("Escape")
+    after = inspect(run)
+    require(
+        after["ticks"] == after["interval"]["tick"] == 18 and after["runtime"] == anchor["runtime"], "F8 cursor changed"
+    )
+
+    command(page, run, "seek", {"tick": 4})
+    require(inspect(run)["runtime"]["arrival"] == west, "Earlier generation changed")
+    command(page, run, "seek", {"tick": 51})
+    file = Path(command(page, run, "feedback.save", {"note": "冻结世界时观察挥动。"})["result"]["file"])
+    packet = read_object(file)
+    require(
+        packet["recording"]["arrival"] == west and packet["snapshot"]["arrival"] == runtime["arrival"],
+        "Wrong initial arrival",
+    )
+    raw = file.read_bytes()
+    command(page, run, "scene.open", {"scene": game.game["scene"], "id": ACTOR})
+    require(not inspect(run)["runtime"].get("arrival"), "Stale arrival")
+    command(page, run, "feedback.open", {"ref": packet["id"]})
+    require(inspect(run)["interval"]["verified"], "Original did not verify")
+    require(ask(replay=window, samples=True)["samples"] == result["samples"], "Published replay changed")
+    require(file.read_bytes() == raw and source.read_bytes() == original, "Changed original or source")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--work", type=Path, required=True)
@@ -238,6 +432,8 @@ def main():
         page, errors = page_for(web, run)
         try:
             exercise(page, run, game, args.reports)
+            input_ownership(page, run)
+            recorded_motion(page, run, game, args.reports)
         except Exception:
             shot(page, args.reports / "failure.png")
             print(errors)

@@ -241,6 +241,7 @@ class Session:
         self.project, self.doc, self.binary, self.versions = project, document, binary, versions
         self.library = SceneLibrary(self)
         self.route = self.doc.scene
+        self.editor_arrival = {}
         self.scene_epoch = 0
         self.stamp = fingerprint(versions)
         self.recent = writeback.recent(project, self.stamp, self.folder)
@@ -341,11 +342,16 @@ class Session:
         require(not self.requests, "请等当前播放操作完成。", "viewport_busy")
         path = args.get("scene")
         target = self.library.get(path)
+        arrival = args.get("arrival", {})
+        validate_replay(self.project, {"arrival": arrival, "steps": []}, "scene.open")
         key = args.get("id")
         if key is not None:
             require(isinstance(key, str) and key in target.rows, "该场景没有这个对象。", "unknown_entity")
         self.remember()
         self.library.activate(target)
+        # A launch parameter belongs to this session, not to a saved scene
+        # or to the personal settings restored by the next Studio process.
+        self.editor_arrival = deepcopy(arrival)
         self.scene_epoch += 1
         self.dimension = "3d" if self.doc.three else "2d"
         self.catalog = composition.catalog(self.doc.docs[path], self.files) if self.doc.three else {}
@@ -413,6 +419,7 @@ class Session:
             "scene": self.route,
             "editorScene": self.doc.scene,
             "entryScene": self.project.game["scene"],
+            **({"editorArrival": self.editor_arrival} if self.editor_arrival else {}),
             "sceneEpoch": self.scene_epoch,
             "resourceEpoch": self.resource_epoch,
             "generation": r.get("generation"),
@@ -562,6 +569,13 @@ class Session:
                 return read_shortcuts(self.shortcut_file)[0]
             if op == "preview.get":
                 return read_preview(self.preview_file)[0]
+            if actor == "ui" and op == "motion.source":
+                require(
+                    data.get("base") == self.revision and a.get("stamp") == self.stamp,
+                    "现场已变化，请重新取样。",
+                    "stale_revision",
+                )
+                return {"files": self.library.bootstrap()}
             if op == "diff":
                 return {"revision": self.revision, "changes": self.doc.diff(), "hashes": self.doc.hashes}
             accept = actor == "ui" and op == "resources.accept"
@@ -855,6 +869,8 @@ class Session:
         require(self.args and time.monotonic() - self.last_browser < 5, "编辑器画面未连接。", "no_viewport")
         self.latest += 1
         task = {"id": self.latest, "op": op, "args": a}
+        if op == "motion":
+            task["revision"] = self.revision
         flag = threading.Event()
         self.requests[self.latest] = (task, flag, {})
         return {"pending": self.latest, "revision": self.revision}
@@ -866,6 +882,7 @@ class Session:
             require(flag.wait(1200 if task["op"] == "compare.open" else 90), "等待画面处理超时。请检查页面。", "viewport_timeout")
             require(reply.get("ok"), reply.get("message", "执行失败。"), reply.get("code") or "viewport_error")
             if task["op"] == "motion":
+                require(self.revision == task["revision"], "现场已变化，请重新取样。", "stale_revision")
                 return {"revision": self.revision, "stamp": self.stamp, "result": reply["result"]}
             return {**self.state(), "result": reply.get("result")}
         finally:

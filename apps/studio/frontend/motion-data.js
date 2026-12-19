@@ -72,22 +72,34 @@ export function validateSockets(sockets){
   }
 }
 
-export function inspectMotion(app,a){
-  requireKeys(a,['id','model','scene','ticks','settings','tick','nodes','skeleton','sockets','range','samples']);
-  const target=targetFor(app,a),{player}=app;
+export function motionSession(app,a){
+  const {player}=app;
   if(!player.api||!player.last)motionError('游戏正在载入。','no_viewport');
-  if(player.playing||app.review.playing)motionError('请先暂停并确认需要测量的画面。','viewport_busy');
+  if(player.playing||app.review.playing||app.review.compare.active)
+    motionError('请先结束双窗口对比并暂停画面。','viewport_busy');
   if(a.scene!==undefined&&a.scene!==player.last.scene)motionError('当前运行场景已切换。','wrong_scene');
+  if(a.generation!==undefined&&a.generation!==player.last.generation)
+    motionError('场景已重置或重新载入。','wrong_generation');
   if(a.ticks!==undefined&&a.ticks!==player.ticks)motionError('当前现场时刻已变化。','wrong_tick');
-  const {settings,tick=0,nodes=false,skeleton=false,sockets=[],range,samples=false}=a;
-  if(![nodes,skeleton,samples].every(x=>typeof x==='boolean'))motionError('nodes、skeleton 和 samples 需要布尔值。');
+  const {nodes=false,skeleton=false,sockets=[],samples=false,advanceFrozen=false}=a;
+  if(![nodes,skeleton,samples,advanceFrozen].every(x=>typeof x==='boolean'))
+    motionError('nodes、skeleton、samples 和 advanceFrozen 需要布尔值。');
   validateSockets(sockets);
+  return {target:targetFor(app,a),player,nodes,skeleton,sockets,samples,advanceFrozen};
+}
+
+export function inspectMotion(app,a){
+  requireKeys(a,['id','model','scene','generation','ticks','settings','tick','nodes','skeleton','sockets','range','samples','advanceFrozen']);
+  const {target,player,nodes,skeleton,sockets,samples,advanceFrozen}=motionSession(app,a);
+  const {settings,tick=0,range}=a;
   if(range!==undefined)requireKeys(range,['start','end']);
   if(samples&&!range)motionError('输出采样序列需要指定 range。');
   if(settings!==undefined)requireKeys(settings,Object.keys(defaults));
-  const r=sample(player.api,target,{settings,tick,info:true,skeleton,sockets,range});
+  const r=sample(player.api,target,{settings,tick,info:true,skeleton,sockets,range,advanceFrozen});
   const {samples:rows,nodes:tree,...data}=r.motion;
-  const out={...target,scene:player.last.scene,ticks:player.ticks,frame:r.frame,generation:r.generation,
+  if(r.generation-player.startGeneration+1!==player.last.generation||r.frame!==player.last.frame)
+    motionError('当前现场时刻已变化。','wrong_tick');
+  const out={...target,scene:player.last.scene,ticks:player.ticks,frame:r.frame,generation:player.last.generation,
     space:target.model?'model':'frozen-world',hz,...data,nodeCount:tree.length};
   if(nodes||skeleton)out.nodes=tree;
   if(sockets.length)out.sockets=sockets;

@@ -12,6 +12,7 @@
 .motion-desk #trialTime{margin:0 7px}
 .motion-desk .lighting-fields{position:relative}
 .motion-desk .lighting-tabs button{padding-inline:4px}
+.motion-desk .lighting-tabs:has([data-light-tab=take]) button{padding-inline:0}
 .motion-desk button.on{color:var(--mint);background:#254341}
 .motion-desk select,.motion-desk input[type=number]{min-width:0;background-color:#181d23}
 .motion-desk .motion-meta,.motion-guides,.motion-sockets,.motion-base,.motion-vectors,
@@ -32,6 +33,19 @@
 [data-track="1"] b,[data-slot="1"] b,.motion-data>div:nth-child(2) b{color:#ffbf64}
 #motionPlot{width:100%;display:block;height:68px;background:#11171d;border-radius:4px;touch-action:none;cursor:crosshair}
 .motion-base,.motion-sockets{padding:12px 0 0}
+.motion-thaw{display:flex;align-items:center;gap:6px;margin-top:10px;color:var(--gold)}
+#takeStart{width:100%;margin-block:7px;border-color:var(--hair)}
+#motionStatus{padding:5px 10px;background:#17232f;color:#b5deff;border-radius:5px;overflow-wrap:anywhere}
+#motionStatus p{margin:4px 0}
+#motionStack{padding:8px 10px;background:#17232f;color:#c6daf2;border-radius:5px;margin-top:5px}
+#motionStack summary{cursor:pointer;color:var(--mint)}
+#motionStack div{display:flex;gap:8px;margin-top:7px}
+#motionStack code{margin-left:auto;color:var(--gold)}
+#motionStack small{display:block;color:var(--muted);overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.take-changes button{display:flex;width:100%;justify-content:start;font-family:var(--mono)}
+.take-changes button[aria-current]{background:var(--select);box-shadow:inset 2px 0 var(--mint)}
+.take-changes button code{min-width:42px;color:var(--mint)}
+.take-changes small{margin-left:auto;color:#8fc8fb}
 .motion-base button,.motion-sockets [data-slot]{flex:1;min-width:0;border:1px solid var(--hair)}
 #adoptMotion,#shiftOrigin,#copyMotion{width:100%;margin-top:8px;background:var(--highlight)}
 #adoptMotion{color:var(--gold)}

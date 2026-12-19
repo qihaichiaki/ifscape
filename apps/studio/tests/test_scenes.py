@@ -89,6 +89,22 @@ class SceneFiles(unittest.TestCase):
         self.assertEqual(before, (self.root / ENTRY).read_bytes())
         self.assertEqual(read_object(self.root / "game.json")["scene"], ENTRY)
 
+    def test_arrival_is_transient_and_validated_before_switching(self):
+        entry = {"gate": "west", "position": [1, 2, 3]}
+        self.op("scene.open", scene=OTHER, arrival=entry)
+        entry["gate"] = "changed"
+        revision = self.session.revision
+        for bad in ([], None, {"x": float("inf")}, {"xs": [0] * 16384}):
+            self.error("invalid_script", "scene.open", scene=ENTRY, arrival=bad)
+        current = self.session.state()
+        self.assertEqual(current["revision"], revision)
+        self.assertEqual(current["editorScene"], OTHER)
+        self.assertEqual(current["editorArrival"]["gate"], "west")
+        self.assertNotIn("editorArrival", Session(self.project).state())
+        self.op("scene.open", scene=ENTRY)
+        self.assertNotIn("editorArrival", self.session.state())
+        self.assertEqual(self.room.read_bytes(), self.original)
+
     def test_late_samples_cannot_change_edit_target(self):
         s = self.session
         s.client = "browser"

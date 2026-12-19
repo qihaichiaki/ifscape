@@ -5,6 +5,30 @@ import {hz} from './motion-data.js';
 const field=(k,label,v,attrs='')=>`<label class="motion-value"><span>${label}</span>
   <input type="number" required step="${k==='window'?1:'any'}" data-motion="${k}" aria-label="${label}" value="${v}" ${attrs}></label>`;
 const check=(k,label,v)=>`<label><input type="checkbox" data-motion="${k}" ${v?'checked':''}>${label}</label>`;
+const stack='<details id="motionStack" open hidden><summary></summary><section></section></details>';
+
+function updateStack(host,pose){
+  const {layers=[],constraints=[]}=pose;
+  host.hidden=!layers.length&&!constraints.length;
+  if(host.hidden)return;
+  const rows=[];
+  const summary=[layers.length&&'动作层 '+layers.length,constraints.length&&'约束 '+constraints.length,'只读'];
+  $('summary',host).textContent=summary.filter(Boolean).join(' · ');
+  const add=(name,weight,detail)=>{
+    rows.push(`<div><b class="clip" title="${esc(name)}">${esc(name)}</b>
+      <code>${num((weight??1)*100)}%</code></div><small>${esc(detail)}</small>`);
+  };
+  for(const [i,l] of layers.entries()){
+    const mode=l.additive?'增量 · '+(l.reference||'绑定姿势'):l.modelSpaceRotation?'模型旋转':'覆盖';
+    const mask=(l.root||'整个模型')+(l.exclude?.length?' · 排除 '+l.exclude.join('、'):'');
+    add((i+1)+'　'+l.animation,l.weight,(l.time??0).toFixed(3)+' s · '+mode+' · '+mask);
+  }
+  for(const c of constraints){
+    const target=Array.isArray(c.target)?formatPoint(c.target):JSON.stringify(c.target);
+    add((c.type==='reach'?'触及':'瞄准')+'　'+c.node,c.weight,'目标　'+target);
+  }
+  $('section',host).innerHTML=rows.join('');
+}
 
 function clipOptions(t,key,label,blank){
   return `<label class="motion-value"><span>${label}</span><select aria-label="${label}" data-motion="${key}">
@@ -14,7 +38,9 @@ function clipOptions(t,key,label,blank){
 }
 function clips(t){
   const m=t.settings,read=t.source&&t.mode!=='source',clip=t.meta.clips.find(c=>c.name===m.animation);
-  return `${t.source?`<div class="motion-base">
+  return `${t.meta.frozen?`<label class="motion-thaw"><input id="advanceFrozen" type="checkbox"
+       ${t.advanceFrozen?'checked':''}>现场冻结，仅在试调中推进动作</label>`:''}
+    ${t.source?`<div class="motion-base">
     <button data-base="live" class="${read?'on':''}">暂停时的动作</button>
     <button data-base="source" class="${read?'':'on'}">开局试调</button></div>
     ${read?'<button id="adoptMotion">复制当前参数到开局试调</button>':''}`:''}
@@ -32,7 +58,7 @@ function clips(t){
       <input id="weightFader" type="range" min="0" max="1" step=".005" value="${m.blendWeight}" aria-label="调节混入权重">
       ${field('fadeSeconds','淡入 s',num(m.fadeSeconds),'min="0"')}
       <p class="hint">淡入 0 秒保持固定权重，正值按完整的 0 → 1 时长推进。</p>`:''}
-    </div><div class="motion-group">
+    </div>${stack}<div class="motion-group">
       ${field('window','预览帧数',t.end,'min="1" max="'+t.limit+'"')}
       <button id="shiftOrigin">将画面中的姿势设为起点</button>
       <p class="hint">预览按 60 Hz 采样。下方慢放只改变观看速度。${t.source?'写回的是起点参数，脚本仍能覆盖。':'只读预览，不修改模型或场景。'}</p>
@@ -43,7 +69,8 @@ function bones(t){
   const names=t.meta.nodes.filter(([,name])=>name),joints=t.meta.nodes.filter(([, ,joint])=>joint);
   if(!names.length)return '<p class="hint">模型没有命名节点。可检查骨线，导出 glTF 时请为挂点设置唯一名称。</p>';
   const socket=t.sockets[t.active],name=esc(socket.node);
-  return `<div class="motion-sockets">${t.sockets.map(({node},i)=>`
+  return `${t.take?.run?'<p class="hint">实战取样中。改动挂点会返回固定姿势试调。</p>':''}
+    <div class="motion-sockets">${t.sockets.map(({node},i)=>`
     <button data-slot="${i}" class="${i===t.active?'on':''}" title="${esc(node)}">
       <b>${letter(i)}</b><span class="clip">${esc(node)}</span></button>`).join('')}
     <button id="toggleB" title="${t.sockets.length===2?'只看 A':'添加 B 挂点'}">${t.sockets.length===2?'− B':'+ B'}</button></div>
@@ -70,7 +97,7 @@ function tree(t){
       <i class="${joint?'joint':''}"></i><span class="clip">${esc(label||'未命名')}</span><code>#${index}</code></button>`;
   }).join('')||'<span class="hint">无匹配节点</span>';
 }
-function query(t){
+function query(){
   return `<p class="hint">将参数传给 Studio 的 motion 操作。它会重新读取当前暂停帧，无需打开此窗口。若需要逐帧位置，加入 "samples": true。</p>
     <textarea id="motionArgs" readonly spellcheck="false" aria-label="动作取样参数"></textarea>
     <button id="copyMotion">复制参数</button>
@@ -82,7 +109,7 @@ export function showPanel(t,tab){
   t.tab=tab;
   for(const b of $$('[data-light-tab]',t.desk))b.classList.toggle('on',b.dataset.lightTab===tab);
   const scroll=t.panel.scrollTop;
-  t.panel.innerHTML=tab==='clips'?clips(t):tab==='bones'?bones(t):query(t);
+  t.panel.innerHTML=tab==='clips'?clips(t):tab==='bones'?bones(t):tab==='take'?t.take.panel(stack):query();
   if(tab==='bones'){
     tree(t);
     const item=$('[data-bone].selected',t.panel);
@@ -91,12 +118,17 @@ export function showPanel(t,tab){
   t.schedule();
 }
 export function updatePanel(t,pose){
+  const host=$('#motionStack',t.panel);
+  if(host)updateStack(host,pose);
+  if(t.tab==='take')t.take.update(pose);
   if(t.tab==='bones'){
     const label=$('#motionPosition');
     if(label)label.textContent=(t.isolated?'模型 ':'世界 ')+formatPoint(pose.points?.[t.active]);
   }
   if(t.tab!=='query')return;
-  const args={...t.target,...(t.isolated?{}:{scene:t.live.scene,ticks:t.player.ticks}),
+  const args=t.take?.run?t.take.query(t.take.start+t.tick):
+    {...t.target,...(t.isolated?{}:{scene:t.live.scene,ticks:t.player.ticks,generation:t.live.generation}),
+    ...(t.advanceFrozen?{advanceFrozen:true}:{}),
     settings:t.settings,tick:t.tick,...(t.sockets.length?{sockets:t.sockets,range:{start:0,end:t.end}}:{})};
   const elm=$('#motionArgs'),value=JSON.stringify(args,null,2);
   if(elm.value!==value){const top=elm.scrollTop;elm.value=value;elm.scrollTop=top;}
@@ -105,6 +137,7 @@ export function updatePanel(t,pose){
 export function bindPanel(t){
   for(const b of $$('[data-light-tab]',t.desk))b.onclick=()=>{
     t.stopClock();t.panel.scrollTop=0;
+    if(b.dataset.lightTab==='clips')t.take?.leave();
     if(b.dataset.lightTab==='bones')t.showSkeleton();
     t.fields(b.dataset.lightTab);
   };
@@ -112,6 +145,9 @@ export function bindPanel(t){
     const input=e.target,key=input.dataset.motion;
     if(input.id==='boneFilter'){tree(t);return;}
     t.stopClock();
+    if(input.id==='advanceFrozen'){
+      t.advanceFrozen=input.checked;t.invalidate();t.clock(0);return;
+    }
     if(input.type==='number'&&!input.checkValidity()){t.schedule();return;}
     if(input.dataset.offset!==undefined){
       t.sockets[t.active].offset[+input.dataset.offset]=input.valueAsNumber;
@@ -142,7 +178,9 @@ export function bindPanel(t){
     const b=e.target.closest('button');
     if(!b)return;
     t.stopClock();
-    if(b.dataset.bone!==undefined)t.chooseBone(+b.dataset.bone);
+    if(b.id==='takeStart')await t.take.launch();
+    else if(b.dataset.instant!==undefined)t.clock(+b.dataset.instant-t.take.start);
+    else if(b.dataset.bone!==undefined)t.chooseBone(+b.dataset.bone);
     else if(b.dataset.slot!==undefined){t.active=+b.dataset.slot;t.fields('bones');}
     else if(b.id==='toggleB'){
       if(t.sockets.length===2){t.sockets.pop();t.active=0;}

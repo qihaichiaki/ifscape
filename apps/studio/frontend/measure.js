@@ -9,7 +9,7 @@ export const failure=(code,message)=>Object.assign(Error(message),{info:{code}})
 
 export function rebuild(player,clip,times){
   const t=performance.now();
-  const script={scene:clip.scene,seed:clip.seed,steps:sampled(clip.steps,times),trackSessions:true,trackAudio:true};
+  const script={scene:clip.scene,seed:clip.seed,arrival:clip.arrival,steps:sampled(clip.steps,times),trackSessions:true,trackAudio:true};
   const report=player.api.control({op:'replayTo',script});
   if(!report.ok)throw failure('replay_failed',report.errors?.join(' ')||'重播失败。');
   if(report.audioOverflow)throw failure('missing_audio','声音事件超过上限，无法核对。');

@@ -40,7 +40,7 @@ def publish(session, args):
     ticks = trace["recordedTicks"]
     ac = {k: final[k] for k in ("frame", "scene", "seed", "camera2d", "camera3d", "generation")}
     history = [{"ticks": n, "generation": i+1, "stamp": session.stamp} for i, n in enumerate(args["sessionTicks"])]
-    trace = {k: trace[k] for k in ("scene", "seed", "recordedTicks", "recordedWith", "steps")}
+    trace = {k: trace[k] for k in ("scene", "seed", "recordedTicks", "recordedWith", "steps", "arrival") if k in trace}
     packet = {"schema": fb.SCHEMA, "id": "fb-"+secrets.token_hex(12), "createdUtc": utc(),
               "project": session.project.id, "platform": "web", "note": note, "versions": session.versions,
               "anchor": {**ac, "ticks":ticks, "design":design, "viewport":design, "fit":[0,0,*design]},

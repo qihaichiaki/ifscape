@@ -81,7 +81,8 @@ export async function reloadResources(app,args){
   if(p.observer.flying||p.observer.draft)throw Error('请先完成当前镜头移动。');
   app.scenes.pause();
   const lastClip=!p.failure&&p.ticks?p.trace():null;
-  const clip=args.replay&&lastClip?lastClip:{scene:args.scene,seed:args.seed,steps:[],recordedTicks:0};
+  const clip=args.replay&&lastClip?lastClip:
+    {scene:args.scene,seed:args.seed,arrival:s.editorArrival,steps:[],recordedTicks:0};
   app.busy('试载更新资源…');
   app.reloading=true;
   const frame=openFrame(s.title,args.target,'reload/'+args.key+'/game/');
@@ -93,8 +94,8 @@ export async function reloadResources(app,args){
       const check=endpoint.patchFiles(s.document.files,'reloadData');
       if(!check.ok||!check.reload?.accepted)throw Error(check.errors?.join('\n')||'更新后草稿无法挂载。');
     }
-    const {scene,seed,steps}=clip;
-    const reply=endpoint.control({op:'replayTo',mounted:true,script:{scene,seed,steps,trackAudio:true,trackSessions:true}});
+    const {scene,seed,arrival,steps}=clip;
+    const reply=endpoint.control({op:'replayTo',mounted:true,script:{scene,seed,arrival,steps,trackAudio:true,trackSessions:true}});
     if(!reply.ok||!reply.final||reply.audioOverflow)throw Error(reply.errors?.join('\n')||'更新后的试玩未通过。');
     const reached=reply.final.frame+(reply.sessionTicks?.at(-1)??0);
     if(reached!==clip.recordedTicks)throw Error('只重播到第 '+reached+' 步。请取消重播后重新试载。');

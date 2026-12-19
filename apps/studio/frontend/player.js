@@ -23,7 +23,7 @@ export function openFrame(title,stamp,path) {
   const iframe=document.createElement('iframe');
   iframe.tabIndex=-1;iframe.inert=true;
   iframe.title='WebGL 2 · '+title;
-  iframe.src=path+'?test=1&source='+stamp;
+  iframe.src=path+'?test=1&studio=1&source='+stamp;
   $('#engines').append(iframe);
   return iframe;
 }
@@ -112,11 +112,12 @@ export class Player {
     this.keys.clear(); this.gamepads.clear(); this.buttons=0;
     this.events=[];this.timeline=[];this.pending=[];this.ticks=0;this.cues=[];
     this.traceDirty=true;
-    this.startGeneration=0;
+    this.startGeneration=0;this.arrival=undefined;
     this.needsSnapshot=false;
   }
   trace(){
     return {steps:this.events,recordedTicks:this.ticks,seed:this.seed,scene:this.initialScene,
+            ...(this.arrival?{arrival:this.arrival}:{}),
             recordedWith:this.last?.version,history:this.timeline,content:this.content};
   }
   record(op){
@@ -139,7 +140,7 @@ export class Player {
     }catch(error){
       // A valid scene can still be rejected by the startup script. Never
       // attribute the previous frame to that draft or stop the sync loop.
-      if(!state.dirty&&!this.last&&state.editorScene===state.entryScene)throw error;
+      if(!state.dirty&&!this.last&&!state.editorArrival&&state.editorScene===state.entryScene)throw error;
       this.content=null;
       this.failure=String(error.message||error).slice(0,4096);
       this.app.log(this.failure,true);
@@ -166,7 +167,8 @@ export class Player {
     // from its configured origin without decoding these same assets twice.
     this.textureScale(state);
     const scene=state.editorScene,{seed=1}=state.document.files['game.json'];
-    const reply=this.api.control({op:'replayTo',mounted:true,script:{scene,seed,steps:[],trackAudio:true}});
+    const reply=this.api.control({op:'replayTo',mounted:true,
+      script:{scene,seed,arrival:state.editorArrival,steps:[],trackAudio:true}});
     if(!reply.ok)throw Error(reply.errors?.join('\n')||'开局预览失败。');
     this.content=state.content;
     this.resetTrace();
@@ -181,7 +183,7 @@ export class Player {
     if(!this.secondary&&this.last?.scene!==value.scene)this.observer.reset();
     if(!this.startGeneration) {
       this.startGeneration=value.generation;
-      this.initialScene=value.scene;this.seed=value.seed;
+      this.initialScene=value.scene;this.seed=value.seed;this.arrival=value.arrival;
     }
     this.last={...value,generation:value.generation-this.startGeneration+1};
     if(this.timeline.at(-1)?.generation!==this.last.generation){
@@ -250,7 +252,8 @@ export class Player {
     if(!clip||!Array.isArray(clip.steps))throw Error('尚无可重复的片段。');
     const t=performance.now();
     this.playing=false;
-    const reply=this.api.control({op:'replayTo',mounted,deferPreview:!draw,script:{scene:clip.scene,seed:clip.seed,steps:clip.steps,trackSessions:true,trackAudio:true}});
+    const reply=this.api.control({op:'replayTo',mounted,deferPreview:!draw,
+      script:{scene:clip.scene,seed:clip.seed,arrival:clip.arrival,steps:clip.steps,trackSessions:true,trackAudio:true}});
     if(!reply.ok)throw Error(reply.errors?.join(' '));
     this.acceptReplay(reply,clip,draw);
     this.seekMs=performance.now()-t;
@@ -260,7 +263,7 @@ export class Player {
     this.resetTrace();
     this.timeline=reply.sessionTicks.map((ticks,i)=>({generation:i+1,ticks,scene:reply.sessionScenes?.[i]}));
     this.startGeneration=reply.final.generation-this.timeline.length+1;
-    this.seed=clip.seed;this.initialScene=clip.scene;
+    this.seed=clip.seed;this.initialScene=clip.scene;this.arrival=clip.arrival;
     this.events=structuredClone(clip.steps);this.ticks=clip.recordedTicks;
     this.receive(reply,0,draw);
   }
@@ -320,9 +323,10 @@ export class Player {
       this.step(a.frames??1);
     }else if(op==='stop'){
       this.playing=false;
+      const arrival=this.secondary?this.arrival:this.app.state.editorArrival;
       this.resetTrace();
       const scene=this.secondary?this.initialScene:this.app.state.editorScene;
-      this.receive(this.api.control({op:'replayTo',script:{scene,steps:[],trackAudio:true}}));
+      this.receive(this.api.control({op:'replayTo',script:{scene,arrival,steps:[],trackAudio:true}}));
     }else if(op==='drive'){
       this.playing=false;this.release();
       const base=this.ticks;

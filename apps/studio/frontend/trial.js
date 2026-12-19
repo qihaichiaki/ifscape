@@ -16,7 +16,9 @@ export function tint(original,color){
 export async function showTrial(app,Type,options){
   const {player}=app,scene=player.observer;
   if(!player.api||!player.last||scene.drag||$('#modal').open)return;
-  if(app.review.active){app.toast('请先结束回看，再试调场景。');return;}
+  if(app.review.active&&(!Type.reviewInspection||app.review.compare.active)){
+    app.toast('请先结束回看或对比。');return;
+  }
   scene.cancelPlace();scene.exitFlight();
   await scene.finishView();
   await app.queue;
@@ -24,7 +26,7 @@ export async function showTrial(app,Type,options){
   if(app.state.content!==player.content||(!Type.liveInspection&&app.state.editorScene!==player.last?.scene)){
     app.toast('请回到当前草稿的开局场景后再试调。',true);return;
   }
-  player.operate('pause');
+  if(app.review.active)app.review.pause();else player.operate('pause');
   try{
     const trial=new Type(app,options);
     trial.open();
@@ -39,6 +41,7 @@ export class Trial{
     this.app=app;
     this.player=app.player;
     this.s=app.state;
+    this.reviewClip=app.review.active?app.review.clip:null;
     this.live=this.player.last;
     const game=this.s.view.mode==='game';
     this.hidden=game?[]:this.player.observer.hidden();
@@ -141,14 +144,17 @@ export class Trial{
     if(!this.playClock)return;
     cancelAnimationFrame(this.playClock);
     this.playClock=0;
-    $('#trialPlay').innerHTML=icon('play',14);
-    $('#trialPlay').setAttribute('aria-pressed','false');
+    // The shared modal has already detached our desk on the close event.
+    const button=$('#trialPlay',this.desk);
+    button.innerHTML=icon('play',14);
+    button.setAttribute('aria-pressed','false');
   }
   toggleClock(){
     if(this.playClock){this.stopClock();this.schedule();return;}
     const start=performance.now()-this.timeOffset*1000;
     let previous=0;
     const tick=now=>{
+      if(!this.dialog.open||!this.desk.isConnected){this.stopClock();return;}
       this.playClock=requestAnimationFrame(tick);
       if(now-previous<1000/24)return;
       previous=now;
@@ -252,7 +258,8 @@ export class Trial{
   }
   stale(){
     return this.app.state.copy!==this.s.copy||this.app.state.revision!==this.s.revision||
-      this.live!==this.player.last||this.player.playing||this.app.review.active;
+      this.live!==this.player.last||this.player.playing||this.app.review.playing||
+      (this.app.review.active?this.app.review.clip:null)!==this.reviewClip;
   }
   guard(){
     if(!this.saving&&this.stale())this.fail('工作区或游戏已刷新。请关闭后重新试调。');
