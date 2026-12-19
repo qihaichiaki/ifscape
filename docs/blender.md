@@ -1,0 +1,63 @@
+# 从 Blender 导出能直接接入的角色
+
+把可编辑的 `.blend` 和一份小配方放在游戏的 `art/` 下。配方写明导出哪个集合、游戏会调用哪些挂点、动作和材质，以及预算。工具先在临时目录里生成 GLB，检查通过才装到 `assets/`。只想快速看模型摘要时可继续用 `asset model`。
+
+## 试一只会振翅的机械燕
+
+在引擎源码根目录运行下面的 PowerShell。第一行改成本机可信的 Blender 可执行文件绝对路径。`$demo` 必须是新目录。脚本从零生成珐琅纹理、黄铜羽片、13 个关节、两个循环和单独的静态停靠架。可直接打开生成的 `swallow.blend` 查看。
+
+```powershell
+$blender = 'C:\Program Files\Blender Foundation\Blender 5.3\blender.exe'
+$demo = Join-Path $env:TEMP ('ifscape-swift-' + [guid]::NewGuid())
+& $blender --background --factory-startup --disable-autoexec --python-exit-code 1 --python tests/fixtures/dcc/make_swift.py -- $demo
+python ifscape.py asset blender "$demo/swallow.json" --blender $blender --json
+python ifscape.py asset blender "$demo/perch.json" --blender $blender --json
+python ifscape.py asset preflight "$demo/assets/swallow/swallow.glb" --recipe "$demo/swallow.json" --json
+```
+
+在已安装的开发包中，可将示例里的 `python ifscape.py` 换为 `Ifscape.Cli.exe`。生成机械燕的[示例源文件](../tests/fixtures/dcc/make_swift.py)在引擎仓库。已有作品可以直接从配方开始，检查现成 GLB 无需安装 Blender。
+
+## 一个配方管一次导出
+
+下面的配方放到 `art/swallow/swallow.json`，同目录放 `swallow.blend`。
+
+```json
+{
+  "source": "swallow.blend",
+  "output": "assets/swallow/swallow.glb",
+  "collection": "Flight",
+  "animations": "tracks",
+  "sockets": ["heart", "tip.R", "tip.L"],
+  "materials": ["Peacock", "Sunlight"],
+  "clips": {
+    "flap": {"duration": 0.5, "loop": true},
+    "soar": {"duration": 2, "loop": true}
+  },
+  "budget": {"draws": 6, "triangles": 24000, "joints": 13, "bytes": 1200000}
+}
+```
+
+- `source` 相对配方目录。`output` 相对最近一层含 `game.json` 的项目根，找不到项目时相对配方目录。用正斜杠，源文件须在配方目录或其子目录，目标必须是 `assets/` 内的 `.glb`。
+- `collection` 选取一个集合及其子集合。请将骨架和挂点一起放入，确保当前视图层包含它们。省略时选择活动场景。导出器排除相机、灯和扬声器，会在进程内显示被选对象，忽略视口中的临时隐藏状态。
+- `animations` 默认 `actions`，使用活动动作或已放入 NLA 的动作。`tracks` 按 NLA 轨道导出，适合把条带和修改器合成一个片段。`none` 只导出静态姿势且预检要求无动画。片段按场景帧率逐帧采样，起点移至零。参考 [Blender 的 glTF 动画导出说明](https://docs.blender.org/manual/zh-hans/4.5/addons/import_export/scene_gltf2.html)。
+- `sockets`、`materials` 和 `clips` 是必需项清单，允许额外内容。挂点用唯一的骨骼或空物体名。时长单位是秒，允许 0.001 秒偏差。`loop` 只检查首尾变换连续性，播放是否循环仍由游戏指定。
+- `budget` 按 glTF 默认场景的实际网格实例统计三角形和图元数。`draws` 是主画面逐图元绘制的估算，不含阴影、镜面或额外透明处理。`joints` 看单套蒙皮的最大关节数。以上要求均可省略。
+
+## 修改模型后保留已有成果
+
+首次导出只创建新文件。更新时，先确认准备替换的 GLB，再把它的原 SHA256 交给命令。若模型在导出期间被别人改动、配方变更、源文件更新或检查不通过，现有版本会保留。
+
+```powershell
+$old = (Get-FileHash -LiteralPath "$demo/assets/swallow/swallow.glb" -Algorithm SHA256).Hash
+python ifscape.py asset blender "$demo/swallow.json" --blender $blender --replace $old --json
+```
+
+只打开可信的本机作品。导出以 [Blender 后台进程](https://docs.blender.org/manual/zh-hans/5.3/advanced/command_line/arguments.html) 运行，使用出厂设置、禁用文件脚本自动执行，不保存打开的原件。它不提供系统级隔离。依赖自动运行 Python 脚本的驱动器应先烘焙。纹理建议打包，外部依赖不会计入 `sourceSha256`。本流程在 Windows 的 Blender 5.3.1 实测，其他版本的导出选项和二进制结果可能不同。
+
+## 查看检查结果
+
+独立命令 `asset preflight FILE.glb [--recipe RULES.json] --json` 也接受仅包含 `clips`、`materials`、`sockets` 或 `budget` 的检查文件。成功时查看 `clips[].seam`、`skinJoints`、`materialSlots`、预算实测和 `warnings`。失败时查看 `error.path` 或 `error.issues`。例如 `/animations/0/channels/4` 对应第一段动画的第五条轨道，循环问题会给出节点和差值。
+
+- 接受单个二进制块、内嵌 PNG 或 JPEG 的自包含 [glTF 2.0 GLB](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html)。此预检流程要求稠密访问器、普通三角面和首套 UV，检查索引、属性范围和图像签名。稀疏数据或压缩网格请先展开。不会解码每个像素。
+- 每套蒙皮上限 64 个关节，每个顶点最多 4 个影响。多出的影响、无效索引、负权重和全零权重需要在源模型修正。骨骼权重未归一会给出提醒。角色动画限平移、四元数旋转和缩放。形态键动画请先改用骨架或离线烘焙。
+- 循环首尾的平移与缩放向量差各容许 0.001，旋转差容许 0.25°。四元数正负等价，三次样条比较关键值。首尾速度、衣摆碰撞、脚步漂移和实机配色仍需复查。可在[工作台](studio-3d.md)选中模型，查看动作与挂点，再在[运行中跟踪](motion3d.md)关键部位。
