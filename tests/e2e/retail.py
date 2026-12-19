@@ -103,7 +103,22 @@ class Desktop:
         self.exe = folder / (self.id + ".exe")
         self.api = Windows()
         self.env = os.environ.copy()
-        self.env.pop("IFSCAPE_HOME", None)
+        # A scratch directory can be nested under a real checkout. Without an explicit
+        # home the Windows player searches its ancestors and can write to that checkout.
+        from toolchain.workspace.locations import linked
+
+        root = folder.resolve()
+        require(root != user.resolve() and root.is_relative_to(user.resolve()), "Expected a disposable player copy")
+        settings = root / ".ifscape.local.json"
+        require(
+            not (settings.exists() or linked(settings))
+            and not any(
+                linked(p)
+                for p in (folder, root / "userdata", root / "userdata/saves", root / "userdata/saves" / self.id)
+            ),
+            "Refusing redirected test storage",
+        )
+        self.env["IFSCAPE_HOME"] = str(root)
         system = Path(os.environ["SystemRoot"])
         self.env.update(PATH=os.pathsep.join(map(str, (system / "System32", system))),
                         LOCALAPPDATA=str(user / "private"))

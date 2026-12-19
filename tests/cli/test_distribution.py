@@ -51,6 +51,24 @@ class DistributionTests(unittest.TestCase):
     def release(self):
         return package(self.project, "web", self.binary, self.output)
 
+    def test_retail_driver_pins_storage_even_under_an_engine_checkout(self):
+        from tests.e2e import retail
+
+        # With an unset home the Windows player searches ancestors for these markers.
+        (self.temp / "ifscape.py").touch()
+        markers = self.temp / "toolchain/workspace"
+        markers.mkdir(parents=True)
+        (markers / "locations.py").touch()
+        with patch.object(retail, "Windows"):
+            player = retail.Desktop(self.project, self.binary, self.temp, {})
+            self.assertEqual(Path(player.env["IFSCAPE_HOME"]), self.binary.resolve())
+            self.assertEqual(player.saves, self.binary / "userdata/saves" / self.project.id)
+            with self.assertRaises(AssertionError):
+                retail.Desktop(self.project, self.temp, self.binary, {})
+            write_json(self.binary / ".ifscape.local.json", {"paths": {"saves": str(self.temp)}})
+            with self.assertRaises(AssertionError):
+                retail.Desktop(self.project, self.binary, self.temp, {})
+
     def test_player_rejects_current_and_legacy_studio_paths(self):
         from tests.e2e.retail import check_program
 
