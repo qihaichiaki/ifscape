@@ -156,6 +156,18 @@ class DeveloperChecks(unittest.TestCase):
         plan = self.command("--list", "--for", "templates/basic3d/tests/initial.json")
         self.assertIn("replay.basic3d", plan["suggested"])
 
+    def test_duplicate_replay_id_names_both_projects_before_selection(self):
+        aliases = {"examples/probe": "replay.probe", "templates/probe": "replay.probe"}
+        with patch.dict("tests.catalog.REPLAYS", aliases):
+            with self.assertRaisesRegex(ValueError, "replay.probe.*examples/probe.*templates/probe"):
+                list(checks(Path("work"), Path("reports"), 2))
+
+    @unittest.skipUnless(os.name == "nt", "Windows path spelling")
+    def test_path_selection_retains_case_but_matches_windows_files(self):
+        for path in ("apps/studio/frontend/shortcuts.js", "examples/vale/tests/feathers.json", "tests/cli/test_hub.py"):
+            with self.subTest(path=path):
+                self.assertEqual(select(self.catalog, files=[path.upper()]), select(self.catalog, files=[path]))
+
     @unittest.skipUnless(os.name == "nt", "Windows directory junctions")
     def test_discovery_ignores_linked_games_and_tests(self):
         import _winapi

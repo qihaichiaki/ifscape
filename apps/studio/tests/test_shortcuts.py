@@ -74,9 +74,10 @@ class Shortcuts(unittest.TestCase):
         self.assertEqual(error.exception.code, "local_only")
         for bindings in ([], {"fly": 2}, {"": "Shift"}, {"fly": "KeyA\n"}, {"fly": "x"*65},
                          {"键位": ""}, {f"a{i}": "KeyA" for i in range(129)}):
-            with self.subTest(bindings=bindings), self.assertRaises(Problem) as error:
-                request(self.session, "shortcuts.save", bindings=bindings, revision=0)
-            self.assertEqual(error.exception.code, "invalid_shortcuts")
+            with self.subTest(bindings=bindings):
+                with self.assertRaises(Problem) as error:
+                    request(self.session, "shortcuts.save", bindings=bindings, revision=0)
+                self.assertEqual(error.exception.code, "invalid_shortcuts")
         with self.assertRaises(Problem):
             request(self.session, "shortcuts.save", bindings={}, revision=False)
         self.assertFalse(self.path.exists())

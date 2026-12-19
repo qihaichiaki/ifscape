@@ -40,7 +40,7 @@ python -B -m tests audio_balance music_fades audio_changes --jobs 4
 python -B -m tests locations navigation shortcuts
 ```
 
-- 对 `examples/`、`templates/`、`tests/fixtures/` 下有 `game.json` 和 `tests/*.json` 的工程，按目录名自动生成 `replay.<目录名>`，不扫描个人游戏库。检索与单测发现会跳过重定向文件，不经目录联接继续搜索。例如 `--find feathers` 能找到现成的 `examples/vale/tests/feathers.json`，运行 `python -B -m tests replay.vale` 会验证它所在的整套回放。只跑某一条见下文的[游戏测试](#改一个游戏时)。
+- 对 `examples/`、`templates/`、`tests/fixtures/` 下有 `game.json` 和 `tests/*.json` 的工程，按目录名自动生成 `replay.<目录名>`，不扫描个人游戏库。ID 重名时列出两处来源并停止，避免误跑另一套回放。Windows 路径选测忽略大小写。检索和单测发现跳过重定向文件。例如 `--find feathers` 能找到现成的 `examples/vale/tests/feathers.json`，运行 `python -B -m tests replay.vale` 会验证它所在的整套回放。只跑某一条见下文的[游戏测试](#改一个游戏时)。
 - 双端回放调用原 CLI，在 `parity.json` 核对断言、资源释放、快照和末态。`replay.tide` 和 `replay.vale` 沿用[双端验收](../../tests/integration/acceptance.py)的模拟数值绝对容差 0.0001，记录最大偏差和字段路径。其他套件用零容差。断言记录须一致。视觉子目录、压力脚本、听感与真实时序另验。
 - 结果在 `.local/reports/check-*/summary.json`，每项保留独立日志，失败时另含末尾诊断。一次失败不会掩盖后续项目。退出码 0 表示所选检查通过，1 表示检查失败、全未执行或存在上述未验暂存版本，2 表示参数或启动错误。总测试数和跳过数只统计单测。发生跳过时看具体原因。
 - 每轮使用独立设置、游戏库与临时文件，子进程不继承个人 `IFSCAPE_HUB_CONFIG`。实际检查通过后清理本轮临时目录，包括仅因暂存版本不同而未完成的情况。检查失败或传 `--keep` 时保留并返回 `work`。耗时对照、完整发行与需要原始资料的检查仍按各自的流程执行。

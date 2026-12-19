@@ -55,9 +55,10 @@ class Preview(unittest.TestCase):
         self.assertEqual(self.op("preview.get")["limit"], 0)
         for value in (None, -1, False, 1, 4, 30.5, "30", 61, 120, []):
             for op in ("preview.limit", "preview.save"):
-                with self.subTest(op=op, value=value), self.assertRaises(Problem) as err:
-                    self.op(op, limit=value, compact=False, revision=0)
-                self.assertEqual(err.exception.code, "invalid_preview")
+                with self.subTest(op=op, value=value):
+                    with self.assertRaises(Problem) as err:
+                        self.op(op, limit=value, compact=False, revision=0)
+                    self.assertEqual(err.exception.code, "invalid_preview")
         self.assertEqual(self.path.read_bytes(), invalid)
         saved = self.op("preview.save", limit=5, revision=0, compact=False)
         self.assertEqual(read_object(self.path), saved)

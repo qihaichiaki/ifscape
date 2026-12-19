@@ -285,9 +285,10 @@ class Locations(unittest.TestCase):
         _winapi.CreateJunction(str(game / "scenes"), str(alias))
         self.addCleanup(os.rmdir, alias)
         for path in (alias / "slots", "\\\\?\\" + str(game / "scenes/slots")):
-            with self.subTest(path=path), self.assertRaises(Problem) as error:
-                paths.change("saves", path)
-            self.assertEqual(error.exception.code, "overlap")
+            with self.subTest(path=path):
+                with self.assertRaises(Problem) as error:
+                    paths.change("saves", path)
+                self.assertEqual(error.exception.code, "overlap")
         self.assertEqual(paths.settings().read_bytes(), self.initial)
 
     def test_reset_out_of_a_legacy_project_keeps_the_history_protected(self):

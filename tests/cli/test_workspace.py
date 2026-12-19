@@ -340,9 +340,10 @@ class WorkspaceTests(unittest.TestCase):
                    str(target) + ".../game.json", str(target) + ":stream", "\\\\?\\" + str(target),
                    self.root / "HIDDEN~1/game.json", shortcut / "game.json"]
         for value in aliases:
-            with self.subTest(path=value), self.assertRaises(Problem) as fail:
-                guard(value)
-            self.assertIn(fail.exception.code, ("excluded", "linked_path"))
+            with self.subTest(path=value):
+                with self.assertRaises(Problem) as fail:
+                    guard(value)
+                self.assertIn(fail.exception.code, ("excluded", "linked_path"))
         for result in (scan(), scan(space=True)):
             self.assertEqual(result["games"], [])
             self.assertNotIn(target.name, str(result))

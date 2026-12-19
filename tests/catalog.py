@@ -84,9 +84,15 @@ def unavailable(name):
 
 
 def checks(work: Path, reports: Path, jobs: int, base="HEAD"):
+    origins = {}
     for check in all_checks(work, reports, jobs, base):
-        if not unavailable(check.name):
-            yield check
+        if unavailable(check.name):
+            continue
+        origin = check.args[0] if check.name.startswith("replay.") else check.source
+        if check.name in origins:
+            raise ValueError(f"Ambiguous check ID {check.name}: {origins[check.name]} and {origin}")
+        origins[check.name] = origin
+        yield check
 
 
 def plan(catalog, selected):
@@ -325,22 +331,29 @@ def select(catalog, names=(), files=()):
     selected = set()
     suggested = set()
     unmatched = []
+
+    def spelling(path):
+        return path.casefold() if os.name == "nt" else path
+
     for name in names:
         selected.update(expand(name))
     if files:
         selected.update(expand("integration.layout"))
-        for path in files:
-            matches = {name for name, check in catalog.items() if check.source == path}
+        for original in files:
+            path = spelling(original)
+            matches = {name for name, check in catalog.items() if spelling(check.source) == path}
             for prefix, targets in AREAS.items():
+                prefix = spelling(prefix)
                 if path == prefix.rstrip("/") or path.startswith(prefix):
                     for name in targets.split():
                         if not unavailable(name):
                             matches.update(expand(name))
             for project, name in REPLAYS.items():
+                project = spelling(project)
                 if path == project or path.startswith(project + "/"):
                     matches.add(name)
             if not matches:
-                unmatched.append(path)
+                unmatched.append(original)
             selected.update(matches & groups["unit"])
             suggested.update(matches - groups["unit"])
     if unmatched or not selected:
