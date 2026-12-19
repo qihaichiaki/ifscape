@@ -1,0 +1,9 @@
+{
+  "id": "minnow",
+  "title": "咕噜 · A Flying Minnow",
+  "width": 1200,
+  "height": 720,
+  "seed": 71253,
+  "scene": "scenes/morning.json",
+  "script": "assets/scripts/main.lua"
+}

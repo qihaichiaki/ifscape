@@ -1,0 +1,22 @@
+{
+  "name": "星潮",
+  "camera3d": {"eye": [0.37, 0.54, 1.54], "target": [0, 0.66, -0.02], "fov": 36.0, "near": 0.025, "far": 134},
+  "environment": {
+    "samples": 4, "shadows": true, "shadowSize": 8, "shadowCascades": 2, "shadowSoftness": 0.52,
+    "sky": "#0a3571", "horizon": "#5a9fb5", "ground": "#377996", "ambient": "#cedef8",
+    "sun": "#adceff", "direction": [-0.55, 0.275, -0.81], "intensity": 2.38,
+    "moon": 0.75, "sunSize": 1.87, "nebula": 1.15, "stars": 2.45, "aurora": 0.4,
+    "clouds": 0.31, "haze": 0.11, "fogStart": 3, "fogEnd": 100, "bloom": 0.18,
+    "saturation": 1.04, "vignette": 0.33
+  },
+  "ocean": {
+    "deep": "#075e72", "shallow": "#41bac2", "foam": "#ffd9c7", "height": 0,
+    "waveHeight": 0.036, "waveScale": 0.64, "speed": 0.58, "clarity": 2.1, "reflection": 0.82
+  },
+  "entities": [
+    {"id": "fish", "position": [0, 0.6, 0], "mesh": {"model": "assets/minnow.glb", "animation": "swim"}},
+    {"id": "key", "position": [-0.35, 1.36, 0.69], "light": {"color": "#fff1c8", "intensity": 2.1, "range": 1.92}},
+    {"id": "fill", "position": [0.49, 0.36, 0.76], "light": {"color": "#c5eaff", "intensity": 1.23, "range": 1.7}},
+    {"id": "rim", "position": [0.61, 1.15, -0.64], "light": {"color": "#ffd78e", "intensity": 2.7, "range": 1.8}}
+  ]
+}
