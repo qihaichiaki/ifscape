@@ -1,5 +1,6 @@
 #pragma once
 #include "model.hpp"
+#include "pipeline.hpp"
 #include <deque>
 
 namespace ifscape::render {
@@ -27,6 +28,7 @@ private:
     Assets& assets_;
     Textures& textures_;
     Program shader_, depth_, sky_;
+    Pipeline pipeline_;
     VertexArray empty_;
     Buffer bones_;
     Framebuffer shadow_;

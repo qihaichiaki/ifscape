@@ -24,7 +24,6 @@ uniform bool blendMode;
 out vec4 frag;
 const float PI=3.14159265359;
 vec3 linearColor(vec3 c) { return pow(max(c,vec3(0.0)),vec3(2.2)); }
-vec3 displayColor(vec3 c) { return pow(max(c,vec3(0.0)),vec3(1.0/2.2)); }
 
 float visibility(float nl) {
     if (!receiveShadow || nl<=0.0) return 1.0;
@@ -79,8 +78,7 @@ void main() {
     float rough=clamp(material.y*mr.g,.07,1.0);
     vec3 color=unlit?base:brdf(n,v,base,metal,rough);
     color+=emissive*linearColor(texture(emissiveMap,uv).rgb);
-    if (!unlit) color=color/(1.0+.13*max(color-.55,vec3(0.0)));
     float fog=smoothstep(fogRange.x,fogRange.y,length(eye-world));
-    vec3 tone=mix(displayColor(color),fogColor,fog);
+    vec3 tone=mix(color,fogColor,fog);
     frag=vec4(tone,blendMode?alpha:1.0);
 }

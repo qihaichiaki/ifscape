@@ -31,7 +31,7 @@ bool inFrustum(const Primitive& p,const Mat4& mvp) {
 
 Stage::Stage(Assets& assets,Textures& bank) : assets_(assets),textures_(bank),
     shader_(assets,"world.vert","world.frag"),depth_(assets,"world.vert","depth.frag"),
-    sky_(assets,"sky.vert","sky.frag") {
+    sky_(assets,"sky.vert","sky.frag"),pipeline_(assets) {
     glBindBuffer(GL_UNIFORM_BUFFER,bones_.id());
     glBufferData(GL_UNIFORM_BUFFER,64*sizeof(Mat4),nullptr,GL_DYNAMIC_DRAW);
     glBindBufferBase(GL_UNIFORM_BUFFER,0,bones_.id());
@@ -61,9 +61,13 @@ Model& Stage::asset(const std::string& file) {
 }
 void Stage::prepare(const World& world) {
     for (const auto& [id,e]:world.entities()) if (e.mesh) {
-        const auto& model=asset(e.mesh->model);
-        if (!e.mesh->animation.empty() && !model.clips.contains(e.mesh->animation))
-            throw std::runtime_error(id+": unknown clip "+e.mesh->animation);
+        const auto& mesh=*e.mesh;
+        for (const auto* file:{&mesh.model,&mesh.lodModel}) if (!file->empty()) {
+            const auto& model=asset(*file);
+            for (const auto* clip:{&mesh.animation,&mesh.blendAnimation})
+                if (!clip->empty() && !model.clips.contains(*clip))
+                    throw std::runtime_error(id+": unknown clip "+*clip+" in "+*file);
+        }
         if (!e.mesh->texture.empty()) textures_.get(e.mesh->texture,true);
     }
 }
@@ -77,11 +81,13 @@ void Stage::gather(const Context& c) {
     for (const auto& [id,e] : c.world.entities()) {
         if (!e.mesh || !e.visible || e.mesh->color.a<=0) continue;
         const auto& mesh=*e.mesh;
-        const auto& model=asset(mesh.model);
         const auto matrix=c.world.matrix(id);
         if (std::abs(glm::determinant(glm::mat3(matrix)))<1e-10f) continue;
+        const auto range=glm::length(c.world.camera3d.eye-Vec3(matrix[3]));
+        if (mesh.cullDistance>0 && range>=mesh.cullDistance) continue;
+        const auto& model=asset(!mesh.lodModel.empty() && range>=mesh.lodDistance?mesh.lodModel:mesh.model);
         const Pose* pose=&model.bindPose;
-        if (!mesh.animation.empty()) pose=&poses_.emplace_back(model.evaluate(mesh));
+        if (!mesh.animation.empty() || !mesh.blendAnimation.empty()) pose=&poses_.emplace_back(model.evaluate(mesh));
         const Texture* overrideTexture=mesh.texture.empty()?nullptr:&textures_.get(mesh.texture,true);
         for (const auto& p:model.geometry) {
             const bool skinned=p.skin>=0;
@@ -186,12 +192,15 @@ int Stage::draw(const Context& c,Viewport viewport) {
         glBindFramebuffer(GL_FRAMEBUFFER,0);
         checkGL("shadow pass");
     }
-    glViewport(viewport.x,viewport.y,viewport.width,viewport.height);
+    pipeline_.resize(viewport,c.world);
+    pipeline_.scene.bind();
+    glDepthMask(GL_TRUE);
+    glClear(GL_DEPTH_BUFFER_BIT);
     glDisable(GL_DEPTH_TEST); glDisable(GL_CULL_FACE); glDepthMask(GL_FALSE);
     sky_.use();
-    sky_.set("inverseView",glm::inverse(vp)); sky_.set("sky",Vec3(env.sky));
-    sky_.set("horizon",Vec3(env.horizon)); sky_.set("ground",Vec3(env.ground));
-    sky_.set("sun",Vec3(env.sun)); sky_.set("toSun",dir);
+    sky_.set("inverseView",glm::inverse(vp)); sky_.set("sky",linear(Vec3(env.sky)));
+    sky_.set("horizon",linear(Vec3(env.horizon))); sky_.set("ground",linear(Vec3(env.ground)));
+    sky_.set("sun",linear(Vec3(env.sun))); sky_.set("toSun",dir);
     glBindVertexArray(empty_.id());
     glDrawArrays(GL_TRIANGLES,0,3); ++calls_;
     shader_.use();
@@ -200,10 +209,11 @@ int Stage::draw(const Context& c,Viewport viewport) {
     glActiveTexture(GL_TEXTURE3); glBindTexture(GL_TEXTURE_2D,shadowDepth_.id());
     shader_.set("eye",camera.eye); shader_.set("toSun",dir); shader_.set("sunlight",linear(Vec3(env.sun))*env.intensity);
     shader_.set("atmosphere",linear(Vec3(env.ambient))); shader_.set("ground",linear(Vec3(env.ground)));
-    shader_.set("fogColor",Vec3(env.horizon)); shader_.set("fogRange",Vec2(env.fogStart,env.fogEnd));
+    shader_.set("fogColor",linear(Vec3(env.horizon))); shader_.set("fogRange",Vec2(env.fogStart,env.fogEnd));
     renderPass(shader_,vp,false);
     glActiveTexture(GL_TEXTURE0);
     checkGL("PBR pass");
+    calls_+=pipeline_.finish(c,viewport,pipeline_.scene);
     return calls_;
 }
 Json Stage::stats() const {
@@ -215,6 +225,7 @@ Json Stage::stats() const {
         skins+=model.skins.size();
     }
     return {{"modelCount",models_.size()},{"primitiveCount",parts},{"meshBytes",bytes},
+            {"hdr",pipeline_.hdr()},{"targetBytes",pipeline_.bytes()},
             {"skinnedRigs",skins},{"animations",animations},{"visibleDraws",visible_},
             {"drawnTrianglesWithShadows",triangles_},{"shadowMapSize",shadows_?mapSize:0}};
 }

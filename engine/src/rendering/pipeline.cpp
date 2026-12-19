@@ -1,0 +1,146 @@
+#include "pipeline.hpp"
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+#ifdef __EMSCRIPTEN__
+#include <emscripten/html5.h>
+#endif
+
+namespace ifscape::render {
+namespace {
+void sample(GLuint id,int unit) {
+    glActiveTexture(GL_TEXTURE0+unit);
+    glBindTexture(GL_TEXTURE_2D,id);
+}
+void storage(GLuint id,int w,int h,GLint format,GLenum external,GLenum type,GLint filter) {
+    sample(id,0);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,filter);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,filter);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
+    glTexImage2D(GL_TEXTURE_2D,0,format,w,h,0,external,type,nullptr);
+}
+} // namespace
+
+void Target::resize(int w,int h,bool hdr,bool depth) {
+    w=std::max(1,w); h=std::max(1,h);
+    if (width_==w && height_==h && hdr==floatColor_ && depth==depth_.has_value()) return;
+    storage(color_.id(),w,h,hdr?GL_RGBA16F:GL_RGBA8,GL_RGBA,hdr?GL_HALF_FLOAT:GL_UNSIGNED_BYTE,GL_LINEAR);
+    glBindFramebuffer(GL_FRAMEBUFFER,fbo_.id());
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,color_.id(),0);
+    if (depth) {
+        if (!depth_) depth_.emplace();
+        storage(depth_->id(),w,h,GL_DEPTH_COMPONENT24,GL_DEPTH_COMPONENT,GL_UNSIGNED_INT,GL_NEAREST);
+    } else depth_.reset();
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,GL_TEXTURE_2D,depth?depth_->id():0,0);
+    const auto status=glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    glBindFramebuffer(GL_FRAMEBUFFER,0);
+    if (status!=GL_FRAMEBUFFER_COMPLETE)
+        throw std::runtime_error("incomplete scene framebuffer "+std::to_string(status)+" at "+
+                                 std::to_string(w)+"x"+std::to_string(h));
+    width_=w; height_=h; floatColor_=hdr;
+}
+void Target::bind() const {
+    glBindFramebuffer(GL_FRAMEBUFFER,fbo_.id());
+    glViewport(0,0,width_,height_);
+}
+void Target::copyTo(const Target& dst) const {
+    glBindFramebuffer(GL_READ_FRAMEBUFFER,fbo_.id());
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER,dst.fbo_.id());
+    glBlitFramebuffer(0,0,width_,height_,0,0,dst.width_,dst.height_,GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT,GL_NEAREST);
+}
+void Target::color(int unit) const { sample(color_.id(),unit); }
+void Target::depth(int unit) const { sample(depth_.value().id(),unit); }
+size_t Target::bytes() const { return size_t(width_)*height_*((floatColor_?8:4)+(depth_?4:0)); }
+
+Pipeline::Pipeline(Assets& assets)
+    : down_(assets,"sky.vert","downsample.frag"),up_(assets,"sky.vert","upsample.frag"),
+      grade_(assets,"sky.vert","grade.frag"),present_(assets,"sky.vert","present.frag") {
+#ifdef __EMSCRIPTEN__
+    // WebGL 2 allows filtering RGBA16F, but rendering into it is optional.
+    hdr_=emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(),"EXT_color_buffer_float");
+#endif
+}
+void Pipeline::resize(Viewport v,const World& w) {
+    scene.resize(v.width,v.height,hdr_,true);
+    graded_.resize(v.width,v.height,false,false);
+    if (w.environment.bloom>0) {
+        if (!bloom_) bloom_.emplace();
+        int width=v.width,height=v.height;
+        for (auto& level:*bloom_) {
+            width=(width+1)/2; height=(height+1)/2;
+            level.resize(width,height,hdr_,false);
+        }
+    } else bloom_.reset();
+    if (w.ocean) {
+        if (!water) water.emplace();
+        water->resize(v.width,v.height,hdr_,true);
+        if (w.ocean->reflection>0) {
+            if (!reflection) reflection.emplace();
+            reflection->resize((v.width+1)/2,(v.height+1)/2,hdr_,true);
+        } else reflection.reset();
+    } else { water.reset(); reflection.reset(); }
+}
+size_t Pipeline::bytes() const {
+    size_t result=scene.bytes()+graded_.bytes();
+    if (bloom_) for (const auto& t:*bloom_) result+=t.bytes();
+    if (water) result+=water->bytes();
+    if (reflection) result+=reflection->bytes();
+    return result;
+}
+int Pipeline::finish(const Context& c,Viewport v,const Target& surface) {
+    const auto& env=c.world.environment;
+    const auto& camera=c.world.camera3d;
+    const float exposure=std::exp2(env.exposure);
+    glBindVertexArray(screen_.id());
+    glDisable(GL_CULL_FACE); glDisable(GL_DEPTH_TEST); glDepthMask(GL_FALSE); glDisable(GL_BLEND);
+    int calls=0;
+    const auto draw=[&]{ glDrawArrays(GL_TRIANGLES,0,3); ++calls; };
+    if (bloom_) {
+        down_.use();
+        down_.set("source",0);
+        const Target* prev=&surface;
+        for (const auto& level:*bloom_) {
+            level.bind();
+            prev->color(0);
+            down_.set("knee",prev==&surface?env.bloomThreshold/exposure:-1.f);
+            draw();
+            prev=&level;
+        }
+        glEnable(GL_BLEND); glBlendFunc(GL_ONE,GL_ONE);
+        up_.use(); up_.set("source",0);
+        for (int i=levels-1;i>0;--i) {
+            (*bloom_)[i-1].bind(); (*bloom_)[i].color(0);
+            draw();
+        }
+        glDisable(GL_BLEND);
+    }
+    graded_.bind();
+    grade_.use();
+    surface.color(0); surface.depth(1);
+    (bloom_?(*bloom_)[0]:surface).color(2);
+    grade_.set("source",0); grade_.set("depthMap",1); grade_.set("bloomMap",2);
+    grade_.set("grading",Vec4(exposure,env.bloom,env.vignette,env.saturation));
+    grade_.set("occlusion",Vec2(env.ambientOcclusion,env.occlusionRadius));
+    const float aspect=float(c.width)/c.height;
+    const float halfHeight=camera.ortho?camera.height*.5f:std::tan(glm::radians(camera.fov)*.5f);
+    grade_.set("viewScale",Vec2(aspect,1)*halfHeight);
+    grade_.set("planes",Vec2(camera.nearPlane,camera.farPlane));
+    grade_.set("ortho",int(camera.ortho));
+    draw();
+
+    glBindFramebuffer(GL_FRAMEBUFFER,0);
+    glViewport(v.x,v.y,v.width,v.height);
+    // Keep the resolved depth for Canvas world particles, including on MSAA
+    // default framebuffers where a depth blit from a texture is not legal.
+    glEnable(GL_DEPTH_TEST); glDepthFunc(GL_ALWAYS); glDepthMask(GL_TRUE);
+    present_.use();
+    graded_.color(0); surface.depth(1);
+    present_.set("source",0); present_.set("depthMap",1); present_.set("fxaa",int(env.fxaa));
+    draw();
+    glDepthFunc(GL_LESS);
+    glActiveTexture(GL_TEXTURE0);
+    checkGL("scene resolve");
+    return calls;
+}
+} // namespace ifscape::render
