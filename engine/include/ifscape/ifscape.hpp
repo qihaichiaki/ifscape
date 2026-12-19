@@ -246,6 +246,13 @@ struct Particle {
     float size = 8, endSize = 0, life = 1, age = 0, rotation = 0, spin = 0;
     bool in3D = false; // world units in 3D, world pixels otherwise
     std::string texture; // empty uses a soft disc
+    float glow = 0; // >0 for an additive HDR billboard in a 3D scene
+    float stretch = 0; // seconds of projected velocity to add along a glowing particle
+};
+struct TrailSample {
+    Vec3 point;
+    Color color;
+    float width, life, glow, age{};
 };
 struct Contact { std::string a, b; bool sensor = false; };
 struct Hit { std::string id; Vec3 point{0}, normal{0}; float distance = 0; };
@@ -305,6 +312,7 @@ public:
     bool frozen = false;
     std::vector<Contact> contacts;
     std::vector<Particle> particles;
+    std::map<std::string,std::vector<TrailSample>,std::less<>> trails;
     std::vector<Event> events;
 
     float random(float low = 0, float high = 1);
@@ -313,9 +321,14 @@ public:
     std::optional<Hit> raycast(Vec3 origin, Vec3 direction, float distance,
                                const std::string& ignore = {}) const;
     Vec3 project(Vec3 point) const; // x/y logical pixels, z in [0,1] if in front within clip
+    // Animated glTF node in world space, sampled from the full-detail rig.
+    // afterPhysics sees the same pose that will be rendered this tick.
+    Mat4 socket(const std::string& entity, std::string_view node) const;
     Vec2 screenToWorld(Vec2 point) const;
     Vec2 worldToScreen(Vec2 point) const;
     void emit(const Particle& particle);
+    // Append a world-space sample each simulation tick. Expired strips are removed.
+    void trail(std::string id, Vec3 point, Color color, float width, float life = .35f, float glow = 1);
     void post(std::string type, Json data = nullptr);
     // Only the first request in each named group plays during a simulation
     // step, including afterPhysics. Ordinary audio.play is independent.

@@ -18,7 +18,7 @@ bool inFrustum(const Primitive& p,const Mat4& mvp) {
 
 Stage::Stage(Assets& assets,Textures& bank) : assets_(assets),textures_(bank),
     shader_(assets,"world.vert","world.frag"),depth_(assets,"world.vert","depth.frag"),
-    sky_(assets,"sky.vert","sky.frag"),pipeline_(assets) {
+    sky_(assets,"sky.vert","sky.frag"),pipeline_(assets),effects_(assets,bank) {
     glBindBuffer(GL_UNIFORM_BUFFER,bones_.id());
     glBufferData(GL_UNIFORM_BUFFER,64*sizeof(Mat4),nullptr,GL_DYNAMIC_DRAW);
     glBindBufferBase(GL_UNIFORM_BUFFER,0,bones_.id());
@@ -255,6 +255,7 @@ int Stage::draw(const Context& c,Viewport viewport) {
     }
     const Target& surface=pipeline_.water?*pipeline_.water:pipeline_.scene;
     renderPass(shader_,vp,Pass::Transparent);
+    calls_+=effects_.draw(c,vp);
     calls_+=pipeline_.finish(c,viewport,surface);
     return calls_;
 }

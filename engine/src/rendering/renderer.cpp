@@ -2,9 +2,9 @@
 #include "stage.hpp"
 #ifdef IFSCAPE_DEV
 #include "pick.hpp"
-#include <algorithm>
 #include <tuple>
 #endif
+#include <algorithm>
 #include <stdexcept>
 
 namespace ifscape::render {
@@ -27,7 +27,7 @@ public:
             if (cmd.kind==UI::Command::Image) textures_.get(cmd.content);
             if (cmd.kind==UI::Command::Lighting) canvas_.prepareLighting();
         }
-        if (hasMeshes(c.world)) stage().prepare(c.world);
+        if (needsStage(c)) stage().prepare(c.world);
         checkGL("renderer initialization");
         if (stage_) stage_->clearFrame();
         calls_=0;
@@ -42,7 +42,7 @@ public:
         auto v=Viewport::fit(w,h,c.width,c.height);
         v.y=h-v.y-v.height;
         glViewport(v.x,v.y,v.width,v.height);
-        if (hasMeshes(c.world)) {
+        if (needsStage(c)) {
             if (!stage_) stage().prepare(c.world);
             calls_=stage_->draw(c,v);
         } else {
@@ -73,7 +73,7 @@ public:
         }
         {
             PickState restore;
-            auto* meshes=hasMeshes(c.world)?&stage():nullptr;
+            auto* meshes=needsStage(c)?&stage():nullptr;
             result=pickVisible(c,Viewport::fit(w,h,c.width,c.height),point,meshes,canvas_,area);
         }
         checkGL("restore picking state");
@@ -115,10 +115,13 @@ public:
     }
     int drawCalls() const override { return calls_; }
 private:
-    static bool hasMeshes(const World& world) {
-        if (world.ocean) return true;
-        for (const auto& [id,e]:world.entities()) if (e.mesh) return true;
-        return false;
+    static bool needsStage(const Context& c) {
+        if (c.world.ocean || !c.trails.empty() || c.world.environment.clouds>0 ||
+            c.world.environment.stars>0) return true;
+        for (const auto& [id,e]:c.world.entities()) if (e.mesh) return true;
+        return std::any_of(c.particles.begin(),c.particles.end(),[](const Particle& p) {
+            return p.in3D && p.glow>0;
+        });
     }
     Stage& stage() {
         if (!stage_) stage_=std::make_unique<Stage>(assets_,textures_);

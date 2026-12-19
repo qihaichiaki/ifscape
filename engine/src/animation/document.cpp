@@ -1,0 +1,121 @@
+#include "document.hpp"
+#include <glm/gtc/type_ptr.hpp>
+#include <algorithm>
+#include <cstdlib>
+#include <cstring>
+#include <stdexcept>
+
+namespace ifscape::animation {
+namespace {
+void expect(bool ok,const std::string& error) {
+    if (!ok) throw std::runtime_error(error);
+}
+} // namespace
+std::string normalized(const std::string& file) {
+    const auto path=pathFromUtf8(file).lexically_normal().generic_u8string();
+    return {reinterpret_cast<const char*>(path.data()),path.size()};
+}
+cgltf_result readBuffer(const cgltf_memory_options* memory,const cgltf_file_options* options,
+                        const char* path,cgltf_size* size,void** data) {
+    try {
+        auto& assets=*static_cast<Assets*>(options->user_data);
+        const auto& file=assets.bytes(normalized(path));
+        if (file.size()<*size) return cgltf_result_data_too_short;
+        // cgltf owns the buffer until document destruction, independent of the file cache.
+        *data=memory->alloc_func?memory->alloc_func(memory->user_data,file.size()):std::malloc(file.size());
+        if (!*data) return cgltf_result_out_of_memory;
+        std::memcpy(*data,file.data(),file.size());
+        *size=file.size();
+        return cgltf_result_success;
+    } catch (...) { return cgltf_result_file_not_found; }
+}
+Document openDocument(Assets& assets,const std::string& name) {
+    cgltf_options options{};
+    options.file.user_data=&assets;
+    options.file.read=readBuffer;
+    cgltf_data* raw=nullptr;
+    const auto& bytes=assets.bytes(name);
+    auto result=cgltf_parse(&options,bytes.data(),bytes.size(),&raw);
+    expect(result==cgltf_result_success,"parse failed (cgltf "+std::to_string(result)+")");
+    Document data(raw,cgltf_free);
+    result=cgltf_load_buffers(&options,raw,name.c_str());
+    expect(result==cgltf_result_success,"cannot load buffers (cgltf "+std::to_string(result)+")");
+    for (size_t i=0;i<raw->buffers_count;++i) expect(raw->buffers[i].data!=nullptr,"empty buffer");
+    result=cgltf_validate(raw);
+    expect(result==cgltf_result_success,"validation failed (cgltf "+std::to_string(result)+")");
+    return data;
+}
+void loadRig(Rig& model,const cgltf_data& data) {
+    for (size_t i=0;i<data.nodes_count;++i) {
+        const auto& node=data.nodes[i];
+        if (node.name && *node.name) model.nodeNames.try_emplace(node.name,i);
+        auto& n=model.nodes.emplace_back();
+        if (node.parent) n.parent=int(cgltf_node_index(&data,node.parent));
+        if (node.has_matrix) { n.baked=true; n.matrix=glm::make_mat4(node.matrix); }
+        if (node.has_translation) n.translation=glm::make_vec3(node.translation);
+        if (node.has_rotation) n.rotation=glm::normalize(glm::make_quat(node.rotation));
+        if (node.has_scale) n.scale=glm::make_vec3(node.scale);
+    }
+    for (size_t i=0;i<data.skins_count;++i) {
+        const auto& skin=data.skins[i];
+        expect(skin.joints_count>0 && skin.joints_count<=64,"skin needs 1..64 joints");
+        auto& rig=model.skins.emplace_back();
+        for (size_t j=0;j<skin.joints_count;++j) {
+            rig.nodes.push_back(cgltf_node_index(&data,skin.joints[j]));
+            auto& bind=rig.inverseBind.emplace_back(1.f);
+            if (skin.inverse_bind_matrices)
+                expect(cgltf_accessor_read_float(skin.inverse_bind_matrices,j,glm::value_ptr(bind),16),"bad inverse bind");
+        }
+    }
+    for (size_t i=0;i<data.animations_count;++i) {
+        const auto& a=data.animations[i];
+        auto& clip=model.clips[a.name?std::string(a.name):std::to_string(i)];
+        for (size_t j=0;j<a.channels_count;++j) {
+            const auto& ch=a.channels[j];
+            if (!ch.target_node || ch.target_path==cgltf_animation_path_type_weights) continue;
+            auto& track=clip.tracks.emplace_back();
+            track.node=cgltf_node_index(&data,ch.target_node);
+            track.channel=ch.target_path==cgltf_animation_path_type_translation?Track::Translation:
+                          ch.target_path==cgltf_animation_path_type_rotation?Track::Rotation:Track::Scale;
+            const auto& s=*ch.sampler;
+            track.curve=s.interpolation==cgltf_interpolation_type_step?Track::Step:
+                        s.interpolation==cgltf_interpolation_type_cubic_spline?Track::Cubic:Track::Linear;
+            expect(s.input->count && s.output->count==s.input->count*(track.curve==Track::Cubic?3:1),"bad channel length");
+            track.times.resize(s.input->count);
+            expect(cgltf_accessor_unpack_floats(s.input,track.times.data(),track.times.size())==track.times.size(),"missing key times");
+            expect(std::is_sorted(track.times.begin(),track.times.end()),"unsorted animation keys");
+            track.values.resize(s.output->count,Vec4(0));
+            for (size_t k=0;k<s.output->count;++k)
+                expect(cgltf_accessor_read_float(s.output,k,glm::value_ptr(track.values[k]),4),"bad animation sample");
+            clip.duration=std::max(clip.duration,track.times.back());
+        }
+    }
+}
+Rig Rig::load(Assets& assets,const std::string& file) {
+    Rig result;
+    loadRig(result,*openDocument(assets,file));
+    result.bindPose=result.evaluate({});
+    return result;
+}
+Mat4 Sockets::sample(Assets& assets,const World& world,const std::string& id,std::string_view node) {
+    const auto& entity=world.get(id);
+    if (!entity.mesh) throw std::invalid_argument(id+": socket requires a mesh");
+    const auto& mesh=*entity.mesh;
+    if (mesh.model.starts_with("@")) throw std::invalid_argument(id+": primitives have no sockets");
+    auto it=rigs_.find(mesh.model);
+    if (it==rigs_.end()) it=rigs_.emplace(mesh.model,Rig::load(assets,mesh.model)).first;
+    const auto& rig=it->second;
+    const auto found=rig.nodeNames.find(node);
+    if (found==rig.nodeNames.end())
+        throw std::invalid_argument(id+": missing glTF node "+std::string(node)+" in "+mesh.model);
+    const auto& s=last_;
+    const auto matrix=world.matrix(id);
+    if (mesh.animation.empty() && mesh.blendAnimation.empty()) return matrix*rig.bindPose.matrices.at(found->second);
+    if (s.rig!=&rig || s.clip!=mesh.animation || s.blend!=mesh.blendAnimation || s.time!=mesh.time ||
+        s.blendTime!=mesh.blendTime || s.weight!=mesh.blendWeight || s.loop!=mesh.loop || s.blendLoop!=mesh.blendLoop) {
+        last_={&rig,mesh.animation,mesh.blendAnimation,mesh.time,mesh.blendTime,mesh.blendWeight,
+               mesh.loop,mesh.blendLoop,rig.evaluate(mesh)};
+    }
+    return matrix*last_.pose.matrices.at(found->second);
+}
+} // namespace ifscape::animation

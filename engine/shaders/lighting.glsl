@@ -93,8 +93,8 @@ vec3 aerial(vec3 point,vec3 v,vec3 c) {
     float d=clamp((distanceToEye-fogRange.x)/(fogRange.y-fogRange.x),0.0,1.0);
     float t=smoothstep(0.0,1.0,d);
     float warmth=pow(max(0.0,dot(-v,toSun)),6.0);
-    vec3 mist=mix(atmosphere,fogColor,.40+.60*warmth);
+    vec3 mist=mix(atmosphere*.52,fogColor,.06+.37*warmth);
     float air=1.0-exp(-d*haze);
-    vec3 color=mix(c,mist+.065*warmth*sunlight,air);
-    return mix(color,fogColor,t);
+    vec3 color=mix(c,mist+.024*warmth*sunlight,air);
+    return mix(color,mix(mist,fogColor,t),t);
 }

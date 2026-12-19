@@ -228,6 +228,16 @@ Vec2 Context::worldToScreen(Vec2 p) const {
 void Context::emit(const Particle& p) {
     if (p.life>0 && particles.size()<16384) particles.push_back(p);
 }
+void Context::trail(std::string id,Vec3 point,Color color,float width,float life,float glow) {
+    if (id.empty() || id.size()>256 || !(width>=0 && width<=10000 && life>0 && life<=30 &&
+        glow>=0 && glow<=1024) || !std::isfinite(glm::dot(point,point)) || !std::isfinite(glm::dot(color,color)))
+        throw std::invalid_argument("trail needs an id, finite vectors, width 0..10000, life (0,30] and glow 0..1024");
+    if (trails.size()>=512 && !trails.contains(id)) return;
+    auto& points=trails[std::move(id)];
+    const TrailSample sample{point,color,width,life,glow};
+    if (!points.empty() && points.back().age==0) points.back()=sample;
+    else points.push_back(sample);
+}
 void Context::post(std::string type,Json data) { events.push_back({std::move(type),std::move(data)}); }
 bool Context::playOnce(std::string group,const std::string& file,float volume,float pan,float rate) {
     if (group.empty() || group.size()>256)

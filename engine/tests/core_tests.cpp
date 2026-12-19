@@ -149,6 +149,55 @@ return {
     app.stop();
     check(Script::liveCount()==0 && Script::liveBytes()==0,"script teardown");
 }
+void socketTests() {
+    const auto root=pathFromUtf8(TEST_OUTPUT)/"sockets";
+    writeJsonFile(root/"game.json",Json::parse(R"({"id":"rig","width":320,"height":180,"scene":"scenes/main.json"})"));
+    writeJsonFile(root/"scenes/main.json",Json::parse(R"({"name":"test","entities":[
+      {"id":"root","position":[-1,3,1],"rotation":[0,90,0]},
+      {"id":"actor","parent":"root","position":[1,0,0],"mesh":{"model":"assets/rig.gltf"}}]})"));
+    // A two-node glTF, deliberately without geometry. The core is independent
+    // of the graphics service, including animation and external buffers.
+    writeJsonFile(root/"assets/rig.gltf",Json::parse(R"({
+      "asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],
+      "nodes":[{"translation":[1,0,0],"children":[1]},{"name":"tip","translation":[0,1,0]}],
+      "buffers":[{"uri":"track.bin","byteLength":32}],"bufferViews":[
+        {"buffer":0,"byteLength":8},{"buffer":0,"byteOffset":8,"byteLength":24}],
+      "accessors":[{"bufferView":0,"componentType":5126,"count":2,"type":"SCALAR"},
+        {"bufferView":1,"componentType":5126,"count":2,"type":"VEC3"}],
+      "animations":[{"name":"wave","samplers":[{"input":0,"output":1}],
+        "channels":[{"sampler":0,"target":{"node":1,"path":"translation"}}]}]})"));
+    const float track[]={0,1,0,1,0,0,5,0};
+    writeBytes(root/"assets/track.bin",{reinterpret_cast<const uint8_t*>(track),sizeof track});
+    Runtime app({root},{},true);
+    app.start();
+    auto& c=app.context();
+    auto& actor=c.world.get("actor");
+    const auto tip=[&]{return Vec3(c.socket("actor","tip")[3]);};
+    check(glm::length(tip()-Vec3(-1,4,-1))<1.e-5f,"rig bind pose follows scene hierarchy");
+    actor.mesh->crossFade("wave",1);
+    actor.mesh->blendTime=.5f;
+    actor.mesh->blendWeight=.25f;
+    check(std::abs(tip().y-4.5f)<1.e-5f,"blend from bind pose");
+    actor.mesh->blendWeight=.75f;
+    check(std::abs(tip().y-5.5f)<1.e-5f,"pose invalidated by weight");
+    actor.position.y=1;
+    check(std::abs(tip().y-6.5f)<1.e-5f,"cached pose follows scene transforms");
+    rejects([&]{ c.socket("actor","missing"); },"missing attachment");
+    rejects([&]{ c.socket("root","tip"); },"non-mesh attachment");
+    c.trail("left",tip(),Color(1),1,.04f);
+    c.trail("left",tip(),Color(1),2,.04f);
+    check(c.trails.at("left").size()==1 && c.trails.at("left")[0].width==2,"one sample per tick");
+    rejects([&]{ c.trail("bad",tip(),Color(1),1,-1); },"invalid ribbon");
+    c.frozen=true;
+    app.tick(); app.tick(); app.tick();
+    check(c.trails.at("left")[0].age==0 && c.worldTime==0,"frozen world halts effects");
+    c.frozen=false;
+    app.tick();
+    check(app.inspect()["trails"]["left"]["width"]==2,"ribbon observation");
+    app.tick(); app.tick();
+    check(c.trails.empty() && c.worldTime>0,"expired ribbons release slots");
+    app.stop();
+}
 void worldTests() {
     const auto source = Json::parse(R"({
       "name":"nest","prefabs":{"leaf":{"sprite":{"size":[10,12],"color":"#deadbeef"},"properties":{"n":7}}},
@@ -1243,7 +1292,7 @@ void interactionTests() {
 int main() {
     try {
         worldTests(); interactionTests(); physicsTests(); sleepingBodyTests(); bodyReplacementTests();
-        platformTests(); sequenceTests();
+        platformTests(); sequenceTests(); socketTests();
         assetTests(); runtimeTests(); dataReloadTests(); mediaReloadTests(); scriptTests();
         std::cout << Json{{"ok",true},{"checks",checks}}.dump() << '\n';
         return 0;

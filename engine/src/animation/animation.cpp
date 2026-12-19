@@ -1,10 +1,10 @@
-#include "rendering/model.hpp"
+#include "rig.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
 
-namespace ifscape::render {
+namespace ifscape::animation {
 namespace {
 glm::quat quat(Vec4 q) { return glm::normalize(glm::quat(q.w,q.x,q.y,q.z)); }
 } // namespace
@@ -32,7 +32,7 @@ Vec4 Track::sample(float time) const {
     const auto q=glm::slerp(quat(a),quat(b),t);
     return {q.x,q.y,q.z,q.w};
 }
-Pose Model::evaluate(const Mesh& mesh) const {
+Pose Rig::evaluate(const Mesh& mesh) const {
     const auto sample=[&](const std::string& name,float at,bool loop) {
         std::vector<Node> local=nodes;
         if (name.empty()) return local;
@@ -92,4 +92,4 @@ Pose Model::evaluate(const Mesh& mesh) const {
     }
     return pose;
 }
-} // namespace ifscape::render
+} // namespace ifscape::animation

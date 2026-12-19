@@ -1,5 +1,6 @@
 #pragma once
 #include "rendering/graphics.hpp"
+#include "animation/rig.hpp"
 #include "audio/audio.hpp"
 #include "physics/physics.hpp"
 #include "core/timing.hpp"
@@ -28,6 +29,7 @@ struct Session {
     Sound sound;
     Context ctx;
     Physics physics;
+    animation::Sockets sockets;
     std::shared_ptr<Graphics> graphics;
     std::unique_ptr<Game> game;
     std::unique_ptr<Script> script;

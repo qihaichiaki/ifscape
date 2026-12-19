@@ -23,7 +23,13 @@ add_library(ifscape_lua STATIC ${lua_sources})
 target_include_directories(ifscape_lua SYSTEM PUBLIC "${third_party}/lua")
 target_compile_definitions(ifscape_lua PRIVATE _CRT_SECURE_NO_WARNINGS)
 
+add_library(ifscape_codecs STATIC src/animation/cgltf.c src/rendering/codecs.c)
+target_include_directories(ifscape_codecs PRIVATE "${third_party}/include")
+target_compile_definitions(ifscape_codecs PRIVATE _CRT_SECURE_NO_WARNINGS)
+
 add_library(ifscape_core STATIC
+  src/animation/animation.cpp
+  src/animation/document.cpp
   src/animation/sequence2d.cpp
   src/assets/assets.cpp
   src/audio/audio.cpp
@@ -47,16 +53,12 @@ if(IFSCAPE_DEV)
 endif()
 target_include_directories(ifscape_core SYSTEM PUBLIC "${third_party}/glm" "${third_party}/include")
 target_compile_features(ifscape_core PUBLIC cxx_std_20)
-target_link_libraries(ifscape_core PRIVATE box2d reactphysics3d ifscape_audio ifscape_lua)
-
-add_library(ifscape_codecs STATIC src/rendering/codecs.c)
-target_include_directories(ifscape_codecs PRIVATE "${third_party}/include")
-target_compile_definitions(ifscape_codecs PRIVATE _CRT_SECURE_NO_WARNINGS)
+target_link_libraries(ifscape_core PRIVATE box2d reactphysics3d ifscape_audio ifscape_lua ifscape_codecs)
 
 add_library(ifscape_render STATIC
-  src/animation/animation.cpp
   src/rendering/canvas.cpp
   src/rendering/clouds.cpp
+  src/rendering/effects.cpp
   src/rendering/gl.cpp
   src/rendering/gltf.cpp
   src/rendering/images.cpp

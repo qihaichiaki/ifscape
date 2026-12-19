@@ -54,12 +54,15 @@ void main() {
     float nv=max(dot(n,v),0.0);
     float nl=max(0.0,dot(n,toSun));
     float sunVisibility=visibility(world,nl)*cloudShadow(world,toSun);
-    float thickness=max(0.0,world.y-bottom(uv).y);
+    vec3 floorPoint=bottom(uv);
+    // At a grazing angle far banks are a long way through the water even
+    // if they lie just below its surface. Vertical depth alone draws false shelves.
+    float thickness=max(0.0,dot(world-floorPoint,v));
     float shoal=exp(-thickness/clarity);
     vec2 refractUV=uv+gradient*.14*min(thickness,.9);
     if (bottom(refractUV).y>world.y) refractUV=uv;
     float bath=noiseD(p*.025+vec2(0,time*.012)).x;
-    vec3 body=mix(deep,shallows,min(1.0,shoal+.24*bath*bath));
+    vec3 body=mix(deep,shallows,min(1.0,shoal+.39*bath*bath));
     vec3 light=atmosphere*.80+sunlight*(nl*.36*sunVisibility);
     vec3 scatter=body*light;
     scatter+=nearby(world,n,v,body,vec3(.021),.22);
@@ -82,9 +85,9 @@ void main() {
     float sparkle=pow(toward,sharp)*(.005*sharp)+.22*pow(toward,42.0);
     c+=sunlight*sunVisibility*sparkle;
     if (foamWidth>0.0) {
-        float width=foamWidth*(.58+.32*a.x+.22*sin(time*1.7+p.x*.6+p.y*.3));
+        float width=foamWidth*(.68+.58*a.x+.31*sin(time*1.7+p.x*.6+p.y*.3));
         float shore=1.0-smoothstep(0.0,width,thickness);
-        float foamMask=smoothstep(.36,.75,shore+b.x*.43+d.x*.17-.24);
+        float foamMask=smoothstep(.44,.94,shore+b.x*.52+d.x*.38-.29);
         c=mix(c,foam*light,foamMask);
     }
     frag=vec4(aerial(world,v,c),1);

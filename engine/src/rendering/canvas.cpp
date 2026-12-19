@@ -153,7 +153,7 @@ void Canvas::particles(const Context& c,bool three) {
     struct Billboard { const Particle* particle; Vec3 pixel; float scale; };
     std::vector<Billboard> list;
     for (const auto& p : c.particles) {
-        if (p.in3D!=three) continue;
+        if (p.in3D!=three || (three && p.glow>0)) continue;
         if (three) {
             const Vec4 clip=vp*Vec4(p.position,1);
             if (clip.w<=0 || std::abs(clip.z)>clip.w) continue;

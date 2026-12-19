@@ -340,6 +340,11 @@ void Runtime::animate() {
         p.age+=dt; p.velocity+=p.acceleration*dt; p.position+=p.velocity*dt; p.rotation+=p.spin*dt;
     }
     std::erase_if(c.particles,[](const Particle& p){ return p.age>=p.life; });
+    for (auto& [id,strip]:c.trails) {
+        for (auto& sample:strip) sample.age+=dt;
+        std::erase_if(strip,[](const TrailSample& s){return s.age>=s.life;});
+    }
+    std::erase_if(c.trails,[](const auto& item){return item.second.empty();});
 }
 void Runtime::gameplay(const char* hook) {
     if (!live_->script) return;
@@ -492,6 +497,13 @@ Json Runtime::inspect() const {
     j["version"]=version; j["scene"]=live_->scene;
     j["frame"]=c.frame; j["time"]=c.time; j["paused"]=paused_; j["frozen"]=c.frozen;
     j["worldTime"]=c.worldTime;
+    if (!c.trails.empty()) {
+        auto& trails=j["trails"];
+        for (const auto& [name,samples]:c.trails) if (!samples.empty()) {
+            const Vec3 tip=samples.back().point;
+            trails[name]={{"samples",samples.size()},{"tip",{tip.x,tip.y,tip.z}},{"width",samples.back().width}};
+        }
+    }
     j["seed"]=c.seed; j["config"]=c.config; j["state"]=c.state; j["particles"]=c.particles.size();
     j["generation"]=generation_; j["running"]=active();
     auto& contacts=j["contacts"]=Json::array();
@@ -530,6 +542,10 @@ void Context::reset() { session_->nextScene=session_->scene; }
 void Context::reload() { session_->reload=true; }
 bool Context::scripted() const { return session_ && bool(session_->script); }
 void Context::quit() { session_->quit=true; }
+Mat4 Context::socket(const std::string& id,std::string_view node) const {
+    if (!session_) throw std::logic_error("socket requires an active session");
+    return session_->sockets.sample(*session_->assets,world,id,node);
+}
 void Context::log(std::string s) { runtime_->diagnostic(*session_,false,std::move(s)); }
 void Context::warn(std::string s) { runtime_->diagnostic(*session_,true,std::move(s)); }
 Json Context::load(const std::string& key,Json fallback) const {
