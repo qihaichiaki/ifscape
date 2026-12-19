@@ -363,14 +363,18 @@ class Check:
                         unit="reflection")
         env = self.obj("", data, "environment")
         self.fields("/environment", env, vectors={"direction": 3, "wind": 2, "mirrorPoint": 3, "mirrorNormal": 3},
-                    colors="sky horizon ground sun ambient",
+                    colors="sky horizon ground sun ambient mistColor",
                     numbers="intensity fogStart fogEnd shadowSize exposure bloom bloomThreshold vignette saturation "
                             "ambientOcclusion occlusionRadius clouds cloudScale cloudSpeed stars shafts haze sunSize "
-                            "shadowSoftness moon nebula aurora iblIntensity iblRotation iblBackground mirrorScale",
+                            "shadowSoftness moon nebula aurora iblIntensity iblRotation iblBackground mirrorScale "
+                            "mistDensity mistHeight mistHalfHeight mistSun",
                     flags="shadows fxaa")
         self.ranges("/environment", env, positive="occlusionRadius cloudScale sunSize",
-                    nonnegative="intensity bloom bloomThreshold saturation stars shafts haze nebula aurora iblIntensity",
-                    unit="vignette ambientOcclusion clouds shadowSoftness moon iblBackground mirrorScale")
+                    nonnegative="intensity bloom bloomThreshold saturation stars shafts haze nebula aurora iblIntensity "
+                                "mistDensity",
+                    unit="vignette ambientOcclusion clouds shadowSoftness moon iblBackground mirrorScale mistSun")
+        if number(env.get("mistHalfHeight")) and env["mistHalfHeight"] < .001:
+            self.issue("/environment/mistHalfHeight", "expected at least 0.001 metres")
         if vector(env.get("mirrorNormal"), 3) and math.hypot(*env["mirrorNormal"]) <= 1.e-6:
             self.issue("/environment/mirrorNormal", "expected a nonzero plane normal")
         if env.get("ibl", "") != "":

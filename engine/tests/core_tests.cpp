@@ -272,10 +272,11 @@ void motionTests() {
     check(top.origin.y>bottom.origin.y && top.direction==bottom.direction,"parallel orthographic rays");
     const auto keys=Json::parse(R"([
         {"at":0,"ease":"linear","camera3d":{"eye":[0,0,0],"target":[0,0,-1]},
-         "environment":{"intensity":2,"direction":[0,1,0]}},
+         "environment":{"intensity":2,"direction":[0,1,0],"mistHeight":-4,"mistColor":"#000000"}},
         {"at":1,"ocean":{"height":1}},
         {"at":2,"ease":"hold","camera3d":{"target":[0,0,1]},
-         "environment":{"intensity":8,"direction":[0,-1,0],"shadows":false}},
+         "environment":{"intensity":8,"direction":[0,-1,0],"shadows":false,
+                        "mistDensity":0.25,"mistHeight":6,"mistColor":"#ffffff","mistHalfHeight":2}},
         {"at":3,"environment":{"intensity":7},"ocean":{"height":3}}])");
     World scene; scene.name="sequence";
     Sequence3D movie(scene,keys);
@@ -285,6 +286,9 @@ void motionTests() {
           std::abs(glm::length(scene.environment.direction)-1)<1.e-5f && scene.ocean->height==1,
           "separate component channels and opposite directions");
     const auto first=scene.toJson();
+    check(scene.environment.mistDensity==.125f && scene.environment.mistHeight==1 &&
+          scene.environment.mistHalfHeight==4 && scene.environment.mistColor.r==.5f,
+          "height fog sequence interpolation");
     movie.sample(scene,2.75f);
     check(scene.environment.intensity==8 && !scene.environment.shadows && scene.ocean->height>2.8f,
           "step interpolation and inherited values");
@@ -299,6 +303,10 @@ void motionTests() {
     rejects([&]{Sequence3D wrong(scene,bad);},"unrecognized scene channel property");
     bad=keys; bad[0]["environment"]["shadowSoftness"]=1.1;
     rejects([&]{Sequence3D wrong(scene,bad);},"invalid shadow penumbra");
+    for (const auto key:{"mistDensity","mistHalfHeight","mistSun"}) {
+        bad=keys; bad[0]["environment"][key]=-1;
+        rejects([&]{Sequence3D wrong(scene,bad);},"invalid height fog parameter");
+    }
 }
 #include "layer_tests.hpp"
 #include "pose_tests.hpp"

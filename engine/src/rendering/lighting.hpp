@@ -5,6 +5,7 @@
 
 namespace ifscape::render {
 Vec3 radiance(Vec3 srgb);
+void applyMist(Program& shader,const World& world,Vec4 clip={0,0,0,1});
 
 class DepthLayers {
 public:

@@ -363,6 +363,8 @@ void Stage::view(const Context& c,const Target& target,const Mat4& vp,Vec3 eye,s
     sky_.set("cloudMap",8); sky_.set("cloudy",int(env.clouds>0));
     sky_.set("sunSize",env.sunSize); sky_.set("stars",env.stars);
     sky_.set("haze",env.haze);
+    sky_.set("eye",eye);
+    applyMist(sky_,c.world,clip.value_or(Vec4(0,0,0,1)));
     sky_.set("night",Vec4(env.moon,env.nebula,env.aurora,float(c.worldTime)));
     sky_.set("noiseVolume",7);
     if (clouds_ && env.clouds<=0) clouds_->bind(sky_,c);
@@ -381,6 +383,7 @@ void Stage::view(const Context& c,const Target& target,const Mat4& vp,Vec3 eye,s
     shader_.set("atmosphere",radiance(Vec3(env.ambient))); shader_.set("ground",radiance(Vec3(env.ground)));
     shader_.set("fogColor",radiance(Vec3(env.horizon))); shader_.set("fogRange",Vec2(env.fogStart,env.fogEnd));
     shader_.set("clipPlane",clip.value_or(Vec4(0,0,0,1)));
+    applyMist(shader_,c.world,clip.value_or(Vec4(0,0,0,1)));
     const bool live=!mirror && pipeline_.mirror.has_value();
     if (live) pipeline_.mirror->color(8);
     else textures_.white().bind(8);

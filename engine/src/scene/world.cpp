@@ -185,6 +185,8 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("samples",v.samples);
         a("clouds",v.clouds); a("cloudScale",v.cloudScale); a("cloudSpeed",v.cloudSpeed);
         a("stars",v.stars); a("shafts",v.shafts); a("haze",v.haze); a("sunSize",v.sunSize);
+        a("mistDensity",v.mistDensity); a("mistHeight",v.mistHeight); a("mistHalfHeight",v.mistHalfHeight);
+        a("mistColor",v.mistColor); a("mistSun",v.mistSun);
         a("moon",v.moon); a("nebula",v.nebula); a("aurora",v.aurora);
         a("wind",v.wind);
         a("ibl",v.ibl); a("iblIntensity",v.iblIntensity); a("iblRotation",v.iblRotation);
@@ -469,6 +471,9 @@ void validateComponent(const Environment& environment) {
     require(env.shadowSoftness>=0 && env.shadowSoftness<=1,"shadowSoftness must be in [0,1]");
     require(env.moon>=0 && env.moon<=1 && env.nebula>=0 && env.aurora>=0,"invalid night sky");
     require(finiteVector(env.wind),"invalid wind");
+    require(env.mistDensity>=0 && std::isfinite(env.mistDensity) && std::isfinite(env.mistHeight) &&
+            env.mistHalfHeight>=.001f && std::isfinite(env.mistHalfHeight) &&
+            env.mistSun>=0 && env.mistSun<=1 && finiteVector(env.mistColor),"invalid height fog");
     require(env.exposure>=-12 && env.exposure<=12 && env.bloom>=0 && env.bloomThreshold>=0 &&
             env.vignette>=0 && env.vignette<=1 && env.saturation>=0 &&
             env.ambientOcclusion>=0 && env.ambientOcclusion<=1 && env.occlusionRadius>0,

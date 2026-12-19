@@ -41,11 +41,12 @@ template<class T,class M> void fields(T& result,const T& a,const T& b,float t,st
 Environment blend(const Environment& a,const Environment& b,float t) {
     auto r=a;
     using E=Environment;
-    fields(r,a,b,t,{&E::sky,&E::horizon,&E::ground,&E::sun,&E::ambient});
+    fields(r,a,b,t,{&E::sky,&E::horizon,&E::ground,&E::sun,&E::ambient,&E::mistColor});
     fields(r,a,b,t,{&E::intensity,&E::fogStart,&E::fogEnd,&E::shadowSize,&E::shadowSoftness,
                     &E::exposure,&E::bloom,&E::bloomThreshold,&E::vignette,&E::saturation,&E::ambientOcclusion,
                     &E::occlusionRadius,&E::clouds,&E::cloudScale,&E::cloudSpeed,&E::stars,&E::shafts,
                     &E::haze,&E::sunSize,&E::moon,&E::nebula,&E::aurora,
+                    &E::mistDensity,&E::mistHeight,&E::mistHalfHeight,&E::mistSun,
                     &E::iblRotation,&E::iblIntensity,&E::iblBackground});
     r.direction=direction(a.direction,b.direction,t);
     r.mirrorPoint=glm::mix(a.mirrorPoint,b.mirrorPoint,t);

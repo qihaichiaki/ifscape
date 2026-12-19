@@ -5,6 +5,7 @@ layout(location=3) in float style;
 uniform mat4 viewProjection;
 uniform vec3 eye;
 uniform vec2 fog;
+#include "mist.glsl"
 out vec2 coord;
 out vec4 tint;
 flat out float mode;
@@ -13,5 +14,11 @@ void main() {
     coord=uv;
     tint=color;
     tint.a*=1.0-smoothstep(fog.x,fog.y,distance(position,eye));
+    if (mistProfile.x>0.0) {
+        vec3 origin=mistStart(eye,position);
+        vec3 ray=position-origin;
+        float span=length(ray);
+        tint.a*=mistVisibility(origin,ray/max(span,.000001),span);
+    }
     gl_Position=viewProjection*vec4(position,1);
 }

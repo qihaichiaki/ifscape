@@ -11,6 +11,7 @@ uniform bool ortho;
 uniform vec4 lamps[32];
 uniform int lampCount;
 #include "project.glsl"
+#include "mist.glsl"
 
 bool interval(float a,float b,inout vec2 segment) {
     if (abs(b)<1.e-7) return a>=0.0;
@@ -63,7 +64,9 @@ vec3 traceLamp(vec3 start,vec3 ray,float limit,int index,float jitter) {
         vec3 f=projected(layer,start+t*ray,vec3(0),0.0,true,true,vec3(0),vec3(0));
         float phase=1.0-.43*dot(ray,l);
         float distanceLoss=clamp(t*extinction.x+extinction.y,0.0,1.0);
-        sum+=f*((1.0-distanceLoss)*power/(phase*phase));
+        float transmission=1.0-distanceLoss;
+        if (mistProfile.x>0.0) transmission*=mistTransmission(start.y,start.y+t*ray.y,t);
+        sum+=f*(transmission*power/(phase*phase));
     }
     return energy.rgb*sum*(.06486*stepAngle/radial);
 }

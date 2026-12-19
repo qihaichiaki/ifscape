@@ -37,6 +37,7 @@ int Sea::draw(const Context& c,const Mat4& vp,const Pipeline& pipeline,const Sha
     shader_.set("sunlight",radiance(Vec3(env.sun))*env.intensity);
     shader_.set("fogColor",radiance(Vec3(env.horizon)));
     shader_.set("fogRange",Vec2(env.fogStart,env.fogEnd));
+    applyMist(shader_,c.world);
     shader_.set("atmosphere",radiance(Vec3(env.ambient)));
     shader_.set("ground",radiance(Vec3(env.ground)));
     shader_.set("haze",env.haze);

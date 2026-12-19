@@ -127,7 +127,7 @@ private:
     static bool needsStage(const Context& c) {
         const auto& sky=c.world.environment;
         if (c.world.ocean || !c.trails.empty() || sky.clouds>0 || sky.stars>0 ||
-            sky.moon>0 || sky.nebula>0 || sky.aurora>0 || !sky.ibl.empty()) return true;
+            sky.moon>0 || sky.nebula>0 || sky.aurora>0 || sky.mistDensity>0 || !sky.ibl.empty()) return true;
         for (const auto& [id,e]:c.world.entities()) if (e.mesh) return true;
         return std::any_of(c.particles.begin(),c.particles.end(),[](const Particle& p) {
             return p.in3D && (p.glow>0 || !p.model.empty());

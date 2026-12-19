@@ -1,7 +1,9 @@
 in vec2 clip;
 uniform mat4 inverseView;
 #include "horizon.glsl"
+#include "mist.glsl"
 #include "panorama.glsl"
+uniform vec3 eye;
 uniform float haze;
 uniform vec3 horizon;
 uniform vec3 ground;
@@ -91,6 +93,10 @@ void main() {
         layer+=.175*(texture(cloudMap,uv+offset)+texture(cloudMap,uv-offset)+
                      texture(cloudMap,uv+vec2(offset.x,-offset.y))+texture(cloudMap,uv+vec2(-offset.x,offset.y)));
         color=color*(1.0-layer.a)+layer.rgb;
+    }
+    if (mistProfile.x>0.0) {
+        vec3 origin=mistStart(eye,eye+a.xyz/a.w);
+        color=heightFog(origin,ray,mistProfile.w,color,toSun,sun);
     }
     frag=vec4(color,1.0);
 }

@@ -9,6 +9,18 @@ Vec3 radiance(Vec3 c) {
     c=glm::max(c,Vec3(0));
     return glm::mix(c/12.92f,glm::pow((c+.055f)/1.055f,Vec3(2.4f)),glm::greaterThan(c,Vec3(.04045f)));
 }
+void applyMist(Program& program,const World& world,Vec4 clip) {
+    const auto& env=world.environment;
+    const auto& camera=world.camera3d;
+    program.set("mistProfile",Vec4(env.mistDensity,env.mistHeight,1.f/env.mistHalfHeight,
+                                  std::min(camera.farPlane,std::max(0.f,env.fogEnd))));
+    if (env.mistDensity<=0) return;
+    program.set("mistPlane",clip);
+    program.set("mistTint",Vec4(radiance(Vec3(env.mistColor)),env.mistSun));
+    Vec3 forward=glm::normalize(camera.target-camera.eye);
+    if (camera.ortho) forward=glm::reflect(forward,Vec3(clip));
+    program.set("mistAxis",camera.ortho?forward:Vec3(0));
+}
 namespace {
 Mat4 sunMatrix(Vec3 center,Vec3 toward,float span,int resolution) {
     const Vec3 up=std::abs(toward.y)>.97f?Vec3(0,0,1):Vec3(0,1,0);

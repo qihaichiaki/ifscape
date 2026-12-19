@@ -194,6 +194,9 @@ struct Environment {
     int samples = 1; // requested on the 3D color/depth pass: 1, 2 or 4
     float clouds = 0, cloudScale = 1, cloudSpeed = 1, stars = 0, shafts = 0;
     float haze = 0, sunSize = 1;
+    // Extinction per metre at mistHeight, halved for every mistHalfHeight above.
+    Color mistColor = hex("#a8b6cf");
+    float mistDensity=0, mistHeight=0, mistHalfHeight=6, mistSun=.12f;
     float moon = 0, nebula = 0, aurora = 0;
     Vec2 wind{1,0}; // horizontal gusts, world X/Z
     std::string ibl; // prefiltered panorama, optional

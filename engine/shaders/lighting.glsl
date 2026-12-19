@@ -16,6 +16,7 @@ uniform vec3 fogColor;
 uniform vec2 fogRange;
 uniform float haze;
 #include "horizon.glsl"
+#include "mist.glsl"
 #include "project.glsl"
 const float PI=3.14159265359;
 
@@ -175,7 +176,7 @@ vec3 nearby(vec3 point,vec3 n,vec3 v,vec3 diffuse,vec3 f0,float rough,bool recei
     }
     return light;
 }
-vec3 aerial(vec3 point,vec3 v,vec3 c) {
+vec3 distanceFog(vec3 point,vec3 v,vec3 c) {
     float distanceToEye=length(eye-point);
     float d=clamp((distanceToEye-fogRange.x)/(fogRange.y-fogRange.x),0.0,1.0);
     if (d==0.0) return c;
@@ -188,4 +189,12 @@ vec3 aerial(vec3 point,vec3 v,vec3 c) {
     // brings distant objects into the same gradient as the sky behind them.
     float air=1.0-exp(-d*haze*(.8+.54*forward));
     return mix(mix(c,mist,air),mix(mist,boundary,t*t),t);
+}
+vec3 aerial(vec3 point,vec3 v,vec3 c) {
+    vec3 lit=distanceFog(point,v,c);
+    if (mistProfile.x<=0.0) return lit;
+    vec3 origin=mistStart(eye,point);
+    vec3 offset=point-origin;
+    float span=length(offset);
+    return heightFog(origin,offset/max(1.e-6,span),span,lit,toSun,sunlight);
 }

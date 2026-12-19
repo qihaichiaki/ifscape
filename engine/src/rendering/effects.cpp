@@ -116,6 +116,7 @@ int Effects::draw(const Context& c,const Mat4& vp) {
     shader_.set("viewProjection",vp); shader_.set("image",0);
     shader_.set("eye",camera.eye);
     shader_.set("fog",Vec2(c.world.environment.fogStart,c.world.environment.fogEnd));
+    applyMist(shader_,c.world);
     glBindVertexArray(array_.id());
     glBindBuffer(GL_ARRAY_BUFFER,vertices_.id());
     glBufferData(GL_ARRAY_BUFFER,GLsizeiptr(stream_.size()*sizeof(Vertex)),stream_.data(),GL_STREAM_DRAW);

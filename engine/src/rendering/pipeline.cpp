@@ -207,6 +207,7 @@ int Pipeline::finish(const Context& c,Viewport v,const Target& surface,const Lig
         program.set("inverseVP",Mat4(glm::inverse(glm::dmat4(relative.matrix(aspect)))));
         program.set("eye",camera.eye);
         program.set("extinction",Vec2(1,-env.fogStart)/(env.fogEnd-env.fogStart));
+        applyMist(program,c.world);
         lights.medium(program);
         draw();
     } else volume_.reset();
@@ -239,6 +240,12 @@ int Pipeline::finish(const Context& c,Viewport v,const Target& surface,const Lig
     grade_.set("grading",Vec4(exposure,env.bloom,env.vignette,env.saturation));
     grade_.set("occlusion",Vec2(env.ambientOcclusion,env.occlusionRadius));
     grade_.set("fogRange",Vec2(env.fogStart,env.fogEnd));
+    applyMist(grade_,c.world);
+    if (env.mistDensity>0) {
+        const auto forward=glm::normalize(camera.target-camera.eye);
+        const auto right=glm::normalize(glm::cross(forward,camera.up));
+        grade_.set("worldY",Vec4(right.y,glm::cross(right,forward).y,-forward.y,camera.eye.y));
+    }
     const float halfHeight=camera.ortho?camera.height*.5f:std::tan(glm::radians(camera.fov)*.5f);
     grade_.set("viewScale",Vec2(aspect,1)*halfHeight);
     grade_.set("planes",Vec2(camera.nearPlane,camera.farPlane));

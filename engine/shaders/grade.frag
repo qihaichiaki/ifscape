@@ -11,6 +11,8 @@ uniform vec2 planes;
 uniform vec2 viewScale;
 uniform bool ortho;
 uniform vec3 sunBeam;
+uniform vec4 worldY;
+#include "mist.glsl"
 out vec4 frag;
 
 float viewDepth(vec2 uv) {
@@ -68,7 +70,10 @@ float obscurance(vec2 uv) {
         sum+=facing*max(0.0,1.0-dist2/rr);
         direction=mat2(-.737369,.67549,-.67549,-.737369)*direction;
     }
-    return min(.78,sum*(2.65/12.0))*smoothstep(1.5,5.0,radius)*(1.0-smoothstep(.045,1.0,fog));
+    float ao=min(.78,sum*(2.65/12.0))*smoothstep(1.5,5.0,radius)*(1.0-smoothstep(.045,1.0,fog));
+    if (mistProfile.x<=0.0) return ao;
+    float originY=worldY.w+(ortho?dot(p.xy,worldY.xy):0.0);
+    return ao*mistTransmission(originY,dot(worldY,vec4(p,1)),ortho?-p.z:length(p));
 }
 // A linear midrange keeps authored hues stable. Compress highlights by peak
 // channel, then gradually let very bright emitters tend towards white.
