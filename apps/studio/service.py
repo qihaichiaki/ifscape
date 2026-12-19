@@ -7,19 +7,58 @@ import hashlib
 import mimetypes
 import os
 from pathlib import Path
+import re
 import secrets
 import sys
 import time
-from urllib.parse import urlsplit, unquote
+from urllib.parse import parse_qs, urlsplit, unquote
 import webbrowser
 
 from toolchain.workspace import locations
 from toolchain.projects.project import Problem, Project, parse_object, read_object, VERSION
+from .resources import MEDIA, media_tag
 from .session import Session, PROTOCOL, require
 
 STATIC = Path(__file__).resolve().parent / "frontend"
 GAME = {"index.html", "game.data", "game.wasm", "game.js"}
 FIRST_PAGE_SECONDS = 90
+
+
+def byte_range(header, size):
+    """One byte interval for HTML media. Ignore other units and multipart requests."""
+    match = re.fullmatch(r"bytes=[ \t]*([0-9]*)-([0-9]*)", header.strip(), re.I | re.ASCII)
+    if not size or not match or not any(match.groups()):
+        return None
+
+    def offset(text):
+        # A request may contain more digits than Python permits int() to parse.
+        digits = text.lstrip("0")
+        return size if len(digits) > 19 else min(size, int(digits or "0"))
+
+    first, last = match.groups()
+    if not first:
+        return size - offset(last), size
+    return offset(first), min(size, offset(last) + 1) if last else size
+
+
+def verified_slice(path, expected, size, span):
+    # Validate the same bytes that are returned. Even a tail probe must not
+    # accidentally start playing an external replacement before it is mounted.
+    if span is None or span == (0, size):
+        raw = path.read_bytes()
+        return raw if len(raw) == size and hashlib.sha256(raw).hexdigest() == expected else None
+    first, stop = span
+    result = bytearray()
+    identity = hashlib.sha256()
+    position = 0
+    with path.open("rb") as stream:
+        while chunk := stream.read(1024 * 1024):
+            identity.update(chunk)
+            lo, hi = max(0, first - position), min(len(chunk), stop - position)
+            if lo < hi:
+                result.extend(memoryview(chunk)[lo:hi])
+            position += len(chunk)
+    return result if position == size and identity.hexdigest() == expected else None
 
 
 def error(exc):
@@ -56,7 +95,7 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
 
-    def reply(self, out, kind="application/json", status=200):
+    def reply(self, out, kind="application/json", status=200, headers=None):
         if isinstance(out, dict):
             out = json.dumps(out, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
         self.send_response(status)
@@ -66,6 +105,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
         self.send_header("X-Frame-Options", "SAMEORIGIN")
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         try:
             self.wfile.write(out)
@@ -106,7 +147,7 @@ class Handler(BaseHTTPRequestHandler):
                 file = session.binary / name
             elif path.startswith("resource/"):
                 name = path[9:]
-                if not any(x["path"] == name and x["type"] in ("wav", "ogg", "png", "jpg", "jpeg") for x in session.files):
+                if not any(x["path"] == name and "." + x["type"] in MEDIA for x in session.files):
                     return self.send_error(404)
                 return self.media(session, name)
             else:
@@ -125,18 +166,35 @@ class Handler(BaseHTTPRequestHandler):
     def media(self, source, name):
         expected = source.versions["resources"].get(name)
         suffix = Path(name).suffix.lower()
-        if not expected or not name.startswith("assets/") or suffix not in (".wav", ".ogg", ".png", ".jpg", ".jpeg"):
+        if not expected or not name.startswith("assets/") or suffix not in MEDIA:
             return self.send_error(404)
+        version = parse_qs(urlsplit(self.path).query, keep_blank_values=True, max_num_fields=8).get("v")
+        if version is not None and version != [media_tag(expected)]:
+            return self.send_error(409)
         # Match the mounted player while the source is being replaced in an
         # external tool. Some portable builds retain only the packed data.
         for root in (source.binary.parent / "staging/data", source.project.path):
             path = root / name
             if not path.resolve().is_relative_to(root.resolve()) or locations.linked(path) or not path.is_file():
                 continue
-            raw = path.read_bytes()
-            if hashlib.sha256(raw).hexdigest() == expected:
-                kind = {".wav": "audio/wav", ".ogg": "audio/ogg"}.get(suffix) or mimetypes.guess_type(name)[0]
-                return self.reply(raw, kind)
+            size, span, headers = path.stat().st_size, None, {}
+            kind = {".wav": "audio/wav", ".ogg": "audio/ogg"}.get(suffix)
+            if kind:
+                etag = f'"{expected}"'
+                headers = {"Accept-Ranges": "bytes", "ETag": etag}
+                if self.headers.get("If-Range", etag) == etag:
+                    span = byte_range(",".join(self.headers.get_all("Range", [])), size)
+            raw = verified_slice(path, expected, size, span)
+            if raw is None:
+                continue
+            if span is None:
+                return self.reply(raw, kind or mimetypes.guess_type(name)[0], headers=headers)
+            start, stop = span
+            if start >= stop:
+                headers["Content-Range"] = f"bytes */{size}"
+                return self.reply(b"", kind, 416, headers)
+            headers["Content-Range"] = f"bytes {start}-{stop - 1}/{size}"
+            return self.reply(raw, kind, 206, headers)
         return self.send_error(409)
 
     def do_POST(self):

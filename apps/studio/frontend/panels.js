@@ -254,7 +254,7 @@ export class Panels{
     $('#paletteLink',root).classList.toggle('on',type==='catalog');
     $('#assetFolder',root).textContent=groups[type][0]+'  ('+items.length+')';
     $('.assetgrid',root).innerHTML=items.map(f=>f.source?this.catalog.card(f):
-      `<button class="asset" data-action="asset:${esc(f.path)}" title="${esc(f.path)} · ${(f.bytes/1024).toFixed(1)} KB"><span class="thumb ${kinds[f.type]}">${kinds[f.type]==='image'?`<img loading="lazy" alt="" src="${esc(fileUrl(f.path))}">`:icon(kinds[f.type],32)}</span><span class="clip">${esc(f.path.split('/').at(-1))}</span></button>`).join('')||'<div class="empty">没有匹配资源</div>';
+      `<button class="asset" data-action="asset:${esc(f.path)}" title="${esc(f.path)} · ${(f.bytes/1024).toFixed(1)} KB"><span class="thumb ${kinds[f.type]}">${kinds[f.type]==='image'?`<img loading="lazy" alt="" src="${esc(fileUrl(f.path,f.mediaTag))}">`:icon(kinds[f.type],32)}</span><span class="clip">${esc(f.path.split('/').at(-1))}</span></button>`).join('')||'<div class="empty">没有匹配资源</div>';
     this.catalog.mount();
   }
   preview(path){
@@ -271,8 +271,9 @@ export class Panels{
       btn('assetSearch:'+(entry?.kind==='prefab'?entry.label:path),'search','在层级中查找引用','查找全部实例','stage-link')+
       uses.slice(0,20).map(e=>btn('jump:'+e.id,'focus',e.id,e.id)).join('');
     if(entry)return this.catalog.preview(entry,html);
-    const lead=kind==='image'?`<img class="large-preview" src="${esc(fileUrl(path))}" alt="">`:
-      kind==='audio'?`<audio controls src="${esc(fileUrl(path))}"></audio>`:icon(kind,42);
+    const src=esc(fileUrl(path,file.mediaTag));
+    const lead=kind==='image'?`<img class="large-preview" src="${src}" alt="">`:
+      kind==='audio'?`<audio controls src="${src}"></audio>`:icon(kind,42);
     this.app.modal('资源信息',lead+`<p class="wrap">${esc(path)}</p><span class="muted">${(file.bytes/1024).toFixed(1)} KB</span>`+html);
   }
   history(){

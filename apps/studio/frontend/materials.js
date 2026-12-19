@@ -255,7 +255,7 @@ class Materials extends Trial{
           if(image.dataset.ref!==value){
             image.dataset.ref=value;
             const img=new Image();
-            if(value)img.src=fileUrl(value);
+            if(value)img.src=fileUrl(value,this.images.find(f=>f.path===value)?.mediaTag);
             image.replaceChildren(...(value?[img]:[]));
           }
         }else if(el.type==='color'){

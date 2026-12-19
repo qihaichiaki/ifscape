@@ -43,6 +43,43 @@ def media(game, material, count):
         audio.writeframes(b"\x00\x03" * count)
 
 
+def check_ranges(page, run, name, data):
+    """Repeat a browser's metadata probes and seeks against the mounted copy."""
+    url = run.url + "resource/" + name
+    size = len(data)
+    etag = '"' + hashlib.sha256(data).hexdigest() + '"'
+    kind = "audio/ogg" if name.endswith(".ogg") else "audio/wav"
+
+    def probe(status, interval=None, first=0, stop=size, validator=None):
+        headers = {"Range": interval} if interval else {}
+        if validator:
+            headers["If-Range"] = validator
+        response = page.request.get(url, headers=headers)
+        answer = response.headers
+        require(response.status == status, (interval, response.status, status))
+        require(
+            answer["content-type"] == kind and answer["accept-ranges"] == "bytes" and answer["etag"] == etag, answer
+        )
+        expected = data[first:stop] if status != 416 else b""
+        content = {206: f"bytes {first}-{stop - 1}/{size}", 416: f"bytes */{size}"}.get(status)
+        require(answer.get("content-range") == content and int(answer["content-length"]) == len(expected), answer)
+        require(response.body() == expected, f"Wrong mounted bytes for {name} {headers}")
+        response.dispose()
+
+    probe(200)
+    probe(206, "bytes=0-0", 0, 1)
+    probe(206, "bytes=7-13", 7, 14, etag)
+    probe(206, f"bytes={size - 1}-", size - 1)
+    probe(206, "bytes=-29", size - 29)
+    probe(206, "bytes=20-" + "9" * 80, 20)
+    probe(206, "bytes=-" + "9" * 80)
+    for interval in (f"bytes={size}-", "bytes=20-9", "bytes=-0"):
+        probe(416, interval)
+    for interval in ("frames=0-7", "bytes=x-4", "bytes=0-7,10-15"):
+        probe(200, interval)
+    probe(200, "bytes=7-13", validator='"changed"')
+
+
 def exercise(page, run, game, reports, errors):
     from PIL import Image
 
@@ -53,6 +90,23 @@ def exercise(page, run, game, reports, errors):
         for path, data in files.items():
             response = page.request.get(run.url + "resource/" + path)
             require(response.ok and response.body() == data, "Mounted media differs from " + path)
+
+    def previews(seconds, width):
+        # Decoded images and media can outlive their DOM elements in Chromium.
+        press(page, "filter:audio")
+        press(page, "asset:" + SOUND)
+        page.wait_for_function("()=>document.querySelector('#modal audio')?.seekable.length > 0")
+        url, duration = page.locator("#modal audio").evaluate("a=>[a.src, a.duration]")
+        require(abs(duration - seconds) < 0.001, "Stale WAV preview")
+        page.keyboard.press("Escape")
+        press(page, "filter:image")
+        press(page, "asset:" + ROSE)
+        image = page.locator("#modal img.large-preview")
+        image.evaluate("img=>img.decode()")
+        src, pixels = image.evaluate("img=>[img.src,img.naturalWidth]")
+        require(pixels == width, "Stale PNG preview")
+        page.keyboard.press("Escape")
+        return url, src
 
     def reload(*, error=None, **settings):
         plan = run.op("resources.scan")
@@ -101,9 +155,13 @@ def exercise(page, run, game, reports, errors):
     press(page, "filter:audio")
     press(page, "asset:" + STEREO)
     audio = page.locator("#modal audio")
-    page.wait_for_function("()=>document.querySelector('#modal audio')?.readyState >= 1")
+    page.wait_for_function("()=>document.querySelector('#modal audio')?.seekable.length > 0")
     require(abs(audio.evaluate("element=>element.duration") - 1.28) < 0.01, "Stale Ogg preview")
-    require(page.request.get(run.url + "resource/" + STEREO).headers["content-type"] == "audio/ogg", "Ogg MIME")
+    audio.evaluate("a => {a.currentTime = .97}")
+    page.wait_for_function(
+        "()=>{const a=document.querySelector('#modal audio');return !a.seeking && a.readyState >= 2}"
+    )
+    require(abs(audio.evaluate("a => a.currentTime") - 0.97) < 0.01, "Ogg seek failed")
     page.keyboard.press("Escape")
     page.reload()
     page.wait_for_selector("#busy", state="hidden", timeout=30000)
@@ -144,12 +202,20 @@ def exercise(page, run, game, reports, errors):
         warm == pixels() and failed["stamp"] == after["stamp"] and failed["ticks"] == 12, "Failed swap changed view"
     )
     check_files(mounted)
+    for name in (STEREO, SOUND):
+        check_ranges(page, run, name, mounted[name])
+    image = page.request.get(run.url + "resource/" + ROSE, headers={"Range": "bytes=0-5"})
+    require(image.status == 200 and image.body() == mounted[ROSE], "Partial cookie image")
+    old_media = previews(0.05, 256)
     command(page, run, "step", {"frames": 6})
     require(inspect(run)["ticks"] == 18, "Old player stopped working after a failed swap")
 
     Image.new("RGB", (32, 32), (44, 135, 210)).save(game.path / ROSE)
     reload()
     check_files({name: (game.path / name).read_bytes() for name in mounted})
+    new_media = previews(0.1, 32)
+    for old, new in zip(old_media, new_media):
+        require(new != old and page.request.get(old).status == 409, "Old URL returned replacement media")
     catalog = inspect(run)
     asset = next(a for a in catalog["assets"] if a["path"] == MODEL)
     require(asset["materials"][0]["name"] == "cobalt" and catalog["ticks"] == 18, "Stale model or timeline")

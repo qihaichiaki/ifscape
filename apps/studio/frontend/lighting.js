@@ -198,10 +198,10 @@ export class Lighting extends Trial{
       const path=this.value(this.tab==='light'?'cookie':this.tab==='probe'?'map':'ibl');
       if(file.dataset.path!==path){
         file.dataset.path=path;
-        const probe=this.files.get(path)?.probe;
+        const source=this.files.get(path),probe=source?.probe;
         file.hidden=!path;
         file.innerHTML=path?(probe?`<span>${probe.size}² · ${probe.levels} 级</span>`:
-          `<img alt="" src="${esc(fileUrl(path))}">`)+`<code class="wrap">${esc(path)}</code>`:'';
+          `<img alt="" src="${esc(fileUrl(path,source?.mediaTag))}">`)+`<code class="wrap">${esc(path)}</code>`:'';
       }
     }
     const spot=$('#spotPreset',this.panel);

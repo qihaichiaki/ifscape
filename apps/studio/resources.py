@@ -16,6 +16,15 @@ from .document import Addition, Document, require
 from .scenes import SceneLibrary
 
 
+MEDIA = {".wav", ".ogg", ".png", ".jpg", ".jpeg"}
+
+
+def media_tag(digest):
+    # Cache key for browser-resident media, independent of scene edits.
+    # The server still checks the complete digest on every request.
+    return digest[:16]
+
+
 def files(project, versions):
     """Only list mounted assets. Hidden and linked inputs must not leak into the palette."""
     mounted = {**versions["resources"], **versions["scripts"]}
@@ -23,21 +32,10 @@ def files(project, versions):
     paths.update(resources(project.path / "src", "src", code=True))
     for name, item in sorted(paths.items()):
         suffix = item.suffix.lower()
-        if suffix not in (
-            ".glb",
-            ".gltf",
-            ".ibl",
-            ".png",
-            ".jpg",
-            ".jpeg",
-            ".wav",
-            ".ogg",
-            ".json",
-            ".lua",
-            ".cpp",
-            ".hpp",
-            ".h",
-        ):
+        if suffix in MEDIA:
+            if not name.startswith("assets/"):
+                continue
+        elif suffix not in (".glb", ".gltf", ".ibl", ".json", ".lua", ".cpp", ".hpp", ".h"):
             continue
         if not item.resolve().is_relative_to(project.path) or locations.linked(item):
             continue
@@ -45,6 +43,7 @@ def files(project, versions):
             "path": name,
             "type": suffix[1:],
             "bytes": item.stat().st_size,
+            **({"mediaTag": media_tag(mounted[name])} if suffix in MEDIA else {}),
             **(model_info(item) if suffix in (".glb", ".gltf") else {}),
             **(lighting.info(item, project.path) if suffix == ".ibl" else {}),
         }

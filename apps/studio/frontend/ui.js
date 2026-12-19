@@ -63,7 +63,9 @@ export const num = x=> typeof x==='number'? Number(x.toFixed(4)):x;
 export const ptr = text=>String(text).replace(/~/g,'~0').replace(/\//g,'~1');
 export const clock = tick=>[Math.floor(tick/3600),Math.floor(tick/60)%60,tick%60].map(n=>String(n).padStart(2,'0')).join(':');
 export const uid = ()=>crypto.randomUUID();
-export const fileUrl = name=>'resource/'+name.split('/').map(encodeURIComponent).join('/');
+// Chromium can reuse decoded images and audio across mounts, even with no-store.
+export const fileUrl = (name,tag)=>'resource/'+name.split('/').map(encodeURIComponent).join('/')+
+  (tag?'?v='+encodeURIComponent(tag):'');
 export const clientId=uid();
 export async function api(path,data={}) {
   const res=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...data,clientId})});
