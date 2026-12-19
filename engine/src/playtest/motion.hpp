@@ -113,8 +113,8 @@ inline std::vector<Socket> resolve(const Json& list, const animation::Rig& rig) 
 
 // Only the preview copy of a mesh may receive a pose. Telemetry-only requests
 // skip the world copy and all GPU work, including in a step-by-step replay.
-inline Json sampleMotion(const Json& args, Assets& assets, animation::Sockets& cache, const World& world,
-                         World* preview = nullptr) {
+inline Json sampleMotion(const Json& args, Assets& assets, animation::Sockets& cache, const World& world, bool held,
+                         World* preview) {
     const auto id = args.at("id").get<std::string>();
     const auto& entity = world.get(id);
     if (!entity.mesh || entity.mesh->model.starts_with("@"))
@@ -128,7 +128,11 @@ inline Json sampleMotion(const Json& args, Assets& assets, animation::Sockets& c
             throw std::invalid_argument(mesh.model + ": unknown animation " + *clip);
     const int tick = args.contains("tick") ? motion::tick(args.at("tick")) : 0;
     const auto root = world.matrix(id);
-    Json result = {{"model", mesh.model}, {"tick", tick}, {"origin", motion::xyz(Vec3(root[3]))}};
+    Json result = {{"model", mesh.model},
+                   {"tick", tick},
+                   {"origin", motion::xyz(Vec3(root[3]))},
+                   {"instance", entity.instance},
+                   {"held", held}};
     if (args.value("info", false))
         motion::describe(result, rig);
     const auto sockets = motion::resolve(args.value("sockets", Json::array()), rig);
@@ -147,15 +151,21 @@ inline Json sampleMotion(const Json& args, Assets& assets, animation::Sockets& c
             rig.nodes.size() * size_t(last - first + 1) > 1500000)
             throw std::invalid_argument("motion range needs sockets and up to 601 poses / 1.5M nodes");
         auto clock = mesh;
-        motion::advance(clock, first);
+        if (!held)
+            motion::advance(clock, first);
         auto& rows = result["samples"] = Json::array();
         for (int step = first; step <= last; ++step) {
+            if (held && step > first) {
+                rows.push_back(Json(rows.front()));
+                continue;
+            }
             if (step > first)
                 motion::advance(clock, 1);
             rows.push_back(points(rig.evaluate(clock)));
         }
     }
-    motion::advance(mesh, tick);
+    if (!held)
+        motion::advance(mesh, tick);
     result["pose"] = motion::settings(mesh);
     const bool skeleton = args.value("skeleton", false);
     if (skeleton || !sockets.empty()) {

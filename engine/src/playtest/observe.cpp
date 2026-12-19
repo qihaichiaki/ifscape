@@ -85,21 +85,33 @@ Json Runtime::observe(const Json& request) {
     if (!live_ || !live_->graphics) throw std::runtime_error("observer needs an active renderer");
     const auto& c=context();
     Json result = {{"ok", true}, {"frame", c.frame}, {"generation", generation_}};
-    if (request.value("onlyMotion", false)) {
-        const World* source = &c.world;
-        World isolated;
-        if (request.value("isolated", false)) {
-            addVisuals(isolated, request.at("additions"));
-            source = &isolated;
+    const bool isolated = request.value("isolated", false);
+    const auto sample = [&](const World& source, World* edit) {
+        const auto& args = request.at("motion");
+        const bool held = !isolated && c.frozen && !args.value("advanceFrozen", false);
+        auto data = playtest::sampleMotion(args, *live_->assets, live_->sockets, source, held, edit);
+        if (!isolated) {
+            data["scene"] = live_->scene;
+            data["frozen"] = c.frozen;
+            data["worldTime"] = c.worldTime;
+            if (args.value("camera", false))
+                data["camera"] = scene::snapshot(c.world.camera3d);
         }
-        result["motion"] = playtest::sampleMotion(request.at("motion"), *live_->assets, live_->sockets, *source);
+        result["motion"] = std::move(data);
+    };
+    if (request.value("onlyMotion", false)) {
+        if (isolated) {
+            World studio;
+            addVisuals(studio, request.at("additions"));
+            sample(studio, nullptr);
+        } else
+            sample(c.world, nullptr);
         return result;
     }
     Context view(c.audio);
     view.width=c.width;
     view.height=c.height;
     view.pixelArt = c.pixelArt;
-    const bool isolated = request.value("isolated", false);
     if (!isolated) {
         view.world = c.world;
         view.particles = c.particles;
@@ -218,7 +230,7 @@ Json Runtime::observe(const Json& request) {
         }
     }
     if (request.contains("motion"))
-        result["motion"] = playtest::sampleMotion(request.at("motion"), *live_->assets, live_->sockets, world, &world);
+        sample(world, &world);
     // A later inspect must describe the game camera even after a different
     // view has replaced the GPU's transient counters. Reuse across all
     // observer gestures and thumbnails until the next player presentation.
