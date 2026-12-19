@@ -17,11 +17,12 @@ const Material3D& settings(const Material& mat,const Mesh& mesh) {
     }
     return mat.surface;
 }
-bool inFrustum(const Primitive& p,const Mat4& mvp,const Vec3& margin,float gust) {
+bool inFrustum(const Box& box,const Mat4& mvp,const Vec3& margin,float gust) {
     const Mat4 rows=glm::transpose(mvp);
     for (int axis=0;axis<3;axis++) for (float side : {-1.f,1.f}) {
         const Vec4 plane=rows[3]+rows[axis]*side;
-        if (glm::dot(plane,Vec4(p.center,1)) < -p.radius*glm::length(Vec3(plane))-margin[axis]*gust) return false;
+        if (glm::dot(plane,Vec4(box.center,1)) < -glm::dot(glm::abs(Vec3(plane)),box.half)-margin[axis]*gust-.0001f)
+            return false;
     }
     return true;
 }
@@ -77,6 +78,7 @@ void Stage::clearFrame() {
     items_.clear(); queue_.clear(); poses_.clear();
     lights_.clearFrame(); shadows_.clearFrame(); probes_.clearFrame();
     calls_=triangles_=visible_=batched_=culled_=reduced_=mirrorCalls_=0;
+    shadowCalls_=shadowTriangles_=rejected_=0;
 }
 void Stage::enqueue(const Mesh& mesh,const Mat4& matrix,Vec3 eye,bool far,float transition,bool lit) {
     const auto& file=far?mesh.lodModel:mesh.model;
@@ -106,14 +108,16 @@ void Stage::enqueue(const Mesh& mesh,const Mat4& matrix,Vec3 eye,bool far,float 
         const auto& s=settings(p.material,mesh);
         const auto* base=!s.albedo.empty()?&textures_.get(s.albedo,true):
             (overrideTexture?overrideTexture:p.material.base);
-        const auto distance=glm::length(eye-Vec3(world*Vec4(p.center,1)));
+        const auto* palette=skinned?&pose->palettes[p.skin]:nullptr;
+        const auto box=palette?p.posedBox(*palette):p.box;
+        const auto distance=glm::length(eye-Vec3(world*Vec4(box.center,1)));
         const bool transparent=p.material.blend || mesh.color.a*s.color.a<.999f;
         const bool mirrored=glm::determinant(glm::mat3(world))<0;
         items_.push_back({&p,&mesh,
 #ifdef IFSCAPE_DEV
                          &file,
 #endif
-                         &s,base,skinned?&pose->palettes[p.skin]:nullptr,world,distance,transition,transparent,mirrored});
+                         &s,base,palette,world,box,distance,transition,transparent,mirrored});
     }
 }
 void Stage::fragments(const Context& c) {
@@ -167,10 +171,9 @@ void Stage::gather(const Context& c,bool effects) {
     if (effects) {
         fragments(c);
         if (probes_.regional()) for (auto& item:items_) {
-            const auto& p=*item.geometry;
             const auto& m=item.transform;
             const float scale=std::max({glm::length(Vec3(m[0])),glm::length(Vec3(m[1])),glm::length(Vec3(m[2]))});
-            item.probes=probes_.select(Vec3(m*Vec4(p.center,1)),p.radius*scale);
+            item.probes=probes_.select(Vec3(m*Vec4(item.box.center,1)),item.box.radius()*scale);
         }
     }
     std::stable_sort(items_.begin(),items_.end(),[](const Item& a,const Item& b) {
@@ -218,7 +221,10 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         if (picking && (item.transition<0 ? item.transition<=-.5f : item.transition<.5f)) continue;
         if (!picking && item.transparent!=(pass==Pass::Transparent)) continue;
         if (shadow && !item.mesh->castShadow) continue;
-        if (!item.palette && !inFrustum(*item.geometry,vp*item.transform,margin,item.surface->sway)) continue;
+        if (!inFrustum(item.box,vp*item.transform,margin,item.surface->sway)) {
+            if (!picking) ++rejected_;
+            continue;
+        }
         queue_.push_back(&item);
     }
     const std::vector<Mat4>* previous=nullptr;
@@ -312,6 +318,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         if (coverage) glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
         if (picking) continue;
         if (mirror) ++mirrorCalls_;
+        if (shadow) { ++shadowCalls_; shadowTriangles_+=p.count/3*count; }
         ++calls_; triangles_+=p.count/3*count;
     }
     glFrontFace(GL_CCW); glDisable(GL_CULL_FACE); glDisable(GL_BLEND); glDepthMask(GL_TRUE);
@@ -447,6 +454,7 @@ Json Stage::stats() const {
             {"skinnedRigs",skins},{"animations",animations},{"visibleDraws",visible_},
             {"savedDraws",batched_},{"distanceCulled",culled_},{"reducedDetails",reduced_},
             {"reflectionDraws",mirrorCalls_},{"localLights",lights_.total()},{"gridLights",lights_.count()},
+            {"shadowDraws",shadowCalls_},{"shadowTriangles",shadowTriangles_},{"frustumCulled",rejected_},
             {"lightOverflow",lights_.overflow()},{"shadowCascades",shadows_.count()},
             {"drawnTrianglesWithShadows",triangles_},{"shadowMapSize",shadows_.count()?Shadows::resolution:0}};
 }

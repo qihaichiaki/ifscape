@@ -23,14 +23,20 @@ struct MeshVertex {
     Vec4 color{1}, joints{0}, weights{1,0,0,0};
     Vec4 tangent{0}; // w=0 asks for a derivative frame
 };
+struct Box {
+    Vec3 center{0}, half{0};
+    float radius() const { return glm::length(half); }
+};
 struct Primitive {
     VertexArray vao;
     Buffer vertexBuffer, indexBuffer;
     Material material;
     int count{}, node{}, skin=-1;
     unsigned drawOrder{};
-    Vec3 center{0};
-    float radius{};
+    Box box;
+    struct Influence { size_t joint; Box box; };
+    std::vector<Influence> influences;
+    Box posedBox(std::span<const Mat4> palette) const;
     size_t bytes{};
     void upload(std::span<const MeshVertex> vertices,std::span<const uint32_t> indices);
 };

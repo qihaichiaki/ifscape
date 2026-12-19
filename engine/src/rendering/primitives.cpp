@@ -3,13 +3,42 @@
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
+#include <limits>
 
 namespace ifscape::render {
+namespace {
+struct Range {
+    Vec3 lo{std::numeric_limits<float>::max()}, hi{-std::numeric_limits<float>::max()};
+    void extend(Vec3 p) { lo=glm::min(lo,p); hi=glm::max(hi,p); }
+    Box box() const { return {.5f*(lo+hi),.5f*(hi-lo)}; }
+};
+}
+Box Primitive::posedBox(std::span<const Mat4> palette) const {
+    // Normalized, non-negative skin weights put each result inside the
+    // union's convex hull. Transform each influencing box once per pose.
+    if (influences.empty()) return box;
+    Range result;
+    for (const auto& [joint,b]:influences) {
+        const auto& m=palette[joint];
+        Vec3 center(m*Vec4(b.center,1.f));
+        auto half=glm::abs(Vec3(m[0]))*b.half.x+glm::abs(Vec3(m[1]))*b.half.y+glm::abs(Vec3(m[2]))*b.half.z;
+        result.extend(center-half);
+        result.extend(center+half);
+    }
+    return result.box();
+}
 void Primitive::upload(std::span<const MeshVertex> v,std::span<const uint32_t> indices) {
     if (v.empty() || indices.empty() || indices.size()%3) throw std::runtime_error("invalid triangle list");
-    Vec3 lo(v[0].position), hi(lo);
-    for (const auto& item:v) { lo=glm::min(lo,item.position); hi=glm::max(hi,item.position); }
-    center=.5f*(lo+hi); radius=glm::length(.5f*(hi-lo));
+    Range range;
+    for (const auto& item:v) range.extend(item.position);
+    box=range.box();
+    if (skin>=0) {
+        std::array<Range,64> joints;
+        for (const auto& item:v) for (int i=0;i<4;++i)
+            if (item.weights[i]>0) joints.at(size_t(item.joints[i])).extend(item.position);
+        for (size_t i=0;i<joints.size();++i)
+            if (joints[i].lo.x<=joints[i].hi.x) influences.push_back({i,joints[i].box()});
+    }
     count=int(indices.size()); bytes=v.size_bytes()+indices.size_bytes();
     glBindVertexArray(vao.id());
     glBindBuffer(GL_ARRAY_BUFFER,vertexBuffer.id());

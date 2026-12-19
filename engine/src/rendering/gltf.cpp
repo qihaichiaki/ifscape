@@ -3,6 +3,7 @@
 #include "scene/components.hpp"
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <cstring>
 #include <stdexcept>
@@ -84,6 +85,7 @@ void loadGeometry(Primitive& dst,const cgltf_primitive& primitive,size_t joints)
         expect(accessor->count==vertices.size() && dim>=minDim && dim<=maxDim,"invalid attribute shape");
         std::vector<float> data(vertices.size()*dim);
         expect(cgltf_accessor_unpack_floats(accessor,data.data(),data.size())==data.size(),"invalid attribute");
+        expect(std::all_of(data.begin(),data.end(),[](float n){return std::isfinite(n);}),"non-finite attribute");
         for (size_t i=0;i<vertices.size();++i)
             std::copy_n(data.data()+i*dim,dim,glm::value_ptr(vertices[i].*field));
     };
@@ -98,7 +100,8 @@ void loadGeometry(Primitive& dst,const cgltf_primitive& primitive,size_t joints)
         fill(cgltf_attribute_type_weights,&MeshVertex::weights,4,4);
         for (auto& v:vertices) {
             const float sum=glm::dot(v.weights,Vec4(1));
-            if (sum<=0 || glm::any(glm::greaterThanEqual(v.joints,Vec4(float(joints)))) ||
+            if (sum<=0 || !std::isfinite(sum) || glm::any(glm::lessThan(v.weights,Vec4(0))) ||
+                v.joints!=glm::floor(v.joints) || glm::any(glm::greaterThanEqual(v.joints,Vec4(float(joints)))) ||
                 glm::any(glm::lessThan(v.joints,Vec4(0)))) throw std::runtime_error("invalid joint weights or indices");
             v.weights/=sum;
         }

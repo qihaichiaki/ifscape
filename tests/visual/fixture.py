@@ -36,6 +36,8 @@ def setup(work: Path):
          "mesh": {"model": "@cube", "color": "#4a7771"}},
         {"id": "actor", "position": [-1.3, 0, 0.4], "rotation": [0, 153, 0], "scale": [1.3] * 3,
          "mesh": {"model": "assets/courier.glb", "animation": "run", "time": 0.05}},
+        {"id": "offscreen", "position": [-500, 0, -15], "scale": [2, .5, 1],
+         "mesh": {"model": "assets/courier.glb", "animation": "run", "time": 0.38}},
         {"id": "tower", "position": [1.1, 0, 0], "rotation": [0, -23, 0], "scale": [0.55] * 3,
          "mesh": {"model": "assets/tower_maple.glb"}},
         {"id": "under", "position": [140, 554, 0], "sprite": {**sprite, "size": [116, 116], "layer": 1}},
@@ -47,7 +49,7 @@ def setup(work: Path):
         scene["name"] = mode
         objects = {o["id"]: o for o in scene["entities"]}
         if mode in ("external", "embedded"):
-            for entity in ("actor", "tower"):
+            for entity in ("actor", "tower", "offscreen"):
                 mesh = objects[entity]["mesh"]
                 stem = Path(mesh["model"]).stem
                 mesh["model"] = f"assets/{mode}/{stem}/{stem}.gltf"
@@ -73,6 +75,7 @@ def setup(work: Path):
             {"op": "assert", "path": "/frame", "eq": 0},
             {"op": "capture", "name": mode},
             {"op": "assert", "path": "/resources/gpu/stage/skinnedRigs", "eq": 1},
+            {"op": "assert", "path": "/resources/gpu/stage/frustumCulled", "gt": 0},
             {"op": "assert", "path": "/resources/gpu/stage/shadowMapSize",
              "eq": 0 if mode == "unshadowed" else 2048},
         ]

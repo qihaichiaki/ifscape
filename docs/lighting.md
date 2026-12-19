@@ -22,6 +22,12 @@
 
 Lua 可用 `c.light3D("rose", {scatter=.02, intensity=860})` 试光。C++ 修改实体的 `Light3D`。运行 `python -B -m tests spotlights` 验证跨端投影方向、颜色、透明滤光、遮挡、动态开关和优先级。方案参考[投影贴图](https://docs.unity.com/en-us/engine/6000.3/manual/lighting-overview/lighting-light-sources/cookies/introduction)、[体积光照](https://bartwronski.com/publications/)和[等角采样](https://diglib.eg.org/server/api/core/bitstreams/2143dfde-e77d-4507-a9fa-c82e529b7bbb/content#page=3)。若境的积分针对点光源附近的视线区间，先裁剪到光锥，再用等角采样降低近光源的噪声。
 
+## 衡量每一盏灯的代价
+
+实机报告里的 `resources.gpu.stage.drawnTrianglesWithShadows` 统计主视图、倒影、海面和阴影通道提交的三角形，包含重复绘制。单独查看 `shadowTriangles` 和 `shadowDraws` 评估投影网格的成本。`frustumCulled` 统计各通道中被视锥排除的网格图元组，同一组可能计数多次。
+
+静态几何用局部包围盒做平面测试。蒙皮模型在导入时记录每根关节影响的顶点范围，每帧用实际姿势变换、合并，主视图、镜面和每个光源复用这组范围。要保证包围盒覆盖混合后的位置，骨骼权重必须非负，总和大于零。引擎会归一化权重。
+
 ## 在狭窄空间布置第三人称镜头
 
 先用 `CameraBoom` 从角色胸口向预期机位做球体扫掠。贴墙时，把视线方向加到实际机位上来确定 `camera.target`，避免镜头缩回后突然转向。再给可能遮挡镜头的角色或前景叶片设 `mesh.nearFade`。若值为 1.4 米，表面到机位的距离小于 0.7 米时完全消失，0.7 到 1.4 米间以屏幕网点过渡，超过 1.4 米正常显示。默认零表示关闭。

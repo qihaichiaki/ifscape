@@ -36,6 +36,7 @@ private:
         const Texture* base;
         const std::vector<Mat4>* palette;
         Mat4 transform;
+        Box box;
         float distance,transition;
         bool transparent, mirrored;
         Probes::Pair probes{};
@@ -63,6 +64,7 @@ private:
     Vec2 wind_{};
     double time_{};
     int calls_{}, triangles_{}, visible_{}, batched_{}, culled_{}, reduced_{}, mirrorCalls_{};
+    int shadowCalls_{}, shadowTriangles_{}, rejected_{};
     Model& asset(const std::string& file);
     const Target& lightFrame(const Context& ctx,Viewport viewport);
     void enqueue(const Mesh& mesh,const Mat4& matrix,Vec3 eye,bool far,float transition,bool lit);
