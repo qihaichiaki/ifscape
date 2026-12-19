@@ -77,6 +77,7 @@ add_library(ifscape_render STATIC
   src/rendering/gl.cpp
   src/rendering/gltf.cpp
   src/rendering/images.cpp
+  src/rendering/lens.cpp
   src/rendering/lighting.cpp
   src/rendering/projectors.cpp
   src/rendering/pipeline.cpp

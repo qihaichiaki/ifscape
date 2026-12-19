@@ -177,6 +177,11 @@ struct Camera3D {
     Vec3 eye{0,4,8}, target{0,1,0}, up{0,1,0};
     float fov = 55, height = 12, nearPlane = .1f, farPlane = 150;
     bool ortho = false;
+    // Axial focus distance in metres (0 follows target). Entrance pupil
+    // diameter in millimetres. Pinhole and orthographic views stay sharp.
+    float focus = 0, aperture = 0;
+    float focusDistance() const { return focus>0 ? focus : glm::distance(eye,target); }
+    float planeDepth(Vec3 point) const { return glm::dot(point-eye,glm::normalize(target-eye)); }
     Mat4 matrix(float aspect) const;
 };
 struct Environment {

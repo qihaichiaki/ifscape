@@ -10,6 +10,7 @@ class Target {
 public:
     void resize(int w,int h,bool hdr,bool depth);
     void bind() const;
+    void pairWith(const Target& other) const;
     void copyTo(const Target& dst) const;
     void resolve(GLuint source) const;
     void color(int unit) const;
@@ -42,6 +43,24 @@ private:
     bool floatColor_=false;
 };
 
+// These post passes operate entirely on linear light. The MSAA depth is
+// resolved once before the scene is split into foreground and background.
+class Lens {
+public:
+    explicit Lens(Assets& assets);
+    void prepare(int w,int h,bool hdr);
+    void begin(Program& grade,const Camera3D& camera) const;
+    int resolve(const Target& output,Vec4 grading);
+    size_t bytes() const;
+    void release() { buffers_.reset(); }
+private:
+    Program split_,tiles_,discs_,resolve_;
+    struct Buffers { Target light,nearIn,farIn,tiles,nearOut,farOut; };
+    std::optional<Buffers> buffers_;
+    float radius_{};
+    int tile_{};
+};
+
 class Pipeline {
 public:
     explicit Pipeline(Assets& assets);
@@ -61,6 +80,7 @@ private:
     Assets& assets_;
     Program down_,up_,grade_,present_;
     std::optional<Program> scatter_;
+    std::optional<Lens> lens_;
     std::optional<Target> volume_;
     std::optional<std::array<Target,levels>> bloom_;
     Target graded_;

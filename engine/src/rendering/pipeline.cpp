@@ -45,6 +45,14 @@ void Target::bind() const {
     glBindFramebuffer(GL_FRAMEBUFFER,fbo_.id());
     glViewport(0,0,width_,height_);
 }
+void Target::pairWith(const Target& other) const {
+    bind();
+    glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT1,GL_TEXTURE_2D,other.color_.id(),0);
+    constexpr GLenum pair[]={GL_COLOR_ATTACHMENT0,GL_COLOR_ATTACHMENT1};
+    glDrawBuffers(2,pair);
+    if (glCheckFramebufferStatus(GL_FRAMEBUFFER)!=GL_FRAMEBUFFER_COMPLETE)
+        throw std::runtime_error("incomplete paired colour buffers");
+}
 void Target::copyTo(const Target& dst) const {
     glBindFramebuffer(GL_READ_FRAMEBUFFER,fbo_.id());
     glBindFramebuffer(GL_DRAW_FRAMEBUFFER,dst.fbo_.id());
@@ -139,6 +147,10 @@ void Pipeline::resize(Viewport v,const World& w) {
     scene.resize(v.width,v.height,hdr_,true);
     coverage.resize(scene.width(),scene.height(),hdr_,w.environment.samples);
     graded_.resize(v.width,v.height,false,false);
+    if (w.camera3d.aperture>0 && !w.camera3d.ortho) {
+        if (!lens_) lens_.emplace(assets_);
+        lens_->prepare(v.width,v.height,hdr_);
+    } else if (lens_) lens_->release();
     if (w.environment.bloom>0) {
         if (!bloom_) bloom_.emplace();
         int width=v.width,height=v.height;
@@ -178,6 +190,7 @@ size_t Pipeline::bytes() const {
     if (reflection) result+=reflection->bytes();
     if (mirror) result+=mirror->bytes();
     if (volume_) result+=volume_->bytes();
+    if (lens_) result+=lens_->bytes();
     return result;
 }
 int Pipeline::finish(const Context& c,Viewport v,const Target& surface,const LightGrid& lights) {
@@ -230,14 +243,20 @@ int Pipeline::finish(const Context& c,Viewport v,const Target& surface,const Lig
         }
         glDisable(GL_BLEND);
     }
-    graded_.bind();
+    const bool dof=camera.aperture>0 && !camera.ortho;
     grade_.use();
+    if (dof) lens_->begin(grade_,camera);
+    else {
+        graded_.bind();
+        grade_.set("lens",Vec2(0));
+    }
     surface.color(0); surface.depth(1);
     (bloom_?(*bloom_)[0]:surface).color(2);
     (volume_?*volume_:surface).color(3);
     grade_.set("scatterMap",3); grade_.set("medium",int(bool(volume_)));
     grade_.set("source",0); grade_.set("depthMap",1); grade_.set("bloomMap",2);
-    grade_.set("grading",Vec4(exposure,env.bloom,env.vignette,env.saturation));
+    const Vec4 grading(exposure,env.bloom,env.vignette,env.saturation);
+    grade_.set("grading",grading);
     grade_.set("occlusion",Vec2(env.ambientOcclusion,env.occlusionRadius));
     grade_.set("fogRange",Vec2(env.fogStart,env.fogEnd));
     applyMist(grade_,c.world);
@@ -259,6 +278,7 @@ int Pipeline::finish(const Context& c,Viewport v,const Target& surface,const Lig
     }
     grade_.set("sunBeam",shafts);
     draw();
+    if (dof) calls+=lens_->resolve(graded_,grading);
 
     glBindFramebuffer(GL_FRAMEBUFFER,0);
     glViewport(v.x,v.y,v.width,v.height);

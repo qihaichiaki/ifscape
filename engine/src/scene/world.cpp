@@ -174,6 +174,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
     } else if constexpr (std::is_same_v<Type,Camera3D>) {
         a("eye",v.eye); a("target",v.target); a("up",v.up); a("fov",v.fov);
         a("height",v.height); a("near",v.nearPlane); a("far",v.farPlane); a("ortho",v.ortho);
+        a("focus",v.focus); a("aperture",v.aperture);
     } else if constexpr (std::is_same_v<Type,Environment>) {
         a("sky",v.sky); a("horizon",v.horizon); a("ground",v.ground); a("sun",v.sun);
         a("ambient",v.ambient); a("direction",v.direction); a("intensity",v.intensity);
@@ -425,6 +426,8 @@ void World::validatePhysics() const {
 }
 namespace {
 void validateComponent(const Camera3D& c) {
+    require(c.focus>=0 && c.focus<=1.e6f && c.aperture>=0 && c.aperture<=256,
+            "camera3d focus must be 0..1000000 m and aperture 0..256 mm");
     require(c.nearPlane>0 && c.farPlane>c.nearPlane && c.fov>0 && c.fov<179 && c.height>0 &&
             glm::length(glm::cross(c.target-c.eye,c.up))>1e-6f,"invalid camera3d projection or view");
 }

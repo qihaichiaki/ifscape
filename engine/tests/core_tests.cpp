@@ -270,6 +270,8 @@ void motionTests() {
     camera.ortho=true;
     auto top=cameraRay(camera,{0,0},size), bottom=cameraRay(camera,size,size);
     check(top.origin.y>bottom.origin.y && top.direction==bottom.direction,"parallel orthographic rays");
+    check(std::abs(camera.focusDistance()-camera.planeDepth(camera.target+Vec3(42,0,0)))<1.e-5f,
+          "focus follows an axial plane, not a sphere");
     const auto keys=Json::parse(R"([
         {"at":0,"ease":"linear","camera3d":{"eye":[0,0,0],"target":[0,0,-1]},
          "environment":{"intensity":2,"direction":[0,1,0],"mistHeight":-4,"mistColor":"#000000"}},
@@ -306,6 +308,23 @@ void motionTests() {
     for (const auto key:{"mistDensity","mistHalfHeight","mistSun"}) {
         bad=keys; bad[0]["environment"][key]=-1;
         rejects([&]{Sequence3D wrong(scene,bad);},"invalid height fog parameter");
+    }
+    for (auto key:{"aperture","focus"}) for (float value:{-1.f,1.1e6f}) {
+        bad=keys; bad[0]["camera3d"][key]=value;
+        rejects([&]{Sequence3D wrong(scene,bad);},"invalid lens setting");
+    }
+    for (auto ease:{"linear","smooth","spline"}) {
+        World reel;
+        Json lens=keys;
+        lens[0]["ease"]=ease;
+        lens[2]["camera3d"]["aperture"]=50;
+        lens[2]["camera3d"]["focus"]=3;
+        Sequence3D rack(reel,lens);
+        rack.sample(reel,1);
+        check(reel.camera3d.focus==2 && reel.camera3d.aperture==25,"interpolate target to explicit focus");
+        rack.sample(reel,0);
+        check(reel.camera3d.focus==0 && reel.camera3d.focusDistance()==1 && reel.camera3d.aperture==0,
+              "restore pinhole lens");
     }
     // At an unevenly spaced through-key both velocity and angular velocity
     // must be continuous. The hold cut must not influence the incoming rail.

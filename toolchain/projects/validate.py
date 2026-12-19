@@ -348,7 +348,10 @@ class Check:
             self.issue("/camera2d/zoom", "zoom must be positive")
         camera = self.obj("", data, "camera3d")
         self.fields("/camera3d", camera, vectors={"eye": 3, "target": 3, "up": 3},
-                    numbers="fov height near far", flags="ortho")
+                    numbers="fov height near far focus aperture", flags="ortho")
+        for field, limit in (("focus", 1_000_000), ("aperture", 256)):
+            if number(camera.get(field)) and not 0 <= camera[field] <= limit:
+                self.issue("/camera3d/" + field, f"expected 0..{limit}")
         near, far = camera.get("near", .1), camera.get("far", 150)
         if (number(near) and number(far) and not 0 < near < far
                 or number(camera.get("fov")) and not 0 < camera["fov"] < 179
