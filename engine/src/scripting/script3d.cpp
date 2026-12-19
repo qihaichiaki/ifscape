@@ -1,5 +1,7 @@
 #include "script3d.hpp"
 #include "scene/components.hpp"
+#include <ifscape/character3d.hpp>
+#include <algorithm>
 #include <stdexcept>
 
 namespace ifscape::script3d {
@@ -30,10 +32,133 @@ Json ray(const Context& c,Vec2 pixel) {
     auto r=cameraRay(c.world.camera3d,pixel,Vec2(c.width,c.height));
     return {{"origin",vec(r.origin)},{"direction",vec(r.direction)}};
 }
-Json raycast(const Context& c,Vec3 origin,Vec3 direction,float range,const std::string& ignore) {
-    const auto hit=c.raycast(origin,direction,range,ignore);
+Json raycast(const Context& c,Vec3 origin,Vec3 direction,float range,const std::string& ignore,uint16_t mask) {
+    const auto hit=c.raycast(origin,direction,range,ignore,mask);
     if (!hit) return nullptr;
     return {{"id",hit->id},{"point",vec(hit->point)},{"normal",vec(hit->normal)},{"distance",hit->distance}};
+}
+namespace {
+void fields(const Json& value,std::initializer_list<std::string_view> names) {
+    if (!value.is_object()) throw std::invalid_argument("expected a 3D options table");
+    for (const auto& [key,v]:value.items())
+        if (std::find(names.begin(),names.end(),key)==names.end())
+            throw std::invalid_argument("unknown 3D option: "+key);
+}
+float number(const Json& value) {
+    if (!value.is_number() || !std::isfinite(value.get<float>()))
+        throw std::invalid_argument("expected a finite number");
+    return value.get<float>();
+}
+float number(const Json& data,const char* key,float fallback) {
+    return data.contains(key)?number(data.at(key)):fallback;
+}
+uint64_t integer(const Json& data,const char* key,uint64_t fallback,uint64_t limit) {
+    if (!data.contains(key)) return fallback;
+    const auto& n=data.at(key);
+    if (!n.is_number_integer() || n.get<uint64_t>()>limit)
+        throw std::invalid_argument(std::string(key)+" requires an integer in 0.."+std::to_string(limit));
+    return n.get<uint64_t>();
+}
+uint16_t mask(const Json& data) { return uint16_t(integer(data,"mask",65535,65535)); }
+Vec3 point(const Json& a) {
+    if (!a.is_array() || a.size()!=3) throw std::invalid_argument("expected a 3D point");
+    return {number(a[0]),number(a[1]),number(a[2])};
+}
+Capsule3D capsule(const Json& shape) {
+    const float r=number(shape.at("radius"));
+    if (shape.contains("center")) {
+        fields(shape,{"center","radius"});
+        return Capsule3D::sphere(point(shape.at("center")),r);
+    }
+    if (shape.contains("feet")) {
+        fields(shape,{"feet","radius","height"});
+        return Capsule3D::standing(point(shape.at("feet")),r,number(shape.at("height")));
+    }
+    fields(shape,{"a","b","radius"});
+    return {point(shape.at("a")),point(shape.at("b")),r};
+}
+Json surface(const ShapeHit3D& hit) {
+    return {{"id",hit.id},{"point",vec(hit.point)},{"normal",vec(hit.normal)},{"distance",hit.distance},
+            {"depth",hit.depth},{"sensor",hit.sensor}};
+}
+} // namespace
+
+Json sweep(const Context& c,const Json& shape,Vec3 delta,const Json& options,bool all) {
+    fields(options,{"ignore","mask","mode"});
+    const auto ignore=options.value("ignore","");
+    const auto mode=options.value("mode","solids");
+    Filter3D filter{ignore,mask(options)};
+    if (mode=="all") filter.mode=QueryMode::all;
+    else if (mode=="sensors") filter.mode=QueryMode::sensors;
+    else if (mode!="solids") throw std::invalid_argument("expected solids, sensors or all");
+    const auto scene=c.collision3D();
+    const auto probe=capsule(shape);
+    if (!all) {
+        const auto hit=scene.sweep(probe,delta,filter);
+        return hit?surface(*hit):Json(nullptr);
+    }
+    auto hits=Json::array();
+    for (const auto& hit:scene.sweepAll(probe,delta,filter)) hits.push_back(surface(hit));
+    return hits;
+}
+Json cameraBoom(const Context& c,Vec3 pivot,Vec3 desired,const Json& options) {
+    fields(options,{"ignore","mask","length","radius","recovery"});
+    CameraBoom boom;
+    boom.length=number(options,"length",boom.length);
+    boom.radius=number(options,"radius",boom.radius);
+    boom.recovery=number(options,"recovery",boom.recovery);
+    boom.mask=mask(options);
+    const auto eye=boom.resolve(c,pivot,desired,options.value("ignore",""));
+    return {{"eye",vec(eye)},{"length",boom.length}};
+}
+Json character(const Context& c,const Json& state,const Json& input,const Json& options) {
+    fields(input,{"move","jump","jumpHeld","cancelled"});
+    Controls3D controls;
+    if (input.contains("move")) {
+        const auto& move=input.at("move");
+        if (!move.is_array() || move.size()!=2) throw std::invalid_argument("expected move={x,z}");
+        controls.move={number(move[0]),number(move[1])};
+    }
+    controls.jump=input.value("jump",false);
+    controls.jumpHeld=input.value("jumpHeld",true);
+    controls.cancelled=input.value("cancelled",false);
+    fields(options,{"height","radius","skin","speed","accel","brake","airAccel","airBrake","gravity",
+                    "jump","fall","cut","slope","stepHeight","snap","inherit","coyote","buffer","mask","ignore"});
+    CharacterTuning3D t;
+    t.radius=number(options,"radius",t.radius); t.height=number(options,"height",t.height);
+    t.skin=number(options,"skin",t.skin); t.speed=number(options,"speed",t.speed);
+    t.accel=number(options,"accel",t.accel); t.brake=number(options,"brake",t.brake);
+    t.airAccel=number(options,"airAccel",t.airAccel); t.airBrake=number(options,"airBrake",t.airBrake);
+    t.gravity=number(options,"gravity",t.gravity); t.jump=number(options,"jump",t.jump);
+    t.fall=number(options,"fall",t.fall); t.cut=number(options,"cut",t.cut);
+    t.slope=number(options,"slope",t.slope); t.stepHeight=number(options,"stepHeight",t.stepHeight);
+    t.snap=number(options,"snap",t.snap); t.inherit=number(options,"inherit",t.inherit);
+    t.coyote=int(integer(options,"coyote",t.coyote,3600));
+    t.buffer=int(integer(options,"buffer",t.buffer,3600));
+    t.mask=mask(options);
+    Character3D actor;
+    actor.feet=point(state.at("feet"));
+    if (state.contains("velocity")) actor.velocity=point(state.at("velocity"));
+    actor.floorId=state.value("floorId","");
+    actor.grace=int(integer(state,"grace",0,3600));
+    actor.queued=int(integer(state,"queued",0,3600));
+    actor.cutting=state.value("cutting",false);
+    actor.supportInstance=integer(state,"supportInstance",0,INT64_MAX);
+    if (actor.supportInstance) {
+        actor.supportLocal=point(state.at("supportLocal"));
+        actor.supportWorld=point(state.at("supportWorld"));
+    }
+    actor.step(c.collision3D(),controls,t,options.value("ignore",""));
+    Json out={{"feet",vec(actor.feet)},{"velocity",vec(actor.velocity)},{"floorId",actor.floorId},
+              {"wallId",actor.wallId},{"ceilingId",actor.ceilingId},{"grounded",actor.grounded()},
+              {"floorNormal",vec(actor.floorNormal)},{"wallNormal",vec(actor.wallNormal)},
+              {"jumped",actor.jumped},{"landed",actor.landed},{"stepped",actor.stepped},{"stuck",actor.stuck},
+              {"sensors",actor.sensors},{"grace",actor.grace},{"queued",actor.queued},{"cutting",actor.cutting}};
+    if (actor.supportInstance) {
+        out["supportInstance"]=actor.supportInstance;
+        out["supportLocal"]=vec(actor.supportLocal); out["supportWorld"]=vec(actor.supportWorld);
+    }
+    return out;
 }
 Json frame(const Frame3D& f,float bank) {
     const auto axes=f.matrix(bank);

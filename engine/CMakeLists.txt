@@ -34,6 +34,8 @@ add_library(ifscape_core STATIC
   src/assets/assets.cpp
   src/audio/audio.cpp
   src/core/hash.cpp
+  src/physics/character3d.cpp
+  src/physics/collision3d.cpp
   src/physics/physics.cpp
   src/physics/plane.cpp
   src/physics/platform2d.cpp

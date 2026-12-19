@@ -10,9 +10,11 @@ public:
     Physics& operator=(const Physics&) = delete;
     void sync(World& world);
     void step(World& world, std::vector<Contact>& contacts);
-    std::optional<Hit> raycast(Vec3 start, Vec3 direction, float length, const std::string& ignore = {}) const;
+    std::optional<Hit> raycast(Vec3 start, Vec3 direction, float length, const std::string& ignore = {},
+                               uint16_t mask = 0xffff) const;
     size_t count() const;
 private:
+    friend class Collision3D;
     struct Plane;
     struct Space;
     std::unique_ptr<Plane> plane_;

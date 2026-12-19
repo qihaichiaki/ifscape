@@ -1,4 +1,5 @@
 #include <ifscape/motion3d.hpp>
+#include <ifscape/collision3d.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <algorithm>
 #include <stdexcept>
@@ -179,19 +180,21 @@ Ray3D cameraRay(const Camera3D& camera,Vec2 pixel,Vec2 viewport) {
     return {camera.eye,glm::normalize(nearPoint-camera.eye)};
 }
 Vec3 CameraBoom::resolve(const Context& c,Vec3 pivot,Vec3 desired,const std::string& ignore,float seconds) {
-    require(radius>=0 && finite(pivot) && finite(desired),"invalid camera boom");
+    require(radius>=0 && std::isfinite(radius) && finite(pivot) && finite(desired) &&
+            std::isfinite(length) && recovery>=0 && std::isfinite(recovery) &&
+            seconds>=0 && std::isfinite(seconds),"invalid camera boom");
     const auto distance=glm::length(desired-pivot);
     if (distance<1.e-5f) { length=0; return pivot; }
-    const auto frame=Frame3D::look(pivot,desired-pivot);
+    const Vec3 direction=(desired-pivot)/distance;
+    const float minimum=std::min(.001f,distance); // keep eye and pivot distinct when almost flush
     float berth=distance;
-    const auto test=[&](Vec3 origin) {
-        if (const auto hit=c.raycast(origin,frame.forward,distance+radius,ignore))
-            berth=std::min(berth,std::max(.001f,hit->distance-radius));
-    };
-    test(pivot);
-    if (radius>0) for (const auto dir:{frame.right,-frame.right,frame.up,-frame.up})
-        test(pivot+radius*dir);
+    if (radius>0) {
+        const auto hit=c.collision3D().sweep(Capsule3D::sphere(pivot,radius),desired-pivot,{ignore,mask});
+        if (hit) berth=std::max(minimum,hit->distance-.001f);
+    } else if (const auto hit=c.raycast(pivot,direction,distance,ignore,mask)) {
+        berth=std::max(minimum,hit->distance-.001f);
+    }
     length=length<0 || length>berth?berth:glm::mix(length,berth,response(recovery,seconds));
-    return pivot+frame.forward*length;
+    return pivot+direction*length;
 }
 } // namespace ifscape

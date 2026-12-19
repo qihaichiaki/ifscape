@@ -1,4 +1,5 @@
 #include "runtime.hpp"
+#include <ifscape/collision3d.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -534,9 +535,10 @@ Json Runtime::released() const {
             {"decodedBytes",Sound::liveDecodedBytes()},{"sessionActive",bool(live_)}};
 }
 #endif
-std::optional<Hit> Context::raycast(Vec3 o,Vec3 d,float range,const std::string& ignore) const {
-    return session_->physics.raycast(o,d,range,ignore);
+std::optional<Hit> Context::raycast(Vec3 o,Vec3 d,float range,const std::string& ignore,uint16_t mask) const {
+    return session_->physics.raycast(o,d,range,ignore,mask);
 }
+Collision3D Context::collision3D() const { return Collision3D(session_->physics); }
 void Context::scene(std::string path) { session_->nextScene=std::move(path); }
 void Context::reset() { session_->nextScene=session_->scene; }
 void Context::reload() { session_->reload=true; }

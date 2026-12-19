@@ -1,6 +1,8 @@
 #include <ifscape/ifscape.hpp>
 #include <ifscape/platform2d.hpp>
 #include <ifscape/motion3d.hpp>
+#include <ifscape/collision3d.hpp>
+#include <ifscape/character3d.hpp>
 #include <ifscape/sequence3d.hpp>
 #include "core/timing.hpp"
 #include "physics/physics.hpp"
@@ -504,6 +506,8 @@ void effectRateTests(Assets& assets,const fs::path& folder) {
 }
 #include "audio_loops.hpp"
 #include "gamepads.hpp"
+#include "collision3d.hpp"
+#include "character3d.hpp"
 void assetTests() {
     const fs::path folder = pathFromUtf8(TEST_OUTPUT);
     const auto before = Assets::liveBytes();
@@ -1444,6 +1448,7 @@ void interactionTests() {
 int main() {
     try {
         worldTests(); interactionTests(); gamepadTests(); physicsTests(); sleepingBodyTests(); bodyReplacementTests();
+        collision3DTests(); character3DTests();
         platformTests(); sequenceTests(); socketTests(); motionTests();
         assetTests(); runtimeTests(); dataReloadTests(); mediaReloadTests(); scriptTests();
         std::cout << Json{{"ok",true},{"checks",checks}}.dump() << '\n';

@@ -1,0 +1,98 @@
+# 3D 角色、碰撞与镜头
+
+要让角色走得上楼梯、下坡不弹跳、靠墙时镜头不穿过去，先给地面、斜坡和墙添加 `body3d`。角色用一个名为 `hero` 的根实体展示，原点放在脚底，可以把模型作为子实体。控制器本身按胶囊移动，无需给 `hero` 再加刚体。
+
+## 写一个可跑跳的角色
+
+这段 Lua 支持方向键、空格、左摇杆和 A 键。场景至少要有 `hero` 和一个顶面在 Y=0 的平面碰撞盒。例如地面位于 `[0,-0.5,0]`，碰撞体为 `{"size":[24,1,24]}`。每个模拟步是 1/60 秒。用 `afterPhysics` 读到移动平台当前的姿态，让模型和镜头一起更新。
+
+```lua
+local function update(c)
+    if c.pressed("R") then c.reset() end
+end
+
+local function afterPhysics(c)
+    if c.frozen then return end
+    local s = c.state
+    local p = c.gamepad().left
+    local function key(k) return c.held(k) and 1 or 0 end
+    local a = c.actions({jump={"SPACE","PAD:A"}})
+    s.hero = c.character3D(s.hero or {feet={0,0,0}}, {
+        move={p[1]+key("RIGHT")-key("LEFT"), p[2]+key("DOWN")-key("UP")},
+        jump=a.jump.pressed, jumpHeld=a.jump.held, cancelled=a.cancelled
+    }, {speed=6, jump=8, stepHeight=.32, ignore="hero"})
+    local f = s.hero.feet
+    c.set("hero", {position=f})
+    local pivot = {f[1],f[2]+1.1,f[3]}
+    local camera = c.cameraBoom(pivot, {f[1],f[2]+3,f[3]+5}, {
+        length=s.boomLength, radius=.2, recovery=.1, ignore="hero"
+    })
+    s.boomLength = camera.length
+    c.camera3D({eye=camera.eye, target=pivot})
+end
+
+return {update=update, afterPhysics=afterPhysics}
+```
+
+保留 `c.character3D` 返回的整个表。下一步要用到跳跃计时、平台编号和相对位置。传送或重生时重新传入 `{feet={x,y,z}}`，并清空 `s.boomLength`。若从相机方向控制角色，先把摇杆向量转成世界 X、Z 分量再传给 `move`。输入长度限制为 1。
+
+| 想调整的手感 | 选项与初值 |
+| --- | --- |
+| 身高、宽度与表面间隔 | `height=1.8` 含两个半球，`radius=.35`，`skin=.002`。单位与场景一致 |
+| 速度和响应 | `speed=6`，地面加速 `accel=45`、制动 `brake=56`，空中 `airAccel=15`、`airBrake=3`。速度按每秒，改变速度的快慢按每秒平方 |
+| 跳跃 | `jump=8` 是起跳速度，`gravity=25` 向下，`fall=40` 限制下落速度。提前松开时剩余上升速度乘一次 `cut=.45` |
+| 容错 | `coyote=5` 保留离地后的跳跃机会，`buffer=6` 保留落地前的跳跃请求，都按固定步数计算。失焦时传入 `cancelled=true` 取消待执行的操作 |
+| 斜坡、台阶和平台 | `slope=48` 为最大可走坡角，单位为度。`stepHeight=.32` 为抬脚高度，`snap=.18` 控制向下贴地距离。起跳时继承平台水平和向上速度的比例由 `inherit=1` 控制 |
+| 碰撞筛选 | `mask=65535`，可传 `ignore="hero"` 忽略自身物理体 |
+
+每步关注 `feet`、`velocity`、`grounded`、`floorId`、`floorNormal`、`wallId`、`wallNormal` 和 `ceilingId`。空 ID 表示没有对应接触。`jumped`、`landed`、`stepped` 分别标记本步的起跳、着地和跨阶动作。`stuck` 表示有限次数的分离仍未找到容身空间，可让角色回到检查点。
+
+`sensors` 是这一步沿实际移动路径遇到的传感器 ID，按名称排序去重，能发现跨过的薄触发器。停留在里面会持续报告。一次性金币可用 `c.state` 记下已收集 ID，瞬时区域是否仍在内部可用 `overlap3D` 查询。
+
+## 选择正确的查询
+
+在 `update` 中读取上一次同步的碰撞世界，在 `afterPhysics` 中读取本次模拟结束时的碰撞世界。`start` 时物理世界尚未首次同步。改动实体姿态、增删物体或切换掩码后，要等下一次物理同步。
+
+```lua
+local shape = {center={0,1,0}, radius=.25}
+local hit = c.sweep3D(shape, {0,0,-5}, {ignore="hero", mask=3})
+local beam = {a={0,1,0}, b={1,1,0}, radius=.1}
+local hits = c.sweepAll3D(beam, {0,0,-5}, {mode="all"})
+local body = {feet={0,0,0}, height=1.8, radius=.35}
+local zones = c.overlap3D(body, {mode="sensors"})
+```
+
+- `c.raycast(origin, direction, length, ignoreId, mask)` 适合视线、点选。命中时得到 `id, point, normal, distance`。射线略过传感器。
+- `sweep3D` 沿指定位移扫掠球或胶囊。位移长度就是行程，形状沿途不旋转。`a`、`b` 是两端球心。命中最近物体时额外返回 `sensor` 与 `depth`。初始穿透时 `distance=0`，沿 `normal` 推开 `depth` 可与该物体分离。贴着表面平移或远离时不会被阻挡。未命中返回 `nil`。
+- `sweepAll3D` 按距离、ID 返回沿途所有命中。它会包含墙后的结果，弹丸应在第一个实体命中处停止。`overlap3D` 检查当前位置，包含恰好接触表面的物体。两者未命中时都返回空表。过滤项 `mode` 可取 `"solids"`（默认）、`"sensors"` 或 `"all"`。
+- `c.cameraBoom` 用球体扫掠保护近裁面，半径默认 0.18，设为零时使用射线。遇阻时立即缩短，恢复时剩余距离差每 `recovery` 秒减半。支点要留在几何体外，`radius` 要足以容纳近裁面的半对角线。
+
+## 关卡制作与限制
+
+3D 刚体挂在根实体上，支持 `box`、`sphere`、`capsule`。碰撞中心为实体位置加世界坐标偏移 `offset`，方向随实体旋转。`size` 是独立的物理尺寸，模型缩放只影响画面。球的直径取 X，胶囊直径取 X、总高取 Y，沿局部 Y 轴，刚体胶囊总高须大于直径。
+
+`body3d.category` 默认 1，`body3d.mask` 默认 65535，都是 0 至 65535 的整数。两个刚体的 `category` 分别与对方的 `mask` 按位与，都非零时才参与碰撞。查询只看目标的 `category` 与查询的 `mask`。例如取 1 为地面、2 为镜头阻挡、4 为道具并设 `sensor=true`，角色用 5，镜头用 3。设为 0 的分类不会被查询命中。
+
+角色沿世界 Y 轴直立，能随平台平移和旋转。它只读同步快照，不会通过冲量推开动态物体。非常快的障碍在两次同步间穿过角色仍可能漏检。渲染网格不会自动生成碰撞，复杂建筑可用多个简单碰撞体搭建。
+
+## C++ 与验证
+
+包含 `<ifscape/character3d.hpp>` 和 `<ifscape/motion3d.hpp>`。把角色与镜头存为游戏成员。下例的 `hero` 是脚底原点的模型。
+
+```cpp
+ifscape::Character3D runner;
+ifscape::CameraBoom boom;
+void afterPhysics(ifscape::Context& c, float) override {
+    if (c.frozen) return;
+    const auto a = c.input.action({"SPACE","PAD:A"});
+    runner.step(c.collision3D(), {c.input.gamepad().left, a.pressed, a.held, a.cancelled}, {}, "hero");
+    c.world.get("hero").position = runner.feet;
+    auto& camera = c.world.camera3d;
+    camera.target = runner.feet + ifscape::Vec3(0,1.1f,0);
+    camera.eye = boom.resolve(c, camera.target, runner.feet + ifscape::Vec3(0,3,5), "hero");
+}
+```
+
+`c.collision3D()` 提供 `sweep`、`sweepAll`、`overlap`，可传 `Capsule3D::sphere`、`Capsule3D::standing` 或 `Capsule3D{a,b,radius}`。视图只在本次场景会话内有效。`Filter3D` 包含 `ignore`、`mask` 和 `QueryMode::solids/sensors/all`。
+
+源码回归测试 `python -m tests.regression.character3d --work 新临时目录 --reports 报告目录` 会生成可玩的阶梯、斜坡、缺口与移动平台，逐步对照 Windows 和 Web 的角色、镜头与拾取状态。用 WASD 或左摇杆移动，空格或 A 键跳跃，R 重来。

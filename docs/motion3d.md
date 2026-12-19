@@ -34,7 +34,7 @@ return {
 | `c.nearest3D(name, point, from, to)` | 求离给定点最近位置的弧长。可把搜索限定在路程区间内，避免交叉路跳段。结果为数值近似。 |
 | `c.look3D(position, direction, up, bank)` | 返回与路径相同的姿态。第二个参数是朝向向量。 |
 | `c.cameraRay(x,y)` | 从逻辑屏幕像素向世界发出射线，返回 `origin, direction`。支持透视与正交相机。 |
-| `c.raycast(origin,direction,length,ignoreId)` | 查询最近的 3D 物理碰撞，得到 `id, point, normal, distance` 或 `nil`。物理体在本步生效后，用 `afterPhysics` 查询。纯渲染网格没有物理碰撞。 |
+| `c.raycast(origin,direction,length,ignoreId,mask)` | 查询最近的 3D 实体碰撞，略过传感器，得到 `id, point, normal, distance` 或 `nil`。可省略忽略对象和分类掩码。物理体在本步生效后，用 `afterPhysics` 查询。纯渲染网格没有物理碰撞。 |
 
 路径至少有两个点，闭合时至少三个。相邻点不能重合，转弯要给出空间。实现采用[向心 Catmull–Rom 参数化](https://www.cemyuksel.com/research/catmullrom_param/)，预积分弧长后做局部求逆。用[双反射法](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/12/Computation-of-rotation-minimizing-frames.pdf)沿曲线传递朝向，闭环分摊接缝扭转。若希望地平线一直水平，用当前方向和世界上方向再做一次 `look3D`。三维姿态可能有多组等价的欧拉角，尤其穿过垂直段时。平滑方向向量可避免插值跨越 180° 的跳变。
 
@@ -90,6 +90,6 @@ c.sample3D("sunset",c.worldTime)
 
 包含 `<ifscape/motion3d.hpp>`。`Path3D::fromJson`、`at`、`length`、`knot`、`closest`、`Frame3D::look` 与上述 Lua 接口共用实现。`Frame3D::point` 把局部偏移映射到世界。`response(halfLife, seconds)` 为指数平滑因子。`Spring<Vec3>::step(target, settle, seconds)` 用[临界阻尼](https://www.ryanjuckett.com/damped-springs/)平滑目标，从静止接近固定目标到 99% 用时 `settle` 秒。切镜时用 `snap` 重置速度。
 
-`CameraBoom::resolve(c, pivot, desiredEye, ignoreId)` 从支点向后测试中心与四条偏移射线，遇阻立刻收缩，离开障碍后逐渐恢复。支点应位于实体碰撞体之外。五条射线可能漏掉很薄或细小的障碍，重要镜头请观察实际回放。
+`CameraBoom::resolve(c, pivot, desiredEye, ignoreId)` 从支点向期望机位扫掠一个球，遇阻立刻收缩，离开障碍后逐渐恢复。支点应位于实体碰撞体之外。Lua 用 `c.cameraBoom`，跨步保留返回的 `length`。详见[角色、碰撞与镜头](character3d.md)。
 
 `Context::socket` 返回世界矩阵，`Context::trail` 和 `Context::emit` 接受世界位置。用 `study --entity kite --select /trails/left` 对照骨骼、尾迹和镜头。详见[画面研读](study.md)。

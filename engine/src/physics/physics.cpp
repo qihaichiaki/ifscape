@@ -26,8 +26,8 @@ void Physics::step(World& world,std::vector<Contact>& contacts) {
         return std::tie(a.a,a.b)<std::tie(b.a,b.b);
     });
 }
-std::optional<Hit> Physics::raycast(Vec3 origin,Vec3 direction,float distance,const std::string& ignore) const {
-    return space_ ? space_->raycast(origin,direction,distance,ignore) : std::nullopt;
+std::optional<Hit> Physics::raycast(Vec3 origin,Vec3 direction,float distance,const std::string& ignore,uint16_t mask) const {
+    return space_ ? space_->raycast(origin,direction,distance,ignore,mask) : std::nullopt;
 }
 size_t Physics::count() const {
     return (space_ ? space_->items.size() : 0) + (plane_ ? plane_->items.size() : 0);

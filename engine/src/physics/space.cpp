@@ -14,7 +14,7 @@ const std::string& id(rp::Body* b) { return *static_cast<const std::string*>(b->
 bool changed(const Body3D& a,const Body3D& b) {
     return a.type!=b.type || a.shape!=b.shape || a.size!=b.size || a.sensor!=b.sensor ||
            a.density!=b.density || a.friction!=b.friction || a.restitution!=b.restitution ||
-           a.lockRotation!=b.lockRotation;
+           a.lockRotation!=b.lockRotation || a.category!=b.category || a.mask!=b.mask;
 }
 struct Nearest : rp::RaycastCallback {
     std::string ignore;
@@ -23,7 +23,7 @@ struct Nearest : rp::RaycastCallback {
     rp::decimal notifyRaycastHit(const rp::RaycastInfo& hit) override {
         if (hit.collider->getIsTrigger() || id(hit.body)==ignore) return -1;
         const float distance = hit.hitFraction*length;
-        if (!result || distance<result->distance)
+        if (!result || distance<result->distance || (distance==result->distance && id(hit.body)<result->id))
             result = Hit{id(hit.body),gv(hit.worldPoint),gv(hit.worldNormal),distance};
         return result->distance/length;
     }
@@ -42,10 +42,25 @@ Physics::Space::~Space() {
     common.destroyPhysicsWorld(backend);
 }
 void Physics::Space::remove(Item& item) {
+    if (item.definition.sensor) --sensorCount;
+    if (item.probeNode>=0) probes->tree.removeObject(item.probeNode);
     backend->destroyRigidBody(item.handle);
     if (item.definition.shape=="sphere") common.destroySphereShape(static_cast<rp::SphereShape*>(item.shape));
     else if (item.definition.shape=="capsule") common.destroyCapsuleShape(static_cast<rp::CapsuleShape*>(item.shape));
     else common.destroyBoxShape(static_cast<rp::BoxShape*>(item.shape));
+}
+void Physics::Space::updateProbe(Item& item) {
+    if (!probes) return;
+    const auto bounds=item.handle->getAABB();
+    if (item.probeNode<0) item.probeNode=probes->tree.addObject(bounds,&item);
+    else probes->tree.updateObject(item.probeNode,bounds);
+}
+Physics::Space::ProbeIndex& Physics::Space::probeIndex() {
+    if (!probes) {
+        probes=std::make_unique<ProbeIndex>();
+        for (auto& [name,item]:items) updateProbe(item);
+    }
+    return *probes;
 }
 void Physics::Space::onContact(const rp::CollisionCallback::CallbackData& data) {
     for (uint32_t i=0;i<data.getNbContactPairs();++i) {
@@ -79,6 +94,7 @@ void Physics::Space::sync(World& world) {
         if (created) {
             item.instance=e.instance;
             item.definition = b;
+            if (b.sensor) ++sensorCount;
             auto* body = item.handle = backend->createRigidBody(pose(center,e.rotation));
             body->setUserData(const_cast<std::string*>(&it->first));
             body->setType(b.type=="dynamic" ? rp::BodyType::DYNAMIC :
@@ -88,14 +104,18 @@ void Physics::Space::sync(World& world) {
             else item.shape = common.createBoxShape(rv(b.size*.5f));
             auto* collider = body->addCollider(item.shape,rp::Transform::identity());
             collider->setIsTrigger(b.sensor);
+            collider->setCollisionCategoryBits(b.category);
+            collider->setCollideWithMaskBits(b.mask);
             auto& material = collider->getMaterial();
             material.setMassDensity(b.density);
             material.setBounciness(b.restitution);
             material.setFrictionCoefficient(b.friction);
             body->updateMassPropertiesFromColliders();
             if (b.lockRotation) body->setAngularLockAxisFactor({0,0,0});
+            updateProbe(item);
         } else if (center!=item.lastPosition || e.rotation!=item.lastRotation) {
             item.handle->setTransform(pose(center,e.rotation));
+            updateProbe(item);
         }
         item.lastPosition = center; item.lastRotation = e.rotation;
         if (b.type!="static") {
@@ -118,10 +138,12 @@ void Physics::Space::simulate(World& world,std::vector<Contact>& contacts) {
             e.rotation = glm::degrees(glm::eulerAngles(glm::quat(q.w,q.x,q.y,q.z)));
         }
         e.body3d->velocity = gv(item.handle->getLinearVelocity());
+        updateProbe(item);
         item.lastPosition = e.position+e.body3d->offset; item.lastRotation = e.rotation;
     }
 }
-std::optional<Hit> Physics::Space::raycast(Vec3 start,Vec3 direction,float length,const std::string& ignore) const {
+std::optional<Hit> Physics::Space::raycast(Vec3 start,Vec3 direction,float length,const std::string& ignore,
+                                          uint16_t mask) const {
     const auto d = glm::length(direction);
     if (!(d>1e-7f && std::isfinite(d) && length>0 && std::isfinite(length))) return {};
     const auto end=start+direction*(length/d);
@@ -129,7 +151,7 @@ std::optional<Hit> Physics::Space::raycast(Vec3 start,Vec3 direction,float lengt
     if (start==end) return {};
     Nearest callback;
     callback.ignore = ignore; callback.length = length;
-    backend->raycast(rp::Ray(rv(start),rv(end)),&callback);
+    backend->raycast(rp::Ray(rv(start),rv(end)),&callback,mask);
     return callback.result;
 }
 } // namespace ifscape

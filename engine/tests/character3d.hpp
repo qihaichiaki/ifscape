@@ -1,0 +1,155 @@
+// Included in the core test namespace.
+void character3DTests() {
+    struct Course {
+        World world;
+        Physics physics;
+        Collision3D scene{physics};
+        Character3D actor;
+        CharacterTuning3D tuning;
+        Entity& box(const char* name,Vec3 center,Vec3 size) {
+            auto& object=world.create(name);
+            object.position=center;
+            object.body3d.emplace().size=size;
+            return object;
+        }
+        void ground() { box("floor",{0,-.5f,0},{100,1,100}); }
+        void step(Controls3D input={}) {
+            physics.sync(world);
+            actor.step(scene,input,tuning);
+        }
+        void walk(int frames,float speed=1) { while (frames-->0) step({{speed,0}}); }
+    };
+    {
+        Course c; c.ground();
+        auto& a=c.actor;
+        c.step();
+        check(a.grounded() && a.landed && a.floorId=="floor" && !a.stuck,"spawn above support");
+        const auto rest=a.feet;
+        for (int i=0;i<120;++i) c.step();
+        check(glm::length(a.feet-rest)<.00001f && !a.landed,"flat contact is quiet");
+        for (int i=0;i<10;++i) c.step({{1,1}});
+        check(std::abs(glm::length(a.velocity)-6)<.001f,"diagonal move normalization");
+        for (int i=0;i<12;++i) c.step();
+        check(a.velocity==Vec3(0),"ground braking");
+        c.tuning.slope=90;
+        rejects([&]{c.step();},"invalid slope");
+        c.tuning={}; c.tuning.stepHeight=-1;
+        rejects([&]{c.step();},"invalid step");
+    }
+    for (float input:{1.f,.1f}) for (float height:{.25f,.32f,.33f}) {
+        Course c; c.ground();
+        c.box("step",{2,height*.5f,0},{2,height,4});
+        c.walk(input==1?20:165,input);
+        const auto& a=c.actor;
+        if (height<=c.tuning.stepHeight)
+            check(a.floorId=="step" && a.feet.x>1.4f && std::abs(a.feet.y-height)<.004f,
+                  "slow and fast steps up to the allowed height");
+        else check(a.floorId=="floor" && a.wallId=="step" && a.feet.x<.68f,"step exceeds limit");
+    }
+    {
+        Course c; c.ground();
+        c.box("step",{2,.14f,0},{2,.28f,4});
+        c.box("roof",{2,2.45f,0},{3,1,4});
+        c.walk(45);
+        check(c.actor.floorId=="floor" && c.actor.feet.x<.7f && !c.actor.stuck,"stair requires head clearance");
+    }
+    for (float degrees:{30.f,48.f,49.f}) {
+        Course c; c.ground();
+        c.box("ramp",{3,-.5f,0},{10,.8f,10}).rotation.z=degrees;
+        c.walk(60);
+        const auto& a=c.actor;
+        if (degrees<=c.tuning.slope) {
+            check(a.floorId=="ramp" && a.feet.y>1 && std::abs(a.floorNormal.y-std::cos(glm::radians(degrees)))<.0001f,
+                  "ascend rotated support");
+            for (int i=0;i<44;++i) {
+                c.walk(1,-1);
+                check(a.grounded() && !a.stuck,"follow the downslope without bouncing");
+            }
+        } else check(a.floorId=="floor" && a.wallId=="ramp" && a.feet.x<3,"slope limit");
+    }
+    {
+        Course c; c.ground();
+        auto& a=c.actor;
+        c.box("wall",{2,2,0},{.1f,4,20});
+        for (int i=0;i<48;++i) c.step({{1,-1}});
+        check(a.wallId=="wall" && a.feet.z<-2 && a.feet.x<1.61f && a.wallNormal.x<-.99f,"wall slide");
+        c.box("front",{0,2,-4},{8,4,.1f});
+        for (int i=0;i<30;++i) c.step({{1,-1}});
+        check(!a.stuck && a.feet.x<1.61f && a.feet.z>-3.61f && a.velocity==Vec3(0),"inside corner");
+    }
+    {
+        Course c; c.ground();
+        c.box("trigger",{2,1,0},{.01f,2,2}).body3d->sensor=true;
+        c.box("wall",{4,1,0},{.01f,2,2});
+        c.box("past",{6,1,0},{.01f,2,2}).body3d->sensor=true;
+        c.tuning.speed=600; c.tuning.accel=50000;
+        c.walk(1);
+        check(c.actor.feet.x>3.6f && c.actor.feet.x<3.65f &&
+              c.actor.sensors==std::vector<std::string>{"trigger"},"swept pickups only on the accepted path");
+        c.actor.feet={1.99f,0,0}; c.actor.velocity={}; c.step();
+        check(c.actor.sensors==std::vector<std::string>{"trigger"},"stationary sensor overlap");
+        c.tuning.mask=2;
+        c.step();
+        check(!c.actor.grounded() && c.actor.sensors.empty(),"controller mask");
+    }
+    auto apex=[](int release) {
+        Course c; c.ground(); c.step();
+        float peak=0;
+        int jumps=0,landings=0;
+        for (int i=0;i<60;++i) {
+            c.step({{},i==0,i<release});
+            peak=std::max(peak,c.actor.feet.y);
+            jumps+=c.actor.jumped; landings+=c.actor.landed;
+        }
+        check(jumps==1 && landings==1 && c.actor.grounded(),"one takeoff, one landing");
+        return peak;
+    };
+    const float high=apex(60),shortHop=apex(1);
+    check(high>1.2f && shortHop>.2f && shortHop<.4f,"jump height responds to release");
+    {
+        Course c; c.ground();
+        c.box("ceiling",{0,2.8f,0},{5,1,5});
+        c.step({{},true});
+        for (int i=0;i<12 && c.actor.ceilingId.empty();++i) c.step();
+        check(c.actor.ceilingId=="ceiling" && c.actor.feet.y<.501f && c.actor.velocity.y==0,"ceiling clips jump");
+    }
+    for (int delay:{3,9}) {
+        Course c; c.ground(); c.step();
+        c.world.destroy("floor");
+        for (int i=0;i<delay;++i) c.step();
+        c.step({{},true});
+        check(c.actor.jumped==(delay==3),"jump grace after edge");
+    }
+    for (bool cancelled:{false,true}) {
+        Course c; c.ground();
+        c.actor.feet.y=.06f; c.actor.velocity.y=-1;
+        c.step({{},true});
+        check(!c.actor.jumped && c.actor.queued>0,"buffer a jump during descent");
+        c.step({{},false,true,cancelled});
+        for (int i=0;i<6 && !c.actor.jumped;++i) c.step();
+        check(c.actor.jumped!=cancelled,"cancel pending jump on focus loss");
+    }
+    {
+        Course c;
+        auto& base=c.box("platform",{0,-.5f,0},{6,1,6});
+        auto& a=c.actor;
+        a.feet.x=1; c.step();
+        base.position+=Vec3(.2f,.1f,0); base.rotation.y=90;
+        c.step();
+        check(a.grounded() && glm::length(a.feet-Vec3(.2f,.102f,-1))<.002f,"inherit translation and rotation");
+        base.position.x+=.04f;
+        c.step({{},true});
+        check(a.jumped && std::abs(a.velocity.x-2.4f)<.001f,"takeoff carries platform momentum");
+        a={}; c.step(); c.world.destroy("platform");
+        c.box("platform",{20,-.5f,0},{6,1,6});
+        c.step();
+        check(!a.grounded() && a.feet.x==0,"replacement body cannot teleport the passenger");
+    }
+    {
+        Course c; c.ground();
+        c.actor.feet.y=-.18f; c.step();
+        check(c.actor.grounded() && c.actor.feet.y>0,"spawn penetration recovery");
+        c.box("roof",{0,2.1f,0},{3,1,3}); c.step();
+        check(c.actor.stuck && !c.actor.grounded() && c.actor.velocity==Vec3(0),"report impossible clearance");
+    }
+}

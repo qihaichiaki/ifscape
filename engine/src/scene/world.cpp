@@ -14,6 +14,10 @@ void require(bool condition, const std::string& message) {
     if (!condition) throw std::invalid_argument(message);
 }
 template<class T> void decode(const Json& value, T& target) { value.get_to(target); }
+void decode(const Json& value, uint16_t& target) {
+    require(value.is_number_integer() && value>=0 && value<=65535,"expected unsigned 16-bit integer");
+    target=value.get<uint16_t>();
+}
 template<class T> Json encode(const T& value) { return value; }
 template<int N> void decode(const Json& value, glm::vec<N,float>& v) {
     if constexpr (N == 4) {
@@ -98,7 +102,10 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("velocity",v.velocity); a("restitution",v.restitution); a("friction",v.friction);
         a("density",v.density); a("sensor",v.sensor); a("lockRotation",v.lockRotation);
         if constexpr (std::is_same_v<Type,Body2D>) a("gravityScale",v.gravityScale);
-        else a("gravity",v.gravity);
+        else {
+            a("gravity",v.gravity);
+            a("category",v.category); a("mask",v.mask);
+        }
     } else if constexpr (std::is_same_v<Type,Camera2D>) {
         a("center",v.center); a("zoom",v.zoom);
     } else if constexpr (std::is_same_v<Type,Camera3D>) {

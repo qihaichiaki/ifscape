@@ -716,8 +716,18 @@ struct Script::Impl {
             return result({{"height",s.height},{"verticalSpeed",s.verticalSpeed},{"normal",vector(s.normal)}});
         }
         if (op=="cameraRay") return result(script3d::ray(c,{scalar(1),scalar(2)}));
-        if (op=="raycast") return nullable(script3d::raycast(c,xyz(json(1),false),xyz(json(2),false),
-                                                            scalar(3),str(4,"")));
+        if (op=="raycast") {
+            const int mask=lua_isnoneornil(L,5)?65535:integer(5);
+            check(mask>=0 && mask<=65535,"expected a 16-bit collision mask");
+            return nullable(script3d::raycast(c,xyz(json(1),false),xyz(json(2),false),
+                                              scalar(3),str(4,""),uint16_t(mask)));
+        }
+        if (op=="sweep3D" || op=="sweepAll3D")
+            return nullable(script3d::sweep(c,json(1),xyz(json(2),false),optionalData(3),op=="sweepAll3D"));
+        if (op=="overlap3D") return result(script3d::sweep(c,json(1),Vec3(0),optionalData(2),true));
+        if (op=="character3D") return result(script3d::character(c,json(1),optionalData(2),optionalData(3)));
+        if (op=="cameraBoom")
+            return result(script3d::cameraBoom(c,xyz(json(1),false),xyz(json(2),false),optionalData(3)));
         if (op=="along3D") return result(script3d::frame(paths.get(str(1)).at(num(2),flag(3)),scalar(4,0)));
         if (op=="look3D") return result(script3d::frame(Frame3D::look(xyz(json(1),false),xyz(json(2),false),
             lua_isnoneornil(L,3)?Vec3(0,1,0):xyz(json(3),false)),scalar(4,0)));
@@ -874,6 +884,7 @@ struct Script::Impl {
                               "destroy", "reset", "scene", "post", "save", "load", "readJson", "play", "playOnce",
                               "actions", "move2D", "platformer", "clip", "follow2D", "sprite",
                               "camera3D", "environment", "ocean", "light3D", "material3D", "cameraRay", "raycast",
+                              "sweep3D", "sweepAll3D", "overlap3D", "character3D", "cameraBoom",
                               "path3D", "along3D", "nearest3D", "look3D", "animate", "socket",
                               "sequence3D", "sample3D", "waterAt",
                               "trail", "emit", "freeze",

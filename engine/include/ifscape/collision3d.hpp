@@ -1,0 +1,51 @@
+#pragma once
+#include <ifscape/ifscape.hpp>
+
+namespace ifscape {
+
+// A positive radius and two world-space endpoints of the inner line segment.
+// Equal endpoints give a sphere. The standing helper takes the total height.
+struct Capsule3D {
+    Vec3 a{0}, b{0};
+    float radius = .25f;
+    static Capsule3D sphere(Vec3 center,float radius) { return {center,center,radius}; }
+    static Capsule3D standing(Vec3 feet,float radius,float height);
+};
+
+enum class QueryMode { solids, sensors, all };
+struct Filter3D {
+    std::string_view ignore;
+    uint16_t mask = 0xffff;
+    QueryMode mode = QueryMode::solids;
+};
+struct ShapeHit3D {
+    std::string id;
+    Vec3 point{0}, normal{0}; // surface of the target, outward toward the moving shape
+    float distance{}, depth{}; // distance travelled, or penetration at the starting pose
+    bool sensor{};
+};
+
+class Physics;
+// A lightweight view of the last synchronized physics step. Do not retain it
+// across scene changes. The displacement is a world vector, not a velocity.
+class Collision3D {
+public:
+    explicit Collision3D(const Physics& physics): physics_(physics) {}
+    std::optional<ShapeHit3D> sweep(const Capsule3D&,Vec3 displacement,Filter3D filter = {}) const;
+    std::vector<ShapeHit3D> sweepAll(const Capsule3D&,Vec3 displacement,Filter3D filter = {}) const;
+    std::vector<ShapeHit3D> overlap(const Capsule3D& shape,Filter3D filter = {}) const {
+        return sweepAll(shape,Vec3(0),filter);
+    }
+private:
+    friend struct Character3D;
+    const Physics& physics_;
+    std::optional<ShapeHit3D> collect(const Capsule3D&,Vec3,Filter3D,std::vector<ShapeHit3D>*,
+                                      std::string_view skip = {}) const;
+    struct Support {
+        Vec3 center;
+        glm::mat3 rotation;
+        uint64_t instance;
+    };
+    std::optional<Support> support(const std::string& id) const;
+};
+} // namespace ifscape

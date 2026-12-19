@@ -95,6 +95,7 @@ struct Body3D {
     Vec3 size{1}, offset{0}, velocity{0};
     float restitution = 0, friction = .2f, density = 1;
     bool sensor = false, lockRotation = true, gravity = true;
+    uint16_t category = 1, mask = 0xffff; // Both bodies must accept the other's category.
 };
 struct Entity : Transform {
     std::string id, parent;
@@ -338,6 +339,7 @@ public:
     virtual void volume(float master) = 0;
 };
 
+class Collision3D;
 class Context {
 public:
     explicit Context(Audio& backend);
@@ -362,7 +364,8 @@ public:
     void reseed(uint32_t value);
     bool touching(std::string_view a, std::string_view b) const;
     std::optional<Hit> raycast(Vec3 origin, Vec3 direction, float distance,
-                               const std::string& ignore = {}) const;
+                               const std::string& ignore = {}, uint16_t mask = 0xffff) const;
+    Collision3D collision3D() const; // Include <ifscape/collision3d.hpp> for sphere/capsule queries.
     Vec3 project(Vec3 point) const; // x/y logical pixels, z in [0,1] if in front within clip
     // Animated glTF node in world space, sampled from the full-detail rig.
     // afterPhysics sees the same pose that will be rendered this tick.

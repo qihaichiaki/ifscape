@@ -71,10 +71,11 @@ struct Ray3D { Vec3 origin, direction; };
 Ray3D cameraRay(const Camera3D& camera, Vec2 pixel, Vec2 viewport);
 
 // Pull an orbit/chase camera in immediately on obstruction and ease back when
-// clear. Cast a center ray plus four parallel rays for near-plane clearance.
+// clear. Sweep a sphere for near-plane clearance, or a ray if radius is zero.
 // Call afterPhysics, from a pivot outside solid geometry.
 struct CameraBoom {
     float length = -1, radius = .18f, recovery = .10f;
+    uint16_t mask = 0xffff;
     Vec3 resolve(const Context& c, Vec3 pivot, Vec3 desired, const std::string& ignore = {},
                  float seconds = dt);
 };

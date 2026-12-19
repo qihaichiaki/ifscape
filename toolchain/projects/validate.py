@@ -159,6 +159,10 @@ class Check:
             if (size == 3 and body.get("shape") == "capsule" and vector(body.get("size"), 3)
                     and body["size"][1] <= body["size"][0]):
                 self.issue(where + "/size", "capsule height must exceed its diameter")
+            if size == 3:
+                for field in ("category", "mask"):
+                    if field in body and (type(body[field]) is not int or not 0 <= body[field] <= 65535):
+                        self.issue(where + "/" + field, "expected an unsigned 16-bit integer")
             if (number(body.get("density")) and body["density"] <= 0
                     or number(body.get("friction")) and body["friction"] < 0
                     or number(body.get("restitution")) and not 0 <= body["restitution"] <= 1):
