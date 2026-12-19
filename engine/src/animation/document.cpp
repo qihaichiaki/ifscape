@@ -72,6 +72,7 @@ void loadRig(Rig& model,const cgltf_data& data) {
         if (node.has_rotation) n.rotation=glm::normalize(glm::make_quat(node.rotation));
         if (node.has_scale) n.scale=glm::make_vec3(node.scale);
     }
+    model.hierarchy.build(model.nodes);
     for (size_t i=0;i<data.skins_count;++i) {
         const auto& skin=data.skins[i];
         expect(skin.joints_count>0 && skin.joints_count<=64,"skin needs 1..64 joints");
@@ -130,13 +131,13 @@ Mat4 Sockets::sample(Assets& assets,const World& world,const std::string& id,std
         throw std::invalid_argument(id+": missing glTF node "+std::string(node)+" in "+mesh.model);
     const auto& s=last_;
     const auto matrix=world.matrix(id);
-    if (mesh.animation.empty() && mesh.blendAnimation.empty() && mesh.layers.empty())
+    if (mesh.animation.empty() && mesh.blendAnimation.empty() && mesh.layers.empty() && mesh.constraints.empty())
         return matrix*rig.bindPose.matrices.at(found->second);
     if (s.rig!=&rig || s.clip!=mesh.animation || s.blend!=mesh.blendAnimation || s.time!=mesh.time ||
         s.blendTime!=mesh.blendTime || s.weight!=mesh.blendWeight || s.loop!=mesh.loop ||
-        s.blendLoop!=mesh.blendLoop || s.layers!=mesh.layers) {
+        s.blendLoop!=mesh.blendLoop || s.layers!=mesh.layers || s.constraints!=mesh.constraints) {
         last_={&rig,mesh.animation,mesh.blendAnimation,mesh.time,mesh.blendTime,mesh.blendWeight,
-               mesh.loop,mesh.blendLoop,mesh.layers,rig.evaluate(mesh)};
+               mesh.loop,mesh.blendLoop,mesh.layers,mesh.constraints,rig.evaluate(mesh)};
     }
     return matrix*last_.pose.matrices.at(found->second);
 }

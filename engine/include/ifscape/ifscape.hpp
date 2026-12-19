@@ -81,6 +81,22 @@ struct AnimationLayer3D {
     bool operator==(const AnimationLayer3D&) const = default;
     void validate() const;
 };
+// Applied in order after all clips. Targets and optional elbow/knee hints
+// are model-space points. See World::localPoint for world interactions.
+struct PoseConstraint3D {
+    std::string type="aim", node;
+    Vec3 target{0};
+    float weight=1;
+    Vec3 axis{0,0,1}; // aim: local forward direction
+    float limit=180;  // maximum aim correction in degrees
+    // reach: solve the node's parent and grandparent without stretching
+    std::optional<Vec3> pole;
+    float softness=0; // begin easing this many units before full extension
+    bool preserveRotation=true;
+    Vec3 offset{0}; // end-local contact point, requires preserveRotation
+    void validate() const;
+    bool operator==(const PoseConstraint3D&) const = default;
+};
 struct Mesh {
     std::string model, texture, animation;
     Color color{1};
@@ -101,6 +117,7 @@ struct Mesh {
     // distance. Only affects the main view. Zero disables proximity fading.
     float nearFade = 0;
     std::vector<AnimationLayer3D> layers;
+    std::vector<PoseConstraint3D> constraints;
     void play(std::string clip, bool repeat = true, float rate = 1);
     void crossFade(std::string clip, float seconds, bool repeat = true, float rate = 1);
     void advance(float seconds);
@@ -214,6 +231,8 @@ public:
     void destroy(const std::string& id); // includes descendants
     const std::map<std::string,Entity>& entities() const { return objects_; }
     Mat4 matrix(const std::string& id) const;
+    Vec3 localPoint(const std::string& id,Vec3 worldPoint) const;
+    Vec3 worldPoint(const std::string& id,Vec3 localPoint) const;
     void validate() const;
     static World fromJson(const Json& description);
     Json toJson() const;

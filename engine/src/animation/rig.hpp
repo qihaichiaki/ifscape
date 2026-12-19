@@ -1,5 +1,6 @@
 #pragma once
 #include "assets/assets.hpp"
+#include "hierarchy.hpp"
 #include <glm/gtc/quaternion.hpp>
 
 namespace ifscape::animation {
@@ -30,11 +31,13 @@ struct Pose {
 };
 struct Rig {
     std::vector<Node> nodes;
+    Hierarchy hierarchy;
     std::vector<Skin> skins;
     std::map<std::string,Clip> clips;
     std::map<std::string,size_t,std::less<>> nodeNames;
     Pose bindPose;
     Pose evaluate(const Mesh& mesh) const;
+    void constrain(const Mesh& mesh,Pose& pose,const Hierarchy& order) const;
     static Rig load(Assets& assets,const std::string& file);
 };
 
@@ -51,6 +54,7 @@ private:
         float time{},blendTime{},weight{};
         bool loop{},blendLoop{};
         std::vector<AnimationLayer3D> layers;
+        std::vector<PoseConstraint3D> constraints;
         Pose pose;
     };
     std::map<std::string,Rig> rigs_;

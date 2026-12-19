@@ -34,6 +34,20 @@ class MotionTests(unittest.TestCase):
         checks.animation_layers("/mesh/layers", [aim], "@cube")
         self.assertTrue(checks.issues)
 
+    def test_pose_constraint_shape_limits(self):
+        checks = Check(None)
+        aim = {"node": "head", "axis": [0, 0, 1], "target": [1, 1.3, 2], "limit": 30}
+        reach = {"type": "reach", "node": "wrist", "pole": [1, 0, 1], "offset": [.3, 0, 0]}
+        checks.constraints("/mesh/constraints", [aim, reach], "assets/actor.glb")
+        self.assertEqual(checks.issues, [])
+        for bad in [[], {}, dict(aim, limit=181), dict(aim, axis=[0]*3), dict(reach, preserveRotation=False),
+                    dict(reach, pole=True), dict(reach, weight=-.1), dict(reach, softness=-.1),
+                    dict(aim, extra=1), dict(aim, type="bad")]:
+            with self.subTest(bad=bad):
+                checks.issues.clear()
+                checks.constraints("/mesh/constraints", [bad], "assets/actor.glb")
+                self.assertTrue(checks.issues)
+
     def test_gain_and_retiming_with_a_shared_anchor(self):
         gust={"kind":"play","tick":35,"file":"gust.wav","gain":.6,"pan":0}
         gold={**gust,"file":"gold.wav","tick":58}

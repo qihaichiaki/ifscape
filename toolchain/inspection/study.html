@@ -552,6 +552,11 @@
             panel.append(elem("p", unit + "　" + layer.animation + "  " + number(layer.time) + " s　" +
               Math.round(100*layer.weight) + "%","mono muted"));
           }
+          for (const item of obj.constraints || []) {
+            const action = item.type === "aim" ? "朝向 " : "触及 ";
+            panel.append(elem("p", action + item.node + "　" + xyz(item.target) + "　" +
+              Math.round(100*item.weight) + "%","mono muted"));
+          }
           panel.append(elem("p","世界　" + xyz(obj.world),"mono"));
           panel.append(elem("p","画面　" + xyz(obj.screen),"mono muted"));
           if (obj.cullDistance || obj.lodModel) {

@@ -491,6 +491,8 @@ def _entity(item, state, mode, size, declaration):
             row.update(blend=mesh["blendAnimation"], weight=round(mesh["blendWeight"], 4))
         if mesh.get("layers"):
             row["layers"] = mesh["layers"]
+        if mesh.get("constraints"):
+            row["constraints"] = mesh["constraints"]
         if mesh.get("lodModel"):
             row.update(lodModel=mesh["lodModel"], lodDistance=mesh["lodDistance"])
         if mesh.get("cullDistance"):

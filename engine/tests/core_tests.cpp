@@ -299,8 +299,10 @@ void motionTests() {
     rejects([&]{Sequence3D wrong(scene,bad);},"invalid shadow penumbra");
 }
 #include "layer_tests.hpp"
+#include "pose_tests.hpp"
 void socketTests() {
     layerTests();
+    constraintTests();
     const auto root=pathFromUtf8(TEST_OUTPUT)/"sockets";
     writeJsonFile(root/"game.json",Json::parse(R"({"id":"rig","width":320,"height":180,"scene":"scenes/main.json"})"));
     writeJsonFile(root/"scenes/main.json",Json::parse(R"({"name":"test","entities":[
@@ -400,6 +402,16 @@ return {
     c.animate("actor","wave",{time=0.25,speed=0})
     assert(c.entity("actor").time==0.25)
     assert(c.layer3D("actor",1)==nil)
+    local goal=c.worldPoint("actor",{1,2,3})
+    local target=c.localPoint("actor",goal)
+    assert(math.abs(target[1]-1)<1.e-5 and math.abs(target[3]-3)<1.e-5)
+    assert(c.constraint3D("actor",1)==nil)
+    local aim=c.constraint3D("actor",1,{node="tip",target={1,9,0}})
+    assert(aim.type=="aim" and c.socket("actor","tip").z[2]>.9999)
+    c.constraint3D("actor",1,{weight=.5})
+    assert(c.entity("actor").constraints[1].weight==.5)
+    c.constraint3D("actor",1,false)
+    assert(c.constraint3D("actor",1)==nil)
     local overlay=c.layer3D("actor",1,{animation="wave",root="tip",time=.5,loop=false})
     assert(overlay.weight==1 and not overlay.loop and overlay.time==.5)
     assert(c.socket("actor","tip").position[2]==7)

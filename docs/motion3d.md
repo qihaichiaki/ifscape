@@ -79,6 +79,33 @@ c.layer3D("keeper", 1, false)
 
 例如给前臂加后坐力，用 `{animation="kick", root="forearm.R", additive=true, reference="kick", referenceTime=0, loop=false}`。若 `kick` 的首尾一致，播到末尾时覆盖量自然归零。保留动画的远景模型需要相同片段和遮罩节点。没有片段的静态远景模型会显示绑定姿势。
 
+### 让手够到机关，让头转向来客
+
+动画层之后可以按顺序施加最多 16 条 `mesh.constraints`，C++ 类型是 `PoseConstraint3D`。这些目标保存在模型坐标系里。移动平台、敌人或门把手的位置要在当前步换算，建议在 `afterPhysics` 内读取场景和计算目标，然后再取挂点做碰撞或特效。世界冻结时仍可显式修改姿势。约束只转动节点及其后代，不会向物理体施加力。
+
+```lua
+-- 假设 gate 是门把手所在的实体，wrist 的父节点是肘，祖父是肩。
+local knob = c.worldPoint("gate", {0, 1.12, 0.23})
+local p = c.localPoint("actor", knob)
+c.constraint3D("actor", 1, {
+    type="aim", node="head", axis={0,0,1}, target=p, limit=36, weight=0.6
+})
+c.constraint3D("actor", 2, {
+    type="reach", node="wrist", target=p, pole={0.57,0.85,0.18},
+    offset={0,-0.12,0}, weight=grip
+})
+```
+
+同 `layer3D` 一样，省略第三参读取，按下标连续添加、用表更新、传 `false` 删除。C++ 用 `World::localPoint`、`World::worldPoint`，两者都会考虑实体的父级与缩放。缩放为零时没有可靠的反变换。`weight` 从 0 到 1，控制旋转的插值比例。要逐渐接近目标，在游戏中平滑调整这个值。需要重新测量未约束的姿势时，先清空约束或暂把权重设为 0。
+
+- **朝向**。默认 `type="aim"`。从 `node` 的原点，把它自身的 `axis` 轴转向 `target`。局部前方默认 +Z。`limit` 限制最大修正角度，范围 0 到 180 度。目标与原点重合时不转动。
+- **两段逆运动学**。`type="reach"` 只改变前两段关节的旋转，链条取 `node` 的祖父、父节点和它自己。两段都需要非零长度。目标太远或太近时限制到两段长度的和或差。`pole` 是希望肘或膝朝向的点，省略或与目标共线时优先保持原有弯曲方向。完全伸直时指定膝盖朝向更可靠。
+- `softness` 是靠近完全伸展时的缓冲距离，默认 0。操作开关等要求准确接触的动作保持为 0。用 `preserveRotation=true` 保留末端朝向，这是默认值。此时可以用末端节点局部的 `offset` 指定指尖或鞋底的接触点。若手指本身也在动，需要每步重新计算偏移。
+
+《第十三声》手腕的目标取自机关中心，手指用动画原始姿势量得偏移。用 C++ 时先计算 `Vec3(glm::inverse(c.socket(id,"hand.L")) * c.socket(id,"touch")[3])`，再写入手腕约束的 `offset`。可在 [画面研读](study.md) 选取角色，逐帧检查目标。当前求解器没有关节生理限位、自动避碰或骨架重定向。手肘、护甲和衣摆仍需逐帧检查。使用动画远景时需要保留相应节点与直系父链。
+
+这套控制方式参考了 [ozz 的两段 IK 示例](https://guillaumeblanc.github.io/ozz-animation/samples/two_bone_ik/)和 [Unreal 的关节方向控制](https://dev.epicgames.com/documentation/en-us/unreal-engine/animation-blueprint-two-bone-ik-in-unreal-engine)。若境在模型空间用三角形求解，默认保留骨长，渲染、投影、命中判定与挂点使用同一套姿势。
+
 ### 跟踪骨骼与尾迹
 
 在 `afterPhysics` 可以读到本帧画面使用的姿态。以下片段假设有一个名为 `tip.L` 的 glTF 节点。模型局部基向量变换到世界后保留缩放，位于返回值的 `x, y, z`。请为挂点取唯一的名字，重名时使用第一项。逻辑采样始终采用完整模型，即使处于远景或没有窗口。

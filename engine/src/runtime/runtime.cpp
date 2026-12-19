@@ -47,6 +47,8 @@ Session::Bindings bindings(const Context& c) {
                     result.insert({"branch",*model,layer.root,{}});
                     for (const auto& node:layer.exclude) result.insert({"branch",*model,layer.root,node});
                 }
+                for (const auto& constraint:m.constraints)
+                    result.insert({"constraint",*model,constraint.node,constraint.type});
             }
         }
     }

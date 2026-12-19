@@ -173,6 +173,11 @@ inline Json sampleMotion(const Json& args, Assets& assets, animation::Sockets& c
         for (const auto& layer : mesh.layers)
             layers.push_back(scene::snapshot(layer));
     }
+    if (!mesh.constraints.empty()) {
+        auto& list = result["constraints"] = Json::array();
+        for (const auto& control : mesh.constraints)
+            list.push_back(scene::snapshot(control));
+    }
     const bool skeleton = args.value("skeleton", false);
     if (skeleton || !sockets.empty()) {
         const auto pose = rig.evaluate(mesh);

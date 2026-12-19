@@ -69,9 +69,12 @@ Pose Rig::evaluate(const Mesh& mesh) const {
             n.rotation=glm::normalize(glm::slerp(n.rotation,target[i].rotation,t));
         }
     }
+    Hierarchy fallback;
+    if (hierarchy.order.size()!=nodes.size()) fallback.build(nodes);
+    const auto& tree=fallback.order.empty()?hierarchy:fallback;
     if (mesh.layers.size()>8) throw std::invalid_argument(mesh.model+": too many animation layers");
     for (const auto& layer:mesh.layers) {
-        const layers::Mask mask(*this,layer,mesh.model);
+        const layers::Mask mask(*this,tree,layer,mesh.model);
         if (layer.weight==0) {
             for (const auto* name:{&layer.animation,&layer.reference}) if (!name->empty() && !clips.contains(*name))
                 throw std::runtime_error(mesh.model+": unknown animation "+*name);
@@ -83,20 +86,12 @@ Pose Rig::evaluate(const Mesh& mesh) const {
     }
     Pose pose;
     pose.matrices.resize(nodes.size());
-    std::vector<uint8_t> status(nodes.size());
-    const auto visit=[&](const auto& self,size_t i)->void {
-        if (status.at(i)==2) return;
-        if (status[i]==1) throw std::runtime_error("cyclic glTF transform");
-        status[i]=1;
+    for (const auto i:tree.order) {
         const auto& n=local[i];
         pose.matrices[i]=n.local();
-        if (n.parent>=0) {
-            self(self,size_t(n.parent));
-            pose.matrices[i]=pose.matrices[n.parent]*pose.matrices[i];
-        }
-        status[i]=2;
-    };
-    for (size_t i=0;i<local.size();++i) visit(visit,i);
+        if (n.parent>=0) pose.matrices[i]=pose.matrices[n.parent]*pose.matrices[i];
+    }
+    if (!mesh.constraints.empty()) constrain(mesh,pose,tree);
     for (const auto& skin:skins) {
         auto& palette=pose.palettes.emplace_back();
         palette.reserve(skin.nodes.size());

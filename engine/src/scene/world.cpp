@@ -51,16 +51,23 @@ Json encode(const Materials& slots) {
     return value;
 }
 
-using Layers=std::vector<AnimationLayer3D>;
-void decode(const Json& value,Layers& layers) {
-    require(value.is_array() && value.size()<=8,"expected up to 8 animation layers");
+void decode(const Json& value,std::optional<Vec3>& v) {
+    if (value.is_null()) v.reset();
+    else decode(value,v.emplace());
+}
+Json encode(const std::optional<Vec3>& v) { return v?encode(*v):Json(nullptr); }
+template<class T> void decode(const Json& value,std::vector<T>& layers)
+    requires (std::is_same_v<T,AnimationLayer3D> || std::is_same_v<T,PoseConstraint3D>) {
+    constexpr int limit=std::is_same_v<T,AnimationLayer3D>?8:16;
+    require(value.is_array() && value.size()<=limit,"expected an array with up to "+std::to_string(limit)+" entries");
     layers.clear();
     for (const auto& entry:value) {
         try { scene::patch(layers.emplace_back(),entry); }
         catch (const std::exception& e) { throw std::invalid_argument(std::to_string(layers.size()-1)+": "+e.what()); }
     }
 }
-Json encode(const Layers& layers) {
+template<class T> Json encode(const std::vector<T>& layers)
+    requires (std::is_same_v<T,AnimationLayer3D> || std::is_same_v<T,PoseConstraint3D>) {
     auto result=Json::array();
     for (const auto& layer:layers) result.push_back(scene::snapshot(layer));
     return result;
@@ -123,6 +130,10 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("time",v.time); a("speed",v.speed); a("weight",v.weight); a("loop",v.loop);
         a("modelSpaceRotation",v.modelSpaceRotation); a("additive",v.additive);
         a("reference",v.reference); a("referenceTime",v.referenceTime);
+    } else if constexpr (std::is_same_v<Type,PoseConstraint3D>) {
+        a("type",v.type); a("node",v.node); a("target",v.target); a("weight",v.weight);
+        a("axis",v.axis); a("limit",v.limit); a("pole",v.pole); a("softness",v.softness);
+        a("preserveRotation",v.preserveRotation); a("offset",v.offset);
     } else if constexpr (std::is_same_v<Type,Mesh>) {
         a("model",v.model); a("texture",v.texture); a("animation",v.animation); a("color",v.color);
         a("metallic",v.metallic); a("roughness",v.roughness); a("emissive",v.emissive);
@@ -141,6 +152,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         if (std::is_same_v<Archive,Reader> || !v.occluders.empty()) a("occluders",v.occluders);
         if (std::is_same_v<Archive,Reader> || v.nearFade!=0) a("nearFade",v.nearFade);
         if (std::is_same_v<Archive,Reader> || !v.layers.empty()) a("layers",v.layers);
+        if (std::is_same_v<Archive,Reader> || !v.constraints.empty()) a("constraints",v.constraints);
     } else if constexpr (std::is_same_v<Type,Light3D>) {
         a("color",v.color); a("intensity",v.intensity); a("range",v.range);
         a("cone",v.cone); a("softness",v.softness);
@@ -385,6 +397,17 @@ Mat4 World::matrix(const std::string& id) const {
     }
     return result;
 }
+Vec3 World::localPoint(const std::string& id,Vec3 point) const {
+    const auto inv=glm::inverse(matrix(id));
+    const auto result=Vec3(inv*Vec4(point,1));
+    require(finiteVector(result),id+": invalid point or singular transform");
+    return result;
+}
+Vec3 World::worldPoint(const std::string& id,Vec3 point) const {
+    const auto result=Vec3(matrix(id)*Vec4(point,1));
+    require(finiteVector(result),id+": invalid point or transform");
+    return result;
+}
 void World::validatePhysics() const {
     if (!finiteVector(gravity2d) || !finiteVector(gravity3d)) throw std::invalid_argument("invalid world gravity");
     for (const auto& [id,e] : objects_) {
@@ -466,6 +489,7 @@ void validateComponent(const Light3D& l) {
     }
 }
 void validateComponent(const AnimationLayer3D& layer) { layer.validate(); }
+void validateComponent(const PoseConstraint3D& control) { control.validate(); }
 void validateComponent(const Particle& p) {
     require(p.life>0 && p.size>=0 && p.endSize>=0 && p.glow>=0 && p.stretch>=0,
             "invalid particle lifetime, size, glow or stretch");
@@ -514,6 +538,8 @@ template Json snapshot(const Material3D&);
 template void patch(Material3D&,const Json&);
 template Json snapshot(const AnimationLayer3D&);
 template void patch(AnimationLayer3D&,const Json&);
+template Json snapshot(const PoseConstraint3D&);
+template void patch(PoseConstraint3D&,const Json&);
 template Json snapshot(const Particle&);
 template void patch(Particle&,const Json&);
 } // namespace scene
@@ -536,6 +562,12 @@ void World::validate() const {
                     id+": expected up to 8 animation layers on a glTF model");
             for (const auto& layer:m.layers) {
                 try { layer.validate(); }
+                catch (const std::exception& err) { throw std::invalid_argument(id+": "+err.what()); }
+            }
+            require(m.constraints.size()<=16 && (m.constraints.empty() || !m.model.starts_with("@")),
+                    id+": expected up to 16 pose constraints on a glTF model");
+            for (const auto& control:m.constraints) {
+                try { control.validate(); }
                 catch (const std::exception& err) { throw std::invalid_argument(id+": "+err.what()); }
             }
             require(m.nearFade>=0 && std::isfinite(m.nearFade),id+": invalid mesh nearFade");

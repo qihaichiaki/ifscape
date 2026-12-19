@@ -141,6 +141,34 @@ class Check:
                     or len(set(exclude)) != len(exclude)):
                 self.issue(loc + "/exclude", "expected up to 32 distinct branches below the layer root")
 
+    def constraints(self, path, items, model):
+        if not isinstance(items, list) or len(items) > 16 or (items and model in ("@cube", "@sphere")):
+            self.issue(path, "expected up to 16 pose constraints on a glTF model")
+            return
+        allowed = {"type", "node", "target", "weight", "axis", "limit", "pole", "softness", "offset", "preserveRotation"}
+        for i, item in enumerate(items):
+            loc = f"{path}/{i}"
+            if not isinstance(item, dict):
+                self.issue(loc, "expected a pose constraint")
+                continue
+            for key in item.keys() - allowed:
+                self.issue(loc + "/" + key, "unknown pose constraint field")
+            if item.get("type", "aim") not in ("aim", "reach"):
+                self.issue(loc + "/type", "expected aim or reach")
+            if not isinstance(item.get("node"), str) or not item["node"]:
+                self.issue(loc + "/node", "expected a glTF node name")
+            self.fields(loc, item, vectors={"target": 3, "axis": 3, "offset": 3}, numbers="weight limit softness",
+                        flags="preserveRotation")
+            self.ranges(loc, item, unit="weight", nonnegative="limit softness")
+            if number(item.get("limit")) and item["limit"] > 180:
+                self.issue(loc + "/limit", "maximum angle is 180 degrees")
+            if item.get("pole") is not None and not vector(item["pole"], 3):
+                self.issue(loc + "/pole", "expected a model-space point or null")
+            if vector(item.get("axis"), 3) and math.hypot(*item["axis"]) <= 1e-6:
+                self.issue(loc + "/axis", "expected a nonzero local direction")
+            if vector(item.get("offset"), 3) and any(item["offset"]) and not item.get("preserveRotation", True):
+                self.issue(loc + "/offset", "a contact offset requires preserveRotation")
+
     def manifest(self):
         game = self.project.game
         if not isinstance(game.get("title"), str) or not game["title"].strip():
@@ -264,6 +292,7 @@ class Check:
                                 "fadeSeconds lodDistance cullDistance fadeDistance nearFade", colors="color")
             self.ranges(where, mesh, nonnegative="fadeSeconds lodDistance cullDistance fadeDistance nearFade", unit="blendWeight")
             self.animation_layers(where + "/layers", mesh.get("layers", []), mesh.get("model"))
+            self.constraints(where + "/constraints", mesh.get("constraints", []), mesh.get("model"))
             volumes = mesh.get("occluders", [])
             if not isinstance(volumes, list) or len(volumes) > 64:
                 self.issue(where + "/occluders", "expected an array of up to 64 indirect shadow capsules")

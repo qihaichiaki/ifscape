@@ -8,10 +8,10 @@ namespace ifscape::animation::layers {
 // glTF does not require a parent to come before its children. Propagate
 // membership once per node without building an adjacency list per actor.
 struct Mask {
-    enum Branch : int8_t { Unknown, Visiting, Outside, Inside, Excluded };
+    enum Branch : int8_t { Unknown, Outside, Inside, Excluded };
     std::vector<Branch> branches;
     size_t root;
-    Mask(const Rig& rig,const AnimationLayer3D& layer,const std::string& file)
+    Mask(const Rig& rig,const Hierarchy& tree,const AnimationLayer3D& layer,const std::string& file)
         : branches(rig.nodes.size()),root(rig.nodes.size()) {
         layer.validate();
         const auto find=[&](const std::string& name) {
@@ -28,19 +28,12 @@ struct Mask {
             if (branch!=Unknown) throw std::invalid_argument(file+": duplicated animation branch "+name);
             branch=Excluded;
         }
-        const auto visit=[&](const auto& self,size_t i)->Branch {
-            auto& b=branches.at(i);
-            if (b==Visiting) throw std::runtime_error("cyclic glTF mask");
-            if (b!=Unknown) return b;
-            b=Visiting;
+        for (const auto i:tree.order) {
             const auto parent=rig.nodes[i].parent;
-            return b=parent<0?(layer.root.empty()?Inside:Outside):self(self,size_t(parent));
-        };
-        for (size_t i=0;i<branches.size();++i) visit(visit,i);
-        for (const auto& name:layer.exclude) {
-            const auto parent=rig.nodes[find(name)].parent;
-            if (!layer.root.empty() && (parent<0 || branches[parent]==Outside))
-                throw std::invalid_argument(file+": exclusion outside animation root: "+name);
+            const auto inherited=parent<0?(layer.root.empty()?Inside:Outside):branches[parent];
+            if (branches[i]==Unknown) branches[i]=inherited;
+            else if (branches[i]==Excluded && inherited==Outside)
+                throw std::invalid_argument(file+": excluded node is outside animation root "+layer.root);
         }
     }
 };
