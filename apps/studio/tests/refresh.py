@@ -6,7 +6,7 @@ import json
 from pathlib import Path
 import wave
 
-from browser import browser, page_for, require, server, shot, write_json
+from browser import ROOT, browser, page_for, require, server, shot, write_json
 from editing import command, inspect, press, save
 from fixtures import build_web
 from illumination import fixture, NIGHT, WARM, ROSE
@@ -16,6 +16,7 @@ from toolchain.projects.project import read_object
 
 MODEL = "assets/light/灯座.glb"
 SOUND = "assets/light/tap.wav"
+STEREO = "assets/light/双音.ogg"
 HALL = "scenes/hall.json"
 SCRIPT = """
 return {
@@ -77,9 +78,10 @@ def exercise(page, run, game, reports, errors):
     script.write_text(SCRIPT, encoding="utf-8")
     (game.path / NIGHT).write_bytes((game.path / WARM).read_bytes())
     media(game, "clay", 2400)
+    (game.path / STEREO).write_bytes((ROOT / "tests/fixtures/media/pair.ogg").read_bytes())
     write_json(game.path / HALL, {"name": "hall", "entities": [{"id": "lamp", "position": [99, 0, 0]}]})
     changes = run.op("resources.scan")
-    require(changes["counts"] == {"added": 3, "changed": 2, "removed": 0}, changes)
+    require(changes["counts"] == {"added": 4, "changed": 2, "removed": 0}, changes)
     fail = run.op("save", {"stamp": before["stamp"], "content": before["content"]}, code=1)
     require(fail["error"]["code"] == "source_conflict", fail)
     press(page, "resources")
@@ -96,6 +98,13 @@ def exercise(page, run, game, reports, errors):
     warm = pixels()
     require(warm != cold, "A replacement IBL did not change the image")
     shot(page, reports / "warm.png")
+    press(page, "filter:audio")
+    press(page, "asset:" + STEREO)
+    audio = page.locator("#modal audio")
+    page.wait_for_function("()=>document.querySelector('#modal audio')?.readyState >= 1")
+    require(abs(audio.evaluate("element=>element.duration") - 1.28) < 0.01, "Stale Ogg preview")
+    require(page.request.get(run.url + "resource/" + STEREO).headers["content-type"] == "audio/ogg", "Ogg MIME")
+    page.keyboard.press("Escape")
     page.reload()
     page.wait_for_selector("#busy", state="hidden", timeout=30000)
     require(warm == pixels(), "Reloaded browser used the old pack")
@@ -114,7 +123,7 @@ def exercise(page, run, game, reports, errors):
     page.keyboard.press("Escape")
     require(inspect(run)["stamp"] == after["stamp"] and warm == pixels(), "Late change affected active player")
 
-    mounted = {name: (game.path / name).read_bytes() for name in (ROSE, SOUND)}
+    mounted = {name: (game.path / name).read_bytes() for name in (ROSE, SOUND, STEREO)}
     script.write_text("return {update = !!!}", encoding="utf-8")
     reload(error="resource_preview_failed")
     script.write_text('return {update = function(c) error("broken update") end}', encoding="utf-8")

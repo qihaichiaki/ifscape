@@ -106,7 +106,7 @@ class Handler(BaseHTTPRequestHandler):
                 file = session.binary / name
             elif path.startswith("resource/"):
                 name = path[9:]
-                if not any(x["path"] == name and x["type"] in ("wav", "png", "jpg", "jpeg") for x in session.files):
+                if not any(x["path"] == name and x["type"] in ("wav", "ogg", "png", "jpg", "jpeg") for x in session.files):
                     return self.send_error(404)
                 return self.media(session, name)
             else:
@@ -125,7 +125,7 @@ class Handler(BaseHTTPRequestHandler):
     def media(self, source, name):
         expected = source.versions["resources"].get(name)
         suffix = Path(name).suffix.lower()
-        if not expected or not name.startswith("assets/") or suffix not in (".wav", ".png", ".jpg", ".jpeg"):
+        if not expected or not name.startswith("assets/") or suffix not in (".wav", ".ogg", ".png", ".jpg", ".jpeg"):
             return self.send_error(404)
         # Match the mounted player while the source is being replaced in an
         # external tool. Some portable builds retain only the packed data.
@@ -135,7 +135,7 @@ class Handler(BaseHTTPRequestHandler):
                 continue
             raw = path.read_bytes()
             if hashlib.sha256(raw).hexdigest() == expected:
-                kind = "audio/wav" if suffix == ".wav" else mimetypes.guess_type(name)[0]
+                kind = {".wav": "audio/wav", ".ogg": "audio/ogg"}.get(suffix) or mimetypes.guess_type(name)[0]
                 return self.reply(raw, kind)
         return self.send_error(409)
 

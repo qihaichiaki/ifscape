@@ -31,6 +31,7 @@ def files(project, versions):
             ".jpg",
             ".jpeg",
             ".wav",
+            ".ogg",
             ".json",
             ".lua",
             ".cpp",

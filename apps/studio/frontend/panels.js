@@ -3,7 +3,7 @@ import {bounds,roots} from './staging.js';
 import {Hierarchy} from './hierarchy.js';
 import {Catalog} from './catalog.js';
 import {references} from './material-values.js';
-const kinds={glb:'cube',gltf:'cube',ibl:'probe',png:'image',jpg:'image',jpeg:'image',wav:'audio',cpp:'code',hpp:'code',h:'code',lua:'code',json:'file'};
+const kinds={glb:'cube',gltf:'cube',ibl:'probe',png:'image',jpg:'image',jpeg:'image',wav:'audio',ogg:'audio',cpp:'code',hpp:'code',h:'code',lua:'code',json:'file'};
 export const propNames={position:'位置',rotation:'旋转',scale:'缩放',visible:'可见',speed:'速度',strideCm:'步长 (cm)',ringCm:'鸣钟距离 (cm)'};
 export class Panels{
   assetFilter='';assetType='all';logRows=[];hiddenGroups=new Set();
