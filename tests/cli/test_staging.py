@@ -6,8 +6,10 @@ import struct
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
+import subprocess
 
-from toolchain.projects.project import ROOT, VERSION, Project, new_project, scratch_dir
+from toolchain.projects.project import ROOT, VERSION, Problem, Project, build, new_project, scratch_dir
 from toolchain.projects.validate import validate
 
 from toolchain.build.build import needs_reconfigure, stage
@@ -39,6 +41,36 @@ class StagingTests(unittest.TestCase):
         self.assertFalse(needs_reconfigure(self.root))
         cache.write_text("CMAKE_HOME_DIRECTORY:INTERNAL=" + str(self.source), encoding="utf-8")
         self.assertTrue(needs_reconfigure(self.root))
+
+    def test_red_test_keeps_compilation_cache_but_blocks_launch(self):
+        directory = self.root / "native"
+        keys = []
+
+        def link(root, platform, definitions, *rest):
+            keys.append(next(d for d in definitions if d.startswith("-DIFSCAPE_RECOVERY=")))
+            (root / "build.ninja").touch()
+            (root / "bin" / "pilot.exe").write_bytes(b"linked")
+            return {"compiled": 1, "links": ["pilot.exe"]}
+
+        def attempt(no_build=False):
+            return build(self.project, "windows", directory, clean=False,
+                         no_build=no_build, quiet=True, tests=True)
+
+        where = "toolchain.build.build."
+        with patch(where+"compile_targets", side_effect=link), patch(where+"environment", return_value={}), \
+                patch(where+"subprocess.run") as run:
+            run.side_effect = subprocess.CalledProcessError(1, "core_tests.exe")
+            with self.assertRaises(Problem) as failure:
+                attempt()
+            self.assertEqual(failure.exception.code, "build_failed")
+            self.assertFalse((directory / ".ifscape-compiling").exists())
+            with self.assertRaises(Problem) as launch:
+                attempt(no_build=True)
+            self.assertEqual(launch.exception.code, "incomplete_build")
+            run.side_effect = None
+            self.assertEqual(attempt(), directory / "bin")
+            self.assertEqual(keys, ["-DIFSCAPE_RECOVERY="] * 2)
+            self.assertFalse((directory / ".ifscape-incomplete").exists())
 
     def test_case_only_names_and_file_type_changes(self):
         folder = self.assets / "Blue"

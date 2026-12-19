@@ -367,14 +367,18 @@ def build_player(project, build, platform, jobs, tests, clean, log, dev, release
         ]
         work["targets"] = compile_targets(build, platform, definitions, jobs, prepared,
                                           needs_reconfigure(build), log)
-    if tests:
-        subprocess.run([str(build / "core_tests.exe")], check=True, stdout=log, stderr=subprocess.STDOUT)
     rebuilt = bool(work["targets"]["links"] or work["targets"]["compiled"] or work.get("engine", {}).get("compiled"))
     if rebuilt:
         if identity.identify(project) != receipt["versions"]:
             raise ValueError("Project or engine changed while compiling. Build again.")
     identity.record(project, build, platform, **receipt, key=key, rebuilt=rebuilt,
                     profile="release" if release else "dev" if dev else "test")
+    # A failing test must leave the player incomplete but the compiler's
+    # inputs are known. Keep its ledger so a one-line fix stays incremental.
+    if tests:
+        subprocess.run([str(build / "core_tests.exe")], check=True, stdout=log, stderr=subprocess.STDOUT)
+        if identity.identify(project) != receipt["versions"]:
+            raise ValueError("Project or engine changed while testing. Build again.")
     if platform == "windows":
         # Local association is outside bin, never a build input or a ZIP member.
         write_changed(build / ".ifscape-engine.json", identity.encode({"home": str(locations.home())}).decode())
