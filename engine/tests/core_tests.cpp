@@ -317,6 +317,8 @@ return {
     c.animate("actor","wave",{time=0.25,speed=0})
     assert(c.entity("actor").time==0.25)
     c.emit({in3D=true,position=pose.position,size=0.25,glow=4,stretch=0.2})
+    c.emit({in3D=true,model="@cube",velocity={8,0,0},drag=2,aspect={1,3,2},
+            angles={-10,0,0},angularVelocity={60,0,0},size=0.5})
   end,
   update=function(c)
     local p=c.socket("actor","tip")
@@ -332,8 +334,13 @@ return {
     script.call("start",c);
     script.call("update",c);
     check(std::abs(c.state.at("y").get<float>()-6)<1.e-5f && c.trails.contains("wing") &&
-          c.particles.size()==1 && c.particles.front().glow==4 && actor.light->intensity==52,
+          c.particles.size()==2 && c.particles.front().glow==4 && actor.light->intensity==52,
           "Lua path, camera, light, animation and effects");
+    auto& shard=c.particles.back();
+    shard.advance(.5f);
+    check(shard.model=="@cube" && shard.angles.x==20 && shard.aspect.y==3 &&
+          std::abs(shard.position.x-4*std::exp(-1.f))<.00001f,"rotating mesh particle with drag");
+    c.particles.pop_back();
     for (const auto bad:{"c.camera3D({eye={0,2,-2}})","c.environment({blom=2})",
                          "c.environment({shadowCascades=1.2})","c.ocean({waveScale=-1})",
                          "c.light3D('actor',{cone=150})","c.animate('actor','wave',{weight=5})",
@@ -341,7 +348,9 @@ return {
                          "c.material3D('actor','cloth',{sway=1,transmission=2})",
                          "c.material3D('actor','cloth',{sway=1,emission={-1,0,2}})",
                          "c.material3D('actor','cloth',{swya=1})","c.environment({moon=2})",
-                         "c.emit({texture='../escape.png'})","c.emit({life=-1})"}) {
+                         "c.emit({texture='../escape.png'})","c.emit({life=-1})","c.emit({drag=-2})",
+                         "c.emit({model='@sphere'})","c.emit({in3D=true,model='../escape.glb'})",
+                         "c.emit({in3D=true,model='@cube',aspect={1,0,1}})"}) {
         const auto code=std::string("return {update=function(c) ")+bad+" end}";
         writeBytes(root/file,Bytes(code.begin(),code.end()));
         Assets files({root});

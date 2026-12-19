@@ -20,9 +20,13 @@ public:
             const auto ext=assetExtension(path);
             if (ext==".png" || ext==".jpg" || ext==".jpeg")
                 textures_.get(path);
+            else if (ext==".glb" || ext==".gltf") stage().preload(path);
         }
         for (const auto& [id,e]:c.world.entities()) if (e.sprite) textures_.get(e.sprite->texture);
-        for (const auto& particle:c.particles) textures_.get(particle.texture);
+        for (const auto& particle:c.particles) {
+            if (!particle.model.empty()) stage().preload(particle.model);
+            else textures_.get(particle.texture);
+        }
         for (const auto& cmd:c.ui.commands()) {
             if (cmd.kind==UI::Command::Image) textures_.get(cmd.content);
             if (cmd.kind==UI::Command::Lighting) canvas_.prepareLighting();
@@ -121,7 +125,7 @@ private:
             sky.moon>0 || sky.nebula>0 || sky.aurora>0) return true;
         for (const auto& [id,e]:c.world.entities()) if (e.mesh) return true;
         return std::any_of(c.particles.begin(),c.particles.end(),[](const Particle& p) {
-            return p.in3D && p.glow>0;
+            return p.in3D && (p.glow>0 || !p.model.empty());
         });
     }
     Stage& stage() {

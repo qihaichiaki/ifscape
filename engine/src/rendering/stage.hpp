@@ -12,6 +12,7 @@ class Stage {
 public:
     Stage(Assets& assets,Textures& bank);
     void prepare(const World& world);
+    void preload(const std::string& file) { asset(file); }
     void clearFrame();
     int draw(const Context& ctx,Viewport viewport);
 #ifdef IFSCAPE_DEV
@@ -48,6 +49,7 @@ private:
     Buffer bones_,instances_;
     std::map<std::string,Model> models_;
     std::vector<Item> items_;
+    std::vector<Mesh> fragments_;
     std::vector<const Item*> queue_;
     std::vector<Instance> group_;
     std::deque<Pose> poses_;
@@ -57,7 +59,8 @@ private:
     int calls_{}, triangles_{}, visible_{}, batched_{}, culled_{}, reduced_{}, mirrorCalls_{};
     Model& asset(const std::string& file);
     void enqueue(const Mesh& mesh,const Mat4& matrix,Vec3 eye,bool far,float transition);
-    void gather(const Context& ctx);
+    void gather(const Context& ctx,bool effects);
+    void fragments(const Context& ctx);
     void renderPass(Program& program,const Mat4& vp,Pass pass
 #ifdef IFSCAPE_DEV
                     ,const PickPalette* ids=nullptr

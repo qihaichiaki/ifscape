@@ -47,7 +47,7 @@ int Effects::draw(const Context& c,const Mat4& vp) {
         }
     }
     for (const auto& p:c.particles) {
-        if (!p.in3D || p.glow<=0 || p.life<=0) continue;
+        if (!p.in3D || p.glow<=0 || p.life<=0 || !p.model.empty()) continue;
         const float t=std::clamp(p.age/p.life,0.f,1.f);
         const float size=glm::mix(p.size,p.endSize,t);
         const auto color=glm::mix(p.color,p.endColor,t);

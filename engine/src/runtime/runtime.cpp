@@ -33,13 +33,19 @@ Session::Bindings bindings(const Context& c) {
         if (e.sprite) result.insert({"image",e.sprite->texture,{},{}});
         if (e.mesh) {
             const auto& m=*e.mesh;
+            for (const auto& [slot,material]:m.materials)
+                for (const auto* file:{&material.albedo,&material.normal,&material.orm,&material.emissionMap})
+                    if (!file->empty()) result.insert({"map",*file,{},{}});
             for (const auto* model:{&m.model,&m.lodModel}) if (!model->empty()) {
                 result.insert({"mesh",*model,m.texture,m.animation});
                 if (!m.blendAnimation.empty()) result.insert({"mesh",*model,m.texture,m.blendAnimation});
             }
         }
     }
-    for (const auto& p:c.particles) result.insert({"image",p.texture,{},{}});
+    for (const auto& p:c.particles) {
+        if (p.model.empty()) result.insert({"image",p.texture,{},{}});
+        else result.insert({"mesh",p.model,{},{}});
+    }
     for (const auto& cmd:c.ui.commands()) {
         if (cmd.kind==UI::Command::Image) result.insert({"image",cmd.content,{},{}});
         if (cmd.kind==UI::Command::Lighting) result.insert({"light2D",{},{},{}});
@@ -337,9 +343,7 @@ void Runtime::animate() {
         }
         if (e.mesh) e.mesh->advance(dt);
     }
-    for (auto& p : c.particles) {
-        p.age+=dt; p.velocity+=p.acceleration*dt; p.position+=p.velocity*dt; p.rotation+=p.spin*dt;
-    }
+    for (auto& p : c.particles) p.advance(dt);
     std::erase_if(c.particles,[](const Particle& p){ return p.age>=p.life; });
     for (auto& [id,strip]:c.trails) {
         for (auto& sample:strip) sample.age+=dt;

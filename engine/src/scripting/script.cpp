@@ -813,6 +813,11 @@ struct Script::Impl {
         }
         if (op=="emit") {
             const auto p=script3d::particle(json(1));
+            if (!p.model.empty() && p.model!="@cube" && p.model!="@sphere") {
+                validPath(p.model,"assets/");
+                const auto ext=assetExtension(p.model);
+                check(ext==".gltf" || ext==".glb","expected a glTF particle model");
+            }
             if (!p.texture.empty()) {
                 validPath(p.texture,"assets/");
                 const auto ext=assetExtension(p.texture);

@@ -87,7 +87,31 @@ void Stage::enqueue(const Mesh& mesh,const Mat4& matrix,Vec3 eye,bool far,float 
                          &s,base,skinned?&pose->palettes[p.skin]:nullptr,world,distance,transition,transparent,mirrored});
     }
 }
-void Stage::gather(const Context& c) {
+void Stage::fragments(const Context& c) {
+    const auto count=std::count_if(c.particles.begin(),c.particles.end(),[](const Particle& p) {
+        return p.in3D && !p.model.empty();
+    });
+    // Resize once before enqueueing. Items reference this storage through
+    // every pass. Fragments share the normal opaque batching and PBR shader.
+    fragments_.resize(count);
+    if (!count) return;
+    size_t next=0;
+    for (const auto& p:c.particles) {
+        if (!p.in3D || p.model.empty() || p.life<=0) continue;
+        const float t=std::clamp(p.age/p.life,0.f,1.f);
+        const auto size=p.aspect*glm::mix(p.size,p.endSize,t);
+        const auto color=glm::mix(p.color,p.endColor,t);
+        if (color.a<=0 || glm::any(glm::lessThanEqual(size,Vec3(.0001f)))) continue;
+        auto& mesh=fragments_[next++];
+        mesh.model=p.model;
+        mesh.color=Vec4(Vec3(color),1);
+        mesh.emissive=p.glow;
+        mesh.castShadow=false;
+        const Transform transform{p.position,p.angles,size};
+        enqueue(mesh,transform.matrix(),c.world.camera3d.eye,false,color.a);
+    }
+}
+void Stage::gather(const Context& c,bool effects) {
     wind_=c.world.environment.wind;
     time_=c.worldTime;
     for (const auto& [id,e] : c.world.entities()) {
@@ -110,6 +134,7 @@ void Stage::gather(const Context& c) {
             if (keep<1.f) enqueue(mesh,matrix,eye,true,-keep);
         } else enqueue(mesh,matrix,eye,farModel,weight(mesh.lodDistance,mesh.cullDistance));
     }
+    if (effects) fragments(c);
     std::stable_sort(items_.begin(),items_.end(),[](const Item& a,const Item& b) {
         if (a.transparent!=b.transparent) return !a.transparent;
         if (a.transparent) return a.distance>b.distance;
@@ -250,7 +275,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
 void Stage::pick(const Context& c,Program& program,const PickPalette& ids) {
     const int beforeCull=culled_,beforeLod=reduced_;
     items_.clear(); poses_.clear();
-    gather(c);
+    gather(c,false);
     renderPass(program,c.world.camera3d.matrix(float(c.width)/c.height),Pass::Pick,&ids);
     culled_=beforeCull; reduced_=beforeLod;
 }
@@ -306,7 +331,7 @@ int Stage::draw(const Context& c,Viewport viewport) {
     const auto& camera=c.world.camera3d;
     const auto vp=camera.matrix(float(c.width)/c.height);
     clearFrame();
-    gather(c); lights_.gather(c.world);
+    gather(c,true); lights_.gather(c.world);
     pipeline_.resize(viewport,c.world);
     shadows_.prepare(camera,c.world.environment);
     if (shadows_.count()) {

@@ -133,6 +133,8 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("size",v.size); a("endSize",v.endSize); a("color",v.color); a("endColor",v.endColor);
         a("life",v.life); a("rotation",v.rotation); a("spin",v.spin); a("texture",v.texture);
         a("in3D",v.in3D); a("glow",v.glow); a("stretch",v.stretch);
+        a("drag",v.drag); a("model",v.model); a("aspect",v.aspect);
+        a("angles",v.angles); a("angularVelocity",v.angularVelocity);
     } else if constexpr (std::is_same_v<Type,Entity>) {
         a("id",v.id); a("parent",v.parent); a("position",v.position); a("rotation",v.rotation);
         a("scale",v.scale); a("visible",v.visible); a("properties",v.properties);
@@ -367,6 +369,9 @@ void validateComponent(const Light3D& l) {
 void validateComponent(const Particle& p) {
     require(p.life>0 && p.size>=0 && p.endSize>=0 && p.glow>=0 && p.stretch>=0,
             "invalid particle lifetime, size, glow or stretch");
+    require(p.drag>=0 && p.drag<=1000,"invalid particle drag");
+    require(p.model.empty() || (p.in3D && p.texture.empty() && glm::all(glm::greaterThan(p.aspect,Vec3(0)))),
+            "a mesh particle needs in3D, positive aspect and no texture");
 }
 struct PatchReader {
     const Json& source;

@@ -270,6 +270,14 @@ Vec2 Context::screenToWorld(Vec2 p) const {
 Vec2 Context::worldToScreen(Vec2 p) const {
     return (p-world.camera2d.center)*world.camera2d.zoom + Vec2(width,height)*.5f;
 }
+void Particle::advance(float seconds) {
+    age+=seconds;
+    velocity+=acceleration*seconds;
+    if (drag>0) velocity*=std::exp(-drag*seconds);
+    position+=velocity*seconds;
+    rotation+=spin*seconds;
+    if (!model.empty()) angles+=angularVelocity*seconds;
+}
 void Context::emit(const Particle& p) {
     if (p.life>0 && particles.size()<16384) particles.push_back(p);
 }

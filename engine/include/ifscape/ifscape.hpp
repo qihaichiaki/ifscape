@@ -299,6 +299,12 @@ struct Particle {
     std::string texture; // empty uses a soft disc
     float glow = 0; // >0 for an additive HDR billboard in a 3D scene
     float stretch = 0; // seconds of projected velocity to add along a glowing particle
+    float drag = 0; // exponential loss of velocity per second
+    // Optional instanced 3D mesh, scaled by size and animated without an
+    // entity or a rigid body. Local Euler degrees and degrees per second.
+    std::string model;
+    Vec3 aspect{1}, angles{0}, angularVelocity{0};
+    void advance(float seconds);
 };
 struct TrailSample {
     Vec3 point;
