@@ -1,5 +1,6 @@
 #include "script.hpp"
 #include "script2d.hpp"
+#include "script3d.hpp"
 #include "core/hash.hpp"
 
 #include <lua.h>
@@ -170,6 +171,7 @@ int traceback(lua_State* L) {
 
 struct Script::Impl {
     Assets& data;
+    script3d::Paths paths;
     std::string entry, folder;
     Json files = Json::object();
     std::map<std::string, int> modules;
@@ -582,6 +584,12 @@ struct Script::Impl {
             j["model"] = m.model;
             j["emissive"] = m.emissive;
             j["animation"] = m.animation;
+            j["time"] = m.time;
+            j["speed"] = m.speed;
+            j["loop"] = m.loop;
+            j["blendAnimation"] = m.blendAnimation;
+            j["blendTime"] = m.blendTime;
+            j["blendWeight"] = m.blendWeight;
         }
         if (e->sprite || e->mesh) {
             Color c = e->mesh ? e->mesh->color : e->sprite->color;
@@ -643,6 +651,10 @@ struct Script::Impl {
     Rect rect(int i) { return {scalar(i), scalar(i+1), scalar(i+2), scalar(i+3)}; }
     int boolean(bool value) { lua_pushboolean(L, value); return 1; }
     int result(const Json& value) { pushJson(value); return 1; }
+    int nullable(const Json& value) {
+        if (value.is_null()) { lua_pushnil(L); return 1; }
+        return result(value);
+    }
 
     int api() {
         check(active && --calls >= 0, "Lua API call limit exceeded");
@@ -659,6 +671,29 @@ struct Script::Impl {
         if (op == "drag") return result(vector(input.drag(str(1, "LEFT"))));
         if (op == "touching") return boolean(c.touching(str(1), str(2)));
         if (op == "entity") return snapshot(c.world.find(str(1)));
+        if (op=="camera3D" || op=="environment" || op=="ocean" || op=="light3D") {
+            const int arg=op=="light3D"?2:1;
+            check(!drawing || lua_isnoneornil(L,arg),"component writes are unavailable in draw");
+            const auto patch=optionalData(arg,nullptr);
+            if (op=="camera3D") return result(script3d::camera(c.world,patch));
+            if (op=="environment") return result(script3d::environment(c.world,patch));
+            if (op=="ocean") return nullable(script3d::ocean(c.world,patch));
+            return nullable(script3d::light(c.world.get(str(1)),patch));
+        }
+        if (op=="socket") return result(script3d::socket(c.socket(str(1),str(2))));
+        if (op=="cameraRay") return result(script3d::ray(c,{scalar(1),scalar(2)}));
+        if (op=="raycast") return nullable(script3d::raycast(c,xyz(json(1),false),xyz(json(2),false),
+                                                            scalar(3),str(4,"")));
+        if (op=="along3D") return result(script3d::frame(paths.get(str(1)).at(num(2),flag(3)),scalar(4,0)));
+        if (op=="look3D") return result(script3d::frame(Frame3D::look(xyz(json(1),false),xyz(json(2),false),
+            lua_isnoneornil(L,3)?Vec3(0,1,0):xyz(json(3),false)),scalar(4,0)));
+        if (op=="nearest3D") {
+            const auto& path=paths.get(str(1));
+            const auto distance=path.closest(xyz(json(2),false),lua_isnoneornil(L,3)?0:num(3),
+                                             lua_isnoneornil(L,4)?path.length():num(4));
+            lua_pushnumber(L,distance);
+            return 1;
+        }
         if (op == "project") return result(vector(c.project({scalar(1), scalar(2), scalar(3)})));
         if (op == "worldToScreen") return result(vector(c.worldToScreen({scalar(1), scalar(2)})));
         if (op == "screenToWorld") return result(vector(c.screenToWorld({scalar(1), scalar(2)})));
@@ -692,6 +727,29 @@ struct Script::Impl {
         }
 
         if (drawing) throw std::runtime_error("ctx." + std::string(op) + " is unavailable in draw");
+        if (op=="path3D") {
+            lua_pushnumber(L,paths.define(str(1),json(2)));
+            return 1;
+        }
+        if (op=="animate") {
+            script3d::animate(c.world.get(str(1)),str(2),optionalData(3));
+            return 0;
+        }
+        if (op=="trail") {
+            c.trail(str(1),xyz(json(2),false),hex(str(3)),scalar(4),scalar(5,.35f),scalar(6,1));
+            return 0;
+        }
+        if (op=="emit") {
+            const auto p=script3d::particle(json(1));
+            if (!p.texture.empty()) {
+                validPath(p.texture,"assets/");
+                const auto ext=assetExtension(p.texture);
+                check(ext==".png" || ext==".jpg" || ext==".jpeg","expected a particle image");
+            }
+            c.emit(p);
+            return 0;
+        }
+        if (op=="freeze") { c.frozen=flag(1,true); return 0; }
         if (op=="actions") return result(script2d::actions(input,json(1),flag(2)));
         if (op=="region") {
             c.region(str(1),rect(2),lua_isnoneornil(L,6)?0:integer(6));
@@ -763,6 +821,9 @@ struct Script::Impl {
                               "screenToWorld", "array", "image", "rect", "text", "random", "set", "create",
                               "destroy", "reset", "scene", "post", "save", "load", "readJson", "play", "playOnce",
                               "actions", "move2D", "platformer", "clip", "follow2D", "sprite",
+                              "camera3D", "environment", "ocean", "light3D", "cameraRay", "raycast",
+                              "path3D", "along3D", "nearest3D", "look3D", "animate", "socket",
+                              "trail", "emit", "freeze",
                               "region", "glow", "light2D", "music", "stopMusic", "spatial", "loop", "stopLoop",
                               "volume", "spatialLoop", "log", "warn"}) {
                 lua_pushstring(L, name);
@@ -781,6 +842,8 @@ struct Script::Impl {
         lua_pushinteger(L, c.width); lua_setfield(L, -2, "width");
         lua_pushinteger(L, c.height); lua_setfield(L, -2, "height");
         lua_pushnumber(L, c.time); lua_setfield(L, -2, "time");
+        lua_pushnumber(L, c.worldTime); lua_setfield(L, -2, "worldTime");
+        lua_pushboolean(L, c.frozen); lua_setfield(L, -2, "frozen");
         lua_pushnumber(L, c.input.wheel); lua_setfield(L, -2, "wheel");
         lua_pushlightuserdata(L, &nullMarker); lua_setfield(L, -2, "null");
         pushJson(vector(c.input.mouse));

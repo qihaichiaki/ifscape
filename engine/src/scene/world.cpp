@@ -1,4 +1,4 @@
-#include <ifscape/ifscape.hpp>
+#include "components.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <algorithm>
@@ -93,6 +93,11 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("deep",v.deep); a("shallow",v.shallow); a("foam",v.foam); a("height",v.height);
         a("waveHeight",v.waveHeight); a("waveScale",v.waveScale); a("speed",v.speed);
         a("clarity",v.clarity); a("foamWidth",v.foamWidth); a("reflection",v.reflection);
+    } else if constexpr (std::is_same_v<Type,Particle>) {
+        a("position",v.position); a("velocity",v.velocity); a("acceleration",v.acceleration);
+        a("size",v.size); a("endSize",v.endSize); a("color",v.color); a("endColor",v.endColor);
+        a("life",v.life); a("rotation",v.rotation); a("spin",v.spin); a("texture",v.texture);
+        a("in3D",v.in3D); a("glow",v.glow); a("stretch",v.stretch);
     } else if constexpr (std::is_same_v<Type,Entity>) {
         a("id",v.id); a("parent",v.parent); a("position",v.position); a("rotation",v.rotation);
         a("scale",v.scale); a("visible",v.visible); a("properties",v.properties);
@@ -267,14 +272,12 @@ void World::validatePhysics() const {
         if (e.body3d) validateBody(e,*e.body3d);
     }
 }
-void World::validate() const {
-    require(!name.empty(),"scene name required");
-    require(properties.is_object() && prefabs.is_object(),"properties and prefabs must be objects");
-    require(camera2d.zoom>0,"camera2d.zoom must be positive");
-    validatePhysics();
-    const auto& c = camera3d;
+namespace {
+void validateComponent(const Camera3D& c) {
     require(c.nearPlane>0 && c.farPlane>c.nearPlane && c.fov>0 && c.fov<179 && c.height>0 &&
             glm::length(glm::cross(c.target-c.eye,c.up))>1e-6f,"invalid camera3d projection or view");
+}
+void validateComponent(const Environment& environment) {
     require(environment.shadowSize>0 && glm::length(environment.direction)>1e-6f &&
             environment.fogEnd>environment.fogStart,"invalid shadow size, sun direction or fog range");
     const auto& env=environment;
@@ -285,8 +288,65 @@ void World::validate() const {
             "invalid exposure, bloom, vignette, saturation or ambient occlusion");
     require(env.clouds>=0 && env.clouds<=1 && env.cloudScale>0 && env.stars>=0 && env.shafts>=0 &&
             env.haze>=0 && env.sunSize>0 && env.intensity>=0,"invalid atmosphere or sunlight");
-    if (ocean) require(ocean->waveHeight>=0 && ocean->waveScale>0 && ocean->clarity>0 && ocean->foamWidth>=0 &&
-                       ocean->reflection>=0 && ocean->reflection<=1,"invalid ocean surface parameters");
+}
+void validateComponent(const Ocean& ocean) {
+    require(ocean.waveHeight>=0 && ocean.waveScale>0 && ocean.clarity>0 && ocean.foamWidth>=0 &&
+                       ocean.reflection>=0 && ocean.reflection<=1,"invalid ocean surface parameters");
+}
+void validateComponent(const Light3D& l) {
+    require(l.range>0 && l.intensity>=0 && l.cone>=0 && l.cone<90 &&
+            l.softness>=0 && l.softness<=1,"invalid local light");
+}
+void validateComponent(const Particle& p) {
+    require(p.life>0 && p.size>=0 && p.endSize>=0 && p.glow>=0 && p.stretch>=0,
+            "invalid particle lifetime, size, glow or stretch");
+}
+struct PatchReader {
+    const Json& source;
+    size_t& read;
+    template<class T> void operator()(const char* key,T& value) const {
+        if (!source.contains(key)) return;
+        if constexpr (std::is_same_v<T,int>) require(source.at(key).is_number_integer(),std::string(key)+": expected integer");
+        Reader{source}(key,value);
+        ++read;
+    }
+};
+} // namespace
+
+namespace scene {
+template<class T> Json snapshot(const T& value) { return write(value); }
+template<class T> void patch(T& value,const Json& changes) {
+    require(changes.is_object(),"component patch must be an object");
+    auto candidate=value;
+    size_t read=0;
+    fields(PatchReader{changes,read},candidate);
+    if (read!=changes.size()) {
+        const auto keys=write(value);
+        for (const auto& [key,v]:changes.items())
+            require(keys.contains(key),"unknown component field: "+key);
+    }
+    validateComponent(candidate);
+    value=std::move(candidate);
+}
+template Json snapshot(const Camera3D&);
+template void patch(Camera3D&,const Json&);
+template Json snapshot(const Environment&);
+template void patch(Environment&,const Json&);
+template Json snapshot(const Ocean&);
+template void patch(Ocean&,const Json&);
+template Json snapshot(const Light3D&);
+template void patch(Light3D&,const Json&);
+template Json snapshot(const Particle&);
+template void patch(Particle&,const Json&);
+} // namespace scene
+void World::validate() const {
+    require(!name.empty(),"scene name required");
+    require(properties.is_object() && prefabs.is_object(),"properties and prefabs must be objects");
+    require(camera2d.zoom>0,"camera2d.zoom must be positive");
+    validatePhysics();
+    validateComponent(camera3d);
+    validateComponent(environment);
+    if (ocean) validateComponent(*ocean);
     for (const auto& [id,e] : objects_) {
         require(id==e.id && !id.empty(),"invalid entity id: " + id);
         require(e.properties.is_object(),id + ": properties must be an object");
@@ -300,9 +360,8 @@ void World::validate() const {
                     (m.cullDistance==0 || m.cullDistance>m.lodDistance),id+": invalid mesh LOD distances");
         }
         if (e.light) {
-            const auto& l=*e.light;
-            require(l.range>0 && l.intensity>=0 && l.cone>=0 && l.cone<90 &&
-                    l.softness>=0 && l.softness<=1,id+": invalid local light");
+            try { validateComponent(*e.light); }
+            catch (const std::invalid_argument& error) { throw std::invalid_argument(id+": "+error.what()); }
         }
         if (e.sprite) {
             const auto& s = *e.sprite;

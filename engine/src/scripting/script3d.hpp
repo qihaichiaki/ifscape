@@ -1,0 +1,26 @@
+#pragma once
+#include <ifscape/motion3d.hpp>
+
+namespace ifscape::script3d {
+Json camera(World& world, const Json& patch);
+Json environment(World& world, const Json& patch);
+Json ocean(World& world, const Json& patch);
+Json light(Entity& e, const Json& patch);
+Json socket(const Mat4& pose);
+Json ray(const Context&, Vec2 pixel);
+Json raycast(const Context&, Vec3 origin, Vec3 direction, float range, const std::string& ignore);
+Json frame(const Frame3D& pose, float bank = 0);
+void animate(Entity& e, const std::string& clip, const Json& options);
+Particle particle(const Json& options);
+
+// Each sandbox owns its immutable path descriptions. A name can be rebuilt
+// explicitly, never by a query made from the isolated draw closure.
+class Paths {
+public:
+    double define(const std::string& id, const Json& description);
+    const Path3D& get(const std::string& id) const;
+private:
+    std::map<std::string,Path3D> paths_;
+    size_t knots_=0;
+};
+} // namespace ifscape::script3d

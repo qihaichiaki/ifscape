@@ -1,0 +1,74 @@
+# 道路、镜头和骨骼挂点
+
+引擎用右手坐标，Y 向上，模型局部 −Z 向前，角度用度。每个模拟步长为 1/60 秒。`c.time` 计游戏帧，`c.worldTime` 随 `c.frozen` 暂停。冻结时仍会调用玩法，适合菜单和暂停。要停下自己写的运动，也要在回调里检查暂停状态。
+
+## 沿路飞行
+
+下面是一个完整的 Lua 脚本，场景需有名为 `kite` 的三维实体。每秒前进 9 个世界单位。用 `c.path3D` 缓存静态曲线，把会变化的进度保存在 `c.state`，便于回放或研读。
+
+```lua
+return {
+  start = function(c)
+    c.state.length = c.path3D("coast", {
+      {0, 3, 0}, {0, 3, -20}, {12, 6, -38}, {10, 15, -55}
+    })
+    c.state.distance = 0
+  end,
+  update = function(c)
+    if c.frozen then return end
+    local s = c.state
+    s.distance = math.min(s.length, s.distance + 9 / 60)
+    local pose = c.along3D("coast", s.distance)
+    local back = c.along3D("coast", s.distance - 7, true).position
+    local ahead = c.along3D("coast", s.distance + 3, true).position
+    c.set("kite", {position = pose.position, rotation = pose.rotation})
+    c.camera3D({eye = {back[1], back[2] + 2, back[3]}, target = ahead})
+  end
+}
+```
+
+| 调用 | 返回值或作用 |
+| --- | --- |
+| `c.path3D(name, points)` | 按名创建或替换路径，返回总长。也可传 `{points=points,closed=true,up={0,1,0}}`。闭合曲线省略重复终点。每个 Lua 会话共 8192 个控制点。 |
+| `c.along3D(name, distance, extend, bank)` | 返回 `position, forward, right, up, rotation`。闭环自动绕回。开放路径默认夹在两端，`extend=true` 沿端点切线继续。可用 `bank` 给模型添加绕局部 Z 的侧倾角。 |
+| `c.nearest3D(name, point, from, to)` | 求离给定点最近位置的弧长。可把搜索限定在路程区间内，避免交叉路跳段。结果为数值近似。 |
+| `c.look3D(position, direction, up, bank)` | 返回与路径相同的姿态。第二个参数是朝向向量。 |
+| `c.cameraRay(x,y)` | 从逻辑屏幕像素向世界发出射线，返回 `origin, direction`。支持透视与正交相机。 |
+| `c.raycast(origin,direction,length,ignoreId)` | 查询最近的 3D 物理碰撞，得到 `id, point, normal, distance` 或 `nil`。物理体在本步生效后，用 `afterPhysics` 查询。纯渲染网格没有物理碰撞。 |
+
+路径至少有两个点，闭合时至少三个。相邻点不能重合，转弯要给出空间。实现采用[向心 Catmull–Rom 参数化](https://www.cemyuksel.com/research/catmullrom_param/)，预积分弧长后做局部求逆。用[双反射法](https://www.microsoft.com/en-us/research/wp-content/uploads/2016/12/Computation-of-rotation-minimizing-frames.pdf)沿曲线传递朝向，闭环分摊接缝扭转。若希望地平线一直水平，用当前方向和世界上方向再做一次 `look3D`。三维姿态可能有多组等价的欧拉角，尤其穿过垂直段时。平滑方向向量可避免插值跨越 180° 的跳变。
+
+## 在运行中调节
+
+`c.camera3D()`、`c.environment()`、`c.ocean()` 和 `c.light3D(id)` 返回当前快照，缺省组件返回 `nil`。末尾附上字段表即可合并修改，字段与场景 JSON 相同。海面或灯光会按需创建，传 `false` 移除。每次写入按整个组件校验。绘制回调只能查询。
+
+```lua
+c.environment({sun="#ffc887", direction={0.4,0.2,-1}, bloom=0.16, clouds=0.58})
+c.ocean({waveHeight=0.28, reflection=0.85})
+c.light3D("lamp", {color="#ffab54", intensity=24, range=7})
+c.freeze(true) -- 当前回调中的 c.frozen 是进入时的值
+```
+
+`c.animate(id,"run",{fade=0.18,loop=true,speed=1})` 在局部骨骼空间过渡。重复指定同一片段可调速。用 `time` 显式跳到某秒。用 `weight` 替代 `fade` 可持续手控第二段的权重，例如用移动速度控制走跑混合。主片段和第二段都有独立时钟。可在 `c.entity(id)` 读取 `animation, time, speed, loop, blendAnimation, blendTime, blendWeight`。
+
+在 `afterPhysics` 可以读到本帧画面使用的姿态。以下片段假设有一个名为 `tip.L` 的 glTF 节点。模型局部基向量变换到世界后保留缩放，位于返回值的 `x, y, z`。请为挂点取唯一的名字，重名时使用第一项。逻辑采样始终采用完整模型，即使处于远景或没有窗口。
+
+```lua
+local p = c.socket("kite","tip.L").position
+c.trail("left", p, "#6efaff", 0.08, 0.4, 1.6)
+if c.frame % 4 == 0 then
+  c.emit({in3D=true, position=p, velocity={0,2,0},
+          color="#ffdb88", endColor="#ff990000", size=0.15,
+          endSize=0, life=0.6, glow=2.2, stretch=0.03})
+end
+```
+
+尾迹参数依次为名称、世界位置、颜色、全宽、寿命秒数和亮度。同帧重写一次会替换末点。每条最长 30 秒，最多 512 条。中断采样三帧以上会断开。每场景最多 16384 个粒子。仅 `in3D` 且 `glow>0` 的粒子用 HDR 加法混合并测试场景深度，`stretch` 乘以视平面内速度产生拖影。普通粒子保留画布绘制语义。
+
+## C++ 入口
+
+包含 `<ifscape/motion3d.hpp>`。`Path3D::fromJson`、`at`、`length`、`knot`、`closest`、`Frame3D::look` 与上述 Lua 接口共用实现。`Frame3D::point` 把局部偏移映射到世界。`response(halfLife, seconds)` 为指数平滑因子。`Spring<Vec3>::step(target, settle, seconds)` 用[临界阻尼](https://www.ryanjuckett.com/damped-springs/)平滑目标，从静止接近固定目标到 99% 用时 `settle` 秒。切镜时用 `snap` 重置速度。
+
+`CameraBoom::resolve(c, pivot, desiredEye, ignoreId)` 从支点向后测试中心与四条偏移射线，遇阻立刻收缩，离开障碍后逐渐恢复。支点应位于实体碰撞体之外。五条射线可能漏掉很薄或细小的障碍，重要镜头请观察实际回放。
+
+`Context::socket` 返回世界矩阵，`Context::trail` 和 `Context::emit` 接受世界位置。用 `study --entity kite --select /trails/left` 对照骨骼、尾迹和镜头。详见[画面研读](study.md)。

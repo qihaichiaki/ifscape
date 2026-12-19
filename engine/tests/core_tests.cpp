@@ -237,6 +237,51 @@ void socketTests() {
     check(app.inspect()["trails"]["left"]["width"]==2,"ribbon observation");
     app.tick(); app.tick();
     check(c.trails.empty() && c.worldTime>0,"expired ribbons release slots");
+    const std::string lua=R"lua(
+return {
+  start=function(c)
+    assert(c.path3D("road", {{0,2,0}, {0,2,-9}}) == 9)
+    assert(math.abs(c.nearest3D("road",{1,2,-3})-3)<0.0001)
+    local pose=c.along3D("road",2)
+    assert(pose.forward[3]==-1 and pose.position[3]==-2 and pose.right[1]==1)
+    local camera=c.camera3D({eye={0,3,6},target=pose.position,fov=65})
+    assert(camera.fov==65 and c.cameraRay(160,90).direction[3]<-0.9)
+    assert(c.raycast({0,3,6},{0,0,-1},100)==nil)
+    assert(c.environment({bloom=0.25}).bloom==0.25 and c.ocean()==nil)
+    assert(c.ocean({height=1.25}).height==1.25 and c.ocean(false)==nil)
+    assert(c.light3D("actor",{intensity=52,color="#bbddff"}).intensity==52)
+    c.animate("actor","wave",{time=0.25,speed=0})
+    assert(c.entity("actor").time==0.25)
+    c.emit({in3D=true,position=pose.position,size=0.25,glow=4,stretch=0.2})
+  end,
+  update=function(c)
+    local p=c.socket("actor","tip")
+    c.trail("wing",p.position,"#ffcc11",0.03)
+    c.state.y=p.position[2]
+  end
+}
+)lua";
+    constexpr auto file="assets/scripts/motion.lua";
+    writeBytes(root/file,Bytes(lua.begin(),lua.end()));
+    Assets assets({root});
+    Script script(assets,file);
+    script.call("start",c);
+    script.call("update",c);
+    check(std::abs(c.state.at("y").get<float>()-6)<1.e-5f && c.trails.contains("wing") &&
+          c.particles.size()==1 && c.particles.front().glow==4 && actor.light->intensity==52,
+          "Lua path, camera, light, animation and effects");
+    for (const auto bad:{"c.camera3D({eye={0,2,-2}})","c.environment({blom=2})",
+                         "c.environment({shadowCascades=1.2})","c.ocean({waveScale=-1})",
+                         "c.light3D('actor',{cone=150})","c.animate('actor','wave',{weight=5})",
+                         "c.emit({texture='../escape.png'})","c.emit({life=-1})"}) {
+        const auto code=std::string("return {update=function(c) ")+bad+" end}";
+        writeBytes(root/file,Bytes(code.begin(),code.end()));
+        Assets files({root});
+        Script invalid(files,file);
+        rejects([&]{invalid.call("update",c);},"invalid script component rejected");
+    }
+    check(!c.world.ocean && c.world.camera3d.eye==Vec3(0,3,6) && c.particles.size()==1 && actor.light->cone==0,
+          "failed component patches are atomic");
     app.stop();
 }
 void worldTests() {

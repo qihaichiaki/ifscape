@@ -44,6 +44,7 @@ add_library(ifscape_core STATIC
   src/scene/world.cpp
   src/scripting/script.cpp
   src/scripting/script2d.cpp
+  src/scripting/script3d.cpp
 )
 target_include_directories(ifscape_core PUBLIC include PRIVATE src)
 if(NOT IFSCAPE_RELEASE)
