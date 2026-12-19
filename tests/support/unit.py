@@ -20,5 +20,5 @@ if __name__ == "__main__":
         },
     )
     if "--require-all" in options and (outcome.skipped or outcome.expectedFailures):
-        sys.exit("Tooling requires every CLI test to pass without skipping or expected failures.")
+        sys.exit("Tooling requires every test to pass without skipping or expected failures.")
     sys.exit(0 if outcome.testsRun and outcome.wasSuccessful() else 1)

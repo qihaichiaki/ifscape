@@ -18,9 +18,7 @@ SIZES = (16, 24, 32, 48, 64, 128, 256)
 PAGES = (
     "engine/web/index.html",
     "scripts/showcase/index.html",
-    "scripts/showcase/studio.html",
     "scripts/showcase/review.html",
-    "scripts/showcase/cocreation.html",
 )
 TILE = '<rect width="100" height="100" rx="23" fill="#0C2330"/>'
 LIGHT = ("#20A48C", "#F9B548", "#0C786F", "#DC7329", "#095552", "#B65225", "#16776C")
@@ -98,8 +96,7 @@ def assets():
     favicon = "data:image/svg+xml," + quote(icon, safe="/:=,")
     for name in PAGES:
         path = ROOT / name
-        body = light if name.endswith("cocreation.html") else mark
-        text = sync_mark(path, r'(<svg [^>]*data-ifscape="mark"[^>]*>).*?(</svg>)', body)
+        text = sync_mark(path, r'(<svg [^>]*data-ifscape="mark"[^>]*>).*?(</svg>)', mark)
         text = re.sub(r'(<link rel="icon" href=")data:image/svg\+xml,[^"]+', r'\g<1>' + favicon, text)
         yield path, text.encode()
 

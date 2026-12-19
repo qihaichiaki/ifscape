@@ -80,20 +80,45 @@ class DistributionTests(unittest.TestCase):
                         check_program((marker + "/sound.js").encode(encoding), "game.wasm")
                     self.assertIn(marker, str(caught.exception))
 
-    def test_source_keeps_build_code_and_examples_but_excludes_local_roots(self):
+    def test_source_keeps_current_exercises_and_build_code_but_excludes_prototypes_and_local_roots(self):
         from scripts import export
-        files = {export.PREFIX + "/" + name for name in (
-            "ifscape.py", "AGENTS.md", "CMakeLists.txt", "engine/CMakeLists.txt", "engine/Player.cmake",
-            "engine/include/ifscape/ifscape.hpp", "scripts/Studio.cmd", "scripts/Play-Web.cmd",
-            "scripts/devkit.py", "docs/development/devkit.md", "docs/development/release.md",
-            "examples/skyway/game.json", "toolchain/build/build.py")}
+        files = {
+            export.PREFIX + "/" + name
+            for name in (
+                "ifscape.py",
+                "AGENTS.md",
+                "CMakeLists.txt",
+                "engine/CMakeLists.txt",
+                "engine/Player.cmake",
+                "engine/include/ifscape/ifscape.hpp",
+                "scripts/Studio.cmd",
+                "scripts/Play-Web.cmd",
+                "scripts/devkit.py",
+                "docs/development/devkit.md",
+                "docs/development/release.md",
+                "templates/2d/game.json",
+                "templates/3d/game.json",
+                "templates/platformer/game.json",
+                "tests/fixtures/motion/game.json",
+                "tests/e2e/release_batch.py",
+                "toolchain/build/build.py",
+            )
+        }
         export.check_source({"files": files})
         for name in ("CMakeLists.txt", "engine/CMakeLists.txt", "engine/Player.cmake",
                      "scripts/Studio.cmd", "scripts/Play-Web.cmd"):
             with self.subTest(missing=name), self.assertRaisesRegex(ValueError, "Incomplete source export"):
                 export.check_source({"files": files - {export.PREFIX + "/" + name}})
-        for local in ("games/user/game.json", ".local/tools/bin", ".DEPS/cache", ".tools/python",
-                      "reports/summary.md", "build/objects", "userdata/saves/player.json"):
+        for local in (
+            "examples/custom/game.json",
+            "games/user/game.json",
+            ".local/tools/bin",
+            ".DEPS/cache",
+            ".tools/python",
+            "reports/summary.md",
+            "build/objects",
+            "userdata/saves/player.json",
+        ):
             with self.subTest(path=local), self.assertRaisesRegex(ValueError, "Unexpected source entry"):
                 export.check_source({"files": files | {export.PREFIX + "/" + local}})
 

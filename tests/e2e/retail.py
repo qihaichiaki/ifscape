@@ -518,7 +518,7 @@ def exercise(args, project, platform):
             if stem == "tide-windows":
                 result["timing"] = check_tide_timing(reference / "tide.exe", steps)
             if stem == "vale-windows" and not input_only:
-                from scripts.studio_evidence import check_vale_timing
+                from tests.e2e.vale_evidence import check_vale_timing
                 trial.mark("timing", "route")
                 baseline = project.path/"tests/journey.json"
                 result["timing"] = {**vale_route.check_timing(reference/"vale.exe", baseline),

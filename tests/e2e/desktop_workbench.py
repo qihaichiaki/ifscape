@@ -37,7 +37,8 @@ def verify(root, scratch):
         paths = cli("paths", "get", "games")
         if Path(paths["settings"]).parent.resolve() != root:
             raise ValueError("The CLI and launcher use different homes")
-        if not isinstance(cli("list")["games"], list):
+        library = cli("list")["games"]
+        if not isinstance(library, list):
             raise ValueError("Invalid game library")
         templates = ("basic2d", "basic3d", "2d", "3d", "lua", "platformer")
         for template in templates:
@@ -47,7 +48,13 @@ def verify(root, scratch):
             if created["title"] != title or Path(created["path"]) != folder:
                 raise ValueError("Quoted arguments were not preserved")
             cli("validate", folder)
+        status = cli("hub", "verify")
+        if status["revision"] != receipt["revision"] or not status["checked"]:
+            raise ValueError("Installation changed")
         print(f"Ifscape {receipt['version']}: {len(files)} files and all {len(templates)} templates verified")
+        return {"version": receipt["version"], "revision": receipt["revision"], "templates": list(templates),
+                "checked": status["checked"], "files": len(files), "initialProjects": len(library),
+                "archives": {name: digest for name, digest in receipt["sha256"].items() if name.endswith(".zip")}}
 
 
 if __name__ == "__main__":

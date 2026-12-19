@@ -14,11 +14,13 @@ class ControlEvidence(unittest.TestCase):
         self.addCleanup(temp.cleanup)
         self.base = Path(temp.name)
         self.revision = "a" * 40
-        self.projects = {"ash": {"id": "dragon", "identity": "b"*64},
-                         "skyway": {"id": "skyway", "identity": "c"*64}}
+        self.projects = {
+            "basic3d": {"id": "basic3d", "identity": "b" * 64},
+            "2d": {"id": "starter2d", "identity": "c" * 64},
+        }
         sample = (ROOT/"templates/2d/assets/pilot.png").read_bytes()
 
-        def add(name, report, images, game="ash", **evidence):
+        def add(name, report, images, game="basic3d", **evidence):
             project = self.projects[game]
             write_json(self.base/name/report, dict(ok=True, version=VERSION, browser="Chromium",
                        project=project["id"], stamp=project["identity"], **evidence))
@@ -30,7 +32,7 @@ class ControlEvidence(unittest.TestCase):
             "locations",
             "locations.json",
             ["pending-hidden.png"],
-            "skyway",
+            "2d",
             previewConflicts=3,
             rechecked=True,
             draftRetained=True,

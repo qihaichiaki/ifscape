@@ -17,7 +17,7 @@ def smoke():
     receipt = json.loads((ROOT/"Studio.json").read_text(encoding="utf8"))
     require(receipt["version"] == VERSION and all(sha256(ROOT/key) == digest
             for key, digest in receipt["files"].items()), "Studio component differs from the delivery")
-    with browser() as web, server("skyway", ROOT, use_build=True) as running:
+    with browser() as web, server(ROOT / "tests/fixtures/motion", ROOT, use_build=True) as running:
         page, errors = page_for(web, running)
         require(running.state()["frame"] == 0, "Expected a fresh session")
         running.op("edit", {"path": "/config/speed", "value": 265})

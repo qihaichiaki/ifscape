@@ -1,372 +1,230 @@
-"""Run Studio, test-host and standalone release checks in a disposable, explicitly named batch.
+"""Exercise the current engine, then verify a relocatable offline delivery.
 
-See docs/development/testing.md. No package or report is promoted to a final directory here.
+Use new staging paths. Partial runs must continue with the next step on the same commit.
 """
-from __future__ import annotations
 
 import argparse
-from pathlib import Path
 import os
-import shutil
+from pathlib import Path
 import subprocess
 import sys
 import time
+import zipfile
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from scripts import devkit
+from scripts.evidence import STEPS, report_files
+from scripts.export import SOURCE, STUDIO
+from scripts.release import projects
+from tests.support.git import git, revision
 from tests.support.host import ROOT, require
 from tests.support.workspace import isolated_home
-from tests.performance import iteration_report
 from toolchain.build.package import inventory, sha256
-from toolchain.build.identity import fingerprint, identify
-from toolchain.inspection.replay import capture_name
-from toolchain.workspace.locations import overlap
-from toolchain.projects.project import Problem, Project, VERSION, read_object, write_json
-from scripts.evidence import LEGACY
-from scripts.studio_evidence import CONTROL_CAPTURES, DEV, PLAYERS_030, STEPS, TESTS, check_controls, register_captures
+from toolchain.build import web_sdk
+from toolchain.build.toolchain import SDK_VERSION, environment
+from toolchain.paths import DEPENDENCIES
+from toolchain.projects.project import Problem, VERSION, read_object, write_json
+from toolchain.workspace.locations import linked, overlap, protect_generated
 
 
-def commands(args, revision):
-    job, dest, reports = args.work, args.dest, args.reports
-    dist, games, studio = job / "hosts", job / "games", reports / "studio"
-    examples = ["--skyway", games/"skyway", "--ash", games/"ash"]
-    handoff = ["--work", job/"handoff", "--reports", studio/"motion"]
-    build, external = job / "build", games / "lumenrelay"
+DEFAULT_KIT = DEPENDENCIES / f"Ifscape-DevKit-{SDK_VERSION}-win64-py314.zip"
+WORK_NAMES = {"batch.json", "local", "logs", "temp", "quality", "render", "build", "installed", "layouts"}
+
+
+def commands(args):
+    work, dest, reports = args.work, args.dest, args.reports
     jobs = ["--jobs", args.jobs]
-    flight = ["--project", games/"ash", "--build-dir", build/"ash/web-dev", *jobs]
-    common = ["--dist", dist, "--reports", reports]
-    release = ["--work", build, "--dest", dist, "--reports", reports, *jobs]
-    players = ["--work", build, "--dest", dest, "--reports", reports, *jobs]
-    export = ["--dest", dest, "--reports", reports, "--kit", args.kit]
-    source = dest / f"Ifscape-v{VERSION}-Source.zip"
+    export = ["--dest", dest, "--kit", args.kit]
+    output = ["--reports", reports]
+    source = dest / (SOURCE + ".zip")
+    studio = dest / (STUDIO + ".zip")
+    isolated = ["tests/support/isolated_desktop.py", "--timeout", 240]
+    install = work / "installed/Ifscape"
+    players = ["tests/e2e/current_players.py", "--dist", dest]
     return {
-        "build": ["scripts/release.py", "build", "--fresh", *release],
-        "acceptance": ["tests/integration/acceptance.py", *common],
-        "examples": ["scripts/release.py", "examples", "--fresh", *release],
-        "packages": ["tests/integration/script_packages.py", "--dist", dist, "--reports", reports/"examples"],
-        "compatibility": ["tests/integration/compatibility.py", "--project", external, "--review", args.review,
-                          "--work", build/"lumenrelay", *jobs, *common],
-        "players": ["scripts/release.py", "players", "--fresh", "--lumen", external, "--hosts", dist, *players],
-        "retail": ["tests/e2e/retail.py", "--dist", dest, "--hosts", dist, "--projects", games,
-                   "--previous", args.previous, "--reports", reports],
-        "edges": ["tests/regression/package_edges.py", "--project", ROOT/"examples/skyway", "--build", build/"skyway",
-                  "--hosts", build/"skyway", "--reports", reports],
-        "collect": ["scripts/release.py", "collect", *players],
-        "showcase": ["tests/e2e/showcase.py", "--dist", dest, "--reports", reports],
-        "paths": ["tests/integration/path_players.py", "--bin", build/"skyway/windows-dev/bin", "--web", build/"skyway/web-dev/bin",
-                  "--old", args.previous, "--project", ROOT/"examples/skyway", "--report", studio/"paths.json"],
-        "upgrade030": ["tests/compatibility/upgrade_studio.py", "--previous", args.studio_previous, "--hosts", dist,
-                       "--dist", dest, "--reports", studio/"v030", *jobs],
-        "baseline": ["tests/compatibility/studio_baseline.py", "--hosts", dist, "--projects", games, "--previous", args.previous,
-                     "--kit", args.kit, "--reports", studio, *jobs],
-        "legacy020": ["tests/compatibility/legacy_inputs.py", "--old", args.previous, "--previous", "0.2.0", *common],
-        "legacy": ["tests/compatibility/legacy_inputs.py", "--old", args.old, *common],
-        "inputs": ["tests/regression/input_edges.py", *common],
-        "recording": ["tests/integration/recording.py", *common],
-        "realtime": ["tests/integration/realtime.py", *common],
-        "playtest": ["tests/integration/playtest.py", "--work", job/"proposals", "--reports", reports/"beta",
-                     "--dist", dist, *jobs],
-        "boundaries": ["tests/integration/playtest_boundaries.py", "--dist", dist, "--reports", reports/"beta"],
-        "alpha": ["tests/integration/scripting.py", "--work", job/"script", "--reports", reports/"alpha",
-                  "--runs", 5, "--cycles", 50, "--frames", 3000, *jobs],
-        "rules": ["tests/integration/script_examples.py", "--build", build, "--reports", reports/"alpha/examples", "--runs", 5],
-        "experiments": ["tests/performance/experiments.py", "--build", build, "--reports", reports, "--runs", 3,
-                        "--allow-rounding"],
-        "data": ["tests/regression/data_reload.py", "--build", build, "--reports", reports/"data", "--cycles", 20, "--runs", 5],
-        "parity": ["tests/compatibility/upgrade_parity.py", "--old", args.previous, "--lumen-old", args.previous, "--lumen", external,
-                   "--previous", "0.2.0", "--review", args.review, *common],
-        "upgrade": ["tests/compatibility/upgrade_build.py", "--project", external, "--previous", "0.2.0", "--reports", reports, *jobs],
-        "tooling": ["tests/integration/tooling.py", "--reports", reports],
-        "templates": ["tests/cli/integration.py", "--out", job/"templates", "--summary-dir", reports/"templates", *jobs],
-        "tutorial": ["tests/integration/tutorial.py", "--reports", reports/"tutorial", *jobs],
-        "runtime": ["tests/regression/runtime_edges.py", "--work", job/"runtime", "--reports", reports/"runtime", *jobs],
-        "fixture": ["tests/visual/fixture.py", job/"render", *jobs],
-        "render": ["tests/visual/check.py", job/"render", "--report", reports/"renderer/verification.json",
-                   "--screens", reports/"renderer/screenshots"],
-        "live": ["tests/integration/live_cycle.py", "--build", build, "--reports", reports],
-        "cache": ["tests/regression/build_cache.py", "--reports", reports/"build-checks", *jobs],
-        "identity": ["tests/regression/build_identity.py", "--work", job/"identity", "--reports", reports/"build-checks", *jobs],
-        "iteration": ["tests/performance/iteration.py", "--ref", revision, "--daily", "--runs", 3,
-                      "--out", reports/"iteration/current.json", *jobs],
-        "benchmark": ["tests/performance/benchmark.py", "--lumen", external, "--runs", 3, *common],
-        "repeat": ["tests/regression/repeatability.py", "--runs", 10, *common],
-        "soak": ["tests/performance/soak.py", "--lumen", "--progress", job/"progress", "--seconds", args.seconds,
-                 "--interval", args.interval, *common],
-        "documents": ["-m", "unittest", "discover", "-s", "apps/studio/tests", "-v"],
-        "shell": ["apps/studio/tests/shell.py", "--project", games/"skyway", "--reports", studio/"shell",
-                  *(["--desktop"] if args.desktop else [])],
-        "observe": ["apps/studio/tests/input_observe.py", "--project", games/"skyway", "--reports", studio/"input"],
-        "sessions": ["apps/studio/tests/sessions.py", games/"ash", games/"ashold", "--reports", studio/"sessions"],
-        "locations": ["apps/studio/tests/location_switch.py", "--project", ROOT/"examples/skyway",
-                      "--build-dir", build/"skyway/web-dev", "--reports", studio/"locations", *jobs],
-        "navigation": ["apps/studio/tests/navigation.py", *flight, "--reports", studio/"navigation"],
-        "shortcuts": ["apps/studio/tests/shortcut_panel.py", *flight, "--reports", studio/"shortcuts"],
-        "editing": ["apps/studio/tests/editing.py", *examples, "--work", job/"editing", "--reports", studio/"editing"],
-        "interval": ["apps/studio/tests/interval.py", *examples, "--work", job/"interval", "--reports", studio/"interval"],
-        "seek": ["apps/studio/tests/seek.py", *examples, "--work", job/"seek", "--reports", studio, "--runs", 5],
-        "handoff": ["apps/studio/tests/handoff.py", *examples, *handoff],
-        "compare": ["apps/studio/tests/compare.py", *handoff],
-        "perform": ["apps/studio/tests/performance.py", *handoff, "--runs", 5, "--cycles", 3],
-        "playgrounds": ["apps/studio/examples.py", *examples, *handoff, "--dest", job/"playgrounds"],
-        "launch": ["apps/studio/tests/launch.py", "--examples", job/"playgrounds", "--reports", studio],
+        "quality": ["tests/e2e/quality.py", "--work", work / "quality", *output, *jobs],
+        "fixture": ["tests/visual/fixture.py", work / "render", *jobs],
+        "render": ["tests/visual/check.py", work / "render", "--report", reports / "renderer/verification.json",
+                   "--screens", reports / "renderer/screens"],
+        "players": ["scripts/release.py", "--work", work / "build", "--dest", dest, *output, *jobs],
+        "retail-windows": [*isolated, *players, "-p", "windows", "--reports", reports / "retail-windows"],
+        "retail-web": [*players, "-p", "web", "--reports", reports / "retail-web"],
         "source": ["scripts/export.py", "--source-only", "--dest", dest],
         "offline": ["tests/e2e/offline.py", "--kit", args.kit, "--source", source, "--dist", dest,
-                    "--studio", dest/f"Ifscape-v{VERSION}-Studio.zip", "--reports", reports, *jobs],
-        "report": ["scripts/cocreation.py", "--reports", reports],
-        "gallery": ["scripts/review.py", "--reports", reports],
-        "studio": ["scripts/studio_report.py", "--reports", reports],
-        "review": ["tests/e2e/review.py", "--reports", reports, "--screens", job/"layouts"],
-        "export": ["scripts/export.py", *export],
+                    "--studio", studio, *output, *jobs],
+        "workbench": ["apps/hub/package.py", "--source", source, "--studio", studio, "--dest", install],
+        "desktop": [*isolated, "tests/e2e/installed.py", install, "--scratch", work / "temp", *output],
+        "report": ["scripts/review.py", *output],
+        "review": ["tests/e2e/review.py", *output, "--screens", work / "layouts"],
+        "export": ["scripts/export.py", *export, *output],
         "verify": ["scripts/export.py", "--verify-only", *export],
     }
 
 
-# Keep legacy <work>/dist layouts usable while protecting every step's own directory.
-WORK_NAMES = {
-    "batch.json",
-    "local",
-    "logs",
-    "temp",
-    "games",
-    "hosts",
-    "build",
-    "editing",
-    "handoff",
-    "identity",
-    "interval",
-    "layouts",
-    "playgrounds",
-    "progress",
-    "proposals",
-    "render",
-    "runtime",
-    "script",
-    "seek",
-    "templates",
-}
-
-
 def check_locations(args):
-    """Validate resolved paths even for --list, without creating a batch."""
     job, dest, reports = args.work, args.dest, args.reports
+    for path in (job, dest, reports, args.kit):
+        require(path.is_absolute() and path.resolve() == path and not linked(path), f"Redirected path: {path}")
     require(not overlap(job, ROOT) and not overlap(dest, ROOT), "Choose --work and --dest outside the repository")
-    require(
-        not job.is_relative_to(dest) and not any(dest.is_relative_to(job / name) for name in WORK_NAMES),
-        "Keep --dest separate from batch inputs and step output directories",
-    )
+    require(not job.is_relative_to(dest) and not any(dest.is_relative_to(job / name) for name in WORK_NAMES),
+            "Keep --dest separate from batch inputs and step output directories")
     require(not overlap(job, reports) and not overlap(dest, reports), "Keep --reports separate from --work and --dest")
-    require(
-        not overlap(reports, ROOT) or reports.is_relative_to(ROOT / ".local/reports/local"),
-        "Use --reports .local/reports/local/<batch> or a directory outside the repository",
-    )
+    local = ROOT / ".local/reports/local"
+    require(not overlap(reports, ROOT) or (reports != local and reports.is_relative_to(local)),
+            "Use --reports .local/reports/local/<batch> or a directory outside the repository")
     for target in (job, dest, reports):
-        for source in (args.project, args.ash, args.ash_old, args.review, args.old, args.previous, args.studio_previous,
-                       args.iteration, args.kit, ROOT/"dist", ROOT/".local/reviews"):
-            require(not overlap(source, target), f"Output overlaps an existing source or delivery: {target}")
+        require(not overlap(target, args.kit), f"Output overlaps the DevKit: {target}")
+    protect_generated(job, dest, reports)
 
 
-def check_projects(sources):
-    """Match the requirements of integration/compatibility.py and Studio's sessions test."""
-    project = Project.load(str(sources["lumenrelay"]))
-    require(project.id == "lumenrelay", "Use the LumenRelay project for --project")
-    current, previous = (Project.load(str(sources[key])) for key in ("ash", "ashold"))
-    require(
-        current.id == previous.id and current.copy_id != previous.copy_id,
-        "Use two distinct copies of the same game ID for --ash and --ash-old",
-    )
+def check_source(head):
+    require(revision("HEAD") == head and not git("status", "--porcelain", "--untracked-files=normal"),
+            "Use a clean checkout and the same revision throughout the batch")
 
 
-def check_frames(audit: Path):
-    """Check the archived inputs before starting any builds or players."""
-    frames = read_object(audit / "results.json").get("frames")
-    require(
-        isinstance(frames, dict)
-        and len(frames) == 12
-        and all(map(capture_name, frames))
-        and len({name.casefold() for name in frames}) == len(frames),
-        f"Expected 12 distinct reference frames in {audit / 'results.json'}",
-    )
-    for name, reference in frames.items():
-        for platform, key in (("windows", "native"), ("web", "web")):
-            image = audit / platform / (name + ".png")
-            require(image.is_file(), f"Missing reference image: {image}")
-            require(
-                isinstance(reference, dict) and sha256(image) == reference.get(key),
-                f"Reference image does not match results.json: {image}",
-            )
+def check_inputs(args):
+    from apps.hub.package import python_packages
+    from tests.e2e.quality import tasks
+    from toolchain.sessions.web import browser_path
+
+    web_sdk.source()
+    needed = [args.kit, ROOT / "apps/studio/build.py",
+              ROOT / "tests/fixtures/media/README.md"]
+    needed.extend(ROOT / "templates" / name / "game.json" for name in ("basic2d", "basic3d", "2d", "3d", "lua", "platformer"))
+    for step in commands(args).values():
+        needed.extend(ROOT / part for part in step if isinstance(part, str) and part.endswith(".py"))
+    missing = [str(path) for path in dict.fromkeys(needed) if not path.is_file() or path.resolve() != path]
+    require(not missing, "Missing or redirected current inputs: " + ", ".join(missing)
+            + ". See docs/development/devkit.md to prepare and install today's dependencies.")
+    devkit.compatible()
+    python_packages(devkit.LOCK)
+    browser_path()
+    for platform in ("windows", "web"):
+        environment(platform)
+    list(projects())
+    list(tasks(args.work / "quality/run", args.work / "quality/logs", args.jobs))
+    devkit.verify(args.kit)
+    return sha256(args.kit)
 
 
-def check_inputs(args, sources):
-    """Catch missing inputs up front. Each consumer still verifies the original bytes."""
-    files = [folder / "game.json" for folder in sources.values()]
-    files.extend(
-        (
-            ROOT / "apps/studio/examples.py",
-            args.kit,
-            args.review / "lumen/results.json",
-            args.review / "release/tide-double.json",
-            args.review / "release/vale-double.json",
-            args.iteration / "comparison.json",
-            args.old / "Ifscape-v0.1.1-Review.zip",
-            args.previous / "Ifscape-v0.2.0-Review.zip",
-            args.previous / "Ifscape-v0.2.0-Source.zip",
-            args.studio_previous / "SHA256SUMS.txt",
-        )
-    )
-    for name in ("replayed.json", "native-input.json", "visual.json"):
-        files.append(args.review / "lumen" / name)
-    # Use the same original player sets as the upgrade and recording checks.
-    components = [f"Ifscape-v0.3.0-{kind}" for kind in ("Source", "Studio", "Review")]
-    for directory, stems in (
-        (args.old, LEGACY["0.1.1"]),
-        (args.previous, TESTS | DEV),
-        (args.studio_previous, (*PLAYERS_030, *components)),
-    ):
-        for stem in sorted(stems):
-            files.extend(directory / (stem + suffix) for suffix in (".zip", ".manifest.json"))
-    missing = [str(path) for path in files if not path.is_file()]
-    require(not missing, "Missing release inputs:\n" + "\n".join(missing))
-    check_frames(args.review / "lumen")
-    check_projects(sources)
+def outputs(path):
+    return inventory(path) if path.is_dir() else {}
 
 
-def prepare(args, revision, *, check_only=False, full=True):
-    """Copy only the independent game's sources. Keep prior deliveries read-only."""
+def prepare(args, head, *, check_only=False):
+    """Bind partial runs to a clean checkout and unchanged evidence."""
     check_locations(args)
+    check_source(head)
+    signature = check_inputs(args)
     job, dest, reports = args.work, args.dest, args.reports
-    sources = {"ash": args.ash, "ashold": args.ash_old, "lumenrelay": args.project,
-               **{name: ROOT / "examples"/name for name in ("skyway", "tidal", "tide", "vale")}}
-    if full:
-        check_inputs(args, sources)
-    record = {"previous": str(args.previous), "studioPrevious": str(args.studio_previous),
-              "ash": str(args.ash), "ashOld": str(args.ash_old), "revision": revision,
-              "dist": str(dest), "reports": str(reports), "jobs": args.jobs,
-              "seconds": args.seconds, "interval": args.interval, "desktop": args.desktop,
-              "project": str(args.project), "old": str(args.old), "review": str(args.review),
-              "kit": str(args.kit), "iteration": str(args.iteration)}
-    receipt = job / "batch.json"
-    if receipt.exists():
-        require(read_object(receipt) == record, "Different inputs or revision. Choose a new batch.")
+    inputs = {"version": VERSION, "revision": head, "jobs": args.jobs, "kit": str(args.kit),
+              "kitSha256": signature, "dest": str(dest), "reports": str(reports)}
+    path = job / "batch.json"
+    if path.exists():
+        require(not linked(path) and path.is_file(), "Invalid batch receipt")
+        record = read_object(path)
+        require(record["inputs"] == inputs, "Different inputs or revision. Choose a new batch.")
+        require(record["reports"] == outputs(reports) and record["dest"] == outputs(dest), "Earlier results changed")
+        for step in record["steps"]:
+            log = job / "logs" / (step["id"] + ".log")
+            require(log.is_file() and not linked(log) and sha256(log) == step["logSha256"], "Changed step log")
     else:
         require(all(not p.exists() or p.is_dir() and not any(p.iterdir()) for p in (job, dest, reports)),
                 "Use empty initial locations")
-        for path in (*sources.values(), args.old, args.previous, args.studio_previous, args.review, args.iteration):
-            require(path.is_dir(), f"Missing input: {path}")
-        require(args.kit.is_file(), f"Missing shared DevKit: {args.kit}")
-        before = inventory(args.iteration)
-        needed = {"comparison.json", "ITERATION.md", "daily.json", "before/small.json", "before/scale.json",
-                  "after/small.json", "after/scale.json"}
-        require(needed <= before.keys() and "current.json" not in before, "Expected complete v0.1.2 iteration reports")
-        summary, _ = iteration_report.comparison(iteration_report.read(args.iteration/"before"),
-                                                 iteration_report.read(args.iteration/"after"),
-                                                 read_object(args.iteration/"daily.json"))
-        require(summary == read_object(args.iteration/"comparison.json"), "Recreate the v0.1.2 comparison")
-        if check_only:
-            return
-        from apps.studio.examples import copy_game
-
-        for key, source in sources.items():
-            copy_game(source, job/"games"/key, documents=True)
-        shutil.copytree(args.iteration, reports/"iteration")
-        require(before == inventory(reports/"iteration"), "Changed iteration input")
-        write_json(receipt, record)
-    for key, source in sources.items():
-        require(identify(Project.load(str(job/"games"/key))) == identify(Project.load(str(source))),
-                f"Game input changed: {key}")
-    return inventory(job/"games")
+        record = {"inputs": inputs, "steps": [], "reports": {}, "dest": {}}
+    names = list(commands(args))
+    require([row["id"] for row in record["steps"]] == names[:names.index(args.start)],
+            "Continue at the next step or choose new locations for a fresh run")
+    if not check_only and not path.exists():
+        job.mkdir(parents=True, exist_ok=True)
+        (job / "logs").mkdir()
+        (job / "temp").mkdir()
+        isolated_home(job / "local")
+        write_json(path, record)
+    return record
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    for key in ("project", "ash", "ash-old", "work", "dest", "reports"):
-        parser.add_argument("--" + key, type=Path, required=True)
-    parser.add_argument("--previous", type=Path, default=ROOT/"dist/v0.2.0")
-    parser.add_argument("--studio-previous", type=Path, default=ROOT/"dist/v0.3.0")
-    parser.add_argument("--old", type=Path, default=ROOT/"dist/v0.1.1")
-    parser.add_argument("--kit", type=Path, default=ROOT/"dist/v0.1.1/Ifscape-v0.1.1-DevKit-win64-py314.zip")
-    parser.add_argument("--review", type=Path, default=ROOT/".local/reviews/Ifscape-v0.1.0-review")
-    parser.add_argument("--iteration", type=Path, default=ROOT/".local/reports/v0.1.2/iteration")
-    parser.add_argument("--jobs", type=int, default=8)
-    parser.add_argument("--seconds", type=int, default=1200)
-    parser.add_argument("--interval", type=int, default=60)
-    parser.add_argument("--desktop", action="store_true", help="Also test real multi-display windows in Studio")
-    parser.add_argument("--start", default="build")
-    parser.add_argument("--end", default="verify")
-    mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--list", action="store_true", help="check directory layout and print ordered commands")
-    mode.add_argument("--check", action="store_true", help="check batch paths and required inputs without writing")
-    args = parser.parse_args()
-    for key, path in vars(args).items():
-        if isinstance(path, Path):
-            setattr(args, key, path.resolve())
-    require(args.jobs > 0 and 1 <= args.interval <= args.seconds and not args.seconds % args.interval,
-            "Use positive jobs and whole intervals")
-    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
-    steps = commands(args, revision)
-    names = list(steps)
-    if args.start not in names or args.end not in names or names.index(args.start) > names.index(args.end):
-        parser.error("Choose --start and --end in order from " + " ".join(names))
-    selected = names[names.index(args.start):names.index(args.end)+1]
-    if args.list:
-        check_locations(args)
-        for name in selected:
-            print(name, subprocess.list2cmdline([sys.executable, "-B", *map(str, steps[name])]))
-        return
-    if args.check:
-        prepare(args, revision, check_only=True)
-        print("Batch paths, project IDs and input locations checked. Package integrity is verified during the run.")
-        return
-
-    def check_source():
-        require(subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip() == revision
-                and not subprocess.check_output(["git", "status", "--porcelain"], cwd=ROOT),
-                "Use a clean checkout and the same revision throughout the batch")
-
-    check_source()
-    original = prepare(args, revision, full=selected == names)
-    logs = args.work/"logs"
-    logs.mkdir(exist_ok=True)
-    scratch = args.work/"temp"
-    scratch.mkdir(exist_ok=True)
-    home = args.work / "local"
-    if not home.exists() or not any(home.iterdir()):
-        isolated_home(home)
-    env = dict(
-        os.environ,
-        IFSCAPE_HOME=str(home),
-        TEMP=str(scratch),
-        TMP=str(scratch),
-        TMPDIR=str(scratch),
-        PYTHONUTF8="1",
-        PYTHONUNBUFFERED="1",
-        PYTHONDONTWRITEBYTECODE="1",
-    )
-    env.pop("IFSCAPE_HUB_CONFIG", None)
+def run(args, steps, selected, head):
+    record = prepare(args, head)
+    job = args.work
+    temp = job / "temp"
+    env = dict(os.environ, IFSCAPE_HOME=str(job / "local"), IFSCAPE_EMSDK=str(web_sdk.source()), TMP=str(temp),
+               TEMP=str(temp), TMPDIR=str(temp), PYTHONUTF8="1", PYTHONUNBUFFERED="1",
+               PYTHONDONTWRITEBYTECODE="1", PYTHONNOUSERSITE="1")
+    for name in ("IFSCAPE_HUB_CONFIG", "EMSDK", "EM_CACHE", "EM_CONFIG", "PYTHONHOME", "PYTHONPATH"):
+        env.pop(name, None)
     for name in selected:
-        start = time.perf_counter()
-        log = logs / f"{name}-{time.time_ns()}.log"
-        print(f"[{names.index(name)+1}/{len(names)}] {name}  {log.name}", flush=True)
+        start = time.monotonic()
+        log = job / "logs" / (name + ".log")
+        print(f"[{list(steps).index(name)+1}/{len(steps)}] {name}  {log}", flush=True)
         with log.open("xb") as output:
             status = subprocess.run([sys.executable, "-B", *map(str, steps[name])],
                                     env=env, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT)
         if status.returncode:
-            print(log.read_text(encoding="utf-8", errors="replace")[-2000:], file=sys.stderr)
+            with log.open("rb") as stream:
+                stream.seek(max(0, log.stat().st_size - 3000))
+                print(stream.read().decode("utf-8", errors="replace"), file=sys.stderr)
             raise SystemExit(f"Failed at {name}. See {log}")
-        check_source()
-        print("  passed in %.1f s" % (time.perf_counter()-start), flush=True)
-        if name in STEPS:
-            register_captures(args.reports/"studio", name, revision)
-        if name == "shortcuts" and CONTROL_CAPTURES.keys() <= set(selected):
-            projects = {}
-            for key in ("ash", "skyway"):
-                project = Project.load(str(args.work/"games"/key))
-                projects[key] = {"id": project.id, "identity": fingerprint(identify(project))}
-            check_controls(args.reports/"studio", projects, revision)
-    require(inventory(args.work/"games") == original, "Input copy changed during the test")
+        check_source(head)
+        previous = record["reports"]
+        files = report_files(args.reports)
+        require(all(files.get(k) == v for k, v in previous.items()), f"An earlier report changed at {name}")
+        added = {k: v for k, v in files.items() if k not in previous}
+        seconds = round(time.monotonic() - start, 3)
+        record["steps"].append({"id": name, "seconds": seconds, "exitCode": status.returncode,
+                                "logSha256": sha256(log), "files": added})
+        if name == "review":
+            require("verification.json" not in files, "Unexpected verification receipt")
+            write_json(args.reports / "verification.json", {"version": VERSION, "revision": head, "steps": record["steps"]})
+            files = report_files(args.reports)
+        record.update(reports=files, dest=outputs(args.dest))
+        write_json(job / "batch.json", record)
+        print(f"  passed in {seconds:.1f} s", flush=True)
+    if selected[-1] != "verify":
+        print("Partial run. Continue with --start", list(steps)[list(steps).index(selected[-1]) + 1])
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    for key in ("work", "dest", "reports"):
+        parser.add_argument("--" + key, type=Path)
+    parser.add_argument("--kit", type=Path, default=DEFAULT_KIT)
+    parser.add_argument("--jobs", "-j", type=int, default=4)
+    parser.add_argument("--start", default=STEPS[0])
+    parser.add_argument("--end", default="verify")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--list", action="store_true", help="show plan without reading an SDK or starting a batch")
+    mode.add_argument("--check", action="store_true", help="read-only preflight including current tool and archive checks")
+    args = parser.parse_args()
+    for name in ("work", "dest", "reports"):
+        if not getattr(args, name):
+            if not args.list:
+                parser.error("provide --work, --dest and --reports, or use --list for an example")
+            setattr(args, name, ROOT.parent / "ifscape-batch" / name)
+    for key, path in vars(args).items():
+        if isinstance(path, Path):
+            setattr(args, key, path.absolute())
+    require(args.jobs > 0, "Use a positive job count")
+    steps = commands(args)
+    names = list(steps)
+    require(names == [*STEPS, "export", "verify"], "Release command and evidence plans differ")
+    if args.start not in names or args.end not in names or names.index(args.start) > names.index(args.end):
+        parser.error("Choose --start and --end in order from " + " ".join(names))
+    selected = names[names.index(args.start):names.index(args.end) + 1]
+    if args.list:
+        check_locations(args)
+        for name in selected:
+            print(name, subprocess.list2cmdline([sys.executable, "-B", *map(str, steps[name])]))
+    elif args.check:
+        prepare(args, revision("HEAD"), check_only=True)
+        print("Current sources, dependencies, DevKit and output locations checked. No batch started.")
+    else:
+        run(args, steps, selected, revision("HEAD"))
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (AssertionError, OSError, Problem, ValueError) as error:
+    except (AssertionError, OSError, Problem, RuntimeError, KeyError, ValueError, zipfile.BadZipFile) as error:
         sys.exit(str(error))

@@ -1,5 +1,11 @@
 # 工作包与本地发行
 
+> **发行流程迁移中，请勿按下方旧流程签收。** 用 `python -B tests/e2e/release_batch.py --list` 只读查看当前计划。新输入为当前模板、`tests/fixtures/motion` 与[当前 DevKit](devkit.md)。原型、历史升级包和旧报告已退出主计划。
+>
+> 接手时先对齐 `scripts/review.py`、`tests/e2e/review.py` 与 `scripts/evidence.py` 的报告接口，再同步发行、证据、目录测试和下方操作说明。新工作包、独立离线还原和全链路复验均待完成。本机包的 SDK 用法见[工作区](../manual/workspace.md#本机-web-sdk)。
+
+## 迁移前的记录
+
 同一份源码可以生成三种交付物。先选要验证的内容。
 
 | 用途 | 所需材料 | 交付前要检查什么 |

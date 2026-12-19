@@ -4,6 +4,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import shutil
 from pathlib import Path
 import subprocess
 import sys
@@ -17,7 +18,9 @@ from tests.support.host import ROOT, require, released
 from tests.support.package_support import VERSION, now
 from toolchain.projects.project import read_object, write_json, scratch_dir
 from toolchain.build.package import sha256
+from toolchain.workspace.locations import protect_generated
 from toolchain.workspace.installation import STUDIO_SOURCE_LAUNCHER
+from scripts.evidence import ROUTES
 
 
 def prepare(where, archive):
@@ -27,29 +30,50 @@ def prepare(where, archive):
         revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
         subprocess.run(["git", "archive", "--format=zip", "--output", str(archive), revision],
                        cwd=ROOT, check=True)
+    from scripts.export import archive_info
+
     dest = where / "src"
+    archive_info(archive)
     with zipfile.ZipFile(archive) as z:
-        require(z.testzip() is None, "Corrupt source archive")
+        revision = z.comment.decode("ascii") or revision
         for member in z.namelist():
             require((dest / member).resolve().is_relative_to(dest), "Invalid source member")
         # Exercise the CLI from a tree where the optional editor never existed.
         prefix = ("Ifscape-v" + VERSION + "/") if "ifscape.py" not in z.namelist() else ""
-        keep = [m for m in z.namelist() if not m.removeprefix(prefix).startswith("apps/studio/")
-                and m.removeprefix(prefix) != STUDIO_SOURCE_LAUNCHER
-                and m.removeprefix(prefix).split("/")[0]
-                not in ("Studio.cmd", "Studio.json", "reports", "reviews")]
+        keep = [
+            m
+            for m in z.namelist()
+            if not m.removeprefix(prefix).startswith("apps/studio/")
+            and m.removeprefix(prefix) != STUDIO_SOURCE_LAUNCHER
+            and m.removeprefix(prefix).split("/")[0]
+            not in ("Studio.cmd", "Studio.json", "reports", "reviews", "examples")
+        ]
         z.extractall(dest, keep)
     if not (dest / "ifscape.py").is_file():
         dest = dest / ("Ifscape-v" + VERSION)
-    excluded = (".local", "build", ".git", ".tools", ".deps", "dist", "apps/studio", "Studio.cmd", STUDIO_SOURCE_LAUNCHER)
+    excluded = (
+        "examples",
+        "games",
+        "userdata",
+        ".local",
+        "build",
+        ".git",
+        ".tools",
+        ".deps",
+        "dist",
+        "apps/studio",
+        "Studio.cmd",
+        STUDIO_SOURCE_LAUNCHER,
+    )
     require((dest / "ifscape.py").is_file() and not any((dest / d).exists() for d in excluded), "Expected clean source")
     return dest, {"revision": revision, "sourceSha256": sha256(archive), "empty": True}
 
 
-def run(source, temp, kit, jobs, dist=None, studio=None):
+def run(source, temp, kit, jobs, reports, dist=None, studio=None):
     env = os.environ.copy()
     for key in ("EMSDK", "EM_CONFIG", "EM_CACHE", "IFSCAPE_EMSDK", "PYTHONHOME", "PYTHONPATH", "VIRTUAL_ENV"):
         env.pop(key, None)
+    env.pop("IFSCAPE_HUB_CONFIG", None)
     # Deliberately use an unavailable proxy only in this child environment.
     # Do not alter system networking. Browser tests need loopback HTTP.
     blocked = "http://127.0.0.1:1"
@@ -82,9 +106,10 @@ def run(source, temp, kit, jobs, dist=None, studio=None):
         "Expected read-only test discovery without Studio or DevKit",
     )
 
+    data["discovery"] = True
     begin = time.perf_counter()
     log = execute("scripts/devkit.py", "install", kit)
-    require("downloading:" not in log.lower(), "The installer attempted a download")
+    require("downloading:" not in log.lower() and "Fetching " not in log, "The installer attempted a download")
     data["devkit"] = json.loads(log.splitlines()[-1])
     data["sdkCached"] = [Path(line.split("'")[1]).name for line in log.splitlines()
                          if "already downloaded, skipping" in line and "'" in line]
@@ -100,48 +125,67 @@ print(json.dumps({m.__name__:Path(m.__file__).is_relative_to(p) for m in (numpy,
 """))
     require(all(data["localImports"].values()), data)
     print("Restored and loaded the project-local dependencies", data["restoreSeconds"], "s", flush=True)
-    for name, match in (("tide", "win.json"), ("vale", "feathers.json"),
-                        ("skyway", "win.json"), ("tidal", "win.json")):
-        for platform in ("windows", "web"):
-            key = name + "-" + platform
+    for name, (project, match, field, expected) in ROUTES.items():
+        suites = []
+        for host in ("windows", "web"):
+            key = name + "-" + host
             print("Compiling with restored tools:", key, flush=True)
             start = time.perf_counter()
-            build = cli("build", name, "-p", platform, "-j", jobs, *(["--tests"] if platform == "windows" else []))
+            build = cli("build", project, "-p", host, "-j", jobs, *(["--tests"] if host == "windows" else []))
             seconds = time.perf_counter() - start
-            report = temp / (key + ".json")
-            screen = temp / (key + ".png")
-            game = cli("screenshot", name, "-p", platform, "--no-build", "--script", match,
-                       "--out", screen, "--report", report)
+            require(build["project"] == name and build["coreTestsRun"] is (host == "windows"), key)
+            report, screen = temp / (key + ".json"), reports / (key + ".png")
+            game = cli(
+                "screenshot", project, "-p", host, "--no-build", "--script", match, "--out", screen, "--report", report
+            )
             info = read_object(report)
             released(info["released"])
-            goal = "complete" if name == "skyway" else "won"
-            require(info["final"]["state"]["phase"] == goal and game["assertionCount"] > 0, key)
+            outcome = info["final"]["state"][field]
+            require(type(outcome) is type(expected) and outcome == expected and game["assertionCount"] > 0, key)
             require(sha256(screen) == game["captures"][-1]["sha256"], key)
-            data["players"][key] = {"seconds": round(seconds, 3), "coreTests": build["coreTestsRun"],
-                                    "phase": info["final"]["state"]["phase"], "host": game["host"],
-                                    "frame": game["frame"], "assertions": game["assertionCount"],
-                                    "screenSHA256": sha256(screen), "released": info["released"]}
-        for extension in (".json", ".png"):
-            kind = "state" if extension == ".json" else "image"
-            options = ("--tolerance", ".0001") if kind == "state" else ("--mean-rgb", "3")
-            data.setdefault(kind, {})[name] = cli("compare", temp / (name + "-windows" + extension),
-                                                 temp / (name + "-web" + extension), *options)
+            suites.append(temp / (key + "-suite.json"))
+            cases = cli(
+                "test", project, "-p", host, "--no-build", "--report", suites[-1], "--out", temp / (key + "-captures")
+            )["cases"]
+            require(cases and all(row["assertionCount"] > 0 for row in cases), "Empty replay test")
+            data["players"][key] = {
+                "seconds": round(seconds, 3),
+                "coreTests": build["coreTestsRun"],
+                "outcome": {field: outcome},
+                "host": game["host"],
+                "cases": len(cases),
+                "frame": game["frame"],
+                "assertions": game["assertionCount"],
+                "screenSHA256": sha256(screen),
+                "released": info["released"],
+            }
+        parity = temp / (name + "-parity.json")
+        execute("-S", "tests/support/paired_reports.py", *suites, "--report", parity)
+        data.setdefault("parity", {})[name] = read_object(parity)
+        data.setdefault("state", {})[name] = cli(
+            "compare", temp / (name + "-windows.json"), temp / (name + "-web.json")
+        )
+        data.setdefault("image", {})[name] = cli(
+            "compare", reports / (name + "-windows.png"), reports / (name + "-web.png"), "--mean-rgb", "3"
+        )
     data["noStudio"] = {"players": {}}
     unavailable = subprocess.run([sys.executable, "-S", "ifscape.py", "studio", "open", "--no-open",
                                   "--serve-seconds", "1", "--json"], cwd=source, env=env, capture_output=True,
                                  encoding="utf-8", timeout=20)
     require(unavailable.returncode == 1 and json.loads(unavailable.stdout)["error"]["code"]
             == "studio_not_installed", "Unexpected Studio fallback")
+    data["noStudio"]["rejected"] = True
     for host in ("windows", "web"):
-        run = cli("test", "skyway", "-p", host, "--no-build", "--report", temp/f"{host}-tests.json",
-                  "--out", temp/("captures-" + host))
-        require(run["cases"] and all(row["assertionCount"] > 0 for row in run["cases"]), "Empty replay test")
         print("Packaging without Studio:", host, flush=True)
-        packet = cli("package", "skyway", "-p", host, "--dest", temp/"players", "-j", jobs)
+        packet = cli("package", "tests/fixtures/motion", "-p", host, "--dest", temp / "players", "-j", jobs)
         require(packet["profile"] == "release" and sha256(Path(packet["archive"])) == packet["sha256"],
                 "Expected a standalone release player")
-        data["noStudio"]["players"][host] = {"profile": packet["profile"], "sha256": packet["sha256"],
-                                              "cases": len(run["cases"]), "identity": packet["identity"]}
+        data["noStudio"]["players"][host] = {
+            "profile": packet["profile"],
+            "sha256": packet["sha256"],
+            "cases": data["players"]["motion_probe-" + host]["cases"],
+            "identity": packet["identity"],
+        }
     if dist is not None:
         print(execute("-S", "tests/e2e/offline_handoff.py", "--work", temp, "--dist", dist), flush=True)
         data["handoff"] = read_object(temp / "handoff.json")
@@ -157,9 +201,10 @@ print(json.dumps({m.__name__:Path(m.__file__).is_relative_to(p) for m in (numpy,
             bundle.extractall(source)
         rebuilt = json.loads(execute("-S", "apps/studio/build.py", "--out", temp/"rebuilt-Studio.zip"))
         require(rebuilt["sha256"] == info["sha256"], "Rebuilt component changed")
-        cli("build", "skyway", "-p", "web", "--dev", "-j", jobs)
+        cli("build", "tests/fixtures/motion", "-p", "web", "--dev", "-j", jobs)
         data["studio"] = {**json.loads(execute("-S", "apps/studio/tests/offline.py")),
                           "archive": info["sha256"], "rebuilt": rebuilt["sha256"]}
+        shutil.copyfile(source / "frame.png", reports / "studio.png")
     return data
 
 
@@ -172,14 +217,26 @@ def main():
     parser.add_argument("--reports", type=Path, default=ROOT / ".local/reports/local/release")
     parser.add_argument("--jobs", type=int, default=8)
     args = parser.parse_args()
+    protect_generated(args.reports)
+    reports = args.reports / "offline"
+    reports.mkdir(parents=True)
     result = {"version": VERSION, "startedUtc": now()}
     with tempfile.TemporaryDirectory(prefix="kit-", dir=scratch_dir()) as dest:
         tmp = Path(dest)
         source, result["source"] = prepare(tmp, args.source)
-        result.update(run(source, tmp, args.kit.resolve(), args.jobs, args.dist.resolve() if args.dist else None,
-                          args.studio.resolve() if args.studio else None))
+        result.update(
+            run(
+                source,
+                tmp,
+                args.kit.resolve(),
+                args.jobs,
+                reports,
+                args.dist.resolve() if args.dist else None,
+                args.studio.resolve() if args.studio else None,
+            )
+        )
     result.update(ok=True, finishedUtc=now())
-    write_json(args.reports / "devkit.json", result)
+    write_json(reports / "devkit.json", result)
     print("Fresh installation, builds and full game replays passed.")
 
 

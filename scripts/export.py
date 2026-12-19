@@ -17,33 +17,41 @@ if not __package__:
 from toolchain.build.identity import CMAKE_FILES
 from toolchain.build.package import inventory, is_link, sha256
 from toolchain.workspace.installation import STUDIO_SOURCE_LAUNCHER, packaged_studio_launcher
-from toolchain.workspace.locations import location
+from toolchain.workspace.locations import protect_generated
 from toolchain.projects.project import ROOT, VERSION, Problem, read_object, scratch_dir, write_json
-from scripts.evidence import (EXTERNAL, PLAYERS, check_links, check_media, check_text_locations, packages,
-                            personal, report_files, require)
+from scripts.evidence import check_text_locations, packages, personal, report_files, require
 
 PREFIX = "Ifscape-v" + VERSION
 SOURCE = PREFIX + "-Source"
 REVIEW = PREFIX + "-Review"
 STUDIO = PREFIX + "-Studio"
 # These are repository roots only. In particular, toolchain/build is source.
-EXCLUDE = {".git", ".local", ".tools", ".deps", ".cache", ".vs", "build", "out", "dist",
-           "games", "reports", "reviews", "acceptance.md", "feedback", "userdata",
-           ".ifscape.local.json", ".ifscape.local.json.lock", ".ifscape-engine.json", ".ifscape-sessions"}
+EXCLUDE = {
+    "examples",
+    ".git",
+    ".local",
+    ".tools",
+    ".deps",
+    ".cache",
+    ".vs",
+    "build",
+    "out",
+    "dist",
+    "games",
+    "reports",
+    "reviews",
+    "acceptance.md",
+    "feedback",
+    "userdata",
+    ".ifscape.local.json",
+    ".ifscape.local.json.lock",
+    ".ifscape-engine.json",
+    ".ifscape-sessions",
+}
 
 
 def git(*args):
-    return subprocess.check_output(["git", *map(str, args)], cwd=ROOT).decode("utf-8").strip()
-
-
-def check_revision(built, revision):
-    if built == revision:
-        return
-    git("merge-base", "--is-ancestor", built, revision)
-    for path in git("diff", "--name-only", "-z", built, revision).split("\0"):
-        if path:
-            require(path.endswith(".md") and ("/" not in path or path.startswith("docs/")),
-                    f"Source changed since tested revision {built}: {path}")
+    return subprocess.check_output(["git", "--no-optional-locks", *map(str, args)], cwd=ROOT).decode("utf-8").strip()
 
 
 def archive_info(path: Path, digest=None):
@@ -72,10 +80,26 @@ def archive_info(path: Path, digest=None):
 
 def check_source(info):
     paths = {name.removeprefix(PREFIX + "/") for name in info["files"]}
-    require({"ifscape.py", "AGENTS.md", *CMAKE_FILES, "engine/include/ifscape/ifscape.hpp",
-             STUDIO_SOURCE_LAUNCHER, "scripts/Play-Web.cmd",
-             "scripts/devkit.py", "docs/development/devkit.md", "docs/development/release.md"} <= paths,
-            "Incomplete source export")
+    require(
+        {
+            "ifscape.py",
+            "AGENTS.md",
+            *CMAKE_FILES,
+            "engine/include/ifscape/ifscape.hpp",
+            STUDIO_SOURCE_LAUNCHER,
+            "scripts/Play-Web.cmd",
+            "scripts/devkit.py",
+            "docs/development/devkit.md",
+            "docs/development/release.md",
+            "templates/2d/game.json",
+            "templates/3d/game.json",
+            "templates/platformer/game.json",
+            "tests/fixtures/motion/game.json",
+            "tests/e2e/release_batch.py",
+        }
+        <= paths,
+        "Incomplete source export",
+    )
     for name in info["files"]:
         require(name.startswith(PREFIX + "/") and name.split("/")[1].casefold() not in EXCLUDE
                 and not personal(name), f"Unexpected source entry: {name}")
@@ -141,65 +165,48 @@ def studio_component(folder, source_info, revision, *, create):
     return {path.name: info["sha256"], manifest.name: sha256(manifest)}
 
 
-def player_checksums(dest, hashes, reports, *, studio=False):
-    checksums, players = {}, {}
-    ordinary = read_object(reports / ("players.json" if studio else "legacy.json"))["packages"]
-    for stem, digest in hashes.items():
+def player_checksums(dest, players):
+    checksums = {}
+    for stem, tested in players.items():
         manifest, path = dest / (stem + ".manifest.json"), dest / (stem + ".zip")
-        require(manifest.is_file() and not is_link(manifest), f"Missing or linked manifest: {manifest}")
+        require(
+            manifest.is_file() and not is_link(manifest) and sha256(manifest) == tested["manifestSha256"],
+            f"Missing or changed manifest: {stem}",
+        )
         data = read_object(manifest)
-        info = archive_info(path, digest)
-        require(all(data[k] == v for k, v in info.items()), f"Manifest differs from archive: {stem}")
-        if studio and stem in ordinary:
-            tested = ordinary[stem]
-            profile = "dev" if "-dev-" in stem else "release"
-            expected = data["project"] + ("-dev-" if profile == "dev" else "-") + data["platform"]
-            require(data["version"] == VERSION and expected == stem and tested["profile"] == data["profile"] == profile
-                    and data["identity"] == tested["identity"] and data["sha256"] == tested["sha256"],
-                    "Unexpected player identity or profile: " + stem)
-        if stem in PLAYERS | EXTERNAL:
-            require(stem == f"{data['project']}-{data['platform']}", f"Player identity mismatch: {stem}")
-        if stem.startswith(("skyway-", "tidal-")):
-            game, host = data["project"], data["platform"]
-            require(stem in {f"{game}-{host}", f"{game}-dev-{host}"}, f"Example identity mismatch: {stem}")
-            if not studio and stem == f"{game}-{host}":
-                trial = read_object(reports / "alpha/examples/examples.json")["games"][game][host]
-                required = {game + ".exe"} if host == "windows" else {"game.js", "game.wasm"}
-                require(trial["code"].keys() == required and all(
-                    info["files"][k]["sha256"] == h for k, h in trial["code"].items()),
-                    f"Reload test used different program bytes: {stem}")
-        if stem in (PREFIX + "-Windows", PREFIX + "-Web"):
-            require(data["project"] == "ifscape" and stem == PREFIX + "-" + data["platform"].capitalize(),
-                    f"Showcase identity mismatch: {stem}")
-        if (dest / stem).exists():
-            require(inventory(dest / stem) == info["files"], f"Local player changed: {stem}")
-        manifest_digest = sha256(manifest)
-        if stem in ordinary:
-            require(manifest_digest == ordinary[stem]["manifestSha256"], f"Manifest changed since testing: {stem}")
-        checksums.update({path.name: digest, manifest.name: manifest_digest})
-        players[stem] = info["files"]
-    for host in ("windows", "web"):
-        bundle = players[f"{PREFIX}-{host.capitalize()}"]
-        for game in ("tide", "vale"):
-            included = {name[len(game)+1:]: record for name, record in bundle.items() if name.startswith(game + "/")}
-            require(included == players[game + "-" + host], f"Showcase changed {game}-{host}")
-    launcher = players[PREFIX + "-Windows"]["Ifscape.exe"]
-    built = read_object(reports / "build.json")["launcher"]
-    require(all(built[k] == v for k, v in launcher.items()), "Launcher changed")
+        info = archive_info(path, tested["sha256"])
+        require(
+            data["version"] == VERSION
+            and all(data[k] == v for k, v in info.items())
+            and all(data[k] == tested[k] for k in ("project", "platform", "identity", "profile", "bytes")),
+            f"Manifest differs from the tested player: {stem}",
+        )
+        folder = dest / stem
+        if folder.exists() or folder.is_symlink():
+            require(not is_link(folder) and inventory(folder) == info["files"], f"Local player changed: {stem}")
+        checksums.update({path.name: info["sha256"], manifest.name: tested["manifestSha256"]})
     return checksums
 
 
 def check_kit(path, tested):
-    # Read the locked SDK + wheel hashes from the exported toolchain, never from the cache itself.
-    from scripts.devkit import inputs
+    from scripts.devkit import inputs, verify
     from toolchain.build.toolchain import SDK_VERSION
-    info = archive_info(path, tested["sha256"])
-    locked = inputs()
-    require(info["sha256"] == tested["sha256"] and info["bytes"] == tested["bytes"]
-            and tested["verified"] == len(locked)
-            and all(info["files"][k]["sha256"] == v for k, v in locked.items()), "Offline cache mismatch")
-    return {"sha256": info["sha256"], "bytes": info["bytes"], "emscripten": SDK_VERSION,
-            "python": "cp314-win_amd64", "inputs": locked}
+
+    require(
+        path.is_file()
+        and not is_link(path)
+        and path.stat().st_size == tested["bytes"]
+        and sha256(path) == tested["sha256"]
+        and verify(path) == tested["verified"],
+        "Offline cache mismatch",
+    )
+    return {
+        "sha256": tested["sha256"],
+        "bytes": tested["bytes"],
+        "emscripten": SDK_VERSION,
+        "python": "cp314-win_amd64",
+        "inputs": inputs(),
+    }
 
 
 def review_archive(work, reports, record):
@@ -243,43 +250,46 @@ def install(work, dest):
         require(sha256(target) == staged[target.name], f"Copy failed: {target}")
 
 
-def export(args, work, dest, *, studio=True):
+def record_for(reports, files, dest, revision, source, component, kit_path):
+    sources = {k.removeprefix(PREFIX + "/"): v for k, v in source["files"].items()}
+    players, offline, images = packages(reports, files, revision, sources, source["sha256"], component)
+    tested = player_checksums(dest, players)
+    kit = check_kit(kit_path, offline)
+    return {
+        "version": VERSION,
+        "revision": revision,
+        "devkit": kit,
+        "sourceSha256": source["sha256"],
+        "studio": component,
+        "packages": tested,
+        "images": images,
+        "files": files,
+    }
+
+
+def export(args, work, dest):
     revision = git("rev-parse", "--verify", "--end-of-options", args.ref + "^{commit}")
     require(revision == git("rev-parse", "HEAD") and not git("status", "--porcelain", "--untracked-files=normal"),
             "Check out the clean committed source to export. Local reports stay outside Git.")
+    protect_generated(dest)
     source = source_archive(work, revision)
-    if studio:
-        component = studio_component(work, source, revision, create=True)
+    component = studio_component(work, source, revision, create=True)
     if not args.source_only:
-        reports = (args.reports or location("reports") / ("v" + VERSION)).resolve()
+        reports = args.reports.resolve()
         require(not reports.is_relative_to(dest) and not dest.is_relative_to(reports), "Overlapping reports and ZIPs")
         files = report_files(reports)
-        built, players, offline = packages(reports, source["sha256"], args.extra)
-        check_revision(built, revision)
-        images = check_media(reports, files)
-        check_links(reports, files, compare_page=True)
-        if studio:
-            from scripts.studio_evidence import verify_batch
-            players = verify_batch(reports, players, built, component[STUDIO + ".zip"])
-        tested = player_checksums(dest, players, reports, studio=studio)
-        path = args.kit.resolve()
-        kit = check_kit(path, offline)
-        kit["file"] = path.relative_to(ROOT).as_posix() if path.is_relative_to(ROOT) else path.name
-        record = {"version": VERSION, "revision": revision, "testedRevision": built, "devkit": kit,
-                  "sourceSha256": source["sha256"], "packages": tested, "images": images, "files": files}
-        if studio:
-            record["studio"] = component
+        record = record_for(reports, files, dest, revision, source, component, args.kit)
         review_archive(work, reports, record)
-        hashes = {**tested, **{p.name: sha256(p) for p in work.iterdir()}}
+        hashes = {**record["packages"], **{p.name: sha256(p) for p in work.iterdir()}}
         (work / "SHA256SUMS.txt").write_bytes(sums(hashes))
-        print(f"Verified {len(players)} player ZIPs, {len(files)} report files and {images} original PNGs.")
+        print(f"Verified {len(files)} report files and {record['images']} original PNGs.")
     dest.mkdir(parents=True, exist_ok=True)
     install(work, dest)
     print("Exported", revision, "to", dest)
 
 
-def verify(args, work, dest, *, studio=True):
-    """Recheck a relocated delivery from ZIPs and the shared cache. No checkout or build is needed."""
+def verify(args, work, dest):
+    """Recheck a relocated delivery with its current kit. No Git or original reports needed."""
     hashes = {}
     for name in (SOURCE, REVIEW):
         manifest, path = dest / (name + ".manifest.json"), dest / (name + ".zip")
@@ -294,7 +304,12 @@ def verify(args, work, dest, *, studio=True):
             source = actual
             revision = info["revision"]
             with zipfile.ZipFile(path) as archive:
-                require(archive.comment == revision.encode("ascii"), "Source commit mismatch")
+                require(
+                    len(revision) == 40
+                    and all(c in "0123456789abcdef" for c in revision)
+                    and archive.comment == revision.encode("ascii"),
+                    "Source commit mismatch",
+                )
         else:
             require(info["revision"] == revision and all(k.startswith(REVIEW + "/") for k in actual["files"]),
                     "Wrong review folder or revision")
@@ -305,46 +320,43 @@ def verify(args, work, dest, *, studio=True):
     files = inventory(reports)
     del files["EVIDENCE.json"]
     check_text_locations(reports, files)
-    require(record["version"] == VERSION and record["revision"] == revision and record["files"] == files
-            and record["sourceSha256"] == hashes[SOURCE + ".zip"], "Mismatch in extracted EVIDENCE.json")
+    require(record["files"] == files, "Mismatch in extracted EVIDENCE.json")
     if args.reports:
         require(report_files(args.reports) == files, "Local reports and extracted review differ")
-    built, players, offline = packages(reports, record["sourceSha256"], args.extra)
-    require(built == record["testedRevision"] and check_media(reports, files) == record["images"],
-            "Test revision or media count changed")
-    check_links(reports, files)
-    if studio:
-        from scripts.studio_evidence import verify_batch
-        component = studio_component(dest, source, revision, create=False)
-        require(record["studio"] == component, "Studio changed after the offline test")
-        hashes.update(component)
-        players = verify_batch(reports, players, built, component[STUDIO + ".zip"])
-    tested = player_checksums(dest, players, reports, studio=studio)
-    require(record["packages"] == tested and sums({**tested, **hashes}) == (dest / "SHA256SUMS.txt").read_bytes(),
-            "Package list or SHA256SUMS.txt changed")
-    kit = check_kit(args.kit.resolve(), offline)
-    require(record["devkit"] == info["devkit"] and all(record["devkit"][k] == v for k, v in kit.items()),
-            "Different offline cache")
+    component = studio_component(dest, source, revision, create=False)
+    expected = record_for(reports, files, dest, revision, source, component, args.kit)
+    require(record == expected and info["devkit"] == record["devkit"], "Review differs from verified delivery")
+    checksum = dest / "SHA256SUMS.txt"
+    hashes.update(component)
+    hashes.update(record["packages"])
+    require(
+        checksum.is_file() and not is_link(checksum) and sums(hashes) == checksum.read_bytes(),
+        "Package list or SHA256SUMS.txt changed",
+    )
+    require(
+        {p.name for p in dest.iterdir() if p.name.lower().endswith((".zip", ".manifest.json")) and p != args.kit}
+        == hashes.keys(),
+        "Unexpected or missing delivery archives",
+    )
     print("Verified", revision, "from", dest, "with", len(files), "offline files.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--ref", default="HEAD", help="checked out source revision")
-    parser.add_argument("--dest", type=Path, default=location("dist") / ("v" + VERSION))
-    parser.add_argument("--reports", type=Path, help="local development reports, default .local/reports/v<version>")
-    parser.add_argument("--extra", action="append", help="expected development archive stem, repeatable")
+    parser.add_argument("--dest", type=Path, required=True, help="staging or relocated delivery directory")
+    parser.add_argument("--reports", type=Path, help="batch reports (optional for --verify-only)")
+    parser.add_argument("--kit", type=Path, help="current checked DevKit ZIP")
     mode = parser.add_mutually_exclusive_group()
-    mode.add_argument("--source-only", action="store_true", help="first export the ZIP used by tests/e2e/offline.py")
+    mode.add_argument("--source-only", action="store_true", help="export a matching Source and Studio pair")
     mode.add_argument("--verify-only", action="store_true", help="verify archives without Git or writes to --dest")
-    kit = parser.add_mutually_exclusive_group()
-    kit.add_argument("--kit", type=Path, help="reuse a checked offline cache without copying it")
-    kit.add_argument("--devkit", action="store_true", help="use a versioned cache in --dest")
     args = parser.parse_args()
-    if args.devkit:
-        args.kit = args.dest / (PREFIX + "-DevKit-win64-py314.zip")
     if not args.source_only and not args.kit:
-        parser.error("specify --kit <existing DevKit.zip> or --devkit")
+        parser.error("specify --kit <current DevKit.zip>")
+    if not args.source_only and not args.verify_only and not args.reports:
+        parser.error("specify --reports <completed batch>")
+    if args.kit:
+        args.kit = args.kit.absolute()
     with tempfile.TemporaryDirectory(prefix="export-", dir=scratch_dir()) as temp:
         (verify if args.verify_only else export)(args, Path(temp), args.dest.resolve())
 
@@ -352,5 +364,13 @@ def main():
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, ValueError, Problem, KeyError, zipfile.BadZipFile, subprocess.CalledProcessError) as error:
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        Problem,
+        KeyError,
+        zipfile.BadZipFile,
+        subprocess.CalledProcessError,
+    ) as error:
         raise SystemExit(f"Export failed: {error}") from error

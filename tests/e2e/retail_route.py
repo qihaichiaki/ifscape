@@ -77,6 +77,12 @@ def expect(items):
     return result
 
 
+def confirm_save(values, expected):
+    for key, value in expected.items():
+        actual = lookup(values, key)
+        require(type(actual) is type(value) and actual == value, f"Expected {key}={value}, got {actual}")
+
+
 def run(args, project, record):
     platform = args.platform
     if platform=="windows":
@@ -91,6 +97,8 @@ def run(args, project, record):
         require(field not in source or source[field]==project.game.get(field), f"Non-default {field}")
     route = keyboard_prefix(source,args.until)
     expected = expect(args.expect)
+    resumed = expect(args.resume_expect)
+    require(not resumed or args.resume_key, "Use --resume-key with --resume-expect")
     stem = f"{project.id}-{platform}"
     manifest = read_object(args.dist / (stem+".manifest.json"))
     require((manifest["project"],manifest["profile"],manifest["platform"],manifest["version"])==
@@ -117,9 +125,7 @@ def run(args, project, record):
                 retail.capture(player,args.reports,"checkpoint")
             first = player.read()
             record["saveKeys"] = sorted(first)
-            for key,value in expected.items():
-                actual = lookup(first,key)
-                require(type(actual)==type(value) and actual==value, f"Expected {key}={value}, got {actual}")
+            confirm_save(first, expected)
             player.close()
             player.start()
             require(first==player.read(),"Freshly saved progress changed on reopen")
@@ -132,6 +138,9 @@ def run(args, project, record):
                 if platform=="web":
                     retail.capture(player,args.reports,"after-key")
                 record["resumeKey"] = args.resume_key
+                if resumed:
+                    confirm_save(player.read(), resumed)
+                    record["resumed"] = resumed
 
 
 def main():
@@ -144,6 +153,7 @@ def main():
     parser.add_argument("--until",type=int,required=True,help="duration in sixtieths of a second")
     parser.add_argument("--expect",action="append",required=True,metavar="/SLOT/FIELD=JSON")
     parser.add_argument("--resume-key",choices=_KEYS)
+    parser.add_argument("--resume-expect", action="append", default=[], metavar="/SLOT/FIELD=JSON")
     args=parser.parse_args()
     project = Project.load(args.project)
     protect_generated(args.reports)

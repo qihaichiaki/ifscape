@@ -292,7 +292,8 @@ def main():
     with tempfile.TemporaryDirectory(prefix="vale-", dir=scratch_dir()) as temp:
         work = Path(temp)
         if args.mode == "timing":
-            from scripts.studio_evidence import check_vale_timing
+            from tests.e2e.vale_evidence import check_vale_timing
+
             meta = read_object(args.hosts/"vale-windows.manifest.json")
             require(meta["project"] == "vale" and meta["platform"] == "windows"
                     and meta["version"] == VERSION and meta["profile"] == "test",

@@ -8,7 +8,7 @@ from unittest.mock import patch
 
 from toolchain.paths import TOOLS
 from toolchain.projects.project import scratch_dir
-from scripts.studio_evidence import check_vale, check_vale_timing
+from tests.e2e.vale_evidence import check_vale, check_vale_timing
 
 with patch.object(sys, "path", [str(TOOLS / "python"), *sys.path]):
     import numpy as np
