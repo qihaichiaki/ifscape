@@ -25,10 +25,11 @@ def prepare(source, work, name):
     return project
 
 
-def build_web(project, work, reuse=False):
+def build_web(project, work, reuse=False, *, jobs=10):
     folder = work / "build" / project.workspace / "web-dev"
-    cli("build", project.path, "-p", "web", "--dev", "--build-dir", folder,
-        *(["--no-build"] if reuse else ["-j", 10]))
+    cli(
+        "build", project.path, "-p", "web", "--dev", "--build-dir", folder, *(["--no-build"] if reuse else ["-j", jobs])
+    )
     return folder
 
 

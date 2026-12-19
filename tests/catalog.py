@@ -62,8 +62,10 @@ REPLAYS = {
 
 # Source archives can be used before installing the independent Studio component.
 STUDIO = (ROOT / "apps/studio").is_dir()
+STUDIO_SCENES = ("staging", "materials", "atelier", "rooms", "illumination")
 STUDIO_CHECKS = {
     "studio",
+    *STUDIO_SCENES,
     "locations",
     "navigation",
     "shortcuts",
@@ -135,6 +137,9 @@ def all_checks(work, reports, jobs, base):
     ):
         args = ("--project", f"templates/{game}", "--build-dir", work / game, "--reports", reports / name, *parallel)
         yield Check(name, f"apps/studio/tests/{script}.py", "web", args)
+    for name in STUDIO_SCENES:
+        args = ("--work", work / name, "--reports", reports / name, *parallel)
+        yield Check(name, f"apps/studio/tests/{name}.py", "web", args)
     yield Check(
         "templates",
         "tests/cli/integration.py",
@@ -271,6 +276,17 @@ AREAS = {
     "apps/studio/frontend/ui.js": "cli.replay_preview audio_changes locations",
     "apps/studio/frontend/shortcut": "shortcuts navigation",
     "apps/studio/frontend/panels.js": "locations",
+    "apps/studio/frontend/lighting.js": "illumination staging",
+    "apps/studio/frontend/mirror.js": "illumination",
+    "apps/studio/frontend/trial.js": "staging illumination materials",
+    "apps/studio/frontend/material": "materials",
+    "apps/studio/frontend/scene": "staging rooms",
+    "apps/studio/frontend/catalog.js": "atelier illumination",
+    "apps/studio/frontend/placement.js": "atelier",
+    "apps/studio/scenes.py": "rooms",
+    "apps/studio/lighting.py": "illumination",
+    "apps/studio/composition.py": "atelier",
+    "engine/src/playtest/observe.cpp": "staging materials atelier illumination",
     "apps/studio/frontend/docks.js": "navigation locations audio_changes",
     "apps/studio/tests/browser.py": "navigation locations audio_changes shortcuts regions preview",
     "toolchain/projects/": "cli.projects cli.scripts cli.workspace cli.locations templates",

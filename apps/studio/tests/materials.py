@@ -357,11 +357,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--reports", type=Path, required=True)
+    parser.add_argument("--jobs", type=int, default=4)
     args = parser.parse_args()
     args.work.mkdir(parents=True)
     args.reports.mkdir(parents=True)
     game = fixture(args.work)
-    build = build_web(game, args.work)
+    build = build_web(game, args.work, jobs=args.jobs)
     home = args.work / "home"
     home.mkdir()
     with server(game.path, home, build_dir=build, use_build=True) as run, browser() as web:
