@@ -170,6 +170,9 @@ def main():
     # the first centered frame, and the capture at 60 is the second.
     require(stage[60]["temporal"]["samples"] == 2, stage[60])
     require(not stage[52]["temporal"]["enabled"] and stage[53]["temporal"]["samples"] == 1, stage[53])
+    if args.renderer == "d3d12":
+        inactive = stage[52]["temporal"]
+        require(not inactive["upscaling"] and inactive["inputSize"] == inactive["outputSize"] == [448, 288], inactive)
     require(full["captures"][-1]["sha256"] == full["captures"][-2]["sha256"], "repeat modified history")
     mixed_steps = [dict(op="key", key="M", down=True), *steps]
     for f in range(61, 69):

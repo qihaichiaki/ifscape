@@ -59,6 +59,7 @@ bool Temporal::begin(const Context& c, Scene& scene, Viewport rect, Viewport dis
     requested_ = env.temporalAA || scaled_;
     active_ = (requested_ && continuous) || scaled_;
     if (!active_) {
+        rect_ = rect;
         age_ = 0;
         if (buffers_) {
             d_.retire(std::move(buffers_));
@@ -163,14 +164,16 @@ size_t Temporal::bytes() const {
            size_t(buffers_->history[0].width) * buffers_->history[0].height * 20;
 }
 Json Temporal::stats() const {
-    Json info = {{"supported", true}, {"requested", requested_}, {"enabled", active_}};
+    Json info = {{"supported", true},
+                 {"requested", requested_},
+                 {"enabled", active_},
+                 {"upscaling", scaled_},
+                 {"inputSize", {rect_.width, rect_.height}},
+                 {"outputSize",
+                  {scaled_ ? buffers_->history[0].width : rect_.width,
+                   scaled_ ? buffers_->history[0].height : rect_.height}}};
     if (active_) {
         info.update({{"samples", age_},
-                     {"upscaling", scaled_},
-                     {"inputSize", {rect_.width, rect_.height}},
-                     {"outputSize",
-                      {scaled_ ? buffers_->history[0].width : rect_.width,
-                       scaled_ ? buffers_->history[0].height : rect_.height}},
                      {"coverage", coverage_},
                      {"jitter", {jitter_.x, jitter_.y}},
                      {"tracked", tracked_},
