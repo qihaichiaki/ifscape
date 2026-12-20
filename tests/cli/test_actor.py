@@ -25,13 +25,15 @@ def read(path):
     return json.loads(path.read_bytes())
 
 
-def split_pivots(doc):
+def split_pivots(doc, *, toes=True):
     """Preserve world poses and skin while giving each bend its own translation parent."""
     nodes = doc["nodes"]
     names = {n.get("name"): i for i, n in enumerate(nodes)}
     for side in ("l", "r"):
         for limb in (("thigh", "calf", "foot", "ball"), ("upperarm", "lowerarm", "hand")):
             for root, joint in zip(limb, limb[1:]):
+                if joint == "ball" and not toes:
+                    continue
                 parent = names[f"{root}_{side}"]
                 i = names[f"{joint}_{side}"]
                 helper = len(nodes)

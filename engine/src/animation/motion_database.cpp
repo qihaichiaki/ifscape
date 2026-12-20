@@ -254,12 +254,29 @@ MotionDatabase::MotionDatabase(const Rig& rig, const std::string& file, const Js
             const auto path = std::string("/feet/") + key;
             auto& leg = binding->legs[side];
             expect(config.contains(key), path, "missing ankle name");
-            leg.ankle = label(config.at(key), path);
             leg.point = nodes[side].get<std::string>();
-            const auto ankle = bind(leg.ankle, path);
-            const auto knee = rig.nodes[ankle].parent;
-            expect(rig.nodes[joints[side]].parent == int(ankle) && knee >= 0 && rig.nodes[knee].parent >= 0, path,
-                   "expected direct hip, knee, ankle and contact hierarchy");
+            const auto& mapping = config.at(key);
+            if (mapping.is_object()) {
+                fields(mapping, path, {"hip", "knee", "ankle"});
+                const auto pivot = [&](const char* field, std::string& name) {
+                    const auto at = path + "/" + field;
+                    expect(mapping.contains(field), at, "missing leg joint");
+                    name = label(mapping.at(field), at);
+                    return bind(name, at);
+                };
+                const auto hip = pivot("hip", leg.hip);
+                const auto knee = pivot("knee", leg.knee);
+                const auto ankle = pivot("ankle", leg.ankle);
+                const auto& tree = rig.hierarchy;
+                expect(tree.ancestor(hip, knee) && tree.ancestor(knee, ankle) && tree.ancestor(ankle, joints[side]),
+                       path, "expected hip -> knee -> ankle -> contact on one limb");
+            } else {
+                leg.ankle = label(mapping, path);
+                const auto ankle = bind(leg.ankle, path);
+                const auto knee = rig.nodes[ankle].parent;
+                expect(rig.nodes[joints[side]].parent == int(ankle) && knee >= 0 && rig.nodes[knee].parent >= 0, path,
+                       "expected a direct leg, or provide hip, knee, ankle for a chain with helpers");
+            }
             // A planted reference is more robust than the absolute minimum:
             // the authored sprint itself can briefly dip below the floor.
             heights.clear();

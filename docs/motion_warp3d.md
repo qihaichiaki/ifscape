@@ -19,7 +19,7 @@ python ifscape.py asset root-motion templates/locomotion/assets/models/actor.glb
   "node": "hand_r", "offset": [0,0,0],
   "maxDistance": 0.35, "maxTurn": 30,
   "support": {
-    "ankle": "foot_l", "ball": [0,0.181,0.013],
+    "hip": "thigh_l", "knee": "calf_l", "ankle": "foot_l", "ball": [0,0.181,0.013],
     "until": 0.46, "maxDrop": 0.02
   }
 }
@@ -143,7 +143,7 @@ end
 
 ## 保留支撑脚的活动余量
 
-斩击时往前多伸一段距离，手能到达，后脚可能被抬离地面。可选的 `support` 会从 `start` 开始，按脚踝及其两级祖先测量腿长。用 `ball` 给出脚踝局部的支撑点，省略时用脚踝本身。假设这只脚踩在平地上，支撑到 `until`（默认 `end`）。`maxDrop` 指允许额外下沉多少模型单位，默认 0。
+斩击时往前多伸一段距离，手能到达，后脚可能被抬离地面。可选的 `support` 会从 `start` 开始，按 `hip`、`knee` 和 `ankle` 的真实转轴测量腿长，允许经过辅助节点。若这三者直接相连，可省略前两项。用 `ball` 给出脚踝局部的支撑点，省略时用脚踝本身。假设这只脚踩在平地上，支撑到 `until`（默认 `end`）。`maxDrop` 指允许额外下沉多少模型单位，默认 0。
 
 加载时按每秒约 60 次、最多 120 个区间取样，并检查支撑期内的接触相位。运行时若腿长不足，就缩减平移和转角修正。返回的 `supportScale` 是可采用的修正比例。这个估算不会主动修改双脚或骨盆，实际锁定可搭配[足底求解](footing3d.md)。贴地配置、运动方向、角色比例变化后需要重新校准。当前支持一条支撑腿，无法保证连续时间的避碰、双腿同时可达或对抗动作层的额外偏移。
 

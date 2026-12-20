@@ -90,7 +90,7 @@ class Track:
             yaw[end] += turn
         return position, yaw
 
-    def features(self, body, nodes, horizons):
+    def features(self, body, nodes, horizons, legs=()):
         name = self.name
         require(
             (self.count + 1) * len(body.order) <= 1_000_000, self.path, f"{name}: trim this clip or lower sampleRate."
@@ -99,6 +99,19 @@ class Track:
         step = self.duration / self.count
         local = body.rig.sample(name, times, transform_nodes=set(body.order))
         pose = body.fk(local, len(times))
+        for path, hip, knee, ankle in legs:
+            for a, b in ((hip, knee), (knee, ankle)):
+                distance = np.linalg.norm(pose[a].p - pose[b].p, axis=1)
+                bad = np.flatnonzero(distance <= 1e-6)
+                if len(bad):
+                    raise Problem(
+                        "motion_index",
+                        f"{name} at {times[bad[0]]:.4f}s: zero-length segment {body.rig.label(a)} → {body.rig.label(b)}. "
+                        "Choose hip, knee and ankle around helper nodes.",
+                        path=path,
+                        clip=name,
+                        time=float(times[bad[0]]),
+                    )
         positions = np.stack([pose[i].p for i in nodes], axis=1)
         seam = np.linalg.norm(positions[-1] - positions[0], axis=1).max()
         require(
@@ -187,15 +200,28 @@ def bake(rig, config):
             return i
 
         nodes = [bind(name, "/" + key) for name, key in zip(config["nodes"], ("left", "right", "hips"))]
+        legs = []
         if "feet" in config:
             for side, contact in zip(("left", "right"), nodes):
-                key = config["feet"][side]
-                ankle = bind(key, "/feet/" + side)
-                require(
-                    rig.parents.get(contact) == ankle and rig.parents.get(ankle) in rig.parents,
-                    "/feet/" + side,
-                    f"Expected hip → knee → {key} → {rig.label(contact)} with direct parent joints.",
-                )
+                leg = config["feet"][side]
+                path = "/feet/" + side
+                if isinstance(leg, dict):
+                    hip, knee, ankle = [bind(leg[field], path + "/" + field) for field in ("hip", "knee", "ankle")]
+                    require(
+                        hip in rig.ancestors(knee) and knee in rig.ancestors(ankle) and ankle in rig.ancestors(contact),
+                        path,
+                        f"Expected hip → knee → ankle → {rig.label(contact)} on one limb.",
+                    )
+                else:
+                    ankle = bind(leg, path)
+                    knee = rig.parents.get(ankle)
+                    require(
+                        rig.parents.get(contact) == ankle and knee in rig.parents,
+                        path,
+                        f"Expected a direct leg ending at {rig.label(contact)}. Choose hip, knee and ankle around helpers.",
+                    )
+                    hip = rig.parents[knee]
+                legs.append((path, hip, knee, ankle))
         body = Body(rig, nodes, None)
         tracks = {
             clip["clip"]: Track(rig, clip, config["sampleRate"], f"/clips/{i}")
@@ -208,7 +234,7 @@ def bake(rig, config):
             track = tracks[clip["clip"]]
             track.next = tracks.get(clip.get("next"))
             try:
-                values, row = track.features(body, nodes, config["horizons"])
+                values, row = track.features(body, nodes, config["horizons"], legs)
             except FloatingPointError as exc:
                 raise Problem(
                     "motion_index", "Check joint transforms and root trajectory values.", clip=track.name

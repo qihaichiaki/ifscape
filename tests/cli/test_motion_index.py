@@ -8,7 +8,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
-from tests.cli.test_root_motion import MODEL
+from tests.cli.test_actor import MODEL, MODEL_NAME, split_pivots, variant
 from toolchain.assets import art
 from toolchain.assets.retarget_io import library
 from toolchain.build.package import sha256
@@ -91,6 +91,9 @@ class MotionIndex(unittest.TestCase):
             ("feet", {"left": "foot_l", "right": "foot_r", "lead": 0.5}),
             ("feet", {"left": "foot_l", "right": "foot_r", "settle": 1}),
             ("feet", {"left": "foot_l", "right": "#9999999999999999999999"}),
+            ("feet", {"left": {"ankle": "foot_l", "hip": "thigh_l"}, "right": "foot_r"}),
+            ("feet", {"left": {"ankle": "foot_l", "hip": "thigh_l", "knee": "calf_r"}, "right": "foot_r"}),
+            ("feet", {"left": {"ankle": "foot_l", "hip": "thigh_l", "knee": "thigh_l"}, "right": "foot_r"}),
             ("sampleRate", 9),
             ("left", "ball_r"),
             ("hips", None),
@@ -310,6 +313,26 @@ class ActorIndex(unittest.TestCase):
         self.assertEqual(tags["nodes"], auto["nodes"])
         self.assertNotIn("feet", tags)
         self.assertEqual(tags["actor"]["warnings"], ["noAnkleCorrection"])
+
+    def test_helper_rig_keeps_sampled_motion_and_identifies_the_ambiguous_short_form(self):
+        source = self.project / MODEL_NAME
+        baseline = self.project / "base.json"
+        self.bake("--out", baseline)
+        variant(MODEL, source, split_pivots)
+        result = self.bake("--out", self.target)
+        self.assertEqual(result["feet"]["left"], {"hip": "thigh_l", "knee": "calf_l", "ankle": "foot_l"})
+        self.assertEqual(read_object(baseline)["clips"], read_object(self.target)["clips"])
+        # With a direct toe child, a name-only recipe would still appear
+        # valid even though the default knee now coincides with the ankle.
+        variant(MODEL, source, lambda doc: split_pivots(doc, toes=False))
+        recipe = result["recipe"]
+        recipe["feet"]["left"] = "foot_l"
+        write_json(self.profile, recipe)
+        with self.assertRaises(Problem) as failure:
+            self.run_asset("motion-index", source, "--profile", self.profile)
+        self.assertEqual(failure.exception.details["path"], "/feet/left")
+        self.assertIn("zero-length", str(failure.exception))
+        self.assertEqual(failure.exception.details["clip"], "Idle_Loop")
 
     def test_actor_steps_unwrap_long_stances_and_flag_custom_gait_events(self):
         actor = read_object(self.project / self.actor)

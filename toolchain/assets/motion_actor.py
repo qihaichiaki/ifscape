@@ -67,7 +67,17 @@ class Actor:
             ankles = [f.get("ankle") for f in feet]
             toes = [f.get("toe", a) for f, a in zip(feet, ankles)]
             require(all(map(valid_name, ankles + toes)), path, "Choose ankles and optional toe joints.")
-            return toes, ankles if all("toe" in f for f in feet) else None
+            if not all("toe" in f for f in feet):
+                return toes, None
+            legs = []
+            for i, foot in enumerate(feet):
+                if "hip" in foot or "knee" in foot:
+                    limb = {field: foot.get(field) for field in ("hip", "knee", "ankle")}
+                    require(all(map(valid_name, limb.values())), f"{path}/{i}", "Choose both hip and knee pivots.")
+                    legs.append(limb)
+                else:
+                    legs.append(foot["ankle"])
+            return toes, legs
         # Characters without measured soles can still match poses using
         # the contact markers produced by asset gait.
         tags = []
@@ -91,7 +101,7 @@ class Actor:
         return tags, None
 
     def recipe(self, rig, extra):
-        feet, ankles = self.contacts()
+        feet, legs = self.contacts()
         nodes = [rig.node(foot, code="motion_index", path="/" + side) for foot, side in zip(feet, ("left", "right"))]
         require(nodes[0] != nodes[1], "/right", "Choose distinct foot joints.")
         # The physics setup is optional. A shared ancestor still identifies
@@ -128,8 +138,8 @@ class Actor:
             clips.append(dict(clip=row["clip"], velocity=[0, speed]))
         clips[1].update(stance=clips[0]["clip"], bidirectional=True)
         recipe = dict(left=feet[0], right=feet[1], hips=rig.label(hips), clips=clips)
-        if ankles:
-            recipe["feet"] = dict(left=ankles[0], right=ankles[1], settle=True)
+        if legs:
+            recipe["feet"] = dict(left=legs[0], right=legs[1], settle=True)
         else:
             self.report["warnings"] = ["noAnkleCorrection"]
         if extra:

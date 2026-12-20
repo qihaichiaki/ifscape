@@ -5,7 +5,7 @@ namespace ifscape::animation {
 struct GraphState;
 struct MotionFeet {
     struct Binding {
-        std::string ankle, point;
+        std::string ankle, point, hip, knee;
         float sole = 0;
     };
     std::array<Binding, 2> legs;
