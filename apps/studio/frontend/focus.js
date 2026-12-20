@@ -87,7 +87,10 @@ export class Optics{
         <p class="hint">使用冻结时刻的挂点位置。重名节点只匹配第一个。</p>
       </details>
       <p class="hint">对焦距离沿视轴测量，0 表示跟随镜头目标。入瞳越大，焦外越模糊。点选时若景深关闭，将从 24 mm 开始。</p>
-      <p class="hint">锁定只辅助当前取景。${t.seq?'序列只保存各键的对焦距离，键间由引擎插值。':'修改景深会勾选写入完整开局镜头，请核对机位。'}</p>`;
+      <p class="hint">锁定只辅助当前取景。${t.seq?'序列只保存各键的对焦距离，键间由引擎插值。':'修改景深会勾选写入完整开局镜头，请核对机位。'}</p>
+      <h3>运动模糊</h3>
+      ${row('shutter','快门角 °',360,360)}
+      <p class="hint">0 关闭，180° 约为每秒 60 帧时曝光半帧。请在 D3D12 连续试玩中检查，单帧取景和硬切首帧不产生拖影。</p>`;
     const id=$('#lensId'),node=$('#lensNode');
     host.oninput=e=>{
       const input=e.target,key=input.dataset.lens||input.dataset.lensSlide;
@@ -224,7 +227,7 @@ export class Optics{
       if(input===active)continue;
       const k=input.dataset.lens||input.dataset.lensSlide;
       input.value=k==='focus'&&input.type==='range'?this.step(c.focus):
-        k==='focus'?+(c.focus||0).toPrecision(7):num(c.aperture||0);
+        k==='focus'?+(c.focus||0).toPrecision(7):num(c[k]||0);
     }
     $('#lensDistance').textContent=(c.focus?'':'目标 ')+num(f)+' m';
     $('#lensPick').setAttribute('aria-pressed',this.picking);

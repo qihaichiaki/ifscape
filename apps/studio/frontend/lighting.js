@@ -212,7 +212,7 @@ export class Lighting extends Trial{
   }
   setCamera(view,source='custom',active=null){
     if((this.writeCamera||this.newLamp)&&source!=='custom')this.useScene=source==='editor';
-    if(this.writeCamera&&source!=='custom')this.baseline={focus:view.focus||0,aperture:view.aperture||0};
+    if(this.writeCamera&&source!=='custom')this.baseline={focus:view.focus||0,aperture:view.aperture||0,shutter:view.shutter||0};
     super.setCamera(this.optics.project(view,source),source,active);
     this.optics.refresh(active);
     this.rig?.cameraChanged();

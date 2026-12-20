@@ -16,10 +16,11 @@ def checked(session, keys):
     # The native decoder also checks both versions before the browser accepts.
     require(isinstance(keys, list) and keys, READ_ONLY, "unsupported_sequence")
     require(len(keys) <= 512 and budget(keys) <= 24000, "序列最多 512 键、24000 个值。", "sequence_limit")
+    have_camera = False
     for key in keys:
         require(
             isinstance(key, dict)
-            and key.keys() <= FIELDS.keys() | {"at", "ease"}
+            and key.keys() <= FIELDS.keys() | {"at", "ease", "cutFrom"}
             and key.keys() & FIELDS.keys()
             and type(key.get("at")) in (float, int)
             and abs(key["at"]) <= 86400,
@@ -28,6 +29,14 @@ def checked(session, keys):
         )
         for k in key.keys() & FIELDS.keys():
             require(isinstance(key[k], dict) and key[k].keys() <= FIELDS[k].keys(), READ_ONLY, "unsupported_sequence")
+        if "cutFrom" in key:
+            require(
+                isinstance(key["cutFrom"], dict) and key["cutFrom"].keys() <= FIELDS["camera3d"].keys(),
+                READ_ONLY,
+                "unsupported_sequence",
+            )
+            require(have_camera and "camera3d" in key, "硬切需要同刻新镜头和更早的镜头键。", "invalid_sequence")
+        have_camera |= "camera3d" in key
         for field, label in (("ibl", "环境图"), ("look", "查色表")):
             path = key.get("environment", {}).get(field, "")
             require(

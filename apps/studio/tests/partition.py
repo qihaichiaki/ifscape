@@ -80,6 +80,11 @@ def check_lighting_view(page, run, prior):
     require(np.array_equal(pixels(picture["png"]), pixels(clear["png"])), "Wrong observer composition")
     only = run.op("sequence.sample", dict(sequence, previewCells=False, clearFog=False))["result"]
     require(np.array_equal(pixels(only["png"]), pixels(local["png"])), "Player-only preview ignored")
+    focus = dict(keys=sequence["keys"], point=[640, 360])
+    remote = run.op("focus", focus)["result"]
+    require(remote["id"] == "远/arch/lamp" and remote["focus"] > 0, remote)
+    missing = run.op("focus", dict(focus, previewCells=False), code=1)
+    require(missing["error"]["code"] == "missing_surface", "A dormant surface remained visible")
     press(page, "sequence")
     page.wait_for_selector("#seqTracks")
     require(np.array_equal(ready(), pixels(clear["png"])), "Remote sequence opened without its cell")

@@ -95,7 +95,10 @@ export class SequencePane{
   }
   update(){
     const t=this.t,{seq,section}=t,active=seq.active;
-    $('#seqMarker').textContent=active?Object.keys(tracks).filter(k=>active[k]).map(k=>tracks[k]).join(' · '):
+    const cut=!!active?.cutFrom;
+    $('#lightSplit').title=cut?'在同一时刻对比前镜与后镜':'对比序列首帧与当前画面';
+    const name=k=>cut&&k==='camera3d'?(seq.before?'前镜终点':'后镜起点'):tracks[k];
+    $('#seqMarker').textContent=active?Object.keys(tracks).filter(k=>active[k]).map(name).join(' · '):
       '调整即记键';
     $('#seqCount').textContent=seq.keys.length+' 个时刻';
     const at=$('#seqKeyAt');
@@ -103,8 +106,19 @@ export class SequencePane{
     at.disabled=$('#seqEase').disabled=!active;
     $('#seqEase').value=active?.ease||'smooth';
     const remove=$('#seqRemove');
-    remove.title='移除 '+tracks[section]+' 键，同一时刻的其他轨道不变';
+    remove.title=cut&&section==='camera3d'?'移除这个切点的前后镜头，保留同刻其他轨道':'移除 '+tracks[section]+' 键，同一时刻的其他轨道不变';
     remove.disabled=!active?.[section]||seq.keys.length===1&&Object.keys(tracks).filter(k=>active[k]).length===1;
+    const split=$('#seqCut');
+    if(split){
+      const earlier=seq.keys.some(k=>k.at<seq.at&&k.camera3d);
+      $('#seqShots').hidden=!cut;
+      $('#seqTemplates').hidden=cut;
+      split.disabled=!earlier||t.readBack;
+      split.title=earlier?'用当前取景结束前镜。再拖动画面或选书签作为新机位。':'先移到首个镜头键之后';
+      $('#seqBefore').setAttribute('aria-pressed',seq.before);
+      $('#seqAfter').setAttribute('aria-pressed',!seq.before);
+      $('#seqJoin').textContent=seq.before?'只留前镜':'只留后镜';
+    }
     this.name.title=this.destination;
     this.title();
   }
@@ -117,9 +131,15 @@ export class SequencePane{
     const paths=t.s.assets.filter(f=>f.type==='json'&&f.path.startsWith('assets/')&&!f.path.startsWith(prefix));
     t.panel.innerHTML=`<h3>运镜轨迹 <span>俯视 · 单击定位</span></h3>
       <canvas id="seqPlot" title="横向 X，纵向 Z。圆点为引擎采样，白色标记为当前视线。"></canvas>
-      <div class="seq-line seq-template">
+      <div class="seq-line seq-template" id="seqTemplates">
         <button id="seqStill" title="将镜头轨换成当前取景">固定镜头</button>
         <button id="seqPush" title="从当前取景缓慢推近">轻推镜头</button>
+        <button id="seqCut">＋ 硬切</button>
+      </div>
+      <div class="seq-line seq-template" id="seqShots" hidden>
+        <button id="seqBefore" title="检查与调整切换前的终点">前镜终点</button>
+        <button id="seqAfter" title="切换到此刻实际播放的新镜头">后镜起点</button>
+        <button id="seqJoin" title="移除硬切，保留当前机位作为普通镜头键"></button>
       </div>
       <h3>机位与朝向 <span>世界坐标</span>
         <button id="seqAim" aria-pressed="false" title="点选画面中的物体表面，设为注视目标。Ctrl + 单击也可直接取点。">取目标</button></h3>
@@ -144,6 +164,10 @@ export class SequencePane{
       </details>
       <p class="hint">直接拖动画面即可记键。左右键单步，按住 Shift 跳到相邻键。拖动菱形可移动整个组合键。</p>`;
     t.optics.mount($('#seqOptics'));
+    $('#seqCut').onclick=()=>t.edit(()=>t.seq.cut(t.camera),'前镜终点已固定 · 拖动画面或从左上角选书签，设置后镜起点');
+    $('#seqBefore').onclick=()=>t.side(true);
+    $('#seqAfter').onclick=()=>t.side(false);
+    $('#seqJoin').onclick=()=>t.edit(()=>t.seq.join(),'已保留当前机位，前后镜头重新插值');
     for(const [id,push] of [['seqStill',false],['seqPush',true]]){
       $('#'+id).onclick=()=>t.edit(()=>{
         const keys=startKeys(t.camera,push),{begin,end}=t.seq;
@@ -192,6 +216,7 @@ export class SequencePane{
         args.path=data.path;
       }else{
         const keys=seq.keys.filter(k=>k.camera3d);
+        if(keys.some(k=>k.cutFrom))throw Error('硬切的机位不能连成一条路径。请先合并切点，或选择外部路径。');
         if(keys.length<2||keys.length>128)throw Error('请选择 2 到 128 个不同的机位。');
         const points=[];
         for(let i=0;i<keys.length;i+=64){

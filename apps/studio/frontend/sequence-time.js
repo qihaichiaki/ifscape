@@ -64,7 +64,7 @@ export class SequenceTime{
       if(!this.drag){
         const hit=this.hit(e);
         this.canvas.style.cursor=hit.key?'ew-resize':'crosshair';
-        this.canvas.title=hit.key?'拖动整个组合键 · '+num(hit.key.at)+' s':num(hit.at)+' s';
+        this.canvas.title=hit.key?(hit.key.cutFrom?'硬切 · ':'')+'拖动整个组合键 · '+num(hit.key.at)+' s':num(hit.at)+' s';
         return;
       }
       if(!this.drag.key){t.seek(this.hit(e).at);return;}
@@ -173,6 +173,14 @@ export class SequenceTime{
       const y=19+(i+.5)*height;
       for(const k of seq.keys)if(k[id]){
         const active=coincides(seq.at,k.at);
+        if(id==='camera3d'&&k.cutFrom){
+          for(const d of [-1,1]){
+            ctx.fillStyle=active&&seq.before===(d<0)?'#fff':'#f8be73';
+            const at=x(k.at)+2*d;
+            ctx.beginPath();ctx.moveTo(at+d*5,y-6);ctx.lineTo(at,y);ctx.lineTo(at+d*5,y+6);ctx.fill();
+          }
+          continue;
+        }
         ctx.save();ctx.translate(x(k.at),y);ctx.rotate(Math.PI/4);
         ctx.fillStyle=active?'#fff':colors[id];ctx.strokeStyle=active?colors[id]:'#12181d';
         ctx.lineWidth=active?2:1;ctx.fillRect(-4,-4,8,8);ctx.strokeRect(-4,-4,8,8);ctx.restore();

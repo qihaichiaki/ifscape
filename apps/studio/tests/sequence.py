@@ -108,6 +108,38 @@ def sample(run, **args):
     return run.op("sequence.sample", args)["result"]
 
 
+def verify_cuts(run):
+    keys = [
+        dict(
+            at=0, ease="spline", camera3d=dict(eye=[0, 0, 6], target=[0, 0, 0], fov=40), environment=dict(intensity=1)
+        ),
+        dict(
+            at=1,
+            ease="spline",
+            cutFrom=dict(eye=[0, 0, 4], fov=50, shutter=180),
+            camera3d=dict(eye=[0, 0, 8], fov=75, shutter=240),
+            environment=dict(intensity=5),
+        ),
+        dict(at=2, camera3d=dict(eye=[0, 0, 10], fov=85), environment=dict(intensity=9)),
+    ]
+    before = sample(run, keys=keys, at=1, side="before", image=True)
+    after = sample(run, keys=keys, at=1, times=[1.5, 1, 0.5, 1 - 2**-24, 1 + 2**-23], image=True)
+    rows = after["samples"]
+    require(before["camera3d"] == rows[1]["cutFrom"] == after["cutFrom"], "Outgoing endpoint differs")
+    require(before["camera3d"]["shutter"] == 180 and after["camera3d"]["shutter"] == 240, "Lost shutter angle")
+    require(before["png"] != after["png"] and before["environment"] == after["environment"], "Cut changed lighting")
+    require([r["environment"]["intensity"] for r in rows[:3]] == [7, 5, 3], "Light faded with camera")
+    require([r["camera3d"]["fov"] for r in rows] == [80, 75, 45, 50, 75], "Spline leaked across cut")
+    require(["cutFrom" in r for r in rows] == [False, True, False, False, False], "Cut is not exact")
+    lens = run.op("focus", dict(at=1, keys=keys, side="before", world=[0, 0, 0]))["result"]
+    require(lens["focus"] == lens["track"][1]["cutFrom"]["focus"] == 4 and lens["track"][1]["focus"] == 8, lens)
+    reject(run, "sequence.sample", "invalid_sequence", keys=keys[1:])
+    reject(run, "sequence.sample", "invalid_sequence", keys=[keys[0], dict(at=1, cutFrom={}, environment={})])
+    reject(run, "sequence.sample", "unsupported_sequence", keys=[keys[0], dict(keys[1], cutFrom={"unknown": 3})])
+    reject(run, "sequence.sample", "invalid_sequence", keys=keys, at=0.5, side="before")
+    reject(run, "sequence.sample", "invalid_sequence", keys=keys, at=1, side="previous")
+
+
 def verify_api(page, run, game, reports):
     sky = [
         dict(at=0, environment=dict(atmosphere=dict(scale=28, skyLight=2, mie=1))),
@@ -139,6 +171,7 @@ def verify_api(page, run, game, reports):
         reject(run, "sequence.save", "unsupported_sequence", file=file, **{**expected, "source": digest(raw)})
         require((game.path / file).read_bytes() == raw, "Changed protected metadata")
     prior = inspect(run)
+    verify_cuts(run)
     half = sample(run, file=LIVE, at=0.5, times=[0, 0.5, 1.75, 2], image=True)
     require(half["camera3d"]["fov"] == 43.5 and half["environment"]["intensity"] == 2, "Native sampler mismatch")
     require([row["environment"]["intensity"] for row in half["samples"]] == [1, 2, 3, 2], "Hold not respected")
@@ -162,7 +195,7 @@ def verify_api(page, run, game, reports):
     reject(run, "sequence.sample", "invalid_sequence", keys=[{"at": 0, "environment": {"ibl": "assets/fake.ibl"}}])
     for field, value in (("mistDensity", -0.1), ("mistHalfHeight", 0.0001), ("mistSun", 1.1)):
         reject(run, "sequence.sample", "invalid_sequence", keys=[{"at": 0, "environment": {field: value}}])
-    for field, value in (("aperture", -1), ("aperture", 257), ("focus", -1), ("focus", 1_000_001)):
+    for field, value in (("aperture", -1), ("aperture", 257), ("focus", -1), ("focus", 1_000_001), ("shutter", 361)):
         reject(run, "sequence.sample", "invalid_sequence", keys=[{"at": 0, "camera3d": {field: value}}])
     reject(run, "focus", "focus_out_of_range", world=[5, 10, 30])
     reject(run, "focus", "invalid_focus", point=[1280, 720])
@@ -255,6 +288,20 @@ def exercise(page, run, game, reports):
     number(page, "#seqKeyAt", 0.75)
     require(page.locator("#seqAt").input_value() == "0.75", "Key did not move")
     page.select_option("#seqEase", "spline")
+    page.click("#seqCut")
+    page.click("#seqBefore")
+    number(page, "[data-lens=shutter]", 105)
+    page.click("#seqAfter")
+    page.wait_for_function("()=>+document.querySelector('[data-lens=shutter]').value===0")
+    number(page, "[data-lens=shutter]", 144)
+    page.click("#seqJoin")
+    page.wait_for_selector("#seqCut:enabled")
+    page.click("#seqUndo")
+    page.wait_for_selector('#seqAfter[aria-pressed="true"]')
+    page.click("#seqBefore")
+    page.wait_for_function("()=>+document.querySelector('[data-lens=shutter]').value===105")
+    page.click("#seqAfter")
+    page.wait_for_function("()=>+document.querySelector('[data-lens=shutter]').value===144")
     page.click("#lensPick")
     page.keyboard.press("Escape")
     page.wait_for_selector('#lensPick[aria-pressed="false"]')
@@ -290,7 +337,11 @@ def exercise(page, run, game, reports):
     number(page, '[data-light="waveHeight"]', 0.12)
     page.click("#seqClock")
     page.click("#lightSplit")
-    page.wait_for_timeout(180)
+    page.wait_for_selector("#lightFrame.compare.paired #lightWipe")
+    require(
+        page.locator("#lightWipe span").all_inner_texts() == ["前镜", "后镜"],
+        "Compare is not showing both shot endpoints",
+    )
     shot(page, reports / "tracks.png")
     page.click("#lightSplit")
     page.click("#trialPlay")
@@ -315,6 +366,7 @@ def exercise(page, run, game, reports):
     saved(page, LIVE)
     user = run.op("sequence.read", {"file": LIVE})
     require(len(user["keys"]) == 6 and user["source"] != digest(original), "No authored sequence")
+    require(not any("cutFrom" in key for key in user["keys"]), "Replacing the camera path left an orphaned cut")
     fog = next(key["environment"] for key in user["keys"] if key["at"] == 0.75)
     require(
         fog["atmosphere"] == {"scale": 28, "mie": 2.5}
@@ -380,6 +432,11 @@ def exercise(page, run, game, reports):
     require((game.path / RAIL).read_bytes() == untouched, "Path with the same leaf was overwritten")
     prior_keys = run.op("sequence.read", {"file": NEW})["keys"]
     require(len(prior_keys) == 4, "Undo did not survive publish")
+    edit = sample(run, file=NEW, at=0.75)
+    require(
+        edit["cutFrom"]["focus"] > 0 and edit["cutFrom"]["shutter"] == 105 and edit["camera3d"]["shutter"] == 144,
+        "Save or undo lost a shot endpoint",
+    )
     require(
         all(k["camera3d"]["focus"] > 0 for k in prior_keys if "camera3d" in k)
         and next(k["ease"] for k in prior_keys if k["at"] == 0.75) == "spline",
