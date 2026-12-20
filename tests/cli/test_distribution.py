@@ -4,6 +4,7 @@ from contextlib import closing
 import http.client
 import json
 from pathlib import Path
+import random
 import subprocess
 import sys
 import tempfile
@@ -215,6 +216,40 @@ class DistributionTests(unittest.TestCase):
                 publish("trial", "windows", self.binary, self.output, "trial", payload=payload)
             self.assertEqual(caught.exception.code, "bad_package")
             self.assertFalse((self.output / "trial").exists())
+
+    def test_media_storage_uses_content_and_size_and_keeps_repeat_exports_identical(self):
+        # Synthetic bytes test the compression choice independently of a decoder.
+        data = random.Random(12).randbytes(80 * 1024)
+        for name, content in (
+            ("tile.PNG", data),
+            ("small.png", data[:4096]),
+            ("blocks.png", b"x" * len(data)),
+            ("model.glb", data),
+        ):
+            (self.binary / name).write_bytes(content)
+        first = publish("images", "windows", self.binary, self.output, "media")
+        with zipfile.ZipFile(first["archive"]) as archive:
+            self.assertEqual(archive.getinfo("tile.PNG").compress_type, zipfile.ZIP_STORED)
+            self.assertEqual(archive.read("tile.PNG"), data)
+            for name in ("small.png", "blocks.png", "model.glb"):
+                self.assertEqual(archive.getinfo(name).compress_type, zipfile.ZIP_DEFLATED)
+        again = publish("images", "windows", self.binary, self.output, "media")
+        self.assertEqual(again["sha256"], first["sha256"])
+
+    def test_change_after_inventory_cannot_replace_a_valid_player(self):
+        from toolchain.build.package import _archive
+
+        original = self.release()
+
+        def changed(tree, archive, files):
+            target = tree / "game.wasm"
+            target.write_bytes(b"!" * target.stat().st_size)
+            return _archive(tree, archive, files)
+
+        with patch("toolchain.build.package._archive", changed), self.assertRaises(Problem) as caught:
+            self.release()
+        self.assertEqual(caught.exception.code, "stale_build")
+        self.assertEqual(original["sha256"], sha256(Path(original["archive"])))
 
     def test_repack_protects_local_changes(self):
         first = self.release()

@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 import shutil
 import stat
 import tempfile
 import zipfile
+import zlib
 
 from toolchain.build.content import ordered_map, sha256
 from toolchain.projects.project import (
@@ -58,15 +60,33 @@ def _can_replace(folder: Path, archive: Path, manifest: Path, owner: str, platfo
         raise Problem("changed_package", f"Existing package in {folder.parent} is unmanaged or modified. Use --dest.")
 
 
+_COMPRESSED_MEDIA = {".png", ".jpg", ".jpeg", ".webp", ".ogg", ".opus", ".mp3", ".flac", ".mp4", ".webm"}
+
+
 def _archive(source: Path, archive: Path, files: dict) -> None:
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as release:
-        for name in files:
+        for name, expected in files.items():
             entry = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            entry.file_size = expected["bytes"]
             entry.compress_type = zipfile.ZIP_DEFLATED
             entry.create_system = 3
             entry.external_attr = 0o100644 << 16
-            with (source / name).open("rb") as stream, release.open(entry, "w") as member:
-                shutil.copyfileobj(stream, member)
+            path = source / name
+            digest = hashlib.sha256()
+            with path.open("rb") as stream:
+                # Avoid spending a full Deflate pass on already compressed
+                # textures and audio. Leave small icons and compressible data alone.
+                if entry.file_size >= 32 * 1024 and path.suffix.lower() in _COMPRESSED_MEDIA:
+                    sample = stream.read(8192)
+                    if len(zlib.compress(sample, 3)) * 100 >= len(sample) * 98:
+                        entry.compress_type = zipfile.ZIP_STORED
+                    stream.seek(0)
+                with release.open(entry, "w") as member:
+                    while block := stream.read(256 * 1024):
+                        digest.update(block)
+                        member.write(block)
+            if entry.file_size != expected["bytes"] or digest.hexdigest() != expected["sha256"]:
+                raise Problem("stale_build", f"File changed while creating the archive: {name}")
     with zipfile.ZipFile(archive) as release:
         bad = release.testzip()
         if bad is not None:
