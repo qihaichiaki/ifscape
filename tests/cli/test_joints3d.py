@@ -49,7 +49,10 @@ class JointChecks(unittest.TestCase):
         self.assertFalse(self.problems())
         self.doc["solver3d"] = dict(velocityIterations=0, positionIterations=True)
         self.assertEqual(self.problems(), {"/solver3d/velocityIterations", "/solver3d/positionIterations"})
-        self.doc["solver3d"] = dict(velocityIterations=24, positionIterations=6)
+        for substeps in (True, 1.5, 0, 9):
+            self.doc["solver3d"] = dict(substeps=substeps)
+            self.assertEqual(self.problems(), {"/solver3d/substeps"})
+        self.doc["solver3d"] = dict(velocityIterations=24, positionIterations=6, substeps=8)
         self.assertFalse(self.problems())
         self.link.update(
             axis=[0, 0, 0],

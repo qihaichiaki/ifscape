@@ -12,7 +12,7 @@ import numpy as np
 
 from toolchain.projects.project import Problem
 from .models import _metadata, check_model
-from .preflight import Audit
+from .preflight import Audit, notices
 from .preflight_data import Streams, objects, require
 from .retarget import valid
 from .retarget_pose import interpolate, transfer
@@ -255,5 +255,8 @@ def bake(source, target, spec, staged):
         for clip, row in zip(out.doc["animations"][-len(clips) :], clips):
             if "contactTrack" in row:
                 clip.setdefault("extras", {})[CONTACTS] = row["contactTrack"]
+        copyright = notices(out.doc["asset"].get("copyright"), src.doc["asset"].get("copyright"))
+        if copyright:
+            out.doc["asset"]["copyright"] = copyright
         out.save(staged)
         return report

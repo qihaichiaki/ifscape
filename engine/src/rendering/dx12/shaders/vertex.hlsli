@@ -19,11 +19,11 @@ struct MeshVertex {
 };
 struct Vertex {
     float4 clip : SV_Position;
-    float3 world : TEXCOORD0;
-    float3 normal : TEXCOORD1;
-    float4 tangent : TEXCOORD2;
-    float2 uv : TEXCOORD3;
-    float4 color : COLOR0;
+    centroid float3 world : TEXCOORD0;
+    centroid float3 normal : TEXCOORD1;
+    centroid float4 tangent : TEXCOORD2;
+    centroid float2 uv : TEXCOORD3;
+    centroid float4 color : COLOR0;
     nointerpolation float4 tint : COLOR1;
     nointerpolation float weight : TEXCOORD4;
 #ifdef IFSCAPE_MOTION

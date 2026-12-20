@@ -1,4 +1,5 @@
 #include "space.hpp"
+#include "rotation3d.hpp"
 #include <glm/gtc/quaternion.hpp>
 #include <cmath>
 #include <stdexcept>
@@ -209,8 +210,24 @@ void Physics::Space::sync(World& world) {
 }
 void Physics::Space::simulate(World& world,std::vector<Contact>& contacts) {
     active.clear();
-    backend->update(dt);
-    measure(world);
+    const int count = world.solver3d.substeps;
+    const float seconds = dt / count;
+    for (int i = 0; i < count; ++i) {
+        // RP3D clears external forces after each solve. A continuous load
+        // lasts all tick; an impulse changes the launch velocity immediately.
+        for (const auto& [name, load] : world.loads_) {
+            const auto it = items.find(name);
+            if (it == items.end() || it->second.instance != load.instance || it->second.definition.type != "dynamic")
+                continue;
+            auto* body = it->second.handle;
+            const float factor = i ? 0.f : float(count);
+            body->applyWorldForceAtCenterOfMass(rv(load.force + factor * load.impulse));
+            body->applyWorldTorque(rv(load.torque + factor * load.angularImpulse));
+        }
+        backend->update(seconds);
+        measure(world, seconds);
+    }
+    world.loads_.clear();
     contacts.insert(contacts.end(),active.begin(),active.end());
     for (auto& [name,item] : items) {
         if (item.definition.type=="static") continue;
@@ -218,7 +235,7 @@ void Physics::Space::simulate(World& world,std::vector<Contact>& contacts) {
         const auto& t = item.handle->getTransform();
         if (!e.body3d->lockRotation) {
             const auto& q = t.getOrientation();
-            e.rotation = glm::degrees(glm::eulerAngles(glm::quat(q.w,q.x,q.y,q.z)));
+            e.rotation = physicsRotation({q.w, q.x, q.y, q.z});
         }
         const auto shift=e.body3d->displacement(e.rotation);
         // Subtract after resolving orientation. Respect the authored pivot

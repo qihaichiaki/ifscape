@@ -100,4 +100,34 @@ return {
     check(c.contacts.size() == 1 && c.contacts[0].sensor && c.contacts[0].began && c.contacts[0].points == 0 &&
               !c.contacts[0].toJson().contains("normal"),
           "triggers have no contact patch");
+    World throwTest;
+    throwTest.name = "Substeps";
+    auto& detector = throwTest.create("detector");
+    detector.position = {.6f, 0, 0};
+    detector.body3d.emplace().size = {.04f, 2, 2};
+    detector.body3d->sensor = true;
+    auto& launch = throwTest.create("launch");
+    auto& load = launch.body3d.emplace();
+    load.type = "dynamic";
+    load.density = 2;
+    load.gravity = false;
+    load.lockRotation = false;
+    throwTest.solver3d.substeps = 0;
+    rejects([&] { throwTest.validate(); }, "zero physical substeps");
+    throwTest.solver3d.substeps = 9;
+    rejects([&] { throwTest.validate(); }, "too many physical substeps");
+    throwTest.solver3d.substeps = 8;
+    check(World::fromJson(throwTest.toJson()).solver3d.substeps == 8, "substeps round trip");
+    Physics sample;
+    throwTest.impulse3D("launch", {144, 0, 0});
+    throwTest.angularImpulse3D("launch", {0, 0, .5f});
+    throwTest.force3D("launch", {120, 0, 0});
+    throwTest.torque3D("launch", {0, 0, -10});
+    sample.step(throwTest, c.contacts);
+    check(close(load.velocity.x, 73) && close(load.angularVelocity.z, glm::degrees(1.f)) &&
+              close(launch.position.x, (72 + 9.f / 16) * dt),
+          "instant throw and continuous forces act over distinct substeps");
+    check(c.contacts.size() == 1 && c.contacts[0].sensor && c.contacts[0].began, "one transient trigger per tick");
+    sample.step(throwTest, c.contacts);
+    check(c.contacts.empty() && close(load.velocity.x, 73), "no stale contacts or repeated substep load");
 }

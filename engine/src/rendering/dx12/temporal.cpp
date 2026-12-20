@@ -2,9 +2,6 @@
 #include "pipeline.hpp"
 #include "rendering/camera_history.hpp"
 #include "ScreenVS.dxil.hpp"
-#include "MotionVS.dxil.hpp"
-#include "MotionPS.dxil.hpp"
-#include "RayMotionPS.dxil.hpp"
 #include "TemporalPS.dxil.hpp"
 
 namespace ifscape::render::dx12 {
@@ -54,7 +51,7 @@ void Temporal::track(Scene& scene, Snapshot& next, const Snapshot& last) {
     if (shapes_)
         scene.shapes.insert(scene.shapes.end(), last.shapes.begin(), last.shapes.end());
 }
-bool Temporal::begin(const Context& c, Scene& scene, Viewport rect, int w, int h, bool continuous, bool traced) {
+bool Temporal::begin(const Context& c, Scene& scene, Viewport rect, int w, int h, bool continuous) {
     const auto& env = c.world.environment;
     const auto& camera = c.world.camera3d;
     requested_ = env.temporalAA;
@@ -70,19 +67,14 @@ bool Temporal::begin(const Context& c, Scene& scene, Viewport rect, int w, int h
     }
     if (!filter_)
         filter_ = Pass{shader(dxil_ScreenVS), shader(dxil_TemporalPS), hdrFormat}.build(d_);
-    auto& pipeline = traced ? traced_ : solid_;
-    if (!pipeline) {
-        Pass p{shader(dxil_MotionVS), traced ? shader(dxil_RayMotionPS) : shader(dxil_MotionPS), hdrFormat,
-               Blend::Opaque, traced ? Depth::Equal : Depth::ReverseWrite};
-        p.second = hdrFormat;
-        pipeline = p.build(d_);
-    }
     const bool resize = !buffers_ || buffers_->velocity.width != w || buffers_->velocity.height != h;
     const auto& current = snapshots_[slot_];
     auto& frame = scene.state;
     const char* reason = nullptr;
     if (!age_ || context_ != &c)
         reason = "scene";
+    else if (coverage_ != env.samples)
+        reason = "coverage";
     else if (resize || rect.width != rect_.width || rect.height != rect_.height || rect.x != rect_.x ||
              rect.y != rect_.y)
         reason = "resize";
@@ -105,6 +97,7 @@ bool Temporal::begin(const Context& c, Scene& scene, Viewport rect, int w, int h
         slot_ ^= 1;
     }
     auto& next = snapshots_[slot_];
+    coverage_ = env.samples;
     const auto& last = snapshots_[slot_ ^ 1];
     next.camera = camera;
     next.vp = frame.vp;
@@ -113,19 +106,13 @@ bool Temporal::begin(const Context& c, Scene& scene, Viewport rect, int w, int h
     frame.previousVP = last.vp;
     frame.previousWind = Vec4(last.wind, float(age_));
     jitter_ = age_ == 1 ? Vec2(0) : cameraHistory::sequence[(age_ - 2) % std::size(cameraHistory::sequence)] / 32.f;
+    if (coverage_ > 1)
+        jitter_ *= coverage_ == 4 ? .5f : .67f;
     frame.raster.z = jitter_.x;
     frame.raster.w = jitter_.y;
     frame.lens.z = env.temporalSharpness;
     d_.cmd->SetGraphicsRootShaderResourceView(9, d_.put(motion_));
     return true;
-}
-ID3D12PipelineState* Temporal::attach(CpuView hdr, CpuView z, bool traced) {
-    auto* cmd = d_.cmd.Get();
-    CpuView targets[] = {hdr, buffers_->velocity.write(d_)};
-    constexpr float clear[4] = {};
-    cmd->ClearRenderTargetView(targets[1], clear, 0, nullptr);
-    cmd->OMSetRenderTargets(2, targets, false, &z);
-    return traced ? traced_.Get() : solid_.Get();
 }
 void Temporal::resolve(ID3D12Resource* color, uint hdr) {
     auto* cmd = d_.cmd.Get();
@@ -155,6 +142,7 @@ Json Temporal::stats() const {
     Json info = {{"supported", true}, {"requested", requested_}, {"enabled", active_}};
     if (active_) {
         info.update({{"samples", age_},
+                     {"coverage", coverage_},
                      {"jitter", {jitter_.x, jitter_.y}},
                      {"tracked", tracked_},
                      {"moving", moving_},

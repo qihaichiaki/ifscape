@@ -1,16 +1,11 @@
 #include "images.hpp"
 #include "pipeline.hpp"
-#include "ReduceCS.dxil.hpp"
 #include <stb_image.h>
 #include <algorithm>
 #include <bit>
 #include <stdexcept>
 
 namespace ifscape::render::dx12 {
-Images::Images(Device& d, Assets& a) : d_(d), assets_(a), reduce_(compute(d, shader(dxil_ReduceCS))) {
-    constexpr uint8_t white[]{255, 255, 255, 255};
-    names_[{"", false}] = rgba(1, 1, white);
-}
 void Images::copy(Texture& image, unsigned level, const uint8_t* bytes, size_t size) {
     d_.copyImage(image.data.Get(), level, bytes, size);
     image.bytes += size;
@@ -46,21 +41,28 @@ void Images::mips(Texture& image) {
     }
     d_.retire(std::move(views));
 }
-Image Images::rgba(int w, int h, const uint8_t* raw) {
-    if (w <= 0 || h <= 0 || w > 16384 || h > 16384 || !raw)
-        throw std::runtime_error("invalid RGBA dimensions");
+Image Images::allocate(int w, int h, int count, bool compressed) {
+    if (w <= 0 || h <= 0 || w > 16384 || h > 16384)
+        throw std::runtime_error("invalid image dimensions");
     auto out = std::make_shared<Texture>(d_);
     out->width = w;
     out->height = h;
-    out->levels = int(std::bit_width(unsigned(std::max(w, h))));
-    out->data = d_.texture(ldrFormat, w, h, D3D12_RESOURCE_STATE_COPY_DEST,
-                           out->levels > 1 ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE,
-                           out->levels);
+    out->levels = count;
+    out->compressed = compressed;
+    const auto flags = !compressed && count > 1 ? D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS : D3D12_RESOURCE_FLAG_NONE;
+    out->data =
+        d_.texture(compressed ? DXGI_FORMAT_BC7_UNORM : ldrFormat, w, h, D3D12_RESOURCE_STATE_COPY_DEST, flags, count);
+    d_.gpu->CreateShaderResourceView(out->data.Get(), nullptr, out->view.cpu());
+    return out;
+}
+Image Images::rgba(int w, int h, const uint8_t* raw) {
+    if (!raw)
+        throw std::runtime_error("empty RGBA image");
+    auto out = allocate(w, h, int(std::bit_width(unsigned(std::max(w, h)))), false);
     copy(*out, 0, raw, size_t(w) * h * 4);
     d_.barrier(out->data.Get(), D3D12_RESOURCE_STATE_COPY_DEST, shaderRead, 0);
     if (out->levels > 1)
         mips(*out);
-    d_.gpu->CreateShaderResourceView(out->data.Get(), nullptr, out->view.cpu());
     return out;
 }
 Image Images::decode(const std::string& key, std::span<const uint8_t> data, const ImagePixels& prepared) {
@@ -73,43 +75,49 @@ Image Images::decode(const std::string& key, std::span<const uint8_t> data, cons
         throw std::runtime_error("texture " + key + ": " + stbi_failure_reason());
     return rgba(w, h, pixels.get());
 }
-Image Images::bc7Image(const std::string& key) {
+void Images::index() {
 #ifndef IFSCAPE_DEV
-    if (!index_)
-        index_.emplace().load(assets_);
-    const auto* hash = index_->lookup(key);
+    if (!index_) {
+        auto table = std::make_shared<bc7::Index>();
+        table->load(assets_);
+        error_ = table->error;
+        index_ = std::move(table);
+    }
+#endif
+}
+const std::string* Images::encoded(const std::string& key) {
+    index();
+    const auto* hash = index_ ? index_->lookup(key) : nullptr;
+    return hash && !failed_.contains(*hash) ? hash : nullptr;
+}
+Image Images::bc7Image(const std::string& key) {
+    const auto* hash = encoded(key);
     if (!hash)
         return {};
     if (auto known = encoded_[*hash].lock())
         return known;
+    const auto file = std::string(bc7::folder) + *hash + ".dds";
+    if (auto staged = claim(file, true)) {
+        encoded_[*hash] = staged;
+        return staged;
+    }
     Bytes data;
     std::vector<bc7::Level> levels;
     try {
-        data = assets_.transient(std::string(bc7::folder) + *hash + ".dds", 96 * 1024 * 1024);
+        data = assets_.transient(file, 96 * 1024 * 1024);
         levels = bc7::layout(data);
     } catch (const std::runtime_error& e) {
-        index_->failed.insert(*hash);
-        if (index_->error.empty())
-            index_->error = key + ": " + e.what();
+        failed_.insert(*hash);
+        if (error_.empty())
+            error_ = key + ": " + e.what();
         return {};
     }
-    auto out = std::make_shared<Texture>(d_);
-    out->width = levels.front().width;
-    out->height = levels.front().height;
-    out->levels = int(levels.size());
-    out->compressed = true;
-    out->data = d_.texture(DXGI_FORMAT_BC7_UNORM, out->width, out->height, D3D12_RESOURCE_STATE_COPY_DEST,
-                           D3D12_RESOURCE_FLAG_NONE, out->levels);
+    auto out = allocate(levels.front().width, levels.front().height, int(levels.size()), true);
     for (unsigned i = 0; i < levels.size(); ++i)
         copy(*out, i, data.data() + levels[i].offset, levels[i].size);
     d_.barrier(out->data.Get(), D3D12_RESOURCE_STATE_COPY_DEST, shaderRead);
-    d_.gpu->CreateShaderResourceView(out->data.Get(), nullptr, out->view.cpu());
     encoded_[*hash] = out;
     return out;
-#else
-    (void)key;
-    return {};
-#endif
 }
 Image Images::load(const std::string& key, bool material, std::span<const uint8_t> bytes) {
     const Key name{key, material};
@@ -121,12 +129,13 @@ Image Images::load(const std::string& key, bool material, std::span<const uint8_
     if (!out && bytes.data())
         out = decode(key, bytes);
     if (!out) {
+        auto staged = claim(key, material);
         ImagePixels prepared;
         const auto source = assets_.source(key, maxAssetBytes, &prepared);
         auto& link = sources_[source.identity];
         out = link.lock();
         if (!out) {
-            out = decode(key, source.data, prepared);
+            out = staged ? std::move(staged) : decode(key, source.data, prepared);
             link = out;
         }
     }
@@ -152,6 +161,7 @@ void Images::trim(const Assets::Names& keep) {
     std::erase_if(encoded_, [](const auto& item) { return item.second.expired(); });
 }
 void Images::stats(Json& result) const {
+    describeStream(result);
     std::set<const Texture*> unique;
     size_t bytes{}, saved{}, compressed{}, levels{}, blocks{};
     for (const auto& [key, tex] : names_) {
@@ -170,16 +180,17 @@ void Images::stats(Json& result) const {
     result["textureBytesEstimate"] = bytes;
     result["textureAliases"] = names_.size() - unique.size();
     result["textureBytesSaved"] = saved;
-    if (index_ && (!index_->files.empty() || !index_->error.empty())) {
+    if (index_ && (!index_->files.empty() || !error_.empty())) {
         auto& info = result["cookedTextures"];
-        info = {{"format", "bc7"},
-                {"textures", blocks},
-                {"bytes", compressed},
-                {"mipLevels", levels},
-                {"failed", index_->failed.size()},
-                {"qualityFallbacks", index_->fallback.size()}};
-        if (!index_->error.empty())
-            info["error"] = index_->error;
+        info = {{"format", "bc7"},     {"textures", blocks},       {"bytes", compressed},
+                {"mipLevels", levels}, {"failed", failed_.size()}, {"qualityFallbacks", index_->fallback.size()}};
+        auto& sources = info["sources"] = Json::object();
+        for (const auto& [key, tex] : names_)
+            if (tex->compressed)
+                if (const auto* hash = index_->lookup(key.first))
+                    sources[key.first] = *hash;
+        if (!error_.empty())
+            info["error"] = error_;
     }
 }
 #ifdef IFSCAPE_DEV

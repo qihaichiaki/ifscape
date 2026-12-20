@@ -19,8 +19,8 @@ struct WaterFrame {
 StructuredBuffer<WaterFrame> sea : register(t7);
 struct SeaPoint {
     float4 clip : SV_Position;
-    float3 world : TEXCOORD0;
-    float2 slope : TEXCOORD1;
+    centroid float3 world : TEXCOORD0;
+    centroid float2 slope : TEXCOORD1;
     float4 old : TEXCOORD2;
 };
 SeaPoint SeaVS(uint id : SV_VertexID) {

@@ -77,7 +77,9 @@ def describe(metadata):
             item["duration"] = round((stop - start) / 46186158000, 6)
         takes.append(item)
     return {key: metadata[key] for key in ("version", "metersPerUnit", "axes", "importAxes")} | {
+        **({"copyright": metadata["copyright"]} if metadata["copyright"] else {}),
         "joints": len(metadata["bones"]),
+        "meshes": metadata["meshes"],
         "takes": takes,
         "textures": [{"name": image["name"], "embedded": "embedded" in image} for image in metadata["images"].values()],
     }
@@ -87,6 +89,18 @@ def prepare(source, folder, spec, inputs, images):
     options = spec.get("fbx", {})
     staged = folder / "model.fbx" if folder else None
     meta = fbx_binary.stage(source, staged, options, inputs["source"])
+    if options.get("motionOnly"):
+        if meta["meshes"] or not meta["takes"] or not meta["bones"]:
+            raise Problem(
+                "fbx_motion", "Use a skeleton-only FBX with takes and no mesh for a motion library.", fbx=describe(meta)
+            )
+    elif not meta["meshes"] and meta["takes"] and meta["bones"]:
+        raise Problem(
+            "fbx_motion",
+            "This FBX has motion but no mesh. Set fbx.motionOnly to true, output to "
+            "art/motions.glb and use asset retarget to transfer the actions to a visible character.",
+            fbx=describe(meta),
+        )
     required = {name for name, row in meta["images"].items() if "embedded" not in row}
     missing = [meta["images"][k]["name"] for k in sorted(required - images.keys())]
     unused = sorted(images.keys() - required)

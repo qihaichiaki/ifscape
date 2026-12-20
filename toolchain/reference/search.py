@@ -11,10 +11,17 @@ from . import catalog
 # The actual signatures, arguments, limits, examples and locations live in
 # the bound sources. Guide checks fail on stale identifiers below.
 TOPICS = {
-    "角色导入 导入角色 导入模型 模型导入 blender gltf glb": (
+    "角色导入 导入角色 导入模型 模型导入 重导入 再导入 blender gltf glb fbx": (
         "cli:asset blender",
         "cli:asset preflight",
         "cli:asset model",
+        "doc:blender",
+    ),
+    "动作库 纯动作 重定向 骨架匹配 motiononly retarget": (
+        "cli:asset retarget-plan",
+        "cli:asset retarget",
+        "cli:asset blender",
+        "doc:retarget",
         "doc:blender",
     ),
     "脚底 脚步 落脚 落足 锁脚 台阶 脚贴合 贴地 footing footik foot": (

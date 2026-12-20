@@ -87,12 +87,14 @@ class Stage:
         require(7100 <= self.version < 8000, "Use binary FBX 7.1 or later in the 7.x series", version=self.version)
         self.header = struct.Struct("<QQQB" if self.version >= 7500 else "<IIIB")
         self.data = data
-        self.out = bytearray(data[:27])
+        self.out = None
         self.settings = {}
+        self.copyright = ""
         self.override = axis_settings(options["up"], options["forward"]) if "up" in options else {}
         self.images = {}
         self.relative = {}
         self.bones = []
+        self.meshes = 0
         self.takes = {}
         self.count = 0
 
@@ -120,6 +122,13 @@ class Stage:
     def rewrite(self, path, start, stop, count, obj):
         key = path[-1]
         lower = key.lower()
+        if path[-2:] == (b"MetaData", b"Copyright") and count:
+            values, _ = properties(self.data, start, stop, count)
+            require(len(values) == 1 and isinstance(values[0], bytes), "Invalid FBX copyright metadata")
+            text = values[0].decode("utf-8")
+            require("\0" not in text, "Invalid FBX copyright text")
+            if text and self.copyright != text:
+                self.copyright = self.copyright + "\n" + text if self.copyright else text
         if key in (b"Model", b"AnimationStack") and path[-2:] == (b"Objects", key):
             values, _ = properties(self.data, start, stop, count)
             require(len(values) >= 3 and isinstance(values[1], bytes), "Missing FBX object name")
@@ -129,6 +138,8 @@ class Stage:
                 self.takes[name] = obj
             elif values[2] in (b"LimbNode", b"Root"):
                 self.bones.append(name)
+            elif values[2] == b"Mesh":
+                self.meshes += 1
         if key == b"Content" and count and len(path) > 1 and path[-2] in MEDIA:
             (length,) = struct.unpack_from("<I", self.data, start + 1)
             require(
@@ -169,7 +180,8 @@ class Stage:
         end, count, length, size = header.unpack_from(self.data, offset)
         if end == 0:
             require(not (count or length or size), "Invalid FBX node terminator", offset=offset)
-            self.out.extend(bytes(header.size))
+            if self.out is not None:
+                self.out.extend(bytes(header.size))
             return 0
         self.count += 1
         start = offset + header.size + size
@@ -185,14 +197,15 @@ class Stage:
         path = (*path, key)
         if parent == (b"Objects",):
             obj = {}
-        index = len(self.out)
-        self.out.extend(self.data[offset:start])
         rewritten = self.rewrite(path, start, stop, count, obj)
-        if rewritten is None:
-            self.out.extend(memoryview(self.data)[start:stop])
-        else:
-            self.out.extend(rewritten)
-            length = len(rewritten)
+        if self.out is not None:
+            index = len(self.out)
+            self.out.extend(self.data[offset:start])
+            if rewritten is None:
+                self.out.extend(memoryview(self.data)[start:stop])
+            else:
+                self.out.extend(rewritten)
+                length = len(rewritten)
         while stop < end:
             following = self.node(stop, end, path, obj)
             if not following:
@@ -209,26 +222,32 @@ class Stage:
                     "Different embedded FBX images share a filename",
                     image=item["name"],
                 )
-        header.pack_into(self.out, index, len(self.out), count, length, size)
+        if self.out is not None:
+            header.pack_into(self.out, index, len(self.out), count, length, size)
         return end
 
     def write(self, target):
+        # A read-only preview never allocates a second copy of the asset.
+        if target is not None:
+            self.out = bytearray(self.data[:27])
         offset = 27
         while following := self.node(offset, len(self.data), (), {}):
             offset = following
-        self.out.extend(memoryview(self.data)[offset + self.header.size :])
         unit = self.settings.get("UnitScaleFactor", 1.0)
         require(type(unit) in (int, float) and 0 < unit < math.inf, "Invalid FBX UnitScaleFactor")
         axes_before = axes(self.settings)
         if target is not None:
+            self.out.extend(memoryview(self.data)[offset + self.header.size :])
             target.write_bytes(self.out)
         return {
             "version": self.version,
             "metersPerUnit": unit * 0.01,
+            "copyright": self.copyright,
             "axes": axes_before,
             "importAxes": axes(self.override) if self.override else axes_before,
             "images": self.images,
             "bones": self.bones,
+            "meshes": self.meshes,
             "takes": self.takes,
         }
 

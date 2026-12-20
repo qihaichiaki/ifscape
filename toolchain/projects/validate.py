@@ -574,7 +574,10 @@ class Check:
             self.issue("/name", "expected a scene name")
         self.fields("", data, vectors={"gravity2d": 2, "gravity3d": 3})
         for key, value in self.obj("", data, "solver3d").items():
-            if key not in ("velocityIterations", "positionIterations"):
+            if key == "substeps":
+                if type(value) is not int or not 1 <= value <= 8:
+                    self.issue("/solver3d/substeps", "expected 1..8 substeps")
+            elif key not in ("velocityIterations", "positionIterations"):
                 self.issue("/solver3d/" + pointer(key), "unknown solver parameter")
             elif type(value) is not int or not 1 <= value <= 64:
                 self.issue("/solver3d/" + key, "expected 1..64 iterations")

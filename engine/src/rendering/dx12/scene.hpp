@@ -26,6 +26,7 @@ struct Section : MeshPart {
     SurfaceMaps<Image> material;
     uint4 geometry, indexView;
     uint vertexCount{};
+    void bind(const RawBuffer&, unsigned v, unsigned i, unsigned vertices);
 };
 struct Model : animation::Rig {
 #ifdef IFSCAPE_DEV
@@ -33,6 +34,7 @@ struct Model : animation::Rig {
 #endif
     std::vector<Section> sections;
     std::vector<RawBuffer> pages;
+    Model() = default;
     Model(Device&, Assets&, Images&, const std::string&);
     size_t bytes() const;
 };
@@ -51,7 +53,7 @@ struct Scene {
     Scene(Device&, Assets&, Images&);
     void preload(const std::string&);
     void prepare(const World&);
-    void trim(const Assets::Names&);
+    std::vector<GpuAddress> trim(const Assets::Names&);
     void gather(const Context&, Viewport);
     Json stats() const;
     SceneData state{};
@@ -67,7 +69,6 @@ struct Scene {
     std::vector<ProbeData> probes;
     std::vector<PlacementJob> jobs;
     uint opaque{}, slots{};
-    uint64_t residency{};
 
   private:
     Device& d_;

@@ -1,6 +1,7 @@
 """Read source revisions and changes, including staged changes and untracked files."""
 
 from dataclasses import dataclass
+import os
 import re
 import subprocess
 
@@ -11,7 +12,9 @@ GIT = ("git", "--no-optional-locks", "-c", "diff.autoRefreshIndex=false")
 
 
 def git(*args, root=ROOT):
-    result = subprocess.run([*GIT, *args], cwd=root, capture_output=True)
+    # Windows can drop empty variables from the native environment when
+    # patch.dict restores os.environ. Keep the complete Python mapping.
+    result = subprocess.run([*GIT, *args], cwd=root, capture_output=True, env=dict(os.environ))
     if result.returncode:
         raise ValueError(result.stderr.decode("utf-8", "replace").strip() or "Git checkout required")
     return result.stdout.decode("utf-8")

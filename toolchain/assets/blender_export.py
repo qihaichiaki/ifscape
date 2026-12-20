@@ -170,6 +170,8 @@ def export(job):
         export_animations=mode != "none", export_animation_mode="NLA_TRACKS" if mode == "tracks" else "ACTIONS",
         export_force_sampling=True, export_frame_step=1, export_anim_slide_to_zero=True,
     )
+    if "copyright" in job:
+        options["export_copyright"] = job["copyright"]
     if "fbx" in job:
         # Blender's key reduction turns constant root channels into two STEP
         # keys. Keep sampled curves continuous for root-motion extraction.

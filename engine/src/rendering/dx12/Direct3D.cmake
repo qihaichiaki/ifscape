@@ -13,11 +13,13 @@ set(dx_out "${CMAKE_CURRENT_BINARY_DIR}/dxil")
 file(MAKE_DIRECTORY "${dx_out}")
 target_include_directories(ifscape_render PRIVATE "${dx_out}")
 target_sources(ifscape_render PRIVATE
+  "${dx_dir}/../mesh_packet.cpp"
   "${dx_dir}/device.cpp"
   "${dx_dir}/queue.cpp"
   "${dx_dir}/display.cpp"
   "${dx_dir}/pipeline.cpp"
   "${dx_dir}/images.cpp"
+  "${dx_dir}/mesh_stream.cpp"
   "${dx_dir}/overlay.cpp"
   "${dx_dir}/renderer.cpp"
   "${dx_dir}/geometry.cpp"
@@ -26,6 +28,7 @@ target_sources(ifscape_render PRIVATE
   "${dx_dir}/indirect.cpp"
   "${dx_dir}/rays.cpp"
   "${dx_dir}/temporal.cpp"
+  "${dx_dir}/coverage.cpp"
   "${dx_dir}/light_grid.cpp"
   "${dx_dir}/ambient.cpp"
   "${dx_dir}/reflections.cpp"
@@ -100,6 +103,9 @@ ifscape_dxil(motion MotionPS ps ${mesh_headers})
 ifscape_dxil(rayWorld RayMeshPS ps ${mesh_headers} "${dx_dir}/shaders/rays.hlsli")
 ifscape_dxil(rayMotion RayMotionPS ps ${mesh_headers} "${dx_dir}/shaders/rays.hlsli")
 ifscape_dxil(temporal TemporalPS ps ${screen_headers})
+ifscape_dxil(coverage AveragePS ps "${dx_dir}/shaders/fullscreen.hlsli")
+ifscape_dxil(coverage AverageMotionPS ps "${dx_dir}/shaders/fullscreen.hlsli")
+ifscape_dxil(coverage CompositePS ps "${dx_dir}/shaders/fullscreen.hlsli")
 ifscape_dxil(screen ScreenVS vs ${screen_headers})
 ifscape_dxil(screen SkyPS ps ${screen_headers} "${dx_dir}/shaders/sky.hlsli")
 set(lens_headers ${screen_headers} "${dx_dir}/shaders/optics.hlsli")

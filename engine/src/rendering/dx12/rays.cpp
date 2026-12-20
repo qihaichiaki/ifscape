@@ -74,13 +74,58 @@ void RayScene::ensure(Store& current, size_t size, bool as) {
     d_.retire(std::move(current));
     current = std::move(next);
 }
-GpuAddress RayScene::allocateStatic(size_t bytes) {
-    if (blocks_.empty() || blocks_.back().storage->size - blocks_.back().used < bytes)
-        blocks_.push_back({storage(std::max<size_t>(bytes, 2 * 1024 * 1024), true), 0});
-    auto& block = blocks_.back();
-    const auto address = block.storage->address() + block.used;
-    block.used += bytes;
-    return address;
+RayScene::Slice RayScene::allocateStatic(size_t bytes) {
+    Slice available;
+    auto it = std::find_if(free_.begin(), free_.end(), [bytes](auto& row) { return row.second.bytes >= bytes; });
+    if (it == free_.end()) {
+        auto page = storage(std::max<size_t>(bytes, 2 * 1024 * 1024), true);
+        reserved_ += page->size;
+        available = {page, page->address(), page->size};
+    } else {
+        available = std::move(it->second);
+        free_.erase(it);
+    }
+    if (available.bytes > bytes) {
+        const auto next = available.address + bytes;
+        free_.emplace(next, Slice{available.storage, next, available.bytes - bytes});
+    }
+    occupied_ += bytes;
+    ++built_;
+    return {std::move(available.storage), available.address, bytes};
+}
+void RayScene::release(std::span<const GpuAddress> indices) {
+    // Instance streams can be replaced even when all models survive.
+    previous_.clear();
+    for (auto key : indices) {
+        auto node = cached_.extract(key);
+        if (!node)
+            continue;
+        auto& span = node.mapped();
+        occupied_ -= span.bytes;
+        ++freed_;
+        auto next = free_.lower_bound(span.address);
+        if (next != free_.end() && next->second.storage == span.storage && span.address + span.bytes == next->first) {
+            span.bytes += next->second.bytes;
+            next = free_.erase(next);
+        }
+        if (next != free_.begin()) {
+            auto prev = std::prev(next);
+            if (prev->second.storage == span.storage && prev->first + prev->second.bytes == span.address) {
+                span.address = prev->first;
+                span.bytes += prev->second.bytes;
+                free_.erase(prev);
+            }
+        }
+        // The UAV barrier before the next builds orders reuse on the
+        // direct queue. A whole page stays alive until its fence completes.
+        if (span.bytes == span.storage->size) {
+            reserved_ -= span.bytes;
+            d_.retire(std::move(span.storage));
+        } else {
+            const auto address = span.address;
+            free_.emplace_hint(next, address, std::move(span));
+        }
+    }
 }
 RayScene::Size RayScene::bottomSize(const DrawData& item, bool dynamic) {
     const auto key = std::tuple{item.range.z, item.geometry.w, dynamic};
@@ -97,14 +142,6 @@ RayScene::Size RayScene::bottomSize(const DrawData& item, bool dynamic) {
     return size;
 }
 bool RayScene::plan(Scene& scene) {
-    if (scene.residency != residency_) {
-        for (auto& block : blocks_)
-            d_.retire(std::move(block.storage));
-        blocks_.clear();
-        cached_.clear();
-        previous_.clear();
-        residency_ = scene.residency;
-    }
     count_ = skinned_ = rigid_ = reused_ = vertexCount_ = windProxies_ = 0;
     pending_.clear();
     motion_.clear();
@@ -142,7 +179,7 @@ bool RayScene::plan(Scene& scene) {
             ++skinned_;
         } else {
             const auto key = indexAddress(item);
-            auto [it, created] = cached_.try_emplace(key, 0);
+            auto [it, created] = cached_.try_emplace(key);
             if (created) {
                 const auto bytes = bottomSize(item, false);
                 it->second = allocateStatic(bytes.output);
@@ -151,8 +188,8 @@ bool RayScene::plan(Scene& scene) {
                 ++rigid_;
             } else
                 ++reused_;
-            item.trace.x = uint(it->second);
-            item.trace.y = uint(it->second >> 32);
+            item.trace.x = uint(it->second.address);
+            item.trace.y = uint(it->second.address >> 32);
             current_.push_back(
                 {item.object,
                  item.node,
@@ -246,14 +283,22 @@ GpuAddress RayScene::build(const Scene& scene, GpuAddress frame, GpuAddress draw
     return top_->address();
 }
 Json RayScene::stats() const {
-    size_t capacity = 0;
-    for (auto& b : blocks_)
-        capacity += b.storage->size;
+    size_t capacity = reserved_;
     for (auto* slot : {&top_, &scratch_, &instances_, &vertices_, &moving_})
         if (*slot)
             capacity += (*slot)->size;
-    return {{"instances", count_},      {"cached", cached_.size()},           {"staticBuilds", rigid_},
-            {"reused", reused_},        {"deformedMeshes", skinned_},         {"deformedVertices", vertexCount_},
-            {"tlasReused", unchanged_}, {"rigidWindInstances", windProxies_}, {"bytes", capacity}};
+    return {{"instances", count_},
+            {"cached", cached_.size()},
+            {"staticBuilds", rigid_},
+            {"staticBytes", occupied_},
+            {"staticCapacity", reserved_},
+            {"totalBuilds", built_},
+            {"released", freed_},
+            {"reused", reused_},
+            {"deformedMeshes", skinned_},
+            {"deformedVertices", vertexCount_},
+            {"tlasReused", unchanged_},
+            {"rigidWindInstances", windProxies_},
+            {"bytes", capacity}};
 }
 } // namespace ifscape::render::dx12

@@ -84,8 +84,9 @@ void Physics::Space::attach(const World& world) {
         link.motor = j.motor;
     }
 }
-void Physics::Space::measure(World& world) {
-    for (const auto& [id, link] : constraints) {
+void Physics::Space::measure(World& world, float seconds) {
+    std::erase_if(constraints, [&](const auto& entry) {
+        const auto& [id, link] = entry;
         auto& j = world.joints_.at(id);
         auto& s = j.state;
         s.active = true;
@@ -94,8 +95,8 @@ void Physics::Space::measure(World& world) {
         s.worldAnchor = vector(a->getWorldPoint(link.localA));
         s.worldAnchorB = vector(b->getWorldPoint(link.localB));
         s.worldAxis = vector(a->getWorldVector(link.axisA));
-        s.force = vector(link.handle->getReactionForce(dt));
-        s.torque = vector(link.handle->getReactionTorque(dt));
+        s.force = vector(link.handle->getReactionForce(seconds));
+        s.torque = vector(link.handle->getReactionTorque(seconds));
         if (j.type == "hinge") {
             s.angle = glm::degrees(static_cast<rp::HingeJoint*>(link.handle)->getAngle());
             if (!j.limits)
@@ -109,11 +110,14 @@ void Physics::Space::measure(World& world) {
         if ((j.breakForce > 0 && glm::length(s.force) > j.breakForce) ||
             (j.breakTorque > 0 && glm::length(s.torque) > j.breakTorque)) {
             // Keep the triggering sample readable through afterPhysics.
-            // The next sync removes the handle before another solve.
+            // No further substep should see this constraint.
             j.enabled = false;
             s.active = false;
             s.broken = true;
+            backend->destroyJoint(link.handle);
+            return true;
         }
-    }
+        return false;
+    });
 }
 } // namespace ifscape

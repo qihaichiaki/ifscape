@@ -12,7 +12,7 @@ import bpy
 
 
 def make(folder):
-    folder.mkdir()
+    folder.mkdir(parents=True)
     assets = Path(__file__).resolve().parents[3] / "templates/locomotion/assets"
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.context.scene.render.fps = 30
@@ -35,7 +35,8 @@ def make(folder):
     tex.image = bpy.data.images.load(str(image))
     tree.links.new(tex.outputs["Color"], shader.inputs["Base Color"])
     bpy.context.view_layer.update()
-    for name, embedded in (("厘米", False), ("米", True)):
+    for name, embedded in (("厘米", False), ("米", True), ("动作", False)):
+        mesh.select_set(name != "动作")
         result = bpy.ops.export_scene.fbx(
             filepath=str(folder / f"{name}.fbx"),
             use_selection=True,
