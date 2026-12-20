@@ -34,10 +34,10 @@ struct Model : animation::Rig {
     std::string file;
 #endif
     std::vector<Section> sections;
-    std::vector<RawBuffer> pages;
+    std::shared_ptr<RawBuffer> page;
     Model() = default;
-    Model(Device&, Assets&, Images&, const std::string&);
-    size_t bytes() const;
+    Model(Assets&, Images&, const std::string&);
+    void bind(const PackedGeometry&);
 };
 struct Instances {
     explicit Instances(Device&, std::span<const Mat4>);
@@ -118,6 +118,7 @@ struct Scene {
     void environmentMaps(const World&);
     std::map<std::string, std::shared_ptr<Model>, std::less<>> models_;
     std::map<std::string, std::shared_ptr<Instances>, std::less<>> placements_;
+    std::map<const RawBuffer*, uint> references_;
     std::map<const std::vector<Mat4>*, uint> palettes_;
     PosePool poses_;
     std::vector<uint8_t> mask_;
@@ -138,7 +139,7 @@ struct Scene {
     void material(DrawData&, const Mesh&, const SurfaceMaps<Image>&);
     uint palette(const std::vector<Mat4>&);
     Box shape(DrawData&, const MorphGeometry&, const Pose&);
-    uint64_t triangles_{}, fragments_{}, geometryBytes_{}, reduced_{};
+    uint64_t triangles_{}, fragments_{}, geometryBytes_{}, reduced_{}, sharedGeometry_{};
     double time_{};
     uint64_t owner_{};
 };

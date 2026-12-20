@@ -126,8 +126,12 @@ Image Images::load(const std::string& key, bool material, std::span<const uint8_
     Image out;
     if (material && key.starts_with("assets/"))
         out = bc7Image(key);
-    if (!out && bytes.data())
-        out = decode(key, bytes);
+    if (!out && bytes.data()) {
+        auto& link = encoded_[contentKey(bytes)];
+        out = link.lock();
+        if (!out)
+            link = out = decode(key, bytes);
+    }
     if (!out) {
         auto staged = claim(key, material);
         ImagePixels prepared;
@@ -159,6 +163,7 @@ void Images::trim(const Assets::Names& keep) {
     });
     std::erase_if(sources_, [](const auto& item) { return item.second.expired(); });
     std::erase_if(encoded_, [](const auto& item) { return item.second.expired(); });
+    std::erase_if(geometry_, [](const auto& item) { return item.second.expired(); });
 }
 void Images::stats(Json& result) const {
     describeStream(result);

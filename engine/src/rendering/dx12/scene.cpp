@@ -377,6 +377,8 @@ Json Scene::stats() const {
     Json result = {{"modelCount", models_.size()},
                    {"placementStreams", placements_.size()},
                    {"geometryBytes", geometryBytes_},
+                   {"geometryPages", references_.size()},
+                   {"geometryBytesSaved", sharedGeometry_},
                    {"drawCandidates", draws.size()},
                    {"placementCandidates", slots},
                    {"triangleCandidates", triangles_},
