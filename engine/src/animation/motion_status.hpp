@@ -11,6 +11,7 @@ inline Json motionStatus(const MotionMatchFrame3D& frame, bool full = true) {
     value["searched"] = frame.searched;
     value["fadeWeight"] = frame.fadeWeight;
     value["strideScale"] = frame.strideScale;
+    value["rate"] = frame.rate;
     value["support"] = {frame.support.x, frame.support.y};
     value["contactWeight"] = frame.contactWeight;
     value["rootDelta"] = {frame.rootDelta.x, frame.rootDelta.y, frame.rootDelta.z};
@@ -20,7 +21,6 @@ inline Json motionStatus(const MotionMatchFrame3D& frame, bool full = true) {
     value["from"] = frame.from;
     value["duration"] = frame.duration;
     value["elapsed"] = frame.elapsed;
-    value["rate"] = frame.rate;
     if (frame.contactWeight > 0)
         for (auto delta : frame.footOffsets)
             value["footOffsets"].push_back({delta.x, delta.y});

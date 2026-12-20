@@ -57,7 +57,7 @@ class Track:
                     "Use the extracted trajectory for a turning clip.",
                 )
             x, z = velocity
-            if "stance" in profile:
+            if "stance" in profile or profile.get("bidirectional"):
                 require(
                     math.hypot(x, z) * duration >= 0.001,
                     path + "/velocity",
@@ -217,6 +217,8 @@ def bake(source, config):
             data.append(values)
             if "stance" in clip:
                 row["stance"] = clip["stance"]
+            if clip.get("bidirectional"):
+                row["bidirectional"] = True
             report.append(row)
             clip.update(duration=track.duration, rows=np.round(values, 6).tolist())
         # Normalize by RMS distance for a whole vector group. Per-component

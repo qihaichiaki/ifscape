@@ -103,7 +103,7 @@ MotionDatabase::MotionDatabase(const Rig& rig, const std::string& file, const Js
     for (size_t i = 0; i < tracks.size(); ++i) {
         const auto path = "/clips/" + std::to_string(i);
         const auto& data = tracks[i];
-        fields(data, path, {"clip", "duration", "velocity", "next", "rows", "stance"});
+        fields(data, path, {"clip", "duration", "velocity", "next", "rows", "stance", "bidirectional"});
         expect(data.contains("clip"), path + "/clip", "missing clip name");
         expect(data.contains("rows"), path + "/rows", "missing samples");
         auto& track = clips.emplace_back();
@@ -145,6 +145,12 @@ MotionDatabase::MotionDatabase(const Rig& rig, const std::string& file, const Js
             expect(next != mapped.end() && !tracks[next->second].contains("next"), path + "/next",
                    "one-shots must finish in an indexed loop");
             track.next = next->second;
+        }
+        if (data.contains("bidirectional")) {
+            expect(data.at("bidirectional").is_boolean(), path + "/bidirectional", "expected boolean");
+            track.bidirectional = data.at("bidirectional").get<bool>();
+            expect(!track.bidirectional || (track.velocity && track.moves() && !track.next), path + "/bidirectional",
+                   "expected a moving, constant velocity loop");
         }
         if (data.contains("stance")) {
             const auto name = label(data.at("stance"), path + "/stance");
@@ -234,6 +240,13 @@ MotionDatabase::MotionDatabase(const Rig& rig, const std::string& file, const Js
         }
         feet = std::move(binding);
     }
+}
+
+double MotionTrack::clock(double time) const {
+    if (next)
+        return std::clamp(time, 0., duration);
+    const auto wrapped = std::fmod(time, duration);
+    return wrapped < 0 ? wrapped + duration : wrapped;
 }
 
 Planar MotionTrack::at(double time) const {

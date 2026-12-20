@@ -29,6 +29,12 @@ local function drive(s,i)
         local n=i%240
         z=n>=23 and n<174 and .98172*(i<240 and .1 or .4) or 0
     end
+    if s.route=="reverse" then
+        -- Three direct reversals, then brake through zero before changing
+        -- direction. Only the final zero is a real stop.
+        z=i<420 and .98172*(i<240 and .5 or 1.25)*(i%120<60 and 1 or -1) or 0
+        if i>=420 then s.vz=0 end
+    end
     if s.route=="turn" then z,yaw,turn=0,angles[stage],v and 75+(v%11)*10 or 115 end
     if s.route=="spin" then z,yaw,turn=0,s.yaw+(i>=30 and i<430 and 115 or 0),115 end
     if s.route=="redirect" or s.route=="strafe" then
@@ -43,6 +49,7 @@ local function drive(s,i)
 
     local acceleration=length(x,z)>0 and 32 or 44
     if s.route=="creep" then acceleration=4*.98172 end
+    if s.route=="reverse" then acceleration=60 end
     local dx,dz=x-s.vx,z-s.vz
     local distance=length(dx,dz)
     if s.route=="brake" and z==0 then
@@ -157,14 +164,17 @@ end
 local function walking(c,s,i)
     local ids={"match","adjusted","locked"}
     local slow=c.held("S")
+    local reverse=c.held("R")
     if i==0 then
-        s.route,s.vx,s.vz,s.x,s.z,s.yaw,s.feet=slow and "creep" or "pace",0,0,0,0,0,{}
+        s.route=reverse and "reverse" or (slow and "creep" or "pace")
+        s.vx,s.vz,s.x,s.z,s.yaw,s.feet=0,0,0,0,0,{}
         for _,id in ipairs(ids) do
             c.motionMatch3D(id,false)
             local r=stats()
             r.stationary,r.frozen,r.moving,r.delay,r.lag,r.switches=0,0,0,0,0,0
             r.lift,r.sink=-1000,1000
             r.short,r.left,r.right=0,0,0
+            r.flips=0
             s[id]=r
         end
     end
@@ -178,11 +188,23 @@ local function walking(c,s,i)
         if n==3 then ground(c,id,s.feet,f,x,s.z) end
         if n>1 then r.pose=observe(c,id,r.pose) end
         measure(c,id,r,f,q)
-        if slow or (i>=58 and i<100) then
+        if slow or reverse or (i>=58 and i<100) then
             local h=supportGap(c,id)
             r.lift,r.sink=math.max(r.lift,h),math.min(r.sink,h)
         end
         if f.changed then r.switches=r.switches+1 end
+        if reverse and i<420 then
+            assert(f.rate*s.vz>0 and math.abs(f.rootDelta[3]*60-s.vz)<.0001,id.." lost direction at "..i)
+            if r.time then
+                local delta=(f.time-r.time-f.rate/60+f.duration/2)%f.duration-f.duration/2
+                assert(math.abs(delta)<.00001 and not f.changed,id.." lost phase at "..i)
+                if r.rate*f.rate<0 then
+                    assert(f.searched and f.decision.reason=="reverse")
+                    r.flips=r.flips+1
+                end
+            end
+            r.time,r.rate=f.time,f.rate
+        end
         if slow and i%240>=40 and i%240<174 then
             local ratio=i<240 and .1 or .4
             assert(math.abs(f.strideScale*.6-ratio)<.001 and math.abs(f.rate-.6)<.001)
@@ -191,9 +213,9 @@ local function walking(c,s,i)
             if r.l[2]>.05 then r.left=r.left+1 end
             if r.r[2]>.05 then r.right=r.right+1 end
         end
-        if s.vz>=(slow and .09 or .6) then
+        if math.abs(s.vz)>=(slow and .09 or .6) then
             r.moving=r.moving+1
-            r.lag=f.rootDelta[3]<=0 and r.lag+1 or 0
+            r.lag=f.rootDelta[3]*s.vz<=0 and r.lag+1 or 0
             r.delay=math.max(r.delay,r.lag)
         else r.lag=0 end
         if s.vz==0 then

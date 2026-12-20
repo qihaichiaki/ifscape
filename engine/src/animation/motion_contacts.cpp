@@ -149,8 +149,7 @@ void planContacts(GraphState& state, const MotionQuery3D& query, double seconds)
                           : sample;
     const auto next = frame.time + config.lead * frame.rate;
     const auto future =
-        pathSample(db, playback.current, clip.next ? std::min(next, clip.duration) : std::fmod(next, clip.duration),
-                   frame.elapsed + config.lead, frame.strideScale);
+        pathSample(db, playback.current, clip.clock(next), frame.elapsed + config.lead, frame.strideScale);
     const auto move = advance(query, db, config.lead);
     const auto speed = glm::length(query.velocity) + .4f * std::abs(glm::radians(query.turnRate));
     const auto radius = config.maxShift * glm::smoothstep(0.f, 1.f, speed);
