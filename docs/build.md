@@ -124,6 +124,10 @@ Windows 源码构建会用 DirectX Shader Compiler（DXC）离线编译内嵌着
 
 默认关闭。开启后，Windows 交互玩家初始化图形和音频设备后，在进入游戏循环前为自身启用[微软签名模块策略](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-process_mitigation_binary_signature_policy)。已加载的模块保持不变，随后只允许加载微软签名的模块。可能影响录屏工具、输入法、辅助软件、音效和驱动扩展，须在目标机器验证。该设置不会改变系统或其他进程，退出后失效。若系统不支持策略，启动时会明确报错。脚本回放和无画面模拟不启用此策略。
 
+此选项也会保留启动环境的错误模式并加入 [`SEM_FAILCRITICALERRORS`](https://learn.microsoft.com/en-us/windows/win32/api/errhandlingapi/nf-errhandlingapi-seterrormode)，让系统将加载失败交还调用方处理。这样从资源管理器双击发行程序时，第三方模块反复尝试加载不会每次弹出阻塞游戏的“损坏的映像”对话框。游戏本身的异常提示和 Windows 错误报告仍然保留。
+
+在目标电脑从资源管理器双击发行目录中的 EXE，保持原先的叠加层运行。进入场景后持续操作，切换全屏和窗口，再正常退出。检查系统事件中的 CodeIntegrity/Operational 3033 和“应用程序错误”1000。前者可记录被拒绝的第三方模块，后者才是需要排查的进程故障。开发命令行可能继承了不同的错误模式，隐藏回放也不会经过这段逻辑。
+
 ## Windows 的 BC7 纹理
 
 编码使用 [BC7 第 5 和第 6 模式](https://learn.microsoft.com/en-us/windows/win32/direct3d11/bc7-format-mode-reference)，上传路径使用 [OpenGL BPTC 纹理格式](https://wikis.khronos.org/opengl/BPTC_Texture_Compression)。

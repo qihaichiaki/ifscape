@@ -269,6 +269,10 @@ public:
         // Opt in only for interactive players. Initialize graphics and sound
         // first so the host can load its device drivers before presentation.
         if (signedModules_) {
+            // Keep failed optional module loads in the calling code. A shell
+            // launch can otherwise turn each rejected load into a modal
+            // "Bad Image" prompt, including on a background thread.
+            SetErrorMode(GetErrorMode() | SEM_FAILCRITICALERRORS);
             PROCESS_MITIGATION_BINARY_SIGNATURE_POLICY images{};
             images.MicrosoftSignedOnly = 1;
             if (!SetProcessMitigationPolicy(ProcessSignaturePolicy, &images, sizeof(images)))
