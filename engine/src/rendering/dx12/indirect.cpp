@@ -42,7 +42,7 @@ void Indirect::build(const Scene& scene, GpuAddress frame, GpuAddress draws, Dep
     const auto n = UINT(scene.draws.size());
     static_assert(sizeof(Counts) == 32 && offsetof(Counts, clusterDraws) == 24);
     clusterBase_ = n;
-    clusterLimit_ = scene.clusterCount;
+    clusterLimit_ = scene.clusterCommands;
     capacity(sizeof(Counts) + stride * (size_t(n) + clusterLimit_), scene.slots * size_t(8));
     auto* cmd = d_.cmd.Get();
     auto* output = lists_->commands.Get();
@@ -57,8 +57,8 @@ void Indirect::build(const Scene& scene, GpuAddress frame, GpuAddress draws, Dep
         // Picking uses an independent projection and never inherits the
         // display camera's occlusion state.
         const uint dimensions[] = {depth.pitch, depth.rows, uint(scene.clusterJobs.size()),
-                                   std::bit_cast<uint>(scene.clusterPixels)};
-        cmd->SetComputeRoot32BitConstants(1, 4, dimensions, 0);
+                                   std::bit_cast<uint>(scene.clusterPixels), clusterLimit_};
+        cmd->SetComputeRoot32BitConstants(1, 5, dimensions, 0);
         cmd->SetComputeRootShaderResourceView(4, depth.address ? depth.address : draws);
         cmd->SetComputeRootConstantBufferView(0, frame);
         cmd->SetComputeRootShaderResourceView(2, draws);

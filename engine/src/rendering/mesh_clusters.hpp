@@ -4,6 +4,9 @@
 namespace ifscape::render::detail {
 using ClusterBlock = std::span<const uint8_t>;
 size_t clusterBytes(ClusterBlock encoded);
-uint32_t decodeClusters(ClusterBlock encoded, std::span<uint8_t> destination, std::span<const MeshVertex> vertices,
-                        std::span<const uint32_t> indices);
+struct ClusterBudget {
+    uint32_t candidates{}, commands{};
+};
+ClusterBudget decodeClusters(ClusterBlock encoded, std::span<uint8_t> destination, std::span<const MeshVertex> vertices,
+                             std::span<const uint32_t> indices);
 } // namespace ifscape::render::detail

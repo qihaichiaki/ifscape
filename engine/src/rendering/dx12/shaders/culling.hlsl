@@ -4,7 +4,7 @@ StructuredBuffer<PlacementJob> jobs : register(t1);
 RWByteAddressBuffer commands : register(u0);
 RWStructuredBuffer<uint2> instances : register(u1);
 
-cbuffer Occlusion : register(b1) { uint2 grid; uint jobCount; float pixelLimit; }
+cbuffer Occlusion : register(b1) { uint2 grid; uint jobCount; float pixelLimit; uint commandLimit; }
 StructuredBuffer<float> chain : register(t2);
 bool blocked(float3 center,float3 radius) {
     float4 clip=mul(frame.vp,float4(center,1));
@@ -153,6 +153,19 @@ void SelectClustersCS(uint2 group:SV_GroupID,uint lane:SV_GroupIndex) {
     float4 bound=asfloat(raw.Load4(off));
     float3 center=mul(item.object,float4(bound.xyz,1)).xyz;
     if(!visibleBox(center,(bound.w*job.stretch).xxx,part.w))return;
+    // Join consecutive, visible index spans with the same surface error.
+    // Only merge after checking actual offsets. Hardware lane order need
+    // not agree with SV_GroupIndex, and culled lanes can split any span.
+    uint nextLane = WaveGetLaneIndex() + 1;
+    uint4 active = WaveActiveBallot(true);
+    bool hasNext = nextLane < WaveGetLaneCount() && (active[(nextLane >> 5) & 3] & (1u << (nextLane & 31))) != 0;
+    uint2 next = WaveReadLaneAt(part.yz, hasNext ? nextLane : WaveGetLaneIndex());
+    bool endRun = !hasNext || next.x != part.y || next.y != part.z + part.w;
+    uint runId = WavePrefixCountBits(endRun);
+    uint preceding = WaveMultiPrefixSum(part.w, WaveMatch(runId));
+    if (!endRun) return;
+    part.z -= preceding;
+    part.w += preceding;
     // Only accepted clusters append a command. Count and arguments share
     // one buffer, so no CPU round trip is needed for ExecuteIndirect.
     uint amount=WaveActiveCountBits(true);
@@ -167,7 +180,9 @@ void SelectClustersCS(uint2 group:SV_GroupID,uint lane:SV_GroupIndex) {
         commands.InterlockedAdd(4,1-prior);
         commands.InterlockedAdd(12,total);
     }
-    uint output=commandBase(frame.counts.x+WaveReadLaneFirst(first)+WavePrefixCountBits(true));
+    uint slot=WaveReadLaneFirst(first)+WavePrefixCountBits(true);
+    if(slot>=commandLimit)return;
+    uint output=commandBase(frame.counts.x+slot);
     uint start=(indices-item.geometry.z)/4+part.z;
     commands.Store4(output,item.indexView);
     float deviation = part.y==NoOffset ? 0 : asfloat(raw.Load(groups+32*part.y+16));

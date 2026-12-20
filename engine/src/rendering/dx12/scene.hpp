@@ -33,7 +33,7 @@ struct Section : MeshPart {
     SurfaceMaps<Image> material;
     uint4 geometry, indexView;
     uint vertexCount{};
-    uint clusterStart{}, clusterCount{}, clusterBytes{};
+    uint clusterStart{}, clusterCount{}, clusterBytes{}, clusterCommands{};
     void bind(const RawBuffer&, unsigned v, unsigned i, unsigned vertices);
 };
 struct Model : animation::Rig {
@@ -89,7 +89,7 @@ struct Scene {
     std::vector<ProbeData> probes;
     std::vector<PlacementJob> jobs;
     std::vector<ClusterJob> clusterJobs;
-    uint clusterCount{};
+    uint clusterCount{}, clusterCommands{};
     float clusterPixels{};
     struct WindStream {
         uint draw;

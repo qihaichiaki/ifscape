@@ -191,7 +191,8 @@ def run(work, reports, jobs):
             )
             require(full[t]["triangles"] == 294912 and not full[t]["clusterDraws"], (mode, t, "reference"))
             require(
-                stage["clusterCandidates"] == count and stage["clusterDraws"] > 0, (mode, t, "no cluster selection")
+                stage["clusterCandidates"] == count and 0 < stage["clusterDraws"] <= stage["clusterCapacity"] < count,
+                (mode, t, "cluster command bound"),
             )
             require(0 < stage["triangles"] == stage["clusterTriangles"] <= 294912, (mode, t, "triangle counters"))
             if t == 25:
