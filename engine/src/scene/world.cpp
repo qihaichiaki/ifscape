@@ -17,6 +17,16 @@ void require(bool condition, const std::string& message) {
     if (!condition) throw std::invalid_argument(message);
 }
 template<class T> void decode(const Json& value, T& target) { value.get_to(target); }
+void decode(const Json& value, int& target) {
+    require(value.is_number_integer() && value.get<double>() >= INT32_MIN && value.get<double>() <= INT32_MAX,
+            "expected integer");
+    target = value.get<int>();
+}
+void decode(const Json& value, float& target) {
+    require(value.is_number(), "expected number");
+    target = value.get<float>();
+    require(std::isfinite(target), "expected finite number");
+}
 void decode(const Json& value, uint16_t& target) {
     require(value.is_number_integer() && value>=0 && value<=65535,"expected unsigned 16-bit integer");
     target=value.get<uint16_t>();
@@ -214,6 +224,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("fogStart",v.fogStart); a("fogEnd",v.fogEnd); a("shadowSize",v.shadowSize); a("shadows",v.shadows);
         a("shadowCascades",v.shadowCascades); a("shadowSoftness",v.shadowSoftness);
         a("shadowCache", v.shadowCache);
+        a("pointShadowLimit", v.pointShadowLimit);
         a("exposure",v.exposure); a("bloom",v.bloom);
         a("filmic", v.filmic);
         a("warmth", v.warmth);
@@ -610,6 +621,7 @@ void validateComponent(const Environment& environment) {
     require(env.iblIntensity>=0 && std::isfinite(env.iblIntensity) && std::isfinite(env.iblRotation) &&
             env.iblBackground>=0 && env.iblBackground<=1,"invalid probe intensity, rotation or background");
     require(env.shadowCascades>=1 && env.shadowCascades<=3,"shadowCascades must be 1..3");
+    require(env.pointShadowLimit >= 0 && env.pointShadowLimit <= 8, "pointShadowLimit must be 0..8");
     require(env.samples==1 || env.samples==2 || env.samples==4,"samples must be 1, 2 or 4");
     require(env.shadowSoftness>=0 && env.shadowSoftness<=1,"shadowSoftness must be in [0,1]");
     require(env.temporalSharpness >= 0 && env.temporalSharpness <= 1, "temporalSharpness must be in [0,1]");
@@ -634,9 +646,10 @@ void validateComponent(const Light3D& l) {
             l.softness>=0 && l.softness<=1 && l.priority>=-32768 && l.priority<=32767 &&
             l.scatter>=0 && std::isfinite(l.scatter),
             "invalid local light or priority");
-    require((!l.shadows && l.cookie.empty()) || (l.cone>=.1f && l.range>=.01f),
-            "projected lights need a spot cone >= 0.1 degrees and range >= 0.01");
+    require((!l.shadows && l.cookie.empty()) || (l.range >= .01f && (l.cone == 0 || l.cone >= .1f)),
+            "projected lights need a point or spot cone >= 0.1 degrees and range >= 0.01");
     if (!l.cookie.empty()) {
+        require(l.cone >= .1f, "a light cookie requires a spotlight");
         require(assetPath(l.cookie), "expected an assets/ light cookie");
         const auto ext = assetExtension(l.cookie);
         require(ext == ".png" || ext == ".jpg" || ext == ".jpeg", "expected a PNG or JPEG light cookie");
@@ -657,13 +670,6 @@ struct PatchReader {
     size_t& read;
     template<class T> void operator()(const char* key,T& value) const {
         if (!source.contains(key)) return;
-        if constexpr (std::is_same_v<T,int>) {
-            const auto& v=source.at(key);
-            require(v.is_number_integer() && v.get<double>()>=INT32_MIN && v.get<double>()<=INT32_MAX,
-                    std::string(key)+": expected integer");
-        }
-        if constexpr (std::is_same_v<T,float>)
-            require(source.at(key).is_number(),std::string(key)+": expected number");
         Reader{source}(key,value);
         ++read;
     }

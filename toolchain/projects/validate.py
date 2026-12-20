@@ -326,8 +326,10 @@ class Check:
                 self.issue(path + "/light/cone", "expected 0 for a point light or a half-angle below 90 degrees")
             if light.get("shadows") or light.get("cookie"):
                 cone, reach = light.get("cone", 0), light.get("range", 8)
-                if number(cone) and cone < .1 or number(reach) and reach < .01:
-                    self.issue(path + "/light", "projected lights need a spot cone >= 0.1 degrees and range >= 0.01")
+                if number(cone) and 0 < cone < 0.1 or number(reach) and reach < 0.01:
+                    self.issue(path + "/light", "use a point or spot cone >= 0.1 degrees and range >= 0.01")
+                if light.get("cookie") and cone == 0:
+                    self.issue(path + "/light/cookie", "a light cookie requires a spotlight")
             cookie = light.get("cookie", "")
             if cookie != "":
                 if (
@@ -519,6 +521,9 @@ class Check:
             self.issue("/environment/samples", "expected an integer of 1, 2 or 4")
         if type(count) is not int or count not in (1, 2, 3):
             self.issue("/environment/shadowCascades", "expected an integer from 1 to 3")
+        points = env.get("pointShadowLimit", 4)
+        if type(points) is not int or not 0 <= points <= 8:
+            self.issue("/environment/pointShadowLimit", "expected an integer from 0 to 8")
         if number(env.get("exposure")) and not -12 <= env["exposure"] <= 12:
             self.issue("/environment/exposure", "expected -12 to 12 stops")
         start, end = env.get("fogStart", 28), env.get("fogEnd", 85)

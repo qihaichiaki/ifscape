@@ -199,6 +199,10 @@ vec3 nearby(vec3 point,vec3 n,vec3 v,vec3 diffuse,vec3 f0,float rough,bool recei
             if (strength<=0.0) continue;
             energy.rgb*=projected(recordAt(id,3),point,n,dot(l,n),receives,false,dx,dy);
         }
+#ifdef IFSCAPE_GPU_GRID
+        else if (receives && energy.w< -2.5)
+            energy.rgb*=pointVisibility(recordAt(id,3),-delta,n,dot(l,n),false);
+#endif
         light+=lighting(n,v,l,diffuse,f0,rough)*energy.rgb*strength;
     }
     return light;
