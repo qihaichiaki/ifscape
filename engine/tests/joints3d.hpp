@@ -179,4 +179,37 @@ return {
     step();
     near(glm::distance(target.worldAnchor, stop), 0, .0001f, "kinematic target stops without an extra substep");
     near(glm::distance(target.worldAnchorB, stop), 0, .001f, "substepped follower stops on the anchor");
+
+    World tilted;
+    Physics rig;
+    auto& upper = tilted.create("upper");
+    upper.body3d.emplace().type = "kinematic";
+    upper.body3d->lockRotation = false;
+    auto& lower = tilted.create("lower");
+    lower.body3d.emplace().type = "dynamic";
+    lower.body3d->lockRotation = false;
+    lower.body3d->gravity = false;
+    lower.rotation.x = 70;
+    Joint3D elbow;
+    elbow.type = "hinge";
+    elbow.a = "upper";
+    elbow.b = "lower";
+    elbow.axis = {1, 0, 0};
+    elbow.limits = Vec2(-70, 75);
+    tilted.setJoint3D("elbow", elbow);
+    rig.sync(tilted);
+    for (float bend : {0.f, 35.f, -25.f}) {
+        upper.rotation.y = 65;
+        lower.rotation = {70 + bend, 65, 0};
+        rig.step(tilted, c.contacts);
+        near(tilted.joints3D().at("elbow").state.angle, bend, .001f, "bend excludes shared world rotation");
+    }
+    tilted.destroy("upper");
+    for (float yaw : {89.999f, -89.999f, 90.f, -90.f}) {
+        lower.rotation = {70, yaw, 17};
+        const auto expected = lower.matrix();
+        rig.step(tilted, c.contacts);
+        for (int i = 0; i < 3; ++i)
+            near(glm::distance(lower.matrix()[i], expected[i]), 0, .00001f, "recover near-vertical body axes");
+    }
 }
