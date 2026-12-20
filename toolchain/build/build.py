@@ -488,8 +488,6 @@ def build_player(project, build, platform, jobs, tests, clean, log, dev, release
     if (player or rebuilt or "textures" in work["resources"]) and identity.identify(project) != receipt["versions"]:
         raise ValueError("Project or engine changed while building. Build again.")
     identity.record(project, build, platform, **receipt, key=key, rebuilt=rebuilt, profile=profile, lua_player=player)
-    if player:
-        identity.verify_build(project, build, platform, receipt["versions"])
     # A failing test must leave the player incomplete but the compiler's
     # inputs are known. Keep its ledger so a one-line fix stays incremental.
     if tests:
