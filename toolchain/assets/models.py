@@ -139,8 +139,8 @@ def check_model(file: Path, assets: Path, issue):
             issue(path, "expected an image URI or valid buffer view")
 
     for _, path, skin in objects("skins"):
-        if not isinstance(skin.get("joints"), list) or not 1 <= len(skin["joints"]) <= 64:
-            issue(path + "/joints", "expected 1..64 joints per skin")
+        if not isinstance(skin.get("joints"), list) or not 1 <= len(skin["joints"]) <= 256:
+            issue(path + "/joints", "expected 1..256 joints per skin")
 
     for _, path, mesh in objects("meshes"):
         if not mesh.get("primitives"):

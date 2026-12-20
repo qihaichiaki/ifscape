@@ -79,7 +79,7 @@ void loadRig(Rig& model,const cgltf_data& data) {
     model.hierarchy.build(model.nodes);
     for (size_t i=0;i<data.skins_count;++i) {
         const auto& skin=data.skins[i];
-        expect(skin.joints_count>0 && skin.joints_count<=64,"skin needs 1..64 joints");
+        expect(skin.joints_count > 0 && skin.joints_count <= maxSkinJoints, "skin needs 1..256 joints");
         auto& rig=model.skins.emplace_back();
         for (size_t j=0;j<skin.joints_count;++j) {
             rig.nodes.push_back(cgltf_node_index(&data,skin.joints[j]));

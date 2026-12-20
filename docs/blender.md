@@ -73,5 +73,5 @@ python ifscape.py asset blender "$demo/swallow.json" --blender $blender --replac
 独立命令 `asset preflight FILE.glb [--recipe RULES.json] --json` 也接受仅包含 `clips`、`materials`、`sockets` 或 `budget` 的检查文件。成功时查看 `clips[].seam`、`skinJoints`、`materialSlots`、预算实测和 `warnings`。失败时查看 `error.path` 或 `error.issues`。例如 `/animations/0/channels/4` 对应第一段动画的第五条轨道，循环问题会给出节点和差值。
 
 - 接受单个二进制块、内嵌 PNG 或 JPEG 的自包含 [glTF 2.0 GLB](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html)。此预检流程要求普通三角面和首套 UV，检查索引、属性范围和图像签名。形态增量和权重动画输出允许稀疏访问器，其他稀疏数据或压缩网格请先展开。不会解码每个像素。
-- 每套蒙皮上限 64 个关节，每个顶点最多 4 个影响。多出的影响、无效索引、负骨骼权重和全零骨骼权重需要在源模型修正。骨骼权重未归一会给出提醒。角色动画可使用平移、四元数旋转、缩放和形态键权重。形态键允许负值。
+- 每套蒙皮上限 256 个关节，每个顶点最多 4 个影响。多出的影响、无效索引、负骨骼权重和全零骨骼权重需要在源模型修正。骨骼权重未归一会给出提醒。角色动画可使用平移、四元数旋转、缩放和形态键权重。形态键允许负值。
 - 循环首尾的平移与缩放向量差、每个形态键的权重差各容许 0.001，旋转差容许 0.25°。四元数正负等价，三次样条比较关键值。首尾速度、衣摆碰撞、脚步漂移和实机配色仍需复查。可在[工作台](studio-3d.md)选中模型，查看动作与挂点，再在[运行中跟踪](motion3d.md)关键部位。

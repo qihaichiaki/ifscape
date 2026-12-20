@@ -116,6 +116,19 @@ void animation3DTests() {
     constexpr auto file = "assets/scripts/gait.lua";
     writeBytes(root / file, Bytes(lua.begin(), lua.end()));
     Assets assets({root});
+    Json slots = {{"asset", {{"version", "2.0"}}}, {"nodes", Json::array()}, {"skins", Json::array()}};
+    slots["skins"].push_back({{"joints", Json::array()}});
+    for (int i = 0; i <= 256; ++i) {
+        slots["nodes"].push_back({{"translation", {i, 0, 0}}});
+        slots["skins"][0]["joints"].push_back(i);
+        if (i == 255)
+            writeJsonFile(root / "assets/full.gltf", slots);
+    }
+    writeJsonFile(root / "assets/overflow.gltf", slots);
+    const auto full = animation::Rig::load(assets, "assets/full.gltf");
+    check(full.bindPose.palettes.front().size() == 256 && full.bindPose.palettes.front()[255][3].x == 255,
+          "a full native palette preserves the last matrix");
+    rejects([&] { animation::Rig::load(assets, "assets/overflow.gltf"); }, "reject 257 joints without a GPU");
     Script script(assets, file);
     script.call("update", c);
     check(c.state.at("count") == 1 && c.state.at("phase") > .5, "Lua steps one shared profile for two actors");

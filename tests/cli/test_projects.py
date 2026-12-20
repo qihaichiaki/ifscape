@@ -312,7 +312,7 @@ class ProjectTests(unittest.TestCase):
         data["bufferViews"][0]["byteOffset"] = 8
         data["meshes"][0]["primitives"][0]["mode"] = 1
         data["images"] = [{"uri": "missing.png"}]
-        data["skins"] = [{"joints": list(range(65))}]
+        data["skins"] = [{"joints": list(range(257))}]
         write_json(file, data)
         paths = {issue["path"] for issue in validate(self.game)["issues"]}
         self.assertEqual(paths, {"/buffers/0/uri", "/buffers/1/uri", "/bufferViews/0", "/images/0/uri",

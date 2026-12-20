@@ -32,7 +32,9 @@ Stage::Stage(Assets& assets,Textures& bank) : assets_(assets),textures_(bank),
     shader_(assets,"world.vert","world.frag"),depth_(assets,"world.vert","depth.frag"),
     sky_(assets,"sky.vert","sky.frag"),pipeline_(assets),effects_(assets,bank),probes_(assets) {
     glBindBuffer(GL_UNIFORM_BUFFER,bones_.id());
-    glBufferData(GL_UNIFORM_BUFFER,64*sizeof(Mat4),nullptr,GL_DYNAMIC_DRAW);
+    // One shared buffer. Each draw updates only the active matrices.
+    static_assert(animation::maxSkinJoints * sizeof(Mat4) == 16 * 1024);
+    glBufferData(GL_UNIFORM_BUFFER, animation::maxSkinJoints * sizeof(Mat4), nullptr, GL_DYNAMIC_DRAW);
     glBindBufferBase(GL_UNIFORM_BUFFER,0,bones_.id());
     checkGL("3D initialization");
 }

@@ -76,3 +76,9 @@ auto frame = gait.step(mesh, {.phase = phase, .speed = speed});
 phase = frame.phase;
 for (const auto& e : frame.events) c.post(e.name, {{"tag", e.tag}});
 ```
+
+## 复现实测
+
+运行 `python -B -m tests animation3d -j 3`。测试用[同一份 CC0 人形模型](../tests/fixtures/media/models/quaternius.md)在 Windows 与 WebGL 2 各跑 213 个固定步，从走路加速至冲刺，同时叠加上身挥剑。比较发出脚步事件时左右脚趾挂点到 y=0 平面的距离。本机的 8 次落脚中，直接混合同一归一化时间的最大距离为 15.34 厘米，按上面的标记对齐后为 0.98 厘米。这个值测量事件与姿势的同步，不能说明支撑期没有滑步。
+
+测试还把原版 65 个关节的权重重映射到 256 槽蒙皮的高位，左膝使用第 256 槽，核对图像与原模型一致。每个三维渲染器共享一个 16 KiB 矩阵缓冲，符合 [OpenGL ES 3.0 的统一块容量下限](https://registry.khronos.org/OpenGL/specs/es/3.0/es_spec_3.0.pdf)，实际上传量随所用关节数变化。

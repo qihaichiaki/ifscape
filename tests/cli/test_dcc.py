@@ -95,14 +95,31 @@ class AssetChecks(unittest.TestCase):
                           "/animations/0/channels/0"}, {i["path"] for i in issues})
         self.assertAlmostEqual(120., next(i["delta"] for i in issues if "delta" in i), places=4)
 
+    def test_skin_joint_budget(self):
+        def extend(count):
+            def edit(data):
+                data["nodes"].extend({"name": f"joint_{i}"} for i in range(1, count))
+                data["nodes"][1]["children"] = list(range(2, count + 1))
+                data["skins"][0]["joints"] = list(range(1, count + 1))
+
+            return edit
+
+        self.rule["budget"]["joints"] = 256
+        self.assertEqual(self.inspect(edit=extend(256), joint=255)["joints"], [256])
+        with self.assertRaises(Problem) as error:
+            self.inspect(edit=extend(257), joint=255)
+        self.assertIn("1..256 joints", str(error.exception.details))
+
     def test_engine_limits_and_corruption(self):
         cases = (
-            {"weights": (0, 0, 0, 0)}, {"joint": 1}, {"end": 0},
+            {"weights": (0, 0, 0, 0)},
+            {"joint": 1},
+            {"end": 0},
             {"edit": lambda d: d["accessors"][0].update(count=7000000)},
             {"edit": lambda d: d["bufferViews"][0].update(byteStride=3)},
             {"edit": lambda d: d["nodes"][0].update(name="tip")},
             {"edit": lambda d: d["nodes"][1].update(children=[1])},
-            {"edit": lambda d: d["skins"][0].update(joints=[1]*65)},
+            {"edit": lambda d: d["skins"][0].update(joints=[1, 1])},
             {"edit": lambda d: d["meshes"][0]["primitives"][0].update(targets=[{"POSITION": 1}])},
             {"edit": lambda d: d["meshes"][0]["primitives"][0]["attributes"].update(JOINTS_1=1)},
             {"edit": lambda d: d.update(images=[{"uri": "absent.png"}])},
