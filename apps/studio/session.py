@@ -14,6 +14,7 @@ from toolchain.projects.project import Project, Problem, VERSION, build, parse_o
 from .document import CAMERAS, Document, require, valid_value
 from . import writeback, records, comparison, composition, lighting, resources, sequences, collision
 from . import collision_mesh, hierarchy, inputs, instance_assets, instance_bake, joints, prefab_export, terrain
+from . import terrain_sculpt
 from .scenes import SceneLibrary
 from . import asset_desk, asset_import, preview_entities, thumbnails, model_swap, parenting
 from . import actor_binding, actor_install, actor_play, actors, fbx_import, fbx_sources, outfit, socket_frames
@@ -64,6 +65,8 @@ READS = {
     "terrain.sources",
     "terrain.plan",
     "terrain.sample",
+    "terrain.sculpt",
+    "terrain.view",
     "plan",
     "scenes",
     "source",
@@ -130,6 +133,7 @@ OPERATIONS = (
     "input.save",
     "prefab.export",
     "terrain.create",
+    "terrain.derive",
     "undo",
     "redo",
     "discard",
@@ -180,6 +184,9 @@ AUTHORING = {
     "prefab.extract",
     "terrain.plan",
     "terrain.create",
+    "terrain.sculpt",
+    "terrain.derive",
+    "terrain.view",
     "resources.move",
     "resources.import",
     "resources.fbx.import",
@@ -466,6 +473,7 @@ class Session:
                 isinstance(key, str) and key in target.current["entities"], "该场景没有这个对象。", "unknown_entity"
             )
         self.remember()
+        terrain_sculpt.release(self)
         self.library.activate(target)
         # A launch parameter belongs to this session, not to a saved scene
         # or to the personal settings restored by the next Studio process.
@@ -642,6 +650,8 @@ class Session:
                     "会话或工程副本已切换。", "wrong_session", session=self.id, copy=self.project.copy_id)
             if op == "describe":
                 reads = READS if thumbnails.supported(self) else READS - {"catalog.thumbnails", "material.swatches"}
+                if self.args and not self.native:
+                    reads = reads - {"terrain.view"}
                 can_compare = self.dimension == "3d" and (self.native or not self.args)
                 host = self.host_info()
                 if not can_compare or "script" not in self.project.game:
@@ -840,6 +850,10 @@ class Session:
                 return terrain.forecast(self, a, actor)
             if op == "terrain.sample":
                 return terrain.sample(self, a)
+            if op == "terrain.sculpt":
+                return terrain_sculpt.sculpt(self, a)
+            if op == "terrain.view":
+                return terrain_sculpt.view(self, a, actor)
             if op == "lighting":
                 return lighting.listing(self, a)
             if op == "colliders":
@@ -1294,6 +1308,8 @@ class Session:
             return prefab_export.prepare(self, a, write=True)
         elif op == "terrain.create":
             return terrain.create(self, a)
+        elif op == "terrain.derive":
+            return terrain_sculpt.derive(self, a)
         elif op == "transaction":
             require(not self.args, "在线操作请先预览再保存。")
             require(a.get("stamp") == self.stamp, "工程版本已变更。", "source_conflict")
@@ -1320,6 +1336,7 @@ class Session:
             raise Problem("unknown_operation", "未知操作。", op=op)
 
     def release_resources(self):
+        terrain_sculpt.release(self)
         actor_play.close(self)
         if self.gallery:
             self.gallery.close()

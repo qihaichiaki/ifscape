@@ -185,6 +185,13 @@ def offline(session, request, args):
         session.active_paths = {name: root / name for name in session.active_paths}
         session.native = host
         try:
+            if request["op"] == "terrain.view":
+                from .terrain_sculpt import still
+
+                require(recording is None, "地形画面按场景开局载入。", "invalid_script")
+                host.prepare(session)
+                host.stage(session, session.doc.preview())
+                return still(session, options)
             if request["op"] == "actor.run":
                 # The private movement scene is the only entry to run.
                 # Never boot the project's own script as a side effect.

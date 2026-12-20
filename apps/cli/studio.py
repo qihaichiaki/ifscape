@@ -15,7 +15,7 @@ from toolchain.projects.project import Problem, Project, parse_object, read_obje
 from toolchain.inspection.replay import lookup
 from toolchain.sessions.runner import png_size
 
-FRAME_READS = ("actor.run", "cloth.sample", "lighting.compare", "material.compare", "pixel")
+FRAME_READS = ("actor.run", "cloth.sample", "lighting.compare", "material.compare", "pixel", "terrain.view")
 
 
 def register(command):
@@ -57,14 +57,14 @@ def register(command):
         if action == "project":
             p.add_argument(
                 "--build-dir",
-                help="Windows development build for actor.run, cloth.sample, lighting.compare, material.compare or pixel",
+                help="Windows development build for actor.run, cloth.sample, lighting.compare, material.compare, pixel or terrain.view",
             )
             p.add_argument("--no-build", action="store_true", help="Reuse a current development build")
             p.add_argument(
                 "-j",
                 "--jobs",
                 type=int,
-                help="Build jobs for actor.run, cloth.sample, lighting.compare, material.compare or pixel",
+                help="Build jobs for actor.run, cloth.sample, lighting.compare, material.compare, pixel or terrain.view",
             )
         if action in ("state", "op", "project"):
             p.add_argument(
@@ -77,7 +77,7 @@ def register(command):
             p.add_argument(
                 "--out",
                 type=Path,
-                help="Save a new PNG from actor.run, cloth.sample, lighting.compare, material.compare or pixel",
+                help="Save a new PNG from actor.run, cloth.sample, lighting.compare, material.compare, pixel, terrain.sculpt or terrain.view",
             )
             kind = p.add_mutually_exclusive_group(required=True)
             kind.add_argument(
@@ -125,17 +125,22 @@ def operation(args, target):
         if args.base is not None:
             request.setdefault("base", args.base)
         if getattr(args, "out", None) is not None:
-            if request.get("op") not in FRAME_READS:
+            if request.get("op") not in (*FRAME_READS, "terrain.sculpt"):
                 raise Problem(
                     "bad_request",
-                    "Use --out only with actor.run, cloth.sample, lighting.compare, material.compare or pixel.",
+                    "Use --out with actor.run, cloth.sample, lighting.compare, material.compare, pixel, terrain.sculpt or terrain.view.",
                 )
             if args.out.suffix.lower() != ".png" or args.out.exists() or linked(args.out):
                 raise Problem("bad_output", "Choose a new PNG file.")
             request.pop("responseFields", None)
             options = request.setdefault("args", {})
             default = {"actor.run": True, "cloth.sample": True, "pixel": "frame"}.get(request["op"], "pair")
-            if not isinstance(options, dict) or options.setdefault("image", default) in (False, "none"):
+            if request["op"] == "terrain.sculpt" and isinstance(options, dict):
+                options["preview"] = True
+            elif request["op"] == "terrain.view" and isinstance(options, dict):
+                if "point" in options or options.get("release"):
+                    raise Problem("bad_request", "A terrain.view pick or release does not render an image.")
+            elif not isinstance(options, dict) or options.setdefault("image", default) in (False, "none"):
                 raise Problem("bad_request", "Choose a rendered image for --out.")
     else:
         fields = {"state": {"full": getattr(args, "full", False)}, "capture": {"view": getattr(args, "view", "")}}
@@ -185,7 +190,7 @@ def dispatch(args, emit):
             ):
                 raise Problem(
                     "bad_request",
-                    "Player build options require actor.run, cloth.sample, lighting.compare, material.compare or pixel.",
+                    "Player build options require actor.run, cloth.sample, lighting.compare, material.compare, pixel or terrain.view.",
                 )
             result = model.request(request, fields=args.select)
     else:
@@ -225,7 +230,10 @@ def dispatch(args, emit):
                 result["source"] = {k: capture.get(k) for k in ("scene", "frame", "generation", "ticks", "camera3d")}
                 result.update(markers=capture["markers"], markerCount=capture["markerCount"])
     if args.action in ("op", "project") and getattr(args, "out", None):
-        raw = base64.b64decode(result.pop("png").split(",", 1)[1], validate=True)
+        preview = request["op"] == "terrain.sculpt"
+        raw = base64.b64decode(result.pop("image" if preview else "png").split(",", 1)[1], validate=True)
+        if preview:
+            result["imageWidth"], result["imageHeight"] = png_size(raw)
         if tuple(png_size(raw)) != (result["imageWidth"], result["imageHeight"]):
             raise Problem("bad_frame", "Mismatched preview size.")
         try:

@@ -22,7 +22,7 @@ _FIELD = (
     r"|body3d/model|sprite/texture|light/cookie|probe/map|emitter3d/file)"
 )
 _SOUND = r"/(?:events/[^/]+(?:/surfaces/[^/]+)?/files(?:/\d+)?|scenes/[^/]+/layers/[^/]+/file)"
-_SURFACE = r"/(?:height|layers/\d+/(?:albedo|normal|orm|mask))"
+_SURFACE = r"/(?:height|paint|layers/\d+/(?:albedo|normal|orm|mask|relief))"
 
 
 def declared(edge):
@@ -83,6 +83,7 @@ def ancillary(inputs, graph):
                 and doc.keys()
                 <= {
                     "height",
+                    "paint",
                     "size",
                     "origin",
                     "id",
@@ -106,11 +107,13 @@ def ancillary(inputs, graph):
             continue
         # A recipe in the mounted tree can use names relative to its own folder.
         layers = doc.get("layers")
-        paths = [("/height", doc["height"])]
+        paths = [("/height", doc["height"]), ("/paint", doc.get("paint"))]
         if isinstance(layers, list):
             for i, layer in enumerate(layers):
                 if isinstance(layer, dict):
-                    paths.extend((f"/layers/{i}/{k}", layer.get(k)) for k in ("albedo", "normal", "orm", "mask"))
+                    paths.extend(
+                        (f"/layers/{i}/{k}", layer.get(k)) for k in ("albedo", "normal", "orm", "mask", "relief")
+                    )
         for at, raw in paths:
             if isinstance(raw, str) and not raw.startswith(("art/", "assets/", "#")):
                 target = posixpath.join(posixpath.dirname(name), raw)

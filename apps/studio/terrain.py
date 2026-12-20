@@ -29,6 +29,35 @@ def describe():
             "args": ["recipe", "value?", "source?", "out?", "scene?", "samples?", "preview?", "keep?"],
         },
         "create": {"op": "terrain.create", "args": ["recipe", "value?", "source?", "out", "scene?", "ticket"]},
+        "sculpt": {
+            "op": "terrain.sculpt",
+            "args": ["scene?", "recipe?", "out?", "strokes", "samples?", "preview?", "keep?", "draft?"],
+            "tools": ["raise", "lower", "flatten", "smooth", "paint", "erase"],
+            "stroke": {
+                "tool": "raise",
+                "radius": 4,
+                "points": [[0, 0], [1, 0]],
+                "amount": 1,
+                "strength": 0.7,
+                "hardness": 0.4,
+            },
+        },
+        "view": {
+            "op": "terrain.view",
+            "host": "windows",
+            "args": [
+                "scene?",
+                "recipe?",
+                "strokes?",
+                "camera3d?",
+                "point?",
+                "original?",
+                "draft?",
+                "ticket?",
+                "release?",
+            ],
+        },
+        "derive": {"op": "terrain.derive", "args": ["scene?", "recipe?", "out", "strokes", "ticket", "draft?"]},
         "space": "world",
         "sample": {"op": "terrain.sample", "args": {"ticket": "from terrain.plan with keep=true", "samples": [[0, 0]]}},
         "maxSamples": MAX_POINTS,
@@ -98,7 +127,7 @@ def tile_for(image):
 
 def available(project, base, *, recipe=False):
     stem = base.removesuffix(".terrain.json") if recipe else base
-    names = ["scenes", "assets/terrain"]
+    names = ["scenes", "assets/terrain", "art/terrain"]
     if recipe:
         names = [str(PurePosixPath(stem).parent)]
         stem = PurePosixPath(stem).name
@@ -107,6 +136,8 @@ def available(project, base, *, recipe=False):
         folder = guard_project(project.path / name)
         if folder.is_dir():
             used.update(track_assets.folded(p.name) for p in folder.iterdir())
+            if name == "art/terrain" and not recipe:
+                used.update(track_assets.folded(p.name.removesuffix(".origin.json")) for p in folder.iterdir())
     i = 1
     while True:
         candidate = stem + ("" if i == 1 else f"_{i:02}") + (".terrain.json" if recipe else "")
@@ -344,6 +375,10 @@ def create(session, args):
             output = compiler.publish(planned, write_recipe=new)
     except (OSError, ValueError) as exc:
         raise Problem("invalid_terrain", str(exc)) from exc
+    return created(session, output, args["recipe"], new)
+
+
+def created(session, output, recipe, new=True):
     # A successful export is independent of a hot reload. Only offer automatic
     # remount when every change is an addition made by this exact operation.
     written = {f for f in output["files"] if f.startswith(("assets/", "scenes/"))}
@@ -359,7 +394,7 @@ def create(session, args):
     return {
         "terrain": {
             "entry": output["entry"],
-            "recipe": args["recipe"],
+            "recipe": recipe,
             "newRecipe": new,
             "files": len(written),
             "target": target,
