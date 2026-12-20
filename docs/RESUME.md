@@ -6,7 +6,7 @@
 
 | 仓库 | 分支和进展 |
 | --- | --- |
-| `D:\dev\ifscape` | `codex/formation-3d`，起始 `466c51e`。集成点 `050b8a1` 包含原生工作台、预编译播放器、分区预取、实例流、地形、漫反射光场、全向阴影、角色动作匹配和刚体关节 |
+| `D:\dev\ifscape` | `codex/formation-3d`，起始 `466c51e`。集成点 `d06fe95` 含 D3D12、原生工作台、预编译播放器、分区预取、实例流、地形、漫反射光场、实体关节、角色动作匹配与接触校准 |
 | `D:\dev\ifscape_games\Projects\aerolith` | `codex/first-flight` · `2cde1d2`，飞行、观潮与拍照 |
 | `D:\dev\ifscape_games\Projects\chime` | `codex/clocktower` · `df02f00`，标题、观演、辅助难度、续玩、三幕战斗和精致档混合抗锯齿 |
 
@@ -26,7 +26,8 @@ python ifscape.py studio open templates/locomotion
 python -B -m tests --list
 ```
 
-- Windows 优先选择 GL 4.3，保留 GL 3.3 和可选 WebGL 2。阴影复用默认开，时间抗锯齿、地平线遮蔽、BC7 纹理按需开。详见[布光](lighting.md)、[构建](build.md)和[帧分析](frame-profile.md)。当前已有 RTX 5080 实测，实体手柄、其他显卡和移动平台未验证。
+- Windows `auto` 目前使用 OpenGL，原生高品质研发使用 [D3D12](native-gpu.md)。显式选 `--renderer d3d12`，测试包和工作包分别检查，不要把单卡数据外推至其他设备。已有 RTX 5080 实测，实体手柄、其他显卡和移动平台未验证。详见[布光](lighting.md)、[构建](build.md)和[帧分析](frame-profile.md)。
+- D3D12 已接入 GPU 实例剔除、间接绘制、HDR 时序重建、分区灯光、DXR 阴影、体积光、间接光遮蔽、单次反射、景深、调色、Studio 点选及共享画面。全局反射沿用强度值，字段名改成 `reflections`。验证见 `tests/visual/d3d12.py`、`horizon.py` 和 `reflections.py`，后两者指定 `--renderer d3d12`。
 - [分区场景](partition.md)已在 Windows 和 Web 验证 4,096 格的实例、物理、往返、源定位和 Studio 单项编辑。独立素材回收核对过压缩图、原图、内嵌与外部文件。第三人称模板另制副本切成 18 区跑完三条回放，24 个采样时刻脚部轨迹相同，边缘仍有少量像素差异。角色示例使用 Quaternius CC0，另以 KayKit 实测[重定向与接触校准](retarget.md)。请用 `new` 新建独立副本练习。
 - 入场及三幕已经在两端演完。《第十三声》10 组和《浮光纪》5 组用例在本阶段早期通过，两作应在交付前以最新版本重跑。双端精简工作包已在中间版本解压验证创建、Hub、Studio、回放和出包，交付版还需重建。
 - 日常验证默认选 Windows 原生，Web 专项、明确的跨平台风险及交付再按需验证。单独运行 `tests/regression/partition.py`、`residency.py`、`animation_residency.py` 等脚本可传 `--platform windows`。原生分批上传、共享动画库、支撑脚锁定、斜坡贴合、阵列布景和调色已经合入。独立工作包中间版完成 Hub、Studio、回放与分发试验。
@@ -34,7 +35,7 @@ python -B -m tests --list
 - [地形制作](terrain.md)支持高度图、分层外观、地块自动细分和渐变、碰撞表面及跨块植被。Windows 上 16 块地形与单块基准的俯视无光照截图一致，另测过抗锯齿与阴影。Studio 已能布置全向点光阴影、烘焙漫反射与跨地块散布，层级和局部编辑已用 65,536 个实体测过。
 - [刚体动力学](dynamics3d.md)支持力、冲量、阻尼、接触速率、四种关节、电机、限位与断开，Windows 两个分区的机械回放已通过。更新 ReactPhysics3D 时需保留或复核本地电机方向和平行射线处理。详见[第三方改动](../licenses/README.md)。
 - [资源移动](asset-audit.md)支持预演、精确改写引用与撤销。需人工核对脚本和自定义数据。曾移动被 1,024 份 GLB 引用的纹理并验证撤销，Windows 32 块地形副本的移动前后截图一致。先在副本练习。硬中断的恢复边界见文档。
-- 正在继续原生渲染、关节编辑、动作过渡和离线开发参考。查看各分支最新提交，避免重复工作。研发临时根为 `D:\dev\agent\codex\temp\Ifscape\production-20261220-0327`，其中临时 Git 工作树在使用时不可删除，必要的本轮工作记录见 `HANDOFF.md`。新一轮另建隔离目录并显式设置 TEMP、TMP、IFSCAPE_HOME 和 IFSCAPE_TEST_ROOT。
+- 正在继续原生渲染与性能、工程设置和动作过渡。查看各分支最新提交，避免重复工作。研发临时根为 `D:\dev\agent\codex\temp\Ifscape\production-20261220-0327`，其中临时 Git 工作树在使用时不可删除，必要的本轮工作记录见 `HANDOFF.md`。新一轮另建隔离目录并显式设置 TEMP、TMP、IFSCAPE_HOME 和 IFSCAPE_TEST_ROOT。
 - 最终工作包和两作另置 `dist\v0.5.0`。验明来源、许可、离线新建、玩法、回放、独立包、原生窗口及声音后再交付。交付完成后才通过 Codex 向龙娘会话 `01a26916-8365-7570-9dd1-061c6b8554e8` 发送一次通知，授权其独立验收。尚未发送。
 
 按工作需要查阅 [构建与交付](build.md)、[预制件](prefabs.md)、[帧分析](frame-profile.md)、[研读](study.md)、[工作台](studio-3d.md) 和 [工作包](../apps/hub/WORKSHOP.md)。其他入口见根 README。
