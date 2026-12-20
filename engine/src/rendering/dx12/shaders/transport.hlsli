@@ -8,7 +8,7 @@ float3 diffuseExit(HitSurface hit) {
     bool receive = (hit.flags & ReceiveShadow) != 0;
     float3 origin = offsetSurface(hit.p,hit.face,0,0);
     float3 sun = frame.sunDir.xyz;
-    float3 direct = frame.sunLight.rgb * saturate(dot(hit.n,sun)) * cloudShadow(hit.p);
+    float3 direct = sunIrradiance(hit.p.y) * saturate(dot(hit.n,sun)) * cloudShadow(hit.p);
     float redirect = receive ? focusBlend(hit.p) : 0;
     if (receive && frame.sunLight.w > 0 && any(direct > 0))
         direct *= visibility(origin,sun,frame.traceSettings.y,redirect);

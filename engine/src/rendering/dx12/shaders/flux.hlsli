@@ -108,6 +108,6 @@ float3 focusedSun(float3 p, float3 face, float blend) {
         float3 b = lerp(nodeFlux(chart, int2(0, 1)), nodeFlux(chart, int2(1, 1)), f.x);
         light += lerp(a, b, f.y) / float(1u << (2 * chart.level));
     }
-    return light * (blend / FluxUnits) * frame.sunLight.rgb;
+    return light * (blend / FluxUnits) * sunIrradiance(p.y);
 }
 #endif

@@ -34,9 +34,16 @@ float3 stellar(float3 ray) {
     float sparkle = .22 * dust(604 * ray) + .35 * dust(317 * ray + .37);
     return (tint * knots + float3(.75, .81, 1) * (sparkle + .045 * knots * knots)) * belt * (1 - .83 * split);
 }
-float3 skyRadiance(float3 ray, bool solarDisc) {
+float3 skySample(float3 ray, bool solarDisc, float footprint, float vertical) {
     float3 sky = airLight(ray);
-    sky = lerp(sky, frame.ground.rgb, .84 * smoothstep(0.0, .95, -ray.y));
+    if (!frame.airLUT.x) sky = lerp(sky, frame.ground.rgb, .84 * smoothstep(0.0, .95, -ray.y));
+    else if (abs(ray.y-frame.airView.y)<vertical*.5) {
+        float fraction = saturate(.5+(ray.y-frame.airView.y)/vertical);
+        float azimuth = airAzimuth(ray);
+        float3 low = airUnitSky(frame.airView.y-max(1e-7,.5*vertical*(1-fraction)),azimuth);
+        float3 high = airUnitSky(frame.airView.y+.5*vertical*fraction,azimuth);
+        sky = frame.sunLight.rgb*lerp(low,high,fraction);
+    }
     if (frame.clouds.w > 0)
         sky += frame.clouds.w * (dust(ray * 199) + .53 * dust(ray * 378)) * smoothstep(.045, .3, ray.y);
     if (frame.night.y > 0) sky += frame.night.y * stellar(ray) * smoothstep(.015, .21, ray.y);
@@ -47,10 +54,19 @@ float3 skyRadiance(float3 ray, bool solarDisc) {
         float3 tint = lerp(float3(.011, .95, .61), float3(.34, .08, .87), smoothstep(.025, .195, h));
         sky += frame.night.z * tint * smoothstep(.28, .78, rays) * smoothstep(-.02, .032, h) * exp(-max(0, h) * 9);
     }
-    float3 delta = (ray - frame.sunDir.xyz) / max(.0001, frame.sunDir.w * .02);
+    float radius = solarRadius();
+    float3 delta = (ray - frame.sunDir.xyz) / radius;
     float disc = length(delta);
-    if (solarDisc && disc < 1.04) {
+    float feather = frame.airLUT.x ? max(.02,.58*footprint/radius) : .037;
+    if (solarDisc && disc < 1.01+feather) {
         float3 body = sky + frame.sunLight.rgb * 2;
+        if(frame.airLUT.x) {
+            // Use the per-ray visibility here. Multiplying by the
+            // disc-average visibility again would dim the visible crescent.
+            float3 irradiance=frame.sunLight.rgb*solarTransmission(frame.airView.x,ray.y);
+            float visible=saturate(.5+(ray.y-frame.airView.y)/max(1e-7,vertical));
+            body=sky+visible*min(128,irradiance/(Pi*radius*radius));
+        }
         if (frame.night.x > 0) {
             float nz = sqrt(saturate(1 - dot(delta, delta)));
             float3 p = delta - frame.sunDir.xyz * nz;
@@ -59,9 +75,12 @@ float3 skyRadiance(float3 ray, bool solarDisc) {
                 (.83 + .86 * smoothstep(.38, .63, land) + .26 * noise(p * 42)) * (.69 + .31 * nz);
             body = lerp(body, moon, frame.night.x);
         }
-        sky = lerp(body, sky, smoothstep(.964, 1.038, disc));
+        sky = lerp(body, sky, smoothstep(1.001-feather,1.001+feather,disc));
     }
     return environmentSky(ray, sky);
+}
+float3 skyRadiance(float3 ray,bool solarDisc) {
+    return skySample(ray,solarDisc,0,0);
 }
 static const float mirrorPad = 1.48;
 float3 cloudLayer(float3 sky, uint slot, float2 uv, float weight) {

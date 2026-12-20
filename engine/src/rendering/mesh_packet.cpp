@@ -52,7 +52,7 @@ MeshPacket::Map decodeMap(const Paths& paths, const ImageSource& src, size_t& le
         throw SourceOnly{};
     map.pixels = {{rgba, stbi_image_free}, w, h};
     left -= map.pixels.bytes();
-    for (unsigned i = 0; i < std::bit_width(unsigned(std::max(w, h))); ++i)
+    for (int i = 0; i < std::bit_width(unsigned(std::max(w, h))); ++i)
         map.bytes += size_t(std::max(1, w >> i)) * std::max(1, h >> i) * 4;
     return map;
 }

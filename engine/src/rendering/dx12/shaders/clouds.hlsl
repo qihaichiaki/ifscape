@@ -85,6 +85,14 @@ float4 CloudPS(ScreenVertex i) : SV_Target {
     float angle = saturate(dot(ray,sun));
     float silver = .41*pow(angle,26) + 1.14*pow(angle,170);
     float3 air = airLight(ray);
+    float3 lowSun = sunIrradiance(475*frame.clouds.y);
+    float3 highSun = sunIrradiance(1230*frame.clouds.y);
+    float3 lowFill = frame.ambient.rgb*.31+frame.horizon.rgb*.11+frame.sky.rgb*.18;
+    float3 highFill = frame.ambient.rgb*.89+frame.sky.rgb*.25;
+    if (frame.airLUT.x) {
+        lowFill = airAmbient(float3(0,-1,0))*.65;
+        highFill = airAmbient(float3(0,1,0));
+    }
     float trans = 1;
     float3 radiance = 0;
     [loop]
@@ -95,17 +103,18 @@ float4 CloudPS(ScreenVertex i) : SV_Target {
         if (rho<.002) continue;
         float h = smoothstep(475,1230,p.y);
         float mass = optical(p,sun);
-        float3 indirect = lerp(frame.ambient.rgb*.31+frame.horizon.rgb*.11+frame.sky.rgb*.18,
-                               frame.ambient.rgb*.89+frame.sky.rgb*.25,h);
+        float3 indirect = lerp(lowFill,highFill,h);
         // Approximate further scattering orders with wider phase
         // functions and progressively less effective extinction.
         float primary = (.31+silver)*exp(-mass*1.44);
         float bounce = (.102+.068*angle)*exp(-mass*.43) + .021*exp(-mass*.12);
-        float3 direct = frame.sunLight.rgb * (primary + bounce);
+        float3 direct = lerp(lowSun,highSun,h) * (primary + bounce);
         float3 lit = indirect + direct*(1+.44*(1-rho)*(1-rho));
         float mist = 1-exp(-d*.000044*frame.sky.w);
         float weight = 1-exp(-rho*ds*.017);
-        radiance += trans*weight*lerp(lit,air,mist);
+        if (frame.airLUT.x) lit = airPerspective(lit,ray,d*frame.clouds.y);
+        else lit = lerp(lit,air,mist);
+        radiance += trans*weight*lit;
         trans *= 1-weight;
     }
     float fade = 1-smoothstep(5200,13700,enter);

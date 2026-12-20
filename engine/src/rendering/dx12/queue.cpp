@@ -250,6 +250,7 @@ void Device::submit(bool wait) {
     validate();
 }
 void Device::cancel() noexcept {
+    ++cancellations_;
     if (active_)
         cmd->Close();
     active_ = nullptr;

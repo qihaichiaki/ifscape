@@ -32,6 +32,7 @@ float extinction(float3 world) {
     float3 delta = world - frame.eyeTime.xyz;
     float t = length(delta);
     float weight = 1 - smoothstep(frame.fogWind.x,frame.fogWind.y,t);
+    if (frame.airLUT.x) weight = dot(airTransmission(airPath(delta.y/max(t,.00001),t)),luma);
     if (frame.mist.x > 0) {
         float dh = delta.y*frame.mist.z;
         float mass = abs(dh)<.001 ? 1 : (1-exp2(clamp(-dh,-30,30)))/(.693147*dh);

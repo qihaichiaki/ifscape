@@ -20,6 +20,10 @@ struct SceneData {
     float4 clouds;
     uint4 weather;       // density volume, view, water, cloud shadow
     float4 cloudMap;     // solar projection centre xz, half width, sea height
+    uint4 airLUT;        // sun transmittance, multiple scattering, view volume, path transmittance
+    float4 airGas;       // molecular and aerosol densities, ozone, aerosol phase asymmetry
+    float4 airScale;     // kilometres per unit, sea level, multiple scattering gain, sky lighting
+    float4 airView;      // camera altitude, horizon cosine, horizon elevation, diffuse table slot
     float4 night;
     uint4 counts;
     uint4 probes;        // first local, total, DFG table, reserved

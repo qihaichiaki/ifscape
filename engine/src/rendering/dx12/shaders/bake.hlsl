@@ -21,7 +21,8 @@ void CaptureCS(uint3 pixel : SV_DispatchThreadID) {
     float4 sample = 0;
     if (frame.counts.w)
         sample = traceScene(frame.eyeTime.xyz,dir,0,2.0/(n*length(axis)),frame.traceSettings.y);
-    float3 color = sample.w>0 ? fog(sample.rgb,dir,sample.w) : skyRadiance(dir,true);
+    float width = 2.0/(n*length(axis));
+    float3 color = sample.w>0 ? fog(sample.rgb,dir,sample.w) : skySample(dir,true,width,width);
     uint3 packed=f32tof16(clamp(color,0,65504));
     capture.Store2(8*(pixel.x+n*(pixel.y+n*pixel.z)),uint2(packed.r | (packed.g<<16), packed.b | 0x3c000000u));
 }

@@ -119,6 +119,7 @@ Bytes Stage::probe(const Context& source, const Json& settings, Json& report) {
     // light masks even when no water or reflective surfaces are displayed.
     scene.state.reflected.w = state.reflected.w = 1;
     state.weather = uint4(0);
+    atmosphere_.plan(state, c.world.environment);
     if (!rays_)
         rays_ = std::make_unique<RayScene>(d_);
     const bool geometry = rays_->plan(scene);
@@ -126,6 +127,7 @@ Bytes Stage::probe(const Context& source, const Json& settings, Json& report) {
     if (!geometry)
         state.counts.w = 0;
     const auto frame = d_.constant(state);
+    atmosphere_.render(frame);
     TransportBindings bindings{d_.put(scene.draws),  d_.put(scene.bones),  d_.put(scene.shapes),
                                d_.put(scene.lights), d_.put(scene.probes), 0};
     grid_.build(state, frame, bindings.lights);

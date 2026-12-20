@@ -95,6 +95,7 @@ float3 scatterLight(SceneLight lamp, float3 start, float3 ray, float limit, floa
 #endif
         float phase = 1-.43*dot(l,ray);
         float trans = 1 - saturate((t-frame.fogWind.x)/(frame.fogWind.y-frame.fogWind.x));
+        if (frame.airLUT.x) trans = dot(airTransmission(airPath(ray.y,t)),luma);
         if (frame.mist.x > 0) {
             float dh = (p.y-start.y)*frame.mist.z;
             float mass = abs(dh)<.001 ? 1 : (1-exp2(clamp(-dh,-30,30)))/(.693147*dh);
