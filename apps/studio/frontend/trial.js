@@ -180,6 +180,7 @@ export class Trial{
       split.classList.toggle('on',!wipe.hidden);
       split.setAttribute('aria-pressed',!wipe.hidden);
       this.frame.classList.toggle('compare',!wipe.hidden);
+      this.frame.classList.remove('paired');
       this.schedule();
     };
     grid.onclick=()=>{
@@ -317,6 +318,7 @@ export class Trial{
       const result=await this.render(request,this.after);
       if(!this.desk.isConnected||this.stale()){this.guard();return;}
       if(this.again&&!this.playClock)return;
+      if(this.baseCamera&&this.frame.classList.contains('compare'))this.frame.classList.add('paired');
       this.mirror.draw(request,result);
       if(!this.playClock){
         clearTimeout(this.meter);

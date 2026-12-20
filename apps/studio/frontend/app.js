@@ -561,7 +561,7 @@ class Workbench{
     else if(action==='solo'||action==='soloExit')this.player.observer.solo();
     else if(action==='lighting')await showLighting(this,{tab:j>=0?key:''});
     else if(action==='fillLight')await showLighting(this,{newLamp:true});
-    else if(action==='materials')await showMaterials(this);
+    else if(action==='materials')await showMaterials(this,key);
     else if(action==='collision')await showCollision(this);
     else if(action==='joints')await showJoints(this);
     else if(action==='colliderLayer')await this.op('view',{colliders:!s.view.colliders,
