@@ -3,7 +3,7 @@ import {bounds,roots} from './staging.js';
 import {Hierarchy} from './hierarchy.js';
 import {Catalog} from './catalog.js';
 import {references} from './material-values.js';
-const kinds={glb:'cube',gltf:'cube',ibl:'probe',png:'image',jpg:'image',jpeg:'image',wav:'audio',ogg:'audio',cpp:'code',hpp:'code',h:'code',lua:'code',json:'file'};
+const kinds={glb:'cube',gltf:'cube',ibl:'probe',look:'look',png:'image',jpg:'image',jpeg:'image',wav:'audio',ogg:'audio',cpp:'code',hpp:'code',h:'code',lua:'code',json:'file'};
 export const propNames={position:'位置',rotation:'旋转',scale:'缩放',visible:'可见',speed:'速度',strideCm:'步长 (cm)',ringCm:'鸣钟距离 (cm)'};
 export class Panels{
   assetFilter='';assetType='all';logRows=[];hiddenGroups=new Set();
@@ -280,7 +280,7 @@ export class Panels{
   assets(){
     const s=this.app.state,root=this.roots.get('assets'),cards=this.catalog.cards;
     const groups={all:['全部资源','folder'],catalog:['布景','plus'],prefab:['预制体','prefab'],cube:['模型','cube'],
-      probe:['光照图','probe'],image:['图像','image'],audio:['音频','audio'],code:['代码','code'],file:['数据','file']};
+      probe:['光照图','probe'],look:['查色表','look'],image:['图像','image'],audio:['音频','audio'],code:['代码','code'],file:['数据','file']};
     const type=this.assetType,terms=this.assetFilter.toLowerCase().trim().split(/\s+/).filter(Boolean);
     const sprites=s.assets.filter(f=>!cards.has(f.path)&&!this.catalog.prefabFiles.has(f.path));
     const choices=[...cards.values(),...sprites];

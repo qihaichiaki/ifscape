@@ -3,6 +3,7 @@ import {sub,unit,deg,rad,round,lens,pose,len} from './geometry.js';
 import {Trial,showTrial,same,rgb,tint} from './trial.js';
 import {Guides} from './guides.js';
 import {Optics} from './focus.js';
+import {Grading,validateGrade} from './grading.js';
 
 // Runtime cameras contain single-precision numbers. Preserve the source's
 // authored decimal whenever the player would render the same value.
@@ -47,8 +48,11 @@ export const lightingTabs=[
     ['mistHalfHeight','半浓度高差 m',.001,30,.001],['mistColor','雾色'],['mistSun','向日散射',0,1],
     '夜空',['moon','月面',0,1],['stars','星光',0,3],['nebula','星云',0,2],['aurora','极光',0,2]
   ]],
-  ['grade','成像','environment',[
-    '色调',['exposure','曝光 EV',-4,4,.05],['saturation','饱和度',0,2],['vignette','暗角',0,1],
+  ['grade','调色','environment',[
+    '调色与成像',['look','查色表'],['lookStrength','混合强度',0,1],
+    ['filmic','电影映射'],['exposure','曝光 EV',-4,4,.05],
+    ['warmth','冷暖',-1,1],['tint','色调',-1,1],['contrast','对比度',.25,2],
+    ['saturation','饱和度',0,2],['vignette','暗角',0,1],
     '泛光',['bloom','强度',0,1],['bloomThreshold','亮度阈值',0,3],
     '环境遮蔽',['ambientOcclusion','强度',0,1],['occlusionRadius','半径',.05,3],['horizonOcclusion','原生地平线遮蔽'],
     '原生连续试玩',['temporalAA','时间抗锯齿'],['temporalSharpness','锐化',0,1],['shadowCache','复用阴影'],
@@ -76,16 +80,17 @@ export const showLighting=(app,options)=>showTrial(app,Lighting,options);
 
 export class Lighting extends Trial{
   title='镜头与光照';
-  beforeName='原光照与景深';
+  beforeName='原画面';
   aimHint='Alt 拖动日月';
   writeCamera=true;
-  constructor(app,{tab,map}={}){
+  constructor(app,{tab,map,look}={}){
     super(app);
     const {environment,ocean,entities}=this.s.document.values;
     const entity=entities[this.id];
     this.original={environment,ocean,light:entity?.light,probe:entity?.probe};
     this.values=structuredClone(this.original);
     if(map)this.values.environment.ibl=map;
+    if(look)this.values.environment.look=look;
     this.canFrame=!!(entity&&this.live.entities[this.id]);
     this.files=new Map(this.s.assets.map(a=>[a.path,a]));
     this.header='<div class="lighting-budget" hidden></div>';
@@ -101,6 +106,7 @@ export class Lighting extends Trial{
   }
   bindFields(){
     this.optics=new Optics(this);
+    if(this.writeCamera)this.grade=new Grading(this);
     const canvas=document.createElement('canvas');
     canvas.width=this.after.width;canvas.height=this.after.height;
     canvas.id='trialVolume';canvas.hidden=true;
@@ -143,6 +149,7 @@ export class Lighting extends Trial{
       button.setAttribute('aria-pressed',on);
     }
     if(tab==='lens'){
+      this.grade?.mount();
       this.mirror.mount(false);
       this.panel.innerHTML='<section></section>';
       this.optics.mount($('section',this.panel));
@@ -179,11 +186,11 @@ export class Lighting extends Trial{
       let input;
       if(key==='samples')input=`<select ${target}><option value="1">关闭</option>
         <option value="2">2× MSAA</option><option value="4">4× MSAA</option></select>`;
-      else if(['ibl','map','cookie'].includes(key)){
+      else if(['ibl','map','cookie','look'].includes(key)){
         const image=key==='cookie';
-        const options=[...this.files.values()].filter(f=>image?
+        const options=[...this.files.values()].filter(f=>key==='look'?f.look:image?
           f.path.startsWith('assets/')&&['png','jpg','jpeg'].includes(f.type):f.probe);
-        const empty=key==='map'?'':`<option value="">${image?'无灯片':'半球环境光'}</option>`;
+        const empty=key==='map'?'':`<option value="">${key==='look'?'不使用':image?'无灯片':'半球环境光'}</option>`;
         input=`<select ${target}>${empty}${options.map(f=>
           `<option value="${esc(f.path)}">${esc(f.path.slice(7))}</option>`).join('')}</select>`;
       }else if(typeof set[key]==='boolean')input=`<input type="checkbox" ${target}>`;
@@ -196,6 +203,7 @@ export class Lighting extends Trial{
     const file=$('[data-key="cookie"],[data-key="map"],[data-key="ibl"]',this.panel);
     if(file)file.insertAdjacentHTML('afterend','<div class="lighting-map"></div>');
     if(tab==='probe')this.panel.insertAdjacentHTML('beforeend','<p class="hint" id="probeExtent"></p>');
+    this.grade?.mount();
     this.mirror.mount(tab==='ibl'&&this.editPlane!==false);
     this.panel.scrollTop=0;
     this.refresh();
@@ -220,7 +228,9 @@ export class Lighting extends Trial{
       }
       else if(input.type==='color')$('code',row).textContent=input.value=rgb(value);
       else{
-        if(input!==active)input.value=value;
+        // Sequence values are sampled from float32 runtime fields. Keep the
+        // exact value in the trial and only shorten the visible decimal.
+        if(input!==active)input.value=this.writeCamera?value:cameraValue(value);
         const slider=$('[data-slide]',row);
         if(slider!==active)slider.value=value;
       }
@@ -237,6 +247,7 @@ export class Lighting extends Trial{
       }
     }
     const spot=$('#spotPreset',this.panel);
+    this.grade?.refresh();
     if(spot)spot.hidden=this.value('cone')>=.1;
     const extent=$('#probeExtent',this.panel);
     if(extent&&this.live.entities[this.id]){
@@ -289,8 +300,13 @@ export class Lighting extends Trial{
     this.values.environment.direction=towards(this.sun.azimuth,this.sun.elevation);
     this.refresh();
   }
+  referenceRequest(plan){return this.grade?.reference(plan);}
   async render(request,canvas){
     if(this.writeCamera&&canvas===this.before){
+      if(this.grade.isolating){
+        this.lastReference=null;
+        return super.render(request,canvas);
+      }
       const camera3d={...request.camera3d,...this.baseline};
       const identity=JSON.stringify([camera3d,request.timeOffset]);
       // Avoid switching the GPU's lens buffers off and back on for each
@@ -302,6 +318,7 @@ export class Lighting extends Trial{
     }
     const result=await super.render(request,canvas);
     if(canvas!==this.after||!this.desk.isConnected)return result;
+    if(!this.again||this.playClock)this.grade?.read();
     const stats=result.lighting;
     this.budget.hidden=!stats;
     if(stats){
@@ -328,6 +345,7 @@ export class Lighting extends Trial{
   }
   proposal(){
     const changes=[],request=this.baseRequest(),env=this.values.environment;
+    validateGrade(env);
     request.lightingStats=['light','probe','ibl'].includes(this.tab);
     const {light,probe}=this.values;
     if(light&&(light.shadows||light.cookie)&&(light.cone<.1||light.range<.01))

@@ -36,7 +36,7 @@ def files(project, versions):
         if suffix in MEDIA:
             if not name.startswith("assets/"):
                 continue
-        elif suffix not in (".glb", ".gltf", ".ibl", ".json", ".lua", ".cpp", ".hpp", ".h"):
+        elif suffix not in (".glb", ".gltf", ".ibl", ".look", ".json", ".lua", ".cpp", ".hpp", ".h"):
             continue
         if not item.resolve().is_relative_to(project.path) or locations.linked(item):
             continue
@@ -46,7 +46,7 @@ def files(project, versions):
             "bytes": item.stat().st_size,
             **({"mediaTag": media_tag(mounted[name])} if suffix in MEDIA else {}),
             **(model_info(item) if suffix in (".glb", ".gltf") else {}),
-            **(lighting.info(item, project.path) if suffix == ".ibl" else {}),
+            **(lighting.info(item, project.path) if suffix in (".ibl", ".look") else {}),
         }
 
 

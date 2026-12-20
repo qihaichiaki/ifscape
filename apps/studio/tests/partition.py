@@ -6,7 +6,9 @@ from pathlib import Path
 from browser import browser, page_for, require, server, shot
 from editing import change, command, drag, inspect, point, press, save
 from fixtures import build_player
-from apps.studio.tests.test_partitions import MAIN, PIER, PORT, QUALIFIED, TIMBER, fixture
+from grading import exercise as grade_scene
+from apps.studio.tests.test_grading import fixture
+from apps.studio.tests.test_partitions import MAIN, PIER, PORT, QUALIFIED, TIMBER
 from toolchain.projects.project import read_object, write_json
 
 
@@ -245,6 +247,7 @@ def exercise(page, run, game, reports):
     require(set(runtime["partition"]["active"]) == {"北.1", "南"}, "Expected two active piers")
     original = {name: (game.path / name).read_bytes() for name in (MAIN, PORT, TIMBER)}
     shot(page, reports / "harbour.png")
+    grade_scene(page, run, game, reports)
     arrays(page, run, reports)
     source_roundtrip(page, run, game, reports)
     require(original[MAIN] == (game.path / MAIN).read_bytes(), "Writing a child changed its host")

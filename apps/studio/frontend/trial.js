@@ -300,11 +300,16 @@ export class Trial{
       if(changes.length>128)throw Error('一次最多应用 128 项。请减少选择的材质或对象。');
       if(this.camera.ortho?this.camera.height<=0:this.camera.fov<=0||this.camera.fov>=179)
         throw Error('视角需在 0° 到 179° 之间，正交高度应大于 0。');
-      if(this.frame.classList.contains('compare')&&(this.baseCamera!==this.camera||this.baseTime!==this.timeOffset)){
-        await this.render(this.baseRequest(),this.before);
-        if(!this.desk.isConnected||this.again)return;
-        this.baseCamera=this.camera;
-        this.baseTime=this.timeOffset;
+      if(this.frame.classList.contains('compare')){
+        const reference=this.referenceRequest?.(plan),key=reference?JSON.stringify(reference):'';
+        if(this.baseCamera!==this.camera||this.baseTime!==this.timeOffset||this.baseKey!==key){
+          this.baseCamera=null;
+          await this.render(reference||this.baseRequest(),this.before);
+          if(!this.desk.isConnected||this.again)return;
+          this.baseCamera=this.camera;
+          this.baseTime=this.timeOffset;
+          this.baseKey=key;
+        }
       }
       const result=await this.render(request,this.after);
       if(!this.desk.isConnected||this.stale()){this.guard();return;}
