@@ -57,6 +57,7 @@ inline Json graphStatus(const Mesh& mesh, const AnimationGraphFrame3D& frame) {
         last["fromSeconds"] = edge.fromSeconds;
         last["startPhase"] = edge.startPhase;
         last["duration"] = edge.duration;
+        last["blend"] = edge.inertial ? "inertial" : "crossfade";
         last["minEventWeight"] = edge.minEventWeight;
         last["interrupted"] = edge.interrupted;
         last["finished"] = edge.finished;

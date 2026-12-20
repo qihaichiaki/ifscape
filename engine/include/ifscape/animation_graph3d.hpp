@@ -14,6 +14,7 @@ struct AnimationTransition3D {
     double fromPhase = 0, fromSeconds = 0, startPhase = 0, duration = 0;
     double minEventWeight = 0;
     bool interrupted = false, finished = false;
+    bool inertial = false; // outgoing pose carries its measured velocity into the fade
     std::optional<AnimationEvent3D> event;
 };
 

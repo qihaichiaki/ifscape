@@ -40,7 +40,7 @@ struct Graph {
         std::string name, marker;
         size_t target = 0;
         double after = 0, fade = .12, minEventWeight = 0;
-        bool finished = false, interruptible = true;
+        bool finished = false, interruptible = true, inertial = false;
         std::vector<Test> tests;
 
         bool matches(const AnimationGraphFrame3D& frame, const Values& values) const;
@@ -51,6 +51,7 @@ struct Graph {
     std::vector<State> states;
     std::vector<Rule> rules;
     size_t initial = 0, keys = 0;
+    bool hasInertia = false;
 
     Graph(const Context& c, const std::string& file, const Json& data);
     Values read(const Json& patch) const;

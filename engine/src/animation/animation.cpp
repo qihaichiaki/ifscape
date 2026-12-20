@@ -112,10 +112,17 @@ void Rig::basePose(PoseWorkspace& work, const Mesh& mesh, bool lod) const {
         if (!t.capture) {
             player(t, work.target);
             pose.blend(work.target, 1 - t.weight);
-        } else if (!lod)
-            pose.blend(t.capture->main, 1 - t.weight);
-        else if (mesh.lodModel == t.capture->lodModel && !t.capture->lod.nodes.empty())
-            pose.blend(t.capture->lod, 1 - t.weight);
+        } else if (!lod || (mesh.lodModel == t.capture->lodModel && !t.capture->lod.nodes.empty())) {
+            const auto& source = lod ? t.capture->lod : t.capture->main;
+            const auto& drift = lod ? t.capture->lodDrift : t.capture->drift;
+            if (t.drift > 0 && !drift.bones.empty()) {
+                work.target = source;
+                drift.apply(work.target, t.drift);
+                pose.blend(work.target, 1 - t.weight);
+            } else {
+                pose.blend(source, 1 - t.weight);
+            }
+        }
     }
 }
 Pose Rig::evaluate(const Mesh& mesh, bool lod) const {

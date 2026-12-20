@@ -4,23 +4,46 @@
 
 namespace ifscape::animation {
 struct MatchPlayback;
-// Only interrupted fades need a snapshot. Capture local joints and morphs
-// before gameplay layers or IK, independently for the animated LOD.
+// Capture base joints and morphs before gameplay layers and IK. The optional
+// velocity data contains finite displacements at the end of the decay.
+struct PoseDrift {
+    struct Delta {
+        Vec3 translation;
+        glm::quat rotation;
+    };
+    std::vector<Delta> bones;
+    std::vector<float> morphs;
+    void measure(const LocalPose& before, const LocalPose& start, double seconds);
+    void apply(LocalPose& source, float progress) const;
+    static float progress(double seconds);
+};
 struct CapturedPose {
     LocalPose main, lod;
+    PoseDrift drift, lodDrift;
     std::string lodModel;
 };
-std::shared_ptr<const CapturedPose> capturePose(Sockets&, Assets&, const Mesh&);
+std::shared_ptr<const CapturedPose> capturePose(Sockets&, Assets&, const Mesh&, const Mesh* prior = nullptr,
+                                                double interval = 0);
 struct PoseTransition {
     std::shared_ptr<const CapturedPose> capture;
     std::string animation, blendAnimation;
     float time = 0, blendTime = 0, blendWeight = 0, weight = 0;
+    float drift = 0;
     bool loop = false, blendLoop = false;
+};
+// One player cursor, never a chain of graph states. Only graphs requesting
+// inertial blends need history, and no skeleton is sampled to record it.
+struct GraphHistory {
+    size_t state{};
+    AnimationTick3D tick;
+    std::string lodModel;
+    std::shared_ptr<const PoseTransition> transition;
 };
 struct GraphState {
     std::shared_ptr<const Graph> owner;
     std::shared_ptr<MatchPlayback> matching;
     std::shared_ptr<MotionCorrection> correction;
+    std::shared_ptr<GraphHistory> history;
     std::vector<double> bookmarks;
     AnimationGraphFrame3D frame;
     AnimationTick3D tick, outgoing;

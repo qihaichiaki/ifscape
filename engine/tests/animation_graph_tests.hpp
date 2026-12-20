@@ -1,5 +1,6 @@
 #pragma once
 #include "foot_lock_tests.hpp"
+#include "inertial_tests.hpp"
 #include "motion_matching_tests.hpp"
 
 void graphRootTests(Context& c, Mesh& mesh) {
@@ -22,7 +23,7 @@ void graphRootTests(Context& c, Mesh& mesh) {
       "states":{"curve":{"clip":"turn"},"line":{"clip":"straight","events":[
         {"name":"early","phase":0.125},{"name":"meet","phase":0.25},{"name":"full","phase":0.5}]}},
       "transitions":[
-        {"name":"go","from":"curve","to":"line","when":{"go":true},"fade":0.5,"minEventWeight":0.5},
+        {"name":"go","from":"curve","to":"line","when":{"go":true},"fade":0.5,"minEventWeight":0.5,"blend":"inertial"},
         {"name":"hidden","from":"line","to":"curve","on":"early"}
       ]
     })"));
@@ -39,12 +40,13 @@ void graphRootTests(Context& c, Mesh& mesh) {
 }
 
 void graphMorphTests(Context& c, Mesh& mesh) {
-    const AnimationGraph3D graph(c, mesh.model, Json::parse(R"({
+    auto config = Json::parse(R"({
       "initial":"rest","inputs":{"active":false},
       "states":{"rest":{"clip":"flare","phase":0.5,"rate":0},"active":{"clip":"spark","phase":0.5,"rate":0}},
       "transitions":[{"name":"engage","from":"rest","to":"active","when":{"active":true},"fade":1},
                      {"name":"release","from":"active","to":"rest","when":{"active":false},"fade":1}]
-    })"));
+    })");
+    const AnimationGraph3D graph(c, mesh.model, config);
     const auto eye = [&] { return c.morph3D("a", "Eye", "Smile"); };
     graph.step(c, mesh, {{"active", true}}, .5);
     check(std::abs(eye() - .65f) < 1.e-5f, "shape weights blend alongside graph joints");
@@ -55,6 +57,16 @@ void graphMorphTests(Context& c, Mesh& mesh) {
     check(std::abs(eye() - .575f) < 1.e-5f, "interruption captured base shapes before explicit overrides");
     graph.step(c, mesh, Json::object(), .5);
     check(std::abs(eye() - .5f) < 1.e-5f, "stationary target invalidates socket cache on fade completion");
+    config["transitions"][1]["blend"] = "inertial";
+    const AnimationGraph3D inertial(c, mesh.model, config);
+    inertial.step(c, mesh, Json::object());
+    inertial.step(c, mesh, {{"active", true}}, .25);
+    const float start = eye();
+    mesh.morph3D("Eye", "Smile", .9f);
+    inertial.step(c, mesh, Json::object(), .01);
+    check(eye() == .9f, "face control overrides inertial graph output");
+    mesh.morph3D("Eye", "Smile", std::nullopt);
+    check(eye() > start && eye() < start + .002f, "releasing a face control reveals the uninterrupted base velocity");
     mesh.play("hold");
 }
 
@@ -80,6 +92,9 @@ void graphErrors(const Context& c, const Mesh& mesh, const Json& valid) {
     error("/states/gait/motion", "assets/../other.json", "states.gait", "../other.json");
     error("/states/gait/motion", "assets/missing.json", "states.gait", "assets/missing.json");
     error("/transitions/0/fade", -1, "transitions[0]", "fade");
+    error("/transitions/0/blend", "inertia", "takeoff", "blend");
+    error("/transitions/0/blend", 1, "takeoff", "blend");
+    error("/transitions/4/blend", "inertial", "recover", "positive fade");
     error("/transitions/0/minEventWeight", 1.1, "takeoff", "minEventWeight");
     error("/transitions/0/when/grounded", 0, "takeoff", "boolean");
     error("/transitions/1/name", "takeoff", "transitions[1]", "duplicate");
@@ -91,7 +106,8 @@ void graphErrors(const Context& c, const Mesh& mesh, const Json& valid) {
     error("/transitions/4/extra", true, "recover", "extra");
 }
 
-void graphScriptTests(Context& c, const fs::path& root, const Json& data) {
+void graphScriptTests(Context& c, const fs::path& root, Json data) {
+    data["transitions"][0]["blend"] = "inertial";
     constexpr auto file = "assets/scripts/graph.lua";
     const std::string source = R"lua(
         local asset="assets/actor.graph.json"
@@ -106,12 +122,14 @@ void graphScriptTests(Context& c, const fs::path& root, const Json& data) {
             assert(c.animationGraph3D("a")==nil)
             local a=c.animationGraph3D("a",asset,{grounded=false},0.1)
             assert(a.entered and a.state=="air" and a.lastTransition.rule=="takeoff")
+            assert(a.lastTransition.blend=="inertial")
             assert(a.fadeWeight==0.5 and a.clip=="Jump_Loop" and not a.lastTransition.inputs.grounded)
             local b=c.animationGraph3D("b",asset)
             assert(b.state=="gait" and b.weight>0.4 and not b.lastTransition)
             local hit=c.animationGraph3D("b",asset,{jab=true},{seconds=0.25,output="events"})
             local snap=c.animationGraph3D("b")
             assert(snap.state=="attack" and #hit==1 and hit[1].name=="impact" and hit[1].tag=="hand_r")
+            assert(snap.lastTransition.blend=="crossfade")
             assert(hit[1].phase==snap.events[1].phase and hit[1].fraction==snap.events[1].fraction)
             assert(c.animationGraph3D("b",asset,{block=true},{seconds=0.025,output="pose"})==nil)
             local guard=c.animationGraph3D("b")
@@ -182,6 +200,7 @@ void animationGraphTests() {
     auto& c = app.context();
     motionMatchingTests(c, root);
     footLockReplay(c);
+    inertialReplay(c, root);
     auto& a = *c.world.get("a").mesh;
     auto& b = *c.world.get("b").mesh;
     const auto data = Json::parse(R"({
@@ -204,6 +223,7 @@ void animationGraphTests() {
       ]
     })");
     graphErrors(c, a, data);
+    inertialEdgeTests(c, data);
     const AnimationGraph3D graph(c, a.model, data);
     const auto air = Json{{"grounded", false}, {"jab", true}};
     const auto empty = Json::object();
@@ -211,6 +231,7 @@ void animationGraphTests() {
     check(!still.entered && still.phase == 0 && still.state == "gait" && still.stride > 3,
           "seek initializes the graph without consuming a control pulse");
     const auto walk = graph.step(c, a, {{"travel", .47 * still.stride}});
+    check(!a.graph->history, "ordinary graphs never allocate inertial history");
     check(walk.entered && walk.phase > .45 && walk.phase < .5 && walk.events.empty() && !walk.lastTransition,
           "blended gait approaches next support marker");
     auto& overlay = a.layers.emplace_back();
