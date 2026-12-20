@@ -108,6 +108,10 @@ NavStep3D NavAgent3D::steer(const Navigation3D& map, const Character3D& actor, V
         changed = segmentDistance(at, a, b) > std::max(1.f, 3 * s.radius) ||
                   (next_ + 1 == route_.points.size() && drift > .025f &&
                    glm::distance(at, b) < o.stopDistance + o.repathDistance);
+        if (!changed && age_ >= 24 && glm::length(flat(actor.velocity)) < .08f && next_ &&
+            route_.points[next_].link.empty() && glm::distance(at, b) > o.stopDistance &&
+            !map.map().visible(actor.feet, route_.points[next_].position))
+            changed = true;
     } else if (!changed) {
         changed = age_ >= 24 || glm::distance(actor.feet, anchor_) > .1f;
     }
@@ -148,6 +152,13 @@ NavStep3D NavAgent3D::steer(const Navigation3D& map, const Character3D& actor, V
                     step.status = NavStatus3D::arrived;
                 return step;
             }
+            ++next_;
+            continue;
+        }
+        // Avoidance may carry the character past an exact funnel corner.
+        // Keep goals and explicit boarding points strict.
+        if (next_ && !final && point.link.empty() && points[next_ + 1].link.empty() &&
+            distance <= std::max(1.f, s.radius * 3) && map.map().visible(actor.feet, points[next_ + 1].position)) {
             ++next_;
             continue;
         }

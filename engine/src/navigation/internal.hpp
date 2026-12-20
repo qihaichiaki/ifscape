@@ -118,6 +118,7 @@ struct Navigation3D::Impl {
     void replace(navigation::Blocks next, const navigation::Block* previous, const navigation::Block* requested);
     navigation::Location locate(Vec3 point, float horizontal, float vertical) const;
     navigation::Location project(Vec3 point) const;
+    bool visible(Vec3 feet, Vec3 target) const;
     NavPath3D walk(navigation::Location from, navigation::Location to) const;
     NavPath3D search(Vec3 start, Vec3 goal) const;
     Vec2 avoid(const Character3D& actor, Vec2 desired, const NavOptions3D& options,
