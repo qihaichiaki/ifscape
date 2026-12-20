@@ -11,7 +11,7 @@ from . import catalog
 # The actual signatures, arguments, limits, examples and locations live in
 # the bound sources. Guide checks fail on stale identifiers below.
 TOPICS = {
-    "角色导入 导入角色 导入模型 模型导入 重导入 再导入 blender gltf glb fbx": (
+    "角色导入 导入角色 导入模型 模型导入 重导入 再导入 批量导入 批量重导 blender gltf glb fbx": (
         "cli:asset blender",
         "cli:asset preflight",
         "cli:asset model",
