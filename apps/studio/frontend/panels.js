@@ -3,6 +3,7 @@ import {bounds,roots} from './staging.js';
 import {Hierarchy} from './hierarchy.js';
 import {Catalog} from './catalog.js';
 import {references} from './material-values.js';
+import {stats as jointStats} from './joint-fields.js';
 const kinds={glb:'cube',gltf:'cube',instances:'layers',ibl:'probe',irradiance:'sun',look:'look',png:'image',jpg:'image',jpeg:'image',wav:'audio',ogg:'audio',cpp:'code',hpp:'code',h:'code',lua:'code',json:'file'};
 export const propNames={position:'位置',rotation:'旋转',scale:'缩放',visible:'可见',speed:'速度',strideCm:'步长 (cm)',ringCm:'鸣钟距离 (cm)'};
 export class Panels{
@@ -143,6 +144,12 @@ export class Panels{
       const label=s.selectedIds.length>1?'批量调整碰撞':e.parent?'前往根对象调整碰撞':
         b?(b.sensor?'触发区':'碰撞体')+' · '+(names[b.shape||'box']||b.shape):'添加碰撞体';
       body='<div class="body-link">'+btn('collision','collision','编辑物理尺寸、触发和筛选',label,'stage-link')+'</div>';
+      if(b&&!b.sensor&&!e.parent){
+        const selected=new Set(s.selectedIds),joints=s.document.files[s.editorScene]?.joints3d||[];
+        const count=joints.filter(j=>selected.has(j.a)||selected.has(j.b)).length;
+        body+='<div class="body-link">'+btn('joints','joint','编辑刚体连接、锚点、行程和电机',
+          count?'关节 · '+count:'连接关节','stage-link')+'</div>';
+      }
     }
     if(!e.mesh)return body;
     const hit=this.app.player.observer.hit;
@@ -302,6 +309,11 @@ export class Panels{
         if(b.type&&b.type!=='static'){
           if(b.velocity)fields.innerHTML+=`<span>速度 m/s</span><code class="wrap">${b.velocity.map(num).join(' , ')}</code>`;
           if(b.angularVelocity)fields.innerHTML+=`<span>角速度 °/s</span><code class="wrap">${b.angularVelocity.map(num).join(' , ')}</code>`;
+        }
+        if(r.joints3d){
+          const links=Object.entries(r.joints3d).filter(([,j])=>j.a===e.id||j.b===e.id);
+          for(const [id,j] of links.slice(0,3))
+            fields.innerHTML+=`<span class="clip">${esc(id)}</span><code class="wrap">${esc(jointStats(j))}</code>`;
         }
       }
       const sub=$('#linkedState',inspector);

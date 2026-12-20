@@ -1,6 +1,7 @@
 import {add,sub,mul,unit,len,dist,dot,cross,pose,world,rotation,units,lens,distanceToLine,boxCorners,spriteCorners,rad,bodyFrame} from './geometry.js';
 import {bounds,hasParts} from './staging.js';
 import {meshGeometry,meshModel,drawSurface,faceInfo} from './collision-mesh.js';
+import {selectedJoints} from './joint-guides.js';
 
 const colors=['#ff747c','#74df8f','#62a6ff'];
 const select='#65f1d4';
@@ -309,6 +310,7 @@ export class Guides {
     if(v.axes&&canvas.clientWidth>290)this.axes();
     if(player.last.scene!==s.scene)return;
     if(scene.placement.active){scene.placement.guide(this);return;}
+    if(!this.lens.flat&&v.colliders&&!scene.preview)selectedJoints(this,s,player.last,hidden);
     if(!this.lens.flat)this.lights(entities,hidden,id);
     const many=s.selectedIds.length>1;
     const group=many||!this.lens.flat&&hasParts(scene,id)?bounds(scene,entities,s.selectedIds,scene.preview):null;

@@ -16,6 +16,7 @@ import {showSequence} from './sequence.js';
 import {showMotion} from './motion.js';
 import {showMaterials} from './materials.js';
 import {showCollision} from './collision.js';
+import {showJoints} from './joints.js';
 import {readFocus} from './focus-data.js';
 import {extractInput} from './controller-data.js';
 import {readController} from './controller-preview.js';
@@ -525,6 +526,7 @@ class Workbench{
     else if(action==='lighting')await showLighting(this,{tab:j>=0?key:''});
     else if(action==='materials')await showMaterials(this);
     else if(action==='collision')await showCollision(this);
+    else if(action==='joints')await showJoints(this);
     else if(action==='colliderLayer')await this.op('view',{colliders:!s.view.colliders,
       mode:s.view.mode==='game'?'scene':s.view.mode});
     else if(action==='motion')await showMotion(this);
