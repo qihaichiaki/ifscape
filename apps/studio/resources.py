@@ -42,11 +42,11 @@ def files(project, versions):
         if suffix in MEDIA or suffix == ".instances":
             if not name.startswith("assets/"):
                 continue
-        elif suffix not in (".glb", ".gltf", ".ibl", ".look", ".json", ".lua", ".cpp", ".hpp", ".h"):
+        elif suffix not in (".glb", ".gltf", *lighting.FORMATS, ".json", ".lua", ".cpp", ".hpp", ".h"):
             continue
-        # These four formats need a content read after sorting. Recheck
+        # These formats need a content read after sorting. Recheck
         # their location before opening an external model or lighting file.
-        if suffix in (".glb", ".gltf", ".ibl", ".look"):
+        if suffix in (".glb", ".gltf", *lighting.FORMATS):
             try:
                 rules.guard_project(item)
             except (OSError, Problem):
@@ -57,7 +57,7 @@ def files(project, versions):
             "bytes": size,
             **({"mediaTag": media_tag(mounted[name])} if suffix in MEDIA else {}),
             **(model_info(item) if suffix in (".glb", ".gltf") else {}),
-            **(lighting.info(item, project.path) if suffix in (".ibl", ".look") else {}),
+            **(lighting.info(item, project.path) if suffix in lighting.FORMATS else {}),
         }
 
 

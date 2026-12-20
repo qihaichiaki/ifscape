@@ -545,7 +545,11 @@ class Session:
                     "host": self.host_info(),
                     "reads": sorted(READS),
                     "operations": list(OPERATIONS),
-                    **({"arrays": composition.describe()} if self.dimension == "3d" else {}),
+                    **(
+                        {"arrays": composition.describe(), "lighting": lighting.describe()}
+                        if self.dimension == "3d"
+                        else {}
+                    ),
                     "request": {
                         "v": PROTOCOL,
                         "session": self.id,

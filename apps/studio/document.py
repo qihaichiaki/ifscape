@@ -90,6 +90,10 @@ ENVIRONMENT = {
     "iblIntensity": 1,
     "iblRotation": 0,
     "iblBackground": 0,
+    "irradiance": "",
+    "irradianceIntensity": 1,
+    "irradianceBlend": 1,
+    "irradianceBias": 0.06,
     "mirrorPoint": [0, 0, 0],
     "mirrorNormal": [0, 1, 0],
     "mirrorScale": 0,
@@ -172,7 +176,7 @@ def entity_path(key):
 def stage3d(scene, entities):
     # A scene under construction may only have a camera or a prefab.
     # Purely scripted and unqualified empty scenes retain the 2D default.
-    if scene.get("environment", {}).get("ibl"):
+    if any(scene.get("environment", {}).get(k) for k in ("ibl", "irradiance")):
         return True
     return any(k in scene for k in ("camera3d", "ocean", "gravity3d", "partition")) or any(
         "mesh" in e or "probe" in e or "light" in e or "body3d" in e

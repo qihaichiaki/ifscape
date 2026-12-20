@@ -574,6 +574,8 @@ class Workbench{
       else if(s.dimension==='3d'&&/^assets\/sequences\/[^/]+\.json$/.test(key))await showSequence(this,key);
       else if(s.dimension==='3d'&&key.endsWith('.look')&&this.panels.catalog.files.get(key)?.look)
         await showLighting(this,{tab:'grade',look:key});
+      else if(s.dimension==='3d'&&key.endsWith('.irradiance')&&this.panels.catalog.files.get(key)?.irradiance)
+        await showLighting(this,{tab:'ibl',irradiance:key});
       else await this.panels.preview(key);
     }
     else if(action==='assetSearch'){$('#modal').close();this.panels.tree.asset(key);}

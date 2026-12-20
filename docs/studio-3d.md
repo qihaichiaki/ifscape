@@ -304,6 +304,16 @@ opening->sample(c.world, static_cast<float>(c.worldTime));
 4. 从「布景」放置聚光灯，再点检查器「调整灯光」。灯片接受 `assets/` 下的 PNG 或 JPEG。局部 −Z 是投影方向，+Y 对应图像上方。投影或阴影要求半锥角至少 0.1°、半径至少 0.01 米。点光可以转为聚光灯。体积散射可从 0.01 试起。点「范围」显示光锥、光程和半径截止处，画面中金色圆点标出灯片上方。
 5. 灯光、环境和探针页顶部显示当前试调取景实际使用的灯光、投影、散射和探针数量。投影和体积散射各保留至多 8 盏。出现舍弃提示时，提高关键灯的优先级，或关闭其他灯不需要的效果。「对比」模式下辅助线只显示在试调一侧。确定后点「应用到草稿」，跨页修改可整体撤销。
 
+### 核对烘焙间接光
+
+按[给房间布光](lighting.md)用 `bake --grid` 把间接光烘焙到工程内的 `assets/*.irradiance`。刷新资源后，从「间接光场」点选文件，也可进入「镜头与光照 → 环境 → 烘焙间接光」。这里使用场景的世界坐标。光场不跟随单个对象移动。
+
+1. 勾选「只对比间接光」。左侧保留原有环境漫反射，右侧试用烘焙结果。其他待定的光照、取景和调色参数保持一致。混合为 0 时恢复原有漫反射，强度调节烘焙光能。法线偏移按最短格距的比例计算，面板显示对应米数。
+2. 「显示范围与分层采样」叠加首末点的外框和当前高度层。在俯视图单击或用方向键移动选点，读取世界位置、线性平均入射光 RGB 和可视距离。距离来自方向图，最大值为格对角的 1.25 倍。最近值小于最短格距的 5% 时橙框提示临近表面，可据此核对穿墙漏光。俯视图保留本层全部点，密集层在三维画面里会抽样显示。
+3. 「查看范围」临时切到斜视全景。点「还原取景」回到之前的镜头和对比状态。试调默认仅写光照，写入镜头需要额外勾选。点「应用到草稿」后可整组撤销，保存不会改写烘焙文件。静态几何、材质或灯光变化后需要重新烘焙。
+
+状态行显示当前取景的实际启用情况。原生 GL 4.3 且片元着色器支持至少三个存储块时可见烘焙效果。GL 3.3 或 Web 会继续使用原环境光，仍可检查采样、修改选项和保存。
+
 ## 让 Agent 和人检查同一批修改
 
 在 Studio 开启「本机协作」后，`ifscape studio state --session ID --json` 查看修订号与当前选择。`selection` 是主项，`selectedIds` 按加入顺序列出所选项。用 `ifscape studio op --session ID --base N --op select --args "@selection.json" --json` 切换多选。`selection.json` 的内容例如 `{"ids":["cube","ground"]}`。
@@ -552,6 +562,10 @@ ifscape studio capture --session ID --view collision --out door-layer.png --json
 用 `ifscape studio op --session ID --op lighting --json` 查看编辑场景的全景设置、局部灯光和探针。`items` 包含源对象的局部变换、有效设置和转义后的 `path`。可用 `query` 按 ID、预制体名、`light`、`probe` 或资源路径查找，用 `offset` 和 `limit` 分页。已有该场景草稿的运行快照时，`runtime` 返回最近采样的游戏帧和渲染用量。试调窗里的数字跟随试调镜头，二者可能不同。`catalog` 的 `query` 可设为 `probe` 查找可放置的光照图。
 
 同一操作传 `{"only":"looks","query":"srgb","limit":12}`，可按路径和色彩空间查找已挂载的查色表。`items[].look` 给出网格边长、色彩空间和输入范围。`environment` 是场景草稿中的调色参数。修改时用 `edit` 一次提交 `/environment/filmic`、`/environment/warmth`、`/environment/tint`、`/environment/contrast`、`/environment/look` 或 `/environment/lookStrength`。省略 `only` 查询常规灯光列表时，`runtime.color` 可核对实际启用的表和资源用量。脚本可能在运行中覆盖设置。
+
+传 `{"only":"irradiance","query":"双室"}` 可查场景可用的光场和采样网格。传 `{"only":"irradiance","file":"assets/双室.irradiance","layer":1,"offset":0,"limit":24}` 可查看第二个 Y 层。省略 `layer` 可跨层查询，采样点按 X 最快、再 Y、最后 Z 排列。`items` 中的 `index`、`cell` 从 0 开始，`position` 为世界坐标，`rgb`、`near`、`distance` 分别为线性平均入射光、最近和平均可视距离。单次默认返回 24 点，最多 8192 点。若磁盘版本不同于当前挂载内容，请先核对资源更新。
+
+用 `edit` 合并修改 `/environment/irradiance`、`/environment/irradianceBlend`、`/environment/irradianceIntensity` 和 `/environment/irradianceBias`。文件路径为空即停用。再查询不带 `only` 的 `lighting`，从 `runtime.irradiance` 的 `supported`、`requested` 和 `enabled` 确认播放器是否支持、场景是否请求以及当前帧是否启用。
 
 在灯光试调面板悬停渲染统计可查看候选光源、胶囊阴影与本帧上传字节数。`runtime.clusters.method` 区分计算着色器与纹理分区路径。计算路径的 `droppedSources` 是光源总量超限，`droppedLightLinks` 是分区引用超限，一盏灯可能计入多个分区。详见[灯光预算](lighting.md)。
 
