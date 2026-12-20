@@ -1,5 +1,6 @@
 #pragma once
 #include <ifscape/character3d.hpp>
+#include "navigation.hpp"
 #include "scene/surface_status.hpp"
 
 namespace ifscape::script3d {
@@ -138,6 +139,74 @@ int character(auto& io, const Context& c) {
         if (const auto& q = actor.supportRotation)
             io.put("supportRotation", Vec4(q->x, q->y, q->z, q->w));
     }
+    return 1;
+}
+
+// Use the same caller-owned pose records as character3D. Neighbor order matters
+// for exact replay when several agents have the same predicted separation.
+int steer(auto& io, Navigation& navigation) {
+    const auto map = io.str(1), id = io.str(2);
+    const auto& defaults = navigation.map(map).settings();
+    Character3D actor;
+    bool feet = false;
+    io.record(3, [&](std::string_view key) {
+        if (key == "feet") {
+            actor.feet = io.point();
+            feet = true;
+        } else if (key == "velocity")
+            actor.velocity = io.point();
+        else
+            return false;
+        return true;
+    });
+    if (!feet)
+        throw std::invalid_argument("navSteer3D requires feet");
+    const auto goal = io.position(4);
+    NavOptions3D options;
+    io.options(5, [&](std::string_view key) {
+        if (key == "speed")
+            options.speed = io.scalar(-1);
+        else if (key == "stopDistance")
+            options.stopDistance = io.scalar(-1);
+        else if (key == "repathDistance")
+            options.repathDistance = io.scalar(-1);
+        else if (key == "horizon")
+            options.horizon = io.scalar(-1);
+        else
+            return false;
+        return true;
+    });
+    const auto neighbors = io.template sequence<NavNeighbor3D>(6, 4096, [&](NavNeighbor3D& other) {
+        other.radius = defaults.radius;
+        other.height = defaults.height;
+        bool hasFeet = false;
+        io.record(
+            -1,
+            [&](std::string_view key) {
+                if (key == "feet") {
+                    other.feet = io.point(2);
+                    hasFeet = true;
+                } else if (key == "velocity")
+                    other.velocity = io.point(2);
+                else if (key == "radius")
+                    other.radius = io.scalar(-1);
+                else if (key == "height")
+                    other.height = io.scalar(-1);
+                else
+                    return false;
+                return true;
+            },
+            1);
+        if (!hasFeet)
+            throw std::invalid_argument("navSteer3D requires neighbor feet");
+    });
+    const auto step = navigation.steer(map, id, actor, goal, options, neighbors);
+    io.beginRecord(5);
+    io.put("move", step.move);
+    io.put("target", step.target);
+    io.put("status", std::string_view(navStatus(step.status)));
+    io.put("link", step.link);
+    io.put("replanned", step.replanned);
     return 1;
 }
 } // namespace ifscape::script3d

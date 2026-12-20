@@ -60,34 +60,12 @@ Json Navigation::nearest(const std::string& id, const Json& location, float hori
 Json Navigation::path(const std::string& id, const Json& from, const Json& to) {
     return map(id).path(point(from), point(to)).toJson();
 }
-Json Navigation::steer(const std::string& id, const std::string& agent, const Json& state, const Json& goal,
-                       const Json& options, const Json& neighbors) {
+NavStep3D Navigation::steer(const std::string& id, const std::string& agent, const Character3D& actor, Vec3 goal,
+                            const NavOptions3D& options, std::span<const NavNeighbor3D> neighbors) {
     auto& entry = get(id);
     name(agent);
     require(entry.agents.contains(agent) || entry.agents.size() < 256, "Lua agent budget exceeded");
-    Character3D actor;
-    actor.feet = point(state.at("feet"));
-    if (state.contains("velocity"))
-        actor.velocity = point(state.at("velocity"));
-    keys(options, {"speed", "stopDistance", "repathDistance", "horizon"});
-    NavOptions3D tuning;
-    tuning.speed = number(options, "speed", tuning.speed);
-    tuning.stopDistance = number(options, "stopDistance", tuning.stopDistance);
-    tuning.repathDistance = number(options, "repathDistance", tuning.repathDistance);
-    tuning.horizon = number(options, "horizon", tuning.horizon);
-    require((neighbors.is_array() || (neighbors.is_object() && neighbors.empty())) && neighbors.size() <= 4096,
-            "expected a neighbor array");
-    std::vector<NavNeighbor3D> crowd;
-    crowd.reserve(neighbors.size());
-    for (const auto& other : neighbors) {
-        auto& n = crowd.emplace_back();
-        n.feet = point(other.at("feet"));
-        if (other.contains("velocity"))
-            n.velocity = point(other.at("velocity"));
-        n.radius = number(other, "radius", entry.map.settings().radius);
-        n.height = number(other, "height", entry.map.settings().height);
-    }
-    return entry.agents[agent].steer(entry.map, actor, point(goal), tuning, crowd).toJson();
+    return entry.agents[agent].steer(entry.map, actor, goal, options, neighbors);
 }
 bool Navigation::reset(const std::string& id, const std::string& agent) {
     return get(id).agents.erase(agent) != 0;

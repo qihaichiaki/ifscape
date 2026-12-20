@@ -16,8 +16,8 @@ class Navigation {
     uint64_t block(const std::string& id, const std::string& name, const Json& shape);
     Json nearest(const std::string& id, const Json& location, float horizontal, float vertical);
     Json path(const std::string& id, const Json& from, const Json& to);
-    Json steer(const std::string& id, const std::string& agent, const Json& actor, const Json& goal,
-               const Json& options, const Json& neighbors);
+    NavStep3D steer(const std::string& id, const std::string& agent, const Character3D& actor, Vec3 goal,
+                    const NavOptions3D& options, std::span<const NavNeighbor3D> neighbors);
     bool reset(const std::string& id, const std::string& agent);
 
   private:
