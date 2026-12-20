@@ -1,5 +1,6 @@
 #pragma once
 #include "indirect.hpp"
+#include "occlusion.hpp"
 #include "rays.hpp"
 #include "temporal.hpp"
 #include "coverage.hpp"
@@ -18,6 +19,7 @@ class Stage {
     Device& d_;
     std::shared_ptr<Targets> buffers_;
     Indirect indirect_;
+    Occlusion occlusion_;
     Temporal temporal_;
     Coverage coverage_;
     LightGrid grid_;

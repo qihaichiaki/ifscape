@@ -28,6 +28,16 @@ python ifscape.py run $p --renderer d3d12
 
 在装有 Windows 图形工具的机器上，可仅为调试进程设置 `IFSCAPE_D3D12_DEBUG=1`，设为 `2` 再启用 GPU 验证。若出现 `device.validationLimit`，表示调试层在间接指令修改索引缓冲或根绑定后只能部分跟踪资源状态。其他验证错误仍会中止本次运行。正式包忽略该变量。
 
+## 建筑与山体遮挡
+
+D3D12 默认允许在大批量场景里做遮挡剔除。用 `environment.occlusionCulling: false` 关闭，便于比较。视锥和距离筛选始终保留。适合有大块近景建筑、地形和密集物件的地图。
+
+若境在当前镜头挑选最多 96 个有足够屏幕面积的不透明网格分段，合计至多 65,536 个三角形。使用真实网格、贴图裁切、变形、淡出覆盖和当前帧的相机抖动生成深度。参考 [GPUOpen 的分层深度测试](https://gpuopen.com/download/gdc-2019-agtd4-high-zombie-throughput-in-modern-graphics.pdf#page=60) 和 [Nanite 的可见性判断](https://advances.realtimerendering.com/s2021/Karis_Nanite_SIGGRAPH_Advances_2021_final.pdf#page=19)。从 4×4 到 256×256 像素，逐层记录最远的深度。待画物体的包围盒必须完全在有效遮挡面之后，任一像素或采样点留有缝隙都会保留绘制。实例批次内的单株植物、半透明物体不作为遮挡源。
+
+小规模场景直接跳过。连续绘制时，如果近期节省的三角形太少，会暂歇八步再试。以前的深度不会用于剔除下一帧的几何。高速移动、新露出的物体和切镜无需等待历史积累。阴影、反射、间接光仍需视野外的几何，因此这项优化主要降低光栅开销。大网格跨越多个房间时建议按空间分段，以缩小包围盒。
+
+帧分析看 `occluders`、`pyramid`、`visibility` 和 `opaque` 的合计变化。快照里的 `stage.occlusion` 显示遮挡源、绘制数、额外显存与暂歇状态。`stage.occluded` 与 `stage.occludedTriangles` 是最近完成的显卡统计，计算的是额外剔除的物件和三角形数。用 `tests/visual/visibility.py` 对比狭缝、移动门、瞬移、正交相机、多重采样和缩放绘制的最终像素。
+
 ## 大量局部光源
 
 8 盏以内逐灯处理。更多光源由计算着色器按 16 像素宽的列、16 像素高的行和 64 段对数深度分别生成位图。每个受光点取三者交集，按原顺序处理可能照亮它的光源。没有每个区域只保留前几盏灯的限制。`stage.clusters` 提供分区数量、实际位图大小和分配容量。缩小光源范围可以减少着色成本。大量覆盖全屏的灯仍然昂贵。
