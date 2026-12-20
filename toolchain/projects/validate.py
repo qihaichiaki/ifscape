@@ -415,7 +415,7 @@ class Check:
             "ambientOcclusion occlusionRadius clouds cloudScale cloudSpeed stars shafts haze sunSize "
             "shadowSoftness moon nebula aurora iblIntensity iblRotation iblBackground mirrorScale "
             "mistDensity mistHeight mistHalfHeight mistSun temporalSharpness",
-            flags="shadows fxaa shadowCache temporalAA",
+            flags="shadows fxaa shadowCache temporalAA horizonOcclusion",
         )
         self.ranges(
             "/environment",

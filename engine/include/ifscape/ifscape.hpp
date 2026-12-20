@@ -257,6 +257,7 @@ struct Environment {
     // Exposure in stops. Bloom threshold is measured in exposed linear light.
     float exposure = 0, bloom = .10f, bloomThreshold = 1, vignette = .08f, saturation = 1;
     float ambientOcclusion = .55f, occlusionRadius = .65f;
+    bool horizonOcclusion = false; // native depth and normal prepass, for indirect light only
     bool fxaa = true;
     // Native temporal reconstruction during continuous play. The portable
     // sample count and FXAA remain the fallback for single-frame views.

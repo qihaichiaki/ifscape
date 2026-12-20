@@ -50,7 +50,7 @@ export const lightingTabs=[
   ['grade','成像','environment',[
     '色调',['exposure','曝光 EV',-4,4,.05],['saturation','饱和度',0,2],['vignette','暗角',0,1],
     '泛光',['bloom','强度',0,1],['bloomThreshold','亮度阈值',0,3],
-    '环境遮蔽',['ambientOcclusion','强度',0,1],['occlusionRadius','半径',.05,3],
+    '环境遮蔽',['ambientOcclusion','强度',0,1],['occlusionRadius','半径',.05,3],['horizonOcclusion','原生地平线遮蔽'],
     '原生连续试玩',['temporalAA','时间抗锯齿'],['temporalSharpness','锐化',0,1],['shadowCache','复用阴影'],
     '单帧与回退',['samples','多重采样'],['fxaa','边缘平滑']
   ]],

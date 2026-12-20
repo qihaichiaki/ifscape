@@ -1,5 +1,23 @@
 # 给房间布光
 
+## 原生地平线遮蔽
+
+在 Studio 的「镜头与光照 → 成像」开启「原生地平线遮蔽」，或在场景的 `environment` 中加入以下字段。第三人称运动模板已开启。建议从墙脚、角色脚底、格栅中透出的光开始比较。同一材质需要在正对光源和背光两种条件下观察。
+
+```json
+{
+  "horizonOcclusion": true,
+  "ambientOcclusion": 0.75,
+  "occlusionRadius": 0.55
+}
+```
+
+Windows 4.3 路径先画深度和视空间法线。每个像素沿四条切片的八个方向估计可见范围，按法线投影和可见弧积分，再沿局部平面滤波。积分参考 [Jimenez 等人的地平线积分方法，第 2–3 节](https://www.activision.com/cdn/research/PracticalRealtimeStrategiesTRfinal.pdf#page=3)。开启时间抗锯齿后采样方向会逐帧旋转。遮蔽作用于不透明表面的间接光，保留直射光、自发光、平面镜像和界面亮度。镂空材质按阈值写入，混合透明物和水面不参与。单帧截图也能查看。
+
+`ambientOcclusion` 为 0 时关闭计算，`occlusionRadius` 是世界距离。屏外、被遮挡的几何体无法参与，单向搜索限制在 124 像素内。过大的半径会放大薄片遮挡及屏幕边缘的误差。单层深度无法精确覆盖多重采样的半透明边缘。默认关闭。关闭时、Windows 3.3 及 Web 使用原有的屏幕后处理遮蔽，明亮表面可能有不同的明度。
+
+在 `resources.gpu.stage.horizonOcclusion` 检查实际状态、表面绘制次数与额外目标内存。当前每像素 10 字节，1600 × 900 约 13.7 MiB。用 [帧分析](frame-profile.md) 比较 `surface`、`horizon` 和总耗时。用 `python -m tests horizon` 检查平面、墙根、镂空、光照和回退路径。
+
 ## 原生时间抗锯齿
 
 在场景的 `environment` 中设置 `"temporalAA": true`，或在 Studio 的「镜头与光照 → 成像」中开启，保存后连续试玩。默认关闭。第三人称运动模板已开启。Windows 4.3 路径在不透明物体的线性 HDR 图上做时间重建，使用 16 个循环采样位置。色调映射后可以用 `temporalSharpness` 调节锐化，范围 0 到 1，默认 0.18。以原生分辨率检查细线、移动的高光和被遮挡后重新出现的背景。

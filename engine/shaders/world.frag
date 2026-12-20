@@ -27,6 +27,10 @@ uniform bool receiveShadow;
 uniform bool unlit;
 uniform bool blendMode;
 uniform bool coverage;
+#ifdef IFSCAPE_GPU_GRID
+uniform sampler2D horizonMap;
+uniform float horizonStrength;
+#endif
 #ifdef IFSCAPE_MOTION
 in vec4 priorClip;
 uniform vec2 jitter,orthographic;
@@ -121,6 +125,14 @@ vec3 shade(vec3 base,vec3 n,vec3 v) {
     vec3 reflectance=f*(1.0-.67*rough);
     vec3 indirect=ambient*diffuse*(1.0-f*.75)+env*reflectance*(1.0-planar.a);
     indirect=indirectLight(indirect,n,v,r,diffuse,f0,rough,1.0-planar.a);
+#ifdef IFSCAPE_GPU_GRID
+    if (horizonStrength>0.0 && !blendMode) {
+        float obscured=texelFetch(horizonMap,ivec2(gl_FragCoord.xy),0).r*horizonStrength;
+        // Keep direct and emissive energy, specular mirrors and fog separate.
+        // Bright diffuse surfaces scatter some energy back into creases.
+        indirect*=1.0-obscured*mix(.38,1.0,max(rough,1.0-metal))*(1.0-.28*diffuse);
+    }
+#endif
     indirect+=planar.rgb*reflectance*planar.a;
     float ao=mix(1.0,texture(occlusionMap,uv).r,maps.y);
     if (receiveShadow) ao*=indirectVisibility(world,n);
