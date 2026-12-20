@@ -53,10 +53,17 @@ def register(command):
             p.add_argument("--out", type=Path, required=True)
             p.add_argument("--view", choices=("scene", "game", "proposal", "collision"), default="scene")
         if action in ("state", "op", "project"):
-            p.add_argument("--select", action="append", metavar="POINTER")
+            p.add_argument(
+                "--select",
+                action="append",
+                metavar="POINTER",
+                help="Return only this JSON Pointer. Repeat to select multiple fields.",
+            )
         if action in ("op", "project"):
             kind = p.add_mutually_exclusive_group(required=True)
-            kind.add_argument("--op", help="Operation name")
+            kind.add_argument(
+                "--op", help="Operation name. Use describe to list operations or hierarchy to find objects."
+            )
             kind.add_argument("--request", help="Complete JSON operation, @file or - for stdin")
             p.add_argument("--args", help="JSON object, @file or - for stdin")
             p.add_argument("--base", type=int, help="Expected revision, required when editing a live session")
@@ -134,7 +141,7 @@ def dispatch(args, emit):
         target = model.state()
         request = operation(args, target)
         request.setdefault("base", 0)
-        result = model.request(request)
+        result = model.request(request, fields=args.select)
     else:
         registry = session_registry()
         if args.action == "sessions":
@@ -154,7 +161,12 @@ def dispatch(args, emit):
         if not re.fullmatch("[0-9a-f]{24}", args.session):
             raise Problem("no_session", "Select a running session with collaboration enabled.")
         target = session_record(registry / (args.session + ".json"))
-        result = send(target, operation(args, target), 1200 if args.action == "op" else 25)
+        request = operation(args, target)
+        if getattr(args, "select", None):
+            request["responseFields"] = args.select
+        result = send(target, request, 1200 if args.action == "op" else 25)
+        if getattr(args, "select", None) and result.get("projected") is True:
+            return {"v": 1, "selected": result["selected"]}
         if args.action == "capture":
             capture = result.pop("result")
             raw = base64.b64decode(capture["png"].split(",", 1)[1], validate=True)

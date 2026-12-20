@@ -319,6 +319,8 @@ opening->sample(c.world, static_cast<float>(c.worldTime));
 
 在 Studio 开启「本机协作」后，`ifscape studio state --session ID --json` 查看修订号与当前选择。`selection` 是主项，`selectedIds` 按加入顺序列出所选项。用 `ifscape studio op --session ID --base N --op select --args "@selection.json" --json` 切换多选。`selection.json` 的内容例如 `{"ids":["cube","ground"]}`。
 
+大场景按需读取可重复传 `--select`。例如 `ifscape studio state --session ID --full --select /revision --select /document/values/entities/cube/position --json`。`state` 和 `document` 会在工作台端选出字段再传输，结果仍放在 `selected` 下，以完整 JSON Pointer 为键。`document` 操作省略路径开头的 `/document`。对象 ID 中的 `~` 写成 `~0`，`/` 写成 `~1`。字段不存在会返回 `missing_field`。
+
 ### 场景和来源
 
 `studio state` 的 `entryScene`、`editorScene`、`scene` 分别是入口、编辑文件、当前现场。使用完整的工程相对路径，不以单独的对象 ID 跨场景定位。
@@ -326,10 +328,29 @@ opening->sample(c.world, static_cast<float>(c.worldTime));
 | 操作 | 输入与结果 |
 | --- | --- |
 | `scenes` | 列出工程场景路径，区分入口、编辑与现场。 |
+| `hierarchy` | 在已加载的创作内容中查对象、预制体子项、可修改字段及其来源。默认读编辑场景，传 `scene` 可读其他场景，不会切换界面。 |
 | `source` | 传 `{"scene":"scenes/annex/bell.json","id":"main"}` 查找源行、预制体和编辑路径。省略 `scene` 查询当前现场，省略 `id` 只返回场景摘要。`instant` 给出本次现场的步数、帧和代次。 |
 | `scene.open` | 在线传入 `{"scene":"scenes/annex/bell.json","id":"main"}` 切换编辑场景并选中对象。选填 `id` 和入场参数 `arrival`。省略 `arrival` 使用空对象。需要最新的 `--base`。 |
 
 在线编辑可在 `edit`、`compose`、`materials` 等参数中带上 `scene` 约束目标。来源不匹配返回 `wrong_scene`。切换后等待 `runtimeContent` 与 `content` 一致，检查 `previewError`。离线使用 `studio project` 时，可在 `document`、`catalog`、`plan`、`materials`、`transaction` 参数的最外层加 `scene` 指定非入口场景。先检查变更列表里的 `file` 对应正确的文件，再提交同一批操作。
+
+#### 定位并试改一个对象
+
+`hierarchy` 默认按场景创建顺序返回 24 项，`limit` 范围为 1 至 100。`query` 按空格分词，匹配名称、ID、预制体、材质和资源路径。可叠加 `component`、`parent`（空字符串表示根级）、`selected:true`。`next` 为空表示已到末页，否则保留原筛选条件，把整个 `next` 对象放到下次请求的 `cursor`。遇到 `stale_cursor` 请从第一页重新查。`--op describe --select /hierarchy` 可查看参数。
+
+用 `basic3d` 模板试改立方体。第一条命令直接从工程读取，后续命令面向已开启本机协作的工作台。用实际会话 ID 替换 `ID`，用第二条返回的 `revision` 替换 `N`。预览时保持暂停与同一镜头，等 `content` 等于 `runtimeContent` 且 `previewError` 为空后再截图。命令不会保存工程。
+
+```powershell
+'{"component":"mesh","query":"cube"}' | ifscape studio project PROJECT --op hierarchy --args - --json
+'{"id":"cube"}' | ifscape studio op --session ID --op hierarchy --args - --json
+'{"scene":"scenes/main.json","path":"/entities/cube/position","value":[0,1.5,0]}' | ifscape studio op --session ID --op edit --base N --args - --json
+ifscape studio state --session ID --select /content --select /runtimeContent --select /previewError --json
+ifscape studio capture --session ID --view scene --out cube-moved.png
+```
+
+- `scope` 表示所读版本。`saved` 是会话加载的已保存版本，`draft` 包含当前未保存改动。离线每次重新读盘。工作台外的文件变化先用 `resources.scan` 核对。要查运行时生成的对象请用 `source` 或 `inspect`。
+- 指定 `id` 或传 `detail:true` 可读 `editable` 局部值和 `world` 世界变换。按 `path` 拼接字段，如 `/light/intensity`。刚体按 `/body3d` 整体替换，材质按 `/mesh/materials/槽位名` 整体替换，槽位名须转义。用 `materials` 查看模型内的槽位。`index` 是当前源行号，只作定位。`instance.path` 非空表示预制体子项，`origins` 按继承顺序列出已有定义和覆盖，`sourcePath` 是实例覆盖位置，可能尚未写入。
+- 分区宿主只列常驻对象。按 `{"cell":"北.1"}` 查看分区来源，或传 `{"id":"北.1/arch/lamp"}` 精确定位。结果 `scene`、`id`、`path` 和 `world` 都属于源场景。`qualifiedId` 和 `hostPosition` 对应宿主。`cell.uses` 给出宿主内复用同一源场景的次数。修改前先打开源场景，重新读取修订号。保存会影响全部复用位置。
 
 ### 刷新外部资源
 

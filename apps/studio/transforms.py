@@ -56,6 +56,18 @@ def pose(entities, key, cache):
     return cache[key]
 
 
+def world_field(entities, key, cache):
+    e = entities[key]
+    pos, axes, turn = pose(entities, key, cache)
+    return {
+        "position": pos,
+        "rotation": angles(turn) if e.get("parent") else e["rotation"],
+        "scale": [hypot(*v) * (-1 if s < 0 else 1) for v, s in zip(axes, e["scale"])],
+        "axes": axes,
+        "orientation": turn,
+    }
+
+
 def world_fields(entities, *, changed=None, children_only=False):
     if changed is not None and not changed:
         return {}
@@ -78,10 +90,7 @@ def world_fields(entities, *, changed=None, children_only=False):
             continue
         if changed is not None and not moved(key):
             continue
-        pos, axes, turn = pose(entities, key, cache)
-        result[key] = {"position": pos, "rotation": angles(turn) if e.get("parent") else e["rotation"],
-                       "scale": [hypot(*v) * (-1 if s < 0 else 1) for v, s in zip(axes, e["scale"])],
-                       "axes": axes, "orientation": turn}
+        result[key] = world_field(entities, key, cache)
     return result
 
 

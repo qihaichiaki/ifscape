@@ -7,6 +7,17 @@ from .document import Document, entity_path, require
 from .partitions import SceneIndex
 
 
+def source_address(doc, key, index):
+    """The edit pointer uses an ID. The source pointer addresses its sparse owner row."""
+    result = {"path": entity_path(key), "index": index}
+    member = doc.instances.members.get(key)
+    if member:
+        result["instance"] = member.summary()
+        result["sourcePath"] = f"/entities/{index}" + member.path
+        result["origins"] = origins(doc.docs[doc.scene], doc.scene, index, doc.library, member.path)
+    return result
+
+
 class SceneLibrary:
     """Keep a small number of clean undo histories while switching rooms."""
 
@@ -136,15 +147,7 @@ class SceneLibrary:
         root = doc.instances.owner(key)
         row = member.local(doc.rows) if member else doc.rows[key]
         index = list(doc.rows).index(root)
-        result.update(
-            origin="scene",
-            path=entity_path(key),
-            index=index,
-            fields=row,
-        )
+        result.update(origin="scene", fields=row, **source_address(doc, key, index))
         if member:
-            result["instance"] = member.summary()
-            result["sourcePath"] = f"/entities/{index}" + member.path
-            result["origins"] = origins(scene, path, index, doc.library, member.path)
             result["prefab"] = {k: v for k, v in member.inherited.items() if k != "children"}
         return result

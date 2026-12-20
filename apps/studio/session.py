@@ -13,7 +13,7 @@ from toolchain.build.identity import identify, fingerprint, verify_build
 from toolchain.projects.project import Project, Problem, VERSION, build, parse_object, read_object, projects
 from .document import CAMERAS, Document, require, valid_value
 from . import writeback, records, comparison, composition, lighting, resources, sequences, collision
-from . import collision_mesh, inputs, instance_assets, instance_bake, prefab_export
+from . import collision_mesh, hierarchy, inputs, instance_assets, instance_bake, prefab_export
 from .scenes import SceneLibrary
 from .hosts import for_target
 from toolchain.projects.validate import Check
@@ -44,6 +44,7 @@ READS = {
     "plan",
     "scenes",
     "source",
+    "hierarchy",
     "feedback.list",
     "feedback.get",
     "shortcuts.get",
@@ -443,7 +444,7 @@ class Session:
         player = self.native.player if self.native else None
         return self.adapter.describe(player.descriptor if player and player.running() else None)
 
-    def state(self, full=False, *, native_view=False):
+    def state(self, full=False, *, native_view=False, fields=None):
         r = self.runtime
         try:
             shortcuts, invalid = read_shortcuts(self.shortcut_file)
@@ -511,7 +512,7 @@ class Session:
                 metrics = {**metrics, "preview": {**sample, "state": "offline", "fps": None,
                            "intervalMs": None, "stepsPerSecond": None}}
             result.update(
-                document=self.doc.packet(native_view=native_view),
+                document=self.doc.packet(native_view=native_view, fields=fields, prefix="/document"),
                 layout=self.layout,
                 assets=self.files,
                 scenes=self.library.names,
@@ -531,7 +532,7 @@ class Session:
                        activeWritable=locations.writable(path)[0] if pending else row["writable"])
         return result
 
-    def request(self, data, actor="cli", *, native_view=False):
+    def request(self, data, actor="cli", *, native_view=False, fields=None):
         """Mutations require the exact document revision and copy the caller observed."""
         with self.lock:
             require(isinstance(data, dict) and type(data.get("v")) is int and data["v"] == PROTOCOL,
@@ -545,6 +546,7 @@ class Session:
                     "v": PROTOCOL,
                     "host": self.host_info(),
                     "reads": sorted(READS),
+                    "hierarchy": hierarchy.describe(),
                     "operations": list(OPERATIONS),
                     **(
                         {"arrays": composition.describe(), "lighting": lighting.describe()}
@@ -561,7 +563,7 @@ class Session:
                     },
                 }
             if op == "state":
-                state = self.state(bool(a.get("full")), native_view=native_view)
+                state = self.state(bool(a.get("full")), native_view=native_view, fields=fields)
                 if self.native and self.runtime.get("playing"):
                     status = self.native.status()
                     state["player"] = status
@@ -598,6 +600,8 @@ class Session:
                 return resources.scan(self, a)
             if op == "scenes":
                 return self.library.list(a)
+            if op == "hierarchy":
+                return hierarchy.listing(self, a)
             if op == "source":
                 # A running native player may have streamed the cell out
                 # since the browser's last paused snapshot.
@@ -631,7 +635,7 @@ class Session:
                     live=self.route,
                 )
             if op == "document":
-                return self.doc.packet()
+                return self.doc.packet(fields=fields)
             if op == "catalog":
                 return composition.listing(self, a)
             if op == "catalog.preview":
