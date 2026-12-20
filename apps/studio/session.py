@@ -15,7 +15,7 @@ from .document import CAMERAS, Document, require, valid_value
 from . import writeback, records, comparison, composition, lighting, resources, sequences, collision
 from . import collision_mesh, hierarchy, inputs, instance_assets, instance_bake, joints, prefab_export, terrain
 from .scenes import SceneLibrary
-from . import preview_entities
+from . import asset_desk, asset_import, preview_entities
 from .hosts import for_target
 from toolchain.projects.validate import Check
 from toolchain.inspection.replay import validate_replay
@@ -37,6 +37,10 @@ READS = {
     "colliders.mesh",
     "joints",
     "resources.scan",
+    "resources.list",
+    "resources.why",
+    "resources.moves",
+    "resources.plan",
     "sequence.read",
     "instances.read",
     "input.read",
@@ -93,6 +97,7 @@ OPERATIONS = (
     "compose",
     "scene.open",
     "resources.reload",
+    "resources.move",
     "instances.bake",
     "sequence.save",
     "input.save",
@@ -142,6 +147,8 @@ AUTHORING = {
     "prefab.extract",
     "terrain.plan",
     "terrain.create",
+    "resources.move",
+    "resources.import",
 }
 
 
@@ -271,7 +278,7 @@ class Session:
         self.trace = {}
         self.requests = {}
         self.latest = 0
-        self.pending_resources = self.bundle = None
+        self.pending_resources = self.bundle = self.upload = None
         self.resource_epoch = 0
         if self.preferences.exists():
             try:
@@ -297,6 +304,7 @@ class Session:
         self.scene_epoch = 0
         self.stamp = fingerprint(versions)
         self.recent = writeback.recent(project, self.stamp, self.folder)
+        self.asset_update = self.asset_index = None
         self.metrics = {}
         self.bookmarks = []
         self.runtime = {}
@@ -510,6 +518,11 @@ class Session:
             "runtimeContent": r.get("content"),
             "previewError": self.preview_error,
             "lastSave": self.recent,
+            **(
+                {"assetUpdate": self.asset_update}
+                if self.asset_update and self.asset_update["stamp"] == self.stamp
+                else {}
+            ),
             "interval": self.interval,
         }
         if full:
@@ -564,6 +577,7 @@ class Session:
                     "host": self.host_info(),
                     "reads": sorted(READS),
                     "hierarchy": hierarchy.describe(),
+                    "resources": asset_desk.describe(),
                     "operations": list(OPERATIONS),
                     **(
                         {
@@ -622,6 +636,14 @@ class Session:
                 return collision_mesh.inspect_mesh(self, a)
             if op == "resources.scan":
                 return resources.scan(self, a)
+            if op == "resources.list":
+                return asset_desk.listing(self, a)
+            if op == "resources.why":
+                return asset_desk.usage(self, a)
+            if op == "resources.moves":
+                return asset_desk.moves(self, a)
+            if op == "resources.plan":
+                return asset_desk.preview(self, a)
             if op == "scenes":
                 return self.library.list(a)
             if op == "hierarchy":
@@ -749,8 +771,11 @@ class Session:
                 return {"files": self.library.bootstrap()}
             if op == "diff":
                 return {"revision": self.revision, "changes": self.doc.diff(), "hashes": self.doc.hashes}
+            if actor == "ui" and op == "resources.upload":
+                return asset_import.upload(self, a)
             accept = actor == "ui" and op == "resources.accept"
-            require(accept or op in OPERATIONS, "未知操作。", "unknown_operation", op=op)
+            importing = actor == "ui" and op == "resources.import"
+            require(accept or importing or op in OPERATIONS, "未知操作。", "unknown_operation", op=op)
             switching = any(task["op"] == "resources.reload" for task, _, _ in self.requests.values())
             require(accept or not switching or op == "close", "资源正在试载，请稍候。", "viewport_busy")
             if op not in ("capture", "close"):
@@ -758,6 +783,10 @@ class Session:
                         "已有新修改，请刷新后再操作。", "stale_revision", current=self.revision)
             if op == "resources.reload":
                 return self.reload_resources(a)
+            if op == "resources.move":
+                return self.reload_resources(a, management=asset_desk.Move)
+            if importing:
+                return self.reload_resources(a, management=asset_import.Import)
             if op == "instances.bake":
                 return self.reload_resources({"replay": False}, instance_bake.Candidate(self, a, actor))
             if op == "sequence.save":
@@ -923,6 +952,7 @@ class Session:
         self.library.index.bind(self.versions)
         self.library.updated.update(self.recent["files"])
         self.stamp = self.recent["after"]
+        self.asset_index = None
         self.notice = ""
         return {"saved": self.recent}
 
@@ -1099,6 +1129,7 @@ class Session:
             raise Problem("unknown_operation", "未知操作。", op=op)
 
     def release_resources(self):
+        asset_import.release(self)
         self.terrain_plan = None
         self.native_sample = None
         if self.native:
@@ -1111,7 +1142,7 @@ class Session:
             self.bundle.cleanup()
             self.bundle = None
 
-    def reload_resources(self, args, candidate=None):
+    def reload_resources(self, args, candidate=None, *, management=None):
         require(not self.requests, "请等当前播放操作完成。", "viewport_busy")
         require(not self.interval and not self.draft, "请先结束反馈回看。", "review_active")
         require(self.route == self.doc.scene, "请先回到编辑场景或打开现场源文件。", "wrong_scene")
@@ -1119,8 +1150,11 @@ class Session:
         # from receiving this command until all files have been verified.
         task = self.send_command("resources.reload", {})
         try:
-            pending = resources.Pending(self, args, candidate)
-            pending.build(self)
+            if management:
+                pending = management(self, args).prepare(self)
+            else:
+                pending = resources.Pending(self, args, candidate)
+                pending.build(self)
             self.pending_resources = pending
             self.requests[task["pending"]][0]["args"] = pending.command
         except Exception:

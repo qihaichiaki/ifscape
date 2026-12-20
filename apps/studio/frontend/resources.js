@@ -155,6 +155,7 @@ function refreshed(app,args,lastClip,clip,track){
   const p=app.player,message='已更新 '+args.count+' 个文件 · '+p.last.scene+' · 第 '+p.ticks+' 步';
   app.toast(message);app.log(message);
   return {files:args.count,ticks:p.ticks,scene:p.last.scene,replayed:clip===lastClip,
+    ...(args.assetOperation?{asset:app.state.assetUpdate}:{}),
     ...(args.instances?{id:args.instances.id,file:args.instances.file,recipeFile:args.instances.recipeFile,
       source:args.instances.source,count:args.instances.count}:{}),
     ...(track?{file:track.file,source:track.source}:{})};

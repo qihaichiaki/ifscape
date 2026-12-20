@@ -173,14 +173,18 @@ void Character3D::step(Collision3D scene,const Controls3D& input,const Character
     const bool driving=wish!=Vec2(0);
     const float accel=ground?(driving?t.accel:t.brake):(driving?t.airAccel:t.airBrake);
     velocity=approach(flat(velocity),Vec3(wish.x,0,wish.y)*t.speed,accel*dt)+up*velocity.y;
+    Vec3 inherited(0);
     if (wantsJump && (ground || grace>0) && t.jump>0) {
         jumped=true; cutting=true; queued=grace=0;
         velocity.y=t.jump;
-        Vec3 platform=carried/dt;
-        platform.y=std::max(0.f,platform.y);
-        velocity+=t.inherit*platform;
+        inherited = t.inherit * (carried / dt);
+        inherited.y = std::max(0.f, inherited.y);
     } else if (!ground && grace>0) --grace;
-    if (cutting && !input.jumpHeld && velocity.y>0) { velocity.y*=t.cut; cutting=false; }
+    if (cutting && !input.jumpHeld && velocity.y > 0) {
+        velocity.y *= t.cut;
+        inherited.y *= t.cut;
+        cutting = false;
+    }
     const bool anchored=ground && !jumped;
     if (!anchored) velocity.y=std::max(-t.fall,velocity.y-t.gravity*dt);
     if (velocity.y<=0) cutting=false;
@@ -190,7 +194,12 @@ void Character3D::step(Collision3D scene,const Controls3D& input,const Character
         planar.y=-glm::dot(ground->normal,planar)/ground->normal.y;
         planar=glm::normalize(planar)*distance;
     }
-    if (velocity.y>0) move.travel(up*(velocity.y*dt),false,false);
+    // Carry already swept this tick's support displacement. Integrate only
+    // the relative launch, but let contacts clip the outgoing world velocity.
+    const auto rise = velocity.y;
+    velocity += inherited;
+    if (rise > 0)
+        move.travel(up * (rise * dt), false, false);
     move.travel(planar,true,anchored);
     if (velocity.y<0) move.travel(up*(velocity.y*dt),false,false);
     if (velocity.y<=0 && !jumped) {

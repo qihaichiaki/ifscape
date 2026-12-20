@@ -405,6 +405,27 @@ ifscape studio capture --session ID --view scene --out cube-moved.png
 - 指定 `id` 或传 `detail:true` 可读 `editable` 局部值和 `world` 世界变换。按 `path` 拼接字段，如 `/light/intensity`。刚体按 `/body3d` 整体替换，材质按 `/mesh/materials/槽位名` 整体替换，槽位名须转义。用 `materials` 查看模型内的槽位。`index` 是当前源行号，只作定位。`instance.path` 非空表示预制体子项，`origins` 按继承顺序列出已有定义和覆盖，`sourcePath` 是实例覆盖位置，可能尚未写入。
 - 分区宿主只列常驻对象。按 `{"cell":"北.1"}` 查看分区来源，或传 `{"id":"北.1/arch/lamp"}` 精确定位。结果 `scene`、`id`、`path` 和 `world` 都属于源场景。`qualifiedId` 和 `hostPosition` 对应宿主。`cell.uses` 给出宿主内复用同一源场景的次数。修改前先打开源场景，重新读取修订号。保存会影响全部复用位置。
 
+### 导入素材、查看依赖与安全移动
+
+从文件管理器把素材拖到底部资源栏，或打开「资源 → 管理」，选好目标目录后点击「导入」。支持自包含 GLB、PNG、JPEG、WAV 和 Ogg Vorbis，每批最多 64 个文件，合计 512 MiB。模型引用外置缓冲区或图片时，请在原工具中重新导出并嵌入这些资源。代码、脚本和带外部依赖的项目文件请在工程中组织，完成后点「检查资源更新」。
+
+在清单里核对 `assets/` 目标目录，各项可改副本名称。浏览器只向本机工作台传递选中的文件内容和副本文件名，不会发送本机原件的路径。Windows 播放器先验证原开局，再用临时预载列表单独读取每一项，包含场景未使用的模型、纹理和音频。Web 播放器只试载更新后的场景。通过后创建新文件，已有文件不会覆盖。场景草稿和撤销历史保留，Ctrl + Z 不会删除新文件。
+
+导入成功后自动定位第一项，可点「预览与放置」旋转查看模型、设置大小和朝向，再放到场景。图片与音频可在同一位置预览。
+
+选一张贴图可查看哪些场景实体、模型或预制件引用它，点引用行可跳到对应文件或场景对象。选择目录可整批移动，搜索框匹配当前目录和下级的完整路径。引用分析读取已保存的工程，运行时拼接的路径可能无法识别。
+
+1. 先保存场景草稿，在「移动或改名」输入新的 `assets/` 路径，保持原扩展名。选择目录时输入新目录名。隐藏文件、空目录和工程外原稿留在原处。代码模块、固定图标和仅大小写变化不支持自动改名。
+2. 点「预演」，核对文件清单和每处引用改写。若有阻塞项，先处理代码或自定义数据，再重新预演。有些场景需要重读，确认提示只会重置列出的场景撤销历史。
+3. 确认后工作台在临时副本校验、打包、试载开局，成功后才写回。大型工程需预留一份工程副本和打包空间。操作结束可直接「预演撤销」，也可重启后在「移动记录」中选择回执。撤销使用本机备份，保留无关修改，不能恢复已重置的场景编辑历史。若相关文件又被编辑，先核对差异，工作台不会强制覆盖。
+
+协作端和界面使用同一份 SDK 移动计划。只读操作支持 `offset` 和 `limit`，默认 30 项，最多 100 项。
+
+- `resources.list` 接收 `folder` 和可选 `query`。`resources.why` 接收 `file`，返回直接引用 `references`、依赖 `dependencies`、使用场景 `scenes`、间接路径 `paths` 和潜在代码线索 `hints`。
+- `resources.plan` 接收 `{"source":"assets/道具","target":"assets/港口/道具"}`。核对 `plan.counts`、`plan.moves`、`plan.references` 和 `plan.blockers`。仅在 `draft:false` 且阻塞数为 0 时提交。分页时确认 `plan.planHash` 没有变化。
+- 在线调用 `resources.move`，把预演时的 `revision` 传给 `--base`。参数保留原 `source`、`target` 并加入 `stamp` 和 `planHash`。若列出了 `resetHistory`，核对受影响场景后加入 `"resetHistory":true`。成功后在 `result.asset` 读取 `receipt` 和 `backup`。
+- `resources.moves` 列出当前工程副本保存在本机的回执。撤销时把原路径参数换成 `{"undo":"完整回执 ID"}`，重新预演并提交。试载时若有并发改动，先检查资源更新再继续。移动回执与场景的 Ctrl + Z 分开。
+
 ### 刷新外部资源
 
 在线调用 `resources.scan` 查看挂载版本 `stamp`、磁盘版本 `target`、会话 `revision`、文件计数和变化列表。可用 `offset` 和 `limit` 分页，默认 80、最多 200。遇到 `blocked` 时先处理其原因。把本次返回的 `target` 写入 `refresh.json`，例如 `{"target":"磁盘版本","replay":true}`。若 `resetHistory` 列出将失效的场景历史，核对后才能附加 `"resetHistory":true`。

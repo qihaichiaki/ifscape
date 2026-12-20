@@ -1,6 +1,7 @@
 #pragma once
 #include "foot_lock_tests.hpp"
 #include "inertial_tests.hpp"
+#include "reaction_tests.hpp"
 #include "motion_matching_tests.hpp"
 
 void graphRootTests(Context& c, Mesh& mesh) {
@@ -229,6 +230,7 @@ void animationGraphTests() {
     app.start();
     auto& c = app.context();
     rotationControlTests(c);
+    reactionTests(c, root);
     motionMatchingTests(c, root);
     footLockReplay(c);
     inertialReplay(c, root);

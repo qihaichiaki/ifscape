@@ -135,9 +135,15 @@ void Rig::constrain(const Mesh& mesh,Pose& pose,const Hierarchy& tree) const {
         correctContacts(*this, pose, tree, *mesh.graph->correction);
     for (const auto& control:mesh.constraints) {
         control.validate();
-        const auto found=nodeNames.find(control.node);
-        if (found==nodeNames.end()) throw std::invalid_argument(mesh.model+": missing constraint node "+control.node);
-        const auto i=found->second;
+        size_t i;
+        if (control.node.starts_with("#"))
+            i = resolve(control.node, mesh.model);
+        else {
+            const auto found = nodeNames.find(control.node);
+            if (found == nodeNames.end())
+                throw std::invalid_argument(mesh.model + ": missing constraint node " + control.node);
+            i = found->second;
+        }
         if (control.type == "rotate") {
             const V vector(control.target);
             const auto degrees = glm::length(vector);
