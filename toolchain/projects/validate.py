@@ -610,9 +610,14 @@ class Check:
         if number(flat.get("zoom")) and flat["zoom"] <= 0:
             self.issue("/camera2d/zoom", "zoom must be positive")
         camera = self.obj("", data, "camera3d")
-        self.fields("/camera3d", camera, vectors={"eye": 3, "target": 3, "up": 3},
-                    numbers="fov height near far focus aperture", flags="ortho")
-        for field, limit in (("focus", 1_000_000), ("aperture", 256)):
+        self.fields(
+            "/camera3d",
+            camera,
+            vectors={"eye": 3, "target": 3, "up": 3},
+            numbers="fov height near far focus aperture shutter",
+            flags="ortho",
+        )
+        for field, limit in (("focus", 1_000_000), ("aperture", 256), ("shutter", 360)):
             if number(camera.get(field)) and not 0 <= camera[field] <= limit:
                 self.issue("/camera3d/" + field, f"expected 0..{limit}")
         near, far = camera.get("near", .1), camera.get("far", 150)
@@ -644,7 +649,7 @@ class Check:
             "mistDensity mistHeight mistHalfHeight mistSun temporalSharpness renderScale contrast warmth tint lookStrength "
             "irradianceIntensity irradianceBlend irradianceBias "
             "reflections reflectionDistance reflectionThickness reflectionRoughness",
-            flags="shadows fxaa shadowCache temporalAA horizonOcclusion filmic",
+            flags="shadows fxaa shadowCache temporalAA occlusionCulling horizonOcclusion filmic",
         )
         self.ranges(
             "/environment",
@@ -666,6 +671,34 @@ class Check:
         ):
             if number(env.get(field)) and not low <= env[field] <= high:
                 self.issue("/environment/" + field, f"expected {low} to {high}")
+        meter = env.get("autoExposure")
+        if meter is not None and meter is not False:
+            path = "/environment/autoExposure"
+            if not isinstance(meter, dict):
+                self.issue(path, "expected autoExposure settings or false")
+            else:
+                bounds = dict(
+                    minEV=(-12, 12),
+                    maxEV=(-12, 12),
+                    low=(0, 1),
+                    high=(0, 1),
+                    center=(0, 1),
+                    toDark=(0, 60),
+                    toLight=(0, 60),
+                )
+                for key, value in meter.items():
+                    if key not in bounds:
+                        self.issue(path + "/" + key, "unknown autoExposure setting")
+                    else:
+                        a, b = bounds[key]
+                        if not number(value) or not a <= value <= b:
+                            self.issue(path + "/" + key, f"expected {a} to {b}")
+                low, high = meter.get("low", 0.1), meter.get("high", 0.9)
+                if number(low) and number(high) and high - low < 0.0099999:
+                    self.issue(path, "expected high to exceed low by at least 0.01")
+                lo, hi = meter.get("minEV", -4), meter.get("maxEV", 4)
+                if number(lo) and number(hi) and lo > hi:
+                    self.issue(path, "minEV must be at most maxEV")
         caustics = env.get("caustics")
         if caustics is not None and caustics is not False:
             path = "/environment/caustics"

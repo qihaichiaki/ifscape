@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import math
+
 from toolchain.build.package import sha256
 from toolchain.projects.project import Problem, Project, read_object
 from toolchain.workspace.workspace import guard_project
@@ -142,6 +144,8 @@ def extend(rig, nodes, feet, clips, names):
 
     seen = {row["clip"] for row in clips}
     body = Body(rig, nodes, None)
+    first = len(clips)
+    walk = clips[1]["velocity"][1]
     report = []
     for name in names:
         require(valid_name(name) and name not in seen, "--loop", f"Choose a unique additional gait. Got {name!r}.")
@@ -150,8 +154,33 @@ def extend(rig, nodes, feet, clips, names):
         speed = row["speed"]
         velocity = [round(speed * x, 6) for x in row["directionXZ"]]
         record = dict(clip=name, velocity=velocity)
-        if speed <= clips[1]["velocity"][1] * 1.5:
+        if speed <= walk * 1.5:
             record["stance"] = clips[0]["clip"]
         clips.append(record)
         report.append(row)
+    pair_sides(report, clips[first:], walk, clips[0]["clip"])
     return report
+
+
+def pair_sides(report, clips, walk, idle):
+    """Keep measured left/right strides usable when their speeds straddle the short-step cutoff."""
+    # Pair from the initial measurements only. A promoted or faster loop
+    # must never enable another promotion. Do not change the measured speed.
+    threshold = math.cos(math.radians(30))
+    seeds = [row for row, clip in zip(report, clips) if "stance" in clip and abs(row["directionXZ"][0]) >= 0.5]
+    for row, clip in zip(report, clips):
+        x, z = row["directionXZ"]
+        if "stance" in clip or abs(x) < 0.5 or row["speed"] > 2 * walk:
+            continue
+        choices = []
+        for seed in seeds:
+            sx, sz = seed["directionXZ"]
+            if x * sx + z * sz >= threshold:  # This side already has a walking pace.
+                break
+            mirrored = -x * sx + z * sz
+            if mirrored >= threshold and row["speed"] <= 1.5 * seed["speed"]:
+                choices.append((-mirrored, seed["clip"]))
+        else:
+            if choices:
+                clip["stance"] = idle
+                row["stancePair"] = min(choices)[1]

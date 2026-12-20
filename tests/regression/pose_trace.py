@@ -58,6 +58,11 @@ def run(work, reports, jobs):
     require(set(data["contacts"]) == {"ball_l", "ball_r"}, case)
     require(0.01 < data["peakChange"]["metres"] < 0.20 and data["peakTravel"]["tick"] > 0, case)
     require(all(foot["slide"]["count"] > 40 for foot in data["contacts"].values()), case)
+    for foot in data["contacts"].values():
+        slide = foot["slide"]
+        require(sum(entry["count"] for entry in slide["byPoint"].values()) == slide["count"], slide)
+        require(abs(sum(entry["total"] for entry in slide["byPoint"].values()) - slide["total"]) < 3e-6, slide)
+        require(set(slide["byPoint"]) <= {"heel", "ball", "tip"}, slide)
 
     case, full = inspect(SAMPLE, "layers.json", "layers", "--pose", "actor", "--joint", "foot_l", "--joint", "pelvis")
     data = full["pose"]

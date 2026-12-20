@@ -1,9 +1,11 @@
 #pragma once
 #include "scene.hpp"
 #include "surface.hpp"
+#include "shutter.hpp"
 #include <unordered_map>
 
 namespace ifscape::render::dx12 {
+struct Targets;
 class Temporal {
     struct Key {
         uint64_t owner, index;
@@ -16,6 +18,7 @@ class Temporal {
         };
     };
     struct Snapshot {
+        uint64_t tick{};
         Camera3D camera;
         Mat4 vp{1};
         Vec3 wind{};
@@ -23,14 +26,22 @@ class Temporal {
         std::vector<float> shapes;
         std::unordered_map<Key, MotionData, Key::Hash> items;
     };
-    struct Surfaces {
+    struct Accumulation {
         static constexpr auto signalFormat = DXGI_FORMAT_R8G8_UINT;
-        ColorSurface velocity, history[2], signal[2];
-        Surfaces(Device& d, int w, int h, int x, int y)
-            : velocity(d, w, h), history{{d, x, y}, {d, x, y}},
-              signal{{d, x, y, signalFormat}, {d, x, y, signalFormat}} {}
+        ColorSurface history[2], signal[2];
+        Accumulation(Device& d, int x, int y)
+            : history{{d, x, y}, {d, x, y}}, signal{{d, x, y, signalFormat}, {d, x, y, signalFormat}} {}
+    };
+    struct Surfaces {
+        ColorSurface velocity;
+        std::unique_ptr<Accumulation> aa;
+        Surfaces(Device& d, int w, int h, int x, int y, bool accumulate) : velocity(d, w, h) {
+            if (accumulate)
+                aa = std::make_unique<Accumulation>(d, x, y);
+        }
     };
     Device& d_;
+    Shutter shutter_;
     std::shared_ptr<Surfaces> buffers_;
     Pipeline filter_, upscale_;
     int coverage_{1};
@@ -46,11 +57,16 @@ class Temporal {
     void track(Scene& scene, Snapshot& next, const Snapshot& last);
 
   public:
-    explicit Temporal(Device& d) : d_(d) {}
+    explicit Temporal(Device& d) : d_(d), shutter_(d) {}
     bool begin(const Context&, Scene&, Viewport, Viewport display, int w, int h, bool continuous);
-    uint reconstructed() const { return scaled_ ? buffers_->history[slot_].view.id() : 0; }
+    uint reconstructed() const {
+        if (!scaled_)
+            return 0;
+        return shutter_.active() ? shutter_.view() : buffers_->aa->history[slot_].view.id();
+    }
     CpuView writeVelocity() const { return active_ ? buffers_->velocity.write(d_) : CpuView{}; }
-    void resolve(ID3D12Resource* color, uint hdr, uint raster, uint samples);
+    void resolve(Targets&, uint raster, uint samples, GpuAddress frame);
+    const Shutter& shutter() const { return shutter_; }
     Json stats() const;
     size_t bytes() const;
 };

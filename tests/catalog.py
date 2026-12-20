@@ -770,7 +770,7 @@ AREAS = {
     "engine/tests/animation3d.hpp": "animation3d",
     "toolchain/assets/root_motion.py": "animation3d cli.root_motion",
     "toolchain/assets/root_bake.py": "animation3d cli.root_motion",
-    "toolchain/assets/gait": "animation3d cli.gait cli.actor",
+    "toolchain/assets/gait": "animation3d cli.gait cli.actor cli.retarget_plan cli.motion_index",
     "toolchain/assets/motion_index": "cli.motion_index motion_matching",
     "toolchain/assets/motion_actor": "cli.motion_index cli.actor motion_matching",
     "toolchain/assets/motion_features": "cli.motion_index motion_matching",

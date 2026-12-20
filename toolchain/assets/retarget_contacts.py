@@ -30,7 +30,7 @@ def sole(rig, bind, ankle, toe):
     return local(1), local(-0.5)
 
 
-def inspect(body, motion, feet, nodes, key, clearance):
+def inspect(body, motion, feet, nodes, key, clearance, pace):
     rig = body.rig
     extras = rig.clips[key].get("extras")
     if isinstance(extras, dict) and FIELD in extras:
@@ -50,7 +50,7 @@ def inspect(body, motion, feet, nodes, key, clearance):
             rotationDegrees=round(float(arc[-1]), 3),
         )
     try:
-        return cycle(body, nodes, feet, key, clearance, "auto")
+        return cycle(body, nodes, feet, key, clearance, pace, compensate=True)
     except Problem as exc:
         raise Problem(
             "retarget_plant",
@@ -61,7 +61,7 @@ def inspect(body, motion, feet, nodes, key, clearance):
         ) from exc
 
 
-def prepare(job, roles, names, clearance):
+def prepare(job, roles, names, clearance, pace, soles):
     valid(0 < clearance <= 1, "/clearance", "Choose a positive clearance of at most one meter")
     valid(len(names) <= 64 and len(names) == len(set(names)), "/plant", "Choose up to 64 distinct strides")
     clips = job.spec["clips"]
@@ -89,22 +89,38 @@ def prepare(job, roles, names, clearance):
                 "probes": [heel],
             }
         )
+    if soles == "mesh":
+        from .retarget_shoe import measure
+
+        pairs = [(job.map[roles[s + ".foot"]], job.map[roles[s + ".toe"]]) for s in SIDES]
+        for leg, shoe in zip(legs, measure(job.dst, job.b, pairs)):
+            del leg["probes"]  # The measured heel replaces the synthetic joint lever.
+            leg["shoe"] = shoe
     job.spec.update(legs=legs, legClips=names)
     Transfer(rig, job.dst, job.spec)  # Reject incompatible target chains before writing a plan.
     feet = [rig.label(i) for i in nodes]
     body = Body(rig, nodes, None)
     rows = []
     for key in names:
-        row = inspect(body, job.root_in, feet, nodes, key, clearance)
+        row = inspect(body, job.root_in, feet, nodes, key, clearance, pace)
         contacts = {}
         for leg, window in zip(legs, row["contacts"]):
             end = window["end"]
             contacts[leg["chain"][-1]] = [[window["start"], round(end - 1, 6) if end > 1 else end]]
         rule = clips[key]
         rule.update(contacts=contacts, contactCycle=True)
-        # Moving clips already carry the stride. Only an in-place source needs
-        # synthetic controller travel while solving the two planted feet.
-        if row["speedSource"] in {"support", "contacts"}:
+        # The source pose already carries its authored travel. For a fitted
+        # moving clip the controller must supply only the signed difference.
+        if "compensation" in row:
+            rule["travel"] = row["compensation"]
+        elif row["speedSource"] in {"support", "contacts"}:
             rule["travel"] = [round(x * row["stride"], 6) for x in row["directionXZ"]]
         rows.append(row)
-    return {"sourceFeet": feet, "targetFeet": targets, "clearance": clearance, "clips": rows}
+    return {
+        "sourceFeet": feet,
+        "targetFeet": targets,
+        "clearance": clearance,
+        "pace": pace,
+        "soles": soles,
+        "clips": rows,
+    }

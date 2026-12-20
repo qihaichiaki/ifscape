@@ -65,7 +65,7 @@ def chains(items, path, grips=False):
             | (
                 {"anchor", "rotation", "engage", "release", "socket", "follow", "followScale"}
                 if grips
-                else {"probes", "floor"}
+                else {"probes", "floor", "shoe"}
             ),
         )
         chain = cfg.get("chain")
@@ -105,6 +105,20 @@ def chains(items, path, grips=False):
             valid(isinstance(probes, list), loc + "/probes", "Expected an array of target sole points")
             for point in probes:
                 vector(point, loc + "/probes")
+            if "shoe" in cfg:
+                shoe, where = cfg["shoe"], loc + "/shoe"
+                fields(shoe, where, {"toe", "maxBend", "points"})
+                valid(name(shoe.get("toe")), where + "/toe", "Choose a target toe")
+                limit = shoe.get("maxBend", 55)
+                valid(scalar(limit) and 0 <= limit <= 90, where + "/maxBend", "Expected a toe limit in degrees (0..90)")
+                points = shoe.get("points")
+                valid(
+                    isinstance(points, list) and 2 <= len(points) <= 64, where + "/points", "Choose 2..64 tread points"
+                )
+                for j, point in enumerate(points):
+                    key = f"{where}/points/{j}"
+                    vector(point, key, 4)
+                    valid(0 <= point[3] <= 1, key + "/3", "Expected a toe weight in 0..1")
 
 
 def profile(file):

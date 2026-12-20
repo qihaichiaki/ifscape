@@ -10,8 +10,9 @@ from unittest.mock import patch
 from tests.cli.test_root_motion import MODEL, variant
 from toolchain.assets import art
 from toolchain.assets.retarget_match import role
-from toolchain.assets.retarget_io import CONTACTS, library
+from toolchain.assets.retarget_io import CONTACTS, Writer, library
 from toolchain.assets.retarget_pose import Body
+from toolchain.assets.skin_pose import node_matrices, skin_positions, vertex_samples
 from toolchain.build.package import sha256
 from toolchain.projects.project import Problem, scratch_dir, write_json
 import numpy as np
@@ -33,6 +34,25 @@ def rename(doc):
     for node in doc["nodes"]:
         if node["name"] not in {"Mannequin", "Armature", "root"}:
             node["name"] = aliases.get(node["name"], "aux_" + node["name"])
+
+
+def floor_heights(file, key, count=40):
+    """Check the baked, linearly skinned shoe vertices independent of the planner's samples."""
+    with library(file) as rig:
+        feet = [rig.node(bone + side) for bone in ("foot_", "ball_") for side in "lr"]
+        nodes = sorted(i for i in rig.active if "mesh" in rig.nodes[i] and "skin" in rig.nodes[i])
+        shoes = []
+        for i, attrs, _ in vertex_samples(rig, nodes, {}):
+            joints = np.asarray(rig.doc["skins"][rig.nodes[i]["skin"]]["joints"])
+            mask = np.isin(joints[attrs["JOINTS_0"]], feet) & (attrs["WEIGHTS_0"] > 0.25)
+            if mask.any():
+                shoes.append((i, {k: v[mask.any(axis=1)] for k, v in attrs.items()}))
+        pose = rig.sample(key, np.arange(count) * rig.length(key) / count)
+        result = []
+        for frame in range(count):
+            world = node_matrices(rig, pose, frame)
+            result.append(min(skin_positions(rig, pose, frame, i, world, attrs, [])[:, 1].min() for i, attrs in shoes))
+        return np.asarray(result)
 
 
 class Plan(unittest.TestCase):
@@ -315,10 +335,149 @@ class Plan(unittest.TestCase):
             self.run_cli("gait", stale, "--left", "toes.l", "--right", "toes.r", "--clip", "copy_Jog")
         self.assertEqual("gait_contact", failure.exception.code)
 
+    def test_bake_skinned_tread_before_solving_the_leg_and_keep_hand_authored_limits(self):
+        names = ("--clip", "Walk_Loop", "--plant", "Walk_Loop")
+
+        def bake(spec, file):
+            write_json(self.profile, spec)
+            baked = self.run_cli("retarget", MODEL, MODEL, "--profile", self.profile, "--out", file)
+            return baked["transfer"]["clips"][0]["legs"]
+
+        default = self.plan(*names)
+        self.assertEqual("joints", default["plant"]["soles"])
+        self.assertNotIn("shoe", default["profile"]["legs"][0])
+        bake(default["profile"], self.target)
+        self.assertLess(floor_heights(self.target, "copy_Walk_Loop").min(), -0.02)
+        fitted = self.plan(*names, "--soles", "mesh")
+        self.assertEqual("mesh", fitted["plant"]["soles"])
+        profile = fitted["profile"]
+        legs = bake(profile, self.out)
+        measured = floor_heights(self.out, "copy_Walk_Loop")
+        self.assertGreater(measured.min(), -0.002)
+        self.assertLess(measured.max(), 0.005)
+        for cfg, result in zip(profile["legs"], legs):
+            points = np.asarray(cfg["shoe"]["points"])
+            self.assertNotIn("probes", cfg)
+            self.assertLessEqual(len(points), 51)
+            self.assertTrue(np.any((points[:, 3] > 0) & (points[:, 3] < 1)))
+            detail = result["shoe"]
+            self.assertEqual(detail["samples"], len(points))
+            self.assertGreater(detail["penetrationBefore"], 0.02)
+            self.assertGreater(detail["tiltCorrection"], 5)
+            self.assertLessEqual(detail["bendAfter"], max(55, detail["bendBefore"]))
+            self.assertLess(result["slideAfter"], 0.001)
+            self.assertLess(result["penetration"], 0.002)
+            cfg["shoe"]["maxBend"] = 0
+        for leg in bake(profile, self.folder / "fixed.glb"):
+            detail = leg["shoe"]
+            self.assertEqual(detail["tiltCorrection"], 0)
+            self.assertEqual(detail["bendBefore"], detail["bendAfter"])
+            self.assertGreater(detail["lift"], 0.02)
+
+    def test_skinned_tread_requires_a_valid_mapping_and_weighted_vertices(self):
+        self.fails("invalid_retarget", "--clip", "Walk_Loop", "--soles", "mesh")
+        names = ("--clip", "Walk_Loop", "--plant", "Walk_Loop", "--soles", "mesh")
+
+        def auxiliary(doc):
+            toe = next(i for i, n in enumerate(doc["nodes"]) if n.get("name") == "ball_l")
+            dummy = len(doc["nodes"])
+            doc["nodes"][toe].setdefault("children", []).append(dummy)
+            doc["nodes"].append({"name": "sole_aux"})
+            for skin in doc["skins"]:
+                if toe in skin["joints"]:
+                    skin["joints"][skin["joints"].index(toe)] = dummy
+
+        variant(MODEL, self.target, auxiliary)
+        self.assertEqual(self.fails("retarget_plant", *names, target=self.target)["toe"], "ball_l")
+        self.assertEqual(self.plan(*names[:-2], target=self.target)["plant"]["soles"], "joints")
+        profile = self.plan(*names)["profile"]
+        for name, fields in {
+            "/shoe/points/0/3": {"points": [[0, 0, 0, 1.4], [0, 0, 0.2, 0]]},
+            "/shoe/points": {"points": [[0, 0, 0, 0], [0, 0, 0.2, 0.1]]},
+            "/shoe/maxBend": {"maxBend": -2},
+            "/shoe/toe": {"toe": "ball_r"},
+            "/shoe": {},
+        }.items():
+            spec = json.loads(json.dumps(profile))
+            if fields:
+                spec["legs"][0]["shoe"].update(fields)
+            else:
+                spec["legs"][0]["targetSole"] = [0, 0, 0]
+            write_json(self.profile, spec)
+            with self.subTest(name=name), self.assertRaises(Problem) as err:
+                self.run_cli("retarget", MODEL, MODEL, "--profile", self.profile, "--out", self.out)
+            self.assertEqual(err.exception.code, "invalid_retarget")
+            self.assertEqual(err.exception.details["path"], "/legs/0" + name)
+            self.assertFalse(self.out.exists())
+
+    def test_fit_pace_preserves_signed_root_compensation_across_bake_and_extraction(self):
+        # Keep the original walk pose and perturb only its root translation.
+        # A nominal speed this far off rejects both support windows.
+        def moving(factor):
+            source = self.folder / f"root-{factor}.glb"
+            with library(MODEL) as rig:
+                out = Writer(rig)
+                clip = rig.clips["Walk_Loop"]
+                target = {"node": rig.node("root"), "path": "translation"}
+                channel = next(c for c in clip["channels"] if c["target"] == target)
+                sampler = clip["samplers"][channel["sampler"]]
+                values = rig._rows(sampler["output"], "VEC3")
+                values[:, 2] *= factor
+                sampler["output"] = out.accessor(values)
+                out.save(source)
+            return source
+
+        flags = ["--clip", "Walk_Loop", "--plant", "Walk_Loop"]
+        source = moving(1.7)
+        self.fails("retarget_plant", *flags, source=source)
+        reason = self.fails("retarget_plant", *flags, "--pace", "support", source=moving(-1))
+        self.assertIn("direction", reason["reason"])
+        for factor, model in ((0.4, moving(0.4)), (1.7, source)):
+            plan = self.plan(*flags, "--pace", "support", source=model)
+            row = plan["plant"]["clips"][0]
+            self.assertEqual(row["speedSource"], "support")
+            self.assertEqual(row["embeddedTravel"], [0, round(1.3 * factor, 6)])
+            self.assertAlmostEqual(row["authoredSpeed"], 0.975 * factor, places=5)
+            self.assertAlmostEqual(row["speed"], 0.98172, places=5)
+            self.assertEqual(row["compensation"], plan["profile"]["clips"]["Walk_Loop"]["travel"])
+            total = np.add(row["embeddedTravel"], row["compensation"])
+            np.testing.assert_allclose(total, [0, 1.30896], atol=0.00001)
+            if model == source:
+                write_json(self.profile, plan["profile"])
+        baked = self.run_cli("retarget", source, MODEL, "--profile", self.profile, "--out", self.out)
+        clip = baked["transfer"]["clips"][0]
+        self.assertTrue(all(leg["slideAfter"] < 0.001 for leg in clip["legs"]))
+        self.assertAlmostEqual(clip["contactTrack"]["travel"][1], -0.90104, places=5)
+        # Further shape changes using the raw retargeted asset should
+        # inherit this correction even in automatic mode.
+        repeated = self.plan("--clip", "copy_Walk_Loop", "--plant", "copy_Walk_Loop", source=self.out)
+        self.assertAlmostEqual(repeated["profile"]["clips"]["copy_Walk_Loop"]["travel"][1], -0.90104, places=5)
+        cooked = self.folder / "adjusted.glb"
+        self.run_cli("root-motion", self.out, "--root", "root", "--clip", "copy_Walk_Loop", "--yaw", "--out", cooked)
+        for pace in ("auto", "support"):
+            gait = self.run_cli(
+                "gait", cooked, "--left", "ball_l", "--right", "ball_r", "--clip", "copy_Walk_Loop", "--pace", pace
+            )
+            step = gait["clips"][0]
+            self.assertEqual(step["contactSource"], "retarget")
+            self.assertAlmostEqual(step["speed"], 0.98172, delta=0.001)
+            self.assertTrue(all(foot["controlledSlide"] < 0.002 for foot in step["contacts"]))
+
+        # An artist may already have extracted a mismatched clip before
+        # finding the issue. Fit the playback speed without a second bake.
+        raw = self.folder / "unfitted.glb"
+        self.run_cli("root-motion", source, "--root", "root", "--clip", "Walk_Loop", "--yaw", "--out", raw)
+        direct = self.run_cli(
+            "gait", raw, "--left", "ball_l", "--right", "ball_r", "--clip", "Walk_Loop", "--pace", "support"
+        )
+        self.assertAlmostEqual(direct["clips"][0]["speed"], 0.98172, places=5)
+
     def test_plant_rejects_ambiguous_clips_and_incomplete_rigs(self):
         for key in ("Turn90_L", "Idle_Loop", "Jump_Loop"):
             info = self.fails("retarget_plant", "--clip", key, "--plant", key)
             self.assertEqual(key, info["clip"])
+            self.fails("retarget_plant", "--clip", key, "--plant", key, "--pace", "support")
+        self.fails("invalid_retarget", "--pace", "support")
         self.fails("retarget_plant", "--clip", "Walk", "--plant", "Jog")
         self.fails("invalid_retarget", "--plant", "Jog", "--plant", "Jog")
         self.fails("invalid_retarget", "--plant", "Walk", "--clearance", "0")

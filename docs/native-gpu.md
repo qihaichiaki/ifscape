@@ -28,6 +28,16 @@ python ifscape.py run $p --renderer d3d12
 
 在装有 Windows 图形工具的机器上，可仅为调试进程设置 `IFSCAPE_D3D12_DEBUG=1`，设为 `2` 再启用 GPU 验证。若出现 `device.validationLimit`，表示调试层在间接指令修改索引缓冲或根绑定后只能部分跟踪资源状态。其他验证错误仍会中止本次运行。正式包忽略该变量。
 
+## 建筑与山体遮挡
+
+D3D12 默认允许在大批量场景里做遮挡剔除。用 `environment.occlusionCulling: false` 关闭，便于比较。视锥和距离筛选始终保留。适合有大块近景建筑、地形和密集物件的地图。
+
+若境在当前镜头挑选最多 96 个有足够屏幕面积的不透明网格分段，合计至多 65,536 个三角形。使用真实网格、贴图裁切、变形、淡出覆盖和当前帧的相机抖动生成深度。参考 [GPUOpen 的分层深度测试](https://gpuopen.com/download/gdc-2019-agtd4-high-zombie-throughput-in-modern-graphics.pdf#page=60) 和 [Nanite 的可见性判断](https://advances.realtimerendering.com/s2021/Karis_Nanite_SIGGRAPH_Advances_2021_final.pdf#page=19)。从 4×4 到 256×256 像素，逐层记录最远的深度。待画物体的包围盒必须完全在有效遮挡面之后，任一像素或采样点留有缝隙都会保留绘制。实例批次内的单株植物、半透明物体不作为遮挡源。
+
+小规模场景直接跳过。连续绘制时，如果近期节省的三角形太少，会暂歇八步再试。以前的深度不会用于剔除下一帧的几何。高速移动、新露出的物体和切镜无需等待历史积累。阴影、反射、间接光仍需视野外的几何，因此这项优化主要降低光栅开销。大网格跨越多个房间时建议按空间分段，以缩小包围盒。
+
+帧分析看 `occluders`、`pyramid`、`visibility` 和 `opaque` 的合计变化。快照里的 `stage.occlusion` 显示遮挡源、绘制数、额外显存与暂歇状态。`stage.occluded` 与 `stage.occludedTriangles` 是最近完成的显卡统计，计算的是额外剔除的物件和三角形数。用 `tests/visual/visibility.py` 对比狭缝、移动门、瞬移、正交相机、多重采样和缩放绘制的最终像素。
+
 ## 大量局部光源
 
 8 盏以内逐灯处理。更多光源由计算着色器按 16 像素宽的列、16 像素高的行和 64 段对数深度分别生成位图。每个受光点取三者交集，按原顺序处理可能照亮它的光源。没有每个区域只保留前几盏灯的限制。`stage.clusters` 提供分区数量、实际位图大小和分配容量。缩小光源范围可以减少着色成本。大量覆盖全屏的灯仍然昂贵。
@@ -84,6 +94,14 @@ python ifscape.py run $p --renderer d3d12
 
 为减少玻璃后的灯丝、金属微光和细边缘在采样点之间闪烁，D3D12 还记录每个像素在时序混合前的亮度和变化方向。只有深度连续、移动缓慢且亮暗反复交替时才放宽裁剪。周围像素同步变亮或变暗时优先保留灯光变化。时序缓存合计每像素 28 字节。细于一个像素的独立闪灯可能被平滑，静止表面上的微光消失后可能多留数帧。可运行 `tests/visual/temporal.py --renderer d3d12` 检查细线、连续闪灯和移动遮挡。
 
+## 控制运动模糊
+
+在 `camera3d` 或镜头关键帧里写 `"shutter": 180`，也可在运行时调用 `c.camera3D({shutter=90})`。这是 60 Hz 下的快门角度，取值 0 到 360，默认 0。180° 对应 1/120 秒，若物体每步横移 32 像素，理想的模糊宽度是 16 像素。镜头跟随主角时，主角仍可清晰，近景边缘掠过会有速度感。运动宽度与亮度曝光分开控制。
+
+在 Windows D3D12 连续绘制时生效。无需开启时序抗锯齿。可用 `study --history 8`，在 `stage.shutter` 查看是否生效、间隔步数、采样半径上限和额外缓冲开销。第一帧、切镜和超过三步的间断会停用一帧。拍摄同一时刻会复用相同运动。用 `benchmark --profile` 查看 `shutter`。
+
+算法参考 [McGuire 等的邻域运动重建](https://casual-effects.com/research/McGuire2012Blur/McGuire12Blur.pdf)和 [Guertin 等的局部运动过滤](https://www.iro.umontreal.ca/~derek/files/Guertin2014MotionBlur.pdf)。在 HDR 重建后沿表面速度积分，并按邻近快速前景的方向、深度和覆盖率补上边缘。每侧最多 32 显示像素。只追踪可见表面、海面和天空旋转，无法还原完全被挡住的内容。不同方向高速交错、镜面倒影和移动阴影可能失真。半透明物体、粒子和界面在其后合成。可用 `tests/visual/shutter.py` 核对不同角度、细线能量、前后遮挡、摇镜和切镜。
+
 ## 控制场景分辨率
 
 可在 `environment` 中设置 `"renderScale": 0.667`。范围 0.5 到 1，默认 1。仅 D3D12 启用。小于 1 时自动重建，三维采样宽高取显示区域乘以比例后四舍五入，二维画布、文字、输入坐标和最终截图保持输出尺寸。运行时通过 `c.environment({renderScale=.75})` 调整。比例变化时需要重新分配目标并重新积累历史，适合画质档位切换。
@@ -127,6 +145,29 @@ python ifscape.py run $p --renderer d3d12
 ## 镜头
 
 透视相机的 `aperture` 为入瞳直径（毫米），`focus` 为轴向对焦距离（米），设为 0 时对准目标。近景和远景分层重建，半透明表面的最终不透明度达到 0.4 才参与焦面深度。正交相机始终清晰。辉光先在场景线性光中提取。白平衡和对比度校正后，线性 `.look` 用于色调映射之前，sRGB 表用于显示变换之后。两者共用四面体插值。连续时序画面可设 `temporalSharpness`，单帧可用 `fxaa`。界面不受镜头处理。用 `stage.post` 和 `stage.color` 核对启用状态。
+
+### 进出明暗空间
+
+手动曝光默认生效。让眼睛逐渐适应环境时，在 `environment` 中指定 `autoExposure`。运行中用 `c.environment({autoExposure=false})` 关闭。每次传入一整组设置，省略的成员回到默认值。
+
+```json
+{
+  "exposure": -0.25,
+  "autoExposure": {
+    "minEV": -2, "maxEV": 1,
+    "low": 0.1, "high": 0.9, "center": 0.6,
+    "toLight": 0.2, "toDark": 0.8
+  }
+}
+```
+
+- `minEV` 和 `maxEV` 限制自动增益，默认 −4 到 +4，可在 −12 到 +12 间设置。每增加 1 EV 亮度翻倍。`exposure` 始终是额外补偿。保留暗夜氛围可以降低 `maxEV`。
+- `low` 到 `high` 取 0 到 1 的加权分位区间，至少相差 0.01，默认各排除最暗和最亮的 10%。`center` 取 0 到 1，从全画面均匀测光过渡到强调中心，默认 0.6。
+- `toLight` 和 `toDark` 分别为进入明处和暗处时曝光差缩小一半的秒数，默认 0.2 和 0.8，范围 0 到 60。0 表示即时适应。全黑画面保持上一读数，切镜和单帧捕获直接采用目标值。重放中需要足够长的连续绘制才能观察完整过渡。
+
+在 D3D12 上使用 256 档对数亮度直方图，目标是将保留区间的加权几何平均亮度映射到 0.18。统计三维画面的线性光，包含透明物体和粒子。界面、辉光、景深与后合成的体积光不参与测光。它只调整整个镜头，无法同时恢复高光与暗部细节。设计参考 [Epic 的直方图和测光权重](https://dev.epicgames.com/documentation/unreal-engine/auto-exposure-in-unreal-engine?lang=en-US)及 [GPUOpen 的对数亮度计算](https://gpuopen.com/manuals/fidelityfx_sdk/techniques/super-resolution-temporal/)。
+
+用 `study --history 16 --select /resources/gpu/stage/post/meter` 查看采样数、适应间隔及重置状态。开发版在 GPU 完成后提供 `frame`、`luminance`、`targetEV` 和 `ev`。后两项未加手动补偿。实时观测时可能滞后数帧，核对帧号后再比较。用 `benchmark --profile` 查询 `meter`，用 `tests/visual/exposure.py` 核对曝光曲线和最终像素。
 
 ## 粒子与拖尾
 

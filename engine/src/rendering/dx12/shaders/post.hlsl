@@ -1,10 +1,12 @@
 #include "objects.hlsli"
+#include "exposure.hlsli"
 #include "fullscreen.hlsli"
 SamplerState linearClamp : register(s0);
 cbuffer PostArgs : register(b1) {
     uint sourceId;
     uint first;
     uint backgroundId;
+    uint meterId;
 };
 float3 readColor(Texture2D<float4> tex, float2 uv) {
     return tex.SampleLevel(linearClamp, uv, 0).rgb;
@@ -35,7 +37,7 @@ float4 DownPS(ScreenVertex i) : SV_Target {
         total += sampleLevel(tex, i.uv, float2(0, 2*a), size) * .0625;
     }
     if (first) {
-        float knee = frame.horizon.w / frame.grade.x;
+        float knee = frame.horizon.w / exposureScale(meterId);
         float peak = max(total.r, max(total.g, total.b));
         float s = .5 * knee + .0001;
         float soft = clamp(peak - knee + s, 0, 2*s);

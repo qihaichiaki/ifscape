@@ -14,7 +14,7 @@ namespace {
 constexpr auto glowFormat = DXGI_FORMAT_R11G11B10_FLOAT;
 constexpr auto gradedFormat = DXGI_FORMAT_R10G10B10A2_UNORM;
 } // namespace
-Post::Post(Device& d) : d_(d), lens(d) {
+Post::Post(Device& d) : d_(d), meter_(d), lens(d) {
     const auto vs = shader(dxil_ScreenVS), ps = shader(dxil_ResolvePS);
     down_ = Pass{vs, shader(dxil_DownPS), glowFormat}.build(d);
     up_ = Pass{vs, shader(dxil_UpPS), glowFormat, Blend::Add}.build(d);
@@ -30,14 +30,14 @@ ColorSurface& Post::resize(std::shared_ptr<ColorSurface>& surface, int w, int h,
     }
     return *surface;
 }
-uint Post::glow(Viewport v, uint hdr, uint reconstructed) {
+uint Post::glow(Viewport v, uint hdr, uint reconstructed, uint meter) {
     auto* cmd = d_.cmd.Get();
     auto draw = [&](const ColorSurface& out, uint source, uint first) {
         const auto rtv = out.write(d_);
         d_.viewport({0, 0, out.width, out.height});
         cmd->OMSetRenderTargets(1, &rtv, false, nullptr);
-        const uint args[] = {source, first, first ? reconstructed : 0};
-        cmd->SetGraphicsRoot32BitConstants(1, 3, args, 0);
+        const uint args[] = {source, first, first ? reconstructed : 0, meter};
+        cmd->SetGraphicsRoot32BitConstants(1, 4, args, 0);
         cmd->DrawInstanced(3, 1, 0, 0);
         out.read(d_);
         ++calls_;
@@ -58,13 +58,14 @@ uint Post::glow(Viewport v, uint hdr, uint reconstructed) {
     return bloom_[0]->view.id();
 }
 int Post::render(const Context& c, Viewport v, Viewport display, uint hdr, uint z, uint reconstructed, CpuView target,
-                 const SceneData& frame, bool traced) {
+                 const SceneData& frame, bool traced, bool continuous) {
     const auto& env = c.world.environment;
     auto* cmd = d_.cmd.Get();
     calls_ = 0;
+    const uint meter = meter_.record(c, v, hdr, reconstructed, continuous);
     uint bloom = 0;
     if (env.bloom > 0)
-        bloom = glow(v, hdr, reconstructed);
+        bloom = glow(v, hdr, reconstructed, meter);
     else if (bloom_[0])
         for (auto& image : bloom_)
             d_.retire(std::move(image));
@@ -73,6 +74,7 @@ int Post::render(const Context& c, Viewport v, Viewport display, uint hdr, uint 
     data.glow = bloom;
     data.depth = z;
     data.reconstructed = reconstructed;
+    data.meter = meter;
     if (frame.traceSettings.w > 0) {
         auto& ps = traced ? shadowScatter_ : scatter_;
         if (!ps)
@@ -125,10 +127,15 @@ size_t Post::bytes() const {
     for (const auto& image : bloom_)
         if (image)
             total += size_t(image->width) * image->height * 4;
-    return total + lens.bytes();
+    return total + lens.bytes() + meter_.bytes();
 }
 Json Post::stats() const {
-    return {{"bloomLevels", bloom_[0] ? levels : 0}, {"scattering", bool(medium_)}, {"lens", lens.stats()},
-            {"displayFilter", bool(display_)},       {"targetBytes", bytes()},      {"passes", calls_}};
+    return {{"bloomLevels", bloom_[0] ? levels : 0},
+            {"scattering", bool(medium_)},
+            {"lens", lens.stats()},
+            {"meter", meter_.stats()},
+            {"displayFilter", bool(display_)},
+            {"targetBytes", bytes()},
+            {"passes", calls_}};
 }
 } // namespace ifscape::render::dx12

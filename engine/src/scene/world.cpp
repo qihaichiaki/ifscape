@@ -86,6 +86,41 @@ void decode(const Json& value,std::optional<Vec3>& v) {
     else decode(value,v.emplace());
 }
 Json encode(const std::optional<Vec3>& v) { return v?encode(*v):Json(nullptr); }
+void decode(const Json& value, std::optional<AutoExposure>& field) {
+    if (value.is_null() || value == false) {
+        field.reset();
+        return;
+    }
+    require(value.is_object(), "expected autoExposure settings or false");
+    AutoExposure x;
+    for (const auto& [name, item] : value.items()) {
+        if (name == "minEV")
+            decode(item, x.minEV);
+        else if (name == "maxEV")
+            decode(item, x.maxEV);
+        else if (name == "low")
+            decode(item, x.low);
+        else if (name == "high")
+            decode(item, x.high);
+        else if (name == "center")
+            decode(item, x.center);
+        else if (name == "toLight")
+            decode(item, x.toLight);
+        else if (name == "toDark")
+            decode(item, x.toDark);
+        else
+            require(false, "unknown autoExposure setting: " + name);
+    }
+    x.validate();
+    field = x;
+}
+Json encode(const std::optional<AutoExposure>& field) {
+    if (!field)
+        return false;
+    const auto& x = *field;
+    return {{"minEV", x.minEV},   {"maxEV", x.maxEV},     {"low", x.low},      {"high", x.high},
+            {"center", x.center}, {"toLight", x.toLight}, {"toDark", x.toDark}};
+}
 void decode(const Json& value, std::optional<Caustics3D>& field) {
     if (value.is_null() || value == false) {
         field.reset();
@@ -405,6 +440,8 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("eye",v.eye); a("target",v.target); a("up",v.up); a("fov",v.fov);
         a("height",v.height); a("near",v.nearPlane); a("far",v.farPlane); a("ortho",v.ortho);
         a("focus",v.focus); a("aperture",v.aperture);
+        if (reading || v.shutter != 0)
+            a("shutter", v.shutter);
     } else if constexpr (std::is_same_v<Type,Environment>) {
         a("sky",v.sky); a("horizon",v.horizon); a("ground",v.ground); a("sun",v.sun);
         a("ambient",v.ambient); a("direction",v.direction); a("intensity",v.intensity);
@@ -423,6 +460,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("ambientOcclusion",v.ambientOcclusion); a("occlusionRadius",v.occlusionRadius); a("fxaa",v.fxaa);
         a("samples",v.samples);
         a("temporalAA", v.temporalAA);
+        a("occlusionCulling", v.occlusionCulling);
         a("horizonOcclusion", v.horizonOcclusion);
         a("reflections", v.reflections);
         a("reflectionDistance", v.reflectionDistance);
@@ -446,6 +484,8 @@ template<class Archive, class T> void fields(Archive a, T& v) {
             a("diffuseGI", v.diffuseGI);
         if (reading || v.caustics)
             a("caustics", v.caustics);
+        if (reading || v.autoExposure)
+            a("autoExposure", v.autoExposure);
         a("mirrorPoint",v.mirrorPoint); a("mirrorNormal",v.mirrorNormal); a("mirrorScale",v.mirrorScale);
     } else if constexpr (std::is_same_v<Type,Ocean>) {
         a("deep",v.deep); a("shallow",v.shallow); a("foam",v.foam); a("height",v.height);
@@ -569,6 +609,14 @@ Color hex(std::string_view rgb, float opacity) {
     }
     c.a *= opacity;
     return c;
+}
+void AutoExposure::validate() const {
+    require(minEV >= -12 && minEV <= maxEV && maxEV <= 12, "autoExposure requires -12 <= minEV <= maxEV <= 12");
+    require(low >= 0 && high <= 1 && high - low >= .0099999f,
+            "autoExposure requires 0 <= low < high <= 1, at least 0.01 apart");
+    require(center >= 0 && center <= 1, "autoExposure center must be 0..1");
+    require(toLight >= 0 && toLight <= 60 && toDark >= 0 && toDark <= 60,
+            "autoExposure half-lives must be 0..60 seconds");
 }
 void Caustics3D::validate() const {
     for (int i = 0; i < 3; ++i)
@@ -815,6 +863,7 @@ namespace {
 void validateComponent(const Camera3D& c) {
     require(c.focus>=0 && c.focus<=1.e6f && c.aperture>=0 && c.aperture<=256,
             "camera3d focus must be 0..1000000 m and aperture 0..256 mm");
+    require(c.shutter >= 0 && c.shutter <= 360, "camera3d shutter must be 0..360 degrees");
     require(c.nearPlane>0 && c.farPlane>c.nearPlane && c.fov>0 && c.fov<179 && c.height>0 &&
             glm::length(glm::cross(c.target-c.eye,c.up))>1e-6f,"invalid camera3d projection or view");
 }
@@ -877,6 +926,8 @@ void validateComponent(const Environment& environment) {
         environment.diffuseGI->samples();
     if (environment.caustics)
         environment.caustics->validate();
+    if (environment.autoExposure)
+        environment.autoExposure->validate();
     require(environment.shadowSize>0 && glm::length(environment.direction)>1e-6f &&
             environment.fogEnd>environment.fogStart,"invalid shadow size, sun direction or fog range");
     const auto& env=environment;

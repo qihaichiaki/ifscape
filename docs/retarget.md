@@ -50,14 +50,45 @@ python ifscape.py asset root-motion moving.glb --root root --yaw --clip UAL_Walk
 python ifscape.py asset gait actor.glb --left toes.l --right toes.r --idle UAL_Idle_Loop --clip UAL_Walk_Loop --clip UAL_Jog_Fwd_Loop --clip UAL_Sprint_Loop --out gait.motion.json --json
 ```
 
-若使用原地版 `UAL1.glb`，第二步直接输出 `actor.glb`，跳过第三步。此时配对表的 `travel` 记录源角色需要控制器补足的行程。原片已带位移时不会补第二次。读取 `plant.sourceFeet`、`targetFeet` 和 `clips` 检查配对和接触估计。
+若使用原地版 `UAL1.glb`，第二步直接输出 `actor.glb`，跳过第三步。此时配对表的 `travel` 记录源角色需要控制器补足的行程。默认沿用原片已有位移和此前校准的行程差。读取 `plant.sourceFeet`、`targetFeet` 和 `clips` 检查配对和接触估计。
 
 - 每个片段应为水平直线移动的一个完整步态循环，左右脚各落地一次。使用 `--clip` 缩小迁移范围时，`--plant` 指定的动作也要在范围内。最多选 64 段做脚部校正。起跳、受击、转身和多步片段不适用。遇到 `retarget_plant` 时检查 `clip`、`missing` 或 `reason`。可用 `--clearance` 调整源脚接触高度容差，默认 0.011 米。若动作已经提取了根运动，请改用原片。
-- 要求两侧都有大腿、膝、脚踝及前脚掌关节。承重点取各自中立姿势下的前脚掌。鞋跟探针从脚踝向后估算，长度取脚踝到前脚掌水平距离的一半，高度与前脚掌相同。工具不会测量网格表面，长靴和高跟鞋要手动检查并调整 `targetSole`、`probes`、`floor`。
+- 要求两侧都有大腿、膝、脚踝及前脚掌关节。承重点取各自中立姿势下的前脚掌。默认 `--soles joints` 从脚踝向后估算鞋跟探针，长度取脚踝到前脚掌水平距离的一半，高度与前脚掌相同。异形鞋跟可手动调整 `targetSole`、`probes`、`floor`。
 - `legClips` 限定腿链生效的源动作，省略时腿链用于全部片段。片段的 `contactCycle: true` 让支撑窗可以跨越首尾，按模型已有位移对齐相邻周期，摆动期逐渐回到目标角色的自然姿势。它只指定脚部约束的周期性。另设 `loop: true` 才会要求整段动作首尾闭合。角色有独立运动根和骨盆时，腿部伸展所需的下沉只写到骨盆。
 - 双脚各有一个支撑窗的 `contactCycle` 会在新增动画的 `extras.ifscapeFootContacts` 中保存承重点、窗口和控制器行程。`asset root-motion` 会保留这些数据。`asset gait` 仍会重采样骨架测量实际滑移。若在其他工具中修改了动作，重新校准或删除过期的接触数据。
 
 上述带位移的骑士实测中，六个支撑窗的水平包围盒对角线从约 42–102 毫米降至 0.02–0.83 毫米。独立导出后再用 `asset gait` 测量，各窗的累计水平路程约 0.37–3.27 毫米。前一项反映滑动范围，后一项会累加来回移动。数据来自平地、单个片段和指定挂点，未测量整只鞋的接触面。实机还需检查混合过渡、转向和地形。
+
+### 根轨迹与脚下速度不一致
+
+若动作由控制器驱动，而脚在支撑期明显向后滑，或 `--plant` 提示没有持续支撑，先检查两脚节点和片段方向。确认无误后可用 `--pace support` 校准所选 `--plant` 片段。以[上面的完整动作库和骑士](#跨角色复现)为例。
+
+```powershell
+python ifscape.py asset retarget-plan UAL1_RM.glb Knight.glb --clip Jog_Bwd_Loop --plant Jog_Bwd_Loop --pace support --prefix UAL_ --out back.json --json
+python ifscape.py asset retarget UAL1_RM.glb Knight.glb --profile back.json --out back-moving.glb --json
+python ifscape.py asset root-motion back-moving.glb --root root --yaw --clip UAL_Jog_Bwd_Loop --out back.glb --json
+python ifscape.py asset gait back.glb --left toes.l --right toes.r --clip UAL_Jog_Bwd_Loop --json
+```
+
+源片每周期后撤 3 米，`plant.clips[0]` 报告的原速 `authoredSpeed` 约 3.21 米/秒，按两脚承重速度等权拟合的 `speed` 约 4.96 米/秒。配对表只把差值 `compensation` 写到 `travel`，本例为 [0, −1.628] 米，加上骨架已有的 `embeddedTravel` [0, −3] 米才是完整行程。目标腿短，最后一步测得控制器速度约 2.25 米/秒，两个支撑窗中脚掌累计水平滑动约 1.5 和 1.9 毫米。
+
+拟合保留原方向，任一脚的低位运动推算出的前进方向偏离原轨迹超过 30° 时拒绝推断。已有接触轨时沿用可验证的窗口。报告中的 `contactSlide` 和 `motionInPose` 提醒检查原片，校正后另看目标脚的 `controlledSlide`。提取的根轨迹仍只含骨架原有位移，不能单用 `rootDelta` 替代控制器的完整位移。按实际移动速度驱动[步态](animation3d.md)或使用[动作匹配的额外循环](motion_matching3d.md)即可，避免再次累加根位移。
+
+### 脚掌关节在地面上，靴尖却陷进地面
+
+目标角色有可弯折的鞋底时，在 `--plant` 上加 `--soles mesh`。工具从目标角色的蒙皮中采集鞋底，分别检查前掌、弯折处和鞋跟。先少量回转脚趾，剩下的高度交给腿部 IK。结果写进普通动画，不增加运行时开销。
+
+```powershell
+python ifscape.py asset retarget-plan UAL1_RM.glb Knight.glb --clip Jog_Bwd_Loop --clip Jog_Left_Loop --plant Jog_Bwd_Loop --plant Jog_Left_Loop --pace support --soles mesh --prefix UAL_ --out boots.json --json
+python ifscape.py asset retarget UAL1_RM.glb Knight.glb --profile boots.json --out boots.glb --json
+python ifscape.py asset root-motion boots.glb --root root --yaw --clip UAL_Jog_Bwd_Loop --clip UAL_Jog_Left_Loop --out boots-in-place.glb --json
+```
+
+- 检查 `legs[].shoe.toe` 是否为目标脚踝的直接子关节，`targetSole` 必须落在该转轴。每个 `points` 样本为 `[x, y, z, w]`，前三项是中立姿势下的脚踝局部坐标，最后一项是脚趾占脚踝和脚趾合计权重的比例。自动生成至多 51 点，手工可保留 2 至 64 点。应同时包含前掌和后跟。
+- `maxBend` 默认 55 度。原动作相对中立姿势已用掉的弯曲角会从额度中扣除，原角度超限时保留原动作。设为 0 只用腿部补高度。删掉 `shoe` 后若仍要检查鞋跟，请手动加上刚性 `probes`。
+- 两关节至少共同驱动采样顶点权重的 65%。脚趾没有独立权重、前掌不和鞋跟共面或鞋子是独立刚性附件时，优先采用 `--soles joints` 和手工探针。采样采用默认场景和默认形变权重，多双鞋、裙摆或其他配件共用足部权重时请核对采样。重新导出或更换鞋子后重新采集。
+
+在上述骑士上，每段均匀取 96 帧，按实际蒙皮权重检查鞋底。后撤最深穿插由约 127 毫米降至约 3 毫米，左移由约 83 毫米降至约 2 毫米。实机还要检查前掌离地时机、转动速度和落脚过渡。可用 [inspect --pose](pose_trace.md) 比较各探针的近地移动，用 [Footing3D](footing3d.md) 适配地形。
 
 ## 跑通一个样例
 
@@ -184,7 +215,8 @@ python ifscape.py asset retarget UAL1_RM.glb Knight.glb --profile drink.json --o
 | --- | --- |
 | `legs[].slideBefore`、`slideAfter` | 比较支撑窗内加入控制器移动后的水平包围盒对角线。没有标承重时为 0。 |
 | `legs[].stanceError`、`reachError` | 分别检查承重点与目标的最大距离、全片脚踝在烘焙键上的最大未达距离。 |
-| `legs[].penetration` | 设置 `floor` 或 `probes` 时检查最低点下探深度。 |
+| `legs[].penetration` | 设置 `floor`、`probes` 或 `shoe` 时检查最低采样点下探深度。 |
+| `legs[].shoe` | `penetrationBefore` 记录原鞋底相对初始脚掌目标的下探深度，`lift` 是所需最大补高。以度为单位比较原弯曲 `bendBefore`、修正后弯曲 `bendAfter` 和最大修正角 `tiltCorrection`。 |
 | `grips[].before`、`after` | 当前握持强度对应的目标点距手掌的最大距离。 |
 | `grips[].heldError`、`peakPhase`、`helpers` | 全权重阶段的最大偏差、整段最大偏差所在相位、跨过的辅助骨。若全权重时准确但过渡误差大，检查接近和松开的时刻。 |
 | `drop`、`travel`、`velocity` | 最大骨盆下沉、目标每周期平移和每秒速度。 |

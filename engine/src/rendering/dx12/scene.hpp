@@ -92,6 +92,7 @@ struct Scene {
     };
     std::vector<WindStream> wind;
     uint opaque{}, slots{};
+    uint64_t triangleCandidates() const { return triangles_; }
 
   private:
     Device& d_;

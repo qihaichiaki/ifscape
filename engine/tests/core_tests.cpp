@@ -526,6 +526,11 @@ return {
     assert(ground.locks==nil)
     sole.plant=1
     local held=c.footing3D("actor",{sole})
+    assert(not held.locks.boot.heel)
+    local roll=c.footing3D("actor",{sole},{nearPlant=1})
+    assert(#roll.locks.boot.heel==2)
+    roll=c.footing3D("actor",{sole},{locks=roll.locks,nearPlant=1})
+    assert(#roll.locks.boot.heel==2)
     local p=held.locks.boot.position
     p[1]=p[1]-.01
     local placed=c.footing3D("actor",{sole},{locks=held.locks,lockSpeed=1.2})

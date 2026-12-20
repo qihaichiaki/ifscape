@@ -219,7 +219,7 @@ def hands(job, roles):
     return result
 
 
-def analyze(source, target, names, prefix, root, overrides, plant=None, clearance=None):
+def analyze(source, target, names, prefix, root, overrides, plant=None, clearance=None, pace=None, soles=None):
     with library(source, motion_only=True) as src, library(target) as dst:
         chosen = selection(src, dst, names, prefix)
         profile, roles, methods = suggest(src, dst, root, overrides)
@@ -229,14 +229,26 @@ def analyze(source, target, names, prefix, root, overrides, plant=None, clearanc
         segments = calibration(job, roles, warnings)
         clips = coverage(job, warnings)
         valid(clearance is None or plant, "/clearance", "Use --clearance with --plant")
+        valid(
+            pace is None or (pace in ("auto", "support") and plant), "/pace", "Use --pace auto or support with --plant"
+        )
+        valid(
+            soles is None or (soles in ("joints", "mesh") and plant),
+            "/soles",
+            "Use --soles joints or mesh with --plant",
+        )
         if plant:
             from .retarget_contacts import prepare
 
-            contacts = prepare(job, roles, plant, 0.011 if clearance is None else clearance)
+            contacts = prepare(
+                job, roles, plant, 0.011 if clearance is None else clearance, pace or "auto", soles or "joints"
+            )
             warnings.append(
                 {
                     "code": "soles",
-                    "message": "Sole offsets and heels are estimated from the ankle and toe joints. Check actual shoes.",
+                    "message": "Check boot geometry, ankle and toe weights, and toe bend under load."
+                    if soles == "mesh"
+                    else "Sole offsets and heels are estimated from the ankle and toe joints. Check actual shoes.",
                 }
             )
         by_node = {i: key for key, i in roles.items()}
