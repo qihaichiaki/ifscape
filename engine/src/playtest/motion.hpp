@@ -76,7 +76,7 @@ inline Json xyz(const Vec3& point) {
 inline void describe(Json& result, const animation::Rig& rig) {
     auto& clips = result["clips"] = Json::array();
     for (const auto& [name, clip] : rig.clips)
-        clips.push_back({{"name", name}, {"duration", clip.duration}, {"tracks", clip.tracks.size()}});
+        clips.push_back({{"name", name}, {"duration", clip.duration}, {"tracks", clip.trackCount()}});
     auto& nodes = result["nodes"] = Json::array();
     for (const auto& node : rig.nodes)
         nodes.push_back(Json::array({node.parent, "", false}));

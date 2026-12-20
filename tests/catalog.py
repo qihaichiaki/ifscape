@@ -324,6 +324,8 @@ AREAS = {
     "engine/src/animation/animation3d.cpp": "animation3d",
     "engine/src/animation/animation_graph3d.cpp": "core animation3d",
     "engine/src/animation/graph": "core animation3d",
+    "engine/src/animation/linear_keys": "core animation3d replay.locomotion",
+    "engine/tests/linear_keys.hpp": "core animation3d",
     "engine/include/ifscape/animation_graph3d.hpp": "core animation3d",
     "engine/tests/animation_graph_tests.hpp": "core animation3d",
     "docs/animation_graph3d.md": "core animation3d",
