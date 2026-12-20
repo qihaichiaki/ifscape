@@ -139,6 +139,41 @@ class Textures(unittest.TestCase):
         self.session.textures = retained
         self.assertEqual(swatch(self.op("textures", items=[{"file": MASK}])["items"][0])[1], (8, 72, 13, 255))
 
+    def test_finish_extensions_and_relative_rotation(self):
+        m = self.model.doc["materials"][0]
+        m.setdefault("extensions", {}).update(
+            {
+                "KHR_materials_clearcoat": {
+                    "clearcoatFactor": 0.74,
+                    "clearcoatRoughnessFactor": 0.28,
+                    "clearcoatTexture": {"index": 1},
+                    "clearcoatRoughnessTexture": {"index": 0},
+                    "clearcoatNormalTexture": {"index": 1, "scale": 0.3},
+                },
+                "KHR_materials_anisotropy": {
+                    "anisotropyStrength": 0.7,
+                    "anisotropyRotation": 0.45,
+                    "anisotropyTexture": {"index": 1},
+                },
+                "KHR_materials_ior": {"ior": 1.6},
+            }
+        )
+        (self.root / MODEL).write_bytes(self.model.bytes())
+        self.session = Session(self.game)
+        record = self.read()
+        self.assertEqual(record["model"]["clearcoat"], 0.74)
+        self.assertEqual(record["model"]["ior"], 1.6)
+        self.assertEqual(record["maps"]["clearcoatMap"]["channels"], "r")
+        self.assertEqual(record["maps"]["clearcoatRoughnessMap"]["channels"], "g")
+        self.assertEqual(record["maps"]["anisotropyMap"]["space"], "linear")
+        self.assertEqual(record["factors"]["clearcoatNormalScale"]["value"], 0.3)
+        fields = {"clearcoat": 0.25, "anisotropyRotation": -1, "clearcoatNormal": MASK}
+        self.session.doc.edit({"changes": [{"path": record["path"], "value": fields}]}, "ui")
+        changed = self.read()
+        self.assertEqual(changed["factors"]["clearcoatNormalScale"]["value"], 1)
+        self.assertEqual(changed["factors"]["clearcoat"]["value"], 0.25)
+        self.assertEqual(changed["factors"]["anisotropyRotation"]["value"], -0.55)
+
     def test_names_and_external_bin(self):
         gltf = self.model.doc
         gltf["buffers"][0]["uri"] = "sword.bin"

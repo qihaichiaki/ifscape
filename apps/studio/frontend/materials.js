@@ -1,7 +1,7 @@
 // Author named surface overrides without mutating a GLB, a prefab or the live player.
 import {$,$$,esc,icon,clamp,num,errorLabel} from './ui.js';
 import {Trial,showTrial,same,rgb,tint} from './trial.js';
-import {MaterialEdits,neutral} from './material-values.js';
+import {MaterialEdits,neutral,layerDefaults} from './material-values.js';
 import {TextureDesk} from './texture-desk.js';
 import {mapName} from './surface.js';
 
@@ -12,7 +12,9 @@ const looks=[
   ['薄叶',{color:'#b1df77',roughness:.73,metallic:0,transmission:.65}],
   ['萤石',{color:'#64cbc2',roughness:.18,metallic:.12,emission:[.15,1.8,1.5]}]
 ];
-const inherited=['roughness','metallic','normalScale','occlusion'];
+const inherited=['roughness','metallic','normalScale','occlusion','clearcoat','clearcoatRoughness',
+  'clearcoatNormalScale','anisotropy','ior'];
+const degrees=radians=>num(radians*180/Math.PI);
 const alpha=color=>typeof color==='string'?
   parseInt(color.replace(/^#/,'').slice(6)||'ff',16)/255:color[3];
 const colorAlpha=(color,v)=>typeof color==='string'?
@@ -27,9 +29,9 @@ function row(key,label,body,title=label){
   return `<div class="lighting-row material-row" data-key="${key}" title="${title}"><span>${label}</span>
     ${body}<button data-restore="${key}" title="还原${label}" aria-label="还原${label}">${icon('reset',13)}</button></div>`;
 }
-function scalar(key,label,max=1,step=.01){
-  return row(key,label,`<input type="range" min="0" max="${max}" step="${step}" data-slider="${key}" aria-label="${label}滑块">
-    <input type="number" min="0" ${max===1?'max="1"':''} step="any" required data-mat="${key}" aria-label="${label}">`);
+function scalar(key,label,max=1,step=.01,min=0){
+  return row(key,label,`<input type="range" min="${min}" max="${max}" step="${step}" data-slider="${key}" aria-label="${label}滑块">
+    <input type="number" ${min>=0?'min="'+min+'"':''} ${max===1?'max="1"':''} step="any" required data-mat="${key}" aria-label="${label}">`);
 }
 function color(key,label){
   return row(key,label,`<input type="color" data-mat="${key}" aria-label="${label}"><code></code>`);
@@ -40,7 +42,8 @@ function vector(key,label,axes='UV'){
       aria-label="${label} ${a}"></label>`).join('')+'</div>');
 }
 function weight(key,label){
-  return scalar(key,label,key==='normalScale'?3:1).replace('<span>'+label+'</span>',
+  const high=['normalScale','clearcoatNormalScale','ior'].includes(key)?3:1;
+  return scalar(key,label,high,.01,key==='ior'?1:0).replace('<span>'+label+'</span>',
     `<button class="mat-inherit" data-default="${key}" title="恢复模型或网格原值">${label}</button>`);
 }
 
@@ -49,7 +52,7 @@ class Materials extends Trial{
   beforeName='原材质';
   aimHint='Alt 单击取材质';
   canFrame=true;
-  tabs=[['surface','表面'],['glow','发光'],['maps','贴图'],['motion','动态']];
+  tabs=[['surface','表面'],['layers','涂层'],['glow','发光'],['maps','贴图'],['motion','动态']];
   tab='surface';
   constructor(app,tab){
     super(app);
@@ -156,6 +159,18 @@ class Materials extends Trial{
         '<p class="hint">点击粗糙度或金属度标签恢复自动取值。</p>'+
         (this.mirror.viaRays?'<p class="hint" id="materialReflection"></p>':
           '<p class="hint">倒影比例控制共享平面倒影对环境镜面反射的替代程度。</p>');
+    }else if(tab==='layers'){
+      const meta=this.model.meta(),mesh=this.model.primary.mesh;
+      const reason=mesh.unlit||meta?.unlit?'此表面不参与光照，无法显示高光。':
+        !this.mirror.viaRays?'当前播放器仅显示基础材质。请用 D3D12 预览涂层与拉丝。':'';
+      html=(reason?`<p class="hint error">${reason}</p>`:'')+
+        '<h3>清漆</h3>'+weight('clearcoat','强度')+weight('clearcoatRoughness','外层粗糙')+
+        weight('clearcoatNormalScale','外层法线')+
+        '<p class="hint">清漆覆盖底层纹理。外层法线强度只影响独立清漆法线贴图。</p>'+
+        '<h3>拉丝</h3>'+weight('anisotropy','各向异性')+scalar('anisotropyRotation','旋转 °',180,1,-180)+
+        '<p class="hint" id="satinHint"></p><h3>非金属反射</h3>'+weight('ior','折射率')+
+        '<p class="hint">折射率改变底层反射，不会令物体透明。点击带 A 的参数名可恢复自动取值。</p>'+
+        '<div id="mapDesk"></div>';
     }else if(tab==='glow'){
       html='<h3>附加自发光</h3>'+color('hue','发光色')+scalar('power','亮度',15,.05)+
         vector('emission','线性强度','RGB')+
@@ -224,6 +239,10 @@ class Materials extends Trial{
   }
   auto(key){
     const m=this.model,{mesh}=m.primary;
+    if(key in layerDefaults){
+      if(key==='clearcoatNormalScale'&&m.effective().clearcoatNormal)return 1;
+      return m.meta()?.[key]??layerDefaults[key];
+    }
     if(['roughness','metallic'].includes(key)){
       if(mesh[key]>=0)return mesh[key];
       return m.meta()?.[key]??(key==='roughness'?0.85:0);
@@ -237,6 +256,12 @@ class Materials extends Trial{
     data.power=Math.max(...data.emission);
     data.hue=hue(data.emission);
     this.headerState();
+    const satin=$('#satinHint',this.panel);
+    if(satin){
+      const angle=m.meta()?.anisotropyRotation||0;
+      satin.textContent=`模型 ${degrees(angle)}° + 局部旋转，合计 ${degrees(angle+data.anisotropyRotation)}°。`+
+        (m.meta()?.uv===false?'缺少 UV，请检查模型是否带有切线。':'旋转沿模型切线的高光方向。');
+    }
     const hint=$('#materialReflection',this.panel);
     if(hint){
       const world=this.live.environment?.reflections??this.s.document.values.environment.reflections;
@@ -248,7 +273,7 @@ class Materials extends Trial{
       group.classList.toggle('touched',changed);
       $('[data-restore]',group).disabled=!changed;
       const auto=inherited.includes(key)&&data[key]===-1;
-      const value=auto?this.auto(key):data[key];
+      const value=auto?this.auto(key):key==='anisotropyRotation'?degrees(data[key]):data[key];
       const label=$('[data-default]',group);
       if(label){
         label.classList.toggle('auto',auto);
@@ -261,6 +286,7 @@ class Materials extends Trial{
           $('code',group).textContent=color;
         }else if(el.type==='checkbox')el.checked=value;
         else{
+          if(key==='ior'&&el.type==='number')el.min=auto&&value===0?0:1;
           if(el!==active)el.value=Array.isArray(value)?value[Number(el.dataset.axis)]:value;
           if(el.type==='number')el.classList.toggle('automatic',auto);
         }
@@ -279,6 +305,7 @@ class Materials extends Trial{
     else if(key==='color')value=tint(current.color,el.value);
     else if(key==='hue')value=radiance(el.value,Math.max(...current.emission)||1);
     else if(!Number.isFinite(value)||!el.checkValidity()){this.schedule();return;}
+    else if(key==='anisotropyRotation')value=value*Math.PI/180;
     else if(key==='alpha')value=colorAlpha(current.color,clamp(value,0,1));
     else if(key==='power'){
       const peak=Math.max(...current.emission);

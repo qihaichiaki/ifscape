@@ -42,7 +42,7 @@
 .surface-swatches{display:flex;align-items:center;gap:3px;min-width:0;overflow:hidden}
 .surface-swatches img{min-width:0;max-width:27px;height:27px;object-fit:cover;border-radius:3px}
 .picked-surface small,.map-line small,.map-detail span,.map-detail small,.map-size{color:var(--muted);font-size:11px}
-#mapDesk[data-browse]~*{display:none}
+.lighting-fields:has(#mapDesk[data-browse])>:not(#mapDesk){display:none}
 .same-surface,.map-line,.map-detail,.map-nav,.map-search,.map-channels{display:flex;align-items:center;gap:5px}
 .map-line{margin:5px 0}
 .map-line [data-open-map]{

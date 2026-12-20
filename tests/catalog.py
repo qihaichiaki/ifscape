@@ -297,7 +297,8 @@ def all_checks(work, reports, jobs, base):
         yield Check(name, f"apps/studio/tests/{script}.py", "web", args)
     for name in STUDIO_SCENES:
         args = ("--work", work / name, "--reports", reports / name, *parallel)
-        yield Check(name, f"apps/studio/tests/{name}.py", "web", args)
+        target = "windows" if name == "materials" else "web"
+        yield Check(name, f"apps/studio/tests/{name}.py", target, args)
     yield Check(
         "studio_native",
         "apps/studio/tests/native_player.py",
@@ -564,6 +565,7 @@ AREAS = {
     "apps/studio/material_reader.py": "materials",
     "apps/studio/textures.py": "materials",
     "apps/studio/tests/test_textures.py": "materials",
+    "apps/studio/tests/finishes.py": "materials",
     "apps/studio/frontend/scene": "staging rooms collision studio_assets",
     "apps/studio/frontend/catalog.js": "atelier illumination motion studio_assets",
     "apps/studio/frontend/opening-motion.js": "motion studio_assets",
