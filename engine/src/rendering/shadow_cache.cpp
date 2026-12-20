@@ -138,6 +138,7 @@ void Stage::drawShadow(ShadowView view, int slot) {
             }
             Cache::Caster stamp{item.transform,  Vec4(0), geometry.drawOrder, 0, item.transition, 1, 1,
                                 mesh.doubleSided};
+            stamp.terrainWeight = item.terrainWeight;
             if (item.stream) {
                 stamp.stream = item.stream->identity;
                 stamp.first = item.first;

@@ -29,6 +29,7 @@ class ShadowCache {
         bool doubleSided;
         uint64_t stream{};
         int first{};
+        float terrainWeight{};
         bool operator==(const Caster&) const = default;
     };
     struct Entry {

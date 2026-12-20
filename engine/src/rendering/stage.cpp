@@ -139,7 +139,7 @@ void Stage::clearFrame() {
     history_.clearFrame();
 }
 void Stage::enqueue(const Mesh& mesh, const Mat4& matrix, Vec3 eye, bool far, float transition, bool lit,
-                    uint64_t owner) {
+                    uint64_t owner, float terrainWeight) {
     const auto& file=far?mesh.lodModel:mesh.model;
     const auto& model=asset(file);
     model.select(mesh.nodes, visibleNodes_, file);
@@ -194,6 +194,7 @@ void Stage::enqueue(const Mesh& mesh, const Mat4& matrix, Vec3 eye, bool far, fl
                   &file,
 #endif
                   &s,    base,  palette, morph, world, box, distance, transition, transparent, mirrored, {}, owner};
+        item.terrainWeight = terrainWeight;
         if (stream)
             place(*stream, item, matrix, pose->matrices[p.node], far);
         else
@@ -251,6 +252,15 @@ void Stage::gather(const Context& c,bool effects) {
         };
         if (!farModel && !mesh.lodModel.empty()) {
             const float keep=weight(0,mesh.lodDistance);
+            if (keep < 1.f) {
+                const auto& parts = asset(mesh.model).geometry;
+                if (parts.size() == 1 && parts.front().terrainTarget) {
+                    // Each fine vertex has an exact projection onto the far
+                    // surface. One continuous depth avoids holes at ridges.
+                    enqueue(mesh, matrix, eye, false, 1, effects, e.instance, 1.f - keep);
+                    continue;
+                }
+            }
             enqueue(mesh, matrix, eye, false, keep, effects, e.instance);
             if (keep < 1.f)
                 enqueue(mesh, matrix, eye, true, -keep, effects, e.instance);
@@ -336,6 +346,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
     const std::vector<Mat4>* previous=nullptr;
     std::optional<Probes::Pair> bound;
     bool groundActive = false;
+    Vec2 groundBlend(0);
     for (size_t i=0;i<queue_.size();) {
         const auto& item=*queue_[i++];
         const auto& p=*item.geometry;
@@ -346,7 +357,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         // IDs. A single geometry can carry distinct tints in one draw.
         const auto compatible=[&](const Item& other) {
             const auto& n=*other.mesh;
-            return !other.stream && other.geometry == &p && other.palette == item.palette &&
+            return !p.terrainTarget && !other.stream && other.geometry == &p && other.palette == item.palette &&
                    other.morph == item.morph && other.base == item.base && other.mirrored == item.mirrored &&
                    (other.surface == &s || *other.surface == s) && n.doubleSided == m.doubleSided &&
                    (shadow || mirror || n.nearFade == m.nearFade) &&
@@ -360,11 +371,16 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
             if (track)
                 temporal_->append(part.owner, p.drawOrder, part.transform, part.palette,
                                   part.morph ? part.morph->weights : std::span<const float>{}, s.pin ? -s.sway : s.sway,
-                                  part.stream ? part.stream->identity : 0);
+                                  part.stream ? part.stream->identity : 0, part.terrainWeight);
             const auto color=part.mesh->color;
             return Instance{part.transform,Vec4(radiance(Vec3(color)),color.a),part.transition};
         };
         const auto first=instance(item);
+        const auto blend = Vec2(item.terrainWeight, track && p.terrainTarget ? temporal_->priorTerrain() : 0.f);
+        if (blend != groundBlend) {
+            program.set("groundBlend", blend);
+            groundBlend = blend;
+        }
         group_.clear();
         int count = item.count;
         if (item.stream) {
@@ -495,6 +511,8 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         ++calls_;
         triangles_ += triangles;
     }
+    if (groundBlend != Vec2(0))
+        program.set("groundBlend", Vec2(0));
     if (groundActive)
         program.set("groundScale", Vec4(0));
     glFrontFace(GL_CCW); glDisable(GL_CULL_FACE); glDisable(GL_BLEND); glDepthMask(GL_TRUE);

@@ -122,7 +122,7 @@ bool Temporal::compatibleSkin(uint64_t owner, unsigned primitive) {
     return false;
 }
 void Temporal::append(uint64_t owner, unsigned primitive, const Mat4& model, const std::vector<Mat4>* bones,
-                      std::span<const float> morph, float sway, uint64_t stream) {
+                      std::span<const float> morph, float sway, uint64_t stream, float terrainWeight) {
     // Instances may reorder, change draw groups and disappear behind the
     // camera. Draw order alone or an entity name reused after destruction
     // would transfer the previous pose to a different object.
@@ -139,12 +139,13 @@ void Temporal::append(uint64_t owner, unsigned primitive, const Mat4& model, con
             valid = &old;
             if (bones)
                 ++skins_;
-            if (old.model != model)
+            if (old.model != model || old.terrainWeight != terrainWeight)
                 ++moving_;
         }
         now.stamp = serial_;
         now.model = model;
         now.sway = sway;
+        now.terrainWeight = terrainWeight;
         now.morph.assign(morph.begin(), morph.end());
         if (bones)
             now.bones = *bones;
