@@ -10,6 +10,7 @@ namespace ifscape {
 namespace {
 constexpr Vec3 up{0,1,0};
 constexpr float epsilon=.00001f;
+constexpr float releaseHeight = .032f;
 constexpr size_t capacity=16; // Mesh::constraints limit
 Vec2 flat(Vec3 v) { return {v.x,v.z}; }
 Vec3 level(Vec2 v) { return {v.x,0,v.y}; }
@@ -163,6 +164,7 @@ struct Surface {
 
 struct Fit {
     bool hit=false;
+    float heelPenetration = -INFINITY;
     bool planted = false;
     Vec3 shift{0}, base{0};
     Vec2 previous{0};
@@ -191,16 +193,27 @@ void plant(Fit& fit, const FootPose3D& f, const Surface& surface, std::span<cons
     // A blended support marker can decay before the toe rolls off. Use
     // the uncorrected sole relative to the reference floor so traversing
     // a slope cannot itself trigger the lock. A missed cast drops it.
-    const float height = std::max(f.clearance, f.ball.y - surface.floor);
-    const float close = t.nearPlant * (1 - glm::smoothstep(.004f, .032f, height));
-    const float weight = t.airborne ? 0 : std::max(f.plant, close);
-    fit.planted = weight > 0;
     const auto prior =
         std::find_if(locks.begin(), locks.end(), [&](const auto& lock) { return lock.ankle == f.ankle; });
+    const auto proximity = [&](float y) {
+        const float height = std::max(f.clearance, y - surface.floor);
+        return t.nearPlant * (1 - glm::smoothstep(.004f, releaseHeight, height));
+    };
+    // Backward steps often finish on the heel with the toe lifted high.
+    // Transfer a stance that has already settled. Catching the heel on
+    // its approach would pull the knee forward before the shoe lands.
+    const float ball = t.airborne ? 0 : std::max(f.plant, proximity(f.ball.y));
+    const float heel = prior != locks.end() && prior->heel && !t.airborne ? proximity(f.heel.y) : 0;
+    const float weight = std::max(ball, heel);
+    fit.planted = weight > 0;
     if (prior == locks.end())
         return;
     const auto base = flat(fit.shift);
-    const Vec2 target = prior->position - flat(f.ball);
+    Vec2 target = prior->position - flat(f.ball);
+    // Preserve explicit ball support. Only the weight that the forefoot
+    // has released may follow the rear pivot, including short idle steps.
+    if (heel > ball)
+        target = glm::mix(*prior->heel - flat(f.heel), target, ball / heel);
     // Ignore a discontinuous jump of the uncorrected foot, independently
     // of any outstanding correction which still needs a smooth release.
     if (glm::length(target - prior->shift) > std::max(.5f, 3 * t.maxShift))
@@ -271,7 +284,9 @@ void incline(Fit& fit, const FootPose3D& f, const FootingTuning3D& tuning, const
         const auto side = world * f.side * width;
         return (std::abs(glm::dot(normal, side)) - glm::dot(normal, a)) / normal.y;
     };
-    penetration = std::max({clearance(f.heel, .65f), clearance(f.ball, 1), clearance(f.tip, .46f)}) + error / normal.y;
+    const auto heel = clearance(f.heel, .65f);
+    fit.heelPenetration = heel + fit.pivot.y;
+    penetration = std::max({heel, clearance(f.ball, 1), clearance(f.tip, .46f)}) + error / normal.y;
     support = glm::mix(support, centre.y, weight);
 }
 
@@ -351,6 +366,7 @@ Fit placement(Fit fit, const Surface& surface, const FootPose3D& f, const Mat4& 
         }
     };
     probe(f.heel,.65f);
+    fit.heelPenetration = penetration;
     probe(f.ball,1);
     probe(f.tip,.46f);
     if (!fit.hit) return fit;
@@ -477,7 +493,7 @@ void solveFeet(Footing3D& state,Mat4 model,std::span<const FootPose3D> feet,
         throw std::invalid_argument("expected up to 16 foot locks");
     for (size_t i = 0; i < state.locks.size(); ++i) {
         const auto& lock = state.locks[i];
-        if (lock.ankle.empty() || !finite(lock.position) || !finite(lock.shift))
+        if (lock.ankle.empty() || !finite(lock.position) || !finite(lock.shift) || (lock.heel && !finite(*lock.heel)))
             throw std::invalid_argument("invalid foot lock");
         for (size_t j = 0; j < i; ++j)
             if (state.locks[j].ankle == lock.ankle)
@@ -526,15 +542,20 @@ void solveFeet(Footing3D& state,Mat4 model,std::span<const FootPose3D> feet,
         // horizontal correction without anchoring to empty space.
         if (!fit.hit && !(t.airborne && fit.planted))
             continue;
-        if (fit.planted)
+        const float y = std::min(t.maxLift, std::max(fit.minimum, fit.requested + drop));
+        if (fit.planted) {
             state.locks.push_back({f.ankle, flat(f.ball + fit.shift), flat(fit.shift)});
+            // A slope, a tread edge or insufficient leg length can lift
+            // the fitted heel clear even with a low authored position.
+            if (t.nearPlant > 0 && !t.airborne && y - drop - fit.heelPenetration < releaseHeight)
+                state.locks.back().heel = flat(f.heel + fit.shift);
+        }
         if (fit.aim != Vec3(0)) {
             auto& aim = constraints.emplace_back();
             aim.node = f.ankle;
             aim.axis = f.upInAnkle;
             aim.target = point(inverse, f.joint) + fit.aim;
         }
-        const float y=std::min(t.maxLift,std::max(fit.minimum,fit.requested+drop));
         const auto shift = fit.shift + fit.pivot;
         if (y > -.0021f && y < .0001f && glm::length(shift) < epsilon)
             continue;
@@ -575,8 +596,11 @@ void Footing3D::carry(Vec3 from, Vec3 travel, float yaw) {
         return;
     const auto offset = flat(travel);
     if (yaw == 0) {
-        for (auto& lock : locks)
+        for (auto& lock : locks) {
             lock.position += offset;
+            if (lock.heel)
+                *lock.heel += offset;
+        }
         return;
     }
     const float angle = glm::radians(yaw), c = std::cos(angle), s = std::sin(angle);
@@ -584,6 +608,8 @@ void Footing3D::carry(Vec3 from, Vec3 travel, float yaw) {
     const auto origin = flat(from);
     for (auto& lock : locks) {
         lock.position = origin + offset + rotate(lock.position - origin);
+        if (lock.heel)
+            *lock.heel = origin + offset + rotate(*lock.heel - origin);
         lock.shift = rotate(lock.shift);
     }
 }

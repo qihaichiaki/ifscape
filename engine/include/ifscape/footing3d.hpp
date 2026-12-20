@@ -43,6 +43,7 @@ struct Foot3D {
 struct FootLock3D {
     std::string ankle;
     Vec2 position{0}, shift{0}; // last corrected ball and correction, world XZ
+    std::optional<Vec2> heel{}; // world XZ for transferring an existing nearPlant lock through heel roll
 };
 
 struct FootingTuning3D {
@@ -53,7 +54,7 @@ struct FootingTuning3D {
     float softness=.001f; // reach softness in model units
     uint16_t mask=0xffff;
     float lockSpeed = 1.2f; // world units/second for engaging or releasing a plant
-    float nearPlant = 0;    // minimum lock weight while the authored ball is near the actor's floor
+    float nearPlant = 0;    // infer stance near the floor and carry it onto the heel when the ball lifts
     float minStance = 0;    // limit inward lock correction, in world units along the model's X axis
     Vec3 velocity{0};       // actual world velocity relative to the support, horizontal components only
     bool airborne = false;  // release plants at lockSpeed, clear obstacles without lowering the root or feet

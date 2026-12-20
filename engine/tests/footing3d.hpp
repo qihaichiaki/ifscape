@@ -319,11 +319,52 @@ void footing3DTests() {
     check(fit.locks.size() == 1 && nearCasts == 6, "near-floor stance needs no extra ground rays");
     f.ball.x = .014f;
     f.ball.y = .018f;
+    f.heel.y = .06f;
     fit.solve(Mat4(1), std::span(&f, 1), nearGround, band);
     check(near(target(), f.joint - Vec3(.007f, 0, 0)), "the final toe lift releases smoothly after an early marker");
     f.ball.y = .04f;
     fit.solve(Mat4(1), std::span(&f, 1), nearGround, band);
     check(fit.locks.empty(), "a lifted forefoot releases its inferred stance");
+    f = boot;
+    f.ball.y = .065f;
+    f.tip.y = .09f;
+    fit.solve(Mat4(1), std::span(&f, 1), nearGround, band);
+    check(fit.locks.empty(), "a descending heel cannot catch the ankle before stance");
+    const auto settle = [&](const Footing3D::Ground& sample) {
+        fit = {};
+        fit.solve(Mat4(1), std::span(&boot, 1), sample, band);
+    };
+    settle(nearGround);
+    f.heel.x += .011f;
+    f.ball.x += .026f;
+    f.ball.z -= .01f;
+    fit.solve(Mat4(1), std::span(&f, 1), nearGround, band);
+    check(near(target(), f.joint - Vec3(.011f, 0, 0)) && fit.locks.size() == 1 && fit.locks.front().heel &&
+              glm::distance(*fit.locks.front().heel, Vec2(0, boot.heel.z)) < .00001f && nearCasts == 36,
+          "a backward roll holds the heel, releases the lifted forefoot and reuses the six probes");
+    f.clearance = .05f;
+    fit.solve(Mat4(1), std::span(&f, 1), nearGround, band);
+    check(fit.locks.empty(), "swing clearance releases an inferred heel stance");
+    f.clearance = 0;
+    settle(flat);
+    f.ball.z = boot.ball.z;
+    f.ball.x = -.009f;
+    f.plant = 1;
+    fit.solve(Mat4(1), std::span(&f, 1), flat, band);
+    check(near(target(), f.joint + Vec3(.009f, 0, 0)), "explicit full weight on the ball wins over the heel");
+    settle(flat);
+    f.plant = .5f;
+    fit.solve(Mat4(1), std::span(&f, 1), flat, band);
+    check(near(target(), f.joint - Vec3(.001f, 0, 0)), "a releasing ball shares the contact with the lower heel");
+    f.plant = 0;
+    settle([](Vec2 p) -> std::optional<float> { return p.y < 0 ? std::nullopt : std::optional{0.f}; });
+    check(fit.locks.size() == 1 && !fit.locks.front().heel, "the heel cannot anchor over a missing tread");
+    fit.solve(Mat4(1), std::span(&f, 1), flat, band);
+    check(fit.locks.empty(), "reappearing ground cannot invent an earlier heel position");
+    settle([](Vec2 p) -> std::optional<float> { return p.y < 0 ? 0.f : .06f; });
+    check(fit.locks.size() == 1 && !fit.locks.front().heel,
+          "an upper tread lifting the shoe prevents a lock over the lower tread");
+    fit = {};
     band.nearPlant = 1.1f;
     check(rejected([&] { fit.solve(Mat4(1), std::span(&f, 1), flat, band); }), "reject an out-of-range nearPlant");
 
@@ -364,17 +405,20 @@ void footing3DTests() {
     Footing3D pair;
     {
         Footing3D planted;
-        planted.locks.push_back({"ankle", {3.25f, 1.5f}, {.06f, -.04f}});
+        planted.locks.push_back({"ankle", {3.25f, 1.5f}, {.06f, -.04f}, Vec2(3.25f, 1.3f)});
         planted.carry({3, 0, 1}, {.2f, .1f, -.3f}, 90);
         auto& lock = planted.locks.front();
         check(glm::distance(lock.position, Vec2(3.7f, .45f)) < .00001f &&
+                  glm::distance(*lock.heel, Vec2(3.5f, .45f)) < .00001f &&
                   glm::distance(lock.shift, Vec2(-.04f, -.06f)) < .00001f,
               "support rotates a planted position around previous feet and rotates its correction as a vector");
         planted.carry({3.2f, .1f, .7f}, {-.2f, -.1f, .3f}, -90);
         check(glm::distance(lock.position, Vec2(3.25f, 1.5f)) < .00001f &&
+                  glm::distance(*lock.heel, Vec2(3.25f, 1.3f)) < .00001f &&
                   glm::distance(lock.shift, Vec2(.06f, -.04f)) < .00001f,
               "reverse platform transport restores foot locks");
         planted.carry({}, {1, 2, 3});
+        check(glm::distance(*lock.heel, Vec2(4.25f, 4.3f)) < .00001f, "translate both plantar anchors");
         check(glm::distance(lock.position, Vec2(4.25f, 4.5f)) < .00001f, "vertical travel does not move planar locks");
         rejects([&] { planted.carry({}, {}, INFINITY); }, "invalid support turn is rejected");
     }
@@ -410,6 +454,8 @@ void footing3DTests() {
     f = boot;
     fit.locks = {{"ankle", {INFINITY, 0}}};
     check(rejected([&] { solve(f, flat); }), "reject non-finite anchor coordinates");
+    fit.locks = {{"ankle", {}, {}, Vec2(INFINITY, 0)}};
+    check(rejected([&] { solve(f, flat); }), "reject non-finite heel coordinates");
     fit.locks = {{"ankle"}, {"ankle"}};
     check(rejected([&] { solve(f, flat); }), "reject duplicate lock identities");
     fit = {};
