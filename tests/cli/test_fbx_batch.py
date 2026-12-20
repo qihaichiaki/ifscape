@@ -263,6 +263,43 @@ class Batch(unittest.TestCase):
         for file in (Path("assets/一.glb"), Path("assets/二.glb"), Path("art/imports.lock.json")):
             self.assertEqual(old[file], self.snapshot()[file])
 
+    def test_lost_socket_aborts_member_and_batch_before_installing_any_outputs(self):
+        self.call("--reimport")
+        scene = self.game / "scenes/main.json"
+        write_json(
+            scene,
+            dict(
+                name="main",
+                entities=[
+                    dict(id="second", mesh=dict(model="assets/二.glb")),
+                    dict(id="lamp", parent="second", parentNode="pin"),
+                ],
+            ),
+        )
+        for key in self.names:
+            self.change(key)
+        previous = self.snapshot()
+
+        def missing(binary_path, folder, job):
+            report = self.fake(binary_path, folder, job)
+            item = job["batch"][-1] if "batch" in job else job
+            Path(item["destination"]).write_bytes(model(endpoint=1, edit=lambda d: d["nodes"][0].update(name="rod")))
+            return report
+
+        self.process.side_effect = missing
+        for recipe in (self.index, self.folder / "二.json"):
+            with self.assertRaises(Problem) as failed:
+                self.call("--reimport", file=recipe)
+            self.assertEqual(failed.exception.code, "fbx_bindings")
+            issue = failed.exception.details["issues"][0]
+            self.assertEqual(
+                (issue["file"], issue["path"], issue["name"]), ("scenes/main.json", "/entities/1/parentNode", "pin")
+            )
+            self.assertEqual(self.snapshot(), previous)
+        self.process.side_effect = self.fake
+        self.call("--reimport")
+        self.assertNotEqual(self.snapshot()[Path("art/imports.lock.json")], previous[Path("art/imports.lock.json")])
+
     def test_register_verified_singles_without_blender_or_absolute_paths(self):
         self.index.unlink()
         for name in self.names:
