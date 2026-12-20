@@ -62,7 +62,6 @@ class HubTests(unittest.TestCase):
         with (
             patch.dict(os.environ, IFSCAPE_HOME=str(fresh)),
             patch.object(locations, "ROOT", fresh),
-            patch("toolchain.workspace.workspace.ROOT", fresh),
             patch("toolchain.projects.project.ROOT", fresh),
             patch("apps.cli.hub.ROOT", fresh),
         ):
@@ -81,6 +80,30 @@ class HubTests(unittest.TestCase):
             self.check_error("missing_workspace", "list", "--root", library)
             locations.change("games", library)
             self.check_error("missing_workspace", "space")
+
+    def test_portable_library_follows_unpack_location_and_preserves_overrides(self):
+        fresh = self.home.parent / "解压 位置/Kit"
+        fresh.mkdir(parents=True)
+        (fresh / "Ifscape.Cli.exe").touch()
+        library = fresh.parent / "Projects"
+        with (
+            patch.dict(os.environ, IFSCAPE_HOME=str(fresh)),
+            patch.object(locations, "ROOT", fresh / "Engine"),
+        ):
+            self.assertEqual(locations.location("games"), library)
+            self.assertEqual(self.run_hub("list")["root"], str(library))
+            self.assertEqual(self.run_hub("library")["library"], str(library))
+            self.assertFalse(locations.settings().exists())
+            self.assertFalse(library.exists())
+            first = self.run_hub("create", "风吹过")
+            self.assertEqual(Path(first["path"]), library / "风吹过")
+            self.assertEqual(Project.load(first["id"]).path, library / "风吹过")
+            self.run_hub("set-library", self.library, "--revision", 0)
+            second = self.run_hub("create", "回声")
+            self.assertEqual(Path(second["path"]), self.library / "回声")
+            self.assertEqual(self.run_hub("list")["root"], str(self.library))
+            self.assertEqual(locations.location("games"), self.library)
+            self.assertTrue((library / "风吹过/game.json").is_file())
 
     def test_title_does_not_identify_a_copy(self):
         title = "长风 入夜"
@@ -101,6 +124,26 @@ class HubTests(unittest.TestCase):
         before = (self.library / title / "game.json").read_bytes()
         self.check_error("exists", "create", title)
         self.assertEqual(before, (self.library / title / "game.json").read_bytes())
+
+    def test_learning_project_keeps_art_and_assigns_an_independent_save_id(self):
+        for sample in ("minnow", "skyway"):
+            source = hub.ROOT / "examples" / sample
+            if not (source / "game.json").is_file():
+                self.skipTest("Learning projects omitted in the minimal CLI test tree")
+            with self.subTest(sample=sample):
+                row = self.run_hub("create", "123 " + sample, "--template", sample)
+                game = Project.load(row["path"])
+                self.assertTrue(game.id.startswith(sample + "_123"))
+                self.assertNotEqual(game.id, sample)
+                self.assertEqual(game.game["title"], "123 " + sample)
+                result = validate(game)
+                self.assertTrue(result["ok"], result["issues"])
+                self.assertGreater(result["tests"], 0)
+                self.assertTrue(any((game.path / "art").glob("*.py")))
+                script = source / "assets/scripts/main.lua"
+                original = script.read_bytes()
+                (game.path / "assets/scripts/main.lua").write_bytes(b"-- independent")
+                self.assertEqual(script.read_bytes(), original)
 
     def test_third_person_course_is_independent_and_editable(self):
         row = self.run_hub("create", "7号邮局", "--template", "thirdperson")
@@ -301,6 +344,12 @@ class HubTests(unittest.TestCase):
     def test_package_check_reports_corruption_without_following_arbitrary_receipt_paths(self):
         self.check_error("no_installation", "verify")
         studio = self.home / "Engine/Studio.json"
+        authoring = self.home / installation.AUTHORING
+        shader_name = "Engine/engine/shaders/grade.frag"
+        shader = self.home / shader_name
+        shader.parent.mkdir(parents=True, exist_ok=True)
+        shader.write_bytes(b"shader")
+        inputs = {shader_name: sha256(shader)}
         launch = self.home / "Ifscape.exe"
         registration = {"revision": "1" * 40, "version": installation.VERSION, "emsdk": installation.SDK_VERSION}
         files = {"Studio.cmd": "", "apps/studio/service.py": "", "apps/studio/frontend/index.html": ""}
@@ -312,17 +361,33 @@ class HubTests(unittest.TestCase):
 
         def receipt():
             write_json(studio, {"version": installation.VERSION, "component": "Studio", "files": files})
+            write_json(authoring, {"version": installation.VERSION, "files": inputs})
             write_json(self.home / "package.json", dict(registration, sha256={
                 "Ifscape.exe": sha256(launch), "Engine/Studio.json": sha256(studio),
+                installation.AUTHORING: sha256(authoring),
                 "../outside": "ignored"}))
 
         with (
-            patch.object(installation, "core_files", return_value=("Ifscape.exe", "Engine/Studio.json")),
+            patch.object(installation, "core_files", return_value=("Ifscape.exe", "Engine/Studio.json", installation.AUTHORING)),
             patch.object(installation.web_sdk, "installed", return_value=(self.home / "sdk", "shared")),
         ):
             launch.write_bytes(b"original")
             receipt()
-            self.assertEqual(5 + len(installation.web_sdk.REQUIRED), self.run_hub("verify")["checked"])
+            self.assertEqual(7 + len(installation.web_sdk.REQUIRED), self.run_hub("verify")["checked"])
+            shader.unlink()
+            with self.assertRaises(Problem) as caught:
+                self.run_hub("verify")
+            self.assertEqual(caught.exception.details["failures"], {shader_name: "missing"})
+            shader.write_bytes(b"shader")
+            for name in ("Engine/engine/../userdata", "Runtime/Lib/a:stream", "Engine/toolchain//a",
+                         "Engine/toolchain/CON.py", shader_name.upper(), "Engine/.local/secret.txt",
+                         r"Engine/toolchain/a\..\secret", "/Engine/docs/demo.md", "Runtime/Lib/a./source.py"):
+                inputs[name] = "a" * 64
+                receipt()
+                with self.subTest(entry=name):
+                    self.check_error("invalid_installation", "verify")
+                del inputs[name]
+            receipt()
             launch.write_bytes(b"modified")
             self.check_error("installation_changed", "verify")
             self.assertEqual(b"modified", launch.read_bytes())
@@ -362,3 +427,31 @@ class HubTests(unittest.TestCase):
         created = self.run_hub("create", "新位置")
         self.assertEqual(Path(created["path"]).parent, new)
         self.assertEqual(self.run_hub("settings")["root"], str(self.root))
+
+    def test_doctor_can_require_web_without_native_tools_or_scanning_projects(self):
+        from toolchain.workspace import diagnostics
+
+        def build(platform):
+            if platform == "windows":
+                raise RuntimeError("cl missing")
+            return ["offline SDK"]
+
+        with (
+            patch.object(diagnostics, "_build", side_effect=build),
+            patch.object(diagnostics, "_browser", return_value=["Edge"]),
+            patch.object(diagnostics, "_studio", return_value=["Studio"]),
+            patch.object(diagnostics, "_package", return_value=["library"]),
+            patch.object(hub.workspace, "scan", side_effect=AssertionError("scanned")),
+        ):
+            reply = self.run_hub("doctor", "--require", "studio")
+            self.assertTrue(reply["ok"])
+            self.assertTrue(reply["targets"]["web-test"]["ready"])
+            self.assertFalse(reply["targets"]["windows"]["ready"])
+            failure = self.run_hub("doctor", "--require", "windows")
+            self.assertFalse(failure["ok"])
+            self.assertEqual(failure["error"]["blockedBy"], ["windows"])
+            self.assertIn("Windows SDK", next(c for c in failure["checks"] if not c["ready"])["remedy"])
+            with patch.object(diagnostics, "_browser", side_effect=Problem("missing_browser", "Edge missing")):
+                reply = self.run_hub("doctor", "--require", "web")
+                self.assertTrue(reply["ok"])
+                self.assertEqual(reply["targets"]["studio"]["blockedBy"], ["browser"])

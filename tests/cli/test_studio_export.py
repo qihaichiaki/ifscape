@@ -65,6 +65,7 @@ class StudioComponentTests(unittest.TestCase):
         with zipfile.ZipFile(self.root / (export.STUDIO + ".zip")) as archive:
             archive.extractall(engine)
         self.assertIn(b'"%~dp0ifscape.py" studio open', (engine / "Studio.cmd").read_bytes())
+        self.assertIn(rb'"%~dp0..\Ifscape.Cli.exe" studio open %*', (engine / "Studio.cmd").read_bytes())
         with patch.object(build, "ROOT", engine), patch.object(build, "BASE", engine / "apps/studio"):
             self.assertEqual(build.assemble()["sha256"], delivery[export.STUDIO + ".zip"])
 
@@ -74,8 +75,36 @@ class StudioComponentTests(unittest.TestCase):
         for standalone, mode in ((False, "本机共享"), (True, "工作包自带")):
             with self.subTest(standalone=standalone):
                 guide = startup_guide(self.commit, standalone=standalone)
-                for term in (self.commit[:7], mode, "Ifscape.exe", "Ifscape.Cli.exe"):
+                for term in (self.commit[:7], mode, "Ifscape.exe", "Ifscape.Cli.exe", "hub doctor", "hub create",
+                             "paths migrate", "package $game", "Runtime\\python.exe", "CMake", "Ninja"):
                     self.assertIn(term, guide)
+
+    def test_portable_zip_is_scoped_read_back_and_never_overwritten(self):
+        from apps.hub.package import portable_zip
+
+        kit = self.root / "本机 目录" / "Kit"
+        kit.mkdir(parents=True)
+        public = kit / "Ifscape.Cli.exe"
+        public.write_bytes(b"launcher")
+        (kit / "userdata").mkdir()
+        (kit / "userdata/private").write_bytes(b"private")
+        (kit / ".ifscape.local.json").write_bytes(b"private")
+        archive = self.root / "result.zip"
+        expected = {public.name: sha256(public)}
+        info = portable_zip(kit, archive, expected)
+        self.assertEqual(set(info["files"]), {"Ifscape/" + public.name})
+        self.assertEqual(info["sha256"], sha256(archive))
+        with self.assertRaisesRegex(ValueError, "new ZIP"):
+            portable_zip(kit, archive, expected)
+        other = self.root / "other.zip"
+        public.write_bytes(b"modified")
+        with self.assertRaisesRegex(ValueError, "Changed while packing"):
+            portable_zip(kit, other, expected)
+        for name in ("userdata/private", "../elsewhere", "Engine/path:stream", r"Engine\demo", "/absolute"):
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, "Unsafe"):
+                portable_zip(kit, other, {name: None})
+        self.assertFalse(other.exists())
+        self.assertEqual(info["sha256"], sha256(archive))
 
     def test_workbench_extracts_runtime_and_licenses(self):
         from apps.hub.package import extract_engine
@@ -91,6 +120,9 @@ class StudioComponentTests(unittest.TestCase):
             "toolchain/build/build.py",
             "toolchain/paths.py",
             "templates/basic3d/game.json",
+            "examples/minnow/game.json",
+            "examples/skyway/game.json",
+            "docs/morph3d.md",
             "tests/fixtures/media/ui/sound.png",
             "scripts/showcase/launcher.cpp",
             "licenses/glm.txt",
@@ -98,6 +130,7 @@ class StudioComponentTests(unittest.TestCase):
         }
         exclude = {
             "examples/prototype/game.json",
+            "docs/RESUME.md",
             "README.md",
             "VISION.md",
             "AGENTS.md",

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -10,13 +11,16 @@ import shutil
 import subprocess
 import sys
 import sysconfig
+import tempfile
 import zipfile
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
 from scripts import export
 from toolchain.paths import TOOLS
-from toolchain.workspace.installation import PACKAGE_TOOLS, core_files
+from toolchain.workspace.installation import (
+    AUTHORING, PACKAGE_TOOLS, RUNTIME_FILES, _studio_files, authoring_files, core_files, engine_input,
+)
 from toolchain.workspace.locations import linked, protect_generated
 from toolchain.build.package import sha256
 from toolchain.projects.project import ROOT, VERSION, Problem, read_object, write_json
@@ -44,47 +48,38 @@ def releases(source, studio):
 
 def extract_engine(source, studio, engine):
     # The Hub is compiled separately. CMake only needs its icon to build a Windows game.
-    trees = (
-        "engine/",
-        "templates/",
-        "tests/fixtures/media/",
-        "third_party/",
-        "toolchain/",
-        "licenses/",
-        "apps/cli/",
-    )
-    files = {
-        ".gitattributes",
-        "CMakeLists.txt",
-        "ifscape.py",
-        "apps/__init__.py",
-        "apps/hub/branding/ifscape.ico",
-        "scripts/requirements.txt",
-        "scripts/showcase/launcher.cpp",
-    }
+    inputs = set()
     with zipfile.ZipFile(source) as archive:
         for entry in archive.infolist():
             name = entry.filename.removeprefix(export.PREFIX + "/")
-            if entry.is_dir() or not (name in files or name.startswith(trees)):
+            if entry.is_dir() or not engine_input(name):
                 continue
             target = engine / name
             target.parent.mkdir(parents=True, exist_ok=True)
             with archive.open(entry) as src, target.open("xb") as dst:
                 shutil.copyfileobj(src, dst)
+            inputs.add(target)
     # Keep every member of the verified Studio component, including its test
     # helpers. The installed receipt must still describe the exact component.
     with zipfile.ZipFile(studio) as archive:
         archive.extractall(engine)
     for name, expected in read_object(engine / "Studio.json")["files"].items():
         require(sha256(engine / name) == expected, f"Installed Studio mismatch: {name}")
+    return inputs
 
 
-def copy_tree(source, target, skip=()):
+def copy_tree(source, target, skip=(), *, copied=None):
     """Copy only the selected runtime roots, rejecting redirects and local state."""
     require(source.exists() and not linked(source), f"Missing or redirected dependency: {source}")
+    def copy(src, dst):
+        result = shutil.copyfile(src, dst)
+        if copied is not None:
+            copied.add(Path(dst))
+        return result
+
     if source.is_file():
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, target)
+        copy(source, target)
         return
 
     def ignore(folder, names):
@@ -98,7 +93,7 @@ def copy_tree(source, target, skip=()):
                 require(not linked(path), f"Redirected dependency: {path}")
         return excluded
 
-    shutil.copytree(source, target, ignore=ignore, copy_function=shutil.copyfile)
+    shutil.copytree(source, target, ignore=ignore, copy_function=copy)
 
 
 def python_packages(wheels):
@@ -112,30 +107,59 @@ def python_packages(wheels):
         modules.append(f"{package}-{version}.dist-info")
     for name in modules:
         require((TOOLS / "python" / name).exists(), f"Missing installed package: {name}")
+        if name.endswith(".dist-info"):
+            notices = TOOLS / "python" / name / "licenses"
+            require(not linked(notices) and any(path.is_file() for path in notices.glob("LICENSE*")),
+                    f"Missing license for {name}. Restore the locked Python wheels before packaging.")
     return modules, versions
 
 
 def startup_guide(revision: str, *, standalone: bool) -> str:
     sdk = "工作包自带" if standalone else "本机共享"
-    return rf"""# 若境中心 · Ifscape Hub
-
-Windows 工作包 v{VERSION} · {revision[:7]} · Web SDK {SDK_VERSION}（{sdk}）
-
-请保留 `Engine` 和 `Runtime` 目录，把工作包放在可写位置。
-准备好 Windows x64、.NET Framework、CMake、Ninja 和支持 WebGL 2 的桌面浏览器。
-构建 Windows 游戏还需 Visual Studio C++ 桌面开发工具和 Windows SDK。
-
-1. 双击 **Ifscape.exe**，在「开发环境」中点「校验安装」。
-2. 点「新建工程」，选择 2D、3D 或「示例工程」。填写名称并确认位置，点「创建并打开工作台」。首次编译可能需要几分钟。
-3. 在浏览器里的 Studio 按 **F5** 运行，点击游戏画面开始操作。按 **F8** 暂停并标记，按 **Shift + F5** 停止。
-
-按 **Ctrl + O** 选择已有工程的 `game.json`，只打开可信工程。更多操作见若境中心的「三分钟上手」。
-在工作包目录打开 PowerShell，运行 `.\Ifscape.Cli.exe --help` 查看命令，运行 `.\Ifscape.Cli.exe paths --json` 核对资料位置。
-升级前请备份工程、存档、设置和反馈。
-"""
+    note = ("可在准备好系统工具的电脑上离线使用。" if standalone
+            else "本机版依赖原有 SDK。换电脑请使用包含 Web SDK 的完整工作包。")
+    return (f"# 若境中心 · Ifscape Hub\n\nWindows x64 工作包 v{VERSION} · {revision[:7]} · "
+            f"Web SDK {SDK_VERSION}（{sdk}）\n\n{note}\n\n" +
+            (HERE / "WORKSHOP.md").read_text(encoding="utf-8"))
 
 
-def build(source, studio, dest, workspace_config=None, *, standalone=False):
+def portable_zip(root, archive, expected):
+    """Write only this assembly's explicit inputs. Never walk project libraries or local state."""
+    require(archive.suffix.casefold() == ".zip" and not archive.exists() and not archive.is_relative_to(root)
+            and not any(linked(path) for path in (archive, *archive.parents)), "Choose a new ZIP outside the kit.")
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix=".ifscape-zip-", dir=archive.parent) as tmp:
+        staged = Path(tmp) / archive.name
+        written = {}
+        with zipfile.ZipFile(staged, "x") as output:
+            for name, digest in sorted(expected.items()):
+                require(not personal(name) and "\\" not in name and ":" not in name
+                        and all(p not in ("", ".", "..") and not p.endswith((".", " ")) for p in name.split("/")),
+                        f"Unsafe workbench member: {name}")
+                source = root / name
+                require(source.is_file() and not linked(source) and source.resolve() == source,
+                        f"Missing or redirected workbench file: {name}")
+                entry = zipfile.ZipInfo("Ifscape/" + name)
+                entry.compress_type = zipfile.ZIP_DEFLATED
+                entry.compress_level = 3
+                entry.file_size = source.stat().st_size
+                checksum = hashlib.sha256()
+                with source.open("rb") as src, output.open(entry, "w") as dst:
+                    for block in iter(lambda: src.read(1024 * 1024), b""):
+                        checksum.update(block)
+                        dst.write(block)
+                require(digest is None or digest == checksum.hexdigest(), f"Changed while packing: {name}")
+                written[entry.filename] = {"bytes": entry.file_size, "sha256": checksum.hexdigest()}
+        info = export.archive_info(staged)
+        require(info["files"] == written, "Re-reading the portable archive gave a different inventory.")
+        if os.name == "nt":
+            staged.rename(archive)  # no replacement, even for a concurrent packager
+        else:
+            os.link(staged, archive)
+    return info
+
+
+def build(source, studio, dest, workspace_config=None, *, standalone=False, archive=None):
     require(sysconfig.get_platform() == "win-amd64" and sys.implementation.name == "cpython"
             and sys.version_info[:2] == (3, 14) and not sysconfig.get_config_var("Py_GIL_DISABLED"),
             "Run with regular Windows CPython 3.14 x64.")
@@ -144,6 +168,13 @@ def build(source, studio, dest, workspace_config=None, *, standalone=False):
     rules = policy(config=workspace_config)
     rules.guard(dest)
     rules.guard(library)
+    if archive is not None:
+        require(standalone and workspace_config is None, "A portable ZIP needs --standalone and no --workspace-config.")
+        archive = rules.guard(archive)
+        protect_generated(archive)
+        require(archive.suffix.casefold() == ".zip" and not archive.exists()
+                and not any(archive.is_relative_to(path) for path in (dest, library)),
+                "Choose a new ZIP outside the kit and project library.")
     require(not dest.exists() and not any(linked(p) for p in (dest, *dest.parents)),
             "Choose a new directory without junctions or symbolic links.")
     protect_generated(dest)
@@ -158,13 +189,14 @@ def build(source, studio, dest, workspace_config=None, *, standalone=False):
     revision, wheels, hashes = releases(source, studio)
     modules, versions = python_packages(wheels)
     runtime = Path(sys.base_prefix)
-    runtime_parts = ("python.exe", "pythonw.exe", "python3.dll", "python314.dll", "vcruntime140.dll",
-                     "vcruntime140_1.dll", "LICENSE.txt", "DLLs", "Lib", "tcl")
+    runtime_parts = (*RUNTIME_FILES, "DLLs", "Lib", "tcl")
     sdk = web_sdk.source()
     require(not dest.resolve().is_relative_to(sdk), "Choose a workbench outside the shared SDK")
+    require(archive is None or not archive.is_relative_to(sdk), "Choose a ZIP outside the shared SDK.")
     sdk_parts = ("LICENSE", ".emscripten", "upstream", "node", "python")
     desktop_parts = (
         "build.ps1",
+        "WORKSHOP.md",
         "package.py",
         "App.cs",
         "Launcher.cs",
@@ -174,11 +206,11 @@ def build(source, studio, dest, workspace_config=None, *, standalone=False):
     )
     # The executable and its instructions must match the commit advertised
     # by the pair. A local edit after export is not part of that commit.
-    with zipfile.ZipFile(source) as archive:
+    with zipfile.ZipFile(source) as inputs:
         for name in desktop_parts:
             path = HERE / name
             member = export.PREFIX + "/" + path.relative_to(ROOT).as_posix()
-            require(not linked(path) and member in archive.namelist() and path.read_bytes() == archive.read(member),
+            require(not linked(path) and member in inputs.namelist() and path.read_bytes() == inputs.read(member),
                     f"Desktop input differs from Source: {path.name}. Re-export from a matching checkout.")
     for root, parts in ((runtime, runtime_parts), (sdk, sdk_parts), (HERE, desktop_parts)):
         for name in parts:
@@ -193,18 +225,30 @@ def build(source, studio, dest, workspace_config=None, *, standalone=False):
     for name in ("Ifscape.exe", "Ifscape.Cli.exe"):
         require((dest / name).is_file() and not linked(dest / name), f"Missing {name}")
     engine = dest / "Engine"
-    extract_engine(source, studio, engine)
+    inputs = extract_engine(source, studio, engine)
     for name in runtime_parts:
-        copy_tree(runtime / name, dest / "Runtime" / name, {"site-packages", "test", "tests"})
+        copy_tree(runtime / name, dest / "Runtime" / name, {"site-packages", "test", "tests"}, copied=inputs)
+    # A standalone art script can use the same pinned packages as the CLI,
+    # even from an independently copied project or after moving the kit.
+    packages = dest / "Runtime/Lib/site-packages"
+    packages.mkdir(exist_ok=True)
+    (packages / "ifscape.pth").write_text("../../../Engine\n../../../Engine/.local/tools/python\n", encoding="ascii")
     tools = engine / PACKAGE_TOOLS
     for name in modules:
         copy_tree(TOOLS / "python" / name, tools / "python" / name,
-                  {"direct_url.json", "RECORD"})
+                  {"direct_url.json", "RECORD"}, copied=inputs)
+    names = {file.relative_to(dest).as_posix() for file in inputs} - set(core_files())
+    receipt = {"version": VERSION, "files": {name: sha256(dest / name) for name in sorted(names)}}
+    authoring_files(receipt)
+    write_json(dest / AUTHORING, receipt)
+    sdk_files = set() if archive is not None else None
     if standalone:
         # The activation config computes paths relative to EM_CONFIG. Keep the prebuilt sysroot.
+        for notice in ("upstream/emscripten/LICENSE", "node/22.16.0_64bit/bin/LICENSE", "python/3.13.3_64bit/LICENSE.txt"):
+            require((sdk / notice).is_file(), f"Missing SDK license: {notice}")
         for name in sdk_parts:
             skip = {"Scripts", "site-packages"} if name == "python" else {"sanity.txt", "symbol_lists"}
-            copy_tree(sdk / name, tools / SDK.name / name, skip)
+            copy_tree(sdk / name, tools / SDK.name / name, skip, copied=sdk_files)
         sdk = tools / SDK.name
     web_sdk.bind(dest, sdk, standalone=standalone)
     (dest / "README.md").write_text(startup_guide(revision, standalone=standalone), encoding="utf-8", newline="\n")
@@ -214,12 +258,8 @@ def build(source, studio, dest, workspace_config=None, *, standalone=False):
                          "materials": list(map(str, rules.materials)),
                          "ports": {str(path): port for path, port in rules.ports.items()},
                          "sites": {str(path): str(site) for path, site in rules.sites.items()}})
-    # Keep the advertised game library outside the software installation.
-    library.mkdir(exist_ok=True)
-    env = os.environ.copy()
-    env.pop("IFSCAPE_HUB_CONFIG", None)
-    subprocess.run([str(dest / "Ifscape.Cli.exe"), "paths", "set", "games", str(library),
-                    "--revision", "0", "--json"], check=True, stdout=subprocess.DEVNULL, env=env)
+    # The default library is computed by the launcher after extraction. Do not
+    # persist an absolute build machine path or touch an existing Projects tree.
     for name in core_files():
         hashes[name] = sha256(dest / name)
     write_json(
@@ -235,6 +275,14 @@ def build(source, studio, dest, workspace_config=None, *, standalone=False):
         },
     )
     print(f"Built Ifscape {VERSION} ({revision[:7]}) at {dest}")
+    if archive is not None:
+        members = {name: hashes[name] for name in core_files()}
+        members.update(receipt["files"])
+        members.update(_studio_files(read_object(engine / "Studio.json")))
+        members.update({file.relative_to(dest).as_posix(): None for file in sdk_files})
+        members["package.json"] = sha256(dest / "package.json")
+        info = portable_zip(dest, archive, members)
+        print(f"Verified {archive} ({len(info['files'])} files, {info['bytes']} bytes, SHA-256 {info['sha256']})")
 
 
 def main():
@@ -242,6 +290,7 @@ def main():
     for option in ("source", "studio", "dest"):
         parser.add_argument("--" + option, required=True, type=Path)
     parser.add_argument("--standalone", action="store_true", help="include an independent relocatable SDK")
+    parser.add_argument("--archive", type=Path, help="also verify and save a new portable ZIP, requires --standalone")
     parser.add_argument("--workspace-config", type=Path, help="apply this machine-local scope before first launch")
     args = parser.parse_args()
     try:
@@ -251,6 +300,7 @@ def main():
             args.dest.absolute(),
             args.workspace_config.absolute() if args.workspace_config else None,
             standalone=args.standalone,
+            archive=args.archive.absolute() if args.archive else None,
         )
     except (OSError, ValueError, Problem, zipfile.BadZipFile, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"Desktop package failed: {exc}\n")

@@ -33,6 +33,19 @@ def settings() -> Path:
     return home() / SETTINGS
 
 
+def default_games() -> Path:
+    """Derive the portable library at launch. Never pin the packager's workstation."""
+    base = home()
+    if ROOT == base / "Engine" and (base / "Ifscape.Cli.exe").is_file():
+        return base.parent / "Projects"
+    return ROOT / "games"
+
+
+def game_library() -> Path:
+    from toolchain.workspace import workspace
+    return workspace.guard(_config()["paths"].get("games", default_games()))
+
+
 def session_registry() -> Path:
     """Live sessions belong to this engine, independent of any switchable directory."""
     return home() / ".ifscape-sessions"
@@ -104,7 +117,7 @@ def resolve(config=None):
     local = base / ".local"
     default = {"data": base / "userdata", "build": local / "build", "cache": local / "cache",
                "reports": local / "reports", "reviews": local / "reviews", "dist": base / "dist",
-               "games": ROOT / "games"}
+               "games": default_games()}
     paths = {}
     for key in NAMES:
         if key in explicit:

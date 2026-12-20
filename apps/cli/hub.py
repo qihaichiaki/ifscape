@@ -13,10 +13,11 @@ import subprocess
 import sys
 
 from toolchain.workspace import locations, workspace, recent as history
-from toolchain.projects.project import (ROOT, VERSION, Problem, Project, check_folder_name, new_project,
+from toolchain.workspace.diagnostics import TARGETS
+from toolchain.projects.project import (BUNDLED_EXAMPLES, ROOT, VERSION, Problem, Project, check_folder_name, new_project,
                       projects, read_object)
 
-TEMPLATES = ("basic2d", "basic3d", "2d", "3d", "lua", "platformer", "thirdperson")
+TEMPLATES = ("basic2d", "basic3d", "2d", "3d", "lua", "platformer", "thirdperson", *BUNDLED_EXAMPLES)
 
 
 def register(command):
@@ -34,6 +35,8 @@ def register(command):
         p.add_argument("--project", help="filter by project id, copy id or full path")
         p.add_argument("--root", help="one-time workspace selection, retaining local exclusions")
     add("settings", "Show Hub scope, installation and paths, without scanning")
+    doctor = add("doctor", "Check Web, Windows, Studio and art dependencies without scanning projects")
+    doctor.add_argument("--require", choices=TARGETS, help="exit nonzero if this workflow lacks a required tool")
     add("verify", "Verify key installed files and Studio against the local SHA-256 receipts")
     live = add("live", "Check Windows live players without sending commands or opening a game")
     live.add_argument("--project", help="filter by project id, copy id or full path")
@@ -49,21 +52,18 @@ def register(command):
     create = add("create", "Create one project and add it to recent projects")
     create.add_argument("title", help="display name and new folder name, including Unicode")
     create.add_argument("--parent", help="existing or new parent folder, defaults to the game library")
-    create.add_argument("--template", choices=TEMPLATES, default="basic2d")
+    create.add_argument("--template", choices=TEMPLATES, default="basic2d",
+                        help="empty scenes (basic2d/basic3d), gameplay starters or art studies (minnow/skyway)")
     create.add_argument("--id", help="optional explicit internal id")
     add("remember", "Validate project identity and add its current path to recents").add_argument("path")
     add("forget", "Remove a recent location only; leave every file intact").add_argument("path")
-
-
-def _games():
-    return workspace.guard(locations._config()["paths"].get("games", ROOT / "games"))
 
 
 def settings(*, diagnose=True):
     main = locations.home()
     receipt = workspace.guard(main / "package.json")
     runtime = read_object(receipt) if receipt.is_file() else {}
-    result = {**workspace.scope(), "library": str(_games()), "home": str(main),
+    result = {**workspace.scope(), "library": str(locations.game_library()), "home": str(main),
               "version": VERSION, "revision": runtime.get("revision"),
               "settingsRevision": locations._config()["revision"],
               "python": sys.version.split()[0], "emsdk": runtime.get("emsdk")}
@@ -232,6 +232,16 @@ def budget(project=None, memory_mib=None):
 def dispatch(args):
     if args.action == "settings":
         return settings()
+    if args.action == "doctor":
+        from toolchain.workspace.diagnostics import inspect_tools
+        info = settings(diagnose=False)
+        info.update(inspect_tools(installed=bool(info["revision"])))
+        if args.require:
+            target = info["targets"][args.require]
+            info.update(required=args.require, ok=target["ready"])
+            if not target["ready"]:
+                info["error"] = {"code": "missing_tools", "message": "请检查未就绪的工具和修复指引。", **target}
+        return info
     if args.action == "verify":
         from toolchain.workspace.installation import verify
         return verify()
@@ -252,7 +262,7 @@ def dispatch(args):
         return workspace.scan(root=args.root, project=args.project, space=args.action == "space")
     if args.action == "create":
         title = check_folder_name(args.title)
-        parent = workspace.guard(args.parent) if args.parent is not None else _games()
+        parent = workspace.guard(args.parent) if args.parent is not None else locations.game_library()
         return _remember(new_project(str(parent / title), args.template, args.id, title, auto_id=args.id is None))
     if args.action == "remember":
         return _remember(_row(Project.load(str(workspace.guard(args.path)))))
