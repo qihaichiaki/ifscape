@@ -126,6 +126,17 @@ def exercise(page, run, reports):
     # The child's parent includes a rotated reflection and nonuniform scale.
     group = ["courier", "lamp"]
     command(page, run, "select", {"ids": group})
+    check_pending(page, reports, begin)
+    require(inspect(run)["content"] == start["content"], "Interrupted preview changed the document")
+    # A collaborator can select another object while a native preview
+    # is showing. The old grip must disappear without waiting for mouseup.
+    begin()
+    page.wait_for_function("()=>document.querySelector('#statusInfo').textContent.includes('ΔZ')")
+    command(page, run, "select", {"id": "postbox"})
+    page.wait_for_function("()=>!document.querySelector('#statusInfo').textContent.includes('ΔZ')")
+    page.mouse.up()
+    require(inspect(run)["content"] == start["content"], "A stale gesture survived an external revision")
+    command(page, run, "select", {"ids": group})
     snapped = plan(ids=group, snap=True)["result"]
     require(all((x * 4).is_integer() for x in map(float, snapped["delta"])), snapped)
     revision = run.state()["revision"]
@@ -172,6 +183,54 @@ def exercise(page, run, reports):
     require(math.dist(top["delta"], [0.5, 0, 0.5]) < 1e-6, top)
     require(not inspect(run)["dirty"], "Camera-only inspection changed draft")
     check_overhead(page, run, reports, start, x, y, z, match)
+
+
+def check_pending(page, reports, begin):
+    """Hold a real D3D frame until Escape, then hold the restore frame too."""
+    page.wait_for_selector('#scenePixels[aria-busy="false"]')
+    page.evaluate(
+        """()=>{
+          const canvas=document.querySelector('#scenePixels');
+          const gate=window.dragGate={fetch:window.fetch,image:canvas.toDataURL()};
+          window.fetch=async(...args)=>{
+            const body=args[1]?.body,response=await gate.fetch.apply(window,args);
+            if(typeof body!=='string'||args[0]!=='ui')return response;
+            const request=JSON.parse(body).args,q=request?.query;
+            if(request?.kind==='observe'&&q&&!q.point){
+              if(q.previews)await new Promise(r=>gate.preview=r);
+              else if(gate.preview)await new Promise(r=>gate.restore=r);
+            }
+            return response;
+          };
+        }"""
+    )
+    try:
+        begin()
+        page.wait_for_function("()=>!!dragGate.preview")
+        page.wait_for_selector("#dragTarget")
+        # The marker moves without waiting on the renderer. Both objects
+        # should remain visible at their previous positions in the image.
+        dest = [408, 378]
+        page.mouse.move(*point(page, *dest))
+        page.wait_for_function(
+            "([x,y])=>document.querySelector('#dragTarget').getContext('2d').getImageData(x,y,1,1).data[3]>220",
+            arg=dest,
+        )
+        shot(page, reports / "level-pending.png")
+        page.keyboard.press("Escape")
+        page.mouse.up()
+        page.wait_for_selector("#dragTarget", state="hidden")
+        page.evaluate("dragGate.preview()")
+        page.wait_for_function("()=>!!dragGate.restore")
+        require(
+            page.evaluate("document.querySelector('#scenePixels').toDataURL()===dragGate.image"),
+            "A cancelled render replaced the visible frame",
+        )
+    finally:
+        page.evaluate(
+            "()=>{window.fetch=dragGate.fetch;dragGate.preview?.();dragGate.restore?.();delete window.dragGate;}"
+        )
+    page.wait_for_selector('#scenePixels[aria-busy="false"]')
 
 
 def check_overhead(page, run, reports, start, x, y, z, match):

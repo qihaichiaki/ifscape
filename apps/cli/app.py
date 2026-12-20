@@ -226,6 +226,19 @@ def parser(active=None):
             continue
         if name == "study":
             sub.add_argument(
+                "--surfaces",
+                action="store_true",
+                help="inspect visible 3D surfaces and linear lighting in the Windows D3D12 dev player",
+            )
+            sub.add_argument(
+                "--pixel",
+                nargs=2,
+                type=_integer(0),
+                action="append",
+                metavar=("X", "Y"),
+                help="sample a game pixel from top left (Windows D3D12 dev), repeat up to 16 times",
+            )
+            sub.add_argument(
                 "--at",
                 action="append",
                 metavar="TICKS",

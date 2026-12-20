@@ -16,6 +16,37 @@ import numpy as np
 from .mesh import add
 
 
+def _material_tangents(part, name):
+    """Generate a frame for the procedural kit's split, oriented UV charts."""
+    message = f"{name}: brushed materials and clearcoat normals require nondegenerate UVs and split mirror seams"
+    if not part.uvs:
+        raise ValueError(message)
+    p = np.asarray(part.position, dtype=np.float64)
+    uv = np.asarray(part.uvs, dtype=np.float64)
+    n = np.asarray(part.normal, dtype=np.float64)
+    tri = np.asarray(part.indices).reshape(-1, 3)
+    p0, p1, p2 = p[tri].transpose(1, 0, 2)
+    uv0, uv1, uv2 = uv[tri].transpose(1, 0, 2)
+    d, e = uv1 - uv0, uv2 - uv0
+    det = d[:, 0] * e[:, 1] - d[:, 1] * e[:, 0]
+    if np.any(np.abs(det) < 1e-13):
+        raise ValueError(message)
+    s, t = p1 - p0, p2 - p0
+    u = (s * e[:, 1:] - t * d[:, 1:]) / det[:, None]
+    v = (t * d[:, :1] - s * e[:, :1]) / det[:, None]
+    total = np.zeros_like(n)
+    parity = np.zeros(len(n))
+    for ids in tri.T:
+        np.add.at(total, ids, u)
+        sign = np.sign((np.cross(n[ids], u) * v).sum(axis=1))
+        np.add.at(parity, ids, sign)
+    tangent = total - (n * total).sum(axis=1, keepdims=True) * n
+    length = np.linalg.norm(tangent, axis=1)
+    if np.any(length < 1e-12) or not np.array_equal(abs(parity), np.bincount(tri.ravel(), minlength=len(n))):
+        raise ValueError(message)
+    return np.column_stack((tangent / length[:, None], np.sign(parity)))
+
+
 def quaternion(x=0, y=0, z=0):
     """Local euler degrees into glTF xyzw quaternion, applying X then Y then Z."""
     ax, ay, az = (radians(v) * 0.5 for v in (x, y, z))
@@ -110,6 +141,11 @@ class BinaryScene:
                 if len(part.uvs) != size:
                     raise ValueError(f"UVs must cover every vertex of {name!r}")
                 attrs["TEXCOORD_0"] = self.accessor(part.uvs, "VEC2")
+            extensions = self.doc["materials"][slot].get("extensions", {})
+            if "KHR_materials_anisotropy" in extensions or "clearcoatNormalTexture" in extensions.get(
+                "KHR_materials_clearcoat", {}
+            ):
+                attrs["TANGENT"] = self.accessor(_material_tangents(part, name), "VEC4")
             if rig:
                 if min(part.joints) < 0 or max(part.joints) >= len(rig.nodes):
                     raise ValueError("Mesh references an unknown joint")
@@ -203,6 +239,32 @@ class BinaryScene:
             mat["occlusionTexture"] = dict(packed, strength=ao)
         if "glow" in fields:
             mat["emissiveTexture"] = texture(fields["glow"])
+        if "ior" in fields:
+            ior = channel("ior", fields["ior"], False)
+            if ior != 0 and ior < 1:
+                raise ValueError(f"{name}.ior: expected zero or a value >= 1")
+            extension("KHR_materials_ior", dict(ior=ior))
+        coat = {}
+        for key in ("clearcoat", "clearcoatRoughness"):
+            if key in fields:
+                coat[key + "Factor"] = channel(key, fields[key])
+            if key + "Map" in fields:
+                coat[key + "Texture"] = texture(fields[key + "Map"])
+        if "clearcoatNormal" in fields:
+            scale = channel("clearcoatNormalScale", fields.get("clearcoatNormalScale", 1), False)
+            coat["clearcoatNormalTexture"] = dict(texture(fields["clearcoatNormal"]), scale=scale)
+        if coat:
+            extension("KHR_materials_clearcoat", coat)
+        if any(key in fields for key in ("anisotropy", "anisotropyRotation", "anisotropyMap")):
+            angle = fields.get("anisotropyRotation", 0)
+            if isinstance(angle, bool) or not isinstance(angle, Real) or not isfinite(angle):
+                raise ValueError(f"{name}.anisotropyRotation: expected a finite angle in radians")
+            brush = dict(
+                anisotropyStrength=channel("anisotropy", fields.get("anisotropy", 0)), anisotropyRotation=float(angle)
+            )
+            if "anisotropyMap" in fields:
+                brush["anisotropyTexture"] = texture(fields["anisotropyMap"])
+            extension("KHR_materials_anisotropy", brush)
         self.doc["materials"].append(mat)
 
     def view(self, data):

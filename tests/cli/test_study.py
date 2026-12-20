@@ -56,6 +56,29 @@ class StudyTests(unittest.TestCase):
     def plan(self, *options):
         return study.plan(self.command(*options), self.project)
 
+    def test_surface_options_stay_out_of_replay_input_and_request_a_native_dev_player(self):
+        args = self.command("--at", "2", "--pixel", "319", "179", "--surfaces")
+        plan = study.plan(args, self.project)
+        self.assertTrue(args.dev)
+        self.assertEqual(plan.route["input"], self.plan("--at", "2").route["input"])
+        self.assertEqual(plan.route["surfaces"], {"layers": True, "pixels": [[319, 179]]})
+        self.assertEqual(study._sample(plan)["windowsRenderer"], "d3d12")
+        self.assertNotIn("_surfaces", json.dumps(study._sample(plan)))
+        self.assertNotIn("windowsRenderer", study._sample(plan, probe=True))
+        for option in (
+            ("--surfaces", "-p", "web"),
+            ("--surfaces", "--renderer", "gl43"),
+            ("--pixel", "320", "0"),
+            ("--pixel", "0", "180"),
+            ("--pixel", "0", "1") * 17,
+        ):
+            with self.assertRaises(Problem):
+                self.plan("--at", "2", *option)
+        self.project.game.update(width=3840, height=2160)
+        with self.assertRaises(Problem):
+            self.plan("--at", "1,2", "--surfaces")
+        self.assertEqual(self.plan("--at", "1,2", "--pixel", "0", "0").ticks, [1, 2])
+
     def test_scene_arrival_is_part_of_the_study_and_its_input_identity(self):
         baseline = self.plan("--at", "2").route["input"]
         write_json(self.source, {"steps": self.steps, "arrival": {"gate": "west"}})

@@ -4,6 +4,7 @@ import {Hierarchy} from './hierarchy.js';
 import {Catalog} from './catalog.js';
 import {acceptMedia} from './asset-desk.js';
 import {references} from './material-values.js';
+import {showSurface} from './surface.js';
 import {stats as jointStats} from './joint-fields.js';
 const kinds={glb:'cube',gltf:'cube',instances:'layers',ibl:'probe',irradiance:'sun',look:'look',png:'image',jpg:'image',jpeg:'image',wav:'audio',ogg:'audio',cpp:'code',hpp:'code',h:'code',lua:'code',json:'file'};
 export const propNames={position:'位置',rotation:'旋转',scale:'缩放',visible:'可见',speed:'速度',strideCm:'步长 (cm)',ringCm:'鸣钟距离 (cm)'};
@@ -46,7 +47,7 @@ export class Panels{
   refresh(prev){
     const s=this.app.state;
     const room=!prev||prev.copy!==s.copy||prev.scene!==s.scene||prev.editorScene!==s.editorScene;
-    const reloaded=prev&&prev.resourceEpoch!==s.resourceEpoch;
+    const reloaded=prev&&(prev.resourceEpoch!==s.resourceEpoch||prev.sceneEpoch!==s.sceneEpoch);
     if(room||reloaded){
       if(room){this.assetType='all';this.assetFilter='';}
       this.catalog.load(s.scene===s.editorScene?s:{...s,catalog:[]});
@@ -163,10 +164,19 @@ export class Panels{
     if(s.dimension==='3d'&&e.mesh&&s.selectedIds.length===1)
       body='<div class="body-link">'+btn('fillLight','sun','选取受光面，在镜头中布置新灯','新增补光','stage-link')+'</div>'+body;
     if(!e.mesh)return body;
+    return '<div class="material-link">'+this.materials(e)+'</div>'+body;
+  }
+  materials(e){
     const hit=this.app.player.observer.hit;
-    const slot=hit?.id===e.id?hit.surface?.material:'';
-    return '<div class="material-link">'+btn('materials','cube','编辑本实例的材质设置',
-      '试调材质'+(slot?' · '+slot:''),'stage-link')+this.motionLink(e)+'</div>'+body;
+    const slot=hit?.id===e.id&&[e.mesh.model,e.mesh.lodModel].includes(hit.surface?.usedModel)?hit.surface?.material:'';
+    return btn('materials','cube','编辑本实例的材质设置','试调材质'+(slot?' · '+slot:''),'stage-link')+
+      btn('materials:maps','','查看表面贴图与来源','','picked-surface','hidden')+this.motionLink(e);
+  }
+  refreshSurface(){
+    const s=this.app.state,panel=this.roots.get('inspector'),link=$('.material-link',panel);
+    if(!link)return;
+    const e=s.document.values.entities[s.selection];
+    if(e?.mesh){link.innerHTML=this.materials(e);showSurface(this.app,panel);}
   }
   motionLink(e){
     if(!e?.mesh?.model||e.mesh.model.startsWith('@')||e.mesh.instances)return '';
@@ -287,6 +297,7 @@ export class Panels{
     html+=group('运行时','console','<div id="runtimeFields" class="kv"></div><pre id="linkedState"></pre>');
     const closed=$$('details',panel).filter(el=>!el.open).map(el=>el.querySelector('summary').textContent);
     panel.innerHTML=html;
+    if(e?.mesh)showSurface(this.app,panel);
     for(const el of $$('details',panel)) if(closed.includes(el.querySelector('summary').textContent))el.open=false;
     this.time(this.app.player?.current()||{},true);
   }

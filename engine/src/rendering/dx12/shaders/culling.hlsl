@@ -4,7 +4,7 @@ RWByteAddressBuffer commands : register(u0);
 RWStructuredBuffer<uint2> instances : register(u1);
 
 bool inView(DrawData item, float4x4 model) {
-    float3 center = mul(model, item.center).xyz;
+    float3 center = mul(model, float4(item.center,1)).xyz;
     float3 radius = mul(abs((float3x3)model), item.halfBox.xyz) + item.halfBox.w;
     [unroll]
     for (uint k = 0; k < 6; ++k) {

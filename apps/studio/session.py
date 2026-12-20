@@ -16,7 +16,8 @@ from . import writeback, records, comparison, composition, lighting, resources, 
 from . import collision_mesh, hierarchy, inputs, instance_assets, instance_bake, joints, prefab_export, terrain
 from .scenes import SceneLibrary
 from . import asset_desk, asset_import, preview_entities, thumbnails, model_swap, parenting
-from . import fbx_import, fbx_sources, socket_frames
+from . import actor_binding, actors, fbx_import, fbx_sources, socket_frames
+from . import material_reader, textures
 from .hosts import for_target
 from toolchain.projects.validate import Check
 from toolchain.inspection.replay import validate_replay
@@ -33,6 +34,7 @@ READS = {
     "inspect",
     "describe",
     "materials",
+    "textures",
     "lighting",
     "colliders",
     "colliders.mesh",
@@ -40,6 +42,7 @@ READS = {
     "resources.scan",
     "resources.list",
     "resources.fbx",
+    "resources.actor",
     "resources.why",
     "resources.moves",
     "resources.plan",
@@ -108,6 +111,7 @@ OPERATIONS = (
     "tool",
     "edit",
     "compose",
+    "actor.use",
     "scene.open",
     "resources.reload",
     "resources.move",
@@ -144,6 +148,7 @@ SCHEMA = "ifscape.studio/1"
 AUTHORING = {
     "edit",
     "compose",
+    "actor.use",
     "plan",
     "materials",
     "undo",
@@ -163,6 +168,8 @@ AUTHORING = {
     "resources.move",
     "resources.import",
     "resources.fbx.import",
+    "resources.fbx.register",
+    "resources.actor.create",
 }
 
 
@@ -272,6 +279,8 @@ class Session:
         self.target = getattr(args, "target", "windows") if args else None
         self.blender = fbx_sources.installed() if self.target == "windows" else None
         self.fbx_review = None
+        self.fbx_registration = None
+        self.actor_review = None
         self.converting = False
         self.adapter = for_target(self.target) if args else None
         self.native = None
@@ -312,7 +321,9 @@ class Session:
         self.program = resources.program(binary, self.adapter.programs(project)) if self.adapter else {}
         self.release_resources()
         self.fbx_review = None
+        self.fbx_registration = None
         self.project, self.doc, self.binary, self.versions = project, document, binary, versions
+        self.textures = textures.Thumbnails()
         if binary and self.adapter.process:
             from .native import NativeHost
 
@@ -378,6 +389,8 @@ class Session:
                         self.doc.edit(
                             {"changes": saved["changes"], "label": "恢复上次未保存修改"}, "recovery", recovery=True
                         )
+                        if actor_binding.SLOT in self.doc.patch:
+                            self.catalog = composition.catalog(self.doc, self.files)
                         self.notice = "已恢复未保存的修改。"
                     ids = saved.get("selectedIds", [saved.get("selection", "")])
                     self.select({"ids": [key for key in ids if key in self.doc.current["entities"]]})
@@ -607,7 +620,7 @@ class Session:
                     "host": self.host_info(),
                     "reads": sorted(READS if thumbnails.supported(self) else READS - {"catalog.thumbnails"}),
                     "hierarchy": {**hierarchy.describe(), "arrange": parenting.describe()},
-                    "resources": {**asset_desk.describe(), "fbx": fbx_sources.describe()},
+                    "resources": {**asset_desk.describe(), "fbx": fbx_sources.describe(), "actor": actors.describe()},
                     "operations": list(OPERATIONS),
                     **(
                         {
@@ -626,6 +639,7 @@ class Session:
                                 "可选 offset [X,Z] 试算等高偏移，axis 限制 x 或 z，snap 按 0.25 米吸附。",
                             },
                             "catalog": {**thumbnails.describe(self), "replace": model_swap.describe()},
+                            "materials": material_reader.describe(),
                             "lighting": lighting.describe(),
                             "joints": joints.describe(),
                             "terrain": terrain.describe(),
@@ -686,6 +700,10 @@ class Session:
                 return asset_desk.listing(self, a)
             if op == "resources.fbx":
                 return fbx_sources.review(self, a, ui=actor == "ui")
+            if op == "resources.actor":
+                if a.keys() == {"entry"}:
+                    return actor_binding.plan(self, a["entry"])[0]
+                return actors.review(self, a, ui=actor == "ui")
             if op == "resources.why":
                 return asset_desk.usage(self, a)
             if op == "resources.moves":
@@ -785,22 +803,10 @@ class Session:
                     composition.preview(self.doc, candidate, plan)
                 return plan
             if op == "materials":
-                key = a.get("id", self.selection)
-                require(isinstance(key, str), "请选择模型。")
-                mesh = self.doc.current["entities"].get(key, {}).get("mesh")
-                require(mesh is not None, "请选择带模型的场景对象。", "unknown_entity", id=key)
-                names = [mesh[k] for k in ("model", "lodModel") if mesh.get(k)]
-                index = {item["path"]: item.get("materials", []) for item in self.files}
-                root = "/entities/" + key.replace("~", "~0").replace("/", "~1") + "/mesh/materials/"
-                return {
-                    "revision": self.revision,
-                    "id": key,
-                    "scene": self.doc.scene,
-                    "model": mesh["model"],
-                    "path": root,
-                    "surfaces": {path: index.get(path, []) for path in names},
-                    "overrides": mesh.get("materials", {}),
-                }
+                return material_reader.inspect(self, a)
+            if op == "textures":
+                page = textures.TexturePage(self, a)
+                return page if self.args else page.render()
             if op == "inspect":
                 return {
                     "revision": self.revision,
@@ -832,8 +838,9 @@ class Session:
             if actor == "ui" and op == "resources.upload":
                 return asset_import.upload(self, a)
             accept = actor == "ui" and op == "resources.accept"
-            importing = actor == "ui" and op in ("resources.import", "resources.fbx.import")
-            require(accept or importing or op in OPERATIONS, "未知操作。", "unknown_operation", op=op)
+            importing = actor == "ui" and op in ("resources.import", "resources.fbx.import", "resources.actor.create")
+            registering = actor == "ui" and op == "resources.fbx.register"
+            require(accept or importing or registering or op in OPERATIONS, "未知操作。", "unknown_operation", op=op)
             switching = any(task["op"] == "resources.reload" for task, _, _ in self.requests.values())
             require(accept or not switching or op == "close", "资源正在试载，请稍候。", "viewport_busy")
             if op not in ("capture", "close"):
@@ -845,6 +852,10 @@ class Session:
                 return self.reload_resources(a, management=asset_desk.Move)
             if importing and op == "resources.fbx.import":
                 return fbx_import.Conversion(self, a)
+            if importing and op == "resources.actor.create":
+                return self.reload_resources(a, management=actors.Create)
+            if registering:
+                return fbx_sources.register(self, a)
             if importing:
                 return self.reload_resources(a, management=asset_import.Import)
             if op == "instances.bake":
@@ -900,7 +911,7 @@ class Session:
             identity = data.get("draftBase")
             if (
                 actor == "ui"
-                and op == "edit"
+                and (op == "edit" or native_view and op in ("undo", "redo", "discard"))
                 and isinstance(identity, dict)
                 and type(identity.get("sceneEpoch")) is int
                 and type(identity.get("resourceEpoch")) is int
@@ -913,6 +924,14 @@ class Session:
             before = self.doc.patch
             extra = self.modify(op, a, actor)
             self.remote_edit = None
+            if op in ("actor.use", "undo", "redo", "discard") and before.get(actor_binding.SLOT) != self.doc.patch.get(
+                actor_binding.SLOT
+            ):
+                # Entity IDs can stay identical while inheritance, models, skeletons
+                # and placement cards change. A field delta cannot describe that.
+                previous = None
+                self.catalog = composition.catalog(self.doc, self.files)
+                self.scene_epoch += 1
             if op in ("edit", "undo", "redo", "discard", "transaction") and (
                 before.get("/partition", self) is not self.doc.patch.get("/partition", self)
             ):
@@ -1126,6 +1145,8 @@ class Session:
             self.doc.edit(a, actor)
         elif op == "compose":
             return self.compose(a, actor)
+        elif op == "actor.use":
+            return actor_binding.apply(self, a, actor)
         elif op in ("undo", "redo"):
             action = self.doc.travel(op == "undo")
             if action.selection:

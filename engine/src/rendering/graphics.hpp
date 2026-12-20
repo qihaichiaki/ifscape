@@ -61,6 +61,13 @@ struct Graphics {
 #endif
 #endif
 #ifdef IFSCAPE_DEV
+    // The draw callback submits the ordinary frame exactly once. A
+    // supporting backend exposes additional planes only to this sink.
+    using SurfaceSink = std::function<void(const Json&, std::span<const uint8_t>)>;
+    using SurfacePoints = std::span<const std::array<int, 2>>;
+    virtual void surfaceCapture(const Context&, SurfacePoints, const std::function<void()>&, const SurfaceSink&) {
+        throw std::runtime_error("surface capture unavailable on the active renderer");
+    }
     // False means no frame of the requested dimensions is available.
     virtual bool readPixels(int, int, std::span<uint8_t>) const { return false; }
     virtual Pick pick(const Context&,Vec2,int,int,std::optional<Rect> =std::nullopt) { return {}; }

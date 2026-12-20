@@ -22,8 +22,10 @@ class RayScene {
     // Occupied slices are keyed by the source index address. Free
     // slices are ordered by destination address to join adjacent holes.
     std::map<GpuAddress, Slice> cached_, free_;
+    std::map<GpuAddress, std::weak_ptr<RawBuffer>> speculative_;
     size_t reserved_{}, occupied_{};
     uint64_t built_{}, freed_{};
+    uint64_t prefetched_{}, hits_{}, discarded_{};
     struct Task {
         uint draw;
         size_t scratch;
@@ -69,6 +71,17 @@ class RayScene {
 
   public:
     explicit RayScene(Device&);
+    struct Preparation {
+        struct Piece {
+            DrawData item;
+            size_t output{}, scratch{};
+        };
+        std::vector<Piece> pieces;
+        size_t scratch{}, charge{};
+    };
+    Preparation quote(const RawBuffer&, const MeshPacket&, size_t room);
+    void prepare(const std::shared_ptr<RawBuffer>&, Preparation&);
+    void collect();
     void release(std::span<const GpuAddress> indices);
     bool plan(Scene&);
     GpuAddress build(const Scene&, GpuAddress frame, GpuAddress draws, GpuAddress bones, GpuAddress morphs);

@@ -112,6 +112,10 @@ PreparedGeometry prepareMesh(const Paths& paths, const std::string& name, std::s
                               m.metalRough = image(mat.metalRough);
                               m.occlusion = image(mat.occlusion);
                               m.glow = image(mat.glow);
+                              m.coatWeight = image(mat.coatWeight);
+                              m.coatRoughness = image(mat.coatRoughness);
+                              m.coatNormal = image(mat.coatNormal);
+                              m.brush = image(mat.brush);
                           });
         auto& rig = packet->rig;
         size_t tables = rig.nodes.size() * (sizeof(animation::Node) + sizeof(Mat4)) +

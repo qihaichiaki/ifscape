@@ -4,7 +4,7 @@
 
 namespace ifscape::render::dx12 {
 Stage::Stage(Device& d, Assets& a, Images& images)
-    : d_(d), indirect_(d), temporal_(d), coverage_(d), grid_(d), post_(d), ambient_(d), reflections_(d),
+    : d_(d), indirect_(d), temporal_(d), coverage_(d, images), grid_(d), post_(d), ambient_(d), reflections_(d),
       effects_(d, images), clouds_(d), field_(d), scene(d, a, images) {
 }
 void Stage::trim(const Assets::Names& keep) {
@@ -120,11 +120,19 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     }
     cmd->OMSetRenderTargets(temporal ? 2 : 1, targets, false, &depth);
     if (scene.opaque) {
-        cmd->SetPipelineState(coverage_.opaque(raster.samples, temporal, tracing_));
+        cmd->SetPipelineState(coverage_.opaque(raster.samples, temporal, tracing_, scene.layeredOpaque));
         indirect_.execute(0, scene.opaque);
         ++passes_;
     }
     d_.mark("opaque");
+#ifdef IFSCAPE_DEV
+    if (analysis_ && scene.opaque) {
+        // Reuse this exact frame's lights, poses, visibility, ray scene and
+        // temporal jitter. The diagnostic targets have independent depth.
+        recordSurfaces(w, h);
+        cmd->OMSetRenderTargets(temporal ? 2 : 1, targets, false, &depth);
+    }
+#endif
     const auto water = water_.draw(d_, c, scene.state, tracing_, viewport, surface, velocity, depth, raster.samples);
     if (temporal)
         cmd->OMSetRenderTargets(1, &surface, false, &depth);
@@ -139,7 +147,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
         d_.mark("temporal");
     }
     if (scene.opaque < scene.draws.size()) {
-        coverage_.alpha(tracing_);
+        coverage_.alpha(tracing_, scene.layeredAlpha);
         indirect_.execute(scene.opaque, uint(scene.draws.size()) - scene.opaque);
         ++passes_;
         if (multi && temporal)
@@ -167,6 +175,8 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     cmd->OMSetRenderTargets(1, &target, false, nullptr);
     d_.barrier(b.color.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, shaderRead);
     const auto post = post_.render(c, viewport, b.hdr.id(), b.z.id(), target, scene.state, tracing_);
+    if (continuous)
+        coverage_.anticipate(temporal, tracing_);
     if (readDepth)
         d_.barrier(b.depth.Get(), shaderRead, D3D12_RESOURCE_STATE_DEPTH_WRITE);
     return passes_ + 1 + int(multi) + int(hasGlass && multi && temporal) + weather + water + int(temporal) + post +
@@ -178,6 +188,7 @@ Json Stage::stats() const {
     indirect_.stats(result);
     result["indirectPasses"] = passes_;
     result["samples"] = coverage_.samples();
+    result["materialPipelines"] = coverage_.materials();
     result["sampleBytes"] = coverage_.bytes();
     result["temporal"] = temporal_.stats();
     result["post"] = post_.stats();

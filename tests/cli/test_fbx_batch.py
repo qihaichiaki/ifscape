@@ -69,6 +69,10 @@ class Batch(unittest.TestCase):
     def call(self, *args, file=None):
         return art.dispatch(self.parser.parse_args(["blender", str(file or self.index), *map(str, args)]))
 
+    def register(self, name, *args):
+        recipe = self.folder / (name + ".json")
+        return art.dispatch(self.parser.parse_args(["fbx-register", str(recipe), *map(str, args)]))
+
     def fails(self, code, *args):
         with self.assertRaises(Problem) as caught:
             self.call(*args)
@@ -259,6 +263,118 @@ class Batch(unittest.TestCase):
         for file in (Path("assets/一.glb"), Path("assets/二.glb"), Path("art/imports.lock.json")):
             self.assertEqual(old[file], self.snapshot()[file])
 
+    def test_register_verified_singles_without_blender_or_absolute_paths(self):
+        self.index.unlink()
+        for name in self.names:
+            self.call("--reimport", file=self.folder / (name + ".json"))
+        self.process.reset_mock()
+        os.environ["IFSCAPE_BLENDER"] = ""
+        original = self.snapshot()
+        preview = self.register("一")
+        self.assertEqual(preview["status"], "pending")
+        self.assertEqual([row["action"] for row in preview["files"]], ["create", "create"])
+        self.assertEqual(original, self.snapshot())
+        ready = self.register("一", "--apply", preview["planHash"])
+        self.assertEqual(ready["status"], "registered")
+        self.assertFalse(ready["preview"])
+        first = read_object(self.lock)["entries"]["一.json"]
+        prior = self.snapshot()
+        self.assertEqual(self.register("一")["files"], [])
+        self.assertEqual(prior, self.snapshot())
+        # Hand formatting, line endings, model bytes and prior lock entries survive.
+        raw = '{\r\n  "imports" : [\r\n    "一.json"\r\n  ]\r\n}\r\n'.encode()
+        self.index.write_bytes(raw)
+        preview = self.register("二")
+        self.assertEqual([row["action"] for row in preview["files"]], ["append", "update"])
+        self.register("二", "--apply", preview["planHash"])
+        self.assertEqual(
+            self.index.read_bytes(), raw.replace('"一.json"'.encode(), '"一.json",\r\n    "二.json"'.encode())
+        )
+        self.assertEqual(read_object(self.lock)["entries"]["一.json"], first)
+        self.assertNotIn(str(self.home), str(read_object(self.lock)))
+        self.assertEqual({k: self.snapshot()[k] for k in original}, original)
+        checkout = self.home / "工作室 乙" / "项目"
+        shutil.copytree(self.game, checkout)
+        previous = self.snapshot(checkout)
+        self.assertEqual(self.call("--status", file=checkout / "art/imports.json")["summary"]["current"], 2)
+        self.assertEqual(self.call("--reimport", file=checkout / "art/一.json")["status"], "current")
+        self.assertEqual(self.snapshot(checkout), previous)
+        self.process.assert_not_called()
+
+    def test_register_refuses_stale_approval_changed_inputs_or_untracked_models(self):
+        self.index.unlink()
+        self.call("--reimport", file=self.folder / "一.json")
+        self.process.reset_mock()
+        token = self.register("一")["planHash"]
+        write_json(self.index, {"imports": ["二.json"]})
+        before = self.snapshot()
+        with self.assertRaises(Problem) as stale:
+            self.register("一", "--apply", token)
+        self.assertEqual(stale.exception.code, "stale_plan")
+        self.assertEqual(before, self.snapshot())
+        clone = self.home / "异地"
+        shutil.copytree(self.game, clone)
+        with self.assertRaises(Problem) as missing:
+            art.dispatch(self.parser.parse_args(["fbx-register", str(clone / "art/一.json")]))
+        self.assertEqual(missing.exception.code, "unverified_import")
+        self.change("一")
+        before = self.snapshot()
+        with self.assertRaises(Problem) as changed:
+            self.register("一")
+        self.assertEqual(changed.exception.code, "unverified_import")
+        self.assertEqual(before, self.snapshot())
+        self.process.assert_not_called()
+
+    def test_registration_rolls_back_only_its_own_manifest_edit(self):
+        self.index.unlink()
+        self.call("--reimport", file=self.folder / "一.json")
+        self.process.reset_mock()
+        before = self.snapshot()
+
+        def denied(*args):
+            raise Problem("locked", "temporary write failure")
+
+        def race(*args):
+            write_json(self.index, {"imports": ["other.json"]})
+            denied()
+
+        for create, fail in ((True, denied), (False, denied), (False, race)):
+            if not create:
+                write_json(self.index, {"imports": ["二.json"]})
+                raw = self.index.read_bytes()
+            plan = self.register("一")
+            with patch.object(fbx_batch.Plan, "save", side_effect=fail), self.assertRaises(Problem) as caught:
+                self.register("一", "--apply", plan["planHash"])
+            self.assertFalse(self.lock.exists())
+            self.assertEqual({k: self.snapshot()[k] for k in before}, before)
+            if fail == race:
+                self.assertEqual(caught.exception.code, "import_recovery")
+                self.assertEqual(read_object(self.index), {"imports": ["other.json"]})
+                self.assertEqual(Path(caught.exception.details["original"]).read_bytes(), raw)
+            elif create:
+                self.assertFalse(self.index.exists())
+            else:
+                self.assertEqual(self.index.read_bytes(), raw)
+        self.process.assert_not_called()
+
+    def test_registration_rejects_aliases_and_distinct_case_on_windows(self):
+        self.index.unlink()
+        self.call("--reimport", file=self.folder / "一.json")
+        old = self.snapshot()
+        with self.assertRaises(Problem):
+            self.register("一", "--imports", self.home / "foreign.json")
+        with self.assertRaises(Problem):
+            self.register("一", "--imports", self.folder / "一.json")
+        if os.name == "nt":
+            with self.assertRaises(Problem) as caught:
+                art.dispatch(self.parser.parse_args(["fbx-register", str(self.folder / "一.JSON")]))
+            self.assertEqual(caught.exception.code, "bad_path")
+        alias = self.home / "alias.glb"
+        os.link(self.game / "assets/一.glb", alias)
+        with self.assertRaises(Problem):
+            self.register("一")
+        self.assertEqual(self.snapshot(), old)
+
     def test_individually_verified_files_can_join_the_shared_lock_without_reconversion(self):
         self.index.unlink()
         for name in self.names:
@@ -348,6 +464,9 @@ class Batch(unittest.TestCase):
         self.index.rename(other)
         write_json(self.index, {"imports": ["二.json"]})
         self.assertNotIn("imports", self.call("--status", file=recipe))
+        with self.assertRaises(Problem) as caught:
+            self.call("--status", "--imports", self.folder / "missing.json", file=recipe)
+        self.assertEqual(caught.exception.code, "missing_imports")
         for index in (self.index, self.game / "game.json", self.home / "foreign.json"):
             with self.assertRaises(Problem) as caught:
                 self.call("--status", "--imports", index, file=recipe)

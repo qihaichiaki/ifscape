@@ -33,6 +33,7 @@ export class Scene{
   }
   reset(){
     this.overhead?.hide();
+    this.guides.clearTarget();
     clearTimeout(this.wheelTimer);
     this.clearFlight();
     this.draft=this.preview=this.drag=this.hit=this.pendingPick=null;
@@ -244,6 +245,27 @@ export class Scene{
     if(!changes.length)return;
     return this.app.op('edit',{changes,label},revision);
   }
+  gesture(){
+    const d=this.drag||this.overhead?.drag?.box;
+    return d?.entries&&d.revision===this.app.state.revision?d:null;
+  }
+  async commitPreview(rows,label,revision){
+    // A mount renders the new document, including setup scripts. Never
+    // overlay the stale drag on that result, or submit a second render.
+    const frame=this.player.last,caption='正在应用'+label+'…';
+    this.preview=null;
+    this.finishing=true;
+    const timer=setTimeout(()=>{$('#statusInfo').textContent=caption;},180);
+    try{return await this.commit(rows,label,revision);}
+    finally{
+      clearTimeout(timer);
+      if($('#statusInfo').textContent===caption)$('#statusInfo').textContent='';
+      this.finishing=false;
+      this.guides.clearTarget();
+      // Rejected, snapped back to the origin, or no player mount.
+      if(!this.player.native||this.player.last===frame)this.render();
+    }
+  }
   selection(){
     const s=this.app.state,doc=s.document.values.entities;
     return {entries:roots(doc,s.selectedIds),box:bounds(this,doc,s.selectedIds)};
@@ -327,7 +349,7 @@ export class Scene{
   }
   wheel(e){
     if(this.placement.active)return this.placement.wheel(e);
-    if(!this.player.api||this.drag||this.pendingPick||this.overhead?.drag||this.placing||this.app.review?.marking)return;
+    if(!this.player.api||this.drag||this.pendingPick||this.finishing||this.overhead?.drag||this.placing||this.app.review?.marking)return;
     e.preventDefault();
     const cam=this.camera(),k=Math.exp(-clamp(e.deltaY*(e.deltaMode?20:1),-360,360)*.0018);
     if(cam.center){
@@ -400,7 +422,7 @@ export class Scene{
     this.update({...cam,eye:add(cam.eye,delta),target:add(cam.target,delta)});
   }
   async begin(e){
-    if(this.overhead?.drag||this.overhead?.finishing)return;
+    if(this.overhead?.drag||this.finishing)return;
     if(!e.isPrimary||this.drag||!this.player.last||this.app.review?.marking||e.target.closest('button'))return;
     this.pendingPick=null;
     if(this.placement.active)return this.placement.click(e);
@@ -417,7 +439,7 @@ export class Scene{
     if(!l)return;
     if(this.placing){if(e.button===0)this.place(p);return;}
     clearTimeout(this.wheelTimer);
-    let kind='hit',handle,pending;
+    let kind='hit',handle,pending,surfaceHit;
     if(this.flying)kind='fly';
     else if(!l.flat&&hold)kind='fly';
     else if(!l.flat&&button===b.orbit)kind='orbit';
@@ -461,6 +483,7 @@ export class Scene{
           if(this.draft)this.finishView();
           return;
         }
+        if(hit.id===s.selection)surfaceHit=hit;
         handle={index:s.tool==='rotate'?2:-1,dir:units[2]};
       }
       if(!this.drag){
@@ -468,7 +491,8 @@ export class Scene{
         if(this.app.scenes.foreign||this.app.review.active||!doc[id])return;
         const entries=roots(doc,s.selectedIds);
         const center=s.selectedIds.length>1?bounds(this,doc,s.selectedIds).center:null;
-        this.drag={kind:s.tool,p,handle,id,start:p,lens:l,initial:doc[id],entries,center,revision:s.revision,...guides.pivot};
+        this.drag={kind:s.tool,p,handle,id,start:p,lens:l,initial:doc[id],entries,center,revision:s.revision,
+          ...guides.pivot,surfaceHit};
       }
       if(!this.player.native||this.player.playing)this.player.operate('pause');
     }else return;
@@ -529,6 +553,7 @@ export class Scene{
     $('#statusInfo').textContent=names[kind]+'  '+(center?entries.length+' 个根对象':items[0][field].map(num).join('   '));
   }
   move(e){
+    if(this.finishing)return;
     if(this.pendingPick?.pointer===e.pointerId&&!this.pendingPick.released){
       this.pendingPick.move=e;return;
     }
@@ -551,6 +576,19 @@ export class Scene{
     }catch(error){this.end(true);this.app.error(error);return;}
     d.p=p;
   }
+  async pickThroughHandle(d){
+    // A stationary press on a transform handle should still identify the
+    // surface underneath it. Never replace or expand the selection here.
+    const pending=this.pendingPick={};
+    try{
+      const hit=await this.pick(d.start);
+      if(this.pendingPick===pending&&d.revision===this.app.state.revision&&hit.id===d.id&&hit.surface?.kind==='mesh'){
+        this.hit=hit;
+        this.app.panels.refreshSurface();
+      }
+    }catch(error){if(this.pendingPick===pending)this.app.error(error);}
+    finally{if(this.pendingPick===pending)this.pendingPick=null;}
+  }
   async end(cancel=false){
     if(this.pendingPick){
       if(cancel)this.pendingPick=null;
@@ -568,14 +606,20 @@ export class Scene{
     }else if(property[d.kind]){
       const change=this.preview;
       if(change&&!cancel){
-        const result=await this.commit(change,names[d.kind]+' · '+(d.entries.length>1?d.entries.length+' 个对象':d.id.slice(0,100)),d.revision);
+        const result=await this.commitPreview(change,names[d.kind]+' · '+(d.entries.length>1?d.entries.length+' 个对象':d.id.slice(0,100)),d.revision);
         if(d.selectAfter&&result&&this.app.state.revision===d.revision+1)await this.app.select(d.id);
-      }else if(!cancel&&d.kind==='moveXZ'&&this.app.state.revision===d.revision){
-        this.hit=d.hit;
-        await this.app.select(d.id);
+      }else if(change){
+        this.preview=null;
+        this.guides.clearTarget();
+        this.render();
+      }else if(!cancel&&this.app.state.revision===d.revision&&(d.kind==='moveXZ'||d.surfaceHit)){
+        this.hit=d.surfaceHit||d.hit;
+        if(d.kind==='moveXZ'&&(d.id!==this.app.state.selection||this.app.state.selectedIds.length>1))
+          await this.app.select(d.id);
+        else this.app.panels.refreshSurface();
+      }else if(!cancel&&!d.changed&&d.initial?.mesh&&this.app.state.revision===d.revision){
+        await this.pickThroughHandle(d);
       }
-      if(this.preview===change)this.preview=null;
-      this.render();
       if(this.draft)this.finishView();
     }else if(cancel){this.draft=null;this.render();}
     else await this.finishView();

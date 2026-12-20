@@ -3,11 +3,16 @@
 import {ptr} from './ui.js';
 import {same} from './trial.js';
 
-export const maps=['albedo','normal','orm','emissionMap'];
+export const layerMaps=['clearcoatMap','clearcoatRoughnessMap','clearcoatNormal','anisotropyMap'];
+export const maps=['albedo','normal','orm','emissionMap',...layerMaps];
+export const layerDefaults={
+  clearcoat:0,clearcoatRoughness:0,clearcoatNormalScale:1,anisotropy:0,anisotropyRotation:0,ior:1.5
+};
 export const neutral={
   color:'#ffffff',emission:[0,0,0],metallic:-1,roughness:-1,occlusion:-1,normalScale:-1,
+  clearcoat:-1,clearcoatRoughness:-1,clearcoatNormalScale:-1,anisotropy:-1,anisotropyRotation:0,ior:-1,
   transmission:0,mirror:0,sway:0,pin:false,uvScale:[1,1],uvOffset:[0,0],scroll:[0,0],
-  albedo:'',normal:'',orm:'',emissionMap:''
+  ...Object.fromEntries(maps.map(key=>[key,'']))
 };
 
 export function references(entity){
@@ -55,6 +60,7 @@ export class MaterialEdits{
     if(typeof material!=='string'||![entry.mesh.model,entry.mesh.lodModel].includes(usedModel))return false;
     this.slot=material||'*';
     this.file=usedModel;
+    this.nodeIndex=hit.nodeIndex;
     if(!entry.slots.has(this.slot))entry.slots.set(this.slot,[]);
     return true;
   }

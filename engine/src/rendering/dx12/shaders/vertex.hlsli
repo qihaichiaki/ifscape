@@ -6,6 +6,9 @@ StructuredBuffer<MotionData> prior : register(t7);
 #endif
 cbuffer Args : register(b1) {
     uint drawId;
+#ifdef IFSCAPE_SURFACES
+    int2 sampleOrigin;
+#endif
 #ifdef IFSCAPE_TRANSPORT
     uint phase;
     uint phases;
@@ -31,6 +34,9 @@ struct Vertex {
     centroid float4 color : COLOR0;
     nointerpolation float4 tint : COLOR1;
     nointerpolation float weight : TEXCOORD4;
+#ifdef IFSCAPE_SURFACES
+    nointerpolation uint placementId : TEXCOORD5;
+#endif
 #ifdef IFSCAPE_MOTION
     float4 oldClip : TEXCOORD5;
 #endif
@@ -106,8 +112,14 @@ Vertex MeshVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
     Vertex o;
     o.weight = item.detail.y;
     o.tint = item.tint;
+#ifdef IFSCAPE_SURFACES
+    o.placementId = 0;
+#endif
     if (item.flags.w) {
         uint2 entry = instances[item.range.y + instanceId];
+#ifdef IFSCAPE_SURFACES
+        o.placementId = entry.x + 1;
+#endif
         float4 tint;
         object = mul(mul(object, placement(item, entry.x, tint)), item.node);
         o.weight = asfloat(entry.y);
@@ -119,6 +131,8 @@ Vertex MeshVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
     o.clip = mul(frame.vp, float4(o.world, 1));
 #ifdef IFSCAPE_MOTION
     o.oldClip = projectPrior(item, vertexId, instanceId);
+#endif
+#if defined(IFSCAPE_MOTION) || defined(IFSCAPE_SURFACES)
     o.clip.xy += frame.raster.zw * frame.screen.zw * float2(2, -2) * o.clip.w;
 #endif
     float parity;

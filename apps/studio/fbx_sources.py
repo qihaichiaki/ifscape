@@ -25,6 +25,7 @@ def describe():
     return {
         "list": {"op": "resources.fbx", "args": {"query": "", "limit": 30}},
         "read": {"op": "resources.fbx", "args": {"file": "art/hero/hero.fbx"}},
+        "registration": {"op": "resources.fbx", "args": {"file": "art/hero/hero.fbx.json", "register": True}},
         "plan": {
             "op": "resources.fbx",
             "args": {
@@ -200,6 +201,7 @@ class Approval:
     expected: str
     previous: str | None
     nonce: str
+    imports: Path | None = None
 
 
 def editing(doc, output):
@@ -215,18 +217,89 @@ def editing(doc, output):
     return dict(scene=doc.scene, count=len(ids), ids=ids[:12], clips=sorted(clips)[:32], slots=sorted(slots)[:32])
 
 
+@dataclass(frozen=True)
+class RegistrationApproval:
+    client: str
+    copy: str
+    revision: int
+    stamp: str
+    recipe: Path
+    imports: Path
+    token: str
+    nonce: str
+
+
+def registration(session, recipe, manifest, ui):
+    from toolchain.assets.fbx_register import Registration
+
+    plan = Registration(recipe, manifest, project=session.project.path)
+    result = plan.report()
+    require(
+        session.versions["resources"].get(result["output"]) == result["sha256"],
+        "请先检查模型在工作台外的变化。",
+        "source_conflict",
+    )
+    if ui and plan.actions:
+        session.fbx_registration = RegistrationApproval(
+            session.client,
+            session.project.copy_id,
+            session.revision,
+            session.stamp,
+            recipe,
+            plan.path,
+            plan.hash,
+            secrets.token_hex(16),
+        )
+        result["ticket"] = session.fbx_registration.nonce
+    return {"revision": session.revision, **result}
+
+
+def register(session, args):
+    from toolchain.assets.fbx_register import Registration
+
+    review = session.fbx_registration
+    session.fbx_registration = None
+    require(
+        review
+        and args == {"ticket": review.nonce}
+        and session.client == review.client
+        and session.project.copy_id == review.copy
+        and session.revision == review.revision
+        and session.stamp == review.stamp,
+        "工作台已经变化，请重新预演登记。",
+        "stale_plan",
+    )
+    require(
+        not session.requests and not session.converting and not session.interval and not session.draft,
+        "请先结束当前操作或回看。",
+        "viewport_busy",
+    )
+    plan = Registration(review.recipe, review.imports, project=session.project.path)
+    result = plan.apply(review.token)
+    return {"revision": session.revision, "result": {"registration": result}}
+
+
 def review(session, args, *, ui=False):
-    if "file" not in args:
-        return listing(session, args)
     if ui:
         session.fbx_review = None
+        session.fbx_registration = None
+    if "file" not in args:
+        return listing(session, args)
     project = session.project
+    args = dict(args)
+    sharing = args.pop("register", False)
+    require(type(sharing) is bool, "register 应为布尔值。", "invalid_recipe")
+    manifest = safe_path(project, args.pop("imports"), ext=".json") if "imports" in args else None
     source, recipe, value, existing = input_files(project, args)
+    require(manifest is None or existing, "请先保存单件配方，再关联导入清单。", "invalid_recipe")
+    if sharing:
+        require(existing, "请先导入模型并保存配方。", "invalid_recipe")
+        return registration(session, recipe, manifest, ui)
     binary = session.blender
     if binary and locations.overlap(binary, project.path):
         binary = None
     try:
-        result = blender.fbx_status(project.path, recipe, value, binary)
+        result = blender.fbx_status(project.path, recipe, value, binary, **({"imports": manifest} if manifest else {}))
     except Problem as error:
         if error.code != "fbx_textures":
             raise
@@ -273,6 +346,7 @@ def review(session, args, *, ui=False):
                 result["inputSha256"],
                 mounted,
                 secrets.token_hex(16),
+                manifest,
             )
             info["ticket"] = session.fbx_review.nonce
     return info

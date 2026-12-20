@@ -400,18 +400,22 @@ class Document:
     def index(self, docs):
         return {obj["id"]: obj for obj in docs[self.scene]["entities"]}
 
-    def check(self, docs, *, scene_index=None, verified_assets=None):
+    def check(self, docs, *, scene_index=None, verified_assets=None, library=None):
         index = scene_index or self.scene_index
         check = SceneCheck(self.project, index, pending_instance=getattr(self, "pending_instance", None))
         check.asset_names = verified_assets
         check.file = self.scene
-        check.scene(docs[self.scene], library=self.library)
+        check.scene(docs[self.scene], library=library or self.library)
         require(not check.issues, "场景校验未通过。", "invalid_scene", issues=check.issues[:8])
         if "partition" in docs[self.scene] and "partition" not in self.source[self.scene]:
             (index or SceneIndex(self.project, identify(self.project))).check_root(self.scene)
 
     def expanded(self, scene, *, remember=False):
-        return self.instances.expand(scene["entities"], remember=remember)
+        view = self.instances.for_scene(scene)
+        result = view.expand(scene["entities"], remember=remember)
+        if remember:
+            self.instances = view
+        return result
 
     def fields(self, docs, *, remember=False):
         scene = docs[self.scene]
@@ -440,7 +444,7 @@ class Document:
             **({"ocean": {**OCEAN, **scene["ocean"]}} if "ocean" in scene else {}),
         }
 
-    def target(self, path, docs, rows, *, write=False):
+    def target(self, path, docs, rows, *, write=False, instances=None):
         """Pointers use entity IDs, never array positions. Expand for reading, write to the instance."""
         fields = split(path)
         category = fields[0]
@@ -450,7 +454,7 @@ class Document:
             return scene, category, scene.get(category), self.scene
         if category == "entities" and len(fields) in (3, 4, 5):
             key, name = fields[1], fields[-1]
-            member = self.instances.members.get(key)
+            member = (instances or self.instances.for_scene(scene)).members.get(key)
             require(self.instances.owner(key) in rows, "该对象由运行时生成，无法写回场景。", "generated_entity", id=key)
             obj = member.local(rows, write=write) if member else rows[key]
             prefab = member.inherited if member else {}
@@ -509,10 +513,10 @@ class Document:
             return obj, fields[1], obj[fields[1]], self.scene
         raise Problem("read_only", "脚本状态、动态对象和生成资源只读。请修改来源。", path=path)
 
-    def material(self, rows, fields, slots, value):
+    def material(self, rows, fields, slots, value, instances):
         """Keep inherited settings inherited. Null masks only apply to prefab instances."""
         name = fields[-1]
-        member = self.instances.members.get(fields[1])
+        member = instances.members.get(fields[1])
         obj = member.local(rows) if member else rows[fields[1]]
         prefab = member.inherited if member else {}
         inherited = prefab.get("mesh", {}).get("materials", {}).get(name)
@@ -603,8 +607,9 @@ class Document:
             rows = {**ordered, **rows}
         scene = docs[self.scene]
         scene["entities"] = list(rows.values())
+        instances = self.instances.for_scene(scene)
         for path, fields, value in leaves:
-            obj, key, original, _ = self.target(path, docs, rows, write=True)
+            obj, key, original, _ = self.target(path, docs, rows, write=True, instances=instances)
             check_value(path, value, original)
             if fields in (["partition"], ["joints3d"]) and value is None:
                 obj.pop(key, None)
@@ -619,7 +624,7 @@ class Document:
                     obj.pop(key, None)
                 continue
             if material_slot(fields):
-                self.material(rows, fields, obj, value)
+                self.material(rows, fields, obj, value, instances)
                 continue
             if body_slot(fields):
                 self.body(obj, original, value)
@@ -632,6 +637,7 @@ class Document:
 
     def differences(self, patch, docs, rows):
         """One whole row per addition/removal. Keep leaf diffs for existing IDs."""
+        saved = self.instances.for_scene(self.source[self.scene])
         missing = object()
         result = []
         anchors = None
@@ -672,7 +678,7 @@ class Document:
                 owner = self.instances.owner(key)
                 if owner not in rows or owner not in self.source_rows:
                     continue
-            _, _, old, file = self.target(path, self.source, self.source_rows)
+            _, _, old, file = self.target(path, self.source, self.source_rows, instances=saved)
             value = self.target(path, docs, rows)[2]
             result.append({"path": path, "file": file, "before": old, "value": value})
         return [added[key] for key in rows if key in added] + result if added else result
@@ -745,6 +751,7 @@ class Document:
         require(isinstance(rows, list) and rows and (recovery or len(rows) <= 128), "一次操作需要 1 到 128 个改动。")
         after = dict(self.patch)
         clips = {}
+        bindings = self.instances
         # Journal entries are leaf diffs and need not be ordered by dependency.
         # Validate clips on the final model rather than on its saved predecessor.
         restored_models = (
@@ -758,6 +765,21 @@ class Document:
         )
         targets = {}
         transforms = {}
+        if recovery:
+            # A journal can contain leaf edits before the actor replacement.
+            # Validate those edits against the restored source, not the saved rig.
+            from . import actor_binding
+
+            for change in rows:
+                if not isinstance(change, dict) or change.get("path") != actor_binding.SLOT:
+                    continue
+                definition = change.get("value")
+                if isinstance(definition, dict) and change.get("before") is not None:
+                    require(set(definition) == {"source"}, "角色来源记录无效。")
+                    item = actor_binding.candidate(self, definition["source"], restoring=True)
+                    self.instances.alternate(item)
+                    bindings = self.instances.for_scene({"prefabs": {"actor": definition}})
+                    restored_models.setdefault("/entities/actor/mesh/model", item.template["mesh"]["model"])
         for change in rows:
             require(isinstance(change, dict), "无效修改。")
             path = change.get("path")
@@ -780,13 +802,18 @@ class Document:
                     and path == "/prefabs/" + pointer(key)
                     and path not in after
                     and change.get("before") == before
-                    and (before is None) != (definition is None)
+                    and (
+                        (before is None) != (definition is None)
+                        or key == "actor"
+                        and bindings is not self.instances
+                        and definition is not None
+                    )
                     and isinstance(definition or before, dict)
                     and set(definition or before) == {"source"}
                     and source_path((definition or before)["source"]),
                     "预制件恢复记录与当前场景不一致。",
                 )
-                if definition:
+                if definition and before is None:
                     self.instances.include(External(self.project, key, definition["source"]))
                 after[path] = definition
                 continue
@@ -818,7 +845,7 @@ class Document:
                     # source was a primitive. Validate against the active draft.
                     mesh = self.current["entities"][fields[1]].get("mesh", {})
                     require(not mesh.get("model", "@").startswith("@"), "基本体没有动画。", path=path)
-            _, _, old, _ = self.target(path, self.first, self.origins)
+            _, _, old, _ = self.target(path, self.first, self.origins, instances=bindings)
             if len(fields) == 3 and fields[0] == "entities" and fields[2] in ("position", "rotation", "scale"):
                 transforms[path] = (fields[1], fields[2], old)
             targets.pop(path, None)

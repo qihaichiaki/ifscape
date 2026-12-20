@@ -1,17 +1,20 @@
 // Author named surface overrides without mutating a GLB, a prefab or the live player.
-import {$,$$,esc,icon,clamp,num,fileUrl,errorLabel} from './ui.js';
+import {$,$$,esc,icon,clamp,num,errorLabel} from './ui.js';
 import {Trial,showTrial,same,rgb,tint} from './trial.js';
-import {MaterialEdits,maps,neutral} from './material-values.js';
+import {MaterialEdits,neutral,layerDefaults} from './material-values.js';
+import {TextureDesk} from './texture-desk.js';
+import {mapName} from './surface.js';
 
-export const showMaterials=app=>showTrial(app,Materials);
+export const showMaterials=(app,tab)=>showTrial(app,Materials,tab);
 const looks=[
   ['青瓷',{color:'#88ddd3',roughness:.22,metallic:0,transmission:0}],
   ['暖铜',{color:'#ef995d',roughness:.3,metallic:.9,transmission:0}],
   ['薄叶',{color:'#b1df77',roughness:.73,metallic:0,transmission:.65}],
   ['萤石',{color:'#64cbc2',roughness:.18,metallic:.12,emission:[.15,1.8,1.5]}]
 ];
-const channels=['基色','法线','ORM','发光'];
-const inherited=['roughness','metallic','normalScale','occlusion'];
+const inherited=['roughness','metallic','normalScale','occlusion','clearcoat','clearcoatRoughness',
+  'clearcoatNormalScale','anisotropy','ior'];
+const degrees=radians=>num(radians*180/Math.PI);
 const alpha=color=>typeof color==='string'?
   parseInt(color.replace(/^#/,'').slice(6)||'ff',16)/255:color[3];
 const colorAlpha=(color,v)=>typeof color==='string'?
@@ -26,9 +29,9 @@ function row(key,label,body,title=label){
   return `<div class="lighting-row material-row" data-key="${key}" title="${title}"><span>${label}</span>
     ${body}<button data-restore="${key}" title="还原${label}" aria-label="还原${label}">${icon('reset',13)}</button></div>`;
 }
-function scalar(key,label,max=1,step=.01){
-  return row(key,label,`<input type="range" min="0" max="${max}" step="${step}" data-slider="${key}" aria-label="${label}滑块">
-    <input type="number" min="0" ${max===1?'max="1"':''} step="any" required data-mat="${key}" aria-label="${label}">`);
+function scalar(key,label,max=1,step=.01,min=0){
+  return row(key,label,`<input type="range" min="${min}" max="${max}" step="${step}" data-slider="${key}" aria-label="${label}滑块">
+    <input type="number" ${min>=0?'min="'+min+'"':''} ${max===1?'max="1"':''} step="any" required data-mat="${key}" aria-label="${label}">`);
 }
 function color(key,label){
   return row(key,label,`<input type="color" data-mat="${key}" aria-label="${label}"><code></code>`);
@@ -39,7 +42,8 @@ function vector(key,label,axes='UV'){
       aria-label="${label} ${a}"></label>`).join('')+'</div>');
 }
 function weight(key,label){
-  return scalar(key,label,key==='normalScale'?3:1).replace('<span>'+label+'</span>',
+  const high=['normalScale','clearcoatNormalScale','ior'].includes(key)?3:1;
+  return scalar(key,label,high,.01,key==='ior'?1:0).replace('<span>'+label+'</span>',
     `<button class="mat-inherit" data-default="${key}" title="恢复模型或网格原值">${label}</button>`);
 }
 
@@ -48,13 +52,14 @@ class Materials extends Trial{
   beforeName='原材质';
   aimHint='Alt 单击取材质';
   canFrame=true;
-  tabs=[['surface','表面'],['glow','发光'],['maps','贴图'],['motion','动态']];
+  tabs=[['surface','表面'],['layers','涂层'],['glow','发光'],['maps','贴图'],['motion','动态']];
   tab='surface';
-  constructor(app){
+  constructor(app,tab){
     super(app);
     this.model=new MaterialEdits(this.s,this.live,this.player.observer.hit);
     const {primary}=this.model;
-    this.images=this.s.assets.filter(a=>a.path.startsWith('assets/')&&['png','jpg','jpeg'].includes(a.type));
+    this.textures=new TextureDesk(this);
+    if(tab==='maps')this.tab=tab;
     this.header=`<div class="material-header">
       <div class="material-title">${icon('cube',15)}<strong class="clip" title="${esc(this.id)}">${esc(this.id)}</strong>
         <span id="matFile" class="clip"></span></div>
@@ -74,7 +79,7 @@ class Materials extends Trial{
   bindFields(){
     const m=this.model;
     for(const button of $$('[data-light-tab]'))button.onclick=()=>this.fields(button.dataset.lightTab);
-    $('#matSlot').onchange=e=>{m.slot=e.target.value;m.file=null;this.fields(this.tab);};
+    $('#matSlot').onchange=e=>{m.slot=e.target.value;m.file=null;m.nodeIndex=undefined;this.fields(this.tab);};
     $('#matFlash').onclick=()=>{
       this.stopFlash();
       this.flash=setTimeout(()=>{this.stopFlash();this.schedule();},900);
@@ -118,6 +123,7 @@ class Materials extends Trial{
     $('#matFlash')?.classList.remove('on');
   }
   close(){
+    this.textures.close();
     this.stopFlash();
     super.close();
   }
@@ -153,16 +159,24 @@ class Materials extends Trial{
         '<p class="hint">点击粗糙度或金属度标签恢复自动取值。</p>'+
         (this.mirror.viaRays?'<p class="hint" id="materialReflection"></p>':
           '<p class="hint">倒影比例控制共享平面倒影对环境镜面反射的替代程度。</p>');
+    }else if(tab==='layers'){
+      const meta=this.model.meta(),mesh=this.model.primary.mesh;
+      const reason=mesh.unlit||meta?.unlit?'此表面不参与光照，无法显示高光。':
+        !this.mirror.viaRays?'当前播放器仅显示基础材质。请用 D3D12 预览涂层与拉丝。':'';
+      html=(reason?`<p class="hint error">${reason}</p>`:'')+
+        '<h3>清漆</h3>'+weight('clearcoat','强度')+weight('clearcoatRoughness','外层粗糙')+
+        weight('clearcoatNormalScale','外层法线')+
+        '<p class="hint">清漆覆盖底层纹理。外层法线强度只影响独立清漆法线贴图。</p>'+
+        '<h3>拉丝</h3>'+weight('anisotropy','各向异性')+scalar('anisotropyRotation','旋转 °',180,1,-180)+
+        '<p class="hint" id="satinHint"></p><h3>非金属反射</h3>'+weight('ior','折射率')+
+        '<p class="hint">折射率改变底层反射，不会令物体透明。点击带 A 的参数名可恢复自动取值。</p>'+
+        '<div id="mapDesk"></div>';
     }else if(tab==='glow'){
       html='<h3>附加自发光</h3>'+color('hue','发光色')+scalar('power','亮度',15,.05)+
         vector('emission','线性强度','RGB')+
         '<p class="hint">调节亮度保留色相。线性强度可超过 1，叠加到模型本身的发光颜色。贴图可在「贴图」中指定。</p>';
     }else if(tab==='maps'){
-      html='<h3>纹理来源</h3>'+maps.map((key,i)=>row(key,channels[i],`<i class="map-preview"></i>
-        <select data-mat="${key}" aria-label="${channels[i]}贴图">
-          <option value="">沿用模型</option>${this.images.map(f=>`<option value="${esc(f.path)}">${esc(f.path.slice(7))}</option>`).join('')}
-        </select>`)).join('')+
-        '<p class="hint">'+(this.images.length?'ORM 的 R、G、B 通道依次存放遮蔽、粗糙度和金属度。':'工程 assets 中还没有可用的 PNG 或 JPEG。')+'</p>'+
+      html='<div id="mapDesk"></div>'+
         weight('normalScale','法线强度')+weight('occlusion','遮蔽强度')+
         '<h3>纹理坐标</h3>'+vector('uvScale','平铺')+vector('uvOffset','偏移');
     }else{
@@ -174,6 +188,7 @@ class Materials extends Trial{
         '<p class="hint">用画面下方的播放键或滑杆查看变化。试调时间只影响外观，游戏进度保持暂停。</p>';
     }
     this.panel.innerHTML=html+'<p id="matHint" class="hint"></p>';
+    this.textures.mount($('#mapDesk',this.panel));
     this.mirror.mount(tab==='surface');
     this.panel.scrollTop=0;
     this.refresh();
@@ -210,7 +225,7 @@ class Materials extends Trial{
     const origin=!edit?.remove&&source.has(key)?'场景覆盖':
       key!=='*'&&m.override(m.primary,'*')?'通配覆盖 *':slot?.ifscape?'模型内置效果':'模型基础值';
     $('#matSource').textContent=(edit?.remove?'移除后使用':'来源 · ')+origin+
-      (slot?.maps?.length?' · 内置 '+slot.maps.map(v=>channels[maps.indexOf(v)]).join('、'):'');
+      (slot?.maps?.length?' · 内置 '+slot.maps.map(v=>mapName[v]||v).join('、'):'');
     const hint=$('#matHint'),alerts=[];
     if(this.hidden.includes(this.id)||!this.live.entities[this.id]?.visible)alerts.push('当前视口已隐藏主对象。');
     if(key==='*')alerts.push('通配覆盖会替换内置效果，已具名覆盖的表面不受影响。');
@@ -224,6 +239,10 @@ class Materials extends Trial{
   }
   auto(key){
     const m=this.model,{mesh}=m.primary;
+    if(key in layerDefaults){
+      if(key==='clearcoatNormalScale'&&m.effective().clearcoatNormal)return 1;
+      return m.meta()?.[key]??layerDefaults[key];
+    }
     if(['roughness','metallic'].includes(key)){
       if(mesh[key]>=0)return mesh[key];
       return m.meta()?.[key]??(key==='roughness'?0.85:0);
@@ -237,6 +256,12 @@ class Materials extends Trial{
     data.power=Math.max(...data.emission);
     data.hue=hue(data.emission);
     this.headerState();
+    const satin=$('#satinHint',this.panel);
+    if(satin){
+      const angle=m.meta()?.anisotropyRotation||0;
+      satin.textContent=`模型 ${degrees(angle)}° + 局部旋转，合计 ${degrees(angle+data.anisotropyRotation)}°。`+
+        (m.meta()?.uv===false?'缺少 UV，请检查模型是否带有切线。':'旋转沿模型切线的高光方向。');
+    }
     const hint=$('#materialReflection',this.panel);
     if(hint){
       const world=this.live.environment?.reflections??this.s.document.values.environment.reflections;
@@ -248,35 +273,26 @@ class Materials extends Trial{
       group.classList.toggle('touched',changed);
       $('[data-restore]',group).disabled=!changed;
       const auto=inherited.includes(key)&&data[key]===-1;
-      const value=auto?this.auto(key):data[key];
+      const value=auto?this.auto(key):key==='anisotropyRotation'?degrees(data[key]):data[key];
       const label=$('[data-default]',group);
       if(label){
         label.classList.toggle('auto',auto);
         label.title=auto?'自动取值 · 模型或网格':'点击恢复自动取值';
       }
       for(const el of $$('[data-mat],[data-slider]',group)){
-        if(el.tagName==='SELECT'){
-          const image=$('.map-preview',group);
-          if(value&&!Array.from(el.options).some(o=>o.value===value))el.add(new Option(value,value));
-          el.value=value;
-          el.title=value||'使用原模型对应纹理';
-          if(image.dataset.ref!==value){
-            image.dataset.ref=value;
-            const img=new Image();
-            if(value)img.src=fileUrl(value,this.images.find(f=>f.path===value)?.mediaTag);
-            image.replaceChildren(...(value?[img]:[]));
-          }
-        }else if(el.type==='color'){
+        if(el.type==='color'){
           const color=rgb(value);
           if(el!==active)el.value=color;
           $('code',group).textContent=color;
         }else if(el.type==='checkbox')el.checked=value;
         else{
+          if(key==='ior'&&el.type==='number')el.min=auto&&value===0?0:1;
           if(el!==active)el.value=Array.isArray(value)?value[Number(el.dataset.axis)]:value;
           if(el.type==='number')el.classList.toggle('automatic',auto);
         }
       }
     }
+    this.textures.sync();
     this.schedule();
   }
   input(el){
@@ -285,11 +301,11 @@ class Materials extends Trial{
     const m=this.model,current={...neutral,...m.effective()};
     const field=this.field(key);
     let value=el.valueAsNumber;
-    if(el.tagName==='SELECT')value=el.value;
-    else if(el.type==='checkbox')value=el.checked;
+    if(el.type==='checkbox')value=el.checked;
     else if(key==='color')value=tint(current.color,el.value);
     else if(key==='hue')value=radiance(el.value,Math.max(...current.emission)||1);
     else if(!Number.isFinite(value)||!el.checkValidity()){this.schedule();return;}
+    else if(key==='anisotropyRotation')value=value*Math.PI/180;
     else if(key==='alpha')value=colorAlpha(current.color,clamp(value,0,1));
     else if(key==='power'){
       const peak=Math.max(...current.emission);

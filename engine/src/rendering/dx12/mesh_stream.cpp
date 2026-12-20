@@ -1,4 +1,5 @@
 #include "scene.hpp"
+#include "rays.hpp"
 #include "pipeline.hpp"
 #include "rendering/image_stream.hpp"
 #include "rendering/mesh_packet.hpp"
@@ -12,6 +13,7 @@ struct Transfer;
 using Transfers = ImageStream<Image, std::unique_ptr<Transfer>>;
 struct Transfer {
     std::shared_ptr<Model> model;
+    RayScene::Preparation preparation;
     std::vector<Image> images;
     std::optional<Transfers::Upload> next;
     // The published metadata is small. Large source arrays stay on the worker.
@@ -23,6 +25,7 @@ struct Transfer {
 struct Images::Stream final : Transfers {
     explicit Stream(Images& owner) : Transfers(owner.assets_), owner(owner) {}
     Images& owner;
+    RayScene* rays{};
     bool allocate(Upload& next, bool) override {
         next.texture = owner.allocate(next.width, next.height, next.mipCount, !next.levels.empty());
         return true;
@@ -46,12 +49,19 @@ struct Images::Stream final : Transfers {
         if (src.allocation > room)
             return false;
         out.bytes = src.allocation;
+        for (const auto& part : src.parts)
+            owner.streamedAlpha |= part.material.blend;
         out.geometry = std::make_unique<Transfer>();
         auto& item = *out.geometry;
         item.model = std::make_shared<Model>();
         item.model->page = owner.geometry_[src.geometry.key].lock();
-        if (!item.model->page)
+        if (!item.model->page) {
             item.model->page = std::make_shared<RawBuffer>(owner.d_, src.geometry.data.size());
+            if (rays) {
+                item.preparation = rays->quote(*item.model->page, src, room - out.bytes);
+                out.bytes += item.preparation.charge;
+            }
+        }
         item.images.reserve(src.maps.size());
         return true;
     }
@@ -73,8 +83,12 @@ struct Images::Stream final : Transfers {
             if (auto prior = link.lock()) {
                 device.retire(std::move(item.model->page));
                 item.model->page = std::move(prior);
-            } else
+            } else {
                 link = item.model->page;
+                if (rays && !item.preparation.pieces.empty())
+                    rays->prepare(item.model->page, item.preparation);
+            }
+            item.preparation = {};
             allowance -= count;
         }
         while (item.images.size() < src.maps.size()) {
@@ -133,6 +147,11 @@ struct Images::Stream final : Transfers {
 };
 Images::~Images() = default;
 void Images::prefetch(const std::vector<MediaHint>& hints, size_t limit) {
+    if (!streamedMeshes && limit)
+        streamedMeshes = std::any_of(hints.begin(), hints.end(), [](const MediaHint& hint) {
+            const auto ext = assetExtension(hint.path);
+            return ext == ".glb" || ext == ".gltf";
+        });
     if (!stream_ && !hints.empty())
         stream_ = std::make_unique<Stream>(*this);
     if (stream_) {
@@ -155,8 +174,15 @@ void Images::prefetch(const std::vector<MediaHint>& hints, size_t limit) {
                                size_t room) { return prepareMesh(paths, key, bytes, room, catalog.get()); });
     }
 }
-bool Images::pump() {
-    return stream_ && stream_->pump(false);
+bool Images::pump(RayScene* rays) {
+    if (!stream_)
+        return false;
+    // Never build on the immediate claim path. That draw may use a
+    // different ray scene, or already have jobs queued on its scratch.
+    stream_->rays = rays;
+    const bool copied = stream_->pump(false);
+    stream_->rays = nullptr;
+    return copied;
 }
 Images::Images(Device& d, Assets& a) : d_(d), assets_(a), reduce_(compute(d, shader(dxil_ReduceCS))) {
     constexpr uint8_t white[]{255, 255, 255, 255};
@@ -211,6 +237,15 @@ std::shared_ptr<Model> Images::claimModel(const std::string& file) {
         dst.normal = map(src.normal);
         dst.occlusion = map(src.occlusion);
         dst.glow = map(src.glow);
+        dst.coatWeight = map(src.coatWeight);
+        dst.coatRoughness = map(src.coatRoughness);
+        dst.coatNormal = map(src.coatNormal);
+        dst.brush = map(src.brush);
+#ifdef IFSCAPE_DEV
+        model.sections[i].sources = {std::move(src.base),          std::move(src.metalRough), std::move(src.normal),
+                                     std::move(src.occlusion),     std::move(src.glow),       std::move(src.coatWeight),
+                                     std::move(src.coatRoughness), std::move(src.coatNormal), std::move(src.brush)};
+#endif
     }
     return std::move(item.model);
 }

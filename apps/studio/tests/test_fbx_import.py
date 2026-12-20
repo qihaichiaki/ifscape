@@ -46,13 +46,17 @@ class StudioFbx(TestCase):
         data = dict(op=op, args=args, session=s.id, copy=s.project.copy_id, base=s.revision, v=1)
         return s.request(data, actor=actor)
 
-    def status(self, root, recipe, value, binary):
+    def status(self, root, recipe, value, binary, *, imports=None):
         self.assertEqual(root, self.game)
         self.assertEqual(recipe, self.game / self.recipe)
         self.assertEqual(value, {"source": "灯.fbx", "output": self.output})
         self.assertEqual(binary, self.s.blender)
         return dict(
-            status="stale" if self.old else "missing", sha256=self.old, inputSha256="expected", fbx={"textures": []}
+            status="stale" if self.old else "missing",
+            sha256=self.old,
+            inputSha256="expected",
+            fbx={"textures": []},
+            **({"imports": imports.relative_to(root).as_posix()} if imports else {}),
         )
 
     def convert(self, args, *, draft, staged):
@@ -106,6 +110,7 @@ class StudioFbx(TestCase):
             {"file": self.source, "output": "art/model.glb"},
             {"file": self.source, "textures": {"eye.png": "../../map.png"}},
             {"file": self.source, "blender": str(self.s.blender)},
+            {"file": self.source, "imports": "art/cast.json"},
         ):
             with self.assertRaises(Problem):
                 self.op(**args)
@@ -144,6 +149,58 @@ class StudioFbx(TestCase):
             self.op(file=self.recipe)
         self.assertEqual(error.exception.code, "motion_library")
         self.preview.assert_not_called()
+        self.runner.assert_not_called()
+
+    def test_manifest_belongs_to_the_selected_project_and_approval(self):
+        write_json(self.game / self.recipe, {"source": "灯.fbx", "output": self.output})
+        for invalid in ("assets/cast.json", "art/../outside.json", str(self.home / "bad.json"), "art/a.exe"):
+            with self.assertRaises(Problem):
+                self.op(file=self.recipe, imports=invalid)
+        self.preview.assert_not_called()
+        name = "art/模型.json"
+        write_json(self.game / name, {"imports": [self.recipe.removeprefix("art/")]})
+        result = self.op(file=self.recipe, imports=name, actor="cli")
+        self.assertNotIn("ticket", result)
+        self.assertEqual(result["imports"], name)
+        result = self.op(file=self.recipe, imports=name)
+        self.assertEqual(self.s.fbx_review.imports, self.game / name)
+        with self.assertRaises(Problem):
+            self.op("resources.fbx.import", ticket=result["ticket"], imports="art/cast.json")
+        self.runner.assert_not_called()
+
+    def test_local_registration_requires_a_current_one_use_window_ticket(self):
+        write_json(self.game / self.recipe, {"source": "灯.fbx", "output": self.output})
+        self.s.versions["resources"][self.output] = "approved"
+        proposal = {"file": self.recipe, "register": True}
+        with mock.patch("toolchain.assets.fbx_register.Registration") as factory:
+            plan = factory.return_value
+            plan.report.return_value = {"output": self.output, "sha256": "approved", "preview": True}
+            plan.path = self.game / "art/imports.json"
+            plan.actions = [{"file": "art/imports.json", "action": "create"}]
+            plan.hash = "current"
+            plan.apply.return_value = {"status": "registered"}
+            self.assertNotIn("ticket", self.op(actor="cli", **proposal))
+            token = self.op(**proposal)["ticket"]
+            with self.assertRaises(Problem) as denied:
+                self.op("resources.fbx.register", actor="cli", ticket=token)
+            self.assertEqual(denied.exception.code, "unknown_operation")
+            self.s.client = "other"
+            with self.assertRaises(Problem):
+                self.op("resources.fbx.register", ticket=token)
+            token = self.op(**proposal)["ticket"]
+            with self.assertRaises(Problem):
+                self.op("resources.fbx.register", ticket=token, imports="art/other.json")
+            plan.apply.assert_not_called()
+            token = self.op(**proposal)["ticket"]
+            result = self.op("resources.fbx.register", ticket=token)["result"]
+            self.assertEqual(result["registration"]["status"], "registered")
+            with self.assertRaises(Problem):
+                self.op("resources.fbx.register", ticket=token)
+            plan.apply.assert_called_once_with("current")
+            self.s.versions["resources"][self.output] = "changed"
+            with self.assertRaises(Problem) as changed:
+                self.op(**proposal)
+            self.assertEqual(changed.exception.code, "source_conflict")
         self.runner.assert_not_called()
 
     def test_trial_bytes_rechecked_before_publishing(self):

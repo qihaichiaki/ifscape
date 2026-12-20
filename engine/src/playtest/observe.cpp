@@ -10,6 +10,66 @@
 
 namespace ifscape {
 namespace {
+// During draw/pick the renderer consumes a const Context synchronously. A
+// camera or gizmo gesture only needs a private camera, a handful of poses
+// and a visibility mask. Keep the stable entity addresses, including those
+// referenced by physics, instead of cloning every mesh and material per move.
+class ViewObjects {
+    using Table = std::map<std::string, Entity>;
+    Table& view_;
+    Table* source_{};
+    std::vector<std::pair<Entity*, Transform>> poses_;
+    std::vector<Entity*> hidden_;
+
+  public:
+    explicit ViewObjects(Table& view) : view_(view) {}
+    ViewObjects(const ViewObjects&) = delete;
+    ViewObjects& operator=(const ViewObjects&) = delete;
+    static bool eligible(const Json& request, const Json& edits) {
+        // Opt in only these read-only operations. Material, animation,
+        // lighting and structural changes still get a full private world.
+        for (const auto& [key, value] : request.items())
+            if (key != "op" && key != "camera2d" && key != "camera3d" && key != "preview" && key != "previews" &&
+                key != "hidden" && key != "point" && key != "rect" && key != "image" && key != "lightingStats")
+                return false;
+        for (const auto& edit : edits)
+            for (const auto& [key, value] : edit.items())
+                if (key != "id" && key != "position" && key != "rotation" && key != "scale")
+                    return false;
+        return true;
+    }
+    void borrow(Table& objects, World& target, const World& source) {
+        Table rows;
+        rows.swap(objects);
+        try {
+            target = source; // copy all other state while the table is detached
+        } catch (...) {
+            objects.swap(rows);
+            throw;
+        }
+        view_.swap(rows);
+        source_ = &objects;
+    }
+    void save(Entity& entity) {
+        if (source_)
+            poses_.emplace_back(&entity, static_cast<const Transform&>(entity));
+    }
+    void hide(Entity& entity) {
+        if (source_ && entity.visible)
+            hidden_.push_back(&entity);
+        entity.visible = false;
+    }
+    ~ViewObjects() {
+        if (!source_)
+            return;
+        for (auto* entity : hidden_)
+            entity->visible = true;
+        for (auto it = poses_.rbegin(); it != poses_.rend(); ++it)
+            static_cast<Transform&>(*it->first) = it->second;
+        source_->swap(view_);
+    }
+};
+
 // Parse with the same controller used by Lua and C++. Only its private
 // state advances. A query never applies these events to the active scene.
 Json sampleInput(const Json& query) {
@@ -73,14 +133,10 @@ void checkFile(std::string_view file, bool model = false) {
     }
 }
 
-void checkMaps(const Material3D& surface) {
-    for (const auto* file : {&surface.albedo, &surface.normal, &surface.orm, &surface.emissionMap})
-        checkFile(*file);
-}
 
 // Decode with the normal scene rules. A duplicated child may keep its
 // existing parent. Use placeholders only while validating the batch.
-void addVisuals(World& world, const Json& rows) {
+void addVisuals(World& world, const Json& rows, const World::DocumentLoader& read) {
     if (!rows.is_array() || rows.empty() || rows.size() > 64)
         throw std::invalid_argument("observer needs 1 to 64 visual additions");
     Json setup = {{"name", "preview"}, {"entities", rows}};
@@ -99,7 +155,7 @@ void addVisuals(World& world, const Json& rows) {
                 throw std::invalid_argument("unsupported observer addition field: " + key);
         }
     }
-    const auto additions = World::fromJson(setup);
+    const auto additions = World::fromJson(setup, read);
     for (const auto& row : rows) {
         const auto& source = additions.get(row.at("id").get<std::string>());
         if (source.mesh) {
@@ -108,8 +164,6 @@ void addVisuals(World& world, const Json& rows) {
             if (!mesh.lodModel.empty())
                 checkFile(mesh.lodModel, true);
             checkFile(mesh.texture);
-            for (const auto& [key, material] : mesh.materials)
-                checkMaps(material);
         }
         auto& entity = world.create(source.id);
         const auto instance = entity.instance;
@@ -126,7 +180,9 @@ void addVisuals(World& world, const Json& rows) {
 // or recording here. Even an invalid camera cannot change the playing session.
 Json Runtime::observe(const Json& request) {
     if (!live_ || !live_->graphics) throw std::runtime_error("observer needs an active renderer");
-    const auto& c=context();
+    auto& c = context();
+    const World::DocumentLoader read = [&](const std::string& name) { return c.readJson(name); };
+    scene::MaterialLibrary library(read);
     Json result = {{"ok", true}, {"frame", c.frame}, {"generation", generation_}};
     if (request.contains("inputTrack")) {
         result["inputTrack"] = sampleInput(request.at("inputTrack"));
@@ -158,18 +214,30 @@ Json Runtime::observe(const Json& request) {
             World studio;
             studio.media_ = live_->assets;
             studio.sockets_ = live_->socketCache;
-            addVisuals(studio, request.at("additions"));
+            addVisuals(studio, request.at("additions"), read);
             sample(studio, nullptr);
         } else
             sample(c.world, nullptr);
         return result;
     }
+    auto edits = request.value("previews", Json::array());
+    if (!edits.is_array() || edits.size() > 128)
+        throw std::invalid_argument("observer needs at most 128 entity previews");
+    if (request.contains("preview") && !request.at("preview").empty()) {
+        if (!edits.empty())
+            throw std::invalid_argument("use preview or previews");
+        edits.push_back(request.at("preview"));
+    }
     Context view(c.audio);
+    ViewObjects objects(view.world.objects_);
     view.width=c.width;
     view.height=c.height;
     view.pixelArt = c.pixelArt;
     if (!isolated) {
-        view.world = c.world;
+        if (ViewObjects::eligible(request, edits))
+            objects.borrow(c.world.objects_, view.world, c.world);
+        else
+            view.world = c.world;
         view.particles = c.particles;
         view.trails = c.trails;
     } else if (!request.contains("additions") &&
@@ -209,14 +277,6 @@ Json Runtime::observe(const Json& request) {
     if (isolated) {
         world.media_ = live_->assets;
         world.sockets_ = live_->socketCache;
-    }
-    auto edits = request.value("previews", Json::array());
-    if (!edits.is_array() || edits.size() > 128)
-        throw std::invalid_argument("observer needs at most 128 entity previews");
-    if (request.contains("preview") && !request.at("preview").empty()) {
-        if (!edits.empty())
-            throw std::invalid_argument("use preview or previews");
-        edits.push_back(request.at("preview"));
     }
     if (camera || lighting || !edits.empty()) {
         // Validate the complete proposed batch with the ordinary scene decoder.
@@ -271,8 +331,7 @@ Json Runtime::observe(const Json& request) {
                         e.mesh->materials.erase(slot);
                     } else {
                         Material3D material;
-                        scene::patch(material, value);
-                        checkMaps(material);
+                        library.apply(material, value);
                         e.mesh->materials.insert_or_assign(slot, std::move(material));
                     }
                 }
@@ -289,6 +348,7 @@ Json Runtime::observe(const Json& request) {
             const auto id = preview.at("id").get<std::string>();
             const auto& e = settings.get(id);
             auto& target=world.get(id);
+            objects.save(target);
             if (preview.contains("position")) target.position=e.position;
             if (preview.contains("rotation")) target.rotation=e.rotation;
             if (preview.contains("scale")) target.scale=e.scale;
@@ -299,10 +359,11 @@ Json Runtime::observe(const Json& request) {
         }
     }
     if (request.contains("additions"))
-        addVisuals(world, request.at("additions"));
+        addVisuals(world, request.at("additions"), read);
     if (request.contains("hidden")) {
         for (const auto& key:request.at("hidden")) {
-            if (auto* e=world.find(key.get<std::string>())) e->visible=false;
+            if (auto* e = world.find(key.get<std::string>()))
+                objects.hide(*e);
         }
     }
     if (request.contains("motion"))

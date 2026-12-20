@@ -118,9 +118,9 @@ void Device::select(bool automatic) {
                              "Binding Tier 3. Check the graphics driver and Windows version.");
 }
 void Device::signature() {
-    // Root CBV b0, twenty inline words b1, eight structured SRVs and four
-    // UAVs. Material images and persistent meshes are indexed via SM 6.6.
-    std::array<D3D12_ROOT_PARAMETER, 14> params{};
+    // Root CBV b0, twenty inline words b1, eight structured SRVs, four
+    // UAVs and t8 for layered materials. Textures are indexed via SM 6.6.
+    std::array<D3D12_ROOT_PARAMETER, 15> params{};
     for (auto& p : params)
         p.ShaderVisibility = D3D12_SHADER_VISIBILITY_ALL;
     params[0].ParameterType = D3D12_ROOT_PARAMETER_TYPE_CBV;
@@ -132,6 +132,8 @@ void Device::signature() {
         p.ParameterType = i < 8 ? D3D12_ROOT_PARAMETER_TYPE_SRV : D3D12_ROOT_PARAMETER_TYPE_UAV;
         p.Descriptor = {i % 8, 0};
     }
+    params[14].ParameterType = D3D12_ROOT_PARAMETER_TYPE_SRV;
+    params[14].Descriptor = {8, 0};
     std::array<D3D12_STATIC_SAMPLER_DESC, 4> samplers{};
     for (unsigned i = 0; i < samplers.size(); ++i) {
         auto& s = samplers[i];

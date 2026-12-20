@@ -59,7 +59,8 @@ float3 applyNormal(float3 n, float3 t, float handed, float3 bump, float scale) {
     if (dot(value, value) < 1e-12) return n;
     return normalize(t * value.x + cross(n, t) * handed * value.y + n * value.z);
 }
-float3 mappedNormal(Vertex i, float3 bump, float scale, bool front) {
+#include "finish.hlsli"
+float4 tangentFrame(Vertex i, bool front) {
     float3 t = i.tangent.xyz;
     float handed = i.tangent.w;
     if (abs(handed) < .5) {
@@ -69,7 +70,7 @@ float3 mappedNormal(Vertex i, float3 bump, float scale, bool front) {
         // Pixel Y grows downward. Tangent charts keep their glTF handedness.
         handed = sign(det) * (front ? -1.0 : 1.0);
     }
-    return applyNormal(i.normal, t, handed, bump, scale);
+    return float4(t,handed);
 }
 float threshold(uint2 p) {
     uint rank = 0;
@@ -93,6 +94,7 @@ void coverage(Vertex i, DrawData item) {
 struct MaterialPoint {
     float3 base, orm, n;
     float rough, alpha;
+    Finish finish;
 };
 MaterialPoint surfaceAt(Vertex i, DrawData item, bool front) {
     MaterialPoint p;
@@ -108,8 +110,13 @@ MaterialPoint surfaceAt(Vertex i, DrawData item, bool front) {
     }
     if (p.alpha < item.properties.x) discard;
     p.base *= i.color.rgb;
-    p.n = mappedNormal(i, bump, item.maps.z ? item.pbr.z : 0, front);
+    float4 tangent = tangentFrame(i, front);
+    p.n = applyNormal(i.normal,tangent.xyz,tangent.w,bump,item.maps.z ? item.pbr.z : 0);
     if (!front) p.n = -p.n;
+    p.finish = finishAt(item.finish,i.uv,ddx(i.uv),ddy(i.uv),i.normal,tangent,p.n,front);
+    // Even a fully masked texel must participate in its quad's derivatives.
+    float3 cx = ddx(p.finish.coatN), cy = ddy(p.finish.coatN);
+    p.finish.rough = sqrt(min(1.0, p.finish.rough*p.finish.rough + min(.12,.18*(dot(cx,cx)+dot(cy,cy)))));
     float rough = clamp(item.pbr.y * p.orm.g, .075, 1.0);
     float3 dx = ddx(p.n), dy = ddy(p.n);
     p.rough = sqrt(min(1.0, rough * rough + min(.12, .18 * (dot(dx, dx) + dot(dy, dy)))));

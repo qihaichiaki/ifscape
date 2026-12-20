@@ -139,7 +139,7 @@ void Playtest::remount(const Json& request, Json& result, const FrameWriter& wri
     result["reload"]["accepted"] = true;
 }
 
-Json Playtest::session(const Json& request, bool allowPreview, const FrameWriter& writer) {
+Json Playtest::session(const Json& request, bool allowPreview, const FrameWriter& writer, const Inspector& inspect) {
     const auto action = request.at("action").get<std::string>();
     Json result = Json::object();
     try {
@@ -203,7 +203,7 @@ Json Playtest::session(const Json& request, bool allowPreview, const FrameWriter
             result["recording"] = rt_.recording();
             if (!previewControls_.is_null())
                 result["recording"]["initial"] = previewControls_;
-            result["final"] = rt_.inspect();
+            result["final"] = inspect ? inspect(rt_, result) : rt_.inspect();
             result["sessionScenes"] = sessionScenes_;
             auto& starts = result["sessionTicks"] = Json::array();
             for (const auto& item : history_)

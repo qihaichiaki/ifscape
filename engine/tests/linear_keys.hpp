@@ -9,6 +9,7 @@ void linearKeyTests() {
     plain.nodes[1].parent = 0;
     plain.nodes[2].parent = 0;
     plain.nodes[4].parent = 2;
+    plain.parents = {3, 0, 0, -1, 2};
     plain.nodeNames = {{"spine", 0}, {"head", 1}, {"arm", 2}, {"hips", 3}, {"hand", 4}};
     plain.nodes[1].translation = {0, .3f, 0};
     plain.nodes[4].translation = {.6f, 0, 0};

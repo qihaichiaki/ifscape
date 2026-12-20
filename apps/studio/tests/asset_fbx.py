@@ -111,8 +111,38 @@ def exercise(page, run, game, reports):
     require(read_object(recipe)["fbx"]["textures"] == {"砖 色.png": "贴图.png"}, "Texture link lost")
     raw = target.read_bytes()
     model = next(x for x in state["assets"] if x["path"] == TARGET)
-    require(model["geometry"]["joints"] == 65 and len(model["clips"]) == 11 and "漫步" in model["clips"], model)
+    require(
+        model["geometry"]["joints"] == 65
+        and len(model["clips"]) == len(missing["fbx"]["takes"])
+        and "漫步" in model["clips"],
+        model,
+    )
     shot(page, reports / "imported.png")
+    manifest = game.path / "art/imports.json"
+    lock = manifest.with_suffix(".lock.json")
+    preview = run.op("resources.fbx", {"file": RECIPE, "register": True})
+    require(preview["preview"] and "ticket" not in preview and len(preview["files"]) == 2, preview)
+    require(
+        run.op("resources.fbx.register", {"ticket": "test"}, code=1)["error"]["code"] == "unknown_operation",
+        "Registration was exposed as a remote write.",
+    )
+    page.click("#fbxRegister")
+    page.wait_for_selector("#fbxConfirm")
+    require(not manifest.exists() and not lock.exists(), "A preview wrote shared files")
+    page.fill("#fbxRegisterPath", "art/new.json")
+    require(page.is_disabled("#fbxConfirm"), "A changed destination reused an earlier approval")
+    page.fill("#fbxRegisterPath", "art/imports.json")
+    page.click("#fbxReplan")
+    page.wait_for_selector("#fbxConfirm:enabled")
+    shot(page, reports / "registration.png")
+    page.click("#fbxConfirm")
+    page.wait_for_selector("#fbxSet")
+    require("art/imports.json" in page.inner_text("#fbxSet summary"), "Missing shared record")
+    require(target.read_bytes() == raw and not page.is_visible("#fbxRegister"), "Registration rewrote the model")
+    require(read_object(manifest) == {"imports": [RECIPE.removeprefix("art/")]}, "Registration used a machine path")
+    old_lock = lock.read_bytes()
+    page.click("#fbxInspect")
+    page.wait_for_selector("#assetModelImage")
     page.click("#assetModelImage")
     page.wait_for_selector('#modelView[aria-busy="false"]')
     page.click("#opposite")
@@ -140,6 +170,38 @@ def exercise(page, run, game, reports):
     value["fbx"]["scale"] = 0.77
     write_json(recipe, value)
     open_source(RECIPE)
+    require("art/imports.json" in page.inner_text("#fbxSet summary"), "Shared import was not discovered")
+    desktop = page.viewport_size
+    page.set_viewport_size({"width": 960, "height": 560})
+    page.click(".fbx-takes summary")
+    require(
+        page.evaluate("""() => {
+      const box = q => document.querySelector(q).getBoundingClientRect();
+      const pane = box('#assetInfo');
+      return box('.fbx-preview').bottom <= box('.fbx-confirm').top + 0.5 &&
+        ['#fbxCheck','#fbxApply','#fbxReplace'].every(q => {
+          const r = box(q);
+          return r.left >= pane.left && r.right <= pane.right && r.top >= pane.top && r.bottom <= pane.bottom;
+        });
+    }"""),
+        "Expanded action list hid the confirmation controls",
+    )
+    page.set_viewport_size(desktop)
+    page.click("#fbxSet summary")
+    page.fill("#fbxImports", "art/missing.json")
+    page.click("#fbxCheck")
+    page.wait_for_selector("#fbxCheck:enabled")
+    require(
+        "导入清单" in page.inner_text("#fbxIssue")
+        and page.is_disabled("#fbxApply")
+        and page.is_disabled("#fbxReplace"),
+        "Stale approval survived a bad manifest",
+    )
+    page.fill("#fbxImports", "art/imports.json")
+    page.click("#fbxCheck")
+    page.wait_for_selector("#fbxCheck:enabled")
+    page.wait_for_selector("#fbxReplace")
+    require(page.input_value("#fbxImports") == "art/imports.json", "Explicit import set lost")
     require("guard" in page.inner_text("#fbxBindings") and "漫步" in page.inner_text("#assetInfo"), "Missing draft")
     require(page.is_disabled("#fbxApply"), "Reimport skipped replacement confirmation")
     page.check("#fbxReplace")
@@ -154,6 +216,7 @@ def exercise(page, run, game, reports):
     page.click("#fbxApply")
     page.wait_for_selector("#assetRetry", timeout=120000)
     require(target.read_bytes() == raw and read_object(recipe) == value, "Overwrote a concurrent edit")
+    require(lock.read_bytes() == old_lock, "A rejected player trial wrote the shared lock")
     require(inspect(run)["stamp"] == before["stamp"], "Rejected candidate replaced a live player")
     page.click("#assetRetry")
     page.check("#fbxReplace")
@@ -163,7 +226,13 @@ def exercise(page, run, game, reports):
     updated = next(x for x in after["assets"] if x["path"] == TARGET)
     ratio = updated["box"][1][1] / model["box"][1][1]
     require(abs(ratio - 0.84) < 0.002, ("Unchanged bounds", ratio))
-    require(run.op("resources.fbx", {"file": RECIPE})["status"] == "current", "New receipt is not current")
+    status = run.op("resources.fbx", {"file": RECIPE})
+    require(status["status"] == "current" and status["imports"] == "art/imports.json", "Shared receipt was lost")
+    record = read_object(lock)["entries"][RECIPE.removeprefix("art/")]
+    require(record["sha256"] == sha256(target), "Shared lock did not contain the accepted result")
+    page.click("#fbxReopen")
+    page.wait_for_selector("#fbxState")
+    require(page.input_value("#fbxImports") == "art/imports.json", "Reopened model lost its import set")
     shot(page, reports / "updated.png")
     press(page, "dismiss")
     page.wait_for_selector('[data-node="guard"].selected')

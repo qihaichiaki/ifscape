@@ -3,13 +3,14 @@
 import {$,$$,esc,icon,btn,errorLabel} from './ui.js';
 import {destination,moveHistory} from './asset-moves.js';
 import {bindImport,bytes,fileDrop,review} from './asset-import.js';
-import {listFbx,reviewFbx,conversionNotice} from './asset-fbx.js';
+import {listFbx,reviewFbx,registerFbx,conversionNotice} from './asset-fbx.js';
+import {actorNotice,makeActor,tryActor} from './asset-actor.js';
 import {details} from './thumbnails.js';
 
 const parent=file=>file.split('/').slice(0,-1).join('/');
 const basename=file=>file.split('/').at(-1);
 const label={manifest:'工程',scene:'场景',prefab:'预制件',gltf:'模型',data:'数据',
-  cell:'分区',literal:'代码',soundBank:'音库',terrain:'地形',scatter:'散布'};
+  cell:'分区',literal:'代码',soundBank:'音库',terrain:'地形',scatter:'散布',locomotion:'角色配置'};
 const listSize=50,detailSize=20;
 
 export function acceptMedia(app,panel){
@@ -101,7 +102,7 @@ class Assets{
       bad_path:'请使用 assets/ 下的有效路径，保持扩展名，避开保留名称与仅大小写变更。',
       exists:'目标名称已经存在。请选择新名字。',source_conflict:'工程文件已有变化。请先检查资源更新。',
       reserved_asset:'代码模块和固定图标不能在这里改名。'};
-    const details=[info.file,info.path,info.backup,info.recovery,...(info.issues||[]).map(e=>
+    const details=[info.file,info.path,info.backup,info.recovery,...(info.clips||[]),...(info.issues||[]).map(e=>
       [e.file,e.path,e.message].filter(Boolean).join(' '))].filter(Boolean);
     this.paint(`<h2>本次操作未完成</h2><p class="warning wrap">${esc(hints[info.code]||errorLabel(error))}</p>
       ${details.length?'<pre class="wrap">'+esc(details.join('\n'))+'</pre>':''}
@@ -170,6 +171,8 @@ class Assets{
       `<h3>${heading} · ${total}</h3>${items.map(v=>row(v,forward)).join('')}`:'';
     const media=/\.(png|jpe?g|wav|ogg)$/i.test(file);
     const model=this.app.panels.catalog.cards.has(file);
+    const skin=model&&file.endsWith('.glb')&&this.app.panels.catalog.media.get(file);
+    const playable=skin?.geometry?.joints&&skin?.clips?.length;
     const update=this.app.state.assetUpdate;
     const imported=update?.kind==='fbx'&&update.files[0]===file;
     const paths=offset?'':data.paths.filter(path=>path.length>1).map(chain=>[chain[0].from,...chain.map(v=>v.to)]);
@@ -178,8 +181,10 @@ class Assets{
       <div><h2>${esc(basename(file))}<small>${bytes(data.bytes)}</small></h2>
       <code class="wrap">${esc(file)}</code>
       ${model||media?`<button id="assetOpenPreview">${icon(model?'cube':'visible',14)}${model?'预览与放置':'预览'}</button>`:''}
+      ${playable?'<button id="assetActor">制作角色</button>':''}
       ${model?`<p class="hint">${esc(details(this.app.panels.catalog.media.get(file)))}</p>`:''}</div></div>
       ${imported?conversionNotice(update):''}
+      ${actorNotice(this.app.state,file,data)}
       <div id="assetIntent"></div>
       ${data.draft?'<p class="warning">以下结果来自已保存的工程。请先保存草稿再移动。</p>':''}
       <div class="asset-counts">${data.directCount} 处引用　${data.dependencyCount} 个依赖　${data.sceneCount} 个场景${data.common?'　全局共享':''}</div>
@@ -193,7 +198,10 @@ class Assets{
       <p class="hint">代码动态拼接的路径可能无法识别。没有查到引用，也请保留原件。</p>`);
     if(!file.toLowerCase().endsWith('.lua')&&file.toLowerCase()!=='assets/icon.ico')destination(this,file);
     if(model)showModel(this,file);
-    if(imported)$('#fbxReopen').onclick=()=>reviewFbx(this,{file:update.recipe});
+    if(playable)$('#assetActor').onclick=()=>makeActor(this,file);
+    if($('#actorTry'))$('#actorTry').onclick=()=>tryActor(this,file);
+    if(imported)$('#fbxReopen').onclick=()=>reviewFbx(this,{file:update.recipe,...(update.imports?{imports:update.imports}:{})});
+    if(imported&&$('#fbxRegister'))$('#fbxRegister').onclick=()=>registerFbx(this,update.recipe);
     if(model||media)$('#assetOpenPreview').onclick=()=>{
       this.dialog.addEventListener('close',()=>{
         if(this.copy===this.app.state.copy&&!this.dialog.open)this.app.action('asset:'+file);

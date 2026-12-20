@@ -118,6 +118,33 @@ class AssetMove(unittest.TestCase):
         undo.apply(undo.hash)
         self.assertEqual(before, snapshot(self.root))
 
+    def test_material_library_and_overrides_follow_moves(self):
+        path, new = "assets/漆/蓝.material.json", "assets/材质/湖蓝.material.json"
+        write_json(self.root / path, dict(clearcoat=0.76, clearcoatMap=TEXTURE, roughness=0.36))
+        scene = read_object(self.root / SCENE)
+        override = {"x/y~": dict(source=path, roughness=0.55)}
+        scene["entities"][0]["children"] = {"gate": {"mesh": {"materials": override}}}
+        scene["entities"].append(dict(id="rod", mesh=dict(model="@cube", materials=override)))
+        write_json(self.root / SCENE, scene)
+        prefab = read_object(self.root / PREFAB)
+        prefab["children"]["gate"]["mesh"]["materials"] = {"x/y~": dict(source=path)}
+        write_json(self.root / PREFAB, prefab)
+        before = snapshot(self.root)
+        first = Plan(self.project, path, new)
+        self.assertFalse(first.blocked)
+        self.assertEqual(len(first.edits[SCENE]), 2)
+        self.assertIn(PREFAB, first.edits)
+        saved = first.apply(first.hash)
+        second = Plan(self.project, TEXTURE, MOVED)
+        self.assertFalse(second.blocked)
+        other = second.apply(second.hash)
+        self.assertEqual(read_object(self.root / new)["clearcoatMap"], MOVED)
+        self.assertEqual(validate(Project.load(str(self.root)))["issues"], [])
+        for receipt in (other["receipt"], saved["receipt"]):
+            undo = Plan(Project.load(str(self.root)), undo=receipt)
+            undo.apply(undo.hash)
+        self.assertEqual(snapshot(self.root), before)
+
     def test_cli_move_and_undo_exact_bytes(self):
         args = ("asset", "move", self.root)
         plan = cli(*args, TEXTURE, MOVED)

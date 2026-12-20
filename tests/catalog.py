@@ -303,7 +303,8 @@ def all_checks(work, reports, jobs, base):
         yield Check(name, f"apps/studio/tests/{script}.py", "web", args)
     for name in STUDIO_SCENES:
         args = ("--work", work / name, "--reports", reports / name, *parallel)
-        yield Check(name, f"apps/studio/tests/{name}.py", "web", args)
+        target = "windows" if name == "materials" else "web"
+        yield Check(name, f"apps/studio/tests/{name}.py", target, args)
     yield Check(
         "studio_native",
         "apps/studio/tests/native_player.py",
@@ -345,6 +346,12 @@ def all_checks(work, reports, jobs, base):
         "apps/studio/tests/joints_editor.py",
         "windows",
         ("--work", work / "studio_joints", "--reports", reports / "studio_joints", *parallel),
+    )
+    yield Check(
+        "studio_actor",
+        "apps/studio/tests/actor_editor.py",
+        "windows",
+        ("--work", work / "studio_actor", "--reports", reports / "studio_actor", *parallel),
     )
     yield Check(
         "studio_assets",
@@ -528,6 +535,9 @@ AREAS = {
     "apps/studio/asset_import.py": "studio_assets",
     "apps/studio/fbx_": "studio_assets",
     "apps/studio/tests/test_fbx_import.py": "studio_assets",
+    "apps/studio/actor": "studio.actors cli.actor studio_actor",
+    "apps/studio/tests/actor_editor.py": "studio_actor",
+    "apps/studio/frontend/asset-actor.js": "studio.actors studio_actor",
     "apps/studio/tests/test_asset_import.py": "studio_assets",
     "apps/studio/tests/asset_": "studio_assets",
     "apps/studio/tests/test_asset_desk.py": "studio_assets",
@@ -556,6 +566,12 @@ AREAS = {
     "apps/studio/tests/hierarchy.py": "studio_native",
     "toolchain/sessions/player.py": "studio_native cli.live native_session",
     "apps/studio/frontend/material": "materials",
+    "apps/studio/frontend/surface.js": "materials",
+    "apps/studio/frontend/texture-desk.js": "materials",
+    "apps/studio/material_reader.py": "materials",
+    "apps/studio/textures.py": "materials",
+    "apps/studio/tests/test_textures.py": "materials",
+    "apps/studio/tests/finishes.py": "materials",
     "apps/studio/frontend/scene": "staging rooms collision studio_assets",
     "apps/studio/frontend/catalog.js": "atelier illumination motion studio_assets",
     "apps/studio/frontend/opening-motion.js": "motion studio_assets",
@@ -645,7 +661,7 @@ AREAS = {
     "docs/ragdoll3d.md": "core ragdoll3d cli.ragdoll",
     "toolchain/assets/ragdoll": "cli.ragdoll cli.actor ragdoll3d",
     "toolchain/assets/skin_pose.py": "cli.ragdoll cli.actor cli.lod",
-    "toolchain/assets/actor": "cli.actor ragdoll3d",
+    "toolchain/assets/actor": "cli.actor ragdoll3d studio.actors",
     "docs/actor.md": "cli.actor ragdoll3d",
     "engine/src/animation/contact_fit3d.cpp": "core animation3d",
     "engine/include/ifscape/contact_fit3d.hpp": "core animation3d",
@@ -686,6 +702,7 @@ AREAS = {
     "toolchain/assets/relocate": "cli.asset_move studio_assets",
     "toolchain/assets/relocate_fbx.py": "cli.fbx_batch",
     "toolchain/assets/fbx_batch.py": "cli.asset_move",
+    "toolchain/assets/fbx_register.py": "cli.guide",
     "toolchain/assets/dependencies.py": "cli.audit cli.asset_move studio_assets",
     "toolchain/assets/audit.py": "cli.audit studio_assets",
     "toolchain/assets/terrain": "cli.terrain terrain studio_terrain",

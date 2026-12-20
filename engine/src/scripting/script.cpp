@@ -911,12 +911,12 @@ struct Script::Impl {
                 return 0;
             }
             auto s=it==slots.end()?Material3D{}:it->second;
-            scene::patch(s,json(3));
-            for (const auto* path:{&s.albedo,&s.orm,&s.normal,&s.emissionMap}) if (!path->empty()) {
-                validPath(*path,"assets/");
-                const auto ext=assetExtension(*path);
-                check(ext==".png" || ext==".jpg" || ext==".jpeg","expected a material image");
-            }
+            const auto changes = json(3);
+            if (changes.contains("source")) {
+                scene::MaterialLibrary library([&](const std::string& file) { return c.readJson(file); });
+                library.apply(s, changes);
+            } else
+                scene::patch(s, changes);
             slots[slot]=s;
             return result(scene::snapshot(s));
         }

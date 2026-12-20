@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import argparse
+from dataclasses import dataclass
 import json
 import os
 from pathlib import Path
 import sys
 import tempfile
+from typing import Callable
 
 from toolchain.build.package import sha256
 from toolchain.paths import ROOT, TOOLS
@@ -26,6 +28,7 @@ def register(actions):
     p.add_argument("--clip", action="append", required=True, help="Forward walk/run cycle. Repeat for 2..63 speeds")
     p.add_argument("--jump", required=True, help="Airborne pose or airborne loop, without takeoff or landing")
     p.add_argument("--jab", help="Optional one-shot upper body attack")
+    p.add_argument("--jab-root", help="Upper-body layer root by unique joint name or #index. Requires --jab")
     p.add_argument(
         "--rise", action="append", default=[], help="Get-up clip. Enables hit physics. Repeat for alternatives"
     )
@@ -67,15 +70,27 @@ def asset(project, name, *, output=False):
     return path
 
 
-def publish(dest, documents, check):
-    contents = {
-        file: json.dumps(data, ensure_ascii=False, allow_nan=False, indent=2) + "\n" for file, data in documents.items()
-    }
+@dataclass(frozen=True)
+class Draft:
+    """The CLI and the Studio trial player publish exactly the bytes that were reviewed."""
 
+    report: dict
+    contents: dict[str, bytes]
+    destination: Path | None
+    check: Callable[[], None]
+
+    def publish(self):
+        if self.destination is None:
+            raise Problem("actor_path", "Choose an output directory before publishing.")
+        publish(self.destination, self.contents, self.check)
+        return {**self.report, "written": True}
+
+
+def publish(dest, contents, check):
     def create(folder):
         folder.mkdir()
         for name, value in contents.items():
-            with (folder / name).open("x", encoding="utf-8", newline="\n") as stream:
+            with (folder / name).open("xb") as stream:
                 stream.write(value)
 
     try:
@@ -93,8 +108,7 @@ def publish(dest, documents, check):
         raise Problem("exists", "Choose a new directory for the actor.", path=str(dest)) from exc
 
 
-def dispatch(args):
-    project = Project.load(args.project)
+def prepare(project: Project, args) -> Draft:
     src = asset(project, args.model)
     folder = args.out if args.out is not None else f"assets/actors/{src.stem}"
     dest = asset(project, folder, output=True) if args.out is not None else None
@@ -102,6 +116,8 @@ def dispatch(args):
         raise Problem("actor_option", "Choose 2..63 cycles, up to 16 recoveries and a clearance in (0,1].")
     if args.axis and not args.rise:
         raise Problem("actor_option", "--axis requires a recovery clip supplied with --rise.")
+    if args.jab_root is not None and not args.jab:
+        raise Problem("actor_option", "--jab-root requires an upper-body action supplied with --jab.")
     if str(TOOLS / "python") not in sys.path:
         sys.path.insert(0, str(TOOLS / "python"))
     try:
@@ -123,16 +139,24 @@ def dispatch(args):
             raise Problem("changed", "Character model changed during fitting. Run again.")
 
     check()
-    if dest:
-        publish(dest, files, check)
-    return {
+    report = {
         "schema": "ifscape.actor/1",
         "project": project.id,
         "source": args.model,
         "sourceSha256": digest,
-        "written": bool(dest),
+        "written": False,
         "entry": f"{folder}/actor.prefab.json",
         "files": [f"{folder}/{key}" for key in files],
         "prefab": files["actor.prefab.json"],
         **evidence,
     }
+    contents = {
+        file: (json.dumps(data, ensure_ascii=False, allow_nan=False, indent=2) + "\n").encode("utf-8")
+        for file, data in files.items()
+    }
+    return Draft(report, contents, dest, check)
+
+
+def dispatch(args):
+    draft = prepare(Project.load(args.project), args)
+    return draft.publish() if args.out is not None else draft.report

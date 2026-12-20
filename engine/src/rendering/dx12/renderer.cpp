@@ -113,10 +113,12 @@ class Renderer final : public FrameRenderer {
         const bool three = needsStage(c) || std::any_of(c.particles.begin(), c.particles.end(),
                                                         [](const Particle& p) { return p.in3D; });
         calls_ = three ? stage().render(c, viewport, w, h, color, continuous) : 0;
+        if (stage_ && (!three || !stage_->activeRays()))
+            stage_->collect();
         calls_ += overlay_.draw(c, color);
         d_.barrier(target_->image.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
         d_.mark("canvas");
-        if (continuous && images_.pump())
+        if (continuous && images_.pump(three ? stage_->activeRays() : nullptr))
             d_.mark("streamUpload");
         frame.finish(finish);
         drewStage_ = three;
@@ -124,6 +126,10 @@ class Renderer final : public FrameRenderer {
         d_.latest = target_.get();
     }
 #ifdef IFSCAPE_DEV
+    void surfaceCapture(const Context& c, SurfacePoints pixels, const std::function<void()>& submit,
+                        const SurfaceSink& sink) override {
+        stage().analyze(c, pixels, submit, sink);
+    }
     Pick pick(const Context& c, Vec2 point, int w, int h, std::optional<Rect> area) override {
         return resolvePick(c, point, w, h, area, [&](Viewport viewport) {
             CommandBatch batch(d_);

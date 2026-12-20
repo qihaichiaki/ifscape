@@ -8,7 +8,7 @@ from __future__ import annotations
 import json
 from math import hypot, isqrt
 
-from toolchain.assets.materials import problems
+from toolchain.assets.materials import EXTENSIONS, problems
 from toolchain.assets.models import local_model_path
 from toolchain.projects.validate import vector
 from .transforms import UNITS, matrix, mul
@@ -79,6 +79,29 @@ def model_box(doc):
     return [lo, hi] if vector(lo, 3) and vector(hi, 3) else None
 
 
+def material_layers(item):
+    """Keep KHR factor defaults in one place for the catalog and the picked surface."""
+    ext = item.get("extensions", {})
+    paint = ext.get("KHR_materials_clearcoat", {})
+    satin = ext.get("KHR_materials_anisotropy", {})
+    ior = ext.get("KHR_materials_ior", {})
+    values = {
+        "clearcoat": paint.get("clearcoatFactor", 0),
+        "clearcoatRoughness": paint.get("clearcoatRoughnessFactor", 0),
+        "clearcoatNormalScale": paint.get("clearcoatNormalTexture", {}).get("scale", 1),
+        "anisotropy": satin.get("anisotropyStrength", 0),
+        "anisotropyRotation": satin.get("anisotropyRotation", 0),
+        "ior": ior.get("ior", 1.5),
+    }
+    refs = {
+        "clearcoatMap": (paint.get("clearcoatTexture"), "r"),
+        "clearcoatRoughnessMap": (paint.get("clearcoatRoughnessTexture"), "g"),
+        "clearcoatNormal": (paint.get("clearcoatNormalTexture"), "rgb"),
+        "anisotropyMap": (satin.get("anisotropyTexture"), "rgb"),
+    }
+    return values, refs
+
+
 def model_info(file, *, root=None):
     result = {"box": None, "materials": []}
     try:
@@ -135,6 +158,14 @@ def model_info(file, *, root=None):
                 )
                 if key in source
             ]
+            if "occlusionTexture" in item:
+                maps.append("occlusion")
+            additional = {}
+            if any(key in item.get("extensions", {}) for key in EXTENSIONS):
+                additional, refs = material_layers(item)
+                maps.extend(key for key, (view, _) in refs.items() if view is not None)
+            if "KHR_materials_unlit" in item.get("extensions", {}):
+                additional["unlit"] = True
             extras = item.get("extras")
             settings = extras.get("ifscape") if isinstance(extras, dict) else None
             result["materials"].append(
@@ -146,6 +177,7 @@ def model_info(file, *, root=None):
                     "roughness": pbr.get("roughnessFactor", 1),
                     "normalScale": item.get("normalTexture", {}).get("scale", 1),
                     "occlusion": item.get("occlusionTexture", {}).get("strength", 1),
+                    **additional,
                     **({"ifscape": settings} if settings and not any(problems(settings, embedded=True)) else {}),
                 }
             )

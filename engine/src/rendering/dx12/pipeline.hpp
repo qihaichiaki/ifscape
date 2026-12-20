@@ -16,7 +16,8 @@ struct Pass {
     DXGI_FORMAT second = DXGI_FORMAT_UNKNOWN;
     bool maxSecond = false;
     unsigned samples = 1;
-    Pipeline build(Device&) const;
+    Pipeline build(Device&, std::span<const DXGI_FORMAT> targets = {}) const;
+    Pipeline compile(ID3D12Device*, ID3D12RootSignature*, std::span<const DXGI_FORMAT> targets = {}) const;
 };
 Pipeline compute(Device&, D3D12_SHADER_BYTECODE shader);
 } // namespace ifscape::render::dx12

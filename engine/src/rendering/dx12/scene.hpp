@@ -7,12 +7,14 @@
 
 namespace ifscape::render::dx12 {
 using float4x4 = Mat4;
+using float3 = Vec3;
 using float4 = Vec4;
 using uint4 = glm::uvec4;
 using uint = uint32_t;
 #include "shaders/scene.hlsli"
 static_assert(sizeof(DrawData) == 27 * 16 && sizeof(SceneData) == 51 * 16 && sizeof(MotionData) == 7 * 16);
 static_assert(sizeof(MeshVertex) == 96);
+static_assert(sizeof(FinishData) == 3 * 16);
 static_assert(sizeof(PlacementJob) == 8 && sizeof(SceneLight) == 96 && sizeof(ProbeData) == 16 * 16);
 
 struct RawBuffer {
@@ -24,6 +26,9 @@ struct RawBuffer {
     void finish(Device&);
 };
 struct Section : MeshPart {
+#ifdef IFSCAPE_DEV
+    std::array<std::string, 9> sources;
+#endif
     SurfaceMaps<Image> material;
     uint4 geometry, indexView;
     uint vertexCount{};
@@ -50,6 +55,8 @@ struct Instances {
 struct SurfaceInfo {
     std::string_view file, material, node;
     uint nodeIndex{};
+    const Section* part{};
+    Json maps(const Mesh*) const;
 };
 #endif
 struct Scene {
@@ -67,6 +74,8 @@ struct Scene {
     }
     SceneData state{};
     std::vector<DrawData> draws;
+    std::vector<FinishData> finishes;
+    bool layeredOpaque{}, layeredAlpha{};
     std::vector<uint64_t> owners;
 #ifdef IFSCAPE_DEV
     // Same order as draws, including the sorted transparent tail.

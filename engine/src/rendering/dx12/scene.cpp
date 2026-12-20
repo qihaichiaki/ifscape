@@ -47,6 +47,24 @@ void Scene::material(DrawData& out, const Mesh& mesh, const SurfaceMaps<Image>& 
     out.properties = {mat.cutoff, slot.pin ? -slot.sway : slot.sway, slot.transmission, slot.mirror};
     out.groundScale = mat.groundScale;
     out.groundExtent = mat.groundExtent;
+    const auto coat = property(slot.clearcoat, -1, mat.clearcoat);
+    const auto brush = property(slot.anisotropy, -1, mat.anisotropy);
+    const auto ior = property(slot.ior, -1, mat.ior);
+    out.finish = 0;
+    if (!(out.flags.y & Unlit) && (coat > 0 || brush > 0 || ior != 1.5f)) {
+        const auto spec = (ior - 1.f) / (ior + 1.f);
+        const auto angle = double(slot.anisotropyRotation) + double(mat.anisotropyRotation);
+        auto& f = finishes.emplace_back();
+        f.coat = {
+            coat, property(slot.clearcoatRoughness, -1, mat.clearcoatRoughness),
+            property(slot.clearcoatNormalScale, -1, slot.clearcoatNormal.empty() ? mat.clearcoatNormalScale : 1.f),
+            spec * spec};
+        f.brush = {brush, float(std::cos(angle)), float(std::sin(angle)), ior};
+        f.maps = {map(slot.clearcoatMap, mat.coatWeight), map(slot.clearcoatRoughnessMap, mat.coatRoughness),
+                  map(slot.clearcoatNormal, mat.coatNormal), map(slot.anisotropyMap, mat.brush)};
+        out.finish = uint(finishes.size());
+        (out.flags.y & Transparent ? layeredAlpha : layeredOpaque) = true;
+    }
 }
 uint Scene::palette(const std::vector<Mat4>& entries) {
     auto [it, inserted] = palettes_.try_emplace(&entries, uint(bones.size()));
@@ -84,6 +102,30 @@ Box Scene::shape(DrawData& out, const MorphGeometry& data, const Pose& pose) {
     }
     return result;
 }
+#ifdef IFSCAPE_DEV
+Json SurfaceInfo::maps(const Mesh* mesh) const {
+    Json result = Json::object();
+    const auto& slot = mesh ? overrideFor(part->material, *mesh) : part->material.surface;
+    if (!slot.sourceFile.empty())
+        result["source"] = slot.sourceFile;
+    const auto use = [&](size_t index, const char* key, const std::string& alternate) {
+        const auto& source = alternate.empty() ? part->sources[index] : alternate;
+        if (!source.empty())
+            result[key] = source;
+    };
+    use(0, "albedo", slot.albedo.empty() && mesh ? mesh->texture : slot.albedo);
+    use(1, "metalRough", slot.orm);
+    use(2, "normal", slot.normal);
+    const bool ground = part->material.groundScale.x > 0;
+    use(3, ground ? "layerWeights" : "occlusion", ground ? std::string{} : slot.orm);
+    use(4, "emission", slot.emissionMap);
+    use(5, "clearcoat", slot.clearcoatMap);
+    use(6, "clearcoatRoughness", slot.clearcoatRoughnessMap);
+    use(7, "clearcoatNormal", slot.clearcoatNormal);
+    use(8, "anisotropy", slot.anisotropyMap);
+    return result;
+}
+#endif
 void Scene::add(const Mesh& mesh, const Mat4& matrix, bool distant, float weight, float terrainWeight) {
     const auto& file = distant ? mesh.lodModel : mesh.model;
     const auto& src = model(file);
@@ -118,7 +160,7 @@ void Scene::add(const Mesh& mesh, const Mat4& matrix, bool distant, float weight
         item.flags.z = skin ? palette(*skin) : NoOffset;
         item.flags.w = stream ? stream->buffer.view.id() : 0;
         const Box box = skin ? section.posedBox(*skin, &shift) : section.box.expandedBy(shift);
-        item.center = Vec4(box.center, 1);
+        item.center = box.center;
         const float gust = std::abs(item.properties.y) * (glm::length(Vec2(state.fogWind.z, state.fogWind.w)) * 1.4f);
         item.halfBox = Vec4(box.half, gust);
         item.range = uint4(stream ? stream->count : 1, slots, section.vertexCount, 0);
@@ -139,10 +181,10 @@ void Scene::add(const Mesh& mesh, const Mat4& matrix, bool distant, float weight
         }
         triangles_ += uint64_t(section.count / 3) * item.range.x;
 #ifdef IFSCAPE_DEV
-        const SurfaceInfo surface{src.file, section.material.name, section.nodeSelector, uint(section.node)};
+        const SurfaceInfo surface{src.file, section.material.name, section.nodeSelector, uint(section.node), &section};
 #endif
         if (alpha) {
-            const auto distance = glm::length(Vec3(state.eyeTime) - Vec3(item.object * item.center));
+            const auto distance = glm::length(Vec3(state.eyeTime) - Vec3(item.object * Vec4(item.center, 1)));
             alpha_.push_back({item, distance, owner_});
 #ifdef IFSCAPE_DEV
             alpha_.back().surface = surface;
@@ -299,6 +341,8 @@ void Scene::environment(const Context& c, Viewport viewport) {
 void Scene::gather(const Context& c, Viewport viewport) {
     time_ = c.worldTime;
     draws.clear();
+    finishes.clear();
+    layeredAlpha = layeredOpaque = false;
     owners.clear();
 #ifdef IFSCAPE_DEV
     surfaces.clear();
@@ -379,9 +423,15 @@ void Scene::gather(const Context& c, Viewport viewport) {
 #endif
     }
     state.counts = {uint(draws.size()), uint(jobs.size()), uint(lights.size()), opaque};
+    // Graphics, ray hits and transport all see one table. Ordinary meshes
+    // keep the same indirect draw stride and upload no extra records.
+    const auto layers = d_.put(finishes);
+    d_.cmd->SetGraphicsRootShaderResourceView(14, layers);
+    d_.cmd->SetComputeRootShaderResourceView(14, layers);
 }
 Json Scene::stats() const {
     Json result = {{"modelCount", models_.size()},
+                   {"layeredDraws", finishes.size()},
                    {"placementStreams", placements_.size()},
                    {"geometryBytes", geometryBytes_},
                    {"geometryPages", references_.size()},

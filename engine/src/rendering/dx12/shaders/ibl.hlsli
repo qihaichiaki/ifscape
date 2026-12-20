@@ -16,7 +16,7 @@ float3 environmentSky(float3 ray, float3 base) {
     if (p.mapInfo.y == 0) return base;
     return lerp(base, sampleProbe(p, mul((float3x3)p.local, ray), 0), p.mapInfo.y);
 }
-float3 probeLight(float3 world, float3 n, float3 v, float3 f0, float3 diffuse, float rough, float3 fallback, float4 field,
+float3 probeLight(float3 world, float3 n, float3 v, float3 r, float3 f0, float3 diffuse, float rough, float3 fallback, float4 field,
                   inout float3 specular, inout float3 gain) {
     if (!frame.probes.y) return fallback;
     Texture2D<float2> dfg = ResourceDescriptorHeap[frame.probes.z];
@@ -26,7 +26,6 @@ float3 probeLight(float3 world, float3 n, float3 v, float3 f0, float3 diffuse, f
     float3 average = f0 + (1.0 - f0) / 21.0;
     float3 multiple = lost * spec * average / max(.001, 1.0 - lost * average);
     float3 matte = diffuse * max(0, 1 - spec - multiple) + multiple;
-    float3 r = reflect(-v, n);
     float3 total = 0, glossy = 0;
     float weight = 0, priority = 0;
     uint matched = 0;

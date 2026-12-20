@@ -55,4 +55,60 @@ void prefabTests() {
     bad = scene;
     bad["prefabs"]["tower"]["children"]["lamp"]["body3d"] = {{"type", "static"}};
     rejects([&] { World::fromJson(bad, [&](auto&) { return lamp; }); }, "no child physics");
+    const auto shared = Json::parse(R"({
+        "name":"shop",
+        "prefabs":{"stand":{"children":{"disc":{"mesh":{"model":"@sphere","materials":{
+            "*":{"source":"assets/brass.material.json","roughness":0.32}
+        }}}}}},
+        "entities":[
+            {"id":"one","prefab":"stand"},
+            {"id":"two","prefab":"stand","children":{"disc":{"mesh":{"materials":{
+                "*":{"source":"assets/red.material.json","roughness":null}
+            }}}}},
+            {"id":"three","mesh":{"model":"@cube","materials":{
+                "*":{"source":"assets/brass.material.json","anisotropy":0.75}
+            }}}
+        ]})");
+    reads = 0;
+    auto shop = World::fromJson(shared, [&](const std::string& name) -> Json {
+        ++reads;
+        if (name == "assets/brass.material.json")
+            return {{"metallic", 1}, {"roughness", .62}, {"albedo", "assets/grain.png"}};
+        return {{"clearcoat", .95}, {"roughness", .5}, {"ior", 1.4}};
+    });
+    auto surface = [&](const std::string& id) -> Material3D& { return shop.get(id).mesh->materials.at("*"); };
+    check(reads == 2 && surface("one/disc").roughness == .32f && surface("three").roughness == .62f &&
+              surface("three").anisotropy == .75f && surface("one/disc").metallic == 1,
+          "resolve material sources once per document");
+    check(surface("two/disc").metallic == -1 && surface("two/disc").albedo.empty() &&
+              surface("two/disc").roughness == .5f && surface("two/disc").clearcoat == .95f,
+          "replacement source and removed local override see only the new material");
+    surface("one/disc").metallic = 0;
+    shop.create("copy", "stand");
+    check(surface("copy/disc").metallic == 1 && surface("three").metallic == 1 && reads == 2,
+          "immutable source, independent instances, spawning after unmount");
+    const auto saved = shop.toJson();
+    ifscape::scene::MaterialLibrary paint([](auto&) -> Json { return {{"emission", {3, 2, 1}}, {"anisotropy", .4}}; });
+    auto& active = surface("three");
+    const auto original = active;
+    rejects(
+        [&] {
+            paint.apply(active, {{"source", "assets/red.material.json"}, {"clearcoatNormal", "assets/../bad.png"}});
+        },
+        "invalid local texture aborts a source change");
+    check(active == original, "failed source change leaves all appearance and provenance intact");
+    paint.apply(active, {{"source", "assets/red.material.json"}, {"roughness", .32}});
+    check(active.albedo.empty() && active.emission == Vec3(3, 2, 1) && active.roughness == .32f &&
+              active.sourceFile == "assets/red.material.json",
+          "runtime material replacement discards earlier slot fields");
+    check(World::fromJson(saved).toJson() == saved, "compiled material sources round trip with no loader");
+    rejects([&] { World::fromJson(shared); }, "reject unresolved material source");
+    rejects([&] { World::fromJson(shared, [](auto&) -> Json { return {{"source", "assets/red.material.json"}}; }); },
+            "no implicit links between material files");
+    rejects([&] { World::fromJson(shared, [](auto&) -> Json { return {{"roughness", 12}}; }); },
+            "validate base even when the instance would hide it");
+    auto outside = shared;
+    outside["entities"][2]["mesh"]["materials"]["*"]["source"] = "assets/../outside.material.json";
+    rejects([&] { World::fromJson(outside, [](auto&) { return Json::object(); }); },
+            "reject noncanonical material paths");
 }

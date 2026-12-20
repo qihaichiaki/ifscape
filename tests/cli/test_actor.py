@@ -68,6 +68,8 @@ class Actor(unittest.TestCase):
         cfg = prefab["properties"]["locomotion"]
         self.assertEqual(cfg["schema"], "ifscape.locomotion/1")
         self.assertEqual(cfg["jab"]["clip"], "Punch_Jab")
+        self.assertEqual(cfg["jab"]["root"], "spine_01")
+        self.assertEqual(cfg["impact"], "spine_02")
         self.assertAlmostEqual(cfg["landing"][0], 0.17, delta=0.01)
         self.assertEqual(cfg["landing"][1], 0.5)
         self.assertEqual([side["ankle"] for side in cfg["feet"]], ["foot_l", "foot_r"])
@@ -126,6 +128,44 @@ class Actor(unittest.TestCase):
         self.failed("model_node", "--hide", "NoSuchJoint")
         self.failed("ragdoll_skin", "--hide", "Mannequin")
         self.failed("actor_node", "--hide", "*")
+        self.failed("actor_option", "--jab-root", "spine_01")
+        for invalid in ("pelvis", "thigh_l", "Head"):
+            self.failed("actor_jab_root", "--jab", "Punch_Jab", "--jab-root", invalid)
+
+    def test_arm_layer_uses_a_separate_deforming_torso_node(self):
+        def root(*flags, **kwargs):
+            report = self.prepare("--jab", "Punch_Jab", *flags, **kwargs)
+            return report["prefab"]["properties"]["locomotion"]["jab"]["root"]
+
+        self.assertEqual(root("--jab-root", "spine_03"), "spine_03")
+        name = "assets/models/重名.glb"
+        with library(MODEL) as rig:
+            first = rig.node("spine_01")
+            other = rig.node("spine_03")
+
+        def duplicate(doc):
+            doc["nodes"][other]["name"] = "spine_01"
+
+        variant(MODEL, self.project / name, duplicate)
+        self.assertEqual(root(model=name), f"#{first}")
+        self.assertEqual(root("--jab-root", f"#{other}", model=name), f"#{other}")
+        self.failed("ragdoll_joint", "--jab", "Punch_Jab", "--jab-root", "spine_01", model=name)
+
+        def helper(doc):
+            doc["nodes"][first]["name"] = "spine_twist"
+
+        variant(MODEL, self.project / name, helper)
+        self.assertEqual(root(model=name), "spine_02")
+
+    def test_resampled_stride_noise_does_not_mask_real_speed_limits(self):
+        path = self.project / "game.json"
+        project = read(path)
+        speed = self.prepare(flags=FULL)["gait"]["clips"][-1]["speed"]
+        for difference, expected in ((0.000006, False), (0.01, True)):
+            project["config"]["motion"]["speed"] = speed - difference
+            write_json(path, project)
+            issues = self.prepare(flags=FULL)["warnings"]
+            self.assertEqual(any("speed cap" in row["message"] for row in issues), expected)
 
     def test_edited_during_analysis(self):
         with patch("toolchain.assets.actor.sha256", side_effect=["initial", "replacement"]):

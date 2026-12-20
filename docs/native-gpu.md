@@ -48,6 +48,8 @@ python ifscape.py run $p --renderer d3d12
 
 [分区](partition.md)卸载模型时，只回收该模型的底层加速结构。相邻空闲区间合并后可供下一批几何复用，空页在 GPU 完成后释放。用 `totalBuilds`、`released` 对照累计创建与回收数，用 `staticBytes`、`staticCapacity` 对照使用量与占用页总容量。可运行 `python -B tests/regression/model_stream.py --work <临时工程目录> --reports <报告目录>` 观察穿越两个分区时常驻背景的复用与回程画面。
 
+预取模型时，后台按当前采样数、时序和光线设置创建普通及[扩展材质](materials.md)所需的管线。每次只准备一条，发现混合材质后才准备透明管线。设计参考 [NVIDIA 的管线编译实践](https://developer.nvidia.com/blog/advanced-api-performance-pipeline-state-objects/)。`resources.gpu.stage.materialPipelines` 中 `prepared/used` 记录累计准备和首次采用数量，`waits/waitMs` 统计使用时仍未完成的等待，`built/buildMs` 包括首次开场在内的同步创建。瞬移、临时改变画质和第一次打开新特效仍可能等待驱动。
+
 ## 动态漫反射
 
 [在房间里布置光场](lighting.md#让反弹光跟着灯和门移动)后，D3D12 从世界空间发射射线，读取真实材质和灯光，更新距离矩、九项球谐光照和前一轮的反弹贡献。单独烘焙时用更多方向和固定的归约次序。连续帧采用分层的八面体方向采样，按颜色通道估计变化速度。光照剧变时减弱时序平均，连续同向变化时加快响应。反馈采样采用更严格的遮挡判断，减少串色在相邻区域内逐轮扩散。

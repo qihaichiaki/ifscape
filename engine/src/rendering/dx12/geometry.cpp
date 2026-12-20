@@ -64,6 +64,15 @@ Model::Model(Assets& assets, Images& images, const std::string& path) {
                     dst.normal = images.map(material.normal);
                     dst.occlusion = images.map(material.occlusion);
                     dst.glow = images.map(material.glow);
+                    dst.coatWeight = images.map(material.coatWeight);
+                    dst.coatRoughness = images.map(material.coatRoughness);
+                    dst.coatNormal = images.map(material.coatNormal);
+                    dst.brush = images.map(material.brush);
+#ifdef IFSCAPE_DEV
+                    part.sources = {material.base.key,          material.metalRough.key, material.normal.key,
+                                    material.occlusion.key,     material.glow.key,       material.coatWeight.key,
+                                    material.coatRoughness.key, material.coatNormal.key, material.brush.key};
+#endif
                 });
     payload.seal();
     page = images.upload(payload);
@@ -158,7 +167,7 @@ void Scene::prepare(const World& world) {
         if (!m.texture.empty())
             images_.get(m.texture, true);
         for (auto& [name, s] : m.materials)
-            for (const auto* path : {&s.albedo, &s.normal, &s.orm, &s.emissionMap})
+            for (const auto* path : s.textures())
                 if (!path->empty())
                     images_.get(*path, true);
     }
