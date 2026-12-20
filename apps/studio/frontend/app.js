@@ -10,6 +10,7 @@ import {sample,timings,clearTiming} from './timing.js';
 import {resolveBindings,validateBindings,formatKey,editAction,flightHint} from './shortcuts.js';
 import {readOverhead} from './overhead-data.js';
 import {aimLight} from './light-aim.js';
+import {sampleField} from './live-field.js';
 import {showShortcutPanel} from './shortcut-panel.js';
 import {showLighting} from './lighting.js';
 import {readMotion} from './motion-replay.js';
@@ -279,6 +280,7 @@ class Workbench{
     if(op==='moveInView')return this.player.observer.moveInView(args);
     if(op==='overhead')return readOverhead(this.player.observer,args);
     if(op==='aimLight')return aimLight(this.player.observer,args);
+    if(op==='lighting.sample')return sampleField(this.player.observer,args);
     if(op==='input.extract')return extractInput(this,args);
     if(op==='input.sample')return readController(this,args);
     if(op==='sequence.sample')return readSequence(this,args);

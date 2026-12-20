@@ -103,7 +103,7 @@ export class Lighting extends Trial{
     if(map)this.values.environment.ibl=map;
     if(look)this.values.environment.look=look;
     if(irradiance)this.values.environment.irradiance=irradiance;
-    this.environmentTab=irradiance||(!map&&!environment.ibl&&environment.irradiance)?'field':'panorama';
+    this.environmentTab=irradiance||(!map&&!environment.ibl&&(environment.irradiance||environment.diffuseGI))?'field':'panorama';
     this.canFrame=!!(entity&&this.live.entities[this.id]);
     this.files=new Map(this.s.assets.map(a=>[a.path,a]));
     this.header='<div class="lighting-budget" hidden></div>';
@@ -116,7 +116,7 @@ export class Lighting extends Trial{
   reset(){
     this.values=structuredClone(this.original);
     this.sun=this.startSun;
-    if(this.field)this.field.saved=null;
+    if(this.field){this.field.saved=null;this.field.live.last=null;}
     this.rig?.reset();
     this.optics.reset();
   }
@@ -202,7 +202,7 @@ export class Lighting extends Trial{
     this.tab=tab;
     const [,,section,entries]=this.tabs.find(([id])=>id===tab);
     const lampPanel=this.writeCamera&&['sun','light'].includes(tab);
-    const budget=lampPanel&&this.live.resources?.gpu?.stage?.pointShadowSupported!==undefined;
+    const budget=lampPanel&&Number.isInteger(this.live.resources?.gpu?.stage?.pointShadowLimit);
     const rows=budget?[...entries,'点光阴影 · 场景共用',['pointShadowLimit','上限 / 盏',0,8,1]]:
       this.field?.active?fieldRows:this.reflections.active?this.reflections.rows:entries;
     this.section=section;
@@ -245,7 +245,7 @@ export class Lighting extends Trial{
     }
     if(tab==='ibl'){
       const tabs=[['panorama',this.mirror.viaRays?'全景照明':'全景与镜面'],['reflections','动态反射']];
-      if(this.field)tabs.push(['field','烘焙间接光']);
+      if(this.field)tabs.push(['field','间接光场']);
       html+=`<div class="field-tabs" role="group" aria-label="环境照明">${tabs.map(([id,label])=>
         `<button data-environment="${id}" aria-pressed="${id===this.environmentTab}">${label}</button>`).join('')}</div>`;
     }
@@ -277,9 +277,7 @@ export class Lighting extends Trial{
     }).join('');
     const file=$('[data-key="cookie"],[data-key="map"],[data-key="ibl"]',this.panel);
     if(file)file.insertAdjacentHTML('afterend','<div class="lighting-map"></div>');
-    if(budget)this.panel.insertAdjacentHTML('beforeend','<p id="pointShadowInfo" class="hint" role="status"></p>');
-    else if(lampPanel&&this.mirror.viaRays)this.panel.insertAdjacentHTML('beforeend',
-      '<p class="hint">DXR 按实际距离追踪灯光阴影。投影成本随覆盖的像素和灯数增加。</p>');
+    if(lampPanel)this.panel.insertAdjacentHTML('beforeend','<p id="pointShadowInfo" class="hint" role="status"></p>');
     if(tab==='probe')this.panel.insertAdjacentHTML('beforeend','<p class="hint" id="probeExtent"></p>');
     this.grade?.mount();
     this.field?.mount();
@@ -329,7 +327,7 @@ export class Lighting extends Trial{
     }
     const spot=$('#spotPreset',this.panel);
     this.grade?.refresh();
-    this.field?.refresh();
+    this.field?.refresh(active);
     this.reflections.refresh();
     this.rig?.refresh();
     if(spot){
@@ -420,11 +418,14 @@ export class Lighting extends Trial{
       const {pointShadowSupported:supported,pointShadows:points,pointShadowLimit:limit,
         pointShadowOverflow:dropped,pointShadowSize:edge}=stats;
       const pointPanel=$('#pointShadowInfo',this.panel);
-      const usage=supported===undefined?'':supported?`点光阴影 ${points}/${limit}`:'点光阴影不可用';
+      const dxr=stats.shadowMethod==='dxr';
+      const usage=dxr?`DXR 投影 ${stats.shadowLights} 盏 · 点光 ${points}`:
+        supported===undefined?'':supported?`点光阴影 ${points}/${limit}`:'点光阴影不可用';
       const issue=dropped?(supported?`点光阴影超限 ${dropped} 盏`:`播放器省略 ${dropped} 盏点光阴影`):'';
       if(pointPanel){
         pointPanel.classList.toggle('error',!!dropped);
-        pointPanel.textContent=supported===undefined?'当前播放器未报告点光阴影状态。':
+        pointPanel.textContent=dxr?`本帧 ${usage} 盏。逐光源追踪，投影成本随覆盖像素和灯数增加。光源半径为 0 时沿用环境柔度。`:
+          supported===undefined?'当前播放器未报告点光阴影状态。':
           supported?`本帧${usage}，每盏 6 面 × ${edge}²。${dropped?'可提高场景上限或关键灯优先级。':'不受太阳阴影开关影响。'}`:
           '当前播放器保留点光，省略点光阴影。可继续编辑并保存供支持的播放器使用。';
       }
@@ -442,7 +443,7 @@ export class Lighting extends Trial{
         compute&&c.droppedLightLinks&&'舍弃分区引用 '+c.droppedLightLinks,
         !compute&&lightOverflow&&'灯光超限 '+lightOverflow,projectorOverflow&&'聚光投影舍弃 '+projectorOverflow,issue,
         volumeOverflow&&'散射舍弃 '+volumeOverflow,indirectOverflow&&'胶囊超限 '+indirectOverflow].filter(Boolean);
-      this.budget.textContent=overflow?alert.join(' · '):[text,points?usage:grid].filter(Boolean).join('　');
+      this.budget.textContent=overflow?alert.join(' · '):[text,points||dxr?usage:grid].filter(Boolean).join('　');
       this.budget.hidden=!this.budget.textContent;
       this.budget.title=[text,usage,grid,c?.activeLimit&&`候选灯 ${stats.gridLights}/${c.activeLimit}，胶囊 ${stats.indirectShadows}/${c.contactLimit}`,
         Number.isFinite(stats.lightUploadBytes)&&`本帧光照数据上传 ${stats.lightUploadBytes} 字节`,

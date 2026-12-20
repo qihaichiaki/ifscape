@@ -1,7 +1,9 @@
-"""Inspect a real two-bounce volume, compare pixels, then write one sparse edit."""
+"""Compare a pair of rooms with baked, live and baseline lighting in the Windows player."""
 
 import argparse
 from pathlib import Path
+
+import numpy as np
 
 from browser import browser, page_for, require, server, shot, write_json
 from editing import command, inspect, press, save
@@ -43,10 +45,11 @@ def add_points(game, work):
     write_json(game.path / POINTS, doc)
 
 
-def fixture(work, reports, jobs):
+def fixture(work, reports, jobs, renderer):
     game = rooms(work / "rooms")
-    write_json(game.path / "game.json", {**game.game, "player": {"windowsRenderer": "gl43"}})
-    game = Project.load(str(game.path))
+    if renderer != "auto":
+        write_json(game.path / "game.json", {**game.game, "player": {"windowsRenderer": renderer}})
+        game = Project.load(str(game.path))
     (game.path / "assets/scripts/main.lua").write_text("return {update=function() end}", encoding="utf-8")
     directory = work / ("windows-" + game.copy_id)
     binary = build(game, "windows", directory, clean=False, no_build=False, quiet=True, jobs=jobs, dev=True)
@@ -162,28 +165,108 @@ def exercise(page, run, game, reports):
     require((game.path / FIELD).read_bytes() == raw, "Modified baked source")
 
 
-def fallback(page, run, game, reports):
-    live = run.op("lighting")["runtime"]["irradiance"]
-    require(not live["supported"] and live["requested"] and not live["enabled"], live)
+def dynamic(page, run, game, reports, *, rays):
+    """Preview the authored volume with the same geometry in Studio and the agent."""
+    start = inspect(run)
+    raw = (game.path / game.game["scene"]).read_bytes()
+    source = (game.path / FIELD).read_bytes()
+    grid = dict(at=[-2.8, 0.5, -2.4], grid=[8, 3, 7], spacing=[0.8, 0.9, 0.8], response=0.18)
+    change = dict(path="/environment/diffuseGI", value=grid)
+
+    def sample(**env):
+        reply = run.op("lighting.sample", dict(environment=env, image=True, ticks=start["ticks"]))["result"]
+        require(reply["scene"] == start["editorScene"], reply["scene"])
+        return reply, studio_reflections.pixels(reply["png"])
+
+    for args, expected in (
+        (dict(ticks=start["ticks"] + 1), "wrong_tick"),
+        (dict(environment=dict(diffuseGI={**grid, "grid": [128, 1, 65]})), "invalid_field"),
+        (dict(environment=dict(irradiance="assets/absent.irradiance")), "invalid_field"),
+        (dict(environment=dict(exposure=2)), "invalid_field"),
+    ):
+        error = run.op("lighting.sample", args, code=1)["error"]
+        require(error["code"] == expected, error)
+    trial, image = sample(diffuseGI=grid)
+    require(trial["changes"] == [change], trial["changes"])
+    light = trial["lighting"]
+    field = light["irradiance"]
+    require(field["enabled"] and field["samples"] == 168, field)
+    require(bool(field.get("live")) == rays, field)
+    if rays:
+        require(light["shadowMethod"] == "dxr" and light["shadowLights"] == 0, light)
+        require(field["history"] == 1 and field["rays"] == 168 * 512, field)
+    _, baked = sample(diffuseGI=False)
+    _, original = sample(irradianceBlend=0)
+    require(np.array_equal(image, baked) != rays and not np.any(original), "Wrong indirect fallback")
+    require(inspect(run)["content"] == start["content"], "Agent trial touched the scene")
+
+    def ready():
+        page.wait_for_selector('#lightFrame[aria-busy="false"]')
+        require(not page.locator(".lighting-notice.error").count(), page.inner_text(".lighting-notice"))
+
+    def matches(selector, rgb):
+        url = page.locator(selector).evaluate("el=>el.toDataURL()")
+        require(np.array_equal(studio_reflections.pixels(url), rgb), "Frame differs from lighting.sample: " + selector)
+
     press(page, "filter:sun")
     press(page, "asset:" + FIELD)
-    page.wait_for_selector("#fieldStatus.fallback")
-    page.locator("#fieldOnly").check()
-    page.wait_for_selector('#lightFrame[aria-busy="false"]')
-    require(page.evaluate(PIXELS)["changed"] == 0, "Fallback unexpectedly changed diffuse lighting")
-    page.locator("#fieldShow").check()
-    page.wait_for_selector("#fieldMap:visible")
-    require("#83" in page.locator("#fieldSample").inner_text(), "Cannot inspect unsupported field")
-    page.locator('[data-light="irradianceIntensity"]').fill("1.3")
-    page.wait_for_selector('#lightFrame[aria-busy="false"]')
-    require(page.locator("#lightApply").is_enabled(), "Fallback must still allow editing")
-    shot(page, reports / "fallback.png")
-    page.keyboard.press("Escape")
+    page.select_option("#lightSource", "game")
+    page.check("#liveEnable")
+    ready()
+    page.check("#fieldOnly")
+    ready()
+    note = page.inner_text("#fieldStatus")
+    require(("DXR" if rays else "使用烘焙光场") in note, note)
+    matches("#lightBefore", original)
+    matches("#lightAfter", image)
+    if rays:
+        page.check("#fieldBaked input")
+        ready()
+        matches("#lightBefore", baked)
+        matches("#lightAfter", image)
+    shot(page, reports / "live.png")
+    page.click("#fieldFrame")
+    ready()
+    require("实时点 #83" in page.inner_text("#fieldSample"), page.inner_text("#fieldSample"))
+    page.locator("#fieldMap").press("ArrowRight")
+    require("#84" in page.inner_text("#fieldSample"), page.inner_text("#fieldSample"))
+    shot(page, reports / "live-volume.png")
+    page.click("#fieldFrame")
+    ready()
+    page.click("#liveCenter")
+    page.click("#liveMatch")
+    for selector, bad, restored in (
+        ('[data-live="grid"][data-axis="0"]', "129", "8"),
+        ('[data-live="spacing"][data-axis="1"]', "0", "0.9"),
+        ('[data-live="response"]', "2.1", "0.18"),
+    ):
+        page.fill(selector, bad)
+        page.wait_for_selector(".lighting-notice.error")
+        require(page.is_disabled("#lightApply"), selector)
+        page.fill(selector, restored)
+        ready()
+    matches("#lightAfter", image)
+    page.uncheck("#liveEnable")
+    ready()
+    require(page.is_disabled("#lightApply"), "Off leaves a phantom change")
+    page.check("#liveEnable")
+    ready()
+    page.click("#lightApply")
     page.wait_for_selector("#modal", state="hidden")
-    require(not inspect(run)["dirty"], "Fallback trial made a persistent edit")
+    edits = inspect(run)["changes"]
+    require([{key: row[key] for key in change} for row in edits] == [change], edits)
+    current = run.op("lighting")
+    require(current["environment"]["diffuseGI"] == grid, current["environment"])
+    live = current["runtime"]["irradiance"]
+    require(live["enabled"] and bool(live.get("live")) == rays, live)
+    write_json(reports / "live.json", dict(runtime=live, differentPixels=int(np.any(image != baked, axis=2).sum())))
+    command(page, run, "undo")
+    require(inspect(run)["content"] == start["content"], "Live grid did not undo in one step")
+    require(raw == (game.path / game.game["scene"]).read_bytes(), "Edited scene before save")
+    require(source == (game.path / FIELD).read_bytes(), "Baked source changed")
 
 
-def points(page, run, game, reports, *, supported):
+def points(page, run, game, reports, *, rays):
     def field(key):
         return page.locator(f'[data-light="{key}"]')
 
@@ -202,43 +285,51 @@ def points(page, run, game, reports, *, supported):
     ready()
     shadow = page.evaluate(PIXELS)
     note = page.locator("#pointShadowInfo")
-    if supported:
-        require("1/4" in note.inner_text() and "512" in note.inner_text(), note.inner_text())
-        require(shadow["changed"] > 1000 and shadow["energy"] < shadow["reference"], shadow)
+    require(shadow["changed"] > 1000 and shadow["energy"] < shadow["reference"], shadow)
+    if rays:
+        require("DXR 投影 1 盏" in note.inner_text() and "点光 1" in note.inner_text(), note.inner_text())
+        require(not field("pointShadowLimit").count(), "DXR does not allocate shadow cubes")
+        field("sourceRadius").fill("0.08")
+        ready()
+        adjusted = page.evaluate(PIXELS)
+        require(adjusted != shadow, adjusted)
     else:
-        require("省略" in note.inner_text() and shadow["changed"] == 0, shadow)
-    field("pointShadowLimit").fill("1.5")
-    page.wait_for_selector(".lighting-notice.error")
-    require(page.locator("#lightApply").is_disabled(), "Fractional budget accepted")
-    field("pointShadowLimit").fill("0")
-    ready()
-    zero = page.evaluate(PIXELS)
-    require(zero["changed"] == 0 and page.locator(".lighting-budget.error").is_visible(), zero)
-    page.locator('[data-light-tab="sun"]').click()
-    require(field("pointShadowLimit").input_value() == "0", "Lost global budget while changing tabs")
-    field("pointShadowLimit").fill("1")
-    ready()
-    page.locator('[data-light-tab="light"]').click()
+        require("1/4" in note.inner_text() and "512" in note.inner_text(), note.inner_text())
+        field("pointShadowLimit").fill("1.5")
+        page.wait_for_selector(".lighting-notice.error")
+        require(page.locator("#lightApply").is_disabled(), "Fractional budget accepted")
+        field("pointShadowLimit").fill("0")
+        ready()
+        zero = page.evaluate(PIXELS)
+        require(zero["changed"] == 0 and page.locator(".lighting-budget.error").is_visible(), zero)
+        page.locator('[data-light-tab="sun"]').click()
+        require(field("pointShadowLimit").input_value() == "0", "Lost global budget while changing tabs")
+        field("pointShadowLimit").fill("1")
+        ready()
+        page.locator('[data-light-tab="light"]').click()
+        adjusted = shadow
     page.locator("#spotPreset").click()
     require(field("cookie").is_enabled(), "Cookie unavailable for spot")
     page.locator("#pointPreset").click()
     ready()
-    require(page.evaluate(PIXELS) == shadow, "Restoring point shadow changed the view")
-    shot(page, reports / ("point.png" if supported else "point-fallback.png"))
+    require(page.evaluate(PIXELS) == adjusted, "Restoring point shadow changed the view")
+    shot(page, reports / "point.png")
     page.locator("#lightApply").click()
     page.wait_for_selector("#modal", state="hidden")
     current = inspect(run)
     paths = {row["path"] for row in current["changes"]}
-    require(paths == {"/entities/main/light/shadows", "/environment/pointShadowLimit"}, paths)
+    control = "/entities/main/light/sourceRadius" if rays else "/environment/pointShadowLimit"
+    require(paths == {"/entities/main/light/shadows", control}, paths)
     report = run.op("lighting")
     live = report["runtime"]
-    require(report["environment"]["pointShadowLimit"] == 1, report)
-    require(live["pointShadowSupported"] == supported and live["pointShadows"] == int(supported), live)
-    require(live["pointShadowLimit"] == int(supported) and live["pointShadowSize"] == 512 * int(supported), live)
-    require(live["pointShadowOverflow"] == int(not supported), live)
-    write_json(
-        reports / ("point.json" if supported else "point-fallback.json"), dict(on=shadow, off=zero, runtime=live)
-    )
+    require(live["pointShadows"] == 1, live)
+    if rays:
+        require(live["shadowMethod"] == "dxr" and live["shadowLights"] == 1 and "pointShadowLimit" not in live, live)
+    else:
+        require(report["environment"]["pointShadowLimit"] == 1, report)
+        require(live["pointShadowSupported"] and live["pointShadowLimit"] == 1 and live["pointShadowSize"] == 512, live)
+        require(live["pointShadowOverflow"] == 0, live)
+    write_json(reports / "point.json", dict(on=shadow, adjusted=adjusted, runtime=live))
     command(page, run, "undo")
     require(inspect(run)["content"] == initial["content"], "Expected one edit for point and scene settings")
     require((game.path / POINTS).read_bytes() == source, "Point preview changed source")
@@ -249,45 +340,34 @@ def main():
     options.add_argument("--work", type=Path, required=True)
     options.add_argument("--reports", type=Path, required=True)
     options.add_argument("--jobs", type=int, default=3)
-    options.add_argument("--dxr", action="store_true", help="Also exercise DXR material and global reflection trials.")
+    switch = options.add_mutually_exclusive_group()
+    switch.add_argument("--renderer", choices=("auto", "d3d12", "gl43"), default="auto")
+    switch.add_argument("--dxr", action="store_const", const="d3d12", dest="renderer", help="Require DXR trials.")
     args = options.parse_args()
     args.work.mkdir(parents=True)
     args.reports.mkdir(parents=True)
-    game = fixture(args.work, args.reports, args.jobs)
+    reports = args.reports
+    game = fixture(args.work, reports, args.jobs, args.renderer)
     home = args.work / "home"
     home.mkdir()
-    with browser() as web:
-        for renderer in ["gl43", "gl33", "d3d12"] if args.dxr else ["gl43", "gl33"]:
-            if renderer != "gl43":
-                config = game.path / "game.json"
-                write_json(config, {**read_object(config), "player": {"windowsRenderer": renderer}})
-                game = Project.load(str(game.path))
-            binary = build_player(game, args.work, "windows", jobs=args.jobs)
-            with server(game.path, home, use_build=True, build_dir=binary, target="windows") as run:
-                page, errors = page_for(web, run)
-                try:
-                    reports = args.reports
-                    if renderer == "d3d12":
-                        reports = reports / "dxr"
-                        reports.mkdir()
-                    else:
-                        (exercise if renderer == "gl43" else fallback)(page, run, game, reports)
-                        points(page, run, game, reports, supported=renderer == "gl43")
-                    studio_reflections.exercise(
-                        page,
-                        run,
-                        game,
-                        reports,
-                        supported=renderer != "gl33",
-                        method="dxr" if renderer == "d3d12" else "screen",
-                    )
-                except Exception:
-                    shot(page, args.reports / "failure.png")
-                    print(errors)
-                    raise
-                require(not errors, errors)
-                page.close()
-    print("Studio baked indirect lighting, point shadows, reflected pixel pairs and fallback passed")
+    binary = build_player(game, args.work, "windows", jobs=args.jobs)
+    with browser() as web, server(game.path, home, use_build=True, build_dir=binary, target="windows") as run:
+        page, errors = page_for(web, run)
+        try:
+            rays = run.op("lighting")["runtime"].get("shadowMethod") == "dxr"
+            renderer = "d3d12" if rays else "gl43"
+            require(args.renderer in ("auto", renderer), f"Requested {args.renderer}, got {renderer}")
+            exercise(page, run, game, reports)
+            dynamic(page, run, game, reports, rays=rays)
+            points(page, run, game, reports, rays=rays)
+            studio_reflections.exercise(page, run, game, reports, method="dxr" if rays else "screen")
+        except Exception:
+            shot(page, reports / "failure.png")
+            print(errors)
+            raise
+        require(not errors, errors)
+        page.close()
+    print(f"Studio baked and live indirect lighting, point shadows and reflection pairs passed on {renderer}")
 
 
 if __name__ == "__main__":
