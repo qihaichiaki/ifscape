@@ -1,4 +1,5 @@
 """Local Studio contract tests. Every write goes into a disposable copy."""
+import json
 import math
 from pathlib import Path
 import shutil
@@ -85,6 +86,32 @@ class Documents(unittest.TestCase):
         self.assertNotIn("sharedBaseline", reverted)
         self.assertEqual(reverted["originalWorld"], changed["world"])
         self.assertEqual(doc.preview()[doc.scene], original)
+
+    def test_large_scene_offsets_address_the_first_source_across_save_and_undo(self):
+        data = read_object(self.scene)
+        data["entities"].extend({"id": f"树{i}", "position": [i, 1, 0]} for i in range(300))
+        raw = json.dumps(data, ensure_ascii=False, indent=3).replace("\n", "\r\n").encode()
+        self.scene.write_bytes(raw)
+        model = Session(self.project)
+        doc = model.doc
+        self.assertIsNone(doc.row_offsets.ends)
+        doc.edit({"path": "/entities/树299/position", "value": [42, 1, 0]}, "ui")
+        first = doc.preview()[doc.scene]
+        self.assertIsNotNone(doc.row_offsets.ends)
+        self.assertEqual(first, writeback.patched(raw, data, doc.docs[doc.scene]))
+        model.save({"stamp": model.stamp, "content": doc.content}, "cli")
+        self.assertEqual(self.scene.read_bytes(), first)
+        doc.edit({"path": "/entities/树0/position", "value": [733, 1, 0]}, "ui")
+        second = doc.preview()[doc.scene]
+        self.assertEqual(second, writeback.patched(raw, data, doc.docs[doc.scene]))
+        doc.travel(True)
+        self.assertEqual(doc.preview()[doc.scene], first)
+        doc.travel(True)
+        self.assertEqual(doc.preview()[doc.scene], raw)
+        doc.travel(False)
+        doc.travel(False)
+        self.assertEqual(doc.preview()[doc.scene], second)
+        self.assertEqual(self.scene.read_bytes(), first)
 
     def test_lossless_save_and_revert_across_save(self):
         before = self.config.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
