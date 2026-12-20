@@ -144,6 +144,23 @@ def exercise(root, platform, jobs, result):
     before, after = b'ctx.state["score"] = 0;', b'ctx.state["score"] = 2;'
     require(data.count(before) == 1 and len(before) == len(after), "The 2D template changed")
     if platform == "windows":
+        # A completed compiler diagnostic is distinct from the interrupted
+        # link below. It must not replace the good ledger or bless a player,
+        # and a normal one-line repair must not trigger an engine rebuild.
+        key = read_object(ledger)["key"]
+        prior, good = signature(), sha256(ledger)
+        try:
+            source.write_bytes(data + b"\nstatic int ifscape_syntax_probe = ;\n")
+            failure = cli("build", "--jobs", jobs, reject=("syntaxFailure", "build_failed"))
+        finally:
+            source.write_bytes(data)
+        require(failure["error"].get("compilerRetry") and "C2059" in failure["error"]["log"], failure)
+        require(sha256(ledger) == good and signature() == prior, "Failed compile replaced successful artifacts")
+        replay(original, reject=("syntaxIncomplete", "incomplete_build"))
+        work = build("syntaxRetry", baseline)
+        require(work["targets"]["compiled"] == 1 and read_object(ledger)["key"] == key, work)
+        idle("afterSyntaxRetry", baseline)
+
         # Compile B but deny the linker write access to A. Restoring A including
         # its mtime must not let Ninja relink B and sign it with A's identity.
         obj = next(normal.rglob("game.cpp.obj"))

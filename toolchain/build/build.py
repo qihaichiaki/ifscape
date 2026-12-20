@@ -439,11 +439,19 @@ def ninja_outputs(directory: Path):
     return result
 
 
-def compile_targets(directory, platform, definitions, jobs, prepared, fresh, log):
+def compile_targets(directory, platform, definitions, jobs, prepared, fresh, log, checkpoint=None):
     before = ninja_outputs(directory)
     start = time.perf_counter()
-    configured = cmake(directory, platform, definitions, jobs, fresh=fresh, prepared=prepared, incremental=True,
-                       log=log)
+    try:
+        configured = cmake(
+            directory, platform, definitions, jobs, fresh=fresh, prepared=prepared, incremental=True, log=log
+        )
+    except subprocess.CalledProcessError as error:
+        if checkpoint and platform == "windows":
+            from toolchain.build.retry import remember
+
+            error.compiler_retry = remember(error, directory, *checkpoint)
+        raise
     elapsed = round((time.perf_counter() - start) * 1000, 2)
     changed = [name for name, key in ninja_outputs(directory).items() if before.get(name) != key]
     objects = sorted(k for k in changed if k.endswith((".obj", ".o", ".res")))
@@ -465,12 +473,23 @@ def engine_build(directory, platform, jobs, prepared, log, dev, release, inputs)
     key = identity.begin_compile(None, directory, engine_inputs)
     refresh = needs_reconfigure(directory) or ((directory / "CMakeCache.txt").exists()
                                                 and not (directory / "IfscapeTargets.cmake").exists())
-    result = compile_targets(directory, platform,
-                             ["-DIFSCAPE_EXPORT_ENGINE=ON", "-DIFSCAPE_PROJECT=", "-DIFSCAPE_TESTS=OFF",
-                              "-DIFSCAPE_RECOVERY=" + key,
-                              "-DIFSCAPE_RELEASE=" + ("ON" if release else "OFF"),
-                              "-DIFSCAPE_DEV=" + ("ON" if dev else "OFF")],
-                             jobs, prepared, refresh, log)
+    result = compile_targets(
+        directory,
+        platform,
+        [
+            "-DIFSCAPE_EXPORT_ENGINE=ON",
+            "-DIFSCAPE_PROJECT=",
+            "-DIFSCAPE_TESTS=OFF",
+            "-DIFSCAPE_RECOVERY=" + key,
+            "-DIFSCAPE_RELEASE=" + ("ON" if release else "OFF"),
+            "-DIFSCAPE_DEV=" + ("ON" if dev else "OFF"),
+        ],
+        jobs,
+        prepared,
+        refresh,
+        log,
+        (None, engine_inputs, key),
+    )
     write_changed(directory / ".ifscape-version", VERSION + "\n")
     identity.record_inputs(directory, engine_inputs, key, bool(result["compiled"]))
     return result
@@ -521,8 +540,16 @@ def compile_player(project, build, platform, jobs, tests, clean, log, dev, relea
             "-DIFSCAPE_ENGINE_CACHE=" + (engine.as_posix() if engine else ""),
             "-DIFSCAPE_TESTS=" + ("ON" if tests else "OFF"),
         ]
-        work["targets"] = compile_targets(build, platform, definitions, jobs, prepared,
-                                          needs_reconfigure(build), log)
+        work["targets"] = compile_targets(
+            build,
+            platform,
+            definitions,
+            jobs,
+            prepared,
+            needs_reconfigure(build),
+            log,
+            (project, receipt["inputs"], key),
+        )
     rebuilt = bool(work["targets"]["links"] or work["targets"]["compiled"] or work.get("engine", {}).get("compiled"))
     return key, rebuilt
 
@@ -580,7 +607,13 @@ def build_project(project, build, platform, *, jobs=None, tests=False, clean=Fal
             if quiet:
                 log.seek(max(0, log.seek(0, os.SEEK_END) - 16000))
                 detail = log.read().decode("utf-8", "replace")[-8000:]
-            raise Problem("build_failed", str(exc), log=detail) from exc
+            retry = {}
+            if getattr(exc, "compiler_retry", False):
+                retry = {
+                    "compilerRetry": True,
+                    "remedy": "请修复 C++ 编译错误后直接重试。保留现有构建目录可复用已完成的编译结果。",
+                }
+            raise Problem("build_failed", str(exc), log=detail, **retry) from exc
 
 
 def main():

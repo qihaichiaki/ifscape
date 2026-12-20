@@ -93,12 +93,20 @@ def begin_compile(project, directory, inputs, platform=None):
     """Keep each Ninja tree dirty until its new input ledger is committed."""
     from toolchain.build.build import check_output
     pending = directory / ".ifscape-compiling"
-    interrupted = check_output(pending) is not None
-    key = recovery_key(project, directory, inputs, platform)
+    interrupted = check_output(pending)
     # Linking can fail after replacing objects, leaving the old player and
     # receipt intact. Restoring the old sources and mtimes hides those edits.
     if interrupted:
-        return token_hex(4)
+        key = None
+        if 0 < interrupted.st_size <= 16 * 1024 * 1024 and platform in (None, "windows"):
+            from toolchain.build.retry import resume
+
+            key = resume(project, directory, inputs, pending, interrupted)
+        # Consume the checkpoint before running any tool. If this next
+        # attempt is interrupted too, the empty marker forces full recovery.
+        pending.write_bytes(b"")
+        return key if key is not None else token_hex(4)
+    key = recovery_key(project, directory, inputs, platform)
     pending.touch(exist_ok=False)
     return key
 
