@@ -85,7 +85,7 @@ class Irradiance(unittest.TestCase):
 
     def test_live_volume(self):
         good = dict(at=[0, 1, 0], grid=[32, 8, 32], spacing=[0.5, 1, 0.5])
-        for value in (good, dict(good, response=0), False):
+        for value in (good, dict(good, response=0, scroll="xz"), dict(good, scroll="xyz", period=8), False):
             write_json(self.scene, dict(name="room", entities=[], environment={"diffuseGI": value}))
             self.assertTrue(validate(self.project)["ok"])
         for value in (
@@ -96,6 +96,11 @@ class Irradiance(unittest.TestCase):
             dict(good, spacing=[1, 0, 1]),
             dict(good, response=-1),
             dict(good, response=True),
+            dict(good, scroll="xy"),
+            dict(good, period=True),
+            dict(good, period=2.5),
+            dict(good, period=0),
+            dict(good, period=9),
         ):
             write_json(self.scene, dict(name="room", entities=[], environment={"diffuseGI": value}))
             with self.subTest(value=value):

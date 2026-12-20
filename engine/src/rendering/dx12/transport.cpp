@@ -103,7 +103,8 @@ void Transport::configure(SceneData& state, const FieldGrid& grid, float bias) {
     state.fieldSize = uint4(grid.counts[0], grid.counts[1], grid.counts[2], 0);
 }
 void Transport::project(const SceneData& state, const TransportBindings& scene, const FieldBuffer& target,
-                        GpuAddress table, State from, uint phase, uint phases, float memory) {
+                        GpuAddress table, State from, uint phase, uint phases, float memory,
+                        const FieldUpdate& update) {
     auto* cmd = d_.cmd.Get();
     const bool glass = state.transmitted.w > 0;
     auto& pass = shaders_[glass];
@@ -116,6 +117,7 @@ void Transport::project(const SceneData& state, const TransportBindings& scene, 
     cmd->SetComputeRoot32BitConstant(1, phase, 1);
     cmd->SetComputeRoot32BitConstant(1, phases - 1u, 2);
     cmd->SetComputeRoot32BitConstants(1, 1, &memory, 3);
+    cmd->SetComputeRoot32BitConstants(1, sizeof(update) / sizeof(uint), &update, 4);
     cmd->SetComputeRootUnorderedAccessView(10, target.data->GetGPUVirtualAddress());
     d_.barrier(target.data.Get(), from, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     const uint count = uint(target.bytes / sizeof(FieldSample));

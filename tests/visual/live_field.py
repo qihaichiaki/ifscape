@@ -17,6 +17,15 @@ from PIL import Image
 SCRIPT = """
 return {
     update = function(c)
+        local gi=c.environment().diffuseGI
+        if gi and gi.grid[1]==12 then
+            local f=c.frame
+            local x=(f==13 or f==15) and .8 or (f==14 and -.8 or 0)
+            local y=1.4+(f==15 and .9 or 0)
+            local z=f==18 and -12 or (f==14 and -.8 or 0)
+            c.camera3D({eye={x,y,2.67},target={x,y,z}})
+            return
+        end
         if c.light3D("lamp").intensity>0 then
             if c.frame==37 then c.set("lamp",{position={2.48,1.4,0}}) end
             if c.frame==60 then c.environment({diffuseGI=false}) end
@@ -46,6 +55,11 @@ def create(root: Path):
     items.append(lamp)
     scene["name"] = "live"
     write_json(root / "scenes/live.json", scene)
+    for mode, period in (("fixed", 1), ("xz", 1), ("xyz", 4)):
+        grid = dict(at=[-4.4, 0.5, -3.2], grid=[12, 3, 9], spacing=[0.8, 0.9, 0.8], scroll=mode, period=period)
+        write_json(
+            root / f"scenes/{mode}.json", dict(scene, name=mode, environment=dict(scene["environment"], diffuseGI=grid))
+        )
     # The back wall is outside the lamp's range. Its only source of
     # radiance is light reflected from the side walls, ceiling and floor.
     lamp["light"]["intensity"] = 36
@@ -105,4 +119,47 @@ def verify_live(project, work, reports, jobs):
     require(before[0] > 130 and before[1] < 5 and after[0] < 15 and after[1] > 140, (before, after))
     require(flicker < 1.4, flicker)
     require(not np.any(moving[60]) and not stats[60]["enabled"], "direct light reached the receiver")
-    return dict(before=before, after=after, staticPeakDifference=flicker, openSpill=spill(62), closedSpill=spill(77))
+    return dict(
+        before=before,
+        after=after,
+        staticPeakDifference=flicker,
+        openSpill=spill(62),
+        closedSpill=spill(77),
+        scroll=verify_scroll(replay),
+    )
+
+
+def verify_scroll(replay):
+    # The two sides of the wall are lit by different emitters. Indexing
+    # history in window space instead of world space moves light across it.
+    frames = (1, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20)
+    fixed, _ = replay("fixed", frames)
+    walk, stats = replay("xz", frames)
+    require(stats[13]["shift"] == [1, 0, 0] and stats[13]["retained"] == 11 * 3 * 9, stats[13])
+    require(stats[14]["shift"] == [-2, 0, -1] and stats[14]["retained"] == 10 * 3 * 8, stats[14])
+    require(stats[15]["offset"] == [1, 0, 0] and stats[15]["shift"] == [2, 0, 1], stats[15])
+    for f in (18, 19):
+        require(stats[f]["history"] == 1 and not stats[f]["retained"] and stats[f]["rays"] == 324 * 512, stats[f])
+    require(not np.any(walk[18]) and walk[19][100:210, 100:280, 0].mean() > 150, "teleport left history or dark probes")
+    error = max(float(np.abs(walk[f] - fixed[f]).mean()) for f in range(12, 18))
+    require(error < 1.0, error)
+    slow, stats = replay("xyz", frames)
+    for f in (8, 9, 10, 11, 12):
+        require(stats[f]["updated"] == 81 and stats[f]["rays"] == 81 * 256, stats[f])
+    for f in (13, 14, 15, 16):
+        field = stats[f]
+        dx, dy, dz = field["offset"]
+        sx, sy, sz = field["shift"]
+        updated = sum(
+            not (0 <= x + sx < 12 and 0 <= y + sy < 3 and 0 <= z + sz < 9)
+            or (x + dx + 11 * (y + dy) + 13 * (z + dz)) % 4 == (field["history"] - 2) % 4
+            for x in range(12)
+            for y in range(3)
+            for z in range(9)
+        )
+        require(field["updated"] == updated and field["rays"] == updated * 256, field)
+    require(stats[15]["offset"] == [1, 1, 0] and stats[15]["retained"] == 10 * 2 * 8, stats[15])
+    require(not np.any(slow[18]) and slow[19][100:210, 100:280, 0].mean() > 150, "staggered teleport")
+    coarse = max(float(np.abs(slow[f] - fixed[f]).mean()) for f in (12, 13, 14))
+    require(coarse < 5.0, coarse)
+    return dict(peakDifference=error, staggeredDifference=coarse, diagonal=stats[15])

@@ -15,6 +15,16 @@ struct TransportBuffer {
 struct FieldBuffer : TransportBuffer {
     FieldBuffer(Device& d, size_t count) : TransportBuffer(d, count * sizeof(FieldSample)) {}
 };
+// Mirrors b1 words 4..15. A retained cell reads the previous buffer at cell + shift.
+struct FieldUpdate {
+    std::array<int, 3> shift{};
+    uint period = 1;
+    std::array<int, 3> offset{};
+    uint band{};
+    Vec3 anchor{};
+    uint live{};
+};
+static_assert(sizeof(FieldUpdate) == 12 * sizeof(uint));
 
 class Transport {
   public:
@@ -26,7 +36,8 @@ class Transport {
     static std::vector<Tap> quadrature(uint count, uint phase = 0);
     static void configure(SceneData&, const FieldGrid&, float bias);
     void project(const SceneData&, const TransportBindings&, const FieldBuffer&, GpuAddress table,
-                 State from = D3D12_RESOURCE_STATE_COMMON, uint phase = 0, uint phases = 1, float memory = 0);
+                 State from = D3D12_RESOURCE_STATE_COMMON, uint phase = 0, uint phases = 1, float memory = 0,
+                 const FieldUpdate& update = {});
 
   private:
     Device& d_;
