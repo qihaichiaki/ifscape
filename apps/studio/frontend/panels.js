@@ -299,6 +299,10 @@ export class Panels{
           'Ø '+num(b.size[0])+' × '+num(b.size[1]):b.size.map(num).join(' × '))+' m';
         fields.innerHTML+=`<span>${b.sensor?'触发区':'碰撞体'}</span><code class="wrap">${dims}</code>`+
           `<span>接触</span><code class="wrap">${esc(hits.slice(0,6).join(' · ')||'—')}${hits.length>6?' 等 '+hits.length+' 项':''}</code>`;
+        if(b.type&&b.type!=='static'){
+          if(b.velocity)fields.innerHTML+=`<span>速度 m/s</span><code class="wrap">${b.velocity.map(num).join(' , ')}</code>`;
+          if(b.angularVelocity)fields.innerHTML+=`<span>角速度 °/s</span><code class="wrap">${b.angularVelocity.map(num).join(' , ')}</code>`;
+        }
       }
       const sub=$('#linkedState',inspector);
       sub.textContent=JSON.stringify((s.selection?r.state?.entities?.[s.selection]:Object.fromEntries(Object.entries(r.state||{}).filter(([,v])=>typeof v!=='object').slice(0,9)))||{},null,2);

@@ -22,6 +22,9 @@ export async function showTrial(app,Type,options){
   scene.cancelPlace();scene.exitFlight();
   await scene.finishView();
   await app.queue;
+  // A CLI edit can install its inspector revision before the matching
+  // native frame is ready. Start the trial against that same frame.
+  await app.mounting;
   if($('#modal').open||app.state.dimension!=='3d')return;
   if(app.state.content!==player.content||(!Type.liveInspection&&app.state.editorScene!==player.last?.scene)){
     app.toast('请回到当前草稿的开局场景后再试调。',true);return;
