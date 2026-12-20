@@ -61,7 +61,7 @@ def booth(folder):
     scene("silkOff")
 
 
-def run(work,reports,jobs,platforms):
+def run(work, reports, jobs, platforms, renderer=None):
     project=work/"diopter"
     reports.mkdir(parents=True,exist_ok=True)
     booth(project)
@@ -72,8 +72,23 @@ def run(work,reports,jobs,platforms):
         for name in ("pinhole","near","target","far","parallel","parallelOff","silk","silkOff"):
             target=reports/f"{platform}-{name}.png"
             report=target.with_suffix(".json")
-            cli("screenshot",project,"--scene",name,"--platform",platform,"--frames",2,"-o",target,
-                "--report",report,"-j",jobs)
+            cli(
+                "screenshot",
+                project,
+                "--scene",
+                name,
+                "--platform",
+                platform,
+                "--frames",
+                2,
+                "-o",
+                target,
+                "--report",
+                report,
+                "-j",
+                jobs,
+                *(("--renderer", renderer) if renderer and platform == "windows" else ()),
+            )
             data=json.loads(report.read_text(encoding="utf-8"))
             assert not data["errors"] and data["released"]["gpuObjects"]==0
             with Image.open(target) as frame:
@@ -113,7 +128,13 @@ if __name__=="__main__":
     parser.add_argument("--work",type=Path,required=True)
     parser.add_argument("--reports",type=Path,required=True)
     parser.add_argument("--platform",choices=("windows","web","both"),default="both")
+    parser.add_argument("--renderer", choices=("auto", "gl43", "gl33", "d3d12"))
     parser.add_argument("--jobs","-j",type=int,default=5)
     args=parser.parse_args()
-    run(args.work.resolve(),args.reports.resolve(),args.jobs,
-        ("windows","web") if args.platform=="both" else (args.platform,))
+    run(
+        args.work.resolve(),
+        args.reports.resolve(),
+        args.jobs,
+        ("windows", "web") if args.platform == "both" else (args.platform,),
+        args.renderer,
+    )

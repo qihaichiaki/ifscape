@@ -1,16 +1,13 @@
 #pragma once
 #include "gl.hpp"
+#include "color_table.hpp"
 
 namespace ifscape::render {
 // Scene correction and display transform. Look volumes are immutable
 // within an asset generation. Rendering the lens never grades twice.
 class Grading {
-    struct Volume {
+    struct Volume : ColorTable {
         Image texture;
-        int side{};
-        bool linear{};
-        Vec3 low{}, high{};
-        size_t bytes() const { return size_t(side) * side * side * 8; }
     };
 
   public:

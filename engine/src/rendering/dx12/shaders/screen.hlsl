@@ -1,9 +1,7 @@
 #include "objects.hlsli"
 #include "lighting.hlsli"
 #include "fullscreen.hlsli"
-cbuffer ScreenArgs : register(b1) {
-    uint hdr;
-};
+#include "optics.hlsli"
 float hash(float3 p) {
     p = frac(p * float3(.1031, .1030, .0973));
     p += dot(p, p.yxz + 31.13);
@@ -98,17 +96,43 @@ float3 tone(float3 x) {
     float mapped = start + h * (1.0 - start) / (1.0 - start + h);
     return lerp(x * (mapped / peak), mapped, h / (h + 4.0));
 }
+float3 lookColor(float3 c) {
+    Texture3D<float4> lut = ResourceDescriptorHeap[uint(frame.lookScale.w)];
+    uint w, h, d;
+    lut.GetDimensions(w,h,d);
+    uint3 end = uint3(w,h,d) - 1;
+    float3 p = saturate((c - frame.lookLow.xyz) * frame.lookScale.xyz) * end;
+    uint3 base = min(uint3(p), end - 1);
+    float3 f = p - base;
+    uint3 a = uint3(1,0,0), b = uint3(0,1,0), z = uint3(0,0,1), t;
+    if (f.x < f.y) { f.xy=f.yx; t=a; a=b; b=t; }
+    if (f.y < f.z) { f.yz=f.zy; t=b; b=z; z=t; }
+    if (f.x < f.y) { f.xy=f.yx; t=a; a=b; b=t; }
+    float3 value = lut[base].rgb * (1-f.x) + lut[base+a].rgb * (f.x-f.y)
+                 + lut[base+a+b].rgb * (f.y-f.z) + lut[base+1].rgb * f.z;
+    return lerp(c,value,abs(frame.lookLow.w));
+}
 float4 ResolvePS(ScreenVertex i) : SV_Target {
-    Texture2D<float4> input = ResourceDescriptorHeap[hdr];
-    float3 c = input.Load(int3(i.pos.xy, 0)).rgb;
+    float2 pixel = i.uv * frame.screen.xy;
+    float3 c = radiance(uint2(pixel));
+    if (post.radius > 0) {
+        float angle = abs(circle(uint2(pixel))) * post.radius;
+        float4 foreground = reconstructLayer(post.foreground, pixel);
+        float4 background = reconstructLayer(post.background, pixel);
+        float covered = smoothstep(.01,.12,background.a)*smoothstep(.56,2.68,angle);
+        c = lerp(c, background.rgb/max(.001,background.a),covered);
+        c = c * (1 - foreground.a) + foreground.rgb;
+    }
     float2 pos = i.uv * 2.0 - 1;
     c *= frame.grade.x * (1 - frame.grade.z * smoothstep(.28, 1.85, dot(pos, pos)));
     c *= frame.balance.xyz;
     float l = dot(c, luma);
     c = max(0, lerp(l, c, frame.grade.w));
     if (frame.balance.w != 1) c *= pow(max(l, .0001) / .18, frame.balance.w - 1);
+    if (frame.lookLow.w < 0) c = max(0, lookColor(c));
     c = frame.ambient.w ? filmCurve(c) : tone(c);
     c = select(c > .0031308, 1.055 * pow(max(c, 0), 1.0 / 2.4) - .055, c * 12.92);
-    float dither = frac(52.982 * frac(dot(i.pos.xy, float2(.06711056, .00583715)))) - .5;
+    if (frame.lookLow.w > 0) c = lookColor(c);
+    float dither = frac(52.982 * frac(dot(pixel, float2(.06711056, .00583715)))) - .5;
     return float4(c + dither / 255.0, 1);
 }

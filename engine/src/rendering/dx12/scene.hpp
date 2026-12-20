@@ -2,6 +2,7 @@
 #include "images.hpp"
 #include "rendering/pose_pool.hpp"
 #include "rendering/placements.hpp"
+#include "rendering/color_table.hpp"
 
 namespace ifscape::render::dx12 {
 using float4x4 = Mat4;
@@ -9,7 +10,7 @@ using float4 = Vec4;
 using uint4 = glm::uvec4;
 using uint = uint32_t;
 #include "shaders/scene.hlsli"
-static_assert(sizeof(DrawData) == 27 * 16 && sizeof(SceneData) == 40 * 16 && sizeof(MotionData) == 7 * 16);
+static_assert(sizeof(DrawData) == 27 * 16 && sizeof(SceneData) == 42 * 16 && sizeof(MotionData) == 7 * 16);
 static_assert(sizeof(MeshVertex) == 96);
 static_assert(sizeof(PlacementJob) == 8 && sizeof(SceneLight) == 96 && sizeof(ProbeData) == 16 * 16);
 
@@ -67,6 +68,14 @@ struct Scene {
         ProbeData data{};
     };
     std::map<std::string, std::shared_ptr<Panorama>, std::less<>> maps_;
+    struct Look : ColorTable {
+        explicit Look(Device& d) : view(d) {}
+        View view;
+        Resource volume;
+    };
+    std::map<std::string, std::shared_ptr<Look>, std::less<>> looks_;
+    std::string currentLook_;
+    const Look& look(const std::string&);
     Image dfg_;
     const ProbeData& panorama(const std::string&);
     void environmentMaps(const World&);

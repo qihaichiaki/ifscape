@@ -12,6 +12,15 @@ struct SurfaceOutput {
     float4 motion : SV_Target1;
 #endif
 };
+// Optically thin gauze leaves the focal plane behind it intact.
+float FocusPS(Vertex i, bool incoming : SV_IsFrontFace) : SV_Target {
+    DrawData item = draws[drawId];
+    bool front = incoming != ((item.flags.y & Flipped) != 0);
+    if (!front && !(item.flags.y & TwoSided)) discard;
+    coverage(i, item);
+    if (i.color.a * surfaceMap(item.maps.x, i.uv).a < max(.4,item.properties.x)) discard;
+    return i.clip.z;
+}
 SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
     DrawData item = draws[drawId];
     bool front = incoming != ((item.flags.y & Flipped) != 0);
