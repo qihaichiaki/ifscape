@@ -16,7 +16,7 @@ from . import writeback, records, comparison, composition, lighting, resources, 
 from . import collision_mesh, hierarchy, inputs, instance_assets, instance_bake, joints, prefab_export, terrain
 from .scenes import SceneLibrary
 from . import asset_desk, asset_import, preview_entities, thumbnails, model_swap, parenting
-from . import actor_binding, actor_install, actor_play, actors, fbx_import, fbx_sources, socket_frames
+from . import actor_binding, actor_install, actor_play, actors, fbx_import, fbx_sources, outfit, socket_frames
 from . import cloth, lighting_compare, material_compare, material_library, material_reader, pixel, textures
 from .hosts import for_target
 from toolchain.projects.validate import Check
@@ -50,6 +50,7 @@ READS = {
     "resources.fbx",
     "resources.actor",
     "actor.run",
+    "outfit",
     "resources.why",
     "resources.moves",
     "resources.plan",
@@ -159,6 +160,7 @@ AUTHORING = {
     "compose",
     "actor.use",
     "plan",
+    "outfit",
     "materials",
     "material.read",
     "material.compare",
@@ -688,6 +690,7 @@ class Session:
                                 "可选 offset [X,Z] 试算等高偏移，axis 限制 x 或 z，snap 按 0.25 米吸附。",
                             },
                             "catalog": {**thumbnails.describe(self), "replace": model_swap.describe()},
+                            "outfit": outfit.describe(),
                             "materials": {
                                 **material_reader.describe(),
                                 "library": material_library.describe(thumbnails.supported(self)),
@@ -762,6 +765,8 @@ class Session:
                 if a.keys() == {"entry"}:
                     return actor_binding.plan(self, a["entry"])[0]
                 return actors.review(self, a, ui=actor == "ui")
+            if op == "outfit":
+                return outfit.plan(self, a)
             if op == "actor.run":
                 if a.get("action") != "close":
                     require(

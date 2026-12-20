@@ -83,6 +83,21 @@ def outfit(page, run, reports):
     ready(page)
     shot(page, reports / "outfit.png")
     page.click('[data-recall="0"]')
+    page.click("#outfit summary")
+    page.click("#gearCapture")
+    page.wait_for_function("() => document.querySelector('#gearData').value.length > 10")
+    page.click("#gearFit")
+    page.wait_for_selector("#gearLoad:visible")
+    require(page.locator("[data-gear]").count() >= 12, "Cloth capsules absent from outfit")
+    paired = {k: page.locator(f'[aria-label="{k} 的目标骨骼"]') for k in ("spine_03", "hand_r")}
+    for first, second in (("hand_r", "spine_03"), ("spine_03", "hand_r")):
+        for field, target in zip(paired.values(), (first, second)):
+            field.click()
+            page.locator(f'[data-bone][title="{target}"] span').click()
+        require([field.input_value() for field in paired.values()] == [first, second], "Wrong active mapping")
+    page.click("#gearFit")
+    page.click("#gearLoad")
+    page.wait_for_selector("#propQueue")
     page.click("#motionNext")
     ready(page)
     require(inspect(run)["content"] == initial["content"], "Trial changed the draft")

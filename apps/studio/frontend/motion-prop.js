@@ -6,6 +6,7 @@ import {same} from './trial.js';
 import {visualGroup} from './placement.js';
 import {drawCapsules,frameRegion} from './cloth-guides.js';
 import {worldCapsules} from './cloth-edit.js';
+import {bindOutfit,outfitPanel} from './motion-outfit.js';
 
 const axes=['X','Y','Z'];
 const vectors=(key,name,values)=>`<div class="motion-vectors">${axes.map((axis,i)=>`
@@ -35,6 +36,7 @@ export function propPanel(t){
       <small>${prop.entry?.visual.mesh?.cloth?'布料只预览绑定姿势，应用后重跑检查。':'只提交道具，动作试调另行应用。'}</small>`:
       queue.length?`<div>${apply}</div><small>点上方条目继续调整。一起提交，整体撤销。</small>`:
       '<p class="hint">选新道具或改挂场景对象。Alt 点画面上的骨骼更换挂点。</p>'}
+    ${outfitPanel()}
   </details>`;
 }
 
@@ -143,6 +145,7 @@ function additions({prop,placement}){
 function stage({prop,placement}){
   const {parent,parentNode,local}=placement,entry=prop.entry;
   const item={source:prop.key,parent,parentNode};
+  if(prop.capsules)item.capsules=prop.capsules;
   for(const key of Object.keys(local)){
     const fallback=key==='position'?entry?.attachment.position:entry?.visual[key]||
       (key==='scale'?[1,1,1]:[0,0,0]);
@@ -265,9 +268,38 @@ function queue(t){
   t.prop=null;t.propSearch='';slot.offset=[0,0,0];
 }
 
+async function loadOutfit(t,items,current){
+  const rows=[],book=t.app.panels.catalog;
+  let count=0;
+  for(const item of items){
+    const card=book.cards.get(item.source);
+    if(!card)throw Error('找不到 '+item.source+'。请刷新资源。');
+    let entry=await book.prepare(card);
+    if(!current())return;
+    count+=1+(entry.memberCount||0);
+    if(count>64)throw Error('试挂的物件与子级合计不能超过 64 个。');
+    const prefab=entry.kind==='prefab',key=entry.source;
+    if(item.capsules){
+      const mesh=entry.visual.mesh,cloth={...mesh.cloth,capsules:item.capsules};
+      entry={...entry,visual:{...entry.visual,mesh:{...mesh,cloth}}};
+    }
+    const rotation=item.rotation||entry.visual.rotation||[0,0,0],scale=item.scale||entry.visual.scale||[1,1,1];
+    const position=item.position||entry.attachment?.position||[0,0,0];
+    const prop={value:(prefab?'*':'+')+key,key,rotation:[...rotation],scale:[...scale],
+      existing:false,temp:'prop_'+uid(),entry:prefab?entry:null,capsules:item.capsules};
+    rows.push({prop,placement:{parent:t.id,parentNode:item.parentNode,local:{position,rotation,scale}}});
+  }
+  if(!current())return;
+  const first=rows.shift();
+  t.props=rows;t.prop=first.prop;t.propChoice=null;t.propIssue='';t.propSearch='';
+  t.sockets[t.active]={node:first.placement.parentNode,offset:[...first.placement.local.position]};
+  t.invalidate();t.fields('bones');
+}
+
 export function bindProp(t){
   const tools=$('#propTools',t.panel);
   if(!tools)return;
+  bindOutfit(t,()=>batch(t).map(stage),(items,current)=>loadOutfit(t,items,current));
   const populate=()=>{if(tools.open&&!$('#propSource').options.length)choices(t);};
   tools.ontoggle=()=>{if(tools.isConnected){t.showProps=tools.open;populate();}};
   $('#propSolo').onclick=e=>solo(t,e.currentTarget);

@@ -41,7 +41,8 @@ export class MotionView{
     c.clearRect(0,0,w,h);c.lineJoin=c.lineCap='round';
     if(t.guides.trail&&t.trace)this.path();
     if(t.guides.skeleton&&pose.skeleton){
-      g.skeleton(t.meta.nodes,pose.skeleton);
+      const outfit=$('#propTools[open] #outfit[open]',t.panel);
+      g.skeleton(t.meta.nodes,pose.skeleton,outfit?.dataset.boneKey);
       if(t.prop)socketAxes(t,g,pose);
     }
     const points=pose.points||[];
