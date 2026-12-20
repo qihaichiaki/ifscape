@@ -506,19 +506,40 @@ Json Stage::stats() const {
         for (const auto& [name,clip]:model.clips) animations[file][name]=clip.duration;
         skins+=model.skins.size();
     }
-    Json result={{"modelCount",models_.size()},{"primitiveCount",parts},{"meshBytes",bytes},
-            {"hdr",pipeline_.hdr()},{"samples",pipeline_.coverage.samples()},
-            {"probeCount",probes_.count()},{"probeBytes",probes_.bytes()},{"probeVolumes",probes_.volumes()},
-            {"targetBytes",pipeline_.bytes()+shadows_.bytes()+lights_.bytes()+(clouds_?clouds_->bytes():0)},
-            {"spotShadows",lights_.shadows()},{"projectors",lights_.projections()},{"projectorOverflow",lights_.dropped()},
-            {"volumeLights",lights_.volumes()},{"volumeOverflow",lights_.volumeOverflow()},
-            {"indirectShadows",lights_.occluders()},{"indirectOverflow",lights_.occlusionOverflow()},
-            {"skinnedRigs",skins},{"animations",animations},{"visibleDraws",visible_},
-            {"savedDraws",batched_},{"distanceCulled",culled_},{"reducedDetails",reduced_},
-            {"reflectionDraws",mirrorCalls_},{"localLights",lights_.total()},{"gridLights",lights_.count()},
-            {"shadowDraws",shadowCalls_},{"shadowTriangles",shadowTriangles_},{"frustumCulled",rejected_},
-            {"lightOverflow",lights_.overflow()},{"lightUploadBytes",lights_.uploadBytes()},{"shadowCascades",shadows_.count()},
-            {"drawnTrianglesWithShadows",triangles_},{"shadowMapSize",shadows_.count()?Shadows::resolution:0}};
+    Json result = {{"modelCount", models_.size()},
+                   {"primitiveCount", parts},
+                   {"meshBytes", bytes},
+                   {"hdr", pipeline_.hdr()},
+                   {"samples", pipeline_.coverage.samples()},
+                   {"probeCount", probes_.count()},
+                   {"probeBytes", probes_.bytes()},
+                   {"probeVolumes", probes_.volumes()},
+                   {"targetBytes", pipeline_.bytes() + shadows_.bytes() + lights_.bytes() + history_.gpuBytes() +
+                                       (clouds_ ? clouds_->bytes() : 0)},
+                   {"spotShadows", lights_.shadows()},
+                   {"projectors", lights_.projections()},
+                   {"projectorOverflow", lights_.dropped()},
+                   {"volumeLights", lights_.volumes()},
+                   {"volumeOverflow", lights_.volumeOverflow()},
+                   {"indirectShadows", lights_.occluders()},
+                   {"indirectOverflow", lights_.occlusionOverflow()},
+                   {"skinnedRigs", skins},
+                   {"animations", animations},
+                   {"visibleDraws", visible_},
+                   {"savedDraws", batched_},
+                   {"distanceCulled", culled_},
+                   {"reducedDetails", reduced_},
+                   {"reflectionDraws", mirrorCalls_},
+                   {"localLights", lights_.total()},
+                   {"gridLights", lights_.count()},
+                   {"shadowDraws", shadowCalls_},
+                   {"shadowTriangles", shadowTriangles_},
+                   {"frustumCulled", rejected_},
+                   {"lightOverflow", lights_.overflow()},
+                   {"lightUploadBytes", lights_.uploadBytes()},
+                   {"shadowCascades", shadows_.count()},
+                   {"drawnTrianglesWithShadows", triangles_},
+                   {"shadowMapSize", shadows_.count() ? Shadows::resolution : 0}};
     lights_.describe(result);
     result["shadowCache"] = history_.describe();
     if (morphSlots) {

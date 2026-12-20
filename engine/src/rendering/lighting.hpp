@@ -10,7 +10,8 @@ void applyMist(Program& shader,const World& world,Vec4 clip={0,0,0,1});
 class DepthLayers {
 public:
     void prepare(int size,int count,int unit);
-    void begin(int layer) const;
+    void begin(int layer, bool clear = true) const;
+    GLuint texture() const { return depths_.id(); }
     void bind(int unit) const;
     unsigned revision() const { return revision_; }
     int resolution() const { return size_; }
@@ -88,6 +89,7 @@ private:
         Vec3 up;
         float score;
         const Light3D* source;
+        unsigned sceneOrder{};
         Vec4 projection{-1.f}; // projection matrix, shadow layer, cookie layer, texel scale
     };
     void project(Textures& textures);

@@ -7,6 +7,7 @@
 namespace ifscape::render {
 void LightGrid::project(Textures& textures) {
     std::array<std::string_view,maxSpots> names{};
+    std::array<Light*, maxSpots> casters{};
     shadows_=spots_=dropped_=0;
     int count=0;
     for (auto& l:lights_) {
@@ -25,12 +26,19 @@ void LightGrid::project(Textures& textures) {
         matrices_[spots_]=projection*glm::lookAt(position,position+direction,up);
         l.projection.x=float(spots_);
         l.projection.w=2.f*std::tan(half)/resolution;
-        if (lamp.shadows) {
-            l.projection.y=float(shadows_);
-            shadowIndex_[shadows_++]=spots_;
-        }
+        if (lamp.shadows)
+            casters[shadows_++] = &l;
         if (!lamp.cookie.empty()) names[count++]=lamp.cookie;
         ++spots_;
+    }
+    // Priority selects the projectors, but camera movement and brightness
+    // changes must not shuffle the depth layers of an unchanged selection.
+    std::sort(casters.begin(), casters.begin() + shadows_,
+              [](const Light* a, const Light* b) { return a->sceneOrder < b->sceneOrder; });
+    for (int layer = 0; layer < shadows_; ++layer) {
+        auto& light = *casters[layer];
+        light.projection.y = float(layer);
+        shadowIndex_[layer] = int(light.projection.x);
     }
     // A moving camera can reorder lights every frame. Key texture slots by
     // filename so moving a light never triggers a new upload.

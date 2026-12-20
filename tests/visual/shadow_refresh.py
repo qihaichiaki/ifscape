@@ -34,6 +34,14 @@ return {
     if f==17 then c.light3D("second",{shadows=false}) end
     if f==18 then c.destroy("z") end
     if f==19 then c.destroy("sail") end
+    if f>=21 and f<=30 then
+        c.set("screen",{visible=true, position={f%2==0 and -1.75 or 1.75,0,1.6}})
+    end
+    if f==27 then c.set("bar4",{position={1.5,1.15,0.8}}) end
+    if f==28 then c.destroy("bar5") end
+    if f==31 then c.destroy("screen") end
+    if f==33 then c.light3D("second",{shadows=true,priority=-1}) end
+    if f==35 then c.light3D("second",{priority=50}) end
   end
 }
 """
@@ -80,6 +88,7 @@ def fixture(root):
             id="second", position=[2, -1, 4], light=dict(range=7, cone=48, shadows=False, intensity=15, color="#37adca")
         ),
         dict(id="z", position=[1, 0, 2], mesh=dict(model="@sphere")),
+        dict(id="screen", visible=False, scale=[2, 2.8, 0.2], mesh=dict(model="@cube")),
         dict(
             id="sail",
             position=[-2, -1, 1.5],
@@ -87,6 +96,10 @@ def fixture(root):
             mesh=dict(model="@cube", materials={"*": dict(sway=0.9)}),
         ),
     ]
+    entities.extend(
+        dict(id=f"bar{i}", position=[-3.5 + i * 0.3, 1.3, 0.7], scale=[0.13, 0.5, 0.2], mesh=dict(model="@cube"))
+        for i in range(22)
+    )
     for name, enabled in (("cached", True), ("reference", False)):
         write_json(
             root / f"scenes/{name}.json",
@@ -105,7 +118,7 @@ def main():
     project = fixture(work / "map")
     binary = build(project, "windows", work / "build", clean=False, no_build=False, quiet=True, jobs=args.jobs)
     steps = []
-    for i in range(21):
+    for i in range(36):
         if i:
             steps.append(dict(op="advance", frames=1))
         steps.extend([dict(op="capture", name=f"f{i}"), dict(op="snapshot", name=f"s{i}")])
@@ -146,6 +159,10 @@ def main():
     require(not cached[14]["enabled"] and cached[15]["fullLayers"] == 4, cached[14:16])
     require(cached[16]["fullLayers"] >= 1, cached[16])
     require(not cached[-1]["updatedTexels"], cached[-1])
+    require(cached[35]["reusedLayers"] == 4, "brightness priority shuffled unchanged shadow layers")
+    require(any(row["baseBuilds"] for row in cached), "no static depth captured")
+    require(any(row["baseRestores"] for row in cached[21:]), "no static depth restored")
+    require(all(row["gpuBytes"] <= 8 * 1024 * 1024 for row in cached), "excess projector cache")
     print(
         len(hashes),
         "identical frames, updated",
