@@ -49,6 +49,21 @@ python ifscape.py studio open ../MyGame --collaborate
 
 启动回执发出时可能还没有播放器。进入工作台后，用 `studio state --session ID --json` 或 `describe` 查询当前状态。连接了独立开发播放器时，`host.session` 会列出实际协商到的会话版本和能力。没有声明可选能力时，工作台使用已有控制和 PNG，并在场景修改时重新启动预览。
 
+### 在原生画面中选取表面
+
+在 `game.json` 的 `player.windowsRenderer` 选择 `"d3d12"` 时，场景、试玩、拾取、F8 和 F10 使用同一渲染器。工作台中单击模型可选中对象和命中的材质。AI 也可以读取同一个像素。将 `ID` 换成协作会话号，下例适用于 1280 × 720 的设计画布。
+
+```powershell
+$revision = (python ifscape.py studio state --session ID --json | ConvertFrom-Json).revision
+python ifscape.py studio op --session ID --base $revision --op pick --args '{"view":"scene","point":[640,360],"rect":[480,270,320,180]}' --json
+```
+
+`point` 和可选的 `rect` 都从设计画布左上角计，矩形为 `[左,上,宽,高]`。`result.id` 和 `bounds` 给出该点命中的实体和它在整个视口的可见外接矩形。`surface.sample` 是实际像素中心，`world` 和 `local` 分别为世界坐标和实体局部坐标。网格还会报告从近到远的 `depth`（0 到 1）、`usedModel`、`material` 和可用的 `node`。实例组按所属实体统计。框选的 `coverage` 按可见像素数降序排列，窗口缩放时计数随实际渲染分辨率变化。
+
+Direct3D 12 拾取复用动画、形变、风、远近模型和实例位置，按像素中心单次采样，镂空部分可选中后方物体。半透明表面达到 1/255 时可选，二维精灵在网格上方。后期光晕、时间抗锯齿的历史残影、普通 HUD 和粒子不参与。使用 `"view":"game"` 单点选取时，作者声明的 `c.region` 交互区优先。框选会把区域列在 `regions` 中，独立于像素计数。只请求拾取时无需传输全帧图像。
+
+`studio state --full` 的 `runtime.resources.gpu.device.path` 标明实际渲染器。Direct3D 12 开发版的 `previewReadbackBytes` 记录复用的图像读回缓冲大小，上限 64 MiB。首次拾取后，`picking` 记录图块尺寸、目标字节和读回字节。它们随下一次游戏画面统计更新，暂停期间的观察保留原游戏帧统计。
+
 ### 无编辑器的本地控制
 
 独立 `live` 会话可直接驱动 Windows 开发播放器，不需要浏览器或 Studio。以下 PowerShell 示例启动隐藏窗口，从初始状态重演按住 W 的四步输入，观察屏幕中心并释放播放器。

@@ -238,8 +238,8 @@ def all_checks(work, reports, jobs, base):
     yield Check(
         "native_session",
         "tests/regression/native_session.py",
-        "windows",
-        ("--work", work / "native_session", "--reports", reports / "native_session", *parallel),
+        "windows+art",
+        ("--work", work / "native_session", "--reports", reports / "native_session", "--d3d12-pick", *parallel),
     )
     yield Check(
         "web_bundle",
@@ -547,6 +547,11 @@ AREAS = {
     "apps/studio/collision_mesh.py": "collision studio_scatter",
     "engine/src/playtest/observe.cpp": "staging materials atelier illumination motion sequence controllers",
     "engine/src/playtest/session.cpp": "native_session",
+    "tests/visual/d3d12_pick.py": "native_session",
+    "engine/src/rendering/dx12/pick": "native_session",
+    "engine/src/rendering/dx12/shaders/pick": "native_session",
+    "engine/src/rendering/pick": "native_session",
+    "engine/src/rendering/frame_data": "native_session",
     "engine/src/rendering/frame_timer.hpp": "cli.frame_profile core",
     "engine/src/replay/frame_report.hpp": "cli.frame_profile core",
     "toolchain/inspection/frame_profile": "cli.frame_profile",
