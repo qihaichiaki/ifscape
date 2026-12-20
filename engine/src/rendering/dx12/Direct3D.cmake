@@ -26,6 +26,7 @@ target_sources(ifscape_render PRIVATE
   "${dx_dir}/scene.cpp"
   "${dx_dir}/probes.cpp"
   "${dx_dir}/indirect.cpp"
+  "${dx_dir}/occlusion.cpp"
   "${dx_dir}/rays.cpp"
   "${dx_dir}/temporal.cpp"
   "${dx_dir}/shutter.cpp"
@@ -67,8 +68,10 @@ ifscape_dxil(overlay QuadPS ps)
 ifscape_dxil(overlay LightPS ps)
 ifscape_dxil(reduce ReduceCS cs)
 set(scene_headers "${dx_dir}/shaders/scene.hlsli" "${dx_dir}/shaders/objects.hlsli")
-ifscape_dxil(culling PrepareCS cs ${scene_headers})
-ifscape_dxil(culling PlaceCS cs ${scene_headers})
+ifscape_dxil(culling PrepareCS cs ${scene_headers} "${dx_dir}/shaders/hierarchy.hlsli")
+ifscape_dxil(culling PlaceCS cs ${scene_headers} "${dx_dir}/shaders/hierarchy.hlsli")
+ifscape_dxil(pyramid PyramidCS cs "${dx_dir}/shaders/hierarchy.hlsli")
+ifscape_dxil(pyramid CoarseCS cs "${dx_dir}/shaders/hierarchy.hlsli")
 ifscape_dxil(lightGrid MarkLightsCS cs ${scene_headers})
 ifscape_dxil(build DeformCS cs ${scene_headers} "${dx_dir}/shaders/vertex.hlsli")
 ifscape_dxil(build DescriptorsCS cs ${scene_headers} "${dx_dir}/shaders/vertex.hlsli")

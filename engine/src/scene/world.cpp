@@ -460,6 +460,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("ambientOcclusion",v.ambientOcclusion); a("occlusionRadius",v.occlusionRadius); a("fxaa",v.fxaa);
         a("samples",v.samples);
         a("temporalAA", v.temporalAA);
+        a("occlusionCulling", v.occlusionCulling);
         a("horizonOcclusion", v.horizonOcclusion);
         a("reflections", v.reflections);
         a("reflectionDistance", v.reflectionDistance);

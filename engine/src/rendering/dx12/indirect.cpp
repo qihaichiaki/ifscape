@@ -37,7 +37,7 @@ void Indirect::capacity(size_t commands, size_t visible) {
     d_.retire(std::move(lists_));
     lists_ = std::move(list);
 }
-void Indirect::build(const Scene& scene, GpuAddress frame, GpuAddress draws) {
+void Indirect::build(const Scene& scene, GpuAddress frame, GpuAddress draws, DepthChain depth) {
     const auto n = UINT(scene.draws.size());
     capacity(sizeof(Counts) + stride * n, scene.slots * size_t(8));
     auto* cmd = d_.cmd.Get();
@@ -50,6 +50,11 @@ void Indirect::build(const Scene& scene, GpuAddress frame, GpuAddress draws) {
     cmd->CopyBufferRegion(output, 0, zeros.buffer, zeros.offset, sizeof(Counts));
     d_.barrier(output, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     if (n) {
+        // Picking uses an independent projection and never inherits the
+        // display camera's occlusion state.
+        const uint dimensions[] = {depth.pitch, depth.rows};
+        cmd->SetComputeRoot32BitConstants(1, 2, dimensions, 0);
+        cmd->SetComputeRootShaderResourceView(4, depth.address ? depth.address : draws);
         cmd->SetComputeRootConstantBufferView(0, frame);
         cmd->SetComputeRootShaderResourceView(2, draws);
         cmd->SetComputeRootUnorderedAccessView(10, output->GetGPUVirtualAddress());
@@ -82,25 +87,39 @@ void Indirect::execute(uint first, uint count) {
         d_.cmd->ExecuteIndirect(signature_.Get(), count, lists_->commands.Get(), sizeof(Counts) + stride * first,
                                 nullptr, 0);
 }
-void Indirect::stats(Json& stats) const {
-    if (!lists_)
-        return;
-    stats["indirectBytes"] = lists_->commandBytes + lists_->visibleBytes;
+std::optional<Indirect::Counts> Indirect::counts(uint64_t since) const {
     const Result* newest = nullptr;
     for (auto& row : results_)
-        if (row.ready && d_.completed(row.ready) && (!newest || newest->ready < row.ready))
+        if (row.ready >= since && d_.completed(row.ready) && (!newest || newest->ready < row.ready))
             newest = &row;
     if (!newest)
-        return;
+        return std::nullopt;
     D3D12_RANGE range{0, sizeof(Counts)}, empty{};
     void* ptr{};
     check(newest->cpu->Map(0, &range, &ptr), "visibility telemetry");
     Counts counts{};
     std::memcpy(&counts, ptr, sizeof(counts));
     newest->cpu->Unmap(0, &empty);
+    return counts;
+}
+std::optional<uint> Indirect::savedSince(uint64_t fence) const {
+    if (auto result = counts(fence))
+        return result->saved;
+    return std::nullopt;
+}
+void Indirect::stats(Json& stats) const {
+    if (!lists_)
+        return;
+    stats["indirectBytes"] = lists_->commandBytes + lists_->visibleBytes;
+    const auto latest = counts(1);
+    if (!latest)
+        return;
+    const auto& counts = *latest;
     stats["visibleDraws"] = counts.draws;
     stats["visible"] = counts.objects;
     stats["placements"] = counts.placements;
     stats["triangles"] = counts.triangles;
+    stats["occluded"] = counts.occluded;
+    stats["occludedTriangles"] = counts.saved;
 }
 } // namespace ifscape::render::dx12

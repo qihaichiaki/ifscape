@@ -377,6 +377,7 @@ struct Environment {
     // Native temporal reconstruction during continuous play. The portable
     // sample count and FXAA remain the fallback for single-frame views.
     bool temporalAA = false;
+    bool occlusionCulling = true; // D3D12 may use current-frame depth to reject large batches.
     float temporalSharpness = .18f;
     float renderScale = 1; // D3D12 scene resolution relative to the output. The canvas stays at display size.
     int samples = 1; // requested on the 3D color/depth pass: 1, 2 or 4

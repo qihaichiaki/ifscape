@@ -5,7 +5,7 @@
 
 namespace ifscape::render::dx12 {
 Stage::Stage(Device& d, Assets& a, Images& images)
-    : d_(d), indirect_(d), temporal_(d), coverage_(d, images), grid_(d), post_(d), ambient_(d),
+    : d_(d), indirect_(d), occlusion_(d), temporal_(d), coverage_(d, images), grid_(d), post_(d), ambient_(d),
       reflections_(d, Path::Reflection), refractions_(d, Path::Refraction), effects_(d, images), clouds_(d), field_(d),
       caustics_(d), scene(d, a, images) {
 }
@@ -71,7 +71,8 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     const auto lights = d_.put(scene.lights);
     const auto probes = d_.put(scene.probes);
     d_.mark("gather");
-    indirect_.build(scene, frame, draws);
+    occlusion_.build(c, scene, indirect_, coverage_, b, raster, continuous, temporal, frame, draws, bones, morphs);
+    indirect_.build(scene, frame, draws, occlusion_.depth());
     d_.mark("visibility");
     grid_.build(scene.state, frame, lights);
     GpuAddress tlas = 0;
@@ -205,9 +206,9 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
         coverage_.anticipate(temporal, tracing_);
     if (readDepth)
         d_.barrier(b.depth.Get(), shaderRead, D3D12_RESOURCE_STATE_DEPTH_WRITE);
-    return passes_ + 1 + int(multi) + int(hasGlass && multi && temporal) + weather + water +
-           int(temporal && (env.temporalAA || temporal_.reconstructed())) + int(temporal_.shutter().active()) + post +
-           effects + (ambient_.active() ? 3 : 0) + int(reflections_.active() && tracing_) +
+    return passes_ + int(occlusion_.submissions()) + 1 + int(multi) + int(hasGlass && multi && temporal) + weather +
+           water + int(temporal && (env.temporalAA || temporal_.reconstructed())) + int(temporal_.shutter().active()) +
+           post + effects + (ambient_.active() ? 3 : 0) + int(reflections_.active() && tracing_) +
            int(refractions_.active() && tracing_);
 }
 Json Stage::stats() const {
@@ -215,6 +216,7 @@ Json Stage::stats() const {
     field_.stats(result);
     result["caustics"] = caustics_.stats();
     indirect_.stats(result);
+    result["occlusion"] = occlusion_.stats();
     result["indirectPasses"] = passes_;
     result["samples"] = coverage_.samples();
     result["materialPipelines"] = coverage_.materials();
@@ -243,9 +245,9 @@ Json Stage::stats() const {
     if (tracing_)
         result["dxr"] = rays_->stats();
     if (buffers_)
-        result["targetBytes"] = buffers_->bytes() + coverage_.bytes() + clouds_.bytes() + water_.bytes() +
-                                temporal_.bytes() + temporal_.shutter().bytes() + post_.bytes() + ambient_.bytes() +
-                                reflections_.bytes() + refractions_.bytes() + caustics_.bytes();
+        result["targetBytes"] = buffers_->bytes() + coverage_.bytes() + occlusion_.bytes() + clouds_.bytes() +
+                                water_.bytes() + temporal_.bytes() + temporal_.shutter().bytes() + post_.bytes() +
+                                ambient_.bytes() + reflections_.bytes() + refractions_.bytes() + caustics_.bytes();
     return result;
 }
 } // namespace ifscape::render::dx12
