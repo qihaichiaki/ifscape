@@ -50,6 +50,7 @@ target_sources(ifscape_render PRIVATE
   "${dx_dir}/effects.cpp"
   "${dx_dir}/water.cpp"
   "${dx_dir}/clouds.cpp"
+  "${dx_dir}/atmosphere.cpp"
   "${dx_dir}/post.cpp"
   "${dx_dir}/lens.cpp"
   "${dx_dir}/stage.cpp"
@@ -89,7 +90,10 @@ ifscape_dxil(lightGrid MarkLightsCS cs ${scene_headers})
 ifscape_dxil(build DeformCS cs ${scene_headers} "${dx_dir}/shaders/vertex.hlsli")
 ifscape_dxil(build DescriptorsCS cs ${scene_headers} "${dx_dir}/shaders/vertex.hlsli")
 list(APPEND scene_headers "${dx_dir}/shaders/lighting.hlsli" "${dx_dir}/shaders/ibl.hlsli" "${dx_dir}/shaders/lightLists.hlsli" "${dx_dir}/shaders/field.hlsli")
-list(APPEND scene_headers "${dx_dir}/shaders/sheen.hlsli")
+list(APPEND scene_headers "${dx_dir}/shaders/air.hlsli" "${dx_dir}/shaders/air_sizes.hlsli" "${dx_dir}/shaders/sheen.hlsli")
+foreach(kernel AirSunCS AirMultiCS AirViewCS AirDiffuseCS)
+  ifscape_dxil(atmosphere ${kernel} cs ${scene_headers})
+endforeach()
 set(mesh_headers ${scene_headers} "${dx_dir}/shaders/vertex.hlsli" "${dx_dir}/shaders/material.hlsli" "${dx_dir}/shaders/normal.hlsli" "${dx_dir}/shaders/finish.hlsli")
 set(screen_headers ${scene_headers} "${dx_dir}/shaders/fullscreen.hlsli")
 ifscape_dxil(cells CellsCS cs)

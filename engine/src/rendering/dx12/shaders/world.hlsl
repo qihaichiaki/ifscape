@@ -129,7 +129,7 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
         direct += diffuse * item.properties.z * side * (.23 + .52 * forward) * (1-top);
     }
     float cloud = cloudShadow(i.world);
-    direct *= frame.sunLight.rgb * cloud;
+    direct *= sunIrradiance(i.world.y) * cloud;
     float3 worldDx = ddx(i.world), worldDy = ddy(i.world);
     float visibility = -1;
 #ifdef IFSCAPE_RAYS
@@ -138,7 +138,7 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
     float redirect = receive ? focusBlend(i.world) : 0;
     if (receive && frame.sunLight.w > 0 && any(direct > 0)) {
         float3 lightFilter = diskVisibility(origin, sun, frame.traceSettings.y,
-                                    .02 * frame.sunDir.w * frame.traceSettings.x, i.clip.xy, 0, redirect);
+                                    solarRadius() * frame.traceSettings.x, i.clip.xy, 0, redirect);
         visibility = dot(lightFilter,luma);
         direct *= lightFilter;
     }

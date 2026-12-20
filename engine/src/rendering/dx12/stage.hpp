@@ -11,6 +11,7 @@
 #include "effects.hpp"
 #include "water.hpp"
 #include "clouds.hpp"
+#include "atmosphere.hpp"
 #include "live_field.hpp"
 #include "caustics.hpp"
 
@@ -29,6 +30,7 @@ class Stage {
     Effects effects_;
     Water water_;
     Clouds clouds_;
+    Atmosphere atmosphere_;
     LiveField field_;
     Caustics caustics_;
     std::unique_ptr<RayScene> rays_;

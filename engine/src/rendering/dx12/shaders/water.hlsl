@@ -96,7 +96,7 @@ float eyeZ(SeaPoint i);
 [earlydepthstencil]
 float2 SeaShadePS(SeaPoint i) : SV_Target {
     float shadow=dot(luma,diskVisibility(i.world,frame.sunDir.xyz,frame.traceSettings.y,
-                         .02*frame.sunDir.w*frame.traceSettings.x,i.clip.xy,0));
+                         solarRadius()*frame.traceSettings.x,i.clip.xy,0));
     return float2(shadow,min(65504,eyeZ(i)));
 }
 // The screen-space slope of reciprocal depth is constant on a triangle.
@@ -167,8 +167,10 @@ float3 oceanColor(SeaPoint i,float depth,bool traced) {
     float3 visible=1;
     if (traced && frame.sunLight.w>0 && any(frame.sunLight.rgb>0))
         visible=waterSun(i,depth);
-    float3 direct=visible*frame.sunLight.rgb*cloudShadow(world);
-    float3 irradiance=frame.ambient.rgb*.82+direct*(.36*saturate(dot(n,sun)));
+    float3 direct=visible*sunIrradiance(world.y)*cloudShadow(world);
+    float3 fill=frame.ambient.rgb*.82;
+    if(frame.airLUT.x) fill=airAmbient(n);
+    float3 irradiance=fill+direct*(.36*saturate(dot(n,sun)));
     float crest=smoothstep(.21,.94,(world.y-tide.x)/max(.001,tide.y));
     float facing=pow(saturate(dot(-v,sun)),4);
     float bath=ripples(p*.024+float2(0,t*.012)).x;
@@ -179,12 +181,12 @@ float3 oceanColor(SeaPoint i,float depth,bool traced) {
     float fresnel=.02037+.97963*fresnelWeight(nv);
     if (mirrors>0) {
         float4 hit=0;
-        if (traced) hit=traceScene(world,reflected,width,cone+.002,min(frame.fogWind.y,frame.lens.y));
+        if (traced) hit=traceScene(world,reflected,width,cone+.002,frame.airLUT.x ? frame.lens.y : min(frame.fogWind.y,frame.lens.y));
         float3 incoming=hit.a>0 ? fogFrom(hit.rgb,reflected,hit.a,world.y) : waterSky(reflected);
         water=lerp(water,incoming,mirrors*fresnel);
         // Filter the solar lobe as the high frequencies disappear.
         float r2=lerp(.0016,.020,smoothstep(.018,.93,pixel)*saturate(variance));
-        r2+=.0002*frame.sunDir.w*frame.sunDir.w;
+        r2+=.5*solarRadius()*solarRadius();
         float toward=saturate(dot(sun,reflected));
         float sparkle=(.011/r2)*exp((toward-1)*2/r2)+.18*pow(toward,46);
         water+=direct*sparkle*mirrors;

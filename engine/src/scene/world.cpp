@@ -86,6 +86,43 @@ void decode(const Json& value,std::optional<Vec3>& v) {
     else decode(value,v.emplace());
 }
 Json encode(const std::optional<Vec3>& v) { return v?encode(*v):Json(nullptr); }
+template <class T, class F> void air(T& a, F field) {
+    field("seaLevel", a.seaLevel);
+    field("scale", a.scale);
+    field("rayleigh", a.rayleigh);
+    field("mie", a.mie);
+    field("ozone", a.ozone);
+    field("anisotropy", a.anisotropy);
+    field("multipleScattering", a.multipleScattering);
+    field("skyLight", a.skyLight);
+}
+void decode(const Json& value, std::optional<Atmosphere3D>& field) {
+    if (value.is_null() || value == false) {
+        field.reset();
+        return;
+    }
+    require(value.is_object(), "expected atmosphere settings or false");
+    // A keyframe can animate one property without replacing the gases,
+    // sea level or optical scale selected in the opening scene.
+    auto a = field.value_or(Atmosphere3D{});
+    size_t known = 0;
+    air(a, [&](const char* key, float& x) {
+        if (value.contains(key)) {
+            decode(value.at(key), x);
+            ++known;
+        }
+    });
+    require(value.size() == known, "unknown atmosphere setting");
+    a.validate();
+    field = a;
+}
+Json encode(const std::optional<Atmosphere3D>& field) {
+    if (!field)
+        return false;
+    Json result = Json::object();
+    air(*field, [&](const char* key, float x) { result[key] = x; });
+    return result;
+}
 void decode(const Json& value, std::optional<AutoExposure>& field) {
     if (value.is_null() || value == false) {
         field.reset();
@@ -510,6 +547,8 @@ template<class Archive, class T> void fields(Archive a, T& v) {
             a("caustics", v.caustics);
         if (reading || v.autoExposure)
             a("autoExposure", v.autoExposure);
+        if (reading || v.atmosphere)
+            a("atmosphere", v.atmosphere);
         a("mirrorPoint",v.mirrorPoint); a("mirrorNormal",v.mirrorNormal); a("mirrorScale",v.mirrorScale);
     } else if constexpr (std::is_same_v<Type,Ocean>) {
         a("deep",v.deep); a("shallow",v.shallow); a("foam",v.foam); a("height",v.height);
@@ -633,6 +672,15 @@ Color hex(std::string_view rgb, float opacity) {
     }
     c.a *= opacity;
     return c;
+}
+void Atmosphere3D::validate() const {
+    require(std::abs(seaLevel) <= 1.e6f && scale >= .01f && scale <= 1000,
+            "atmosphere needs seaLevel within +/-1e6 and scale 0.01..1000");
+    require(rayleigh >= 0 && rayleigh <= 8 && mie >= 0 && mie <= 64 && ozone >= 0 && ozone <= 8,
+            "atmosphere needs rayleigh, ozone in 0..8 and mie in 0..64");
+    require(anisotropy >= 0 && anisotropy <= .95f, "atmosphere anisotropy must be in 0..0.95");
+    require(multipleScattering >= 0 && multipleScattering <= 2 && skyLight >= 0 && skyLight <= 16,
+            "atmosphere needs multipleScattering in 0..2 and skyLight in 0..16");
 }
 void AutoExposure::validate() const {
     require(minEV >= -12 && minEV <= maxEV && maxEV <= 12, "autoExposure requires -12 <= minEV <= maxEV <= 12");
@@ -953,6 +1001,8 @@ void validateComponent(const Environment& environment) {
         environment.diffuseGI->samples();
     if (environment.caustics)
         environment.caustics->validate();
+    if (environment.atmosphere)
+        environment.atmosphere->validate();
     if (environment.autoExposure)
         environment.autoExposure->validate();
     require(environment.shadowSize>0 && glm::length(environment.direction)>1e-6f &&

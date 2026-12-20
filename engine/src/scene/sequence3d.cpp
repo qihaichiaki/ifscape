@@ -148,6 +148,12 @@ Environment blend(const Environment& a,const Environment& b,float t) {
             &E::irradianceBlend,
             &E::irradianceBias,
             &E::iblBackground});
+    if (a.atmosphere && b.atmosphere) {
+        using A = Atmosphere3D;
+        fields(*r.atmosphere, *a.atmosphere, *b.atmosphere, t,
+               {&A::seaLevel, &A::scale, &A::rayleigh, &A::mie, &A::ozone, &A::anisotropy, &A::multipleScattering,
+                &A::skyLight});
+    }
     r.direction=direction(a.direction,b.direction,t);
     r.mirrorPoint=glm::mix(a.mirrorPoint,b.mirrorPoint,t);
     r.mirrorNormal=direction(a.mirrorNormal,b.mirrorNormal,t);

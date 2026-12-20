@@ -53,6 +53,12 @@ TOPICS = {
     "渲染器 direct3d dx12 d3d12 gl43": ("scene:player", "doc:native-gpu", "cli:run", "doc:build", "cli:inspect"),
     "快门 运动模糊 镜头模糊 shutter": ("doc:native-gpu", "scene:camera3d", "lua:camera3D", "cli:study"),
     "测光 曝光 自动曝光 autoExposure metering": ("doc:native-gpu", "scene:environment", "lua:environment", "cli:study"),
+    "大气 天空 日出 日落 雾霾 散射 atmosphere rayleigh mie ozone": (
+        "doc:native-gpu",
+        "scene:environment",
+        "lua:environment",
+        "doc:motion3d",
+    ),
     "遮挡剔除 可见性 occlusionCulling hiz": ("doc:native-gpu", "scene:environment", "cli:benchmark"),
     "几何簇 分簇 静态减面 clusterPixels clusters": ("cli:asset clusters", "doc:lod", "doc:native-gpu"),
     "远景网格 减面 lod": ("cli:asset lod", "doc:lod", "cli:asset clusters"),

@@ -58,7 +58,7 @@ Photon emitPhoton(uint2 cell) {
     Photon miss = (Photon)0;
     // Propagate the variance of the footprint and the angular distribution
     // separately. A uniform solar disc has variance r^2/4 on each axis.
-    float aperture = min(.45, .02 * frame.sunDir.w * frame.traceSettings.x);
+    float aperture = min(.45, solarRadius() * frame.traceSettings.x);
     float angle2 = .25 * aperture * aperture;
     float variance = 0, covariance = 0;
     float3 sun = frame.sunDir.xyz;

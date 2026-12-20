@@ -91,9 +91,9 @@ bool LiveField::plan(const Context& c, SceneData& state, bool continuous) {
         phase_ = reset ? 1 : 2 + (age_ - 2) / period;
         priorOrigin_ = grid_.origin;
         double& previous = times_[(age_ - 1) % period];
-        const double dt = std::clamp(c.time - previous, 1. / 240., .25 * period);
+        const double elapsed = std::clamp(c.time - previous, 1. / 240., .25 * period);
         previous = c.time;
-        memory_ = reset || volume.response <= 0 ? 0.f : std::min(.975f, float(std::pow(.1, dt / volume.response)));
+        memory_ = reset || volume.response <= 0 ? 0.f : std::min(.975f, float(std::pow(.1, elapsed / volume.response)));
     }
     context_ = continuous ? &c : nullptr;
     tick_ = c.frame;
