@@ -327,6 +327,7 @@ export class Catalog{
       changed=true;
       if(painting)return;
       painting=true;
+      canvas.setAttribute('aria-busy','true');
       if(inspect)inspect.disabled=true;
       try{
         while(changed&&canvas.isConnected){
@@ -335,7 +336,7 @@ export class Catalog{
         }
         if(inspect)inspect.disabled=false;
       }catch(e){error.textContent=errorLabel(e);apply.disabled=origin.disabled=true;if(use)use.disabled=true;}
-      finally{painting=false;}
+      finally{painting=false;canvas.setAttribute('aria-busy','false');}
     };
     const reset=()=>{yaw=heading(entry);rise=panorama?0:15;zoom=1;paint();};
     if(probe)$('#panorama').onclick=e=>{

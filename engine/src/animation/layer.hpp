@@ -8,11 +8,14 @@ namespace ifscape::animation::layers {
 // glTF does not require a parent to come before its children. Propagate
 // membership once per node without building an adjacency list per actor.
 struct Mask {
-    enum Branch : int8_t { Unknown, Outside, Inside, Excluded };
-    std::vector<Branch> branches;
+    using Branch = uint8_t;
+    static constexpr Branch Unknown = 0, Outside = 1, Inside = 2, Excluded = 3;
+    std::vector<Branch>& branches;
     size_t root;
-    Mask(const Rig& rig,const Hierarchy& tree,const AnimationLayer3D& layer,const std::string& file)
-        : branches(rig.nodes.size()),root(rig.nodes.size()) {
+    Mask(const Rig& rig, const Hierarchy& tree, const AnimationLayer3D& layer, const std::string& file,
+         std::vector<Branch>& scratch)
+        : branches(scratch), root(rig.nodes.size()) {
+        branches.assign(root, Unknown);
         layer.validate();
         const auto find=[&](const std::string& name) {
             auto found=rig.nodeNames.find(name);

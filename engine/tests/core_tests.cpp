@@ -17,6 +17,7 @@
 #include "core/timing.hpp"
 #include "animation/rig.hpp"
 #include "animation/motion_database.hpp"
+#include "rendering/pose_pool.hpp"
 #include "physics/physics.hpp"
 #include "audio/audio.hpp"
 #include "runtime/runtime.hpp"
@@ -666,6 +667,17 @@ void worldTests() {
         rejects([&]{ World::fromJson(studio); },"invalid indirect shadow capsule");
     }
     const auto& spot=*scene.get("pier").light;
+    auto lamp = outdoor;
+    lamp["entities"][0]["light"] = {{"shadows", true}};
+    lamp["environment"]["pointShadowLimit"] = 8;
+    const auto torch = World::fromJson(lamp);
+    check(torch.environment.pointShadowLimit == 8 && torch.get("pier").light->shadows &&
+              torch.get("pier").light->cone == 0 && World::fromJson(torch.toJson()).toJson() == torch.toJson(),
+          "point shadow round trip");
+    for (const auto& bad : Json::parse("[-1,9,2.5,true]")) {
+        lamp["environment"]["pointShadowLimit"] = bad;
+        rejects([&] { World::fromJson(lamp); }, "invalid point shadow limit");
+    }
     check(spot.shadows && spot.cookie=="assets/leaf.png" && spot.scatter==.02f && spot.priority==3,
           "projected spotlight parameters");
     for (const auto& patch : Json::parse(R"([{"cone":0},{"cookie":"assets/../leaf.png"},

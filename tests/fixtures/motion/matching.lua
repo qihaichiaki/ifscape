@@ -15,12 +15,16 @@ local function drive(s,i)
     local x,z,yaw,turn=0,0.98172,0,240
     if s.route=="jog" then z=5.862572 end
     if s.route=="starts" then z=i%120<44 and 0 or (i%240<120 and 5.862572 or 8.830779) end
-    if s.route=="brake" then z=i%120<78 and 5.862572 or 0 end
-    if s.route=="turn" then z,yaw,turn=0,angles[stage],115 end
+    local v=s.variant
+    if s.route=="brake" then z=i%120<(v and 55+v or 78) and 5.862572 or 0 end
+    if s.route=="turn" then z,yaw,turn=0,angles[stage],v and 75+(v%11)*10 or 115 end
     if s.route=="redirect" or s.route=="strafe" then
         local d=directions[stage]
         local speed=d[1]==0 and 5 or 2.25
-        if s.route=="redirect" then speed,yaw=4.8,angles[stage] end
+        if s.route=="redirect" then
+            speed,yaw=4.8,angles[stage]
+            if v then speed,turn=3.8+(v%13)*0.2,120+(v%11)*23 end
+        end
         x,z=d[1]*speed,d[2]*speed
     end
 
@@ -145,6 +149,7 @@ local function update(c)
     if c.frozen or c.frame~=1 then return end
     local grade=c.held("U") and 0.24 or (c.held("D") and -0.24 or 0)
     c.state.grade=grade
+    if c.held("V") then c.state.stride=c.held("T") and 2 or (c.held("Y") and 3 or 1) end
     local lift=0.08/math.sqrt(1+grade*grade)
     c.set("ground",{position={0,-lift,lift*grade},rotation={-math.deg(math.atan(grade)),0,0}})
 end
@@ -155,7 +160,13 @@ local function afterPhysics(c)
     if s.feet then clear(c,"locked",s.feet) end
     local i=(c.frame-1)%480
     if i==0 then
-        s.route=routes[1+math.floor((c.frame-1)/480)%#routes]
+        local block=math.floor((c.frame-1)/480)
+        s.route=routes[1+block%#routes]
+        if s.stride then
+            s.route=routes[4+block%3]
+            s.variant=math.floor(block/3)*4
+            s.px,s.pz,s.face=0,0,0
+        end
         s.vx,s.vz,s.x,s.z,s.yaw,s.speed=0,0,0,0,0,0
         s.graph,s.match,s.clips,s.changes=stats(),stats(),{},{}
         s.adjusted,s.locked,s.feet=stats(),stats(),{}
@@ -166,6 +177,23 @@ local function afterPhysics(c)
         c.motionMatch3D("locked",false)
     end
     local q=drive(s,i)
+    -- Sparse animation consumes the complete controller motion between
+    -- observations. Grounding and the graph remain fixed-step systems.
+    if s.stride and s.stride>1 then
+        if (i+1)%s.stride~=0 then return end
+        local rate=60/s.stride
+        q.velocity=localXZ((s.x-s.px)*rate,(s.z-s.pz)*rate,s.yaw)
+        q.turnRate=(s.yaw-s.face)*rate
+        s.px,s.pz,s.face=s.x,s.z,s.yaw
+        for n,id in ipairs({"match","adjusted"}) do
+            c.set(id,{position={s.x,0,s.z},rotation={0,s.yaw,0}})
+            q.contactWeight=n-1
+            c.motionMatch3D(id,"assets/moves.match.json",q,{output="pose",seconds=1/rate})
+            leg(c,id,s[id],"l")
+            leg(c,id,s[id],"r")
+        end
+        return
+    end
     local speed=length(s.vx,s.vz)
     s.speed=math.max(speed,s.speed-0.8)
     local y=s.grade*s.z

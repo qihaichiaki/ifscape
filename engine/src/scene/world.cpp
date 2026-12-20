@@ -10,13 +10,25 @@
 #include <cmath>
 #include <set>
 #include <stdexcept>
+#include <string_view>
 
 namespace ifscape {
 namespace {
-void require(bool condition, const std::string& message) {
-    if (!condition) throw std::invalid_argument(message);
+void require(bool condition, std::string_view message) {
+    if (!condition)
+        throw std::invalid_argument(std::string(message));
 }
 template<class T> void decode(const Json& value, T& target) { value.get_to(target); }
+void decode(const Json& value, int& target) {
+    require(value.is_number_integer() && value.get<double>() >= INT32_MIN && value.get<double>() <= INT32_MAX,
+            "expected integer");
+    target = value.get<int>();
+}
+void decode(const Json& value, float& target) {
+    require(value.is_number(), "expected number");
+    target = value.get<float>();
+    require(std::isfinite(target), "expected finite number");
+}
 void decode(const Json& value, uint16_t& target) {
     require(value.is_number_integer() && value>=0 && value<=65535,"expected unsigned 16-bit integer");
     target=value.get<uint16_t>();
@@ -214,6 +226,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("fogStart",v.fogStart); a("fogEnd",v.fogEnd); a("shadowSize",v.shadowSize); a("shadows",v.shadows);
         a("shadowCascades",v.shadowCascades); a("shadowSoftness",v.shadowSoftness);
         a("shadowCache", v.shadowCache);
+        a("pointShadowLimit", v.pointShadowLimit);
         a("exposure",v.exposure); a("bloom",v.bloom);
         a("filmic", v.filmic);
         a("warmth", v.warmth);
@@ -235,6 +248,10 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("wind",v.wind);
         a("ibl",v.ibl); a("iblIntensity",v.iblIntensity); a("iblRotation",v.iblRotation);
         a("iblBackground",v.iblBackground);
+        a("irradiance", v.irradiance);
+        a("irradianceIntensity", v.irradianceIntensity);
+        a("irradianceBlend", v.irradianceBlend);
+        a("irradianceBias", v.irradianceBias);
         a("mirrorPoint",v.mirrorPoint); a("mirrorNormal",v.mirrorNormal); a("mirrorScale",v.mirrorScale);
     } else if constexpr (std::is_same_v<Type,Ocean>) {
         a("deep",v.deep); a("shallow",v.shallow); a("foam",v.foam); a("height",v.height);
@@ -463,14 +480,14 @@ Entity& World::spawnPrefab(const std::string& id, const std::string& prefab, con
     size_t added = 0;
     try {
         for (const auto& row : rows) {
-            const auto& name = row.at("id").get_ref<const std::string&>();
-            auto& e = create(name);
+            const auto& entityId = row.at("id").get_ref<const std::string&>();
+            auto& e = create(entityId);
             ++added;
             loadEntity(e, row);
-            loadAcoustics(name, row);
+            loadAcoustics(entityId, row);
             if (validateNow) {
-                validateEntity(name, e);
-                require(!e.body2d || !e.body3d, name + ": conflicting physics dimensions");
+                validateEntity(entityId, e);
+                require(!e.body2d || !e.body3d, entityId + ": conflicting physics dimensions");
                 if (e.body2d)
                     validateBody(e, *e.body2d);
                 if (e.body3d)
@@ -481,10 +498,10 @@ Entity& World::spawnPrefab(const std::string& id, const std::string& prefab, con
         // A failed spawn must not leave voices, bodies or reused names behind.
         // Only erase keys inserted by this call, never pre-existing children.
         for (size_t i = 0; i < added; ++i) {
-            const auto& name = rows[i].at("id").get_ref<const std::string&>();
-            emitters_.erase(name);
-            zones_.erase(name);
-            objects_.erase(name);
+            const auto& entityId = rows[i].at("id").get_ref<const std::string&>();
+            emitters_.erase(entityId);
+            zones_.erase(entityId);
+            objects_.erase(entityId);
         }
         nextInstance_ = before;
         throw;
@@ -592,6 +609,11 @@ void validateComponent(const Environment& environment) {
             finiteVector(env.mirrorNormal) && glm::length(env.mirrorNormal)>1.e-6f,
             "invalid mirror plane or render scale");
     require(env.ibl.empty() || probePath(env.ibl),"expected a baked assets/*.ibl environment");
+    require(env.irradiance.empty() || (assetPath(env.irradiance) && env.irradiance.ends_with(".irradiance")),
+            "expected a baked assets/*.irradiance volume");
+    require(env.irradianceIntensity >= 0 && env.irradianceIntensity <= 64 && env.irradianceBlend >= 0 &&
+                env.irradianceBlend <= 1 && env.irradianceBias >= 0 && env.irradianceBias <= .5f,
+            "invalid irradiance intensity, blend or normal bias");
     require(env.look.empty() || (assetPath(env.look) && env.look.ends_with(".look")),
             "expected a baked assets/*.look color volume");
     require(env.warmth >= -1 && env.warmth <= 1 && env.tint >= -1 && env.tint <= 1,
@@ -601,6 +623,7 @@ void validateComponent(const Environment& environment) {
     require(env.iblIntensity>=0 && std::isfinite(env.iblIntensity) && std::isfinite(env.iblRotation) &&
             env.iblBackground>=0 && env.iblBackground<=1,"invalid probe intensity, rotation or background");
     require(env.shadowCascades>=1 && env.shadowCascades<=3,"shadowCascades must be 1..3");
+    require(env.pointShadowLimit >= 0 && env.pointShadowLimit <= 8, "pointShadowLimit must be 0..8");
     require(env.samples==1 || env.samples==2 || env.samples==4,"samples must be 1, 2 or 4");
     require(env.shadowSoftness>=0 && env.shadowSoftness<=1,"shadowSoftness must be in [0,1]");
     require(env.temporalSharpness >= 0 && env.temporalSharpness <= 1, "temporalSharpness must be in [0,1]");
@@ -625,9 +648,10 @@ void validateComponent(const Light3D& l) {
             l.softness>=0 && l.softness<=1 && l.priority>=-32768 && l.priority<=32767 &&
             l.scatter>=0 && std::isfinite(l.scatter),
             "invalid local light or priority");
-    require((!l.shadows && l.cookie.empty()) || (l.cone>=.1f && l.range>=.01f),
-            "projected lights need a spot cone >= 0.1 degrees and range >= 0.01");
+    require((!l.shadows && l.cookie.empty()) || (l.range >= .01f && (l.cone == 0 || l.cone >= .1f)),
+            "projected lights need a point or spot cone >= 0.1 degrees and range >= 0.01");
     if (!l.cookie.empty()) {
+        require(l.cone >= .1f, "a light cookie requires a spotlight");
         require(assetPath(l.cookie), "expected an assets/ light cookie");
         const auto ext = assetExtension(l.cookie);
         require(ext == ".png" || ext == ".jpg" || ext == ".jpeg", "expected a PNG or JPEG light cookie");
@@ -648,13 +672,6 @@ struct PatchReader {
     size_t& read;
     template<class T> void operator()(const char* key,T& value) const {
         if (!source.contains(key)) return;
-        if constexpr (std::is_same_v<T,int>) {
-            const auto& v=source.at(key);
-            require(v.is_number_integer() && v.get<double>()>=INT32_MIN && v.get<double>()<=INT32_MAX,
-                    std::string(key)+": expected integer");
-        }
-        if constexpr (std::is_same_v<T,float>)
-            require(source.at(key).is_number(),std::string(key)+": expected number");
         Reader{source}(key,value);
         ++read;
     }

@@ -83,11 +83,29 @@ Windows 4.3 路径先画深度和视空间法线。每个像素沿四条切片�
 ```
 
 - `intensity` 控制线性能量，随距离平方衰减，在 `range` 米内平滑衰减到零。`cone` 是半角，取值 0 到小于 90°，零代表点光。边缘从半角的 `1 - softness` 处开始渐暗。
-- `cookie` 和 `shadows` 仅支持半角至少 0.1°、范围至少 0.01 米的聚光灯。两者相互独立。图片缩放到 512×512，RGB 从 sRGB 近似还原为线性滤色，透明处完全遮光。图案可随实体的旋转与父级动画运动。关掉网格 `receiveShadow` 可以忽略遮挡，仍能接收图案。每盏投影阴影灯有独立的 1024² 深度层，需要重绘光锥内的投影网格。
+- 聚光灯可分别开启 `cookie` 和 `shadows`，半角至少 0.1°、范围至少 0.01 米。灯片缩放到 512×512，RGB 从 sRGB 近似还原为线性滤色，透明处完全遮光。图案可随实体的旋转与父级动画运动。关掉网格 `receiveShadow` 可以忽略遮挡，仍能接收图案。每盏开启阴影的聚光灯有独立的 1024² 深度层。
 - 点光和聚光灯均可设 `scatter` 控制单次散射，建议从 0.01 开始。零表示关闭。此效果在半分辨率上采样到不透明表面，再按深度合成。它不进入探针烘焙，不模拟多重散射、玻璃折射或透明物体遮挡。小灯前过亮时同时降低强度与散射。所有灯均关闭时不执行该通道。
-- 最多 8 盏保留投影细节，另有 8 盏可参与体积散射。超出时按 `priority` 从高到低、再按相机处估算的亮度取舍。超出投影预算的灯仍可能以普通灯照亮表面。重要投影应保留预算。查看报告 `resources.gpu.stage` 下的 `lightOverflow`、`projectorOverflow`、`volumeOverflow`，配合 `spotShadows` 与 `volumeLights` 调整。
+- 最多 8 盏聚光灯保留投影细节，另有 8 盏灯可参与体积散射。超出时按 `priority` 从高到低、再按相机处估算的亮度取舍。超出投影预算的灯仍可能以普通灯照亮表面。重要投影应保留预算。查看报告 `resources.gpu.stage` 下的 `lightOverflow`、`projectorOverflow`、`volumeOverflow`，配合 `spotShadows` 与 `volumeLights` 调整。
 
 Lua 可用 `c.light3D("rose", {scatter=.02, intensity=860})` 试光。C++ 修改实体的 `Light3D`。运行 `python -B -m tests spotlights` 验证跨端投影方向、颜色、透明滤光、遮挡、动态开关和优先级。方案参考[投影贴图](https://docs.unity.com/en-us/engine/6000.3/manual/lighting-overview/lighting-light-sources/cookies/introduction)、[体积光照](https://bartwronski.com/publications/)和[等角采样](https://diglib.eg.org/server/api/core/bitstreams/2143dfde-e77d-4507-a9fa-c82e529b7bbb/content#page=3)。若境的积分针对点光源附近的视线区间，先裁剪到光锥，再用等角采样降低近光源的噪声。
+
+## 原生点光投影
+
+灯笼、吊灯、火把等向四周发光的物体可用点光源，省略 `cone` 或设成 0。为主灯开启 `shadows` 后，人物、栏杆和墙壁能遮住对应方向的直射光和体积光。发光灯罩如果不透明，会把自己内部的灯完全遮住，通常应单独关闭灯罩的 `mesh.castShadow`。
+
+```json
+{
+  "id": "lantern", "position": [1.3, 2.4, -1],
+  "light": {"color": "#ffca83", "range": 7, "intensity": 35,
+            "shadows": true, "priority": 3, "scatter": 0.01}
+}
+```
+
+Windows GL 4.3 对每盏选中点光使用六个 512² 视图，每面留出四像素滤波边界。每层可排四面，四盏约占 24 MiB 深度纹理，另计静态缓存。灯光移动时六面一起失效。让少数影响轮廓的灯投影，装饰小灯保留直射和泛光即可。点光投影需要 `range` 至少 0.01 米，灯片仅适用于聚光灯。
+
+`environment.pointShadowLimit` 是独立预算，整数 0 到 8，默认 4，按灯的优先级和相机处估算的亮度选择。环境中的 `shadows` 只开关太阳阴影。GL 3.3 和 Web 仍绘制点光，省略其阴影。研读和原生灯光统计提供 `pointShadowSupported`、`pointShadowSize`、`pointShadowLimit`、`pointShadows`、`pointShadowOverflow`，最后一项包括不支持时被略过的投影请求。
+
+用 `python -B -m tests point_shadows shadow_refresh` 检查六面、棱角、动态挡板、优先级和整幅重绘对照。六面投影可参阅 [GPU Gems 第 12 章](https://developer.nvidia.com/gpugems/gpugems/part-ii-lighting-and-shadows/chapter-12-omnidirectional-shadow-mapping)，局部光阴影图集可对照 [Unity HDRP 的阴影预算](https://github.com/Unity-Technologies/Graphics/blob/master/Packages/com.unity.render-pipelines.high-definition/Documentation~/Shadows-in-HDRP.md)。若境使用透视深度比较和解析选面，复用聚光灯的深度纹理数组。
 
 ## 原生阴影缓存
 
@@ -95,7 +113,7 @@ Windows 的 `gl43` 路径默认启用 `environment.shadowCache`。改为 `false`
 
 没有变化就保留整层。物体移动、消失或改变剪裁贴图时，更新区域会同时覆盖新旧投影。蒙皮、形态键和风吹顶点会触发更新。投影矩阵变化、深度层重分配或单层超过 16384 个投影图元组会完整绘制。光源优先级决定哪些灯获得投影，选中集合不变时，各灯的深度纹理层保持稳定。
 
-同一聚光灯照到大量固定建筑和活动角色时，若固定部分连续三次更新保持稳定，且重绘区域较大，可额外保存固定部分深度。后续更新先恢复受影响区域中的建筑深度，再画剩余物体。每帧最多新增一份，每盏约 4 MiB，共至多 32 MiB。关闭缓存会释放这些纹理。太阳光级联使用原位更新。思路参考 [Unreal Engine 的阴影失效与静动分离](https://dev.epicgames.com/documentation/en-us/unreal-engine/virtual-shadow-maps-in-unreal-engine)，若境使用常规深度纹理、矩形裁剪和 [OpenGL 同格式图像复制](https://registry.khronos.org/OpenGL/extensions/ARB/ARB_copy_image.txt)。
+同一盏灯照到大量固定建筑和活动角色时，若固定部分连续三次更新保持稳定，且重绘区域较大，可额外保存固定部分深度。后续更新先恢复受影响区域中的建筑深度，再画剩余物体。每帧最多新增一份，聚光灯每盏约 4 MiB，点光每面约 1 MiB。分配后会复用，关闭缓存可释放这些额外纹理。太阳光级联使用原位更新。思路参考 [Unreal Engine 的阴影失效与静动分离](https://dev.epicgames.com/documentation/en-us/unreal-engine/virtual-shadow-maps-in-unreal-engine)，若境使用常规深度纹理、矩形裁剪和 [OpenGL 同格式图像复制](https://registry.khronos.org/OpenGL/extensions/ARB/ARB_copy_image.txt)。
 
 查看 `resources.gpu.stage.shadowCache`。首张截图常常只有完整绘制，要观察连续帧或在回放里多次捕获。
 
@@ -215,6 +233,37 @@ python ifscape.py bake . --anchor hall --exclude player --frames 60 --out light/
 播放器复制该时刻的世界，移除 `--exclude` 所指定的整棵子树，可重复此选项。现有局部探针不参与采集，远景环境仍然生效。六个相机各渲染一张两倍面宽的线性 HDR 图，不推进游戏，不含界面、粒子、尾迹、屏幕空间遮蔽、泛光和相机调色。镜面最高精度级直接从六个面降采样，其余级别重新积分。`--preview` 仅供查看方位、亮斑和穿墙情况，使用简单色调映射，与游戏最终调色不同。
 
 相对的 `--out` 路径从工程 `assets/` 开始，允许写明 `assets/` 前缀。预览路径相对于当前目录。两个文件都需要新路径。若更改房间装饰后重烘焙，可指定另一个版本名，查看预览后再改场景的 `map`。完成后在引擎仓库用 `python -B -m tests probes` 可复验六个自发光面、旋转锚点、排除项和跨端材质图。
+
+## 让角色经过不同的反射光
+
+彩窗的直射光落在地毯上，旁边白墙和走过的人物也该染上一点颜色。可在 Windows GL 4.3 上烘焙一组固定位置的漫反射采样点。它们覆盖世界空间，刚体和蒙皮角色沿路逐像素取样，无需第二套 UV。金属反射继续由全景、局部反射探针和镜面承担。
+
+在房间的工程目录执行。先不要在场景里引用尚未生成的文件。示例房间长宽约六米，地板位于 y = 0，角色实体名为 `player`。
+
+```powershell
+python ifscape.py bake . --at -2.8 0.5 -2.4 --grid 8 3 7 --spacing 0.8 0.9 0.8 --exclude player --bounces 2 --out light/room.irradiance --preview room.png --json
+```
+
+`--at` 给出首点世界坐标，`--grid` 给出 X、Y、Z 三个方向的点数，`--spacing` 为相邻点之间的米数。末点是首点加上各轴的「点数减一」乘以间距。每轴 1 到 128 点，总数上限 8192，间隔 0.025 到 100 米。首点坐标每轴绝对值不超过十万米。建议让首层离开地板约半格，沿窄墙两侧布点，避开封闭实体内部。预览按 Y 从低到高排列水平切片，X 向右、Z 向下，色块显示球面平均入射光。强光靠近接收面或墙很薄时应缩小间距。
+
+把以下字段加入同一场景的 `environment`，移动相机和角色核查效果。也可用 Lua 的 `c.environment` 或 C++ 的 `world.environment`。
+
+```json
+{
+  "irradiance": "assets/light/room.irradiance",
+  "irradianceIntensity": 1,
+  "irradianceBlend": 1,
+  "irradianceBias": 0.06
+}
+```
+
+- `irradianceIntensity` 在 0 到 64 之间调节已经烘焙的能量。`irradianceBlend` 从 0 到 1 逐渐取代原有环境漫反射，设为 0 可对照片。光场外半格到一格之间逐渐过渡回环境光。去掉文件引用即可停用。
+- `irradianceBias` 取 0 到 0.5，按最短格间距的比例沿接收面法线偏移查询点。先试 0.06。偏移太小可能让墙角变黑，过大会让几何边缘跨入另一间房。
+- `--size` 每面可选 16、32、64 像素，默认 16。小光源随视角闪烁地落入不同采样点时再提高。`--bounces` 为 1 到 4，默认 1。第一轮记录天空、自发光、无光照材质和受直射光照亮的漫反射面，每多一轮读取前一轮完成的整张光场。`--exposure` 在最后一轮之后调整，额外 1 档使能量翻倍。时间较长时加大 `--timeout`。
+- 所有视角固定在同一回放帧，使用同一组阴影。采集高细节不透明和镂空表面，忽略艺术环境补光、已有局部探针与光场、反光高光、半透明、水、粒子、界面、后期。使用 `--exclude` 排除可动角色、携带灯和开关门，可多次指定。分区关卡先通过回放载入需要的区域。光场不会随门、灯或天气实时改变，场景当前可指定一个轴对齐规则网格。
+- 需要原生 GL 4.3 和至少三个片元着色器存储块。GL 3.3 和 Web 沿用原有环境照明。渲染报告的 `stage.irradiance`、研读记录的 `counts.irradiance` 标明是否支持、请求、启用以及当前网格与常驻显存。每点 1168 字节，文件另有 48 字节头。多张已加载的光场分别占用内存和显存。
+
+若境用六面光栅化和九项球谐保存低频光照，并用 16 × 16 八面体方向图保存距离和距离平方的平均值。每像素最多取八个相邻点，按朝向和距离方差抑制穿墙漏光。此近似仍可能在薄墙、细小遮挡物和极亮的间接光之间出错。可见性插值参考 [Majercik 等的辐照度场论文](https://jcgt.org/published/0008/02/01/)，动态物体使用预计算照明的制作思路可对照 [Unreal 体积光照贴图](https://dev.epicgames.com/documentation/unreal-engine/volumetric-lightmaps-in-unreal-engine?lang=en-US)。用 `python -B -m tests cli.irradiance irradiance` 复验白炉、红蓝双室、薄墙、移动接收体、光场切换和平台回退。
 
 ## 先观察单一光源
 

@@ -3,7 +3,7 @@ import {bounds,roots} from './staging.js';
 import {Hierarchy} from './hierarchy.js';
 import {Catalog} from './catalog.js';
 import {references} from './material-values.js';
-const kinds={glb:'cube',gltf:'cube',instances:'layers',ibl:'probe',look:'look',png:'image',jpg:'image',jpeg:'image',wav:'audio',ogg:'audio',cpp:'code',hpp:'code',h:'code',lua:'code',json:'file'};
+const kinds={glb:'cube',gltf:'cube',instances:'layers',ibl:'probe',irradiance:'sun',look:'look',png:'image',jpg:'image',jpeg:'image',wav:'audio',ogg:'audio',cpp:'code',hpp:'code',h:'code',lua:'code',json:'file'};
 export const propNames={position:'位置',rotation:'旋转',scale:'缩放',visible:'可见',speed:'速度',strideCm:'步长 (cm)',ringCm:'鸣钟距离 (cm)'};
 export class Panels{
   assetFilter='';assetType='all';logRows=[];hiddenGroups=new Set();
@@ -205,7 +205,8 @@ export class Panels{
         html+=group(lamp.cone?'聚光灯':'点光源','sun',
           `<div class="kv"><span>强度</span><code>${num(lamp.intensity)}</code><span>范围</span><code>${num(lamp.range)} m</code>
           <span>散射</span><code>${num(lamp.scatter)}</code><span>优先级</span><code>${lamp.priority}</code>
-          ${lamp.cone?`<span>投影</span><code>${num(lamp.cone)}°${lamp.shadows?' · 阴影':''}</code>`:''}
+          ${lamp.cone?`<span>投影</span><code>${num(lamp.cone)}°${lamp.shadows?' · 阴影':''}</code>`:
+            `<span>点光阴影</span><code>${lamp.shadows?'已请求六面阴影':'关闭'}</code>`}
           ${lamp.cookie?`<span>灯片</span><code class="clip" title="${esc(lamp.cookie)}">${esc(lamp.cookie.split('/').at(-1))}</code>`:''}</div>`+
           btn('lighting','sun','试调选中灯光','调整灯光','stage-link'));
       }
@@ -307,7 +308,7 @@ export class Panels{
   assets(){
     const s=this.app.state,root=this.roots.get('assets'),cards=this.catalog.cards;
     const groups={all:['全部资源','folder'],catalog:['布景','plus'],prefab:['预制体','prefab'],cube:['模型','cube'],layers:['实例组','layers'],
-      probe:['光照图','probe'],look:['查色表','look'],image:['图像','image'],audio:['音频','audio'],code:['代码','code'],file:['数据','file']};
+      probe:['光照图','probe'],sun:['间接光场','sun'],look:['查色表','look'],image:['图像','image'],audio:['音频','audio'],code:['代码','code'],file:['数据','file']};
     const type=this.assetType,terms=this.assetFilter.toLowerCase().trim().split(/\s+/).filter(Boolean);
     const sprites=s.assets.filter(f=>!cards.has(f.path)&&!this.catalog.prefabFiles.has(f.path));
     const choices=[...cards.values(),...sprites];

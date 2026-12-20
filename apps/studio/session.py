@@ -557,7 +557,11 @@ class Session:
                     "reads": sorted(READS),
                     "hierarchy": hierarchy.describe(),
                     "operations": list(OPERATIONS),
-                    **({"arrays": composition.describe()} if self.dimension == "3d" else {}),
+                    **(
+                        {"arrays": composition.describe(), "lighting": lighting.describe()}
+                        if self.dimension == "3d"
+                        else {}
+                    ),
                     "request": {
                         "v": PROTOCOL,
                         "session": self.id,

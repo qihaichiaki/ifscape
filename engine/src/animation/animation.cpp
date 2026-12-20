@@ -2,7 +2,6 @@
 #include "layer.hpp"
 #include <algorithm>
 #include <cmath>
-#include <set>
 #include <stdexcept>
 
 namespace ifscape::animation {
@@ -39,9 +38,15 @@ Vec4 Track::sample(float time) const {
     return {q.x,q.y,q.z,q.w};
 }
 LocalPose Rig::sample(const std::string& model, const std::string& name, float at, bool loop) const {
-    LocalPose pose{{nodes.begin(), nodes.end()}, morphDefaults};
+    LocalPose pose;
+    sample(pose, model, name, at, loop);
+    return pose;
+}
+void Rig::sample(LocalPose& pose, const std::string& model, const std::string& name, float at, bool loop) const {
+    pose.nodes.assign(nodes.begin(), nodes.end());
+    pose.morphs = morphDefaults;
     if (name.empty())
-        return pose;
+        return;
     const auto found = clips().find(name);
     if (found == clips().end())
         throw std::runtime_error(model + ": unknown animation " + name);
@@ -71,7 +76,6 @@ LocalPose Rig::sample(const std::string& model, const std::string& name, float a
     }
     for (const auto& track : clip.morphs)
         track.sample(time, pose.morphs);
-    return pose;
 }
 void LocalPose::blend(const LocalPose& target, float weight) {
     if (nodes.size() != target.nodes.size() || morphs.size() != target.morphs.size())
@@ -87,47 +91,63 @@ void LocalPose::blend(const LocalPose& target, float weight) {
     }
 }
 LocalPose Rig::basePose(const Mesh& mesh, bool lod) const {
+    PoseWorkspace work;
+    basePose(work, mesh, lod);
+    return std::move(work.base);
+}
+void Rig::basePose(PoseWorkspace& work, const Mesh& mesh, bool lod) const {
     // Mix both 1D players in local space. A rotating parent must carry its
     // descendants along an arc even while a transition is interrupted.
-    const auto player = [&](const auto& p) {
-        auto pose = sample(mesh.model, p.animation, p.time, p.loop);
-        if (!p.blendAnimation.empty() && p.blendWeight > 0)
-            pose.blend(sample(mesh.model, p.blendAnimation, p.blendTime, p.blendLoop), std::min(1.f, p.blendWeight));
-        return pose;
+    const auto player = [&](const auto& p, LocalPose& pose) {
+        sample(pose, mesh.model, p.animation, p.time, p.loop);
+        if (!p.blendAnimation.empty() && p.blendWeight > 0) {
+            sample(work.blend, mesh.model, p.blendAnimation, p.blendTime, p.blendLoop);
+            pose.blend(work.blend, std::min(1.f, p.blendWeight));
+        }
     };
-    auto pose = player(mesh);
+    auto& pose = work.base;
+    player(mesh, pose);
     if (mesh.graph && mesh.graph->transition) {
         const auto& t = *mesh.graph->transition;
-        if (!t.capture)
-            pose.blend(player(t), 1 - t.weight);
-        else if (!lod)
+        if (!t.capture) {
+            player(t, work.target);
+            pose.blend(work.target, 1 - t.weight);
+        } else if (!lod)
             pose.blend(t.capture->main, 1 - t.weight);
         else if (mesh.lodModel == t.capture->lodModel && !t.capture->lod.nodes.empty())
             pose.blend(t.capture->lod, 1 - t.weight);
     }
-    return pose;
 }
 Pose Rig::evaluate(const Mesh& mesh, bool lod) const {
-    auto basePoseData = basePose(mesh, lod);
-    auto& local = basePoseData.nodes;
     Pose pose;
-    pose.morphs = std::move(basePoseData.morphs);
+    PoseWorkspace work;
+    evaluate(mesh, lod, pose, work, PoseOutput::Skin);
+    return pose;
+}
+void Rig::evaluate(const Mesh& mesh, bool lod, Pose& pose, PoseWorkspace& work, PoseOutput output) const {
+    basePose(work, mesh, lod);
+    auto& local = work.base.nodes;
+    pose.morphs.swap(work.base.morphs);
     Hierarchy fallback;
     if (hierarchy.order.size()!=nodes.size()) fallback.build(nodes);
     const auto& tree=fallback.order.empty()?hierarchy:fallback;
     if (mesh.layers.size()>8) throw std::invalid_argument(mesh.model+": too many animation layers");
     for (const auto& layer:mesh.layers) {
-        const layers::Mask mask(*this,tree,layer,mesh.model);
+        // The resolved flags are only live after this pose is composed.
+        const layers::Mask mask(*this, tree, layer, mesh.model, work.resolved);
         if (layer.weight==0) {
             for (const auto* name : {&layer.animation, &layer.reference})
                 if (!name->empty() && !clips().contains(*name))
                     throw std::runtime_error(mesh.model + ": unknown animation " + *name);
             continue;
         }
-        const auto target = sample(mesh.model, layer.animation, layer.time, layer.loop);
-        LocalPose reference;
+        auto& target = work.target;
+        auto& reference = work.blend;
+        sample(target, mesh.model, layer.animation, layer.time, layer.loop);
         if (!layer.reference.empty())
-            reference = sample(mesh.model, layer.reference, layer.referenceTime, false);
+            sample(reference, mesh.model, layer.reference, layer.referenceTime, false);
+        else
+            reference.nodes.clear();
         layers::apply(*this, local, layer, mask, target.nodes, reference.nodes);
         if (!pose.morphs.empty()) {
             const auto& base = layer.reference.empty() ? morphDefaults : reference.morphs;
@@ -142,29 +162,64 @@ Pose Rig::evaluate(const Mesh& mesh, bool lod) const {
         }
     }
     if (!mesh.morphs.empty()) {
-        std::set<size_t> seen;
+        auto& seen = work.resolved;
+        seen.assign(pose.morphs.size(), 0);
         for (const auto& value:mesh.morphs) {
             const auto index=morphIndex(value.node,value.target);
-            if (!seen.insert(index).second) throw std::invalid_argument(mesh.model+": duplicate morph override");
+            if (seen.at(index))
+                throw std::invalid_argument(mesh.model + ": duplicate morph override");
+            seen[index] = 1;
             pose.morphs.at(index)=value.weight;
         }
     }
     for (const auto weight:pose.morphs)
         if (!std::isfinite(weight)) throw std::invalid_argument(mesh.model+": non-finite morph weight");
     pose.matrices.resize(nodes.size());
-    for (const auto i:tree.order) {
-        const auto& n = nodes[i];
-        pose.matrices[i] = n.local(local[i]);
-        if (n.parent>=0) pose.matrices[i]=pose.matrices[n.parent]*pose.matrices[i];
+    const bool constrained = !mesh.constraints.empty() || (mesh.graph && mesh.graph->correction);
+    if (output == PoseOutput::Sockets && !constrained) {
+        // A few queried attachments typically touch one limb and the spine.
+        // Keep identical local interpolation, form only requested chains.
+        work.resolved.assign(nodes.size(), 0);
+        pose.palettes.clear();
+        return;
     }
-    if (!mesh.constraints.empty() || (mesh.graph && mesh.graph->correction))
+    work.resolved.clear();
+    for (const auto i : tree.order)
+        transform(pose, work.base, i);
+    if (constrained)
         constrain(mesh, pose, tree);
-    for (const auto& skin:skins) {
-        auto& palette=pose.palettes.emplace_back();
-        palette.reserve(skin.nodes.size());
-        for (size_t j=0;j<skin.nodes.size();++j)
-            palette.push_back(pose.matrices[skin.nodes[j]]*skin.inverseBind[j]);
+    if (output == PoseOutput::Sockets) {
+        pose.palettes.clear();
+        return;
     }
-    return pose;
+    pose.palettes.resize(skins.size());
+    for (size_t i = 0; i < skins.size(); ++i) {
+        const auto& skin = skins[i];
+        auto& palette = pose.palettes[i];
+        palette.resize(skin.nodes.size());
+        for (size_t j=0;j<skin.nodes.size();++j)
+            palette[j] = pose.matrices[skin.nodes[j]] * skin.inverseBind[j];
+    }
+}
+void Rig::transform(Pose& pose, const LocalPose& local, size_t i) const {
+    const auto& n = nodes[i];
+    pose.matrices[i] = n.local(local.nodes[i]);
+    if (n.parent >= 0)
+        pose.matrices[i] = pose.matrices[n.parent] * pose.matrices[i];
+}
+void Rig::resolveJoint(Pose& pose, PoseWorkspace& work, size_t node) const {
+    if (work.resolved.empty() || work.resolved.at(node))
+        return;
+    work.chain.clear();
+    // No recursion even when a file contains a very deep hierarchy.
+    for (size_t i = node; !work.resolved[i]; i = size_t(nodes[i].parent)) {
+        work.chain.push_back(i);
+        if (nodes[i].parent < 0)
+            break;
+    }
+    for (auto i = work.chain.rbegin(); i != work.chain.rend(); ++i) {
+        transform(pose, work.base, *i);
+        work.resolved[*i] = 1;
+    }
 }
 } // namespace ifscape::animation

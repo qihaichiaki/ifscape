@@ -6,9 +6,9 @@
 
 | 仓库 | 分支和进展 |
 | --- | --- |
-| `D:\dev\ifscape` | `codex/formation-3d`，起始 `466c51e`。集成点 `c6c4b71` 包含原生工作台与独立宿主、分区预取、阵列布景、颜色管理、角色动画与预编译播放器 |
+| `D:\dev\ifscape` | `codex/formation-3d`，起始 `466c51e`。集成点 `7b034d4` 包含原生工作台、分区预取、实例流与散布、漫反射光场、预编译播放器、动作匹配和接触校正 |
 | `D:\dev\ifscape_games\Projects\aerolith` | `codex/first-flight` · `2cde1d2`，飞行、观潮与拍照 |
-| `D:\dev\ifscape_games\Projects\chime` | `codex/clocktower` · `8bc0863`，标题、观演、辅助难度、续玩与三幕战斗 |
+| `D:\dev\ifscape_games\Projects\chime` | `codex/clocktower` · `df02f00`，标题、观演、辅助难度、续玩、三幕战斗和精致档混合抗锯齿 |
 
 只访问明确授权的工程路径，不枚举独立游戏根目录，严格避开 LittleSol 及别名。保护用户存档及原件。无远程推送或外部发布。已交给创作者的两个预览及其用户数据都需保留。
 
@@ -30,7 +30,8 @@ python -B -m tests --list
 - [分区场景](partition.md)已在 Windows 和 Web 验证 4,096 格的实例、物理、往返、源定位和 Studio 单项编辑。独立素材回收核对过压缩图、原图、内嵌与外部文件。第三人称模板另制副本切成 18 区跑完三条回放，24 个采样时刻脚部轨迹相同，边缘仍有少量像素差异。角色示例使用 Quaternius CC0，另以 KayKit 实测[重定向与接触校准](retarget.md)。请用 `new` 新建独立副本练习。
 - 入场及三幕已经在两端演完。《第十三声》10 组和《浮光纪》5 组用例在本阶段早期通过，两作应在交付前以最新版本重跑。双端精简工作包已在中间版本解压验证创建、Hub、Studio、回放和出包，交付版还需重建。
 - 日常验证默认选 Windows 原生，Web 专项、明确的跨平台风险及交付再按需验证。单独运行 `tests/regression/partition.py`、`residency.py`、`animation_residency.py` 等脚本可传 `--platform windows`。原生分批上传、共享动画库、支撑脚锁定、斜坡贴合、阵列布景和调色已经合入。独立工作包中间版完成 Hub、Studio、回放与分发试验。
-- 正在改进运动画质、大场景布景、动作匹配和大型项目热刷新。查看各分支最新提交，避免重复工作。研发临时根为 `D:\dev\agent\codex\temp\Ifscape\production-20261220-0327`，其中临时 Git 工作树在使用时不可删除，必要的本轮工作记录见 `HANDOFF.md`。新一轮另建隔离目录并显式设置 TEMP、TMP、IFSCAPE_HOME 和 IFSCAPE_TEST_ROOT。
+- [静态实例](instances.md)的 65,536 棵树在相同相机下仅 1 像素相差 3 色阶。960×540 无阴影测试中位帧从 68.47 降到 0.62 ms。需要独立逻辑和物理的物体保留实体。原生光场见[布光](lighting.md)，用 `python -B -m tests cli.irradiance irradiance` 复验。在《第十三声》副本对照过两个反弹轮次，原作沿用手工布光。
+- 当前继续点光阴影、光场创作、多人动画和大场景编辑响应。查看各分支最新提交，避免重复工作。研发临时根为 `D:\dev\agent\codex\temp\Ifscape\production-20261220-0327`，其中临时 Git 工作树在使用时不可删除，必要的本轮工作记录见 `HANDOFF.md`。新一轮另建隔离目录并显式设置 TEMP、TMP、IFSCAPE_HOME 和 IFSCAPE_TEST_ROOT。
 - 最终工作包和两作另置 `dist\v0.5.0`。验明来源、许可、离线新建、玩法、回放、独立包、原生窗口及声音后再交付。交付完成后才通过 Codex 向龙娘会话 `01a26916-8365-7570-9dd1-061c6b8554e8` 发送一次通知，授权其独立验收。尚未发送。
 
 按工作需要查阅 [构建与交付](build.md)、[预制件](prefabs.md)、[帧分析](frame-profile.md)、[研读](study.md)、[工作台](studio-3d.md) 和 [工作包](../apps/hub/WORKSHOP.md)。其他入口见根 README。

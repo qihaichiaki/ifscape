@@ -179,20 +179,22 @@ Mat4 Sockets::sample(Assets& assets,const World& world,const std::string& id,std
     const auto& mesh=*entity.mesh;
     if (mesh.model.starts_with("@")) throw std::invalid_argument(id+": primitives have no sockets");
     const auto& rig=this->rig(assets,mesh.model);
-    if (node.starts_with("#"))
-        return world.matrix(id) * pose(rig, mesh).matrices.at(rig.resolve(node, mesh.model));
+    if (node.starts_with("#")) {
+        const auto index = rig.resolve(node, mesh.model);
+        return world.matrix(id) * pose(rig, mesh, index).matrices.at(index);
+    }
     const auto found=rig.nodeNames.find(node);
     if (found==rig.nodeNames.end())
         throw std::invalid_argument(id+": missing glTF node "+std::string(node)+" in "+mesh.model);
-    return world.matrix(id)*pose(rig,mesh).matrices.at(found->second);
+    return world.matrix(id) * pose(rig, mesh, found->second).matrices.at(found->second);
 }
 float Sockets::morph(Assets& assets,const Mesh& mesh,std::string_view node,std::string_view target) {
     const auto& r=rig(assets,mesh.model);
     const auto index=r.morphIndex(node,target);
     return pose(r,mesh).morphs.at(index);
 }
-const Pose& Sockets::pose(const Rig& rig,const Mesh& mesh) {
-    const auto& s=last_;
+const Pose& Sockets::pose(const Rig& rig, const Mesh& mesh, std::optional<size_t> node) {
+    auto& s = last_;
     const auto* transition = mesh.graph ? mesh.graph->transition.get() : nullptr;
     const auto* correction = mesh.graph ? mesh.graph->correction.get() : nullptr;
     if (mesh.animation.empty() && mesh.blendAnimation.empty() && mesh.layers.empty() &&
@@ -202,21 +204,26 @@ const Pose& Sockets::pose(const Rig& rig,const Mesh& mesh) {
         s.blendTime != mesh.blendTime || s.weight != mesh.blendWeight || s.loop != mesh.loop ||
         s.blendLoop != mesh.blendLoop || s.layers != mesh.layers || s.constraints != mesh.constraints ||
         s.morphs != mesh.morphs) {
-        last_ = {&rig,
-                 mesh.animation,
-                 mesh.blendAnimation,
-                 mesh.time,
-                 mesh.blendTime,
-                 mesh.blendWeight,
-                 mesh.loop,
-                 mesh.blendLoop,
-                 mesh.layers,
-                 mesh.constraints,
-                 mesh.morphs,
-                 mesh.graph ? mesh.graph->transition : nullptr,
-                 mesh.graph ? mesh.graph->correction : nullptr,
-                 rig.evaluate(mesh)};
+        // Invalidate before updating in place. A rejected constraint or
+        // clip must never leave a partially updated result under an old key.
+        s.rig = nullptr;
+        rig.evaluate(mesh, false, s.pose, s.work, PoseOutput::Sockets);
+        s.clip = mesh.animation;
+        s.blend = mesh.blendAnimation;
+        s.time = mesh.time;
+        s.blendTime = mesh.blendTime;
+        s.weight = mesh.blendWeight;
+        s.loop = mesh.loop;
+        s.blendLoop = mesh.blendLoop;
+        s.layers = mesh.layers;
+        s.constraints = mesh.constraints;
+        s.morphs = mesh.morphs;
+        s.transition = mesh.graph ? mesh.graph->transition : nullptr;
+        s.correction = mesh.graph ? mesh.graph->correction : nullptr;
+        s.rig = &rig;
     }
-    return last_.pose;
+    if (node)
+        rig.resolveJoint(s.pose, s.work, *node);
+    return s.pose;
 }
 } // namespace ifscape::animation

@@ -93,6 +93,9 @@ vec3 fresnel(vec3 f0,float cosine) {
 }
 vec3 lighting(vec3 n,vec3 v,vec3 l,vec3 diffuse,vec3 f0,float rough) {
     float nl=clamp(dot(n,l),0.0,1.0);
+#ifdef IFSCAPE_DIFFUSE_CAPTURE
+    return diffuse*(.96/PI)*nl;
+#else
     if (nl<=0.0) return vec3(0);
     vec3 h=normalize(v+l);
     float nv=max(dot(n,v),.0001);
@@ -106,6 +109,7 @@ vec3 lighting(vec3 n,vec3 v,vec3 l,vec3 diffuse,vec3 f0,float rough) {
     float ll=nv*sqrt(nl*nl*(1.0-a2)+a2);
     float smith=.5/max(.0001,lv+ll);
     return ((1.0-f)*diffuse/PI+f*(distribution*smith))*nl;
+#endif
 }
 #ifdef IFSCAPE_GPU_GRID
 const int clusterCount=32*18*48;
@@ -195,6 +199,10 @@ vec3 nearby(vec3 point,vec3 n,vec3 v,vec3 diffuse,vec3 f0,float rough,bool recei
             if (strength<=0.0) continue;
             energy.rgb*=projected(recordAt(id,3),point,n,dot(l,n),receives,false,dx,dy);
         }
+#ifdef IFSCAPE_GPU_GRID
+        else if (receives && energy.w< -2.5)
+            energy.rgb*=pointVisibility(recordAt(id,3),-delta,n,dot(l,n),false);
+#endif
         light+=lighting(n,v,l,diffuse,f0,rough)*energy.rgb*strength;
     }
     return light;

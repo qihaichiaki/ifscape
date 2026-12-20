@@ -162,7 +162,8 @@ struct Light3D {
     // Inverse-square falloff with a smooth cutoff. Cone half-angle in degrees,
     // zero for an omnidirectional light. A spot shines down local -Z.
     float intensity = 10, range = 8, cone = 0, softness = .3f;
-    // Spot only. A projected image uses RGB as a filter and alpha for opacity.
+    // Omnidirectional shadows require the native GL 4.3 path. Only spots
+    // project a cookie, with RGB as a color filter and alpha for opacity.
     bool shadows = false;
     std::string cookie;
     int priority = 0; // greater values retain details first under saturation
@@ -255,6 +256,7 @@ struct Environment {
     bool shadows = true;
     bool shadowCache = true; // reuse unchanged native depth layers or update bounded regions
     int shadowCascades = 1;
+    int pointShadowLimit = 4; // 0..8 point lights, six 512 px faces each
     float shadowSoftness = 0; // 0: fixed PCF, 0..1: blocker-dependent penumbra
     // Exposure in stops. Bloom threshold is measured in exposed linear light.
     float exposure = 0, bloom = .10f, bloomThreshold = 1, vignette = .08f, saturation = 1;
@@ -282,6 +284,9 @@ struct Environment {
     // A shared planar reflection for designated material slots. Zero scale disables it.
     Vec3 mirrorPoint{0}, mirrorNormal{0,1,0};
     float mirrorScale=0;
+    // Native diffuse lighting sampled in world space. Bias is in fractions of a grid interval.
+    std::string irradiance;
+    float irradianceIntensity = 1, irradianceBlend = 1, irradianceBias = .06f;
 };
 struct WaterSample {
     float height=0, verticalSpeed=0;

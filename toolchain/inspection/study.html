@@ -602,10 +602,23 @@
         } else if (c.temporal?.requested) {
           add("stats","时间抗锯齿",(c.temporal.supported ? "独立取景" : "平台回退") + " · " + c.samples + "×");
         }
+        if (c.irradiance?.requested) {
+          const i = c.irradiance;
+          add("stats", "漫反射光场", i.enabled ? i.grid.join(" × ") + " · " + i.samples + " 点" :
+            (i.supported ? "混合量为零" : "平台回退"));
+          if (i.enabled) add("stats", "光场间距（米）", i.spacing.map(number).join(" / "));
+          if (i.gpuBytes) add("stats", "光场常驻显存", (i.gpuBytes / 1048576).toFixed(2) + " MiB");
+        }
         if (c.savedDraws) add("stats","合批省去的调用",c.savedDraws);
         if (c.distanceCulled || c.reducedDetails) add("stats","距离剔除 / 低精度",c.distanceCulled + " / " + c.reducedDetails);
         if (c.reflectionDraws) add("stats","反射绘制调用",c.reflectionDraws);
         if (c.localLights) add("stats","入簇 / 局部光源",c.gridLights + " / " + c.localLights);
+        if (c.spotShadows) add("stats","聚光灯投影", c.spotShadows);
+        if (c.pointShadows || c.pointShadowOverflow) {
+          add("stats","点光投影 / 预算",c.pointShadowSupported ?
+            c.pointShadows + " / " + c.pointShadowLimit + " · 每面 " + c.pointShadowSize + " px" : "平台回退");
+          if (c.pointShadowOverflow) add("stats","未投影的请求",c.pointShadowOverflow,"bad");
+        }
         if (c.lightOverflow) add("stats","光源溢出计数",c.lightOverflow,"bad");
       }
       if (m.audio.volume != null) add("stats","主音量",number(m.audio.volume));

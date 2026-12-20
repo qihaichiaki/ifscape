@@ -13,6 +13,7 @@ from toolchain.projects.project import Problem
 from toolchain.workspace import locations
 from toolchain.workspace.workspace import guard_project
 from . import composition, instance_assets, track_assets, writeback
+from .asset_source import mounted
 from .document import DEFAULTS, entity_path, require
 
 FORMAT = "ifscape.scatter/1"
@@ -60,7 +61,7 @@ def stored(session, key):
         id=key,
     )
     file, recipe = mesh["instances"], f"{RECIPES}/{match[1]}.json"
-    _, source = instance_assets.mounted(session, file)
+    _, source = mounted(session, file)
     path = checked_path(session.project, recipe)
     require(path.is_file() and path.stat().st_nlink == 1, "找不到独立散布配方。", "missing_recipe", file=recipe)
     raw, data = track_assets.load(path, "instances")
@@ -125,12 +126,7 @@ def proposal(session, plan, recipe, options):
             "recipe_conflict",
         )
     else:
-        used = (
-            session.doc.origins.keys()
-            | session.doc.instances.members.keys()
-            | session.runtime.get("entities", {}).keys()
-        )
-        key = composition.new_id(used, stem)
+        key = composition.new_id(composition.reserved_ids(session), stem)
     file, author = available(session.project, f"{stem}_{draft['sha256'][:10]}")
     ticket = fingerprint([session.stamp, session.doc.content, key, file, recipe, options, draft["sha256"]])
     return {**draft, "ticket": ticket, "file": file, "recipeFile": author, "id": key}

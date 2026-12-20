@@ -68,6 +68,10 @@ int fadeMask(float weight,uvec2 pixel) {
 }
 #endif
 #include "probes.glsl"
+#include "irradiance.glsl"
+#ifdef IFSCAPE_DIFFUSE_CAPTURE
+uniform float fieldRange;
+#endif
 
 vec3 linearColor(vec3 c) {
     return mix(c/12.92,pow((c+.055)/1.055,vec3(2.4)),greaterThan(c,vec3(.04045)));
@@ -125,8 +129,15 @@ vec3 shade(vec3 base,vec3 n,vec3 v) {
     }
     vec3 direct=lit*sunlight*visible*cloudShadow(world,toSun);
     direct+=nearby(world,n,v,diffuse,f0,rough,receiveShadow);
+    vec4 field=fieldDiffuse(world,n,normalize(normalWS)*(gl_FrontFacing?1.0:-1.0));
+#ifdef IFSCAPE_DIFFUSE_CAPTURE
+    // The previous completed grid supplies additional diffuse bounces.
+    // Neither the artist's ambient approximation nor glossy highlights
+    // should become baked emissive energy.
+    return direct+field.rgb*field.a*clamp(diffuse,vec3(0),vec3(1))*.96;
+#else
     float hemi=.5+.5*n.y;
-    vec3 ambient=mix(ground*.32,atmosphere*.8,hemi);
+    vec3 ambient=mix(mix(ground*.32,atmosphere*.8,hemi),field.rgb,field.a);
     vec3 r=reflect(-v,n);
     vec3 env=mix(ground*.48,atmosphere,smoothstep(-.55,.65,r.y));
     env=mix(env,fogColor,.48*exp(-abs(r.y)*4.5));
@@ -137,7 +148,7 @@ vec3 shade(vec3 base,vec3 n,vec3 v) {
     vec4 planar=liveReflection(r,rough);
     vec3 reflectance=f*(1.0-.67*rough);
     vec3 indirect=ambient*diffuse*(1.0-f*.75)+env*reflectance*(1.0-planar.a);
-    indirect=indirectLight(indirect,n,v,r,diffuse,f0,rough,1.0-planar.a);
+    indirect=indirectLight(indirect,n,v,r,diffuse,f0,rough,1.0-planar.a,field);
 #ifdef IFSCAPE_GPU_GRID
     if (horizonStrength>0.0 && !blendMode) {
         float obscured=texelFetch(horizonMap,ivec2(gl_FragCoord.xy),0).r*horizonStrength;
@@ -150,6 +161,7 @@ vec3 shade(vec3 base,vec3 n,vec3 v) {
     float ao=mix(1.0,texture(occlusionMap,uv).r,maps.y);
     if (receiveShadow) ao*=indirectVisibility(world,n);
     return direct+indirect*ao;
+#endif
 }
 void main() {
     if (dot(clipPlane,vec4(world,1))<0.0) discard;
@@ -179,7 +191,11 @@ void main() {
     if (transmission>0.0 && dot(n,v)<0.0) n=-n;
     vec3 color=unlit?base:shade(base,n,v);
     color+=(emissive+objectColor*glow)*linearColor(texture(emissiveMap,uv).rgb);
+#ifdef IFSCAPE_DIFFUSE_CAPTURE
+    frag=vec4(clamp(color,vec3(0),vec3(128)),min(1.0,distance(eye,world)/fieldRange));
+#else
     frag=vec4(aerial(world,v,min(color,vec3(128))),blendMode||coverage?alpha:1.0);
+#endif
 #ifdef IFSCAPE_MOTION
     if (writeMotion) {
         motionVector();

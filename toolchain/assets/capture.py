@@ -5,6 +5,7 @@ import sys
 import tempfile
 
 from toolchain.assets.iblfile import SIZES, inspect_probe
+from toolchain.assets.irradiance import check_grid, inspect_field, preview_field
 from toolchain.build.package import sha256
 from toolchain.inspection.replay import compose
 from toolchain.paths import TOOLS
@@ -15,8 +16,20 @@ from toolchain.workspace.workspace import policy
 
 def plan(args, project):
     """Check every source and destination before compiling or starting the player."""
-    if args.size not in SIZES or not -24 <= args.exposure <= 24:
-        raise Problem("usage", f"Use a cube size from {SIZES} and an exposure within +/-24.")
+    grid = args.grid
+    sizes = (16, 32, 64) if grid else SIZES
+    size = args.size if args.size is not None else (16 if grid else 128)
+    if size not in sizes or not -24 <= args.exposure <= 24:
+        raise Problem("usage", f"Use a cube size from {sizes} and an exposure within +/-24.")
+    if grid:
+        if args.at is None or args.spacing is None or args.samples is not None:
+            raise Problem("usage", "Use --grid with --at and --spacing. GGX --samples applies to .ibl only.")
+        try:
+            check_grid(grid, args.at, args.spacing)
+        except ValueError as exc:
+            raise Problem("usage", str(exc)) from exc
+    elif args.spacing is not None or args.bounces is not None:
+        raise Problem("usage", "--spacing and --bounces require --grid.")
     if args.at is not None and not all(math.isfinite(x) and abs(x) <= 1.e7 for x in args.at):
         raise Problem("usage", "Use a finite position in the range +/-10 million metres.")
     if args.anchor == "" or any(not x for x in args.exclude):
@@ -27,8 +40,9 @@ def plan(args, project):
     if not out.is_absolute():
         out = project.path / out if out.parts[:1] == ("assets",) else root / out
     out = rules.guard_project(out)
-    if not out.is_relative_to(root) or out.suffix != ".ibl":
-        raise Problem("bad_probe", "Use a new .ibl filename under the selected project's assets/ directory.")
+    suffix = ".irradiance" if grid else ".ibl"
+    if not out.is_relative_to(root) or out.suffix != suffix:
+        raise Problem("bad_probe", f"Use a new {suffix} filename under the selected project's assets/ directory.")
     relative = out.relative_to(project.path).as_posix()
     if len(relative.encode("utf-8")) > 240 or any(part.startswith(".") for part in out.relative_to(root).parts):
         raise Problem("bad_probe", "Light probe path too long or hidden.")
@@ -42,7 +56,10 @@ def plan(args, project):
             raise Problem("exists", f"Use a new output file: {target}")
     source = None if not args.script else Path("-") if args.script == "-" else project.script(args.script)
     script = compose(project, args, source)
-    request = {"size": args.size*2, "exclude": args.exclude}
+    request = {"size": size if grid else size * 2, "exclude": args.exclude}
+    if grid:
+        script["windowsRenderer"] = "gl43"
+        request.update(grid=grid, spacing=args.spacing, bounces=args.bounces or 1, exposure=args.exposure)
     if args.anchor is not None:
         request["anchor"] = args.anchor
     else:
@@ -82,19 +99,23 @@ def unwrap(cube):
 
 def measure(args, project, binary, prepared):
     script, out, preview = prepared
-    sys.path.insert(0, str(TOOLS / "python"))
-    try:
-        import numpy as np
-        from PIL import Image
-        from .ibl import bake
-    except ImportError as exc:
-        raise Problem("missing_tools", "Lighting capture requires NumPy and Pillow.") from exc
-    n = args.size*2
+    request = script["_probe"]
+    if "grid" not in request or preview:
+        sys.path.insert(0, str(TOOLS / "python"))
+        try:
+            import numpy as np
+            from PIL import Image
+            from .ibl import bake
+        except ImportError as exc:
+            raise Problem("missing_tools", "Lighting previews and .ibl baking require NumPy and Pillow.") from exc
+    n = request["size"]
     with tempfile.TemporaryDirectory(prefix="ifscape-probe-", dir=scratch_dir()) as folder:
         temp = Path(folder)
         report = _native(binary/(project.id+".exe"), script, temp, True, args.timeout)
         if not report.get("ok"):
             raise Problem("probe_failed", "The scene or replay failed.", errors=report.get("errors"))
+        if "grid" in request:
+            return _field(project, temp, request, report.get("probe", {}), out, preview)
         file = temp / "ifscape-probe.rgba16f"
         if (report.get("probe", {}).get("size") != n or not file.is_file()
                 or file.stat().st_size != 6*n*n*8):
@@ -106,7 +127,7 @@ def measure(args, project, binary, prepared):
     np.maximum(cube, 0, out=cube)
     panorama = unwrap(cube)
     base = cube.reshape(6, n//2, 2, n//2, 2, 3).mean(axis=(2,4))
-    data = bake(panorama, args.size, samples=args.samples, exposure=args.exposure, base_faces=base)
+    data = bake(panorama, n // 2, samples=args.samples or 192, exposure=args.exposure, base_faces=base)
     out.parent.mkdir(parents=True, exist_ok=True)
     with out.open("xb") as stream:
         stream.write(data)
@@ -119,5 +140,40 @@ def measure(args, project, binary, prepared):
         srgb = np.power(color/(1+color), 1/2.2)
         with preview.open("xb") as stream:
             Image.fromarray(np.rint(srgb*255).astype("u1")).save(stream, "PNG")
+        result["preview"] = str(preview)
+    return result
+
+
+def _field(project, temp, request, report, out, preview):
+    file = temp / "ifscape-probe.irradiance"
+    if not file.is_file() or any(request[k] != report.get(k) for k in ("grid", "bounces", "size")):
+        raise Problem("missing_probe", "Expected an irradiance volume from a current native Windows test build.")
+    try:
+        info = inspect_field(file, detail=bool(preview))
+        if info["grid"] != request["grid"] or any(
+            not math.isclose(x, y, rel_tol=1e-6, abs_tol=1e-7)
+            for key, src in (("origin", "at"), ("spacing", "spacing"))
+            for x, y in zip(info[key], request[src])
+        ):
+            raise ValueError("Captured volume does not match the requested world grid.")
+    except ValueError as exc:
+        raise Problem("bad_probe", str(exc)) from exc
+    if preview:
+        image = preview_field(info)
+        del info["samples"]
+    out.parent.mkdir(parents=True, exist_ok=True)
+    with out.open("xb") as stream:
+        stream.write(file.read_bytes())
+    result = {
+        "file": str(out),
+        "asset": out.relative_to(project.path).as_posix(),
+        "sha256": sha256(out),
+        "capture": report,
+        **info,
+    }
+    if preview:
+        preview.parent.mkdir(parents=True, exist_ok=True)
+        with preview.open("xb") as stream:
+            image.save(stream, "PNG")
         result["preview"] = str(preview)
     return result

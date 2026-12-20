@@ -1,5 +1,89 @@
 #pragma once
 
+void posePoolTests(const animation::Rig& rig, const Mesh& mesh) {
+    render::PosePool pool;
+    std::vector<Mesh> crowd(80, mesh);
+    const auto& first = pool.get(rig, crowd[0], false);
+    crowd[1].color.x = .35f;
+    check(&pool.get(rig, crowd[1], false) == &first, "tint does not change the pose");
+    check(&pool.get(rig, crowd[1], true) != &first, "independent bindings for a fading LOD");
+    crowd[2].time = std::nextafter(mesh.time, 1.f);
+    check(&pool.get(rig, crowd[2], false) != &first, "adjacent representable phases stay distinct");
+    crowd[3].layers.emplace_back().animation = "Punch_Jab";
+    check(&pool.get(rig, crowd[3], false) != &first, "an upper-body overlay needs its own pose");
+    for (size_t i = 4; i < crowd.size(); ++i) {
+        crowd[i].time = float(i) / 60.f;
+        pool.get(rig, crowd[i], false);
+    }
+    check(&pool.get(rig, crowd[0], false) == &first && first.palettes == rig.evaluate(mesh).palettes,
+          "hash growth preserves palette references and all exact matches");
+    pool.clear();
+    crowd[0].time = .4f;
+    check(pool.get(rig, crowd[0], false).palettes == rig.evaluate(crowd[0]).palettes,
+          "no borrowing across simulation frames");
+    pool.clear();
+    check(pool.get(rig, mesh, true).palettes == rig.evaluate(mesh, true).palettes,
+          "a shrinking crowd retains correct LOD transforms");
+}
+
+void socketPoseTests(Context& c, Assets& assets) {
+    auto& mesh = *c.world.get("a").mesh;
+    const auto original = mesh;
+    const auto rig = animation::Rig::load(assets, mesh.model);
+    posePoolTests(rig, mesh);
+    animation::PoseWorkspace work;
+    animation::Pose pose;
+    const auto hand = rig.resolve("hand_r", mesh.model);
+    const auto foot = rig.resolve("ball_l", mesh.model);
+    mesh.blendAnimation = "Walk";
+    mesh.blendTime = .47f;
+    mesh.blendWeight = .33f;
+    for (int pass = 0; pass < 5; ++pass) {
+        mesh.time = .12f * pass;
+        if (pass == 1) {
+            auto& layer = mesh.layers.emplace_back();
+            layer.root = "spine_01";
+            layer.animation = "Punch_Jab";
+            layer.weight = .62f;
+            layer.time = .19f;
+            layer.modelSpaceRotation = true;
+        } else if (pass == 2) {
+            auto& layer = mesh.layers.front();
+            layer.modelSpaceRotation = false;
+            layer.additive = true;
+            layer.reference = "Idle_Loop";
+        } else if (pass == 3) {
+            auto& aim = mesh.constraints.emplace_back();
+            aim.node = "spine_03";
+            aim.target = {.2f, 1.5f, 1.f};
+        } else if (pass == 4) {
+            mesh.layers.clear();
+            mesh.constraints.clear();
+        }
+        const auto full = rig.evaluate(mesh);
+        rig.evaluate(mesh, false, pose, work, animation::PoseOutput::Sockets);
+        rig.resolveJoint(pose, work, hand);
+        check(pose.palettes.empty() && !full.palettes.empty(), "sockets never build GPU skinning matrices");
+        check(pass == 3 ? work.resolved.empty() : work.resolved[hand] && !work.resolved[foot],
+              "defer unrelated branches unless constraints need the whole pose");
+        for (size_t i = 0; i < rig.nodes.size(); ++i) {
+            rig.resolveJoint(pose, work, i);
+            check(pose.matrices[i] == full.matrices[i] && c.socket("a", "#" + std::to_string(i)) == full.matrices[i],
+                  "socket, lazy FK and skinning agree at each joint");
+        }
+        rig.evaluate(mesh, false, pose, work, animation::PoseOutput::Skin);
+        check(pose.matrices == full.matrices && pose.palettes == full.palettes, "reusable skinning output");
+    }
+    const auto prior = c.socket("a", "hand_r");
+    const auto saved = mesh;
+    mesh.time = .9f;
+    mesh.constraints.emplace_back().node = "missing";
+    rejects([&] { c.socket("a", "hand_r"); }, "failed attachment update");
+    mesh = saved;
+    check(c.socket("a", "hand_r") == prior, "failed sample cannot poison previously valid cache key");
+    mesh = original;
+}
+
 void modelNodesTests() {
     animation::NodeLayout layout;
     layout.parents = {4, 4, -2, -1, 3};
@@ -80,6 +164,7 @@ void modelNodesTests() {
     })lua";
     writeBytes(root / path, Bytes(source.begin(), source.end()));
     Assets assets({root});
+    socketPoseTests(c, assets);
     Script script(assets, path);
     script.call("update", c);
     rejects([&] { script.call("draw", c); }, "node rule writes rejected during draw");

@@ -609,9 +609,16 @@ def _moment(prepared, shot, image, declarations, size):
             "gridLights",
             "lightOverflow",
             "shadowCascades",
+            "spotShadows",
+            "pointShadowSupported",
+            "pointShadowLimit",
+            "pointShadowSize",
+            "pointShadows",
+            "pointShadowOverflow",
             "samples",
             "temporal",
             "horizonOcclusion",
+            "irradiance",
             "placements",
         ):
             if key in stage:

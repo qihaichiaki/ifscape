@@ -1,23 +1,40 @@
 """Scene lighting and budget inspection without serializing every mesh."""
 
 from toolchain.assets.iblfile import inspect_probe
+from toolchain.assets.irradiance import HEADER, LIMIT, STRIDE, inspect_field
 from toolchain.assets.look import inspect_look
+from toolchain.projects.project import Problem
 
+from .asset_source import mounted
 from .document import entity_path, require
 
 GRADE = ("filmic", "warmth", "tint", "contrast", "exposure", "saturation", "vignette", "look", "lookStrength")
+FORMATS = (".ibl", ".look", ".irradiance")
+
+
+def describe():
+    return {
+        "only": ["lights", "looks", "irradiance"],
+        "samples": {"only": "irradiance", "file": "<path>", "layer": 0, "offset": 0, "limit": 24},
+        "space": "world",
+        "layerAxis": "y",
+        "order": "x + nx * (y + ny * z)",
+        "edit": "/environment/",
+    }
 
 
 def info(file, root):
     path = file.relative_to(root).as_posix()
     if (
         not path.startswith("assets/")
-        or not path.endswith((".ibl", ".look"))
+        or not path.endswith(FORMATS)
         or len(path.encode("utf-8")) > 240
         or any(p.startswith(".") or p.endswith((".", " ")) for p in path.split("/"))
     ):
         return {}
     try:
+        if path.endswith(".irradiance"):
+            return {"irradiance": inspect_field(file)}
         if path.endswith(".look"):
             metadata = inspect_look(file)
             return {"look": {k: metadata[k] for k in ("edge", "space", "minimum", "maximum")}}
@@ -29,15 +46,64 @@ def info(file, root):
     return {"probe": {"size": metadata["size"], "levels": metadata["levels"]}}
 
 
+def field_samples(session, name, layer, offset, limit):
+    require(isinstance(name, str) and name.endswith(".irradiance"), "请选择 .irradiance 文件。")
+    try:
+        file, digest = mounted(session, name, limit=HEADER.size + STRIDE * LIMIT)
+        key, data = getattr(session, "_field_samples", (None, None))
+        if digest != key:
+            # Keep one decoded field for paging. The digest is still checked
+            # on each request so a stale mount cannot describe new pixels.
+            data = inspect_field(file, detail=True)
+            mounted(session, name, limit=HEADER.size + STRIDE * LIMIT)
+            session._field_samples = (digest, data)
+    except (OSError, ValueError) as exc:
+        raise Problem("invalid_asset", "无法读取间接光场。", file=name, reason=str(exc)) from exc
+    nx, ny, nz = data["grid"]
+    require(layer is None or (type(layer) is int and 0 <= layer < ny), "请检查高度层从 0 开始的序号。", layers=ny)
+    total = data["points"] if layer is None else nx * nz
+    items = []
+    for n in range(offset, min(total, offset + limit)):
+        index = n if layer is None else n % nx + nx * (layer + ny * (n // nx))
+        xyz = [index % nx, (index // nx) % ny, index // (nx * ny)]
+        position = [v + k * step for v, k, step in zip(data["origin"], xyz, data["spacing"])]
+        items.append({"index": index, "cell": xyz, "position": position, **data["samples"][index]})
+    return {
+        "file": name,
+        "irradiance": {k: v for k, v in data.items() if k != "samples"},
+        "total": total,
+        "items": items,
+    }
+
+
 def listing(session, args):
     doc = session.doc
     require(doc.three, "请选择三维场景。")
     offset, limit, query = args.get("offset", 0), args.get("limit", 24), args.get("query", "")
-    require(type(offset) is int and offset >= 0 and type(limit) is int and 1 <= limit <= 100, "请检查分页范围。")
+    only = args.get("only", "lights")
+    detail = only == "irradiance" and "file" in args
+    maximum = LIMIT if detail else 100
+    require(type(offset) is int and offset >= 0 and type(limit) is int and 1 <= limit <= maximum, "请检查分页范围。")
     require(isinstance(query, str), "请提供筛选关键字。")
     terms = query.casefold().split()
-    only = args.get("only", "lights")
-    require(only in ("lights", "looks"), "请选择灯光 lights 或调色表 looks。")
+    require(only in ("lights", "looks", "irradiance"), "请选择灯光 lights、调色表 looks 或间接光场 irradiance。")
+    require(detail or not ({"file", "layer"} & args.keys()), "查看采样点请提供 only=irradiance 和 file。")
+    env = doc.current["environment"]
+    if only == "irradiance":
+        result = {
+            "revision": session.revision,
+            "scene": doc.scene,
+            "environment": {k: v for k, v in env.items() if k.startswith("irradiance")},
+        }
+        if detail:
+            require(not terms, "采样点请用 layer、offset 和 limit 筛选。")
+            result.update(field_samples(session, args["file"], args.get("layer"), offset, limit))
+        else:
+            fields = [
+                row for row in session.files if "irradiance" in row and all(t in row["path"].casefold() for t in terms)
+            ]
+            result.update(total=len(fields), items=fields[offset : offset + limit])
+        return result
     grade = {key: doc.current["environment"][key] for key in GRADE}
     if only == "looks":
         looks = [
@@ -87,7 +153,8 @@ def listing(session, args):
         "items": items,
         "environment": {
             **grade,
-            **{k: v for k, v in doc.current["environment"].items() if k.startswith(("ibl", "mirror", "mist"))},
+            **{k: v for k, v in env.items() if k.startswith(("ibl", "mirror", "mist", "irradiance"))},
+            "pointShadowLimit": env["pointShadowLimit"],
         },
     }
     frame = session.runtime
@@ -102,6 +169,11 @@ def listing(session, args):
             "indirectShadows",
             "indirectOverflow",
             "spotShadows",
+            "pointShadowSupported",
+            "pointShadows",
+            "pointShadowLimit",
+            "pointShadowSize",
+            "pointShadowOverflow",
             "projectors",
             "projectorOverflow",
             "volumeLights",
@@ -112,6 +184,7 @@ def listing(session, args):
             "probeCount",
             "probeBytes",
             "color",
+            "irradiance",
         )
         result["runtime"] = {"frame": frame.get("frame"), **{k: stage[k] for k in fields if k in stage}}
     return result

@@ -4,6 +4,7 @@ import {Trial,showTrial,same,rgb,tint} from './trial.js';
 import {Guides} from './guides.js';
 import {Optics} from './focus.js';
 import {Grading,validateGrade} from './grading.js';
+import {Irradiance,fieldRows,validateField} from './irradiance.js';
 
 // Runtime cameras contain single-precision numbers. Preserve the source's
 // authored decimal whenever the player would render the same value.
@@ -32,7 +33,7 @@ export const lightingTabs=[
     '日月', ['azimuth','方位 °',-180,180,1],['elevation','高度 °',-90,90,1],
     ['intensity','强度',0,8],['sunSize','日月大小',.1,6],['sun','光源色'],['ambient','环境色'],
     '天空与地面',['sky','天顶色'],['horizon','地平线'],['ground','地面色'],
-    '阴影',['shadows','开启阴影'],['shadowSize','覆盖范围',1,120,.1],['shadowCascades','阴影级数',1,3,1],
+    '太阳阴影',['shadows','开启阴影'],['shadowSize','覆盖范围',1,120,.1],['shadowCascades','阴影级数',1,3,1],
     ['shadowSoftness','阴影柔度',0,1]
   ]],
   ['ibl','环境','environment',[
@@ -66,7 +67,7 @@ export const lightingTabs=[
   ['light','灯光','light',[
     '灯具',['color','灯色'],['intensity','强度',0,160,.1],['range','半径 m',.1,30,.1],
     ['scatter','体积散射',0,.08,.001],['priority','优先级',-10,10,1],
-    '聚光投影',['cone','半锥角 °',0,89,.5],['softness','边缘柔度',0,1],['shadows','开启阴影'],['cookie','灯片']
+    '投影',['cone','半锥角 °',0,89,.5],['softness','边缘柔度',0,1],['shadows','开启阴影'],['cookie','灯片']
   ]],
   ['probe','探针','probe',[
     '区域照明',['map','光照图'],['intensity','强度',0,4],['projected','盒投影'],['priority','优先级',-10,10,1],
@@ -83,7 +84,7 @@ export class Lighting extends Trial{
   beforeName='原画面';
   aimHint='Alt 拖动日月';
   writeCamera=true;
-  constructor(app,{tab,map,look}={}){
+  constructor(app,{tab,map,look,irradiance}={}){
     super(app);
     const {environment,ocean,entities}=this.s.document.values;
     const entity=entities[this.id];
@@ -91,6 +92,8 @@ export class Lighting extends Trial{
     this.values=structuredClone(this.original);
     if(map)this.values.environment.ibl=map;
     if(look)this.values.environment.look=look;
+    if(irradiance)this.values.environment.irradiance=irradiance;
+    this.openField=!!irradiance||(!map&&!environment.ibl&&!!environment.irradiance);
     this.canFrame=!!(entity&&this.live.entities[this.id]);
     this.files=new Map(this.s.assets.map(a=>[a.path,a]));
     this.header='<div class="lighting-budget" hidden></div>';
@@ -102,11 +105,15 @@ export class Lighting extends Trial{
   reset(){
     this.values=structuredClone(this.original);
     this.sun=this.startSun;
+    if(this.field)this.field.saved=null;
     this.optics.reset();
   }
   bindFields(){
     this.optics=new Optics(this);
-    if(this.writeCamera)this.grade=new Grading(this);
+    if(this.writeCamera){
+      this.grade=new Grading(this);
+      this.field=new Irradiance(this,this.openField);
+    }
     const canvas=document.createElement('canvas');
     canvas.width=this.after.width;canvas.height=this.after.height;
     canvas.id='trialVolume';canvas.hidden=true;
@@ -125,6 +132,8 @@ export class Lighting extends Trial{
         this.schedule();
       }else if(button.id==='spotPreset'){
         this.change('cone',28);
+      }else if(button.id==='pointPreset'){
+        this.change('cone',0);
       }else if(button.dataset.preset)this.preset(+button.dataset.preset);
       else if(button.dataset.restore){
         const key=button.dataset.restore;
@@ -140,7 +149,10 @@ export class Lighting extends Trial{
   }
   fields(tab){
     this.tab=tab;
-    const [,,section,rows]=this.tabs.find(([id])=>id===tab);
+    const [,,section,entries]=this.tabs.find(([id])=>id===tab);
+    const budget=this.writeCamera&&['sun','light'].includes(tab);
+    const rows=budget?[...entries,'点光阴影 · 场景共用',['pointShadowLimit','上限 / 盏',0,8,1]]:
+      this.field?.active?fieldRows:entries;
     this.section=section;
     const set=this.values[section];
     for(const button of $$('[data-light-tab]')){
@@ -172,11 +184,12 @@ export class Lighting extends Trial{
           title="显示或隐藏此处试调的范围与过渡带">${icon('cube',13)}范围</button></div>`;
       if(!object?.[tab])html+='<p class="hint">当前时刻没有该组件，请停止播放回到开局。</p>';
       else if(this.hidden.includes(this.id)||!object.visible)html+='<p class="hint">该对象在当前视图中已隐藏。</p>';
-      if(tab==='light')html+='<p class="hint">半锥角为 0 时是点光。沿局部 −Z 投影，+Y 朝灯片上方。'+
-        '<button id="spotPreset">转为聚光灯</button></p>';
+      if(tab==='light')html+='<p class="hint"><span id="lampAdvice"></span>'+
+        '<button id="spotPreset">转为聚光灯</button><button id="pointPreset">转为点光源</button></p>';
       else html+='<p class="hint">盒投影适合室内。实体原点是采集中心，尺寸随实体缩放。</p>';
     }
-    if(tab==='ibl')html+=[...this.files.values()].some(f=>f.probe)?
+    if(tab==='ibl'&&this.field)html+=this.field.tabs();
+    if(tab==='ibl'&&!this.field?.active)html+=[...this.files.values()].some(f=>f.probe)?
       '<p class="hint">光照图替代半球环境光。背景混合为 0 时，光照依旧生效。</p>':
       '<p class="hint">将烘焙好的 .ibl 光照图放入工程 assets 目录，即可试用全景照明。</p>';
     this.panel.innerHTML=html+rows.map(row=>{
@@ -186,11 +199,12 @@ export class Lighting extends Trial{
       let input;
       if(key==='samples')input=`<select ${target}><option value="1">关闭</option>
         <option value="2">2× MSAA</option><option value="4">4× MSAA</option></select>`;
-      else if(['ibl','map','cookie','look'].includes(key)){
+      else if(['ibl','map','cookie','look','irradiance'].includes(key)){
         const image=key==='cookie';
-        const options=[...this.files.values()].filter(f=>key==='look'?f.look:image?
+        const asset=key==='look'||key==='irradiance';
+        const options=[...this.files.values()].filter(f=>asset?f[key]:image?
           f.path.startsWith('assets/')&&['png','jpg','jpeg'].includes(f.type):f.probe);
-        const empty=key==='map'?'':`<option value="">${key==='look'?'不使用':image?'无灯片':'半球环境光'}</option>`;
+        const empty=key==='map'?'':`<option value="">${asset?'不使用':image?'无灯片':'半球环境光'}</option>`;
         input=`<select ${target}>${empty}${options.map(f=>
           `<option value="${esc(f.path)}">${esc(f.path.slice(7))}</option>`).join('')}</select>`;
       }else if(typeof set[key]==='boolean')input=`<input type="checkbox" ${target}>`;
@@ -202,15 +216,17 @@ export class Lighting extends Trial{
     }).join('');
     const file=$('[data-key="cookie"],[data-key="map"],[data-key="ibl"]',this.panel);
     if(file)file.insertAdjacentHTML('afterend','<div class="lighting-map"></div>');
+    if(budget)this.panel.insertAdjacentHTML('beforeend','<p id="pointShadowInfo" class="hint" role="status"></p>');
     if(tab==='probe')this.panel.insertAdjacentHTML('beforeend','<p class="hint" id="probeExtent"></p>');
     this.grade?.mount();
-    this.mirror.mount(tab==='ibl'&&this.editPlane!==false);
+    this.field?.mount();
+    this.mirror.mount(tab==='ibl'&&!this.field?.active&&this.editPlane!==false);
     this.panel.scrollTop=0;
     this.refresh();
   }
   value(key,original=false){
     const sun=original?this.startSun:this.sun;
-    const set=(original?this.original:this.values)[this.section];
+    const set=(original?this.original:this.values)[key==='pointShadowLimit'?'environment':this.section];
     if(key==='windX'||key==='windZ')return set.wind[key==='windX'?0:1];
     if(key.startsWith('size'))return set.size['XYZ'.indexOf(key.at(-1))];
     return key in sun?sun[key]:set[key];
@@ -248,7 +264,16 @@ export class Lighting extends Trial{
     }
     const spot=$('#spotPreset',this.panel);
     this.grade?.refresh();
-    if(spot)spot.hidden=this.value('cone')>=.1;
+    this.field?.refresh();
+    if(spot){
+      const point=$('#pointPreset',this.panel),omni=this.value('cone')===0,cookie=!!this.value('cookie');
+      spot.hidden=!omni;point.hidden=omni;point.disabled=cookie;
+      point.title=cookie?'先将灯片设为「无灯片」':'设为向四周发光，保留阴影设置';
+      $('[data-light="cookie"]',this.panel).disabled=omni&&!cookie;
+      $('[data-key="softness"]',this.panel).hidden=omni;
+      $('#lampAdvice',this.panel).textContent=omni?'点光源向四周发光。灯片仅供聚光灯使用。':
+        '沿局部 −Z 投影，+Y 朝上。'+(cookie?'转为点光前请先移除灯片。':'');
+    }
     const extent=$('#probeExtent',this.panel);
     if(extent&&this.live.entities[this.id]){
       const tr=pose(this.live.entities,this.id);
@@ -266,6 +291,7 @@ export class Lighting extends Trial{
       this.values.environment.direction=same(this.sun,this.startSun)?this.original.environment.direction:
         towards(this.sun.azimuth,this.sun.elevation);
     }else if(key==='windX'||key==='windZ')this.values.environment.wind[key==='windX'?0:1]=value;
+    else if(key==='pointShadowLimit')this.values.environment.pointShadowLimit=value;
     else if(key.startsWith('size'))this.values.probe.size['XYZ'.indexOf(key.at(-1))]=value;
     else this.values[this.section][key]=value;
     this.refresh(active);
@@ -300,10 +326,10 @@ export class Lighting extends Trial{
     this.values.environment.direction=towards(this.sun.azimuth,this.sun.elevation);
     this.refresh();
   }
-  referenceRequest(plan){return this.grade?.reference(plan);}
+  referenceRequest(plan){return this.field?.reference(plan)??this.grade?.reference(plan);}
   async render(request,canvas){
     if(this.writeCamera&&canvas===this.before){
-      if(this.grade.isolating){
+      if(this.grade.isolating||this.field.isolating){
         this.lastReference=null;
         return super.render(request,canvas);
       }
@@ -324,32 +350,53 @@ export class Lighting extends Trial{
     if(stats){
       const {localLights,probeVolumes,projectors,volumeLights,lightOverflow,projectorOverflow,volumeOverflow}=stats;
       const {clusters:c,indirectOverflow}=stats;
-      const overflow=lightOverflow||projectorOverflow||volumeOverflow||indirectOverflow;
+      const {pointShadowSupported:supported,pointShadows:points,pointShadowLimit:limit,
+        pointShadowOverflow:dropped,pointShadowSize:edge}=stats;
+      const pointPanel=$('#pointShadowInfo',this.panel);
+      const usage=supported===undefined?'':supported?`点光阴影 ${points}/${limit}`:'点光阴影不可用';
+      const issue=dropped?(supported?`点光阴影超限 ${dropped} 盏`:`播放器省略 ${dropped} 盏点光阴影`):'';
+      if(pointPanel){
+        pointPanel.classList.toggle('error',!!dropped);
+        pointPanel.textContent=supported===undefined?'当前播放器未报告点光阴影状态。':
+          supported?`本帧${usage}，每盏 6 面 × ${edge}²。${dropped?'可提高场景上限或关键灯优先级。':'不受太阳阴影开关影响。'}`:
+          '当前播放器保留点光，省略点光阴影。可继续编辑并保存供支持的播放器使用。';
+      }
+      const overflow=lightOverflow||projectorOverflow||volumeOverflow||indirectOverflow||dropped;
       this.budget.classList.toggle('error',!!overflow);
-      const text=`灯光 ${localLights}　投影 ${projectors}　散射 ${volumeLights}　探针 ${probeVolumes}`;
+      const text=`灯光 ${localLights}　聚光投影 ${projectors}　散射 ${volumeLights}　探针 ${probeVolumes}`;
       const compute=c?.method==='compute';
       const grid=!c?'':compute?`计算着色器 · 分区峰值 ${c.peakLights}/${c.lightsPerCell}`:
         `纹理分区 · 每区上限 ${c.lightsPerCell}`;
       const alert=[compute&&c.droppedSources&&'舍弃光源 '+c.droppedSources,
         compute&&c.droppedLightLinks&&'舍弃分区引用 '+c.droppedLightLinks,
-        !compute&&lightOverflow&&'灯光超限 '+lightOverflow,projectorOverflow&&'投影舍弃 '+projectorOverflow,
+        !compute&&lightOverflow&&'灯光超限 '+lightOverflow,projectorOverflow&&'聚光投影舍弃 '+projectorOverflow,issue,
         volumeOverflow&&'散射舍弃 '+volumeOverflow,indirectOverflow&&'胶囊超限 '+indirectOverflow].filter(Boolean);
-      this.budget.textContent=overflow?alert.join(' · '):[text,grid].filter(Boolean).join('　');
-      this.budget.title=[text,grid,c&&`候选灯 ${stats.gridLights}/${c.activeLimit}，胶囊 ${stats.indirectShadows}/${c.contactLimit}`,
+      this.budget.textContent=overflow?alert.join(' · '):[text,points?usage:grid].filter(Boolean).join('　');
+      this.budget.title=[text,usage,grid,c&&`候选灯 ${stats.gridLights}/${c.activeLimit}，胶囊 ${stats.indirectShadows}/${c.contactLimit}`,
         c&&`本帧光照数据上传 ${stats.lightUploadBytes} 字节`,compute&&'同一盏灯可能在多个分区超限。'].filter(Boolean).join('\n');
     }
     const show=this.volumeOn&&['light','probe'].includes(this.tab)&&this.live.entities[this.id]?.[this.tab];
     this.guides.canvas.hidden=!show;
     if(show)this.guides.previewVolume(this.camera,pose(this.live.entities,this.id),{[this.tab]:this.values[this.tab]});
+    this.field?.render(stats);
     return result;
   }
   proposal(){
     const changes=[],request=this.baseRequest(),env=this.values.environment;
     validateGrade(env);
-    request.lightingStats=['light','probe','ibl'].includes(this.tab);
+    validateField(env);
+    request.lightingStats=['sun','light','probe','ibl'].includes(this.tab);
     const {light,probe}=this.values;
-    if(light&&(light.shadows||light.cookie)&&(light.cone<.1||light.range<.01))
-      throw Error('投影需半锥角至少 0.1°、半径至少 0.01 米。点光请取消阴影并选择无灯片。');
+    if(!Number.isInteger(env.pointShadowLimit)||env.pointShadowLimit<0||env.pointShadowLimit>8)
+      throw Error('点光阴影上限须为 0 到 8 之间的整数。');
+    if(light){
+      if(light.cone<0||light.cone>=90)throw Error('点光的半锥角为 0°，聚光灯的半锥角须小于 90°。');
+      if(light.cookie&&!light.cone)throw Error('点光源不支持灯片。请移除灯片，或转为聚光灯。');
+      if(light.shadows||light.cookie){
+        if(light.range<.01)throw Error('开启阴影或使用灯片时，半径至少为 0.01 米。');
+        if(light.cone>0&&light.cone<.1)throw Error('聚光投影的半锥角至少为 0.1°。点光请设为 0°。');
+      }
+    }
     if(probe&&probe.size.some(v=>v<=0))throw Error('探针尺寸须为正数。');
     for(const obj of [light,probe])if(obj&&(!Number.isInteger(obj.priority)||obj.priority< -32768||obj.priority>32767))
       throw Error('优先级须为 −32768 到 32767 之间的整数。');

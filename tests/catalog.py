@@ -80,6 +80,7 @@ STUDIO_CHECKS = {
     "studio_prefabs",
     "studio_partition",
     "studio_scatter",
+    "studio_indirect",
     *STUDIO_SCENES,
     "locations",
     "navigation",
@@ -154,6 +155,12 @@ def all_checks(work, reports, jobs, base):
         ("--work", work / "instances", "--reports", reports / "instances", *parallel),
     )
     yield Check(
+        "skinning",
+        "tests/regression/skinning.py",
+        "windows+art",
+        ("--work", work / "skinning", "--reports", reports / "skinning", *parallel),
+    )
+    yield Check(
         "motion_matching",
         "tests/regression/motion_matching.py",
         "windows+art",
@@ -166,6 +173,12 @@ def all_checks(work, reports, jobs, base):
         ("--work", work / "prefetch", "--reports", reports / "prefetch", *parallel),
     )
     yield Check(
+        "irradiance",
+        "tests/visual/irradiance.py",
+        "windows+art",
+        ("--work", work / "irradiance", "--reports", reports / "irradiance", *parallel),
+    )
+    yield Check(
         "horizon",
         "tests/visual/horizon.py",
         "windows+art",
@@ -176,6 +189,12 @@ def all_checks(work, reports, jobs, base):
         "tests/visual/temporal.py",
         "windows+art",
         ("--work", work / "temporal", "--reports", reports / "temporal", *parallel),
+    )
+    yield Check(
+        "point_shadows",
+        "tests/visual/point_shadows.py",
+        "windows+art",
+        ("--work", work / "point_shadows", "--reports", reports / "point_shadows", *parallel),
     )
     yield Check(
         "shadow_refresh",
@@ -239,6 +258,12 @@ def all_checks(work, reports, jobs, base):
         "apps/studio/tests/scatter.py",
         "windows",
         ("--work", work / "studio_scatter", "--reports", reports / "studio_scatter", *parallel),
+    )
+    yield Check(
+        "studio_indirect",
+        "apps/studio/tests/indirect.py",
+        "windows",
+        ("--work", work / "studio_indirect", "--reports", reports / "studio_indirect", *parallel),
     )
     yield Check(
         "templates",
@@ -389,7 +414,11 @@ AREAS = {
     "apps/studio/frontend/ui.js": "cli.replay_preview audio_changes locations",
     "apps/studio/frontend/shortcut": "shortcuts navigation",
     "apps/studio/frontend/panels.js": "locations",
-    "apps/studio/frontend/lighting.js": "illumination staging sequence studio_partition",
+    "apps/studio/frontend/lighting.js": "illumination staging sequence studio_partition studio_indirect",
+    "apps/studio/frontend/irradiance.js": "studio_indirect",
+    "apps/studio/tests/indirect.py": "studio_indirect",
+    "apps/studio/tests/test_irradiance.py": "studio_indirect",
+    "apps/studio/asset_source.py": "studio_scatter studio_indirect",
     "apps/studio/frontend/grading.js": "studio_partition",
     "apps/studio/frontend/mirror.js": "illumination",
     "apps/studio/frontend/trial.js": "staging illumination materials motion sequence collision studio_partition",
@@ -430,7 +459,7 @@ AREAS = {
     "apps/studio/tests/grading.py": "studio_partition",
     "apps/studio/tests/test_grading.py": "studio_partition",
     "toolchain/projects/partition.py": "cli.partition partition studio_partition",
-    "apps/studio/lighting.py": "illumination studio_partition",
+    "apps/studio/lighting.py": "illumination studio_partition studio_indirect",
     "apps/studio/resources.py": "refresh sequence controllers studio_scatter",
     "apps/studio/sequences.py": "sequence",
     "apps/studio/inputs.py": "controllers",
@@ -460,12 +489,23 @@ AREAS = {
     "engine/tests/foot_lock_tests.hpp": "core replay.locomotion",
     "docs/footing3d.md": "core replay.locomotion motion_matching",
     "engine/src/animation/document.cpp": "core animation3d animation_residency model_nodes",
-    "engine/src/animation/rig.hpp": "core animation3d animation_residency",
+    "engine/src/animation/rig.hpp": "core animation3d animation_residency skinning",
     "engine/src/assets/assets.cpp": "core residency animation_residency prefetch",
     "engine/src/assets/assets.hpp": "core residency animation_residency prefetch",
     "engine/src/assets/prefetch": "prefetch residency",
     "engine/src/rendering/texture_stream": "prefetch residency",
     "engine/src/rendering/instances": "instances cli.instances",
+    "engine/src/rendering/pose_pool": "core skinning",
+    "engine/src/rendering/temporal": "skinning temporal",
+    "engine/src/rendering/irradiance": "irradiance cli.irradiance",
+    "engine/src/rendering/cube.hpp": "point_shadows irradiance probes",
+    "engine/src/rendering/projectors.cpp": "point_shadows shadow_refresh spotlights",
+    "engine/src/rendering/shadow_cache": "point_shadows shadow_refresh",
+    "engine/shaders/project.glsl": "point_shadows spotlights",
+    "engine/src/rendering/bake_field.cpp": "irradiance",
+    "engine/shaders/irradiance.glsl": "irradiance",
+    "toolchain/assets/irradiance": "irradiance cli.irradiance studio_indirect",
+    "toolchain/assets/capture.py": "irradiance cli.irradiance probes",
     "toolchain/assets/instances": "instances cli.instances",
     "toolchain/assets/batch.py": "cli.batch cli.instances",
     "docs/instances.md": "instances cli.instances",
@@ -482,7 +522,7 @@ AREAS = {
     "docs/animation_graph3d.md": "core animation3d",
     "engine/src/animation/root_motion": "animation3d cli.root_motion",
     "engine/include/ifscape/animation3d.hpp": "animation3d",
-    "engine/shaders/world.vert": "animation3d instances temporal",
+    "engine/shaders/world.vert": "animation3d instances skinning temporal",
     "engine/tests/animation3d.hpp": "animation3d",
     "toolchain/assets/root_motion.py": "animation3d cli.root_motion",
     "toolchain/assets/root_bake.py": "animation3d cli.root_motion",
@@ -562,7 +602,7 @@ AREAS = {
     "docs/acoustic-scenes.md": "acoustic_scenes",
     "engine/src/replay/": "cli.projects cli.timing trace_coverage paced_replay",
     "engine/src/scripting/": "cli.scripts scripting regions",
-    "engine/src/rendering/": "platform2d_render replay.2d replay.3d probes spotlights native_lights shadow_refresh temporal mist",
+    "engine/src/rendering/": "platform2d_render replay.2d replay.3d probes spotlights native_lights shadow_refresh temporal mist skinning",
     "engine/shaders/": "platform2d_render probes spotlights native_lights mist",
     "tests/fixtures/platform2d/": "cli.replay_preview trace_coverage paced_replay platform2d_render regions",
     "tests/fixtures/media/": "cli.art cli.compare tutorial",
