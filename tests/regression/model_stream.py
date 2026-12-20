@@ -63,6 +63,10 @@ def relief(index, size, side):
         stream = BytesIO()
         Image.fromarray(pixels.astype("u1")).save(stream, format="PNG")
         mat["texture"] = stream.getvalue()
+        # Embedded detail textures must survive the worker-to-GPU transfer.
+        coat = BytesIO()
+        Image.fromarray(pixels[::16, ::16].astype("u1")).save(coat, format="PNG")
+        mat.update(clearcoat=1, clearcoatRoughness=.2, clearcoatMap=coat.getvalue())
     return BinaryScene(tile, materials={"enamel": mat}).bytes()
 
 
@@ -175,6 +179,12 @@ def run(args):
             flush=True,
         )
         require([g["modelCount"] for g in stages] == [6, 1, 6, 6, 1], stages[-1])
+        if args.side:
+            require([g["layeredDraws"] for g in stages] == [4, 0, 4, 4, 0], stages[-1])
+            pipelines = stages[0]["materialPipelines"]
+            require(not pipelines["failed"], pipelines)
+            if mode == "full" and samples[0]["gpu"]["stream"]["hits"] == 5:
+                require(pipelines["used"] == 1 and pipelines["built"] == 1, pipelines)
         require(stages[0]["dxr"]["deformedMeshes"] > 0, stages[0]["dxr"])
         # Equal poses may share an acceleration structure, even through
         # a mirrored root. A different sample must remain independent.

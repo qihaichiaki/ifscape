@@ -8,14 +8,42 @@
 #include "MotionPS.dxil.hpp"
 #include "RayMeshPS.dxil.hpp"
 #include "RayMotionPS.dxil.hpp"
+#include "BasicMeshPS.dxil.hpp"
+#include "BasicMotionPS.dxil.hpp"
+#include "BasicRayMeshPS.dxil.hpp"
+#include "BasicRayMotionPS.dxil.hpp"
 #include "DepthPS.dxil.hpp"
 #include "AveragePS.dxil.hpp"
 #include "AverageMotionPS.dxil.hpp"
 #include "CompositePS.dxil.hpp"
 #include <stdexcept>
+#include <chrono>
 
 namespace ifscape::render::dx12 {
 namespace {
+D3D12_SHADER_BYTECODE surfaceShader(bool temporal, bool traced, bool layered) {
+    if (layered)
+        return temporal ? (traced ? shader(dxil_RayMotionPS) : shader(dxil_MotionPS))
+                        : (traced ? shader(dxil_RayMeshPS) : shader(dxil_MeshPS));
+    return temporal ? (traced ? shader(dxil_BasicRayMotionPS) : shader(dxil_BasicMotionPS))
+                    : (traced ? shader(dxil_BasicRayMeshPS) : shader(dxil_BasicMeshPS));
+}
+using Clock = std::chrono::steady_clock;
+double elapsed(Clock::time_point start) {
+    return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+}
+Pass meshPass(uint samples, bool temporal, bool traced, bool layered, bool alpha) {
+    const auto vs = temporal ? shader(dxil_MotionVS) : shader(dxil_MeshVS);
+    const auto ps = surfaceShader(temporal, traced, layered);
+    Pass desc{vs, ps, hdrFormat, alpha ? Blend::Alpha : Blend::Opaque,
+              alpha    ? Depth::ReverseRead
+              : traced ? Depth::Equal
+                       : Depth::ReverseWrite};
+    desc.samples = samples;
+    if (temporal)
+        desc.second = hdrFormat;
+    return desc;
+}
 void support(Device& d, DXGI_FORMAT format, uint samples) {
     D3D12_FEATURE_DATA_MULTISAMPLE_QUALITY_LEVELS levels{format, samples, D3D12_MULTISAMPLE_QUALITY_LEVELS_FLAG_NONE,
                                                          0};
@@ -86,19 +114,85 @@ ID3D12PipelineState* Coverage::depth(uint n, bool temporal) {
     }
     return p.Get();
 }
-ID3D12PipelineState* Coverage::opaque(uint n, bool temporal, bool traced) {
-    auto& p = passes_[n / 2].opaque[temporal][traced];
-    if (!p) {
-        const auto vs = temporal ? shader(dxil_MotionVS) : shader(dxil_MeshVS);
-        const auto ps = temporal ? (traced ? shader(dxil_RayMotionPS) : shader(dxil_MotionPS))
-                                 : (traced ? shader(dxil_RayMeshPS) : shader(dxil_MeshPS));
-        Pass desc{vs, ps, hdrFormat, Blend::Opaque, traced ? Depth::Equal : Depth::ReverseWrite};
-        desc.samples = n;
-        if (temporal)
-            desc.second = hdrFormat;
-        p = desc.build(d_);
+void Coverage::finish(bool wait) {
+    auto* target = pending_;
+    const bool blocked = job_.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+    if (!wait && blocked)
+        return;
+    pending_ = nullptr;
+    const auto start = Clock::now();
+    try {
+        target->pipeline = job_.get();
+        ++prepared_;
+        target->prepared = true;
+        if (blocked) {
+            ++waits_;
+            waitMs_ += elapsed(start);
+        }
+    } catch (const std::exception&) {
+        // A speculative failure must not cancel an unrelated scene. Stop
+        // anticipating and let an actual request use the checked build.
+        ++failed_;
+        if (wait)
+            throw;
     }
-    return p.Get();
+}
+void Coverage::schedule(MaterialPipeline& target, const Pass& desc) {
+    if (pending_ || target.pipeline || failed_)
+        return;
+    try {
+        // Only the device, root signature and embedded bytecode cross
+        // threads. Commands and validation remain on the render thread.
+        job_ = std::async(std::launch::async,
+                          [desc, gpu = d_.gpu, root = d_.root] { return desc.compile(gpu.Get(), root.Get()); });
+        pending_ = &target;
+    } catch (const std::system_error&) {
+        ++failed_;
+    }
+}
+void Coverage::anticipate(bool temporal, bool traced) {
+    if (pending_)
+        finish(false);
+    if (!images_.streamedMeshes || pending_ || failed_)
+        return;
+    // Only warm the active MSAA, depth and history configuration. Both
+    // embedded materials and local scene patches can change the variant.
+    const auto n = samples();
+    auto& group = passes_[n / 2];
+    for (bool layered : {false, true}) {
+        auto& p = group.opaque[temporal][traced][layered];
+        if (!p.pipeline)
+            return schedule(p, meshPass(n, temporal, traced, layered, false));
+    }
+    if (images_.streamedAlpha)
+        for (bool layered : {false, true}) {
+            auto& p = group.alpha[traced][layered];
+            if (!p.pipeline)
+                return schedule(p, meshPass(n, false, traced, layered, true));
+        }
+}
+ID3D12PipelineState* Coverage::require(MaterialPipeline& p, const Pass& desc) {
+    if (pending_ == &p)
+        finish(true);
+    if (p.prepared) {
+        ++hits_;
+        p.prepared = false;
+    }
+    if (!p.pipeline) {
+        const auto start = Clock::now();
+        p.pipeline = desc.build(d_);
+        ++built_;
+        buildMs_ += elapsed(start);
+    }
+    return p.pipeline.Get();
+}
+Json Coverage::materials() const {
+    return {{"prepared", prepared_}, {"used", hits_},   {"waits", waits_},     {"waitMs", waitMs_},
+            {"failed", failed_},     {"built", built_}, {"buildMs", buildMs_}, {"pending", pending_ != nullptr}};
+}
+ID3D12PipelineState* Coverage::opaque(uint n, bool temporal, bool traced, bool layered) {
+    auto& p = passes_[n / 2].opaque[temporal][traced][layered];
+    return require(p, meshPass(n, temporal, traced, layered, false));
 }
 ID3D12PipelineState* Coverage::sky(uint n) {
     auto& p = passes_[n / 2].sky;
@@ -109,14 +203,9 @@ ID3D12PipelineState* Coverage::sky(uint n) {
     }
     return p.Get();
 }
-void Coverage::alpha(bool traced) {
-    auto& pipeline = passes_[samples() / 2].alpha[traced];
-    if (!pipeline) {
-        Pass desc{shader(dxil_MeshVS), traced ? shader(dxil_RayMeshPS) : shader(dxil_MeshPS), hdrFormat, Blend::Alpha,
-                  Depth::ReverseRead};
-        desc.samples = samples();
-        pipeline = desc.build(d_);
-    }
+void Coverage::alpha(bool traced, bool layered) {
+    auto& p = passes_[samples() / 2].alpha[traced][layered];
+    auto* pipeline = require(p, meshPass(samples(), false, traced, layered, true));
     auto* cmd = d_.cmd.Get();
     if (multi_ && multi_->velocity) {
         // Reuse opaque color storage and its per-sample depth test. Alpha
@@ -128,7 +217,7 @@ void Coverage::alpha(bool traced) {
         constexpr float clear[4]{};
         cmd->ClearRenderTargetView(color, clear, 0, nullptr);
     }
-    cmd->SetPipelineState(pipeline.Get());
+    cmd->SetPipelineState(pipeline);
 }
 void Coverage::composite(Targets& output) {
     if (!composite_)

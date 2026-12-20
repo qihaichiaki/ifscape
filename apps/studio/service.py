@@ -21,6 +21,7 @@ from .resources import MEDIA, media_tag
 from .session import Session, PROTOCOL, require
 from .hosts import for_target
 from .thumbnails import Sheet
+from .textures import TexturePage
 from .fbx_import import Conversion
 
 STATIC = Path(__file__).resolve().parent / "frontend"
@@ -297,7 +298,7 @@ class Handler(BaseHTTPRequestHandler):
                     )
                     if data["op"] in ("open", "collaborate", "close"):
                         app.register()
-                if isinstance(result, Sheet):
+                if isinstance(result, (Sheet, TexturePage)):
                     result = result.render()
                 elif isinstance(result, Conversion):
                     result = result.run()

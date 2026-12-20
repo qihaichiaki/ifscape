@@ -439,7 +439,7 @@ export class Scene{
     if(!l)return;
     if(this.placing){if(e.button===0)this.place(p);return;}
     clearTimeout(this.wheelTimer);
-    let kind='hit',handle,pending;
+    let kind='hit',handle,pending,surfaceHit;
     if(this.flying)kind='fly';
     else if(!l.flat&&hold)kind='fly';
     else if(!l.flat&&button===b.orbit)kind='orbit';
@@ -483,6 +483,7 @@ export class Scene{
           if(this.draft)this.finishView();
           return;
         }
+        if(hit.id===s.selection)surfaceHit=hit;
         handle={index:s.tool==='rotate'?2:-1,dir:units[2]};
       }
       if(!this.drag){
@@ -490,7 +491,8 @@ export class Scene{
         if(this.app.scenes.foreign||this.app.review.active||!doc[id])return;
         const entries=roots(doc,s.selectedIds);
         const center=s.selectedIds.length>1?bounds(this,doc,s.selectedIds).center:null;
-        this.drag={kind:s.tool,p,handle,id,start:p,lens:l,initial:doc[id],entries,center,revision:s.revision,...guides.pivot};
+        this.drag={kind:s.tool,p,handle,id,start:p,lens:l,initial:doc[id],entries,center,revision:s.revision,
+          ...guides.pivot,surfaceHit};
       }
       if(!this.player.native||this.player.playing)this.player.operate('pause');
     }else return;
@@ -574,6 +576,19 @@ export class Scene{
     }catch(error){this.end(true);this.app.error(error);return;}
     d.p=p;
   }
+  async pickThroughHandle(d){
+    // A stationary press on a transform handle should still identify the
+    // surface underneath it. Never replace or expand the selection here.
+    const pending=this.pendingPick={};
+    try{
+      const hit=await this.pick(d.start);
+      if(this.pendingPick===pending&&d.revision===this.app.state.revision&&hit.id===d.id&&hit.surface?.kind==='mesh'){
+        this.hit=hit;
+        this.app.panels.refreshSurface();
+      }
+    }catch(error){if(this.pendingPick===pending)this.app.error(error);}
+    finally{if(this.pendingPick===pending)this.pendingPick=null;}
+  }
   async end(cancel=false){
     if(this.pendingPick){
       if(cancel)this.pendingPick=null;
@@ -597,9 +612,13 @@ export class Scene{
         this.preview=null;
         this.guides.clearTarget();
         this.render();
-      }else if(!cancel&&d.kind==='moveXZ'&&this.app.state.revision===d.revision){
-        this.hit=d.hit;
-        await this.app.select(d.id);
+      }else if(!cancel&&this.app.state.revision===d.revision&&(d.kind==='moveXZ'||d.surfaceHit)){
+        this.hit=d.surfaceHit||d.hit;
+        if(d.kind==='moveXZ'&&(d.id!==this.app.state.selection||this.app.state.selectedIds.length>1))
+          await this.app.select(d.id);
+        else this.app.panels.refreshSurface();
+      }else if(!cancel&&!d.changed&&d.initial?.mesh&&this.app.state.revision===d.revision){
+        await this.pickThroughHandle(d);
       }
       if(this.draft)this.finishView();
     }else if(cancel){this.draft=null;this.render();}

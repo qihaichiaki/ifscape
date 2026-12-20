@@ -42,13 +42,19 @@ target_sources(ifscape_render PRIVATE
 target_link_libraries(ifscape_render PRIVATE d3d12 dxgi bcrypt)
 
 function(ifscape_dxil shader entry stage)
+  cmake_parse_arguments(PARSE_ARGV 3 dx "BASIC" "" "")
+  set(symbol "${entry}")
+  if(dx_BASIC)
+    set(symbol "Basic${entry}")
+    set(options -DIFSCAPE_BASIC=1)
+  endif()
   set(source "${dx_dir}/shaders/${shader}.hlsl")
-  set(out "${dx_out}/${entry}.dxil.hpp")
+  set(out "${dx_out}/${symbol}.dxil.hpp")
   add_custom_command(OUTPUT "${out}"
     COMMAND "${IFSCAPE_DXC}" -nologo -O3 -WX -Ges -HV 2021 -Qstrip_debug -Qstrip_reflect
-      -T "${stage}_6_6" -E "${entry}" -Vn "dxil_${entry}" -Fh "${out}" "${source}"
-    DEPENDS "${IFSCAPE_DXC}" "${source}" ${ARGN}
-    COMMENT "Compiling ${entry} (${stage}_6_6)" VERBATIM)
+      -T "${stage}_6_6" -E "${entry}" ${options} -Vn "dxil_${symbol}" -Fh "${out}" "${source}"
+    DEPENDS "${IFSCAPE_DXC}" "${source}" ${dx_UNPARSED_ARGUMENTS}
+    COMMENT "Compiling ${symbol} (${stage}_6_6)" VERBATIM)
   target_sources(ifscape_render PRIVATE "${out}")
 endfunction()
 ifscape_dxil(overlay QuadVS vs)
@@ -62,7 +68,7 @@ ifscape_dxil(lightGrid MarkLightsCS cs ${scene_headers})
 ifscape_dxil(build DeformCS cs ${scene_headers} "${dx_dir}/shaders/vertex.hlsli")
 ifscape_dxil(build DescriptorsCS cs ${scene_headers} "${dx_dir}/shaders/vertex.hlsli")
 list(APPEND scene_headers "${dx_dir}/shaders/lighting.hlsli" "${dx_dir}/shaders/ibl.hlsli" "${dx_dir}/shaders/lightLists.hlsli" "${dx_dir}/shaders/field.hlsli")
-set(mesh_headers ${scene_headers} "${dx_dir}/shaders/vertex.hlsli" "${dx_dir}/shaders/material.hlsli" "${dx_dir}/shaders/normal.hlsli")
+set(mesh_headers ${scene_headers} "${dx_dir}/shaders/vertex.hlsli" "${dx_dir}/shaders/material.hlsli" "${dx_dir}/shaders/normal.hlsli" "${dx_dir}/shaders/finish.hlsli")
 set(screen_headers ${scene_headers} "${dx_dir}/shaders/fullscreen.hlsli")
 ifscape_dxil(cells CellsCS cs)
 ifscape_dxil(clouds CloudPS ps ${screen_headers} "${dx_dir}/shaders/sky.hlsli")
@@ -111,6 +117,10 @@ ifscape_dxil(motion MotionVS vs ${mesh_headers})
 ifscape_dxil(motion MotionPS ps ${mesh_headers})
 ifscape_dxil(rayWorld RayMeshPS ps ${mesh_headers} "${dx_dir}/shaders/rays.hlsli")
 ifscape_dxil(rayMotion RayMotionPS ps ${mesh_headers} "${dx_dir}/shaders/rays.hlsli")
+ifscape_dxil(world MeshPS ps BASIC ${mesh_headers})
+ifscape_dxil(motion MotionPS ps BASIC ${mesh_headers})
+ifscape_dxil(rayWorld RayMeshPS ps BASIC ${mesh_headers} "${dx_dir}/shaders/rays.hlsli")
+ifscape_dxil(rayMotion RayMotionPS ps BASIC ${mesh_headers} "${dx_dir}/shaders/rays.hlsli")
 ifscape_dxil(temporal TemporalPS ps ${screen_headers})
 ifscape_dxil(coverage AveragePS ps "${dx_dir}/shaders/fullscreen.hlsli")
 ifscape_dxil(coverage AverageMotionPS ps "${dx_dir}/shaders/fullscreen.hlsli")

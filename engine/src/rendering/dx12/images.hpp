@@ -47,6 +47,7 @@ class Images {
 
   public:
     bool pixelArt{};
+    bool streamedMeshes{}, streamedAlpha{};
     Images(Device&, Assets&);
     ~Images();
     void prefetch(const std::vector<MediaHint>&, size_t);

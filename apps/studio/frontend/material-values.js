@@ -55,6 +55,7 @@ export class MaterialEdits{
     if(typeof material!=='string'||![entry.mesh.model,entry.mesh.lodModel].includes(usedModel))return false;
     this.slot=material||'*';
     this.file=usedModel;
+    this.nodeIndex=hit.nodeIndex;
     if(!entry.slots.has(this.slot))entry.slots.set(this.slot,[]);
     return true;
   }

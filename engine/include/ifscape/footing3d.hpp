@@ -38,7 +38,8 @@ struct Foot3D {
 };
 
 // Per-actor transient state. Use Footing3D::carry with a moving support.
-// Clear locks after a teleport, rig replacement or loss of ground contact.
+// Clear locks after teleport or rig replacement. On takeoff keep passing
+// them with airborne=true to release any residual shift at lockSpeed.
 struct FootLock3D {
     std::string ankle;
     Vec2 position{0}, shift{0}; // last corrected ball and correction, world XZ
@@ -54,6 +55,8 @@ struct FootingTuning3D {
     float lockSpeed = 1.2f; // world units/second for engaging or releasing a plant
     float nearPlant = 0;    // minimum lock weight while the authored ball is near the actor's floor
     float minStance = 0;    // limit inward lock correction, in world units along the model's X axis
+    Vec3 velocity{0};       // actual world velocity relative to the support, horizontal components only
+    bool airborne = false;  // release plants at lockSpeed, clear obstacles without lowering the root or feet
 };
 
 // Retain one per actor. Start each fixed tick with the uncorrected root

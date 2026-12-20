@@ -54,10 +54,16 @@ struct PostData {
     uint volume;
 };
 
+struct FinishData {
+    float4 coat; // weight, roughness, normal scale, dielectric F0
+    float4 brush; // anisotropy, cos(rotation), sin(rotation), IOR
+    uint4 maps; // coat weight, coat roughness, coat normal, anisotropy
+};
 struct DrawData {
     float4x4 object;
     float4x4 node;
-    float4 center;
+    float3 center;
+    uint finish;         // 1-based row in the optional material table
     float4 halfBox;
     float4 factor;
     float4 tint;

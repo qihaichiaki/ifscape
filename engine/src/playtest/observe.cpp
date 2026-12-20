@@ -134,7 +134,7 @@ void checkFile(std::string_view file, bool model = false) {
 }
 
 void checkMaps(const Material3D& surface) {
-    for (const auto* file : {&surface.albedo, &surface.normal, &surface.orm, &surface.emissionMap})
+    for (const auto* file : surface.textures())
         checkFile(*file);
 }
 

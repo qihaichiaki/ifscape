@@ -42,7 +42,7 @@ Session::Bindings bindings(const Context& c) {
         if (e.mesh) {
             const auto& m=*e.mesh;
             for (const auto& [slot,material]:m.materials)
-                for (const auto* file:{&material.albedo,&material.normal,&material.orm,&material.emissionMap})
+                for (const auto* file : material.textures())
                     if (!file->empty()) result.insert({"map",*file,{},{}});
             for (const auto* model:{&m.model,&m.lodModel}) if (!model->empty()) {
                     if (!m.instances.empty())

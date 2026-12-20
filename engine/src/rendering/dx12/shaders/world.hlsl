@@ -113,14 +113,16 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
     if (item.properties.z > 0 && dot(n, v) < 0) n = -n;
     float metal = saturate(item.pbr.x * surface.orm.b);
     float rough = surface.rough;
-    float3 f0 = lerp(.04, base, metal);
+    Finish finish = surface.finish;
+    float top = topWeight(finish,v);
+    float3 f0 = lerp(finish.dielectric, base, metal);
     float3 diffuse = base * (1 - metal);
     float3 sun = frame.sunDir.xyz;
-    float3 direct = lighting(n, v, sun, diffuse, f0, rough);
+    float3 direct = layeredLight(finish,top,n,v,sun,diffuse,f0,rough);
     if (item.properties.z > 0) {
         float side = saturate(.32 - .68 * dot(n, sun));
         float forward = pow(saturate(dot(v, -sun)), 4);
-        direct += diffuse * item.properties.z * side * (.23 + .52 * forward);
+        direct += diffuse * item.properties.z * side * (.23 + .52 * forward) * (1-top);
     }
     float cloud = cloudShadow(i.world);
     direct *= frame.sunLight.rgb * cloud;
@@ -147,7 +149,7 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
             mask &= mask - 1;
             float3 l;
             float3 energy = localRadiance(lights[k], i.world, l);
-            if (dot(n, l) > 0 && any(energy > 0)) {
+            if ((dot(n, l)>0 || (top>0 && dot(finish.coatN,l)>0)) && any(energy > 0)) {
                 energy *= cookieFilter(lights[k], i.world, worldDx, worldDy);
 #ifdef IFSCAPE_RAYS
                 if (receive && lights[k].volume.x > 0 && any(energy > 0)) {
@@ -156,15 +158,16 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
                     energy *= diskVisibility(origin, l, reach, radius / max(.001, reach), i.clip.xy, k + 1);
                 }
 #endif
-                direct += lighting(n, v, l, diffuse, f0, rough) * energy;
+                direct += layeredLight(finish,top,n,v,l,diffuse,f0,rough) * energy;
             }
         }
     }
     float3 specular, gain;
     float3 face = normalize(front ? i.normal : -i.normal);
-    float3 indirect = environmentLight(i.world, n, face, v, diffuse, f0, rough, specular, gain);
+    float tracedRough;
+    float3 indirect = layeredEnvironment(finish,top,i.world,n,face,v,diffuse,f0,rough,specular,gain,tracedRough);
 #ifdef IFSCAPE_RAYS
-    float amount = reflectionAmount(item,rough);
+    float amount = reflectionAmount(item,tracedRough);
     if (amount > 0) {
         float4 sample = reflectionLine(int2(i.clip.xy),true);
         indirect += amount * (sample.rgb * gain - sample.a * specular);
@@ -177,6 +180,7 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
         occlusion *= 1 - saturate(obscured);
     }
     float3 emission = (item.emission.rgb + i.tint.rgb * item.emission.w) * linearColor(surfaceMap(item.maps.w, i.uv).rgb);
+    emission *= 1-top;
 #ifdef IFSCAPE_SURFACES
     bool unlit = (item.flags.y & Unlit) != 0;
     result.source = uint2(drawId + 1, i.placementId);

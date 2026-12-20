@@ -14,7 +14,7 @@ from urllib.parse import unquote
 
 from toolchain.projects.project import Problem, parse_object, read_object
 from toolchain.workspace.workspace import guard
-from .materials import problems
+from .materials import extension_problems, problems
 from . import root_motion
 
 
@@ -228,6 +228,9 @@ def _check_data(
         if isinstance(extras, dict) and root_motion.FIELD in extras:
             root_motion.check(extras[root_motion.FIELD], path + "/extras/" + root_motion.FIELD, issue)
     for _, path, item in objects("materials"):
+        textures = data.get("textures")
+        for sub, message in extension_problems(item, len(textures) if isinstance(textures, list) else 0):
+            issue(path + sub, message)
         extras = item.get("extras")
         if isinstance(extras, dict) and "ifscape" in extras:
             for key, message in problems(extras["ifscape"], embedded=True):

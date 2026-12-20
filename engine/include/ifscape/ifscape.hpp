@@ -52,13 +52,21 @@ struct Sprite {
 // textures. Tint is sRGB, additive emission is linear HDR radiance.
 struct Material3D {
     std::string albedo, normal, orm, emissionMap;
+    std::string clearcoatMap, clearcoatRoughnessMap, clearcoatNormal, anisotropyMap;
     Color color{1};
     Vec3 emission{0};
     Vec2 uvScale{1}, uvOffset{0}, scroll{0};
     float metallic=-1, roughness=-1, normalScale=-1, occlusion=-1;
+    // D3D12. -1 inherits the glTF factor. Rotation adds radians in tangent space.
+    float clearcoat = -1, clearcoatRoughness = -1, clearcoatNormalScale = -1;
+    float anisotropy = -1, anisotropyRotation = 0, ior = -1;
     float sway=0, transmission=0;
     float mirror=0; // replace this fraction of specular environment light with the live mirror
     bool pin=false; // wind weight from TEXCOORD_0.y, 0 fixed, 1 free
+    std::array<const std::string*, 8> textures() const {
+        return {&albedo,          &normal,       &orm, &emissionMap, &clearcoatMap, &clearcoatRoughnessMap,
+                &clearcoatNormal, &anisotropyMap};
+    }
     bool operator==(const Material3D&) const = default;
 };
 // Soft occlusion of indirect light. Endpoints follow an optional animated node

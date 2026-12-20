@@ -12,12 +12,13 @@ from urllib.parse import quote
 from toolchain.projects.json_patch import patched
 from toolchain.projects.project import Problem, parse_object
 from .dependencies import Dependencies, Reference, _values
+from .materials import MAPS
 from .relocate_paths import conflict
 
 
 _NODE = r"(?:/entities/\d+|/prefabs/[^/]+(?:/children/[^/]+)*)"
 _FIELD = (
-    r"/(?:source|mesh/(?:model|lodModel|instances|texture|materials/[^/]+/(?:albedo|normal|orm|emissionMap))"
+    rf"/(?:source|mesh/(?:model|lodModel|instances|texture|materials/[^/]+/(?:{'|'.join(MAPS)}))"
     r"|body3d/model|sprite/texture|light/cookie|probe/map|emitter3d/file)"
 )
 _SOUND = r"/(?:events/[^/]+(?:/surfaces/[^/]+)?/files(?:/\d+)?|scenes/[^/]+/layers/[^/]+/file)"

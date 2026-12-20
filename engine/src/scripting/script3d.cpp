@@ -225,8 +225,9 @@ Json character(const Context& c,const Json& state,const Json& input,const Json& 
 Json footing(const Context& c,const std::string& id,const Json& feet,const Json& options) {
     if (!feet.is_array() || feet.empty() || feet.size()>16)
         throw std::invalid_argument("expected 1..16 foot definitions");
-    fields(options, {"drop", "floorOffset", "above", "below", "slope", "maxShift", "maxLift", "maxDrop", "dropSpeed",
-                     "softness", "mask", "locks", "lockSpeed", "nearPlant", "minStance", "support"});
+    fields(options,
+           {"drop", "floorOffset", "above", "below", "slope", "maxShift", "maxLift", "maxDrop", "dropSpeed", "softness",
+            "mask", "locks", "lockSpeed", "nearPlant", "minStance", "support", "velocity", "airborne"});
     FootingTuning3D t;
     t.floorOffset=number(options,"floorOffset",t.floorOffset);
     t.above=number(options,"above",t.above);
@@ -240,6 +241,9 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
     t.lockSpeed = number(options, "lockSpeed", t.lockSpeed);
     t.nearPlant = number(options, "nearPlant", t.nearPlant);
     t.minStance = number(options, "minStance", t.minStance);
+    if (options.contains("velocity"))
+        t.velocity = point(options.at("velocity"));
+    t.airborne = options.value("airborne", false);
     t.mask=mask(options);
     const auto xz = [](const Json& a) -> Vec2 {
         if (!a.is_array() || a.size() != 2)

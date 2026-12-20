@@ -73,8 +73,8 @@ MaterialSource material(const cgltf_data& data, const cgltf_material* src, const
         if (extras.contains("ifscape")) {
             auto& s=out.surface;
             scene::patch(s,extras.at("ifscape"));
-            expect(s.albedo.empty() && s.normal.empty() && s.orm.empty() && s.emissionMap.empty(),
-                   "use glTF texture slots for embedded materials");
+            for (const auto* path : s.textures())
+                expect(path->empty(), "use glTF texture slots for embedded materials");
         }
     }
     const auto& p=src->pbr_metallic_roughness;
@@ -83,6 +83,28 @@ MaterialSource material(const cgltf_data& data, const cgltf_material* src, const
     out.glow = loadImage(data, src->emissive_texture, file);
     out.normal = loadImage(data, src->normal_texture, file);
     out.occlusion = loadImage(data, src->occlusion_texture, file);
+    const auto unit = [](float f) { return f >= 0 && f <= 1; };
+    if (src->has_clearcoat) {
+        const auto& coat = src->clearcoat;
+        out.clearcoat = coat.clearcoat_factor;
+        out.clearcoatRoughness = coat.clearcoat_roughness_factor;
+        out.clearcoatNormalScale = coat.clearcoat_normal_texture.texture ? coat.clearcoat_normal_texture.scale : 1.f;
+        expect(unit(out.clearcoat) && unit(out.clearcoatRoughness) && std::isfinite(out.clearcoatNormalScale),
+               "invalid KHR_materials_clearcoat");
+        out.coatWeight = loadImage(data, coat.clearcoat_texture, file);
+        out.coatRoughness = loadImage(data, coat.clearcoat_roughness_texture, file);
+        out.coatNormal = loadImage(data, coat.clearcoat_normal_texture, file);
+    }
+    if (src->has_anisotropy) {
+        out.anisotropy = src->anisotropy.anisotropy_strength;
+        out.anisotropyRotation = src->anisotropy.anisotropy_rotation;
+        expect(unit(out.anisotropy) && std::isfinite(out.anisotropyRotation), "invalid KHR_materials_anisotropy");
+        out.brush = loadImage(data, src->anisotropy.anisotropy_texture, file);
+    }
+    if (src->has_ior) {
+        out.ior = src->ior.ior;
+        expect((out.ior == 0 || out.ior >= 1) && std::isfinite(out.ior), "invalid KHR_materials_ior");
+    }
     if (out.groundScale.x > 0)
         expect(out.base && out.metalRough && out.normal && out.occlusion, "ground material requires all four maps");
     out.normalScale=src->normal_texture.scale;
