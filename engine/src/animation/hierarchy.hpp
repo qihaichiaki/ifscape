@@ -42,5 +42,8 @@ struct Hierarchy {
     std::span<const size_t> branch(size_t node) const {
         return std::span(order).subspan(first.at(node),end.at(node)-first.at(node));
     }
+    bool ancestor(size_t parent, size_t child) const {
+        return first.at(parent) < first.at(child) && first[child] < end.at(parent);
+    }
 };
 } // namespace ifscape::animation

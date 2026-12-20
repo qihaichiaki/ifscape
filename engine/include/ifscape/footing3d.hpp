@@ -22,6 +22,7 @@ struct FootPose3D {
     float align = 0; // 1 adds the slope's tilt to the authored orientation
     Vec3 upInAnkle{0, 1, 0}; // world up in ankle-local space, only needed for alignment
     float clearance = 0;     // minimum vertical gap above the sampled surface, world units
+    std::string hipNode, kneeNode; // optional for a manually sampled direct chain
 };
 
 // A narrow contact band relative to each point of the solved sole.

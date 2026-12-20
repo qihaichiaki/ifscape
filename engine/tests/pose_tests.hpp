@@ -50,6 +50,33 @@ void constraintTests() {
           "soft extension starts before the arm straightens");
     reach.softness=0;
     reach.pole.reset();
+    // Split the upper segment around a twist and separate the wrist's
+    // translation from its rotation. The visible arm is still the same.
+    auto split = rig;
+    split.nodes.resize(7);
+    split.nodes[5].parent = 2;
+    split.nodes[5].translation = {.375f, 0, 0};
+    split.nodes[3].parent = 5;
+    split.nodes[3].translation = {.625f, 0, 0};
+    split.nodes[6].parent = 3;
+    split.nodes[6].translation = {1, 0, 0};
+    split.nodes[1].parent = 6;
+    split.nodes[1].translation = Vec3(0);
+    split.parents = {1, 6, -1, 5, -1, 2, 3};
+    split.hierarchy.build(split.nodes);
+    rejects([&] { split.evaluate(m); }, "a co-located helper cannot be the bend pivot");
+    Mesh guided = m;
+    auto& mapped = guided.constraints.front();
+    mapped.root = "shoulder";
+    rejects([&] { split.evaluate(guided); }, "incomplete reach pivots");
+    for (const auto* invalid : {"other", "fingertip", "#2", "#1", "absent"}) {
+        mapped.joint = invalid;
+        rejects([&] { split.evaluate(guided); }, "invalid reach ancestry including index aliases");
+    }
+    mapped.joint = "#3";
+    mapped.type = "aim";
+    rejects([&] { split.evaluate(guided); }, "aim does not accept reach pivots");
+    mapped.type = "reach";
     for (int i=0;i<2100;++i) {
         const auto t=i*.013f;
         reach.target=Vec3(std::cos(t),std::sin(2*t),std::sin(t))*(std::sin(7*t)*2.19f);
@@ -65,6 +92,20 @@ void constraintTests() {
         const auto end=position(p,1), mid=position(p,3);
         check(std::abs(glm::length(mid)-1)<.00001f && std::abs(glm::length(end-mid)-1)<.00001f &&
               near(position(p,0)-end,{.13f,0,0}),"partial reach preserves bone lengths and orientation");
+        if (i % 7 == 0) {
+            const auto twist = glm::angleAxis(t, Vec3(1, 0, 0));
+            split.nodes[5].rotation = twist;
+            split.nodes[3].rotation = glm::conjugate(twist);
+            mapped.target = reach.target;
+            mapped.weight = reach.weight;
+            mapped.pole = reach.pole;
+            const auto solved = split.evaluate(guided);
+            check(near(position(solved, 1), end) && near(position(solved, 3), mid) &&
+                      near(position(solved, 0), position(p, 0)) && near(position(solved, 5), mid * .375f),
+                  "explicit pivots match the original arm across animated helpers");
+            check(near(Vec3(solved.matrices[5][1]), glm::mat3(solved.matrices[2]) * (twist * Vec3(0, 1, 0))),
+                  "the twist retains its authored local rotation");
+        }
     }
     reach.weight=1;
     reach.target={.1f,0,0};
@@ -101,8 +142,8 @@ void constraintTests() {
     rig.hierarchy.build(deep);
     check(rig.hierarchy.branch(24999).size()==25000,"deep imported hierarchy traversed iteratively");
 
-    const auto example=Json::parse(R"({"name":"point","entities":[{"id":"arm","mesh":{"model":"assets/arm.glb",
-        "constraints":[{"type":"reach","node":"arm","target":[0,1,0],"pole":[0,0,1]},
+    const auto example = Json::parse(R"({"name":"point","entities":[{"id":"arm","mesh":{"model":"assets/arm.glb",
+        "constraints":[{"type":"reach","root":"shoulder","joint":"#3","node":"arm","target":[0,1,0],"pole":[0,0,1]},
                        {"type":"aim","node":"hand","target":[1,1,1]}]}}]})");
     const auto w=World::fromJson(example);
     check(w.get("arm").mesh->constraints==World::fromJson(w.toJson()).get("arm").mesh->constraints,

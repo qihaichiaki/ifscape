@@ -106,11 +106,14 @@ struct PoseConstraint3D {
     float weight=1;
     Vec3 axis{0,0,1}; // aim: local forward direction
     float limit = 180; // maximum aim or rotate correction in degrees
-    // reach: solve the node's parent and grandparent without stretching
+    // reach: solve two limb segments without stretching
     std::optional<Vec3> pole;
     float softness=0; // begin easing this many units before full extension
     bool preserveRotation=true;
     Vec3 offset{0}; // end-local contact point, requires preserveRotation
+    // Optional pair for helper/twist nodes between pivots. Both must be
+    // ancestors in root -> joint -> node order. Empty uses the two parents.
+    std::string root, joint;
     void validate() const;
     bool operator==(const PoseConstraint3D&) const = default;
 };

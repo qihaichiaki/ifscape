@@ -9,7 +9,7 @@ from tempfile import TemporaryDirectory
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from tests.cli.test_root_motion import MODEL, variant
+from tests.cli.test_actor import FULL, MODEL, MODEL_NAME, split_pivots, variant
 from tests.support.cli import cli
 from tests.support.host import require
 from toolchain.assets.terrain import plan, publish
@@ -110,6 +110,40 @@ def surfaces(root):
     )
     (root / "assets/scripts/main.lua").write_text(SURFACES, encoding="utf-8")
     write_json(root / "tests/walk.json", {"steps": [{"op": "advance", "frames": 240}]})
+
+
+def stair_pivots(root, inspect):
+    """Auxiliary pivots must preserve authored and generated rigs on the same six steps."""
+    shutil.copytree(SAMPLE, root, dirs_exist_ok=True)
+    scene = read_object(root / "scenes/main.json")
+    write_json(
+        root / "tests/walk.json", {"steps": [dict(op="key", key="W", down=True), dict(op="advance", frames=230)]}
+    )
+    original = {}
+    for rig in ("source", "helpers"):
+        if rig == "helpers":
+            variant(MODEL, root / MODEL_NAME, split_pivots)
+        generated = cli("asset", "actor", root, MODEL_NAME, *FULL, "--out", f"assets/actors/{rig}")
+        for config, entry in (("manual", "assets/actor.prefab.json"), ("generated", generated["entry"])):
+            scene["prefabs"]["actor"]["source"] = entry
+            write_json(root / "scenes/main.json", scene)
+            _, full = inspect(root, "walk.json", f"stairs-{config}-{rig}", "--pose", "actor")
+            data = full["pose"]
+            require(data["coverage"] == "complete" and data["markerNear"] == data["markerCount"] == 8, data)
+            for foot in data["contacts"].values():
+                require(foot["lowest"]["gap"] > -0.015 and foot["slide"]["mean"] < 0.015, foot)
+            track = [sample["pose"]["joints"] for sample in full["trace"]["rows"]]
+            require(len(track) == 230, len(track))
+            if rig == "source":
+                original[config] = track
+                continue
+            peak = max(
+                math.dist(before[node]["world"], after[node]["world"])
+                for before, after in zip(original[config], track)
+                for node in ("foot_l", "foot_r", "calf_l", "calf_r")
+            )
+            require(peak < 0.0001, (config, peak))
+            print(f"Stair helper pivots ({config}): maximum deviation {peak * 1000:.3f} mm")
 
 
 def run(work, reports, jobs):
@@ -266,6 +300,8 @@ def run(work, reports, jobs):
             for key in ("point", "normal", "localPoint", "sole"):
                 require(math.dist(observed[key], hit[key]) < 1e-5, marker)
             require(abs(observed["layers"]["mud"] - hit["layers"]["mud"]) < 1e-5, marker)
+    with TemporaryDirectory(dir=work) as trial:
+        stair_pivots(Path(trial), inspect)
     print("Measured 9 footfalls, reset and transitions, 2 live samples, a rotating deck and 2 terrain surfaces", slide)
 
 

@@ -73,7 +73,7 @@ void approachTests(Context& c) {
 
 void contactPairTests(Context& c) {
     const ContactEnd3D give{"giver", "hand_r", "middle_01_r", {.005f, .012f, -.003f}};
-    const ContactEnd3D take{"taker", "hand_l", "middle_01_l", {.003f, .006f, .002f}};
+    const ContactEnd3D take{"taker", "hand_l", "middle_01_l", {.003f, .006f, .002f}, {}, "upperarm_l", "lowerarm_l"};
     c.world.create(give.actor);
     c.world.create(take.actor);
     auto& a = c.world.get(give.actor);
@@ -105,6 +105,8 @@ void contactPairTests(Context& c) {
                     t.softness = side == 2 ? .2f : 0;
                     t.center = side == 3 ? std::optional<Vec3>({2.f, 2.7f, .5f}) : std::nullopt;
                     fit.step(c, give, take, t);
+                    check(fit.second.root == take.root && fit.second.joint == take.joint,
+                          "pair keeps the second actor's explicit pivots");
                     check(first.constraints.empty() && second.constraints.empty() &&
                               std::abs(fit.initialGap - glm::length(start - t.span)) < .00001f,
                           "pair previews the authored span without applying its corrections");
@@ -272,7 +274,8 @@ void contactFitTests(Context& c, const fs::path& root) {
       return {update=function(c)
         local p=c.socket("grip","middle_01_r").position
         p[2]=p[2]+.08
-        local a=c.contactFit3D("grip",{{node="hand_r",point="middle_01_r",target=p}})
+        local a=c.contactFit3D("grip",{{root="upperarm_r",joint="lowerarm_r",node="hand_r",point="middle_01_r",target=p}})
+        assert(a.constraints[1].root=="upperarm_r" and a.constraints[1].joint=="lowerarm_r")
         assert(#a.constraints==1 and not a.limited and a.gaps[1]<.00001 and math.abs(a.shift[2]-.08)<.00001)
         c.set("grip",{position=a.shift})
         c.constraint3D("grip",1,a.constraints[1])

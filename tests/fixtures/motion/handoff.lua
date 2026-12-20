@@ -1,7 +1,8 @@
 -- Real Quaternius profiles and grips for the paired-contact regression.
 local h=require("handoff")
 local a={motion="assets/give.motion.json",grip={actor="seller",node="hand_r",offset={-.078,.116,0}}}
-local b={motion="assets/take.motion.json",grip={actor="buyer",node="hand_l",offset={.078,.116,0}}}
+local b={motion="assets/take.motion.json",grip={actor="buyer",node="hand_l",offset={.078,.116,0},
+                                               root="upperarm_l",joint="lowerarm_l"}}
 local function distance(p,q)
     return math.sqrt((p[1]-q[1])^2+(p[2]-q[2])^2+(p[3]-q[3])^2)
 end
@@ -43,6 +44,7 @@ local function start(c)
     local offer={actor=a.grip.actor,node=a.grip.node,offset=a.grip.offset,motion=a.motion,event="pass",
         constraints={{type="rotate",node="hand_r",target={-6,-34,34}}}}
     local take={actor=b.grip.actor,node=b.grip.node,offset=b.grip.offset,motion=b.motion,event="pass",
+        root=b.grip.root,joint=b.grip.joint,
         layers={{animation="Counter_Give",root="index_01_l",time=2.3}},
         constraints={{type="rotate",node="hand_l",target={-35,-6,51}}}}
     c.state.approach=c.contactApproach3D(offer,take,{yaw=0})

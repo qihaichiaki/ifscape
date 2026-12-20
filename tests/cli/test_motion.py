@@ -38,11 +38,28 @@ class MotionTests(unittest.TestCase):
         checks = Check(None)
         aim = {"node": "head", "axis": [0, 0, 1], "target": [1, 1.3, 2], "limit": 30}
         reach = {"type": "reach", "node": "wrist", "pole": [1, 0, 1], "offset": [.3, 0, 0]}
-        checks.constraints("/mesh/constraints", [aim, reach], "assets/actor.glb")
+        chain = dict(reach, root="shoulder", joint="#12")
+        turn = {"type": "rotate", "node": "chest", "target": [0, 12, 8]}
+        checks.constraints("/mesh/constraints", [aim, reach, chain, turn], "assets/actor.glb")
         self.assertEqual(checks.issues, [])
-        for bad in [[], {}, dict(aim, limit=181), dict(aim, axis=[0]*3), dict(reach, preserveRotation=False),
-                    dict(reach, pole=True), dict(reach, weight=-.1), dict(reach, softness=-.1),
-                    dict(aim, extra=1), dict(aim, type="bad")]:
+        for bad in [
+            [],
+            {},
+            dict(aim, limit=181),
+            dict(aim, axis=[0] * 3),
+            dict(reach, preserveRotation=False),
+            dict(reach, pole=True),
+            dict(reach, weight=-0.1),
+            dict(reach, softness=-0.1),
+            dict(chain, root=1),
+            dict(chain, joint=""),
+            dict(chain, node="#12"),
+            dict(chain, type="aim"),
+            dict(reach, joint="elbow"),
+            dict(chain, joint="shoulder"),
+            dict(aim, extra=1),
+            dict(aim, type="bad"),
+        ]:
             with self.subTest(bad=bad):
                 checks.issues.clear()
                 checks.constraints("/mesh/constraints", [bad], "assets/actor.glb")

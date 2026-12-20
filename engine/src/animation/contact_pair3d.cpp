@@ -118,6 +118,8 @@ PoseConstraint3D control(const ContactSpace& space, const ContactEnd3D& end, con
                          float weight) {
     PoseConstraint3D rule;
     rule.node = end.node;
+    rule.root = end.root;
+    rule.joint = end.joint;
     rule.type = "reach";
     rule.target = Vec3(space.local(world));
     rule.offset = limb.offset;
@@ -138,7 +140,7 @@ void ContactPair3D::step(const Context& c, const ContactEnd3D& a, const ContactE
     if (!(t.softness >= 0 && std::isfinite(t.softness)))
         throw std::invalid_argument("contactPair3D needs finite non-negative softness");
     const ContactSpace left(c, a.actor), right(c, b.actor);
-    const auto la = left.limb(a.node, a.point, a.offset), lb = right.limb(b.node, b.point, b.offset);
+    const auto la = left.limb(a), lb = right.limb(b);
     const V half = V(t.span) * .5;
     const auto start = la.contact + half, finish = lb.contact - half;
     const auto preferred = t.center ? V(*t.center) : glm::mix(start, finish, double(t.bias));
@@ -166,7 +168,7 @@ void ContactApproach3D::step(const Context& c, const ContactSample3D& mover,
 
     const auto& grip = mover.grip;
     const ContactSpace actor(c, grip.actor);
-    const auto arm = actor.limb(grip.node, grip.point, grip.offset, mover.pose);
+    const auto arm = actor.limb(grip, mover.pose);
     const auto source = reach(actor, arm, V(0));
     V goal(0);
     Shell other{};
@@ -180,7 +182,7 @@ void ContactApproach3D::step(const Context& c, const ContactSample3D& mover,
         if (partner.actor == grip.actor)
             throw std::invalid_argument("contactApproach3D needs a different target actor");
         const ContactSpace owner(c, partner.actor);
-        const auto limb = owner.limb(partner.node, partner.point, partner.offset, sample.pose);
+        const auto limb = owner.limb(partner, sample.pose);
         other = reach(owner, limb, -V(t.span));
         goal = limb.contact - V(t.span);
     }
