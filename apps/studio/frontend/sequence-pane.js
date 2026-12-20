@@ -124,7 +124,10 @@ export class SequencePane{
   }
   title(){
     const {t}=this,flag=this.dirty?' ●':'';
-    $('.dialog-head strong',t.dialog).textContent='镜头序列'+flag+'　·　冻结于第 '+t.player.ticks+' 步';
+    const take=t.cameraReplay;
+    const clock=take?'实战 T'+take.tick(t.seq.at)+' · '+take.report.id+(take.report.node?' / '+take.report.node:''):
+      '冻结于第 '+t.player.ticks+' 步';
+    $('.dialog-head strong',t.dialog).textContent='镜头序列'+flag+'　·　'+clock;
   }
   camera(){
     const {t}=this;
@@ -141,6 +144,7 @@ export class SequencePane{
         <button id="seqAfter" title="切换到此刻实际播放的新镜头">后镜起点</button>
         <button id="seqJoin" title="移除硬切，保留当前机位作为普通镜头键"></button>
       </div>
+      <section id="seqTracking"></section>
       <h3>机位与朝向 <span>世界坐标</span>
         <button id="seqAim" aria-pressed="false" title="点选画面中的物体表面，设为注视目标。Ctrl + 单击也可直接取点。">取目标</button></h3>
       ${vec('eye','机位')+vec('target','目标')+vec('up','上方')}
@@ -164,6 +168,7 @@ export class SequencePane{
       </details>
       <p class="hint">直接拖动画面即可记键。左右键单步，按住 Shift 跳到相邻键。拖动菱形可移动整个组合键。</p>`;
     t.optics.mount($('#seqOptics'));
+    t.tracking.mount();
     $('#seqCut').onclick=()=>t.edit(()=>t.seq.cut(t.camera),'前镜终点已固定 · 拖动画面或从左上角选书签，设置后镜起点');
     $('#seqBefore').onclick=()=>t.side(true);
     $('#seqAfter').onclick=()=>t.side(false);

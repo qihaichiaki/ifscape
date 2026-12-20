@@ -32,7 +32,7 @@ export class SequenceTime{
         <span id="seqEnd" class="mono"></span>
         <label title="循环播放"><input type="checkbox" id="seqLoop">循环</label>
         <label title="风、海浪、云层和流动纹理使用序列的秒数，游戏逻辑仍停在原帧"><input type="checkbox" id="seqClock">同步风浪</label>
-        <span id="seqPreview"></span><span class="push"></span>
+        <span id="seqPreview"></span><button id="seqReturn" title="结束录制背景预览，保留当前镜头键" hidden>返回冻结帧</button><span class="push"></span>
         <button id="seqStamp" title="把当前轨道的取样写为关键帧"></button>
         <button id="seqAppend" title="将当前镜头复制到序列末尾的一秒后">＋1 s</button>
         ${button('seqUndo','undo','撤销序列修改 · Ctrl + Z')+button('seqRedo','redo','重做序列修改 · Ctrl + Y')}
@@ -41,6 +41,7 @@ export class SequenceTime{
     this.resize=new ResizeObserver(()=>this.draw());
     this.resize.observe(this.canvas);
     $('#seqClock').onchange=()=>{t.reference=null;t.schedule();};
+    $('#seqReturn').onclick=()=>{t.stopClock();t.tracking.detach();};
     $('#trialZero').onclick=()=>t.seek(t.seq.begin);
     $('#trialPlay').onclick=()=>this.play();
     $('#seqNext').onclick=()=>this.jump(1);
@@ -92,15 +93,24 @@ export class SequenceTime{
     const {at,begin,end}=t.seq;
     if(end<=begin){t.fail('请先添加第二个关键帧。');return;}
     const start=performance.now()-1000*((at>=end||at<begin?begin:at)-begin);
-    let previous=0;
+    let previous=-1;
     const tick=now=>{
       if(!t.dialog.open||!t.desk.isConnected){t.stopClock();return;}
       t.playClock=requestAnimationFrame(tick);
-      if(now-previous<1000/30)return;
-      previous=now;
       const elapsed=Math.max(0,now-start)/1000;
+      const frame=Math.floor(elapsed*30);
+      if(frame===previous)return;
+      previous=frame;
       if(elapsed>=end-begin&&!$('#seqLoop').checked)t.seek(end);
-      else t.seek(begin+elapsed%(end-begin),true);
+      else{
+        let next=begin+elapsed%(end-begin);
+        if(t.cameraReplay){
+          // Keep the moving subject and spline camera on the same 60Hz sample.
+          const at=t.cameraReplay.options.at;
+          next=clamp(at+Math.round((next-at)*60)/60,begin,end);
+        }
+        t.seek(next,true);
+      }
     };
     t.playClock=requestAnimationFrame(tick);
     $('#trialPlay').innerHTML=icon('pause',14);

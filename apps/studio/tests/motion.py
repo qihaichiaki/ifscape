@@ -122,7 +122,7 @@ def exercise(page, run, game, reports):
     def wait():
         page.wait_for_selector("#motionCurrent button")
         page.wait_for_function("()=>document.querySelector('.lighting-notice')?.textContent?.length>0")
-        page.wait_for_timeout(190)
+        page.wait_for_selector('#lightFrame[aria-busy="false"]')
         require(not page.locator(".lighting-notice.error").count(), page.locator(".lighting-notice").inner_text())
 
     def step(ticks):
@@ -510,7 +510,69 @@ def recorded_motion(page, run, game, reports):
     command(page, run, "feedback.open", {"ref": packet["id"]})
     require(inspect(run)["interval"]["verified"], "Original did not verify")
     require(ask(replay=window, samples=True)["samples"] == result["samples"], "Published replay changed")
+    verify_follow(page, run, game, reports, window)
     require(file.read_bytes() == raw and source.read_bytes() == original, "Changed original or source")
+
+
+def verify_follow(page, run, game, reports, window):
+    from sequence import number, saved
+
+    command(page, run, "seek", {"tick": 18})
+    anchor = inspect(run)
+    args = dict(id=ACTOR, node="tip", generation=3, ticks=18, replay=window)
+    for extra, code in (
+        (dict(replay=dict(start=6, end=18)), "wrong_generation"),
+        (dict(generation=1), "wrong_generation"),
+        (dict(ticks=19), "wrong_tick"),
+        (dict(smooth=31), "invalid_follow"),
+        (dict(stride=0), "invalid_follow"),
+        (dict(replay=dict(start=7, end=7)), "interval_bounds"),
+    ):
+        error = run.op("sequence.follow", {**args, **extra}, code=1)["error"]
+        require(error["code"] == code, error)
+    tripod = run.op("sequence.follow", {**args, "mode": "tripod", "node": "", "stride": 14, "at": 2})["result"]
+    keys = tripod["generated"]
+    require(len(keys) == 5 and all(k["camera3d"]["eye"] == keys[0]["camera3d"]["eye"] for k in keys), "tripod moved")
+    require(math.isclose(keys[-1]["at"], 2 + 44 / 60), "lost last sample")
+    take = run.op("sequence.follow", {**args, "image": True})["result"]
+    require(take["framing"]["inside"] == take["framing"]["steps"] == 45, take["framing"])
+    keys = take["generated"]
+    sample = run.op("sequence.sample", {"keys": keys, "at": 11 / 60})["result"]
+    require(take["frame"] == 11 and sample["camera3d"] == take["sample"]["camera3d"], "wrong camera or room")
+    require(inspect(run)["runtime"] == anchor["runtime"], "sampling changed the player")
+
+    press(page, "sequence")
+    page.click("#seqFollow summary")
+    page.fill("#takeActor", ACTOR)
+    page.locator("#takeActor").blur()
+    page.wait_for_selector('#takeNodes option[value="#4"]', state="attached")
+    page.fill("#takeNode", "tip")
+    page.fill("#take-lift", "0")
+    page.click("#seqFit")
+    page.wait_for_selector("#seqReturn")
+    page.wait_for_selector('#lightFrame[aria-busy="false"]')
+    number(page, "#seqAt", 11 / 60)
+    page.wait_for_selector('#lightFrame[aria-busy="false"]')
+    require(page.locator("#lightAfter").evaluate("c=>c.toDataURL()") == take["png"], "UI and API frames differ")
+    require("T18" in page.inner_text(".dialog-head strong"), "global clip cursor drifted")
+    shot(page, reports / "follow.png")
+    page.click("#seqUndo")
+    require(page.inner_text("#seqCount") == "2 个时刻", "follow undo omitted original path")
+    page.click("#seqRedo")
+    require(page.inner_text("#seqCount") == f"{len(keys)} 个时刻", "redo did not restore camera")
+    file = "assets/sequences/Follow.json"
+    page.fill("#seqName", "Follow")
+    page.click("#lightApply")
+    page.wait_for_selector("#modal", state="hidden")
+    require(not (game.path / file).exists() and inspect(run)["runtime"] == anchor["runtime"], "wrote during feedback")
+    command(page, run, "scene.open", {"scene": game.game["scene"], "id": ACTOR})
+    press(page, "sequence")
+    page.wait_for_selector("#lightApply:enabled")
+    require(page.input_value("#seqName") == "Follow", "lost staged take")
+    page.click("#lightApply")
+    saved(page, file)
+    require(run.op("sequence.read", {"file": file})["keys"] == keys, "published a different follow track")
+    page.keyboard.press("Escape")
 
 
 def main():

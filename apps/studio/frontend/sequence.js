@@ -5,11 +5,14 @@ import {airKey} from './atmosphere.js';
 import {sample,SequenceDraft,startKeys,cameraKey,initial} from './sequence-data.js';
 import {SequencePane,editorHead} from './sequence-pane.js';
 import {SequenceTime,drawPlot} from './sequence-time.js';
+import {Tracking} from './sequence-tracking.js';
 
 export const showSequence=(app,file)=>showTrial(app,SequenceEditor,{file});
 const delta=(a,b)=>Object.fromEntries(Object.entries(b).filter(([k,v])=>!same(a[k],v)));
+const warn=e=>{e.preventDefault();e.returnValue='';};
 
 class SequenceEditor extends Lighting{
+  static reviewInspection=true;
   title='镜头序列';
   beforeName='首帧';
   writeCamera=false;
@@ -29,6 +32,7 @@ class SequenceEditor extends Lighting{
     this.openFile=file;this.sources=sources;
     this.basis='scene';
     this.seq=new SequenceDraft(startKeys(this.camera));
+    this.tracking=new Tracking(this);
     this.setup();
   }
   setup(){
@@ -64,6 +68,19 @@ class SequenceEditor extends Lighting{
     this.useScene=true;
     this.mountPreview($('#seqPreview'),()=>{this.reference=null;});
     this.installKeys();
+    // Feedback keeps the original player and its manifest intact. Move
+    // only keys across the review boundary, never a file overwrite token.
+    const draft=this.app.sequenceDraft;
+    if(!this.openFile&&draft?.scene===this.s.editorScene){
+      this.seq.change(draft.keys,draft.at);
+      this.seq.initial={text:null};
+      this.seq.seek(draft.at);
+      if(!this.files.has(draft.file))this.pane.name.value=draft.name;
+      this.pane.updateCode();
+      this.app.sequenceDraft=null;
+      window.removeEventListener('beforeunload',warn);
+      this.message('已取回镜头草稿 · 另存为新文件。原反馈和原序列不变。');
+    }
     this.draw();
     if(this.openFile)this.pane.load(this.openFile);
   }
@@ -92,7 +109,7 @@ class SequenceEditor extends Lighting{
       }
     };
     listen(this.dialog,'cancel',e=>{e.preventDefault();this.confirm(()=>this.dialog.close());});
-    listen(window,'beforeunload',e=>{if(this.pane.dirty){e.preventDefault();e.returnValue='';}});
+    listen(window,'beforeunload',e=>{if(this.pane.dirty)warn(e);});
     listen(this.dialog,'pointerdown',e=>{
       this.gesture={};this.lastWheel=0;
       if(!e.target.closest('#trialPlay')&&this.playClock){this.stopClock();this.draw();}
@@ -140,6 +157,8 @@ class SequenceEditor extends Lighting{
     $('button',strip).focus();
   }
   close(){
+    this.tracking.cancel();
+    this.tracking.release();
     this.events.abort();
     this.time.resize.disconnect();
     super.close();
@@ -170,8 +189,9 @@ class SequenceEditor extends Lighting{
     const {seq}=this,{at,current,before:side}=seq;
     const sequence={...this.base,...(before?this.referenceSample():seq.sample)};
     const clock=$('#seqClock');
-    const hit=await this.player.observe({op:'observe',hidden:this.hidden,...this.previewOptions(),sequence,point:[x*width,y*height],
-      sequenceClock:clock.checked&&!clock.disabled});
+    const query={op:'observe',hidden:this.hidden,...this.previewOptions(),sequence,point:[x*width,y*height],
+      sequenceClock:clock.checked&&!clock.disabled};
+    const hit=await (this.cameraReplay?.observe(query)??this.player.observe(query));
     if(!hit.ok)throw Error(hit.errors?.join(' ')||'无法读取画面。');
     if(this.seq!==seq||at!==seq.at||current!==seq.current||side!==seq.before)throw Error('取景已改变，请在当前机位重新取点。');
     return hit.pick;
@@ -205,6 +225,7 @@ class SequenceEditor extends Lighting{
     this.schedule();
   }
   replace(keys){
+    this.tracking.detach();
     this.seq=new SequenceDraft(keys);
     this.setup();
     $('.lighting-tabs').innerHTML=this.tabs.map(([id,label])=>`<button data-light-tab="${id}">${label}</button>`).join('');
@@ -315,12 +336,13 @@ class SequenceEditor extends Lighting{
   async draw(){
     if(!this.ready||!this.desk.isConnected||this.saving)return;
     if(this.stale()){this.guard();return;}
-    const {seq,pane}=this,{current,at,before}=seq;
-    const stale=()=>!this.desk.isConnected||!this.dialog.open||seq!==this.seq||seq.current!==current||at!==seq.at||before!==seq.before;
+    const {seq,pane,cameraReplay}=this,{current,at,before}=seq;
+    const stale=()=>!this.desk.isConnected||!this.dialog.open||seq!==this.seq||seq.current!==current||
+      at!==seq.at||before!==seq.before||this.cameraReplay!==cameraReplay;
     this.time.update();
     pane.update();
     try{
-      if(!this.readBack&&$('input:invalid',this.desk))throw Error('请检查输入的数值。');
+      if(!this.readBack&&$('input:invalid:not(#seqFollow input)',this.desk))throw Error('请检查输入的数值。');
       const clock=$('#seqClock');
       clock.disabled=seq.begin<0||seq.at<0;
       const request={op:'observe',hidden:this.hidden,...this.previewOptions(),sequenceClock:clock.checked&&!clock.disabled,
@@ -360,20 +382,35 @@ class SequenceEditor extends Lighting{
         clearTimeout(this.meter);
         this.meter=setTimeout(()=>this.histogram(),120);
       }
-      this.apply.disabled=!pane.changed||!pane.name.value.trim()||!!this.playClock;
-      this.apply.textContent=pane.file!==pane.destination?(pane.file?'另存序列':'保存序列'):pane.changed?'更新序列':'已保存';
+      this.apply.disabled=!pane.changed||!pane.name.value.trim()||!!this.playClock||!!this.tracking.pending;
+      this.apply.textContent=this.reviewClip?'带回编辑':
+        pane.file!==pane.destination?(pane.file?'另存序列':'保存序列'):pane.changed?'更新序列':'已保存';
       if(!(performance.now()<this.noteUntil)){
-        const text='调整自动记键 · '+pane.destination+(this.hidden.length?' · 已隐藏 '+this.hidden.length+' 个对象':'');
+        const text=this.reviewClip?'回看中 · 带回编辑仅暂存到本页。结束回看并暂停，再打开「序列」保存。':
+          '调整自动记键 · '+pane.destination+(this.hidden.length?' · 已隐藏 '+this.hidden.length+' 个对象':'');
         this.notice.textContent=this.notice.title=text;
         this.notice.classList.remove('error');
       }
       return true;
-    }catch(error){this.fail(errorLabel(error));}
+    }catch(error){if(!stale())this.fail(errorLabel(error));}
   }
   async commit(){
-    if(this.saving||this.desk.inert)return;
+    if(this.saving||this.desk.inert||this.tracking.pending)return;
     this.stopClock();
     if(!await this.draw()||this.apply.disabled||this.saving)return;
+    if(this.reviewClip){
+      if(this.app.sequenceDraft){
+        this.message('还有一份待取回的草稿。请先在 '+this.app.sequenceDraft.scene+' 打开「序列」。',true);
+        return;
+      }
+      this.app.sequenceDraft={scene:this.s.editorScene,keys:this.seq.keys,at:this.seq.at,
+        file:this.pane.destination,name:this.pane.name.value};
+      window.addEventListener('beforeunload',warn);
+      this.dialog.close();
+      this.app.toast('已暂存到当前页面。结束回看并暂停后，再打开「序列」保存。');
+      return;
+    }
+    this.tracking.cancel();this.tracking.release();this.tracking.refresh();
     const file=this.pendingFile=this.pane.destination,{keys}=this.seq;
     this.desk.inert=this.saving=this.apply.disabled=true;
     this.message('正在试载候选序列并重播原输入…');

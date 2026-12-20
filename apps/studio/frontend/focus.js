@@ -7,11 +7,12 @@ const row=(key,name,max,stop)=>`<label class="optics-row"><span>${name}</span>
   <input data-lens-slide="${key}" type="range" min="0" max="${stop}" step="1" aria-label="${name} 滑块">
   <input data-lens="${key}" type="number" min="0" max="${max}" step="any" required aria-label="${name}"></label>`;
 
-function choices(list,all,query=''){
+export function choices(list,all,query='',labels){
   const q=query.toLowerCase(),rows=[];
   for(const name of all){
-    if(q&&!name.toLowerCase().includes(q))continue;
-    rows.push(new Option(name,name));
+    const label=labels&&Object.hasOwn(labels,name)?labels[name]+' · '+name:name;
+    if(q&&!label.toLowerCase().includes(q))continue;
+    rows.push(new Option(label,name));
     if(rows.length===96)break;
   }
   list.replaceChildren(...rows);
@@ -84,7 +85,7 @@ export class Optics{
         <div><input id="lensNode" list="lensNodes" aria-label="对焦挂点" placeholder="搜索命名节点" autocomplete="off" disabled>
           <button id="lensJoint" disabled>挂点对焦</button></div>
         <datalist id="lensNodes"></datalist>
-        <p class="hint">使用冻结时刻的挂点位置。重名节点只匹配第一个。</p>
+        <p class="hint">取当前画面时刻的挂点位置。重名节点请用 #序号 区分。</p>
       </details>
       <p class="hint">对焦距离沿视轴测量，0 表示跟随镜头目标。入瞳越大，焦外越模糊。点选时若景深关闭，将从 24 mm 开始。</p>
       <p class="hint">锁定只辅助当前取景。${t.seq?'序列只保存各键的对焦距离，键间由引擎插值。':'修改景深会勾选写入完整开局镜头，请核对机位。'}</p>
@@ -130,12 +131,14 @@ export class Optics{
       choices($('#lensActors'),this.actors||[],id.value);
     };
     id.onchange=()=>this.loadNodes();
-    node.oninput=()=>choices($('#lensNodes'),this.nodes||[],node.value);
+    node.oninput=()=>choices($('#lensNodes'),this.nodes||[],node.value,this.nodeLabels);
     const set=async anchor=>{
       try{
         const key=id.value,joint=anchor?node.value:'';
         if(anchor&&!joint)throw Error('请先选择一个命名节点。');
-        const point=await locate(t.player,key,joint);
+        const replay=t.cameraReplay,at=t.seq?.at;
+        const point=await (replay?.point(at,key,joint)??locate(t.player,key,joint));
+        if(t.cameraReplay!==replay||at!==t.seq?.at)return;
         if(!id.isConnected||id.value!==key)return;
         this.subject=key;this.node=joint;
         this.setPoint(point,joint?key+' · '+joint:key+' 原点');
@@ -149,16 +152,18 @@ export class Optics{
     const id=$('#lensId').value,input=$('#lensNode'),e=this.t.live.entities[id];
     input.disabled=$('#lensJoint').disabled=true;
     let names=[];
+    this.nodeLabels=null;
     this.subject=id;
     try{
       if(e?.mesh?.model&&!e.mesh.model.startsWith('@')){
         const result=await sample(this.t.player.api,{id},{info:true});
         if(!input.isConnected||this.subject!==id)return;
         names=[...new Set(result.motion.nodes.map(n=>n[1]).filter(Boolean))];
+        this.nodeLabels=result.motion.nodeLabels;
       }
     }catch(error){this.report(errorLabel(error));}
     this.nodes=names;
-    choices($('#lensNodes'),names);
+    choices($('#lensNodes'),names,'',this.nodeLabels);
     input.value=names.includes(this.node)?this.node:'';
     input.placeholder=names.length?'搜索 '+names.length+' 个命名节点':'无可用命名节点';
     input.disabled=$('#lensJoint').disabled=!names.length;

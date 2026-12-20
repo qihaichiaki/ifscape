@@ -89,6 +89,7 @@ SAMPLES = (
     "aimLight",
     "lighting.sample",
     "sequence.sample",
+    "sequence.follow",
     "input.sample",
     "input.extract",
 )
@@ -688,6 +689,18 @@ class Session:
                     **(
                         {
                             "arrays": composition.describe(),
+                            "sequence.follow": {
+                                "op": "sequence.follow",
+                                "args": {
+                                    "id": "actor",
+                                    "node": "Head",
+                                    "replay": {"start": 0, "end": 120},
+                                    "stride": 6,
+                                    "smooth": 9,
+                                },
+                                "usage": "暂停后，用同一场景内最多 600 步录制生成跟拍轨。省略 node 跟随模型原点。"
+                                "result.generated 可用于 sequence.sample 和 sequence.save。",
+                            },
                             "placeInView": {
                                 "op": "placeInView",
                                 "args": {

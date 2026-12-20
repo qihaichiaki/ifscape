@@ -542,7 +542,7 @@ AREAS = {
     "apps/studio/frontend/focus": "motion sequence",
     "apps/studio/frontend/guides.js": "collision staging studio_joints studio_assets",
     "apps/studio/frontend/joint": "studio_joints",
-    "apps/studio/frontend/sequence": "sequence",
+    "apps/studio/frontend/sequence": "motion sequence",
     "apps/studio/frontend/controller": "controllers",
     "apps/studio/frontend/trial-player.js": "motion controllers",
     "apps/studio/frontend/review.js": "controllers",
