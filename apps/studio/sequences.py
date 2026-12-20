@@ -28,18 +28,19 @@ def checked(session, keys):
         )
         for k in key.keys() & FIELDS.keys():
             require(isinstance(key[k], dict) and key[k].keys() <= FIELDS[k].keys(), READ_ONLY, "unsupported_sequence")
-        ibl = key.get("environment", {}).get("ibl", "")
-        require(
-            isinstance(ibl, str)
-            and (
-                not ibl
-                or ibl.startswith("assets/")
-                and ibl.lower().endswith(".ibl")
-                and ibl in session.versions["resources"]
-            ),
-            "环境图必须使用已载入的 .ibl 路径。",
-            "invalid_sequence",
-        )
+        for field, label in (("ibl", "环境图"), ("look", "查色表")):
+            path = key.get("environment", {}).get(field, "")
+            require(
+                isinstance(path, str)
+                and (
+                    not path
+                    or path.startswith("assets/")
+                    and path.lower().endswith("." + field)
+                    and path in session.versions["resources"]
+                ),
+                f"{label}必须使用已载入的 .{field} 路径。",
+                "invalid_sequence",
+            )
     raw = ("[\n  " + ",\n  ".join(json.dumps(k, ensure_ascii=False, allow_nan=False) for k in keys) + "\n]\n").encode()
     require(len(raw) <= LIMIT, "序列不得超过 512 KiB。", "sequence_limit")
     return raw

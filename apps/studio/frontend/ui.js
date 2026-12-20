@@ -1,5 +1,6 @@
 // Small, hand-drawn 16/24 px line symbols. The controls always have text alternatives.
 const paths = {
+  look:'M17 8a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 15a5 5 0 1 1-10 0 5 5 0 1 1 10 0m10 0a5 5 0 1 1-10 0 5 5 0 1 1 10 0',
   collision:'M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5M12 22V12M7 5l9 5M8 19V10l9-5',
   probe:'M12 2 3 7v10l9 5 9-5V7zM3 7l5 3m8 0 5-3M12 22v-6M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0Z',
   duplicate:'M8 8h12v13H8zM4 16V3h12M11 14h6m-3-3v6',

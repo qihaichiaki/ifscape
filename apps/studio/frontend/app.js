@@ -558,6 +558,8 @@ class Workbench{
       if(s.scenes.includes(key))await this.scenes.picker(key);
       else if(/^assets\/inputs\/[^/]+\.json$/.test(key))await showController(this,key);
       else if(s.dimension==='3d'&&/^assets\/sequences\/[^/]+\.json$/.test(key))await showSequence(this,key);
+      else if(s.dimension==='3d'&&key.endsWith('.look')&&this.panels.catalog.files.get(key)?.look)
+        await showLighting(this,{tab:'grade',look:key});
       else this.panels.preview(key);
     }
     else if(action==='assetSearch'){$('#modal').close();this.panels.tree.asset(key);}
