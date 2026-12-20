@@ -157,6 +157,19 @@ python ifscape.py hub export $p -p windows --dest ..\trials --zip-only --json
 
 `package` 会复用同名目标，发现本地改动时停止。若目标已包含展开目录，改成只生成 ZIP 时应指定新的 `--dest`。需要保留多个版本时用 `hub export`，每次会创建新的子目录。两者均不上传文件。分享前检查来源和分发许可。
 
+### 只在本机运行 Windows 玩家
+
+用 `--directory-only` 跳过 ZIP 压缩和读回。请显式传 `--dest`，与 ZIP 交付使用不同的父目录。工作包中用 `.\Ifscape.Cli.exe` 替换 `python ifscape.py`。
+
+```powershell
+$build = python ifscape.py package $p -p windows --directory-only --dest ..\local-play --json | ConvertFrom-Json
+if ($build.ok) { & (Join-Path $build.directory "$($build.project).exe") }
+```
+
+保留玩家旁边的 `.manifest.json` 清单。目录中包含与通常交付完全相同的游戏、说明和许可，仍会在目标盘暂存一份完整新目录再替换。重新导出前关闭正在运行的玩家。若目录里新增了反馈或其他文件，请保留现有目录并更换 `--dest`。`player_busy` 表示文件被占用或只读，工具不会结束其他进程。
+
+JSON 结果的 `directoryOnly` 为真，`archive` 为 `null`，`directoryBytes` 是目录中文件的总字节数。`directorySha256` 对清单中 `files` 的有序紧凑 UTF-8 JSON 求摘要，覆盖相对路径、字节数和文件 SHA-256。此模式不产生可供 `patch make` 使用的 ZIP。
+
 ### 交付前核对已登记的 FBX
 
 若美术改了原始 FBX 或外置贴图，忘记重导的 GLB 仍然可以独立运行。已登记团队素材的工程可选用下面两步。工作包中将 `python ifscape.py` 换成 `.\Ifscape.Cli.exe`。
