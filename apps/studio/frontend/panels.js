@@ -206,7 +206,7 @@ export class Panels{
         <div id="dynamicFields" class="kv"></div>
         <div class="stage-row">${btn('focus','focus','定位对象','聚焦') }${s.dimension==='3d'?this.isolate(s):''}</div>`);
     }else{
-      html+=group('场景信息','scene',`<div class="kv"><span>设计分辨率</span><span>${game.width} × ${game.height}</span><span>种子</span><span>${game.seed??0}</span><span>入口</span><span>${esc(game.script?.split('/').at(-1)||'C++')}</span><span>对象</span><span>${scene.entities.length}</span></div>`+
+      html+=group('场景信息','scene',`<div class="kv"><span>设计分辨率</span><span>${game.width} × ${game.height}</span><span>种子</span><span>${game.seed??0}</span><span>入口</span><span>${esc(game.script?.split('/').at(-1)||'C++')}</span><span>对象</span><span>${doc.rawEntityCount??scene.entities.length}</span></div>`+
         (s.dimension==='3d'?btn('partition','globe','查看与编辑场景分区','场景分区','stage-link'):''));
     }
     const config=[];

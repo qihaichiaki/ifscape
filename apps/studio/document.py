@@ -772,7 +772,7 @@ class Document:
         self.overrides = {}
         return identity, receipt
 
-    def edit_packet(self, previous=None):
+    def edit_packet(self, previous=None, *, native_view=False):
         """A field edit can reuse the previous source and instance index."""
         entities = self.current["entities"]
         changed = None
@@ -786,18 +786,25 @@ class Document:
                 key for key, row in rows.items() if any(row.get(name) != previous[key].get(name) for name in fields)
             }
             values = {**values, "entities": rows}
+        files = self.docs
+        if native_view:
+            # Native preview writes from this document on the host. Only Web
+            # needs the raw entity rows to patch the in-browser filesystem.
+            scene = {k: v for k, v in files[self.scene].items() if k != "entities"}
+            files = {**files, self.scene: scene}
         return {
             "values": values,
-            "world": world_fields(entities, changed=changed),
-            "files": self.docs,
+            "world": world_fields(entities, changed=changed, children_only=native_view),
+            "files": files,
+            **({"rawEntityCount": len(self.rows)} if native_view else {}),
             "content": self.content,
             "changes": self.diff(),
             "history": [{"label": a.label, "actor": a.actor} for a in self.undo],
             "redo": len(self.redo),
         }
 
-    def packet(self):
-        edit = self.edit_packet()
+    def packet(self, *, native_view=False):
+        edit = self.edit_packet(native_view=native_view)
         pristine = self.docs is self.source
         source = self.current if pristine else self.fields(self.source)
         new = self.rows.keys() - self.source_rows.keys()
@@ -812,7 +819,9 @@ class Document:
             **edit,
             "instances": self.instances.summary(self.current["entities"]),
             "prefabFiles": self.instances.hashes,
-            "originalWorld": edit["world"] if pristine else world_fields({**source["entities"], **created}),
+            "originalWorld": edit["world"]
+            if pristine
+            else world_fields({**source["entities"], **created}, children_only=native_view),
             "hashes": self.hashes,
             "saved": self.saved_changes,
         }

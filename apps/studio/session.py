@@ -438,7 +438,7 @@ class Session:
         player = self.native.player if self.native else None
         return self.adapter.describe(player.descriptor if player and player.running() else None)
 
-    def state(self, full=False):
+    def state(self, full=False, *, native_view=False):
         r = self.runtime
         try:
             shortcuts, invalid = read_shortcuts(self.shortcut_file)
@@ -506,12 +506,12 @@ class Session:
                 metrics = {**metrics, "preview": {**sample, "state": "offline", "fps": None,
                            "intervalMs": None, "stepsPerSecond": None}}
             result.update(
-                document=self.doc.packet(),
+                document=self.doc.packet(native_view=native_view),
                 layout=self.layout,
                 assets=self.files,
                 scenes=self.library.names,
                 catalog=[{k: v for k, v in entry.items() if k != "row"} for entry in self.catalog.values()],
-                runtime=r,
+                **({} if native_view else {"runtime": r}),
                 trace=self.trace,
                 metrics=metrics,
             )
@@ -526,7 +526,7 @@ class Session:
                        activeWritable=locations.writable(path)[0] if pending else row["writable"])
         return result
 
-    def request(self, data, actor="cli"):
+    def request(self, data, actor="cli", *, native_view=False):
         """Mutations require the exact document revision and copy the caller observed."""
         with self.lock:
             require(isinstance(data, dict) and type(data.get("v")) is int and data["v"] == PROTOCOL,
@@ -552,13 +552,13 @@ class Session:
                     },
                 }
             if op == "state":
-                state = self.state(bool(a.get("full")))
+                state = self.state(bool(a.get("full")), native_view=native_view)
                 if self.native and self.runtime.get("playing"):
                     status = self.native.status()
                     state["player"] = status
                     if status["running"]:
                         state.update(frame=status["frame"], ticks=status["ticks"], playing=not status["paused"])
-                        if a.get("full"):
+                        if a.get("full") and not native_view:
                             frame = self.native.inspect()
                             state.update(
                                 runtime=frame, frame=frame["frame"], ticks=frame["ticks"], playing=frame["playing"]
@@ -729,7 +729,7 @@ class Session:
             if op == "shortcuts.save":
                 require(actor == "ui", "请在本机工作台更改快捷键。", "local_only")
                 save_preference(self.shortcut_file, shortcut_settings(a), read_shortcuts, "快捷键")
-                return self.state(True)
+                return self.state(True, native_view=native_view)
             if op == "preview.save":
                 require(actor == "ui", "请在工作台保存个人偏好。临时调帧请用 preview.limit。", "local_only")
                 return save_preference(self.preview_file, preview_settings(a), read_preview, "预览设置")
@@ -784,10 +784,10 @@ class Session:
             if actor == "ui" and data.get("navigation") is True and op in ("select", "view", "tool", "bookmark"):
                 return {"navigation": self.navigation()}
             if previous is not None:
-                patch = self.doc.edit_packet(previous)
+                patch = self.doc.edit_packet(previous, native_view=native_view)
                 if patch is not None:
                     return {**self.state(), "editPatch": patch, **(extra or {})}
-            return {**self.state(full=actor == "ui"), **(extra or {})}
+            return {**self.state(full=actor == "ui", native_view=native_view), **(extra or {})}
 
     def navigation(self):
         return {
@@ -1098,7 +1098,7 @@ class Session:
             return None
         return {**world, "content": self.doc.content, "ticks": ticks, "playing": ref["playing"]}
 
-    def sync(self, data):
+    def sync(self, data, *, native_view=False):
         with self.lock:
             if data.get("clientId") != self.client:
                 return {"superseded": True}
@@ -1155,7 +1155,7 @@ class Session:
                         match[1].set()
             return {
                 "revision": self.revision,
-                "state": self.state(True) if refresh else None,
+                "state": self.state(True, native_view=native_view) if refresh else None,
                 "navigation": self.navigation() if data.get("route", self.route) != self.route else None,
                 "commands": [task for task, flag, _ in self.requests.values() if not flag.is_set()],
                 "closed": self.closed,
