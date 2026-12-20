@@ -210,7 +210,8 @@ def _archive(source: Path, archive: Path, files: dict, direct: dict) -> dict:
 
 def _payload(project, platform, binary, profile):
     """Select only source-backed files. Never discover package contents by walking bin/."""
-    from toolchain.build import identity
+    from toolchain.build import identity, lua_players
+
     directory = binary.parent
     marker = read_object(directory / ".ifscape-source.json")
     receipt = read_object(directory / ".ifscape-identity.json")
@@ -219,10 +220,12 @@ def _payload(project, platform, binary, profile):
             or marker.get("dev", False) is not (profile == "dev")
             or marker.get("release", False) is not (profile == "release") or receipt.get("profile") != profile):
         raise Problem("wrong_build", "Package requires a complete matching build for this game and profile.")
-    versions = identity.identify(project)
+    inputs = {}
+    versions = identity.identify(project, inputs=inputs)
     if (receipt.get("versions") != versions
             or receipt.get("program") != identity.player_hashes(project, directory, platform)):
         raise Problem("stale_build", "Player or sources changed since the build. Rebuild before packaging.")
+    lua_players.check_receipt(project, directory, platform, profile, receipt, inputs, versions, publishing=True)
     files = dict(receipt["program"])
     if platform == "windows":
         files.update(identity.windows_files(project, versions, receipt, profile))
