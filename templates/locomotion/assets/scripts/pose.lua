@@ -34,6 +34,7 @@ local function smooth(t)
 end
 
 local function support(s, frame, offset)
+    if frame.state == "rest" then return 0,1 end
     if frame.state ~= "move" then return 0,0 end
     -- The support windows measured by asset gait occupy 40% of a walk
     -- and 13% of a jog. A mixed leg starts lifting well before mid-blend.
@@ -68,7 +69,8 @@ local function grounding(c, s, frame)
         end
     end
     local fit = c.footing3D("actor", feet, {
-        drop=s.drop, locks=s.locks, maxDrop=0.09, maxLift=0.26, maxShift=0.11,
+        drop=s.drop, locks=s.locks, maxDrop=0.09, maxLift=0.26, maxShift=0.21,
+        nearPlant=c.config.footLocks and 1 or 0, lockSpeed=2.7, minStance=0.10,
         mask=c.config.motion.mask, slope=c.config.motion.slope
     })
     s.drop, s.constraints, s.locks = fit.drop, #fit.constraints, fit.locks
@@ -98,13 +100,20 @@ end
 
 function pose.step(c, s, dt)
     c.set("actor", {position=s.actor.feet, rotation={0,s.yaw,0}})
-    -- Keep a short visual release on abrupt stops. Advance the foot cycle by
-    -- accepted distance, even when the blend still contains a running clip.
-    s.blendSpeed = math.max(s.speed, s.blendSpeed-48*dt)
+    -- Enter the stop before crossing the narrow walk-to-idle speed range.
+    -- A reversal briefly brakes in the old direction. Slow analog motion
+    -- in the requested direction should keep its walk cycle instead.
+    local input, v = s.input.move, s.actor.velocity
+    local released = math.abs(input[1])+math.abs(input[2]) < 0.0001
+    local reverse = v[1]*input[1]+v[3]*input[2] < -0.0001
+    local rest = s.speed < 0.035 or ((released or reverse) and s.speed < 1.12*s.walkSpeed)
+    -- Both states sample the same gait. Sync into rest so the final short
+    -- travel can still trigger a real step, then start from a planted foot.
+    s.blendSpeed = rest and s.speed or math.max(s.speed, s.blendSpeed-48*dt)
     local travel = s.actor.grounded and s.distance or 0
     if s.blendSpeed < 0.035 then s.blendSpeed, travel = 0, 0 end
     local frame = c.animationGraph3D("actor", graph, {
-        grounded=s.actor.grounded, speed=s.blendSpeed, travel=travel
+        grounded=s.actor.grounded, rest=rest, speed=s.blendSpeed, travel=travel
     })
     s.motion, s.fade = frame.state, frame.fadeWeight
     if frame.entered and frame.lastTransition then s.rule = frame.lastTransition.rule end
