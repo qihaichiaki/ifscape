@@ -103,6 +103,15 @@ local ferry = {id="ferry", from={11.75,2,0}, to={19.25,4.5,0},
 c.navBake3D("hall", {mask=1}, {ferry})
 ```
 
+调试渡船停运时，可先保存原来的导航数据，再停用连接、释放乘客的旧路线并检查首批多边形。这里的 `hall` 需已成功烘焙并包含 `ferry`。
+
+```lua
+local backup = c.navSave3D("hall")
+c.navLink3D("hall", "ferry", false)
+c.navReset3D("hall", "red")
+local page = c.navInspect3D("hall", 0, 16)
+```
+
 路径在入口标注 `link="ferry",exit=false`，出口为 `exit=true`。当转向返回 `link` 状态时，让角色走上停稳的运动学平台，继续逐步调用 `character3D` 保持脚底支撑，到站后走上静态地面，调用 `navReset3D` 再继续追逐。登船、启动、行驶和下船期间由游戏状态机给移动量。这样可按真实的时刻表、动画事件和玩家操作决定何时渡越。
 
 ## 用回放检查关卡

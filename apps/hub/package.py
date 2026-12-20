@@ -160,6 +160,25 @@ def install_players(source, dest):
     return {lua_players.INDEX: digest, **{f"{prefix}/{name}": checksum for name, checksum in files.items()}}
 
 
+def compile_guide(dest):
+    """Build from this extracted revision, in the exact shipped interpreter."""
+    subprocess.run(
+        [
+            dest / "Runtime/python.exe",
+            "-I",
+            "-S",
+            "-B",
+            "-X",
+            "utf8",
+            "-c",
+            "import sys;sys.path[:0]=['.', '.local/tools/python'];"
+            "from toolchain.reference.catalog import bundle;bundle()",
+        ],
+        cwd=dest / "Engine",
+        check=True,
+    )
+
+
 def compile_launch_modules(dest, inputs):
     """Cache only freshly staged sources. Never copy a packager's local bytecode."""
     sources = [path.relative_to(dest).as_posix() for path in inputs if path.suffix == ".py"]
@@ -327,6 +346,7 @@ def build(source, studio, dest, workspace_config=None, *, standalone=False, arch
     tools = engine / PACKAGE_TOOLS
     for name in modules:
         copy_tree(TOOLS / "python" / name, tools / "python" / name, {"direct_url.json", "RECORD"}, copied=inputs)
+    compile_guide(dest)
     names = {file.relative_to(dest).as_posix() for file in inputs} - set(core_files())
     names.update(compile_launch_modules(dest, inputs))
     receipt = {"version": VERSION, "files": {name: sha256(dest / name) for name in sorted(names)}}

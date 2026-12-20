@@ -27,6 +27,15 @@
 
 在工作包根目录运行 `.\Ifscape.Cli.exe hub templates --json`，可以直接查看每种起点的维度、语言、入口、场景、回放和指南。`compilerFree` 列出当前工作包无需另装编译器的平台。这条命令只读随包内容，无需遍历个人工程库。
 
+用[离线参考](Engine/docs/guide.md)查找当前版本的命令、Lua 调用和场景字段。示例来自随包文档和模板。`source` 和 `at` 的文件位置以 `Engine` 目录为准。
+
+```powershell
+.\Ifscape.Cli.exe guide 角色 落脚 --limit 3 --json
+.\Ifscape.Cli.exe guide --detail lua:footing3D --json
+.\Ifscape.Cli.exe guide --detail "cli:asset partition" --json
+.\Ifscape.Cli.exe guide --check --json
+```
+
 | 想做什么 | 新建时选择 | 命令行模板名 |
 | --- | --- | --- |
 | 从简洁场景起步 | 基础模板 2D 或 3D | `basic2d`、`basic3d` |

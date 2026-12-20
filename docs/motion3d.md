@@ -33,6 +33,14 @@ return {
 }
 ```
 
+在 `coast` 已建好后，将世界坐标投到最近的线路位置，再用路径的前向量和世界上方向得到水平取景的姿态。
+
+```lua
+local distance = c.nearest3D("coast", {4, 3, -12})
+local pose = c.along3D("coast", distance)
+local level = c.look3D(pose.position, pose.forward, {0, 1, 0})
+```
+
 | 调用 | 返回值或作用 |
 | --- | --- |
 | `c.path3D(name, points)` | 按名创建或替换路径，返回总长。也可传 `{points=points,closed=true,up={0,1,0}}`。闭合曲线省略重复终点。每个 Lua 会话共 8192 个控制点。 |

@@ -80,6 +80,7 @@ def core_files():
         *(f"Engine/{name}" for name in CMAKE_FILES),
         "Engine/apps/hub/branding/ifscape.ico",
         "Engine/apps/cli/app.py",
+        "Engine/toolchain/reference/guide.json",
         "Engine/toolchain/build/emsdk-python.cmd",
         "Engine/engine/include/ifscape/ifscape.hpp",
         "Engine/third_party/recastnavigation/Recast/Include/Recast.h",
