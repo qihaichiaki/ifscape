@@ -375,7 +375,7 @@
     <Grid x:Name="Setup" Visibility="Collapsed">
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
      <DockPanel><Button x:Name="Diagnose" DockPanel.Dock="Right" Style="{StaticResource Small}" Content="重新检查"/>
-      <Button x:Name="Verify" DockPanel.Dock="Right" Style="{StaticResource Small}" Margin="0,0,8,0" Content="校验安装" ToolTip="按本包清单核对关键文件和工作台，不读取游戏存档"/>
+      <Button x:Name="Verify" DockPanel.Dock="Right" Style="{StaticResource Small}" Margin="0,0,8,0" Content="校验安装" ToolTip="按清单核对引擎、创作工具、Studio 和 Web SDK，不读取游戏存档"/>
       <TextBlock Style="{StaticResource Heading}" Text="开发环境"/>
      </DockPanel>
      <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,12,0,0">

@@ -13,6 +13,7 @@ import subprocess
 import sys
 
 from toolchain.workspace import locations, workspace, recent as history
+from toolchain.workspace.diagnostics import TARGETS
 from toolchain.projects.project import (BUNDLED_EXAMPLES, ROOT, VERSION, Problem, Project, check_folder_name, new_project,
                       projects, read_object)
 
@@ -34,6 +35,8 @@ def register(command):
         p.add_argument("--project", help="filter by project id, copy id or full path")
         p.add_argument("--root", help="one-time workspace selection, retaining local exclusions")
     add("settings", "Show Hub scope, installation and paths, without scanning")
+    doctor = add("doctor", "Check Web, Windows, Studio and art dependencies without scanning projects")
+    doctor.add_argument("--require", choices=TARGETS, help="exit nonzero if this workflow lacks a required tool")
     add("verify", "Verify key installed files and Studio against the local SHA-256 receipts")
     live = add("live", "Check Windows live players without sending commands or opening a game")
     live.add_argument("--project", help="filter by project id, copy id or full path")
@@ -229,6 +232,16 @@ def budget(project=None, memory_mib=None):
 def dispatch(args):
     if args.action == "settings":
         return settings()
+    if args.action == "doctor":
+        from toolchain.workspace.diagnostics import inspect_tools
+        info = settings(diagnose=False)
+        info.update(inspect_tools(installed=bool(info["revision"])))
+        if args.require:
+            target = info["targets"][args.require]
+            info.update(required=args.require, ok=target["ready"])
+            if not target["ready"]:
+                info["error"] = {"code": "missing_tools", "message": "请检查未就绪的工具和修复指引。", **target}
+        return info
     if args.action == "verify":
         from toolchain.workspace.installation import verify
         return verify()

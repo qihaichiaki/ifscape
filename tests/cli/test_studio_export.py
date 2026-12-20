@@ -65,6 +65,7 @@ class StudioComponentTests(unittest.TestCase):
         with zipfile.ZipFile(self.root / (export.STUDIO + ".zip")) as archive:
             archive.extractall(engine)
         self.assertIn(b'"%~dp0ifscape.py" studio open', (engine / "Studio.cmd").read_bytes())
+        self.assertIn(rb'"%~dp0..\Ifscape.Cli.exe" studio open %*', (engine / "Studio.cmd").read_bytes())
         with patch.object(build, "ROOT", engine), patch.object(build, "BASE", engine / "apps/studio"):
             self.assertEqual(build.assemble()["sha256"], delivery[export.STUDIO + ".zip"])
 

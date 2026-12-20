@@ -427,3 +427,31 @@ class HubTests(unittest.TestCase):
         created = self.run_hub("create", "新位置")
         self.assertEqual(Path(created["path"]).parent, new)
         self.assertEqual(self.run_hub("settings")["root"], str(self.root))
+
+    def test_doctor_can_require_web_without_native_tools_or_scanning_projects(self):
+        from toolchain.workspace import diagnostics
+
+        def build(platform):
+            if platform == "windows":
+                raise RuntimeError("cl missing")
+            return ["offline SDK"]
+
+        with (
+            patch.object(diagnostics, "_build", side_effect=build),
+            patch.object(diagnostics, "_browser", return_value=["Edge"]),
+            patch.object(diagnostics, "_studio", return_value=["Studio"]),
+            patch.object(diagnostics, "_package", return_value=["library"]),
+            patch.object(hub.workspace, "scan", side_effect=AssertionError("scanned")),
+        ):
+            reply = self.run_hub("doctor", "--require", "studio")
+            self.assertTrue(reply["ok"])
+            self.assertTrue(reply["targets"]["web-test"]["ready"])
+            self.assertFalse(reply["targets"]["windows"]["ready"])
+            failure = self.run_hub("doctor", "--require", "windows")
+            self.assertFalse(failure["ok"])
+            self.assertEqual(failure["error"]["blockedBy"], ["windows"])
+            self.assertIn("Windows SDK", next(c for c in failure["checks"] if not c["ready"])["remedy"])
+            with patch.object(diagnostics, "_browser", side_effect=Problem("missing_browser", "Edge missing")):
+                reply = self.run_hub("doctor", "--require", "web")
+                self.assertTrue(reply["ok"])
+                self.assertEqual(reply["targets"]["studio"]["blockedBy"], ["browser"])
