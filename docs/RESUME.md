@@ -1,4 +1,4 @@
-# 若境 0.5 研发接续 · 2026-12-20
+# 若境 0.5.0 基础成型与交付 · 2026-12-21
 
 先读根目录 AGENTS.md、README.md、VISION.md 与目标目录的局部规范。当前处于成型期。namica 指定以专业游戏生产能力为长期目标，优先 Windows 高品质原生 3D，Web 是可选平台，两端技术和预算可不同。Studio、AI 工具与游戏宿主分别演进。验证作品服务于引擎与工程建设，人物模型和动作优先采用来源清晰的成熟素材。
 
@@ -6,15 +6,17 @@
 
 | 仓库 | 分支和进展 |
 | --- | --- |
-| `D:\dev\ifscape` | `codex/formation-3d`，起始 `466c51e`。用 `git log -6 --oneline` 核对集成进度，正在开发 Windows 原生渲染和游戏生产工具 |
-| `D:\dev\ifscape_games\Projects\aerolith` | `codex/first-flight` · `2cde1d2`，飞行、观潮与拍照 |
+| `D:\dev\ifscape` | `codex/formation-3d`，起始 `466c51e`。用 `git log -6 --oneline` 核对集成进度，当前交付 Windows 原生创作工作包与源码 |
+| `D:\dev\ifscape_games\Projects\aerolith` | `codex/first-flight` · `93e6c55`，原生大气、飞行、观潮与拍照 |
 | `D:\dev\ifscape_games\Projects\chime` | `codex/clocktower` · `df02f00`，标题、观演、辅助难度、续玩、三幕战斗和精致档混合抗锯齿 |
 
 只访问明确授权的工程路径，不枚举独立游戏根目录，严格避开 LittleSol 及别名。保护用户存档及原件。无远程推送或外部发布。已交给创作者的预览及其用户数据都需保留。
 
-- `dist\v0.5.0-chime-preview\chime-windows\chime.exe` 为《第十三声》历史 Windows 预览，旁边 `review` 下可查看历史实机画面与混音。
-- `dist\v0.5.0-preview\aerolith-windows\aerolith.exe` 为《浮光纪》历史 Windows 预览。两作从标题按 Tab、Enter 可观演，直接 Enter 自己玩。F11 全屏，F10 截图。
-- `dist\v0.5.0-workshop-preview\Ifscape\Ifscape.exe` 为 `37373eb` 阶段工作包，另有同版本便携 ZIP。Lua 三种 Windows 播放器、中文目录新建、Studio 预览、交付及外置 VS 工具链 C++ 编译已验证。同层 `orrery-windows\orrery.exe` 为《星仪陈列室》D3D12 体验，T 导览。后续发行用新目录。
+交付目录为 `dist\v0.5.0`。本地代码按实际提交导出，具体提交与校验值随交付目录提供。原有预览目录保留。不要把独立工程放进工作包或引擎树。
+
+- 运行 `Ifscape\Ifscape.exe`。Lua 可直接创作与导出。C++ 需要外置 MSVC、Windows SDK 与 DXC、CMake、Ninja。Studio 使用本机浏览器。
+- `aerolith-windows\aerolith.exe` 为《浮光纪》，`chime-windows\chime.exe` 为《第十三声》。按 Tab 再按 Enter 观演，直接按 Enter 自己玩。F11 全屏，F10 截图。独立目录各附 `PLAY.md` 和署名。
+- `orrery-windows\orrery.exe` 为《星仪陈列室》。按 T 巡展，3 近看玻璃，C 比较焦散。可从 `templates/optics` 新建可修改的工程。星仪与这版浮光纪选用 D3D12。
 
 ## 接续检查
 
@@ -30,7 +32,6 @@ python -B -m tests --list
 - Windows `auto` 在支持 SM6.6、资源绑定层级 3 和 DXR1.1 的独显上优先使用 [D3D12](native-gpu.md)，其余使用 GL 4.3，已移除 GL 3.3。可显式选 `--renderer d3d12` 或 `--renderer gl43`。RTX 5080 上测过两条路径，另验证本机 AMD 核显的 D3D12 和自动选择逻辑，GL 实测仍在独显上。实体手柄和移动平台未验证。详见[布光](lighting.md)、[构建](build.md)和[帧分析](frame-profile.md)。
 - D3D12 已接入 GPU 实例剔除、间接绘制、HDR 时序重建与 2/4 倍覆盖、分区灯光、DXR 阴影、烘焙和实时漫反射光场、体积光、间接光遮蔽、单次反射、海水折射、云体、软粒子、景深、调色、Studio 点选及共享画面。全局反射沿用强度值，字段名改成 `reflections`。原生验证见 `tests/visual/` 下的 `d3d12.py`、`water.py`、`horizon.py`、`reflections.py` 和 `temporal.py`。后端选项见各自帮助。
 - [分区场景](partition.md)已在 Windows 和 Web 验证 4,096 格的实例、物理、往返、源定位和 Studio 单项编辑。独立素材回收核对过压缩图、原图、内嵌与外部文件。第三人称模板另制副本切成 18 区跑完三条回放，24 个采样时刻脚部轨迹相同，边缘仍有少量像素差异。角色示例使用 Quaternius CC0，另以 KayKit 实测[重定向与接触校准](retarget.md)。请用 `new` 新建独立副本练习。
-- 入场及三幕已经在两端演完。《第十三声》10 组和《浮光纪》5 组用例在本阶段早期通过，两作应在交付前以最新版本重跑。双端精简工作包已在中间版本解压验证创建、Hub、Studio、回放和出包，交付版还需重建。
 - 日常验证默认选 Windows 原生，Web 专项、明确的跨平台风险及交付再按需验证。单独运行 `tests/regression/partition.py`、`residency.py`、`animation_residency.py` 等脚本可传 `--platform windows`。原生分批上传、共享动画库、支撑脚锁定、斜坡贴合、阵列布景和调色已经合入。独立工作包中间版完成 Hub、Studio、回放与分发试验。
 - [静态实例](instances.md)的 65,536 棵树在相同相机下仅 1 像素相差 3 色阶。960×540 无阴影测试中位帧从 68.47 降到 0.62 ms。需要独立逻辑和物理的物体保留实体。原生光场见[布光](lighting.md)，用 `python -B -m tests cli.irradiance irradiance` 复验。在《第十三声》副本对照过两个反弹轮次，原作沿用手工布光。
 - [地形制作](terrain.md)支持高度图、分层外观、地块自动细分和渐变、碰撞表面及跨块植被。Windows 上 16 块地形与单块基准的俯视无光照截图一致，另测过抗锯齿与阴影。Studio 已能布置全向点光阴影、烘焙漫反射与跨地块散布，层级和局部编辑已用 65,536 个实体测过。
@@ -42,7 +43,13 @@ python -B -m tests --list
 - 玻璃折射、介质吸收和太阳焦散见 [原生渲染](native-gpu.md)。`templates/optics` 有可重建的资产、控制和回放。用 `asset swatch`、Studio 材质库和 `material.compare` 试材质，`pixel.searchSun` 比较焦散。实时反弹支持[随镜头移动和分帧采光](lighting.md#沿街道和地形移动)。可用 `tests/visual/irradiance.py --renderer d3d12` 的隔墙、跳转和分帧场景检查。
 - D3D12 的 `environment.renderScale` 可在 0.5 至 1 调节，降低内部渲染像素，时域输出回到显示分辨率。Windows [耳机空间声](audio.md)用 `c.headphones(true,4)` 显式预热，UI 和音乐走原立体声。角色动作匹配可从预制件生成索引，和动画图交接时延续动作。第三人称模板按 M 体验[动态布料](cloth3d.md)，查看 `/cloth3d/mantle` 获取最坏边拉伸与挂点冲突。独立原生试验 `tests/visual/cloth.py` 核对模拟、可见面和光追阴影。
 - Windows 新增快门运动模糊、自动曝光、当前帧遮挡剔除、[分簇几何](lod.md)与[绒面](materials.md)，原生回归入口为 `tests/visual/{shutter,exposure,visibility,clusters,material_layers}.py`。Studio 已支持分区地形雕刻、候选笔迹对比、跨骨架换装。角色骨链支持辅助节点，离线重定向可用 `--omit`。对第三人称模板运行 `inspect templates/locomotion --script art/fitting.json --cloth-fit mantle --headless --json` 可测蒙皮和显示布面的交线，5 个蒙皮凸体与 6 个胶囊共同约束披风。
-- 查看各分支最新提交，避免重复工作。研发临时根为 `D:\dev\agent\codex\temp\Ifscape\production-20261220-0327`，其中临时 Git 工作树在使用时不可删除，必要的本轮工作记录见 `HANDOFF.md`。新一轮另建隔离目录并显式设置 TEMP、TMP、IFSCAPE_HOME 和 IFSCAPE_TEST_ROOT。
-- 最终工作包和两作另置 `dist\v0.5.0`。验明来源、许可、离线新建、玩法、回放、独立包、原生窗口及声音后再交付。交付完成后才通过 Codex 向龙娘会话 `01a26916-8365-7570-9dd1-061c6b8554e8` 发送一次通知，授权其独立验收。尚未发送。
+- [投影贴花](materials.md#投影贴花)和[成组粒子](native-gpu.md#成组烟火和天气)走 D3D12。点选与 `study` 能回查最上层贴花，批量粒子按世界时间求值。Studio 可基于回放轨迹生成跟拍镜头。未发布到本包的拾取法线试验留在 `codex/studio-tracks`。
+- [群体导航](navigation3d.md)可协调过门和避让。门后目标无空位时仍可能排队。布料在强烈挤压或倒地时仍可能穿插，流式资源突然远距离跳转仍有停顿风险。按具体作品的动作、场景规模、目标显卡和设备进行验收。
+
+## 下一轮
+
+保留引擎、工作台、工具链和独立工程的边界。标准工程数据、输入回放和原生会话串联了生成、试运行、观察、修订和打包。新渲染能力可以只面向特定平台。若后续频繁改动场景字段，优先防止 C++ 序列化、Python 静态校验、Lua 和工作台在字段及默认值上产生分歧。
+
+namica 已将本轮收敛到集成交付。后续专门技术与质量投入由真实作品驱动。新一轮在 `D:\dev\agent\codex\temp\Ifscape` 下另建独立临时目录，设置 TEMP、TMP、IFSCAPE_HOME、IFSCAPE_TEST_ROOT。恢复无需旧轮临时文件。
 
 按工作需要查阅 [构建与交付](build.md)、[预制件](prefabs.md)、[帧分析](frame-profile.md)、[研读](study.md)、[工作台](studio-3d.md) 和 [工作包](../apps/hub/WORKSHOP.md)。其他入口见根 README。
