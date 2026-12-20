@@ -9,6 +9,7 @@ from fixtures import build_player
 from apps.cli.app import parser
 from apps.studio.tests.test_irradiance import FIELD
 from tests.visual.irradiance import rooms
+from tests.visual.point_shadows import create as point_scene
 from toolchain.assets.capture import measure, plan
 from toolchain.projects.project import Project, build, read_object
 
@@ -29,6 +30,16 @@ PIXELS = """()=>{
   }
   return {changed,reference,energy,left,right};
 }"""
+
+POINTS = "scenes/point.json"
+
+
+def add_points(game, work):
+    # The renderer's occluder fixture, paused before any gameplay updates.
+    source = point_scene(work / "source")
+    doc = read_object(source.path / source.game["scene"])
+    next(row for row in doc["entities"] if row["id"] == "main")["light"]["shadows"] = False
+    write_json(game.path / POINTS, doc)
 
 
 def fixture(work, reports, jobs):
@@ -63,6 +74,7 @@ def fixture(work, reports, jobs):
         ]
     )
     measure(args, game, binary, plan(args, game))
+    add_points(game, work)
     return game
 
 
@@ -167,6 +179,67 @@ def fallback(page, run, game, reports):
     require(not inspect(run)["dirty"], "Fallback trial made a persistent edit")
 
 
+def points(page, run, game, reports, *, supported):
+    def field(key):
+        return page.locator(f'[data-light="{key}"]')
+
+    def ready():
+        page.wait_for_selector('#lightFrame[aria-busy="false"]')
+        require(not page.locator(".lighting-notice.error").count(), page.locator(".lighting-notice").inner_text())
+
+    command(page, run, "scene.open", {"scene": POINTS, "id": "main"})
+    initial = inspect(run)
+    source = (game.path / POINTS).read_bytes()
+    page.locator('#panel-inspector [data-action="lighting"]').click()
+    page.wait_for_selector('[data-light-tab="light"].on')
+    require(field("cookie").is_disabled(), "Point lights must not offer a projected image")
+    page.locator("#lightSplit").click()
+    field("shadows").check()
+    ready()
+    shadow = page.evaluate(PIXELS)
+    note = page.locator("#pointShadowInfo")
+    if supported:
+        require("1/4" in note.inner_text() and "512" in note.inner_text(), note.inner_text())
+        require(shadow["changed"] > 1000 and shadow["energy"] < shadow["reference"], shadow)
+    else:
+        require("省略" in note.inner_text() and shadow["changed"] == 0, shadow)
+    field("pointShadowLimit").fill("1.5")
+    page.wait_for_selector(".lighting-notice.error")
+    require(page.locator("#lightApply").is_disabled(), "Fractional budget accepted")
+    field("pointShadowLimit").fill("0")
+    ready()
+    zero = page.evaluate(PIXELS)
+    require(zero["changed"] == 0 and page.locator(".lighting-budget.error").is_visible(), zero)
+    page.locator('[data-light-tab="sun"]').click()
+    require(field("pointShadowLimit").input_value() == "0", "Lost global budget while changing tabs")
+    field("pointShadowLimit").fill("1")
+    ready()
+    page.locator('[data-light-tab="light"]').click()
+    page.locator("#spotPreset").click()
+    require(field("cookie").is_enabled(), "Cookie unavailable for spot")
+    page.locator("#pointPreset").click()
+    ready()
+    require(page.evaluate(PIXELS) == shadow, "Restoring point shadow changed the view")
+    shot(page, reports / ("point.png" if supported else "point-fallback.png"))
+    page.locator("#lightApply").click()
+    page.wait_for_selector("#modal", state="hidden")
+    current = inspect(run)
+    paths = {row["path"] for row in current["changes"]}
+    require(paths == {"/entities/main/light/shadows", "/environment/pointShadowLimit"}, paths)
+    report = run.op("lighting")
+    live = report["runtime"]
+    require(report["environment"]["pointShadowLimit"] == 1, report)
+    require(live["pointShadowSupported"] == supported and live["pointShadows"] == int(supported), live)
+    require(live["pointShadowLimit"] == int(supported) and live["pointShadowSize"] == 512 * int(supported), live)
+    require(live["pointShadowOverflow"] == int(not supported), live)
+    write_json(
+        reports / ("point.json" if supported else "point-fallback.json"), dict(on=shadow, off=zero, runtime=live)
+    )
+    command(page, run, "undo")
+    require(inspect(run)["content"] == initial["content"], "Expected one edit for point and scene settings")
+    require((game.path / POINTS).read_bytes() == source, "Point preview changed source")
+
+
 def main():
     options = argparse.ArgumentParser(description=__doc__)
     options.add_argument("--work", type=Path, required=True)
@@ -189,6 +262,7 @@ def main():
                 page, errors = page_for(web, run)
                 try:
                     check(page, run, game, args.reports)
+                    points(page, run, game, args.reports, supported=check is exercise)
                 except Exception:
                     shot(page, args.reports / "failure.png")
                     print(errors)

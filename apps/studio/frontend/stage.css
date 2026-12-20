@@ -126,7 +126,8 @@ label.field-controls:has(#fieldShow){justify-content:flex-start}
 .plane-row input{height:24px;width:100%;color:var(--fg)}
 .plane-scale input[type=number]{width:64px;flex:none}
 #volumeToggle{flex:none;font-size:12px;font-weight:400}
-#spotPreset{margin-left:5px;color:var(--mint)}
+#spotPreset,#pointPreset{margin-left:5px;color:var(--mint)}
+#pointPreset:disabled{color:var(--muted)}
 .lighting-fields{flex:1;padding:0 13px 10px}
 .lighting-fields h3{border-top:1px solid var(--hair);padding-top:10px;color:#cfd7e3}
 .lighting-fields h3:first-child{padding-top:0;border:0}
