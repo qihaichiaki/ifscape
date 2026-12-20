@@ -153,6 +153,27 @@ class PrefabInstances(unittest.TestCase):
         self.assertEqual(doc.preview()[doc.scene], self.raw)
         self.assertEqual(self.scene.read_bytes(), saved[doc.scene])
 
+    def test_native_history_reuses_only_a_matching_subject_and_hierarchy(self):
+        doc = self.s.doc
+        self.op("edit", path="/entities/east~101/position", value=[4, 2, -3])
+        for op in ("undo", "redo", "discard"):
+            req = self.ui_request(op)
+            with patch.object(doc, "packet", side_effect=AssertionError):
+                delta = self.s.request(req, "ui", native_view=True)["editPatch"]
+            full = doc.packet(native_view=True)
+            self.assertEqual(set(delta["values"]["entities"]), {ROOT_ID})
+            self.assertEqual(delta["world"][CHILD], full["world"][CHILD])
+            for key in ("content", "changes", "history", "redo", "files"):
+                self.assertEqual(delta[key], full[key])
+        stale = self.ui_request("undo")
+        stale["draftBase"]["stamp"] = "wrong"
+        self.assertIn("document", self.s.request(stale, "ui", native_view=True))
+        self.op("compose", remove={"ids": ["west"], "subtree": True})
+        self.assertNotIn("west", doc.current["entities"])
+        for op in ("undo", "redo"):
+            full = self.s.request(self.ui_request(op), "ui", native_view=True)
+            self.assertEqual(full["document"], doc.packet(native_view=True))
+
     def test_native_heartbeat_delays_at_most_one_duplicate_after_a_direct_reply(self):
         self.s.client = "browser-a"
 
