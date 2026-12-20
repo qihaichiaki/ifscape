@@ -203,7 +203,20 @@ class Workbench{
         this.review.sync(payload);
         payload.metrics={...timings(),preview:this.preview.summary()};
       }
-      const result=await api('sync',payload);
+      // The native host already supplied this inspected frame. Keep the
+      // browser's copy for an exact retry if another inspection overtook it.
+      const runtime=payload.runtime;
+      if(runtime&&this.player.runtimeRef){
+        const {content,ticks,playing}=runtime;
+        payload.runtimeRef={id:this.player.runtimeRef,content,ticks,playing};
+        delete payload.runtime;
+      }
+      let result=await api('sync',payload);
+      if(result.resendRuntime&&payload.runtimeRef){
+        if(this.player.runtimeRef===payload.runtimeRef.id)this.player.runtimeRef=null;
+        delete payload.runtimeRef;
+        result=await api('sync',{...payload,runtime});
+      }
       this.done.splice(0,payload.done.length);
       if(!this.connected){this.connected=true;this.chrome();this.log('已重新连接到当前会话。');}
       if(result.superseded){this.closed=true;this.shutdown();this.busy('另一窗口已接管此会话。刷新页面可接回。',true);return;}

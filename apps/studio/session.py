@@ -242,6 +242,7 @@ class Session:
         self.target = getattr(args, "target", "windows") if args else None
         self.adapter = for_target(self.target) if args else None
         self.native = None
+        self.native_sample = None
         self.shared = bool(args and args.collaborate)
         # Capture all personal locations from one revision. Opening another project
         # or refreshing the page keeps this process and its in-flight drafts alive.
@@ -400,6 +401,7 @@ class Session:
         self.dimension = "3d" if self.doc.three else "2d"
         self.catalog = composition.catalog(self.doc, self.files) if self.doc.three else {}
         self.runtime, self.trace = {}, {}
+        self.native_sample = None
         self.failed_preview = self.interval = self.draft = None
         self.visit(path, editing=True)
         if key is not None:
@@ -440,7 +442,7 @@ class Session:
         player = self.native.player if self.native else None
         return self.adapter.describe(player.descriptor if player and player.running() else None)
 
-    def state(self, full=False):
+    def state(self, full=False, *, native_view=False):
         r = self.runtime
         try:
             shortcuts, invalid = read_shortcuts(self.shortcut_file)
@@ -508,12 +510,12 @@ class Session:
                 metrics = {**metrics, "preview": {**sample, "state": "offline", "fps": None,
                            "intervalMs": None, "stepsPerSecond": None}}
             result.update(
-                document=self.doc.packet(),
+                document=self.doc.packet(native_view=native_view),
                 layout=self.layout,
                 assets=self.files,
                 scenes=self.library.names,
                 catalog=[{k: v for k, v in entry.items() if k != "row"} for entry in self.catalog.values()],
-                runtime=r,
+                **({} if native_view else {"runtime": r}),
                 trace=self.trace,
                 metrics=metrics,
             )
@@ -528,7 +530,7 @@ class Session:
                        activeWritable=locations.writable(path)[0] if pending else row["writable"])
         return result
 
-    def request(self, data, actor="cli"):
+    def request(self, data, actor="cli", *, native_view=False):
         """Mutations require the exact document revision and copy the caller observed."""
         with self.lock:
             require(isinstance(data, dict) and type(data.get("v")) is int and data["v"] == PROTOCOL,
@@ -554,13 +556,13 @@ class Session:
                     },
                 }
             if op == "state":
-                state = self.state(bool(a.get("full")))
+                state = self.state(bool(a.get("full")), native_view=native_view)
                 if self.native and self.runtime.get("playing"):
                     status = self.native.status()
                     state["player"] = status
                     if status["running"]:
                         state.update(frame=status["frame"], ticks=status["ticks"], playing=not status["paused"])
-                        if a.get("full"):
+                        if a.get("full") and not native_view:
                             frame = self.native.inspect()
                             state.update(
                                 runtime=frame, frame=frame["frame"], ticks=frame["ticks"], playing=frame["playing"]
@@ -575,6 +577,11 @@ class Session:
                 result = self.native.command(a)
                 if a.get("kind") in ("mount", "play", "stop", "hold", "step", "drive", "seek"):
                     result["host"] = self.host_info()
+                    if a.get("reference") is True and "final" in result:
+                        # Keep only the last inspected world, not a history of
+                        # frames. Publishing it still requires a fresh UI sync.
+                        key = result["runtimeRef"] = secrets.token_hex(12)
+                        self.native_sample = key, self.sample_scope(), result["session"]["ticks"], result["final"]
                 return result
             if op == "sequence.read":
                 return sequences.read(self, a)
@@ -738,7 +745,7 @@ class Session:
             if op == "shortcuts.save":
                 require(actor == "ui", "请在本机工作台更改快捷键。", "local_only")
                 save_preference(self.shortcut_file, shortcut_settings(a), read_shortcuts, "快捷键")
-                return self.state(True)
+                return self.state(True, native_view=native_view)
             if op == "preview.save":
                 require(actor == "ui", "请在工作台保存个人偏好。临时调帧请用 preview.limit。", "local_only")
                 return save_preference(self.preview_file, preview_settings(a), read_preview, "预览设置")
@@ -793,10 +800,10 @@ class Session:
             if actor == "ui" and data.get("navigation") is True and op in ("select", "view", "tool", "bookmark"):
                 return {"navigation": self.navigation()}
             if previous is not None:
-                patch = self.doc.edit_packet(previous)
+                patch = self.doc.edit_packet(previous, native_view=native_view)
                 if patch is not None:
                     return {**self.state(), "editPatch": patch, **(extra or {})}
-            return {**self.state(full=actor == "ui"), **(extra or {})}
+            return {**self.state(full=actor == "ui", native_view=native_view), **(extra or {})}
 
     def navigation(self):
         return {
@@ -1032,6 +1039,7 @@ class Session:
             raise Problem("unknown_operation", "未知操作。", op=op)
 
     def release_resources(self):
+        self.native_sample = None
         if self.native:
             self.native.close()
             self.native = None
@@ -1088,7 +1096,25 @@ class Session:
                     self.pending_resources.work.cleanup()
                     self.pending_resources = None
 
-    def sync(self, data):
+    def sample_scope(self):
+        return self.client, self.project.copy_id, self.scene_epoch, self.resource_epoch, self.stamp, self.doc.content
+
+    def native_runtime(self, ref):
+        if not self.native_sample or not self.native or not isinstance(ref, dict):
+            return None
+        key, scope, ticks, world = self.native_sample
+        if (
+            ref.get("id") != key
+            or self.sample_scope() != scope
+            or ref.get("content") != self.doc.content
+            or type(ref.get("ticks")) is not int
+            or ref["ticks"] != ticks
+            or type(ref.get("playing")) is not bool
+        ):
+            return None
+        return {**world, "content": self.doc.content, "ticks": ticks, "playing": ref["playing"]}
+
+    def sync(self, data, *, native_view=False):
         with self.lock:
             if data.get("clientId") != self.client:
                 return {"superseded": True}
@@ -1097,6 +1123,14 @@ class Session:
             if data.get("copy") == self.project.copy_id and data.get("epoch", self.scene_epoch) == self.scene_epoch:
                 sample = data.get("sample", self.last_sample + 1)
                 fresh = type(sample) is int and sample > self.last_sample
+                if fresh and "runtimeRef" in data:
+                    runtime = self.native_runtime(data["runtimeRef"])
+                    if runtime is None:
+                        # A newer inspection can overtake the browser. Retry
+                        # this same sample in full before acknowledging any CLI
+                        # command, or advancing the sample counter.
+                        return {"resendRuntime": True}
+                    data = {**data, "runtime": runtime}
                 # A lightweight heartbeat can arrive ahead of the larger
                 # preview packet that authorizes a save. Only a newer sample
                 # may supersede it, not an empty poll.
@@ -1137,7 +1171,7 @@ class Session:
                         match[1].set()
             return {
                 "revision": self.revision,
-                "state": self.state(True) if refresh else None,
+                "state": self.state(True, native_view=native_view) if refresh else None,
                 "navigation": self.navigation() if data.get("route", self.route) != self.route else None,
                 "commands": [task for task, flag, _ in self.requests.values() if not flag.is_set()],
                 "closed": self.closed,

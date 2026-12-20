@@ -238,6 +238,8 @@ class Handler(BaseHTTPRequestHandler):
                     "需要 JSON 请求。", "bad_request")
             data = parse_object(self.rfile.read(length), "studio")
             client = data.get("clientId")
+            viewport = path != "cli" and self.headers.get("Ifscape-Document") == "viewport-v2"
+            native_view = viewport and session.native is not None
             if path != "cli":
                 require(isinstance(client, str) and 8 <= len(client) <= 64, "打开工作台后再操作。", "no_viewport")
                 if path not in ("bootstrap", "sync", "leave"):
@@ -251,14 +253,14 @@ class Handler(BaseHTTPRequestHandler):
                     session.last_browser = time.monotonic()
                     app.left = None
                     result = {
-                        **session.state(True),
+                        **session.state(True, native_view=native_view),
                         "draft": session.draft,
                         "launch": app.launch,
-                        "savedFiles": session.library.bootstrap(),
+                        "savedFiles": {} if native_view else session.library.bootstrap(),
                     }
                     app.launch = None
             elif path == "sync":
-                result = session.sync(data)
+                result = session.sync(data, native_view=native_view)
             elif path == "leave":
                 if client == session.client:
                     app.left = time.monotonic()
@@ -272,12 +274,12 @@ class Handler(BaseHTTPRequestHandler):
                     require(not session.closed, "本机会话已结束。", "no_session")
                     if path == "cli":
                         require(session.shared, "当前会话没有开启协作。", "private_session")
-                    result = session.request(data, "cli" if path == "cli" else "ui")
+                    result = session.request(data, "cli" if path == "cli" else "ui", native_view=native_view)
                     if data["op"] in ("open", "collaborate", "close"):
                         app.register()
                 if "pending" in result:
                     result = session.wait(result["pending"])
-            if self.headers.get("Ifscape-Document") == "shared-v1":
+            if viewport:
                 if path in ("bootstrap", "ui"):
                     result = browser_state(result)
                 elif path == "sync" and result.get("state"):
