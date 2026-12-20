@@ -91,9 +91,31 @@ def chains(items, path, grips=False):
 
 def profile(file):
     cfg = read_object(file)
-    fields(cfg, "", {"root", "map", "legs", "clips", "fps", "yaw", "scale", "maxDrop", "maxError",
-                     "sourcePose", "targetPose"})
+    fields(
+        cfg,
+        "",
+        {
+            "root",
+            "pelvis",
+            "map",
+            "legs",
+            "clips",
+            "fps",
+            "yaw",
+            "scale",
+            "maxDrop",
+            "maxError",
+            "sourcePose",
+            "targetPose",
+        },
+    )
     valid(name(cfg.get("root")), "/root", "Choose the source pelvis or motion root")
+    if "pelvis" in cfg:
+        valid(
+            name(cfg["pelvis"]) and cfg["pelvis"] != cfg["root"],
+            "/pelvis",
+            "Choose a separate pelvis under the motion root, or omit pelvis when it is already the root",
+        )
     mapping = cfg.get("map", {})
     valid(isinstance(mapping, dict) and all(name(k) and (v is None or name(v)) for k, v in mapping.items()),
           "/map", "Map source names to target names, or null to skip a joint")
