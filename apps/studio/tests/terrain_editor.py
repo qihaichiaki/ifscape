@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 from browser import browser, page_for, require, server, shot
-from editing import command, drag, inspect, point, press
+from editing import command, drag, inspect, point, press, save
 from fixtures import build_player, require_placements
 from apps.studio.tests.terrain_fixture import fixture, MAIN, RECIPE, SMALL
 from toolchain.projects.project import read_object
@@ -90,8 +90,9 @@ def exercise(page, run, game, reports):
     page.locator("#terrainJSON").fill("{")
     require(page.locator("#terrainPlan").is_disabled(), "Malformed JSON accepted")
     press(page, "dismiss")
-    forest(page, run, game, reports, target)
+    recipe = forest(page, run, game, reports, target)
     sculpt(page, run, game, reports)
+    replant(page, run, reports, recipe)
     require(all((root / k).read_bytes() == v for k, v in keep.items()), "Terrain brush touched source data")
 
 
@@ -330,6 +331,42 @@ def forest(page, run, game, reports, recipe):
     require(fog.get_attribute("aria-pressed") == "true", "Failed to toggle array fog")
     press(page, "dismiss")
     require(inspect(run)["content"] == current["content"] and file.read_bytes() == before, "Changed scene atmosphere")
+    return source
+
+
+def replant(page, run, reports, recipe):
+    args = dict(copy=recipe, instances={})
+    plan = run.op("plan", args)["instanceDraft"]
+    command(page, run, "instances.bake", dict(**args, ticket=plan["ticket"]))
+    save(page, run)
+    command(page, run, "select", {"id": ""})
+    press(page, "sculpt")
+    ready = '#sculptView[data-ready="true"]'
+    page.wait_for_selector(ready)
+    page.locator("#sculptShare").click()
+    row = dict(tool="raise", amount=2.1, radius=9, points=[[-26, -7], [17, -9]])
+    page.locator("#sculptStrokes").fill(json.dumps([row]))
+    page.locator("#sculptAccept").click()
+    page.wait_for_selector(ready + '[data-count="1"]')
+    page.locator("#sculptGround").click()
+    page.locator("#sculptGroves input").check()
+    page.locator("#sculptFollow").click()
+    page.wait_for_selector(ready)
+    draft = run.op("terrain.strokes")
+    item = draft["groves"]["items"][0]
+    require(item["sha256"] != plan["sha256"] and item["placed"] > 0, item)
+    shot(page, reports / "terrain-replanted.png")
+    page.locator("#sculptOut").fill("scenes/forest")
+    page.locator("#sculptSave").click()
+    page.wait_for_selector("#modal", state="hidden", timeout=30000)
+    page.wait_for_function("document.body.innerText.includes('scenes/forest/main.json')", timeout=30000)
+    current = inspect(run)
+    require(not current["previewError"], current["previewError"])
+    require_placements(current, item["placed"])
+    group = run.op("instances.read", {"id": plan["id"]})
+    require(group["file"] != plan["file"] and group["copy"] == recipe, "Derived scene lost the brush recipe")
+    rebuilt = run.op("plan", dict(copy=group["copy"], instances=group["instances"]))["instanceDraft"]
+    require(rebuilt["sha256"] == item["sha256"], "Serialized tile projection differs from preview")
 
 
 def main():

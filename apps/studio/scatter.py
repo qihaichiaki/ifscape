@@ -188,7 +188,7 @@ def separation(session, ids, origin, avoid, spacing, cache):
     return add
 
 
-def generate(session, spec, ids, keys, rows, cache):
+def generate(session, spec, ids, keys, rows, cache, *, terrain=None):
     require(isinstance(spec, dict) and spec.keys() <= FIELDS, "请检查散布参数。")
     count, seed = spec.get("count", 32), spec.get("seed", 1)
     require(type(count) is int and count > 0, "散布数量应为正整数。", field="count")
@@ -209,9 +209,8 @@ def generate(session, spec, ids, keys, rows, cache):
     strokes = strokes_of(spec)
     origin, anchor = anchor_point(session, anchor, ids, keys, cache)
     reserve = separation(session, ids, origin, spec.get("avoid", []), spacing, cache)
-    terrain = spec.get("surface") == "terrain"
-    if terrain:
-        index, info = terrain_brush.load(session, spec, keys, cache)
+    if spec.get("surface") == "terrain":
+        index, info = terrain_brush.load(session, spec, keys, cache, terrain=terrain)
     else:
         require(
             not {"targets", "layer", "invertLayer", "minWeight"} & spec.keys(),

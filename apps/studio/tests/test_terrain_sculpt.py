@@ -5,7 +5,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from apps.studio.session import Session
-from apps.studio import terrain_tiles
+from apps.studio import instance_bake, terrain_tiles
 from apps.studio.tests.environment import studio_home
 from apps.studio.tests.terrain_fixture import fixture, HEIGHT, MAIN, RECIPE
 from toolchain.assets import terrain
@@ -230,6 +230,72 @@ class TerrainSculpt(TestCase):
         z = np.r_[rng.uniform(-32, 32, 333), 32, 0, -32]
         expected = [grid.sample(float(a), float(b))["position"][1] for a, b in zip(x, z)]
         np.testing.assert_allclose(heights(grid, x, z), expected, rtol=0, atol=1e-6)
+
+    def forest(self):
+        self.load()
+        s = self.s
+        scatter = dict(
+            target="terrain_0_0",
+            surface="terrain",
+            strokes=[[[3, 8], [8, 8]]],
+            radius=2.1,
+            layer="草坡",
+            minWeight=0.5,
+            count=13,
+            spacing=0.2,
+            strict=True,
+        )
+        request = dict(copy=dict(ids=["marker"], scatter=scatter), instances={})
+        reply = s.request(dict(v=1, session=s.id, copy=s.project.copy_id, op="plan", args=request))
+        group = instance_bake.Candidate(s, dict(**request, ticket=reply["instanceDraft"]["ticket"]), "cli")
+        for name, raw in [(group.file, group.payload), (group.author, group.recipe)]:
+            file = self.root / name
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_bytes(raw)
+        path = self.root / s.doc.scene
+        scene = read_object(path)
+        scene["entities"].append(dict(id=group.id, mesh=dict(**group.mesh, instances=group.file)))
+        write_json(path, scene)
+        self.s = Session(self.project)
+        self.s.open_scene(dict(scene=s.doc.scene))
+        return group
+
+    def test_derived_grove_stays_editable_even_when_kept_in_place(self):
+        group = self.forest()
+        args = dict(strokes=[HILL], out="scenes/path")
+        first = self.op(**args)
+        self.assertEqual(first["groves"]["items"][0]["count"], 13)
+        saved = self.op("derive", **args, ticket=first["ticket"])["terrain"]
+        self.s = Session(self.project)
+        self.s.open_scene(dict(scene=saved["entry"]))
+        here = instance_bake.read(self.s, {"id": group.id})
+        self.assertNotEqual(here["file"], group.file)
+        self.assertEqual((self.root / here["file"]).read_bytes(), group.payload)
+        self.assertEqual((self.root / group.author).read_bytes(), group.recipe)
+
+    def test_replant_rejects_no_sites_and_conflicts_without_destroying_last_preview(self):
+        group = self.forest()
+        args = dict(strokes=[dict(HILL, points=[[5, 8]], radius=8)], replant=[group.id], out="scenes/path")
+        check = self.op(**args, keep=True)
+        draft = check["draft"]
+        self.assertEqual(check["groves"]["items"][0]["placed"], 13)
+        old = self.s.terrain_draft
+        data = old.grid.groves.replanted[group.id]
+        self.assertNotEqual(data, group.payload)
+        with self.assertRaises(Problem):
+            self.op(draft=draft, replant=["marker"], strokes=[])
+        with self.assertRaises(Problem):
+            self.op(draft=draft, strokes=[dict(SNOW, points=[[5, 8]], radius=10, hardness=1)])
+        self.assertEqual(old.ticket, check["ticket"])
+        self.assertEqual(old.grid.groves.replanted[group.id], data)
+        self.assertEqual(old.strokes, args["strokes"])
+        self.assertEqual(old.grid.surface.sample(5, 8), self.op(**args, samples=[[5, 8]])["samples"][0])
+        (self.root / group.author).write_bytes(group.recipe + b"\n")
+        with self.assertRaises(Problem) as caught:
+            self.op("derive", **args, draft=draft, ticket=check["ticket"])
+        self.assertEqual(caught.exception.code, "recipe_conflict")
+        self.assertFalse((self.root / "scenes/path").exists())
+        self.assertEqual((self.root / group.file).read_bytes(), group.payload)
 
     def test_author_override_persists_when_visually_identical(self):
         self.load()

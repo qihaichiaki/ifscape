@@ -226,20 +226,20 @@ class Window:
             self.centers[i, 1] = (lo + hi) * 0.5
             self.extents[i, 1] = (hi - lo) * 0.5
 
-    def select(self, camera, loaded):
+    def select(self, camera, loaded, *, slots=64):
         active = self.grid.editor.dirty
-        if not self.grid.partitioned and len(active) <= 64:
+        if not self.grid.partitioned and len(active) <= slots:
             return set(), []
         visible = {self.grid.tiles[i] for i in camera.visible(self.centers, self.extents)}
         missing = visible - loaded.keys()
-        if len(missing) + len(active & loaded.keys()) <= 64:
+        if len(missing) + len(active & loaded.keys()) <= slots:
             return missing, []
         # Native observe has 64 visual slots. Preserve as much detail as
         # possible in that budget, never cull the remote end of a brush.
         side = 2
         while True:
             offsets = {(x // side * side, z // side * side) for x, z in visible}
-            if len(offsets) <= 64:
+            if len(offsets) <= slots:
                 break
             side *= 2
         tile = self.grid.surface.tile

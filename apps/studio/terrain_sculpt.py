@@ -40,11 +40,22 @@ class Draft:
             self.viewport.close()
             self.viewport = None
 
-    def draw(self, strokes):
+    def raster(self, strokes):
         self.grid.editor.set(strokes)
         self.grid.contacts.update()
         if self.viewport:
             self.viewport.invalidate(self.grid.editor.updated)
+
+    def draw(self, strokes, replant=None):
+        groves = self.grid.groves
+        self.raster(strokes)
+        try:
+            groves.update(groves.chosen if replant is None else replant, strokes)
+        except Exception:
+            # A strict scatter recipe may have no legal sites after sculpting.
+            # Keep both the last accepted raster and its exact placement streams.
+            self.raster(self.strokes)
+            raise
 
     def plan(self, session, args, *, write=False):
         grid = self.grid
@@ -53,6 +64,7 @@ class Draft:
         output_paths(session.project, out)
         strokes = args.get("strokes", [])
         follow = grid.contacts.selection(args.get("follow", grid.contacts.chosen))
+        replant = grid.groves.selection(args.get("replant", grid.groves.chosen))
         ticket = fingerprint(
             [
                 session.stamp,
@@ -64,6 +76,8 @@ class Draft:
                 grid.stamp,
                 strokes,
                 follow,
+                replant,
+                grid.groves.signature,
                 out,
             ]
         )
@@ -74,11 +88,12 @@ class Draft:
                 self.offer
                 and self.offer["id"] == args["proposal"]
                 and strokes == self.offer["strokes"]
-                and follow == grid.contacts.chosen,
+                and follow == grid.contacts.chosen
+                and replant == grid.groves.chosen,
                 "笔迹提案已变化，请重新打开。",
                 "stale_proposal",
             )
-        self.draw(strokes)
+        self.draw(strokes, replant)
         grid.contacts.chosen = follow
         if ticket != self.ticket or "proposal" in args:
             self.offer = None
@@ -116,6 +131,8 @@ def read(session, args):
     plan = dict(scene=current.grid.entry, recipe=current.grid.recipe, strokes=deepcopy(current.strokes))
     if current.grid.contacts.chosen:
         plan["follow"] = current.grid.contacts.chosen.copy()
+    if current.grid.groves.chosen:
+        plan["replant"] = current.grid.groves.chosen.copy()
     response = dict(
         revision=session.revision,
         basis=current.basis,
@@ -126,6 +143,7 @@ def read(session, args):
         step=surface.step,
         layers=surface.layers,
         camera3d=current.camera,
+        groves=current.grid.groves.report(),
         **notice(session),
     )
     if "samples" in args:
@@ -239,6 +257,7 @@ def sculpt(session, args, actor):
             authored=len(results.authored),
             changed=[n for _, _, n in results.history],
             contacts=grid.contacts.page(*page),
+            groves=grid.groves.report(),
         )
         if args.get("preview"):
             report["image"] = "data:image/png;base64," + b64encode(s.preview()).decode("ascii")
@@ -345,5 +364,6 @@ def derive(session, args, actor):
         rebuilt=len(grid.editor.dirty),
         reused=len(grid.tiles) - len(grid.editor.dirty),
         strokes=output["recipe"].removesuffix("terrain.json") + "strokes.json",
+        groves=grid.groves.report(),
     )
     return result

@@ -64,6 +64,11 @@ dialog:has(.sculpt){width:min(1390px,96vw);max-height:96vh}
 #sculptList label.near b{color:var(--mint)}
 #sculptList label b{font:11px var(--mono);margin-left:auto;flex:none;color:#f0cba4}
 #sculptList input{margin:0;accent-color:var(--mint)}
+#sculptPlanting{display:grid;gap:5px;padding:8px;background:#1d2e2d;border-radius:5px}
+#sculptGroves{max-height:105px;overflow:auto}
+#sculptGroves label:not(.sculpt-value){align-items:center;flex-direction:row;cursor:pointer}
+#sculptGroves input{accent-color:var(--mint)}
+#sculptGroves b{margin-left:auto;flex:none;color:var(--mint)}
 .sculpt-area{min-height:0;flex-direction:column}
 .sculpt-scene{background:#11171d;position:relative;min-height:130px;flex:1;display:grid;place-items:center;
   border-radius:6px;overflow:hidden}

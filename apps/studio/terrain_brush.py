@@ -47,6 +47,25 @@ def diagonals(side):
 
 
 class Grid:
+    center_y = None
+
+    @classmethod
+    def draft(cls, s, pair):
+        """Unserialized near tile, using the same local float grid and RGB8 mask as tile_models."""
+        from toolchain.assets.terrain import tile_region, tile_center
+
+        region = tile_region(s, *pair)
+        height = s.height[region]
+        center = tile_center(s, *pair, float(height.min()), float(height.max()))
+        grid = cls.__new__(cls)
+        grid.center_y = center[1]
+        grid.main = diagonals(s.tile)
+        grid.x = (s.x[region[1]] - center[0]).tolist()
+        grid.z = (s.z[region[0]] - center[2]).tolist()
+        grid.y = array("f", (height - center[1]).tobytes())
+        grid.rgb = s.weights[region].tobytes()
+        return grid
+
     def __init__(self, raw, file):
         # A pre-generated scene can be painted without ever invoking terrain.plan.
         if str(TOOLS / "python") not in sys.path:
@@ -173,12 +192,14 @@ class Placement:
         z -= self.origin[2]
         a, b, c, d = self.inverse
         u, v = a * x + b * z, c * x + d * z
-        value = index.grid(self.file).sample(u, v, index.layer)
+        grid = index.grid(self.file)
+        value = grid.sample(u, v, index.layer)
         if value is None:
             return None
         y, du, dv, weight = value
         m, n, p = self.y
-        y = self.origin[1] + m * u + n * y + p * v
+        center = self.origin[1] if grid.center_y is None else grid.center_y
+        y = center + m * u + n * y + p * v
         du, dv = m + n * du, p + n * dv
         x, z = -(a * du + c * dv), -(b * du + d * dv)
         length = hypot(x, 1, z)
@@ -216,19 +237,24 @@ class Layout:
 class Terrain:
     """Each touched GLB is verified once per plan, even with a cached layout."""
 
-    def __init__(self, session, layout, info, layer):
+    def __init__(self, session, layout, info, layer, terrain=None):
         self.session = session
         self.layout = layout
         self.info = info
         self.layer = layer
         self.seen = {}
         self.remaining = MAX_READ_BYTES
+        self.terrain = terrain
 
     def grid(self, file):
         path = file["path"]
         if path not in self.seen:
             self.remaining -= file["bytes"]
             require(self.remaining >= 0, "本次散布覆盖超过 96 MiB 的地形，请分次绘制。", "surface_limit")
+            if self.terrain:
+                self.seen[path] = Grid.draft(self.terrain.surface, self.terrain.models[path])
+                self.info["loaded"] = len(self.seen)
+                return self.seen[path]
             session = self.session
             cache = getattr(session, "_terrain_grids", None)
             if cache is None:
@@ -307,7 +333,7 @@ def layout_for(session, files, folder, targets, layers, cache):
     return layout
 
 
-def load(session, spec, keys, cache):
+def load(session, spec, keys, cache, *, terrain=None):
     objects = session.doc.current["entities"]
     files = {r["path"]: r for r in session.files if r.get("ground") and r.get("box")}
     primary = spec.get("target")
@@ -333,6 +359,12 @@ def load(session, spec, keys, cache):
     else:
         require("minWeight" not in spec and "invertLayer" not in spec, "请指定材质图层后再设置权重。", "invalid_layer")
     layout = layout_for(session, files, folder, targets, layers, cache)
+    if terrain:
+        require(
+            layout.targets.issubset(terrain.ids) and not terrain.partitioned,
+            "此散布未完全落在当前可编辑的地形上。",
+            "invalid_surface",
+        )
     require(layout.targets.isdisjoint(keys), "复制的对象不能同时用作地块。", "invalid_surface")
     info = dict(
         kind="terrain",
@@ -345,4 +377,4 @@ def load(session, spec, keys, cache):
         layers=layers,
         loaded=0,
     )
-    return Terrain(session, layout, info, layers.index(layer) if layer else None), info
+    return Terrain(session, layout, info, layers.index(layer) if layer else None, terrain), info

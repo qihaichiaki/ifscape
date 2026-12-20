@@ -46,6 +46,22 @@ def available(project, stem):
         index += 1
 
 
+def recipe_bytes(scene, key, file, source, recipe, mesh, cluster_size):
+    document = {
+        "format": FORMAT,
+        "scene": scene,
+        "id": key,
+        "file": file,
+        "source": source,
+        "copy": recipe,
+        "mesh": mesh,
+        "clusterSize": cluster_size,
+    }
+    raw = (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode()
+    require(len(raw) <= track_assets.LIMIT, "配方超过 512 KiB，请精简避让列表。", "instances_limit")
+    return raw
+
+
 def stored(session, key):
     doc = session.doc
     require(isinstance(key, str) and key in doc.rows, "请选择散布实例组。", "unknown_entity")
@@ -148,18 +164,9 @@ class Candidate:
         self.file, self.author = info["file"], info["recipeFile"]
         self.payload = compile_instances(info["source"]["instances"], info["clusterSize"])
         self.after = digest(self.payload)
-        document = {
-            "format": FORMAT,
-            "scene": session.doc.scene,
-            "id": self.id,
-            "file": self.file,
-            "source": self.after,
-            "copy": recipe,
-            "mesh": self.mesh,
-            "clusterSize": info["clusterSize"],
-        }
-        self.recipe = (json.dumps(document, ensure_ascii=False, indent=2) + "\n").encode()
-        require(len(self.recipe) <= track_assets.LIMIT, "配方超过 512 KiB，请精简避让列表。", "instances_limit")
+        self.recipe = recipe_bytes(
+            session.doc.scene, self.id, self.file, self.after, recipe, self.mesh, info["clusterSize"]
+        )
         self.command = {
             "id": self.id,
             "file": self.file,
