@@ -34,7 +34,8 @@ Stage::Targets::Targets(Device& d, int w, int h) : width(w), height(h), hdr(d), 
     d.gpu->CreateShaderResourceView(depth.Get(), &in, z.cpu());
 }
 Stage::Stage(Device& d, Assets& a, Images& images)
-    : d_(d), indirect_(d), temporal_(d), grid_(d), post_(d), ambient_(d), reflections_(d), scene(d, a, images) {
+    : d_(d), indirect_(d), temporal_(d), grid_(d), post_(d), ambient_(d), reflections_(d), effects_(d, images),
+      scene(d, a, images) {
     const auto vertex = shader(dxil_MeshVS), pixel = shader(dxil_MeshPS), screen = shader(dxil_ScreenVS);
     solid_ = Pass{vertex, pixel, hdrFormat, Blend::Opaque, Depth::ReverseWrite}.build(d);
     transparent_ = Pass{vertex, pixel, hdrFormat, Blend::Alpha, Depth::ReverseRead}.build(d);
@@ -49,6 +50,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     auto& b = *buffers_;
     const auto cmd = d_.cmd.Get();
     scene.gather(c, viewport);
+    effects_.gather(c);
     reflections_.plan(scene, w, h);
     const auto& env = c.world.environment;
     const bool contact = env.horizonOcclusion && env.ambientOcclusion > 0 &&
@@ -147,22 +149,29 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
         ++passes_;
     }
     d_.mark("transparent");
-    if (post_.lens.begin(viewport, w, h, c.world.camera3d, scene.opaque < scene.draws.size())) {
-        post_.lens.glass(z);
-        indirect_.execute(scene.opaque, uint(scene.draws.size()) - scene.opaque);
-        post_.lens.finishGlass();
-        ++passes_;
-        d_.mark("glassDepth");
+    CpuView focus{};
+    const bool hasGlass = scene.opaque < scene.draws.size();
+    if (post_.lens.begin(viewport, w, h, c.world.camera3d, hasGlass || effects_.active())) {
+        focus = post_.lens.glass(z);
+        if (hasGlass) {
+            indirect_.execute(scene.opaque, uint(scene.draws.size()) - scene.opaque);
+            ++passes_;
+            d_.mark("glassDepth");
+        }
     }
-    cmd->OMSetRenderTargets(1, &target, false, nullptr);
-    d_.barrier(b.color.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, shaderRead);
-    const bool readDepth = post_.lens.active() || scene.state.traceSettings.w > 0;
+    const bool readDepth = effects_.active() || post_.lens.active() || scene.state.traceSettings.w > 0;
     if (readDepth)
         d_.barrier(b.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, shaderRead);
+    const auto effects = effects_.active() ? effects_.render(hdr, b.z.id(), focus) : 0;
+    if (focus.ptr)
+        post_.lens.finishGlass();
+    cmd->OMSetRenderTargets(1, &target, false, nullptr);
+    d_.barrier(b.color.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, shaderRead);
     const auto post = post_.render(c, viewport, b.hdr.id(), b.z.id(), target, scene.state, tracing_);
     if (readDepth)
         d_.barrier(b.depth.Get(), shaderRead, D3D12_RESOURCE_STATE_DEPTH_WRITE);
-    return passes_ + 1 + int(temporal) + post + (ambient_.active() ? 3 : 0) + int(reflections_.active() && tracing_);
+    return passes_ + 1 + int(temporal) + post + effects + (ambient_.active() ? 3 : 0) +
+           int(reflections_.active() && tracing_);
 }
 Json Stage::stats() const {
     auto result = scene.stats();
@@ -170,6 +179,7 @@ Json Stage::stats() const {
     result["indirectPasses"] = passes_;
     result["temporal"] = temporal_.stats();
     result["post"] = post_.stats();
+    result["effects"] = effects_.stats();
     result["horizonOcclusion"] = ambient_.stats();
     result["reflections"] = reflections_.stats();
     result["hdr"] = true;

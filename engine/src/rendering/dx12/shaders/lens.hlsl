@@ -7,6 +7,9 @@ struct Layers {
     float4 close : SV_Target0;
     float4 distant : SV_Target1;
 };
+// Reserve a tiny weight for in-focus radiance. A blurred foreground
+// needs that colour behind it, a distant disc must never gather it.
+static const float focused = 1.0 / 1024;
 Layers SplitPS(ScreenVertex i) {
     uint2 base = 2 * uint2(i.pos.xy);
     Layers result;
@@ -19,7 +22,7 @@ Layers SplitPS(ScreenVertex i) {
         float coc = circle(at);
         float close = smoothstep(.4, 1.8, -coc * post.radius);
         front += color * (max(0, -coc) * close);
-        back += color * ((1 - close) * (.1 + .9 * max(0, coc)));
+        back += color * ((1 - close) * (focused + max(0, coc)));
         available += 1 - close;
     }
     result.close = front * .25;
@@ -74,18 +77,18 @@ float4 closeLayer(float2 uv, float2 px, float2 ray, float reach) {
 float4 distantLayer(float2 uv, float2 px, float2 ray, float reach) {
     Texture2D<float4> tex = ResourceDescriptorHeap[post.background];
     float4 center = tex.SampleLevel(linearClamp, uv, 0);
-    bool hole = center.a < .04;
-    float scale = post.radius * (.5 / .9);
-    float radius = hole ? reach + .51 : scale * max(0, center.a - .1);
-    float4 total = center / max(center.a, .001);
-    if (radius < .45) return total;
+    bool hole = center.a < .5 * focused;
+    float scale = post.radius * .5;
+    float radius = hole ? reach + .51 : scale * max(0, center.a - focused);
+    float4 total = center / max(center.a, focused);
+    if (radius < .45) return reach > 0 ? total : 0;
     [loop]
     for (uint j = 0; j < 56; ++j) {
         float d = radius * sqrt((j + .5) / 56);
         float4 c = tex.SampleLevel(linearClamp, uv + px * ray * d, 0);
-        float extent = scale * max(0, c.a - .1);
-        float weight = hole ? 1 : saturate(extent + .69 - d);
-        total += c * (weight / max(.001, c.a));
+        float extent = scale * max(0, c.a - focused);
+        float weight = hole ? 1 : saturate(extent + .69 - d) * saturate(2*extent);
+        total += c * (weight / max(focused, c.a));
         ray = turn(ray);
     }
     return total / max(.001, total.a);

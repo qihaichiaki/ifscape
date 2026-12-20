@@ -9,11 +9,10 @@ Overlay::Overlay(Device& d, Assets& assets, Images& images)
     : d_(d), list_(assets, [&images](const std::string& name) { return images.sheet(name); }) {
     const auto vs = shader(dxil_QuadVS);
     normal_ = Pass{vs, shader(dxil_QuadPS), ldrFormat, Blend::Alpha}.build(d);
-    particles_ = Pass{vs, shader(dxil_QuadPS), ldrFormat, Blend::Alpha, Depth::ReverseRead}.build(d);
     lit_ = Pass{vs, shader(dxil_LightPS), ldrFormat, Blend::Multiply}.build(d);
 }
-int Overlay::draw(const Context& c, CpuView target, CpuView depth) {
-    list_.build(c);
+int Overlay::draw(const Context& c, CpuView target) {
+    list_.build(c, false);
     if (list_.vertices().empty())
         return 0;
     const auto cmd = d_.cmd.Get();
@@ -23,10 +22,9 @@ int Overlay::draw(const Context& c, CpuView target, CpuView depth) {
     cmd->SetGraphicsRoot32BitConstants(1, 2, &scale, 0);
     ID3D12PipelineState* last = nullptr;
     for (const auto& run : list_.runs()) {
-        const bool test = run.depth && depth.ptr;
-        auto* pipeline = run.lighting ? lit_.Get() : test ? particles_.Get() : normal_.Get();
+        auto* pipeline = run.lighting ? lit_.Get() : normal_.Get();
         if (last != pipeline) {
-            cmd->OMSetRenderTargets(1, &target, false, test ? &depth : nullptr);
+            cmd->OMSetRenderTargets(1, &target, false, nullptr);
             cmd->SetPipelineState(pipeline);
             last = pipeline;
         }

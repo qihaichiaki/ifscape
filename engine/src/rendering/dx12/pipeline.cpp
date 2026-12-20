@@ -10,6 +10,8 @@ Pipeline Pass::build(Device& d) const {
     target.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
     target.BlendEnable = blend != Blend::Opaque;
     target.SrcBlend = blend == Blend::Multiply ? D3D12_BLEND_DEST_COLOR : D3D12_BLEND_SRC_ALPHA;
+    if (blend == Blend::Premultiplied)
+        target.SrcBlend = D3D12_BLEND_ONE;
     target.DestBlend = blend == Blend::Multiply ? D3D12_BLEND_ZERO
                        : blend == Blend::Add    ? D3D12_BLEND_ONE
                                                 : D3D12_BLEND_INV_SRC_ALPHA;
@@ -20,6 +22,14 @@ Pipeline Pass::build(Device& d) const {
     if (blend == Blend::Max) {
         target.SrcBlend = target.DestBlend = D3D12_BLEND_ONE;
         target.BlendOp = D3D12_BLEND_OP_MAX;
+    }
+    if (maxSecond) {
+        p.BlendState.IndependentBlendEnable = true;
+        auto& extra = p.BlendState.RenderTarget[1];
+        extra = target;
+        extra.BlendEnable = true;
+        extra.SrcBlend = extra.DestBlend = D3D12_BLEND_ONE;
+        extra.BlendOp = D3D12_BLEND_OP_MAX;
     }
     p.SampleMask = UINT_MAX;
     auto& raster = p.RasterizerState;

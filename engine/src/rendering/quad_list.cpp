@@ -230,11 +230,13 @@ void QuadList::pick(const Context& c, const std::map<const Sprite*, Vec3>& ids) 
     sprites(c, &ids);
 }
 #endif
-void QuadList::build(const Context& c) {
+void QuadList::build(const Context& c, bool worldParticles) {
     reset(c);
-    depth_ = true;
-    particles(c, true);
-    depth_ = false;
+    if (worldParticles) {
+        depth_ = true;
+        particles(c, true);
+        depth_ = false;
+    }
     sprites(c);
     particles(c, false);
     for (const auto& cmd : c.ui.commands()) {

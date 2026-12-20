@@ -5,7 +5,7 @@ namespace ifscape::render::dx12 {
 template <size_t N> constexpr D3D12_SHADER_BYTECODE shader(const unsigned char (&blob)[N]) {
     return {blob, N};
 }
-enum class Blend { Opaque, Alpha, Multiply, Add, Max };
+enum class Blend { Opaque, Alpha, Multiply, Add, Max, Premultiplied };
 enum class Depth { Off, Write, Read, Equal, ReverseWrite, ReverseRead };
 struct Pass {
     D3D12_SHADER_BYTECODE vertex, pixel;
@@ -14,6 +14,7 @@ struct Pass {
     Depth depth{Depth::Off};
     D3D12_CULL_MODE cull = D3D12_CULL_MODE_NONE;
     DXGI_FORMAT second = DXGI_FORMAT_UNKNOWN;
+    bool maxSecond = false;
     Pipeline build(Device&) const;
 };
 Pipeline compute(Device&, D3D12_SHADER_BYTECODE shader);

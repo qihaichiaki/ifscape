@@ -150,6 +150,14 @@ c.ribbon("steel", a, b, "#0068ff00", "#86faff", 0.17, 2.4)
 
 C++ 的 `Context::ribbon` 用同样的参数顺序，颜色传 `Color`。两类尾迹都在场景深度测试后加光，不投影。`ribbon` 的最近 24 个区间会沿两侧做三次曲线插值，缓和快速旋转时的折角。插值经过每个采样点，限制在各自的连续段内。碰撞仍按固定步长采样的两端做线性扫掠。
 
+在 [Windows D3D12](native-gpu.md) 中，设置 `softDistance` 让朝向镜头的粒子靠近不透明物体时逐渐消隐，单位为米。烟雾可从直径的三分之一开始试。给同一张贴图指定 `columns`、`rows`（各 1 至 256），从左上角逐行播放。`frames` 为实际帧数，省略或设为 0 时用满整张图。默认在一生中播完一次。指定正数 `frameRate` 后按每秒帧数循环播放。建议每格使用边长为二的幂的正方形，并留透明边。OpenGL 路径仅显示整张贴图。
+
+```lua
+c.emit({in3D=true, position={0,0.15,1}, velocity={0,0.35,0}, softDistance=0.18,
+        texture="assets/smoke.png", columns=4, rows=4, frames=14,
+        size=0.5, endSize=1.2, color="#d8e6f690", endColor="#ced4ee00", life=1.1})
+```
+
 给粒子指定静态 `model` 可生成受光的实体碎片。尺寸乘以三轴比例 `aspect`，`angles` 是初始角度，`angularVelocity` 是每秒转过的角度，`drag` 控制速度的指数衰减。碎片使用场景材质和深度，透明度以覆盖抖动淡出，不投影也不参与物理。要在第一次爆破前备好模型，可把文件加入 `game.json` 的 `preload`。
 
 ```lua

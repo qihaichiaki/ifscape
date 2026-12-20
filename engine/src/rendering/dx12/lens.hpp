@@ -23,7 +23,7 @@ class Lens {
   public:
     explicit Lens(Device& d) : d_(d) {}
     bool begin(Viewport, int width, int height, const Camera3D&, bool glass);
-    void glass(CpuView z);
+    CpuView glass(CpuView z);
     void finishGlass() { glass_->read(d_); }
     bool active() const { return bool(buffers_); }
     void resolve(PostData&);
