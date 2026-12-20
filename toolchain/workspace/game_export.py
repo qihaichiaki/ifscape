@@ -1,4 +1,5 @@
 """Local one-click exports for Hub users and agents, sharing the player packager."""
+
 from __future__ import annotations
 
 import secrets
@@ -44,20 +45,33 @@ def export_game(args):
         raise Problem("usage", "编译并发数需要为正整数。")
     platform, dev = args.platform, args.dev
     parent = _output(args.dest or locations.location("dist"), game)
-    details = {"project": game.id, "title": game.game.get("title") or game.path.name, "copy": game.copy_id,
-               "source": str(game.path), "expected": key, "platform": platform, "profile": "dev" if dev else "release",
-               "parent": str(parent), "storage": _storage(game, platform, dev), "preview": args.preview}
+    details = {
+        "project": game.id,
+        "title": game.game.get("title") or game.path.name,
+        "copy": game.copy_id,
+        "source": str(game.path),
+        "expected": key,
+        "platform": platform,
+        "profile": "dev" if dev else "release",
+        "parent": str(parent),
+        "storage": _storage(game, platform, dev),
+        "preview": args.preview,
+    }
     if args.preview:
-        return {**details, "storageOptions": {
-            host: {"release": _storage(game, host, False), "dev": _storage(game, host, True)}
-            for host in ("windows", "web")
-        }}
+        return {
+            **details,
+            "storageOptions": {
+                host: {"release": _storage(game, host, False), "dev": _storage(game, host, True)}
+                for host in ("windows", "web")
+            },
+        }
 
     stage = "build"
     try:
         directory = game.build_dir(platform, None, dev=dev, release=not dev)
-        binary = build(game, platform, directory, clean=False, no_build=False, quiet=True,
-                       jobs=args.jobs, dev=dev, release=not dev)
+        binary = build(
+            game, platform, directory, clean=False, no_build=False, quiet=True, jobs=args.jobs, dev=dev, release=not dev
+        )
         stage = "package"
         # Reserve only after a successful build. A second click or another
         # project copy with the same save ID must never replace an old ZIP.
@@ -68,9 +82,13 @@ def export_game(args):
     except (Problem, OSError, ImportError) as exc:
         data = dict(exc.details) if isinstance(exc, Problem) else {}
         data.update(stage=stage, source=str(game.path), parent=str(parent))
-        data.setdefault("remedy", (
-            f"请检查编译日志和工程文件，运行 Ifscape.Cli.exe hub doctor --require {platform} 核对工具。"
-            if stage == "build" else "请核对导出位置、权限与可用空间，保留已导出的文件后重试。"
-        ))
+        data.setdefault(
+            "remedy",
+            (
+                f"请检查编译日志和工程文件，运行 Ifscape.Cli.exe hub doctor --require {platform} 核对工具。"
+                if stage == "build"
+                else "请核对导出位置、权限与可用空间，保留已导出的文件后重试。"
+            ),
+        )
         raise Problem(exc.code if isinstance(exc, Problem) else "export_failed", str(exc), **data) from exc
     return {**details, **result, "output": str(folder)}

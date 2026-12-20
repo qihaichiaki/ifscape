@@ -443,9 +443,8 @@ def packages(root, files, revision, source, source_sha, component):
         and installed["checked"] > 0
         and installed["samples"] == sorted(BUNDLED_EXAMPLES)
         and len(installed["templates"]) == 7 + len(BUNDLED_EXAMPLES)
-        and set(installed["templates"]) == {
-            "2d", "3d", "basic2d", "basic3d", "lua", "platformer", "thirdperson", *BUNDLED_EXAMPLES
-        }
+        and set(installed["templates"])
+        == {"2d", "3d", "basic2d", "basic3d", "lua", "platformer", "thirdperson", *BUNDLED_EXAMPLES}
         and installed["archives"] == {prefix + "-Source.zip": source_sha, prefix + "-Studio.zip": studio_sha},
         "Installed workbench mismatch",
     )

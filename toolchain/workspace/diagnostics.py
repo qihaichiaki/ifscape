@@ -1,4 +1,5 @@
 """Check the same tools as a build, without opening a project or installing anything."""
+
 from __future__ import annotations
 
 from pathlib import Path
@@ -34,8 +35,9 @@ def _versions(env):
     versions = []
     for name in ("cmake", "ninja"):
         binary = _binary(env, name)
-        output = subprocess.check_output([binary, "--version"], env=env, cwd=ROOT, timeout=10,
-                                         stderr=subprocess.STDOUT).decode("utf-8", errors="replace")
+        output = subprocess.check_output(
+            [binary, "--version"], env=env, cwd=ROOT, timeout=10, stderr=subprocess.STDOUT
+        ).decode("utf-8", errors="replace")
         version = re.search(r"(\d+)\.(\d+)(?:\.\d+)?", output[:100])
         if not version or (name == "cmake" and tuple(map(int, version.groups())) < (3, 22)):
             raise RuntimeError(f"请检查 {name} 版本。{output[:80].strip()}")
@@ -45,6 +47,7 @@ def _versions(env):
 
 def _build(platform):
     from toolchain.build import toolchain
+
     env, _ = toolchain.environment(platform)
     lines = _versions(env)
     if platform == "web":
@@ -66,6 +69,7 @@ def _build(platform):
 
 def _browser():
     from toolchain.sessions.web import browser_path
+
     binary = browser_path()
     if not binary:
         raise RuntimeError("未找到本机 Chrome、Edge 或 Chromium。")
@@ -86,13 +90,16 @@ def _package(name):
     try:
         if name == "fonts":
             from PIL import ImageFont
+
             font = ROOT / "third_party/fonts/NotoSansSC.ttf"
             ImageFont.truetype(str(font), 12)
             return [str(ImageFont.__file__), str(font)]
         if name == "playwright":
             from playwright import sync_api
+
             return [str(sync_api.__file__)]
         import numpy
+
         return [f"NumPy {numpy.__version__}    {numpy.__file__}"]
     finally:
         sys.path.remove(directory)
@@ -110,10 +117,16 @@ def inspect_tools(*, installed):
         except (OSError, ValueError, RuntimeError, ImportError, Problem, subprocess.SubprocessError) as exc:
             tools.append({"id": key, "title": title, "ready": False, "detail": str(exc), "remedy": hint})
 
-    probe("web", "Web 构建", lambda: _build("web"),
-          BUILD_HINT + (PACKAGE_HINT if installed else "请检查 IFSCAPE_EMSDK 和 SDK 版本。"))
+    probe(
+        "web",
+        "Web 构建",
+        lambda: _build("web"),
+        BUILD_HINT + (PACKAGE_HINT if installed else "请检查 IFSCAPE_EMSDK 和 SDK 版本。"),
+    )
     probe("windows", "Windows 构建", lambda: _build("windows"), NATIVE_HINT)
-    probe("browser", "预览浏览器", _browser, "安装支持 WebGL 2 的 Edge 或 Chrome，或设置 IFSCAPE_BROWSER 指向本机浏览器。")
+    probe(
+        "browser", "预览浏览器", _browser, "安装支持 WebGL 2 的 Edge 或 Chrome，或设置 IFSCAPE_BROWSER 指向本机浏览器。"
+    )
     probe("studio", "Studio 编辑器", _studio, PACKAGE_HINT if installed else "请使用包含 Studio 的同版源码或组件。")
     probe("fonts", "Pillow 和中文字库", lambda: _package("fonts"), python_hint)
     probe("numpy", "模型与贴图制作", lambda: _package("numpy"), python_hint)

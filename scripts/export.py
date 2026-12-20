@@ -112,16 +112,20 @@ def check_source(info):
         "Incomplete source export",
     )
     for name in info["files"]:
-        require(name.startswith(PREFIX + "/") and source_root(name.removeprefix(PREFIX + "/"))
-                and not personal(name), f"Unexpected source entry: {name}")
+        require(
+            name.startswith(PREFIX + "/") and source_root(name.removeprefix(PREFIX + "/")) and not personal(name),
+            f"Unexpected source entry: {name}",
+        )
 
 
 def source_archive(work, revision):
     tracked = git("ls-tree", "-r", "--name-only", "-z", revision).split("\0")
     paths = {name for name in tracked if name and source_root(name) and not personal(name)}
     roots = sorted({source_root(p) for p in paths})
-    require(not any(personal(p) and source_root(p) in roots for p in tracked),
-            "Tracked feedback inside a source directory. Keep personal data outside Git.")
+    require(
+        not any(personal(p) and source_root(p) in roots for p in tracked),
+        "Tracked feedback inside a source directory. Keep personal data outside Git.",
+    )
     path = work / (SOURCE + ".zip")
     timestamp = git("show", "-s", "--format=%cI", revision)
     git("--literal-pathspecs", "-c", "core.autocrlf=false", "archive", "--format=zip", "--mtime=" + timestamp,
