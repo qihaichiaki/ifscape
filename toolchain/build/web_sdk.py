@@ -75,6 +75,8 @@ def installed(home, receipt):
     ):
         raise ValueError("工作包 Web SDK 设置缺失或已改变，请使用完整的本机工作包。")
     data = read_object(path)
+    if data == {"mode": "lua", "version": None}:
+        raise Problem("no_web_compiler", "当前工作包未包含 Web 编译器。Web C++ 工程请使用带 Emscripten 的完整工作包。")
     if data.get("version") != SDK_VERSION or data.get("mode") not in ("standalone", "shared"):
         raise ValueError(f"工作包需要 Web SDK {SDK_VERSION}。")
     if data["mode"] == "shared":

@@ -40,7 +40,7 @@ internal partial class Launcher {
 
     private readonly Window window;
     private string library = "", page = "", details = "";
-    private bool busy, samples, examples, closed;
+    private bool busy, samples, examples, closed, nativeOnly, webOnly;
     private int refreshing, loadingCover;
     private readonly Dictionary<string, string> studios = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> selectedSites = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -183,6 +183,15 @@ internal partial class Launcher {
             if (path != null) await Work(async () => { await Query("hub", "forget", path); await Refresh(null); }, "正在更新最近列表…");
         };
         Btn("Enter").Click += delegate { StartSelected(); };
+        Btn("WebStudio").Click += delegate { StartSelected(true); };
+        Btn("NativePlay").Click += async delegate {
+            string path = SelectedPath();
+            if (path != null) await Work(async () => {
+                var result = await Query("run", path, "-p", "windows", "--dev", "--detach", "-j", "3");
+                Note("已启动 Windows 试玩。F8 留下反馈，退出后不保留本局存档。", false,
+                    "进程 " + Get(result, "pid") + "\n" + Get(result, "executable"));
+            }, "正在准备 Windows 原生试玩…");
+        };
         Btn("CopyPath").Click += delegate { CopyProjectPath(); };
         Btn("ProjectUsage").Click += delegate { Go("Space"); };
         List("Projects").SelectionChanged += delegate { Details(); };
@@ -254,6 +263,7 @@ internal partial class Launcher {
     }
     private void CreatePage() {
         Go("Create");
+        Find<CheckBox>("CreateForWeb").IsChecked = webOnly;
         Find<ScrollViewer>("CreateScroll").ScrollToTop();
         Cards(false);
         if (String.IsNullOrWhiteSpace(Field("Parent").Text)) Field("Parent").Text = library;
@@ -285,7 +295,7 @@ internal partial class Launcher {
         Field("GameName").Clear(); Field("Parent").Clear();
         Go("Library");
         SelectGame(result);
-        try { await StartStudio(path); }
+        try { await StartStudio(path, webOnly || Find<CheckBox>("CreateForWeb").IsChecked == true); }
         catch (Exception ex) {
             throw new Exception("工程已建好，可在工程库重试进入工作台。\n" + path + "\n" + ex.Message);
         }
@@ -295,11 +305,11 @@ internal partial class Launcher {
             throw new Exception("请选择本机完整目录，也可点击「浏览」选择父目录。");
     }
     private async void Browse(string file) { await Work(() => Open(file), "正在读取已有工程…"); }
-    private async Task Open(string path) {
+    private async Task Open(string path, bool web = false) {
         var game = await Query("hub", "remember", path);
         Go("Library");
         SelectGame(game);
-        await StartStudio(Get(game, "path"));
+        await StartStudio(Get(game, "path"), web || webOnly);
     }
     private void SelectGame(Json game) {
         // An earlier asynchronous library read must not overwrite this selection.
@@ -349,6 +359,18 @@ internal partial class Launcher {
             var data = await Query("hub", "library");
             if (run != refreshing || closed) return;
             library = Get(data, "library");
+            var hosts = data.ContainsKey("luaPlayers") ? data["luaPlayers"] as System.Collections.IEnumerable : null;
+            var platforms = hosts == null ? Enumerable.Empty<string>() : hosts.OfType<string>();
+            nativeOnly = Get(data, "sdkMode") == "lua" && !platforms.Contains("web");
+            webOnly = Get(data, "sdkMode") == "lua" && !platforms.Contains("windows");
+            Show("WebStudio", !nativeOnly && !webOnly);
+            Show("CreateForWeb", !nativeOnly && !webOnly);
+            if (webOnly) Find<RadioButton>("ExportWeb").IsChecked = true;
+            Label("ExportWindowsHint").Text = platforms.Contains("windows") ?
+                "Lua 可直接导出 · C++ 需 MSVC" : "独立运行 · 需 MSVC 和 Windows SDK";
+            Label("ExportWebHint").Text = nativeOnly ? "此工作包仅提供 Windows 播放器" :
+                (platforms.Contains("web") ? "Lua 可直接导出 · 使用 HTTP 运行" : "现代桌面浏览器 · 通过 HTTP 运行");
+            Find<RadioButton>("ExportWeb").IsEnabled = !nativeOnly;
             if (page == "Create" && Field("Parent").Text.Length == 0) Field("Parent").Text = library;
             Label("Version").Text = "v" + Get(data, "version") + "  " + Short(Get(data, "revision"));
             projects.Clear();
@@ -400,9 +422,12 @@ internal partial class Launcher {
         Label("GameIssue").ToolTip = warning.Length > 0 ? warning :
             String.Join("\n", Rows(data, "issues").Select(i => Get(i, "path") + "   " + Get(i, "message")));
         Btn("Enter").IsEnabled = ok && !busy;
+        Btn("NativePlay").IsEnabled = ok && !busy;
         Btn("ExportGame").IsEnabled = ok && !busy;
-        Btn("Enter").Content = studios.ContainsKey(path) ? "工作台已打开" : "进入工作台   →";
+        Btn("Enter").Content = studios.ContainsKey(path) ? "工作台已打开" :
+            webOnly ? "Web 工作台   →" : "Windows 工作台   →";
         Btn("Enter").IsEnabled &= !studios.ContainsKey(path);
+        Btn("WebStudio").IsEnabled = Btn("Enter").IsEnabled;
         Show("Forget", issue.Length > 0 && Get(data, "recent").Length > 0);
         Label("Name").Text = current == null ? "选择工程" : current.Title;
         Label("Name").ToolTip = Label("Name").Text;
@@ -459,10 +484,10 @@ internal partial class Launcher {
             if (generation == loadingCover && !closed) Find<Image>("Cover").Source = bitmap;
         } catch (Exception) { /* The built-in illustration stays visible if a cover is unreadable. */ }
     }
-    private async void StartSelected() {
+    private async void StartSelected(bool web = false) {
         if (!Btn("Enter").IsEnabled) return;
         string path = SelectedPath();
-        if (path != null) await Work(() => Open(path), "正在确认工程路径…");
+        if (path != null) await Work(() => Open(path, web), "正在确认工程路径…");
     }
 
 
@@ -472,10 +497,12 @@ internal partial class Launcher {
             throw new Exception("本机地址无效，请刷新后重试。");
         openAddress(uri.AbsoluteUri);
     }
-    private async Task StartStudio(string path) {
+    private async Task StartStudio(string path, bool web) {
         if (closed || studios.ContainsKey(path)) return;
-        Note("正在准备工作台。首次编译可能需要几分钟，完成后将在默认浏览器打开。");
-        var command = App.Launch(new[] { "studio", "open", path, "--no-open", "--json" }, true);
+        string target = web ? "web" : "windows";
+        string title = web ? "Web 工作台" : "Windows 工作台";
+        Note("正在准备 " + title + "，完成后将在默认浏览器打开编辑器。");
+        var command = App.Launch(new[] { "studio", "open", path, "--target", target, "--no-open", "-j", "3", "--json" }, true);
         var process = Process.Start(command);
         var diagnostic = process.StandardError.ReadToEndAsync();
         bool watching = false;
@@ -485,7 +512,7 @@ internal partial class Launcher {
             if (!closed && page == "Library" && Same(SelectedPath(), path)) {
                 string duration = ((int)elapsed.Elapsed.TotalSeconds).ToString() + " 秒";
                 Btn("Enter").Content = "准备工作台    ·    " + duration;
-                Note("正在准备工作台，已用 " + duration + "。首次编译可能需要几分钟，完成后会打开浏览器。");
+                Note("正在准备 " + title + "，已用 " + duration + "。C++ 首次编译可能需要几分钟。");
             }
         };
         clock.Start();
@@ -500,7 +527,7 @@ internal partial class Launcher {
             catch (Exception) {
                 throw new Exception("未能启动浏览器。请检查默认浏览器设置，工作台在首次连接超时后会自动退出。");
             }
-            Note("已打开工作台。在「文件」中选择「关闭工作台」可返回工程库。");
+            Note("已打开 " + title + "。在「文件」中选择「关闭工作台」可返回工程库。");
             if (page == "Library" && Same(SelectedPath(), path) && window.WindowState != WindowState.Minimized) {
                 autoMinimized = path;
                 window.WindowState = WindowState.Minimized;
@@ -536,7 +563,7 @@ internal partial class Launcher {
         if (busy || closed) return;
         busy = true;
         try {
-            foreach (string id in new[] { "Actions", "GuideNew", "Create", "Enter", "ExportGame", "Export", "Play", "Release", "Stop", "UseLibrary" })
+            foreach (string id in new[] { "Actions", "GuideNew", "Create", "Enter", "WebStudio", "NativePlay", "ExportGame", "Export", "Play", "Release", "Stop", "UseLibrary" })
                 Find<FrameworkElement>(id).IsEnabled = false;
             Find<ProgressBar>("Busy").IsIndeterminate = true;
             Note(message);

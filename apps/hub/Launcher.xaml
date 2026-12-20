@@ -195,7 +195,14 @@
          <DockPanel>
           <Button x:Name="ExportGame" DockPanel.Dock="Right" Content="构建与导出" Height="39" Margin="7,0,0,0"
                   Padding="10,0" FontSize="13" ToolTip="为所选工程生成新的 Windows 或 Web 游戏包"/>
-          <Button x:Name="Enter" Content="进入工作台   →" Style="{StaticResource Primary}" Height="39"/>
+          <Button x:Name="Enter" Content="Windows 工作台   →" Style="{StaticResource Primary}" Height="39"
+                  ToolTip="浏览器显示 Studio 编辑器，游戏使用独立 Windows 窗口"/>
+         </DockPanel>
+         <DockPanel Margin="0,7,0,0">
+          <Button x:Name="WebStudio" Content="Web 工作台" DockPanel.Dock="Right" Margin="7,0,0,0"
+                  Padding="10,0" Height="34" FontSize="13" ToolTip="使用浏览器里的 Web 播放器打开 Studio"/>
+          <Button x:Name="NativePlay" Height="34" FontSize="13" Content="Windows 原生试玩"
+                  ToolTip="直接运行共创版，F8 可留下反馈。存档仅保留到退出，不需要浏览器。"/>
          </DockPanel>
          <Button x:Name="Forget" Content="从最近列表移除记录" Visibility="Collapsed" Margin="0,6,0,0"/>
          <TextBlock x:Name="GameIssue" Visibility="Collapsed" Foreground="{StaticResource Gold}" TextWrapping="Wrap" Margin="0,8,0,0" FontSize="12"/>
@@ -229,13 +236,13 @@
        </Border>
        <TextBlock Text="运行平台" FontWeight="SemiBold" Margin="0,16,0,9"/>
        <UniformGrid Columns="2">
-        <RadioButton x:Name="ExportWeb" IsChecked="True" Margin="0,0,6,0">
-         <StackPanel><TextBlock Text="Web" FontWeight="SemiBold"/>
-          <TextBlock Style="{StaticResource Hint}" Text="现代桌面浏览器 · 通过 HTTP 运行" Margin="0,5,0,0"/></StackPanel>
-        </RadioButton>
-        <RadioButton x:Name="ExportWindows" Margin="6,0,0,0">
+        <RadioButton x:Name="ExportWindows" IsChecked="True" Margin="0,0,6,0">
          <StackPanel><TextBlock Text="Windows x64" FontWeight="SemiBold"/>
-          <TextBlock Style="{StaticResource Hint}" Text="可独立运行 · 构建需要 MSVC 与 Windows SDK" Margin="0,5,0,0"/></StackPanel>
+          <TextBlock x:Name="ExportWindowsHint" Style="{StaticResource Hint}" Text="独立运行 · 需 MSVC 和 Windows SDK" Margin="0,5,0,0"/></StackPanel>
+        </RadioButton>
+        <RadioButton x:Name="ExportWeb" Margin="6,0,0,0">
+         <StackPanel><TextBlock Text="Web" FontWeight="SemiBold"/>
+          <TextBlock x:Name="ExportWebHint" Style="{StaticResource Hint}" Text="现代桌面浏览器 · 通过 HTTP 运行" Margin="0,5,0,0"/></StackPanel>
         </RadioButton>
        </UniformGrid>
        <TextBlock Text="玩家版本" FontWeight="SemiBold" Margin="0,16,0,9"/>
@@ -287,36 +294,40 @@
      </DockPanel>
      <ScrollViewer x:Name="CreateScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,9,0,3">
       <StackPanel MaxWidth="700" VerticalAlignment="Center" Margin="0,3,0,4">
-       <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-        <Button x:Name="Basic" Content="基础模板" Style="{StaticResource Small}"/>
-        <Button x:Name="Examples" Content="示例工程" Margin="6,0,0,0" Style="{StaticResource Small}"/>
-       </StackPanel>
+       <DockPanel Margin="0,0,0,12">
+        <CheckBox x:Name="CreateForWeb" DockPanel.Dock="Right" Content="在 Web 工作台中打开" VerticalAlignment="Center"
+                  ToolTip="默认使用 Windows 原生播放器。需要测试浏览器版本时勾选。"/>
+        <StackPanel Orientation="Horizontal">
+         <Button x:Name="Basic" Content="基础模板" Style="{StaticResource Small}"/>
+         <Button x:Name="Examples" Content="示例工程" Margin="6,0,0,0" Style="{StaticResource Small}"/>
+        </StackPanel>
+       </DockPanel>
        <UniformGrid x:Name="BasicCards" Columns="2">
-        <RadioButton x:Name="Flat" Tag="basic2d" IsChecked="True" Margin="0,0,6,0">
+        <RadioButton x:Name="Flat" Tag="basic2d" Margin="0,0,6,0">
          <StackPanel>
           <StackPanel Orientation="Horizontal">
            <Viewbox Width="29" Height="28" Margin="0,0,10,0"><Canvas Width="32" Height="32"><Path Data="M0 16 L16 0 32 16 16 32Z" Fill="#8CE6C3"/><Path Data="M0 16 L16 19 32 16 16 32Z" Fill="#58AFA2"/></Canvas></Viewbox>
            <TextBlock Text="2D" FontSize="23" FontFamily="Segoe UI Semibold"/>
           </StackPanel>
-          <TextBlock Style="{StaticResource Hint}" Margin="0,11,0,0" Text="正面视角 · 一块可移动的平面图形"/>
+          <TextBlock Style="{StaticResource Hint}" Margin="0,11,0,0" Text="Lua · 正面视角与平面图形"/>
          </StackPanel>
         </RadioButton>
-        <RadioButton x:Name="Depth" Tag="basic3d" Margin="6,0,0,0">
+        <RadioButton x:Name="Depth" Tag="basic3d" IsChecked="True" Margin="6,0,0,0">
          <StackPanel>
           <StackPanel Orientation="Horizontal">
            <Viewbox Width="29" Height="28" Margin="0,0,10,0"><Canvas Width="32" Height="32"><Path Data="M1 8 L16 0 31 8 16 16Z" Fill="#FFE4AA"/><Path Data="M1 8 L16 16 16 32 1 24Z" Fill="#F3BE77"/><Path Data="M16 16 L31 8 31 24 16 32Z" Fill="#B6754F"/></Canvas></Viewbox>
            <TextBlock Text="3D" FontSize="23" FontFamily="Segoe UI Semibold"/>
           </StackPanel>
-          <TextBlock Style="{StaticResource Hint}" Margin="0,11,0,0" Text="透视相机 · 方块、地面与阳光"/>
+          <TextBlock Style="{StaticResource Hint}" Margin="0,11,0,0" Text="Lua · 透视相机、方块与阳光"/>
          </StackPanel>
         </RadioButton>
        </UniformGrid>
        <UniformGrid x:Name="ExampleCards" Columns="3" Visibility="Collapsed">
-        <RadioButton x:Name="Two" Tag="2d" IsChecked="True" Margin="0,0,8,7"><StackPanel><TextBlock Text="星点收集" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="2D  ·  C++  ·  移动与拾取" Margin="0,5,0,0"/></StackPanel></RadioButton>
+        <RadioButton x:Name="Two" Tag="2d" Margin="0,0,8,7"><StackPanel><TextBlock Text="星点收集" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="2D  ·  C++  ·  移动与拾取" Margin="0,5,0,0"/></StackPanel></RadioButton>
         <RadioButton x:Name="Three" Tag="3d" Margin="4,0,4,7"><StackPanel><TextBlock Text="三盏灯" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="3D  ·  C++  ·  点亮灯阵" Margin="0,5,0,0"/></StackPanel></RadioButton>
         <RadioButton x:Name="Lua" Tag="lua" Margin="8,0,0,7"><StackPanel><TextBlock Text="节拍接力" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="2D  ·  Lua  ·  按键时机" Margin="0,5,0,0"/></StackPanel></RadioButton>
         <RadioButton x:Name="Platformer" Tag="platformer" Margin="0,0,8,7"><StackPanel><TextBlock Text="平台动作" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="2D  ·  Lua  ·  跳跃与冲刺" Margin="0,5,0,0"/></StackPanel></RadioButton>
-        <RadioButton x:Name="ThirdPerson" Tag="thirdperson" Margin="4,0,4,7"><StackPanel><TextBlock Text="云桥信使" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="3D  ·  Lua  ·  第三人称探索" Margin="0,5,0,0"/></StackPanel></RadioButton>
+        <RadioButton x:Name="ThirdPerson" Tag="thirdperson" IsChecked="True" Margin="4,0,4,7"><StackPanel><TextBlock Text="云桥信使" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="3D  ·  Lua  ·  第三人称探索" Margin="0,5,0,0"/></StackPanel></RadioButton>
         <RadioButton x:Name="Minnow" Tag="minnow" Margin="8,0,0,7"><StackPanel><TextBlock Text="咕噜 · 小飞鱼" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="3D  ·  表情动画与音效" Margin="0,5,0,0"/></StackPanel></RadioButton>
         <RadioButton x:Name="Skyway" Tag="skyway" Margin="0,0,8,0"><StackPanel><TextBlock Text="云笺驿站" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="2D  ·  剪纸插画与视差" Margin="0,5,0,0"/></StackPanel></RadioButton>
        </UniformGrid>
@@ -484,16 +495,16 @@
           <TextBlock FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" Text="01    从一个简单场景开始"/>
          </DockPanel>
          <TextBlock TextWrapping="Wrap" Margin="0,9,0,0" LineHeight="23" Foreground="#CCDAE2"
-           Text="选择 2D 或 3D，填写作品名并确认父目录。中文和空格都可以。点「创建并打开工作台」，若境会分配存档 ID，在浏览器中打开 Studio。首次编译可能多花几分钟。"/>
+           Text="在基础模板里选 3D 或 2D，填写作品名和父目录。中文和空格都可以。试试「示例工程 → 云桥信使」，它附有可运行的 Lua 玩法、模型与测试。"/>
          <TextBlock Style="{StaticResource Hint}" Margin="0,9,0,0" Text="Ctrl + N 新建　　Ctrl + O 打开已有的 game.json　　Ctrl + F 在工程库中搜索"/>
         </StackPanel>
        </Border>
        <Border Background="#1B2630" CornerRadius="9" Padding="18" Margin="0,0,0,11">
         <StackPanel>
-         <TextBlock FontSize="17" FontWeight="SemiBold" Text="02    在工作台运行和调帧"/>
+         <TextBlock FontSize="17" FontWeight="SemiBold" Text="02    Windows 原生试玩"/>
          <TextBlock TextWrapping="Wrap" Margin="0,9,0,0" LineHeight="23" Foreground="#CCDAE2"
-           Text="在工作台按 F5 运行，点游戏视口上方的帧率读数。切到 30 FPS，再试试 60 FPS 和自动。常速时模拟每秒约推进 60 步，实际提交的画面数随上限和设备性能变化。"/>
-         <TextBlock Style="{StaticResource Hint}" Margin="0,9,0,0" Text="Shift + F5 停止　　「文件 → 关闭工作台」回到中心　　基础场景静止时也能观察帧数推进"/>
+           Text="在工程库选中自己的游戏，点「Windows 原生试玩」。按 F8 可暂停并标记画面。退出后本局存档不会保留。要给玩家试玩，请从「构建与导出」生成独立 ZIP。"/>
+         <TextBlock Style="{StaticResource Hint}" Margin="0,9,0,0" Text="正式版默认开启存档，关闭开发接口。共创体验版支持 F8 反馈。"/>
         </StackPanel>
        </Border>
        <Border Background="#1B2630" CornerRadius="9" Padding="18" Margin="0,0,0,11">

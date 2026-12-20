@@ -39,13 +39,19 @@ def hashes(root, folders, *, source=False):
     return dict(ordered_map(lambda item: (item[0], hash_input(item[1])), files))
 
 
+def engine_inputs(root: Path) -> dict:
+    """Shared by source builds, precompiled players and the extracted authoring kit."""
+    engine = hashes(root, ("engine/src", "engine/include", "engine/web", "third_party"), source=True)
+    for name in (*CMAKE_FILES, "toolchain/build/font_atlas.py"):
+        engine[name] = sha256(root / name)
+    return engine
+
+
 def identify(project: Project, staged: dict[str, str] | None = None, *, inputs=None) -> dict:
     """No host paths, mtimes, Git state or build flavors are part of the logical identity."""
     from toolchain.workspace.locations import protect_generated
     protect_generated(*(project.path / name for name in ("assets", "scenes", "src")))
-    engine = hashes(ROOT, ("engine/src", "engine/include", "engine/web", "third_party"), source=True)
-    for name in (*CMAKE_FILES, "toolchain/build/font_atlas.py"):
-        engine[name] = sha256(ROOT / name)
+    engine = engine_inputs(ROOT)
     code = hashes(project.path, ("src",), source=True)
     if inputs is not None:
         inputs.update(engine)
@@ -108,7 +114,12 @@ def recovery_key(project, directory, inputs, platform=None):
             old_key = ""
             raise ValueError("Unexpected recovery key")
         if platform:
-            expected = read_object(receipt)["program"]
+            previous_build = read_object(receipt)
+            if previous_build.get("luaPlayer"):
+                # A project can switch C++ -> script -> C++ without touching
+                # any of Ninja's old source timestamps. Never reuse the Lua host.
+                raise ValueError("Replaced by a precompiled Lua player")
+            expected = previous_build["program"]
             for name in ([project.id + ".exe"] if platform == "windows" else ["game.js", "game.wasm"]):
                 if sha256(directory / "bin" / name) != expected[name]:
                     raise ValueError("Executable replaced")
@@ -141,7 +152,9 @@ def record_inputs(directory, inputs, key, rebuilt=False):
     (directory / ".ifscape-compiling").unlink()
 
 
-def record(project, directory, platform, versions, files, inputs, key, rebuilt, profile="test", bundle=None):
+def record(
+    project, directory, platform, versions, files, inputs, key, rebuilt, profile="test", bundle=None, lua_player=None
+):
     from toolchain.build.build import check_output
     path = directory / ".ifscape-identity.json"
     check_output(path)
@@ -150,12 +163,17 @@ def record(project, directory, platform, versions, files, inputs, key, rebuilt, 
         "versions": versions,
         "program": player_hashes(project, directory, platform, bundle=bundle),
     }
+    if lua_player:
+        if any(receipt["program"].get(k) != v for k, v in lua_player["program"].items()):
+            raise ValueError("Lua player changed while staging. Build again.")
+        receipt["luaPlayer"] = lua_player
     if platform == "windows":
         receipt["files"] = {"data/" + k: v for k, _, v in files}
         receipt["data"] = fingerprint(receipt["files"])
     if not path.is_file() or path.read_bytes() != encode(receipt):
         path.write_bytes(encode(receipt))
-    record_inputs(directory, inputs, key, rebuilt)
+    if not lua_player:
+        record_inputs(directory, inputs, key, rebuilt)
 
 
 def encode(value):

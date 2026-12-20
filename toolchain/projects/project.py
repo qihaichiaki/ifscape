@@ -400,4 +400,8 @@ def build(project: Project, platform: str, directory: Path, *, clean: bool, no_b
     for file in files:
         if not (folder / file).is_file():
             raise Problem("missing_artifact", f"Build output missing: {folder / file}")
+    if no_build:
+        from toolchain.build.lua_players import check_existing
+
+        check_existing(project, directory, platform, "release" if release else "dev" if dev else "test")
     return folder

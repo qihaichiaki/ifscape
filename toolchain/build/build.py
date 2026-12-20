@@ -387,14 +387,7 @@ def engine_build(directory, platform, jobs, prepared, log, dev, release, inputs)
     return result
 
 
-def build_player(project, build, platform, jobs, tests, clean, log, dev, release):
-    pending = build / ".ifscape-incomplete"
-    pending.write_text(f"pid={os.getpid()}\n", encoding="ascii")
-    start = time.perf_counter()
-    receipt = {}
-    work = {"resources": stage(project, build, platform, dev=dev, release=release, receipt=receipt),
-            "dev": dev, "release": release}
-    work["stageMs"] = round((time.perf_counter() - start) * 1000, 2)
+def compile_player(project, build, platform, jobs, tests, clean, log, dev, release, receipt, work):
     # Explicit batch paths and --clean get a self-contained build. The ordinary
     # daily cache is shared only within one engine checkout and target platform.
     isolated = build / ".ifscape-isolated"
@@ -405,7 +398,25 @@ def build_player(project, build, platform, jobs, tests, clean, log, dev, release
     start = time.perf_counter()
     cache = build / ".ifscape-vc.json"
     check_output(cache)
-    prepared = environment(platform, cache=cache)
+    try:
+        prepared = environment(platform, cache=cache)
+    except (OSError, ValueError, RuntimeError, Problem, subprocess.SubprocessError) as exc:
+        if ROOT.name.casefold() != "engine" or not (ROOT.parent / "Ifscape.Cli.exe").is_file():
+            raise
+        from toolchain.build.lua_players import script_only
+
+        if tests:
+            reason = "build --tests 需要编译引擎单元测试。运行游戏回放请使用 test。"
+        elif script_only(project, receipt["inputs"]):
+            reason = "当前工作包未提供该平台的 Lua 播放器，请选择包含对应播放器的工作包或准备编译工具。"
+        else:
+            reason = "此工程需要 C++ 编译工具，无法直接使用 Lua 播放器。"
+        raise Problem(
+            "missing_build_tools",
+            reason,
+            reason=str(exc),
+            remedy=f"运行 Ifscape.Cli.exe hub doctor --require {platform}-cpp 查看缺少的工具。",
+        ) from exc
     work["environmentMs"] = round((time.perf_counter() - start) * 1000, 2)
     with (build_lock(engine) if shared else nullcontext()):
         if engine:
@@ -424,11 +435,33 @@ def build_player(project, build, platform, jobs, tests, clean, log, dev, release
         work["targets"] = compile_targets(build, platform, definitions, jobs, prepared,
                                           needs_reconfigure(build), log)
     rebuilt = bool(work["targets"]["links"] or work["targets"]["compiled"] or work.get("engine", {}).get("compiled"))
-    if rebuilt:
-        if identity.identify(project) != receipt["versions"]:
-            raise ValueError("Project or engine changed while compiling. Build again.")
-    identity.record(project, build, platform, **receipt, key=key, rebuilt=rebuilt,
-                    profile="release" if release else "dev" if dev else "test")
+    return key, rebuilt
+
+
+def build_player(project, build, platform, jobs, tests, clean, log, dev, release):
+    from toolchain.build import lua_players
+
+    pending = build / ".ifscape-incomplete"
+    pending.write_text(f"pid={os.getpid()}\n", encoding="ascii")
+    start = time.perf_counter()
+    receipt = {}
+    work = {
+        "resources": stage(project, build, platform, dev=dev, release=release, receipt=receipt),
+        "dev": dev,
+        "release": release,
+    }
+    work["stageMs"] = round((time.perf_counter() - start) * 1000, 2)
+    profile = "release" if release else "dev" if dev else "test"
+    player = None if tests else lua_players.stage_player(project, build, platform, profile, receipt, work)
+    if player:
+        key, rebuilt = None, False
+    else:
+        key, rebuilt = compile_player(project, build, platform, jobs, tests, clean, log, dev, release, receipt, work)
+    if (player or rebuilt) and identity.identify(project) != receipt["versions"]:
+        raise ValueError("Project or engine changed while building. Build again.")
+    identity.record(project, build, platform, **receipt, key=key, rebuilt=rebuilt, profile=profile, lua_player=player)
+    if player:
+        identity.verify_build(project, build, platform, receipt["versions"])
     # A failing test must leave the player incomplete but the compiler's
     # inputs are known. Keep its ledger so a one-line fix stays incremental.
     if tests:

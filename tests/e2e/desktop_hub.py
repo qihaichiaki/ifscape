@@ -36,6 +36,10 @@ def created_files(folder):
 
 
 def launch_exe(install):
+    return launch_window(install / "Ifscape.exe", "若境中心 · Ifscape Hub")
+
+
+def launch_window(executable, title, *, env=None, cwd=None):
     """Execute Main in the real EXE and close only this process's own window."""
     user = ct.WinDLL("user32", use_last_error=True)
     user.GetWindowThreadProcessId.argtypes = [wt.HWND, ct.POINTER(wt.DWORD)]
@@ -51,24 +55,24 @@ def launch_exe(install):
         if pid.value == process.pid:
             buf = ct.create_unicode_buffer(256)
             user.GetWindowTextW(hwnd, buf, len(buf))
-            if buf.value == "若境中心 · Ifscape Hub":
+            if buf.value == title:
                 windows.append(hwnd)
         return True
 
     start = time.monotonic()
-    process = subprocess.Popen([install / "Ifscape.exe"], cwd=install)
+    process = subprocess.Popen([executable], cwd=cwd or executable.parent, env=env)
     while not windows and time.monotonic() - start < 12 and process.poll() is None:
         user.EnumWindows(visit, 0)
         if not windows:
             time.sleep(.025)
-    require(len(windows) == 1, "No installed Hub window")
+    require(len(windows) == 1, f"No window for {executable.name}")
     elapsed = round((time.monotonic() - start) * 1000)
     time.sleep(1.5)
     pid = wt.DWORD()
     user.GetWindowThreadProcessId(windows[0], ct.byref(pid))
     require(pid.value == process.pid and process.poll() is None, "Unexpected window owner")
-    require(user.PostMessageW(windows[0], 0x10, 0, 0), "Hub did not receive WM_CLOSE")
-    require(process.wait(timeout=10) == 0, "Hub did not exit normally")
+    require(user.PostMessageW(windows[0], 0x10, 0, 0), f"{executable.name} did not receive WM_CLOSE")
+    require(process.wait(timeout=10) == 0, f"{executable.name} did not exit normally")
     return {"windowMs": elapsed, "exitCode": process.returncode}
 
 

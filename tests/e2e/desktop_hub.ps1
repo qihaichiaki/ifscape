@@ -83,6 +83,30 @@ try {
         # workshop.py supplies a newly extracted kit and a single test project.
         Select-HubRow Projects $env:IFSCAPE_TEST_GAME
         Export-HubView 'library'
+        if ($env:IFSCAPE_TEST_NATIVE -eq '1') {
+            Invoke-HubButton NativePlay
+            Wait-HubReady { !(Get-HubControl Busy).IsIndeterminate } 90
+            $detail = (Get-HubControl Status).ToolTip
+            if ($detail -notmatch '(\d+)\n') { throw ("Failed to start the Windows player. " + $detail) }
+            $native = [Diagnostics.Process]::GetProcessById([int]$Matches[1])
+            # Retain the process handle. This detached game is not a child of
+            # the UI driver and may exit before WaitForExit reopens its PID.
+            $handle = $native.Handle
+            $image = $native.MainModule.FileName
+            $prefix = [IO.Path]::GetFullPath((Join-Path $Install '.local\build')) + '\'
+            if (!$image.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or
+                [IO.Path]::GetFileName($image) -ne ($env:IFSCAPE_TEST_GAME + '.exe')) {
+                throw 'Unexpected native player path'
+            }
+            Wait-HubReady { $native.Refresh(); $native.MainWindowHandle -ne [IntPtr]::Zero } 30
+            $title = $native.MainWindowTitle
+            [Console]::WriteLine('NATIVE TITLE ' + $title)
+            if (!$native.CloseMainWindow()) { throw 'The native window refused WM_CLOSE' }
+            if (!$native.WaitForExit(15000)) { throw 'Timed out closing the native game' }
+            if ($native.ExitCode -ne 0) { throw ('Native player exited with code ' + $native.ExitCode) }
+            $native.Dispose()
+            [Console]::WriteLine('NATIVE OK')
+        }
         Invoke-HubButton SetupNav
         Wait-HubReady { (Get-HubControl Diagnose).IsEnabled -and (Get-HubControl UseLibrary).IsEnabled } 90
         Export-HubView 'diagnostics'
@@ -122,6 +146,24 @@ try {
             [Console]::WriteLine('ZIP ' + $path)
         }
         Invoke-HubButton ExportBack
+    } elseif ($Mode -eq 'targets') {
+        Invoke-HubButton NewProject
+        (Get-HubControl GameName).Text = $env:IFSCAPE_TEST_TITLE
+        (Get-HubControl Parent).Text = $Work
+        Export-HubView 'create'
+        Invoke-HubButton Examples
+        (Get-HubControl ThirdPerson).IsChecked = $true
+        Export-HubView 'examples'
+        $launched = $clock.ElapsedMilliseconds
+        Invoke-HubButton Save
+        Wait-HubStudio
+        if ($env:IFSCAPE_TEST_WEB -eq '1') {
+            $launched = $clock.ElapsedMilliseconds
+            Invoke-HubButton WebStudio
+            Wait-HubStudio
+        } elseif ((Get-HubControl WebStudio).IsVisible -and $env:IFSCAPE_TEST_COMPACT -eq '1') {
+            throw 'Unexpected Web target in a native-only kit'
+        }
     } elseif ($Mode -eq 'create') {
         $title = $env:IFSCAPE_TEST_TITLE
         foreach ($kind in 'Flat', 'Depth') {

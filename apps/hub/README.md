@@ -24,20 +24,26 @@ $bundle = "$work\Ifscape-v$version-Windows.zip"
 
 python -B scripts/export.py --source-only --dest $pair
 if ($LASTEXITCODE) { throw "Source 或 Studio 导出失败" }
-python -B apps/hub/package.py --source "$pair\Ifscape-v$version-Source.zip" --studio "$pair\Ifscape-v$version-Studio.zip" --dest "$work\staging\Ifscape" --standalone --archive $bundle
+python -B apps/hub/players.py --dest "$work\players" --work "$work\host-cache" -j 3
+if ($LASTEXITCODE) { throw "Lua 播放器编译失败" }
+python -B apps/hub/package.py --source "$pair\Ifscape-v$version-Source.zip" --studio "$pair\Ifscape-v$version-Studio.zip" --dest "$work\staging\Ifscape" --players "$work\players" --standalone --archive $bundle
 if ($LASTEXITCODE) { throw "工作包组装失败" }
 ```
 
 | 选项 | 用途 |
 | --- | --- |
-| `--standalone --archive 新路径.zip` | 推荐的换机工作包。内含相对定位的 Web SDK，归档成员在写入时计算 SHA-256，再重新读取核对。成功后输出 ZIP 的大小和哈希 |
+| `--players 目录 --standalone --archive 新路径.zip` | 带预编译 Lua 播放器和可随包移动的 Web SDK，适合同时开发 Lua 和 C++ 的团队 |
+| `--players 目录 --lua-only --archive 新路径.zip` | 保留 Lua 播放器和创作工具，省去 Web 编译器。若只提供 Windows 播放器，还会省去浏览器自动化依赖 |
+| `--standalone --archive 新路径.zip` | 带 Web SDK 的源码编译版，所有游戏都需要编译。各类 ZIP 均重新读取核对，并输出大小和 SHA-256 |
 | `--standalone` | 只组装独立目录，适合先测试启动或本机交接 |
 | 省略这两项 | 使用本机共享 SDK，减少本地重复文件。包内的 Web SDK 路径绑定本机，不能作为便携工作包 |
 | `--workspace-config 本机路径.json` | 仅供专用本机安装设置工作区范围和排除目录。含本机资料位置，不允许与 `--archive` 共用 |
 
 工作包会对照 Source 和 Studio 两份归档及同目录清单，拒绝混用不同提交的文件。引擎源码、第三方依赖、模板、文档、经选择的学习示例和原始创作脚本随包提供。默认项目库在最终安装目录旁的 `Projects`，由启动器在运行时确定。归档不会收录已有项目库、设置、回放反馈、存档或生成缓存。
 
-独立工作包仍需主机提供 CMake 3.22+、Ninja 和支持 WebGL 2 的 Chrome 或 Edge。Windows 原生构建还需 MSVC x64、Windows SDK。组装器不会复制本机 Visual Studio 安装目录。清单校验能发现文件缺失和变更，交接前还应核对可信来源提供的 ZIP 哈希。
+只制作 Windows 版时，为播放器生成命令加 `--platform windows`，组装命令使用 `--lua-only` 替代 `--standalone`。此流程不用下载或激活 Emscripten。重复编译可保留 `--work` 缓存，`--dest` 每次使用新目录。每个平台单独编译测试、共创和正式版本。组装器对照解包后的引擎源码指纹、品牌图标和程序清单，拒绝混装过期播放器。`--players` 指向自己生产并核对的产物，清单不代替签名。
+
+纯 Lua 工程有对应播放器时可在目标机直接测试和导出。混合或 C++ 工程仍使用源码构建，需要 CMake 3.22+、Ninja，Windows 另需 MSVC x64、Windows SDK，Web 另需带 Emscripten 的工作包。组装器不会复制 Visual Studio 安装目录。交接前还应核对可信来源提供的 ZIP 哈希。
 
 ## 在新目录验证
 
@@ -52,6 +58,8 @@ python -B tests/support/isolated_desktop.py --timeout 3000 tests/e2e/workshop.py
 if ($LASTEXITCODE) { throw "创作流程未通过" }
 ```
 
-`smoke/installed.json` 保存启动和文件核对结果。`trial/workshop.json` 保存三份玩家包的摘要和重新制作的模型哈希，`trial/images` 保存 WPF 画面。Web 阶段将 CMake、Ninja 显式放进子进程搜索路径并屏蔽 Visual Studio 发现，用于检查两条构建路线的独立性。这个检查仍在同一台 Windows 机器上进行。
+`smoke/installed.json` 保存启动和文件核对结果。`trial/workshop.json` 保存玩家包摘要、回放数量和重新制作的模型哈希，`trial/images` 保存 WPF 画面。附带 Windows 播放器时，测试把子进程搜索路径缩减到系统目录，屏蔽开发工具发现，实际启动并关闭原生游戏窗口，分别检查 2D、3D 游戏回放与共创、正式版导出。双平台播放器还会验证 Web 回放和导出。无预编译播放器的完整源码包仍使用外置 Windows 编译器，Web 阶段单独提供 CMake 与 Ninja 并屏蔽 Visual Studio 发现。这些检查都在同一台 Windows 机器上进行。
+
+验收用的浏览器自动化在构建机源码树中运行，Windows 精简包的使用者无需安装 Playwright。测试通过 Hub 新建第三人称示例，实际运行 Windows 工作台，检查 F5 播放和 F8 暂停标记。双平台工作包还会从同一界面进入 Web 工作台。Windows 正式版会从用户 ZIP 单独解压，在没有编译器的环境下检查窗口标题与退出码。
 
 交接时使用组装步骤生成的原始 ZIP 和打印的 SHA-256，保留 Source 与 Studio 配对清单。不要重新压缩已运行测试的工作目录。若要分发到本机之外，须另行确定引擎、示例内容、工具和第三方许可的授权范围。

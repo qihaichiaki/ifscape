@@ -307,7 +307,7 @@ internal partial class Launcher {
         Find<RadioButton>("ExportRetail").IsChecked = true;
         Find<ScrollViewer>("ExportScroll").ScrollToTop();
         ExplainExport();
-        Note("先确认平台、版本和保存位置。首次编译可能需要几分钟。");
+        Note("先确认平台、版本和保存位置。C++ 首次编译可能需要几分钟。");
     }
     private void ExplainExport() {
         if (exportPlan == null) return;
@@ -390,12 +390,14 @@ internal partial class Launcher {
             Line(panel, "本机范围设置    " + Get(settings, "config"), 12);
             Line(panel, "开发工具    ·    Python " + Get(settings, "python"), 15, "", 16);
             Json targets = Child(settings, "targets");
-            var names = new[] { "Studio", "Web", "Windows" };
+            var names = nativeOnly ? new[] { "Windows", "Studio" } : new[] { "Windows", "Studio", "Web" };
             Line(panel, String.Join("     ", names.Select(name => name +
                 (Yes(Child(targets, name.ToLowerInvariant()), "ready") ? " 已就绪" : " 待配置"))), 14, "");
-            foreach (Json check in Rows(settings, "checks").OrderBy(row => Yes(row, "ready"))) {
+            foreach (Json check in Rows(settings, "checks").OrderBy(row => Yes(row, "optional")).ThenBy(row => Yes(row, "ready"))) {
                 bool ready = Yes(check, "ready");
-                Line(panel, Get(check, "title") + (ready ? "    已找到" : "    待配置"), 13, ready ? "Mint" : "Gold", 14);
+                bool optional = Yes(check, "optional");
+                string status = ready ? "    已找到" : optional ? "    可选" : "    待配置";
+                Line(panel, Get(check, "title") + status, 13, ready ? "Mint" : optional ? "Dim" : "Gold", 14);
                 if (!ready) Line(panel, Get(check, "remedy"), 13, "");
                 Line(panel, Get(check, "detail"), 12);
             }

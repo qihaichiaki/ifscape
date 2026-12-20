@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import sys
+from types import SimpleNamespace
 import zipfile
 
 if not __package__:
@@ -34,6 +35,78 @@ def check_zip(path, platform, profile):
         require(any("LICENSES/" in name for name in archive.namelist()), "Missing runtime notices")
         require(("PLAYTEST.md" in archive.namelist()) == (profile == "dev"), "Wrong developer controls")
     return {k: manifest[k] for k in ("project", "platform", "profile", "bytes", "sha256", "identity")}
+
+
+def studio_targets(kit, work, env, *, web, compact):
+    """Drive the WPF entry points and the actual installed editor across the private desktop."""
+    from apps.studio.tests.browser import browser, page_for, shot
+
+    title = "工作台 云桥"
+    out = work / "images"
+    library = kit.parent / "Projects"
+    expected = ["windows", "web"] if web else ["windows"]
+    verified = {}
+    command = [
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-STA",
+        "-File",
+        Path(__file__).with_name("desktop_hub.ps1"),
+        kit,
+        out,
+        "targets",
+        library,
+    ]
+    child = dict(env, IFSCAPE_TEST_TITLE=title, IFSCAPE_TEST_WEB=str(int(web)), IFSCAPE_TEST_COMPACT=str(int(compact)))
+    print("Opening Studio from the installed Hub", flush=True)
+    # Playwright belongs to this external QA harness. The Windows-only kit
+    # never loads Playwright or requires a bundled automation browser.
+    with (
+        browser() as chromium,
+        subprocess.Popen(
+            command,
+            cwd=work,
+            env=child,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            encoding="utf-8",
+            errors="replace",
+        ) as worker,
+    ):
+        done = False
+        for line in worker.stdout:
+            event, _, data = line.strip().partition(" ")
+            if event == "OPEN":
+                target = expected[len(verified)]
+                require(data.startswith("http://127.0.0.1:"), "Unexpected Studio URL")
+                page, errors = page_for(chromium, SimpleNamespace(url=data))
+                try:
+                    require((page.locator("iframe").count() == 0) == (target == "windows"), "Wrong Studio host")
+                    page.keyboard.press("F5")
+                    page.wait_for_selector("#studio.playing")
+                    page.wait_for_function(
+                        r"() => Number(document.querySelector('#currentTicks')?.textContent.match(/\d+/)?.[0]) > 2"
+                    )
+                    page.keyboard.press("F8")
+                    page.wait_for_selector("#note")
+                    verified[target] = page.locator("#currentTicks").inner_text()
+                    shot(page, out / f"studio-{target}.png")
+                    require(not errors, errors)
+                    print(f"Studio {target} F5 and F8 passed", flush=True)
+                except Exception:
+                    page.screenshot(path=out / f"failure-{target}.png")
+                    raise
+                finally:
+                    page.close()
+            elif event == "FAILED":
+                raise AssertionError(data)
+            elif event == "DONE":
+                done = True
+        require(worker.wait(timeout=20) == 0 and done, "WPF Studio driver failed")
+    require(list(verified) == expected, "A Studio target was skipped")
+    require(read_object(library / title / "game.json")["title"] == title, "Lost the new Windows Studio project")
+    return verified
 
 
 def exercise(kit, work, desktop):
@@ -77,25 +150,51 @@ def exercise(kit, work, desktop):
         require((process.returncode != 0) == fail and data["ok"] != fail, str(data.get("error", "wrong status")))
         return data
 
-    registration = cli("hub", "settings")
-    tools = registration["tools"]
-    require(tools.get("webMode") == "standalone" and Path(tools["web"]).is_relative_to(kit), "Expected bundled SDK")
-    require(Path(registration["library"]) == library and not library.exists(), "Wrong portable library")
-    # Supply CMake and Ninja directly, hide Visual Studio discovery and the
-    # compiler toolset. This is an isolated process change, never a system edit.
-    web = dict(env)
-    web["ProgramFiles(x86)"] = shadow
+    receipt = read_object(kit / "package.json")
+    players = receipt.get("luaPlayers", [])
+    native = "windows" in players
+    bundled_web = "web" in players
+    compact = receipt.get("sdkMode") == "lua"
+    # Hide compiler discovery in the child processes only. Keep the browser
+    # address explicitly when it happens to live under Program Files (x86).
+    from toolchain.sessions.web import browser_path
+
+    browser = browser_path()
     win = Path(os.environ["SystemRoot"])
-    web["PATH"] = os.pathsep.join(
-        map(str, (Path(tools["cmake"]).parent, Path(tools["ninja"]).parent, win / "System32", win))
-    )
+    basic = [win / "System32", win, win / "System32/WindowsPowerShell/v1.0"]
+    bare = dict(env)
+    bare["ProgramFiles(x86)"] = shadow
+    bare["PATH"] = os.pathsep.join(map(str, basic))
+    if browser:
+        bare["IFSCAPE_BROWSER"] = browser
     for name in ("VCINSTALLDIR", "VCTOOLSINSTALLDIR", "VSINSTALLDIR", "INCLUDE", "LIB", "LIBPATH", "VSCMD_VER"):
-        web.pop(name, None)
-    status = cli("hub", "doctor", "--require", "studio", shell=web)
-    require(not status["targets"]["windows"]["ready"], "The isolated environment still detects native tools")
+        bare.pop(name, None)
+    original = dict(env)
+    if native:
+        env.clear()
+        env.update(bare)
+    registration = cli("hub", "settings")
+    require(registration["luaPlayers"] == players, "Player selection changed")
+    require(Path(registration["library"]) == library and not library.exists(), "Wrong portable library")
+    if compact:
+        require(not (kit / "Engine/.local/tools/emsdk-4.0.16").exists(), "Unexpected compiler SDK")
+    if native:
+        status = cli("hub", "doctor", "--require", "windows")
+        require(not status["targets"]["windows-cpp"]["ready"], "MSVC still available")
+        require(not status["targets"]["web-cpp"]["ready"], "Web compiler tools still available")
+        if compact and not bundled_web:
+            require(not status["targets"]["web-test"]["ready"], "Unexpected Web automation dependencies")
+    web = dict(bare)
+    if not compact and not bundled_web:
+        tools = cli("hub", "settings", shell=original)["tools"]
+        require(tools.get("webMode") == "standalone" and Path(tools["web"]).is_relative_to(kit), "Expected bundled SDK")
+        web["PATH"] = os.pathsep.join(map(str, [Path(tools["cmake"]).parent, Path(tools["ninja"]).parent, *basic]))
+    if not compact or bundled_web:
+        status = cli("hub", "doctor", "--require", "studio-web", shell=web)
+        require(not status["targets"]["windows-cpp"]["ready"], "The isolated environment still detects native tools")
     require(
-        cli("hub", "doctor", "--require", "windows", shell=web, fail=True)["error"]["code"] == "missing_tools",
-        "Native diagnostic should fail with a useful error",
+        cli("hub", "doctor", "--require", "windows-cpp", shell=web, fail=True)["error"]["code"] == "missing_tools",
+        "Native compiler diagnostic should fail with a useful error",
     )
     game = cli("hub", "create", "云下 小飞鱼", "--template", "minnow")
     folder = Path(game["path"])
@@ -139,30 +238,83 @@ def exercise(kit, work, desktop):
             work,
         ],
         cwd=cwd,
-        env=dict(env, IFSCAPE_TEST_GAME=game["id"]),
+        env=dict(env, IFSCAPE_TEST_GAME=game["id"], IFSCAPE_TEST_NATIVE="1" if native else "0"),
         capture_output=True,
         timeout=1900,
         encoding="utf-8",
         errors="replace",
     )
     require(result.returncode == 0 and "DONE" in result.stdout, (result.stdout + result.stderr)[-2400:])
+    require(not native or "NATIVE OK" in result.stdout, "Native play action not exercised")
     files = [Path(line[4:]) for line in result.stdout.splitlines() if line.startswith("ZIP ")]
     require(len(set(files)) == 2 and all(p.is_relative_to(work) for p in files), "Lost an export")
     packages = [check_zip(path, "windows", "release") for path in files]
     require(packages[0]["identity"] == packages[1]["identity"], "Same game exported with different inputs")
-    opened = cli("studio", "open", folder, "--no-open", "--serve-seconds", 2, "-j", 3, shell=web)
-    require(not opened["opened"] and Path(opened["path"]) == folder, "Studio opened the wrong copy")
-    target = ("hub", "export", folder, "--dev", "-p", "web", "--dest", work / "web")
-    expected = cli(*target, "--preview", shell=web)["expected"]
-    delivery = cli(*target, "--expect", expected, "-j", 3, shell=web)
-    packages.append(check_zip(Path(delivery["archive"]), "web", "dev"))
+    require(packages[0]["sha256"] == packages[1]["sha256"], "Repeat export produced a different archive")
+    from tests.e2e.desktop_hub import launch_window
+
+    release = work / "玩家 副本"
+    release.mkdir()
+    with zipfile.ZipFile(files[0]) as archive:
+        require(
+            all((release / name).resolve().is_relative_to(release) for name in archive.namelist()), "Unsafe release"
+        )
+        archive.extractall(release)
+    player = dict(bare)
+    player.pop("IFSCAPE_HOME", None)
+    launch = launch_window(release / (game["id"] + ".exe"), game["title"], env=player, cwd=cwd)
+    tests = {}
+
+    def test_game(project, target):
+        built = cli("build", project, "-p", target, "-j", 3)
+        detail = built["work"]
+        require(detail["luaPlayer"]["profile"] == "test" and detail["targets"]["compiled"] == 0, "Compiled code")
+        replay = cli("test", project, "--no-build", "-p", target, "--render")
+        require(replay["passed"] and replay["failed"] == 0, "Failed replay")
+        tests[f"{project.name}/{target}"] = replay["passed"]
+
+    def export(target, dev, shell):
+        command = ["hub", "export", folder, "-p", target, "--dest", work / target]
+        if dev:
+            command.append("--dev")
+        expected = cli(*command, "--preview", shell=shell)["expected"]
+        delivery = cli(*command, "--expect", expected, "-j", 3, shell=shell)
+        packages.append(check_zip(Path(delivery["archive"]), target, "dev" if dev else "release"))
+
+    previews = {}
+    if native:
+        test_game(folder, "windows")
+        export("windows", True, env)
+        cpp = cli("hub", "create", "编译工具 检查", "--template", "3d")
+        error = cli("build", cpp["path"], "-p", "windows", fail=True)["error"]
+        require(error["code"] == "missing_build_tools" and "windows-cpp" in error["remedy"], "No C++ remedy")
+        for template in ("platformer", "thirdperson"):
+            copy = cli("hub", "create", "原生 试玩 " + template, "--template", template)
+            project = Path(copy["path"])
+            test_game(project, "windows")
+            if bundled_web:
+                test_game(project, "web")
+        previews = studio_targets(kit, work, env, web=bundled_web, compact=compact)
+    if not compact or bundled_web:
+        opened = cli("studio", "open", folder, "--target", "web", "--no-open", "--serve-seconds", 2, "-j", 3, shell=web)
+        require(not opened["opened"] and Path(opened["path"]) == folder, "Studio opened the wrong copy")
+        export("web", True, web)
+        if bundled_web:
+            test_game(folder, "web")
+            export("web", False, web)
+    require(len({item["identity"] for item in packages}) == 1, "Mismatched game identities")
     verified = cli("hub", "verify")
     return {
         "revision": verified["revision"],
         "checked": verified["checked"],
         "packages": packages,
         "asset": sha256(generated),
-        "webWithoutVisualStudioDiscovery": True,
+        "webWithoutVisualStudioDiscovery": not compact or bundled_web,
+        "withoutCompilers": players,
+        "nativeWindow": native,
+        "releaseLaunch": launch,
+        "studio": previews,
+        "replays": tests,
     }
 
 

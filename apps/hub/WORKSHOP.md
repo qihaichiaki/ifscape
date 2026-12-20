@@ -2,8 +2,9 @@
 
 1. 把整个工作包解压到可写位置，保留同层的 **Ifscape.exe**、**Ifscape.Cli.exe**、**Engine** 和 **Runtime**。尽量选短路径，避免 Windows 旧工具的路径长度限制。
 2. 双击 **Ifscape.exe**，点「开发环境」查看每项工具的状态，再点「校验安装」。校验按本地清单检查文件，只报告问题，不替换文件。
-3. 点「新建工程 → 示例工程 → 咕噜 · 小飞鱼」，填一个新名字，点「创建并打开工作台」。首次编译可能需要几分钟。浏览器打开 Studio 后按 **F5**，点游戏画面，按住空格或鼠标左键让小鱼鼓腮，松开吹出泡泡，划过泡泡奏出声音。按 **F8** 暂停标记，按 **Shift + F5** 停止。
-4. 下一次从「工程库」继续。按 **Ctrl + O** 也可以打开其他可信工程的 `game.json`。打开工程会运行其中的构建代码和脚本。
+3. 想先看看成品，选「内置游戏 → 咕噜 · A Flying Minnow」，点「Windows 原生试玩」。按住空格或鼠标左键让小鱼鼓腮，松开吹出泡泡，划过泡泡奏出声音。按 **F8** 暂停标记。本局游戏存档仅保留到退出。
+4. 选择「新建工程 → 示例工程 → 云桥信使」，填一个新名字，确认父目录，点「创建并打开工作台」。新建的独立副本会出现在「我的工程」。按 **Ctrl + O** 也可以打开其他可信工程的 `game.json`。打开工程会运行其中的构建代码和脚本。
+5. 「Windows 工作台」用浏览器显示 Studio 界面，使用原生 Windows 播放器运行游戏。按 **F5** 运行，**F8** 暂停并标记画面，**Shift + F5** 停止。若要在同一工程中检查 Web 版本，从「文件 → 关闭工作台」返回工程库，改选「Web 工作台」。原生精简包只显示 Windows 入口。
 
 默认工程库为工作包旁的 `Projects`。例如 `创作\Ifscape\Ifscape.exe` 创建的工程会保存在 `创作\Projects`。可以在「开发环境」另选新建工程的父目录。已创建的工程位置保持不变。
 
@@ -12,12 +13,15 @@
 | 要做的事 | 需要准备 |
 | --- | --- |
 | 启动 Hub 和 CLI | Windows x64、.NET Framework 4.x。已附带 Python 和 Python 依赖 |
-| 编译 Web 游戏 | CMake 3.22+ 和 Ninja，均可使用 Visual Studio 中的 CMake 工具。Web 编译器为 Emscripten 4.0.16 |
-| 运行 Studio 和 Web 回放 | 同上，另需支持 WebGL 2 的 Edge 或 Chrome |
-| 编译 Windows 游戏 | Visual Studio Installer 的「使用 C++ 的桌面开发」，勾选 MSVC x64、Windows SDK 和 CMake 工具 |
+| 使用随包 Lua 播放器 | 支持相应平台的图形驱动。Windows 游戏可在命令行直接运行，Web 预览需要支持 WebGL 2 的 Edge 或 Chrome |
+| Studio 工作台 | 系统浏览器及对应平台的播放器或编译环境 |
+| 编译 Windows C++ 游戏 | Visual Studio Installer 的「使用 C++ 的桌面开发」，勾选 MSVC x64、Windows SDK 和 CMake 工具 |
+| 编译 Web C++ 游戏 | 带 Web SDK 的工作包、CMake 3.22+ 和 Ninja。可使用 Visual Studio 中的 CMake 工具 |
 | 从 Blender 源文件导出 | 自备 Blender，参考 [Blender 导入说明](Engine/docs/blender.md)。运行随包示例无需 Blender |
 
-只做 Web 开发时，也可以把已安装的 CMake 与 Ninja 可执行文件目录加入当前 PowerShell 的 `PATH`，从该窗口启动若境中心。浏览器不在常见位置时，可在同一窗口将 `$env:IFSCAPE_BROWSER` 设为其完整路径。检查通过说明已找到依赖，实际编译和回放还会用到本机图形驱动。
+纯 Lua 工程在 `game.json` 指定 `script` 入口，例如 `assets/scripts/main.lua`，且 `src` 下没有 `.cpp`。已随包提供对应平台播放器时，试玩、测试和导出直接复用它。脚本与素材更新时会重新核对并打包内容。加入 C++、运行引擎自身的 `build --tests` 或未附该平台播放器时，需要本机编译工具。运行游戏回放请用 `test`。
+
+浏览器不在常见位置时，可在当前 PowerShell 将 `$env:IFSCAPE_BROWSER` 设为其完整路径。需要外置 CMake 与 Ninja 时，可把可执行文件目录加入当前窗口的 `PATH`，从该窗口启动若境中心。检查通过说明已找到依赖，实际运行还会用到本机图形驱动。
 
 ## 选择起点
 
@@ -40,28 +44,32 @@
 
 ## 从 PowerShell 或 Agent 创作
 
-在含有 `Ifscape.Cli.exe` 的文件夹打开 PowerShell。每条命令都能独立运行。用 `--json` 取得结构化结果，用 `--help` 查看子命令选项。`hub doctor --require` 会针对所选流程返回退出码，可检查 `studio`、`web`、`web-test`、`windows` 或 `art`。
+在含有 `Ifscape.Cli.exe` 的文件夹打开 PowerShell。用 `--json` 取得结构化结果，用 `--help` 查看选项。先核对当前工作包的 `luaPlayers` 平台清单，再建立一个工程。以下命令以 Windows 为目标。
 
 ```powershell
 $cli = ".\Ifscape.Cli.exe"
 & $cli hub verify --json
-& $cli hub doctor --require studio --json
+& $cli hub doctor --require windows --json
 $created = & $cli hub create "我的飞鱼" --template minnow --json | ConvertFrom-Json
 if (-not $created.ok) { throw $created.error.message }
 $game = $created.path
 & $cli validate $game --json
-& $cli studio open $game -j 3
+& $cli build $game -p windows -j 3 --json
+& $cli test $game -p windows --render -j 3 --json
+& $cli run $game -p windows --dev
+& $cli studio open $game --target windows -j 3
+& $cli hub export $game -p windows -j 3 --dest .\dist --json
 ```
 
-关闭 Studio 后可以继续。重开 PowerShell 时先重新设置 `$cli`，把 `$game` 设为已有工程的完整路径。`hub library --json` 列出工程和内置示例，`hub remember $game --json` 把已有工程加入最近列表。
+`hub library --json` 列出工程和示例，`hub remember $game --json` 将已有工程加入最近列表。重开 PowerShell 时先重新设置 `$cli`，把 `$game` 设为已有工程的完整路径。`hub doctor --require` 可分别检查 `windows`、`web`、`studio`、`web-test`、`windows-cpp`、`web-cpp` 或 `art`。纯 Lua 试玩无需通过 C++ 编译检查。
+
+需要 Web 版本且当前工作包提供对应工具时，可继续。
 
 ```powershell
-& $cli build $game -p web -j 3 --json
+& $cli hub doctor --require web-test --json
+& $cli studio open $game --target web -j 3
 & $cli test $game -p web --render -j 3 --json
 & $cli hub export $game -p web -j 3 --dest .\dist --json
-& $cli hub doctor --require windows --json
-& $cli test $game -p windows --render -j 3 --json
-& $cli hub export $game -p windows -j 3 --dest .\dist --json
 ```
 
 Studio 预览、回放和正式包各自使用独立构建，首次启动时允许编译。`hub export` 加 `--dev` 生成共创体验版，`--preview` 只读取来源和设置。自动化流程可把预览结果的 `expected` 字段传给 `--expect` 再执行，确认仍是同一工程和存档 ID。导出结果中的 `archive` 指向 ZIP，`sha256` 可用 `Get-FileHash` 核对。解压 Windows 游戏后运行其中的 EXE，保留同层 `data`。Web 游戏应通过静态 HTTP 服务打开。在本机试运行导出的 Web 包可用以下命令，目录替换为导出结果中的 `directory`。
