@@ -29,7 +29,8 @@ class Temporal {
     };
     Device& d_;
     std::shared_ptr<Surfaces> buffers_;
-    Pipeline filter_, solid_, traced_;
+    Pipeline filter_;
+    int coverage_{1};
     Snapshot snapshots_[2];
     std::vector<MotionData> motion_;
     uint slot_{}, age_{}, tracked_{}, moving_{}, skins_{}, shapes_{};
@@ -43,9 +44,8 @@ class Temporal {
 
   public:
     explicit Temporal(Device& d) : d_(d) {}
-    bool begin(const Context&, Scene&, Viewport, int w, int h, bool continuous, bool traced);
-    ID3D12PipelineState* attach(CpuView hdr, CpuView z, bool traced);
-    CpuView velocityTarget() const { return active_ ? buffers_->velocity.rtv.cpu(0) : CpuView{}; }
+    bool begin(const Context&, Scene&, Viewport, int w, int h, bool continuous);
+    CpuView writeVelocity() const { return active_ ? buffers_->velocity.write(d_) : CpuView{}; }
     void resolve(ID3D12Resource* color, uint hdr);
     Json stats() const;
     size_t bytes() const;

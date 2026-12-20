@@ -1,45 +1,11 @@
 #include "stage.hpp"
-#include "pipeline.hpp"
-#include "MeshVS.dxil.hpp"
-#include "MeshPS.dxil.hpp"
-#include "RayMeshPS.dxil.hpp"
-#include "DepthPS.dxil.hpp"
-#include "MotionVS.dxil.hpp"
-#include "ScreenVS.dxil.hpp"
-#include "SkyPS.dxil.hpp"
 #include <algorithm>
 #include <stdexcept>
 
 namespace ifscape::render::dx12 {
-Stage::Targets::Targets(Device& d, int w, int h) : width(w), height(h), hdr(d), z(d) {
-    color = d.texture(hdrFormat, w, h, shaderRead, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
-    D3D12_CLEAR_VALUE clear{};
-    clear.Format = depthFormat;
-    clear.DepthStencil = {0, 0};
-    depth = d.texture(DXGI_FORMAT_R32_TYPELESS, w, h, D3D12_RESOURCE_STATE_DEPTH_WRITE,
-                      D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, 1, &clear);
-    rtv.init(d.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1);
-    dsv.init(d.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1);
-    d.gpu->CreateRenderTargetView(color.Get(), nullptr, rtv.cpu(0));
-    d.gpu->CreateShaderResourceView(color.Get(), nullptr, hdr.cpu());
-    D3D12_DEPTH_STENCIL_VIEW_DESC out{};
-    out.Format = depthFormat;
-    out.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
-    d.gpu->CreateDepthStencilView(depth.Get(), &out, dsv.cpu(0));
-    D3D12_SHADER_RESOURCE_VIEW_DESC in{};
-    in.Format = DXGI_FORMAT_R32_FLOAT;
-    in.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
-    in.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
-    in.Texture2D.MipLevels = 1;
-    d.gpu->CreateShaderResourceView(depth.Get(), &in, z.cpu());
-}
 Stage::Stage(Device& d, Assets& a, Images& images)
-    : d_(d), indirect_(d), temporal_(d), grid_(d), post_(d), ambient_(d), reflections_(d), effects_(d, images),
-      clouds_(d), scene(d, a, images) {
-    const auto vertex = shader(dxil_MeshVS), pixel = shader(dxil_MeshPS), screen = shader(dxil_ScreenVS);
-    solid_ = Pass{vertex, pixel, hdrFormat, Blend::Opaque, Depth::ReverseWrite}.build(d);
-    transparent_ = Pass{vertex, pixel, hdrFormat, Blend::Alpha, Depth::ReverseRead}.build(d);
-    sky_ = Pass{screen, shader(dxil_SkyPS), hdrFormat, Blend::Opaque, Depth::Equal}.build(d);
+    : d_(d), indirect_(d), temporal_(d), coverage_(d), grid_(d), post_(d), ambient_(d), reflections_(d),
+      effects_(d, images), clouds_(d), scene(d, a, images) {
 }
 int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView target, bool continuous) {
     if (!buffers_ || buffers_->width != w || buffers_->height != h) {
@@ -65,19 +31,12 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
         if (!d_.rays)
             throw std::runtime_error(
                 "D3D12 shadows, ambient visibility, reflections and water over geometry require DXR Tier 1.1");
-        if (!rays_) {
-            const auto vertex = shader(dxil_MeshVS), pixel = shader(dxil_RayMeshPS);
-            const auto prepass = shader(dxil_DepthPS);
-            depthOnly_ = Pass{vertex, prepass, DXGI_FORMAT_UNKNOWN, Blend::Opaque, Depth::ReverseWrite}.build(d_);
-            motionDepth_ =
-                Pass{shader(dxil_MotionVS), prepass, DXGI_FORMAT_UNKNOWN, Blend::Opaque, Depth::ReverseWrite}.build(d_);
-            shadowSolid_ = Pass{vertex, pixel, hdrFormat, Blend::Opaque, Depth::Equal}.build(d_);
-            shadowAlpha_ = Pass{vertex, pixel, hdrFormat, Blend::Alpha, Depth::ReverseRead}.build(d_);
+        if (!rays_)
             rays_ = std::make_unique<RayScene>(d_);
-        }
         tracing_ = rays_->plan(scene);
     }
-    const bool temporal = temporal_.begin(c, scene, viewport, w, h, continuous, tracing_);
+    const bool temporal = temporal_.begin(c, scene, viewport, w, h, continuous);
+    auto& raster = coverage_.plan(b, env.samples, temporal);
     ambient_.plan(scene.state, tracing_ && contact, w, h, b.z.id());
     grid_.plan(scene.state);
     clouds_.plan(scene.state, c, viewport);
@@ -98,10 +57,9 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     }
     const auto hdr = b.rtv.cpu(0);
     const int weather = clouds_.render(frame, viewport);
-    const auto z = depth();
+    const auto z = b.depthTarget();
     d_.barrier(b.color.Get(), shaderRead, D3D12_RESOURCE_STATE_RENDER_TARGET);
     cmd->ClearDepthStencilView(z, D3D12_CLEAR_FLAG_DEPTH, 0, 0, 0, nullptr);
-    cmd->OMSetRenderTargets(1, &hdr, false, &z);
     cmd->SetGraphicsRootConstantBufferView(0, frame);
     cmd->SetGraphicsRootShaderResourceView(2, draws);
     cmd->SetGraphicsRootShaderResourceView(3, bones);
@@ -110,15 +68,21 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     cmd->SetGraphicsRootShaderResourceView(6, lights);
     cmd->SetGraphicsRootShaderResourceView(7, probes);
     passes_ = 0;
-    if (tracing_) {
-        if (ambient_.active())
-            ambient_.bind(z, temporal);
+    const auto prepass = [&](CpuView depth, uint n, bool normals) {
+        if (normals)
+            ambient_.bind(depth, temporal);
         else {
-            cmd->OMSetRenderTargets(0, nullptr, false, &z);
-            cmd->SetPipelineState(temporal ? motionDepth_.Get() : depthOnly_.Get());
+            cmd->OMSetRenderTargets(0, nullptr, false, &depth);
+            cmd->SetPipelineState(coverage_.depth(n, temporal));
         }
         indirect_.execute(0, scene.opaque);
         ++passes_;
+    };
+    const bool multi = raster.samples > 1;
+    // Evaluate contact shadows and reflection guides once at the centre
+    // of the pixel. Visibility for the colour pass uses the full pattern.
+    if (tracing_ && (!multi || ambient_.active() || reflections_.active())) {
+        prepass(z, 1, ambient_.active());
         d_.mark("depthPrepass");
         if (ambient_.active())
             ambient_.shade(b.depth.Get());
@@ -128,33 +92,53 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
             ++passes_;
             reflections_.finish();
         }
-        if (!temporal)
-            cmd->OMSetRenderTargets(1, &hdr, false, &z);
     }
-    auto* opaque = temporal ? temporal_.attach(hdr, z, tracing_) : (tracing_ ? shadowSolid_.Get() : solid_.Get());
+    const auto surface = raster.rtv.cpu(0);
+    const auto depth = raster.depthTarget();
+    if (multi) {
+        d_.barrier(raster.color.Get(), shaderRead, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        cmd->ClearDepthStencilView(depth, D3D12_CLEAR_FLAG_DEPTH, 0, 0, 0, nullptr);
+        if (tracing_) {
+            prepass(depth, raster.samples, false);
+            d_.mark("sampleDepth");
+        }
+    }
+    const auto velocity = raster.velocity ? raster.velocity->write(d_) : temporal_.writeVelocity();
+    const CpuView targets[]{surface, velocity};
+    if (temporal) {
+        constexpr float clear[4]{};
+        cmd->ClearRenderTargetView(velocity, clear, 0, nullptr);
+    }
+    cmd->OMSetRenderTargets(temporal ? 2 : 1, targets, false, &depth);
     if (scene.opaque) {
-        cmd->SetPipelineState(opaque);
+        cmd->SetPipelineState(coverage_.opaque(raster.samples, temporal, tracing_));
         indirect_.execute(0, scene.opaque);
         ++passes_;
     }
     d_.mark("opaque");
-    const auto water = water_.draw(d_, c, scene.state, tracing_, viewport, hdr, temporal_.velocityTarget(), z);
+    const auto water = water_.draw(d_, c, scene.state, tracing_, viewport, surface, velocity, depth, raster.samples);
     if (temporal)
-        cmd->OMSetRenderTargets(1, &hdr, false, &z);
-    cmd->SetPipelineState(sky_.Get());
+        cmd->OMSetRenderTargets(1, &surface, false, &depth);
+    cmd->SetPipelineState(coverage_.sky(raster.samples));
     cmd->DrawInstanced(3, 1, 0, 0);
     d_.mark("sky");
     if (temporal) {
+        if (multi)
+            coverage_.resolve(b, temporal_.writeVelocity());
         temporal_.resolve(b.color.Get(), b.hdr.id());
         cmd->OMSetRenderTargets(1, &hdr, false, &z);
         d_.mark("temporal");
     }
     if (scene.opaque < scene.draws.size()) {
-        cmd->SetPipelineState(tracing_ ? shadowAlpha_.Get() : transparent_.Get());
+        coverage_.alpha(tracing_);
         indirect_.execute(scene.opaque, uint(scene.draws.size()) - scene.opaque);
         ++passes_;
+        if (multi && temporal)
+            coverage_.composite(b);
     }
     d_.mark("transparent");
+    if (multi && !temporal)
+        coverage_.resolve(b, {});
     CpuView focus{};
     const bool hasGlass = scene.opaque < scene.draws.size();
     if (post_.lens.begin(viewport, w, h, c.world.camera3d, hasGlass || effects_.active())) {
@@ -176,13 +160,15 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     const auto post = post_.render(c, viewport, b.hdr.id(), b.z.id(), target, scene.state, tracing_);
     if (readDepth)
         d_.barrier(b.depth.Get(), shaderRead, D3D12_RESOURCE_STATE_DEPTH_WRITE);
-    return passes_ + 1 + weather + water + int(temporal) + post + effects + (ambient_.active() ? 3 : 0) +
-           int(reflections_.active() && tracing_);
+    return passes_ + 1 + int(multi) + int(hasGlass && multi && temporal) + weather + water + int(temporal) + post +
+           effects + (ambient_.active() ? 3 : 0) + int(reflections_.active() && tracing_);
 }
 Json Stage::stats() const {
     auto result = scene.stats();
     indirect_.stats(result);
     result["indirectPasses"] = passes_;
+    result["samples"] = coverage_.samples();
+    result["sampleBytes"] = coverage_.bytes();
     result["temporal"] = temporal_.stats();
     result["post"] = post_.stats();
     result["effects"] = effects_.stats();
@@ -195,8 +181,8 @@ Json Stage::stats() const {
     if (tracing_)
         result["dxr"] = rays_->stats();
     if (buffers_)
-        result["targetBytes"] = size_t(buffers_->width) * buffers_->height * 12 + temporal_.bytes() + post_.bytes() +
-                                ambient_.bytes() + reflections_.bytes();
+        result["targetBytes"] = buffers_->bytes() + coverage_.bytes() + clouds_.bytes() + water_.bytes() +
+                                temporal_.bytes() + post_.bytes() + ambient_.bytes() + reflections_.bytes();
     return result;
 }
 } // namespace ifscape::render::dx12

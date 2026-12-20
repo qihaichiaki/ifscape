@@ -37,13 +37,16 @@ Pipeline Pass::build(Device& d) const {
     raster.CullMode = cull;
     raster.FrontCounterClockwise = true;
     raster.DepthClipEnable = true;
+    raster.MultisampleEnable = samples > 1;
     auto& ds = p.DepthStencilState;
     ds.DepthEnable = depth != Depth::Off;
-    ds.DepthWriteMask = depth == Depth::Write || depth == Depth::ReverseWrite ? D3D12_DEPTH_WRITE_MASK_ALL
-                                                                              : D3D12_DEPTH_WRITE_MASK_ZERO;
-    ds.DepthFunc = depth == Depth::ReverseRead || depth == Depth::ReverseWrite ? D3D12_COMPARISON_FUNC_GREATER_EQUAL
-                   : depth == Depth::Equal                                     ? D3D12_COMPARISON_FUNC_EQUAL
-                                                                               : D3D12_COMPARISON_FUNC_LESS_EQUAL;
+    ds.DepthWriteMask = depth == Depth::Write || depth == Depth::ReverseWrite || depth == Depth::Overwrite
+                            ? D3D12_DEPTH_WRITE_MASK_ALL
+                            : D3D12_DEPTH_WRITE_MASK_ZERO;
+    ds.DepthFunc = depth == Depth::Overwrite                                     ? D3D12_COMPARISON_FUNC_ALWAYS
+                   : depth == Depth::ReverseRead || depth == Depth::ReverseWrite ? D3D12_COMPARISON_FUNC_GREATER_EQUAL
+                   : depth == Depth::Equal                                       ? D3D12_COMPARISON_FUNC_EQUAL
+                                                                                 : D3D12_COMPARISON_FUNC_LESS_EQUAL;
     ds.FrontFace.StencilFailOp = ds.FrontFace.StencilDepthFailOp = ds.FrontFace.StencilPassOp = D3D12_STENCIL_OP_KEEP;
     ds.FrontFace.StencilFunc = D3D12_COMPARISON_FUNC_ALWAYS;
     ds.BackFace = ds.FrontFace;
@@ -52,7 +55,7 @@ Pipeline Pass::build(Device& d) const {
     p.RTVFormats[0] = format;
     p.RTVFormats[1] = second;
     p.DSVFormat = depth == Depth::Off ? DXGI_FORMAT_UNKNOWN : depthFormat;
-    p.SampleDesc.Count = 1;
+    p.SampleDesc.Count = samples;
     Pipeline result;
     const auto hr = d.gpu->CreateGraphicsPipelineState(&p, IID_PPV_ARGS(&result));
     d.validate();
