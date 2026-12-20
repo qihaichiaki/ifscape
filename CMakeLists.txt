@@ -1,6 +1,12 @@
 cmake_minimum_required(VERSION 3.22)
 cmake_policy(SET CMP0091 NEW)
-project(Ifscape VERSION 0.5.0 LANGUAGES C CXX)
+set(ifscape_languages C CXX)
+if(IFSCAPE_ENGINE_CACHE AND CMAKE_HOST_WIN32 AND NOT CMAKE_TOOLCHAIN_FILE)
+  # The shared engine has built its C dependencies. Player.cmake enables
+  # the C compiler on demand for games that also contain C modules.
+  set(ifscape_languages CXX)
+endif()
+project(Ifscape VERSION 0.5.0 LANGUAGES ${ifscape_languages})
 # The version in recordings is part of the feedback contract on both platforms.
 set(api_header "${CMAKE_SOURCE_DIR}/engine/include/ifscape/ifscape.hpp")
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${api_header}")
@@ -93,8 +99,15 @@ endif()
 
 if(IFSCAPE_ENGINE_CACHE)
   if(NOT EMSCRIPTEN)
-    # glfw's static link interface references this imported target.
-    find_package(Threads REQUIRED)
+    # GLFW uses Win32 threads on MSVC. Its exported static link interface
+    # still names Threads::Threads, with no POSIX flags or extra library.
+    if(MSVC AND WIN32 AND NOT CMAKE_TOOLCHAIN_FILE)
+      if(NOT TARGET Threads::Threads)
+        add_library(Threads::Threads INTERFACE IMPORTED)
+      endif()
+    else()
+      find_package(Threads REQUIRED)
+    endif()
   endif()
   include("${IFSCAPE_ENGINE_CACHE}/IfscapeTargets.cmake")
   include(engine/Player.cmake)
