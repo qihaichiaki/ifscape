@@ -441,6 +441,16 @@ python ifscape.py studio op --session ID --base REV --op resources.reload --args
 
 `replay` 默认关闭。成功后核对 `stamp`、`resourceEpoch`、`runtimeContent` 和 `result.ticks`。仅更换资源时，文档 `content` 可以保持不变。收到 `stale_resources` 请重新扫描，收到 `resource_preview_failed` 请检查脚本和播放器诊断。
 
+重播会用新脚本从开局重新执行原输入。即使步数相同，改过的逻辑也可能改变分数或角色位置。在 Windows 工作台里，若想替换材质、贴图或界面脚本并确认进度不变，可在 `refresh.json` 中指定要保留的玩法字段。
+
+```json
+{"target":"磁盘版本","replay":true,"preserve":["/state","/entities/actor/position"]}
+```
+
+将 `actor` 换成实际实体 ID。`preserve` 接受 1 至 32 个不重复的 JSON Pointer，每个最多 1024 字节，路径从 `studio state --full` 返回的 `runtime` 内部开始。工作台在切换前向原玩家和候选玩家分别取样，核对总步数、场景、当前帧和所选字段。对象与数组会逐项比较。路径缺失或值不同会返回 `state_mismatch`，保留原玩家和原画面。读取 `error.path`、`before`、`after` 和 `keptPrevious` 可定位第一处差异。过长的字符串只显示摘要。脚本与素材的磁盘文件仍由创作者管理。
+
+此选项只核对选定的现场数据，不迁移 Lua 局部变量或磁盘存档。若有意改变玩法，可以只指定必须保持的字段，或去掉 `preserve` 重新试载。
+
 ### 布景计划与草稿
 
 用 `ifscape studio op --session ID --op catalog --json` 取得来源目录和模型本地包围盒。可提供 `query`、`offset`、`limit` 筛选和分页。结果包含可用的 `geometry`、前 32 个动作和材质名称。未登记的外部预制件按文件名或预制件名搜索，单独用 `catalog.preview` 读取内容。

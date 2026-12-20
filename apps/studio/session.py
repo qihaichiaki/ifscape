@@ -1187,6 +1187,10 @@ class Session:
             task, flag, reply = self.requests[serial]
         try:
             require(flag.wait(1200 if task["op"] == "compare.open" else 90), "等待画面处理超时。请检查页面。", "viewport_timeout")
+            if task["op"] == "resources.reload" and self.pending_resources:
+                # Only forward the server's bounded difference. The browser
+                # acknowledges commands with a display string, not state.
+                self.pending_resources.raise_mismatch()
             require(reply.get("ok"), reply.get("message", "执行失败。"), reply.get("code") or "viewport_error")
             if task["op"] in SAMPLES:
                 require(self.revision == task["revision"], "现场已变化，请重新取样。", "stale_revision")

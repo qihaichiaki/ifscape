@@ -4,6 +4,7 @@ import shutil
 import unittest
 from unittest.mock import Mock, patch
 
+from apps.studio import continuity
 from apps.studio.native import NativeHost, retainable
 from apps.studio.resources import Pending, files, scan
 from apps.studio.session import Session
@@ -12,6 +13,40 @@ from apps.studio.tests.test_lighting import dark_room
 from toolchain.build.content import sha256
 from toolchain.build.build import stage
 from toolchain.projects.project import Problem, Project, write_json
+
+
+class Continuity(unittest.TestCase):
+    def test_only_opted_in_native_replays_have_selected_fields(self):
+        self.assertEqual(continuity.selection({"replay": True}, "windows"), ())
+        valid = {"replay": True, "preserve": ["/state", "/entities/actor/position"]}
+        self.assertEqual(
+            continuity.selection(valid, "windows"),
+            ("/playtest/ticks", "/scene", "/frame", "/state", "/entities/actor/position"),
+        )
+        with self.assertRaises(Problem):
+            continuity.selection(valid, "web")
+        with self.assertRaises(Problem):
+            continuity.selection({**valid, "replay": False}, "windows")
+        for invalid in (True, [], [1], ["/a", "/a"], ["/a~2"], ["/" + "灯" * 342], [f"/{i}" for i in range(33)]):
+            with self.subTest(invalid=invalid), self.assertRaises(Problem) as err:
+                continuity.selection({**valid, "preserve": invalid}, "windows")
+            self.assertEqual(err.exception.code, "invalid_preserve")
+
+    def test_first_mismatch_is_a_bounded_json_pointer(self):
+        def compare(a, b):
+            return continuity.compare(["/state"], {"state": a}, {"state": b})
+
+        self.assertIsNone(compare({"a": 1, "b": [False, None]}, {"b": [False, None], "a": 1}))
+        change = compare({"a/b~": [1, False]}, {"a/b~": [1, 0]})
+        self.assertEqual(change["path"], "/state/a~1b~0/1")
+        self.assertIs(change["before"], False)
+        self.assertIsNot(change["after"], False)
+        self.assertEqual(compare([], [55])["before"], {"missing": True})
+        self.assertEqual(compare({"health": 5}, {})["after"], {"missing": True})
+        self.assertTrue(continuity.compare(["/absent"], {}, {})["keptPrevious"])
+        problem = continuity.mismatch(compare("a" * 5000, "b" * 6000))
+        self.assertLess(len(str(problem)), 450)
+        self.assertEqual(problem.details["before"]["length"], 5000)
 
 
 class Resources(unittest.TestCase):
@@ -168,6 +203,36 @@ class Resources(unittest.TestCase):
         self.assertEqual((self.root.parent / "original/game.exe").read_bytes(), b"native")
         self.s.release_resources()
         self.assertFalse(next_pack.binary.exists())
+
+    def test_hold_both_players_before_replacing_any_content(self):
+        self.native()
+        self.script.write_bytes(b"return {} -- score")
+        pending = self.pending(replay=True, preserve=["/state"])
+        pending.build(self.s)
+        self.s.pending_resources = pending
+        active = self.s.native
+        candidate = active.candidate = NativeHost(self.s, Mock())
+        candidate.prepare(pending)
+        stamp = self.s.stamp
+        active.content = self.s.doc.content
+        for host, score in ((active, 7), (candidate, 9)):
+            host.held = True
+            host.player = Mock()
+            host.player.session.return_value = {
+                "ok": True,
+                "session": {"paused": True, "opened": False},
+                "final": {"scene": "main", "frame": 2, "playtest": {"ticks": 2}, "state": {"score": score}},
+            }
+        with self.assertRaises(Problem) as err:
+            active.accept_candidate(pending.key)
+        self.assertEqual(err.exception.code, "state_mismatch")
+        self.assertEqual(err.exception.details, {"path": "/state/score", "before": 7, "after": 9, "keptPrevious": True})
+        self.assertIs(active, self.s.native)
+        self.assertEqual(stamp, self.s.stamp)
+        self.assertIsNone(self.s.bundle)
+        for host in (active, candidate):
+            host.player.session.assert_called_once_with("hold")
+            host.player.close.assert_not_called()
 
     def test_native_snapshot_checks_generated_files_and_rejects_links(self):
         self.native()
