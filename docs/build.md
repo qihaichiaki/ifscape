@@ -108,6 +108,18 @@ python ifscape.py run $p --renderer d3d12
 
 Windows 源码构建会用 DirectX Shader Compiler（DXC）离线编译内嵌着色器。用 `python ifscape.py hub doctor --require windows-cpp --json` 检查。自动检测优先当前 MSVC 环境所选 Windows SDK 的 `bin\<版本>\x64\dxc.exe`，再找该 SDK 目录内的其他版本及 `PATH`。可将 `IFSCAPE_DXC` 设为绝对文件路径来指定工具，错误路径会明确报错。使用匹配的预编译 Lua 播放器不需要这个编译器。
 
+## Windows 游戏窗口与第三方叠加层
+
+若游戏只在显示窗口时崩溃，先核对 Windows 应用程序错误记录，检查故障模块。在确认与运行时加载的叠加层冲突后，可以在现有 `player` 内开启以下可选项。
+
+```json
+{
+  "player": { "windowsMicrosoftSignedOnly": true }
+}
+```
+
+默认关闭。开启后，Windows 交互玩家初始化图形和音频设备后，在进入游戏循环前为自身启用[微软签名模块策略](https://learn.microsoft.com/en-us/windows/win32/api/winnt/ns-winnt-process_mitigation_binary_signature_policy)。已加载的模块保持不变，随后只允许加载微软签名的模块。可能影响录屏工具、输入法、辅助软件、音效和驱动扩展，须在目标机器验证。该设置不会改变系统或其他进程，退出后失效。若系统不支持策略，启动时会明确报错。脚本回放和无画面模拟不启用此策略。
+
 ## Windows 的 BC7 纹理
 
 编码使用 [BC7 第 5 和第 6 模式](https://learn.microsoft.com/en-us/windows/win32/direct3d11/bc7-format-mode-reference)，上传路径使用 [OpenGL BPTC 纹理格式](https://wikis.khronos.org/opengl/BPTC_Texture_Compression)。

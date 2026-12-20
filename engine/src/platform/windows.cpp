@@ -5,6 +5,7 @@
 #include "rendering/dx12/host.hpp"
 #include <GLFW/glfw3.h>
 #include <windows.h>
+#include <imm.h>
 #include <shellapi.h>
 #include <commctrl.h>
 #define GLFW_EXPOSE_NATIVE_WIN32
@@ -100,7 +101,7 @@ std::string keyName(int key) {
 class Window {
     WindowControls controls_;
     RelativeMouse mouse_;
-    bool relativeMouse_{};
+    bool relativeMouse_{}, signedModules_{};
     std::unique_ptr<render::dx12::Host> direct_;
     Runtime* running_{};
 public:
@@ -128,9 +129,11 @@ public:
     }
     void open(const Json& config, bool scripted, const fs::path& photos, std::string path = {}) {
         controls_.setup(config,photos);
-        relativeMouse_ = config.value("player", Json::object()).value("relativeMouse", false);
+        const auto player = config.value("player", Json::object());
+        relativeMouse_ = player.value("relativeMouse", false);
+        signedModules_ = player.value("windowsMicrosoftSignedOnly", false);
         if (path.empty())
-            path = config.value("player", Json::object()).value("windowsRenderer", "auto");
+            path = player.value("windowsRenderer", "auto");
         if (path != "auto" && path != "gl43" && path != "d3d12")
             throw std::invalid_argument("player.windowsRenderer must be auto, gl43 or d3d12");
         initialized=glfwInit()==GLFW_TRUE;
@@ -263,6 +266,18 @@ public:
         auto* w=handle;
         running_=&runtime;
         glfwSetWindowUserPointer(w,this);
+        // Opt in only for interactive players. Initialize graphics and sound
+        // first so the host can load its device drivers before presentation.
+        if (signedModules_) {
+            PROCESS_MITIGATION_BINARY_SIGNATURE_POLICY images{};
+            images.MicrosoftSignedOnly = 1;
+            if (!SetProcessMitigationPolicy(ProcessSignaturePolicy, &images, sizeof(images)))
+                throw std::runtime_error("player.windowsMicrosoftSignedOnly is unavailable");
+        }
+        // A relative camera uses the physical letter keys. Keep IME composition
+        // out of this GLFW window without switching keyboard layouts system-wide.
+        if (relativeMouse_)
+            ImmAssociateContext(glfwGetWin32Window(w), nullptr);
         mouse_.setup(w, relativeMouse_);
         glfwSetKeyCallback(w,[](GLFWwindow* window,int key,int,int action,int){
             if (action==GLFW_REPEAT) return;
