@@ -108,6 +108,8 @@ class Grid:
         self.ids = {}
         self.cells = {}
         self.meshes = {}
+        self.ranges = {}
+        self.centers = {}
         if self.partitioned:
             cells = self.source.get("partition", {}).get("cells", [])
             look = {row["id"]: row for row in cells}
@@ -145,6 +147,8 @@ class Grid:
             mismatch(mesh.get("model") == self.assets + near and mesh.get("lodModel", "") == expected, label)
             raw = s.height[compiler.tile_region(s, x, z)]
             center = compiler.tile_center(s, x, z, float(raw.min()), float(raw.max()))
+            self.ranges[x, z] = float(raw.min()), float(raw.max())
+            self.centers[x, z] = center
             mismatch(
                 row.get("position") == center
                 and not row.get("parent")

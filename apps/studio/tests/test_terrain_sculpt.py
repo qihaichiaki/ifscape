@@ -136,6 +136,57 @@ class TerrainSculpt(TestCase):
         self.assertEqual(published["rebuilt"], 0)
         self.assertEqual(read_object(self.root / published["recipe"])["paint"], "paint.png")
 
+    def test_remote_camera_groups_and_sparse_comparison(self):
+        from apps.studio.terrain_window import Camera, Window, coarse, Block, faces
+        from toolchain.assets.terrain_mesh import cells
+        import numpy as np
+
+        self.value.update(tile=16)
+        self.value.pop("lod")
+        self.load(partition=True)
+        self.op(keep=True)
+        grid = self.s.terrain_draft.grid
+        window = Window(grid)
+        top = dict(eye=[0, 30, 0], target=[0, 0, 0], up=[0, 0, -1], ortho=True, height=90, near=0.1, far=60)
+        cam = Camera(top, 1024, 576)
+        missing, blocks = window.select(cam, {})
+        self.assertEqual(len(missing), 128)
+        self.assertEqual(len(blocks), 32)
+        box = Block(6, 2, 4, 1)
+        original = coarse(grid.editor, box, original=False)
+        grid.editor.set([HILL, SNOW])
+        window.update(grid.editor.updated)
+        self.assertNotEqual(coarse(grid.editor, box, original=False), original)
+        self.assertEqual(coarse(grid.editor, box, original=True), original)
+        close = Camera(dict(top, height=8, eye=[42, 30, 19], target=[42, 0, 19]), 1024, 576)
+        missing, blocks = window.select(close, {})
+        self.assertLess(len(missing), 10)
+        self.assertIn((13, 6), missing)
+        self.assertFalse(blocks)
+        expected = cells(16).reshape(-1, 6)
+        actual = faces(16, 16).reshape(-1, 6)
+        self.assertTrue(np.array_equal(np.sort(expected, axis=1), np.sort(actual, axis=1)))
+        self.assertEqual(faces(16, 5).max(), 17 * 6 - 1)
+
+    def test_stroke_points_project_back_to_original_pixels(self):
+        from apps.studio.terrain_window import Camera
+        import numpy as np
+
+        self.load()
+        self.op(keep=True, strokes=[HILL])
+        grid = self.s.terrain_draft.grid
+        cam = Camera(self.s.camera_value({}), 1024, 576)
+        pixels = [[x, y] for x in range(210, 829, 30) for y in (230, 270, 310, 350)]
+        path = cam.trace(grid.surface, pixels)
+        self.assertIsNotNone(path)
+        for (u, v), (x, z) in zip(pixels, path, strict=True):
+            vector = np.array(grid.surface.sample(x, z)["position"]) - cam.eye
+            step = (vector @ cam.front) * cam.extent / 288
+            self.assertAlmostEqual((vector @ cam.right) / step + 512, u + 0.5, places=4)
+            self.assertAlmostEqual(288 - (vector @ cam.up) / step, v + 0.5, places=4)
+        away = Camera({**self.s.camera_value({}), "target": [70, 80, 100]}, 1024, 576)
+        self.assertIsNone(away.trace(grid.surface, [[512, 288]]))
+
     def test_legacy_source_proof_and_write_conflicts(self):
         self.load(legacy=True)
         with self.assertRaises(Problem) as error:

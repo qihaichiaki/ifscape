@@ -217,14 +217,16 @@ class Landscape:
         if "partition" in recipe:
             fields(self.partition, "/partition", "follow loadDistance keepDistance prepareDistance prefetchMiB")
 
-    def mix(self, region):
+    def mix(self, region, *, snapshot=None):
         """Re-evaluate just the texels affected by an edit, using the compiler's rules."""
-        height = self.height[region]
-        slope = np.degrees(np.arccos(np.clip(self.normal[region][:, :, 1], 0, 1)))
+        height, normal, paint = (
+            snapshot if snapshot is not None else (self.height[region], self.normal[region], self.paint[region])
+        )
+        slope = np.degrees(np.arccos(np.clip(normal[:, :, 1], 0, 1)))
         mix = np.zeros((*height.shape, 3), np.float32)
         for i, (item, mask) in enumerate(self.rulesets, 1):
             overlay(mix, height, slope, i, item, None if mask is None else mask[region])
-        return np.rint(painted(mix, self.paint[region]) * 255).astype("u1")
+        return np.rint(painted(mix, paint) * 255).astype("u1")
 
     def load(self, value, where, *, gray=False, paint=False):
         path = input_path(self.rules, self.root, self.folder, value, where)
