@@ -36,10 +36,10 @@ export function motionError(message,code='invalid_motion'){
   const e=Error(message);e.info={code};throw e;
 }
 
-export function sample(api,target,query){
+export async function sample(api,target,query){
   const {model,id}=target;
   const source=model?{isolated:true,additions:[{id:'subject',mesh:{model}}]}:{};
-  const r=api.control({op:'observe',onlyMotion:true,...source,motion:{...query,id:model?'subject':id}});
+  const r=await api.control({op:'observe',onlyMotion:true,...source,motion:{...query,id:model?'subject':id}});
   if(!r.ok)motionError(r.errors?.join(' ')||'无法读取动作。');
   return r;
 }
@@ -88,14 +88,14 @@ export function motionSession(app,a){
   return {target:targetFor(app,a),player,nodes,skeleton,sockets,samples,advanceFrozen};
 }
 
-export function inspectMotion(app,a){
+export async function inspectMotion(app,a){
   requireKeys(a,['id','model','scene','generation','ticks','settings','tick','nodes','skeleton','sockets','range','samples','advanceFrozen']);
   const {target,player,nodes,skeleton,sockets,samples,advanceFrozen}=motionSession(app,a);
   const {settings,tick=0,range}=a;
   if(range!==undefined)requireKeys(range,['start','end']);
   if(samples&&!range)motionError('输出采样序列需要指定 range。');
   if(settings!==undefined)requireKeys(settings,Object.keys(defaults));
-  const r=sample(player.api,target,{settings,tick,info:true,skeleton,sockets,range,advanceFrozen});
+  const r=await sample(player.api,target,{settings,tick,info:true,skeleton,sockets,range,advanceFrozen});
   const {samples:rows,nodes:tree,...data}=r.motion;
   if(r.generation-player.startGeneration+1!==player.last.generation||r.frame!==player.last.frame)
     motionError('当前现场时刻已变化。','wrong_tick');

@@ -47,12 +47,17 @@ class Motion extends Trial{
   tabs=[['clips','动作试调'],['bones','骨架与挂点'],['query','取样数据']];
   guides={skeleton:false,trail:true,radius:false};
   graph='speed';
-  constructor(app,{model,request}){
+  static async prepare(app,options){
+    const target=targetFor(app,options.model?{model:options.model}:{id:app.state.selection});
+    const {motion}=await sample(app.player.api,target,{info:true});
+    return {...options,target,meta:motion};
+  }
+  constructor(app,{model,request,target,meta}){
     super(app);
-    this.target=targetFor(app,model?{model}:{id:this.id});
+    this.target=target;
     this.isolated=request;
     this.id=request?'subject':this.target.id;
-    this.meta=sample(this.player.api,this.target,{info:true}).motion;
+    this.meta=meta;
     this.tree=hierarchy(this.meta.nodes);
     this.limit=Math.min(windowLimit,Math.max(1,Math.floor(1500000/Math.max(1,this.tree.length))-1));
     this.beforeName=request?'绑定姿势':'现场动作';
@@ -213,7 +218,7 @@ class Motion extends Trial{
     this.sockets[this.active]={node:this.meta.nodes[index][1],offset:[0,0,0]};
     this.invalidate();this.fields('bones');
   }
-  pickAt(e){
+  async pickAt(e){
     if(!this.lastPose||this.stale())return;
     if(this.frame.classList.contains('compare')){
       const rect=this.frame.getBoundingClientRect();
@@ -222,9 +227,13 @@ class Motion extends Trial{
       }
     }
     this.showSkeleton();this.schedule();
-    const skeleton=this.lastPose.skeleton||sample(this.take?.run?.endpoint||this.player.api,this.target,{
-      settings:this.lastPose.pose,skeleton:true
-    }).motion.skeleton;
+    let skeleton=this.lastPose.skeleton;
+    if(!skeleton)try{
+      skeleton=(await sample(this.take?.run?.endpoint||this.player.api,this.target,{
+        settings:this.lastPose.pose,skeleton:true
+      })).motion.skeleton;
+    }catch(error){this.app.error(error);return;}
+    if(!this.desk.isConnected||this.stale())return;
     const index=this.view.nearest(e,skeleton);
     if(index===undefined){this.app.toast('请靠近一个命名节点再试。');return;}
     this.chooseBone(index);
@@ -289,10 +298,11 @@ class Motion extends Trial{
     if(!this.trace&&this.sockets.length)motion.range={start:0,end:this.end};
     return {request:{...this.baseRequest(),motion},changes:edits,hint};
   }
-  render(request,canvas){
-    const result=this.take?.run&&canvas===this.after?
-      this.take.run.draw(this.tick,request,canvas):super.render(request,canvas);
-    if(canvas!==this.after)return result;
+  async render(request,canvas){
+    const {tick}=this,take=this.take?.run;
+    const result=take&&canvas===this.after?
+      await take.draw(tick,request,canvas):await super.render(request,canvas);
+    if(canvas!==this.after||!this.desk.isConnected||tick!==this.tick||take!==this.take?.run)return result;
     const pose=this.lastPose=result.motion;
     if(pose.samples){
       this.trace={points:pose.samples,...measure(pose.samples,pose.origin,0)};

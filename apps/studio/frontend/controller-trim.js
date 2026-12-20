@@ -51,21 +51,21 @@ export class TrimRail{
     const {start,end,tick}=this.desk;
     return {start,end,tick};
   }
-  commit(start,end){
+  async commit(start,end){
     const previous=this.snapshot();
     if(previous.start===start&&previous.end===end)return;
-    if(!this.desk.trim(start,end))return;
+    if(!await this.desk.trim(start,end))return;
     this.undo.push(previous);
     if(this.undo.length>100)this.undo.shift();
     this.redo.length=0;
     this.desk.availability();
   }
-  restore(forward){
+  async restore(forward){
     if(this.drag)return;
     const [from,to]=forward?[this.redo,this.undo]:[this.undo,this.redo];
     if(!from.length)return;
     const {start,end,tick}=from.at(-1),previous=this.snapshot();
-    if(!this.desk.trim(start,end,tick))return;
+    if(!await this.desk.trim(start,end,tick))return;
     from.pop();to.push(previous);
     this.desk.availability();
   }

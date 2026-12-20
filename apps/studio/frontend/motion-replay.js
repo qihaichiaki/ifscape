@@ -63,7 +63,10 @@ class Replay{
     this.app=app;this.state=app.state;this.anchor=this.player.last;
     this.current=this.player.ticks;
     this.signal=signal;
-    const source=sample(this.player.api,this.target,{sockets:this.sockets,info:true});
+  }
+  async prepare(){
+    const source=await sample(this.player.api,this.target,{sockets:this.sockets,info:true});
+    this.check();
     if(source.frame!==this.anchor.frame||source.generation-this.player.startGeneration+1!==this.room.generation)
       motionError('当前现场时刻已变化。','wrong_tick');
     this.source=source.motion;
@@ -85,13 +88,13 @@ class Replay{
   close(){
     this.mountPlayer?.close();this.endpoint=null;
   }
-  seek(tick){
+  async seek(tick){
     if(this.cursor===tick)return;
     const {room,start}=this;
     let reply;
     if(this.cursor===undefined||tick<this.cursor){
       const {scene,seed,arrival,steps}=prefix(room.clip,tick);
-      reply=this.endpoint.control({op:'replayTo',mounted:true,deferPreview:true,
+      reply=await this.endpoint.control({op:'replayTo',mounted:true,deferPreview:true,
         script:{scene,seed,arrival,steps,trackSessions:true}});
       if(reply.ok){
         this.generation=reply.final.generation;
@@ -102,7 +105,7 @@ class Replay{
     }else{
       const steps=this.cursor<start||tick>this.end?segment(room.clip.steps,this.cursor,tick):
         tick===this.cursor+1?this.steps[this.cursor-start]:this.steps.slice(this.cursor-start,tick-start).flat();
-      reply=this.endpoint.control({steps,studioPlayback:true,deferPreview:true});
+      reply=await this.endpoint.control({steps,studioPlayback:true,deferPreview:true});
     }
     if(!reply.ok)motionError(reply.errors?.join(' ')||'输入重播失败。','replay_failed');
     const state=reply.progress||reply.final;
@@ -110,23 +113,23 @@ class Replay{
       motionError('第 '+tick+' 步的场景代次或帧号与记录不符。','state_drift');
     this.cursor=tick;
   }
-  checkAnchor(){
+  async checkAnchor(){
     // A custom range may skip the visible cursor entirely. Verify that
     // replaying this input still reproduces the pose we started from.
-    this.seek(this.current);
-    const pose=sample(this.endpoint,this.target,{sockets:this.sockets}).motion;
+    await this.seek(this.current);
+    const pose=(await sample(this.endpoint,this.target,{sockets:this.sockets})).motion;
     confirmPose(pose,this.source,this.current);
   }
   async scan(preview){
     this.rows=[];
-    if(this.current<this.start)this.checkAnchor();
+    if(this.current<this.start)await this.checkAnchor();
     let deadline=performance.now()+35;
     for(let tick=this.start;tick<=this.end;tick++){
-      this.seek(tick);
+      await this.seek(tick);
       let pose;
       try{
         const selected=tick===this.tick;
-        pose=sample(this.endpoint,this.target,{sockets:this.sockets,camera:preview,skeleton:selected&&this.skeleton}).motion;
+        pose=(await sample(this.endpoint,this.target,{sockets:this.sockets,camera:preview,skeleton:selected&&this.skeleton})).motion;
       }catch(e){motionError('第 '+tick+' 步无法读取挂点。'+errorLabel(e),'missing_actor');}
       confirmPose(pose,tick===this.current?this.source:{instance:this.source.instance,model:this.source.model},tick);
       this.rows.push(pose);
@@ -135,7 +138,7 @@ class Replay{
         this.check();deadline=performance.now()+35;
       }
     }
-    if(this.current>this.end)this.checkAnchor();
+    if(this.current>this.end)await this.checkAnchor();
     const points=this.rows.map(x=>x.points),origins=this.rows.map(x=>x.origin);
     this.trace={points,origins,...measure(points,origins,this.start)};
   }
@@ -159,11 +162,11 @@ class Replay{
     if(samples)Object.assign(out,{samples:trace.points,origins:trace.origins,worldTimes:rows.map(r=>r.worldTime)});
     return out;
   }
-  draw(index,request,canvas){
+  async draw(index,request,canvas){
     this.check();
     const tick=this.start+index;
-    this.seek(tick);
-    const result=this.endpoint.control(request);
+    await this.seek(tick);
+    const result=await this.endpoint.control(request);
     if(!result.ok)motionError(result.errors?.join(' ')||'无法重绘这一帧。','replay_failed');
     confirmPose(result.motion,this.rows[index],tick);
     canvas.getContext('2d',{alpha:false}).drawImage(this.canvas,0,0);
@@ -187,6 +190,7 @@ export async function replayMotion(app,args,signal){
   const replay=new Replay(app,args,signal);
   app.motionBusy=true;
   try{
+    await replay.prepare();
     await replay.mount();
     await replay.scan(!!signal);
     return signal?replay:replay.report();

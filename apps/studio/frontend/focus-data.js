@@ -16,14 +16,14 @@ export function focusDepth(camera,world){
   return d;
 }
 
-export function locate(player,id,node){
+export async function locate(player,id,node){
   if(typeof id!=='string'||!Object.hasOwn(player.last.entities,id))
     invalid('当前画面里找不到该对象。','missing_subject');
   const entity=player.last.entities[id];
   if(!node)return entity.worldPosition;
   if(!entity.mesh?.model||entity.mesh.model.startsWith('@'))
     invalid('请先选择带有命名节点的 glTF 模型。','missing_rig');
-  const result=motion(player.api,{id},{sockets:[{node}]});
+  const result=await motion(player.api,{id},{sockets:[{node}]});
   checkSample(player,result);
   return result.motion.points[0];
 }
@@ -33,13 +33,13 @@ export function surface(pick){
   return {world:pick.surface.world,id:pick.id};
 }
 
-export function focusTrack(api,base,keys,world){
+export async function focusTrack(api,base,keys,world){
   const cameras=keys.filter(k=>k.camera3d);
   if(!cameras.length)invalid('请先添加镜头键。');
   const track=[];
   for(let i=0;i<cameras.length;i+=64){
     const times=cameras.slice(i,i+64).map(k=>k.at);
-    const {samples}=sample(api,{...base,keys,cameraOnly:true,times}).sequence;
+    const {samples}=(await sample(api,{...base,keys,cameraOnly:true,times})).sequence;
     samples.forEach(({camera3d},j)=>{
       const at=times[j];
       try{track.push({at,focus:focusDepth(camera3d,world)});}
@@ -49,17 +49,18 @@ export function focusTrack(api,base,keys,world){
   return track;
 }
 
-export function bakeFocus(api,base,seq,world){
-  const track=focusTrack(api,base,seq.keys,world);
+export async function bakeFocus(api,base,seq,world){
+  const {current}=seq,track=await focusTrack(api,base,seq.keys,world);
+  if(seq.current!==current)invalid("镜头键已变化，请重新取样。");
   let i=0;
   const keys=seq.keys.map(key=>key.camera3d?
     {...key,camera3d:{...key.camera3d,focus:track[i++].focus}}:key);
-  seq.change(keys,seq.at);
+  return ()=>seq.change(keys,seq.at);
 }
 
 // CLI: return just the proposed scalar / key depths and marker coordinates.
 // No document, clock or selection mutation, even on an invalid subject.
-export function readFocus(app,args){
+export async function readFocus(app,args){
   checkFrame(app,args);
   const {player:p,state:s}=app;
   const allowed=['scene','generation','ticks','id','node','point','world','view','keys','at','basis','sequenceClock'];
@@ -79,7 +80,7 @@ export function readFocus(app,args){
   if(keys){
     base=initial(app,basis);
     const sequence={...base,keys,at:at??keys[0].at};
-    const result=sample(p.api,sequence);
+    const result=await sample(p.api,sequence);
     checkSample(p,result);
     camera=result.sequence.camera3d;
     request={op:'observe',sequence,sequenceClock};
@@ -90,16 +91,16 @@ export function readFocus(app,args){
   }
   let subject=args.world?{world:args.world}:null;
   if(point){
-    const reply=p.api.control({...request,point});
+    const reply=await p.observe({...request,point});
     if(!reply.ok)invalid(reply.errors?.join(' ')||'无法对焦。');
     checkSample(p,reply);
     subject=surface(reply.pick);
-  }else if(!subject)subject={id,node,world:locate(p,id,node)};
+  }else if(!subject)subject={id,node,world:await locate(p,id,node)};
   const {world}=subject;
   const focus=focusDepth(camera,world);
   const pixel=lens(camera,width,height).project(world);
   const visible=pixel&&pixel[0]>=0&&pixel[1]>=0&&pixel[0]<width&&pixel[1]<height;
-  const source=keys?{basis:basis??'scene',at:request.sequence.at,track:focusTrack(p.api,base,keys,world)}:{view};
+  const source=keys?{basis:basis??'scene',at:request.sequence.at,track:await focusTrack(p.api,base,keys,world)}:{view};
   return {scene:p.last.scene,ticks:p.ticks,frame:p.last.frame,generation:p.last.generation,...source,...subject,
     focus,pixel:visible?pixel:null,aperture:camera.aperture||0,ortho:camera.ortho,
     current:camera.focus||dist(camera.eye,camera.target)};

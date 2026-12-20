@@ -1,4 +1,4 @@
-"""Real WebGL resource replacement, playback rollback, history and feedback safety."""
+"""Resource replacement, playback rollback, history and feedback safety on both hosts."""
 
 import argparse
 import hashlib
@@ -6,9 +6,9 @@ import json
 from pathlib import Path
 import wave
 
-from browser import ROOT, browser, page_for, require, server, shot, write_json
+from browser import ROOT, before_resource_accept, browser, page_for, require, server, shot, single_mount, write_json
 from editing import command, inspect, press, save
-from fixtures import build_web
+from fixtures import build_player
 from illumination import fixture, NIGHT, WARM, ROSE
 from interval import mark
 from toolchain.projects.project import read_object
@@ -117,7 +117,7 @@ def exercise(page, run, game, reports, errors):
         else:
             result = command(page, run, "resources.reload", args)
             require(result["stamp"] == plan["target"] and not result["previewError"], result.get("result"))
-        require(len(page.frames) == 2, "Resource preparation left a player running")
+        require(single_mount(page), "Resource preparation left a player running")
 
     scene = game.path / game.game["scene"]
     script = game.path / game.game["script"]
@@ -172,7 +172,7 @@ def exercise(page, run, game, reports, errors):
         route.continue_()
 
     script.write_text(SCRIPT + "-- trial", encoding="utf-8")
-    page.route("**/reload/**/game/game.data", external_edit, times=1)
+    before_resource_accept(page, external_edit)
     page.keyboard.press("Control+Shift+u")
     press(page, "confirmResources")
     page.wait_for_selector(".resource-changes .mount-detail")
@@ -266,14 +266,15 @@ def main():
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=4)
+    parser.add_argument("--target", choices=("web", "windows"), default="web")
     args = parser.parse_args()
     args.work.mkdir(parents=True)
     args.reports.mkdir(parents=True)
     game = fixture(args.work)
-    build = build_web(game, args.work, jobs=args.jobs)
+    build = build_player(game, args.work, args.target, jobs=args.jobs)
     home = args.work / "home"
     home.mkdir()
-    with server(game.path, home, build_dir=build, use_build=True) as run, browser() as web:
+    with server(game.path, home, target=args.target, build_dir=build, use_build=True) as run, browser() as web:
         page, errors = page_for(web, run)
         try:
             exercise(page, run, game, args.reports, errors)

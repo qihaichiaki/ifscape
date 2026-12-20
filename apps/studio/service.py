@@ -343,7 +343,7 @@ def check_component():
 
 def start(args, emit):
     args.begin = time.monotonic()
-    target = getattr(args, "target", "web")
+    target = getattr(args, "target", "windows")
     require(target == "windows" or not getattr(args, "hidden", False), "--hidden 仅适用于 Windows 玩家。", "usage")
     require(target == "web" or not args.proposal, "双工程并排复验暂时需要 --target web。", "unsupported_target")
     require(0 <= args.port <= 65535 and (args.jobs is None or 0 < args.jobs <= 128),

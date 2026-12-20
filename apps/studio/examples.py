@@ -73,7 +73,7 @@ def launcher(dest, name, game, ref=None):
     options = ""
     if ref:
         lines.append(f'set "IFSCAPE_HOME={folder}demo"')
-        options = f' --feedback {ref} --proposal "{folder}proposal"'
+        options = f' --target web --feedback {ref} --proposal "{folder}proposal"'
     target = folder + ("original" if ref else "edit")
     lines.extend([f'python -B -X utf8 "%~dp0Open.py" studio open "{target}"{options} %*',
                   'set "status=%errorlevel%"', 'if not "%status%"=="0" if "%~1"=="" pause', "exit /b %status%", ""])
@@ -118,10 +118,12 @@ def create(args):
     locations.protect_generated(dest)
     require(not dest.exists() and not locations.linked(args.dest), "Choose a new playground directory")
     require(bool(args.work) == bool(args.reports), "Provide both the synthetic handoff and its measured reports")
-    instructions = [f"# 若境 Studio v{VERSION} · 本机试玩\n",
-                    "在下面的编辑副本里试玩或修改。首次启动先编译 Web 玩家，请保留终端窗口。",
-                    "F5 运行，F6 暂停，F7 单步，F8 回看，Shift + F5 停止。点击游戏画面后再使用游戏按键。",
-                    "编辑副本沿用本机引擎的设置。通过「设置 → 文件位置」查看存档和反馈目录。\n"]
+    instructions = [
+        f"# 若境 Studio v{VERSION} · 本机试玩\n",
+        "在下面的编辑副本里试玩或修改。默认编译 Windows 玩家，双工程复验使用 Web。请保留终端窗口。",
+        "F5 运行，F6 暂停，F7 单步，F8 回看，Shift + F5 停止。在独立游戏窗口或 Web 游戏视口操作。",
+        "编辑副本沿用本机引擎的设置。通过「设置 → 文件位置」查看存档和反馈目录。\n",
+    ]
     for key, label, path, text in [
         ("skyway", "Skyway", args.skyway, "云笺驿站　按住右方向键穿过风环。暂停后把检查器「玩法参数」里的速度从 240 改到 276，按 Enter 预览，再点「重播上次输入」比较飞邮艇的位置。"),
         ("ash", "Dragon", args.ash, "灰烬长桥　用 W 靠近钟，按 E 敲钟。等古龙睁眼，按 S 后退再走近。按 F8 暂停，用时间轴回到眼缝刚亮的那一刻。")]:

@@ -33,6 +33,14 @@ def build_web(project, work, reuse=False, *, jobs=10):
     return folder
 
 
+def build_player(project, work, target, *, jobs):
+    if target == "web":
+        return build_web(project, work, jobs=jobs)
+    folder = work / "build" / project.workspace / "windows-dev"
+    cli("build", project.path, "-p", "windows", "--dev", "--build-dir", folder, "-j", jobs)
+    return folder
+
+
 def arguments(title):
     parser = argparse.ArgumentParser(description=title)
     parser.add_argument("--work", type=Path, required=True, help="New task-specific scratch directory")

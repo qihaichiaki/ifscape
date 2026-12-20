@@ -31,7 +31,9 @@ export class Placement{
     }
     scene.cancelPlace();
     scene.exitFlight();
-    player.operate('pause');
+    if(player.native){
+      if(player.playing||player.stopped)player.operate('pause').catch(error=>{this.stop();app.error(error);});
+    }else player.operate('pause');
     this.active={entry,id,heading,ratio,lift,dragging,prefix:uid(),repeated:[],revision:s.revision};
     scene.root.focus({preventScroll:true});
     scene.root.classList.add('placing');
@@ -56,10 +58,11 @@ export class Placement{
     if(this.current)rows.push(this.current.ghost);
     return rows.length?rows:null;
   }
-  sample(event){
+  async sample(event){
     const {scene}=this,l=scene.guides.lens,point=mapPoint(scene.canvas,event);
     if(!inside(point,scene.canvas)||!l||l.flat)return;
-    const hit=event.altKey?null:scene.pick(point);
+    const active=this.active,hit=event.altKey?null:await scene.pick(point);
+    if(active!==this.active)return;
     let target,site='地面';
     if(hit?.surface?.kind==='mesh'){
       target=hit.surface.world.slice();
@@ -103,13 +106,14 @@ export class Placement{
     $('#statusInfo').textContent=[entry.label,site?'落在 '+site:'请指向模型或地面',heading+'°',num(ratio)+'×',
       lift?'抬高 '+num(lift):'',this.current?.box.approximate&&entry.visual.mesh?'按原点放置':''].filter(Boolean).join('  ·  ');
   }
-  paint(event){
+  async paint(event){
     cancelAnimationFrame(this.raf);
     if(!this.active)return;
     try{
       this.cursor=event;
-      const previous=this.current;
-      this.current=this.sample(event);
+      const previous=this.current,active=this.active,next=await this.sample(event);
+      if(this.active!==active||this.cursor!==event)return false;
+      this.current=next;
       this.status();
       if(previous||this.current)this.scene.render();
       return !!this.current;
@@ -118,8 +122,20 @@ export class Placement{
     }
   }
   hover(event){
+    if(this.active.locked)return;
+    this.active.hover=event;
+    if(this.active.painting)return;
     cancelAnimationFrame(this.raf);
-    this.raf=requestAnimationFrame(()=>this.paint(event));
+    const active=this.active;
+    this.raf=requestAnimationFrame(async()=>{
+      active.painting=true;
+      while(this.active===active&&active.hover&&!active.locked){
+        const current=active.hover;
+        active.hover=null;
+        await this.paint(current);
+      }
+      active.painting=false;
+    });
   }
   wheel(e){
     e.preventDefault();
@@ -128,12 +144,17 @@ export class Placement{
     else a.heading=(a.heading-dir*15+360)%360;
     this.paint(e);
   }
-  click(e){
+  async click(e){
     e.preventDefault();
     if(e.button===2){this.stop();return;}
     if(e.button!==0)return;
     const a=this.active;
-    if(!this.paint(e)){
+    if(a.locked)return;
+    a.locked=true;a.hover=null;
+    const painted=await this.paint(e);
+    if(this.active!==a)return;
+    a.locked=false;
+    if(!painted){
       if(a.dragging)this.stop();
       else if(this.active)this.app.toast('此处没有可放置的表面。请指向可见模型或地面。');
       return;

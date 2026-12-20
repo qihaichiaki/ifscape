@@ -4,12 +4,12 @@ import {api,errorLabel} from './ui.js';
 import {Player} from './player.js';
 import {prefix} from './timeline.js';
 
-async function paint(canvas,source){
+export async function paint(canvas,source,crop){
   if(!source)return;
   const frame=new Image();
   frame.src=source;
   await frame.decode();
-  canvas.getContext('2d',{alpha:false}).drawImage(frame,0,0,canvas.width,canvas.height);
+  canvas.getContext('2d',{alpha:false}).drawImage(frame,...(crop||[0,0,canvas.width,canvas.height]));
 }
 
 export class NativePlayer extends Player {
@@ -32,7 +32,7 @@ export class NativePlayer extends Player {
     this.pendingRPC=task.catch(()=>{});
     return task;
   }
-  async load(state){
+  async load(state,path,prepared){
     this.close();
     this.copy=state.copy;
     this.canvas=document.createElement('canvas');
@@ -43,6 +43,7 @@ export class NativePlayer extends Player {
     this.textureScale(state);
     this.resize();
     await this.setDocument(state,true);
+    if(prepared)this.lastClip=prepared.lastClip;
     this.app.log('Windows 原生玩家  ·  '+state.title+'  ·  '+width+' × '+height);
     const run=t=>{
       this.frameLoop=requestAnimationFrame(run);
@@ -60,20 +61,25 @@ export class NativePlayer extends Player {
     try{
       const reply=await this.call('mount');
       if(s.content!==this.app.state.content)return;
-      this.api={};
+      this.api={control:query=>this.observe(query)};
       this.attached=reply.attached;
       this.content=s.content;this.opening=reply.session.ticks?null:reply;
       await this.accept(reply);
       this.app.previewIssue('');
     }catch(error){
       this.failure=errorLabel(error);this.playing=false;
+      this.app.log(this.failure,true);
       this.app.previewIssue(this.failure);
-      if(!this.last&&!s.dirty)throw error;
+      // A saved arrival or alternate scene can fail even with clean files.
+      // Leave the workspace live so its author can repair it after a refresh.
+      if(!this.last&&!s.dirty&&!s.editorArrival&&s.editorScene===s.entryScene)throw error;
     }
   }
   async accept(reply){
+    this.dismissPlay?.();
     if(this.last?.scene!==reply.final.scene)this.observer.reset();
     this.last=reply.final;
+    this.startGeneration=1;
     this.pid=reply.pid;
     this.ticks=reply.session.ticks;
     this.playing=false;
@@ -118,10 +124,19 @@ export class NativePlayer extends Player {
     }catch(e){if(!this.app.closed){this.playing=this.panel=false;this.app.error(e);}}
     finally{this.polling=false;}
   }
-  observe(query){return this.call('observe',{query});}
-  async draw(query,canvas){
+  async observe(query){
+    try{return await this.call('observe',{query});}
+    catch(error){
+      // Let the domain-specific sampler classify malformed requests.
+      if(error.info?.code==='player_error'&&(query.onlyMotion||query.onlySequence||query.sequence||query.inputTrack))
+        return {ok:false,errors:[error.message]};
+      throw error;
+    }
+  }
+  async draw(query,canvas,crop){
     const result=await this.observe(query);
-    await paint(canvas,result.image);
+    if(!result.ok)throw Error(result.errors.join(' '));
+    await paint(canvas,result.image,crop);
     return result;
   }
   sceneFrame(query){
@@ -166,8 +181,9 @@ export class NativePlayer extends Player {
       const {session}=await this.call('play',{releaseInput:a.releaseInput});
       this.panel=this.stopped=false;this.playing=!session.paused;
       this.app.frame(this.current(),true);
-      if(this.playing)this.app.toast('正在独立 Windows 窗口试玩。按 F8 标记，回到工作台按 F6 暂停。');
+      if(this.playing)this.dismissPlay=this.app.toast('正在独立 Windows 窗口试玩。按 F8 标记，回到工作台按 F6 暂停。');
     }else if(op==='stop'){
+      this.dismissPlay?.();
       if(!this.opening&&!this.stopped){
         this.opening=await this.call('seek',{recording:{steps:[],scene:this.app.state.editorScene,arrival:this.app.state.editorArrival}});
       }
@@ -190,6 +206,7 @@ export class NativePlayer extends Player {
     return {frame:this.last.frame,ticks:this.ticks,playing:this.playing,pid:this.pid};
   }
   close(){
+    this.dismissPlay?.();
     clearInterval(this.monitor);
     this.seekSerial=0;
     this.opening=this.recording=this.latestView=null;

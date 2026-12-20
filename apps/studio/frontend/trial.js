@@ -26,8 +26,10 @@ export async function showTrial(app,Type,options){
   if(app.state.content!==player.content||(!Type.liveInspection&&app.state.editorScene!==player.last?.scene)){
     app.toast('请回到当前草稿的开局场景后再试调。',true);return;
   }
-  if(app.review.active)app.review.pause();else player.operate('pause');
+  if(app.review.active)app.review.pause();
+  else if(!player.native||player.playing||player.stopped)await player.operate('pause');
   try{
+    if(Type.prepare)options=await Type.prepare(app,options);
     const trial=new Type(app,options);
     trial.open();
     app.trial=trial;
@@ -248,10 +250,10 @@ export class Trial{
     const before=this.frame.classList.contains('compare')&&u<+$('#lightWipe input').value/100;
     const request=before?this.baseRequest():this.proposal().request;
     const {width,height}=this.s.document.files['game.json'];
-    return (dx=0,dy=0)=>{
+    return async(dx=0,dy=0)=>{
       const point=[u*width+dx,v*height+dy];
       if(point[0]<0||point[1]<0||point[0]>=width||point[1]>=height)return {};
-      const result=this.player.api.control({...request,point});
+      const result=await this.player.observe({...request,point});
       if(!result.ok)throw Error(result.errors?.join(' ')||'无法选取表面。');
       return result.pick;
     };
@@ -272,18 +274,21 @@ export class Trial{
   }
   schedule(){
     if(!this.playClock)this.apply.disabled=true;
-    if(!this.pending)this.pending=requestAnimationFrame(()=>{
+    this.frame?.setAttribute('aria-busy','true');
+    if(this.rendering){this.again=true;return;}
+    if(!this.pending)this.pending=requestAnimationFrame(async()=>{
       this.pending=null;
-      this.draw();
+      this.rendering=true;
+      try{await this.draw();}
+      finally{
+        this.rendering=false;
+        if(this.again&&this.desk.isConnected){this.again=false;this.schedule();}
+        else this.frame?.setAttribute('aria-busy','false');
+      }
     });
   }
-  render(request,canvas){
-    const r=this.player.api.control(request);
-    if(!r.ok)throw Error(r.errors?.join(' ')||'无法预览，请检查参数。');
-    canvas.getContext('2d',{alpha:false}).drawImage(this.player.canvas,0,0);
-    return r;
-  }
-  draw(){
+  render(request,canvas){return this.player.draw(request,canvas);}
+  async draw(){
     if(!this.desk.isConnected||this.saving)return;
     if(this.stale()){this.guard();return;}
     try{
@@ -296,11 +301,14 @@ export class Trial{
       if(this.camera.ortho?this.camera.height<=0:this.camera.fov<=0||this.camera.fov>=179)
         throw Error('视角需在 0° 到 179° 之间，正交高度应大于 0。');
       if(this.frame.classList.contains('compare')&&(this.baseCamera!==this.camera||this.baseTime!==this.timeOffset)){
-        this.render(this.baseRequest(),this.before);
+        await this.render(this.baseRequest(),this.before);
+        if(!this.desk.isConnected||this.again)return;
         this.baseCamera=this.camera;
         this.baseTime=this.timeOffset;
       }
-      const result=this.render(request,this.after);
+      const result=await this.render(request,this.after);
+      if(!this.desk.isConnected||this.stale()){this.guard();return;}
+      if(this.again&&!this.playClock)return;
       this.mirror.draw(request,result);
       if(!this.playClock){
         clearTimeout(this.meter);
@@ -329,8 +337,12 @@ export class Trial{
     bins.forEach((v,i)=>c.fillRect(i*2,34,2,-Math.sqrt(v)*33/peak));
   }
   async commit(){
+    if(this.saving||this.committing)return;
     this.stopClock();
-    const changes=this.draw();
+    this.committing=true;
+    this.apply.disabled=true;
+    let changes;
+    try{changes=await this.draw();}finally{this.committing=false;}
     if(!changes?.length||this.mirror.picking)return;
     this.saving=true;
     this.apply.disabled=true;

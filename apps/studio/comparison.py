@@ -52,7 +52,7 @@ def mount(session, args):
     skip = args.get("noBuild", session.args.no_build)
     require(folder is None or isinstance(folder, str) and folder.strip(), "构建目录无效。")
     require(type(skip) is bool, "构建选项无效。")
-    options = SimpleNamespace(build_dir=folder, no_build=skip, jobs=None if skip else session.args.jobs)
+    options = SimpleNamespace(target="web", build_dir=folder, no_build=skip, jobs=None if skip else session.args.jobs)
     binary, versions = project_host(project, options)
     fb._match(proposal["versions"], versions)
     fb._match(packet["versions"], identify(session.project))
