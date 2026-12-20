@@ -10,10 +10,11 @@
 | `D:\dev\ifscape_games\Projects\aerolith` | `codex/first-flight` · `2cde1d2`，飞行、观潮与拍照 |
 | `D:\dev\ifscape_games\Projects\chime` | `codex/clocktower` · `df02f00`，标题、观演、辅助难度、续玩、三幕战斗和精致档混合抗锯齿 |
 
-只访问明确授权的工程路径，不枚举独立游戏根目录，严格避开 LittleSol 及别名。保护用户存档及原件。无远程推送或外部发布。已交给创作者的两个预览及其用户数据都需保留。
+只访问明确授权的工程路径，不枚举独立游戏根目录，严格避开 LittleSol 及别名。保护用户存档及原件。无远程推送或外部发布。已交给创作者的预览及其用户数据都需保留。
 
 - `dist\v0.5.0-chime-preview\chime-windows\chime.exe` 为《第十三声》历史 Windows 预览，旁边 `review` 下可查看历史实机画面与混音。
 - `dist\v0.5.0-preview\aerolith-windows\aerolith.exe` 为《浮光纪》历史 Windows 预览。两作从标题按 Tab、Enter 可观演，直接 Enter 自己玩。F11 全屏，F10 截图。
+- `dist\v0.5.0-workshop-preview\Ifscape\Ifscape.exe` 为 `37373eb` 阶段工作包，另有同版本便携 ZIP。Lua 三种 Windows 播放器、中文目录新建、Studio 预览、交付及外置 VS 工具链 C++ 编译已验证。同层 `orrery-windows\orrery.exe` 为《星仪陈列室》D3D12 体验，T 导览。后续发行用新目录。
 
 ## 接续检查
 
@@ -38,6 +39,7 @@ python -B -m tests --list
 - [资源移动](asset-audit.md)支持预演、精确改写引用与撤销。需人工核对脚本和自定义数据。曾移动被 1,024 份 GLB 引用的纹理并验证撤销，Windows 32 块地形副本的移动前后截图一致。先在副本练习。硬中断的恢复边界见文档。
 - D3D12 已支持[清漆、拉丝、折射率和材质库](materials.md)。预取分区时可提前编译图形管线、分批构建静态模型加速结构。几何和骨骼姿势的相同内容可共享。用 [study --surfaces / --pixel](study.md) 查材质、光照及位置，`benchmark --profile --timeline` 查 GPU 分段耗时与显存。相关独立用例为 `tests/visual/material_layers.py`、`surfaces.py`、`tests/regression/model_stream.py`。
 - [角色制作](studio-3d.md)可配置上身层、生成和试用角色、重做及撤销。楼梯和起跳过渡有 [inspect --pose](pose_trace.md) 与 `tests/regression/stairs3d.py`。连续坡面已验证，下行台阶仍有少数脚步时刻未贴合。
+- 玻璃折射、介质吸收和太阳焦散见 [原生渲染](native-gpu.md)。`templates/optics` 有可重建的资产、控制和回放。用 `asset swatch`、Studio 材质库和 `material.compare` 试材质，`pixel.searchSun` 比较焦散。实时反弹支持[随镜头移动和分帧采光](lighting.md#沿街道和地形移动)。可用 `tests/visual/irradiance.py --renderer d3d12` 的隔墙、跳转和分帧场景检查。
 - 查看各分支最新提交，避免重复工作。研发临时根为 `D:\dev\agent\codex\temp\Ifscape\production-20261220-0327`，其中临时 Git 工作树在使用时不可删除，必要的本轮工作记录见 `HANDOFF.md`。新一轮另建隔离目录并显式设置 TEMP、TMP、IFSCAPE_HOME 和 IFSCAPE_TEST_ROOT。
 - 最终工作包和两作另置 `dist\v0.5.0`。验明来源、许可、离线新建、玩法、回放、独立包、原生窗口及声音后再交付。交付完成后才通过 Codex 向龙娘会话 `01a26916-8365-7570-9dd1-061c6b8554e8` 发送一次通知，授权其独立验收。尚未发送。
 
