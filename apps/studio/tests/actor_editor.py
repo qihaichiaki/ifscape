@@ -107,6 +107,8 @@ def rehearse(page, run, game, reports):
     page.wait_for_selector("#trialFrame img", timeout=45000)
     require("ground" in page.inner_text("#trialStatus"), page.inner_text("#actorTrial"))
     shot(page, reports / "trial.png")
+    page.click("#actorInstall")
+    page.click("#actorEntryBack")
     page.keyboard.press("F5")
     page.wait_for_selector("#trialFrame.running")
     page.wait_for_timeout(320)

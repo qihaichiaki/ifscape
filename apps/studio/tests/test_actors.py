@@ -50,6 +50,7 @@ class StudioActors(TestCase):
         review = self.install()
         self.assertEqual(review["model"], MODEL)
         self.assertEqual(review["previous"], "assets/actor.prefab.json")
+        self.assertEqual(review["mantle"], {"previous": "spine_03", "next": None})
         doc = self.s.doc
         self.assertNotIn(ENTRY, doc.library.documents)
         scene = self.path / doc.scene
@@ -57,6 +58,8 @@ class StudioActors(TestCase):
         original = doc.rows["actor"]
         self.op("actor.use", entry=ENTRY, planHash=review["planHash"])
         self.assertEqual(doc.rows["actor"], original)
+        restored = self.op(entry="assets/actor.prefab.json")
+        self.assertEqual(restored["mantle"], {"previous": None, "next": "spine_03"})
         self.assertEqual(doc.instances.members["actor"].file, ENTRY)
         model = "assets/models/actor.glb"
         self.assertEqual(doc.packet()["source"]["entities"]["actor"]["mesh"]["model"], model)
