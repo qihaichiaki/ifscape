@@ -163,6 +163,7 @@ AUTHORING = {
     "resources.move",
     "resources.import",
     "resources.fbx.import",
+    "resources.fbx.register",
 }
 
 
@@ -272,6 +273,7 @@ class Session:
         self.target = getattr(args, "target", "windows") if args else None
         self.blender = fbx_sources.installed() if self.target == "windows" else None
         self.fbx_review = None
+        self.fbx_registration = None
         self.converting = False
         self.adapter = for_target(self.target) if args else None
         self.native = None
@@ -312,6 +314,7 @@ class Session:
         self.program = resources.program(binary, self.adapter.programs(project)) if self.adapter else {}
         self.release_resources()
         self.fbx_review = None
+        self.fbx_registration = None
         self.project, self.doc, self.binary, self.versions = project, document, binary, versions
         if binary and self.adapter.process:
             from .native import NativeHost
@@ -833,7 +836,8 @@ class Session:
                 return asset_import.upload(self, a)
             accept = actor == "ui" and op == "resources.accept"
             importing = actor == "ui" and op in ("resources.import", "resources.fbx.import")
-            require(accept or importing or op in OPERATIONS, "未知操作。", "unknown_operation", op=op)
+            registering = actor == "ui" and op == "resources.fbx.register"
+            require(accept or importing or registering or op in OPERATIONS, "未知操作。", "unknown_operation", op=op)
             switching = any(task["op"] == "resources.reload" for task, _, _ in self.requests.values())
             require(accept or not switching or op == "close", "资源正在试载，请稍候。", "viewport_busy")
             if op not in ("capture", "close"):
@@ -845,6 +849,8 @@ class Session:
                 return self.reload_resources(a, management=asset_desk.Move)
             if importing and op == "resources.fbx.import":
                 return fbx_import.Conversion(self, a)
+            if registering:
+                return fbx_sources.register(self, a)
             if importing:
                 return self.reload_resources(a, management=asset_import.Import)
             if op == "instances.bake":

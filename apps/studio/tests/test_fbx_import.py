@@ -168,6 +168,41 @@ class StudioFbx(TestCase):
             self.op("resources.fbx.import", ticket=result["ticket"], imports="art/cast.json")
         self.runner.assert_not_called()
 
+    def test_local_registration_requires_a_current_one_use_window_ticket(self):
+        write_json(self.game / self.recipe, {"source": "灯.fbx", "output": self.output})
+        self.s.versions["resources"][self.output] = "approved"
+        proposal = {"file": self.recipe, "register": True}
+        with mock.patch("toolchain.assets.fbx_register.Registration") as factory:
+            plan = factory.return_value
+            plan.report.return_value = {"output": self.output, "sha256": "approved", "preview": True}
+            plan.path = self.game / "art/imports.json"
+            plan.actions = [{"file": "art/imports.json", "action": "create"}]
+            plan.hash = "current"
+            plan.apply.return_value = {"status": "registered"}
+            self.assertNotIn("ticket", self.op(actor="cli", **proposal))
+            token = self.op(**proposal)["ticket"]
+            with self.assertRaises(Problem) as denied:
+                self.op("resources.fbx.register", actor="cli", ticket=token)
+            self.assertEqual(denied.exception.code, "unknown_operation")
+            self.s.client = "other"
+            with self.assertRaises(Problem):
+                self.op("resources.fbx.register", ticket=token)
+            token = self.op(**proposal)["ticket"]
+            with self.assertRaises(Problem):
+                self.op("resources.fbx.register", ticket=token, imports="art/other.json")
+            plan.apply.assert_not_called()
+            token = self.op(**proposal)["ticket"]
+            result = self.op("resources.fbx.register", ticket=token)["result"]
+            self.assertEqual(result["registration"]["status"], "registered")
+            with self.assertRaises(Problem):
+                self.op("resources.fbx.register", ticket=token)
+            plan.apply.assert_called_once_with("current")
+            self.s.versions["resources"][self.output] = "changed"
+            with self.assertRaises(Problem) as changed:
+                self.op(**proposal)
+            self.assertEqual(changed.exception.code, "source_conflict")
+        self.runner.assert_not_called()
+
     def test_trial_bytes_rechecked_before_publishing(self):
         self.intervene = lambda p: (p.binary / "data" / self.output).write_bytes(b"altered")
         with self.assertRaises(Problem) as error:

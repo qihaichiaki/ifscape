@@ -8,6 +8,7 @@ const states={missing:'等待导入',textures:'核对贴图',current:'已是最�
   untracked:'未确认模型归属',modified:'目标被外部修改'};
 const reasons={source:'源文件',recipe:'配方',textures:'贴图',blender:'Blender',importer:'导入器'};
 const line=(text,style='hint')=>`<p class="${style}">${esc(text)}</p>`;
+const registerButton='<button id="fbxRegister">登记团队素材…</button>';
 const credits=(...values)=>{
   const notices=[...new Set(values.filter(Boolean))];
   return notices.length?`<details><summary>模型署名</summary><pre class="wrap">${esc(notices.join('\n'))}</pre></details>`:'';
@@ -15,6 +16,7 @@ const credits=(...values)=>{
 const labels={invalid_fbx:'需要二进制 FBX 7.x。请先核对版本及文件完整性。',invalid_recipe:'请核对配方和映射。',
   invalid_import_lock:'共享导入记录不完整。请从版本管理中恢复与模型相配的锁文件。',
   missing_imports:'找不到指定的导入清单。请核对工程内的相对路径，或留空自动检查 art/imports.json。',
+  unverified_import:'现有模型与导入记录不一致。请在最初导入模型的工作站检查来源和输出。',
   fbx_conversion:'动作、骨骼或贴图未通过转换检查。',changed:'导入时源文件、配方或目标发生了变化。请重新检查。',
   missing_source:'找不到源模型或配方引用的贴图。只接受配方目录和子目录下的文件。',
   blender_failed:'Blender 导入失败。请确认版本在 5.0 以上，动作和贴图命名有效。'};
@@ -24,7 +26,7 @@ export function conversionNotice(update){
   const unused=[...new Set(rows.filter(r=>r.message==='Attribute is not sampled by Ifscape')
     .map(r=>r.path?.split('/').at(-1)).filter(Boolean))];
   return `<p class="fbx-receipt">已从 <code>${esc(update.recipe)}</code> 转换
-      <button id="fbxReopen">检查源文件</button></p>
+      <button id="fbxReopen">检查源文件</button>${update.imports?'':registerButton}</p>
     ${update.imports?line('已同步共享记录　'+update.imports):''}
     ${credits(update.copyright)}
     ${update.backup?`<details><summary>旧模型的本机备份</summary><code>${esc(update.backup)}</code></details>`:''}
@@ -55,6 +57,49 @@ export function listFbx(desk){
   };
   input.oninput=()=>{clearTimeout(delay);token={};delay=setTimeout(()=>{if(input.isConnected)scan();},150);};
   input.focus();scan();
+}
+
+export async function registerFbx(desk,file,imports=''){
+  const back=()=>reviewFbx(desk,{file});
+  const marker=desk.paint(line('正在核对模型、配方和本机导入记录…')).firstElementChild;
+  let issue;
+  const args={file,register:true,...(imports?{imports}:{})};
+  const plan=await desk.app.op(op,args,undefined,e=>issue=e);
+  if(!desk.valid()||!marker.isConnected)return;
+  if(!plan){diagnostics(desk,issue,back);return;}
+  const labels={append:'追加一项',update:'更新记录',create:'新建'};
+  desk.paint(`<div class="scroll fbx-preview">
+    <h2>登记团队素材<small>${plan.files.length?'等待确认':'已登记'}</small></h2>
+    <p>将导入记录保存在工程里。其他工作站签出后，可沿用已经核验的模型。</p>
+    <h3>${esc(plan.output)}</h3>
+    <code>SHA-256　${esc(plan.sha256)}</code>
+    ${line('配方　'+plan.recipe)}${line('来源　'+plan.source+'　·　'+plan.textures+' 张外部贴图')}
+    <label class="asset-rename">导入清单<input id="fbxRegisterPath" spellcheck="false" value="${esc(plan.imports)}"></label>
+    <h3>${plan.files.length?'本次写入':'文件保持不变'} · 登记后共 ${plan.count} 项</h3>
+    ${plan.files.map(v=>`<p><span class="fbx-receipt">${labels[v.action]}</span>　<code>${esc(v.file)}</code></p>`).join('')}
+    ${line('此操作只在本地写入清单和校验记录。模型和源件保持原样。请把清单、校验记录、配方、源件、贴图和 GLB 一起纳入版本管理。')}
+    </div><div class="fbx-confirm"><div class="asset-approve fbx-buttons">
+    <button id="fbxReturn">返回配方</button><span class="push"></span>
+    <button id="fbxReplan">重新预演</button>
+    ${plan.ticket?'<button id="fbxConfirm" class="primary">确认登记</button>':''}
+    </div></div>`);
+  const path=$('#fbxRegisterPath'),accept=$('#fbxConfirm'),preview=$('#fbxReplan');
+  $('#fbxReturn').onclick=back;
+  path.oninput=()=>{
+    if(accept)accept.disabled=path.value.trim()!==plan.imports;
+    preview.classList.toggle('primary',!accept||accept.disabled);
+  };
+  preview.onclick=()=>registerFbx(desk,file,path.value.trim());
+  if(accept)accept.onclick=async event=>{
+    if(!event.isTrusted||accept.disabled||!desk.valid())return;
+    accept.disabled=preview.disabled=$('#fbxReturn').disabled=true;
+    path.readOnly=true;
+    const reply=await desk.app.op('resources.fbx.register',{ticket:plan.ticket},plan.revision,e=>issue=e);
+    if(!desk.valid()||!accept.isConnected)return;
+    if(!reply?.result?.registration){diagnostics(desk,issue,()=>registerFbx(desk,file,imports));return;}
+    desk.app.toast('已登记到 '+plan.imports);
+    return reviewFbx(desk,{file,imports:plan.imports});
+  };
 }
 
 function diagnostics(desk,e,back){
@@ -148,6 +193,7 @@ export async function reviewFbx(desk,args,feedback=null){
     <div class="asset-approve fbx-buttons"><button id="fbxBack">返回来源</button><span class="push"></span>
       <button id="fbxCheck">重新检查</button>
       ${ready?`<button id="fbxApply" class="primary">${info.status==='stale'?'备份并更新模型':'试载并导入'}</button>`:''}
+      ${info.existing&&!info.registered&&(info.status==='current'||!info.blenderReady&&info.changes?.join()==='blender')?registerButton:''}
       ${info.usage?'<button id="fbxInspect">查看已有模型</button>':''}</div></div>`);
   const apply=$('#fbxApply'),recheck=$('#fbxCheck'),confirm=$('#fbxReplace');
   const pairs=key=>Object.fromEntries($$('input[data-'+key+']',desk.right).filter(i=>i.value.trim()).map(i=>[i.dataset[key],i.value.trim()]));
@@ -171,6 +217,7 @@ export async function reviewFbx(desk,args,feedback=null){
     recheck.textContent=dirty?'检查修改':'重新检查';
   };
   $('#fbxBack').onclick=back;
+  if($('#fbxRegister'))$('#fbxRegister').onclick=()=>registerFbx(desk,info.recipe,$('#fbxImports').value.trim());
   if($('#fbxInspect'))$('#fbxInspect').onclick=()=>desk.inspect(info.output);
   recheck.onclick=async()=>{
     const feedback=$('#fbxIssue'),fields=$$('input',desk.right),next=update();

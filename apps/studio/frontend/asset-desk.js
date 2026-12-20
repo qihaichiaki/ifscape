@@ -3,7 +3,7 @@
 import {$,$$,esc,icon,btn,errorLabel} from './ui.js';
 import {destination,moveHistory} from './asset-moves.js';
 import {bindImport,bytes,fileDrop,review} from './asset-import.js';
-import {listFbx,reviewFbx,conversionNotice} from './asset-fbx.js';
+import {listFbx,reviewFbx,registerFbx,conversionNotice} from './asset-fbx.js';
 import {details} from './thumbnails.js';
 
 const parent=file=>file.split('/').slice(0,-1).join('/');
@@ -194,6 +194,7 @@ class Assets{
     if(!file.toLowerCase().endsWith('.lua')&&file.toLowerCase()!=='assets/icon.ico')destination(this,file);
     if(model)showModel(this,file);
     if(imported)$('#fbxReopen').onclick=()=>reviewFbx(this,{file:update.recipe,...(update.imports?{imports:update.imports}:{})});
+    if(imported&&$('#fbxRegister'))$('#fbxRegister').onclick=()=>registerFbx(this,update.recipe);
     if(model||media)$('#assetOpenPreview').onclick=()=>{
       this.dialog.addEventListener('close',()=>{
         if(this.copy===this.app.state.copy&&!this.dialog.open)this.app.action('asset:'+file);

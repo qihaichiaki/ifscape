@@ -118,6 +118,31 @@ def exercise(page, run, game, reports):
         model,
     )
     shot(page, reports / "imported.png")
+    manifest = game.path / "art/imports.json"
+    lock = manifest.with_suffix(".lock.json")
+    preview = run.op("resources.fbx", {"file": RECIPE, "register": True})
+    require(preview["preview"] and "ticket" not in preview and len(preview["files"]) == 2, preview)
+    require(
+        run.op("resources.fbx.register", {"ticket": "test"}, code=1)["error"]["code"] == "unknown_operation",
+        "Registration was exposed as a remote write.",
+    )
+    page.click("#fbxRegister")
+    page.wait_for_selector("#fbxConfirm")
+    require(not manifest.exists() and not lock.exists(), "A preview wrote shared files")
+    page.fill("#fbxRegisterPath", "art/new.json")
+    require(page.is_disabled("#fbxConfirm"), "A changed destination reused an earlier approval")
+    page.fill("#fbxRegisterPath", "art/imports.json")
+    page.click("#fbxReplan")
+    page.wait_for_selector("#fbxConfirm:enabled")
+    shot(page, reports / "registration.png")
+    page.click("#fbxConfirm")
+    page.wait_for_selector("#fbxSet")
+    require("art/imports.json" in page.inner_text("#fbxSet summary"), "Missing shared record")
+    require(target.read_bytes() == raw and not page.is_visible("#fbxRegister"), "Registration rewrote the model")
+    require(read_object(manifest) == {"imports": [RECIPE.removeprefix("art/")]}, "Registration used a machine path")
+    old_lock = lock.read_bytes()
+    page.click("#fbxInspect")
+    page.wait_for_selector("#assetModelImage")
     page.click("#assetModelImage")
     page.wait_for_selector('#modelView[aria-busy="false"]')
     page.click("#opposite")
@@ -141,9 +166,6 @@ def exercise(page, run, game, reports):
 
     # Change the recipe again after the candidate rendered, before accepting.
     # The old actor must remain mounted with its unsaved animation binding.
-    manifest = game.path / "art/imports.json"
-    lock = manifest.with_suffix(".lock.json")
-    write_json(manifest, {"imports": [RECIPE.removeprefix("art/")]})
     value = read_object(recipe)
     value["fbx"]["scale"] = 0.77
     write_json(recipe, value)
@@ -194,7 +216,7 @@ def exercise(page, run, game, reports):
     page.click("#fbxApply")
     page.wait_for_selector("#assetRetry", timeout=120000)
     require(target.read_bytes() == raw and read_object(recipe) == value, "Overwrote a concurrent edit")
-    require(not lock.exists(), "A rejected player trial wrote the shared lock")
+    require(lock.read_bytes() == old_lock, "A rejected player trial wrote the shared lock")
     require(inspect(run)["stamp"] == before["stamp"], "Rejected candidate replaced a live player")
     page.click("#assetRetry")
     page.check("#fbxReplace")
