@@ -187,6 +187,9 @@ label.field-controls:has(#fieldShow){justify-content:flex-start}
 #liveField .live-vector{display:grid;grid-template-columns:46px repeat(3,minmax(0,1fr));gap:5px;align-items:center;margin:4px 0}
 #liveField .live-vector label,#liveResponse{display:flex;align-items:center;gap:4px;color:#bdcdd6}
 #liveField input[type=number]{min-width:0;width:100%}
+#liveMotion{justify-content:space-between;color:#bdcdd6}
+#liveMotion select{width:auto;max-width:104px}
+#liveTracking{font-size:11px;line-height:1.6;color:#bdcdd6;white-space:pre-line;font-variant-numeric:tabular-nums}
 #liveField #liveResponse input{width:64px}
 #liveResponse span{color:var(--muted);font-size:11px}
 #liveCost{font-size:11px;line-height:1.6;color:var(--mint);margin:4px 0}

@@ -10,6 +10,7 @@ from editing import command, inspect, press, save
 from fixtures import build_player
 import studio_reflections
 import studio_caustics
+import studio_follow
 from apps.cli.app import parser
 from apps.studio.tests.test_irradiance import FIELD
 from tests.visual.irradiance import rooms
@@ -382,6 +383,8 @@ def main():
             require(args.renderer in ("auto", renderer), f"Requested {args.renderer}, got {renderer}")
             exercise(page, run, game, reports)
             dynamic(page, run, game, reports, rays=rays)
+            if rays:
+                studio_follow.exercise(page, run, reports)
             points(page, run, game, reports, rays=rays)
             studio_reflections.exercise(page, run, game, reports, method="dxr" if rays else "screen")
             if rays:

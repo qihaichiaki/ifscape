@@ -141,16 +141,15 @@ export class Irradiance {
     if(!this.active)return;
     if(this.live.refresh(active)===false)return;
     const path=this.env.irradiance,volume=this.env.diffuseGI;
-    const signature=JSON.stringify([path,volume?.grid,volume?.spacing,volume?.at]);
+    const signature=JSON.stringify([path,volume?.grid,volume?.spacing,volume?.at,volume?.scroll]);
     const changed=signature!==this.signature;
     if(changed){
       this.signature=signature;
       this.path=path;this.info=volume?liveInfo(volume):this.live.file;
       this.samples=null;this.issue='';this.loading=null;
       if(this.info){
-        const {origin,spacing,grid}=this.info;
-        this.bounds=[origin,origin.map((v,i)=>v+spacing[i]*(grid[i]-1))];
-        [this.x,this.y,this.z]=grid.map(n=>Math.floor((n-1)/2));
+        this.setOrigin(this.info.origin);
+        [this.x,this.y,this.z]=this.info.grid.map(n=>Math.floor((n-1)/2));
       }else{
         if(this.saved)this.frame();
         this.only=false;
@@ -169,8 +168,8 @@ export class Irradiance {
         path?'找不到已挂载的光场，请检查资源更新。':
         '勾选实时光场，或用 bake 烘焙后选择工程中的 .irradiance 文件。';
       if(info){
-        const {grid,origin,spacing,points}=info;
-        $('#fieldExtent').textContent=`世界空间　${grid.join(' × ')}　·　${points} 点\n首点　${vector(origin)} m\n末点　${vector(this.bounds[1])} m\n间距　${vector(spacing)} m`;
+        const {grid}=info;
+        this.extent();
         const slider=$('#fieldLayer');
         slider.max=grid[1]-1;slider.disabled=grid[1]===1;slider.value=this.y;
         this.show(!!this.visible);
@@ -181,6 +180,15 @@ export class Irradiance {
       const distance=Math.min(...(fallback||info).spacing)*this.env.irradianceBias;
       $('#fieldBias').textContent=`${fallback?'烘焙场 · ':''}沿法线偏移最短格距的 ${num(100*this.env.irradianceBias)}% · ${num(distance)} m`;
     }
+  }
+  setOrigin(origin){
+    const {spacing,grid}=this.info;
+    this.info={...this.info,origin};
+    this.bounds=[origin,origin.map((v,i)=>v+spacing[i]*(grid[i]-1))];
+  }
+  extent(){
+    const {grid,origin,spacing,points}=this.info;
+    $('#fieldExtent').textContent=`世界空间　${grid.join(' × ')}　·　${points} 点\n首点　${vector(origin)} m\n末点　${vector(this.bounds[1])} m\n间距　${vector(spacing)} m`;
   }
   show(visible){
     this.visible=visible;
@@ -205,11 +213,25 @@ export class Irradiance {
     if(this.active&&this.visible)this.draw();
   }
   render(stats){
-    if(!this.active)return;
+    if(!this.active||this.desk.again&&!this.desk.playClock)return;
     const note=$('#fieldStatus'),data=stats?.irradiance;
     note.textContent=this.live.status(data);
     note.classList.toggle('fallback',!data?.supported||!!(this.env.diffuseGI&&!this.live.dxr));
-    this.camera=this.desk.camera;this.overlay();
+    this.camera=this.desk.camera;
+    if(this.info?.live&&this.live.moving){
+      // The player decides when the window crosses a cell boundary. The
+      // authored base stays intact and the selected grid index follows it.
+      this.live.tracking(data);
+      const origin=data?.live&&data.origin||this.env.diffuseGI.at;
+      if(origin.some((v,i)=>v!==this.info.origin[i])){
+        this.setOrigin(origin);
+        this.extent();
+        this.samples=null;
+        this.show(!!this.visible);
+        return;
+      }
+    }
+    this.overlay();
   }
   draw(){
     this.overlay();

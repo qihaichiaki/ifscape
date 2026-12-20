@@ -245,10 +245,18 @@ def check_value(path, value, original):
             value is None
             or value is False
             or isinstance(value, dict)
-            and value.keys() <= {"grid", "at", "spacing", "response"},
-            "实时光场需要 at、grid、spacing 和可选的 response，关闭请用 false。",
+            and value.keys() <= {"grid", "at", "spacing", "response", "scroll", "period"},
+            "实时光场需要 at、grid、spacing，可选 response、scroll 和 period，关闭请用 false。",
             path=path,
         )
+        if isinstance(value, dict):
+            require(
+                value.get("scroll", "fixed") in ("fixed", "xz", "xyz"),
+                "光场跟随方式须为 fixed、xz 或 xyz。",
+                path=path + "/scroll",
+            )
+            period = value.get("period", 1)
+            require(type(period) is int and 1 <= period <= 8, "光场轮换周期须为 1～8 的整数。", path=path + "/period")
     elif fields == ["partition"]:
         require(value is None or isinstance(value, dict), "请提供分区对象或 null。", path=path)
     elif fields == ["joints3d"]:

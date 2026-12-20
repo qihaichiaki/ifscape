@@ -125,6 +125,12 @@ class Field(unittest.TestCase):
             {**grid, "at": [0, -100001, 0]},
             {**grid, "spacing": [1, 0.024, 1]},
             {**grid, "response": 2.01},
+            {**grid, "scroll": "xy"},
+            {**grid, "scroll": True},
+            {**grid, "period": 0},
+            {**grid, "period": 9},
+            {**grid, "period": 2.0},
+            {**grid, "period": True},
         ):
             with self.subTest(broken=broken), self.assertRaises(Problem):
                 self.op("edit", path=path, value=broken)
@@ -140,3 +146,18 @@ class Field(unittest.TestCase):
         self.assertEqual(read_object(self.source)["environment"], {"diffuseGI": grid})
         write_json(self.source, {"name": "live", "entities": [], "environment": {"diffuseGI": grid}})
         self.assertEqual(Session(self.game).dimension, "3d")
+
+    def test_following_grid_round_trip_and_undo(self):
+        original = self.source.read_bytes()
+        path = "/environment/diffuseGI"
+        shape = dict(grid=[25, 4, 25], at=[0, 0.5, 0], spacing=[1.5, 1, 1.5])
+        for mode, period in (("fixed", 1), ("xz", 4), ("xyz", 8)):
+            with self.subTest(mode=mode):
+                value = dict(shape, scroll=mode, period=period)
+                self.op("edit", path=path, value=value)
+                self.op("save", stamp=self.s.stamp, content=self.s.doc.content)
+                self.assertEqual(Session(self.game).doc.current["environment"]["diffuseGI"], value)
+                self.assertEqual(self.op("lighting")["environment"]["diffuseGI"], value)
+                self.op("undo")
+                self.op("save", stamp=self.s.stamp, content=self.s.doc.content)
+                self.assertEqual(self.source.read_bytes(), original)
