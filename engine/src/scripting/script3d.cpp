@@ -383,6 +383,64 @@ Json reaction(const Context& c, const std::string& id, const Json& links, const 
     }
     return result;
 }
+Json Animations::ragdoll(Context& c, const std::string& id, const Json& command, const Json& options) {
+    if (command.contains("bones")) {
+        fields(options, {"velocity"});
+        const Vec3 velocity = options.contains("velocity") ? point(options.at("velocity")) : Vec3(0);
+        std::erase_if(dolls_, [&](const auto& entry) { return !entry.second.owns(c.world); });
+        auto [it, added] = dolls_.try_emplace(id);
+        if (!added)
+            throw std::invalid_argument(id + ": reset the current ragdoll before starting another");
+        try {
+            it->second.start(c, id, command, velocity);
+        } catch (...) {
+            dolls_.erase(it);
+            throw;
+        }
+        return it->second.bodies();
+    }
+    fields(options, {});
+    auto it = dolls_.find(id);
+    if (command == false) {
+        if (it != dolls_.end()) {
+            it->second.reset(c.world);
+            dolls_.erase(it);
+        }
+        return nullptr;
+    }
+    if (it == dolls_.end() || !it->second.owns(c.world))
+        throw std::invalid_argument(id + ": no ragdoll for this actor");
+    auto& doll = it->second;
+    if (command.contains("drive") || command.contains("release")) {
+        const bool drive = command.contains("drive");
+        if (command.size() != 1 || command.begin().value() != true)
+            throw std::invalid_argument("ragdoll3D expects drive=true or release=true alone");
+        if (drive)
+            doll.drive(c);
+        else
+            doll.release(c.world);
+        return nullptr;
+    }
+    if (command.contains("align")) {
+        fields(command, {"align"});
+        const auto& names = command.at("align");
+        if (!names.is_array() || names.empty() || names.size() > 16)
+            throw std::invalid_argument(id + ": expected 1..16 recovery clips");
+        const auto fit = doll.align(c, names.get<std::vector<std::string>>());
+        return {{"clip", fit.clip},
+                {"position", vec(fit.position)},
+                {"yaw", fit.yaw},
+                {"duration", fit.duration},
+                {"error", fit.error}};
+    }
+    fields(command, {"weight"});
+    const auto f = doll.pose(c, number(command, "weight", 1));
+    Json rules = Json::array();
+    for (const auto& rule : f.constraints)
+        rules.push_back(scene::snapshot(rule));
+    return {{"pivot", vec(f.pivot)}, {"velocity", vec(f.velocity)}, {"offset", vec(f.offset)},
+            {"speed", f.speed},      {"separation", f.separation},  {"constraints", std::move(rules)}};
+}
 Json frame(const Frame3D& f,float bank) {
     const auto axes=f.matrix(bank);
     return {{"position",vec(f.position)},{"forward",vec(f.forward)},{"right",vec(axes[0])},{"up",vec(axes[1])},

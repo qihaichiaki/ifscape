@@ -1,5 +1,6 @@
 #pragma once
 #include <ifscape/ifscape.hpp>
+#include <span>
 
 namespace ifscape {
 // World-space statistics are unblended. Add offset to the visual root and
@@ -8,6 +9,11 @@ struct RagdollFrame3D {
     Vec3 pivot{0}, velocity{0}, offset{0};
     float speed = 0, separation = 0; // fastest body (m/s), largest joint gap (m)
     std::vector<PoseConstraint3D> constraints;
+};
+struct RagdollRecovery3D {
+    std::string clip;
+    Vec3 position{0};
+    float yaw = 0, duration = 0, error = 0;
 };
 
 // Own one per active character. The world owns the generated root bodies
@@ -32,6 +38,10 @@ class Ragdoll3D {
     void drive(Context&) const;
     // After physics. weight=0 returns the animator, weight=1 the simulation.
     RagdollFrame3D pose(const Context&, float weight = 1) const;
+    // Fit a recovery clip's first pose to the active or released skeleton.
+    // Returns a suggested upright world transform. Check support and clearance
+    // in gameplay before actually placing the character.
+    RagdollRecovery3D align(const Context&, std::span<const std::string> clips) const;
     // Remove the bodies and retain their final world pose for blending.
     void release(World&);
     // Discard both the simulation and the recovery pose.

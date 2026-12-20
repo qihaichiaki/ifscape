@@ -256,6 +256,24 @@ RagdollFrame3D Ragdoll3D::pose(const Context& c, float weight) const {
     return frame;
 }
 
+RagdollRecovery3D Ragdoll3D::align(const Context& c, std::span<const std::string> clips) const {
+    if (!state_ || state_->pin || !c.session_)
+        throw std::logic_error("ragdoll recovery needs a free skeleton in an active session");
+    const auto& s = *state_;
+    s.check(c.world);
+    if (clips.empty() || clips.size() > 16)
+        throw std::invalid_argument(s.actor + ": expected 1..16 recovery clips");
+    const auto& rig = c.session_->sockets.rig(*c.session_->assets, s.model);
+    std::array<BodyFrame, 16> current;
+    for (size_t i = 0; i < s.links.size(); ++i) {
+        const auto& link = s.links[i];
+        const auto f = s.released ? link.frozen : physical(body(c.world, link));
+        current[i] = {f.point + f.rotation * link.boneLocal.point, f.rotation * link.boneLocal.rotation};
+    }
+    const auto scale = glm::length(Vec3(c.world.matrix(s.actor)[0]));
+    return animation::fitRecovery(rig, s.model, s.links, std::span(current).first(s.links.size()), scale, clips);
+}
+
 void Ragdoll3D::release(World& w) {
     if (!active())
         return;

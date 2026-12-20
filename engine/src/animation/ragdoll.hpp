@@ -15,7 +15,7 @@ struct BoneBody {
     BodyFrame boneLocal, frozen;
     Quaternion reference{1, 0, 0, 0};
     Vec3 inverseInertia{0};
-    float limit = 0, frequency = 0;
+    float limit = 0, frequency = 0, mass = 0;
 };
 struct RagdollPlan {
     struct Body {
@@ -29,6 +29,8 @@ struct RagdollPlan {
 };
 
 BodyFrame boneFrame(Mat4 transform, const std::string& name);
+RagdollRecovery3D fitRecovery(const Rig&, const std::string& model, std::span<const BoneBody> links,
+                              std::span<const BodyFrame> current, float scale, std::span<const std::string> clips);
 RagdollPlan planRagdoll(const Context&, const std::string& actor, const Rig&, const Rig* lod, const Json& profile,
                         Vec3 velocity);
 } // namespace ifscape::animation

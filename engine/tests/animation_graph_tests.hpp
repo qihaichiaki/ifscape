@@ -264,7 +264,7 @@ void animationGraphTests() {
     auto& c = app.context();
     rotationControlTests(c);
     reactionTests(c, root);
-    ragdollTests(c);
+    ragdollTests(c, root);
     contactFitTests(c, root);
     motionMatchingTests(c, root);
     footLockReplay(c);

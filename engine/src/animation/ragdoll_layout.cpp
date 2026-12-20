@@ -80,8 +80,9 @@ void capsule(RagdollPlan::Body& part, const Spec& spec, float mass, float radius
     const auto line = spec.end - spec.start.point;
     const float length = glm::length(line);
     require(finite(line) && length > .0001f && length < 100 && radius >= .001f && radius <= 20,
-            "degenerate or implausibly scaled bone, check end and radius");
+            "degenerate or implausibly scaled bone, check tip and radius");
     auto& collider = part.collider;
+    part.link.mass = mass;
     const float span = std::max(0.f, length - 1.4f * radius);
     const float diameter = 2 * radius;
     collider.shape = span > .0001f ? "capsule" : "sphere";
@@ -142,20 +143,20 @@ RagdollPlan planRagdoll(const Context& c, const std::string& actor, const Rig& r
     for (size_t i = 0; i < rows.size(); ++i) {
         try {
             const auto& v = rows[i];
-            fields(v, {"node", "end", "mass", "radius", "joint", "limit", "axis", "frequency"});
+            fields(v, {"node", "tip", "mass", "radius", "joint", "limit", "axis", "frequency"});
             const auto name = v.at("node").get<std::string>();
             require(v.contains("mass") && v.contains("radius"), name + ": mass and radius are required");
             const auto node = rig.resolve(name, model);
             require(seen.insert(node).second, "duplicate bone " + name);
             const auto start = boneFrame(c.socket(actor, name), name);
-            const auto& tip = v.at("end");
+            const auto& tip = v.at("tip");
             Vec3 end;
             if (tip.is_string()) {
                 const auto& key = tip.get_ref<const std::string&>();
-                require(below(rig, rig.resolve(key, model), node), name + ": end " + key + " must be a descendant");
+                require(below(rig, rig.resolve(key, model), node), name + ": tip " + key + " must be a descendant");
                 end = Vec3(c.socket(actor, key)[3]);
             } else
-                end = start.point + start.rotation * (vector(tip, "end") * scale);
+                end = start.point + start.rotation * (vector(tip, "tip") * scale);
             specs.push_back({i, node, name, start, end});
         } catch (const std::exception& e) {
             throw std::invalid_argument("bones[" + std::to_string(i) + "]: " + e.what());

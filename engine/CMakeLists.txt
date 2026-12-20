@@ -46,6 +46,7 @@ add_library(ifscape_core STATIC
   src/animation/reaction3d.cpp
   src/animation/ragdoll3d.cpp
   src/animation/ragdoll_layout.cpp
+  src/animation/ragdoll_recovery.cpp
   src/animation/document.cpp
   src/animation/nodes.cpp
   src/animation/morph.cpp

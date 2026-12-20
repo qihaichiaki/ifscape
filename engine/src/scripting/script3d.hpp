@@ -3,6 +3,7 @@
 #include <ifscape/motion_matching3d.hpp>
 #include <ifscape/motion_warp3d.hpp>
 #include <ifscape/motion3d.hpp>
+#include <ifscape/ragdoll3d.hpp>
 
 namespace ifscape::script3d {
 Json camera(World& world, const Json& patch);
@@ -28,6 +29,7 @@ class Animations {
   public:
     Json step(Context& c, const std::string& id, const std::string& path, const Json& options);
     Json warp(Context& c, const std::string& actor, const std::string& profile, const Json& query);
+    Json ragdoll(Context& c, const std::string& actor, const Json& command, const Json& options);
     Json graph(Context& c, Entity& actor, const std::string& path, const Json& inputs, const Json& options);
     Json match(Context& c, Entity& actor, const std::string& path, const Json& inputs, const Json& options);
     static Json inspectMatch(const Mesh& mesh);
@@ -46,6 +48,7 @@ class Animations {
     Cache<AnimationGraph3D> graphs_;
     Cache<MotionMatching3D> matches_;
     Cache<MotionWarp3D> warps_;
+    std::map<std::string, Ragdoll3D> dolls_;
     size_t keys_ = 0, matchRows_ = 0;
 };
 
