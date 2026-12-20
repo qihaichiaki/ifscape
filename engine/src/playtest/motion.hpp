@@ -74,6 +74,10 @@ inline Json xyz(const Vec3& point) {
     return Json::array({point.x, point.y, point.z});
 }
 
+inline Json frame(const Mat4& matrix) {
+    return Json::array({xyz(Vec3(matrix[0])), xyz(Vec3(matrix[1])), xyz(Vec3(matrix[2])), xyz(Vec3(matrix[3]))});
+}
+
 inline void describe(Json& result, const animation::Rig& rig) {
     auto& clips = result["clips"] = Json::array();
     for (const auto& [name, clip] : rig.clips())
@@ -101,9 +105,9 @@ inline std::vector<Socket> resolve(const Json& list, const animation::Rig& rig) 
     for (const auto& item : list) {
         const auto name = item.at("node").get<std::string>();
         const auto found = rig.nodeNames.find(name);
-        if (found == rig.nodeNames.end())
+        if (!name.starts_with("#") && found == rig.nodeNames.end())
             throw std::invalid_argument("missing glTF node: " + name);
-        Socket socket{found->second, Vec3(0)};
+        Socket socket{name.starts_with("#") ? rig.resolve(name, "motion") : found->second, Vec3(0)};
         if (item.contains("offset")) {
             const auto& v = item.at("offset");
             if (!v.is_array() || v.size() != 3 || !v[0].is_number() || !v[1].is_number() || !v[2].is_number())
@@ -187,8 +191,20 @@ inline Json sampleMotion(const Json& args, Assets& assets, animation::Sockets& c
             list.push_back(scene::snapshot(control));
     }
     const bool skeleton = args.value("skeleton", false);
-    if (skeleton || !sockets.empty()) {
+    if (skeleton || !sockets.empty() || args.contains("nodeFrames")) {
         const auto pose = rig.evaluate(mesh);
+        if (args.contains("nodeFrames")) {
+            const auto& keys = args.at("nodeFrames");
+            if (!keys.is_array() || keys.size() > 64)
+                throw std::invalid_argument("nodeFrames needs up to 64 unique glTF names or #indices");
+            auto& frames = result["nodeFrames"] = Json::object();
+            for (const auto& key : keys) {
+                const auto& name = key.get_ref<const std::string&>();
+                if (name.empty() || name == "*" || frames.contains(name))
+                    throw std::invalid_argument("nodeFrames needs distinct glTF node names or #indices");
+                frames[name] = motion::frame(root * pose.matrices.at(rig.resolve(name, mesh.model)));
+            }
+        }
         if (skeleton) {
             auto& joints = result["skeleton"] = Json::array();
             for (const auto& matrix : pose.matrices)

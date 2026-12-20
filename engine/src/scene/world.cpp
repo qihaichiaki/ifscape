@@ -311,6 +311,8 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("frameRate", v.frameRate);
     } else if constexpr (std::is_same_v<Type,Entity>) {
         a("id",v.id); a("parent",v.parent); a("position",v.position); a("rotation",v.rotation);
+        if (std::is_same_v<Archive, Reader> || !v.parentNode.empty())
+            a("parentNode", v.parentNode);
         a("scale",v.scale); a("visible",v.visible); a("properties",v.properties);
     } else if constexpr (std::is_same_v<Type, Solver3D>) {
         a("velocityIterations", v.velocityIterations);
@@ -599,15 +601,7 @@ void World::destroy(const std::string& id) {
     }
 }
 Mat4 World::matrix(const std::string& id) const {
-    const Entity* e = &get(id);
-    Mat4 result = e->matrix();
-    size_t depth = 0;
-    while (!e->parent.empty()) {
-        require(++depth < objects_.size(),"cyclic parent for " + id);
-        e = &get(e->parent);
-        result = e->matrix() * result;
-    }
-    return result;
+    return spatial(get(id), false);
 }
 Vec3 World::localPoint(const std::string& id,Vec3 point) const {
     const auto inv=glm::inverse(matrix(id));
@@ -859,8 +853,8 @@ void World::validate() const {
 void World::validateEntity(const std::string& id, const Entity& e) const {
     require(id == e.id && !id.empty(), "invalid entity id: " + id);
     require(e.properties.is_object(), id + ": properties must be an object");
-    if (!e.parent.empty())
-        matrix(id);
+    if (!e.parent.empty() || !e.parentNode.empty())
+        spatial(e, sockets_.expired());
     if (e.mesh) {
         const auto& m = *e.mesh;
         require(!m.model.empty(), id + ": mesh has no model");

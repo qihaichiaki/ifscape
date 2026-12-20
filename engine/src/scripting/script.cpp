@@ -578,6 +578,8 @@ struct Script::Impl {
         Json j{{"id", e->id}, {"parent", e->parent}, {"visible", e->visible},
                {"position", vector(e->position)}, {"rotation", vector(e->rotation)},
                {"scale", vector(e->scale)}, {"properties", e->properties}};
+        if (!e->parentNode.empty())
+            j["parentNode"] = e->parentNode;
         if (e->body2d) j["velocity"] = vector(e->body2d->velocity);
         if (e->body3d) {
             j["velocity"] = vector(e->body3d->velocity);
@@ -1151,7 +1153,30 @@ struct Script::Impl {
             lua_pushnumber(L, c.random(lo, hi));
             return 1;
         }
-        if (op == "set") set(c.world.get(str(1)), json(2));
+        if (op == "attach3D") {
+            check(lua_gettop(L) == 3 || lua_gettop(L) == 4, "expected attach3D(id, parent, node [, localTransform])");
+            std::optional<Transform> local;
+            if (!lua_isnoneornil(L, 4)) {
+                const auto options = json(4);
+                check(options.is_object(), "expected a local attachment transform");
+                auto& pose = local.emplace();
+                for (const auto& [key, value] : options.items()) {
+                    if (key == "position")
+                        pose.position = xyz(value, false);
+                    else if (key == "rotation")
+                        pose.rotation = xyz(value, false);
+                    else if (key == "scale")
+                        pose.scale = xyz(value, false);
+                    else
+                        throw std::invalid_argument("attach3D: unknown transform field " + key);
+                }
+            }
+            c.world.attach3D(str(1), str(2), str(3), local);
+        } else if (op == "detach3D") {
+            check(lua_gettop(L) == 1, "expected detach3D(id)");
+            c.world.detach3D(str(1));
+        } else if (op == "set")
+            set(c.world.get(str(1)), json(2));
         else if (op == "create") {
             if (lua_isnoneornil(L, 3))
                 return snapshot(&c.world.create(str(1), str(2, "")));
@@ -1251,6 +1276,7 @@ struct Script::Impl {
                   "sweep3D",       "sweepAll3D",    "overlap3D",    "character3D",  "cameraBoom", "path3D",
                   "trace3D",       "traceAll3D",    "contact3D",
                   "along3D",       "nearest3D",     "look3D",       "animate",      "layer3D",    "socket",     "navBake3D",
+                  "attach3D",      "detach3D",
                   "constraint3D",  "worldPoint",    "localPoint",   "footing3D",    "morph3D",    "animation3D",
                   "nodes3D", "nodeVisible3D", "reaction3D","contactFit3D", "ragdoll3D",
                   "animationGraph3D",

@@ -419,6 +419,9 @@ def main():
         jobs=args.jobs,
     )
     exercise(binary / (game.id + ".exe"), args.reports)
+    from tests.regression import attachments
+
+    attachments.run(binary / (game.id + ".exe"), args.work / "attachments", args.reports / "attachments")
     live_agent(game, binary.parent, args.reports)
     clone = shutil.copytree(binary, args.work / "remount")
     remount(clone / (game.id + ".exe"), args.reports)

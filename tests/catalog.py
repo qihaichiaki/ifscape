@@ -591,6 +591,8 @@ AREAS = {
     "apps/studio/collision_mesh.py": "collision studio_scatter",
     "engine/src/playtest/observe.cpp": "staging materials atelier illumination motion sequence controllers",
     "engine/src/playtest/session.cpp": "native_session",
+    "engine/src/scene/attachments.cpp": "native_session studio_assets",
+    "tests/regression/attachments.py": "native_session",
     "tests/visual/d3d12_pick.py": "native_session",
     "engine/src/rendering/dx12/pick": "native_session",
     "engine/src/rendering/dx12/shaders/pick": "native_session",
