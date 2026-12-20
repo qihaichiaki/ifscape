@@ -1,10 +1,12 @@
 """Check actual shoulder strain and capsule placement on one held player frame."""
 
 from math import dist
+import json
 import shutil
 from browser import browser, page_for, require, server, shot
 from editing import command, inspect, press
 from apps.studio.tests.environment import ROOT
+from apps.studio.transforms import rotation, mul
 from toolchain.projects.project import write_json
 
 
@@ -63,6 +65,71 @@ def exercise(page, run, reports):
     require(state["ticks"] == 33 and not state["dirty"], "Inspection advanced or modified the game")
 
 
+def grip(page, reports):
+    """One visible lamp handle and the animated palm at the held walk frame."""
+    page.click("#propDetail")
+    ready(page)
+    page.click('[data-guide="skeleton"]')
+    page.click('[data-guide="trail"]')
+    page.click('[data-grip-tool="move"]')
+    ready(page)
+    box = page.locator("#motionOverlay").bounding_box()
+
+    def point(x, y):
+        return box["x"] + box["width"] * x, box["y"] + box["height"] * y
+
+    def drag(start, end, abort=False):
+        page.mouse.move(*point(*start))
+        page.mouse.down()
+        page.mouse.move(*point(*end), steps=5)
+        if abort:
+            page.keyboard.press("Escape")
+        page.mouse.up()
+        ready(page)
+
+    def offsets():
+        return [float(v.input_value()) for v in page.locator("[data-offset]").all()]
+
+    def read():
+        return [json.loads(line.split(" ", 1)[1]) for line in page.inner_text("#gripPosition").splitlines()]
+
+    first = offsets()
+    axis = (0.58, 0.535), (0.626, 0.482)
+    drag(*axis, abort=True)
+    require(offsets() == first, "Escape lost the original socket")
+    drag(*axis)
+    require(offsets()[0] > first[0] + 0.02 and offsets()[1:] == first[1:], offsets())
+    page.click("#gripUndo")
+    ready(page)
+    require(offsets() == first, "Move did not undo")
+    page.click("#gripPick")
+    ready(page)
+    page.mouse.click(*point(0.493, 0.426))
+    page.wait_for_selector("#gripAlign")
+    ready(page)
+    page.click("#gripAlign")
+    ready(page)
+    page.select_option("#gripSpace", "item")
+    page.click('[data-grip-tool="rotate"]')
+    ready(page)
+    local, target = read()
+    require(target == [0, 0, 0] and 0.25 < local[1] < 0.45, (local, target))
+    aligned = offsets()
+    drag((0.476, 0.308), (0.52, 0.428))
+    require(dist(offsets(), aligned) > 0.04 and read() == [local, target], "Rotation displaced the held point")
+    page.click("#gripSurface")
+    ready(page)
+    page.mouse.click(*point(0.507, 0.51))
+    page.wait_for_selector('#gripSurface[aria-pressed="false"]')
+    ready(page)
+    new, target = read()
+    require(local == new and 0.05 < dist(target, [0, 0, 0]) < 0.1, (new, target))
+    page.click('[data-grip-tool="rotate"]')
+    ready(page)
+    shot(page, reports / "grip.png")
+    return local, target
+
+
 def outfit(page, run, reports):
     command(page, run, "select", {"id": "actor"})
     initial = inspect(run)
@@ -82,10 +149,14 @@ def outfit(page, run, reports):
     page.wait_for_selector("#propQueue")
     ready(page)
     shot(page, reports / "outfit.png")
+    local, anchor = grip(page, reports)
     page.click('[data-recall="0"]')
     page.click("#outfit summary")
     page.click("#gearCapture")
     page.wait_for_function("() => document.querySelector('#gearData').value.length > 10")
+    recipe = json.loads(page.input_value("#gearData"))
+    lamp = next(v for v in recipe["items"] if v["parentNode"] == "hand_r")
+    require(dist(lamp["grip"], local) < 1e-5 and dist(lamp["position"], anchor) < 1e-5, "Grip lost from outfit")
     page.click("#gearFit")
     page.wait_for_selector("#gearLoad:visible")
     require(page.locator("[data-gear]").count() >= 12, "Cloth capsules absent from outfit")
@@ -107,6 +178,9 @@ def outfit(page, run, reports):
     require(draft["actor_mantle"]["parentNode"] == "spine_03", "Wrong cloak socket")
     require(draft["actor_lantern"]["parentNode"] == "hand_r", "Wrong lamp socket")
     require(draft["actor_lantern/glow"]["parent"] == "actor_lantern", "Lost grouped light")
+    prop = draft["actor_lantern"]
+    delta = mul(rotation(prop["rotation"]), [x * s for x, s in zip(local, prop["scale"])])
+    require(dist([p + d for p, d in zip(prop["position"], delta)], anchor) < 1e-5, "Grip drifted in scene")
 
 
 def adjust(page, run, reports):

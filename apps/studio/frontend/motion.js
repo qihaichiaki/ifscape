@@ -6,6 +6,7 @@ import {MotionView,letter} from './motion-view.js';
 import {showPanel,updatePanel,bindPanel} from './motion-panel.js';
 import {MotionTake} from './motion-take.js';
 import {previewProp} from './motion-prop.js';
+import {placeGrip} from './motion-grip.js';
 
 const matches=(a,b)=>typeof a==='number'?Math.fround(a)===Math.fround(b):a===b;
 const changes=(source,values)=>Object.keys(values).filter(k=>!matches(source[k],values[k]));
@@ -242,7 +243,7 @@ class Motion extends Trial{
     if(!this.sockets.length)return;
     const outfit=$('#propTools[open] #outfit[open]',this.panel);
     if(outfit){outfit.assignBone(index,byIndex);return;}
-    this.sockets[this.active]={node:!byIndex&&this.meta.nodes[index][1]||'#'+index,offset:[0,0,0]};
+    this.sockets[this.active]={node:!byIndex&&this.meta.nodes[index][1]||'#'+index,offset:placeGrip(this.prop)};
     this.invalidate();this.fields('bones');
   }
   async pickAt(e){
@@ -325,8 +326,8 @@ class Motion extends Trial{
       (editable?'开局动作 · 会重载草稿':'现场动作 · 只读')+' · 固定实体位置和朝向 · 主模型';
     const motion={id:this.id,primary:true,settings:this.settings,sockets:this.sockets,tick:this.tick,advanceFrozen:this.advanceFrozen,
       skeleton:this.guides.skeleton};
-    if(!this.trace&&this.sockets.length)motion.range={start:0,end:this.end};
-    if(this.prop&&motion.skeleton)motion.nodeFrames=[this.sockets[this.active].node];
+    if(!this.trace&&this.sockets.length&&!this.view?.grip.drag)motion.range={start:0,end:this.end};
+    if(this.prop&&(motion.skeleton||this.gripTool||this.pickingGrip))motion.nodeFrames=[this.sockets[this.active].node];
     const request={...this.baseRequest(),motion};
     previewProp(this,request);
     const count=this.props.length+(this.prop?1:0);

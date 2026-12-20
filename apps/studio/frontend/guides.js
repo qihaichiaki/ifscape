@@ -428,7 +428,9 @@ export class Guides {
     const anchor=many&&group?group.center:scene.anchor(e,tr),pivot=this.lens.project(anchor);
     if(!pivot)return;
     this.pivot={pivot,tr,anchor,box};
-    if(!scene.app.scenes.foreign&&s.tool!=='hand'&&s.document.values.entities[id]&&!scene.app.review.active)this.gizmo(s,anchor,pivot,tr);
+    if(!scene.app.scenes.foreign&&s.tool!=='hand'&&s.document.values.entities[id]&&!scene.app.review.active){
+      this.gizmo(s.tool,anchor,pivot,s.view.space==='local'?tr.orientation:units,s.selectedIds.length>1);
+    }
     else this.dot(pivot,4,select);
   }
   dragPath({anchor,foot,delta}){
@@ -449,9 +451,8 @@ export class Guides {
       this.dot(this.lens.project(q),4.5,ink);
     }
   }
-  gizmo(s,anchor,pivot,tr){
-    const l=this.lens,u=this.u,tool=s.tool;
-    const directions=s.view.space==='local'?tr.orientation:units;
+  gizmo(tool,anchor,pivot,directions,group=false){
+    const l=this.lens,u=this.u;
     const size=l.pixel(anchor)*u;
     const axisColor=i=>i===this.hover?'#ffdc78':colors[i];
     if(tool==='rotate'){
@@ -476,7 +477,7 @@ export class Guides {
           this.handles.push({index:3+i,dir:directions[i],plane:[a,b],points});
         }
       }
-      const all=tool==='scale'&&s.selectedIds.length>1;
+      const all=tool==='scale'&&group;
       for(const i of (all?[]:l.flat?[0,1]:[0,1,2])){
         const dir=directions[i];
         let tip=l.project(add(anchor,mul(dir,76*size)));
@@ -492,9 +493,9 @@ export class Guides {
       this.path(square(pivot,(all?9:6)*u),edge,1.2,true,this.hover===-1?'#ffcf60':handle);
     }
   }
-  hit(p){
-    if(!this.pivot||this.scene.app.state.tool==='moveXZ')return null;
-    if(this.scene.app.state.tool!=='rotate'&&dist(p,this.pivot.pivot)<=9*this.u)return {index:-1};
+  hit(p,tool=this.scene.app.state.tool){
+    if(!this.pivot||tool==='moveXZ')return null;
+    if(tool!=='rotate'&&dist(p,this.pivot.pivot)<=9*this.u)return {index:-1};
     let min=8*this.u,found=null;
     for(const handle of this.handles){
       const pts=handle.points;

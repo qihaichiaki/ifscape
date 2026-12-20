@@ -563,6 +563,7 @@ AREAS = {
     "apps/studio/tests/cloth_editor.py": "studio_actor",
     "apps/studio/frontend/cloth": "studio_actor",
     "apps/studio/frontend/motion-prop.js": "studio_actor studio_assets",
+    "apps/studio/frontend/motion-grip.js": "studio_actor studio.outfit staging",
     "apps/studio/frontend/motion-outfit.js": "studio_actor studio.outfit",
     "apps/studio/tests/test_outfit.py": "studio.outfit studio_actor",
     "apps/studio/outfit.py": "studio.outfit studio_actor",

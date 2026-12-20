@@ -2,7 +2,7 @@ import {$,btn,esc,clamp,num} from './ui.js';
 import {mapPoint} from './player.js';
 import {add,sub,unit,units,dot,len,mul,dist,pose,world,midpoint,boxCorners,rad,deg,navigateCamera,cameraBasis,
         lens,round,bodyFrame} from './geometry.js';
-import {roots,bounds,hasParts,moveBy,align,turn,stretch,edits,slide,planeMove,ringAngle} from './staging.js';
+import {roots,bounds,hasParts,moveBy,align,turn,stretch,edits,handleMove,handleAngle} from './staging.js';
 import {beginMove,grips,shift,sampleMove} from './move-in-view.js';
 import {updateOverhead} from './overhead.js';
 import {Guides} from './guides.js';
@@ -505,7 +505,7 @@ export class Scene{
     if(pending?.released)await this.end();
   }
   transform(e,p){
-    const d=this.drag,{kind,initial,handle,anchor,entries,center,pivot,lens:l}=d;
+    const d=this.drag,{kind,initial,handle,entries,center,pivot,lens:l}=d;
     const v=sub(p,d.start),snap=this.app.state.view.snap||e.ctrlKey;
     if(kind==='moveXZ'){
       if(!inside(p,this.canvas))throw Error('已离开画面，等高拖动已取消。');
@@ -520,32 +520,13 @@ export class Scene{
     const field=property[kind],base=initial[field],axis=handle.index,amount=(x,step)=>snap?Math.round(x/step)*step:x;
     let items;
     if(kind==='move'){
-      let delta;
-      if(axis===-1){
-        const each=l.flat?8:.25;
-        delta=mul(sub(mul(l.right,v[0]),mul(l.up,v[1])),l.pixel(anchor));
-        if(snap)delta=delta.map(x=>amount(x,each));
-      }else if(handle.plane)delta=planeMove(d,p,amount);
-      else{
-        const screen=sub(handle.points[1],handle.points[0]);
-        const projected=dot(v,screen)/dot(screen,screen)*76*l.pixel(anchor)*this.guides.u;
-        const k=amount(l.flat||handle.fallback?projected:slide(d,p)??projected,l.flat?8:.25);
-        delta=mul(handle.dir,k);
-      }
-      items=moveBy(entries,delta);
+      items=moveBy(entries,handleMove(d,p,this.guides.u,snap));
     }else if(kind==='scale'){
       const k=axis===-1?(v[0]-v[1])/(100*this.guides.u):dot(v,unit(sub(handle.points[1],pivot)))/(76*this.guides.u);
       const ratio=Math.max(.01,amount(1+k,.1));
       items=stretch(entries,axis,ratio,center);
     }else{
-      const start=sub(d.start,pivot),now=sub(p,pivot);
-      let diff=Math.atan2(now[1],now[0])-Math.atan2(start[1],start[0]);
-      if(!l.flat){
-        const facing=dot(handle.dir,l.front);
-        if(Math.abs(facing)<.12)diff=(v[0]-v[1])/(58*this.guides.u);
-        else diff=ringAngle(d,p)??diff*Math.sign(facing);
-      }
-      diff=rad(amount(deg(diff),15));
+      const diff=rad(amount(deg(handleAngle(d,p,this.guides.u)),15));
       items=l.flat?[{id:d.id,rotation:round([base[0],base[1],base[2]+deg(diff)])}]:turn(entries,handle.dir,diff,center);
     }
     this.preview=items;

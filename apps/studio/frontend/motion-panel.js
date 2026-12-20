@@ -2,6 +2,7 @@ import {$,$$,esc,num} from './ui.js';
 import {formatPoint,letter} from './motion-view.js';
 import {hz} from './motion-data.js';
 import {bindProp,propPanel} from './motion-prop.js';
+import {gripInfo} from './motion-grip.js';
 
 const field=(k,label,v,attrs='')=>`<label class="motion-value"><span>${label}</span>
   <input type="number" required step="${k==='window'?1:'any'}" data-motion="${k}" aria-label="${label}" value="${v}" ${attrs}></label>`;
@@ -127,7 +128,7 @@ export function updatePanel(t,pose){
   if(t.tab==='take')t.take.update(pose);
   if(t.tab==='bones'){
     const label=$('#motionPosition');
-    if(label)label.textContent=(t.isolated?'模型 ':'世界 ')+formatPoint(pose.points?.[t.active]);
+    if(label)label.textContent=(t.isolated?'模型 ':t.prop?'原点世界 ':'世界 ')+formatPoint(pose.points?.[t.active]);
   }
   if(t.tab!=='query')return;
   const args=t.take?.run?t.take.query(t.take.start+t.tick):
@@ -155,6 +156,7 @@ export function bindPanel(t){
     if(input.type==='number'&&!input.checkValidity()){t.schedule();return;}
     if(input.dataset.offset!==undefined){
       t.sockets[t.active].offset[+input.dataset.offset]=input.valueAsNumber;
+      gripInfo(t);
       t.invalidate();return;
     }
     if(input.id==='weightFader'){

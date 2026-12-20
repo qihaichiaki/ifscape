@@ -172,19 +172,47 @@ export function slide(d,p){
   return a!==null&&b!==null?b-a:null;
 }
 
-export function planeMove(d,p,amount){
+function planeMove(d,p,amount){
   const {lens,handle,anchor,start}=d;
   const a=intersect(lens,start,anchor,handle.dir),b=intersect(lens,p,anchor,handle.dir);
   if(!a||!b)return [0,0,0];
   const delta=sub(b,a),[u,v]=handle.plane;
-  return add(mul(u,amount(dot(u,delta),.25)),mul(v,amount(dot(v,delta),.25)));
+  return add(mul(u,amount(dot(u,delta))),mul(v,amount(dot(v,delta))));
 }
 
-export function ringAngle(d,p){
+function ringAngle(d,p){
   const {lens,handle,anchor,start}=d;
   if(!handle.points)return null;
   const a=intersect(lens,start,anchor,handle.dir),b=intersect(lens,p,anchor,handle.dir);
   if(!a||!b)return null;
   const u=sub(a,anchor),v=sub(b,anchor);
   return Math.atan2(dot(handle.dir,cross(u,v)),dot(u,v));
+}
+
+// Derive a world delta from the frozen camera and original handle geometry.
+// Both the scene and isolated trials convert it to their own local space.
+export function handleMove(d,p,u,snap,step=d.lens.flat?8:.25){
+  const {handle,lens:l,anchor}=d,v=sub(p,d.start);
+  const amount=x=>snap?Math.round(x/step)*step:x;
+  if(handle.index===-1){
+    const delta=mul(sub(mul(l.right,v[0]),mul(l.up,v[1])),l.pixel(anchor));
+    return snap?delta.map(amount):delta;
+  }
+  if(handle.plane)return planeMove(d,p,amount);
+  const screen=sub(handle.points[1],handle.points[0]);
+  const projected=dot(v,screen)/dot(screen,screen)*76*l.pixel(anchor)*u;
+  const k=amount(l.flat||handle.fallback?projected:slide(d,p)??projected);
+  return mul(handle.dir,k);
+}
+
+export function handleAngle(d,p,u){
+  const {pivot,lens:l,handle}=d,start=sub(d.start,pivot),now=sub(p,pivot);
+  const diff=Math.atan2(now[1],now[0])-Math.atan2(start[1],start[0]);
+  if(l.flat)return diff;
+  const facing=dot(handle.dir,l.front);
+  if(Math.abs(facing)<.12){
+    const v=sub(p,d.start);
+    return (v[0]-v[1])/(58*u);
+  }
+  return ringAngle(d,p)??diff*Math.sign(facing);
 }
