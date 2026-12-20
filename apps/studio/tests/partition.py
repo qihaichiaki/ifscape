@@ -191,7 +191,9 @@ def edit_map(page, run, game, reports):
         if not request.url.endswith("/sync"):
             return False
         data = request.post_data_json
-        return "metrics" not in data and data.get("runtime", {}).get("content") == redo["content"]
+        # Windows may refer to a frame the same native host already inspected.
+        frame = data.get("runtimeRef") or data.get("runtime") or {}
+        return "metrics" not in data and data["revision"] == redo["revision"] and frame.get("content") == redo["content"]
 
     with page.expect_request(publishes_preview):
         press(page, "confirmSave")
