@@ -11,6 +11,7 @@ import posixpath
 import struct
 from urllib.parse import unquote
 
+from toolchain.assets.model_nodes import Layout
 from toolchain.assets.preflight_data import Rows, objects, ref
 from toolchain.build.identity import digest
 from toolchain.projects.project import Problem, parse_object
@@ -170,7 +171,7 @@ class Source:
         self.cache[key] = fetch
         return fetch
 
-    def parts(self):
+    def parts(self, rules=None):
         nodes = objects(self.doc, "nodes")
         require(len(nodes) <= 65536, "网格预览最多支持 65536 个节点。请使用低模代理。", "mesh_preview_limit")
         scenes = objects(self.doc, "scenes")
@@ -193,7 +194,7 @@ class Source:
             stack.extend((child, origin, axes) for child in node.get("children", []))
         # Match the engine's selected-scene filter and source node order.
         total = vertices = sections = 0
-        for i in sorted(posed):
+        for i in sorted(Layout(self.doc).select(rules) if rules else posed):
             node = nodes[i]
             if "mesh" not in node:
                 continue

@@ -47,10 +47,10 @@ void Playtest::seek(const Json& track) {
     probe.sessionObserver_ = [&] {
         if (!probe.recording_)
             probe.beginRecording();
-        const auto version = currentVersions(probe);
+        const auto resources = currentVersions(probe);
         history.push_back({{"generation", probe.generation_},
                            {"ticks", probe.recording_->elapsed()},
-                           {"stamp", sha256(version.dump())}});
+                           {"stamp", sha256(resources.dump())}});
         scenes.push_back(probe.live_->scene);
     };
     const auto report = probe.replay(script, {});

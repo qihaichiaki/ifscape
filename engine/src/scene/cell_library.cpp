@@ -40,7 +40,8 @@ std::shared_ptr<const CellLibrary::Blueprint> CellLibrary::load(const std::strin
             if (!assetPath(path) || !seen.emplace(path, repeat).second)
                 return;
             const auto ext = assetExtension(path);
-            if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".glb" || ext == ".gltf" || ext == ".ibl")
+            if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".glb" || ext == ".gltf" || ext == ".ibl" ||
+                ext == ".instances")
                 result->hints.push_back({path, repeat});
         });
 #endif

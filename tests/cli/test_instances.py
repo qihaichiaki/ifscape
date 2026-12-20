@@ -113,6 +113,7 @@ class Instances(unittest.TestCase):
         self.assertTrue(before["ok"], before["issues"])
         for fields in (
             dict(model="assets/tree.glb"),
+            dict(model="assets/scripts/main.lua"),
             dict(instances="assets/tree.glb"),
             dict(color="#ffffff88"),
             dict(animation="Walk"),

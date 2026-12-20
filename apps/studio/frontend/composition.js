@@ -39,6 +39,11 @@ export async function compose(app,action){
       app.toast('已原位复制 '+result.created.length+' 个对象。当前选中副本。');
     }
   }else if(action==='remove')await remove(app,s);
+  else if(action==='redrawBrush'){
+    const saved=await app.op('instances.read',{id:s.selection},s.revision);
+    if(!saved||app.state.revision!==s.revision||saved.revision!==s.revision||$('#modal').open)return;
+    scatter(app,s,errorText,saved);
+  }
   else if(action==='scatter')scatter(app,s,errorText);
   else array(app,s,errorText);
 }

@@ -1,6 +1,7 @@
 """Exercise an interactive surface brush against a real, paused player."""
 
 import argparse
+from hashlib import sha256
 import json
 from pathlib import Path
 from time import perf_counter
@@ -8,7 +9,7 @@ from time import perf_counter
 from browser import browser, page_for, require, server, shot
 from editing import command, drag, inspect, point, press, save
 from fixtures import build_player
-from apps.studio.tests.scatter_fixture import fixture, MAIN, TREE
+from apps.studio.tests.scatter_fixture import fixture, GROUP, MAIN, TREE
 from toolchain.projects.project import read_object
 
 
@@ -121,6 +122,94 @@ def exercise(page, run, game, reports):
     require((game.path / TREE).read_bytes() == original, "Prefab source changed")
     command(page, run, "view", {"mode": "game"})
     shot(page, reports / "forest.png")
+    press(page, "filter:layers")
+    press(page, "asset:" + GROUP)
+    page.wait_for_selector("#placementInfo h3")
+    require("73 个实例" in page.locator("#placementInfo").inner_text(), "Incorrect instance metadata")
+    shot(page, reports / "instanceInfo.png")
+    press(page, "dismiss")
+    command(page, run, "view", {"mode": "scene"})
+    command(page, run, "compose", {"add": [{"source": "assets/larch.gltf", "id": "crown"}]})
+    require(inspect(run)["selection"] == "crown", "Player has not mounted the new source")
+    press(page, "scatter")
+    page.wait_for_selector(canvas)
+    page.locator("#brushCount").fill("12")
+    page.locator("#brushRadius").fill("8")
+    page.locator("#brushSpacing").fill("1.5")
+    page.mouse.click(*position(720, 247))
+    ready()
+    page.locator(".brush-recipe summary").click()
+    page.locator("#brushDraft").click()
+    page.wait_for_selector("#brushInstances")
+    compiled = run.op("plan", {**recipe(), "instances": {}})["instanceDraft"]
+    require(json.loads(page.locator("#brushInstances").input_value()) == compiled["source"], "Instance data mismatch")
+    shot(page, reports / "draft.png")
+    bake(page, run, game, reports, compiled, recipe)
+
+
+def bake(page, run, game, reports, compiled, recipe):
+    stream, source = game.path / compiled["file"], game.path / compiled["recipeFile"]
+    button = page.locator("#brushBake")
+    key, original = compiled["id"], recipe()["copy"]
+    baseline = inspect(run)
+    scene = (game.path / MAIN).read_bytes()
+    if run.info["target"] == "windows":
+        # Abort after the isolated pack was built, at the native handoff.
+        def interrupt(route):
+            row = route.request.post_data_json
+            if row.get("op") == "player" and row["args"]["kind"] == "prepare":
+                page.keyboard.press("Escape")
+            route.continue_()
+
+        page.route("**/ui", interrupt)
+        button.click()
+        page.wait_for_function("document.querySelector('#brushFile')?.textContent.includes('已中止烘焙')")
+        page.unroute("**/ui", interrupt)
+        require(not stream.exists() and not source.exists(), "Cancelled bake leaked an output")
+        require(inspect(run)["content"] == baseline["content"] and recipe()["copy"] == original, "Lost brush")
+    start = perf_counter()
+    button.click()
+    page.wait_for_selector("#modal", state="hidden")
+    result = inspect(run)
+    print(f"Validated instance trial + commit {perf_counter() - start:.3f}s", flush=True)
+    require(result["selection"] == key and not result["previewError"], result["selection"])
+    require(set(result["runtime"]["entities"]) - set(baseline["runtime"]["entities"]) == {key}, "Expanded rows")
+    if run.info["target"] == "windows":
+        gpu = result["runtime"]["resources"]["gpu"]["stage"]["placements"]
+        require(gpu["count"] == 12 and gpu["gpuBytes"] == 12 * 64 and gpu["draws"] > 0, gpu)
+    require(sha256(stream.read_bytes()).hexdigest() == compiled["sha256"], "Trial differs from disk")
+    require(read_object(source)["copy"] == original, "Recipe lost its authored strokes")
+    require((game.path / MAIN).read_bytes() == scene, "Baked scene was published without Save")
+    shot(page, reports / "instances.png")
+    press(page, "redrawBrush")
+    page.wait_for_selector("#brushBake:enabled")
+    require(recipe()["copy"] == original, "Redraw changed author values")
+    page.locator("#brushCount").fill("32")
+    button.click()
+    page.wait_for_function("document.querySelector('#brushBake').textContent.includes('确认烘焙 32 份')")
+    edited = run.op("plan", recipe())["instanceDraft"]
+    require(edited["file"] != compiled["file"] and edited["id"] == key, "Unexpected replacement")
+    shot(page, reports / "redraw.png")
+    button.click()
+    page.wait_for_selector("#modal", state="hidden")
+    require(run.op("instances.read", {"id": key})["file"] == edited["file"], "Did not replace root")
+    command(page, run, "undo")
+    require(inspect(run)["content"] == result["content"], "Rebake undo failed")
+    command(page, run, "redo")
+    save(page, run)
+    require(read_object(game.path / MAIN)["entities"][-1]["mesh"]["instances"] == edited["file"], "Lost asset")
+    require(sha256(stream.read_bytes()).hexdigest() == compiled["sha256"], "Previous version overwritten")
+    # Let a CLI client revise the saved root via the same transaction as the panel.
+    data = run.op("instances.read", {"id": key})
+    args = {"copy": data["copy"], "instances": data["instances"]}
+    args["copy"]["scatter"]["seed"] += 1
+    final = run.op("plan", args)["instanceDraft"]
+    result = command(page, run, "instances.bake", {**args, "ticket": final["ticket"]})
+    require(result["result"]["file"] == final["file"], "CLI bake lost its output")
+    (change,) = result["changes"]
+    require(change["path"] == f"/entities/{key}/mesh/instances", change)
+    command(page, run, "undo")
+    require(not inspect(run)["dirty"], "Saved placement not restored")
 
 
 def main():

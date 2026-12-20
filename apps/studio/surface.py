@@ -30,8 +30,8 @@ def cube(origin, axes):
             yield corners[i], corners[i + a + b], corners[i + b]
 
 
-def triangles(source, origin, axes):
-    for total, count, _, _, (offset, local), part in source.parts():
+def triangles(source, origin, axes, rules):
+    for total, count, _, _, (offset, local), part in source.parts(rules):
         limit(total <= MAX_TRIANGLES)
         positions = source.accessor(part["attributes"]["POSITION"], True)
         indices = source.accessor(part["indices"], False) if "indices" in part else None
@@ -126,19 +126,23 @@ def load(session, spec, keys, cache):
     require(kind in ("model", "collider"), "请选择可见模型 model 或网格碰撞体 collider。")
     entity = objects[target]
     origin, axes, _ = pose(objects, target, cache)
-    model = entity.get("mesh", {}).get("model", "")
+    mesh = entity.get("mesh", {})
+    model, rules = mesh.get("model", ""), mesh.get("nodes", {})
     body = entity.get("body3d") or {}
     require(body.get("type", "static") == "static", "请指定静态表面。", "invalid_surface")
     if kind == "collider":
         require(body.get("shape") == "mesh", "该对象没有网格碰撞体。", "invalid_surface")
         origin = center(entity, body)
+        rules = body.get("nodes") or ({} if body.get("model") else rules)
         model = body.get("model") or model
+    else:
+        require(not mesh.get("instances"), "成组实例表面请指定独立碰撞代理。", "invalid_surface")
     require(
         model == "@cube" or model.lower().endswith((".gltf", ".glb")),
         "请选择方块或静态 glTF、GLB 三角网格。",
         "invalid_surface",
     )
-    key = (session.project.path, model, origin, axes)
+    key = (session.project.path, model, tuple(sorted(rules.items())), origin, axes)
 
     def build():
         old = getattr(session, "_scatter_surface", None)
@@ -150,7 +154,14 @@ def load(session, spec, keys, cache):
         if model == "@cube":
             return Surface(key, cube(origin, axes), {})
         source = collision_mesh.Source(session, model)
-        return Surface(key, triangles(source, origin, axes), source.files)
+        return Surface(key, triangles(source, origin, axes, rules), source.files)
 
     session._scatter_surface = index = collision_mesh.read_mesh(model, build)
-    return index, {"target": target, "kind": kind, "model": model, "box": index.box, "faces": index.count}
+    return index, {
+        "target": target,
+        "kind": kind,
+        "model": model,
+        "nodes": rules,
+        "box": index.box,
+        "faces": index.count,
+    }

@@ -304,14 +304,14 @@ def stage(
                          (ROOT/"engine/shaders","engine/shaders")]:
         paths = resources(root, prefix)
         if sequence is not None and prefix == "assets":
-            # Only Studio's isolated candidate can supply one unpublished track.
+            # Only Studio's isolated candidate can supply one unpublished asset.
             # Use the usual sort, hash ledger, glyph cache and Web packer for the preview.
-            folder = {".sequence": "sequences", ".input": "inputs"}.get(sequence.parent.name)
+            folder = {".sequence": "sequences", ".input": "inputs", ".instances": "instances"}.get(sequence.parent.name)
             if (
                 not dev
                 or platform not in ("windows", "web")
                 or release
-                or not sequence.name.endswith(".json")
+                or not sequence.name.endswith(".instances" if folder == "instances" else ".json")
                 or sequence.name.startswith(".")
                 or ":" in sequence.name
                 or "\\" in sequence.name
@@ -322,6 +322,8 @@ def stage(
                 raise ValueError("Invalid Studio track candidate")
             paths = dict(paths)
             name = f"assets/{folder}/" + sequence.name
+            if folder == "instances" and name in paths:
+                raise ValueError("Studio placement streams are immutable")
             if any(k != name and k.casefold() == name.casefold() for k in paths):
                 raise ValueError("Studio track path differs in case")
             paths[name] = sequence

@@ -99,7 +99,7 @@ def sampler(strokes, radius, rng):
     Choose a capsule by its area. Where two overlap, only the first segment
     owns the point. This also works for very distant, disconnected islands.
     """
-    spans, areas = [], []
+    spans, areas, boxes, overlaps = [], [], [], []
     circle = pi * radius * radius
     total = 0.0
     seen = set()
@@ -112,6 +112,18 @@ def sampler(strokes, radius, rng):
             length = hypot(u - x, v - z)
             dx, dz = ((u - x) / length, (v - z) / length) if length else (1.0, 0.0)
             area = length * 2 * radius + circle
+            # Only nearby stroke segments can own the same point. Compute
+            # this once for at most 256 segments, not once per candidate.
+            left, right = min(x, u) - radius, max(x, u) + radius
+            near, far = min(z, v) - radius, max(z, v) + radius
+            overlaps.append(
+                [
+                    spans[j]
+                    for j, (a, b, c, d) in enumerate(boxes)
+                    if left <= b and a <= right and near <= d and c <= far
+                ]
+            )
+            boxes.append((left, right, near, far))
             spans.append((x, z, dx, dz, length, area))
             total += area
             areas.append(total)
@@ -127,8 +139,7 @@ def sampler(strokes, radius, rng):
         else:
             a, b = rng.random() * length, (2 * rng.random() - 1) * radius
         u, v = x + a * dx - b * dz, z + a * dz + b * dx
-        for j in range(i):
-            x, z, dx, dz, length, _ = spans[j]
+        for x, z, dx, dz, length, _ in overlaps[i]:
             along = min(length, max(0, (u - x) * dx + (v - z) * dz))
             if (u - x - along * dx) ** 2 + (v - z - along * dz) ** 2 <= radius * radius:
                 return None

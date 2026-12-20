@@ -85,6 +85,11 @@ dialog:has(.array-desk){width:min(1024px,96vw);max-height:95vh}
 dialog:has(.brush-desk){width:min(1140px,96vw)}
 .brush-desk{grid-template-columns:minmax(0,1fr) 282px;gap:18px}
 .brush-desk .array-preview{position:sticky;top:0}
+#brushFile{color:var(--muted);font-size:12px;line-height:1.5;margin-right:auto;overflow-wrap:anywhere}
+#brushFile.error{color:#ffb29a}
+dialog:has(.brush-desk) .dialog-actions{flex:none}
+dialog:has(.brush-desk) .dialog-actions button{flex:none}
+@media(max-width:740px){dialog:has(.brush-desk) .dialog-actions{flex-wrap:wrap}#brushFile:not(:empty){width:100%}}
 #brushViews{margin-top:0}
 #brushView{outline-offset:-2px}
 #brushPick{color:var(--gold)}

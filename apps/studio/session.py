@@ -13,7 +13,7 @@ from toolchain.build.identity import identify, fingerprint, verify_build
 from toolchain.projects.project import Project, Problem, VERSION, build, parse_object, read_object, projects
 from .document import CAMERAS, Document, require, valid_value
 from . import writeback, records, comparison, composition, lighting, resources, sequences, collision
-from . import collision_mesh, inputs, prefab_export
+from . import collision_mesh, inputs, instance_assets, instance_bake, prefab_export
 from .scenes import SceneLibrary
 from .hosts import for_target
 from toolchain.projects.validate import Check
@@ -36,6 +36,7 @@ READS = {
     "colliders.mesh",
     "resources.scan",
     "sequence.read",
+    "instances.read",
     "input.read",
     "catalog",
     "catalog.preview",
@@ -86,6 +87,7 @@ OPERATIONS = (
     "compose",
     "scene.open",
     "resources.reload",
+    "instances.bake",
     "sequence.save",
     "input.save",
     "prefab.export",
@@ -126,6 +128,8 @@ AUTHORING = {
     "save",
     "transaction",
     "sequence.save",
+    "instances.bake",
+    "instances.read",
     "input.save",
     "prefab.export",
     "prefab.extract",
@@ -626,7 +630,11 @@ class Session:
             if op == "catalog":
                 return composition.listing(self, a)
             if op == "catalog.preview":
-                entry = composition.resolve(self, a.get("source"))
+                source = a.get("source")
+                if isinstance(source, str) and source.startswith("assets/") and source.endswith(".instances"):
+                    entry = instance_assets.inspect(self, source)
+                else:
+                    entry = composition.resolve(self, source)
                 return {"revision": self.revision, "item": {k: v for k, v in entry.items() if k != "row"}}
             if op == "prefab.extract":
                 return prefab_export.prepare(self, a)
@@ -634,8 +642,14 @@ class Session:
                 return lighting.listing(self, a)
             if op == "colliders":
                 return collision.listing(self, a)
+            if op == "instances.read":
+                return instance_bake.read(self, a)
             if op == "plan":
-                plan = composition.plan(self, a, preview=actor == "ui")
+                query = dict(a)
+                options = query.pop("instances", None)
+                plan = composition.plan(self, query, preview=actor == "ui")
+                if "instances" in a:
+                    plan["instanceDraft"] = instance_bake.proposal(self, plan, query.get("copy"), options)
                 if not plan["additions"] and plan.get("pattern", {}).get("kind") == "scatter":
                     if actor == "ui":
                         del plan["additions"]
@@ -701,6 +715,8 @@ class Session:
                         "已有新修改，请刷新后再操作。", "stale_revision", current=self.revision)
             if op == "resources.reload":
                 return self.reload_resources(a)
+            if op == "instances.bake":
+                return self.reload_resources({"replay": False}, instance_bake.Candidate(self, a, actor))
             if op == "sequence.save":
                 require(self.doc.three, "序列需要 3D 场景。", "wrong_scene")
                 return self.reload_resources({"replay": True}, sequences.draft(self, a, actor))

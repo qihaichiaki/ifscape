@@ -39,7 +39,7 @@ def files(project, versions):
     ]
     for name, item, size in sorted(paths):
         suffix = item.suffix.lower()
-        if suffix in MEDIA:
+        if suffix in MEDIA or suffix == ".instances":
             if not name.startswith("assets/"):
                 continue
         elif suffix not in (".glb", ".gltf", ".ibl", ".look", ".json", ".lua", ".cpp", ".hpp", ".h"):
@@ -182,8 +182,14 @@ class Pending:
         for doc in [self.doc, *self.cache.values()]:
             check_history(doc, removed, scene_index=self.index, graph_changed=graph_changed)
         if candidate:
+            if candidate.kind == "instances":
+                self.doc = candidate.preview_document(session, self.index)
             updated = {f["path"]: f for f in session.files}
-            updated[candidate.file] = {"path": candidate.file, "type": "json", "bytes": len(candidate.payload)}
+            updated[candidate.file] = {
+                "path": candidate.file,
+                "type": Path(candidate.file).suffix[1:],
+                "bytes": len(candidate.payload),
+            }
             self.files = [updated[k] for k in sorted(updated)]
         else:
             self.files = list(files(project, versions))
@@ -200,6 +206,8 @@ class Pending:
         }
         if candidate:
             self.command[candidate.kind] = candidate.command
+            if candidate.kind == "instances" and session.target == "web":
+                self.command["draftFiles"] = self.doc.docs
 
     def build(self, session):
         if session.native and session.native.spare and not self.candidate:
@@ -260,7 +268,10 @@ class Pending:
                 library.views.pop(self.doc.scene, None)
                 session.dimension = dimension
                 session.visit(self.doc.scene, editing=True)
-            session.reconcile(session.selected_ids)
+            if self.candidate and self.candidate.kind == "instances":
+                session.reconcile([self.candidate.id])
+            else:
+                session.reconcile(session.selected_ids)
         # A native player using this very bundle still has the executable
         # open. NativeHost retires that process and then frees the directory.
         if previous and previous is not getattr(session.native, "work", None):

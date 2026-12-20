@@ -39,6 +39,17 @@ def describe():
         },
         "pivot": "ids[-1]",
         "space": "world",
+        "instanceDraft": {
+            "op": "plan",
+            "options": {"instances": {"clusterSize": 64}},
+            "source": "/instanceDraft/source",
+            "bake": {
+                "op": "instances.bake",
+                "args": ["copy", "instances", "ticket"],
+                "ticket": "/instanceDraft/ticket",
+            },
+            "redraw": {"op": "instances.read", "args": {"id": "<group>"}},
+        },
         "examples": [
             {
                 "copy": {

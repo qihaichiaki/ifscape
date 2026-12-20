@@ -18,3 +18,22 @@ python art/rebuild.py UAL1_RM.glb rebuilt.glb
 ifscape asset preflight rebuilt.glb
 ifscape asset gait rebuilt.glb --clip Walk --clip Jog --clip Sprint --idle Idle_Loop --left ball_l --right ball_r --out rebuilt.motion.json --json
 ```
+
+## 可选的动作匹配实验
+
+默认脚本使用动画图，包含跳跃和脚步标记。要单独试验按目标速度及姿势检索前进动作，可在工程根目录运行下面的命令。模型与索引一一对应，重新导出模型后请重建索引。命令只写到新文件。
+
+```powershell
+ifscape asset motion-index assets/models/actor.glb --profile art/motion-index.json --out assets/moves.match.json --json
+```
+
+用 `c.motionMatch3D("actor","assets/moves.match.json",{velocity={0,3},goal={velocity={0,5.86}}})` 更新地面姿势。速度用角色局部 XZ 坐标，正 Z 向前。控制器已移动角色时不要再叠加返回的 `rootDelta`。在同一个角色上调用会接管原有动画图，建议先在副本中试验。
+
+若要扩展到八向跑步和左右转身，把上面记录的 CC0 原件放到临时目录，将以下命令中的原件路径换成实际位置。目标文件使用新名称，动作匹配调用中同时换成新模型和新索引。横移两脚的反向速度不对称，配方取每秒 2.25 米，烘焙报告保留 `travelMismatch` 以便后续校准。
+
+```powershell
+$recipe = Get-Content -LiteralPath art/ual1.motion-index.json -Raw | ConvertFrom-Json
+$clips = @($recipe.clips | ForEach-Object { "--clip"; $_.clip })
+ifscape asset root-motion D:\path\UAL1_RM.glb --root root --origin bind --yaw @clips --out assets/models/ual1.glb
+ifscape asset motion-index assets/models/ual1.glb --profile art/ual1.motion-index.json --out assets/ual1.match.json --json
+```

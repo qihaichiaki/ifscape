@@ -6,6 +6,7 @@ import {bounds} from './staging.js';
 import {mapPoint} from './player.js';
 import {Guides} from './guides.js';
 import {surfaces,form,controls,footer} from './brush-fields.js';
+import {baking} from './brush-bake.js';
 
 function framing(scene,view,box,clearance){
   const cam=scene.camera();
@@ -31,6 +32,7 @@ function coverage(g,strokes,radius,cursor){
   for(const points of strokes){
     const first=project(points[0]);
     c.moveTo(...first);
+    if(points.length===1)c.lineTo(...first);
     for(const p of points)c.lineTo(...project(p));
   }
   c.strokeStyle='#52f5cd40';c.lineWidth=2*r;c.stroke();
@@ -56,8 +58,8 @@ function summary(plan,lineCount){
   return [primary,(p.shortfall&&p.strict?'未满目标份数。':'')+(reasons?'已排除　'+reasons:'所有候选点均符合条件。')];
 }
 
-function observation(player,scene,doc,camera,plan,picking){
-  const hidden=new Set(scene.hidden()),previews=[],additions=[];
+function observation(player,scene,doc,camera,plan,picking,excluded){
+  const hidden=new Set(scene.hidden(excluded)),previews=[],additions=[];
   const {target,model,kind}=plan.pattern.surface;
   const live=player.last.entities;
   if(!picking){
@@ -69,7 +71,8 @@ function observation(player,scene,doc,camera,plan,picking){
       let id='brush_proxy';
       while(Object.hasOwn(live,id)||additions.some(e=>e.id===id))id+='_';
       hidden.add(target);
-      additions.push({id,position:bodyFrame(e).origin,rotation,scale,mesh:{model,color:'#91dcca'}});
+      additions.push({id,position:bodyFrame(e).origin,rotation,scale,
+        mesh:{model,color:'#91dcca',nodes:plan.pattern.surface.nodes}});
     }else{
       for(let id=target;id;id=doc[id].parent){
         const {position,rotation,scale}=doc[id];
@@ -83,9 +86,11 @@ function observation(player,scene,doc,camera,plan,picking){
     ...(additions.length?{additions}:{})};
 }
 
-export function scatter(app,s,errorText){
-  const {player}=app,scene=player.observer,ids=s.selectedIds,doc=s.document.values.entities;
+export function scatter(app,s,errorText,saved){
+  const {player}=app,scene=player.observer,ids=saved?.copy.ids||s.selectedIds,doc=s.document.values.entities;
+  const spec=saved?.copy.scatter,excluded=saved?[saved.id]:[];
   const items=surfaces(scene,doc,ids);
+  if(saved&&!items.some(row=>row.id===spec.target)){app.toast('配方中的目标表面已不可用。',true);return;}
   if(!items.length){app.toast('请在场景中准备另一块静态表面，可用方块、GLB、glTF 或网格碰撞体。',true);return;}
   const {size}=bounds(scene,doc,ids);
   app.modal('表面散布 · '+ids.length+' 项',`<div class="array-desk brush-desk">
@@ -105,25 +110,30 @@ export function scatter(app,s,errorText){
         <button id="brushMarks" aria-pressed="true">显示标记</button>
       </div>
       <p id="brushResult" aria-live="polite"></p><div id="brushDetail" class="hint"></div>
-      <details class="brush-recipe"><summary>查看配方 · 可用于 plan 和 compose</summary>
+      <details class="brush-recipe"><summary>查看配方 · 可用于 ${saved?'plan 和 instances.bake':'plan 和 compose'}</summary>
         <textarea id="brushRecipe" readonly aria-label="散布配方 JSON"></textarea>
-        <button id="brushCopy">复制配方</button></details>
+        <button id="brushCopy">复制配方</button>
+        <button id="brushDraft">生成实例清单</button>
+        <p class="hint" id="brushDraftHint">单个静态模型可生成烘焙清单。含子级或碰撞的对象请保留为可编辑布景。</p>
+        <div id="brushOutput" hidden><textarea id="brushInstances" readonly aria-label="静态实例清单 JSON"></textarea>
+          <button id="brushDraftCopy">复制实例清单</button></div></details>
     </div>
     ${form(items,size,ids)}
     </div><p class="hint array-help">按场景草稿中目标表面的最高处投影。间距按水平距离计算。添加后可整批撤销。</p>`,footer());
   const modal=$('#modal'),canvas=$('#brushView'),message=$('#brushResult'),detail=$('#brushDetail');
-  const apply=$('[data-action="applyBrush"]',modal),fields=controls(items,update);
+  const apply=$('[data-action="applyBrush"]',modal),fields=controls(items,update,spec);
   const pick=$('#brushPick'),undo=$('#brushUndo'),clear=$('#brushClear'),tip=$('#brushTip');
   const recipe=$('#brushRecipe'),copy=$('#brushCopy'),marks=$('#brushMarks'),views=$$('[data-brush-view]');
   const {width,height}=player.canvas;
   canvas.width=width;canvas.height=height;canvas.style.setProperty('--array-ratio',String(width/height));
-  const strokes=[],guide=new Guides(scene,canvas);
+  const strokes=spec?structuredClone(spec.strokes||[[spec.center]]):[],guide=new Guides(scene,canvas);
   let view='top',picking=false,marked=true,stroke=null,drag=null;
   let args,plan,camera,frame,serial=0,timer,rendering=false,pending=false,ready=false;
   let emptyFrame=false;
   const valid=()=>modal.open&&canvas.isConnected&&s.copy===app.state.copy&&s.revision===app.state.revision&&
     !player.playing&&player.content===s.content;
-  const error=text=>{apply.disabled=true;message.className='error';message.textContent=text;detail.textContent='';};
+  const bake=baking(app,s,saved,valid,errorText);
+  const error=text=>{apply.disabled=true;bake.clear();message.className='error';message.textContent=text;detail.textContent='';};
   const stale=()=>error('工作区已变动，请关闭后重新打开散布工具。');
   const total=()=>strokes.reduce((sum,line)=>sum+line.length,0);
   function toolbar(){
@@ -147,11 +157,13 @@ export function scatter(app,s,errorText){
     message.className=strokes.length&&p.shortfall?'warning':'';
     message.textContent=title;detail.textContent=text;
     apply.disabled=!!blocked||picking;
+    bake.set(args,apply.disabled||p.nodes!==p.copies);
   }
   async function paint(reset=false){
     if(!valid())return stale();
     if(!plan)return;
     apply.disabled=true;
+    bake.set(args,true);
     if(reset||!camera){
       const spec=args.copy.scatter;
       camera=framing(scene,view,plan.pattern.surface.box,Math.max(2,size[1]*spec.scale[1]+Math.abs(spec.lift)+1));
@@ -169,7 +181,7 @@ export function scatter(app,s,errorText){
     const turn=serial,next=document.createElement('canvas');
     next.width=width;next.height=height;
     try{
-      const query=observation(player,scene,doc,camera,plan,picking);
+      const query=observation(player,scene,doc,camera,plan,picking,excluded);
       await player.draw(query,next,undefined,{preview:true});
       if(!valid())return stale();
       if(turn!==serial||pending)return;
@@ -181,6 +193,7 @@ export function scatter(app,s,errorText){
   function invalidate(){
     serial++;clearTimeout(timer);plan=null;apply.disabled=true;
     copy.disabled=true;copy.textContent='复制配方';recipe.value='';
+    bake.clear();
   }
   function update(reset=false){
     invalidate();toolbar();
@@ -196,7 +209,7 @@ export function scatter(app,s,errorText){
       if(turn!==serial||!reply)return;
       if(!valid()||reply.revision!==s.revision)return stale();
       args=request;plan=reply;
-      recipe.value=JSON.stringify(args);copy.disabled=false;
+      recipe.value=JSON.stringify(saved?{...args,instances:saved.instances}:args);copy.disabled=false;
       paint(reset);
     },85);
   }
@@ -211,7 +224,7 @@ export function scatter(app,s,errorText){
     const turn=serial;
     ready=false;
     try{
-      const result=await player.observe({op:'observe',camera3d:camera,hidden:scene.hidden(),point:mapPoint(canvas,event)});
+      const result=await player.observe({op:'observe',camera3d:camera,hidden:scene.hidden(excluded),point:mapPoint(canvas,event)});
       if(turn!==serial||!valid())return;
       ready=true;
       if(!fields.select(result.pick?.id))return error('没有拾取到其他静态表面。请换个位置，或从右侧列表选择。');
@@ -278,13 +291,16 @@ export function scatter(app,s,errorText){
     camera={...next,target:add(next.target,offset),eye:add(next.eye,offset)};
     paint();
   };
-  copy.onclick=async()=>{
-    try{await navigator.clipboard.writeText(recipe.value);copy.textContent='已复制';}
-    catch{recipe.focus();recipe.select();copy.textContent='请按 Ctrl + C';}
-  };
+  function clipboard(button,text){
+    button.onclick=async()=>{
+      try{await navigator.clipboard.writeText(text.value);button.textContent='已复制';}
+      catch{text.focus();text.select();button.textContent='请按 Ctrl + C';}
+    };
+  }
+  clipboard(copy,recipe);clipboard($('#brushDraftCopy'),$('#brushInstances'));
   apply.onclick=async()=>{
     if(!valid())return stale();
-    if(!plan||apply.disabled)return;
+    if(!plan||saved||apply.disabled)return;
     const n=plan.pattern.copies;
     apply.disabled=true;
     if(await app.op('compose',args,s.revision,e=>error(errorText(e)))){

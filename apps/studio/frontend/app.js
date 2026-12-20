@@ -507,7 +507,7 @@ class Workbench{
     else if(action==='layouts')this.menu('视图',a);
     else if(action==='tool')this.op('tool',{name:key});
     else if(action==='arrange')this.player.observer.arrange(key);
-    else if(['duplicate','array','scatter','remove'].includes(action))await compose(this,action);
+    else if(['duplicate','array','scatter','redrawBrush','remove'].includes(action))await compose(this,action);
     else if(action==='solo'||action==='soloExit')this.player.observer.solo();
     else if(action==='lighting')await showLighting(this,{tab:j>=0?key:''});
     else if(action==='materials')await showMaterials(this);
@@ -574,7 +574,7 @@ class Workbench{
       else if(s.dimension==='3d'&&/^assets\/sequences\/[^/]+\.json$/.test(key))await showSequence(this,key);
       else if(s.dimension==='3d'&&key.endsWith('.look')&&this.panels.catalog.files.get(key)?.look)
         await showLighting(this,{tab:'grade',look:key});
-      else this.panels.preview(key);
+      else await this.panels.preview(key);
     }
     else if(action==='assetSearch'){$('#modal').close();this.panels.tree.asset(key);}
     else if(action==='jump'){$('#modal').close();this.select(key);}

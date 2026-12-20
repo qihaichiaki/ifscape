@@ -14,7 +14,7 @@ export function references(entity){
   const m=entity.mesh,extra=[entity.sprite?.texture,entity.light?.cookie,entity.probe?.map];
   if(!m)return extra.filter(Boolean);
   const overrides=Object.values(m.materials||{});
-  return [m.model,m.lodModel,m.texture,...extra,...overrides.flatMap(v=>maps.map(key=>v?.[key]))].filter(Boolean);
+  return [m.model,m.lodModel,m.instances,m.texture,...extra,...overrides.flatMap(v=>maps.map(key=>v?.[key]))].filter(Boolean);
 }
 
 const matches=(a,b)=>a===b||!!a&&!!b&&Object.keys(a).length===Object.keys(b).length&&

@@ -22,6 +22,7 @@ template <class F> void mediaIn(const World& world, const F& mark) {
         const auto& mesh = *e.mesh;
         mark(mesh.model, false);
         mark(mesh.lodModel, false);
+        mark(mesh.instances, false);
         mark(mesh.texture, true);
         for (const auto& [slot, surface] : mesh.materials) {
             mark(surface.albedo, true);

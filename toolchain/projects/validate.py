@@ -571,12 +571,12 @@ class Check:
             key = tuple(sorted(rules.items())), collision
             self.node_selections.setdefault(name, {}).setdefault(key, self.file + "#" + path)
 
-    def instances(self, path, mesh):
+    def instances(self, path, mesh, *, planned=False):
         field = path + "/instances"
         file = mesh.get("instances")
         if not isinstance(file, str) or not file.endswith(".instances") or len(file.encode("utf8", "replace")) > 240:
             self.issue(field, "expected an assets/*.instances placement file")
-        else:
+        elif not planned:
             self.reference(field, file)
         if any(
             mesh.get(key) for key in ("animation", "blendAnimation", "layers", "constraints", "morphs", "occluders")
@@ -593,10 +593,14 @@ class Check:
         rules = mesh.get("nodes", {})
         if isinstance(rules, dict) and all(type(flag) is bool for flag in rules.values()):
             for name in (mesh.get("model"), mesh.get("lodModel")):
+                if not name or name in ("@sphere", "@cube"):
+                    continue
                 if isinstance(name, str) and name.endswith((".glb", ".gltf")):
                     self.instance_selections.setdefault(name, {}).setdefault(
                         tuple(sorted(rules.items())), self.file + "#" + field
                     )
+                else:
+                    self.issue(field, "placements require an @cube, @sphere or glTF model")
 
     def mesh_collider(self, path, obj, body):
         where = path + "/body3d"

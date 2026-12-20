@@ -106,13 +106,13 @@ void Temporal::batch() {
     single_ = nullptr;
 }
 void Temporal::append(uint64_t owner, unsigned primitive, const Mat4& model, const std::vector<Mat4>* bones,
-                      std::span<const float> morph, float sway) {
+                      std::span<const float> morph, float sway, uint64_t stream) {
     // Instances may reorder, change draw groups and disappear behind the
     // camera. Draw order alone or an entity name reused after destruction
     // would transfer the previous pose to a different object.
     const Surface* valid = nullptr;
     if (owner) {
-        auto& pair = surfaces_[{owner, primitive}];
+        auto& pair = surfaces_[{owner, primitive, stream}];
         auto& now = pair[write_];
         const auto& old = pair[write_ ^ 1];
         const bool consecutive = samples_ > 1 && old.stamp == serial_ - 1;

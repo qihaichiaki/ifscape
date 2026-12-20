@@ -27,6 +27,8 @@ class ShadowCache {
         unsigned primitive, texture;
         float transition, alpha, surfaceAlpha;
         bool doubleSided;
+        uint64_t stream{};
+        int first{};
         bool operator==(const Caster&) const = default;
     };
     struct Entry {

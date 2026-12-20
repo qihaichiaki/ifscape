@@ -1,5 +1,6 @@
 #pragma once
 #include "model.hpp"
+#include "instances.hpp"
 #include "morph.hpp"
 #include "pipeline.hpp"
 #include "lighting.hpp"
@@ -47,6 +48,10 @@ private:
         bool transparent, mirrored;
         Probes::Pair probes{};
         uint64_t owner{};
+        const PlacementBuffer* stream{};
+        const Mat4* node{};
+        int first{}, count{1};
+        Vec4 band{};
     };
     struct Instance { Mat4 transform; Vec4 color; float transition; };
     Assets& assets_;
@@ -70,6 +75,9 @@ private:
     VertexArray empty_;
     Buffer bones_,instances_;
     std::map<std::string,Model> models_;
+    std::map<std::string, PlacementBuffer> placements_;
+    PlacementLayout placementLayout_;
+    Vec3 viewer_{};
     std::vector<uint8_t> visibleNodes_; // scratch reused for every filtered submission
     MorphStreams morphs_;
     std::vector<Item> items_;
@@ -80,9 +88,13 @@ private:
     unsigned serial_{};
     Vec2 wind_{};
     double time_{};
-    int calls_{}, triangles_{}, visible_{}, batched_{}, culled_{}, reduced_{}, mirrorCalls_{};
-    int shadowCalls_{}, shadowTriangles_{}, rejected_{};
+    int calls_{}, mirrorCalls_{}, shadowCalls_{}, placementDraws_{};
+    int64_t triangles_{}, visible_{}, batched_{}, culled_{}, reduced_{}, shadowTriangles_{}, rejected_{},
+        placementCount_{};
     Model& asset(const std::string& file);
+    const PlacementBuffer& placements(const std::string& file);
+    void place(const PlacementBuffer& stream, Item item, const Mat4& root, const Mat4& node, bool far);
+    void describePlacements(Json& result) const;
     const Target& lightFrame(const Context& ctx, Viewport viewport, bool continuous = false);
     void enqueue(const Mesh& mesh, const Mat4& matrix, Vec3 eye, bool far, float transition, bool lit,
                  uint64_t owner = 0);
