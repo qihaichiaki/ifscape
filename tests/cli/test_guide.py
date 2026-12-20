@@ -1,0 +1,179 @@
+"""Keep the offline guide small, attributable and in step with the shipped kit."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from apps.cli import app, guide
+from toolchain.projects.project import ROOT, VERSION, Problem
+from toolchain.reference import catalog, examples, symbols
+from toolchain.reference.cards import detail
+from toolchain.reference.search import rank
+
+
+class GuideTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.data = catalog.build()
+        cls.items = cls.data["items"]
+
+    def query(self, *args):
+        with patch.object(catalog, "load", return_value=(self.data, None)):
+            return guide.dispatch(app._parse(["guide", "--json", *map(str, args)]))
+
+    def test_find_evidence_for_common_authoring_questions(self):
+        cases = {
+            "导入角色": "cli:asset blender",
+            "角色 落脚": "lua:footing3D",
+            "分区": "cli:asset partition",
+            "材质": "lua:material3D",
+            "帧诊断": "cli:benchmark",
+            "关节": "scene:joints3d",
+            "给网格换材质": "scene:mesh.materials",
+            "c.footing3D": "lua:footing3D",
+            "windowsTextures": "scene:player",
+            "frozen": "lua:context",
+        }
+        for terms, key in cases.items():
+            with self.subTest(query=terms):
+                result = self.query(*terms.split(), "--limit", 3)
+                self.assertIn(key, [r["id"] for r in result["results"]])
+                self.assertLess(len(catalog.encode(result)), 2048)
+        self.assertEqual(self.query("--kind", "lua", "关节")["results"][0]["id"], "lua:joint3D")
+        self.assertEqual(self.query("not_an_ifscape_symbol")["total"], 0)
+        self.assertEqual(self.query("--check")["format"], catalog.FORMAT)
+
+    def test_bounded_cards_link_real_complete_snippets(self):
+        self.assertNotIn(str(ROOT).replace("\\", "\\\\").encode(), catalog.encode(self.data))
+        self.assertLess(len(catalog.encode(self.data)), 2 * 1024 * 1024)
+        for key, row in self.items.items():
+            with self.subTest(key=key):
+                if not key.startswith("cli:"):
+                    file, line = row["source"].split(":")
+                    self.assertTrue((ROOT / file).is_file())
+                    self.assertGreater(int(line), 0)
+                for target in ("windows", "web"):
+                    card = detail(self.data, key, target, None, False)
+                    self.assertLessEqual(len(catalog.encode(card)), 6144)
+                    if not card["examples"]:
+                        continue
+                    ex = card["example"]
+                    self.assertTrue(ex["code"].strip())
+                    if ex["language"] == "json":
+                        json.loads(ex["code"])
+                    elif key.startswith("lua:") and key != "lua:context":
+                        self.assertIn(key, [k for k, _, _ in examples.lua_calls(ex["code"], "test", 1)])
+        self.assertEqual(self.query("--detail", "lua:context")["item"]["requiredHooks"], ["update"])
+        self.assertIn("id", self.items["scene:game"]["fields"])
+        self.assertIn("roughness", self.items["scene:mesh.materials"]["fields"])
+        self.assertIn("keepDistance", self.items["scene:partition"]["fields"])
+        self.assertIn("motor", self.items["scene:joints3d"]["fields"])
+
+    def test_signature_only_for_corresponding_formals(self):
+        card = self.query("--detail", "lua:footing3D")["item"]
+        self.assertEqual(card["signature"], "c.footing3D(actor, feet, options)")
+        self.assertEqual(card["optional"], ["options"])
+        self.assertIn("script3d.hpp:", card["declaration"])
+        self.assertNotIn("signature", self.items["lua:joint3D"])
+        self.assertNotIn("lua:collision3D", self.items)  # C++ only
+        self.assertIn(
+            "c.footing3D(", self.query("--detail", "lua:footing3D", "--example", 2)["item"]["example"]["code"]
+        )
+
+    def test_read_only_pages_and_hybrid_project_route(self):
+        first = self.query("--kind", "lua", "--limit", 2)
+        second = self.query("--kind", "lua", "--limit", 2, "--offset", first["nextOffset"])
+        self.assertFalse({r["id"] for r in first["results"]} & {r["id"] for r in second["results"]})
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {"IFSCAPE_HOME": tmp}):
+            project = Path(tmp) / "项目 甲"
+            project.mkdir()
+            (project / "game.json").write_bytes((ROOT / "templates/basic3d/game.json").read_bytes())
+            opts = app._parse(["guide", "--project", str(project), "--detail", "scene:game"])
+            with patch.object(catalog, "load", return_value=(self.data, {"luaPlayers": ["windows"]})):
+                self.assertEqual(guide.dispatch(opts)["project"]["route"], "prebuiltLua")
+                opts.target = "web"
+                self.assertEqual(guide.dispatch(opts)["project"]["route"], "compiler")
+                opts.target = "windows"
+                (project / "src").mkdir()
+                (project / "src/game.cpp").touch()
+                result = guide.dispatch(opts)
+                self.assertEqual(result["project"]["route"], "compiler")
+                self.assertTrue(result["project"]["cpp"])
+                self.assertIn("windows-cpp", result["checkTarget"])
+            self.assertEqual(list(Path(tmp).iterdir()), [project])
+
+    def test_target_specific_usage_and_workshop_command(self):
+        for name in ("benchmark", "build", "studio open"):
+            key = "cli:" + name
+            native = detail(self.data, key, "windows", None, False)
+            web = detail(self.data, key, "web", None, True)
+            self.assertTrue(native["example"]["code"].startswith("python ifscape.py "))
+            self.assertTrue(web["example"]["code"].startswith(".\\Ifscape.Cli.exe "))
+            self.assertIn("web", web["example"]["code"])
+            self.assertNotIn("--profile", web["example"]["code"])
+        web = self.query("--detail", "cli:benchmark", "--target", "web")["item"]
+        self.assertIn("--profile", web["unsupportedOptions"])
+        self.assertEqual(
+            self.items["cli:benchmark"]["options"]["--warmup"]["default"], app._parse(["benchmark"]).warmup
+        )
+        self.assertIn(
+            "windowsTextures", self.query("--target", "web", "--detail", "scene:player")["item"]["ignoredFields"]
+        )
+
+    def test_unknown_usage_has_actionable_errors(self):
+        for argv, code in (
+            (("--limit", 9), "usage"),
+            (("--detail", "lua:unknown"), "guide_id"),
+            (("--example", 1), "usage"),
+            (("--check", "q"), "usage"),
+            (("--detail", "lua:footing3D", "--example", 10000), "guide_example"),
+        ):
+            with self.subTest(argv=argv), self.assertRaises(Problem) as caught:
+                self.query(*argv)
+            self.assertEqual(caught.exception.code, code)
+
+    def test_source_drift_is_not_silently_guessed(self):
+        def renamed(path):
+            return (ROOT / path).read_text(encoding="utf-8").replace('op=="footing3D"', 'op=="typo3D"')
+
+        with self.assertRaisesRegex(Problem, "registry"):
+            dict(symbols.lua(renamed))
+        for lang, text in (
+            ("lua", 'c.unknownMethod("x")'),
+            ("json", "{"),
+            ("powershell", "python ifscape.py asset unknown"),
+            ("powershell", "python ifscape.py benchmark --unknown-option"),
+        ):
+            with self.subTest(text=text), self.assertRaises(Problem):
+                examples.markdown(dict(self.items), {}, "docs/test.md", f"# Test\n```{lang}\n{text}\n```\n")
+        self.assertFalse(list(examples.lua_calls('-- c.typo()\nlocal s="c.other()"', "test", 1)))
+        self.assertEqual(rank(self.items, "c.footing3D", "lua")[0], "lua:footing3D")
+
+    def test_workshop_integrity_and_detached_lookup(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            kit = Path(tmp) / "离线 工具"
+            engine = kit / "Engine"
+            file = engine / catalog.INDEX
+            file.parent.mkdir(parents=True)
+            (kit / "Ifscape.Cli.exe").touch()
+            raw = catalog.encode(self.data)
+            file.write_bytes(raw)
+            sha = hashlib.sha256(raw).hexdigest()
+            info = {"version": VERSION, "luaPlayers": ["windows"], "sha256": {"Engine/" + catalog.INDEX: sha}}
+            (kit / "package.json").write_bytes(catalog.encode(info))
+            with patch.object(catalog, "ROOT", engine):
+                self.assertEqual(catalog.load()[0], self.data)  # no bindings, docs or templates on disk
+                changed = {**self.data, "inputs": {**self.data["inputs"], "docs/materials.md": "edit"}}
+                with patch.object(catalog, "build", return_value=changed), self.assertRaises(Problem) as drift:
+                    catalog.load(check=True)
+                self.assertEqual(drift.exception.details["files"], ["docs/materials.md"])
+                file.write_bytes(raw + b" ")
+                with self.assertRaises(Problem) as checksum:
+                    catalog.load()
+                self.assertEqual(checksum.exception.code, "guide_drift")

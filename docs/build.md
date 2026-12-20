@@ -6,6 +6,7 @@
 $p = '..\MyGame'
 python ifscape.py validate $p --json
 python ifscape.py build $p --platform windows --dev --json
+python ifscape.py build $p --platform web --dev --json
 python ifscape.py test $p --platform windows --headless
 python ifscape.py test $p --platform web --headless
 python ifscape.py package $p --platform windows --dest ..\deliveries

@@ -46,6 +46,14 @@ if c.pressed("E") then c.spatial("assets/bell.wav", 10, 3, -8, .6, 18) end
 
 同一槽位反复提交相同路径会保留播放位置。增益、左右平衡和倍率连续过渡。换文件时旧声淡出，新声淡入。每槽最多保留一份淡出尾音。将增益调为零会继续走时，`c.stopLoop(0, .25)` 会用四分之一秒结束并释放这个声源。传入零会立即停掉该槽和尾音。槽位属于当前场景会话，重置或切场时重建。
 
+给离开关卡的动作加一声提示。在 `update` 响应离开事件时调用，随后停止向槽 0 提交循环。`playOnce` 限制同一模拟步中同组重复触发。
+
+```lua
+c.playOnce("exit", "assets/bell.wav", .6, 0, 1)
+c.stopLoop(0, .25)
+c.stopMusic(.5)
+```
+
 | Lua 调用与缺省值 | C++ 对应方法 |
 | --- | --- |
 | `c.prepareAudio(file)` | `c.audio.prepare(file)` |

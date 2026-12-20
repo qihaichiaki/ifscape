@@ -26,6 +26,29 @@ with Path("lintel.glb").open("xb") as output:
 
 也可以只给材质设置自发光，例如 `BinaryScene(m, materials={"flame": {"emissive": [5, 3, .5]}})`。三通道使用非负的线性强度，超过 1 会写入 glTF 的 `KHR_materials_emissive_strength`。省略时粗糙度取 1、金属度取 0。`factor` 为 0 到 1 的 RGBA 四通道。自发光影响自身和泛光，要照亮周围还需一盏灯或一次探针烘焙。
 
+## 在场景或 Lua 中改材质
+
+把上面的模型放到 `assets/lintel.glb`。场景中按 glTF 材质名选择槽位，`*` 匹配其余槽。下面是一条可放进 `entities` 数组的记录。
+
+```json
+{
+  "id": "arch",
+  "mesh": {
+    "model": "assets/lintel.glb",
+    "materials": {"slate": {"roughness": 0.55, "metallic": 0.2}}
+  }
+}
+```
+
+在 `start` 或 `update` 里用 `c.material3D` 读取或修改槽。两个参数读取对应的覆盖值，尚未覆盖时返回 `nil`。第三个参数是局部修改表，传 `false` 删除该槽覆盖。`draw` 中只允许读。实体必须有网格，槽名不能为空。
+
+```lua
+local previous = c.material3D("arch", "slate")
+local wet = c.material3D("arch", "slate", {roughness=.25, metallic=.2})
+```
+
+`albedo`、`normal`、`orm`、`emissionMap` 使用 `assets/` 下的 PNG 或 JPEG。`metallic` 和 `roughness` 的因子范围是 0 至 1，`-1` 恢复模型值。
+
 ## 空间和通道
 
 - `Tile((宽, 高), span=(水平米数, 垂直米数))` 提供以像素中心为采样点的 `u`、`v`。左上为原点，V 向下。单值表示正方形。示例将两米映射到一次重复，物理高度采用米，换分辨率后凹凸强度基本不变。

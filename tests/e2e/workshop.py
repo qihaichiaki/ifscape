@@ -319,6 +319,20 @@ def exercise(kit, work, desktop):
         env.update(bare)
     registration = cli("hub", "settings")
     require(registration["luaPlayers"] == players, "Player selection changed")
+    check = cli("guide", "--check")
+    require(check["mode"] == "workshop" and check["counts"]["lua"], "Offline guide missing from workbench")
+    reference = cli("guide", "--detail", "lua:footing3D")
+    require(
+        reference["bundledLua"] == native and "c.footing3D(" in reference["item"]["example"]["code"],
+        "Offline guide has no usable Lua example",
+    )
+    benchmark = cli("guide", "--target", "web", "--detail", "cli:benchmark")
+    require(
+        benchmark["bundledLua"] == bundled_web
+        and "--profile" in benchmark["item"]["unsupportedOptions"]
+        and benchmark["item"]["example"]["code"].startswith(".\\Ifscape.Cli.exe benchmark"),
+        "Offline guide selected the wrong target or launcher",
+    )
     require(Path(registration["library"]) == library and not library.exists(), "Wrong portable library")
     if compact:
         require(not (kit / "Engine/.local/tools/emsdk-4.0.16").exists(), "Unexpected compiler SDK")

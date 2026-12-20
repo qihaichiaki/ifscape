@@ -49,6 +49,9 @@ class StartupTests(unittest.TestCase):
             ["--help", "build"],
             ["--json", "-h", "hub"],
             ["--json", "--json", "hub", "settings"],
+            ["--json", "guide", "角色", "落脚", "--target", "windows"],
+            ["guide", "--detail", "cli:asset partition", "--json", "--example", "2"],
+            ["guide", "--json", "--check"],
             ["hub", "--json", "settings"],
             ["build", "--json", "-p", "web", "demo"],
             ["--json", "build", "demo", "--no-build"],
@@ -82,6 +85,8 @@ class StartupTests(unittest.TestCase):
             modules.intersection(
                 {
                     "apps.cli.studio",
+                    "apps.cli.guide",
+                    "toolchain.reference.catalog",
                     "toolchain.sessions.web",
                     "toolchain.build.package",
                     "toolchain.sessions.web_preview",

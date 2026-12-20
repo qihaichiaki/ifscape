@@ -14,6 +14,7 @@ from toolchain.projects.project import TEMPLATES, VERSION, Problem, scratch_dir
 # Preserve command discovery order while avoiding unrelated tool imports on
 # short requests. Only this fixed registry can supply a module name.
 _MODULES = {
+    "guide": "apps.cli.guide",
     "paths": "toolchain.workspace.locations",
     "live": "toolchain.sessions.live",
     "asset": "toolchain.assets.art",
@@ -312,7 +313,7 @@ def main(argv=None):
     try:
         args = _parse(argv)
         module = import_module(_MODULES[args.command]) if args.command in _MODULES else None
-        if args.command in ("paths", "hub"):
+        if args.command in ("paths", "hub", "guide"):
             result = module.dispatch(args)
             emit(result)
             return 0 if result.get("ok", True) else 1

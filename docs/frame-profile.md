@@ -12,6 +12,14 @@ python ifscape.py benchmark ../MyGame --platform windows --profile --script .\ap
 - CLI 的 `benchmark.breakdown` 返回设备、视口、最慢帧、更新、CPU 提交、GPU 时间线与各阶段统计。某阶段未执行的帧不参与其均值和分位数。支持的计时器位数与每帧明细在完整报告的 `frameProfile` 中。每阶段的两列单位均为毫秒，顺序见 `phaseColumns`。驱动没有可用计数器或时间跨度过大时 GPU 项为 `null`。
 - 设定 `--budget-ms` 后，整帧 P95 超出该值会留下报告并以非零退出码结束。另看 `budget.overFrames` 与 P99，避免遗漏少量卡顿。HTML 里调整帧率用于比较，原始数据保持不变。
 
+## Web 普通基准
+
+Web 可重复测量相同的预热与采样步数。不要传 `--profile`、`--timeline`、`--budget-ms` 或 `--renderer`，它们依赖 Windows 原生绘制。下面的渲染基准需要可运行的浏览器环境。
+
+```powershell
+python ifscape.py benchmark ../MyGame --platform web --render --warmup 60 --frames 360 --json
+```
+
 ## 解读
 
 对固定输入分别指定 `--renderer gl43` 和 `--renderer gl33`，用不同报告路径收集同一相机位置下的[分区照明](lighting.md)耗时。驱动显示的 OpenGL 版本可能高于程序请求版本，具体执行路径见实绘报告 `final.resources.gpu.device.path`。超过灯光预算时请同时对照截图，两次采样的实际照明复杂度可能不同。

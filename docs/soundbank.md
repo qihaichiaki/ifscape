@@ -52,7 +52,10 @@ return {
             local wall = c.soundOcclusion(2, 1, -4, .15)
             c.cue("guide", {position={2, 1, -4}, occlusion=.3*wall})
         end
-        if c.pressed("H") then c.soundScene("hall", 0) end
+        if c.pressed("H") then
+            c.soundScene("hall", 0)
+            c.soundLayer("drums", .12, .3)
+        end
         if c.pressed("C") then c.soundScene("hall", 1, .4) end
         if c.pressed("L") then c.soundScene("landing") end
         if c.pressed("X") then c.stopSoundScene(.6) end

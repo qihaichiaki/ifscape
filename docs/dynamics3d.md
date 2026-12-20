@@ -24,12 +24,17 @@
 ```lua
 return {
   update=function(c)
+    if c.frozen then return end
+    if c.held("W") then c.force3D("crate",{0,0,-90}) end
+    if c.held("A") then c.torque3D("crate",{0,4,0}) end
+    if c.pressed("Q") then c.angularImpulse3D("crate",{0,1,0}) end
     if c.pressed("SPACE") then
       local p=c.entity("crate").position
       c.impulse3D("crate",{18,24,0},{p[1],p[2]+.4,p[3]})
     end
   end,
   afterPhysics=function(c)
+    c.state.onFloor = c.touching("crate","floor")
     for _,hit in ipairs(c.contacts3D("crate")) do
       if hit.began and hit.points>0 and hit.closingSpeed>2 then
         c.state.impact={position=hit.point,speed=hit.closingSpeed}
