@@ -1,5 +1,6 @@
 #pragma once
 #include "images.hpp"
+#include "decals.hpp"
 #include "rendering/pose_pool.hpp"
 #include "rendering/placements.hpp"
 #include "rendering/color_table.hpp"
@@ -12,7 +13,7 @@ using float4 = Vec4;
 using uint4 = glm::uvec4;
 using uint = uint32_t;
 #include "shaders/scene.hlsli"
-static_assert(sizeof(DrawData) == 27 * 16 && sizeof(SceneData) == 59 * 16 && sizeof(MotionData) == 7 * 16);
+static_assert(sizeof(DrawData) == 27 * 16 && sizeof(SceneData) == 60 * 16 && sizeof(MotionData) == 7 * 16);
 static_assert(sizeof(MeshVertex) == 96);
 static_assert(sizeof(FinishData) == 7 * 16);
 static_assert(sizeof(PlacementJob) == 8 && sizeof(SceneLight) == 96 && sizeof(ProbeData) == 16 * 16);
@@ -75,6 +76,7 @@ struct Scene {
                 {"visibleDraws", 0}};
     }
     SceneData state{};
+    Decals decals;
     std::vector<DrawData> draws;
     std::vector<FinishData> finishes;
     bool layeredOpaque{}, layeredAlpha{};

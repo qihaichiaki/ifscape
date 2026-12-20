@@ -117,7 +117,7 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
     float3 n = surface.n, base = surface.base;
     float3 v = eyeVector(i.world);
     if (item.properties.z > 0 && dot(n, v) < 0) n = -n;
-    float metal = saturate(item.pbr.x * surface.orm.b);
+    float metal = surface.metal;
     float rough = surface.rough;
     Finish finish = surface.finish;
     float top = topWeight(finish,v);
@@ -197,14 +197,13 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
     }
 #endif
 #endif
-    float occlusion = lerp(1, surface.orm.r, item.pbr.w);
+    float occlusion = surface.occlusion;
     if (frame.contact.z && !(item.flags.y & Transparent)) {
         Texture2D<float> ambientMask = ResourceDescriptorHeap[frame.contact.z];
         float obscured = ambientMask[uint2(i.clip.xy)] * frame.mistTint.w;
         occlusion *= 1 - saturate(obscured);
     }
-    float3 emission = (item.emission.rgb + i.tint.rgb * item.emission.w) * linearColor(surfaceMap(item.maps.w, i.uv).rgb);
-    emission *= 1-top;
+    float3 emission = surface.emission * (1-top);
 #ifdef IFSCAPE_SURFACES
     bool unlit = (item.flags.y & Unlit) != 0;
     result.source = uint2(drawId + 1, i.placementId);

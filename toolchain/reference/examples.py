@@ -69,6 +69,7 @@ def _scene_ids(data):
         "joints3d",
         "mesh",
         "light",
+        "decal",
         "probe",
         "body3d",
         "sprite",

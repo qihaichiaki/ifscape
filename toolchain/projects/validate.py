@@ -404,6 +404,34 @@ class Check:
             priority = light.get("priority", 0)
             if type(priority) is not int or not -32768 <= priority <= 32767:
                 self.issue(path + "/light/priority", "expected an integer in -32768..32767")
+        if "decal" in obj:
+            decal = self.obj(path, obj, "decal")
+            loc = path + "/decal"
+            self.fields(loc, decal, colors="color", numbers="paint normalScale emissive metallic roughness angle fade")
+            self.ranges(loc, decal, unit="paint", positive="angle")
+            for key, limit in (("angle", 180), ("fade", 0.5), ("emissive", 128), ("normalScale", 8)):
+                if number(decal.get(key)) and not 0 <= decal[key] <= limit:
+                    self.issue(f"{loc}/{key}", f"expected a value in [0, {limit}]")
+            for key in ("metallic", "roughness"):
+                if number(decal.get(key)) and decal[key] != -1 and not 0 <= decal[key] <= 1:
+                    self.issue(f"{loc}/{key}", "expected -1 or a value in [0, 1]")
+            for key, name in (
+                ("texture", decal.get("texture", "")),
+                ("normalMap", decal.get("normalMap", "")),
+                ("orm", decal.get("orm", "")),
+            ):
+                if name == "":
+                    continue
+                if not isinstance(name, str) or not name.lower().endswith((".png", ".jpg", ".jpeg")):
+                    self.issue(f"{loc}/{key}", "expected a PNG or JPEG decal image under assets/")
+                else:
+                    self.reference(f"{loc}/{key}", name)
+            priority = decal.get("priority", 0)
+            if type(priority) is not int or not -32768 <= priority <= 32767:
+                self.issue(loc + "/priority", "expected an integer in -32768..32767")
+            mask = decal.get("mask", 1)
+            if type(mask) is not int or not 0 <= mask <= 65535:
+                self.issue(loc + "/mask", "expected an integer in 0..65535")
         if "probe" in obj:
             probe = self.obj(path, obj, "probe")
             self.fields(path + "/probe", probe, vectors={"size": 3}, numbers="intensity fade", flags="projected")
@@ -587,6 +615,9 @@ class Check:
                 return
         before = len(self.issues)
         where = path + "/mesh"
+        mask = mesh.get("decalMask", 1)
+        if type(mask) is not int or not 0 <= mask <= 65535:
+            self.issue(where + "/decalMask", "expected an integer in 0..65535")
         self.fields(
             where,
             mesh,

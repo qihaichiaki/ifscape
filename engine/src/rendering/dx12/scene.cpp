@@ -36,6 +36,7 @@ void Scene::material(DrawData& out, const Mesh& mesh, const SurfaceMaps<Image>& 
     out.flags.y = (mesh.doubleSided || mat.doubleSided ? TwoSided : 0) | (mesh.unlit || mat.unlit ? Unlit : 0) |
                   (mesh.castShadow ? CastShadow : 0) | (mesh.receiveShadow ? ReceiveShadow : 0) |
                   (ground ? Terrain : 0) | (mat.blend || mesh.color.a * slot.color.a < .999f ? Transparent : 0);
+    out.flags.y |= uint(mesh.decalMask) << 16;
     out.factor = mat.factor * linearTint(slot.color);
     out.tint = linearTint(mesh.color);
     out.emission = Vec4(mat.emissive + slot.emission, mesh.emissive);
@@ -398,6 +399,7 @@ void Scene::gather(const Context& c, Viewport viewport, bool adaptive) {
     time_ = c.worldTime;
     draws.clear();
     finishes.clear();
+    decals.begin();
     layeredAlpha = layeredOpaque = false;
     owners.clear();
 #ifdef IFSCAPE_DEV
@@ -419,6 +421,8 @@ void Scene::gather(const Context& c, Viewport viewport, bool adaptive) {
     triangles_ = fragments_ = reduced_ = 0;
     environment(c, viewport);
     for (const auto& [id, e] : c.world.entities()) {
+        if (e.visible && e.decal)
+            decals.add(images_, *e.decal, e.parent.empty() ? e.matrix() : c.world.matrix(id), id);
         if (!e.visible || !e.mesh || e.mesh->color.a <= 0)
             continue;
         const auto& m = *e.mesh;
@@ -485,6 +489,7 @@ void Scene::gather(const Context& c, Viewport viewport, bool adaptive) {
 #endif
     }
     state.counts = {uint(draws.size()), uint(jobs.size()), uint(lights.size()), opaque};
+    state.decals = decals.upload(d_);
     // Graphics, ray hits and transport all see one table. Ordinary meshes
     // keep the same indirect draw stride and upload no extra records.
     const auto layers = d_.put(finishes);
@@ -494,6 +499,7 @@ void Scene::gather(const Context& c, Viewport viewport, bool adaptive) {
 Json Scene::stats() const {
     Json result = {{"modelCount", models_.size()},
                    {"layeredDraws", finishes.size()},
+                   {"decals", decals.stats()},
                    {"transmissiveDraws", state.transmitted.w},
                    {"placementStreams", placements_.size()},
                    {"geometryBytes", geometryBytes_},

@@ -36,6 +36,7 @@ target_sources(ifscape_render PRIVATE
   "${dx_dir}/renderer.cpp"
   "${dx_dir}/geometry.cpp"
   "${dx_dir}/scene.cpp"
+  "${dx_dir}/decals.cpp"
   "${dx_dir}/probes.cpp"
   "${dx_dir}/indirect.cpp"
   "${dx_dir}/occlusion.cpp"
@@ -95,6 +96,7 @@ foreach(kernel AirSunCS AirMultiCS AirViewCS AirDiffuseCS)
   ifscape_dxil(atmosphere ${kernel} cs ${scene_headers})
 endforeach()
 set(mesh_headers ${scene_headers} "${dx_dir}/shaders/vertex.hlsli" "${dx_dir}/shaders/material.hlsli" "${dx_dir}/shaders/normal.hlsli" "${dx_dir}/shaders/finish.hlsli")
+list(APPEND mesh_headers "${dx_dir}/shaders/decals.hlsli")
 set(screen_headers ${scene_headers} "${dx_dir}/shaders/fullscreen.hlsli")
 ifscape_dxil(cells CellsCS cs)
 set(cloud_headers "${dx_dir}/shaders/sky.hlsli" "${dx_dir}/shaders/cloud_trace.hlsli")
