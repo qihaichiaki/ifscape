@@ -29,6 +29,12 @@ local function drive(s,i)
         local n=i%240
         z=n>=23 and n<174 and .98172*(i<240 and .1 or .4) or 0
     end
+    if s.route=="reverse" then
+        -- Three direct reversals, then brake through zero before changing
+        -- direction. Only the final zero is a real stop.
+        z=i<420 and .98172*(i<240 and .5 or 1.25)*(i%120<60 and 1 or -1) or 0
+        if i>=420 then s.vz=0 end
+    end
     if s.route=="turn" then z,yaw,turn=0,angles[stage],v and 75+(v%11)*10 or 115 end
     if s.route=="spin" then z,yaw,turn=0,s.yaw+(i>=30 and i<430 and 115 or 0),115 end
     if s.route=="redirect" or s.route=="strafe" then
@@ -43,6 +49,7 @@ local function drive(s,i)
 
     local acceleration=length(x,z)>0 and 32 or 44
     if s.route=="creep" then acceleration=4*.98172 end
+    if s.route=="reverse" then acceleration=60 end
     local dx,dz=x-s.vx,z-s.vz
     local distance=length(dx,dz)
     if s.route=="brake" and z==0 then
@@ -122,9 +129,9 @@ local function ground(c,id,t,frame,x,z)
         feet[i].plant=frame.support[i]
         feet[i].align=grade==0 and 0 or frame.support[i]
     end
-    local fit=c.footing3D(id,feet,{drop=t.drop or 0,locks=t.locks,
+    local fit=c.footing3D(id,feet,{drop=t.drop,locks=t.locks,
               maxDrop=0.09,maxLift=0.26,maxShift=0.11,nearPlant=1})
-    t.drop,t.locks,t.count=fit.drop,fit.locks,#fit.constraints
+    t.drop,t.locks,t.count=fit.placed and fit.drop or nil,fit.locks,#fit.constraints
     if fit.drop>0 then c.set(id,{position={x,grade*z-fit.drop,z}}) end
     for i,control in ipairs(fit.constraints) do c.constraint3D(id,i,control) end
 end
@@ -142,7 +149,7 @@ end
 -- A low slip count alone could reward lifting both feet. Sample the two
 -- sole markers on each shoe independently of the toe joint used by search.
 local function supportGap(c,id)
-    local low=math.huge
+    local low,tip=math.huge,math.huge
     for _,foot in ipairs(feet) do
         local a=c.socket(id,foot.ankle)
         for _,p in ipairs({foot.heel,foot.ball}) do
@@ -150,21 +157,30 @@ local function supportGap(c,id)
             local z=a.position[3]+p[2]*a.y[3]+p[3]*a.z[3]
             low=math.min(low,y-c.state.grade*z)
         end
+        -- While descending backwards, the independent toe can be the
+        -- only point carrying weight. Keep the heel/ball metric separately.
+        local t=c.socket(id,foot.toe)
+        local y=t.position[2]+foot.tip[2]*t.y[2]+foot.tip[3]*t.z[2]
+        local z=t.position[3]+foot.tip[2]*t.y[3]+foot.tip[3]*t.z[3]
+        tip=math.min(tip,y-c.state.grade*z)
     end
-    return low*1000
+    return low*1000,math.min(low,tip)*1000
 end
 
 local function walking(c,s,i)
     local ids={"match","adjusted","locked"}
     local slow=c.held("S")
+    local reverse=c.held("R")
     if i==0 then
-        s.route,s.vx,s.vz,s.x,s.z,s.yaw,s.feet=slow and "creep" or "pace",0,0,0,0,0,{}
+        s.route=reverse and "reverse" or (slow and "creep" or "pace")
+        s.vx,s.vz,s.x,s.z,s.yaw,s.feet=0,0,0,0,0,{}
         for _,id in ipairs(ids) do
             c.motionMatch3D(id,false)
             local r=stats()
             r.stationary,r.frozen,r.moving,r.delay,r.lag,r.switches=0,0,0,0,0,0
             r.lift,r.sink=-1000,1000
             r.short,r.left,r.right=0,0,0
+            r.flips,r.gap,r.minGap=0,-1000,1000
             s[id]=r
         end
     end
@@ -178,11 +194,25 @@ local function walking(c,s,i)
         if n==3 then ground(c,id,s.feet,f,x,s.z) end
         if n>1 then r.pose=observe(c,id,r.pose) end
         measure(c,id,r,f,q)
-        if slow or (i>=58 and i<100) then
-            local h=supportGap(c,id)
+        if slow or reverse or (i>=58 and i<100) then
+            local h,gap=supportGap(c,id)
+            if i==0 then r.spawn=gap end
+            r.gap,r.minGap=math.max(r.gap,gap),math.min(r.minGap,gap)
             r.lift,r.sink=math.max(r.lift,h),math.min(r.sink,h)
         end
         if f.changed then r.switches=r.switches+1 end
+        if reverse and i<420 then
+            assert(f.rate*s.vz>0 and math.abs(f.rootDelta[3]*60-s.vz)<.0001,id.." lost direction at "..i)
+            if r.time then
+                local delta=(f.time-r.time-f.rate/60+f.duration/2)%f.duration-f.duration/2
+                assert(math.abs(delta)<.00001 and not f.changed,id.." lost phase at "..i)
+                if r.rate*f.rate<0 then
+                    assert(f.searched and f.decision.reason=="reverse")
+                    r.flips=r.flips+1
+                end
+            end
+            r.time,r.rate=f.time,f.rate
+        end
         if slow and i%240>=40 and i%240<174 then
             local ratio=i<240 and .1 or .4
             assert(math.abs(f.strideScale*.6-ratio)<.001 and math.abs(f.rate-.6)<.001)
@@ -191,9 +221,9 @@ local function walking(c,s,i)
             if r.l[2]>.05 then r.left=r.left+1 end
             if r.r[2]>.05 then r.right=r.right+1 end
         end
-        if s.vz>=(slow and .09 or .6) then
+        if math.abs(s.vz)>=(slow and .09 or .6) then
             r.moving=r.moving+1
-            r.lag=f.rootDelta[3]<=0 and r.lag+1 or 0
+            r.lag=f.rootDelta[3]*s.vz<=0 and r.lag+1 or 0
             r.delay=math.max(r.delay,r.lag)
         else r.lag=0 end
         if s.vz==0 then

@@ -27,7 +27,9 @@ inline Json samplePixels(Graphics& graphics, const Context& view, int width, int
             const auto base = planes[k].at(0).get<size_t>();
             const auto pitch = planes[k].at(1).get<size_t>();
             for (size_t i = 0; i < points.size(); ++i) {
-                const auto offset = base + (points[i][1] % 2) * pitch + (i * 2 + points[i][0] % 2) * texels[k];
+                const auto source =
+                    info.contains("sourcePixels") ? info.at("sourcePixels").at(i).get<std::array<int, 2>>() : points[i];
+                const auto offset = base + (source[1] % 2) * pitch + (i * 2 + source[0] % 2) * texels[k];
                 if (offset > bytes.size() || texels[k] > bytes.size() - offset)
                     throw std::runtime_error("invalid surface readback");
                 packed.insert(packed.end(), bytes.data() + offset, bytes.data() + offset + texels[k]);

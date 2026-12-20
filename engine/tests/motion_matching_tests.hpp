@@ -120,6 +120,49 @@ void matchStrideTests(Context& c, Mesh mesh, Json index) {
     check(match.step(c, mesh, query, .05).clip == "Idle_Loop", "minor velocity noise cannot start a shortened step");
 }
 
+void matchDirectionTests(Context& c, Mesh mesh, Json index) {
+    auto& walk = index["clips"][1];
+    walk["bidirectional"] = true;
+    MotionMatching3D match(c, mesh.model, index);
+    MotionQuery3D query;
+    query.velocity = {0, -1};
+    auto back = match.step(c, mesh, query, .01);
+    check(back.clip == "Walk" && back.rate == -1 && std::abs(back.time - back.duration + .01) < 1.e-6 &&
+              std::abs(back.rootDelta.z + .01f) < 1.e-6f && back.decision.selected.total() < 1.e-8 &&
+              glm::distance(back.decision.matched.back(), Vec3(0, -.6f, 0)) < 1.e-6f,
+          "a reverse step wraps the source clock and returns signed motion, phase and search evidence");
+    query.velocity = {0, 1};
+    auto forward = match.step(c, mesh, query, .02);
+    check(forward.searched && forward.decision.reason == "reverse" && !forward.changed && forward.from.empty() &&
+              forward.rate == 1 && std::abs(forward.time - .01) < 1.e-6 && std::abs(forward.elapsed - .03) < 1.e-6,
+          "an abrupt reversal reconsiders travel immediately without reselecting or blending the same pose");
+
+    for (auto& row : walk["rows"])
+        row[9] = 2 * row[0].get<float>();
+    auto& joint = query.pose.emplace()[0];
+    joint.position.x = .5f;
+    joint.velocity.x = -1;
+    query.velocity = {0, -1};
+    MotionMatching3D observed(c, mesh.model, index);
+    auto crossing = observed.step(c, mesh, query, 0);
+    check(crossing.clip == "Walk" && crossing.rate == -1 && std::abs(crossing.phase - .5) < .001 &&
+              crossing.decision.selected.total() < 1.e-8,
+          "reverse matching mirrors joint velocities while retaining their original pose and source row");
+    // A hand-authored backwards loop wins even with a slightly higher
+    // pose cost than the virtual fallback.
+    auto& native = index["clips"][2];
+    native["velocity"] = {0, -1};
+    for (auto& row : native["rows"]) {
+        row[19] = -1;
+        for (int i = 0; i < 3; ++i)
+            row[22 + 2 * i] = -index["horizons"][i].get<float>();
+        row[9] = -.9f;
+    }
+    MotionMatching3D authored(c, mesh.model, index);
+    check(authored.step(c, mesh, query, 0).clip == "Jog",
+          "a matching authored direction takes priority over rewinding");
+}
+
 void matchTurnTests(animation::Rig rig, Json index) {
     // Two turning steps with a short planted pause between them. Only
     // the final stationary suffix may start another copy of the turn.
@@ -369,6 +412,7 @@ void motionMatchingTests(Context& c, const fs::path& root) {
     matchSearchTests(db);
     matchStartTests(db);
     matchStrideTests(c, mesh, index);
+    matchDirectionTests(c, mesh, index);
     matchTurnTests(rig, index);
     matchedContactTests(c, rig, index);
     MotionQuery3D corner;
@@ -401,6 +445,8 @@ void motionMatchingTests(Context& c, const fs::path& root) {
     bad("/clips/1/stance", "Jog");
     bad("/clips/1/stance", "gone");
     bad("/clips/0/stance", "Idle_Loop");
+    bad("/clips/0/bidirectional", true);
+    bad("/clips/1/bidirectional", "yes");
     bad("/settings/interval", -1);
     bad("/weights/poseVelocity", -1);
     const auto idle = match.step(c, mesh, {}, .025);

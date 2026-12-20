@@ -44,7 +44,7 @@ float3 lookColor(float3 c) {
 }
 float4 ResolvePS(ScreenVertex i) : SV_Target {
     float2 pixel = i.uv * frame.screen.xy;
-    float3 c = radiance(uint2(pixel));
+    float3 c = radiance(uint2(pixel),i.uv);
     if (post.radius > 0) {
         float angle = abs(circle(uint2(pixel))) * post.radius;
         float4 foreground = reconstructLayer(post.foreground, pixel);

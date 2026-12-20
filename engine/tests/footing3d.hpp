@@ -77,6 +77,41 @@ void footing3DTests() {
     check(fit.drop>0 && fit.drop<=.02501f,"visual root has a finite fall rate");
     for (int i=0;i<15;++i) solve(f,lower);
     check(fit.drop>.10f && fit.drop<=.12f,"straight leg lowers the visual, not the physics body");
+    {
+        Footing3D fresh;
+        FootingTuning3D tuning;
+        const Footing3D::Ground missing = [](Vec2) -> std::optional<float> { return {}; };
+        const auto tick = [&](const Footing3D::Ground& sample) {
+            fresh.solve(Mat4(1), std::span(&f, 1), sample, tuning);
+        };
+        tick(missing);
+        check(!fresh.placed && fresh.drop == 0, "a missing spawn surface leaves placement pending");
+        tick(lower);
+        check(fresh.placed && std::abs(fresh.drop - fit.drop) < .0001f,
+              "the first real stance starts at the converged support height");
+        const float start = fresh.drop;
+        tick(flat);
+        check(std::abs(fresh.drop - start + .025f) < .0001f, "a following step still limits the root rise rate");
+        tick(missing);
+        tick(lower);
+        check(fresh.placed && fresh.drop > 0 && fresh.drop <= .02501f,
+              "a brief gap between surfaces cannot trigger a new placement");
+        fresh = {};
+        tuning.maxDrop = .043f;
+        tick(lower);
+        check(fresh.drop == tuning.maxDrop, "an explicit reset snaps within the configured travel limit");
+        fresh = {};
+        tuning.airborne = true;
+        tick(missing);
+        check(fresh.placed && fresh.drop == 0, "an actor entering in the air starts at the animation height");
+        tuning.airborne = false;
+        tick(lower);
+        check(fresh.drop > 0 && fresh.drop <= .02501f, "the first landing does not snap to the ground");
+        fresh = {};
+        tuning.dropSpeed = 0;
+        tick(lower);
+        check(fresh.placed && fresh.drop == 0, "zero drop speed also disables the initial correction");
+    }
     solve(f,[](Vec2)->std::optional<float>{ return {}; });
     check(fit.constraints.empty() && fit.drop==0,"missing terrain releases both corrections");
 

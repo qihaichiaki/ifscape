@@ -33,7 +33,10 @@ def _read(item, temp, points):
     _require(path.is_file() and meta.is_file() and not path.is_symlink() and not meta.is_symlink())
     info = read_object(meta)
     _require(info.get("schema") == RECORD and isinstance(info.get("draws"), list))
-    w, h = (2 * points, 2) if points else (item["width"], item["height"])
+    target = (item["width"], item["height"])
+    raster = (info.get("camera") or {}).get("rasterSize", target)
+    _require(len(raster) == 2 and all(type(n) is int and 0 < n <= s for n, s in zip(raster, target)))
+    w, h = (2 * points, 2) if points else raster
     _require(0 < w <= 16384 and 0 < h <= 16384 and w * h <= 9 * 1024 * 1024)
     if info.get("planes") == []:
         _require(not info["draws"] and path.stat().st_size == 0)
@@ -51,6 +54,18 @@ def _read(item, temp, points):
         data.append(a)
         offset = (offset + h * stride + 511) & ~511
     _require(len(raw) == offset and isinstance(info.get("camera"), dict))
+    if not points and tuple(raster) != target:
+        # Each output pixel reports the nearest actual sample from the
+        # current raster, never an interpolation of unrelated draw IDs.
+        _require(target[0] * target[1] <= 9 * 1024 * 1024)
+        x, y = (
+            np.clip(np.floor((np.arange(dst) + 0.5) * src / dst + jitter).astype(np.int32), 0, src - 1)
+            for src, dst, jitter in zip(raster, target, info["camera"]["jitter"])
+        )
+        data = [plane[y[:, None], x] for plane in data]
+        keys, counts = np.unique(data[0][:, :, 0], return_counts=True)
+        coverage = dict(zip(keys, counts))
+        info["draws"] = [dict(row, pixels=int(coverage[row["id"]])) for row in info["draws"] if row["id"] in coverage]
     return info, data
 
 
@@ -67,15 +82,21 @@ def _pixel(x, y, info, data, draws, size, index=None, *, packed=False):
     if not data:
         return p
     at = (y, x)
+    camera = info["camera"]
+    jx, jy = camera["jitter"]
+    w, h = size
+    if "rasterSize" in camera:
+        rw, rh = camera["rasterSize"]
+        x = min(rw - 1, max(0, int((x + 0.5) * rw / w + jx)))
+        y = min(rh - 1, max(0, int((y + 0.5) * rh / h + jy)))
+        w, h = rw, rh
+        p.update(rasterPixel=[x, y], rasterSize=[w, h])
     if index is not None:
         at = (0, index) if packed else (y % 2, index * 2 + x % 2)
     sid, placement = map(int, data[0][at])
     if sid == 0:
         return p
     _require(sid in draws)
-    camera = info["camera"]
-    jx, jy = camera["jitter"]
-    w, h = size
     depth = float(data[1][at][0])
     point = np.asarray(camera["inverseVP"]) @ [2 * (x + 0.5 - jx) / w - 1, 1 - 2 * (y + 0.5 - jy) / h, depth, 1]
     base, normal, direct, indirect, emission, uv = [v[at].astype("f4") for v in data[2:]]

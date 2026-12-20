@@ -32,6 +32,8 @@ ifscape asset motion-index assets/models/turns.glb --profile art/motion-index.js
 
 两份配方都以 `feet` 绑定左右踝，支撑转换时自动调整脚掌位置。传 `contactWeight=0` 可对比原始动作。此调整不检测地形。需要实际贴坡时，先在 `afterPhysics` 中调用匹配，再用返回的 `support` 更新脚掌 `plant`，按需启用 `nearPlant` 并调用 `c.footing3D`。
 
+这套素材缺少常规后退走路。步行循环设置 `stance` 和 `bidirectional` 后，可用站姿缩短步幅并沿同一相位倒播。索引采样数保持不变。自有角色若具备真正的后退步态，优先选择该片段，检查脚尖、脚跟和持物手的连贯性。
+
 若要扩展到八向跑步，把上面记录的 CC0 原件放到临时目录，将以下命令中的原件路径换成实际位置。目标文件使用新名称，动作匹配调用中同时换成新模型和新索引。横移两脚的反向速度不对称，配方取每秒 2.25 米，烘焙报告保留 `travelMismatch` 以便后续校准。
 
 ```powershell

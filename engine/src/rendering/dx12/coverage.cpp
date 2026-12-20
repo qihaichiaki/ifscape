@@ -60,8 +60,7 @@ Targets::Targets(Device& d, int w, int h, uint n, bool motion) : width(w), heigh
     }
     D3D12_CLEAR_VALUE clear{};
     clear.Format = hdrFormat;
-    color = d.texture(hdrFormat, w, h, shaderRead, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, 1,
-                      motion ? &clear : nullptr, 1, 1, n);
+    color = d.texture(hdrFormat, w, h, shaderRead, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, 1, &clear, 1, 1, n);
     clear.Format = depthFormat;
     clear.DepthStencil = {0, 0};
     depth = d.texture(DXGI_FORMAT_R32_TYPELESS, w, h, D3D12_RESOURCE_STATE_DEPTH_WRITE,

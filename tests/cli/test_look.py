@@ -90,7 +90,13 @@ class Look(unittest.TestCase):
                 name="chart",
                 entities=[],
                 environment=dict(
-                    warmth=1, tint=-1, contrast=0.25, filmic=True, look="assets/color/soft.look", lookStrength=0
+                    warmth=1,
+                    tint=-1,
+                    contrast=0.25,
+                    filmic=True,
+                    look="assets/color/soft.look",
+                    lookStrength=0,
+                    renderScale=0.5,
                 ),
             ),
         )
@@ -103,10 +109,16 @@ class Look(unittest.TestCase):
                 name="chart",
                 entities=[],
                 environment=dict(
-                    warmth=1.1, tint=-2, contrast=0, filmic=1, look="assets/color/soft.cube", lookStrength=-1
+                    warmth=1.1,
+                    tint=-2,
+                    contrast=0,
+                    filmic=1,
+                    look="assets/color/soft.cube",
+                    lookStrength=-1,
+                    renderScale=0.49,
                 ),
             ),
         )
         paths = {i["path"] for i in validate(project)["issues"]}
-        for key in ("warmth", "tint", "contrast", "filmic", "look", "lookStrength"):
+        for key in ("warmth", "tint", "contrast", "filmic", "look", "lookStrength", "renderScale"):
             self.assertIn("/environment/" + key, paths)

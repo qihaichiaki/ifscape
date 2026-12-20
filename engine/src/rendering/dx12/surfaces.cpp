@@ -4,6 +4,7 @@
 #include "SurfacesPS.dxil.hpp"
 #include "RaySurfacesPS.dxil.hpp"
 #include <unordered_map>
+#include <cmath>
 
 namespace ifscape::render::dx12 {
 namespace {
@@ -91,6 +92,8 @@ Json visibleSurfaces(const Context& c, const Scene& scene, const Footprint& ids,
 
 struct Stage::SurfaceFrame {
     Graphics::SurfacePoints points;
+    std::vector<std::array<int, 2>> source;
+    int displayWidth{}, displayHeight{};
     Heap colors, z;
     Resource depth, readback;
     std::array<Resource, planes> images;
@@ -103,6 +106,11 @@ struct Stage::SurfaceFrame {
             return;
         }
         info["camera"] = cameraData(scene.state);
+        if (displayWidth != scene.state.screen.x || displayHeight != scene.state.screen.y) {
+            info["camera"]["rasterSize"] = {int(scene.state.screen.x), int(scene.state.screen.y)};
+            if (!points.empty())
+                info["sourcePixels"] = source;
+        }
         for (const auto& f : layout)
             info["planes"].push_back({f.Offset, f.Footprint.RowPitch});
         const D3D12_RANGE range{0, length};
@@ -172,7 +180,15 @@ void Stage::recordSurfaces(int w, int h) {
         // viewport by an even number of pixels so its four lanes, mip
         // selection and normal reconstruction agree with the full pass.
         for (int i = 0; i < int(frame.points.size()); ++i) {
-            const auto [x, y] = frame.points[i];
+            auto [x, y] = frame.points[i];
+            if (frame.displayWidth != gameWidth || frame.displayHeight != gameHeight) {
+                const auto sample = [](int p, int display, int size, float jitter) {
+                    return std::clamp(int(std::floor((p + .5) * size / display + jitter)), 0, size - 1);
+                };
+                x = sample(x, frame.displayWidth, gameWidth, scene.state.raster.z);
+                y = sample(y, frame.displayHeight, gameHeight, scene.state.raster.w);
+                frame.source.push_back({x, y});
+            }
             const int origin[]{(x & ~1) - 2 * i, y & ~1};
             const D3D12_VIEWPORT view{-float(origin[0]), -float(origin[1]), float(gameWidth), float(gameHeight), 0, 1};
             const D3D12_RECT clip{2 * i, 0, 2 * i + 2, 2};
@@ -203,6 +219,8 @@ void Stage::analyze(const Context& c, Graphics::SurfacePoints points, const std:
                     const Graphics::SurfaceSink& sink) {
     SurfaceFrame frame;
     frame.points = points;
+    frame.displayWidth = c.width;
+    frame.displayHeight = c.height;
     analysis_ = &frame;
     try {
         submit();

@@ -85,7 +85,7 @@ def profile(data):
     tracks = {}
     for i, clip in enumerate(clips):
         path = f"/clips/{i}"
-        fields(clip, path, {"clip", "next", "velocity", "stance"})
+        fields(clip, path, {"clip", "next", "velocity", "stance", "bidirectional"})
         name = clip.get("clip")
         require(valid_name(name) and name not in tracks, path + "/clip", "Choose a unique clip name.")
         if "velocity" in clip:
@@ -97,6 +97,12 @@ def profile(data):
             )
         tracks[name] = clip
     for i, clip in enumerate(clips):
+        reverse = clip.get("bidirectional", False)
+        require(
+            isinstance(reverse, bool) and (not reverse or ("next" not in clip and any(clip.get("velocity", ())))),
+            f"/clips/{i}/bidirectional",
+            "Use true only on a moving velocity loop with no next clip.",
+        )
         if "stance" in clip:
             stance = clip["stance"]
             require(
