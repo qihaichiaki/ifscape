@@ -1,4 +1,5 @@
 #include <ifscape/footing3d.hpp>
+#include "foot_contact.hpp"
 #include <glm/gtc/quaternion.hpp>
 #include <algorithm>
 #include <array>
@@ -598,19 +599,13 @@ std::optional<FootContact3D> Foot3D::contact(const Context& c, const std::string
         throw std::invalid_argument("footContact3D requires positive above and non-negative below distances");
     if (!(query.slope >= 0 && query.slope < 90 && query.mask))
         throw std::invalid_argument("footContact3D requires a slope in [0,90) and nonzero ground mask");
-    const float minY = std::cos(glm::radians(query.slope));
     const auto m = c.socket(id, ankle);
     const auto front = toe.empty() ? m : c.socket(id, toe);
     std::optional<FootContact3D> best;
     const auto probe = [&](std::string_view name, Vec3 p) {
         auto hit = c.raycast(p + up * query.above, -up, range, id, query.mask);
-        if (!hit || hit->normal.y < minY || !c.world.entities().contains(hit->id))
-            return;
-        const float gap = p.y - hit->point.y;
-        // Prefer the nearest physical surface. A buried toe below the
-        // next stair should not steal a step from the planted heel.
-        if (!best || std::abs(gap) + epsilon < std::abs(best->gap))
-            best = FootContact3D{std::move(*hit), name, p, Vec3(0), gap};
+        if (hit && c.world.entities().contains(hit->id))
+            animation::considerContact(best, query, name, p, std::move(*hit));
     };
     probe("ball", point(m, ball));
     probe("heel", point(m, heel));

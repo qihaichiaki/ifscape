@@ -1,8 +1,10 @@
 #include "pose_trace.hpp"
 
+#include "animation/foot_contact.hpp"
 #include "animation/graph_state.hpp"
 #include "animation/graph_status.hpp"
 #include "animation/motion_database.hpp"
+#include "scene/surface_status.hpp"
 #include <ifscape/motion_matching3d.hpp>
 #include <algorithm>
 #include <cmath>
@@ -210,17 +212,34 @@ Json PoseTrace::sample(const Context& c, bool held) const {
                 mask = value.get<uint16_t>();
         }
     }
+    // Only a marker with a matching probe group needs full surface data.
+    // Reuse the solved pose and diagnostic rays, including on a moving deck.
+    std::map<std::string_view, std::optional<FootContact3D>> contacts;
+    const auto events = out.find("events");
+    if (events != out.end())
+        for (const auto& event : *events)
+            contacts.try_emplace(event.at("tag").get_ref<const std::string&>());
     for (const auto& probe : settings.probes) {
         const auto p = world(probe.node, probe.offset);
         auto& probeInfo = out["probes"][probe.tag][probe.name];
         probeInfo["world"] = point(p);
-        const auto hit = c.raycast(p + Vec3(0, .25f, 0), Vec3(0, -1, 0), .75f, id_, mask);
+        auto hit = c.raycast(p + Vec3(0, .25f, 0), Vec3(0, -1, 0), .75f, id_, mask);
         if (!hit || hit->normal.y <= 0 || !entities.contains(hit->id))
             continue;
         probeInfo["floor"] = hit->id;
         probeInfo["gap"] = rounded(p.y - hit->point.y);
         probeInfo["anchor"] = relative(c.world.matrix(hit->id), hit->point);
+        if (auto step = contacts.find(probe.tag); step != contacts.end())
+            animation::considerContact(step->second, {}, probe.name, p, std::move(*hit));
     }
+    if (events != out.end())
+        for (auto& event : *events) {
+            auto& step = contacts.at(event.at("tag").get_ref<const std::string&>());
+            if (!step)
+                continue;
+            step->localPoint = c.world.localPoint(step->hit.id, step->hit.point);
+            event["contact"] = scene::footContact(*step);
+        }
     return out;
 }
 } // namespace ifscape

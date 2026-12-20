@@ -137,6 +137,10 @@ def run(work, reports, jobs):
     require("final" not in case and "trace" not in case and "joints" not in case["pose"], list(case))
     require(data["coverage"] == "complete" and not data["truncated"] and data["observed"] > 300, case)
     require(data["markerCount"] == data["markerNear"] == full["final"]["state"]["steps"] == 9, case)
+    for marker in data["markers"]:
+        hit = marker["contact"]
+        require(hit["id"] == marker["floor"] and abs(hit["gap"]) <= 0.035, marker)
+        require("triangle" not in hit and "surface" not in hit, hit)
     require(set(data["contacts"]) == {"ball_l", "ball_r"}, case)
     require(0.01 < data["peakChange"]["metres"] < 0.20 and data["peakTravel"]["tick"] > 0, case)
     require(all(foot["slide"]["count"] > 40 for foot in data["contacts"].values()), case)
@@ -252,10 +256,16 @@ def run(work, reports, jobs):
         steps = full["final"]["state"]["steps"]
         require(len(steps) == full["pose"]["markerNear"] == full["pose"]["markerCount"] >= 5, steps)
         require(len({hit["id"] for hit in steps}) == 1 and {hit["surface"] for hit in steps} == {"mud", "rock"}, steps)
-        for hit in steps:
+        for hit, marker in zip(steps, full["pose"]["markers"]):
             z = hit["point"][2]
             if abs(z) > 0.6:
                 require(hit["layers"]["mud" if z < 0 else "rock"] > 0.99, hit)
+            observed = marker["contact"]
+            for key in ("probe", "id", "surface", "material", "triangle"):
+                require(observed[key] == hit[key], marker)
+            for key in ("point", "normal", "localPoint", "sole"):
+                require(math.dist(observed[key], hit[key]) < 1e-5, marker)
+            require(abs(observed["layers"]["mud"] - hit["layers"]["mud"]) < 1e-5, marker)
     print("Measured 9 footfalls, reset and transitions, 2 live samples, a rotating deck and 2 terrain surfaces", slide)
 
 
