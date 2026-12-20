@@ -96,6 +96,24 @@ class Collision(unittest.TestCase):
         self.save()
         self.assertEqual(self.scene.read_bytes(), self.raw)
 
+    def test_spin_damping_and_static_mesh_reset_are_sparse_and_reversible(self):
+        ramp(self.project.path / "assets")
+        self.s = Session(self.project)
+        ids = ["a/~"]
+        values = dict(lockRotation=False, angularVelocity=[0, 32.5, -20], linearDamping=0.25, angularDamping=1.5)
+        self.apply(ids=ids, set=values)
+        self.save()
+        saved = read_object(self.scene)
+        self.assertEqual(saved["prefabs"]["gate"], self.prefab)
+        self.assertEqual(saved["entities"][0]["body3d"], {"friction": 0.3, "mask": None, "note": "keep", **values})
+        self.apply(ids=ids, fit="mesh", set={"model": "assets/road.gltf"})
+        self.assertEqual(self.op("colliders", ids=ids)["items"][0]["body3d"]["angularVelocity"], [0, 0, 0])
+        self.op("undo")
+        self.assertEqual(self.op("colliders", ids=ids)["items"][0]["body3d"]["angularVelocity"], [0, 32.5, -20])
+        self.op("undo")
+        self.save()
+        self.assertEqual(self.scene.read_bytes(), self.raw)
+
     def test_source_faces_are_paginated_transformed_and_version_checked(self):
         assets = self.project.path / "assets"
         ramp(assets)
@@ -250,6 +268,11 @@ class Collision(unittest.TestCase):
             {"ids": ["area"], "set": {"shape": "capsule", "size": [2, 1, 2]}},
             {"ids": ["marker"], "set": {"shape": "capsule"}},
             {"ids": ["area"], "set": {"velocity": [1, 2]}},
+            {"ids": ["area"], "set": {"angularVelocity": [2, 0, 0], "lockRotation": False}},
+            {"ids": ["a/~"], "set": {"angularVelocity": [0.1, 0, 0]}},
+            {"ids": ["a/~"], "set": {"angularVelocity": [0.1, 0]}},
+            {"ids": ["a/~"], "set": {"linearDamping": -0.1}},
+            {"ids": ["a/~"], "set": {"angularDamping": -0.1}},
             {"ids": ["a/~"], "set": {"density": -2}},
             {"ids": ["area"], "set": {"sensor": 1}},
             {"ids": ["area"], "remove": True, "set": {}},

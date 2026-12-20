@@ -25,7 +25,7 @@
 .body-desk .body-empty{justify-content:space-between;gap:4px;font-size:12px;margin-bottom:8px}
 .body-empty button,[data-body=fit]{color:var(--mint)}
 .body-setting{height:32px;color:#cbd6e1}
-.body-setting>span{width:65px}
+.body-setting>span{width:86px}
 .body-shape .body-setting>span{width:34px}
 .body-shape .body-setting{flex:1}
 .body-desk select[data-field=model],#bodyMaterial{width:100%;max-width:100%;text-overflow:ellipsis}

@@ -75,6 +75,8 @@ def plan(item, args):
                 # A surface already occupies its authored position; a box
                 # fit's centre would incorrectly displace the mesh.
                 result.update(shape="mesh", type="static", localOffset=[0, 0, 0])
+                if any(result.get("angularVelocity", [])):
+                    result["angularVelocity"] = [0, 0, 0]
                 result.pop("model", None)
             elif shape not in fit:
                 require(False, fit.get("error", "无法贴合。"), "missing_bounds", id=key)

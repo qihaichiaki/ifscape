@@ -308,6 +308,9 @@ class CollisionDesk extends Trial{
         }
         if(b.size.some(n=>n<=0))throw Error(row.id+' · 碰撞尺寸应大于零。');
         if(b.shape==='capsule'&&h<=d)throw Error(row.id+' · 胶囊总高必须大于直径。');
+        if((b.type==='static'||b.lockRotation)&&b.angularVelocity.some(v=>v!==0))
+          throw Error(row.id+' · 设置角速度需使用动态或运动学类型，并取消锁定旋转。');
+        if(b.linearDamping<0||b.angularDamping<0)throw Error(row.id+' · 线性阻尼与角阻尼应非负。');
         if(b.density<=0||b.friction<0||b.restitution<0||b.restitution>1)
           throw Error('密度应大于 0，摩擦应非负，弹性为 0 至 1。');
         if([b.mask,b.category].some(x=>!Number.isInteger(x)||x<0||x>65535))
@@ -366,7 +369,9 @@ class CollisionDesk extends Trial{
         `${select('type','类型',types)}
         ${vector('velocity','初速度 · m/s')}
         <div class="body-flags">${flag('gravity','受重力影响')}${flag('lockRotation','锁定旋转')}</div>
-        <p class="hint">静态物体不移动。运动学物体由脚本或速度驱动，动态物体响应重力与碰撞。</p>`;
+        ${vector('angularVelocity','初始角速度 · °/s')}
+        ${number('linearDamping','线性阻尼 · 1/s')}${number('angularDamping','角阻尼 · 1/s')}
+        <p class="hint">初速度和角速度沿世界轴。转动需解除旋转锁。运动学物体由脚本或速度驱动，动态物体响应重力与碰撞。阻尼越大，速度衰减越快。</p>`;
       return `<h3>运动方式</h3>${motion}
         <h3>物理材质</h3>${number('density','密度')}${number('friction','摩擦')}${number('restitution','弹性')}
         <p class="hint">弹性从 0 到 1。触发区只检测重叠，不施加接触力。</p>`;
@@ -477,10 +482,11 @@ class CollisionDesk extends Trial{
           // A newly proposed box is centred on its visual bounds. Its
           // automatic pivot is not an authored mesh displacement.
           if(!row.body3d&&same(row.draft,fitted(row)))row.draft={};
-          row.motion=b.type;
+          row.motion={type:b.type,angularVelocity:b.angularVelocity};
           patch.type='static';
+          patch.angularVelocity=zero;
         }else if(b.shape==='mesh'&&row.motion){
-          patch.type=row.motion;delete row.motion;
+          Object.assign(patch,row.motion);delete row.motion;
         }
         if(v==='capsule')patch.size=[d,Math.max(d+.001,b.size[1]),d];
         if(v==='sphere')patch.size=Array(3).fill(Math.max(...b.size));

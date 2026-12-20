@@ -91,6 +91,40 @@ def fixture(work):
     return game
 
 
+def spin_edit(page, run, reports):
+    command(page, run, "select", {"id": "weight"})
+    press(page, "collision")
+    page.click('[data-light-tab="motion"]')
+    spin = '[data-field="angularVelocity"][data-axis="1"]'
+    page.fill(spin, "90")
+    page.wait_for_function("document.querySelector('.lighting-notice').textContent.includes('取消锁定旋转')")
+    require(page.is_disabled("#lightApply"), "Locked body accepted initial spin")
+    page.uncheck('[data-field="lockRotation"]')
+    page.fill('[data-field="linearDamping"]', "0.1")
+    page.fill('[data-field="angularDamping"]', "-0.6")
+    page.wait_for_function("document.querySelector('.lighting-notice').textContent.includes('阻尼')")
+    require(page.is_disabled("#lightApply"), "Negative damping accepted")
+    page.fill('[data-field="angularDamping"]', "0.6")
+    page.click('[data-light-tab="shape"]')
+    page.select_option('[data-field="shape"]', "mesh")
+    page.select_option('[data-field="model"]', "assets/road.gltf")
+    page.wait_for_selector("#lightApply:enabled")
+    page.select_option('[data-field="shape"]', "sphere")
+    page.click('[data-light-tab="motion"]')
+    require(page.input_value(spin) == "90", "Returning to the original primitive lost its spin")
+    page.wait_for_selector("#lightApply:enabled")
+    shot(page, reports / "spin.png")
+    page.click("#lightApply")
+    page.wait_for_selector("#modal", state="hidden")
+    initial = inspect(run)["runtime"]["entities"]["weight"]["body3d"]
+    require(initial["angularVelocity"] == [0, 90, 0] and abs(initial["angularDamping"] - 0.6) < 1e-6, initial)
+    command(page, run, "step", {"frames": 6})
+    live = run.op("colliders", {"scope": "live", "ids": ["weight"]})["items"][0]["body3d"]
+    require(abs(live["angularVelocity"][1] - 90 / 1.01**6) < 0.01, live)
+    command(page, run, "undo")
+    require(not inspect(run)["dirty"], "Trial changed the opening scene after undo")
+
+
 def mesh_edit(page, run, game, reports):
     source = game.path / game.game["scene"]
     original = source.read_bytes()
@@ -178,6 +212,7 @@ def mesh_edit(page, run, game, reports):
 def exercise(page, run, game, reports):
     source = game.path / game.game["scene"]
     original = source.read_bytes()
+    spin_edit(page, run, reports)
     mesh_edit(page, run, game, reports)
 
     def close():
