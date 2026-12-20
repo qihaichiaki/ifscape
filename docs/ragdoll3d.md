@@ -4,6 +4,8 @@
 
 可在[第三人称运动模板](../templates/locomotion/README.md#从倒地到起身)按 **G** 或手柄 **B**，试试原地、上台阶或跳起时受击。按 **Tab** 检查状态和起身片段。[fall.lua](../templates/locomotion/assets/scripts/fall.lua) 包含从受击到恢复移动的完整代码，示范了空间受阻时保留物理模拟和在台阶上对齐姿势。
 
+若要一次绑定新模型、动作和碰撞骨段，可用 [asset actor](actor.md) 生成一份独立的角色预制件。已有运动控制器时，也可以只生成下文的骨段配置。
+
 ## 从现有角色生成碰撞配置
 
 在引擎源码目录打开 PowerShell。下面的命令只读分析模板角色，查看实际骨名和右臂弯曲范围。把 `$model` 换成已[重定向动作](retarget.md)的角色 GLB，工作包中将 `python -B ifscape.py` 换成 `.\Ifscape.Cli.exe`。

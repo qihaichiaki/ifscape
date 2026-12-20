@@ -15,6 +15,7 @@ constexpr size_t align(size_t bytes, size_t grain = 256) {
     return (bytes + grain - 1) & ~(grain - 1);
 }
 static_assert(sizeof(D3D12_RAYTRACING_INSTANCE_DESC) == 64);
+constexpr size_t staticPage = 2 * 1024 * 1024;
 GpuAddress indexAddress(const DrawData& item) {
     return (uint64_t(item.indexView.y) << 32) | item.indexView.x;
 }
@@ -82,7 +83,7 @@ RayScene::Slice RayScene::allocateStatic(size_t bytes) {
     Slice available;
     auto it = std::find_if(free_.begin(), free_.end(), [bytes](auto& row) { return row.second.bytes >= bytes; });
     if (it == free_.end()) {
-        auto page = storage(std::max<size_t>(bytes, 2 * 1024 * 1024), true);
+        auto page = storage(std::max(bytes, staticPage), true);
         reserved_ += page->size;
         available = {page, page->address(), page->size};
     } else {
@@ -101,6 +102,7 @@ void RayScene::release(std::span<const GpuAddress> indices) {
     // Instance streams can be replaced even when all models survive.
     previous_.clear();
     for (auto key : indices) {
+        discarded_ += speculative_.erase(key);
         auto node = cached_.extract(key);
         if (!node)
             continue;
@@ -130,6 +132,75 @@ void RayScene::release(std::span<const GpuAddress> indices) {
             free_.emplace_hint(next, address, std::move(span));
         }
     }
+}
+void RayScene::collect() {
+    if (speculative_.empty())
+        return;
+    // Only the transfer, active models and in-flight commands pin a
+    // staged page. Cancelled tickets need no scene entity to unload them.
+    std::vector<GpuAddress> abandoned;
+    for (const auto& [key, source] : speculative_)
+        if (source.expired())
+            abandoned.push_back(key);
+    if (!abandoned.empty())
+        release(abandoned);
+}
+RayScene::Preparation RayScene::quote(const RawBuffer& page, const MeshPacket& src, size_t room) {
+    Preparation plan;
+    // Admission is conservative: even if every section needs a new
+    // destination page and fresh scratch, the stream stays within room.
+    // Bound the GPU work of the frame that copies the last geometry stripe.
+    uint remaining = 131072;
+    for (size_t i = 0; i < src.parts.size() && i < 32; ++i) {
+        const auto& part = src.parts[i];
+        const auto& range = src.geometry.ranges[i];
+        const auto triangles = range.indices / 3;
+        if (!triangles || triangles > remaining || part.skin >= 0 || part.morph || part.material.blend)
+            continue;
+        Section section;
+        section.count = int(range.indices);
+        section.bind(page, range.vertexStart, range.indexStart, range.vertices);
+        DrawData item{};
+        item.indexView = section.indexView;
+        item.geometry = section.geometry;
+        item.range.z = range.vertices;
+        const auto bytes = bottomSize(item, false);
+        const size_t cost = std::max(staticPage, align(bytes.output, 65536)) + align(bytes.scratch, 65536);
+        if (cost > room)
+            continue;
+        plan.pieces.push_back({item, bytes.output, plan.scratch});
+        plan.scratch += bytes.scratch;
+        plan.charge += cost;
+        room -= cost;
+        remaining -= triangles;
+    }
+    return plan;
+}
+void RayScene::prepare(const std::shared_ptr<RawBuffer>& page, Preparation& plan) {
+    // End of frame, after a possible TLAS build on this same command list.
+    // A reused TLAS did not touch scratch. Otherwise the current buffer
+    // already is in UAV state until the direct queue submission decays.
+    d_.mark("streamGeometry");
+    const bool fresh = unchanged_ || !scratch_ || scratch_->size < plan.scratch;
+    ensure(scratch_, plan.scratch);
+    d_.uav(nullptr);
+    if (fresh)
+        d_.barrier(scratch_->resource.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+    for (auto& piece : plan.pieces) {
+        auto& item = piece.item;
+        const auto key = indexAddress(item);
+        if (cached_.contains(key))
+            continue;
+        const auto slice = allocateStatic(piece.output);
+        item.trace.x = uint(slice.address);
+        item.trace.y = uint(slice.address >> 32);
+        bottom(item, {0, piece.scratch, 0, false});
+        cached_.emplace(key, slice);
+        speculative_.emplace(key, page);
+        ++prefetched_;
+    }
+    d_.uav(nullptr);
+    d_.mark("rayPrefetch");
 }
 RayScene::Size RayScene::bottomSize(const DrawData& item, bool dynamic, uint copies) {
     const auto key = std::tuple{item.range.z, item.geometry.w, dynamic, copies};
@@ -214,8 +285,13 @@ void RayScene::selectWind(const Scene& scene) {
     }
 }
 bool RayScene::plan(Scene& scene) {
+    // Gathering can discard a staging ticket. Reclaim its old address
+    // before a newly allocated page can match it, including offline probes.
+    collect();
     count_ = skinned_ = rigid_ = reused_ = vertexCount_ = windProxies_ = windCopies_ = 0;
     pending_.clear();
+    sharedPoses_.clear();
+    std::map<std::pair<GpuAddress, uint>, uint> posed;
     motion_.clear();
     current_.clear();
     selectWind(scene);
@@ -274,6 +350,20 @@ bool RayScene::plan(Scene& scene) {
         const bool dynamic =
             !placed && (item.flags.z != NoOffset || item.morph.w || item.detail.z > 0 || item.properties.y != 0);
         if (dynamic) {
+            // Disjoint draw IDs, textures and world matrices can all use
+            // one BLAS built from identical object-space skinning. Sway
+            // depends on world position and cannot use this sharing path.
+            if (item.flags.z != NoOffset && item.properties.y == 0 && !item.morph.w && item.detail.z == 0) {
+                auto [source, unique] = posed.try_emplace(std::pair{indexAddress(item), item.flags.z}, id);
+                if (!unique) {
+                    auto& original = scene.draws[source->second];
+                    original.flags.y |= PoseTrace;
+                    item.flags.y |= PoseTrace;
+                    item.trace.w = original.trace.w;
+                    sharedPoses_.emplace_back(id, source->second);
+                    continue;
+                }
+            }
             item.trace.w = vertexCount_;
             deform(id, 1, 0, NoOffset);
         } else {
@@ -285,8 +375,11 @@ bool RayScene::plan(Scene& scene) {
                 pending_.push_back({id, scratch, 0, false});
                 scratch += bytes.scratch;
                 ++rigid_;
-            } else
+            } else {
+                if (!speculative_.empty())
+                    hits_ += speculative_.erase(key);
                 ++reused_;
+            }
             item.trace.x = uint(it->second.address);
             item.trace.y = uint(it->second.address >> 32);
             current_.push_back(
@@ -324,6 +417,10 @@ bool RayScene::plan(Scene& scene) {
             item.trace.x = uint(address);
             item.trace.y = uint(address >> 32);
         }
+    for (auto [id, source] : sharedPoses_) {
+        scene.draws[id].trace.x = scene.draws[source].trace.x;
+        scene.draws[id].trace.y = scene.draws[source].trace.y;
+    }
     return true;
 }
 void RayScene::bottom(const DrawData& item, const Task& task) {
@@ -398,9 +495,14 @@ Json RayScene::stats() const {
             {"staticBytes", occupied_},
             {"staticCapacity", reserved_},
             {"totalBuilds", built_},
+            {"prefetched", prefetched_},
+            {"prefetchHits", hits_},
+            {"prefetchPending", speculative_.size()},
+            {"prefetchDiscarded", discarded_},
             {"released", freed_},
             {"reused", reused_},
             {"deformedMeshes", skinned_},
+            {"sharedPoses", sharedPoses_.size()},
             {"deformedVertices", vertexCount_},
             {"tlasReused", unchanged_},
             {"rigidWindInstances", windProxies_},

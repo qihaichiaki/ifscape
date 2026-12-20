@@ -21,6 +21,7 @@ struct FootPose3D {
     float plant = 0; // 1 holds the ball of this foot at its planted world XZ
     float align = 0; // 1 adds the slope's tilt to the authored orientation
     Vec3 upInAnkle{0, 1, 0}; // world up in ankle-local space, only needed for alignment
+    float clearance = 0;     // minimum vertical gap above the sampled surface, world units
 };
 
 // Model-specific measurements in joint-local coordinates. With no toe
@@ -32,6 +33,7 @@ struct Foot3D {
     std::optional<FootStride3D> stride;
     float plant = 0;
     float align = 0;
+    float clearance = 0; // fade in during swing and return to zero before support
     FootPose3D sample(const Context& context,const std::string& id) const;
 };
 

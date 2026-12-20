@@ -163,7 +163,11 @@ def exercise(page, run, game, reports):
     page.wait_for_selector('[data-light-tab="light"].on')
     budget = page.locator(".lighting-budget")
     budget.wait_for()
-    require("分区" in budget.inner_text() and "上传" in budget.get_attribute("title"), "Missing light grid statistics")
+    details = budget.get_attribute("title")
+    if first["runtime"]["resources"]["gpu"]["stage"].get("shadowMethod") == "dxr":
+        require("DXR 投影" in budget.inner_text() and "直接遍历" in details, details)
+    else:
+        require("分区" in budget.inner_text() and "上传" in details, "Missing light grid statistics")
     shot(page, reports / "light-grid.png")
     page.keyboard.press("Escape")
     page.wait_for_selector("#modal", state="hidden")
@@ -203,7 +207,10 @@ def exercise(page, run, game, reports):
     command(page, run, "undo")
     command(page, run, "step", {"frames": 7})
     stats = run.op("lighting", {"query": "Gate"})["runtime"]
-    require(stats["clusters"]["method"] in ("texture", "compute") and stats["localLights"] == 2, stats)
+    if stats.get("shadowMethod") == "dxr":
+        require(stats["clusters"]["method"] == "direct" and stats["lights"] == 2, stats)
+    else:
+        require(stats["clusters"]["method"] in ("texture", "compute") and stats["localLights"] == 2, stats)
     lamp = game.path / LAMP
     updated = read_object(lamp)
     updated["position"] = [0, 1.375, 0]

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from browser import browser, page_for, require, server, shot
 from editing import command, drag, inspect, point, press
-from fixtures import build_player
+from fixtures import build_player, require_placements
 from apps.studio.tests.terrain_fixture import fixture, MAIN, RECIPE, SMALL
 from toolchain.projects.project import read_object
 
@@ -129,6 +129,27 @@ def forest(page, run, game, reports, recipe):
     page.wait_for_selector(canvas)
     page.locator("#brushMarks").click()
     shot(page, reports / "orchard.png")
+
+    def luminance():
+        page.wait_for_selector(canvas)
+        return page.locator(canvas).evaluate("""el=>{
+          const pixels=el.getContext('2d').getImageData(0,0,el.width,el.height).data;
+          let sum=0;
+          for(let i=0;i<pixels.length;i+=4)sum+=pixels[i]+pixels[i+1]+pixels[i+2];
+          return sum/(3*el.width*el.height);
+        }""")
+
+    clear = luminance()
+    fog = page.locator("#brushFog")
+    fog.click()
+    require(abs(luminance() - clear) > 5, "The distant islands should fade into the fixture's ochre fog")
+    shot(page, reports / "orchard-fog.png")
+    fog.click()
+    require(abs(luminance() - clear) < 1, "Disabling fog changed the layout camera")
+    page.click('[data-brush-view="current"]')
+    page.wait_for_selector(canvas)
+    require(fog.is_disabled() and fog.get_attribute("aria-pressed") == "true", "Overrode the scene camera")
+    require(json.loads(page.locator("#brushRecipe").input_value())["copy"] == source, "View controls rewrote brush")
     page.locator("#brushBake").click()
     page.wait_for_function("document.querySelector('#brushBake').textContent.includes('确认烘焙')")
     page.locator("#brushBake").click()
@@ -136,8 +157,7 @@ def forest(page, run, game, reports, recipe):
     planted = inspect(run)
     key = planted["selection"]
     require(key == result["instanceDraft"]["id"] and not planted["previewError"], key)
-    gpu = planted["runtime"]["resources"]["gpu"]["stage"]["placements"]
-    require(gpu["count"] == 240 and gpu["gpuBytes"] == 240 * 64 and gpu["draws"] > 0, gpu)
+    require_placements(planted, 240)
     require(len(planted["changes"]) == 1 and file.read_bytes() == before, "Bypassed scene save")
     press(page, "redrawBrush")
     page.wait_for_selector("#brushBake:enabled")
@@ -155,6 +175,23 @@ def forest(page, run, game, reports, recipe):
     require(
         inspect(run)["content"] == current["content"] and file.read_bytes() == before, "Brush did not undo in one step"
     )
+    command(page, run, "select", {"id": "marker"})
+    page.keyboard.press("Control+Shift+d")
+    apply = '[data-action="applyArray"]:enabled'
+    page.wait_for_selector(apply)
+    fog = page.locator("#arrayFog")
+    require(fog.is_enabled() and fog.get_attribute("aria-pressed") == "false", "Full layout obscured by fog")
+    page.click('[data-array-view="current"]')
+    page.wait_for_selector(apply)
+    require(fog.is_disabled() and fog.get_attribute("aria-pressed") == "true", "Lost scene atmosphere")
+    page.click('[data-array-view="top"]')
+    page.wait_for_selector(apply)
+    require(fog.is_enabled() and fog.get_attribute("aria-pressed") == "false", "Layout fog state changed")
+    fog.click()
+    page.wait_for_selector(apply)
+    require(fog.get_attribute("aria-pressed") == "true", "Failed to toggle array fog")
+    press(page, "dismiss")
+    require(inspect(run)["content"] == current["content"] and file.read_bytes() == before, "Changed scene atmosphere")
 
 
 def main():

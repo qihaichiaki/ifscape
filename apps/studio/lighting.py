@@ -61,6 +61,11 @@ def describe():
                 "image": True,
             },
             "compare": "DXR uses live GI before a baked field. Compare diffuseGI=false for baked only, irradianceBlend=0 for neither.",
+            "fit": {
+                "args": {"fit": {"ids": ["floor", "ceiling"], "mode": "room", "grid": [8, 3, 8]}},
+                "mode": "room subdivides the world bounds. floor places points above the top, with optional height in metres.",
+                "grid": "Omit grid to keep live, baked or default [8,3,8] point counts. Use fit or environment.diffuseGI.",
+            },
             "apply": "Read result.lighting.irradiance, then use edit with result.changes at the same revision. Preview is a single frame.",
         },
         "samples": {"only": "irradiance", "file": "<path>", "layer": 0, "offset": 0, "limit": 24},

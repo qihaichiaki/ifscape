@@ -37,7 +37,10 @@ void DeformCS(uint2 group : SV_GroupID, uint lane : SV_GroupIndex) {
         transform = mul(transform, item.node);
     }
     MeshVertex v = readVertex(item, vertex);
-    if (item.flags.z != NoOffset) transform = mul(transform, skinMatrix(item, v));
+    if (item.flags.z != NoOffset) {
+        float4x4 pose = skinMatrix(item, v);
+        transform = item.flags.y & PoseTrace ? pose : mul(transform, pose);
+    }
     float3 world = mul(transform, float4(v.position, 1)).xyz;
     positions[job.base + offset] = sway(world, item.properties.y, v.uv.y, frame.eyeTime.w);
 }
@@ -77,7 +80,7 @@ void DescriptorsCS(uint2 group : SV_GroupID, uint lane : SV_GroupIndex) {
     float4x4 transform = item.object;
     uint2 address = item.trace.xy;
     uint mask = (item.flags.y & CastShadow) ? 3 : 2;
-    bool deformed = item.trace.w != NoOffset || any(batch);
+    bool deformed = (item.trace.w != NoOffset && !(item.flags.y & PoseTrace)) || any(batch);
     if (deformed) {
         transform = float4x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);
         if (any(batch)) {

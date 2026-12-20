@@ -145,6 +145,11 @@ def run(work, reports, jobs, count, side, platforms, renderer):
                     stage["modelCount"] == (5 if frame == 1 else 3),
                     (frame, stage),
                 )
+                if gpu["device"]["path"] == "d3d12":
+                    # Distinct GLB and external glTF panels have identical
+                    # geometry even when their material images differ.
+                    require(stage["geometryPages"] == 2 and stage["geometryBytesSaved"] > 0, stage)
+                    require(stage["geometryBytes"] == gpu0["stage"]["geometryBytes"], stage)
                 if frame != 1:
                     i = frame - 1 if 2 <= frame <= count else 0
                     require(

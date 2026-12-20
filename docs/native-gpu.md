@@ -20,6 +20,10 @@ python ifscape.py run $p --renderer d3d12
 
 模型解码、动作求值、地形、实例文件、光照探针、文字排版和截图编码由引擎共用。D3D12 将几何和实例留在显存，使用[动态资源索引](https://microsoft.github.io/DirectX-Specs/d3d/HLSL_SM_6_6_DynamicResources.html)、反向深度和线性 HDR。显卡按视锥和距离筛选每个实例，再[生成并执行绘制参数](https://learn.microsoft.com/en-us/windows/win32/direct3d12/indirect-drawing)。半透明物件先按远近排序。
 
+不同 GLB 即使改过名称、层级或材质，也可以复用相同的顶点、索引与内嵌图片。几何按解码后的数据及分段布局匹配，图片按原始编码匹配。内容标识由 [Windows CNG](https://learn.microsoft.com/en-us/windows/win32/api/bcrypt/nf-bcrypt-bcrypthash) 生成。路径、材料、动画和编辑目标分别保留。分区回收时，最后一个使用者离开后才回收对应的几何和静态光追加速结构。
+
+快照里的 `stage.modelCount` 统计模型名，`geometryPages` 统计独立的模型缓冲区，`geometryBytesSaved` 是省下的几何数据量。实际分配和对齐看[显存诊断](frame-profile.md)。角色使用相同几何且本帧整套骨骼矩阵逐字节相同时，可在角色局部坐标下共享一份变形加速结构。世界矩阵、颜色与各自的时间进度仍独立。世界风动、变形目标和地形过渡保留独立求值。用 `stage.dxr.sharedPoses` 查看本帧省下的构建次数，按网格分段统计。
+
 在 `/resources/gpu/stage` 中，`drawCandidates` 是分组前的图元提交数，`placementCandidates` 是待筛选的实例数，`placements` 是实际通过的实例数，`triangles` 是提交光栅化的三角形数。`indirectPasses` 统计命令列表调用，不能直接和其他后端的逐项绘制次数相比。交互时使用最近完成的可见性计数，可能滞后几帧。帧剖析的 `visibility` 包括实例剔除和间接指令生成。
 
 在装有 Windows 图形工具的机器上，可仅为调试进程设置 `IFSCAPE_D3D12_DEBUG=1`，设为 `2` 再启用 GPU 验证。若出现 `device.validationLimit`，表示调试层在间接指令修改索引缓冲或根绑定后只能部分跟踪资源状态。其他验证错误仍会中止本次运行。正式包忽略该变量。

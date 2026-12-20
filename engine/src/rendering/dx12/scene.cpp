@@ -51,6 +51,12 @@ void Scene::material(DrawData& out, const Mesh& mesh, const SurfaceMaps<Image>& 
 uint Scene::palette(const std::vector<Mat4>& entries) {
     auto [it, inserted] = palettes_.try_emplace(&entries, uint(bones.size()));
     if (inserted) {
+        // Evaluations own stable storage until the next gather. Different
+        // rigs can still produce exactly the same final bone transforms.
+        const std::string_view bytes(reinterpret_cast<const char*>(entries.data()), entries.size() * sizeof(Mat4));
+        auto [slot, unique] = paletteValues_.try_emplace(bytes, it->second);
+        if (!unique)
+            return it->second = slot->second;
         bones.insert(bones.end(), entries.begin(), entries.end());
         poses_.upload(entries.size() * sizeof(Mat4));
     }
@@ -303,6 +309,7 @@ void Scene::gather(const Context& c, Viewport viewport) {
     jobs.clear();
     wind.clear();
     alpha_.clear();
+    paletteValues_.clear();
     poses_.clear();
     palettes_.clear();
     slots = opaque = 0;
@@ -377,6 +384,8 @@ Json Scene::stats() const {
     Json result = {{"modelCount", models_.size()},
                    {"placementStreams", placements_.size()},
                    {"geometryBytes", geometryBytes_},
+                   {"geometryPages", references_.size()},
+                   {"geometryBytesSaved", sharedGeometry_},
                    {"drawCandidates", draws.size()},
                    {"placementCandidates", slots},
                    {"triangleCandidates", triangles_},

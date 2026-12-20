@@ -9,7 +9,7 @@ from time import perf_counter
 
 from browser import browser, page_for, require, server, shot
 from editing import command, drag, inspect, point, press, save
-from fixtures import build_player
+from fixtures import build_player, require_placements
 from shell import wait_revision
 from apps.studio.tests.scatter_fixture import fixture, GROUP, MAIN, NURSERY, TREE
 from toolchain.projects.project import read_object
@@ -210,8 +210,7 @@ def bake(page, run, game, reports, compiled, recipe):
     require(result["selection"] == key and not result["previewError"], result["selection"])
     require(set(result["runtime"]["entities"]) - set(baseline["runtime"]["entities"]) == {key}, "Expanded rows")
     if run.info["target"] == "windows":
-        gpu = result["runtime"]["resources"]["gpu"]["stage"]["placements"]
-        require(gpu["count"] == 12 and gpu["gpuBytes"] == 12 * 64 and gpu["draws"] > 0, gpu)
+        require_placements(result, 12)
     require(sha256(stream.read_bytes()).hexdigest() == compiled["sha256"], "Trial differs from disk")
     require(read_object(source)["copy"] == original, "Recipe lost its authored strokes")
     require((game.path / MAIN).read_bytes() == scene, "Baked scene was published without Save")

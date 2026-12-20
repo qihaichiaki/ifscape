@@ -1,4 +1,5 @@
 #include "scene.hpp"
+#include "rays.hpp"
 #include "pipeline.hpp"
 #include "rendering/image_stream.hpp"
 #include "rendering/mesh_packet.hpp"
@@ -12,6 +13,7 @@ struct Transfer;
 using Transfers = ImageStream<Image, std::unique_ptr<Transfer>>;
 struct Transfer {
     std::shared_ptr<Model> model;
+    RayScene::Preparation preparation;
     std::vector<Image> images;
     std::optional<Transfers::Upload> next;
     // The published metadata is small. Large source arrays stay on the worker.
@@ -23,6 +25,7 @@ struct Transfer {
 struct Images::Stream final : Transfers {
     explicit Stream(Images& owner) : Transfers(owner.assets_), owner(owner) {}
     Images& owner;
+    RayScene* rays{};
     bool allocate(Upload& next, bool) override {
         next.texture = owner.allocate(next.width, next.height, next.mipCount, !next.levels.empty());
         return true;
@@ -49,22 +52,41 @@ struct Images::Stream final : Transfers {
         out.geometry = std::make_unique<Transfer>();
         auto& item = *out.geometry;
         item.model = std::make_shared<Model>();
-        item.model->pages.emplace_back(owner.d_, src.geometry.size());
+        item.model->page = owner.geometry_[src.geometry.key].lock();
+        if (!item.model->page) {
+            item.model->page = std::make_shared<RawBuffer>(owner.d_, src.geometry.data.size());
+            if (rays) {
+                item.preparation = rays->quote(*item.model->page, src, room - out.bytes);
+                out.bytes += item.preparation.charge;
+            }
+        }
         item.images.reserve(src.maps.size());
         return true;
     }
     void transferGeometry(Upload& out, const MeshPacket& src, size_t allowance) override {
         auto& item = *out.geometry;
-        auto& page = item.model->pages.front();
+        auto& page = *item.model->page;
         auto& device = owner.d_;
-        if (page.used < src.geometry.size()) {
-            const auto count = std::min(allowance, src.geometry.size() - page.used);
+        if (page.used < src.geometry.data.size()) {
+            const auto count = std::min(allowance, src.geometry.data.size() - page.used);
             device.retire(item.model);
-            page.append(device, src.geometry.data() + page.used, count);
+            page.append(device, src.geometry.data.data() + page.used, count);
             transferred(count);
-            if (page.used < src.geometry.size())
+            if (page.used < src.geometry.data.size())
                 return;
             page.finish(device);
+            // Publish only a complete immutable upload. A visible sibling
+            // may have filled the same page during an earlier stripe.
+            auto& link = owner.geometry_[src.geometry.key];
+            if (auto prior = link.lock()) {
+                device.retire(std::move(item.model->page));
+                item.model->page = std::move(prior);
+            } else {
+                link = item.model->page;
+                if (rays && !item.preparation.pieces.empty())
+                    rays->prepare(item.model->page, item.preparation);
+            }
+            item.preparation = {};
             allowance -= count;
         }
         while (item.images.size() < src.maps.size()) {
@@ -95,6 +117,7 @@ struct Images::Stream final : Transfers {
             uploadRows(piece, map.levels.empty() ? map.pixels.rgba.get() : map.encoded.data(), allowance);
             if (!piece.ready)
                 return;
+            owner.encoded_[map.hash] = piece.texture;
             item.images.emplace_back(std::move(piece.texture));
             item.next.reset();
         }
@@ -113,9 +136,9 @@ struct Images::Stream final : Transfers {
         for (auto& part : src.parts) {
             auto& section = model.sections.emplace_back();
             static_cast<MeshPart&>(section) = std::move(part);
-            section.bind(model.pages.front(), part.vertexStart, part.indexStart, part.vertices);
             item.bindings.emplace_back(std::move(part.material));
         }
+        model.bind(src.geometry);
         for (auto& map : src.maps)
             item.links.emplace_back(std::move(map.key), std::move(map.hash));
     }
@@ -144,8 +167,15 @@ void Images::prefetch(const std::vector<MediaHint>& hints, size_t limit) {
                                size_t room) { return prepareMesh(paths, key, bytes, room, catalog.get()); });
     }
 }
-bool Images::pump() {
-    return stream_ && stream_->pump(false);
+bool Images::pump(RayScene* rays) {
+    if (!stream_)
+        return false;
+    // Never build on the immediate claim path. That draw may use a
+    // different ray scene, or already have jobs queued on its scratch.
+    stream_->rays = rays;
+    const bool copied = stream_->pump(false);
+    stream_->rays = nullptr;
+    return copied;
 }
 Images::Images(Device& d, Assets& a) : d_(d), assets_(a), reduce_(compute(d, shader(dxil_ReduceCS))) {
     constexpr uint8_t white[]{255, 255, 255, 255};

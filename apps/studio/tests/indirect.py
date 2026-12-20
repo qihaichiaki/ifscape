@@ -180,6 +180,11 @@ def dynamic(page, run, game, reports, *, rays):
 
     for args, expected in (
         (dict(ticks=start["ticks"] + 1), "wrong_tick"),
+        (dict(fit=dict(ids=["floor"], height=2)), "invalid_field"),
+        (dict(fit=dict(ids=["floor"], mode="floor", height=0.01)), "invalid_field"),
+        (dict(fit=dict(ids=["ceiling"], grid=[300, 1, 1])), "invalid_field"),
+        (dict(fit=dict(ids=["missing"])), "invalid_field"),
+        (dict(fit=dict(ids=["floor"]), environment=dict(diffuseGI=grid)), "invalid_field"),
         (dict(environment=dict(diffuseGI={**grid, "grid": [128, 1, 65]})), "invalid_field"),
         (dict(environment=dict(irradiance="assets/absent.irradiance")), "invalid_field"),
         (dict(environment=dict(exposure=2)), "invalid_field"),
@@ -208,6 +213,15 @@ def dynamic(page, run, game, reports, *, rays):
         url = page.locator(selector).evaluate("el=>el.toDataURL()")
         require(np.array_equal(studio_reflections.pixels(url), rgb), "Frame differs from lighting.sample: " + selector)
 
+    ids = ["floor", "ceiling"]
+    floor = run.op("lighting.sample", dict(fit=dict(ids=["floor"], mode="floor", height=3)))["result"]
+    require(floor["diffuseGI"]["at"][1] == 0.5 and floor["diffuseGI"]["spacing"][1] == 1, floor)
+    room = run.op("lighting.sample", dict(fit=dict(ids=ids), image=True))["result"]
+    lattice = room["diffuseGI"]
+    require(lattice["grid"] == [8, 3, 7] and not room["fit"]["approximate"], lattice)
+    require(np.allclose(lattice["spacing"], [7 / 8, 3.2 / 3, 6 / 7]), lattice)
+    require(np.allclose(lattice["at"], [-3.0625, 1 / 3, -18 / 7]), lattice)
+    command(page, run, "select", {"ids": ids})
     press(page, "filter:sun")
     press(page, "asset:" + FIELD)
     page.select_option("#lightSource", "game")
@@ -233,6 +247,13 @@ def dynamic(page, run, game, reports, *, rays):
     shot(page, reports / "live-volume.png")
     page.click("#fieldFrame")
     ready()
+    page.click('[data-field-fit="room"]')
+    page.wait_for_selector("#fieldShow:checked")
+    ready()
+    matches("#lightAfter", studio_reflections.pixels(room["png"]))
+    require(page.is_visible("#trialVolume"), "Selection fit did not show placement guides")
+    shot(page, reports / "live-fit.png")
+    page.uncheck("#fieldShow")
     page.click("#liveCenter")
     page.click("#liveMatch")
     for selector, bad, restored in (

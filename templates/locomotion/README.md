@@ -37,6 +37,14 @@
 
 [场景](scenes/main.json) 的 `prefabs.actor.source` 指向 [角色预制件](assets/actor.prefab.json)。每个角色用一份预制件，切换时只改这一路径。角色朝向 +Z，局部 Y=0 为脚底，使用米。碰撞胶囊、镜头和操作手感保留在 `game.json`，身高变化后要复核。
 
+用 `asset actor` 可自动生成适配本工程的预制件、动作图、步态和可选受击配置。下面用已有模型试做一份。把 `courtyard` 换成你的工程名或工程路径。省略 `--out` 可先看报告。请用新目录保存结果，确认后切换 `prefabs.actor.source`。
+
+```powershell
+ifscape asset actor courtyard assets/models/actor.glb --idle Idle_Loop --clip Walk --clip Jog --clip Sprint --jump Jump_Loop --jab Punch_Jab --rise Crawl_Exit --rise GroundSit_Exit --out assets/actors/runner --json
+```
+
+以下各项也可手工配置。若启用 `swing`，`clearance` 是摆动段鞋底净空，`ankle`、`toe` 是踝和趾向上弯曲的角度。抬升过度时先减小净空，再核对足底测点和支撑区间。
+
 1. 把模型放进 `assets/models/`，复制角色预制件、动作图和步态配置到独立目录。预制件的 `mesh` 管理模型、初始动画、材质和脚底遮蔽。关节名与片段名集中在 `properties.locomotion`。
 2. `graph` 指向动作图。替换 `air.clip`，并把 `rest`、`move`、`approach` 的 `motion` 都改成新步态。先用 `asset root-motion` 分离带位移的片段，再按 [复现步骤](art/SOURCE.md) 运行 `asset gait`。需要待机和至少两段朝前的完整循环，每段双脚各触地一次。步态按速度升序，最低档行走，第二档跑步，有更多档时按冲刺切到最高档。控制器仍受 `config.motion.speed` 限制。
 3. 按左右顺序填写 `feet` 的髋、膝、踝、趾关节。脚跟与前掌坐标相对脚踝，脚尖相对脚趾。`support` 每个移动档一对值，表示两脚各自从着地到抬脚占同步后完整周期的比例。`landing` 是慢走和跑动落地的目标相位。先确认匀速接触，再侧看急停、跳跃、台阶和坡道。暂不修足时可以省去 `feet` 和 `support`。

@@ -18,6 +18,10 @@ void footing3DTests() {
     auto f=boot;
     solve(f,flat);
     check(fit.constraints.empty() && fit.drop==0,"level contact keeps original animation");
+    f.clearance = .056f;
+    solve(f, flat);
+    check(near(target(), f.joint + Vec3(0, .056f, 0)), "swing gap keeps long boots off the ground");
+    f.clearance = 0;
     f.tip.y=-.039f;
     solve(f,flat);
     check(near(target(),f.joint+Vec3(0,.039f,0)),"independent toe can correct a raised heel");
@@ -29,6 +33,10 @@ void footing3DTests() {
     for (auto p:{&f.joint,&f.heel,&f.ball,&f.tip}) p->y+=.17f;
     solve(f,flat);
     check(fit.constraints.empty() && fit.drop==0,"airborne foot retains authored clearance");
+    f.clearance = .056f;
+    solve(f, flat);
+    check(fit.constraints.empty(), "swing gap does not add lift to an airborne foot");
+    f.clearance = 0;
     const auto rise = [](Vec2 p) -> std::optional<float> { return .16f + .3f * p.y; };
     solve(f, rise);
     const float ground = *rise({0, f.tip.z});
@@ -279,6 +287,11 @@ void footing3DTests() {
           "blend tilt in angle space");
     f.upInAnkle = {};
     check(rejected([&] { solve(f, slope); }), "reject missing world up for a custom ankle pose");
+    f = boot;
+    f.clearance = -1;
+    check(rejected([&] { solve(f, flat); }), "reject a negative swing gap");
+    f.clearance = INFINITY;
+    check(rejected([&] { solve(f, flat); }), "reject an infinite swing gap");
     f = boot;
     f.align = 1;
     std::array<FootPose3D, 9> crowd;

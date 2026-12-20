@@ -27,6 +27,10 @@ return {
     update=function(c)
         local f=c.frame-c.config.arrive
         local x=f<0 and 0 or f<3 and 24 or f<6 and 0 or f<9 and 48 or f<12 and 24 or 0
+        if c.config.turnBack then
+            x=f<0 and 0 or -40
+            c.set("keep",{position={x,c.frame%9/50,-1}})
+        end
         c.set("viewer",{position={x,0,0}})
         c.camera3D({eye={x,0,6},target={x,0,0}})
     end,
@@ -89,7 +93,20 @@ def fixture(root, arrive, grid, side, textures):
                 position=[0, -1.05, 1.2],
                 rotation=[0, 180, 0],
                 mesh=dict(model="assets/pilot.glb", animation="Jog_Fwd_Loop", time=0.17, speed=0),
-            )
+            ),
+            dict(
+                id="mirror",
+                position=[1.2, -1.05, 1.2],
+                rotation=[0, 165, 0],
+                scale=[-0.9, 1, 1],
+                mesh=dict(
+                    model="assets/pilot.glb",
+                    animation="Jog_Fwd_Loop",
+                    time=0.17 if i == 0 else 0.32,
+                    color="#ffc9a6",
+                    speed=0,
+                ),
+            ),
         ]
         for k in range(4):
             path = f"assets/channel{i}-{k}.glb"
@@ -159,9 +176,17 @@ def run(args):
         )
         require([g["modelCount"] for g in stages] == [6, 1, 6, 6, 1], stages[-1])
         require(stages[0]["dxr"]["deformedMeshes"] > 0, stages[0]["dxr"])
+        # Equal poses may share an acceleration structure, even through
+        # a mirrored root. A different sample must remain independent.
+        require(stages[0]["dxr"]["sharedPoses"] > 0, stages[0]["dxr"])
+        require(stages[2]["dxr"]["sharedPoses"] == 0, stages[2]["dxr"])
         if mode == "full":
             stream = samples[0]["gpu"]["stream"]
             cache = samples[0]["prefetch"]
+            rays = stages[0]["dxr"]
+            require(rays["prefetchHits"] == rays["prefetched"] and rays["prefetchPending"] == 0, rays)
+            if stream["hits"] == 5 and args.grid <= 224 and args.side <= 1536:
+                require(rays["prefetchHits"] == 4, rays)
             require(stream["failed"] == 0 and stream["peakBytes"] <= stream["budgetBytes"], stream)
             require(cache["failed"] == 0 and cache["peakBytes"] <= cache["budgetBytes"], cache)
             require(stream["models"] == 5 and cache["modelsUsed"] == 5, (stream, cache))
@@ -173,6 +198,29 @@ def run(args):
             stages[-1]["dxr"],
         )
         require(stages[-1]["dxr"]["staticCapacity"] == stages[1]["dxr"]["staticCapacity"], stages[-1]["dxr"])
+
+    # Keep the TLAS changing so the speculative build reuses scratch from
+    # this draw. Turn away without activating a single prepared GLB.
+    steps = [
+        dict(op="set", path="/config/turnBack", value=True),
+        dict(op="benchmark", frames=args.arrive - 1, render=True, profile=True),
+        dict(op="snapshot", name="ready"),
+        dict(op="benchmark", frames=10, render=True),
+        dict(op="snapshot", name="away"),
+    ]
+    folder = args.reports.resolve() / "cancel"
+    plan = dict(scene="scenes/full.json", windowsRenderer="d3d12", steps=steps)
+    result = execute(project, "windows", binary, plan, folder, render=True, timeout=180)
+    write_json(folder / "result.json", result)
+    require(result["ok"] and not any(result["released"].values()), result.get("errors"))
+    before, after = [s["state"]["resources"]["gpu"] for s in result["snapshots"]]
+    require(before["stream"]["failed"] == 0 and after["stream"]["bytes"] == 0, after["stream"])
+    pending = before["stage"]["dxr"]["prefetchPending"]
+    cold = after["stage"]["dxr"]
+    require(cold["prefetchDiscarded"] == pending and cold["prefetchHits"] == 0, cold)
+    require(cold["cached"] == 1 and cold["prefetchPending"] == 0, cold)
+    require(cold["staticCapacity"] == stages[-1]["dxr"]["staticCapacity"], cold)
+    print("cancel", pending, "discarded", cold["prefetchDiscarded"], "resident", cold["cached"])
 
 
 if __name__ == "__main__":

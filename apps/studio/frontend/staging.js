@@ -2,7 +2,7 @@
 // A child of another selected instance already inherits that transform.
 import {ptr} from './ui.js';
 import {meshModel,meshCorners} from './collision-mesh.js';
-import {add,sub,mul,unit,dot,cross,len,pose,parentPose,world,boxCorners,midpoint,round,
+import {add,sub,mul,unit,dot,cross,len,lens,pose,parentPose,world,boxCorners,midpoint,round,
         inverseVec,rotate,angles,mm,transpose,bodyFrame,bodyExtent} from './geometry.js';
 
 export function roots(doc,ids){
@@ -35,6 +35,24 @@ function treeIndex(scene){
 }
 
 export const hasParts=(scene,id)=>!!treeIndex(scene)?.has(id);
+
+// A layout camera can be hundreds of metres from the work. Keep the
+// authored atmosphere on the regular camera, and whenever the artist asks
+// for it. Only the temporary observer receives this request.
+export function layoutFog(button,canvas,redraw){
+  let show=false;
+  button.onclick=()=>{show=!show;redraw();};
+  return (view,camera)=>{
+    button.disabled=view==='current';
+    const enabled=button.disabled||show;
+    button.title=button.disabled?'当前镜头沿用场景雾效':'切换布景预览中的距离雾和体积雾，不修改场景';
+    button.setAttribute('aria-pressed',String(enabled));
+    if(enabled)return {};
+    const corner=lens(camera,canvas.width,canvas.height).unproject([0,0],camera.far);
+    const distance=Math.ceil(len(sub(corner,camera.eye)))+1;
+    return {environment:{fogStart:distance,fogEnd:2*distance,mistDensity:0}};
+  };
+}
 
 export function selectionBounds(scene,entities,ids){
   const s=scene.app?.state;

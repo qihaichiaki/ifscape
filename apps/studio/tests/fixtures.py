@@ -42,6 +42,19 @@ def build_player(project, work, target, *, jobs):
     return folder
 
 
+def require_placements(state, count):
+    """One authored stream, possibly drawn through several primitives and LODs."""
+    stage = state["runtime"]["resources"]["gpu"]["stage"]
+    values = stage["placements"]
+    if "placementStreams" in stage:
+        # Direct3D counts candidate slots per primitive, then GPU-visible slots.
+        candidates = stage["placementCandidates"]
+        require(stage["placementStreams"] == 1 and candidates >= count and candidates % count == 0, stage)
+        require(0 < values <= candidates and stage["visibleDraws"] > 0, stage)
+    else:
+        require(values["count"] == count and values["gpuBytes"] == count * 64 and values["draws"] > 0, values)
+
+
 def arguments(title):
     parser = argparse.ArgumentParser(description=title)
     parser.add_argument("--work", type=Path, required=True, help="New task-specific scratch directory")
