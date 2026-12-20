@@ -297,7 +297,7 @@ def exercise(exe, reports):
         require(host["protocol"] == "ifscape.session" and host["version"] == 1 and host["capture"] == "png", host)
         require(
             set(host["ownerPreview"])
-            == {"primeInput", "remount", "rgba8", "entityDelta", "release", "poseTrace", "standby"}
+            == {"primeInput", "remount", "rgba8", "entityDelta", "release", "poseTrace", "standby", "advanceObserve"}
             and "point" in host["observe"],
             host,
         )
@@ -319,9 +319,15 @@ def exercise(exe, reports):
         require(session("primeInput", recording=track)["ok"], "initial controls failed")
         require(not session("remount")["ok"], "remounted an independent input preview")
         require(not session("primeInput", recording=track)["ok"], "reprimed the same scene")
-        for step in range(1, 4):
-            reply = preview.command(dict(studioPlayback=True, steps=[dict(op="step", frames=1)]))
-            require(reply["ok"] and reply["progress"] == dict(frame=step, generation=1) and "final" not in reply, reply)
+        reply = preview.command(dict(studioPlayback=True, steps=[dict(op="step", frames=1)]))
+        require(reply["ok"] and reply["progress"] == dict(frame=1, generation=1) and "final" not in reply, reply)
+        for steps in ([dict(op="step", frames=601)], [dict(op="step", frames=1), dict(op="quit")]):
+            reply = session("advanceObserve", steps=steps, query={})
+            require(not reply["ok"] and reply["session"]["ticks"] == 1, reply)
+        moved = session("advanceObserve", steps=[dict(op="advance", frames=2)], query={})
+        require(
+            moved["ok"] and moved["frame"] == 3 and "image" in moved and "final" not in moved, "missing replay image"
+        )
         frame = session("hold")
         require(
             frame["session"]["generation"] == 1 and frame["final"]["state"]["distance"] == 3,
@@ -365,6 +371,7 @@ def exercise(exe, reports):
         initial = command("status")
         require(command("describe")["host"]["ownerPreview"] == [], "recording host advertised private preview")
         command("standby", ownerPid=os.getpid(), expect=False)
+        command("advanceObserve", steps=[dict(op="advance", frames=2)], query={}, expect=False)
         command("release", expect=False)
         command("remount", expect=False)
         command("primeInput", expect=False, recording=track)

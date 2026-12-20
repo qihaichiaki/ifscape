@@ -89,10 +89,10 @@ class Replay{
   close(){
     this.mountPlayer?.close();this.endpoint=null;
   }
-  async seek(tick){
+  async seek(tick,query){
     if(this.cursor===tick)return;
     const {room,start}=this;
-    let reply;
+    let reply,combined=false;
     if(this.cursor===undefined||tick<this.cursor){
       const {scene,seed,arrival,steps}=prefix(room.clip,tick);
       reply=await this.endpoint.control({op:'replayTo',mounted:true,deferPreview:true,
@@ -106,13 +106,18 @@ class Replay{
     }else{
       const steps=this.cursor<start||tick>this.end?segment(room.clip.steps,this.cursor,tick):
         tick===this.cursor+1?this.steps[this.cursor-start]:this.steps.slice(this.cursor-start,tick-start).flat();
-      reply=await this.endpoint.control({steps,studioPlayback:true,deferPreview:true});
+      combined=!!query&&this.endpoint.canAdvance;
+      // If a draw fails after advancing, restart from the recording
+      // prefix next time instead of applying input edges a second time.
+      this.cursor=undefined;
+      reply=await this.endpoint.control(combined?{...query,advance:steps}:{steps,studioPlayback:true,deferPreview:true});
     }
     if(!reply.ok)motionError(reply.errors?.join(' ')||'输入重播失败。','replay_failed');
-    const state=reply.progress||reply.final;
+    const state=combined?reply:reply.progress||reply.final;
     if(!state||state.generation!==this.generation||state.frame!==tick-room.start)
       motionError('第 '+tick+' 步的场景代次或帧号与记录不符。','state_drift');
     this.cursor=tick;
+    if(combined)return reply;
   }
   async checkAnchor(){
     // A custom range may skip the visible cursor entirely. Verify that
