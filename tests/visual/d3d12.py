@@ -68,6 +68,66 @@ def scattering_scene(root, camera, env):
     )
 
 
+def mirror_scene(root, camera, env):
+    # Look away from both copies of a culled, non-shadow-casting mask.
+    # Their only path to the eye is the mirror, which is not on the ground.
+    copies = [
+        dict(position=[-0.88, 0, 0], color="#ff1515"),
+        dict(position=[0.88, 0, 0], color="#15ff15"),
+    ]
+    (root / "assets/paint.instances").write_bytes(compile_instances(copies))
+    items = [
+        dict(
+            id="mirror",
+            position=[0, 0, -1.1],
+            scale=[7, 6, 0.2],
+            mesh=dict(model="@cube", metallic=1, roughness=0.075, materials={"*": dict(mirror=1)}),
+        ),
+        dict(
+            id="gates",
+            position=[0, 0, 2],
+            rotation=[0, 180, 0],
+            mesh=dict(model="assets/gate.glb", instances="assets/paint.instances", castShadow=False, unlit=True),
+        ),
+        dict(
+            id="tile", position=[0, 1, 2], scale=[1, 0.7, 0.1], mesh=dict(model="@cube", roughness=1, castShadow=False)
+        ),
+        dict(id="blue", position=[0, 1, 1.4], light=dict(color="#1445ff", intensity=0.75, range=1.1)),
+    ]
+    for x, yaw, scale, back, wind in (
+        (-2, 0, 1, False, 0),
+        (-1, 0, 1, True, 0),
+        (1, 180, -1, False, 0),
+        (2, 180, -1, False, 0.0001),
+    ):
+        items.append(
+            dict(
+                id=f"card{x}",
+                position=[x, -1.1, 2],
+                rotation=[0, yaw, 0],
+                scale=[scale * 0.6, 0.6, 0.6],
+                mesh=dict(
+                    model="assets/gate.glb",
+                    unlit=True,
+                    castShadow=False,
+                    doubleSided=back,
+                    materials={"*": dict(sway=wind)},
+                ),
+            )
+        )
+    # Push the off-camera blue light out of the first 32-bit mask.
+    items.extend(dict(id=f"a{i}", position=[20 + i, 0, 3], light=dict(intensity=100, range=2)) for i in range(37))
+    write_json(
+        root / "scenes/mirror.json",
+        dict(
+            name="mirror",
+            camera3d=camera,
+            environment=dict(env, intensity=0, shadows=False, reflections=0, mirrorScale=0),
+            entities=items,
+        ),
+    )
+
+
 def fixture(root):
     assets = root / "assets"
     (assets / "scripts").mkdir(parents=True, exist_ok=True)
@@ -132,6 +192,7 @@ def fixture(root):
     )
     write_json(root / "scenes/wall.json", dict(name="wall", camera3d=camera, environment=env, entities=entities))
     scattering_scene(root, camera, env)
+    mirror_scene(root, camera, env)
     # Split each lamp across multiple mask words. Radiance is unchanged
     # even when all the copies affect the same pixel. The near-camera and
     # deep perspective views would catch taking a reciprocal of SV_Position.w.
@@ -176,6 +237,36 @@ def scattering_check(project, binary, path):
     require(rgb[210, 158:323, 2].min() > 40 and rgb[210, 344:570, 2].min() > 28, "broken beam")
     require(rgb[205:220, 323:344].max() <= 1, "bilateral leak")
     require(rgb[100, 200, 1] > 100 and rgb[100, 275, 1] <= 1, "local light bounds")
+
+
+def mirror_check(project, binary, path):
+    steps = [
+        dict(op="capture", name="still"),
+        dict(op="advance", frames=2),
+        dict(op="capture", name="moved"),
+        dict(op="advance", frames=1),
+        dict(op="capture", name="empty"),
+    ]
+    cfg = dict(scene="scenes/mirror.json", windowsRenderer="d3d12", steps=steps)
+    report = execute(project, "windows", binary, cfg, path, render=True, timeout=60)
+    require(report["ok"] and not any(report["released"].values()), report.get("errors"))
+    stats = report["final"]["resources"]["gpu"]["stage"]["reflections"]
+    require(stats["enabled"] and stats["materialMirrors"] == 1, stats)
+    y, x = np.mgrid[0:400, 0:600] + 0.5
+    for name, offset in (("still", 0), ("moved", 25), ("empty", None)):
+        with Image.open(path / (name + ".png")) as image:
+            rgb = np.asarray(image.convert("RGB"), dtype=np.int16)
+        require(rgb[100, 300, 2] > 170 and rgb[100, 300, 0] < 40, "missing off-camera lighting")
+        require(rgb[310, 100, :].max() < 1, "single-sided back face visible")
+        require(rgb[310, [200, 400, 500], :].min() > 190, "double-sided or mirrored panel missing")
+        for ch, cx in enumerate((388, 212)):
+            mask = (rgb[:, :, ch] > 165) & (np.abs(y - 200) < 60)
+            if offset is None:
+                require(not mask.any(), "stale ray instance")
+            else:
+                target = (np.abs(x - cx - offset) < 25) & (np.abs(y - 200) < 50)
+                overlap = (mask & target).sum() / (mask | target).sum()
+                require(overlap > 0.995, (name, ch, overlap, mask.sum()))
 
 
 def run(work, reports, jobs):
@@ -258,6 +349,7 @@ def run(work, reports, jobs):
         error = np.abs(maps[0] - maps[1])
         require(maps[0].max() > 120 and error.max() <= 1 and error.mean() < 0.001, (ortho, error.max(), error.mean()))
     scattering_check(project, binary, reports / "beams")
+    mirror_check(project, binary, reports / "mirror")
 
 
 if __name__ == "__main__":
