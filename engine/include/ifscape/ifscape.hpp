@@ -296,7 +296,7 @@ struct Environment {
     bool horizonOcclusion = false; // native depth and normal prepass, for indirect light only
     // Native screen-space reflection of opaque surfaces. At zero no
     // extra render attachments or tracing work are requested.
-    float screenReflections = 0, reflectionDistance = 35, reflectionThickness = .15f, reflectionRoughness = .56f;
+    float reflections = 0, reflectionDistance = 35, reflectionThickness = .15f, reflectionRoughness = .56f;
     bool fxaa = true;
     // Native temporal reconstruction during continuous play. The portable
     // sample count and FXAA remain the fallback for single-frame views.

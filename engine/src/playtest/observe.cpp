@@ -324,7 +324,7 @@ Json Runtime::observe(const Json& request) {
                       "reflectionDraws",      "shadowCache",       "clusters",         "gridLights",
                       "lightUploadBytes",     "indirectShadows",   "indirectOverflow", "irradiance",
                       "pointShadowSupported", "pointShadowLimit",  "pointShadows",     "pointShadowSize",
-                      "pointShadowOverflow",  "screenReflections"})
+                      "pointShadowOverflow",  "reflections"})
                     if (stage.contains(key))
                         result["lighting"][key] = stage.at(key);
             }

@@ -20,8 +20,8 @@ return {
     update=function(c)
         if c.config.fixed then return end
         if c.frame>=12 then c.set("light1",{position={(c.frame-12)*.1,1,-1}}) end
-        if c.frame==32 then c.environment({screenReflections=0}) end
-        if c.frame==34 then c.environment({screenReflections=1}) end
+        if c.frame==32 then c.environment({reflections=0}) end
+        if c.frame==34 then c.environment({reflections=1}) end
     end
 }
 """
@@ -59,7 +59,7 @@ def fixture(root):
             fxaa=False,
             ambientOcclusion=0,
             vignette=0,
-            screenReflections=power,
+            reflections=power,
             reflectionDistance=distance,
             mirrorScale=1 if mirror else 0,
             temporalAA=True,
@@ -129,14 +129,15 @@ def run(work, reports, jobs):
         write_json(folder / "run.json", report)
         require(report["ok"] and not any(report["released"].values()), report.get("errors"))
         stages = [s["state"]["resources"]["gpu"]["stage"] for s in report["snapshots"]]
-        print(name, renderer, stages[0]["screenReflections"], flush=True)
+        print(name, renderer, stages[0]["reflections"], flush=True)
         return stages
 
     def rgb(scene, tick=0, renderer="auto"):
         with Image.open(reports / (renderer + "-" + scene) / f"f{tick}.png") as image:
             return np.asarray(image.convert("RGB"), dtype=np.float32)
 
-    gloss = trial("gloss")[0]["screenReflections"]
+    gloss = trial("gloss")[0]["reflections"]
+    require(gloss["method"] == "screen", gloss)
     if not gloss["supported"]:
         require(not gloss["enabled"], gloss)
         return
@@ -158,8 +159,8 @@ def run(work, reports, jobs):
         trial(name)
     hybrid = trial("hybrid", ticks=(0, 10, 23, 32, 34, 44), history=True)
     require(hybrid[2]["temporal"]["enabled"] and hybrid[2]["samples"] > 1, hybrid[2])
-    require(hybrid[3]["screenReflections"]["targetBytes"] == 0, hybrid[3])
-    require(hybrid[4]["screenReflections"]["enabled"] and hybrid[4]["temporal"]["samples"] == 1, hybrid[4])
+    require(hybrid[3]["reflections"]["method"] == "screen" and hybrid[3]["reflections"]["targetBytes"] == 0, hybrid[3])
+    require(hybrid[4]["reflections"]["enabled"] and hybrid[4]["temporal"]["samples"] == 1, hybrid[4])
     # Compare the overlapping visible part with an independent reflected
     # camera. Exclude the sky and wall that are outside the main frustum.
     floor = np.s_[298:480, 174:779]
