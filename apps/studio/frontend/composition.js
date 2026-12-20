@@ -18,6 +18,7 @@ export async function compose(app,action){
   scene.cancelPlace();scene.exitFlight();
   await scene.finishView();
   await app.queue;
+  await app.mounting;
   if(app.state.view.mode==='game'&&!await app.op('view',{mode:'scene'}))return;
   const s=app.state,ids=s.selectedIds;
   if(s.dimension!=='3d'||!ids.length||!ids.every(id=>Object.hasOwn(s.document.values.entities,id))){
@@ -37,7 +38,8 @@ export async function compose(app,action){
     const result=await app.op('compose',{copy:{ids}},s.revision);
     if(result&&!player.failure){
       app.docks.show('inspector');
-      app.toast('已原位复制 '+result.created.length+' 个对象。当前选中副本。');
+      const joints=result.createdJoints?' 和 '+result.createdJoints.length+' 个关节':'';
+      app.toast('已原位复制 '+result.created.length+' 个对象'+joints+'。当前选中副本。');
     }
   }else if(action==='remove')await remove(app,s);
   else if(action==='redrawBrush'){
@@ -53,10 +55,14 @@ async function remove(app,s){
   const args={remove:{ids:s.selectedIds,subtree:true}},plan=await app.op('plan',args);
   if(!plan||app.state.revision!==s.revision||plan.revision!==s.revision||$('#modal').open)return;
   const n=plan.removals.length,extra=n-s.selectedIds.length;
+  const linked=plan.jointRemovals||[];
+  if(linked.length)args.remove.joints=true;
   const list=plan.removals.map(id=>`<li><code>${esc(id)}</code>${s.selectedIds.includes(id)?'':' <small>子对象</small>'}</li>`).join('');
   app.modal('从场景草稿移除 '+n+' 个对象',`
       ${extra?`<p class="warning">包含 ${extra} 个未直接选中的子对象。</p>`:''}
       <ul class="remove-list scroll">${list}</ul>
+      ${linked.length?`<p class="warning">一并移除 ${linked.length} 个关节</p>
+      <ul class="remove-list scroll">${linked.map(id=>'<li>'+esc(id)+'</li>').join('')}</ul>`:''}
       <p>资源文件和预制体定义会保留。脚本和自定义属性中的 ID 引用需另行核对。</p>
       <p class="hint">Ctrl + Z 可恢复。保存前请检查试玩结果。</p><div class="error" id="removeError"></div>`,
     btn('dismiss','','取消','取消')+btn('confirmRemove','','确认从草稿移除','移除 '+n+' 项','danger'));

@@ -13,6 +13,7 @@ function status(plan,copy){
     p?.kind==='path'?num(p.length)+' m　·　':'';
   const step=copy.step?.map(num);
   return title+'新增 '+(p?.copies??copy.count)+' 份，'+plan.visualCount+' 个节点'+
+    (plan.jointAdditions?' 和 '+plan.jointAdditions.length+' 个关节':'')+
     (step?.every(v=>v===0)?'　·　副本会重叠':'')+
     (plan.visualCount>plan.visuals.length?'　·　抽样预览 '+plan.visuals.length+' 个节点':'')+
     (p?.selectLast?'　·　提交后选中末份':'');

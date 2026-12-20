@@ -12,7 +12,7 @@ from toolchain.workspace.locations import linked
 from toolchain.projects.project import Project, Problem, parse_object
 from toolchain.projects.prefabs import PrefabLibrary, flatten, pointer, source_path
 from toolchain.projects.validate import Check, merge, vector
-from . import writeback
+from . import joint_transform, writeback
 from .bounds import model_info
 from .instances import External, Instances
 from .partitions import SceneIndex
@@ -211,10 +211,30 @@ def body_fields(row):
     return {k: v for k, v in data.items() if k in BODY} if data is not None else None
 
 
+def check_flags(value, equivalent, path):
+    """Python considers True == 1 and False == 0 even inside JSON arrays."""
+    if value is equivalent:
+        return
+    if isinstance(value, dict):
+        for key, part in value.items():
+            check_flags(part, equivalent[key], path + "/" + pointer(key))
+    elif isinstance(value, list):
+        for index, part in enumerate(value):
+            check_flags(part, equivalent[index], f"{path}/{index}")
+    else:
+        require(isinstance(value, bool) == isinstance(equivalent, bool), "请区分开关和数值。", path=path)
+
+
 def check_value(path, value, original):
     fields = split(path)
     if fields == ["partition"]:
         require(value is None or isinstance(value, dict), "请提供分区对象或 null。", path=path)
+    elif fields == ["joints3d"]:
+        require(
+            value is None or isinstance(value, list) and all(isinstance(v, dict) for v in value),
+            "请提供三维关节数组或 null。",
+            path=path,
+        )
     elif body_slot(fields):
         if value is None:
             return
@@ -375,7 +395,7 @@ class Document:
         fields = split(path)
         category = fields[0]
         scene = docs[self.scene]
-        if fields == ["partition"]:
+        if fields in (["partition"], ["joints3d"]):
             require(self.three, "请选择三维场景。", path=path)
             return scene, category, scene.get(category), self.scene
         if category == "entities" and len(fields) in (3, 4, 5):
@@ -531,7 +551,7 @@ class Document:
         for path, fields, value in leaves:
             obj, key, original, _ = self.target(path, docs, rows, write=True)
             check_value(path, value, original)
-            if fields == ["partition"] and value is None:
+            if fields in (["partition"], ["joints3d"]) and value is None:
                 obj.pop(key, None)
                 continue
             if material_slot(fields):
@@ -618,7 +638,7 @@ class Document:
         self.current = current
         self.content = content
 
-    def composed(self, additions, removals, declarations=None):
+    def composed(self, additions, removals, declarations=None, joint_additions=None):
         """Accept validated placement rows or removals. Never replace a row in place."""
         after = dict(self.patch)
         for name, definition in (declarations or {}).items():
@@ -647,6 +667,13 @@ class Document:
             root = entity_path(key)
             require(key not in self.origins and root not in after, "此 ID 已在使用。", "duplicate_id", id=key)
             after[root] = Addition(deepcopy(row))
+        joints = self.docs[self.scene].get("joints3d", [])
+        if joint_additions or removals and joints:
+            excluded = set(removals)
+            rows = [row for row in joints if row["a"] not in excluded and row["b"] not in excluded]
+            rows.extend(deepcopy(joint_additions or []))
+            if rows != joints:
+                joint_transform.stage(self, after, rows)
         return after
 
     def edit(self, args, actor, *, recovery=False):
@@ -655,6 +682,7 @@ class Document:
         after = dict(self.patch)
         clips = {}
         targets = {}
+        transforms = {}
         for change in rows:
             require(isinstance(change, dict), "无效修改。")
             path = change.get("path")
@@ -707,6 +735,8 @@ class Document:
                     fields[1] in self.current["entities"], "该对象不在场景草稿中。", "generated_entity", id=fields[1]
                 )
             _, _, old, _ = self.target(path, self.first, self.origins)
+            if len(fields) == 3 and fields[0] == "entities" and fields[2] in ("position", "rotation", "scale"):
+                transforms[path] = (fields[1], fields[2], old)
             targets.pop(path, None)
             if change.get("restore") is True:
                 if path in self.persisted:
@@ -717,6 +747,13 @@ class Document:
             require("value" in change, "缺少新值。", path=path)
             value = change["value"]
             check_value(path, value, old)
+            if fields in (["joints3d"], ["partition"]):
+                # A no-op bypasses full validation. Check both the original
+                # and staged values before comparing the patch below.
+                for candidate in (old, self.patch.get(path)):
+                    if value == candidate:
+                        check_flags(value, candidate, path)
+                        break
             if value and fields[0] == "entities" and fields[2:] in (["mesh", "animation"], ["mesh", "blendAnimation"]):
                 mesh = self.current["entities"][fields[1]]["mesh"]
                 for file in filter(None, (mesh["model"], mesh.get("lodModel"))):
@@ -755,6 +792,10 @@ class Document:
                     after.pop(path, None)
                 else:
                     after[path] = value
+        # Restoring the journal and a caller explicitly editing the joint
+        # list already carry exact authored anchors. Never move them twice.
+        if not recovery and not any(row["path"] == "/joints3d" for row in rows):
+            joint_transform.follow(self, transforms, after)
         self.record(after, args.get("label", rows[0]["path"]), actor)
 
     def record(self, after, label, actor):

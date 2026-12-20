@@ -2,6 +2,7 @@
 const paths = {
   look:'M17 8a5 5 0 1 1-10 0 5 5 0 1 1 10 0M12 15a5 5 0 1 1-10 0 5 5 0 1 1 10 0m10 0a5 5 0 1 1-10 0 5 5 0 1 1 10 0',
   collision:'M12 2 3 7v10l9 5 9-5V7zM3 7l9 5 9-5M12 22V12M7 5l9 5M8 19V10l9-5',
+  joint:'M2 9h6m8 0h6M2 15h6m8 0h6M8 4h8v16H8zM12 7v10',
   probe:'M12 2 3 7v10l9 5 9-5V7zM3 7l5 3m8 0 5-3M12 22v-6M15.5 12a3.5 3.5 0 1 1-7 0 3.5 3.5 0 1 1 7 0Z',
   duplicate:'M8 8h12v13H8zM4 16V3h12M11 14h6m-3-3v6',
   trash:'M3 6h18M6 6l1 15h10l1-15M9 6V3h6v3M10 10v7m4-7v7',

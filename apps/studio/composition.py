@@ -6,7 +6,7 @@ from pathlib import PurePosixPath
 import re
 
 from toolchain.projects.prefabs import flatten, instance, source_path
-from . import arrays, scatter
+from . import arrays, joint_transform, scatter
 from .document import require, valid_value, ZERO
 from .instances import External
 from .transforms import pose
@@ -424,6 +424,11 @@ def copies(session, args, used, preview):
         step = vector(args.get("step", ZERO), "step")
         origin = ZERO
         sites = [([n * d for d in step], 0) for n in range(1, count + 1)]
+    joints = doc.docs[doc.scene].get("joints3d", [])
+    selected = set(rows)
+    links = [joint for joint in joints if joint["a"] in selected and joint["b"] in selected]
+    joint_ids = {joint["id"]: None for joint in joints}
+    joint_counters = {}
     for site, yaw, *extras in sites:
         mapping = {key: new_id(used, key, counters=counters) for key in rows}
         for key in keys:
@@ -440,6 +445,17 @@ def copies(session, args, used, preview):
                     arrays.place_root(objects, key, cache, origin, site, yaw, *extras, row=row if extras else None)
                 )
             additions.append(row)
+        if links:
+            normal, factor = extras or (None, 1)
+            turn = arrays.surface_turn(yaw, normal)
+            for joint in links:
+                row = joint_transform.remap(joint, origin, site, turn, factor)
+                row.update(
+                    id=new_id(joint_ids, joint["id"], counters=joint_counters),
+                    a=mapping[joint["a"]],
+                    b=mapping[joint["b"]],
+                )
+                details.setdefault("jointAdditions", []).append(deepcopy(row))
         selection.extend(mapping[key] for key in ids)
     if len(selection) > LIMIT:
         selection = selection[-len(ids) :]
@@ -466,8 +482,21 @@ def plan(session, args, *, preview=False):
         label = f"{action} {len(additions)} 个对象"
     else:
         remove = args["remove"]
-        require(isinstance(remove, dict) and set(remove) <= {"ids", "subtree"}, "移除参数无效。")
+        require(
+            isinstance(remove, dict)
+            and set(remove) <= {"ids", "subtree", "joints"}
+            and type(remove.get("joints", False)) is bool,
+            "移除参数无效。",
+        )
         ids, removals = branch(session.doc, remove)
+        removed = set(removals)
+        linked = [
+            row["id"]
+            for row in session.doc.docs[session.doc.scene].get("joints3d", [])
+            if row["a"] in removed or row["b"] in removed
+        ]
+        if linked:
+            details["jointRemovals"] = linked
         count = sum(key in session.doc.rows for key in removals)
         require(count <= LIMIT, "每批最多移除 64 个场景对象，包含子对象。", "too_many_entities", size=count)
         require(

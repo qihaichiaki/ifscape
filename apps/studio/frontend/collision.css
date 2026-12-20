@@ -1,5 +1,5 @@
 .body-link{padding:0 10px}
-.material-link+.body-link .stage-link{margin-top:0}
+.material-link+.body-link .stage-link,.body-link+.body-link .stage-link{margin-top:0}
 .body-link .stage-link,.node-icon.collision{color:#96dfb8}
 .body-desk .trial-motion>:not(.body-tools),.body-desk #lightHistogram{display:none}
 .body-tools,.body-header,.body-shape,.body-setting,.body-empty,.body-foot,.body-flags,.body-options{
@@ -54,6 +54,20 @@
 .body-bits button{padding:0;font-size:11px}
 .body-bits button.mixed{background:linear-gradient(135deg,#24443e 50%,#30373f 50%);color:var(--gold)}
 .body-pairs p{font:12px/1.7 var(--mono);color:var(--mint);margin:0}
+.joint-desk [data-joint-action=remove]{color:#eea496}
+.joint-desk .joint-stats{color:var(--mint);font:12px/1.7 var(--mono)}
+.joint-desk .body-flag{margin:6px 0}
+.joint-desk .body-header{padding-bottom:6px}
+.joint-desk .body-header select{width:0}
+.joint-desk .body-options{margin:5px 0}
+.joint-desk .body-flags{margin:4px 0}
+.joint-desk .body-tools{min-width:0}
+.joint-desk #jointStatus{font-size:11px;color:var(--mint);margin-left:auto}
+.joint-desk .body-vector>span{margin:8px 0 4px}
+#jointHandle{position:absolute;width:22px;height:22px;transform:translate(-50%,-50%);padding:0;border-radius:50%;
+  touch-action:none;cursor:grab;z-index:2}
+#jointHandle:hover,#jointHandle:focus-visible{border-color:var(--mint);background:#5af2d32b}
+#jointHandle:active{cursor:grabbing}
 @container (max-width:625px){
   #bodyCenter{display:none}
   .body-tools{gap:4px;flex-wrap:wrap}

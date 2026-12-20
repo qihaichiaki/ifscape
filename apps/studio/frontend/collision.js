@@ -51,6 +51,8 @@ class CollisionDesk extends Trial{
     this.multi=this.rows.length>1;
     this.single=!this.multi;
     const ids=new Set(this.rows.map(r=>r.id));
+    this.joints=(this.s.document.files[this.s.editorScene]?.joints3d||[])
+      .filter(j=>ids.has(j.a)||ids.has(j.b));
     const hidden=new Set(this.hidden);
     this.others=Object.fromEntries(Object.entries(this.live.entities).filter(([id,e])=>
       e.body3d&&!ids.has(id)&&!hidden.has(id)));
@@ -317,6 +319,15 @@ class CollisionDesk extends Trial{
           throw Error('类别和掩码需要 0 至 65535 的整数。');
       }
       if(changed(row))changes.push({path:row.path,value:row.draft});
+    }
+    if(this.joints.length){
+      const modified=new Map(this.rows.map(row=>[row.id,row.draft&&this.values(row)]));
+      const body=id=>modified.has(id)?modified.get(id):this.s.document.values.entities[id]?.body3d;
+      for(const {id,a,b} of this.joints){
+        const ends=[body(a),body(b)],active=ends.filter(v=>v?.type==='dynamic');
+        if(ends.some(v=>!v||v.sensor)||!active.length||active.some(v=>v.lockRotation!==false))
+          blocked||='关节「'+id+'」需要两个实体刚体，至少一端动态并解除旋转锁。请先调整或移除关节。';
+      }
     }
     if(blocked||reading)return {changes:[],request:this.baseRequest(),hint:blocked||'正在读取碰撞网格…'};
     const lost=this.selected.some(r=>!this.live.entities[r.id]);

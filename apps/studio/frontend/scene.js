@@ -4,6 +4,7 @@ import {add,sub,unit,units,dot,len,mul,dist,pose,world,midpoint,boxCorners,rad,d
         lens,round,bodyFrame} from './geometry.js';
 import {roots,bounds,hasParts,moveBy,align,turn,stretch,edits,slide,planeMove,ringAngle} from './staging.js';
 import {Guides} from './guides.js';
+import {selectedJoints} from './joint-guides.js';
 import {MeshWires} from './collision-mesh.js';
 import {InstanceBounds} from './instance-bounds.js';
 import {Placement} from './placement.js';
@@ -140,13 +141,15 @@ export class Scene{
       return {...source,...(g.colliderAt(point,entities,hidden)||{id:'',reason:'no_collider_edge'})};
     }
     await this.render(true);
+    if(player.last!==frozen)throw Error('绘制碰撞层时现场已变化。请暂停后重新获取。');
     g.ctx.drawImage(player.scene,0,0);
     g.colliders(entities,hidden,this.app.state.selectedIds,null);
+    const joints=selectedJoints(g,this.app.state,frozen,hidden);
     const active=new Set(this.app.state.selectedIds);
     const centers=g.bodyCenters.filter(({p,id})=>inside(p,canvas)&&!entities[id].mesh);
     const markers=centers.sort((a,b)=>Number(active.has(b.id))-Number(active.has(a.id))).slice(0,32)
       .map(({id,p})=>({id,point:p.map(Math.floor)}));
-    return {...source,markerCount:centers.length,markers,png:canvas.toDataURL('image/png')};
+    return {...source,markerCount:centers.length,markers,...joints,png:canvas.toDataURL('image/png')};
   }
   update(camera){
     this.draft=camera;

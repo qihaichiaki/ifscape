@@ -13,7 +13,7 @@ from toolchain.build.identity import identify, fingerprint, verify_build
 from toolchain.projects.project import Project, Problem, VERSION, build, parse_object, read_object, projects
 from .document import CAMERAS, Document, require, valid_value
 from . import writeback, records, comparison, composition, lighting, resources, sequences, collision
-from . import collision_mesh, hierarchy, inputs, instance_assets, instance_bake, prefab_export, terrain
+from . import collision_mesh, hierarchy, inputs, instance_assets, instance_bake, joints, prefab_export, terrain
 from .scenes import SceneLibrary
 from . import preview_entities
 from .hosts import for_target
@@ -35,6 +35,7 @@ READS = {
     "lighting",
     "colliders",
     "colliders.mesh",
+    "joints",
     "resources.scan",
     "sequence.read",
     "instances.read",
@@ -568,6 +569,7 @@ class Session:
                         {
                             "arrays": composition.describe(),
                             "lighting": lighting.describe(),
+                            "joints": joints.describe(),
                             "terrain": terrain.describe(),
                         }
                         if self.dimension == "3d"
@@ -632,7 +634,7 @@ class Session:
             if (
                 op in AUTHORING
                 or op in ("document", "catalog", "catalog.preview", "lighting", "diff")
-                or (op == "colliders" and a.get("scope", "draft") == "draft")
+                or (op in ("colliders", "joints") and a.get("scope", "draft") == "draft")
             ):
                 requested = a.get("scene", self.doc.scene)
                 if not self.args and requested != self.doc.scene:
@@ -679,6 +681,8 @@ class Session:
                 return lighting.listing(self, a)
             if op == "colliders":
                 return collision.listing(self, a)
+            if op == "joints":
+                return joints.listing(self, a)
             if op == "instances.read":
                 return instance_bake.read(self, a)
             if op == "plan":
@@ -693,7 +697,9 @@ class Session:
                         plan.update(visuals=[], bodies={}, visualCount=0)
                     return plan
                 candidate = self.doc.materialize(
-                    self.doc.composed(plan["additions"], plan["removals"], plan["declarations"])
+                    self.doc.composed(
+                        plan["additions"], plan["removals"], plan["declarations"], plan.get("jointAdditions")
+                    )
                 )
                 if actor == "ui" and plan["additions"]:
                     composition.preview(self.doc, candidate, plan)
@@ -976,7 +982,14 @@ class Session:
                 "scatter_shortfall",
                 pattern=pattern,
             )
-        patch = self.doc.composed(plan["additions"], plan["removals"], plan["declarations"])
+        if plan.get("jointRemovals"):
+            require(
+                args["remove"].get("joints") is True,
+                "对象有关联关节。请核对 plan 的 jointRemovals 后传 remove.joints=true。",
+                "has_joints",
+                joints=plan["jointRemovals"],
+            )
+        patch = self.doc.composed(plan["additions"], plan["removals"], plan["declarations"], plan.get("jointAdditions"))
         self.doc.record(patch, plan["label"], actor)
         self.doc.undo[-1].selection = (self.selected_ids, plan["selectedIds"])
         self.reconcile(plan["selectedIds"])
@@ -984,6 +997,8 @@ class Session:
             "created": [row["id"] for row in plan["additions"]],
             "removed": plan["removals"],
             "declarations": plan["declarations"],
+            **({"createdJoints": [row["id"] for row in plan["jointAdditions"]]} if plan.get("jointAdditions") else {}),
+            **({"removedJoints": plan["jointRemovals"]} if plan.get("jointRemovals") else {}),
             **({"pattern": plan["pattern"]} if "pattern" in plan else {}),
         }
 
