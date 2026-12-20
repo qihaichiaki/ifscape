@@ -12,11 +12,13 @@
 
 只访问明确授权的工程路径，不枚举独立游戏根目录，严格避开 LittleSol 及别名。保护用户存档及原件。无远程推送或外部发布。已交给创作者的预览及其用户数据都需保留。
 
-交付目录为 `dist\v0.5.0`。本地代码按实际提交导出，具体提交与校验值随交付目录提供。原有预览目录保留。不要把独立工程放进工作包或引擎树。
+交付目录为 `dist\v0.5.0`。引擎、Studio 和 Windows 工作包均取自 `4b70c09`。先看 `index.html` 和 `README.md`，再按需查看 `release.json` 和 `SHA256SUMS.txt`。原有预览目录保留。不要把独立工程放进工作包或引擎树。
 
 - 运行 `Ifscape\Ifscape.exe`。Lua 可直接创作与导出。C++ 需要外置 MSVC、Windows SDK 与 DXC、CMake、Ninja。Studio 使用本机浏览器。
-- `aerolith-windows\aerolith.exe` 为《浮光纪》，`chime-windows\chime.exe` 为《第十三声》。按 Tab 再按 Enter 观演，直接按 Enter 自己玩。F11 全屏，F10 截图。独立目录各附 `PLAY.md` 和署名。
+- `aerolith-windows\aerolith.exe` 为《浮光纪》，`chime-windows\chime.exe` 为《第十三声》。按 Tab 再按 Enter 观演，直接按 Enter 自己玩。F11 全屏，F10 截图。操作说明在各自源码的 `PLAY.md`，导出后在程序旁的 `README.md`。
 - `orrery-windows\orrery.exe` 为《星仪陈列室》。按 T 巡展，3 近看玻璃，C 比较焦散。可从 `templates/optics` 新建可修改的工程。星仪与这版浮光纪选用 D3D12。
+
+交付前通过 Windows 核心测试。解压工作包副本，在子进程屏蔽编译器发现后完成 6 个示例的 13 条回放、5 次导出、Studio F5/F8、运行时观察与音画采样。另在两个独立工程通过 5 + 10 条回放。三份试玩均从各自 ZIP 的隔离副本实际启动并截图。最终包按启动及交互抽检，完整流程曾在开发版验证。此次未做 Web 验收。
 
 ## 接续检查
 
