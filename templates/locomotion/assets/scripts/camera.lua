@@ -4,7 +4,7 @@ local camera = {}
 
 function camera.start(c, s)
     local cfg = c.config.view
-    s.view = {yaw=0, pitch=cfg.pitch, distance=cfg.distance, fov=cfg.fov}
+    s.view = {yaw=cfg.yaw or 0, pitch=cfg.pitch, distance=cfg.distance, fov=cfg.fov}
 end
 
 function camera.input(c, s, a, pad, dt)
