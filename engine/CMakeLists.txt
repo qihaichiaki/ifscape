@@ -98,6 +98,9 @@ add_library(ifscape_render STATIC
   src/rendering/stage.cpp
   src/rendering/probes.cpp
 )
+if(NOT EMSCRIPTEN)
+  target_sources(ifscape_render PRIVATE src/rendering/native_device.cpp)
+endif()
 if(NOT IFSCAPE_RELEASE AND NOT EMSCRIPTEN)
   target_sources(ifscape_render PRIVATE src/rendering/capture.cpp)
 endif()

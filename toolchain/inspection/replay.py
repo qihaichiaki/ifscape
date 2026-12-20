@@ -158,6 +158,10 @@ def validate_replay(project: Project, script: dict, source: str) -> None:
     arrival(script, "")
     require("_probe" not in script, "request an HDR capture with the bake command", "/_probe")
     require("_wave" not in script, "request a WAV with study --wav", "/_wave")
+    if "windowsRenderer" in script:
+        require(
+            script["windowsRenderer"] in ("auto", "gl33", "gl43"), "expected auto, gl33 or gl43", "/windowsRenderer"
+        )
     if "seed" in script:
         require(_count(script["seed"], maximum=2**32-1), "expected uint32", "/seed")
     if "scene" in script:
@@ -341,6 +345,8 @@ def compose(project: Project, args, file: Path | None) -> dict:
     else:
         script = read_object(file) if file else {"steps": []}
     source = str(file or "CLI")
+    if getattr(args, "renderer", None):
+        script["windowsRenderer"] = args.renderer
     validate_replay(project, script, source)
     if "pace" in script:
         raise Problem("bad_pace", "Use inspect --pace FIRST:LAST instead of adding timing options to a replay.")

@@ -1,6 +1,7 @@
 #include "runtime/runtime.hpp"
 #include "glfw_gamepads.hpp"
 #include "rendering/gl.hpp"
+#include "rendering/native_device.hpp"
 #include <GLFW/glfw3.h>
 #include <windows.h>
 #include <shellapi.h>
@@ -111,21 +112,36 @@ public:
         width = std::max(1, int(width * factor));
         height = std::max(1, int(height * factor));
     }
-    void open(const Json& config,bool scripted,const fs::path& photos) {
+    void open(const Json& config, bool scripted, const fs::path& photos, std::string path = {}) {
         controls_.setup(config,photos);
+        if (path.empty())
+            path = config.value("player", Json::object()).value("windowsRenderer", "auto");
+        if (path != "auto" && path != "gl33" && path != "gl43")
+            throw std::invalid_argument("player.windowsRenderer must be auto, gl33 or gl43");
         initialized=glfwInit()==GLFW_TRUE;
         if (!initialized) throw std::runtime_error("GLFW initialization failed");
-        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR,3); glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR,3);
         glfwWindowHint(GLFW_OPENGL_PROFILE,GLFW_OPENGL_CORE_PROFILE);
         glfwWindowHint(GLFW_VISIBLE,GLFW_FALSE);
         glfwWindowHint(GLFW_SAMPLES,4);
         int width=config.at("width"),height=config.at("height");
         if (!scripted)
             fitWorkarea(width, height);
-        handle=glfwCreateWindow(width,height,config.at("title").get<std::string>().c_str(),nullptr,nullptr);
-        if (!handle) throw std::runtime_error("cannot create OpenGL 3.3 window");
+        const auto name = config.at("title").get<std::string>();
+        auto create = [&](int major) {
+            glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, major);
+            glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+            return glfwCreateWindow(width, height, name.c_str(), nullptr, nullptr);
+        };
+        if (path != "gl33")
+            handle = create(4);
+        const bool modern = handle != nullptr;
+        if (!handle && path != "gl43")
+            handle = create(3);
+        if (!handle)
+            throw std::runtime_error(path == "gl43" ? "cannot create OpenGL 4.3 window"
+                                                    : "cannot create OpenGL 3.3 window");
         glfwMakeContextCurrent(handle);
-        if (!gladLoadGL(glfwGetProcAddress)) throw std::runtime_error("GLAD initialization failed");
+        render::loadNativeDevice(glfwGetProcAddress, path, modern);
         glfwSwapInterval(scripted?0:1);
     }
     void prepareOutput(Runtime& runtime) {
@@ -312,7 +328,8 @@ int launch(const Args& args,const Json& script) {
     const bool scripted=!args.script.empty();
     GraphicsFactory renderer;
     if (!args.headless) {
-        window.open(readJsonFile(paths.resolve("game.json")),scripted||args.hidden,local.photos);
+        window.open(readJsonFile(paths.resolve("game.json")), scripted || args.hidden, local.photos,
+                    scripted ? script.value("windowsRenderer", "") : "");
         renderer=render::createRenderer;
     }
 #ifdef IFSCAPE_DEV
