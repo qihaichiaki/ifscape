@@ -185,7 +185,47 @@ def benchmark(project, binary, reports):
     write_json(reports / "timing.json", timings)
 
 
-def run(work, reports, jobs, source, timing, slopes=False):
+def sweep(project, binary, reports):
+    # Same controller path across animation cadences. Pool individual
+    # support samples, not per-take quantiles or samples across frame rates.
+    summary = {}
+    for hz, keys in ((60, "V"), (30, "VT"), (20, "VY")):
+        steps = [dict(op="key", key=key, down=True) for key in keys]
+        for n in range(39):
+            steps.extend((dict(op="advance", frames=480), dict(op="snapshot", name=f"take{n}")))
+        output = reports / f"sweep-{hz}"
+        result = execute(project, "windows", binary, dict(steps=steps), output, render=False, timeout=180)
+        require(result["ok"] and len(result["snapshots"]) == 39, result.get("errors"))
+        write_json(output / "run.json", result)
+        modes = ("match", "adjusted", "locked") if hz == 60 else ("match", "adjusted")
+        rows = summary[str(hz)] = {}
+        for offset, route in enumerate(ROUTES[3:6]):
+            records = [step["state"]["state"] for step in result["snapshots"][offset::3]]
+            group = rows[route] = {}
+            for i, state in enumerate(records):
+                require(state["variant"] == 4 * i and state["route"] == route and state["stride"] == 60 // hz, route)
+            for mode in modes:
+                slips = sorted(x for record in records for x in record[mode]["samples"])
+                maximum = max(records, key=lambda r: r[mode]["peak"])
+                group[mode] = dict(
+                    samples=len(slips),
+                    p95=round(slips[math.ceil(len(slips) * 0.95) - 1], 3),
+                    p99=round(slips[math.ceil(len(slips) * 0.99) - 1], 3),
+                    peakMm=round(slips[-1], 3),
+                    variant=maximum["variant"],
+                    tick=maximum[mode]["tick"],
+                    side=maximum[mode]["side"],
+                )
+            print(hz, route, "p99/peak (mm)", *(f"{r['p99']}/{r['peakMm']}" for r in group.values()))
+            raw = group["match"]
+            for mode in modes[1:]:
+                pose = group[mode]
+                require(pose["samples"] > 0.85 * raw["samples"], group)
+                require(all(pose[k] < raw[k] for k in ("p95", "p99", "peakMm")), group)
+        write_json(reports / "sweep.json", summary)
+
+
+def run(work, reports, jobs, source, timing, slopes=False, variants=False):
     project, index = fixture(work / "project", source)
     check = validate(project)
     require(check["ok"], check["issues"][:6])
@@ -245,6 +285,8 @@ def run(work, reports, jobs, source, timing, slopes=False):
                 print(label, route, "low (mm)", raw["lowMm"], fitted["lowMm"], "p95", raw["p95"], fitted["p95"])
                 require(fitted["p95"] < raw["p95"] and 0 < fitted["lowMm"] < 20, fitted)
                 require(fitted["contacts"] > 0.7 * rows[route]["locked"]["contacts"], fitted)
+    if variants:
+        sweep(project, binary, reports)
     if timing:
         benchmark(project, binary, reports)
 
@@ -256,6 +298,7 @@ if __name__ == "__main__":
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--benchmark", action="store_true", help="Measure synchronized Lua updates for 128 actors")
     parser.add_argument("--slopes", action="store_true", help="Repeat on +/-24% ramps with foot tilt and ground locks")
+    parser.add_argument("--sweep", action="store_true", help="Sweep 13 stop phases and turn rates at 60/30/20 Hz")
     parser.add_argument("--source", type=Path, help="Optional original Quaternius UAL1_RM.glb for 13 clips")
     args = parser.parse_args()
     run(
@@ -265,4 +308,5 @@ if __name__ == "__main__":
         args.source.resolve() if args.source else None,
         args.benchmark,
         args.slopes,
+        args.sweep,
     )
