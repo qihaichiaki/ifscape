@@ -57,7 +57,7 @@ def run(check, work, reports, env):
 
 def execute(tasks, work, reports, quiet):
     # Own both directories. Never inherit a personal library or Hub policy.
-    for parent in (LOCAL, work.parent, reports.parent):
+    for parent in (work.parent.parent, work.parent, reports.parent):
         if linked(parent):
             raise ValueError(f"Refusing redirected test directory: {parent}")
     work.mkdir(parents=True)
@@ -95,7 +95,8 @@ def execute(tasks, work, reports, quiet):
 
 def evaluate(args):
     tag = "check-" + uuid.uuid4().hex[:10]
-    work, reports = LOCAL / "temp" / tag, LOCAL / "reports" / tag
+    root = Path(os.environ.get("IFSCAPE_TEST_ROOT") or LOCAL).absolute()
+    work, reports = root / "temp" / tag, root / "reports" / tag
     base = revision(args.changed) if args.changed is not None else None
     catalog = {item.name: item for item in checks(work, reports, args.jobs, base or "HEAD")}
     if args.find is not None:

@@ -51,6 +51,7 @@ python ifscape.py studio open ../MyGame
 ```
 
 运行 `python ifscape.py --help` 查看命令，运行 `python -B -m tests --list` 查看可用测试。
+测试默认在仓库的 `.local` 中建立独立工作目录和报告。设置 `IFSCAPE_TEST_ROOT` 可把本次测试的 `temp/` 和 `reports/` 一起放到其他磁盘或隔离工作区，仍复用仓库内的依赖和工具。
 
 第三方代码、工具和字体的来源见[许可清单](licenses/README.md)。引擎、示例及其原创内容的对外许可由所有者决定。
 
