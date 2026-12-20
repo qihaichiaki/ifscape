@@ -149,9 +149,11 @@ void character3DTests() {
             check(a.floorId=="hand" && glm::length(a.feet-target)<.0004f,
                   "offset lift pivots with its authored axle through a full revolution");
             check(glm::length(a.feet-last-a.carried)<.00005f,"platform movement distinct from stride");
+            check(std::abs(a.carriedYaw - 5.f) < .0001f, "yaw follows the same anchor across a full turn");
         }
         c.step();
-        check(glm::length(a.carried)<.00001f,"stopped platform resets carried displacement");
+        check(glm::length(a.carried) < .00001f && a.carriedYaw == 0,
+              "stopped platform resets carried displacement and turn");
         hand.body3d->localOffset={0,-.27f,9};
         c.step();
         check(a.grounded() && std::abs(a.carried.z-6.0765f)<.00002f,"runtime pivot edit updates contacts");
@@ -170,7 +172,47 @@ void character3DTests() {
         a={}; c.step(); c.world.destroy("platform");
         c.box("platform",{20,-.5f,0},{6,1,6});
         c.step();
-        check(!a.grounded() && a.feet.x==0,"replacement body cannot teleport the passenger");
+        check(!a.grounded() && a.feet.x == 0 && a.carriedYaw == 0, "replacement body cannot transport the passenger");
+    }
+    {
+        Course c;
+        auto& base = c.box("turntable", {0, -.5f, 0}, {8, 1, 8});
+        base.body3d->type = "kinematic";
+        base.rotation.y = 175;
+        auto& a = c.actor;
+        c.step();
+        check(a.grounded() && a.carriedYaw == 0, "support landing never changes the chosen heading");
+        base.rotation.y = -175;
+        c.step();
+        check(a.carried == Vec3(0) && std::abs(a.carriedYaw - 10) < .0001f,
+              "stationary pivot follows the short turn across 180");
+        base.rotation.y = 175;
+        c.step({{1, 0}});
+        check(std::abs(a.carriedYaw + 10) < .0001f && a.velocity.x > 0 && a.velocity.z == 0,
+              "turntable delta leaves player controls in world axes");
+        a.feet.z = 1;
+        base.rotation.y = -140;
+        c.step();
+        check(a.carried == Vec3(0) && a.carriedYaw == 0, "teleports detach previous heading");
+        base.rotation.y = -138;
+        c.step({{}, true});
+        check(a.jumped && std::abs(a.carriedYaw - 2) < .0001f && !a.supportRotation,
+              "takeoff reports the final support turn");
+        base.rotation.y = -124;
+        c.step();
+        check(!a.grounded() && a.carriedYaw == 0, "no platform turn in flight");
+        a.supportRotation = glm::quat(0, 0, 0, 0);
+        rejects([&] { c.step(); }, "invalid saved platform rotation");
+    }
+    {
+        Course c;
+        auto& bridge = c.box("bridge", {0, -.5f, 0}, {6, 1, 6});
+        bridge.rotation.y = 43;
+        c.step();
+        bridge.rotation.x = 7;
+        c.step();
+        check(c.actor.grounded() && std::abs(c.actor.carriedYaw) < .0001f,
+              "raising a tilted bridge does not turn a rider");
     }
     for (float inherit : {0.f, .5f, 1.f})
         for (float lift : {-.05f, .05f})

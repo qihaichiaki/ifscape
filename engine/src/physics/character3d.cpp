@@ -14,6 +14,17 @@ Vec3 approach(Vec3 v,Vec3 target,float step) {
     return distance<=step?target:v+(target-v)*(step/distance);
 }
 bool finite(Vec3 v) { return std::isfinite(glm::dot(v,v)); }
+float yawDelta(const std::optional<glm::quat>& previous, const glm::quat& current) {
+    if (!previous || *previous == current)
+        return 0;
+    // Twist about world up of the relative rotation. A tilting bridge need
+    // not turn its rider. A half-turn about a horizontal axis has no unique
+    // upright heading, so preserve the previous facing in that case.
+    const auto delta = current * glm::conjugate(*previous);
+    if (std::abs(delta.y) + std::abs(delta.w) < epsilon)
+        return 0;
+    return glm::degrees(2.f * std::atan2(delta.w < 0 ? -delta.y : delta.y, std::abs(delta.w)));
+}
 void validate(const Character3D& actor,const Controls3D& input,const CharacterTuning3D& t) {
     for (const float v:{t.radius,t.height,t.skin,t.speed,t.accel,t.brake,t.airAccel,t.airBrake,t.gravity,
                         t.jump,t.fall,t.cut,t.slope,t.stepHeight,t.snap,t.inherit})
@@ -21,6 +32,8 @@ void validate(const Character3D& actor,const Controls3D& input,const CharacterTu
     if (!(t.skin>=epsilon && t.skin<t.radius && t.height>=2*t.radius && t.cut<=1 && t.slope<90 &&
           t.coyote>=0 && t.coyote<=3600 && t.buffer>=0 && t.buffer<=3600))
         throw std::invalid_argument("invalid character dimensions, slope, jump cut or grace period");
+    if (actor.supportRotation && !(std::abs(glm::length(*actor.supportRotation) - 1) < .001f))
+        throw std::invalid_argument("expected a unit supportRotation quaternion");
     if (!finite(actor.feet) || !finite(actor.velocity) || !finite(actor.supportWorld) ||
         !finite(actor.supportLocal) || !finite(Vec3(input.move,0)) || actor.grace<0 || actor.queued<0)
         throw std::invalid_argument("invalid character pose, timers or movement");
@@ -142,9 +155,11 @@ void Character3D::step(Collision3D scene,const Controls3D& input,const Character
     // Carry the same point, including yaw of the supporting body. Entity
     // replacement and explicit teleports both invalidate the old anchor.
     carried=Vec3(0);
+    carriedYaw = 0;
     if (wasGrounded && supportInstance && feet==supportWorld) {
         const auto pose=scene.support(floorId);
         if (pose && pose->instance==supportInstance) {
+            carriedYaw = yawDelta(supportRotation, glm::quat_cast(pose->rotation));
             Vec3 carry=pose->center+pose->rotation*supportLocal-supportWorld;
             if (glm::length(carry)>epsilon) {
                 if (const auto hit=scene.collect(move.shape(feet),carry,solid,nullptr,floorId))
@@ -158,6 +173,7 @@ void Character3D::step(Collision3D scene,const Controls3D& input,const Character
     floorMaterial.clear();
     floorSurface = {};
     supportInstance=0; supportLocal=supportWorld={};
+    supportRotation.reset();
     if (!move.separate()) {
         stuck=true; velocity={}; grace=queued=0; cutting=false;
         return;
@@ -216,6 +232,7 @@ void Character3D::step(Collision3D scene,const Controls3D& input,const Character
                 supportInstance=pose->instance;
                 supportWorld=feet;
                 supportLocal=glm::transpose(pose->rotation)*(feet-pose->center);
+                supportRotation = glm::quat_cast(pose->rotation);
             }
         }
     }

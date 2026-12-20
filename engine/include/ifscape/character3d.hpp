@@ -1,5 +1,6 @@
 #pragma once
 #include <ifscape/collision3d.hpp>
+#include <glm/gtc/quaternion.hpp>
 
 namespace ifscape {
 struct Controls3D {
@@ -21,6 +22,7 @@ struct CharacterTuning3D {
 struct Character3D {
     Vec3 feet{0}, velocity{0};
     Vec3 carried{0}; // actual support motion this step, in world units
+    float carriedYaw = 0; // optional facing delta about world +Y, degrees. Does not rotate input.
     std::string floorId, wallId, ceilingId;
     Vec3 floorNormal{0,1,0}, wallNormal{0};
     bool jumped{}, landed{}, stepped{}, stuck{};
@@ -30,6 +32,7 @@ struct Character3D {
     int grace{}, queued{};
     uint64_t supportInstance{};
     Vec3 supportLocal{0}, supportWorld{0};
+    std::optional<glm::quat> supportRotation;
     std::string floorMaterial;
     SurfaceMix3D floorSurface;
     bool grounded() const { return !floorId.empty(); }

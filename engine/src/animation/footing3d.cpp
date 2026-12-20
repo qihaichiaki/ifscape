@@ -382,6 +382,26 @@ FootPose3D Foot3D::sample(const Context& c,const std::string& id) const {
             align > 0 ? glm::inverse(glm::mat3(m)) * up : up};
 }
 
+void Footing3D::carry(Vec3 from, Vec3 travel, float yaw) {
+    if (!finite(from) || !finite(travel) || !std::isfinite(yaw))
+        throw std::invalid_argument("footing3D support needs a finite origin, displacement and yaw");
+    if (locks.empty())
+        return;
+    const auto offset = flat(travel);
+    if (yaw == 0) {
+        for (auto& lock : locks)
+            lock.position += offset;
+        return;
+    }
+    const float angle = glm::radians(yaw), c = std::cos(angle), s = std::sin(angle);
+    const auto rotate = [&](Vec2 v) { return Vec2(c * v.x + s * v.y, c * v.y - s * v.x); };
+    const auto origin = flat(from);
+    for (auto& lock : locks) {
+        lock.position = origin + offset + rotate(lock.position - origin);
+        lock.shift = rotate(lock.shift);
+    }
+}
+
 void Footing3D::step(const Context& c,const std::string& id,std::span<const Foot3D> feet,
                      const FootingTuning3D& t) {
     if (feet.size()>capacity) throw std::invalid_argument("expected up to 16 feet");
