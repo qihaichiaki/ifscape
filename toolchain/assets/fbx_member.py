@@ -29,6 +29,12 @@ def resolve(recipe, spec, binary, recipe_hash, project, imports):
         or not recipe.is_relative_to(path.parent)
     ):
         raise Problem("invalid_recipe", "Choose a JSON manifest inside art/ above the selected recipe.")
+    if not path.is_file():
+        raise Problem(
+            "missing_imports",
+            "Cannot find the selected FBX import manifest. Check the path or omit --imports to use art/imports.json.",
+            file=str(path),
+        )
     raw = fbx.regular(path, rules).read_bytes()
     doc = parse_object(raw, str(path))
     key = recipe.relative_to(path.parent).as_posix()

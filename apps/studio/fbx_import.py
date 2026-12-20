@@ -72,6 +72,7 @@ class Conversion:
                 status=False,
                 reimport=True,
                 replace=None,
+                imports=review.imports,
             )
             blender.dispatch(args, staged=self.stage, draft=review.value)
             require(self.reply, "文件已被其他窗口更新，请重新检查。", "stale_plan")
@@ -167,6 +168,7 @@ class Import(asset_desk.Proposal):
             "files": [self.name],
             "stamp": target,
             "recipe": self.conversion.review.recipe.relative_to(session.project.path).as_posix(),
+            **({"imports": report["imports"]} if "imports" in report else {}),
             "status": report["status"],
             "copyright": report.get("copyright", ""),
             "backup": backup,

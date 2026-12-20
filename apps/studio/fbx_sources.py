@@ -200,6 +200,7 @@ class Approval:
     expected: str
     previous: str | None
     nonce: str
+    imports: Path | None = None
 
 
 def editing(doc, output):
@@ -221,12 +222,15 @@ def review(session, args, *, ui=False):
     if ui:
         session.fbx_review = None
     project = session.project
+    args = dict(args)
+    manifest = safe_path(project, args.pop("imports"), ext=".json") if "imports" in args else None
     source, recipe, value, existing = input_files(project, args)
+    require(manifest is None or existing, "请先保存单件配方，再关联导入清单。", "invalid_recipe")
     binary = session.blender
     if binary and locations.overlap(binary, project.path):
         binary = None
     try:
-        result = blender.fbx_status(project.path, recipe, value, binary)
+        result = blender.fbx_status(project.path, recipe, value, binary, **({"imports": manifest} if manifest else {}))
     except Problem as error:
         if error.code != "fbx_textures":
             raise
@@ -273,6 +277,7 @@ def review(session, args, *, ui=False):
                 result["inputSha256"],
                 mounted,
                 secrets.token_hex(16),
+                manifest,
             )
             info["ticket"] = session.fbx_review.nonce
     return info

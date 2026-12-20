@@ -193,7 +193,7 @@ class Assets{
       <p class="hint">代码动态拼接的路径可能无法识别。没有查到引用，也请保留原件。</p>`);
     if(!file.toLowerCase().endsWith('.lua')&&file.toLowerCase()!=='assets/icon.ico')destination(this,file);
     if(model)showModel(this,file);
-    if(imported)$('#fbxReopen').onclick=()=>reviewFbx(this,{file:update.recipe});
+    if(imported)$('#fbxReopen').onclick=()=>reviewFbx(this,{file:update.recipe,...(update.imports?{imports:update.imports}:{})});
     if(model||media)$('#assetOpenPreview').onclick=()=>{
       this.dialog.addEventListener('close',()=>{
         if(this.copy===this.app.state.copy&&!this.dialog.open)this.app.action('asset:'+file);
