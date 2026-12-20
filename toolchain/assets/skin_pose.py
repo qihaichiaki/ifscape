@@ -2,10 +2,30 @@
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
-from .lod_glb import raw
+from .lod_glb import geometry, raw
 from .retarget_pose import rotate, unit
+
+
+def vertex_samples(rig, nodes, local):
+    """Use one stride across meshes, retaining samples from small accessories."""
+    primitives, total = [], 0
+    for i in nodes:
+        mesh = rig.nodes[i]["mesh"]
+        for idx, prim in enumerate(rig.doc["meshes"][mesh]["primitives"]):
+            total += rig.doc["accessors"][prim["attributes"]["POSITION"]]["count"]
+            primitives.append((i, f"/meshes/{mesh}/primitives/{idx}", prim))
+    step = max(1, math.ceil(total / 131072))
+    transforms = node_matrices(rig, local, 0)
+    for i, path, prim in primitives:
+        attrs, morphs, *_ = geometry(rig.streams, prim, path)
+        attrs = {key: attrs[key][::step] for key in ("POSITION", "JOINTS_0", "WEIGHTS_0") if key in attrs}
+        slots = [k for k, target in enumerate(prim.get("targets", [])) if "POSITION" in target]
+        deltas = [(k, v[::step]) for k, v in zip(slots, morphs)]
+        yield i, attrs, skin_positions(rig, local, 0, i, transforms, attrs, deltas)
 
 
 def node_matrices(rig, local, frame):

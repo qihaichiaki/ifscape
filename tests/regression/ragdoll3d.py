@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 import shutil
 import sys
+import tempfile
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -145,11 +146,40 @@ def run(work, reports, jobs):
         "steps": inspect(project, reports, jobs, "steps", 55, False),
     }
     require({r["clip"] for r in results.values()} == {"GroundSit_Exit", "Crawl_Exit"}, results)
-    # Drop the generated setup directly into the project copy. Its two
-    # extra palms leave only one spare runtime constraint during recovery.
-    generated = cli("asset", "ragdoll", project / "assets/models/actor.glb")
-    write_json(project / "assets/actor.ragdoll.json", generated["profile"])
-    results["generated"] = inspect(project, reports, jobs, "generated", 55, False, count=15)
+    # Swap a complete actor by changing just the scene's prefab source.
+    # No attack layer here. Two extra palms leave one spare recovery slot.
+    with tempfile.TemporaryDirectory(dir=project / "assets", prefix="fit-") as tmp:
+        generated = cli(
+            "asset",
+            "actor",
+            project,
+            "assets/models/actor.glb",
+            "--idle",
+            "Idle_Loop",
+            "--clip",
+            "Walk",
+            "--clip",
+            "Jog",
+            "--clip",
+            "Sprint",
+            "--jump",
+            "Jump_Loop",
+            "--rise",
+            "Crawl_Exit",
+            "--rise",
+            "GroundSit_Exit",
+            "--out",
+            "assets/" + Path(tmp).name + "/actor",
+        )
+        binding = stage["prefabs"]["actor"]
+        original = binding["source"]
+        try:
+            binding["source"] = generated["entry"]
+            write_json(scene, stage)
+            results["generated"] = inspect(project, reports, jobs, "generated", 55, False, count=15)
+        finally:
+            binding["source"] = original
+            write_json(scene, stage)
     write_json(reports / "recovery.json", results)
     print("Recovery", results)
 

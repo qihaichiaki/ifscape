@@ -20,6 +20,7 @@ def register(command):
     cli = command("asset", "Trace project assets, inspect models, bake lighting or build an atlas")
     actions = cli.add_subparsers(dest="action", required=True)
     from . import (
+        actor,
         audit,
         batch,
         blender,
@@ -38,6 +39,7 @@ def register(command):
         root_motion,
     )
 
+    actor.register(actions)
     audit.register(actions)
     batch.register(actions)
     lod.register(actions)
@@ -226,6 +228,10 @@ def atlas(frames: list[Path], out: Path, columns: int | None, fps: float) -> dic
 
 
 def dispatch(args):
+    if args.action == "actor":
+        from . import actor
+
+        return actor.dispatch(args)
     if args.action == "move":
         from . import relocate
 

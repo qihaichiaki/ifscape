@@ -50,26 +50,29 @@ local function support(s, frame, side)
     -- the last airborne steps blending into a run. Keep support at zero gap.
     local swing = smooth((phase-span)/0.15)*smooth((1-phase)/0.17)
     swing = swing*smooth(s.speed/s.walkSpeed)*frame.fadeWeight
-    if frame.state == "approach" then return 0,0,swing end
+    -- Restore the authored heel strike before lowering the swinging shoe.
+    local curl = swing*smooth((0.82-phase)/0.19)
+    if frame.state == "approach" then return 0,0,swing,curl end
     local lock = s.speed >= 0.24 and (1-smooth((phase-span)/0.055)) or 0
     -- Start tilting before touchdown. At rest both feet follow the slope.
     local tail = 0.08 + 0.08*smooth(blend)
     local contact = math.max(1-smooth((phase-span)/tail),smooth((phase-1+tail)/tail))
     local align = 1-smooth(s.speed/s.walkSpeed)*(1-contact)
-    return frame.fadeWeight*lock,frame.fadeWeight*align,swing
+    return frame.fadeWeight*lock,frame.fadeWeight*align,swing,curl
 end
 
 -- A short shin cannot always clear a long boot by flexing the knee.
 -- Rotate toward the instep before sampling and solving the raised sole.
-local function swingFoot(c, s, foot, weight)
+local function swingFoot(c, s, foot, weight, curl)
     local lift = rig.config.swing
     foot.clearance = 0
     if not lift or weight<=0 then return end
     foot.clearance = weight*lift.clearance
+    if curl<=0 then return end
     local function bend(node, degrees)
         if not node or degrees==0 then return end
         s.constraints = s.constraints+1
-        c.constraint3D("actor",s.constraints,{type="rotate",node=node,target={-degrees*weight,0,0}})
+        c.constraint3D("actor",s.constraints,{type="rotate",node=node,target={-degrees*curl,0,0}})
     end
     bend(foot.toe,lift.toe)
     bend(foot.ankle,lift.ankle)
@@ -107,10 +110,10 @@ local function grounding(c, s, frame, platform, dip, late, feetAt, weight)
         return
     end
     for i,foot in ipairs(feet) do
-        local lock,align,swing = support(s,frame,i)
+        local lock,align,swing,curl = support(s,frame,i)
         foot.plant = c.config.footLocks and lock or 0
         foot.align = c.config.footAlignment and align or 0
-        swingFoot(c,s,foot,swing)
+        swingFoot(c,s,foot,swing,curl)
     end
     local fit = c.footing3D("actor", feet, {
         drop=s.drop, locks=s.locks, support=platform, maxLift=0.26,
