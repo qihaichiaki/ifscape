@@ -61,7 +61,12 @@ dialog:has(#assetDesk) .dialog-body{padding:0;flex:1;overflow:hidden}
 .fbx-pair input{width:39%;min-width:0}
 .fbx-pair small{white-space:nowrap}
 .fbx-takes{margin-bottom:18px}
-.fbx-buttons{flex-wrap:wrap}
+#assetInfo:has(>.fbx-preview){display:grid;grid-template-rows:minmax(0,1fr) auto;overflow:hidden;padding:0}
+.fbx-preview{padding:20px 22px}
+.fbx-confirm{padding:12px 20px;border-top:1px solid var(--line);background:#20252c}
+#fbxIssue:not(:empty){max-height:min(110px,15vh);margin-bottom:10px;line-height:1.6}
+.fbx-confirm label{margin-bottom:10px}
+.fbx-buttons{flex-wrap:wrap;margin:0}
 .fbx-receipt{color:var(--mint)}
 .fbx-receipt button,#fbxCheck:not(.primary),#fbxInspect{background:#343d48}
 #fbxBack{color:var(--muted)}

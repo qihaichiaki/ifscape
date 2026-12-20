@@ -348,6 +348,9 @@ class Batch(unittest.TestCase):
         self.index.rename(other)
         write_json(self.index, {"imports": ["二.json"]})
         self.assertNotIn("imports", self.call("--status", file=recipe))
+        with self.assertRaises(Problem) as caught:
+            self.call("--status", "--imports", self.folder / "missing.json", file=recipe)
+        self.assertEqual(caught.exception.code, "missing_imports")
         for index in (self.index, self.game / "game.json", self.home / "foreign.json"):
             with self.assertRaises(Problem) as caught:
                 self.call("--status", "--imports", index, file=recipe)
