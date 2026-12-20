@@ -5,6 +5,9 @@
 #include <ifscape/motion3d.hpp>
 #include <ifscape/animation3d.hpp>
 #include <ifscape/animation_graph3d.hpp>
+#ifdef IFSCAPE_DEV
+#include "playtest/motion.hpp"
+#endif
 #include <ifscape/collision3d.hpp>
 #include <ifscape/character3d.hpp>
 #include <ifscape/footing3d.hpp>
