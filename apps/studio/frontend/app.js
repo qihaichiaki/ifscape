@@ -590,6 +590,7 @@ class Workbench{
     }
     else if(action==='view')this.op('view',{mode:key});
     else if(action==='space')this.op('view',{space:s.view.space==='local'?'world':'local'});
+    else if(action==='returnCell')this.op('view',{frameCell:null});
     else if(['grid','snap','lightIcons','topMap','clearFog'].includes(action))this.op('view',{[action]:!s.view[action]});
     else if(action==='find')this.panels.tree.focus();
     else if(action==='sceneOptions')this.player.observer.options(a);

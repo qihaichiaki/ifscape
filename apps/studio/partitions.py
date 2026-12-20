@@ -1,8 +1,43 @@
-"""A lazy scene reference index scoped to the currently mounted bundle."""
+"""Scene references and camera framing scoped to the currently mounted bundle."""
 
+from itertools import product
+from math import radians, tan
+
+from toolchain.assets.mesh import ZERO, add, cross, dot, mul, sub, unit
 from toolchain.build.identity import digest
 from toolchain.projects.project import Problem, parse_object
 from toolchain.workspace import locations
+
+
+def frame_cell(row, camera, aspect):
+    """Fit the authored world bounds without loading or running the child.
+
+    Match Scene.fitCamera's padding, orientation and near/far treatment.
+    Use a small neighbourhood for cells described by a point.
+    """
+    target = add(row.get("origin", ZERO), row.get("center", ZERO))
+    front = unit(sub(camera["target"], camera["eye"]))
+    right = unit(cross(front, camera["up"]))
+    up = cross(right, front)
+    slope = tan(radians(camera["fov"]) / 2)
+    half, far = 0.25, 0
+    distance = half / slope
+    size = row.get("size", ZERO)
+    extent = mul(size, 0.5) if any(size) else (4, 2, 4)
+    for corner in product(*[(-n, n) for n in extent]):
+        z = dot(corner, front)
+        lateral = max(abs(dot(corner, right)) / aspect, abs(dot(corner, up))) * 1.27
+        half = max(half, lateral)
+        distance = max(distance, lateral / slope - z, camera["near"] * 2 - z)
+        far = max(far, z)
+    return dict(
+        camera,
+        eye=list(sub(target, mul(front, distance))),
+        target=list(target),
+        focus=0,
+        height=2 * half,
+        far=max(camera["far"], (distance + far) * 1.05),
+    ), distance
 
 
 def summary(doc):
