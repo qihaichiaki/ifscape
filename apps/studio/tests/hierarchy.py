@@ -2,9 +2,10 @@
 
 from dataclasses import replace
 import json
+from math import dist
 
 from browser import require, shot, write_json
-from editing import command, drag, point
+from editing import command, drag, inspect, point
 from apps.studio.tests.test_prefab_instances import CHILD, GATE, ROOT_ID, make_gate
 from toolchain.projects.project import read_object
 
@@ -103,7 +104,37 @@ def navigate(page, run, reports):
     primary("beacon")
     state = run.state()
     require(state["selectedIds"] == ["beacon"] and not state["dirty"], "Marquee subtraction changed the scene")
+    remote_field(page, run, axes)
     expired_frame(page, run)
+
+
+def remote_field(page, run, fields):
+    """Look up an authored object, apply one remote edit and restore the original frame."""
+    result = run.op("hierarchy", {"id": "beacon"})
+    item = result["items"][0]
+    original = item["editable"]["position"]
+    moved = [original[0], 1.25, original[2]]
+    changes = []
+
+    def collect(response):
+        if response.url.endswith("/sync") and int(response.headers.get("content-length", 0)) > 200:
+            state = response.json().get("state")
+            if state and "editPatch" in state:
+                changes.append((state["revision"], list(state["editPatch"]["values"]["entities"])))
+
+    page.on("response", collect)
+    try:
+        args = {"scene": result["scene"], "path": item["path"] + "/position", "value": moved}
+        changed = command(page, run, "edit", args)
+        position = inspect(run)["runtime"]["entities"]["beacon"]["position"]
+        require(dist(position, moved) < 1e-5, ("Lost the remote move", position, moved))
+        require(fields.nth(1).input_value() == "1.25", "Remote change did not reach the inspector")
+        restored = command(page, run, "undo")
+        require(inspect(run)["content"] == result["content"], "Undo did not restore the original scene")
+        require(float(fields.nth(1).input_value()) == original[1], "Inspector kept the previous position")
+        require(changes == [(changed["revision"], ["beacon"]), (restored["revision"], ["beacon"])], changes)
+    finally:
+        page.remove_listener("response", collect)
 
 
 def expired_frame(page, run):

@@ -200,6 +200,58 @@ class PrefabInstances(unittest.TestCase):
         self.assertIsNotNone(result["state"])
         self.assertEqual(result["commands"][0]["op"], "step")
 
+    def test_remote_fields_refresh_once_and_only_against_the_exact_native_document(self):
+        s = self.s
+        s.client, s.native = "browser-a", object()
+
+        def poll():
+            return {
+                "clientId": s.client,
+                "copy": s.project.copy_id,
+                "epoch": s.scene_epoch,
+                "revision": s.revision,
+                "draftBase": s.draft_base(),
+            }
+
+        def full(request):
+            result = s.sync(request, native_view=True)["state"]
+            self.assertEqual(result["document"], s.doc.packet(native_view=True))
+            self.assertNotIn("editPatch", result)
+
+        for op in ("edit", "undo", "redo", "discard"):
+            request = poll()
+            receipt = self.op(op, path="/entities/east~101/position", value=[4, 2, -3])
+            self.assertNotIn("editPatch", receipt)
+            with patch.object(s.doc, "packet", side_effect=AssertionError):
+                state = s.sync(request, native_view=True)["state"]
+            self.assertEqual(state["revision"], receipt["revision"])
+            delta = state["editPatch"]
+            self.assertEqual(set(delta["values"]["entities"]), {ROOT_ID})
+            self.assertEqual(delta["world"][CHILD], s.doc.packet()["world"][CHILD])
+            full(request)  # Repeated old heartbeat means that the patch was lost.
+
+        for field in ("stamp", "content", "sceneEpoch", "resourceEpoch"):
+            request = poll()
+            request["draftBase"][field] = "old"
+            self.op("edit", path=INTENSITY, value=16 + s.revision)
+            full(request)
+        request = poll()
+        self.op("edit", path=INTENSITY, value=42)
+        self.op("edit", path=INTENSITY, value=36)
+        full(request)
+        request = poll()
+        self.op("edit", path=INTENSITY, value=37)
+        s.client = request["clientId"] = "browser-b"
+        full(request)
+        request = poll()
+        self.op("edit", path=INTENSITY, value=38)
+        state = s.sync(request)["state"]  # Non-native consumers need the full authored rows.
+        self.assertEqual(state["document"], s.doc.packet())
+        request = poll()
+        self.op("edit", path=INTENSITY, value=39)
+        request.pop("draftBase")
+        full(request)
+
     def test_edit_patch_equals_full_packet_and_follows_moving_parents(self):
         doc = self.s.doc.packet()
         for path, value, local, world in (
