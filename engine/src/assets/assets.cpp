@@ -119,25 +119,20 @@ bool Assets::Order::operator()(const Bytes& a, const Bytes& b) const {
         return a.size() < b.size();
     return !a.empty() && std::memcmp(a.data(), b.data(), a.size()) < 0;
 }
-void Assets::prepareMedia(const std::vector<std::string>& files, size_t bytes) {
 #ifndef __EMSCRIPTEN__
+void Assets::prepareMedia(const std::vector<std::string>& files, size_t bytes, PrepareGeometry decoder) {
     if (!bytes) {
         prefetch_.reset();
         return;
     }
     if (!prefetch_)
-        prefetch_ = std::make_unique<MediaPrefetch>(paths_);
-    prefetch_->plan(files, bytes);
-#else
-    (void)files;
-    (void)bytes;
-#endif
+        prefetch_ = std::make_unique<MediaPrefetch>(paths_, std::move(decoder));
+    prefetch_->plan(files, bytes, *this);
 }
-#ifndef __EMSCRIPTEN__
 WarmMedia Assets::warmMedia(const std::string& name) const {
-    if (!prefetch_ || tracking_ || cached(name))
+    if (!prefetch_ || tracking_)
         return {};
-    return prefetch_->peek(name);
+    return prefetch_->peek(name, cached(name));
 }
 void Assets::finishUpload(const std::string& name, uint64_t ticket, bool transient) {
     prefetch_->finishUpload(name, ticket, transient);

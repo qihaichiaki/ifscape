@@ -32,6 +32,8 @@ std::string normalized(const std::string& file) {
 }
 cgltf_result readBuffer(const cgltf_memory_options* memory,const cgltf_file_options* options,
                         const char* path,cgltf_size* size,void** data) {
+    if (!options->user_data)
+        return cgltf_result_file_not_found;
     try {
         auto& assets=*static_cast<Assets*>(options->user_data);
         const auto& file=assets.bytes(normalized(path));
@@ -44,12 +46,13 @@ cgltf_result readBuffer(const cgltf_memory_options* memory,const cgltf_file_opti
         return cgltf_result_success;
     } catch (...) { return cgltf_result_file_not_found; }
 }
-Document openDocument(Assets& assets, const std::string& name, Rig* rig) {
+namespace {
+Document readDocument(Assets* assets, std::span<const uint8_t> bytes, const std::string& name, Rig* rig,
+                      Assets::Names* dependencies) {
     cgltf_options options{};
-    options.file.user_data=&assets;
+    options.file.user_data = assets;
     options.file.read=readBuffer;
     cgltf_data* raw=nullptr;
-    const auto& bytes=assets.bytes(name);
     auto result=cgltf_parse(&options,bytes.data(),bytes.size(),&raw);
     expect(result==cgltf_result_success,"parse failed (cgltf "+std::to_string(result)+")");
     Document data(raw,cgltf_free);
@@ -62,6 +65,14 @@ Document openDocument(Assets& assets, const std::string& name, Rig* rig) {
     for (size_t i=0;i<raw->meshes_count;++i)
         for (size_t j=0;j<raw->meshes[i].target_names_count;++j)
             decodeName(raw->meshes[i].target_names[j]);
+    // A worker gets an immutable GLB, never a reference to the active
+    // player's mutable file cache. Leave sidecars to the owning thread.
+    if (!assets)
+        for (size_t i = 0; i < raw->buffers_count; ++i) {
+            const auto* uri = raw->buffers[i].uri;
+            if (uri && !std::string_view(uri).starts_with("data:"))
+                throw std::invalid_argument("external buffer in inline glTF");
+        }
     result=cgltf_load_buffers(&options,raw,name.c_str());
     expect(result==cgltf_result_success,"cannot load buffers (cgltf "+std::to_string(result)+")");
     for (size_t i=0;i<raw->buffers_count;++i) expect(raw->buffers[i].data!=nullptr,"empty buffer");
@@ -85,13 +96,24 @@ Document openDocument(Assets& assets, const std::string& name, Rig* rig) {
     if (rig) {
         loadRig(*rig, *raw);
         if (raw->animations_count)
-            rig->library = assets.animations(name, files, [&] { return loadClips(*rig, *raw); });
+            rig->library =
+                assets ? assets->animations(name, files, [&] { return loadClips(*rig, *raw); }) : loadClips(*rig, *raw);
     }
     for (size_t i = 0; i < raw->images_count; ++i)
         if (!external(raw->images[i].uri))
             files.insert(name + "#" + std::to_string(i));
-    assets.dependencies(name, std::move(files));
+    if (assets)
+        assets->dependencies(name, std::move(files));
+    else
+        *dependencies = std::move(files);
     return data;
+}
+} // namespace
+Document openDocument(Assets& assets, const std::string& name, Rig* rig) {
+    return readDocument(&assets, assets.bytes(name), name, rig, nullptr);
+}
+Document readInlineDocument(std::span<const uint8_t> bytes, const std::string& name, Rig& rig, Assets::Names& files) {
+    return readDocument(nullptr, bytes, name, &rig, &files);
 }
 void Sockets::trim(const std::set<std::string>& keep) {
     last_ = Sample{};
@@ -161,6 +183,15 @@ Assets::Motion loadClips(Rig& model, const cgltf_data& data) {
 }
 } // namespace
 Rig Rig::load(Assets& assets,const std::string& file) {
+#ifndef __EMSCRIPTEN__
+    if (const auto* ready = assets.warmMedia(file).rig) {
+        Rig result = *ready;
+        assets.bytes(file);
+        if (result.library)
+            result.library = assets.animations(file, {}, [&] { return result.library; });
+        return result;
+    }
+#endif
     Rig result;
     openDocument(assets, file, &result);
     result.bindPose=result.evaluate({});

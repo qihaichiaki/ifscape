@@ -1,61 +1,11 @@
 #include "images.hpp"
-#include "rendering/image_stream.hpp"
 #include "pipeline.hpp"
-#include "ReduceCS.dxil.hpp"
 #include <stb_image.h>
 #include <algorithm>
 #include <bit>
 #include <stdexcept>
 
 namespace ifscape::render::dx12 {
-struct Images::Stream final : ImageStream<Image> {
-    explicit Stream(Images& owner) : ImageStream(owner.assets_), owner(owner) {}
-    Images& owner;
-    bool allocate(Upload& next, bool) override {
-        next.texture = owner.allocate(next.width, next.height, next.mipCount, !next.levels.empty());
-        return true;
-    }
-    void copy(Upload& next, int, int rows, const uint8_t* data, size_t bytes) override {
-        // A camera cut can cancel the plan between two stripes. Keep the
-        // destination and its heap slot alive through this submission.
-        auto& device = owner.d_;
-        device.retire(next.texture);
-        device.copyImage(next.texture->data.Get(), unsigned(next.level), data, bytes, next.row, rows);
-        next.texture->bytes += bytes;
-    }
-    void complete(Upload& next) override {
-        auto& image = *next.texture;
-        owner.d_.barrier(image.data.Get(), D3D12_RESOURCE_STATE_COPY_DEST, shaderRead,
-                         image.compressed ? D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES : 0);
-        if (!image.compressed && image.levels > 1)
-            owner.mips(image);
-    }
-};
-Images::~Images() = default;
-void Images::prefetch(const std::vector<MediaHint>& hints, size_t limit) {
-    if (!stream_ && !hints.empty())
-        stream_ = std::make_unique<Stream>(*this);
-    if (stream_)
-        stream_->plan(hints, limit, [&](const MediaHint& hint) -> std::string {
-            if (names_.contains({hint.path, hint.repeat}))
-                return {};
-            if (hint.repeat)
-                if (const auto* key = encoded(hint.path)) {
-                    auto found = encoded_.find(*key);
-                    if (found != encoded_.end() && !found->second.expired())
-                        return {};
-                    return std::string(bc7::folder) + *key + ".dds";
-                }
-            return hint.path;
-        });
-}
-bool Images::pump() {
-    return stream_ && stream_->pump(false);
-}
-Images::Images(Device& d, Assets& a) : d_(d), assets_(a), reduce_(compute(d, shader(dxil_ReduceCS))) {
-    constexpr uint8_t white[]{255, 255, 255, 255};
-    names_[{"", false}] = rgba(1, 1, white);
-}
 void Images::copy(Texture& image, unsigned level, const uint8_t* bytes, size_t size) {
     d_.copyImage(image.data.Get(), level, bytes, size);
     image.bytes += size;
@@ -125,15 +75,20 @@ Image Images::decode(const std::string& key, std::span<const uint8_t> data, cons
         throw std::runtime_error("texture " + key + ": " + stbi_failure_reason());
     return rgba(w, h, pixels.get());
 }
-const std::string* Images::encoded(const std::string& key) {
+void Images::index() {
 #ifndef IFSCAPE_DEV
-    if (!index_)
-        index_.emplace().load(assets_);
-    return index_->lookup(key);
-#else
-    (void)key;
-    return nullptr;
+    if (!index_) {
+        auto table = std::make_shared<bc7::Index>();
+        table->load(assets_);
+        error_ = table->error;
+        index_ = std::move(table);
+    }
 #endif
+}
+const std::string* Images::encoded(const std::string& key) {
+    index();
+    const auto* hash = index_ ? index_->lookup(key) : nullptr;
+    return hash && !failed_.contains(*hash) ? hash : nullptr;
 }
 Image Images::bc7Image(const std::string& key) {
     const auto* hash = encoded(key);
@@ -142,11 +97,9 @@ Image Images::bc7Image(const std::string& key) {
     if (auto known = encoded_[*hash].lock())
         return known;
     const auto file = std::string(bc7::folder) + *hash + ".dds";
-    if (stream_) {
-        if (auto claimed = stream_->claim(file, true)) {
-            encoded_[*hash] = claimed->texture;
-            return std::move(claimed->texture);
-        }
+    if (auto staged = claim(file, true)) {
+        encoded_[*hash] = staged;
+        return staged;
     }
     Bytes data;
     std::vector<bc7::Level> levels;
@@ -154,9 +107,9 @@ Image Images::bc7Image(const std::string& key) {
         data = assets_.transient(file, 96 * 1024 * 1024);
         levels = bc7::layout(data);
     } catch (const std::runtime_error& e) {
-        index_->failed.insert(*hash);
-        if (index_->error.empty())
-            index_->error = key + ": " + e.what();
+        failed_.insert(*hash);
+        if (error_.empty())
+            error_ = key + ": " + e.what();
         return {};
     }
     auto out = allocate(levels.front().width, levels.front().height, int(levels.size()), true);
@@ -176,13 +129,13 @@ Image Images::load(const std::string& key, bool material, std::span<const uint8_
     if (!out && bytes.data())
         out = decode(key, bytes);
     if (!out) {
-        auto staged = stream_ ? stream_->claim(key, material) : std::nullopt;
+        auto staged = claim(key, material);
         ImagePixels prepared;
         const auto source = assets_.source(key, maxAssetBytes, &prepared);
         auto& link = sources_[source.identity];
         out = link.lock();
         if (!out) {
-            out = staged ? std::move(staged->texture) : decode(key, source.data, prepared);
+            out = staged ? std::move(staged) : decode(key, source.data, prepared);
             link = out;
         }
     }
@@ -208,8 +161,7 @@ void Images::trim(const Assets::Names& keep) {
     std::erase_if(encoded_, [](const auto& item) { return item.second.expired(); });
 }
 void Images::stats(Json& result) const {
-    if (stream_)
-        result["stream"] = stream_->stats();
+    describeStream(result);
     std::set<const Texture*> unique;
     size_t bytes{}, saved{}, compressed{}, levels{}, blocks{};
     for (const auto& [key, tex] : names_) {
@@ -228,16 +180,17 @@ void Images::stats(Json& result) const {
     result["textureBytesEstimate"] = bytes;
     result["textureAliases"] = names_.size() - unique.size();
     result["textureBytesSaved"] = saved;
-    if (index_ && (!index_->files.empty() || !index_->error.empty())) {
+    if (index_ && (!index_->files.empty() || !error_.empty())) {
         auto& info = result["cookedTextures"];
-        info = {{"format", "bc7"},
-                {"textures", blocks},
-                {"bytes", compressed},
-                {"mipLevels", levels},
-                {"failed", index_->failed.size()},
-                {"qualityFallbacks", index_->fallback.size()}};
-        if (!index_->error.empty())
-            info["error"] = index_->error;
+        info = {{"format", "bc7"},     {"textures", blocks},       {"bytes", compressed},
+                {"mipLevels", levels}, {"failed", failed_.size()}, {"qualityFallbacks", index_->fallback.size()}};
+        auto& sources = info["sources"] = Json::object();
+        for (const auto& [key, tex] : names_)
+            if (tex->compressed)
+                if (const auto* hash = index_->lookup(key.first))
+                    sources[key.first] = *hash;
+        if (!error_.empty())
+            info["error"] = error_;
     }
 }
 #ifdef IFSCAPE_DEV

@@ -3,9 +3,11 @@
 #include <stb_image.h>
 #include <algorithm>
 #include <stdexcept>
+#include <utility>
 
 namespace ifscape {
-MediaPrefetch::MediaPrefetch(Paths paths) : paths_(std::move(paths)), worker_([this] { process(); }) {
+MediaPrefetch::MediaPrefetch(Paths paths, PrepareGeometry decoder)
+    : paths_(std::move(paths)), decoder_(std::move(decoder)), worker_([this] { process(); }) {
 }
 MediaPrefetch::~MediaPrefetch() {
     {
@@ -15,7 +17,7 @@ MediaPrefetch::~MediaPrefetch() {
     signal_.notify_one();
     worker_.join();
 }
-void MediaPrefetch::plan(const std::vector<std::string>& names, size_t budget) {
+void MediaPrefetch::plan(const std::vector<std::string>& names, size_t budget, const Assets& assets) {
     std::map<std::string, Job> next;
     std::unique_lock lock(mutex_);
     queue_.clear();
@@ -28,7 +30,7 @@ void MediaPrefetch::plan(const std::vector<std::string>& names, size_t budget) {
         auto& job = slot->second;
         auto prior = jobs_.find(name);
         if (prior != jobs_.end() && prior->second.state != State::Skipped &&
-            prior->second.payload.bytes() <= budget_ - resident_) {
+            prior->second.sourceTaken == assets.cached(name) && prior->second.payload.bytes() <= budget_ - resident_) {
             job = std::move(prior->second);
             resident_ += job.payload.bytes();
         } else
@@ -46,15 +48,16 @@ void MediaPrefetch::plan(const std::vector<std::string>& names, size_t budget) {
     lock.unlock();
     signal_.notify_one();
 }
-WarmMedia MediaPrefetch::peek(const std::string& name) const {
+WarmMedia MediaPrefetch::peek(const std::string& name, bool cached) const {
     std::lock_guard lock(mutex_);
     auto it = jobs_.find(name);
-    if (it == jobs_.end() || it->second.state == State::Skipped)
+    if (it == jobs_.end() || it->second.state == State::Skipped || cached != it->second.sourceTaken)
         return {};
     const auto& job = it->second;
     if (job.state != State::Ready)
         return {job.ticket};
-    return {job.ticket, &job.payload.data, &job.payload.image};
+    return {job.ticket, &job.payload.data, &job.payload.image, job.payload.geometry.model.get(),
+            job.payload.geometry.rig};
 }
 void MediaPrefetch::finishUpload(const std::string& name, uint64_t ticket, bool transient) {
     // Releasing large decoder buffers on the game thread can itself be
@@ -69,6 +72,11 @@ void MediaPrefetch::finishUpload(const std::string& name, uint64_t ticket, bool 
         drop = std::move(value);
         jobs_.erase(found);
         ++hits_;
+    } else if (value.geometry.model) {
+        drop.geometry = std::exchange(value.geometry, {});
+        ++modelsUsed_;
+        if (found->second.sourceTaken)
+            jobs_.erase(found);
     } else {
         drop.image = std::move(value.image);
         ++pixelsUsed_;
@@ -83,17 +91,33 @@ Bytes MediaPrefetch::take(const std::string& name, ImagePixels* image) {
     auto found = jobs_.find(name);
     if (found == jobs_.end())
         return {};
+    // Collision or a socket can need the source before the first draw.
+    // Leave the decoded packet and its upload ticket attached to this
+    // cache entry until render claims it or the cell retires it.
+    auto& staged = found->second;
+    if (staged.payload.geometry.model && !staged.sourceTaken) {
+        staged.sourceTaken = true;
+        resident_ -= staged.payload.data.size();
+        ++hits_;
+        return std::exchange(staged.payload.data, {});
+    }
     auto job = std::move(found->second);
     jobs_.erase(found);
     if (job.state != State::Ready) {
         ++misses_;
         return {};
     }
-    ++hits_;
+    if (!job.sourceTaken)
+        ++hits_;
     resident_ -= job.payload.bytes();
     if (image && job.payload.image.rgba) {
         ++pixelsUsed_;
         *image = std::move(job.payload.image);
+    }
+    if (job.payload.geometry.model) {
+        retiring_ += job.payload.geometry.bytes;
+        drops_.emplace_back().geometry = std::move(job.payload.geometry);
+        signal_.notify_one();
     }
     lock.unlock();
     return std::move(job.payload.data);
@@ -106,6 +130,10 @@ MediaPrefetch::Payload MediaPrefetch::read(const std::string& name, size_t limit
         return result;
     result.data = readBytes(file, limit);
     auto ext = assetExtension(name);
+    if (ext == ".glb" && decoder_) {
+        result.geometry = decoder_(paths_, name, result.data, limit - result.data.size());
+        return result;
+    }
     if (ext != ".png" && ext != ".jpg" && ext != ".jpeg")
         return result;
     int w{}, h{}, channels{};
@@ -178,6 +206,8 @@ void MediaPrefetch::process() {
             peak_ = std::max(peak_, resident_ + retiring_);
             if (value.image.rgba)
                 ++decoded_;
+            if (value.geometry.model)
+                ++models_;
             job.payload = std::move(value);
             job.state = State::Ready;
         }
@@ -192,10 +222,22 @@ Json MediaPrefetch::stats() const {
         else if (job.state == State::Queued || job.state == State::Reading)
             ++pending;
     }
-    return {{"budgetBytes", budget_}, {"bytes", resident_},        {"peakBytes", peak_},  {"ready", ready},
-            {"pending", pending},     {"reads", reads_},           {"hits", hits_},       {"misses", misses_},
-            {"failed", failed_},      {"overBudget", skipped_},    {"decoded", decoded_}, {"pixelsUsed", pixelsUsed_},
-            {"stale", stale_},        {"retiringBytes", retiring_}};
+    return {{"budgetBytes", budget_},
+            {"bytes", resident_},
+            {"peakBytes", peak_},
+            {"ready", ready},
+            {"pending", pending},
+            {"reads", reads_},
+            {"hits", hits_},
+            {"misses", misses_},
+            {"failed", failed_},
+            {"overBudget", skipped_},
+            {"decoded", decoded_},
+            {"pixelsUsed", pixelsUsed_},
+            {"stale", stale_},
+            {"models", models_},
+            {"modelsUsed", modelsUsed_},
+            {"retiringBytes", retiring_}};
 }
 } // namespace ifscape
 #endif

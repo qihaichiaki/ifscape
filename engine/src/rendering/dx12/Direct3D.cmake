@@ -13,11 +13,13 @@ set(dx_out "${CMAKE_CURRENT_BINARY_DIR}/dxil")
 file(MAKE_DIRECTORY "${dx_out}")
 target_include_directories(ifscape_render PRIVATE "${dx_out}")
 target_sources(ifscape_render PRIVATE
+  "${dx_dir}/../mesh_packet.cpp"
   "${dx_dir}/device.cpp"
   "${dx_dir}/queue.cpp"
   "${dx_dir}/display.cpp"
   "${dx_dir}/pipeline.cpp"
   "${dx_dir}/images.cpp"
+  "${dx_dir}/mesh_stream.cpp"
   "${dx_dir}/overlay.cpp"
   "${dx_dir}/renderer.cpp"
   "${dx_dir}/geometry.cpp"

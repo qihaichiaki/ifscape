@@ -29,6 +29,11 @@ return {
         local x=f<0 and 0 or f<3 and 24 or f<6 and 0 or f<9 and 48 or f<12 and 24 or 0
         c.set("viewer",{position={x,0,0}})
         c.camera3D({eye={x,0,6},target={x,0,0}})
+    end,
+    afterPhysics=function(c)
+        if c.entity("block0/pilot") then
+            c.state.hand=c.socket("block0/pilot","hand_r").position
+        end
     end
 }
 """
@@ -75,8 +80,17 @@ def fixture(root, arrive, grid, side, textures):
         ),
     )
     cells = []
+    actor = Path(__file__).resolve().parents[2] / "templates/locomotion/assets/models/actor.glb"
+    (assets / "pilot.glb").write_bytes(actor.read_bytes())
     for i in range(2):
-        entities = []
+        entities = [
+            dict(
+                id="pilot",
+                position=[0, -1.05, 1.2],
+                rotation=[0, 180, 0],
+                mesh=dict(model="assets/pilot.glb", animation="Jog_Fwd_Loop", time=0.17, speed=0),
+            )
+        ]
         for k in range(4):
             path = f"assets/channel{i}-{k}.glb"
             (root / path).write_bytes(relief(4 * i + k, grid, side))
@@ -122,9 +136,11 @@ def run(args):
         require(result["ok"] and not any(result["released"].values()), result.get("errors"))
         images = [item["sha256"] for item in result["captures"]]
         require(images[0] == images[3] and images[1] == images[4] and len(set(images)) == 3, images)
+        hand = result["snapshots"][0]["state"]["state"]["hand"]
+        require(len(hand) == 3 and 23 < hand[0] < 25, hand)
         if reference:
-            require(reference == images, "preparation changed output")
-        reference = images
+            require(reference == (images, hand), "preparation changed the rendered or gameplay pose")
+        reference = (images, hand)
         samples = [s["state"]["resources"] for s in result["snapshots"]]
         stages = [r["gpu"]["stage"] for r in samples]
         rows = result["frameProfile"]["rows"]
@@ -141,7 +157,14 @@ def run(args):
             samples[0]["gpu"].get("stream"),
             flush=True,
         )
-        require([g["models"] for g in stages] == [5, 1, 5, 5, 1], stages[-1])
+        require([g["models"] for g in stages] == [6, 1, 6, 6, 1], stages[-1])
+        require(stages[0]["dxr"]["deformedMeshes"] > 0, stages[0]["dxr"])
+        if mode == "full":
+            stream = samples[0]["gpu"]["stream"]
+            cache = samples[0]["prefetch"]
+            require(stream["failed"] == 0 and stream["peakBytes"] <= stream["budgetBytes"], stream)
+            require(cache["failed"] == 0 and cache["peakBytes"] <= cache["budgetBytes"], cache)
+            require(stream["models"] == 5 and cache["modelsUsed"] == 5, (stream, cache))
         require([g["dxr"]["cached"] for g in stages] == [5, 1, 5, 5, 1], stages[-1]["dxr"])
         require([g["dxr"]["totalBuilds"] for g in stages] == [5, 5, 9, 13, 13], [g["dxr"] for g in stages])
         require([g["dxr"]["released"] for g in stages] == [0, 4, 4, 8, 12], stages[-1]["dxr"])
