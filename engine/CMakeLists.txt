@@ -36,6 +36,7 @@ add_library(ifscape_core STATIC
   src/animation/motion_database.cpp
   src/animation/motion_search.cpp
   src/animation/motion_matching3d.cpp
+  src/animation/motion_contacts.cpp
   src/animation/constraints.cpp
   src/animation/footing3d.cpp
   src/animation/document.cpp

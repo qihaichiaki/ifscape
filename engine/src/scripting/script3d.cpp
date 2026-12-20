@@ -189,7 +189,7 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
     if (!feet.is_array() || feet.empty() || feet.size()>16)
         throw std::invalid_argument("expected 1..16 foot definitions");
     fields(options, {"drop", "floorOffset", "above", "below", "slope", "maxShift", "maxLift", "maxDrop", "dropSpeed",
-                     "softness", "mask", "locks", "lockSpeed"});
+                     "softness", "mask", "locks", "lockSpeed", "nearPlant"});
     FootingTuning3D t;
     t.floorOffset=number(options,"floorOffset",t.floorOffset);
     t.above=number(options,"above",t.above);
@@ -201,6 +201,7 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
     t.dropSpeed=number(options,"dropSpeed",t.dropSpeed);
     t.softness=number(options,"softness",t.softness);
     t.lockSpeed = number(options, "lockSpeed", t.lockSpeed);
+    t.nearPlant = number(options, "nearPlant", t.nearPlant);
     t.mask=mask(options);
     const auto xz = [](const Json& a) -> Vec2 {
         if (!a.is_array() || a.size() != 2)
@@ -339,7 +340,7 @@ TickOptions tickOptions(const Json& options, std::string_view compact) {
     return result;
 }
 MotionQuery3D matchQuery(const Json& inputs) {
-    fields(inputs, {"velocity", "turnRate", "trajectory", "goal", "pose"});
+    fields(inputs, {"velocity", "turnRate", "trajectory", "goal", "pose", "contactWeight"});
     const auto velocity = [](const Json& v) {
         if (!v.is_array() || v.size() != 2)
             throw std::invalid_argument("velocity expects local {x,z} in units/second");
@@ -349,6 +350,7 @@ MotionQuery3D matchQuery(const Json& inputs) {
     if (const auto v = inputs.find("velocity"); v != inputs.end())
         query.velocity = velocity(*v);
     query.turnRate = number(inputs, "turnRate", 0);
+    query.contactWeight = number(inputs, "contactWeight", 1);
     if (const auto target = inputs.find("goal"); target != inputs.end()) {
         fields(*target, {"velocity", "yaw", "acceleration", "turnSpeed"});
         auto& goal = query.goal.emplace();

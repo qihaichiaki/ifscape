@@ -4,6 +4,7 @@
 
 namespace ifscape::animation {
 struct Rig;
+struct MotionFeet;
 using MotionFeatures = std::array<float, 35>;
 
 struct MotionTrack {
@@ -34,6 +35,7 @@ struct MotionDatabase {
     std::vector<MotionTrack> clips;
     std::vector<MotionFeatures> rows;
     std::vector<Block> blocks;
+    std::shared_ptr<const MotionFeet> feet;
     double interval = 0, fade = 0, bias = 0, minRate = 0, maxRate = 0;
 
     MotionDatabase(const Rig&, const std::string& model, const Json& index);
