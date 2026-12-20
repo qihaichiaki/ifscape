@@ -5,7 +5,7 @@ import re
 import time
 
 from toolchain.build.identity import CMAKE_FILES
-from toolchain.build import web_sdk
+from toolchain.build import lua_players, web_sdk
 from toolchain.build.toolchain import SDK_VERSION
 from toolchain.workspace import locations, workspace
 from toolchain.build.package import sha256
@@ -141,9 +141,14 @@ def verify():
         raise Problem("no_installation", "未找到安装清单。请在工作包中使用随附的 Ifscape.Cli.exe。")
     package = read_object(manifest)
     files = package.get("sha256")
-    if (package.get("version") != VERSION or package.get("emsdk") != SDK_VERSION or
-            not isinstance(files, dict) or not isinstance(package.get("revision"), str) or
-            not re.fullmatch("[a-f0-9]{40}", package["revision"])):
+    compact = package.get("sdkMode") == "lua"
+    if (
+        package.get("version") != VERSION
+        or package.get("emsdk") != (None if compact else SDK_VERSION)
+        or not isinstance(files, dict)
+        or not isinstance(package.get("revision"), str)
+        or not re.fullmatch("[a-f0-9]{40}", package["revision"])
+    ):
         raise Problem("invalid_installation", "版本或安装清单不匹配。请在新目录中核对原包。")
 
     failures = {}
@@ -166,6 +171,15 @@ def verify():
 
     for name in core_files():
         check(name, files.get(name))
+    hosts = package.get("luaPlayers", [])
+    if compact or hosts or lua_players.INDEX in files:
+        check(lua_players.INDEX, files.get(lua_players.INDEX))
+        if hosts not in (["windows"], ["web"], ["windows", "web"]):
+            raise Problem("invalid_installation", "工作包未登记所含 Lua 播放器平台。")
+        coverage = hosts[0] if len(hosts) == 1 else "all"
+        for name in lua_players.names(coverage):
+            entry = "Engine/.local/players/" + name
+            check(entry, files.get(entry))
     if AUTHORING not in failures:
         for name, digest in authoring_files(read_object(guard(home / AUTHORING))).items():
             check(name, digest)
@@ -176,15 +190,28 @@ def verify():
     if failures:
         raise Problem("installation_changed", f"有 {len(failures)} 个安装项目未通过校验。保留本地改动，在新目录核对同版工作包。",
                       checked=checked, failures=failures, reason="\n".join(list(failures)[:12]))
-    try:
-        sdk, mode = web_sdk.installed(home, files)
-    except (OSError, ValueError, Problem) as error:
-        raise Problem("invalid_web_sdk", f"Web SDK 校验未通过。{error}") from error
+    if hosts:
+        _, inventory = lua_players.verify(
+            guard(home / lua_players.INDEX), home / "Engine", digest=files[lua_players.INDEX]
+        )
+        if inventory.keys() != set(lua_players.names(coverage)):
+            raise Problem("invalid_installation", "Lua 播放器覆盖的平台与工作包不匹配。")
+    if compact:
+        if read_object(guard(home / web_sdk.BINDING)) != {"mode": "lua", "version": None}:
+            raise Problem("invalid_web_sdk", "工作包不应绑定外部 Web SDK。")
+        web = {"mode": "lua", "root": None, "version": None, "checked": 0}
+    else:
+        try:
+            sdk, mode = web_sdk.installed(home, files)
+        except (OSError, ValueError, Problem) as error:
+            raise Problem("invalid_web_sdk", f"Web SDK 校验未通过。{error}") from error
+        web = {"mode": mode, "root": str(sdk), "version": SDK_VERSION, "checked": len(web_sdk.REQUIRED)}
     return {
         "revision": package["revision"],
-        "checked": checked + len(web_sdk.REQUIRED),
-        "webSDK": {"mode": mode, "root": str(sdk), "version": SDK_VERSION, "checked": len(web_sdk.REQUIRED)},
+        "checked": checked + web["checked"],
+        "webSDK": web,
+        "luaPlayers": hosts,
         "algorithm": "sha256",
         "elapsedMs": round((time.monotonic() - start) * 1000),
-        "scope": "引擎源码、着色器、第三方库、创作工具、模板、示例、Studio 和 Web SDK 关键文件。未校验系统组件或外置工程。",
+        "scope": "引擎、着色器、第三方库、创作工具、模板、示例、Studio、随附播放器和所配 SDK 关键文件。未校验系统组件或外置工程。",
     }

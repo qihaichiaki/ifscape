@@ -48,7 +48,7 @@ def register(command):
     doctor.add_argument("--require", choices=TARGETS, help="exit nonzero if this workflow lacks a required tool")
     export = add("export", "Build and export a player into a fresh folder, preserving earlier exports")
     export.add_argument("project", help="trusted game folder, game.json or ID")
-    export.add_argument("--platform", "-p", choices=("web", "windows"), default="web")
+    export.add_argument("--platform", "-p", choices=("windows", "web"), default="windows")
     export.add_argument("--dest", help="parent directory, defaults to the configured dist folder")
     export.add_argument("--dev", action="store_true", help="enable playtest feedback with session-only saves")
     export.add_argument("--jobs", "-j", type=int)
@@ -93,8 +93,13 @@ def settings(*, diagnose=True):
         "settingsRevision": locations._config()["revision"],
         "python": sys.version.split()[0],
         "emsdk": runtime.get("emsdk"),
+        "sdkMode": runtime.get("sdkMode"),
+        "luaPlayers": runtime.get("luaPlayers", []),
     }
     if diagnose:
+        if runtime.get("sdkMode") == "lua":
+            result["tools"] = {"webMode": "lua", "web": None}
+            return result
         from toolchain.build import toolchain
         try:
             env, _ = toolchain.environment("web")
@@ -271,7 +276,11 @@ def dispatch(args):
         from toolchain.workspace.diagnostics import inspect_tools
 
         info = settings(diagnose=False)
-        info.update(inspect_tools(installed=bool(info["revision"])))
+        info.update(
+            inspect_tools(
+                installed=bool(info["revision"]), players=info["luaPlayers"], compact=info["sdkMode"] == "lua"
+            )
+        )
         if args.require:
             target = info["targets"][args.require]
             info.update(required=args.require, ok=target["ready"])

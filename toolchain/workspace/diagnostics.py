@@ -13,9 +13,13 @@ from toolchain.projects.project import Problem
 
 
 TARGETS = {
-    "web": ("web", "fonts"),
     "windows": ("windows", "fonts"),
-    "studio": ("web", "fonts", "browser", "studio"),
+    "studio": ("windows", "fonts", "browser", "studio"),
+    "studio-windows": ("windows", "fonts", "browser", "studio"),
+    "windows-cpp": ("windows-cpp", "fonts"),
+    "web": ("web", "fonts"),
+    "web-cpp": ("web-cpp", "fonts"),
+    "studio-web": ("web", "fonts", "browser", "studio"),
     "web-test": ("web", "fonts", "browser", "playwright"),
     "art": ("fonts", "numpy"),
 }
@@ -105,35 +109,66 @@ def _package(name):
         sys.path.remove(directory)
 
 
-def inspect_tools(*, installed):
-    """Report independent capabilities. Missing native tools needn't block Web creators."""
+def inspect_tools(*, installed, players=(), compact=False):
+    """Report independent capabilities, including optional compiler tools."""
     tools = []
     python_hint = PACKAGE_HINT if installed else "请按源码指引准备 scripts/requirements.txt 中的 Python 依赖。"
 
-    def probe(key, title, check, hint):
+    def probe(key, title, check, hint, *, optional=False):
         try:
             lines = check()
             tools.append({"id": key, "title": title, "ready": True, "detail": "\n".join(lines)})
         except (OSError, ValueError, RuntimeError, ImportError, Problem, subprocess.SubprocessError) as exc:
             tools.append({"id": key, "title": title, "ready": False, "detail": str(exc), "remedy": hint})
+        if optional:
+            tools[-1]["optional"] = True
 
-    probe(
-        "web",
-        "Web 构建",
-        lambda: _build("web"),
-        BUILD_HINT + (PACKAGE_HINT if installed else "请检查 IFSCAPE_EMSDK 和 SDK 版本。"),
+    def hosts(platform):
+        from toolchain.build import lua_players
+
+        digest = lua_players.installed()
+        if not digest:
+            raise RuntimeError("当前安装未登记 Lua 播放器。")
+        _, files = lua_players.verify(ROOT.parent / lua_players.INDEX, ROOT, digest=digest, platform=platform)
+        if not files:
+            raise RuntimeError("当前安装缺少对应平台的 Lua 播放器。")
+        return ["测试、共创、正式版已校验。纯 Lua 工程无需编译器。"]
+
+    web_hint = (
+        "请使用带 Web 编译器的完整工作包。"
+        if compact
+        else BUILD_HINT + (PACKAGE_HINT if installed else "请检查 IFSCAPE_EMSDK 和 SDK 版本。")
     )
-    probe("windows", "Windows 构建", lambda: _build("windows"), NATIVE_HINT)
+    for platform, title, hint in (("windows", "Windows", NATIVE_HINT), ("web", "Web", web_hint)):
+        if platform in players:
+            probe(platform, title + " · Lua 播放器", lambda: hosts(platform), PACKAGE_HINT)
+            probe(platform + "-cpp", title + " · C++ 编译", lambda: _build(platform), hint, optional=True)
+        else:
+            optional = compact and platform == "web"
+            if optional:
+                hint = "Web Lua 创作请选择双平台包，C++ 请选择带 Web 编译器的完整工作包。"
+            probe(platform, title + " 构建", lambda: _build(platform), hint, optional=optional)
     probe(
         "browser", "预览浏览器", _browser, "安装支持 WebGL 2 的 Edge 或 Chrome，或设置 IFSCAPE_BROWSER 指向本机浏览器。"
     )
     probe("studio", "Studio 编辑器", _studio, PACKAGE_HINT if installed else "请使用包含 Studio 的同版源码或组件。")
     probe("fonts", "Pillow 和中文字库", lambda: _package("fonts"), python_hint)
     probe("numpy", "模型与贴图制作", lambda: _package("numpy"), python_hint)
-    probe("playwright", "Web 自动回放", lambda: _package("playwright"), python_hint)
+    native = compact and "web" not in players
+    probe(
+        "playwright",
+        "Web 自动回放",
+        lambda: _package("playwright"),
+        "Web 自动回放请选择双平台包。" if native else python_hint,
+        optional=native,
+    )
     missing = {tool["id"] for tool in tools if not tool["ready"]}
     targets = {}
     for target, required in TARGETS.items():
+        if target.endswith("-cpp") and target[:-4] not in players:
+            required = TARGETS[target[:-4]]
+        if target == "studio" and "windows" in missing and "web" not in missing:
+            required = TARGETS["studio-web"]
         blocked = [key for key in required if key in missing]
         targets[target] = {"ready": not blocked, "blockedBy": blocked}
     return {"checks": tools, "targets": targets}
