@@ -14,7 +14,9 @@ from toolchain.build.content import sha256
 from toolchain.projects.project import Problem, ROOT, read_object
 
 MAX_OUTPUT = 2 * 1024 * 1024
-FORMAT = "ifscape.msvc-retry/1"
+FORMAT = "ifscape.windows-retry/1"
+DXC_FAILED = 0x80004005
+DXIL = re.compile(r"engine/dxil/([A-Za-z_]\w*)\.dxil\.hpp", re.ASCII)
 
 
 def run_ninja(command, env, log):
@@ -57,10 +59,35 @@ def _object(name):
     )
 
 
-def failures(error, directory):
+def _shader(directory, dxc, outputs, command, diagnostics):
+    """Match the exact CMake shader output and its compiler, never an arbitrary custom command."""
+    name, _, alias = re.sub(r"^\[code=2147500037\]\s+", "", outputs).replace("\\", "/").partition(" ")
+    match = DXIL.fullmatch(name)
+    if not match or not dxc:
+        return None
+    entry = match[1]
+    header = (directory / name).as_posix()
+    # CMake emits both the relative path and the absolute alias as outputs.
+    if alias and alias != header:
+        return None
+    shader_dir = re.escape((ROOT / "engine/src/rendering/dx12/shaders").as_posix())
+    command = command.replace("\\", "/").replace('"', "").rsplit(" && ", 1)[-1]
+    if (
+        not command.startswith(Path(dxc).as_posix() + " ")
+        or not re.search(
+            rf" -T (?:vs|ps|cs)_6_6 -E {entry} -Vn dxil_{entry} -Fh {re.escape(header)} {shader_dir}/[\w.-]+\.hlsl$",
+            command,
+        )
+        or not re.search(rf"(?m)^{shader_dir}/[\w.-]+\.hlsli?:\d+:\d+: error: ", diagnostics.replace("\\", "/"))
+    ):
+        return None
+    return name
+
+
+def failures(error, directory, *, dxc=None):
     """Unknown diagnostics retain the existing full recovery path."""
     if (
-        error.returncode not in (1, 2)
+        error.returncode not in (1, 2, DXC_FAILED)
         or not isinstance(error.cmd, list)
         or not error.cmd
         or Path(error.cmd[0]).name.lower() not in ("ninja.exe", "ninja")
@@ -80,6 +107,10 @@ def failures(error, directory):
     for part in parts[1:]:
         outputs, _, detail = part.partition("\n")
         command, _, diagnostics = detail.partition("\n")
+        shader = _shader(directory, dxc, outputs.strip(), command, diagnostics)
+        if shader:
+            failed.append(shader)
+            continue
         name = re.sub(r"^\[code=2\]\s+", "", outputs.strip()).replace("\\", "/")
         if (
             not _object(name)
@@ -91,6 +122,9 @@ def failures(error, directory):
         ):
             return []
         failed.append(name)
+    shaders = sum(bool(DXIL.fullmatch(name)) for name in failed)
+    if shaders not in (0, len(failed)) or error.returncode not in (1, DXC_FAILED if shaders else 2):
+        return []
     return failed
 
 
@@ -121,12 +155,12 @@ def _proof(project, directory, failed, *, before=None):
     return identity.fingerprint(origin)
 
 
-def remember(error, directory, project, inputs, key):
+def remember(error, directory, project, inputs, key, *, dxc=None):
     """Re-hash only compiler inputs, only after a recognized compiler error."""
     from toolchain.build.build import check_output
 
     try:
-        failed = failures(error, directory)
+        failed = failures(error, directory, dxc=dxc)
         if not failed:
             return False
         marker = directory / ".ifscape-compiling"
@@ -164,7 +198,7 @@ def resume(project, directory, inputs, marker, info):
             or previous.keys() != inputs.keys()
             or not isinstance(failed, list)
             or not failed
-            or not all(map(_object, failed))
+            or not all(_object(name) or DXIL.fullmatch(name) for name in failed)
             or doc["proof"] != _proof(project, directory, failed)
         ):
             return None

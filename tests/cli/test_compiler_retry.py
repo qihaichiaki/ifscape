@@ -129,6 +129,36 @@ class CompilerRetryTests(unittest.TestCase):
         self.assertFalse(retry.remember(self.error(), self.directory, None, self.inputs, ""))
         self.assertEqual(self.marker.stat().st_size, 0)
 
+    def test_dxc_requires_the_selected_compiler_matching_target_alias_and_in_tree_diagnostic(self):
+        dxc = self.root / "Windows Kits/10/bin/dxc.exe"
+        folder = self.root / "engine/src/rendering/dx12/shaders"
+        output = "engine/dxil/ScreenVS.dxil.hpp"
+        header = (self.directory / output).as_posix()
+        shader = (folder / "screen.hlsl").as_posix()
+        log = (
+            f"FAILED: [code=2147500037] {output} {header} \r\n"
+            f'cmd.exe /C "cd /D {self.directory} && "{dxc}" -nologo -T vs_6_6 -E ScreenVS -Vn dxil_ScreenVS '
+            f'-Fh "{header}" "{shader}""\r\n'
+            f"{folder.as_posix()}/fullscreen.hlsli:17:8: error: expected expression\r\n"
+        )
+        error = self.error(log + STOP, code=retry.DXC_FAILED)
+        self.assertEqual(retry.failures(error, self.directory, dxc=dxc), [output])
+        self.assertFalse(retry.failures(error, self.directory, dxc=self.root / "elsewhere/dxc.exe"))
+        self.assertTrue(retry.remember(error, self.directory, None, self.inputs, "", dxc=dxc))
+        self.consume("")
+        for other in (
+            log.replace(header, "elsewhere.h", 1),
+            log.replace("ScreenVS -Vn", "Another -Vn"),
+            log.replace("dxil_ScreenVS", "dxil_Other"),
+            log.replace(shader, "foreign.hlsl"),
+            log.replace("error:", "note:"),
+            log.replace("fullscreen.hlsli", "../private.hlsli"),
+            log.replace("2147500037", "130"),
+            log + ERROR,
+        ):
+            failure = self.error(other + STOP, code=retry.DXC_FAILED)
+            self.assertFalse(retry.failures(failure, self.directory, dxc=dxc), other)
+
     def test_rejects_linker_mixed_failures_incomplete_or_unrecognized_commands(self):
         self.assertEqual(retry.failures(self.error(), self.directory), [OBJECT])
         other = ERROR.replace("scene.cpp", "另一个 文件.cpp")
