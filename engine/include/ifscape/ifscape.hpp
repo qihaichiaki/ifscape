@@ -307,6 +307,14 @@ struct DiffuseGI {
     static constexpr uint32_t limit = 8192;
     size_t samples() const;
 };
+// World-space region receiving light concentrated by refractive casters.
+struct Caustics3D {
+    Vec3 center{0};
+    float radius = 2;
+    int resolution = 256;
+    float blend = 1;
+    void validate() const;
+};
 struct Environment {
     Color sky = hex("#73abe1"), horizon = hex("#fff3de"), ground = hex("#afbad2");
     Color sun = hex("#fff1d6"), ambient = hex("#b6cae5");
@@ -350,6 +358,7 @@ struct Environment {
     std::string irradiance;
     float irradianceIntensity = 1, irradianceBlend = 1, irradianceBias = .06f;
     std::optional<DiffuseGI> diffuseGI;
+    std::optional<Caustics3D> caustics;
 };
 struct WaterSample {
     float height=0, verticalSpeed=0;

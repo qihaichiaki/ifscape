@@ -6,11 +6,14 @@ struct TransportBindings {
     GpuAddress draws, bones, shapes, lights, probes, acceleration;
     void bind(Device&) const;
 };
-struct FieldBuffer {
-    FieldBuffer(Device&, size_t count);
+struct TransportBuffer {
+    TransportBuffer(Device&, size_t byteCount);
     Resource data;
     View view;
     size_t bytes;
+};
+struct FieldBuffer : TransportBuffer {
+    FieldBuffer(Device& d, size_t count) : TransportBuffer(d, count * sizeof(FieldSample)) {}
 };
 
 class Transport {

@@ -32,6 +32,8 @@ struct SceneData {
     float4 reflection;   // strength, ray length, roughness threshold, reserved
     uint4 reflected;     // incident radiance, receiver surface, filter, other radiance rays
     uint4 transmitted;   // refracted radiance, receiver, filter, active draw count
+    float4 focusRegion;   // world center and radius in metres
+    uint4 photons;        // surface flux table, capacity mask, rays per side, 16-bit blend
     float4 lookLow;       // minimum input, signed amount
     float4 lookScale;     // inverse range, volume SRV
     float4 fieldOrigin;   // first probe, normal bias in cell units

@@ -1,3 +1,4 @@
+#include "flux.hlsli"
 // Radiance leaving the first diffuse hit. A light source or the sky
 // contributes once. Glossy lobes, post effects, exposure, authored fill
 // and reflection probes never feed back into the diffuse solution.
@@ -8,8 +9,10 @@ float3 diffuseExit(HitSurface hit) {
     float3 origin = offsetSurface(hit.p,hit.face,0,0);
     float3 sun = frame.sunDir.xyz;
     float3 direct = frame.sunLight.rgb * saturate(dot(hit.n,sun)) * cloudShadow(hit.p);
+    float redirect = receive ? focusBlend(hit.p) : 0;
     if (receive && frame.sunLight.w > 0 && any(direct > 0))
-        direct *= visibility(origin,sun,frame.traceSettings.y);
+        direct *= visibility(origin,sun,frame.traceSettings.y,redirect);
+    direct += focusedSun(hit.p,hit.face,redirect);
     uint3 cells = reflectedCells(hit.p);
     [loop]
     for (uint word=0; word<frame.lightGrid.z; ++word) {

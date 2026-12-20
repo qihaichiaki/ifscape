@@ -583,6 +583,24 @@ class Check:
         ):
             if number(env.get(field)) and not low <= env[field] <= high:
                 self.issue("/environment/" + field, f"expected {low} to {high}")
+        caustics = env.get("caustics")
+        if caustics is not None and caustics is not False:
+            path = "/environment/caustics"
+            if not isinstance(caustics, dict):
+                self.issue(path, "expected a caustics region or false")
+            else:
+                at = caustics.get("at")
+                if not vector(at, 3) or max(map(abs, at)) > 1e5:
+                    self.issue(path + "/at", "expected three coordinates within 100000 metres of the origin")
+                radius = caustics.get("radius")
+                if not number(radius) or not 0.01 <= radius <= 1000:
+                    self.issue(path + "/radius", "expected 0.01 to 1000 metres")
+                resolution = caustics.get("resolution", 256)
+                if not isinstance(resolution, int) or resolution not in (64, 128, 256, 512, 1024):
+                    self.issue(path + "/resolution", "expected 64, 128, 256, 512 or 1024")
+                blend = caustics.get("blend", 1)
+                if not number(blend) or not 0 <= blend <= 1:
+                    self.issue(path + "/blend", "expected 0 to 1")
         gi = env.get("diffuseGI")
         if gi is not None and gi is not False:
             from toolchain.assets.irradiance import check_grid
