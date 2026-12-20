@@ -1,0 +1,163 @@
+// The directory is the mounted project inventory. Reference evidence and
+// move decisions always come from the SDK against the saved originals.
+import {$,$$,esc,icon,btn,errorLabel} from './ui.js';
+import {destination,moveHistory} from './asset-moves.js';
+
+const parent=file=>file.split('/').slice(0,-1).join('/');
+const basename=file=>file.split('/').at(-1);
+const label={manifest:'工程',scene:'场景',prefab:'预制件',gltf:'模型',data:'数据',
+  cell:'分区',literal:'代码',soundBank:'音库',terrain:'地形',scatter:'散布'};
+const sizes=n=>n<1024?n+' B':n<1048576?(n/1024).toFixed(1)+' KiB':(n/1048576).toFixed(1)+' MiB';
+const listSize=50,detailSize=20;
+
+export function openAssets(app,file=''){
+  if($('#modal').open)$('#modal').close();
+  const desk=new Assets(app);
+  desk.open(file);
+  return desk;
+}
+
+export function pages(offset,limit,total){
+  if(total<=limit)return '';
+  return `<div class="asset-pages">
+    <button data-page="${offset-limit}" ${offset?'':'disabled'}>上一页</button>
+    <span>${Math.floor(offset/limit)+1} / ${Math.ceil(total/limit)}</span>
+    <button data-page="${offset+limit}" ${offset+limit<total?'':'disabled'}>下一页</button></div>`;
+}
+
+class Assets{
+  constructor(app){
+    this.app=app;this.copy=app.state.copy;
+  }
+  open(file){
+    this.app.modal('工程资源',`<div id="assetDesk">
+      <aside>
+        <div class="asset-directory">
+          <button id="assetParent" title="上一级目录" aria-label="上一级目录">${icon('folder',15)} ↑</button>
+          <code id="assetLocation" class="clip"></code>
+        </div>
+        <label class="filter">${icon('search',14)}<input type="search" placeholder="搜索当前目录和下级" id="assetQuery"
+          aria-label="搜索工程资源"></label>
+        <div class="scroll" id="assetFiles"></div><div id="assetPages"></div>
+      </aside>
+      <section class="scroll" id="assetInfo"></section>
+    </div>`,`<button id="assetHistory">${icon('history')}移动记录</button>
+      <span class="push"></span>`+btn('dismiss','','关闭资源管理','关闭'));
+    this.dialog=$('#modal');this.root=$('#assetDesk');
+    this.right=$('#assetInfo');this.files=$('#assetFiles');this.search=$('#assetQuery');
+    this.search.oninput=()=>{
+      clearTimeout(this.delay);this.delay=setTimeout(()=>this.list(),100);
+    };
+    this.files.onclick=e=>{
+      const item=e.target.closest('[data-resource]');
+      if(!item)return;
+      const path=item.dataset.resource;
+      if(item.hasAttribute('data-directory'))this.folder(path);
+      else this.inspect(path);
+    };
+    $('#assetHistory').onclick=()=>moveHistory(this);
+    $('#assetParent').onclick=()=>this.folder(parent(this.path));
+    this.folder(file?parent(file):'assets',file);
+  }
+  valid(){return this.root.isConnected&&this.dialog.open&&this.copy===this.app.state.copy;}
+  paint(html){
+    this.right.innerHTML=html;
+    this.right.scrollTop=0;
+    return this.right;
+  }
+  problem(error,again){
+    const info=error.info||{};
+    const hints={stale_plan:'这次预演已经过期，请重新核对。',
+      read_only:'源文件只读，请确认是否有编辑权限。',bad_receipt:'未找到可用的备份，或文件已被其他人改写。',
+      bad_path:'请使用 assets/ 下的有效路径，保持扩展名，避开保留名称与仅大小写变更。',
+      exists:'目标名称已经存在。请选择新名字。',source_conflict:'工程文件已有变化。请先检查资源更新。',
+      reserved_asset:'代码模块和固定图标不能在这里改名。'};
+    const details=[info.file,info.path,info.backup,info.recovery,...(info.issues||[]).map(e=>
+      [e.file,e.path,e.message].filter(Boolean).join(' '))].filter(Boolean);
+    this.paint(`<h2>本次操作未完成</h2><p class="warning wrap">${esc(hints[info.code]||errorLabel(error))}</p>
+      ${details.length?'<pre class="wrap">'+esc(details.join('\n'))+'</pre>':''}
+      ${info.code==='source_conflict'?'<button id="assetRefresh">检查资源更新</button>':''}
+      ${again?'<button id="assetRetry">返回</button>':''}`);
+    if($('#assetRefresh'))$('#assetRefresh').onclick=()=>{this.dialog.close();this.app.action('resources');};
+    if(again)$('#assetRetry').onclick=again;
+  }
+  async read(op,args,text,again){
+    const box=this.paint(`<p class="muted" role="status">${esc(text)}…</p>`).firstElementChild;
+    let issue;
+    const result=await this.app.op(op,args,undefined,e=>issue=e);
+    if(!this.valid()||!box.isConnected)return;
+    if(!result){this.problem(issue,again);return;}
+    return result;
+  }
+  folder(path,file){
+    this.path=path;this.search.value='';
+    $('#assetParent').disabled=path==='assets';
+    const crumb=$('#assetLocation');
+    crumb.title=crumb.textContent=path;
+    this.selected=file||'';
+    this.list();
+    if(file){this.inspect(file);return;}
+    if(path==='assets'){
+      this.paint(`<h2>选择资源或目录</h2>
+        <p>查看资源在哪些场景、模型和预制件中使用。选择左侧目录可以整批移动，或搜索下级目录中的文件。</p>
+        <p class="hint">预演会列出引用的改写位置和需要人工处理的代码。确认后先试载，再写入工程。可用「移动记录」核对并撤销。</p>`);
+    }else{
+      this.paint(`<h2>${icon('folder',18)} ${esc(basename(path))}</h2><code class="wrap">${esc(path)}/</code>
+        <p>可将此目录下的挂载文件整批转移到新路径。隐藏文件、空目录和未挂载原稿留在原处。</p>`);
+      destination(this,path);
+    }
+  }
+  async list(offset=0){
+    const folder=this.path,query=this.search.value.trim(),token=this.searchToken={};
+    const result=await this.app.op('resources.list',{folder,query,offset,limit:listSize},undefined,e=>this.app.toast(e.message,true));
+    if(!this.valid()||!result||token!==this.searchToken)return;
+    this.files.innerHTML=result.items.map(({file,directory,count})=>{
+      const name=query?file.slice(folder.length+1):basename(file);
+      return `<button data-resource="${esc(file)}" ${directory?'data-directory':''} title="${esc(file)}"
+        aria-pressed="${this.selected===file}">${icon(directory?'folder':'file',14)}
+        <span class="clip">${esc(name)}</span>${directory?`<small>${count}</small>`:''}</button>`;
+    }).join('')||'<p class="hint">没有匹配资源</p>';
+    this.files.scrollTop=0;
+    const controls=$('#assetPages');
+    controls.innerHTML=pages(offset,listSize,result.total);
+    for(const b of $$('[data-page]',controls))b.onclick=()=>this.list(+b.dataset.page);
+  }
+  async inspect(file,offset=0){
+    this.selected=file;
+    for(const button of $$('[data-resource]',this.files))
+      button.setAttribute('aria-pressed',String(button.dataset.resource===file));
+    const data=await this.read('resources.why',{file,offset,limit:detailSize},'正在核对已保存的工程引用',()=>this.folder(this.path));
+    if(!data)return;
+    const row=(item,forward=false)=>{
+      const name=forward?item.to:item.from,entity=item.entity||'';
+      const clickable=name.startsWith('assets/')||this.app.state.scenes.includes(name);
+      return `<button class="asset-edge" data-jump="${esc(name)}" data-owner="${esc(entity)}" ${clickable?'':'disabled'}>
+        <span>${esc(label[item.kind]||item.kind)}</span><div>
+          <code>${esc(name)}</code>${entity?`<em>${esc(entity)}</em>`:''}
+          <small>${esc(item.at)}</small></div></button>`;
+    };
+    const group=(heading,items,total,forward=false)=>items.length?
+      `<h3>${heading} · ${total}</h3>${items.map(v=>row(v,forward)).join('')}`:'';
+    const paths=offset?'':data.paths.filter(path=>path.length>1).map(chain=>[chain[0].from,...chain.map(v=>v.to)]);
+    this.paint(`<h2>${esc(basename(file))}<small>${sizes(data.bytes)}</small></h2>
+      <code class="wrap">${esc(file)}</code><div id="assetIntent"></div>
+      ${data.draft?'<p class="warning">以下结果来自已保存的工程。请先保存草稿再移动。</p>':''}
+      <div class="asset-counts">${data.directCount} 处引用　${data.dependencyCount} 个依赖　${data.sceneCount} 个场景${data.common?'　全局共享':''}</div>
+      ${group('引用该文件',data.references,data.directCount)}
+      ${group('该文件使用',data.dependencies,data.dependencyCount,true)}
+      ${group('可能的动态引用',offset?[]:data.hints,data.hints.length)}
+      ${paths.length?`<details><summary>间接路径示例</summary>${paths.map(p=>'<p class="wrap">'+esc(p.join(' → '))+'</p>').join('')}</details>`:''}
+      ${data.scenes.length?`<h3>使用场景</h3>${data.scenes.map(s=>`<button data-jump="${esc(s)}">${icon('scene',13)}${esc(s)}</button>`).join('')}`:''}
+      ${pages(offset,detailSize,Math.max(data.directCount,data.dependencyCount,data.sceneCount))}
+      ${data.issueCount?'<p class="warning">有 '+data.issueCount+' 处输入无法完整分析，请检查资源。</p>':''}
+      <p class="hint">代码动态拼接的路径可能无法识别。没有查到引用，也请保留原件。</p>`);
+    if(!file.toLowerCase().endsWith('.lua')&&file.toLowerCase()!=='assets/icon.ico')destination(this,file);
+    for(const b of $$('[data-page]',this.right))b.onclick=()=>this.inspect(file,+b.dataset.page);
+    for(const b of $$('[data-jump]',this.right))b.onclick=()=>{
+      const target=b.dataset.jump,id=b.dataset.owner;
+      if(target.startsWith('assets/'))this.folder(parent(target),target);
+      else if(target===this.app.state.editorScene&&id){this.dialog.close();this.app.select(id);}
+      else this.app.scenes.open(target,id||false);
+    };
+  }
+}

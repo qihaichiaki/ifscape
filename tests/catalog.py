@@ -83,6 +83,7 @@ STUDIO_CHECKS = {
     "studio_indirect",
     "studio_terrain",
     "studio_joints",
+    "studio_assets",
     *STUDIO_SCENES,
     "locations",
     "navigation",
@@ -298,6 +299,12 @@ def all_checks(work, reports, jobs, base):
         ("--work", work / "studio_joints", "--reports", reports / "studio_joints", *parallel),
     )
     yield Check(
+        "studio_assets",
+        "apps/studio/tests/asset_editor.py",
+        "windows",
+        ("--work", work / "studio_assets", "--reports", reports / "studio_assets", *parallel),
+    )
+    yield Check(
         "templates",
         "tests/cli/integration.py",
         "both",
@@ -465,7 +472,11 @@ AREAS = {
     "apps/studio/frontend/trial-player.js": "motion controllers",
     "apps/studio/frontend/review.js": "controllers",
     "apps/studio/frontend/motion": "motion",
-    "apps/studio/frontend/resources.js": "refresh sequence controllers studio_scatter",
+    "apps/studio/frontend/resources.js": "refresh sequence controllers studio_scatter studio_assets",
+    "apps/studio/frontend/asset-": "studio_assets",
+    "apps/studio/asset_desk.py": "studio_assets",
+    "apps/studio/tests/asset_": "studio_assets",
+    "apps/studio/tests/test_asset_desk.py": "studio_assets",
     "apps/studio/frontend/player.js": "refresh rooms",
     "apps/studio/frontend/native-player.js": "studio_native",
     "apps/studio/native.py": "studio_native studio_scatter",
@@ -504,7 +515,7 @@ AREAS = {
     "apps/studio/tests/test_grading.py": "studio_partition",
     "toolchain/projects/partition.py": "cli.partition partition studio_partition",
     "apps/studio/lighting.py": "illumination studio_partition studio_indirect",
-    "apps/studio/resources.py": "refresh sequence controllers studio_scatter",
+    "apps/studio/resources.py": "refresh sequence controllers studio_scatter studio_assets",
     "apps/studio/sequences.py": "sequence",
     "apps/studio/inputs.py": "controllers",
     "apps/studio/track_assets.py": "sequence controllers",
