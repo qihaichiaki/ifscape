@@ -71,6 +71,34 @@ class ProcessAdapter(unittest.TestCase):
         self.assertTrue(player.descriptor["legacy"])
         self.assertFalse(player.supports_preview("rgba8"))
 
+    def test_resource_replay_uses_candidate_canvas_and_retains_the_game_ui(self):
+        host = self.host
+        host.player = self.player
+        host.s.doc = SimpleNamespace(docs={"game.json": {"width": 1280, "height": 720}})
+        candidate = SimpleNamespace(docs={"game.json": {"width": 640, "height": 360}})
+        frame = {"format": "rgba8", "origin": "top-left", "width": 640, "height": 360}
+        state = {"paused": True, "opened": False, "ticks": 7}
+        self.player.preview = Mock(return_value={"ok": True, "session": state, "previewFrame": frame, "image": b"raw"})
+        host.validate = Mock(return_value={"steps": []})
+        self.player.request.return_value = {"ok": True, "session": state}
+        picture = host.seek({"steps": []}, preview=candidate)
+        self.assertEqual((picture["image"], picture["previewFrame"]), (b"raw", frame))
+        self.player.preview.assert_called_once_with("observe", (640, 360), gameOnly=True, query={})
+
+        # Once shown to the player, visible holds and explicit screenshots
+        # must use the ordinary PNG channel, even with a preview hint.
+        self.player.preview.reset_mock()
+        host.shown = True
+        self.player.request.side_effect = [
+            {"ok": True, "session": state},
+            {"ok": True, "session": state, "image": "png"},
+        ]
+        picture = host.hold(preview=candidate)
+        self.assertEqual(picture["image"], "png")
+        self.assertNotIn("previewFrame", picture)
+        self.player.preview.assert_not_called()
+        self.player.request.assert_called_with({"op": "session", "action": "observe", "gameOnly": True, "query": {}})
+
     def test_incompatible_players_are_closed_before_first_mount(self):
         for overrides in (
             {"version": True},

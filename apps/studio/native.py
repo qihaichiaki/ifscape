@@ -366,7 +366,14 @@ class NativeHost:
                     "arrival": self.s.editor_arrival,
                     "steps": [],
                 }
-            reply = self.seek(recording) if recording is not None else self.hold(entity_base=entity_base)
+            # A candidate can change the canvas size. Negotiate its own
+            # dimensions, not those of the still active scene.
+            doc_for_frame = doc if raw else None
+            reply = (
+                self.seek(recording, preview=doc_for_frame)
+                if recording is not None
+                else self.hold(entity_base=entity_base, preview=doc_for_frame)
+            )
             self.content = doc.content
             self.entry = doc.scene, self.s.editor_arrival
             return reply
@@ -391,22 +398,29 @@ class NativeHost:
         return checked(self.session_frame("observe", raw, query=query))
 
     @staticmethod
-    def game_frame(player):
+    def game_frame(player, preview=None):
         # Use the game's complete draw pass including Lua UI, without the
         # developer panel. A camera observation deliberately omits both.
+        if preview is not None:
+            config = preview.docs["game.json"]
+            size = (config["width"], config["height"])
+            return checked(player.preview("observe", size, gameOnly=True, query={}))
         return checked(player.session("observe", gameOnly=True, query={}))
 
-    def picture(self, reply):
+    def picture(self, reply, *, preview=None):
         state = reply["session"]
         self.held = state["paused"] and not state["opened"] and not state.get("primed")
-        view = self.game_frame(self.player)
+        view = self.game_frame(self.player, preview if self.held and not self.shown else None)
         require(
             view["session"]["ticks"] == reply["session"]["ticks"], "等待画面期间玩家已继续运行，请重试。", "wrong_tick"
         )
+        if "previewFrame" in view:
+            reply["previewFrame"] = view["previewFrame"]
         return {**reply, "image": view["image"], "pid": self.player.pid}
 
-    def hold(self, *, close_panel=False, entity_base=None):
-        return self.picture(checked(self.player.session("hold", closePanel=close_panel, **self.entities(entity_base))))
+    def hold(self, *, close_panel=False, entity_base=None, preview=None):
+        reply = checked(self.player.session("hold", closePanel=close_panel, **self.entities(entity_base)))
+        return self.picture(reply, preview=preview)
 
     def full_snapshot(self, expected):
         """Recover a lost delta by inspecting the same paused world. Never repeat a mount."""
@@ -436,8 +450,9 @@ class NativeHost:
         )
         return {k: recording[k] for k in ("steps", "scene", "seed", "arrival") if k in recording}
 
-    def seek(self, recording):
-        return self.picture(checked(self.player.session("seek", recording=self.validate(recording))))
+    def seek(self, recording, *, preview=None):
+        reply = checked(self.player.session("seek", recording=self.validate(recording)))
+        return self.picture(reply, preview=preview)
 
     def drive(self, rows):
         steps = self.validate({"steps": rows})["steps"]
@@ -523,7 +538,7 @@ class NativeHost:
         self.discard_candidate()
         host = NativeHost(self.s, self.driver)
         try:
-            result = host.mount(source, request.get("recording"))
+            result = host.mount(source, request.get("recording"), raw=True)
             require(
                 result["session"]["ticks"] == request["recording"]["recordedTicks"],
                 "更新后的试玩未能重播至原步数。",
@@ -585,7 +600,8 @@ class NativeHost:
                 and self.content == self.s.doc.content
                 and self.entry == (self.s.doc.scene, self.s.editor_arrival)
             ):
-                return {**self.hold(entity_base=request.get("entityBase")), "attached": True}
+                reply = self.hold(entity_base=request.get("entityBase"), preview=self.s.doc if raw else None)
+                return {**reply, "attached": True}
             return self.mount(self.s, raw=raw, entity_base=request.get("entityBase"))
         if kind == "stop":
             released = self.stop()
