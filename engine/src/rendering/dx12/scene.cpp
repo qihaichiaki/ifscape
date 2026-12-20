@@ -204,6 +204,8 @@ void Scene::environment(const Context& c, Viewport viewport) {
     state.clouds = {env.clouds, env.cloudScale, env.cloudSpeed, env.stars};
     state.night = {env.moon, env.nebula, env.aurora, env.shafts};
     state.traceSettings = {env.shadowSoftness, camera.farPlane, env.occlusionRadius, 0};
+    state.reflection = {env.reflections, env.reflectionDistance, env.reflectionRoughness, 0};
+    state.reflected = uint4(0);
     state.raster = {viewport.x, viewport.y, 0, 0};
     state.previousWind = Vec4(0);
     state.lens = {camera.nearPlane, camera.farPlane, 0, float(c.frame % 4096)};
