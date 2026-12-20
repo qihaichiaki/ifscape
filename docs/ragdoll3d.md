@@ -4,6 +4,30 @@
 
 可在[第三人称运动模板](../templates/locomotion/README.md#从倒地到起身)按 **G** 或手柄 **B**，试试原地、上台阶或跳起时受击。按 **Tab** 检查状态和起身片段。[fall.lua](../templates/locomotion/assets/scripts/fall.lua) 包含从受击到恢复移动的完整代码，示范了空间受阻时保留物理模拟和在台阶上对齐姿势。
 
+## 从现有角色生成碰撞配置
+
+在引擎源码目录打开 PowerShell。下面的命令只读分析模板角色，查看实际骨名和右臂弯曲范围。把 `$model` 换成已[重定向动作](retarget.md)的角色 GLB，工作包中将 `python -B ifscape.py` 换成 `.\Ifscape.Cli.exe`。
+
+```powershell
+$model = "templates/locomotion/assets/models/actor.glb"
+$check = python -B ifscape.py asset ragdoll $model --json | ConvertFrom-Json
+$check.joints
+$check.segments.'right.lowerArm'
+$check.warnings
+```
+
+接受结果后用 `--out` 创建新的 JSON。文件只包含可直接传给 `c.ragdoll3D` 的配置，已有文件和原始模型不会被改写。下面的例子使用两段动作校准角色。实际使用时建议先检查所有可能进入物理模拟的动作。
+
+```powershell
+python -B ifscape.py asset ragdoll $model --clip Jog --clip Punch_Jab --mass 70 --out ../MyGame/assets/hero.ragdoll.json --json
+```
+
+- **骨骼对应**。识别一个双足人形，支持辅助关节。遇到缺失、重名或角色不同的骨架，用 `--map left.calf=LeftShin` 或 `--map "pelvis=#12"` 逐一指定。身体中轴为 `pelvis`、`spine`、可选 `neck`、`head`。左右以 `left.` 和 `right.` 为前缀，分别包含 `upperArm → lowerArm → hand` 与 `thigh → calf → foot`，可选 `toe`。脊柱关节选取同时承载头和双臂的中间一节。其他体型、局部物理或断肢效果请直接编辑配置。
+- **动作证据**。默认检查所有片段，优先用名字以 Idle 开头的片段展示起始姿势。使用 `--clip` 后只测所列片段并展示第一段。无动作时使用模型默认姿势。报告的 `reference` 指明片段和时间，`segments` 中的 `start`、`end`、`direction` 是该时刻的模型空间数据，单位为米。每段先均匀采样 13 至 49 个时刻，再补入骨骼关键帧并检查默认姿势。单条时间轨超过 512 键或合计超过 1024 个时刻时会抽样并报告。无法覆盖所有插值时刻和动作组合。
+- **关节轴**。对肘膝逐姿势计算两骨段的叉积，转回小臂或小腿局部坐标。接近伸直或完全折叠时不用于推断正方向。`bend` 给出有效样本数、轴向一致度、观测角度范围和最大弯曲片段。若姿势变化过小、弯曲方向相互抵消或出现明显反向弯曲，就保留球关节并给出原因。可加入更完整的运动片段，也可用 `--axis left.lowerArm=0,0,-1` 显式指定正弯曲轴。请按实际局部坐标填写。若已与采样姿势冲突，会报告片段和时间并中止写入。
+- **外形与质量**。参考 [Unreal Engine 物理资产工具的主权重选项](https://dev.epicgames.com/documentation/unreal-engine/physics-asset-editor-in-unreal-engine-tools-and-profiles?lang=en-US)，用最大权重关节将默认姿势的蒙皮顶点归到相应骨段。沿中间八成长度取径向距离的第 75 百分位，结合骨长限幅。头、手、鞋还会估测外缘。半径与质量需要结合模型复核，`--mass` 是全身总质量，默认 70 kg，按部位和代理体积共同分配。手掌与鞋底使用固定关节，手指弯曲、脚背和鞋尖的贴合无法完全保证。独立挂接的头盔、护手、盾牌等刚性配件不参与拟合。宽松服装或参与蒙皮的盔甲可能放大半径。
+- **人工复核**。`status=review` 表示有回退、估算或无法自动确认的关节。核对 `warnings` 与 `segments` 的顶点数、原始半径、最终半径、关节朝向。优先用待机、奔跑和动作最大弯曲处分别测试。输出的 15 个骨段包含双掌，默认排除同类刚体间的碰撞。模板的手调配置使用 13 个骨段，另有空间在过渡时执行两条足部约束。换用 15 个骨段时脚本跳过这一小段附加校正，站起后的足底贴地不受影响。
+
 ## 给已有角色配骨段
 
 [第三人称模板](../templates/locomotion/assets/actor.ragdoll.json)包含一份完整的 Quaternius 配置。换模型时先核对骨名、比例和关节轴。下面是只接管左臂的例子。

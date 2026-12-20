@@ -34,6 +34,7 @@ def register(command):
         relocate,
         retarget,
         retarget_plan,
+        ragdoll,
         root_motion,
     )
 
@@ -51,6 +52,7 @@ def register(command):
     relocate.register(actions)
     retarget.register(actions)
     retarget_plan.register(actions)
+    ragdoll.register(actions)
     root_motion.register(actions)
     for name, help_text in (
         ("model", "Inspect glTF 2.0 format, geometry, clips and skins"),
@@ -271,6 +273,10 @@ def dispatch(args):
         from . import retarget_plan
 
         return retarget_plan.dispatch(args)
+    if args.action == "ragdoll":
+        from . import ragdoll
+
+        return ragdoll.dispatch(args)
     if args.action == "retarget":
         from . import retarget
         return retarget.dispatch(args)

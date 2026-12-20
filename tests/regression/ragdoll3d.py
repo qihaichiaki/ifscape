@@ -77,7 +77,7 @@ def read(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def inspect(project, reports, jobs, name, before, blocked):
+def inspect(project, reports, jobs, name, before, blocked, count=13):
     def key(button, down=True):
         return dict(op="key", key=button, down=down)
 
@@ -122,7 +122,7 @@ def inspect(project, reports, jobs, name, before, blocked):
     )
     s = read(report)["final"]["state"]
     r = s["result"]
-    require(r["count"] == 13 and r["impact"] and r["gap"] < 0.045, r)
+    require(r["count"] == count and r["impact"] and r["gap"] < 0.045, r)
     require(r["head"] < (0.6 if blocked else 1.6), r)
     require(45 <= r["release"] - before < 200 and r["release"] < r["stand"] < 350, r)
     if blocked:
@@ -145,6 +145,11 @@ def run(work, reports, jobs):
         "steps": inspect(project, reports, jobs, "steps", 55, False),
     }
     require({r["clip"] for r in results.values()} == {"GroundSit_Exit", "Crawl_Exit"}, results)
+    # Drop the generated setup directly into the project copy. Its two
+    # extra palms leave only one spare runtime constraint during recovery.
+    generated = cli("asset", "ragdoll", project / "assets/models/actor.glb")
+    write_json(project / "assets/actor.ragdoll.json", generated["profile"])
+    results["generated"] = inspect(project, reports, jobs, "generated", 55, False, count=15)
     write_json(reports / "recovery.json", results)
     print("Recovery", results)
 
