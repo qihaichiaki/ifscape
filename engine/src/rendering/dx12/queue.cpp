@@ -116,14 +116,16 @@ void Device::copyImage(ID3D12Resource* image, unsigned level, const uint8_t* byt
 }
 void Frame::reset() {
     retired.clear();
-    // Reuse normal dynamic data. Drop one-off scene and texture transfers
-    // once their fence passes, and ordinary pages after an idle rotation.
-    std::erase_if(pages, [](const Page& p) { return p.used == 0 || p.capacity > pageBytes; });
+    // A stream of animated vertices or draws may fill more than one page.
+    // Keep a busy oversized page through fence rotation, never a one-off
+    // texture transfer or a page now used just for small uniforms.
+    std::erase_if(pages,
+                  [](const Page& p) { return !p.used || (p.capacity > pageBytes && p.dynamicBytes < p.capacity / 2); });
     for (auto& page : pages)
-        page.used = 0;
+        page.used = page.dynamicBytes = 0;
     bytes = 0;
 }
-Upload Frame::allocate(Device& d, size_t n, size_t alignment) {
+Upload Frame::allocate(Device& d, size_t n, size_t alignment, bool recurring) {
     bytes += n;
     n = std::max<size_t>(16, n);
     for (auto& page : pages) {
@@ -131,6 +133,8 @@ Upload Frame::allocate(Device& d, size_t n, size_t alignment) {
         if (offset + n > page.capacity)
             continue;
         page.used = offset + n;
+        if (recurring)
+            page.dynamicBytes += n;
         return {page.store.Get(), page.ptr + offset, offset};
     }
     const auto capacity = std::max(pageBytes, alignUp(n, 65536));
@@ -139,7 +143,7 @@ Upload Frame::allocate(Device& d, size_t n, size_t alignment) {
     const D3D12_RANGE empty{};
     void* ptr{};
     check(store->Map(0, &empty, &ptr), "map upload arena");
-    auto& page = pages.emplace_back(Page{std::move(store), static_cast<uint8_t*>(ptr), capacity, n});
+    auto& page = pages.emplace_back(Page{std::move(store), static_cast<uint8_t*>(ptr), capacity, n, recurring ? n : 0});
     return {page.store.Get(), page.ptr, 0};
 }
 void Device::waitFor(uint64_t value) {
