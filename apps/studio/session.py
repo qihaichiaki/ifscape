@@ -17,6 +17,7 @@ from . import collision_mesh, hierarchy, inputs, instance_assets, instance_bake,
 from .scenes import SceneLibrary
 from . import asset_desk, asset_import, preview_entities, thumbnails, model_swap, parenting
 from . import actor_binding, actors, fbx_import, fbx_sources, socket_frames
+from . import material_reader, textures
 from .hosts import for_target
 from toolchain.projects.validate import Check
 from toolchain.inspection.replay import validate_replay
@@ -33,6 +34,7 @@ READS = {
     "inspect",
     "describe",
     "materials",
+    "textures",
     "lighting",
     "colliders",
     "colliders.mesh",
@@ -321,6 +323,7 @@ class Session:
         self.fbx_review = None
         self.fbx_registration = None
         self.project, self.doc, self.binary, self.versions = project, document, binary, versions
+        self.textures = textures.Thumbnails()
         if binary and self.adapter.process:
             from .native import NativeHost
 
@@ -636,6 +639,7 @@ class Session:
                                 "可选 offset [X,Z] 试算等高偏移，axis 限制 x 或 z，snap 按 0.25 米吸附。",
                             },
                             "catalog": {**thumbnails.describe(self), "replace": model_swap.describe()},
+                            "materials": material_reader.describe(),
                             "lighting": lighting.describe(),
                             "joints": joints.describe(),
                             "terrain": terrain.describe(),
@@ -799,22 +803,10 @@ class Session:
                     composition.preview(self.doc, candidate, plan)
                 return plan
             if op == "materials":
-                key = a.get("id", self.selection)
-                require(isinstance(key, str), "请选择模型。")
-                mesh = self.doc.current["entities"].get(key, {}).get("mesh")
-                require(mesh is not None, "请选择带模型的场景对象。", "unknown_entity", id=key)
-                names = [mesh[k] for k in ("model", "lodModel") if mesh.get(k)]
-                index = {item["path"]: item.get("materials", []) for item in self.files}
-                root = "/entities/" + key.replace("~", "~0").replace("/", "~1") + "/mesh/materials/"
-                return {
-                    "revision": self.revision,
-                    "id": key,
-                    "scene": self.doc.scene,
-                    "model": mesh["model"],
-                    "path": root,
-                    "surfaces": {path: index.get(path, []) for path in names},
-                    "overrides": mesh.get("materials", {}),
-                }
+                return material_reader.inspect(self, a)
+            if op == "textures":
+                page = textures.TexturePage(self, a)
+                return page if self.args else page.render()
             if op == "inspect":
                 return {
                     "revision": self.revision,

@@ -135,6 +135,8 @@ def model_info(file, *, root=None):
                 )
                 if key in source
             ]
+            if "occlusionTexture" in item:
+                maps.append("occlusion")
             extras = item.get("extras")
             settings = extras.get("ifscape") if isinstance(extras, dict) else None
             result["materials"].append(
