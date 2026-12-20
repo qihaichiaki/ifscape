@@ -473,6 +473,14 @@ return {
     assert(c.contact3D(a,b,b).point[1]==1.75 and c.contact3D(a,a,b)==nil)
     assert(c.trace3D(a,b)==nil and #c.traceAll3D(a,b,{mode="sensors"})==0)
     assert(c.environment({bloom=0.25}).bloom==0.25 and c.ocean()==nil)
+    local region={at={1,2,3},radius=2,resolution=512}
+    local grid={at={0,1,2},spacing={.5,.5,.5},grid={4,4,4}}
+    for i=1,2 do
+        local e=c.environment({caustics=region,diffuseGI=grid})
+        assert(e.caustics.resolution==512 and e.caustics.at[1]==1 and e.diffuseGI.grid[3]==4)
+        local dark=c.environment({caustics=false,diffuseGI=false})
+        assert(dark.caustics==nil and dark.diffuseGI==nil)
+    end
     assert(c.sequence3D("light", {{at=0,environment={exposure=0}}, {at=1,environment={exposure=2}}})==1)
     c.sample3D("light",0.5)
     assert(c.environment().exposure==1)
@@ -560,6 +568,8 @@ return {
                            "c.layer3D('actor',1,{animation='wave',weight=2})",
                            "c.camera3D({eye={0,2,-2}})",
                            "c.environment({blom=2})",
+                           "c.environment({caustics={at={1,2,3},radius=2,resolution=400}})",
+                           "c.environment({caustics={at={0,0,0},radius=0}})",
                            "c.footing3D('actor',{})",
                            "c.footing3D('actor',{{hip='hip',knee='knee',ankle='boot'}},{slop=4})",
                            "c.footing3D('actor',{{hip='hip',knee='knee',ankle='boot',plant=-1}})",
