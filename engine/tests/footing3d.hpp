@@ -80,6 +80,32 @@ void footing3DTests() {
         return p.y < -.015f ? 0.f : -.18f;
     });
     check(fit.constraints.empty(), "missing ground under the rim keeps the whole-sole bound");
+    {
+        auto corner = boot;
+        corner.heel.y = .10f;
+        corner.side.z = .002f;
+        corner.clearance = .012f;
+        corner.plant = .23f;
+        FootingTuning3D descend;
+        descend.velocity = {0, 0, 1};
+        auto crossing = [&](bool hole = false) {
+            fit = {};
+            fit.solve(
+                Mat4(1), std::span(&corner, 1),
+                [&](Vec2 p) -> std::optional<float> {
+                    if (hole && std::abs(p.y - corner.heel.z) < .0001f)
+                        return {};
+                    return p.y < -.069f ? .27f : 0.f;
+                },
+                descend);
+            return target();
+        };
+        check(near(crossing(), corner.joint + Vec3(0, .012f, .002f)),
+              "a releasing heel cannot pull the whole foot back to the previous step by one corner");
+        check(crossing(true).y > .3f, "a heel over a hole keeps the whole-sole bound");
+        corner.plant = 1;
+        check(crossing().y > .3f, "a bearing foot does not slide off a narrow ledge");
+    }
     fit.locks.clear();
 
     Mat4 m(1);

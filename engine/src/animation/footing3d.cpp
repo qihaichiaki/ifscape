@@ -350,6 +350,40 @@ Fit anchoring(const Surface& surface, const FootPose3D& f, const Mat4& model, st
     return fit;
 }
 
+// A releasing heel can brush the upper tread again with just one corner.
+// Nudge it past that edge only if the heel centre is already clear.
+// A held stance, a hole or a genuine two-height support keeps its height.
+bool leaveRim(Fit& fit, const Surface& surface, const FootPose3D& foot, const std::array<Vec3, 6>& sample, float high,
+              float low) {
+    if (high - low < .035f || foot.plant >= .5f || foot.clearance <= 0 || foot.heel.y <= foot.ball.y ||
+        std::abs(sample[0].y - sample[1].y) < .035f)
+        return false;
+    const auto lower = [low](float y) { return std::abs(y - low) < .004f; };
+    if (!lower(sample[0].y) && !lower(sample[1].y))
+        return false;
+    for (size_t i = 2; i < sample.size(); ++i)
+        if (!lower(sample[i].y))
+            return false;
+    const auto& t = surface.tuning;
+    const auto dir = glm::normalize(flat(t.velocity));
+    if (glm::dot(dir, flat(foot.ball - foot.heel)) <= 0)
+        return false;
+    const auto nudge = .002f * dir;
+    const auto shift = flat(fit.shift) + nudge;
+    if (glm::length(shift) > t.maxShift || glm::distance(shift, fit.previous) > t.lockSpeed * dt)
+        return false;
+    const auto mid = surface.sample(flat(foot.heel + fit.shift));
+    if (!mid || !lower(*mid))
+        return false;
+    for (const auto& p : sample) {
+        const auto y = surface.sample(flat(p) + nudge);
+        if (!y || !lower(*y))
+            return false;
+    }
+    fit.shift = level(shift);
+    return true;
+}
+
 Fit placement(Fit fit, const Surface& surface, const FootPose3D& f, const Mat4& model, const Mat4& inverse) {
     const auto& t = surface.tuning;
     std::array<Vec3, 6> samples;
@@ -373,10 +407,20 @@ Fit placement(Fit fit, const Surface& surface, const FootPose3D& f, const Mat4& 
             }
         }
     };
-    probe(f.heel,.65f);
-    fit.heelPenetration = penetration;
-    probe(f.ball,1);
-    probe(f.tip,.46f);
+    const auto measure = [&] {
+        probe(f.heel, .65f);
+        fit.heelPenetration = penetration;
+        probe(f.ball, 1);
+        probe(f.tip, .46f);
+    };
+    measure();
+    if (predict && count == samples.size() && leaveRim(fit, surface, f, samples, highest, lowest)) {
+        fit.hit = false;
+        count = 0;
+        penetration = highest = -INFINITY;
+        lowest = INFINITY;
+        measure();
+    }
     if (!fit.hit) return fit;
     std::optional<float> rim;
     if (highest-lowest>.015f) {
