@@ -191,6 +191,18 @@ def run(work, reports, jobs):
     scene = read_object(project / "scenes/main.json")
     scene["entities"] = [e for e in scene["entities"] if e["id"] in ("actor", "floor")]
     write_json(project / "scenes/main.json", scene)
+    # A heel previously skated over 10 cm in the two ticks before
+    # touchdown. Count near-ground travel independently of graph markers.
+    sprint = project / "tests/sprint.json"
+    steps = [{"op": "key", "key": key, "down": True} for key in ("W", "SHIFT")]
+    write_json(sprint, {"steps": [*steps, {"op": "advance", "frames": 145}]})
+    _, full = inspect(project, sprint, "sprint", "--pose", "actor", "--trace-start", "25")
+    data = full["pose"]
+    require(data["markerNear"] == data["markerCount"] == 6, data)
+    for foot in data["contacts"].values():
+        slide = foot["slide"]
+        require(slide["count"] >= 12 and slide["peak"]["metres"] < 0.05 and slide["total"] < 0.30, slide)
+
     (project / "assets/scripts/main.lua").write_text(RIDE, encoding="utf-8")
     pose = {
         "entity": "actor",
