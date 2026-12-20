@@ -32,6 +32,7 @@ python ifscape.py inspect $p --scene scenes/arena/main.json --select /partition 
     "loadDistance": 24,
     "keepDistance": 32,
     "prepareDistance": 48,
+    "prefetchMiB": 64,
     "cells": [
       {"id":"west","scene":"scenes/bridge.json","origin":[-40,0,0],"center":[0,2,0],"size":[40,12,20]},
       {"id":"east","scene":"scenes/bridge.json","origin":[40,0,0],"center":[0,2,0],"size":[40,12,20]}
@@ -66,14 +67,24 @@ C++ 对应 `c.stream3D({{0,0,5}, {110,0,5}}, {"west"})`、`c.cells3D()`。每次
 | `/partition` | `active`、`entered`、`left`、`sources`、`pinned` 和活动实例到来源文件的映射 |
 | `/entities/west~1deck/cell` | 分区 ID、源场景及局部 ID。JSON Pointer 用 `~1` 表示名称里的斜杠 |
 | `/resources/partition` | 实际检查的盒数、场景文档、已准备数量、读取次数、等候毫秒、回收次数和释放的源文件字节 |
+| `/resources/prefetch` | Windows 后台读入、解码、命中、未命中、失效和超预算次数，当前、待释放和峰值字节数 |
+| `/resources/gpu/stream` | 原生纹理按帧上传次数、传送字节、完成命中、临时补齐、撤销和估算峰值 |
 | `/resources/gpu` | 贴图数和估算字节，`stage` 内有模型、探针和三角形统计 |
 
 用 [study](study.md) 的 `--entity west/deck` 追溯实例、场景和外部预制件。源码与构建的摘要不符时省略相应声明。用 [asset audit](asset-audit.md) 的 `--scene` 比较常驻与分区独占的原文件体积。它统计整个关卡可能用到的内容，实际运行时通常只会加载其中一部分。
 
+## 设置原生预取
+
+`prefetchMiB` 可填 0–512 的整数，默认 64。预算分别作用于待用的源文件和解码图像合计、显卡上尚未启用的纹理。设为 64 时二者各可占约 64 MiB。已入场的资源、场景文档、解码器临时空间和驱动的额外分配另计。设为 0 关闭媒体预取，保留场景文档预读。Studio 的分区面板可以修改这项设置。
+
+Windows 先准备视点附近场景直接声明的贴图、模型源文件和光照图文件。PNG、JPEG 有余量时在后台解码，普通材质若有可用的 [BC7](build.md) 则直接准备压缩图。连续绘制时每帧向显卡提交最多 1 MiB 的预取行数据，原图最后还需生成缩小层级。一次只推进一张图。按实际移动速度留出提前量，例如每秒 60 帧时，四张 2048×2048 的原图仅传输就要 64 帧。用[帧分析](frame-profile.md)查看 `streamUpload` 和过界帧的 `gather`，同时检查内存峰值和 `hits`。
+
+离开准备范围会撤销未用的作业。尚未完成就到达时，播放器在使用点同步补齐所需内容，保持同一画面质量。计数 `partial` 表示用到了分批上传的部分成果。瞬移、超预算、模型解析、内部贴图、外部缓冲、复杂碰撞和首次着色器使用仍可能产生峰值。纯模拟和单帧取景不会专门补画预取帧。
+
 ## 实现与边界
 
-分区索引按最长轴递归划分。候选项以最近观察点为准，活动集合按稳定 ID 顺序提交。Windows 工作线程在准备范围内读取、解析场景和外部预制件，同一来源复用配方。Web 进入时同步处理，打包的 Web 资源仍由虚拟文件系统持有。模拟不按后台作业完成顺序改变结果，准备不及时会在进入时等待。瞬移、复杂网格碰撞、贴图解码、第一次 GPU 上传仍可能产生峰值。
+分区索引按最长轴递归划分。候选项以最近观察点为准，活动集合按稳定 ID 顺序提交。Windows 工作线程在准备范围内读取、解析场景和外部预制件，同一来源复用配方。Web 进入时同步处理，打包的 Web 资源仍由虚拟文件系统持有。模拟不按后台作业完成顺序改变结果，准备不及时会在进入时等待。
 
 待加入的场景在独立批次内构造，先检查引用、命名空间、网格碰撞和声区预算，再移除旧区域。该保证覆盖实体交接，后续的纹理、着色器和音频错误仍需独立验证。离开后按当前实体、粒子、显式预加载等引用回收不用的模型、纹理、探针、网格碰撞和常见源文件。手工注册的几何体、音频缓存与 GPU 渲染目标另有生命周期。原生后台加载设计参考 [Unreal Engine 的距离分区](https://dev.epicgames.com/documentation/en-us/unreal-engine/world-partition-in-unreal-engine) 和 [Godot 的资源后台读取](https://docs.godotengine.org/en/stable/tutorials/io/background_loading.html)。
 
-回归入口为 `python -m tests cli.partition core partition residency`。前两项检查静态诊断和失败回滚，后两项实跑多观察点、往返、共享资源、BC7 与源图。
+回归入口为 `python -m tests cli.partition core partition residency animation_residency prefetch`。覆盖静态诊断、失败回滚、多观察点、动画数据共享、资源回收、原图和 BC7 的限额、折返与提前到达。

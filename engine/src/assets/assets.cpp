@@ -1,4 +1,5 @@
 #include "assets.hpp"
+#include "prefetch.hpp"
 #ifdef IFSCAPE_DEV
 #include "core/hash.hpp"
 #endif
@@ -94,10 +95,14 @@ fs::path Paths::resolve(std::string_view relative,[[maybe_unused]] bool exact) c
 Assets::Assets(Paths paths) : paths_(std::move(paths)) {}
 Assets::~Assets() { clear(); }
 void Assets::clear() {
+#ifndef __EMSCRIPTEN__
+    prefetch_.reset();
+#endif
     totalBytes -= resident_;
     totalFiles -= cache_.size();
     cache_.clear();
     dependencies_.clear();
+    motions_.clear();
     pool_.clear();
     resident_ = size_ = hits_ = 0;
 }
@@ -113,7 +118,49 @@ bool Assets::Order::operator()(const Bytes& a, const Bytes& b) const {
         return a.size() < b.size();
     return !a.empty() && std::memcmp(a.data(), b.data(), a.size()) < 0;
 }
-Assets::Source Assets::source(const std::string& name, size_t byteLimit) {
+void Assets::prepareMedia(const std::vector<std::string>& files, size_t bytes) {
+#ifndef __EMSCRIPTEN__
+    if (!bytes) {
+        prefetch_.reset();
+        return;
+    }
+    if (!prefetch_)
+        prefetch_ = std::make_unique<MediaPrefetch>(paths_);
+    prefetch_->plan(files, bytes);
+#else
+    (void)files;
+    (void)bytes;
+#endif
+}
+#ifndef __EMSCRIPTEN__
+WarmMedia Assets::warmMedia(const std::string& name) const {
+    if (!prefetch_ || tracking_ || cached(name))
+        return {};
+    return prefetch_->peek(name);
+}
+void Assets::finishUpload(const std::string& name, uint64_t ticket, bool transient) {
+    prefetch_->finishUpload(name, ticket, transient);
+}
+#endif
+Bytes Assets::read(const std::string& name, size_t byteLimit, ImagePixels* pixels) {
+#ifndef __EMSCRIPTEN__
+    if (prefetch_ && !tracking_) {
+        auto result = prefetch_->take(name, pixels);
+        if (!result.empty()) {
+            if (result.size() > byteLimit)
+                throw std::runtime_error("invalid asset size: " + name);
+            return result;
+        }
+    }
+#else
+    (void)pixels;
+#endif
+    return readBytes(paths_.resolve(name, assetExtension(name) == ".lua"), byteLimit);
+}
+Bytes Assets::transient(const std::string& name, size_t byteLimit) {
+    return read(name, byteLimit, nullptr);
+}
+Assets::Source Assets::source(const std::string& name, size_t byteLimit, ImagePixels* pixels) {
     if (tracking_) tracking_->insert(name);
     const auto found = cache_.find(name);
     if (found != cache_.end()) {
@@ -123,7 +170,7 @@ Assets::Source Assets::source(const std::string& name, size_t byteLimit) {
         ++hits_;
         return {data, record.identity};
     }
-    auto data = readBytes(paths_.resolve(name, assetExtension(name) == ".lua"), byteLimit);
+    auto data = read(name, byteLimit, pixels);
     auto [entry, created] = pool_.try_emplace(std::move(data), Content{++serial_, 0});
     try {
         cache_.emplace(name, entry);
@@ -196,8 +243,22 @@ Json Assets::stats(const Assets* data) const {
             files[name]=bytes.size();
         }
     }
-    return {{"count", files.size()},     {"bytes", size},  {"hits", hits},
-            {"residentBytes", resident}, {"blobs", blobs}, {"files", std::move(files)}};
+    Json result = {{"count", files.size()},     {"bytes", size},  {"hits", hits},
+                   {"residentBytes", resident}, {"blobs", blobs}, {"files", std::move(files)}};
+#ifndef __EMSCRIPTEN__
+    if (prefetch_)
+        result["prefetch"] = prefetch_->stats();
+#endif
+    if (!motions_.empty()) {
+        size_t live = 0, owners = 0;
+        for (const auto& [name, item] : motions_) {
+            const auto count = item.library.use_count();
+            live += count != 0;
+            owners += size_t(count);
+        }
+        result["animationLibraries"] = {{"indexed", motions_.size()}, {"live", live}, {"owners", owners}};
+    }
+    return result;
 }
 bool Assets::unchanged(Json& report) const {
     // Use the actual bytes, including shader sources, font metrics and files
@@ -244,6 +305,23 @@ void Assets::dependencies(const std::string& name, Names files) {
     if (!files.empty())
         dependencies_.insert_or_assign(name, std::move(files));
 }
+Assets::Motion Assets::animations(const std::string& file, const Names& buffers,
+                                  const std::function<Motion()>& decode) {
+    // openDocument has already loaded and tracked every external buffer.
+    // Identical glTF JSON at two paths can resolve different relative URIs.
+    std::vector<uint64_t> sources;
+    sources.reserve(1 + buffers.size());
+    sources.push_back(cache_.at(file)->second.identity);
+    for (const auto& key : buffers)
+        sources.push_back(cache_.at(key)->second.identity);
+    const auto found = motions_.find(file);
+    if (found != motions_.end() && found->second.sources == sources)
+        if (auto existing = found->second.library.lock())
+            return existing;
+    auto library = decode();
+    motions_.insert_or_assign(file, MotionEntry{std::move(sources), library});
+    return library;
+}
 void Assets::expand(Names& files) const {
     for (const auto& [key, refs] : dependencies_)
         if (files.contains(key))
@@ -257,12 +335,12 @@ void Assets::trimMedia(const Names& files) {
             return false;
         const auto ext = assetExtension(row.first);
         if (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".glb" && ext != ".gltf" && ext != ".bin" &&
-            ext != ".ibl")
+            ext != ".ibl" && ext != ".look")
             return false;
         release(row.second);
         return true;
     });
-    std::erase_if(dependencies_, [&](const auto& row) { return !cache_.contains(row.first); });
+    trimIndexes();
 }
 void Assets::retain(const std::set<std::string>& names) {
     std::erase_if(cache_,[&](const auto& item) {
@@ -270,7 +348,12 @@ void Assets::retain(const std::set<std::string>& names) {
         release(item.second);
         return true;
     });
+    trimIndexes();
+}
+void Assets::trimIndexes() {
     std::erase_if(dependencies_, [&](const auto& row) { return !cache_.contains(row.first); });
+    std::erase_if(motions_,
+                  [&](const auto& row) { return !cache_.contains(row.first) || row.second.library.expired(); });
 }
 
 void Saves::configure(fs::path root,std::string project) {

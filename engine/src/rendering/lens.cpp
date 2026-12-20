@@ -39,7 +39,7 @@ Vec2 Lens::begin(Program& grade,const Camera3D& camera) const {
     return params;
 }
 
-int Lens::resolve(const Target& output,Vec4 grading) {
+int Lens::resolve(const Target& output, Vec4 grading, Grading& color, const Environment& env) {
     auto& b=*buffers_;
     auto draw=[]{glDrawArrays(GL_TRIANGLES,0,3);};
     b.nearIn.bind();
@@ -70,6 +70,7 @@ int Lens::resolve(const Target& output,Vec4 grading) {
     resolve_.set("source",0); resolve_.set("foreground",1); resolve_.set("background",2);
     resolve_.set("radius",radius_);
     resolve_.set("grading",grading);
+    color.apply(resolve_, env);
     draw();
     return 4;
 }

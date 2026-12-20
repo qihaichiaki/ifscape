@@ -63,7 +63,7 @@ inline void apply(const Rig& rig, std::vector<Joint>& base, const AnimationLayer
     const float w=layer.weight;
     // A clip need not key all channels in its mask. Untouched channels
     // retain the pose below this layer, even with a partial reference clip.
-    rig.clips.at(layer.animation).eachChannel([&](size_t i, Track::Channel channel) {
+    rig.clips().at(layer.animation).eachChannel([&](size_t i, Track::Channel channel) {
         if (mask.branches.at(i) != Mask::Inside)
             return;
         auto& n=base[i];

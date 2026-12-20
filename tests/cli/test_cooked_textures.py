@@ -17,7 +17,7 @@ from toolchain.assets import cooked
 from toolchain.build import identity, lua_players, textures
 from toolchain.build.content import sha256
 from toolchain.build.package import package
-from toolchain.projects.project import Problem, read_object, write_json
+from toolchain.projects.project import Problem, Project, read_object, write_json
 from toolchain.projects.validate import Check
 from toolchain.workspace import locations, workspace
 
@@ -111,7 +111,7 @@ class CookedTextures(LuaPlayerFixture):
             cooked.plan(self.game, resources)
 
     def test_current_build_uses_one_scan_but_rechecks_every_staged_byte(self):
-        with patch.object(cooked, "plan", wraps=cooked.plan) as scan:
+        with patch.object(cooked, "_scan", wraps=cooked._scan) as scan:
             binary = self.compile()
             self.assertEqual(scan.call_count, 1)
             self.compile(no_build=True)
@@ -128,6 +128,43 @@ class CookedTextures(LuaPlayerFixture):
             self.compile()
         self.assertEqual(stale.exception.code, "stale_build")
         self.assertTrue((binary.parent / ".ifscape-incomplete").is_file())
+
+    def test_staging_measures_each_alias_once_before_the_independent_copy_check(self):
+        duplicate = self.image.with_name("alias.png")
+        duplicate.write_bytes(self.image.read_bytes())
+        with patch.object(cooked, "sha256", wraps=sha256) as scanned:
+            self.compile()
+        self.assertEqual(sum(call.args[0] == self.image for call in scanned.call_args_list), 1)
+        self.assertEqual(sum(call.args[0] == duplicate for call in scanned.call_args_list), 1)
+
+    def test_package_existing_checks_inputs_once_and_refuses_changed_payload(self):
+        from apps.cli import app, commands
+
+        binary = self.compile(profile="release")
+        args = app.parser("package").parse_args(
+            ["package", str(self.game.path), "-p", "windows", "--no-build", "--zip-only", "--dest", str(self.output)]
+        )
+        with (
+            patch.object(Project, "load", return_value=self.game),
+            patch.object(cooked, "_scan", wraps=cooked._scan) as scans,
+            patch.object(identity, "identify", wraps=identity.identify) as inputs,
+        ):
+            first = commands.dispatch(args, None)
+            self.assertEqual(scans.call_count, 1)
+            self.assertEqual(inputs.call_count, 1)
+            dds = self.dds(binary)
+            before = dds.stat()
+            body = dds.read_bytes()
+            dds.write_bytes(body[:-1] + bytes([body[-1] ^ 1]))
+            os.utime(dds, ns=(before.st_atime_ns, before.st_mtime_ns))
+            with self.assertRaises(Problem) as changed:
+                commands.dispatch(args, None)
+            self.assertEqual(changed.exception.code, "stale_build")
+            dds.unlink()
+            with self.assertRaises(Problem) as missing:
+                commands.dispatch(args, None)
+            self.assertEqual(missing.exception.code, "stale_build")
+            self.assertEqual(sha256(self.output / "flight-windows.zip"), first["sha256"])
 
     def test_shared_data_uri_and_external_image_across_profiles_and_packages(self):
         test = self.compile()
@@ -294,14 +331,14 @@ class CookedTextures(LuaPlayerFixture):
         self.assertFalse((binary / "data" / textures.INDEX).exists())
 
     def test_source_edits_during_planning_and_encoding_failure_block_launch(self):
-        plan = cooked.plan
+        plan = cooked.plan_files
 
         def change(project, resources):
             result = plan(project, resources)
             self.texture("yellow")
             return result
 
-        with patch.object(cooked, "plan", side_effect=change):
+        with patch.object(cooked, "plan_files", side_effect=change):
             with self.assertRaises(Problem) as stale:
                 self.compile()
             self.assertEqual(stale.exception.code, "source_changed")
@@ -326,7 +363,7 @@ class CookedTextures(LuaPlayerFixture):
             {"assets/湿 岩.png": "../escape"},
             {"assets/道具.gltf#-1": self.digest},
         ):
-            with patch.object(cooked, "plan", return_value=invalid):
+            with patch.object(cooked, "_scan", return_value=invalid):
                 with self.assertRaises(Problem) as failure:
                     self.compile()
                 self.assertEqual(failure.exception.code, "texture_cook_failed")

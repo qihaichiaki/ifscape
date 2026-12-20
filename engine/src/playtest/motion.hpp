@@ -75,7 +75,7 @@ inline Json xyz(const Vec3& point) {
 
 inline void describe(Json& result, const animation::Rig& rig) {
     auto& clips = result["clips"] = Json::array();
-    for (const auto& [name, clip] : rig.clips)
+    for (const auto& [name, clip] : rig.clips())
         clips.push_back({{"name", name}, {"duration", clip.duration}, {"tracks", clip.trackCount()}});
     auto& nodes = result["nodes"] = Json::array();
     for (const auto& node : rig.nodes)
@@ -128,7 +128,7 @@ inline Json sampleMotion(const Json& args, Assets& assets, animation::Sockets& c
     if (args.contains("settings"))
         motion::configure(mesh, args.at("settings"));
     for (const auto* clip : {&mesh.animation, &mesh.blendAnimation})
-        if (!clip->empty() && !rig.clips.contains(*clip))
+        if (!clip->empty() && !rig.clips().contains(*clip))
             throw std::invalid_argument(mesh.model + ": unknown animation " + *clip);
     const int tick = args.contains("tick") ? motion::tick(args.at("tick")) : 0;
     const auto root = world.matrix(id);

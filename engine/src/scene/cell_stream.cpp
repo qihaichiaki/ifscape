@@ -1,4 +1,5 @@
 #include "cell_stream.hpp"
+#include "rendering/graphics.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -104,6 +105,7 @@ bool CellStream::update(Context& ctx) {
     return change(ctx, manual_, pins_);
 }
 void CellStream::trimmed(uint64_t files, uint64_t bytes) {
+    planned_ = 0;
     pendingTrim_ = false;
     ++trims_;
     discardedFiles_ += files;
@@ -165,6 +167,17 @@ bool CellStream::change(Context& ctx, std::vector<Vec3> points, Set pins) {
     pins_ = std::move(pins);
     sources_ = std::move(points);
     return changed;
+}
+void CellStream::prefetch(Graphics& renderer) {
+#ifndef __EMSCRIPTEN__
+    if (index_.prefetchBytes == 0)
+        return;
+    std::vector<MediaHint> pending;
+    if (library_.hints(planned_, requested_, pending))
+        renderer.prefetch(pending, index_.prefetchBytes);
+#else
+    (void)renderer;
+#endif
 }
 Json CellStream::state() const {
     auto ids = [&](const Set& keys) {

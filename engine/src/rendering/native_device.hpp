@@ -8,10 +8,12 @@ namespace ifscape::render {
 struct NativeDevice {
     using Dispatch = void(GLAD_API_PTR*)(GLuint, GLuint, GLuint);
     using Barrier = void(GLAD_API_PTR*)(GLbitfield);
+    using Storage2D = void(GLAD_API_PTR*)(GLenum, GLsizei, GLenum, GLsizei, GLsizei);
     using CopyImage = void(GLAD_API_PTR*)(GLuint, GLenum, GLint, GLint, GLint, GLint, GLuint, GLenum, GLint, GLint,
                                           GLint, GLint, GLsizei, GLsizei, GLsizei);
     Dispatch dispatch{};
     Barrier barrier{};
+    Storage2D storage2D{};
     CopyImage copyImage{};
     static constexpr GLenum computeShader = 0x91B9;
     static constexpr GLenum storage = 0x90D2;

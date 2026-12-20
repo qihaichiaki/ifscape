@@ -6,7 +6,7 @@
 
 | 仓库 | 分支和进展 |
 | --- | --- |
-| `D:\dev\ifscape` | `codex/formation-3d`，起始 `466c51e`。集成点 `6735926` 含原生工作台、原生分区照明、预编译播放器与动作模板。预制件命令和来源定位 `77e1cc5`，原生回看 HUD 修复 `259d138` |
+| `D:\dev\ifscape` | `codex/formation-3d`，起始 `466c51e`。集成点 `9175d74` 包含原生工作台与独立宿主、分区加载与编辑、资源回收、原生画质选项、角色动作与预编译播放器 |
 | `D:\dev\ifscape_games\Projects\aerolith` | `codex/first-flight` · `2cde1d2`，飞行、观潮与拍照 |
 | `D:\dev\ifscape_games\Projects\chime` | `codex/clocktower` · `8bc0863`，标题、观演、辅助难度、续玩与三幕战斗 |
 
@@ -26,9 +26,10 @@ python ifscape.py studio open templates/locomotion
 python -B -m tests --list
 ```
 
-- 当前集成通过原生核心、GL 4.3 与 GL 3.3 灯光边界、CLI、会话、预制件 Windows/Web 运行及卸载。角色示例用 Quaternius CC0。手动启动时保护模板，改动前用 `new` 创建独立副本。当前已有 Windows 真机验证，实体手柄、其他显卡、移动平台未验证。
+- Windows 优先选择 GL 4.3，保留 GL 3.3 和可选 WebGL 2。阴影复用默认开，时间抗锯齿、地平线遮蔽、BC7 纹理按需开。详见[布光](lighting.md)、[构建](build.md)和[帧分析](frame-profile.md)。当前已有 RTX 5080 实测，实体手柄、其他显卡和移动平台未验证。
+- [分区场景](partition.md)已在 Windows 和 Web 验证 4,096 格的实例、物理、往返、源定位和 Studio 单项编辑。独立素材回收核对过压缩图、原图、内嵌与外部文件。第三人称模板另制副本切成 18 区跑完三条回放，24 个采样时刻脚部轨迹相同，边缘仍有少量像素差异。角色示例使用 Quaternius CC0，另以 KayKit 实测[重定向与接触校准](retarget.md)。请用 `new` 新建独立副本练习。
 - 入场及三幕已经在两端演完。《第十三声》10 组和《浮光纪》5 组用例在本阶段早期通过，两作应在交付前以最新版本重跑。双端精简工作包已在中间版本解压验证创建、Hub、Studio、回放和出包，交付版还需重建。
-- 正在推进原生画质与性能、可复用动画状态、Studio 的外部预制件和生产工作包。查看各分支最新提交，避免重复工作。研发临时根为 `D:\dev\agent\codex\temp\Ifscape\production-20261220-0327`，其中临时 Git 工作树在使用时不可删除，必要的本轮工作记录见 `HANDOFF.md`。新一轮另建隔离目录并显式设置 TEMP、TMP、IFSCAPE_HOME 和 IFSCAPE_TEST_ROOT。
+- 正在推进原生媒体预取、动画库共享、Studio 批量布置和独立工作包的实机全流程。查看各分支最新提交，避免重复工作。研发临时根为 `D:\dev\agent\codex\temp\Ifscape\production-20261220-0327`，其中临时 Git 工作树在使用时不可删除，必要的本轮工作记录见 `HANDOFF.md`。新一轮另建隔离目录并显式设置 TEMP、TMP、IFSCAPE_HOME 和 IFSCAPE_TEST_ROOT。
 - 最终工作包和两作另置 `dist\v0.5.0`。验明来源、许可、离线新建、玩法、回放、独立包、原生窗口及声音后再交付。交付完成后才通过 Codex 向龙娘会话 `01a26916-8365-7570-9dd1-061c6b8554e8` 发送一次通知，授权其独立验收。尚未发送。
 
 按工作需要查阅 [构建与交付](build.md)、[预制件](prefabs.md)、[帧分析](frame-profile.md)、[研读](study.md)、[工作台](studio-3d.md) 和 [工作包](../apps/hub/WORKSHOP.md)。其他入口见根 README。

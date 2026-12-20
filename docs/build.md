@@ -20,6 +20,7 @@ python ifscape.py package $p --platform web --dest ..\deliveries
 - 游戏清单、场景和资源使用完整内容摘要。即使只改了一个字节，随后又还原了文件时间，下一次常规构建也会发现。源码目录、存档、反馈和引擎缓存不要混进 `assets/` 或 `scenes/`。
 - `build --json` 返回本次的 `work`。先看 `stageMs`、`resources.copied`、`removed`、`dataPacked`，再看 `engine` 与 `targets` 的编译、链接次数。只换一张图通常无需重新链接播放器。
 - `--no-build` 用于重放已经构建的相同版本。它会核对源输入和播放器产物。更新了源码、资源或引擎后，去掉该选项重建。构建被中断时也应重建。
+- 自带 Lua 播放器的工作包可直接运行 `study`，回放报告从工程脚本定位来源。`build --tests` 会编译引擎的 C++ 单元测试，仍需本机编译器。
 
 ## Windows 的 BC7 纹理
 
@@ -61,6 +62,8 @@ GL43 的可重复采样 3D 材质可使用压缩纹理。GL33、2D 与字体继�
 ## 交付方式和耗时
 
 默认同时生成展开的游戏目录、ZIP 和同名 `.manifest.json` 清单。只需交付压缩包时，加 `--zip-only`。引擎从已核对的构建文件直接写入 ZIP，同时核对各文件的 SHA-256，最后重读压缩包检查 CRC。校验失败时不会替换上一次有效的交付。两种方式的 ZIP 和清单内容一致。
+
+导出预编译 Lua 工程时，Windows 会用工作包里的同模式播放器和工程图标、标题独立生成一份临时程序进行核对，Web 直接核对 JS 和 Wasm。若旧构建缺少播放器记录，去掉 `--no-build` 重建。若程序仍与工作包不符，请选择新的 `--build-dir`，再运行 `hub verify` 检查安装文件。
 
 ```powershell
 python ifscape.py package $p -p windows --dest ..\ship --zip-only --json

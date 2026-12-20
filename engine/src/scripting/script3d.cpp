@@ -186,8 +186,8 @@ Json character(const Context& c,const Json& state,const Json& input,const Json& 
 Json footing(const Context& c,const std::string& id,const Json& feet,const Json& options) {
     if (!feet.is_array() || feet.empty() || feet.size()>16)
         throw std::invalid_argument("expected 1..16 foot definitions");
-    fields(options,{"drop","floorOffset","above","below","slope","maxShift","maxLift","maxDrop",
-                    "dropSpeed","softness","mask"});
+    fields(options, {"drop", "floorOffset", "above", "below", "slope", "maxShift", "maxLift", "maxDrop", "dropSpeed",
+                     "softness", "mask", "locks", "lockSpeed"});
     FootingTuning3D t;
     t.floorOffset=number(options,"floorOffset",t.floorOffset);
     t.above=number(options,"above",t.above);
@@ -198,11 +198,17 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
     t.maxDrop=number(options,"maxDrop",t.maxDrop);
     t.dropSpeed=number(options,"dropSpeed",t.dropSpeed);
     t.softness=number(options,"softness",t.softness);
+    t.lockSpeed = number(options, "lockSpeed", t.lockSpeed);
     t.mask=mask(options);
+    const auto xz = [](const Json& a) -> Vec2 {
+        if (!a.is_array() || a.size() != 2)
+            throw std::invalid_argument("expected footing {x,z}");
+        return {number(a[0]), number(a[1])};
+    };
     std::array<Foot3D,16> legs;
     size_t n=0;
     for (const auto& data:feet) {
-        fields(data,{"hip","knee","ankle","toe","heel","ball","tip","halfWidth","stride"});
+        fields(data, {"hip", "knee", "ankle", "toe", "heel", "ball", "tip", "halfWidth", "stride", "plant"});
         auto& foot=legs[n++];
         foot.hip=data.at("hip").get<std::string>();
         foot.knee=data.at("knee").get<std::string>();
@@ -212,22 +218,32 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
         if (data.contains("ball")) foot.ball=point(data.at("ball"));
         if (data.contains("tip")) foot.tip=point(data.at("tip"));
         foot.halfWidth=number(data,"halfWidth",foot.halfWidth);
+        foot.plant = number(data, "plant", 0);
         if (data.contains("stride")) {
             const auto& s=data.at("stride");
             fields(s,{"from","to","swing"});
-            const auto xz=[](const Json& a)->Vec2 {
-                if (!a.is_array() || a.size()!=2) throw std::invalid_argument("expected stride {x,z}");
-                return {number(a[0]),number(a[1])};
-            };
             foot.stride=FootStride3D{xz(s.at("from")),xz(s.at("to")),number(s,"swing",0)};
         }
     }
     Footing3D fit;
     fit.drop=number(options,"drop",0);
+    if (options.contains("locks")) {
+        const auto& locks = options.at("locks");
+        if (!locks.is_object() || locks.size() > 16)
+            throw std::invalid_argument("expected up to 16 foot locks keyed by ankle");
+        for (const auto& [ankle, lock] : locks.items()) {
+            fields(lock, {"position", "shift"});
+            fit.locks.push_back({ankle, xz(lock.at("position")), xz(lock.at("shift"))});
+        }
+    }
     fit.step(c,id,std::span(legs).first(n),t);
     auto constraints=Json::array();
     for (const auto& control:fit.constraints) constraints.push_back(scene::snapshot(control));
-    return {{"drop",fit.drop},{"constraints",std::move(constraints)}};
+    Json result = {{"drop", fit.drop}, {"constraints", std::move(constraints)}};
+    for (const auto& lock : fit.locks)
+        result["locks"][lock.ankle] = {{"position", {lock.position.x, lock.position.y}},
+                                       {"shift", {lock.shift.x, lock.shift.y}}};
+    return result;
 }
 Json frame(const Frame3D& f,float bank) {
     const auto axes=f.matrix(bank);

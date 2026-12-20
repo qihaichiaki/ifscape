@@ -104,4 +104,64 @@ void footing3DTests() {
         const std::array both{boot,boot};
         fit.solve(Mat4(1),both,flat);
     }),"two contacts may not fight over an ankle");
+
+    f = boot;
+    f.plant = 1;
+    solve(f, flat);
+    check(fit.locks.size() == 1 && fit.locks[0].position == Vec2{0, boot.ball.z} && fit.constraints.empty(),
+          "first stance captures the ball without moving the foot");
+    f.ball.x = .014f;
+    solve(f, flat);
+    check(near(target(), f.joint - Vec3(.014f, 0, 0)), "preserve the planted ball through a toe roll");
+    f.plant = .5f;
+    solve(f, flat);
+    check(near(target(), f.joint - Vec3(.007f, 0, 0)), "partial lock blends back into the authored foot");
+    f.plant = 1;
+    f.ball.x += .15f;
+    solve(f, flat);
+    check(near(target(), f.joint - Vec3(.027f, 0, 0)), "cap a sudden correction to lockSpeed times the fixed step");
+    f.plant = 0;
+    f.ball.x += .25f;
+    solve(f, flat);
+    check(near(target(), f.joint - Vec3(.007f, 0, 0)), "a fast swing releases the correction at a bounded speed");
+    solve(f, flat);
+    check(fit.locks.empty() && fit.constraints.empty(), "released lock carries no state into the next step");
+
+    f = boot;
+    f.plant = 1;
+    Footing3D pair;
+    auto other = f;
+    other.ankle = "other";
+    other.ball.x = .1f;
+    std::array legs{f, other};
+    pair.solve(Mat4(1), legs, flat);
+    std::swap(legs[0], legs[1]);
+    legs[0].ball.x += .015f;
+    legs[1].ball.x -= .015f;
+    band = {};
+    band.maxShift = .01f;
+    pair.solve(Mat4(1), legs, flat, band);
+    check(pair.locks.size() == 2 && pair.locks[0].ankle == "other" && pair.locks[0].shift.x == -.01f &&
+              pair.locks[1].shift.x == .01f,
+          "match reordered foot locks by ankle and clamp reach");
+    solve(f, flat);
+    fit.locks[0].position.x += .02f;
+    f.ball.x += .02f;
+    solve(f, flat);
+    check(fit.constraints.empty(), "carrying the previous anchor follows a moving surface");
+    f.ball.x += 2;
+    solve(f, flat);
+    check(fit.constraints.empty() && fit.locks[0].position.x == f.ball.x, "a teleport discards stale horizontal reach");
+    solve(f, above);
+    check(fit.locks.empty(), "a support outside the search range cannot retain a lock");
+    band.lockSpeed = 0;
+    fit.solve(Mat4(1), std::span(&f, 1), flat, band);
+    check(fit.locks.empty(), "zero lock speed disables tracking");
+    f.plant = 1.01f;
+    check(rejected([&] { solve(f, flat); }), "reject invalid plant influence");
+    f = boot;
+    fit.locks = {{"ankle", {INFINITY, 0}}};
+    check(rejected([&] { solve(f, flat); }), "reject non-finite anchor coordinates");
+    fit.locks = {{"ankle"}, {"ankle"}};
+    check(rejected([&] { solve(f, flat); }), "reject duplicate lock identities");
 }

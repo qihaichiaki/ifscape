@@ -1,13 +1,12 @@
 #include "native_device.hpp"
+#include "texture_stream.hpp"
 #include <algorithm>
 #include <stdexcept>
 
 namespace ifscape::render {
 #if !defined(IFSCAPE_DEV) && !defined(__EMSCRIPTEN__)
 namespace {
-constexpr GLenum rgbaBptcUnorm = 0x8e8c;
 constexpr std::string_view folder = "engine/cooked/textures/";
-constexpr size_t header = 148;
 void require(bool ok, const char* message) {
     if (!ok)
         throw std::runtime_error(message);
@@ -15,10 +14,8 @@ void require(bool ok, const char* message) {
 bool digest(const std::string& name) {
     return name.size() == 64 && name.find_first_not_of("0123456789abcdef") == std::string::npos;
 }
-struct Level {
-    int width, height;
-    size_t offset, size;
-};
+} // namespace
+namespace bc7 {
 std::vector<Level> layout(const Bytes& data) {
     require(data.size() >= header, "short DDS header");
     auto u32 = [&](size_t p) {
@@ -53,18 +50,15 @@ void upload(Texture& texture, const Bytes& encoded, const std::vector<Level>& le
     texture.bind();
     for (size_t i = 0; i < levels.size(); ++i) {
         const auto& m = levels[i];
-        glCompressedTexImage2D(GL_TEXTURE_2D, GLint(i), rgbaBptcUnorm, m.width, m.height, 0, GLsizei(m.size),
+        glCompressedTexImage2D(GL_TEXTURE_2D, GLint(i), format, m.width, m.height, 0, GLsizei(m.size),
                                encoded.data() + m.offset);
     }
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    texture.filters(true, true);
     checkGL("BC7 texture upload");
 }
-} // namespace
+} // namespace bc7
 
-const Texture* Textures::cooked(const std::string& name) {
+const std::string* Textures::encoded(const std::string& name) {
     if (!device().compute || !name.starts_with("assets/"))
         return nullptr;
     if (!cooked_) {
@@ -99,6 +93,24 @@ const Texture* Textures::cooked(const std::string& name) {
     const auto& id = found->second;
     if (store.fallback.contains(id) || store.failed.contains(id))
         return nullptr;
+    return &id;
+}
+std::string Textures::warmPath(const MediaHint& hint) {
+    if (hint.repeat) {
+        if (const auto* key = encoded(hint.path)) {
+            if (cooked_->uploads.contains(*key))
+                return {};
+            return std::string(folder) + *key + ".dds";
+        }
+    }
+    return hint.path;
+}
+const Texture* Textures::cooked(const std::string& name) {
+    const auto* encodedId = encoded(name);
+    if (!encodedId)
+        return nullptr;
+    const auto& id = *encodedId;
+    auto& store = *cooked_;
     const auto key = std::make_pair(name, true);
     if (auto prior = store.uploads.find(id); prior != store.uploads.end()) {
         aliases_.emplace(key, prior->second);
@@ -109,11 +121,13 @@ const Texture* Textures::cooked(const std::string& name) {
     // Validate before allocating a GPU object. Discard the encoded copy
     // immediately after upload; the source remains available for fallback.
     try {
-        const auto file = assets_.paths().resolve(std::string(folder) + id + ".dds");
-        const auto data = readBytes(file, 96 * 1024 * 1024);
-        const auto levels = layout(data);
-        Texture texture;
-        upload(texture, data, levels);
+        const auto file = std::string(folder) + id + ".dds";
+        auto staged = stream_ ? stream_->claim(file, true) : std::nullopt;
+        const auto data = staged ? Bytes{} : assets_.transient(file, 96 * 1024 * 1024);
+        auto levels = staged ? std::move(staged->levels) : bc7::layout(data);
+        Texture texture = staged ? std::move(staged->texture) : Texture{};
+        if (!staged)
+            bc7::upload(texture, data, levels);
         const auto& stable = cache_.emplace(key, std::move(texture)).first->second;
         store.used.emplace(name, id);
         store.uploads.emplace(id, &stable);
@@ -140,6 +154,9 @@ void Textures::describeCooked(Json& result) const {
         result["cookedTextures"]["error"] = s.error;
 }
 #else
+std::string Textures::warmPath(const MediaHint& hint) {
+    return hint.path;
+}
 const Texture* Textures::cooked(const std::string&) {
     return nullptr;
 }

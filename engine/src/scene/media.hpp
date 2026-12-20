@@ -1,0 +1,34 @@
+#pragma once
+
+#include <ifscape/ifscape.hpp>
+
+namespace ifscape::scene {
+// Shared by background planning and the game thread's retirement pass.
+// Only PBR repeat samplers are eligible for cooked DDS uploads.
+template <class F> void mediaIn(const World& world, const F& mark) {
+    mark(world.environment.ibl, false);
+    mark(world.environment.look, false);
+    for (const auto& [id, e] : world.entities()) {
+        if (e.light)
+            mark(e.light->cookie, true);
+        if (e.probe)
+            mark(e.probe->map, false);
+        if (e.sprite)
+            mark(e.sprite->texture, false);
+        if (e.body3d)
+            mark(e.body3d->model, false);
+        if (!e.mesh)
+            continue;
+        const auto& mesh = *e.mesh;
+        mark(mesh.model, false);
+        mark(mesh.lodModel, false);
+        mark(mesh.texture, true);
+        for (const auto& [slot, surface] : mesh.materials) {
+            mark(surface.albedo, true);
+            mark(surface.normal, true);
+            mark(surface.orm, true);
+            mark(surface.emissionMap, true);
+        }
+    }
+}
+} // namespace ifscape::scene

@@ -14,6 +14,7 @@ class Renderer final : public Graphics {
 public:
     explicit Renderer(Assets& assets) : assets_(assets),textures_(assets),canvas_(assets,textures_) {}
     ~Renderer() override { glUseProgram(0); glBindVertexArray(0); }
+    void prefetch(const std::vector<MediaHint>& hints, size_t limit) override { textures_.prefetch(hints, limit); }
     void trim(const Assets::Names& keep) override {
         std::set<const Texture*> referenced;
         if (stage_)
@@ -27,7 +28,8 @@ public:
             const auto ext=assetExtension(path);
             if (ext==".png" || ext==".jpg" || ext==".jpeg")
                 textures_.get(path);
-            else if (ext==".glb" || ext==".gltf" || ext==".ibl") stage().preload(path);
+            else if (ext == ".glb" || ext == ".gltf" || ext == ".ibl" || ext == ".look")
+                stage().preload(path);
         }
         for (const auto& [id,e]:c.world.entities()) if (e.sprite) textures_.get(e.sprite->texture);
         for (const auto& particle:c.particles) {
@@ -64,6 +66,8 @@ public:
         }
         calls_+=canvas_.draw(c);
         timer_.mark("canvas");
+        if (continuous && textures_.pump())
+            timer_.mark("streamUpload");
         if (sample)
             timer_.finish(*sample);
         else if (finish)
@@ -137,6 +141,7 @@ public:
                        {"objects", liveObjects},
                        {"glyphs", canvas_.glyphCount()}};
         textures_.describeCooked(result);
+        textures_.describeStream(result);
 #ifdef __EMSCRIPTEN__
         result["device"] = {{"backend", "WebGL"}, {"path", "webgl2"}, { "compute", false }};
 #else

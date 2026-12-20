@@ -208,7 +208,7 @@ AnimationGraphFrame3D AnimationGraph3D::step(const Context& c, Mesh& mesh, const
             if (!mesh.lodModel.empty() && !mesh.lodModel.starts_with("@")) {
                 const auto& lod = sockets.rig(assets, mesh.lodModel);
                 capture->lodModel = mesh.lodModel;
-                if (!lod.clips.empty())
+                if (!lod.clips().empty())
                     capture->lod = lod.basePose(mesh, true);
             }
             transition->capture = std::move(capture);

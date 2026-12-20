@@ -41,6 +41,7 @@ add_library(ifscape_core STATIC
   src/animation/root_motion.cpp
   src/animation/sequence2d.cpp
   src/assets/assets.cpp
+  src/assets/prefetch.cpp
   src/audio/acoustics.cpp
   src/audio/audio.cpp
   src/audio/clips.cpp
@@ -98,6 +99,8 @@ add_library(ifscape_render STATIC
   src/rendering/horizon.cpp
   src/rendering/gltf.cpp
   src/rendering/images.cpp
+  src/rendering/grading.cpp
+  src/rendering/texture_stream.cpp
   src/rendering/lens.cpp
   src/rendering/lighting.cpp
   src/rendering/light_grid.cpp

@@ -98,6 +98,7 @@ def check_partition(check, value, locations):
             loadDistance=distances[0],
             keepDistance=distances[1],
             prepareDistance=distances[2],
+            prefetchMiB=memory,
             follow=follow,
         )
     )

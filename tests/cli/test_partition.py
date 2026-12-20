@@ -146,6 +146,15 @@ class Partition(unittest.TestCase):
         self.spec.update(loadDistance=8, keepDistance=5, prepareDistance=4)
         self.assertIn("/partition/keepDistance", self.problems())
 
+    def test_prefetch_budget(self):
+        for value in (0, 16, 512):
+            self.spec["prefetchMiB"] = value
+            self.assertFalse(self.problems())
+            self.assertEqual(self.action()["prefetchMiB"], value)
+        for value in (False, 1.2, -1, 513, None):
+            self.spec["prefetchMiB"] = value
+            self.assertIn("/partition/prefetchMiB", self.problems())
+
     def test_sources(self):
         for name in (
             "scenes/../escape.json",

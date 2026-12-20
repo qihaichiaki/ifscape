@@ -819,13 +819,24 @@ def measure(args, project, binary, prepared):
     if args.no_build:
         verify_build(project, binary.parent, args.platform, identify(project))
     receipt = binary.parent / ".ifscape-identity.json"
-    versions = read_object(receipt).get("versions")
-    ledger = read_object(binary.parent / ".ifscape-inputs.json").get("sources")
+    record = read_object(receipt)
+    versions = record.get("versions")
+    # A precompiled host has no game translation units. A leftover Ninja
+    # ledger may belong to a previous C++ revision of the same project.
+    ledger = None
+    if "luaPlayer" in record:
+        if isinstance(record["luaPlayer"], dict) and record["luaPlayer"].get("program"):
+            ledger = {}
+    else:
+        try:
+            ledger = read_object(binary.parent / ".ifscape-inputs.json").get("sources")
+        except (OSError, Problem):
+            pass
     _require(
         isinstance(versions, dict)
         and all(isinstance(versions.get(key), dict) for key in ("scripts", "resources"))
         and isinstance(ledger, dict),
-        "Invalid source ledger. Rebuild the project before studying.",
+        "Invalid source ledger. Rebuild the project without --no-build before studying.",
         "stale_build",
     )
     sources = {
@@ -844,9 +855,7 @@ def measure(args, project, binary, prepared):
             run["mixAudio"] = True
         result = execute(project, args.platform, binary, run, out / "frames", timeout=args.timeout, render=True,
                          wav=out / "mix.wav" if args.wav else None)
-        _require(
-            read_object(receipt).get("versions") == versions, "Build changed while studying. Retry.", "stale_build"
-        )
+        _require(read_object(receipt) == record, "Build changed while studying. Retry.", "stale_build")
         index = _index(args, project, result, prepared, versions, sources)
         if args.wav and (out / "mix.wav").is_file():
             index["audioMix"]["wave"] = "mix.wav"

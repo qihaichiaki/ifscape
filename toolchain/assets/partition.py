@@ -60,6 +60,7 @@ def summary(spec, points, select, full):
         loadDistance=load,
         keepDistance=keep,
         prepareDistance=prepare,
+        prefetchMiB=spec.get("prefetchMiB", 64),
     )
     hits = []
     totals = Counter()

@@ -10,7 +10,7 @@
 | 改移动手感 | `config.motion` 调整最高速度、加速、制动、跳跃、坡度和台阶高度。[drive.lua](assets/scripts/drive.lua) 从步态配置读取走、跑速度。摇杆保留模拟幅度。 |
 | 改相机 | [camera.lua](assets/scripts/camera.lua) 负责绕行、缩放与避障。`config.view.recovery` 是离开遮挡后，镜头剩余距离差减半所需的秒数。`sprintFov` 设为 0 可关闭冲刺扩视野。 |
 | 改起跳和落地 | [actor.graph.json](assets/actor.graph.json) 选择地面步态和空中片段。过渡 `fade` 用秒表示，落地的 `entry` 设为 `resume` 会接回原有步态相位。`minEventWeight` 防止刚落地又立刻发出脚步声。 |
-| 改姿势与脚步声 | [pose.lua](assets/scripts/pose.lua) 向动作图传入接地状态、速度和实际行程，在此之上处理出拳层、足部 IK 和脚步事件。`config.footIK` 可关闭落足修正，`config.volume` 控制接触声音量。 |
+| 改姿势与脚步声 | [pose.lua](assets/scripts/pose.lua) 向动作图传入接地状态、速度和实际行程，在此之上处理出拳层、足部 IK 和脚步事件。`config.footLocks` 可单独关闭支撑脚的水平锁定，`config.footIK` 关闭全部落足修正，`config.volume` 控制接触声音量。 |
 | 换成自己的场景 | 在 [main.json](scenes/main.json) 保留 `actor`，用 `body3d` 为地面和障碍设置碰撞。控制器已经使用胶囊，角色实体无需再挂刚体。修改出生点后也检查 [main.lua](assets/scripts/main.lua) 中的跌落重置高度。 |
 | 去掉调试信息 | [overlay.lua](assets/scripts/overlay.lua) 只负责操作提示和数据面板。可从 [main.lua](assets/scripts/main.lua) 移除其导入、输入与绘制调用。 |
 
@@ -21,7 +21,8 @@
 1. 把新模型放进 `assets/models/`。场景 `actor.mesh` 的 `model`、初始动画、材质槽和脚部遮蔽节点都与当前模型绑定，换模时一并更新或移除。这里以米为单位，脚底位于局部 Y=0，角色面向 +Z。若朝向不同，在 `drive.lua` 调整朝向偏移，并核对回正镜头的方向。
 2. 准备待机和三个同向的完整单步态周期，每段移动循环都需包含左右脚各着地一次。已有位移的 GLB 先通过 `asset root-motion` 分离水平轨迹。按 [素材来源与复现步骤](art/SOURCE.md) 的 `asset gait` 命令生成新配置。使用自己的脚掌节点和片段名，将核对后的结果放到 [gait.motion.json](assets/gait.motion.json)。第一段是待机，其余按速度递增。若变更片段数量，同步修改 `drive.start` 的速度选择以及 `config.motion.speed`。
 3. 在 `actor.graph.json` 替换跳跃动画，在 `pose.lua` 替换上身遮罩根、出拳动画、持续时间和 `leg` 的髋膝踝链。脚跟、前掌坐标相对脚踝，脚尖坐标相对脚趾。使用新节点名时，也更新声音左右声道和面板脚侧标签的判断。
-4. 用原地、匀速、急停和侧面镜头逐步确认脚下接触，再检查上阶和下坡。自动拟合只能估计支撑期。足部 IK 会抬脚和微调根高度，急转和大高差仍可能打滑或悬空。
+4. 根据 `asset gait` 的接触区间调整 `pose.lua` 的 `support` 函数。当前模型的步行支撑时间约占完整周期的 40%，慢跑约为 13%。支撑时每脚的 `plant` 接近 1，开始抬脚就减至 0。混合姿势的接触时间需要单独观察。
+5. 用原地、匀速、急停和侧面镜头逐步确认脚下接触，再检查上阶和下坡。锁定跟随前脚掌的水平位置，足部 IK 会抬脚和微调根高度。急转和大高差仍可能打滑或悬空。
 
 ## 回放验证
 

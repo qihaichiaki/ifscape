@@ -9,6 +9,7 @@ import struct
 
 from toolchain.assets.models import check_model
 from toolchain.assets.iblfile import inspect_probe
+from toolchain.assets.look import inspect_look
 from toolchain.assets.materials import MAPS, problems as material_problems
 from toolchain.projects.project import Problem, Project, read_object
 from toolchain.projects.prefabs import PrefabLibrary, flatten, instance, merge as merge, pointer
@@ -416,8 +417,8 @@ class Check:
             numbers="intensity fogStart fogEnd shadowSize exposure bloom bloomThreshold vignette saturation "
             "ambientOcclusion occlusionRadius clouds cloudScale cloudSpeed stars shafts haze sunSize "
             "shadowSoftness moon nebula aurora iblIntensity iblRotation iblBackground mirrorScale "
-            "mistDensity mistHeight mistHalfHeight mistSun temporalSharpness",
-            flags="shadows fxaa shadowCache temporalAA horizonOcclusion",
+            "mistDensity mistHeight mistHalfHeight mistSun temporalSharpness contrast warmth tint lookStrength",
+            flags="shadows fxaa shadowCache temporalAA horizonOcclusion filmic",
         )
         self.ranges(
             "/environment",
@@ -426,8 +427,17 @@ class Check:
             nonnegative="intensity bloom bloomThreshold saturation stars shafts haze nebula aurora iblIntensity "
             "mistDensity",
             unit="vignette ambientOcclusion clouds shadowSoftness moon iblBackground mirrorScale mistSun "
-            "temporalSharpness",
+            "temporalSharpness lookStrength",
         )
+        for field, low, high in (("warmth", -1, 1), ("tint", -1, 1), ("contrast", 0.25, 2)):
+            if number(env.get(field)) and not low <= env[field] <= high:
+                self.issue("/environment/" + field, f"expected {low} to {high}")
+        look = env.get("look", "")
+        if look != "":
+            if not isinstance(look, str) or not look.endswith(".look") or len(look.encode("utf-8", "replace")) > 240:
+                self.issue("/environment/look", "expected an assets/*.look color volume")
+            else:
+                self.reference("/environment/look", look)
         if number(env.get("mistHalfHeight")) and env["mistHalfHeight"] < .001:
             self.issue("/environment/mistHalfHeight", "expected at least 0.001 metres")
         if vector(env.get("mirrorNormal"), 3) and math.hypot(*env["mirrorNormal"]) <= 1.e-6:
@@ -585,6 +595,12 @@ class Check:
             return
         if file.name.endswith(".sound.json"):
             self.sound_banks.append(check_sound_bank(self, file))
+            return
+        if ext == ".look":
+            try:
+                inspect_look(file)
+            except (ValueError, OSError) as exc:
+                self.issue("", str(exc))
             return
         if ext == ".ibl":
             try:

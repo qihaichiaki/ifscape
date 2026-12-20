@@ -218,6 +218,16 @@ class DistributionTests(unittest.TestCase):
             self.assertEqual(caught.exception.code, "bad_package")
             self.assertFalse((self.output / "trial").exists())
 
+    def test_export_refuses_hardlinked_staging_files_even_when_the_hash_matches(self):
+        source = self.binary / "game.wasm"
+        other = self.temp / "retained.bin"
+        os.link(source, other)
+        with self.assertRaises(Problem) as error:
+            self.release()
+        self.assertEqual(error.exception.code, "linked_asset")
+        self.assertEqual(other.read_bytes(), b"game.wasm")
+        self.assertFalse(list(self.output.glob("*.zip")))
+
     def test_user_edits_while_archiving_survive_a_matching_repack(self):
         from toolchain.build.package import _archive
 

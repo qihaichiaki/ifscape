@@ -17,7 +17,7 @@ function pose.start(c, s)
     s.phase, s.blendSpeed, s.steps = initial.phase, 0, 0
     s.motion, s.fade, s.rule = initial.state, initial.fadeWeight, ""
     s.jabTime = 1
-    s.drop, s.constraints = 0, 0
+    s.drop, s.constraints, s.locks = 0, 0, nil
     c.layer3D("actor", 1, {animation="Punch_Jab", root="spine_01", speed=0, loop=false, weight=0})
 end
 
@@ -28,19 +28,42 @@ local function upperBody(c, s, dt)
     c.layer3D("actor", 1, {time=s.jabTime, weight=strength})
 end
 
-local function grounding(c, s)
+local function smooth(t)
+    t = math.max(0,math.min(1,t))
+    return t*t*(3-2*t)
+end
+
+local function support(s, frame, offset)
+    if s.speed < 0.24 or frame.state ~= "move" then return 0 end
+    -- The support windows measured by asset gait occupy 40% of a walk
+    -- and 13% of a jog. A mixed leg starts lifting well before mid-blend.
+    local blend = (s.blendSpeed-s.walkSpeed)/(s.jogSpeed-s.walkSpeed)
+    local span = 0.40 - 0.27*smooth(blend/0.24)
+    local phase = (frame.phase-offset)%1
+    return frame.fadeWeight*(1-smooth((phase-span)/0.055))
+end
+
+local function grounding(c, s, frame)
     -- Clear last tick's corrections before sampling this tick's authored pose.
     for i=s.constraints,1,-1 do c.constraint3D("actor", i, false) end
     s.constraints = 0
     if not c.config.footIK or not s.actor.grounded then
-        s.drop = 0
+        s.drop, s.locks = 0, nil
         return
     end
+    feet[1].plant = c.config.footLocks and support(s,frame,0) or 0
+    feet[2].plant = c.config.footLocks and support(s,frame,0.5) or 0
+    if s.locks then
+        for _,lock in pairs(s.locks) do
+            lock.position[1] = lock.position[1]+s.actor.carried[1]
+            lock.position[2] = lock.position[2]+s.actor.carried[3]
+        end
+    end
     local fit = c.footing3D("actor", feet, {
-        drop=s.drop, maxDrop=0.09, maxLift=0.26, maxShift=0.11,
+        drop=s.drop, locks=s.locks, maxDrop=0.09, maxLift=0.26, maxShift=0.11,
         mask=c.config.motion.mask, slope=c.config.motion.slope
     })
-    s.drop, s.constraints = fit.drop, #fit.constraints
+    s.drop, s.constraints, s.locks = fit.drop, #fit.constraints, fit.locks
     local p = s.actor.feet
     if fit.drop > 0 then c.set("actor", {position={p[1],p[2]-fit.drop,p[3]}}) end
     for i, rule in ipairs(fit.constraints) do c.constraint3D("actor", i, rule) end
@@ -82,7 +105,7 @@ function pose.step(c, s, dt)
     s.phase = math.floor(frame.phase*1000000 + 0.5) / 1000000
     s.stride = frame.stride
     upperBody(c, s, dt)
-    grounding(c, s)
+    grounding(c, s, frame)
     sound(c, s, frame)
 end
 

@@ -360,6 +360,7 @@ void motionTests() {
 }
 #include "layer_tests.hpp"
 #include "linear_keys.hpp"
+#include "clip_library.hpp"
 #include "pose_tests.hpp"
 #include "animation_graph_tests.hpp"
 #include "model_nodes.hpp"
@@ -395,6 +396,7 @@ void socketTests() {
         "channels":[{"sampler":0,"target":{"node":1,"path":"translation"}}]}]})"));
     const float track[]={0,1,0,1,0,0,5,0};
     writeBytes(root/"assets/track.bin",{reinterpret_cast<const uint8_t*>(track),sizeof track});
+    clipLibraryTests(root);
     Runtime app({root},{},true);
     app.start();
     auto& c=app.context();
@@ -437,7 +439,7 @@ void socketTests() {
     check(c.trails.at("steel").size()==1 && !c.trails.at("steel")[0].base,"strip mode change breaks the trail");
     app.tick(); app.tick();
     check(c.trails.empty() && c.worldTime>0,"expired ribbons release slots");
-    const std::string lua=R"lua(
+    const std::string lua = R"lua(
 return {
   start=function(c)
     assert(c.path3D("road", {{0,2,0}, {0,2,-9}}) == 9)
@@ -492,6 +494,15 @@ return {
     c.constraint3D("actor",1,ground.constraints[1])
     assert(math.abs(c.socket("actor","boot").position[2]-4.08)<.0001)
     c.constraint3D("actor",1,false)
+    assert(ground.locks==nil)
+    sole.plant=1
+    local held=c.footing3D("actor",{sole})
+    local p=held.locks.boot.position
+    p[1]=p[1]-.01
+    local placed=c.footing3D("actor",{sole},{locks=held.locks,lockSpeed=1.2})
+    assert(math.abs(placed.locks.boot.position[1]-p[1])<.00001 and #placed.constraints==1)
+    sole.plant=0
+    assert(c.footing3D("actor",{sole},{locks=placed.locks}).locks==nil)
     local overlay=c.layer3D("actor",1,{animation="wave",root="tip",time=.5,loop=false})
     assert(overlay.weight==1 and not overlay.loop and overlay.time==.5)
     assert(c.socket("actor","tip").position[2]==7)
@@ -527,21 +538,33 @@ return {
     check(shard.model=="@cube" && shard.angles.x==20 && shard.aspect.y==3 &&
           std::abs(shard.position.x-4*std::exp(-1.f))<.00001f,"rotating mesh particle with drag");
     c.particles.pop_back();
-    for (const auto bad:{"c.layer3D('actor',3,{animation='wave'})","c.layer3D('actor',1,{animation='wave',weight=2})",
-                         "c.camera3D({eye={0,2,-2}})","c.environment({blom=2})",
-                         "c.footing3D('actor',{})","c.footing3D('actor',{{hip='hip',knee='knee',ankle='boot'}},{slop=4})",
-                         "c.environment({shadowCascades=1.2})","c.ocean({waveScale=-1})",
-                         "c.light3D('actor',{cone=150})","c.animate('actor','wave',{weight=5})",
-                         "c.probe3D('actor',{map='assets/../secret.ibl'})",
-                         "c.probe3D('actor',{map='assets/x.ibl',size={1,0,3}})",
-                         "c.environment({ibl='assets/x.hdr'})","c.environment({iblBackground=2})",
-                         "c.material3D('actor','cloth',{sway=1,orm='../escape.png'})",
-                         "c.material3D('actor','cloth',{sway=1,transmission=2})",
-                         "c.material3D('actor','cloth',{sway=1,emission={-1,0,2}})",
-                         "c.material3D('actor','cloth',{swya=1})","c.environment({moon=2})",
-                         "c.emit({texture='../escape.png'})","c.emit({life=-1})","c.emit({drag=-2})",
-                         "c.emit({model='@sphere'})","c.emit({in3D=true,model='../escape.glb'})",
-                         "c.emit({in3D=true,model='@cube',aspect={1,0,1}})"}) {
+    for (const auto bad : {"c.layer3D('actor',3,{animation='wave'})",
+                           "c.layer3D('actor',1,{animation='wave',weight=2})",
+                           "c.camera3D({eye={0,2,-2}})",
+                           "c.environment({blom=2})",
+                           "c.footing3D('actor',{})",
+                           "c.footing3D('actor',{{hip='hip',knee='knee',ankle='boot'}},{slop=4})",
+                           "c.footing3D('actor',{{hip='hip',knee='knee',ankle='boot',plant=-1}})",
+                           "c.footing3D('actor',{{hip='hip',knee='knee',ankle='boot'}},{locks={boot={shift={0,0}}}})",
+                           "c.environment({shadowCascades=1.2})",
+                           "c.ocean({waveScale=-1})",
+                           "c.light3D('actor',{cone=150})",
+                           "c.animate('actor','wave',{weight=5})",
+                           "c.probe3D('actor',{map='assets/../secret.ibl'})",
+                           "c.probe3D('actor',{map='assets/x.ibl',size={1,0,3}})",
+                           "c.environment({ibl='assets/x.hdr'})",
+                           "c.environment({iblBackground=2})",
+                           "c.material3D('actor','cloth',{sway=1,orm='../escape.png'})",
+                           "c.material3D('actor','cloth',{sway=1,transmission=2})",
+                           "c.material3D('actor','cloth',{sway=1,emission={-1,0,2}})",
+                           "c.material3D('actor','cloth',{swya=1})",
+                           "c.environment({moon=2})",
+                           "c.emit({texture='../escape.png'})",
+                           "c.emit({life=-1})",
+                           "c.emit({drag=-2})",
+                           "c.emit({model='@sphere'})",
+                           "c.emit({in3D=true,model='../escape.glb'})",
+                           "c.emit({in3D=true,model='@cube',aspect={1,0,1}})"}) {
         const auto code=std::string("return {update=function(c) ")+bad+" end}";
         writeBytes(root/file,Bytes(code.begin(),code.end()));
         Assets files({root});

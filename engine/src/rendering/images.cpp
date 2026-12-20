@@ -1,4 +1,5 @@
 #include "gl.hpp"
+#include "texture_stream.hpp"
 #include <stb_image.h>
 #include <stb_image_write.h>
 #include <algorithm>
@@ -15,10 +16,7 @@ void upload(Texture& texture,int w,int h,const uint8_t* rgba,bool repeat,bool mi
     texture.bind();
     glPixelStorei(GL_UNPACK_ALIGNMENT,1);
     glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,rgba);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,texture.nearest?GL_NEAREST:mips?GL_LINEAR_MIPMAP_LINEAR:GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,texture.nearest?GL_NEAREST:GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,repeat?GL_REPEAT:GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,repeat?GL_REPEAT:GL_CLAMP_TO_EDGE);
+    texture.filters(repeat, mips);
     if (mips) {
         glGenerateMipmap(GL_TEXTURE_2D);
         texture.bytes+=texture.bytes/3;
@@ -36,10 +34,20 @@ void Texture::bind(int unit) const {
     glActiveTexture(GL_TEXTURE0+unit);
     glBindTexture(GL_TEXTURE_2D,id());
 }
+void Texture::filters(bool repeat, bool mips) const {
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
+                    nearest ? GL_NEAREST
+                    : mips  ? GL_LINEAR_MIPMAP_LINEAR
+                            : GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, nearest ? GL_NEAREST : GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE);
+}
 Textures::Textures(Assets& store) : assets_(store) {
     constexpr uint8_t solid[]{255,255,255,255};
     upload(white_,1,1,solid,false,false);
 }
+Textures::~Textures() = default;
 const Texture& Textures::get(const std::string& name,bool repeat) {
     if (name.empty()) return white_;
     const auto key = std::make_pair(name, repeat);
@@ -52,14 +60,25 @@ const Texture& Textures::get(const std::string& name,bool repeat) {
             return *texture;
     // Always resolve each path through Assets so live reload and feedback
     // still observe edits to just one of two initially identical files.
-    const auto source = assets_.source(name);
+#ifndef __EMSCRIPTEN__
+    auto staged = stream_ ? stream_->claim(name, repeat) : std::nullopt;
+#endif
+    ImagePixels prepared;
+    const auto source = assets_.source(name, maxAssetBytes, &prepared);
     const auto sampler = std::tuple{source.identity, repeat, pixelArt && !repeat && name.starts_with("assets/")};
     if (auto it = uploaded_.find(sampler); it != uploaded_.end()) {
         aliases_.emplace(key, it->second);
         sharedBytes_ += it->second->bytes;
         return *it->second;
     }
-    const auto& texture = decode(name, source.data, repeat);
+#ifndef __EMSCRIPTEN__
+    if (staged) {
+        const auto& texture = cache_.emplace(key, std::move(staged->texture)).first->second;
+        uploaded_.emplace(sampler, &texture);
+        return texture;
+    }
+#endif
+    const auto& texture = decode(name, source.data, repeat, std::move(prepared));
     uploaded_.emplace(sampler, &texture);
     return texture;
 }
@@ -72,16 +91,22 @@ const Texture& Textures::embedded(const std::string& key,std::span<const uint8_t
             return *texture;
     return decode(key, bytes, repeat);
 }
-const Texture& Textures::decode(const std::string& key, std::span<const uint8_t> bytes, bool repeat) {
+const Texture& Textures::decode(const std::string& key, std::span<const uint8_t> bytes, bool repeat,
+                                ImagePixels prepared) {
     int w{},h{},n{};
-    std::unique_ptr<uint8_t,void(*)(void*)> image(
-        stbi_load_from_memory(bytes.data(),int(bytes.size()),&w,&h,&n,4),stbi_image_free);
-    if (!image) throw std::runtime_error("texture "+key+": "+stbi_failure_reason());
+    std::unique_ptr<uint8_t, void (*)(void*)> image(
+        prepared.rgba ? nullptr : stbi_load_from_memory(bytes.data(), int(bytes.size()), &w, &h, &n, 4),
+        stbi_image_free);
+    if (!image && !prepared.rgba)
+        throw std::runtime_error("texture " + key + ": " + stbi_failure_reason());
     Texture t;
     // Atlas texels must not blend with adjacent frames. Engine fonts,
     // review images and repeating 3D materials keep their own filtering.
     t.nearest=pixelArt && !repeat && key.starts_with("assets/");
-    upload(t,w,h,image.get(),repeat,!t.nearest);
+    if (prepared.rgba)
+        upload(t, prepared.width, prepared.height, prepared.rgba.get(), repeat, !t.nearest);
+    else
+        upload(t, w, h, image.get(), repeat, !t.nearest);
     return cache_.emplace(std::make_pair(key,repeat),std::move(t)).first->second;
 }
 #ifdef IFSCAPE_DEV

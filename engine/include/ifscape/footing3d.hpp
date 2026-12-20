@@ -18,6 +18,7 @@ struct FootPose3D {
     std::string ankle;
     Vec3 hip{0}, knee{0}, joint{0}, heel{0}, ball{0}, tip{0}, side{0};
     std::optional<FootStride3D> stride;
+    float plant = 0; // 1 holds the ball of this foot at its planted world XZ
 };
 
 // Model-specific measurements in joint-local coordinates. With no toe
@@ -27,7 +28,15 @@ struct Foot3D {
     Vec3 heel{0,-.08f,-.06f}, ball{0,-.08f,.13f}, tip{0,-.08f,.21f};
     float halfWidth=.05f; // ankle-local X
     std::optional<FootStride3D> stride;
+    float plant = 0;
     FootPose3D sample(const Context& context,const std::string& id) const;
+};
+
+// Per-actor transient state. Translate position with a moving support, and
+// clear locks after a teleport, rig replacement or loss of ground contact.
+struct FootLock3D {
+    std::string ankle;
+    Vec2 position{0}, shift{0}; // last corrected ball and correction, world XZ
 };
 
 struct FootingTuning3D {
@@ -37,6 +46,7 @@ struct FootingTuning3D {
     float maxShift=.22f, maxLift=.28f, maxDrop=.12f, dropSpeed=1.5f;
     float softness=.001f; // reach softness in model units
     uint16_t mask=0xffff;
+    float lockSpeed = 1.2f; // world units/second for engaging or releasing a plant
 };
 
 // Retain one per actor. Start each fixed tick with the uncorrected root
@@ -46,6 +56,7 @@ struct Footing3D {
     using Ground=std::function<std::optional<float>(Vec2)>; // world XZ -> world Y
     float drop=0;
     std::vector<PoseConstraint3D> constraints;
+    std::vector<FootLock3D> locks;
     void step(const Context&,const std::string& id,std::span<const Foot3D> feet,
               const FootingTuning3D& tuning={});
     void solve(Mat4 model,std::span<const FootPose3D> feet,const Ground& ground,

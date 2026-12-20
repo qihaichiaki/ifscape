@@ -33,6 +33,7 @@ def register(command):
     for name, help_text in (
         ("model", "Inspect glTF 2.0 format, geometry, clips and skins"),
         ("ibl", "Bake an HDR, PNG or JPEG panorama to a prefiltered .ibl probe"),
+        ("look", "Compile a 3D .cube for scene-linear or display sRGB grading"),
         ("unpack", "Convert a self-contained GLB to an editable glTF in a new directory"),
         ("atlas", "Assemble equal-sized frames into a row-major PNG and a sprite JSON file"),
     ):
@@ -47,6 +48,14 @@ def register(command):
             p.add_argument("file", type=Path)
         if name == "model":
             p.add_argument("--nodes", action="store_true", help="List active glTF branches, mesh nodes and selectors")
+        if name == "look":
+            p.add_argument("-o", "--out", required=True, type=Path, help="new .look volume under assets/")
+            p.add_argument(
+                "--space",
+                choices=("srgb", "linear"),
+                required=True,
+                help="input and output color space of the supplied .cube",
+            )
         if name == "ibl":
             p.add_argument("--out", required=True, type=Path, help="new .ibl file under assets/")
             p.add_argument("--size", type=int, default=128, help="cube face size, a power of two in 16..512")
@@ -188,6 +197,10 @@ def atlas(frames: list[Path], out: Path, columns: int | None, fps: float) -> dic
 
 
 def dispatch(args):
+    if args.action == "look":
+        from . import look
+
+        return look.dispatch(args)
     if args.action == "partition":
         from . import partition
 

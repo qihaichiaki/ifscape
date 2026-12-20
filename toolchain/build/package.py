@@ -210,8 +210,11 @@ def _archive(source: Path, archive: Path, files: dict, direct: dict) -> dict:
 
 def _payload(project, platform, binary, profile):
     """Select only source-backed files. Never discover package contents by walking bin/."""
-    from toolchain.build import identity
+    from toolchain.build import identity, lua_players
+
     directory = binary.parent
+    if binary.resolve() != binary.absolute():
+        raise Problem("linked_asset", f"Unexpected build directory: {binary}")
     marker = read_object(directory / ".ifscape-source.json")
     receipt = read_object(directory / ".ifscape-identity.json")
     if ((directory / ".ifscape-incomplete").exists() or marker.get("project") != str(project.path)
@@ -219,10 +222,12 @@ def _payload(project, platform, binary, profile):
             or marker.get("dev", False) is not (profile == "dev")
             or marker.get("release", False) is not (profile == "release") or receipt.get("profile") != profile):
         raise Problem("wrong_build", "Package requires a complete matching build for this game and profile.")
-    versions = identity.identify(project)
+    inputs = {}
+    versions = identity.identify(project, inputs=inputs)
     if (receipt.get("versions") != versions
             or receipt.get("program") != identity.player_hashes(project, directory, platform)):
         raise Problem("stale_build", "Player or sources changed since the build. Rebuild before packaging.")
+    lua_players.check_receipt(project, directory, platform, profile, receipt, inputs, versions, publishing=True)
     files = dict(receipt["program"])
     if platform == "windows":
         files.update(identity.windows_files(project, versions, receipt, profile))
@@ -321,9 +326,18 @@ def _payload_files(binary, payload):
 
     def describe(name):
         source = binary / name
-        if not source.resolve().is_relative_to(binary) or is_link(source):
+        try:
+            info = source.lstat()
+        except FileNotFoundError as exc:
+            raise Problem("stale_build", f"Missing package input: {name}. Rebuild without --no-build.") from exc
+        if (
+            not stat.S_ISREG(info.st_mode)
+            or info.st_nlink > 1
+            or getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+            or source.resolve() != source
+        ):
             raise Problem("linked_asset", f"Unexpected package input: {name}")
-        return name, (source, {"bytes": source.stat().st_size, "sha256": payload[name]})
+        return name, (source, {"bytes": info.st_size, "sha256": payload[name]})
 
     return dict(ordered_map(describe, names))
 

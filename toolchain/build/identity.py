@@ -120,6 +120,10 @@ def recovery_key(project, directory, inputs, platform=None):
                 # any of Ninja's old source timestamps. Never reuse the Lua host.
                 raise ValueError("Replaced by a precompiled Lua player")
             expected = previous_build["program"]
+            if not isinstance(expected, dict):
+                raise ValueError("Invalid program inventory")
+            if "program" in previous and previous["program"] != compiled_program(expected):
+                raise ValueError("Executable no longer matches the compiler ledger")
             for name in ([project.id + ".exe"] if platform == "windows" else ["game.js", "game.wasm"]):
                 if sha256(directory / "bin" / name) != expected[name]:
                     raise ValueError("Executable replaced")
@@ -140,9 +144,17 @@ def recovery_key(project, directory, inputs, platform=None):
         return token_hex(4)
 
 
-def record_inputs(directory, inputs, key, rebuilt=False):
+def compiled_program(program):
+    """Only compiler outputs. Keep an ordinary Web asset edit off the Ninja ledger."""
+    return {name: digest for name, digest in program.items() if name not in ("game.data", "index.html")}
+
+
+def record_inputs(directory, inputs, key, rebuilt=False, *, program=None):
     ledger = directory / ".ifscape-inputs.json"
-    data = encode({"sources": inputs, "key": key})
+    record = {"sources": inputs, "key": key}
+    if program is not None:
+        record["program"] = compiled_program(program)
+    data = encode(record)
     if not ledger.is_file() or ledger.read_bytes() != data:
         ledger.write_bytes(data)
     elif rebuilt:
@@ -185,7 +197,7 @@ def record(
         ):
             raise Problem("stale_build", "Player or staged data changed during the build. Build again.")
     else:
-        record_inputs(directory, inputs, key, rebuilt)
+        record_inputs(directory, inputs, key, rebuilt, program=receipt["program"])
 
 
 def encode(value):
