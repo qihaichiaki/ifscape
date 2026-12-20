@@ -49,6 +49,7 @@ class Arrays(unittest.TestCase):
         self.assertEqual(ui["pattern"], plan["pattern"])
         self.assertEqual(ui["pattern"]["copies"], 255)
         self.assertEqual(ui["pattern"]["nodes"], 255 * 7)
+        self.assertEqual(ui["visualCount"], 255 * 7)
         self.assertEqual(len(ui["sites"]), 255)
         self.assertEqual(len(ui["visuals"]), 9 * 7)
         # No orphaned children. Both ends and distant rows are drawn.
@@ -58,6 +59,8 @@ class Arrays(unittest.TestCase):
         for row in ui["visuals"]:
             if row.get("parent"):
                 self.assertIn(row["parent"], seen)
+            if row["id"].endswith("/lamp"):
+                self.assertEqual(row["light"]["intensity"], 19)
         result = self.op("compose", copy=args)
         self.assertEqual(result["pattern"], plan["pattern"])
         self.assertEqual(result["selectedIds"], ["arch_256"])
@@ -76,6 +79,21 @@ class Arrays(unittest.TestCase):
         self.op("undo")
         self.save()
         self.assertEqual(len(read_object(self.scene)["entities"]), 2)
+
+    def test_oversized_groups_keep_late_parent_and_refresh_after_membership_changes(self):
+        children = [{"id": f"leg{i}", "source": "@cube", "parent": "stand"} for i in range(63)]
+        self.op("compose", add=[*children, {"id": "stand", "source": "@cube"}])
+        args = {"ids": ["stand"], "grid": {**GRID, "columns": 3, "rows": 1}}
+        before = self.op("plan", ui=True, copy=args)
+        self.assertEqual(before["visualCount"], 128)
+        self.op("compose", add=[{"id": "lamp", "source": "@point", "parent": "stand"}])
+        ui = self.op("plan", ui=True, copy=args)
+        self.assertEqual(ui["visualCount"], 130)
+        self.assertEqual(len(ui["visuals"]), 64)
+        self.assertEqual(ui["visuals"][0]["id"], "stand_02")
+        self.assertTrue(all(v["parent"] == "stand_02" for v in ui["visuals"][1:]))
+        self.op("undo")
+        self.assertEqual(self.op("plan", ui=True, copy=args)["visuals"], before["visuals"])
 
     def test_bends_rotate_group_at_last_selected_pivot(self):
         self.op(
@@ -131,6 +149,8 @@ class Arrays(unittest.TestCase):
             self.op("compose", copy=args)
         self.assertEqual(exc.exception.code, "incompatible_scale")
         self.op("edit", path="/entities/anchor/scale", value=[2, 3, 2])
+        ui = self.op("plan", ui=True, copy=args)
+        self.assertEqual([v["parent"] for v in ui["visuals"]], ["anchor", "anchor"])
         self.op("compose", copy=args)
         post = self.s.doc.rows["post_03"]
         self.assertEqual(post["parent"], "anchor")
