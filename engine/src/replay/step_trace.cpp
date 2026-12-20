@@ -17,17 +17,21 @@ int positive(const Json& spec, const char* name, int fallback, int maximum=21474
 StepTrace::StepTrace(const Json& request, Json& report) {
     if (!request.contains("trace")) return;
     const auto& spec=request.at("trace");
-    if (!spec.is_object() || !spec.contains("paths") || !spec.at("paths").is_array() ||
-        spec.at("paths").empty() || spec.at("paths").size()>32)
-        throw std::invalid_argument("trace needs 1 to 32 JSON pointers");
+    if (!spec.is_object())
+        throw std::invalid_argument("trace requires an object");
+    if (spec.contains("pose"))
+        pose_.emplace(spec.at("pose"));
+    const auto paths = spec.value("paths", Json::array());
+    if (!paths.is_array() || (paths.empty() && !pose_) || paths.size() > 32)
+        throw std::invalid_argument("trace needs a pose or 1 to 32 JSON pointers");
     first_=positive(spec,"start",first_);
     last_=positive(spec,"end",last_);
     every_=positive(spec,"every",every_);
     limit_=positive(spec,"limit",limit_,8192);
-    changes_=spec.value("changes",true);
+    changes_ = !pose_ && spec.value("changes", true);
     if (last_<first_) throw std::invalid_argument("trace end precedes start");
     std::set<std::string> unique;
-    for (const auto& key:spec.at("paths")) {
+    for (const auto& key : paths) {
         const auto name=key.get<std::string>();
         if (!name.starts_with("/") || name.size()>1024 || !unique.insert(name).second)
             throw std::invalid_argument("invalid or duplicate trace path");
@@ -46,9 +50,11 @@ StepTrace::StepTrace(const Json& request, Json& report) {
         for (const auto& step:request.at("steps")) check(step);
     } else check(request);
     output_=&report["trace"];
-    *output_={{"paths",spec.at("paths")},{"start",first_},{"end",last_},{"every",every_},
-              {"limit",limit_},{"changes",changes_},{"ticks",0},{"sampled",0},
-              {"truncated",false},{"rows",Json::array()}};
+    *output_ = {{"paths", paths},     {"start", first_},      {"end", last_}, {"every", every_},
+                {"limit", limit_},    {"changes", changes_},  {"ticks", 0},   {"sampled", 0},
+                {"truncated", false}, {"rows", Json::array()}};
+    if (pose_)
+        (*output_)["pose"] = spec.at("pose");
     auto& coverage=(*output_)["coverage"]=Json::object();
     for (const auto& f:fields_)
         coverage[f.name]={{"seen",0},{"missing",0},{"status","noSamples"}};
@@ -110,6 +116,11 @@ void StepTrace::sample(const Runtime& runtime, uint32_t generation) {
     if (changes_ && !event && !rows.empty() && generation==rows.back().at("generation") &&
         values==rows.back().at("values")) return;
     Json row={{"tick",tick_},{"generation",generation},{"frame",c.frame},{"values",std::move(values)}};
+    if (pose_) {
+        const bool held =
+            !rows.empty() && generation == rows.back().at("generation") && c.frame == rows.back().at("frame");
+        row["pose"] = pose_->sample(c, held);
+    }
     if (rows.size()>=size_t(limit_) || (bytes_+=row.dump().size()+1)>4*1024*1024) {
         truncated_=true;
         out["truncated"]=true;

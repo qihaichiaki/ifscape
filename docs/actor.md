@@ -51,3 +51,5 @@ ifscape asset actor courtyard assets/models/Knight.glb --idle Idle --clip Walkin
 ```
 
 切换到结果的 `entry`。这个版本戴头盔时待机高度约 2.45 米，模板胶囊只有 1.8 米。检查低顶和贴墙镜头后再调整 `game.json` 的 `config.motion`、`config.view`。模板的原始回放会校验 Quaternius 特有的片段名、步速和时刻，换角后应重新录制对应断言。
+
+用 `ifscape inspect courtyard --frames 120 --pose actor` 检查新角色的站姿，再换成自己的输入回放，查看足底间隙、动作标记和最突兀的关节。详见[追踪关节、落脚与动画切换](pose_trace.md)。

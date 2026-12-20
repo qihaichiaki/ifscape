@@ -176,6 +176,12 @@ def all_checks(work, reports, jobs, base):
         ("--work", work / "motion_matching", "--reports", reports / "motion_matching", *parallel),
     )
     yield Check(
+        "pose_trace",
+        "tests/regression/pose_trace.py",
+        "windows",
+        ("--work", work / "pose_trace", "--reports", reports / "pose_trace", *parallel),
+    )
+    yield Check(
         "landing3d",
         "tests/regression/landing3d.py",
         "windows",
@@ -603,6 +609,10 @@ AREAS = {
     "engine/src/rendering/frame_timer.hpp": "cli.frame_profile core",
     "engine/src/replay/frame_report.hpp": "cli.frame_profile core",
     "toolchain/inspection/frame_profile": "cli.frame_profile",
+    "toolchain/inspection/pose.py": "cli.pose pose_trace",
+    "engine/src/replay/pose_trace": "cli.pose pose_trace",
+    "engine/src/replay/step_trace": "cli.pose pose_trace",
+    "docs/pose_trace.md": "cli.pose pose_trace",
     "engine/src/platform/live.hpp": "native_session cli.live",
     "engine/src/platform/preview_entities.hpp": "native_session studio_native",
     "engine/src/playtest/sequence.hpp": "sequence",
@@ -758,7 +768,7 @@ AREAS = {
     "engine/tests/navigation3d.hpp": "navigation3d",
     "third_party/recastnavigation/": "core navigation3d",
     "toolchain/inspection/navigation.py": "cli.projects navigation3d",
-    "toolchain/inspection/replay.py": "cli.projects navigation3d",
+    "toolchain/inspection/replay.py": "cli.projects cli.pose pose_trace navigation3d",
     "docs/navigation3d.md": "navigation3d",
     "engine/src/audio/": "cli.mix_audio cli.replay_preview audio_balance audio_streams audio_rooms music_fades audio_changes soundbank acoustic_scenes",
     "engine/include/ifscape/soundbank.hpp": "core soundbank",

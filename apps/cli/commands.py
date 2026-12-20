@@ -180,6 +180,12 @@ def _automate(args, project, binary, plan):
                 raise
             data = {"ok": False, "errors": [str(exc)], "error": {"code": exc.code, **exc.details}}
         data.update(details, script=str(file) if file else None)
+        if "pose" in data.get("trace", {}):
+            from toolchain.inspection import pose
+
+            data["pose"] = pose.summarize(data["trace"])
+        elif data["ok"] and "pose" in script.get("trace", {}):
+            raise Problem("no_pose", "This host has no pose trace support. Rebuild the development player.")
         if getattr(args,"until",None) is not None:
             data["prefixOnly"] = True
             data["until"] = args.until
@@ -198,13 +204,19 @@ def _automate(args, project, binary, plan):
                 if getattr(args, "mix_audio", False) and data["ok"] and "audioMix" not in data:
                     raise Problem("no_audio_mix", "The host returned no offline mix. Rebuild this project before measuring.")
                 case.update({k:data[k] for k in ("trace","audioEvents","audioOverflow","audioMix","pace","prefixOnly","until") if k in data})
+                if "pose" in data:
+                    case["pose"] = pose.brief(data["pose"])
+                    if not data["trace"]["paths"] and not args.trace_all:
+                        case.pop("trace")
                 if args.select and data["ok"]:
                     try:
                         case["selected"] = {path: lookup(data["final"], path) for path in args.select}
                     except Problem as exc:
                         exc.details["report"] = str(result_path)
                         raise
-                elif "navigation" not in data and not any(k in case for k in ("trace", "audioEvents", "audioMix")):
+                elif "navigation" not in data and not any(
+                    k in case for k in ("trace", "audioEvents", "audioMix", "pose")
+                ):
                     case["final"] = data.get("final")
                 if data["ok"] and (nav_file is not None or "navigation" in data):
                     case["navigation"] = navigation.summary(data, nav_file)

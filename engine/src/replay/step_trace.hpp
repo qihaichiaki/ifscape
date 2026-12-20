@@ -1,5 +1,6 @@
 #pragma once
 #include "ifscape/ifscape.hpp"
+#include "pose_trace.hpp"
 
 namespace ifscape {
 class Runtime;
@@ -19,6 +20,7 @@ private:
         Json::json_pointer pointer;
     };
     std::vector<Field> fields_;
+    std::optional<PoseTrace> pose_;
     Json* output_{};
     uint64_t tick_=0;
     int first_=1, last_=2147483647, every_=1, limit_=2048;
