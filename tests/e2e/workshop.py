@@ -15,6 +15,7 @@ import os
 import subprocess
 import sys
 from types import SimpleNamespace
+import wave
 import zipfile
 
 if not __package__:
@@ -90,6 +91,44 @@ def reuse_prefab(cli, project):
     write_json(path, scene)
     item = cli("asset", "prefab", project, "--entity", "linked")
     require(item["effective"]["mesh"] == source["mesh"], "Installed CLI did not resolve linked scene content")
+
+
+def review_course(cli, project, out):
+    """Collect an offline visual and audio review without a compiler ledger."""
+    folder = out / "运动研读"
+    result = cli(
+        "study",
+        project,
+        "-p",
+        "windows",
+        "--no-build",
+        "--script",
+        "course.json",
+        "--at",
+        "0,82,150",
+        "--select",
+        "/state/speed",
+        "--entity",
+        "actor",
+        "--wav",
+        "--out",
+        folder,
+    )
+    report = read_object(folder / "index.json")
+    require(report["host"] == "opengl" and result["ticks"] == [0, 82, 150], "Missing study moments")
+    require(read_object(project / "game.json")["script"] in report["sourceFiles"], "Missing Lua source")
+    require((folder / "index.html").is_file() and (folder / "sheet.png").is_file(), "Missing visual review")
+    images = []
+    for moment in report["moments"]:
+        require("actor" in moment["entities"], "Missing player observation")
+        digest = sha256(folder / moment["image"])
+        require(digest == moment["sha256"], "Study frame differs from its receipt")
+        images.append(digest)
+    require(len(set(images)) == 3, "Missing motion between study frames")
+    with wave.open(str(folder / "mix.wav"), "rb") as audio:
+        frames = audio.getnframes()
+        require(frames == report["audioMix"]["frames"] and any(audio.readframes(frames)), "Missing game audio")
+    return {"ticks": result["ticks"], "images": images, "audioFrames": frames}
 
 
 def observe_player(cli, project, out):
@@ -407,6 +446,7 @@ def exercise(kit, work, desktop):
 
     previews = {}
     observed = {}
+    review = {}
     if native:
         test_game(folder, "windows")
         export("windows", True, env)
@@ -428,6 +468,7 @@ def exercise(kit, work, desktop):
                 test_game(project, "web")
             if template == "locomotion":
                 require((project / "assets/actor.graph.json").is_file(), "Missing player animation graph")
+                review = review_course(cli, project, out)
                 observed = observe_player(cli, project, out)
                 regenerate(project / "art/step.py", work / "step.wav")
                 regenerate(project / "art/surface.py", work / "materials")
@@ -464,6 +505,7 @@ def exercise(kit, work, desktop):
         "releaseLaunch": launch,
         "studio": previews,
         "live": observed,
+        "study": review,
         "replays": tests,
     }
 
