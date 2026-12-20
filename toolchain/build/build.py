@@ -708,7 +708,12 @@ def build_project(project, build, platform, *, jobs=None, tests=False, clean=Fal
                     "compilerRetry": True,
                     "remedy": "请修复源码或着色器编译错误后直接重试。保留现有构建目录可复用已完成的编译结果。",
                 }
-            raise Problem("build_failed", str(exc), log=detail, **retry) from exc
+            message, diagnostics = str(exc), {}
+            if isinstance(exc, subprocess.CalledProcessError):
+                from toolchain.build.diagnostics import summarize
+
+                message, diagnostics = summarize(project, exc, log if quiet else None)
+            raise Problem("build_failed", message, **diagnostics, log=detail, **retry) from exc
 
 
 def main():

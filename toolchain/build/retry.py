@@ -52,7 +52,7 @@ def _object(name):
     """Accept one ordinary MSVC object, never a PCH, response file or link edge."""
     return (
         isinstance(name, str)
-        and re.fullmatch(r"[\w. +\-\/]+?\.(?:c|cc|cpp|cxx)\.obj", name, re.I)
+        and re.fullmatch(r"[\w. +\-\/()（）\[\]【】]+?\.(?:c|cc|cpp|cxx)\.obj", name, re.I)
         and all(p and not p.startswith(".") and p.strip() == p for p in name.split("/"))
         and "CMakeFiles" in name.split("/")
         and not name.split("/")[-1].startswith("cmake_pch.")
