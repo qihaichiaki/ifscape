@@ -972,29 +972,113 @@ World World::fromJson(const Json& description, const PrefabLoader& readPrefab) {
     w.validate();
     return w;
 }
-Json World::toJson() const {
-    Json j = write(*this);
-    j["camera2d"] = write(camera2d); j["camera3d"] = write(camera3d); j["environment"] = write(environment);
-    if (ocean) j["ocean"]=write(*ocean);
-    j["solver3d"] = write(solver3d);
-    for (const auto& [id, joint] : joints_) {
+Json scene::worldHeader(const World& world) {
+    Json j = write(world);
+    j["camera2d"] = write(world.camera2d);
+    j["camera3d"] = write(world.camera3d);
+    j["environment"] = write(world.environment);
+    if (world.ocean)
+        j["ocean"] = write(*world.ocean);
+    j["solver3d"] = write(world.solver3d);
+    for (const auto& [id, joint] : world.joints3D()) {
         auto item = joint.toJson();
         item["id"] = id;
         j["joints3d"].push_back(std::move(item));
     }
-    auto& entities = j["entities"] = Json::array();
-    for (const auto& [id,e] : objects_) {
-        auto object = write(e);
-        if (e.sprite) object["sprite"] = write(*e.sprite);
-        if (e.mesh) object["mesh"] = write(*e.mesh);
-        if (e.light) object["light"] = write(*e.light);
-        if (e.probe) object["probe"] = write(*e.probe);
-        if (const auto it=emitters_.find(id);it!=emitters_.end()) object["emitter3d"]=write(it->second);
-        if (const auto it=zones_.find(id);it!=zones_.end()) object["acousticZone"]=write(it->second);
-        if (e.body2d) object["body2d"] = write(*e.body2d);
-        if (e.body3d) object["body3d"] = write(*e.body3d);
-        entities.push_back(std::move(object));
+    return j;
+}
+
+namespace {
+// The scene writer, full runtime inspection and private frame comparisons
+// must see the same components, including optional sparse components.
+template <class Emit> void components(const World& world, const Entity& e, Emit emit) {
+    emit("", e);
+    if (e.sprite)
+        emit("sprite", *e.sprite);
+    if (e.mesh)
+        emit("mesh", *e.mesh);
+    if (e.light)
+        emit("light", *e.light);
+    if (e.probe)
+        emit("probe", *e.probe);
+    if (auto it = world.emitters3D().find(e.id); it != world.emitters3D().end())
+        emit("emitter3d", it->second);
+    if (auto it = world.acousticZones().find(e.id); it != world.acousticZones().end())
+        emit("acousticZone", it->second);
+    if (e.body2d)
+        emit("body2d", *e.body2d);
+    if (e.body3d)
+        emit("body3d", *e.body3d);
+}
+template <class Archive> void observed(Archive emit, const Vec3& origin, const Mat4* node) {
+    emit("worldPosition", origin);
+    if (node) {
+        auto columns = Json::array();
+        for (int i = 0; i < 4; ++i)
+            columns.push_back(encode(Vec3((*node)[i])));
+        emit("parentNodeFrame", columns);
     }
+}
+#if defined(IFSCAPE_DEV) && !defined(__EMSCRIPTEN__)
+// Deterministic for this executable only. The schema fixes the type of each
+// named field. Scalars keep their bits (including signed zero), strings have
+// lengths, and compound values reuse the ordinary codec and self-delimiting
+// CBOR. Never compare struct padding, object addresses or author-side IDs.
+struct Record {
+    std::string& bytes;
+    template <class T> void scalar(const T& value) const {
+        static_assert(std::is_arithmetic_v<T>);
+        bytes.append(reinterpret_cast<const char*>(&value), sizeof(value));
+    }
+    template <class T> void operator()(const char* key, const T& value) const {
+        bytes.append(key).push_back('\0');
+        if constexpr (std::is_arithmetic_v<T>)
+            scalar(value);
+        else if constexpr (std::is_same_v<T, std::string>) {
+            scalar(value.size());
+            bytes.append(value);
+        } else if constexpr (std::is_same_v<T, Vec2> || std::is_same_v<T, Vec3> || std::is_same_v<T, Vec4>) {
+            for (int i = 0; i < value.length(); ++i)
+                scalar(value[i]);
+        } else if constexpr (std::is_same_v<T, Json>)
+            Json::to_cbor(value, bytes);
+        else
+            Json::to_cbor(encode(value), bytes);
+    }
+};
+#endif
+} // namespace
+Json scene::entityRow(const World& world, const Entity& entity, const Vec3* origin, const Mat4* node) {
+    Json object;
+    components(world, entity, [&](const char* name, const auto& part) {
+        if (*name)
+            object[name] = write(part);
+        else
+            object = write(part);
+    });
+    if (origin)
+        observed(Writer{object}, *origin, node);
+    return object;
+}
+#if defined(IFSCAPE_DEV) && !defined(__EMSCRIPTEN__)
+void scene::recordRow(const World& world, const Entity& entity, const Vec3& origin, const Mat4* node,
+                      std::string& bytes) {
+    bytes.clear();
+    Record record{bytes};
+    components(world, entity, [&](const char* name, const auto& part) {
+        bytes.push_back('\0'); // component separator, distinct from a field
+        bytes.append(name).push_back('\0');
+        fields(record, part);
+    });
+    bytes.push_back('\0');
+    observed(record, origin, node);
+}
+#endif
+Json World::toJson() const {
+    auto j = scene::worldHeader(*this);
+    auto& entities = j["entities"] = Json::array();
+    for (const auto& [id, e] : objects_)
+        entities.push_back(scene::entityRow(*this, e));
     return j;
 }
 } // namespace ifscape

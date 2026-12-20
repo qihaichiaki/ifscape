@@ -1,13 +1,14 @@
 #pragma once
 
-#include <ifscape/ifscape.hpp>
+#include "runtime/runtime.hpp"
+#include "scene/components.hpp"
 #include <string>
 #include <vector>
 
 namespace ifscape {
 
-// Private to a hidden Windows development player. Compare the exact inspected
-// values, not scene files: scripts, physics and streaming can move other rows.
+// Private to a hidden Windows development player. Compare inspected values,
+// never authored files: scripts, physics and streaming can move other rows.
 class PreviewEntities {
     struct Row {
         std::string id;
@@ -17,58 +18,75 @@ class PreviewEntities {
     std::string token_;
     static constexpr size_t limit = 64 * 1024 * 1024;
 
-    void capture(Json& report, const std::string& requested, const std::string& token) {
-        auto& entities = report.at("final").at("entities");
-        if (!entities.is_object() || entities.size() < 256 || entities.size() > 131072) {
+    Json collect(const Runtime& runtime, const std::string& requested, const std::string& token, Json& report) {
+        const auto& objects = runtime.context().world.entities();
+        if (objects.size() < 256 || objects.size() > 131072) {
             clear();
-            return;
+            return runtime.inspect();
         }
-        if (entities.size() != rows_.size()) {
+        if (objects.size() != rows_.size()) {
             clear();
-            rows_.resize(entities.size());
+            rows_.resize(objects.size());
         }
         bool match = !requested.empty() && requested == token_;
-        std::vector<size_t> changed;
         size_t retained = rows_.capacity() * sizeof(Row);
-        size_t index = 0;
+        size_t index = 0, omitted = 0;
         std::string encoded;
-        for (auto it = entities.cbegin(); it != entities.cend(); ++it, ++index) {
-            auto& row = rows_[index];
-            if (it.key() != row.id) {
+        auto unchanged = [&](const std::string& id) {
+            auto& row = rows_.at(index++);
+            if (row.id != id) {
                 match = false;
-                row.id = it.key();
+                row.id = id;
             }
-            // CBOR preserves types and signed zero. Keep a single baseline
-            // without retaining a second tree of JSON allocations.
-            encoded.clear();
-            Json::to_cbor(it.value(), encoded);
-            if (encoded != row.bytes) {
-                if (match) {
-                    changed.push_back(index);
-                    if (changed.size() > 4096 || changed.size() * 2 > entities.size())
-                        match = false;
-                }
+            const bool same = row.bytes == encoded;
+            if (!same)
                 row.bytes = encoded;
-            }
             retained += row.id.capacity() + row.bytes.capacity() + 2;
-            if (retained > limit) {
-                clear();
-                return;
+            if (retained > limit)
+                throw std::length_error("entity cache full");
+            if (match && same) {
+                ++omitted;
+                return true;
             }
+            if (index - omitted > 4096 || (index - omitted) * 2 > rows_.size())
+                match = false;
+            return false;
+        };
+        auto result =
+            runtime.inspect([&](const World& world, const Entity& entity, const Vec3& origin, const Mat4* node) {
+                scene::recordRow(world, entity, origin, node, encoded);
+                return unchanged(entity.id);
+            });
+        if (!index) {
+            // Streaming adds cell provenance to the completed JSON. Compare
+            // that final object, not a row sampled before the cell update.
+            auto& entities = result.at("entities");
+            if (entities.size() != rows_.size()) {
+                clear();
+                return result;
+            }
+            Json changed = Json::object();
+            for (const auto& [id, object] : entities.items()) {
+                encoded.clear();
+                Json::to_cbor(object, encoded);
+                if (!unchanged(id) && match)
+                    changed[id] = object;
+            }
+            if (match)
+                entities.swap(changed);
+        } else if (index != rows_.size()) {
+            throw std::logic_error("incomplete inspection");
+        } else if (!match && omitted) {
+            // A late rename or large rewrite invalidated an earlier omission.
+            // Only re-inspect the same paused world. Never retry the mount.
+            result = runtime.inspect();
         }
         Json frame = {{"id", token}, {"count", rows_.size()}, {"cacheBytes", retained}};
-        Json delta = Json::object();
-        if (match) {
+        if (match)
             frame["base"] = requested;
-            for (const auto n : changed) {
-                const auto& id = rows_[n].id;
-                delta[id] = entities.at(id);
-            }
-        }
         token_ = token;
         report["entityFrame"] = std::move(frame);
-        if (match)
-            entities.swap(delta);
+        return result;
     }
 
   public:
@@ -77,22 +95,20 @@ class PreviewEntities {
         token_.clear();
     }
 
-    void apply(const Json& request, const std::string& token, Json& report) {
-        if (!request.contains("entityBase") || !report.value("ok", false))
-            return;
+    Json capture(const Runtime& runtime, const Json& request, const std::string& token, Json& report) {
+        const auto& action = request.at("action");
+        const auto& key = request.at("entityBase");
+        if ((action != "hold" && action != "remount") || !key.is_string())
+            return runtime.inspect();
+        const auto& base = key.get_ref<const std::string&>();
+        if (!base.empty() && (base.size() != 32 || base.find_first_not_of("0123456789abcdef") != std::string::npos))
+            return runtime.inspect();
         try {
-            const auto& action = request.at("action");
-            if (action != "hold" && action != "remount")
-                return;
-            const auto& base = request.at("entityBase").get_ref<const std::string&>();
-            if (!base.empty() && (base.size() != 32 || base.find_first_not_of("0123456789abcdef") != std::string::npos))
-                return;
-            capture(report, base, token);
+            return collect(runtime, base, token, report);
         } catch (const std::exception&) {
-            // The successful game operation must never be retried because
-            // a transport optimization failed. The original rows are intact.
             clear();
             report.erase("entityFrame");
+            return runtime.inspect();
         }
     }
 };

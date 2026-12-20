@@ -121,6 +121,12 @@ def entity_frames(session, scene, doc):
     nodes = [{"id": f"灯-{i:03}"} for i in range(256)]
     nodes[1]["parent"] = nodes[0]["id"]
     nodes[2]["properties"] = {"flag": True}
+    nodes[3].update(position=[0, -10, 1], mesh={"model": "@cube", "materials": {"*": {"roughness": 0.3}}})
+    nodes[4]["light"] = {"intensity": 1.0}
+    nodes[5]["body3d"] = {"type": "static"}
+    nodes[6]["properties"] = {"note": "A\u0000B", "keys": [True, "1", 1.0]}
+    nodes[7]["sprite"] = {"color": "#ffffff"}
+    nodes[8]["rotation"] = [0.0, 0.0, 0.0]
     room = {**doc, "entities": [*doc["entities"], *nodes]}
 
     def mount(base, *, full=False):
@@ -151,6 +157,29 @@ def entity_frames(session, scene, doc):
         complete = session("hold")
         require("entityFrame" not in complete, "ordinary requests were patched")
         require({**previous, **delta} == complete["final"]["entities"], "reconstructed world differs from hold")
+        previous = complete["final"]["entities"]
+        nodes[3]["mesh"]["materials"]["*"]["roughness"] = 0.7
+        nodes[4]["light"]["intensity"] = 0.0
+        nodes[5]["body3d"]["friction"] = 0.72
+        nodes[6]["properties"]["note"] = "A\u0000C"
+        del nodes[7]["sprite"]
+        nodes[8]["rotation"][2] = -0.0
+        token, delta = mount(token)
+        require(set(delta) == {n["id"] for n in nodes[3:9]}, list(delta))
+        updated = session("hold")["final"]["entities"]
+        require({**previous, **delta} == updated, "changed component omitted from frame")
+        # A start hook changes an entity whose authored row didn't change.
+        script = scene.parent.parent / "assets/scripts/main.lua"
+        before = script.read_bytes()
+        try:
+            script.write_text(
+                'return {start=function(c) c.set("灯-020",{visible=false}) end,update=function() end}', encoding="utf8"
+            )
+            token, delta = mount(token)
+            require(set(delta) == {"灯-020"} and not delta["灯-020"]["visible"], delta)
+            require({**updated, **delta} == session("hold")["final"]["entities"], "start hook lost from frame")
+        finally:
+            script.write_bytes(before)
         token, _ = mount(uuid.uuid4().hex, full=True)
         nodes[3]["id"] = "replacement"
         token, _ = mount(token, full=True)
