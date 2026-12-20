@@ -200,6 +200,32 @@ class StudyTests(unittest.TestCase):
         self.assertFalse(plan.folder.exists())
         self.assertFalse(list(self.root.glob(".study-*")))
 
+    def test_lua_study_needs_only_script_sources_even_after_a_cpp_build(self):
+        args = self.command("--at", "3")
+        plan = study.plan(args, self.project)
+        binary = self.root / "build/bin"
+        scripts = {"assets/main.lua": "entry"}
+        program = {"small.exe": "player"}
+        write_json(
+            binary.parent / ".ifscape-identity.json",
+            {
+                "versions": {"resources": {}, "scripts": scripts},
+                "program": program,
+                "luaPlayer": {"program": program},
+            },
+        )
+        for previous in (False, True):
+            if previous:
+                write_json(binary.parent / ".ifscape-inputs.json", {"sources": {"project/src/stale.cpp": "old"}})
+            with (
+                patch.object(study, "execute", return_value={}),
+                patch.object(study, "_index", side_effect=Problem("stop", "Observed inputs.")) as index,
+                self.assertRaises(Problem) as caught,
+            ):
+                study.measure(args, self.project, binary, plan)
+            self.assertEqual(caught.exception.code, "stop")
+            self.assertEqual(index.call_args.args[-1], scripts)
+
     def test_moment_tracks_parented_entity_and_distinguishes_null_from_missing(self):
         args = self.command(
             "--at", "0", "--entity", "specimen", "--select", "/state/a~1b", "--select", "/state/missing"

@@ -11,6 +11,7 @@ from unittest.mock import patch
 
 from toolchain.build import identity, lua_players as players, windows_resources
 from toolchain.build.content import sha256
+from toolchain.build.package import package
 from toolchain.projects.project import Problem, Project, build, read_object, write_json
 
 
@@ -83,6 +84,7 @@ class LuaPlayerFixture(unittest.TestCase):
             release=release,
             tests=tests,
         )
+
 
 class LuaPlayerTests(LuaPlayerFixture):
     def test_all_profiles_use_distinct_programs_and_reuse_unchanged_outputs(self):
@@ -164,6 +166,68 @@ class LuaPlayerTests(LuaPlayerFixture):
         with self.assertRaises(Problem):
             self.compile()
         self.compiler.assert_not_called()
+
+    def test_missing_host_needs_an_independent_matching_compiler_ledger(self):
+        binary = self.compile()
+        receipt = binary.parent / ".ifscape-identity.json"
+        record = read_object(receipt)
+        del record["luaPlayer"]
+        write_json(receipt, record)
+        inputs = {}
+        identity.identify(self.game, inputs=inputs)
+        ledger = binary.parent / ".ifscape-inputs.json"
+        for stale in (None, {"sources": inputs}, {"sources": inputs, "program": {"flight.exe": "old"}}):
+            if stale:
+                write_json(ledger, stale)
+            with self.assertRaises(Problem) as error:
+                self.compile(no_build=True)
+            self.assertEqual(error.exception.code, "stale_build")
+            self.assertIn("--no-build", str(error.exception))
+        # build --tests compiles from source even with a precompiled player.
+        (binary.parent / ".ifscape-compiling").touch()
+        identity.record_inputs(binary.parent, inputs, "", program=record["program"])
+        self.assertEqual(self.compile(no_build=True), binary)
+        self.assertEqual(
+            identity.compiled_program(
+                {"game.js": "js", "game.wasm": "wasm", "game.data": "data", "index.html": "html"}
+            ),
+            {"game.js": "js", "game.wasm": "wasm"},
+        )
+
+    def test_export_verifies_the_actual_player_even_with_consistent_local_receipts(self):
+        for platform, name in (("windows", "flight.exe"), ("web", "game.wasm")):
+            with self.subTest(platform=platform):
+                binary = self.compile(platform, "release")
+                dev = self.compile(platform, "dev")
+                receipt = binary.parent / ".ifscape-identity.json"
+                record = read_object(receipt)
+                host = record["luaPlayer"]
+                (binary / name).write_bytes((dev / name).read_bytes())
+                changed = sha256(binary / name)
+                record["program"][name] = host["program"][name] = changed
+                write_json(receipt, record)
+                with self.assertRaises(Problem) as error:
+                    self.compile(platform, "release", no_build=True)
+                self.assertEqual(error.exception.code, "stale_build")
+                if platform == "windows":
+                    # Recreate even the warm-build key. Export still has to
+                    # reproduce the player independently of these local files.
+                    host["windowsKey"] = players._windows_key(
+                        self.game, record["versions"], host["indexSha256"], "release", changed
+                    )
+                    write_json(receipt, record)
+                dest = self.home / ("delivery-" + platform)
+                with self.assertRaises(Problem) as error:
+                    package(self.game, platform, binary, dest, zip_only=True)
+                self.assertEqual(error.exception.code, "stale_build")
+                self.assertFalse(dest.exists())
+
+    def test_export_rechecks_installed_player_after_build(self):
+        binary = self.compile("windows", "release")
+        (self.index.parent / "windows/release/player.exe").write_bytes(b"other")
+        with self.assertRaises(Problem) as error:
+            package(self.game, "windows", binary, self.home / "delivery")
+        self.assertEqual(error.exception.code, "invalid_lua_players")
 
     def test_hybrid_core_tests_source_and_unbundled_platform_still_compile(self):
         self.install("windows")
