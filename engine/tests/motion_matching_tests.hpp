@@ -1,0 +1,244 @@
+#pragma once
+
+// Real clips with deliberately simple, known features let the tests check
+// exact search, ties, and blend weights independently of the Python baker.
+Json matchFixture(Assets& assets, const animation::Rig& rig, const std::string& file) {
+    auto index = Json::parse(R"({
+      "version":1, "nodes":["ball_l","ball_r","pelvis"],"sampleRate":24,"horizons":[0.2,0.4,0.6],
+      "weights":{"pose":1,"poseVelocity":1,"velocity":1,"turn":0.1,"path":1,"facing":1},
+      "scales":{"pose":1,"poseVelocity":1,"velocity":1,"turn":60,"path":1,"facing":1},
+      "settings":{"interval":0.025,"fade":0.2,"bias":0.02,"minRate":0.5,"maxRate":1.5},
+      "clips":[{"clip":"Idle_Loop","velocity":[0,0]}, {"clip":"Walk","velocity":[0,1]},
+               {"clip":"Jog","velocity":[0,5]}, {"clip":"Sprint","velocity":[0,9]}]
+    })");
+    const auto& bytes = assets.bytes(file);
+    index["modelSha256"] = sha256({reinterpret_cast<const char*>(bytes.data()), bytes.size()});
+    for (auto& clip : index["clips"]) {
+        const auto seconds = double(rig.clips().at(clip.at("clip").get<std::string>()).duration);
+        const auto n = int(std::ceil(seconds * 24 - 1.e-5));
+        const auto speed = clip["velocity"][1].get<float>();
+        clip["duration"] = seconds;
+        for (int i = 0; i <= n; ++i) {
+            animation::MotionFeatures row{};
+            row[0] = float(i) / n;
+            row[19] = speed;
+            for (int h = 0; h < 3; ++h) {
+                row[22 + h * 2] = speed * index["horizons"][h].get<float>();
+                row[28 + h * 2] = 1;
+            }
+            row[33] = speed == 0 ? 1.f : 0.f;
+            row[34] = 1 - row[33];
+            clip["rows"].push_back(row);
+        }
+    }
+    return index;
+}
+
+void matchSearchTests(const animation::MotionDatabase& db) {
+    size_t checked = 0, pruned = 0;
+    for (int i = 0; i < 200; ++i) {
+        MotionQuery3D query;
+        query.velocity = {0, float((i * 127) % 317 - 30) / 31};
+        auto& joints = query.pose.emplace();
+        joints[0].position.x = float((i * 61) % 127) / 127;
+        const auto found = db.choose(query, {}, 0);
+        const auto& info = found.evidence;
+        double best = std::numeric_limits<double>::infinity();
+        size_t winner = 0, candidates = 0;
+        const auto square = [](double x) { return x * x; };
+        for (const auto& clip : db.clips)
+            for (size_t row = clip.first; row < clip.first + clip.intervals; ++row) {
+                const auto& sample = db.rows[row];
+                double cost =
+                    square(double(sample[0]) - joints[0].position.x) + square(double(sample[19]) - query.velocity.y);
+                for (int h = 0; h < 3; ++h)
+                    cost += square(double(sample[22 + h * 2]) - query.velocity.y * db.horizons[h]);
+                if (cost + 1.e-9 < best) {
+                    best = cost;
+                    winner = row;
+                }
+                ++candidates;
+            }
+        check(found.change && info.observed && info.row == winner && std::abs(info.selected.total() - best) < 1.e-8 &&
+                  info.evaluated + info.pruned == candidates,
+              "motion search agrees with a blind scan over all candidate frames");
+        checked += info.evaluated;
+        pruned += info.pruned;
+    }
+    check(checked > 0 && pruned > 0, "trajectory boxes actually discard candidates");
+}
+
+void matchScriptTests(Context& c, const fs::path& root, const Json& index) {
+    constexpr auto file = "assets/scripts/matching.lua";
+    const std::string source = R"lua(
+        local asset="assets/matching.json"
+        return {
+            update=function(c)
+                assert(c.motionMatch3D("a")==nil)
+                local idle=c.motionMatch3D("a",asset,nil,.1)
+                assert(idle.clip=="Idle_Loop" and idle.decision.reason=="initial")
+                local joint={position={0,0,0},velocity={0,0,0}}
+                local q={velocity={0,5},turnRate=0,pose={joint,joint,joint},
+                         trajectory={{0,1,0},{0,2,0},{0,3,0}}}
+                local a=c.motionMatch3D("a",asset,q,{seconds=.1,output="motion"})
+                assert(not a.decision and a.clip=="Jog" and a.support[1]==.5 and a.rootDelta[3]==.5)
+                local info=c.motionMatch3D("a").decision
+                assert(info.observed and info.reason=="match" and info.evaluated>0 and info.pruned>0)
+                assert(#info.desired==3 and info.matched[3][2]==3 and info.selected.total<info.continuing.total)
+                assert(c.animationGraph3D("a")==nil)
+                c.animationGraph3D("a",false)
+                assert(c.motionMatch3D("b",asset,q,{output="pose"})==nil)
+                c.motionMatch3D("b",false)
+                assert(c.motionMatch3D("b")==nil)
+                c.state.match=c.motionMatch3D("a")
+            end,
+            draw=function(c)
+                assert(c.motionMatch3D("a").time==c.state.match.time)
+            end
+        }
+    )lua";
+    writeJsonFile(root / "assets/matching.json", index);
+    writeBytes(root / file, Bytes(source.begin(), source.end()));
+    Assets assets({root});
+    Script script(assets, file);
+    script.call("update", c);
+    script.call("draw", c);
+#ifdef IFSCAPE_DEV
+    animation::Sockets cache;
+    Json args{{"id", "a"}};
+    const auto sample = [&] { return playtest::sampleMotion(args, assets, cache, c.world, false, nullptr); };
+    const auto observed = sample();
+    check(!observed.contains("graph") && observed.at("matching") == c.state.at("match"),
+          "playtest and Lua observe the same last query and blended pose");
+    args["settings"] = {{"animation", "Walk"}};
+    check(!sample().contains("matching") && MotionMatching3D::inspect(*c.world.get("a").mesh)->clip == "Jog",
+          "a manual preview leaves live matching state alone");
+#endif
+    constexpr auto bad = "assets/scripts/matching-denied.lua";
+    const std::string denied = R"(return {update=function() end,draw=function(c) c.motionMatch3D("a",false) end})";
+    writeBytes(root / bad, Bytes(denied.begin(), denied.end()));
+    Script readOnly(assets, bad);
+    rejects([&] { readOnly.call("draw", c); }, "draw cannot mutate motion matching");
+    for (const auto* argsText :
+         {"{velocity={1}}", "{turn=2}", "{pose={1,2,3}}", "{trajectory={{1,2}}}",
+          "{goal={velocity={0,1},turnSpeed=-1}}", "{goal={yaw=30}}", "nil,{output='events'}", "nil,{seconds=.3}"}) {
+        const auto invalid = std::string(R"(return {update=function(c) c.motionMatch3D("b","assets/matching.json",)") +
+                             argsText + ") end}";
+        writeBytes(root / bad, Bytes(invalid.begin(), invalid.end()));
+        Assets reloaded({root});
+        Script invalidScript(reloaded, bad);
+        rejects([&] { invalidScript.call("update", c); }, "malformed match query must fail");
+        check(!MotionMatching3D::inspect(*c.world.get("b").mesh), "a rejected match query never claims a pose");
+    }
+}
+
+void motionMatchingTests(Context& c, const fs::path& root) {
+    auto& mesh = *c.world.get("a").mesh;
+    const auto initial = mesh;
+    Assets assets({root});
+    const auto rig = animation::Rig::load(assets, mesh.model);
+    const auto index = matchFixture(assets, rig, mesh.model);
+    const MotionMatching3D match(c, mesh.model, index);
+    const animation::MotionDatabase db(rig, mesh.model, index);
+    check(match.size() == db.rows.size() && match.horizons() == db.horizons,
+          "index carries its authored sample schedule");
+    matchSearchTests(db);
+    MotionQuery3D corner;
+    corner.velocity = {1, 0};
+    corner.goal = MotionGoal3D{{1, 0}, 90, 0, 450};
+    const auto forecast = db.choose(corner, {}, 0).evidence.desired;
+    const auto last = forecast[2] - forecast[1];
+    check(forecast[0].z == 90 && glm::distance(last, Vec3(0, .2f, 0)) < 1.e-5f,
+          "goal trajectory subtracts the controller's future turn exactly once");
+    corner.trajectory = forecast;
+    rejects([&] { match.step(c, mesh, corner); }, "motion prediction cannot use both goal and trajectory");
+    auto bad = [&](const char* path, Json value) {
+        auto altered = index;
+        altered[Json::json_pointer(path)] = std::move(value);
+        try {
+            MotionMatching3D rejected(c, mesh.model, altered);
+        } catch (const std::exception& error) {
+            const std::string_view message(error.what());
+            check(message.find(mesh.model) != message.npos && message.find(path) != message.npos,
+                  "malformed motion index reports the model and offending location");
+            return;
+        }
+        check(false, "invalid motion index accepted");
+    };
+    bad("/modelSha256", "stale");
+    bad("/nodes/1", "ball_l");
+    bad("/clips/0/rows/0", Json::array());
+    bad("/clips/1/duration", 3.1);
+    bad("/clips/2/next", "gone");
+    bad("/settings/interval", -1);
+    bad("/weights/poseVelocity", -1);
+    const auto idle = match.step(c, mesh, {}, .025);
+    check(idle.clip == "Idle_Loop" && idle.support == Vec2(1, 0) && idle.changed && idle.decision.reason == "initial" &&
+              !AnimationGraph3D::inspect(mesh),
+          "motion matching owns the base pose independently from a graph");
+    MotionQuery3D walk;
+    walk.velocity = {0, 1};
+    const auto step = match.step(c, mesh, walk, .1);
+    check(step.clip == "Walk" && step.from == "Idle_Loop" && step.fadeWeight == .5f && step.support == Vec2(.5f, .5f) &&
+              step.decision.continuing && step.decision.selected.total() < step.decision.continuing->total() &&
+              step.rootDelta == Vec3(0, 0, .1f),
+          "only the incoming clip owns travel, supports blend with the pose");
+    Mesh copy = mesh;
+    auto& layer = mesh.layers.emplace_back();
+    layer.root = "spine_01";
+    layer.animation = "Punch_Jab";
+    layer.weight = .5f;
+    layer.time = .2f;
+    const auto observe = [&] { return Vec3(c.socket("a", "hand_r")[3]); };
+    const auto hand = observe();
+    MotionQuery3D jog;
+    jog.velocity = {0, 5};
+    const auto switchTo = match.step(c, mesh, jog, .0001);
+    check(switchTo.clip == "Jog" && switchTo.from == "Walk" && glm::distance(hand, observe()) < .001f &&
+              MotionMatching3D::inspect(copy)->clip == "Walk" && mesh.layers.size() == 1,
+          "an interrupted match captures the live blended pose once and preserves checkpoints and layers");
+    const auto held = match.step(c, mesh, walk, .01);
+    check(!held.searched && !held.changed && held.decision.row == switchTo.decision.row && held.time > switchTo.time,
+          "queries are throttled independently of playback, last search evidence is retained");
+    c.frozen = true;
+    const auto frozen = match.step(c, mesh, walk);
+    c.frozen = false;
+    check(!frozen.searched && !frozen.changed && frozen.time == held.time && frozen.rootDelta == Vec3(0),
+          "frozen matching does not replay motion");
+    auto invalid = jog;
+    invalid.velocity.x = std::numeric_limits<float>::quiet_NaN();
+    rejects([&] { match.step(c, mesh, invalid); }, "motion matching rejects nonfinite input");
+    rejects([&] { match.step(c, mesh, jog, -.1); }, "motion matching rejects negative seconds");
+    check(MotionMatching3D::inspect(mesh)->time == held.time, "invalid input cannot advance motion");
+    MotionMatching3D::reset(mesh);
+    jog.pose.emplace()[0].position.x = .5f;
+    const auto observed = match.step(c, mesh, jog, 0);
+    check(observed.clip == "Jog" && std::abs(observed.phase - .5) < .03 && observed.decision.observed,
+          "fresh measured pose selects a nonzero phase");
+    match.step(c, mesh, jog, .1);
+    const auto still = match.step(c, mesh, {}, .1);
+    check(still.clip == "Idle_Loop" && still.rootDelta == Vec3(0), "controller stop settles the moving cycle");
+    const AnimationGraph3D graph(c, mesh.model,
+                                 Json::parse(R"({"initial":"jump","states":{"jump":{"clip":"Jump_Loop"}}})"));
+    graph.step(c, mesh, Json::object());
+    MotionMatching3D::reset(mesh);
+    check(!MotionMatching3D::inspect(mesh) && AnimationGraph3D::inspect(mesh)->state == "jump",
+          "a state graph can take over a previously matched actor");
+    mesh = initial;
+    auto transit = index;
+    transit["clips"][3]["next"] = "Jog";
+    const MotionMatching3D oneShot(c, mesh.model, transit);
+    MotionQuery3D sprint;
+    sprint.velocity = {0, 9};
+    for (int i = 0; i < 3; ++i)
+        check(oneShot.step(c, mesh, sprint, .2).clip == "Sprint", "one-shot plays until its final interval");
+    const auto tail = oneShot.step(c, mesh, sprint, .1);
+    check(tail.clip == "Jog" && tail.decision.reason == "next" && tail.time > 0 &&
+              std::abs(tail.rootDelta.z - .85f) < 1.e-4f,
+          "one-shot carries fractional time and root travel to its successor without selecting itself again");
+    mesh = initial;
+    const auto other = *c.world.get("b").mesh;
+    matchScriptTests(c, root, index);
+    *c.world.get("b").mesh = other;
+    mesh = initial;
+}

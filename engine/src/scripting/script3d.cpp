@@ -1,5 +1,7 @@
 #include "script3d.hpp"
 #include "animation/graph_status.hpp"
+#include "animation/motion_status.hpp"
+#include <type_traits>
 #include "scene/components.hpp"
 #include <ifscape/character3d.hpp>
 #include <ifscape/footing3d.hpp>
@@ -299,11 +301,13 @@ const T& Animations::load(Context& c, const Mesh& mesh, const std::string& path,
     if (found == cache.end()) {
         try {
             T player(c, mesh.model, c.readJson(path));
-            const auto count = keys_ + player.size();
-            if (count > 8192 || players_.size() + graphs_.size() >= 256)
-                throw std::invalid_argument("Lua animations exceed 256 profiles or 8192 keys");
+            constexpr bool matching = std::is_same_v<T, MotionMatching3D>;
+            auto& total = matching ? matchRows_ : keys_;
+            const auto count = total + player.size();
+            if (count > (matching ? 131072 : 8192) || players_.size() + graphs_.size() + matches_.size() >= 256)
+                throw std::invalid_argument("Lua animations exceed 256 profiles, 8192 keys or 131072 motion samples");
             found = cache.emplace(Key{path, mesh.model}, std::move(player)).first;
-            keys_ = count;
+            total = count;
         } catch (const std::exception& error) {
             throw std::invalid_argument(path + ": " + error.what());
         }
@@ -311,28 +315,93 @@ const T& Animations::load(Context& c, const Mesh& mesh, const std::string& path,
     return found->second;
 }
 
+namespace {
+struct TickOptions {
+    double seconds = 1. / 60;
+    std::string_view output = "full";
+};
+TickOptions tickOptions(const Json& options, std::string_view compact) {
+    if (options.is_number())
+        return {options.get<double>()};
+    fields(options, {"seconds", "output"});
+    TickOptions result;
+    if (const auto it = options.find("seconds"); it != options.end()) {
+        if (!it->is_number())
+            throw std::invalid_argument("expected a number for seconds");
+        result.seconds = it->get<double>();
+    }
+    if (const auto it = options.find("output"); it != options.end()) {
+        const auto* mode = it->get_ptr<const std::string*>();
+        if (!mode || (*mode != "full" && *mode != compact && *mode != "pose"))
+            throw std::invalid_argument("output must be full, " + std::string(compact) + " or pose");
+        result.output = *mode;
+    }
+    return result;
+}
+MotionQuery3D matchQuery(const Json& inputs) {
+    fields(inputs, {"velocity", "turnRate", "trajectory", "goal", "pose"});
+    const auto velocity = [](const Json& v) {
+        if (!v.is_array() || v.size() != 2)
+            throw std::invalid_argument("velocity expects local {x,z} in units/second");
+        return Vec2(number(v[0]), number(v[1]));
+    };
+    MotionQuery3D query;
+    if (const auto v = inputs.find("velocity"); v != inputs.end())
+        query.velocity = velocity(*v);
+    query.turnRate = number(inputs, "turnRate", 0);
+    if (const auto target = inputs.find("goal"); target != inputs.end()) {
+        fields(*target, {"velocity", "yaw", "acceleration", "turnSpeed"});
+        auto& goal = query.goal.emplace();
+        goal.velocity = velocity(target->at("velocity"));
+        goal.yaw = number(*target, "yaw", 0);
+        goal.acceleration = number(*target, "acceleration", goal.acceleration);
+        goal.turnSpeed = number(*target, "turnSpeed", goal.turnSpeed);
+    }
+    if (const auto path = inputs.find("trajectory"); path != inputs.end()) {
+        if (!path->is_array() || path->size() != 3)
+            throw std::invalid_argument("trajectory expects three {x,z,yawDegrees} targets");
+        auto& targets = query.trajectory.emplace();
+        for (size_t i = 0; i < targets.size(); ++i)
+            targets[i] = point((*path)[i]);
+    }
+    if (const auto pose = inputs.find("pose"); pose != inputs.end()) {
+        if (!pose->is_array() || pose->size() != 3)
+            throw std::invalid_argument("pose expects observations of the left foot, right foot and hips");
+        auto& joints = query.pose.emplace();
+        for (size_t i = 0; i < joints.size(); ++i) {
+            const auto& joint = (*pose)[i];
+            fields(joint, {"position", "velocity"});
+            joints[i].position = point(joint.at("position"));
+            joints[i].velocity = point(joint.at("velocity"));
+        }
+    }
+    return query;
+}
+} // namespace
+
+Json Animations::match(Context& c, Entity& actor, const std::string& path, const Json& inputs, const Json& options) {
+    auto& mesh = *actor.mesh;
+    const auto& matcher = load(c, mesh, path, matches_);
+    try {
+        const auto [seconds, output] = tickOptions(options, "motion");
+        const auto frame = matcher.step(c, mesh, matchQuery(inputs), seconds);
+        if (output == "pose")
+            return nullptr;
+        return animation::motionStatus(frame, output == "full");
+    } catch (const std::exception& error) {
+        throw std::invalid_argument(actor.id + ": " + path + ": " + error.what());
+    }
+}
+
+Json Animations::inspectMatch(const Mesh& mesh) {
+    return animation::motionStatus(mesh);
+}
+
 Json Animations::graph(Context& c, Entity& actor, const std::string& path, const Json& inputs, const Json& options) {
     auto& mesh = *actor.mesh;
     const auto& graph = load(c, mesh, path, graphs_);
     try {
-        double seconds = 1. / 60;
-        std::string_view output = "full";
-        if (options.is_number())
-            seconds = options.get<double>();
-        else {
-            fields(options, {"seconds", "output"});
-            if (const auto it = options.find("seconds"); it != options.end()) {
-                if (!it->is_number())
-                    throw std::invalid_argument("expected a number for seconds");
-                seconds = it->get<double>();
-            }
-            if (const auto it = options.find("output"); it != options.end()) {
-                const auto* mode = it->get_ptr<const std::string*>();
-                if (!mode || (*mode != "full" && *mode != "events" && *mode != "pose"))
-                    throw std::invalid_argument("output must be full, events or pose");
-                output = *mode;
-            }
-        }
+        const auto [seconds, output] = tickOptions(options, "events");
         const auto frame = graph.step(c, mesh, inputs, seconds);
         if (output == "pose")
             return nullptr;

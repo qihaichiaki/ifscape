@@ -1,5 +1,6 @@
 #pragma once
 #include <ifscape/animation_graph3d.hpp>
+#include <ifscape/motion_matching3d.hpp>
 #include <ifscape/motion3d.hpp>
 
 namespace ifscape::script3d {
@@ -24,6 +25,8 @@ class Animations {
   public:
     Json step(Context& c, const std::string& id, const std::string& path, const Json& options);
     Json graph(Context& c, Entity& actor, const std::string& path, const Json& inputs, const Json& options);
+    Json match(Context& c, Entity& actor, const std::string& path, const Json& inputs, const Json& options);
+    static Json inspectMatch(const Mesh& mesh);
     static Json inspect(const Mesh& mesh);
 
   private:
@@ -37,7 +40,8 @@ class Animations {
     template <typename T> const T& load(Context& c, const Mesh& mesh, const std::string& path, Cache<T>& cache);
     Cache<AnimationPlayer3D> players_;
     Cache<AnimationGraph3D> graphs_;
-    size_t keys_ = 0;
+    Cache<MotionMatching3D> matches_;
+    size_t keys_ = 0, matchRows_ = 0;
 };
 
 // Each sandbox owns its immutable path descriptions. A name can be rebuilt

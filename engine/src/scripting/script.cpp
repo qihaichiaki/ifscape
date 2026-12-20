@@ -759,18 +759,26 @@ struct Script::Impl {
         if (op == "drag") return result(vector(input.drag(str(1, "LEFT"))));
         if (op == "touching") return boolean(c.touching(str(1), str(2)));
         if (op == "entity") return snapshot(c.world.find(str(1)));
-        if (op == "animationGraph3D") {
+        if (op == "animationGraph3D" || op == "motionMatch3D") {
+            const bool matching = op == "motionMatch3D";
             auto& actor = c.world.get(str(1));
-            check(actor.mesh.has_value(), "animationGraph3D requires a mesh");
+            check(actor.mesh.has_value(),
+                  matching ? "motionMatch3D requires a mesh" : "animationGraph3D requires a mesh");
             if (lua_gettop(L) == 1)
-                return nullable(script3d::Animations::inspect(*actor.mesh));
-            check(!drawing, "animationGraph3D writes are unavailable in draw");
+                return nullable(matching ? script3d::Animations::inspectMatch(*actor.mesh)
+                                         : script3d::Animations::inspect(*actor.mesh));
+            check(!drawing, matching ? "motionMatch3D writes are unavailable in draw"
+                                     : "animationGraph3D writes are unavailable in draw");
             if (lua_isboolean(L, 2) && !lua_toboolean(L, 2)) {
-                AnimationGraph3D::reset(*actor.mesh);
+                if (matching)
+                    MotionMatching3D::reset(*actor.mesh);
+                else if (!MotionMatching3D::inspect(*actor.mesh))
+                    AnimationGraph3D::reset(*actor.mesh);
                 return 0;
             }
-            const auto value = animations.graph(c, actor, resource(2, "assets/", {".json"}), optionalData(3),
-                                                optionalData(4, 1. / 60));
+            const auto operation = matching ? &script3d::Animations::match : &script3d::Animations::graph;
+            const auto value = (animations.*operation)(c, actor, resource(2, "assets/", {".json"}), optionalData(3),
+                                                       optionalData(4, 1. / 60));
             return value.is_null() ? 0 : result(value);
         }
         if (op=="worldPoint" || op=="localPoint") {
@@ -1170,6 +1178,7 @@ struct Script::Impl {
                   "constraint3D",  "worldPoint",    "localPoint",   "footing3D",    "morph3D",    "animation3D",
                   "nodes3D", "nodeVisible3D",
                   "animationGraph3D",
+                  "motionMatch3D",
                   "navLoad3D",     "navSave3D",     "navInspect3D", "navNearest3D", "navPath3D",  "navBlock3D",
                   "navLink3D",     "navSteer3D",    "navReset3D",   "sequence3D",   "sample3D",   "waterAt",
                   "trail",         "ribbon",        "emit",         "freeze",       "region",     "glow", "light2D",

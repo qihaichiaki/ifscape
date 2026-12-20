@@ -3,12 +3,14 @@
 #include "rig.hpp"
 
 namespace ifscape::animation {
+struct MatchPlayback;
 // Only interrupted fades need a snapshot. Capture local joints and morphs
 // before gameplay layers or IK, independently for the animated LOD.
 struct CapturedPose {
     LocalPose main, lod;
     std::string lodModel;
 };
+std::shared_ptr<const CapturedPose> capturePose(Sockets&, Assets&, const Mesh&);
 struct PoseTransition {
     std::shared_ptr<const CapturedPose> capture;
     std::string animation, blendAnimation;
@@ -17,6 +19,7 @@ struct PoseTransition {
 };
 struct GraphState {
     std::shared_ptr<const Graph> owner;
+    std::shared_ptr<MatchPlayback> matching;
     std::vector<double> bookmarks;
     AnimationGraphFrame3D frame;
     AnimationTick3D tick, outgoing;

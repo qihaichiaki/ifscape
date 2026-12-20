@@ -7,6 +7,18 @@
 
 namespace ifscape {
 namespace animation {
+std::shared_ptr<const CapturedPose> capturePose(Sockets& sockets, Assets& assets, const Mesh& mesh) {
+    auto capture = std::make_shared<CapturedPose>();
+    capture->main = sockets.rig(assets, mesh.model).basePose(mesh);
+    if (!mesh.lodModel.empty() && !mesh.lodModel.starts_with("@")) {
+        const auto& lod = sockets.rig(assets, mesh.lodModel);
+        capture->lodModel = mesh.lodModel;
+        if (!lod.clips().empty())
+            capture->lod = lod.basePose(mesh, true);
+    }
+    return capture;
+}
+
 AnimationTick3D Graph::State::tick(const Values& values, double seconds) const {
     AnimationTick3D result;
     result.seconds = seconds;
@@ -124,7 +136,7 @@ size_t AnimationGraph3D::size() const {
 }
 
 std::optional<AnimationGraphFrame3D> AnimationGraph3D::inspect(const Mesh& mesh) {
-    if (!mesh.graph || mesh.graph->owner->model != mesh.model)
+    if (!mesh.graph || !mesh.graph->owner || mesh.graph->owner->model != mesh.model)
         return {};
     return mesh.graph->frame;
 }
@@ -201,17 +213,7 @@ AnimationGraphFrame3D AnimationGraph3D::step(const Context& c, Mesh& mesh, const
         if (selected && playback->transition) {
             // A nested chain of interrupted fades would grow unbounded.
             // Collapse the visible base once, excluding all gameplay overlays.
-            auto capture = std::make_shared<CapturedPose>();
-            auto& sockets = c.session_->sockets;
-            auto& assets = *c.session_->assets;
-            capture->main = sockets.rig(assets, mesh.model).basePose(mesh);
-            if (!mesh.lodModel.empty() && !mesh.lodModel.starts_with("@")) {
-                const auto& lod = sockets.rig(assets, mesh.lodModel);
-                capture->lodModel = mesh.lodModel;
-                if (!lod.clips().empty())
-                    capture->lod = lod.basePose(mesh, true);
-            }
-            transition->capture = std::move(capture);
+            transition->capture = capturePose(c.session_->sockets, *c.session_->assets, mesh);
         } else if (!selected && playback->transition->capture)
             transition->capture = playback->transition->capture;
         else
