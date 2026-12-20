@@ -302,6 +302,7 @@ def build(source, studio, dest, workspace_config=None, *, standalone=False, arch
         "App.cs",
         "Launcher.cs",
         "HubViews.cs",
+        "PlayerSettings.cs",
         "Launcher.xaml",
         "branding/ifscape.ico",
     )

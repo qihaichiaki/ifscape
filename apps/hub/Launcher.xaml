@@ -182,11 +182,15 @@
         </Border>
         <StackPanel Grid.Row="1" Margin="0,13,0,0">
          <DockPanel>
-          <Button x:Name="ProjectUsage" DockPanel.Dock="Right" Style="{StaticResource Small}" FontSize="12"
-                  Height="25" Padding="9,0" Margin="6,0,0,0" Content="查看占用" ToolTip="在存储空间中定位这份工程"/>
+          <Button x:Name="EditPlayer" DockPanel.Dock="Right" Style="{StaticResource Small}" FontSize="12"
+                  Height="26" Padding="9,0" Margin="6,0,0,0" Content="作品设置" ToolTip="调整作品名、图标、封面和玩家选项"/>
           <TextBlock x:Name="Name" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" TextWrapping="Wrap" MaxHeight="54"/>
          </DockPanel>
-         <TextBlock x:Name="Info" Foreground="{StaticResource Dim}" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,5,0,9"/>
+         <DockPanel Margin="0,5,0,6">
+          <Button x:Name="ProjectUsage" DockPanel.Dock="Right" Style="{StaticResource Small}" FontSize="12"
+                  Height="24" Padding="9,0" Margin="6,0,0,0" Content="查看占用" ToolTip="在存储空间中定位这份工程"/>
+          <TextBlock x:Name="Info" Foreground="{StaticResource Dim}" FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+         </DockPanel>
          <DockPanel Margin="0,0,0,10">
           <Button x:Name="Fork" DockPanel.Dock="Right" Content="从此新建" Height="24" Margin="6,0,0,0"
                   Style="{StaticResource Small}" Padding="8,0" FontSize="12"
@@ -221,6 +225,152 @@
        </Grid>
       </Border>
      </Grid>
+    </Grid>
+
+    <Grid x:Name="Player" Visibility="Collapsed">
+     <Grid.Resources>
+      <Style TargetType="CheckBox">
+       <Setter Property="Foreground" Value="#D2DDE6"/><Setter Property="Cursor" Value="Hand"/>
+       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="CheckBox">
+        <StackPanel Orientation="Horizontal" Background="Transparent">
+         <Border x:Name="ToggleBox" BorderBrush="#6B8294" Background="#10171F" BorderThickness="1"
+                 CornerRadius="4" Width="17" Height="17" Margin="0,0,7,0">
+          <Path x:Name="Tick" Stroke="#102F29" StrokeThickness="2" Data="M 3,7 L 6,10 L 12,4" Visibility="Hidden"/>
+         </Border>
+         <ContentPresenter VerticalAlignment="Center"/>
+        </StackPanel>
+        <ControlTemplate.Triggers>
+         <Trigger Property="IsChecked" Value="True">
+          <Setter TargetName="ToggleBox" Property="Background" Value="{StaticResource Mint}"/>
+          <Setter TargetName="Tick" Property="Visibility" Value="Visible"/>
+         </Trigger>
+         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="ToggleBox" Property="BorderBrush" Value="{StaticResource Mint}"/></Trigger>
+         <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="ToggleBox" Property="BorderBrush" Value="{StaticResource Gold}"/></Trigger>
+        </ControlTemplate.Triggers>
+       </ControlTemplate></Setter.Value></Setter>
+      </Style>
+      <Style TargetType="ComboBoxItem">
+       <Setter Property="Foreground" Value="#EEF5F6"/>
+       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBoxItem">
+        <Border x:Name="Choice" Background="Transparent" CornerRadius="4" Padding="9,6">
+         <ContentPresenter/>
+        </Border>
+        <ControlTemplate.Triggers>
+         <Trigger Property="IsSelected" Value="True"><Setter TargetName="Choice" Property="Background" Value="#215453"/></Trigger>
+         <Trigger Property="IsHighlighted" Value="True"><Setter TargetName="Choice" Property="Background" Value="#375364"/></Trigger>
+        </ControlTemplate.Triggers>
+       </ControlTemplate></Setter.Value></Setter>
+      </Style>
+      <Style TargetType="ComboBox">
+       <Setter Property="Foreground" Value="#EEF5F6"/>
+       <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="ComboBox">
+        <Grid>
+         <Border x:Name="Frame" Background="#10171F" BorderBrush="#435265" BorderThickness="1" CornerRadius="5"/>
+         <ToggleButton Focusable="False" ClickMode="Press" Cursor="Hand"
+                       IsChecked="{Binding IsDropDownOpen, RelativeSource={RelativeSource TemplatedParent}, Mode=TwoWay}">
+          <ToggleButton.Template><ControlTemplate TargetType="ToggleButton"><Border Background="Transparent"/></ControlTemplate></ToggleButton.Template>
+         </ToggleButton>
+         <DockPanel Margin="10,0,13,0" IsHitTestVisible="False">
+          <Path Data="M 0,0 L 5,5 L 10,0" Stroke="{StaticResource Dim}" StrokeThickness="1.5" DockPanel.Dock="Right" VerticalAlignment="Center"/>
+          <ContentPresenter Content="{TemplateBinding SelectionBoxItem}" VerticalAlignment="Center"/>
+         </DockPanel>
+         <Popup Name="PART_Popup" IsOpen="{TemplateBinding IsDropDownOpen}" Placement="Bottom" AllowsTransparency="True">
+          <Border Background="#23313E" BorderBrush="#435265" BorderThickness="1" Padding="4" CornerRadius="5"
+                  MinWidth="{Binding ActualWidth, RelativeSource={RelativeSource TemplatedParent}}">
+           <ItemsPresenter/>
+          </Border>
+         </Popup>
+        </Grid>
+        <ControlTemplate.Triggers>
+         <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource Mint}"/></Trigger>
+         <Trigger Property="IsKeyboardFocusWithin" Value="True"><Setter TargetName="Frame" Property="BorderBrush" Value="{StaticResource Gold}"/></Trigger>
+        </ControlTemplate.Triggers>
+       </ControlTemplate></Setter.Value></Setter>
+      </Style>
+     </Grid.Resources>
+     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+     <DockPanel>
+      <Button x:Name="PlayerBack" Content="返回工程库" Style="{StaticResource Small}" DockPanel.Dock="Right"/>
+      <TextBlock Style="{StaticResource Heading}" DockPanel.Dock="Left" Text="作品设置"/>
+      <TextBlock x:Name="PlayerSource" VerticalAlignment="Center" Margin="14,0" FontSize="12" Foreground="{StaticResource Dim}" TextTrimming="CharacterEllipsis"/>
+     </DockPanel>
+     <ScrollViewer x:Name="PlayerScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,13,0,4">
+      <StackPanel MaxWidth="890">
+       <Grid x:Name="PlayerFields">
+        <Grid.ColumnDefinitions><ColumnDefinition Width="1.1*"/><ColumnDefinition Width="14"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+        <Border Background="#1B2630" CornerRadius="9" Padding="17,15">
+         <StackPanel>
+          <DockPanel>
+           <TextBlock DockPanel.Dock="Left" Text="作品名称" FontWeight="SemiBold"/>
+           <TextBlock x:Name="PlayerIdentity" Margin="9,0,0,0" FontSize="12" Foreground="{StaticResource Dim}"
+                      VerticalAlignment="Center" TextAlignment="Right" TextTrimming="CharacterEllipsis"/>
+          </DockPanel>
+          <TextBox x:Name="PlayerTitle" AutomationProperties.Name="作品名称" Margin="0,8,0,0"/>
+          <Grid Margin="0,15,0,0">
+           <Grid.ColumnDefinitions><ColumnDefinition Width="110"/><ColumnDefinition Width="13"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+           <StackPanel>
+            <TextBlock Text="Windows 图标" FontWeight="SemiBold"/>
+            <Border Background="#10171F" CornerRadius="6" Height="96" Margin="0,8,0,0">
+             <Image x:Name="PlayerIcon" Width="64" Height="64" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+            </Border>
+            <Button x:Name="ChooseIcon" Content="选择图标…" Style="{StaticResource Small}" Margin="0,8,0,0"/>
+            <TextBlock x:Name="IconName" Foreground="{StaticResource Dim}" Margin="0,6,0,0" FontSize="12" TextTrimming="CharacterEllipsis"/>
+           </StackPanel>
+           <StackPanel Grid.Column="2">
+            <TextBlock Text="工程库封面" FontWeight="SemiBold"/>
+            <Border Background="#10171F" CornerRadius="6" Height="96" Margin="0,8,0,0">
+             <Grid>
+              <TextBlock x:Name="PlayerNoCover" Style="{StaticResource Hint}" VerticalAlignment="Center" HorizontalAlignment="Center" Text="尚未设置封面"/>
+              <Image x:Name="PlayerCover" Stretch="Uniform" RenderOptions.BitmapScalingMode="HighQuality"/>
+             </Grid>
+            </Border>
+            <Button x:Name="ChooseCover" Content="选择封面…" Style="{StaticResource Small}" Margin="0,8,0,0"/>
+            <TextBlock x:Name="CoverName" Foreground="{StaticResource Dim}" Margin="0,6,0,0" FontSize="12" TextTrimming="CharacterEllipsis"/>
+           </StackPanel>
+          </Grid>
+          <TextBlock Style="{StaticResource Hint}" Margin="0,9,0,0" Text="图标等比缩放，留白透明。封面居中裁切为 16∶9，仅在工程库显示。两者都保留所选原图。"/>
+          <WrapPanel Margin="0,14,0,0">
+           <CheckBox x:Name="PlayerFullscreen" Content="F11 切换全屏" Margin="0,0,19,0"/>
+           <CheckBox x:Name="PlayerScreenshots" Content="F10 保存截图"/>
+          </WrapPanel>
+         </StackPanel>
+        </Border>
+        <Border Grid.Column="2" Background="#1B2630" CornerRadius="9" Padding="17,15">
+         <StackPanel>
+          <DockPanel>
+           <TextBlock x:Name="PlayerAspect" Foreground="{StaticResource Mint}" FontSize="13" DockPanel.Dock="Right"/>
+           <TextBlock Text="设计分辨率" FontWeight="SemiBold"/>
+          </DockPanel>
+          <Grid Margin="0,8,0,0">
+           <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="32"/><ColumnDefinition/></Grid.ColumnDefinitions>
+           <TextBox x:Name="PlayerWidth" AutomationProperties.Name="设计宽度"/>
+           <TextBlock Grid.Column="1" Text="×" VerticalAlignment="Center" HorizontalAlignment="Center" Foreground="{StaticResource Dim}"/>
+           <TextBox Grid.Column="2" x:Name="PlayerHeight" AutomationProperties.Name="设计高度"/>
+          </Grid>
+          <TextBlock Margin="0,7,0,0" Style="{StaticResource Hint}" Text="宽与高以像素计。Windows 初始窗口会适配桌面。"/>
+          <CheckBox x:Name="PlayerPixels" Content="2D 贴图采用像素画采样" Margin="0,11,0,2"/>
+          <TextBlock Text="Windows 渲染器" FontWeight="SemiBold" Margin="0,17,0,8"/>
+          <ComboBox x:Name="PlayerRenderer" Height="32" AutomationProperties.Name="Windows 渲染器"/>
+          <TextBlock x:Name="RendererNote" Style="{StaticResource Hint}" Margin="0,7,0,0" MinHeight="37"/>
+          <TextBlock Text="Windows 纹理" FontWeight="SemiBold" Margin="0,13,0,8"/>
+          <ComboBox x:Name="PlayerTextures" Height="32" AutomationProperties.Name="Windows 纹理"/>
+          <TextBlock x:Name="TexturesNote" Style="{StaticResource Hint}" Margin="0,7,0,0" MinHeight="37"/>
+         </StackPanel>
+        </Border>
+       </Grid>
+      </StackPanel>
+     </ScrollViewer>
+     <ScrollViewer Grid.Row="2" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" MaxHeight="66">
+      <TextBlock x:Name="PlayerChanges" FontSize="13" TextWrapping="Wrap" Margin="2,6,2,0"/>
+     </ScrollViewer>
+     <DockPanel Grid.Row="3" Margin="0,8,0,0">
+      <Button x:Name="SavePlayer" DockPanel.Dock="Right" Style="{StaticResource Primary}" Content="预览改动" Height="38" MinWidth="114"/>
+      <Button x:Name="BuildPlayer" DockPanel.Dock="Right" Content="构建与导出" Height="38" Margin="0,0,9,0"/>
+      <StackPanel Orientation="Horizontal">
+       <Button x:Name="ReloadPlayer" Style="{StaticResource Small}" Content="重新读取" ToolTip="放弃未保存的设置，重新读取工程"/>
+       <Button x:Name="UndoPlayer" Style="{StaticResource Small}" Content="撤销上次保存…" Margin="8,0,0,0"/>
+      </StackPanel>
+     </DockPanel>
     </Grid>
 
     <Grid x:Name="Export" Visibility="Collapsed">

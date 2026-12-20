@@ -202,18 +202,15 @@ class Check:
             if vector(item.get("offset"), 3) and any(item["offset"]) and not item.get("preserveRotation", True):
                 self.issue(loc + "/offset", "a contact offset requires preserveRotation")
 
-    def manifest(self):
+    def player(self):
         game = self.project.game
         if not isinstance(game.get("title"), str) or not game["title"].strip():
             self.issue("/title", "expected a nonempty title")
         for key in ("width", "height"):
             if type(game.get(key)) is not int or not 1 <= game[key] <= 16384:
                 self.issue("/" + key, "expected an integer in 1..16384")
-        if type(game.get("seed", 1)) is not int or not 0 <= game.get("seed", 1) <= 2**32 - 1:
-            self.issue("/seed", "expected uint32")
         if type(game.get("pixelArt", False)) is not bool:
             self.issue("/pixelArt", "expected a boolean")
-        self.obj("", game, "config")
         self.fields("/player", self.obj("", game, "player"), flags="fullscreen screenshots")
         if (
             isinstance(game.get("player"), dict)
@@ -225,6 +222,13 @@ class Check:
             "bc7",
         ):
             self.issue("/player/windowsTextures", "expected source or bc7")
+
+    def manifest(self):
+        game = self.project.game
+        self.player()
+        if type(game.get("seed", 1)) is not int or not 0 <= game.get("seed", 1) <= 2**32 - 1:
+            self.issue("/seed", "expected uint32")
+        self.obj("", game, "config")
         if isinstance(game.get("scene"), str) and not game["scene"].endswith(".json"):
             self.issue("/scene", "expected a .json scene")
         self.reference("/scene", game.get("scene"), "scenes/")

@@ -74,15 +74,111 @@ function Wait-HubStudio {
     [Console]::WriteLine('OPEN_MS ' + ($clock.ElapsedMilliseconds - $launched))
     Wait-HubReady { (Get-HubControl Enter).IsEnabled -and (Get-HubControl Refresh).IsEnabled } 120
 }
+function Test-HubPlayer {
+    # Only workshop.py's disposable new project is ever a write target here.
+    $folder = (Get-HubControl Projects).SelectedItem.Folder
+    if (!$env:IFSCAPE_TEST_PLAYER_COPY -or $folder -cne $env:IFSCAPE_TEST_PLAYER_COPY) {
+        throw 'Expected the newly created player settings fixture'
+    }
+    $game = Join-Path $folder 'game.json'
+    $icon = Join-Path $folder 'assets\icon.ico'
+    $cover = Join-Path $folder 'cover.png'
+    $image = Join-Path $Install 'Engine\templates\locomotion\cover.png'
+    $oldCover = Get-HubDigest $cover
+    $reference = Get-HubDigest $image
+    $oldIcon = if (Test-Path -LiteralPath $icon) { Get-HubDigest $icon }
+    $original = Get-HubDigest $game
+    $initial = (Get-HubControl Name).Text
+    $title = $initial + ' - 2'
+    Invoke-HubButton EditPlayer
+    Wait-HubReady { !(Get-HubControl Busy).IsIndeterminate }
+    if (!(Get-HubControl Player).IsVisible -or (Get-HubControl PlayerTitle).Text -ne $initial -or
+        !(Get-HubControl PlayerIdentity).Text.Contains($env:IFSCAPE_TEST_GAME)) {
+        throw ('Wrong project on player settings page: ' + (Get-HubControl Status).ToolTip)
+    }
+    Export-HubView 'player-settings'
+    (Get-HubControl PlayerTitle).Text = $title
+    (Get-HubControl PlayerWidth).Text = '1366'
+    (Get-HubControl PlayerHeight).Text = '768'
+    $renderer = Get-HubControl PlayerRenderer
+    $renderer.SelectedItem = $renderer.Items | Where-Object { $_.Tag.id -eq 'd3d12' }
+    $texture = Get-HubControl PlayerTextures
+    $texture.SelectedItem = $texture.Items | Where-Object { $_.Tag.id -eq 'bc7' }
+    if ((Get-HubControl PlayerRenderer).SelectedItem.Tag.id -ne 'd3d12') { throw 'Missing renderer choice' }
+    Invoke-HubButton SavePlayer
+    Wait-HubReady { !(Get-HubControl Busy).IsIndeterminate }
+    if ((Get-HubDigest $game) -ne $original -or !(Get-HubControl PlayerChanges).Text.Contains($title)) {
+        throw ('Missing or destructive player preview: ' + (Get-HubControl Status).ToolTip)
+    }
+    (Get-HubControl PlayerWidth).Text = '1280'
+    if ((Get-HubControl PlayerChanges).Text.Contains($title)) { throw 'Stale player preview survived editing' }
+    (Get-HubControl PlayerHeight).Text = '720'
+    (Get-HubControl PlayerFullscreen).IsChecked = $true
+    (Get-HubControl PlayerScreenshots).IsChecked = $true
+    foreach ($asIcon in $true, $false) {
+        # Supply the chosen path directly. Do not open a shell dialog on a private desktop.
+        $inputs = [object[]]::new(2)
+        $inputs[0] = [bool]$asIcon
+        $inputs[1] = $image.PSObject.BaseObject
+        $preview = $type.GetMethod('PreviewPicture', $flags).Invoke($launcher, $inputs)
+        Wait-HubReady { $preview.IsCompleted }
+        [void]$preview.GetAwaiter().GetResult()
+    }
+    Export-HubView 'player-preview'
+    if ((Get-HubDigest $game) -ne $original -or (Get-HubDigest $cover) -ne $oldCover) { throw 'Preview wrote files' }
+    Invoke-HubButton SavePlayer
+    Wait-HubReady { !(Get-HubControl Busy).IsIndeterminate }
+    if ((Get-HubDigest $game) -eq $original -or (Get-HubControl Name).Text -ne $title) {
+        throw ('Save did not update project and library: ' + (Get-HubControl Status).ToolTip)
+    }
+    if ((Get-HubDigest $cover) -eq $oldCover -or !(Test-Path -LiteralPath $icon -PathType Leaf)) {
+        throw 'Missing cover or program icon'
+    }
+    $saved = Get-HubDigest $game
+    Invoke-HubButton BuildPlayer
+    Wait-HubReady { !(Get-HubControl Busy).IsIndeterminate }
+    if (!(Get-HubControl Export).IsVisible -or (Get-HubControl ExportTitle).Text -ne $title) {
+        throw ('New title missing from export page: ' + (Get-HubControl Status).ToolTip)
+    }
+    Invoke-HubButton ExportBack
+    Invoke-HubButton EditPlayer
+    Wait-HubReady { !(Get-HubControl Busy).IsIndeterminate }
+    Invoke-HubButton UndoPlayer
+    Wait-HubReady { !(Get-HubControl Busy).IsIndeterminate }
+    if ((Get-HubDigest $game) -ne $saved -or (Get-HubControl PlayerTitle).Text -ne $initial) {
+        throw 'Undo did not require a separate confirmation'
+    }
+    $dimensions = $window.Width, $window.Height
+    $window.Width = 900
+    $window.Height = 586
+    Export-HubView 'player-undo-compact'
+    Invoke-HubButton SavePlayer
+    Wait-HubReady { !(Get-HubControl Busy).IsIndeterminate }
+    if ((Get-HubDigest $game) -ne $original -or (Get-HubControl Name).Text -ne $initial) {
+        throw ('Undo did not restore original bytes: ' + (Get-HubControl Status).ToolTip)
+    }
+    $restored = if (Test-Path -LiteralPath $icon) { Get-HubDigest $icon }
+    if ($oldIcon -ne $restored -or (Get-HubDigest $cover) -ne $oldCover -or (Get-HubDigest $image) -ne $reference) {
+        throw 'Changed original artwork, icon or cover'
+    }
+    $window.Width, $window.Height = $dimensions
+    Invoke-HubButton PlayerBack
+    [Console]::WriteLine('PLAYER_SETTINGS_OK')
+}
 try {
     $window.Show()
     Wait-HubReady { (Get-HubControl Refresh).IsEnabled -and (Get-HubControl Projects).Items.Count -gt 0 }
     [Console]::WriteLine('READY ' + $clock.ElapsedMilliseconds)
     $list = Get-HubControl Projects
-    if ($Mode -eq 'export') {
+    if ($Mode -eq 'player') {
+        Select-HubRow Projects $env:IFSCAPE_TEST_GAME
+        Export-HubView 'library'
+        Test-HubPlayer
+    } elseif ($Mode -eq 'export') {
         # workshop.py supplies a newly extracted kit and a single test project.
         Select-HubRow Projects $env:IFSCAPE_TEST_GAME
         Export-HubView 'library'
+        Test-HubPlayer
         Invoke-HubButton Fork
         (Get-HubControl Parent).Text = $Work
         (Get-HubControl GameName).Text = 'independent-preview'

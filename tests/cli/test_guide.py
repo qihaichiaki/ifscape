@@ -27,6 +27,12 @@ class GuideTests(unittest.TestCase):
         with patch.object(catalog, "load", return_value=(self.data, None)):
             return guide.dispatch(app._parse(["guide", "--json", *map(str, args)]))
 
+    def test_game_and_player_settings_are_discovered_together(self):
+        game = self.items["scene:game"]
+        self.assertTrue({"id", "title", "width", "height", "player", "pixelArt", "scene"} <= set(game["fields"]))
+        self.assertIn(self.items["scene:player"]["source"], game["also"])
+        self.assertIn("cli:hub player", self.items)
+
     def test_find_evidence_for_common_authoring_questions(self):
         cases = {
             "导入角色": "cli:asset blender",

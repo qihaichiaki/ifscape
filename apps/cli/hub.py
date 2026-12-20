@@ -21,6 +21,7 @@ from toolchain.projects.project import (
     TEMPLATES,
     ROOT,
     VERSION,
+    WINDOWS_RENDERERS,
     Problem,
     Project,
     check_folder_name,
@@ -45,6 +46,22 @@ def register(command):
         p.add_argument("--root", help="one-time workspace selection, retaining local exclusions")
     add("settings", "Show Hub scope, installation and paths, without scanning")
     add("templates", "List installed starters, scripting languages, tests and compiler-free targets")
+    player = add("player", "Read player settings by path or preview changes before --apply TOKEN")
+    player.add_argument("path", help="selected game folder or game.json, never looked up by ID")
+    player.add_argument("--title", help="window and product title, leaves the save ID and folder unchanged")
+    player.add_argument("--width", type=int, help="design width in pixels")
+    player.add_argument("--height", type=int, help="design height in pixels")
+    player.add_argument("--pixel-art", choices=("on", "off"), help="pixel art sampling")
+    player.add_argument("--fullscreen", choices=("on", "off"), help="enable the F11 fullscreen shortcut")
+    player.add_argument("--screenshots", choices=("on", "off"), help="enable the F10 screenshot shortcut")
+    player.add_argument("--renderer", choices=WINDOWS_RENDERERS, help="Windows renderer")
+    player.add_argument("--textures", choices=("source", "bc7"), help="Windows standalone texture policy")
+    player.add_argument("--icon", help="fit PNG, JPEG or ICO artwork into assets/icon.ico")
+    player.add_argument("--cover", help="crop PNG or JPEG artwork to a 16:9 library cover")
+    player.add_argument("--images", action="store_true", help="include small PNG previews in the response")
+    player.add_argument("--undo", metavar="RECEIPT", help="preview restoring the verified originals of one save")
+    player.add_argument("--expect", metavar="REVISION", help="require the exact revision shown when opening")
+    player.add_argument("--apply", metavar="TOKEN", help="commit only the exact preview, repeating its arguments")
     doctor = add("doctor", "Check Web, Windows, Studio and art dependencies without scanning projects")
     doctor.add_argument("--require", choices=TARGETS, help="exit nonzero if this workflow lacks a required tool")
     export = add("export", "Build and export a player into a fresh folder, preserving earlier exports")
@@ -318,6 +335,10 @@ def budget(project=None, memory_mib=None):
 
 
 def dispatch(args):
+    if args.action == "player":
+        from toolchain.projects.player_settings import settings as player_settings
+
+        return player_settings(args)
     if args.action == "templates":
         return templates()
     if args.action == "export":

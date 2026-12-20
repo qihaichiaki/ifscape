@@ -61,8 +61,8 @@ def _fields(method, var):
 # Map validator-local names to public JSON locations. The field names,
 # vector widths and eligible types themselves are read from the validators.
 SUBJECTS = {
-    "game": (("manifest", "game"),),
-    "player": (("manifest", "player"),),
+    "game": (("manifest", "game"), ("player", "game")),
+    "player": (("player", "player"),),
     "scene": (("_scene", "data"), ("view", "data")),
     "entity": (("entity", "obj"), ("_scene", "part")),
     "mesh": (("mesh_fields", "mesh"),),
@@ -123,7 +123,7 @@ def fields(read):
         if len(lines) > 1:
             row["also"] = [f"{path}:{line}" for line in lines[1:]]
         if name == "game":
-            row["also"] = [f"{project}:{load.lineno}"]
+            row.setdefault("also", []).append(f"{project}:{load.lineno}")
         yield id_, row
 
     path = "toolchain/projects/partition.py"

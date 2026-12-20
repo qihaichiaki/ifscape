@@ -145,6 +145,7 @@ internal partial class Launcher {
         Label("Version").Text = "v" + typeof(Launcher).Assembly.GetName().Version.ToString(3);
         Navigation();
         WireViews();
+        WirePlayer();
         window.ContentRendered += async delegate {
             await Refresh(null);
             if (args.Length == 1 && !closed)
@@ -217,7 +218,7 @@ internal partial class Launcher {
                 else return;
             } else if (e.Key == Key.Escape && page == "Library") Field("Search").Clear();
             else if (e.Key == Key.Escape && !busy) Go("Library");
-            else if (e.Key == Key.F5 && page != "Create" && page != "Guide" && page != "Export") {
+            else if (e.Key == Key.F5 && page != "Create" && page != "Guide" && page != "Export" && page != "Player") {
                 var action = Btn(page == "Library" ? "Refresh" : page == "Run" ? "Poll" : page == "Space" ? "Measure" : "Diagnose");
                 if (action.IsEnabled) action.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             } else if (e.Key == Key.Enter && !busy && !(Keyboard.FocusedElement is Button)) {
@@ -247,10 +248,11 @@ internal partial class Launcher {
             filterSpace = "All";
         }
         page = name;
-        bool projectAction = name == "Create" || name == "Export";
-        foreach (string key in new[] { "Library", "Create", "Export", "Run", "Space", "Setup", "Guide" }) {
+        bool projectAction = name == "Create" || name == "Export" || name == "Player";
+        foreach (string key in new[] { "Library", "Create", "Export", "Player", "Run", "Space", "Setup", "Guide" }) {
             Show(key, key == page);
-            if (key != "Create" && key != "Export") Active(key + "Nav", key == page || (projectAction && key == "Library"));
+            if (key != "Create" && key != "Export" && key != "Player")
+                Active(key + "Nav", key == page || (projectAction && key == "Library"));
         }
         Show("Actions", !projectAction);
         if (page == "Library") Note("双击进入工作台。打开工程将运行其代码，请选择可信来源。");
@@ -489,6 +491,8 @@ internal partial class Launcher {
         string path = Get(data, "path"), issue = Get(data, "error");
         bool ok = data != null && issue.Length == 0;
         Show("ProjectUsage", ok && Yes(data, "inWorkspace") && !samples);
+        Show("EditPlayer", ok && !samples);
+        Btn("EditPlayer").IsEnabled = ok && !samples && !busy;
         string[] warnings = Rows(data, "issues").Select(i => Get(i, "message")).Distinct().ToArray();
         string warning = Get(data, "warning");
         Show("GameIssue", warnings.Length > 0 || warning.Length > 0);
@@ -638,7 +642,7 @@ internal partial class Launcher {
         if (busy || closed) return;
         busy = true;
         try {
-            foreach (string id in new[] { "Actions", "GuideNew", "Create", "Enter", "Fork", "WebStudio", "NativePlay", "ExportGame", "Export", "Play", "Release", "Stop", "UseLibrary" })
+            foreach (string id in new[] { "Actions", "GuideNew", "Create", "Enter", "Fork", "EditPlayer", "Player", "WebStudio", "NativePlay", "ExportGame", "Export", "Play", "Release", "Stop", "UseLibrary" })
                 Find<FrameworkElement>(id).IsEnabled = false;
             Find<ProgressBar>("Busy").IsIndeterminate = true;
             Note(message);
@@ -646,7 +650,7 @@ internal partial class Launcher {
         } catch (Exception ex) { if (!closed) Error(ex); }
         finally {
             busy = false;
-            foreach (string id in new[] { "Actions", "GuideNew", "Create", "Export", "UseLibrary" }) Find<FrameworkElement>(id).IsEnabled = true;
+            foreach (string id in new[] { "Actions", "GuideNew", "Create", "Export", "Player", "UseLibrary" }) Find<FrameworkElement>(id).IsEnabled = true;
             Find<ProgressBar>("Busy").IsIndeterminate = measuring;
             ShowPath(); Details(); SessionDetails();
         }
