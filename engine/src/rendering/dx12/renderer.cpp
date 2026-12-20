@@ -64,7 +64,8 @@ class Renderer final : public FrameRenderer {
             const auto ext = assetExtension(name);
             if (ext == ".png" || ext == ".jpg" || ext == ".jpeg")
                 images_.get(name);
-            else if (ext == ".glb" || ext == ".gltf" || ext == ".instances" || ext == ".ibl" || ext == ".look")
+            else if (ext == ".glb" || ext == ".gltf" || ext == ".instances" || ext == ".ibl" || ext == ".look" ||
+                     ext == ".irradiance")
                 stage().scene.preload(name);
         }
         if (needsStage(c))
@@ -86,6 +87,11 @@ class Renderer final : public FrameRenderer {
         images_.trim(keep);
     }
     void prefetch(const std::vector<MediaHint>& hints, size_t limit) override { images_.prefetch(hints, limit); }
+#ifndef IFSCAPE_RELEASE
+    Bytes probe(const Context& c, const Json& settings, Json& report) override {
+        return stage().probe(c, settings, report);
+    }
+#endif
     void draw(const Context& c, int w, int h, bool finish, FrameSample* sample, bool continuous) override {
         if (w < 1 || h < 1)
             return;

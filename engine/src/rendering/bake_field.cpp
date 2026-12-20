@@ -1,3 +1,4 @@
+#include "probe_request.hpp"
 #include "stage.hpp"
 #include "cube.hpp"
 #include <algorithm>
@@ -101,44 +102,15 @@ struct Projector {
 };
 } // namespace
 
-Bytes Stage::bakeField(Context& c, const Json& settings, Json& report) {
-    const auto start = std::chrono::steady_clock::now();
+Bytes Stage::bakeField(ProbeRequest& request, Json& report) {
     if (!IrradianceField::supported())
         throw std::runtime_error("irradiance baking requires native GL 4.3");
-    const auto n = c.width;
-    if (settings.contains("anchor") || n > 64)
-        throw std::invalid_argument("use an axis-aligned irradiance grid and 16..64 face pixels");
-    const int bounces = settings.at("bounces").get<int>();
-    const float exposure = settings.at("exposure").get<float>();
-    if (bounces < 1 || bounces > 4 || !(std::abs(exposure) <= 24))
-        throw std::invalid_argument("expected 1..4 irradiance bounces and exposure within +/-24");
-    FieldGrid grid;
-    grid.counts = settings.at("grid").get<std::array<uint32_t, 3>>();
-    const auto step = settings.at("spacing").get<std::array<float, 3>>();
-    grid.spacing = Vec3(step[0], step[1], step[2]);
+    auto& c = request.c;
     auto& camera = c.world.camera3d;
-    grid.origin = camera.eye;
+    const auto n = c.width;
+    const auto& grid = request.grid;
     const auto count = grid.validate();
-    const auto center = (grid.origin + grid.point(count - 1)) * .5f;
-    camera.eye = center + Vec3(0, 0, 1);
-    camera.target = center;
-    camera.aperture = 0;
-    camera.nearPlane = .005f;
-    camera.farPlane = std::max(camera.farPlane, grid.range() * 1.1f);
-    auto& env = c.world.environment;
-    c.world.ocean.reset();
-    env.irradiance.clear();
-    env.irradianceIntensity = env.irradianceBlend = 1.f;
-    env.mirrorScale = env.mistDensity = 0;
-    env.shadowSize = std::max(env.shadowSize, glm::length(grid.point(count - 1) - grid.origin) + 2 * grid.range());
-    env.shadowCascades = 1;
-    for (const auto& [id, source] : c.world.entities())
-        if (source.mesh) {
-            auto& mesh = *c.world.get(id).mesh;
-            mesh.lodModel.clear();
-            mesh.lodDistance = mesh.cullDistance = mesh.nearFade = 0;
-        }
-
+    const auto bounces = request.bounces;
     // One frozen scene and a fixed shadow footprint for every face and
     // bounce. Light lists are still culled against each cubemap face.
     clearFrame();
@@ -171,25 +143,10 @@ Bytes Stage::bakeField(Context& c, const Json& settings, Json& report) {
             previous->upload(grid, points.data());
         }
     }
-    float peak = 0;
-    for (auto& point : points) {
-        for (auto& coeff : point.sh) {
-            coeff *= std::exp2(exposure);
-            if (glm::any(glm::greaterThan(glm::abs(coeff), Vec4(65504))))
-                throw std::runtime_error("irradiance out of range; reduce baking exposure");
-        }
-        const auto& mean = point.sh[0];
-        peak = std::max({peak, mean.x, mean.y, mean.z});
-    }
     clearFrame();
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
-    Bytes out(sizeof(FieldGrid) + count * sizeof(FieldSample));
-    std::memcpy(out.data(), &grid, sizeof(FieldGrid));
-    std::memcpy(out.data() + sizeof(FieldGrid), points.data(), count * sizeof(FieldSample));
-    const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
-    report = {{"size", n},           {"frame", c.frame},   {"scene", c.world.name},
-              {"grid", grid.counts}, {"bounces", bounces}, {"faces", count * 6 * bounces},
-              {"maxMean", peak},     {"elapsedMs", ms}};
-    return out;
+    auto data = request.encode(points, report);
+    report["faces"] = count * 6 * bounces;
+    return data;
 }
 } // namespace ifscape::render

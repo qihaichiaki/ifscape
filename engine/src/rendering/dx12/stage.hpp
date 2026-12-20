@@ -33,6 +33,9 @@ class Stage {
     Stage(Device&, Assets&, Images&);
     void trim(const Assets::Names& keep);
     Scene scene;
+#ifndef IFSCAPE_RELEASE
+    Bytes probe(const Context&, const Json&, Json&);
+#endif
     int render(const Context&, Viewport, int width, int height, CpuView target, bool continuous);
     Json stats() const;
 };

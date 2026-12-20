@@ -121,6 +121,11 @@ class Irradiance(unittest.TestCase):
         grid = ("--grid", 2, 2, 2)
         step = ("--spacing", 1, 1, 1)
         good = origin + grid + step
+        direct, _, _ = self.prepare(*good, "--out", "field.irradiance", "--renderer", "d3d12")
+        self.assertEqual(direct["windowsRenderer"], "d3d12")
+        self.project.game["player"] = {"windowsRenderer": "d3d12"}
+        configured, _, _ = self.prepare(*good, "--out", "field.irradiance")
+        self.assertEqual(configured["windowsRenderer"], "d3d12")
         for args in (
             origin,
             origin + step,
@@ -129,6 +134,7 @@ class Irradiance(unittest.TestCase):
             origin + grid + ("--spacing", ".01", 1, 1),
             origin + step + ("--grid", 64, 8, 17),
             good + ("--samples", 128),
+            good + ("--renderer", "gl33"),
             good + ("--size", 128),
             good + ("--exposure", "nan"),
             grid + step + ("--at", 0, 0, 100001),

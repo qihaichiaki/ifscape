@@ -170,7 +170,7 @@ def parser(active=None):
                 metavar="N",
                 help="draw up to N preceding ticks for temporal effects before each Windows capture",
             )
-        if name in ("run", "inspect", "benchmark", "screenshot", "test", "study"):
+        if name in ("run", "inspect", "benchmark", "screenshot", "test", "study", "bake"):
             sub.add_argument(
                 "--renderer",
                 choices=WINDOWS_RENDERERS,

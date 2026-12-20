@@ -160,6 +160,38 @@ const Scene::Look& Scene::look(const std::string& name) {
     d_.gpu->CreateShaderResourceView(next->volume.Get(), nullptr, next->view.cpu());
     return *looks_.emplace(name, std::move(next)).first->second;
 }
+Scene::Field::Field(Device& d, const FieldGrid& shape, std::span<const uint8_t> bytes)
+    : grid(shape), data(d, bytes.size()) {
+    data.append(d, bytes.data(), bytes.size());
+    data.finish(d);
+}
+const Scene::Field& Scene::field(const std::string& name) {
+    if (auto it = fields_.find(name); it != fields_.end())
+        return *it->second;
+    FieldGrid grid;
+    const auto bytes = grid.read(assets_, name);
+    auto next = std::make_shared<Field>(d_, grid, bytes);
+    return *fields_.emplace(name, std::move(next)).first->second;
+}
+Json Scene::fieldStats() const {
+    size_t bytes = 0;
+    for (const auto& [name, map] : fields_)
+        bytes += map->data.used;
+    const bool active = state.fieldMix.x > 0;
+    Json result = {{"supported", true},
+                   {"requested", !currentField_.empty()},
+                   {"enabled", active},
+                   {"gpuBytes", bytes},
+                   {"volumes", fields_.size()}};
+    if (active) {
+        const auto& n = state.fieldSize;
+        result["grid"] = {n.x, n.y, n.z};
+        result["samples"] = n.x * n.y * n.z;
+        result["spacing"] = {state.fieldSpacing.x, state.fieldSpacing.y, state.fieldSpacing.z};
+        result["origin"] = {state.fieldOrigin.x, state.fieldOrigin.y, state.fieldOrigin.z};
+    }
+    return result;
+}
 void Scene::environment(const Context& c, Viewport viewport) {
     const auto& env = c.world.environment;
     const auto& camera = c.world.camera3d;
@@ -191,6 +223,16 @@ void Scene::environment(const Context& c, Viewport viewport) {
     state.fogWind = {env.fogStart, env.fogEnd, env.wind.x, env.wind.y};
     state.grade = {std::exp2(env.exposure), env.bloom, env.vignette, env.saturation};
     state.balance = colorBalance(env);
+    currentField_ = env.irradiance;
+    state.fieldMix = Vec4(0);
+    if (!currentField_.empty() && env.irradianceBlend > 0) {
+        const auto& map = field(currentField_);
+        const auto& grid = map.grid;
+        state.fieldOrigin = Vec4(grid.origin, env.irradianceBias);
+        state.fieldSpacing = Vec4(grid.spacing, 1.f / grid.range());
+        state.fieldSize = uint4(grid.counts[0], grid.counts[1], grid.counts[2], map.data.view.id());
+        state.fieldMix = Vec4(env.irradianceBlend, env.irradianceIntensity, 0, 0);
+    }
     currentLook_ = env.look;
     state.lookLow = state.lookScale = Vec4(0);
     if (!currentLook_.empty() && env.lookStrength > 0) {
@@ -344,6 +386,8 @@ Json Scene::stats() const {
         probeBytes += map->bytes;
     result["probeBytes"] = probeBytes;
     result["probes"] = maps_.size();
+    result["probeVolumes"] = state.probes.y - state.probes.x;
+    result["irradiance"] = fieldStats();
     result["scatteringLights"] = uint(state.traceSettings.w);
     size_t bytes = 0;
     for (const auto& [name, lut] : looks_)
