@@ -199,7 +199,7 @@ def mapping(src, dst, spec):
     return result, a, b
 
 
-def chain_indices(src, dst, mapped, rule):
+def chain_indices(src, dst, mapped, rule, helpers=None):
     source = [src.node(name) for name in rule["chain"]]
     for i in source:
         valid(i in mapped, "/map/" + src.label(i), "Map each chain joint onto the destination")
@@ -207,6 +207,21 @@ def chain_indices(src, dst, mapped, rule):
     for a, b in zip(source, source[1:]):
         valid(src.under(b, a), "/chain", f"{src.label(b)} must be below {src.label(a)}")
     for a, b in zip(target, target[1:]):
+        if helpers is not None:
+            # Unmapped spacer bones (e.g. wrist before hand) retain their
+            # local transforms. The whole span rotates rigidly during IK.
+            for parent in dst.ancestors(b):
+                if parent == a:
+                    break
+                valid(
+                    parent not in mapped.values(),
+                    "/chain",
+                    f"{dst.label(parent)} has its own transferred rotation. Include it in the chain or unmap it.",
+                )
+                helpers.append(dst.label(parent))
+            else:
+                valid(False, "/chain", f"Expected {dst.label(a)} above {dst.label(b)}")
+            continue
         valid(dst.parents.get(b) == a, "/chain",
               f"Two-bone IK needs direct target joints. Expected {dst.label(a)} above {dst.label(b)}")
     return source, target
@@ -325,6 +340,33 @@ def grip_weight(grip, phase):
     return weight[:, None]
 
 
+@dataclass
+class Grip:
+    rule: dict
+    chain: list
+    anchor: int
+    socket: int
+    helpers: list
+    follow: int | None = None
+    origin: int | None = None
+    alignment: np.ndarray | None = None
+
+    def point(self, model):
+        return model[self.socket].point(self.rule.get("offset", [0.0, 0.0, 0.0]))
+
+    def desired(self, model, source):
+        prop = model[self.anchor]
+        goal = prop.point(self.rule.get("point", [0.0, 0.0, 0.0]))
+        if self.follow is None:
+            return goal
+        # Match the live offset in the *source anchor's* frame. Align the
+        # neutral bases before applying the current target anchor, which may
+        # itself be a hand already corrected by an earlier grip.
+        reference = source[self.origin]
+        relative = rotate(inverse(reference.q), source[self.follow].p - reference.p)
+        return goal + rotate(product(prop.q, self.alignment), relative) * self.rule.get("followScale", 1.0)
+
+
 def spread_drop(value, fps, loop):
     # A short smooth envelope anticipates an extension limit while keeping
     # every sample at least as deep as its own analytic reach requires.
@@ -404,25 +446,65 @@ class Transfer:
         )
         self.grips = {}
         active = set(self.map.values())
+        reverse = {j: i for i, j in self.map.items()}
+        sampled = set(self.map)
         for name, clip in spec["clips"].items():
             grips = []
             leg_joints = {i for _, _, leg in self.legs for i in leg} if name in self.leg_clips else set()
-            for grip in clip.get("grips", []):
-                _, chain = chain_indices(src, dst, self.map, grip)
-                anchor = dst.node(grip["anchor"])
+            for slot, rule in enumerate(clip.get("grips", [])):
+                path = f"/clips/{name}/grips/{slot}"
+                helpers = []
+                arm, chain = chain_indices(src, dst, self.map, rule, helpers)
+                anchor = dst.node(rule["anchor"])
+                socket = dst.node(rule["socket"]) if "socket" in rule else chain[-1]
+                valid(
+                    dst.under(socket, chain[-1]),
+                    path + "/socket",
+                    f"Choose a contact on or under {dst.label(chain[-1])}",
+                )
                 valid(leg_joints.isdisjoint(chain), "/grips", "Arm and leg chains must be distinct")
-                active.add(anchor)
-                grips.append((grip, chain, anchor))
-            for i, (_, _, anchor) in enumerate(grips):
-                valid(not any(dst.under(anchor, other[0]) for _, other, _ in grips[i:]),
-                      "/grips", "A hand cannot depend on itself or on a later grip. Solve the prop holder first.")
+                active.update((anchor, socket))
+                grip = Grip(rule, chain, anchor, socket, helpers)
+                if "follow" in rule:
+                    grip.follow = src.node(rule["follow"])
+                    valid(
+                        src.under(grip.follow, arm[-1]),
+                        path + "/follow",
+                        f"Choose a source point on or under {src.label(arm[-1])}",
+                    )
+                    valid(
+                        anchor in reverse,
+                        path + "/anchor",
+                        "Following an animated source point needs an anchor paired in map",
+                    )
+                    grip.origin = reverse[anchor]
+                    sampled.add(grip.follow)
+                grips.append(grip)
+            for i, grip in enumerate(grips):
+                valid(
+                    not any(dst.under(grip.anchor, other.chain[0]) for other in grips[i:]),
+                    "/grips",
+                    "A hand cannot depend on itself or on a later grip. Solve the prop holder first.",
+                )
+                valid(
+                    not any(
+                        dst.under(grip.chain[0], other.chain[0]) or dst.under(other.chain[0], grip.chain[0])
+                        for other in grips[i + 1 :]
+                    ),
+                    "/grips",
+                    "Two arm chains must be independent",
+                )
             self.grips[name] = grips
-        self.source = Body(src, self.map, spec.get("sourcePose"))
+        self.source = Body(src, sampled, spec.get("sourcePose"))
         self.target = Body(dst, active, spec.get("targetPose"))
         self.a, self.b = self.source.neutral, self.target.neutral
         self.fps = spec.get("fps", 60)
         yaw = math.radians(spec.get("yaw", 0))*.5
         self.axis = np.array([0., math.sin(yaw), 0., math.cos(yaw)])
+        for grips in self.grips.values():
+            for grip in grips:
+                if grip.follow is not None:
+                    grip.alignment = product(inverse(self.b[grip.anchor].q), product(self.axis, self.a[grip.origin].q))
         src_length = sum(lengths(self.a, leg) for _, leg, _ in self.legs)
         dst_length = sum(lengths(self.b, leg) for _, _, leg in self.legs)
         self.scale = float(spec.get("scale", dst_length/src_length if self.legs else 1.))
@@ -565,21 +647,26 @@ class Transfer:
             model = evaluate()
 
         grips = []
-        for grip, chain, anchor in self.grips[name]:
-            prop, wrist = model[anchor], model[chain[-1]]
-            offset = np.asarray(grip.get("offset", [0., 0., 0.]))
-            contact = prop.point(grip.get("point", [0., 0., 0.]))
-            weight = grip_weight(grip, phase)
-            contact = (1-weight)*wrist.point(offset) + weight*contact
-            miss = float(norm(contact-wrist.point(offset)).max())
+        for grip in self.grips[name]:
+            chain = grip.chain
+            prop, wrist = model[grip.anchor], model[chain[-1]]
+            current = grip.point(model)
+            # Sample the actual animated socket, including an unpaired
+            # finger or tool, before preserving the wrist's orientation.
+            arm = rotate(inverse(wrist.q), current - wrist.p)
+            weight = grip_weight(grip.rule, phase)
+            contact = (1 - weight) * current + weight * grip.desired(model, source)
+            miss = float(norm(contact - current).max())
             angles[chain[-1]] = wrist.q
-            if "rotation" in grip:
-                held = product(prop.q, unit(np.asarray(grip["rotation"])))
+            if "rotation" in grip.rule:
+                held = product(prop.q, unit(np.asarray(grip.rule["rotation"])))
                 angles[chain[-1]] = slerp(wrist.q, held, weight)
-            goal = contact - rotate(angles[chain[-1]], wrist.scale*offset)
-            reach(model, chain, goal, angles, grip.get("pole"), weight)
+            goal = contact - rotate(angles[chain[-1]], arm)
+            reach(model, chain, goal, angles, grip.rule.get("pole"), weight)
+            for node in chain:
+                angles[node] = np.where(weight > 0, angles[node], model[node].q)
             model = evaluate()
-            grips.append((grip, chain[-1], anchor, contact, offset, miss, weight[:, 0] > .99999))
+            grips.append((grip, contact, miss, weight[:, 0] > 0.99999))
         self.target.write(local, model, self.map.values(), positions)
         mids = between_keys(self.target, local, len(times)) if len(times) > 1 and (tasks or grips) else {}
         for leg, chain, sole, goal, contacts, initial in tasks:
@@ -599,16 +686,41 @@ class Transfer:
             report["legs"].append({"node": key, "slideBefore": slide0, "slideAfter": slide,
                                    "stanceError": contact, "reachError": error, "penetration": round(penetration, 7)})
             check_error(report, self.spec, name, key, max(error, contact, slide, penetration))
-        for grip, end, anchor, contact, offset, miss, held in grips:
-            key = self.dst.label(end)
-            error = float(norm(contact-model[end].point(offset)).max())
+        samples = None
+        for grip, contact, miss, held in grips:
+            key = self.dst.label(grip.chain[-1])
+            errors = norm(contact - grip.point(model))[:, 0]
+            error = float(errors.max())
+            worst = float(phase[errors.argmax()])
+            steady = float(errors[held].max())
             locked = held[:-1] & held[1:]
             if locked.any():
-                prop = mids[anchor].point(grip.get("point", [0., 0., 0.]))
-                error = max(error, float(norm(prop-mids[end].point(offset))[locked].max()))
+                if grip.follow is not None and samples is None:
+                    middle = (times[:-1] + times[1:]) * 0.5
+                    sampled = self.src.sample(name, middle, transform_nodes=set(self.source.order))
+                    samples = self.source.fk(sampled, len(middle))
+                midway = norm(grip.desired(mids, samples) - grip.point(mids))[:, 0]
+                midway[~locked] = 0
+                peak = int(midway.argmax())
+                steady = max(steady, float(midway[peak]))
+                if midway[peak] > error:
+                    error = float(midway[peak])
+                    worst = float((phase[peak] + phase[peak + 1]) * 0.5)
             error = round(error, 7)
-            report["grips"].append({"node": key, "anchor": grip["anchor"],
-                                    "before": round(miss, 7), "after": error})
+            row = {
+                "node": key,
+                "anchor": grip.rule["anchor"],
+                "before": round(miss, 7),
+                "after": error,
+                "heldError": round(steady, 7),
+                "peakPhase": round(worst, 7),
+            }
+            if grip.helpers:
+                row["helpers"] = grip.helpers
+            for field in ("socket", "follow", "followScale"):
+                if field in grip.rule:
+                    row[field] = grip.rule[field]
+            report["grips"].append(row)
             check_error(report, self.spec, name, key, error)
         return report, times, local
 

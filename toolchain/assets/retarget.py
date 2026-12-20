@@ -57,8 +57,17 @@ def chains(items, path, grips=False):
     for i, cfg in enumerate(items):
         loc = f"{path}/{i}"
         optional = {"point", "offset", "pole"} if grips else {"sourceSole", "targetSole", "pole"}
-        fields(cfg, loc, {"chain"} | optional | ({"anchor", "rotation", "engage", "release"}
-                                                if grips else {"probes", "floor"}))
+        fields(
+            cfg,
+            loc,
+            {"chain"}
+            | optional
+            | (
+                {"anchor", "rotation", "engage", "release", "socket", "follow", "followScale"}
+                if grips
+                else {"probes", "floor"}
+            ),
+        )
         chain = cfg.get("chain")
         valid(isinstance(chain, list) and len(chain) == 3 and all(map(name, chain)) and len(set(chain)) == 3,
               loc + "/chain", "Expected three distinct source joints in parent-to-child order")
@@ -70,6 +79,15 @@ def chains(items, path, grips=False):
             valid(any(cfg["pole"]), loc + "/pole", "Bend direction cannot be zero")
         if grips:
             valid(name(cfg.get("anchor")), loc + "/anchor", "Expected a target socket or prop bone")
+            for key in ("follow", "socket"):
+                if key in cfg:
+                    valid(name(cfg[key]), loc + "/" + key, "Expected a named joint or socket")
+            if "followScale" in cfg:
+                valid(
+                    "follow" in cfg and scalar(cfg["followScale"]) and cfg["followScale"] > 0,
+                    loc + "/followScale",
+                    "Set follow and a positive trajectory scale",
+                )
             if "rotation" in cfg:
                 vector(cfg["rotation"], loc + "/rotation", 4)
                 valid(abs(math.hypot(*cfg["rotation"]) - 1) < .002, loc + "/rotation",
