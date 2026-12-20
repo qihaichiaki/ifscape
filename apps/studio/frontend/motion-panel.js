@@ -1,6 +1,7 @@
 import {$,$$,esc,num} from './ui.js';
 import {formatPoint,letter} from './motion-view.js';
 import {hz} from './motion-data.js';
+import {bindProp,propPanel} from './motion-prop.js';
 
 const field=(k,label,v,attrs='')=>`<label class="motion-value"><span>${label}</span>
   <input type="number" required step="${k==='window'?1:'any'}" data-motion="${k}" aria-label="${label}" value="${v}" ${attrs}></label>`;
@@ -66,8 +67,8 @@ function clips(t){
 }
 
 function bones(t){
-  const names=t.meta.nodes.filter(([,name])=>name),joints=t.meta.nodes.filter(([, ,joint])=>joint);
-  if(!names.length)return '<p class="hint">模型没有命名节点。可检查骨线，导出 glTF 时请为挂点设置唯一名称。</p>';
+  const joints=t.meta.nodes.filter(([, ,joint])=>joint);
+  if(!t.sockets.length)return '<p class="hint">模型没有可用的骨骼节点。</p>';
   const socket=t.sockets[t.active],name=esc(socket.node);
   return `${t.take?.run?'<p class="hint">实战取样中。改动挂点会返回固定姿势试调。</p>':''}
     <div class="motion-sockets">${t.sockets.map(({node},i)=>`
@@ -80,7 +81,8 @@ function bones(t){
       <p class="hint">相对 ${name} 的局部偏移，随骨骼旋转和缩放。</p>
       <code id="motionPosition" class="mono"></code>
     </div>
-    <p class="hint">${joints.length} 个关节 · ${names.length} 个可用挂点 · 空名或重名节点只显示骨线</p>
+    ${propPanel(t)}
+    <p class="hint">${joints.length} 个关节 · 重名或未命名节点请点右侧编号</p>
     <input id="boneFilter" type="search" autocomplete="off" placeholder="搜索节点 · Alt 单击画面选点" aria-label="搜索骨骼和挂点">
     <div class="bone-list"></div>`;
 }
@@ -91,9 +93,9 @@ function tree(t){
   const name=t.sockets[t.active].node;
   container.innerHTML=t.tree.map(({index,level})=>{
     const [,label,joint]=t.meta.nodes[index];
-    if(!label.toLowerCase().includes(term))return '';
-    return `<button data-bone="${index}" title="${esc(label||'#'+index)}" ${label?'':'disabled'}
-      class="${label===name?'selected':''}" style="padding-left:${6+(term?0:Math.min(8,level)*11)}px">
+    if(!label.toLowerCase().includes(term)&&!('#'+index).includes(term))return '';
+    return `<button data-bone="${index}" title="${esc(label||'#'+index)}"
+      class="${(label===name||'#'+index===name)?'selected':''}" style="padding-left:${6+(term?0:Math.min(8,level)*11)}px">
       <i class="${joint?'joint':''}"></i><span class="clip">${esc(label||'未命名')}</span><code>#${index}</code></button>`;
   }).join('')||'<span class="hint">无匹配节点</span>';
 }
@@ -111,6 +113,7 @@ export function showPanel(t,tab){
   const scroll=t.panel.scrollTop;
   t.panel.innerHTML=tab==='clips'?clips(t):tab==='bones'?bones(t):tab==='take'?t.take.panel(stack):query();
   if(tab==='bones'){
+    bindProp(t);
     tree(t);
     const item=$('[data-bone].selected',t.panel);
     if(item)item.parentElement.scrollTop=item.offsetTop-item.parentElement.clientHeight*.54;
@@ -180,7 +183,7 @@ export function bindPanel(t){
     t.stopClock();
     if(b.id==='takeStart')await t.take.launch();
     else if(b.dataset.instant!==undefined)t.clock(+b.dataset.instant-t.take.start);
-    else if(b.dataset.bone!==undefined)t.chooseBone(+b.dataset.bone);
+    else if(b.dataset.bone!==undefined)t.chooseBone(+b.dataset.bone,e.target.tagName==='CODE');
     else if(b.dataset.slot!==undefined){t.active=+b.dataset.slot;t.fields('bones');}
     else if(b.id==='toggleB'){
       if(t.sockets.length===2){t.sockets.pop();t.active=0;}

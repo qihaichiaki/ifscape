@@ -61,6 +61,13 @@
 .motion-vectors input{width:100%}
 #motionPosition,.motion-data code{user-select:text;white-space:pre-wrap;color:#bfd7ef}
 #boneFilter{position:sticky;top:0;z-index:1}
+#propTools{padding:8px 10px;background:#172c30;border:1px solid #2e4d50;border-radius:5px}
+#propTools summary{color:var(--mint);cursor:pointer;overflow-wrap:anywhere}
+#propTools>input,#propTools>select{width:100%;margin-top:6px}
+#propTools>div{display:flex;gap:6px;margin:6px 0}
+#propTools button{min-width:0;flex:1;text-overflow:ellipsis;overflow:hidden}
+#propTools small{color:#bcd1c6}
+.bone-list code:hover{color:var(--mint);text-decoration:underline}
 .motion-desk .lighting-fields:has(.bone-list){display:flex;flex-direction:column}
 .motion-desk .lighting-fields:has(.bone-list)>:not(.bone-list){flex:none}
 .bone-list{position:relative;min-height:110px;overflow:auto;padding:6px 0 0}

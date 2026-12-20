@@ -7,6 +7,8 @@ import hashlib
 from typing import Any
 
 from toolchain.assets.materials import problems as material_problems
+from toolchain.assets.model_nodes import Layout
+from toolchain.assets.models import _metadata
 from toolchain.build.identity import fingerprint, identify
 from toolchain.workspace.locations import linked
 from toolchain.projects.project import Project, Problem, parse_object
@@ -283,6 +285,28 @@ class SceneCheck(Check):
         super().__init__(project)
         self.scene_index = scene_index
         self.pending_instance = pending_instance
+        self.rigs = {}
+
+    def attachment(self, path, obj, mesh):
+        count = len(self.issues)
+        super().attachment(path, obj, mesh)
+        if count != len(self.issues) or not isinstance(obj["parentNode"], str) or obj["parentNode"] == "*":
+            return
+        # The full project validator applies deferred node selections while
+        # checking assets. A scene-only draft must validate its sockets too.
+        if not isinstance(mesh, dict) or not isinstance(mesh.get("model"), str):
+            return
+        model = mesh["model"]
+        try:
+            if model not in self.rigs:
+                self.reference(path + "/parentNode", model)
+                if count != len(self.issues):
+                    return
+                file = self.rules.guard_project(self.project.path / model)
+                self.rigs[model] = Layout(_metadata(file)[0])
+            self.rigs[model].resolve(obj["parentNode"])
+        except (OSError, Problem) as error:
+            self.issue(path + "/parentNode", f"{model}: {error}")
 
     def has_partition(self, name):
         if self.scene_index:
@@ -318,6 +342,8 @@ class Document:
         self.redo: list[Action] = []
         self.overrides: dict[str, Any] = {}
         self.saved_changes = []
+        self.sampler = None
+        self.linked = ()
         self.persisted = {}
         self.read()
 
@@ -383,10 +409,18 @@ class Document:
         if "center" not in scene.get("camera2d", {}):
             view["camera2d"]["center"] = [docs["game.json"][k] / 2 for k in ("width", "height")]
         objects = {key: {**DEFAULTS, **item} for key, item in self.expanded(scene, remember=remember).items()}
-        for entity in objects.values():
+        sockets = []
+        for key, entity in objects.items():
+            entity.pop("parentNodeFrame", None)
+            if entity.get("parentNode"):
+                sockets.append(key)
             for section, defaults in VOLUMES.items():
                 if section in entity:
                     entity[section] = {**defaults, **entity[section]}
+        if remember:
+            self.linked = tuple(sockets)
+        if self.sampler and sockets:
+            self.sampler.fill(objects, sockets)
         three = self.three
         return {
             **view,
@@ -410,7 +444,7 @@ class Document:
             require(self.instances.owner(key) in rows, "该对象由运行时生成，无法写回场景。", "generated_entity", id=key)
             obj = member.local(rows, write=write) if member else rows[key]
             prefab = member.inherited if member else {}
-            if fields[2:] == ["parent"] and not (member and member.path):
+            if len(fields) == 3 and name in ("parent", "parentNode") and not (member and member.path):
                 return obj, name, obj.get(name, prefab.get(name, "")), self.scene
             if len(fields) == 3 and name in DEFAULTS:
                 return obj, name, obj.get(name, prefab.get(name, DEFAULTS[name])), self.scene
@@ -565,11 +599,11 @@ class Document:
             if fields in (["partition"], ["joints3d"]) and value is None:
                 obj.pop(key, None)
                 continue
-            if fields[0] == "entities" and fields[2:] == ["parent"] and not value:
+            if fields[0] == "entities" and fields[2:] in (["parent"], ["parentNode"]) and not value:
                 member = self.instances.members.get(fields[1])
                 # A prefab can specify a parent at its root. Explicitly
                 # mask that link when detaching, otherwise omit the key.
-                if member and member.inherited.get("parent"):
+                if member and member.inherited.get(key):
                     obj[key] = ""
                 else:
                     obj.pop(key, None)
@@ -718,7 +752,7 @@ class Document:
             require(isinstance(change, dict), "无效修改。")
             path = change.get("path")
             fields = split(path)
-            if not recovery and fields[0] == "entities" and fields[2:] == ["parent"]:
+            if not recovery and fields[0] == "entities" and fields[2:] in (["parent"], ["parentNode"]):
                 raise Problem("read_only", "请通过 compose.reparent 挂接，保留当前世界姿态。", path=path)
             if not recovery and fields[0] == "entities" and fields[2:] == ["mesh", "instances"]:
                 raise Problem("read_only", "请通过重绘散布组替换实例资源。", path=path)
@@ -898,7 +932,7 @@ class Document:
             if entities.keys() != previous.keys():
                 return None
             rows = {key: row for key, row in entities.items() if previous[key] != row}
-            fields = ("parent", "position", "rotation", "scale")
+            fields = ("parent", "parentNode", "parentNodeFrame", "position", "rotation", "scale")
             changed = {
                 key for key, row in rows.items() if any(row.get(name) != previous[key].get(name) for name in fields)
             }

@@ -32,11 +32,20 @@ export function angles([x,y,z]){
   const d=Math.hypot(x[0],x[1]),t=Math.atan2;
   return round([d<1e-8?t(-z[1],y[1]):t(y[2],z[2]),t(-x[2],d),d<1e-8?0:t(x[1],x[0])].map(deg));
 }
+export function parentPose(entities,row,preview){
+  const parent=pose(entities,row.parent,preview);
+  if(!row.parentNode)return parent;
+  const columns=row.parentNodeFrame;
+  if(!columns)throw Error('请在已载入本场景的 Windows 工作台中采样骨骼姿态。');
+  const x=unit(columns[0]),z=unit(cross(x,columns[1]));
+  return {origin:world(parent,columns[3]),axes:mm(parent.axes,columns.slice(0,3)),
+    orientation:mm(parent.orientation,[x,cross(z,x),z])};
+}
 export function pose(entities,key,preview){
   if(!key||!entities[key])return {origin:[0,0,0],axes:units,orientation:units};
   const row=Array.isArray(preview)?preview.find(item=>item.id===key):preview;
   const e=key===row?.id?{...entities[key],...row}:entities[key];
-  const parent=pose(entities,e.parent,preview),turn=rotation(e.rotation);
+  const parent=parentPose(entities,e,preview),turn=rotation(e.rotation);
   return {
     origin:add(parent.origin,combine(parent.axes,e.position)),
     axes:mm(parent.axes,turn).map((v,i)=>mul(v,e.scale[i])),

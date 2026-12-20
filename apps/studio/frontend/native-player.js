@@ -93,6 +93,12 @@ export class NativePlayer extends Player {
     try{
       const reply=await this.call('mount',this.frameOptions());
       if(s.content!==this.app.state.content)return;
+        if(reply.authorFrames){
+          const {frames,world}=reply.authorFrames,doc=this.app.state.document;
+          for(const [key,columns] of Object.entries(frames))doc.values.entities[key].parentNodeFrame=columns;
+          Object.assign(doc.world,world);
+          this.app.panels.inspector();
+        }
       this.api={control:query=>this.observe(query)};
       this.attached=reply.attached;
       this.content=s.content;this.opening=reply.session.ticks?null:reply;

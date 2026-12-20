@@ -89,13 +89,13 @@ export function motionSession(app,a){
 }
 
 export async function inspectMotion(app,a){
-  requireKeys(a,['id','model','scene','generation','ticks','settings','tick','nodes','skeleton','sockets','range','samples','advanceFrozen']);
+  requireKeys(a,['id','model','scene','generation','ticks','settings','tick','nodes','skeleton','sockets','nodeFrames','range','samples','advanceFrozen']);
   const {target,player,nodes,skeleton,sockets,samples,advanceFrozen}=motionSession(app,a);
   const {settings,tick=0,range}=a;
   if(range!==undefined)requireKeys(range,['start','end']);
   if(samples&&!range)motionError('输出采样序列需要指定 range。');
   if(settings!==undefined)requireKeys(settings,Object.keys(defaults));
-  const r=await sample(player.api,target,{settings,tick,info:true,skeleton,sockets,range,advanceFrozen});
+  const r=await sample(player.api,target,{settings,tick,info:true,skeleton,sockets,range,advanceFrozen,nodeFrames:a.nodeFrames});
   const {samples:rows,nodes:tree,...data}=r.motion;
   if(r.generation-player.startGeneration+1!==player.last.generation||r.frame!==player.last.frame)
     motionError('当前现场时刻已变化。','wrong_tick');
