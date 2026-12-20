@@ -243,7 +243,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("samples",v.samples);
         a("temporalAA", v.temporalAA);
         a("horizonOcclusion", v.horizonOcclusion);
-        a("screenReflections", v.screenReflections);
+        a("reflections", v.reflections);
         a("reflectionDistance", v.reflectionDistance);
         a("reflectionThickness", v.reflectionThickness);
         a("reflectionRoughness", v.reflectionRoughness);
@@ -656,10 +656,10 @@ void validateComponent(const Environment& environment) {
     require(env.samples==1 || env.samples==2 || env.samples==4,"samples must be 1, 2 or 4");
     require(env.shadowSoftness>=0 && env.shadowSoftness<=1,"shadowSoftness must be in [0,1]");
     require(env.temporalSharpness >= 0 && env.temporalSharpness <= 1, "temporalSharpness must be in [0,1]");
-    require(env.screenReflections >= 0 && env.screenReflections <= 1 && env.reflectionRoughness >= .1f &&
+    require(env.reflections >= 0 && env.reflections <= 1 && env.reflectionRoughness >= .1f &&
                 env.reflectionRoughness <= 1 && env.reflectionDistance > 0 && std::isfinite(env.reflectionDistance) &&
                 env.reflectionThickness > 0 && std::isfinite(env.reflectionThickness),
-            "invalid screen reflection settings");
+            "invalid dynamic reflection settings");
     require(env.moon>=0 && env.moon<=1 && env.nebula>=0 && env.aurora>=0,"invalid night sky");
     require(finiteVector(env.wind),"invalid wind");
     require(env.mistDensity>=0 && std::isfinite(env.mistDensity) && std::isfinite(env.mistHeight) &&

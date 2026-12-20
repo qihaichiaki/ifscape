@@ -640,7 +640,7 @@ const Target& Stage::lightFrame(const Context& c, Viewport viewport, bool contin
     temporalRequested_ = c.world.environment.temporalAA;
     temporalActive_ = continuous && temporalRequested_ && Temporal::supported();
     horizonActive_ = Horizon::enabled(c.world.environment);
-    reflectionRequested_ = c.world.environment.screenReflections > 0;
+    reflectionRequested_ = c.world.environment.reflections > 0;
     reflectionActive_ = reflectionRequested_ && Reflections::fits(viewport);
     pipeline_.resize(viewport, c.world, temporalActive_, horizonActive_);
     if (reflectionActive_) {
@@ -808,10 +808,11 @@ Json Stage::stats() const {
     result["color"] = pipeline_.color.stats();
     result["irradiance"] = fieldStats();
     result["shadowCache"] = history_.describe();
-    result["screenReflections"] = {{"requested", reflectionRequested_},
-                                   {"enabled", reflectionActive_},
-                                   {"supported", Reflections::supported()},
-                                   {"targetBytes", reflections_ ? reflections_->bytes() : 0}};
+    result["reflections"] = {{"method", "screen"},
+                             {"requested", reflectionRequested_},
+                             {"enabled", reflectionActive_},
+                             {"supported", Reflections::supported()},
+                             {"targetBytes", reflections_ ? reflections_->bytes() : 0}};
     result["horizonOcclusion"] = {{"enabled", horizonActive_},
                                   {"surfaceDraws", surfaceCalls_},
                                   {"targetBytes", horizon_ ? horizon_->bytes() : 0}};

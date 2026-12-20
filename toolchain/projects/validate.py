@@ -492,7 +492,7 @@ class Check:
             "shadowSoftness moon nebula aurora iblIntensity iblRotation iblBackground mirrorScale "
             "mistDensity mistHeight mistHalfHeight mistSun temporalSharpness contrast warmth tint lookStrength "
             "irradianceIntensity irradianceBlend irradianceBias "
-            "screenReflections reflectionDistance reflectionThickness reflectionRoughness",
+            "reflections reflectionDistance reflectionThickness reflectionRoughness",
             flags="shadows fxaa shadowCache temporalAA horizonOcclusion filmic",
         )
         self.ranges(
@@ -502,7 +502,7 @@ class Check:
             nonnegative="intensity bloom bloomThreshold saturation stars shafts haze nebula aurora iblIntensity "
             "mistDensity",
             unit="vignette ambientOcclusion clouds shadowSoftness moon iblBackground mirrorScale mistSun "
-            "temporalSharpness lookStrength irradianceBlend screenReflections",
+            "temporalSharpness lookStrength irradianceBlend reflections",
         )
         for field, low, high in (
             ("warmth", -1, 1),
