@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 import shutil
 import stat
 import tempfile
 import zipfile
+import zlib
 
 from toolchain.build.content import ordered_map, sha256
 from toolchain.projects.project import (
@@ -58,15 +60,33 @@ def _can_replace(folder: Path, archive: Path, manifest: Path, owner: str, platfo
         raise Problem("changed_package", f"Existing package in {folder.parent} is unmanaged or modified. Use --dest.")
 
 
+_COMPRESSED_MEDIA = {".png", ".jpg", ".jpeg", ".webp", ".ogg", ".opus", ".mp3", ".flac", ".mp4", ".webm"}
+
+
 def _archive(source: Path, archive: Path, files: dict) -> None:
     with zipfile.ZipFile(archive, "w", compression=zipfile.ZIP_DEFLATED) as release:
-        for name in files:
+        for name, expected in files.items():
             entry = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
+            entry.file_size = expected["bytes"]
             entry.compress_type = zipfile.ZIP_DEFLATED
             entry.create_system = 3
             entry.external_attr = 0o100644 << 16
-            with (source / name).open("rb") as stream, release.open(entry, "w") as member:
-                shutil.copyfileobj(stream, member)
+            path = source / name
+            digest = hashlib.sha256()
+            with path.open("rb") as stream:
+                # Avoid spending a full Deflate pass on already compressed
+                # textures and audio. Leave small icons and compressible data alone.
+                if entry.file_size >= 32 * 1024 and path.suffix.lower() in _COMPRESSED_MEDIA:
+                    sample = stream.read(8192)
+                    if len(zlib.compress(sample, 3)) * 100 >= len(sample) * 98:
+                        entry.compress_type = zipfile.ZIP_STORED
+                    stream.seek(0)
+                with release.open(entry, "w") as member:
+                    while block := stream.read(256 * 1024):
+                        digest.update(block)
+                        member.write(block)
+            if entry.file_size != expected["bytes"] or digest.hexdigest() != expected["sha256"]:
+                raise Problem("stale_build", f"File changed while creating the archive: {name}")
     with zipfile.ZipFile(archive) as release:
         bad = release.testzip()
         if bad is not None:
@@ -153,6 +173,42 @@ def package(project: Project, platform: str, binary: Path, dest: Path, *, dev=Fa
     return publish(project.id, platform, binary, dest, stem, notices, payload=files, profile=profile, identity=digest)
 
 
+def _copy_payload(binary, tree, payload):
+    # Preflight the complete destination set before any workers can write.
+    # A receipt with two spellings of the same Windows file must not race.
+    names, parents, seen = [], set(), set()
+    for name in inventory(binary) if payload is None else payload:
+        path = Path(name)
+        if path.name.lower() in (".ifscape-engine.json", ".ifscape.local.json"):
+            continue
+        if (
+            not path.name
+            or path.anchor
+            or path.as_posix() != name
+            or "\\" in name
+            or ":" in name
+            or any(p.endswith((" ", ".")) for p in path.parts)
+            or name.casefold() in seen
+        ):
+            raise Problem("bad_package", f"Invalid or duplicate package path: {name}")
+        names.append(name)
+        seen.add(name.casefold())
+        parents.add(path.parent)
+    for parent in parents:
+        (tree / parent).mkdir(parents=True, exist_ok=True)
+
+    def copy(name):
+        source = binary / name
+        if not source.resolve().is_relative_to(binary) or is_link(source):
+            raise Problem("linked_asset", f"Unexpected package input: {name}")
+        target = tree / name
+        shutil.copyfile(source, target)
+        if payload is not None and sha256(target) != payload[name]:
+            raise Problem("stale_build", f"File changed since staging: {name}")
+
+    ordered_map(copy, names)
+
+
 def publish(owner: str, platform: str, binary: Path, dest: Path, stem: str, prepare=None, *,
             payload=None, profile=None, identity=None) -> dict:
     """Install a complete local distribution only if earlier output is unchanged."""
@@ -170,17 +226,7 @@ def publish(owner: str, platform: str, binary: Path, dest: Path, stem: str, prep
     with tempfile.TemporaryDirectory(prefix="ifscape-package-", dir=scratch_dir()) as temp:
         stage = Path(temp)
         tree = stage / stem
-        for name in (inventory(binary) if payload is None else payload):
-            if Path(name).name.lower() in (".ifscape-engine.json", ".ifscape.local.json"):
-                continue
-            source = binary / name
-            if not source.resolve().is_relative_to(binary) or is_link(source):
-                raise Problem("linked_asset", f"Unexpected package input: {name}")
-            target = tree / name
-            target.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, target)
-            if payload is not None and sha256(target) != payload[name]:
-                raise Problem("stale_build", f"File changed since staging: {name}")
+        _copy_payload(binary, tree, payload)
         if prepare:
             prepare(tree)
         files = inventory(tree)
