@@ -13,7 +13,7 @@ from toolchain.build.identity import fingerprint, identify
 from toolchain.workspace.locations import linked
 from toolchain.projects.project import Project, Problem, parse_object
 from toolchain.projects.prefabs import PrefabLibrary, flatten, pointer, source_path
-from toolchain.projects.validate import Check, merge, vector
+from toolchain.projects.validate import COLOR, Check, merge, vector
 from . import joint_transform, writeback
 from .bounds import model_info
 from .instances import External, Instances
@@ -97,6 +97,7 @@ ENVIRONMENT = {
     "irradiance": "",
     "diffuseGI": False,
     "caustics": False,
+    "atmosphere": False,
     "irradianceIntensity": 1,
     "irradianceBlend": 1,
     "irradianceBias": 0.06,
@@ -190,7 +191,10 @@ def entity_path(key):
 def stage3d(scene, entities):
     # A scene under construction may only have a camera or a prefab.
     # Purely scripted and unqualified empty scenes retain the 2D default.
-    if any(scene.get("environment", {}).get(k) for k in ("ibl", "irradiance", "diffuseGI", "caustics")):
+    env = scene.get("environment", {})
+    if isinstance(env.get("atmosphere"), dict) or any(
+        env.get(k) for k in ("ibl", "irradiance", "diffuseGI", "caustics")
+    ):
         return True
     return any(k in scene for k in ("camera3d", "ocean", "gravity3d", "partition")) or any(
         "mesh" in e or "probe" in e or "light" in e or "body3d" in e
@@ -247,6 +251,23 @@ def check_value(path, value, original):
         from .caustics import validate
 
         validate(value)
+    elif fields == ["environment", "atmosphere"]:
+        # Check.view validates the sparse member names and numeric ranges.
+        require(
+            value is False or value is None or isinstance(value, dict),
+            "物理大气需要参数对象，关闭请用 false。",
+            path=path,
+        )
+    elif (
+        len(fields) == 2
+        and fields[0] == "environment"
+        and fields[1] in ("sun", "ground", "sky", "horizon", "ambient", "mistColor")
+    ):
+        require(
+            vector(value, 4) or isinstance(value, str) and COLOR.fullmatch(value),
+            "请用十六进制颜色或 RGBA 数组。",
+            path=path,
+        )
     elif fields == ["environment", "diffuseGI"]:
         require(
             value is None

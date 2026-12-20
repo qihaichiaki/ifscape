@@ -45,6 +45,38 @@ def observer_isolation(exe):
         require("远/arch/lamp" not in hold()["entities"], "A preview entered the player after resume")
 
 
+def check_lighting_view(page, run, prior):
+    from studio_reflections import pixels
+    import numpy as np
+
+    def trial(**flags):
+        return run.op("lighting.sample", dict(view="scene", image=True, **flags))["result"]
+
+    def ready():
+        page.wait_for_selector('#lightFrame[aria-busy="false"]')
+        return pixels(page.locator("#lightAfter").evaluate("c=>c.toDataURL('image/png')"))
+
+    full = trial()
+    require(list(full["cells"]["extra"]) == ["远"], "Lighting opened on the wrong cell")
+    local = trial(previewCells=False)
+    require("cells" not in local, "Lighting ignored an explicit override")
+    command(page, run, "view", dict(clearFog=True))
+    clear = trial()
+    press(page, "lighting")
+    require(np.array_equal(ready(), pixels(clear["png"])), "Lighting lost the editor context")
+    page.click("#lightFog")
+    require(np.array_equal(ready(), pixels(full["png"])), "Cannot restore authored fog during a trial")
+    page.click("#lightCells")
+    require(np.array_equal(ready(), pixels(local["png"])), "Cannot isolate the player partition in a trial")
+    page.select_option("#lightSource", "game")
+    ready()
+    require(page.is_hidden("#lightCells") and page.is_hidden("#lightFog"), "Editor switches on game view")
+    press(page, "dismiss")
+    page.wait_for_selector("#modal", state="hidden")
+    require(inspect(run)["view"] == dict(prior, clearFog=True), "Lighting changed the outside viewport")
+    command(page, run, "view", dict(clearFog=False))
+
+
 def inactive_pier(page, run, reports):
     """A distant instance shares every local name with the active piers and the host gate."""
     before = inspect(run)
@@ -58,6 +90,7 @@ def inactive_pier(page, run, reports):
     cell = hit["cell"]
     require(hit["id"] == "远/arch/lamp" and cell["preview"] and cell["scene"] == PIER, hit)
     require(hit["cells"]["entities"] == 16 and list(hit["cells"]["extra"]) == ["远"], hit["cells"])
+    check_lighting_view(page, run, inspect(run)["view"])
     page.mouse.click(*point(page, 640, 360))
     page.wait_for_selector("#viewCellSource")
     shot(page, reports / "shared-source.png")

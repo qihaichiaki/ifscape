@@ -7,12 +7,13 @@ import {same} from './annotations.js';
 import {bounds} from './staging.js';
 import {validateZone} from './caustics.js';
 import {validateTemporal} from './resolution.js';
+import {patchSky,sunFields} from './atmosphere.js';
 
 const permitted=(value,fields)=>value&&typeof value==='object'&&!Array.isArray(value)&&
   Object.keys(value).every(k=>fields.includes(k));
 const triple=a=>Array.isArray(a)&&a.length===3&&a.every(Number.isFinite);
 const fields=['irradiance','irradianceIntensity','irradianceBlend','irradianceBias','diffuseGI','caustics',
-  'renderScale','temporalAA','temporalSharpness'];
+  'renderScale','temporalAA','temporalSharpness','atmosphere',...sunFields];
 const defaults={grid:[8,3,8],spacing:[1,1,1],response:.18};
 const timing={scroll:'fixed',period:1};
 const axes=['X','Y','Z'];
@@ -66,10 +67,17 @@ export async function sampleField(scene,args){
   const {app,player}=scene,s=app.state,frame=player.last;
   checkStaging(scene,args);
   const {view='game',environment:patch={},image=false,lightingLayout=false,fit}=args;
-  if(!permitted(args,['view','environment','fit','image','lightingLayout','scene','ticks','generation'])||
+  if(!permitted(args,['view','environment','fit','image','lightingLayout','scene','ticks','generation','previewCells','clearFog'])||
       !permitted(patch,fields)||!['game','scene'].includes(view)||typeof image!=='boolean'||typeof lightingLayout!=='boolean')
-    fail('请选择 game 或 scene 视图，仅传入间接光、日光焦散、渲染比例或时序参数。');
+    fail('请选择 game 或 scene 视图，仅传入间接光、日光、大气、焦散、渲染比例或时序参数。');
   const environment={...patch};
+  const preview={previewCells:s.view.previewCells,clearFog:s.view.clearFog};
+  for(const [k,feature] of [['previewCells','cells'],['clearFog','clearFog']]){
+    if(!Object.hasOwn(args,k))continue;
+    if(view!=='scene'||typeof args[k]!=='boolean')fail('请在场景视角使用布尔值 '+k+'。');
+    if(args[k]&&!scene.previewOption(feature))fail('当前宿主不支持 '+k+'。');
+    preview[k]=args[k];
+  }
   let fitted;
   if(fit!==undefined){
     if('diffuseGI' in environment)fail('请使用 fit 自动布点，或提交 diffuseGI 的完整网格。');
@@ -82,7 +90,11 @@ export async function sampleField(scene,args){
   }
   const {irradiance:path,diffuseGI}=environment;
   validateLive(diffuseGI);
-  try{validateZone(environment.caustics);validateTemporal(environment);}catch(error){fail(error.message);}
+  try{
+    validateZone(environment.caustics);
+    validateTemporal(environment);
+    patchSky(environment,s.document.values.environment);
+  }catch(error){fail(error.message);}
   if(path!==undefined&&path!==''&&!s.assets.some(f=>f.path===path&&f.irradiance))fail('请选择已挂载的间接光场。');
   for(const [key,max] of [['irradianceIntensity',64],['irradianceBlend',1],['irradianceBias',.5]]){
     const n=environment[key];
@@ -90,6 +102,7 @@ export async function sampleField(scene,args){
   }
   const camera3d=view==='game'?frame.camera3d:scene.camera(),hidden=view==='game'?[]:scene.hidden();
   const reply=await player.observe({op:'observe',camera3d,hidden,environment,image,lightingStats:true,
+    ...(view==='scene'?scene.previewExtras(preview):{}),
     ...lightingLayout&&{lightingLayout:true}});
   checkStaging(scene,args);
   if(frame!==player.last||s.revision!==app.state.revision)invalid('画面已更新，请重新取样。','stale_revision');
@@ -99,7 +112,7 @@ export async function sampleField(scene,args){
     .filter(([k,v])=>!same(s.document.values.environment[k],v))
     .map(([k,value])=>({path:'/environment/'+k,value}));
   return {scene:frame.scene,ticks:player.ticks,frame:frame.frame,generation:frame.generation,view,
-    lighting:reply.lighting,changes,...(fitted?{fit:fitted.details,diffuseGI:fitted.value}:{}),
+    lighting:reply.lighting,changes,...(reply.cells?{cells:reply.cells}:{}),...(fitted?{fit:fitted.details,diffuseGI:fitted.value}:{}),
     ...(image?{png:reply.image||player.canvas.toDataURL('image/png')}: {})};
 }
 

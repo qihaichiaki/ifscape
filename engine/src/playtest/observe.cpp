@@ -321,7 +321,7 @@ Json Runtime::observe(const Json& request, const Json* pixels) {
                     setup[key] = source.at(key);
                     // The sparse scene writer omits disabled lighting regions.
                     if (std::string_view(key) == "environment")
-                        for (const auto* field : {"diffuseGI", "caustics"})
+                        for (const auto* field : {"diffuseGI", "caustics", "atmosphere"})
                             if (request.at(key).contains(field) && !setup[key].contains(field))
                                 setup[key][field] = false;
                     patchComponent(setup[key], request.at(key));
@@ -472,7 +472,7 @@ Json Runtime::observe(const Json& request, const Json* pixels) {
                                                   "pointShadowSize",  "pointShadowOverflow",
                                                   "reflections",      "lights",
                                                   "scatteringLights", "probes",
-                                                  "temporal"};
+                                                  "temporal",         "atmosphere"};
                 for (const char* key : fields)
                     if (stage.contains(key))
                         result["lighting"][key] = stage.at(key);

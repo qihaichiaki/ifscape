@@ -109,6 +109,17 @@ def sample(run, **args):
 
 
 def verify_api(page, run, game, reports):
+    sky = [
+        dict(at=0, environment=dict(atmosphere=dict(scale=28, skyLight=2, mie=1))),
+        dict(at=2, environment=dict(atmosphere=dict(mie=3))),
+        dict(at=3, environment=dict(atmosphere=False)),
+        dict(at=4, environment=dict(atmosphere=dict(rayleigh=1.6))),
+    ]
+    middle = sample(run, keys=sky, at=1)["environment"]["atmosphere"]
+    require(middle["mie"] == 2 and middle["scale"] == 28 and middle["skyLight"] == 2, middle)
+    require(not sample(run, keys=sky, at=3.5)["environment"].get("atmosphere"), "Sky remained active")
+    fresh = sample(run, keys=sky, at=4)["environment"]["atmosphere"]
+    require(fresh["mie"] == 1 and fresh["scale"] == 1 and abs(fresh["rayleigh"] - 1.6) < 1e-5, fresh)
     first = run.op("sequence.read")
     stamp = first["stamp"]
     expected = {"keys": ORIGINAL, "source": None, "stamp": stamp}
@@ -269,6 +280,9 @@ def exercise(page, run, game, reports):
     page.click('[data-light-tab="sun"]')
     page.click('[data-preset="3"]')
     page.click('[data-light-tab="air"]')
+    page.click('[data-sky="physical"]')
+    number(page, '[data-light="scale"]', 28)
+    number(page, '[data-light="mie"]', 2.5)
     for name, value in (("mistDensity", 0.06), ("mistHeight", -0.2), ("mistHalfHeight", 1.75), ("mistSun", 0.6)):
         number(page, f'[data-light="{name}"]', value)
     page.locator('[data-light="mistColor"]').fill("#859aca")
@@ -303,7 +317,8 @@ def exercise(page, run, game, reports):
     require(len(user["keys"]) == 6 and user["source"] != digest(original), "No authored sequence")
     fog = next(key["environment"] for key in user["keys"] if key["at"] == 0.75)
     require(
-        fog["mistDensity"] == 0.06
+        fog["atmosphere"] == {"scale": 28, "mie": 2.5}
+        and fog["mistDensity"] == 0.06
         and fog["mistHeight"] == -0.2
         and fog["mistHalfHeight"] == 1.75
         and fog["mistSun"] == 0.6

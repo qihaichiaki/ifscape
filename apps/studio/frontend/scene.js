@@ -124,11 +124,15 @@ export class Scene{
     const s=this.app.state;
     return this.previewOption('cells')&&!s.view.solo.length&&s.document.files[s.editorScene]?.partition;
   }
+  previewExtras({previewCells,clearFog}=this.app.state.view){
+    return {
+      ...(previewCells&&this.canPreviewCells()?{cells:'camera'}:{}),
+      ...(clearFog&&this.previewOption('clearFog')?{clearFog:true}:{})
+    };
+  }
   request(game=false,excluded=[]){
-    const s=this.app.state;
     return game?{op:'observe'}:{op:'observe',['camera'+this.app.state.dimension]:this.camera(),
-      ...(s.view.previewCells&&this.canPreviewCells()?{cells:'camera'}:{}),
-      ...(s.view.clearFog&&this.previewOption('clearFog')?{clearFog:true}:{}),
+      ...this.previewExtras(),
       hidden:this.hidden(excluded),...(this.preview?.length>1?{previews:this.preview}:{preview:this.preview?.[0]||{}})};
   }
   cells(report){

@@ -11,12 +11,24 @@ from . import caustics
 
 GRADE = ("filmic", "warmth", "tint", "contrast", "exposure", "saturation", "vignette", "look", "lookStrength")
 FORMATS = (".ibl", ".look", ".irradiance")
+SUN = ("sun", "direction", "intensity", "ground", "sunSize", "clouds", "cloudScale")
 
 
 def describe():
     return {
         "only": ["lights", "looks", "irradiance", "caustics"],
         "caustics": caustics.describe(),
+        "atmosphere": {
+            "op": "lighting.sample",
+            "args": {
+                "environment": {"sun": "#ffffff", "intensity": 9, "atmosphere": {"scale": 28, "skyLight": 2}},
+                "image": True,
+            },
+            "sun": list(SUN),
+            "settings": "D3D12。atmosphere 对象合并到当前草稿，false 关闭。按 changes 整组提交 edit。"
+            "scale 表示每世界米的光学米数。seaLevel 为世界 Y 坐标。白色日光从强度 9 起试。",
+            "stats": "lighting.atmosphere 给出 enabled、altitudeKm、sunElevation 和更新标记。省略时宿主使用手工天空。",
+        },
         "temporal": {
             "op": "lighting.sample",
             "args": {"environment": {"renderScale": 0.75}, "image": True},
@@ -232,6 +244,8 @@ def listing(session, args):
         "items": items,
         "environment": {
             **grade,
+            **{k: env[k] for k in SUN},
+            "atmosphere": env["atmosphere"],
             **{k: env[k] for k in ("renderScale", "temporalAA", "temporalSharpness")},
             **{k: v for k, v in env.items() if k.startswith(("ibl", "mirror", "mist", "irradiance"))},
             **{k: env[k] for k in ("reflections", "reflectionDistance", "reflectionThickness", "reflectionRoughness")},
@@ -275,6 +289,7 @@ def listing(session, args):
             "color",
             "irradiance",
             "caustics",
+            "atmosphere",
             "temporal",
         )
         result["runtime"] = {"frame": frame.get("frame"), **{k: stage[k] for k in fields if k in stage}}
