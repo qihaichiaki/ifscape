@@ -29,6 +29,7 @@ target_sources(ifscape_render PRIVATE
   "${dx_dir}/rays.cpp"
   "${dx_dir}/temporal.cpp"
   "${dx_dir}/shutter.cpp"
+  "${dx_dir}/meter.cpp"
   "${dx_dir}/coverage.cpp"
   "${dx_dir}/light_grid.cpp"
   "${dx_dir}/ambient.cpp"
@@ -137,6 +138,8 @@ ifscape_dxil(rayMotion RayMotionPS ps BASIC ${mesh_headers} "${dx_dir}/shaders/r
 ifscape_dxil(temporal TemporalPS ps ${screen_headers})
 ifscape_dxil(shutter TileVelocityCS cs ${screen_headers})
 ifscape_dxil(shutter ShutterPS ps ${screen_headers})
+ifscape_dxil(meter HistogramCS cs)
+ifscape_dxil(meter AdaptCS cs)
 ifscape_dxil(upscale UpscalePS ps ${screen_headers} "${dx_dir}/shaders/temporal.hlsl")
 ifscape_dxil(coverage AveragePS ps "${dx_dir}/shaders/fullscreen.hlsli")
 ifscape_dxil(coverage AverageMotionPS ps "${dx_dir}/shaders/fullscreen.hlsli")
@@ -144,12 +147,12 @@ ifscape_dxil(coverage CompositePS ps "${dx_dir}/shaders/fullscreen.hlsli")
 ifscape_dxil(screen ScreenVS vs ${screen_headers})
 ifscape_dxil(screen SkyPS ps ${screen_headers} "${dx_dir}/shaders/sky.hlsli")
 set(lens_headers ${screen_headers} "${dx_dir}/shaders/optics.hlsli")
-ifscape_dxil(screen ResolvePS ps ${lens_headers})
+ifscape_dxil(screen ResolvePS ps ${lens_headers} "${dx_dir}/shaders/exposure.hlsli")
 ifscape_dxil(lens SplitPS ps ${lens_headers})
 ifscape_dxil(lens SupportPS ps ${lens_headers})
 ifscape_dxil(lens DiscsPS ps ${lens_headers})
 ifscape_dxil(scattering ScatterPS ps ${lens_headers})
 ifscape_dxil(rayScattering RayScatterPS ps ${lens_headers} "${dx_dir}/shaders/scattering.hlsl" "${dx_dir}/shaders/rays.hlsli")
-ifscape_dxil(post DownPS ps ${screen_headers})
+ifscape_dxil(post DownPS ps ${screen_headers} "${dx_dir}/shaders/exposure.hlsli")
 ifscape_dxil(post UpPS ps ${screen_headers})
 ifscape_dxil(post PresentPS ps ${screen_headers})

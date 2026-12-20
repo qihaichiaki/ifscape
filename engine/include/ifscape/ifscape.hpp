@@ -324,6 +324,15 @@ struct Camera3D {
     float planeDepth(Vec3 point) const { return glm::dot(point-eye,glm::normalize(target-eye)); }
     Mat4 matrix(float aspect) const;
 };
+// Automatic metering operates in linear scene light, before exposure compensation.
+struct AutoExposure {
+    float minEV = -4, maxEV = 4;
+    float low = .1f, high = .9f;       // retained quantile interval
+    float center = .6f;                // 0 uniform, 1 strongly centre-weighted
+    float toLight = .2f, toDark = .8f; // half-life in seconds
+    void validate() const;
+};
+
 // World-space positions are first + spacing * integer grid coordinates.
 struct DiffuseGI {
     Vec3 first{0};
@@ -388,6 +397,7 @@ struct Environment {
     float irradianceIntensity = 1, irradianceBlend = 1, irradianceBias = .06f;
     std::optional<DiffuseGI> diffuseGI;
     std::optional<Caustics3D> caustics;
+    std::optional<AutoExposure> autoExposure;
 };
 struct WaterSample {
     float height=0, verticalSpeed=0;

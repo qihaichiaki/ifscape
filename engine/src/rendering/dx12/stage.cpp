@@ -200,7 +200,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     cmd->OMSetRenderTargets(1, &target, false, nullptr);
     d_.barrier(b.color.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, shaderRead);
     const auto post = post_.render(c, viewport, display, b.hdr.id(), b.z.id(), temporal_.reconstructed(), target,
-                                   scene.state, tracing_);
+                                   scene.state, tracing_, continuous);
     if (continuous)
         coverage_.anticipate(temporal, tracing_);
     if (readDepth)

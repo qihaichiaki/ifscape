@@ -671,6 +671,34 @@ class Check:
         ):
             if number(env.get(field)) and not low <= env[field] <= high:
                 self.issue("/environment/" + field, f"expected {low} to {high}")
+        meter = env.get("autoExposure")
+        if meter is not None and meter is not False:
+            path = "/environment/autoExposure"
+            if not isinstance(meter, dict):
+                self.issue(path, "expected autoExposure settings or false")
+            else:
+                bounds = dict(
+                    minEV=(-12, 12),
+                    maxEV=(-12, 12),
+                    low=(0, 1),
+                    high=(0, 1),
+                    center=(0, 1),
+                    toDark=(0, 60),
+                    toLight=(0, 60),
+                )
+                for key, value in meter.items():
+                    if key not in bounds:
+                        self.issue(path + "/" + key, "unknown autoExposure setting")
+                    else:
+                        a, b = bounds[key]
+                        if not number(value) or not a <= value <= b:
+                            self.issue(path + "/" + key, f"expected {a} to {b}")
+                low, high = meter.get("low", 0.1), meter.get("high", 0.9)
+                if number(low) and number(high) and high - low < 0.0099999:
+                    self.issue(path, "expected high to exceed low by at least 0.01")
+                lo, hi = meter.get("minEV", -4), meter.get("maxEV", 4)
+                if number(lo) and number(hi) and lo > hi:
+                    self.issue(path, "minEV must be at most maxEV")
         caustics = env.get("caustics")
         if caustics is not None and caustics is not False:
             path = "/environment/caustics"
