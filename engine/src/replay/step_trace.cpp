@@ -21,14 +21,16 @@ StepTrace::StepTrace(const Json& request, Json& report) {
         throw std::invalid_argument("trace requires an object");
     if (spec.contains("pose"))
         pose_.emplace(spec.at("pose"));
+    if (spec.contains("clothFit"))
+        fit_.emplace(spec.at("clothFit").get<std::string>());
     const auto paths = spec.value("paths", Json::array());
-    if (!paths.is_array() || (paths.empty() && !pose_) || paths.size() > 32)
-        throw std::invalid_argument("trace needs a pose or 1 to 32 JSON pointers");
+    if (!paths.is_array() || (paths.empty() && !pose_ && !fit_) || paths.size() > 32)
+        throw std::invalid_argument("trace needs pose, clothFit or 1 to 32 JSON pointers");
     first_=positive(spec,"start",first_);
     last_=positive(spec,"end",last_);
     every_=positive(spec,"every",every_);
     limit_=positive(spec,"limit",limit_,8192);
-    changes_ = !pose_ && spec.value("changes", true);
+    changes_ = !pose_ && !fit_ && spec.value("changes", true);
     if (last_<first_) throw std::invalid_argument("trace end precedes start");
     std::set<std::string> unique;
     for (const auto& key : paths) {
@@ -55,6 +57,8 @@ StepTrace::StepTrace(const Json& request, Json& report) {
                 {"truncated", false}, {"rows", Json::array()}};
     if (pose_)
         (*output_)["pose"] = spec.at("pose");
+    if (fit_)
+        (*output_)["clothFit"] = spec.at("clothFit");
     auto& coverage=(*output_)["coverage"]=Json::object();
     for (const auto& f:fields_)
         coverage[f.name]={{"seen",0},{"missing",0},{"status","noSamples"}};
@@ -121,6 +125,8 @@ void StepTrace::sample(const Runtime& runtime, uint32_t generation) {
             !rows.empty() && generation == rows.back().at("generation") && c.frame == rows.back().at("frame");
         row["pose"] = pose_->sample(c, held);
     }
+    if (fit_)
+        row["clothFit"] = fit_->sample(c, *runtime.live_->assets, generation);
     if (rows.size()>=size_t(limit_) || (bytes_+=row.dump().size()+1)>4*1024*1024) {
         truncated_=true;
         out["truncated"]=true;

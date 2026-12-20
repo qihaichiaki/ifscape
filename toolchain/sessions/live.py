@@ -202,4 +202,10 @@ def control(args):
         result["pose"] = summarize(result["trace"])
     elif result.get("ok") and "pose" in batch.get("trace", {}):
         raise Problem("no_pose", "This host has no pose trace support. Rebuild the development player.")
+    if "clothFit" in result.get("trace", {}):
+        from toolchain.inspection.cloth_fit import summarize
+
+        result["clothFit"] = summarize(result["trace"])
+    elif result.get("ok") and "clothFit" in batch.get("trace", {}):
+        raise Problem("no_cloth_fit", "Rebuild the development player to measure garment intersections.")
     return result

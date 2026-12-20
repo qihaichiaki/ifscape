@@ -158,6 +158,7 @@ private:
 #ifndef IFSCAPE_RELEASE
     Json benchmark(int frames, int warmup, bool render, Json* trace);
     friend class PacedReplay;
+    friend class StepTrace;
     std::unique_ptr<StepTrace> beginReplay(const Json& script,Json& report,ReplayMedia media);
     void endReplay(Json& report);
     void apply(const Json& step, Json& report, const fs::path& output, StepTrace* trace,

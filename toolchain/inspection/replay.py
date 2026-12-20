@@ -104,6 +104,7 @@ def register_trace(parser):
     group.add_argument("--trace-all", action="store_true", help="include identical samples")
     group.add_argument("--trace-limit", type=int, help="row limit (default 2048, maximum 8192)")
     group.add_argument("--pose", metavar="ENTITY", help="trace final glTF poses, transitions and locomotion contacts")
+    group.add_argument("--cloth-fit", metavar="ENTITY", help="measure garment intersections with its posed parent mesh")
     group.add_argument(
         "--joint", action="append", metavar="NODE", help="choose a joint for --pose (name or #index, repeatable)"
     )
@@ -124,9 +125,11 @@ def diagnostics(args, script):
             changes["pose"]["joints"] = args.joint
     elif getattr(args, "joint", None):
         raise Problem("usage", "Use --joint with --pose ENTITY.")
+    if getattr(args, "cloth_fit", None) is not None:
+        changes["clothFit"] = args.cloth_fit
     if changes:
         spec = result.get("trace", {})
-        if not isinstance(spec, dict) or not ({"paths", "pose"} & (changes.keys() | spec.keys())):
+        if not isinstance(spec, dict) or not ({"paths", "pose", "clothFit"} & (changes.keys() | spec.keys())):
             raise Problem("usage", "Specify at least one --trace POINTER with these options.")
         result["trace"] = {**spec, **changes}
     if getattr(args, "track_audio", False):
@@ -185,7 +188,8 @@ def validate_replay(project: Project, script: dict, source: str) -> None:
     if "trace" in script:
         trace = script["trace"]
         require(
-            isinstance(trace, dict) and set(trace) <= {"paths", "start", "end", "every", "limit", "changes", "pose"},
+            isinstance(trace, dict)
+            and set(trace) <= {"paths", "start", "end", "every", "limit", "changes", "pose", "clothFit"},
             "expected an object with trace options",
             "/trace",
         )
@@ -193,10 +197,17 @@ def validate_replay(project: Project, script: dict, source: str) -> None:
             from .pose import validate
 
             validate(trace["pose"], require)
+        if "clothFit" in trace:
+            entity = trace["clothFit"]
+            require(
+                isinstance(entity, str) and 0 < len(entity.encode("utf-8")) <= 1024,
+                "expected a cloth entity id",
+                "/trace/clothFit",
+            )
         paths = trace.get("paths", [])
         require(
             isinstance(paths, list)
-            and (paths or "pose" in trace)
+            and (paths or "pose" in trace or "clothFit" in trace)
             and len(paths) <= 32
             and all(pointer(p) and len(p.encode("utf-8")) <= 1024 for p in paths)
             and len(set(paths)) == len(paths),
