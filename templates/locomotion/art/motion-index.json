@@ -1,0 +1,35 @@
+{
+  "left": "ball_l",
+  "right": "ball_r",
+  "hips": "pelvis",
+  "clips": [
+    {
+      "clip": "Idle_Loop",
+      "velocity": [
+        0,
+        0
+      ]
+    },
+    {
+      "clip": "Walk",
+      "velocity": [
+        0,
+        0.98172
+      ]
+    },
+    {
+      "clip": "Jog",
+      "velocity": [
+        0,
+        5.862572
+      ]
+    },
+    {
+      "clip": "Sprint",
+      "velocity": [
+        0,
+        8.830779
+      ]
+    }
+  ]
+}

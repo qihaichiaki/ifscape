@@ -19,11 +19,12 @@ from toolchain.projects.project import ROOT, Problem, write_json
 def register(command):
     cli = command("asset", "Trace project assets, inspect models, bake lighting or build an atlas")
     actions = cli.add_subparsers(dest="action", required=True)
-    from . import audit, blender, gait, partition, prefab, preflight, retarget, retarget_plan, root_motion
+    from . import audit, blender, gait, motion_index, partition, prefab, preflight, retarget, retarget_plan, root_motion
 
     audit.register(actions)
     blender.register(actions)
     gait.register(actions)
+    motion_index.register(actions)
     partition.register(actions)
     prefab.register(actions)
     preflight.register(actions)
@@ -217,6 +218,10 @@ def dispatch(args):
         from . import gait
 
         return gait.dispatch(args)
+    if args.action == "motion-index":
+        from . import motion_index
+
+        return motion_index.dispatch(args)
     if args.action == "root-motion":
         from . import root_motion
 
