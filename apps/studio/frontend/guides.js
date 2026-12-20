@@ -297,7 +297,9 @@ export class Guides {
     const s=scene.app.state,player=scene.player;
     if(!s||!player.last||!canvas.clientWidth||s.view.mode==='game')return;
     this.viewpoint(scene.camera(),w/canvas.clientWidth);
-    const v=s.view,entities=player.last.entities,id=s.selection,e=entities[id];
+    const drag=scene.drag?.kind==='moveXZ'?scene.drag:null;
+    const v=s.view,entities=player.last.entities,id=drag?.id??s.selection,e=entities[id];
+    const ids=drag?.ids||s.selectedIds;
     const hidden=new Set(scene.hidden());
     c.lineCap='round';c.lineJoin='round';
     if(v.grid)this.grid();
@@ -312,10 +314,10 @@ export class Guides {
     if(scene.placement.active){scene.placement.guide(this);return;}
     if(!this.lens.flat&&v.colliders&&!scene.preview)selectedJoints(this,s,player.last,hidden);
     if(!this.lens.flat)this.lights(entities,hidden,id);
-    const many=s.selectedIds.length>1;
-    const group=many||!this.lens.flat&&hasParts(scene,id)?bounds(scene,entities,s.selectedIds,scene.preview):null;
+    const many=ids.length>1;
+    const group=many||!this.lens.flat&&hasParts(scene,id)?bounds(scene,entities,ids,scene.preview):null;
     if(group){
-      for(const key of s.selectedIds){
+      for(const key of ids){
         const obj=entities[key];
         if(!obj||hidden.has(key))continue;
         const b=scene.box(obj),poseNow=pose(entities,key,scene.preview);
@@ -338,11 +340,33 @@ export class Guides {
     const tr=pose(entities,id,scene.preview),box=scene.box(e);
     if(!group&&e.sprite)this.path(spriteCorners(e.sprite).map(v=>this.lens.project(world(tr,v))),select,1.5,true,select+'12');
     else if(!group&&box&&(!e.probe||e.mesh))this.box(boxCorners(box).map(v=>world(tr,v)),select+'c4',1.1);
+    if(s.tool==='moveXZ'){
+      if(drag?.delta)this.dragPath(drag);
+      return;
+    }
     const anchor=many&&group?group.center:scene.anchor(e,tr),pivot=this.lens.project(anchor);
     if(!pivot)return;
     this.pivot={pivot,tr,anchor,box};
     if(!scene.app.scenes.foreign&&s.tool!=='hand'&&s.document.values.entities[id]&&!scene.app.review.active)this.gizmo(s,anchor,pivot,tr);
     else this.dot(pivot,4,select);
+  }
+  dragPath({anchor,foot,delta}){
+    // Trace along the base of the selection, which can be far above Y=0.
+    // The dashed drops show the actual grip without covering it with handles.
+    const base=[anchor[0],foot??anchor[1],anchor[2]],next=add(base,delta);
+    const old='#ffd280',now=select,u=this.u,c=this.ctx;
+    this.line(base,next,edge,4);
+    this.line(base,next,now,2);
+    for(const [p,q,ink] of [[base,anchor,old],[next,add(anchor,delta),now]]){
+      const radius=this.lens.pixel(p)*u*13;
+      const ring=circle((x,z)=>this.lens.project(add(p,[x*radius,0,z*radius])),28);
+      this.path(ring,edge,3,true);
+      this.path(ring,ink,1.3,true,ink+'47');
+      c.setLineDash([4*u,4*u]);
+      this.line(p,q,edge,3);this.line(p,q,ink,1.2);
+      c.setLineDash([]);
+      this.dot(this.lens.project(q),4.5,ink);
+    }
   }
   gizmo(s,anchor,pivot,tr){
     const l=this.lens,u=this.u,tool=s.tool;

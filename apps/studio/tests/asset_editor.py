@@ -6,7 +6,7 @@ from pathlib import Path
 from browser import before_resource_accept, browser, page_for, require, server, shot
 from editing import command, inspect, press
 from fixtures import build_player
-from apps.studio.tests import asset_tiles, model_swap_editor
+from apps.studio.tests import asset_tiles, model_swap_editor, move_in_view
 from apps.studio.tests.asset_fixture import ART, NEW, SET, SCENE, KIT, fixture, imports
 from toolchain.projects.project import Project, read_object
 
@@ -190,6 +190,7 @@ def main():
     print("Studio asset references, move preview, batch undo, native media import and concurrent publication passed")
     # Keep the same native runtime; only the authored scene's media set changes.
     asset_tiles.populate(game.path)
+    move_in_view.fixture(game.path)
     game = Project.load(str(game.path))
     build = build_player(game, args.work, "windows", jobs=args.jobs)
     with server(game.path, home, target="windows", build_dir=build, use_build=True) as run, browser() as web:
@@ -197,13 +198,16 @@ def main():
         try:
             asset_tiles.exercise(page, run, game, args.reports)
             model_swap_editor.exercise(page, run, game, args.reports)
+            move_in_view.exercise(page, run, args.reports)
         except Exception:
             shot(page, args.reports / "gallery-failure.png")
             print(errors)
             raise
         require(not errors, errors)
         page.close()
-    print("Studio gallery, prefab previews, search, drag, model replacement and media invalidation passed")
+    print(
+        "Studio gallery, prefab previews, search, drag, model replacement, in-view staging and media invalidation passed"
+    )
 
 
 if __name__ == "__main__":

@@ -20,11 +20,16 @@ export const actions=[
   ['tool:move','移动对象',tools,'key','KeyW'],
   ['tool:rotate','旋转对象',tools,'key','KeyE'],
   ['tool:scale','缩放对象',tools,'key','KeyR'],
+  ['tool:moveXZ','等高拖动',tools,'key','KeyT','仅 3D 场景，拖动物体并保持世界高度'],
   ['grid','显示网格',tools,'key','KeyG']
 ].map(([id,label,group,type,defaultKey,hint])=>({id,label,group,type,defaultKey,hint}));
 
 export function resolveBindings(overrides={}){
-  return Object.fromEntries(actions.map(a=>[a.id,overrides[a.id]??a.defaultKey]));
+  const resolved=Object.fromEntries(actions.map(a=>[a.id,overrides[a.id]??a.defaultKey]));
+  // Keep existing custom shortcuts when opening a workspace from before T was assigned.
+  if(!Object.hasOwn(overrides,'tool:moveXZ')&&actions.some(a=>a.group!==flight&&overrides[a.id]==='KeyT'))
+    resolved['tool:moveXZ']='';
+  return resolved;
 }
 export const legacyBindings=()=>resolveBindings({holdFly:'Mouse2'});
 const names={Mouse0:'左键',Mouse1:'中键',Mouse2:'右键',Space:'空格',ArrowUp:'↑',ArrowDown:'↓',

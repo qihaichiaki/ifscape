@@ -3,6 +3,7 @@ import {mapPoint} from './player.js';
 import {add,sub,unit,units,dot,len,mul,dist,pose,world,midpoint,boxCorners,rad,deg,navigateCamera,cameraBasis,
         lens,round,bodyFrame} from './geometry.js';
 import {roots,bounds,hasParts,moveBy,align,turn,stretch,edits,slide,planeMove,ringAngle} from './staging.js';
+import {beginMove,grips,shift,sampleMove} from './move-in-view.js';
 import {Guides} from './guides.js';
 import {selectedJoints} from './joint-guides.js';
 import {MeshWires} from './collision-mesh.js';
@@ -10,8 +11,8 @@ import {InstanceBounds} from './instance-bounds.js';
 import {Placement} from './placement.js';
 import {captureKey,formatKey,flightHint} from './shortcuts.js';
 
-const property={move:'position',rotate:'rotation',scale:'scale'};
-const names={move:'移动',rotate:'旋转',scale:'缩放'};
+const property={move:'position',rotate:'rotation',scale:'scale',moveXZ:'position'};
+const names={move:'移动',rotate:'旋转',scale:'缩放',moveXZ:'等高拖动'};
 const inside=([x,y],canvas)=>x>=0&&y>=0&&x<canvas.width&&y<canvas.height;
 const locked=(e)=>e.isComposing||e.target.closest?.('input,textarea,select,[contenteditable=true]');
 
@@ -86,7 +87,9 @@ export class Scene{
   }
   labels(){
     const cam=this.camera(),solo=this.app.state.view.solo;
-    $('#sceneLabel').textContent=cam.center?'2D  ·  '+Math.round(cam.zoom*100)+'%':cam.ortho?'正交':'透视  ·  '+num(cam.fov)+'°';
+    const mode=cam.center?'2D  ·  '+Math.round(cam.zoom*100)+'%':cam.ortho?'正交':'透视  ·  '+num(cam.fov)+'°';
+    const level=this.app.state.tool==='moveXZ'&&!this.app.review.active&&!this.app.scenes.foreign;
+    $('#sceneLabel').textContent=mode+(level?'　·　等高拖动':'');
     $('#soloHint').hidden=!solo.length;
     $('#soloHint').textContent='隔离 '+solo.length+' 项　×';
   }
@@ -115,6 +118,7 @@ export class Scene{
     if(!result.ok)throw Error(result.errors?.join(' ')||'拾取失败。');
     return result.pick;
   }
+  moveInView(args){return sampleMove(this,args);}
   selectAt(point){
     const hit=this.guides.lampAt(point);
     if(hit)return hit;
@@ -427,18 +431,29 @@ export class Scene{
           }
           if(pending.cancelled||this.app.state.revision!==s.revision)return;
         }
-        if(this.app.scenes.foreign||!hit.id||!s.selectedIds.includes(hit.id)||!guides.pivot||!s.document.values.entities[hit.id]||this.app.review.active){
+        const doc=s.document.values.entities;
+        if(s.tool==='moveXZ'&&!l.flat&&!this.app.scenes.foreign&&!this.app.review.active&&
+           hit.id&&Object.hasOwn(doc,hit.id)&&(hit.surface?.kind==='mesh'||hit.p||hit.kind==='collider')){
+          const group=grips(doc,s.selectedIds,hit.id);
+          const ids=group?s.selectedIds:[hit.id];
+          try{
+            this.drag={...beginMove(this,hit,ids,p,l),kind:s.tool,p,id:hit.id,revision:s.revision,
+              selectAfter:!group,foot:bounds(this,doc,ids)?.lo[1]};
+          }catch(error){this.app.error(error);return;}
+        }else if(s.tool==='moveXZ'||this.app.scenes.foreign||!hit.id||!s.selectedIds.includes(hit.id)||!guides.pivot||!doc[hit.id]||this.app.review.active){
           this.hit=hit;this.app.select(hit.id);
           if(this.draft)this.finishView();
           return;
         }
         handle={index:s.tool==='rotate'?2:-1,dir:units[2]};
       }
-      const id=s.selection,doc=s.document.values.entities;
-      if(this.app.scenes.foreign||this.app.review.active||!doc[id])return;
-      const entries=roots(doc,s.selectedIds);
-      const center=s.selectedIds.length>1?bounds(this,doc,s.selectedIds).center:null;
-      this.drag={kind:s.tool,p,handle,id,start:p,lens:l,initial:doc[id],entries,center,revision:s.revision,...guides.pivot};
+      if(!this.drag){
+        const id=s.selection,doc=s.document.values.entities;
+        if(this.app.scenes.foreign||this.app.review.active||!doc[id])return;
+        const entries=roots(doc,s.selectedIds);
+        const center=s.selectedIds.length>1?bounds(this,doc,s.selectedIds).center:null;
+        this.drag={kind:s.tool,p,handle,id,start:p,lens:l,initial:doc[id],entries,center,revision:s.revision,...guides.pivot};
+      }
       if(!this.player.native||this.player.playing)this.player.operate('pause');
     }else return;
     if(kind!=='hit')this.drag={kind,p,start:p};
@@ -450,9 +465,19 @@ export class Scene{
     if(pending?.released)await this.end();
   }
   transform(e,p){
-    const d=this.drag,{kind,initial,handle,anchor,entries,center,pivot,lens:l}=d,axis=handle.index;
+    const d=this.drag,{kind,initial,handle,anchor,entries,center,pivot,lens:l}=d;
     const v=sub(p,d.start),snap=this.app.state.view.snap||e.ctrlKey;
-    const field=property[kind],base=initial[field],amount=(x,step)=>snap?Math.round(x/step)*step:x;
+    if(kind==='moveXZ'){
+      if(!inside(p,this.canvas))throw Error('已离开画面，等高拖动已取消。');
+      const result=shift(d,p,snap);
+      d.delta=result.delta;
+      this.preview=result.items;
+      this.render();
+      const [x,,z]=d.delta;
+      $('#statusInfo').textContent='等高拖动 · '+entries.length+' 项　ΔX '+num(x)+' m　ΔZ '+num(z)+' m　'+(snap?'吸附 0.25 m':'Ctrl 吸附')+'　Esc 取消';
+      return;
+    }
+    const field=property[kind],base=initial[field],axis=handle.index,amount=(x,step)=>snap?Math.round(x/step)*step:x;
     let items;
     if(kind==='move'){
       let delta;
@@ -498,7 +523,7 @@ export class Scene{
       if(this.flying)return;
       const handle=this.guides.hit(p),index=handle?.index;
       if(index!==this.guides.hover){this.guides.hover=index;this.guides.draw();}
-      this.root.style.cursor=this.app.state.tool==='hand'?'grab':handle?'grab':'default';
+      this.root.style.cursor=['hand','moveXZ'].includes(this.app.state.tool)||handle?'grab':'default';
       return;
     }
     if(!d.changed&&dist(d.start,p)<2*this.guides.u)return;
@@ -527,10 +552,15 @@ export class Scene{
     }else if(property[d.kind]){
       const change=this.preview;
       if(change&&!cancel){
-        await this.commit(change,names[d.kind]+' · '+(d.center?d.entries.length+' 个对象':d.id.slice(0,100)),d.revision);
+        const result=await this.commit(change,names[d.kind]+' · '+(d.entries.length>1?d.entries.length+' 个对象':d.id.slice(0,100)),d.revision);
+        if(d.selectAfter&&result&&this.app.state.revision===d.revision+1)await this.app.select(d.id);
+      }else if(!cancel&&d.kind==='moveXZ'&&this.app.state.revision===d.revision){
+        this.hit=d.hit;
+        await this.app.select(d.id);
       }
       if(this.preview===change)this.preview=null;
       this.render();
+      if(this.draft)this.finishView();
     }else if(cancel){this.draft=null;this.render();}
     else await this.finishView();
   }
@@ -563,7 +593,7 @@ export class Scene{
       // Unmapped letters must not switch tools underneath the camera.
       if(!/^F[5-8]$/.test(code))consume();
     }else if(code==='Escape'&&this.placing){consume();this.cancelPlace();}
-    else if(code==='Escape'&&this.drag){consume();this.end(true);}
+    else if(code==='Escape'&&(this.drag||this.pendingPick)){consume();this.end(true);}
     else if(code==='Escape'&&this.app.state.view.solo.length){consume();this.solo();}
     else if(code===b.panKey&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey&&
       !(code==='Space'&&this.app.review?.active)&&!this.app.review?.marking){

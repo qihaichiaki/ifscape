@@ -22,7 +22,7 @@ from toolchain.inspection.replay import validate_replay
 
 PROTOCOL = 1
 PANELS = ("tree", "inspector", "feedback", "assets", "console", "timeline", "history")
-TOOLS = ("hand", "move", "rotate", "scale")
+TOOLS = ("hand", "move", "rotate", "scale", "moveXZ")
 READS = {
     "state",
     "document",
@@ -62,7 +62,7 @@ READS = {
 }
 # Samples require a connected, revision-matched frame but do not advance
 # the revision or need another copy of the entire scene in their reply.
-SAMPLES = ("motion", "focus", "sequence.sample", "input.sample", "input.extract")
+SAMPLES = ("motion", "focus", "moveInView", "sequence.sample", "input.sample", "input.extract")
 TRANSPORT = (
     "play",
     "pause",
@@ -354,7 +354,7 @@ class Session:
                         }
                     self.view = self.checked_view(saved["view"])
                     self.bookmarks = [self.checked_bookmark(b) for b in saved.get("bookmarks", [])[:24]]
-                    self.tool = saved.get("tool", "move")
+                    self.tool = self.checked_tool(saved.get("tool", "move"))
                     if saved.get("changes"):
                         self.doc.edit(
                             {"changes": saved["changes"], "label": "恢复上次未保存修改"}, "recovery", recovery=True
@@ -380,6 +380,11 @@ class Session:
         if len(views) > 24:
             del views[next(k for k in views if k != self.doc.scene)]
 
+    def checked_tool(self, name):
+        require(name in TOOLS, "工具不存在。")
+        require(name != "moveXZ" or self.dimension == "3d", "等高拖动仅用于三维场景。", "wrong_scene")
+        return name
+
     def visit(self, path, *, editing=False):
         """Navigation state belongs to a scene. Never retarget a draft on a runtime transition."""
         mode = self.view["mode"]
@@ -391,7 +396,7 @@ class Session:
             try:
                 view = self.checked_view(saved["view"])
                 bookmarks = [self.checked_bookmark(b) for b in saved["bookmarks"][:24]]
-                require(saved["tool"] in TOOLS, "不支持的工具。")
+                self.checked_tool(saved["tool"])
                 valid = self.doc.current["entities"] if path == self.doc.scene else self.runtime.get("entities", {})
                 self.select({"ids": [key for key in saved["selectedIds"] if key in valid]})
                 self.view, self.tool, self.bookmarks = view, saved["tool"], bookmarks
@@ -586,6 +591,13 @@ class Session:
                     **(
                         {
                             "arrays": composition.describe(),
+                            "moveInView": {
+                                "op": "moveInView",
+                                "args": {"view": "scene", "from": [320, 180], "to": [350, 210], "snap": False},
+                                "usage": "暂停后按设计像素拾取并试算等高拖动。view 可为 scene 或 game。"
+                                "默认只移命中对象，可传 ids 约束命中并整体移动。"
+                                "核对 result.hit、delta，再用返回的 revision 提交 edit {changes:result.changes}。",
+                            },
                             "catalog": {**thumbnails.describe(self), "replace": model_swap.describe()},
                             "lighting": lighting.describe(),
                             "joints": joints.describe(),
@@ -1065,8 +1077,7 @@ class Session:
         elif op == "select":
             self.select(a)
         elif op == "tool":
-            require(a.get("name") in TOOLS, "工具不存在。")
-            self.tool = a["name"]
+            self.tool = self.checked_tool(a.get("name"))
         elif op == "edit":
             self.doc.edit(a, actor)
         elif op == "compose":
