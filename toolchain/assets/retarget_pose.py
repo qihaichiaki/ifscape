@@ -132,7 +132,7 @@ class Body:
         self.reference = {key: values for key, values in local.items() if key[0] in active}
         self.neutral = self.fk(local, 1)
 
-    def fk(self, local, count, angles=None, root=None, origin=None):
+    def fk(self, local, count, angles=None, positions=None):
         model = {}
         identity = Frame(np.zeros((count, 3)), np.array([0., 0., 0., 1.]), 1.)
         for i in self.order:
@@ -144,17 +144,17 @@ class Body:
             if s is not None and not np.allclose(s, bind.scale, rtol=1.e-5, atol=1.e-7):
                 raise Problem("retarget_scale", "Animated scale changes the rig proportions. Bake it first.",
                               file=str(self.rig.file), node=self.rig.label(i))
-            position = origin if i == root else parent.point(p)
+            position = positions[i] if positions and i in positions else parent.point(p)
             rotation = angles[i] if angles and i in angles else product(parent.q, q)
             model[i] = Frame(position, rotation, parent.scale*bind.scale)
         return model
 
-    def write(self, local, model, mapped, root):
+    def write(self, local, model, mapped, translations):
         for i in mapped:
             parent = model.get(self.rig.parents.get(i))
             angle = model[i].q
             local[i, "rotation"] = unit(product(inverse(parent.q), angle) if parent else angle)
-            if i == root:
+            if i in translations:
                 p = model[i].p
                 if parent:
                     p = rotate(inverse(parent.q), p-parent.p)/parent.scale
@@ -373,6 +373,13 @@ class Transfer:
     def __init__(self, src, dst, spec):
         self.src, self.dst, self.spec = src, dst, spec
         self.map, self.root_in, self.root_out = mapping(src, dst, spec)
+        self.pelvis = src.node(spec["pelvis"]) if "pelvis" in spec else None
+        if self.pelvis is not None:
+            valid(
+                self.pelvis in self.map and self.pelvis != self.root_in,
+                "/pelvis",
+                "Map the source pelvis onto a target joint under the motion root",
+            )
         self.legs = [(leg, *chain_indices(src, dst, self.map, leg)) for leg in spec.get("legs", [])]
         self.grips = {}
         active = set(self.map.values())
@@ -402,6 +409,21 @@ class Transfer:
 
     def delta(self, vector):
         return self.scale*rotate(self.axis, vector)
+
+    def positions(self, source, angles):
+        a, b = self.root_in, self.root_out
+        origin = self.b[b].p + self.delta(source[a].p - self.a[a].p)
+        positions = {b: origin}
+        if self.pelvis is not None:
+            # Follow the target's own hip offset around the turning motion root.
+            # Scale only the residual motion, never the neutral body proportions.
+            i, j = self.pelvis, self.map[self.pelvis]
+            src_turn = product(source[a].q, inverse(self.a[a].q))
+            dst_turn = product(angles[b], inverse(self.b[b].q))
+            src_pivot = source[a].p + rotate(src_turn, self.a[i].p - self.a[a].p)
+            dst_pivot = origin + rotate(dst_turn, self.b[j].p - self.b[b].p)
+            positions[j] = dst_pivot + self.delta(source[i].p - src_pivot)
+        return positions
 
     def clock(self, name, rule, length):
         valid(length*self.fps <= 2**24, "/clips/" + name,
@@ -455,7 +477,7 @@ class Transfer:
             change = product(source[i].q, inverse(self.a[i].q))
             aligned = product(product(self.axis, change), inverse(self.axis))
             angles[j] = product(aligned, self.b[j].q)
-        origin = self.b[self.root_out].p + self.delta(source[self.root_in].p-self.a[self.root_in].p)
+        positions = self.positions(source, angles)
         local = self.target.reference.copy()
         if "base" in rule:
             base = rule["base"]
@@ -470,12 +492,13 @@ class Transfer:
                   "travel": stride[[0, 2]].tolist(), "legs": [], "grips": [], "warnings": []}
 
         def evaluate():
-            return self.target.fk(local, len(times), angles, self.root_out, origin)
+            return self.target.fk(local, len(times), angles, positions)
 
         model = evaluate()
         # Resolve rotations to target-local space before IK. Sockets, props
         # and any mapped finger bones must follow the corrected wrist.
-        self.target.write(local, model, self.map.values(), self.root_out)
+        self.target.write(local, model, self.map.values(), positions)
+        positions = {self.root_out: positions[self.root_out]}
         angles = {}
         need = np.zeros(len(times))
         tasks = []
@@ -484,10 +507,10 @@ class Transfer:
             offset = leg.get("sourceSole", [0., 0., 0.])
             sole = leg.get("targetSole", [0., 0., 0.])
             neutral = self.b[j].point(sole)
-            positions = neutral + self.delta(source[i].point(offset)-self.a[i].point(offset))
+            footpath = neutral + self.delta(source[i].point(offset) - self.a[i].point(offset))
             windows = rule.get("contacts", {}).get(key, [])
             height = sole_height(leg, sole, self.b[j], model[j])
-            locked, contacts = lock_sole(positions, phase, windows, height, stride, rule.get("loop", False))
+            locked, contacts = lock_sole(footpath, phase, windows, height, stride, rule.get("loop", False))
             if leg.get("probes") or "floor" in leg:
                 locked[:, 1] = np.maximum(height, locked[:, 1])
             goal = locked - rotate(model[j].q, model[j].scale*np.asarray(sole))
@@ -499,7 +522,7 @@ class Transfer:
             tasks.append((leg, target_chain, sole, goal, contacts, model[j].point(sole)))
         if tasks:
             drop = spread_drop(np.minimum(need, self.limit), self.fps, rule.get("loop", False))
-            origin[:, 1] -= drop
+            positions[self.root_out][:, 1] -= drop
             report["drop"] = round(float(drop.max()), 7)
             model = evaluate()
             for leg, chain, _, goal, _, _ in tasks:
@@ -523,7 +546,7 @@ class Transfer:
             reach(model, chain, goal, angles, grip.get("pole"), weight)
             model = evaluate()
             grips.append((grip, chain[-1], anchor, contact, offset, miss, weight[:, 0] > .99999))
-        self.target.write(local, model, self.map.values(), self.root_out)
+        self.target.write(local, model, self.map.values(), positions)
         mids = between_keys(self.target, local, len(times)) if len(times) > 1 and (tasks or grips) else {}
         for leg, chain, sole, goal, contacts, initial in tasks:
             end = chain[-1]

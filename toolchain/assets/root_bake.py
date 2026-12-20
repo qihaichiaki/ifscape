@@ -91,7 +91,7 @@ def decompose(rig, body, root, name, yaw, times, origin):
     joint.p[:, [0, 2]] = start[[0, 2]]
     if yaw:
         joint.q = unit(product(inverse(turn), rotation))
-    body.write(local, pose, [root], root)
+    body.write(local, pose, [root], [root])
     return keys, local[root, "translation"], local[root, "rotation"], offset[[0, 2]]
 
 
