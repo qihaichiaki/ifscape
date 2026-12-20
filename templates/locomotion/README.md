@@ -64,7 +64,7 @@ ifscape asset actor courtyard assets/models/actor.glb --idle Idle_Loop --clip Wa
 .\Ifscape.Cli.exe inspect $game --script layers.json --until 38 --render --capture-at 38 --out captures --select /state/motion --select /state/rule
 ```
 
-[course](tests/course.json) 验证走跑加速、阶梯、坡道、墙前制动和镜头缩放。[layers](tests/layers.json) 验证跑跳时的上身动作、落地前第 52 帧的抬脚、第 53 帧的支撑相位、手柄断开、制动末拍和原地落地。[orbit](tests/orbit.json) 验证拖动、回正、跨栏与重置。修改场景或手感后，按新的设计更新路线、帧数与断言。
+[course](tests/course.json) 验证走跑加速、阶梯、坡道、墙前制动和镜头缩放。[layers](tests/layers.json) 验证跑跳时的上身动作、落地前第 52 帧的抬脚、第 53 帧的支撑相位、手柄断开、制动末拍和原地落地。[orbit](tests/orbit.json) 验证拖动、回正、跨栏与重置。`layers` 中的 `eqPath` 会按当前角色预制件核对出拳遮罩根和右脚步标记。替换为没有出拳或脚尖骨骼的角色时，需要改用新角色实际支持的断言。修改场景或手感后，按新的设计更新路线、帧数与断言。
 
 `--pose actor` 在回放结束时报告脚步标记、脚底间距和关节位移。`pose.markerNear` 统计标记发出时鞋底与地面间隙不超过 3.5 厘米的次数，`pose.peakChange` 指向位移变化最大的关节与回放步。`gait.json` 的 `trace.rows[].pose` 保留原始采样，能与相同 `tick` 的截图对照。
 

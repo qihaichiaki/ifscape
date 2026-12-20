@@ -51,6 +51,6 @@ ifscape asset actor courtyard assets/models/actor.glb --idle Idle_Loop --clip Wa
 ifscape asset actor courtyard assets/models/Knight.glb --idle Idle --clip Walking_A --clip Running_B --clip Running_A --jump Jump_Idle --jab Unarmed_Melee_Attack_Punch_A --rise Lie_StandUp --rise Sit_Floor_StandUp --hide handslot.l --hide handslot.r --hide Knight_Cape --out assets/actors/knight --json
 ```
 
-切换到结果的 `entry`。这个版本戴头盔时待机高度约 2.45 米，模板胶囊只有 1.8 米。检查低顶和贴墙镜头后再调整 `game.json` 的 `config.motion`、`config.view`。模板的原始回放会校验 Quaternius 特有的片段名、步速和时刻，换角后应重新录制对应断言。
+切换到结果的 `entry`。这个版本戴头盔时待机高度约 2.45 米，模板胶囊只有 1.8 米。检查低顶和贴墙镜头后再调整 `game.json` 的 `config.motion`、`config.view`。`layers.json` 通过 [eqPath](scenes.md#直接重放高塔) 按当前角色配置校验出拳遮罩根和右脚尖标记。若换角时调整了片段、步速或触地时刻，仍须重新检查相应的断言。
 
 用 `ifscape inspect courtyard --frames 120 --pose actor` 检查新角色的站姿，再换成自己的输入回放，查看足底间隙、动作标记和最突兀的关节。详见[追踪关节、落脚与动画切换](pose_trace.md)。
