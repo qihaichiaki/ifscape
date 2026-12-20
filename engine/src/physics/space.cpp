@@ -182,6 +182,14 @@ std::optional<Hit> Physics::Space::raycast(Vec3 start,Vec3 direction,float lengt
     Nearest callback;
     callback.ignore = ignore; callback.length = length;
     backend->raycast(rp::Ray(rv(start),rv(end)),&callback,mask);
+    if (callback.result && callback.result->triangle >= 0) {
+        auto& hit = *callback.result;
+        const auto& item = items.at(hit.id);
+        if (item.surface && item.surface->geometry->source->terrain) {
+            const auto local = gv(item.handle->getLocalPoint(rv(hit.point))) / item.surface->scale;
+            hit.surface = item.surface->geometry->source->sample(hit.triangle, local);
+        }
+    }
     return callback.result;
 }
 } // namespace ifscape

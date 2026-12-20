@@ -57,6 +57,21 @@ python ifscape.py validate ../MyGame
 
 `atlas` 指每层的方形纹理边长，可用 64 到 2048 的二次幂，默认 512。编译器将三组纹理分别打包到 2×2 共用图集中，每个格子四边各留 1/16 供平铺过滤。高度场的控制权重按格点写入独立 RGB，渲染按像素取样。汇报的覆盖率是微观起伏修正前的全图样点平均值。
 
+### 让脚下的材质参与玩法
+
+地形编译器把名称和分布写进每块 GLB。碰撞查询能在无窗口的玩法回放中直接读取。射线、扫掠、重叠和轨迹命中保留原有的 `material`，另给出主导地表名 `surface` 和以图层名索引的权重表 `layers`。`character3D` 也会在找到支撑面时返回 `floorMaterial`、`floorSurface`、`floorLayers`。悬空或接触普通几何体时可能没有这些字段。
+
+```lua
+local hit = c.raycast({x, 32, z}, {0, -1, 0}, 64, "hero", 1)
+local snow = hit and hit.layers and hit.layers["薄雪"] or 0
+if actor.landed then
+    local sound = actor.floorSurface == "岩脊" and "assets/stone.wav" or "assets/step.wav"
+    c.play(sound)
+end
+```
+
+把示例中的声音替换为工程内的脚步素材。C++ 查询可用 `hit.surface.dominant()`、`hit.surface.weight("薄雪")` 和 `actor.floorSurface`。每个共享碰撞模型保存一份 RGB 控制图，按接触点双线性取样。着色器的微观起伏修正、镜头距离和纹理压缩不会令雪地脚印在两帧间改变材质。
+
 ## 远近过渡与场景分区
 
 不填 `lod` 时只生成原密度网格。指定后，对每块从两棵直角三角形二叉树选择切分。所有周边点和必要的共边切分都会留下。每个父三角形的偏差估计取斜边中点残差加子树最大偏差，单位为米。`error` 限制格网上的竖直偏差，`step` 控制最大跨度，越小越细。它们与像素偏差、简化比例各有区别。崎岖区域在小误差要求下可能无法减面。
@@ -64,5 +79,7 @@ python ifscape.py validate ../MyGame
 当相机到地块中心的距离从 `distance - fade` 增加到 `distance`，原网格的顶点逐渐移向对应的远景表面。最终切换到较少的索引。阴影、反射、时间抗锯齿和工作台拾取使用同一形变。生成资产的 `extras.ifscapeGround` 与自定义 `_IFSCAPE_LOD` 属性应一起保留。通用 glTF 查看器仅能看到几何和图集。三角形细分可参考 [Mapbox Martini](https://github.com/mapbox/martini)，距离相关过渡可参阅 [Filip Strugar 的地形细节论文](https://www.tandfonline.com/doi/abs/10.1080/2151237X.2009.10129287)。
 
 格子很多时在配方顶层添加 `"partition": {"loadDistance": 96, "keepDistance": 112, "prepareDistance": 144, "prefetchMiB": 64}`。这会建立[分区场景](partition.md)，一块一个单元，实体路径如 `terrain_1_0/surface`。默认跟随相机，也可指定持久实体 `follow`。视距、雾和相机偏移应与加载半径一起设计。继承场景已有分区时不再创建第二套索引。分区控制活跃内容，发行包仍包含全部输入资产。
+
+独立生成分区场景时，编译器根据屏幕比例、局部坡面和加载半径在山谷与山顶之间选择能看见地面的初始视角。选用继承场景时尊重已有相机。加载半径为零或比相机近裁面还小时请提供自己的跟随锚点。
 
 在仓库中可运行 `python -B -m tests cli.terrain terrain`。用例检查边缘位置和法线、独立光栅化后的最高误差、源文件并发变动、真实 Windows 播放器的材质分布、跨块行走和射线命中。

@@ -2,6 +2,7 @@
 #include <ifscape/ifscape.hpp>
 
 namespace ifscape {
+struct TerrainSurface3D;
 
 // Local-space, static, indexed surface. Counter-clockwise triangles face out.
 // Queries are two-sided. The winding determines which faces are walkable.
@@ -13,6 +14,8 @@ struct CollisionMesh3D {
     std::vector<Face> faces;
     std::vector<std::string> materials;
     size_t discarded = 0;
+    std::shared_ptr<const TerrainSurface3D> terrain;
+    SurfaceMix3D sample(size_t triangle, Vec3 localPoint) const;
     std::string_view material(size_t triangle) const {
         return materials.empty() ? std::string_view{} : materials.at(faces.at(triangle).material);
     }
@@ -50,6 +53,7 @@ struct ShapeHit3D {
     float fraction{}; // first time of impact over this motion
     int triangle = -1; // index in the collision mesh, -1 for primitives
     std::string material;
+    SurfaceMix3D surface;
 };
 
 class Physics;
