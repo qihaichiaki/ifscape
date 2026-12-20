@@ -4,6 +4,7 @@
 #include <ifscape/input_track.hpp>
 #include <ifscape/motion3d.hpp>
 #include <ifscape/animation3d.hpp>
+#include <ifscape/motion_warp3d.hpp>
 #include <ifscape/animation_graph3d.hpp>
 #ifdef IFSCAPE_DEV
 #include "playtest/motion.hpp"

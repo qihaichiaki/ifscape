@@ -1087,6 +1087,8 @@ struct Script::Impl {
         }
         if (op == "animation3D")
             return result(animations.step(c, str(1), resource(2, "assets/", {".json"}), optionalData(3)));
+        if (op == "motionWarp3D")
+            return result(animations.warp(c, str(1), resource(2, "assets/", {".json"}), json(3)));
         if (op=="animate") {
             script3d::animate(c.world.get(str(1)),str(2),optionalData(3));
             return 0;
@@ -1237,6 +1239,7 @@ struct Script::Impl {
                   "nodes3D", "nodeVisible3D", "reaction3D",
                   "animationGraph3D",
                   "motionMatch3D",
+                  "motionWarp3D",
                   "navLoad3D",     "navSave3D",     "navInspect3D", "navNearest3D", "navPath3D",  "navBlock3D",
                   "navLink3D",     "navSteer3D",    "navReset3D",   "sequence3D",   "sample3D",   "waterAt",
                   "trail",         "ribbon",        "emit",         "freeze",       "region",     "glow", "light2D",

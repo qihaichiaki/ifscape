@@ -4,6 +4,7 @@
 namespace ifscape {
 namespace animation {
 struct RootCurve;
+struct Rig;
 }
 
 // Keep one phase per actor. The immutable player can be shared by a crowd.
@@ -38,6 +39,8 @@ class AnimationPlayer3D {
     size_t size() const { return clips_.size() * sync_.size() + events_.size(); }
 
   private:
+    friend class MotionWarp3D;
+    static const animation::Rig& source(const Context&, const std::string& model);
     struct Clip {
         std::string name;
         double speed, duration;
