@@ -112,6 +112,8 @@ class Renderer final : public FrameRenderer {
         d_.mark("clear");
         const bool three =
             c.world.environment.atmosphere || needsStage(c) ||
+            std::any_of(c.world.entities().begin(), c.world.entities().end(),
+                        [](const auto& row) { return row.second.visible && !row.second.particles3d.empty(); }) ||
             std::any_of(c.particles.begin(), c.particles.end(), [](const Particle& p) { return p.in3D; });
         calls_ = three ? stage().render(c, viewport, w, h, color, continuous) : 0;
         if (stage_ && (!three || !stage_->activeRays()))

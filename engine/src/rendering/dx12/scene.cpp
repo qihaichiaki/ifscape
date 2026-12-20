@@ -400,6 +400,7 @@ void Scene::gather(const Context& c, Viewport viewport, bool adaptive) {
     draws.clear();
     finishes.clear();
     decals.begin();
+    particleFields = false;
     layeredAlpha = layeredOpaque = false;
     owners.clear();
 #ifdef IFSCAPE_DEV
@@ -423,6 +424,8 @@ void Scene::gather(const Context& c, Viewport viewport, bool adaptive) {
     for (const auto& [id, e] : c.world.entities()) {
         if (e.visible && e.decal)
             decals.add(images_, *e.decal, e.parent.empty() ? e.matrix() : c.world.matrix(id), id);
+        if (e.visible && !e.particles3d.empty())
+            particleFields = true;
         if (!e.visible || !e.mesh || e.mesh->color.a <= 0)
             continue;
         const auto& m = *e.mesh;

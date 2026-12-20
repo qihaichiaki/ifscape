@@ -69,6 +69,7 @@ SUBJECTS = {
     "body3d": (("entity", "body"),),
     "light": (("entity", "light"),),
     "decal": (("entity", "decal"),),
+    "particles3d": (("particle_fields", "layer"),),
     "probe": (("entity", "probe"),),
     "sprite": (("entity", "sprite"),),
     "environment": (("view", "env"),),

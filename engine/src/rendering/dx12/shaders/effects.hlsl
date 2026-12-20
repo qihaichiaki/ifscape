@@ -1,13 +1,7 @@
 #include "objects.hlsli"
 #include "lighting.hlsli"
 
-struct Billboard {
-    float4 centerSize;
-    float4 color;
-    float4 streakAngle;
-    float4 metadata;
-    float4 region;
-};
+#include "particle_data.hlsli"
 struct Edge {
     float4 left, right, low, high;
 };
@@ -15,6 +9,7 @@ struct Span {
     Edge a, b;
 };
 StructuredBuffer<Billboard> billboards : register(t7);
+StructuredBuffer<uint2> particleOrder : register(t6);
 StructuredBuffer<Span> ribbons : register(t7);
 
 cbuffer Basis : register(b1) {
@@ -45,8 +40,7 @@ uint cornerIndex(uint id) {
     static const uint indices[6] = {0,1,2,2,1,3};
     return indices[id];
 }
-EffectsVertex BillboardVS(uint id : SV_VertexID, uint instance : SV_InstanceID) {
-    Billboard s = billboards[instance];
+EffectsVertex billboardCorner(uint id, Billboard s) {
     uint k = cornerIndex(id);
     float2 uv = float2(k&1,k>>1);
     float2 velocity = float2(dot(s.streakAngle.xyz,rightDepth.xyz),dot(s.streakAngle.xyz,up.xyz));
@@ -61,6 +55,12 @@ EffectsVertex BillboardVS(uint id : SV_VertexID, uint instance : SV_InstanceID) 
     result.region = s.region;
     result.options = float4(s.metadata.xyz,s.metadata.x>0 ? 0 : 1);
     return result;
+}
+EffectsVertex BillboardVS(uint id : SV_VertexID, uint instance : SV_InstanceID) {
+    return billboardCorner(id,billboards[instance]);
+}
+EffectsVertex StreamVS(uint id : SV_VertexID, uint instance : SV_InstanceID) {
+    return billboardCorner(id,billboards[particleOrder[instance].y]);
 }
 EffectsVertex RibbonVS(uint id : SV_VertexID, uint instance : SV_InstanceID) {
     uint k = cornerIndex(id);

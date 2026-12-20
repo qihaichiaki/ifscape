@@ -45,6 +45,13 @@ return {
     end
     if f==125 then c.camera3D({focus=5}) end
     if f==126 then c.camera3D({aperture=0}) end
+    if f==180 then
+        c.camera3D({ortho=true,height=4})
+        for _,x in ipairs({-1,1}) do
+            c.emit({in3D=true,position={x,1,1},size=.58,endSize=.58,life=1,
+                    color="#ff0000",endColor="#ff0000"})
+        end
+    end
     if (f<=3 or (f>=7 and f<=9)) then
         local x=(f-5)*.5
         c.trail("a",{x,-.8,1},"#08faff",.24,1,1)
@@ -91,6 +98,47 @@ def fixture(root):
             )
         ],
     )
+    for side in (-1, 1):
+        stage["entities"].append(
+            dict(
+                id=f"spark{side}",
+                position=[side, 1, 1 + 0.5 * side],
+                particles3d={
+                    "flash": dict(
+                        start=3,
+                        burst=1,
+                        life=1,
+                        size=0.58,
+                        endSize=0.58,
+                        color="#00ffff",
+                        endColor="#00ffff",
+                        glow=0.33,
+                    )
+                },
+            )
+        )
+    # Cross hundreds of radix blocks, with a partially filled final group.
+    stage["entities"].append(
+        dict(
+            id="drizzle",
+            position=[0, -1, 1],
+            particles3d={
+                "rain": dict(
+                    start=3,
+                    rate=65799,
+                    prewarm=True,
+                    life=1,
+                    duration=0.25,
+                    box=[4, 1, 0.7],
+                    seed=91,
+                    size=0.017,
+                    endSize=0.02,
+                    color="#ffa63888",
+                    endColor="#50251111",
+                )
+            },
+        )
+    )
     write_json(root / "scenes/stage.json", stage)
     return Project.load(str(root))
 
@@ -100,7 +148,7 @@ def run(work, reports, jobs):
     binary = build(project, "windows", work / "windows", clean=False, no_build=False, quiet=True, jobs=jobs, dev=True)
     steps = []
     last = 0
-    for f in (0, 9, 15, 21, 53, 96, 122, 124, 125, 126):
+    for f in (0, 9, 15, 21, 53, 96, 122, 124, 125, 126, 180, 205, 255):
         if f > last:
             steps.append(dict(op="advance", frames=f - last))
         steps.extend([dict(op="capture", name=f"f{f}", gameOnly=True), dict(op="snapshot", name=str(f))])
@@ -143,6 +191,12 @@ def run(work, reports, jobs):
 
     steps = [edge(f) for f in (124, 125, 126)]
     require(steps[0] > 130 and steps[1] < 50 and steps[2] > 130, ("rack focus", steps))
+    # The lens test's one-second sprite born at tick 124 is still present.
+    require(stats[180]["fieldCandidates"] == 65801 and stats[180]["sortedVisible"] == 65804, stats[180])
+    require(stats[205]["fieldCandidates"] < 65801 and stats[255]["particleBytes"] == 0, stats[255])
+    b = pixels(180)
+    require(np.array_equal(a[100, 200:401:200], b[100, 200:401:200]), "GPU and immediate depth ordering")
+    require(b[280:320, 140:460, 0].mean() > 30, "missing rain")
     print("Validated blend order, velocity stretch, sheet timing, depth fade and both ribbon types.")
 
 

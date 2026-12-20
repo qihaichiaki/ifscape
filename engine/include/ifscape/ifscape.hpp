@@ -212,6 +212,23 @@ struct Mesh {
     void crossFade(std::string clip, float seconds, bool repeat = true, float rate = 1);
     void advance(float seconds);
 };
+// Procedural billboards in the local coordinate system of one entity.
+// The native renderer evaluates births directly from worldTime. There is
+// no per-particle state to serialize, re-simulate or send to the GPU.
+struct ParticleField3D {
+    std::string texture;
+    Vec3 box{0}, velocity{0}, variation{0}, acceleration{0}, sway{0};
+    Color color{1}, endColor{1, 1, 1, 0};
+    double start = 0;
+    float rate = 0, duration = 0, life = 1, lifeSpread = 0;
+    float speed = 0, drag = 0, frequency = 1;
+    float size = .1f, endSize = .1f, sizeSpread = 0;
+    float rotation = 0, spin = 0, stretch = 0, glow = 0;
+    float fadeIn = 0, fadeOut = 0, softDistance = 0, frameRate = 0;
+    int columns = 1, rows = 1, frames = 0, seed = 0, burst = 0;
+    bool prewarm = false, randomRotation = false;
+};
+using ParticleFields3D = std::vector<std::pair<std::string, ParticleField3D>>;
 // Project through a unit box along local -Z. Scale the entity to set
 // the width, height and depth. Higher priority layers are painted last.
 struct Decal3D {
@@ -328,6 +345,7 @@ struct Entity : Transform {
     std::optional<Body3D> body3d;
     std::optional<Light3D> light;
     std::optional<Decal3D> decal;
+    ParticleFields3D particles3d;
     std::optional<Probe3D> probe;
     uint64_t instance = 0; // assigned by World, read-only and not serialized
     // Optional lifetime dependency for runtime-created independent roots,

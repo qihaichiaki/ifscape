@@ -79,7 +79,7 @@ struct Scene {
     Decals decals;
     std::vector<DrawData> draws;
     std::vector<FinishData> finishes;
-    bool layeredOpaque{}, layeredAlpha{};
+    bool layeredOpaque{}, layeredAlpha{}, particleFields{};
     std::vector<uint64_t> owners;
 #ifdef IFSCAPE_DEV
     // Same order as draws, including the sorted transparent tail.

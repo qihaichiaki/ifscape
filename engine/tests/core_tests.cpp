@@ -572,6 +572,11 @@ return {
     assert(d.mask==258 and d.priority==0 and d.paint==.75)
     assert(c.decal3D("actor",{emissive=3}).texture==d.texture)
     assert(c.decal3D("actor").emissive==3 and c.decal3D("actor",false)==nil)
+    local fog=c.particles3D("actor","feathers",{rate=74000,life=2,velocity={0,-1,0},seed=4,prewarm=true})
+    assert(fog.rate==74000 and fog.life==2 and fog.velocity[2]==-1 and fog.seed==4 and fog.prewarm)
+    assert(c.particles3D("actor","feathers",{glow=3}).seed==4)
+    assert(c.particles3D("actor","feathers").glow==3 and c.particles3D("actor","feathers",false)==nil)
+    assert(c.particles3D("actor","feathers")==nil)
     assert(c.environment({ibl=p.map,iblRotation=90,iblIntensity=2,iblBackground=1}).ibl==p.map)
     c.environment({ibl=""})
     assert(c.material3D("actor","cloth")==nil)
@@ -681,6 +686,11 @@ return {
                            "c.decal3D('actor',{mask=65536})",
                            "c.decal3D('actor',{metallic=-.5})",
                            "c.decal3D('actor',{angle=0})",
+                           "c.particles3D('actor','smoke',{life=0})",
+                           "c.particles3D('actor','smoke',{texture='../bad.png'})",
+                           "c.particles3D('actor','smoke',{rate=920000,life=2})",
+                           "c.particles3D('actor','smoke',{columns=3})",
+                           "c.particles3D('actor','smoke',{box={1,1,-1}})",
                            "c.animate('actor','wave',{weight=5})",
                            "c.probe3D('actor',{map='assets/../secret.ibl'})",
                            "c.probe3D('actor',{map='assets/x.ibl',size={1,0,3}})",

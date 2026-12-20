@@ -107,7 +107,8 @@ def summary(spec, points, select, full):
 
 def static(nodes):
     if not any(
-        any(k in n for k in ("mesh", "light", "decal", "probe", "body3d", "acousticZone", "emitter3d")) for n in nodes
+        any(k in n for k in ("mesh", "light", "particles3d", "decal", "probe", "body3d", "acousticZone", "emitter3d"))
+        for n in nodes
     ):
         return False
     return all(

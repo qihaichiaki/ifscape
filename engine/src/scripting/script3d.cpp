@@ -36,6 +36,27 @@ Json probe(Entity& e,const Json& patch) { return optional(e.probe,patch); }
 Json decal(Entity& e, const Json& patch) {
     return optional(e.decal, patch);
 }
+Json particles(Entity& e, const std::string& name, const Json& patch) {
+    if (name.empty() || name.size() > 128)
+        throw std::invalid_argument("expected particle layer name of 1..128 bytes");
+    auto& fields = e.particles3d;
+    auto it = std::find_if(fields.begin(), fields.end(), [&](const auto& item) { return item.first == name; });
+    if (patch.is_null())
+        return it == fields.end() ? Json(nullptr) : scene::snapshot(it->second);
+    if (patch.is_boolean() && !patch.get<bool>()) {
+        if (it != fields.end())
+            fields.erase(it);
+        return nullptr;
+    }
+    if (it != fields.end())
+        return component(it->second, patch);
+    if (fields.size() >= 64)
+        throw std::invalid_argument("at most 64 particle layers");
+    ParticleField3D field;
+    scene::patch(field, patch);
+    auto pos = std::find_if(fields.begin(), fields.end(), [&](const auto& item) { return item.first > name; });
+    return scene::snapshot(fields.emplace(pos, name, std::move(field))->second);
+}
 Json ray(const Context& c,Vec2 pixel) {
     auto r=cameraRay(c.world.camera3d,pixel,Vec2(c.width,c.height));
     return {{"origin",vec(r.origin)},{"direction",vec(r.direction)}};

@@ -352,6 +352,28 @@ Json encode(const std::shared_ptr<const Cloth3D>& spec) {
     return result;
 }
 
+void decode(const Json& source, ParticleFields3D& fields) {
+    require(source.is_object() && source.size() <= 64, "expected up to 64 named particle layers");
+    ParticleFields3D next;
+    for (const auto& [name, data] : source.items()) {
+        require(!name.empty() && name.size() <= 128, "expected a particle layer name of 1..128 bytes");
+        try {
+            ParticleField3D value;
+            scene::patch(value, data);
+            next.emplace_back(name, std::move(value));
+        } catch (const std::exception& ex) {
+            throw std::invalid_argument(name + ": " + ex.what());
+        }
+    }
+    fields = std::move(next);
+}
+Json encode(const ParticleFields3D& values) {
+    Json out = Json::object();
+    for (const auto& [name, field] : values)
+        out[name] = scene::snapshot(field);
+    return out;
+}
+
 // Each component declares its fields once, for both scene loading and inspection.
 struct Reader {
     const Json& object;
@@ -464,6 +486,41 @@ template<class Archive, class T> void fields(Archive a, T& v) {
             a("cloth", v.cloth);
         if (reading || v.decalMask != 1)
             a("decalMask", v.decalMask);
+    } else if constexpr (std::is_same_v<Type, ParticleField3D>) {
+        a("texture", v.texture);
+        a("box", v.box);
+        a("velocity", v.velocity);
+        a("variation", v.variation);
+        a("acceleration", v.acceleration);
+        a("sway", v.sway);
+        a("color", v.color);
+        a("endColor", v.endColor);
+        a("start", v.start);
+        a("rate", v.rate);
+        a("duration", v.duration);
+        a("life", v.life);
+        a("lifeSpread", v.lifeSpread);
+        a("speed", v.speed);
+        a("drag", v.drag);
+        a("frequency", v.frequency);
+        a("size", v.size);
+        a("endSize", v.endSize);
+        a("sizeSpread", v.sizeSpread);
+        a("rotation", v.rotation);
+        a("spin", v.spin);
+        a("stretch", v.stretch);
+        a("glow", v.glow);
+        a("fadeIn", v.fadeIn);
+        a("fadeOut", v.fadeOut);
+        a("softDistance", v.softDistance);
+        a("frameRate", v.frameRate);
+        a("columns", v.columns);
+        a("rows", v.rows);
+        a("frames", v.frames);
+        a("seed", v.seed);
+        a("burst", v.burst);
+        a("prewarm", v.prewarm);
+        a("randomRotation", v.randomRotation);
     } else if constexpr (std::is_same_v<Type, Decal3D>) {
         a("texture", v.texture);
         a("normalMap", v.normalMap);
@@ -584,6 +641,8 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("frameRate", v.frameRate);
     } else if constexpr (std::is_same_v<Type, Entity>) {
         a("id",v.id); a("parent",v.parent); a("position",v.position); a("rotation",v.rotation);
+        if (reading || !v.particles3d.empty())
+            a("particles3d", v.particles3d);
         if (reading || !v.parentNode.empty())
             a("parentNode", v.parentNode);
         a("scale",v.scale); a("visible",v.visible); a("properties",v.properties);
@@ -1007,6 +1066,38 @@ void validateComponent(const AcousticZone& z) {
             z.priority>=-32768 && z.priority<=32767,"invalid acoustic zone box, fade, dry gain or priority");
     validateComponent(z.reverb);
 }
+void validateComponent(const ParticleField3D& p) {
+    const auto unit = [](float x) { return x >= 0 && x <= 1; };
+    const auto bounded = [](const Vec3& x) { return glm::all(glm::lessThanEqual(glm::abs(x), Vec3(100000.f))); };
+    const auto color = [&](Color c) { return unit(c.r) && unit(c.g) && unit(c.b) && unit(c.a); };
+    require(color(p.color) && color(p.endColor), "expected particle colors in [0,1]");
+    require(bounded(p.box) && bounded(p.variation) && bounded(p.velocity) && bounded(p.acceleration) &&
+                bounded(p.sway) && glm::all(glm::greaterThanEqual(p.box, Vec3(0))) &&
+                glm::all(glm::greaterThanEqual(p.variation, Vec3(0))),
+            "invalid particle field box, variation or motion");
+    require(std::abs(p.start) <= 1e9 && p.rate >= 0 && p.rate <= 1048576 && p.burst >= 0 && p.burst <= 1048576 &&
+                p.duration >= 0 && p.duration <= 1e9 && p.life > 0 && p.life <= 120 && unit(p.lifeSpread) &&
+                std::ceil(double(p.rate) * std::min(p.life, p.prewarm || !p.duration ? p.life : p.duration)) +
+                        p.burst <=
+                    1048576,
+            "invalid particle timing or more than 1048576 candidates");
+    require(p.speed >= 0 && p.speed <= 100000 && p.drag >= 0 && p.drag <= 1000 && p.frequency >= 0 &&
+                p.frequency <= 1000 && p.size >= 0 && p.size <= 10000 && p.endSize >= 0 && p.endSize <= 10000 &&
+                unit(p.sizeSpread) && std::abs(p.rotation) <= 1e6 && std::abs(p.spin) <= 1e6 && p.stretch >= 0 &&
+                p.stretch <= 120 && p.glow >= 0 && p.glow <= 1024 && unit(p.fadeIn) && unit(p.fadeOut),
+            "invalid particle field appearance");
+    require(p.softDistance >= 0 && p.softDistance <= 10000 && p.frameRate >= 0 && p.frameRate <= 1000 &&
+                p.columns >= 1 && p.columns <= 256 && p.rows >= 1 && p.rows <= 256 && p.frames >= 0 &&
+                p.frames <= p.columns * p.rows,
+            "invalid particle softness, frame count, grid or frame rate");
+    const auto ext = assetExtension(p.texture);
+    if (!p.texture.empty())
+        require(assetPath(p.texture) && (ext == ".png" || ext == ".jpg" || ext == ".jpeg"),
+                "expected a particle image (PNG or JPEG under assets/)");
+    else
+        require(p.columns == 1 && p.rows == 1 && p.frames == 0 && p.frameRate == 0,
+                "animated particles need a texture");
+}
 void validateComponent(const Decal3D& d) {
     const auto unit = [](float x) { return x >= 0 && x <= 1; };
     require(unit(d.color.r) && unit(d.color.g) && unit(d.color.b) && unit(d.color.a) && unit(d.paint),
@@ -1155,6 +1246,8 @@ template void patch(Light3D&,const Json&);
 template Json snapshot(const Probe3D&);
 template void patch(Probe3D&,const Json&);
 template Json snapshot(const Decal3D&);
+template Json snapshot(const ParticleField3D&);
+template void patch(ParticleField3D&, const Json&);
 template void patch(Decal3D&, const Json&);
 template Json snapshot(const Reverb&);
 template void patch(Reverb&,const Json&);
@@ -1264,6 +1357,19 @@ void World::validateEntity(const std::string& id, const Entity& e) const {
             throw std::invalid_argument(id + ": " + reason);
     };
     check(e.properties.is_object(), "properties must be an object");
+    if (!e.particles3d.empty()) {
+        check(e.particles3d.size() <= 64, "at most 64 particle layers");
+        std::set<std::string_view> seen;
+        for (const auto& [name, field] : e.particles3d) {
+            check(!name.empty() && name.size() <= 128 && seen.insert(name).second,
+                  "invalid or duplicate particle layer name");
+            try {
+                validateComponent(field);
+            } catch (const std::invalid_argument& ex) {
+                throw std::invalid_argument(id + ".particles3d." + name + ": " + ex.what());
+            }
+        }
+    }
     if (!e.parent.empty() || !e.parentNode.empty())
         spatial(e, sockets_.expired());
     if (e.mesh) {
