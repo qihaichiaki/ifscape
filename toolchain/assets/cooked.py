@@ -18,7 +18,7 @@ def recipe() -> str:
     import PIL
     import numpy
 
-    return f"bc7-1-pillow-{PIL.__version__}-numpy-{numpy.__version__}"
+    return f"bc7-2-pillow-{PIL.__version__}-numpy-{numpy.__version__}"
 
 
 def _project_file(project, logical: str) -> Path:
@@ -129,7 +129,7 @@ def plan(project, resources: dict[str, str]) -> dict[str, str]:
     return result
 
 
-def encode(project, logical: str, digest: str) -> bytes:
+def encode(project, logical: str, digest: str) -> bytes | None:
     from PIL import Image
     from .bc7 import dds
 
@@ -145,6 +145,6 @@ def encode(project, logical: str, digest: str) -> bytes:
         with Image.open(io.BytesIO(data)) as im:
             if not _eligible(im):
                 raise ValueError("Unsupported texture size or mode")
-            return dds(im)
+            return dds(im, guard_quality=True)
     except (ValueError, OSError, TypeError, KeyError, IndexError, struct.error, Image.DecompressionBombError) as exc:
         raise Problem("cook_source", f"Cannot encode {logical}: {exc}", source=logical) from exc

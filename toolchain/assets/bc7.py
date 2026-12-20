@@ -110,7 +110,8 @@ def _mode5(p, channel):
     u, v = scalar.min(1)[:, None], scalar.max(1)[:, None]
     s = scalar[:, :, None]
     u, v, j = _ordered(u, v, _indices(s, u, v, 3), 3)
-    error = _error(rgb, a, b, _W2[i]).sum(1, dtype=np.int32) + _error(s, u, v, _W2[j])[:, 0]
+    error = np.concatenate((_error(rgb, a, b, _W2[i]), _error(s, u, v, _W2[j])), axis=1)
+    error[row, channel], error[:, 3] = error[:, 3].copy(), error[row, channel]
     lo = _fields(a >> 1, b >> 1, 8, 7) | 32 | (((channel.astype(_U64) + 1) % 4) << 6)
     lo |= (u[:, 0].astype(_U64) << 50) | (v[:, 0].astype(_U64) << 58)
     # Both 2-bit index streams have a one-bit anchor. Pack 31 bits each.
@@ -126,13 +127,14 @@ def _blocks(p):
     retry = np.flatnonzero(error > 16 * 4 * 9)
     if len(retry):
         a, b, score = _mode5(p[retry], channels[retry].argmax(1))
-        use = score < error[retry]
+        use = score.sum(1, dtype=np.int32) < error[retry]
+        channels[retry[use]] = score[use]
         lo[retry[use]] = a[use]
         hi[retry[use]] = b[use]
     data = np.empty((len(p), 2), dtype=_U64)
     data[:, 0] = lo
     data[:, 1] = hi
-    return data.tobytes()
+    return data.tobytes(), channels
 
 
 def _level(im):
@@ -149,7 +151,7 @@ def _level(im):
         yield _blocks(rows.reshape(-1, 16, 4).astype(np.int32))
 
 
-def dds(image):
+def dds(image, *, guard_quality=False):
     width, height = image.size
     levels = max(width, height).bit_length()
     top = ((width + 3) // 4) * ((height + 3) // 4) * 16
@@ -174,10 +176,19 @@ def dds(image):
         1,
     )
     payload = bytearray(header)
+    squared = np.zeros(4, dtype=np.int64)
+    outliers = 0
     im = image.convert("RGBA")
     for level in range(levels):
-        for band in _level(im):
+        for band, errors in _level(im):
             payload.extend(band)
+            if guard_quality and level == 0:
+                # Limit channel-wise RMSE to 6/255 for RGB and 3/255 for
+                # opacity. Averages alone can hide a tiny high-contrast mask.
+                squared += errors.sum(0, dtype=np.int64)
+                outliers += int(np.count_nonzero((errors[:, :3].max(1) > 16 * 18**2) | (errors[:, 3] > 16 * 10**2)))
+                if squared[:3].max() > top * 36 or squared[3] > top * 9 or outliers * 1600 > top:
+                    return None
         if level + 1 == levels:
             break
         size = tuple(max(1, n // 2) for n in im.size)
