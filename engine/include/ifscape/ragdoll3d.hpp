@@ -37,7 +37,9 @@ class Ragdoll3D {
     // unmodified base. Pinned roots and powered joints track that pose.
     void drive(Context&) const;
     // After physics. weight=0 returns the animator, weight=1 the simulation.
-    RagdollFrame3D pose(const Context&, float weight = 1) const;
+    // After release, supply the landing clip during a cross-fade to its
+    // paused first frame. Its fixed goal avoids flipping near half-turns.
+    RagdollFrame3D pose(const Context&, float weight = 1, const std::string& recovery = {}) const;
     // Fit a recovery clip's first pose to the active or released skeleton.
     // Returns a suggested upright world transform. Check support and clearance
     // in gameplay before actually placing the character.

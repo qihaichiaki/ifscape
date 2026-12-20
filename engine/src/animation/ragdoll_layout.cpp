@@ -218,6 +218,9 @@ RagdollPlan planRagdoll(const Context& c, const std::string& actor, const Rig& r
                 require(i > 0, "a pinned root must use ball or fixed");
                 hinge(joint, row, spec, spec.start.point - specs[link.parent].start.point,
                       number(row, "limit", 155, 1, 180));
+                link.hingeAxis = glm::conjugate(spec.start.rotation) * joint.axis;
+                if (glm::distance(spec.start.point, specs[link.parent].end) < .005f * scale)
+                    plan.bodies[link.parent].link.hingeChild = int(i);
             } else if (joint.type == "ball")
                 link.limit = glm::radians(number(row, "limit", 120, 1, 180));
             else {

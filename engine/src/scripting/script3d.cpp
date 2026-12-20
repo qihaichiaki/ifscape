@@ -433,8 +433,8 @@ Json Animations::ragdoll(Context& c, const std::string& id, const Json& command,
                 {"duration", fit.duration},
                 {"error", fit.error}};
     }
-    fields(command, {"weight"});
-    const auto f = doll.pose(c, number(command, "weight", 1));
+    fields(command, {"weight", "recovery"});
+    const auto f = doll.pose(c, number(command, "weight", 1), command.value("recovery", std::string{}));
     Json rules = Json::array();
     for (const auto& rule : f.constraints)
         rules.push_back(scene::snapshot(rule));

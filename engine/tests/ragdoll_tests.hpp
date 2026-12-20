@@ -56,6 +56,7 @@ void ragdollTests(Context& c, const fs::path& root) {
           "capture a bent elbow without a first-frame pose change");
     rejects([&] { doll.start(c, id, profile); }, "duplicate ragdoll activation");
     rejects([&] { doll.pose(c, 1.1f); }, "out-of-range ragdoll weight");
+    rejects([&] { doll.pose(c, .5f, "Idle_Loop"); }, "an active skeleton must be released before recovering");
     Physics physics;
     std::vector<Contact> contacts;
     world.impulse3D(doll.bodies().at("spine_02"), {0, 0, 60});
@@ -102,6 +103,30 @@ void ragdollTests(Context& c, const fs::path& root) {
                   (weight != 0 || frame.constraints.empty()),
               "release can move the controller before fading out a frozen pose");
     }
+    const auto idle = doll.align(c, std::array<std::string, 1>{"Idle_Loop"});
+    auto position = idle.position;
+    position.y = 0;
+    actor.rotation.y = idle.yaw;
+    mesh.crossFade(idle.clip, .6f, false, 0);
+    auto previous = fallenHand;
+    for (int frame = 0; frame <= 36; ++frame) {
+        if (frame)
+            mesh.advance(dt);
+        mesh.constraints.clear();
+        actor.position = position;
+        const float t = float(frame) / 36;
+        const auto sample = doll.pose(c, 1 - t * t * (3 - 2 * t), idle.clip);
+        mesh.constraints = sample.constraints;
+        actor.position += sample.offset;
+        const auto wrist = point("hand_l");
+        check(glm::distance(previous, wrist) < .16f && point("ball_l").y > -.005f && point("ball_r").y > -.005f,
+              "height-aware recovery keeps feet out of the deck and avoids abrupt arm flips");
+        previous = wrist;
+    }
+    check(mesh.constraints.empty() && mesh.animation == idle.clip && actor.position == position,
+          "the recovery finishes on the exact first frame of the requested clip");
+    actor.rotation.y = 90;
+    mesh.play("Punch_Jab", false, 0);
     doll.reset(world);
     check(!doll.owns(world), "reset discards the frozen pose");
     constexpr auto file = "assets/scripts/ragdoll.lua";
@@ -121,6 +146,8 @@ void ragdollTests(Context& c, const fs::path& root) {
           c.ragdoll3D("doll",{release=true})
           local frozen=c.ragdoll3D("doll",{weight=.5})
           assert(frozen.speed==0 and frozen.constraints[1].weight==.5)
+          local rise=c.ragdoll3D("doll",{weight=.5,recovery="Idle_Loop"})
+          assert(#rise.constraints==13 and rise.constraints[1].weight==1)
           c.ragdoll3D("doll",false)
           c.ragdoll3D("doll",{pinned=true,bones={{node="upperarm_l",tip="lowerarm_l",radius=.05,mass=2}}})
           c.ragdoll3D("doll",false)

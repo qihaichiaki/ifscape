@@ -7,21 +7,22 @@
 #include <stdexcept>
 
 namespace ifscape {
-namespace {
-using animation::BodyFrame;
-using animation::BoneBody;
-using animation::boneFrame;
-using Q = glm::quat;
-const Q identity(1, 0, 0, 0);
-BodyFrame physical(const Entity& e) {
-    return {e.position, Q(glm::radians(e.rotation))};
-}
-Vec3 rotationVector(Q q) {
+Vec3 animation::rotationVector(Quaternion q) {
     if (q.w < 0)
         q = -q;
     const Vec3 axis(q.x, q.y, q.z);
     const float length = glm::length(axis);
     return length < 1.e-7f ? Vec3(0) : axis * (2 * std::atan2(length, q.w) / length);
+}
+namespace {
+using animation::BodyFrame;
+using animation::BoneBody;
+using animation::boneFrame;
+using animation::rotationVector;
+using Q = glm::quat;
+const Q identity(1, 0, 0, 0);
+BodyFrame physical(const Entity& e) {
+    return {e.position, Q(glm::radians(e.rotation))};
 }
 const Entity& body(const World& w, const BoneBody& bone) {
     const auto& e = w.get(bone.id);
@@ -203,7 +204,7 @@ void Ragdoll3D::drive(Context& c) const {
     }
 }
 
-RagdollFrame3D Ragdoll3D::pose(const Context& c, float weight) const {
+RagdollFrame3D Ragdoll3D::pose(const Context& c, float weight, const std::string& recovery) const {
     if (!state_)
         throw std::logic_error("no ragdoll to sample");
     if (!(weight >= 0 && weight <= 1))
@@ -212,6 +213,15 @@ RagdollFrame3D Ragdoll3D::pose(const Context& c, float weight) const {
     s.check(c.world);
     if (weight > 0 && c.world.get(s.actor).mesh->constraints.size() + s.links.size() > 16)
         throw std::invalid_argument(s.actor + ": ragdoll and existing pose constraints exceed 16 controls");
+    if (!recovery.empty()) {
+        if (!s.released || s.pin || !c.session_)
+            throw std::logic_error("ragdoll recovery needs a released free skeleton");
+        const auto& rig = c.session_->sockets.rig(*c.session_->assets, s.model);
+        if (!rig.clips().contains(recovery))
+            throw std::invalid_argument(s.model + ": missing recovery animation " + recovery);
+        if (weight > 0 && weight < 1)
+            return animation::blendRecovery(c, rig, s.actor, s.links, recovery, weight);
+    }
     const auto inverse = glm::conjugate(boneFrame(c.world.matrix(s.actor), s.actor).rotation);
     RagdollFrame3D frame;
     std::array<Q, 16> base, target, blended;

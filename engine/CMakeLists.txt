@@ -45,6 +45,7 @@ add_library(ifscape_core STATIC
   src/animation/contact_fit3d.cpp
   src/animation/reaction3d.cpp
   src/animation/ragdoll3d.cpp
+  src/animation/ragdoll_blend.cpp
   src/animation/ragdoll_layout.cpp
   src/animation/ragdoll_recovery.cpp
   src/animation/document.cpp
