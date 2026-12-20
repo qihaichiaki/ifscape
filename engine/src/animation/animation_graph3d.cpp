@@ -1,5 +1,7 @@
 #include "graph.hpp"
 #include "graph_state.hpp"
+#include "motion_contacts.hpp"
+#include "motion_database.hpp"
 #include "runtime/runtime.hpp"
 #include <algorithm>
 #include <cmath>
@@ -7,8 +9,8 @@
 
 namespace ifscape {
 namespace animation {
-std::shared_ptr<const CapturedPose> capturePose(Sockets& sockets, Assets& assets, const Mesh& mesh, const Mesh* prior,
-                                                double interval) {
+std::shared_ptr<CapturedPose> capturePose(Sockets& sockets, Assets& assets, const Mesh& mesh, const Mesh* prior,
+                                          double interval) {
     auto capture = std::make_shared<CapturedPose>();
     const auto& main = sockets.rig(assets, mesh.model);
     capture->main = main.basePose(mesh);
@@ -83,19 +85,20 @@ double weightAt(double seconds, double duration) {
 
 std::shared_ptr<const AnimationTransition3D> evidence(const Graph& graph, const GraphState& playback,
                                                       const Graph::Rule& rule, const Graph::Values& values,
-                                                      double startPhase) {
+                                                      double startPhase, const MatchPlayback* matching,
+                                                      bool interrupted) {
     auto info = std::make_shared<AnimationTransition3D>();
     info->rule = rule.name;
-    info->from = playback.frame.state;
+    info->from = matching ? matching->frame.clip : playback.frame.state;
     info->to = graph.states[rule.target].name;
-    info->fromPhase = playback.frame.phase;
-    info->fromSeconds = playback.frame.elapsed;
+    info->fromPhase = matching ? matching->frame.phase : playback.frame.phase;
+    info->fromSeconds = matching ? matching->frame.elapsed : playback.frame.elapsed;
     info->finished = playback.frame.finished;
     info->startPhase = startPhase;
     info->duration = rule.fade;
     info->minEventWeight = rule.minEventWeight;
     info->inertial = rule.inertial;
-    info->interrupted = playback.transition != nullptr;
+    info->interrupted = interrupted;
     for (const auto& test : rule.tests) {
         const auto& input = graph.inputs[test.input];
         const auto value = values[test.input];
@@ -142,6 +145,19 @@ std::shared_ptr<const CapturedPose> inertialSource(Sockets& sockets, Assets& ass
         previous.graph->transition = cursor.transition;
     }
     return capturePose(sockets, assets, mesh, &previous, playback.tick.seconds);
+}
+
+std::shared_ptr<const CapturedPose> matchSource(Sockets& sockets, Assets& assets, const Mesh& mesh,
+                                                const MatchPlayback& match, bool inertial) {
+    if (!inertial || mesh.graph->transition || !match.frame.rate)
+        return capturePose(sockets, assets, mesh);
+    // Estimate the tangent on this exact source clip. A fresh graph has
+    // no prior graph cursor, and a bidirectional loop can run backwards.
+    constexpr double interval = 1. / 120;
+    auto prior = mesh;
+    const auto& clip = match.owner->clips[match.current];
+    prior.time = float(clip.clock(match.frame.time - interval * match.frame.rate));
+    return capturePose(sockets, assets, mesh, &prior, interval);
 }
 
 void continueSource(PoseTransition& source, const Graph::State& state, const std::string& model, AnimationTick3D& tick,
@@ -196,6 +212,9 @@ AnimationGraphFrame3D AnimationGraph3D::step(const Context& c, Mesh& mesh, const
         seconds = 0;
     const auto values = graph.read(inputs);
     const bool fresh = !mesh.graph || mesh.graph->owner != graph_;
+    const auto* match = fresh && mesh.graph && mesh.graph->matching && mesh.graph->matching->owner->model == mesh.model
+                            ? mesh.graph->matching.get()
+                            : nullptr;
     if (!fresh && seconds == 0) {
         auto frame = mesh.graph->frame;
         frame.entered = false;
@@ -219,6 +238,8 @@ AnimationGraphFrame3D AnimationGraph3D::step(const Context& c, Mesh& mesh, const
         playback->tick = node.tick(values, seconds);
         playback->frame.state = node.name;
         playback->frame.phase = playback->tick.phase;
+        if (match)
+            playback->correction = mesh.graph->correction;
     } else
         playback = mesh.graph.use_count() == 1 ? mesh.graph : std::make_shared<GraphState>(*mesh.graph);
 
@@ -233,6 +254,15 @@ AnimationGraphFrame3D AnimationGraph3D::step(const Context& c, Mesh& mesh, const
                 break;
             }
 
+    // A direct graph entry has no fired rule. Use the outgoing database
+    // fade, unless a rule explicitly set its own duration or requested a cut.
+    std::optional<Graph::Rule> entry;
+    if (match && !selected) {
+        auto& edge = entry.emplace();
+        edge.target = graph.initial;
+        edge.fade = match->owner->fade;
+        selected = &edge;
+    }
     const size_t current = selected ? selected->target : playback->current;
     const auto& node = graph.states[current];
     std::optional<double> continuedPhase;
@@ -248,14 +278,19 @@ AnimationGraphFrame3D AnimationGraph3D::step(const Context& c, Mesh& mesh, const
     frame.state = node.name;
     frame.entered = seconds > 0 && (selected || old.elapsed == 0);
     frame.elapsed = (selected ? 0. : old.elapsed) + seconds;
-    frame.lastTransition = selected ? evidence(graph, *playback, *selected, values, tick.phase) : old.lastTransition;
+    frame.lastTransition = selected ? evidence(graph, *playback, *selected, values, tick.phase, match,
+                                               (match ? mesh.graph->transition : playback->transition) != nullptr)
+                                    : old.lastTransition;
     auto outgoing = selected ? playback->tick : playback->outgoing;
     const size_t previous = selected ? playback->current : playback->previous;
     std::shared_ptr<PoseTransition> transition;
     if ((selected || playback->transition) && frame.elapsed + 1.e-12 < frame.lastTransition->duration) {
         transition = std::make_shared<PoseTransition>();
         transition->weight = frame.fadeWeight = float(weightAt(frame.elapsed, frame.lastTransition->duration));
-        if (selected && selected->inertial) {
+        if (match) {
+            transition->capture =
+                matchSource(c.session_->sockets, *c.session_->assets, mesh, *match, selected->inertial);
+        } else if (selected && selected->inertial) {
             transition->capture =
                 inertialSource(c.session_->sockets, *c.session_->assets, graph, mesh, *playback, fresh);
         } else if (selected && playback->transition) {
@@ -268,11 +303,24 @@ AnimationGraphFrame3D AnimationGraph3D::step(const Context& c, Mesh& mesh, const
             continueSource(*transition, graph.states[previous], mesh.model, outgoing, seconds);
         if (frame.lastTransition->inertial)
             transition->drift = PoseDrift::progress(frame.elapsed);
+        if (playback->correction)
+            transition->sourceContact = selected ? playback->correction->weight : playback->transition->sourceContact;
     }
 
     // Player validation precedes all writes. Failing samples leave the mesh,
     // bookmarks, transition and latest successful evidence intact.
     static_cast<AnimationFrame3D&>(frame) = advance(node, mesh, tick);
+    // Contact correction follows the matching pose into the fade. It is
+    // applied after layers, before the caller's foot placement constraints.
+    if (playback->correction) {
+        if (!transition)
+            playback->correction.reset();
+        else {
+            if (playback->correction.use_count() > 1)
+                playback->correction = std::make_shared<MotionCorrection>(*playback->correction);
+            playback->correction->weight = transition->sourceContact * (1 - frame.fadeWeight);
+        }
+    }
     // Compare at the marker crossing, even when this tick finishes the fade.
     // A frame-end threshold would let early footsteps through on long ticks.
     if (const auto& edge = frame.lastTransition; edge && edge->minEventWeight > 0)

@@ -84,6 +84,13 @@ void matchStartTests(animation::MotionDatabase db) {
     const auto stop = db.choose(query, 1, .2);
     check(stop.change && stop.track == 0 && stop.evidence.observed && stop.evidence.bias == 0,
           "post-IK feedback cannot trap a stopped actor in a motionless stride");
+    auto landing = db;
+    for (size_t i = 0; i < landing.clips[0].intervals; ++i)
+        landing.rows[i][9] = 5;
+    check(landing.choose(query, {}, 0).track == 0,
+          "an airborne pose resembling a stride lands on idle immediately at zero velocity");
+    landing.factors[2] = landing.factors[4] = 0;
+    check(landing.choose(query, {}, 0).track == 1, "a deliberate pose-only entry remains unrestricted");
     query.velocity = {0, 1};
     query.goal = MotionGoal3D{{0, 0}, 0, 100, 0};
     check(!db.choose(query, 0, .1).change, "a braking impulse with no sustained travel cannot force a last step");
@@ -335,6 +342,69 @@ void matchScriptTests(Context& c, const fs::path& root, const Json& index) {
     }
 }
 
+void matchTransferTests(Context& c, Json index) {
+    auto& a = *c.world.get("a").mesh;
+    auto& b = *c.world.get("b").mesh;
+    const auto original = a, other = b;
+    index["clips"][1]["stance"] = "Idle_Loop";
+    const MotionMatching3D matcher(c, a.model, index);
+    auto data = Json::parse(R"({
+        "inputs":{"air":false},"initial":"start",
+        "states":{"start":{"clip":"Idle_Loop"},"jump":{"clip":"Jump_Loop"}},
+        "transitions":[{"name":"leave","from":"start","to":"jump","when":{"air":true},
+                        "blend":"inertial","fade":0.09}]})");
+    const AnimationGraph3D graph(c, a.model, data);
+    const auto point = [&](const char* id, const char* bone) { return Vec3(c.socket(id, bone)[3]); };
+    MotionQuery3D q;
+    q.velocity = {0, .3f};
+    for (int i = 0; i < 34; ++i)
+        matcher.step(c, a, q);
+    const auto walking = MotionMatching3D::inspect(a).value();
+    b = a;
+    const auto toe = point("a", "ball_l"), palm = point("a", "hand_r");
+    const auto leap = graph.step(c, a, {{"air", true}}, .0001);
+    check(leap.entered && leap.state == "jump" && leap.lastTransition && leap.lastTransition->rule == "leave" &&
+              leap.lastTransition->from == walking.clip && leap.lastTransition->fromPhase == walking.phase &&
+              leap.lastTransition->fromSeconds == walking.elapsed && leap.lastTransition->inertial &&
+              glm::distance(palm, point("a", "hand_r")) < .003f && glm::distance(toe, point("a", "ball_l")) < .003f,
+          "take off from the matched base and corrected stance instead of the graph's initial state");
+    check(MotionMatching3D::inspect(b)->elapsed == walking.elapsed &&
+              glm::distance(toe, point("b", "ball_l")) < .00001f,
+          "a transfer cannot attenuate a checkpoint's foot correction");
+    const auto quick = matcher.step(c, a, q, 0);
+    check(quick.from == "Jump_Loop" && quick.fadeWeight == 0 && quick.decision.observed && quick.rootDelta == Vec3(0) &&
+              glm::distance(toe, point("a", "ball_l")) < .003f,
+          "an immediate return resumes the live foot path without consuming motion");
+    const auto direct = graph.step(c, a, Json::object(), .001);
+    check(direct.state == "start" && direct.lastTransition && direct.lastTransition->rule.empty() &&
+              direct.lastTransition->interrupted &&
+              direct.lastTransition->duration == index["settings"]["fade"].get<double>(),
+          "direct entry falls back to the database duration with no fabricated rule");
+
+    for (int i = 0; i < 20; ++i)
+        graph.step(c, a, {{"air", true}});
+    b = a;
+    const auto foot = point("a", "ball_r");
+    const auto landed = matcher.step(c, a, q, 0);
+    check(landed.fadeWeight == 0 && landed.contactWeight == 0 && landed.from == "Jump_Loop" &&
+              glm::distance(foot, point("a", "ball_r")) < .00001f,
+          "a zero step after flight retains the current pose before grounding");
+    const auto next = matcher.step(c, a, q, .01);
+    check(next.from == landed.from && next.fadeWeight > 0 && next.contactWeight > 0 && next.contactWeight < 1 &&
+              next.rootDelta.z > 0 && glm::distance(foot, point("b", "ball_r")) < .00001f,
+          "incoming motion owns root travel while approaching the ground");
+    const auto done = matcher.step(c, a, q, .2);
+    check(done.from.empty() && done.contactWeight == 1 && done.fadeWeight == 1, "transfer has a bounded lifetime");
+    data["transitions"][0]["fade"] = 0;
+    data["transitions"][0].erase("blend");
+    const AnimationGraph3D cut(c, a.model, data);
+    const auto instant = cut.step(c, a, {{"air", true}});
+    check(instant.fadeWeight == 1 && !a.graph->correction && !a.graph->transition,
+          "explicit cuts discard outgoing contact and pose history");
+    a = original;
+    b = other;
+}
+
 void matchedContactTests(Context& c, const animation::Rig& rig, Json index) {
     auto& a = *c.world.get("a").mesh;
     auto& b = *c.world.get("b").mesh;
@@ -377,6 +447,7 @@ void matchedContactTests(Context& c, const animation::Rig& rig, Json index) {
         node = key(node.get<std::string>());
     for (const auto* side : {"left", "right"})
         index["feet"][side] = key(index["feet"][side].get<std::string>());
+    matchTransferTests(c, index);
     const MotionMatching3D matcher(c, a.model, index);
     MotionQuery3D query;
     query.velocity = {0, 1};

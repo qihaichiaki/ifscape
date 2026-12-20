@@ -143,6 +143,14 @@ void planContacts(GraphState& state, const MotionQuery3D& query, double seconds)
     plan.profile = db.feet;
     plan.transition = bool(blend) || frame.strideScale < 1;
     plan.weight = frame.contactWeight = query.contactWeight;
+    // An airborne graph pose may extend below the reference floor. Ease
+    // into its ground correction instead of popping to the sole at entry.
+    const auto* incoming = blend && blend->capture && blend->capture->feet ? &*blend->capture->feet : nullptr;
+    const auto* prior = incoming ? blend->capture->contact.get() : nullptr;
+    if (incoming)
+        plan.weight = frame.contactWeight =
+            std::lerp(prior ? prior->weight : 0.f, query.contactWeight,
+                      float(glm::smoothstep(0., std::min(.05, db.fade), frame.elapsed)));
     const auto sample = pathSample(db, playback.current, frame.time, frame.elapsed, frame.strideScale);
     const auto from = blend && !blend->capture
                           ? pathSample(db, playback.previous, blend->time, blend->blendTime, 1 - blend->blendWeight)
@@ -173,7 +181,16 @@ void planContacts(GraphState& state, const MotionQuery3D& query, double seconds)
             settleFoot(plan, frame, side, b, bool(blend));
             continue;
         }
-        const auto a = blend && (blend->capture || history.resume) && ready ? history.captured : point(from, side);
+        if (!ready)
+            history.captured = incoming ? (*incoming)[side] : point(from, side);
+        auto a = blend && (blend->capture || history.resume) ? history.captured : point(from, side);
+        if (prior && plan.weight > 0) {
+            // Restoring the new plan's full weight must not amplify the
+            // fading source correction interrupted by an immediate return.
+            const auto& leg = prior->legs[side];
+            const auto target = prior->transition ? leg.target : a + Vec3(leg.shift.x, 0, leg.shift.y);
+            a = glm::mix(a, target, std::min(1.f, prior->weight / plan.weight));
+        }
         // Blending rotations can sweep a lifted foot below the floor. Use
         // the two unblended contact paths, with XZ settling before touchdown
         // and leaving after lift-off. Interrupted fades retain the old path.

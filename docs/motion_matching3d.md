@@ -49,7 +49,7 @@ ifscape asset motion-index assets/models/turns.glb --profile art/motion-index.js
 
 ## 接入角色
 
-每个角色每步只选择一个基础动作驱动。模板保留动画图，用来编排跳跃、落地、武器命中等确定性事件。要比较连续地面运动，可在副本里用下面的调用替换地面上的图更新。两个接口会接管彼此的基础姿势，切换接口时重新初始化，不会自动跨接口淡入。上身动作层、形态键和足部约束可单独保留。
+每个角色每步只选择一个基础动作驱动。模板默认用动画图编排跳跃、落地和脚步事件。要试验连续地面运动，可在副本里用下面的调用替换地面上的图更新。同一模型上的匹配和动画图可以直接交接。引擎会从当前姿势淡入新动作，独立的上身动作层、形态键和脚部约束在过渡后照常求解。
 
 ```lua
 -- 所有速度和目标都换算到角色当前局部 XZ 基，+Z 朝前。
@@ -82,6 +82,27 @@ auto frame = matcher.step(c, mesh, query, 1. / 60);
 ```
 
 C++ 的 `matcher.horizons()` 和 `matcher.size()` 分别给出三个预测时刻、含末尾插值行的采样总数。每步 `seconds` 在 0 到 0.25 秒，默认 1/60 秒。零步长和冻结不会重复消费根位移。每个角色的播放历史保存在 Mesh，世界快照分叉时独立更新。
+
+## 在匹配和动作图之间交接
+
+例如用角色预制件生成 `assets/forward.match.json` 后，让地面走跑用匹配，空中播放动作图。示例中 `vx` 和 `vz` 为控制器实际接受的局部速度，`grounded` 表示当前已有地面支撑。不要在正常交接前清空旧驱动。
+
+```lua
+local frame
+if grounded then
+    frame = c.motionMatch3D("actor", "assets/forward.match.json",
+        {velocity={vx,vz}}, {seconds=dt, output="full"})
+else
+    frame = c.animationGraph3D("actor", "assets/actor.graph.json",
+        {grounded=false, rest=false, speed=math.sqrt(vx*vx+vz*vz), travel=0}, dt)
+end
+```
+
+- 匹配交给图时，先用图的初始状态和本次输入判断首条规则。命中时遵循该边的 `fade`、`blend` 和事件阈值。未命中时直接进入初始状态，沿用原索引的 `settings.fade`，`lastTransition.rule` 为空字符串。两种情况下 `lastTransition.from`、`fromPhase`、`fromSeconds` 都来自实际播放的匹配片段。惯性过渡从该片段的有符号播放速率估算速度。若中断的是正在混合的姿势，则以当前基础姿势为准。
+- 图交给匹配时使用目标索引的 `settings.fade`。`from` 为交出时的主片段名。未提供 `pose` 时，从图的实际混合结果读取双足和骨盆的位置，以零速度发起一次姿势查询。已提供的 `pose` 优先用于选帧。足端校正独立读取约束前的实际位置，避免把一次 IK 再次应用。两种途径的 `decision.observed` 都为真。
+- 交接只传递可见基础姿势。各驱动从自己的入口重新开始计时，新驱动独占根运动和事件。图中的已触发标记和状态书签不会在下次接回时重放。要瞬切，可以明确把相应 `fade` 设为 0，或者先重置**当前**驱动。C++ 使用相同的 `step` 和 `reset` 方法。若淡入在第一拍已经结束，匹配直接按普通首帧查询。
+- 脚部校正离开匹配时随源姿势淡出，接回时最长用 50 毫秒恢复，`contactWeight` 返回生效权重。腾空动作的脚底可能低于角色原点。提前知道即将落地时，像[模板](../templates/locomotion/assets/scripts/pose.lua)一样让图先进入 `approach`，在预定触地相位接回匹配。突发落地或台阶仍需由控制器和 `Footing3D` 确定实体位置与真实地面，动作索引自身没有碰撞信息。
+- 近景角色应有足够的姿势更新频率。以 90 毫秒的起跳过渡为例，60 Hz 约有 5 次更新，20 Hz 不到 2 次，跨帧位移会明显增大。远景角色降低更新频率时可适当延长过渡。
 
 ## 让脚掌接近落脚点
 
@@ -141,6 +162,8 @@ ifscape asset motion-index assets/models/ual1.glb --profile art/ual1.motion-inde
 配方保留 13 段动作共 492 个采样，包括左右转身、八向慢跑、走路、冲刺、待机。使用这个索引时模型也必须切到 `assets/models/ual1.glb`。原始根位移有些片段与脚底速度不符，因此配方给出了实测匀速段的 `velocity`。左右横移两脚的反向速度并不对称，报告保留了 `travelMismatch`，选择 2.25 米/秒只是折中。冲刺起步和俯身急停的身体动作很有辨识度，速度轨迹却可能与从慢跑切到横移相似。把它们留给有明确触发条件的状态，可以避免横移时误选蹲伏。
 
 在引擎源码目录运行以下命令，`$work` 和 `$reports` 分别指向实验专用的构建目录与报告目录。默认从自带样本导出 6 个片段，无需联网。加 `--source D:\path\UAL1_RM.glb` 复现 13 个片段的对照。`native.json` 额外测量正反向跑步，以每秒 5 米每隔 61 帧瞬时反向一次，检查六次换向是否从第一拍就用了对应的正向播放片段，并统计全程的小腿角度变化与滑动。加 `--benchmark` 测同帧更新 128 名角色的原生 Lua CPU 时间。加 `--slopes` 可在向上与向下 24% 坡面重复试验，报告写入 `up` 和 `down`。
+
+`handoff.json` 用五种速度各测一次起跳和落地，包括只有一帧的腾空。每条路径的 `foot`、`hand` 是交接首帧双脚、双手最大局部位移，`land` 单独统计落地首帧的脚，`peak` 检查随后十帧，单位均为毫米。第四条路径先进入落地准备，再接地面锁脚，`low` 为期间十帧鞋底测点相对地面的最低高度。图像保存在 `handoff/approach.png`。
 
 ```powershell
 python -B tests/regression/motion_matching.py --work $work --reports $reports --jobs 2

@@ -37,6 +37,7 @@ struct MotionDatabase {
         std::array<float, 15> low{}, high{}; // only trajectory channels
     };
     std::string model;
+    std::array<size_t, 3> joints{};
     std::array<float, 3> horizons{};
     std::array<double, 6> factors{};
     std::vector<MotionTrack> clips;
