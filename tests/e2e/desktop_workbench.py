@@ -15,7 +15,19 @@ def verify(root, scratch):
         raise ValueError("Studio version mismatch")
     files = {name: digest for name, digest in receipt["sha256"].items() if not name.endswith(".zip")}
     files.update({"Engine/" + name: digest for name, digest in studio["files"].items()})
+    authoring = json.loads((root / "Engine/Authoring.json").read_bytes())
+    if authoring["version"] != receipt["version"] or files.keys() & authoring["files"].keys():
+        raise ValueError("Overlapping or mismatched authoring inventory")
+    files.update(authoring["files"])
     for name, expected in files.items():
+        if (
+            not (name in {"README.md", "Ifscape.exe", "Ifscape.Cli.exe"} or name.startswith(("Engine/", "Runtime/")))
+            or "\\" in name
+            or ":" in name
+            or any(not p or p.endswith((" ", ".")) for p in name.split("/"))
+            or (root / name).resolve() != root / name
+        ):
+            raise ValueError(f"Invalid installed path: {name}")
         with (root / name).open("rb") as stream:
             if hashlib.file_digest(stream, "sha256").hexdigest() != expected:
                 raise ValueError(f"Changed runtime file: {name}")
@@ -25,6 +37,7 @@ def verify(root, scratch):
         shadow = str(Path(tmp) / "missing")
         env = dict(os.environ, IFSCAPE_HOME=shadow, PYTHONHOME=shadow, PYTHONPATH=shadow,
                    IFSCAPE_EMSDK=shadow, TMPDIR=tmp, TEMP=tmp, TMP=tmp)
+        env.pop("IFSCAPE_HUB_CONFIG", None)
 
         def cli(*args):
             result = subprocess.run([root / "Ifscape.Cli.exe", *args, "--json"], cwd=tmp,
@@ -37,7 +50,10 @@ def verify(root, scratch):
         paths = cli("paths", "get", "games")
         if Path(paths["settings"]).parent.resolve() != root:
             raise ValueError("The CLI and launcher use different homes")
-        if not (root / ".ifscape.local.json").exists() and Path(paths["paths"]["games"]["path"]) != root.parent / "Projects":
+        if (
+            not (root / ".ifscape.local.json").exists()
+            and Path(paths["paths"]["games"]["path"]) != root.parent / "Projects"
+        ):
             raise ValueError("The default library does not follow the installed workbench")
         library = cli("hub", "library")["games"]
         if not isinstance(library, list):
@@ -54,13 +70,19 @@ def verify(root, scratch):
                 raise ValueError("Quoted arguments were not preserved")
             cli("validate", folder)
         status = cli("hub", "verify")
-        if status["revision"] != receipt["revision"] or not status["checked"]:
+        if status["revision"] != receipt["revision"] or status["checked"] != len(files) + status["webSDK"]["checked"]:
             raise ValueError("Installation changed")
-        print(f"Ifscape {receipt['version']}: {len(files)} files and all {len(templates)} templates verified")
-        return {"version": receipt["version"], "revision": receipt["revision"], "templates": list(templates),
-                "checked": status["checked"], "files": len(files), "initialProjects": len(library) - len(samples),
-                "samples": samples,
-                "archives": {name: digest for name, digest in receipt["sha256"].items() if name.endswith(".zip")}}
+        print(f"Ifscape {receipt['version']}: {status['checked']} files and all {len(templates)} templates verified")
+        return {
+            "version": receipt["version"],
+            "revision": receipt["revision"],
+            "templates": list(templates),
+            "checked": status["checked"],
+            "files": len(files),
+            "initialProjects": len(library) - len(samples),
+            "samples": samples,
+            "archives": {name: digest for name, digest in receipt["sha256"].items() if name.endswith(".zip")},
+        }
 
 
 if __name__ == "__main__":

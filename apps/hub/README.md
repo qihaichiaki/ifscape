@@ -1,0 +1,57 @@
+# 从源码组装 Windows 创作工作包
+
+创作者解压后先看工作包根目录的 `README.md`。它由[创作指南](WORKSHOP.md)和本次打包的版本信息生成，覆盖新建、打开、打包、资料迁移和错误排查。这里说明维护者如何准备、验证和交接工作包。
+
+## 准备
+
+使用干净、已提交的 Git 工作树。需要 Windows x64、普通 CPython 3.14 x64、PowerShell 和 .NET Framework 4.x 的 C# 编译器。请使用专用的干净 Python 发行目录。组装会从 `sys.base_prefix` 选取解释器、DLL、标准库、Tcl 与许可，不复制系统的 `site-packages`。
+
+引擎依赖位于 `.local/tools/python`，版本由 [Windows wheel 清单](../../scripts/wheels-cp314-win_amd64.json)锁定。Web SDK 为 Emscripten 4.0.16，默认使用 `.local/tools/emsdk-4.0.16`。已有同版 SDK 时可在当前 PowerShell 将 `$env:IFSCAPE_EMSDK` 指向它的绝对目录，保留相对路径的 `.emscripten` 激活配置。首次准备依赖可参考[源码起步说明](../../README.md)。安装了 DevKit 离线依赖的工作树无需重复下载。
+
+## 组装
+
+在仓库根目录打开 PowerShell。为本次运行选择新的可写工作目录，避免嵌套在个人数据和游戏工程之内。以下示例为输出、工具设置和临时文件分别建立位置，变量只在当前窗口生效。完成后可关闭该窗口。
+
+```powershell
+$work = Join-Path $env:TEMP ("Ifscape-" + [guid]::NewGuid())
+$local = New-Item -ItemType Directory -Path "$work\local"
+$temp = New-Item -ItemType Directory -Path "$work\temp"
+$env:IFSCAPE_HOME = $local.FullName
+$env:TMPDIR = $env:TEMP = $env:TMP = $temp.FullName
+$version = python -B -c "from toolchain.projects.project import VERSION; print(VERSION)"
+$pair = "$work\pair"
+$bundle = "$work\Ifscape-v$version-Windows.zip"
+
+python -B scripts/export.py --source-only --dest $pair
+if ($LASTEXITCODE) { throw "Source 或 Studio 导出失败" }
+python -B apps/hub/package.py --source "$pair\Ifscape-v$version-Source.zip" --studio "$pair\Ifscape-v$version-Studio.zip" --dest "$work\staging\Ifscape" --standalone --archive $bundle
+if ($LASTEXITCODE) { throw "工作包组装失败" }
+```
+
+| 选项 | 用途 |
+| --- | --- |
+| `--standalone --archive 新路径.zip` | 推荐的换机工作包。内含相对定位的 Web SDK，归档成员在写入时计算 SHA-256，再重新读取核对。成功后输出 ZIP 的大小和哈希 |
+| `--standalone` | 只组装独立目录，适合先测试启动或本机交接 |
+| 省略这两项 | 使用本机共享 SDK，减少本地重复文件。包内的 Web SDK 路径绑定本机，不能作为便携工作包 |
+| `--workspace-config 本机路径.json` | 仅供专用本机安装设置工作区范围和排除目录。含本机资料位置，不允许与 `--archive` 共用 |
+
+工作包会对照 Source 和 Studio 两份归档及同目录清单，拒绝混用不同提交的文件。引擎源码、第三方依赖、模板、文档、经选择的学习示例和原始创作脚本随包提供。默认项目库在最终安装目录旁的 `Projects`，由启动器在运行时确定。归档不会收录已有项目库、设置、回放反馈、存档或生成缓存。
+
+独立工作包仍需主机提供 CMake 3.22+、Ninja 和支持 WebGL 2 的 Chrome 或 Edge。Windows 原生构建还需 MSVC x64、Windows SDK。组装器不会复制本机 Visual Studio 安装目录。清单校验能发现文件缺失和变更，交接前还应核对可信来源提供的 ZIP 哈希。
+
+## 在新目录验证
+
+请使用一次性解压目录。下列流程先核对启动器和九种工程起点，然后验证 CLI、WPF、迁移、资源制作与实际导出。第二条测试会在解压位置旁创建专用测试工程，并在测试包中写入模拟存档。切勿把在用的安装或真实游戏库传给它。两条命令都经隔离桌面运行，保持主桌面与系统剪贴板不变。
+
+```powershell
+python -B -m zipfile -e $bundle "$work\解压 复核"
+$kit = "$work\解压 复核\Ifscape"
+python -B tests/support/isolated_desktop.py --timeout 240 tests/e2e/installed.py $kit --scratch $temp.FullName --reports "$work\smoke"
+if ($LASTEXITCODE) { throw "Hub 启动或清单检查未通过" }
+python -B tests/support/isolated_desktop.py --timeout 3000 tests/e2e/workshop.py $kit --work "$work\trial"
+if ($LASTEXITCODE) { throw "创作流程未通过" }
+```
+
+`smoke/installed.json` 保存启动和文件核对结果。`trial/workshop.json` 保存三份玩家包的摘要和重新制作的模型哈希，`trial/images` 保存 WPF 画面。Web 阶段将 CMake、Ninja 显式放进子进程搜索路径并屏蔽 Visual Studio 发现，用于检查两条构建路线的独立性。这个检查仍在同一台 Windows 机器上进行。
+
+交接时使用组装步骤生成的原始 ZIP 和打印的 SHA-256，保留 Source 与 Studio 配对清单。不要重新压缩已运行测试的工作目录。若要分发到本机之外，须另行确定引擎、示例内容、工具和第三方许可的授权范围。
