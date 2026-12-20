@@ -18,9 +18,9 @@ inline Json samplePixels(Graphics& graphics, const Context& view, int width, int
     }
     Json result;
     graphics.surfaceCapture(view, points, draw, [&](const Json& info, std::span<const uint8_t> bytes) {
-        constexpr size_t texels[] = {8, 4, 8, 8, 8, 8, 8, 8}; // ifscape.surfaces/1, bytes in plane order
+        constexpr size_t texels[] = {8, 8, 8, 8, 8, 8, 8, 8}; // ifscape.surfaces/2, bytes in plane order
         const auto& planes = info.at("planes");
-        if (info.at("schema") != "ifscape.surfaces/1" || (!planes.empty() && planes.size() != std::size(texels)))
+        if (info.at("schema") != "ifscape.surfaces/2" || (!planes.empty() && planes.size() != std::size(texels)))
             throw std::runtime_error("unsupported surface plane format");
         Bytes packed;
         for (size_t k = 0; k < planes.size(); ++k) {

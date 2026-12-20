@@ -9,7 +9,7 @@
 namespace ifscape::render::dx12 {
 namespace {
 constexpr DXGI_FORMAT formats[]{
-    DXGI_FORMAT_R32G32_UINT, DXGI_FORMAT_R32_FLOAT, hdrFormat, hdrFormat, hdrFormat, hdrFormat, hdrFormat,
+    DXGI_FORMAT_R32G32_UINT, DXGI_FORMAT_R32G32_FLOAT, hdrFormat, hdrFormat, hdrFormat, hdrFormat, hdrFormat,
     DXGI_FORMAT_R32G32_FLOAT};
 constexpr size_t planes = std::size(formats);
 using Footprint = D3D12_PLACED_SUBRESOURCE_FOOTPRINT;
@@ -59,6 +59,7 @@ Json visibleSurfaces(const Context& c, const Scene& scene, const Footprint& ids,
                  {"unlit", bool(item.flags.y & Unlit)},
                  {"skinned", item.flags.z != NoOffset},
                  {"receiveShadow", bool(item.flags.y & ReceiveShadow)},
+                 {"decalMask", item.flags.y >> 16},
                  {"terrain", bool(item.flags.y & Terrain)},
                  {"cutoff", item.properties.x}};
         if (!sparse)
@@ -90,6 +91,32 @@ Json visibleSurfaces(const Context& c, const Scene& scene, const Footprint& ids,
     }
     return result;
 }
+
+Json visibleDecals(const Context& c, const Scene& scene, const Footprint& depth, const uint8_t* readback) {
+    const auto& dim = depth.Footprint;
+    std::vector<uint8_t> visible(scene.decals.names.size() + 1);
+    for (uint y = 0; y < dim.Height; ++y) {
+        const auto* row = reinterpret_cast<const float*>(readback + depth.Offset + size_t(y) * dim.RowPitch);
+        for (uint x = 0; x < dim.Width; ++x)
+            visible.at(uint(row[2 * x + 1])) = 1;
+    }
+    Json result = Json::object();
+    for (size_t i = 1; i < visible.size(); ++i) {
+        if (!visible[i])
+            continue;
+        const auto& name = scene.decals.names[i - 1];
+        const auto& decal = *c.world.entities().at(name).decal;
+        Json row{{"entity", name}, {"mask", decal.mask}, {"priority", decal.priority}};
+        if (!decal.texture.empty())
+            row["texture"] = decal.texture;
+        if (!decal.normalMap.empty())
+            row["normalMap"] = decal.normalMap;
+        if (!decal.orm.empty())
+            row["orm"] = decal.orm;
+        result[std::to_string(i)] = std::move(row);
+    }
+    return result;
+}
 } // namespace
 
 struct Stage::SurfaceFrame {
@@ -102,7 +129,7 @@ struct Stage::SurfaceFrame {
     std::array<Footprint, planes> layout{};
     size_t length{};
     void publish(const Context& c, const Scene& scene, const Graphics::SurfaceSink& sink) const {
-        Json info{{"schema", "ifscape.surfaces/1"}, {"draws", Json::array()}, {"planes", Json::array()}};
+        Json info{{"schema", "ifscape.surfaces/2"}, {"draws", Json::array()}, {"planes", Json::array()}};
         if (!readback) {
             sink(info, {});
             return;
@@ -127,6 +154,8 @@ struct Stage::SurfaceFrame {
         } unmap{readback.Get()};
         const auto* bytes = static_cast<const uint8_t*>(raw);
         info["draws"] = visibleSurfaces(c, scene, layout[0], bytes, !points.empty());
+        if (!scene.decals.names.empty())
+            info["decals"] = visibleDecals(c, scene, layout[1], bytes);
         sink(info, {bytes, length});
     }
 };

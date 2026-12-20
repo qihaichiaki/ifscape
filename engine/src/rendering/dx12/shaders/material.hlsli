@@ -97,6 +97,7 @@ void coverage(Vertex i, DrawData item) {
 struct MaterialPoint {
     float3 base, emission, n;
     float rough, metal, occlusion, alpha;
+    uint decal;
     Finish finish;
 };
 MaterialPoint surfaceAt(Vertex i, DrawData item, bool front) {
@@ -120,7 +121,7 @@ MaterialPoint surfaceAt(Vertex i, DrawData item, bool front) {
     p.metal = saturate(item.pbr.x*orm.b);
     p.occlusion = lerp(1,orm.r,item.pbr.w);
     float rough = clamp(item.pbr.y * orm.g, .075, 1.0);
-    projectMaterial(item.flags.y >> 16,i.world,normalize(front ? i.normal : -i.normal),
+    p.decal = projectMaterial(item.flags.y >> 16,i.world,normalize(front ? i.normal : -i.normal),
                     ddx(i.world)*frame.display.z,ddy(i.world)*frame.display.w,
                     p.base,p.n,rough,p.metal,p.occlusion,p.emission);
     p.finish = finishAt(item.finish,i.uv,ddx(i.uv)*frame.display.z,ddy(i.uv)*frame.display.w,

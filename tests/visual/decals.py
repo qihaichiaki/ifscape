@@ -170,6 +170,15 @@ def observe(project, binary, out, scene, frames=1):
     def load(item, temp):
         meta, planes = _read(item, temp, 0)
         require(all(np.isfinite(plane).all() for plane in planes), "nonfinite projection")
+        if scene == "plates":
+            decals = meta["decals"]
+            keys = planes[1][:, :, 1]
+            require(meta["draws"][0]["decalMask"] == 32769, "receiver mask")
+            require(decals[str(int(keys[60, 60]))]["texture"] == "assets/seal.png", "seal source")
+            require(decals[str(int(keys[100, 300]))]["normalMap"] == "assets/normal.png", "relief source")
+            require(keys[140, 60] == keys[100, 500] == keys[300, 700] == 0, "alpha, receiver and depth rejection")
+        if scene == "mirror":
+            require(not meta.get("decals"), "offscreen mark should only affect the ray")
         write_json(out / (item["name"] + ".json"), meta)
         return planes
 

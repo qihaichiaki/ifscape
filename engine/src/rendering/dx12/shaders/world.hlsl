@@ -15,7 +15,7 @@
 struct SurfaceOutput {
 #ifdef IFSCAPE_SURFACES
     uint2 source : SV_Target0;
-    float depth : SV_Target1;
+    float2 depth : SV_Target1;
     float4 baseMetal : SV_Target2;
     float4 normalRough : SV_Target3;
     float4 directVisibility : SV_Target4;
@@ -207,7 +207,8 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
 #ifdef IFSCAPE_SURFACES
     bool unlit = (item.flags.y & Unlit) != 0;
     result.source = uint2(drawId + 1, i.placementId);
-    result.depth = i.clip.z;
+    // All 1-based projector IDs through 2^24 are exactly representable.
+    result.depth = float2(i.clip.z,surface.decal);
     result.baseMetal = float4(base, metal);
     result.normalRough = float4(n, rough);
     result.directVisibility = float4(unlit ? 0 : direct, visibility);
