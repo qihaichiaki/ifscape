@@ -52,10 +52,18 @@ python ifscape.py run $p --renderer d3d12
 
 单次捕获使用居中的采样位置。可在 `study` 加 `--history 16` 观察连续画面，查看 `stage.temporal` 的 `samples`、`invalid`、`skins` 和 `reset`。同一时刻反复截图不会继续累积。可参考 [Playdead 的运动重投影经验](https://www.gdcvault.com/play/1022970/Temporal-Reprojection-Anti-Aliasing-in)和 [Epic 的历史样本判定](https://dev.epicgames.com/documentation/en-us/unreal-engine/temporal-super-resolution-in-unreal-engine)。若境的测试分别比较静态细节、移动闪烁、遮挡移除和重复截图。
 
+## 真实几何反射
+
+用 `environment.reflections` 控制场景中抛光表面的动态反射强度，范围 0 到 1。若只想让指定物件参与，把全局强度设为 0，在相应材质设置 `mirror`。两者取较强的一项。D3D12 使用 DXR 1.1，每个可见表面根据实际法线选择反射方向，能映出镜头后方的物件。无需设置平面位置。OpenGL 的 `mirrorScale` 和 `reflectionThickness` 对此路径无效。
+
+反射会替换一部分环境镜面光。命中后取三角形上实际的纹理、实例颜色、骨骼与材质，评估太阳、局部灯光和环境贴图。纹理采样使用[射线锥足迹](https://link.springer.com/chapter/10.1007/978-1-4842-7185-8_7)。`reflectionDistance` 以米为单位，超出范围或射线没有命中时保留原环境光。`reflectionRoughness` 为全局反射的粗糙度上限。专门指定的镜面使用材质粗糙度过滤，接触处更清晰。
+
+当前仅一次反射，支持不透明和镂空几何。透射、半透明和镜中镜不在此通道内。反射内部灯光使用锐利阴影，粗糙反射的模糊是屏幕近似。统计见 `stage.reflections`，其中 `materialMirrors` 为设置了镜面的不透明材质批次数。额外目标每像素 24 字节，帧分析中看 `reflectionTrace`、`reflectionFilter` 和不透明绘制。可运行 `tests/visual/reflections.py --renderer d3d12`，另给工作目录和报告目录。
+
 ## 镜头
 
 透视相机的 `aperture` 为入瞳直径（毫米），`focus` 为轴向对焦距离（米），设为 0 时对准目标。近景和远景分层重建，半透明表面的最终不透明度达到 0.4 才参与焦面深度。正交相机始终清晰。辉光先在场景线性光中提取。白平衡和对比度校正后，线性 `.look` 用于色调映射之前，sRGB 表用于显示变换之后。两者共用四面体插值。连续时序画面可设 `temporalSharpness`，单帧可用 `fxaa`。界面不受镜头处理。用 `stage.post` 和 `stage.color` 核对启用状态。
 
 ## 当前边界
 
-已接入静态和蒙皮模型、形态目标、地形、点光和带纹理的聚光灯、局部和全局环境贴图、体积光、镜头、调色、2D 画面和界面。水面、特效和 Studio 拾取仍在开发，依赖这些能力的工程请先使用 `auto`。正式交付前需在目标显卡、分辨率和实际窗口中复查画面与帧耗。
+已接入静态和蒙皮模型、形态目标、地形、点光和带纹理的聚光灯、局部和全局环境贴图、体积光、动态反射、镜头、调色、2D 画面、界面和 Studio 拾取。水面和特效仍在开发，依赖这些能力的工程请先使用 `auto`。正式交付前需在目标显卡、分辨率和实际窗口中复查画面与帧耗。

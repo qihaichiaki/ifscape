@@ -28,6 +28,7 @@ target_sources(ifscape_render PRIVATE
   "${dx_dir}/temporal.cpp"
   "${dx_dir}/light_grid.cpp"
   "${dx_dir}/ambient.cpp"
+  "${dx_dir}/reflections.cpp"
   "${dx_dir}/post.cpp"
   "${dx_dir}/lens.cpp"
   "${dx_dir}/stage.cpp"
@@ -57,6 +58,10 @@ ifscape_dxil(build DescriptorsCS cs ${scene_headers} "${dx_dir}/shaders/vertex.h
 list(APPEND scene_headers "${dx_dir}/shaders/lighting.hlsli" "${dx_dir}/shaders/ibl.hlsli" "${dx_dir}/shaders/lightLists.hlsli")
 set(mesh_headers ${scene_headers} "${dx_dir}/shaders/vertex.hlsli" "${dx_dir}/shaders/material.hlsli" "${dx_dir}/shaders/normal.hlsli")
 set(screen_headers ${scene_headers} "${dx_dir}/shaders/fullscreen.hlsli")
+list(APPEND mesh_headers "${dx_dir}/shaders/reflector.hlsli")
+set(reflection_headers ${mesh_headers} "${dx_dir}/shaders/rays.hlsli" "${dx_dir}/shaders/hit.hlsli" "${dx_dir}/shaders/fullscreen.hlsli")
+ifscape_dxil(reflections ReflectionsPS ps ${reflection_headers})
+ifscape_dxil(reflections ReflectionFilterPS ps ${reflection_headers})
 ifscape_dxil(world MeshVS vs ${mesh_headers})
 ifscape_dxil(world MeshPS ps ${mesh_headers})
 ifscape_dxil(world FocusPS ps ${mesh_headers})

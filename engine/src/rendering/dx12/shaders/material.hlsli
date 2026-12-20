@@ -7,7 +7,8 @@ float4 filteredMap(uint id, float2 uv, float2 dx, float2 dy) {
     Texture2D<float4> tex = ResourceDescriptorHeap[NonUniformResourceIndex(id)];
     return tex.SampleGrad(tiled, uv, dx, dy);
 }
-void readGround(DrawData item, float2 uv, out float3 albedo, out float3 orm, out float3 bump) {
+void readGroundGrad(DrawData item, float2 uv, float2 dx, float2 dy,
+                    out float3 albedo, out float3 orm, out float3 bump) {
     Texture2D<float4> control = ResourceDescriptorHeap[NonUniformResourceIndex(item.flags.x)];
     uint w, h;
     control.GetDimensions(w, h);
@@ -15,8 +16,8 @@ void readGround(DrawData item, float2 uv, out float3 albedo, out float3 orm, out
     float3 overlay = control.SampleLevel(linearClamp, at, 0).rgb;
     float4 weight = float4(saturate(1 - dot(overlay, 1.0)), overlay);
     float2 field = item.groundExtent.xy + uv * item.groundExtent.zw;
-    float2 dx = ddx(uv) * item.groundExtent.zw;
-    float2 dy = ddy(uv) * item.groundExtent.zw;
+    dx *= item.groundExtent.zw;
+    dy *= item.groundExtent.zw;
     albedo = orm = bump = 0;
     float total = 0;
     [unroll]
@@ -44,9 +45,21 @@ void readGround(DrawData item, float2 uv, out float3 albedo, out float3 orm, out
     bump *= scale;
     orm *= scale;
 }
-float3 mappedNormal(Vertex i, float3 bump, float scale, bool front) {
-    float3 n = normalize(i.normal);
+void readGround(DrawData item, float2 uv, out float3 albedo, out float3 orm, out float3 bump) {
+    readGroundGrad(item, uv, ddx(uv), ddy(uv), albedo, orm, bump);
+}
+float3 applyNormal(float3 n, float3 t, float handed, float3 bump, float scale) {
+    n = normalize(n);
     if (scale == 0) return n;
+    t -= n * dot(t, n);
+    if (dot(t, t) < 1e-18) return n;
+    t = normalize(t);
+    float3 value = bump * 2.0 - 1.0;
+    value.xy *= scale;
+    if (dot(value, value) < 1e-12) return n;
+    return normalize(t * value.x + cross(n, t) * handed * value.y + n * value.z);
+}
+float3 mappedNormal(Vertex i, float3 bump, float scale, bool front) {
     float3 t = i.tangent.xyz;
     float handed = i.tangent.w;
     if (abs(handed) < .5) {
@@ -56,13 +69,7 @@ float3 mappedNormal(Vertex i, float3 bump, float scale, bool front) {
         // Pixel Y grows downward. Tangent charts keep their glTF handedness.
         handed = sign(det) * (front ? -1.0 : 1.0);
     }
-    t -= n * dot(t, n);
-    if (dot(t, t) < 1e-18) return n;
-    t = normalize(t);
-    float3 value = bump * 2.0 - 1.0;
-    value.xy *= scale;
-    if (dot(value, value) < 1e-12) return n;
-    return normalize(t * value.x + cross(n, t) * handed * value.y + n * value.z);
+    return applyNormal(i.normal, t, handed, bump, scale);
 }
 float threshold(uint2 p) {
     uint rank = 0;
@@ -82,4 +89,29 @@ void coverage(Vertex i, DrawData item) {
         float v = smoothstep(.5, 1.0, distance(i.world, frame.eyeTime.xyz) / item.detail.x);
         if (v < threshold(uint2(i.clip.yx))) discard;
     }
+}
+struct MaterialPoint {
+    float3 base, orm, n;
+    float rough, alpha;
+};
+MaterialPoint surfaceAt(Vertex i, DrawData item, bool front) {
+    MaterialPoint p;
+    float3 bump;
+    p.alpha = i.color.a;
+    if (item.flags.y & Terrain) readGround(item, i.uv, p.base, p.orm, bump);
+    else {
+        float4 texel = surfaceMap(item.maps.x, i.uv);
+        p.base = linearColor(texel.rgb);
+        p.alpha *= texel.a;
+        bump = surfaceMap(item.maps.z, i.uv).rgb;
+        p.orm = float3(surfaceMap(item.flags.x, i.uv).r, surfaceMap(item.maps.y, i.uv).gb);
+    }
+    if (p.alpha < item.properties.x) discard;
+    p.base *= i.color.rgb;
+    p.n = mappedNormal(i, bump, item.maps.z ? item.pbr.z : 0, front);
+    if (!front) p.n = -p.n;
+    float rough = clamp(item.pbr.y * p.orm.g, .075, 1.0);
+    float3 dx = ddx(p.n), dy = ddy(p.n);
+    p.rough = sqrt(min(1.0, rough * rough + min(.12, .18 * (dot(dx, dx) + dot(dy, dy)))));
+    return p;
 }
