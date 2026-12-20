@@ -12,7 +12,7 @@ bool hasPointShadows() {
 #ifdef __EMSCRIPTEN__
     return false;
 #else
-    return device().compute;
+    return true;
 #endif
 }
 } // namespace
@@ -159,8 +159,10 @@ size_t LightGrid::bytes() const {
 #ifndef __EMSCRIPTEN__
     if (native_)
         storage = native_->allocated + native_->payload;
+#else
+    if (banks_)
+        storage = size_t(atlasRows(banks_)) * stride * sizeof(Vec4);
 #endif
-    return storage + layers_.bytes() + size_t(std::max(filtersAllocated_, 0)) * cookieSize * cookieSize * 4 * 4 / 3 +
-           (banks_ ? size_t(atlasRows(banks_)) * stride * sizeof(Vec4) : 0);
+    return storage + layers_.bytes() + size_t(std::max(filtersAllocated_, 0)) * cookieSize * cookieSize * 4 * 4 / 3;
 }
 } // namespace ifscape::render

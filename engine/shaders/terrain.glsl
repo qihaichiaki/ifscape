@@ -1,4 +1,4 @@
-// A 2x2 atlas keeps the number of samplers fixed, including on GL 3.3.
+// A 2x2 atlas keeps the number of samplers fixed, including on WebGL 2.
 // control.rgb holds layers 1..3 at vertex centers. Never repeat or mip
 // this field across opposite ends of a tile.
 uniform vec4 groundScale;

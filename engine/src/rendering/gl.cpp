@@ -14,7 +14,7 @@ constexpr const char* preamble="#version 300 es\nprecision highp float;\nprecisi
 const char* preambleNative() {
     if (device().irradiance)
         return "#version 430 core\n#define IFSCAPE_GPU_GRID 1\n#define IFSCAPE_IRRADIANCE 1\n";
-    return device().compute ? "#version 430 core\n#define IFSCAPE_GPU_GRID 1\n" : "#version 330 core\n";
+    return "#version 430 core\n#define IFSCAPE_GPU_GRID 1\n";
 }
 #endif
 std::string source(Assets& assets,const std::string& file,int depth=0) {
@@ -121,8 +121,6 @@ Program::Program(Assets& assets, const std::string& vertex, const std::string& f
 }
 #ifndef __EMSCRIPTEN__
 Program::Program(Assets& assets, const std::string& compute) {
-    if (!device().compute)
-        throw std::logic_error("compute is unavailable");
     attach(name_.id(), NativeDevice::computeShader, compute, source(assets, compute));
     link("compute", compute);
 }

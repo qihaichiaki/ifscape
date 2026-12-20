@@ -128,7 +128,7 @@ if __name__=="__main__":
     parser.add_argument("--work",type=Path,required=True)
     parser.add_argument("--reports",type=Path,required=True)
     parser.add_argument("--platform",choices=("windows","web","both"),default="both")
-    parser.add_argument("--renderer", choices=("auto", "gl43", "gl33", "d3d12"))
+    parser.add_argument("--renderer", choices=("auto", "gl43", "d3d12"))
     parser.add_argument("--jobs","-j",type=int,default=5)
     args=parser.parse_args()
     run(

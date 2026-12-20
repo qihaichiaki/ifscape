@@ -1,6 +1,7 @@
 #include "device.hpp"
 #include <d3d12sdklayers.h>
 #include <algorithm>
+#include <charconv>
 #include <cstdio>
 #include <stdexcept>
 
@@ -22,8 +23,19 @@ void Heap::init(ID3D12Device* gpu, D3D12_DESCRIPTOR_HEAP_TYPE type, unsigned cou
     base = heap->GetCPUDescriptorHandleForHeapStart();
     stride = gpu->GetDescriptorHandleIncrementSize(type);
 }
-void Device::select() {
+namespace {
+struct NoAutomaticAdapter {};
+} // namespace
+void Device::select(bool automatic) {
+    unsigned forced = UINT_MAX;
 #ifndef IFSCAPE_RELEASE
+    char number[16]{};
+    if (const auto len = GetEnvironmentVariableA("IFSCAPE_D3D12_ADAPTER", number, sizeof(number))) {
+        const auto end = number + std::min<size_t>(len, sizeof(number));
+        const auto [pos, err] = std::from_chars(number, end, forced);
+        if (len >= sizeof(number) || pos != end || err != std::errc{} || forced == UINT_MAX)
+            throw std::invalid_argument("IFSCAPE_D3D12_ADAPTER expects a non-negative DXGI index");
+    }
     char setting[8]{};
     if (GetEnvironmentVariableA("IFSCAPE_D3D12_DEBUG", setting, sizeof(setting)) &&
         (setting[0] == '1' || setting[0] == '2')) {
@@ -39,6 +51,7 @@ void Device::select() {
     }
 #endif
     check(CreateDXGIFactory2(debug_ ? DXGI_CREATE_FACTORY_DEBUG : 0, IID_PPV_ARGS(&factory_)), "DXGI factory");
+    bool matched = false;
     for (unsigned i = 0;; ++i) {
         ComPtr<IDXGIAdapter1> card;
         const auto result =
@@ -48,7 +61,7 @@ void Device::select() {
         check(result, "enumerate adapters");
         DXGI_ADAPTER_DESC1 info{};
         check(card->GetDesc1(&info), "adapter description");
-        if (info.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)
+        if ((forced != UINT_MAX && i != forced) || info.Flags & DXGI_ADAPTER_FLAG_SOFTWARE)
             continue;
         ComPtr<ID3D12Device5> candidate;
         if (FAILED(D3D12CreateDevice(card.Get(), D3D_FEATURE_LEVEL_12_0, IID_PPV_ARGS(&candidate))))
@@ -60,10 +73,18 @@ void Device::select() {
             FAILED(candidate->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS, &support, sizeof(support))) ||
             support.ResourceBindingTier < D3D12_RESOURCE_BINDING_TIER_3)
             continue;
-        gpu = std::move(candidate);
+        matched = true;
         D3D12_FEATURE_DATA_D3D12_OPTIONS5 ray{};
-        rays = SUCCEEDED(gpu->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &ray, sizeof(ray))) &&
+        rays = SUCCEEDED(candidate->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &ray, sizeof(ray))) &&
                ray.RaytracingTier >= D3D12_RAYTRACING_TIER_1_1;
+        D3D12_FEATURE_DATA_ARCHITECTURE1 architecture{};
+        check(candidate->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE1, &architecture, sizeof(architecture)),
+              "query device memory architecture");
+        // Integrated hardware can expose the entire DXR feature set while
+        // lacking the throughput for per-pixel visibility and light transport.
+        if (automatic && (!rays || architecture.UMA))
+            continue;
+        gpu = std::move(candidate);
         D3D12_FEATURE_DATA_D3D12_OPTIONS7 mesh{};
         const bool meshShader =
             SUCCEEDED(gpu->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS7, &mesh, sizeof(mesh))) &&
@@ -71,10 +92,12 @@ void Device::select() {
         adapter = utf8(info.Description);
         capabilities = {{"backend", "Direct3D 12"},
                         {"path", "d3d12"},
-                        {"requested", "d3d12"},
+                        {"requested", automatic ? "auto" : "d3d12"},
                         {"major", 12},
                         {"minor", 0},
                         {"adapter", adapter},
+                        {"adapterIndex", i},
+                        {"unifiedMemory", architecture.UMA != FALSE},
                         {"dedicatedMiB", info.DedicatedVideoMemory >> 20},
                         {"vendor", info.VendorId},
                         {"compute", true},
@@ -86,6 +109,10 @@ void Device::select() {
                         {"debugLayer", debug_}};
         return;
     }
+    if (forced != UINT_MAX && !matched)
+        throw std::runtime_error("IFSCAPE_D3D12_ADAPTER selected a missing or unsupported hardware adapter");
+    if (automatic)
+        throw NoAutomaticAdapter{};
     throw std::runtime_error("D3D12 requires a hardware adapter with feature level 12_0, Shader Model 6.6 and Resource "
                              "Binding Tier 3. Check the graphics driver and Windows version.");
 }
@@ -133,8 +160,8 @@ void Device::signature() {
     check(gpu->CreateRootSignature(0, bytes->GetBufferPointer(), bytes->GetBufferSize(), IID_PPV_ARGS(&root)),
           "root signature");
 }
-Device::Device(HWND hwnd) : hwnd_(hwnd) {
-    select();
+Device::Device(HWND hwnd, bool automatic) : hwnd_(hwnd) {
+    select(automatic);
     D3D12_COMMAND_QUEUE_DESC desc{};
     desc.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
     check(gpu->CreateCommandQueue(&desc, IID_PPV_ARGS(&queue_)), "graphics queue");
@@ -224,7 +251,11 @@ void Device::viewport(Viewport v) {
     cmd->RSSetViewports(1, &vp);
     cmd->RSSetScissorRects(1, &rect);
 }
-std::unique_ptr<Host> open(void* hwnd) {
-    return std::make_unique<Device>(static_cast<HWND>(hwnd));
+std::unique_ptr<Host> open(void* hwnd, bool automatic) {
+    try {
+        return std::make_unique<Device>(static_cast<HWND>(hwnd), automatic);
+    } catch (const NoAutomaticAdapter&) {
+        return {};
+    }
 }
 } // namespace ifscape::render::dx12

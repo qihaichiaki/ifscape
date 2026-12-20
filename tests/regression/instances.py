@@ -225,7 +225,7 @@ def run(work, reports, jobs, side):
     binary = build(project, "windows", work / "windows", clean=False, no_build=False, quiet=True, jobs=jobs)
     summary = {}
 
-    def visit(key, steps, backend="auto", history=0):
+    def visit(key, steps, backend="gl43", history=0):
         folder = reports / f"{backend}-{key}"
         plan = dict(scene=f"scenes/{key}.json", windowsRenderer=backend, steps=steps)
         if history:
@@ -269,34 +269,34 @@ def run(work, reports, jobs, side):
     require(len(grouped["final"]["entities"]) == 5, "placements expanded into simulation entities")
     require(summary["field"]["gpuBytes"] == side * side * 64, summary)
     require(0 < summary["field"]["draws"] <= summary["field"]["clusters"], summary)
-    compare("auto", "", "f48")
-    for backend in ("gl33", "auto"):
-        frames = (0, 4, 14, 22, 23, 25, 36)
-        steps = []
-        last = 0
-        for frame in frames:
-            if frame > last:
-                steps.append(dict(op="advance", frames=frame - last))
-            steps.append(capture(frame))
-            last = frame
-        visit("rawmove", steps, backend, 8)
-        motion = visit("fieldmove", steps, backend, 8)
-        stage = motion["final"]["resources"]["gpu"]["stage"]
-        require(stage["shadowDraws"] > 0 and stage["reducedDetails"] > 0, stage)
-        if stage["temporal"]["supported"]:
-            require(stage["temporal"]["moving"] > 0, stage["temporal"])
-        for frame in frames:
-            compare(backend, "move", f"f{frame}")
-        steps = []
-        for frame in (2, 4, 6):
-            steps.extend([dict(op="advance", frames=2), capture(frame), dict(op="snapshot", name=f"s{frame}")])
-        road = visit("road", steps, backend)
-        before, away, after = (snap["state"]["resources"] for snap in road["snapshots"])
-        require("placements" in before["gpu"]["stage"] and "placements" not in away["gpu"]["stage"], "retained buffer")
-        require("assets/fir.instances" not in away["files"], "retained CPU placements")
-        require(before["gpu"]["stage"]["placements"] == after["gpu"]["stage"]["placements"], "placement reentry")
-        shots = [item["sha256"] for item in road["captures"]]
-        require(shots[0] == shots[-1] != shots[1], "incorrect cell visual lifetime")
+    compare("gl43", "", "f48")
+    backend = "gl43"
+    frames = (0, 4, 14, 22, 23, 25, 36)
+    steps = []
+    last = 0
+    for frame in frames:
+        if frame > last:
+            steps.append(dict(op="advance", frames=frame - last))
+        steps.append(capture(frame))
+        last = frame
+    visit("rawmove", steps, backend, 8)
+    motion = visit("fieldmove", steps, backend, 8)
+    stage = motion["final"]["resources"]["gpu"]["stage"]
+    require(stage["shadowDraws"] > 0 and stage["reducedDetails"] > 0, stage)
+    if stage["temporal"]["supported"]:
+        require(stage["temporal"]["moving"] > 0, stage["temporal"])
+    for frame in frames:
+        compare(backend, "move", f"f{frame}")
+    steps = []
+    for frame in (2, 4, 6):
+        steps.extend([dict(op="advance", frames=2), capture(frame), dict(op="snapshot", name=f"s{frame}")])
+    road = visit("road", steps, backend)
+    before, away, after = (snap["state"]["resources"] for snap in road["snapshots"])
+    require("placements" in before["gpu"]["stage"] and "placements" not in away["gpu"]["stage"], "retained buffer")
+    require("assets/fir.instances" not in away["files"], "retained CPU placements")
+    require(before["gpu"]["stage"]["placements"] == after["gpu"]["stage"]["placements"], "placement reentry")
+    shots = [item["sha256"] for item in road["captures"]]
+    require(shots[0] == shots[-1] != shots[1], "incorrect cell visual lifetime")
     steps = [capture(0)]
     for frame in range(1, 9):
         steps.extend([dict(op="advance", frames=1), capture(frame)])
@@ -306,7 +306,7 @@ def run(work, reports, jobs, side):
         variation = []
         red = []
         for frame in range(9):
-            with Image.open(reports / f"auto-{tag}" / f"f{frame}.png") as im:
+            with Image.open(reports / f"gl43-{tag}" / f"f{frame}.png") as im:
                 section = np.asarray(im.convert("RGB"), dtype="f")[152:280, 320:448]
             require(section[:, :, 1].max() < 110, "crack between LODs")
             variation.append(round(float(section[:, :, 0].std()), 3))
@@ -325,7 +325,7 @@ def run(work, reports, jobs, side):
         visit("fade4", steps, history=23)
         regions = []
         for frame in range(24, 65):
-            with Image.open(reports / "auto-fade4" / f"f{frame}.png") as im:
+            with Image.open(reports / "gl43-fade4" / f"f{frame}.png") as im:
                 regions.append(np.asarray(im.crop((320, 152, 448, 280)), dtype="f")[:, :, 0])
         hold, dolly = np.asarray(regions[:17]), np.asarray(regions[17:])
         stats = dict(

@@ -103,7 +103,7 @@ def main():
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=4)
-    parser.add_argument("--renderer", choices=("auto", "d3d12"), default="auto")
+    parser.add_argument("--renderer", choices=("gl43", "d3d12"), default="d3d12")
     args = parser.parse_args()
     work, reports = args.work.absolute(), args.reports.absolute()
     project = fixture(work / "map")
@@ -143,10 +143,6 @@ def main():
     steps.append(capture("repeat"))
     full = run("full", steps, 1)
     stage = stages(full)
-    if not stage[0]["temporal"]["supported"]:
-        require(not stage[24]["temporal"]["enabled"], "fallback enabled temporal")
-        print("Validated portable fallback.")
-        return
     require(stage[24]["temporal"]["samples"] == 25, stage[24])
     if args.renderer == "d3d12":
         require(stage[24]["indirectPasses"] == 1 and stage[24]["drawCandidates"] == 69, stage[24])
@@ -194,10 +190,6 @@ def main():
     require(sparse["renderHistory"] == dict(previous=24, warmupDraws=25), sparse.get("renderHistory"))
     for f in (24, 26):
         require(np.array_equal(image("full", f), image("sparse", f)), ("wrong sampling clock", f))
-    if args.renderer == "auto":
-        gl33 = run("portable", [advance(24), capture(24)], 8, "gl33")
-        require(not gl33["final"]["resources"]["gpu"]["stage"]["temporal"]["enabled"], "GL33 attempted temporal")
-        require(np.array_equal(image("single", 24), image("portable", 24)), "GL33 fallback changed")
     for f in (27, 28, 39, 40, 46):
         im = image("full", f)
         require(im[6, 10, 1 + f % 2] == 255 and im[6, 10, 2 - f % 2] == 0, ("HUD blended", f))

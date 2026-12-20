@@ -127,8 +127,8 @@ public:
         controls_.setup(config,photos);
         if (path.empty())
             path = config.value("player", Json::object()).value("windowsRenderer", "auto");
-        if (path != "auto" && path != "gl33" && path != "gl43" && path != "d3d12")
-            throw std::invalid_argument("player.windowsRenderer must be auto, gl33, gl43 or d3d12");
+        if (path != "auto" && path != "gl43" && path != "d3d12")
+            throw std::invalid_argument("player.windowsRenderer must be auto, gl43 or d3d12");
         initialized=glfwInit()==GLFW_TRUE;
         if (!initialized) throw std::runtime_error("GLFW initialization failed");
         glfwWindowHint(GLFW_VISIBLE,GLFW_FALSE);
@@ -136,31 +136,27 @@ public:
         if (!scripted)
             fitWorkarea(width, height);
         const auto name = config.at("title").get<std::string>();
-        if (path == "d3d12") {
+        if (path != "gl43") {
             glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
             handle = glfwCreateWindow(width, height, name.c_str(), nullptr, nullptr);
             if (!handle)
                 throw std::runtime_error("cannot create native D3D12 window");
-            direct_ = render::dx12::open(glfwGetWin32Window(handle));
-            return;
+            direct_ = render::dx12::open(glfwGetWin32Window(handle), path == "auto");
+            if (direct_)
+                return;
+            glfwDestroyWindow(handle);
+            handle = nullptr;
+            glfwWindowHint(GLFW_CLIENT_API, GLFW_OPENGL_API);
         }
         glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
         glfwWindowHint(GLFW_SAMPLES, 4);
-        auto create = [&](int major) {
-            glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, major);
-            glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
-            return glfwCreateWindow(width, height, name.c_str(), nullptr, nullptr);
-        };
-        if (path != "gl33")
-            handle = create(4);
-        const bool modern = handle != nullptr;
-        if (!handle && path != "gl43")
-            handle = create(3);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 4);
+        glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
+        handle = glfwCreateWindow(width, height, name.c_str(), nullptr, nullptr);
         if (!handle)
-            throw std::runtime_error(path == "gl43" ? "cannot create OpenGL 4.3 window"
-                                                    : "cannot create OpenGL 3.3 window");
+            throw std::runtime_error("cannot create OpenGL 4.3 window");
         glfwMakeContextCurrent(handle);
-        render::loadNativeDevice(glfwGetProcAddress, path, modern);
+        render::loadNativeDevice(glfwGetProcAddress, path);
         glfwSwapInterval(scripted?0:1);
     }
     GraphicsFactory graphics() {

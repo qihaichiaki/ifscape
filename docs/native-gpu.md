@@ -1,6 +1,6 @@
 # Windows 高性能绘制实验
 
-Direct3D 12 当前供单独选用。用同一份工程、同一条输入回放检查画面和耗时。设备需支持 D3D12 特性级别 12_0、资源绑定层级 3 和 Shader Model 6.6。构建时会[用 Windows SDK 的 DXC 编译着色器](build.md)，玩家端无需安装开发工具。
+Windows 的 `auto` 会优先在具备 DXR 1.1 的独立显卡上使用 Direct3D 12。用同一份工程、同一条输入回放检查画面和耗时。设备需支持 D3D12 特性级别 12_0、资源绑定层级 3 和 Shader Model 6.6。构建时会[用 Windows SDK 的 DXC 编译着色器](build.md)，玩家端无需安装开发工具。
 
 ```powershell
 $p = "templates/locomotion"
@@ -10,7 +10,11 @@ python ifscape.py benchmark $p --renderer d3d12 --profile --warmup 36 --frames 1
 python ifscape.py run $p --renderer d3d12
 ```
 
-固定交付路径可在 `game.json` 的 `player` 中设置 `"windowsRenderer": "d3d12"`。显式选择后设备不足会报错。`auto` 仍走 OpenGL。Web 独立选择 WebGL 2。
+固定交付路径可在 `game.json` 的 `player` 中设置 `"windowsRenderer": "d3d12"`。显式选择后设备不足会报错。也可显式选择 `gl43`。Web 独立选择 WebGL 2。
+
+自动模式按 [DXGI 高性能顺序](https://learn.microsoft.com/en-us/windows/win32/api/dxgi1_6/nf-dxgi1_6-idxgifactory6-enumadapterbygpupreference)检查硬件适配器，优先选择满足上述要求且支持内联光追、使用独立显存架构的显卡。若没有合适的设备，使用 OpenGL 4.3。在某些核显上，光追功能齐全但每帧成本很高。显存架构是保守的初选条件，交付前还需在目标设备上实测。设备选定后的绘制错误会直接报告。
+
+测试版和开发版可在单次进程环境中设 `IFSCAPE_D3D12_ADAPTER=1` 限制 D3D12 枚举到第二块适配器，加 `--renderer d3d12` 测试该卡。正式版忽略此变量。索引取决于驱动和系统，勿写入工程。变量不影响 OpenGL 驱动选择显卡。实绘报告中的 `device` 记录请求与实选路径，D3D12 另有 `adapterIndex`、`unifiedMemory`、`rayQuery` 和 `dedicatedMiB`。
 
 ## 看懂运行数据
 

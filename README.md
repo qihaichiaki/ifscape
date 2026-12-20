@@ -36,7 +36,7 @@
 
 ### 从源码启动
 
-在 Windows x64 上准备 Python 3.14（含 pip）、Visual Studio 的「使用 C++ 的桌面开发」工作负载、含 x64 DXC 的 Windows SDK、CMake 3.22+ 和 Ninja。Studio 的界面使用本机浏览器。Windows 游戏默认使用原生 OpenGL，也可[试用 Direct3D 12](docs/native-gpu.md)。Web 目标另需 WebGL 2 和 Web SDK。
+在 Windows x64 上准备 Python 3.14（含 pip）、Visual Studio 的「使用 C++ 的桌面开发」工作负载、含 x64 DXC 的 Windows SDK、CMake 3.22+ 和 Ninja。Studio 的界面使用本机浏览器。Windows 游戏优先在具备 DXR 1.1 的独显上使用 [Direct3D 12](docs/native-gpu.md)，其余设备使用 OpenGL 4.3。Web 目标另需 WebGL 2 和 Web SDK。
 
 在仓库根目录打开 PowerShell。首次安装依赖后，从[模板](templates/)新建一个独立工程。
 

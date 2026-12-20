@@ -13,7 +13,7 @@ void ShadowCache::enable(bool requested) {
 #ifdef __EMSCRIPTEN__
     enabled_ = false;
 #else
-    enabled_ = requested && device().compute;
+    enabled_ = requested;
 #endif
     if (!enabled_)
         for (auto& layer : layers_) {

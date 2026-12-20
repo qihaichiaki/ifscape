@@ -22,7 +22,7 @@ python ifscape.py benchmark ../MyGame --platform web --render --warmup 60 --fram
 
 ## 解读
 
-对固定输入分别指定 `--renderer gl43` 和 `--renderer gl33`，用不同报告路径收集同一相机位置下的[分区照明](lighting.md)耗时。驱动显示的 OpenGL 版本可能高于程序请求版本，具体执行路径见实绘报告 `final.resources.gpu.device.path`。超过灯光预算时请同时对照截图，两次采样的实际照明复杂度可能不同。
+对固定输入分别指定 `--renderer gl43` 和 `--renderer d3d12`，用不同报告路径收集同一相机位置下的[分区照明](lighting.md)耗时。驱动显示的 OpenGL 版本可能高于程序请求版本，具体执行路径见实绘报告 `final.resources.gpu.device.path`。超过灯光预算时请同时对照截图，两次采样的实际照明复杂度可能不同。
 
 每帧使用一次同步，沿用 `benchmark --render` 的测量方式。整帧包含逻辑、游戏提交、渲染器、同步等待及回读费用，省略交换链呈现、窗口与帧率限制。测得的吞吐率不能直接视为玩家的屏幕刷新率。
 

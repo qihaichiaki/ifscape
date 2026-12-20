@@ -114,7 +114,7 @@ def main():
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=4)
-    parser.add_argument("--renderer", choices=("auto", "d3d12"), default="auto")
+    parser.add_argument("--renderer", choices=("gl43", "d3d12"), default="d3d12")
     args = parser.parse_args()
     work, reports = args.work.absolute(), args.reports.absolute()
     project = fixture(work / "map")
@@ -143,14 +143,7 @@ def main():
             return np.asarray(im.convert("RGB"), dtype=np.int16)
 
     ray = args.renderer == "d3d12"
-    if not ray:
-        fallback = run("fallback", "gl33", [1, 2])
-        require(not fallback[1]["horizonOcclusion"]["enabled"], fallback[1])
-        require(np.array_equal(image(1, "fallback"), image(2, "fallback")), "portable path changed")
     stage = run("native", args.renderer, [*range(9), 23, 24])
-    if not stage[1]["temporal"]["supported"]:
-        print("Validated portable fallback.")
-        return
     for f, record in stage.items():
         h = record["horizonOcclusion"]
         enabled = f in (1, 4, 6, 7, 8, 23)

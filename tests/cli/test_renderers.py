@@ -57,8 +57,8 @@ class RendererTests(unittest.TestCase):
             self.assertEqual(route["windowsRenderer"], "d3d12")
             self.assertTrue(route["steps"][-1]["render"])
             self.assertTrue(needs_render({"steps": [], "windowsRenderer": "d3d12"}))
-            override = compose(self.project, app._parse(["inspect", "--renderer", "gl33"]), file)
-            self.assertEqual(override["windowsRenderer"], "gl33")
+            override = compose(self.project, app._parse(["inspect", "--renderer", "gl43"]), file)
+            self.assertEqual(override["windowsRenderer"], "gl43")
             self.assertEqual(read_object(file)["windowsRenderer"], "d3d12")
             for args in (["inspect", "--headless"], ["inspect", "-p", "web"]):
                 with self.assertRaises(Problem):
