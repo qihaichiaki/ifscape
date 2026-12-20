@@ -3,7 +3,7 @@ import {bounds,roots} from './staging.js';
 import {Hierarchy} from './hierarchy.js';
 import {Catalog} from './catalog.js';
 import {references} from './material-values.js';
-const kinds={glb:'cube',gltf:'cube',ibl:'probe',look:'look',png:'image',jpg:'image',jpeg:'image',wav:'audio',ogg:'audio',cpp:'code',hpp:'code',h:'code',lua:'code',json:'file'};
+const kinds={glb:'cube',gltf:'cube',instances:'layers',ibl:'probe',look:'look',png:'image',jpg:'image',jpeg:'image',wav:'audio',ogg:'audio',cpp:'code',hpp:'code',h:'code',lua:'code',json:'file'};
 export const propNames={position:'位置',rotation:'旋转',scale:'缩放',visible:'可见',speed:'速度',strideCm:'步长 (cm)',ringCm:'鸣钟距离 (cm)'};
 export class Panels{
   assetFilter='';assetType='all';logRows=[];hiddenGroups=new Set();
@@ -129,7 +129,7 @@ export class Panels{
       '试调材质'+(slot?' · '+slot:''),'stage-link')+this.motionLink(e)+'</div>'+body;
   }
   motionLink(e){
-    if(!e?.mesh?.model||e.mesh.model.startsWith('@'))return '';
+    if(!e?.mesh?.model||e.mesh.model.startsWith('@')||e.mesh.instances)return '';
     return btn('motion','timeline','查看动作、骨架与挂点轨迹','动作与挂点','stage-link');
   }
   inspector(){
@@ -198,6 +198,8 @@ export class Panels{
       if(s.dimension==='3d')html+=this.arrangement(s,group);
       if(s.dimension==='3d'&&!member?.path)html+=btn('extractPrefab','prefab','从当前草稿导出所选层级','导出新预制件','stage-link');
       const res=e.sprite?.texture||e.mesh?.model;
+      if(e.mesh?.instances)html+=group('静态实例组','layers',
+        btn('asset:'+e.mesh.instances,'layers','查看实例数量和簇信息',e.mesh.instances.split('/').at(-1),'stage-link'));
       if(res)html+=group(objectKind,e.mesh?'cube':'image',`<div class="kv"><span>资源</span><span title="${esc(res)}">${esc(res.split('/').at(-1))}</span>${e.sprite?`<span>图层</span><span>${e.sprite.layer??0}</span><span>尺寸</span><span>${e.sprite.size?.join(' × ')??'自动'}</span>`:''}${e.parent?`<span>父级</span><span>${esc(e.parent)}</span>`:''}</div>`);
     }else if(id){
       const hint=cell?this.app.scenes.cellInfo(cell)+btn('partition:'+cell.id,'globe','在分区图中定位','定位分区 · '+cell.id,'stage-link'):
@@ -280,7 +282,7 @@ export class Panels{
   }
   assets(){
     const s=this.app.state,root=this.roots.get('assets'),cards=this.catalog.cards;
-    const groups={all:['全部资源','folder'],catalog:['布景','plus'],prefab:['预制体','prefab'],cube:['模型','cube'],
+    const groups={all:['全部资源','folder'],catalog:['布景','plus'],prefab:['预制体','prefab'],cube:['模型','cube'],layers:['实例组','layers'],
       probe:['光照图','probe'],look:['查色表','look'],image:['图像','image'],audio:['音频','audio'],code:['代码','code'],file:['数据','file']};
     const type=this.assetType,terms=this.assetFilter.toLowerCase().trim().split(/\s+/).filter(Boolean);
     const sprites=s.assets.filter(f=>!cards.has(f.path)&&!this.catalog.prefabFiles.has(f.path));
@@ -301,8 +303,9 @@ export class Panels{
       `<button class="asset" data-action="asset:${esc(f.path)}" title="${esc(f.path)} · ${(f.bytes/1024).toFixed(1)} KB"><span class="thumb ${kinds[f.type]}">${kinds[f.type]==='image'?`<img loading="lazy" alt="" src="${esc(fileUrl(f.path,f.mediaTag))}">`:icon(kinds[f.type],32)}</span><span class="clip">${esc(f.path.split('/').at(-1))}</span></button>`).join('')||'<div class="empty">没有匹配资源</div>';
     this.catalog.mount();
   }
-  preview(path){
+  async preview(path){
     const file=this.catalog.files.get(path),entry=this.catalog.cards.get(path);
+    if(!file&&!entry){this.app.toast('此资源当前未载入，请检查资源更新。',true);return;}
     const kind=kinds[file?.type];
     const uses=Object.values(this.app.scenes.foreign?this.app.player.last?.entities||{}:this.app.state.document.values.entities).filter(e=>
       entry?.kind==='prefab'?e.prefab===entry.label:references(e).includes(path));
@@ -318,7 +321,20 @@ export class Panels{
     const src=esc(fileUrl(path,file.mediaTag));
     const lead=kind==='image'?`<img class="large-preview" src="${src}" alt="">`:
       kind==='audio'?`<audio controls src="${src}"></audio>`:icon(kind,42);
-    this.app.modal('资源信息',lead+`<p class="wrap">${esc(path)}</p><span class="muted">${(file.bytes/1024).toFixed(1)} KB</span>`+html);
+    const instances=file.type==='instances';
+    if(instances)html='<div id="placementInfo" aria-live="polite">正在核对实例文件…</div>'+html;
+    this.app.modal(instances?'静态实例组':'资源信息',lead+`<p class="wrap">${esc(path)}</p><span class="muted">${(file.bytes/1024).toFixed(1)} KB</span>`+html);
+    if(!instances)return;
+    const panel=$('#placementInfo');
+    const reply=await this.app.op('catalog.preview',{source:path},undefined,e=>panel.textContent=e.message);
+    if(!panel.isConnected||!reply)return;
+    const data=reply.item.instances;
+    panel.innerHTML=`<h3>${data.count} 个实例　·　${data.clusters} 个簇</h3>
+      <div class="kv"><span>每簇上限</span><code>${data.clusterSize}</code>
+      <span>实例显存</span><code>${num(data.gpuBytes/1024)} KiB</code>
+      <span>原点最小值</span><code>${data.minPosition.map(num).join('　')}</code>
+      <span>原点最大值</span><code>${data.maxPosition.map(num).join('　')}</code></div>
+      <p class="hint">位置采用组内坐标，范围只包含各实例的原点。模型和材质由场景对象提供。</p>`;
   }
   history(){
     const d=this.app.state.document;

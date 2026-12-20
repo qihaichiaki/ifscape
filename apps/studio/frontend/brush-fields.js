@@ -13,7 +13,7 @@ export function surfaces(scene,doc,ids){
   for(const [id,e] of Object.entries(doc)){
     const model=e.mesh?.model;
     const proxy=e.body3d?.shape==='mesh';
-    const visible=model==='@cube'||/\.(glb|gltf)$/i.test(model||'');
+    const visible=!e.mesh?.instances&&(model==='@cube'||/\.(glb|gltf)$/i.test(model||''));
     if(!visible&&!proxy)continue;
     let root=id;
     while(root&&!selected.has(root))root=doc[root]?.parent;

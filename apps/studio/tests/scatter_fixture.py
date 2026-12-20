@@ -5,11 +5,13 @@ import shutil
 import struct
 
 from apps.studio.tests.environment import ROOT
+from toolchain.assets.instances import compile_instances
 from toolchain.projects.project import Project, write_json
 
 MAIN = "scenes/main.json"
 TREE = "assets/kits/larch.prefab.json"
 HILL = "assets/valley.gltf"
+GROUP = "assets/林地.instances"
 
 
 def model(path, colors, faces):
@@ -112,6 +114,7 @@ def fixture(work):
         "return {start=function(c) c.state={} end, update=function(c) end}", encoding="utf-8"
     )
     model(path / HILL, ["ad8361", "d8ba72", "c59b56", "8c8c71", "7c716d"], valley())
+    (path / GROUP).write_bytes(compile_instances([{"position": [i, i * 0.5, -i]} for i in range(73)]))
     model(path / "assets/cliffs.gltf", ["865f47", "6e4839", "493a41"], cliffs())
     model(path / "assets/larch.gltf", ["196050", "228473", "5db872"], crown())
     write_json(

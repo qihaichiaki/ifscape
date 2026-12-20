@@ -69,7 +69,8 @@ function observation(player,scene,doc,camera,plan,picking){
       let id='brush_proxy';
       while(Object.hasOwn(live,id)||additions.some(e=>e.id===id))id+='_';
       hidden.add(target);
-      additions.push({id,position:bodyFrame(e).origin,rotation,scale,mesh:{model,color:'#91dcca'}});
+      additions.push({id,position:bodyFrame(e).origin,rotation,scale,
+        mesh:{model,color:'#91dcca',nodes:plan.pattern.surface.nodes}});
     }else{
       for(let id=target;id;id=doc[id].parent){
         const {position,rotation,scale}=doc[id];
@@ -107,7 +108,11 @@ export function scatter(app,s,errorText){
       <p id="brushResult" aria-live="polite"></p><div id="brushDetail" class="hint"></div>
       <details class="brush-recipe"><summary>查看配方 · 可用于 plan 和 compose</summary>
         <textarea id="brushRecipe" readonly aria-label="散布配方 JSON"></textarea>
-        <button id="brushCopy">复制配方</button></details>
+        <button id="brushCopy">复制配方</button>
+        <button id="brushDraft">生成实例清单</button>
+        <p class="hint" id="brushDraftHint">单个静态模型可生成烘焙清单。含子级或碰撞的对象请保留为可编辑布景。</p>
+        <div id="brushOutput" hidden><textarea id="brushInstances" readonly aria-label="静态实例清单 JSON"></textarea>
+          <button id="brushDraftCopy">复制实例清单</button></div></details>
     </div>
     ${form(items,size,ids)}
     </div><p class="hint array-help">按场景草稿中目标表面的最高处投影。间距按水平距离计算。添加后可整批撤销。</p>`,footer());
@@ -115,6 +120,8 @@ export function scatter(app,s,errorText){
   const apply=$('[data-action="applyBrush"]',modal),fields=controls(items,update);
   const pick=$('#brushPick'),undo=$('#brushUndo'),clear=$('#brushClear'),tip=$('#brushTip');
   const recipe=$('#brushRecipe'),copy=$('#brushCopy'),marks=$('#brushMarks'),views=$$('[data-brush-view]');
+  const draft=$('#brushDraft'),hint=$('#brushDraftHint'),output=$('#brushOutput'),data=$('#brushInstances');
+  const explanation=hint.textContent;
   const {width,height}=player.canvas;
   canvas.width=width;canvas.height=height;canvas.style.setProperty('--array-ratio',String(width/height));
   const strokes=[],guide=new Guides(scene,canvas);
@@ -147,6 +154,7 @@ export function scatter(app,s,errorText){
     message.className=strokes.length&&p.shortfall?'warning':'';
     message.textContent=title;detail.textContent=text;
     apply.disabled=!!blocked||picking;
+    draft.disabled=apply.disabled||p.nodes!==p.copies;
   }
   async function paint(reset=false){
     if(!valid())return stale();
@@ -181,6 +189,7 @@ export function scatter(app,s,errorText){
   function invalidate(){
     serial++;clearTimeout(timer);plan=null;apply.disabled=true;
     copy.disabled=true;copy.textContent='复制配方';recipe.value='';
+    draft.disabled=true;hint.textContent=explanation;output.hidden=true;data.value='';
   }
   function update(reset=false){
     invalidate();toolbar();
@@ -278,9 +287,30 @@ export function scatter(app,s,errorText){
     camera={...next,target:add(next.target,offset),eye:add(next.eye,offset)};
     paint();
   };
-  copy.onclick=async()=>{
-    try{await navigator.clipboard.writeText(recipe.value);copy.textContent='已复制';}
-    catch{recipe.focus();recipe.select();copy.textContent='请按 Ctrl + C';}
+  function clipboard(button,text){
+    button.onclick=async()=>{
+      try{await navigator.clipboard.writeText(text.value);button.textContent='已复制';}
+      catch{text.focus();text.select();button.textContent='请按 Ctrl + C';}
+    };
+  }
+  clipboard(copy,recipe);clipboard($('#brushDraftCopy'),data);
+  draft.onclick=async()=>{
+    const turn=serial;
+    if(!valid())return stale();
+    draft.disabled=true;hint.textContent='正在校验模型并试烘焙…';
+    const reply=await app.op('plan',{...args,instances:{}},s.revision,e=>{
+      if(turn===serial)hint.textContent=errorText(e);
+    });
+    if(turn!==serial)return;
+    draft.disabled=false;
+    if(!reply)return;
+    if(!valid()||reply.revision!==s.revision)return stale();
+    const {count,source,bytes,mesh}=reply.instanceDraft;
+    data.value=JSON.stringify(source);
+    $('#brushDraftCopy').textContent='复制实例清单';
+    output.hidden=false;
+    hint.textContent=`${count} 个实例 · ${mesh.model} · 烘焙后 ${bytes} 字节。将清单保存为 JSON，交给 asset instances。当前尚未写入文件或草稿。`;
+    data.focus();data.select();
   };
   apply.onclick=async()=>{
     if(!valid())return stale();

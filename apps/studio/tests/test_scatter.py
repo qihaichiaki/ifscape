@@ -1,5 +1,6 @@
 """Surface sampling, deterministic placement and transactional authoring."""
 
+from hashlib import sha256
 from math import dist, hypot
 import unittest
 
@@ -7,8 +8,9 @@ from apps.studio.session import Session
 from apps.studio.surface import Surface
 from apps.studio.tests.collision_fixture import ramp
 from apps.studio.tests.environment import studio_home
-from apps.studio.tests.scatter_fixture import fixture, MAIN, TREE
+from apps.studio.tests.scatter_fixture import fixture, GROUP, HILL, MAIN, TREE
 from apps.studio.transforms import pose
+from toolchain.assets.instances import compile_instances
 from toolchain.projects.project import Problem, read_object, write_json
 
 BRUSH = {
@@ -221,6 +223,71 @@ class Brush(unittest.TestCase):
         with self.assertRaises(Problem) as caught:
             self.brush("compose", revision=revision)
         self.assertEqual(caught.exception.code, "stale_revision")
+
+    def test_catalog_checks_the_mounted_instance_stream(self):
+        self.assertEqual([item["path"] for item in self.s.files if item["type"] == "instances"], [GROUP])
+        card = self.op("catalog.preview", source=GROUP)["item"]
+        self.assertEqual(card["kind"], "instances")
+        self.assertEqual(card["instances"]["count"], 73)
+        self.assertEqual(card["instances"]["clusters"], 2)
+        self.assertEqual(card["instances"]["minPosition"], [0, 0, -72])
+        (self.game.path / GROUP).write_bytes(compile_instances([{}]))
+        with self.assertRaises(Problem) as caught:
+            self.op("catalog.preview", source=GROUP)
+        self.assertEqual(caught.exception.code, "source_conflict")
+
+    def test_draft_compiles_only_static_mesh_rows_without_writing_files(self):
+        self.op("compose", add=[{"source": "assets/larch.gltf", "id": "crown", "rotation": [0, 30, 0]}])
+        before = self.s.doc.content
+        pattern = {"ids": ["crown"], "scatter": BRUSH}
+        plan = self.op("plan", copy=pattern, instances={"clusterSize": 8})
+        draft = plan["instanceDraft"]
+        self.assertEqual(draft["count"], 80)
+        self.assertEqual(draft["mesh"], {"model": "assets/larch.gltf"})
+        for row, placement in zip(plan["additions"], draft["source"]["instances"]):
+            self.assertEqual(placement, {k: row[k] for k in ("position", "rotation", "scale")})
+        packed = compile_instances(draft["source"]["instances"], 8)
+        self.assertEqual(len(packed), draft["bytes"])
+        self.assertEqual(sha256(packed).hexdigest(), draft["sha256"])
+        self.assertEqual(draft, self.op("plan", copy=pattern, instances={"clusterSize": 8}, ui=True)["instanceDraft"])
+        with self.assertRaises(Problem) as caught:
+            self.op("plan", copy={**pattern, "ids": ["larch"]}, instances={})
+        self.assertEqual(caught.exception.code, "unsupported_instance_group")
+        with self.assertRaises(Problem):
+            self.op("plan", copy=pattern, instances={"clusterSize": 1})
+        with self.assertRaises(Problem):
+            self.op("compose", copy=pattern, instances={})
+        self.assertEqual(self.s.doc.content, before)
+        self.assertEqual(list(self.game.path.rglob("*.instances")), [self.game.path / GROUP])
+
+    def test_placement_refuses_a_translucent_model(self):
+        path = self.game.path / "assets/larch.gltf"
+        source = read_object(path)
+        source["materials"][0]["alphaMode"] = "BLEND"
+        write_json(path, source)
+        self.s = Session(self.game)
+        self.op("compose", add=[{"source": "assets/larch.gltf", "id": "crown"}])
+        with self.assertRaises(Problem) as caught:
+            self.op("plan", copy={"ids": ["crown"], "scatter": BRUSH}, instances={})
+        self.assertEqual(caught.exception.code, "bad_instances")
+
+    def test_model_and_proxy_respect_distinct_node_rules(self):
+        model = self.game.path / HILL
+        asset = read_object(model)
+        asset["nodes"].append({"mesh": 0, "name": "bridge", "translation": [0, 5, 0]})
+        asset["scenes"][0]["nodes"].append(1)
+        write_json(model, asset)
+        source = read_object(self.main)
+        hill = source["entities"][1]
+        hill["mesh"]["nodes"] = {"bridge": False}
+        hill["body3d"]["nodes"] = {"*": False, "bridge": True}
+        write_json(self.main, source)
+        self.s = Session(self.game)
+        sites = self.brush(count=8, minHeight=-100)["sites"]
+        proxy = self.brush(count=8, minHeight=-100, surface="collider")["sites"]
+        self.assertEqual(len(sites), 8)
+        for (x, y, z), point in zip(sites, proxy):
+            self.assertLess(dist(point, [x, y + 5, z]), 1e-7)
 
     def test_rejections_are_atomic(self):
         for bad in (
