@@ -50,7 +50,11 @@ python ifscape.py run $p --renderer d3d12
 
 ## 运动和重放
 
-使用 `environment.temporalAA` 可在连续绘制时重建 HDR 图像。每个可跟踪的物件保留上一帧变换、骨骼、形态、地形过渡和风。在 GPU 剔除后，实例用文件内的编号定位。切镜、跳帧和分辨率变化自动清空历史。半透明物件与界面在重建后合成。当前为单次光栅采样，`samples` 不控制 D3D12 的多重采样。
+使用 `environment.temporalAA` 可在连续绘制时重建 HDR 图像。每个可跟踪的物件保留上一帧变换、骨骼、形态、地形过渡和风。在 GPU 剔除后，实例用文件内的编号定位。切镜、跳帧、覆盖采样数和分辨率变化会清空历史。
+
+`environment.samples` 支持 1、2、4，单帧和时序模式均有效。细栏杆、缆绳、镂空边缘和逐渐显形的模型可试 4 倍。按照[多重采样光栅规则](https://learn.microsoft.com/en-us/windows/win32/direct3d11/d3d10-graphics-programming-guide-rasterizer-stage-rules)，有覆盖的三角形可在内部取材质样本。每个像素平均 HDR 辐亮度，用最近覆盖面的运动和深度重投影。海面参与重建，半透明网格复用多样本深度，在历史之外合成。环境遮蔽、反射引导、焦距测试、粒子和界面保持单次采样。几层相交的玻璃仍受模型排序限制。
+
+查看 `stage.samples` 和 `stage.sampleBytes`。每个额外多采样目标按每像素 12 字节乘采样数估计，启用时序时为 20 字节乘采样数。以 1600×900 为例，4 倍覆盖加时序比单采样时序多约 110 MiB。在帧分析中分辨 `sampleDepth`、`opaque`、`coverage`、`temporal` 和 `transparent`。设备不支持请求的覆盖率会报错。
 
 单次捕获使用居中的采样位置。可在 `study` 加 `--history 16` 观察连续画面，查看 `stage.temporal` 的 `samples`、`invalid`、`skins` 和 `reset`。同一时刻反复截图不会继续累积。可参考 [Playdead 的运动重投影经验](https://www.gdcvault.com/play/1022970/Temporal-Reprojection-Anti-Aliasing-in)和 [Epic 的历史样本判定](https://dev.epicgames.com/documentation/en-us/unreal-engine/temporal-super-resolution-in-unreal-engine)。若境的测试分别比较静态细节、移动闪烁、遮挡移除和重复截图。
 

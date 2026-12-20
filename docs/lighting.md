@@ -61,9 +61,9 @@ Windows 4.3 路径先画深度和视空间法线。每个像素沿四条切片�
 
 运动向量跟随相机、独立实例、骨骼蒙皮和风摆。新出现的物体或形态权重变化时会放弃对应历史。玻璃、水面、粒子、后处理和 HUD 在重建后绘制，不积累它们自己的历史。低分辨率下的快速平移、动画贴图和细小高光仍可能出现闪烁或残影。高亮文字和硬边像素风建议对照回退方案。
 
-`samples: 1` 为低开销时间重建。指定 2 或 4 后，原生连续画面可以同时使用多重采样。渲染器在不透明物体的轮廓内保留各覆盖样本的运动和深度，选最近的有效表面进行重投影，减小抖动范围并限制运动区域内孤立的高光。玻璃与水面在单采样目标中合成。需要更清楚的金属边缘时，先比较 `temporalSharpness: 0` 和默认值。时间重建生效时停用 FXAA。
+`samples: 1` 为低开销时间重建。指定 2 或 4 后，原生连续画面可以同时使用多重采样。渲染器在不透明物体的轮廓内保留各覆盖样本的运动和深度，选最近的有效表面进行重投影，减小抖动范围并限制运动区域内孤立的高光。OpenGL 在单采样目标中合成玻璃和水面。[D3D12](native-gpu.md#运动和重放) 对玻璃模型和水面也做多重采样。需要更清楚的金属边缘时，先比较 `temporalSharpness: 0` 和默认值。时间重建生效时停用 FXAA。
 
-混合采样会增加显存带宽和占用。以 1600×900、4 倍覆盖为例，渲染目标较单采样时间重建增加约 99 MiB，较仅 4 倍多重采样增加约 66 MiB。设备可能协商到其他采样数。用 `stage.samples` 或 `stage.temporal.coverage` 确认每像素的实际覆盖样本数，`stage.temporal.samples` 则记录已经积累的历史帧。场景、显卡或显示分辨率变化后，重新对照[帧时和渲染目标估算](frame-profile.md)。重投影与历史裁剪的背景见 [A Survey of Temporal Antialiasing Techniques](https://www.leiy.cc/publications/TAA/TemporalAA.pdf)。
+混合采样会增加显存带宽和占用。以 1600×900、4 倍覆盖为例，较单采样时间重建增加约 99 MiB（OpenGL）或 110 MiB（D3D12）。OpenGL 设备可能协商到其他采样数。用 `stage.samples` 或 `stage.temporal.coverage` 确认每像素的实际覆盖样本数，`stage.temporal.samples` 则记录已经积累的历史帧。场景、显卡或显示分辨率变化后，重新对照[帧时和渲染目标估算](frame-profile.md)。重投影与历史裁剪的背景见 [A Survey of Temporal Antialiasing Techniques](https://www.leiy.cc/publications/TAA/TemporalAA.pdf)。
 
 `resources.gpu.stage.temporal` 另报告重置原因、屏幕抖动（像素）以及跟踪与失效图元数。两份历史每像素共 16 字节，运动数据每个覆盖样本 8 字节。混合采样下运动数据计入多重采样附件，合计开销看 `stage.targetBytes`。用[画面研读](study.md)核对画面，用[帧分析](frame-profile.md)同时比较 `opaque`、`resolve` 和 `temporal`。
 

@@ -30,7 +30,7 @@ Resource Device::buffer(size_t n, State initial, D3D12_RESOURCE_FLAGS flags, D3D
     return allocateBuffer(gpu.Get(), n, initial, flags, type);
 }
 Resource Device::texture(DXGI_FORMAT format, int w, int h, State state, D3D12_RESOURCE_FLAGS flags, int levels,
-                         const D3D12_CLEAR_VALUE* clear, int depth, int layers) const {
+                         const D3D12_CLEAR_VALUE* clear, int depth, int layers, unsigned samples) const {
     D3D12_HEAP_PROPERTIES heap{};
     heap.Type = D3D12_HEAP_TYPE_DEFAULT;
     D3D12_RESOURCE_DESC desc{};
@@ -40,7 +40,7 @@ Resource Device::texture(DXGI_FORMAT format, int w, int h, State state, D3D12_RE
     desc.DepthOrArraySize = UINT16(depth > 1 ? depth : layers);
     desc.MipLevels = UINT16(levels);
     desc.Format = format;
-    desc.SampleDesc.Count = 1;
+    desc.SampleDesc.Count = samples;
     desc.Flags = flags;
     Resource result;
     check(gpu->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state, clear, IID_PPV_ARGS(&result)),
