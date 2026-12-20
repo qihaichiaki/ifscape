@@ -2,7 +2,7 @@
 // redraws local guides on the last verified camera and never edits a scene.
 import {$,$$,clamp} from './ui.js';
 import {add,bodyFrame,boxCorners,dot,lens,midpoint,mul,navigateCamera,round,sub,unit} from './geometry.js';
-import {bounds} from './staging.js';
+import {bounds,layoutFog} from './staging.js';
 import {mapPoint} from './player.js';
 import {Guides} from './guides.js';
 import {surfaces,form,controls,footer} from './brush-fields.js';
@@ -121,6 +121,7 @@ export function scatter(app,s,errorText,saved){
         <button data-brush-view="top" aria-pressed="true">俯视绘制</button>
         <button data-brush-view="angle" aria-pressed="false">斜视预览</button>
         <button data-brush-view="current" aria-pressed="false">当前镜头</button>
+        <button id="brushFog" aria-pressed="false">场景雾</button>
         <button id="brushPick" aria-pressed="false">点选表面</button>
       </div>
       <div class="catalog-stage array-mat"><canvas id="brushView" tabindex="0" aria-label="表面散布画布"></canvas>
@@ -152,6 +153,7 @@ export function scatter(app,s,errorText,saved){
   let view='top',picking=false,marked=true,stroke=null,drag=null;
   let args,plan,camera,frame,serial=0,timer,rendering=false,pending=false,ready=false;
   let emptyFrame=false;
+  const fog=layoutFog($('#brushFog'),canvas,()=>{frame=null;paint();});
   const valid=()=>modal.open&&canvas.isConnected&&s.copy===app.state.copy&&s.revision===app.state.revision&&
     !player.playing&&player.content===s.content;
   const bake=baking(app,s,saved,valid,errorText);
@@ -204,7 +206,7 @@ export function scatter(app,s,errorText,saved){
     next.width=width;next.height=height;
     try{
       const query=observation(player,scene,doc,camera,plan,picking,excluded,args.copy.scatter.targets||fields.group());
-      await player.draw(query,next,undefined,{preview:true});
+      await player.draw({...query,...fog(view,camera)},next,undefined,{preview:true});
       if(!valid())return stale();
       if(turn!==serial||pending)return;
       frame=next;ready=true;emptyFrame=!plan.visuals.length&&!picking;canvas.dataset.ready='true';
