@@ -38,7 +38,7 @@ void loadLayout(NodeLayout& layout, const cgltf_data& data) {
         if (node.name && *node.name) {
             auto [it, added] = layout.nodeNames.try_emplace(node.name, i);
             if (!added)
-                layout.ambiguous.insert(it->second);
+                layout.ambiguous[it->second].push_back(i);
         }
         if (!data.scenes_count && !node.parent)
             layout.sceneOrder.push_back(i);
@@ -76,8 +76,23 @@ std::optional<size_t> NodeLayout::findNode(std::string_view key, const std::stri
         if (found == nodeNames.end())
             return {};
         index = found->second;
-        if (ambiguous.contains(index))
-            throw std::invalid_argument(model + ": ambiguous glTF node " + std::string(key) + ". Use #index");
+        if (const auto others = ambiguous.find(index); others != ambiguous.end()) {
+            auto error = model + ": ambiguous glTF node " + std::string(key) + ". Use #index";
+            size_t count = 0;
+            const auto candidate = [&](size_t i) {
+                if (i < parents.size() && parents[i] != -2)
+                    error += std::string(count++ ? ", #" : " (#") + std::to_string(i);
+            };
+            candidate(index);
+            for (const auto i : others->second) {
+                if (count == 8) {
+                    error += ", ...";
+                    break;
+                }
+                candidate(i);
+            }
+            throw std::invalid_argument(error + (count ? ")" : ""));
+        }
     }
     if (index >= parents.size() || parents[index] == -2)
         throw std::invalid_argument(model + ": node outside the default glTF scene " + std::string(key));

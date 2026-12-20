@@ -100,7 +100,7 @@ void modelNodesTests() {
     rejects([&] { layout.select({{"#0", true}, {"sword", false}}, mask, "test"); }, "conflicting aliases");
     rejects([&] { layout.resolve("inactive", "test"); }, "inactive glTF node");
     rejects([&] { layout.resolve("#200", "test"); }, "out-of-range glTF index");
-    layout.ambiguous.insert(0);
+    layout.ambiguous[0] = {1};
     rejects([&] { layout.resolve("sword", "test"); }, "ambiguous glTF name");
     check(layout.resolve("#0", "test") == 0, "index disambiguates a repeated name");
     rejects([&] { NodeRules3D{{"slot", true}, {"slot", false}}; }, "duplicate C++ rules");

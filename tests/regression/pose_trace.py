@@ -119,9 +119,11 @@ def run(work, reports, jobs):
 
     # Two identically named wrists must remain independently addressable.
     wrists = []
+    selectors = {}
 
     def rename(doc):
         for i, node in enumerate(doc["nodes"]):
+            selectors[node.get("name")] = f"#{i}"
             if node.get("name") in ("hand_l", "hand_r"):
                 wrists.append(f"#{i}")
                 node["name"] = "wrist"
@@ -131,8 +133,30 @@ def run(work, reports, jobs):
     write_json(script, {"steps": [{"op": "advance", "frames": 1}]})
     bad = cli("inspect", project, "--jobs", jobs, "--script", script, "--pose", "actor", "--joint", "wrist", expected=1)
     require("ambiguous glTF node wrist" in str(bad["errors"]), bad)
+    require(all(key in str(bad["errors"]) for key in wrists), bad)
+
+    # The OpenGL renderer consumes the same selectors as the pose sampler.
+    prefab = project / "assets/actor.prefab.json"
+    actor = read_object(prefab)
+    for capsule in actor["mesh"]["occluders"]:
+        for end in ("nodeA", "nodeB"):
+            capsule[end] = selectors[capsule[end]]
+    write_json(prefab, actor)
+    write_json(
+        script,
+        {
+            "windowsRenderer": "gl43",
+            "steps": [
+                {"op": "advance", "frames": 1},
+                {"op": "capture", "name": "indexed"},
+                {"op": "snapshot", "name": "actor"},
+            ],
+        },
+    )
     a, b = wrists
-    case, full = inspect(project, script, "wrists", "--pose", "actor", "--joint", a, "--joint", b)
+    case, full = inspect(project, script, "wrists", "--render", "--pose", "actor", "--joint", a, "--joint", b)
+    gpu = full["snapshots"][0]["state"]["resources"]["gpu"]
+    require(gpu["device"]["path"] == "gl43" and gpu["stage"]["indirectShadows"] >= 2, gpu)
     joints = full["trace"]["rows"][0]["pose"]["joints"]
     require(math.dist(joints[a]["local"], joints[b]["local"]) > 0.2, case)
     print("Measured 9 footfalls, reset and transitions, 2 live samples and a rotating deck", slide)

@@ -148,7 +148,10 @@ class Replay{
     const out={...this.target,...pose,space:'replay-world',hz,scene:room.scene,generation:room.generation,
       frame:tick-room.start,ticks:this.current,tick,range:{start,end},sockets:this.sockets,peaks:trace.peaks,
       clips:source.clips,nodeCount:source.nodes.length,changes:[]};
-    if(nodes||skeleton)out.nodes=source.nodes;
+    if(nodes||skeleton){
+      out.nodes=source.nodes;
+      if(source.nodeLabels)out.nodeLabels=source.nodeLabels;
+    }
     for(const [i,row] of rows.entries()){
       const prev=rows[i-1],p=row.pose;
       if(!prev||row.frozen!==prev.frozen||p.animation!==prev.pose.animation||p.blendAnimation!==prev.pose.blendAnimation||

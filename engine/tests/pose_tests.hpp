@@ -22,7 +22,7 @@ void constraintTests() {
     const auto near=[](Vec3 a,Vec3 b) { return glm::length(a-b)<.000025f; };
     const auto position=[](const Pose& p,size_t i) { return Vec3(p.matrices[i][3]); };
     auto p=rig.evaluate(m);
-    rig.ambiguous.insert(1);
+    rig.ambiguous[1] = {4};
     rejects([&] { rig.evaluate(m); }, "IK must not silently select the first repeated node");
     reach.node = "#1";
     check(rig.evaluate(m).matrices == p.matrices, "an explicit node index selects a repeated name");

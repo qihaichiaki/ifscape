@@ -775,7 +775,9 @@ ifscape studio capture --session ID --view collision --out door-layer.png --json
 }
 ```
 
-`result.ticks` 是现场时刻，`result.tick` 是从所选起点额外推进的模拟步。`points` 按挂点顺序返回三维坐标。`space` 为 `frozen-world` 或 `model`。提供 `range` 会输出 `peaks.speed` 和 `peaks.reach`，每个挂点各一组 `tick` 与 `value`，相同峰值取第一次。加 `"samples":true` 才返回全段位置，含首尾。最多 2 个挂点、601 个时刻、合计 150 万个节点姿势。`"nodes":true` 返回数组 `[父索引, 名称, 是否蒙皮关节]`，`"skeleton":true` 还返回当前姿势下各节点的位置。此查询不播放、不修改草稿或修订号。
+`result.ticks` 是现场时刻，`result.tick` 是从所选起点额外推进的模拟步。`points` 按挂点顺序返回三维坐标。`space` 为 `frozen-world` 或 `model`。提供 `range` 会输出 `peaks.speed` 和 `peaks.reach`，每个挂点各一组 `tick` 与 `value`，相同峰值取第一次。加 `"samples":true` 才返回全段位置，含首尾。最多 2 个挂点、601 个时刻、合计 150 万个节点姿势。`"nodes":true` 返回数组 `[父索引, 节点选择器, 是否蒙皮关节]`，`"skeleton":true` 还返回当前姿势下各节点的位置。此查询不播放、不修改草稿或修订号。
+
+节点选择器可直接填入 `sockets[].node` 或 `nodeFrames`。唯一名称沿用原名，重名、无名或使用保留写法的节点返回 `"#序号"`。重名节点的原名可从 `nodeLabels["#序号"]` 查到。在「骨架与挂点」中按原名搜索即可看到各个编号。父索引 `-1` 表示根节点，`-2` 表示默认场景之外的节点。后者保留空选择器和原始数组位置，不能作为挂点。
 
 `settings` 只覆盖所列的 `mesh` 字段，其他参数沿用现场或模型默认值。支持 `animation`、`time`、`speed`、`loop`、`blendAnimation`、`blendTime`、`blendSpeed`、`blendLoop`、`blendWeight`、`fadeSeconds`。要清除现场混合，同时将 `blendAnimation` 设为空字符串、`blendWeight` 与 `fadeSeconds` 设为 0。确认后可用 `edit` 一次提交 `/entities/hero/mesh/animation` 等字段。动作资源的处理见[动作与镜头](motion3d.md)。
 

@@ -43,7 +43,7 @@ void layerTests() {
     const auto close=[](Vec3 a,Vec3 b){return glm::length(a-b)<.00002f;};
     check(close(at(0),{2,2,0}) && close(at(2),{1,0,0}) && close(at(4),{3,2,0}),
           "layer inherits parent rotation, preserves unkeyed translation, legs and excluded branch");
-    rig.ambiguous.insert(1);
+    rig.ambiguous[1] = {2};
     rejects([&] { rig.evaluate(mesh); }, "a duplicate layer root needs an explicit node index");
     layer.root = "#1";
     layer.exclude = {"#4"};
