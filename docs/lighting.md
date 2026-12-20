@@ -159,7 +159,9 @@ Windows 默认 `auto`，按[显卡能力和内存架构](native-gpu.md)选择。
 
 ## 角色与地面之间的柔和阴影
 
-在 `mesh` 上添加 `occluders`。每个胶囊的两个端点独立跟随指定的 glTF 节点，`a` 和 `b` 是各自局部坐标下的偏移。省略节点名时使用实体坐标。以下例子要求模型里有 `foot.R`、`toe.R` 两个挂点。
+OpenGL 与 WebGL 可在 `mesh` 上添加 `occluders`。每个胶囊的两个端点独立跟随指定的 glTF 节点，可用唯一名称或 `"#序号"`，`a` 和 `b` 是各自局部坐标下的偏移。省略节点名时使用实体坐标。以下例子要求模型里有 `foot.R`、`toe.R` 两个挂点。
+
+`validate` 会按主模型检查挂点。编号来自 glTF 的 `nodes` 数组，可以用 `asset model 文件.glb --nodes --json` 查看。D3D12 开启光追环境遮蔽时使用实际几何，蒙皮角色按当前姿势参与，`occluders` 不额外叠加。
 
 ```json
 {

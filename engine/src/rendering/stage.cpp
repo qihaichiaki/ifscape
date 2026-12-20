@@ -95,15 +95,14 @@ void Stage::prepare(const World& world) {
         const auto& mesh=*e.mesh;
         if (!mesh.instances.empty())
             placements(mesh.instances);
-        if (!mesh.occluders.empty()) {
-            const auto& nodes=asset(mesh.model).nodeNames;
-            for (const auto& v:mesh.occluders) for (const auto* key:{&v.nodeA,&v.nodeB})
-                if (!key->empty() && !nodes.contains(*key))
-                    throw std::runtime_error(id+": unknown indirect shadow node "+*key+" in "+mesh.model);
-        }
         for (const auto* file:{&mesh.model,&mesh.lodModel}) if (!file->empty()) {
             const auto& model=asset(*file);
             model.select(mesh.nodes, visibleNodes_, *file);
+            if (file == &mesh.model)
+                for (const auto& v : mesh.occluders)
+                    for (const auto* key : {&v.nodeA, &v.nodeB})
+                        if (!key->empty())
+                            model.resolve(*key, *file);
             if (!mesh.instances.empty())
                 for (const auto& part : model.geometry)
                     if ((visibleNodes_.empty() || visibleNodes_[part.node]) &&
@@ -156,23 +155,22 @@ void Stage::enqueue(const Mesh& mesh, const Mat4& matrix, Vec3 eye, bool far, fl
     if (animated && !(far && model.clips().empty()))
         pose = &poses_.get(model, mesh, far);
     if (lit && !far && mesh.castShadow && !mesh.occluders.empty()) {
-        const auto point=[&](Vec3 offset,const std::string& node) {
-            Vec4 p(offset,1);
+        const auto point = [&](Vec3 offset, const std::string& node) -> std::optional<Vec3> {
+            Vec4 p(offset, 1);
             if (!node.empty()) {
-                const auto it=model.nodeNames.find(node);
-                if (it==model.nodeNames.end()) throw std::runtime_error(file+": unknown indirect shadow node "+node);
-                p=pose->matrices[it->second]*p;
+                const auto i = model.resolve(node, file);
+                if (!visibleNodes_.empty() && !visibleNodes_[i])
+                    return {};
+                p = pose->matrices[i] * p;
             }
-            return Vec3(matrix*p);
+            return Vec3(matrix * p);
         };
         const float scale=std::max({glm::length(Vec3(matrix[0])),glm::length(Vec3(matrix[1])),glm::length(Vec3(matrix[2]))});
-        const auto attached = [&](const std::string& node) {
-            return visibleNodes_.empty() || node.empty() || visibleNodes_[model.resolve(node, file)];
-        };
-        for (const auto& v:mesh.occluders)
-            if (attached(v.nodeA) && attached(v.nodeB))
-                lights_.occlude(point(v.a, v.nodeA), point(v.b, v.nodeB), scale * v.radius,
-                                v.strength * transition * mesh.color.a);
+        for (const auto& v : mesh.occluders) {
+            const auto a = point(v.a, v.nodeA), b = point(v.b, v.nodeB);
+            if (a && b)
+                lights_.occlude(*a, *b, scale * v.radius, v.strength * transition * mesh.color.a);
+        }
     }
     const Texture* overrideTexture=mesh.texture.empty()?nullptr:&textures_.get(mesh.texture,true);
     for (const auto& p:model.geometry) {

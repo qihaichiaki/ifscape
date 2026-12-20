@@ -492,8 +492,13 @@ class Check:
                 self.fields(loc, capsule, vectors={"a": 3, "b": 3}, numbers="radius strength")
                 self.ranges(loc, capsule, positive="radius", unit="strength")
                 for key in ("nodeA", "nodeB"):
-                    if key in capsule and not isinstance(capsule[key], str):
-                        self.issue(loc + "/" + key, "expected a glTF node name")
+                    node = capsule.get(key, "")
+                    if not isinstance(node, str) or node == "*" or "\0" in node:
+                        self.issue(loc + "/" + key, "expected a glTF node name or #index")
+                    elif node:
+                        # Indirect shadow capsules follow only the primary
+                        # pose and are disabled when a separate LOD takes over.
+                        self.nodes(loc + "/" + key, {node: True}, mesh.get("model"))
         for slot, settings in self.obj(where, mesh, "materials").items():
             sub = where + "/materials/" + pointer(slot)
             if not slot:

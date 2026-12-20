@@ -73,7 +73,17 @@ def fixture(work):
     mesh.mat = "glow"
     mesh.ellipsoid((0, 0.52, 0), (0.26, 0.13, 0.26), "6effc2")
     info = {"brass": {"roughness": 0.32, "metallic": 0.62}, "glow": {"emissive": [0.12, 1.9, 1.2]}}
-    (game.path / MODEL).write_bytes(BinaryScene(mesh, materials=info, rig=rig).bytes())
+    model = BinaryScene(mesh, materials=info, rig=rig)
+    model.doc["nodes"][lamp]["children"] = [4, 5, 6]
+    model.doc["nodes"].extend(
+        [
+            {"name": "扣环", "translation": [-0.18, 0, 0]},
+            {"name": "扣环", "translation": [0.18, 0, 0]},
+            {},
+            {"name": "OtherScene"},
+        ]
+    )
+    (game.path / MODEL).write_bytes(model.bytes())
     scene = game.path / game.game["scene"]
     doc = read_object(scene)
     doc["camera3d"] = {"eye": [1, 2.72, 6.9], "target": [0, 1.2, 0], "fov": 37}
@@ -128,9 +138,15 @@ def exercise(page, run, game, reports):
     first = cli(nodes=True, skeleton=True, range={"start": 0, "end": 6}, samples=True)
     require(first["space"] == "frozen-world" and first["samples"][0] == first["points"], first)
     require(first["nodes"][1] == [0, PIVOT, True] and first["skeleton"][1] == first["points"][0], first)
+    require(first["nodeLabels"] == {"#4": "扣环", "#5": "扣环"}, first)
+    require(first["nodes"][4:] == [[2, "#4", False], [2, "#5", False], [2, "#6", False], [-2, "", False]], first)
+    rings = cli(sockets=[{"node": "#4"}, {"node": "#5"}])
+    require(rings["points"] == first["skeleton"][4:6] and math.dist(*rings["points"]) > 0.25, rings)
     require([c["name"] for c in first["clips"]] == ["rest", SWING], first)
     for bad, code in (
         ({"id": ACTOR, "sockets": [{"node": "x"}]}, "invalid_motion"),
+        ({"id": ACTOR, "sockets": [{"node": "扣环"}]}, "invalid_motion"),
+        ({"id": ACTOR, "sockets": [{"node": "OtherScene"}]}, "invalid_motion"),
         ({"ticks": 1}, "wrong_tick"),
         ({"scene": "scenes/wrong.json"}, "wrong_scene"),
         ({"model": "../bad.glb"}, "missing_model"),
@@ -223,6 +239,13 @@ def exercise(page, run, game, reports):
     wait()
     page.locator("#motionNext").click()
     page.locator('[data-light-tab="bones"]').click()
+    page.locator("#boneFilter").fill("扣环")
+    require(page.locator("[data-bone]").count() == 2, "Repeated sockets must be searchable by their original name")
+    page.locator('[data-bone="5"]').click()
+    wait()
+    require(page.locator('.motion-sockets [data-slot="1"]').get_attribute("title") == "#5", "Wrong repeated socket")
+    page.locator("#boneFilter").fill("OtherScene")
+    require(not page.locator("[data-bone]").count(), "Listed a node outside the default scene")
     page.locator("#boneFilter").fill("root")
     page.locator('[data-bone="0"]').click()
     wait()
@@ -403,6 +426,7 @@ def recorded_motion(page, run, game, reports):
         require(err["code"] == code, err)
     result = ask(replay=window, samples=True, skeleton=True, generation=3, ticks=51)
     require(result["space"] == "replay-world" and result["frame"] == 44, result["range"])
+    require(result["nodeLabels"] == {"#4": "扣环", "#5": "扣环"}, result.get("nodeLabels"))
     require(result["skeleton"][1] == result["points"][0], "Joint and attachment differ")
     require([v["tick"] for v in result["changes"]] == [7, 11, 15, 21, 22], result["changes"])
     require(result["changes"][1]["layers"] == ["rest"], "Missing animation layer")

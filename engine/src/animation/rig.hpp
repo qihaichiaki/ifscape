@@ -118,7 +118,9 @@ struct MotionCorrection;
 // animation channels, textures, skin matrices or renderable geometry.
 struct NodeLayout {
     std::map<std::string, size_t, std::less<>> nodeNames;
-    std::set<size_t> ambiguous;
+    // Only repeated names allocate a list. Keep the original indices so
+    // that tools can display every candidate without guessing by order.
+    std::map<size_t, std::vector<size_t>> ambiguous;
     std::vector<int> parents; // -1 for a root, -2 for nodes outside the default scene
     std::vector<size_t> sceneOrder;
     // A simplified rig may omit a named joint. Ambiguous names, invalid
