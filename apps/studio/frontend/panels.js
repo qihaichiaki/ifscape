@@ -197,7 +197,7 @@ export class Panels{
     const scene=doc.files[s.editorScene];
     const title=e?(e.properties?.name||(doc.instances?.[id]?.path?id.split('/').at(-1):id)):id||scene.name;
     const cell=!e&&s.content===this.app.player.content&&runtime?.entities[id]?.cell;
-    const objectKind=e?(e.light?'灯光':e.probe?'探针':e.mesh?'网格':e.sprite?'精灵':e.body3d?'碰撞体':'空对象'):cell?'分区对象':id?'动态对象':'场景';
+    const objectKind=e?(e.light?'灯光':e.probe?'探针':e.mesh?'网格':e.decal?'投影贴花':e.particles3d?'粒子组':e.sprite?'精灵':e.body3d?'碰撞体':'空对象'):cell?'分区对象':id?'动态对象':'场景';
     const group=(title,ic,body)=>`<details class="property" open><summary>${icon('down',13)}${icon(ic,15)} ${title}</summary><div class="section">${body}</div></details>`;
     if(s.scene!==s.editorScene){
       panel.innerHTML=`<div class="object-head"><span class="object-icon">${icon('game',20)}</span>
@@ -230,6 +230,10 @@ export class Panels{
           : `<div class="source-link" title="${esc(tip)}">${content}</div>`;
       }
       html+=this.componentLinks(e);
+      if(e.decal)html+=group('投影贴花','image',
+        `<code class="wrap">${esc(e.decal.texture||'纯色')}</code><div class="kv"><span>接收层</span><span>${esc(String(e.decal.mask??1))}</span>
+         <span>优先级</span><span>${esc(String(e.decal.priority??0))}</span></div><p class="hint">缩放 X、Y 控制宽高，Z 控制投影厚度。</p>`);
+      if(e.particles3d)html+=group('粒子组','image',Object.keys(e.particles3d).map(name=>`<code class="wrap">${esc(name)}</code>`).join(' '));
       if(e.parentNode)html+=group('骨骼挂点','link',
         `<div class="kv"><span>父级</span><span>${esc(e.parent)}</span><span>节点</span><code>${esc(e.parentNode)}</code></div>`+
         (member?.path?'':btn('detach','link','摘下道具，保留草稿中的开局世界姿态','摘下并保留姿态','stage-link')));

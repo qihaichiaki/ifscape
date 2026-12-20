@@ -2,7 +2,7 @@
 // Every hit is sampled without the ghosts, including earlier brush stamps.
 import {$,uid,num,clamp} from './ui.js';
 import {mapPoint} from './player.js';
-import {add,sub,mul,pose,rotation,angles,mm,round,boxCorners,lens} from './geometry.js';
+import {add,sub,mul,pose,rotation,angles,mm,round,boxCorners,lens,unit,cross,len} from './geometry.js';
 import {bounds,intersect} from './staging.js';
 import {fitRatio,framing} from './placement-frame.js';
 
@@ -105,14 +105,15 @@ export class Placement{
     if(snap){
       for(const i of [0,2])target[i]=Math.round(target[i]*4)/4;
     }
-    return {target,site,camera,cell:hit?.cell,hit:hit?.surface?.kind==='mesh'?hit.id:null};
+    return {target,site,camera,cell:hit?.cell,hit:hit?.surface?.kind==='mesh'?hit.id:null,surface:hit?.surface};
   }
   async sample(event){
     const active=this.active,{scene}=this;
     active.omitted=false;
-    const at=await this.anchor(mapPoint(scene.canvas,event),{ignore:!active.spawn&&event.altKey,snap:this.app.state.view.snap||event.ctrlKey});
+    const decal=active.entry.kind==='decal';
+    const at=await this.anchor(mapPoint(scene.canvas,event),{ignore:!decal&&!active.spawn&&event.altKey,snap:!decal&&(this.app.state.view.snap||event.ctrlKey)});
     if(active.spawn&&!at?.hit)return;
-    if(at&&active===this.active)return this.at(at.target,at.site,active,at.cell);
+    if(at&&active===this.active)return this.at(at.target,at.site,active,at.cell,at.surface);
   }
   captureDrop(event){
     const {scene,app}=this,{state:s,player}=app;
@@ -146,10 +147,23 @@ export class Placement{
       if(this.active===a){this.stop();this.app.error(error);}
     }finally{a.locked=false;}
   }
-  at(target,site,a=this.active,cell){
+  at(target,site,a=this.active,cell,surface){
     const {scene}=this;
     const {entry,ratio,heading}=a;
     const item=visual(entry,heading,ratio),id=a.prefix+'-'+a.repeated.length;
+    if(entry.kind==='decal'){
+      if(!surface?.faceNormal||!surface.decalMask)return;
+      const z=unit(surface.faceNormal);
+      let x=cross(up,z);
+      if(len(x)<.02)x=cross([0,0,-Math.sign(z[1])],z);
+      x=unit(x);
+      const turn=angles(mm([x,cross(z,x),z],rotation([0,0,heading])));
+      const position=round(target),scale=item.scale,mask=surface.decalMask&-surface.decalMask;
+      const ghost={id,...item,rotation:turn,position,decal:{...item.decal,mask}};
+      const change={source:entry.source,position,scale,rotation:turn,decalMask:mask};
+      if(!a.repeated.length&&a.id)change.id=a.id;
+      return {ghost,change,target,box:{size:scale},site,cell,surface,omittedNodes:0};
+    }
     const box=groupBounds(scene,visualGroup(entry,{id,...item}));
     const foot=[box.center[0],box.lo[1],box.center[2]];
     // A calibrated character's root already lies on its support plane.
@@ -164,6 +178,7 @@ export class Placement{
     return {ghost,change,target,box,site,cell,omittedNodes};
   }
   origin(){
+    if(this.active.entry.kind==='decal')return;
     this.active.repeated.push(this.at(origin,'原点'));
     this.commit();
   }
@@ -179,6 +194,7 @@ export class Placement{
       n?'已放 '+n+' 项 · 单击再放并提交 · Enter 仅提交现有项':'单击放置 · Shift 单击连续放置')+
       (model?'　·　F '+(previousRatio?'恢复大小':'适配画面'):'')+
       '　·　滚轮旋转 · Shift 滚轮缩放 · Alt 忽略模型 · Esc 取消';
+    if(entry.kind==='decal')this.hint.textContent='单击贴到表面 · Shift 单击连续放置 · 滚轮旋转 · Shift 滚轮缩放 · Esc 取消';
     if(this.active.omitted)this.hint.textContent='镜头未显示全部分区，请拉近镜头'+(this.active.spawn?'。':'或按住 Alt 明确放到地面。');
     if(cell&&!this.active.spawn)this.hint.textContent=cell.id+' · 新对象存于宿主，分区来源不变　·　'+(dragging?'松开放置':'单击放置')+' · Esc 取消';
     $('#statusInfo').textContent=[entry.label,entry.opening?.animation,site?'落在 '+site:'请指向模型或地面',heading+'°',num(ratio)+'×',
@@ -235,7 +251,7 @@ export class Placement{
   }
   updateSize(){
     const {target,site,cell}=this.current;
-    this.current=this.at(target,site,this.active,cell);
+    this.current=this.at(target,site,this.active,cell,this.current.surface);
     this.status();this.scene.render();
   }
   resize(){
@@ -274,6 +290,7 @@ export class Placement{
     if(this.active!==a)return;
     a.locked=false;
     if(!painted){
+      if(a.entry.kind==='decal'){this.app.toast('请选择 D3D12 场景中允许贴花的可见网格表面。');return;}
       if(a.dragging)this.stop();
       else if(this.active)this.app.toast(a.spawn?'请指向场景内可站立的模型表面。':'此处没有可放置的表面。请指向可见模型或地面。');
       return;

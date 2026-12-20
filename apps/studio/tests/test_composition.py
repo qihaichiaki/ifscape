@@ -169,6 +169,27 @@ class Composition(unittest.TestCase):
         self.assertNotIn("parentNodeFrame", entry["members"][0])
         self.assertEqual(s.native.observe.call_count, 8)
 
+    def test_projected_image_uses_mounted_source_and_keeps_surface_mask(self):
+        from PIL import Image
+
+        texture = "assets/印.png"
+        Image.new("RGBA", (32, 16), (230, 100, 100, 192)).save(self.root / texture)
+        self.session = Session(self.project)
+        for wrong in ("decal:assets/not-mounted.png", "decal:assets/../cover.png"):
+            with self.assertRaises(Problem):
+                self.op("compose", add=[{"source": wrong}])
+        with self.assertRaises(Problem):
+            self.op("compose", add=[{"source": "@cube", "decalMask": 2}])
+        (key,) = self.op("compose", add=[{"source": "decal:" + texture, "decalMask": 8}])["created"]
+        entity = self.op("document")["values"]["entities"][key]
+        self.assertEqual(entity["decal"], {"texture": texture, "mask": 8})
+        self.assertEqual(entity["scale"], [1, 0.5, 0.12])
+        self.op("undo")
+        self.assertFalse(self.op("state")["dirty"])
+        self.op("redo")
+        self.save()
+        self.assertEqual(read_object(self.scene)["entities"][0]["decal"], entity["decal"])
+
     def test_lamp_placement_is_one_validated_reversible_action(self):
         values = {"intensity": 19, "cone": 13.5, "color": "#fface4", "range": 4.5, "shadows": True}
         add = [{"source": "@spot", "position": [4, 2, 3], "rotation": [-18, 25, 0], "light": values}]

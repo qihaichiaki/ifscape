@@ -126,6 +126,7 @@ def check(player, reports):
     surface = gate["surface"]
     require(gate["id"] == "gates" and gate["bounds"] == [187, 150, 226, 100], gate)
     require((surface["material"], surface["node"], surface["nodeIndex"]) == ("clay", "panel", 0), surface)
+    require(surface["decalMask"] == 1 and np.allclose(surface["faceNormal"], [0, 0, 1], atol=2e-5), surface)
     require(
         surface["usedModel"] == "assets/gate.glb" and np.allclose(surface["world"], [-0.875, -0.005, 2], atol=2e-6),
         surface,
@@ -175,7 +176,7 @@ def check(player, reports):
     require(player.request({"op": "step", "frames": 1})["ok"], "failed to advance after picking")
     gpu = player.session("hold")["final"]["resources"]["gpu"]
     require(0 < gpu["previewReadbackBytes"] <= 64 * 1024**2, gpu)
-    require(gpu["picking"]["readbackBytes"] == 28, gpu["picking"])
+    require(gpu["picking"]["readbackBytes"] == 32, gpu["picking"])
     write_json(
         reports / "selection.json",
         dict(device=device, hits=queries, picking=gpu["picking"], readback=gpu["previewReadbackBytes"]),

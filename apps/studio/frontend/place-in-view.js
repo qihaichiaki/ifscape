@@ -35,23 +35,28 @@ async function sample(scene,args,context){
     if(!item)throw issue||Error('无法读取布景来源。');
     check();
     const entry={...item.item,opening:motion};
-    if(!entry.visual.mesh&&!entry.members?.some(part=>part.mesh))fail('请选择模型或带网格的预制件。');
+    if(entry.kind!=='decal'&&!entry.visual.mesh&&!entry.members?.some(part=>part.mesh))fail('请选择模型、贴花或带网格的预制件。');
     entries.set(key,entry);
   }
   const entry=entries.get(key);
+  const decal=entry.kind==='decal';
+  if(decal&&(snap||ignore||fit!==undefined||lift!==undefined||motion!==undefined))
+    fail('贴花需要实际表面，可用 ratio 缩放、heading 旋转。');
   const at=await placement.anchor(point,{view,snap,ignore});
   check();
   if(!at)invalid('无稳定落点。若镜头省略了分区，请拉近镜头，也可用 ignore:true 明确放在地面。','no_surface');
   const options={entry,id,heading,lift:lift??liftOf(entry),ratio,prefix:uid(),repeated:[]};
-  const evaluate=()=>placement.at(at.target,at.site,options);
+  const evaluate=()=>placement.at(at.target,at.site,options,at.cell,at.surface);
   let row=evaluate();
+  if(!row)invalid('请在 D3D12 场景中选择允许贴花的可见网格。','no_surface');
   if(fit!==undefined){
     try{options.ratio=fitRatio(row,ratio,at.camera,canvas,fit);}catch(error){fail(error.message);}
     row=evaluate();
   }
   const report={point,hit:at.hit,target:at.target,ratio:options.ratio,size:row.box.size,
     ...at.cell&&{cell:at.cell,destination:s.editorScene},
-    projection:framing(row,at.camera,canvas),...row.omittedNodes&&{omittedNodes:row.omittedNodes}};
+    ...decal?{faceNormal:at.surface.faceNormal}:{projection:framing(row,at.camera,canvas)},
+    ...row.omittedNodes&&{omittedNodes:row.omittedNodes}};
   return {entry,row,report};
 }
 

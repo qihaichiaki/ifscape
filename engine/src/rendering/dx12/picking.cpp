@@ -8,6 +8,7 @@
 #include "PickPointCS.dxil.hpp"
 #include "PickBoundsCS.dxil.hpp"
 #include <bit>
+#include <cmath>
 #include <unordered_map>
 
 namespace ifscape::render::dx12 {
@@ -15,7 +16,18 @@ namespace {
 constexpr int tileSide = 2048;
 constexpr auto idFormat = DXGI_FORMAT_R32G32_UINT;
 constexpr auto readState = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
-constexpr unsigned headerWords = 7;
+constexpr unsigned headerWords = 8;
+
+Json faceNormal(uint code) {
+    const float x = (int(code & 65535) - 32768) / 32767.f, y = (int(code >> 16) - 32768) / 32767.f;
+    Vec3 n{x, y, 1 - std::abs(x) - std::abs(y)};
+    if (n.z < 0) {
+        n.x = std::copysign(1 - std::abs(y), x);
+        n.y = std::copysign(1 - std::abs(x), y);
+    }
+    n = glm::normalize(n);
+    return {n.x, n.y, n.z};
+}
 
 struct Palette {
     std::vector<const std::string*> names{nullptr};
@@ -98,6 +110,9 @@ Pick decode(const Context& c, Viewport v, int px, int py, const Scene* scene, co
                 const auto& info = scene->surfaces.at(key - 1);
                 hit.surface["usedModel"] = info.file;
                 hit.surface["material"] = info.material;
+                hit.surface["decalMask"] = scene->draws.at(key - 1).flags.y >> 16;
+                if (result[7])
+                    hit.surface["faceNormal"] = faceNormal(result[7]);
                 if (!info.node.empty()) {
                     hit.surface["node"] = info.node;
                     hit.surface["nodeIndex"] = info.nodeIndex;
@@ -118,18 +133,27 @@ Picking::Picking(Device& d)
       point_(compute(d, shader(dxil_PickPointCS))), bounds_(compute(d, shader(dxil_PickBoundsCS))) {
 }
 
-Picking::Tile::Tile(Device& d, int w, int h) : width(w), height(h), view(d) {
+Picking::Tile::Tile(Device& d, int w, int h) : width(w), height(h), view(d), z(d) {
     constexpr D3D12_CLEAR_VALUE empty{idFormat, {}};
     pixels = d.texture(idFormat, w, h, readState, D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET, 1, &empty);
     D3D12_CLEAR_VALUE clear{};
     clear.Format = depthFormat;
-    depth = d.texture(depthFormat, w, h, D3D12_RESOURCE_STATE_DEPTH_WRITE, D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, 1,
-                      &clear);
+    depth = d.texture(DXGI_FORMAT_R32_TYPELESS, w, h, D3D12_RESOURCE_STATE_DEPTH_WRITE,
+                      D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, 1, &clear);
     rtv.init(d.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1);
     dsv.init(d.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1);
     d.gpu->CreateRenderTargetView(pixels.Get(), nullptr, rtv.cpu(0));
     d.gpu->CreateShaderResourceView(pixels.Get(), nullptr, view.cpu());
-    d.gpu->CreateDepthStencilView(depth.Get(), nullptr, dsv.cpu(0));
+    D3D12_DEPTH_STENCIL_VIEW_DESC out{};
+    out.Format = depthFormat;
+    out.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+    d.gpu->CreateDepthStencilView(depth.Get(), &out, dsv.cpu(0));
+    D3D12_SHADER_RESOURCE_VIEW_DESC in{};
+    in.Format = DXGI_FORMAT_R32_FLOAT;
+    in.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    in.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    in.Texture2D.MipLevels = 1;
+    d.gpu->CreateShaderResourceView(depth.Get(), &in, z.cpu());
 }
 
 void Picking::beginResults(size_t bytes) {
@@ -220,12 +244,14 @@ Pick Picking::run(CommandBatch& batch, const Context& c, Viewport v, Vec2 point,
             geometry.overlay(d_, c, list, sprite_.Get(), target);
         cmd->OMSetRenderTargets(0, nullptr, false, nullptr);
         d_.barrier(tile.pixels.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, readState);
-        const uint args[]{uint(x),  uint(y),  uint(w),        uint(h),       region.x,     region.y,
-                          region.z, region.w, tile.view.id(), uint(px % tw), uint(py % th)};
+        const uint args[]{uint(x),  uint(y),  uint(w),        uint(h),       region.x,      region.y,
+                          region.z, region.w, tile.view.id(), uint(px % tw), uint(py % th), tile.z.id()};
         cmd->SetComputeRoot32BitConstants(1, UINT(std::size(args)), args, 0);
         if (i == 0) {
+            d_.barrier(tile.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, readState);
             cmd->SetPipelineState(point_.Get());
             cmd->Dispatch(1, 1, 1);
+            d_.barrier(tile.depth.Get(), readState, D3D12_RESOURCE_STATE_DEPTH_WRITE);
             d_.uav(output_.Get());
         }
         cmd->SetPipelineState(bounds_.Get());

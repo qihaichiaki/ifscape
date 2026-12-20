@@ -1,4 +1,4 @@
-// Seven words (slot, reverse depth, entity, inclusive LTRB) followed by
+// Eight words (slot, reverse depth, entity, inclusive LTRB, face) followed by
 // optional per-entity counts. Do not send a framebuffer back for a click.
 StructuredBuffer<uint> owners : register(t0);
 RWByteAddressBuffer result : register(u0);
@@ -7,6 +7,7 @@ cbuffer Args : register(b1) {
     uint2 lower, upper;
     uint sheet;
     uint2 pointInTile;
+    uint depthSheet;
 };
 uint entity(uint key) {
     if (key & 0x80000000u) return key & 0xffffffu;
@@ -16,8 +17,11 @@ uint entity(uint key) {
 [numthreads(1, 1, 1)]
 void PickPointCS() {
     Texture2D<uint2> image = ResourceDescriptorHeap[sheet];
+    Texture2D<float> depth = ResourceDescriptorHeap[depthSheet];
     uint2 hit = image[pointInTile];
-    result.Store3(0, uint3(hit, entity(hit.x)));
+    float z = hit.x && !(hit.x & 0x80000000u) ? depth[pointInTile] : 0;
+    result.Store3(0, uint3(hit.x, asuint(z), entity(hit.x)));
+    result.Store(28, hit.y);
 }
 
 [numthreads(8, 8, 1)]
@@ -41,6 +45,6 @@ void PickBoundsCS(uint2 pixel : SV_DispatchThreadID) {
         // Large uninterrupted surfaces take a single atomic per wave.
         bool same = WaveActiveAllEqual(id);
         uint count = same ? WaveActiveCountBits(true) : 1;
-        if (!same || WaveIsFirstLane()) result.InterlockedAdd(28 + 4 * id, count);
+        if (!same || WaveIsFirstLane()) result.InterlockedAdd(32 + 4 * id, count);
     }
 }
