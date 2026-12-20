@@ -82,14 +82,15 @@ struct AnimationLayer3D {
     bool operator==(const AnimationLayer3D&) const = default;
     void validate() const;
 };
-// Applied in order after all clips. Targets and optional elbow/knee hints
-// are model-space points. See World::localPoint for world interactions.
+// Applied in order after all clips. For aim and reach, target and any
+// elbow/knee hints are model-space points. For rotate, target is a model-
+// space rotation vector: direction is the axis, length is the angle in degrees.
 struct PoseConstraint3D {
     std::string type="aim", node;
     Vec3 target{0};
     float weight=1;
     Vec3 axis{0,0,1}; // aim: local forward direction
-    float limit=180;  // maximum aim correction in degrees
+    float limit = 180; // maximum aim or rotate correction in degrees
     // reach: solve the node's parent and grandparent without stretching
     std::optional<Vec3> pole;
     float softness=0; // begin easing this many units before full extension

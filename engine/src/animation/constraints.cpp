@@ -8,12 +8,14 @@
 namespace ifscape {
 void PoseConstraint3D::validate() const {
     const auto finite=[](Vec3 v){ return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); };
-    if ((type!="aim" && type!="reach") || node.empty())
-        throw std::invalid_argument("pose constraint requires type aim or reach and a glTF node");
+    if ((type != "aim" && type != "reach" && type != "rotate") || node.empty())
+        throw std::invalid_argument("pose constraint requires type aim, reach or rotate and a glTF node");
     if (!(weight>=0 && weight<=1 && finite(target) && finite(axis) && finite(offset) && (!pole || finite(*pole))))
         throw std::invalid_argument("invalid pose weight or coordinates");
-    if (!(limit>=0 && limit<=180 && glm::dot(axis,axis)>1.e-12f))
-        throw std::invalid_argument("aim requires a non-zero axis and limit in 0..180 degrees");
+    if (!(limit >= 0 && limit <= 180))
+        throw std::invalid_argument("pose constraint limit must be in 0..180 degrees");
+    if (type == "aim" && glm::dot(axis, axis) <= 1.e-12f)
+        throw std::invalid_argument("aim requires a non-zero axis");
     if (!(softness>=0 && std::isfinite(softness)) || (offset!=Vec3(0) && !preserveRotation))
         throw std::invalid_argument("reach needs non-negative softness and preserveRotation for a contact offset");
 }
@@ -136,7 +138,14 @@ void Rig::constrain(const Mesh& mesh,Pose& pose,const Hierarchy& tree) const {
         const auto found=nodeNames.find(control.node);
         if (found==nodeNames.end()) throw std::invalid_argument(mesh.model+": missing constraint node "+control.node);
         const auto i=found->second;
-        if (control.type=="aim") {
+        if (control.type == "rotate") {
+            const V vector(control.target);
+            const auto degrees = glm::length(vector);
+            if (degrees > eps && control.weight > 0 && control.limit > 0) {
+                const auto angle = glm::radians(std::min(degrees, double(control.limit)) * control.weight);
+                rotate(pose, tree, i, glm::angleAxis(angle, vector / degrees));
+            }
+        } else if (control.type == "aim") {
             const auto& m=pose.matrices[i];
             const V axis=glm::dmat3(m)*V(control.axis);
             rotate(pose,tree,i,turn(axis,V(control.target)-V(m[3]),control.weight,control.limit));
