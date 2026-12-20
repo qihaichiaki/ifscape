@@ -13,10 +13,10 @@ import subprocess
 import sys
 
 from toolchain.workspace import locations, workspace, recent as history
-from toolchain.projects.project import (ROOT, VERSION, Problem, Project, check_folder_name, new_project,
+from toolchain.projects.project import (BUNDLED_EXAMPLES, ROOT, VERSION, Problem, Project, check_folder_name, new_project,
                       projects, read_object)
 
-TEMPLATES = ("basic2d", "basic3d", "2d", "3d", "lua", "platformer", "thirdperson")
+TEMPLATES = ("basic2d", "basic3d", "2d", "3d", "lua", "platformer", "thirdperson", *BUNDLED_EXAMPLES)
 
 
 def register(command):
@@ -49,7 +49,8 @@ def register(command):
     create = add("create", "Create one project and add it to recent projects")
     create.add_argument("title", help="display name and new folder name, including Unicode")
     create.add_argument("--parent", help="existing or new parent folder, defaults to the game library")
-    create.add_argument("--template", choices=TEMPLATES, default="basic2d")
+    create.add_argument("--template", choices=TEMPLATES, default="basic2d",
+                        help="empty scenes (basic2d/basic3d), gameplay starters or art studies (minnow/skyway)")
     create.add_argument("--id", help="optional explicit internal id")
     add("remember", "Validate project identity and add its current path to recents").add_argument("path")
     add("forget", "Remove a recent location only; leave every file intact").add_argument("path")

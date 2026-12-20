@@ -125,6 +125,26 @@ class HubTests(unittest.TestCase):
         self.check_error("exists", "create", title)
         self.assertEqual(before, (self.library / title / "game.json").read_bytes())
 
+    def test_learning_project_keeps_art_and_assigns_an_independent_save_id(self):
+        for sample in ("minnow", "skyway"):
+            source = hub.ROOT / "examples" / sample
+            if not (source / "game.json").is_file():
+                self.skipTest("Learning projects omitted in the minimal CLI test tree")
+            with self.subTest(sample=sample):
+                row = self.run_hub("create", "123 " + sample, "--template", sample)
+                game = Project.load(row["path"])
+                self.assertTrue(game.id.startswith(sample + "_123"))
+                self.assertNotEqual(game.id, sample)
+                self.assertEqual(game.game["title"], "123 " + sample)
+                result = validate(game)
+                self.assertTrue(result["ok"], result["issues"])
+                self.assertGreater(result["tests"], 0)
+                self.assertTrue(any((game.path / "art").glob("*.py")))
+                script = source / "assets/scripts/main.lua"
+                original = script.read_bytes()
+                (game.path / "assets/scripts/main.lua").write_bytes(b"-- independent")
+                self.assertEqual(script.read_bytes(), original)
+
     def test_third_person_course_is_independent_and_editable(self):
         row = self.run_hub("create", "7号邮局", "--template", "thirdperson")
         game = Project.load(row["path"])

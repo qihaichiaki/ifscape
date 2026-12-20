@@ -19,6 +19,8 @@ VERSION = re.search(r"project\(Ifscape VERSION ([0-9.]+)", (ROOT / "CMakeLists.t
 DIST = ROOT / "dist" / f"v{VERSION}"
 ID = re.compile(r"[a-z][a-z0-9_]{0,47}")
 RESERVED = re.compile(r"con|prn|aux|nul|com\d|lpt\d", re.I)
+# Only reviewed learning projects may be copied by name or bundled in a kit.
+BUNDLED_EXAMPLES = ("minnow", "skyway")
 
 
 class Problem(Exception):
@@ -227,6 +229,7 @@ def _allocate_id(dest: Path, title: str, template: str, rules) -> str:
             "lua": "pulse",
             "platformer": "platform",
             "thirdperson": "courier",
+            **{sample: sample for sample in BUNDLED_EXAMPLES},
         }[template] + ("_" + stem if stem else "")
     stem = stem[:17].rstrip("_")
     used = recent.known_ids(rules)
@@ -271,7 +274,9 @@ def new_project(target: str, template: str, name: str | None, title: str | None,
         title = title or dest.name
         name = _allocate_id(dest, title, template, rules)
     name = check_id(name if name is not None else dest.name)
-    source = ROOT / "templates" / template
+    source = (EXAMPLES if template in BUNDLED_EXAMPLES else ROOT / "templates") / template
+    if template in BUNDLED_EXAMPLES and not rules.guard_project(source / "game.json").is_file():
+        raise Problem("missing_example", "当前安装缺少这个学习示例，请核对工作包或改用基础模板。", template=template)
     game = read_object(source / "game.json")
     game.update(id=name, title=title or name)
     try:
@@ -281,10 +286,10 @@ def new_project(target: str, template: str, name: str | None, title: str | None,
         if os.name == "nt":
             with tempfile.TemporaryDirectory(prefix=".ifscape-new-", dir=dest.parent) as tmp:
                 pending = Path(tmp) / "project"
-                _populate(pending, source, game)
+                _populate(pending, source, game, rules)
                 _publish(pending, dest)
         else:
-            _populate(dest, source, game)
+            _populate(dest, source, game, rules)
     except FileExistsError as exc:
         if not dest.parent.is_dir():
             raise Problem("create_failed", "父目录被文件占用，请选择其他位置。", path=str(dest.parent)) from exc
@@ -308,18 +313,31 @@ def _publish(pending: Path, dest: Path):
     locations.retry_sharing(lambda: pending.rename(dest), recheck=check)
 
 
-def _populate(dest, source, game):
+def _populate(dest, source, game, rules):
     dest.mkdir()
     (dest / "assets").mkdir()
     # Independent Git checkouts should preserve the exact scripts and JSON
     # seen by the player, including on machines with core.autocrlf=true.
     (dest / ".gitattributes").write_bytes((ROOT / ".gitattributes").read_bytes())
-    for file in source.rglob("*"):
-        if not file.is_file() or file == source / "game.json" or "__pycache__" in file.parts:
-            continue
-        copy = dest / file.relative_to(source)
-        copy.parent.mkdir(parents=True, exist_ok=True)
-        copy.write_bytes(file.read_bytes())
+    # A learning project can have local state after opening it. Only bring its
+    # authored inputs along and check each child before entering a directory.
+    def populate(folder):
+        for file in folder.iterdir():
+            if file.name in {".git", "__pycache__"} or file == source / "game.json":
+                continue
+            if source.parent == EXAMPLES and folder == source and file.name not in {
+                "assets", "scenes", "tests", "art", "src", "cover.png", "README.md"
+            }:
+                continue
+            rules.guard_project(file)
+            if file.is_dir():
+                populate(file)
+            elif file.is_file():
+                copy = dest / file.relative_to(source)
+                copy.parent.mkdir(parents=True, exist_ok=True)
+                copy.write_bytes(file.read_bytes())
+
+    populate(source)
     write_json(dest / "game.json", game)
 
 

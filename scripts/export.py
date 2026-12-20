@@ -18,7 +18,7 @@ from toolchain.build.identity import CMAKE_FILES
 from toolchain.build.package import inventory, is_link, sha256
 from toolchain.workspace.installation import STUDIO_SOURCE_LAUNCHER, packaged_studio_launcher
 from toolchain.workspace.locations import protect_generated
-from toolchain.projects.project import ROOT, VERSION, Problem, read_object, scratch_dir, write_json
+from toolchain.projects.project import BUNDLED_EXAMPLES, ROOT, VERSION, Problem, read_object, scratch_dir, write_json
 from scripts.evidence import check_text_locations, packages, personal, report_files, require
 
 PREFIX = "Ifscape-v" + VERSION
@@ -78,6 +78,17 @@ def archive_info(path: Path, digest=None):
     return {"sha256": actual, "bytes": path.stat().st_size, "files": files}
 
 
+def source_root(name):
+    """Pass explicit reviewed example pathspecs to Git, never the examples root."""
+    root = name.split("/", 1)[0]
+    if root.casefold() not in EXCLUDE:
+        return root
+    for sample in BUNDLED_EXAMPLES:
+        if name.startswith(f"examples/{sample}/"):
+            return f"examples/{sample}"
+    return None
+
+
 def check_source(info):
     paths = {name.removeprefix(PREFIX + "/") for name in info["files"]}
     require(
@@ -100,15 +111,15 @@ def check_source(info):
         "Incomplete source export",
     )
     for name in info["files"]:
-        require(name.startswith(PREFIX + "/") and name.split("/")[1].casefold() not in EXCLUDE
+        require(name.startswith(PREFIX + "/") and source_root(name.removeprefix(PREFIX + "/"))
                 and not personal(name), f"Unexpected source entry: {name}")
 
 
 def source_archive(work, revision):
     tracked = git("ls-tree", "-r", "--name-only", "-z", revision).split("\0")
-    paths = {name for name in tracked if name and name.split("/")[0].casefold() not in EXCLUDE and not personal(name)}
-    roots = sorted({p.split("/")[0] for p in paths})
-    require(not any(personal(p) and p.split("/")[0] in roots for p in tracked),
+    paths = {name for name in tracked if name and source_root(name) and not personal(name)}
+    roots = sorted({source_root(p) for p in paths})
+    require(not any(personal(p) and source_root(p) in roots for p in tracked),
             "Tracked feedback inside a source directory. Keep personal data outside Git.")
     path = work / (SOURCE + ".zip")
     timestamp = git("show", "-s", "--format=%cI", revision)

@@ -91,6 +91,9 @@ class StudioComponentTests(unittest.TestCase):
             "toolchain/build/build.py",
             "toolchain/paths.py",
             "templates/basic3d/game.json",
+            "examples/minnow/game.json",
+            "examples/skyway/game.json",
+            "docs/morph3d.md",
             "tests/fixtures/media/ui/sound.png",
             "scripts/showcase/launcher.cpp",
             "licenses/glm.txt",
@@ -98,6 +101,7 @@ class StudioComponentTests(unittest.TestCase):
         }
         exclude = {
             "examples/prototype/game.json",
+            "docs/RESUME.md",
             "README.md",
             "VISION.md",
             "AGENTS.md",

@@ -98,6 +98,8 @@ class DistributionTests(unittest.TestCase):
                 "templates/2d/game.json",
                 "templates/3d/game.json",
                 "templates/platformer/game.json",
+                "examples/minnow/game.json",
+                "examples/skyway/game.json",
                 "tests/fixtures/motion/game.json",
                 "tests/e2e/release_batch.py",
                 "toolchain/build/build.py",
@@ -117,6 +119,7 @@ class DistributionTests(unittest.TestCase):
                 export.check_source({"files": files - {export.PREFIX + "/" + name}})
         for local in (
             "examples/custom/game.json",
+            "examples/minnow-old/game.json",
             "games/user/game.json",
             ".local/tools/bin",
             ".DEPS/cache",

@@ -18,7 +18,7 @@ from toolchain.paths import TOOLS
 from toolchain.workspace.installation import PACKAGE_TOOLS, core_files
 from toolchain.workspace.locations import linked, protect_generated
 from toolchain.build.package import sha256
-from toolchain.projects.project import ROOT, VERSION, Problem, read_object, write_json
+from toolchain.projects.project import BUNDLED_EXAMPLES, ROOT, VERSION, Problem, read_object, write_json
 from scripts.evidence import personal, require
 from toolchain.build import web_sdk
 from toolchain.build.toolchain import SDK, SDK_VERSION
@@ -51,6 +51,7 @@ def extract_engine(source, studio, engine):
         "toolchain/",
         "licenses/",
         "apps/cli/",
+        *(f"examples/{sample}/" for sample in BUNDLED_EXAMPLES),
     )
     files = {
         ".gitattributes",
@@ -64,7 +65,8 @@ def extract_engine(source, studio, engine):
     with zipfile.ZipFile(source) as archive:
         for entry in archive.infolist():
             name = entry.filename.removeprefix(export.PREFIX + "/")
-            if entry.is_dir() or not (name in files or name.startswith(trees)):
+            guide = re.fullmatch(r"docs/[a-z][a-z0-9_-]*\.md", name)
+            if entry.is_dir() or not (guide or name in files or name.startswith(trees)):
                 continue
             target = engine / name
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -195,6 +197,11 @@ def build(source, studio, dest, workspace_config=None, *, standalone=False):
     extract_engine(source, studio, engine)
     for name in runtime_parts:
         copy_tree(runtime / name, dest / "Runtime" / name, {"site-packages", "test", "tests"})
+    # A standalone art script can use the same pinned packages as the CLI,
+    # even from an independently copied project or after moving the kit.
+    packages = dest / "Runtime/Lib/site-packages"
+    packages.mkdir(exist_ok=True)
+    (packages / "ifscape.pth").write_text("../../../Engine\n../../../Engine/.local/tools/python\n", encoding="ascii")
     tools = engine / PACKAGE_TOOLS
     for name in modules:
         copy_tree(TOOLS / "python" / name, tools / "python" / name,

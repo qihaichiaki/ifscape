@@ -24,7 +24,6 @@ def main():
     require(name.startswith("IfscapeQA-"), "Run via tests/support/isolated_desktop.py")
     isolated_desktop.probe(api, name)
     root = args.install.resolve()
-    require(not (root / "Engine/examples").exists(), "Installed Hub must work without prototypes")
     library = root.parent / "Projects"
     require(not library.exists() or not any(library.iterdir()), "Expected a new game library")
     require(not (root / ".ifscape.local.json").exists(), "A clean workbench must not pin build machine paths")

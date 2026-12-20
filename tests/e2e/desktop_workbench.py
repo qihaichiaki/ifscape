@@ -39,10 +39,13 @@ def verify(root, scratch):
             raise ValueError("The CLI and launcher use different homes")
         if not (root / ".ifscape.local.json").exists() and Path(paths["paths"]["games"]["path"]) != root.parent / "Projects":
             raise ValueError("The default library does not follow the installed workbench")
-        library = cli("list")["games"]
+        library = cli("hub", "library")["games"]
         if not isinstance(library, list):
             raise ValueError("Invalid game library")
-        templates = ("basic2d", "basic3d", "2d", "3d", "lua", "platformer", "thirdperson")
+        samples = sorted(game["id"] for game in library if game["sample"])
+        if samples != ["minnow", "skyway"]:
+            raise ValueError("Missing or unexpected bundled learning project")
+        templates = ("basic2d", "basic3d", "2d", "3d", "lua", "platformer", "thirdperson", *samples)
         for template in templates:
             folder = Path(tmp) / ("工程 空格 " + template)
             title = '暮钟 "试玩" ' + template
@@ -55,7 +58,8 @@ def verify(root, scratch):
             raise ValueError("Installation changed")
         print(f"Ifscape {receipt['version']}: {len(files)} files and all {len(templates)} templates verified")
         return {"version": receipt["version"], "revision": receipt["revision"], "templates": list(templates),
-                "checked": status["checked"], "files": len(files), "initialProjects": len(library),
+                "checked": status["checked"], "files": len(files), "initialProjects": len(library) - len(samples),
+                "samples": samples,
                 "archives": {name: digest for name, digest in receipt["sha256"].items() if name.endswith(".zip")}}
 
 
