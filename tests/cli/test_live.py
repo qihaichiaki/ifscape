@@ -24,6 +24,8 @@ class DevelopmentSession(unittest.TestCase):
             {"op": "session", "action": "hold", "closePanel": True},
             {"op": "session", "action": "seek", "recording": {"steps": [{"op": "tap", "key": "K"}]}},
             {"op": "session", "action": "observe", "query": {"point": [10, 20]}},
+            {"op": "session", "action": "observe", "query": {}, "gameOnly": True},
+            {"op": "session", "action": "observe", "query": {"image": False}, "gameOnly": False},
             {"op": "session", "action": "resume", "show": True, "releaseInput": True},
         ):
             with self.subTest(command=command):
@@ -35,6 +37,11 @@ class DevelopmentSession(unittest.TestCase):
             {**base, "show": True},
             {**base, "action": "hold", "closePanel": 1},
             {**base, "action": "observe"},
+            {**base, "gameOnly": True},
+            {**base, "action": "observe", "query": {}, "gameOnly": 1},
+            {**base, "action": "observe", "query": {}, "gameOnly": "true"},
+            {**base, "action": "observe", "query": {"point": [10, 20]}, "gameOnly": True},
+            {**base, "action": "observe", "gameOnly": True},
             {**base, "action": "seek", "recording": {"steps": [{"op": "quit"}]}},
             {**base, "action": "seek", "recording": {"initial": [], "steps": []}},
         ):

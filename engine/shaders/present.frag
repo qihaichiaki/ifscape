@@ -2,6 +2,7 @@ in vec2 clip;
 uniform sampler2D source;
 uniform sampler2D depthMap;
 uniform bool fxaa;
+uniform float sharpness;
 out vec4 frag;
 float luma(vec3 c) { return dot(c,vec3(.299,.587,.114)); }
 vec3 filterEdges(vec2 uv,vec3 c) {
@@ -25,6 +26,15 @@ vec3 filterEdges(vec2 uv,vec3 c) {
 void main() {
     vec2 uv=clip*.5+.5;
     vec3 c=texture(source,uv).rgb;
+    // Sharpen in display space to keep the unsharp mask out of temporal feedback.
+    if (sharpness>0.0) {
+        vec3 a=textureOffset(source,uv,ivec2(-1,0)).rgb;
+        vec3 b=textureOffset(source,uv,ivec2(1,0)).rgb;
+        vec3 d=textureOffset(source,uv,ivec2(0,1)).rgb;
+        vec3 e=textureOffset(source,uv,ivec2(0,-1)).rgb;
+        vec3 delta=clamp(c-.25*(a+b+d+e),vec3(-.12),vec3(.12));
+        c=clamp(c+sharpness*delta,vec3(0),vec3(1));
+    }
     frag=vec4(fxaa?filterEdges(uv,c):c,1.0);
     gl_FragDepth=texture(depthMap,uv).x;
 }

@@ -50,6 +50,7 @@ void Stage::preload(const std::string& file) {
     else asset(file);
 }
 void Stage::prepare(const World& world) {
+    temporal_.reset();
     probes_.prepare(world);
     if (world.ocean && !sea_) sea_.emplace(assets_);
     if (usesSkyNoise(world.environment) && !clouds_) clouds_.emplace(assets_);
@@ -66,7 +67,8 @@ void Stage::prepare(const World& world) {
         for (const auto* file:{&mesh.model,&mesh.lodModel}) if (!file->empty()) {
             const auto& model=asset(*file);
             if (file==&mesh.lodModel && model.clips.empty()) continue;
-            if (!mesh.layers.empty() || !mesh.constraints.empty() || !mesh.morphs.empty()) model.evaluate(mesh);
+            if (!mesh.layers.empty() || !mesh.constraints.empty() || !mesh.morphs.empty())
+                model.evaluate(mesh, file == &mesh.lodModel);
             for (const auto* clip:{&mesh.animation,&mesh.blendAnimation})
                 if (!clip->empty() && !model.clips.contains(*clip))
                     throw std::runtime_error(id+": unknown clip "+*clip+" in "+*file);
@@ -79,20 +81,23 @@ void Stage::prepare(const World& world) {
     }
 }
 void Stage::clearFrame() {
+    temporalActive_ = temporalRequested_ = false;
     items_.clear(); queue_.clear(); poses_.clear();
     morphs_.clearFrame();
     lights_.clearFrame(); shadows_.clearFrame(); probes_.clearFrame();
     calls_=triangles_=visible_=batched_=culled_=reduced_=mirrorCalls_=0;
     shadowCalls_=shadowTriangles_=rejected_=0;
+    history_.clearFrame();
 }
-void Stage::enqueue(const Mesh& mesh,const Mat4& matrix,Vec3 eye,bool far,float transition,bool lit) {
+void Stage::enqueue(const Mesh& mesh, const Mat4& matrix, Vec3 eye, bool far, float transition, bool lit,
+                    uint64_t owner) {
     const auto& file=far?mesh.lodModel:mesh.model;
     const auto& model=asset(file);
     const Pose* pose=&model.bindPose;
     const bool animated=!mesh.animation.empty() || !mesh.blendAnimation.empty() || !mesh.layers.empty() ||
                         !mesh.constraints.empty() || !mesh.morphs.empty();
     if (animated && !(far && model.clips.empty()))
-        pose=&poses_.emplace_back(model.evaluate(mesh));
+        pose = &poses_.emplace_back(model.evaluate(mesh, far));
     if (lit && !far && mesh.castShadow && !mesh.occluders.empty()) {
         const auto point=[&](Vec3 offset,const std::string& node) {
             Vec4 p(offset,1);
@@ -122,11 +127,23 @@ void Stage::enqueue(const Mesh& mesh,const Mat4& matrix,Vec3 eye,bool far,float 
         const auto distance=glm::length(eye-Vec3(world*Vec4(box.center,1)));
         const bool transparent=p.material.blend || mesh.color.a*s.color.a<.999f;
         const bool mirrored=glm::determinant(glm::mat3(world))<0;
-        items_.push_back({&p,&mesh,
+        items_.push_back({&p,
+                          &mesh,
 #ifdef IFSCAPE_DEV
-                         &file,
+                          &file,
 #endif
-                         &s,base,palette,morph,world,box,distance,transition,transparent,mirrored});
+                          &s,
+                          base,
+                          palette,
+                          morph,
+                          world,
+                          box,
+                          distance,
+                          transition,
+                          transparent,
+                          mirrored,
+                          {},
+                          owner});
     }
 }
 void Stage::fragments(const Context& c) {
@@ -173,9 +190,11 @@ void Stage::gather(const Context& c,bool effects) {
         };
         if (!farModel && !mesh.lodModel.empty()) {
             const float keep=weight(0,mesh.lodDistance);
-            enqueue(mesh,matrix,eye,false,keep,effects);
-            if (keep<1.f) enqueue(mesh,matrix,eye,true,-keep,effects);
-        } else enqueue(mesh,matrix,eye,farModel,weight(mesh.lodDistance,mesh.cullDistance),effects);
+            enqueue(mesh, matrix, eye, false, keep, effects, e.instance);
+            if (keep < 1.f)
+                enqueue(mesh, matrix, eye, true, -keep, effects, e.instance);
+        } else
+            enqueue(mesh, matrix, eye, farModel, weight(mesh.lodDistance, mesh.cullDistance), effects, e.instance);
     }
     if (effects) {
         fragments(c);
@@ -202,6 +221,30 @@ void Stage::uploadGroup(const Primitive&) {
     glVertexAttribPointer(12,1,GL_FLOAT,GL_FALSE,sizeof(Instance),reinterpret_cast<void*>(offsetof(Instance,transition)));
     glEnableVertexAttribArray(12); glVertexAttribDivisor(12,1);
 }
+void Stage::buildQueue(const Mat4& vp, Pass pass) {
+    const bool picking = pass == Pass::Pick, shadow = pass == Pass::Shadow;
+    queue_.clear();
+    const auto rows = glm::transpose(vp);
+    Vec3 margin;
+    for (int axis = 0; axis < 3; ++axis)
+        margin[axis] = (glm::length(Vec3(rows[3])) + glm::length(Vec3(rows[axis]))) * glm::length(wind_) * 1.25f;
+    for (const auto& item : items_) {
+        // Picking chooses the dominant surface throughout a blend. Scene
+        // IDs, point edits and material names must not flicker between pixels.
+        if (picking && (item.transition < 0 ? item.transition <= -.5f : item.transition < .5f))
+            continue;
+        if (!picking && item.transparent != (pass == Pass::Transparent))
+            continue;
+        if (shadow && !item.mesh->castShadow)
+            continue;
+        if (!inFrustum(item.box, vp * item.transform, margin, item.surface->sway)) {
+            if (!picking)
+                ++rejected_;
+            continue;
+        }
+        queue_.push_back(&item);
+    }
+}
 void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
 #ifdef IFSCAPE_DEV
                        ,const PickPalette* ids
@@ -209,6 +252,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
 ) {
     const bool picking=pass==Pass::Pick,shadow=pass==Pass::Shadow,mirror=pass==Pass::Reflection;
     const bool focus=pass==Pass::Focus;
+    const bool track = temporalActive_ && pass == Pass::Opaque;
     program.use();
     program.set("viewProjection",vp); program.set("albedoMap",0);
     program.set("wind",Vec3(wind_,float(time_)));
@@ -224,25 +268,8 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         // Reuse the exact back-to-front queue of the transparent pass.
         glDisable(GL_DEPTH_TEST);
         glDepthMask(GL_FALSE);
-    } else {
-        queue_.clear();
-        const auto rows=glm::transpose(vp);
-        Vec3 margin;
-        for (int axis=0;axis<3;++axis)
-            margin[axis]=(glm::length(Vec3(rows[3]))+glm::length(Vec3(rows[axis])))*glm::length(wind_)*1.25f;
-        for (const auto& item:items_) {
-            // Picking chooses the dominant surface throughout a blend. Scene
-            // IDs, point edits and material names must not flicker between pixels.
-            if (picking && (item.transition<0 ? item.transition<=-.5f : item.transition<.5f)) continue;
-            if (!picking && item.transparent!=(pass==Pass::Transparent)) continue;
-            if (shadow && !item.mesh->castShadow) continue;
-            if (!inFrustum(item.box,vp*item.transform,margin,item.surface->sway)) {
-                if (!picking) ++rejected_;
-                continue;
-            }
-            queue_.push_back(&item);
-        }
-    }
+    } else if (!shadow)
+        buildQueue(vp, pass);
     const std::vector<Mat4>* previous=nullptr;
     std::optional<Probes::Pair> bound;
     for (size_t i=0;i<queue_.size();) {
@@ -261,7 +288,13 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
                 (other.probes==item.probes && n.metallic==m.metallic && n.roughness==m.roughness && n.emissive==m.emissive &&
                  n.unlit==m.unlit && n.receiveShadow==m.receiveShadow));
         };
-        const auto instance=[](const Item& part) {
+        if (track)
+            temporal_->batch();
+        const auto instance = [&](const Item& part) {
+            if (track)
+                temporal_->append(part.owner, p.drawOrder, part.transform, part.palette,
+                                  part.morph ? part.morph->weights : std::span<const float>{},
+                                  s.pin ? -s.sway : s.sway);
             const auto color=part.mesh->color;
             return Instance{part.transform,Vec4(radiance(Vec3(color)),color.a),part.transition};
         };
@@ -324,12 +357,17 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         }
         if (item.morph) morphs_.bind(p,*item.morph);
         else glBindVertexArray(p.vao.id());
+        if (track)
+            temporal_->bind(bones_.id());
         if (count>1) {
             uploadGroup(p);
             glDrawElementsInstanced(GL_TRIANGLES,p.count,GL_UNSIGNED_INT,nullptr,count);
             // VAOs keep array enables. Disable so a later single-item pass
             // (in particular picking) cannot read a recycled stream.
             for (GLuint a=7;a<13;++a) glDisableVertexAttribArray(a);
+            if (track)
+                for (GLuint a = 13; a < 16; ++a)
+                    glDisableVertexAttribArray(a);
             batched_+=count-1;
         } else glDrawElements(GL_TRIANGLES,p.count,GL_UNSIGNED_INT,nullptr);
         if (coverage) glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
@@ -389,44 +427,70 @@ void Stage::view(const Context& c,const Target& target,const Mat4& vp,Vec3 eye,s
     lights_.build(assets_, vp, target.width(), target.height());
     if (!mirror)
         timer_.mark("lights");
-    shader_.use();
-    probes_.environment(shader_);
-    shader_.set("metalRoughMap",1); shader_.set("emissiveMap",2);
-    shader_.set("normalMap",4); shader_.set("occlusionMap",5);
-    lights_.apply(shader_); shadows_.apply(shader_);
-    shader_.set("noiseVolume",7);
-    if (clouds_) clouds_->bind(shader_,c);
-    else shader_.set("weather",Vec3(0));
-    shader_.set("eye",eye); shader_.set("toSun",dir); shader_.set("sunlight",radiance(Vec3(env.sun))*env.intensity);
-    shader_.set("atmosphere",radiance(Vec3(env.ambient))); shader_.set("ground",radiance(Vec3(env.ground)));
-    shader_.set("fogColor",radiance(Vec3(env.horizon))); shader_.set("fogRange",Vec2(env.fogStart,env.fogEnd));
-    shader_.set("clipPlane",clip.value_or(Vec4(0,0,0,1)));
-    applyMist(shader_,c.world,clip.value_or(Vec4(0,0,0,1)));
+    const bool motion = !mirror && temporalActive_;
+    auto& surfaceShader = motion ? temporal_->material : shader_;
+    surfaceShader.use();
+    probes_.environment(surfaceShader);
+    surfaceShader.set("metalRoughMap", 1);
+    surfaceShader.set("emissiveMap", 2);
+    surfaceShader.set("normalMap", 4);
+    surfaceShader.set("occlusionMap", 5);
+    lights_.apply(surfaceShader);
+    shadows_.apply(surfaceShader);
+    surfaceShader.set("noiseVolume", 7);
+    if (clouds_)
+        clouds_->bind(surfaceShader, c);
+    else
+        surfaceShader.set("weather", Vec3(0));
+    surfaceShader.set("eye", eye);
+    surfaceShader.set("toSun", dir);
+    surfaceShader.set("sunlight", radiance(Vec3(env.sun)) * env.intensity);
+    surfaceShader.set("atmosphere", radiance(Vec3(env.ambient)));
+    surfaceShader.set("ground", radiance(Vec3(env.ground)));
+    surfaceShader.set("fogColor", radiance(Vec3(env.horizon)));
+    surfaceShader.set("fogRange", Vec2(env.fogStart, env.fogEnd));
+    surfaceShader.set("clipPlane", clip.value_or(Vec4(0, 0, 0, 1)));
+    applyMist(surfaceShader, c.world, clip.value_or(Vec4(0, 0, 0, 1)));
     const bool live=!mirror && pipeline_.mirror.has_value();
     if (live) pipeline_.mirror->color(8);
     else textures_.white().bind(8);
-    shader_.set("mirrorMap",8);
-    shader_.set("mirrorView",Vec4(live?glm::normalize(env.mirrorNormal):Vec3(0),live?1.f:0.f));
-    shader_.set("invSize",Vec2(1.f/target.width(),1.f/target.height()));
-    shader_.set("haze",env.haze);
-    shader_.set("sky",radiance(Vec3(env.sky)));
-    renderPass(shader_,vp,mirror?Pass::Reflection:Pass::Opaque);
+    surfaceShader.set("mirrorMap", 8);
+    surfaceShader.set("mirrorView", Vec4(live ? glm::normalize(env.mirrorNormal) : Vec3(0), live ? 1.f : 0.f));
+    surfaceShader.set("invSize", Vec2(1.f / target.width(), 1.f / target.height()));
+    surfaceShader.set("haze", env.haze);
+    surfaceShader.set("sky", radiance(Vec3(env.sky)));
+    if (motion)
+        temporal_->attach(target);
+    renderPass(surfaceShader, motion ? temporal_->sampleMatrix() : vp, mirror ? Pass::Reflection : Pass::Opaque);
+    if (motion)
+        target.unpair();
     glActiveTexture(GL_TEXTURE0);
     checkGL("PBR pass");
 }
-const Target& Stage::lightFrame(const Context& c,Viewport viewport) {
+const Target& Stage::lightFrame(const Context& c, Viewport viewport, bool continuous) {
     const auto& camera=c.world.camera3d;
     const auto vp=camera.matrix(float(c.width)/c.height);
     clearFrame();
     gather(c,true); lights_.gather(c.world,textures_);
-    pipeline_.resize(viewport,c.world);
+    temporalRequested_ = c.world.environment.temporalAA;
+    temporalActive_ = continuous && temporalRequested_ && Temporal::supported();
+    if (temporalActive_) {
+        if (!temporal_)
+            temporal_.emplace(assets_);
+        temporal_->begin(c, viewport, vp);
+    } else if (continuous)
+        temporal_.reset();
+    pipeline_.resize(viewport, c.world, temporalActive_);
     shadows_.prepare(camera,c.world.environment);
+    history_.enable(c.world.environment.shadowCache);
     timer_.mark("gather");
     if (shadows_.count() || lights_.shadows()) {
         glDepthMask(GL_TRUE);
         glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(1.2f,1.6f);
-        for (int i=0;i<shadows_.count();++i) renderPass(depth_,shadows_.begin(i),Pass::Shadow);
-        for (int i=0;i<lights_.shadows();++i) renderPass(depth_,lights_.begin(i),Pass::Shadow);
+        for (int i = 0; i < shadows_.count(); ++i)
+            drawShadow(shadows_.shadow(i), i);
+        for (int i = 0; i < lights_.shadows(); ++i)
+            drawShadow(lights_.shadow(i), i + 3);
         glDisable(GL_POLYGON_OFFSET_FILL);
         checkGL("shadow pass");
         timer_.mark("shadows");
@@ -449,6 +513,11 @@ const Target& Stage::lightFrame(const Context& c,Viewport viewport) {
     }
     view(c,pipeline_.scene,vp,camera.eye);
     timer_.mark("opaque");
+    if (temporalActive_) {
+        temporal_->resolve(pipeline_.scene);
+        ++calls_;
+        timer_.mark("temporal");
+    }
     if (pipeline_.water) {
         if (!sea_) sea_.emplace(assets_);
         triangles_+=sea_->draw(c,vp,pipeline_,shadows_,lights_);
@@ -456,12 +525,12 @@ const Target& Stage::lightFrame(const Context& c,Viewport viewport) {
         timer_.mark("ocean");
     }
     const Target& surface=pipeline_.water?*pipeline_.water:pipeline_.scene;
-    renderPass(shader_,vp,Pass::Transparent);
+    renderPass(temporalActive_ ? temporal_->material : shader_, vp, Pass::Transparent);
     timer_.mark("transparent");
     return surface;
 }
-int Stage::draw(const Context& c,Viewport viewport) {
-    const auto& surface=lightFrame(c,viewport);
+int Stage::draw(const Context& c, Viewport viewport, bool continuous) {
+    const auto& surface = lightFrame(c, viewport, continuous);
     const auto vp=c.world.camera3d.matrix(float(c.width)/c.height);
     calls_+=effects_.draw(c,vp);
     timer_.mark("effects");
@@ -494,20 +563,46 @@ Json Stage::stats() const {
         for (const auto& [name,clip]:model.clips) animations[file][name]=clip.duration;
         skins+=model.skins.size();
     }
-    Json result={{"modelCount",models_.size()},{"primitiveCount",parts},{"meshBytes",bytes},
-            {"hdr",pipeline_.hdr()},{"samples",pipeline_.coverage.samples()},
-            {"probeCount",probes_.count()},{"probeBytes",probes_.bytes()},{"probeVolumes",probes_.volumes()},
-            {"targetBytes",pipeline_.bytes()+shadows_.bytes()+lights_.bytes()+(clouds_?clouds_->bytes():0)},
-            {"spotShadows",lights_.shadows()},{"projectors",lights_.projections()},{"projectorOverflow",lights_.dropped()},
-            {"volumeLights",lights_.volumes()},{"volumeOverflow",lights_.volumeOverflow()},
-            {"indirectShadows",lights_.occluders()},{"indirectOverflow",lights_.occlusionOverflow()},
-            {"skinnedRigs",skins},{"animations",animations},{"visibleDraws",visible_},
-            {"savedDraws",batched_},{"distanceCulled",culled_},{"reducedDetails",reduced_},
-            {"reflectionDraws",mirrorCalls_},{"localLights",lights_.total()},{"gridLights",lights_.count()},
-            {"shadowDraws",shadowCalls_},{"shadowTriangles",shadowTriangles_},{"frustumCulled",rejected_},
-            {"lightOverflow",lights_.overflow()},{"lightUploadBytes",lights_.uploadBytes()},{"shadowCascades",shadows_.count()},
-            {"drawnTrianglesWithShadows",triangles_},{"shadowMapSize",shadows_.count()?Shadows::resolution:0}};
+    Json result = {{"modelCount", models_.size()},
+                   {"primitiveCount", parts},
+                   {"meshBytes", bytes},
+                   {"hdr", pipeline_.hdr()},
+                   {"samples", pipeline_.coverage.samples()},
+                   {"probeCount", probes_.count()},
+                   {"probeBytes", probes_.bytes()},
+                   {"probeVolumes", probes_.volumes()},
+                   {"targetBytes", pipeline_.bytes() + shadows_.bytes() + lights_.bytes() + history_.gpuBytes() +
+                                       (clouds_ ? clouds_->bytes() : 0) + (temporal_ ? temporal_->bytes() : 0)},
+                   {"spotShadows", lights_.shadows()},
+                   {"projectors", lights_.projections()},
+                   {"projectorOverflow", lights_.dropped()},
+                   {"volumeLights", lights_.volumes()},
+                   {"volumeOverflow", lights_.volumeOverflow()},
+                   {"indirectShadows", lights_.occluders()},
+                   {"indirectOverflow", lights_.occlusionOverflow()},
+                   {"skinnedRigs", skins},
+                   {"animations", animations},
+                   {"visibleDraws", visible_},
+                   {"savedDraws", batched_},
+                   {"distanceCulled", culled_},
+                   {"reducedDetails", reduced_},
+                   {"reflectionDraws", mirrorCalls_},
+                   {"localLights", lights_.total()},
+                   {"gridLights", lights_.count()},
+                   {"shadowDraws", shadowCalls_},
+                   {"shadowTriangles", shadowTriangles_},
+                   {"frustumCulled", rejected_},
+                   {"lightOverflow", lights_.overflow()},
+                   {"lightUploadBytes", lights_.uploadBytes()},
+                   {"shadowCascades", shadows_.count()},
+                   {"drawnTrianglesWithShadows", triangles_},
+                   {"shadowMapSize", shadows_.count() ? Shadows::resolution : 0}};
     lights_.describe(result);
+    result["shadowCache"] = history_.describe();
+    result["temporal"] =
+        temporalActive_
+            ? temporal_->describe()
+            : Json{{"requested", temporalRequested_}, {"enabled", false}, {"supported", Temporal::supported()}};
     if (morphSlots) {
         result["morphTargets"]=morphSlots;
         result["morphGeometryBytes"]=morphBytes;

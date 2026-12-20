@@ -4,6 +4,10 @@
 #include <ifscape/input_track.hpp>
 #include <ifscape/motion3d.hpp>
 #include <ifscape/animation3d.hpp>
+#include <ifscape/animation_graph3d.hpp>
+#ifdef IFSCAPE_DEV
+#include "playtest/motion.hpp"
+#endif
 #include <ifscape/collision3d.hpp>
 #include <ifscape/character3d.hpp>
 #include <ifscape/footing3d.hpp>
@@ -354,11 +358,15 @@ void motionTests() {
     }
 }
 #include "layer_tests.hpp"
+#include "linear_keys.hpp"
 #include "pose_tests.hpp"
+#include "animation_graph_tests.hpp"
 #include "morph_tests.hpp"
 #include "animation3d.hpp"
 void socketTests() {
     animation3DTests();
+    animationGraphTests();
+    linearKeyTests();
     layerTests();
     constraintTests();
     morphTests();
@@ -737,6 +745,37 @@ void assetTests() {
     const auto before = Assets::liveBytes();
     {
         Assets assets({folder});
+        const Bytes same{0, 6, 0, 2, 1}, changed{0, 6, 0, 2, 2};
+        writeBytes(folder / "one.bin", same);
+        writeBytes(folder / "two.bin", same);
+        writeBytes(folder / "other.bin", changed);
+        const auto first = assets.source("one.bin");
+        {
+            Assets::Trial trial(assets);
+            const auto alias = assets.source("two.bin");
+            check(alias.identity == first.identity && &first.data == &alias.data, "same contents share bytes");
+            check(assets.source("other.bin").identity != first.identity, "equal length does not imply equal contents");
+            check(assets.stats()["blobs"] == 2 && assets.stats()["bytes"] == 15 && Assets::liveBytes() == before + 10,
+                  "logical versus physical asset sizes");
+        }
+        check(assets.count() == 1 && &assets.bytes("one.bin") == &first.data && Assets::liveBytes() == before + 5,
+              "rollback alias");
+        {
+            Assets::Trial trial(assets);
+            assets.bytes("two.bin");
+            trial.commit(true);
+        }
+        check(assets.count() == 1 && assets.source("two.bin").identity == first.identity &&
+                  Assets::liveBytes() == before + 5,
+              "alias survives release of first name");
+        Json report;
+        writeBytes(folder / "two.bin", changed);
+        check(!assets.unchanged(report) && report["changedFile"] == "two.bin", "check every logical path");
+        assets.clear();
+        check(assets.source("two.bin").identity != first.identity, "never recycle a stale identity");
+    }
+    {
+        Assets assets({folder});
         writeJsonFile(folder/"map.json",{{"message","若境"}});
         check(assets.json("map.json").at("message")=="若境","UTF-8 files");
         (void)assets.text("map.json");
@@ -1055,7 +1094,7 @@ void mediaReloadTests() {
             for (const auto& p:c.particles)
                 if (textures.insert(p.texture).second) assets.bytes(p.texture);
         }
-        void draw(const Context&, int, int, bool, FrameSample*) override {}
+        void draw(const Context&, int, int, bool, FrameSample*, bool) override {}
         Bytes capture() const override { return {}; }
         Json stats() const override { return {{"textures",textures.size()}}; }
         int drawCalls() const override { return 0; }

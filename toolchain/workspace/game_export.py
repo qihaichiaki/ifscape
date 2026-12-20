@@ -56,6 +56,7 @@ def export_game(args):
         "parent": str(parent),
         "storage": _storage(game, platform, dev),
         "preview": args.preview,
+        "zipOnly": args.zip_only,
     }
     if args.preview:
         return {
@@ -69,16 +70,19 @@ def export_game(args):
     stage = "build"
     try:
         directory = game.build_dir(platform, None, dev=dev, release=not dev)
+        start = time.perf_counter()
         binary = build(
             game, platform, directory, clean=False, no_build=False, quiet=True, jobs=args.jobs, dev=dev, release=not dev
         )
+        build_ms = round((time.perf_counter() - start) * 1000, 2)
         stage = "package"
         # Reserve only after a successful build. A second click or another
         # project copy with the same save ID must never replace an old ZIP.
         name = time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(3)
         folder = _output(parent, game) / name
         folder.mkdir(parents=True, exist_ok=False)
-        result = package(game, platform, binary, folder, dev=dev)
+        result = package(game, platform, binary, folder, dev=dev, zip_only=args.zip_only)
+        result["work"]["buildMs"] = build_ms
     except (Problem, OSError, ImportError) as exc:
         data = dict(exc.details) if isinstance(exc, Problem) else {}
         data.update(stage=stage, source=str(game.path), parent=str(parent))

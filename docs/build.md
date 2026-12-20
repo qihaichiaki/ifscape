@@ -21,6 +21,64 @@ python ifscape.py package $p --platform web --dest ..\deliveries
 - `build --json` 返回本次的 `work`。先看 `stageMs`、`resources.copied`、`removed`、`dataPacked`，再看 `engine` 与 `targets` 的编译、链接次数。只换一张图通常无需重新链接播放器。
 - `--no-build` 用于重放已经构建的相同版本。它会核对源输入和播放器产物。更新了源码、资源或引擎后，去掉该选项重建。构建被中断时也应重建。
 
+## Windows 的 BC7 纹理
+
+在游戏的 `game.json` 中把 `player.windowsTextures` 设为 `"bc7"`。如果已有 `player`，只添加这个字段，保留其他选项。缺省值为 `"source"`。
+
+```json
+{
+  "player": {
+    "windowsTextures": "bc7"
+  }
+}
+```
+
+Windows 测试版和正式版会预处理符合条件的 PNG、JPEG 及模型内嵌图片。两边长均须在 4 到 8192 之间，总像素数至少为 128 × 128。静态图像按原始字节去重，编码通过画质检查后写入含完整 mip 链的 BC7 DDS。包内仍保留原图和模型，压缩纹理会增加交付体积。适合在真实关卡比较显存、加载时间和画质后决定是否启用。
+
+```powershell
+python ifscape.py build $p -p windows --jobs 2 --json
+python ifscape.py inspect $p -p windows --no-build --render --renderer gl43 --select /resources/gpu/cookedTextures --json
+python ifscape.py package $p -p windows --dest ..\ship --zip-only --json
+```
+
+GL43 的可重复采样 3D 材质可使用压缩纹理。GL33、2D 与字体继续使用原图。Studio 和 `--dev` 共创版及 Web 构建均跳过预处理。用 `--render` 实绘后检查实际命中，不能从包中存在 DDS 推断显存节省。
+
+`build --json` 的 `work.resources.textures` 记录以下信息。
+
+| 字段 | 含义 |
+| --- | --- |
+| `images`、`unique` | 候选图像引用数、按原图摘要去重后的张数 |
+| `encoded`、`reused` | 本次实际尝试编码和复用缓存的张数，两者都包含因画质回退的结果 |
+| `fallback`、`written`、`bytes` | 因画质回退的张数、本次改写的 DDS 数、全部有效 DDS 的总字节数 |
+| `planMs`、`cookMs` | 输入摘要与预筛耗时、查缓存与生成衍生文件的耗时，单位毫秒 |
+
+本机 `cache/cooked-textures` 可在不同工程、测试版与正式版间复用，按原图摘要、编码器及依赖版本校验。最多并发编码两张，内存紧张时可用 `--jobs 1`。缓存损坏会在下一次构建重建。遇到 `texture_cook_failed` 时请按报错检查图片、模型或缓存目录，修复后去掉 `--no-build` 重建。
+
+有候选图时，`data/engine/cooked/textures/index.json` 记录编码版本、逻辑名称与原图摘要，以及回退到原图的摘要。模型内嵌图用 `assets/模型.glb#0` 这样的名称。构建和打包会核对来源、索引及配套 DDS。将选项改回 `"source"` 并重建会从本次构建中移除衍生文件，工程原件保持不变。
+
+## 交付方式和耗时
+
+默认同时生成展开的游戏目录、ZIP 和同名 `.manifest.json` 清单。只需交付压缩包时，加 `--zip-only`。引擎从已核对的构建文件直接写入 ZIP，同时核对各文件的 SHA-256，最后重读压缩包检查 CRC。校验失败时不会替换上一次有效的交付。两种方式的 ZIP 和清单内容一致。
+
+```powershell
+python ifscape.py package $p -p windows --dest ..\ship --zip-only --json
+python ifscape.py hub export $p -p windows --dest ..\trials --zip-only --json
+```
+
+`package` 会复用同名目标，发现本地改动时停止。若目标已包含展开目录，改成只生成 ZIP 时应指定新的 `--dest`。需要保留多个版本时用 `hub export`，每次会创建新的子目录。两者均不上传文件。分享前检查来源和分发许可。
+
+在 JSON 结果中，`archive` 和 `manifest` 给出交付文件路径。只生成 ZIP 时 `zipOnly` 为真，`directory` 为 `null`。耗时只记在本次返回的 `work` 中，不写入交付清单。
+
+| 字段 | 判断依据 |
+| --- | --- |
+| `buildMs`、`packageMs` | 分别为构建或复核已有构建所用时间、从检查输入到写出交付所用时间，单位毫秒 |
+| `inputsMs`、`prepareMs` | 工程与构建身份核对、已有交付检查和输入文件定位 |
+| `copyMs`、`inventoryMs` | 生成展开副本、整理许可说明和核对文件清单。只生成 ZIP 时 `copyMs` 为零 |
+| `zipMs`、`crcMs`、`installMs` | 写入 ZIP、重读核对 CRC、计算归档摘要并放入最终位置 |
+| `sourceBytes`、`storedFiles`、`storedBytes` | 全部展开文件字节数、跳过二次压缩的媒体文件数及其字节数 |
+
+体积至少 32 KiB 的常见图片、音视频文件会先试压开头 8 KiB。若试压节省不超过 2%，直接存放原字节。模型、代码和小图仍使用 Deflate。
+
 ## Web
 
 部署包中的文件需要在同一目录下，通过 HTTP 本地预览，线上使用 HTTPS。为 `.wasm` 提供 `application/wasm` 类型。允许对 `game.data` 做传输压缩，确保服务器发送正确的 `Content-Encoding`。用 `serve --help` 查看本机预览选项。

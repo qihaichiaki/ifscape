@@ -202,6 +202,11 @@ class Check:
             "gl43",
         ):
             self.issue("/player/windowsRenderer", "expected auto, gl33 or gl43")
+        if isinstance(game.get("player"), dict) and game["player"].get("windowsTextures", "source") not in (
+            "source",
+            "bc7",
+        ):
+            self.issue("/player/windowsTextures", "expected source or bc7")
         if isinstance(game.get("scene"), str) and not game["scene"].endswith(".json"):
             self.issue("/scene", "expected a .json scene")
         self.reference("/scene", game.get("scene"), "scenes/")
@@ -397,17 +402,26 @@ class Check:
             self.ranges("/ocean", ocean, positive="waveScale clarity", nonnegative="waveHeight foamWidth",
                         unit="reflection")
         env = self.obj("", data, "environment")
-        self.fields("/environment", env, vectors={"direction": 3, "wind": 2, "mirrorPoint": 3, "mirrorNormal": 3},
-                    colors="sky horizon ground sun ambient mistColor",
-                    numbers="intensity fogStart fogEnd shadowSize exposure bloom bloomThreshold vignette saturation "
-                            "ambientOcclusion occlusionRadius clouds cloudScale cloudSpeed stars shafts haze sunSize "
-                            "shadowSoftness moon nebula aurora iblIntensity iblRotation iblBackground mirrorScale "
-                            "mistDensity mistHeight mistHalfHeight mistSun",
-                    flags="shadows fxaa")
-        self.ranges("/environment", env, positive="occlusionRadius cloudScale sunSize",
-                    nonnegative="intensity bloom bloomThreshold saturation stars shafts haze nebula aurora iblIntensity "
-                                "mistDensity",
-                    unit="vignette ambientOcclusion clouds shadowSoftness moon iblBackground mirrorScale mistSun")
+        self.fields(
+            "/environment",
+            env,
+            vectors={"direction": 3, "wind": 2, "mirrorPoint": 3, "mirrorNormal": 3},
+            colors="sky horizon ground sun ambient mistColor",
+            numbers="intensity fogStart fogEnd shadowSize exposure bloom bloomThreshold vignette saturation "
+            "ambientOcclusion occlusionRadius clouds cloudScale cloudSpeed stars shafts haze sunSize "
+            "shadowSoftness moon nebula aurora iblIntensity iblRotation iblBackground mirrorScale "
+            "mistDensity mistHeight mistHalfHeight mistSun temporalSharpness",
+            flags="shadows fxaa shadowCache temporalAA",
+        )
+        self.ranges(
+            "/environment",
+            env,
+            positive="occlusionRadius cloudScale sunSize",
+            nonnegative="intensity bloom bloomThreshold saturation stars shafts haze nebula aurora iblIntensity "
+            "mistDensity",
+            unit="vignette ambientOcclusion clouds shadowSoftness moon iblBackground mirrorScale mistSun "
+            "temporalSharpness",
+        )
         if number(env.get("mistHalfHeight")) and env["mistHalfHeight"] < .001:
             self.issue("/environment/mistHalfHeight", "expected at least 0.001 metres")
         if vector(env.get("mirrorNormal"), 3) and math.hypot(*env["mirrorNormal"]) <= 1.e-6:

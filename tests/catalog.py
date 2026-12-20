@@ -140,6 +140,24 @@ def all_checks(work, reports, jobs, base):
     yield Check("core", "ifscape.py", "windows", ("build", "templates/2d", "--tests", "--json", *parallel))
     yield Check("input_tracks", "tests/regression/input_tracks.py", "both", ("--work", work / "input_tracks", *parallel))
     yield Check(
+        "cooked_textures",
+        "tests/visual/cooked_textures.py",
+        "windows+art",
+        ("--work", work / "cooked_textures", "--reports", reports / "cooked_textures", *parallel),
+    )
+    yield Check(
+        "temporal",
+        "tests/visual/temporal.py",
+        "windows+art",
+        ("--work", work / "temporal", "--reports", reports / "temporal", *parallel),
+    )
+    yield Check(
+        "shadow_refresh",
+        "tests/visual/shadow_refresh.py",
+        "windows",
+        ("--work", work / "shadow_refresh", "--reports", reports / "shadow_refresh", *parallel),
+    )
+    yield Check(
         "native_lights",
         "tests/visual/native_lights.py",
         "windows",
@@ -373,6 +391,13 @@ AREAS = {
     "engine/src/playtest/motion.hpp": "motion",
     "engine/src/animation/": "motion",
     "engine/src/animation/animation3d.cpp": "animation3d",
+    "engine/src/animation/animation_graph3d.cpp": "core animation3d",
+    "engine/src/animation/graph": "core animation3d",
+    "engine/src/animation/linear_keys": "core animation3d replay.locomotion",
+    "engine/tests/linear_keys.hpp": "core animation3d",
+    "engine/include/ifscape/animation_graph3d.hpp": "core animation3d",
+    "engine/tests/animation_graph_tests.hpp": "core animation3d",
+    "docs/animation_graph3d.md": "core animation3d",
     "engine/src/animation/root_motion": "animation3d cli.root_motion",
     "engine/include/ifscape/animation3d.hpp": "animation3d",
     "engine/shaders/world.vert": "animation3d",
@@ -380,10 +405,13 @@ AREAS = {
     "toolchain/assets/root_motion.py": "animation3d cli.root_motion",
     "toolchain/assets/root_bake.py": "animation3d cli.root_motion",
     "toolchain/assets/gait": "animation3d cli.gait",
-    "toolchain/assets/retarget_io.py": "cli.root_motion cli.retarget cli.gait",
+    "toolchain/assets/retarget": "cli.retarget cli.retarget_plan",
+    "toolchain/assets/retarget_io.py": "cli.root_motion cli.retarget cli.gait cli.retarget_plan",
+    "toolchain/assets/retarget_pose.py": "cli.root_motion cli.retarget cli.gait cli.retarget_plan",
+    "docs/retarget": "cli.retarget cli.retarget_plan",
     "toolchain/assets/models.py": "cli.root_motion cli.dcc",
     "docs/animation3d.md": "animation3d cli.root_motion cli.gait",
-    "templates/locomotion/assets/models/actor.glb": "animation3d cli.root_motion cli.gait",
+    "templates/locomotion/assets/models/actor.glb": "animation3d cli.root_motion cli.gait cli.retarget cli.retarget_plan",
     "templates/locomotion/assets/gait.motion.json": "cli.gait",
     "apps/studio/frontend/docks.js": "navigation locations audio_changes",
     "apps/studio/tests/browser.py": "navigation locations audio_changes shortcuts regions preview",
@@ -436,7 +464,7 @@ AREAS = {
     "docs/acoustic-scenes.md": "acoustic_scenes",
     "engine/src/replay/": "cli.projects cli.timing trace_coverage paced_replay",
     "engine/src/scripting/": "cli.scripts scripting regions",
-    "engine/src/rendering/": "platform2d_render replay.2d replay.3d probes spotlights native_lights mist",
+    "engine/src/rendering/": "platform2d_render replay.2d replay.3d probes spotlights native_lights shadow_refresh temporal mist",
     "engine/shaders/": "platform2d_render probes spotlights native_lights mist",
     "tests/fixtures/platform2d/": "cli.replay_preview trace_coverage paced_replay platform2d_render regions",
     "tests/fixtures/media/": "cli.art cli.compare tutorial",

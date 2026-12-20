@@ -4,6 +4,10 @@
 
 要先体验完整的角色流程，打开[第三人称运动模板](../templates/locomotion/README.md)。按 Tab 查看实际速度、周期行程和落脚信息。沿台阶跑到条纹墙，再对照[姿势脚本](../templates/locomotion/assets/scripts/pose.lua)检查受阻时的步态、声音和足部修正。
 
+要把步态接到起跳、落地、攻击等动作，并在打断时接续当前姿势，可直接把本页的配置接入[角色动画状态图](animation_graph3d.md)。
+
+多人使用同一套角色时，C++ 中每个模型与配置只需构造一次播放器或只读动作图。导入时，如果一个片段的骨骼轨道都是线性插值且共享关键帧时间，引擎会合并时间轴，每次采样只查一次区间。关键帧保留原始精度。不同时间轴、阶跃和三次曲线照常按轨道采样，无需为此重烘动作。
+
 ## 把落脚点对齐
 
 在 `assets/gait.motion.json` 中写入下面的配置。示例使用 [Quaternius Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html) 的原地片段。角色根节点由[移动控制器](character3d.md)驱动。相位表示已走过的周期比例，譬如长度为 1.2 秒的动作在 0.3 秒落脚，标记值就是 0.25。

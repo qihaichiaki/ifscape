@@ -1,0 +1,216 @@
+"""Numerically check native temporal reconstruction against high-resolution coverage."""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+import sys
+
+if not __package__:
+    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from tests.support.host import require
+from toolchain.paths import TOOLS
+from toolchain.projects.project import Project, build, write_json
+from toolchain.sessions.runner import execute
+
+sys.path.insert(0, str(TOOLS / "python"))
+import numpy as np
+from PIL import Image
+
+
+SCRIPT = """
+return {
+  update=function(c)
+    local f=c.frame
+    if f>=27 and f<=44 then
+        local x=(f-26)*.008
+        c.camera3D({eye={x,0,8},target={x,0,0}})
+        c.set("slider",{position={-1.65+.24*(f-27),0,1},visible=f<40})
+    end
+    if f==46 then c.camera3D({eye={6,0,8},target={6,0,0}}) end
+    if f==47 then c.camera3D({ortho=false,eye={0,0,8},target={0,0,0}}) end
+    if f==52 then c.environment({temporalAA=false}) end
+    if f==53 then c.environment({temporalAA=true}) end
+  end,
+  draw=function(c)
+    c.rect(7,4,16,5,c.frame%2==0 and "#00ff00" or "#0000ff",0)
+  end
+}
+"""
+
+
+def fixture(root):
+    script = root / "assets/scripts/main.lua"
+    script.parent.mkdir(parents=True, exist_ok=True)
+    script.write_text(SCRIPT, encoding="utf-8")
+    write_json(
+        root / "game.json",
+        dict(
+            id="temporal",
+            title="TAA",
+            width=448,
+            height=288,
+            scene="scenes/slats.json",
+            script="assets/scripts/main.lua",
+        ),
+    )
+    camera = dict(eye=[0, 0, 8], target=[0, 0, 0], ortho=True, height=4.5, near=0.1, far=40)
+    env = dict(
+        shadows=False,
+        bloom=0,
+        ambientOcclusion=0,
+        fxaa=False,
+        vignette=0,
+        samples=1,
+        fogStart=30,
+        fogEnd=55,
+        temporalAA=True,
+        temporalSharpness=0,
+    )
+
+    def model(color):
+        return dict(model="@cube", color=color, unlit=True)
+
+    entities = [
+        dict(id="wall", position=[0, 0, -0.1], scale=[24, 14, 0.2], mesh=model("#191919")),
+        dict(id="slider", position=[-2, 0, 1], visible=False, scale=[0.76, 1.7, 0.1], mesh=model("#bf1010")),
+    ]
+    entities.extend(
+        dict(
+            id=f"bar{i}",
+            position=[-2.72 + i * 0.081, 0, 0.3],
+            scale=[0.012, 3.1, 0.023],
+            rotation=[0, 0, 11.57],
+            mesh=model("#b4b4b4"),
+        )
+        for i in range(68)
+    )
+    write_json(root / "scenes/slats.json", dict(name="slats", camera3d=camera, environment=env, entities=entities))
+    return Project.load(str(root))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--work", type=Path, required=True)
+    parser.add_argument("--reports", type=Path, required=True)
+    parser.add_argument("--jobs", type=int, default=4)
+    args = parser.parse_args()
+    work, reports = args.work.absolute(), args.reports.absolute()
+    project = fixture(work / "map")
+    binary = build(project, "windows", work / "build", clean=False, no_build=False, quiet=True, jobs=args.jobs)
+
+    def run(key, steps, history=None, backend="auto"):
+        script = dict(steps=steps, windowsRenderer=backend)
+        if history:
+            script["renderHistory"] = history
+        report = execute(project, "windows", binary, script, reports / key, render=True, timeout=90)
+        write_json(reports / key / "run.json", report)
+        require(report["ok"] and not any(report["released"].values()), report.get("errors"))
+        return report
+
+    def capture(f):
+        return dict(op="capture", name=f"f{f}", gameOnly=True)
+
+    def advance(n):
+        return dict(op="advance", frames=n)
+
+    def image(key, f):
+        with Image.open(reports / key / f"f{f}.png") as im:
+            return np.asarray(im.convert("RGB"), dtype=np.float32)
+
+    def stages(report):
+        return {shot["frame"]: shot["state"]["resources"]["gpu"]["stage"] for shot in report["snapshots"]}
+
+    plain = run("single", [advance(24), capture(24)])
+    require(not plain["final"]["resources"]["gpu"]["stage"]["temporal"]["enabled"], "isolated image changed")
+    steps = []
+    last = 0
+    for f in (*range(48), 51, 52, 53, 60):
+        if f > last:
+            steps.append(advance(f - last))
+        steps.extend([capture(f), dict(op="snapshot", name=str(f))])
+        last = f
+    steps.append(capture("repeat"))
+    full = run("full", steps, 1)
+    stage = stages(full)
+    if not stage[0]["temporal"]["supported"]:
+        require(not stage[24]["temporal"]["enabled"], "fallback enabled temporal")
+        print("Validated portable fallback.")
+        return
+    require(stage[24]["temporal"]["samples"] == 25 and stage[24]["savedDraws"] >= 66, stage[24])
+    require(stage[33]["temporal"]["moving"] == 1 and stage[33]["temporal"]["tracked"] == 70, stage[33])
+    require(stage[46]["temporal"]["reset"] == stage[47]["temporal"]["reset"] == "camera", stage[46])
+    # 59 is the requested warm-up draw after a six-tick gap. It is
+    # the first centered frame, and the capture at 60 is the second.
+    require(stage[60]["temporal"]["samples"] == 2, stage[60])
+    require(not stage[52]["temporal"]["enabled"] and stage[53]["temporal"]["samples"] == 1, stage[53])
+    require(full["captures"][-1]["sha256"] == full["captures"][-2]["sha256"], "repeat modified history")
+    sparse = run(
+        "sparse",
+        [
+            advance(22),
+            dict(op="tap", key="SPACE"),
+            capture(24),
+            dict(op="pause", value=True),
+            advance(99),
+            dict(op="step", frames=2),
+            capture(26),
+        ],
+        24,
+    )
+    require(sparse["renderHistory"] == dict(previous=24, warmupDraws=25), sparse.get("renderHistory"))
+    for f in (24, 26):
+        require(np.array_equal(image("full", f), image("sparse", f)), ("wrong sampling clock", f))
+    gl33 = run("portable", [advance(24), capture(24)], 8, "gl33")
+    require(not gl33["final"]["resources"]["gpu"]["stage"]["temporal"]["enabled"], "GL33 attempted temporal")
+    require(np.array_equal(image("single", 24), image("portable", 24)), "GL33 fallback changed")
+    for f in (27, 28, 39, 40, 46):
+        im = image("full", f)
+        require(im[6, 10, 1 + f % 2] == 255 and im[6, 10, 2 - f % 2] == 0, ("HUD blended", f))
+        if f >= 40:
+            require(abs(im[:, :, 0] - im[:, :, 1])[20:, :].max() <= 1, ("trailing red", f))
+    # Compare reconstructed coverage with 16 subpixel samples from a 4x
+    # larger unfiltered native render. Exclude the HUD and slat end caps.
+    pan = [advance(24), capture(24), advance(2)]
+    for f in range(27, 45):
+        pan.extend([advance(1), capture(f)])
+    run("raw", pan)
+    game = project.game.copy()
+    game.update(width=448 * 4, height=288 * 4)
+    write_json(binary / "data/game.json", game)
+    run("supersample", pan)
+
+    def linear(im):
+        return ((im[:, :, 0] / 255 + 0.055) / 1.055) ** 2.4
+
+    gold = linear(image("supersample", 24)).reshape(288, 4, 448, 4).mean(axis=(1, 3))
+    area = np.s_[64:224, 90:358]
+
+    def error(im):
+        return float(np.abs((linear(im) - gold)[area]).mean())
+
+    raw = error(image("single", 24))
+    filtered = [error(image("full", f)) for f in range(16, 27)]
+
+    # Compare the change in residual over time, not the absolute change
+    # of consecutive frames (the camera and foreground really did move).
+    def pan_errors(key):
+        residual = []
+        for f in range(27, 45):
+            reference = linear(image("supersample", f)).reshape(288, 4, 448, 4).mean(axis=(1, 3))
+            residual.append((linear(image(key, f)) - reference)[area])
+        return dict(error=float(np.abs(residual).mean()), flicker=float(np.abs(np.diff(residual, axis=0)).mean()))
+
+    unfiltered = pan_errors("raw")
+    temporal = pan_errors("full")
+    summary = dict(raw=raw, filtered=filtered, ratio=max(filtered) / raw, panRaw=unfiltered, panTemporal=temporal)
+    print(summary, flush=True)
+    write_json(reports / "coverage.json", summary)
+    require(max(filtered) < raw * 0.55, "insufficient thin-edge coverage")
+    require(temporal["error"] < unfiltered["error"] * 0.90, "moving edges lost detail")
+    require(temporal["flicker"] < unfiltered["flicker"] * 0.85, "moving edges flicker")
+
+
+if __name__ == "__main__":
+    main()

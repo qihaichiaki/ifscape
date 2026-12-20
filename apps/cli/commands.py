@@ -249,6 +249,7 @@ def dispatch(args, emit):
         raise Problem("usage", "--tests requires a Windows build and cannot be combined with --no-build.")
     release = (args.command == "package" and not (args.dev or args.test_host)) or getattr(args, "release", False)
     directory = project.build_dir(args.platform, args.build_dir, args.dev, release)
+    build_start = time.perf_counter()
     binary = build(project, args.platform, directory, clean=args.clean, no_build=args.no_build, quiet=args.json,
                    jobs=args.jobs, tests=tests, dev=args.dev, release=release)
     base = {"project": project.id, "platform": args.platform, "dev": args.dev,
@@ -257,9 +258,14 @@ def dispatch(args, emit):
         return {**base, "buildDir": str(directory), "bin": str(binary), "coreTestsRun": tests,
                 "work": None if args.no_build else read_object(directory / ".ifscape-work.json")}
     if args.command == "package":
+        build_ms = round((time.perf_counter() - build_start) * 1000, 2)
         default = location("build") / "test-hosts" if args.test_host else location("dist") / f"v{VERSION}"
         dest = Path(args.dest).expanduser() if args.dest else default
-        return package(project, args.platform, binary, dest, dev=args.dev, test_host=args.test_host)
+        delivery = package(
+            project, args.platform, binary, dest, dev=args.dev, test_host=args.test_host, zip_only=args.zip_only
+        )
+        delivery["work"]["buildMs"] = build_ms
+        return delivery
     if args.command == "timing":
         result = timing.measure(args, project, binary, plan)
     elif args.command == "bake":

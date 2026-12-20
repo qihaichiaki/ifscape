@@ -44,6 +44,7 @@ void DepthLayers::prepare(int size,int count,int unit) {
     // A complete texture is required on WebGL even for inactive samplers.
     size_=count?size:1;
     layers_=std::max(1,count);
+    ++revision_;
     bind(unit);
     glTexImage3D(GL_TEXTURE_2D_ARRAY,0,GL_DEPTH_COMPONENT24,size_,size_,layers_,0,
                  GL_DEPTH_COMPONENT,GL_UNSIGNED_INT,nullptr);
@@ -62,11 +63,12 @@ void DepthLayers::prepare(int size,int count,int unit) {
     if (status!=GL_FRAMEBUFFER_COMPLETE)
         throw std::runtime_error("incomplete shadow framebuffer: "+std::to_string(status));
 }
-void DepthLayers::begin(int layer) const {
+void DepthLayers::begin(int layer, bool clear) const {
     glBindFramebuffer(GL_FRAMEBUFFER,target_.id());
     glFramebufferTextureLayer(GL_FRAMEBUFFER,GL_DEPTH_ATTACHMENT,depths_.id(),0,layer);
     glViewport(0,0,size_,size_);
-    glClear(GL_DEPTH_BUFFER_BIT);
+    if (clear)
+        glClear(GL_DEPTH_BUFFER_BIT);
 }
 
 void Shadows::prepare(const Camera3D& camera,const Environment& env) {
@@ -94,10 +96,6 @@ void Shadows::prepare(const Camera3D& camera,const Environment& env) {
         span*=3.6f;
     }
 }
-const Mat4& Shadows::begin(int index) {
-    layers_.begin(index);
-    return matrices_[index];
-}
 void Shadows::apply(Program& shader) const {
     layers_.bind(3);
     shader.set("shadowMap",3); shader.set("cascadeCount",count_);
@@ -121,8 +119,8 @@ void LightGrid::gather(const World& world,Textures& textures) {
         const Vec3 energy=radiance(Vec3(lamp.color))*lamp.intensity;
         const float outer=angle>0?std::cos(angle):-2.f;
         const float inner=std::cos(angle*(1-lamp.softness));
-        lights_.push_back({Vec4(pos,lamp.range),Vec4(energy,outer),Vec4(axis,inner),Vec3(transform[1]),
-                           glm::length(energy)/(1+glm::dot(delta,delta)),&lamp});
+        lights_.push_back({Vec4(pos, lamp.range), Vec4(energy, outer), Vec4(axis, inner), Vec3(transform[1]),
+                           glm::length(energy) / (1 + glm::dot(delta, delta)), &lamp, unsigned(lights_.size())});
     }
     std::stable_sort(lights_.begin(),lights_.end(),[](const Light& a,const Light& b) {
         if (a.source->priority!=b.source->priority) return a.source->priority>b.source->priority;

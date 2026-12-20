@@ -52,6 +52,7 @@ def register(command):
     export.add_argument("project", help="trusted game folder, game.json or ID")
     export.add_argument("--platform", "-p", choices=("windows", "web"), default="windows")
     export.add_argument("--dest", help="parent directory, defaults to the configured dist folder")
+    export.add_argument("--zip-only", action="store_true", help="write the ZIP and manifest without an expanded copy")
     export.add_argument("--dev", action="store_true", help="enable playtest feedback with session-only saves")
     export.add_argument("--jobs", "-j", type=int)
     export.add_argument("--preview", action="store_true", help="show project and output settings without building")
@@ -341,7 +342,15 @@ def dispatch(args):
             target = info["targets"][args.require]
             info.update(required=args.require, ok=target["ready"])
             if not target["ready"]:
-                info["error"] = {"code": "missing_tools", "message": "请检查未就绪的工具和修复指引。", **target}
+                fixes = [check["remedy"] for check in info["checks"] if check["id"] in target["blockedBy"]]
+                if args.require in ("studio", "studio-windows") and info["targets"]["studio-web"]["ready"]:
+                    fixes.append("可用 studio open 工程目录 --target web 启动 Web 工作台。")
+                info["error"] = {
+                    "code": "missing_tools",
+                    "message": "请检查未就绪的工具和修复指引。",
+                    "remedy": "\n".join(dict.fromkeys(fixes)),
+                    **target,
+                }
         return info
     if args.action == "verify":
         from toolchain.workspace.installation import verify

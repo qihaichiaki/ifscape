@@ -33,6 +33,14 @@ TEMPLATE_STEMS = {
     "locomotion": "mover",
 }
 TEMPLATES = (*TEMPLATE_STEMS, *BUNDLED_EXAMPLES)
+# Full inventories come from Git. Fail even before assembly if an entry
+# point or the artist's source and license information was left out.
+STARTER_FILES = (
+    *(f"templates/{name}/game.json" for name in TEMPLATE_STEMS),
+    *(f"examples/{name}/game.json" for name in BUNDLED_EXAMPLES),
+    "templates/locomotion/NOTICE.txt",
+    "templates/locomotion/art/SOURCE.md",
+)
 
 
 class Problem(Exception):
@@ -291,9 +299,11 @@ def new_project(target: str, template: str | None, name: str | None, title: str 
         name = _allocate_id(dest, title, template, rules)
     name = check_id(name if name is not None else dest.name)
     source = (EXAMPLES if template in BUNDLED_EXAMPLES else ROOT / "templates") / template
-    if template in BUNDLED_EXAMPLES and not rules.guard_project(source / "game.json").is_file():
-        raise Problem("missing_example", "当前安装缺少这个学习示例，请核对工作包或改用基础模板。", template=template)
-    game = read_object(source / "game.json")
+    descriptor = rules.guard_project(source / "game.json")
+    if not descriptor.is_file():
+        code = "missing_example" if template in BUNDLED_EXAMPLES else "missing_template"
+        raise Problem(code, "缺少工程起点，请校验安装。", template=template, file=str(descriptor))
+    game = read_object(descriptor)
     game.update(id=name, title=title or name)
     try:
         dest.parent.mkdir(parents=True, exist_ok=True)
@@ -337,28 +347,23 @@ def _populate(dest, source, game, rules):
     # seen by the player, including on machines with core.autocrlf=true.
     (dest / ".gitattributes").write_bytes((ROOT / ".gitattributes").read_bytes())
 
-    # A learning project can have local state after opening it. Only bring its
+    # A starter can have local state after opening it. Only bring its
     # authored inputs along and check each child before entering a directory.
     def populate(folder):
         for file in folder.iterdir():
             if file.name in {".git", "__pycache__"} or file == source / "game.json":
                 continue
-            if (
-                source.parent == EXAMPLES
-                and folder == source
-                and file.name
-                not in {
-                    "assets",
-                    "scenes",
-                    "tests",
-                    "art",
-                    "src",
-                    "cover.png",
-                    "README.md",
-                    "PLAY.md",
-                    *PROJECT_NOTICES,
-                }
-            ):
+            if folder == source and file.name not in {
+                "assets",
+                "scenes",
+                "tests",
+                "art",
+                "src",
+                "cover.png",
+                "README.md",
+                "PLAY.md",
+                *PROJECT_NOTICES,
+            }:
                 continue
             rules.guard_project(file)
             if file.is_dir():
@@ -429,5 +434,12 @@ def build(project: Project, platform: str, directory: Path, *, clean: bool, no_b
     if no_build:
         from toolchain.build.lua_players import check_existing
 
-        check_existing(project, directory, platform, "release" if release else "dev" if dev else "test")
+        profile = "release" if release else "dev" if dev else "test"
+        if not check_existing(project, directory, platform, profile) and platform == "windows" and not dev:
+            # A source-built host can also contain a stale cook, including a
+            # previous opt-in subsequently removed from the project manifest.
+            from toolchain.build import identity, textures
+
+            if textures.setting(project.game) == "bc7" or (folder / "data" / textures.FOLDER).exists():
+                identity.verify_build(project, directory, platform, identity.identify(project), profile=profile)
     return folder

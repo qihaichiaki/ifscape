@@ -1,0 +1,76 @@
+"""Prepare an editable retarget profile without modifying either GLB."""
+
+from __future__ import annotations
+
+import argparse
+import json
+from pathlib import Path
+import sys
+
+from toolchain.build.package import sha256
+from toolchain.paths import TOOLS
+from toolchain.projects.project import Problem
+from toolchain.workspace.workspace import guard
+from .retarget import name, valid
+
+
+def register(actions):
+    parser = actions.add_parser(
+        "retarget-plan",
+        allow_abbrev=False,
+        help="Match skeletons and check motion coverage before baking a GLB library",
+    )
+    parser.add_argument("source", type=Path, help="Source rig or animation-only GLB")
+    parser.add_argument("target", type=Path, help="Target character GLB")
+    parser.add_argument("--root", help="Source motion root. Defaults to shared root or pelvis")
+    parser.add_argument(
+        "--map", metavar="SOURCE=TARGET", action="append", default=[], help="Explicit joint pair, repeatable"
+    )
+    parser.add_argument("--clip", action="append", help="Source clip name, repeatable. Defaults to the entire library")
+    parser.add_argument("--prefix", default="", help="Prefix for added clips to avoid name conflicts")
+    parser.add_argument("--out", type=Path, help="New retarget profile JSON. Omit for read-only inspection")
+    parser.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
+
+
+def dispatch(args):
+    source, target = guard(args.source), guard(args.target)
+    for p in (source, target):
+        if not p.is_file():
+            raise Problem("missing_source", "Retarget input is missing.", file=str(p))
+        if p.suffix.lower() != ".glb":
+            raise Problem("bad_model", "Retarget planning expects two self-contained GLBs.", file=str(p))
+    output = guard(args.out) if args.out else None
+    if output and (output.suffix.lower() != ".json" or output.exists() or output.is_symlink()):
+        raise Problem("retarget_output", "Choose a new JSON path for the profile.", file=str(output))
+    overrides = {}
+    for value in args.map:
+        key, _, joint = value.partition("=")
+        valid(name(key) and name(joint) and key not in overrides, "/map", "Use --map SOURCE=TARGET once per joint")
+        overrides[key] = joint
+    if str(TOOLS / "python") not in sys.path:
+        sys.path.insert(0, str(TOOLS / "python"))
+    try:
+        from .retarget_analysis import analyze
+    except ImportError as exc:
+        raise Problem("missing_tools", "Retarget planning requires the NumPy art tools.") from exc
+
+    digests = [sha256(source), sha256(target)]
+    result = analyze(source, target, args.clip, args.prefix, args.root, overrides)
+    if [sha256(guard(p)) for p in (source, target)] != digests:
+        raise Problem("changed", "A retarget input changed during analysis. Run again.")
+    if output:
+        encoded = json.dumps(result["profile"], ensure_ascii=False, allow_nan=False, indent=2) + "\n"
+        guard(output).parent.mkdir(parents=True, exist_ok=True)
+        try:
+            with output.open("x", encoding="utf-8", newline="\n") as stream:
+                stream.write(encoded)
+        except FileExistsError as exc:
+            raise Problem("retarget_output", "The profile destination already exists.", file=str(output)) from exc
+        result.update(file=str(output), sha256=sha256(output))
+    return {
+        **result,
+        "source": str(source),
+        "target": str(target),
+        "sourceSha256": digests[0],
+        "targetSha256": digests[1],
+    }

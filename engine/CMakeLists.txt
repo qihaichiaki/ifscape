@@ -30,6 +30,9 @@ target_compile_definitions(ifscape_codecs PRIVATE _CRT_SECURE_NO_WARNINGS)
 add_library(ifscape_core STATIC
   src/animation/animation.cpp
   src/animation/animation3d.cpp
+  src/animation/animation_graph3d.cpp
+  src/animation/graph.cpp
+  src/animation/linear_keys.cpp
   src/animation/constraints.cpp
   src/animation/footing3d.cpp
   src/animation/document.cpp
@@ -84,6 +87,7 @@ include(src/navigation/Navigation.cmake)
 add_library(ifscape_render STATIC
   src/rendering/canvas.cpp
   src/rendering/clouds.cpp
+  src/rendering/cooked.cpp
   src/rendering/effects.cpp
   src/rendering/gl.cpp
   src/rendering/gltf.cpp
@@ -97,7 +101,9 @@ add_library(ifscape_render STATIC
   src/rendering/primitives.cpp
   src/rendering/renderer.cpp
   src/rendering/sea.cpp
+  src/rendering/shadow_cache.cpp
   src/rendering/stage.cpp
+  src/rendering/temporal.cpp
   src/rendering/probes.cpp
 )
 if(NOT EMSCRIPTEN)

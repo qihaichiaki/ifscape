@@ -1,5 +1,18 @@
 # 给房间布光
 
+## 原生时间抗锯齿
+
+在场景的 `environment` 中设置 `"temporalAA": true`，或在 Studio 的「镜头与光照 → 成像」中开启，保存后连续试玩。默认关闭。第三人称运动模板已开启。Windows 4.3 路径在不透明物体的线性 HDR 图上做时间重建，使用 16 个循环采样位置。色调映射后可以用 `temporalSharpness` 调节锐化，范围 0 到 1，默认 0.18。以原生分辨率检查细线、移动的高光和被遮挡后重新出现的背景。
+
+| 观察方式 | 采样 |
+| --- | --- |
+| Windows 4.3 连续试玩、实绘基准、带 `--history` 的回放 | 每帧一个抖动样本，结合运动和深度重建。首帧、镜头突切、视口改变、较长间断时从中心样本重启 |
+| Web、Windows 3.3、独立截图、Studio 编辑视角与反馈取证 | 使用 `samples` 与 `fxaa`，不会把编辑镜头带入游戏历史 |
+
+运动向量跟随相机、独立实例、骨骼蒙皮和风摆。新出现的物体或形态权重变化时会放弃对应历史。玻璃、水面、粒子、后处理和 HUD 在重建后绘制，不积累它们自己的历史。低分辨率下的快速平移、动画贴图和细小高光仍可能出现闪烁或残影。高亮文字和硬边像素风建议对照回退方案。
+
+`resources.gpu.stage.temporal` 报告实际启用状态、连续帧数、重置原因、屏幕抖动（像素）、跟踪与失效图元数及目标内存。两份历史和一份运动缓冲合计每像素 24 字节，启用时取消原多重采样缓冲。用 [画面研读](study.md) 检查画面，用 [帧分析](frame-profile.md) 同时比较 `opaque` 和 `temporal`。运动重投影与邻域裁剪参考 [Yang 等的时间抗锯齿综述](https://www.leiy.cc/publications/TAA/TemporalAA.pdf#page=6)。
+
 ## 彩窗和光束
 
 将下面的实体放在窗外或灯具里。局部 −Z 指向照射方向，+Y 指向图像上端。例中绕 X 转 −55°，再绕 Y 转 90°，光束落在左下方的地板上。投影前可用一张分成红绿蓝白四块的 PNG 验证方向。光源和接收面之间需要有光路，若用灯片代替彩窗，请将灯片网格的 `castShadow` 设为 `false`，保留窗框和人物投影。
@@ -21,6 +34,26 @@
 - 最多 8 盏保留投影细节，另有 8 盏可参与体积散射。超出时按 `priority` 从高到低、再按相机处估算的亮度取舍。超出投影预算的灯仍可能以普通灯照亮表面。重要投影应保留预算。查看报告 `resources.gpu.stage` 下的 `lightOverflow`、`projectorOverflow`、`volumeOverflow`，配合 `spotShadows` 与 `volumeLights` 调整。
 
 Lua 可用 `c.light3D("rose", {scatter=.02, intensity=860})` 试光。C++ 修改实体的 `Light3D`。运行 `python -B -m tests spotlights` 验证跨端投影方向、颜色、透明滤光、遮挡、动态开关和优先级。方案参考[投影贴图](https://docs.unity.com/en-us/engine/6000.3/manual/lighting-overview/lighting-light-sources/cookies/introduction)、[体积光照](https://bartwronski.com/publications/)和[等角采样](https://diglib.eg.org/server/api/core/bitstreams/2143dfde-e77d-4507-a9fa-c82e529b7bbb/content#page=3)。若境的积分针对点光源附近的视线区间，先裁剪到光锥，再用等角采样降低近光源的噪声。
+
+## 原生阴影缓存
+
+Windows 的 `gl43` 路径默认启用 `environment.shadowCache`。改为 `false` 可强制完整重绘，便于核对新关卡。在 GL 3.3 和 Web 上，阴影始终按整层更新。配置不改变灯光预算、投影分辨率与滤波方式。
+
+没有变化就保留整层。物体移动、消失或改变剪裁贴图时，更新区域会同时覆盖新旧投影。蒙皮、形态键和风吹顶点会触发更新。投影矩阵变化、深度层重分配或单层超过 16384 个投影图元组会完整绘制。光源优先级决定哪些灯获得投影，选中集合不变时，各灯的深度纹理层保持稳定。
+
+同一聚光灯照到大量固定建筑和活动角色时，若固定部分连续三次更新保持稳定，且重绘区域较大，可额外保存固定部分深度。后续更新先恢复受影响区域中的建筑深度，再画剩余物体。每帧最多新增一份，每盏约 4 MiB，共至多 32 MiB。关闭缓存会释放这些纹理。太阳光级联使用原位更新。思路参考 [Unreal Engine 的阴影失效与静动分离](https://dev.epicgames.com/documentation/en-us/unreal-engine/virtual-shadow-maps-in-unreal-engine)，若境使用常规深度纹理、矩形裁剪和 [OpenGL 同格式图像复制](https://registry.khronos.org/OpenGL/extensions/ARB/ARB_copy_image.txt)。
+
+查看 `resources.gpu.stage.shadowCache`。首张截图常常只有完整绘制，要观察连续帧或在回放里多次捕获。
+
+| 指标 | 含义 |
+| --- | --- |
+| `reusedLayers`、`partialLayers`、`fullLayers` | 本帧保留、局部刷新、整层刷新的数量 |
+| `baseBuilds`、`baseRestores` | 本帧生成及复用的固定投影深度份数 |
+| `updatedTexels`、`totalTexels` | 本帧刷新矩形总面积与全部活动层面积，包括从固定深度恢复的区域 |
+| `savedCasters`、`savedTriangles` | 相对每层完整绘制省去的投影图元组及三角形数 |
+| `cpuBytes`、`gpuBytes` | 缓存中动态数组的容量估计和附加深度纹理的估计字节，后者已计入 `targetBytes` |
+
+运行 `python -B -m tests shadow_refresh` 对照缓存和完整绘制，覆盖静止、运动、删除、翻转、风力、相机、光源排序和存储扩容。结合[帧分析](frame-profile.md)查看实际耗时。刷新面积和绘制次数不等于 GPU 时间。
 
 ## 衡量每一盏灯的代价
 

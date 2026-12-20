@@ -24,7 +24,7 @@ from toolchain.build.package import inventory, sha256
 from toolchain.build import web_sdk
 from toolchain.build.toolchain import SDK_VERSION, environment
 from toolchain.paths import DEPENDENCIES
-from toolchain.projects.project import Problem, TEMPLATE_STEMS, VERSION, read_object, write_json
+from toolchain.projects.project import Problem, STARTER_FILES, VERSION, read_object, write_json
 from toolchain.workspace.locations import linked, overlap, protect_generated
 
 
@@ -90,7 +90,7 @@ def check_inputs(args):
 
     web_sdk.source()
     needed = [args.kit, ROOT / "apps/studio/build.py", ROOT / "licenses/README.md"]
-    needed.extend(ROOT / "templates" / name / "game.json" for name in TEMPLATE_STEMS)
+    needed.extend(ROOT / name for name in STARTER_FILES)
     for step in commands(args).values():
         needed.extend(ROOT / part for part in step if isinstance(part, str) and part.endswith(".py"))
     missing = [str(path) for path in dict.fromkeys(needed) if not path.is_file() or path.resolve() != path]
@@ -119,22 +119,37 @@ def prepare(args, head, *, check_only=False):
     job, dest, reports = args.work, args.dest, args.reports
     inputs = {"version": VERSION, "revision": head, "jobs": args.jobs, "kit": str(args.kit),
               "kitSha256": signature, "dest": str(dest), "reports": str(reports)}
+    names = list(commands(args))
+    require(args.start in names, "Choose a valid batch step")
     path = job / "batch.json"
     if path.exists():
         require(not linked(path) and path.is_file(), "Invalid batch receipt")
+        require(not any(linked(job / name) for name in WORK_NAMES), "Redirected batch output")
         record = read_object(path)
-        require(record["inputs"] == inputs, "Different inputs or revision. Choose a new batch.")
-        require(record["reports"] == outputs(reports) and record["dest"] == outputs(dest), "Earlier results changed")
-        for step in record["steps"]:
-            log = job / "logs" / (step["id"] + ".log")
-            require(log.is_file() and not linked(log) and sha256(log) == step["logSha256"], "Changed step log")
+        require(record.get("inputs") == inputs, "Different inputs or revision. Choose a new batch.")
+        require(
+            record.get("reports") == outputs(reports) and record.get("dest") == outputs(dest), "Earlier results changed"
+        )
     else:
         require(all(not p.exists() or p.is_dir() and not any(p.iterdir()) for p in (job, dest, reports)),
                 "Use empty initial locations")
         record = {"inputs": inputs, "steps": [], "reports": {}, "dest": {}}
-    names = list(commands(args))
-    require([row["id"] for row in record["steps"]] == names[:names.index(args.start)],
-            "Continue at the next step or choose new locations for a fresh run")
+    # Resolve log names only from the known command order, never from
+    # unvalidated receipt text. Check every previous step before appending.
+    rows = record.get("steps")
+    expected = names[: names.index(args.start)]
+    require(
+        isinstance(rows, list)
+        and all(isinstance(row, dict) for row in rows)
+        and [row.get("id") for row in rows] == expected,
+        "Continue at the next step or choose new locations for a fresh run",
+    )
+    for name, row in zip(expected, rows):
+        log = job / "logs" / (name + ".log")
+        require(
+            row.get("exitCode") == 0 and not linked(log) and log.is_file() and sha256(log) == row.get("logSha256"),
+            "Changed or failed step log: " + name,
+        )
     if not check_only and not path.exists():
         job.mkdir(parents=True, exist_ok=True)
         (job / "logs").mkdir()

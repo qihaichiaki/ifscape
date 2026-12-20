@@ -9,7 +9,7 @@ from toolchain.build import lua_players, web_sdk
 from toolchain.build.toolchain import SDK_VERSION
 from toolchain.workspace import locations, workspace
 from toolchain.build.package import sha256
-from toolchain.projects.project import BUNDLED_EXAMPLES, RESERVED, TEMPLATE_STEMS, Problem, VERSION, read_object
+from toolchain.projects.project import BUNDLED_EXAMPLES, RESERVED, STARTER_FILES, Problem, VERSION, read_object
 
 PACKAGE_TOOLS = ".local/tools"
 STUDIO_SOURCE_LAUNCHER = "scripts/Studio.cmd"
@@ -85,9 +85,15 @@ def core_files():
         "Engine/third_party/recastnavigation/Recast/Include/Recast.h",
         "Engine/third_party/recastnavigation/Detour/Include/DetourNavMesh.h",
         "Engine/licenses/README.md",
-        *(f"Engine/templates/{name}/game.json" for name in TEMPLATE_STEMS),
-        *(f"Engine/examples/{name}/game.json" for name in BUNDLED_EXAMPLES),
+        *(f"Engine/{name}" for name in STARTER_FILES),
     )
+
+
+BYTECODE = re.compile(
+    r"((?:Runtime/Lib|Engine/(?:toolchain|apps/cli))(?:/[A-Za-z_]\w*)*)/"
+    r"__pycache__/([A-Za-z_]\w*)\.cpython-314\.pyc",
+    re.ASCII,
+)
 
 
 def authoring_files(doc):
@@ -95,9 +101,15 @@ def authoring_files(doc):
     items = doc.get("files")
     if doc.get("version") != VERSION or not isinstance(items, dict) or not items:
         raise Problem("invalid_installation", "创作工具清单不完整。请在新目录解压完整工作包。")
-    seen = {name.casefold() for name in core_files()}
+    core = set(core_files())
+    seen = {name.casefold() for name in core}
     for name in items:
         parts = name.split("/")
+        if any(p.casefold() == "__pycache__" for p in parts) or name.casefold().endswith((".pyc", ".pyo")):
+            match = BYTECODE.fullmatch(name)
+            source = f"{match[1]}/{match[2]}.py" if match else None
+            if source not in items and source not in core:
+                raise Problem("invalid_installation", "启动缓存缺少对应的源码或路径无效。请核对原包。", entry=name)
         runtime = name.startswith(("Runtime/Lib/", "Runtime/tcl/", "Runtime/DLLs/", "Engine/.local/tools/python/"))
         if (
             not (runtime or (name.startswith("Engine/") and engine_input(name[7:])))
@@ -107,7 +119,7 @@ def authoring_files(doc):
                 not part
                 or part.endswith(".")
                 or RESERVED.fullmatch(part.split(".")[0])
-                or part.casefold() in {".git", "userdata", "feedback", "__pycache__"}
+                or part.casefold() in {".git", "userdata", "feedback"}
                 for part in parts
             )
         ):

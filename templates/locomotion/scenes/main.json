@@ -14,6 +14,7 @@
     "shadowSize": 19,
     "shadowCascades": 2,
     "shadowSoftness": 0.42,
+    "temporalAA": true,
     "fogStart": 16,
     "fogEnd": 63,
     "haze": 0.06,

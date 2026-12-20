@@ -38,38 +38,38 @@ struct Mask {
     }
 };
 
-inline glm::quat parentRotation(const std::vector<Node>& pose,size_t root) {
+inline glm::quat parentRotation(const Rig& rig, const std::vector<Joint>& pose, size_t root) {
     glm::quat result(1,0,0,0);
     size_t count=0;
-    int index=pose.at(root).parent;
+    int index = rig.nodes.at(root).parent;
     while (index>=0) {
         if (++count>pose.size()) throw std::runtime_error("cyclic rotation hierarchy");
-        const auto& n=pose.at(size_t(index));
+        const auto& n = rig.nodes.at(size_t(index));
         if (n.baked) {
             glm::mat3 basis(n.matrix);
             for (int col=0;col<3;++col) basis[col]=glm::normalize(basis[col]);
             if (!(glm::determinant(basis)>.999f))
                 throw std::invalid_argument("modelSpaceRotation needs an orthogonal parent frame");
             result=glm::quat_cast(basis)*result;
-        } else result=n.rotation*result;
+        } else
+            result = pose.at(size_t(index)).rotation * result;
         index=n.parent;
     }
     return glm::normalize(result);
 }
 
-inline void apply(const Rig& rig,std::vector<Node>& base,const AnimationLayer3D& layer,const Mask& mask,
-                  const std::vector<Node>& target,const std::vector<Node>& reference) {
+inline void apply(const Rig& rig, std::vector<Joint>& base, const AnimationLayer3D& layer, const Mask& mask,
+                  const std::vector<Joint>& target, const std::vector<Joint>& reference) {
     const float w=layer.weight;
     // A clip need not key all channels in its mask. Untouched channels
     // retain the pose below this layer, even with a partial reference clip.
-    const auto& tracks=rig.clips.at(layer.animation).tracks;
-    for (const auto& track:tracks) {
-        const auto i=track.node;
-        if (mask.branches.at(i)!=Mask::Inside) continue;
+    rig.clips.at(layer.animation).eachChannel([&](size_t i, Track::Channel channel) {
+        if (mask.branches.at(i) != Mask::Inside)
+            return;
         auto& n=base[i];
         const auto& t=target[i];
-        const auto& r=reference[i];
-        switch (track.channel) {
+        const auto& r = reference.empty() ? static_cast<const Joint&>(rig.nodes[i]) : reference[i];
+        switch (channel) {
         case Track::Translation:
             n.translation=layer.additive?n.translation+(t.translation-r.translation)*w:
                                         glm::mix(n.translation,t.translation,w);
@@ -82,11 +82,11 @@ inline void apply(const Rig& rig,std::vector<Node>& base,const AnimationLayer3D&
             if (layer.additive)
                 rotation=n.rotation*glm::conjugate(r.rotation)*rotation;
             else if (i==mask.root && layer.modelSpaceRotation)
-                rotation=glm::conjugate(parentRotation(base,i))*parentRotation(target,i)*rotation;
+                rotation = glm::conjugate(parentRotation(rig, base, i)) * parentRotation(rig, target, i) * rotation;
             n.rotation=glm::normalize(glm::slerp(n.rotation,glm::normalize(rotation),w));
             break;
         }
         }
-    }
+    });
 }
 } // namespace ifscape::animation::layers

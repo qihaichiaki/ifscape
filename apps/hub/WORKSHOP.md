@@ -43,7 +43,8 @@
 
 1. 在 Studio 保存改动。回到工程库，选择你的工程，点「构建与导出」。核对来源路径和存档 ID。
 2. 选择 Web 或 Windows x64。正式版关闭开发和测试接口，正常保存进度。共创体验版允许按 F8 留下反馈，存档只保留到本次游戏关闭。
-3. 选择导出父目录，点「构建并导出 ZIP」。每次都会新建一个子目录，保留以前的同名包。点「打开所在目录」可查看 ZIP、展开后的游戏和校验清单。构建失败时点下方「查看详情」读取错误和修复建议。
+3. 选择导出父目录，点「构建并导出 ZIP」。每次都会新建一个子目录，保留以前的同名包。默认同时生成 ZIP、展开后的游戏和校验清单。只需交付压缩包时，勾选「仅导出 ZIP 和校验清单」以节省磁盘空间。
+4. 结果卡片显示构建和打包耗时。点「打开所在目录」核对文件，或点「复制 ZIP 路径」交给验收者。构建失败时点下方「查看详情」读取错误和修复建议。
 
 独立解压的 Windows 正式版默认把存档放在游戏旁的 `userdata\saves\游戏ID`，关联引擎后会跟随它的路径设置。Web 正式版按浏览器、站点及游戏 ID 保存进度，切换端口会切换存档。共创体验版的反馈默认位于 Windows 游戏的 `userdata\feedback` 或浏览器下载目录，分享反馈前请检查其中的画面和操作记录。
 
@@ -57,6 +58,7 @@ $cli = ".\Ifscape.Cli.exe"
 $catalog = & $cli hub templates --json | ConvertFrom-Json
 $catalog.templates | Select-Object template, language, dimension, compilerFree
 & $cli hub doctor --require windows --json
+& $cli hub doctor --require studio --json
 $created = & $cli hub create "我的飞鱼" --template minnow --json | ConvertFrom-Json
 if (-not $created.ok) { throw $created.error.message }
 $game = $created.path
@@ -68,11 +70,25 @@ $game = $created.path
 & $cli hub export $game -p windows -j 3 --dest .\dist --json
 ```
 
+只需要 ZIP 和清单时，为 `hub export` 增加 `--zip-only`。返回的 `archive` 是 ZIP 路径，`directory` 为 `null`。详细耗时见 `work`，可对照[构建与交付](Engine/docs/build.md)排查瓶颈。
+
 随附 Lua 播放器的工作包中，`new` 和 `hub create` 默认创建 3D Lua 基础场景。纯源码版的默认模板分别是 `2d` 和 `basic2d`。自动化时建议显式传入 `--template`。
+
+想把场景中的实体做成[可复用预制件](Engine/docs/prefabs.md)，可以在一份新的三维基础场景中试试。以下命令会保留场景，另存一个新文件。返回的 `declaration` 可以写入场景的 `prefabs`，已有同名文件会停止写入。
+
+```powershell
+$scene = & $cli hub create "预制件练习" --template basic3d --json | ConvertFrom-Json
+if (-not $scene.ok) { throw $scene.error.message }
+& $cli asset prefab $scene.path --entity cube --out assets/reusable/cube.prefab.json --json
+```
+
+「第三人称运动」工程的 `assets/actor.graph.json` 定义了动作切换。修改后用 `test` 运行工程回放，并在工作台检查过渡姿势。详见[动作图](Engine/docs/animation_graph3d.md)。
+
+Agent 需要逐帧检查时，用 `live $game --dev --start --hidden --paused --json` 单独启动一个 Windows 调试窗口。开始后可在「试玩会话 → Windows」查看状态。普通「Windows 原生试玩」不会接受这类控制请求。使用[工作台的观察协议](Engine/docs/studio-3d.md)，`observe` 传空 `query` 并设置 `gameOnly` 为 `true`，就能取得包含游戏界面的画面。完成后执行 `live $game --dev --close --json` 关闭调试实例。
 
 `hub library --json` 列出工程和示例，`hub remember $game --json` 将已有工程加入最近列表。重开 PowerShell 时先重新设置 `$cli`，把 `$game` 设为已有工程的完整路径。`hub doctor --require` 可分别检查 `windows`、`web`、`studio-windows`、`studio-web`、`web-test`、`windows-cpp`、`web-cpp` 或 `art`。纯 Lua 试玩无需通过 C++ 编译检查。
 
-需要 Web 版本且当前工作包提供对应工具时，可继续。
+命令行默认使用 Windows 工作台，`hub doctor --require studio` 与 `studio-windows` 检查同一组依赖。打开 Web 工作台需显式传入 `--target web`。需要 Web 版本且当前工作包提供对应工具时，可继续。
 
 ```powershell
 & $cli hub doctor --require web-test --json

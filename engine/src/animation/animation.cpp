@@ -1,4 +1,4 @@
-#include "rig.hpp"
+#include "graph_state.hpp"
 #include "layer.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
@@ -10,9 +10,9 @@ namespace ifscape::animation {
 namespace {
 glm::quat quat(Vec4 q) { return glm::normalize(glm::quat(q.w,q.x,q.y,q.z)); }
 } // namespace
-Mat4 Node::local() const {
+Mat4 Node::local(const Joint& pose) const {
     if (baked) return matrix;
-    return glm::translate(Mat4(1),translation)*glm::mat4_cast(rotation)*glm::scale(Mat4(1),scale);
+    return glm::translate(Mat4(1), pose.translation) * glm::mat4_cast(pose.rotation) * glm::scale(Mat4(1), pose.scale);
 }
 Vec4 Track::sample(float time) const {
     const auto stride=curve==Cubic?3u:1u;
@@ -34,47 +34,80 @@ Vec4 Track::sample(float time) const {
     const auto q=glm::slerp(quat(a),quat(b),t);
     return {q.x,q.y,q.z,q.w};
 }
-Pose Rig::evaluate(const Mesh& mesh) const {
-    const auto sample=[&](const std::string& name,float at,bool loop,std::vector<float>& weights) {
-        std::vector<Node> local=nodes;
-        if (!morphDefaults.empty()) weights=morphDefaults;
-        if (name.empty()) return local;
-        const auto found=clips.find(name);
-        if (found==clips.end()) throw std::runtime_error(mesh.model+": unknown animation "+name);
-        const auto& clip=found->second;
-        float time=std::clamp(at,0.f,clip.duration);
-        if (loop && clip.duration>0) {
-            time=std::fmod(at,clip.duration);
-            if (time<0) time+=clip.duration;
-        }
-        for (const Track& track:clip.tracks) {
-            Node& n=local.at(track.node);
-            const auto v=track.sample(time);
-            switch (track.channel) {
-            case Track::Translation: n.translation=Vec3(v); break;
-            case Track::Scale: n.scale=Vec3(v); break;
-            case Track::Rotation: n.rotation=quat(v); break;
-            }
-        }
-        for (const auto& track:clip.morphs) track.sample(time,weights);
-        return local;
-    };
-    Pose pose;
-    std::vector<float> mixWeights,refWeights;
-    auto local=sample(mesh.animation,mesh.time,mesh.loop,pose.morphs);
-    if (!mesh.blendAnimation.empty() && mesh.blendWeight>0) {
-        // Blend local TRS before traversing the hierarchy so distant joints
-        // follow a rotating parent along an arc rather than a straight line.
-        const auto target=sample(mesh.blendAnimation,mesh.blendTime,mesh.blendLoop,mixWeights);
-        const auto t=std::min(1.f,mesh.blendWeight);
-        for (size_t i=0;i<pose.morphs.size();++i) pose.morphs[i]=glm::mix(pose.morphs[i],mixWeights[i],t);
-        for (size_t i=0;i<local.size();++i) {
-            auto& n=local[i];
-            n.translation=glm::mix(n.translation,target[i].translation,t);
-            n.scale=glm::mix(n.scale,target[i].scale,t);
-            n.rotation=glm::normalize(glm::slerp(n.rotation,target[i].rotation,t));
+LocalPose Rig::sample(const std::string& model, const std::string& name, float at, bool loop) const {
+    LocalPose pose{{nodes.begin(), nodes.end()}, morphDefaults};
+    if (name.empty())
+        return pose;
+    const auto found = clips.find(name);
+    if (found == clips.end())
+        throw std::runtime_error(model + ": unknown animation " + name);
+    const auto& clip = found->second;
+    float time = std::clamp(at, 0.f, clip.duration);
+    if (loop && clip.duration > 0) {
+        time = std::fmod(at, clip.duration);
+        if (time < 0)
+            time += clip.duration;
+    }
+    if (clip.linear)
+        clip.linear->sample(time, pose.nodes);
+    for (const Track& track : clip.tracks) {
+        Joint& n = pose.nodes.at(track.node);
+        const auto v = track.sample(time);
+        switch (track.channel) {
+        case Track::Translation:
+            n.translation = Vec3(v);
+            break;
+        case Track::Scale:
+            n.scale = Vec3(v);
+            break;
+        case Track::Rotation:
+            n.rotation = quat(v);
+            break;
         }
     }
+    for (const auto& track : clip.morphs)
+        track.sample(time, pose.morphs);
+    return pose;
+}
+void LocalPose::blend(const LocalPose& target, float weight) {
+    if (nodes.size() != target.nodes.size() || morphs.size() != target.morphs.size())
+        throw std::invalid_argument("animation pose layout changed during transition");
+    for (size_t i = 0; i < morphs.size(); ++i)
+        morphs[i] = glm::mix(morphs[i], target.morphs[i], weight);
+    for (size_t i = 0; i < nodes.size(); ++i) {
+        auto& n = nodes[i];
+        const auto& b = target.nodes[i];
+        n.translation = glm::mix(n.translation, b.translation, weight);
+        n.scale = glm::mix(n.scale, b.scale, weight);
+        n.rotation = glm::normalize(glm::slerp(n.rotation, b.rotation, weight));
+    }
+}
+LocalPose Rig::basePose(const Mesh& mesh, bool lod) const {
+    // Mix both 1D players in local space. A rotating parent must carry its
+    // descendants along an arc even while a transition is interrupted.
+    const auto player = [&](const auto& p) {
+        auto pose = sample(mesh.model, p.animation, p.time, p.loop);
+        if (!p.blendAnimation.empty() && p.blendWeight > 0)
+            pose.blend(sample(mesh.model, p.blendAnimation, p.blendTime, p.blendLoop), std::min(1.f, p.blendWeight));
+        return pose;
+    };
+    auto pose = player(mesh);
+    if (mesh.graph && mesh.graph->transition) {
+        const auto& t = *mesh.graph->transition;
+        if (!t.capture)
+            pose.blend(player(t), 1 - t.weight);
+        else if (!lod)
+            pose.blend(t.capture->main, 1 - t.weight);
+        else if (mesh.lodModel == t.capture->lodModel && !t.capture->lod.nodes.empty())
+            pose.blend(t.capture->lod, 1 - t.weight);
+    }
+    return pose;
+}
+Pose Rig::evaluate(const Mesh& mesh, bool lod) const {
+    auto basePoseData = basePose(mesh, lod);
+    auto& local = basePoseData.nodes;
+    Pose pose;
+    pose.morphs = std::move(basePoseData.morphs);
     Hierarchy fallback;
     if (hierarchy.order.size()!=nodes.size()) fallback.build(nodes);
     const auto& tree=fallback.order.empty()?hierarchy:fallback;
@@ -86,16 +119,19 @@ Pose Rig::evaluate(const Mesh& mesh) const {
                 throw std::runtime_error(mesh.model+": unknown animation "+*name);
             continue;
         }
-        const auto target=sample(layer.animation,layer.time,layer.loop,mixWeights);
-        if (layer.reference.empty()) layers::apply(*this,local,layer,mask,target,nodes);
-        else layers::apply(*this,local,layer,mask,target,sample(layer.reference,layer.referenceTime,false,refWeights));
+        const auto target = sample(mesh.model, layer.animation, layer.time, layer.loop);
+        LocalPose reference;
+        if (!layer.reference.empty())
+            reference = sample(mesh.model, layer.reference, layer.referenceTime, false);
+        layers::apply(*this, local, layer, mask, target.nodes, reference.nodes);
         if (!pose.morphs.empty()) {
-            const auto& base=layer.reference.empty()?morphDefaults:refWeights;
+            const auto& base = layer.reference.empty() ? morphDefaults : reference.morphs;
             for (const auto& track:clips.at(layer.animation).morphs) {
                 if (mask.branches.at(track.node)!=layers::Mask::Inside) continue;
                 for (size_t i=track.offset;i<track.offset+track.count;++i) {
                     auto& v=pose.morphs[i];
-                    v=layer.additive?v+(mixWeights[i]-base[i])*layer.weight:glm::mix(v,mixWeights[i],layer.weight);
+                    v = layer.additive ? v + (target.morphs[i] - base[i]) * layer.weight
+                                       : glm::mix(v, target.morphs[i], layer.weight);
                 }
             }
         }
@@ -112,8 +148,8 @@ Pose Rig::evaluate(const Mesh& mesh) const {
         if (!std::isfinite(weight)) throw std::invalid_argument(mesh.model+": non-finite morph weight");
     pose.matrices.resize(nodes.size());
     for (const auto i:tree.order) {
-        const auto& n=local[i];
-        pose.matrices[i]=n.local();
+        const auto& n = nodes[i];
+        pose.matrices[i] = n.local(local[i]);
         if (n.parent>=0) pose.matrices[i]=pose.matrices[n.parent]*pose.matrices[i];
     }
     if (!mesh.constraints.empty()) constrain(mesh,pose,tree);

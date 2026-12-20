@@ -258,6 +258,10 @@ def plan(args, project):
     # Preserve assertions and replay ordering, replacing the source's diagnostic output
     # commands with paired game-only captures and snapshots on one shared tick clock.
     replay = {"steps": steps, "scene": scene, "seed": seed, "trackAudio": True, "trace": {"paths": ["/events"]}}
+    if "windowsRenderer" in original:
+        replay["windowsRenderer"] = route["windowsRenderer"] = original["windowsRenderer"]
+    if "renderHistory" in original:
+        route["renderHistory"] = original["renderHistory"]
     if "arrival" in original:
         replay["arrival"] = original["arrival"]
     validate_replay(project, replay, "study")
@@ -287,6 +291,8 @@ def _sample(prepared, *, probe=False):
         capture_at=None if probe else samples, snapshot_at=["0", *samples], until=prepared.route["until"]
     )
     sample_replay(script, selection, len(prepared.route["settings"]), capture_first=True)
+    if not probe and "renderHistory" in prepared.route:
+        script["renderHistory"] = prepared.route["renderHistory"]
     return script
 
 
@@ -586,6 +592,8 @@ def _moment(prepared, shot, image, declarations, size):
             "gridLights",
             "lightOverflow",
             "shadowCascades",
+            "samples",
+            "temporal",
         ):
             if key in stage:
                 counts[key] = stage[key]

@@ -19,7 +19,7 @@ from toolchain.projects.project import ROOT, Problem, write_json
 def register(command):
     cli = command("asset", "Trace project assets, inspect models, bake lighting or build an atlas")
     actions = cli.add_subparsers(dest="action", required=True)
-    from . import audit, blender, gait, prefab, preflight, retarget, root_motion
+    from . import audit, blender, gait, prefab, preflight, retarget, retarget_plan, root_motion
 
     audit.register(actions)
     blender.register(actions)
@@ -27,6 +27,7 @@ def register(command):
     prefab.register(actions)
     preflight.register(actions)
     retarget.register(actions)
+    retarget_plan.register(actions)
     root_motion.register(actions)
     for name, help_text in (
         ("model", "Inspect glTF 2.0 format, geometry, clips and skins"),
@@ -190,6 +191,10 @@ def dispatch(args):
         from . import root_motion
 
         return root_motion.dispatch(args)
+    if args.action == "retarget-plan":
+        from . import retarget_plan
+
+        return retarget_plan.dispatch(args)
     if args.action == "retarget":
         from . import retarget
         return retarget.dispatch(args)

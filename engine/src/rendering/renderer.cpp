@@ -37,7 +37,7 @@ public:
         if (stage_) stage_->clearFrame();
         calls_=0;
     }
-    void draw(const Context& c, int w, int h, bool finish, FrameSample* sample) override {
+    void draw(const Context& c, int w, int h, bool finish, FrameSample* sample, bool continuous) override {
         timer_.begin(sample != nullptr);
         width_=w; height_=h;
         glBindFramebuffer(GL_FRAMEBUFFER,0);
@@ -51,7 +51,7 @@ public:
         timer_.mark("clear");
         if (needsStage(c)) {
             if (!stage_) stage().prepare(c.world);
-            calls_=stage_->draw(c,v);
+            calls_ = stage_->draw(c, v, continuous);
         } else {
             if (stage_) stage_->clearFrame();
             calls_=0;
@@ -122,10 +122,15 @@ public:
 #endif
 #endif
     Json stats() const override {
-        Json result={{"renderer",reinterpret_cast<const char*>(glGetString(GL_RENDERER))},
-                {"version",reinterpret_cast<const char*>(glGetString(GL_VERSION))},
-                {"textures",textures_.count()},{"textureBytesEstimate",textures_.bytes()},
-                {"objects",liveObjects},{"glyphs",canvas_.glyphCount()}};
+        Json result = {{"renderer", reinterpret_cast<const char*>(glGetString(GL_RENDERER))},
+                       {"version", reinterpret_cast<const char*>(glGetString(GL_VERSION))},
+                       {"textures", textures_.count()},
+                       {"textureBytesEstimate", textures_.bytes()},
+                       {"textureAliases", textures_.aliases()},
+                       {"textureBytesSaved", textures_.sharedBytes()},
+                       {"objects", liveObjects},
+                       {"glyphs", canvas_.glyphCount()}};
+        textures_.describeCooked(result);
 #ifdef __EMSCRIPTEN__
         result["device"] = {{"backend", "WebGL"}, {"path", "webgl2"}, { "compute", false }};
 #else

@@ -14,7 +14,7 @@ from toolchain.build.content import sha256
 from toolchain.projects.project import Problem, Project, build, read_object, write_json
 
 
-class LuaPlayerTests(unittest.TestCase):
+class LuaPlayerFixture(unittest.TestCase):
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
@@ -84,6 +84,7 @@ class LuaPlayerTests(unittest.TestCase):
             tests=tests,
         )
 
+class LuaPlayerTests(LuaPlayerFixture):
     def test_all_profiles_use_distinct_programs_and_reuse_unchanged_outputs(self):
         for platform, files in players.PROGRAMS.items():
             for profile in players.PROFILES:

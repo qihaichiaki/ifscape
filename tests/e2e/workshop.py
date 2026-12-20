@@ -7,6 +7,7 @@ retains its demonstration project, builds and installer-local data for review.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 from pathlib import Path
 import json
@@ -25,12 +26,22 @@ from toolchain.projects.project import read_object, write_json
 from toolchain.workspace.locations import linked
 
 
-def check_shaders(archive, platform, expected):
-    """Compare mounted bytes on both platforms, including compute and shared shader sources."""
+def check_resources(archive, platform, project, shaders):
+    """Compare real mounted resources with the disposable copy the creator edited."""
+    expected = {"game.json": sha256(project / "game.json"), **shaders}
+    for folder in ("assets", "scenes"):
+        for path in (project / folder).rglob("*"):
+            require(not linked(path) and path.resolve().is_relative_to(project), "Unexpected linked starter resource")
+            if path.is_file():
+                expected[path.relative_to(project).as_posix()] = sha256(path)
+
+    def mounted(name):
+        return name == "game.json" or name.startswith(("engine/shaders/", "assets/", "scenes/"))
+
     actual = {}
     if platform == "windows":
         for entry in archive.namelist():
-            if entry.startswith("data/engine/shaders/"):
+            if entry.startswith("data/") and mounted(entry[5:]):
                 actual[entry[5:]] = hashlib.sha256(archive.read(entry)).hexdigest()
     else:
         with archive.open("game.data") as stream:
@@ -38,13 +49,15 @@ def check_shaders(archive, platform, expected):
             entries = json.loads(stream.read(int.from_bytes(stream.read(4), "little")))
             for name, size, digest in entries:
                 data = stream.read(size)
-                if name.startswith("engine/shaders/"):
+                if mounted(name):
                     actual[name] = hashlib.sha256(data).hexdigest()
-                    require(actual[name] == digest, f"Wrong shader digest for {name}")
-    require(actual == expected, f"{platform} shader content differs from the workbench")
+                    require(actual[name] == digest, f"Wrong resource digest for {name}")
+    changed = sorted(name for name in expected.keys() | actual.keys() if expected.get(name) != actual.get(name))
+    require(not changed, f"{platform} mounted resources differ from the workbench: {changed[:10]}")
+    return len(actual)
 
 
-def check_zip(path, platform, profile, shaders):
+def check_zip(path, platform, profile, project, shaders):
     manifest = read_object(path.with_suffix(".manifest.json"))
     require(manifest["sha256"] == sha256(path), "Player ZIP hash mismatch")
     require((manifest["platform"], manifest["profile"]) == (platform, profile), "Wrong player flavor")
@@ -54,8 +67,68 @@ def check_zip(path, platform, profile, shaders):
         )
         require(any("LICENSES/" in name for name in archive.namelist()), "Missing runtime notices")
         require(("PLAYTEST.md" in archive.namelist()) == (profile == "dev"), "Wrong developer controls")
-        check_shaders(archive, platform, shaders)
-    return {k: manifest[k] for k in ("project", "platform", "profile", "bytes", "sha256", "identity")}
+        count = check_resources(archive, platform, project, shaders)
+    result = {k: manifest[k] for k in ("project", "platform", "profile", "bytes", "sha256", "identity")}
+    return {**result, "verifiedResources": count}
+
+
+def reuse_prefab(cli, project):
+    """Extract a real mesh, add a linked instance and check the edit in the installed player."""
+    path = project / read_object(project / "game.json")["scene"]
+    scene = read_object(path)
+    source = next(row for row in scene["entities"] if "mesh" in row and row["id"] != "ground")
+    name = "assets/reusable/方块.prefab.json"
+    args = ("asset", "prefab", project, "--entity", source["id"], "--out", name)
+    original = sha256(path)
+    extracted = cli(*args)
+    require(extracted["declaration"] == {"source": name}, "Prefab extraction lost its relative asset path")
+    digest = sha256(project / name)
+    require(cli(*args, fail=True)["error"]["code"] == "exists", "Overwrote an existing prefab")
+    require(sha256(path) == original and sha256(project / name) == digest, "Extraction modified the source or asset")
+    scene.setdefault("prefabs", {})["tile"] = extracted["declaration"]
+    scene["entities"].append({"id": "linked", "prefab": "tile", "position": [2, 0.9, 0]})
+    write_json(path, scene)
+    item = cli("asset", "prefab", project, "--entity", "linked")
+    require(item["effective"]["mesh"] == source["mesh"], "Installed CLI did not resolve linked scene content")
+
+
+def observe_player(cli, project, out):
+    """Use only the public CLI to inspect one explicitly controlled, hidden window."""
+    game = ("live", project, "--dev")
+    fields = ("--select", "/session/ticks")
+
+    def session(action, *args, **payload):
+        request = json.dumps({"op": "session", "action": action, **payload})
+        return cli(*game, *args, "--op", request)
+
+    start = session("status", "--start", "--hidden", "--paused", *fields)
+    try:
+        require(start["selected"]["/session/ticks"] == 0, "Live player advanced before the first command")
+        require(cli("hub", "live", "--project", project)["running"] == 1, "Missing live player registration")
+        steps = [
+            {"op": "key", "key": "W", "down": True},
+            {"op": "advance", "frames": 28},
+            {"op": "key", "key": "W", "down": False},
+            {"op": "advance", "frames": 6},
+        ]
+        seek = session("seek", *fields, recording={"steps": steps})
+        require(seek["selected"]["/session/ticks"] == 34, "Incorrect player time")
+        hashes = {}
+        for mode in ("scene", "game"):
+            snapshot = session("observe", query={}, gameOnly=mode == "game")
+            require(snapshot["session"]["ticks"] == 34, "Capturing an image changed the simulation")
+            prefix, _, payload = snapshot["image"].partition(",")
+            require(prefix == "data:image/png;base64", "Expected a native PNG")
+            image = base64.b64decode(payload, validate=True)
+            require(image.startswith(b"\x89PNG\r\n\x1a\n"), "Invalid captured PNG")
+            (out / f"live-{mode}.png").write_bytes(image)
+            hashes[mode] = hashlib.sha256(image).hexdigest()
+        require(hashes["game"] != hashes["scene"], "Missing game interface")
+    finally:
+        stopped = session("status", "--close", *fields)
+        require(not any(stopped["released"].values()), "Live player leaked resources")
+    require(cli("hub", "live", "--project", project)["running"] == 0, "Live registration remained active")
+    return {"ticks": 34, "images": hashes}
 
 
 def studio_targets(kit, work, env, *, web, compact):
@@ -284,9 +357,17 @@ def exercise(kit, work, desktop):
     require(not native or "NATIVE OK" in result.stdout, "Native play action not exercised")
     files = [Path(line[4:]) for line in result.stdout.splitlines() if line.startswith("ZIP ")]
     require(len(set(files)) == 2 and all(p.is_relative_to(work) for p in files), "Lost an export")
-    packages = [check_zip(path, "windows", "release", shaders) for path in files]
+    packages = [check_zip(path, "windows", "release", folder, shaders) for path in files]
     require(packages[0]["identity"] == packages[1]["identity"], "Same game exported with different inputs")
     require(packages[0]["sha256"] == packages[1]["sha256"], "Repeat export produced a different archive")
+    require(
+        files[0].with_suffix(".manifest.json").read_bytes() == files[1].with_suffix(".manifest.json").read_bytes(),
+        "ZIP-only delivery changed the manifest",
+    )
+    direct = cli("package", folder, "-p", "windows", "--no-build", "--zip-only", "--dest", work / "cli")
+    require(direct["zipOnly"] and direct["directory"] is None, "Unexpected loose player")
+    require(direct["work"]["copyMs"] == 0 and direct["sha256"] == packages[0]["sha256"], "Different CLI delivery")
+    packages.append(check_zip(Path(direct["archive"]), "windows", "release", folder, shaders))
     from tests.e2e.desktop_hub import launch_window
 
     release = work / "玩家 副本"
@@ -316,7 +397,7 @@ def exercise(kit, work, desktop):
         expected = cli(*command, "--preview", shell=shell)["expected"]
         delivery = cli(*command, "--expect", expected, "-j", 3, shell=shell)
         path = Path(delivery["archive"])
-        package = check_zip(path, target, "dev" if dev else "release", shaders)
+        package = check_zip(path, target, "dev" if dev else "release", project, shaders)
         if project != folder:
             with zipfile.ZipFile(path) as archive:
                 require(archive.read("NOTICE.txt") == (project / "NOTICE.txt").read_bytes(), "Lost motion credits")
@@ -325,6 +406,7 @@ def exercise(kit, work, desktop):
         packages.append(package)
 
     previews = {}
+    observed = {}
     if native:
         test_game(folder, "windows")
         export("windows", True, env)
@@ -333,6 +415,8 @@ def exercise(kit, work, desktop):
         test_game(Path(plain["path"]), "windows")
         basic = cli("hub", "create", "默认 起点")
         require(basic["template"] == "basic3d", "Default Hub scene should use Lua")
+        reuse_prefab(cli, Path(basic["path"]))
+        test_game(Path(basic["path"]), "windows")
         cpp = cli("hub", "create", "编译工具 检查", "--template", "3d")
         error = cli("build", cpp["path"], "-p", "windows", fail=True)["error"]
         require(error["code"] == "missing_build_tools" and "windows-cpp" in error["remedy"], "No C++ remedy")
@@ -343,6 +427,8 @@ def exercise(kit, work, desktop):
             if bundled_web:
                 test_game(project, "web")
             if template == "locomotion":
+                require((project / "assets/actor.graph.json").is_file(), "Missing player animation graph")
+                observed = observe_player(cli, project, out)
                 regenerate(project / "art/step.py", work / "step.wav")
                 regenerate(project / "art/surface.py", work / "materials")
                 require(sha256(work / "step.wav") == sha256(project / "assets/sound/step.wav"), "Step audio changed")
@@ -377,6 +463,7 @@ def exercise(kit, work, desktop):
         "nativeWindow": native,
         "releaseLaunch": launch,
         "studio": previews,
+        "live": observed,
         "replays": tests,
     }
 

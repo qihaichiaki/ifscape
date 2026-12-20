@@ -261,4 +261,5 @@ def check_existing(project, directory, platform, profile):
         return
     if record.get("profile") != profile:
         raise Problem("stale_build", "当前构建与 Lua 播放器或模式不匹配。请去掉 --no-build 重新构建。")
-    identity.verify_build(project, directory, platform, versions)
+    identity.verify_build(project, directory, platform, versions, profile=profile)
+    return True

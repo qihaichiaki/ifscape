@@ -272,6 +272,12 @@ internal partial class Launcher {
     private Json exportPlan, exported;
     private string ExportPlatform() { return Find<RadioButton>("ExportWindows").IsChecked == true ? "windows" : "web"; }
     private bool ExportDev() { return Find<RadioButton>("ExportDev").IsChecked == true; }
+    private bool ArchiveOnly() { return Find<CheckBox>("ArchiveOnly").IsChecked == true; }
+    private static string Duration(Json work, string key) {
+        double ms;
+        if (!Double.TryParse(Get(work, key), out ms)) return "—";
+        return ms < 1000 ? ms.ToString("0") + " 毫秒" : (ms / 1000).ToString("0.00") + " 秒";
+    }
     private void WireExport() {
         Btn("ExportGame").Click += async delegate { await Work(PrepareExport, "正在核对工程来源与导出设置…"); };
         Btn("ExportBack").Click += delegate { Go("Library"); };
@@ -279,6 +285,8 @@ internal partial class Launcher {
         foreach (string id in new[] { "ExportWeb", "ExportWindows", "ExportRetail", "ExportDev" })
             Find<RadioButton>(id).Checked += delegate { ExplainExport(); };
         Field("OutputParent").TextChanged += delegate { ExplainExport(); };
+        Find<CheckBox>("ArchiveOnly").Checked += delegate { ExplainExport(); };
+        Find<CheckBox>("ArchiveOnly").Unchecked += delegate { ExplainExport(); };
         Btn("StartExport").Click += async delegate { await Work(ExportPlayer, "正在构建游戏…"); };
         Btn("ShowOutput").Click += delegate {
             try {
@@ -305,6 +313,7 @@ internal partial class Launcher {
             Get(exportPlan, "copy") + "\n" + Get(exportPlan, "source");
         Field("OutputParent").Text = Get(exportPlan, "parent");
         Find<RadioButton>("ExportRetail").IsChecked = true;
+        Find<CheckBox>("ArchiveOnly").IsChecked = false;
         Find<ScrollViewer>("ExportScroll").ScrollToTop();
         ExplainExport();
         Note("先确认平台、版本和保存位置。C++ 首次编译可能需要几分钟。");
@@ -320,6 +329,8 @@ internal partial class Launcher {
         Label("ExportDestination").ToolTip = Field("OutputParent").ToolTip = parent;
         Json choices = Child(Child(exportPlan, "storageOptions"), ExportPlatform());
         Label("StorageNote").Text = Get(choices, ExportDev() ? "dev" : "release");
+        Label("ExportLayout").Text = ArchiveOnly() ? "节省磁盘空间，试玩时请先解压。" :
+            "另存一份展开的游戏，方便本机检查。";
         if (!busy && page == "Export") Note("每次都会生成一份新的本地游戏包。");
     }
     private async Task ExportPlayer() {
@@ -338,11 +349,17 @@ internal partial class Launcher {
             var args = new List<string> { "hub", "export", Get(exportPlan, "source"),
                 "--expect", Get(exportPlan, "expected"), "--platform", platform, "--dest", parent, "-j", "3" };
             if (ExportDev()) args.Add("--dev");
+            if (ArchiveOnly()) args.Add("--zip-only");
             clock.Start();
             exported = await Query(args.ToArray());
             if (closed) return;
             Label("ExportSummary").Text = title + " 已导出    ·    " + Size(Count(exported, "bytes")) +
                 "    ·    " + Get(exported, "files") + " 个文件";
+            var work = Child(exported, "work");
+            Label("ExportTiming").Text = "构建 " + Duration(work, "buildMs") +
+                "    ·    打包 " + Duration(work, "packageMs") + "    ·    展开大小 " + Size(Count(work, "sourceBytes"));
+            Label("ExportTiming").ToolTip = "复制 " + Duration(work, "copyMs") + "    写入 ZIP " + Duration(work, "zipMs") +
+                "    重读核对 " + Duration(work, "crcMs");
             Label("ArchivePath").Text = Get(exported, "archive");
             Label("ArchiveDigest").Text = "SHA-256    " + Get(exported, "sha256");
             Show("ExportResult", true);
@@ -390,9 +407,12 @@ internal partial class Launcher {
             Line(panel, "本机范围设置    " + Get(settings, "config"), 12);
             Line(panel, "开发工具    ·    Python " + Get(settings, "python"), 15, "", 16);
             Json targets = Child(settings, "targets");
-            var names = nativeOnly ? new[] { "Windows", "Studio" } : new[] { "Windows", "Studio", "Web" };
+            var names = nativeOnly ? new[] { "Windows", "Studio" } : webOnly ? new[] { "Web", "Studio" } :
+                new[] { "Windows", "Studio", "Web" };
+            string studioTarget = webOnly ? "studio-web" : "studio-windows";
             Line(panel, String.Join("     ", names.Select(name => name +
-                (Yes(Child(targets, name.ToLowerInvariant()), "ready") ? " 已就绪" : " 待配置"))), 14, "");
+                (Yes(Child(targets, name == "Studio" ? studioTarget : name.ToLowerInvariant()), "ready") ?
+                    " 已就绪" : " 待配置"))), 14, "");
             foreach (Json check in Rows(settings, "checks").OrderBy(row => Yes(row, "optional")).ThenBy(row => Yes(row, "ready"))) {
                 bool ready = Yes(check, "ready");
                 bool optional = Yes(check, "optional");

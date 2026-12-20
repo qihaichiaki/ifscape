@@ -4,6 +4,35 @@
 
 若要由动画驱动角色移动，请先重定向带根位移的原始片段，再对最终角色使用 [asset root-motion](animation3d.md#从动作提取位移和转向)。重定向采样骨骼与形态键，源动画的附加轨迹元数据不会自动转移。
 
+## 先检查整套动作能否迁移
+
+`asset retarget-plan` 读取两份 GLB，检查骨架层级、姿势差异、动作重名和有效运动。省略 `--out` 只读分析，指定时只创建新的 JSON 文件。下面先用引擎附带的 [Quaternius 角色](../templates/locomotion/art/SOURCE.md)验证，第二个 `$actor` 可换成自己的目标角色。
+
+```powershell
+$case = Join-Path $env:TEMP ("ifscape-transfer-" + [guid]::NewGuid())
+$actor = "templates/locomotion/assets/models/actor.glb"
+python ifscape.py asset retarget-plan $actor $actor --prefix demo_ --out "$case/profile.json" --json
+python ifscape.py asset retarget $actor $actor --profile "$case/profile.json" --out "$case/actor.glb" --json
+```
+
+默认选择全部片段，用 `--clip Jog_Fwd_Loop --clip Turn90_L` 可先试两段。`--prefix` 给新增片段加前缀。源和目标都存在独立运动根时，配对表会单独保留骨盆位移。缺少独立运动根时优先配对骨盆。非人形模型或有多个骨架时用 `--root hinge --map hinge=pivot` 指明源、目标根节点。`--map 源名=目标名` 可重复，适合手动确定有歧义的关节。
+
+- `status` 为 `ready` 表示未发现预检问题。`review` 会生成可编辑配对表，先读 `warnings` 再决定如何烘焙。不能确定唯一映射、双足链缺失、祖先冲突、选中动作完全丢失或目标已有同名片段时，会报错并保留输出路径。
+- `pairs` 列出实际配对依据。工具识别同名骨骼、左右侧命名、常用关节别名和不同节数的脊柱。省去的辅助骨仍可能通过已配对的后代传递旋转。每段 `clips[].moving` 统计有明显变化的变换节点数，`contributing` 统计其中能传递某种运动的节点数。两项相等也要检查姿势、比例和接触点。
+- 双腿完整时，工具用两侧大腿根的水平连线估算朝向，并按双腿总长度之比设置平移比例。`segments` 记录中立姿势中骨段长度、扣除统一缩放后的比例和方向角。方向差超过 12 度或相对比例偏差超过 8% 会提示复核。检查转向、鞋底和握持点后，可手动增加下文的参考帧、腿链和握持约束。
+- 自写配对表直接运行 `asset retarget` 也会检查常见双足骨架。当腿部动画漏配或骨盆平移被忽略时，查看 `transfer.warnings` 中的 `retarget_legs`、`retarget_pelvis`。明确用 `null` 跳过的节点不提示。
+
+### 跨角色复现
+
+源文件为 Quaternius 的 [Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html) 中的 `UAL1_RM.glb`。原始下载地址、CC0 授权和摘要见[素材记录](../templates/locomotion/art/SOURCE.md)。目标为 Kay Lousberg 的 [KayKit Adventurers 1.0](https://kaylousberg.itch.io/kaykit-adventurers)，按作者的 [CC0 许可](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0/blob/main/LICENSE.txt)使用。实测取自作者仓库 [Knight.glb](https://github.com/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0/blob/main/addons/kaykit_character_pack_adventures/Characters/gltf/Knight.glb)，[Git blob](https://api.github.com/repos/KayKit-Game-Assets/KayKit-Character-Pack-Adventures-1.0/git/blobs/717b56ca2b5ff5392679774725201ba03a3eefab) 对应 SHA-256 为 `60428e3abc09ba83e595d256e3af8c5c976b46cdae599f0802fc82b4a3445168`。两份完整原件均需另备。建议将作者、许可、原件链接和报告中的输入摘要一起留在项目素材记录中，GLB 里的 `copyright` 可能为空。
+
+```powershell
+python ifscape.py asset retarget-plan UAL1_RM.glb Knight.glb --prefix UAL_ --out knight.json --json
+python ifscape.py asset retarget UAL1_RM.glb Knight.glb --profile knight.json --out knight-animated.glb --json
+```
+
+实测配对 19 个节点，腿长比约 0.454，保留 76 段骑士原动作并新增 120 段。原地比较 `UAL_Walk_Loop` 的 121 个时刻，左踝相对根节点的前后行程约 26 厘米，骨盆起伏约 2.4 厘米。只配同名根节点时这两项都为零。骑士的头身、手臂比例和装备与源角色差异显著，需复核武器握持和落脚。工具保留全部原有装备节点。
+
 ## 跑通一个样例
 
 在若境源码根目录运行下列 PowerShell 命令。需要若境美术工具所用的 NumPy。示例在新目录生成两份微型 GLB 和一份配对表，不需要 Blender。
@@ -34,7 +63,8 @@ python ifscape.py asset retarget "$case/courier.glb" "$case/automaton.glb" `
 - `root` 用源骨架名称，通常选骨盆。该节点和子树内的同名节点自动配对。`map` 的键为源节点，值为目标名称，填 `null` 可跳过同名节点。参与配对的名字须唯一。工具允许跳过辅助骨，要求最近的已配对祖先一致。
 - `clips` 以源动作名为键。`as` 改输出名，默认沿用源名。输出不可与目标现有动作或其他新动作重名。`base` 指定目标已有动作，按归一化时间采样，可保留胸灯、尾巴等未配对节点的表演以及目标的[形态键](morph3d.md)动画。`loop` 默认关闭，开启后检查首尾位置、旋转、缩放和形态权重接缝。运行时仍需由播放器指定循环。
 - 默认以两边各自的 glTF 节点静态姿态校准。若一边是 A 姿、另一边是 T 姿，先各自做一个相同的中立姿势，再用 `"sourcePose": {"clip": "lineup", "time": 0}` 与 `"targetPose": {"clip": "ready", "time": 0.4}` 指定参考帧。`time` 是秒，可省略。两边都使用 Y 轴向上，水平朝向不同时用 `yaw` 给出从源角色转向目标角色的角度，单位为度。
-- 工具在模型空间比较源动作和参考帧，将旋转差应用于目标参考帧，再换回目标父子空间。源骨盆以上的转动、位移也会计入。只有所选根节点直接接收平移变化，四肢沿用目标尺寸。`scale` 控制平移与步幅的比例，默认用目标、源双腿总长度的比值，未配置腿链时默认 1。
+- 工具在模型空间比较源动作和参考帧，将旋转差应用于目标参考帧，再换回目标父子空间。根节点以上的转动、位移也会计入。`scale` 控制平移与步幅的比例，默认用目标、源双腿总长度的比值，未配置腿链时默认 1。
+- 如果两边都把水平运动和重心起伏分开制作，设置 `"root": "root", "pelvis": "pelvis"`。第二项用源骨名，可通过 `map` 配到目标的 `hips`。工具随根节点转动目标角色自己的髋部偏移，再叠加源骨盆相对运动，保留迈步时的起伏和侧摆。四肢仍沿用目标尺寸。省略 `pelvis` 时只有根节点接收平移。若直接选骨盆作为根节点，即可省略此项。
 - `fps` 可取 1 至 240 的整数，默认 60。输入支持 STEP、LINEAR、CUBICSPLINE。输出为 LINEAR 轨道，额外保留接触边界与 STEP 切换时刻。若一条 LINEAR 轨道的键数不超过采样点数，也会保留该轨的原始关键时刻。快速奔跑、双手近景可尝试 120，再比较文件体积和脚底误差。
 
 

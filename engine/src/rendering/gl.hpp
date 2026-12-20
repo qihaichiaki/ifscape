@@ -6,6 +6,7 @@
 #include <glad/gl.h>
 #endif
 #include <utility>
+#include <tuple>
 
 namespace ifscape::render {
 enum class Kind { Array, Buffer, Texture, Framebuffer, Renderbuffer, Program, Sampler, Query };
@@ -36,7 +37,8 @@ using Sampler=Object<Kind::Sampler>;
 
 class Program {
 public:
-    Program(Assets& assets,const std::string& vertex,const std::string& fragment);
+  enum class Variant { Standard, Motion };
+  Program(Assets& assets, const std::string& vertex, const std::string& fragment, Variant variant = Variant::Standard);
 #ifndef __EMSCRIPTEN__
     Program(Assets& assets, const std::string& compute);
 #endif
@@ -97,10 +99,29 @@ public:
     const Texture& white() const { return white_; }
     size_t count() const { return cache_.size()+1; }
     size_t bytes() const;
-private:
+    size_t aliases() const { return aliases_.size(); }
+    size_t sharedBytes() const { return sharedBytes_; }
+    void describeCooked(Json& result) const;
+
+  private:
     Assets& assets_;
     Texture white_;
     std::map<std::pair<std::string,bool>,Texture> cache_;
+    std::map<std::tuple<uint64_t, bool, bool>, const Texture*> uploaded_;
+    std::map<std::pair<std::string, bool>, const Texture*> aliases_;
+    size_t sharedBytes_{};
+    const Texture* cooked(const std::string& key);
+    const Texture& decode(const std::string& key, std::span<const uint8_t> bytes, bool repeat);
+#if !defined(IFSCAPE_DEV) && !defined(__EMSCRIPTEN__)
+    struct Cooked {
+        std::map<std::string, std::string> index, used;
+        std::map<std::string, const Texture*> uploads;
+        std::set<std::string> fallback, failed;
+        std::string error;
+        size_t bytes{}, levels{};
+    };
+    std::optional<Cooked> cooked_;
+#endif
 };
 // Caller provides width * height * 4 bytes. Rows are top to bottom.
 void readFramePixels(uint8_t* raw, int width, int height);

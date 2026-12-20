@@ -4,6 +4,7 @@ from contextlib import closing
 import http.client
 import json
 from pathlib import Path
+import random
 import subprocess
 import sys
 import tempfile
@@ -95,9 +96,7 @@ class DistributionTests(unittest.TestCase):
                 "scripts/Studio.cmd",
                 "scripts/Play-Web.cmd",
                 "scripts/devkit.py",
-                *(f"templates/{name}/game.json" for name in export.TEMPLATE_STEMS),
-                "examples/minnow/game.json",
-                "examples/skyway/game.json",
+                *export.STARTER_FILES,
                 "tests/fixtures/motion/game.json",
                 "tests/e2e/release_batch.py",
                 "toolchain/build/build.py",
@@ -107,6 +106,8 @@ class DistributionTests(unittest.TestCase):
         for name in (
             "AGENTS.md",
             "templates/basic3d/game.json",
+            "templates/locomotion/NOTICE.txt",
+            "templates/locomotion/art/SOURCE.md",
             "licenses/README.md",
             "CMakeLists.txt",
             "engine/CMakeLists.txt",
@@ -114,7 +115,7 @@ class DistributionTests(unittest.TestCase):
             "scripts/Studio.cmd",
             "scripts/Play-Web.cmd",
         ):
-            with self.subTest(missing=name), self.assertRaisesRegex(ValueError, "Incomplete source export"):
+            with self.subTest(missing=name), self.assertRaisesRegex(ValueError, "Incomplete source export.*" + name):
                 export.check_source({"files": files - {export.PREFIX + "/" + name}})
         for local in (
             "examples/custom/game.json",
@@ -183,6 +184,118 @@ class DistributionTests(unittest.TestCase):
             self.release()
         self.assertEqual(result.exception.code, "stale_build")
         self.assertEqual(original["sha256"], sha256(Path(original["archive"])))
+
+    def test_large_payload_checks_every_copy_and_preserves_the_previous_release(self):
+        payload = {}
+        for index in range(48):
+            name = f"data/图层{index % 5}/asset-{index:03}.txt"
+            source = self.binary / name
+            source.parent.mkdir(parents=True, exist_ok=True)
+            source.write_text(f"revision {index}", encoding="utf-8")
+            payload[name] = sha256(source)
+
+        def build():
+            return publish("atlas", "windows", self.binary, self.output, "atlas", payload=payload)
+
+        original = build()
+        with zipfile.ZipFile(original["archive"]) as archive:
+            self.assertEqual(set(archive.namelist()), set(payload))
+            self.assertIsNone(archive.testzip())
+        self.assertEqual(original["sha256"], build()["sha256"])
+        (self.binary / name).write_bytes(b"revision 00")
+        with self.assertRaises(Problem) as caught:
+            build()
+        self.assertEqual(caught.exception.code, "stale_build")
+        self.assertEqual(original["sha256"], sha256(Path(original["archive"])))
+        self.assertEqual(payload[name], sha256(Path(original["directory"]) / name))
+
+    def test_package_rejects_ambiguous_or_nonportable_paths_before_copying(self):
+        for name in ("INDEX.html", "index.html.", "game.data:stream", "content/../index.html", r"content\text.txt"):
+            payload = {"index.html": "0" * 64, name: "1" * 64}
+            with self.subTest(name=name), self.assertRaises(Problem) as caught:
+                publish("trial", "windows", self.binary, self.output, "trial", payload=payload)
+            self.assertEqual(caught.exception.code, "bad_package")
+            self.assertFalse((self.output / "trial").exists())
+
+    def test_media_storage_uses_content_and_size_and_keeps_repeat_exports_identical(self):
+        # Synthetic bytes test the compression choice independently of a decoder.
+        data = random.Random(12).randbytes(80 * 1024)
+        for name, content in (
+            ("tile.PNG", data),
+            ("small.png", data[:4096]),
+            ("blocks.png", b"x" * len(data)),
+            ("model.glb", data),
+        ):
+            (self.binary / name).write_bytes(content)
+        first = publish("images", "windows", self.binary, self.output, "media")
+        with zipfile.ZipFile(first["archive"]) as archive:
+            self.assertEqual(archive.getinfo("tile.PNG").compress_type, zipfile.ZIP_STORED)
+            self.assertEqual(archive.read("tile.PNG"), data)
+            for name in ("small.png", "blocks.png", "model.glb"):
+                self.assertEqual(archive.getinfo(name).compress_type, zipfile.ZIP_DEFLATED)
+        again = publish("images", "windows", self.binary, self.output, "media")
+        self.assertEqual(again["sha256"], first["sha256"])
+
+    def test_change_after_inventory_cannot_replace_a_valid_player(self):
+        from toolchain.build.package import _archive
+
+        original = self.release()
+
+        def changed(tree, archive, files, direct):
+            target = tree / "game.wasm"
+            target.write_bytes(b"!" * target.stat().st_size)
+            return _archive(tree, archive, files, direct)
+
+        with patch("toolchain.build.package._archive", changed), self.assertRaises(Problem) as caught:
+            self.release()
+        self.assertEqual(caught.exception.code, "stale_build")
+        self.assertEqual(original["sha256"], sha256(Path(original["archive"])))
+
+    def test_only_zip_skips_expansion_but_keeps_identical_content_and_protects_existing_files(self):
+        full = self.release()
+        target = self.temp / "单独导出"
+        with patch("toolchain.build.package._copy_payload", side_effect=AssertionError("unwanted copy")):
+            zipped = package(self.project, "web", self.binary, target, zip_only=True)
+        self.assertEqual(len(list(target.iterdir())), 2)
+        self.assertTrue(zipped["zipOnly"])
+        self.assertIsNone(zipped["directory"])
+        self.assertEqual(full["sha256"], zipped["sha256"])
+        self.assertEqual(Path(full["manifest"]).read_bytes(), Path(zipped["manifest"]).read_bytes())
+        manifest = read_object(Path(zipped["manifest"]))
+        self.assertNotIn("work", manifest)
+        self.assertEqual(zipped["work"]["copyMs"], 0)
+        self.assertEqual(zipped["work"]["sourceBytes"], sum(v["bytes"] for v in manifest["files"].values()))
+        for stage in ("inputsMs", "inventoryMs", "zipMs", "crcMs", "installMs"):
+            self.assertGreaterEqual(zipped["work"]["packageMs"], zipped["work"][stage])
+        same = package(self.project, "web", self.binary, target, zip_only=True)
+        self.assertEqual(same["sha256"], zipped["sha256"])
+        with self.assertRaises(Problem) as caught:
+            package(self.project, "web", self.binary, self.output, zip_only=True)
+        self.assertEqual(caught.exception.code, "changed_package")
+        self.assertTrue(Path(full["directory"]).is_dir())
+        self.assertEqual(full["sha256"], sha256(Path(full["archive"])))
+        Path(zipped["archive"]).write_bytes(b"private")
+        with self.assertRaises(Problem):
+            package(self.project, "web", self.binary, target, zip_only=True)
+        self.assertEqual(Path(zipped["archive"]).read_bytes(), b"private")
+
+    def test_only_zip_checks_source_again_while_streaming_and_retains_previous_outputs(self):
+        from toolchain.build.package import _archive
+
+        prior = package(self.project, "web", self.binary, self.output, zip_only=True)
+        manifest = Path(prior["manifest"]).read_bytes()
+
+        def changed(tree, archive, files, direct):
+            target = direct["game.data"][0]
+            self.assertEqual(target, self.binary / "game.data")
+            target.write_bytes(b"!" * target.stat().st_size)
+            return _archive(tree, archive, files, direct)
+
+        with patch("toolchain.build.package._archive", changed), self.assertRaises(Problem) as caught:
+            package(self.project, "web", self.binary, self.output, zip_only=True)
+        self.assertEqual(caught.exception.code, "stale_build")
+        self.assertEqual(prior["sha256"], sha256(Path(prior["archive"])))
+        self.assertEqual(manifest, Path(prior["manifest"]).read_bytes())
 
     def test_repack_protects_local_changes(self):
         first = self.release()

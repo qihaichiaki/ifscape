@@ -32,6 +32,40 @@ SCRIPT = """local function observe(c,id,record,phase,untilPhase)
     record.x,record.z,record.contacted=point[1],point[3],contact
 end
 
+local function graph(c,z)
+    local s,t=c.state.branch,c.frame
+    local air=(t>=35 and t<39) or (t>=150 and t<182) or (t>=204 and t<208)
+    local input={grounded=not air,jab=t==72,speed=3.4,travel=3.4/60}
+    local frame=c.animationGraph3D("graph","assets/character.graph.json",input)
+    c.set("graph",{position={0.94,0,z-0.88}})
+    if frame.suppressedEvents>0 then
+        assert(frame.lastTransition.rule=="land" and frame.fadeWeight<0.65)
+        s.muted=s.muted+frame.suppressedEvents
+        s.log=s.log.." muted"..t
+    end
+    if frame.entered and frame.lastTransition then
+        local edge=frame.lastTransition
+        s.log=s.log.." "..edge.rule..t
+        if edge.interrupted then s.cancels=s.cancels+1 end
+        if edge.rule=="land" then assert(edge.inputs.grounded) end
+    end
+    for _,e in ipairs(frame.events) do
+        s.log=s.log.." "..e.name..t
+        if e.name=="step" then
+            assert(frame.state=="move" and e.tag~=s.last)
+            s.last=e.tag
+            if frame.fadeWeight==1 then
+                s.contacts=s.contacts+1
+                s.worst=math.max(s.worst,math.abs(c.socket("graph",e.tag).position[2]))
+            end
+        elseif e.name=="impact" then
+            assert(frame.state=="strike" and e.tag=="hand_r")
+            s.hits=s.hits+1
+        end
+    end
+    s.weight=frame.fadeWeight
+end
+
 return {
     start=function(c)
         local s=c.state
@@ -39,6 +73,7 @@ return {
         s.steps=0
         s.worst=0
         s.unsynced=0
+        s.branch={log="",cancels=0,contacts=0,hits=0,muted=0,worst=0}
         c.layer3D("actor",1,{animation="Sword_Attack", root="spine_01", weight=0.25})
         s.driver={feet={-3,0,0},velocity={0,0,0}}
         s.walk=0
@@ -67,6 +102,7 @@ return {
         -- The raw source includes root translation. Keep the tracking camera
         -- centered on its animated origin without altering the imported pose.
         local origin=c.socket("actor","root").position
+        graph(c,origin[3])
         c.camera3D({eye={2.8,1.55,origin[3]+3.05},target={0,0.84,origin[3]}})
         for _,event in ipairs(motion.events) do
             s.steps=s.steps+1
@@ -210,6 +246,37 @@ def fixture(project):
     plain = [{"clip": row["clip"], "speed": row["speed"]} for row in gait["clips"]]
     write_json(assets / "plain.motion.json", {"clips": plain, "events": gait["events"]})
     write_json(assets / "turn.motion.json", {"clips": [{"clip": "Turn90_L"}]})
+    shutil.copyfile(MODEL.parents[1] / "gait.motion.json", assets / "graph.motion.json")
+    write_json(
+        assets / "character.graph.json",
+        {
+            "inputs": {"grounded": True, "jab": False, "speed": 0, "travel": 0},
+            "initial": "move",
+            "states": {
+                "move": {"motion": "assets/graph.motion.json", "speed": "speed", "distance": "travel"},
+                "air": {"clip": "Jump_Loop"},
+                "strike": {
+                    "clip": "Punch_Jab",
+                    "loop": False,
+                    "events": [{"name": "impact", "tag": "hand_r", "phase": 0.25}],
+                },
+            },
+            "transitions": [
+                {"name": "takeoff", "from": "*", "to": "air", "when": {"grounded": False}, "fade": 0.2},
+                {
+                    "name": "land",
+                    "from": "air",
+                    "to": "move",
+                    "when": {"grounded": True},
+                    "fade": 0.2,
+                    "entry": "resume",
+                    "minEventWeight": 0.65,
+                },
+                {"name": "jab", "from": "move", "to": "strike", "when": {"jab": True}},
+                {"name": "ready", "from": "strike", "to": "move", "finished": True, "entry": "resume"},
+            ],
+        },
+    )
     for name in ("raw", "wide"):
         write_json(
             project / f"scenes/{name}.json",
@@ -229,6 +296,14 @@ def fixture(project):
                 },
                 "entities": [
                     {"id": "actor", "mesh": {"model": f"assets/{name}.glb"}},
+                    {
+                        "id": "graph",
+                        "mesh": {
+                            "model": "assets/raw.glb",
+                            "lodModel": "assets/wide.glb",
+                            "lodDistance": 10 if name == "raw" else 1,
+                        },
+                    },
                     {"id": "plain", "visible": False, "mesh": {"model": f"assets/{name}.glb"}},
                     *[
                         {"id": actor, "visible": False, "mesh": {"model": "assets/in-place.glb"}}
@@ -252,6 +327,7 @@ def run(work, reports, jobs):
     project = work / "fixture"
     fixture(project)
     images = {}
+    timeline = None
     for platform in ("windows", "web"):
         for name in ("raw", "wide"):
             target = reports / f"{platform}-{name}.png"
@@ -274,6 +350,13 @@ def run(work, reports, jobs):
             )
             data = json.loads(report.read_text(encoding="utf-8"))
             state = data["final"]["state"]
+            branch = state["branch"]
+            assert branch["cancels"] == 2 and branch["hits"] == 1 and 0 < branch["weight"] < 1, branch
+            assert branch["muted"] == 1 and "muted185" in branch["log"], branch
+            assert branch["contacts"] >= 2 and branch["worst"] < 0.055, branch
+            if timeline is None:
+                timeline = branch["log"]
+            assert branch["log"] == timeline, "Graph transition and marker ticks changed across hosts or LOD"
             assert not data["errors"] and data["released"]["gpuObjects"] == 0
             assert state["steps"] == 8 and 0 < state["worst"] < 0.055, state
             assert state["worst"] < state["unsynced"] * 0.5, state

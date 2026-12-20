@@ -27,6 +27,7 @@ void loadNativeDevice(GLADloadfunc load, std::string request, bool modern) {
         // ARB_compute_shader and ARB_shader_storage_buffer_object, core 4.3.
         current.dispatch = reinterpret_cast<NativeDevice::Dispatch>(load("glDispatchCompute"));
         current.barrier = reinterpret_cast<NativeDevice::Barrier>(load("glMemoryBarrier"));
+        current.copyImage = reinterpret_cast<NativeDevice::CopyImage>(load("glCopyImageSubData"));
         current.storageBytes = limit(0x90DE); // MAX_SHADER_STORAGE_BLOCK_SIZE
         current.compute = current.dispatch && current.barrier && current.storageBytes >= 16 * 1024 * 1024 &&
                           limit(0x90DA) >= 2 && limit(0x90DB) >= 4 && limit(0x90DD) >= 4;

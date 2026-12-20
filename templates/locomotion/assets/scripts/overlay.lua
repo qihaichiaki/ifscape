@@ -53,6 +53,11 @@ function overlay.draw(c)
     if s.steps==0 then foot="—" end
     c.rect(24,24,284,134,"#102435",7,0.86)
     c.text(string.format("%.2f m/s",s.speed),40,36,25,"#8effe6")
+    local motion = s.motion=="air" and "空中" or "地面"
+    if s.fade < 1 then
+        motion = string.format("%s  %.0f%%",s.rule=="land" and "落地" or "起跳",s.fade*100)
+    end
+    c.text(motion,290,44,15,"#f9af54","right")
     c.text(string.format("周期行程   %.2f m    上次落脚   %s",s.stride or 0,foot),40,74,15,"#f0faff")
     c.rect(40,101,252,4,"#587084",2)
     c.rect(40,101,252*s.phase,4,"#f9af54",2)

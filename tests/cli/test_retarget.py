@@ -134,6 +134,59 @@ class Motion(unittest.TestCase):
             np.testing.assert_allclose(sample[actor.node("hips"), "translation"],
                                        [[0, 1.3, 0], [.09, 1.3, 0], [.18, 1.3, 0]], atol=1.e-6)
 
+    def test_independent_pelvis_preserves_real_walk_run_and_turn(self):
+        model = ROOT / "templates/locomotion/assets/models/actor.glb"
+        self.args.source = self.args.target = model
+        clips = ("Walk_Loop", "Jog_Fwd_Loop", "Turn90_L", "Sprint")
+        self.cfg = {"root": "root", "pelvis": "pelvis", "clips": {n: {"as": "copy_" + n} for n in clips}}
+        self.bake()
+        with library(self.out) as actor:
+            ids = [actor.node(k) for k in ("root", "pelvis", "Head", "hand_l", "foot_r", "ball_l")]
+            body = Body(actor, ids, None)
+            for name in clips:
+                times = np.linspace(0, actor.length(name), 81)
+                a, b = [body.fk(actor.sample(clip, times), len(times)) for clip in (name, "copy_" + name)]
+                self.assertGreater(np.ptp(a[ids[1]].p[:, 1]), 0.005)
+                for node in ids:
+                    np.testing.assert_allclose(a[node].p, b[node].p, atol=0.00001, err_msg=(name, actor.label(node)))
+
+    def test_rotating_roots_keep_independent_hip_offsets_and_scale_only_motion(self):
+        for tall, path, offset in ((False, self.source, 0.21), (True, self.target, -0.17)):
+            scene = fixture["actor"](tall)
+            nodes = scene.doc["nodes"]
+            nodes[0]["translation"] = (offset, *nodes[0]["translation"][1:])
+            root = len(nodes)
+            nodes.append({"name": "root", "children": [0]})
+            scene.doc["scenes"][0]["nodes"] = [root if j == 0 else j for j in scene.doc["scenes"][0]["nodes"]]
+            if not tall:
+                step = scene.doc["animations"][0]
+                turn = scene.accessor([quaternion(y=90 * i / 60) for i in range(61)], "VEC4")
+                step["channels"].append(
+                    {"target": {"node": root, "path": "rotation"}, "sampler": len(step["samplers"])}
+                )
+                step["samplers"].append({"input": step["samplers"][0]["input"], "output": turn})
+                step["samplers"][0]["output"] = scene.accessor(
+                    [(offset + i / 600, 1.0 - i / 300, 0.0) for i in range(61)], "VEC3"
+                )
+                scene.doc["buffers"][0]["byteLength"] = len(scene.data)
+            path.write_bytes(scene.bytes())
+        self.cfg = {
+            "root": "root",
+            "pelvis": "pelvis",
+            "map": self.cfg["map"],
+            "scale": 2.0,
+            "yaw": 90.0,
+            "clips": {"step": {}},
+        }
+        self.bake()
+        with library(self.out) as actor:
+            sample = actor.sample("step", np.array([0.0, 0.5, 1.0]))
+            np.testing.assert_allclose(
+                sample[actor.node("hips"), "translation"],
+                [[-0.17, 1.3, 0.0], [-0.17, 1.1, -0.1], [-0.17, 0.9, -0.2]],
+                atol=0.00001,
+            )
+
     def test_wrapped_and_adjacent_contacts(self):
         phase = np.linspace(0., 1., 101)
         points = np.column_stack((phase, phase, phase))
@@ -199,11 +252,14 @@ class Motion(unittest.TestCase):
     def test_invalid_profile_points_to_bad_key_or_chain(self):
         for key, value, path in (
             ("fps", 0, "/fps"),
+            ("pelvis", "pelvis", "/pelvis"),
+            ("pelvis", "spine", "/pelvis"),
+            ("pelvis", [], "/pelvis"),
             ("rotate", 3, "/rotate"),
             ("maxError", -1, "/maxError"),
             ("sourcePose", {"clip": "raise", "time": 5}, "/reference"),
             ("clips", {"step": {"as": "pulse"}}, "/clips"),
-            ("clips", {"step": {"contacts": {"foot.R": [[.9, .1]]}}}, "/clips/step/contacts/foot.R"),
+            ("clips", {"step": {"contacts": {"foot.R": [[0.9, 0.1]]}}}, "/clips/step/contacts/foot.R"),
             ("map", {**self.cfg["map"], "hip.R": "boot.R"}, "/map/foot.R"),
             ("map", {**self.cfg["map"], "hip.R": "arm.R", "arm.R": None}, "/map/hip.R"),
         ):

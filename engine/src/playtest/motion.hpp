@@ -1,6 +1,7 @@
 #pragma once
 
 #include "animation/rig.hpp"
+#include "animation/graph_status.hpp"
 #include "scene/components.hpp"
 #include "core/timing.hpp"
 #include <cmath>
@@ -48,6 +49,8 @@ inline void configure(Mesh& mesh, const Json& fields) {
     if (mesh.blendWeight < 0 || mesh.blendWeight > 1 || mesh.fadeSeconds < 0 ||
         (mesh.blendAnimation.empty() && (mesh.blendWeight != 0 || mesh.fadeSeconds != 0)))
         throw std::invalid_argument("invalid motion blend");
+    if (!fields.empty())
+        AnimationGraph3D::reset(mesh);
 }
 
 inline int tick(const Json& value) {
@@ -73,7 +76,7 @@ inline Json xyz(const Vec3& point) {
 inline void describe(Json& result, const animation::Rig& rig) {
     auto& clips = result["clips"] = Json::array();
     for (const auto& [name, clip] : rig.clips)
-        clips.push_back({{"name", name}, {"duration", clip.duration}, {"tracks", clip.tracks.size()}});
+        clips.push_back({{"name", name}, {"duration", clip.duration}, {"tracks", clip.trackCount()}});
     auto& nodes = result["nodes"] = Json::array();
     for (const auto& node : rig.nodes)
         nodes.push_back(Json::array({node.parent, "", false}));
@@ -168,6 +171,8 @@ inline Json sampleMotion(const Json& args, Assets& assets, animation::Sockets& c
     if (!held)
         motion::advance(mesh, tick);
     result["pose"] = motion::settings(mesh);
+    if (mesh.graph)
+        result["graph"] = animation::graphStatus(mesh);
     if (!mesh.layers.empty()) {
         auto& layers = result["layers"] = Json::array();
         for (const auto& layer : mesh.layers)

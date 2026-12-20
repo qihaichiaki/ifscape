@@ -1,0 +1,245 @@
+#include "graph.hpp"
+#include "graph_state.hpp"
+#include "runtime/runtime.hpp"
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+namespace ifscape {
+namespace animation {
+AnimationTick3D Graph::State::tick(const Values& values, double seconds) const {
+    AnimationTick3D result;
+    result.seconds = seconds;
+    result.speed = speed.value(values);
+    result.rate = rate.value(values);
+    result.phase = phase.value_or(!loop && result.rate < 0 ? 1. : 0.);
+    if (distance)
+        result.distance = distance->value(values);
+    return result;
+}
+
+bool Graph::Test::matches(const Values& values) const {
+    const double value = values[input];
+    switch (op) {
+    case Equal:
+        return value == expected;
+    case Above:
+        return value > expected;
+    case AtLeast:
+        return value >= expected;
+    case Below:
+        return value < expected;
+    case AtMost:
+        return value <= expected;
+    }
+    return false;
+}
+
+bool Graph::Rule::matches(const AnimationGraphFrame3D& frame, const Values& values) const {
+    if (frame.elapsed + 1.e-12 < after || (finished && !frame.finished))
+        return false;
+    if (!marker.empty() &&
+        std::none_of(frame.events.begin(), frame.events.end(), [&](const auto& event) { return marker == event.name; }))
+        return false;
+    return std::all_of(tests.begin(), tests.end(), [&](const Test& test) { return test.matches(values); });
+}
+
+namespace {
+double weightAt(double seconds, double duration) {
+    if (duration <= 0 || seconds >= duration)
+        return 1;
+    const double t = std::max(0., seconds / duration);
+    return t * t * (3 - 2 * t);
+}
+
+std::shared_ptr<const AnimationTransition3D> evidence(const Graph& graph, const GraphState& playback,
+                                                      const Graph::Rule& rule, const Graph::Values& values,
+                                                      double startPhase) {
+    auto info = std::make_shared<AnimationTransition3D>();
+    info->rule = rule.name;
+    info->from = playback.frame.state;
+    info->to = graph.states[rule.target].name;
+    info->fromPhase = playback.frame.phase;
+    info->fromSeconds = playback.frame.elapsed;
+    info->finished = playback.frame.finished;
+    info->startPhase = startPhase;
+    info->duration = rule.fade;
+    info->minEventWeight = rule.minEventWeight;
+    info->interrupted = playback.transition != nullptr;
+    for (const auto& test : rule.tests) {
+        const auto& input = graph.inputs[test.input];
+        const auto value = values[test.input];
+        info->inputs[input.name] = input.boolean ? Json(bool(value)) : Json(value);
+    }
+    if (!rule.marker.empty())
+        for (const auto& event : playback.frame.events)
+            if (rule.marker == event.name) {
+                info->event = event;
+                break;
+            }
+    return info;
+}
+
+AnimationFrame3D advance(const Graph::State& state, Mesh& mesh, const AnimationTick3D& tick) {
+    try {
+        return state.player.step(mesh, tick);
+    } catch (const std::exception& e) {
+        throw std::invalid_argument("states." + state.name + ": " + e.what());
+    }
+}
+
+void continueSource(PoseTransition& source, const Graph::State& state, const std::string& model, AnimationTick3D& tick,
+                    double seconds) {
+    // Extrapolate the last accepted travel rate. New inputs and all gameplay
+    // outputs (events, root motion) belong exclusively to the incoming state.
+    if (tick.distance && tick.seconds != seconds)
+        tick.distance = tick.seconds > 0 ? *tick.distance * (seconds / tick.seconds) : 0.;
+    tick.seconds = seconds;
+    Mesh sample;
+    sample.model = model;
+    tick.phase = advance(state, sample, tick).phase;
+    source.animation = std::move(sample.animation);
+    source.blendAnimation = std::move(sample.blendAnimation);
+    source.time = sample.time;
+    source.blendTime = sample.blendTime;
+    source.blendWeight = sample.blendWeight;
+    source.loop = sample.loop;
+    source.blendLoop = sample.blendLoop;
+}
+} // namespace
+} // namespace animation
+
+AnimationGraph3D::AnimationGraph3D(const Context& c, const std::string& model, const Json& data) {
+    if (!c.session_)
+        throw std::logic_error("animationGraph3D requires an active session");
+    try {
+        graph_ = std::make_shared<animation::Graph>(c, model, data);
+    } catch (const std::exception& e) {
+        throw std::invalid_argument("animationGraph3D (" + model + "): " + e.what());
+    }
+}
+
+size_t AnimationGraph3D::size() const {
+    return graph_->keys;
+}
+
+std::optional<AnimationGraphFrame3D> AnimationGraph3D::inspect(const Mesh& mesh) {
+    if (!mesh.graph || mesh.graph->owner->model != mesh.model)
+        return {};
+    return mesh.graph->frame;
+}
+
+AnimationGraphFrame3D AnimationGraph3D::step(const Context& c, Mesh& mesh, const Json& inputs, double seconds) const {
+    using namespace animation;
+    const auto& graph = *graph_;
+    if (!c.session_ || mesh.model != graph.model)
+        throw std::invalid_argument("animationGraph3D requires an active session and model " + graph.model);
+    if (!(seconds >= 0 && std::isfinite(seconds)))
+        throw std::invalid_argument("animationGraph3D seconds must be finite and non-negative");
+    if (c.frozen)
+        seconds = 0;
+    const auto values = graph.read(inputs);
+    const bool fresh = !mesh.graph || mesh.graph->owner != graph_;
+    if (!fresh && seconds == 0) {
+        auto frame = mesh.graph->frame;
+        frame.entered = false;
+        frame.events.clear();
+        frame.suppressedEvents = 0;
+        frame.cycles = 0;
+        frame.rootDelta = Vec3(0);
+        frame.yawDelta = 0;
+        return frame;
+    }
+
+    // World/mesh copies (snapshots, undo, replay) can share playback until
+    // either side ticks. A normal character keeps the same allocation.
+    std::shared_ptr<GraphState> playback;
+    if (fresh) {
+        playback = std::make_shared<GraphState>();
+        playback->owner = graph_;
+        playback->bookmarks.resize(graph.states.size(), -1.);
+        playback->current = graph.initial;
+        const auto& node = graph.states[graph.initial];
+        playback->tick = node.tick(values, seconds);
+        playback->frame.state = node.name;
+        playback->frame.phase = playback->tick.phase;
+    } else
+        playback = mesh.graph.use_count() == 1 ? mesh.graph : std::make_shared<GraphState>(*mesh.graph);
+
+    // Decide at a fixed-step boundary so endpoint markers are delivered in
+    // full before a completion or marker rule can change event ownership.
+    const auto& old = playback->frame;
+    const Graph::Rule* selected = nullptr;
+    if (seconds > 0 && (!playback->transition || playback->interruptible))
+        for (const auto index : graph.states[playback->current].rules)
+            if (graph.rules[index].matches(old, values)) {
+                selected = &graph.rules[index];
+                break;
+            }
+
+    const size_t current = selected ? selected->target : playback->current;
+    const auto& node = graph.states[current];
+    auto tick = node.tick(values, seconds);
+    if (!selected || selected->entry == Graph::Rule::Sync)
+        tick.phase = old.phase;
+    else if (selected->entry == Graph::Rule::Resume && playback->bookmarks[current] >= 0)
+        tick.phase = playback->bookmarks[current];
+    if (node.loop && tick.phase == 1)
+        tick.phase = 0;
+
+    AnimationGraphFrame3D frame;
+    frame.state = node.name;
+    frame.entered = seconds > 0 && (selected || old.elapsed == 0);
+    frame.elapsed = (selected ? 0. : old.elapsed) + seconds;
+    frame.lastTransition = selected ? evidence(graph, *playback, *selected, values, tick.phase) : old.lastTransition;
+    auto outgoing = selected ? playback->tick : playback->outgoing;
+    const size_t previous = selected ? playback->current : playback->previous;
+    std::shared_ptr<PoseTransition> transition;
+    if ((selected || playback->transition) && frame.elapsed + 1.e-12 < frame.lastTransition->duration) {
+        transition = std::make_shared<PoseTransition>();
+        transition->weight = frame.fadeWeight = float(weightAt(frame.elapsed, frame.lastTransition->duration));
+        if (selected && playback->transition) {
+            // A nested chain of interrupted fades would grow unbounded.
+            // Collapse the visible base once, excluding all gameplay overlays.
+            auto capture = std::make_shared<CapturedPose>();
+            auto& sockets = c.session_->sockets;
+            auto& assets = *c.session_->assets;
+            capture->main = sockets.rig(assets, mesh.model).basePose(mesh);
+            if (!mesh.lodModel.empty() && !mesh.lodModel.starts_with("@")) {
+                const auto& lod = sockets.rig(assets, mesh.lodModel);
+                capture->lodModel = mesh.lodModel;
+                if (!lod.clips.empty())
+                    capture->lod = lod.basePose(mesh, true);
+            }
+            transition->capture = std::move(capture);
+        } else if (!selected && playback->transition->capture)
+            transition->capture = playback->transition->capture;
+        else
+            continueSource(*transition, graph.states[previous], mesh.model, outgoing, seconds);
+    }
+
+    // Player validation precedes all writes. Failing samples leave the mesh,
+    // bookmarks, transition and latest successful evidence intact.
+    static_cast<AnimationFrame3D&>(frame) = advance(node, mesh, tick);
+    // Compare at the marker crossing, even when this tick finishes the fade.
+    // A frame-end threshold would let early footsteps through on long ticks.
+    if (const auto& edge = frame.lastTransition; edge && edge->minEventWeight > 0)
+        frame.suppressedEvents = std::erase_if(frame.events, [&](const auto& event) {
+            const double at = (frame.elapsed - seconds) + event.fraction * seconds;
+            return weightAt(at, edge->duration) + 1.e-12 < edge->minEventWeight;
+        });
+    if (selected) {
+        playback->bookmarks[previous] = old.phase;
+        playback->interruptible = selected->interruptible;
+    }
+    playback->current = current;
+    playback->previous = previous;
+    playback->outgoing = outgoing;
+    playback->tick = tick;
+    playback->tick.phase = frame.phase;
+    playback->transition = std::move(transition);
+    playback->frame = frame;
+    mesh.graph = std::move(playback);
+    return frame;
+}
+} // namespace ifscape

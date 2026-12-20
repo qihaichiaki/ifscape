@@ -587,6 +587,15 @@
         const c = m.counts;
         add("stats","色彩 / 阴影级数",(c.hdr ? "HDR" : "LDR") + " / " + c.shadowCascades);
         add("stats","渲染目标估算",(c.targetBytes / 1048576).toFixed(1) + " MiB");
+        if (c.temporal?.enabled) {
+          const t = c.temporal;
+          add("stats","时间抗锯齿",t.samples + " 帧" + (t.reset ? " · " + t.reset : ""));
+          add("stats","已跟踪 / 无历史",t.tracked + " / " + t.invalid);
+          if (t.skinned || t.moving) add("stats","骨骼 / 变换运动",t.skinned + " / " + t.moving);
+          if (t.morphChanges) add("stats","形变失效",t.morphChanges);
+        } else if (c.temporal?.requested) {
+          add("stats","时间抗锯齿",(c.temporal.supported ? "独立取景" : "平台回退") + " · " + c.samples + "×");
+        }
         if (c.savedDraws) add("stats","合批省去的调用",c.savedDraws);
         if (c.distanceCulled || c.reducedDetails) add("stats","距离剔除 / 低精度",c.distanceCulled + " / " + c.reducedDetails);
         if (c.reflectionDraws) add("stats","反射绘制调用",c.reflectionDraws);

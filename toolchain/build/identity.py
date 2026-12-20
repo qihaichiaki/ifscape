@@ -180,13 +180,49 @@ def encode(value):
     return (json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode("utf-8")
 
 
-def verify_build(project: Project, directory: Path, platform: str, expected: dict) -> None:
+def windows_files(project, versions, receipt, profile):
+    """Derive the exact permitted file set independently of the staging ledger."""
+    from toolchain.build import textures
+
+    staged = receipt.get("files")
+    if not isinstance(staged, dict):
+        raise Problem("stale_build", "Missing resource inventory. Rebuild without --no-build.")
+    expected = {"data/" + name: sha for part in ("resources", "scripts") for name, sha in versions[part].items()}
+    expected.update({"data/engine/font.json": None, "data/engine/font.png": None})
+    if profile == "dev":
+        expected.update(
+            {
+                "data/engine/playtest.json": None,
+                "data/engine/playtest/font.json": None,
+                "data/engine/playtest/font.png": None,
+            }
+        )
+    elif textures.setting(project.game) == "bc7":
+        available = {name[5:] for name in staged if name.startswith("data/" + textures.FOLDER + "/")}
+        derived = textures.plan(project, versions["resources"]).files(available)
+        expected.update({"data/" + name: digest for name, digest in derived.items()})
+    if (
+        staged.keys() != expected.keys()
+        or receipt.get("data") != fingerprint(staged)
+        or any(staged[name] != value for name, value in expected.items() if value is not None)
+    ):
+        raise Problem("stale_build", "Resource inventory or texture recipe changed. Rebuild without --no-build.")
+    return staged
+
+
+def verify_build(project: Project, directory: Path, platform: str, expected: dict, *, profile=None) -> None:
     """Refuse stale C++ products, replaced Wasm, and data edited after staging."""
     try:
         receipt = read_object(directory / ".ifscape-identity.json")
-        if (receipt["versions"] == expected and receipt["program"] == player_hashes(project, directory, platform)
-                and (platform == "web" or receipt["data"] == fingerprint(hashes(directory / "bin", ("data",))))):
-            return
+        if (
+            (profile is None or receipt["profile"] == profile)
+            and receipt["versions"] == expected
+            and receipt["program"] == player_hashes(project, directory, platform)
+        ):
+            if platform == "web" or windows_files(project, expected, receipt, receipt["profile"]) == hashes(
+                directory / "bin", ("data",)
+            ):
+                return
     except (OSError, ValueError, KeyError, Problem):
         pass
     raise Problem("stale_build", "The current build does not match the project. Rebuild without --no-build.",

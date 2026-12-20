@@ -193,6 +193,30 @@ class HubTests(unittest.TestCase):
         self.assertTrue((game.path / "art/SOURCE.md").is_file())
         self.assertTrue((game.path / "art/rebuild.py").is_file())
 
+    def test_new_project_leaves_local_starter_state_behind(self):
+        engine = self.home / "shadow"
+        original = hub.ROOT / "templates/basic3d"
+        starter = engine / "templates/basic3d"
+        write_json(starter / "game.json", read_object(original / "game.json"))
+        (engine / ".gitattributes").write_text("* -text\n", encoding="ascii")
+        for private in ("userdata/saves/private.json", ".ifscape.local.json", "build/local.json"):
+            write_json(starter / private, {"test": True})
+        (starter / "PLAY.md").write_text("Press F", encoding="ascii")
+        with patch("toolchain.projects.project.ROOT", engine):
+            created = self.run_hub("create", "独立工程", "--template", "basic3d")
+        dest = Path(created["path"])
+        self.assertEqual({f.name for f in dest.iterdir()}, {"PLAY.md", "game.json", ".gitattributes", "assets"})
+
+    def test_hub_cards_match_the_cli_catalog(self):
+        from xml.etree import ElementTree
+
+        file = hub.ROOT / "apps/hub/Launcher.xaml"
+        if not file.is_file():
+            self.skipTest("Hub source omitted in the minimal CLI test tree")
+        ui = ElementTree.parse(file)
+        names = [button.get("Tag") for button in ui.findall(".//{*}RadioButton[@Tag]")]
+        self.assertCountEqual(names, hub.TEMPLATES)
+
     def test_collision_with_descriptors_and_saved_ids(self):
         new_project(str(self.library / "first"), "lua", "wind_123456", "Original")
         (locations.location("saves") / "wind_abcdef").mkdir(parents=True)
@@ -421,6 +445,11 @@ class HubTests(unittest.TestCase):
                 r"Engine/toolchain/a\..\secret",
                 "/Engine/docs/demo.md",
                 "Runtime/Lib/a./source.py",
+                "Runtime/Lib/__pycache__/unpaired.cpython-314.pyc",
+                "Engine/apps/cli/__pycache__/app.cpython-313.pyc",
+                "Engine/apps/cli/__pycache__/app.py",
+                "Engine/toolchain/module.pyc",
+                "Engine/templates/basic3d/__pycache__/module.cpython-314.pyc",
             ):
                 inputs[name] = "a" * 64
                 receipt()
@@ -527,18 +556,24 @@ class HubTests(unittest.TestCase):
             patch.object(diagnostics, "_package", return_value=["library"]),
             patch.object(hub.workspace, "scan", side_effect=AssertionError("scanned")),
         ):
-            reply = self.run_hub("doctor", "--require", "studio")
+            reply = self.run_hub("doctor", "--require", "studio-web")
             self.assertTrue(reply["ok"])
             self.assertTrue(reply["targets"]["web-test"]["ready"])
             self.assertFalse(reply["targets"]["windows"]["ready"])
+            default = self.run_hub("doctor", "--require", "studio")
+            self.assertFalse(default["ok"])
+            self.assertEqual(default["targets"]["studio"], default["targets"]["studio-windows"])
+            self.assertIn("--target web", default["error"]["remedy"])
             failure = self.run_hub("doctor", "--require", "windows")
             self.assertFalse(failure["ok"])
             self.assertEqual(failure["error"]["blockedBy"], ["windows"])
+            self.assertIn("Windows SDK", failure["error"]["remedy"])
             self.assertIn("Windows SDK", next(c for c in failure["checks"] if not c["ready"])["remedy"])
             with patch.object(diagnostics, "_browser", side_effect=Problem("missing_browser", "Edge missing")):
                 reply = self.run_hub("doctor", "--require", "web")
                 self.assertTrue(reply["ok"])
-                self.assertEqual(reply["targets"]["studio"]["blockedBy"], ["browser"])
+                self.assertEqual(reply["targets"]["studio-web"]["blockedBy"], ["browser"])
+                self.assertEqual(reply["targets"]["studio"]["blockedBy"], ["windows", "browser"])
 
     def test_export_preview_checks_source_and_keeps_outputs_out_of_projects(self):
         game = self.run_hub("create", "绘本")
@@ -572,8 +607,10 @@ class HubTests(unittest.TestCase):
         player = binary / "game.exe"
         player.write_bytes(b"first")
 
-        def package(source, platform, folder, output, *, dev):
-            return publish(source.id, platform, folder, output, "same-name", profile="dev" if dev else "release")
+        def package(source, platform, folder, output, *, dev, zip_only):
+            return publish(
+                source.id, platform, folder, output, "same-name", profile="dev" if dev else "release", zip_only=zip_only
+            )
 
         with patch.object(game_export, "build", side_effect=Problem("build_failed", "compile", log="missing")):
             with self.assertRaises(Problem) as caught:
@@ -598,3 +635,11 @@ class HubTests(unittest.TestCase):
             self.assertEqual(third["profile"], "dev")
             self.assertTrue(build.call_args.kwargs["dev"])
             self.assertFalse(build.call_args.kwargs["release"])
+            preview = self.run_hub(*args, "--zip-only", "--preview")
+            self.assertTrue(preview["zipOnly"])
+            zipped = self.run_hub(*args, "--zip-only", "--expect", preview["expected"])
+            self.assertIsNone(zipped["directory"])
+            self.assertEqual(zipped["sha256"], second["sha256"])
+            self.assertGreaterEqual(zipped["work"]["buildMs"], 0)
+            self.assertEqual(zipped["work"]["copyMs"], 0)
+            self.assertEqual(len(list(Path(zipped["output"]).iterdir())), 2)

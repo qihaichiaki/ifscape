@@ -1,5 +1,5 @@
 #pragma once
-#include <ifscape/animation3d.hpp>
+#include <ifscape/animation_graph3d.hpp>
 #include <ifscape/motion3d.hpp>
 
 namespace ifscape::script3d {
@@ -23,9 +23,14 @@ Particle particle(const Json& options);
 class Animations {
   public:
     Json step(Context& c, const std::string& id, const std::string& path, const Json& options);
+    Json graph(Context& c, Entity& actor, const std::string& path, const Json& inputs, double seconds);
+    static Json inspect(const Mesh& mesh);
 
   private:
-    std::map<std::pair<std::string, std::string>, AnimationPlayer3D> players_;
+    using Key = std::pair<std::string, std::string>;
+    template <typename T> const T& load(Context& c, const Mesh& mesh, const std::string& path, std::map<Key, T>& cache);
+    std::map<Key, AnimationPlayer3D> players_;
+    std::map<Key, AnimationGraph3D> graphs_;
     size_t keys_ = 0;
 };
 
