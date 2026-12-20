@@ -160,8 +160,8 @@ python ifscape.py asset preflight assets/actor.glb
 
 - `--root` 选择唯一的运动根。它应是所有可见网格或蒙皮关节的共同祖先，能写入局部 TRS。原始文件保持只读。已有派生文件须用 `--replace` 提供上一版 SHA-256 才能覆盖。
 - 默认处理全部片段。可重复指定 `--clip Walk_Loop --clip Jog_Fwd_Loop`，其他片段原样保留。若已对角色做[动作重定向](retarget.md)，在最终角色上提取。切勿在重复提取时使用已经带轨迹的片段。
-- 固定提取模型坐标 XZ 位移，`--yaw` 另提取绕 +Y 的转角。保留上下运动、俯仰和倾斜。攀爬和跳跃的竖直位移仍在模型里，需要玩法另行协调重力与落点。
-- 默认 `--origin first` 保持片段首帧的水平起点。若混合时角色偏离胶囊，检查报告的 `startOffsets`，它列出各片段起点相对绑定姿势的 XZ 偏移。`--origin bind` 会把每段动作水平移回绑定点，保留行进距离和竖直高度。
+- 默认提取模型坐标 XZ 位移。`--yaw` 另提取绕 +Y 的转角。`--vertical` 把上下运动也从模型转交给玩法，适合[对准攀爬触点](motion_warp3d.md)。俯仰和倾斜留在骨架上。`asset gait`、`asset motion-index` 和平地支撑限制使用平面轨迹，请对走跑片段省略 `--vertical`。
+- 默认 `--origin first` 保留首帧起点。若混合时角色偏离胶囊，检查报告的 `startOffsets`，里面是各片段起点相对绑定姿势的 XZ 偏移，带 `--vertical` 时为 XYZ。`--origin bind` 会在这些轴上把每段动作移回绑定点，保留相对行程。
 - 报告中 `clips[].rootMotion` 包含根节点、关键帧数、整段平移和转角。示例的 Walk_Loop 向 +Z 走 1.3 个模型单位，Turn90_L 转约 +90°。角色前向取自模型，若境不会自动把 +Z 翻到 −Z。
 
 动作配置放在 `assets/walk.motion.json`，内容为 `{"clips":[{"clip":"Walk_Loop"}]}`。下面脚本让名为 `hero` 的无父级角色按原片行走，假定单位缩放、起点在原点、初始朝向与模型一致。让[角色控制器](character3d.md)接管实际位移，地面支撑、台阶和阻挡仍生效。
@@ -187,11 +187,11 @@ return {
 }
 ```
 
-每步 `rootDelta` 是起始朝向下的局部三维位移，Y 为 0。`yawDelta` 是本步绕 Y 轴的角度。两者都只作为返回值交给玩法。C++ 的 `AnimationFrame3D` 有同名字段。单步跨过接缝时，先在当前步的权重下混合两条对齐的轨迹，再按完整周期的平面刚体变换累积。倒放使用其逆变换。改速和跳帧不会补算前一段的位移。
+每步 `rootDelta` 是起始朝向下的局部三维位移。默认 Y 为 0。有参与混合的片段提取了高度时，`hasVerticalRootMotion` 为真，Y 是该步的高度变化，跨周期会累加。攀爬时可用胶囊扫掠检查这段位移，避免再叠加一次重力或吸地。`yawDelta` 是本步绕 Y 轴的角度。两者都只作为返回值交给玩法。C++ 的 `AnimationFrame3D` 有同名字段。单步跨过接缝时，先在当前步的权重下混合两条对齐的轨迹，再按完整周期的平面刚体变换与升降量累积。倒放使用其逆变换。改速和跳帧不会补算前一段的位移。
 
 普通 GLB 没有轨迹时 `hasRootMotion` 为假，两个增量为零。与已提取的片段混合时，缺失轨迹按静止处理。请确保这种片段本身为原地表演，避免把原始移动动作与提取后的动作混用。角色被墙挡住时，示例中的步态仍会继续，玩法可以用实际速度回到待机或切换受阻动作。
 
-轨迹写在对应动画的 [glTF extras](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html) 内，键名为 `ifscapeRootMotion`。版本 1 包含 `version, node, keys`，每个关键帧为 `[公共映射前的片段相位, X, Z, 绕Y转角]`。已有的其他对象字段保留。第三方工具重新导出时可能丢失扩展数据，请再次预检。设计参考 [Unreal 根运动](https://dev.epicgames.com/documentation/en-us/unreal-engine/root-motion-in-unreal-engine)。
+轨迹写在对应动画的 [glTF extras](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html) 内，键名为 `ifscapeRootMotion`。版本 1 包含 `version, node, keys`，每个关键帧为 `[公共映射前的片段相位, X, Z, 绕Y转角]`。`--vertical` 生成版本 2，每帧为 `[相位, X, Y, Z, 绕Y转角]`。两种格式都从零位移和零转角开始。已有的其他对象字段保留。第三方工具重新导出时可能丢失扩展数据，请再次预检。设计参考 [Unreal 根运动](https://dev.epicgames.com/documentation/en-us/unreal-engine/root-motion-in-unreal-engine)。
 
 离线提取需要带内嵌资源的独立 GLB，使用现有 NumPy 美术工具。运动根及祖先须为正的均匀静态缩放，不支持其 STEP 轨。工具保留原始采样时刻，按每秒至少 60 个间隔做线性重采样，偏轴旋转等曲线会按中点误差细分，每段最多 16384 个采样点。若出现无法确定绕 Y 轴扭转的翻转姿态，关闭 `--yaw` 或选用保持直立的专用运动根。
 

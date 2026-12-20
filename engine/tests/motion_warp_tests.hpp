@@ -76,6 +76,24 @@ void motionWarpTests(Context& c, const fs::path& root, Mesh& mesh) {
     rejects([&] { step(-.1, .4); }, "invalid warp input phase");
     rejects([&] { warp.sample({0, 1, Vec3(INFINITY)}); }, "nonfinite point");
     rejects([&] { warp.sample({0, 1, point, INFINITY}); }, "nonfinite yaw");
+    const Json vertical{{"clip", "climb"}, {"vertical", true}, {"end", .8}, {"maxDistance", .2}};
+    const MotionWarp3D ladder(c, mesh.model, vertical);
+    const Vec3 ledge(.1f, 2.56f, 0);
+    const auto up = ladder.sample({0, .8, ledge, 15});
+    check(!up.limited && glm::distance(up.rootDelta, ledge) < .00001f && glm::distance(up.contact, ledge) < .00001f &&
+              near(matrix(up) * matrix(ladder.sample({.8, 0, ledge, 15})), Mat4(1)),
+          "vertical warp solves height and direction while retaining reversible local motion");
+    check(ladder.sample({0, .2, ledge, 15}).rootDelta == Vec3(0) &&
+              glm::length(ladder.sample({.8, 1, ledge, 15}).rootDelta) < .00001f,
+          "the climb's planted preparation and recovery stay stationary");
+    const auto capped = ladder.sample({0, 1, {0, 2.8f, 0}});
+    check(capped.limited && std::abs(capped.residual.y - .2f) < .00001f,
+          "vertical correction shares the distance limit");
+    const MotionWarp3D originalHeight(c, mesh.model, Json{{"clip", "climb"}});
+    check(std::abs(originalHeight.sample({0, 1, ledge}).rootDelta.y - 2.4f) < .00001f,
+          "default calibration preserves extracted height");
+    rejects([&] { MotionWarp3D bad(c, mesh.model, Json{{"clip", "straight"}, {"vertical", true}}); },
+            "vertical warp requires an extracted height channel");
     for (auto support :
          std::array{Json{{"ankle", "root"}}, Json{{"ankle", "root"}, {"until", 0}}, Json{{"side", "l"}}}) {
         auto bad = profile;

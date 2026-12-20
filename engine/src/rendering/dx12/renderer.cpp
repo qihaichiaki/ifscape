@@ -58,7 +58,7 @@ class Renderer final : public Graphics {
             const auto ext = assetExtension(name);
             if (ext == ".png" || ext == ".jpg" || ext == ".jpeg")
                 images_.get(name);
-            else if (ext == ".glb" || ext == ".gltf" || ext == ".instances" || ext == ".ibl")
+            else if (ext == ".glb" || ext == ".gltf" || ext == ".instances" || ext == ".ibl" || ext == ".look")
                 stage().scene.preload(name);
         }
         if (needsStage(c))

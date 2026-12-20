@@ -84,8 +84,7 @@ float4 projectPrior(DrawData item, uint vertexId, uint instanceId) {
     world = windOffset(world, m.surface.x, v.uv.y, frame.previousWind.z, frame.previousWind.xy);
     return mul(frame.previousVP, float4(world, 1));
 }
-float4 velocity(Vertex v) {
-    float current = frame.ground.w ? lerp(frame.lens.y, frame.lens.x, v.clip.z) : rcp(v.clip.w);
+float4 velocity(Vertex v, float current) {
     if (v.oldClip.w <= .00001) return float4(0, 0, -1, current);
     float3 ndc = v.oldClip.xyz / v.oldClip.w;
     float2 old = (ndc.xy * float2(.5, -.5) + .5) * frame.screen.xy;

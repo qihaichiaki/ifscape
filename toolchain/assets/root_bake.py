@@ -1,4 +1,4 @@
-"""Separate the world-up twist and planar travel of a glTF motion root."""
+"""Separate the world-up twist and selected travel axes of a glTF motion root."""
 
 import numpy as np
 
@@ -62,15 +62,16 @@ def replace_track(writer, clip, root, path, times, values):
     clip["samplers"].append(sampler)
 
 
-def decompose(rig, body, root, name, yaw, times, origin):
+def decompose(rig, body, root, name, yaw, times, origin, vertical):
     local = rig.sample(name, times, transform_nodes=set(body.order))
     pose = body.fk(local, len(times))
     joint = pose[root]
     start = joint.p[0].copy()
     offset = start - body.neutral[root].p[0]
+    axes = [0, 1, 2] if vertical else [0, 2]
     if origin == "bind":
-        start[[0, 2]] -= offset[[0, 2]]
-        joint.p[:, [0, 2]] -= offset[[0, 2]]
+        start[axes] -= offset[axes]
+        joint.p[:, axes] -= offset[axes]
     angles = np.zeros(len(times))
     if yaw:
         rotation = np.broadcast_to(joint.q, (len(times), 4))
@@ -86,16 +87,16 @@ def decompose(rig, body, root, name, yaw, times, origin):
     turn[:, 3] = np.cos(angles / 2)
     # P(t) = travel(t) * inPlace(t). Turning can carry an off-center origin.
     travel = joint.p - rotate(turn, start)
-    keys = np.column_stack((times / times[-1], travel[:, 0], travel[:, 2], np.degrees(angles)))
+    keys = np.column_stack((times / times[-1], travel[:, axes], np.degrees(angles)))
     keys[0] = 0
-    joint.p[:, [0, 2]] = start[[0, 2]]
+    joint.p[:, axes] = start[axes]
     if yaw:
         joint.q = unit(product(inverse(turn), rotation))
     body.write(local, pose, [root], [root])
-    return keys, local[root, "translation"], local[root, "rotation"], offset[[0, 2]]
+    return keys, local[root, "translation"], local[root, "rotation"], offset[axes]
 
 
-def refine(rig, body, root, name, yaw, origin):
+def refine(rig, body, root, name, yaw, origin, vertical):
     """Bound midpoint error after interpolation, including turns around an offset pivot."""
     times = timeline(rig, name, set(body.order))
     # The local source translation is scaled by the root's parent in model space.
@@ -104,18 +105,18 @@ def refine(rig, body, root, name, yaw, origin):
         samples = np.empty(2 * len(times) - 1)
         samples[::2] = times
         samples[1::2] = (times[:-1] + times[1:]) / 2
-        curve, position, rotation, offset = decompose(rig, body, root, name, yaw, samples, origin)
+        curve, position, rotation, offset = decompose(rig, body, root, name, yaw, samples, origin, vertical)
 
         def deviation(values):
             mid = (values[:-1:2] + values[2::2]) / 2
             return np.linalg.norm(values[1::2] - mid, axis=1)
 
-        error = deviation(curve[:, 1:3]) + parent_scale * deviation(position)
+        error = deviation(curve[:, 1:-1]) + parent_scale * deviation(position)
         if yaw:
             a, b = rotation[:-1:2], rotation[2::2]
             mid = unit(a + np.where(np.sum(a * b, axis=1, keepdims=True) < 0, -b, b))
             dot = np.abs(np.sum(mid * rotation[1::2], axis=1))
-            angle = 2 * np.arccos(np.minimum(1.0, dot)) + np.radians(deviation(curve[:, 3:]))
+            angle = 2 * np.arccos(np.minimum(1.0, dot)) + np.radians(deviation(curve[:, -1:]))
             error += angle * max(1.0, np.linalg.norm(body.neutral[root].p[0]))
         refine_at = error > 5.0e-5
         if not refine_at.any():
@@ -128,25 +129,25 @@ def refine(rig, body, root, name, yaw, origin):
     fail("Root motion needs too many samples. Trim the clip or simplify the motion root.", clip=name)
 
 
-def split(writer, rig, body, root, name, yaw, origin):
+def split(writer, rig, body, root, name, yaw, origin, vertical):
     clip = rig.clips[name]
     extras = clip.setdefault("extras", {})
     if not isinstance(extras, dict):
         fail("The clip already uses non-object extras. Preserve those in a named field first.", clip=name)
     if FIELD in extras:
         fail("Clip already contains root motion. Use the original before extracting again.", clip=name)
-    times, keys, position, rotation, offset = refine(rig, body, root, name, yaw, origin)
+    times, keys, position, rotation, offset = refine(rig, body, root, name, yaw, origin, vertical)
     linear = keys[:, 0:1] * keys[-1, 1:]
     if np.max(np.abs(keys[:, 1:] - linear)) < 1.0e-6:
         keys = keys[[0, -1]]
-    extras[FIELD] = {"version": 1, "node": rig.label(root), "keys": keys.tolist()}
+    extras[FIELD] = {"version": 2 if vertical else 1, "node": rig.label(root), "keys": keys.tolist()}
     replace_track(writer, clip, root, "translation", times, position)
     if yaw:
         replace_track(writer, clip, root, "rotation", times, rotation)
     return offset
 
 
-def bake(source, staged, node, clips, yaw, origin):
+def bake(source, staged, node, clips, yaw, origin, vertical=False):
     with library(source) as rig, np.errstate(invalid="raise", over="raise", divide="raise"):
         if len(rig.names.get(node, [])) != 1:
             fail("Choose a unique motion root.", node=node)
@@ -173,7 +174,7 @@ def bake(source, staged, node, clips, yaw, origin):
         offsets = {}
         try:
             for name in selected:
-                offset = split(writer, rig, body, root, name, yaw, origin)
+                offset = split(writer, rig, body, root, name, yaw, origin, vertical)
                 if np.linalg.norm(offset) > 1.0e-5:
                     offsets[name] = offset.tolist()
             writer.save(staged)

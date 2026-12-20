@@ -23,7 +23,7 @@ bool same(const Clip& a, const Clip& b) {
         a.morphs.size() != b.morphs.size() || bool(a.root) != bool(b.root) ||
         std::memcmp(&a.duration, &b.duration, sizeof(float)))
         return false;
-    if (a.root && !exact(a.root->keys, b.root->keys))
+    if (a.root && (!exact(a.root->keys, b.root->keys) || !exact(a.root->heights, b.root->heights)))
         return false;
     for (size_t i = 0; i < a.tracks.size(); ++i) {
         const auto& x = a.tracks[i];
@@ -55,7 +55,7 @@ ClipLibrary::ClipLibrary(Entries clips) : entries(std::make_shared<const Entries
     // or container types whose sizes vary between native and web builds.
     for (const auto& [name, clip] : *entries) {
         if (clip.root)
-            keyBytes += bytes(clip.root->keys);
+            keyBytes += bytes(clip.root->keys) + bytes(clip.root->heights);
         for (const auto& track : clip.tracks)
             keyBytes += bytes(track.times) + bytes(track.values);
         for (const auto& track : clip.morphs)

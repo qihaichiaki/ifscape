@@ -12,6 +12,15 @@ struct SurfaceOutput {
     float4 motion : SV_Target1;
 #endif
 };
+// Optically thin gauze leaves the focal plane behind it intact.
+float FocusPS(Vertex i, bool incoming : SV_IsFrontFace) : SV_Target {
+    DrawData item = draws[drawId];
+    bool front = incoming != ((item.flags.y & Flipped) != 0);
+    if (!front && !(item.flags.y & TwoSided)) discard;
+    coverage(i, item);
+    if (i.color.a * surfaceMap(item.maps.x, i.uv).a < max(.4,item.properties.x)) discard;
+    return i.clip.z;
+}
 SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
     DrawData item = draws[drawId];
     bool front = incoming != ((item.flags.y & Flipped) != 0);
@@ -54,17 +63,26 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
     if (receive && frame.sunLight.w > 0 && any(direct > 0))
         direct *= visibility(origin, sun, frame.traceSettings.y);
 #endif
+    float eyeDepth = frame.ground.w ? lerp(frame.lens.y, frame.lens.x, i.clip.z)
+                                    : dot(frame.vp[3], float4(i.world, 1));
+    uint3 cells = lightCells(i.clip.xy, eyeDepth);
     [loop]
-    for (uint k = 0; k < frame.counts.z; ++k) {
-        float3 l;
-        float3 energy = localRadiance(lights[k], i.world, l);
-        if (dot(n, l) > 0 && any(energy > 0)) {
-            energy *= cookieFilter(lights[k], i.world, worldDx, worldDy);
+    for (uint word = 0; word < frame.lightGrid.z; ++word) {
+        uint mask = lightBits(cells, word);
+        [loop]
+        while (mask) {
+            uint k = 32 * word + firstbitlow(mask);
+            mask &= mask - 1;
+            float3 l;
+            float3 energy = localRadiance(lights[k], i.world, l);
+            if (dot(n, l) > 0 && any(energy > 0)) {
+                energy *= cookieFilter(lights[k], i.world, worldDx, worldDy);
 #ifdef IFSCAPE_RAYS
-            if (receive && lights[k].volume.x > 0 && any(energy > 0))
-                energy *= visibility(origin, l, distance(origin, lights[k].origin.xyz));
+                if (receive && lights[k].volume.x > 0 && any(energy > 0))
+                    energy *= visibility(origin, l, distance(origin, lights[k].origin.xyz));
 #endif
-            direct += lighting(n, v, l, diffuse, f0, rough) * energy;
+                direct += lighting(n, v, l, diffuse, f0, rough) * energy;
+            }
         }
     }
     float3 ambient = lerp(frame.ground.rgb * .32, frame.ambient.rgb * .8, .5 + .5 * n.y);
@@ -80,7 +98,7 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
     SurfaceOutput result;
     result.color = float4(color, (item.flags.y & Transparent) ? alpha : 1.0);
 #ifdef IFSCAPE_MOTION
-    result.motion = velocity(i);
+    result.motion = velocity(i, eyeDepth);
 #endif
     return result;
 }

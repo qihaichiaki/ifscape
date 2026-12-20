@@ -20,6 +20,10 @@ python ifscape.py run $p --renderer d3d12
 
 在装有 Windows 图形工具的机器上，可仅为调试进程设置 `IFSCAPE_D3D12_DEBUG=1`，设为 `2` 再启用 GPU 验证。若出现 `device.validationLimit`，表示调试层在间接指令修改索引缓冲或根绑定后只能部分跟踪资源状态。其他验证错误仍会中止本次运行。正式包忽略该变量。
 
+## 大量局部光源
+
+8 盏以内逐灯处理。更多光源由计算着色器按 16 像素宽的列、16 像素高的行和 64 段对数深度分别生成位图。每个受光点取三者交集，按原顺序处理可能照亮它的光源。没有每个区域只保留前几盏灯的限制。`stage.clusters` 提供分区数量、实际位图大小和分配容量。缩小光源范围可以减少着色成本。大量覆盖全屏的灯仍然昂贵。
+
 ## 光追阴影
 
 开启有投射物的太阳阴影或局部灯光阴影，需 `device.rayQuery` 为真，即 [DXR 1.1 内联光线查询](https://microsoft.github.io/DirectX-Specs/d3d/Raytracing.html)。平行光按相机远平面距离追踪。点光和聚光灯按实际距离追踪，所有设了 `shadows` 的灯均可投影，无需划分阴影贴图。单灯成本随照亮的像素增加。
@@ -34,6 +38,10 @@ python ifscape.py run $p --renderer d3d12
 
 单次捕获使用居中的采样位置。可在 `study` 加 `--history 16` 观察连续画面，查看 `stage.temporal` 的 `samples`、`invalid`、`skins` 和 `reset`。同一时刻反复截图不会继续累积。可参考 [Playdead 的运动重投影经验](https://www.gdcvault.com/play/1022970/Temporal-Reprojection-Anti-Aliasing-in)和 [Epic 的历史样本判定](https://dev.epicgames.com/documentation/en-us/unreal-engine/temporal-super-resolution-in-unreal-engine)。若境的测试分别比较静态细节、移动闪烁、遮挡移除和重复截图。
 
+## 镜头
+
+透视相机的 `aperture` 为入瞳直径（毫米），`focus` 为轴向对焦距离（米），设为 0 时对准目标。近景和远景分层重建，半透明表面的最终不透明度达到 0.4 才参与焦面深度。正交相机始终清晰。辉光先在场景线性光中提取。白平衡和对比度校正后，线性 `.look` 用于色调映射之前，sRGB 表用于显示变换之后。两者共用四面体插值。连续时序画面可设 `temporalSharpness`，单帧可用 `fxaa`。界面不受镜头处理。用 `stage.post` 和 `stage.color` 核对启用状态。
+
 ## 当前边界
 
-已接入静态和蒙皮模型、形态目标、地形、点光和带纹理的聚光灯、局部和全局环境贴图、调色、2D 画面和界面。软阴影、镜头后处理、水面、特效和 Studio 拾取仍在开发，依赖这些能力的工程请先使用 `auto`。正式交付前需在目标显卡、分辨率和实际窗口中复查画面与帧耗。
+已接入静态和蒙皮模型、形态目标、地形、点光和带纹理的聚光灯、局部和全局环境贴图、镜头、调色、2D 画面和界面。软阴影、体积光、水面、特效和 Studio 拾取仍在开发，依赖这些能力的工程请先使用 `auto`。正式交付前需在目标显卡、分辨率和实际窗口中复查画面与帧耗。

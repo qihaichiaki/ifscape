@@ -25,6 +25,9 @@ struct SceneData {
     float4 previousWind;  // wind xy, time, history age
     float4 raster;        // viewport origin, jitter in pixels
     float4 lens;          // near, far, sharpness, frame
+    uint4 lightGrid;      // columns, rows, words, mask SRV
+    float4 lookLow;       // minimum input, signed amount
+    float4 lookScale;     // inverse range, volume SRV
     float4 planes[6];
 };
 
@@ -33,6 +36,12 @@ struct MotionData {
     float4 surface;       // sway, ground morph, valid, reserved
     uint4 morph;
     uint4 skin;
+};
+
+struct PostData {
+    uint hdr, glow, depth, glass;
+    uint foreground, background, support, span;
+    float radius, reach, invFocus, reserved;
 };
 
 struct DrawData {
@@ -79,5 +88,6 @@ struct PlacementJob {
     uint first;
 };
 static const uint NoOffset = 0xffffffffu;
+static const uint TileSpan = 16u, DepthBands = 64u;
 static const uint TwoSided = 1u, Flipped = 2u, Unlit = 4u, Transparent = 8u;
 static const uint CastShadow = 16u, ReceiveShadow = 32u, Terrain = 64u;

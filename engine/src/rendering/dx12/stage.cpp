@@ -5,7 +5,6 @@
 #include "RayMeshPS.dxil.hpp"
 #include "ScreenVS.dxil.hpp"
 #include "SkyPS.dxil.hpp"
-#include "ResolvePS.dxil.hpp"
 #include <algorithm>
 #include <stdexcept>
 
@@ -32,12 +31,12 @@ Stage::Targets::Targets(Device& d, int w, int h) : width(w), height(h), hdr(d), 
     in.Texture2D.MipLevels = 1;
     d.gpu->CreateShaderResourceView(depth.Get(), &in, z.cpu());
 }
-Stage::Stage(Device& d, Assets& a, Images& images) : d_(d), indirect_(d), temporal_(d), scene(d, a, images) {
+Stage::Stage(Device& d, Assets& a, Images& images)
+    : d_(d), indirect_(d), temporal_(d), grid_(d), post_(d), scene(d, a, images) {
     const auto vertex = shader(dxil_MeshVS), pixel = shader(dxil_MeshPS), screen = shader(dxil_ScreenVS);
     solid_ = Pass{vertex, pixel, hdrFormat, Blend::Opaque, Depth::ReverseWrite}.build(d);
     transparent_ = Pass{vertex, pixel, hdrFormat, Blend::Alpha, Depth::ReverseRead}.build(d);
     sky_ = Pass{screen, shader(dxil_SkyPS), hdrFormat, Blend::Opaque, Depth::Sky}.build(d);
-    resolve_ = Pass{screen, shader(dxil_ResolvePS), ldrFormat}.build(d);
 }
 int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView target, bool continuous) {
     if (!buffers_ || buffers_->width != w || buffers_->height != h) {
@@ -63,6 +62,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
         tracing_ = rays_->plan(scene);
     }
     const bool temporal = temporal_.begin(c, scene, viewport, w, h, continuous, tracing_);
+    grid_.plan(scene.state);
     const auto frame = d_.constant(scene.state);
     const auto draws = d_.put(scene.draws);
     const auto bones = d_.put(scene.bones);
@@ -72,6 +72,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     d_.mark("gather");
     indirect_.build(scene, frame, draws);
     d_.mark("visibility");
+    grid_.build(scene.state, frame, lights);
     if (tracing_) {
         const auto tlas = rays_->build(scene, frame, draws, bones, morphs);
         cmd->SetGraphicsRootShaderResourceView(8, tlas);
@@ -113,23 +114,34 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
         ++passes_;
     }
     d_.mark("transparent");
+    if (post_.lens.begin(viewport, w, h, c.world.camera3d, scene.opaque < scene.draws.size())) {
+        post_.lens.glass(z);
+        indirect_.execute(scene.opaque, uint(scene.draws.size()) - scene.opaque);
+        post_.lens.finishGlass();
+        ++passes_;
+        d_.mark("glassDepth");
+    }
     cmd->OMSetRenderTargets(1, &target, false, nullptr);
     d_.barrier(b.color.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, shaderRead);
-    cmd->SetGraphicsRoot32BitConstant(1, b.hdr.id(), 0);
-    cmd->SetPipelineState(resolve_.Get());
-    cmd->DrawInstanced(3, 1, 0, 0);
-    d_.mark("grading");
-    return passes_ + 2 + int(temporal);
+    if (post_.lens.active())
+        d_.barrier(b.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, shaderRead);
+    const auto post = post_.render(c, viewport, b.hdr.id(), b.z.id(), target, temporal);
+    if (post_.lens.active())
+        d_.barrier(b.depth.Get(), shaderRead, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+    return passes_ + 1 + int(temporal) + post;
 }
 Json Stage::stats() const {
     auto result = scene.stats();
     indirect_.stats(result);
     result["indirectPasses"] = passes_;
     result["temporal"] = temporal_.stats();
+    result["post"] = post_.stats();
+    result["hdr"] = true;
+    result["clusters"] = grid_.stats(scene.state);
     if (tracing_)
         result["dxr"] = rays_->stats();
     if (buffers_)
-        result["targetBytes"] = size_t(buffers_->width) * buffers_->height * 12 + temporal_.bytes();
+        result["targetBytes"] = size_t(buffers_->width) * buffers_->height * 12 + temporal_.bytes() + post_.bytes();
     return result;
 }
 } // namespace ifscape::render::dx12

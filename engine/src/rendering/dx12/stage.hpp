@@ -2,6 +2,8 @@
 #include "indirect.hpp"
 #include "rays.hpp"
 #include "temporal.hpp"
+#include "light_grid.hpp"
+#include "post.hpp"
 
 namespace ifscape::render::dx12 {
 class Stage {
@@ -16,7 +18,9 @@ class Stage {
     std::shared_ptr<Targets> buffers_;
     Indirect indirect_;
     Temporal temporal_;
-    Pipeline solid_, transparent_, sky_, resolve_;
+    LightGrid grid_;
+    Post post_;
+    Pipeline solid_, transparent_, sky_;
     Pipeline shadowSolid_, shadowAlpha_;
     std::unique_ptr<RayScene> rays_;
     bool tracing_{};

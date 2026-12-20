@@ -1,4 +1,5 @@
 StructuredBuffer<SceneLight> lights : register(t4);
+#include "lightLists.hlsli"
 SamplerState linearClamp : register(s0);
 SamplerState pointClamp : register(s1);
 SamplerState tiled : register(s2);

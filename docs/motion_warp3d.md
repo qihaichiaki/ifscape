@@ -80,6 +80,58 @@ return {
 
 在 C++ 中包含 `<ifscape/motion_warp3d.hpp>`。用 `MotionWarp3D warp(c, model, c.readJson(path))` 建立不可变配置。每个角色可调用 `warp.sample({oldPhase, frame.phase, target, yaw})`。同模型的多个角色可以共享配置。采样本身不会改动播放时钟、事件、实体或骨骼。
 
+## 按实际高度校准攀爬
+
+从[动作样本来源](../templates/locomotion/art/SOURCE.md)取得完整的 `UAL1_RM.glb`。模板裁剪版没有攀爬片段。选择需要玩法接管升降的片段，保留原件。
+
+```powershell
+python ifscape.py asset root-motion UAL1_RM.glb --root root --yaw --vertical --clip ClimbLedge --out assets/climb.glb
+```
+
+`ClimbLedge` 的根全程上升约 2.466 米。右手在开头支撑，建议把修正延后到松手附近。将 `assets/climb.motion.json` 写成 `{"clips":[{"clip":"ClimbLedge"}],"loop":false}`，`assets/climb.warp.json` 写成下面的配置。这里瞄准末帧的右脚趾关节，鞋底触点可以用 `offset` 进一步调整。
+
+```json
+{"clip":"ClimbLedge", "start":0.42, "node":"ball_r", "vertical":true}
+```
+
+下面的函数用于 `afterPhysics`。进入动作时将 `c.state[id]` 设为 `{phase=0, yaw=c.entity(id).rotation[2], goal=c.localPoint(id, target)}`，其中 `target` 是世界空间中的预定接触点。示例依然要求角色直立、无父级且单位缩放。动作期间由胶囊扫掠判定本步能否通过，遇到障碍则保留上一步的位置和姿势。玩法可读取 `blocked` 转入受阻或下落状态。
+
+```lua
+local function climb(c, id)
+    local s = c.state[id]
+    if s.blocked or s.atMarker or c.frozen then return end
+    local motion = "assets/climb.motion.json"
+    local f = c.animation3D(id, motion, {phase=s.phase})
+    assert(f.hasVerticalRootMotion)
+    local m = c.motionWarp3D(id, "assets/climb.warp.json", {
+        from=s.phase, to=f.phase, target=s.goal
+    })
+    local p = c.entity(id).position
+    local q = c.worldPoint(id, m.rootDelta)
+    local d = {q[1]-p[1], q[2]-p[2], q[3]-p[3]}
+    local body = {feet=p, radius=.35, height=1.8}
+    if d[1]~=0 or d[2]~=0 or d[3]~=0 then
+        local hit = c.sweep3D(body, d, {ignore=id})
+        if hit then
+            c.animation3D(id, motion, {phase=s.phase, seconds=0})
+            s.blocked = hit.id
+            return
+        end
+    end
+    s.phase, s.yaw = f.phase, s.yaw + m.yawDelta
+    c.set(id, {position=q, rotation={0,s.yaw,0}})
+    if m.crossed then
+        s.atMarker = true
+        s.remaining = m.residual
+        s.toe = c.socket(id, "ball_r").position
+    end
+end
+```
+
+`--vertical` 把原作高度从骨架移到轨迹中。播放或校准时，原作高度照常随位移返回。配置中的 `vertical` 进一步允许对目标 Y 做修正，此时 XYZ 共用 `maxDistance` 的长度预算。`progress="distance"` 使用三维弧长。平地支撑腿限制 `support` 仅用于没提取高度的片段。
+
+此例只检查直立胶囊，手臂伸出、挂点与障碍之间的实际接触要另行验证。到达标记后仍需核对 `toe`、周围支撑面与目标，原作末帧为腾空姿势，后续站稳或落地由玩法衔接。
+
 ## 参数与结果
 
 - `start` 和 `end` 默认 0 和 1，要求 `0 ≤ start < end ≤ 1`。输入 `from` 与 `to` 使用原片段的归一化相位。可以跳过整个窗口或反向采样，相同相位返回零增量。若动作图切换、循环或提前打断，玩法应重新取得对应片段的起点和时钟。
