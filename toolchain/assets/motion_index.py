@@ -55,6 +55,31 @@ def number(value, low, high):
     return type(value) in (float, int) and low <= value <= high and math.isfinite(value)
 
 
+def markers(clip, path):
+    events = clip["events"]
+    require(isinstance(events, list) and len(events) <= 128, path, "Use up to 128 animation markers.")
+    for i, event in enumerate(events):
+        at = f"{path}/{i}"
+        fields(event, at, {"name", "tag", "phase", "reversePhase", "minSpeed"})
+        require(valid_name(event.get("name")), at + "/name", "Choose a marker name.")
+        if "tag" in event:
+            require(valid_name(event["tag"]), at + "/tag", "Choose a marker tag.")
+        phase = event.get("phase")
+        require(
+            number(phase, 0, 1) and ("next" in clip or phase < 1),
+            at + "/phase",
+            "Choose a phase in 0..1. Use phase zero at the seam of a loop.",
+        )
+        if "reversePhase" in event:
+            reverse = event["reversePhase"]
+            require(
+                clip.get("bidirectional") and number(reverse, 0, 1) and reverse < 1,
+                at + "/reversePhase",
+                "Choose a phase in [0,1) on a bidirectional loop.",
+            )
+        require(number(event.get("minSpeed", 0), 0, 1000), at + "/minSpeed", "Use a minimum speed in 0..1000.")
+
+
 def profile(data):
     fields(data, "", {"left", "right", "hips", "clips", "sampleRate", "horizons", "weights", "settings", "feet"})
     names = []
@@ -79,7 +104,7 @@ def profile(data):
     for name, value in weights.items():
         require(number(value, 0, 100), "/weights/" + name, "Expected a motion weight in 0..100.")
     require(any(weights.values()), "/weights", "Enable at least one motion channel.")
-    settings = {"interval": 0.083333, "fade": 0.12, "bias": 0.18, "minRate": 0.6, "maxRate": 1.5}
+    settings = {"interval": 0.083333, "fade": 0.12, "bias": 0.18, "minRate": 0.6, "maxRate": 1.5, "minEventWeight": 0.5}
     fields(data.get("settings", {}), "/settings", settings)
     settings.update(data.get("settings", {}))
     for key, low, high in (
@@ -88,6 +113,7 @@ def profile(data):
         ("bias", 0, 100),
         ("minRate", 0.05, 1),
         ("maxRate", 1, 4),
+        ("minEventWeight", 0, 1),
     ):
         require(number(settings[key], low, high), "/settings/" + key, f"Expected {key} in {low}..{high}.")
     clips = data.get("clips")
@@ -95,7 +121,7 @@ def profile(data):
     tracks = {}
     for i, clip in enumerate(clips):
         path = f"/clips/{i}"
-        fields(clip, path, {"clip", "next", "velocity", "stance", "bidirectional"})
+        fields(clip, path, {"clip", "next", "velocity", "stance", "bidirectional", "events"})
         name = clip.get("clip")
         require(valid_name(name) and name not in tracks, path + "/clip", "Choose a unique clip name.")
         if "velocity" in clip:
@@ -113,6 +139,8 @@ def profile(data):
             f"/clips/{i}/bidirectional",
             "Use true only on a moving velocity loop with no next clip.",
         )
+        if "events" in clip:
+            markers(clip, f"/clips/{i}/events")
         if "stance" in clip:
             stance = clip["stance"]
             require(

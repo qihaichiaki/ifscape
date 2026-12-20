@@ -1,5 +1,5 @@
 #pragma once
-#include <ifscape/ifscape.hpp>
+#include <ifscape/animation3d.hpp>
 
 namespace ifscape {
 namespace animation {
@@ -59,6 +59,10 @@ struct MotionMatchFrame3D {
     Vec3 rootDelta{0}; // local recommendation, never applied automatically
     double yawDelta = 0;
     MotionDecision3D decision; // last search, also readable on skipped ticks
+    // Markers crossed by playback, never by seeking to a matching row.
+    // phase belongs to the authored clip. fraction spans the entire step.
+    std::vector<AnimationEvent3D> events;
+    size_t suppressedEvents = 0;
 };
 
 // Immutable, reusable index. Playback follows the mesh through copies and

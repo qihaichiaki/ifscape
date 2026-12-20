@@ -53,6 +53,49 @@ Vec2 contacts(const MotionFeatures& sample) {
     return {sample[33], sample[34]};
 }
 
+// A step can finish a one-shot and enter another track. Only traverse the
+// intervals actually played, never the gap skipped by a database search.
+struct Markers {
+    const MotionDatabase& db;
+    MotionMatchFrame3D& frame;
+    double seconds, speed;
+
+    void play(const MotionTrack& track, double from, double to, double offset, double span, bool fading,
+              double elapsed) const {
+        if (track.markers.empty() || from == to || span <= 0)
+            return;
+        const bool reverse = to < from;
+        const double start = from / track.duration, end = to / track.duration;
+        const int first = track.next ? 0 : int(std::floor(std::min(start, end))) - 1;
+        const int last = track.next ? 0 : int(std::ceil(std::max(start, end)));
+        for (const auto& marker : track.markers) {
+            if (speed < marker.minSpeed)
+                continue;
+            const auto phase = reverse ? marker.reversePhase : marker.phase;
+            for (int cycle = first; cycle <= last; ++cycle) {
+                const auto at = cycle + phase;
+                // Snap both comparisons at a fixed-step boundary: the end
+                // belongs to this interval, the start to the previous one.
+                constexpr double epsilon = 1.e-12;
+                if (reverse ? at >= start - epsilon || at < end - epsilon : at <= start + epsilon || at > end + epsilon)
+                    continue;
+                const double local = span * std::clamp((at - start) / (end - start), 0., 1.);
+                if (fading && db.fade > 0 && db.minEventWeight > 0) {
+                    const auto t = std::clamp((elapsed + local) / db.fade, 0., 1.);
+                    if (t * t * (3 - 2 * t) + 1.e-12 < db.minEventWeight) {
+                        ++frame.suppressedEvents;
+                        continue;
+                    }
+                }
+                if (frame.events.size() == 256)
+                    throw std::invalid_argument("motionMatch3D exceeds 256 events in a step");
+                frame.events.push_back(
+                    {marker.name, marker.tag, phase, std::clamp((offset + local) / seconds, 0., 1.)});
+            }
+        }
+    }
+};
+
 double playbackRate(const MotionDatabase& data, const MotionTrack& clip, const MotionQuery3D& query, double time) {
     const auto& travel = clip.travel;
     if (std::abs(travel.yaw) > 1 && std::abs(query.turnRate) > 1) {
@@ -158,6 +201,8 @@ MotionMatchFrame3D MotionMatching3D::step(const Context& c, Mesh& mesh, const Mo
     if (!fresh && seconds == 0) {
         auto frame = prior->frame;
         frame.changed = frame.searched = false;
+        frame.events.clear();
+        frame.suppressedEvents = 0;
         frame.rootDelta = Vec3(0);
         frame.yawDelta = 0;
         return frame;
@@ -192,6 +237,7 @@ MotionMatchFrame3D MotionMatching3D::step(const Context& c, Mesh& mesh, const Mo
     }
     MotionMatchFrame3D frame;
     size_t current = active.value_or(0);
+    bool reverseSource = player.reverseSource;
     const bool flip = !fresh && outgoing.bidirectional && old.rate != 0 &&
                       glm::dot(query.velocity, *outgoing.velocity) * old.rate < 0;
     // Search on entering the opposite direction, not every tick if the
@@ -209,7 +255,7 @@ MotionMatchFrame3D MotionMatching3D::step(const Context& c, Mesh& mesh, const Mo
         frame.searched = true;
         frame.changed = choice.change || end;
         if (frame.changed)
-            player.reverseSource = choice.reverseSource;
+            reverseSource = choice.reverseSource;
         frame.decision = std::move(choice.evidence);
         if (end && !choice.change)
             frame.decision.reason = "next";
@@ -219,7 +265,6 @@ MotionMatchFrame3D MotionMatching3D::step(const Context& c, Mesh& mesh, const Mo
         frame.decision = old.decision;
 
     const auto& clip = db.clips[current];
-    player.opposed = !fresh && previous == current ? opposed : clip.hasOpposite && clip.opposes(query.velocity);
     frame.clip = clip.name;
     frame.duration = clip.duration;
     frame.elapsed = (frame.changed ? 0. : old.elapsed) + remaining;
@@ -259,6 +304,22 @@ MotionMatchFrame3D MotionMatching3D::step(const Context& c, Mesh& mesh, const Mo
     frame.yawDelta = travel.yaw;
     frame.support = contacts(db.sample(current, frame.time));
 
+    const bool fading = handoff || (!fresh && (frame.changed || state->transition));
+    if (seconds > 0 && (!clip.markers.empty() || (end && !outgoing.markers.empty()))) {
+        Markers markers{db, frame, seconds, glm::length(query.velocity)};
+        if (end)
+            markers.play(outgoing, old.time, outgoing.duration, 0, seconds - remaining, bool(state->transition),
+                         old.elapsed);
+        const double played = clip.next && next > clip.duration ? (clip.duration - time) / frame.rate : remaining;
+        markers.play(clip, time, clip.next ? frame.time : next, seconds - remaining, played, fading,
+                     frame.elapsed - remaining);
+        if (frame.events.size() > 1)
+            std::stable_sort(frame.events.begin(), frame.events.end(),
+                             [](const auto& a, const auto& b) { return a.fraction < b.fraction; });
+    }
+    player.opposed = !fresh && previous == current ? opposed : clip.hasOpposite && clip.opposes(query.velocity);
+    player.reverseSource = reverseSource;
+
     std::shared_ptr<PoseTransition> transition;
     const auto source = frame.changed ? previous : player.previous;
     auto rate = frame.changed ? old.rate : player.sourceRate;
@@ -269,7 +330,7 @@ MotionMatchFrame3D MotionMatching3D::step(const Context& c, Mesh& mesh, const Mo
         rate = std::clamp(double(glm::dot(query.velocity, axis) / glm::dot(axis, axis)), -db.maxRate, db.maxRate);
     }
     auto support = frame.changed ? old.support : player.sourceSupport;
-    if ((handoff || (!fresh && (frame.changed || state->transition))) && frame.elapsed < db.fade) {
+    if (fading && frame.elapsed < db.fade) {
         transition = std::make_shared<PoseTransition>();
         frame.from = handoff ? mesh.animation : frame.changed ? db.clips[source].name : old.from;
         const auto alpha = float(frame.elapsed / db.fade);

@@ -1,5 +1,6 @@
 #pragma once
 #include <ifscape/motion_matching3d.hpp>
+#include "graph_status.hpp"
 
 namespace ifscape::animation {
 inline Json motionStatus(const MotionMatchFrame3D& frame, bool full = true) {
@@ -14,6 +15,8 @@ inline Json motionStatus(const MotionMatchFrame3D& frame, bool full = true) {
     value["rate"] = frame.rate;
     value["support"] = {frame.support.x, frame.support.y};
     value["contactWeight"] = frame.contactWeight;
+    value["events"] = eventsStatus(frame);
+    value["suppressedEvents"] = frame.suppressedEvents;
     value["rootDelta"] = {frame.rootDelta.x, frame.rootDelta.y, frame.rootDelta.z};
     value["yawDelta"] = frame.yawDelta;
     if (!full)

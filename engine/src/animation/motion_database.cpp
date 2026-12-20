@@ -78,7 +78,9 @@ MotionDatabase::MotionDatabase(const Rig& rig, const std::string& file, const Js
     expect(horizons[0] >= .04f && horizons[0] < horizons[1] && horizons[1] < horizons[2] && horizons[2] <= 2,
            "/horizons", "expected three increasing future times in 0.04..2 seconds");
     const auto& settings = index.at("settings");
-    fields(settings, "/settings", {"interval", "fade", "bias", "minRate", "maxRate"});
+    fields(settings, "/settings", {"interval", "fade", "bias", "minRate", "maxRate", "minEventWeight"});
+    if (settings.contains("minEventWeight"))
+        minEventWeight = number(settings, "minEventWeight", 0, 1, "/settings");
     interval = number(settings, "interval", 0, 1, "/settings");
     fade = number(settings, "fade", 0, 1, "/settings");
     bias = number(settings, "bias", 0, 100, "/settings");
@@ -102,7 +104,7 @@ MotionDatabase::MotionDatabase(const Rig& rig, const std::string& file, const Js
     for (size_t i = 0; i < tracks.size(); ++i) {
         const auto path = "/clips/" + std::to_string(i);
         const auto& data = tracks[i];
-        fields(data, path, {"clip", "duration", "velocity", "next", "rows", "stance", "bidirectional"});
+        fields(data, path, {"clip", "duration", "velocity", "next", "rows", "stance", "bidirectional", "events"});
         expect(data.contains("clip"), path + "/clip", "missing clip name");
         expect(data.contains("rows"), path + "/rows", "missing samples");
         auto& track = clips.emplace_back();
@@ -150,6 +152,30 @@ MotionDatabase::MotionDatabase(const Rig& rig, const std::string& file, const Js
             track.bidirectional = data.at("bidirectional").get<bool>();
             expect(!track.bidirectional || (track.velocity && track.moves() && !track.next), path + "/bidirectional",
                    "expected a moving, constant velocity loop");
+        }
+        if (data.contains("events")) {
+            const auto& events = data.at("events");
+            expect(events.is_array() && events.size() <= 128, path + "/events", "expected up to 128 markers");
+            for (size_t j = 0; j < events.size(); ++j) {
+                const auto at = path + "/events/" + std::to_string(j);
+                const auto& value = events[j];
+                fields(value, at, {"name", "tag", "phase", "reversePhase", "minSpeed"});
+                expect(value.contains("name"), at + "/name", "missing marker name");
+                auto& marker = track.markers.emplace_back();
+                marker.name = label(value.at("name"), at + "/name");
+                if (value.contains("tag"))
+                    marker.tag = label(value.at("tag"), at + "/tag");
+                marker.phase = number(value, "phase", 0, 1, at);
+                expect(track.next || marker.phase < 1, at + "/phase", "use phase zero at the loop seam");
+                marker.reversePhase = marker.phase;
+                if (value.contains("reversePhase")) {
+                    marker.reversePhase = number(value, "reversePhase", 0, 1, at);
+                    expect(track.bidirectional && marker.reversePhase < 1, at + "/reversePhase",
+                           "choose a phase in [0,1) on a bidirectional loop");
+                }
+                if (value.contains("minSpeed"))
+                    marker.minSpeed = number(value, "minSpeed", 0, 1000, at);
+            }
         }
         if (data.contains("stance")) {
             const auto name = label(data.at("stance"), path + "/stance");

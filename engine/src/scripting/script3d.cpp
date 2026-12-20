@@ -680,8 +680,9 @@ TickOptions tickOptions(const Json& options, std::string_view compact) {
     }
     if (const auto it = options.find("output"); it != options.end()) {
         const auto* mode = it->get_ptr<const std::string*>();
-        if (!mode || (*mode != "full" && *mode != compact && *mode != "pose"))
-            throw std::invalid_argument("output must be full, " + std::string(compact) + " or pose");
+        if (!mode || (*mode != "full" && *mode != compact && *mode != "events" && *mode != "pose"))
+            throw std::invalid_argument(compact == "motion" ? "output must be full, motion, events or pose"
+                                                            : "output must be full, events or pose");
         result.output = *mode;
     }
     return result;
@@ -736,6 +737,8 @@ Json Animations::match(Context& c, Entity& actor, const std::string& path, const
         const auto frame = matcher.step(c, mesh, matchQuery(inputs), seconds);
         if (output == "pose")
             return nullptr;
+        if (output == "events")
+            return animation::eventsStatus(frame);
         return animation::motionStatus(frame, output == "full");
     } catch (const std::exception& error) {
         throw std::invalid_argument(actor.id + ": " + path + ": " + error.what());

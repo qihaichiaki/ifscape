@@ -121,6 +121,35 @@ class MotionIndex(unittest.TestCase):
                 self.bake(recipe)
             self.assertEqual(error.exception.details["path"], f"/clips/{i}/stance")
 
+    def test_markers_use_native_phase_and_reverse_timing_only_on_bidirectional_loops(self):
+        spec = self.profile()
+        step = {"name": "step", "tag": "ball_l", "phase": 0.2, "reversePhase": 0.61, "minSpeed": 0.3}
+        spec["clips"][1].update(events=[step], bidirectional=True)
+        spec["clips"][2]["events"] = [{"name": "done", "phase": 1}]
+        spec["settings"] = {"minEventWeight": 0.7}
+        out = self.root / "marked.json"
+        data = self.bake(spec, out)
+        document = read_object(out)
+        self.assertEqual(0.7, document["settings"]["minEventWeight"])
+        self.assertEqual(data["clips"][1]["events"], [step])
+        self.assertEqual(document["clips"][1]["events"], [step])
+        for key, value in [
+            ("name", ""),
+            ("tag", 4),
+            ("phase", 1),
+            ("phase", False),
+            ("minSpeed", -1),
+            ("reversePhase", 1),
+        ]:
+            spec["clips"][1]["events"] = [{**step, key: value}]
+            with self.subTest(key=key), self.assertRaises(Problem) as err:
+                self.bake(spec)
+            self.assertEqual(err.exception.details["path"], f"/clips/1/events/0/{key}")
+        spec["clips"][1].update(events=[step], bidirectional=False)
+        with self.assertRaises(Problem) as err:
+            self.bake(spec)
+        self.assertEqual(err.exception.details["path"], "/clips/1/events/0/reversePhase")
+
     def test_bidirectional_uses_the_same_rows_and_only_accepts_moving_loops(self):
         recipe = self.profile()
         usual = self.root / "normal.json"
@@ -225,6 +254,7 @@ class ActorIndex(unittest.TestCase):
         manual = read_object(self.project / "art/motion-index.json")
         manual["clips"] = [clip for clip in manual["clips"] if "next" not in clip]
         self.assertEqual(preview["recipe"], manual)
+        self.assertEqual([e["reversePhase"] for e in manual["clips"][1]["events"]], [0.495327, 0.996262])
         self.assertEqual(preview["actor"]["hipsSource"], "prefab")
         self.assertIsNone(preview["profile"])
         saved = self.bake("--save-profile", self.profile)
@@ -263,6 +293,10 @@ class ActorIndex(unittest.TestCase):
         self.assertEqual(auto["actor"]["hipsSource"], "commonAncestor")
         self.assertEqual(auto["nodes"], ["ball_l", "ball_r", "pelvis"])
         self.assertEqual(auto["actor"]["measured"][0]["clip"], "Sprint")
+        self.assertEqual(
+            [e["phase"] for e in auto["recipe"]["clips"][-1]["events"]],
+            [p["start"] for p in auto["actor"]["measured"][0]["contacts"]],
+        )
         np.testing.assert_allclose(auto["recipe"]["clips"][-1]["velocity"], [0, 8.830779], atol=0.001)
         self.assertNotIn("stance", auto["recipe"]["clips"][-1])
         self.assertTrue(auto["feet"]["settle"])
@@ -276,6 +310,23 @@ class ActorIndex(unittest.TestCase):
         self.assertEqual(tags["nodes"], auto["nodes"])
         self.assertNotIn("feet", tags)
         self.assertEqual(tags["actor"]["warnings"], ["noAnkleCorrection"])
+
+    def test_actor_steps_unwrap_long_stances_and_flag_custom_gait_events(self):
+        actor = read_object(self.project / self.actor)
+        cfg = actor["properties"]["locomotion"]
+        cfg["support"][0] = [0.6, 0.55]
+        write_json(self.project / self.actor, actor)
+        gait = self.project / "assets/gait.motion.json"
+        profile = read_object(gait)
+        profile["clips"][1]["sync"] = [0.8, 0.2]
+        write_json(gait, profile)
+        events = self.bake()["recipe"]["clips"][1]["events"]
+        self.assertEqual([e["reversePhase"] for e in events], [0.32, 0.84])
+        profile["events"][0]["phase"] = 0.1
+        write_json(gait, profile)
+        custom = self.bake()
+        self.assertIn("manualStepTiming", custom["actor"]["warnings"])
+        self.assertTrue(all("events" not in clip for clip in custom["recipe"]["clips"]))
 
     def test_reject_bad_paths_ambiguous_feet_or_unfit_extra_motion(self):
         path = self.project / self.actor

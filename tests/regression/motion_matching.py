@@ -16,6 +16,7 @@ if not __package__:
 from tests.support.cli import cli
 from tests.support.host import require
 from toolchain.build.package import sha256
+from toolchain.inspection.pose import summarize
 from toolchain.paths import ROOT
 from toolchain.projects.project import Project, build, write_json
 from toolchain.projects.validate import validate
@@ -202,8 +203,26 @@ def walking(project, binary, reports, incline=None, label="walking"):
         steps.insert(0, dict(op="key", key="N", down=True))
     if incline:
         steps.insert(0, dict(op="key", key=incline, down=True))
-    run = execute(project, "windows", binary, dict(steps=steps), reports / label, render=False, timeout=90)
+    feet = read(SAMPLE / "assets/actor.prefab.json")["properties"]["locomotion"]["feet"]
+    probes = {
+        foot["toe"]: {
+            key: dict(node=foot["toe"] if key == "tip" else foot["ankle"], offset=foot[key])
+            for key in ("ball", "heel", "tip")
+        }
+        for foot in feet
+    }
+    trace = dict(pose=dict(entity="locked", joints=[], probes=probes))
+    run = execute(project, "windows", binary, dict(steps=steps, trace=trace), reports / label, render=False, timeout=90)
     require(run["ok"], run.get("errors"))
+    observed = summarize({**run["trace"], **trace})
+    markers = observed["markers"]
+    write_json(reports / label / "markers.json", markers)
+    require(observed["observed"] == 480 and len(markers) >= 2 and all(e["name"] == "step" for e in markers), markers)
+    require(not slow or all(e["tick"] > 240 for e in markers), markers)
+    if reverse:
+        require(any(e["eventPhase"] == 0.495327 for e in markers), markers)
+    if not native:
+        require(observed["markerNear"] == len(markers) and all(e["floor"] == "ground" for e in markers), markers)
     state = run["snapshots"][0]["state"]["state"]
     summary = {}
     for key, mode in zip(("match", "adjusted", "locked"), ("default", "observed", "grounded")):
