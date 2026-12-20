@@ -187,7 +187,7 @@ Json PoseTrace::sample(const Context& c, bool held) const {
         return {{"missing", "model"}};
     const auto& mesh = *e.mesh;
     const auto root = c.world.matrix(id_);
-    Json out = {{"model", mesh.model}, {"position", point(Vec3(root[3]))}};
+    Json out = {{"model", mesh.model}, {"instance", e.instance}, {"position", point(Vec3(root[3]))}};
     playback(out, mesh, c.frame, held);
     const auto settings = layout(e);
     // No resource references survive this call. Reuse each solved node

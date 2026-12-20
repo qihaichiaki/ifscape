@@ -295,7 +295,7 @@ def exercise(exe, reports):
         host = description["host"]
         require(host["protocol"] == "ifscape.session" and host["version"] == 1 and host["capture"] == "png", host)
         require(
-            set(host["ownerPreview"]) == {"primeInput", "remount", "rgba8", "entityDelta", "release"}
+            set(host["ownerPreview"]) == {"primeInput", "remount", "rgba8", "entityDelta", "release", "poseTrace"}
             and "point" in host["observe"],
             host,
         )

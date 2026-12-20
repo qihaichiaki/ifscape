@@ -21,14 +21,26 @@ async function nativeTrial(app,check,signal){
     let result;
     if(query.op==='replayTo')result=await call('seek',{recording:query.script});
     else if(query.op==='primeInput')result=await call('primeInput',{recording:query.recording});
-    else if(query.op==='observe')result=await call('observe',{query});
-    else if(query.steps)result=await call('move',{steps:query.steps,image:!query.deferPreview});
+    else if(query.op==='observe'){
+      const pixels=query.image!==false&&!query.point&&!query.onlyMotion&&!query.onlySequence&&!query.inputTrack;
+      result=await call('observe',{query,...(pixels?p.frameOptions():{})});
+    }
+    else if(query.steps)result=await call('move',{steps:query.steps,image:!query.deferPreview,
+      progress:query.studioPlayback&&query.deferPreview});
     else throw Error('独立预览仅支持重播和观察。');
     check();
     if(closed)throw Error('试播已结束。');
     await paint(canvas,result.image);
     return result;
   }};
+  if(p.host.session?.ownerPreview?.includes('poseTrace')){
+    endpoint.follow=async args=>{
+      check();
+      const result=await call('follow',args);
+      check();
+      return result;
+    };
+  }
   try{
     check();
     signal?.addEventListener('abort',close,{once:true});
