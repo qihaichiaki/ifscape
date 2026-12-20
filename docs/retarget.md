@@ -19,6 +19,8 @@ python ifscape.py asset retarget $actor $actor --profile "$case/profile.json" --
 
 - `status` 为 `ready` 表示未发现预检问题。`review` 会生成可编辑配对表，先读 `warnings` 再决定如何烘焙。不能确定唯一映射、双足链缺失、祖先冲突、选中动作完全丢失或目标已有同名片段时，会报错并保留输出路径。
 - `pairs` 列出实际配对依据。工具识别同名骨骼、左右侧命名、常用关节别名和不同节数的脊柱。省去的辅助骨仍可能通过已配对的后代传递旋转。每段 `clips[].moving` 统计有明显变化的变换节点数，`contributing` 统计其中能传递某种运动的节点数。两项相等也要检查姿势、比例和接触点。
+- `hands` 按左右列出识别出的手臂。`chain` 是可供下文 `grips` 使用的源节点，`target` 是对应目标骨骼。`helpers` 表示中间辅助骨，`sourcePoints`、`targetPoints` 各取最多八个有唯一名称的直接子挂点。这里只列建议，不会自动添加握持约束。
+- `hands[].contactFit` 是[运行时多点接触](contact_fit3d.md)的节点建议。它选择肘部以下的第一个关节，确保由肩和肘参与求解。如果手下只有一个直接承载装备网格的槽，建议用该槽作为 `point`。使用前按实际道具确认接触位置。出现 `gripIssue` 或 `contactIssue` 时检查中间配对、父链和骨长。
 - 双腿完整时，工具用两侧大腿根的水平连线估算朝向，并按双腿总长度之比设置平移比例。`segments` 记录中立姿势中骨段长度、扣除统一缩放后的比例和方向角。方向差超过 12 度或相对比例偏差超过 8% 会提示复核。检查转向、鞋底和握持点后，可手动增加下文的参考帧、腿链和握持约束。
 - 自写配对表直接运行 `asset retarget` 也会检查常见双足骨架。当腿部动画漏配或骨盆平移被忽略时，查看 `transfer.warnings` 中的 `retarget_legs`、`retarget_pelvis`。明确用 `null` 跳过的节点不提示。
 
