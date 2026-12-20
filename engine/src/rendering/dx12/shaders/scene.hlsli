@@ -111,6 +111,12 @@ struct PlacementJob {
     uint drawId;
     uint first;
 };
+struct ClusterJob {
+    uint drawId;
+    uint base;
+    uint first;
+    float stretch;
+};
 static const uint NoOffset = 0xffffffffu;
 // Each stream has at most 2^20 placements. Reserve the high bit of
 // InstanceContributionToHitGroupIndex for a batch in world coordinates.
@@ -121,3 +127,4 @@ static const uint TwoSided = 1u, Flipped = 2u, Unlit = 4u, Transparent = 8u;
 static const uint CastShadow = 16u, ReceiveShadow = 32u, Terrain = 64u;
 static const uint PoseTrace = 128u; // Shared BLAS in the actor's coordinate space.
 static const uint Transmissive = 256u, VolumeBoundary = 512u;
+static const uint Clustered = 1024u;

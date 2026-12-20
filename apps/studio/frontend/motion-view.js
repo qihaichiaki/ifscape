@@ -2,6 +2,7 @@ import {$,clamp,num} from './ui.js';
 import {add,sub,dist,lens} from './geometry.js';
 import {Guides} from './guides.js';
 import {socketAxes} from './motion-prop.js';
+import {MotionGrip} from './motion-grip.js';
 
 export const colors=['#6eebcd','#ffbf64'];
 export const letter=i=>i===0?'A':'B';
@@ -15,6 +16,7 @@ export class MotionView{
     canvas.width=trial.after.width;canvas.height=trial.after.height;
     trial.after.after(canvas);
     this.g=new Guides(trial.player.observer,canvas);
+    this.grip=new MotionGrip(trial,this.g);
     this.plot=$('#motionPlot');
     const move=e=>{
       const r=this.plot.getBoundingClientRect();
@@ -33,19 +35,20 @@ export class MotionView{
     this.watch.observe(trial.frame);
     this.watch.observe(this.plot);
   }
-  close(){this.watch.disconnect();}
+  close(){this.grip.close();this.watch.disconnect();}
   draw(pose){
     const t=this.trial,g=this.g,c=g.ctx,{width:w,height:h}=g.canvas;
     g.u=w/Math.max(240,t.frame.clientWidth);
     g.camera=t.camera;g.lens=lens(g.camera,w,h);
     c.clearRect(0,0,w,h);c.lineJoin=c.lineCap='round';
-    if(t.guides.trail&&t.trace)this.path();
+    if(t.guides.trail&&t.trace&&!this.grip.drag)this.path();
     if(t.guides.skeleton&&pose.skeleton){
       const outfit=$('#propTools[open] #outfit[open]',t.panel);
       g.skeleton(t.meta.nodes,pose.skeleton,outfit?.dataset.boneKey);
       if(t.prop)socketAxes(t,g,pose);
     }
-    const points=pose.points||[];
+    const clean=t.prop&&t.tab==='bones'&&!t.guides.skeleton&&!t.guides.trail&&!t.guides.radius;
+    const points=clean?[]:pose.points||[];
     if(points.length===2){
       g.line(...points,ink,4.5);
       g.line(...points,'#fff2ce',2.1);
@@ -59,7 +62,8 @@ export class MotionView{
       const x=near?(xy[0]<markers[1-i][0]||xy[0]===markers[1-i][0]&&i===0?-13:13):0;
       g.text([xy[0]+x*g.u,xy[1]-15*g.u],letter(i),colors[i]);
     }
-    this.chart();
+    this.grip.draw(pose);
+    if(!this.grip.drag)this.chart();
   }
   path(){
     const {trace,tick}=this.trial,{points}=trace,g=this.g;

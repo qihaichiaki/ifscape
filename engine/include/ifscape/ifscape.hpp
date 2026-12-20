@@ -380,6 +380,7 @@ struct Environment {
     bool occlusionCulling = true; // D3D12 may use current-frame depth to reject large batches.
     float temporalSharpness = .18f;
     float renderScale = 1; // D3D12 scene resolution relative to the output. The canvas stays at display size.
+    float clusterPixels = 1; // projected error target for static cluster hierarchies. Zero forces the full mesh.
     int samples = 1; // requested on the 3D color/depth pass: 1, 2 or 4
     float clouds = 0, cloudScale = 1, cloudSpeed = 1, stars = 0, shafts = 0;
     float haze = 0, sunSize = 1;

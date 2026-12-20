@@ -16,6 +16,7 @@ static_assert(sizeof(DrawData) == 27 * 16 && sizeof(SceneData) == 55 * 16 && siz
 static_assert(sizeof(MeshVertex) == 96);
 static_assert(sizeof(FinishData) == 5 * 16);
 static_assert(sizeof(PlacementJob) == 8 && sizeof(SceneLight) == 96 && sizeof(ProbeData) == 16 * 16);
+static_assert(sizeof(ClusterJob) == 16);
 
 struct RawBuffer {
     explicit RawBuffer(Device&, size_t size);
@@ -32,6 +33,7 @@ struct Section : MeshPart {
     SurfaceMaps<Image> material;
     uint4 geometry, indexView;
     uint vertexCount{};
+    uint clusterStart{}, clusterCount{}, clusterBytes{};
     void bind(const RawBuffer&, unsigned v, unsigned i, unsigned vertices);
 };
 struct Model : animation::Rig {
@@ -64,7 +66,7 @@ struct Scene {
     void preload(const std::string&);
     void prepare(const World&);
     std::vector<GpuAddress> trim(const Assets::Names&);
-    void gather(const Context&, Viewport);
+    void gather(const Context&, Viewport, bool adaptive = true);
     Json stats() const;
     Json inventory() const {
         return {{"modelCount", models_.size()},
@@ -86,6 +88,9 @@ struct Scene {
     std::vector<SceneLight> lights;
     std::vector<ProbeData> probes;
     std::vector<PlacementJob> jobs;
+    std::vector<ClusterJob> clusterJobs;
+    uint clusterCount{};
+    float clusterPixels{};
     struct WindStream {
         uint draw;
         const Instances* instances;

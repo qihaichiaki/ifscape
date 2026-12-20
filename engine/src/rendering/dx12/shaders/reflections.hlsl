@@ -4,6 +4,7 @@
 #include "material.hlsli"
 #include "normal.hlsli"
 #include "reflector.hlsli"
+#define IFSCAPE_RECEIVER
 #include "rays.hlsli"
 #include "hit.hlsli"
 #include "fullscreen.hlsli"
@@ -46,7 +47,7 @@ Reflection ReflectionsPS(Vertex i, bool incoming : SV_IsFrontFace) {
     } else n = brushedNormal(finish,n,v,rough);
     if (reflectionAmount(item,rough)<=0) discard;
     float3 dir = reflect(-v,n);
-    float3 start = offsetSurface(i.world,n,dx,dy);
+    float3 start = offsetReceiver(i.world,n,dx,dy);
     float depth = frame.ground.w ? lerp(frame.lens.y,frame.lens.x,i.clip.z) : dot(frame.vp[3],float4(i.world,1));
     float spread = 2 * frame.screen.w / max(.001,length(frame.vp[1].xyz));
     float width = spread*(frame.ground.w ? 1 : depth);

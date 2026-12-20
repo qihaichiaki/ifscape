@@ -105,8 +105,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
             cmd->OMSetRenderTargets(0, nullptr, false, &depth);
             cmd->SetPipelineState(coverage_.depth(n, temporal));
         }
-        indirect_.execute(0, scene.opaque);
-        ++passes_;
+        passes_ += indirect_.execute(0, scene.opaque);
     };
     const bool multi = raster.samples > 1;
     // Evaluate contact shadows and reflection guides once at the centre
@@ -120,8 +119,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
             if (!pass->active())
                 continue;
             pass->bind(z, temporal);
-            indirect_.execute(0, scene.opaque);
-            ++passes_;
+            passes_ += indirect_.execute(0, scene.opaque);
             pass->finish();
         }
     }
@@ -144,8 +142,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     cmd->OMSetRenderTargets(temporal ? 2 : 1, targets, false, &depth);
     if (scene.opaque) {
         cmd->SetPipelineState(coverage_.opaque(raster.samples, temporal, tracing_, scene.layeredOpaque));
-        indirect_.execute(0, scene.opaque);
-        ++passes_;
+        passes_ += indirect_.execute(0, scene.opaque);
     }
     d_.mark("opaque");
 #ifdef IFSCAPE_DEV
@@ -174,8 +171,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     }
     if (scene.opaque < scene.draws.size()) {
         coverage_.alpha(tracing_, scene.layeredAlpha || refractions_.active());
-        indirect_.execute(scene.opaque, uint(scene.draws.size()) - scene.opaque);
-        ++passes_;
+        passes_ += indirect_.execute(scene.opaque, uint(scene.draws.size()) - scene.opaque);
         if (multi && temporal)
             coverage_.composite(b);
     }
@@ -187,8 +183,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     if (post_.lens.begin(viewport, w, h, c.world.camera3d, hasGlass || effects_.active())) {
         focus = post_.lens.glass(z);
         if (hasGlass) {
-            indirect_.execute(scene.opaque, uint(scene.draws.size()) - scene.opaque);
-            ++passes_;
+            passes_ += indirect_.execute(scene.opaque, uint(scene.draws.size()) - scene.opaque);
             d_.mark("glassDepth");
         }
     }

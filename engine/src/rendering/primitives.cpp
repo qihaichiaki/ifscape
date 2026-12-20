@@ -75,6 +75,6 @@ void decodePrimitive(const std::string& name, animation::Rig& model, const MeshS
     MeshPart part;
     part.measure(v, idx);
     model.bindPose=model.evaluate({});
-    sink(std::move(part), {}, v, idx);
+    sink(std::move(part), {}, v, idx, {});
 }
 } // namespace ifscape::render

@@ -5,6 +5,7 @@
 #include "normal.hlsli"
 #include "reflector.hlsli"
 #ifdef IFSCAPE_RAYS
+#define IFSCAPE_RECEIVER
 #include "rays.hlsli"
 #include "flux.hlsli"
 #endif
@@ -87,6 +88,8 @@ float4 NormalsPS(Vertex i, bool incoming : SV_IsFrontFace) : SV_Target {
     float len = dot(flat,flat);
     flat = len > 1e-26 ? flat*rsqrt(len) : n;
     if (dot(flat,n) < 0) flat = -flat;
+    if (surfaceError > 0)
+        return float4(encodeNormal(n), 0, encodeError(projectedError(flat)));
     return float4(encodeNormal(n), encodeNormal(flat));
 }
 // Optically thin gauze leaves the focal plane behind it intact.
@@ -131,7 +134,7 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
     float visibility = -1;
 #ifdef IFSCAPE_RAYS
     bool receive = (item.flags.y & (ReceiveShadow | Unlit)) == ReceiveShadow;
-    float3 origin = offsetSurface(i.world, n, worldDx, worldDy);
+    float3 origin = offsetReceiver(i.world, n, worldDx, worldDy);
     float redirect = receive ? focusBlend(i.world) : 0;
     if (receive && frame.sunLight.w > 0 && any(direct > 0)) {
         float3 lightFilter = diskVisibility(origin, sun, frame.traceSettings.y,

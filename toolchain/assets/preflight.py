@@ -297,11 +297,16 @@ class Audit:
                 require(rows.divisor, a + "/" + key, "Use normalized integer attributes")
         if size:
             self.weights(attrs, a, size)
+        vertex_count = count
         if "indices" in obj:
             rows = self.streams.rows(obj["indices"], path + "/indices", "SCALAR", (5121, 5123, 5125))
             require(not rows.divisor and all(x < count for x, in rows), path + "/indices", "Invalid vertex index")
             count = rows.count
         require(count % 3 == 0, path, "Triangle index count must be divisible by three")
+        if "extras" in obj:
+            from .clusters import check
+
+            check(self.streams, obj["extras"], vertex_count, count, path)
         return count // 3
 
     def geometry(self, active):

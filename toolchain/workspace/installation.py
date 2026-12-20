@@ -111,7 +111,10 @@ def authoring_files(doc):
             source = f"{match[1]}/{match[2]}.py" if match else None
             if source not in items and source not in core:
                 raise Problem("invalid_installation", "启动缓存缺少对应的源码或路径无效。请核对原包。", entry=name)
-        runtime = name.startswith(("Runtime/Lib/", "Runtime/tcl/", "Runtime/DLLs/", "Engine/.local/tools/python/"))
+        runtime = (
+            name.startswith(("Runtime/Lib/", "Runtime/tcl/", "Runtime/DLLs/", "Engine/.local/tools/python/"))
+            or name == "Engine/.local/tools/Ifscape.Mesh.exe"
+        )
         if (
             not (runtime or (name.startswith("Engine/") and engine_input(name[7:])))
             or not re.fullmatch(r"[\w./+-]+", name)

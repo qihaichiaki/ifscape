@@ -9,7 +9,7 @@ from toolchain.projects.prefabs import flatten, instance, source_path
 from . import arrays, joint_transform, scatter
 from .document import ANIMATION, LIGHT, require, valid_value, ZERO
 from .instances import External
-from .transforms import pose
+from .transforms import pose, rotation, mul
 
 LIMIT = 64
 VISUAL = ("mesh", "light", "probe", "rotation", "scale")
@@ -48,6 +48,7 @@ def describe():
         "attachments": {
             "add": [{"source": "prefab:mantle", "parent": "actor", "parentNode": "spine_03"}],
             "space": "local to the final animated node, including scale",
+            "grip": "Optional point [x,y,z] in prop coordinates. Position now targets this point in socket space, default [0,0,0].",
             "preview": "Use catalog.preview for the prefab mount offset and motion for exact node names.",
             "apply": "Pass add to plan and then compose. Omit local transforms to inherit prefab defaults.",
         },
@@ -171,6 +172,16 @@ def vector(value, name):
     if name == "scale":
         require(all(abs(v) >= 1e-6 for v in value), "缩放不能为零。")
     return value
+
+
+def grip_offset(values, defaults):
+    """Store the model origin placing an arbitrary handle point at the requested socket offset."""
+    grip = vector(values["grip"], "grip")
+    target = vector(values.get("position", ZERO), "position")
+    rot = vector(values.get("rotation", defaults.get("rotation", ZERO)), "rotation")
+    scale = vector(values.get("scale", defaults.get("scale", [1, 1, 1])), "scale")
+    delta = mul(rotation(rot), [x * s for x, s in zip(grip, scale)])
+    return vector([x - y for x, y in zip(target, delta)], "position")
 
 
 def prefab_entry(name, file, template, models):
@@ -417,6 +428,7 @@ def placements(items, session, used):
                 "light",
                 "motion",
                 "capsules",
+                "grip",
             },
             "放置参数无效。",
         )
@@ -466,6 +478,9 @@ def placements(items, session, used):
         for field in ("position", "rotation", "scale"):
             if field in item:
                 row[field] = vector(item[field], field)
+        if "grip" in item:
+            require(row.get("parentNode"), "请先指定挂点骨骼，再设置握点。")
+            row["position"] = grip_offset(item, entry["visual"])
         additions.append(row)
     return additions
 

@@ -52,6 +52,8 @@ TOPICS = {
     "快门 运动模糊 镜头模糊 shutter": ("doc:native-gpu", "scene:camera3d", "lua:camera3D", "cli:study"),
     "测光 曝光 自动曝光 autoExposure metering": ("doc:native-gpu", "scene:environment", "lua:environment", "cli:study"),
     "遮挡剔除 可见性 occlusionCulling hiz": ("doc:native-gpu", "scene:environment", "cli:benchmark"),
+    "几何簇 分簇 静态减面 clusterPixels clusters": ("cli:asset clusters", "doc:lod", "doc:native-gpu"),
+    "远景网格 减面 lod": ("cli:asset lod", "doc:lod", "cli:asset clusters"),
     "dxc 着色器编译": ("cli:hub doctor", "doc:build"),
     "压缩 纹理烘焙 bc7": ("scene:player", "doc:build"),
     "帧诊断 帧分析 性能 掉帧 卡顿 profile profiler benchmark --profile": (
