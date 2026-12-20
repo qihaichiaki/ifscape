@@ -191,9 +191,19 @@ Sequence3D::Sequence3D(const World& initial,const Json& keys) {
                 scene::patch(value,patch);
                 track.push_back({at,ease,value});
             };
+            if (key.contains("cutFrom")) {
+                if (camera_.empty() || !key.contains("camera3d") || !key.at("cutFrom").is_object())
+                    throw std::invalid_argument("cutFrom requires a camera patch, camera3d and an earlier camera key");
+                // Coincident endpoints isolate spline tangents. upper_bound
+                // picks the new shot exactly at the cut, including in reverse.
+                scene::patch(camera, key.at("cutFrom"));
+                camera_.push_back({at, Ease::Hold, camera});
+                ++camera.shot;
+            }
             bool any=false;
             for (const auto& [channel,value]:key.items()) {
-                if (channel=="at" || channel=="ease") continue;
+                if (channel == "at" || channel == "ease" || channel == "cutFrom")
+                    continue;
                 if (channel=="environment") append(value,env,light_);
                 else if (channel=="camera3d") append(value,camera,camera_);
                 else if (channel=="ocean") append(value,sea,sea_);
@@ -223,6 +233,15 @@ template<class T> T Sequence3D::evaluate(const std::vector<Key<T>>& keys,float a
         }
     }
     return blend(a.value,b.value,a.ease==Ease::Linear?u:u*u*(3-2*u));
+}
+std::optional<Camera3D> Sequence3D::cutFrom(float at) const {
+    if (!std::isfinite(at))
+        throw std::invalid_argument("expected finite sequence position");
+    const auto first =
+        std::lower_bound(camera_.begin(), camera_.end(), at, [](const auto& k, float t) { return k.at < t; });
+    if (first != camera_.end() && first->at == at && first + 1 != camera_.end() && (first + 1)->at == at)
+        return first->value;
+    return std::nullopt;
 }
 void Sequence3D::sample(World& world,float at) const {
     if (!std::isfinite(at)) throw std::invalid_argument("expected finite sequence position");

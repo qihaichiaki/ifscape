@@ -62,6 +62,7 @@ inline Json sampleSequence(const Json& args, const World& initial, World* previe
         throw std::invalid_argument("expected sequence keys or one path");
     for (const auto& [key, value] : args.items()) {
         if (key != "keys" && key != "at" && key != "times" && key != "cameraOnly" && key != "initial" &&
+            key != "side" &&
             !(path && (key == "path" || key == "target" || key == "start" || key == "duration" || key == "count")))
             throw std::invalid_argument("unknown sequence option: " + key);
     }
@@ -109,11 +110,25 @@ inline Json sampleSequence(const Json& args, const World& initial, World* previe
                 samples.push_back({{"at", at}, {"camera3d", scene::snapshot(values.camera3d)}});
             else
                 samples.push_back(sequence::snapshot(values, at));
+            if (const auto before = track.cutFrom(at))
+                samples.back()["cutFrom"] = scene::snapshot(*before);
         }
     }
     const float at = args.value("at", track.begin());
     auto& world = preview ? *preview : values;
     track.sample(world, at);
+    const auto side = args.value("side", "after");
+    const auto before = track.cutFrom(at);
+    if (side == "before") {
+        if (!before)
+            throw std::invalid_argument("side before requires an exact camera cut at the selected time");
+        world.camera3d = *before;
+    } else if (side != "after")
+        throw std::invalid_argument("expected camera side before or after");
+    if (before) {
+        result["side"] = side;
+        result["cutFrom"] = scene::snapshot(*before);
+    }
     result.update(sequence::snapshot(world, at));
     return result;
 }

@@ -14,7 +14,11 @@ public:
     float end() const { return end_; }
     size_t size() const { return size_; }
     void sample(World& world, float at) const;
-private:
+    // Previous shot's authored endpoint, only at an exact cut. sample()
+    // returns the new shot there, independent of playback direction.
+    std::optional<Camera3D> cutFrom(float at) const;
+
+  private:
     enum class Ease { Hold, Linear, Smooth, Spline };
     template<class T> struct Key { float at; Ease ease; T value; };
     template<class T> static T evaluate(const std::vector<Key<T>>& track, float at);

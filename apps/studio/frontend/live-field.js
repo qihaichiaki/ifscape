@@ -2,7 +2,7 @@
 // trial and Agent operation both resolve the actual player lighting pass.
 import {$,$$,num} from './ui.js';
 import {checkStaging,invalid} from './move-in-view.js';
-import {checkSample} from './sequence-data.js';
+import {checkSample,viewExtras} from './sequence-data.js';
 import {same} from './annotations.js';
 import {bounds} from './staging.js';
 import {validateZone} from './caustics.js';
@@ -71,13 +71,7 @@ export async function sampleField(scene,args){
       !permitted(patch,fields)||!['game','scene'].includes(view)||typeof image!=='boolean'||typeof lightingLayout!=='boolean')
     fail('请选择 game 或 scene 视图，仅传入间接光、日光、大气、焦散、渲染比例或时序参数。');
   const environment={...patch};
-  const preview={previewCells:s.view.previewCells,clearFog:s.view.clearFog};
-  for(const [k,feature] of [['previewCells','cells'],['clearFog','clearFog']]){
-    if(!Object.hasOwn(args,k))continue;
-    if(view!=='scene'||typeof args[k]!=='boolean')fail('请在场景视角使用布尔值 '+k+'。');
-    if(args[k]&&!scene.previewOption(feature))fail('当前宿主不支持 '+k+'。');
-    preview[k]=args[k];
-  }
+  const extras=viewExtras(scene,args,view==='scene');
   let fitted;
   if(fit!==undefined){
     if('diffuseGI' in environment)fail('请使用 fit 自动布点，或提交 diffuseGI 的完整网格。');
@@ -102,7 +96,7 @@ export async function sampleField(scene,args){
   }
   const camera3d=view==='game'?frame.camera3d:scene.camera(),hidden=view==='game'?[]:scene.hidden();
   const reply=await player.observe({op:'observe',camera3d,hidden,environment,image,lightingStats:true,
-    ...(view==='scene'?scene.previewExtras(preview):{}),
+    ...extras,
     ...lightingLayout&&{lightingLayout:true}});
   checkStaging(scene,args);
   if(frame!==player.last||s.revision!==app.state.revision)invalid('画面已更新，请重新取样。','stale_revision');

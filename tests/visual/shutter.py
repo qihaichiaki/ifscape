@@ -18,6 +18,13 @@ from PIL import Image
 W, H = 768, 384
 SCRIPT = """
 return {
+ start=function(c)
+    c.sequence3D("edit",{
+        {at=0,camera3d={eye={0,0,6},target={0,0,0}}},
+        {at=10,cutFrom={eye={0,0,6}},camera3d={eye={.02,0,6},target={.02,0,0}}},
+        {at=14,camera3d={eye={.02,0,6}}}
+    })
+ end,
  update=function(c)
     local frame=c.frame
     local dx=(frame-8)*.32
@@ -26,8 +33,16 @@ return {
         c.set("gate",{position={-dx,-.8,2}})
         return
     end
-    if frame==10 then c.camera3D({eye={4,0,6},target={4,0,0}}) end
-    if frame>=10 then dx=4+(frame-10)*.32 end
+    if c.held("C") then
+        c.sample3D("edit",frame)
+        if c.held("N") then
+            c.environment({temporalAA=frame>=10})
+            if frame<10 then c.camera3D({shutter=0}) end
+        end
+    else
+        if frame==10 then c.camera3D({eye={4,0,6},target={4,0,0}}) end
+        if frame>=10 then dx=4+(frame-10)*.32 end
+    end
     for _,id in ipairs({"rod","cart","wire"}) do
         local y=id=="rod" and .96 or (id=="cart" and -.8 or 0)
         c.set(id,{position={dx,y,1}})
@@ -118,6 +133,47 @@ def run(work, reports, jobs):
         write_json(out / "run.json", report)
         require(report["ok"] and not any(report["released"].values()), report["errors"])
         measure(mode, out, report)
+    near_cut(project, binary, reports / "edit")
+
+
+def near_cut(project, binary, out):
+    # A two-pixel pan is too small for the camera jump heuristic. Fast
+    # moving bars expose a stale shutter even with identical view directions.
+    trigger = dict(op="key", key="C", down=True)
+    steps = [trigger, dict(op="advance", frames=9)]
+    for frame in (9, 10, 11):
+        if frame > 9:
+            steps.append(dict(op="advance", frames=1))
+        steps.extend([dict(op="capture", name=f"f{frame}", gameOnly=True), dict(op="snapshot", name=str(frame))])
+    scene = dict(windowsRenderer="d3d12", scene="scenes/mixed.json")
+    spec = dict(scene, steps=steps, renderHistory=6)
+    report = execute(project, "windows", binary, spec, out, render=True, timeout=90)
+    write_json(out / "run.json", report)
+    require(report["ok"] and not any(report["released"].values()), report["errors"])
+    stages = [s["state"]["resources"]["gpu"]["stage"] for s in report["snapshots"]]
+    ages = [s["temporal"]["samples"] for s in stages]
+    shutters = [s["shutter"]["active"] for s in stages]
+    require(ages[0] > 1 and ages[1:] == [1, 2] and stages[1]["temporal"]["reset"] == "camera", ages)
+    require(shutters == [True, False, True], shutters)
+    # Keep continuous rendering and its display filter, but allocate the
+    # temporal buffers only on frame 10. A still capture skips this filter.
+    first = dict(
+        scene,
+        renderHistory=1,
+        steps=[
+            trigger,
+            dict(op="key", key="N", down=True),
+            dict(op="advance", frames=10),
+            dict(op="capture", name="first", gameOnly=True),
+            dict(op="snapshot", name="cold"),
+        ],
+    )
+    cold = execute(project, "windows", binary, first, out / "cold", render=True, timeout=90)
+    require(cold["ok"] and not any(cold["released"].values()), cold["errors"])
+    initial = cold["snapshots"][0]["state"]["resources"]["gpu"]["stage"]["temporal"]
+    require(initial["samples"] == 1 and initial["reset"] == "scene", initial)
+    require(np.array_equal(decode(out / "f10.png"), decode(out / "cold/first.png")), "First shot retained old pixels")
+    print(f"Explicit 2px cut: history {ages}, shutter {shutters}; first frame identical to a cold start", flush=True)
 
 
 def reference(width, radius):

@@ -9,6 +9,8 @@
 .seq-bar,.seq-line,.seq-confirm,.seq-vec,.seq-bar label,.seq-line label{display:flex;align-items:center;gap:6px}
 .seq-bar{gap:5px;background:var(--panel2);padding:5px 10px;border-block:1px solid var(--line);color:var(--muted)}
 .seq-bar button{height:25px;padding:0 5px;white-space:nowrap}
+#seqPreview{display:contents}
+.seq-bar:has(#seqPreview button:not([hidden])){flex-wrap:wrap}
 .seq-bar #trialPlay,.seq-bar #seqStamp,.seq-head svg,#seqMarker{color:var(--mint)}
 .seq-bar #seqStamp,.seq-bar #seqAppend,.seq-template button,#seqGenerate{
   border-color:#3f4952;background:#313940

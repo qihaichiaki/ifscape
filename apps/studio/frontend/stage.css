@@ -82,8 +82,8 @@ dialog:has(.lighting-desk) .dialog-actions{flex:none;background:var(--panel2)}
 .trial-motion{display:flex;align-items:center;background:var(--panel2);gap:8px;padding:4px 10px;color:var(--muted)}
 .trial-motion input{flex:1}
 .trial-motion button{color:var(--mint);width:25px;height:25px}
-.trial-motion :is(#lightCells,#lightFog){width:auto;padding:0 7px;font-size:11px;background:#161c22}
-.trial-motion :is(#lightCells,#lightFog).alert{color:var(--gold)}
+:is(.trial-motion,#seqPreview) :is(#lightCells,#lightFog){width:auto;padding:0 7px;font-size:11px;background:#161c22;color:var(--mint)}
+:is(.trial-motion,#seqPreview) :is(#lightCells,#lightFog).alert{color:var(--gold)}
 .trial-motion .mono{min-width:61px;text-align:right}
 .lighting-toolbar,.lighting-info,.lighting-tabs,.lighting-write,.lighting-lamp,#lightFov{
   display:flex;align-items:center;gap:7px

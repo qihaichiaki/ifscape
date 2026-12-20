@@ -243,7 +243,19 @@ c.sample3D("sunset",c.worldTime)
 - 两端都启用[大气](native-gpu.md#大气与日落)时，`environment.atmosphere` 内的属性分别继承并插值。可以只改 `mie` 表现薄雾渐浓。设为 `false` 的关键帧会关闭大气，下次开启时从默认值开始。
 - 要从屋檐绕到塔顶，用三个以上相机键。把前两个键的出段都设为 `spline`，相机经过中间键时保持运动。位移、视距、视角采用考虑时间间隔的三次曲线，朝向采用球面三次贝塞尔曲线。经过静止点、原路折返或曲线端点时速度归零。相邻镜头用 `hold` 切开，下一镜的键不会影响上一镜。光照与海面上的 `spline` 按 `smooth` 采样。
 - 每个相机键的 `target` 定义该时刻的朝向和视距。若要求演员在整个镜头中都居中，可在采样后再将目标设为演员的世界挂点。插值器不会执行避障，实景中请沿镜头路径多取几个时刻，检查近裁剪面、遮挡和穿墙。
-- 对应原生接口为 `<ifscape/sequence3d.hpp>` 的 `Sequence3D(initialWorld, keys)` 与 `sample(world, at)`。
+- 对应原生接口为 `<ifscape/sequence3d.hpp>` 的 `Sequence3D(initialWorld, keys)` 与 `sample(world, at)`。在切点调用 `cutFrom(at)` 可以读取前镜终态，其他时刻返回空值。
+
+**运动中切到另一机位。** 下例在第 2 秒硬切，前镜先从 8 米外推至 4 米，再从侧面拍摄。日光强度在四秒里持续变化。
+
+```json
+[
+  {"at":0,"ease":"linear","camera3d":{"eye":[0,2,8],"target":[0,1,0]},"environment":{"intensity":2}},
+  {"at":2,"cutFrom":{"eye":[0,2,4]},"camera3d":{"eye":[5,1,0]}},
+  {"at":4,"camera3d":{"eye":[6,2,0]},"environment":{"intensity":6}}
+]
+```
+
+`cutFrom` 与同刻的 `camera3d` 成对出现，前面至少有一个镜头键。它先继承上一镜头键的字段，新镜头再继承 `cutFrom`。因此上例的三个机位始终朝向同一目标。切换时刻本身播放后镜，前后两段曲线的切线相互独立，其他轨道按各自的键正常采样。即使新旧机位极接近，也会重置时序累积和运动模糊。若需要上一段完全静止，可在上一键使用 `hold`，它会保持该组合键包含的所有轨道。
 
 ## C++ 入口
 

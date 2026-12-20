@@ -592,6 +592,8 @@ python ifscape.py studio project templates/optics --op lighting.compare --args '
 
 打开准备试拍的 **三维工程副本**，从「编辑 → 镜头序列」进入，宽视口也可直接点「序列」。工作台会暂停游戏，从当前取景生成一段四秒的轻推镜头。按空格即可预览，尚未写入工程。
 
+从分区取景进入时，序列画面沿用视口的对象隔离、分区补入和临时去雾。时间轴下方显示「补入 … 区」时，可对这些只读模型取目标或对焦，键中记录世界坐标。它们不会变成跟踪对象，也不会让游戏提前加载这些分区。检查实拍效果时，切回「仅玩家分区」并恢复场景雾。
+
 1. 在第 2 秒单击轨道，拖动画面环绕，Shift 拖动平移，滚轮推拉。点「取目标」后单击可见模型表面，或按住 Ctrl 直接单击，镜头会对准该处，之后围绕这个世界坐标环绕。也可用左上角选单取玩家镜头、开局镜头或本场景书签。修改机位或视角会自动记下这个时刻的镜头。
 2. 选择「日光」里的「暮金」，再到末尾选择「月夜」。按「对比」左右擦看首帧和当前时刻。「同步风浪」让风、云、海面和流动材质使用当前序列的秒数。角色、物理、脚本和输入仍停在原来的试玩步数。
 3. 点击菱形定位。左右键按每秒 60 步移动，Shift 加左右键跳到相邻键。拖动菱形或编辑右侧的秒数来改变时刻。同一时刻的镜头、光照和海面共用一个组合键，一起移动，出键插值也共用。选「保持」直接切镜，选「镜头曲线」平滑穿过相邻机位，光照与海面按缓入缓出过渡。删键只影响当前轨道。还没调整参数时，可用「＋ 镜头键」等按钮把采样值固定下来。「＋1 s」将当前取景复制到末尾一秒后。
@@ -1099,6 +1101,7 @@ ifscape studio capture --session ID --view collision --out door-layer.png --json
 - `sequence.read` 不传文件时每页列出最多 100 个序列名，`offset` 从 0 开始。传 `{"file":"assets/sequences/shot.json"}` 可读 `keys`、文件摘要 `source`、工程摘要 `stamp`。传 `{"kind":"path","file":"assets/paths/rail.json"}` 读取已挂载的路径数据。
 - `sequence.sample` 可传 `file` 或直接提供 `keys`，用 `at` 定位。也可传 `path` 或 `kind:"path"` 加 `file`，可选 `start`、`duration`、`count` 和 `target`。返回的 `result.generated` 即可用作序列，`distance` 为曲线长度。`basis` 默认 `scene`，可选 `live`。还可提供 `scene`、`generation` 和 `ticks` 防止取到其他现场。
 - `times` 最多 64 项，`cameraOnly:true` 可使附加样本只带时刻与相机。`image:true` 会另在 `result.png` 返回 `at` 时刻的 PNG 数据 URL，可加 `sequenceClock:true` 让动态材质使用该时刻，范围 0 至 86400 秒。只需数字时建议用 `--select /result/samples`。
+- `image:true` 时沿用观察视口的隔离和分区预览选项。可用布尔值 `previewCells`、`clearFog` 单次选择是否按相机补入分区、隐藏雾效。检查补入范围可读 `result.cells`。两项均为 `false` 时只绘制当前已加载分区并保留场景雾，不改动玩家状态。
 - `sequence.save` 需要 `file`、`keys`、`stamp` 和 `source`。新建时显式传 `source:null`，替换时传上次读取到的文件摘要。可选的 `scene`、`generation` 和 `ticks` 也会在保存前核对。成功返回新的 `stamp`、`revision` 和 `result.source`。当前播放、未结束的回看、已过期的来源、无效键和试载失败都会阻止写入。CLI 与人类界面共用写入保护。
 
 ```json

@@ -61,6 +61,8 @@ class SequenceEditor extends Lighting{
       else original(e);
     };
     this.time=new SequenceTime(this);
+    this.useScene=true;
+    this.mountPreview($('#seqPreview'),()=>{this.reference=null;});
     this.installKeys();
     this.draw();
     if(this.openFile)this.pane.load(this.openFile);
@@ -163,7 +165,7 @@ class SequenceEditor extends Lighting{
     const before=this.frame.classList.contains('compare')&&x<+$('#lightWipe input').value/100;
     const sequence={...this.base,keys:this.seq.keys,at:before?this.seq.begin:this.seq.at};
     const clock=$('#seqClock');
-    const hit=await this.player.observe({op:'observe',hidden:this.hidden,sequence,point:[x*width,y*height],
+    const hit=await this.player.observe({op:'observe',hidden:this.hidden,...this.previewOptions(),sequence,point:[x*width,y*height],
       sequenceClock:clock.checked&&!clock.disabled});
     if(!hit.ok)throw Error(hit.errors?.join(' ')||'无法读取画面。');
     return hit.pick;
@@ -175,7 +177,7 @@ class SequenceEditor extends Lighting{
       if(!this.desk.isConnected||current!==this.seq.current||at!==this.seq.at)return;
       if(!point)throw Error('没有命中可取点的模型表面。');
       this.setCamera({...this.camera,target:point});
-      this.message('已对准 '+hit.id+' 表面 · 环绕将以该处为中心');
+      this.message('已对准 '+hit.id+(hit.cell?.preview?' · 记录补入分区的世界坐标，未绑定对象':' 表面 · 环绕将以该处为中心'));
     }catch(error){this.message(errorLabel(error),true);}
   }
   fields(tab){
@@ -305,7 +307,7 @@ class SequenceEditor extends Lighting{
       if(!this.readBack&&$('input:invalid',this.desk))throw Error('请检查输入的数值。');
       const clock=$('#seqClock');
       clock.disabled=seq.begin<0||seq.at<0;
-      const request={op:'observe',hidden:this.hidden,sequenceClock:clock.checked&&!clock.disabled,
+      const request={op:'observe',hidden:this.hidden,...this.previewOptions(),sequenceClock:clock.checked&&!clock.disabled,
         sequence:{...this.base,keys:seq.keys,at:seq.at}};
       if(this.reflections.active||['sun','air'].includes(this.tab))request.lightingStats=true;
       const plot=this.tab==='camera'&&seq.current!==this.plotted&&!this.playClock;
