@@ -539,6 +539,7 @@ class Session:
                     "host": self.host_info(),
                     "reads": sorted(READS),
                     "operations": list(OPERATIONS),
+                    **({"arrays": composition.describe()} if self.dimension == "3d" else {}),
                     "request": {
                         "v": PROTOCOL,
                         "session": self.id,
@@ -627,20 +628,12 @@ class Session:
             if op == "colliders":
                 return collision.listing(self, a)
             if op == "plan":
-                plan = composition.plan(self, a)
+                plan = composition.plan(self, a, preview=actor == "ui")
                 candidate = self.doc.materialize(
                     self.doc.composed(plan["additions"], plan["removals"], plan["declarations"])
                 )
                 if actor == "ui" and plan["additions"]:
-                    objects = self.doc.fields(candidate)["entities"]
-                    added = self.doc.instances.expand(plan["additions"])
-                    plan["visuals"] = [composition.visual(objects[key]) for key in list(added)[: composition.LIMIT]]
-                    plan["visualCount"] = len(added)
-                    plan["bodies"] = {
-                        row["id"]: objects[row["id"]]["body3d"]
-                        for row in plan["additions"]
-                        if "body3d" in objects[row["id"]]
-                    }
+                    composition.preview(self.doc, candidate, plan)
                 return plan
             if op == "materials":
                 key = a.get("id", self.selection)
@@ -912,6 +905,7 @@ class Session:
             "created": [row["id"] for row in plan["additions"]],
             "removed": plan["removals"],
             "declarations": plan["declarations"],
+            **({"pattern": plan["pattern"]} if "pattern" in plan else {}),
         }
 
     def modify(self, op, a, actor):

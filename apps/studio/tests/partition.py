@@ -44,6 +44,87 @@ def source_roundtrip(page, run, game, reports):
     require(abs(entities["arch/lamp"]["position"][1] - 2.24) < 1e-5, "Host lamp was overwritten")
 
 
+def arrays(page, run, reports):
+    initial = command(page, run, "select", {"id": "arch"})
+    apply = '[data-action="applyArray"]'
+
+    def ready():
+        page.wait_for_selector(apply + ":enabled")
+
+    def open_array(mode):
+        page.keyboard.press("Control+Shift+d")
+        ready()
+        page.locator(f'[data-array-mode="{mode}"]').click()
+        ready()
+
+    def place_and_check(rows, selected):
+        require(inspect(run)["content"] == initial["content"], "Preview changed the draft")
+        press(page, "applyArray")
+        page.wait_for_selector("#modal", state="hidden")
+        saved = inspect(run)
+        require(saved["selectedIds"] == selected, "Selection does not match the semantic plan")
+        require(not saved["previewError"], saved["previewError"])
+        for row in rows:
+            key = row["id"]
+            require(key + "/lamp" in saved["runtime"]["entities"], "Incomplete hierarchy")
+            actual = saved["document"]["world"][key]["position"]
+            require(all(abs(x - y) < 1e-6 for x, y in zip(actual, row["position"])), "Plan and position differ")
+        command(page, run, "undo")
+        restored = inspect(run)
+        require(restored["content"] == initial["content"] and restored["selection"] == "arch", "Not one undo")
+
+    open_array("grid")
+    page.locator("#gridColumns").fill("1025")
+    page.wait_for_selector("#arrayResult.error")
+    require(page.locator(apply).is_disabled(), "Oversized grid accepted")
+    page.locator("#gridColumns").fill("5")
+    page.locator("#gridRows").fill("8")
+    page.locator("#rowStepY").fill("0.45")
+    page.locator("#rowStepZ").fill("4")
+    ready()
+    info = page.locator("#arrayResult").inner_text()
+    require("273" in info and "63" in info, "Expected nine full gate previews")
+    shot(page, reports / "grid.png")
+    place_and_check([{"id": "arch_40", "position": [20, 3.15, 26]}], [f"arch_{i:02}" for i in range(2, 41)])
+
+    open_array("path")
+    page.locator('[data-array-view="top"]').click()
+    ready()
+    page.locator("#pathPen").click()
+    page.keyboard.down("Shift")
+    for x, y in ((850, 550), (840, 400), (685, 160), (425, 175)):
+        page.mouse.click(*point(page, x, y, "#arrayView"))
+    page.keyboard.up("Shift")
+    page.locator("#pathPen").click()
+    ready()
+    inputs = page.locator(".array-point input").all()
+    before = [field.input_value() for field in inputs]
+    require(len(before) == 12, "Free drawing should replace the default path")
+    drag(page, point(page, 850, 550, "#arrayView"), point(page, 925, 519, "#arrayView"), modifier="Shift")
+    ready()
+    values = [field.input_value() for field in inputs]
+    require(before[0] != values[0] and before[3:] == values[3:], "Point drag changed unrelated knots")
+    require(all((float(v) * 2).is_integer() for v in values), "Half-metre snapping failed")
+    shot(page, reports / "sketch.png")
+    inputs[1].fill("1.5")
+    page.locator("#pathClosed").check()
+    page.locator('[data-array-view="full"]').click()
+    ready()
+    points = [[float(f.input_value()) for f in inputs[i : i + 3]] for i in range(0, len(inputs), 3)]
+    path = {"points": points, "spacing": 5, "align": True, "closed": True}
+    plan = run.op("plan", {"copy": {"ids": ["arch"], "path": path}})
+    require(plan["pattern"]["copies"] >= 8, "Expected a multi-segment route")
+    shot(page, reports / "path.png")
+    place_and_check(plan["additions"], plan["selectedIds"])
+
+    open_array("line")
+    command(page, run, "select", {"id": ""})
+    press(page, "applyArray")
+    page.wait_for_selector("#arrayResult.error")
+    require(page.locator(apply).is_disabled() and not inspect(run)["dirty"], "Applied a stale preview")
+    press(page, "dismiss")
+
+
 def edit_map(page, run, game, reports):
     require(page.locator("#cellGap").inner_text() == "0.1 m", "Wrong box distance")
     require("3 处" in page.locator("#cellUsage").inner_text(), "Missing shared count")
@@ -164,6 +245,7 @@ def exercise(page, run, game, reports):
     require(set(runtime["partition"]["active"]) == {"北.1", "南"}, "Expected two active piers")
     original = {name: (game.path / name).read_bytes() for name in (MAIN, PORT, TIMBER)}
     shot(page, reports / "harbour.png")
+    arrays(page, run, reports)
     source_roundtrip(page, run, game, reports)
     require(original[MAIN] == (game.path / MAIN).read_bytes(), "Writing a child changed its host")
     child = (game.path / PIER).read_bytes()
