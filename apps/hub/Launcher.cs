@@ -181,6 +181,8 @@ internal partial class Launcher {
         Btn("ChooseParent").Click += delegate { Choose("Parent"); };
         Btn("Basic").Click += delegate { Cards(false); };
         Btn("Examples").Click += delegate { Cards(true); };
+        Find<RadioButton>("Optics").Checked += delegate { TemplateTarget(); };
+        Find<RadioButton>("Optics").Unchecked += delegate { TemplateTarget(); };
         Field("GameName").TextChanged += delegate { ResetCreation(); };
         Field("Parent").TextChanged += delegate { ResetCreation(); };
         Find<CheckBox>("IncludeArt").Click += delegate { ResetCreation(); };
@@ -284,7 +286,7 @@ internal partial class Launcher {
         Show("ForkSource", source != null);
         if (source == null) Cards(false);
         else {
-            Show("BasicCards", false); Show("ExampleCards", false);
+            Show("BasicCards", false); Show("ExampleCards", false); Show("ExampleHint", false);
             Label("ForkName").Text = source.Title;
             Label("ForkPath").Text = CompactPath(source.Folder);
             Label("ForkPath").ToolTip = source.Folder;
@@ -308,8 +310,19 @@ internal partial class Launcher {
     private void Cards(bool useExamples) {
         examples = useExamples;
         Show("BasicCards", !examples); Show("ExampleCards", examples);
+        Show("ExampleHint", examples);
         Active("Basic", !examples); Active("Examples", examples);
+        TemplateTarget();
         Note(examples ? "将示例复制到新的独立目录，打开后即可修改。" : "从静态场景开始，稍后可在工作台调整画面和玩法。");
+    }
+    private void TemplateTarget() {
+        bool optics = examples && Find<RadioButton>("Optics").IsChecked == true;
+        var web = Find<CheckBox>("CreateForWeb");
+        web.IsEnabled = !optics;
+        if (!webOnly && (nativeOnly || optics)) web.IsChecked = false;
+        Label("ExampleHint").Text = optics ?
+            "星仪陈列室使用 Windows Direct3D 12，需要支持 DXR 1.1 的独立显卡。其他设备可从基础 3D 场景开始。" :
+            "C++ 需要本机编译工具，可在「开发环境」中检查。";
     }
     private void ShowPath() {
         var title = Field("GameName").Text;
@@ -441,6 +454,11 @@ internal partial class Launcher {
             webOnly = Get(data, "sdkMode") == "lua" && !platforms.Contains("windows");
             Show("WebStudio", !nativeOnly && !webOnly);
             Show("CreateForWeb", !nativeOnly && !webOnly);
+            if (webOnly && Find<RadioButton>("Optics").IsChecked == true) Find<RadioButton>("Locomotion").IsChecked = true;
+            Find<RadioButton>("Optics").IsEnabled = !webOnly;
+            TemplateTarget();
+            Btn("ExportGame").ToolTip = nativeOnly ? "为所选工程生成新的 Windows 游戏包" :
+                webOnly ? "为所选工程生成新的 Web 游戏包" : "为所选工程生成新的 Windows 或 Web 游戏包";
             if (webOnly) Find<RadioButton>("ExportWeb").IsChecked = true;
             Label("ExportWindowsHint").Text = platforms.Contains("windows") ?
                 "Lua 可直接导出 · C++ 需 MSVC" : "独立运行 · 需 MSVC 和 Windows SDK";
@@ -451,6 +469,7 @@ internal partial class Launcher {
             Label("Version").Text = "v" + Get(data, "version") + "  " + Short(Get(data, "revision"));
             projects.Clear();
             projects.AddRange(Rows(data, "games").Select(GameRow));
+            Show("WebRuns", !nativeOnly || projects.Any(row => Rows(row.Data, "webs").Any()));
             ShowGames(select ?? SelectedPath());
             if (page == "Library") {
                 string warning = String.Join("\n", Rows(data, "issues").Select(i => Get(i, "path") + "  " + Get(i, "message")).Take(15));

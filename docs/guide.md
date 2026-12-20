@@ -6,7 +6,10 @@
 python ifscape.py guide 角色 落脚 --limit 3 --json
 python ifscape.py guide --detail lua:footing3D --json
 python ifscape.py guide --detail lua:footing3D --example 2 --json
+python ifscape.py guide --detail doc:template/optics --json
 ```
+
+带说明的工程模板可以用 `doc:template/模板名` 查找，来源直接指向该模板的 README。星仪陈列室（`optics`）的 `requirements` 标明 Windows、Direct3D 12 和独显 DXR 1.1。向 Web 查询时仍能查看其说明，示例代码只在 Windows 查询中提供。用 `hub templates --json` 查看每种起点的入口和支持免编译试玩的平台。
 
 `results` 给出有限数量的候选。`id` 是查询详情的精确名称，前缀表示 Lua、场景、命令或文档。`--limit` 可取 1 至 8，继续查看时保留关键词与筛选条件，传入 `--offset` 和上次返回的 `nextOffset`。没有结果时可只保留一个术语，或用 `--kind` 和不带关键词的查询浏览各类入口。
 

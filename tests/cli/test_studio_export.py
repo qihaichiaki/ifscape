@@ -92,6 +92,7 @@ class StudioComponentTests(unittest.TestCase):
                     "](Runtime/LICENSE.txt)",
                     "](Engine/docs/build.md#",
                     "](Engine/templates/locomotion/PLAY.md)",
+                    "](Engine/templates/optics/PLAY.md)",
                     "CMake",
                     "Ninja",
                 ):
@@ -215,6 +216,7 @@ class StudioComponentTests(unittest.TestCase):
         self.assertIn("Engine/apps/hub/branding/ifscape.ico", core_files())
         self.assertIn("Engine/engine/Player.cmake", core_files())
         self.assertIn("Engine/templates/locomotion/NOTICE.txt", core_files())
+        self.assertIn("Engine/templates/optics/cover.png", core_files())
         component = _studio_files(read_object(engine / "Studio.json"))
         self.assertIn("Engine/apps/studio/frontend/index.html", component)
         self.assertIn("Engine/Studio.cmd", component)

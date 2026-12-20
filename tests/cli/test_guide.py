@@ -33,6 +33,20 @@ class GuideTests(unittest.TestCase):
         self.assertIn(self.items["scene:player"]["source"], game["also"])
         self.assertIn("cli:hub player", self.items)
 
+    def test_windows_starter_reports_hardware_and_never_suggests_its_code_for_web(self):
+        result = self.query("optics", "--limit", 1)["results"][0]
+        self.assertEqual(result["id"], "doc:template/optics")
+        self.assertEqual(result["requirements"]["dxr"], "1.1")
+        self.assertEqual(result["source"], "templates/optics/README.md:1")
+        card = self.query("--target", "web", "--detail", result["id"])["item"]
+        self.assertEqual(card["requirements"]["platform"], "windows")
+        self.assertEqual(card["examples"], 0)
+        examples = [
+            ex for at, ex in self.data["excerpts"].items() if at.startswith("templates/optics/") and "code" in ex
+        ]
+        self.assertTrue(examples)
+        self.assertTrue(all(example.get("target") == "windows" for example in examples))
+
     def test_find_evidence_for_common_authoring_questions(self):
         cases = {
             "导入角色": "cli:asset blender",
@@ -45,6 +59,8 @@ class GuideTests(unittest.TestCase):
             "分区": "cli:asset partition",
             "材质": "lua:material3D",
             "材质样球": "cli:asset swatch",
+            "星仪陈列室": "doc:template/optics",
+            "玻璃折射": "doc:template/optics",
             "帧诊断": "cli:benchmark",
             "点击": "lua:mousePresses",
             "鼠标误触": "doc:pointer",

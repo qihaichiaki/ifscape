@@ -490,13 +490,14 @@
         <RadioButton x:Name="Platformer" Tag="platformer" Margin="0,0,8,7"><StackPanel><TextBlock Text="平台动作" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="2D  ·  Lua  ·  跳跃与冲刺" Margin="0,5,0,0"/></StackPanel></RadioButton>
         <RadioButton x:Name="Lua" Tag="lua" Margin="4,0,4,7"><StackPanel><TextBlock Text="节拍接力" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="2D  ·  Lua  ·  按键时机" Margin="0,5,0,0"/></StackPanel></RadioButton>
         <RadioButton x:Name="Skyway" Tag="skyway" Margin="8,0,0,7"><StackPanel><TextBlock Text="云笺驿站" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="2D  ·  Lua  ·  剪纸与视差" Margin="0,5,0,0"/></StackPanel></RadioButton>
-        <RadioButton x:Name="Three" Tag="3d" Margin="0,0,8,0"><StackPanel><TextBlock Text="三盏灯" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="3D  ·  C++  ·  点亮灯阵" Margin="0,5,0,0"/></StackPanel></RadioButton>
-        <RadioButton x:Name="Two" Tag="2d" Margin="4,0,4,0"><StackPanel><TextBlock Text="星点收集" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="2D  ·  C++  ·  移动与拾取" Margin="0,5,0,0"/></StackPanel></RadioButton>
-        <StackPanel Margin="23,0,8,0" VerticalAlignment="Center">
-         <TextBlock Text="C++ 需要本机编译工具" Foreground="{StaticResource Gold}" FontSize="13"/>
-         <TextBlock Style="{StaticResource Hint}" Text="可在「开发环境」中检查。" Margin="0,5,0,0"/>
-        </StackPanel>
+        <RadioButton x:Name="Optics" Tag="optics" Margin="0,0,8,0" ToolTip="Windows · Direct3D 12。观察玻璃折射与焦散，需支持 DXR 1.1 的独立显卡。">
+         <StackPanel><TextBlock Text="星仪陈列室" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="3D · Lua · 需独显 DXR 1.1" Foreground="{StaticResource Gold}" Margin="0,5,0,0"/></StackPanel>
+        </RadioButton>
+        <RadioButton x:Name="Three" Tag="3d" Margin="4,0,4,0"><StackPanel><TextBlock Text="三盏灯" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="3D  ·  C++  ·  点亮灯阵" Margin="0,5,0,0"/></StackPanel></RadioButton>
+        <RadioButton x:Name="Two" Tag="2d" Margin="8,0,0,0"><StackPanel><TextBlock Text="星点收集" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="2D  ·  C++  ·  移动与拾取" Margin="0,5,0,0"/></StackPanel></RadioButton>
        </UniformGrid>
+       <TextBlock x:Name="ExampleHint" Style="{StaticResource Hint}" Margin="0,9,0,0" Visibility="Collapsed"
+                  Text="C++ 需要本机编译工具，可在「开发环境」中检查。"/>
        <Border x:Name="ForkSource" Visibility="Collapsed" Background="#1B303D" CornerRadius="8" Padding="16,10">
         <DockPanel>
          <CheckBox x:Name="IncludeArt" IsChecked="True" Content="一并复制 art 目录中的创作素材" FontSize="13"
@@ -694,11 +695,11 @@
         <StackPanel>
          <DockPanel>
           <Button x:Name="GuideRuns" Content="查看试玩会话" Style="{StaticResource Small}" DockPanel.Dock="Right"/>
-          <TextBlock FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" Text="03    找回旧作，开两场试玩"/>
+          <TextBlock FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" Text="03    找回旧作，检查运行开销"/>
          </DockPanel>
          <TextBlock TextWrapping="Wrap" Margin="0,9,0,0" LineHeight="23" Foreground="#CCDAE2"
-           Text="回工程库选一份工程，点「查看占用」核对空间与历史产物。对两份已有网页版的工程分别点「在浏览器试玩」。在「试玩会话」里再开一页，看看关闭一页和关闭最后一页有什么区别。"/>
-         <TextBlock Style="{StaticResource Hint}" Foreground="{StaticResource Gold}" Margin="0,9,0,0" Text="普通试玩关掉最后一页后有约 6 秒重连时间。勾选「常驻」的服务需要在「试玩会话」里手动停止。"/>
+           Text="回工程库选一份工程，点「查看占用」核对空间与历史产物。打开工作台后，从「试玩会话」进入「内存预算」，检查同时运行多个工程时的内存使用。"/>
+         <TextBlock Style="{StaticResource Hint}" Foreground="{StaticResource Gold}" Margin="0,9,0,0" Text="内存预算不包含浏览器、编译器、Studio 和显存。"/>
         </StackPanel>
        </Border>
       </StackPanel>
