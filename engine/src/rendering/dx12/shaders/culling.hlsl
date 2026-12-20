@@ -4,7 +4,7 @@ StructuredBuffer<PlacementJob> jobs : register(t1);
 RWByteAddressBuffer commands : register(u0);
 RWStructuredBuffer<uint2> instances : register(u1);
 
-cbuffer Occlusion : register(b1) { uint2 grid; }
+cbuffer Occlusion : register(b1) { uint2 grid; uint jobCount; float pixelLimit; }
 StructuredBuffer<float> chain : register(t2);
 bool blocked(float3 center,float3 radius) {
     float4 clip=mul(frame.vp,float4(center,1));
@@ -37,9 +37,7 @@ bool blocked(float3 center,float3 radius) {
     return furthest>nearest+max(.000001,nearest*.0002);
 }
 
-bool inView(DrawData item, float4x4 model) {
-    float3 center = mul(model, float4(item.center,1)).xyz;
-    float3 radius = mul(abs((float3x3)model), item.halfBox.xyz) + item.halfBox.w;
+bool visibleBox(float3 center,float3 radius,uint indexCount) {
     [unroll]
     for (uint k = 0; k < 6; ++k) {
         float4 plane = frame.planes[k];
@@ -47,13 +45,18 @@ bool inView(DrawData item, float4x4 model) {
     }
     if(grid.x && blocked(center,radius)) {
         commands.InterlockedAdd(16,1);
-        commands.InterlockedAdd(20,item.geometry.w/3);
+        commands.InterlockedAdd(20,indexCount/3);
         return false;
     }
     return true;
 }
+bool inView(DrawData item, float4x4 model) {
+    float3 center = mul(model, float4(item.center,1)).xyz;
+    float3 radius = mul(abs((float3x3)model), item.halfBox.xyz) + item.halfBox.w;
+    return visibleBox(center,radius,item.geometry.w);
+}
 uint commandBase(uint drawId) {
-    return 24 + drawId * 40;
+    return 32 + drawId * 44;
 }
 void track(uint count, uint indexCount, uint firstDraw, bool placed) {
     commands.InterlockedAdd(0, firstDraw);
@@ -67,11 +70,11 @@ void PrepareCS(uint2 group : SV_GroupID, uint lane : SV_GroupIndex) {
     if (id >= frame.counts.x) return;
     DrawData item = draws[id];
     uint count = 0;
-    if (!item.flags.w) count = inView(item, item.object) ? 1 : 0;
+    if (!item.flags.w && !(item.flags.y & Clustered)) count = inView(item, item.object) ? 1 : 0;
     uint offset = commandBase(id);
     commands.Store4(offset, item.indexView);
-    commands.Store4(offset + 16, uint4(id, item.geometry.w, count, 0));
-    commands.Store2(offset + 32, 0);
+    commands.Store4(offset + 16, uint4(id, 0, item.geometry.w, count));
+    commands.Store3(offset + 32, 0);
     if (count) track(1, item.geometry.w, 1, false);
 }
 float fade(float4 band, float distanceToEye) {
@@ -105,9 +108,69 @@ void PlaceCS(uint2 group : SV_GroupID, uint lane : SV_GroupIndex) {
     uint prefix = WavePrefixCountBits(visible);
     uint base = 0;
     if (WaveIsFirstLane() && count) {
-        commands.InterlockedAdd(commandBase(job.drawId) + 24, count, base);
+        commands.InterlockedAdd(commandBase(job.drawId) + 28, count, base);
         track(count, item.geometry.w, base == 0, true);
     }
     base = WaveReadLaneFirst(base);
     if (visible) instances[item.range.y + base + prefix] = uint2(index, asuint(weight));
+}
+
+// The original triangle list remains in the same page. Each cluster
+// addresses a contiguous range of the additional, decoded index data.
+// Header, group and cluster records are all 32 bytes (cluster_layout.hpp).
+StructuredBuffer<ClusterJob> clusterJobs : register(t3);
+bool needsDetail(ByteAddressBuffer raw,uint groups,uint id,float4x4 model,float stretch,float scale) {
+    uint address=groups+32*id;
+    float4 sphere=asfloat(raw.Load4(address));
+    float error=asfloat(raw.Load(address+16));
+    if(error>=1e30)return true;
+    float3 center=mul(model,float4(sphere.xyz,1)).xyz;
+    float d=frame.ground.w ? 1.0 : max(frame.lens.x,distance(center,frame.eyeTime.xyz)-sphere.w*stretch);
+    return error*scale>d*pixelLimit;
+}
+
+[numthreads(64,1,1)]
+void SelectClustersCS(uint2 group:SV_GroupID,uint lane:SV_GroupIndex) {
+    uint id=group.x+65535*group.y;
+    if(id>=jobCount)return;
+    ClusterJob job=clusterJobs[id];
+    DrawData item=draws[job.drawId];
+    ByteAddressBuffer raw=ResourceDescriptorHeap[item.geometry.x];
+    uint2 count=raw.Load2(job.base+12);
+    uint cid=job.first+lane;
+    if(cid>=count.y)return;
+    uint groups=job.base+32;
+    uint pieces=groups+32*count.x;
+    uint indices=pieces+32*count.y;
+    uint off=pieces+32*cid;
+    uint4 part=raw.Load4(off+16);
+    float scale=job.stretch*(.5*frame.display.y*length(frame.vp[1].xyz));
+    // Test both ends of the refinement dependency, using the very same
+    // group bounds on either side. Testing a cluster's own sphere here
+    // would let adjacent levels make contradictory choices at a seam.
+    if(!needsDetail(raw,groups,part.x,item.object,job.stretch,scale))return;
+    if(part.y!=NoOffset && needsDetail(raw,groups,part.y,item.object,job.stretch,scale))return;
+    float4 bound=asfloat(raw.Load4(off));
+    float3 center=mul(item.object,float4(bound.xyz,1)).xyz;
+    if(!visibleBox(center,(bound.w*job.stretch).xxx,part.w))return;
+    // Only accepted clusters append a command. Count and arguments share
+    // one buffer, so no CPU round trip is needed for ExecuteIndirect.
+    uint amount=WaveActiveCountBits(true);
+    uint total=WaveActiveSum(part.w/3);
+    uint first=0;
+    if(WaveIsFirstLane()) {
+        uint prior;
+        commands.InterlockedOr(commandBase(job.drawId)+40,1,prior);
+        commands.InterlockedAdd(24,amount,first);
+        commands.InterlockedAdd(28,total);
+        commands.InterlockedAdd(0,amount);
+        commands.InterlockedAdd(4,1-prior);
+        commands.InterlockedAdd(12,total);
+    }
+    uint output=commandBase(frame.counts.x+WaveReadLaneFirst(first)+WavePrefixCountBits(true));
+    uint start=(indices-item.geometry.z)/4+part.z;
+    commands.Store4(output,item.indexView);
+    float deviation = part.y==NoOffset ? 0 : asfloat(raw.Load(groups+32*part.y+16));
+    commands.Store4(output+16,uint4(job.drawId,asuint(deviation),part.w,1));
+    commands.Store3(output+32,uint3(start,0,0));
 }

@@ -139,7 +139,7 @@ MaterialSource material(const cgltf_data& data, const cgltf_material* src, const
     return out;
 }
 void loadGeometry(MeshPart&& dst, MaterialSource&& mat, const cgltf_primitive& primitive, size_t joints,
-                  const animation::Rig& model, const MeshSink& sink) {
+                  const animation::Rig& model, const MeshSink& sink, std::span<const uint8_t> clusters) {
     expect(primitive.type==cgltf_primitive_type_triangles && !primitive.has_draco_mesh_compression,
            "expected uncompressed triangle mesh");
     const auto attribute=[&](cgltf_attribute_type type){return cgltf_find_accessor(&primitive,type,0);};
@@ -231,7 +231,22 @@ void loadGeometry(MeshPart&& dst, MaterialSource&& mat, const cgltf_primitive& p
     if (dst.morph)
         dst.morph->first = model.morphSlot(dst.node).offset;
     dst.measure(vertices, indices);
-    sink(std::move(dst), std::move(mat), vertices, indices);
+    sink(std::move(dst), std::move(mat), vertices, indices, clusters);
+}
+
+std::span<const uint8_t> clusterView(const cgltf_data& data, const cgltf_primitive& p) {
+    if (!p.extras.data || !std::strstr(p.extras.data, "ifscapeClusters"))
+        return {};
+    const auto extra = Json::parse(p.extras.data);
+    if (!extra.contains("ifscapeClusters"))
+        return {};
+    const auto& view = extra.at("ifscapeClusters");
+    expect(view.is_number_unsigned() && view.get<uint64_t>() < data.buffer_views_count, "invalid GLB cluster view");
+    const auto& v = data.buffer_views[view.get<size_t>()];
+    const auto* bytes = cgltf_buffer_view_data(&v);
+    expect(bytes && v.size && !v.stride && v.offset % 4 == 0 && !v.has_meshopt_compression,
+           "invalid GLB cluster payload");
+    return {bytes, v.size};
 }
 
 void decodeParts(const animation::Document& data, animation::Rig& model, const std::string& name,
@@ -255,7 +270,7 @@ void decodeParts(const animation::Document& data, animation::Rig& model, const s
 #endif
                 if (node.skin) dst.skin=int(cgltf_skin_index(data.get(),node.skin));
                 loadGeometry(std::move(dst), material(*data, p.material, name), p,
-                             node.skin ? node.skin->joints_count : 0, model, sink);
+                             node.skin ? node.skin->joints_count : 0, model, sink, clusterView(*data, p));
                 found = true;
         }
     }

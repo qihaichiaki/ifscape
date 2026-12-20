@@ -1,4 +1,5 @@
 #include "mesh_packet.hpp"
+#include "mesh_clusters.hpp"
 #include <windows.h>
 #include <bcrypt.h>
 #include <stb_image.h>
@@ -56,22 +57,27 @@ MeshPacket::Map decodeMap(const Paths& paths, const ImageSource& src, size_t& le
     return map;
 }
 } // namespace
-size_t PackedGeometry::space(size_t v, size_t i) {
-    return align(v, 16) + align(i, 16);
+size_t PackedGeometry::space(size_t v, size_t i, std::span<const uint8_t> clusters) {
+    return align(v, 16) + align(i, 16) + align(detail::clusterBytes(clusters), 16);
 }
-void PackedGeometry::add(std::span<const MeshVertex> vertices, std::span<const uint32_t> indices) {
+void PackedGeometry::add(std::span<const MeshVertex> vertices, std::span<const uint32_t> indices,
+                         std::span<const uint8_t> clusters) {
     const auto vertex = data.size();
     const auto index = vertex + align(vertices.size_bytes(), 16);
-    const auto end = index + align(indices.size_bytes(), 16);
+    const auto cluster = index + align(indices.size_bytes(), 16);
+    const auto decoded = detail::clusterBytes(clusters);
+    const auto end = cluster + align(decoded, 16);
     if (end > UINT32_MAX)
         throw std::runtime_error("D3D12 model exceeds a 4 GiB geometry buffer");
     data.resize(end);
     std::memcpy(data.data() + vertex, vertices.data(), vertices.size_bytes());
     std::memcpy(data.data() + index, indices.data(), indices.size_bytes());
-    ranges.push_back({uint32_t(vertices.size()), uint32_t(indices.size()), uint32_t(vertex), uint32_t(index)});
+    const auto count = detail::decodeClusters(clusters, {data.data() + cluster, decoded}, vertices, indices);
+    ranges.push_back({uint32_t(vertices.size()), uint32_t(indices.size()), uint32_t(vertex), uint32_t(index),
+                      uint32_t(cluster), count, uint32_t(decoded)});
 }
 void PackedGeometry::seal() {
-    static_assert(sizeof(Slice) == 16);
+    static_assert(sizeof(Slice) == 28);
     if (!data.empty())
         key = contentKey(data) +
               contentKey({reinterpret_cast<const uint8_t*>(ranges.data()), ranges.size() * sizeof(Slice)});
@@ -94,13 +100,14 @@ PreparedGeometry prepareMesh(const Paths& paths, const std::string& name, std::s
     try {
         decodeInlineModel(bytes, name, packet->rig, packet->dependencies,
                           [&](MeshPart&& part, MaterialSource&& mat, std::span<const MeshVertex> vertices,
-                              std::span<const uint32_t> indices) {
+                              std::span<const uint32_t> indices, std::span<const uint8_t> clusters) {
                               auto& dst = packet->parts.emplace_back();
                               static_cast<MeshPart&>(dst) = std::move(part);
-                              const auto size = PackedGeometry::space(vertices.size_bytes(), indices.size_bytes());
+                              const auto size =
+                                  PackedGeometry::space(vertices.size_bytes(), indices.size_bytes(), clusters);
                               checkRoom(size, left);
                               left -= size;
-                              packet->geometry.add(vertices, indices);
+                              packet->geometry.add(vertices, indices, clusters);
                               if (dst.morph) {
                                   checkRoom(dst.morph->bytes(), left);
                                   left -= dst.morph->bytes();

@@ -646,7 +646,7 @@ class Check:
             numbers="intensity fogStart fogEnd shadowSize exposure bloom bloomThreshold vignette saturation "
             "ambientOcclusion occlusionRadius clouds cloudScale cloudSpeed stars shafts haze sunSize "
             "shadowSoftness moon nebula aurora iblIntensity iblRotation iblBackground mirrorScale "
-            "mistDensity mistHeight mistHalfHeight mistSun temporalSharpness renderScale contrast warmth tint lookStrength "
+            "mistDensity mistHeight mistHalfHeight mistSun temporalSharpness renderScale clusterPixels contrast warmth tint lookStrength "
             "irradianceIntensity irradianceBlend irradianceBias "
             "reflections reflectionDistance reflectionThickness reflectionRoughness",
             flags="shadows fxaa shadowCache temporalAA occlusionCulling horizonOcclusion filmic",
@@ -665,6 +665,7 @@ class Check:
             ("tint", -1, 1),
             ("contrast", 0.25, 2),
             ("renderScale", 0.5, 1),
+            ("clusterPixels", 0, 16),
             ("irradianceIntensity", 0, 64),
             ("irradianceBias", 0, 0.5),
             ("reflectionRoughness", 0.1, 1),

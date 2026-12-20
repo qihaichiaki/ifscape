@@ -23,7 +23,7 @@ Instance::Instance(Assets& assets, const Entity& entity)
         render::decodeModel(
             assets, file, rig,
             [&](render::MeshPart&& part, render::MaterialSource&&, std::span<const render::MeshVertex> vertices,
-                std::span<const uint32_t> indices) {
+                std::span<const uint32_t> indices, std::span<const uint8_t>) {
                 if (part.skin >= 0 || part.morph || part.terrainTarget)
                     throw std::invalid_argument("cloth requires a static surface without skin, morphs or terrain");
                 rows += vertices.size();

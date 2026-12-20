@@ -20,7 +20,7 @@ bool Occlusion::select(const Scene& scene) {
         const auto& m = scene.draws[i];
         // A batch has no single useful silhouette. Its placements are
         // tested individually downstream instead.
-        if (m.flags.w || m.geometry.w > 98304)
+        if (m.flags.w || (m.flags.y & Clustered) || m.geometry.w > 98304)
             continue;
         const Vec4 center = m.object * Vec4(m.center, 1);
         const Vec3 radius = glm::abs(Vec3(m.object[0])) * m.halfBox.x + glm::abs(Vec3(m.object[1])) * m.halfBox.y +
@@ -97,7 +97,7 @@ void Occlusion::build(const Context& c, const Scene& scene, const Indirect& indi
     candidates_.clear();
     triangles_ = submissions_ = 0;
     resting_ = false;
-    if (!c.world.environment.occlusionCulling || scene.draws.size() + scene.slots < 512 ||
+    if (!c.world.environment.occlusionCulling || scene.draws.size() + scene.slots + scene.clusterCount < 512 ||
         scene.triangleCandidates() < 250000) {
         context_ = nullptr;
         if (levels_ && !c.world.environment.occlusionCulling)

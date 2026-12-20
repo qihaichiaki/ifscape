@@ -6,6 +6,9 @@ StructuredBuffer<MotionData> prior : register(t7);
 #endif
 cbuffer Args : register(b1) {
     uint drawId;
+#ifndef IFSCAPE_TRANSPORT
+    float surfaceError;
+#endif
 #ifdef IFSCAPE_SURFACES
     int2 sampleOrigin;
 #endif
@@ -21,6 +24,16 @@ cbuffer Args : register(b1) {
     uint liveGrid;
 #endif
 };
+
+#ifndef IFSCAPE_TRANSPORT
+// The full-detail BLAS can protrude past a simplified triangle. The
+// support of the transformed error sphere along the face normal is
+// error * |M^T n|, much tighter than the longest axis on a flat mesh.
+float projectedError(float3 face) {
+    if (surfaceError <= 0) return 0;
+    return surfaceError * length(mul(face,(float3x3)draws[drawId].object));
+}
+#endif
 
 struct MeshVertex {
     float3 position;

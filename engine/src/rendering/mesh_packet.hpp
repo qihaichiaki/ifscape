@@ -9,12 +9,13 @@ namespace ifscape::render {
 struct PackedGeometry {
     struct Slice {
         uint32_t vertices, indices, vertexStart, indexStart;
+        uint32_t clusterStart, clusterCount, clusterBytes;
     };
     Bytes data;
     std::vector<Slice> ranges;
     std::string key;
-    static size_t space(size_t vertices, size_t indices);
-    void add(std::span<const MeshVertex>, std::span<const uint32_t>);
+    static size_t space(size_t vertices, size_t indices, std::span<const uint8_t> clusters);
+    void add(std::span<const MeshVertex>, std::span<const uint32_t>, std::span<const uint8_t> clusters);
     void seal();
 };
 std::string contentKey(std::span<const uint8_t>);

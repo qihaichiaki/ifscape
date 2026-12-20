@@ -53,8 +53,8 @@ Model::Model(Assets& assets, Images& images, const std::string& path) {
     PackedGeometry payload;
     decodeModel(assets, path, *this,
                 [&](MeshPart&& base, MaterialSource&& material, std::span<const MeshVertex> vertices,
-                    std::span<const uint32_t> indices) {
-                    payload.add(vertices, indices);
+                    std::span<const uint32_t> indices, std::span<const uint8_t> clusters) {
+                    payload.add(vertices, indices, clusters);
                     auto& part = sections.emplace_back();
                     static_cast<MeshPart&>(part) = std::move(base);
                     auto& dst = part.material;
@@ -84,6 +84,9 @@ void Model::bind(const PackedGeometry& payload) {
     for (size_t i = 0; i < sections.size(); ++i) {
         const auto& part = payload.ranges[i];
         sections[i].bind(*page, part.vertexStart, part.indexStart, part.vertices);
+        sections[i].clusterStart = part.clusterStart;
+        sections[i].clusterCount = part.clusterCount;
+        sections[i].clusterBytes = part.clusterBytes;
     }
 }
 Instances::Instances(Device& d, std::span<const Mat4> records)
