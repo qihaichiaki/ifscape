@@ -222,6 +222,8 @@ void Scene::environment(const Context& c, Viewport viewport) {
             light.cookieV = Vec4(glm::cross(axis, right) * scale, 0);
             light.volume.w = float(images_.get(lamp.cookie)->id());
         }
+        lights.back().cookieU.w =
+            lamp.sourceRadius > 0 ? lamp.sourceRadius : env.shadowSoftness * std::min(.1f, .02f * lamp.range);
     }
 }
 void Scene::gather(const Context& c, Viewport viewport) {

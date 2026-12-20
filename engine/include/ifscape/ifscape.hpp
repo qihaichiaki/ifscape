@@ -163,12 +163,13 @@ struct Light3D {
     // Inverse-square falloff with a smooth cutoff. Cone half-angle in degrees,
     // zero for an omnidirectional light. A spot shines down local -Z.
     float intensity = 10, range = 8, cone = 0, softness = .3f;
-    // Omnidirectional shadows require the native GL 4.3 path. Only spots
+    // Omnidirectional shadows require native GL 4.3 or D3D12. Only spots
     // project a cookie, with RGB as a color filter and alpha for opacity.
     bool shadows = false;
     std::string cookie;
     int priority = 0; // greater values retain details first under saturation
     float scatter = 0; // single scattering strength per meter, zero skips the volume
+    float sourceRadius = 0; // DXR shadow emitter radius in metres. Zero uses environment shadow softness.
 };
 // Baked, oriented box volume. Its entity is the capture centre. The two
 // best matching volumes per primitive blend into the distant environment.

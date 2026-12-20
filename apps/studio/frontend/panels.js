@@ -221,6 +221,7 @@ export class Panels{
         html+=group(lamp.cone?'聚光灯':'点光源','sun',
           `<div class="kv"><span>强度</span><code>${num(lamp.intensity)}</code><span>范围</span><code>${num(lamp.range)} m</code>
           <span>散射</span><code>${num(lamp.scatter)}</code><span>优先级</span><code>${lamp.priority}</code>
+          ${lamp.shadows?`<span>光源半径 · DXR</span><code>${lamp.sourceRadius?num(lamp.sourceRadius)+' m':'环境柔度'}</code>`:''}
           ${lamp.cone?`<span>投影</span><code>${num(lamp.cone)}°${lamp.shadows?' · 阴影':''}</code>`:
             `<span>点光阴影</span><code>${lamp.shadows?'已请求六面阴影':'关闭'}</code>`}
           ${lamp.cookie?`<span>灯片</span><code class="clip" title="${esc(lamp.cookie)}">${esc(lamp.cookie.split('/').at(-1))}</code>`:''}</div>`+

@@ -68,7 +68,7 @@ export const lightingTabs=[
   ['light','灯光','light',[
     '灯具',['color','灯色'],['intensity','强度',0,160,.1],['range','半径 m',.1,30,.1],
     ['scatter','体积散射',0,.08,.001],['priority','优先级',-10,10,1],
-    '投影',['cone','半锥角 °',0,89,.5],['softness','边缘柔度',0,1],['shadows','开启阴影'],['cookie','灯片']
+    '投影',['cone','半锥角 °',0,89,.5],['softness','边缘柔度',0,1],['shadows','开启阴影'],['sourceRadius','光源半径 m · DXR',0,.5,.001],['cookie','灯片']
   ]],
   ['probe','探针','probe',[
     '区域照明',['map','光照图'],['intensity','强度',0,4],['projected','盒投影'],['priority','优先级',-10,10,1],
