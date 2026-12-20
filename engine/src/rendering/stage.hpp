@@ -9,6 +9,7 @@
 #include "probes.hpp"
 #include "shadow_cache.hpp"
 #include "temporal.hpp"
+#include "horizon.hpp"
 #include <deque>
 
 namespace ifscape::render {
@@ -28,10 +29,10 @@ public:
 #endif
     Json stats() const;
 private:
-    enum class Pass { Shadow, Reflection, Opaque, Transparent, Focus, Pick };
-    struct Item {
-        const Primitive* geometry;
-        const Mesh* mesh;
+  enum class Pass { Shadow, Reflection, Surface, Opaque, Transparent, Focus, Pick };
+  struct Item {
+      const Primitive* geometry;
+      const Mesh* mesh;
 #ifdef IFSCAPE_DEV
         const std::string* modelFile;
 #endif
@@ -58,6 +59,9 @@ private:
     ShadowCache history_;
     std::optional<Temporal> temporal_;
     bool temporalActive_{}, temporalRequested_{};
+    std::optional<Horizon> horizon_;
+    bool horizonActive_{};
+    int surfaceCalls_{};
     std::optional<Sea> sea_;
     std::optional<Clouds> clouds_;
     Effects effects_;

@@ -81,6 +81,8 @@ void Stage::prepare(const World& world) {
     }
 }
 void Stage::clearFrame() {
+    horizonActive_ = false;
+    surfaceCalls_ = 0;
     temporalActive_ = temporalRequested_ = false;
     items_.clear(); queue_.clear(); poses_.clear();
     morphs_.clearFrame();
@@ -330,7 +332,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
             program.set("blendMode",int(item.transparent));
         } else
 #endif
-        if (!shadow && !focus) {
+            if (!shadow && !focus && pass != Pass::Surface) {
             if (probes_.regional() && bound!=item.probes) {
                 probes_.local(program,item.probes);
                 bound=item.probes;
@@ -459,6 +461,7 @@ void Stage::view(const Context& c,const Target& target,const Mat4& vp,Vec3 eye,s
     surfaceShader.set("invSize", Vec2(1.f / target.width(), 1.f / target.height()));
     surfaceShader.set("haze", env.haze);
     surfaceShader.set("sky", radiance(Vec3(env.sky)));
+    Horizon::bind(surfaceShader, !mirror && horizonActive_ ? &*horizon_ : nullptr, env.ambientOcclusion);
     if (motion)
         temporal_->attach(target);
     renderPass(surfaceShader, motion ? temporal_->sampleMatrix() : vp, mirror ? Pass::Reflection : Pass::Opaque);
@@ -480,7 +483,12 @@ const Target& Stage::lightFrame(const Context& c, Viewport viewport, bool contin
         temporal_->begin(c, viewport, vp);
     } else if (continuous)
         temporal_.reset();
-    pipeline_.resize(viewport, c.world, temporalActive_);
+    horizonActive_ = Horizon::enabled(c.world.environment);
+    if (horizonActive_ && !horizon_)
+        horizon_.emplace(assets_);
+    else if (!horizonActive_ && continuous)
+        horizon_.reset();
+    pipeline_.resize(viewport, c.world, temporalActive_, horizonActive_);
     shadows_.prepare(camera,c.world.environment);
     history_.enable(c.world.environment.shadowCache);
     timer_.mark("gather");
@@ -510,6 +518,16 @@ const Target& Stage::lightFrame(const Context& c, Viewport viewport, bool contin
         view(c,*pipeline_.mirror,vp*mirror,Vec3(mirror*Vec4(camera.eye,1)),Vec4(n,-d-.01f));
         pipeline_.mirror->prefilter();
         timer_.mark("planarReflection");
+    }
+    if (horizonActive_) {
+        horizon_->begin(viewport, camera);
+        const auto start = calls_;
+        renderPass(horizon_->surface, temporalActive_ ? temporal_->sampleMatrix() : vp, Pass::Surface);
+        surfaceCalls_ = calls_ - start;
+        timer_.mark("surface");
+        horizon_->resolve(c, temporalActive_ ? temporal_->offset() : Vec2(0), temporalActive_ ? temporal_->phase() : 0);
+        calls_ += 2;
+        timer_.mark("horizon");
     }
     view(c,pipeline_.scene,vp,camera.eye);
     timer_.mark("opaque");
@@ -572,7 +590,8 @@ Json Stage::stats() const {
                    {"probeBytes", probes_.bytes()},
                    {"probeVolumes", probes_.volumes()},
                    {"targetBytes", pipeline_.bytes() + shadows_.bytes() + lights_.bytes() + history_.gpuBytes() +
-                                       (clouds_ ? clouds_->bytes() : 0) + (temporal_ ? temporal_->bytes() : 0)},
+                                       (clouds_ ? clouds_->bytes() : 0) + (temporal_ ? temporal_->bytes() : 0) +
+                                       (horizon_ ? horizon_->bytes() : 0)},
                    {"spotShadows", lights_.shadows()},
                    {"projectors", lights_.projections()},
                    {"projectorOverflow", lights_.dropped()},
@@ -599,6 +618,9 @@ Json Stage::stats() const {
                    {"shadowMapSize", shadows_.count() ? Shadows::resolution : 0}};
     lights_.describe(result);
     result["shadowCache"] = history_.describe();
+    result["horizonOcclusion"] = {{"enabled", horizonActive_},
+                                  {"surfaceDraws", surfaceCalls_},
+                                  {"targetBytes", horizon_ ? horizon_->bytes() : 0}};
     result["temporal"] =
         temporalActive_
             ? temporal_->describe()

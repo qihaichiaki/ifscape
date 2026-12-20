@@ -9,24 +9,24 @@ class LightGrid;
 // dimensions or attachment formats, and never sample an attached image.
 class Target {
 public:
-    void resize(int w,int h,bool hdr,bool depth);
-    void bind() const;
-    void pairWith(const Target& other) const;
-    void unpair() const;
-    void copyTo(const Target& dst, bool depth = true) const;
-    void resolve(GLuint source) const;
-    void color(int unit) const;
-    void prefilter();
-    void depth(int unit) const;
-    int width() const { return width_; }
-    int height() const { return height_; }
-    size_t bytes() const;
+  void resize(int w, int h, bool hdr, bool depth, bool red = false);
+  void bind() const;
+  void pairWith(const Target& other) const;
+  void unpair() const;
+  void copyTo(const Target& dst, bool depth = true) const;
+  void resolve(GLuint source) const;
+  void color(int unit) const;
+  void prefilter();
+  void depth(int unit) const;
+  int width() const { return width_; }
+  int height() const { return height_; }
+  size_t bytes() const;
 private:
     Framebuffer fbo_;
     Image color_;
     std::optional<Image> depth_;
     int width_=0,height_=0;
-    bool floatColor_=false,mipped_=false;
+    bool floatColor_ = false, mipped_ = false, red_ = false;
 };
 
 // Hold coverage across the opaque scene and sea pass. The single-sample
@@ -70,7 +70,7 @@ public:
   Target scene;
   Multisample coverage;
   std::optional<Target> water, reflection, mirror;
-  void resize(Viewport viewport, const World& world, bool temporal = false);
+  void resize(Viewport viewport, const World& world, bool temporal = false, bool horizon = false);
   void beginWater() const;
   int finish(const Context& c, Viewport viewport, const Target& surface, const LightGrid& lights,
              const std::function<void(Vec2)>& focus);
@@ -80,6 +80,7 @@ private:
     static constexpr int levels=5;
     bool hdr_=true;
     bool temporal_ = false;
+    bool horizon_ = false;
     VertexArray screen_;
     Assets& assets_;
     FrameTimer& timer_;

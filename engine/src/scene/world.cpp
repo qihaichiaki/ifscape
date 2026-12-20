@@ -206,6 +206,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("ambientOcclusion",v.ambientOcclusion); a("occlusionRadius",v.occlusionRadius); a("fxaa",v.fxaa);
         a("samples",v.samples);
         a("temporalAA", v.temporalAA);
+        a("horizonOcclusion", v.horizonOcclusion);
         a("temporalSharpness", v.temporalSharpness);
         a("clouds",v.clouds); a("cloudScale",v.cloudScale); a("cloudSpeed",v.cloudSpeed);
         a("stars",v.stars); a("shafts",v.shafts); a("haze",v.haze); a("sunSize",v.sunSize);

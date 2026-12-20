@@ -13,6 +13,8 @@ class Temporal {
     void begin(const Context& c, Viewport viewport, const Mat4& vp);
     void attach(const Target& scene);
     const Mat4& sampleMatrix() const { return jittered_; }
+    Vec2 offset() const { return jitter_; }
+    int phase() const { return int((samples_ - 1) % 16); }
     void batch();
     void append(uint64_t owner, unsigned primitive, const Mat4& model, const std::vector<Mat4>* bones,
                 std::span<const float> morph, float sway);

@@ -23,6 +23,7 @@
     "mistDensity": 0.0028,
     "mistHalfHeight": 4,
     "ambientOcclusion": 0.73,
+    "horizonOcclusion": true,
     "bloom": 0.084,
     "vignette": 0.16,
     "saturation": 1.08,
