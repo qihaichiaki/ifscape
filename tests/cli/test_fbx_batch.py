@@ -67,7 +67,7 @@ class Batch(unittest.TestCase):
         return {"batch": [convert(it) for it in job["batch"]]} if "batch" in job else convert(job)
 
     def call(self, *args, file=None):
-        return art.dispatch(self.parser.parse_args(["blender", str(file or self.index), *args]))
+        return art.dispatch(self.parser.parse_args(["blender", str(file or self.index), *map(str, args)]))
 
     def fails(self, code, *args):
         with self.assertRaises(Problem) as caught:
@@ -260,14 +260,110 @@ class Batch(unittest.TestCase):
             self.assertEqual(old[file], self.snapshot()[file])
 
     def test_individually_verified_files_can_join_the_shared_lock_without_reconversion(self):
+        self.index.unlink()
         for name in self.names:
             self.call("--reimport", file=self.folder / (name + ".json"))
+        write_json(self.index, {"imports": [name + ".json" for name in self.names]})
         self.process.reset_mock()
         self.assertEqual(self.call("--status")["status"], "stale")
         self.assertEqual(self.call("--reimport")["status"], "updated")
         self.assertTrue(self.lock.is_file())
         self.assertEqual(self.call("--status")["status"], "current")
         self.process.assert_not_called()
+
+    def test_member_in_sparse_checkout_can_move_and_reimport_on_its_own(self):
+        project = self.move_fixture()
+        plan = Plan(project, "assets/角色/一.glb", "assets/models/行者.glb")
+        plan.apply(plan.hash)
+        clone = self.home / "新副本"
+        shutil.copytree(self.game, clone)
+        sibling = read_object(self.lock)["entries"]["角色/二.json"]
+        recipe = clone / "art/角色/一.json"
+        target = clone / "assets/models/行者.glb"
+        manifest = clone / "art/imports.json"
+        lock = clone / "art/imports.lock.json"
+        for name in ("二.json", "二.fbx"):
+            (recipe.parent / name).unlink()
+        (clone / "assets/角色/二.glb").unlink()
+        recipe.write_bytes(recipe.read_bytes().replace(b"\n", b"\r\n"))
+        previous = self.snapshot(clone)
+        self.process.reset_mock()
+        with patch.dict(os.environ, IFSCAPE_BLENDER=""):
+            status = self.call("--status", file=recipe)
+            self.assertEqual(status["imports"], "art/imports.json")
+            self.assertEqual(status["status"], "current")
+            self.assertFalse(status["blenderReady"])
+            self.assertEqual(self.call("--reimport", file=recipe)["status"], "current")
+        self.assertEqual(self.snapshot(clone), previous)
+        self.process.assert_not_called()
+        source = recipe.with_suffix(".fbx")
+        source.write_bytes(binary(marker="revision"))
+        status = blender.fbx_status(clone, recipe, read_object(recipe), self.tool)
+        self.assertEqual(status["changes"], ["source"])
+        report = self.call("--reimport", "--imports", manifest, "--expect", status["inputSha256"], file=recipe)
+        self.assertEqual(report["status"], "updated")
+        self.assertEqual(self.process.call_count, 1)
+        self.assertNotEqual(sha256(target), previous[target.relative_to(clone)][0])
+        self.assertEqual(read_object(lock)["entries"]["角色/二.json"], sibling)
+        self.assertEqual(self.call("--status", file=recipe)["status"], "current")
+
+    def test_single_shared_commit_requires_the_previewed_manifest_lock_and_model(self):
+        self.call("--reimport")
+        recipe = self.folder / "一.json"
+        self.change("一")
+        previous = self.snapshot()
+        status = self.call("--status", file=recipe)
+        args = self.parser.parse_args(["blender", str(recipe), "--reimport", "--expect", status["inputSha256"]])
+        with self.assertRaises(Problem) as caught:
+            blender.dispatch(args, staged=lambda *args: None)
+        self.assertEqual(caught.exception.code, "import_cancelled")
+        self.assertEqual(self.snapshot(), previous)
+        for file in (self.lock, self.index, recipe):
+            original = file.read_bytes()
+
+            def racing(staged, target, report, publish):
+                file.write_bytes(original + b"\n")
+                publish()
+
+            with self.assertRaises(Problem) as caught:
+                blender.dispatch(args, staged=racing)
+            self.assertEqual(caught.exception.code, "changed")
+            self.assertEqual(file.read_bytes(), original + b"\n")
+            file.write_bytes(original)
+        with patch.object(fbx_batch, "substitute", side_effect=Problem("locked", "try later")):
+            with self.assertRaises(Problem) as caught:
+                blender.dispatch(args)
+            self.assertEqual(caught.exception.code, "locked")
+        self.assertEqual({k: v[0] for k, v in self.snapshot().items()}, {k: v[0] for k, v in previous.items()})
+        output = self.game / "assets/一.glb"
+        output.write_bytes(model(endpoint=1))
+        with self.assertRaises(Problem) as caught:
+            blender.dispatch(args)
+        self.assertEqual(caught.exception.code, "changed")
+        self.assertEqual(self.call("--status", file=recipe)["status"], "modified")
+
+    def test_explicit_manifest_and_unregistered_singles_never_guess_a_different_owner(self):
+        recipe = self.folder / "一.json"
+        other = self.folder / "演员.json"
+        self.index.rename(other)
+        write_json(self.index, {"imports": ["二.json"]})
+        self.assertNotIn("imports", self.call("--status", file=recipe))
+        for index in (self.index, self.game / "game.json", self.home / "foreign.json"):
+            with self.assertRaises(Problem) as caught:
+                self.call("--status", "--imports", index, file=recipe)
+            self.assertEqual(caught.exception.code, "invalid_recipe")
+        status = self.call("--status", "--imports", other, file=recipe)
+        self.assertEqual(status["imports"], "art/演员.json")
+        self.assertEqual(status["status"], "missing")
+        self.call("--reimport", "--imports", other, file=recipe)
+        self.assertFalse(self.lock.exists())
+        self.assertEqual(set(read_object(other.with_suffix(".lock.json"))["entries"]), {"一.json"})
+        second = self.folder / "二.json"
+        write_json(second, read_object(second) | {"output": "assets/一.glb"})
+        with self.assertRaises(Problem) as caught:
+            self.call("--replace", sha256(self.game / "assets/一.glb"), "--imports", other, file=second)
+        self.assertEqual(caught.exception.code, "invalid_recipe")
+        self.assertEqual(self.process.call_count, 1)
 
     def test_linked_manifest_recipe_source_output_and_receipt_never_authorize_writes(self):
         self.call("--reimport")
