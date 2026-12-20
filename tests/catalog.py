@@ -341,6 +341,12 @@ def all_checks(work, reports, jobs, base):
         ("--work", work / "studio_joints", "--reports", reports / "studio_joints", *parallel),
     )
     yield Check(
+        "studio_actor",
+        "apps/studio/tests/actor_editor.py",
+        "windows",
+        ("--work", work / "studio_actor", "--reports", reports / "studio_actor", *parallel),
+    )
+    yield Check(
         "studio_assets",
         "apps/studio/tests/asset_editor.py",
         "windows",
@@ -522,8 +528,9 @@ AREAS = {
     "apps/studio/asset_import.py": "studio_assets",
     "apps/studio/fbx_": "studio_assets",
     "apps/studio/tests/test_fbx_import.py": "studio_assets",
-    "apps/studio/actors.py": "studio.actors cli.actor",
-    "apps/studio/frontend/asset-actor.js": "studio.actors",
+    "apps/studio/actor": "studio.actors cli.actor studio_actor",
+    "apps/studio/tests/actor_editor.py": "studio_actor",
+    "apps/studio/frontend/asset-actor.js": "studio.actors studio_actor",
     "apps/studio/tests/test_asset_import.py": "studio_assets",
     "apps/studio/tests/asset_": "studio_assets",
     "apps/studio/tests/test_asset_desk.py": "studio_assets",

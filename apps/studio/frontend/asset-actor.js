@@ -2,6 +2,46 @@
 import {$,$$,esc,errorLabel} from './ui.js';
 
 const operation='resources.actor';
+
+export function actorNotice(state,file,data){
+  if(!file.endsWith('.prefab.json')||!data.dependencies.some(v=>v.kind==='locomotion'))return '';
+  const active=state.document?.files?.[state.editorScene]?.prefabs?.actor?.source;
+  if(!active)return '<p class="hint">该角色需要第三人称控制脚本。可在第三人称运动场景中试用。</p>';
+  if(active===file)return '<p class="fbx-receipt">当前场景正在使用该角色。</p>';
+  return '<p class="fbx-receipt"><button id="actorTry">换用此角色…</button>　预演当前场景草稿中的主角变更</p>';
+}
+
+export async function tryActor(desk,entry){
+  const back=()=>desk.inspect(entry);
+  const plan=await desk.read(operation,{entry},'正在核对角色、挂点与动作图',back);
+  if(!plan)return;
+  const {app}=desk;
+  desk.paint(`<div class="scroll fbx-preview" id="actorSwitch">
+    <h2>试用角色<small>${esc(plan.scene)} · 草稿</small></h2>
+    <h3>当前来源</h3><code>${esc(plan.previous)}</code><p>${esc(plan.previousModel)}</p>
+    <h3>新来源</h3><code>${esc(plan.entry)}</code><p>${esc(plan.model)}</p>
+    <p>${plan.hit?'包含受击与起身':'不含受击物理'}　${plan.clips.length} 个控制动作</p>
+    <code>${plan.clips.map(esc).join(' · ')}</code>
+    ${plan.sockets.length?`<p class="warning">请复核挂点位置 · ${plan.sockets.map(esc).join('、')}</p>`:''}
+    <p>只调整场景中 actor 的预制件来源，保留位置和朝向。按 F5 试玩，检查脚底、跳跃和碰撞。未保存前源文件不变。</p>
+    </div><div class="fbx-confirm"><div class="asset-approve fbx-buttons">
+    <button id="actorCancel">返回预制件</button><span class="push"></span>
+    <button id="actorUse" class="primary">试用到场景草稿</button></div></div>`);
+  $('#actorCancel').onclick=back;
+  $('#actorUse').onclick=async e=>{
+    if(!e.isTrusted||!desk.valid())return;
+    desk.dialog.close();
+    let error;
+    const reply=await app.op('actor.use',{entry,planHash:plan.planHash},plan.revision,e=>error=e);
+    if(app.closed||app.state.copy!==desk.copy||desk.dialog.open)return;
+    if(!reply){
+      const next=desk.reopen();
+      next.problem(error,()=>tryActor(next,entry));
+      return;
+    }
+    app.toast('已切换草稿角色。按 F5 试玩，Ctrl+Z 撤销。');
+  };
+}
 const failures={
   actor_clip:'请检查动作是否选全、重复或时长异常。',actor_direction:'移动循环需面向角色正前方（+Z）。',
   actor_motion:'这个动作会直接移动根骨，请先用 asset root-motion 提取位移。',

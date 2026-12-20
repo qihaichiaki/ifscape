@@ -23,6 +23,8 @@ def describe():
         "args": {"file": "assets/models/actor.glb"},
         "fit": {"idle": "Idle_Loop", "clip": ["Walk", "Jog"], "jump": "Jump_Loop", "out": "assets/actors/hero"},
         "write": "Studio confirmation or asset actor --out",
+        "preview": {"op": "resources.actor", "args": {"entry": "assets/actors/hero/actor.prefab.json"}},
+        "draft": {"op": "actor.use", "args": {"entry": "<entry>", "planHash": "<planHash>"}},
     }
 
 
