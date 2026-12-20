@@ -27,6 +27,11 @@ def describe():
     return {
         "list": {"op": "resources.list", "args": {"folder": "assets", "query": "", "limit": 50}},
         "usage": {"op": "resources.why", "args": {"file": "assets/wall.glb"}},
+        "reload": {
+            "op": "resources.reload",
+            "args": {"target": "<target from resources.scan>", "replay": True},
+            "windows": "Add preserve (1–32 JSON Pointers such as /state) to reject replay changes at the current tick.",
+        },
         "move": {"op": "resources.plan", "args": {"source": "assets/wall.glb", "target": "assets/kit/wall.glb"}},
         "undo": {"op": "resources.plan", "args": {"undo": "<receipt from resources.moves>"}},
         "apply": "Send the same intent, stamp and planHash to resources.move in a connected Studio session.",

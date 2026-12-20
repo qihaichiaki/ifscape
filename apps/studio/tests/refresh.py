@@ -118,6 +118,7 @@ def exercise(page, run, game, reports, errors):
             result = command(page, run, "resources.reload", args)
             require(result["stamp"] == plan["target"] and not result["previewError"], result.get("result"))
         require(single_mount(page), "Resource preparation left a player running")
+        return result
 
     scene = game.path / game.game["scene"]
     script = game.path / game.game["script"]
@@ -167,6 +168,24 @@ def exercise(page, run, game, reports, errors):
     page.wait_for_selector("#busy", state="hidden", timeout=30000)
     require(warm == pixels(), "Reloaded browser used the old pack")
 
+    continuity = {}
+    if run.info["target"] == "windows":
+        # A valid script can reach the exact tick but give the player a
+        # different score. Guard only the fields the designer wants to keep.
+        continuity = {"preserve": ["/state", "/entities/lamp/position"]}
+        script.write_text(SCRIPT.replace("presses + 1", "presses + 2"), encoding="utf-8")
+        mismatch = reload(error="state_mismatch", **continuity)["error"]
+        require(
+            mismatch["keptPrevious"]
+            and mismatch["path"] == "/state/presses"
+            and mismatch["before"] == 1
+            and mismatch["after"] == 2,
+            mismatch,
+        )
+        kept = inspect(run)
+        require(kept["stamp"] == after["stamp"] and kept["runtime"]["state"]["presses"] == 1, "Lost score")
+        require(warm == pixels(), "Changed score replaced the active view")
+
     def external_edit(route):
         script.write_text(SCRIPT + "-- changed during preflight", encoding="utf-8")
         route.continue_()
@@ -211,12 +230,14 @@ def exercise(page, run, game, reports, errors):
     require(inspect(run)["ticks"] == 18, "Old player stopped working after a failed swap")
 
     Image.new("RGB", (32, 32), (44, 135, 210)).save(game.path / ROSE)
-    reload()
+    reload(**continuity)
     check_files({name: (game.path / name).read_bytes() for name in mounted})
     new_media = previews(0.1, 32)
     for old, new in zip(old_media, new_media):
         require(new != old and page.request.get(old).status == 409, "Old URL returned replacement media")
     catalog = inspect(run)
+    if continuity:
+        require(catalog["runtime"]["state"]["presses"] == 1, "Lost score after a compatible update")
     asset = next(a for a in catalog["assets"] if a["path"] == MODEL)
     require(asset["materials"][0]["name"] == "cobalt" and catalog["ticks"] == 18, "Stale model or timeline")
     require(pixels() != warm, "Lamp did not pick up the new projection")

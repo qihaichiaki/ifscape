@@ -575,6 +575,21 @@ class NativeHost:
         self.candidate = host
         return {"session": result["session"]}
 
+    def held_frame(self):
+        require(
+            self.held and self.player and self.player.running(),
+            "先暂停当前试玩，再核对要保留的字段。",
+            "preview_pending",
+        )
+        reply = checked(self.player.session("hold"))
+        state = reply["session"]
+        require(
+            state["paused"] and not state["opened"] and not state.get("primed"),
+            "请先完成反馈或独立试播，再核对玩法状态。",
+            "preview_pending",
+        )
+        return reply["final"]
+
     def accept_candidate(self, key):
         pending = self.s.pending_resources
         require(
@@ -582,6 +597,15 @@ class NativeHost:
             "原生候选玩家未就绪。",
             "stale_resources",
         )
+        if pending.preserve:
+            require(
+                pending.key == key and pending.revision == self.s.revision and self.content == self.s.doc.content,
+                "当前草稿或候选资源已改变，请重新检查。",
+                "stale_resources",
+            )
+            # Both processes are still owned and paused. Never use a browser
+            # sample or the last published document as proof of live state.
+            pending.check_state(self.held_frame(), self.candidate.held_frame())
         pending.accept(self.s, key)
         self.s.native, self.candidate = self.candidate, None
         self.close(successor=self.s.native)

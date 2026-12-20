@@ -11,7 +11,7 @@ from toolchain.projects.project import Problem, Project, scratch_dir
 from toolchain.projects.validate import validate
 from toolchain.workspace import locations
 from toolchain.workspace.workspace import policy
-from . import composition, lighting, writeback
+from . import composition, continuity, lighting, writeback
 from .bounds import model_info
 from .document import Addition, Document, require
 from .partitions import SceneIndex
@@ -179,6 +179,8 @@ class Pending:
     """The existing player and document remain authoritative until the browser can boot this pack."""
 
     def __init__(self, session, args, candidate=None, *, preview=None, reset=()):
+        self.preserve = continuity.selection(args, session.target)
+        self.mismatch = None
         versions = self.versions = identify(preview or session.project)
         self.management = None
         self.preload = ()
@@ -283,6 +285,14 @@ class Pending:
         except Exception:
             self.work.cleanup()
             raise
+
+    def check_state(self, before, after):
+        self.mismatch = self.mismatch or continuity.compare(self.preserve, before, after)
+        self.raise_mismatch()
+
+    def raise_mismatch(self):
+        if self.mismatch:
+            raise continuity.mismatch(self.mismatch)
 
     def accept(self, session, key):
         require(self.key == key and self.revision == session.revision, "候选包已过期。", "stale_resources")
