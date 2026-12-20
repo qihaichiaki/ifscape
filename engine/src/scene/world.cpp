@@ -537,7 +537,11 @@ void World::destroy(const std::string& id) {
     std::vector<std::string> pending{id};
     while (!pending.empty()) {
         auto key = std::move(pending.back()); pending.pop_back();
-        if (!objects_.erase(key)) continue;
+        const auto found = objects_.find(key);
+        if (found == objects_.end())
+            continue;
+        const auto instance = found->second.instance;
+        objects_.erase(found);
         std::erase_if(joints_, [&](const auto& entry) {
             const auto& j = entry.second;
             return j.a == key || j.b == key;
@@ -545,7 +549,9 @@ void World::destroy(const std::string& id) {
         emitters_.erase(key);
         zones_.erase(key);
         loads_.erase(key);
-        for (const auto& [child,object] : objects_) if (object.parent == key) pending.push_back(child);
+        for (const auto& [child, object] : objects_)
+            if (object.parent == key || (instance && object.ownerInstance == instance))
+                pending.push_back(child);
     }
 }
 Mat4 World::matrix(const std::string& id) const {

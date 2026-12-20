@@ -2,6 +2,7 @@
 #include "foot_lock_tests.hpp"
 #include "inertial_tests.hpp"
 #include "reaction_tests.hpp"
+#include "ragdoll_tests.hpp"
 #include "contact_fit_tests.hpp"
 #include "motion_matching_tests.hpp"
 
@@ -251,7 +252,7 @@ void rotationControlTests(Context& c) {
 void animationGraphTests() {
     const auto root = pathFromUtf8(TEST_OUTPUT) / "graph";
     const auto sample = pathFromUtf8(TEST_FIXTURES).parent_path().parent_path() / "templates/locomotion/assets";
-    for (const auto* file : {"models/actor.glb", "gait.motion.json"})
+    for (const auto* file : {"models/actor.glb", "gait.motion.json", "actor.ragdoll.json"})
         writeBytes(root / "assets" / file, readBytes(sample / file));
     writeJsonFile(root / "game.json",
                   Json::parse(R"({"id":"graph","width":320,"height":180,"scene":"scenes/main.json"})"));
@@ -263,6 +264,7 @@ void animationGraphTests() {
     auto& c = app.context();
     rotationControlTests(c);
     reactionTests(c, root);
+    ragdollTests(c);
     contactFitTests(c, root);
     motionMatchingTests(c, root);
     footLockReplay(c);
