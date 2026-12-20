@@ -15,6 +15,7 @@ class CellIndex {
     std::vector<Cell> cells;
     std::string follow;
     float load{}, keep{}, prepare{};
+    size_t prefetchBytes{};
     struct Neighbors {
         std::map<size_t, double> distance;
         size_t checked{};
