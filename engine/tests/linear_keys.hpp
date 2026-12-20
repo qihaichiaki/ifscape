@@ -27,7 +27,7 @@ void linearKeyTests() {
     auto packed = plain;
     for (auto& [name, clip] : packed.clips) {
         clip.pack();
-        check(clip.linear && clip.tracks.empty() && clip.trackCount() == 4 && clip.linear->times == times,
+        check(clip.linear.size() == 1 && clip.tracks.empty() && clip.trackCount() == 4 && clip.linear[0].times == times,
               "one full-precision time axis replaces homogeneous linear channels");
     }
     for (const auto mode : {Track::Step, Track::Cubic, Track::Linear}) {
@@ -36,7 +36,28 @@ void linearKeyTests() {
         if (mode == Track::Linear)
             other.tracks[1].times[2] += .001f;
         other.pack();
-        check(!other.linear && other.tracks.size() == 4, "mixed curves or distinct time grids remain independent");
+        check(other.linear.size() == 1 && other.tracks.size() == 1 && other.trackCount() == 4 &&
+                  other.tracks[0].node == 0 && other.tracks[0].curve == mode,
+              "a sparse, stepped or cubic channel no longer disables packing for the whole clip");
+    }
+    for (auto& [name, clip] : plain.clips) {
+        clip.tracks.push_back({Track::Scale, Track::Linear, 4, {0, 1}, {{1, 1, 1, 0}, {1, 1, 1, 0}}});
+        clip.tracks.push_back({Track::Translation, Track::Linear, 4, {0, 1}, {{0, 0, 0, 0}, {.6f, 0, 0, 0}}});
+        clip.tracks.push_back({Track::Translation, Track::Step, 1, {.1f, .55f}, {{0, 1, 0, 0}, {0, 2, .3f, 0}}});
+        clip.tracks.push_back(
+            {Track::Scale,
+             Track::Cubic,
+             0,
+             {.15f, .85f},
+             {{0, 0, 0, 0}, {1, 1, 1, 0}, {.5f, 1, 0, 0}, {0, 0, .1f, 0}, {1, 1.2f, .8f, 0}, {0, 0, 0, 0}}});
+        auto& mixed = packed.clips.at(name) = clip;
+        mixed.pack();
+        mixed.pack();
+        check(mixed.linear.size() == 2 && mixed.tracks.size() == 2 && mixed.trackCount() == clip.tracks.size(),
+              "retargeted endpoint channels share their own clock alongside dense joints and mixed curves");
+        std::set<std::pair<size_t, Track::Channel>> channels;
+        mixed.eachChannel([&](size_t i, Track::Channel channel) { channels.emplace(i, channel); });
+        check(channels.size() == clip.tracks.size(), "masks visit every channel across time groups");
     }
     Mesh mesh;
     mesh.animation = "move";
@@ -59,6 +80,16 @@ void linearKeyTests() {
                 layer.reference = additive ? "move" : "";
                 layer.referenceTime = additive ? .27f : 0;
                 const auto a = plain.evaluate(mesh), b = packed.evaluate(mesh);
+                const auto joints = packed.basePose(mesh, false);
+                for (size_t i = 0; i < packed.nodes.size(); ++i) {
+                    const auto& j = joints.nodes[i];
+                    Mat4 translation(1), scale(1);
+                    translation[3] = Vec4(j.translation, 1);
+                    for (int axis = 0; axis < 3; ++axis)
+                        scale[axis][axis] = j.scale[axis];
+                    const auto expected = translation * glm::mat4_cast(j.rotation) * scale;
+                    check(packed.nodes[i].local(j) == expected, "direct TRS composition preserves glTF matrix order");
+                }
                 for (size_t i = 0; i < a.matrices.size(); ++i) {
                     bool same = true;
                     for (int k = 0; k < 4; ++k)
