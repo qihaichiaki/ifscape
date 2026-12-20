@@ -27,6 +27,8 @@ struct SceneData {
     float4 lens;          // near, far, sharpness, frame
     uint4 lightGrid;      // columns, rows, words, mask SRV
     uint4 contact;        // depth, surface normals, visibility, scratch
+    float4 reflection;   // strength, ray length, roughness threshold, reserved
+    uint4 reflected;     // incident radiance, receiver surface, reserved xy
     float4 lookLow;       // minimum input, signed amount
     float4 lookScale;     // inverse range, volume SRV
     float4 planes[6];

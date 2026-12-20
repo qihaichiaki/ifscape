@@ -1,4 +1,4 @@
-"""Native screen-space reflection quality, lighting replacement and temporal integration."""
+"""Native reflection quality, lighting replacement and temporal integration."""
 
 import argparse
 from pathlib import Path
@@ -109,11 +109,30 @@ def fixture(root):
     return Project.load(str(root))
 
 
-def run(work, reports, jobs):
+def reflected_panels():
+    # Reference in camera coordinates. A horizontal mirror places the three
+    # colored boxes below the floor, at their original x and z.
+    y, x = np.mgrid[0:533, 0:953]
+    focus = 266.5 / np.tan(np.deg2rad(21))
+    sine, cosine = np.array([1.25, 6]) / np.hypot(1.25, 6)
+    up = (266 - y) / focus
+    ray = np.stack([(x - 476) / focus, -sine + up * cosine, -cosine - up * sine], axis=-1)
+    inverse = 1 / np.where(ray == 0, 1e-20, ray)
+    occupied = np.zeros(y.shape, dtype=bool)
+    for cx in (-2.3, 0, 2.3):
+        low = np.array([cx - 0.43, -3.75, -7.095]) * inverse
+        high = np.array([cx + 0.43, -1.75, -6.905]) * inverse
+        occupied |= np.minimum(low, high).max(axis=-1) < np.maximum(low, high).min(axis=-1)
+    return occupied
+
+
+def run(work, reports, jobs, renderer="gl43"):
     project = fixture(work / "game")
     binary = build(project, "windows", work / "windows", clean=False, no_build=False, quiet=True, jobs=jobs)
 
-    def trial(name, renderer="auto", ticks=(0,), history=False):
+    ray = renderer == "d3d12"
+
+    def trial(name, ticks=(0,), history=False):
         folder = reports / (renderer + "-" + name)
         steps = []
         last = 0
@@ -132,12 +151,13 @@ def run(work, reports, jobs):
         print(name, renderer, stages[0]["reflections"], flush=True)
         return stages
 
-    def rgb(scene, tick=0, renderer="auto"):
+    def rgb(scene, tick=0):
         with Image.open(reports / (renderer + "-" + scene) / f"f{tick}.png") as image:
             return np.asarray(image.convert("RGB"), dtype=np.float32)
 
     gloss = trial("gloss")[0]["reflections"]
-    require(gloss["method"] == "screen", gloss)
+    method = "dxr" if ray else "screen"
+    require(gloss["method"] == method, gloss)
     if not gloss["supported"]:
         require(not gloss["enabled"], gloss)
         return
@@ -158,16 +178,16 @@ def run(work, reports, jobs):
     ):
         trial(name)
     hybrid = trial("hybrid", ticks=(0, 10, 23, 32, 34, 44), history=True)
-    require(hybrid[2]["temporal"]["enabled"] and hybrid[2]["samples"] > 1, hybrid[2])
-    require(hybrid[3]["reflections"]["method"] == "screen" and hybrid[3]["reflections"]["targetBytes"] == 0, hybrid[3])
-    require(hybrid[4]["reflections"]["enabled"] and hybrid[4]["temporal"]["samples"] == 1, hybrid[4])
+    require(hybrid[2]["temporal"]["enabled"] and (ray or hybrid[2]["samples"] > 1), hybrid[2])
+    require(hybrid[3]["reflections"]["method"] == method and hybrid[3]["reflections"]["targetBytes"] == 0, hybrid[3])
+    require(hybrid[4]["reflections"]["enabled"] and (ray or hybrid[4]["temporal"]["samples"] == 1), hybrid[4])
     # Compare the overlapping visible part with an independent reflected
     # camera. Exclude the sky and wall that are outside the main frustum.
     floor = np.s_[298:480, 174:779]
     reference = rgb("reference")[floor]
     reflected = rgb("gloss")[floor]
     pixels = lambda im: np.ptp(im, axis=2) > 58
-    truth = pixels(reference)
+    truth = reflected_panels()[floor] if ray else pixels(reference)
     actual = pixels(reflected)
     common = truth & actual
     union = truth | actual
@@ -203,5 +223,6 @@ if __name__ == "__main__":
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=3)
+    parser.add_argument("--renderer", choices=("gl43", "d3d12"), default="gl43")
     args = parser.parse_args()
-    run(args.work.resolve(), args.reports.resolve(), args.jobs)
+    run(args.work.resolve(), args.reports.resolve(), args.jobs, args.renderer)

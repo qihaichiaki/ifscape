@@ -3,6 +3,7 @@
 #include "lighting.hlsli"
 #include "material.hlsli"
 #include "normal.hlsli"
+#include "reflector.hlsli"
 #ifdef IFSCAPE_RAYS
 #include "rays.hlsli"
 #endif
@@ -50,26 +51,12 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
     bool front = incoming != ((item.flags.y & Flipped) != 0);
     if (!front && !(item.flags.y & TwoSided)) discard;
     coverage(i, item);
-    float3 base, orm, bump;
-    float alpha = i.color.a;
-    if (item.flags.y & Terrain) readGround(item, i.uv, base, orm, bump);
-    else {
-        float4 texel = surfaceMap(item.maps.x, i.uv);
-        base = linearColor(texel.rgb);
-        alpha *= texel.a;
-        bump = surfaceMap(item.maps.z, i.uv).rgb;
-        orm = float3(surfaceMap(item.flags.x, i.uv).r, surfaceMap(item.maps.y, i.uv).gb);
-    }
-    if (alpha < item.properties.x) discard;
-    base *= i.color.rgb;
-    float3 n = mappedNormal(i, bump, item.maps.z ? item.pbr.z : 0, front);
-    if (!front) n = -n;
-    float3 v = normalize(frame.eyeTime.xyz - i.world);
+    MaterialPoint surface = surfaceAt(i,item,front);
+    float3 n = surface.n, base = surface.base;
+    float3 v = eyeVector(i.world);
     if (item.properties.z > 0 && dot(n, v) < 0) n = -n;
-    float metal = saturate(item.pbr.x * orm.b);
-    float rough = clamp(item.pbr.y * orm.g, .075, 1.0);
-    float3 dx = ddx(n), dy = ddy(n);
-    rough = sqrt(min(1.0, rough * rough + min(.12, .18 * (dot(dx, dx) + dot(dy, dy)))));
+    float metal = saturate(item.pbr.x * surface.orm.b);
+    float rough = surface.rough;
     float3 f0 = lerp(.04, base, metal);
     float3 diffuse = base * (1 - metal);
     float3 sun = frame.sunDir.xyz;
@@ -113,13 +100,16 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
             }
         }
     }
-    float3 ambient = lerp(frame.ground.rgb * .32, frame.ambient.rgb * .8, .5 + .5 * n.y);
-    float3 f = lerp(f0, max(1.0 - rough, f0), fresnelWeight(dot(n, v)));
-    float3 gain = f * (1.0 - .67 * rough);
-    float3 specular = skyProbe(reflect(-v, n)) * gain;
-    float3 indirect = ambient * diffuse * (1.0 - f * .75) + specular;
-    indirect = probeLight(i.world, n, v, f0, diffuse, rough, indirect, specular, gain);
-    float occlusion = lerp(1, orm.r, item.pbr.w);
+    float3 specular, gain;
+    float3 indirect = environmentLight(i.world, n, v, diffuse, f0, rough, specular, gain);
+#ifdef IFSCAPE_RAYS
+    float amount = reflectionAmount(item,rough);
+    if (amount > 0) {
+        float4 sample = reflectionLine(int2(i.clip.xy),true);
+        indirect += amount * (sample.rgb * gain - sample.a * specular);
+    }
+#endif
+    float occlusion = lerp(1, surface.orm.r, item.pbr.w);
     if (frame.contact.z && !(item.flags.y & Transparent)) {
         Texture2D<float> ambientMask = ResourceDescriptorHeap[frame.contact.z];
         float obscured = ambientMask[uint2(i.clip.xy)] * frame.mistTint.w;
@@ -129,7 +119,7 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
     color += (item.emission.rgb + i.tint.rgb * item.emission.w) * linearColor(surfaceMap(item.maps.w, i.uv).rgb);
     color = fog(clamp(color, 0, 128), -v, distance(frame.eyeTime.xyz, i.world));
     SurfaceOutput result;
-    result.color = float4(color, (item.flags.y & Transparent) ? alpha : 1.0);
+    result.color = float4(color, (item.flags.y & Transparent) ? surface.alpha : 1.0);
 #ifdef IFSCAPE_MOTION
     result.motion = velocity(i, eyeDepth);
 #endif

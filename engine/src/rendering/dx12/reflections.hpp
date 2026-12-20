@@ -1,0 +1,26 @@
+#pragma once
+#include "scene.hpp"
+#include "surface.hpp"
+
+namespace ifscape::render::dx12 {
+class Reflections {
+    struct Pair {
+        Pair(Device& d, int w, int h) : radiance(d, w, h), receiver(d, w, h), line(d, w, h) {}
+        ColorSurface radiance, receiver, line;
+    };
+    Device& d_;
+    std::shared_ptr<Pair> targets_;
+    Pipeline regular_, moving_, filter_;
+    bool requested_{};
+    uint mirrors_{};
+
+  public:
+    explicit Reflections(Device& d) : d_(d) {}
+    void plan(Scene&, int w, int h);
+    void bind(CpuView depth, bool temporal);
+    void finish();
+    bool active() const { return bool(targets_); }
+    size_t bytes() const;
+    Json stats() const;
+};
+} // namespace ifscape::render::dx12
