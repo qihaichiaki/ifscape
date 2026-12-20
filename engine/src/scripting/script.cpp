@@ -767,6 +767,26 @@ struct Script::Impl {
         if (op == "mouseReleased") return boolean(input.mouseReleased(str(1, "LEFT")));
         if (op == "drag") return result(vector(input.drag(str(1, "LEFT"))));
         if (op == "touching") return boolean(c.touching(str(1), str(2)));
+        if (op == "joint3D") {
+            const auto id = str(1);
+            const auto& joints = c.world.joints3D();
+            if (!lua_isnoneornil(L, 2)) {
+                check(!drawing, "joint writes are unavailable in draw");
+                auto patch = json(2);
+                if (patch == false)
+                    c.world.setJoint3D(id, {});
+                else {
+                    check(patch.is_object(), "expected joint patch or false");
+                    auto value = joints.contains(id) ? joints.at(id).toJson() : Json::object();
+                    for (const char* field : {"limits", "motor", "axis"})
+                        if (patch.contains(field) && patch.at(field) == false)
+                            patch[field] = nullptr;
+                    value.merge_patch(patch);
+                    c.world.setJoint3D(id, Joint3D::fromJson(value));
+                }
+            }
+            return nullable(joints.contains(id) ? joints.at(id).toJson(true) : Json(nullptr));
+        }
         if (op == "contacts3D") {
             const auto name = str(1, "");
             auto pairs = Json::array();
@@ -1200,7 +1220,7 @@ struct Script::Impl {
                  {"held",          "pressed",       "released",     "gamepad",      "clicked",    "mouseHeld",
                   "inputTrack",    "playInput",
                   "stream3D",      "cells3D",
-                  "contacts3D",    "force3D",       "impulse3D",   "torque3D",    "angularImpulse3D",
+                  "contacts3D",    "force3D",       "impulse3D",   "torque3D",    "angularImpulse3D", "joint3D",
                   "mousePressed",  "mouseReleased", "drag",         "touching",     "entity",     "project",
                   "worldToScreen", "screenToWorld", "array",        "image",        "rect",       "text",
                   "random",        "set",           "create",       "line",         "arc",        "gradient",

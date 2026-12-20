@@ -50,6 +50,8 @@ Physics::Space::Space() {
 }
 Physics::Space::~Space() {
     backend->setEventListener(nullptr);
+    for (auto& [name, link] : constraints)
+        backend->destroyJoint(link.handle);
     for (auto& [name,item] : items) remove(item);
     common.destroyPhysicsWorld(backend);
 }
@@ -119,11 +121,30 @@ void Physics::Space::onTrigger(const rp::OverlapCallback::CallbackData& data) {
 }
 void Physics::Space::sync(World& world) {
     backend->setGravity(rv(world.gravity3d));
+    backend->setNbIterationsVelocitySolver(world.solver3d.velocityIterations);
+    backend->setNbIterationsPositionSolver(world.solver3d.positionIterations);
+    const auto stale = [&](const std::string& name, const Item& item) {
+        auto* e = world.find(name);
+        const auto* surface = item.surface;
+        return !e || e->instance != item.instance || !e->body3d || changed(item.definition, *e->body3d) ||
+               (surface && (surface->scale != e->scale || surface->geometry->source != world.collisionMesh(*e)));
+    };
+    // RP3D also deletes constraints when removing a body. Drop our own
+    // handles first, even if the same entity name is reused immediately.
+    std::erase_if(constraints, [&](const auto& pair) {
+        const auto it = world.joints3D().find(pair.first);
+        if (it != world.joints3D().end()) {
+            const auto& joint = it->second;
+            if (joint.enabled && joint.state.instance == pair.second.instance &&
+                id(pair.second.handle->getBody1()) == joint.a && id(pair.second.handle->getBody2()) == joint.b &&
+                !stale(joint.a, items.at(joint.a)) && !stale(joint.b, items.at(joint.b)))
+                return false;
+        }
+        backend->destroyJoint(pair.second.handle);
+        return true;
+    });
     for (auto it=items.begin(); it!=items.end();) {
-        auto* e = world.find(it->first);
-        const auto* surface = it->second.surface;
-        if (!e || e->instance != it->second.instance || !e->body3d || changed(it->second.definition, *e->body3d) ||
-            (surface && (surface->scale != e->scale || surface->geometry->source != world.collisionMesh(*e)))) {
+        if (stale(it->first, it->second)) {
             remove(it->second);
             it = items.erase(it);
         } else
@@ -184,10 +205,12 @@ void Physics::Space::sync(World& world) {
             item.handle->setAngularDamping(b.angularDamping);
         }
     }
+    attach(world);
 }
 void Physics::Space::simulate(World& world,std::vector<Contact>& contacts) {
     active.clear();
     backend->update(dt);
+    measure(world);
     contacts.insert(contacts.end(),active.begin(),active.end());
     for (auto& [name,item] : items) {
         if (item.definition.type=="static") continue;

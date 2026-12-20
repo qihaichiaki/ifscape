@@ -44,6 +44,15 @@ struct Physics::Space : rp::EventListener {
     void updateProbe(Item& item);
     ProbeIndex& probeIndex();
     std::map<std::string,Item> items;
+    struct Constraint {
+        rp::Joint* handle{};
+        uint64_t instance{};
+        std::optional<Vec2> limits;
+        std::optional<Joint3D::Motor> motor;
+    };
+    std::map<std::string, Constraint> constraints;
+    void attach(const World& world);
+    void measure(World& world);
     size_t sensorCount{};
     rp::PhysicsCommon common;
     rp::PhysicsWorld* backend;

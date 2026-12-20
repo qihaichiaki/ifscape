@@ -1,4 +1,4 @@
-# 3D 刚体、冲量与接触
+# 3D 刚体、接触与关节
 
 给场景根实体加 `body3d`。以下木箱在一米见方的碰撞盒中均匀分布了 12 kg 质量，允许绕质心旋转。
 
@@ -48,3 +48,61 @@ return {
 | `closingSpeed`、`slidingSpeed` | 约束求解前两体在接触处的法向接近速率和切向相对速率，包含旋转的贡献，单位 m/s |
 
 接近速率可以调节撞击声，滑动速率可以驱动摩擦声。两者都不能直接代表碰撞冲量。刚体碰撞按离散时间求解，高速投射物请配合[连续扫掠](character3d.md)。求解器基于 [ReactPhysics3D](https://www.reactphysics3d.com/documentation/)。
+
+## 装一扇能被推开的门
+
+下面的独立场景将门板左边缘固定在门柱上。旋转轴朝世界正 Y，允许从初始姿势向两侧各摆动 85 度。
+
+```json
+{
+  "name": "gate",
+  "entities": [
+    {"id":"post","position":[-0.1,1,0],"scale":[0.2,2.2,0.2],
+     "mesh":{"model":"@cube"},"body3d":{"size":[0.2,2.2,0.2]}},
+    {"id":"door","position":[0.6,1,0],"scale":[1.2,2,0.08],
+     "mesh":{"model":"@cube","color":"#c7894e"},
+     "body3d":{"type":"dynamic","size":[1.2,2,0.08],"density":50,
+               "lockRotation":false,"angularDamping":0.9}}
+  ],
+  "joints3d": [
+    {"id":"pivot","type":"hinge","a":"post","b":"door",
+     "anchor":[0,1,0],"axis":[0,1,0],"limits":[-85,85]}
+  ]
+}
+```
+
+在 Lua 的 `update` 里可给门板外缘一个冲量，也可以接上电机。正方向按照右手定则，速度与行程均描述 b 相对于 a 的运动。
+
+```lua
+if c.pressed("SPACE") then
+  local tip=c.worldPoint("door",{.5,0,0})
+  c.impulse3D("door",{0,0,-4},tip)
+end
+if c.pressed("E") then c.joint3D("pivot",{motor={speed=60,maxForce=20}}) end
+if c.pressed("Q") then c.joint3D("pivot",{motor={speed=-60,maxForce=20}}) end
+if c.pressed("R") then c.joint3D("pivot",{motor=false}) end
+local hinge=c.joint3D("pivot")
+c.state.open=hinge.active and math.abs(hinge.angle)>70
+```
+
+| `type` | 可用的自由度 | `limits`、`motor.speed`、`motor.maxForce` |
+| --- | --- | --- |
+| `hinge` | 绕轴转动，读 `angle` | 度、度/秒、N·m |
+| `slider` | 沿轴平移，读 `translation` | 米、米/秒、N |
+| `ball` | 两体在锚点相连，自由旋转 | 无 |
+| `fixed` | 保持初始相对姿态和位置 | 无 |
+
+- 关节定义需唯一 `id`、`type`、`a`、`b` 和 `anchor`。同一对实体只有一个关节。两端应为各自拥有 `body3d` 的独立根节点，不能设为传感器。至少一个为动态刚体，所有动态端都要允许转动。两端默认不互撞，设置 `collide:true` 恢复两端之间的常规碰撞过滤。
+- `anchor` 在建立连接时取世界坐标，`axis` 默认 `[0,1,0]`，非零即可。求解器按两体当前姿态建立连接，改动电机、限位或断开阈值会保留此时确定的零位。改连接对象、类型、轴、锚点、互撞开关、重建碰撞体或重新启用关节时，以当时的姿态重新连接。序列化场景只保存定义，不能恢复求解器的历史约束冲量。
+- 限位可省略。上下界必须包含零且下界小于上界，铰链限位不超过 ±180°。速度可为负，最大驱动力为正。速度为零时电机会制动，撤掉电机才可自由运动。
+- `c.joint3D(id)` 读取定义和最近一次物理步的状态，缺少时返回 nil。传表创建或部分修改，`motor` 的部分字段也可改。把 `limits` 或 `motor` 设为 false 清除，`c.joint3D(id,false)` 删除连接。`enabled=false` 暂停连接，不删除定义。C++ 用 `c.world.setJoint3D(id,joint)` 替换整个定义，传 `std::nullopt` 删除，`c.world.joints3D().at(id).state` 查看结果。
+- 在 `afterPhysics` 或运行时检查结果的 `joints3d[id]` 读取 `active`、`broken` 以及作用在 b 的世界反力 `force` 和反力矩 `torque`。`breakForce`、`breakTorque` 默认为 0，表示不检查。设为正值后超过任一阈值会断开，保留触发时的样本，`broken` 保持为真，直到显式重建或重新启用。若误触发，先检查重叠、质量差异、每步的位移和直接写入速度的代码。
+- [分区](partition.md)文件内的连接只引用该文件内的实体。加载时关节和对象 ID 一起加分区前缀，锚点加分区原点。删除任一端或卸载它所在的分区都会清除连接。自动拆分场景时，已有连接的两端都保留在常驻场景。
+
+## 机械精度
+
+可以在主场景中设置 `"solver3d":{"velocityIterations":18,"positionIterations":3}`。两个迭代次数都是 1 到 64 的整数，默认分别为 6 和 3。与重力一样，分区内的物体共享主场景的求解参数。改变精度会影响同一物理世界中的其他物体和回放结果。
+
+先按真实尺寸、质量和转矩设置机械，再对照样本调整精度。长杆由末端铰链驱动时，转动与平移约束相互影响。若电机起动和制动慢于预期，可增加速度迭代次数。若锚点有可见的分离，检查质量比并尝试增加位置迭代次数。复杂场景要实测 CPU 开销。
+
+源码版运行 `python -B -m tests core cli.joints3d joints3d` 可验证 Windows 的固定步进、Lua 操作和同一机关的多分区回放。

@@ -162,6 +162,12 @@ def all_checks(work, reports, jobs, base):
         ("--work", work / "skinning", "--reports", reports / "skinning", *parallel),
     )
     yield Check(
+        "joints3d",
+        "tests/regression/joints3d.py",
+        "windows",
+        ("--work", work / "joints3d", "--reports", reports / "joints3d", *parallel),
+    )
+    yield Check(
         "motion_matching",
         "tests/regression/motion_matching.py",
         "windows+art",
@@ -586,6 +592,9 @@ AREAS = {
     "engine/src/physics/": "cli.timing replay.platform2d replay.platformer",
     "engine/src/physics/character3d.cpp": "navigation3d mesh3d",
     "engine/src/physics/mesh3d.cpp": "mesh3d",
+    "engine/src/physics/joints3d": "core cli.joints3d joints3d",
+    "engine/src/scene/joints3d": "core cli.joints3d joints3d",
+    "toolchain/projects/joints3d": "cli.joints3d joints3d",
     "engine/src/physics/surface3d.cpp": "mesh3d",
     "engine/src/physics/space.cpp": "mesh3d",
     "engine/src/physics/collision3d.cpp": "mesh3d",
