@@ -7,6 +7,7 @@ from toolchain.projects.project import Problem
 
 from .asset_source import mounted
 from .document import entity_path, require
+from . import caustics
 
 GRADE = ("filmic", "warmth", "tint", "contrast", "exposure", "saturation", "vignette", "look", "lookStrength")
 FORMATS = (".ibl", ".look", ".irradiance")
@@ -14,7 +15,8 @@ FORMATS = (".ibl", ".look", ".irradiance")
 
 def describe():
     return {
-        "only": ["lights", "looks", "irradiance"],
+        "only": ["lights", "looks", "irradiance", "caustics"],
+        "caustics": caustics.describe(),
         "positionLight": {
             "op": "aimLight",
             "args": {
@@ -134,6 +136,8 @@ def listing(session, args):
     require(doc.three, "请选择三维场景。")
     offset, limit, query = args.get("offset", 0), args.get("limit", 24), args.get("query", "")
     only = args.get("only", "lights")
+    if only == "caustics":
+        return caustics.plan(session, args)
     detail = only == "irradiance" and "file" in args
     maximum = LIMIT if detail else 100
     require(type(offset) is int and offset >= 0 and type(limit) is int and 1 <= limit <= maximum, "请检查分页范围。")
@@ -210,6 +214,7 @@ def listing(session, args):
             **{k: env[k] for k in ("reflections", "reflectionDistance", "reflectionThickness", "reflectionRoughness")},
             "pointShadowLimit": env["pointShadowLimit"],
             "diffuseGI": env["diffuseGI"],
+            "caustics": env["caustics"],
         },
     }
     frame = session.runtime
@@ -246,6 +251,7 @@ def listing(session, args):
             "probeBytes",
             "color",
             "irradiance",
+            "caustics",
         )
         result["runtime"] = {"frame": frame.get("frame"), **{k: stage[k] for k in fields if k in stage}}
     return result

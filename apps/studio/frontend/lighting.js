@@ -6,6 +6,7 @@ import {Optics} from './focus.js';
 import {Grading,validateGrade} from './grading.js';
 import {Irradiance,fieldRows,validateField} from './irradiance.js';
 import {Reflections,validateReflections} from './reflections.js';
+import {Caustics,validateZone} from './caustics.js';
 import {fillLight} from './light-aim.js';
 import {LightRig} from './light-rig.js';
 
@@ -87,8 +88,14 @@ export class Lighting extends Trial{
   beforeName='原画面';
   aimHint='Alt 拖动日月';
   writeCamera=true;
-  constructor(app,{tab,map,look,irradiance,newLamp=false}={}){
+  constructor(app,{tab,map,look,irradiance,newLamp=false,pin}={}){
     super(app);
+    if(pin){
+      this.causticPin=pin;
+      this.initialSource=pin.view==='game'?'game':'editor';
+      this.camera=this.initialCamera=pin.camera3d;
+      this.hidden=pin.hidden;
+    }
     const {environment,ocean,entities}=this.s.document.values;
     const entity=entities[this.id];
     this.original={environment,ocean,light:entity?.light,probe:entity?.probe};
@@ -118,6 +125,7 @@ export class Lighting extends Trial{
     this.sun=this.startSun;
     if(this.field){this.field.saved=null;this.field.live.last=null;}
     this.rig?.reset();
+    this.caustics?.reset();
     this.optics.reset();
   }
   bindFields(){
@@ -125,6 +133,7 @@ export class Lighting extends Trial{
     if(this.writeCamera){
       this.grade=new Grading(this);
       this.field=new Irradiance(this);
+      this.caustics=new Caustics(this,this.causticPin);
     }else this.environmentTab='panorama';
     if(this.writeCamera||this.newLamp){
       const split=$('#lightSplit');
@@ -146,7 +155,10 @@ export class Lighting extends Trial{
     this.panel.onclick=e=>{
       const button=e.target.closest('button');
       if(!button)return;
-      if(button.dataset.environment){
+      if(button.dataset.sun){
+        this.caustics.chosen=button.dataset.sun==='caustics';
+        this.fields('sun');
+      }else if(button.dataset.environment){
         this.environmentTab=button.dataset.environment;
         this.fields('ibl');
       }else if(button.id==='volumeToggle'){
@@ -199,11 +211,15 @@ export class Lighting extends Trial{
     this.rig?.cameraChanged();
   }
   fields(tab){
+    this.caustics?.context();
     this.tab=tab;
+    this.frame.classList.toggle('caust-active',!!this.caustics?.active);
     const [,,section,entries]=this.tabs.find(([id])=>id===tab);
-    const lampPanel=this.writeCamera&&['sun','light'].includes(tab);
+    const zone=this.caustics?.active;
+    const lampPanel=this.writeCamera&&!zone&&['sun','light'].includes(tab);
     const budget=lampPanel&&Number.isInteger(this.live.resources?.gpu?.stage?.pointShadowLimit);
-    const rows=budget?[...entries,'点光阴影 · 场景共用',['pointShadowLimit','上限 / 盏',0,8,1]]:
+    const rows=zone?['主方向光',...entries.filter(v=>['azimuth','elevation','intensity','shadows'].includes(v[0]))]:
+      budget?[...entries,'点光阴影 · 场景共用',['pointShadowLimit','上限 / 盏',0,8,1]]:
       this.field?.active?fieldRows:this.reflections.active?this.reflections.rows:entries;
     this.section=section;
     const set=this.values[section];
@@ -224,8 +240,9 @@ export class Lighting extends Trial{
     }
     this.optics.mount(null);
     let html='';
-    if(tab==='sun'){
-      html='<div class="lighting-presets">'+presets.map(({name,sun,horizon,sky},i)=>
+    if(tab==='sun'&&this.caustics)html+=this.caustics.tabs();
+    if(tab==='sun'&&!zone){
+      html+='<div class="lighting-presets">'+presets.map(({name,sun,horizon,sky},i)=>
         `<button data-preset="${i}" title="试用${name}的日光和大气设置">
            <i style="background:linear-gradient(to bottom,${sky},${horizon} 80%,${sun})"></i>${name}
          </button>`).join('')+'</div>';
@@ -282,6 +299,7 @@ export class Lighting extends Trial{
     this.grade?.mount();
     this.field?.mount();
     this.reflections.mount();
+    this.caustics?.mount();
     this.mirror.mount(panorama&&this.editPlane!==false);
     this.rig?.mount();
     this.panel.scrollTop=0;
@@ -329,6 +347,7 @@ export class Lighting extends Trial{
     this.grade?.refresh();
     this.field?.refresh(active);
     this.reflections.refresh();
+    this.caustics?.refresh(active);
     this.rig?.refresh();
     if(spot){
       const point=$('#pointPreset',this.panel),omni=this.value('cone')===0,cookie=!!this.value('cookie');
@@ -361,6 +380,11 @@ export class Lighting extends Trial{
     else this.values[this.section][key]=value;
     this.refresh(active);
   }
+  aimSun(direction){
+    this.sun=angles(direction);
+    this.values.environment.direction=direction;
+    this.refresh();
+  }
   input(input){
     const key=input.dataset.slide||input.dataset.light;
     if(!key)return;
@@ -391,10 +415,14 @@ export class Lighting extends Trial{
     this.values.environment.direction=towards(this.sun.azimuth,this.sun.elevation);
     this.refresh();
   }
-  referenceRequest(plan){return this.rig?.reference(plan)??this.reflections.reference(plan)??this.field?.reference(plan)??this.grade?.reference(plan);}
+  referenceRequest(plan){return this.rig?.reference(plan)??this.caustics?.reference(plan)??this.reflections.reference(plan)??this.field?.reference(plan)??this.grade?.reference(plan);}
+  schedule(){
+    this.caustics?.resetProbe();
+    super.schedule();
+  }
   async render(request,canvas){
     if(this.writeCamera&&canvas===this.before){
-      if(this.rig?.isolating||this.grade.isolating||this.field.isolating||this.reflections.isolating){
+      if(this.rig?.isolating||this.caustics?.isolating||this.grade.isolating||this.field.isolating||this.reflections.isolating){
         this.lastReference=null;
         return super.render(request,canvas);
       }
@@ -455,6 +483,7 @@ export class Lighting extends Trial{
       if(show)this.guides.previewVolume(this.camera,pose(this.live.entities,this.id),{[this.tab]:this.values[this.tab]});
     }
     this.field?.render(stats);
+    if(!this.again||this.playClock)this.caustics?.render(stats);
     if(!this.again||this.playClock)this.reflections.render(stats);
     return result;
   }
@@ -463,6 +492,7 @@ export class Lighting extends Trial{
     validateGrade(env);
     validateField(env);
     validateReflections(env);
+    validateZone(env.caustics);
     request.lightingStats=['sun','light','probe','ibl'].includes(this.tab);
     const {light,probe}=this.values;
     if(!Number.isInteger(env.pointShadowLimit)||env.pointShadowLimit<0||env.pointShadowLimit>8)

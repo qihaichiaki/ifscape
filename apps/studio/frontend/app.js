@@ -565,7 +565,7 @@ class Workbench{
     else if(['duplicate','array','scatter','redrawBrush','remove','group','ungroup','detach','reparent'].includes(action))
       await compose(this,action,action==='reparent'?a:null);
     else if(action==='solo'||action==='soloExit')this.player.observer.solo();
-    else if(action==='lighting')await showLighting(this,{tab:j>=0?key:''});
+    else if(action==='lighting')await showLighting(this,{tab:j>=0?key:'',pin:a?.pin});
     else if(action==='fillLight')await showLighting(this,{newLamp:true});
     else if(action==='materials')await showMaterials(this,key);
     else if(action==='collision')await showCollision(this);

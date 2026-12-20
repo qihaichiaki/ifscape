@@ -29,11 +29,14 @@ function info(row,review){
   const origin=b.library||({slot:'场景覆盖',wildcard:'通配覆盖 *',model:'模型材质',runtime:'运行时',partition:b.cell?.scene,other_scene:b.scene})[b.origin];
   const source=b.editable||b.cell;
   const maps=Object.entries(a.maps||{}).map(([k,v])=>line(esc(k),String(v))).join('');
-  return `<h3>不透明层 · ${a.cutoff>0?'镂空网格':a.terrain?'地形':'网格'}${a.unlit?' · 无光照':''}</h3>
+  const refractive=a.finish?.refraction>0;
+  return `<h3>${refractive?'透射表面':'不透明层'} · ${a.cutoff>0?'镂空网格':a.terrain?'地形':'网格'}${a.unlit?' · 无光照':''}</h3>
     ${line('对象',name)}${line('材质槽',surface(row))}${line('模型',a.model)}${line('草稿来源',origin)}
     ${source?`<div class="px-actions">
       <button data-pixel-select>${b.cell?'查看分区':'选中对象'}</button>
       ${b.editable&&!review?'<button class="primary" data-pixel-material>试调材质</button>':''}</div>`:''}
+    ${refractive?form('材质透过率',percent(a.finish.refraction)):''}
+    ${b.editable&&!review&&refractive?'<button data-pixel-sun>定位日光焦散</button>':''}
     ${form('粗糙度',number(row.roughness))}${form('金属度',number(row.metallic))}
     ${form('底色',vector(row.albedo))}${form('世界点',vector(row.position))}
     ${light(row)}
@@ -43,7 +46,7 @@ function info(row,review){
     ${form('着色法线',vector(row.normal))}${form('UV',vector(row.uv))}
     ${form('日光可见',percent(row.sunVisibility))}${form('环境可见',percent(row.ambientVisibility))}
     ${form('云层透光',percent(row.cloudVisibility))}${maps}</details>
-    <p>只采集不透明与镂空表面。透明层、水面、特效、界面和后期都可能改变成片颜色。</p>`;
+    <p>${refractive?'透射材质写入深度，当前命中的是玻璃表面。':'只采集不透明与镂空表面。'}透明混合层、水面、特效、界面和后期都可能改变成片颜色。</p>`;
 }
 
 export async function readPixel(app,args){
@@ -195,6 +198,8 @@ export class PixelLens{
       const select=$('[data-pixel-select]',root),edit=$('[data-pixel-material]',root);
       if(select)select.onclick=()=>this.visit(false);
       if(edit)edit.onclick=()=>this.visit(true);
+      const sun=$('[data-pixel-sun]',root);
+      if(sun)sun.onclick=()=>this.visit('caustics');
       $('#pxCopy').disabled=false;
     }catch(error){
       if(this.root===root&&!this.pending)this.section.innerHTML=`<p class="px-warn">${esc(errorLabel(error))}</p>`;
@@ -218,7 +223,8 @@ export class PixelLens{
       if(edit){
         if(app.state.content!==result.content||app.state.stamp!==result.stamp||app.player.ticks!==result.ticks)
           throw Error('场景或画面已改变，请重新取样。');
-        await showMaterials(app,a.finish?.refraction>0?'glass':'surface',result);
+        if(edit==='caustics')await app.action('lighting:sun',{pin:result});
+        else await showMaterials(app,a.finish?.refraction>0?'glass':'surface',result);
       }
     }catch(error){app.toast(errorLabel(error),true);}
   }

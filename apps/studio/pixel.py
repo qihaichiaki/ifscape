@@ -3,7 +3,7 @@
 from toolchain.inspection.surfaces import RECORD, point_samples
 from toolchain.projects.prefabs import pointer
 from . import material_compare, thumbnails
-from .document import require
+from .document import check_value, require
 from .paused_view import FRAME_ARGS, prepare, hash_rgb
 
 LIMIT = 16
@@ -14,8 +14,9 @@ def describe():
         "op": "pixel",
         "args": {"point": [640, 360], "view": "game"},
         "views": {"game": "实际游戏镜头，含游戏 HUD。", "scene": "布景镜头与当前隔离设置，隐藏游戏 HUD。"},
-        "preview": "另传 camera3d、hidden、timeOffset 或材质 changes 进入不含游戏 HUD 的临时观察。"
-        "changes 与 material.compare 相同。compare:true 另返回同机位、同帧的原材质 before.samples。",
+        "preview": "另传 camera3d、hidden、timeOffset、caustics 或材质 changes 进入不含游戏 HUD 的临时观察。"
+        "changes 与 material.compare 相同。compare:true 另返回同机位、同帧的原材质 before.samples。"
+        "传入 caustics 时，比较基准为相同材质下的直透光。可用 sun 对象同时试调 direction、intensity、shadows。",
         "sampling": "以逻辑画面左上角为原点，传整数 point 或 pixels 数组，最多 16 点。需暂停 D3D12 开发播放器。",
         "layers": "finalRGB 对应含后期的成片。表面仅含不透明与镂空网格，透明层、粒子、水面、天空和界面可能遮盖它。",
         "source": "命中草稿网格时，source.inspect 含 materials 请求，source.path 用于 edit。",
@@ -107,6 +108,8 @@ class Pixels:
         }
         if self.before is not None:
             result["before"] = self.before.render()
+        if "caustics" in result:
+            result["causticsStats"] = self.reply.get("lighting", {}).get("caustics")
         if self.image == "frame":
             result.update(
                 image="frame",
@@ -119,9 +122,24 @@ class Pixels:
 
 
 def sample(session, args):
-    require(args.keys() <= FRAME_ARGS | {"point", "pixels", "changes", "compare"}, "像素取样中有未知参数。")
+    require(
+        args.keys() <= FRAME_ARGS | {"point", "pixels", "changes", "compare", "caustics", "sun"},
+        "像素取样中有未知参数。",
+    )
+    sun = args.get("sun", {})
+    require(
+        ("sun" not in args or "caustics" in args)
+        and isinstance(sun, dict)
+        and sun.keys() <= {"direction", "intensity", "shadows", "sun", "sunSize", "shadowSoftness"},
+        "日光焦散试算仅可同时指定主方向光参数。",
+    )
+    for key, value in sun.items():
+        check_value("/environment/" + key, value, session.doc.current["environment"][key])
     compare = args.get("compare", False)
-    require(type(compare) is bool and (not compare or "changes" in args), "复测需要指定材质 changes。")
+    require(
+        type(compare) is bool and (not compare or "changes" in args or "caustics" in args),
+        "复测需要指定材质 changes 或日光焦散 caustics。",
+    )
     require(("point" in args) != ("pixels" in args), "请用 point 指定一点，或用 pixels 传入多点。")
     points = [args["point"]] if "point" in args else args["pixels"]
     require(isinstance(points, list) and 1 <= len(points) <= LIMIT, "请传入 1～16 个像素位置。")
@@ -137,7 +155,7 @@ def sample(session, args):
         "bad_pixel",
         size=frame.size,
     )
-    trial = bool(args.keys() & {"changes", "camera3d", "hidden", "timeOffset"})
+    trial = bool(args.keys() & {"changes", "camera3d", "hidden", "timeOffset", "caustics"})
     mode = "preview" if trial else "gameOnly" if frame.report["view"] == "game" else "scene"
     require(
         mode == "gameOnly" or frame.report["scene"] == session.doc.scene,
@@ -148,9 +166,23 @@ def sample(session, args):
     before = None
     if "changes" in args:
         query["previews"] = material_compare.proposal(session, args["changes"], frame.entities)
-        if compare:
+        if compare and "caustics" not in args:
             original = frame.draw(frame.query, pixels=points)
             before = Pixels(session, frame, original, points, mode, "none")
         frame.report["changes"] = args["changes"]
+    if "caustics" in args:
+        from .caustics import validate
+
+        zone = args["caustics"]
+        validate(zone)
+        query["lightingStats"] = True
+        if sun:
+            frame.report["sun"] = sun
+        if compare:
+            original = frame.draw({**query, "environment": {**sun, "caustics": False}}, pixels=points)
+            frame.report["caustics"] = False
+            before = Pixels(session, frame, original, points, mode, "none")
+        query["environment"] = {**sun, "caustics": zone}
+        frame.report["caustics"] = zone
     reply = frame.draw(query, pixels=points, game=mode == "gameOnly")
     return Pixels(session, frame, reply, points, mode, image, before)

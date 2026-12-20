@@ -9,6 +9,7 @@ from browser import browser, page_for, require, server, shot, write_json
 from editing import command, inspect, press, save
 from fixtures import build_player
 import studio_reflections
+import studio_caustics
 from apps.cli.app import parser
 from apps.studio.tests.test_irradiance import FIELD
 from tests.visual.irradiance import rooms
@@ -82,6 +83,7 @@ def fixture(work, reports, jobs, renderer):
     measure(args, game, binary, plan(args, game))
     add_points(game, work)
     studio_reflections.prepare(game, work)
+    studio_caustics.prepare(game, work)
     return game
 
 
@@ -382,6 +384,8 @@ def main():
             dynamic(page, run, game, reports, rays=rays)
             points(page, run, game, reports, rays=rays)
             studio_reflections.exercise(page, run, game, reports, method="dxr" if rays else "screen")
+            if rays:
+                studio_caustics.exercise(page, run, game, reports)
         except Exception:
             shot(page, reports / "failure.png")
             print(errors)

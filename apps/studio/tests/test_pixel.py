@@ -173,6 +173,23 @@ class Trial(TestCase):
                 pixel.sample(self.s, args)
         self.assertFalse(self.calls)
 
+    def test_focus_reference_preserves_trial_material_and_sun(self):
+        region = dict(at=[0, 0, 0], radius=1, resolution=128)
+        sun = dict(direction=[0, 1, 0], intensity=3, shadows=True)
+        result = pixel.sample(
+            self.s, dict(point=[2, 1], caustics=region, sun=sun, changes=self.changes, compare=True)
+        ).render()
+        (a, _), (b, _) = self.calls
+        self.assertEqual(a["previews"], b["previews"])
+        self.assertEqual(a["environment"], dict(**sun, caustics=False))
+        self.assertEqual(b["environment"], dict(**sun, caustics=region))
+        self.assertFalse(result["before"]["caustics"])
+        self.assertEqual(result["before"]["changes"], result["changes"])
+        for extra in (dict(sun=sun), dict(caustics=True), dict(caustics=region, sun={"unmounted": 42})):
+            with self.assertRaises(Problem):
+                pixel.sample(self.s, dict(point=[2, 1], **extra))
+        self.assertEqual(len(self.calls), 2)
+
     def test_reject_resume_between_draws(self):
         def changed(*args, **kwargs):
             result = self.draw(*args, **kwargs)

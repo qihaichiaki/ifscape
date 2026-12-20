@@ -95,6 +95,7 @@ ENVIRONMENT = {
     "iblBackground": 0,
     "irradiance": "",
     "diffuseGI": False,
+    "caustics": False,
     "irradianceIntensity": 1,
     "irradianceBlend": 1,
     "irradianceBias": 0.06,
@@ -188,7 +189,7 @@ def entity_path(key):
 def stage3d(scene, entities):
     # A scene under construction may only have a camera or a prefab.
     # Purely scripted and unqualified empty scenes retain the 2D default.
-    if any(scene.get("environment", {}).get(k) for k in ("ibl", "irradiance", "diffuseGI")):
+    if any(scene.get("environment", {}).get(k) for k in ("ibl", "irradiance", "diffuseGI", "caustics")):
         return True
     return any(k in scene for k in ("camera3d", "ocean", "gravity3d", "partition")) or any(
         "mesh" in e or "probe" in e or "light" in e or "body3d" in e
@@ -235,7 +236,11 @@ def check_flags(value, equivalent, path):
 
 def check_value(path, value, original):
     fields = split(path)
-    if fields == ["environment", "diffuseGI"]:
+    if fields == ["environment", "caustics"]:
+        from .caustics import validate
+
+        validate(value)
+    elif fields == ["environment", "diffuseGI"]:
         require(
             value is None
             or value is False
