@@ -172,6 +172,67 @@ void character3DTests() {
         c.step();
         check(!a.grounded() && a.feet.x==0,"replacement body cannot teleport the passenger");
     }
+    for (float inherit : {0.f, .5f, 1.f})
+        for (float lift : {-.05f, .05f})
+            for (bool held : {false, true}) {
+                Course c;
+                auto& base = c.box("platform", {0, -.5f, 0}, {8, 1, 8});
+                base.body3d->type = "kinematic";
+                auto& a = c.actor;
+                a.feet.x = 1.8f;
+                auto& t = c.tuning;
+                t.inherit = inherit;
+                t.airBrake = 0;
+                c.step();
+                const auto start = a.feet;
+                base.position += Vec3(.08f, lift, 0);
+                base.rotation.y = 3;
+                c.step({{1, 0}, true, held});
+                const float cut = held ? 1 : t.cut;
+                const Vec3 relative(t.accel * dt, t.jump * cut - t.gravity * dt, 0);
+                const auto phi = glm::radians(base.rotation.y);
+                const Vec3 carried(.08f + 1.8f * (std::cos(phi) - 1), lift, -1.8f * std::sin(phi));
+                const auto transfer = Vec3(carried.x, std::max(0.f, lift) * cut, carried.z) * (inherit / dt);
+                check(a.jumped && glm::distance(a.carried, carried) < .00001f &&
+                          glm::distance(a.feet, start + carried + relative * dt) < .00001f,
+                      "jump advances relative to a translating, rotating lift exactly once");
+                check(glm::distance(a.velocity, relative + transfer) < .00002f,
+                      "takeoff keeps scaled horizontal and upward momentum");
+                const auto takeoff = a.feet;
+                c.step();
+                check(a.carried == Vec3(0) &&
+                          glm::distance(a.feet, takeoff + (relative + transfer - Vec3(0, t.gravity * dt, 0)) * dt) <
+                              .00001f,
+                      "first airborne step integrates inherited velocity without reusing the support");
+            }
+    for (bool lift : {false, true}) {
+        Course c;
+        auto& base = c.box("platform", {0, -.5f, 0}, {8, 1, 8});
+        if (lift)
+            c.box("roof", {0, 2.25f, 0}, {8, .5f, 8});
+        else
+            c.box("wall", {.615f, 1, 0}, {.3f, 4, 4});
+        c.step();
+        base.position += lift ? Vec3(0, .05f, 0) : Vec3(.08f, 0, 0);
+        c.step({{}, true});
+        const auto& a = c.actor;
+        check(a.jumped && a.wallId.empty() && a.ceilingId.empty(), "no early collision from duplicate platform travel");
+        c.step();
+        check(lift ? (a.ceilingId == "roof" && a.velocity.y == 0) : (a.wallId == "wall" && a.velocity.x == 0),
+              "first airborne sweep clips outgoing velocity against real obstacles");
+    }
+    {
+        Course c;
+        auto& base = c.box("platform", {0, -.5f, 0}, {8, 1, 8});
+        c.box("wall", {.59f, 1, 0}, {.3f, 4, 4});
+        c.box("roof", {0, 2.2f, 0}, {8, .5f, 8});
+        c.step();
+        base.position += Vec3(.08f, .05f, 0);
+        c.step({{1, 0}, true});
+        const auto& a = c.actor;
+        check(a.jumped && a.wallId == "wall" && a.ceilingId == "roof" && a.velocity == Vec3(0),
+              "contacts during launch clip the inherited velocity as well as the input");
+    }
     {
         Course c; c.ground();
         c.actor.feet.y=-.18f; c.step();
