@@ -1,6 +1,6 @@
 """A temporary player owns every modified mesh. No gameplay state is patched."""
 
-from math import isfinite
+from math import cos, isfinite, sin, tau
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -14,6 +14,19 @@ from .native import check_file, checked
 
 MAX_MODELS = 256
 MAX_BYTES_STAGED = 128 * 1024**2
+
+
+def outline(s, x, z, radius):
+    require(type(radius) in (float, int) and 0.001 <= radius <= 100000, "画笔半径无效。")
+    result = []
+    for i in range(48):
+        u = x + radius * cos(tau * i / 48)
+        v = z + radius * sin(tau * i / 48)
+        if s.origin[0] <= u <= s.origin[0] + s.size[0] and s.origin[2] <= v <= s.origin[2] + s.size[2]:
+            result.append(s.sample(u, v)["position"])
+        else:
+            result.append(None)
+    return result
 
 
 class Viewport:
@@ -111,6 +124,17 @@ class Viewport:
         width, height = game["width"], game["height"]
         camera = s.camera_value(args.get("camera3d", s.view["camera"]))
         query = dict(camera3d=camera)
+        if "environment" in args:
+            fog = args["environment"]
+            require(
+                isinstance(fog, dict)
+                and set(fog) == {"fogStart", "fogEnd", "mistDensity"}
+                and all(type(n) in (int, float) and 0 <= n < 1e8 for n in fog.values())
+                and fog["fogEnd"] > fog["fogStart"]
+                and fog["mistDensity"] == 0,
+                "请检查布景雾效。",
+            )
+            query["environment"] = fog
         if "point" in args:
             point = args["point"]
             require(
@@ -174,6 +198,8 @@ class Viewport:
                 result["hit"] = dict(position=world, point=[x, z], tile=grid.ids[entity])
                 if not original:
                     result["hit"]["sample"] = source.sample(x, z)
+                    if "radius" in args:
+                        result["hit"]["outline"] = outline(source, x, z, args["radius"])
         else:
             for key in ("image", "previewFrame"):
                 if key in frame:

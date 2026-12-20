@@ -38,6 +38,48 @@ dialog:has(.terrain){width:min(1120px,96vw);max-height:95vh}
 .terrain-target label:has(input:disabled){color:var(--faint)}
 #terrainStatus{flex:1;color:#a7cfc7;line-height:1.5;overflow-wrap:anywhere;user-select:text;max-height:4.5em;overflow:auto}
 #terrainStatus.error{color:var(--danger)}
+dialog:has(.sculpt){width:min(1390px,96vw);max-height:96vh}
+.sculpt{display:grid;grid-template-columns:minmax(0,1fr) 248px;grid-template-rows:auto 1fr;gap:10px 17px;
+  height:clamp(425px,calc(94vh - 152px),710px)}
+.sculpt-head,.sculpt-area,.sculpt-value,.sculpt-side label:not(.sculpt-value),.sculpt-layer-title{display:flex;gap:6px}
+.sculpt-head,.sculpt-layer-title,.sculpt-value{align-items:center}
+.sculpt button{border-color:#444c58}
+.sculpt button.on,#sculptFog[aria-pressed=true]:enabled{background:#1e423d;color:var(--mint);border-color:#49746a}
+#sculptBefore.on{background:#4e412b;color:#ffe3b2;border-color:#967140}
+.sculpt-area{min-height:0;flex-direction:column}
+.sculpt-scene{background:#11171d;position:relative;min-height:130px;flex:1;display:grid;place-items:center;
+  border-radius:6px;overflow:hidden}
+.sculpt-stack{position:absolute}
+#sculptView{display:block;touch-action:none;cursor:crosshair}
+#sculptView[data-ready=false]{cursor:progress}
+#sculptGuide{pointer-events:none;position:absolute;inset:0;width:100%;height:100%}
+#sculptBadge{position:absolute;pointer-events:none;left:10px;top:10px;background:#102320d9;color:#a8ecd9;
+  padding:5px 9px;border-radius:4px;font-size:11px;font-weight:500}
+#sculptBadge.before{background:#48341ee0;color:#ffe4b7}
+#sculptInspect{min-height:20px;color:#cce5e3;padding-top:3px}
+.sculpt small{color:var(--muted);font-size:11px;line-height:1.6}
+.sculpt-side{grid-column:2;grid-row:1/3;min-height:0;padding-right:5px}
+.sculpt-side label:not(.sculpt-value){flex-direction:column}
+#sculptBrush,#sculptSource{display:flex;flex-direction:column;gap:11px}
+.sculpt [hidden]{display:none!important}
+.sculpt-tools,.sculpt-layers{display:grid;grid-template-columns:repeat(3,1fr);gap:4px}
+.sculpt-tools button,.sculpt-layers button{height:32px}
+.sculpt-value{display:grid;grid-template-columns:53px minmax(0,1fr) 62px}
+.sculpt-value input{width:100%;min-width:0}
+.sculpt-side input[type=range]{padding:0;accent-color:var(--mint)}
+.sculpt-side input[type=number]{padding:3px 0 3px 5px}
+#sculptHeight{grid-column:2/4}
+.sculpt-layer-title,#sculptGrid{border-top:1px solid #434955;padding-top:12px;justify-content:space-between}
+.sculpt-layers{grid-template-columns:1fr}
+.sculpt-layers button{position:relative;min-width:0;padding:6px 10px;justify-content:flex-start}
+.sculpt-layers i{height:16px;width:18px;flex:none;border-radius:3px;border:1px solid #fff2}
+.sculpt-layers b{font-size:11px;color:#bbd8d4;font-weight:500;margin-left:auto}
+.sculpt-layers em{position:absolute;height:2px;bottom:0;left:0;background:#8fe2c5}
+#sculptStatus{flex:1;color:#a7cfc7;overflow-wrap:anywhere;max-height:4.5em;overflow:auto}
+#sculptStatus.error{color:var(--danger)}
+@media(max-width:900px){
+  .sculpt{grid-template-columns:minmax(0,1fr) 212px;gap:7px}.sculpt-head{flex-wrap:wrap}
+}
 @media(max-width:900px){
   .terrain-body{gap:9px;grid-template-columns:minmax(0,1fr) 293px}
   .terrain-tools .muted{display:none}

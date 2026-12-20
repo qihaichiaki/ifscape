@@ -21,6 +21,9 @@ class Draft:
         self.key = uuid4().hex
         self.scope = scope(session)
         self.grid = Grid(session, recipe)
+        self.colors = [
+            "#" + bytes(int(x + 0.5) for x in layer[0].mean(axis=(0, 1))).hex() for layer in self.grid.surface.channels
+        ]
         self.suggestion = terrain.available(session.project, self.grid.base[7:])
         self.ticket = self.viewport = None
 
@@ -98,6 +101,7 @@ def sculpt(session, args):
             indexed=grid.indexed,
             out=out,
             layers=s.layers,
+            colors=draft.colors,
             origin=s.origin,
             size=s.size,
             step=s.step,

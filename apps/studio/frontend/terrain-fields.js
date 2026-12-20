@@ -26,6 +26,8 @@ const color=value=>/^#[a-f0-9]{6}$/i.test(value)?value:null;
 function shape(v){
   return text('height','灰度高度图',v.height,'art/valley/height.png','terrainHeights')+
     hint('单通道 8 或 16 位 PNG。宽、高各减一后都要能整除每块格数。')+
+    (v.paint?text('paint','手绘权重 · RGBA',v.paint,'留空恢复自动分层','terrainImages')+
+      hint('权重按通道对应材质层。调换层序时请同步调整手绘图。'):'')+
     triple('size',['宽 X · 米','高差 Y','深 Z'],v.size)+check('origin','指定左上角与最低点',v.origin)+
     (v.origin?triple('origin',['起点 X','最低 Y','起点 Z'],v.origin):hint('默认在 XZ 平面居中，黑色高度为 0 米。'))+
     `<div class="terrain-row">${powers('tile','每块格数',v.tile??64,[8,16,32,64,128])}

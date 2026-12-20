@@ -91,6 +91,99 @@ def exercise(page, run, game, reports):
     require(page.locator("#terrainPlan").is_disabled(), "Malformed JSON accepted")
     press(page, "dismiss")
     forest(page, run, game, reports, target)
+    sculpt(page, run, game, reports)
+    require(all((root / k).read_bytes() == v for k, v in keep.items()), "Terrain brush touched source data")
+
+
+def sculpt(page, run, game, reports):
+    command(page, run, "select", {"id": ""})
+    current = inspect(run)
+    root = game.path
+    source = root / current["editorScene"]
+    original = source.read_bytes()
+    ready = '#sculptView[data-ready="true"]'
+
+    def count(n):
+        page.wait_for_selector(ready + f'[data-count="{n}"]')
+
+    def near_center():
+        page.locator(ready).hover()
+        page.wait_for_function("document.querySelector('#sculptInspect').textContent.includes('X ')")
+
+    press(page, "sculpt")
+    count(0)
+    near_center()
+    shot(page, reports / "terrain-cursor.png")
+    page.locator("#sculptView").click()
+    count(1)
+    page.keyboard.press("Control+z")
+    count(0)
+    require(page.locator("#sculptSave").is_disabled(), "Undo still offered to save an empty revision")
+    page.keyboard.press("Control+y")
+    count(1)
+    press(page, "dismiss")
+    require(
+        inspect(run)["content"] == current["content"] and source.read_bytes() == original,
+        "Dismissed brush changed the scene",
+    )
+    press(page, "sculpt")
+    count(0)
+    page.locator("#sculptTop").click()
+    count(0)
+    page.locator('[data-sculpt="flatten"]').click()
+    page.locator("#sculptHeight").fill("2.75")
+    page.locator("#sculptRadius").fill("5")
+    page.locator("#sculptHardness").fill("55")
+    a, b = point(page, 629, 270, "#sculptView"), point(page, 658, 427, "#sculptView")
+    drag(page, a, b)
+    count(1)
+    require("4 / 8" in page.locator("#sculptGrid").inner_text(), "Stroke missed tile borders")
+    page.locator('[data-sculpt="smooth"]').click()
+    page.locator("#sculptStrength").fill("40")
+    page.locator("#sculptRadius").fill("6")
+    drag(page, a, b)
+    count(2)
+    page.locator('[data-layer="0"]').click()
+    page.locator("#sculptRadius").fill("3")
+    page.locator("#sculptStrength").fill("100")
+    drag(page, a, b)
+    count(3)
+    near_center()
+    require("100%" in page.locator('[data-layer="0"]').inner_text(), "Hand paint did not take precedence")
+    shot(page, reports / "terrain-painted.png")
+    page.locator("#sculptCurrent").click()
+    count(3)
+    page.locator("#sculptBefore").click()
+    count(3)
+    require(page.locator("#sculptSave").is_disabled(), "Accepted the original comparison frame")
+    shot(page, reports / "terrain-before.png")
+    page.locator("#sculptBefore").click()
+    count(3)
+    shot(page, reports / "terrain-crossing.png")
+    page.locator("#sculptOut").fill(current["editorScene"].rsplit("/", 1)[0])
+    page.locator("#sculptSave").click()
+    page.wait_for_selector("#sculptStatus.error")
+    page.locator("#sculptOut").fill("scenes/crossing")
+    page.locator("#sculptSave").click()
+    page.wait_for_selector("#modal", state="hidden", timeout=30000)
+    page.wait_for_function("document.querySelector('#busy').hidden")
+    page.wait_for_function("document.body.innerText.includes('scenes/crossing/main.json')", timeout=30000)
+    after = inspect(run)
+    require(
+        after["editorScene"] == "scenes/crossing/main.json" and after["entryScene"] == current["entryScene"],
+        "Wrong scene",
+    )
+    require(not after["previewError"] and not after["dirty"], after.get("previewError"))
+    require(source.read_bytes() == original and "marker" in after["runtime"]["entities"], "Lost original contents")
+    check = run.op("terrain.sculpt", dict(samples=[[0, 0]]))
+    sample = check["samples"][0]
+    require(check["indexed"] and check["recipe"] == "art/terrain/crossing/terrain.json", check)
+    require(abs(sample["position"][1] - 2.75) < 0.01 and sample["layers"][0] > 0.99, sample)
+    view = run.op("terrain.view", dict(point=[512, 288]))
+    require(view.get("hit") and view["id"].startswith("terrain_"), view)
+    press(page, "sculpt")
+    count(0)
+    press(page, "dismiss")
 
 
 def forest(page, run, game, reports, recipe):
