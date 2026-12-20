@@ -278,9 +278,8 @@ def stage(
         # A model may contain several embedded images. Resolve their hashes
         # before pruning, then check the plan against the bytes actually staged.
         started = time.perf_counter()
-        sources = [(k, path) for k, path in mapping.items() if not k.lower().endswith(".lua")]
-        original = dict(ordered_map(lambda item: (item[0], sha256(item[1])), sources))
-        selection = textures.plan(project, original)
+        sources = {k: path for k, path in mapping.items() if not k.lower().endswith(".lua")}
+        selection, original = textures.plan_files(project, sources)
         plan_ms = round((time.perf_counter() - started) * 1000, 2)
     mounted = mapping.keys() | generated
     if selection:

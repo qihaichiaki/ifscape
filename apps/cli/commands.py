@@ -255,8 +255,25 @@ def dispatch(args, emit):
     release = (args.command == "package" and not (args.dev or args.test_host)) or getattr(args, "release", False)
     directory = project.build_dir(args.platform, args.build_dir, args.dev, release)
     build_start = time.perf_counter()
-    binary = build(project, args.platform, directory, clean=args.clean, no_build=args.no_build, quiet=args.json,
-                   jobs=args.jobs, tests=tests, dev=args.dev, release=release)
+    if args.command == "package" and args.no_build:
+        from toolchain.projects.project import owned_output
+
+        # No player will run. package() derives and verifies the allowed
+        # payload from the live sources and hashes every byte it publishes.
+        binary = owned_output(project, args.platform, directory, dev=args.dev, release=release)
+    else:
+        binary = build(
+            project,
+            args.platform,
+            directory,
+            clean=args.clean,
+            no_build=args.no_build,
+            quiet=args.json,
+            jobs=args.jobs,
+            tests=tests,
+            dev=args.dev,
+            release=release,
+        )
     base = {"project": project.id, "platform": args.platform, "dev": args.dev,
             "profile": "release" if release else "dev" if args.dev else "test"}
     if args.command == "build":
