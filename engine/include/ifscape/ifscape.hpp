@@ -336,6 +336,15 @@ struct Camera3D {
     float planeDepth(Vec3 point) const { return glm::dot(point-eye,glm::normalize(target-eye)); }
     Mat4 matrix(float aspect) const;
 };
+// An Earth-like atmosphere. One world metre spans scale optical metres.
+// Solar colour and intensity describe the light above the atmosphere.
+struct Atmosphere3D {
+    float seaLevel = 0, scale = 1;
+    float rayleigh = 1, mie = 1, ozone = 1, anisotropy = .8f;
+    float multipleScattering = 1, skyLight = 1;
+    void validate() const;
+};
+
 // Automatic metering operates in linear scene light, before exposure compensation.
 struct AutoExposure {
     float minEV = -4, maxEV = 4;
@@ -412,6 +421,7 @@ struct Environment {
     std::optional<DiffuseGI> diffuseGI;
     std::optional<Caustics3D> caustics;
     std::optional<AutoExposure> autoExposure;
+    std::optional<Atmosphere3D> atmosphere;
 };
 struct WaterSample {
     float height=0, verticalSpeed=0;

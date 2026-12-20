@@ -718,6 +718,29 @@ class Check:
         ):
             if number(env.get(field)) and not low <= env[field] <= high:
                 self.issue("/environment/" + field, f"expected {low} to {high}")
+        air = env.get("atmosphere")
+        if air is not None and air is not False:
+            path = "/environment/atmosphere"
+            if not isinstance(air, dict):
+                self.issue(path, "expected atmosphere settings or false")
+            else:
+                bounds = dict(
+                    seaLevel=(-1e6, 1e6),
+                    scale=(0.01, 1000),
+                    rayleigh=(0, 8),
+                    mie=(0, 64),
+                    ozone=(0, 8),
+                    anisotropy=(0, 0.95),
+                    multipleScattering=(0, 2),
+                    skyLight=(0, 16),
+                )
+                for key, value in air.items():
+                    if key not in bounds:
+                        self.issue(path + "/" + key, "unknown atmosphere setting")
+                    else:
+                        a, b = bounds[key]
+                        if not number(value) or not a <= value <= b:
+                            self.issue(path + "/" + key, f"expected {a} to {b}")
         meter = env.get("autoExposure")
         if meter is not None and meter is not False:
             path = "/environment/autoExposure"

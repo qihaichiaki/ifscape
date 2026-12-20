@@ -5,6 +5,7 @@ SamplerState pointClamp : register(s1);
 SamplerState tiled : register(s2);
 static const float Pi = 3.14159265;
 static const float3 luma = float3(.2126, .7152, .0722);
+#include "air.hlsli"
 #include "ibl.hlsli"
 #include "field.hlsli"
 float cloudShadow(float3 world) {
@@ -21,6 +22,7 @@ float3 linearColor(float3 c) {
     return select(c <= 0.04045, c / 12.92, pow((c + .055) / 1.055, 2.4));
 }
 float3 airLight(float3 ray) {
+    if (frame.airLUT.x) return airSky(ray);
     float altitude = max(ray.y, 0);
     float toward = saturate(dot(ray, frame.sunDir.xyz));
     float forward = pow(toward, 6);
@@ -38,7 +40,9 @@ float3 eyeVector(float3 p) {
 float3 fogFrom(float3 color, float3 ray, float distanceToEye, float eyeHeight) {
     float depth = saturate((distanceToEye - frame.fogWind.x) / max(.001, frame.fogWind.y - frame.fogWind.x));
     float t = smoothstep(.045, 1.0, depth);
-    if (frame.sky.w > 0) {
+    if (frame.airLUT.x) {
+        color = airPerspective(color,ray,distanceToEye);
+    } else if (frame.sky.w > 0) {
         float3 boundary = airLight(ray);
         float forward = pow(saturate(dot(ray, frame.sunDir.xyz)), 8);
         float3 mist = lerp(frame.ambient.rgb * .27 + frame.sky.rgb * .13, boundary, .12 + .28 * forward);
@@ -51,7 +55,7 @@ float3 fogFrom(float3 color, float3 ray, float distanceToEye, float eyeHeight) {
         float mass = abs(dh) < .001 ? 1.0 : (1.0 - exp2(clamp(-dh, -30, 30))) / (.693147 * dh);
         float extinction = frame.mist.x * exp2(clamp(start * frame.mist.z, -30, 30)) * mass;
         float forward = pow(saturate(dot(ray, frame.sunDir.xyz)), 8);
-        float3 scatter = frame.mistTint.rgb + frame.sunLight.rgb * forward * frame.mist.w;
+        float3 scatter = frame.mistTint.rgb + sunIrradiance(eyeHeight) * forward * frame.mist.w;
         color = lerp(scatter, color, exp(-extinction * distanceToEye));
     }
     return color;
@@ -97,17 +101,21 @@ float3 skyProbe(float3 r) {
 float3 environmentLight(float3 p, float3 n, float3 face, float3 v, float3 dir, float3 diffuse, float3 f0, float rough,
                         out float3 specular, out float3 gain, float4 fiber) {
     float3 ambient = lerp(frame.ground.rgb * .32, frame.ambient.rgb * .8, .5 + .5 * n.y);
+    if (frame.airLUT.x) ambient = airAmbient(n);
     float4 field = fieldDiffuse(p, n, face);
     ambient = lerp(ambient, field.rgb, field.a);
     float3 f = lerp(f0, max(1.0 - rough, f0), fresnelWeight(dot(n, v)));
     gain = f * (1.0 - .67 * rough);
-    specular = skyProbe(dir) * gain;
+    float3 reflection = skyProbe(dir);
+    if (frame.airLUT.x) reflection=lerp(airSky(dir)*frame.airScale.w,ambient,rough*rough);
+    specular = reflection * gain;
     float3 indirect = ambient * diffuse * (1.0 - f * .75) + specular;
     SheenResponse s = sheenResponse(fiber,n,v);
     [branch]
     if (any(fiber.rgb>0)) {
         float sky = .5*(s.first.y + n.y*s.first.w + s.axis.y*s.first.z);
         float3 light = frame.ground.rgb*(.32*(s.first.y-sky)) + frame.ambient.rgb*(.8*sky);
+        if (frame.airLUT.x) light = airAmbient(n)*s.first.y;
         indirect = indirect*s.keep + s.color*lerp(light,field.rgb*s.first.y,field.a);
     }
     float3 lit = probeLight(p,n,v,dir,f0,diffuse,rough,indirect,field,specular,gain,s);

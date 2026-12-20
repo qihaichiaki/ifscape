@@ -179,6 +179,38 @@ D3D12 默认允许在大批量场景里做遮挡剔除。用 `environment.occlus
 
 透明模型、朝向镜头的粒子和拖尾按此顺序分批绘制。软粒子借助不透明深度隐藏穿插，仍可能遮住位于前方的透明玻璃。粒子在时序重建后绘制，极细的亮点可能闪烁。
 
+## 大气与日落
+
+在 Windows D3D12 场景里给 `environment` 添加 `atmosphere`。从白色日光开始试，让空气决定清晨和傍晚的色温。调低方向的 Y 分量即可试日落。只放天空也能渲染。
+
+```json
+{
+  "sun": "#ffffff", "intensity": 9, "direction": [0.48, 0.17, -1],
+  "ground": "#766a65",
+  "atmosphere": {"scale": 28, "skyLight": 2},
+  "clouds": 0.56, "cloudScale": 0.23
+}
+```
+
+上面是数百米的海港。按实景尺度制作山脉时，从 `"atmosphere": {}`、`cloudScale: 1` 开始。运行中用 `c.environment({atmosphere={mie=3}})` 增加雾霾，保留其他已设参数。`atmosphere=false` 回到手工天空。OpenGL 和 Web 使用手工天空。
+
+| 字段 | 默认值 | 调节 |
+| --- | --- | --- |
+| seaLevel | 0 | 世界 Y 坐标，范围 ±1,000,000。低于此面的大气密度按地面计算 |
+| scale | 1 | 每世界米对应 0.01 至 1,000 个光学米。影响高度和距离，不改变物理、镜头裁剪或云的几何尺寸 |
+| rayleigh | 1 | 0 至 8，空气分子散射，影响晴空蓝色和远景色 |
+| mie | 1 | 0 至 64，增大时地平线泛白，逆光对比下降 |
+| anisotropy | 0.8 | 0 至 0.95，越大越集中在太阳附近 |
+| ozone | 1 | 0 至 8，约 25 千米高的臭氧层，影响低角度阳光 |
+| multipleScattering | 1 | 0 至 2，控制多次散射，设 0 可检查单次散射 |
+| skyLight | 1 | 0 至 16，缩放天空提供的默认材质环境光，保留可见天空和太阳直射 |
+
+日光颜色和强度取大气顶端的相对值。`sunSize` 为可见太阳角半径的倍数，1 对应约 0.266°，`shadowSoftness` 继续调节阴影和焦散的光源尺寸。`ground` 是地表反照色。天空、海面、云、反射、折射和原生光照烘焙共享散射结果。此时手工 `sky`、`horizon`、`ambient`、`haze`、`fogStart`、`fogEnd` 让位给大气。近地 `mistDensity` 仍可叠加。全局 IBL 可覆盖背景和材质环境光。入夜后请按作品需要补上星空、局部照明或环境贴图。
+
+在 `resources.gpu.stage.atmosphere` 查看实际海拔 `altitudeKm`、太阳仰角 `sunElevation`（度）和三组更新标记。按 [Bruneton 的球形大气参数化](https://ebruneton.github.io/precomputed_atmospheric_scattering/atmosphere/functions.glsl.html) 保存日光透过率，按 [Hillaire 的高阶散射近似](https://doi.org/10.1111/cgf.14050) 查询多次散射。若境按相对太阳方位、仰角和光程保存 64 × 96 × 33 个积分值。转动相机、水平平移、修改太阳强度无需重新积分。
+
+当前使用地球半径、100 千米大气层和三个波段。取景海拔限制在大气层内。空气透视共用相机高度，远离相机的二次反射和高差很大的烘焙区域会有偏差。云影和局部遮挡不会逐段影响天空积分。极强的前向散射、接近太空的俯视和放大的太阳均有近似。验证见 `tests/visual/atmosphere.py`。
+
 ## 云层
 
 `environment.clouds` 控制云量，建议先试 0.55。`cloudSpeed` 决定风速，设为 0 可冻结。`cloudScale` 同时缩放云团和高度，默认 1 对应约 460 至 1,380 米。云量归零后释放云层占用的显存。

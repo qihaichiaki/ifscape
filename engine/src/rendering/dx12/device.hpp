@@ -107,6 +107,7 @@ class Device final : public Host {
     unsigned available() const { return unsigned(spare_.size()); }
     size_t lastUpload() const { return frames_[current_].bytes; }
     uint64_t nextSignal() const { return signal_ + 1; }
+    uint64_t cancellations() const { return cancellations_; }
     bool completed(uint64_t fence) const { return fence_->GetCompletedValue() >= fence; }
     void bind(bool compute = false);
     ComPtr<ID3D12Device5> gpu;
@@ -131,6 +132,7 @@ class Device final : public Host {
     ComPtr<ID3D12Fence> fence_;
     HANDLE event_{};
     uint64_t signal_{};
+    uint64_t cancellations_{};
     std::array<Frame, inFlight> frames_;
     Frame* active_{};
     unsigned current_ = inFlight - 1;

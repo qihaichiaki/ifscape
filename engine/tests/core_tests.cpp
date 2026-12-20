@@ -321,6 +321,17 @@ void motionTests() {
     check(first==scene.toJson(),"sequence sample independent of history");
     movie.sample(scene,100);
     check(scene.environment.intensity==7 && !scene.environment.shadows,"hold last value");
+    Sequence3D weather(scene, Json::parse(R"([
+        {"at":0,"environment":{"atmosphere":{"scale":18,"mie":3}}},
+        {"at":2,"environment":{"atmosphere":{"mie":1,"seaLevel":10}}},
+        {"at":3,"environment":{"atmosphere":false}}])"));
+    weather.sample(scene, 1);
+    const auto& air = scene.environment.atmosphere;
+    check(air && air->scale == 18 && air->mie == 2 && air->seaLevel == 5, "atmosphere interpolates sparse keyframes");
+    weather.sample(scene, 2.99f);
+    check(air && air->mie == 1, "atmosphere switch holds previous settings");
+    weather.sample(scene, 3);
+    check(!air, "sequence leaves atmosphere at target key");
     auto bad=keys;
     bad[2]["at"]=.7;
     rejects([&]{Sequence3D wrong(scene,bad);},"unordered keys");
@@ -484,6 +495,9 @@ return {
         assert(e.caustics.resolution==512 and e.caustics.at[1]==1 and e.diffuseGI.grid[3]==4)
         local dark=c.environment({caustics=false,diffuseGI=false})
         assert(dark.caustics==nil and dark.diffuseGI==nil)
+        local air=c.environment({atmosphere={scale=2,seaLevel=-5,mie=4}})
+        assert(air.atmosphere.rayleigh==1 and air.atmosphere.scale==2 and air.atmosphere.seaLevel==-5 and air.atmosphere.mie==4)
+        assert(c.environment({atmosphere=false}).atmosphere==nil)
     end
     assert(c.sequence3D("light", {{at=0,environment={exposure=0}}, {at=1,environment={exposure=2}}})==1)
     c.sample3D("light",0.5)
@@ -587,6 +601,9 @@ return {
                            "c.environment({blom=2})",
                            "c.environment({caustics={at={1,2,3},radius=2,resolution=400}})",
                            "c.environment({caustics={at={0,0,0},radius=0}})",
+                           "c.environment({atmosphere={scale=0}})",
+                           "c.environment({atmosphere={anisotropy=1}})",
+                           "c.environment({atmosphere={aerosols=3}})",
                            "c.footing3D('actor',{})",
                            "c.footContact3D('actor',{ankle='boot'},{mask=0})",
                            "c.footContact3D('actor',{ankle='boot'},{below=-1})",

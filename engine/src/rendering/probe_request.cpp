@@ -75,8 +75,8 @@ ProbeRequest::ProbeRequest(const Context& source, const Json& settings) : c(sour
     env.mirrorScale = env.mistDensity = 0;
     env.shadowSize = std::max(env.shadowSize, glm::length(grid.point(count - 1) - grid.origin) + 2 * grid.range());
     env.shadowCascades = 1;
-    for (const auto& [id, source] : c.world.entities())
-        if (source.mesh) {
+    for (const auto& [id, entity] : c.world.entities())
+        if (entity.mesh) {
             auto& mesh = *c.world.get(id).mesh;
             mesh.lodModel.clear();
             mesh.lodDistance = mesh.cullDistance = mesh.nearFade = 0;

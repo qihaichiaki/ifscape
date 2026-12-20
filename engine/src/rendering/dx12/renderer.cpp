@@ -110,8 +110,9 @@ class Renderer final : public FrameRenderer {
         const auto viewport = Viewport::fit(w, h, c.width, c.height);
         d_.viewport(viewport);
         d_.mark("clear");
-        const bool three = needsStage(c) || std::any_of(c.particles.begin(), c.particles.end(),
-                                                        [](const Particle& p) { return p.in3D; });
+        const bool three =
+            c.world.environment.atmosphere || needsStage(c) ||
+            std::any_of(c.particles.begin(), c.particles.end(), [](const Particle& p) { return p.in3D; });
         calls_ = three ? stage().render(c, viewport, w, h, color, continuous) : 0;
         if (stage_ && (!three || !stage_->activeRays()))
             stage_->collect();
