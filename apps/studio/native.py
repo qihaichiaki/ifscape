@@ -19,6 +19,35 @@ from toolchain.workspace.workspace import redirected
 from .document import require
 
 
+MAX_SPARE_BYTES = 256 * 1024**2
+MAX_SPARE_ENTRIES = 16384
+
+
+def retainable(data):
+    """Bound the extra disk space for one retired preview in this session."""
+    pending = [data]
+    entries = size = 0
+    while pending:
+        path = pending.pop()
+        info = path.lstat()
+        if redirected(info):
+            return False
+        if stat.S_ISDIR(info.st_mode):
+            with os.scandir(path) as children:
+                for child in children:
+                    entries += 1
+                    if entries > MAX_SPARE_ENTRIES:
+                        return False
+                    pending.append(Path(child.path))
+        elif stat.S_ISREG(info.st_mode):
+            size += info.st_size
+            if size > MAX_SPARE_BYTES:
+                return False
+        else:
+            return False
+    return entries >= 128 or size >= 8 * 1024**2
+
+
 def checked(reply):
     if not reply.get("ok"):
         raise Problem("player_error", "\n".join(reply.get("errors", [])) or "独立播放器未能执行操作。")
@@ -70,6 +99,7 @@ class NativeHost:
         self.work = self.player = self.content = self.source = None
         self.entry = self.candidate = None
         self.originals = None
+        self.spare = False
         self.shown = False
         self.held = False
         self.trials = {}
@@ -159,11 +189,52 @@ class NativeHost:
         if process:
             return process.close()
 
-    def close(self):
+    def spare_path(self):
+        if self.s.native is not self or not self.work or self.work is not self.s.bundle:
+            raise ValueError("Not the active private bundle")
+        root = Path(self.work.name)
+        if root.parent != scratch_dir() or redirected(root.lstat()) or root.resolve() != root:
+            raise ValueError("Not the active private bundle")
+        return root / ".next-data"
+
+    def retain(self, successor):
+        # Keep only the retired data directory. Programs, settings, mailboxes
+        # and feedback paths never enter the next stage.
+        root = Path(self.work.name)
+        dest = successor.spare_path()
+        if (
+            root.parent != dest.parent.parent
+            or self.data != root / "bin/data"
+            or any(redirected(p.lstat()) or not p.is_dir() for p in (root, self.binary, self.data))
+            or os.path.lexists(dest)
+        ):
+            return
+        locations.protect_generated(root, dest)
+        if retainable(self.data):
+            self.data.rename(dest)
+            successor.spare = True
+
+    def seed(self, root):
+        """Move the spare once into a fresh workspace. stage rechecks all bytes."""
+        self.spare = False
+        origin = self.spare_path()
+        if origin.parent.parent != root.parent or redirected(origin.lstat()) or not origin.is_dir():
+            raise ValueError("Invalid retired preview")
+        try:
+            locations.protect_generated(origin)
+        except Problem as error:
+            raise ValueError("Retired preview is no longer available") from error
+        (root / "bin").mkdir()
+        origin.rename(root / "bin/data")
+
+    def close(self, *, successor=None):
         self.discard_candidate()
         try:
+            prior = self.player if not self.trials else None
             self.stop()
-        except (OSError, Problem):
+            if successor and prior and not prior.running() and self.work and self.work is not self.s.bundle:
+                self.retain(successor)
+        except (OSError, ValueError, Problem):
             # Closing a tab must also free the archive after a player crash.
             pass
         finally:
@@ -183,6 +254,7 @@ class NativeHost:
             elif self.work:
                 self.work.cleanup()
             self.originals = None
+            self.spare = False
             self.work = self.source = self.content = self.entry = None
 
     def can_remount(self, source, recording):
@@ -449,7 +521,7 @@ class NativeHost:
         )
         pending.accept(self.s, key)
         self.s.native, self.candidate = self.candidate, None
-        self.close()
+        self.close(successor=self.s.native)
 
     def command(self, request):
         kind = request.get("kind")
