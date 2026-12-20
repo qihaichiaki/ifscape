@@ -150,6 +150,8 @@ if (!$check.ok -or !$check.inputSha256 -or $check.status -eq 'blocked') { throw 
 
 把 `imports.lock.json`、清单、配方、源 FBX、外置图片和生成的 GLB 一起纳入版本管理。锁文件记录相对名称与内容摘要，只适用于可信制作团队。请勿编辑它，也别把本机缓存或 Blender 安装目录提交进工程。
 
+交付前使用 [`asset audit`](asset-audit.md) 的 `--imports art/imports.json` 查清过期模型和受影响的场景。给 [`package`](build.md) 加上同一参数，在源件与输出不一致时中止打包。这两个命令只复核指定的清单，不会启动 Blender。
+
 ### 只改一个模型
 
 选中已保存的单件配方时，若境会检查工程的 `art/imports.json`。精确列出的配方会使用共享记录，结果中的 `imports` 给出清单路径。没列入清单的单件继续使用本机记录。若团队按角色或场景分了清单，请显式指定 `--imports`。例如美术只签出了主角的源件和生成物，仍可单独检查、重导。
