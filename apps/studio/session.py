@@ -906,7 +906,7 @@ class Session:
             identity = data.get("draftBase")
             if (
                 actor == "ui"
-                and op == "edit"
+                and (op == "edit" or native_view and op in ("undo", "redo", "discard"))
                 and isinstance(identity, dict)
                 and type(identity.get("sceneEpoch")) is int
                 and type(identity.get("resourceEpoch")) is int

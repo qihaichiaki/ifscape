@@ -185,7 +185,8 @@ class Workbench{
       if(copy!==this.state.copy)throw Error('当前工程已切换。');
       const values=typeof args==='function'?args(this.state):args;
       const {revision}=this.state;
-      const draftBase=op==='edit'&&(base??revision)===revision?this.draftBase():undefined;
+      const delta=op==='edit'||this.player.native&&['undo','redo','discard'].includes(op);
+      const draftBase=delta&&(base??revision)===revision?this.draftBase():undefined;
       let result=await api('ui',{v:1,session:this.session,copy,editorScene,liveScene,op,base:base??revision,args:values,navigation:true,draftBase});
       if(result.editPatch){
         // A sync reply may have arrived first. Never re-submit the edit.
