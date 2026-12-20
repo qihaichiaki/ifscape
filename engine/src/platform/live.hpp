@@ -129,7 +129,9 @@ private:
                     preview_ = false;
                     entities_.clear();
                 }
-            } else
+            } else if (preview_ && request.value("studioPlayback", false))
+                report = runtime.control(request, folder_ / "captures" / base, Runtime::Inspection::progress);
+            else
 #endif
                 report = runtime.control(request, folder_ / "captures" / base);
             publish(response,report);

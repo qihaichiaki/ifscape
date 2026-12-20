@@ -502,10 +502,48 @@ class NativeHost:
         if action == "observe":
             query = request.get("query")
             require(isinstance(query, dict), "缺少观察参数。")
+            if request.get("previewFrame") == "rgba8":
+                config = self.s.doc.docs["game.json"]
+                return checked(player.preview("observe", (config["width"], config["height"]), query=query))
             return checked(player.session("observe", query=query))
+        if action == "follow":
+            # Only the private replay may advance. The browser supplies
+            # controls and a single anchor, never a raw trace or JSON path.
+            require(player.supports_preview("poseTrace"), "当前播放器不支持批量跟拍。", "unsupported_host")
+            entity, node = request.get("id"), request.get("node")
+            require(
+                all(
+                    isinstance(name, str) and 0 < len(name.encode("utf8")) <= 256 and "\0" not in name
+                    for name in ([entity, node] if node is not None else [entity])
+                ),
+                "请输入对象和挂点名称。",
+            )
+            steps = self.drive(request.get("steps"))
+            frames = sum(step["frames"] for step in steps if step["op"] == "step")
+            require(1 <= frames <= 600, "跟拍区间需为 1 至 600 步。", "interval_bounds")
+            pose = dict(entity=entity, joints=[node] if node else [], probes={})
+            result = checked(
+                player.request(dict(steps=steps, trace=dict(pose=pose, limit=frames), studioPlayback=True))
+            )
+            trace = result["trace"]
+            require(
+                not trace["truncated"] and len(trace["rows"]) == frames, "录制不完整，请缩短区间。", "replay_failed"
+            )
+            require("progress" in result, "录制中途换场或终止。", "wrong_generation")
+            points = []
+            for row in trace["rows"]:
+                item = row["pose"]
+                require("missing" not in item, f"片段第 {row['tick']} 步找不到 {entity}。", "missing_actor")
+                point = item["joints"][node]["world"] if node else item["position"]
+                points.append([row["frame"], item["instance"], item["model"], point])
+            return dict(ok=True, progress=result["progress"], points=points)
         if action == "move":
             steps = self.drive(request.get("steps"))
-            result = checked(player.request({"steps": steps, "trackSessions": True}))
+            result = checked(
+                player.request(
+                    {"steps": steps, "trackSessions": True, "studioPlayback": request.get("progress") is True}
+                )
+            )
             if request.get("image"):
                 result["image"] = self.game_frame(player)["image"]
             return result

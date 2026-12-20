@@ -14,7 +14,7 @@ export function recordedRoom(app){
   return {clip,start,end,scene:room.scene,generation};
 }
 
-function validate(app,args){
+function validate(app,args,follow=false){
   requireKeys(args,['id','scene','generation','ticks','sockets','replay','tick','samples','skeleton','nodes']);
   requireKeys(args.replay,['start','end']);
   const context=motionSession(app,args),room=recordedRoom(app);
@@ -24,7 +24,8 @@ function validate(app,args){
     motionError('请提供同一场景的起点、终点和游标，跨度最多 600 步。','interval_bounds');
   if(start<room.start||end>room.end)
     motionError(`请在当前场景的第 ${room.start} 至 ${room.end} 步内取样，不能跨越换场或重试。`,'wrong_generation');
-  if(!context.sockets.length)motionError('请先选择一个或两个可查询的挂点。');
+  if(!follow&&!context.sockets.length)motionError('请先选择一个或两个可查询的挂点。');
+  if(follow&&start===end)motionError('跟拍至少需要两个时刻。','interval_bounds');
   return {...context,room,start,end,tick};
 }
 
@@ -58,8 +59,8 @@ const stackOf=r=>[
 ];
 
 class Replay{
-  constructor(app,args,signal){
-    Object.assign(this,validate(app,args));
+  constructor(app,args,signal,follow=false){
+    Object.assign(this,validate(app,args,follow));
     this.app=app;this.state=app.state;this.anchor=this.player.last;
     this.current=this.player.ticks;
     this.signal=signal;
@@ -120,6 +121,37 @@ class Replay{
     const pose=(await sample(this.endpoint,this.target,{sockets:this.sockets})).motion;
     confirmPose(pose,this.source,this.current);
   }
+  // The same isolated, verified input replay drives both the camera path
+  // and its preview. A trace can collect all anchors in one native request.
+  async follow(){
+    const point=row=>this.sockets.length?row.points[0]:row.origin;
+    if(!this.endpoint.follow){
+      await this.scan(false);
+      this.points=this.rows.map(point);
+      return;
+    }
+    if(this.current<this.start)await this.checkAnchor();
+    await this.seek(this.start);
+    const first=(await sample(this.endpoint,this.target,{sockets:this.sockets})).motion;
+    confirmPose(first,this.current===this.start?this.source:
+      {instance:this.source.instance,model:this.source.model},this.start);
+    const {progress,points}=await this.endpoint.follow({...this.target,node:this.sockets[0]?.node,
+      steps:segment(this.room.clip.steps,this.start,this.end)});
+    if(progress?.generation!==this.generation||progress.frame!==this.end-this.room.start||points.length!==this.end-this.start)
+      motionError('跟拍区间未按原输入完整重播。','state_drift');
+    this.cursor=this.end;
+    this.points=[point(first)];
+    for(const [frame,instance,model,position] of points){
+      const tick=this.start+this.points.length;
+      if(frame!==tick-this.room.start)motionError('第 '+tick+' 步的重播时间已偏移。','state_drift');
+      confirmPose({instance,model},{instance:this.source.instance,model:this.source.model},tick);
+      // Pose traces use 10 micrometre precision for world points.
+      if(tick===this.current&&position.some((v,k)=>Math.abs(v-point(this.source)[k])>0.000006))
+        motionError('第 '+tick+' 步的跟拍位置与原帧不一致。','state_drift');
+      this.points.push(position);
+    }
+    if(this.current>this.end)await this.checkAnchor();
+  }
   async scan(preview){
     this.rows=[];
     if(this.current<this.start)await this.checkAnchor();
@@ -177,7 +209,7 @@ class Replay{
   }
 }
 
-export async function replayMotion(app,args,signal){
+export async function replayMotion(app,args,signal,follow=false){
   if(app.motionBusy)motionError('另一段动作正在取样。','viewport_busy');
   // A copied query should not allocate a third WebGL player. The desk
   // already owns a validated sample set. Skeleton requests need a new pose.
@@ -190,12 +222,13 @@ export async function replayMotion(app,args,signal){
       return open.report(query);
     }
   }
-  const replay=new Replay(app,args,signal);
+  const replay=new Replay(app,args,signal,follow);
   app.motionBusy=true;
   try{
     await replay.prepare();
     await replay.mount();
-    await replay.scan(!!signal);
+    if(follow)await replay.follow();
+    else await replay.scan(!!signal);
     return signal?replay:replay.report();
   }catch(e){
     if(signal)replay.close();

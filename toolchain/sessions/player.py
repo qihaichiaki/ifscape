@@ -119,7 +119,7 @@ class WindowsPlayer:
         write_json(pending, command)
         pending.replace(self.folder / (key + ".request"))
         response = self.folder / (key + ".response")
-        interval = 0.003 if command.get("previewFrame") == "rgba8" else 0.02
+        interval = 0.003 if command.get("previewFrame") == "rgba8" or command.get("studioPlayback") else 0.02
         result = wait_for(self.folder, response, deadline or time.monotonic() + 30, self.pid, interval=interval)
         response.unlink()
         return result
