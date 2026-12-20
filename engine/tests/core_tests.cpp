@@ -360,6 +360,7 @@ void motionTests() {
 }
 #include "layer_tests.hpp"
 #include "linear_keys.hpp"
+#include "clip_library.hpp"
 #include "pose_tests.hpp"
 #include "animation_graph_tests.hpp"
 #include "model_nodes.hpp"
@@ -395,6 +396,7 @@ void socketTests() {
         "channels":[{"sampler":0,"target":{"node":1,"path":"translation"}}]}]})"));
     const float track[]={0,1,0,1,0,0,5,0};
     writeBytes(root/"assets/track.bin",{reinterpret_cast<const uint8_t*>(track),sizeof track});
+    clipLibraryTests(root);
     Runtime app({root},{},true);
     app.start();
     auto& c=app.context();

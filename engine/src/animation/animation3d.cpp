@@ -80,8 +80,8 @@ AnimationPlayer3D::AnimationPlayer3D(const Context& c, const std::string& model,
         const auto speed = data.contains("speed") ? number(data.at("speed")) : 0.;
         if (!clips_.empty() && speed <= clips_.back().speed)
             throw std::invalid_argument("animation speeds must increase at clip " + name);
-        const auto found = rig.clips.find(name);
-        if (found == rig.clips.end())
+        const auto found = rig.clips().find(name);
+        if (found == rig.clips().end())
             throw std::invalid_argument(model + ": missing animation " + name);
         const double duration = found->second.duration;
         if (!(duration > 0 && std::isfinite(duration)))

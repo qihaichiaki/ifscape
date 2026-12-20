@@ -82,6 +82,12 @@ struct Clip {
             apply(track.node, track.channel);
     }
 };
+// One immutable library can serve the renderer and gameplay sockets. Their
+// pose buffers, bind matrices and ownership lifetimes remain independent.
+struct ClipLibrary {
+    using Entries = std::map<std::string, Clip>;
+    Entries entries;
+};
 struct Pose {
     std::vector<Mat4> matrices;
     std::vector<std::vector<Mat4>> palettes;
@@ -107,7 +113,11 @@ struct Rig : NodeLayout {
     std::vector<Node> nodes;
     Hierarchy hierarchy;
     std::vector<Skin> skins;
-    std::map<std::string,Clip> clips;
+    std::shared_ptr<const ClipLibrary> library;
+    const ClipLibrary::Entries& clips() const {
+        static const ClipLibrary::Entries empty;
+        return library ? library->entries : empty;
+    }
     std::vector<MorphSlot> morphSlots;
     std::vector<float> morphDefaults;
     size_t morphIndex(std::string_view node,std::string_view target) const;

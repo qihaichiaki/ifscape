@@ -102,6 +102,7 @@ void Assets::clear() {
     totalFiles -= cache_.size();
     cache_.clear();
     dependencies_.clear();
+    motions_.clear();
     pool_.clear();
     resident_ = size_ = hits_ = 0;
 }
@@ -238,6 +239,15 @@ Json Assets::stats(const Assets* data) const {
     if (prefetch_)
         result["prefetch"] = prefetch_->stats();
 #endif
+    if (!motions_.empty()) {
+        size_t live = 0, owners = 0;
+        for (const auto& [name, item] : motions_) {
+            const auto count = item.library.use_count();
+            live += count != 0;
+            owners += size_t(count);
+        }
+        result["animationLibraries"] = {{"indexed", motions_.size()}, {"live", live}, {"owners", owners}};
+    }
     return result;
 }
 bool Assets::unchanged(Json& report) const {
@@ -285,6 +295,23 @@ void Assets::dependencies(const std::string& name, Names files) {
     if (!files.empty())
         dependencies_.insert_or_assign(name, std::move(files));
 }
+Assets::Motion Assets::animations(const std::string& file, const Names& buffers,
+                                  const std::function<Motion()>& decode) {
+    // openDocument has already loaded and tracked every external buffer.
+    // Identical glTF JSON at two paths can resolve different relative URIs.
+    std::vector<uint64_t> sources;
+    sources.reserve(1 + buffers.size());
+    sources.push_back(cache_.at(file)->second.identity);
+    for (const auto& key : buffers)
+        sources.push_back(cache_.at(key)->second.identity);
+    const auto found = motions_.find(file);
+    if (found != motions_.end() && found->second.sources == sources)
+        if (auto existing = found->second.library.lock())
+            return existing;
+    auto library = decode();
+    motions_.insert_or_assign(file, MotionEntry{std::move(sources), library});
+    return library;
+}
 void Assets::expand(Names& files) const {
     for (const auto& [key, refs] : dependencies_)
         if (files.contains(key))
@@ -303,7 +330,7 @@ void Assets::trimMedia(const Names& files) {
         release(row.second);
         return true;
     });
-    std::erase_if(dependencies_, [&](const auto& row) { return !cache_.contains(row.first); });
+    trimIndexes();
 }
 void Assets::retain(const std::set<std::string>& names) {
     std::erase_if(cache_,[&](const auto& item) {
@@ -311,7 +338,12 @@ void Assets::retain(const std::set<std::string>& names) {
         release(item.second);
         return true;
     });
+    trimIndexes();
+}
+void Assets::trimIndexes() {
     std::erase_if(dependencies_, [&](const auto& row) { return !cache_.contains(row.first); });
+    std::erase_if(motions_,
+                  [&](const auto& row) { return !cache_.contains(row.first) || row.second.library.expired(); });
 }
 
 void Saves::configure(fs::path root,std::string project) {

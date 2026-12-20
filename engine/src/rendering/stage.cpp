@@ -88,11 +88,12 @@ void Stage::prepare(const World& world) {
         for (const auto* file:{&mesh.model,&mesh.lodModel}) if (!file->empty()) {
             const auto& model=asset(*file);
             model.select(mesh.nodes, visibleNodes_, *file);
-            if (file==&mesh.lodModel && model.clips.empty()) continue;
+            if (file == &mesh.lodModel && model.clips().empty())
+                continue;
             if (!mesh.layers.empty() || !mesh.constraints.empty() || !mesh.morphs.empty())
                 model.evaluate(mesh, file == &mesh.lodModel);
             for (const auto* clip:{&mesh.animation,&mesh.blendAnimation})
-                if (!clip->empty() && !model.clips.contains(*clip))
+                if (!clip->empty() && !model.clips().contains(*clip))
                     throw std::runtime_error(id+": unknown clip "+*clip+" in "+*file);
         }
         if (!mesh.texture.empty()) textures_.get(mesh.texture,true);
@@ -124,7 +125,7 @@ void Stage::enqueue(const Mesh& mesh, const Mat4& matrix, Vec3 eye, bool far, fl
     const Pose* pose=&model.bindPose;
     const bool animated=!mesh.animation.empty() || !mesh.blendAnimation.empty() || !mesh.layers.empty() ||
                         !mesh.constraints.empty() || !mesh.morphs.empty();
-    if (animated && !(far && model.clips.empty()))
+    if (animated && !(far && model.clips().empty()))
         pose = &poses_.emplace_back(model.evaluate(mesh, far));
     if (lit && !far && mesh.castShadow && !mesh.occluders.empty()) {
         const auto point=[&](Vec3 offset,const std::string& node) {
@@ -610,7 +611,8 @@ Json Stage::stats() const {
             if (p.morph) morphBytes+=p.morph->bytes();
         }
         morphSlots+=model.morphDefaults.size();
-        for (const auto& [name,clip]:model.clips) animations[file][name]=clip.duration;
+        for (const auto& [name, clip] : model.clips())
+            animations[file][name] = clip.duration;
         skins+=model.skins.size();
     }
     Json result = {{"modelCount", models_.size()},

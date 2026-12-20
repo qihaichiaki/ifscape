@@ -5,6 +5,9 @@
 #include <span>
 
 namespace ifscape {
+namespace animation {
+struct ClipLibrary;
+}
 namespace fs = std::filesystem;
 using Bytes = std::vector<uint8_t>;
 inline constexpr size_t maxAssetBytes = 512 * 1024 * 1024;
@@ -61,6 +64,8 @@ public:
     // Sidecar names and embedded texture keys, kept for as long as the
     // owning glTF remains resident. Only used by additive scene transfers.
     using Names = std::set<std::string>;
+    using Motion = std::shared_ptr<const animation::ClipLibrary>;
+    Motion animations(const std::string& file, const Names& buffers, const std::function<Motion()>& decode);
     void dependencies(const std::string& name, Names files);
     void expand(Names& files) const;
     void trimMedia(const Names& files);
@@ -105,6 +110,12 @@ private:
     Pool pool_;
     std::map<std::string, Pool::iterator> cache_;
     std::map<std::string, Names> dependencies_;
+    struct MotionEntry {
+        std::vector<uint64_t> sources;
+        std::weak_ptr<const animation::ClipLibrary> library;
+    };
+    std::map<std::string, MotionEntry> motions_;
+    void trimIndexes();
     uint64_t serial_{}, resident_{};
     void release(Pool::iterator);
     std::set<std::string>* tracking_=nullptr;
