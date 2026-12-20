@@ -22,7 +22,8 @@ inline Json readReplay(const fs::path& source,const fs::path& report,const fs::p
     };
     const auto folder=fs::weakly_canonical(fs::absolute(output));
     if (script.contains("_probe")) {
-        const auto file=folder/"ifscape-probe.rgba16f";
+        const auto file =
+            folder / (script.at("_probe").contains("grid") ? "ifscape-probe.irradiance" : "ifscape-probe.rgba16f");
         check(file);
         if (fs::exists(file) || matchesReport(file)) throw std::invalid_argument("probe needs a new output file");
     }

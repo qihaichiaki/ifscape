@@ -464,7 +464,8 @@ Json Runtime::replay(const Json& script,const fs::path& output,ReplayMedia media
             auto& record=report["probe"];
             const auto data=live_->graphics->probe(context(),script.at("_probe"),record);
             if (data.empty()) throw std::runtime_error("renderer does not support HDR probe capture");
-            const auto file=output/"ifscape-probe.rgba16f";
+            const auto file =
+                output / (script.at("_probe").contains("grid") ? "ifscape-probe.irradiance" : "ifscape-probe.rgba16f");
             if (fs::exists(file) || fs::is_symlink(file)) throw std::invalid_argument("probe output exists");
             writeBytes(file,data);
         }

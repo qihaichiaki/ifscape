@@ -31,6 +31,8 @@ void checkRegionIds(const Context& c) {
 Session::Bindings bindings(const Context& c) {
     Session::Bindings result;
     if (!c.world.environment.ibl.empty()) result.insert({"probe",c.world.environment.ibl,{},{}});
+    if (!c.world.environment.irradiance.empty())
+        result.insert({"irradiance", c.world.environment.irradiance, {}, {}});
     if (!c.world.environment.look.empty())
         result.insert({"look", c.world.environment.look, {}, {}});
     for (const auto& [id,e]:c.world.entities()) {

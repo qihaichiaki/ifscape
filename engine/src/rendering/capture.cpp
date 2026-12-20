@@ -36,6 +36,8 @@ Bytes Stage::probe(const Context& source,const Json& settings,Json& report) {
     c.world.environment.samples=1; // toolchain downsamples the supersampled faces
     glDisable(GL_SCISSOR_TEST);
     glPixelStorei(GL_PACK_ALIGNMENT,4);
+    if (settings.contains("grid"))
+        return bakeField(c, settings, report);
 
     // glReadPixels writes the lower screen row first. Match the +X..-Z
     // face and (s,t) conventions used by OpenGL and toolchain/assets/ibl.py.

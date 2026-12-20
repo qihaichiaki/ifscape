@@ -57,7 +57,7 @@ def parser(active=None):
     descriptions = {
         "validate": "Validate files, assets, scenes, references and scripts without running game code",
         "build": "Build the selected game and its runtime assets",
-        "bake": "Capture scene lighting in six directions into a filtered .ibl probe",
+        "bake": "Capture a filtered .ibl probe or a native .irradiance diffuse field",
         "run": "Play a game interactively, or run a bounded script with --script or --frames",
         "inspect": "Read the game state at frame zero or after scripted input",
         "study": "Review replay moments as a contact sheet, a compact index and an offline A/B viewer",
@@ -200,12 +200,29 @@ def parser(active=None):
             centre.add_argument("--at", type=float, nargs=3, metavar=("X","Y","Z"), help="world position in metres")
             centre.add_argument("--anchor", help="use the position and orientation of this entity")
             sub.add_argument("--exclude", action="append", default=[], help="omit this entity and its children, repeatable")
-            sub.add_argument("--size", type=int, default=128, help="cube face size, a power of two in 16..512")
-            sub.add_argument("--samples", type=_integer(16,4096), default=192, help="GGX prefilter samples per texel")
+            sub.add_argument(
+                "--grid",
+                type=_integer(1, 128),
+                nargs=3,
+                metavar=("NX", "NY", "NZ"),
+                help="native GL 4.3 diffuse field, up to 8192 points, first point at --at",
+            )
+            sub.add_argument(
+                "--spacing",
+                type=float,
+                nargs=3,
+                metavar=("DX", "DY", "DZ"),
+                help="distance between field points on each world axis in metres",
+            )
+            sub.add_argument("--bounces", type=_integer(1, 4), help="diffuse capture passes for --grid (default 1)")
+            sub.add_argument(
+                "--size", type=int, help="cube size 16..512 (default 128), or 16, 32, 64 for --grid (default 16)"
+            )
+            sub.add_argument("--samples", type=_integer(16, 4096), help="GGX samples per .ibl texel (default 192)")
             sub.add_argument("--exposure", type=float, default=0, help="additional exposure in stops")
-            sub.add_argument("--out", "-o", required=True, help="new .ibl path, relative to the project's assets/ or absolute")
-            sub.add_argument("--preview", help="new PNG path for a tone-mapped latitude-longitude preview")
-            sub.add_argument("--timeout", type=_integer(1), default=120, help="timeout for capturing the six faces")
+            sub.add_argument("--out", "-o", required=True, help="new .ibl or .irradiance path inside project assets/")
+            sub.add_argument("--preview", help="new PNG path for a panorama or horizontal field slices")
+            sub.add_argument("--timeout", type=_integer(1), default=120, help="timeout for Windows capture in seconds")
             continue
         if name == "study":
             sub.add_argument(

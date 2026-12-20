@@ -1,6 +1,7 @@
 #pragma once
 #include "model.hpp"
 #include "instances.hpp"
+#include "irradiance.hpp"
 #include "morph.hpp"
 #include "pipeline.hpp"
 #include "lighting.hpp"
@@ -72,6 +73,19 @@ private:
     std::optional<Clouds> clouds_;
     Effects effects_;
     Probes probes_;
+    std::map<std::string, IrradianceField> fields_;
+    const IrradianceField* activeField_{};
+    bool fieldRequested_{};
+    const IrradianceField* field(const std::string& file);
+    Json fieldStats() const;
+    struct BakePass {
+        Program& program;
+        const IrradianceField* previous;
+        float range;
+    };
+#if !defined(IFSCAPE_RELEASE) && !defined(__EMSCRIPTEN__)
+    Bytes bakeField(Context& c, const Json& settings, Json& report);
+#endif
     VertexArray empty_;
     Buffer bones_,instances_;
     std::map<std::string,Model> models_;
@@ -107,7 +121,9 @@ private:
                     ,const PickPalette* ids=nullptr
 #endif
     );
-    void view(const Context& ctx,const Target& target,const Mat4& vp,Vec3 eye,std::optional<Vec4> clip={});
+    void view(const Context& ctx, const Target& target, const Mat4& vp, Vec3 eye, std::optional<Vec4> clip = {},
+              const BakePass* bake = nullptr);
+    void shadowMaps(const Context& c);
     void uploadGroup(const Primitive& geometry);
 };
 } // namespace ifscape::render

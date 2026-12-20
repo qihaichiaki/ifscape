@@ -612,6 +612,7 @@ def _moment(prepared, shot, image, declarations, size):
             "samples",
             "temporal",
             "horizonOcclusion",
+            "irradiance",
             "placements",
         ):
             if key in stage:
