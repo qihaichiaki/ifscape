@@ -63,9 +63,10 @@ export class Strip{
     const field=$('#tick',panel);
     field.onchange=()=>this.jump(field.valueAsNumber);
     field.onkeydown=e=>{if(!e.isComposing&&e.key==='Enter')field.blur();};
-    rail.addEventListener('pointerdown',e=>{
-      if(!review.active)review.freeze(false);
+    rail.addEventListener('pointerdown',async e=>{
       rail.focus();rail.setPointerCapture(e.pointerId);
+      if(!review.active)await review.freeze(false);
+      if(!rail.hasPointerCapture(e.pointerId)){this.jump(this.tickAt(e));return;}
       const x=e.clientX-rail.getBoundingClientRect().left;
       const room=this.roomAt(e);
       if(room){this.jump(room.ticks);return;}
@@ -104,11 +105,11 @@ export class Strip{
     }
     return nearest;
   }
-  jump(t){
+  async jump(t){
     try{
-      if(!this.review.active)this.review.freeze(false);
+      if(!this.review.active)await this.review.freeze(false);
       this.review.pause();
-      this.review.seek(t);
+      await this.review.seek(t);
     }catch(e){this.review.app.error(e);}
   }
   scrub(e){

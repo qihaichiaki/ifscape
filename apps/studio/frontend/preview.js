@@ -154,6 +154,7 @@ export class Preview {
     return this.data;
   }
   mount(){
+    if(this.app.player.native)return;
     const bar=$('#viewbar'),anchor=$('[data-action="expand"]',bar);
     const visible=!$('#game').hidden||!$('#candidate').hidden;
     if(visible&&anchor)anchor.before(this.button);
@@ -191,6 +192,7 @@ export class Preview {
     panel.style.top=top+'px';
   }
   open(){
+    if(this.app.player.native){this.app.toast('Windows 独立窗口自行呈现画面。按 F8 取回当前画面。');return;}
     this.panel.hidden=false;
     this.button.setAttribute('aria-expanded','true');
     this.notice('');

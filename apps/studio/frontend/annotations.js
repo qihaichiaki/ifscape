@@ -73,7 +73,7 @@ export class Annotations{
         const mark=this.drag;
         this.drag=null;
         mark.to=mark.kind==='point'?mark.from:point(e);
-        try{review.mark(mark);}catch(error){review.app.error(error);}
+        review.mark(mark).catch(error=>review.app.error(error));
         this.render();
       });
       el.addEventListener('pointercancel',()=>{this.drag=null;this.render();});
@@ -108,7 +108,7 @@ export class Annotations{
   }
   capture(origin){
     const {p,app}=this.r;
-    if(origin==='scene')p.observer.render(true);
+    if(origin==='scene'&&!p.native)p.observer.render(true);
     const s=p.last,canvas=p[origin];
     const data={origin,scene:s.scene,frame:s.frame,generation:s.generation,tick:p.ticks,seed:s.seed,
       camera2d:s.camera2d,camera3d:s.camera3d,hidden:[],mapping:viewMapping(canvas)};
@@ -118,7 +118,7 @@ export class Annotations{
     }
     return {...data,screenshot:canvas.toDataURL('image/png')};
   }
-  make({origin='game',kind,from,to}){
+  async make({origin='game',kind,from,to}){
     const {p,views}=this.r;
     const design=[p.game.width,p.game.height];
     const point=v=>Array.isArray(v)&&v.length===2&&v.every((x,i)=>Number.isFinite(x)&&x>=0&&x<design[i]);
@@ -128,11 +128,12 @@ export class Annotations{
     if(kind==='point')to=from;
     const rect=[Math.min(from[0],to[0]),Math.min(from[1],to[1]),Math.abs(from[0]-to[0]),Math.abs(from[1]-to[1])];
     if(kind==='rect'&&Math.min(rect[2],rect[3])<1||kind==='arrow'&&dist(from,to)<2)throw Error('请拖动鼠标标注。');
+    if(origin==='scene'&&p.native)await p.observer.render(true);
     const view=this.capture(origin);
     const index=views.findIndex(x=>same(x,view));
     const mark={kind,from,to,tick:p.ticks,view:index<0?views.length:index,hit:null,candidates:[],choice:null};
     try{
-      const hit=p.observer.pick(to,kind==='rect'?rect:null,origin);
+      const hit=await p.observer.pick(to,kind==='rect'?rect:null,origin);
       if(kind==='rect'){
         mark.candidates=hit.coverage;
         if(hit.regions?.length)mark.regions=hit.regions;

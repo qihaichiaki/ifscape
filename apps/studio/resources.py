@@ -49,8 +49,9 @@ def files(project, versions):
         }
 
 
-def program(binary):
-    return {name: sha256(binary / name) for name in ("game.js", "game.wasm")} if binary else {}
+def program(binary, native=None):
+    files = (native + ".exe",) if native else ("game.js", "game.wasm")
+    return {name: sha256(binary / name) for name in files} if binary else {}
 
 
 def sources_match(doc, versions):
@@ -187,7 +188,7 @@ class Pending:
             require(not root.is_relative_to(self.project.path), "临时目录不能设在当前工程中。", "protected_path")
             receipt = {}
             source = self.candidate.stage(root) if self.candidate else None
-            stage(self.project, root, "web", dev=True, receipt=receipt, sequence=source)
+            stage(self.project, root, session.target, dev=True, receipt=receipt, sequence=source)
             require(receipt["versions"] == self.versions, "打包期间资源有变动，请重新检查。", "stale_resources")
             self.binary = root / "bin"
             for name, digest in session.program.items():
