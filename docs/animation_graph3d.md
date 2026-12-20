@@ -4,7 +4,9 @@
 
 ## 从现有角色开始
 
-下面的例子使用[第三人称运动模板](../templates/locomotion/README.md)中的 CC0 模型和步态。保存为 `assets/actor.graph.json`。布尔量适合表达状态和单次按钮按下，数值用于速度、行程和条件判断。每次求值都会先取 `inputs` 中的默认值，再覆盖本步提供的值。
+打开[第三人称运动模板](../templates/locomotion/README.md)，按 Tab 查看起跳和落地时的过渡权重。可直接改[角色动作图](../templates/locomotion/assets/actor.graph.json)，在[姿势脚本](../templates/locomotion/assets/scripts/pose.lua)查看输入和事件用法。
+
+下面的独立示例使用相同的 CC0 模型和步态，额外示范全身出拳。可在新工程中保存为 `assets/actor.graph.json`。布尔量适合表达状态和单次按钮按下，数值用于速度、行程和条件判断。每次求值都会先取 `inputs` 中的默认值，再覆盖本步提供的值。
 
 ```json
 {
