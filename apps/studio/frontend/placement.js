@@ -69,6 +69,7 @@ export class Placement{
     const rows=[],append=row=>{
       for(const part of visualGroup(this.active.entry,row.ghost)){
         if(rows.length===64)break;
+        delete part.parentNodeFrame;
         rows.push(part);
       }
     };

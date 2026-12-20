@@ -138,7 +138,7 @@ class Sheet:
         files = {f["path"]: f for f in session.files}
         for source in names:
             try:
-                item = composition.resolve(session, source)
+                item = session.frames.preview(composition.resolve(session, source))
                 visual = picture(item, files, session.versions["resources"], self.version)
                 self.rows.append(dict(source=source, key=visual.key, nodes=len(visual.nodes), size=visual.size))
                 self.unique.setdefault(visual.key, visual)
