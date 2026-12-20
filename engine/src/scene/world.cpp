@@ -10,11 +10,13 @@
 #include <cmath>
 #include <set>
 #include <stdexcept>
+#include <string_view>
 
 namespace ifscape {
 namespace {
-void require(bool condition, const std::string& message) {
-    if (!condition) throw std::invalid_argument(message);
+void require(bool condition, std::string_view message) {
+    if (!condition)
+        throw std::invalid_argument(std::string(message));
 }
 template<class T> void decode(const Json& value, T& target) { value.get_to(target); }
 void decode(const Json& value, uint16_t& target) {
@@ -467,14 +469,14 @@ Entity& World::spawnPrefab(const std::string& id, const std::string& prefab, con
     size_t added = 0;
     try {
         for (const auto& row : rows) {
-            const auto& name = row.at("id").get_ref<const std::string&>();
-            auto& e = create(name);
+            const auto& entityId = row.at("id").get_ref<const std::string&>();
+            auto& e = create(entityId);
             ++added;
             loadEntity(e, row);
-            loadAcoustics(name, row);
+            loadAcoustics(entityId, row);
             if (validateNow) {
-                validateEntity(name, e);
-                require(!e.body2d || !e.body3d, name + ": conflicting physics dimensions");
+                validateEntity(entityId, e);
+                require(!e.body2d || !e.body3d, entityId + ": conflicting physics dimensions");
                 if (e.body2d)
                     validateBody(e, *e.body2d);
                 if (e.body3d)
@@ -485,10 +487,10 @@ Entity& World::spawnPrefab(const std::string& id, const std::string& prefab, con
         // A failed spawn must not leave voices, bodies or reused names behind.
         // Only erase keys inserted by this call, never pre-existing children.
         for (size_t i = 0; i < added; ++i) {
-            const auto& name = rows[i].at("id").get_ref<const std::string&>();
-            emitters_.erase(name);
-            zones_.erase(name);
-            objects_.erase(name);
+            const auto& entityId = rows[i].at("id").get_ref<const std::string&>();
+            emitters_.erase(entityId);
+            zones_.erase(entityId);
+            objects_.erase(entityId);
         }
         nextInstance_ = before;
         throw;
