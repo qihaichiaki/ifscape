@@ -42,6 +42,26 @@ class Lighting(unittest.TestCase):
     def save(self):
         self.op("save", stamp=self.session.stamp, content=self.session.doc.content)
 
+    def test_physical_sky_alone_is_3d_and_preserves_sparse_coefficients(self):
+        write_json(self.source, {"name": "sky", "entities": [], "environment": {"atmosphere": {}}})
+        self.session = Session(self.project)
+        self.assertEqual(self.session.dimension, "3d")
+        self.assertEqual(self.op("lighting")["environment"]["atmosphere"], {})
+        path = "/environment/atmosphere"
+        initial = self.session.doc.content
+        for bad in (True, 0, [], {"mie": False}, {"scale": 0}, {"sun": 9}, {"anisotropy": 0.96}, {"skyLight": 17}):
+            with self.subTest(bad=bad), self.assertRaises(Problem):
+                self.op("edit", path=path, value=bad)
+            self.assertEqual(initial, self.session.doc.content)
+        value = {"scale": 28, "seaLevel": -50, "skyLight": 2, "mie": 0}
+        self.op("edit", path=path, value=value)
+        self.save()
+        self.assertEqual(read_object(self.source)["environment"], {"atmosphere": value})
+        self.op("edit", path=path, value=False)
+        self.assertIs(self.op("lighting")["environment"]["atmosphere"], False)
+        self.op("undo")
+        self.assertEqual(self.op("lighting")["environment"]["atmosphere"], value)
+
     def test_inherited_probe_and_lamp_share_one_undo(self):
         listing = self.op("lighting", query="probe 窗", limit=1)
         self.assertEqual((listing["total"], len(listing["items"])), (2, 1))
@@ -107,6 +127,17 @@ class Lighting(unittest.TestCase):
         self.op("undo")
         self.save()
         self.assertEqual(self.source.read_bytes(), self.raw)
+
+    def test_sunlight_can_cross_hex_and_rgba_without_touching_other_colours(self):
+        self.op("edit", path="/environment/sun", value=[1, 0.7, 0.3, 1])
+        self.save()
+        self.session = Session(self.project)
+        self.op("edit", path="/environment/sun", value="#ffffff")
+        self.assertEqual(self.op("lighting")["environment"]["sun"], "#ffffff")
+        self.op("undo")
+        self.assertEqual(self.op("lighting")["environment"]["sun"], [1, 0.7, 0.3, 1])
+        with self.assertRaises(Problem):
+            self.op("edit", path="/environment/sun", value=[1, 0.9, 0.5])
 
     def test_reflections_sparse_defaults_framed_stats_and_one_undo(self):
         defaults = dict(reflections=0, reflectionDistance=35, reflectionThickness=0.15, reflectionRoughness=0.56)

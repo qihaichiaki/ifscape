@@ -1,6 +1,7 @@
 import {$,$$,icon,errorLabel} from './ui.js';
 import {showTrial,same} from './trial.js';
 import {Lighting,angles,lightingTabs} from './lighting.js';
+import {airKey} from './atmosphere.js';
 import {sample,SequenceDraft,startKeys,cameraKey,initial} from './sequence-data.js';
 import {SequencePane,editorHead} from './sequence-pane.js';
 import {SequenceTime,drawPlot} from './sequence-time.js';
@@ -262,7 +263,7 @@ class SequenceEditor extends Lighting{
   change(key,value,active){
     const channel=this.section,before=structuredClone(this.values[channel]);
     super.change(key,value,active);
-    this.capture(channel,delta(before,this.values[channel]));
+    this.capture(channel,airKey(key)?{atmosphere:{[key]:value}}:delta(before,this.values[channel]));
   }
   preset(index){
     const before=structuredClone(this.values.environment);
@@ -283,10 +284,12 @@ class SequenceEditor extends Lighting{
   syncSample(row){
     this.refreshing=true;
     try{
+      const mode=this.sky.active;
       this.values={environment:row.environment,ocean:row.ocean||structuredClone(this.original.ocean)};
       this.sun=angles(row.environment.direction);
       super.setCamera(row.camera3d,'sequence');
       if(this.tab==='camera')this.pane.coordinates();
+      else if(mode!==this.sky.active&&['sun','air'].includes(this.tab))this.fields(this.tab);
       else this.refresh();
       this.readBack=false;
     }finally{this.refreshing=false;}
@@ -304,7 +307,7 @@ class SequenceEditor extends Lighting{
       clock.disabled=seq.begin<0||seq.at<0;
       const request={op:'observe',hidden:this.hidden,sequenceClock:clock.checked&&!clock.disabled,
         sequence:{...this.base,keys:seq.keys,at:seq.at}};
-      if(this.reflections.active)request.lightingStats=true;
+      if(this.reflections.active||['sun','air'].includes(this.tab))request.lightingStats=true;
       const plot=this.tab==='camera'&&seq.current!==this.plotted&&!this.playClock;
       if(plot){
         const n=seq.end===seq.begin?1:41;
@@ -316,9 +319,10 @@ class SequenceEditor extends Lighting{
         if(stale())return;
         this.reference=seq.current;this.referenceClock=request.sequenceClock;
       }
-      const {sequence:row}=await this.render(request,this.after);
+      const {sequence:row,lighting}=await this.render(request,this.after);
       if(stale())return;
       if(this.readBack)this.syncSample(row);
+      this.sky.render(lighting);
       if(plot){
         this.plotted=seq.current;
         this.plotTimes=request.sequence.times;

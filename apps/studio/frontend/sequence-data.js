@@ -123,6 +123,10 @@ export class SequenceDraft{
       }
     }
     row[channel]=copy({...base,...patch});
+    // Atmosphere is animated sparsely. Keep a sibling coefficient authored
+    // on this key without freezing every other field in the sampled sky.
+    if(channel==='environment'&&patch.atmosphere&&base.atmosphere)
+      row.environment.atmosphere={...base.atmosphere,...patch.atmosphere};
     if(present)keys[keys.indexOf(present)]=row;else keys.push(row);
     this.change(keys,row.at,group);
   }

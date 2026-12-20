@@ -77,10 +77,43 @@ class Trial(TestCase):
             dict(environment=dict(self.env, exposure=1)),
             dict(environment=dict(self.env, temporalAA=1)),
             dict(environment=dict(self.env, temporalSharpness=-1)),
+            dict(environment=dict(atmosphere={}, renderScale=0.75)),
+            dict(environment=dict(atmosphere={"unknown": 0})),
+            dict(environment=dict(atmosphere={"mie": -1})),
+            dict(environment=dict(atmosphere={"skyLight": True})),
+            dict(environment=dict(atmosphere=False, direction=[0, 0, 0])),
         ):
             with self.subTest(change=change), self.assertRaises(Problem):
                 lighting_compare.sample(self.s, {**self.args, **change})
         self.assertFalse(self.calls)
+
+    def test_sky_trial_preserves_draft_fields_without_writing_it(self):
+        path = "/environment/atmosphere"
+        self.s.doc.edit(dict(path=path, value=dict(mie=2, scale=10)), "ui")
+        original = self.s.doc.content
+        self.s.native.content = original
+
+        def draw(query, raw):
+            self.calls.append(query)
+            return dict(
+                session=dict(self.state),
+                image=self.frame.tobytes(),
+                lighting=dict(
+                    temporal=dict(inputSize=self.size, outputSize=self.size),
+                    atmosphere=dict(enabled=query["environment"].get("atmosphere") is not False),
+                ),
+            )
+
+        self.s.native.observe = draw
+        for value, expected in ((dict(scale=3), dict(scale=3, mie=2)), (False, False)):
+            args = dict(view="game", environment=dict(atmosphere=value))
+            result = lighting_compare.sample(self.s, args).render()
+            self.assertEqual(self.calls[-2]["environment"], {})
+            self.assertEqual(self.calls[-1]["environment"], {"atmosphere": expected})
+            self.assertEqual(result["kind"], "atmosphere")
+            self.assertEqual(result["changes"], [{"path": path, "value": expected}])
+            self.assertEqual(result["after"]["enabled"], bool(expected))
+            self.assertEqual(original, self.s.doc.content)
 
     def test_refuse_missing_sizes_or_history(self):
         def draw(query, raw):

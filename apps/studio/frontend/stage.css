@@ -82,6 +82,8 @@ dialog:has(.lighting-desk) .dialog-actions{flex:none;background:var(--panel2)}
 .trial-motion{display:flex;align-items:center;background:var(--panel2);gap:8px;padding:4px 10px;color:var(--muted)}
 .trial-motion input{flex:1}
 .trial-motion button{color:var(--mint);width:25px;height:25px}
+.trial-motion :is(#lightCells,#lightFog){width:auto;padding:0 7px;font-size:11px;background:#161c22}
+.trial-motion :is(#lightCells,#lightFog).alert{color:var(--gold)}
 .trial-motion .mono{min-width:61px;text-align:right}
 .lighting-toolbar,.lighting-info,.lighting-tabs,.lighting-write,.lighting-lamp,#lightFov{
   display:flex;align-items:center;gap:7px
@@ -141,6 +143,11 @@ dialog:has(.lighting-desk) .dialog-actions{flex:none;background:var(--panel2)}
 .field-tabs{margin:12px 0 10px;background:#151a20;padding:3px;border-radius:5px}
 .field-tabs button{flex:1;color:var(--muted);padding-inline:3px;white-space:nowrap}
 .field-tabs button[aria-pressed=true]{background:#294443;color:var(--mint)}
+.field-tabs.sky-mode{margin-block:9px}
+.sky-actions{display:flex;gap:4px}
+.sky-actions button{flex:1;white-space:nowrap;font-size:11px;padding:3px}
+.sky-actions button:first-child{flex:1.55}
+.sky-link{color:var(--mint);font-size:12px;padding:2px 7px}
 #lightFrame.caust-pick{cursor:crosshair}
 #lightFrame.caust-active #lightWipe input{top:calc(85% - 19px)}
 #pixelCard [data-pixel-sun]{margin:0 0 4px;width:100%;color:var(--gold)}
