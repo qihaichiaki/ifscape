@@ -35,12 +35,17 @@ public:
             return;
         const bool capture = requested_ && playing && glfwGetWindowAttrib(window, GLFW_FOCUSED);
         if (capture != captured_) {
+            // End active drags before GLFW restores the pre-capture cursor.
+            // Its canvas position has no relation to the virtual coordinates.
+            if (!capture) {
+                for (const auto* name : {"LEFT", "RIGHT", "MIDDLE"})
+                    input.button(name, false);
+                input.key("POINTER_LOCK", false);
+            }
             captured_ = capture;
             glfwSetInputMode(window, GLFW_CURSOR, capture ? GLFW_CURSOR_DISABLED : GLFW_CURSOR_NORMAL);
             if (capture)
                 glfwGetCursorPos(window, &lastX_, &lastY_);
-            else
-                input.key("POINTER_LOCK", false);
         }
         if (capture) {
             // A scene replacement may have reset Input while still focused.
