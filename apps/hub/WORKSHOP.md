@@ -1,0 +1,97 @@
+## 第一次启动
+
+1. 把整个工作包解压到可写位置，保留同层的 **Ifscape.exe**、**Ifscape.Cli.exe**、**Engine** 和 **Runtime**。尽量选短路径，避免 Windows 旧工具的路径长度限制。
+2. 双击 **Ifscape.exe**，点「开发环境」查看每项工具的状态，再点「校验安装」。校验按本地清单检查文件，只报告问题，不替换文件。
+3. 点「新建工程 → 示例工程 → 咕噜 · 小飞鱼」，填一个新名字，点「创建并打开工作台」。首次编译可能需要几分钟。浏览器打开 Studio 后按 **F5**，点游戏画面，按住空格或鼠标左键让小鱼鼓腮，松开吹出泡泡，划过泡泡奏出声音。按 **F8** 暂停标记，按 **Shift + F5** 停止。
+4. 下一次从「工程库」继续。按 **Ctrl + O** 也可以打开其他可信工程的 `game.json`。打开工程会运行其中的构建代码和脚本。
+
+默认工程库为工作包旁的 `Projects`。例如 `创作\Ifscape\Ifscape.exe` 创建的工程会保存在 `创作\Projects`。可以在「开发环境」另选新建工程的父目录。已创建的工程位置保持不变。
+
+### 系统工具
+
+| 要做的事 | 需要准备 |
+| --- | --- |
+| 启动 Hub 和 CLI | Windows x64、.NET Framework 4.x。已附带 Python 和 Python 依赖 |
+| 编译 Web 游戏 | CMake 3.22+ 和 Ninja，均可使用 Visual Studio 中的 CMake 工具。Web 编译器为 Emscripten 4.0.16 |
+| 运行 Studio 和 Web 回放 | 同上，另需支持 WebGL 2 的 Edge 或 Chrome |
+| 编译 Windows 游戏 | Visual Studio Installer 的「使用 C++ 的桌面开发」，勾选 MSVC x64、Windows SDK 和 CMake 工具 |
+| 从 Blender 源文件导出 | 自备 Blender，参考 [Blender 导入说明](Engine/docs/blender.md)。运行随包示例无需 Blender |
+
+只做 Web 开发时，也可以把已安装的 CMake 与 Ninja 可执行文件目录加入当前 PowerShell 的 `PATH`，从该窗口启动若境中心。浏览器不在常见位置时，可在同一窗口将 `$env:IFSCAPE_BROWSER` 设为其完整路径。检查通过说明已找到依赖，实际编译和回放还会用到本机图形驱动。
+
+## 选择起点
+
+| 想做什么 | 新建时选择 | 命令行模板名 |
+| --- | --- | --- |
+| 从简洁场景起步 | 基础模板 2D 或 3D | `basic2d`、`basic3d` |
+| 学习 C++ 游戏逻辑 | 星点收集、三盏灯 | `2d`、`3d` |
+| 学习 Lua 控制与动作 | 节拍接力、平台动作、[云桥信使](Engine/templates/thirdperson/README.md) | `lua`、`platformer`、`thirdperson` |
+| 拆解角色表情和程序化美术 | [咕噜](Engine/examples/minnow/README.md)、云笺驿站 | `minnow`、`skyway` |
+
+新建时会复制示例并分配独立存档 ID。请修改新工程，保留 `Engine` 内的原例。学习资料包括 [场景](Engine/docs/scenes.md)、[角色](Engine/docs/character3d.md)、[形态键](Engine/docs/morph3d.md)、[导航](Engine/docs/navigation3d.md)、[材质](Engine/docs/materials.md)、[光照](Engine/docs/lighting.md)、[声音](Engine/docs/audio.md) 和 [Studio 三维编辑](Engine/docs/studio-3d.md)。资料中的 `python ifscape.py` 在工作包根目录可换成 `.\Ifscape.Cli.exe`，引用引擎自带示例时使用 `.\Engine\examples\…`。
+
+## 从 PowerShell 或 Agent 创作
+
+在含有 `Ifscape.Cli.exe` 的文件夹打开 PowerShell。每条命令都能独立运行。用 `--json` 取得结构化结果，用 `--help` 查看子命令选项。`hub doctor --require` 会针对所选流程返回退出码，可检查 `studio`、`web`、`web-test`、`windows` 或 `art`。
+
+```powershell
+$cli = ".\Ifscape.Cli.exe"
+& $cli hub verify --json
+& $cli hub doctor --require studio --json
+$created = & $cli hub create "我的飞鱼" --template minnow --json | ConvertFrom-Json
+if (-not $created.ok) { throw $created.error.message }
+$game = $created.path
+& $cli validate $game --json
+& $cli studio open $game -j 3
+```
+
+关闭 Studio 后可以继续。重开 PowerShell 时先重新设置 `$cli`，把 `$game` 设为已有工程的完整路径。`hub library --json` 列出工程和内置示例，`hub remember $game --json` 把已有工程加入最近列表。
+
+```powershell
+& $cli build $game -p web -j 3 --json
+& $cli test $game -p web --render -j 3 --json
+& $cli package $game -p web -j 3 --dest .\dist --json
+& $cli hub doctor --require windows --json
+& $cli test $game -p windows --render -j 3 --json
+& $cli package $game -p windows -j 3 --dest .\dist --json
+```
+
+Studio 预览、回放和正式包各自使用独立构建，首次启动时允许编译。导出结果中的 `archive` 指向 ZIP，`sha256` 可用 `Get-FileHash` 核对。解压 Windows 游戏后运行其中的 EXE，保留同层 `data`。Web 游戏应通过静态 HTTP 服务打开。在本机试运行导出的 Web 包可用以下命令，目录替换为导出结果中的 `directory`。在浏览器打开 http://127.0.0.1:8123/，按 **Ctrl + C** 停止服务。
+
+```powershell
+.\Runtime\python.exe -I -B -m http.server 8123 --bind 127.0.0.1 --directory "导出目录"
+```
+
+用内置 Python 制作资源时，无需配置全局 Python 环境。下面的命令在新目录生成小飞鱼模型、泡泡和音效，原工程保持不变。
+
+```powershell
+$out = Join-Path $env:TEMP ("minnow-" + [guid]::NewGuid())
+.\Runtime\python.exe -E -s -B -X utf8 "$game\art\drops.py" $out
+.\Runtime\python.exe -E -s -B -X utf8 "$game\art\minnow.py" "$out\minnow.glb"
+```
+
+## 迁移或升级
+
+先关闭工作台和游戏，备份工程、存档、反馈和设置。新版本解压到新文件夹，保留原安装。复制完整工程文件夹后按 **Ctrl + O** 选择新位置的 `game.json`，或在「开发环境」把工程库指向已有父目录。保留 `game.json` 中的 `id` 可继续关联同一游戏的存档。手动设置的库路径是本机绝对路径，搬家后请重新核对。
+
+在旧版和新版分别运行 `.\Ifscape.Cli.exe paths --json`，核对 `saves`、`studio` 和 `feedback` 的实际位置。下列示例先读取旧工作包的存档路径，再预览迁移清单。请将 `..\旧版` 换成原安装目录。
+
+```powershell
+$cli = ".\Ifscape.Cli.exe"
+$old = & "..\旧版\Ifscape.Cli.exe" paths get saves --json | ConvertFrom-Json
+$from = $old.paths.saves.path
+& $cli paths migrate saves --from $from --json
+```
+
+确认来源与目的地不同且没有冲突，再复制并校验。迁移会保留原件。遇到 `conflict` 请分别备份和检查两份文件。
+
+```powershell
+& $cli paths migrate saves --from $from --copy --json
+& $cli paths migrate saves --from $from --verify --json
+```
+
+迁移反馈和工作台设置时，在查询、预览、复制、校验四步中分别将 `saves` 换为 `feedback` 或 `studio`。浏览器站点数据单独保存在对应浏览器和地址下。编译缓存可以重新生成。
+
+## 随附许可
+
+引擎运行库及字体见 [许可与来源](Engine/licenses/README.md)。Python 许可见 [Runtime/LICENSE.txt](Runtime/LICENSE.txt)，各 Python 依赖的许可位于 `Engine\.local\tools\python\*.dist-info\licenses`。独立版 SDK 的许可保留在 `Engine\.local\tools\emsdk-4.0.16` 的组件目录内。对外发布前请核对自己的素材、示例与工具使用授权。
