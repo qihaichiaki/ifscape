@@ -78,6 +78,14 @@ def exercise(page, run, game, reports):
     node.click()
     page.wait_for_selector('[data-action="instanceRoot"]')
     require(inspect(run)["selection"] == CHILD, "Could not select an inherited child")
+    page.locator('#panel-inspector [data-action="lighting"]').click()
+    page.wait_for_selector('[data-light-tab="light"].on')
+    budget = page.locator(".lighting-budget")
+    budget.wait_for()
+    require("分区" in budget.inner_text() and "上传" in budget.get_attribute("title"), "Missing light grid statistics")
+    shot(page, reports / "light-grid.png")
+    page.keyboard.press("Escape")
+    page.wait_for_selector("#modal", state="hidden")
     path = INTENSITY.replace("light/intensity", "position")
     change(page, path, 1.625, 1)
     page.wait_for_selector(f'[data-node="{CHILD}"] .changed-dot:not([hidden])')
@@ -113,6 +121,8 @@ def exercise(page, run, game, reports):
     command(page, run, "undo")
     command(page, run, "undo")
     command(page, run, "step", {"frames": 7})
+    stats = run.op("lighting", {"query": "Gate"})["runtime"]
+    require(stats["clusters"]["method"] in ("texture", "compute") and stats["localLights"] == 2, stats)
     lamp = game.path / LAMP
     updated = read_object(lamp)
     updated["position"] = [0, 1.375, 0]

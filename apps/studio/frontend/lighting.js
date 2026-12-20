@@ -305,13 +305,20 @@ export class Lighting extends Trial{
     this.budget.hidden=!stats;
     if(stats){
       const {localLights,probeVolumes,projectors,volumeLights,lightOverflow,projectorOverflow,volumeOverflow}=stats;
-      const overflow=lightOverflow||projectorOverflow||volumeOverflow;
+      const {clusters:c,indirectOverflow}=stats;
+      const overflow=lightOverflow||projectorOverflow||volumeOverflow||indirectOverflow;
       this.budget.classList.toggle('error',!!overflow);
       const text=`灯光 ${localLights}　投影 ${projectors}　散射 ${volumeLights}　探针 ${probeVolumes}`;
-      const alert=[lightOverflow&&'分区溢出 '+lightOverflow,projectorOverflow&&'投影舍弃 '+projectorOverflow,
-        volumeOverflow&&'散射舍弃 '+volumeOverflow].filter(Boolean);
-      this.budget.textContent=overflow?alert.join(' · '):text;
-      this.budget.title=text+'。当前取景的实际渲染统计，各可保留 8 盏投影灯和散射灯。';
+      const compute=c?.method==='compute';
+      const grid=!c?'':compute?`计算着色器 · 分区峰值 ${c.peakLights}/${c.lightsPerCell}`:
+        `纹理分区 · 每区上限 ${c.lightsPerCell}`;
+      const alert=[compute&&c.droppedSources&&'舍弃光源 '+c.droppedSources,
+        compute&&c.droppedLightLinks&&'舍弃分区引用 '+c.droppedLightLinks,
+        !compute&&lightOverflow&&'灯光超限 '+lightOverflow,projectorOverflow&&'投影舍弃 '+projectorOverflow,
+        volumeOverflow&&'散射舍弃 '+volumeOverflow,indirectOverflow&&'胶囊超限 '+indirectOverflow].filter(Boolean);
+      this.budget.textContent=overflow?alert.join(' · '):[text,grid].filter(Boolean).join('　');
+      this.budget.title=[text,grid,c&&`候选灯 ${stats.gridLights}/${c.activeLimit}，胶囊 ${stats.indirectShadows}/${c.contactLimit}`,
+        c&&`本帧光照数据上传 ${stats.lightUploadBytes} 字节`,compute&&'同一盏灯可能在多个分区超限。'].filter(Boolean).join('\n');
     }
     const show=this.volumeOn&&['light','probe'].includes(this.tab)&&this.live.entities[this.id]?.[this.tab];
     this.guides.canvas.hidden=!show;
