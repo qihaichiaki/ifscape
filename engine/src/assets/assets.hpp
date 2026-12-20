@@ -30,11 +30,18 @@ struct Paths {
 
 class Assets {
 public:
+  // Distinct logical paths stay visible to reload and audit. An identity
+  // is never recycled within this store, including after a rejected trial.
+  struct Source {
+      const Bytes& data;
+      uint64_t identity;
+  };
     explicit Assets(Paths paths);
     ~Assets();
     Assets(const Assets&) = delete;
     Assets& operator=(const Assets&) = delete;
     const Bytes& bytes(const std::string& name, size_t byteLimit = maxAssetBytes);
+    Source source(const std::string& name, size_t byteLimit = maxAssetBytes);
     std::string text(const std::string& name);
     Json json(const std::string& name);
     Json stats(const Assets* data=nullptr) const;
@@ -63,7 +70,18 @@ public:
     static uint64_t liveFiles();
 private:
     Paths paths_;
-    std::map<std::string,Bytes> cache_;
+    struct Order {
+        bool operator()(const Bytes& a, const Bytes& b) const;
+    };
+    struct Content {
+        uint64_t identity;
+        size_t references;
+    };
+    using Pool = std::map<Bytes, Content, Order>;
+    Pool pool_;
+    std::map<std::string, Pool::iterator> cache_;
+    uint64_t serial_{}, resident_{};
+    void release(Pool::iterator);
     std::set<std::string>* tracking_=nullptr;
     void retain(const std::set<std::string>& names);
     uint64_t hits_ = 0, size_ = 0;

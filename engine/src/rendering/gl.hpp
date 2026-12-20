@@ -6,6 +6,7 @@
 #include <glad/gl.h>
 #endif
 #include <utility>
+#include <tuple>
 
 namespace ifscape::render {
 enum class Kind { Array, Buffer, Texture, Framebuffer, Renderbuffer, Program, Sampler, Query };
@@ -98,10 +99,16 @@ public:
     const Texture& white() const { return white_; }
     size_t count() const { return cache_.size()+1; }
     size_t bytes() const;
-private:
+    size_t aliases() const { return aliases_.size(); }
+    size_t sharedBytes() const { return sharedBytes_; }
+
+  private:
     Assets& assets_;
     Texture white_;
     std::map<std::pair<std::string,bool>,Texture> cache_;
+    std::map<std::tuple<uint64_t, bool, bool>, const Texture*> uploaded_;
+    std::map<std::pair<std::string, bool>, const Texture*> aliases_;
+    size_t sharedBytes_{};
 };
 std::function<Bytes()> readFrame(int width,int height);
 std::unique_ptr<Graphics> createRenderer(Assets&);

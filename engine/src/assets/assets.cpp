@@ -3,6 +3,7 @@
 #include "core/hash.hpp"
 #endif
 #include <fstream>
+#include <cstring>
 #include <stdexcept>
 #include <algorithm>
 #ifdef __EMSCRIPTEN__
@@ -93,24 +94,62 @@ fs::path Paths::resolve(std::string_view relative,[[maybe_unused]] bool exact) c
 Assets::Assets(Paths paths) : paths_(std::move(paths)) {}
 Assets::~Assets() { clear(); }
 void Assets::clear() {
-    totalBytes -= size_; totalFiles -= cache_.size();
-    cache_.clear(); size_ = hits_ = 0;
+    totalBytes -= resident_;
+    totalFiles -= cache_.size();
+    cache_.clear();
+    pool_.clear();
+    resident_ = size_ = hits_ = 0;
 }
 uint64_t Assets::liveBytes() { return totalBytes; }
 uint64_t Assets::liveFiles() { return totalFiles; }
 const Bytes& Assets::bytes(const std::string& name, size_t byteLimit) {
+    return source(name, byteLimit).data;
+}
+bool Assets::Order::operator()(const Bytes& a, const Bytes& b) const {
+    // Most unrelated files have different sizes or differ immediately.
+    // A full byte comparison is required before sharing any storage.
+    if (a.size() != b.size())
+        return a.size() < b.size();
+    return !a.empty() && std::memcmp(a.data(), b.data(), a.size()) < 0;
+}
+Assets::Source Assets::source(const std::string& name, size_t byteLimit) {
     if (tracking_) tracking_->insert(name);
     const auto found = cache_.find(name);
     if (found != cache_.end()) {
-        if (found->second.size() > byteLimit)
+        const auto& [data, record] = *found->second;
+        if (data.size() > byteLimit)
             throw std::runtime_error("invalid asset size: " + name);
         ++hits_;
-        return found->second;
+        return {data, record.identity};
     }
     auto data = readBytes(paths_.resolve(name, assetExtension(name) == ".lua"), byteLimit);
-    const auto& value = cache_.emplace(name,std::move(data)).first->second;
-    size_ += value.size(); totalBytes += value.size(); ++totalFiles;
-    return value;
+    auto [entry, created] = pool_.try_emplace(std::move(data), Content{++serial_, 0});
+    try {
+        cache_.emplace(name, entry);
+    } catch (...) {
+        if (created)
+            pool_.erase(entry);
+        throw;
+    }
+    const auto n = entry->first.size();
+    if (created) {
+        resident_ += n;
+        totalBytes += n;
+    }
+    ++entry->second.references;
+    size_ += n;
+    ++totalFiles;
+    return {entry->first, entry->second.identity};
+}
+void Assets::release(Pool::iterator entry) {
+    const auto n = entry->first.size();
+    size_ -= n;
+    --totalFiles;
+    if (--entry->second.references == 0) {
+        resident_ -= n;
+        totalBytes -= n;
+        pool_.erase(entry);
+    }
 }
 std::string Assets::text(const std::string& name) {
     const auto& data = bytes(name);
@@ -124,7 +163,7 @@ Json Assets::json(const std::string& name) {
         // Failed first reads must be retryable without discarding unrelated
         // resources or invalidating references returned by earlier bytes().
         if (!cached) {
-            size_-=data.size(); totalBytes-=data.size(); --totalFiles;
+            release(cache_.at(name));
             cache_.erase(name);
         }
         throw;
@@ -132,8 +171,9 @@ Json Assets::json(const std::string& name) {
 }
 #ifdef IFSCAPE_DEV
 void Assets::recordHashes(Json& versions) const {
-    for (const auto& [name,bytes] : cache_) {
+    for (const auto& [name, content] : cache_) {
         if (name.starts_with("engine/") && !name.starts_with("engine/shaders/")) continue;
+        const auto& bytes = content->first;
         auto& entry=versions[assetExtension(name)==".lua"?"scripts":"resources"][name];
         entry=sha256({reinterpret_cast<const char*>(bytes.data()),bytes.size()});
     }
@@ -141,22 +181,29 @@ void Assets::recordHashes(Json& versions) const {
 #endif
 Json Assets::stats(const Assets* data) const {
     Json files = Json::object();
-    for (const auto& [name,bytes] : cache_) files[name] = bytes.size();
+    for (const auto& [name, content] : cache_)
+        files[name] = content->first.size();
     uint64_t size=size_, hits=hits_;
+    uint64_t resident = resident_, blobs = pool_.size();
     if (data) {
         hits+=data->hits_;
-        for (const auto& [name,bytes] : data->cache_) {
+        resident += data->resident_;
+        blobs += data->pool_.size();
+        for (const auto& [name, content] : data->cache_) {
+            const auto& bytes = content->first;
             if (!files.contains(name)) size+=bytes.size();
             files[name]=bytes.size();
         }
     }
-    return {{"count",files.size()},{"bytes",size},{"hits",hits},{"files",std::move(files)}};
+    return {{"count", files.size()},     {"bytes", size},  {"hits", hits},
+            {"residentBytes", resident}, {"blobs", blobs}, {"files", std::move(files)}};
 }
 bool Assets::unchanged(Json& report) const {
     // Use the actual bytes, including shader sources, font metrics and files
     // referenced by glTF. Size, mtime and an extension whitelist are insufficient.
     uint64_t checkedFiles=0, checkedBytes=0;
-    for (const auto& [name,bytes] : cache_) {
+    for (const auto& [name, content] : cache_) {
+        const auto& bytes = content->first;
         try {
             if (readBytes(paths_.resolve(name,true))==bytes) {
                 ++checkedFiles;
@@ -195,9 +242,7 @@ Assets::Trial::~Trial() {
 void Assets::retain(const std::set<std::string>& names) {
     std::erase_if(cache_,[&](const auto& item) {
         if (names.contains(item.first)) return false;
-        size_-=item.second.size();
-        totalBytes-=item.second.size();
-        --totalFiles;
+        release(item.second);
         return true;
     });
 }
