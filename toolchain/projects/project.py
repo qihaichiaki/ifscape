@@ -434,5 +434,12 @@ def build(project: Project, platform: str, directory: Path, *, clean: bool, no_b
     if no_build:
         from toolchain.build.lua_players import check_existing
 
-        check_existing(project, directory, platform, "release" if release else "dev" if dev else "test")
+        profile = "release" if release else "dev" if dev else "test"
+        if not check_existing(project, directory, platform, profile) and platform == "windows" and not dev:
+            # A source-built host can also contain a stale cook, including a
+            # previous opt-in subsequently removed from the project manifest.
+            from toolchain.build import identity, textures
+
+            if textures.setting(project.game) == "bc7" or (folder / "data" / textures.FOLDER).exists():
+                identity.verify_build(project, directory, platform, identity.identify(project), profile=profile)
     return folder

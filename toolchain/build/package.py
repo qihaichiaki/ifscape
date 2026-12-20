@@ -61,7 +61,7 @@ def _can_replace(folder: Path, archive: Path, manifest: Path, owner: str, platfo
         raise Problem("changed_package", f"Existing package in {folder.parent} is unmanaged or modified. Use --dest.")
 
 
-_COMPRESSED_MEDIA = {".png", ".jpg", ".jpeg", ".webp", ".ogg", ".opus", ".mp3", ".flac", ".mp4", ".webm"}
+_COMPRESSED_MEDIA = {".png", ".jpg", ".jpeg", ".webp", ".dds", ".ogg", ".opus", ".mp3", ".flac", ".mp4", ".webm"}
 
 
 def _ms(start):
@@ -123,16 +123,7 @@ def _payload(project, platform, binary, profile):
         raise Problem("stale_build", "Player or sources changed since the build. Rebuild before packaging.")
     files = dict(receipt["program"])
     if platform == "windows":
-        data = {"data/" + name: sha for part in ("resources", "scripts") for name, sha in versions[part].items()}
-        generated = {"data/engine/font.json", "data/engine/font.png"}
-        if profile == "dev":
-            generated.update({"data/engine/playtest.json", "data/engine/playtest/font.json",
-                              "data/engine/playtest/font.png"})
-        staged = receipt.get("files", {})
-        if (set(staged) != data.keys() | generated or receipt.get("data") != identity.fingerprint(staged)
-                or any(staged[name] != value for name, value in data.items())):
-            raise Problem("stale_build", "Incomplete resource inventory. Rebuild before packaging.")
-        files.update(staged)
+        files.update(identity.windows_files(project, versions, receipt, profile))
     return files, identity.fingerprint(versions)
 
 

@@ -19,8 +19,8 @@ import time
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from toolchain.build.toolchain import ROOT, cmake, environment
-from toolchain.projects.project import Project, Problem, VERSION, scratch_dir, write_json
-from toolchain.build import identity
+from toolchain.projects.project import Project, Problem, VERSION, read_object, scratch_dir, write_json
+from toolchain.build import identity, textures
 from toolchain.build.content import ordered_map, sha256
 from toolchain.workspace import locations
 from toolchain.build.font_atlas import bake
@@ -229,7 +229,9 @@ def web_shell(project, release):
     return html_source.replace("@TITLE@", html.escape(project.game["title"]))
 
 
-def stage(project, build: Path, platform: str, *, dev=False, release=False, receipt=None, sequence: Path | None = None):
+def stage(
+    project, build: Path, platform: str, *, dev=False, release=False, receipt=None, sequence: Path | None = None, jobs=2
+):
     binary = build / "bin"
     check_output(binary)
     binary.mkdir(exist_ok=True)
@@ -270,10 +272,22 @@ def stage(project, build: Path, platform: str, *, dev=False, release=False, rece
     generated = {"engine/font.png", "engine/font.json"}
     if dev:
         generated.update({"engine/playtest.json", "engine/playtest/font.png", "engine/playtest/font.json"})
-    removed, sizes = prune(data, mapping.keys() | generated)
+    mode = textures.setting(project.game)
+    selection = None
+    if platform == "windows" and not dev and mode == "bc7":
+        # A model may contain several embedded images. Resolve their hashes
+        # before pruning, then check the plan against the bytes actually staged.
+        started = time.perf_counter()
+        sources = [(k, path) for k, path in mapping.items() if not k.lower().endswith(".lua")]
+        original = dict(ordered_map(lambda item: (item[0], sha256(item[1])), sources))
+        selection = textures.plan(project, original)
+        plan_ms = round((time.perf_counter() - started) * 1000, 2)
+    mounted = mapping.keys() | generated
+    if selection:
+        mounted.update(selection.files())
+    removed, sizes = prune(data, mounted)
     changed, entries = [], []
-    work = {"files": len(mapping) + len(generated), "removed": len(removed), "deleted": removed[:20],
-            "dataPacked": False}
+    work = {"files": len(mounted), "removed": len(removed), "deleted": removed[:20], "dataPacked": False}
 
     def sync(entry):
         rel, source = entry
@@ -305,6 +319,14 @@ def stage(project, build: Path, platform: str, *, dev=False, release=False, rece
         entries.append(entry)
         if copied:
             changed.append(entry[0])
+    if platform == "windows" and not dev and textures.setting(read_object(data / "game.json")) != mode:
+        raise Problem("source_changed", "game.json /player/windowsTextures changed while building. Build again.")
+    if selection:
+        for name, _, digest in entries:
+            if name in original and digest != original[name]:
+                raise Problem(
+                    "source_changed", f"Resource changed during BC7 planning: {name}. Build again.", file=name
+                )
     cache = build / ".ifscape-glyphs"
     check_output(cache)
     if dev or receipt is not None:
@@ -313,6 +335,12 @@ def stage(project, build: Path, platform: str, *, dev=False, release=False, rece
         versions = identity.identify(project, source_hashes, inputs=inputs)
         if dev:
             write_changed(data / "engine/playtest.json", identity.encode(versions).decode("utf-8"))
+    if selection:
+        work["textures"], derived, discarded = textures.generate(project, data, selection, jobs)
+        work["textures"]["planMs"] = plan_ms
+        entries.extend(derived)
+        removed.extend(discarded)
+        work.update(removed=len(removed), deleted=removed[:20], files=len(entries) + len(generated))
     # Adding controls must not move game glyphs inside the texture. Even tiny
     # UV changes can change text coverage in a saved, otherwise identical PNG.
     bake(project.path, data/"engine", cache, mapping, work)
@@ -446,7 +474,7 @@ def build_player(project, build, platform, jobs, tests, clean, log, dev, release
     start = time.perf_counter()
     receipt = {}
     work = {
-        "resources": stage(project, build, platform, dev=dev, release=release, receipt=receipt),
+        "resources": stage(project, build, platform, dev=dev, release=release, receipt=receipt, jobs=jobs),
         "dev": dev,
         "release": release,
     }
@@ -457,7 +485,7 @@ def build_player(project, build, platform, jobs, tests, clean, log, dev, release
         key, rebuilt = None, False
     else:
         key, rebuilt = compile_player(project, build, platform, jobs, tests, clean, log, dev, release, receipt, work)
-    if (player or rebuilt) and identity.identify(project) != receipt["versions"]:
+    if (player or rebuilt or "textures" in work["resources"]) and identity.identify(project) != receipt["versions"]:
         raise ValueError("Project or engine changed while building. Build again.")
     identity.record(project, build, platform, **receipt, key=key, rebuilt=rebuilt, profile=profile, lua_player=player)
     if player:
