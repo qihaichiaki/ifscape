@@ -46,7 +46,15 @@ function drive.step(c, s, dt)
     if s.speed > 0.14 then
         local target = math.deg(math.atan(x, z)) -- This model faces +Z.
         local delta = (target - s.yaw + 180) % 360 - 180
-        local turn = (actor.grounded and 940 or 540) * dt
+        -- At an almost exact reversal, pivot out over the landing foot.
+        -- A deliberate diagonal still follows the shorter arc.
+        local landing = s.motion == "approach" or (actor.grounded and s.landingAge and s.landingAge <= .12)
+        if landing and s.plant and math.abs(delta) > 178 then
+            delta = (s.plant < .5 and -1 or 1)*math.abs(delta)
+        end
+        -- Keep the airborne turn rate at contact, then regain full speed.
+        local ground = actor.grounded and math.min(1,(s.landingAge or 1)/.15) or 0
+        local turn = (540 + 400*ground)*dt
         s.yaw = (s.yaw + math.max(-turn, math.min(turn, delta * 0.32))) % 360
     end
     return support
