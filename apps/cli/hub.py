@@ -14,8 +14,17 @@ import sys
 
 from toolchain.workspace import locations, workspace, recent as history
 from toolchain.workspace.diagnostics import TARGETS
-from toolchain.projects.project import (BUNDLED_EXAMPLES, ROOT, VERSION, Problem, Project, check_folder_name, new_project,
-                      projects, read_object)
+from toolchain.projects.project import (
+    BUNDLED_EXAMPLES,
+    ROOT,
+    VERSION,
+    Problem,
+    Project,
+    check_folder_name,
+    new_project,
+    projects,
+    read_object,
+)
 
 TEMPLATES = ("basic2d", "basic3d", "2d", "3d", "lua", "platformer", "thirdperson", *BUNDLED_EXAMPLES)
 
@@ -60,8 +69,12 @@ def register(command):
     create = add("create", "Create one project and add it to recent projects")
     create.add_argument("title", help="display name and new folder name, including Unicode")
     create.add_argument("--parent", help="existing or new parent folder, defaults to the game library")
-    create.add_argument("--template", choices=TEMPLATES, default="basic2d",
-                        help="empty scenes (basic2d/basic3d), gameplay starters or art studies (minnow/skyway)")
+    create.add_argument(
+        "--template",
+        choices=TEMPLATES,
+        default="basic2d",
+        help="empty scenes (basic2d/basic3d), gameplay starters or art studies (minnow/skyway)",
+    )
     create.add_argument("--id", help="optional explicit internal id")
     add("remember", "Validate project identity and add its current path to recents").add_argument("path")
     add("forget", "Remove a recent location only; leave every file intact").add_argument("path")
@@ -71,10 +84,16 @@ def settings(*, diagnose=True):
     main = locations.home()
     receipt = workspace.guard(main / "package.json")
     runtime = read_object(receipt) if receipt.is_file() else {}
-    result = {**workspace.scope(), "library": str(locations.game_library()), "home": str(main),
-              "version": VERSION, "revision": runtime.get("revision"),
-              "settingsRevision": locations._config()["revision"],
-              "python": sys.version.split()[0], "emsdk": runtime.get("emsdk")}
+    result = {
+        **workspace.scope(),
+        "library": str(locations.game_library()),
+        "home": str(main),
+        "version": VERSION,
+        "revision": runtime.get("revision"),
+        "settingsRevision": locations._config()["revision"],
+        "python": sys.version.split()[0],
+        "emsdk": runtime.get("emsdk"),
+    }
     if diagnose:
         from toolchain.build import toolchain
         try:
@@ -101,8 +120,12 @@ def _row(game):
     path = game.path
     info = {"id": game.id, "copy": game.copy_id, "title": game.game.get("title") or path.name,
             "path": str(path), "scene": game.game.get("scene")}
+    return _with_cover(info)
+
+
+def _with_cover(info):
     try:
-        cover = workspace.guard(path / "cover.png")
+        cover = workspace.guard(Path(info["path"]) / "cover.png")
         if cover.is_file() and cover.stat().st_size <= 16 * 1024 * 1024:
             info["cover"] = str(cover)
     except (OSError, Problem):
@@ -240,11 +263,13 @@ def budget(project=None, memory_mib=None):
 def dispatch(args):
     if args.action == "export":
         from toolchain.workspace.game_export import export_game
+
         return export_game(args)
     if args.action == "settings":
         return settings()
     if args.action == "doctor":
         from toolchain.workspace.diagnostics import inspect_tools
+
         info = settings(diagnose=False)
         info.update(inspect_tools(installed=bool(info["revision"])))
         if args.require:
@@ -274,7 +299,8 @@ def dispatch(args):
     if args.action == "create":
         title = check_folder_name(args.title)
         parent = workspace.guard(args.parent) if args.parent is not None else locations.game_library()
-        return _remember(new_project(str(parent / title), args.template, args.id, title, auto_id=args.id is None))
+        created = new_project(str(parent / title), args.template, args.id, title, auto_id=args.id is None)
+        return _remember(_with_cover(created))
     if args.action == "remember":
         return _remember(_row(Project.load(str(workspace.guard(args.path)))))
     folder = workspace.guard(args.path)

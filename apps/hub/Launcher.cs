@@ -558,7 +558,8 @@ internal partial class Launcher {
             var reason = Get(error, "message", "本机命令失败。");
             foreach (string key in new[] { "remedy", "reason", "source", "path", "file", "log" }) {
                 string value = Get(error, key);
-                if (value.Length > 0) reason += "\n" + value.Substring(0, Math.Min(1600, value.Length));
+                if (value.Length > 0) reason += "\n" + (key == "log" && value.Length > 1600
+                    ? "…\n" + value.Substring(value.Length - 1600) : value.Substring(0, Math.Min(1600, value.Length)));
             }
             throw new Exception(reason);
         }

@@ -140,6 +140,10 @@ class HubTests(unittest.TestCase):
                 self.assertTrue(result["ok"], result["issues"])
                 self.assertGreater(result["tests"], 0)
                 self.assertTrue(any((game.path / "art").glob("*.py")))
+                self.assertEqual(Path(row["cover"]), game.path / "cover.png")
+                self.assertEqual(sha256(Path(row["cover"])), sha256(source / "cover.png"))
+                self.assertLess(Path(row["cover"]).stat().st_size, 2 * 1024 * 1024)
+                self.assertEqual(self.run_hub("remember", game.path)["cover"], row["cover"])
                 script = source / "assets/scripts/main.lua"
                 original = script.read_bytes()
                 (game.path / "assets/scripts/main.lua").write_bytes(b"-- independent")
@@ -362,13 +366,23 @@ class HubTests(unittest.TestCase):
         def receipt():
             write_json(studio, {"version": installation.VERSION, "component": "Studio", "files": files})
             write_json(authoring, {"version": installation.VERSION, "files": inputs})
-            write_json(self.home / "package.json", dict(registration, sha256={
-                "Ifscape.exe": sha256(launch), "Engine/Studio.json": sha256(studio),
-                installation.AUTHORING: sha256(authoring),
-                "../outside": "ignored"}))
+            write_json(
+                self.home / "package.json",
+                dict(
+                    registration,
+                    sha256={
+                        "Ifscape.exe": sha256(launch),
+                        "Engine/Studio.json": sha256(studio),
+                        installation.AUTHORING: sha256(authoring),
+                        "../outside": "ignored",
+                    },
+                ),
+            )
 
         with (
-            patch.object(installation, "core_files", return_value=("Ifscape.exe", "Engine/Studio.json", installation.AUTHORING)),
+            patch.object(
+                installation, "core_files", return_value=("Ifscape.exe", "Engine/Studio.json", installation.AUTHORING)
+            ),
             patch.object(installation.web_sdk, "installed", return_value=(self.home / "sdk", "shared")),
         ):
             launch.write_bytes(b"original")
@@ -379,9 +393,17 @@ class HubTests(unittest.TestCase):
                 self.run_hub("verify")
             self.assertEqual(caught.exception.details["failures"], {shader_name: "missing"})
             shader.write_bytes(b"shader")
-            for name in ("Engine/engine/../userdata", "Runtime/Lib/a:stream", "Engine/toolchain//a",
-                         "Engine/toolchain/CON.py", shader_name.upper(), "Engine/.local/secret.txt",
-                         r"Engine/toolchain/a\..\secret", "/Engine/docs/demo.md", "Runtime/Lib/a./source.py"):
+            for name in (
+                "Engine/engine/../userdata",
+                "Runtime/Lib/a:stream",
+                "Engine/toolchain//a",
+                "Engine/toolchain/CON.py",
+                shader_name.upper(),
+                "Engine/.local/secret.txt",
+                r"Engine/toolchain/a\..\secret",
+                "/Engine/docs/demo.md",
+                "Runtime/Lib/a./source.py",
+            ):
                 inputs[name] = "a" * 64
                 receipt()
                 with self.subTest(entry=name):
@@ -496,7 +518,10 @@ class HubTests(unittest.TestCase):
             self.assertEqual(caught.exception.details["stage"], "build")
             self.assertEqual(caught.exception.details["log"], "missing")
             self.assertFalse(parent.exists())
-        with patch.object(game_export, "build", return_value=binary) as build, patch.object(game_export, "package", package):
+        with (
+            patch.object(game_export, "build", return_value=binary) as build,
+            patch.object(game_export, "package", package),
+        ):
             first = self.run_hub(*args)
             self.assertEqual(build.call_args.kwargs["jobs"], 3)
             self.assertTrue(build.call_args.kwargs["release"])

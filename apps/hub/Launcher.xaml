@@ -272,7 +272,10 @@
      </ScrollViewer>
      <DockPanel Grid.Row="2" Margin="0,14,0,0">
       <Button x:Name="StartExport" DockPanel.Dock="Right" Style="{StaticResource Primary}" Height="40" Content="构建并导出 ZIP"/>
-      <TextBlock VerticalAlignment="Center" Style="{StaticResource Hint}" Text="仅导出可信的工程。请先保存工作台中的改动。" Margin="0,0,12,0"/>
+      <StackPanel VerticalAlignment="Center" Margin="0,0,12,0">
+       <TextBlock x:Name="ExportDestination" FontSize="13" TextTrimming="CharacterEllipsis"/>
+       <TextBlock Style="{StaticResource Hint}" Text="仅导出可信的工程。请先保存工作台中的改动。" Margin="0,4,0,0"/>
+      </StackPanel>
      </DockPanel>
     </Grid>
 

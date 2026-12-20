@@ -313,9 +313,14 @@ internal partial class Launcher {
         if (exportPlan == null) return;
         Show("ExportIssue", false);
         Show("ExportResult", false);
-        Btn("StartExport").IsEnabled = !String.IsNullOrWhiteSpace(Field("OutputParent").Text);
+        string parent = Field("OutputParent").Text;
+        bool ready = !String.IsNullOrWhiteSpace(parent);
+        Btn("StartExport").IsEnabled = ready;
+        Label("ExportDestination").Text = ready ? "导出到    " + CompactPath(parent) : "请选择导出父目录";
+        Label("ExportDestination").ToolTip = Field("OutputParent").ToolTip = parent;
         Json choices = Child(Child(exportPlan, "storageOptions"), ExportPlatform());
         Label("StorageNote").Text = Get(choices, ExportDev() ? "dev" : "release");
+        if (!busy && page == "Export") Note("每次都会生成一份新的本地游戏包。");
     }
     private async Task ExportPlayer() {
         ExplainExport();
