@@ -101,7 +101,15 @@ function Test-HubPlayer {
     (Get-HubControl PlayerWidth).Text = '1366'
     (Get-HubControl PlayerHeight).Text = '768'
     $renderer = Get-HubControl PlayerRenderer
-    $renderer.SelectedItem = $renderer.Items | Where-Object { $_.Tag.id -eq 'd3d12' }
+    $choices = @($renderer.Items | ForEach-Object { $_.Tag.id } | Sort-Object)
+    if (($choices -join ',') -ne 'auto,d3d12,gl43' -or $renderer.SelectedItem.Tag.id -ne 'auto') {
+        throw 'Incorrect Windows renderer choices or default in the installed Hub'
+    }
+    foreach ($id in 'auto', 'gl43', 'd3d12') {
+        $renderer.SelectedItem = $renderer.Items | Where-Object { $_.Tag.id -eq $id }
+        $note = (Get-HubControl RendererNote).Text
+        if (!$note -or $note -ne $renderer.SelectedItem.Tag.note) { throw ('Incorrect renderer guidance for ' + $id) }
+    }
     $texture = Get-HubControl PlayerTextures
     $texture.SelectedItem = $texture.Items | Where-Object { $_.Tag.id -eq 'bc7' }
     if ((Get-HubControl PlayerRenderer).SelectedItem.Tag.id -ne 'd3d12') { throw 'Missing renderer choice' }

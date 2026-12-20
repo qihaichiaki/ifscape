@@ -93,6 +93,20 @@ def reuse_prefab(cli, project):
     require(item["effective"]["mesh"] == source["mesh"], "Installed CLI did not resolve linked scene content")
 
 
+def native_device(report, requested):
+    device = report.get("device") or {}
+    path = device.get("path")
+    expected = {"gl43": ("opengl", "OpenGL"), "d3d12": ("d3d12", "Direct3D 12")}
+    require(
+        path in expected
+        and expected[path] == (report.get("host"), device.get("backend"))
+        and device.get("requested") == requested
+        and requested in ("auto", path),
+        f"Inconsistent Windows renderer for {requested}: {report.get('host')} / {device}",
+    )
+    return device
+
+
 def review_course(cli, project, out):
     """Collect an offline visual and audio review without a compiler ledger."""
     folder = out / "运动研读"
@@ -115,7 +129,16 @@ def review_course(cli, project, out):
         folder,
     )
     report = read_object(folder / "index.json")
-    require(report["host"] == "opengl" and result["ticks"] == [0, 82, 150], "Missing study moments")
+    automatic = native_device(report, "auto")
+    require(automatic == native_device(result, "auto"), "The study reply and its index disagree about the device")
+    require(result["ticks"] == [0, 82, 150], "Missing study moments")
+    # Only force the working path. An OpenGL machine may lack D3D12 and the
+    # converse is also possible. This must reuse the same prebuilt test host.
+    path = automatic["path"]
+    pointer = "/resources/gpu/device/path"
+    manual = cli("inspect", project, "-p", "windows", "--render", "--no-build", "--renderer", path, "--select", pointer)
+    require(manual["selected"][pointer] == path, "The player did not use the requested renderer")
+    explicit = native_device(manual, path)
     require(read_object(project / "game.json")["script"] in report["sourceFiles"], "Missing Lua source")
     require((folder / "index.html").is_file() and (folder / "sheet.png").is_file(), "Missing visual review")
     images = []
@@ -128,7 +151,13 @@ def review_course(cli, project, out):
     with wave.open(str(folder / "mix.wav"), "rb") as audio:
         frames = audio.getnframes()
         require(frames == report["audioMix"]["frames"] and any(audio.readframes(frames)), "Missing game audio")
-    return {"ticks": result["ticks"], "images": images, "audioFrames": frames}
+    return {
+        "ticks": result["ticks"],
+        "images": images,
+        "audioFrames": frames,
+        "device": automatic,
+        "explicit": explicit,
+    }
 
 
 def observe_player(cli, project, out):

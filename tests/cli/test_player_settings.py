@@ -65,8 +65,10 @@ class PlayerSettingsTests(unittest.TestCase):
         ):
             current = self.options(project=self.game)
             choices = {row["id"]: row for row in current["renderers"]}
-            self.assertIn("OpenGL", choices["auto"]["note"])
-            self.assertIn("开发中", choices["d3d12"]["label"])
+            self.assertEqual(set(choices), {"auto", "d3d12", "gl43"})
+            self.assertIn("DXR 1.1", choices["auto"]["note"])
+            self.assertIn("OpenGL 4.3", choices["auto"]["note"])
+            self.assertEqual(choices["d3d12"]["label"], "Direct3D 12")
             self.assertIsNone(self.options("--textures", "source", "--renderer", "auto")["token"])
             preview = self.options("--title", "星光", "--width", 1440)
             self.assertTrue(preview["preview"])
