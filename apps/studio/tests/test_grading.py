@@ -125,3 +125,20 @@ class Grading(unittest.TestCase):
             with self.subTest(path=path), self.assertRaises(Problem) as bad:
                 checked(self.s, [{"at": 1, "environment": {"look": path}}])
             self.assertEqual(bad.exception.code, "invalid_sequence")
+
+    def test_shutter_and_sparse_cut(self):
+        original = self.scene.read_bytes()
+        for bad in (-1, 360.1, False, "90"):
+            with self.subTest(bad=bad), self.assertRaises(Problem):
+                self.op("edit", path="/camera3d/shutter", value=bad)
+        self.op("edit", path="/camera3d/shutter", value=144)
+        self.save()
+        self.assertEqual(read_object(self.scene)["camera3d"]["shutter"], 144)
+        self.op("undo")
+        self.save()
+        self.assertEqual(self.scene.read_bytes(), original)
+        cut = dict(at=1, cutFrom=dict(shutter=120), camera3d=dict(shutter=240))
+        checked(self.s, [dict(at=0, camera3d={}), cut])
+        for keys in ([cut], [dict(at=0, environment={}), cut], [dict(at=0, camera3d={}), dict(cut, cutFrom=1)]):
+            with self.assertRaises(Problem):
+                checked(self.s, keys)

@@ -159,15 +159,21 @@ class SequenceEditor extends Lighting{
     }
     if(on)this.message('单击可见的模型表面，将该处设为当前镜头的注视目标。');
   }
+  referenceSample(){
+    const {seq}=this;
+    return seq.active?.cutFrom?{keys:seq.keys,at:seq.at,side:seq.before?'after':'before'}:{keys:seq.keys,at:seq.begin};
+  }
   async surfaceAt(e){
     const r=this.frame.getBoundingClientRect(),{width,height}=this.s.document.files['game.json'];
     const x=(e.clientX-r.left)/r.width,y=(e.clientY-r.top)/r.height;
-    const before=this.frame.classList.contains('compare')&&x<+$('#lightWipe input').value/100;
-    const sequence={...this.base,keys:this.seq.keys,at:before?this.seq.begin:this.seq.at};
+    const before=this.frame.matches('.compare.paired')&&x<+$('#lightWipe input').value/100;
+    const {seq}=this,{at,current,before:side}=seq;
+    const sequence={...this.base,...(before?this.referenceSample():seq.sample)};
     const clock=$('#seqClock');
     const hit=await this.player.observe({op:'observe',hidden:this.hidden,...this.previewOptions(),sequence,point:[x*width,y*height],
       sequenceClock:clock.checked&&!clock.disabled});
     if(!hit.ok)throw Error(hit.errors?.join(' ')||'无法读取画面。');
+    if(this.seq!==seq||at!==seq.at||current!==seq.current||side!==seq.before)throw Error('取景已改变，请在当前机位重新取点。');
     return hit.pick;
   }
   async targetAt(e){
@@ -216,6 +222,16 @@ class SequenceEditor extends Lighting{
     try{this.seq.seek(at);}catch(error){this.message(errorLabel(error),true);this.time.update();return;}
     this.readBack=true;
     this.schedule();
+  }
+  side(before){
+    const {seq}=this;
+    if(!seq.active?.cutFrom||seq.before===before)return;
+    this.stopClock();
+    seq.group=this.gesture=null;
+    seq.before=before;
+    this.readBack=true;
+    this.schedule();
+    this.message(before?'正在编辑切换前的终点 · 该时刻播放后镜':'正在编辑切换后的第一帧');
   }
   retime(at,ease){this.edit(()=>this.seq.retime(at,ease));}
   travel(back=true){this.edit(()=>this.seq.travel(back));}
@@ -299,8 +315,8 @@ class SequenceEditor extends Lighting{
   async draw(){
     if(!this.ready||!this.desk.isConnected||this.saving)return;
     if(this.stale()){this.guard();return;}
-    const {seq,pane}=this,{current,at}=seq;
-    const stale=()=>!this.desk.isConnected||!this.dialog.open||seq!==this.seq||seq.current!==current||at!==seq.at;
+    const {seq,pane}=this,{current,at,before}=seq;
+    const stale=()=>!this.desk.isConnected||!this.dialog.open||seq!==this.seq||seq.current!==current||at!==seq.at||before!==seq.before;
     this.time.update();
     pane.update();
     try{
@@ -308,7 +324,7 @@ class SequenceEditor extends Lighting{
       const clock=$('#seqClock');
       clock.disabled=seq.begin<0||seq.at<0;
       const request={op:'observe',hidden:this.hidden,...this.previewOptions(),sequenceClock:clock.checked&&!clock.disabled,
-        sequence:{...this.base,keys:seq.keys,at:seq.at}};
+        sequence:{...this.base,...seq.sample}};
       if(this.reflections.active||['sun','air'].includes(this.tab))request.lightingStats=true;
       const plot=this.tab==='camera'&&seq.current!==this.plotted&&!this.playClock;
       if(plot){
@@ -316,21 +332,27 @@ class SequenceEditor extends Lighting{
         request.sequence.cameraOnly=true;
         request.sequence.times=Array.from({length:n},(_,i)=>seq.begin+(seq.end-seq.begin)*i/40);
       }
-      if(this.frame.classList.contains('compare')&&(this.reference!==seq.current||this.referenceClock!==request.sequenceClock)){
-        await this.render({...request,sequence:{...this.base,keys:seq.keys,at:seq.begin}},this.before);
+      const ref=this.referenceSample(),prior=this.reference;
+      if(this.frame.classList.contains('compare')&&(!prior||prior.keys!==ref.keys||prior.at!==ref.at||
+        prior.side!==ref.side||prior.clock!==request.sequenceClock)){
+        this.frame.classList.remove('paired');
+        await this.render({...request,sequence:{...this.base,...ref}},this.before);
         if(stale())return;
-        this.reference=seq.current;this.referenceClock=request.sequenceClock;
+        this.reference={...ref,clock:request.sequenceClock};
+        $('#lightWipe span:first-of-type').textContent=ref.side?(before?'后镜':'前镜'):'首帧';
+        $('#lightWipe span:last-of-type').textContent=ref.side?(before?'前镜':'后镜'):'当前';
       }
       const {sequence:row,lighting}=await this.render(request,this.after);
       if(stale())return;
-      if(this.readBack)this.syncSample(row);
+      if(this.reference&&this.frame.classList.contains('compare'))this.frame.classList.add('paired');
+      if(this.readBack){this.syncSample(row);pane.update();}
       this.sky.render(lighting);
       if(plot){
         this.plotted=seq.current;
         this.plotTimes=request.sequence.times;
         this.plot=row.samples.map(s=>s.camera3d);
         const cameraKeys=seq.keys.filter(k=>k.camera3d);
-        this.cuts=new Set(cameraKeys.filter((k,i)=>cameraKeys[i-1]?.ease==='hold')
+        this.cuts=new Set(cameraKeys.filter((k,i)=>k.cutFrom||cameraKeys[i-1]?.ease==='hold')
           .map(k=>this.plotTimes.findIndex(at=>at>=k.at)));
       }
       drawPlot($('#seqPlot'),this.plot,row.camera3d,this.cuts);

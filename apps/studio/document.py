@@ -35,6 +35,7 @@ CAMERAS = {
         "ortho": False,
         "focus": 0,
         "aperture": 0,
+        "shutter": 0,
     },
 }
 # Scene defaults mirror the renderer for offline edits, too. A field that
