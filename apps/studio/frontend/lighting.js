@@ -490,7 +490,7 @@ export class Lighting extends Trial{
       return;
     }
     if(canvas===this.after&&this.field?.auditing)request={...request,lightingLayout:true};
-    const result=await super.render(request,canvas);
+    const result=await (this.cameraReplay?.observe(request,canvas)??super.render(request,canvas));
     if(canvas!==this.after||!this.desk.isConnected)return result;
     if(!this.again||this.playClock)this.previewBadges(result.cells);
     if(!this.again||this.playClock)this.grade?.read(result.lighting||{});

@@ -11,6 +11,8 @@
 .seq-bar button{height:25px;padding:0 5px;white-space:nowrap}
 #seqPreview{display:contents}
 .seq-bar:has(#seqPreview button:not([hidden])){flex-wrap:wrap}
+.seq-bar:has(#seqReturn:not([hidden])){flex-wrap:wrap}
+#seqReturn{color:#efc484}
 .seq-bar #trialPlay,.seq-bar #seqStamp,.seq-head svg,#seqMarker{color:var(--mint)}
 .seq-bar #seqStamp,.seq-bar #seqAppend,.seq-template button,#seqGenerate{
   border-color:#3f4952;background:#313940
@@ -47,6 +49,13 @@
 #seqPathPanel summary,#seqScript summary{padding:7px 0;color:#d5dfeb;cursor:pointer}
 #seqPath,#seqGenerate{width:100%;margin:4px 0 7px}
 #seqPathPanel .seq-line label{flex:1;min-width:0}
+#seqFollow{border-block:1px solid var(--hair);margin:6px 0 9px}
+#seqFollow summary{color:var(--mint);cursor:pointer;padding:7px 0}
+#seqFollow summary span{color:var(--muted);float:right}
+#seqFollow .seq-line label{flex:1;min-width:0}
+#seqFollow .seq-line:last-child{margin:5px 0 10px}
+#seqFollow #takeMode{flex:.82}
+#takeStats{color:var(--muted);font-size:11px}
 #seqScript textarea,.sequence-desk .lighting-fields>textarea{width:100%;background:#12171e;color:#92e0d7;resize:vertical;user-select:text;font:12px/1.5 var(--mono)}
 .seq-confirm{background:#3b3026;color:#ffd095;padding:8px 14px}
 #seqDiscard{color:#ffb48e}

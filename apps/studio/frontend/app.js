@@ -16,6 +16,7 @@ import {showShortcutPanel} from './shortcut-panel.js';
 import {showLighting} from './lighting.js';
 import {readMotion} from './motion-replay.js';
 import {readSequence} from './sequence-data.js';
+import {follow} from './sequence-follow.js';
 import {showSequence} from './sequence.js';
 import {showMotion} from './motion.js';
 import {showCloth} from './cloth.js';
@@ -301,6 +302,7 @@ class Workbench{
     if(op==='input.extract')return extractInput(this,args);
     if(op==='input.sample')return readController(this,args);
     if(op==='sequence.sample')return readSequence(this,args);
+    if(op==='sequence.follow')return follow(this,args);
     if(op==='capture'&&this.review.compare.active){
       this.player.flush();this.review.compare.b.flush();
     }

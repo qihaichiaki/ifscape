@@ -285,7 +285,8 @@ export class Trial{
     if(!this.playClock)this.apply.disabled=true;
     this.frame?.setAttribute('aria-busy','true');
     if(this.rendering){this.again=true;return;}
-    if(!this.pending)this.pending=requestAnimationFrame(async()=>{
+    if(this.pending)return;
+    const render=async()=>{
       this.pending=null;
       this.rendering=true;
       try{await this.draw();}
@@ -294,7 +295,11 @@ export class Trial{
         if(this.again&&this.desk.isConnected){this.again=false;this.schedule();}
         else this.frame?.setAttribute('aria-busy','false');
       }
-    });
+    };
+    // The playback clock is already driven by requestAnimationFrame. Do
+    // not spend another display interval waiting to request a native frame.
+    if(this.playClock&&this.cameraReplay)render();
+    else this.pending=requestAnimationFrame(render);
   }
   render(request,canvas){return this.player.draw(request,canvas);}
   async draw(){
