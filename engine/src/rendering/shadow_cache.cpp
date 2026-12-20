@@ -109,7 +109,7 @@ void Stage::drawShadow(ShadowView view, int slot) {
     else if (layer.cooldown)
         --layer.cooldown;
     int stationaryCount = 0;
-    unsigned stableTriangles = 0;
+    uint64_t stableTriangles = 0;
     Cache::Area dirty = matching ? layer.moving : full;
     layer.moving = {};
     if (reusable) {
@@ -129,13 +129,17 @@ void Stage::drawShadow(ShadowView view, int slot) {
             auto& region = h.footprints_[i];
             // Poses, facial expressions and vertex animation can change the
             // depth without changing the entity matrix. Redraw both extents.
-            if (item.palette || item.morph || (s.sway > 0 && wind_ != Vec2(0))) {
+            if (item.palette || item.morph || (s.sway > 0 && wind_ != Vec2(0)) || item.band != Vec4(0)) {
                 region = Cache::bounds(view, item.box, item.transform, wind * s.sway);
                 layer.moving.include(region);
                 continue;
             }
             Cache::Caster stamp{item.transform,  Vec4(0), geometry.drawOrder, 0, item.transition, 1, 1,
                                 mesh.doubleSided};
+            if (item.stream) {
+                stamp.stream = item.stream->identity;
+                stamp.first = item.first;
+            }
             if (geometry.material.cutoff > 0) {
                 stamp.texture = item.base ? item.base->id() : 0;
                 stamp.mapping = Vec4(s.uvScale, s.uvOffset + Vec2(glm::fract(glm::dvec2(s.scroll) * time_)));
@@ -151,7 +155,7 @@ void Stage::drawShadow(ShadowView view, int slot) {
                     if (last.unchanged >= 3) {
                         h.flags_[i] |= 1;
                         ++stationaryCount;
-                        stableTriangles += geometry.count / 3;
+                        stableTriangles += uint64_t(geometry.count / 3) * item.count;
                     }
                     if (last.stored)
                         h.flags_[i] |= 2;
@@ -181,7 +185,7 @@ void Stage::drawShadow(ShadowView view, int slot) {
     }
     const auto save = [&](const Item& item) {
         ++h.savedCasters_;
-        h.savedTriangles_ += item.geometry->count / 3;
+        h.savedTriangles_ += uint64_t(item.geometry->count / 3) * item.count;
     };
     if (!dirty.pixels()) {
         for (auto* item : queue_)

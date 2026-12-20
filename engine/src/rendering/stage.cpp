@@ -47,6 +47,8 @@ Model& Stage::asset(const std::string& file) {
 }
 void Stage::preload(const std::string& file) {
     if (assetExtension(file)==".ibl") probes_.preload(file);
+    else if (assetExtension(file) == ".instances")
+        placements(file);
     else if (assetExtension(file) == ".look")
         pipeline_.color.load(file);
     else asset(file);
@@ -57,6 +59,8 @@ void Stage::trim(const Assets::Names& keep, std::set<const Texture*>& referenced
     poses_.clear();
     probes_.trim(keep);
     pipeline_.color.trim(keep);
+    placementLayout_.clear();
+    std::erase_if(placements_, [&](const auto& row) { return !keep.contains(row.first); });
     lights_.clearFrame();
     std::erase_if(models_, [&](const auto& row) {
         const bool retired = !row.first.starts_with("@") && !keep.contains(row.first);
@@ -84,6 +88,8 @@ void Stage::prepare(const World& world) {
         if (e.light && !e.light->cookie.empty()) textures_.get(e.light->cookie,true);
     for (const auto& [id,e]:world.entities()) if (e.mesh) {
         const auto& mesh=*e.mesh;
+        if (!mesh.instances.empty())
+            placements(mesh.instances);
         if (!mesh.occluders.empty()) {
             const auto& nodes=asset(mesh.model).nodeNames;
             for (const auto& v:mesh.occluders) for (const auto* key:{&v.nodeA,&v.nodeB})
@@ -93,6 +99,12 @@ void Stage::prepare(const World& world) {
         for (const auto* file:{&mesh.model,&mesh.lodModel}) if (!file->empty()) {
             const auto& model=asset(*file);
             model.select(mesh.nodes, visibleNodes_, *file);
+            if (!mesh.instances.empty())
+                for (const auto& part : model.geometry)
+                    if ((visibleNodes_.empty() || visibleNodes_[part.node]) &&
+                        (part.skin >= 0 || part.morph || part.material.blend))
+                        throw std::invalid_argument(
+                            id + ": placements require rigid OPAQUE or MASK geometry without morph targets");
             if (file == &mesh.lodModel && model.clips().empty())
                 continue;
             if (!mesh.layers.empty() || !mesh.constraints.empty() || !mesh.morphs.empty())
@@ -115,8 +127,8 @@ void Stage::clearFrame() {
     items_.clear(); queue_.clear(); poses_.clear();
     morphs_.clearFrame();
     lights_.clearFrame(); shadows_.clearFrame(); probes_.clearFrame();
-    calls_=triangles_=visible_=batched_=culled_=reduced_=mirrorCalls_=0;
-    shadowCalls_=shadowTriangles_=rejected_=0;
+    calls_ = mirrorCalls_ = shadowCalls_ = placementDraws_ = 0;
+    triangles_ = visible_ = batched_ = culled_ = reduced_ = shadowTriangles_ = rejected_ = placementCount_ = 0;
     history_.clearFrame();
 }
 void Stage::enqueue(const Mesh& mesh, const Mat4& matrix, Vec3 eye, bool far, float transition, bool lit,
@@ -130,6 +142,9 @@ void Stage::enqueue(const Mesh& mesh, const Mat4& matrix, Vec3 eye, bool far, fl
     const Pose* pose=&model.bindPose;
     const bool animated=!mesh.animation.empty() || !mesh.blendAnimation.empty() || !mesh.layers.empty() ||
                         !mesh.constraints.empty() || !mesh.morphs.empty();
+    const auto* stream = mesh.instances.empty() ? nullptr : &placements(mesh.instances);
+    if (stream && (animated || !mesh.occluders.empty()))
+        throw std::invalid_argument(mesh.instances + ": placements require a rigid mesh without occluder capsules");
     if (animated && !(far && model.clips().empty()))
         pose = &poses_.emplace_back(model.evaluate(mesh, far));
     if (lit && !far && mesh.castShadow && !mesh.occluders.empty()) {
@@ -167,23 +182,15 @@ void Stage::enqueue(const Mesh& mesh, const Mat4& matrix, Vec3 eye, bool far, fl
         const auto distance=glm::length(eye-Vec3(world*Vec4(box.center,1)));
         const bool transparent=p.material.blend || mesh.color.a*s.color.a<.999f;
         const bool mirrored=glm::determinant(glm::mat3(world))<0;
-        items_.push_back({&p,
-                          &mesh,
+        Item item{&p,    &mesh,
 #ifdef IFSCAPE_DEV
-                          &file,
+                  &file,
 #endif
-                          &s,
-                          base,
-                          palette,
-                          morph,
-                          world,
-                          box,
-                          distance,
-                          transition,
-                          transparent,
-                          mirrored,
-                          {},
-                          owner});
+                  &s,    base,  palette, morph, world, box, distance, transition, transparent, mirrored, {}, owner};
+        if (stream)
+            place(*stream, item, matrix, pose->matrices[p.node], far);
+        else
+            items_.push_back(item);
     }
 }
 void Stage::fragments(const Context& c) {
@@ -213,12 +220,19 @@ void Stage::fragments(const Context& c) {
 void Stage::gather(const Context& c,bool effects) {
     if (effects) probes_.gather(c.world);
     wind_=c.world.environment.wind;
+    viewer_ = c.world.camera3d.eye;
     time_=c.worldTime;
     for (const auto& [id,e] : c.world.entities()) {
         if (!e.mesh || !e.visible || e.mesh->color.a<=0) continue;
         const auto& mesh=*e.mesh;
         const auto matrix=e.parent.empty()?e.matrix():c.world.matrix(id);
         if (std::abs(glm::determinant(glm::mat3(matrix)))<1e-10f) continue;
+        if (!mesh.instances.empty()) {
+            enqueue(mesh, matrix, viewer_, false, 1, effects, e.instance);
+            if (!mesh.lodModel.empty())
+                enqueue(mesh, matrix, viewer_, true, 1, effects, e.instance);
+            continue;
+        }
         const auto range=glm::length(c.world.camera3d.eye-Vec3(matrix[3]));
         if (mesh.cullDistance>0 && range>=mesh.cullDistance) { ++culled_; continue; }
         const bool farModel=!mesh.lodModel.empty() && range>=mesh.lodDistance;
@@ -279,7 +293,7 @@ void Stage::buildQueue(const Mat4& vp, Pass pass) {
             continue;
         if (!inFrustum(item.box, vp * item.transform, margin, item.surface->sway)) {
             if (!picking)
-                ++rejected_;
+                rejected_ += item.count;
             continue;
         }
         queue_.push_back(&item);
@@ -322,29 +336,40 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         // IDs. A single geometry can carry distinct tints in one draw.
         const auto compatible=[&](const Item& other) {
             const auto& n=*other.mesh;
-            return other.geometry==&p && other.morph==item.morph && other.base==item.base && other.mirrored==item.mirrored &&
-                (other.surface==&s || *other.surface==s) &&
-                n.doubleSided==m.doubleSided && (shadow || mirror || n.nearFade==m.nearFade) && (shadow ||
-                (other.probes==item.probes && n.metallic==m.metallic && n.roughness==m.roughness && n.emissive==m.emissive &&
-                 n.unlit==m.unlit && n.receiveShadow==m.receiveShadow));
+            return !other.stream && other.geometry == &p && other.morph == item.morph && other.base == item.base &&
+                   other.mirrored == item.mirrored && (other.surface == &s || *other.surface == s) &&
+                   n.doubleSided == m.doubleSided && (shadow || mirror || n.nearFade == m.nearFade) &&
+                   (shadow || (other.probes == item.probes && n.metallic == m.metallic && n.roughness == m.roughness &&
+                               n.emissive == m.emissive && n.unlit == m.unlit && n.receiveShadow == m.receiveShadow));
         };
         if (track)
             temporal_->batch();
         const auto instance = [&](const Item& part) {
             if (track)
                 temporal_->append(part.owner, p.drawOrder, part.transform, part.palette,
-                                  part.morph ? part.morph->weights : std::span<const float>{},
-                                  s.pin ? -s.sway : s.sway);
+                                  part.morph ? part.morph->weights : std::span<const float>{}, s.pin ? -s.sway : s.sway,
+                                  part.stream ? part.stream->identity : 0);
             const auto color=part.mesh->color;
             return Instance{part.transform,Vec4(radiance(Vec3(color)),color.a),part.transition};
         };
         const auto first=instance(item);
         group_.clear();
-        if (!item.palette && !item.transparent && !picking && i<queue_.size() && compatible(*queue_[i])) {
+        int count = item.count;
+        if (item.stream) {
+            while (i < queue_.size()) {
+                const auto& next = *queue_[i];
+                if (next.mesh != &m || next.geometry != &p || next.stream != item.stream ||
+                    next.first != item.first + count || next.band != item.band ||
+                    (!shadow && next.probes != item.probes))
+                    break;
+                count += next.count;
+                ++i;
+            }
+        } else if (!item.palette && !item.transparent && !picking && i < queue_.size() && compatible(*queue_[i])) {
             group_.push_back(first);
             do { group_.push_back(instance(*queue_[i++])); } while (i<queue_.size() && compatible(*queue_[i]));
+            count = int(group_.size());
         }
-        const auto count=group_.empty()?1:int(group_.size());
         if (mat.doubleSided || m.doubleSided) glDisable(GL_CULL_FACE);
         else { glEnable(GL_CULL_FACE); glCullFace(GL_BACK); }
         glFrontFace(item.mirrored!=mirror?GL_CW:GL_CCW);
@@ -354,7 +379,14 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         }
         program.set("model",first.transform); program.set("tint",first.color);
         program.set("transition",first.transition);
-        program.set("instanced",int(count>1)); program.set("skinned",int(item.palette!=nullptr));
+        program.set("batchKind", item.stream ? 2 : int(count > 1));
+        if (item.stream) {
+            program.set("placementNode", *item.node);
+            program.set("placementBand", item.band);
+            program.set("placementViewer", viewer_);
+            program.set("placementPick", int(picking));
+        }
+        program.set("skinned", int(item.palette != nullptr));
         program.set("factor",mat.factor*Vec4(radiance(Vec3(s.color)),s.color.a));
         program.set("alphaCutoff",focus?std::max(.4f,mat.cutoff):mat.cutoff);
         if (!shadow) program.set("nearFade",mirror?0.f:m.nearFade);
@@ -395,11 +427,22 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
             program.set("receiveShadow",int(m.receiveShadow));
             program.set("blendMode",int(item.transparent));
         }
-        if (item.morph) morphs_.bind(p,*item.morph);
+        if (item.stream)
+            placementLayout_.bind(p, *item.stream, item.first);
+        else if (item.morph)
+            morphs_.bind(p, *item.morph);
         else glBindVertexArray(p.vao.id());
         if (track)
             temporal_->bind(bones_.id());
-        if (count>1) {
+        if (item.stream) {
+            glDrawElementsInstanced(GL_TRIANGLES, p.count, GL_UNSIGNED_INT, nullptr, count);
+            if (pass == Pass::Opaque) {
+                ++placementDraws_;
+                placementCount_ += count;
+            }
+            if (!picking)
+                batched_ += count - 1;
+        } else if (count > 1) {
             uploadGroup(p);
             glDrawElementsInstanced(GL_TRIANGLES,p.count,GL_UNSIGNED_INT,nullptr,count);
             // VAOs keep array enables. Disable so a later single-item pass
@@ -409,18 +452,24 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
                 for (GLuint a = 13; a < 16; ++a)
                     glDisableVertexAttribArray(a);
             batched_+=count-1;
-        } else glDrawElements(GL_TRIANGLES,p.count,GL_UNSIGNED_INT,nullptr);
+        } else
+            glDrawElements(GL_TRIANGLES, p.count, GL_UNSIGNED_INT, nullptr);
         if (coverage) glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
         if (picking) continue;
         if (mirror) ++mirrorCalls_;
-        if (shadow) { ++shadowCalls_; shadowTriangles_+=p.count/3*count; }
-        ++calls_; triangles_+=p.count/3*count;
+        const int64_t triangles = int64_t(p.count / 3) * count;
+        if (shadow) {
+            ++shadowCalls_;
+            shadowTriangles_ += triangles;
+        }
+        ++calls_;
+        triangles_ += triangles;
     }
     glFrontFace(GL_CCW); glDisable(GL_CULL_FACE); glDisable(GL_BLEND); glDepthMask(GL_TRUE);
 }
 #ifdef IFSCAPE_DEV
 void Stage::pick(const Context& c,Program& program,const PickPalette& ids) {
-    const int beforeCull=culled_,beforeLod=reduced_;
+    const auto beforeCull = culled_, beforeLod = reduced_;
     items_.clear(); poses_.clear();
     gather(c,false);
     program.use();
@@ -660,6 +709,7 @@ Json Stage::stats() const {
                    {"drawnTrianglesWithShadows", triangles_},
                    {"shadowMapSize", shadows_.count() ? Shadows::resolution : 0}};
     lights_.describe(result);
+    describePlacements(result);
     result["color"] = pipeline_.color.stats();
     result["shadowCache"] = history_.describe();
     result["horizonOcclusion"] = {{"enabled", horizonActive_},

@@ -562,12 +562,12 @@
           panel.append(elem("p","世界　" + xyz(obj.world),"mono"));
           panel.append(elem("p","画面　" + xyz(obj.screen),"mono muted"));
           if (obj.cullDistance || obj.lodModel) {
-            const distance = ["相距 " + number(obj.distance)];
+            const distance = [(obj.instances ? "根节点相距 " : "相距 ") + number(obj.distance)];
             if (obj.lodModel) distance.push("降级 " + number(obj.lodDistance));
             if (obj.cullDistance) distance.push("剔除 " + number(obj.cullDistance));
             panel.append(elem("p", distance.join("　"),"mono muted"));
           }
-          const definitions = [obj.source || "场景中无对应声明",obj.instance,obj.prefab,...(obj.origins || []),obj.model,obj.texture];
+          const definitions = [obj.source || "场景中无对应声明",obj.instance,obj.prefab,...(obj.origins || []),obj.model,obj.instances,obj.texture];
           [...new Set(definitions.filter(Boolean))].forEach(v => panel.append(elem("p",v,"mono muted")));
         }
         $("objects").append(panel);
@@ -587,6 +587,12 @@
         const c = m.counts;
         add("stats","色彩 / 阴影级数",(c.hdr ? "HDR" : "LDR") + " / " + c.shadowCascades);
         add("stats","渲染目标估算",(c.targetBytes / 1048576).toFixed(1) + " MiB");
+        if (c.placements) {
+          const p = c.placements;
+          add("stats","常驻实例 / 空间组",p.count.toLocaleString() + " / " + p.clusters.toLocaleString());
+          add("stats","主视图实例提交 / 调用",p.submitted.toLocaleString() + " / " + p.draws.toLocaleString());
+          add("stats","实例显存",(p.gpuBytes / 1048576).toFixed(2) + " MiB");
+        }
         if (c.temporal?.enabled) {
           const t = c.temporal;
           add("stats","时间抗锯齿",t.samples + " 帧" + (t.reset ? " · " + t.reset : ""));

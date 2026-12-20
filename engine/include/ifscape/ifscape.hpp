@@ -149,6 +149,8 @@ struct Mesh {
     // Runtime-only, copy-on-write playback. Cleared by play/crossFade and independent players.
     std::shared_ptr<animation::GraphState> graph;
     NodeRules3D nodes; // geometry only, animation and sockets retain the whole rig
+    // Optional .instances stream. One shared, rigid mesh, local placements and sRGB tints.
+    std::string instances;
     // Overrides are applied after clips and layers. Clear one with std::nullopt.
     void morph3D(std::string_view node, std::string_view target, std::optional<float> weight);
     void play(std::string clip, bool repeat = true, float rate = 1);

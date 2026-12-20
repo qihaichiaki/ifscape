@@ -148,6 +148,12 @@ def all_checks(work, reports, jobs, base):
         ("--work", work / "cooked_textures", "--reports", reports / "cooked_textures", *parallel),
     )
     yield Check(
+        "instances",
+        "tests/regression/instances.py",
+        "windows+art",
+        ("--work", work / "instances", "--reports", reports / "instances", *parallel),
+    )
+    yield Check(
         "prefetch",
         "tests/regression/prefetch.py",
         "windows+art",
@@ -449,6 +455,9 @@ AREAS = {
     "engine/src/assets/assets.hpp": "core residency animation_residency prefetch",
     "engine/src/assets/prefetch": "prefetch residency",
     "engine/src/rendering/texture_stream": "prefetch residency",
+    "engine/src/rendering/instances": "instances cli.instances",
+    "toolchain/assets/instances": "instances cli.instances",
+    "docs/instances.md": "instances cli.instances",
     "engine/src/rendering/grading": "cli.look grading",
     "engine/shaders/grading.glsl": "cli.look grading",
     "toolchain/assets/look.py": "cli.look grading",
@@ -462,7 +471,7 @@ AREAS = {
     "docs/animation_graph3d.md": "core animation3d",
     "engine/src/animation/root_motion": "animation3d cli.root_motion",
     "engine/include/ifscape/animation3d.hpp": "animation3d",
-    "engine/shaders/world.vert": "animation3d",
+    "engine/shaders/world.vert": "animation3d instances temporal",
     "engine/tests/animation3d.hpp": "animation3d",
     "toolchain/assets/root_motion.py": "animation3d cli.root_motion",
     "toolchain/assets/root_bake.py": "animation3d cli.root_motion",

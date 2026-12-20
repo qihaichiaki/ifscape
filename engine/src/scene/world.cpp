@@ -172,6 +172,8 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         if (std::is_same_v<Archive,Reader> || !v.morphs.empty()) a("morphs",v.morphs);
         if (std::is_same_v<Archive, Reader> || !v.nodes.empty())
             a("nodes", v.nodes);
+        if (std::is_same_v<Archive, Reader> || !v.instances.empty())
+            a("instances", v.instances);
     } else if constexpr (std::is_same_v<Type,Light3D>) {
         a("color",v.color); a("intensity",v.intensity); a("range",v.range);
         a("cone",v.cone); a("softness",v.softness);
@@ -301,6 +303,8 @@ template<class Body> void validateBody(const Entity& e, const Body& b) {
         if (b.shape=="capsule") check(b.size.y>b.size.x,"capsule height must exceed diameter");
         if (b.shape == "mesh") {
             check(b.type == "static", "mesh colliders must be static");
+            check(!b.model.empty() || !e.mesh || e.mesh->instances.empty(),
+                  "placements require an explicit collision proxy");
             check(finiteVector(e.scale) && glm::all(glm::greaterThanEqual(glm::abs(e.scale), Vec3(1.e-6f))) &&
                       glm::all(glm::lessThanEqual(glm::abs(e.scale), Vec3(1.e5f))),
                   "mesh collider needs absolute scale between 0.000001 and 100000");
@@ -745,6 +749,14 @@ void World::validateEntity(const std::string& id, const Entity& e) const {
         const auto& m = *e.mesh;
         require(!m.model.empty(), id + ": mesh has no model");
         m.nodes.validate(m.model, m.lodModel);
+        if (!m.instances.empty()) {
+            require(assetPath(m.instances) && m.instances.ends_with(".instances"),
+                    id + ": expected an assets/*.instances placement file");
+            require(m.animation.empty() && m.blendAnimation.empty() && m.layers.empty() && m.constraints.empty() &&
+                        m.morphs.empty() && m.occluders.empty(),
+                    id + ": placements require a static mesh without animation or occluder capsules");
+            require(m.color.a == 1, id + ": placements require an opaque mesh tint");
+        }
         if (!m.morphs.empty()) {
             require(!m.model.starts_with("@"), id + ": morphs need a glTF model");
             std::set<std::pair<std::string, std::string>> used;
@@ -786,6 +798,7 @@ void World::validateEntity(const std::string& id, const Entity& e) const {
                 id + ": invalid mesh LOD distances");
         for (const auto& [slot, surface] : m.materials) {
             require(!slot.empty(), id + ": missing material name");
+            require(m.instances.empty() || surface.color.a == 1, id + ": placements require opaque material tints");
             try {
                 validateComponent(surface);
             } catch (const std::exception& err) {
