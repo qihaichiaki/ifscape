@@ -14,6 +14,8 @@ python ifscape.py package $p --platform web --dest ..\deliveries
 
 ## 改一次内容要做多少工作
 
+想从一个资源追到它的场景和实机使用位置，见[查找引用与核对实机资源](asset-audit.md)。
+
 - 默认的测试播放器、`--dev` 共创版与 `--release` 正式版分开保存。同一套源码、平台、模式中的多个工程可以共享引擎编译结果。显式 `--build-dir` 或 `--clean` 建立独立构建。
 - 游戏清单、场景和资源使用完整内容摘要。即使只改了一个字节，随后又还原了文件时间，下一次常规构建也会发现。源码目录、存档、反馈和引擎缓存不要混进 `assets/` 或 `scenes/`。
 - `build --json` 返回本次的 `work`。先看 `stageMs`、`resources.copied`、`removed`、`dataPacked`，再看 `engine` 与 `targets` 的编译、链接次数。只换一张图通常无需重新链接播放器。

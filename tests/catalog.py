@@ -344,7 +344,7 @@ AREAS = {
     "apps/studio/frontend/docks.js": "navigation locations audio_changes",
     "apps/studio/tests/browser.py": "navigation locations audio_changes shortcuts regions preview",
     "toolchain/projects/": "cli.projects cli.scripts cli.workspace cli.locations templates",
-    "toolchain/assets/": "cli.art cli.ibl tutorial probes",
+    "toolchain/assets/": "cli.art cli.audit cli.ibl tutorial probes",
     "toolchain/build/": "cli.staging cli.distribution build_identity build_cache",
     "toolchain/sessions/": "cli.sessions cli.live cli.live_status cli.budget cli.capture_guard",
     "toolchain/inspection/": "cli.compare cli.paired_reports cli.feedback cli.intervals cli.timing cli.motion trace_coverage",

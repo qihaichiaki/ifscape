@@ -1,4 +1,5 @@
-"""Project-independent import helpers for standard glTF models and sprite strips."""
+"""Project inventory and asset import commands."""
+
 from __future__ import annotations
 
 import argparse
@@ -16,9 +17,11 @@ from toolchain.projects.project import ROOT, Problem, write_json
 
 
 def register(command):
-    cli = command("asset", "Inspect models, unpack GLB, bake image lighting or build a sprite atlas")
+    cli = command("asset", "Trace project assets, inspect models, bake lighting or build an atlas")
     actions = cli.add_subparsers(dest="action", required=True)
-    from . import blender, preflight, retarget
+    from . import audit, blender, preflight, retarget
+
+    audit.register(actions)
     blender.register(actions)
     preflight.register(actions)
     retarget.register(actions)
@@ -168,6 +171,10 @@ def atlas(frames: list[Path], out: Path, columns: int | None, fps: float) -> dic
 
 
 def dispatch(args):
+    if args.action == "audit":
+        from . import audit
+
+        return audit.dispatch(args)
     if args.action == "retarget":
         from . import retarget
         return retarget.dispatch(args)
