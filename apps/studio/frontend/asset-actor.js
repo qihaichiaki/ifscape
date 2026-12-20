@@ -22,6 +22,7 @@ export async function tryActor(desk,entry){
     <h3>新来源</h3><code>${esc(plan.entry)}</code><p>${esc(plan.model)}</p>
     <p>${plan.hit?'包含受击与起身':'不含受击物理'}　${plan.clips.length} 个控制动作</p>
     <code>${plan.clips.map(esc).join(' · ')}</code>
+    ${plan.jabRoot?`<p>出拳根骨　<code>${esc(plan.jabRoot)}</code></p>`:''}
     ${plan.sockets.length?`<p class="warning">请复核挂点位置 · ${plan.sockets.map(esc).join('、')}</p>`:''}
     <p>只调整场景中 actor 的预制件来源，保留位置和朝向。按 F5 试玩，检查脚底、跳跃和碰撞。未保存前源文件不变。</p>
     </div><div class="fbx-confirm"><div class="asset-approve fbx-buttons">
@@ -45,13 +46,17 @@ export async function tryActor(desk,entry){
 const failures={
   actor_clip:'请检查动作是否选全、重复或时长异常。',actor_direction:'移动循环需面向角色正前方（+Z）。',
   actor_motion:'这个动作会直接移动根骨，请先用 asset root-motion 提取位移。',
+  actor_jab_root:'出拳根骨应位于骨盆之上，带动头部与双臂并避开下肢。',
+  ragdoll_joint:'请使用唯一的关节名，或用 #索引 指定重名骨骼。',
   exists:'该目录已经存在。请输入新的角色目录。',actor_path:'请使用 assets/ 下不含特殊字符的新目录。',
   source_conflict:'工程有新修改，请先检查资源更新。'
 };
 
 function hint(error){
   const e=error?.info||{};
-  return [failures[e.code]||errorLabel(error),e.clip,e.role,e.node,e.path].filter(Boolean).join(' · ');
+  return [failures[e.code]||errorLabel(error),e.clip,e.role,e.node,e.path,
+    e.code==='actor_jab_root'&&e.available?.join('、'),
+    e.code==='ragdoll_joint'&&e.candidates?.map(i=>'#'+i).join('、')].filter(Boolean).join(' · ');
 }
 
 function fields(clips){
@@ -84,10 +89,12 @@ function options(){
   const list=role=>Array.from($$('select[data-role="'+role+'"]'),v=>v.value).filter(Boolean);
   const lines=name=>$('#actor-'+name).value.split('\n').map(x=>x.trim()).filter(Boolean);
   return {out:$('#actorOut').value.trim(),idle:list('idle')[0]||'',jump:list('jump')[0]||'',
-    clip:list('clip'),jab:list('jab')[0],rise:list('rise'),hide:lines('hide'),map:lines('map'),axis:lines('axis')};
+    clip:list('clip'),jab:list('jab')[0],jabRoot:$('#actor-jab-root').value.trim()||undefined,
+    rise:list('rise'),hide:lines('hide'),map:lines('map'),axis:lines('axis')};
 }
 
 const warnings={
+  'No keyed spine was identified. Check the upper-body mask or set --jab-root.':'未识别到带旋转关键帧的脊椎，请核对出拳根骨。',
   'The controller speed cap prevents reaching the fastest gait.':'当前控制器的速度上限低于最快步态。',
   'Check scale and floor origin. Idle geometry should touch Y=0.':'站立时脚底可能离地或穿地，请核对模型原点和尺寸。'
 };
@@ -96,10 +103,12 @@ function report(fit){
   const speeds=fit.gait.clips.map(v=>`<div class="actor-speed"><code>${esc(v.clip)}</code>
     <span>${v.speed.toFixed(2)} 米/秒</span><span>${v.speedSource==='support'?'足部推算':'动作标记'}</span></div>`);
   const meters=fit.bounds.max[1]-fit.bounds.min[1];
+  const jab=fit.prefab.properties.locomotion.jab;
   const notes=fit.warnings.map(v=>`<p class="warning">${esc([v.clip,v.side,warnings[v.message]||v.message].filter(Boolean).join(' · '))}</p>`);
   return `<h2>角色试算<small>尚未写入工程</small></h2>
     <p>站立高度 ${meters.toFixed(2)} 米　${Object.keys(fit.joints).length} 个关节映射　${fit.physics?'受击与起身':'无受击物理'}</p>
     ${speeds.join('')}<p class="hint">${esc(fit.landing.jump)} · ${fit.landing.lead==='right'?'右':'左'}脚先落地</p>
+    ${jab?`<p>出拳根骨　<code>${esc(jab.root)}</code>　·　${esc(jab.clip)}</p>`:''}
     ${notes.join('')}
     <details><summary>复核关节与网格</summary><p>${fit.visibleMeshes.map(esc).join('、')}</p>
     ${Object.entries(fit.joints).map(([k,v])=>`<code>${esc(k)} → ${esc(v)}</code><br>`).join('')}</details>
@@ -118,6 +127,7 @@ export async function makeActor(desk,file){
     <label><span>新目录</span><input type="text" id="actorOut" value="${esc(data.out)}"></label>
     ${roles.html}<details><summary>骨骼映射、受击轴与隐藏节点</summary>
     <p class="hint">每行一个，留空使用自动映射。</p>
+    <label><span>出拳根骨</span><input type="text" id="actor-jab-root" placeholder="可选 · 关节名或 #索引"></label>
     <label><span>骨骼映射</span><textarea id="actor-map" placeholder="pelvis=Hips"></textarea></label>
     <label><span>局部轴</span><textarea id="actor-axis" placeholder="left.calf=1,0,0"></textarea></label>
     <label><span>隐藏节点</span><textarea id="actor-hide" placeholder="Helmet"></textarea></label></details>

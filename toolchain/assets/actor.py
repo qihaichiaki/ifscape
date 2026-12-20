@@ -28,6 +28,7 @@ def register(actions):
     p.add_argument("--clip", action="append", required=True, help="Forward walk/run cycle. Repeat for 2..63 speeds")
     p.add_argument("--jump", required=True, help="Airborne pose or airborne loop, without takeoff or landing")
     p.add_argument("--jab", help="Optional one-shot upper body attack")
+    p.add_argument("--jab-root", help="Upper-body layer root by unique joint name or #index. Requires --jab")
     p.add_argument(
         "--rise", action="append", default=[], help="Get-up clip. Enables hit physics. Repeat for alternatives"
     )
@@ -115,6 +116,8 @@ def prepare(project: Project, args) -> Draft:
         raise Problem("actor_option", "Choose 2..63 cycles, up to 16 recoveries and a clearance in (0,1].")
     if args.axis and not args.rise:
         raise Problem("actor_option", "--axis requires a recovery clip supplied with --rise.")
+    if args.jab_root is not None and not args.jab:
+        raise Problem("actor_option", "--jab-root requires an upper-body action supplied with --jab.")
     if str(TOOLS / "python") not in sys.path:
         sys.path.insert(0, str(TOOLS / "python"))
     try:

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from hashlib import sha256
 
+from toolchain.assets.model_nodes import Layout
+from toolchain.assets.models import _metadata
 from toolchain.build.identity import fingerprint
 from toolchain.projects.prefabs import PrefabLibrary, source_path
 from toolchain.projects.project import Problem, parse_object
@@ -102,7 +104,14 @@ def analyze(session, item):
     info = next((f for f in session.files if f["path"] == model), {})
     missing = sorted(set(clips) - set(info.get("clips", ())))
     check(not missing, "角色模型缺少所需动作。", model=model, clips=missing)
-    return dict(model=model, graph=config["graph"], clips=list(dict.fromkeys(clips)), hit="ragdoll" in config)
+    result = dict(model=model, graph=config["graph"], clips=list(dict.fromkeys(clips)), hit="ragdoll" in config)
+    if "jab" in config:
+        root = config["jab"].get("root")
+        check(isinstance(root, str) and bool(root), "请指定出拳层的根骨。")
+        layout = Layout(_metadata(guard_project(session.project.path / model))[0])
+        layout.resolve(root)
+        result["jabRoot"] = root
+    return result
 
 
 def plan(session, file):

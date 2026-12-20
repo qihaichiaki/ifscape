@@ -10,7 +10,7 @@ from toolchain.projects.project import Problem
 from . import gait_analysis, gait_swing, ragdoll_fit
 from .model_nodes import Layout
 from .retarget_io import library
-from .retarget_match import SIDES
+from .retarget_match import SIDES, role
 from .retarget_pose import inverse, rotate
 from .skin_pose import vertex_samples
 
@@ -119,6 +119,44 @@ def clips_for(rig, args):
         if (name != args.jump and rig.length(name) <= 0) or len(name.encode("utf-8")) > 256:
             raise Problem("actor_clip", "Check clip duration and name length.", clip=name)
     return names
+
+
+def upper_body(rig, joints, meshes, args, warnings):
+    """Start above the gait, independently of the physical torso's centre of mass."""
+    arms = [joints[f"{side}.upperArm"] for side in SIDES]
+    legs = [joints[f"{side}.thigh"] for side in SIDES]
+    pelvis = joints["pelvis"]
+    trunk = []
+    for i in rig.ancestors(joints["head"]):
+        if i == pelvis:
+            break
+        if all(rig.under(arm, i) for arm in arms) and not any(rig.under(leg, i) for leg in legs):
+            trunk.append(i)
+    trunk.reverse()
+    if args.jab_root is not None:
+        root = ragdoll_fit.joint(rig, args.jab_root)
+        if root not in trunk:
+            raise Problem(
+                "actor_jab_root",
+                "Choose a torso joint above the pelvis carrying both arms and the head.",
+                node=args.jab_root,
+                available=[ragdoll_fit.label(rig, i) for i in trunk],
+            )
+        return ragdoll_fit.label(rig, root)
+    # Prefer the lowest keyed spine in the visible skin. A held orientation
+    # is significant too: the layer may need to cancel the run's torso lean.
+    skinned = {i for m in meshes if "skin" in rig.nodes[m] for i in rig.doc["skins"][rig.nodes[m]["skin"]]["joints"]}
+    keyed = {c["target"]["node"] for c in rig.clips[args.jab]["channels"] if c["target"]["path"] == "rotation"}
+    for i in trunk:
+        if i in keyed and i in skinned and role(rig.nodes[i].get("name", "")) == "spine":
+            return ragdoll_fit.label(rig, i)
+    root = joints["spine"]
+    if root not in trunk:
+        raise Problem("actor_jab_root", "No upper-body mask separates the arms from both thighs.")
+    warnings.append(
+        {"clip": args.jab, "message": "No keyed spine was identified. Check the upper-body mask or set --jab-root."}
+    )
+    return ragdoll_fit.label(rig, root)
 
 
 def movement(body, joints, labels, args, warnings):
@@ -236,7 +274,11 @@ def assemble(args, src, folder, graph, mapping, axes, controller):
             cfg["hipHeight"] = hip
             physics["recovery"] = list(recovery(body, joints, idle, args.rise, warnings))
         if args.jab:
-            cfg["jab"] = {"clip": args.jab, "root": labels["spine"], "duration": round(rig.length(args.jab), 6)}
+            cfg["jab"] = {
+                "clip": args.jab,
+                "root": upper_body(rig, joints, meshes, args, warnings),
+                "duration": round(rig.length(args.jab), 6),
+            }
         for state in ("rest", "move", "approach"):
             graph["states"][state]["motion"] = f"{folder}/gait.motion.json"
         graph["states"]["air"]["clip"] = args.jump

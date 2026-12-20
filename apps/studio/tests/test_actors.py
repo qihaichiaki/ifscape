@@ -110,10 +110,11 @@ class StudioActors(TestCase):
     def test_exact_trial_bytes_and_preserved_sources(self):
         before = {p: sha256(p) for p in self.path.rglob("*") if p.is_file()}
         self.assertIn("Walk", self.op(file=MODEL)["clips"])
-        fit = dict(FIT, rise=["Crawl_Exit", "GroundSit_Exit"], jab="Punch_Jab")
+        fit = dict(FIT, rise=["Crawl_Exit", "GroundSit_Exit"], jab="Punch_Jab", jabRoot="spine_03")
         review = self.op(file=MODEL, fit=fit)
         self.assertFalse(review["fit"]["written"])
         self.assertEqual(review["fit"]["entry"], ENTRY)
+        self.assertEqual(review["fit"]["prefab"]["properties"]["locomotion"]["jab"]["root"], "spine_03")
         pending = self.pending(review["ticket"])
         self.assertEqual(pending.preload, [MODEL])
         self.assertFalse((self.path / FOLDER).exists())
@@ -121,6 +122,7 @@ class StudioActors(TestCase):
         pending.accept(self.s, pending.key)
         self.assertEqual(len(trial), 4)
         self.assertEqual(self.s.asset_update["entry"], ENTRY)
+        self.assertEqual(self.op(entry=ENTRY)["jabRoot"], "spine_03")
         self.assertEqual(read_object(self.path / ENTRY), review["fit"]["prefab"])
         for name, data in trial.items():
             self.assertEqual((self.path / name).read_bytes(), data)

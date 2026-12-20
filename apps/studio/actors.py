@@ -43,15 +43,16 @@ def settings(file, clips, values):
         isinstance(values, dict)
         and {"idle", "jump", "clip", "out"}
         <= values.keys()
-        <= {"idle", "jump", "clip", "out", "jab", "rise", "hide", "map", "axis", "clearance"},
+        <= {"idle", "jump", "clip", "out", "jab", "jabRoot", "rise", "hide", "map", "axis", "clearance"},
         "请设置站姿、空中姿态、移动循环和新目录。",
         "actor_option",
     )
-    args = SimpleNamespace(
-        **{"jab": None, "rise": [], "hide": [], "map": [], "axis": [], "clearance": 0.011, **values}, model=file
-    )
+    fields = {"jab": None, "rise": [], "hide": [], "map": [], "axis": [], "clearance": 0.011, **values}
+    root = fields.pop("jabRoot", None)
+    args = SimpleNamespace(**fields, model=file, jab_root=root)
     require(
         isinstance(args.out, str)
+        and (root is None or isinstance(root, str) and bool(root))
         and type(args.clearance) in (int, float)
         and all(
             isinstance(items, list) and len(items) <= 128 and all(isinstance(v, str) for v in items)
