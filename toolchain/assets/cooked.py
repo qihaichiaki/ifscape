@@ -3,22 +3,51 @@
 from __future__ import annotations
 
 import base64
+from functools import cache
 import hashlib
 import io
 from pathlib import Path
 import struct
+import sys
 
 from toolchain.projects.project import Problem
 from toolchain.workspace.workspace import guard_project
 from .models import _metadata
 
 
+@cache
+def _numpy_distribution():
+    # A warm build or a --no-build receipt check never needs the encoder.
+    from importlib.metadata import PackageNotFoundError, version
+
+    try:
+        return version("numpy")
+    except PackageNotFoundError:
+        # Source workspaces may provide an importable module without wheel metadata.
+        import numpy
+
+        return numpy.__version__
+
+
+def _checked_numpy_version():
+    expected = _numpy_distribution()
+    if "numpy" in sys.modules:
+        import numpy
+
+        if numpy.__version__ != expected:
+            raise Problem(
+                "cook_environment",
+                f"NumPy {numpy.__version__} does not match installed metadata {expected}. "
+                "Check the Python environment or restore the workbench.",
+            )
+    return expected
+
+
 def recipe() -> str:
     # Pillow is used for decoding; the block encoder and mip rules are ours.
     import PIL
-    import numpy
 
-    return f"bc7-2-pillow-{PIL.__version__}-numpy-{numpy.__version__}"
+    return f"bc7-2-pillow-{PIL.__version__}-numpy-{_checked_numpy_version()}"
 
 
 def _project_file(project, logical: str) -> Path:
@@ -133,6 +162,7 @@ def encode(project, logical: str, digest: str) -> bytes | None:
     from PIL import Image
     from .bc7 import dds
 
+    _checked_numpy_version()  # bc7 has now imported the actual NumPy module.
     try:
         name, marker, tail = logical.rpartition("#")
         if marker and tail.isascii() and tail.isdecimal() and Path(name).suffix.lower() in (".glb", ".gltf"):

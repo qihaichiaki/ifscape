@@ -63,6 +63,22 @@ class CookedTextures(LuaPlayerFixture):
                 self.assertNotIn(textures.FOLDER.encode(), (web / "game.data").read_bytes())
             self.assertFalse(self.cache.exists())
 
+    def test_version_lookup_preserves_existing_cooks_and_rejects_a_mixed_environment(self):
+        import PIL
+        import numpy
+
+        prefix = cooked.recipe().partition("-pillow-")[0]
+        previous = f"{prefix}-pillow-{PIL.__version__}-numpy-{numpy.__version__}"
+        with patch.object(cooked, "recipe", return_value=previous):
+            self.compile()
+        with patch.object(cooked, "encode", side_effect=AssertionError("invalidated an identical recipe")):
+            self.assertEqual(self.work(self.compile())["reused"], 1)
+        with patch.object(cooked, "_numpy_distribution", return_value="wrong-installation"):
+            with self.assertRaisesRegex(Problem, "NumPy"):
+                cooked.recipe()
+            with self.assertRaisesRegex(Problem, "NumPy"):
+                cooked.encode(self.game, "assets/湿 岩.png", self.digest)
+
     def test_invalid_setting_has_a_manifest_location(self):
         for value in (False, 3, {}, [], "BC7", "dxt"):
             self.configure(value)
