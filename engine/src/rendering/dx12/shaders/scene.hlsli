@@ -20,7 +20,7 @@ struct SceneData {
     float4 night;
     uint4 counts;
     uint4 probes;        // first local, total, DFG table, reserved
-    float4 traceSettings; // shadow softness, scene distance, ambient radius, ray count
+    float4 traceSettings; // shadow softness, scene distance, ambient radius, scattering lights
     float4x4 previousVP;
     float4 previousWind;  // wind xy, time, history age
     float4 raster;        // viewport origin, jitter in pixels
@@ -41,7 +41,8 @@ struct MotionData {
 struct PostData {
     uint hdr, glow, depth, glass;
     uint foreground, background, support, span;
-    float radius, reach, invFocus, reserved;
+    float radius, reach, invFocus;
+    uint volume;
 };
 
 struct DrawData {

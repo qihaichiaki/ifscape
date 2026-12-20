@@ -39,6 +39,35 @@ return {
 """
 
 
+def scattering_scene(root, camera, env):
+    # A six-degree beam runs across the image at a right angle to the eye.
+    # One stop is near the eye. The other is actually inside the beam.
+    gel = np.zeros((128, 128, 3), dtype=np.uint8)
+    gel[:64, :, 0] = gel[64:, :, 2] = 255
+    Image.fromarray(gel).save(root / "assets/gel.png")
+    black = dict(model="@cube", unlit=True, color="#000000")
+    lights = [dict(id=f"aux{i}", position=[0, 0, 2], light=dict(intensity=1, range=0.2)) for i in range(37)]
+    lights.extend(
+        [
+            dict(
+                id="filter",
+                position=[-2.75, 0, -4],
+                rotation=[0, -90, 0],
+                light=dict(
+                    range=8, intensity=240, cone=6, softness=0.08, cookie="assets/gel.png", shadows=True, scatter=0.18
+                ),
+            ),
+            dict(id="iris", position=[0.335, 0, -1], scale=[0.21, 2, 0.05], mesh=black),
+            dict(id="stop", position=[-1.5, 0.5, -4], scale=[0.02, 1, 2], mesh=black),
+            dict(id="green", position=[-1, 1, -3], light=dict(color="#00ff00", intensity=3, range=0.72, scatter=0.18)),
+        ]
+    )
+    write_json(
+        root / "scenes/beams.json",
+        dict(name="beams", camera3d=camera, environment=dict(env, intensity=0), entities=lights),
+    )
+
+
 def fixture(root):
     assets = root / "assets"
     (assets / "scripts").mkdir(parents=True, exist_ok=True)
@@ -102,6 +131,7 @@ def fixture(root):
         wind=[1, 0],
     )
     write_json(root / "scenes/wall.json", dict(name="wall", camera3d=camera, environment=env, entities=entities))
+    scattering_scene(root, camera, env)
     # Split each lamp across multiple mask words. Radiance is unchanged
     # even when all the copies affect the same pixel. The near-camera and
     # deep perspective views would catch taking a reciprocal of SV_Position.w.
@@ -131,6 +161,21 @@ def fixture(root):
                 ),
             )
     return Project.load(str(root))
+
+
+def scattering_check(project, binary, path):
+    cfg = dict(scene="scenes/beams.json", windowsRenderer="d3d12", steps=[dict(op="capture", name="view")])
+    report = execute(project, "windows", binary, cfg, path, render=True, timeout=60)
+    require(report["ok"] and not any(report["released"].values()), report.get("errors"))
+    with Image.open(path / "view.png") as image:
+        rgb = np.asarray(image.convert("RGB"), dtype=np.int16)
+    # Red dies immediately at the occluder. Blue stays continuous on both
+    # sides of the 21px foreground blade, up to its exact integer edges.
+    require(rgb[196, 75, 0] > 80 and rgb[185, 400, 0] < 4, "projector shadow")
+    require(rgb[164, 400].max() < 4 and rgb[250, 400].max() < 4, "beam width")
+    require(rgb[210, 158:323, 2].min() > 40 and rgb[210, 344:570, 2].min() > 28, "broken beam")
+    require(rgb[205:220, 323:344].max() <= 1, "bilateral leak")
+    require(rgb[100, 200, 1] > 100 and rgb[100, 275, 1] <= 1, "local light bounds")
 
 
 def run(work, reports, jobs):
@@ -212,6 +257,7 @@ def run(work, reports, jobs):
                 maps.append(np.asarray(image.convert("RGB"), dtype=np.int16))
         error = np.abs(maps[0] - maps[1])
         require(maps[0].max() > 120 and error.max() <= 1 and error.mean() < 0.001, (ortho, error.max(), error.mean()))
+    scattering_check(project, binary, reports / "beams")
 
 
 if __name__ == "__main__":
