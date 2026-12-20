@@ -4,5 +4,5 @@ Universal Animation Library by Quaternius, released under CC0 1.0 Universal.
 https://quaternius.com/packs/universalanimationlibrary.html
 https://creativecommons.org/publicdomain/zero/1.0/
 
-Ifscape retained eight original clips and added in-place variations of
+Ifscape retained ten original clips and added in-place variations of
 three locomotion cycles by omitting their planar root translation channels.
