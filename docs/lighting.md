@@ -104,7 +104,7 @@ Lua 可用 `c.light3D("rose", {scatter=.02, intensity=860})` 试光。C++ 修改
 
 Windows GL 4.3 对每盏选中点光使用六个 512² 视图，每面留出四像素滤波边界。每层可排四面，四盏约占 24 MiB 深度纹理，另计静态缓存。灯光移动时六面一起失效。让少数影响轮廓的灯投影，装饰小灯保留直射和泛光即可。点光投影需要 `range` 至少 0.01 米，灯片仅适用于聚光灯。
 
-`environment.pointShadowLimit` 是独立预算，整数 0 到 8，默认 4，按灯的优先级和相机处估算的亮度选择。环境中的 `shadows` 只开关太阳阴影。GL 3.3 和 Web 仍绘制点光，省略其阴影。研读和原生灯光统计提供 `pointShadowSupported`、`pointShadowSize`、`pointShadowLimit`、`pointShadows`、`pointShadowOverflow`，最后一项包括不支持时被略过的投影请求。
+GL 的 `environment.pointShadowLimit` 是独立预算，整数 0 到 8，默认 4，按灯的优先级和相机处估算的亮度选择。环境中的 `shadows` 只开关太阳阴影。GL 3.3 和 Web 仍绘制点光，省略其阴影。GL 灯光统计提供 `pointShadowSupported`、`pointShadowSize`、`pointShadowLimit`、`pointShadows`、`pointShadowOverflow`，最后一项包括不支持时被略过的投影请求。D3D12 使用[光追阴影](native-gpu.md#光追阴影)，投影灯数量不受此预算限制。
 
 用 `python -B -m tests point_shadows shadow_refresh` 检查六面、棱角、动态挡板、优先级和整幅重绘对照。六面投影可参阅 [GPU Gems 第 12 章](https://developer.nvidia.com/gpugems/gpugems/part-ii-lighting-and-shadows/chapter-12-omnidirectional-shadow-mapping)，局部光阴影图集可对照 [Unity HDRP 的阴影预算](https://github.com/Unity-Technologies/Graphics/blob/master/Packages/com.unity.render-pipelines.high-definition/Documentation~/Shadows-in-HDRP.md)。若境使用透视深度比较和解析选面，复用聚光灯的深度纹理数组。
 
@@ -129,6 +129,10 @@ Windows 的 `gl43` 路径默认启用 `environment.shadowCache`。改为 `false`
 运行 `python -B -m tests shadow_refresh` 对照缓存和完整绘制，覆盖静止、运动、删除、翻转、风力、相机、光源排序和存储扩容。结合[帧分析](frame-profile.md)查看实际耗时。刷新面积和绘制次数不等于 GPU 时间。
 
 ## 衡量每一盏灯的代价
+
+**D3D12** 在 `resources.gpu.stage` 报告 `lights`、`scatteringLights` 和 `probes`，分别统计局部灯、参与散射的灯和已加载的光照图。`clusters.method` 在 8 盏以内为 `direct`，更多灯时切换 `axes`。此时可查看 `columns`、`rows`、`depth` 和 `bytes`，详见[大量局部光源](native-gpu.md#大量局部光源)。
+
+**GL 预算**
 
 实机报告里的 `resources.gpu.stage.drawnTrianglesWithShadows` 统计主视图、倒影、海面和阴影通道提交的三角形，包含重复绘制。单独查看 `shadowTriangles` 和 `shadowDraws` 评估投影网格的成本。`frustumCulled` 统计各通道中被视锥排除的网格图元组，同一组可能计数多次。
 
@@ -187,7 +191,7 @@ Windows 默认 `auto`，优先请求 4.3 核心上下文并核实计算与存储
 }
 ```
 
-**DXR** 取材质 `mirror` 与全局 `reflections` 中的较大值。这里地板的倒影比例为 0.9，其他物体沿用默认全局强度 0。全局改为 0.5 时地板仍为 0.9。共享平面的朝向、位置和分辨率对 DXR 都没有影响。
+**DXR** 将材质 `mirror` 与全局 `reflections` 分别按粗糙度衰减，再取较强的一项。这里地板的倒影比例为 0.9，其他物体沿用默认全局强度 0。全局改为 0.5 时，这块抛光地板仍为 0.9。共享平面的朝向、位置和分辨率对 DXR 都没有影响。适用表面和设备要求见[真实几何反射](native-gpu.md#真实几何反射)。
 
 **GL** 使用一个共享平面。
 
@@ -213,9 +217,9 @@ Windows 默认 `auto`，优先请求 4.3 核心上下文并核实计算与存储
 | `reflections` | 全局强度，0 到 1。默认 0，保留材质单独启用的倒影 |
 | `reflectionDistance` | 射线的最大世界长度，正数，默认 35 米。远端逐渐回到环境光 |
 | `reflectionThickness` | 仅用于屏幕空间搜索。射线与相机深度表面的允许误差，正数，默认 0.15 米。细栏杆或薄物体后方拖出长倒影时调低，倒影破碎时试着调高 |
-| `reflectionRoughness` | 0.1 到 1，默认 0.56。高于此粗糙度只使用已有镜面光。调低可减少追踪开销 |
+| `reflectionRoughness` | 全局反射的粗糙度上限，0.1 到 1，默认 0.56。调低可减少追踪开销。单独指定的 DXR 材质倒影采用自己的粗糙度衰减 |
 
-查看 `resources.gpu.stage.reflections`。`method` 在关闭时也能区分 `dxr` 和 `screen`。`requested` 表示本帧请求了动态反射，`supported` 表示设备支持，`enabled` 表示实际生效，`targetBytes` 统计专用渲染目标字节数。DXR 另报 `materialMirrors`，即本帧提交的带倒影材质的绘制批次数。全局为 0 且有此类材质时仍会请求反射，排查时也要查看材质槽和模型内置的 `mirror`。
+查看 `resources.gpu.stage.reflections`。`method` 在关闭时也能区分 `dxr` 和 `screen`。`requested` 表示本帧请求了动态反射，`supported` 表示设备支持，`enabled` 表示实际生效，`targetBytes` 统计专用渲染目标字节数。DXR 另报 `materialMirrors`，即本帧提交的带倒影材质且接受光照的不透明绘制批次数。全局为 0 且有此类材质时仍会请求反射，排查时也要查看材质槽和模型内置的 `mirror`。
 
 **屏幕空间反射**按距离和表面方向过滤反射光，仅替代未使用平面镜的镜面分量。天空、透明材质、水面、粒子和界面不参与追踪。背面、遮挡后和屏外没有完整信息，靠近屏幕边缘的反射会衰减。细小高光和遮挡交界仍可能抖动，可配合时间抗锯齿。严整的镜厅建议使用上面的共享平面镜。
 

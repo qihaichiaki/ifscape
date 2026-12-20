@@ -240,9 +240,8 @@ class Materials extends Trial{
     const hint=$('#materialReflection',this.panel);
     if(hint){
       const world=this.live.environment?.reflections??this.s.document.values.environment.reflections;
-      const effective=Math.max(world,data.mirror);
-      hint.textContent=`DXR 沿真实表面追踪，无需共享平面。倒影比例与全局强度 ${num(world)} 取较大值，当前为 ${num(effective)}。`+
-        (world&&world>=data.mirror?'要减弱反射，还需调低「环境 → 动态反射」中的全局强度。':'');
+      hint.textContent=`DXR 无需共享平面。全局强度 ${num(world)} 与倒影比例 ${num(data.mirror)} 各自按粗糙度衰减，取较强的一项。`+
+        (world&&world>=data.mirror?'若倒影仍偏强，可调低「环境 → 动态反射」中的全局强度。':'');
     }
     for(const group of $$('.material-row',this.panel)){
       const key=group.dataset.key,field=this.field(key),changed=!same(data[field],original[field]);

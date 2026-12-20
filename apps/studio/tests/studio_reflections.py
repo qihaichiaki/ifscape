@@ -19,6 +19,11 @@ def prepare(game, work):
         write_json(game.path / scene, read_object(source.path / scene))
 
 
+def pixels(url):
+    with Image.open(BytesIO(b64decode(url.split(",", 1)[1]))) as image:
+        return np.asarray(image.convert("RGB"))
+
+
 def sample(run, state, **overrides):
     args = dict(
         image=True,
@@ -30,7 +35,33 @@ def sample(run, state, **overrides):
         keys=[{"at": 0, "environment": overrides}],
     )
     result = run.op("sequence.sample", args)["result"]
-    return np.asarray(Image.open(BytesIO(b64decode(result["png"].split(",", 1)[1]))).convert("RGB"))
+    return pixels(result["png"])
+
+
+def ray_lights(page, run, reports):
+    """Check the same trial budget when a ninth lamp enables the three-axis grid."""
+    content = inspect(run)["content"]
+    lamps = [dict(source="@point", id=f"lamp{i}", position=[(i % 3 - 1) * 2, 1.6, (i // 3 - 1) * 2]) for i in range(9)]
+    command(page, run, "compose", {"add": lamps})
+    command(page, run, "select", {"id": "lamp0"})
+    inspect(run)
+    live = run.op("lighting")["runtime"]
+    require(live["lights"] == 9 and live["clusters"]["method"] == "axes", live)
+    page.locator('#panel-inspector [data-action="lighting"]').click()
+    page.wait_for_selector('[data-light-tab="light"].on')
+    require(not page.locator('[data-light="pointShadowLimit"]').count(), "Unexpected cube shadow budget")
+    page.locator('[data-light="shadows"]').check()
+    page.locator('[data-light="sourceRadius"]').fill("0.06")
+    page.wait_for_selector('#lightFrame[aria-busy="false"]')
+    budget = page.locator(".lighting-budget")
+    details = budget.inner_text() + budget.get_attribute("title")
+    require("灯光 9" in details and "三轴分区" in details and "undefined" not in details, details)
+    require(page.is_enabled("#lightApply"), "DXR source radius trial")
+    shot(page, reports / "light-grid.png")
+    page.keyboard.press("Escape")
+    page.wait_for_selector("#modal", state="hidden")
+    command(page, run, "undo")
+    require(inspect(run)["content"] == content, "Lighting budget trial left an edit behind")
 
 
 def exercise(page, run, game, reports, *, supported=True, method="screen"):
@@ -59,7 +90,7 @@ def exercise(page, run, game, reports, *, supported=True, method="screen"):
     rays = method == "dxr"
     require(live["method"] == method, live)
     require(live["requested"] and live["supported"] == supported and live["enabled"] == supported, live)
-    require(live["targetBytes"] >= 0 and (rays or (live["targetBytes"] > 0) == supported), live)
+    require((live["targetBytes"] > 0) == supported, live)
     off = sample(run, initial, reflections=0)
     on = sample(run, initial, reflections=1)
     require(np.array_equal(off, on) != supported, "Runtime and sampled reflection support disagree")
@@ -158,26 +189,31 @@ def exercise(page, run, game, reports, *, supported=True, method="screen"):
         stats = report["runtime"]["reflections"]
         env = report["environment"]
         require(not env["mirrorScale"] and not env["reflections"], env)
-        require(stats["requested"] and stats["enabled"] and stats["materialMirrors"] > 0, stats)
+        require(stats["requested"] and stats["enabled"] and stats["materialMirrors"] == 1, stats)
         mirror = sample(run, edited, reflections=0)
         overlap = sample(run, edited, reflections=0.6, mirrorScale=1)
-        require(not np.array_equal(mirror, off) and np.array_equal(mirror, overlap), "Material mirror strength")
+        require(np.array_equal(mirror, on) and np.array_equal(mirror, overlap), "Material mirror strength")
         open_desk()
         require("材质倒影" in note.inner_text(), note.inner_text())
         # A short ray should change both halves despite the zero global value.
         field("reflectionDistance").fill("0.25")
         ready()
-        require("0.0%" in page.inner_text("#reflectionDelta"), "Stale material mirror on reference side")
+        short = sample(run, edited, reflections=0, reflectionDistance=0.25)
+        require(not np.array_equal(short, mirror), "No response to reflection distance")
         for selector in ("#lightBefore", "#lightAfter"):
             url = page.locator(selector).evaluate("el=>el.toDataURL()")
-            frame = np.asarray(Image.open(BytesIO(b64decode(url.split(",", 1)[1]))).convert("RGB"))
-            require(not np.array_equal(frame, mirror), "No response to reflection distance")
+            require(np.array_equal(pixels(url), short), f"Stale material reflection on {selector}")
+        write_json(
+            reports / "material-stats.json",
+            {"live": stats, "distancePixels": int(np.any(short != mirror, axis=-1).sum())},
+        )
         shot(page, reports / "material-pair.png")
         page.keyboard.press("Escape")
         page.wait_for_selector("#modal", state="hidden")
         command(page, run, "undo")
         command(page, run, "undo")
         require(inspect(run)["content"] == initial["content"] and source.read_bytes() == before, "Mirror undo")
+        ray_lights(page, run, reports)
     command(page, run, "scene.open", {"scene": "scenes/curved.json", "id": "ball"})
     inspect(run)
     open_desk()

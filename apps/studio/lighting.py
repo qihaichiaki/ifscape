@@ -28,7 +28,7 @@ def describe():
             "compare": "Sample with reflections=0 at the same scene, ticks and generation. Compare result.png.",
             "runtime": "runtime.reflections reports the current frame. Read method, supported and enabled.",
             "methods": {
-                "dxr": "Uses max(reflections, material.mirror). Material mirrors persist at 0, independent of mirrorScale.",
+                "dxr": "Uses the stronger response after roughness filtering. Material mirrors persist at reflections=0, independent of mirrorScale.",
                 "screen": "Uses reflectionThickness. A shared planar mirror takes precedence.",
             },
         },

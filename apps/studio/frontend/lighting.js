@@ -186,7 +186,8 @@ export class Lighting extends Trial{
   fields(tab){
     this.tab=tab;
     const [,,section,entries]=this.tabs.find(([id])=>id===tab);
-    const budget=this.writeCamera&&['sun','light'].includes(tab);
+    const lampPanel=this.writeCamera&&['sun','light'].includes(tab);
+    const budget=lampPanel&&this.live.resources?.gpu?.stage?.pointShadowSupported!==undefined;
     const rows=budget?[...entries,'点光阴影 · 场景共用',['pointShadowLimit','上限 / 盏',0,8,1]]:
       this.field?.active?fieldRows:this.reflections.active?this.reflections.rows:entries;
     this.section=section;
@@ -259,6 +260,8 @@ export class Lighting extends Trial{
     const file=$('[data-key="cookie"],[data-key="map"],[data-key="ibl"]',this.panel);
     if(file)file.insertAdjacentHTML('afterend','<div class="lighting-map"></div>');
     if(budget)this.panel.insertAdjacentHTML('beforeend','<p id="pointShadowInfo" class="hint" role="status"></p>');
+    else if(lampPanel&&this.mirror.viaRays)this.panel.insertAdjacentHTML('beforeend',
+      '<p class="hint">DXR 按实际距离追踪灯光阴影。投影成本随覆盖的像素和灯数增加。</p>');
     if(tab==='probe')this.panel.insertAdjacentHTML('beforeend','<p class="hint" id="probeExtent"></p>');
     this.grade?.mount();
     this.field?.mount();
