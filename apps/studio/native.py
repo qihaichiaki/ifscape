@@ -6,14 +6,16 @@ from copy import deepcopy
 import os
 from pathlib import Path
 import shutil
+import stat
 import tempfile
 import uuid
 
-from toolchain.build.build import sha256
+from toolchain.build.content import ordered_map, sha256
 from toolchain.build.identity import digest
 from toolchain.inspection.replay import validate_replay
 from toolchain.projects.project import Problem, scratch_dir, write_json
 from toolchain.workspace import locations
+from toolchain.workspace.workspace import redirected
 from .document import require
 
 
@@ -21,6 +23,38 @@ def checked(reply):
     if not reply.get("ok"):
         raise Problem("player_error", "\n".join(reply.get("errors", [])) or "独立播放器未能执行操作。")
     return reply
+
+
+def check_file(path, *, writable=False, allow_missing=False):
+    try:
+        info = path.lstat()
+        valid = stat.S_ISREG(info.st_mode) and not redirected(info) and (not writable or path.resolve() == path)
+    except FileNotFoundError:
+        valid = allow_missing and path.parent.resolve() == path.parent
+    require(valid, "原生构建文件已变动，请重新构建。", "rebuild_required", file=str(path))
+
+
+def prepare_files(items):
+    # All destinations are either a new private directory or the very same
+    # files in Pending's private snapshot. Never link to an editable build.
+    for folder in {origin.parent for origin, _, _ in items}:
+        require(folder.resolve() == folder, "原生构建目录已变动，请重新构建。", "rebuild_required", file=str(folder))
+    for parent in {dest.parent for origin, dest, _ in items if origin != dest}:
+        parent.mkdir(parents=True, exist_ok=True)
+
+    def verify(item):
+        origin, dest, expected = item
+        check_file(origin)
+        if origin != dest:
+            shutil.copyfile(origin, dest)
+        require(
+            not expected or sha256(dest) == expected,
+            "原生构建内容已变动，请重新构建。",
+            "rebuild_required",
+            file=str(origin),
+        )
+
+    ordered_map(verify, items)
 
 
 class NativeHost:
@@ -35,7 +69,7 @@ class NativeHost:
         self.driver = driver
         self.work = self.player = self.content = self.source = None
         self.entry = self.candidate = None
-        self.epoch = 0
+        self.originals = None
         self.shown = False
         self.held = False
         self.trials = {}
@@ -44,45 +78,52 @@ class NativeHost:
         if self.work and self.source == source.binary:
             return
         self.close()
-        self.work = tempfile.TemporaryDirectory(prefix="studio-player-", dir=scratch_dir(), ignore_cleanup_errors=True)
+        # Pending already packed into a new private directory. Check its
+        # entire receipt before mounting, without duplicating every asset.
+        pending = source is self.s.pending_resources
+        require(pending or source is self.s, "候选资源已过期。", "stale_resources")
+        if pending:
+            self.work = source.work
+            self.originals = {}
+        else:
+            self.work = tempfile.TemporaryDirectory(
+                prefix="studio-player-", dir=scratch_dir(), ignore_cleanup_errors=True
+            )
         root = Path(self.work.name).resolve()
         locations.protect_generated(root)
         require(not root.is_relative_to(source.project.path), "临时目录不能设在工程中。", "protected_path")
         self.binary = root / "bin"
         self.data = self.binary / "data"
-        self.binary.mkdir()
+        if pending:
+            require(self.binary == source.binary, "临时播放器路径不匹配。", "protected_path")
+        else:
+            self.binary.mkdir()
         self.source = None
         # A copied executable must not infer a disposable feedback directory
         # from the sandbox. Freeze the same personal paths as this Studio
         # session, including when new paths were queued for the next launch.
         paths = {k: str(self.s.active_paths[k]) for k in ("data", "feedback", "saves")}
-        write_json(root / locations.SETTINGS, {"schema": locations.SCHEMA, "paths": paths})
-
-        def copy(origin, dest, expected=None):
-            require(
-                origin.is_file() and origin.resolve() == origin and not locations.linked(origin),
-                "原生构建文件已变动，请重新构建。",
-                "rebuild_required",
-            )
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(origin, dest)
-            require(not expected or sha256(dest) == expected, "原生构建内容已变动，请重新构建。", "rebuild_required")
-
-        for name, expected in self.s.program.items():
-            copy(source.binary / name, self.binary / name, expected)
-        versions = source.versions
-        for name, expected in {**versions["resources"], **versions["scripts"]}.items():
-            if source is self.s and name in self.s.library.updated:
-                copy(source.project.path / name, self.data / name, expected)
-            else:
-                copy(source.binary / "data" / name, self.data / name, expected)
-        for name in ("engine/font.json", "engine/font.png", "engine/playtest/font.json", "engine/playtest/font.png"):
-            copy(source.binary / "data" / name, self.data / name)
+        locations.atomic_json(root / locations.SETTINGS, {"schema": locations.SCHEMA, "paths": paths})
+        items = [(source.binary / name, self.binary / name, expected) for name, expected in self.s.program.items()]
+        if pending:
+            items.extend((self.data / name, self.data / name, expected) for name, _, expected in source.staged)
+        else:
+            versions = source.versions
+            for name, expected in {**versions["resources"], **versions["scripts"]}.items():
+                origin = source.project.path if name in self.s.library.updated else source.binary / "data"
+                items.append((origin / name, self.data / name, expected))
+            for name in (
+                "engine/font.json",
+                "engine/font.png",
+                "engine/playtest/font.json",
+                "engine/playtest/font.png",
+            ):
+                items.append((source.binary / "data" / name, self.data / name, None))
+        prepare_files(items)
         self.source = source.binary
 
     def launch(self):
-        self.epoch += 1
-        folder = self.binary.parent / f"run-{self.epoch}"
+        folder = self.binary.parent / f"run-{uuid.uuid4().hex[:12]}"
         env = {**os.environ, "IFSCAPE_HOME": str(self.binary.parent)}
         player = self.driver.launch(self.binary, self.s.project, folder, env)
         try:
@@ -126,8 +167,22 @@ class NativeHost:
             # Closing a tab must also free the archive after a player crash.
             pass
         finally:
-            if self.work:
+            if self.originals is not None and (
+                self.work is self.s.bundle or self.work is getattr(self.s.pending_resources, "work", None)
+            ):
+                # A retry must see the original staged hashes, even after an
+                # unsaved edit. The session still owns this resource bundle.
+                for path, raw in self.originals.items():
+                    try:
+                        check_file(path, writable=True)
+                        path.write_bytes(raw)
+                    except (OSError, Problem):
+                        # Do not follow a replaced path or prevent shutdown.
+                        # The next prepare rechecks the retained receipt.
+                        pass
+            elif self.work:
                 self.work.cleanup()
+            self.originals = None
             self.work = self.source = self.content = self.entry = None
 
     def can_remount(self, source, recording):
@@ -144,11 +199,22 @@ class NativeHost:
     def stage(self, source, preview):
         versions = deepcopy(source.versions)
         for name, raw in preview.items():
-            (self.data / name).write_bytes(raw)
+            path = self.data / name
+            check_file(path, writable=True)
             versions["resources"][name] = digest(raw)
+            if self.originals is not None and path not in self.originals:
+                old = path.read_bytes()
+                if old == raw:
+                    continue
+                self.originals[path] = old
+            path.write_bytes(raw)
         # The embedded F8 panel must never claim that an unsaved draft has
         # the same source identity as the original scene on disk.
-        write_json(self.data / "engine/playtest.json", versions)
+        stamp = self.data / "engine/playtest.json"
+        check_file(stamp, writable=True, allow_missing=self.originals is None)
+        if self.originals is not None and stamp not in self.originals:
+            self.originals[stamp] = stamp.read_bytes()
+        write_json(stamp, versions)
 
     def session_frame(self, action, raw, **params):
         if raw and not self.shown:
@@ -160,7 +226,10 @@ class NativeHost:
         # Preserve both sides of the transaction. C++ owns the old world
         # while we own the bytes that future seeks and F8 must read.
         files = [self.data / name for name in (*preview, "engine/playtest.json")]
-        before = {path: path.read_bytes() for path in files}
+        before = {}
+        for path in files:
+            check_file(path, writable=True)
+            before[path] = path.read_bytes()
         try:
             self.stage(source, preview)
             try:
@@ -179,8 +248,9 @@ class NativeHost:
         except Exception:
             try:
                 for path, raw in before.items():
+                    check_file(path, writable=True)
                     path.write_bytes(raw)
-            except OSError:
+            except (OSError, Problem):
                 # A partial archive cannot be used again, even after undo.
                 self.close()
                 raise

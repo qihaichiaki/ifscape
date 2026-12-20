@@ -2,11 +2,14 @@
 
 import shutil
 import unittest
+from unittest.mock import Mock, patch
 
-from apps.studio.resources import Pending, scan
+from apps.studio.native import NativeHost
+from apps.studio.resources import Pending, files, scan
 from apps.studio.session import Session
 from apps.studio.tests.environment import ROOT, studio_home
 from apps.studio.tests.test_lighting import dark_room
+from toolchain.build.content import sha256
 from toolchain.projects.project import Problem, Project, write_json
 
 
@@ -88,6 +91,22 @@ class Resources(unittest.TestCase):
         (source / "lighting.cpp").write_bytes(b"// relink")
         self.reject("rebuild_required")
 
+    def test_palette_only_reads_eligible_mounted_files(self):
+        src = self.root / "src"
+        src.mkdir(exist_ok=True)
+        (src / "player.hpp").write_bytes(b"// public")
+        (src / ".hidden.hpp").write_bytes(b"// hidden")
+        (self.root / "assets/new.lua").write_bytes(b"return {}")
+        (self.root.parent / "linked").hardlink_to(self.map)
+        with patch("apps.studio.resources.lighting.info", side_effect=AssertionError("read a linked probe")):
+            rows = list(files(self.project, self.s.versions))
+        listed = [f["path"] for f in rows]
+        self.assertEqual(listed, sorted(listed))
+        self.assertIn("src/player.hpp", listed)
+        self.assertNotIn("src/.hidden.hpp", listed)
+        self.assertNotIn("assets/new.lua", listed)
+        self.assertNotIn("assets/灯.ibl", listed)
+
     def test_unrelated_scene_preserves_history(self):
         self.edit("assets/灯.ibl")
         write_json(self.root / "scenes/hall.json", {"name": "hall", "entities": []})
@@ -96,6 +115,84 @@ class Resources(unittest.TestCase):
         self.assertEqual(len(pending.doc.undo), 1)
         self.assertEqual(self.s.resource_epoch, 0)
         self.assertNotIn("scenes/hall.json", self.s.library.names)
+
+    def native(self):
+        self.s.target = "windows"
+        self.s.binary = self.root.parent / "original"
+        self.s.binary.mkdir()
+        executable = self.s.binary / "game.exe"
+        executable.write_bytes(b"native")
+        self.s.program = {executable.name: sha256(executable)}
+        self.s.native = NativeHost(self.s, Mock())
+        self.addCleanup(self.s.release_resources)
+
+    def staged(self, change):
+        self.script.write_bytes(change)
+        pending = self.pending()
+        pending.build(self.s)
+        self.s.pending_resources = pending
+        host = self.s.native.candidate = NativeHost(self.s, Mock())
+        return pending, host
+
+    def test_native_try_again_and_replace_a_live_bundle(self):
+        self.native()
+        self.edit("assets/灯.ibl")
+        original = self.source.read_bytes()
+        pending, host = self.staged(b"return {}")
+        path = pending.binary / "data" / self.s.doc.scene
+        stamp = pending.binary / "data/engine/playtest.json"
+        before = stamp.read_bytes()
+        with patch("shutil.copyfile", side_effect=AssertionError("copied the private archive twice")):
+            host.prepare(pending)
+            host.stage(pending, pending.doc.preview())
+        self.assertNotEqual(path.read_bytes(), original)
+        self.assertNotEqual(stamp.read_bytes(), before)
+        self.s.native.discard_candidate()
+        self.assertEqual(path.read_bytes(), original)
+        self.assertEqual(stamp.read_bytes(), before)
+        self.s.native.candidate = host
+        host.prepare(pending)
+        host.stage(pending, pending.doc.preview())
+        player = host.player = Mock()
+        self.s.native.accept_candidate(pending.key)
+        self.assertTrue(path.is_file())
+        player.close.side_effect = lambda: self.assertTrue(path.is_file())
+        next_pack, next_host = self.staged(b"return {} -- next")
+        next_host.prepare(next_pack)
+        next_host.player = Mock()
+        self.s.native.accept_candidate(next_pack.key)
+        player.close.assert_called_once()
+        self.assertFalse(path.exists())
+        self.assertEqual(self.source.read_bytes(), original)
+        self.assertEqual((self.root.parent / "original/game.exe").read_bytes(), b"native")
+        self.s.release_resources()
+        self.assertFalse(next_pack.binary.exists())
+
+    def test_native_snapshot_checks_generated_files_and_rejects_links(self):
+        self.native()
+        pending, host = self.staged(b"return {}")
+        font = pending.binary / "data/engine/font.png"
+        original = font.read_bytes()
+        font.write_bytes(b"x" * len(original))
+        with self.assertRaises(Problem) as caught:
+            host.prepare(pending)
+        self.assertEqual(caught.exception.code, "rebuild_required")
+        font.write_bytes(original)
+        host.prepare(pending)
+        self.edit("assets/灯.ibl")
+        before = self.source.read_bytes()
+        linked = pending.binary / "data" / self.s.doc.scene
+        linked.unlink()
+        linked.hardlink_to(self.source)
+        with self.assertRaises(Problem) as caught:
+            host.stage(pending, pending.doc.preview())
+        self.assertEqual(caught.exception.code, "rebuild_required")
+        self.assertEqual(self.source.read_bytes(), before)
+        host.close()
+        with self.assertRaises(Problem) as caught:
+            host.prepare(pending)
+        self.assertEqual(caught.exception.code, "rebuild_required")
+        self.assertEqual(caught.exception.details["file"], str(linked))
 
     def test_only_live_browser_can_accept(self):
         with self.assertRaises(Problem) as caught:

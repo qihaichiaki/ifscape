@@ -1,0 +1,228 @@
+#include <ifscape/motion_matching3d.hpp>
+#include "motion_database.hpp"
+#include "graph_state.hpp"
+#include "core/hash.hpp"
+#include "runtime/runtime.hpp"
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+namespace ifscape {
+namespace {
+using namespace animation;
+
+void validate(const MotionQuery3D& query, double seconds) {
+    if (!(seconds >= 0 && seconds <= .25))
+        throw std::invalid_argument("motionMatch3D seconds must be in 0..0.25");
+    const auto check = [](float value) {
+        if (!(std::abs(value) <= 100000))
+            throw std::invalid_argument("motionMatch3D query values must be finite and in +/-100000");
+    };
+    check(query.velocity.x);
+    check(query.velocity.y);
+    check(query.turnRate);
+    if (query.goal) {
+        if (query.trajectory)
+            throw std::invalid_argument("motionMatch3D accepts either trajectory or goal");
+        const auto& goal = *query.goal;
+        check(goal.velocity.x);
+        check(goal.velocity.y);
+        check(goal.yaw);
+        check(goal.acceleration);
+        check(goal.turnSpeed);
+        if (goal.acceleration < 0 || goal.turnSpeed < 0)
+            throw std::invalid_argument("motionMatch3D goal acceleration and turnSpeed must be non-negative");
+    }
+    if (query.trajectory)
+        for (auto point : *query.trajectory)
+            for (int i = 0; i < 3; ++i)
+                check(point[i]);
+    if (query.pose)
+        for (const auto& joint : *query.pose)
+            for (int i = 0; i < 3; ++i) {
+                check(joint.position[i]);
+                check(joint.velocity[i]);
+            }
+}
+
+Vec2 contacts(const MotionFeatures& sample) {
+    return {sample[33], sample[34]};
+}
+double clockTime(const MotionTrack& clip, double time) {
+    if (clip.next)
+        return std::min(time, clip.duration);
+    return std::fmod(time, clip.duration);
+}
+
+double playbackRate(const MotionDatabase& data, const MotionTrack& clip, const MotionQuery3D& query, double time) {
+    const auto travel = clip.at(clip.duration);
+    if (std::abs(travel.yaw) > 1 && std::abs(query.turnRate) > 1) {
+        // Some one-shots contain long holds. Match the turn in the active
+        // part of the curve, not the average speed across the entire clip.
+        const auto at = std::min(time + .05, clip.duration);
+        const auto turn = clip.at(at).yaw - clip.at(time).yaw;
+        if (std::abs(turn) > .1)
+            return std::clamp(std::abs(query.turnRate * (at - time) / turn), data.minRate, data.maxRate);
+    }
+    if (clip.next)
+        return 1;
+    const double distance = std::hypot(travel.x, travel.z);
+    if (distance < .001)
+        return 1;
+    const auto speed = glm::length(query.velocity);
+    if (speed < .001f)
+        return 0;
+    return std::clamp(speed * clip.duration / distance, data.minRate, data.maxRate);
+}
+
+const MatchPlayback* playback(const Mesh& mesh) {
+    const auto* state = mesh.graph ? mesh.graph->matching.get() : nullptr;
+    return state && state->owner->model == mesh.model ? state : nullptr;
+}
+} // namespace
+
+MotionMatching3D::MotionMatching3D(const Context& c, const std::string& model, const Json& index) {
+    if (!c.session_ || model.empty() || model.starts_with("@"))
+        throw std::invalid_argument("motionMatch3D requires an active session and an indexed GLB model");
+    try {
+        auto& assets = *c.session_->assets;
+        const auto& bytes = assets.bytes(model);
+        if (!index.contains("modelSha256") ||
+            index.at("modelSha256") != sha256({reinterpret_cast<const char*>(bytes.data()), bytes.size()}))
+            throw std::invalid_argument("/modelSha256: model mismatch, rebuild with asset motion-index");
+        const auto& rig = c.session_->sockets.rig(assets, model);
+        data_ = std::make_shared<animation::MotionDatabase>(rig, model, index);
+    } catch (const std::exception& e) {
+        throw std::invalid_argument("motionMatch3D (" + model + "): " + e.what());
+    }
+}
+
+size_t MotionMatching3D::size() const {
+    return data_->rows.size();
+}
+const std::array<float, 3>& MotionMatching3D::horizons() const {
+    return data_->horizons;
+}
+std::optional<MotionMatchFrame3D> MotionMatching3D::inspect(const Mesh& mesh) {
+    if (auto state = playback(mesh))
+        return state->frame;
+    return {};
+}
+void MotionMatching3D::reset(Mesh& mesh) {
+    if (mesh.graph && mesh.graph->matching)
+        mesh.graph.reset();
+}
+
+MotionMatchFrame3D MotionMatching3D::step(const Context& c, Mesh& mesh, const MotionQuery3D& query,
+                                          double seconds) const {
+    using namespace animation;
+    const auto& db = *data_;
+    if (!c.session_ || mesh.model != db.model)
+        throw std::invalid_argument("motionMatch3D requires an active session and model " + db.model);
+    validate(query, seconds);
+    if (c.frozen)
+        seconds = 0;
+    const auto* prior = playback(mesh);
+    const bool fresh = !prior || prior->owner != data_;
+    if (!fresh && seconds == 0) {
+        auto frame = prior->frame;
+        frame.changed = frame.searched = false;
+        frame.rootDelta = Vec3(0);
+        frame.yawDelta = 0;
+        return frame;
+    }
+
+    auto state = fresh                         ? std::make_shared<GraphState>()
+                 : mesh.graph.use_count() == 1 ? mesh.graph
+                                               : std::make_shared<GraphState>(*mesh.graph);
+    if (fresh) {
+        state->matching = std::make_shared<MatchPlayback>();
+        state->matching->owner = data_;
+    } else if (state->matching.use_count() != 1) {
+        state->matching = std::make_shared<MatchPlayback>(*state->matching);
+    }
+    auto& player = *state->matching;
+    const auto& old = player.frame;
+    const auto previous = player.current;
+    const auto& outgoing = db.clips[previous];
+    auto time = old.time, remaining = seconds;
+    Planar prefix;
+    std::optional<size_t> active;
+    if (!fresh)
+        active = previous;
+    // Preserve the fractional tick across the end of a non-looping segment.
+    const auto outgoingRate = !fresh && outgoing.next ? playbackRate(db, outgoing, query, time) : old.rate;
+    const bool end = !fresh && outgoing.next && time + seconds * outgoingRate >= outgoing.duration;
+    if (end) {
+        prefix = outgoing.at(time).inverse() * outgoing.at(outgoing.duration);
+        remaining = std::max(0., seconds - (outgoing.duration - time) / outgoingRate);
+        active = outgoing.next;
+        time = 0;
+    }
+    MotionMatchFrame3D frame;
+    size_t current = active.value_or(0);
+    if (fresh || end || player.untilSearch <= 1.e-8) {
+        auto choice = db.choose(query, active, time, end ? std::optional{previous} : std::nullopt, remaining);
+        current = choice.track;
+        time = choice.time;
+        frame.searched = true;
+        frame.changed = choice.change || end;
+        frame.decision = std::move(choice.evidence);
+        if (end && !choice.change)
+            frame.decision.reason = "next";
+    } else
+        frame.decision = old.decision;
+
+    const auto& clip = db.clips[current];
+    frame.clip = clip.name;
+    frame.duration = clip.duration;
+    frame.elapsed = (frame.changed ? 0. : old.elapsed) + remaining;
+    frame.rate = playbackRate(db, clip, query, time);
+    const auto next = time + frame.rate * remaining;
+    frame.time = clockTime(clip, next);
+    frame.phase = frame.time / clip.duration;
+    const auto travel = prefix * clip.at(time).inverse() * clip.at(clip.next ? frame.time : next);
+    frame.rootDelta = {float(travel.x), 0, float(travel.z)};
+    frame.yawDelta = travel.yaw;
+    frame.support = contacts(db.sample(current, frame.time));
+
+    std::shared_ptr<PoseTransition> transition;
+    const auto source = frame.changed ? previous : player.previous;
+    const auto rate = frame.changed ? old.rate : player.sourceRate;
+    auto support = frame.changed ? old.support : player.sourceSupport;
+    if (!fresh && (frame.changed || state->transition) && frame.elapsed < db.fade) {
+        transition = std::make_shared<PoseTransition>();
+        frame.from = db.clips[source].name;
+        const auto alpha = float(frame.elapsed / db.fade);
+        transition->weight = frame.fadeWeight = alpha * alpha * (3 - 2 * alpha);
+        if (state->transition && frame.changed)
+            transition->capture = capturePose(c.session_->sockets, *c.session_->assets, mesh);
+        else if (state->transition && state->transition->capture)
+            transition->capture = state->transition->capture;
+        else {
+            const auto& from = db.clips[source];
+            const auto at = frame.changed ? old.time : state->transition->time;
+            transition->animation = from.name;
+            transition->loop = !from.next;
+            transition->time = float(clockTime(from, at + seconds * rate));
+            support = contacts(db.sample(source, transition->time));
+        }
+        frame.support = glm::mix(support, frame.support, frame.fadeWeight);
+    }
+
+    mesh.animation = clip.name;
+    mesh.time = float(frame.time);
+    mesh.loop = !clip.next;
+    mesh.blendAnimation.clear();
+    mesh.speed = mesh.blendSpeed = mesh.blendTime = mesh.blendWeight = mesh.fadeSeconds = 0;
+    player.current = current;
+    player.previous = source;
+    player.sourceRate = rate;
+    player.sourceSupport = support;
+    player.untilSearch = (frame.searched ? db.interval : player.untilSearch) - remaining;
+    player.frame = frame;
+    state->transition = std::move(transition);
+    mesh.graph = std::move(state);
+    return frame;
+}
+} // namespace ifscape

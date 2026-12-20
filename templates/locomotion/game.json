@@ -26,6 +26,7 @@
     },
     "footIK": true,
     "footLocks": true,
+    "footAlignment": true,
     "volume": 0.42
   },
   "preload": ["assets/sound/step.wav"]

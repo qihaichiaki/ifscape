@@ -36,13 +36,15 @@ Temporal::Temporal(Assets& assets)
     glBufferData(GL_UNIFORM_BUFFER, animation::maxSkinJoints * sizeof(Mat4), nullptr, GL_STREAM_DRAW);
     checkGL("temporal initialization");
 }
-void Temporal::begin(const Context& c, Viewport v, const Mat4& vp) {
+void Temporal::begin(const Context& c, Viewport v, const Mat4& vp, int coverage) {
     const auto& camera = c.world.camera3d;
     const char* reason = nullptr;
     if (!serial_ || &c != context_)
         reason = "scene";
-    else if (v.width != motion_.width() || v.height != motion_.height())
+    else if (v.width != history_[0].width() || v.height != history_[0].height())
         reason = "resize";
+    else if (coverage_ != coverage)
+        reason = "coverage";
     else if (c.frame < frame_ || c.frame - frame_ > 3)
         reason = "gap";
     else if (cut(views_[write_].camera, camera) || (frame_ == c.frame && views_[write_].vp != vp))
@@ -62,12 +64,19 @@ void Temporal::begin(const Context& c, Viewport v, const Mat4& vp) {
         write_ ^= 1;
         context_ = &c;
         frame_ = c.frame;
-        motion_.resize(v.width, v.height, true, false);
+        coverage_ = coverage;
+        if (coverage_ > 1)
+            motion_.reset();
+        else {
+            if (!motion_)
+                motion_.emplace();
+            motion_->resize(v.width, v.height, true, false);
+        }
         for (auto& output : history_)
             output.resize(v.width, v.height, true, false);
     }
     views_[write_] = {vp, Vec3(c.world.environment.wind, float(c.worldTime)), camera};
-    jitter_ = samples_ == 1 ? Vec2(0) : sequence[(samples_ - 2) % std::size(sequence)] / 32.f;
+    jitter_ = samples_ == 1 ? Vec2(0) : sequence[(samples_ - 2) % std::size(sequence)] / (coverage_ > 1 ? 128.f : 32.f);
     const Vec2 ndc = 2.f * jitter_ / Vec2(v.width, v.height);
     jittered_ = vp;
     for (int i = 0; i < 4; ++i) {
@@ -76,8 +85,11 @@ void Temporal::begin(const Context& c, Viewport v, const Mat4& vp) {
     }
     tracked_ = invalid_ = skins_ = moving_ = morphChanges_ = 0;
 }
-void Temporal::attach(const Target& scene) {
-    scene.pairWith(motion_);
+void Temporal::attach(const Target& scene, const Multisample& coverage) {
+    if (motion_)
+        scene.pairWith(*motion_);
+    else
+        coverage.drawMotion(true);
     constexpr float sky[4] = {};
     glClearBufferfv(GL_COLOR, 1, sky);
     glBindBufferBase(GL_UNIFORM_BUFFER, 1, priorBones_.id());
@@ -150,11 +162,12 @@ void Temporal::bind(GLuint currentBones) {
         glVertexAttribDivisor(13 + i, 1);
     }
 }
-void Temporal::resolve(const Target& scene) {
+void Temporal::resolve(const Target& scene, const Multisample& coverage) {
     // Keep glass, water, particles, lens effects and UI out of history.
     // Preserve the original depth attachment for all subsequent passes.
     material.use();
     material.set("writeMotion", 0);
+    coverage.resolve(scene);
     auto& output = history_[write_];
     output.bind();
     glDisable(GL_DEPTH_TEST);
@@ -163,10 +176,17 @@ void Temporal::resolve(const Target& scene) {
     filter_.use();
     scene.color(0);
     history_[write_ ^ 1].color(1);
-    motion_.color(2);
+    if (motion_)
+        motion_->color(2);
+    else {
+        scene.color(2);
+        coverage.sampleMotion(3);
+    }
     filter_.set("source", 0);
     filter_.set("history", 1);
     filter_.set("motion", 2);
+    filter_.set("motionSamples", 3);
+    filter_.set("coverage", coverage_);
     filter_.set("age", int(std::min<uint64_t>(samples_, 16)));
     filter_.set("jitter", jitter_);
     glDrawArrays(GL_TRIANGLES, 0, 3);
@@ -177,13 +197,14 @@ void Temporal::resolve(const Target& scene) {
     checkGL("temporal resolve");
 }
 size_t Temporal::bytes() const {
-    return motion_.bytes() + history_[0].bytes() + history_[1].bytes();
+    return (motion_ ? motion_->bytes() : 0) + history_[0].bytes() + history_[1].bytes();
 }
 Json Temporal::describe() const {
     return {{"requested", true},
             {"enabled", true},
             {"supported", true},
             {"samples", samples_},
+            {"coverage", coverage_},
             {"jitter", {jitter_.x, jitter_.y}},
             {"reset", reset_ ? Json(reset_) : Json(nullptr)},
             {"targetBytes", bytes()},

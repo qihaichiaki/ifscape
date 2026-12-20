@@ -1,0 +1,160 @@
+#include "motion_database.hpp"
+#include <algorithm>
+#include <cmath>
+#include <limits>
+
+namespace ifscape::animation {
+namespace {
+std::array<Vec3, 3> predict(const MotionQuery3D& query, const std::array<float, 3>& horizons) {
+    if (query.trajectory)
+        return *query.trajectory;
+    std::array<Vec3, 3> path;
+    if (!query.goal) {
+        for (size_t i = 0; i < path.size(); ++i)
+            path[i] = Vec3(query.velocity, query.turnRate) * horizons[i];
+        return path;
+    }
+    const auto& goal = *query.goal;
+    auto velocity = query.velocity;
+    Vec2 travel{0};
+    float previous = 0;
+    for (size_t i = 0; i < path.size(); ++i) {
+        const auto span = horizons[i] - previous;
+        const auto steps = std::max(1, int(std::ceil(span * 60 - .0001f)));
+        const auto step = span / steps;
+        for (int j = 1; j <= steps; ++j) {
+            const auto delta = goal.velocity - velocity;
+            const auto length = glm::length(delta);
+            const auto change = goal.acceleration * step;
+            velocity = length > change ? velocity + delta * (change / length) : goal.velocity;
+            const auto limit = goal.turnSpeed * (previous + j * step);
+            const auto yaw = std::clamp(goal.yaw, -limit, limit);
+            // The controller will already turn the actor. Integrate each
+            // displacement in its future body basis to avoid rotating twice.
+            const auto angle = glm::radians(yaw);
+            const auto c = std::cos(angle), s = std::sin(angle);
+            travel += Vec2(c * velocity.x - s * velocity.y, c * velocity.y + s * velocity.x) * step;
+            if (j == steps)
+                path[i] = Vec3(travel, yaw);
+        }
+        previous = horizons[i];
+    }
+    return path;
+}
+
+double squared(const MotionFeatures& a, const MotionFeatures& b, size_t first, size_t end) {
+    double cost = 0;
+    for (size_t i = first; i < end; ++i) {
+        const double d = double(a[i]) - b[i];
+        cost += d * d;
+    }
+    return cost;
+}
+MotionCost3D score(const MotionFeatures& row, const MotionFeatures& target, const std::array<double, 6>& weights,
+                   bool pose) {
+    MotionCost3D cost;
+    cost.velocity = weights[2] * squared(row, target, 18, 20) + weights[3] * squared(row, target, 20, 21);
+    cost.path = weights[4] * squared(row, target, 21, 27);
+    cost.facing = weights[5] * squared(row, target, 27, 33);
+    if (pose)
+        cost.pose = weights[0] * squared(row, target, 0, 9) + weights[1] * squared(row, target, 9, 18);
+    return cost;
+}
+} // namespace
+
+MotionChoice MotionDatabase::choose(const MotionQuery3D& query, std::optional<size_t> active, double time,
+                                    std::optional<size_t> finished, double seconds) const {
+    MotionChoice choice;
+    auto& info = choice.evidence;
+    auto selected = active ? sample(*active, time) : MotionFeatures{};
+    auto target = selected;
+    info.observed = query.pose.has_value();
+    if (query.pose) {
+        for (size_t i = 0; i < 3; ++i) {
+            const auto& joint = (*query.pose)[i];
+            for (int k = 0; k < 3; ++k) {
+                target[i * 3 + k] = joint.position[k];
+                target[9 + i * 3 + k] = joint.velocity[k];
+            }
+        }
+    }
+    target[18] = query.velocity.x;
+    target[19] = query.velocity.y;
+    target[20] = query.turnRate;
+    info.desired = predict(query, horizons);
+    for (size_t i = 0; i < horizons.size(); ++i) {
+        const auto next = info.desired[i];
+        target[21 + 2 * i] = next.x;
+        target[22 + 2 * i] = next.y;
+        target[27 + 2 * i] = std::sin(glm::radians(next.z));
+        target[28 + 2 * i] = std::cos(glm::radians(next.z));
+    }
+    // In-place turns cannot stand in for a moving change of direction. Give
+    // heading its full weight at rest and let translation dominate at speed.
+    auto weights = factors;
+    const auto future = Vec2(info.desired.back()) / horizons.back();
+    const auto heading = 1. / (1. + std::max(glm::dot(future, future), glm::dot(query.velocity, query.velocity)));
+    weights[3] *= heading;
+    weights[5] *= heading;
+    // A blocked moving loop has zero playback rate. Neither pose bias nor
+    // inertia can be allowed to hold that exact same pose indefinitely.
+    const bool stopped = active && !clips[*active].next && !query.pose && (weights[2] > 0 || weights[4] > 0) &&
+                         glm::length(query.velocity) < .001f && glm::length(future) < .001f &&
+                         std::abs(query.turnRate) < .001f && std::hypot(selected[18], selected[19]) > .001f;
+    if (stopped)
+        weights[0] = weights[1] = 0;
+    const bool usePose = active.has_value() || info.observed;
+    double best = std::numeric_limits<double>::infinity();
+    if (active) {
+        const auto& clip = clips[*active];
+        choice.track = *active;
+        choice.time = time;
+        info.row = clip.first + std::min(clip.intervals, size_t(time / clip.duration * clip.intervals));
+        info.selected = score(selected, target, weights, true);
+        info.continuing = info.selected;
+        info.bias = stopped ? 0 : bias;
+        info.reason = "continue";
+        best = info.selected.total() - info.bias;
+    }
+
+    for (const auto& block : blocks) {
+        if (best <= 0)
+            break;
+        const auto& clip = clips[block.track];
+        // A one-shot cannot jump back into itself. Ordinary loops play forward
+        // unless a fresh observed pose explicitly asks to recover a new phase.
+        if (finished == block.track || (active == block.track && (clip.next || !query.pose)))
+            continue;
+        // The nearest point of the trajectory box is a lower bound. Pose
+        // terms are nonnegative so this culling cannot alter the winner.
+        MotionFeatures nearest{};
+        for (size_t d = 0; d < block.low.size(); ++d)
+            nearest[18 + d] = std::clamp(target[18 + d], block.low[d], block.high[d]);
+        if (score(nearest, target, weights, false).total() >= best)
+            continue;
+        for (size_t row = block.begin; row < block.end; ++row) {
+            const auto at = double(row - clip.first) * clip.duration / clip.intervals;
+            // Do not choose a one-shot that would immediately transition out.
+            if (clip.next && (at + seconds * maxRate > clip.duration || (at > 0 && at + fade > clip.duration)))
+                continue;
+            ++info.evaluated;
+            const auto cost = score(rows[row], target, weights, usePose);
+            if (cost.total() + 1.e-9 >= best)
+                continue;
+            best = cost.total();
+            info.selected = cost;
+            info.row = row;
+            info.reason = active ? "match" : "initial";
+            choice.track = block.track;
+            choice.time = at;
+            choice.change = true;
+            selected = rows[row];
+        }
+    }
+    info.pruned = rows.size() - clips.size() - info.evaluated;
+    for (size_t i = 0; i < horizons.size(); ++i)
+        info.matched[i] = {selected[21 + 2 * i], selected[22 + 2 * i],
+                           glm::degrees(std::atan2(selected[27 + 2 * i], selected[28 + 2 * i]))};
+    return choice;
+}
+} // namespace ifscape::animation

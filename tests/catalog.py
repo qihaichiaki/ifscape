@@ -467,6 +467,8 @@ AREAS = {
     "toolchain/assets/root_motion.py": "animation3d cli.root_motion",
     "toolchain/assets/root_bake.py": "animation3d cli.root_motion",
     "toolchain/assets/gait": "animation3d cli.gait",
+    "toolchain/assets/motion_index": "cli.motion_index",
+    "toolchain/assets/motion_features": "cli.motion_index",
     "toolchain/assets/retarget": "cli.retarget cli.retarget_plan",
     "toolchain/assets/retarget_io.py": "cli.root_motion cli.retarget cli.gait cli.retarget_plan",
     "toolchain/assets/retarget_pose.py": "cli.root_motion cli.retarget cli.gait cli.retarget_plan",

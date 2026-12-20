@@ -19,6 +19,7 @@ python ifscape.py package $p --platform web --dest ..\deliveries
 - 默认的测试播放器、`--dev` 共创版与 `--release` 正式版分开保存。同一套源码、平台、模式中的多个工程可以共享引擎编译结果。显式 `--build-dir` 或 `--clean` 建立独立构建。
 - 游戏清单、场景和资源使用完整内容摘要。即使只改了一个字节，随后又还原了文件时间，下一次常规构建也会发现。源码目录、存档、反馈和引擎缓存不要混进 `assets/` 或 `scenes/`。
 - `build --json` 返回本次的 `work`。先看 `stageMs`、`resources.copied`、`removed`、`dataPacked`，再看 `engine` 与 `targets` 的编译、链接次数。只换一张图通常无需重新链接播放器。
+- 移动或重命名素材时，`resources.moved` 和 `movedBytes` 记录在构建目录内改名并通过内容校验的文件数与字节数。这些文件的旧路径会计入 `removed`，不会计入 `copied`。仅修改大小写时可能重新复制。Web 的资源包会写入新路径。
 - `--no-build` 用于重放已经构建的相同版本。它会核对源输入和播放器产物。更新了源码、资源或引擎后，去掉该选项重建。构建被中断时也应重建。
 - 自带 Lua 播放器的工作包可直接运行 `study`，回放报告从工程脚本定位来源。`build --tests` 会编译引擎的 C++ 单元测试，仍需本机编译器。
 

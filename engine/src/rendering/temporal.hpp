@@ -10,8 +10,8 @@ class Temporal {
   public:
     explicit Temporal(Assets& assets);
     static bool supported();
-    void begin(const Context& c, Viewport viewport, const Mat4& vp);
-    void attach(const Target& scene);
+    void begin(const Context& c, Viewport viewport, const Mat4& vp, int coverage);
+    void attach(const Target& scene, const Multisample& coverage);
     const Mat4& sampleMatrix() const { return jittered_; }
     Vec2 offset() const { return jitter_; }
     int phase() const { return int((samples_ - 1) % 16); }
@@ -19,7 +19,7 @@ class Temporal {
     void append(uint64_t owner, unsigned primitive, const Mat4& model, const std::vector<Mat4>* bones,
                 std::span<const float> morph, float sway);
     void bind(GLuint currentBones);
-    void resolve(const Target& scene);
+    void resolve(const Target& scene, const Multisample& coverage);
     size_t bytes() const;
     Json describe() const;
     Program material;
@@ -49,7 +49,8 @@ class Temporal {
     Program filter_;
     Buffer priorBones_, instances_;
     VertexArray screen_;
-    Target motion_;
+    std::optional<Target> motion_;
+    int coverage_ = 1;
     std::array<Target, 2> history_;
     std::array<Frame, 2> views_;
     std::unordered_map<Key, std::array<Surface, 2>, Hash> surfaces_;

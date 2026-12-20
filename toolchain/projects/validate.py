@@ -9,6 +9,7 @@ import struct
 
 from toolchain.assets.models import check_model
 from toolchain.assets.iblfile import inspect_probe
+from toolchain.assets.instances import inspect_instances
 from toolchain.assets.look import inspect_look
 from toolchain.assets.materials import MAPS, problems as material_problems
 from toolchain.projects.project import Problem, Project, read_object
@@ -17,7 +18,7 @@ from toolchain.projects.soundbank import check_sound_bank
 from toolchain.projects.acoustics import AcousticCheck
 from toolchain.projects.partition import check_partition
 from toolchain.inspection.replay import validate_replay
-from toolchain.workspace.workspace import policy
+from toolchain.workspace.workspace import policy, redirected
 
 COLOR = re.compile(r"#?[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?")
 
@@ -40,6 +41,7 @@ class Check:
         self.acoustic_scenes = []
         self.partitions = []
         self.node_selections = {}
+        self.instance_selections = {}
 
     def issue(self, path: str, message: str):
         self.issues.append({"file": self.file, "path": path, "message": message})
@@ -61,19 +63,13 @@ class Check:
             self.issue(path, f"missing, non-canonical or out-of-project path {name!r}")
 
     def inputs(self, folder):
-        # Path.rglob can enter a junction on Windows. Check every directory
-        # before listing it, including links not referenced by the manifest.
-        pending = [self.project.path / folder]
-        while pending:
-            try:
-                item = self.rules.guard_project(pending.pop())
-                if item.is_dir():
-                    pending.extend(item.iterdir())
-                elif (folder == "assets" or item.match("*.json")) and item.is_file():
-                    yield item
-            except (OSError, Problem):
-                self.file = folder
-                self.issue("", "inaccessible, protected or redirected project input")
+        def blocked():
+            self.file = folder
+            self.issue("", "inaccessible, protected or redirected project input")
+
+        for name, item, _ in self.rules.project_files(self.project.path / folder, hidden=True, blocked=blocked):
+            if folder == "assets" or item.match("*.json"):
+                yield name, item
 
     def fields(self, path: str, obj: dict, *, vectors=None, numbers="", flags="", colors=""):
         for key, size in (vectors or {}).items():
@@ -339,6 +335,8 @@ class Check:
                 self.morphs(where + "/morphs", mesh["morphs"], mesh.get("model"))
             if "nodes" in mesh:
                 self.nodes(where + "/nodes", mesh["nodes"], mesh.get("model"), mesh.get("lodModel"))
+            if mesh.get("instances", "") != "":
+                self.instances(where, mesh)
             self.constraints(where + "/constraints", mesh.get("constraints", []), mesh.get("model"))
             volumes = mesh.get("occluders", [])
             if not isinstance(volumes, list) or len(volumes) > 64:
@@ -545,6 +543,33 @@ class Check:
             key = tuple(sorted(rules.items())), collision
             self.node_selections.setdefault(name, {}).setdefault(key, self.file + "#" + path)
 
+    def instances(self, path, mesh):
+        field = path + "/instances"
+        file = mesh.get("instances")
+        if not isinstance(file, str) or not file.endswith(".instances") or len(file.encode("utf8", "replace")) > 240:
+            self.issue(field, "expected an assets/*.instances placement file")
+        else:
+            self.reference(field, file)
+        if any(
+            mesh.get(key) for key in ("animation", "blendAnimation", "layers", "constraints", "morphs", "occluders")
+        ):
+            self.issue(field, "placements require a static mesh without animation or occluder capsules")
+        materials = mesh.get("materials")
+        for surface in (mesh, *(materials.values() if isinstance(materials, dict) else ())):
+            color = surface.get("color") if isinstance(surface, dict) else None
+            if (vector(color, 4) and color[3] != 1) or (
+                isinstance(color, str) and len(color.lstrip("#")) == 8 and color[-2:].lower() != "ff"
+            ):
+                self.issue(field, "placements require opaque mesh and material tints")
+                break
+        rules = mesh.get("nodes", {})
+        if isinstance(rules, dict) and all(type(flag) is bool for flag in rules.values()):
+            for name in (mesh.get("model"), mesh.get("lodModel")):
+                if isinstance(name, str) and name.endswith((".glb", ".gltf")):
+                    self.instance_selections.setdefault(name, {}).setdefault(
+                        tuple(sorted(rules.items())), self.file + "#" + field
+                    )
+
     def mesh_collider(self, path, obj, body):
         where = path + "/body3d"
         if body.get("type", "static") != "static":
@@ -559,6 +584,9 @@ class Check:
                 self.issue(where + "/nodes", "node rules require a glTF collision model")
             return  # a game-created mesh, checked at runtime
         if name == "" and isinstance(obj.get("mesh"), dict):
+            if obj["mesh"].get("instances"):
+                self.issue(where + "/model", "placements require an explicit collision proxy")
+                return
             name = obj["mesh"].get("model")
             if rules == {}:
                 rules = obj["mesh"].get("nodes", {})
@@ -579,8 +607,7 @@ class Check:
             return
         self.reference(path, name)
 
-    def asset(self, file: Path):
-        size = file.stat().st_size
+    def asset(self, file: Path, *, size: int):
         if not size or size > 512 * 1024 * 1024:
             self.issue("", "empty asset or asset exceeds 512 MiB")
             return
@@ -596,9 +623,9 @@ class Check:
         if file.name.endswith(".sound.json"):
             self.sound_banks.append(check_sound_bank(self, file))
             return
-        if ext == ".look":
+        if ext in (".look", ".instances"):
             try:
-                inspect_look(file)
+                (inspect_look if ext == ".look" else inspect_instances)(file)
             except (ValueError, OSError) as exc:
                 self.issue("", str(exc))
             return
@@ -609,7 +636,13 @@ class Check:
                 self.issue("", str(exc))
             return
         if ext in (".gltf", ".glb"):
-            check_model(file, self.project.path / "assets", self.issue, selections=self.node_selections.get(self.file))
+            check_model(
+                file,
+                self.project.path / "assets",
+                self.issue,
+                selections=self.node_selections.get(self.file),
+                placements=self.instance_selections.get(self.file),
+            )
             return
         if ext not in (".png", ".wav", ".ogg"):
             return
@@ -636,18 +669,22 @@ def validate(project: Project) -> dict:
     counts = {"scenes": 0, "tests": 0, "assets": 0}
     for folder in counts:
         # Resolve prefab bindings before checking their model and collision selections.
-        for file in sorted(check.inputs(folder), key=lambda p: (p.suffix.lower() in (".glb", ".gltf"), p)):
-            if folder != "tests" and any(p.startswith(".") or p == "__pycache__"
-                                         for p in file.relative_to(project.path / folder).parts):
+        for name, file in sorted(
+            check.inputs(folder), key=lambda row: (row[1].suffix.lower() in (".glb", ".gltf"), row[1])
+        ):
+            if folder != "tests" and any(p.startswith(".") or p == "__pycache__" for p in name.split("/")):
                 continue
-            check.file = file.relative_to(project.path).as_posix()
+            check.file = name
             counts[folder] += 1
-            if not file.resolve().is_relative_to(project.path):
-                check.issue("", "file outside project")
-                continue
             try:
+                # The directory walk precedes sorting. A link may have been
+                # substituted since then, including to another local file.
+                info = file.lstat()
+                if redirected(info) or file.resolve() != file:
+                    check.issue("", "file outside project or redirected project input")
+                    continue
                 if folder == "assets":
-                    check.asset(file)
+                    check.asset(file, size=info.st_size)
                 elif folder == "scenes":
                     check.scene(read_object(file))
                 else:

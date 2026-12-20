@@ -1,5 +1,37 @@
 # 给房间布光
 
+## 调色与镜头响应
+
+先检查未调色的画面，确认灯和材质的亮度关系，再选择响应曲线。优先对照暗处的可交互物、亮处的标志和人物皮肤。在场景 `environment` 或 Lua `c.environment` 里设置。连续数值可在镜头序列中插值。
+
+```json
+{
+  "filmic": true, "exposure": 0.2,
+  "warmth": 0.08, "tint": -0.03,
+  "contrast": 0.96, "saturation": 0.95
+}
+```
+
+- 默认 `filmic: false` 保持原有中间调和峰值压缩。可选的胶片曲线固定 18% 中灰点，使强光逐渐靠近白色，深色会更暗。该曲线为若境独立实现。制作参考可对照 [Blender 的显示变换说明](https://docs.blender.org/manual/en/5.0/render/color_management/displays_views.html)。
+- `warmth` 和 `tint` 均从 −1 到 1，默认 0。正值分别偏暖、偏洋红。增益按中性灰的亮度归一化。`contrast` 在 0.25 到 2 之间，默认 1，以中灰为基准。曝光单位为档。调整基于 sRGB 原色的线性光，最后输出 SDR sRGB。
+
+已有调色软件导出的三维查色表时，在项目外保留源文件，转换后引用 `assets/` 下的新文件。先核实调色表的输入和输出色彩空间相同。
+
+```powershell
+python ifscape.py asset look .\Dawn.cube --space srgb -o "$p\assets\color\dawn.look" --json
+python ifscape.py validate $p --json
+```
+
+```json
+{ "look": "assets/color/dawn.look", "lookStrength": 0.65 }
+```
+
+`--space srgb` 用于屏幕 sRGB 到 sRGB 的变换，应用在色调映射和 sRGB 编码之后、抖动之前。`--space linear` 用于场景线性 RGB 到线性 RGB 的变换，放在白平衡、饱和度与对比度之后、色调映射之前。线性表的定义域需覆盖期望保留的高光。输入逐通道裁至 `DOMAIN_MIN`、`DOMAIN_MAX`，缺省为 0 和 1。Log、ACES、其他色域及相机专用表应在原工具完成空间转换。两个阶段的区别可参考 [Unreal 的查色表使用说明](https://dev.epicgames.com/documentation/en-us/unreal-engine/using-lookup-tables-for-color-grading-in-unreal-engine)。
+
+支持 2–65 阶纯三维 [Adobe Cube](https://kono.phpage.fr/images/a/a1/Adobe-cube-lut-specification-1.0.pdf#page=13)，红色轴变化最快，文件上限 32 MiB。输出为半精度体纹理，采用[四面体插值](https://opencolorio.readthedocs.io/en/stable/api/enums.html)。`lookStrength` 默认 1，设为 0 可对照无查色表的结果。清空 `look` 解除引用。3D 景深合成后只调色一次，画布 UI 保持自身颜色。缺少浮点渲染目标的 Web 设备无法保留同等高亮范围。
+
+在 `/resources/gpu/stage/color` 检查表的空间、尺寸、显存估算和胶片曲线状态。运行 `python -m tests cli.look grading` 可检查文件读写、灰阶、色轴、非默认定义域和镜头切换。
+
 ## 原生地平线遮蔽
 
 在 Studio 的「镜头与光照 → 成像」开启「原生地平线遮蔽」，或在场景的 `environment` 中加入以下字段。第三人称运动模板已开启。建议从墙脚、角色脚底、格栅中透出的光开始比较。同一材质需要在正对光源和背光两种条件下观察。
@@ -24,12 +56,16 @@ Windows 4.3 路径先画深度和视空间法线。每个像素沿四条切片�
 
 | 观察方式 | 采样 |
 | --- | --- |
-| Windows 4.3 连续试玩、实绘基准、带 `--history` 的回放 | 每帧一个抖动样本，结合运动和深度重建。首帧、镜头突切、视口改变、较长间断时从中心样本重启 |
+| Windows 4.3 连续试玩、实绘基准、带 `--history` 的回放 | 每帧按 `samples` 采样，结合运动和深度重建。首帧、镜头突切、采样数或视口改变、较长间断时从中心样本重启 |
 | Web、Windows 3.3、独立截图、Studio 编辑视角与反馈取证 | 使用 `samples` 与 `fxaa`，不会把编辑镜头带入游戏历史 |
 
 运动向量跟随相机、独立实例、骨骼蒙皮和风摆。新出现的物体或形态权重变化时会放弃对应历史。玻璃、水面、粒子、后处理和 HUD 在重建后绘制，不积累它们自己的历史。低分辨率下的快速平移、动画贴图和细小高光仍可能出现闪烁或残影。高亮文字和硬边像素风建议对照回退方案。
 
-`resources.gpu.stage.temporal` 报告实际启用状态、连续帧数、重置原因、屏幕抖动（像素）、跟踪与失效图元数及目标内存。两份历史和一份运动缓冲合计每像素 24 字节，启用时取消原多重采样缓冲。用 [画面研读](study.md) 检查画面，用 [帧分析](frame-profile.md) 同时比较 `opaque` 和 `temporal`。运动重投影与邻域裁剪参考 [Yang 等的时间抗锯齿综述](https://www.leiy.cc/publications/TAA/TemporalAA.pdf#page=6)。
+`samples: 1` 为低开销时间重建。指定 2 或 4 后，原生连续画面可以同时使用多重采样。渲染器在不透明物体的轮廓内保留各覆盖样本的运动和深度，选最近的有效表面进行重投影，减小抖动范围并限制运动区域内孤立的高光。玻璃与水面在单采样目标中合成。需要更清楚的金属边缘时，先比较 `temporalSharpness: 0` 和默认值。时间重建生效时停用 FXAA。
+
+混合采样会增加显存带宽和占用。以 1600×900、4 倍覆盖为例，渲染目标较单采样时间重建增加约 99 MiB，较仅 4 倍多重采样增加约 66 MiB。设备可能协商到其他采样数。用 `stage.samples` 或 `stage.temporal.coverage` 确认每像素的实际覆盖样本数，`stage.temporal.samples` 则记录已经积累的历史帧。场景、显卡或显示分辨率变化后，重新对照[帧时和渲染目标估算](frame-profile.md)。重投影与历史裁剪的背景见 [A Survey of Temporal Antialiasing Techniques](https://www.leiy.cc/publications/TAA/TemporalAA.pdf)。
+
+`resources.gpu.stage.temporal` 另报告重置原因、屏幕抖动（像素）以及跟踪与失效图元数。两份历史每像素共 16 字节，运动数据每个覆盖样本 8 字节。混合采样下运动数据计入多重采样附件，合计开销看 `stage.targetBytes`。用[画面研读](study.md)核对画面，用[帧分析](frame-profile.md)同时比较 `opaque`、`resolve` 和 `temporal`。
 
 ## 彩窗和光束
 

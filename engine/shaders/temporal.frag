@@ -2,6 +2,8 @@ in vec2 clip;
 uniform sampler2D source;
 uniform sampler2D history;
 uniform sampler2D motion;
+uniform sampler2DMS motionSamples;
+uniform int coverage;
 uniform int age;
 uniform vec2 jitter;
 out vec4 frag;
@@ -50,17 +52,24 @@ void main() {
     vec2 uv=clip*.5+.5;
     ivec2 size=textureSize(source,0);
     ivec2 pixel=ivec2(gl_FragCoord.xy);
-    vec4 center=texelFetch(motion,pixel,0);
+    vec4 center=vec4(0);
+    if (coverage>1) {
+        for (int i=0;i<coverage;++i)
+            center=nearer(center,texelFetch(motionSamples,pixel,i));
+    } else center=texelFetch(motion,pixel,0);
     vec3 fresh=texelFetch(source,pixel,0).rgb;
     frag=vec4(fresh,center.w);
     if (center.z<0.0) return;
     // Dilate over silhouettes without towing a stationary background along
     // with a rapidly moving foreground object.
-    vec4 v=nearer(center,textureOffset(motion,uv,ivec2(1,0)));
-    v=nearer(v,textureOffset(motion,uv,ivec2(-1,0)));
-    v=nearer(v,textureOffset(motion,uv,ivec2(0,1)));
-    v=nearer(v,textureOffset(motion,uv,ivec2(0,-1)));
-    if (distance(v.xy,center.xy)>1.5) v=center;
+    vec4 v=center;
+    if (coverage==1) {
+        v=nearer(center,textureOffset(motion,uv,ivec2(1,0)));
+        v=nearer(v,textureOffset(motion,uv,ivec2(-1,0)));
+        v=nearer(v,textureOffset(motion,uv,ivec2(0,1)));
+        v=nearer(v,textureOffset(motion,uv,ivec2(0,-1)));
+        if (distance(v.xy,center.xy)>1.5) v=center;
+    }
     frag.w=v.w;
     if (age==1 || v.z<=0.0) return;
     vec2 oldUV=uv+v.xy/vec2(size);
@@ -72,10 +81,11 @@ void main() {
     bool matched=closest<=max(.012,v.z*.024);
 
     vec3 mean=vec3(0),squares=vec3(0),lo=vec3(64),hi=vec3(-64),sum=vec3(0);
-    float weight=0.0;
+    float weight=0.0, first=0.0, second=0.0;
     for (int y=-1;y<=1;++y) for (int x=-1;x<=1;++x) {
         ivec2 at=clamp(pixel+ivec2(x,y),ivec2(0),size-1);
         vec3 s=encode(texelFetch(source,at,0).rgb);
+        second=max(second,min(s.x,first)); first=max(first,s.x);
         mean+=s;
         squares+=s*s;
         lo=min(lo,s);
@@ -92,12 +102,27 @@ void main() {
     vec3 extent=mix(2.2,1.12,fast)*sigma;
     vec3 previous=reproject(oldUV,vec2(size));
     vec3 bounded=clipBox(max(lo,mean-extent),min(hi,mean+extent),previous);
-    vec3 current=mix(encode(fresh),sum/weight,smoothstep(.0,.5,speed));
+    vec3 current=coverage>1?encode(fresh):mix(encode(fresh),sum/weight,smoothstep(.0,.5,speed));
+    // Clamp a lone hot sample against the second brightest supporting
+    // footprint. Two or more bright samples retain the original range.
+    float moving=smoothstep(.03,.35,speed);
+    float cap=max(coverage>1?mix(.5,.22,moving):.5,mix(second,first,.41));
+    current*=min(1.0,cap/max(.00001,current.x));
+    if (coverage>1) {
+        vec3 related=mix(current,mean,.19*moving/(1.0+6.0*max(0.0,mean.x-current.x)));
+        float distanceToCurrent=abs(current.x-bounded.x);
+        bounded=mix(bounded,current,moving*smoothstep(.10,.45,distanceToCurrent));
+        current=related;
+    } else {
+        float mismatch=smoothstep(.38,.80,abs(current.x-bounded.x));
+        bounded=mix(bounded,current,mismatch*smoothstep(.1,.90,speed));
+    }
     // Subpixel slats can miss every tested depth at a new sample position.
     // Only retain clipped color for a slow mismatch. Disocclusions at speed
     // receive the reconstructed current sample, with no history weight.
     float visibility=matched?1.0:.85*(1.0-smoothstep(.25,2.0,speed));
     float confidence=visibility*(1.0-smoothstep(.035,.35,length(previous-bounded)));
-    float blend=min(1.0-1.0/float(age),mix(.925,.56,smoothstep(.05,.75,speed)))*confidence;
+    float trust=coverage>1?mix(.925-.155*moving,.25,smoothstep(.05,1.5,speed)):mix(.925,.56,smoothstep(.05,.75,speed));
+    float blend=min(1.0-1.0/float(age),trust)*confidence;
     frag.rgb=decode(mix(current,bounded,blend));
 }

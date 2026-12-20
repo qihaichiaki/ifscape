@@ -5,11 +5,12 @@ import secrets
 import shutil
 import tempfile
 
-from toolchain.build.build import resources, sha256, stage
+from toolchain.build.build import sha256, stage
 from toolchain.build.identity import fingerprint, identify
 from toolchain.projects.project import Problem, Project, scratch_dir
 from toolchain.projects.validate import validate
 from toolchain.workspace import locations
+from toolchain.workspace.workspace import policy
 from . import composition, lighting, writeback
 from .bounds import model_info
 from .document import Addition, Document, require
@@ -29,21 +30,31 @@ def media_tag(digest):
 def files(project, versions):
     """Only list mounted assets. Hidden and linked inputs must not leak into the palette."""
     mounted = {**versions["resources"], **versions["scripts"]}
-    paths = {name: project.path / name for name in mounted if name.startswith(("assets/", "scenes/"))}
-    paths.update(resources(project.path / "src", "src", code=True))
-    for name, item in sorted(paths.items()):
+    rules = policy()
+    paths = [
+        (name, item, info.st_size)
+        for folder in ("assets", "scenes", "src")
+        for name, item, info in rules.project_files(project.path / folder)
+        if name in mounted or folder == "src"
+    ]
+    for name, item, size in sorted(paths):
         suffix = item.suffix.lower()
         if suffix in MEDIA:
             if not name.startswith("assets/"):
                 continue
         elif suffix not in (".glb", ".gltf", ".ibl", ".look", ".json", ".lua", ".cpp", ".hpp", ".h"):
             continue
-        if not item.resolve().is_relative_to(project.path) or locations.linked(item):
-            continue
+        # These four formats need a content read after sorting. Recheck
+        # their location before opening an external model or lighting file.
+        if suffix in (".glb", ".gltf", ".ibl", ".look"):
+            try:
+                rules.guard_project(item)
+            except (OSError, Problem):
+                continue
         yield {
             "path": name,
             "type": suffix[1:],
-            "bytes": item.stat().st_size,
+            "bytes": size,
             **({"mediaTag": media_tag(mounted[name])} if suffix in MEDIA else {}),
             **(model_info(item) if suffix in (".glb", ".gltf") else {}),
             **(lighting.info(item, project.path) if suffix in (".ibl", ".look") else {}),
@@ -200,6 +211,7 @@ class Pending:
             source = self.candidate.stage(root) if self.candidate else None
             stage(self.project, root, session.target, dev=True, receipt=receipt, sequence=source)
             require(receipt["versions"] == self.versions, "打包期间资源有变动，请重新检查。", "stale_resources")
+            self.staged = receipt["files"]
             self.binary = root / "bin"
             for name, digest in session.program.items():
                 target = self.binary / name
@@ -238,5 +250,7 @@ class Pending:
                 session.dimension = dimension
                 session.visit(self.doc.scene, editing=True)
             session.reconcile(session.selected_ids)
-        if previous:
+        # A native player using this very bundle still has the executable
+        # open. NativeHost retires that process and then frees the directory.
+        if previous and previous is not getattr(session.native, "work", None):
             previous.cleanup()

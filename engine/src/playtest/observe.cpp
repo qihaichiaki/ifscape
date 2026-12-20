@@ -211,10 +211,10 @@ Json Runtime::observe(const Json& request) {
         for (const auto* key:{"camera2d","camera3d"})
             if (request.contains(key)) setup[key]=request.at(key);
         if (lighting) {
-            World sample;
-            sample.environment = world.environment;
-            sample.ocean = world.ocean;
-            const auto source = sample.toJson();
+            World lightingPreview;
+            lightingPreview.environment = world.environment;
+            lightingPreview.ocean = world.ocean;
+            const auto source = lightingPreview.toJson();
             for (const auto* key : {"environment", "ocean"})
                 if (request.contains(key)) {
                     if (!source.contains(key))

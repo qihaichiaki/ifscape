@@ -2,6 +2,7 @@
 
 #include "animation/rig.hpp"
 #include "animation/graph_status.hpp"
+#include "animation/motion_status.hpp"
 #include "scene/components.hpp"
 #include "core/timing.hpp"
 #include <cmath>
@@ -171,7 +172,9 @@ inline Json sampleMotion(const Json& args, Assets& assets, animation::Sockets& c
     if (!held)
         motion::advance(mesh, tick);
     result["pose"] = motion::settings(mesh);
-    if (mesh.graph)
+    if (auto matched = MotionMatching3D::inspect(mesh))
+        result["matching"] = animation::motionStatus(*matched);
+    else if (mesh.graph)
         result["graph"] = animation::graphStatus(mesh);
     if (!mesh.layers.empty()) {
         auto& layers = result["layers"] = Json::array();
