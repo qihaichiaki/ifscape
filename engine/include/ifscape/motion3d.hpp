@@ -70,6 +70,16 @@ template<class T> struct Spring {
 struct Ray3D { Vec3 origin, direction; };
 Ray3D cameraRay(const Camera3D& camera, Vec2 pixel, Vec2 viewport);
 
+// A pointer ray spans the visible segment from the near plane to the far
+// plane. Pass origin, direction and distance directly to Context::raycast.
+struct PointerRay3D : Ray3D {
+    float distance;
+    // First contact with a solid world-space sphere, zero if starting inside.
+    std::optional<float> hitSphere(Vec3 center, float radius) const;
+};
+// Logical pixels outside the game canvas (including letterboxing) give no ray.
+std::optional<PointerRay3D> pointerRay3D(const Context& context, Vec2 pixel);
+
 // Pull an orbit/chase camera in immediately on obstruction and ease back when
 // clear. Sweep a sphere for near-plane clearance, or a ray if radius is zero.
 // Call afterPhysics, from a pivot outside solid geometry.

@@ -478,6 +478,13 @@ public:
     bool released(std::string_view key) const;
     bool mouseHeld(std::string_view button = "LEFT") const;
     bool mousePressed(std::string_view button = "LEFT") const;
+    // Ordered down edges in logical pixels, including presses released before
+    // this tick. Read during update. Do not retain the reference across ticks.
+    struct MousePress {
+        std::string button;
+        Vec2 position;
+    };
+    const std::vector<MousePress>& mousePresses() const { return presses_; }
     // Any down edge within bounds since the previous tick. mouse remains the latest position.
     bool mousePressedIn(Rect bounds, std::string_view button = "LEFT") const;
     bool mouseReleased(std::string_view button = "LEFT") const;
@@ -504,8 +511,7 @@ private:
     using Keys = std::map<std::string,Key,std::less<>>;
     Keys keys_, buttons_;
     std::map<std::string,std::set<int>,std::less<>> sources_;
-    struct Press { std::string name; Vec2 point; };
-    std::vector<Press> presses_;
+    std::vector<MousePress> presses_;
     struct Edge { std::string name; bool down; };
     std::vector<Edge> edges_;
     bool cancelled_{};
