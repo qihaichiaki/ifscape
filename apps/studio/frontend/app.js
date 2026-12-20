@@ -17,6 +17,7 @@ import {showMotion} from './motion.js';
 import {showMaterials} from './materials.js';
 import {showCollision} from './collision.js';
 import {showJoints} from './joints.js';
+import {openAssets} from './asset-desk.js';
 import {readFocus} from './focus-data.js';
 import {extractInput} from './controller-data.js';
 import {readController} from './controller-preview.js';
@@ -516,6 +517,7 @@ class Workbench{
     }
     else if(action==='menu')this.menu(key,a);
     else if(action==='resources')await reviewResources(this);
+    else if(action==='assetDesk')openAssets(this,j>=0?key:'');
     else if(action==='fly')this.player.observer.toggleFlight();
     else if(action==='shortcuts')await showShortcutPanel(this);
     else if(action==='layouts')this.menu('视图',a);
