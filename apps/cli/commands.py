@@ -186,6 +186,12 @@ def _automate(args, project, binary, plan):
             data["pose"] = pose.summarize(data["trace"])
         elif data["ok"] and "pose" in script.get("trace", {}):
             raise Problem("no_pose", "This host has no pose trace support. Rebuild the development player.")
+        if "clothFit" in data.get("trace", {}):
+            from toolchain.inspection.cloth_fit import summarize
+
+            data["clothFit"] = summarize(data["trace"])
+        elif data["ok"] and "clothFit" in script.get("trace", {}):
+            raise Problem("no_cloth_fit", "Rebuild the development player to measure garment intersections.")
         if getattr(args,"until",None) is not None:
             data["prefixOnly"] = True
             data["until"] = args.until
@@ -206,8 +212,10 @@ def _automate(args, project, binary, plan):
                 case.update({k:data[k] for k in ("trace","audioEvents","audioOverflow","audioMix","pace","prefixOnly","until") if k in data})
                 if "pose" in data:
                     case["pose"] = pose.brief(data["pose"])
-                    if not data["trace"]["paths"] and not args.trace_all:
-                        case.pop("trace")
+                if "clothFit" in data:
+                    case["clothFit"] = data["clothFit"]
+                if ("pose" in data or "clothFit" in data) and not data["trace"]["paths"] and not args.trace_all:
+                    case.pop("trace")
                 if args.select and data["ok"]:
                     try:
                         case["selected"] = {path: lookup(data["final"], path) for path in args.select}
@@ -215,7 +223,7 @@ def _automate(args, project, binary, plan):
                         exc.details["report"] = str(result_path)
                         raise
                 elif "navigation" not in data and not any(
-                    k in case for k in ("trace", "audioEvents", "audioMix", "pose")
+                    k in case for k in ("trace", "audioEvents", "audioMix", "pose", "clothFit")
                 ):
                     case["final"] = data.get("final")
                 if data["ok"] and (nav_file is not None or "navigation" in data):

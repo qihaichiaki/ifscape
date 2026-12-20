@@ -46,12 +46,21 @@
 ```powershell
 python ifscape.py inspect $p --script tests/run.json --trace /cloth3d/banner --trace-all --headless --json
 python ifscape.py study $p --renderer d3d12 --dev --script tests/run.json --at 60,120 --select /cloth3d/banner/stretch
+python ifscape.py inspect templates/locomotion --script art/fitting.json --headless --cloth-fit mantle --report fit.json --json
 ```
 
 `c.cloth3D("banner")` 返回上次完成的模拟。实体刚创建而尚未求解时为 nil。传零基点号，如 `c.cloth3D("banner", 7)`，可读 `rest` 模型坐标、`position` 世界坐标、`velocity`、`normal` 和 `fixed`。该步在 `afterPhysics` 之后执行，使用角色最终姿势。冻结时停止积分。
 
 快照 `cloth3d` 按实体名给出 `points`、`pins`、`mass`、`peakSpeed`、`resets`、`contacts`（投影次数）、最大相对伸长 `stretch` 和对应的 `edge`、`edgeCenter`、`edgePoints`（世界坐标下两端位置）。伸长为零时请忽略边标记。[Studio 的布料检查](studio-3d.md#核对披风旗帜和挂件)可直接定位到这条边。有残留穿插时，`pinOverlap` 与 `overlap` 分别报告固定点和自由点的最深穿入距离、点号、位置和零基胶囊编号，地面为 -1。先纠正固定点穿插，再调子步和柔度。
 
-D3D12 的可见表面、光追几何、选取和上一帧顶点共用变形流。GL 路径使用同一求解结果，对变化的布面放弃时域历史。验证用 `tests/visual/cloth.py` 将模拟点投到相机和墙面，与实拍轮廓和 DXR 阴影独立比较。
+### 检查穿模
+
+`--cloth-fit 挂件ID`（脚本 `trace.clothFit`）按采样步重建父角色主模型，应用节点选择、变形目标和最终蒙皮姿势。它分别测量显示网格 `display` 与可选模拟网格 `proxy` 穿过角色三角面的交线。两个网格都穿时先检查碰撞体和固定点。只有显示面穿时检查代理绑定、褶皱和布料厚度。
+
+在 `clothFit` 摘要里先看 `measured`、`missing` 和 `truncated`，再看 `crossingFrames` 和 `peak.tick`。用相同脚本在 `study --at` 查看峰值帧。报告 `trace.rows[].clothFit` 含交线总长 `length`（米）、线段数、交线较长的前六个关节及各自最长线段的中点 `at`（世界坐标）与布面三角形序号 `face`（从零开始，跨图元累加）。关节按交线中点插值权重归属。可联用 `--pose actor` 和 `--trace-start` 等采样选项。
+
+交线长可衡量相交范围，无法代替穿入深度。完全包在内部、相切、共面和采样间的穿越可能没有交线。检查不处理透明裁剪、远景 LOD、着色器摆动或其他挂件。父实体需为单个 glTF 模型，最多各 200 万个顶点和三角形。此分析只在指定的开发回放执行。
+
+D3D12 的可见表面、光追几何、选取和上一帧顶点共用变形流。GL 路径使用同一求解结果，对变化的布面放弃时域历史。验证用 `tests/visual/cloth.py` 将模拟点投到相机和墙面，与实拍轮廓和 DXR 阴影独立比较，并用已知周长的长方体截面核对两个网格的交线。
 
 算法依据包括 [XPBD](https://matthias-research.github.io/pages/publications/XPBD.pdf)、[Small Steps](https://matthias-research.github.io/pages/publications/smallsteps.pdf) 和[长距离附着约束](https://matthias-research.github.io/pages/publications/sca2012cloth.pdf)。代理与显示面分离的思路可参阅[游戏布料代理研究](https://kuiwuchn.github.io/proxycloth.html)。若境目前使用作者提供的代理与几何绑定。

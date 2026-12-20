@@ -1,6 +1,7 @@
 #pragma once
 #include "ifscape/ifscape.hpp"
 #include "pose_trace.hpp"
+#include "cloth_fit.hpp"
 
 namespace ifscape {
 class Runtime;
@@ -21,6 +22,7 @@ private:
     };
     std::vector<Field> fields_;
     std::optional<PoseTrace> pose_;
+    std::optional<ClothFit> fit_;
     Json* output_{};
     uint64_t tick_=0;
     int first_=1, last_=2147483647, every_=1, limit_=2048;

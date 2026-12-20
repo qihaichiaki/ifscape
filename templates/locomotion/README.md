@@ -71,6 +71,7 @@ ifscape asset actor courtyard assets/models/actor.glb --idle Idle_Loop --clip Wa
 .\Ifscape.Cli.exe test $game --platform windows
 .\Ifscape.Cli.exe inspect $game --script course.json --select /state/steps --select /state/view/length
 .\Ifscape.Cli.exe inspect $game --script course.json --pose actor --report gait.json
+.\Ifscape.Cli.exe inspect $game --script art/fitting.json --cloth-fit mantle --report fit.json --json
 .\Ifscape.Cli.exe inspect $game --script layers.json --until 38 --render --capture-at 38 --out captures --select /state/motion --select /state/rule
 ```
 

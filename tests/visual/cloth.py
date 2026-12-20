@@ -101,6 +101,15 @@ def fixture(root):
     write_json(root / "scenes/proxy.json", dict(name="proxy", camera3d=camera, environment=env, entities=entities))
     env["temporalAA"] = True
     write_json(root / "scenes/motion.json", dict(name="motion", camera3d=camera, environment=env, entities=entities))
+    # A real glTF parent intersects both cloth surfaces along a rectangle of
+    # known perimeter. Offset the edges to avoid exact grid coincidences.
+    gauge = Mesh("gauge")
+    gauge.box([0.971, 0.121, -0.023], [0.581, 0.527, 0.16], "ffffff")
+    (assets / "gauge.glb").write_bytes(BinaryScene(gauge).bytes())
+    stand = dict(id="stand", position=[4, 1, 7], scale=[1.2, 1.4, 1], mesh=dict(model="assets/gauge.glb"))
+    entities[1]["parent"] = "stand"
+    panel_mesh["cloth"] = dict(proxy="assets/silk.glb", gravity=0, windScale=0)
+    write_json(root / "scenes/gauge.json", dict(name="gauge", entities=[stand, entities[1]]))
     return Project.load(str(root))
 
 
@@ -171,6 +180,21 @@ def run(work, reports, jobs):
     stage = report["snapshots"][0]["state"]["resources"]["gpu"]["stage"]
     print("history", stage["temporal"], flush=True)
     require(stage["temporal"]["morphs"] == 2, "both fabric sections need previous positions")
+    from toolchain.inspection.cloth_fit import summarize
+
+    script = dict(scene="scenes/gauge.json", steps=[dict(op="advance", frames=3)], trace={"clothFit": "banner"})
+    report = execute(project, "windows", binary, script, reports / "gauge", render=False, timeout=30)
+    require(report["ok"], report["errors"])
+    measured = summarize(report["trace"])
+    write_json(reports / "gauge" / "run.json", report)
+    require(measured["measured"] == 3 and not measured["truncated"], measured)
+    perimeter = 2 * (0.581 * 1.2 + 0.527 * 1.4)
+    for layer in ("display", "proxy"):
+        require(measured[layer]["crossingFrames"] == 3, measured)
+        for row in report["trace"]["rows"]:
+            length = row["clothFit"][layer]["length"]
+            require(abs(length - perimeter) < 0.0001, (layer, length, perimeter))
+        print(layer, "intersection", round(length, 6), flush=True)
 
 
 def raster(v):

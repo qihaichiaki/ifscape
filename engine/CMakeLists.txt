@@ -101,7 +101,8 @@ add_library(ifscape_core STATIC
 )
 target_include_directories(ifscape_core PUBLIC include PRIVATE src)
 if(NOT IFSCAPE_RELEASE)
-  target_sources(ifscape_core PRIVATE src/replay/replay.cpp src/replay/step_trace.cpp src/replay/pose_trace.cpp)
+  target_sources(ifscape_core PRIVATE src/replay/replay.cpp src/replay/step_trace.cpp src/replay/pose_trace.cpp
+    src/replay/cloth_fit.cpp)
 endif()
 if(IFSCAPE_DEV)
   target_sources(ifscape_core PRIVATE src/playtest/panel.cpp src/playtest/feedback.cpp src/playtest/observe.cpp)

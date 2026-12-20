@@ -1,0 +1,27 @@
+{
+  "steps": [
+    {"op":"tap", "key":"M"},
+    {"op":"advance", "frames":26},
+    {"op":"tap", "key":"H"},
+    {"op":"advance", "frames":8},
+    {"op":"key", "key":"W", "down":true},
+    {"op":"advance", "frames":65},
+    {"op":"key", "key":"SHIFT", "down":true},
+    {"op":"advance", "frames":39},
+    {"op":"tap", "key":"SPACE"},
+    {"op":"advance", "frames":44},
+    {"op":"key", "key":"SHIFT", "down":false},
+    {"op":"key", "key":"D", "down":true},
+    {"op":"advance", "frames":20},
+    {"op":"key", "key":"W", "down":false},
+    {"op":"advance", "frames":41},
+    {"op":"key", "key":"D", "down":false},
+    {"op":"advance", "frames":36},
+    {"op":"tap", "key":"F"},
+    {"op":"advance", "frames":40},
+    {"op":"key", "key":"S", "down":true},
+    {"op":"advance", "frames":50},
+    {"op":"key", "key":"S", "down":false},
+    {"op":"advance", "frames":56}
+  ]
+}
