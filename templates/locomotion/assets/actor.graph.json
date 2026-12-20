@@ -1,0 +1,13 @@
+{
+  "inputs": {"grounded":true, "speed":0, "travel":0},
+  "initial": "move",
+  "states": {
+    "move": {"motion":"assets/gait.motion.json", "speed":"speed", "distance":"travel"},
+    "air": {"clip":"Jump_Loop"}
+  },
+  "transitions": [
+    {"name":"takeoff", "from":"move", "to":"air", "when":{"grounded":false}, "fade":0.09},
+    {"name":"land", "from":"air", "to":"move", "when":{"grounded":true}, "entry":"resume",
+     "fade":0.12, "minEventWeight":0.65}
+  ]
+}

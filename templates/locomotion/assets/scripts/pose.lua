@@ -1,5 +1,6 @@
 -- Owns the mesh pose only. The capsule and camera stay at the physical feet.
 local pose = {}
+local graph = "assets/actor.graph.json"
 
 local function leg(side)
     -- Contact points measured in this rig's foot and toe frames, in metres.
@@ -11,26 +12,20 @@ end
 local feet = {leg("l"),leg("r")}
 
 function pose.start(c, s)
-    s.phase, s.blendSpeed, s.steps = 0, 0, 0
-    s.air, s.airTime, s.jabTime = 0, 0, 1
+    -- Resolve the graph and skeleton before the first input frame.
+    local initial = c.animationGraph3D("actor", graph, nil, 0)
+    s.phase, s.blendSpeed, s.steps = initial.phase, 0, 0
+    s.motion, s.fade, s.rule = initial.state, initial.fadeWeight, ""
+    s.jabTime = 1
     s.drop, s.constraints = 0, 0
-    c.layer3D("actor", 1, {animation="Jump_Loop", root="pelvis", speed=0, weight=0})
-    c.layer3D("actor", 2, {animation="Punch_Jab", root="spine_01", speed=0, loop=false, weight=0})
+    c.layer3D("actor", 1, {animation="Punch_Jab", root="spine_01", speed=0, loop=false, weight=0})
 end
 
-local function layers(c, s, dt)
-    if s.actor.grounded then
-        s.air = math.max(0, s.air - dt*8)
-    else
-        if s.actor.jumped then s.airTime = 0 end
-        s.air = math.min(1, s.air + dt*11)
-        s.airTime = s.airTime + dt
-    end
-    c.layer3D("actor", 1, {time=s.airTime, weight=s.air})
+local function upperBody(c, s, dt)
     if s.jab and s.jabTime > 0.7 then s.jabTime = 0 end
     s.jabTime = math.min(1, s.jabTime + dt)
     local strength = math.max(0, math.min(1, s.jabTime/0.09, (0.82-s.jabTime)/0.14))
-    c.layer3D("actor", 2, {time=s.jabTime, weight=strength})
+    c.layer3D("actor", 1, {time=s.jabTime, weight=strength})
 end
 
 local function grounding(c, s)
@@ -77,11 +72,13 @@ function pose.step(c, s, dt)
     s.blendSpeed = math.max(s.speed, s.blendSpeed-48*dt)
     local travel = s.actor.grounded and s.distance or 0
     if s.blendSpeed < 0.035 then s.blendSpeed, travel = 0, 0 end
-    local frame = c.animation3D("actor", "assets/gait.motion.json", {
-        phase=s.phase, speed=s.blendSpeed, distance=travel
+    local frame = c.animationGraph3D("actor", graph, {
+        grounded=s.actor.grounded, speed=s.blendSpeed, travel=travel
     })
+    s.motion, s.fade = frame.state, frame.fadeWeight
+    if frame.entered and frame.lastTransition then s.rule = frame.lastTransition.rule end
     s.phase, s.stride = frame.phase, frame.stride
-    layers(c, s, dt)
+    upperBody(c, s, dt)
     grounding(c, s)
     sound(c, s, frame)
 end
