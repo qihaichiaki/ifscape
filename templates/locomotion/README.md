@@ -1,0 +1,40 @@
+# 第三人称运动
+
+这是一个可替换角色、场景和输入方案的 Lua 工程。打开工程运行即可，角色模型、步态配置、贴图和脚步声都在 `assets/`。按 **Tab** 查看速度、周期行程、上次落脚、镜头距离和当前地面。[操作说明](PLAY.md)也会进入玩家包。
+
+## 从哪里改起
+
+| 目标 | 文件与做法 |
+| --- | --- |
+| 改按键或手柄映射 | [game.json](game.json) 中的 `config.controls`。每个动作可绑定多个按钮。提示随当前输入设备更新。 |
+| 改移动手感 | `config.motion` 调整最高速度、加速、制动、跳跃、坡度和台阶高度。[drive.lua](assets/scripts/drive.lua) 从步态配置读取走、跑速度。摇杆保留模拟幅度。 |
+| 改相机 | [camera.lua](assets/scripts/camera.lua) 负责绕行、缩放与避障。`config.view.recovery` 是离开遮挡后，镜头剩余距离差减半所需的秒数。`sprintFov` 设为 0 可关闭冲刺扩视野。 |
+| 改姿势与脚步声 | [pose.lua](assets/scripts/pose.lua) 负责基础步态、跳跃与出拳层、足部 IK、脚步事件。`config.footIK` 可关闭落足修正，`config.volume` 控制接触声音量。 |
+| 换成自己的场景 | 在 [main.json](scenes/main.json) 保留 `actor`，用 `body3d` 为地面和障碍设置碰撞。控制器已经使用胶囊，角色实体无需再挂刚体。修改出生点后也检查 [main.lua](assets/scripts/main.lua) 中的跌落重置高度。 |
+| 去掉调试信息 | [overlay.lua](assets/scripts/overlay.lua) 只负责操作提示和数据面板。可从 [main.lua](assets/scripts/main.lua) 移除其导入、输入与绘制调用。 |
+
+控制器每步先处理实际位移。动画使用扣除移动平台传送量的水平行程，受阻时停止移动相位并过渡回待机。镜头跟随物理脚点，骨盆起伏和足部 IK 不会晃动镜头。上身出拳可以与跑跳同时播放，不含武器、伤害或命中逻辑。
+
+## 换角色
+
+1. 把新模型放进 `assets/models/`。场景 `actor.mesh` 的 `model`、初始动画、材质槽和脚部遮蔽节点都与当前模型绑定，换模时一并更新或移除。这里以米为单位，脚底位于局部 Y=0，角色面向 +Z。若朝向不同，在 `drive.lua` 调整朝向偏移，并核对回正镜头的方向。
+2. 准备待机和三个同向的完整单步态周期，每段移动循环都需包含左右脚各着地一次。已有位移的 GLB 先通过 `asset root-motion` 分离水平轨迹。按 [素材来源与复现步骤](art/SOURCE.md) 的 `asset gait` 命令生成新配置。使用自己的脚掌节点和片段名，将核对后的结果放到 [gait.motion.json](assets/gait.motion.json)。第一段是待机，其余按速度递增。若变更片段数量，同步修改 `drive.start` 的速度选择以及 `config.motion.speed`。
+3. 在 `pose.lua` 替换上身遮罩根、跳跃与出拳动画、持续时间和 `leg` 的髋膝踝链。脚跟、前掌坐标相对脚踝，脚尖坐标相对脚趾。使用新节点名时，也更新声音左右声道和面板脚侧标签的判断。
+4. 用原地、匀速、急停和侧面镜头逐步确认脚下接触，再检查上阶和下坡。自动拟合只能估计支撑期。足部 IK 会抬脚和微调根高度，急转和大高差仍可能打滑或悬空。
+
+## 回放验证
+
+在工作包的命令行入口运行下列命令。将 `$game` 换为自己的工程路径。使用引擎源码时，入口换成 `python -B ifscape.py`。
+
+```powershell
+.\Ifscape.Cli.exe validate $game
+.\Ifscape.Cli.exe test $game --platform windows
+.\Ifscape.Cli.exe inspect $game --script course.json --select /state/steps --select /state/view/length
+.\Ifscape.Cli.exe inspect $game --script layers.json --until 38 --render --capture-at 38 --out captures --select /state/air
+```
+
+[course](tests/course.json) 验证走跑加速、阶梯、坡道、墙前制动和镜头缩放。[layers](tests/layers.json) 验证跑跳时的上身动作、落地和手柄断开。[orbit](tests/orbit.json) 验证拖动、回正、跨栏与重置。修改场景或手感后，按新的设计更新路线、帧数与断言。
+
+## 素材
+
+人物和动作来自 Quaternius 的 CC0 授权资源，详见 [NOTICE.txt](NOTICE.txt) 和 [来源与重建](art/SOURCE.md)。工程中的贴图由 [surface.py](art/surface.py) 用 NumPy 和 Pillow 生成，脚步声由 [step.py](art/step.py) 用 Python 标准库合成。运行 `python art/surface.py new_surfaces` 和 `python art/step.py new_step.wav` 可写到新位置。运行游戏无需 Python 或原始美术工程。

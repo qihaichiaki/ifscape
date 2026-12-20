@@ -1,0 +1,33 @@
+{
+  "steps": [
+    {"op":"pad","left":[0,-1],"buttons":["X"]},
+    {"op":"advance","frames":12},
+    {"op":"assert","path":"/state/speed","gt":5.8},
+    {"op":"assert","path":"/entities/actor/mesh/layers/1/root","eq":"spine_01"},
+    {"op":"assert","path":"/entities/actor/mesh/layers/1/weight","gt":0.99},
+    {"op":"pad","left":[0,-1]},
+    {"op":"advance","frames":8},
+    {"op":"pad","left":[0,-1],"buttons":["A"]},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/actor/jumped","eq":true},
+    {"op":"advance","frames":17},
+    {"op":"assert","path":"/state/actor/grounded","eq":false},
+    {"op":"assert","path":"/state/actor/feet/1","gt":0.95},
+    {"op":"assert","path":"/state/constraints","eq":0},
+    {"op":"assert","path":"/state/steps","eq":0},
+    {"op":"assert","path":"/entities/actor/mesh/layers/0/weight","gt":0.99},
+    {"op":"assert","path":"/entities/actor/mesh/layers/1/weight","gt":0.9},
+    {"op":"pad","left":[0,-1]},
+    {"op":"advance","frames":34},
+    {"op":"assert","path":"/state/actor/grounded","eq":true},
+    {"op":"assert","path":"/state/actor/floorId","eq":"step_4"},
+    {"op":"assert","path":"/state/constraints","gt":0},
+    {"op":"assert","path":"/entities/actor/mesh/layers/0/weight","eq":0},
+    {"op":"assert","path":"/entities/actor/mesh/layers/1/weight","eq":0},
+    {"op":"advance","frames":6},
+    {"op":"pad","connected":false},
+    {"op":"advance","frames":32},
+    {"op":"assert","path":"/state/speed","lt":0.01},
+    {"op":"assert","path":"/state/steps","eq":1}
+  ]
+}

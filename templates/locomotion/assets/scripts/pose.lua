@@ -1,0 +1,89 @@
+-- Owns the mesh pose only. The capsule and camera stay at the physical feet.
+local pose = {}
+
+local function leg(side)
+    -- Contact points measured in this rig's foot and toe frames, in metres.
+    return {
+        hip="thigh_"..side, knee="calf_"..side, ankle="foot_"..side, toe="ball_"..side,
+        heel={0,0.006,0.117}, ball={0,0.181,0.013}, tip={0,0.064,-0.015}, halfWidth=0.049
+    }
+end
+local feet = {leg("l"),leg("r")}
+
+function pose.start(c, s)
+    s.phase, s.blendSpeed, s.steps = 0, 0, 0
+    s.air, s.airTime, s.jabTime = 0, 0, 1
+    s.drop, s.constraints = 0, 0
+    c.layer3D("actor", 1, {animation="Jump_Loop", root="pelvis", speed=0, weight=0})
+    c.layer3D("actor", 2, {animation="Punch_Jab", root="spine_01", speed=0, loop=false, weight=0})
+end
+
+local function layers(c, s, dt)
+    if s.actor.grounded then
+        s.air = math.max(0, s.air - dt*8)
+    else
+        if s.actor.jumped then s.airTime = 0 end
+        s.air = math.min(1, s.air + dt*11)
+        s.airTime = s.airTime + dt
+    end
+    c.layer3D("actor", 1, {time=s.airTime, weight=s.air})
+    if s.jab and s.jabTime > 0.7 then s.jabTime = 0 end
+    s.jabTime = math.min(1, s.jabTime + dt)
+    local strength = math.max(0, math.min(1, s.jabTime/0.09, (0.82-s.jabTime)/0.14))
+    c.layer3D("actor", 2, {time=s.jabTime, weight=strength})
+end
+
+local function grounding(c, s)
+    -- Clear last tick's corrections before sampling this tick's authored pose.
+    for i=s.constraints,1,-1 do c.constraint3D("actor", i, false) end
+    s.constraints = 0
+    if not c.config.footIK or not s.actor.grounded then
+        s.drop = 0
+        return
+    end
+    local fit = c.footing3D("actor", feet, {
+        drop=s.drop, maxDrop=0.09, maxLift=0.26, maxShift=0.11,
+        mask=c.config.motion.mask, slope=c.config.motion.slope
+    })
+    s.drop, s.constraints = fit.drop, #fit.constraints
+    local p = s.actor.feet
+    if fit.drop > 0 then c.set("actor", {position={p[1],p[2]-fit.drop,p[3]}}) end
+    for i, rule in ipairs(fit.constraints) do c.constraint3D("actor", i, rule) end
+end
+
+local function sound(c, s, frame)
+    local volume = c.config.volume
+    if s.actor.landed and c.frame > 1 then
+        c.play("assets/sound/step.wav", volume, 0, 0.79)
+    elseif s.actor.jumped then
+        c.play("assets/sound/step.wav", volume*0.6, 0, 1.18)
+    elseif s.actor.grounded and s.speed > 0.24 then
+        for _, e in ipairs(frame.events) do
+            if e.name=="step" then
+                s.steps = s.steps + 1
+                s.lastFoot = e.tag
+                local pan = e.tag=="ball_l" and -0.09 or 0.09
+                local gain = math.min(1, 0.32+s.speed*0.06)
+                c.play("assets/sound/step.wav", volume*gain, pan, c.random(0.95,1.06))
+            end
+        end
+    end
+end
+
+function pose.step(c, s, dt)
+    c.set("actor", {position=s.actor.feet, rotation={0,s.yaw,0}})
+    -- Keep a short visual release on abrupt stops. Advance the foot cycle by
+    -- accepted distance, even when the blend still contains a running clip.
+    s.blendSpeed = math.max(s.speed, s.blendSpeed-48*dt)
+    local travel = s.actor.grounded and s.distance or 0
+    if s.blendSpeed < 0.035 then s.blendSpeed, travel = 0, 0 end
+    local frame = c.animation3D("actor", "assets/gait.motion.json", {
+        phase=s.phase, speed=s.blendSpeed, distance=travel
+    })
+    s.phase, s.stride = frame.phase, frame.stride
+    layers(c, s, dt)
+    grounding(c, s)
+    sound(c, s, frame)
+end
+
+return pose

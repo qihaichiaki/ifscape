@@ -1,0 +1,43 @@
+-- Camera-relative input. The character controller owns the world transform.
+local drive = {}
+
+function drive.start(c, s)
+    local clips = c.readJson("assets/gait.motion.json").clips
+    s.walkSpeed, s.jogSpeed = clips[2].speed, clips[3].speed
+    s.actor = {feet=c.entity("actor").position}
+    s.yaw, s.speed = 180, 0
+end
+
+function drive.input(c, s, a, pad)
+    local function amount(button) return button.held and 1 or 0 end
+    local x = amount(a.right) - amount(a.left) + pad.left[1]
+    local z = amount(a.back) - amount(a.forward) + pad.left[2]
+    local max = c.config.motion.speed
+    local speed = a.walk.held and s.walkSpeed or (a.sprint.held and max or s.jogSpeed)
+    local scale = math.min(1, speed / math.max(0.001,max)) / math.max(1, math.sqrt(x*x+z*z))
+    local yaw = math.rad(s.view.yaw)
+    local co, sn = math.cos(yaw), math.sin(yaw)
+    s.input = {
+        move={(x*co + z*sn)*scale, (z*co - x*sn)*scale},
+        jump=a.jump.pressed, jumpHeld=a.jump.held, cancelled=a.cancelled
+    }
+    s.jab = a.jab.pressed
+end
+
+function drive.step(c, s, dt)
+    local before = s.actor.feet
+    local actor = c.character3D(s.actor, s.input, c.config.motion)
+    s.actor = actor
+    -- Measure accepted travel. Pushing against a wall makes no footstep.
+    local x, z = actor.feet[1]-before[1]-actor.carried[1], actor.feet[3]-before[3]-actor.carried[3]
+    s.distance = math.sqrt(x*x+z*z)
+    s.speed = s.distance / dt
+    if s.speed > 0.14 then
+        local target = math.deg(math.atan(x, z)) -- This model faces +Z.
+        local delta = (target - s.yaw + 180) % 360 - 180
+        local turn = (actor.grounded and 940 or 540) * dt
+        s.yaw = (s.yaw + math.max(-turn, math.min(turn, delta * 0.32))) % 360
+    end
+end
+
+return drive

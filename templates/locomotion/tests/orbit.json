@@ -1,0 +1,30 @@
+{
+  "steps": [
+    {"op":"mouse","x":640,"y":360,"button":"LEFT","down":true},
+    {"op":"mouse","x":390,"y":456},
+    {"op":"advance","frames":1},
+    {"op":"assert","path":"/state/view/yaw","gt":52},
+    {"op":"assert","path":"/state/view/pitch","gt":29},
+    {"op":"mouse","x":390,"y":456,"button":"LEFT","down":false},
+    {"op":"tap","key":"C"},
+    {"op":"assert","path":"/state/view/yaw","eq":0},
+    {"op":"key","key":"D","down":true},
+    {"op":"advance","frames":54},
+    {"op":"key","key":"D","down":false},
+    {"op":"key","key":"W","down":true},
+    {"op":"advance","frames":50},
+    {"op":"assert","path":"/state/actor/feet/0","gt":5.3},
+    {"op":"key","key":"SPACE","down":true},
+    {"op":"advance","frames":17},
+    {"op":"assert","path":"/state/actor/feet/1","gt":0.98},
+    {"op":"key","key":"SPACE","down":false},
+    {"op":"advance","frames":25},
+    {"op":"assert","path":"/state/actor/grounded","eq":true},
+    {"op":"assert","path":"/state/actor/feet/2","lt":0.1},
+    {"op":"tap","key":"R"},
+    {"op":"key","key":"W","down":false},
+    {"op":"advance","frames":2},
+    {"op":"assert","path":"/state/steps","eq":0},
+    {"op":"assert","path":"/state/actor/feet/2","gt":7.9}
+  ]
+}

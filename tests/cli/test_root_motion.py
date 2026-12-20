@@ -18,7 +18,7 @@ import numpy as np
 from toolchain.assets.retarget_io import Writer, library
 from toolchain.assets.retarget_pose import Body, rotate
 
-MODEL = ROOT / "tests/fixtures/media/models/quaternius.glb"
+MODEL = ROOT / "templates/locomotion/assets/models/actor.glb"
 
 
 def variant(model, target, edit):
@@ -81,7 +81,7 @@ class RootMotion(unittest.TestCase):
         result = self.bake("--yaw")
         clips = {row["name"]: row["rootMotion"] for row in result["clips"]}
         self.assertEqual(result["sourceSha256"], sha256(MODEL))
-        self.assertEqual(len(clips), 6)
+        self.assertEqual(len(clips), 11)
         self.assertAlmostEqual(clips["Walk_Loop"]["translation"][2], 1.3, places=6)
         self.assertAlmostEqual(clips["Sprint_Loop"]["translation"][2], 5.5, places=6)
         self.assertAlmostEqual(clips["Turn90_L"]["yaw"], 90, places=4)

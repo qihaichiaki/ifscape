@@ -1,4 +1,4 @@
-"""Produce the small CC0 regression fixture from Quaternius' original UAL1_RM.glb."""
+"""Rebuild the locomotion template's CC0 character from Quaternius' UAL1_RM.glb."""
 
 import argparse
 import hashlib
@@ -7,12 +7,27 @@ from pathlib import Path
 import struct
 
 SOURCE = "9caacb49bc1bf22457d9152288f2e5c37ff52e6546706bdf7755102108c55a53"
-CLIPS = {"Idle_Loop", "Walk_Loop", "Jog_Fwd_Loop", "Sprint_Loop", "Turn90_L", "Sword_Attack"}
+IN_PLACE = {"Walk_Loop": "Walk", "Jog_Fwd_Loop": "Jog", "Sprint_Loop": "Sprint"}
+CLIPS = {*IN_PLACE, "Idle_Loop", "Turn90_L", "Sword_Attack", "Jump_Loop", "Punch_Jab"}
+
+
+def in_place(doc, clip):
+    # Only these three clips move the named root, strictly in +Z with zero
+    # vertical motion or start offset. Share all authored joint sample data.
+    root = next(i for i, node in enumerate(doc["nodes"]) if node["name"] == "root")
+    channels, samplers = [], []
+    for channel in clip["channels"]:
+        if channel["target"] == {"node": root, "path": "translation"}:
+            continue
+        channels.append({**channel, "sampler": len(samplers)})
+        samplers.append(clip["samplers"][channel["sampler"]])
+    assert len(channels) + 1 == len(clip["channels"])
+    return {"name": IN_PLACE[clip["name"]], "channels": channels, "samplers": samplers}
 
 
 def trim(raw):
     if hashlib.sha256(raw).hexdigest() != SOURCE:
-        raise ValueError("Expected the exact CC0 source described in tests/fixtures/media/models/quaternius.md")
+        raise ValueError("Expected the exact CC0 source described in art/SOURCE.md")
     (size,) = struct.unpack_from("<I", raw, 12)
     doc = json.loads(raw[20 : 20 + size])
     data = memoryview(raw)[28 + size :]
@@ -46,6 +61,7 @@ def trim(raw):
             binary.extend(data[start : start + view["byteLength"]])
         accessor["bufferView"] = offsets[index]
     doc["bufferViews"] = views
+    doc["animations"] += [in_place(doc, clip) for clip in doc["animations"] if clip["name"] in IN_PLACE]
     binary.extend(bytes(-len(binary) % 4))
     doc["buffers"][0]["byteLength"] = len(binary)
     header = json.dumps(doc, separators=(",", ":"), ensure_ascii=False).encode()
