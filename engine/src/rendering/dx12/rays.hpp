@@ -50,6 +50,7 @@ class RayScene {
     };
     std::vector<InstanceKey> previous_, current_;
     std::vector<Task> pending_;
+    std::vector<std::pair<uint, uint>> sharedPoses_;
     std::vector<BuildJob> motion_, batches_;
     std::vector<Candidate> wind_;
     struct Size {

@@ -1,4 +1,6 @@
 #include "mesh_packet.hpp"
+#include <windows.h>
+#include <bcrypt.h>
 #include <stb_image.h>
 #include <algorithm>
 #include <bit>
@@ -6,6 +8,15 @@
 #include <stdexcept>
 
 namespace ifscape::render {
+std::string contentKey(std::span<const uint8_t> bytes) {
+    // A binary digest never aliases the printable IDs in the BC7 catalogue.
+    std::string result(32, '\0');
+    if (bytes.size() > ULONG_MAX ||
+        BCryptHash(BCRYPT_SHA256_ALG_HANDLE, nullptr, 0, const_cast<PUCHAR>(bytes.data()), ULONG(bytes.size()),
+                   reinterpret_cast<PUCHAR>(result.data()), ULONG(result.size())) < 0)
+        throw std::runtime_error("Cannot identify a model resource");
+    return result;
+}
 namespace {
 struct SourceOnly {};
 void checkRoom(size_t bytes, size_t left) {
@@ -29,6 +40,7 @@ MeshPacket::Map decodeMap(const Paths& paths, const ImageSource& src, size_t& le
         return map;
     }
     const auto* bytes = src.encoded.data();
+    map.hash = contentKey(src.encoded);
     const int n = int(src.encoded.size());
     int w{}, h{}, c{};
     if (!stbi_info_from_memory(bytes, n, &w, &h, &c) || w <= 0 || h <= 0 || w > 16384 || h > 16384)
@@ -44,6 +56,26 @@ MeshPacket::Map decodeMap(const Paths& paths, const ImageSource& src, size_t& le
     return map;
 }
 } // namespace
+size_t PackedGeometry::space(size_t v, size_t i) {
+    return align(v, 16) + align(i, 16);
+}
+void PackedGeometry::add(std::span<const MeshVertex> vertices, std::span<const uint32_t> indices) {
+    const auto vertex = data.size();
+    const auto index = vertex + align(vertices.size_bytes(), 16);
+    const auto end = index + align(indices.size_bytes(), 16);
+    if (end > UINT32_MAX)
+        throw std::runtime_error("D3D12 model exceeds a 4 GiB geometry buffer");
+    data.resize(end);
+    std::memcpy(data.data() + vertex, vertices.data(), vertices.size_bytes());
+    std::memcpy(data.data() + index, indices.data(), indices.size_bytes());
+    ranges.push_back({uint32_t(vertices.size()), uint32_t(indices.size()), uint32_t(vertex), uint32_t(index)});
+}
+void PackedGeometry::seal() {
+    static_assert(sizeof(Slice) == 16);
+    if (!data.empty())
+        key = contentKey(data) +
+              contentKey({reinterpret_cast<const uint8_t*>(ranges.data()), ranges.size() * sizeof(Slice)});
+}
 
 PreparedGeometry prepareMesh(const Paths& paths, const std::string& name, std::span<const uint8_t> bytes, size_t limit,
                              const bc7::Index* index) {
@@ -59,24 +91,16 @@ PreparedGeometry prepareMesh(const Paths& paths, const std::string& name, std::s
         }
         return src.key;
     };
-    const auto append = [&](const void* data, size_t size) {
-        size_t start = packet->geometry.size();
-        const auto space = align(size, 16);
-        checkRoom(space, left);
-        left -= space;
-        packet->geometry.resize(start + space);
-        std::memcpy(packet->geometry.data() + start, data, size);
-        return unsigned(start);
-    };
     try {
         decodeInlineModel(bytes, name, packet->rig, packet->dependencies,
                           [&](MeshPart&& part, MaterialSource&& mat, std::span<const MeshVertex> vertices,
                               std::span<const uint32_t> indices) {
                               auto& dst = packet->parts.emplace_back();
                               static_cast<MeshPart&>(dst) = std::move(part);
-                              dst.vertices = unsigned(vertices.size());
-                              dst.vertexStart = append(vertices.data(), vertices.size_bytes());
-                              dst.indexStart = append(indices.data(), indices.size_bytes());
+                              const auto size = PackedGeometry::space(vertices.size_bytes(), indices.size_bytes());
+                              checkRoom(size, left);
+                              left -= size;
+                              packet->geometry.add(vertices, indices);
                               if (dst.morph) {
                                   checkRoom(dst.morph->bytes(), left);
                                   left -= dst.morph->bytes();
@@ -98,8 +122,9 @@ PreparedGeometry prepareMesh(const Paths& paths, const std::string& name, std::s
             tables += skin.nodes.size() * (sizeof(size_t) + 2 * sizeof(Mat4));
         checkRoom(tables, left);
         left -= tables;
-        packet->geometry.shrink_to_fit();
-        packet->allocation += align(packet->geometry.size(), 65536);
+        packet->geometry.data.shrink_to_fit();
+        packet->geometry.seal();
+        packet->allocation += align(packet->geometry.data.size(), 65536);
         return {packet, limit - left, &packet->rig};
     } catch (const SourceOnly&) {
         return {};

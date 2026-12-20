@@ -89,7 +89,20 @@ def fixture(root, arrive, grid, side, textures):
                 position=[0, -1.05, 1.2],
                 rotation=[0, 180, 0],
                 mesh=dict(model="assets/pilot.glb", animation="Jog_Fwd_Loop", time=0.17, speed=0),
-            )
+            ),
+            dict(
+                id="mirror",
+                position=[1.2, -1.05, 1.2],
+                rotation=[0, 165, 0],
+                scale=[-0.9, 1, 1],
+                mesh=dict(
+                    model="assets/pilot.glb",
+                    animation="Jog_Fwd_Loop",
+                    time=0.17 if i == 0 else 0.32,
+                    color="#ffc9a6",
+                    speed=0,
+                ),
+            ),
         ]
         for k in range(4):
             path = f"assets/channel{i}-{k}.glb"
@@ -159,6 +172,10 @@ def run(args):
         )
         require([g["modelCount"] for g in stages] == [6, 1, 6, 6, 1], stages[-1])
         require(stages[0]["dxr"]["deformedMeshes"] > 0, stages[0]["dxr"])
+        # Equal poses may share an acceleration structure, even through
+        # a mirrored root. A different sample must remain independent.
+        require(stages[0]["dxr"]["sharedPoses"] > 0, stages[0]["dxr"])
+        require(stages[2]["dxr"]["sharedPoses"] == 0, stages[2]["dxr"])
         if mode == "full":
             stream = samples[0]["gpu"]["stream"]
             cache = samples[0]["prefetch"]

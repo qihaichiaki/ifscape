@@ -39,7 +39,7 @@ target_sources(ifscape_render PRIVATE
   "${dx_dir}/lens.cpp"
   "${dx_dir}/stage.cpp"
 )
-target_link_libraries(ifscape_render PRIVATE d3d12 dxgi)
+target_link_libraries(ifscape_render PRIVATE d3d12 dxgi bcrypt)
 
 function(ifscape_dxil shader entry stage)
   set(source "${dx_dir}/shaders/${shader}.hlsl")

@@ -49,22 +49,32 @@ struct Images::Stream final : Transfers {
         out.geometry = std::make_unique<Transfer>();
         auto& item = *out.geometry;
         item.model = std::make_shared<Model>();
-        item.model->pages.emplace_back(owner.d_, src.geometry.size());
+        item.model->page = owner.geometry_[src.geometry.key].lock();
+        if (!item.model->page)
+            item.model->page = std::make_shared<RawBuffer>(owner.d_, src.geometry.data.size());
         item.images.reserve(src.maps.size());
         return true;
     }
     void transferGeometry(Upload& out, const MeshPacket& src, size_t allowance) override {
         auto& item = *out.geometry;
-        auto& page = item.model->pages.front();
+        auto& page = *item.model->page;
         auto& device = owner.d_;
-        if (page.used < src.geometry.size()) {
-            const auto count = std::min(allowance, src.geometry.size() - page.used);
+        if (page.used < src.geometry.data.size()) {
+            const auto count = std::min(allowance, src.geometry.data.size() - page.used);
             device.retire(item.model);
-            page.append(device, src.geometry.data() + page.used, count);
+            page.append(device, src.geometry.data.data() + page.used, count);
             transferred(count);
-            if (page.used < src.geometry.size())
+            if (page.used < src.geometry.data.size())
                 return;
             page.finish(device);
+            // Publish only a complete immutable upload. A visible sibling
+            // may have filled the same page during an earlier stripe.
+            auto& link = owner.geometry_[src.geometry.key];
+            if (auto prior = link.lock()) {
+                device.retire(std::move(item.model->page));
+                item.model->page = std::move(prior);
+            } else
+                link = item.model->page;
             allowance -= count;
         }
         while (item.images.size() < src.maps.size()) {
@@ -95,6 +105,7 @@ struct Images::Stream final : Transfers {
             uploadRows(piece, map.levels.empty() ? map.pixels.rgba.get() : map.encoded.data(), allowance);
             if (!piece.ready)
                 return;
+            owner.encoded_[map.hash] = piece.texture;
             item.images.emplace_back(std::move(piece.texture));
             item.next.reset();
         }
@@ -113,9 +124,9 @@ struct Images::Stream final : Transfers {
         for (auto& part : src.parts) {
             auto& section = model.sections.emplace_back();
             static_cast<MeshPart&>(section) = std::move(part);
-            section.bind(model.pages.front(), part.vertexStart, part.indexStart, part.vertices);
             item.bindings.emplace_back(std::move(part.material));
         }
+        model.bind(src.geometry);
         for (auto& map : src.maps)
             item.links.emplace_back(std::move(map.key), std::move(map.hash));
     }

@@ -2,6 +2,7 @@
 #include "device.hpp"
 #include "rendering/bc7.hpp"
 #include "rendering/mesh_source.hpp"
+#include "rendering/mesh_packet.hpp"
 #include "rendering/quad_list.hpp"
 
 namespace ifscape::render::dx12 {
@@ -16,6 +17,7 @@ struct Texture {
 };
 using Image = std::shared_ptr<Texture>;
 struct Model;
+struct RawBuffer;
 class Images {
     using Key = std::pair<std::string, bool>;
     Device& d_;
@@ -24,6 +26,7 @@ class Images {
     std::map<Key, Image> names_;
     std::map<uint64_t, std::weak_ptr<Texture>> sources_;
     std::map<std::string, std::weak_ptr<Texture>> encoded_;
+    std::map<std::string, std::weak_ptr<RawBuffer>> geometry_;
     std::shared_ptr<const bc7::Index> index_;
     std::set<std::string> failed_;
     std::string error_;
@@ -48,6 +51,7 @@ class Images {
     void prefetch(const std::vector<MediaHint>&, size_t);
     bool pump();
     std::shared_ptr<Model> claimModel(const std::string&);
+    std::shared_ptr<RawBuffer> upload(const PackedGeometry&);
     Image get(const std::string& key, bool material = false);
     Image map(const ImageSource& src) { return src ? load(src.key, true, src.encoded) : Image{}; }
     QuadSheet sheet(const std::string& key);

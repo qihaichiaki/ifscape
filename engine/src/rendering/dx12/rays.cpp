@@ -216,6 +216,8 @@ void RayScene::selectWind(const Scene& scene) {
 bool RayScene::plan(Scene& scene) {
     count_ = skinned_ = rigid_ = reused_ = vertexCount_ = windProxies_ = windCopies_ = 0;
     pending_.clear();
+    sharedPoses_.clear();
+    std::map<std::pair<GpuAddress, uint>, uint> posed;
     motion_.clear();
     current_.clear();
     selectWind(scene);
@@ -274,6 +276,20 @@ bool RayScene::plan(Scene& scene) {
         const bool dynamic =
             !placed && (item.flags.z != NoOffset || item.morph.w || item.detail.z > 0 || item.properties.y != 0);
         if (dynamic) {
+            // Disjoint draw IDs, textures and world matrices can all use
+            // one BLAS built from identical object-space skinning. Sway
+            // depends on world position and cannot use this sharing path.
+            if (item.flags.z != NoOffset && item.properties.y == 0 && !item.morph.w && item.detail.z == 0) {
+                auto [source, unique] = posed.try_emplace(std::pair{indexAddress(item), item.flags.z}, id);
+                if (!unique) {
+                    auto& original = scene.draws[source->second];
+                    original.flags.y |= PoseTrace;
+                    item.flags.y |= PoseTrace;
+                    item.trace.w = original.trace.w;
+                    sharedPoses_.emplace_back(id, source->second);
+                    continue;
+                }
+            }
             item.trace.w = vertexCount_;
             deform(id, 1, 0, NoOffset);
         } else {
@@ -324,6 +340,10 @@ bool RayScene::plan(Scene& scene) {
             item.trace.x = uint(address);
             item.trace.y = uint(address >> 32);
         }
+    for (auto [id, source] : sharedPoses_) {
+        scene.draws[id].trace.x = scene.draws[source].trace.x;
+        scene.draws[id].trace.y = scene.draws[source].trace.y;
+    }
     return true;
 }
 void RayScene::bottom(const DrawData& item, const Task& task) {
@@ -401,6 +421,7 @@ Json RayScene::stats() const {
             {"released", freed_},
             {"reused", reused_},
             {"deformedMeshes", skinned_},
+            {"sharedPoses", sharedPoses_.size()},
             {"deformedVertices", vertexCount_},
             {"tlasReused", unchanged_},
             {"rigidWindInstances", windProxies_},

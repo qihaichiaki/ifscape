@@ -34,27 +34,29 @@ void Section::bind(const RawBuffer& page, unsigned v, unsigned i, unsigned verti
     geometry = uint4(page.view.id(), v, i, uint(count));
     indexView = uint4(uint(address), uint(address >> 32), uint(count) * 4, uint(DXGI_FORMAT_R32_UINT));
 }
-Model::Model(Device& d, Assets& assets, Images& images, const std::string& path) {
+std::shared_ptr<RawBuffer> Images::upload(const PackedGeometry& payload) {
+    if (payload.data.empty())
+        return {};
+    auto& entry = geometry_[payload.key];
+    if (auto known = entry.lock())
+        return known;
+    auto page = std::make_shared<RawBuffer>(d_, payload.data.size());
+    page->append(d_, payload.data.data(), payload.data.size());
+    page->finish(d_);
+    entry = page;
+    return page;
+}
+Model::Model(Assets& assets, Images& images, const std::string& path) {
 #ifdef IFSCAPE_DEV
     file = path;
 #endif
+    PackedGeometry payload;
     decodeModel(assets, path, *this,
                 [&](MeshPart&& base, MaterialSource&& material, std::span<const MeshVertex> vertices,
                     std::span<const uint32_t> indices) {
-                    // Pack neighboring primitives into one physical allocation while
-                    // retaining independent index-buffer views for ExecuteIndirect.
-                    const auto required = (base.bytes + 15) & ~size_t(15);
-                    if (pages.empty() || pages.back().capacity - pages.back().used < required) {
-                        const size_t preferred =
-                            pages.empty() ? 65536 : std::min<size_t>(pages.back().capacity * 2, 1024 * 1024);
-                        pages.emplace_back(d, (std::max(preferred, required) + 65535) & ~size_t(65535));
-                    }
-                    auto& page = pages.back();
+                    payload.add(vertices, indices);
                     auto& part = sections.emplace_back();
                     static_cast<MeshPart&>(part) = std::move(base);
-                    const auto v = page.append(d, vertices.data(), vertices.size_bytes());
-                    const auto i = page.append(d, indices.data(), indices.size_bytes());
-                    part.bind(page, v, i, uint(vertices.size()));
                     auto& dst = part.material;
                     static_cast<Surface&>(dst) = std::move(material);
                     dst.base = images.map(material.base);
@@ -63,14 +65,15 @@ Model::Model(Device& d, Assets& assets, Images& images, const std::string& path)
                     dst.occlusion = images.map(material.occlusion);
                     dst.glow = images.map(material.glow);
                 });
-    for (auto& page : pages)
-        page.finish(d);
+    payload.seal();
+    page = images.upload(payload);
+    bind(payload);
 }
-size_t Model::bytes() const {
-    size_t result = 0;
-    for (auto& page : pages)
-        result += page.capacity;
-    return result;
+void Model::bind(const PackedGeometry& payload) {
+    for (size_t i = 0; i < sections.size(); ++i) {
+        const auto& part = payload.ranges[i];
+        sections[i].bind(*page, part.vertexStart, part.indexStart, part.vertices);
+    }
 }
 Instances::Instances(Device& d, std::span<const Mat4> records)
     : buffer(d, records.size_bytes()), count(uint(records.size())) {
@@ -104,8 +107,13 @@ const Model& Scene::model(const std::string& path) {
         return *it->second;
     auto next = images_.claimModel(path);
     if (!next)
-        next = std::make_shared<Model>(d_, assets_, images_, path);
-    geometryBytes_ += next->bytes();
+        next = std::make_shared<Model>(assets_, images_, path);
+    if (auto& p = next->page; p) {
+        if (references_[p.get()]++ == 0)
+            geometryBytes_ += p->capacity;
+        else
+            sharedGeometry_ += p->capacity;
+    }
     return *models_.emplace(path, std::move(next)).first->second;
 }
 const Instances& Scene::instances(const std::string& path) {
@@ -180,14 +188,22 @@ std::vector<GpuAddress> Scene::trim(const Assets::Names& keep) {
         d_.retire(row.second);
         return true;
     });
+    paletteValues_.clear();
     poses_ = {};
     palettes_.clear();
     std::erase_if(models_, [&](auto& row) {
         if (!row.first.starts_with("assets/") || keep.contains(row.first))
             return false;
-        geometryBytes_ -= row.second->bytes();
-        for (auto& part : row.second->sections)
-            dropped.push_back((uint64_t(part.indexView.y) << 32) | part.indexView.x);
+        if (const auto& p = row.second->page; p) {
+            auto it = references_.find(p.get());
+            if (--it->second == 0) {
+                references_.erase(it);
+                geometryBytes_ -= p->capacity;
+                for (const auto& part : row.second->sections)
+                    dropped.push_back((uint64_t(part.indexView.y) << 32) | part.indexView.x);
+            } else
+                sharedGeometry_ -= p->capacity;
+        }
         d_.retire(row.second);
         return true;
     });
