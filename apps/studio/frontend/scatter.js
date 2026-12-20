@@ -7,6 +7,7 @@ import {mapPoint} from './player.js';
 import {Guides} from './guides.js';
 import {surfaces,form,controls,footer} from './brush-fields.js';
 import {baking} from './brush-bake.js';
+import {paint as frameImage} from './native-player.js';
 
 function framing(scene,view,box,clearance){
   const cam=scene.camera();
@@ -19,6 +20,25 @@ function framing(scene,view,box,clearance){
   fit.eye=add(center,mul(axis,reach+fit.near+clearance));
   fit.far=Math.max(fit.far,2*reach+clearance+fit.near+1);
   return fit;
+}
+
+// An orthographic crop through a small planting still needs foreground
+// terrain closer to the eye than the bounds of the selected trees.
+function terrainDepth(cam){
+  const axis=sub(cam.eye,cam.target),depth=Math.hypot(...axis);
+  const reach=Math.max(depth,cam.height*1.6+cam.near);
+  const far=Math.max(cam.far,2*reach+1);
+  if(depth===reach&&cam.far===far)return cam;
+  return {...cam,eye:add(cam.target,mul(unit(axis),reach)),far};
+}
+
+function plantedBounds(points,size,scale){
+  const radius=Math.max(.7,.65*scale*Math.hypot(size[0],size[2]));
+  return [0,1].map(end=>[0,1,2].map(axis=>{
+    const edge=(end?Math.max:Math.min)(...points.map(p=>p[axis]));
+    if(axis===1)return edge+(end?Math.max(1,scale*size[1]):-radius*.2);
+    return edge+(end?radius:-radius);
+  }));
 }
 
 function coverage(g,strokes,radius,cursor){
@@ -54,7 +74,8 @@ function summary(plan,lineCount){
   const losses={surface:'超出表面',height:'高度',slope:'坡度',spacing:'间距',layer:'图层'};
   const reasons=Object.entries(p.rejected).filter(([k,n])=>losses[k]&&n).sort((a,b)=>b[1]-a[1])
     .map(([k,n])=>losses[k]+' '+n).join('　');
-  const sample=plan.visualCount>plan.visuals.length?'　·　模型抽样 '+plan.visuals.length+' 个节点':'';
+  const drawn=plan.drawn??plan.visuals.length;
+  const sample=plan.visualCount>drawn?'　·　模型抽样 '+drawn+' 个节点':'';
   const primary=`落点 ${p.copies} / ${p.requested}　·　${lineCount} 笔　·　${p.nodes} 个节点${sample}`;
   return [primary,coverage+(p.shortfall&&p.strict?'未满目标份数。':'')+(reasons?'已排除　'+reasons:'所有候选点均符合条件。')];
 }
@@ -129,6 +150,7 @@ export function scatter(app,s,errorText,saved){
       <div class="stage-row" id="brushTools">
         <button id="brushUndo" disabled title="Ctrl + Z 撤销一笔">撤销一笔</button>
         <button id="brushClear" disabled>清空笔画</button>
+        <button id="brushFocus" title="在落点周围查看本批布景" disabled>聚焦落点</button>
         <button id="brushHome">重置视图</button>
         <button id="brushMarks" aria-pressed="true">显示标记</button>
       </div>
@@ -152,20 +174,33 @@ export function scatter(app,s,errorText,saved){
   const strokes=spec?structuredClone(spec.strokes||[[spec.center]]):[],guide=new Guides(scene,canvas);
   let view='top',picking=false,marked=true,stroke=null,drag=null;
   let args,plan,camera,frame,serial=0,timer,rendering=false,pending=false,ready=false;
-  let emptyFrame=false;
+  let emptyFrame=false,terrain,topCamera;
   const fog=layoutFog($('#brushFog'),canvas,()=>{frame=null;paint();});
   const valid=()=>modal.open&&canvas.isConnected&&s.copy===app.state.copy&&s.revision===app.state.revision&&
     !player.playing&&player.content===s.content;
   const bake=baking(app,s,saved,valid,errorText);
   const error=text=>{apply.disabled=true;bake.clear();message.className='error';message.textContent=text;detail.textContent='';};
   const stale=()=>error('工作区已变动，请关闭后重新打开散布工具。');
+  const release=draft=>{if(draft)app.op('terrain.view',{draft,release:true},undefined,()=>{});};
+  async function terrainView(point){
+    let fault;
+    const reply=await app.op('terrain.view',{...args,camera3d:camera,...fog(view,camera),point,picking,replace:saved?.id,
+      keep:true,draft:terrain},undefined,e=>{fault=e;});
+    if(!reply)throw fault||Error('未收到地形画面。');
+    if(reply.draft){
+      if(valid())terrain=reply.draft;
+      else release(reply.draft);
+    }
+    return reply;
+  }
   const total=()=>strokes.reduce((sum,line)=>sum+line.length,0);
   function toolbar(){
     for(const button of views)button.setAttribute('aria-pressed',String(view===button.dataset.brushView));
     pick.setAttribute('aria-pressed',String(picking));marks.setAttribute('aria-pressed',String(marked));
     canvas.classList.toggle('drawing',picking||view==='top');
     undo.disabled=clear.disabled=!strokes.length;
-    tip.textContent=picking?'点击要接收散布的表面':view==='top'?'拖动绘制 · 滚轮缩放 · 中键平移':'拖动环绕 · 切回俯视继续绘制';
+    tip.textContent=picking?'点击要接收散布的表面':view==='top'?'拖动绘制 · 滚轮缩放 · 中键平移':
+      view==='angle'?'拖动环绕 · 滚轮缩放 · 中键平移':'拖动环绕 · 切回俯视继续绘制';
   }
   function overlay(cursor){
     if(!frame||!camera||!ready)return;
@@ -179,8 +214,9 @@ export function scatter(app,s,errorText,saved){
     const p=plan.pattern,blocked=!p.copies||p.strict&&p.shortfall;
     const [title,text]=summary(plan,strokes.length);
     message.className=strokes.length&&p.shortfall?'warning':'';
-    message.textContent=title;detail.textContent=text;
+    message.textContent=title;detail.textContent=text+(p.surface.partitioned?'　·　写入宿主，保留分区来源':'');
     apply.disabled=!!blocked||picking;
+    $('#brushFocus').disabled=!plan.sites.length;
     bake.set(args,apply.disabled||p.nodes!==p.copies);
   }
   async function paint(reset=false){
@@ -192,6 +228,7 @@ export function scatter(app,s,errorText,saved){
       const spec=args.copy.scatter;
       camera=framing(scene,view,plan.pattern.surface.box,Math.max(2,size[1]*spec.scale[1]+Math.abs(spec.lift)+1));
     }
+    if(view==='angle'&&camera.ortho)camera=terrainDepth(camera);
     // Keep accepting strokes while a previous planting is rendering at the
     // same camera. Never unproject a press through an undisplayed camera.
     ready=!!frame&&guide.camera===camera&&!picking;
@@ -205,8 +242,15 @@ export function scatter(app,s,errorText,saved){
     const turn=serial,next=document.createElement('canvas');
     next.width=width;next.height=height;
     try{
-      const query=observation(player,scene,doc,camera,plan,picking,excluded,args.copy.scatter.targets||fields.group());
-      await player.draw({...query,...fog(view,camera)},next,undefined,{preview:true});
+      if(plan.pattern.surface.partitioned){
+        const result=await terrainView();
+        if(turn!==serial||pending)return;
+        plan.drawn=result.placed;
+        await frameImage(next,result.image);
+      }else{
+        const query=observation(player,scene,doc,camera,plan,picking,excluded,args.copy.scatter.targets||fields.group());
+        await player.draw({...query,...fog(view,camera)},next,undefined,{preview:true});
+      }
       if(!valid())return stale();
       if(turn!==serial||pending)return;
       frame=next;ready=true;emptyFrame=!plan.visuals.length&&!picking;canvas.dataset.ready='true';
@@ -216,12 +260,13 @@ export function scatter(app,s,errorText,saved){
   }
   function invalidate(){
     serial++;clearTimeout(timer);plan=null;apply.disabled=true;
+    $('#brushFocus').disabled=true;
     copy.disabled=true;copy.textContent='复制配方';recipe.value='';
     bake.clear();
   }
   function update(reset=false){
     invalidate();toolbar();
-    if(reset){camera=null;frame=null;ready=false;canvas.dataset.ready='false';guide.ctx.clearRect(0,0,width,height);}
+    if(reset){topCamera=camera=null;frame=null;ready=false;canvas.dataset.ready='false';guide.ctx.clearRect(0,0,width,height);}
     if(ready)overlay();
     const turn=serial;
     let request;
@@ -237,22 +282,36 @@ export function scatter(app,s,errorText,saved){
       paint(reset);
     },85);
   }
-  function setView(next){
-    view=next;picking=false;toolbar();paint(true);
+  function setView(next,mode){
+    if(view==='top'&&next!=='top')topCamera=camera;
+    view=next;picking=false;toolbar();
+    const fit=plan?.sites.length&&(mode==='focus'||!mode&&view==='angle'&&plan.pattern.surface.partitioned);
+    if(fit){
+      const spec=args.copy.scatter;
+      const box=plantedBounds(plan.sites,size,spec.scale[1]);
+      camera=framing(scene,view,box,Math.max(2,size[1]*spec.scale[1]+Math.abs(spec.lift)+1));
+      paint();
+    }else if(view==='top'&&topCamera&&!mode){
+      camera=topCamera;
+      paint();
+    }else paint(true);
   }
   for(const button of views)button.onclick=()=>setView(button.dataset.brushView);
-  $('#brushHome').onclick=()=>setView(view);
+  $('#brushHome').onclick=()=>{topCamera=null;setView(view,'home');};
+  $('#brushFocus').onclick=()=>setView(view==='current'?'angle':view,'focus');
   pick.onclick=()=>{picking=!picking;toolbar();paint();};
   marks.onclick=()=>{marked=!marked;toolbar();overlay();};
   async function choose(event){
     const turn=serial;
     ready=false;
     try{
-      const result=await player.observe({op:'observe',camera3d:camera,hidden:scene.hidden(excluded),point:mapPoint(canvas,event)});
+      const remote=plan.pattern.surface.partitioned,point=mapPoint(canvas,event);
+      const result=remote?await terrainView(point):await player.observe({op:'observe',camera3d:camera,hidden:scene.hidden(excluded),point});
       if(turn!==serial||!valid())return;
       ready=true;
-      if(!fields.select(result.pick?.id))return error('没有拾取到其他静态表面。请换个位置，或从右侧列表选择。');
-      picking=false;view='top';update(true);
+      if(!fields.select(remote?result.id:result.pick?.id))return error('没有拾取到其他静态表面。请换个位置，或从右侧列表选择。');
+      const preserve=remote&&view==='top';
+      picking=false;view='top';update(!preserve);
     }catch(e){if(turn===serial){ready=true;error(errorText(e));}}
   }
   undo.onclick=()=>{if(!stroke&&strokes.length){strokes.pop();update();}};
@@ -307,7 +366,7 @@ export function scatter(app,s,errorText,saved){
     if(stroke){stroke=null;strokes.pop();update();}
   };
   canvas.onwheel=e=>{
-    if(view!=='top'||!camera||!plan||stroke||drag)return;
+    if(view==='current'||!camera?.ortho||!plan||stroke||drag)return;
     e.preventDefault();
     const p=mapPoint(canvas,e),l=lens(camera,width,height);
     const next={...camera,height:clamp(camera.height*Math.exp(clamp(e.deltaY,-300,300)*.0018),.05,1e6)};
@@ -332,6 +391,6 @@ export function scatter(app,s,errorText,saved){
       if(!player.failure)app.toast('已散布 '+n+' 份，Ctrl + Z 整体撤销。');
     }
   };
-  modal.addEventListener('close',()=>{serial++;clearTimeout(timer);modal.removeEventListener('keydown',shortcut);},{once:true});
+  modal.addEventListener('close',()=>{serial++;clearTimeout(timer);release(terrain);modal.removeEventListener('keydown',shortcut);},{once:true});
   update(true);
 }

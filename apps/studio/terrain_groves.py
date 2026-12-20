@@ -3,7 +3,7 @@
 from collections import OrderedDict
 from pathlib import PurePosixPath
 
-from toolchain.assets.instances import HEADER, RECORD, compile_instances
+from toolchain.assets.instances import HEADER, RECORD
 from toolchain.build.identity import digest, fingerprint
 from toolchain.projects.project import Problem
 
@@ -42,7 +42,6 @@ class Groves:
                 spec.get("surface") == "terrain"
                 and isinstance(target, str)
                 and target in grid.ids
-                and not grid.partitioned
             )
             count = max(0, (sizes.get(file, 0) - HEADER.size) // RECORD.size)
             self.info[key] = dict(id=key, editable=True, canReplant=valid, count=count)
@@ -73,7 +72,7 @@ class Groves:
         source = self.sources[key]
         session = self.grid.session
         plan = composition.plan(session, {"copy": source["copy"]}, terrain=self.grid)
-        data = instance_assets.draft(session, plan, {"clusterSize": source["instances"]["clusterSize"]})
+        data, payload = instance_assets.compiled(session, plan, {"clusterSize": source["instances"]["clusterSize"]})
         mesh = session.doc.rows[key]["mesh"]
         require(
             dict(data["mesh"], instances=source["file"]) == mesh,
@@ -81,7 +80,7 @@ class Groves:
             "recipe_conflict",
             id=key,
         )
-        return compile_instances(data["source"]["instances"], data["clusterSize"])
+        return payload
 
     def update(self, keys, strokes):
         result = {}

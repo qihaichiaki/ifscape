@@ -93,7 +93,64 @@ def exercise(page, run, game, reports):
     recipe = forest(page, run, game, reports, target)
     sculpt(page, run, game, reports)
     replant(page, run, reports, recipe)
+    partition_brush(page, run, root, reports)
     require(all((root / k).read_bytes() == v for k, v in keep.items()), "Terrain brush touched source data")
+
+
+def partition_brush(page, run, root, reports):
+    if inspect(run)["editorScene"] != MAIN:
+        command(page, run, "scene.open", {"scene": MAIN})
+    press(page, "terrain")
+    page.wait_for_selector("#terrainCreate:enabled")
+    if page.locator("#terrainSource").input_value() != RECIPE:
+        page.locator("#terrainSource").fill(RECIPE)
+        page.locator("#terrainSource").press("Enter")
+        page.wait_for_selector("#terrainCreate:enabled")
+    page.locator('[data-terrain-tab="3"]').click()
+    form = page.locator("#terrainJSON")
+    value = json.loads(form.input_value())
+    value["partition"] = {"loadDistance": 1}
+    form.fill(json.dumps(value, ensure_ascii=False))
+    page.locator('[data-terrain-tab="2"]').click()
+    page.locator("#terrainInherit").check()
+    page.locator("#terrainOut").fill("scenes/archipelago")
+    page.locator("#terrainPlan").click()
+    page.locator("#terrainCreate:enabled").click()
+    page.wait_for_function("document.body.innerText.includes('scenes/archipelago/main.json')", timeout=30000)
+    initial = inspect(run)
+    folder = root / "scenes/archipelago"
+    keep = {p: p.read_bytes() for p in folder.glob("*.json")}
+    require(len(keep) == 9 and initial["editorScene"] == "scenes/archipelago/main.json", initial["editorScene"])
+    command(page, run, "select", {"id": "marker"})
+    press(page, "scatter")
+    ready = '#brushView[data-ready="true"]'
+    page.wait_for_selector(ready)
+    require("跨分区" in page.locator("#brushTiles").inner_text(), "No partition surfaces")
+    page.locator("#brushPick").click()
+    page.wait_for_selector(ready)
+    page.mouse.click(*point(page, 896, 405, "#brushView"))
+    page.wait_for_function("document.querySelector('#brushPick').getAttribute('aria-pressed')==='false'")
+    page.wait_for_selector(ready)
+    drag(page, point(page, 220, 260, "#brushView"), point(page, 1080, 434, "#brushView"))
+    page.wait_for_selector('[data-action="applyBrush"]:enabled')
+    source = json.loads(page.locator("#brushRecipe").input_value())
+    plan = run.op("plan", source)
+    surface = plan["pattern"]["surface"]
+    require(surface["partitioned"] and surface["loaded"] > 1 and surface["target"].endswith("/surface"), surface)
+    page.locator('[data-brush-view="angle"]').click()
+    page.wait_for_selector(ready)
+    shot(page, reports / "terrain-partition.png")
+    page.locator('[data-brush-view="top"]').click()
+    page.wait_for_selector(ready)
+    require(json.loads(page.locator("#brushRecipe").input_value()) == source, "Lost host brush")
+    press(page, "applyBrush")
+    page.wait_for_selector("#modal", state="hidden")
+    require(inspect(run)["changes"], "No host draft")
+    command(page, run, "undo")
+    require(
+        inspect(run)["content"] == initial["content"] and all(p.read_bytes() == v for p, v in keep.items()),
+        "Brush modified partition sources or survived undo",
+    )
 
 
 def sculpt(page, run, game, reports):

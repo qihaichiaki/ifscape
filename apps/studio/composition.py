@@ -124,10 +124,9 @@ def visual(entity):
     return {name: entity[name] for name in fields if name in entity}
 
 
-def preview(doc, candidate, plan):
+def preview(doc, candidate, plan, *, limit=LIMIT):
     """Fit complete groups across the draft in the observer's 64-node budget."""
     rows = plan["additions"]
-    limit = LIMIT
     if "pattern" in plan:
         # Each copy repeats the same source rows. Sample before expanding
         # prefab children and applying defaults, after full scene validation.

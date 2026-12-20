@@ -149,7 +149,7 @@ class Viewport:
             self.chunks[key] = dict(id=name, position=center, mesh=dict(model=self.model(raw)))
         return self.chunks[key]
 
-    def frame(self, args, *, raw):
+    def frame(self, args, *, raw, placement=None):
         grid = self.grid
         s = grid.session
         game = s.doc.docs["game.json"]
@@ -192,7 +192,7 @@ class Viewport:
             self.start()
         lens = Camera(camera, width, height)
         groups = {} if original else grid.groves.replanted
-        slots = 64 - len(groups)
+        slots = 64 - len(groups) - (len(placement.visuals) if placement else 0)
         missing, blocks = self.window.select(lens, self.loaded, slots=slots)
         active = grid.editor.dirty
         if not original:
@@ -220,6 +220,14 @@ class Viewport:
                 mesh = dict(s.doc.rows[key]["mesh"], instances=self.model(data, ".instances"))
                 query.setdefault("hidden", []).append(key)
                 query.setdefault("additions", []).append(dict(id=alias, mesh=mesh))
+            if placement:
+                if placement.hidden:
+                    query.setdefault("hidden", []).extend(placement.hidden)
+                if placement.stream:
+                    mesh = dict(placement.visuals[0]["mesh"], instances=self.model(placement.stream, ".instances"))
+                    query.setdefault("additions", []).append(dict(id="scatter_" + self.token, mesh=mesh))
+                elif placement.visuals:
+                    query.setdefault("additions", []).extend(placement.visuals)
         except Exception:
             self.close()
             raise
@@ -240,6 +248,8 @@ class Viewport:
             staged=len(self.files) - staged,
             original=original,
         )
+        if placement:
+            result.update(placed=placement.count, instanced=bool(placement.stream))
         if "point" in query:
             pick = frame["pick"]
             entity = self.ids.get(pick["id"], pick["id"])

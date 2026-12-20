@@ -84,6 +84,11 @@ def validate_model(session, mesh):
 
 def draft(session, plan, options):
     """Return only the *new* placements. No file writes or scene references."""
+    return compiled(session, plan, options)[0]
+
+
+def compiled(session, plan, options):
+    """Keep the validated binary for previews and terrain variants without compiling it twice."""
     require(
         isinstance(options, dict) and options.keys() <= {"clusterSize"}, "请提供 instances 对象，可选 clusterSize。"
     )
@@ -125,4 +130,4 @@ def draft(session, plan, options):
         "count": len(rows),
         "bytes": len(data),
         "sha256": sha256(data).hexdigest(),
-    }
+    }, data
