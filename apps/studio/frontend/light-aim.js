@@ -2,7 +2,7 @@
 // light fields are authored. A target is never a runtime attachment.
 import {ptr,uid} from './ui.js';
 import {sub,add,mul,unit,dot,cross,dist,len,units,cameraBasis,deg,rad,rotate,rotation,
-        pose,angles,inverseVec,world,combine} from './geometry.js';
+        pose,parentPose,angles,inverseVec,world,combine} from './geometry.js';
 import {bounds} from './staging.js';
 import {checkStaging,invalid} from './move-in-view.js';
 import {surface} from './focus-data.js';
@@ -91,12 +91,15 @@ export function solve(scene,id,target,position,light){
       if(k===id)fail('灯具和它的子对象会跟着转动。请选择独立的受光点。');
     for(let k=id;k;k=doc[k].parent){
       const live=rows[k],item=doc[k];
-      if(!live||(live.parent||'')!==(item.parent||'')||['position','rotation','scale'].some(field=>
+      if(!live||(live.parent||'')!==(item.parent||'')||(live.parentNode||'')!==(item.parentNode||'')||
+        item.parentNode&&(!live.parentNodeFrame||!item.parentNodeFrame||
+          live.parentNodeFrame.some((axis,i)=>dist(axis,item.parentNodeFrame[i])>1e-5))||
+        ['position','rotation','scale'].some(field=>
         item[field].some((v,i)=>Math.abs(Math.fround(v)-live[field][i])>1e-5)))
         invalid('灯具或父级已被运行时移动。请返回开局姿态后再摆灯。','moving_light');
     }
   }
-  const parent=pose(doc,row.parent),move=position!==undefined;
+  const parent=parentPose(doc,row),move=position!==undefined;
   if(move&&!vector(position))fail('请提供灯具的三维世界坐标。');
   const local=move?inverseVec(parent.axes,sub(position,parent.origin)):row.position;
   if(!local.every(v=>Number.isFinite(v)&&Math.abs(v)<=1e9))fail('灯位超出可编辑范围。');

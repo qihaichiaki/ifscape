@@ -212,12 +212,17 @@ export class Panels{
           : `<div class="source-link" title="${esc(tip)}">${content}</div>`;
       }
       html+=this.componentLinks(e);
-      const global=s.view.space==='world';
+      if(e.parentNode)html+=group('骨骼挂点','link',
+        `<div class="kv"><span>父级</span><span>${esc(e.parent)}</span><span>节点</span><code>${esc(e.parentNode)}</code></div>`+
+        (member?.path?'':btn('detach','link','摘下道具，保留草稿中的开局世界姿态','摘下并保留姿态','stage-link')));
+      const missing=doc.world[id]?.unavailable||doc.originalWorld[id]?.unavailable;
+      const global=s.view.space==='world'&&!missing;
       const values=global?doc.world[id]:e,original=global?doc.originalWorld[id]:src;
-      const fields=['position','rotation','scale'].map(k=>this.field('/entities/'+ptr(id)+'/'+k,propNames[k],values[k],original[k],k==='rotation'?' °':'',s.view.space)).join('')+this.field('/entities/'+ptr(id)+'/visible','可见',e.visible,src.visible);
+      const fields=['position','rotation','scale'].map(k=>this.field('/entities/'+ptr(id)+'/'+k,propNames[k],values[k],original[k],k==='rotation'?' °':'',global?'world':'local')).join('')+this.field('/entities/'+ptr(id)+'/visible','可见',e.visible,src.visible);
       const scaleHint=e.body3d?.shape==='mesh'?'<br>缩放会同时改变网格碰撞面。':
         e.body3d?'<br>缩放不改变基本体，请单独调整物理尺寸。':'';
       html+=group('变换','axis',fields+`<div class="hint">${global?'世界坐标':'局部坐标'} · Enter 预览 · Esc 取消${scaleHint}</div><div id="driverHint" class="hint"></div>`);
+      if(missing)html+='<div class="hint">骨骼世界姿态暂不可用。请在 Windows 工作台中载入场景。</div>';
       if(e.light){
         const lamp=e.light;
         html+=group(lamp.cone?'聚光灯':'点光源','sun',

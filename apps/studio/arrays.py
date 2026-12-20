@@ -4,7 +4,7 @@ from bisect import bisect_right
 from math import atan2, degrees, dist, hypot, isclose
 
 from .document import require, valid_value, ZERO
-from .transforms import UNITS, angles, cross, matrix, mul, pose, rotation, to_local
+from .transforms import UNITS, angles, cross, matrix, mul, parent_pose, pose, rotation, to_local
 
 MAX_ROWS = 1024
 MAX_NODES = 4096
@@ -140,7 +140,7 @@ def place_root(objects, key, cache, origin, site, yaw, normal=None, factor=1, *,
         if parent:
             # A nonuniform or mirrored ancestor can make a world-space
             # turn impossible with only a rotation on this local node.
-            basis = matrix(pose(objects, parent, cache)[1], rotation(local))
+            basis = matrix(parent_pose(objects, objects[key], cache)[1], rotation(local))
             for expected, axis, scale in zip(matrix(turn, axes), basis, objects[key]["scale"]):
                 error = hypot(*(a - b * scale for a, b in zip(expected, axis)))
                 require(

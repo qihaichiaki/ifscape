@@ -40,12 +40,38 @@ def angles(axes):
     return list(map(degrees, (atan2(y[2], z[2]), atan2(-x[2], d), atan2(x[1], x[0]))))
 
 
+def node_pose(parent, columns):
+    origin, axes, orientation = parent
+
+    # A glTF node may include scale, shear or a mirrored basis. Keep the
+    # complete affine matrix for positions and derive a right-handed gizmo
+    # orientation separately, matching geometry.js.
+    def unit(v):
+        length = hypot(*v) or 1
+        return [x / length for x in v]
+
+    x = unit(columns[0])
+    z = unit(cross(x, columns[1]))
+    basis = [x, cross(z, x), z]
+    point = [x + y for x, y in zip(origin, mul(axes, columns[3]))]
+    return point, matrix(axes, columns[:3]), matrix(orientation, basis)
+
+
+def parent_pose(entities, row, cache):
+    parent = pose(entities, row.get("parent"), cache)
+    if not row.get("parentNode"):
+        return parent
+    if "parentNodeFrame" not in row:
+        raise Problem("attachment_frame", "请在已载入本场景的 Windows 工作台中采样骨骼姿态。", node=row["parentNode"])
+    return node_pose(parent, row["parentNodeFrame"])
+
+
 def pose(entities, key, cache):
     if not key:
         return [0, 0, 0], UNITS, UNITS
     if key not in cache:
         e = entities[key]
-        origin, parent, orientation = pose(entities, e.get("parent"), cache)
+        origin, parent, orientation = parent_pose(entities, e, cache)
         pos = [a+b for a, b in zip(origin, mul(parent, e["position"]))]
         turn = rotation(e["rotation"])
         rotated = matrix(parent, turn)
@@ -58,7 +84,12 @@ def pose(entities, key, cache):
 
 def world_field(entities, key, cache):
     e = entities[key]
-    pos, axes, turn = pose(entities, key, cache)
+    try:
+        pos, axes, turn = pose(entities, key, cache)
+    except Problem as error:
+        if error.code != "attachment_frame":
+            raise
+        return {"unavailable": error.code}
     return {
         "position": pos,
         "rotation": angles(turn) if e.get("parent") else e["rotation"],
@@ -110,7 +141,7 @@ def to_local(entities, key, name, value, cache=None):
     e = entities[key]
     if not e.get("parent"):
         return value
-    origin, axes, turn = pose(entities, e["parent"], {} if cache is None else cache)
+    origin, axes, turn = parent_pose(entities, e, {} if cache is None else cache)
     det = determinant(axes)
     if name == "position":
         delta = [a-b for a, b in zip(value, origin)]

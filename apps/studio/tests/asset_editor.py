@@ -6,7 +6,8 @@ from pathlib import Path
 from browser import before_resource_accept, browser, page_for, require, server, shot
 from editing import command, inspect, press
 from fixtures import build_player
-from apps.studio.tests import aim_light, arrange_hierarchy, asset_motion, asset_tiles, model_swap_editor, move_in_view
+from apps.studio.tests import aim_light, arrange_hierarchy, asset_attachments, asset_motion, asset_tiles
+from apps.studio.tests import model_swap_editor, move_in_view
 from apps.studio.tests.asset_fixture import ART, NEW, SET, SCENE, KIT, fixture, imports
 from toolchain.projects.project import Project, read_object
 
@@ -202,6 +203,7 @@ def main():
             aim_light.exercise(page, run, args.reports)
             arrange_hierarchy.exercise(page, run, game, args.reports)
             asset_motion.exercise(page, run, args.reports)
+            asset_attachments.exercise(page, run, game, args.reports)
         except Exception:
             shot(page, args.reports / "gallery-failure.png")
             print(errors)

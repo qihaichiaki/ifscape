@@ -79,6 +79,10 @@ def extract(parts, root, keep):
             raise Problem("bad_prefab", "Hierarchy exceeds 32 levels or 4096 nodes.")
         mapping[key] = new_id
         result = {k: v for k, v in parts[key][2].items() if k not in {"id", "parent", "prefab"}}
+        if not depth:
+            # A socket belongs to the external parent. Keep every internal
+            # socket when exporting a whole character with its props.
+            result.pop("parentNode", None)
         if not depth and not keep:
             result.pop("position", None)
             result.pop("rotation", None)
@@ -121,7 +125,7 @@ def dispatch(args):
     if args.name is not None:
         if args.name not in templates:
             raise Problem("unknown_prefab", "Unknown prefab name.", name=args.name)
-        tree = {k: v for k, v in templates[args.name].items() if k not in {"id", "parent"}}
+        tree = {k: v for k, v in templates[args.name].items() if k not in {"id", "parent", "parentNode"}}
         out["name"] = args.name
     elif args.entity is not None:
         parts = {
@@ -136,7 +140,7 @@ def dispatch(args):
             effective=row,
             origins=origins(scene, file, index, library, path),
             idMap=mapping,
-            rootPlacement={k: row[k] for k in ("position", "rotation", "parent") if k in row},
+            rootPlacement={k: row[k] for k in ("position", "rotation", "parent", "parentNode") if k in row},
         )
     else:
         out["prefabs"] = [
