@@ -25,6 +25,7 @@ target_include_directories(ifscape_navigation SYSTEM PUBLIC
 target_link_libraries(ifscape_core PRIVATE ifscape_navigation)
 target_sources(ifscape_core PRIVATE
   src/navigation/bake.cpp
+  src/navigation/crowd.cpp
   src/navigation/data.cpp
   src/navigation/map.cpp
   src/navigation/route.cpp

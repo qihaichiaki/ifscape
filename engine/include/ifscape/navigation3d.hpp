@@ -83,12 +83,21 @@ struct NavStep3D {
     Json toJson() const;
 };
 
+class NavAgent3D;
+struct NavRequest3D {
+    NavAgent3D* agent{};
+    Vec3 feet{0}, velocity{0}, goal{0};
+    NavOptions3D options;
+};
+
 // Keep one navigator per character. A link pauses steering at the boarding
 // point. Let gameplay ride the platform, then call reset() at the destination.
 class NavAgent3D {
   public:
     NavStep3D steer(const Navigation3D&, const Character3D& actor, Vec3 goal, const NavOptions3D& options = {},
                     std::span<const NavNeighbor3D> neighbors = {});
+    // Take a snapshot before moving anyone. Each navigator occurs at most once.
+    static std::vector<NavStep3D> steerGroup(const Navigation3D&, std::span<const NavRequest3D> requests);
     const NavPath3D& route() const { return route_; }
     void reset();
 
@@ -97,6 +106,8 @@ class NavAgent3D {
     Vec3 goal_{0}, anchor_{0};
     size_t next_{};
     int age_{};
+    Vec2 passage_{};
+    int queued_{};
     const Navigation3D::Impl* owner_{};
 };
 } // namespace ifscape
