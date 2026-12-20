@@ -2,9 +2,14 @@
 #include <ifscape/ifscape.hpp>
 #include <algorithm>
 #include <array>
+#include <type_traits>
 
 namespace ifscape::audio {
-std::pair<float,float> cameraBalance(Vec3 source,const Camera3D& listener,float gain,float range);
+struct Balance {
+    float gain;
+    Vec3 direction;
+};
+Balance cameraBalance(Vec3 source, const Camera3D& listener, float gain, float range);
 void validate(AudioMix route);
 const char* busName(AudioBus bus);
 void annotate(Json& cue,AudioMix route,AudioBus fallback=AudioBus::Effects);
@@ -30,8 +35,9 @@ struct Route {
     AudioBus bus=AudioBus::Effects;
     Ramp send{}, occlusion{}, dry{1};
     Vec2 low{0};
-    AudioMix target() const { return {bus,send.target,occlusion.target,dry.target}; }
-    AudioMix current() const { return {bus,send.value(),occlusion.value(),dry.value()}; }
+    std::optional<Vec3> direction;
+    AudioMix target() const { return {bus, send.target, occlusion.target, dry.target, direction}; }
+    AudioMix current() const { return {bus, send.value(), occlusion.value(), dry.value(), direction}; }
     void set(AudioMix next,uint32_t frames=0);
     void advance(uint32_t frames) { send.advance(frames); occlusion.advance(frames); dry.advance(frames); }
 };
@@ -57,10 +63,12 @@ class Mixer {
     struct Block {
         std::array<Buffer,4> bus;
         std::array<float,2*capacity> scratch;
+        std::array<float, capacity> source;
     };
     std::unique_ptr<Block> block_;
-    void route(Buffer& target,Route& route,size_t frames);
-public:
+    void route(Buffer& target, Route& route, size_t frames, const float* source);
+
+  public:
     Ramp wet;
     Reverb room;
     Mixer();
@@ -75,16 +83,33 @@ public:
     size_t begin(size_t remaining);
     template<class F>
     void append(Route& voice,float* out,size_t frames,F render) {
-        if (!block_) { render(out); return; }
+        // A point source supplies the signal before the listener's head
+        // colours it. Its room send should not change when the player turns.
+        constexpr bool point = std::is_invocable_v<F, float*, float*>;
+        const auto draw = [&](float* stereo, float* mono = nullptr) {
+            if constexpr (point)
+                return render(stereo, mono);
+            else
+                return render(stereo);
+        };
+        if (!block_) {
+            draw(out);
+            return;
+        }
         auto& lane=block_->bus[size_t(voice.bus)];
         if (!voice.send.target && !voice.send.value() && !voice.occlusion.target && !voice.occlusion.value() &&
             voice.dry.target==1 && voice.dry.value()==1) {
-            render(lane.stereo.data());
+            draw(lane.stereo.data());
             return;
         }
         std::fill_n(block_->scratch.data(),frames*2,0.f);
-        const bool ended=render(block_->scratch.data());
-        route(lane,voice,frames);
+        float* source = nullptr;
+        if (point && (voice.send.target || voice.send.value())) {
+            source = block_->source.data();
+            std::fill_n(source, frames, 0.f);
+        }
+        const bool ended = draw(block_->scratch.data(), source);
+        route(lane, voice, frames, source);
         if (ended) lanes_[size_t(voice.bus)].tail+=voice.low*(.38f*voice.occlusion.value()*voice.dry.value());
     }
     void finish(float* out,size_t frames);

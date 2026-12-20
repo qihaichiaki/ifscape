@@ -92,11 +92,11 @@ void AcousticScene::select(Context& c,Sound& sound) {
         const Vec3 p=entity.parent.empty()?entity.position:world.worldPoint(id,{});
         const float d=glm::distance(world.camera3d.eye,p);
         if (d>=e.range) continue;
-        const auto [gain,pan]=cameraBalance(p,world.camera3d,e.gain,e.range);
+        const auto [gain, direction] = cameraBalance(p, world.camera3d, e.gain, e.range);
         if (gain<1.f/1024) continue;
         const bool held=std::any_of(channels_.begin(),channels_.end(),
                                     [&](const auto& v){return v.instance==entity.instance && v.id==id;});
-        candidates[inRange_++]={&entity,&e,p,gain,pan,d,gain*(held?1.12f:1.f)};
+        candidates[inRange_++] = {&entity, &e, p, gain, direction.x, d, gain * (held ? 1.12f : 1.f)};
     }
     std::sort(candidates.begin(),candidates.begin()+inRange_,[](const Candidate& a,const Candidate& b) {
         if (a.emitter->priority!=b.emitter->priority) return a.emitter->priority>b.emitter->priority;
@@ -208,8 +208,9 @@ void AcousticScene::step(Context& c,Sound& sound,bool startup) {
         if (!v.changed) continue;
         v.changed=false;
         try {
-            sound.setLoop(Audio::maxLoops+i,v.emitter.file,v.gain,v.pan,v.emitter.rate,fadeTime,
-                          {AudioBus::Effects,v.emitter.send,v.blocked,dry_},v.id);
+            AudioMix mix{AudioBus::Effects, v.emitter.send, v.blocked, dry_};
+            mix.direction = cameraBalance(v.point, c.world.camera3d, 1, v.emitter.range).direction;
+            sound.setLoop(Audio::maxLoops + i, v.emitter.file, v.gain, v.pan, v.emitter.rate, fadeTime, mix, v.id);
         } catch (const std::runtime_error& e) {
             if (startup) throw;
             failed(c,v.emitter.file,e);

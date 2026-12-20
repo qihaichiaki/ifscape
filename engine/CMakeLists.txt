@@ -106,6 +106,10 @@ endif()
 target_include_directories(ifscape_core SYSTEM PUBLIC "${third_party}/glm" "${third_party}/include")
 target_compile_features(ifscape_core PUBLIC cxx_std_20)
 target_link_libraries(ifscape_core PRIVATE box2d reactphysics3d ifscape_audio ifscape_lua ifscape_codecs)
+if(WIN32)
+  target_sources(ifscape_core PRIVATE src/audio/headphones.cpp)
+  target_link_libraries(ifscape_core PRIVATE hrtfapo)
+endif()
 
 include(src/navigation/Navigation.cmake)
 

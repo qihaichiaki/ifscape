@@ -460,7 +460,7 @@ EM_JS(void, audioStart, (uintptr_t id, uintptr_t key,
 // Downsampling narrows the passband before discarding samples. No per-rate
 // copies of the clip, allocations or trigonometry in the audio callback.
 struct Sound::Resampler {
-    static constexpr int half=12, phases=64;
+    static constexpr int half = Reader::filterHalf, phases = 64;
     float kernel[phases+1][2*half];
     double position{}, speed;
     explicit Resampler(double multiplier,double ratio=1) : speed(multiplier) {
@@ -883,6 +883,10 @@ void Sound::play(const std::string& file,float gain,float pan,float speed,AudioM
     if (trace) {
         Json cue={{"kind","play"},{"file",file},{"gain",gain},{"pan",pan}};
         audio::annotate(cue,mix);
+        if (headphones() && mix.direction) {
+            const auto d = *mix.direction;
+            cue["direction"] = {d.x, d.y, d.z};
+        }
         if (speed!=1) cue["rate"]=speed;
         trace->push(std::move(cue));
     }
@@ -894,28 +898,41 @@ void Sound::play(const std::string& file,float gain,float pan,float speed,AudioM
                    int(mix.bus),mix.send,mix.occlusion,mix.dry);
     }
 #else
-    if (clip.pages) (void)Resampler::loopFilters();
-    auto sampler=speed!=1 ? std::make_unique<Resampler>(speed,clip.ratio) : nullptr;
+    const bool binaural = headphones() && mix.direction.has_value();
+    if (clip.pages || binaural)
+        (void)Resampler::loopFilters();
+    auto sampler = speed != 1 && !binaural ? std::make_unique<Resampler>(speed, clip.ratio) : nullptr;
+#ifdef _WIN32
+    auto ears = binaural ? prepareImpact(clip, speed, *mix.direction) : nullptr;
+#endif
 #endif
     const std::lock_guard guard(lock_);
-    if (mix!=AudioMix{}) mixer_.enable();
+    if (mix.bus != AudioBus::Effects || mix.send || mix.occlusion || mix.dry != 1)
+        mixer_.enable();
     const auto index=next_++ % effects_.size();
 #ifndef __EMSCRIPTEN__
     // The displaced filter is destroyed on this thread after releasing the lock.
     sampler.swap(resamplers_[index]);
 #endif
+#ifdef _WIN32
+    // Destroy any displaced processor on the simulation thread, outside the lock.
+    auto old = std::move(effects_[index].ears);
+#endif
     effects_[index] = {&clip,0,gain*clamp(1-pan),gain*clamp(1+pan),false};
     effects_[index].route.set(mix);
-#if !defined(IFSCAPE_RELEASE) || defined(__EMSCRIPTEN__)
     effects_[index].speed=speed;
+#ifdef _WIN32
+    effects_[index].ears = std::move(ears);
+    ears = std::move(old);
 #endif
 }
 void Sound::spatial(const std::string& file,Vec3 source,Vec3 listener,float gain,float range) {
-    const Vec3 delta = source-listener;
-    const float radius = std::max(.001f,range);
-    play(file,gain*clamp(1-glm::length(delta)/radius),delta.x/radius);
+    Camera3D camera;
+    camera.eye = listener;
+    camera.target = listener + Vec3(0, 0, -1);
+    spatialFromCamera(file, source, camera, gain, range);
 }
-std::pair<float,float> audio::cameraBalance(Vec3 source,const Camera3D& listener,float gain,float range) {
+audio::Balance audio::cameraBalance(Vec3 source, const Camera3D& listener, float gain, float range) {
     const auto delta=source-listener.eye;
     const auto right=glm::cross(listener.target-listener.eye,listener.up);
     const float width=glm::length(right), distance=glm::length(delta);
@@ -924,19 +941,23 @@ std::pair<float,float> audio::cameraBalance(Vec3 source,const Camera3D& listener
         throw std::invalid_argument("spatial sound requires a valid camera, finite values and positive range");
     // Keep panning continuous as an emitter crosses the listener.
     const float nearRadius=std::clamp(.1f*range,1.e-6f,.5f);
-    const float pan=glm::dot(right/width,delta/std::max(distance,nearRadius));
+    const Vec3 east = right / width, front = glm::normalize(listener.target - listener.eye);
+    const auto unit = delta / std::max(distance, nearRadius);
+    const Vec3 direction{glm::dot(east, unit), glm::dot(glm::cross(east, front), unit), -glm::dot(front, unit)};
     const float t=clamp(distance/range);
-    return {gain*(1-t*t*(3-2*t)),pan};
+    return {gain * (1 - t * t * (3 - 2 * t)), direction};
 }
 void Audio::spatialFromCamera(const std::string& file,Vec3 source,const Camera3D& listener,
                               float gain,float range,float speed,AudioMix mix) {
-    const auto [level,pan]=audio::cameraBalance(source,listener,gain,range);
-    play(file,level,pan,speed,mix);
+    const auto [level, direction] = audio::cameraBalance(source, listener, gain, range);
+    mix.direction = direction;
+    play(file, level, direction.x, speed, mix);
 }
 void Audio::loopFromCamera(unsigned slot,const std::string& file,Vec3 source,const Camera3D& listener,
                            float gain,float range,float speed,float rampSeconds,AudioMix mix) {
-    const auto [level,pan]=audio::cameraBalance(source,listener,gain,range);
-    loop(slot,file,level,pan,speed,rampSeconds,mix);
+    const auto [level, direction] = audio::cameraBalance(source, listener, gain, range);
+    mix.direction = direction;
+    loop(slot, file, level, direction.x, speed, rampSeconds, mix);
 }
 Vec3 Sound::LoopVoice::current() const {
     if (elapsed==duration) return target;
@@ -1015,6 +1036,10 @@ void Sound::setLoop(unsigned slot,const std::string& file,float gain,float pan,f
     const Vec3 target{gain*clamp(1-pan),gain*clamp(1+pan),speed};
     auto& voice=loops_[slot];
     if (voice.clip==clip && voice.target==target && voice.duration==frames && voice.route.target()==mix) return;
+#ifdef _WIN32
+    const bool binaural = headphones() && mix.direction.has_value();
+    auto ears = binaural && (voice.clip != clip || !voice.ears) ? newPointSource() : nullptr;
+#endif
 #ifdef __EMSCRIPTEN__
     if (output_) prepareBuffer(*clip);
 #else
@@ -1028,6 +1053,10 @@ void Sound::setLoop(unsigned slot,const std::string& file,float gain,float pan,f
                   {"rate",speed},{"fade",float(frames)/rate}};
         if (!emitter.empty()) cue["emitter3d"]=emitter;
         audio::annotate(cue,mix);
+        if (headphones() && mix.direction) {
+            const auto d = *mix.direction;
+            cue["direction"] = {d.x, d.y, d.z};
+        }
         trace->push(std::move(cue));
     }
 #endif
@@ -1039,13 +1068,18 @@ void Sound::setLoop(unsigned slot,const std::string& file,float gain,float pan,f
     }
 #endif
     const std::lock_guard guard(lock_);
-    if (mix!=AudioMix{}) mixer_.enable();
+    if (mix.bus != AudioBus::Effects || mix.send || mix.occlusion || mix.dry != 1)
+        mixer_.enable();
     if (voice.clip!=clip) {
         retireLoop(slot,frames);
         voice.clip=clip;
         voice.target.z=speed;
         voice.route.set(mix);
     } else voice.route.set(mix,frames);
+#ifdef _WIN32
+    if (!binaural || ears)
+        ears.swap(voice.ears);
+#endif
     voice.ramp(target,frames);
 }
 void Sound::stopLoop(unsigned slot,float fadeSeconds) {
@@ -1166,6 +1200,10 @@ void Sound::skipReplayTick() {
     for (auto& v:loopTails_) v.mix(nullptr,frames,true);
     for (size_t i=0;i<effects_.size();++i) {
         skip(effects_[i]);
+#ifdef _WIN32
+        if (effects_[i].ears)
+            seekImpact(effects_[i]);
+#endif
 #ifndef __EMSCRIPTEN__
         if (effects_[i].clip && resamplers_[i])
             resamplers_[i]->position=effects_[i].sourceFrame();
@@ -1246,14 +1284,33 @@ Sound::Levels Sound::mix(float* out,size_t frames) {
         };
         append(music_);
         for (auto& tail:tails_) append(tail);
-        const auto loop=[&](LoopVoice& v,bool tail) {
-            if (v.clip) mixer_.append(v.route,dest,n,[&](float* p){ v.mix(p,n,tail); return !v.clip; });
+        const auto loop = [&](LoopVoice& v, bool tail) {
+            if (!v.clip)
+                return;
+#ifdef _WIN32
+            if (v.ears) {
+                mixer_.append(v.route, dest, n,
+                              [&](float* p, float* source) { return pointSource(v, p, source, n, tail); });
+                return;
+            }
+#endif
+            mixer_.append(v.route, dest, n, [&](float* p) {
+                v.mix(p, n, tail);
+                return !v.clip;
+            });
         };
         for (auto& v:loops_) loop(v,false);
         for (auto& v:loopTails_) loop(v,true);
         for (size_t i=0;i<effects_.size();++i) {
             auto& effect=effects_[i];
             if (!effect.clip) continue;
+#ifdef _WIN32
+            if (effect.ears) {
+                mixer_.append(effect.route, dest, n,
+                              [&](float* p, float* source) { return pointSource(effect, p, source, n); });
+                continue;
+            }
+#endif
 #ifndef __EMSCRIPTEN__
             if (resamplers_[i]) {
                 mixer_.append(effect.route,dest,n,[&](float* p){
@@ -1296,6 +1353,11 @@ Json Sound::stats() const {
             {"requests",requests_},{"music",song_},{"volume",master_},{"loop",music_.loop}};
     streamStats(status);
     mixer_.stats(status);
+#ifdef _WIN32
+    status["headphones"] = headphoneStats();
+#else
+    status["headphones"] = {{"supported", false}, {"enabled", false}};
+#endif
     status["preparations"]=preparations_;
 #if defined(__EMSCRIPTEN__) && !defined(IFSCAPE_RELEASE)
     size_t ready=0;

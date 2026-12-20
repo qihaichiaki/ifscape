@@ -57,6 +57,7 @@ c.stopMusic(.5)
 | Lua 调用与缺省值 | C++ 对应方法 |
 | --- | --- |
 | `c.prepareAudio(file)` | `c.audio.prepare(file)` |
+| `c.headphones(true, 4)` 或 `c.headphones()` | `c.audio.headphones(true, 4)` 或 `c.audio.headphones()` |
 | `c.bus(name, gain, .06)` | `c.audio.bus(bus, gain, rampSeconds)` |
 | `c.reverb(settings, .18)` | `c.audio.reverb(room, rampSeconds)` |
 | `c.soundOcclusion(x, y, z, .28, "", 65535)` | `c.soundOcclusion(position, radius, ignore, mask)` |
@@ -70,7 +71,24 @@ c.stopMusic(.5)
 | `c.stopMusic(0)` | `c.audio.stopMusic(fadeSeconds)` |
 | `c.volume(gain)` | `c.audio.volume(gain)` |
 
-槽位为 0 至 15，与 32 个短音声部及独立音乐轨分开。声音增益和总音量的范围为 0 至 1。声像从 −1 到 +1，仅衰减另一声道。倍率 0.25 至 4 同时改变音高和速度。渐变时间为 0 至 60 秒。从镜头计算声像时，右方由视线与上方向的叉积确定，音量在正的 `range` 半径内平滑降至零。持续声源的位置和镜头需要随动作重新提交。空间声音采用双声道平衡和距离衰减，不模拟耳廓。
+槽位为 0 至 15，与 32 个短音声部及独立音乐轨分开。声音增益和总音量的范围为 0 至 1。声像从 −1 到 +1，仅衰减另一声道。倍率 0.25 至 4 同时改变音高和速度。渐变时间为 0 至 60 秒。从镜头计算声像时，右方由视线与上方向的叉积确定，音量在正的 `range` 半径内平滑降至零。持续声源的位置和镜头需要随动作重新提交。默认按双声道平衡播放。
+
+## 用耳机辨别方位
+
+在游戏的音频设置里让玩家选择耳机。Windows 使用 [系统 HRTF](https://learn.microsoft.com/en-us/windows/win32/api/hrtfapoapi/nf-hrtfapoapi-createhrtfapo) 表现左右、前后和高低差。个人听感会有差异。普通扬声器或已使用另一套虚拟环绕声处理时可关闭。
+
+```lua
+-- 在加载时启用。返回值是实际模式，Web 保持立体声。
+local on = c.headphones(true, 8)
+c.spatial("assets/bell.wav", 3, 2, -5, .45, 18)
+-- c.headphones() 查询，c.headphones(false) 关闭
+```
+
+带位置的声音库事件、`spatial`、`spatialLoop` 和[场景发声体](acoustic-scenes.md)以单点发声。建议使用单声道素材，立体声会先取两声道平均。音乐、界面和普通 `play`、`loop` 保留立体声。房间混响在头部滤波前取信号。切换模式会保留循环位置，已触发的短音按原模式播放到结束。
+
+系统每次处理 1,024 个 48 kHz 采样帧。移动声源转向或变速时最多有约 21 毫秒的已算音频，增益和停止渐变按实际输出进度执行。首次启用可能花几十至上百毫秒。第二个参数为下一批新声源预备 1 至 56 个处理器，默认 4。大量声音同时入场前可再调用一次预备。预备数不限制声部数，已用的处理器会随声源退出释放。在开发机上每个处理器约占 0.6 MiB，具体取决于系统。
+
+用 `inspect --mix-audio --track-audio` 查看 `final.audio.headphones`。其中 `ready` 是待用数，`active` 是在播数，`retained` 还包括等待游戏线程回收的实例，`failures` 是当前实例中的处理错误数。带方向的事件采用听者局部坐标，右、上、前分别为 +X、+Y、−Z。Windows 的 `study --wav` 可直接比较最终混音。浏览器中的事件试听采用立体声。
 
 ## 区分音乐、对白、音效和界面
 

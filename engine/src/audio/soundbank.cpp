@@ -419,10 +419,15 @@ struct SoundBank::Impl : Library {
         const auto branch=cue.surfaces.find(surface);
         auto& pool=branch==cue.surfaces.end()?cue.base:branch->second;
         float level=opts.gain,pan=opts.pan;
+        auto mix = pool.mix;
         if (opts.position) {
-            const auto [gain,balance]=audio::cameraBalance(*opts.position,c.world.camera3d,level,pool.range);
+            const auto [gain, direction] = audio::cameraBalance(*opts.position, c.world.camera3d, level, pool.range);
             level=gain;
-            pan=std::clamp(pan+pool.panScale*balance,-1.f,1.f);
+            pan = std::clamp(pan + pool.panScale * direction.x, -1.f, 1.f);
+            if (pool.panScale > 0) {
+                const Vec3 aim{pan, direction.y, direction.z};
+                mix.direction = aim / std::max(1.f, glm::length(aim));
+            }
         }
         last.cue=&id;
         last.frame=c.frame;
@@ -452,7 +457,6 @@ struct SoundBank::Impl : Library {
         const auto& media=pool.files[variant];
         const float gain=std::min(1.f,level*pool.tone.sample(pool.gain));
         const float rate=std::clamp(opts.rate*pool.tone.sample(pool.rate),.25f,4.f);
-        auto mix=pool.mix;
         mix.occlusion=opts.occlusion;
         Tags tags(c.audio);
         c.audio.play(media,gain,pan,rate,mix);
