@@ -1,0 +1,328 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="dark">
+<title>表面与布光 · 若境</title>
+<style>
+:root{--paper:#101417;--ink:#e3e9e7;--dim:#94a5ab;--line:#2c353a;--mint:#95deca;--gold:#efba7e;--blue:#77b5e5}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{margin:0;background:#0b0f12;color:var(--ink);font:14px/1.55 "Segoe UI", "Microsoft YaHei UI",sans-serif;font-variant-numeric:tabular-nums}
+main{margin:0 auto;max-width:2200px;padding:0 clamp(14px,2.2vw,46px) 25px}
+button,a,input{font:inherit}a{color:var(--mint);text-decoration:none}
+button,a,.track{touch-action:manipulation}
+button{background:#192125;border:1px solid var(--line);border-radius:6px;color:var(--ink);cursor:pointer;padding:5px 10px;line-height:1.5}
+button:hover,a:hover{color:white;border-color:#647780}
+button:focus-visible,a:focus-visible,input:focus-visible{outline:2px solid var(--mint);outline-offset:3px}
+button[aria-pressed=true]{background:#18352e;border-color:#487469;color:var(--mint)}
+header,.row,.bar,.actions{display:flex;gap:13px;align-items:center}
+header{padding:20px 0;justify-content:space-between;flex-wrap:wrap}
+h1{font-size:18px;line-height:1.4;font-weight:550;letter-spacing:.04em;margin:0}
+header small{color:var(--mint);font:bold 12px ui-monospace,Consolas,monospace;letter-spacing:.18em}
+header .stat,.minor,.dim{color:var(--dim);font-size:13px}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(308px,25%);gap:clamp(14px,1.5vw,28px);align-items:start}
+#view{overflow:hidden;position:relative;background:#05080b;outline:1px solid var(--line);border-radius:5px;cursor:crosshair;user-select:none;touch-action:manipulation}
+#scene{position:absolute;inset:0;transform-origin:0 0;pointer-events:none}
+#view img{display:block;width:100%;height:100%;position:absolute;inset:0;pointer-events:none}
+#scene.zoom img{image-rendering:pixelated}
+#divider{position:absolute;top:0;bottom:0;border-left:1px solid #f6ead6;pointer-events:none}
+#cursor{width:19px;height:19px;border:1px solid white;box-shadow:0 0 0 1px #000a,inset 0 0 0 1px #000a;position:absolute;pointer-events:none;border-radius:50%;transform:translate(-50%,-50%)}
+#cursor:after{content:"";position:absolute;inset:7px;background:white;box-shadow:0 0 0 1px #0009}
+#cursor.fixed{border:2px solid var(--gold)}
+#cursor.fixed:after{background:var(--gold);inset:6px}
+#view .tag{background:#071014d9;color:#f3f7f7;border:1px solid #ffffff30;border-radius:4px;font:12px/1.4 "Segoe UI",sans-serif;position:absolute;left:12px;top:12px;padding:4px 9px;pointer-events:none}
+.actions{justify-content:space-between;flex-wrap:wrap;padding:13px 0;gap:8px}
+.actions .row{gap:6px;flex-wrap:wrap}
+.actions input{width:clamp(74px,11vw,180px);accent-color:var(--mint)}
+#layers{display:flex;flex-wrap:wrap;gap:6px;border-top:1px solid var(--line);padding-top:16px}
+#layers button{display:grid;padding:4px;gap:5px;min-width:70px;flex:1 0 8%;font-size:12px;align-items:center}
+#layers img{display:block;width:100%;aspect-ratio:1.66;object-fit:cover;border-radius:3px}
+#hint{color:var(--dim);min-height:23px;font-size:13px}
+#message{color:var(--mint);font-size:13px}
+#pins{display:flex;gap:7px;flex-wrap:wrap;margin:12px 0}
+#pins button{font:12px Consolas,monospace}
+article{border:1px solid var(--line);border-radius:8px;background:var(--paper);min-width:0;overflow-wrap:anywhere}
+section{padding:14px 17px;border-top:1px solid var(--line)}
+.top{padding:12px 17px;justify-content:space-between;flex-wrap:wrap}
+.top #xy{font:15px Consolas,monospace}
+h2{font-size:18px;margin:0 0 2px;font-weight:600;color:var(--mint)}
+h3{font-size:12px;color:#a7b7ba;font-weight:500;letter-spacing:.08em;margin:0 0 10px;display:flex;align-items:center;justify-content:space-between}
+h3 span{letter-spacing:normal;color:#85939a}
+dl{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:12px;row-gap:7px;margin:9px 0 0}
+dt{color:var(--dim);font-size:13px}
+dd{margin:0;text-align:right;font:13px/1.6 Consolas,monospace}
+#sources dd{text-align:left;color:#c6d2d2}
+#place{color:var(--dim);font-size:13px}
+.bar{height:6px;background:#283337;gap:0;border-radius:3px;overflow:hidden;margin:11px 0}
+.bar b{height:100%;transition:width 70ms}
+.dot{display:inline-block;width:7px;height:7px;border-radius:100%;margin-right:7px}
+#copy{font-size:13px}
+#clip{width:100%;height:96px}
+.note{font-size:12px;color:#829298;max-width:88ch}
+@media(max-width:1000px){.layout{grid-template-columns:minmax(0,1fr) 300px}.actions input{width:80px}section{padding:12px}.top{padding:10px 12px}}
+@media(max-width:815px){.layout{display:flex;flex-direction:column}article,.left{width:100%}header{gap:6px;padding:14px 0}.bar{height:8px}#layers{flex-wrap:nowrap;overflow-x:auto;padding-bottom:8px}#layers button{min-width:72px}.note{margin:6px 0}.actions{padding:10px 0}header small{display:none}}
+</style>
+</head>
+<body>
+<main>
+<header>
+<div class="row"><small>IFSCAPE</small><h1>表面与布光</h1><span id="time" class="stat"></span></div>
+<div class="row"><span class="stat" id="count"></span><a href="../../index.html">回到回放</a><a href="catalog.json">JSON ↗</a></div>
+</header>
+<div class="layout">
+<div class="left">
+<div id="view" tabindex="0" role="group" aria-label="移动光标查看表面，单击锁定，方向键逐像素移动">
+<div id="scene"><img id="base" alt="游戏画面"><img id="layer" alt=""></div>
+<div id="divider" hidden></div><div id="cursor" hidden></div>
+<div class="tag" id="tag"></div>
+</div>
+<div class="actions">
+<div class="row"><button id="compare" aria-pressed="false">对照成片</button><input aria-label="分界位置" id="wipe" type="range" min="0" max="100" value="50" hidden>
+<button id="zoom">放大 3×</button><button id="reset">复位</button></div>
+<span id="message" role="status">移动查看 · 点击锁定 · 方向键微调</span>
+</div>
+<nav id="layers" aria-label="画面层"></nav>
+<p id="hint"></p>
+<div id="pins"></div>
+<p class="note">按像素中心取样，包含当前相机抖动。分析覆盖不透明和镂空网格。水面、天空、半透明、特效、界面和后处理可能遮住下层表面。多重采样边缘与时间累积后的成片会有差异。</p>
+</div>
+<article>
+<div class="row top"><span id="xy">—</span><button id="copy" disabled>复制采样 JSON</button></div>
+<section><h2 id="name">正在载入</h2><div id="place"></div><textarea id="clip" aria-label="采样结果" readonly hidden></textarea></section>
+<div id="details" hidden>
+<section><h3>线性光照 <span>雾效前 · RGB</span></h3><div class="bar" id="bar"></div><dl id="light"></dl></section>
+<section><h3>表面属性 <span>世界空间</span></h3><dl id="props"></dl></section>
+<section><h3>资源与绑定</h3><dl id="sources"></dl></section>
+</div>
+</article>
+</div>
+</main>
+<script id="metadata" type="application/json">%%SURFACES%%</script>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const meta = JSON.parse($("metadata").textContent);
+const [W,H] = meta.size;
+const draws = new Map(meta.draws.map(r=>[r.id,r]));
+const side = meta.tile;
+const cols = Math.ceil(W / side);
+const colors = ["#edb279","#7cb5e4","#91dcc1"];
+const defs = {
+  original:["成片","包含雾、镜头、调色与游戏界面的最终输出。"],
+  entity:["实体","按实体名称稳定分色。多材质、多部件和实例位置可回查同一个实体。"],
+  albedo:["底色","线性底色含顶点色与实例色。此处转成 sRGB 预览。"],
+  normal:["法线","世界空间着色法线。XYZ 分量从 −1 到 1 映射为 RGB。"],
+  material:["材质","红为环境可见度，绿为有效粗糙度，蓝为金属度。"],
+  direct:["直接光","太阳与局部灯在阴影后的直接贡献。"],
+  indirect:["环境光","环境贴图、反射与漫反射光场的贡献，已乘环境可见度。"],
+  emission:["自发光","包含无光照材质的底色。"],
+  sun:["日影","太阳光追可见度。白色为可见，黑色为遮挡，蓝灰为未查询。"],
+  depth:["深度","从近到远以对数距离显示，近处更亮。"],
+  beforeFog:["雾效前","直接光、环境光和自发光的合计。"]
+};
+const tiles = new Map();
+const waiting = new Map();
+async function receive(key,raw){
+  const task = waiting.get(key);
+  if (!task) return;
+  try {
+    const bytes = Uint8Array.from(atob(raw),c=>c.charCodeAt(0));
+    const stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream("deflate"));
+    const data = new Uint8Array(await new Response(stream).arrayBuffer());
+    const width = Math.min(side,W-(key%cols)*side);
+    const height = Math.min(side,H-Math.floor(key/cols)*side);
+    const tile = {width,size:width*height,data};
+    if (data.length !== tile.size*60) throw new Error("数据长度不符");
+    tiles.set(key,tile);
+    if (tiles.size > 8) tiles.delete(tiles.keys().next().value);
+    task.resolve(tile);
+  }catch(e){task.reject(e)}
+  finally{waiting.delete(key)}
+}
+function fetchTile(key){
+  if (tiles.has(key)) return Promise.resolve(tiles.get(key));
+  if (waiting.has(key)) return waiting.get(key).promise;
+  const el = document.createElement("script");
+  const job = {};
+  job.promise = new Promise((resolve,reject)=>Object.assign(job,{resolve,reject}));
+  waiting.set(key,job);
+  el.src = "tiles/"+key+".js";
+  el.onerror = ()=>{waiting.delete(key);job.reject(new Error("请保留完整的回放文件夹"));el.remove()};
+  el.onload = ()=>el.remove();
+  document.head.append(el);
+  return job.promise;
+}
+function half(bits){
+  const sign = bits & 32768 ? -1 : 1, e = bits>>10 & 31, f = bits & 1023;
+  if (e===31) return f ? NaN : sign*Infinity;
+  return sign*(e ? (1+f/1024)*2**(e-15) : f*2**-24);
+}
+function decode(tile,x,y){
+  const i = (y%side)*tile.width+x%side;
+  const ab = new DataView(new ArrayBuffer(60));
+  for(let b=0;b<60;b++) ab.setUint8(b,tile.data[i+b*tile.size]);
+  const draw = ab.getUint32(0,true);
+  if (!draw) return {pixel:[x,y],hit:false};
+  const h = b=>half(ab.getUint16(b,true)), rgb = b=>[h(b),h(b+2),h(b+4)];
+  const id = ab.getUint32(4,true), z = ab.getFloat32(8,true);
+  const {jitter,inverseVP} = meta.camera;
+  const v = [2*(x+.5-jitter[0])/W-1,1-2*(y+.5-jitter[1])/H,z,1];
+  const world = inverseVP.map(r=>r.reduce((sum,n,k)=>sum+n*v[k],0));
+  const direct=rgb(28), indirect=rgb(36), emission=rgb(44);
+  return {pixel:[x,y],hit:true,surface:draws.get(draw),instance:id?id-1:undefined,
+    position:world.slice(0,3).map(a=>a/world[3]),uv:[ab.getFloat32(52,true),ab.getFloat32(56,true)],
+    albedo:rgb(12),metallic:h(18),normal:rgb(20),roughness:h(26),
+    direct,indirect,emission,beforeFog:direct.map((a,k)=>a+indirect[k]+emission[k]),
+    sunVisibility:h(34)<0?null:h(34),ambientVisibility:h(42),cloudVisibility:h(50)};
+}
+let current, seq=0, focus=false, split=false, active="original", zoom=1, tx=0, ty=0;
+let point = meta.samples.length ? meta.samples[0].pixel : [Math.floor(W/2),Math.floor(H/2)];
+const fmt = n => Number.isFinite(n) ? n.toFixed(4) : "—";
+const tuple = a => a.map(fmt).join("  ");
+const pct = n => n===null ? "未查询" : (n*100).toFixed(1)+"%";
+const lum = v => .2126*v[0]+.7152*v[1]+.0722*v[2];
+const label = (id,value) => {$(id).textContent=value};
+function rows(id,items){
+  const list = [];
+  for(const [k,v,c] of items){
+    const term=document.createElement("dt"), value=document.createElement("dd");
+    if (c){const chip=document.createElement("span"); chip.className="dot"; chip.style.background=c;term.append(chip)}
+    term.append(k);
+    if (id==="sources") {
+      const parts=String(v).split("/");
+      parts.forEach((part,i)=>{if (i)value.append("/",document.createElement("wbr"));value.append(part)});
+    } else value.textContent=v;
+    list.push(term,value);
+  }
+  $(id).replaceChildren(...list);
+}
+const mapNames={albedo:"底色",metalRough:"金属 / 粗糙",normal:"法线",occlusion:"遮蔽",emission:"发光",layerWeights:"层权重"};
+function show(p){
+  current=p;
+  $("details").hidden=!p.hit;
+  $("copy").disabled=false;
+  $("clip").hidden=true;
+  if (!p.hit){
+    label("name","未命中网格");
+    label("place","此处没有通过不透明与镂空测试的表面。");
+    return;
+  }
+  const s=p.surface;
+  label("name",s.entity||"网格粒子");
+  label("place",[s.material||"默认材质",s.node, p.instance===undefined?"":"实例 "+p.instance,s.unlit?"无光照":""].filter(Boolean).join("  ·  "));
+  const values=[p.direct,p.indirect,p.emission].map(lum).map(n=>Math.max(0,n));
+  const total=values.reduce((a,b)=>a+b,0);
+  $("bar").replaceChildren(...values.map((n,k)=>{
+    const bar=document.createElement("b");
+    bar.style.width=(total?100*n/total:0)+"%";bar.style.background=colors[k];return bar;
+  }));
+  rows("light",[["直接",tuple(p.direct),colors[0]],["环境",tuple(p.indirect),colors[1]],
+                ["发光",tuple(p.emission),colors[2]],["合计",tuple(p.beforeFog)]]);
+  rows("props",[["位置 / m",tuple(p.position)],["法线",tuple(p.normal)],["UV",tuple(p.uv)],["底色",tuple(p.albedo)],
+                ["金属 / 粗糙",fmt(p.metallic)+" / "+fmt(p.roughness)],["环境可见度",pct(p.ambientVisibility)],
+                ["日光 / 云",pct(p.sunVisibility)+" / "+pct(p.cloudVisibility)]]);
+  const info=[["模型",s.model],["绘制段","#"+s.id+"  ·  "+s.triangles.toLocaleString()+" 三角形"],["可见",s.pixels.toLocaleString()+" px"]];
+  if (s.instances) info.push(["实例文件",s.instances]);
+  for(const [k,v] of Object.entries(s.maps))info.push([mapNames[k]||k,v]);
+  rows("sources",info);
+}
+const clamp=(x,b)=>Math.min(Math.max(x,0),b);
+function mark(){
+  const [x,y]=point;
+  const pos=[tx+(x+.5)/W*zoom,ty+(y+.5)/H*zoom];
+  $("cursor").hidden=pos.some(v=>v<0||v>1);
+  $("cursor").style.left=pos[0]*100+"%"; $("cursor").style.top=pos[1]*100+"%";
+  $("cursor").classList.toggle("fixed",focus);
+  label("xy",x+" , "+y);
+  label("message",focus?"采样已锁定 · Esc 解锁":"移动查看 · 点击锁定 · 方向键微调");
+}
+async function inspect(p,fixed){
+  const ticket=++seq;
+  point=p;focus=fixed;mark();current=null;
+  $("copy").disabled=true;
+  const [x,y]=point;
+  if (!draws.size) return show({pixel:p,hit:false});
+  try {
+    const tile=await fetchTile(Math.floor(y/side)*cols+Math.floor(x/side));
+    if(ticket===seq) show(decode(tile,x,y));
+  }catch(e){
+    if (ticket!==seq)return;
+    label("name","采样数据不可用");label("place",e.message);$("details").hidden=true;
+  }
+}
+function transform(scale){
+  zoom=scale;
+  tx=-clamp((point[0]+.5)/W*zoom-.5,zoom-1);
+  ty=-clamp((point[1]+.5)/H*zoom-.5,zoom-1);
+  $("scene").style.transform="translate("+tx*100+"%,"+ty*100+"%) scale("+zoom+")";
+  $("scene").classList.toggle("zoom",zoom>1);
+  label("zoom",zoom>1?"适应画面":"放大 3×");mark();wipe();
+}
+function wipe(){
+  $("divider").hidden=$("wipe").hidden=!split;
+  $("divider").style.left=$("wipe").value+"%";
+  const edge=split?(Number($("wipe").value)-tx*100)/zoom:0;
+  $("layer").style.clipPath="inset(0 0 0 "+edge+"%)";
+  $("compare").setAttribute("aria-pressed",String(split));
+  label("tag",(split?"成片   /   ":"")+defs[active][0]);
+}
+function choose(name){
+  active=name;
+  if(name==="original")split=false;
+  $("compare").disabled=!draws.size;
+  $("layer").src=name==="original"?meta.original:meta.layers[name];
+  $("layer").alt=defs[name][0];
+  for (const el of $("layers").children)el.setAttribute("aria-pressed",String(el.dataset.name===name));
+  label("hint",defs[name][1]+(["direct","indirect","emission","beforeFog"].includes(name)?" 预览以 c / (1 + c) 压缩亮度，读数保留线性值。":""));
+  wipe();
+}
+function hidePin(){focus=false;mark()}
+function position(e){
+  const r=$("view").getBoundingClientRect();
+  return [clamp(Math.floor(((e.clientX-r.left)/r.width-tx)*W/zoom),W-1),
+          clamp(Math.floor(((e.clientY-r.top)/r.height-ty)*H/zoom),H-1)];
+}
+$("view").onpointermove=e=>{if(!focus&&e.pointerType!=="touch")inspect(position(e),false)};
+$("view").onclick=e=>inspect(position(e),true);
+$("view").onkeydown=e=>{
+  const step={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,-1],ArrowDown:[0,1]}[e.key];
+  if(!step)return;
+  e.preventDefault();
+  const speed=e.shiftKey?10:1;
+  inspect([clamp(point[0]+speed*step[0],W-1),clamp(point[1]+speed*step[1],H-1)],true);
+  if($("cursor").hidden)transform(zoom);
+};
+document.addEventListener("keydown",e=>{if(e.key==="Escape")hidePin()});
+$("zoom").onclick=()=>transform(zoom===1?3:1);
+$("compare").onclick=()=>{if(active==="original")choose("direct");split=!split;wipe()};
+$("wipe").oninput=wipe;
+$("reset").onclick=()=>{choose("original");inspect([Math.floor(W/2),Math.floor(H/2)],false);transform(1)};
+$("copy").onclick=async()=>{
+  if(!current)return;
+  const text=JSON.stringify({tick:meta.tick,frame:meta.frame,...current},(k,v)=>typeof v==="number"?+v.toFixed(6):v,2);
+  try{await navigator.clipboard.writeText(text);label("message","已复制采样 JSON")}
+  catch{$("clip").value=text;$("clip").hidden=false;$("clip").select();label("message","按 Ctrl+C 复制")}
+};
+label("time","T "+meta.tick+"   ·   "+W+" × "+H);
+label("count",draws.size+" 个可见绘制段  /  "+pct(meta.covered/(W*H))+" 覆盖");
+$("view").style.aspectRatio=W+" / "+H;
+$("base").src=meta.original;
+for(const name of Object.keys(defs)){
+  if(name!=="original"&&!meta.layers[name])continue;
+  const el=document.createElement("button"),thumb=document.createElement("img");
+  thumb.src=name==="original"?meta.original:meta.layers[name];thumb.alt="";
+  el.append(thumb,defs[name][0]);el.dataset.name=name;el.onclick=()=>choose(name);
+  $("layers").append(el);
+}
+for(const {pixel} of meta.samples){
+  const btn=document.createElement("button");
+  btn.textContent="⌖ "+pixel.join(", ");
+  btn.onclick=()=>{inspect(pixel,true);transform(zoom);$("view").focus({preventScroll:true})};
+  $("pins").append(btn);
+}
+choose("original");inspect(point,meta.samples.length>0);
+</script>
+</body>
+</html>

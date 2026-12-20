@@ -246,6 +246,7 @@ def validate_replay(project: Project, script: dict, source: str) -> None:
         if op in ("snapshot", "capture") and "atTick" in step:
             require(_count(step["atTick"]), "expected a replay tick", here + "/atTick")
         if op == "capture":
+            require("_surfaces" not in step, "request surface planes with study --surfaces", here + "/_surfaces")
             name = step.get("name")
             require(capture_name(name), "expected a portable capture name", here + "/name")
             require(name.casefold() not in names, "duplicate capture name", here + "/name")
