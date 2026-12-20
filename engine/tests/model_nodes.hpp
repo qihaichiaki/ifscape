@@ -1,9 +1,36 @@
 #pragma once
 
+void posePoolTests(const animation::Rig& rig, const Mesh& mesh) {
+    render::PosePool pool;
+    std::vector<Mesh> crowd(80, mesh);
+    const auto& first = pool.get(rig, crowd[0], false);
+    crowd[1].color.x = .35f;
+    check(&pool.get(rig, crowd[1], false) == &first, "tint does not change the pose");
+    check(&pool.get(rig, crowd[1], true) != &first, "independent bindings for a fading LOD");
+    crowd[2].time = std::nextafter(mesh.time, 1.f);
+    check(&pool.get(rig, crowd[2], false) != &first, "adjacent representable phases stay distinct");
+    crowd[3].layers.emplace_back().animation = "Punch_Jab";
+    check(&pool.get(rig, crowd[3], false) != &first, "an upper-body overlay needs its own pose");
+    for (size_t i = 4; i < crowd.size(); ++i) {
+        crowd[i].time = float(i) / 60.f;
+        pool.get(rig, crowd[i], false);
+    }
+    check(&pool.get(rig, crowd[0], false) == &first && first.palettes == rig.evaluate(mesh).palettes,
+          "hash growth preserves palette references and all exact matches");
+    pool.clear();
+    crowd[0].time = .4f;
+    check(pool.get(rig, crowd[0], false).palettes == rig.evaluate(crowd[0]).palettes,
+          "no borrowing across simulation frames");
+    pool.clear();
+    check(pool.get(rig, mesh, true).palettes == rig.evaluate(mesh, true).palettes,
+          "a shrinking crowd retains correct LOD transforms");
+}
+
 void socketPoseTests(Context& c, Assets& assets) {
     auto& mesh = *c.world.get("a").mesh;
     const auto original = mesh;
     const auto rig = animation::Rig::load(assets, mesh.model);
+    posePoolTests(rig, mesh);
     animation::PoseWorkspace work;
     animation::Pose pose;
     const auto hand = rig.resolve("hand_r", mesh.model);

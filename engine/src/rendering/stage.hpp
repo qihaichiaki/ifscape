@@ -12,7 +12,7 @@
 #include "shadow_cache.hpp"
 #include "temporal.hpp"
 #include "horizon.hpp"
-#include <deque>
+#include "pose_pool.hpp"
 
 namespace ifscape::render {
 class Stage {
@@ -98,7 +98,7 @@ private:
     std::vector<Mesh> fragments_;
     std::vector<const Item*> queue_;
     std::vector<Instance> group_;
-    std::deque<Pose> poses_;
+    PosePool poses_;
     unsigned serial_{};
     Vec2 wind_{};
     double time_{};
