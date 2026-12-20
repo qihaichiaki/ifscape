@@ -15,7 +15,7 @@ using uint = uint32_t;
 #include "shaders/scene.hlsli"
 static_assert(sizeof(DrawData) == 27 * 16 && sizeof(SceneData) == 60 * 16 && sizeof(MotionData) == 7 * 16);
 static_assert(sizeof(MeshVertex) == 96);
-static_assert(sizeof(FinishData) == 7 * 16);
+static_assert(sizeof(FinishData) == 12 * 16);
 static_assert(sizeof(PlacementJob) == 8 && sizeof(SceneLight) == 96 && sizeof(ProbeData) == 16 * 16);
 static_assert(sizeof(ClusterJob) == 16);
 
@@ -79,7 +79,7 @@ struct Scene {
     Decals decals;
     std::vector<DrawData> draws;
     std::vector<FinishData> finishes;
-    bool layeredOpaque{}, layeredAlpha{}, particleFields{};
+    bool layeredOpaque{}, layeredAlpha{}, particleFields{}, linework{};
     std::vector<uint64_t> owners;
 #ifdef IFSCAPE_DEV
     // Same order as draws, including the sorted transparent tail.

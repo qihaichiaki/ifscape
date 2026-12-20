@@ -16,6 +16,7 @@ struct Targets {
     std::unique_ptr<ColorSurface> velocity;
     size_t bytes() const;
     CpuView depthTarget() const { return dsv.cpu(0); }
+    CpuView readOnlyDepth() const { return dsv.cpu(1); }
 };
 
 struct Pass;
@@ -26,7 +27,8 @@ class Coverage {
     };
     struct Pipelines {
         Pipeline depth[2], sky;
-        MaterialPipeline opaque[2][2][2], alpha[2][2];
+        // Untraced, traced, and untraced with an illustration prepass.
+        MaterialPipeline opaque[2][3][2], alpha[2][2];
     };
     Device& d_;
     const Images& images_;
@@ -45,7 +47,7 @@ class Coverage {
     Coverage(Device& d, const Images& images) : d_(d), images_(images) {}
     Targets& plan(Targets& output, uint samples, bool temporal);
     ID3D12PipelineState* depth(uint samples, bool temporal);
-    ID3D12PipelineState* opaque(uint samples, bool temporal, bool traced, bool layered);
+    ID3D12PipelineState* opaque(uint samples, bool temporal, bool traced, bool layered, bool prepass);
     ID3D12PipelineState* sky(uint samples);
     void alpha(bool traced, bool layered);
     void composite(Targets& output);

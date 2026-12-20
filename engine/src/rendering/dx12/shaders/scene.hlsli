@@ -73,6 +73,11 @@ struct FinishData {
     uint refractionMap, reserved;
     float4 sheen; // linear color and perceptual roughness
     uint4 sheenMaps; // sRGB color, roughness in alpha
+    uint4 illustration; // mode, threshold map, matcap, reserved
+    float4 shade;       // linear shade tint and strength
+    float4 ink;         // linear ink color and opacity
+    float4 ramp;        // threshold, half-width, highlight, rim light
+    float4 accents;     // ink width, matcap intensity, sun ray start, reserved
 };
 struct DrawData {
     float4x4 object;
@@ -135,3 +140,5 @@ static const uint CastShadow = 16u, ReceiveShadow = 32u, Terrain = 64u;
 static const uint PoseTrace = 128u; // Shared BLAS in the actor's coordinate space.
 static const uint Transmissive = 256u, VolumeBoundary = 512u;
 static const uint Clustered = 1024u;
+static const uint Illustrated = 2048u;
+static const uint Cel = 1u, Skin = 2u, Face = 3u, Hair = 4u, Eye = 5u, Foliage = 6u;

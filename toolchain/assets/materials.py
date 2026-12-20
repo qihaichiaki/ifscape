@@ -13,7 +13,14 @@ MAPS = (
     "refractionMap",
     "sheenColorMap",
     "sheenRoughnessMap",
+    "shadeMap",
+    "matcapMap",
 )
+SHADING = ("pbr", "cel", "skin", "face", "hair", "eye", "foliage")
+ILLUSTRATION = {
+    "shadeThreshold": (-1, 1), "shadeSoftness": (0, 1), "shadowStart": (0, 2),
+    "inkWidth": (0, 4), "highlight": (0, 4), "rimLight": (0, 4), "matcapStrength": (0, 4),
+}
 EXTENSIONS = {
     "KHR_materials_clearcoat": (
         ("clearcoatFactor", "clearcoatRoughnessFactor"),
@@ -84,13 +91,21 @@ def problems(value, *, embedded=False, library=False):
                 yield key, "expected a texture under assets/"
             elif data and not data.lower().endswith((".png", ".jpg", ".jpeg")):
                 yield key, "expected a PNG or JPEG image"
-        elif key in ("emission", "uvScale", "uvOffset", "scroll", "color"):
-            if key == "color" and isinstance(data, str) and re.fullmatch(r"#?[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?", data):
+        elif key == "shading":
+            if data not in SHADING:
+                yield key, "expected one of " + ", ".join(SHADING)
+        elif key in ILLUSTRATION:
+            low, high = ILLUSTRATION[key]
+            if not _number(data) or not low <= data <= high:
+                yield key, f"expected a number in [{low},{high}]"
+        elif key in ("emission", "uvScale", "uvOffset", "scroll", "color", "shadeColor", "inkColor"):
+            color = key in ("color", "shadeColor", "inkColor")
+            if color and isinstance(data, str) and re.fullmatch(r"#?[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?", data):
                 continue
-            n = {"emission": 3, "color": 4}.get(key, 2)
+            n = 4 if color else 3 if key == "emission" else 2
             if not isinstance(data, (list, tuple)) or len(data) != n or not all(map(_number, data)):
                 yield key, f"expected {n} finite numbers"
-            elif key == "color" and not all(0 <= x <= 1 for x in data):
+            elif color and not all(0 <= x <= 1 for x in data):
                 yield key, "expected RGBA color channels in [0,1]"
             elif key == "emission" and min(data) < 0:
                 yield key, "expected nonnegative linear radiance"

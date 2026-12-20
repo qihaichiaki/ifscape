@@ -71,12 +71,20 @@ struct Material3D {
     float sway = 0, transmission = 0; // thin diffuse backlighting for foliage and cloth
     float mirror=0; // replace this fraction of specular environment light with the live mirror
     bool pin=false; // wind weight from TEXCOORD_0.y, 0 fixed, 1 free
+    // D3D12 illustrative lighting. A named mode selects a light response,
+    // never a character or a mesh name. Line widths are in 1080p pixels.
+    std::string shading = "pbr", shadeMap, matcapMap;
+    Color shadeColor{.72f, .68f, .85f, 1}, inkColor{.15f, .11f, .22f, .85f};
+    float shadeThreshold = -.05f, shadeSoftness = .08f;
+    float rimLight = .2f, highlight = .25f, inkWidth = 0, matcapStrength = 1;
+    float shadowStart = 0; // skip nearby occluders along a sun ray, in metres
     // Provenance of this resolved value. Snapshots remain self-contained.
     std::string sourceFile;
-    std::array<const std::string*, 11> textures() const {
+    std::array<const std::string*, 13> textures() const {
         return {
             &albedo,          &normal,        &orm,           &emissionMap,   &clearcoatMap,     &clearcoatRoughnessMap,
-            &clearcoatNormal, &anisotropyMap, &refractionMap, &sheenColorMap, &sheenRoughnessMap};
+            &clearcoatNormal, &anisotropyMap, &refractionMap, &sheenColorMap, &sheenRoughnessMap,
+            &shadeMap,        &matcapMap};
     }
     bool operator==(const Material3D&) const = default;
 };

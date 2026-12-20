@@ -6,6 +6,7 @@
 #include "reflector.hlsli"
 #include "sky.hlsli"
 #include "cloud_trace.hlsli"
+#include "illustration.hlsli"
 #ifdef IFSCAPE_RAYS
 #define IFSCAPE_RECEIVER
 #include "rays.hlsli"
@@ -138,8 +139,12 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
     bool receive = (item.flags.y & (ReceiveShadow | Unlit)) == ReceiveShadow;
     float3 origin = offsetReceiver(i.world, n, worldDx, worldDy);
     float redirect = receive ? focusBlend(i.world) : 0;
-    if (receive && frame.sunLight.w > 0 && any(direct > 0)) {
-        float3 lightFilter = diskVisibility(origin, sun, frame.traceSettings.y,
+    if (receive && frame.sunLight.w > 0 && (any(direct > 0) || (item.flags.y & Illustrated))) {
+        float3 start = origin;
+#ifndef IFSCAPE_BASIC
+        if (item.flags.y & Illustrated) start += sun * finishes[item.finish - 1].accents.z;
+#endif
+        float3 lightFilter = diskVisibility(start, sun, frame.traceSettings.y,
                                     solarRadius() * frame.traceSettings.x, i.clip.xy, 0, redirect);
         visibility = dot(lightFilter,luma);
         direct *= lightFilter;
@@ -154,6 +159,7 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
     float eyeDepth = frame.ground.w ? lerp(frame.lens.y, frame.lens.x, i.clip.z)
                                     : dot(frame.vp[3], float4(i.world, 1));
     uint3 cells = lightCells(i.clip.xy, eyeDepth);
+    float3 keyLight = direct;
     [loop]
     for (uint word = 0; word < frame.lightGrid.z; ++word) {
         uint mask = lightBits(cells, word);
@@ -204,6 +210,16 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
         occlusion *= 1 - saturate(obscured);
     }
     float3 emission = surface.emission * (1-top);
+#ifndef IFSCAPE_BASIC
+    [branch]
+    if (item.flags.y & Illustrated) {
+        Paint colorBands = illustrate(i, item, surface, n, v, eyeDepth,
+                                      max(0, direct - keyLight), indirect, visibility, cloud, occlusion);
+        direct = colorBands.direct;
+        indirect = colorBands.ambient;
+        occlusion = 1;
+    }
+#endif
 #ifdef IFSCAPE_SURFACES
     bool unlit = (item.flags.y & Unlit) != 0;
     result.source = uint2(drawId + 1, i.placementId);

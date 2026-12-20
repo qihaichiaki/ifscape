@@ -61,6 +61,8 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     const bool temporal = temporal_.begin(c, scene, viewport, display, w, h, continuous);
     auto& raster = coverage_.plan(b, env.samples, temporal);
     ambient_.plan(scene.state, tracing_ && contact, w, h, b.z.id());
+    if (scene.linework)
+        scene.state.contact.x = b.z.id();
     grid_.plan(scene.state);
     clouds_.plan(scene.state, c, viewport);
     atmosphere_.plan(scene.state, env);
@@ -112,7 +114,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     const bool multi = raster.samples > 1;
     // Evaluate contact shadows and reflection guides once at the centre
     // of the pixel. Visibility for the colour pass uses the full pattern.
-    if (tracing_ && (!multi || ambient_.active() || reflections_.active() || refractions_.active())) {
+    if (scene.linework || (tracing_ && (!multi || ambient_.active() || reflections_.active() || refractions_.active()))) {
         prepass(z, 1, ambient_.active());
         d_.mark("depthPrepass");
         if (ambient_.active())
@@ -141,9 +143,16 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
         constexpr float clear[4]{};
         cmd->ClearRenderTargetView(velocity, clear, 0, nullptr);
     }
-    cmd->OMSetRenderTargets(temporal ? 2 : 1, targets, false, &depth);
+    // Opaque ink taps the centre-sample depth buffer. A read-only DSV
+    // keeps early Z on single-sample targets, with no screen-sized copy.
+    const auto read = scene.linework && !multi;
+    const auto shadingDepth = read ? b.readOnlyDepth() : depth;
+    const State depthRead = D3D12_RESOURCE_STATE_DEPTH_READ | D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    if (scene.linework)
+        d_.barrier(b.depth.Get(), D3D12_RESOURCE_STATE_DEPTH_WRITE, depthRead);
+    cmd->OMSetRenderTargets(temporal ? 2 : 1, targets, false, &shadingDepth);
     if (scene.opaque) {
-        cmd->SetPipelineState(coverage_.opaque(raster.samples, temporal, tracing_, scene.layeredOpaque));
+        cmd->SetPipelineState(coverage_.opaque(raster.samples, temporal, tracing_, scene.layeredOpaque, read));
         passes_ += indirect_.execute(0, scene.opaque);
     }
     d_.mark("opaque");
@@ -152,9 +161,14 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
         // Reuse this exact frame's lights, poses, visibility, ray scene and
         // temporal jitter. The diagnostic targets have independent depth.
         recordSurfaces(w, h);
-        cmd->OMSetRenderTargets(temporal ? 2 : 1, targets, false, &depth);
+        cmd->OMSetRenderTargets(temporal ? 2 : 1, targets, false, &shadingDepth);
     }
 #endif
+    if (scene.linework) {
+        d_.barrier(b.depth.Get(), depthRead, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+        if (read)
+            cmd->OMSetRenderTargets(temporal ? 2 : 1, targets, false, &depth);
+    }
     const auto water = water_.draw(d_, c, scene.state, tracing_, viewport, surface, velocity, depth, raster.samples);
     if (temporal)
         cmd->OMSetRenderTargets(1, &surface, false, &depth);

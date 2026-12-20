@@ -437,6 +437,20 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("metallic",v.metallic); a("roughness",v.roughness); a("normalScale",v.normalScale);
         a("occlusion",v.occlusion); a("sway",v.sway); a("transmission",v.transmission); a("pin",v.pin);
         a("mirror",v.mirror);
+        if (reading || v.shading != "pbr" || !v.shadeMap.empty() || !v.matcapMap.empty()) {
+            a("shading", v.shading);
+            a("shadeMap", v.shadeMap);
+            a("matcapMap", v.matcapMap);
+            a("shadeColor", v.shadeColor);
+            a("shadeThreshold", v.shadeThreshold);
+            a("shadeSoftness", v.shadeSoftness);
+            a("inkColor", v.inkColor);
+            a("inkWidth", v.inkWidth);
+            a("highlight", v.highlight);
+            a("rimLight", v.rimLight);
+            a("matcapStrength", v.matcapStrength);
+            a("shadowStart", v.shadowStart);
+        }
     } else if constexpr (std::is_same_v<Type,AnimationLayer3D>) {
         a("animation",v.animation); a("root",v.root); a("exclude",v.exclude);
         a("time",v.time); a("speed",v.speed); a("weight",v.weight); a("loop",v.loop);
@@ -1025,6 +1039,17 @@ void validateComponent(const Material3D& m) {
             (m.normalScale==-1 || (m.normalScale>=0 && std::isfinite(m.normalScale))),"invalid material factor");
     require(unit(m.transmission) && m.sway>=0 && std::isfinite(m.sway),"invalid transmission or sway");
     require(unit(m.mirror),"mirror strength must be in [0,1]");
+    const auto rgba = [&](Color c) { return unit(c.r) && unit(c.g) && unit(c.b) && unit(c.a); };
+    require(m.shading == "pbr" || m.shading == "cel" || m.shading == "skin" || m.shading == "face" ||
+                m.shading == "hair" || m.shading == "eye" || m.shading == "foliage",
+            "expected shading pbr, cel, skin, face, hair, eye or foliage");
+    require(rgba(m.shadeColor) && rgba(m.inkColor), "invalid shadeColor or inkColor");
+    require(m.shadeThreshold >= -1 && m.shadeThreshold <= 1 && unit(m.shadeSoftness),
+            "expected shadeThreshold in [-1,1] and shadeSoftness in [0,1]");
+    require(m.inkWidth >= 0 && m.inkWidth <= 4 && m.rimLight >= 0 && m.rimLight <= 4 &&
+                m.highlight >= 0 && m.highlight <= 4 && m.matcapStrength >= 0 && m.matcapStrength <= 4,
+            "expected inkWidth, rimLight, highlight and matcapStrength in [0,4]");
+    require(m.shadowStart >= 0 && m.shadowStart <= 2, "expected shadowStart in [0,2] metres");
     require(
         factor(m.clearcoat) && factor(m.clearcoatRoughness) &&
             (m.clearcoatNormalScale == -1 || (m.clearcoatNormalScale >= 0 && std::isfinite(m.clearcoatNormalScale))),

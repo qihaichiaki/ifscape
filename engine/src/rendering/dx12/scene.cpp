@@ -21,6 +21,15 @@ Vec4 linearTint(Vec4 c) {
 float property(float surface, float instance, float source) {
     return surface >= 0 ? surface : instance >= 0 ? instance : source;
 }
+uint illustrationMode(std::string_view name) {
+    if (name == "pbr") return 0;
+    if (name == "skin") return Skin;
+    if (name == "face") return Face;
+    if (name == "hair") return Hair;
+    if (name == "eye") return Eye;
+    if (name == "foliage") return Foliage;
+    return Cel;
+}
 } // namespace
 void Scene::material(DrawData& out, const Mesh& mesh, const SurfaceMaps<Image>& mat) {
     const auto& slot = overrideFor(mat, mesh);
@@ -57,7 +66,8 @@ void Scene::material(DrawData& out, const Mesh& mesh, const SurfaceMaps<Image>& 
     const auto refraction =
         (out.flags.y & (Transparent | Terrain)) || !ior ? 0.f : property(slot.refraction, -1, mat.refraction);
     out.finish = 0;
-    if (!(out.flags.y & Unlit) && (coat > 0 || brush > 0 || ior != 1.5f || refraction > 0 || cloth)) {
+    const auto mode = illustrationMode(slot.shading);
+    if (!(out.flags.y & Unlit) && (mode || coat > 0 || brush > 0 || ior != 1.5f || refraction > 0 || cloth)) {
         const auto spec = (ior - 1.f) / (ior + 1.f);
         const auto angle = double(slot.anisotropyRotation) + double(mat.anisotropyRotation);
         auto& f = finishes.emplace_back();
@@ -79,6 +89,16 @@ void Scene::material(DrawData& out, const Mesh& mesh, const SurfaceMaps<Image>& 
         }
         f.absorption = Vec4(slot.attenuationColor.r < 0 ? mat.attenuationColor : slot.attenuationColor,
                             property(slot.attenuationDistance, -1, mat.attenuationDistance));
+        if (mode) {
+            out.flags.y |= Illustrated;
+            f.illustration = {mode, map(slot.shadeMap, {}), map(slot.matcapMap, {}), 0};
+            f.shade = linearTint(slot.shadeColor);
+            f.ink = linearTint(slot.inkColor);
+            f.ramp = {slot.shadeThreshold, slot.shadeSoftness, slot.highlight, slot.rimLight};
+            f.accents = {slot.inkWidth, slot.matcapStrength, slot.shadowStart, 0};
+            if (!(out.flags.y & Transparent) && slot.inkWidth > 0)
+                linework = true;
+        }
         if (refraction > 0) {
             out.flags.y |= Transmissive;
             if (f.thickness > 0)
@@ -148,6 +168,10 @@ Json SurfaceInfo::maps(const Mesh* mesh) const {
     use(9, "refraction", slot.refractionMap);
     use(10, "sheenColor", slot.sheenColorMap);
     use(11, "sheenRoughness", slot.sheenRoughnessMap);
+    if (!slot.shadeMap.empty())
+        result["shadeMap"] = slot.shadeMap;
+    if (!slot.matcapMap.empty())
+        result["matcapMap"] = slot.matcapMap;
     return result;
 }
 #endif
@@ -401,7 +425,7 @@ void Scene::gather(const Context& c, Viewport viewport, bool adaptive) {
     finishes.clear();
     decals.begin();
     particleFields = false;
-    layeredAlpha = layeredOpaque = false;
+    layeredAlpha = layeredOpaque = linework = false;
     owners.clear();
 #ifdef IFSCAPE_DEV
     surfaces.clear();
@@ -502,6 +526,9 @@ void Scene::gather(const Context& c, Viewport viewport, bool adaptive) {
 Json Scene::stats() const {
     Json result = {{"modelCount", models_.size()},
                    {"layeredDraws", finishes.size()},
+                   {"illustratedDraws", std::count_if(draws.begin(), draws.end(),
+                                                      [](const DrawData& d) { return d.flags.y & Illustrated; })},
+                   {"ink", linework},
                    {"decals", decals.stats()},
                    {"transmissiveDraws", state.transmitted.w},
                    {"placementStreams", placements_.size()},

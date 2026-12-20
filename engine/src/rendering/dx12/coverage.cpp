@@ -32,12 +32,12 @@ using Clock = std::chrono::steady_clock;
 double elapsed(Clock::time_point start) {
     return std::chrono::duration<double, std::milli>(Clock::now() - start).count();
 }
-Pass meshPass(uint samples, bool temporal, bool traced, bool layered, bool alpha) {
+Pass meshPass(uint samples, bool temporal, bool traced, bool layered, bool alpha, bool prepass = false) {
     const auto vs = temporal ? shader(dxil_MotionVS) : shader(dxil_MeshVS);
     const auto ps = surfaceShader(temporal, traced, layered);
     Pass desc{vs, ps, hdrFormat, alpha ? Blend::Alpha : Blend::Opaque,
               alpha    ? Depth::ReverseRead
-              : traced ? Depth::Equal
+              : traced || prepass ? Depth::Equal
                        : Depth::ReverseWrite};
     desc.samples = samples;
     if (temporal)
@@ -66,13 +66,15 @@ Targets::Targets(Device& d, int w, int h, uint n, bool motion) : width(w), heigh
     depth = d.texture(DXGI_FORMAT_R32_TYPELESS, w, h, D3D12_RESOURCE_STATE_DEPTH_WRITE,
                       D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL, 1, &clear, 1, 1, n);
     rtv.init(d.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_RTV, 1);
-    dsv.init(d.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 1);
+    dsv.init(d.gpu.Get(), D3D12_DESCRIPTOR_HEAP_TYPE_DSV, 2);
     d.gpu->CreateRenderTargetView(color.Get(), nullptr, rtv.cpu(0));
     d.gpu->CreateShaderResourceView(color.Get(), nullptr, hdr.cpu());
     D3D12_DEPTH_STENCIL_VIEW_DESC out{};
     out.Format = depthFormat;
     out.ViewDimension = n > 1 ? D3D12_DSV_DIMENSION_TEXTURE2DMS : D3D12_DSV_DIMENSION_TEXTURE2D;
     d.gpu->CreateDepthStencilView(depth.Get(), &out, dsv.cpu(0));
+    out.Flags = D3D12_DSV_FLAG_READ_ONLY_DEPTH;
+    d.gpu->CreateDepthStencilView(depth.Get(), &out, dsv.cpu(1));
     D3D12_SHADER_RESOURCE_VIEW_DESC in{};
     in.Format = DXGI_FORMAT_R32_FLOAT;
     in.ViewDimension = n > 1 ? D3D12_SRV_DIMENSION_TEXTURE2DMS : D3D12_SRV_DIMENSION_TEXTURE2D;
@@ -189,9 +191,9 @@ Json Coverage::materials() const {
     return {{"prepared", prepared_}, {"used", hits_},   {"waits", waits_},     {"waitMs", waitMs_},
             {"failed", failed_},     {"built", built_}, {"buildMs", buildMs_}, {"pending", pending_ != nullptr}};
 }
-ID3D12PipelineState* Coverage::opaque(uint n, bool temporal, bool traced, bool layered) {
-    auto& p = passes_[n / 2].opaque[temporal][traced][layered];
-    return require(p, meshPass(n, temporal, traced, layered, false));
+ID3D12PipelineState* Coverage::opaque(uint n, bool temporal, bool traced, bool layered, bool prepass) {
+    auto& p = passes_[n / 2].opaque[temporal][traced ? 1 : prepass ? 2 : 0][layered];
+    return require(p, meshPass(n, temporal, traced, layered, false, prepass));
 }
 ID3D12PipelineState* Coverage::sky(uint n) {
     auto& p = passes_[n / 2].sky;
