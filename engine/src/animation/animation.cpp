@@ -7,6 +7,58 @@
 namespace ifscape::animation {
 namespace {
 glm::quat quat(Vec4 q) { return glm::normalize(glm::quat(q.w,q.x,q.y,q.z)); }
+void blendJoint(Joint& local, const Joint& target, float weight) {
+    local.translation = glm::mix(local.translation, target.translation, weight);
+    local.scale = glm::mix(local.scale, target.scale, weight);
+    local.rotation = glm::normalize(glm::slerp(local.rotation, target.rotation, weight));
+}
+std::pair<const Clip*, float> clipAt(const Rig& rig, const std::string& model, const std::string& name, float at,
+                                     bool loop) {
+    if (name.empty())
+        return {};
+    const auto found = rig.clips().find(name);
+    if (found == rig.clips().end())
+        throw std::runtime_error(model + ": unknown animation " + name);
+    const auto& clip = found->second;
+    float time = std::clamp(at, 0.f, clip.duration);
+    if (loop && clip.duration > 0) {
+        time = std::fmod(at, clip.duration);
+        if (time < 0)
+            time += clip.duration;
+    }
+    return {&clip, time};
+}
+bool prepareCursors(const Rig& rig, const Mesh& mesh, PoseWorkspace& work) {
+    // Bulk inspection can walk most of a skeleton. Once over half the
+    // branches were needed, the contiguous channel loops usually win.
+    // Reconsider on every pose without changing any sampled values.
+    if (work.resolved.size() == rig.nodes.size() &&
+        size_t(std::count(work.resolved.begin(), work.resolved.end(), uint8_t{1})) > rig.nodes.size() / 2)
+        return false;
+    const auto append = [&](const auto& name, float at, bool loop) {
+        const auto [clip, time] = clipAt(rig, mesh.model, name, at, loop);
+        if (!clip)
+            return true;
+        if (!clip->tracks.empty() || !clip->morphs.empty())
+            return false;
+        for (const auto& group : clip->linear) {
+            if (group.columns.empty() || group.columns.size() > rig.nodes.size())
+                return false;
+            work.cursors.push_back(group.locate(time));
+        }
+        return true;
+    };
+    if (!append(mesh.animation, mesh.time, mesh.loop))
+        return false;
+    work.blendStart = work.cursors.size();
+    work.blendWeight = 0;
+    if (!mesh.blendAnimation.empty() && mesh.blendWeight > 0) {
+        if (!append(mesh.blendAnimation, mesh.blendTime, mesh.blendLoop))
+            return false;
+        work.blendWeight = std::min(1.f, mesh.blendWeight);
+    }
+    return !work.cursors.empty();
+}
 } // namespace
 Mat4 Node::local(const Joint& pose) const {
     if (baked) return matrix;
@@ -45,18 +97,10 @@ LocalPose Rig::sample(const std::string& model, const std::string& name, float a
 void Rig::sample(LocalPose& pose, const std::string& model, const std::string& name, float at, bool loop) const {
     pose.nodes.assign(nodes.begin(), nodes.end());
     pose.morphs = morphDefaults;
-    if (name.empty())
+    const auto [source, time] = clipAt(*this, model, name, at, loop);
+    if (!source)
         return;
-    const auto found = clips().find(name);
-    if (found == clips().end())
-        throw std::runtime_error(model + ": unknown animation " + name);
-    const auto& clip = found->second;
-    float time = std::clamp(at, 0.f, clip.duration);
-    if (loop && clip.duration > 0) {
-        time = std::fmod(at, clip.duration);
-        if (time < 0)
-            time += clip.duration;
-    }
+    const auto& clip = *source;
     for (const auto& group : clip.linear)
         group.sample(time, pose.nodes);
     for (const Track& track : clip.tracks) {
@@ -82,13 +126,8 @@ void LocalPose::blend(const LocalPose& target, float weight) {
         throw std::invalid_argument("animation pose layout changed during transition");
     for (size_t i = 0; i < morphs.size(); ++i)
         morphs[i] = glm::mix(morphs[i], target.morphs[i], weight);
-    for (size_t i = 0; i < nodes.size(); ++i) {
-        auto& n = nodes[i];
-        const auto& b = target.nodes[i];
-        n.translation = glm::mix(n.translation, b.translation, weight);
-        n.scale = glm::mix(n.scale, b.scale, weight);
-        n.rotation = glm::normalize(glm::slerp(n.rotation, b.rotation, weight));
-    }
+    for (size_t i = 0; i < nodes.size(); ++i)
+        blendJoint(nodes[i], target.nodes[i], weight);
 }
 LocalPose Rig::basePose(const Mesh& mesh, bool lod) const {
     PoseWorkspace work;
@@ -132,6 +171,22 @@ Pose Rig::evaluate(const Mesh& mesh, bool lod) const {
     return pose;
 }
 void Rig::evaluate(const Mesh& mesh, bool lod, Pose& pose, PoseWorkspace& work, PoseOutput output) const {
+    const bool constrained = !mesh.constraints.empty() || (mesh.graph && mesh.graph->correction);
+    work.cursors.clear();
+    if (output == PoseOutput::Sockets && !constrained && mesh.layers.empty() && mesh.morphs.empty() &&
+        morphDefaults.empty() && !(mesh.graph && mesh.graph->transition) && hierarchy.order.size() == nodes.size() &&
+        prepareCursors(*this, mesh, work)) {
+        // Locate key intervals once. resolveJoint samples each ancestor once,
+        // even if several held items and body probes ask for this same pose.
+        work.base.nodes.resize(nodes.size());
+        work.base.morphs.clear();
+        work.resolved.assign(nodes.size(), 0);
+        pose.matrices.resize(nodes.size());
+        pose.morphs.clear();
+        pose.palettes.clear();
+        return;
+    }
+    work.cursors.clear();
     basePose(work, mesh, lod);
     auto& local = work.base.nodes;
     pose.morphs.swap(work.base.morphs);
@@ -182,7 +237,6 @@ void Rig::evaluate(const Mesh& mesh, bool lod, Pose& pose, PoseWorkspace& work, 
     for (const auto weight:pose.morphs)
         if (!std::isfinite(weight)) throw std::invalid_argument(mesh.model+": non-finite morph weight");
     pose.matrices.resize(nodes.size());
-    const bool constrained = !mesh.constraints.empty() || (mesh.graph && mesh.graph->correction);
     if (output == PoseOutput::Sockets && !constrained) {
         // A few queried attachments typically touch one limb and the spine.
         // Keep identical local interpolation, form only requested chains.
@@ -225,6 +279,18 @@ void Rig::resolveJoint(Pose& pose, PoseWorkspace& work, size_t node) const {
             break;
     }
     for (auto i = work.chain.rbegin(); i != work.chain.rend(); ++i) {
+        if (!work.cursors.empty()) {
+            auto& local = work.base.nodes[*i];
+            local = nodes[*i];
+            for (size_t k = 0; k < work.blendStart; ++k)
+                work.cursors[k].apply(*i, local);
+            if (work.blendWeight > 0) {
+                Joint target = nodes[*i];
+                for (size_t k = work.blendStart; k < work.cursors.size(); ++k)
+                    work.cursors[k].apply(*i, target);
+                blendJoint(local, target, work.blendWeight);
+            }
+        }
         transform(pose, work.base, *i);
         work.resolved[*i] = 1;
     }

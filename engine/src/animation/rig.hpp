@@ -52,9 +52,21 @@ template <class T> struct KeyRows {
     std::vector<T> values;
 };
 struct LinearKeys {
+    // A one-based column leaves zero available for an unkeyed joint.
+    struct Columns {
+        uint16_t translation{}, scale{}, rotation{};
+    };
+    struct Cursor {
+        const LinearKeys* keys;
+        size_t first, last;
+        float weight;
+        void apply(size_t node, Joint& local) const;
+    };
     std::vector<float> times;
     KeyRows<Vec3> translations, scales;
     KeyRows<glm::quat> rotations;
+    std::vector<Columns> columns;
+    Cursor locate(float time) const;
     void sample(float time, std::vector<Joint>& local) const;
 };
 struct Clip {
@@ -110,6 +122,11 @@ struct PoseWorkspace {
     LocalPose base, target, blend;
     std::vector<uint8_t> resolved;
     std::vector<size_t> chain;
+    // Cursors borrow their owning rig's immutable keys between evaluate()
+    // and resolveJoint(). Rendering and full-pose edits do not populate them.
+    std::vector<LinearKeys::Cursor> cursors;
+    size_t blendStart{};
+    float blendWeight{};
 };
 enum class PoseOutput { Skin, Sockets };
 struct PoseTransition;

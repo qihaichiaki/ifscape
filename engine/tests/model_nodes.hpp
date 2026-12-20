@@ -61,8 +61,13 @@ void socketPoseTests(Context& c, Assets& assets) {
             mesh.constraints.clear();
         }
         const auto full = rig.evaluate(mesh);
+        work.base.nodes.resize(rig.nodes.size());
+        work.base.nodes[foot].translation.x = 124.f;
         rig.evaluate(mesh, false, pose, work, animation::PoseOutput::Sockets);
         rig.resolveJoint(pose, work, hand);
+        const bool subset = pass == 0 || pass == 4;
+        check(!work.cursors.empty() == subset && (!subset || work.base.nodes[foot].translation.x == 124.f),
+              "querying a hand skips unrelated local curves only on an unmodified linear player");
         check(pose.palettes.empty() && !full.palettes.empty(), "sockets never build GPU skinning matrices");
         check(pass == 3 ? work.resolved.empty() : work.resolved[hand] && !work.resolved[foot],
               "defer unrelated branches unless constraints need the whole pose");
@@ -72,7 +77,8 @@ void socketPoseTests(Context& c, Assets& assets) {
                   "socket, lazy FK and skinning agree at each joint");
         }
         rig.evaluate(mesh, false, pose, work, animation::PoseOutput::Skin);
-        check(pose.matrices == full.matrices && pose.palettes == full.palettes, "reusable skinning output");
+        check(work.cursors.empty() && pose.matrices == full.matrices && pose.palettes == full.palettes,
+              "reusable skinning output does not retain deferred socket cursors");
     }
     const auto prior = c.socket("a", "hand_r");
     const auto saved = mesh;

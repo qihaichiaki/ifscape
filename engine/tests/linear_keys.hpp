@@ -43,6 +43,51 @@ void linearKeyTests() {
                   other.tracks[0].node == 0 && other.tracks[0].curve == mode,
               "a sparse, stepped or cubic channel no longer disables packing for the whole clip");
     }
+    {
+        auto sparse = move;
+        sparse.tracks.back().node = 32000;
+        sparse.pack();
+        check(sparse.linear.at(0).columns.empty(), "a high sparse node id does not inflate each time axis");
+    }
+    {
+        auto indexed = plain;
+        auto clips = source;
+        for (auto& [name, clip] : clips) {
+            clip.tracks.push_back({Track::Scale, Track::Linear, 4, {0, 1}, {{1, 1, 1, 0}, {1, 2, 1, 0}}});
+            clip.tracks.push_back({Track::Translation, Track::Linear, 4, {0, 1}, {{.2f, 0, 0, 0}, {.6f, 0, 0, 0}}});
+            clip.pack();
+        }
+        indexed.hierarchy.build(indexed.nodes);
+        indexed.library = std::make_shared<ClipLibrary>(std::move(clips));
+        PoseWorkspace scratch;
+        Pose pose;
+        Mesh player;
+        player.blendAnimation = "aim";
+        for (const bool loop : {true, false})
+            for (const float weight : {0.f, .45f, 1.f})
+                for (const float at : {-2.3f, -.001f, 0.f, .03f, .23f, .56f, 1.f, 1.73f}) {
+                    player.loop = player.blendLoop = loop;
+                    player.animation = weight == 1.f ? "" : "move";
+                    player.time = at;
+                    player.blendTime = -at;
+                    player.blendWeight = weight;
+                    const auto full = indexed.evaluate(player);
+                    scratch.resolved.clear();
+                    indexed.evaluate(player, false, pose, scratch, PoseOutput::Sockets);
+                    check(scratch.cursors.size() == (weight == .45f ? 4 : 2),
+                          "one cursor per distinct active time axis");
+                    for (size_t i : {4, 2, 1, 3, 0}) {
+                        indexed.resolveJoint(pose, scratch, i);
+                        check(pose.matrices[i] == full.matrices[i],
+                              "exact signed interpolation on deferred socket chains");
+                    }
+                }
+        indexed.evaluate(player, false, pose, scratch, PoseOutput::Sockets);
+        check(scratch.cursors.empty(), "bulk skeleton reads switch back to contiguous local sampling");
+        indexed.resolveJoint(pose, scratch, 3);
+        indexed.evaluate(player, false, pose, scratch, PoseOutput::Sockets);
+        check(!scratch.cursors.empty(), "a root-only probe restores sparse socket reads");
+    }
     for (auto& [name, clip] : source) {
         clip.tracks.push_back({Track::Scale, Track::Linear, 4, {0, 1}, {{1, 1, 1, 0}, {1, 1, 1, 0}}});
         clip.tracks.push_back({Track::Translation, Track::Linear, 4, {0, 1}, {{0, 0, 0, 0}, {.6f, 0, 0, 0}}});
