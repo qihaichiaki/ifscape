@@ -99,6 +99,7 @@ def profile(file):
             "pelvis",
             "map",
             "legs",
+            "legClips",
             "clips",
             "fps",
             "yaw",
@@ -137,9 +138,20 @@ def profile(file):
     feet = {item["chain"][-1] for item in cfg.get("legs", [])}
     clips = cfg.get("clips")
     valid(isinstance(clips, dict) and clips, "/clips", "Select at least one source clip")
+    active = cfg.get("legClips")
+    if "legClips" in cfg:
+        valid(
+            feet
+            and isinstance(active, list)
+            and active
+            and all(name(k) and k in clips for k in active)
+            and len(active) == len(set(active)),
+            "/legClips",
+            "Select distinct source clips for the configured legs",
+        )
     for key, clip in clips.items():
         path = "/clips/" + key
-        fields(clip, path, {"as", "base", "loop", "travel", "contacts", "grips"})
+        fields(clip, path, {"as", "base", "loop", "travel", "contacts", "contactCycle", "grips"})
         valid(name(key) and name(clip.get("as", key)) and name(clip.get("base", key)),
               path, "Expected non-empty clip names")
         loop = clip.get("loop", False)
@@ -149,6 +161,13 @@ def profile(file):
         chains(clip.get("grips", []), path + "/grips", True)
         contacts = clip.get("contacts", {})
         valid(isinstance(contacts, dict), path + "/contacts", "Expected contact windows keyed by source ankle")
+        valid(not contacts or active is None or key in active, path + "/contacts", "Include this clip in legClips")
+        cyclic = clip.get("contactCycle", False)
+        valid(
+            type(cyclic) is bool and (not cyclic or contacts),
+            path + "/contactCycle",
+            "Expected a boolean and contact windows when enabled",
+        )
         for end, windows in contacts.items():
             where = path + "/contacts/" + end
             valid(end in feet, where, "Contact needs a leg ending at this ankle")
@@ -156,10 +175,16 @@ def profile(file):
             for interval in windows:
                 vector(interval, where, 2)
                 a, b = interval
-                valid(0 <= a < 1 and 0 < b <= 1 and a != b and (loop or a < b), where,
-                      "Expected non-empty normalized phases. Only loops may wrap past the end.")
-                valid(not (loop and a == 0 and b == 1 and any(clip.get("travel", []))), where,
-                      "A moving loop needs a swing phase to bring the foot forward.")
+                valid(
+                    0 <= a < 1 and 0 < b <= 1 and a != b and (loop or cyclic or a < b),
+                    where,
+                    "Expected non-empty normalized phases. Only loops and contact cycles may wrap past the end.",
+                )
+                valid(
+                    not (a == 0 and b == 1 and (cyclic or loop and any(clip.get("travel", [])))),
+                    where,
+                    "A moving loop needs a swing phase to bring the foot forward.",
+                )
     return cfg
 
 

@@ -17,6 +17,8 @@ from .preflight_data import Streams, objects, require
 from .retarget import valid
 from .retarget_pose import interpolate, transfer
 
+CONTACTS = "ifscapeFootContacts"
+
 
 class Rig:
     def __init__(self, file, doc, streams, active, morphs):
@@ -249,5 +251,9 @@ def bake(source, target, spec, staged):
             raise Problem("retarget_range", "Check bone scales and motion values for numerical overflow.") from exc
         except MemoryError as exc:
             raise Problem("retarget_memory", "Trim the source, split the clips or lower the sample rate.") from exc
+        clips = report["clips"]
+        for clip, row in zip(out.doc["animations"][-len(clips) :], clips):
+            if "contactTrack" in row:
+                clip.setdefault("extras", {})[CONTACTS] = row["contactTrack"]
         out.save(staged)
         return report
