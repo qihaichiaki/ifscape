@@ -85,7 +85,7 @@ def profile(data):
     tracks = {}
     for i, clip in enumerate(clips):
         path = f"/clips/{i}"
-        fields(clip, path, {"clip", "next", "velocity"})
+        fields(clip, path, {"clip", "next", "velocity", "stance"})
         name = clip.get("clip")
         require(valid_name(name) and name not in tracks, path + "/clip", "Choose a unique clip name.")
         if "velocity" in clip:
@@ -97,6 +97,18 @@ def profile(data):
             )
         tracks[name] = clip
     for i, clip in enumerate(clips):
+        if "stance" in clip:
+            stance = clip["stance"]
+            require(
+                "next" not in clip
+                and any(clip.get("velocity", ()))
+                and valid_name(stance)
+                and stance in tracks
+                and "next" not in tracks[stance]
+                and tracks[stance].get("velocity") == [0, 0],
+                f"/clips/{i}/stance",
+                "Only moving velocity loops can shorten their stride. Choose an indexed stationary [0,0] loop.",
+            )
         if "next" in clip:
             target = clip["next"]
             require(

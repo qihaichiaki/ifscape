@@ -103,7 +103,7 @@ MotionDatabase::MotionDatabase(const Rig& rig, const std::string& file, const Js
     for (size_t i = 0; i < tracks.size(); ++i) {
         const auto path = "/clips/" + std::to_string(i);
         const auto& data = tracks[i];
-        fields(data, path, {"clip", "duration", "velocity", "next", "rows"});
+        fields(data, path, {"clip", "duration", "velocity", "next", "rows", "stance"});
         expect(data.contains("clip"), path + "/clip", "missing clip name");
         expect(data.contains("rows"), path + "/rows", "missing samples");
         auto& track = clips.emplace_back();
@@ -145,6 +145,14 @@ MotionDatabase::MotionDatabase(const Rig& rig, const std::string& file, const Js
             expect(next != mapped.end() && !tracks[next->second].contains("next"), path + "/next",
                    "one-shots must finish in an indexed loop");
             track.next = next->second;
+        }
+        if (data.contains("stance")) {
+            const auto name = label(data.at("stance"), path + "/stance");
+            const auto idle = mapped.find(name);
+            expect(track.velocity && track.moves() && !track.next && idle != mapped.end() &&
+                       !tracks[idle->second].contains("next") && clips[idle->second].velocity == Vec2(0),
+                   path + "/stance", "a moving velocity loop needs an indexed stationary [0,0] loop");
+            track.stance = idle->second;
         }
         const auto& samples = data.at("rows");
         for (size_t j = 0; j < samples.size(); ++j) {

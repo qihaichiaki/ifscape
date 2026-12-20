@@ -65,11 +65,11 @@ MotionCost3D score(const MotionFeatures& row, const MotionFeatures& target, cons
 // locomotion. A stationary loop cannot take a step, and a translating loop
 // freezes at speed zero. Only restrict the search when the library has a
 // suitable alternative. Preserve ordinary scoring for unsupported directions.
-enum class Travel { any, rest, moving };
-Travel intent(const MotionDatabase& db, const MotionTrack& current, Vec2 velocity, Vec2 future, bool rest) {
+enum class Travel { any, rest, moving, shortened };
+Travel intent(const MotionDatabase& db, const MotionTrack* current, Vec2 velocity, Vec2 future, bool rest) {
     if (db.factors[2] == 0 && db.factors[4] == 0)
         return Travel::any;
-    if (rest) {
+    if (rest && current) {
         for (const auto& clip : db.clips)
             if (!clip.next && !clip.moves() && std::abs(clip.travel.yaw) < 1)
                 return Travel::rest;
@@ -78,16 +78,25 @@ Travel intent(const MotionDatabase& db, const MotionTrack& current, Vec2 velocit
         return Travel::any;
     // Enter when the controller can play a cycle at its slowest rate.
     // Retain it down to the midpoint between that rate and standing still.
-    const auto rate = db.minRate * (current.moves() ? .5 : 1.);
+    const auto moving = current && current->moves();
+    const auto rate = db.minRate * (moving ? .5 : 1.);
+    bool shorten = false;
     for (const auto& clip : db.clips) {
         if (clip.next || !clip.moves())
             continue;
         const auto x = clip.travel.x, z = clip.travel.z;
-        const double threshold = rate * (x * x + z * z) / clip.duration;
-        if (x * velocity.x + z * velocity.y >= threshold && x * future.x + z * future.y >= threshold)
+        const auto scale = clip.duration / (x * x + z * z);
+        const auto now = (x * velocity.x + z * velocity.y) * scale;
+        const auto ahead = (x * future.x + z * future.y) * scale;
+        const auto share = std::min(now, ahead) + 1.e-6;
+        if (current && share >= rate)
             return Travel::moving;
+        // A passing instant on the way to running speed is not a reason
+        // to insert an intermediate walk in the middle of a start.
+        if (clip.stance && share >= (moving ? .05 : .1) && ahead <= db.minRate + 1.e-6)
+            shorten = true;
     }
-    return Travel::any;
+    return shorten ? Travel::shortened : Travel::any;
 }
 } // namespace
 
@@ -130,13 +139,15 @@ MotionChoice MotionDatabase::choose(const MotionQuery3D& query, std::optional<si
     const bool rest =
         glm::length(query.velocity) < .001f &&
         std::all_of(info.desired.begin(), info.desired.end(), [](Vec3 v) { return glm::length(Vec2(v)) < .001f; });
-    const auto travel = active ? intent(*this, clips[*active], query.velocity, future, rest) : Travel::any;
+    const auto travel = intent(*this, active ? &clips[*active] : nullptr, query.velocity, future, rest);
     const bool turning = std::abs(query.turnRate) >= 1 || std::any_of(info.desired.begin(), info.desired.end(),
                                                                       [](Vec3 v) { return std::abs(v.z) >= 1; });
     const auto allowed = [&](size_t index) {
         const auto& clip = clips[index];
         if (travel == Travel::moving)
             return clip.moves();
+        if (travel == Travel::shortened)
+            return clip.stance && glm::dot(query.velocity, *clip.velocity) > 0 && glm::dot(future, *clip.velocity) > 0;
         if (travel == Travel::rest) {
             if (!clip.next)
                 return !clip.moves();
@@ -147,9 +158,11 @@ MotionChoice MotionDatabase::choose(const MotionQuery3D& query, std::optional<si
     };
     const bool usePose = active.has_value() || info.observed;
     bool repeatTurn = false;
+    bool shortened = false;
     double best = std::numeric_limits<double>::infinity();
     if (active) {
         const auto& clip = clips[*active];
+        shortened = clip.stance && glm::length(query.velocity) < minRate * glm::length(*clip.velocity);
         repeatTurn = clip.turnHold && time >= *clip.turnHold && rest && std::abs(query.turnRate) > 1 &&
                      clip.travel.yaw * query.turnRate > 0 && info.desired.front().z * query.turnRate > 0;
         choice.track = *active;
@@ -171,7 +184,10 @@ MotionChoice MotionDatabase::choose(const MotionQuery3D& query, std::optional<si
         // A fresh observation can recover a loop phase. Only a completed
         // in-place turn can re-enter the same one-shot, never a moving step.
         const bool same = active == block.track;
-        if (!allowed(block.track) || finished == block.track || (same && (clip.next ? !repeatTurn : !query.pose)))
+        // The measured pose of a short step is closer to the near-neutral
+        // crossing than the original row. Re-matching it rewinds each stride.
+        if (!allowed(block.track) || finished == block.track ||
+            (same && (clip.next ? !repeatTurn : !query.pose || shortened)))
             continue;
         // The nearest point of the trajectory box is a lower bound. Pose
         // terms are nonnegative so this culling cannot alter the winner.
