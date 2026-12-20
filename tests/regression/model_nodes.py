@@ -35,6 +35,8 @@ SCRIPT = """return {
         assert(not c.nodeVisible3D("deck","Rack"))
         local anchor=c.socket("deck","Grass")
         assert(math.abs(anchor.position[2]-3)<.001)
+        assert(#anchor.x==3 and #anchor.y==3 and #anchor.z==3)
+        assert(anchor.x[1]==1 and anchor.y[2]==1 and anchor.z[3]==1)
         local ray=c.raycast({-3,9,0},{0,-1,0},12)
         assert(ray and math.abs(ray.point[2]-expected)<.001,"inherited collider "..c.frame)
         local proxy=c.raycast({-3,9,21},{0,-1,0},12)
