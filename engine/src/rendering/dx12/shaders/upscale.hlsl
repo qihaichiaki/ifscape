@@ -62,16 +62,47 @@ float4 UpscalePS(ScreenVertex i, out uint2 signal : SV_Target1) : SV_Target0 {
             hi = max(hi,c);
         }
     }
+
+    // Keep the actual subpixel locations until reconstruction. Averaging
+    // coverage in render pixels first gives a twice-filtered silhouette.
+    float2 velocity = v.xy*ratio;
+    float speed = length(velocity);
+    // A translating edge cannot accumulate as many different jitter phases.
+    // Widen the footprint there and give more weight to the current frame.
+    float moving = smoothstep(.05,.45,speed);
+    bool subpixels = sampleCount>1 && !fractional;
+    if (subpixels) {
+        float sharp = lerp(6.75,4.5,moving);
+        Texture2DMS<float4> raster = ResourceDescriptorHeap[rasterId];
+        int2 base = int2(floor(site-.5));
+        mass = 0;
+        sum = 0;
+        [loop]
+        for (uint s=0; s<sampleCount; s++) {
+            float2 offset = raster.GetSamplePosition(s);
+            [unroll]
+            for (int j=0; j<4; j++) {
+                int2 cell = base + int2(j&1,j>>1);
+                float2 d = (float2(cell)+.5+offset-site)*ratio;
+                float k = exp2(-sharp*dot(d,d));
+                float3 c = encode(raster.Load(clamp(cell,0,high),s).rgb);
+                lo = min(lo,c);
+                hi = max(hi,c);
+                sum += c*k;
+                mass += k;
+            }
+        }
+    }
     float3 current = sum/max(mass,.0001);
     // Avoid single extreme radiance samples dominating many subpixels.
     float limit = max(.65,lerp(second,peak,.68));
     current *= min(1,limit/max(.00001,current.x));
-    float2 old = now + v.xy*ratio;
-    float speed = length(v.xy*ratio);
-    float support = clamp(mass,.008,1);
+    float2 old = now + velocity;
+    float support = clamp(mass * (subpixels ? lerp(1.8/sampleCount,1,moving) : 1),.008,1);
     float confidence = support;
     uint missing = 0;
     float3 spatial = wide/max(.0001,total);
+    if (subpixels) spatial = current;
     float3 result = spatial;
     if (frame.previousWind.w > 1 && v.z > 0 && all(old>=0) && all(old<size)) {
         float2 scale = rcp(size);

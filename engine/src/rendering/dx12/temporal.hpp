@@ -50,7 +50,7 @@ class Temporal {
     bool begin(const Context&, Scene&, Viewport, Viewport display, int w, int h, bool continuous);
     uint reconstructed() const { return scaled_ ? buffers_->history[slot_].view.id() : 0; }
     CpuView writeVelocity() const { return active_ ? buffers_->velocity.write(d_) : CpuView{}; }
-    void resolve(ID3D12Resource* color, uint hdr);
+    void resolve(ID3D12Resource* color, uint hdr, uint raster, uint samples);
     Json stats() const;
     size_t bytes() const;
 };

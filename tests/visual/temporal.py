@@ -234,6 +234,10 @@ def main():
             require(np.array_equal(image("upscale", f)[4:9, 7:23], image("full", f)[4:9, 7:23]), f)
         vanished = image("upscale", 40)[20:]
         require(abs(vanished[:, :, 0] - vanished[:, :, 1]).max() <= 1, "upscaled red trail")
+        if combined[1]["samples"] > 1:
+            run("upscaleMS", [lower[0], mixed_steps[0], *pan], 12)
+            cleared = image("upscaleMS", 40)[20:]
+            require(abs(cleared[:, :, 0] - cleared[:, :, 1]).max() <= 1, "multisample red trail")
         flashes = [dict(op="key", key="L", down=True), advance(8)]
         for frame in range(9, 42):
             flashes.extend([advance(1), capture(frame)])
@@ -288,6 +292,12 @@ def main():
         scaledPan = pan_errors("upscale")
         summary.update(upscaledStill=scaledStill, upscaledMoving=scaledPan)
         require(scaledStill < 0.025 and scaledPan["flicker"] < unfiltered["flicker"], summary)
+        if combined[1]["samples"] > 1:
+            hardware = pan_errors("upscaleMS")
+            stationary = error(image("upscaleMS", 24))
+            summary.update(upscaledMSStill=stationary, upscaledMSMoving=hardware)
+            require(stationary < scaledStill and hardware["error"] < scaledPan["error"], summary)
+            require(hardware["flicker"] < scaledPan["flicker"], summary)
         glass_ref = linear(image("glassGold", 24)).reshape(288, 4, 448, 4).mean(axis=(1, 3))
         glass_errors = {
             key: float(np.abs((linear(image(key, 24)) - glass_ref)[area]).mean())
