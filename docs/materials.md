@@ -120,6 +120,24 @@ Windows D3D12 读取 glTF 的 [镜面透射](https://github.com/KhronosGroup/glT
 
 实时近似最多继续追踪 10 次命中，嵌套介质最多保留 4 层。阴影按光源与接收点之间的直线计算彩色透过率，未求解折射焦散。细薄或相交的边界、摄像机穿入介质、远离原点的微小物体可能有误差。透射中看不到混合透明物体、粒子或单独绘制的海面。入射方向模糊使用主视图的近似滤波，镜中及间接光路径按中心光线取样。
 
+### 制作中空器皿
+
+`SurfaceMesh.revolve` 旋转一条截面曲线，长度方向的 UV 按截面弧长分配。下面是外径 10 厘米、内径 9 厘米的直筒杯。沿外壁向上、内壁向下依次写出（轴向距离，半径），从轴心出发并回到轴心，便能同时封住杯底和杯口边缘。环形物体可以重复首点闭合。
+
+```python
+from toolchain.assets import SurfaceMesh, BinaryScene
+
+cup = SurfaceMesh("Cup")
+cup.mat = "wall"
+profile = [(0, 0), (0, .05), (.12, .05), (.12, .045), (.01, .045), (.01, 0)]
+cup.revolve((0, 0, 0), profile, "ffffff", sides=96)
+asset = BinaryScene(cup, materials={"wall": dict(
+    ior=1.5, roughness=.09, refraction=1, thickness=.005,
+    attenuationColor=[.55, .87, 1], attenuationDistance=.04)})
+```
+
+`direction` 指定旋转轴，默认朝上。`phase` 以弧度定位接缝，`stretch` 沿横截面两轴缩放。相邻轮廓线的转角超过 `crease`（默认 60 度）时法线分开。表面使用独立的接缝 UV，轴心处每个扇区有单独的顶点，避免出现零面积三角形。复杂轮廓由作者保证不自交。
+
 ## 空间和通道
 
 - `Tile((宽, 高), span=(水平米数, 垂直米数))` 提供以像素中心为采样点的 `u`、`v`。左上为原点，V 向下。单值表示正方形。示例将两米映射到一次重复，物理高度采用米，换分辨率后凹凸强度基本不变。

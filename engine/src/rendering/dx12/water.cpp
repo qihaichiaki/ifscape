@@ -5,6 +5,8 @@
 #include "SeaVS.dxil.hpp"
 #include "SeaPS.dxil.hpp"
 #include "SeaMotionPS.dxil.hpp"
+#include "SolidSeaPS.dxil.hpp"
+#include "SolidSeaMotionPS.dxil.hpp"
 #include "SeaSkyPS.dxil.hpp"
 #include "SeaSkyMotionPS.dxil.hpp"
 #include "SeaShadePS.dxil.hpp"
@@ -59,10 +61,12 @@ int Water::draw(Device& d, const Context& c, const SceneData& frame, bool traced
     }
     if (!grid_)
         grid_ = rings(d);
-    auto& pass = passes_[samples / 2][traced][motion];
+    const bool glass = frame.transmitted.w > 0;
+    auto& pass = passes_[samples / 2][traced ? (glass ? 2 : 1) : 0][motion];
     if (!pass) {
-        const auto pixels = traced ? (motion ? shader(dxil_SeaMotionPS) : shader(dxil_SeaPS))
-                                   : (motion ? shader(dxil_SeaSkyMotionPS) : shader(dxil_SeaSkyPS));
+        const auto pixels = !traced ? (motion ? shader(dxil_SeaSkyMotionPS) : shader(dxil_SeaSkyPS))
+                            : glass ? (motion ? shader(dxil_SeaMotionPS) : shader(dxil_SeaPS))
+                                    : (motion ? shader(dxil_SolidSeaMotionPS) : shader(dxil_SolidSeaPS));
         Pass desc{shader(dxil_SeaVS), pixels, hdrFormat, Blend::Opaque, Depth::ReverseWrite};
         desc.samples = samples;
         if (motion)

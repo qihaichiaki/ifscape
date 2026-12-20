@@ -1,6 +1,7 @@
 #include "transport.hpp"
 #include "pipeline.hpp"
 #include "TransportCS.dxil.hpp"
+#include "SolidTransportCS.dxil.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -25,7 +26,7 @@ FieldBuffer::FieldBuffer(Device& d, size_t count) : view(d), bytes(count * sizeo
     desc.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
     d.gpu->CreateShaderResourceView(data.Get(), &desc, view.cpu());
 }
-Transport::Transport(Device& d) : d_(d), shader_(compute(d, shader(dxil_TransportCS))) {
+Transport::Transport(Device& d) : d_(d) {
 }
 namespace {
 float reverseBits(uint value) {
@@ -104,7 +105,11 @@ void Transport::configure(SceneData& state, const FieldGrid& grid, float bias) {
 void Transport::project(const SceneData& state, const TransportBindings& scene, const FieldBuffer& target,
                         GpuAddress table, State from, uint phase, uint phases, float memory) {
     auto* cmd = d_.cmd.Get();
-    cmd->SetPipelineState(shader_.Get());
+    const bool glass = state.transmitted.w > 0;
+    auto& pass = shaders_[glass];
+    if (!pass)
+        pass = compute(d_, glass ? shader(dxil_TransportCS) : shader(dxil_SolidTransportCS));
+    cmd->SetPipelineState(pass.Get());
     cmd->SetComputeRootConstantBufferView(0, d_.constant(state));
     scene.bind(d_);
     cmd->SetComputeRootShaderResourceView(9, table);
