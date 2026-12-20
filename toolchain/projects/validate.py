@@ -7,7 +7,7 @@ from pathlib import Path
 import re
 import struct
 
-from toolchain.assets.models import check_model
+from toolchain.assets.models import DependencySizes, check_model
 from toolchain.assets.iblfile import inspect_probe
 from toolchain.assets.irradiance import inspect_field
 from toolchain.assets.instances import inspect_instances
@@ -696,7 +696,7 @@ class Check:
             return
         self.reference(path, name)
 
-    def asset(self, file: Path, *, size: int):
+    def asset(self, file: Path, *, size: int, dependencies=None):
         if not size or size > 512 * 1024 * 1024:
             self.issue("", "empty asset or asset exceeds 512 MiB")
             return
@@ -732,6 +732,7 @@ class Check:
                 self.issue,
                 selections=self.node_selections.get(self.file),
                 placements=self.instance_selections.get(self.file),
+                dependencies=dependencies,
             )
             return
         if ext not in (".png", ".wav", ".ogg"):
@@ -756,6 +757,7 @@ class Check:
 def validate(project: Project) -> dict:
     check = Check(project)
     check.manifest()
+    dependencies = DependencySizes()
     counts = {"scenes": 0, "tests": 0, "assets": 0}
     for folder in counts:
         # Resolve prefab bindings before checking their model and collision selections.
@@ -774,7 +776,7 @@ def validate(project: Project) -> dict:
                     check.issue("", "file outside project or redirected project input")
                     continue
                 if folder == "assets":
-                    check.asset(file, size=info.st_size)
+                    check.asset(file, size=info.st_size, dependencies=dependencies)
                 elif folder == "scenes":
                     check.scene(read_object(file))
                 else:
@@ -783,6 +785,9 @@ def validate(project: Project) -> dict:
                 check.issue(exc.details.get("path", ""), str(exc))
             except (OSError, RecursionError) as exc:
                 check.issue("", str(exc))
+    for file in dependencies.changed(project.path / "assets"):
+        check.file = file.relative_to(project.path).as_posix()
+        check.issue("", "shared model dependency changed or became inaccessible during validation")
     return {
         "ok": not check.issues,
         **counts,
