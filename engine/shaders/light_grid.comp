@@ -1,0 +1,48 @@
+// One invocation per 3D cell, one sorted candidate list per depth slice.
+// The same conservative sphere / spherical sector test as ClusterView::visit.
+layout(local_size_x=32,local_size_y=2,local_size_z=1) in;
+layout(std430,binding=0) readonly buffer Sources { vec4 objects[]; };
+layout(std430,binding=1) writeonly buffer OutputGrid { uint cell[]; };
+layout(std430,binding=2) readonly buffer Candidates { vec4 ranges[]; };
+layout(std430,binding=3) buffer Counters { uint overLights,overContacts,peakLights,peakContacts; };
+uniform int lightCount, contactCount, orthographic;
+const uint cells=32u*18u*48u;
+int offset(uint z) { return int(ranges[z>>2u][z&3u]); }
+void main() {
+    uvec3 p=gl_GlobalInvocationID;
+    uint index=p.x+32u*(p.y+18u*p.z);
+    uint indirect=(1u+min(uint(lightCount),64u))*cells;
+    uint lights=0u,contacts=0u;
+    int stop=offset(p.z+1u);
+    for (int i=offset(p.z);i<stop;i+=2) {
+        vec4 r=ranges[i];
+        uvec2 edges=uvec2(r.yz);
+        if (p.x<(edges.x&31u) || p.y<(edges.x>>5u) || p.x>(edges.y&31u) || p.y>(edges.y>>5u)) continue;
+        uint id=uint(r.x);
+        if (orthographic==0) {
+            vec4 bounds=ranges[i+1];
+            vec4 center=objects[id*6u+4u];
+            vec3 delta=vec3((vec2(p.xy)+vec2(.5)-vec2(16,9))*bounds.xy,r.w)-center.xyz;
+            float dd=dot(delta,delta);
+            if (dd>bounds.z) continue;
+            vec4 axis=objects[id*6u+5u];
+            if (axis.w>=0.0) {
+                float t=dot(delta,axis.xyz), cap=bounds.w+center.w*t;
+                if (t< -bounds.w || axis.w*axis.w*(dd-t*t)>cap*cap) continue;
+            }
+        }
+        if (id<uint(lightCount)) {
+            ++lights;
+            if (lights<=64u) cell[index+lights*cells]=id;
+        } else {
+            ++contacts;
+            if (contacts<=32u) cell[indirect+index+contacts*cells]=id;
+        }
+    }
+    cell[index]=min(lights,64u);
+    if (contactCount>0) cell[indirect+index]=min(contacts,32u);
+    if (lights>64u) atomicAdd(overLights,lights-64u);
+    if (contacts>32u) atomicAdd(overContacts,contacts-32u);
+    if (lights>0u) atomicMax(peakLights,lights);
+    if (contacts>0u) atomicMax(peakContacts,contacts);
+}

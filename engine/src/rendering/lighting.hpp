@@ -37,8 +37,8 @@ private:
     bool initialized_{};
 };
 
-// A CPU-built screen grid is usable on WebGL 2 as well as desktop GL 3.3.
-// Each bank has a 32-bit entry per tile, with longer lists in an overflow area.
+// GL 4.3 assigns each cluster on the GPU. GL 3.3 and WebGL 2 pack
+// a 32-bit entry per cell on the CPU, with longer lists in an overflow area.
 class LightGrid {
 public:
     static constexpr int columns=ClusterView::columns,rows=ClusterView::rows,clusters=ClusterView::count;
@@ -57,7 +57,8 @@ public:
     }
     void occlude(Vec3 a,Vec3 b,float radius,float strength);
     const Mat4& begin(int shadow) const;
-    void build(const Mat4& viewProjection,int width,int height);
+    void build(Assets& assets, const Mat4& viewProjection, int width, int height);
+    void describe(Json& result) const;
     void apply(Program& shader) const;
     size_t total() const { return lights_.size(); }
     int count() const { return count_; }
@@ -94,6 +95,23 @@ private:
     std::vector<Light> lights_;
     struct Capsule { Vec4 centerRadius,a,b; };
     std::vector<Capsule> occluders_;
+#ifndef __EMSCRIPTEN__
+    struct NativeGrid {
+        explicit NativeGrid(Assets& assets) : shader(assets, "light_grid.comp") {}
+        static constexpr int lights = 2048, contacts = 1024;
+        static constexpr unsigned perCell = 64, perContact = 32;
+        Program shader;
+        Buffer records, cells, spans, counters;
+        std::vector<Vec4> sources, upload;
+        std::array<std::vector<Vec4>, ClusterView::slices> slabs;
+        size_t allocated{}, payload{};
+        mutable std::array<GLuint, 4> values{};
+        mutable bool pending{};
+        std::array<GLuint, 4> stats() const;
+    };
+    std::optional<NativeGrid> native_;
+    void buildNative(Assets&, const Mat4&);
+#endif
     std::vector<Vec4> data_;
     std::vector<std::array<uint16_t,perTile>> slots_;
     size_t uploaded_{};

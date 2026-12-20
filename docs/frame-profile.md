@@ -14,6 +14,8 @@ python ifscape.py benchmark ../MyGame --platform windows --profile --script .\ap
 
 ## 解读
 
+对固定输入分别指定 `--renderer gl43` 和 `--renderer gl33`，用不同报告路径收集同一相机位置下的[分区照明](lighting.md)耗时。驱动显示的 OpenGL 版本可能高于程序请求版本，具体执行路径见实绘报告 `final.resources.gpu.device.path`。超过灯光预算时请同时对照截图，两次采样的实际照明复杂度可能不同。
+
 每帧使用一次同步，沿用 `benchmark --render` 的测量方式。整帧包含逻辑、游戏提交、渲染器、同步等待及回读费用，省略交换链呈现、窗口与帧率限制。测得的吞吐率不能直接视为玩家的屏幕刷新率。
 
 CPU 提交统计渲染器各段的主线程时间，不含脚本生成 UI 与调试层之前的准备。GPU 时间线用原生 [OpenGL 时间戳](https://registry.khronos.org/OpenGL/extensions/ARB/ARB_timer_query.txt) 测相邻标记的间隔。它可能包含 GPU 等待主线程的空档，也可能包含并行进程竞争。两个时钟的时间会重叠。若某段 GPU 突增，请一并查看相邻 CPU 提交、同步等待和同一场景的多轮结果。基准开销和交互帧节奏不同，追踪结论要在实机复查。

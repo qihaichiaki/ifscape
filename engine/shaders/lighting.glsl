@@ -3,7 +3,12 @@ uniform highp sampler2DArray shadowDepth;
 uniform float angularRadius;
 uniform mat4 shadowMatrices[3];
 uniform int cascadeCount;
+#ifdef IFSCAPE_GPU_GRID
+layout(std430,binding=0) readonly buffer Sources { vec4 objects[]; };
+layout(std430,binding=1) readonly buffer ComputedGrid { uint cell[]; };
+#else
 uniform sampler2D lightGrid;
+#endif
 uniform vec2 gridScale;
 uniform int localLights;
 uniform int indirectShadows;
@@ -102,6 +107,23 @@ vec3 lighting(vec3 n,vec3 v,vec3 l,vec3 diffuse,vec3 f0,float rough) {
     float smith=.5/max(.0001,lv+ll);
     return ((1.0-f)*diffuse/PI+f*(distribution*smith))*nl;
 }
+#ifdef IFSCAPE_GPU_GRID
+const int clusterCount=32*18*48;
+vec4 recordAt(int row,int i) {
+    return objects[6*row+i];
+}
+int clusterList(int bank) {
+    ivec2 tile=clamp(ivec2(gl_FragCoord.xy*gridScale),ivec2(0),ivec2(31,17));
+    int slice=min(47,int(log2(1.0+1.0/gl_FragCoord.w)*4.0));
+    return tile.x+32*(tile.y+18*slice)+(1+min(localLights,64))*clusterCount*bank;
+}
+int lightAt(int header,int i,inout ivec4 pairs) {
+    return int(cell[header+(i+1)*clusterCount]);
+}
+int listLength(int header) {
+    return int(cell[header]);
+}
+#else
 vec4 recordAt(int row,int i) {
     return texelFetch(lightGrid,ivec2((row%32)*4+i,row/32),0);
 }
@@ -124,6 +146,7 @@ int lightAt(int header,int i,inout ivec4 pairs) {
 int listLength(int header) {
     return header>=0?(header==0?0:2):1+(-header&15);
 }
+#endif
 // Approximate the blocked projected solid angle using the closest sphere
 // along each posed capsule. Fade the small tail before its cluster bound.
 float indirectVisibility(vec3 point,vec3 n) {

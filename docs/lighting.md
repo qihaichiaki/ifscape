@@ -18,7 +18,7 @@
 - `intensity` 控制线性能量，随距离平方衰减，在 `range` 米内平滑衰减到零。`cone` 是半角，取值 0 到小于 90°，零代表点光。边缘从半角的 `1 - softness` 处开始渐暗。
 - `cookie` 和 `shadows` 仅支持半角至少 0.1°、范围至少 0.01 米的聚光灯。两者相互独立。图片缩放到 512×512，RGB 从 sRGB 近似还原为线性滤色，透明处完全遮光。图案可随实体的旋转与父级动画运动。关掉网格 `receiveShadow` 可以忽略遮挡，仍能接收图案。每盏投影阴影灯有独立的 1024² 深度层，需要重绘光锥内的投影网格。
 - 点光和聚光灯均可设 `scatter` 控制单次散射，建议从 0.01 开始。零表示关闭。此效果在半分辨率上采样到不透明表面，再按深度合成。它不进入探针烘焙，不模拟多重散射、玻璃折射或透明物体遮挡。小灯前过亮时同时降低强度与散射。所有灯均关闭时不执行该通道。
-- 一个视图上限 512 盏局部灯，每个空间分区取 16 盏。最多 8 盏保留投影细节，另有 8 盏可参与体积散射。超出时按 `priority` 从高到低、再按相机处估算的亮度取舍。超出投影预算的灯仍可能以普通灯照亮表面。重要投影应保留预算。查看报告 `resources.gpu.stage` 下的 `lightOverflow`、`projectorOverflow`、`volumeOverflow`，配合 `spotShadows` 与 `volumeLights` 调整。
+- 最多 8 盏保留投影细节，另有 8 盏可参与体积散射。超出时按 `priority` 从高到低、再按相机处估算的亮度取舍。超出投影预算的灯仍可能以普通灯照亮表面。重要投影应保留预算。查看报告 `resources.gpu.stage` 下的 `lightOverflow`、`projectorOverflow`、`volumeOverflow`，配合 `spotShadows` 与 `volumeLights` 调整。
 
 Lua 可用 `c.light3D("rose", {scatter=.02, intensity=860})` 试光。C++ 修改实体的 `Light3D`。运行 `python -B -m tests spotlights` 验证跨端投影方向、颜色、透明滤光、遮挡、动态开关和优先级。方案参考[投影贴图](https://docs.unity.com/en-us/engine/6000.3/manual/lighting-overview/lighting-light-sources/cookies/introduction)、[体积光照](https://bartwronski.com/publications/)和[等角采样](https://diglib.eg.org/server/api/core/bitstreams/2143dfde-e77d-4507-a9fa-c82e529b7bbb/content#page=3)。若境的积分针对点光源附近的视线区间，先裁剪到光锥，再用等角采样降低近光源的噪声。
 
@@ -28,7 +28,16 @@ Lua 可用 `c.light3D("rose", {scatter=.02, intensity=860})` 试光。C++ 修改
 
 局部光照按 32×18 个屏幕区域、48 层对数深度组织，正交视图使用其中一层。先将灯的球形或扇形范围投影到视图三轴，再按深度层裁剪。透视视图还用包围球排除光锥以外的分区。设计参考 [Clustered Deferred and Forward Shading](https://research.chalmers.se/en/publication/161725) 和 [Bart Wronski 的聚光灯裁剪分析](https://bartwronski.com/2017/04/13/cull-that-cone/)。
 
-直接照明与柔和阴影各有一份索引。每区两个以内的编号直接写入表头，更多编号使用附加表。`lightUploadBytes` 是本帧所有视图向显卡更新索引和光照数据的总字节数，不含阴影深度图或彩窗纹理。分区计数以最后绘制的主视图为准。某个分区超过 16 个候选时，`lightOverflow` 或 `indirectOverflow` 记录被舍弃的分配次数，同一盏灯可能计入多个分区。先检查有效范围，再为主光指定优先级。
+| 渲染路径 | 单视图局部灯 | 单区局部灯 | 单视图胶囊 | 单区胶囊 |
+| --- | ---: | ---: | ---: | ---: |
+| Windows OpenGL 4.3 | 2048 | 64 | 1024 | 32 |
+| Windows OpenGL 3.3、WebGL 2 | 512 | 16 | 512 | 16 |
+
+Windows 默认 `auto`，优先请求 4.3 核心上下文并核实计算与存储缓冲能力，也可回落到 3.3。在 `game.json` 的 `player.windowsRenderer` 设定 `gl43` 或 `gl33` 可固定路径。强制 4.3 时如果能力不足，将报告错误。通过 `screenshot`、`inspect`、`test` 或 `benchmark` 的 `--renderer` 可在单次 Windows 运行时覆盖。以实绘帧报告的 `resources.gpu.device.path` 为准。纯逻辑回放不能评估灯光预算。
+
+4.3 在 CPU 端生成按优先级排列的深度层候选，再由[计算着色器](https://registry.khronos.org/OpenGL/extensions/ARB/ARB_compute_shader.txt)为每个分区生成灯光和胶囊列表，材质通过[存储缓冲区](https://registry.khronos.org/OpenGL/extensions/ARB/ARB_shader_storage_buffer_object.txt)直接读取。分区列表按需扩容，峰值约 10.34 MiB。3.3 和 Web 在 CPU 上计算两份索引，以纹理传递，每区两个以内的编号直接写入表头，更多编号使用附加表。
+
+`lightUploadBytes` 是本帧所有视图向显卡更新索引和光照数据的总字节数，不含阴影深度图或彩窗纹理。分区计数以最后绘制的主视图为准。4.3 的 `gridLights` 包含通过粗筛的灯，`clusters.peakLights` 是精筛后最拥挤分区的灯数，包含因预算舍弃的灯。用 `droppedSources` 和 `droppedLightLinks` 区分总容量与单区超限，`lightOverflow` 是两者之和。同一盏灯可能在多个分区超限。胶囊对应 `peakContacts`、`droppedContacts`、`droppedContactLinks` 和 `indirectOverflow`。先检查有效范围，再为主光指定优先级。用 `python -B -m tests native_lights` 实测设备上的路径选择、分配边界与优先级。
 
 静态几何用局部包围盒做平面测试。蒙皮模型在导入时记录每根关节影响的顶点范围，每帧用实际姿势变换、合并，主视图、镜面和每个光源复用这组范围。要保证包围盒覆盖混合后的位置，骨骼权重必须非负，总和大于零。引擎会归一化权重。
 
@@ -54,7 +63,7 @@ Lua 可用 `c.light3D("rose", {scatter=.02, intensity=860})` 试光。C++ 修改
 
 原理是按接收面法线和胶囊最近点估算被遮住的环境光，能在屏幕外或暗处给地面留下一层柔和的阴影。半径按实体三轴缩放中的最大值计算。半径为正，强度在 0 到 1 之间。两端重合时是球体。随动画混合时，渲染器复用蒙皮当前姿势，无需另做一次碰撞检测。它只影响接收阴影的 PBR 表面上的间接光，不影响直射光、发光体或天空。
 
-一般每只鞋一个，膝盖上方一至两个。靠近关节处过黑时减弱 `strength` 或减小半径。实体关闭 `castShadow` 或切换到远处简化模型时，胶囊停止参与。一个网格最多 64 个，视图最多 512 个，每个空间分区最多 16 个。查看 `stage.indirectShadows` 与 `indirectOverflow`。此近似针对柔和的环境遮蔽，参考[胶囊阴影](https://dev.epicgames.com/documentation/en-us/unreal-engine/capsule-shadows-in-unreal-engine)。
+一般每只鞋一个，膝盖上方一至两个。靠近关节处过黑时减弱 `strength` 或减小半径。实体关闭 `castShadow` 或切换到远处简化模型时，胶囊停止参与。一个网格最多 64 个，视图及分区上限见上表。查看 `stage.indirectShadows` 与 `indirectOverflow`。此近似针对柔和的环境遮蔽，参考[胶囊阴影](https://dev.epicgames.com/documentation/en-us/unreal-engine/capsule-shadows-in-unreal-engine)。
 
 ## 地面与镜子
 
