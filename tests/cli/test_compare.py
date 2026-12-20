@@ -43,6 +43,16 @@ class CompareTests(unittest.TestCase):
         self.assertEqual(self.compare("--tolerance", "nan", code=2)["error"]["code"], "usage")
         self.assertEqual(self.compare("--select", "/wrong", code=1)["error"]["code"], "missing_field")
 
+    def test_observed_devices_do_not_change_the_simulation_comparison(self):
+        for path, backend, renderer in ((self.a, "OpenGL", "gl43"), (self.b, "Direct3D 12", "d3d12")):
+            state = {**self.payload, "resources": {"gpu": {"device": {"backend": backend, "path": renderer}}}}
+            write_json(path, {"ok": True, "final": state})
+        result = self.compare()
+        self.assertEqual(result["changed"], 0)
+        self.assertEqual(result["devices"]["before"]["path"], "gl43")
+        self.assertEqual(result["devices"]["after"]["path"], "d3d12")
+        self.assertEqual(self.compare("--select", "/resources/gpu/device/path", code=1)["changed"], 1)
+
     def test_simulation_keeps_game_data_and_diagnostics(self):
         a = {**self.payload, "generation": 1, "version": "old", "state": {"generation": 1}}
         b = {**a, "generation": 2, "version": "next"}

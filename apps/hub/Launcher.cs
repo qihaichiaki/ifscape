@@ -40,6 +40,8 @@ internal partial class Launcher {
 
     private readonly Window window;
     private string library = "", page = "", details = "";
+    private Row forkSource;
+    private string forkToken;
     private bool busy, samples, examples, closed, nativeOnly, webOnly;
     private int refreshing, loadingCover;
     private readonly Dictionary<string, string> studios = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -167,6 +169,10 @@ internal partial class Launcher {
         Btn("Mine").Click += delegate { samples = false; ShowGames(null); };
         Btn("Samples").Click += delegate { samples = true; ShowGames(null); };
         Btn("NewProject").Click += delegate { CreatePage(); };
+        Btn("Fork").Click += delegate {
+            var row = List("Projects").SelectedItem as Row;
+            if (row != null && !busy) CreatePage(row);
+        };
         Btn("GuideNew").Click += delegate { if (!busy) CreatePage(); };
         Btn("GuideBack").Click += delegate { Go("Library"); };
         Btn("GuideRuns").Click += delegate { Go("Run"); };
@@ -174,10 +180,13 @@ internal partial class Launcher {
         Btn("ChooseParent").Click += delegate { Choose("Parent"); };
         Btn("Basic").Click += delegate { Cards(false); };
         Btn("Examples").Click += delegate { Cards(true); };
-        Field("GameName").TextChanged += delegate { Show("CreateIssue", false); ShowPath(); };
-        Field("Parent").TextChanged += delegate { Show("CreateIssue", false); ShowPath(); };
+        Field("GameName").TextChanged += delegate { ResetCreation(); };
+        Field("Parent").TextChanged += delegate { ResetCreation(); };
+        Find<CheckBox>("IncludeArt").Click += delegate { ResetCreation(); };
         Field("Search").TextChanged += delegate { ShowGames(SelectedPath()); };
-        Btn("Save").Click += async delegate { await Work(Save, "正在创建工程…"); };
+        Btn("Save").Click += async delegate {
+            await Work(Save, forkSource != null && forkToken == null ? "正在核对原工程文件…" : "正在创建工程…");
+        };
         Btn("Forget").Click += async delegate {
             string path = SelectedPath();
             if (path != null) await Work(async () => { await Query("hub", "forget", path); await Refresh(null); }, "正在更新最近列表…");
@@ -261,13 +270,37 @@ internal partial class Launcher {
             }
         } catch (Exception ex) { Error(ex); }
     }
-    private void CreatePage() {
+    private void CreatePage(Row source = null) {
+        if (forkSource != null || source != null) Field("GameName").Clear();
+        forkSource = source;
         Go("Create");
         Find<CheckBox>("CreateForWeb").IsChecked = webOnly;
         Find<ScrollViewer>("CreateScroll").ScrollToTop();
-        Cards(false);
+        Label("CreateHeading").Text = source == null ? "新建工程" : "从此工程新建";
+        Label("CreateHint").Text = source == null ? "自动分配存档 ID。已有文件原样保留。" : "新工程使用独立存档，不会自动运行代码。";
+        Show("TemplateBar", source == null);
+        Show("ForkSource", source != null);
+        if (source == null) Cards(false);
+        else {
+            Show("BasicCards", false); Show("ExampleCards", false);
+            Label("ForkName").Text = source.Title;
+            Label("ForkPath").Text = CompactPath(source.Folder);
+            Label("ForkPath").ToolTip = source.Folder;
+            Find<CheckBox>("IncludeArt").IsChecked = true;
+            if (source.Title.Length <= 110 && source.Title.IndexOfAny(Path.GetInvalidFileNameChars()) < 0)
+                Field("GameName").Text = source.Title + " 试验";
+            Note("只复制已保存的内容。请先保存草稿，并确认有权复用该工程和素材。");
+        }
         if (String.IsNullOrWhiteSpace(Field("Parent").Text)) Field("Parent").Text = library;
         Field("GameName").Focus();
+        Field("GameName").SelectAll();
+        ResetCreation();
+    }
+    private void ResetCreation() {
+        forkToken = null;
+        Show("ForkReview", false);
+        Show("CreateIssue", false);
+        Btn("Save").Content = forkSource == null ? "创建并打开工作台   →" : "核对复制内容   →";
         ShowPath();
     }
     private void Cards(bool useExamples) {
@@ -288,6 +321,10 @@ internal partial class Launcher {
         string title = Field("GameName").Text;
         string parent = Field("Parent").Text;
         CheckAbsolute(parent);
+        if (forkSource != null) {
+            await SaveFork(title, parent);
+            return;
+        }
         string template = Find<System.Windows.Controls.Primitives.UniformGrid>(examples ? "ExampleCards" : "BasicCards")
             .Children.OfType<RadioButton>().First(item => item.IsChecked == true).Tag.ToString();
         Json result = await Query("hub", "create", "--parent", parent, "--template", template, "--", title);
@@ -301,6 +338,41 @@ internal partial class Launcher {
             if (reason.Split('\n')[0].Length > 74) reason = "请查看详情，解决问题后重新打开工作台。\n" + reason;
             throw new Exception("工程已建好。" + reason + "\n工程位置    " + path);
         }
+    }
+    private async Task SaveFork(string title, string parent) {
+        var args = new List<string> { "hub", "create", "--parent", parent, "--from", forkSource.Folder };
+        bool preview = forkToken == null;
+        if (Find<CheckBox>("IncludeArt").IsChecked != true) args.Add("--without-art");
+        if (preview) args.Add("--preview");
+        else args.AddRange(new[] { "--expect", forkToken });
+        args.AddRange(new[] { "--", title });
+        ResetCreation();
+        var result = await Query(args.ToArray());
+        if (preview) {
+            if (Get(Child(result, "source"), "id") != Get(forkSource.Data, "id"))
+                throw new Exception("原工程的存档 ID 已改变，请返回工程库刷新后重新选择。");
+            string[] skipped = Rows(result, "omitted").Select(r => Get(r, "path")).ToArray();
+            Label("ForkSummary").Text = "将复制    " + Summary(result);
+            Label("ForkInputs").Text = "包括    " + String.Join("、", Rows(result, "included").Select(r => Get(r, "path")));
+            string skip = String.Join("、", skipped);
+            Label("ForkSkipped").Text = "不复制    存档、反馈、本机设置和其余隐藏项" +
+                (skipped.Length == 0 ? "" : "\n未纳入    " + String.Join("、", skipped.Take(12)) +
+                (skipped.Length > 12 ? " 等 " + skipped.Length + " 项，完整清单见详情" : ""));
+            Label("ForkSkipped").ToolTip = skip.Length > 0 ? skip : null;
+            Label("ForkIdentity").Text = "新存档 ID    " + Get(result, "id");
+            Label("ForkIdentity").ToolTip = Get(result, "savePath");
+            Show("ForkReview", true);
+            forkToken = Get(result, "token");
+            Btn("Save").Content = "创建独立工程   →";
+            Note("请核对复制范围，特别留意外部依赖和授权文件。", false, skipped.Length > 0 ? "未复制的顶层项目\n" + skip : "");
+            Find<FrameworkElement>("ForkReview").BringIntoView();
+            return;
+        }
+        forkSource = null;
+        Field("GameName").Clear(); Field("Parent").Clear();
+        Go("Library");
+        SelectGame(result);
+        Note("独立工程已建好。确认来源可信后，可打开工作台。", false, Get(result, "path"));
     }
     private static void CheckAbsolute(string path) {
         if (path.Length < 3 || !Char.IsLetter(path[0]) || path[1] != ':' || (path[2] != '\\' && path[2] != '/'))
@@ -424,6 +496,7 @@ internal partial class Launcher {
         Label("GameIssue").ToolTip = warning.Length > 0 ? warning :
             String.Join("\n", Rows(data, "issues").Select(i => Get(i, "path") + "   " + Get(i, "message")));
         Btn("Enter").IsEnabled = ok && !busy;
+        Btn("Fork").IsEnabled = ok && !busy;
         Btn("NativePlay").IsEnabled = ok && !busy;
         Btn("ExportGame").IsEnabled = ok && !busy;
         Btn("Enter").Content = studios.ContainsKey(path) ? "工作台已打开" :
@@ -565,7 +638,7 @@ internal partial class Launcher {
         if (busy || closed) return;
         busy = true;
         try {
-            foreach (string id in new[] { "Actions", "GuideNew", "Create", "Enter", "WebStudio", "NativePlay", "ExportGame", "Export", "Play", "Release", "Stop", "UseLibrary" })
+            foreach (string id in new[] { "Actions", "GuideNew", "Create", "Enter", "Fork", "WebStudio", "NativePlay", "ExportGame", "Export", "Play", "Release", "Stop", "UseLibrary" })
                 Find<FrameworkElement>(id).IsEnabled = false;
             Find<ProgressBar>("Busy").IsIndeterminate = true;
             Note(message);

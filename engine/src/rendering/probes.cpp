@@ -1,4 +1,5 @@
 #include "probes.hpp"
+#include "ibl.hpp"
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -7,7 +8,7 @@
 namespace ifscape::render {
 namespace {
 // IFIBL001, little endian. See toolchain/assets/iblfile.py.
-constexpr size_t headerBytes=128, tableBytes=64*64*4;
+constexpr auto headerBytes = IblLayout::headerBytes, tableBytes = IblLayout::tableBytes;
 constexpr int firstUnit=10, lutUnit=13;
 void cubeSampling(bool levels) {
     glTexParameteri(GL_TEXTURE_CUBE_MAP,GL_TEXTURE_MIN_FILTER,levels?GL_LINEAR_MIPMAP_LINEAR:GL_NEAREST);
@@ -18,11 +19,6 @@ void cubeSampling(bool levels) {
 void cube(int unit,const Image& image) {
     glActiveTexture(GL_TEXTURE0+unit);
     glBindTexture(GL_TEXTURE_CUBE_MAP,image.id());
-}
-uint32_t word(const Bytes& data,size_t offset) {
-    uint32_t result;
-    std::memcpy(&result,data.data()+offset,sizeof(result));
-    return result;
 }
 } // namespace
 
@@ -48,23 +44,12 @@ Probes::Probes(Assets& assets) : assets_(assets) {
 const Probes::Map& Probes::load(const std::string& file) {
     if (const auto found=maps_.find(file);found!=maps_.end()) return found->second;
     const auto& data=assets_.bytes(file);
-    auto require=[&](bool ok) {
-        if (!ok) throw std::runtime_error(file+": invalid or truncated Ifscape .ibl map");
-    };
-    require(data.size()>=headerBytes+tableBytes && !std::memcmp(data.data(),"IFIBL001",8));
-    const auto edge=word(data,8);
-    require(edge>=16 && edge<=512 && (edge&(edge-1))==0 && word(data,16)==64);
+    const auto layout = readIbl(data, file);
+    const auto edge = layout.edge;
     Map map;
-    map.levels=0;
-    std::memcpy(map.sh.data(),data.data()+20,27*sizeof(float));
-    for (float x:map.sh) require(std::abs(x)<=1.e6f);
-    for (auto n=edge;n;n>>=1) {
-        map.bytes+=size_t(n)*n*6*8;
-        ++map.levels;
-    }
-    require(data.size()==headerBytes+tableBytes+map.bytes && word(data,12)==uint32_t(map.levels));
-    // Reject negative, infinite or NaN binary16 radiance before GPU upload.
-    for (size_t i=headerBytes+1;i<data.size();i+=2) require(data[i]<0x7c);
+    map.levels = layout.levels;
+    map.sh = layout.sh;
+    map.bytes = layout.bytes;
     if (!table_) {
         glActiveTexture(GL_TEXTURE0+lutUnit);
         glBindTexture(GL_TEXTURE_2D,dfg_.id());

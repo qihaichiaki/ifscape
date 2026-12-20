@@ -15,13 +15,15 @@
 | 启动 Hub 和 CLI | Windows x64、.NET Framework 4.x。已附带 Python 和 Python 依赖 |
 | 使用随包 Lua 播放器 | 支持相应平台的图形驱动。Windows 游戏可在命令行直接运行，Web 预览需要支持 WebGL 2 的 Edge 或 Chrome |
 | Studio 工作台 | 系统浏览器及对应平台的播放器或编译环境 |
-| 编译 Windows C++ 游戏 | Visual Studio Installer 的「使用 C++ 的桌面开发」，勾选 MSVC x64、Windows SDK 和 CMake 工具 |
+| 编译 Windows C++ 游戏 | Visual Studio Installer 的「使用 C++ 的桌面开发」，勾选 MSVC x64、带 DXC 的 Windows SDK 和 CMake 工具 |
 | 编译 Web C++ 游戏 | 带 Web SDK 的工作包、CMake 3.22+ 和 Ninja。可使用 Visual Studio 中的 CMake 工具 |
 | 从 Blender 源文件导出 | 自备 Blender，参考 [Blender 导入说明](Engine/docs/blender.md)。运行随包示例无需 Blender |
 
 纯 Lua 工程在 `game.json` 指定 `script` 入口，例如 `assets/scripts/main.lua`，且 `src` 下没有 `.cpp`。已随包提供对应平台播放器时，试玩、测试和导出直接复用它。脚本与素材更新时会重新核对并打包内容。加入 C++、运行引擎自身的 `build --tests` 或未附该平台播放器时，需要本机编译工具。运行游戏回放请用 `test`。
 
 浏览器不在常见位置时，可在当前 PowerShell 将 `$env:IFSCAPE_BROWSER` 设为其完整路径。需要外置 CMake 与 Ninja 时，可把可执行文件目录加入当前窗口的 `PATH`，从该窗口启动若境中心。检查通过说明已找到依赖，实际运行还会用到本机图形驱动。
+
+编译 Windows 源码时，若境会从 Windows 10/11 SDK 查找 `x64\dxc.exe`。用 `.\Ifscape.Cli.exe hub doctor --require windows-cpp --json` 查看路径与版本。若缺失，在 Visual Studio Installer 中补装含 DXC 的 SDK。已安装独立工具时可将 `$env:IFSCAPE_DXC` 设为 `dxc.exe` 的完整路径，再在同一窗口运行命令。随包 Lua 播放器已嵌入着色器，试玩和导出不需要本机 DXC。图形设备的选择见[Windows 渲染路径](Engine/docs/build.md)。
 
 ## 选择起点
 
@@ -47,6 +49,12 @@
 在第三人称运动中，按 **W** 向前走上台阶，按住 **Shift** 加速，**空格** 跳跃，**F** 出拳。按 **Tab** 观察移动数据。更多键鼠和手柄操作见[操作说明](Engine/templates/locomotion/PLAY.md)。人物与动作使用 Quaternius 的 CC0 资源，工程保留[素材来源和重建步骤](Engine/templates/locomotion/art/SOURCE.md)，导出的玩家包附有 [NOTICE.txt](Engine/templates/locomotion/NOTICE.txt)。
 
 新建时会复制示例并分配独立存档 ID。请修改新工程，保留 `Engine` 内的原例。学习资料包括 [场景](Engine/docs/scenes.md)、[角色](Engine/docs/character3d.md)、[形态键](Engine/docs/morph3d.md)、[导航](Engine/docs/navigation3d.md)、[材质](Engine/docs/materials.md)、[光照](Engine/docs/lighting.md)、[声音](Engine/docs/audio.md) 和 [Studio 三维编辑](Engine/docs/studio-3d.md)。资料中的 `python ifscape.py` 在工作包根目录可换成 `.\Ifscape.Cli.exe`，引用引擎自带示例时使用 `.\Engine\examples\…`。
+
+## 从已有作品开始独立试验
+
+先在工作台保存草稿。回到工程库选中作品，点「从此新建」，填写名称与父目录，再点「核对复制内容」。检查包含项、遗漏项、体积和新存档 ID，特别留意美术原件、授权和自定义插件。取消勾选 `art` 会跳过该目录中的全部内容。出现中途修改提示时请重新核对。
+
+点「创建独立工程」后会选中新作品，打开工作台之前不会运行工程代码。新游戏的存档与原作分开，原来的反馈、工作台历史和 Git 仓库不会进入新工程。命令行使用 `.\Ifscape.Cli.exe new '..\蓝港 试验' --from '..\MyGame' --preview --json`。[完整复制范围与确认命令](Engine/docs/build.md#用现有工程启动独立试验)。
 
 ## 构建与导出
 

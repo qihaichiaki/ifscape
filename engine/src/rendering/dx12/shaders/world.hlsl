@@ -1,0 +1,62 @@
+#include "objects.hlsli"
+#include "vertex.hlsli"
+#include "lighting.hlsli"
+#include "material.hlsli"
+
+float4 MeshPS(Vertex i, bool incoming : SV_IsFrontFace) : SV_Target {
+    DrawData item = draws[drawId];
+    bool front = incoming != ((item.flags.y & Flipped) != 0);
+    if (!front && !(item.flags.y & TwoSided)) discard;
+    coverage(i, item);
+    float3 base, orm, bump;
+    float alpha = i.color.a;
+    if (item.flags.y & Terrain) readGround(item, i.uv, base, orm, bump);
+    else {
+        float4 texel = surfaceMap(item.maps.x, i.uv);
+        base = linearColor(texel.rgb);
+        alpha *= texel.a;
+        bump = surfaceMap(item.maps.z, i.uv).rgb;
+        orm = float3(surfaceMap(item.flags.x, i.uv).r, surfaceMap(item.maps.y, i.uv).gb);
+    }
+    if (alpha < item.properties.x) discard;
+    base *= i.color.rgb;
+    float3 n = mappedNormal(i, bump, item.maps.z ? item.pbr.z : 0, front);
+    if (!front) n = -n;
+    float3 v = normalize(frame.eyeTime.xyz - i.world);
+    if (item.properties.z > 0 && dot(n, v) < 0) n = -n;
+    float metal = saturate(item.pbr.x * orm.b);
+    float rough = clamp(item.pbr.y * orm.g, .075, 1.0);
+    float3 dx = ddx(n), dy = ddy(n);
+    rough = sqrt(min(1.0, rough * rough + min(.12, .18 * (dot(dx, dx) + dot(dy, dy)))));
+    float3 f0 = lerp(.04, base, metal);
+    float3 diffuse = base * (1 - metal);
+    float3 sun = frame.sunDir.xyz;
+    float3 direct = lighting(n, v, sun, diffuse, f0, rough);
+    if (item.properties.z > 0) {
+        float side = saturate(.32 - .68 * dot(n, sun));
+        float forward = pow(saturate(dot(v, -sun)), 4);
+        direct += diffuse * item.properties.z * side * (.23 + .52 * forward);
+    }
+    direct *= frame.sunLight.rgb;
+    float3 worldDx = ddx(i.world), worldDy = ddy(i.world);
+    [loop]
+    for (uint k = 0; k < frame.counts.z; ++k) {
+        float3 l;
+        float3 energy = localRadiance(lights[k], i.world, l);
+        if (dot(n, l) > 0 && any(energy > 0)) {
+            energy *= cookieFilter(lights[k], i.world, worldDx, worldDy);
+            direct += lighting(n, v, l, diffuse, f0, rough) * energy;
+        }
+    }
+    float3 ambient = lerp(frame.ground.rgb * .32, frame.ambient.rgb * .8, .5 + .5 * n.y);
+    float3 f = lerp(f0, max(1.0 - rough, f0), fresnelWeight(dot(n, v)));
+    float3 gain = f * (1.0 - .67 * rough);
+    float3 specular = skyProbe(reflect(-v, n)) * gain;
+    float3 indirect = ambient * diffuse * (1.0 - f * .75) + specular;
+    indirect = probeLight(i.world, n, v, f0, diffuse, rough, indirect, specular, gain);
+    float occlusion = lerp(1, orm.r, item.pbr.w);
+    float3 color = (item.flags.y & Unlit) ? base : direct + indirect * occlusion;
+    color += (item.emission.rgb + i.tint.rgb * item.emission.w) * linearColor(surfaceMap(item.maps.w, i.uv).rgb);
+    color = fog(clamp(color, 0, 128), -v, distance(frame.eyeTime.xyz, i.world));
+    return float4(color, (item.flags.y & Transparent) ? alpha : 1.0);
+}

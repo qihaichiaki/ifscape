@@ -22,6 +22,7 @@ PREFERRED = {
     "lua:animationGraph3D": "docs/animation_graph3d.md",
     "lua:context": "templates/basic3d/assets/scripts/main.lua",
     "cli:build": "docs/build.md",
+    "cli:run": "docs/build.md",
     "cli:test": "docs/build.md",
     "cli:package": "docs/build.md",
     "cli:validate": "docs/build.md",

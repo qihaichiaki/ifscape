@@ -1,0 +1,148 @@
+#include "scene.hpp"
+#include <algorithm>
+#include <stdexcept>
+
+namespace ifscape::render::dx12 {
+RawBuffer::RawBuffer(Device& d, size_t size) : view(d), capacity((size + 15) & ~size_t(15)) {
+    if (!size || capacity > UINT32_MAX)
+        throw std::runtime_error("D3D12 invalid geometry size");
+    data = d.buffer(capacity, D3D12_RESOURCE_STATE_COMMON);
+    D3D12_SHADER_RESOURCE_VIEW_DESC desc{};
+    desc.Format = DXGI_FORMAT_R32_TYPELESS;
+    desc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+    desc.ViewDimension = D3D12_SRV_DIMENSION_BUFFER;
+    desc.Buffer.NumElements = UINT(capacity / 4);
+    desc.Buffer.Flags = D3D12_BUFFER_SRV_FLAG_RAW;
+    d.gpu->CreateShaderResourceView(data.Get(), &desc, view.cpu());
+}
+unsigned RawBuffer::append(Device& d, const void* src, size_t size) {
+    auto block = d.upload(size, 16);
+    const size_t offset = used;
+    used += (size + 15) & ~size_t(15);
+    if (used > capacity)
+        throw std::runtime_error("D3D12 geometry upload exceeds page");
+    std::memcpy(block.data, src, size);
+    d.cmd->CopyBufferRegion(data.Get(), offset, block.buffer, block.offset, size);
+    return unsigned(offset);
+}
+void RawBuffer::finish(Device& d) {
+    d.barrier(data.Get(), D3D12_RESOURCE_STATE_COPY_DEST, shaderRead | D3D12_RESOURCE_STATE_INDEX_BUFFER);
+}
+Model::Model(Device& d, Assets& assets, Images& images, const std::string& path) {
+    decodeModel(assets, path, *this,
+                [&](MeshPart&& base, MaterialSource&& material, std::span<const MeshVertex> vertices,
+                    std::span<const uint32_t> indices) {
+                    // Pack neighboring primitives into one physical allocation while
+                    // retaining independent index-buffer views for ExecuteIndirect.
+                    const auto required = (base.bytes + 15) & ~size_t(15);
+                    if (pages.empty() || pages.back().capacity - pages.back().used < required) {
+                        const size_t preferred =
+                            pages.empty() ? 65536 : std::min<size_t>(pages.back().capacity * 2, 1024 * 1024);
+                        pages.emplace_back(d, (std::max(preferred, required) + 65535) & ~size_t(65535));
+                    }
+                    auto& page = pages.back();
+                    auto& part = sections.emplace_back();
+                    static_cast<MeshPart&>(part) = std::move(base);
+                    const auto v = page.append(d, vertices.data(), vertices.size_bytes());
+                    const auto i = page.append(d, indices.data(), indices.size_bytes());
+                    const auto address = page.data->GetGPUVirtualAddress() + i;
+                    part.vertexCount = uint(vertices.size());
+                    part.geometry = uint4(page.view.id(), v, i, uint(indices.size()));
+                    part.indexView = uint4(uint(address), uint(address >> 32), uint(indices.size_bytes()),
+                                           uint(DXGI_FORMAT_R32_UINT));
+                    auto& dst = part.material;
+                    static_cast<Surface&>(dst) = std::move(material);
+                    dst.base = images.map(material.base);
+                    dst.metalRough = images.map(material.metalRough);
+                    dst.normal = images.map(material.normal);
+                    dst.occlusion = images.map(material.occlusion);
+                    dst.glow = images.map(material.glow);
+                });
+    for (auto& page : pages)
+        page.finish(d);
+}
+size_t Model::bytes() const {
+    size_t result = 0;
+    for (auto& page : pages)
+        result += page.capacity;
+    return result;
+}
+Instances::Instances(Device& d, std::span<const Mat4> records)
+    : buffer(d, records.size_bytes()), count(uint(records.size())) {
+    buffer.append(d, records.data(), records.size_bytes());
+    buffer.finish(d);
+}
+Scene::Scene(Device& d, Assets& a, Images& images) : d_(d), assets_(a), images_(images) {
+}
+const Model& Scene::model(const std::string& path) {
+    if (auto it = models_.find(path); it != models_.end())
+        return *it->second;
+    auto next = std::make_shared<Model>(d_, assets_, images_, path);
+    geometryBytes_ += next->bytes();
+    return *models_.emplace(path, std::move(next)).first->second;
+}
+const Instances& Scene::instances(const std::string& path) {
+    if (auto it = placements_.find(path); it != placements_.end())
+        return *it->second;
+    Placements asset;
+    const auto data = asset.decode(assets_, path);
+    auto next = std::make_shared<Instances>(d_, data);
+    geometryBytes_ += next->buffer.capacity;
+    return *placements_.emplace(path, std::move(next)).first->second;
+}
+void Scene::preload(const std::string& path) {
+    const auto ext = assetExtension(path);
+    if (ext == ".gltf" || ext == ".glb" || path.starts_with("@"))
+        model(path);
+    else if (ext == ".ibl")
+        panorama(path);
+    else if (ext == ".instances")
+        instances(path);
+}
+void Scene::prepare(const World& world) {
+    environmentMaps(world);
+    for (const auto& [id, e] : world.entities()) {
+        if (e.light && !e.light->cookie.empty())
+            images_.get(e.light->cookie);
+        if (!e.mesh)
+            continue;
+        const auto& m = *e.mesh;
+        model(m.model).select(m.nodes, mask_, m.model);
+        if (!m.lodModel.empty())
+            model(m.lodModel).select(m.nodes, mask_, m.lodModel);
+        if (!m.instances.empty())
+            instances(m.instances);
+        if (!m.texture.empty())
+            images_.get(m.texture, true);
+        for (auto& [name, s] : m.materials)
+            for (const auto* path : {&s.albedo, &s.normal, &s.orm, &s.emissionMap})
+                if (!path->empty())
+                    images_.get(*path, true);
+    }
+}
+void Scene::trim(const Assets::Names& keep) {
+    probes.clear();
+    std::erase_if(maps_, [&](auto& row) {
+        if (keep.contains(row.first))
+            return false;
+        d_.retire(row.second);
+        return true;
+    });
+    poses_ = {};
+    palettes_.clear();
+    std::erase_if(models_, [&](auto& row) {
+        if (!row.first.starts_with("assets/") || keep.contains(row.first))
+            return false;
+        geometryBytes_ -= row.second->bytes();
+        d_.retire(row.second);
+        return true;
+    });
+    std::erase_if(placements_, [&](auto& row) {
+        if (keep.contains(row.first))
+            return false;
+        geometryBytes_ -= row.second->buffer.capacity;
+        d_.retire(row.second);
+        return true;
+    });
+}
+} // namespace ifscape::render::dx12

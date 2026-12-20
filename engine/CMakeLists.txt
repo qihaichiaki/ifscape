@@ -132,10 +132,12 @@ add_library(ifscape_render STATIC
   src/rendering/shadow_cache.cpp
   src/rendering/stage.cpp
   src/rendering/temporal.cpp
+  src/rendering/ibl.cpp
   src/rendering/probes.cpp
 )
 if(NOT EMSCRIPTEN)
-  target_sources(ifscape_render PRIVATE src/rendering/native_device.cpp)
+  target_sources(ifscape_render PRIVATE src/rendering/native_device.cpp src/rendering/bc7.cpp)
+  include(src/rendering/dx12/Direct3D.cmake)
 endif()
 if(NOT IFSCAPE_RELEASE AND NOT EMSCRIPTEN)
   target_sources(ifscape_render PRIVATE src/rendering/capture.cpp src/rendering/bake_field.cpp)

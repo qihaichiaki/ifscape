@@ -1,0 +1,292 @@
+#include "scene.hpp"
+#include "rendering/frame_data.hpp"
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/ext/matrix_clip_space.hpp>
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+namespace ifscape::render::dx12 {
+namespace {
+const Material3D& overrideFor(const Surface& mat, const Mesh& mesh) {
+    auto it = mesh.materials.find(mat.name);
+    if (it == mesh.materials.end())
+        it = mesh.materials.find("*");
+    return it == mesh.materials.end() ? mat.surface : it->second;
+}
+Vec4 linearTint(Vec4 c) {
+    return Vec4(radiance(Vec3(c)), c.a);
+}
+float property(float surface, float instance, float source) {
+    return surface >= 0 ? surface : instance >= 0 ? instance : source;
+}
+} // namespace
+void Scene::material(DrawData& out, const Mesh& mesh, const SurfaceMaps<Image>& mat) {
+    const auto& slot = overrideFor(mat, mesh);
+    const auto map = [&](const std::string& name, const Image& fallback) -> uint {
+        if (!name.empty())
+            return images_.get(name, true)->id();
+        return fallback ? fallback->id() : 0;
+    };
+    const bool ground = mat.groundScale.x > 0;
+    out.maps = {map(slot.albedo.empty() ? mesh.texture : slot.albedo, mat.base), map(slot.orm, mat.metalRough),
+                map(slot.normal, mat.normal), map(slot.emissionMap, mat.glow)};
+    out.flags.x = ground ? mat.occlusion->id() : map(slot.orm, mat.occlusion);
+    out.flags.y = (mesh.doubleSided || mat.doubleSided ? TwoSided : 0) | (mesh.unlit || mat.unlit ? Unlit : 0) |
+                  (mesh.castShadow ? CastShadow : 0) | (mesh.receiveShadow ? ReceiveShadow : 0) |
+                  (ground ? Terrain : 0) | (mat.blend || mesh.color.a * slot.color.a < .999f ? Transparent : 0);
+    out.factor = mat.factor * linearTint(slot.color);
+    out.tint = linearTint(mesh.color);
+    out.emission = Vec4(mat.emissive + slot.emission, mesh.emissive);
+    out.pbr = {property(slot.metallic, mesh.metallic, mat.metallic),
+               property(slot.roughness, mesh.roughness, mat.roughness),
+               property(slot.normalScale, -1, slot.normal.empty() ? mat.normalScale : 1.f),
+               property(slot.occlusion, -1, slot.orm.empty() ? mat.occlusionStrength : 1.f)};
+    const auto uv = slot.uvOffset + Vec2(glm::fract(glm::dvec2(slot.scroll) * time_));
+    out.mapping = ground ? Vec4(1, 1, 0, 0) : Vec4(slot.uvScale, uv);
+    out.properties = {mat.cutoff, slot.pin ? -slot.sway : slot.sway, slot.transmission, slot.mirror};
+    out.groundScale = mat.groundScale;
+    out.groundExtent = mat.groundExtent;
+}
+uint Scene::palette(const std::vector<Mat4>& entries) {
+    auto [it, inserted] = palettes_.try_emplace(&entries, uint(bones.size()));
+    if (inserted) {
+        bones.insert(bones.end(), entries.begin(), entries.end());
+        poses_.upload(entries.size() * sizeof(Mat4));
+    }
+    return it->second;
+}
+Box Scene::shape(DrawData& out, const MorphGeometry& data, const Pose& pose) {
+    const auto weights = std::span(pose.morphs).subspan(data.first, data.targets.size());
+    Box result;
+    bool moving = false;
+    for (size_t i = 0; i < weights.size(); ++i) {
+        moving |= weights[i] != 0 && !data.targets[i].channels.empty();
+        result.center += data.targets[i].offset.center * weights[i];
+        result.half += data.targets[i].offset.half * std::abs(weights[i]);
+    }
+    if (moving) {
+        for (int i = 0; i < 3; ++i) {
+            if (!std::isfinite(std::abs(result.center[i]) + result.half[i]))
+                throw std::runtime_error("morph weights exceed the position range");
+            if (data.column[i] >= 0)
+                out.morph[i] = uint(shapes.size() + data.column[i]);
+        }
+        out.morph.w = uint(data.stride);
+        data.bake(weights, morph_);
+        shapes.insert(shapes.end(), morph_.begin(), morph_.end());
+    }
+    return result;
+}
+void Scene::add(const Mesh& mesh, const Mat4& matrix, bool distant, float weight, float terrainWeight) {
+    const auto& file = distant ? mesh.lodModel : mesh.model;
+    const auto& src = model(file);
+    src.select(mesh.nodes, mask_, file);
+    const bool animated = !mesh.animation.empty() || !mesh.blendAnimation.empty() || !mesh.layers.empty() ||
+                          !mesh.constraints.empty() || !mesh.morphs.empty();
+    const auto* stream = mesh.instances.empty() ? nullptr : &instances(mesh.instances);
+    if (stream && (animated || !mesh.occluders.empty()))
+        throw std::invalid_argument(mesh.instances + ": placements require a rigid mesh without occluder capsules");
+    const Pose& pose = animated && !(distant && src.clips().empty()) ? poses_.get(src, mesh, distant) : src.bindPose;
+    for (const auto& section : src.sections) {
+        if (!mask_.empty() && !mask_[section.node])
+            continue;
+        DrawData item{};
+        material(item, mesh, section.material);
+        const bool alpha = item.flags.y & Transparent;
+        if (stream && (alpha || section.skin >= 0 || section.morph))
+            throw std::invalid_argument(mesh.instances + ": placements require rigid OPAQUE or MASK geometry");
+        const bool skinned = section.skin >= 0;
+        const auto& node = pose.matrices[section.node];
+        item.object = stream || skinned ? matrix : matrix * node;
+        item.node = stream ? node : Mat4(1);
+        if (glm::determinant(glm::mat3(item.object)) * (stream ? glm::determinant(glm::mat3(node)) : 1.f) < 0)
+            item.flags.y |= Flipped;
+        item.geometry = section.geometry;
+        item.indexView = section.indexView;
+        item.detail = {mesh.nearFade, weight, terrainWeight, section.material.groundHeightBlend};
+        item.morph = uint4(NoOffset, NoOffset, NoOffset, 0);
+        const Box shift = section.morph ? shape(item, *section.morph, pose) : Box{};
+        const auto* skin = skinned ? &pose.palettes[section.skin] : nullptr;
+        item.flags.z = skin ? palette(*skin) : NoOffset;
+        item.flags.w = stream ? stream->buffer.view.id() : 0;
+        const Box box = skin ? section.posedBox(*skin, &shift) : section.box.expandedBy(shift);
+        item.center = Vec4(box.center, 1);
+        const float gust = std::abs(item.properties.y) * (glm::length(Vec2(state.fogWind.z, state.fogWind.w)) * 1.4f);
+        item.halfBox = Vec4(box.half, gust);
+        item.range = uint4(stream ? stream->count : 1, slots, section.vertexCount, 0);
+        item.distances = Vec4(0);
+        if (stream) {
+            if (stream->count > 16777216u - slots)
+                throw std::runtime_error("D3D12 too many visible-placement candidates (limit 16777216)");
+            const float start = distant ? mesh.lodDistance : 0;
+            const float end = !distant && !mesh.lodModel.empty() ? mesh.lodDistance : mesh.cullDistance;
+            item.distances = {start, end, std::min(start, mesh.fadeDistance),
+                              std::min(std::max(0.f, end - start), mesh.fadeDistance)};
+            for (uint first = 0; first < stream->count; first += 64)
+                jobs.push_back({uint(draws.size()), first});
+            slots += stream->count;
+        }
+        triangles_ += uint64_t(section.count / 3) * item.range.x;
+        if (alpha) {
+            const auto distance = glm::length(Vec3(state.eyeTime) - Vec3(item.object * item.center));
+            alpha_.push_back({item, distance});
+        } else
+            draws.push_back(item);
+    }
+}
+void Scene::environment(const Context& c, Viewport viewport) {
+    const auto& env = c.world.environment;
+    const auto& camera = c.world.camera3d;
+    const auto aspect = float(c.width) / c.height;
+    const auto h = camera.height * .5f;
+    // Explicit zero-to-one reversed Z. Never change GLM's global conventions:
+    // gameplay projects through the same camera on every host.
+    const auto projection =
+        camera.ortho ? glm::orthoRH_ZO(-h * aspect, h * aspect, -h, h, camera.farPlane, camera.nearPlane)
+                     : glm::perspectiveRH_ZO(glm::radians(camera.fov), aspect, camera.farPlane, camera.nearPlane);
+    state.vp = projection * glm::lookAt(camera.eye, camera.target, camera.up);
+    state.inverseVP = glm::inverse(state.vp);
+    const auto rows = glm::transpose(state.vp);
+    state.planes[0] = rows[3] + rows[0];
+    state.planes[1] = rows[3] - rows[0];
+    state.planes[2] = rows[3] + rows[1];
+    state.planes[3] = rows[3] - rows[1];
+    state.planes[4] = rows[2];
+    state.planes[5] = rows[3] - rows[2];
+    for (auto& plane : state.planes)
+        plane /= glm::length(Vec3(plane));
+    state.eyeTime = Vec4(camera.eye, float(c.worldTime));
+    state.sunDir = Vec4(glm::normalize(env.direction), env.sunSize);
+    state.sunLight = Vec4(radiance(env.sun) * env.intensity, env.shadows ? 1.f : 0.f);
+    state.sky = Vec4(radiance(env.sky), env.haze);
+    state.horizon = Vec4(radiance(env.horizon), env.bloomThreshold);
+    state.ground = Vec4(radiance(env.ground), camera.ortho ? 1.f : 0.f);
+    state.ambient = Vec4(radiance(env.ambient), env.filmic ? 1.f : 0.f);
+    state.fogWind = {env.fogStart, env.fogEnd, env.wind.x, env.wind.y};
+    state.grade = {std::exp2(env.exposure), env.bloom, env.vignette, env.saturation};
+    auto gains =
+        glm::exp2(Vec3(.65f * env.warmth + .2f * env.tint, -.45f * env.tint, -.7f * env.warmth + .2f * env.tint));
+    gains /= glm::dot(gains, Vec3(.2126f, .7152f, .0722f));
+    state.balance = Vec4(gains, env.contrast);
+    state.screen = {viewport.width, viewport.height, 1.f / viewport.width, 1.f / viewport.height};
+    state.mist = {env.mistDensity, env.mistHeight, 1.f / env.mistHalfHeight, env.mistSun};
+    state.mistTint = Vec4(radiance(env.mistColor), env.ambientOcclusion);
+    state.clouds = {env.clouds, env.cloudScale, env.cloudSpeed, env.stars};
+    state.night = {env.moon, env.nebula, env.aurora, env.shafts};
+    environmentMaps(c.world);
+    for (const auto& [id, e] : c.world.entities()) {
+        if (!e.light || !e.visible || e.light->range <= 0 || e.light->intensity <= 0)
+            continue;
+        const auto& lamp = *e.light;
+        const auto world = c.world.matrix(id);
+        const auto z = -Vec3(world[2]);
+        const auto axis = glm::length(z) > 1e-6f ? glm::normalize(z) : Vec3(0, 0, -1);
+        const float cone = glm::radians(lamp.cone);
+        lights.push_back({Vec4(Vec3(world[3]), lamp.range),
+                          Vec4(radiance(lamp.color) * lamp.intensity, cone > 0 ? std::cos(cone) : -2.f),
+                          Vec4(axis, std::cos(cone * (1 - lamp.softness))),
+                          Vec4(lamp.shadows ? 1.f : 0.f, lamp.scatter, lamp.priority, 0), Vec4(0), Vec4(0)});
+        if (!lamp.cookie.empty() && lamp.cone > 0) {
+            auto& light = lights.back();
+            Vec3 up(world[1]);
+            if (glm::length(glm::cross(axis, up)) < 1e-6f)
+                up = std::abs(axis.y) > .95f ? Vec3(0, 0, 1) : Vec3(0, 1, 0);
+            const Vec3 right = glm::normalize(glm::cross(axis, up));
+            const float scale = .5f / std::tan(cone);
+            light.cookieU = Vec4(right * scale, 0);
+            light.cookieV = Vec4(glm::cross(axis, right) * scale, 0);
+            light.volume.w = float(images_.get(lamp.cookie)->id());
+        }
+    }
+}
+void Scene::gather(const Context& c, Viewport viewport) {
+    time_ = c.worldTime;
+    draws.clear();
+    bones.clear();
+    shapes.clear();
+    lights.clear();
+    jobs.clear();
+    alpha_.clear();
+    poses_.clear();
+    palettes_.clear();
+    slots = opaque = 0;
+    triangles_ = fragments_ = 0;
+    environment(c, viewport);
+    for (const auto& [id, e] : c.world.entities()) {
+        if (!e.visible || !e.mesh || e.mesh->color.a <= 0)
+            continue;
+        const auto& m = *e.mesh;
+        const auto matrix = e.parent.empty() ? e.matrix() : c.world.matrix(id);
+        if (std::abs(glm::determinant(glm::mat3(matrix))) < 1e-10f)
+            continue;
+        if (!m.instances.empty()) {
+            add(m, matrix, false, 1);
+            if (!m.lodModel.empty())
+                add(m, matrix, true, 1);
+            continue;
+        }
+        const float distance = glm::distance(c.world.camera3d.eye, Vec3(matrix[3]));
+        if (m.cullDistance > 0 && distance >= m.cullDistance)
+            continue;
+        const auto fade = [&](float a, float b) {
+            return m.fadeDistance <= 0 || b <= a ? 1.f
+                                                 : std::min(1.f, (b - distance) / std::min(b - a, m.fadeDistance));
+        };
+        const bool distant = !m.lodModel.empty() && distance >= m.lodDistance;
+        if (!distant && !m.lodModel.empty()) {
+            const float keep = fade(0, m.lodDistance);
+            const auto& parts = model(m.model).sections;
+            if (keep < 1 && parts.size() == 1 && parts.front().terrainTarget)
+                add(m, matrix, false, 1, 1 - keep);
+            else {
+                add(m, matrix, false, keep);
+                if (keep < 1)
+                    add(m, matrix, true, -keep);
+            }
+        } else
+            add(m, matrix, distant, fade(m.lodDistance, m.cullDistance));
+    }
+    for (const auto& p : c.particles) {
+        if (!p.in3D || p.model.empty() || p.life <= 0)
+            continue;
+        const float t = std::clamp(p.age / p.life, 0.f, 1.f);
+        const auto size = p.aspect * glm::mix(p.size, p.endSize, t);
+        const auto color = glm::mix(p.color, p.endColor, t);
+        if (color.a <= 0 || glm::any(glm::lessThanEqual(size, Vec3(.0001f))))
+            continue;
+        Mesh m;
+        m.model = p.model;
+        m.color = Vec4(Vec3(color), 1);
+        m.emissive = p.glow;
+        m.castShadow = false;
+        add(m, Transform{p.position, p.angles, size}.matrix(), false, color.a);
+        ++fragments_;
+    }
+    opaque = uint(draws.size());
+    std::stable_sort(alpha_.begin(), alpha_.end(),
+                     [](const Alpha& a, const Alpha& b) { return a.distance > b.distance; });
+    for (auto& entry : alpha_)
+        draws.push_back(entry.data);
+    state.counts = {uint(draws.size()), uint(jobs.size()), uint(lights.size()), opaque};
+}
+Json Scene::stats() const {
+    Json result = {{"models", models_.size()},
+                   {"placementStreams", placements_.size()},
+                   {"geometryBytes", geometryBytes_},
+                   {"drawCandidates", draws.size()},
+                   {"placementCandidates", slots},
+                   {"triangleCandidates", triangles_},
+                   {"lights", lights.size()},
+                   {"fragments", fragments_},
+                   {"reverseZ", true},
+                   {"morphUploadBytes", shapes.size() * 4}};
+    poses_.describe(result);
+    size_t probeBytes = dfg_ ? dfg_->bytes : 0;
+    for (auto& [name, map] : maps_)
+        probeBytes += map->bytes;
+    result["probeBytes"] = probeBytes;
+    result["probes"] = maps_.size();
+    return result;
+}
+} // namespace ifscape::render::dx12

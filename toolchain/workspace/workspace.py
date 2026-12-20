@@ -266,6 +266,22 @@ def guard(path) -> Path:
     return policy().guard(path)
 
 
+def direct_policy() -> Policy:
+    """A path-only operation must never enumerate a project library or its siblings.
+
+    Preserve both local and override exclusions and the installation's current
+    and historical personal paths. Discovery of other installations belongs
+    to the Hub library, never to the act of copying a selected project.
+    """
+    rules = replace(policy(), root=None, _installed=None)
+    paths = locations.resolve()
+    rules._protected = rules.protected() | {
+        locations.session_registry(),
+        *(paths[k] for k in ("data", *locations.PERSISTENT)),
+    }
+    return rules
+
+
 def guard_project(path) -> Path:
     return policy().guard_project(path)
 

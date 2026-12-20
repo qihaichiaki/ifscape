@@ -188,6 +188,9 @@
          </DockPanel>
          <TextBlock x:Name="Info" Foreground="{StaticResource Dim}" FontSize="12" TextTrimming="CharacterEllipsis" Margin="0,5,0,9"/>
          <DockPanel Margin="0,0,0,10">
+          <Button x:Name="Fork" DockPanel.Dock="Right" Content="从此新建" Height="24" Margin="6,0,0,0"
+                  Style="{StaticResource Small}" Padding="8,0" FontSize="12"
+                  ToolTip="从已保存的版本创建独立游戏，先核对复制范围。新工程使用独立存档。"/>
           <Button x:Name="CopyPath" DockPanel.Dock="Right" Height="22" Width="25" Padding="0" Margin="5,0,0,0" FontSize="12"
             AutomationProperties.Name="复制工程路径" FontFamily="Segoe MDL2 Assets" Content="&#xE8C8;" ToolTip="复制完整工程路径 · 在工程列表按 Ctrl + C"/>
           <TextBlock x:Name="PathInfo" Foreground="{StaticResource Dim}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
@@ -295,11 +298,11 @@
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
      <DockPanel>
       <Button x:Name="Back" Content="返回工程库" Style="{StaticResource Small}" DockPanel.Dock="Right"/>
-      <TextBlock Style="{StaticResource Heading}" Text="新建工程"/>
+      <TextBlock x:Name="CreateHeading" Style="{StaticResource Heading}" Text="新建工程"/>
      </DockPanel>
      <ScrollViewer x:Name="CreateScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,9,0,3">
       <StackPanel MaxWidth="700" VerticalAlignment="Center" Margin="0,3,0,4">
-       <DockPanel Margin="0,0,0,12">
+       <DockPanel x:Name="TemplateBar" Margin="0,0,0,12">
         <CheckBox x:Name="CreateForWeb" DockPanel.Dock="Right" Content="在 Web 工作台中打开" VerticalAlignment="Center"
                   ToolTip="默认使用 Windows 原生播放器。需要测试浏览器版本时勾选。"/>
         <StackPanel Orientation="Horizontal">
@@ -341,6 +344,17 @@
          <TextBlock Style="{StaticResource Hint}" Text="可在「开发环境」中检查。" Margin="0,5,0,0"/>
         </StackPanel>
        </UniformGrid>
+       <Border x:Name="ForkSource" Visibility="Collapsed" Background="#1B303D" CornerRadius="8" Padding="16,10">
+        <DockPanel>
+         <CheckBox x:Name="IncludeArt" IsChecked="True" Content="一并复制 art 目录中的创作素材" FontSize="13"
+                   DockPanel.Dock="Right" VerticalAlignment="Center" Margin="12,0,0,0"
+                   ToolTip="保留原始素材、制作脚本和内附的来源说明。若跳过此目录，请另行核对资源授权。"/>
+         <StackPanel>
+          <TextBlock x:Name="ForkName" FontWeight="SemiBold" FontSize="16" TextTrimming="CharacterEllipsis"/>
+          <TextBlock x:Name="ForkPath" Style="{StaticResource Hint}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" Margin="0,4,0,0"/>
+         </StackPanel>
+        </DockPanel>
+       </Border>
        <Grid Margin="0,14,0,0">
         <Grid.ColumnDefinitions><ColumnDefinition Width="78"/><ColumnDefinition/></Grid.ColumnDefinitions>
         <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="10"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
@@ -352,6 +366,12 @@
          <TextBox x:Name="Parent" AutomationProperties.Name="父目录"/>
         </DockPanel>
        </Grid>
+       <StackPanel x:Name="ForkReview" Visibility="Collapsed" Margin="0,16,0,0">
+        <TextBlock x:Name="ForkSummary" Foreground="{StaticResource Mint}" FontWeight="SemiBold" TextWrapping="Wrap"/>
+        <TextBlock x:Name="ForkInputs" Margin="0,6,0,0" FontSize="13" TextWrapping="Wrap"/>
+        <TextBlock x:Name="ForkSkipped" Foreground="{StaticResource Gold}" Margin="0,6,0,0" FontSize="13" TextWrapping="Wrap"/>
+        <TextBlock x:Name="ForkIdentity" Style="{StaticResource Hint}" Margin="0,6,0,0"/>
+       </StackPanel>
        <TextBlock x:Name="CreateIssue" Margin="0,8,0,0" Foreground="{StaticResource Gold}" FontSize="13" TextWrapping="Wrap" Visibility="Collapsed"/>
       </StackPanel>
      </ScrollViewer>
@@ -359,7 +379,7 @@
       <Button x:Name="Save" DockPanel.Dock="Right" Content="创建并打开工作台   →" Style="{StaticResource Primary}" Height="40"/>
       <StackPanel VerticalAlignment="Center" Margin="0,0,14,0">
        <TextBlock x:Name="Destination" FontSize="13" TextTrimming="CharacterEllipsis"/>
-       <TextBlock Text="自动分配存档 ID。已有文件原样保留。" Style="{StaticResource Hint}" Margin="0,4,0,0"/>
+       <TextBlock x:Name="CreateHint" Text="自动分配存档 ID。已有文件原样保留。" Style="{StaticResource Hint}" Margin="0,4,0,0"/>
       </StackPanel>
      </DockPanel>
     </Grid>

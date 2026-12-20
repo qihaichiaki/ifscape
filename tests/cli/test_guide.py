@@ -38,6 +38,7 @@ class GuideTests(unittest.TestCase):
             "给网格换材质": "scene:mesh.materials",
             "c.footing3D": "lua:footing3D",
             "windowsTextures": "scene:player",
+            "d3d12": "scene:player",
             "frozen": "lua:context",
         }
         for terms, key in cases.items():
@@ -119,6 +120,7 @@ class GuideTests(unittest.TestCase):
             self.assertNotIn("--profile", web["example"]["code"])
         web = self.query("--detail", "cli:benchmark", "--target", "web")["item"]
         self.assertIn("--profile", web["unsupportedOptions"])
+        self.assertNotIn("d3d12", self.query("--target", "web", "--detail", "scene:player")["item"]["example"]["code"])
         self.assertEqual(
             self.items["cli:benchmark"]["options"]["--warmup"]["default"], app._parse(["benchmark"]).warmup
         )

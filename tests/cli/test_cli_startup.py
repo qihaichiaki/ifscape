@@ -56,6 +56,7 @@ class StartupTests(unittest.TestCase):
             ["build", "--json", "-p", "web", "demo"],
             ["--json", "build", "demo", "--no-build"],
             ["inspect", "--renderer", "gl43", "--select", "/scene", "--frames", "3", "demo"],
+            ["run", "demo", "--renderer", "d3d12", "--detach"],
             ["new", "远景", "--title", "--json"],
             ["--json", "new", "--", "--build"],
             ["--project", "demo", "validate"],

@@ -7,7 +7,7 @@ import sys
 
 from toolchain.paths import TOOLS
 from toolchain.projects.project import Problem, ROOT, read_object
-from toolchain.inspection.replay import lookup
+from toolchain.inspection.replay import graphics_device, lookup
 
 # The rendering backend and the audio clock may vary independently of the game.
 OBSERVATIONS = ("performance", "resources", "audio", "logs")
@@ -143,8 +143,10 @@ def dispatch(args):
         raise Problem("usage", "Use --tolerance N with a nonnegative finite number for JSON.")
     docs = [read_object(p) for p in paths]
     ignored = []
+    devices = []
     if not args.raw:
         docs = [state(doc, args.snapshot) for doc in docs]
+        devices = [graphics_device(doc) for doc in docs]
         if not all(isinstance(s, dict) and {"frame", "entities", "state", "scene"} <= s.keys() for s in docs):
             raise Problem("bad_state", "Use complete --report files from inspect, or pass --raw for arbitrary JSON.")
         if not args.select:
@@ -153,4 +155,6 @@ def dispatch(args):
                 ignored.extend(("generation", "version"))
             docs = [{k: v for k, v in doc.items() if k not in ignored} for doc in docs]
     result = differences(*docs, tolerance, args.limit, args.select)
+    if any(devices):
+        result["devices"] = {"before": devices[0], "after": devices[1]}
     return {**result, "kind": "json" if args.raw else "state", "snapshot": args.snapshot, "ignored": ignored}

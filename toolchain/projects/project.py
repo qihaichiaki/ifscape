@@ -17,6 +17,7 @@ from toolchain.paths import EXAMPLES, ROOT
 
 VERSION = re.search(r"project\(Ifscape VERSION ([0-9.]+)", (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")).group(1)
 DIST = ROOT / "dist" / f"v{VERSION}"
+WINDOWS_RENDERERS = ("auto", "gl33", "gl43", "d3d12")
 ID = re.compile(r"[a-z][a-z0-9_]{0,47}")
 RESERVED = re.compile(r"con|prn|aux|nul|com\d|lpt\d", re.I)
 # Only reviewed learning projects may be copied by name or bundled in a kit.
@@ -328,13 +329,15 @@ def new_project(target: str, template: str | None, name: str | None, title: str 
             "path": str(dest), "template": template, "title": game["title"]}
 
 
-def _publish(pending: Path, dest: Path):
+def _publish(pending: Path, dest: Path, *, recheck=None, direct=False):
     """Publish once, without overwriting a concurrent creator's project."""
     from toolchain.workspace import workspace, locations
 
     def check():
-        _destination(workspace.policy(), dest)
+        _destination(workspace.direct_policy() if direct else workspace.policy(), dest)
         locations.protect_generated(dest)
+        if recheck:
+            recheck()
 
     check()
     locations.retry_sharing(lambda: pending.rename(dest), recheck=check)

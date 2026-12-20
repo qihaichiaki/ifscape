@@ -28,6 +28,8 @@ if ($b.ok) { Start-Process -FilePath $b.page }
 
 ## 选取时刻
 
+比较不同图形路径时，保留相同工程、脚本和采样位置。`index.json` 的 `host` 区分 `opengl`、`d3d12` 与 `webgl2`，Windows 上用 `device.path` 核对实际使用的路径。`--against` 会保留参照版的设备信息。对两份 `inspect` 报告使用 `compare` 时，默认只把设备列入 `devices` 供核对。要把渲染路径变化本身作为失败条件，可加 `--select /resources/gpu/device/path`。
+
 Windows 可以加 `--history 16`，让每张截图之前的最多 16 个模拟步真正绘制。对开启了[时间抗锯齿](lighting.md)的游戏，在「绘制与混音」中检查历史是否已建立。初次抓取、查看预制件材质、对照单帧反馈时可省略此参数。
 
 ```powershell

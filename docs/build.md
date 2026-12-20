@@ -13,6 +13,29 @@ python ifscape.py package $p --platform windows --dest ..\deliveries
 python ifscape.py package $p --platform web --dest ..\deliveries
 ```
 
+## 用现有工程启动独立试验
+
+先在工作台保存修改，再用可信的工程目录或 `game.json` 路径新建一款独立游戏。`--from` 只读选中的磁盘版本，预演不会写入目录、存档或最近工程。可直接创建，也可要求与预演完全一致。
+
+```powershell
+$plan = python ifscape.py new '..\蓝港 试验' --from '..\MyGame' --preview --json | ConvertFrom-Json
+if (-not $plan.ok) { throw $plan.error.message }
+$plan.included
+$plan.omitted
+```
+
+核对原工程、目标、文件与授权范围后，在同一终端运行第二段。
+
+```powershell
+python ifscape.py new '..\蓝港 试验' --from '..\MyGame' --expect $plan.token --json
+if ($LASTEXITCODE -eq 0) { python ifscape.py validate '..\蓝港 试验' --json }
+```
+
+- 默认复制 `assets/`、`scenes/`、`src/`、`tests/`、`art/`、`docs/`、`licenses/`、封面、常用说明与授权文件。`game.json` 仅替换 `id` 和 `title`。附加 `--without-art` 可跳过 `art/`，预演和正式创建都要指定。请单独核对其中的授权、项目插件、自定义目录和脚本里的绝对路径。
+- `included` 按顶层项目列出文件数和字节数。`omitted` 列出范围外的普通顶层名称。`ignored` 仅计数隐藏项、私有项和临时文件，保留 `.gitignore` 和 `.gitattributes`。存档、反馈、工作台历史和 Git 仓库不会复制。个人数据请始终放在创作目录以外。
+- 新存档 ID 自动分配，不读取相邻工程或最近列表。显式 `--id` 不能沿用来源 ID，也不能命中当前存档根目录下的已有位置。其他未打开工程仍可能使用你手填的 ID，推荐自动分配。Windows 会在同一卷核对临时副本和源文件内容，再一次性发布到空闲路径。预演后遇到修改、链接、同名目录或存档冲突时，请检查冲突并重新预演。
+- 建立副本不会构建或运行代码。验证通过后，在新工程上运行项目回放。若要搬迁同一个游戏并继续使用旧存档，请保留原 ID，另行迁移工程和个人数据。
+
 ## 改一次内容要做多少工作
 
 想从一个资源追到它的场景和实机使用位置，见[查找引用与核对实机资源](asset-audit.md)。检查同步渲染、逻辑与阶段耗时，见[Windows 原生帧分析](frame-profile.md)。
@@ -24,6 +47,26 @@ python ifscape.py package $p --platform web --dest ..\deliveries
 - 移动或重命名素材时，`resources.moved` 和 `movedBytes` 记录在构建目录内改名并通过内容校验的文件数与字节数。这些文件的旧路径会计入 `removed`，不会计入 `copied`。仅修改大小写时可能重新复制。Web 的资源包会写入新路径。
 - `--no-build` 用于重放已经构建的相同版本。它会核对源输入和播放器产物。更新了源码、资源或引擎后，去掉该选项重建。构建被中断时也应重建。
 - 自带 Lua 播放器的工作包可直接运行 `study`，回放报告从工程脚本定位来源。`build --tests` 会编译引擎的 C++ 单元测试，仍需本机编译器。
+
+## Windows 渲染路径
+
+原生端默认 `auto` 保持 OpenGL 自动选择。`gl33` 与 `gl43` 可用于固定 OpenGL 路径。`d3d12` 显式选择实验性的 Direct3D 12 路径。首次验证请用一份项目副本，检查实绘设备、运行画面和回放。指定 Direct3D 12 而设备不支持时会报错。
+
+```powershell
+python ifscape.py run $p --platform windows
+python ifscape.py inspect $p --renderer d3d12 --frames 1 --select /resources/gpu/device --json
+python ifscape.py run $p --renderer d3d12
+```
+
+`run`、`inspect`、`screenshot`、`study`、`benchmark` 与 `test` 的 `--renderer` 只影响本次 Windows 运行，不能同时指定 `--headless` 或 Web。也可把 `windowsRenderer` 写到单个回放的根对象中。命令行优先于回放，回放优先于工程。要让工作台和正式玩家选用同一路径，请在 `game.json` 的 `player` 中加入下列字段并重新构建。已有的 `player` 设置应保留。Web 和无画面模拟不使用该工程字段。
+
+```json
+{
+  "player": { "windowsRenderer": "d3d12" }
+}
+```
+
+Windows 源码构建会用 DirectX Shader Compiler（DXC）离线编译内嵌着色器。用 `python ifscape.py hub doctor --require windows-cpp --json` 检查。自动检测优先当前 MSVC 环境所选 Windows SDK 的 `bin\<版本>\x64\dxc.exe`，再找该 SDK 目录内的其他版本及 `PATH`。可将 `IFSCAPE_DXC` 设为绝对文件路径来指定工具，错误路径会明确报错。使用匹配的预编译 Lua 播放器不需要这个编译器。
 
 ## Windows 的 BC7 纹理
 
@@ -90,6 +133,12 @@ python ifscape.py hub export $p -p windows --dest ..\trials --zip-only --json
 体积至少 32 KiB 的常见图片、音视频文件会先试压开头 8 KiB。若试压节省不超过 2%，直接存放原字节。模型、代码和小图仍使用 Deflate。
 
 ## Web
+
+本机试玩可用 `run`，关闭预览页后命令会退出。
+
+```powershell
+python ifscape.py run $p --platform web
+```
 
 部署包中的文件需要在同一目录下，通过 HTTP 本地预览，线上使用 HTTPS。为 `.wasm` 提供 `application/wasm` 类型。允许对 `game.data` 做传输压缩，确保服务器发送正确的 `Content-Encoding`。用 `serve --help` 查看本机预览选项。
 

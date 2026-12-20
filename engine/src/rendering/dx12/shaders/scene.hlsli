@@ -1,0 +1,70 @@
+// Shared by scene.hpp and DXC. The render thread supplies packed, column-major
+// data, with no implicit padding or compiler-specific bool fields.
+struct SceneData {
+    float4x4 vp;
+    float4x4 inverseVP;
+    float4 eyeTime;
+    float4 sunDir;
+    float4 sunLight;
+    float4 sky;
+    float4 horizon;
+    float4 ground;
+    float4 ambient;
+    float4 fogWind;
+    float4 grade;
+    float4 balance;
+    float4 screen;
+    float4 mist;
+    float4 mistTint;
+    float4 clouds;
+    float4 night;
+    uint4 counts;
+    uint4 probes;        // first local, total, DFG table, reserved
+    float4 planes[6];
+};
+
+struct DrawData {
+    float4x4 object;
+    float4x4 node;
+    float4 center;
+    float4 halfBox;
+    float4 factor;
+    float4 tint;
+    float4 emission;
+    float4 pbr;          // metallic, roughness, normal scale, occlusion
+    float4 mapping;
+    float4 properties;   // cutoff, sway, transmission, planar mirror
+    float4 distances;    // start, end, fade in, fade out
+    float4 detail;       // proximity, coverage, ground morph, height blend
+    float4 groundScale;
+    float4 groundExtent;
+    uint4 maps;          // albedo, metal/rough, normal, glow
+    uint4 geometry;      // raw SRV, vertex byte offset, index byte offset, index count
+    uint4 indexView;     // GPU address low/high, bytes, DXGI_FORMAT
+    uint4 flags;         // occlusion map, surface bits, skin offset, placement SRV
+    uint4 range;         // placements, first visible slot, vertex count, surface ID
+    uint4 morph;         // float offsets for position, normal, tangent and stride
+};
+
+struct SceneLight {
+    float4 origin;
+    float4 energy;
+    float4 axis;
+    float4 volume;
+    float4 cookieU;
+    float4 cookieV;
+};
+struct ProbeData {
+    float4x4 local;
+    float4 halfFade;
+    float4 info;         // strength, maximum mip, parallax, priority
+    float4 mapInfo;      // cubemap view, sky visibility
+    float4 sh[9];
+};
+struct PlacementJob {
+    uint drawId;
+    uint first;
+};
+static const uint NoOffset = 0xffffffffu;
+static const uint TwoSided = 1u, Flipped = 2u, Unlit = 4u, Transparent = 8u;
+static const uint CastShadow = 16u, ReceiveShadow = 32u, Terrain = 64u;

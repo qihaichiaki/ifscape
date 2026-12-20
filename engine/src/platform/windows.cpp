@@ -2,6 +2,7 @@
 #include "glfw_gamepads.hpp"
 #include "rendering/gl.hpp"
 #include "rendering/native_device.hpp"
+#include "rendering/dx12/host.hpp"
 #include <GLFW/glfw3.h>
 #include <windows.h>
 #include <shellapi.h>
@@ -27,6 +28,7 @@ namespace {
 #ifndef IFSCAPE_RELEASE
 struct Args {
     fs::path script, report, output, project, engine, control, record;
+    std::string renderer;
 #ifdef IFSCAPE_DEV
     fs::path feedback;
 #endif
@@ -42,7 +44,12 @@ struct Args {
             if (option==L"--headless") { headless=true; continue; }
             if (option==L"--hidden") { hidden=true; continue; }
             if (option==L"--paused") { paused=true; continue; }
-            if (++i==args.size()) throw std::runtime_error("option requires a path");
+            if (++i == args.size())
+                throw std::runtime_error("option requires a value");
+            if (option == L"--renderer") {
+                renderer = utf8(args[i]);
+                continue;
+            }
             auto path=fs::absolute(args[i]);
             if (option==L"--script") script=path;
 #ifdef IFSCAPE_DEV
@@ -57,6 +64,8 @@ struct Args {
             else throw std::runtime_error("unknown option "+utf8(option));
         }
         if (headless && script.empty()) throw std::runtime_error("--headless requires --script");
+        if (headless && !renderer.empty())
+            throw std::runtime_error("--renderer cannot be used with --headless");
         if (!record.empty() && (!script.empty() || fs::exists(record)))
             throw std::runtime_error("--record requires an interactive player and a new output file");
         if ((hidden || paused) && control.empty()) throw std::runtime_error("--hidden and --paused require --control-dir");
@@ -89,6 +98,7 @@ std::string keyName(int key) {
 }
 class Window {
     WindowControls controls_;
+    std::unique_ptr<render::dx12::Host> direct_;
     Runtime* running_{};
 public:
     GLFWwindow* handle{};
@@ -98,6 +108,7 @@ public:
     const std::chrono::steady_clock::time_point opening=std::chrono::steady_clock::now();
 #endif
     ~Window() {
+        direct_.reset();
         if (frameTimer) CloseHandle(frameTimer);
         if (handle) {
             RemoveWindowSubclass(glfwGetWin32Window(handle),buttonPosition,1);
@@ -116,17 +127,25 @@ public:
         controls_.setup(config,photos);
         if (path.empty())
             path = config.value("player", Json::object()).value("windowsRenderer", "auto");
-        if (path != "auto" && path != "gl33" && path != "gl43")
-            throw std::invalid_argument("player.windowsRenderer must be auto, gl33 or gl43");
+        if (path != "auto" && path != "gl33" && path != "gl43" && path != "d3d12")
+            throw std::invalid_argument("player.windowsRenderer must be auto, gl33, gl43 or d3d12");
         initialized=glfwInit()==GLFW_TRUE;
         if (!initialized) throw std::runtime_error("GLFW initialization failed");
-        glfwWindowHint(GLFW_OPENGL_PROFILE,GLFW_OPENGL_CORE_PROFILE);
         glfwWindowHint(GLFW_VISIBLE,GLFW_FALSE);
-        glfwWindowHint(GLFW_SAMPLES,4);
         int width=config.at("width"),height=config.at("height");
         if (!scripted)
             fitWorkarea(width, height);
         const auto name = config.at("title").get<std::string>();
+        if (path == "d3d12") {
+            glfwWindowHint(GLFW_CLIENT_API, GLFW_NO_API);
+            handle = glfwCreateWindow(width, height, name.c_str(), nullptr, nullptr);
+            if (!handle)
+                throw std::runtime_error("cannot create native D3D12 window");
+            direct_ = render::dx12::open(glfwGetWin32Window(handle));
+            return;
+        }
+        glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
+        glfwWindowHint(GLFW_SAMPLES, 4);
         auto create = [&](int major) {
             glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, major);
             glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
@@ -144,11 +163,19 @@ public:
         render::loadNativeDevice(glfwGetProcAddress, path, modern);
         glfwSwapInterval(scripted?0:1);
     }
+    GraphicsFactory graphics() {
+        if (direct_)
+            return [this](Assets& assets) { return direct_->renderer(assets); };
+        return render::createRenderer;
+    }
+    size_t liveGpu() const { return direct_ ? direct_->renderers() : render::liveObjects; }
     void prepareOutput(Runtime& runtime) {
         // Some Windows GL drivers defer work until the first swap after
         // device threads start. Submit an empty hidden buffer now, so the
         // driver and CPU asset decoding can proceed at the same time.
         runtime.prepareAudio();
+        if (direct_)
+            return;
         glClearColor(.017f,.024f,.038f,1);
         glClear(GL_COLOR_BUFFER_BIT);
         glfwSwapBuffers(handle);
@@ -185,7 +212,8 @@ public:
             const double now=glfwGetTime();
             more=playback.frame(now-last);
             last=now;
-            glfwSwapBuffers(handle);
+            if (!direct_)
+                glfwSwapBuffers(handle);
         }
         auto result=playback.finish();
         result["pace"]["nativeStartupMs"]=startupMs;
@@ -286,7 +314,8 @@ public:
                     glfwGetWindowSize(w, &width, &height);
                     fitWorkarea(width, height);
                     glfwSetWindowSize(w, width, height);
-                    glfwSwapInterval(1);
+                    if (!direct_)
+                        glfwSwapInterval(1);
                     runtime.reveal();
                     glfwShowWindow(w);
                 }
@@ -311,7 +340,11 @@ public:
             runtime.realtime(now-last);
             controls_.afterFrame(w,runtime);
             last=now;
-            glfwSwapBuffers(w);
+            if (direct_) {
+                if (!hidden)
+                    direct_->present();
+            } else
+                glfwSwapBuffers(w);
             if (hidden) {
                 deadline=std::max(deadline+FixedClock::period,now);
                 waitUntil(deadline);
@@ -329,8 +362,10 @@ int launch(const Args& args,const Json& script) {
     GraphicsFactory renderer;
     if (!args.headless) {
         window.open(readJsonFile(paths.resolve("game.json")), scripted || args.hidden, local.photos,
-                    scripted ? script.value("windowsRenderer", "") : "");
-        renderer=render::createRenderer;
+                    !args.renderer.empty() ? args.renderer
+                    : scripted             ? script.value("windowsRenderer", "")
+                                           : "");
+        renderer = window.graphics();
     }
 #ifdef IFSCAPE_DEV
     Runtime runtime(paths,renderer,true);
@@ -342,10 +377,10 @@ int launch(const Args& args,const Json& script) {
         Json result=script.contains("pace")?window.pace(runtime,script,args.output):runtime.replay(script,args.output);
         runtime.stop();
         auto released=runtime.released();
-        released["gpuObjects"]=render::liveObjects;
+        released["gpuObjects"] = window.liveGpu();
         result["released"]=released;
-        if (render::liveObjects || Assets::liveFiles() || Sound::liveDecodedBytes() ||
-            Script::liveCount() || Script::liveBytes()) {
+        if (window.liveGpu() || Assets::liveFiles() || Sound::liveDecodedBytes() || Script::liveCount() ||
+            Script::liveBytes()) {
             result["ok"]=false; result["errors"].push_back("resources retained after stop");
         }
         if (!args.report.empty()) writeJsonFile(args.report,result);
@@ -389,7 +424,7 @@ int launch() {
     Paths paths{module/"data",{},{},local.saves};
     Window window;
     window.open(readJsonFile(paths.resolve("game.json")),false,local.photos);
-    Runtime runtime(paths,render::createRenderer,false);
+    Runtime runtime(paths, window.graphics(), false);
     window.prepareOutput(runtime);
     runtime.saveRecovery([&] {
         return chooseSaveFolder(glfwGetWin32Window(window.handle),

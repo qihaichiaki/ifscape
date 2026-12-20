@@ -1,0 +1,20 @@
+#pragma once
+#include "device.hpp"
+
+namespace ifscape::render::dx12 {
+template <size_t N> constexpr D3D12_SHADER_BYTECODE shader(const unsigned char (&blob)[N]) {
+    return {blob, N};
+}
+enum class Blend { Opaque, Alpha, Multiply, Add };
+enum class Depth { Off, Write, Read, Sky, ReverseWrite, ReverseRead };
+struct Pass {
+    D3D12_SHADER_BYTECODE vertex, pixel;
+    DXGI_FORMAT format{hdrFormat};
+    Blend blend{Blend::Opaque};
+    Depth depth{Depth::Off};
+    D3D12_CULL_MODE cull = D3D12_CULL_MODE_NONE;
+    DXGI_FORMAT second = DXGI_FORMAT_UNKNOWN;
+    Pipeline build(Device&) const;
+};
+Pipeline compute(Device&, D3D12_SHADER_BYTECODE shader);
+} // namespace ifscape::render::dx12

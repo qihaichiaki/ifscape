@@ -69,6 +69,7 @@ class StudyTests(unittest.TestCase):
         self.assertEqual(study._sample(plan)["renderHistory"], 12)
         self.assertEqual(study._sample(plan)["windowsRenderer"], "gl43")
         self.assertNotIn("renderHistory", study._sample(plan, probe=True))
+        self.assertNotIn("windowsRenderer", study._sample(plan, probe=True))
         with self.assertRaises(Problem):
             self.plan("--at", "2", "--history", "8", "-p", "web")
         for options in (["--frames", "5"], ["--frames", "5", "--capture-at", "3", "--pace", "1:3"]):
@@ -256,7 +257,9 @@ class StudyTests(unittest.TestCase):
             "events": [],
             "particles": 0,
             "performance": {"drawCalls": 4},
-            "resources": {"gpu": {"stage": {"hdr": True, "savedDraws": 15}}},
+            "resources": {
+                "gpu": {"stage": {"hdr": True, "savedDraws": 15}, "device": {"path": "d3d12", "backend": "Direct3D 12"}}
+            },
             "camera3d": {
                 "eye": [0, 0, 0],
                 "target": [0, 0, -1],
@@ -269,7 +272,7 @@ class StudyTests(unittest.TestCase):
         }
         result = {
             "trace": {"rows": [], "truncated": False, "ticks": 8},
-            "host": "opengl",
+            "host": "d3d12",
             "version": "1",
             "ok": True,
             "snapshots": [{"tick": 0, "frame": 0, "name": "t00000", "state": state}],
@@ -279,6 +282,8 @@ class StudyTests(unittest.TestCase):
         }
         versions = {"resources": {"scenes/test.json": digest(self.scene.read_bytes())}}
         index = study._index(args, self.project, result, plan, versions, {})
+        self.assertEqual(index["host"], "d3d12")
+        self.assertEqual(index["device"]["backend"], "Direct3D 12")
         self.assertFalse(index["ok"])
         moment = index["moments"][0]
         self.assertEqual(moment["selected"], {"/state/a~1b": None})
