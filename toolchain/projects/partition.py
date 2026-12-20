@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from toolchain.projects.project import Problem, read_object
+from toolchain.projects.project import Problem
 
 
 def number(value):
@@ -78,8 +78,7 @@ def check_partition(check, value, locations):
             if len(check.issues) != before:
                 continue
             try:
-                doc = read_object(check.project.path / scene)
-                references[scene] = "partition" in doc
+                references[scene] = scene == check.file or check.has_partition(scene)
             except (OSError, Problem, RecursionError) as exc:
                 check.issue(where, str(exc))
                 continue

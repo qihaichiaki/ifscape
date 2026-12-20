@@ -448,6 +448,9 @@ class Check:
                 or number(env.get("shadowSize")) and env["shadowSize"] <= 0):
             self.issue("/environment", "invalid fog range, sun direction or shadow size")
 
+    def has_partition(self, name: str) -> bool:
+        return "partition" in read_object(self.project.path / name)
+
     def scene(self, data: dict, *, library: PrefabLibrary | None = None):
         if not isinstance(data.get("name"), str) or not data.get("name"):
             self.issue("/name", "expected a scene name")
