@@ -37,6 +37,11 @@ def register(actions):
         choices=("auto", "support"),
         help="Fit --plant speed to low-foot motion (support) or retain authored travel (auto)",
     )
+    parser.add_argument(
+        "--soles",
+        choices=("joints", "mesh"),
+        help="Use joint pivots (default) or sample ankle and toe skin weights for --plant",
+    )
     parser.add_argument("--out", type=Path, help="New retarget profile JSON. Omit for read-only inspection")
     parser.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
 
@@ -65,7 +70,7 @@ def dispatch(args):
 
     digests = [sha256(source), sha256(target)]
     result = analyze(
-        source, target, args.clip, args.prefix, args.root, overrides, args.plant, args.clearance, args.pace
+        source, target, args.clip, args.prefix, args.root, overrides, args.plant, args.clearance, args.pace, args.soles
     )
     if [sha256(guard(p)) for p in (source, target)] != digests:
         raise Problem("changed", "A retarget input changed during analysis. Run again.")

@@ -61,7 +61,7 @@ def inspect(body, motion, feet, nodes, key, clearance, pace):
         ) from exc
 
 
-def prepare(job, roles, names, clearance, pace):
+def prepare(job, roles, names, clearance, pace, soles):
     valid(0 < clearance <= 1, "/clearance", "Choose a positive clearance of at most one meter")
     valid(len(names) <= 64 and len(names) == len(set(names)), "/plant", "Choose up to 64 distinct strides")
     clips = job.spec["clips"]
@@ -89,6 +89,13 @@ def prepare(job, roles, names, clearance, pace):
                 "probes": [heel],
             }
         )
+    if soles == "mesh":
+        from .retarget_shoe import measure
+
+        pairs = [(job.map[roles[s + ".foot"]], job.map[roles[s + ".toe"]]) for s in SIDES]
+        for leg, shoe in zip(legs, measure(job.dst, job.b, pairs)):
+            del leg["probes"]  # The measured heel replaces the synthetic joint lever.
+            leg["shoe"] = shoe
     job.spec.update(legs=legs, legClips=names)
     Transfer(rig, job.dst, job.spec)  # Reject incompatible target chains before writing a plan.
     feet = [rig.label(i) for i in nodes]
@@ -109,4 +116,11 @@ def prepare(job, roles, names, clearance, pace):
         elif row["speedSource"] in {"support", "contacts"}:
             rule["travel"] = [round(x * row["stride"], 6) for x in row["directionXZ"]]
         rows.append(row)
-    return {"sourceFeet": feet, "targetFeet": targets, "clearance": clearance, "pace": pace, "clips": rows}
+    return {
+        "sourceFeet": feet,
+        "targetFeet": targets,
+        "clearance": clearance,
+        "pace": pace,
+        "soles": soles,
+        "clips": rows,
+    }
