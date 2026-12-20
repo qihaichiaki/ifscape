@@ -1,5 +1,6 @@
 #include "rig.hpp"
 #include "graph_state.hpp"
+#include "limb.hpp"
 #include "motion_contacts.hpp"
 #include <algorithm>
 #include <cmath>
@@ -10,6 +11,9 @@ void PoseConstraint3D::validate() const {
     const auto finite=[](Vec3 v){ return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); };
     if ((type != "aim" && type != "reach" && type != "rotate") || node.empty())
         throw std::invalid_argument("pose constraint requires type aim, reach or rotate and a glTF node");
+    if ((!root.empty() || !joint.empty()) &&
+        (type != "reach" || root.empty() || joint.empty() || root == joint || joint == node || root == node))
+        throw std::invalid_argument(node + ": only reach accepts a distinct root and joint pair");
     if (!(weight>=0 && weight<=1 && finite(target) && finite(axis) && finite(offset) && (!pole || finite(*pole))))
         throw std::invalid_argument("invalid pose weight or coordinates");
     if (!(limit >= 0 && limit <= 180))
@@ -148,9 +152,9 @@ void Rig::constrain(const Mesh& mesh,Pose& pose,const Hierarchy& tree) const {
             const V axis=glm::dmat3(m)*V(control.axis);
             rotate(pose,tree,i,turn(axis,V(control.target)-V(m[3]),control.weight,control.limit));
         } else {
-            const auto mid=nodes[i].parent;
-            if (mid<0 || nodes[mid].parent<0) throw std::invalid_argument(control.node+": reach needs two ancestors");
-            if (control.weight>0) reach(pose,tree,control,size_t(nodes[mid].parent),size_t(mid),i);
+            const auto limb = requireLimb(*this, tree, mesh.model, i, control.node, control.root, control.joint);
+            if (control.weight > 0)
+                reach(pose, tree, control, limb.root, limb.joint, i);
         }
     }
 }

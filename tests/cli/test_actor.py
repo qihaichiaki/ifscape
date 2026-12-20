@@ -25,6 +25,26 @@ def read(path):
     return json.loads(path.read_bytes())
 
 
+def split_pivots(doc):
+    """Preserve world poses and skin while giving each bend its own translation parent."""
+    nodes = doc["nodes"]
+    names = {n.get("name"): i for i, n in enumerate(nodes)}
+    for side in ("l", "r"):
+        for limb in (("thigh", "calf", "foot", "ball"), ("upperarm", "lowerarm", "hand")):
+            for root, joint in zip(limb, limb[1:]):
+                parent = names[f"{root}_{side}"]
+                i = names[f"{joint}_{side}"]
+                helper = len(nodes)
+                nodes.append(dict(name=f"Wrap_{helper}", translation=nodes[i].pop("translation"), children=[i]))
+                group = nodes[parent]["children"]
+                group[group.index(i)] = helper
+                for animation in doc["animations"]:
+                    for channel in animation["channels"]:
+                        target = channel["target"]
+                        if target["node"] == i and target["path"] == "translation":
+                            target["node"] = helper
+
+
 class Actor(unittest.TestCase):
     def setUp(self):
         work = tempfile.TemporaryDirectory(dir=scratch_dir())
@@ -116,6 +136,16 @@ class Actor(unittest.TestCase):
         self.assertNotIn("jab", cfg)
         self.assertNotIn("ragdoll", cfg)
         self.assertEqual(read(self.project / TARGET / "gait.motion.json")["clips"][1]["clip"], "行")
+
+    def test_helper_nodes_preserve_authored_leg_bindings(self):
+        before = self.prepare(flags=FULL)
+        variant(MODEL, self.project / MODEL_NAME, split_pivots)
+        after = self.prepare("--out", TARGET, flags=FULL)
+        self.assertEqual(after["status"], "ready")
+        self.assertEqual(after["warnings"], [])
+        self.assertEqual(
+            after["prefab"]["properties"]["locomotion"]["feet"], before["prefab"]["properties"]["locomotion"]["feet"]
+        )
 
     def test_bad_options_never_write(self):
         self.failed("actor_path", model="assets/../actor.glb")

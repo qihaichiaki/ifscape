@@ -188,7 +188,20 @@ class Check:
         if not isinstance(items, list) or len(items) > 16 or (items and model in ("@cube", "@sphere")):
             self.issue(path, "expected up to 16 pose constraints on a glTF model")
             return
-        allowed = {"type", "node", "target", "weight", "axis", "limit", "pole", "softness", "offset", "preserveRotation"}
+        allowed = {
+            "type",
+            "node",
+            "root",
+            "joint",
+            "target",
+            "weight",
+            "axis",
+            "limit",
+            "pole",
+            "softness",
+            "offset",
+            "preserveRotation",
+        }
         for i, item in enumerate(items):
             loc = f"{path}/{i}"
             if not isinstance(item, dict):
@@ -196,10 +209,21 @@ class Check:
                 continue
             for key in item.keys() - allowed:
                 self.issue(loc + "/" + key, "unknown pose constraint field")
-            if item.get("type", "aim") not in ("aim", "reach"):
-                self.issue(loc + "/type", "expected aim or reach")
+            if item.get("type", "aim") not in ("aim", "reach", "rotate"):
+                self.issue(loc + "/type", "expected aim, reach or rotate")
             if not isinstance(item.get("node"), str) or not item["node"]:
                 self.issue(loc + "/node", "expected a glTF node name")
+            root, joint = item.get("root", ""), item.get("joint", "")
+            if not isinstance(root, str) or not isinstance(joint, str):
+                self.issue(loc, "expected glTF node names for reach root and joint")
+            elif (root or joint) and (
+                item.get("type") != "reach"
+                or not root
+                or not joint
+                or root == joint
+                or item.get("node") in (root, joint)
+            ):
+                self.issue(loc, "only reach accepts a distinct root and joint pair")
             self.fields(loc, item, vectors={"target": 3, "axis": 3, "offset": 3}, numbers="weight limit softness",
                         flags="preserveRotation")
             self.ranges(loc, item, unit="weight", nonnegative="limit softness")
@@ -207,7 +231,7 @@ class Check:
                 self.issue(loc + "/limit", "maximum angle is 180 degrees")
             if item.get("pole") is not None and not vector(item["pole"], 3):
                 self.issue(loc + "/pole", "expected a model-space point or null")
-            if vector(item.get("axis"), 3) and math.hypot(*item["axis"]) <= 1e-6:
+            if item.get("type", "aim") == "aim" and vector(item.get("axis"), 3) and math.hypot(*item["axis"]) <= 1e-6:
                 self.issue(loc + "/axis", "expected a nonzero local direction")
             if vector(item.get("offset"), 3) and any(item["offset"]) and not item.get("preserveRotation", True):
                 self.issue(loc + "/offset", "a contact offset requires preserveRotation")

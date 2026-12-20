@@ -1,5 +1,6 @@
 #include <ifscape/contact_fit3d.hpp>
 #include "contact_space.hpp"
+#include "limb.hpp"
 #include "rig.hpp"
 #include <algorithm>
 #include <array>
@@ -101,13 +102,11 @@ bool ContactSpace::inside(size_t root, size_t tip) const {
     return tree.first[root] <= tree.first[tip] && tree.first[tip] < tree.end[root];
 }
 
-ContactLimb ContactSpace::limb(const std::string& name, const std::string& pointName, Vec3 offset,
-                               const Mesh* preview) const {
+ContactLimb ContactSpace::readLimb(const std::string& name, const std::string& pointName, Vec3 offset,
+                                   const std::string& upperName, const std::string& bendName,
+                                   const Mesh* preview) const {
     const auto node = rig.resolve(name, model);
-    const int mid = rig.nodes[node].parent;
-    const int base = mid < 0 ? -1 : rig.nodes[mid].parent;
-    if (base < 0)
-        throw std::invalid_argument(id + "/" + name + ": contact fitting needs two parent bones");
+    const auto [base, mid] = requireLimb(rig, rig.hierarchy, model, node, name, upperName, bendName);
     struct Preview {
         Mat4 world;
         Pose pose;
@@ -135,7 +134,7 @@ ContactLimb ContactSpace::limb(const std::string& name, const std::string& point
         const auto point = socket(pointName);
         offset = Vec3(inverseBasis(tip, name) * (V(point[3]) - V(tip[3]) + Basis(point) * V(offset)));
     }
-    const auto position = [&](int n) { return local(V(socket("#" + std::to_string(n))[3])); };
+    const auto position = [&](size_t n) { return local(V(socket("#" + std::to_string(n))[3])); };
     const auto a = position(base), b = position(mid), end = local(V(tip[3]));
     const auto upper = glm::length(b - a), lower = glm::length(end - b);
     const auto contact = V(tip[3]) + Basis(tip) * V(offset);
@@ -144,7 +143,7 @@ ContactLimb ContactSpace::limb(const std::string& name, const std::string& point
                                     ": contact fitting needs two finite, non-zero bone lengths and a finite point");
     const auto baseline = end - a;
     const auto fallback = glm::length(baseline) > 1.e-9 ? glm::normalize(baseline) : glm::normalize(b - a);
-    return {size_t(base), offset, contact, baseline, fallback, std::abs(upper - lower), upper + lower};
+    return {base, offset, contact, baseline, fallback, std::abs(upper - lower), upper + lower};
 }
 } // namespace animation
 
@@ -167,7 +166,7 @@ void ContactFit3D::step(const Context& c, const std::string& id, std::span<const
             throw std::invalid_argument("contactFit3D contact " + std::to_string(i + 1) +
                                         " needs a node, finite points and weight/drive in [0,1]");
         auto& limb = limbs[i];
-        const auto chain = space.limb(contact.node, contact.point, contact.offset);
+        const auto chain = space.limb(contact);
         limb = {chain, inverse * (V(contact.target) - chain.contact), double(contact.weight) * contact.drive};
         for (size_t j = 0; j < i; j++)
             if (space.inside(limbs[j].root, limb.root) || space.inside(limb.root, limbs[j].root))
@@ -211,6 +210,8 @@ void ContactFit3D::step(const Context& c, const std::string& id, std::span<const
         auto& control = constraints.emplace_back();
         control.type = "reach";
         control.node = contact.node;
+        control.root = contact.root;
+        control.joint = contact.joint;
         control.weight = contact.weight;
         control.target = destinations[i];
         control.offset = limbs[i].offset;

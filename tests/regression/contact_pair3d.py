@@ -10,6 +10,7 @@ import tempfile
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+from tests.cli.test_actor import MODEL, split_pivots, variant
 from tests.support.cli import cli
 from tests.support.host import require
 from toolchain.paths import ROOT
@@ -245,8 +246,13 @@ def run(work, reports, jobs, render):
             reachable=True,
             remap=False,
             offset=0,
+            helpers=False,
         ):
             scene = stage(height, scale, gap, dx, slope)
+            if helpers:
+                receiver = next(e for e in scene["entities"] if e["id"] == "buyer")
+                receiver["mesh"]["model"] = "assets/models/receiver.glb"
+                variant(MODEL, project / receiver["mesh"]["model"], split_pivots)
             scene["entities"][-1]["position"][0] += offset
             options = dict(rate=rate, allow=allow, slope=slope, softness=softness)
             profile = dict(loop=False, clips=[dict(clip="Interact")], events=[dict(phase=22 / 60, name="pass")])
@@ -256,6 +262,8 @@ def run(work, reports, jobs, render):
                 profile["clips"][0]["sync"] = [0, 22 / 60]
             write_json(project / "assets/take.motion.json", profile)
             shots = "116,130,138,146,168" if render and name in ("flat", "up") else None
+            if render and helpers:
+                shots = "138"
             final = play(
                 project, reports / name, jobs, scene, "probe", options, math.ceil(270 / rate), "transfers", shots
             )
@@ -266,6 +274,9 @@ def run(work, reports, jobs, render):
         route("flat")
         route("remapped", remap=True)
         route("up", height=0.18, scale=0.91, slope=9)
+        route("helpers", height=0.18, scale=0.91, slope=9, helpers=True)
+        for key in ("before", "after", "residual", "slide", "secondDifference"):
+            require(abs(results["up"][key] - results["helpers"][key]) < 0.00002, results)
         route("tangent", height=0.18, scale=0.91, slope=9, softness=0)
         route("down", height=-0.20, scale=1.11, slope=-13)
         route("short", height=-0.06, scale=0.90, gap=1.21, dx=-0.26, slope=11)

@@ -318,9 +318,11 @@ Json contactFit(const Context& c, const std::string& id, const Json& contacts, c
     std::array<ContactTarget3D, 4> goals;
     for (size_t i = 0; i < contacts.size(); ++i) {
         const auto& data = contacts[i];
-        fields(data, {"node", "target", "point", "offset", "weight", "drive", "pole"});
+        fields(data, {"node", "root", "joint", "target", "point", "offset", "weight", "drive", "pole"});
         auto& target = goals[i];
         target.node = data.at("node").get<std::string>();
+        target.root = data.value("root", "");
+        target.joint = data.value("joint", "");
         target.target = point(data.at("target"));
         target.point = data.value("point", "");
         if (data.contains("offset"))
@@ -346,10 +348,12 @@ Json contactFit(const Context& c, const std::string& id, const Json& contacts, c
 }
 Json contactPair(const Context& c, const Json& first, const Json& second, const Json& options) {
     const auto endpoint = [](const Json& data) {
-        fields(data, {"actor", "node", "point", "offset", "pole"});
+        fields(data, {"actor", "node", "root", "joint", "point", "offset", "pole"});
         ContactEnd3D out;
         out.actor = data.at("actor").get<std::string>();
         out.node = data.at("node").get<std::string>();
+        out.root = data.value("root", "");
+        out.joint = data.value("joint", "");
         out.point = data.value("point", "");
         if (data.contains("offset"))
             out.offset = point(data.at("offset"));
@@ -561,12 +565,14 @@ const T& Animations::load(Context& c, const Mesh& mesh, const std::string& path,
 
 Json Animations::approach(Context& c, const Json& mover, const Json& target, const Json& options) {
     const auto probe = [&](const Json& role, std::optional<Mesh>& pose) {
-        fields(role, {"actor", "node", "point", "offset", "animation", "time", "motion", "event", "speed", "layers",
-                      "constraints"});
+        fields(role, {"actor", "node", "root", "joint", "point", "offset", "animation", "time", "motion", "event",
+                      "speed", "layers", "constraints"});
         ContactSample3D sample;
         auto& grip = sample.grip;
         grip.actor = role.at("actor").get<std::string>();
         grip.node = role.at("node").get<std::string>();
+        grip.root = role.value("root", "");
+        grip.joint = role.value("joint", "");
         grip.point = role.value("point", "");
         if (role.contains("offset"))
             grip.offset = point(role.at("offset"));

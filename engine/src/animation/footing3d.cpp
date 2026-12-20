@@ -563,6 +563,8 @@ void solveFeet(Footing3D& state,Mat4 model,std::span<const FootPose3D> feet,
         auto& reach=constraints.emplace_back();
         reach.type="reach";
         reach.node=f.ankle;
+        reach.root = f.hipNode;
+        reach.joint = f.kneeNode;
         reach.target = point(inverse, f.joint + shift + y * up);
         reach.softness=t.softness;
     }
@@ -587,7 +589,9 @@ FootPose3D Foot3D::sample(const Context& c,const std::string& id) const {
             plant,
             align,
             align > 0 ? glm::inverse(glm::mat3(m)) * up : up,
-            clearance};
+            clearance,
+            hip,
+            knee};
 }
 
 std::optional<FootContact3D> Foot3D::contact(const Context& c, const std::string& id,

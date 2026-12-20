@@ -13,6 +13,7 @@ struct ContactTarget3D {
     Vec3 offset{0};
     float weight = 1, drive = 1; // drive only scales this contact's influence on the visual root
     std::optional<Vec3> pole;
+    std::string root, joint; // optional reach pivots, e.g. upper arm and forearm across twist bones
 };
 
 struct ContactTuning3D {
@@ -38,6 +39,7 @@ struct ContactEnd3D {
     std::string actor, node, point;
     Vec3 offset{0};           // local to point, or node when point is empty
     std::optional<Vec3> pole; // world-space bend hint
+    std::string root, joint;  // optional reach pivots, shared with contactApproach3D
 };
 struct ContactPairTuning3D {
     float weight = 1;           // fades both constraints

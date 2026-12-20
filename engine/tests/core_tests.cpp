@@ -520,6 +520,7 @@ return {
     local sole={hip="hip",knee="knee",ankle="boot",stride={from={-1,-1},to={-1,-2},swing=0}}
     local ground=c.footing3D("actor",{sole},{drop=0})
     assert(ground.drop==0 and #ground.constraints==1 and c.constraint3D("actor",1)==nil)
+    assert(ground.constraints[1].root=="hip" and ground.constraints[1].joint=="knee")
     assert(c.footContact3D("actor",sole)==nil)
     c.constraint3D("actor",1,ground.constraints[1])
     assert(math.abs(c.socket("actor","boot").position[2]-4.08)<.0001)

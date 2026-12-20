@@ -56,8 +56,8 @@ def sole(side, body, joints, labels, points, warnings):
     roles = [f"{side}.{k}" for k in ("thigh", "calf", "foot")]
     hip, knee, ankle = [joints[r] for r in roles]
     toe = joints.get(f"{side}.toe", ankle)
-    if body.rig.parents.get(ankle) != knee or body.rig.parents.get(knee) != hip:
-        warnings.append({"side": side, "message": "Foot IK needs a direct thigh, calf and ankle chain."})
+    if hip not in body.rig.ancestors(knee) or knee not in body.rig.ancestors(ankle) or not body.rig.under(toe, ankle):
+        warnings.append({"side": side, "message": "Foot IK needs thigh, calf, ankle and optional toe on one limb."})
         return None
     if len(points) < 8:
         warnings.append({"side": side, "message": "Too few visible vertices on this foot to estimate the sole."})

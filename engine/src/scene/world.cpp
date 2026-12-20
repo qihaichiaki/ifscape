@@ -368,6 +368,10 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("type",v.type); a("node",v.node); a("target",v.target); a("weight",v.weight);
         a("axis",v.axis); a("limit",v.limit); a("pole",v.pole); a("softness",v.softness);
         a("preserveRotation",v.preserveRotation); a("offset",v.offset);
+        if (reading || !v.root.empty())
+            a("root", v.root);
+        if (reading || !v.joint.empty())
+            a("joint", v.joint);
     } else if constexpr (std::is_same_v<Type,MorphWeight3D>) {
         a("node",v.node); a("target",v.target); a("weight",v.weight);
     } else if constexpr (std::is_same_v<Type,Mesh>) {
