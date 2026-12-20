@@ -51,6 +51,7 @@ struct FootingTuning3D {
     uint16_t mask=0xffff;
     float lockSpeed = 1.2f; // world units/second for engaging or releasing a plant
     float nearPlant = 0;    // minimum lock weight while the authored ball is near the actor's floor
+    float minStance = 0;    // limit inward lock correction, in world units along the model's X axis
 };
 
 // Retain one per actor. Start each fixed tick with the uncorrected root
