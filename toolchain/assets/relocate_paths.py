@@ -39,7 +39,15 @@ def asset(name):
 
 
 def extension(name):
-    for suffix in (".prefab.json", ".sound.json", ".sprite.json", ".graph.json", ".motion.json", ".terrain.json"):
+    for suffix in (
+        ".prefab.json",
+        ".sound.json",
+        ".sprite.json",
+        ".graph.json",
+        ".motion.json",
+        ".terrain.json",
+        ".ragdoll.json",
+    ):
         if name.endswith(suffix):
             return suffix
     return Path(name).suffix

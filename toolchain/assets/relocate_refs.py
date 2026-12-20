@@ -38,6 +38,8 @@ def declared(edge):
         )
     if kind == "prefab":
         return re.fullmatch(r"(?:/children/[^/]+)*" + _FIELD, at)
+    if kind == "locomotion":
+        return at in ("/properties/locomotion/graph", "/properties/locomotion/ragdoll")
     if kind == "soundBank":
         return re.fullmatch(_SOUND, at)
     if kind == "scatter":
@@ -118,6 +120,7 @@ def references(inputs, moves):
     ancillary(inputs, graph)
     changes = defaultdict(list)
     blocked = list(graph.issues)
+    art = []
     for edge in sorted(graph.prefixes):
         prefix = re.split(r"[%{]", edge.target, 1)[0]
         if any(name.startswith(prefix) for name in moves):
@@ -140,9 +143,16 @@ def references(inputs, moves):
             if edge.kind == "gltf":
                 after = quote(new, safe="/-._~")
         elif not declared(edge):
+            if edge.kind == "untyped" and source.startswith("art/") and target.lower().endswith(".glb"):
+                art.append(edge)
+                continue
             blocked.append({**edge.json(), "message": "Code or custom data requires manual review."})
             continue
         changes[source].append({"at": edge.at, "kind": edge.kind, "before": before, "after": after})
+    if art:
+        from .relocate_fbx import relocate
+
+        relocate(inputs, moves, art, changes, blocked)
     return dict(changes), blocked
 
 

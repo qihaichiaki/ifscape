@@ -666,6 +666,8 @@ AREAS = {
     "toolchain/assets/lod": "cli.lod skinning",
     "toolchain/assets/publish.py": "cli.terrain cli.batch studio_assets",
     "toolchain/assets/relocate": "cli.asset_move studio_assets",
+    "toolchain/assets/relocate_fbx.py": "cli.fbx_batch",
+    "toolchain/assets/fbx_batch.py": "cli.asset_move",
     "toolchain/assets/dependencies.py": "cli.audit cli.asset_move studio_assets",
     "toolchain/assets/audit.py": "cli.audit studio_assets",
     "toolchain/assets/terrain": "cli.terrain terrain studio_terrain",

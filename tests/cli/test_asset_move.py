@@ -87,6 +87,37 @@ class AssetMove(unittest.TestCase):
         self.assertEqual(validate(self.project)["issues"], [])
         self.old = snapshot(self.root)
 
+    def test_actor_graph_and_ragdoll_paths_require_a_matching_locomotion_schema(self):
+        src, dst = "assets/actors/knight", "assets/actors/守卫"
+        config = {"graph": src + "/actor.graph.json", "ragdoll": src + "/actor.ragdoll.json"}
+        motion = src + "/gait.motion.json"
+        write_json(self.root / config["graph"], {"states": {"rest": {"motion": motion}}})
+        write_json(self.root / motion, {})
+        write_json(self.root / config["ragdoll"], {})
+        prefab = src + "/actor.prefab.json"
+        doc = {"mesh": {"model": MODEL}, "properties": {"locomotion": config}}
+        for schema in (None, "ifscape.locomotion/2"):
+            config["schema"] = schema
+            write_json(self.root / prefab, doc)
+            self.assertEqual(len(Plan(self.project, src, dst).blocked), 2)
+        config["schema"] = "ifscape.locomotion/1"
+        write_json(self.root / prefab, doc)
+        scene = read_object(self.root / SCENE)
+        scene["prefabs"]["actor"] = {"source": prefab}
+        write_json(self.root / SCENE, scene)
+        before = snapshot(self.root)
+        plan = Plan(self.project, src, dst)
+        self.assertFalse(plan.blocked)
+        saved = plan.apply(plan.hash)
+        actor = read_object(self.root / dst / "actor.prefab.json")["properties"]["locomotion"]
+        for name in ("graph", "ragdoll"):
+            self.assertEqual(actor[name], dst + "/actor." + name + ".json")
+        self.assertEqual(read_object(self.root / actor["graph"])["states"]["rest"]["motion"], dst + "/gait.motion.json")
+        self.assertEqual(read_object(self.root / SCENE)["prefabs"]["actor"]["source"], dst + "/actor.prefab.json")
+        undo = Plan(self.project, undo=saved["receipt"])
+        undo.apply(undo.hash)
+        self.assertEqual(before, snapshot(self.root))
+
     def test_cli_move_and_undo_exact_bytes(self):
         args = ("asset", "move", self.root)
         plan = cli(*args, TEXTURE, MOVED)

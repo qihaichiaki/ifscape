@@ -64,7 +64,7 @@ class Item:
         }
 
 
-def _lock(file, value, manifest):
+def lock_entries(file, value, manifest):
     doc = parse_object(value, str(file))
     signature = doc.pop("digest", None)
     if (
@@ -100,16 +100,36 @@ def _state(path, target, spec, inputs, before, entry):
     return "stale" if changes else "current", changes, textures
 
 
+def manifest_names(doc):
+    names = doc.get("imports")
+    if (
+        set(doc) != {"imports"}
+        or not isinstance(names, list)
+        or not 1 <= len(names) <= 1024
+        or not all(isinstance(k, str) for k in names)
+    ):
+        raise Problem("invalid_recipe", "Use one imports array with 1..1024 relative FBX recipe names.")
+    paths = set()
+    for key in names:
+        with context(key):
+            parts = key.split("/")
+            if (
+                any(c in key for c in "\\*?")
+                or not key.lower().endswith(".json")
+                or any(p in (".", "..", "") for p in parts)
+            ):
+                raise Problem("invalid_recipe", "Choose a relative JSON recipe below the manifest directory.")
+            for part in parts:
+                check_folder_name(part)
+            if key.casefold() in paths:
+                raise Problem("invalid_recipe", "Each entry must name a different FBX recipe.")
+            paths.add(key.casefold())
+    return names
+
+
 class Plan:
     def __init__(self, path, raw_hash, doc, binary):
-        names = doc["imports"]
-        if (
-            set(doc) != {"imports"}
-            or not isinstance(names, list)
-            or not 1 <= len(names) <= 1024
-            or not all(isinstance(k, str) for k in names)
-        ):
-            raise Problem("invalid_recipe", "Use one imports array with 1..1024 relative FBX recipe names.")
+        names = manifest_names(doc)
         self.path = path
         self.binary = binary
         self.rules = direct_policy()
@@ -119,26 +139,16 @@ class Plan:
         self.name = path.relative_to(self.root).as_posix()
         self.lock = self.rules.guard_project(path.with_suffix(".lock.json"))
         self.raw = self.lock.read_bytes() if self.lock.exists() else None
-        self.old = _lock(self.lock, self.raw, self.name) if self.raw is not None else {}
+        self.old = lock_entries(self.lock, self.raw, self.name) if self.raw is not None else {}
         self.tools = fbx.tools(binary)
         self.items = []
-        paths, outputs = set(), set()
+        outputs = set()
         checksum = cache(sha256)  # Bounded to one snapshot. Shared textures are read once per scan.
         for key in names:
             with context(key):
-                parts = key.split("/")
-                if (
-                    any(c in key for c in "\\*?")
-                    or not key.lower().endswith(".json")
-                    or any(p in (".", "..", "") for p in parts)
-                ):
-                    raise Problem("invalid_recipe", "Choose a relative JSON recipe below the manifest directory.")
-                for part in parts:
-                    check_folder_name(part)
-                recipe = fbx.regular(path.parent.joinpath(*parts), self.rules)
-                if recipe in (self.lock, self.path) or key.casefold() in paths:
+                recipe = fbx.regular(path.parent / key, self.rules)
+                if recipe in (self.lock, self.path):
                     raise Problem("invalid_recipe", "Each entry must name a different FBX recipe.")
-                paths.add(key.casefold())
                 raw = recipe.read_bytes()
                 spec = preflight.requirements(recipe, parse_object(raw, str(recipe)))
                 source, target = blender._paths(recipe, spec)
