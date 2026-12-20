@@ -33,6 +33,7 @@ class View:
     query: dict
     draw: Callable
     report: dict
+    environment: dict
 
 
 def hidden_ids(view, entities):
@@ -139,6 +140,7 @@ def prepare(session, args, *, allow_game_scene=False):
             timeOffset=offset,
             hidden=hidden,
         ),
+        world.get("environment") or session.doc.current["environment"],
     )
 
 

@@ -202,3 +202,24 @@ class Trial(TestCase):
             pixel.sample(self.s, dict(point=[2, 1], changes=self.changes, compare=True))
         self.assertEqual(error.exception.code, "stale_frame")
         self.assertFalse(self.s.doc.diff())
+
+    def test_search_requires_a_live_region_and_one_point(self):
+        base = dict(point=[5, 5], caustics=dict(at=[0, 0, 0], radius=1), searchSun={})
+        for extra in (
+            dict(searchSun=True),
+            dict(searchSun=dict(degrees=True)),
+            dict(searchSun=dict(degrees=0)),
+            dict(searchSun=dict(degrees=21)),
+            dict(searchSun=dict(count=100)),
+            dict(caustics=False),
+            dict(caustics=dict(at=[0, 0, 0], radius=2, blend=0)),
+        ):
+            with self.subTest(extra=extra), self.assertRaises(Problem):
+                pixel.sample(self.s, {**base, **extra})
+        with self.assertRaises(Problem):
+            pixel.sample(self.s, dict(pixels=[[5, 5]], caustics=base["caustics"], searchSun={}))
+        self.assertFalse(self.calls)
+        with self.assertRaises(Problem) as error:
+            pixel.sample(self.s, base)
+        self.assertEqual(error.exception.code, "no_caustics")
+        self.assertEqual(len(self.calls), 1)

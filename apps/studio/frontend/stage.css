@@ -149,9 +149,12 @@ dialog:has(.lighting-desk) .dialog-actions{flex:none;background:var(--panel2)}
 #caustics .warning{color:var(--gold)}
 #caustHint,#caustStats{color:var(--mint);font-size:12px;line-height:1.55;padding:7px 0}
 #caustStats{padding:6px 10px;border:1px solid #35434d;border-radius:4px;background:#151a20}
-#caustProbe{display:flex;align-items:center;gap:8px;margin:8px 0}
+#caustProbe{display:grid;gap:6px;margin:8px 0}
 #caustProbe button{white-space:nowrap}
-#caustProbe output{white-space:pre-line;line-height:1.6;font-size:11px;font-variant-numeric:tabular-nums}
+#caustProbe output{white-space:pre-line;line-height:1.6;font-size:12px;font-variant-numeric:tabular-nums}
+#caustProbe output:empty{display:none}
+#caustProbe select{width:72px}
+#caustUse{color:var(--mint)}
 .caust-at,.caust-value{display:grid;grid-template-columns:61px 1fr 79px;gap:5px;align-items:center;min-height:32px;color:#bcc7d5}
 .caust-at{grid-template-columns:61px repeat(3,minmax(0,1fr))}
 .caust-at label{display:flex;align-items:center;gap:3px;font:11px var(--mono)}
