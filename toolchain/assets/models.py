@@ -112,6 +112,8 @@ def check_model(file: Path, assets: Path, issue, *, collision=False, selections=
         if isinstance(extras, dict) and "ifscape" in extras:
             for key, message in problems(extras["ifscape"], embedded=True):
                 issue(path + "/extras/ifscape/" + key, message)
+        if isinstance(extras, dict) and "ifscapeGround" in extras:
+            _ground(data, item, extras["ifscapeGround"], path, issue)
     accessors = set()
     for i, path, item in objects("accessors"):
         accessors.add(i)
@@ -202,6 +204,37 @@ def _item(array, index):
     if isinstance(array, list) and type(index) is int and 0 <= index < len(array) and isinstance(array[index], dict):
         return array[index]
     return {}
+
+
+def _ground(data, material, spec, path, issue):
+    where = path + "/extras/ifscapeGround"
+    if not isinstance(spec, dict):
+        issue(where, "expected a terrain material object")
+        return
+    for field, counts, low, high in (
+        ("tiles", (1, 2, 3, 4), 0.025, 10000),
+        ("corner", (2,), -100000, 100000),
+        ("span", (2,), 0.001, 100000),
+        ("heightBlend", (1,), 0, 1),
+    ):
+        value = spec.get(field)
+        values = [value] if field == "heightBlend" else value
+        if not (
+            isinstance(values, list)
+            and len(values) in counts
+            and all(type(x) in (int, float) and low <= x <= high for x in values)
+        ):
+            issue(where + "/" + field, "invalid terrain material parameter")
+    for slot in ("baseColorTexture", "metallicRoughnessTexture", "normalTexture", "occlusionTexture"):
+        parent = (
+            material.get("pbrMetallicRoughness")
+            if slot in ("baseColorTexture", "metallicRoughnessTexture")
+            else material
+        )
+        desc = parent.get(slot) if isinstance(parent, dict) else None
+        texture = _item(data.get("textures"), desc.get("index")) if isinstance(desc, dict) else {}
+        if not _item(data.get("images"), texture.get("source")) or desc.get("texCoord", 0) != 0:
+            issue(path + "/" + slot, "ground material needs a texture on TEXCOORD_0")
 
 
 def _placements(data, issue, selected):
