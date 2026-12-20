@@ -1,4 +1,4 @@
-"""Compare player-rendered screen reflections without moving the simulation."""
+"""Compare player-rendered dynamic reflections without moving the simulation."""
 
 from base64 import b64decode
 from io import BytesIO
@@ -33,7 +33,7 @@ def sample(run, state, **overrides):
     return np.asarray(Image.open(BytesIO(b64decode(result["png"].split(",", 1)[1]))).convert("RGB"))
 
 
-def exercise(page, run, game, reports, *, supported=True):
+def exercise(page, run, game, reports, *, supported=True, method="screen"):
     def field(key):
         return page.locator(f'[data-light="{key}"]')
 
@@ -45,7 +45,7 @@ def exercise(page, run, game, reports, *, supported=True):
         press(page, "lighting")
         page.select_option("#lightSource", "game")
         page.click('[data-light-tab="ibl"]')
-        page.click('[data-environment="screen"]')
+        page.click('[data-environment="reflections"]')
         page.check("#reflectionOnly")
         ready()
 
@@ -55,17 +55,24 @@ def exercise(page, run, game, reports, *, supported=True):
     source = game.path / GLOSS
     before = source.read_bytes()
     report = run.op("lighting")
-    live = report["runtime"]["screenReflections"]
+    live = report["runtime"]["reflections"]
+    rays = method == "dxr"
+    require(live["method"] == method, live)
     require(live["requested"] and live["supported"] == supported and live["enabled"] == supported, live)
-    require((live["targetBytes"] > 0) == supported, live)
-    off = sample(run, initial, screenReflections=0)
-    on = sample(run, initial, screenReflections=1)
+    require(live["targetBytes"] >= 0 and (rays or (live["targetBytes"] > 0) == supported), live)
+    off = sample(run, initial, reflections=0)
+    on = sample(run, initial, reflections=1)
     require(np.array_equal(off, on) != supported, "Runtime and sampled reflection support disagree")
     open_desk()
     note = page.locator("#reflectionStatus")
+    budget = page.locator(".lighting-budget")
+    details = budget.inner_text() + budget.get_attribute("title")
+    require("灯光 0" in details and "undefined" not in details and "NaN" not in details, details)
+    require(("DXR" if rays else "屏幕空间") in note.inner_text(), note.inner_text())
+    require(bool(field("reflectionThickness").count()) != rays, "Wrong controls for this method")
     if not supported:
         require("不支持" in note.inner_text() and not page.is_visible("#reflectionDelta"), note.inner_text())
-        field("screenReflections").fill("0.7")
+        field("reflections").fill("0.7")
         ready()
         require(page.is_enabled("#lightApply"), "Fallback unnecessarily blocked editing")
         shot(page, reports / "reflection-fallback.png")
@@ -88,17 +95,21 @@ def exercise(page, run, game, reports, *, supported=True):
     shot(page, reports / "reflection.png")
     page.click("#reflectionSwitch")
     ready()
-    require(field("screenReflections").input_value() == "0" and "0.0%" in page.inner_text("#reflectionDelta"), "Off")
+    require(field("reflections").input_value() == "0" and "0.0%" in page.inner_text("#reflectionDelta"), "Off")
     page.click("#reflectionSwitch")
     ready()
     require(page.is_disabled("#lightApply"), "Restoring intensity left a phantom edit")
-    values = dict(screenReflections=0.75, reflectionDistance=16, reflectionThickness=0.18, reflectionRoughness=0.62)
+    values = dict(reflections=0.75, reflectionDistance=16, reflectionThickness=0.18, reflectionRoughness=0.62)
+    if rays:
+        del values["reflectionThickness"]
     for key, invalid in (
-        ("screenReflections", 1.1),
+        ("reflections", 1.1),
         ("reflectionDistance", 0),
         ("reflectionThickness", 0),
         ("reflectionRoughness", 0.09),
     ):
+        if key not in values:
+            continue
         field(key).fill(str(invalid))
         page.wait_for_selector(".lighting-notice.error")
         require(page.is_disabled("#lightApply"), key)
@@ -106,8 +117,9 @@ def exercise(page, run, game, reports, *, supported=True):
         ready()
     page.click('[data-environment="panorama"]')
     ready()
+    require(bool(page.locator(".plane-editor").count()) != rays, "Unexpected plane controls")
     require(page.is_visible('[data-light="ibl"]') and "原画面" in page.inner_text("#lightWipe"), "Panorama labels")
-    page.click('[data-environment="screen"]')
+    page.click('[data-environment="reflections"]')
     ready()
     require(page.is_checked("#reflectionOnly") and inspect(run)["content"] == initial["content"], "Trial changed scene")
     page.click("#lightApply")
@@ -116,7 +128,7 @@ def exercise(page, run, game, reports, *, supported=True):
     require({item["path"] for item in revised["changes"]} == {"/environment/" + k for k in values}, "Nonlocal edit")
     report = run.op("lighting")
     require(all(report["environment"][key] == value for key, value in values.items()), report)
-    require(report["runtime"]["screenReflections"]["enabled"] and source.read_bytes() == before, "Early write")
+    require(report["runtime"]["reflections"]["enabled"] and source.read_bytes() == before, "Early write")
     command(page, run, "undo")
     require(inspect(run)["content"] == initial["content"], "Controls did not undo together")
     command(page, run, "redo")
@@ -126,6 +138,46 @@ def exercise(page, run, game, reports, *, supported=True):
     save(page, run)
     require(source.read_bytes() == before, "Saved undo did not restore original bytes")
     write_json(reports / "reflection-stats.json", {"changedPixels": int(changed), "live": live})
+    if rays:
+        # Material mirrors remain active when both global controls are zero.
+        command(page, run, "edit", {"path": "/environment/reflections", "value": 0})
+        command(page, run, "select", {"id": "floor"})
+        inspect(run)
+        press(page, "materials")
+        page.select_option("#lightSource", "game")
+        require(not page.locator(".plane-editor").count(), "DXR material still needs a shared plane")
+        page.locator('[data-mat="mirror"]').fill("1")
+        ready()
+        require("DXR" in page.inner_text("#materialReflection"), "Mirror hint")
+        require("共享反射面" not in page.inner_text(".lighting-notice"), "Misleading plane warning")
+        shot(page, reports / "material-mirror.png")
+        page.click("#lightApply")
+        page.wait_for_selector("#modal", state="hidden")
+        edited = inspect(run)
+        report = run.op("lighting")
+        stats = report["runtime"]["reflections"]
+        env = report["environment"]
+        require(not env["mirrorScale"] and not env["reflections"], env)
+        require(stats["requested"] and stats["enabled"] and stats["materialMirrors"] > 0, stats)
+        mirror = sample(run, edited, reflections=0)
+        overlap = sample(run, edited, reflections=0.6, mirrorScale=1)
+        require(not np.array_equal(mirror, off) and np.array_equal(mirror, overlap), "Material mirror strength")
+        open_desk()
+        require("材质倒影" in note.inner_text(), note.inner_text())
+        # A short ray should change both halves despite the zero global value.
+        field("reflectionDistance").fill("0.25")
+        ready()
+        require("0.0%" in page.inner_text("#reflectionDelta"), "Stale material mirror on reference side")
+        for selector in ("#lightBefore", "#lightAfter"):
+            url = page.locator(selector).evaluate("el=>el.toDataURL()")
+            frame = np.asarray(Image.open(BytesIO(b64decode(url.split(",", 1)[1]))).convert("RGB"))
+            require(not np.array_equal(frame, mirror), "No response to reflection distance")
+        shot(page, reports / "material-pair.png")
+        page.keyboard.press("Escape")
+        page.wait_for_selector("#modal", state="hidden")
+        command(page, run, "undo")
+        command(page, run, "undo")
+        require(inspect(run)["content"] == initial["content"] and source.read_bytes() == before, "Mirror undo")
     command(page, run, "scene.open", {"scene": "scenes/curved.json", "id": "ball"})
     inspect(run)
     open_desk()
@@ -137,27 +189,27 @@ def exercise(page, run, game, reports, *, supported=True):
     press(page, "sequence")
     page.wait_for_selector("#seqTracks")
     page.click('[data-light-tab="ibl"]')
-    page.click('[data-environment="screen"]')
+    page.click('[data-environment="reflections"]')
     ready()
     require(not page.locator("#reflectionOnly").count(), "Sequence comparison must retain its first frame")
     page.click("#reflectionSwitch")
     ready()
-    require(field("screenReflections").input_value() == "0", "No reflection key")
+    require(field("reflections").input_value() == "0", "No reflection key")
     page.click("#seqUndo")
-    page.wait_for_function("()=>document.querySelector('[data-light=screenReflections]').value==='1'")
+    page.wait_for_function("()=>document.querySelector('[data-light=reflections]').value==='1'")
     page.click("#seqRedo")
-    page.wait_for_function("()=>document.querySelector('[data-light=screenReflections]').value==='0'")
+    page.wait_for_function("()=>document.querySelector('[data-light=reflections]').value==='0'")
     position = page.locator("#seqAt")
     position.fill("4")
     position.press("Enter")
     position.blur()
     ready()
-    field("screenReflections").fill("0.8")
+    field("reflections").fill("0.8")
     ready()
     position.fill("2")
     position.press("Enter")
     position.blur()
-    page.wait_for_function("()=>Math.abs(+document.querySelector('[data-light=screenReflections]').value-.4)<1e-5")
+    page.wait_for_function("()=>Math.abs(+document.querySelector('[data-light=reflections]').value-.4)<1e-5")
     ready()
     shot(page, reports / "reflection-sequence.png")
     page.keyboard.press("Escape")

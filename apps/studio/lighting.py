@@ -15,18 +15,22 @@ FORMATS = (".ibl", ".look", ".irradiance")
 def describe():
     return {
         "only": ["lights", "looks", "irradiance"],
-        "screenReflections": {
+        "reflections": {
             "trial": {
                 "op": "sequence.sample",
                 "args": {
                     "at": 0,
                     "basis": "live",
-                    "keys": [{"at": 0, "environment": {"screenReflections": 0.7}}],
+                    "keys": [{"at": 0, "environment": {"reflections": 0.7}}],
                     "image": True,
                 },
             },
-            "compare": "Use the same scene, ticks and generation with screenReflections=0. Compare result.png.",
-            "runtime": "screenReflections.supported and enabled refer to the current frame, not the sampled keys.",
+            "compare": "Sample with reflections=0 at the same scene, ticks and generation. Compare result.png.",
+            "runtime": "runtime.reflections reports the current frame. Read method, supported and enabled.",
+            "methods": {
+                "dxr": "Uses max(reflections, material.mirror). Material mirrors persist at 0, independent of mirrorScale.",
+                "screen": "Uses reflectionThickness. A shared planar mirror takes precedence.",
+            },
         },
         "samples": {"only": "irradiance", "file": "<path>", "layer": 0, "offset": 0, "limit": 24},
         "space": "world",
@@ -167,10 +171,7 @@ def listing(session, args):
         "environment": {
             **grade,
             **{k: v for k, v in env.items() if k.startswith(("ibl", "mirror", "mist", "irradiance"))},
-            **{
-                k: env[k]
-                for k in ("screenReflections", "reflectionDistance", "reflectionThickness", "reflectionRoughness")
-            },
+            **{k: env[k] for k in ("reflections", "reflectionDistance", "reflectionThickness", "reflectionRoughness")},
             "pointShadowLimit": env["pointShadowLimit"],
         },
     }
@@ -179,6 +180,9 @@ def listing(session, args):
         stage = frame.get("resources", {}).get("gpu", {}).get("stage", {})
         fields = (
             "localLights",
+            "lights",
+            "scatteringLights",
+            "probes",
             "lightOverflow",
             "gridLights",
             "clusters",
@@ -197,7 +201,7 @@ def listing(session, args):
             "volumeOverflow",
             "probeVolumes",
             "reflectionDraws",
-            "screenReflections",
+            "reflections",
             "targetBytes",
             "probeCount",
             "probeBytes",

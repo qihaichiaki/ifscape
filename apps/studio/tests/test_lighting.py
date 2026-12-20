@@ -108,18 +108,18 @@ class Lighting(unittest.TestCase):
         self.save()
         self.assertEqual(self.source.read_bytes(), self.raw)
 
-    def test_screen_reflections_sparse_defaults_framed_stats_and_one_undo(self):
-        defaults = dict(screenReflections=0, reflectionDistance=35, reflectionThickness=0.15, reflectionRoughness=0.56)
-        authored = dict(screenReflections=0.8, reflectionDistance=25, reflectionThickness=0.18, reflectionRoughness=0.7)
+    def test_reflections_sparse_defaults_framed_stats_and_one_undo(self):
+        defaults = dict(reflections=0, reflectionDistance=35, reflectionThickness=0.15, reflectionRoughness=0.56)
+        authored = dict(reflections=0.8, reflectionDistance=25, reflectionThickness=0.18, reflectionRoughness=0.7)
         initial = self.op("lighting")["environment"]
         self.assertEqual({k: initial[k] for k in defaults}, defaults)
         self.op("edit", changes=[dict(path="/environment/" + k, value=v) for k, v in authored.items()])
         self.save()
         self.assertEqual(read_object(self.source)["environment"], authored)
         for key, value in (
-            ("screenReflections", 1.1),
-            ("screenReflections", True),
-            ("screenReflections", -0.1),
+            ("reflections", 1.1),
+            ("reflections", True),
+            ("reflections", -0.1),
             ("reflectionDistance", 0),
             ("reflectionThickness", -0.01),
             ("reflectionRoughness", 0.09),
@@ -127,12 +127,15 @@ class Lighting(unittest.TestCase):
         ):
             with self.subTest(key=key), self.assertRaises(Problem):
                 self.op("edit", path="/environment/" + key, value=value)
-        stats = dict(requested=True, supported=False, enabled=False, targetBytes=0)
         doc = self.session.doc
-        self.session.runtime = dict(
-            scene=doc.scene, frame=6, content=doc.content, resources={"gpu": {"stage": {"screenReflections": stats}}}
-        )
-        self.assertEqual(self.op("lighting")["runtime"], {"frame": 6, "screenReflections": stats})
+        for stats in (
+            dict(method="screen", requested=True, supported=False, enabled=False, targetBytes=0),
+            dict(method="dxr", requested=True, supported=True, enabled=True, targetBytes=1024, materialMirrors=2),
+        ):
+            self.session.runtime = dict(
+                scene=doc.scene, frame=6, content=doc.content, resources={"gpu": {"stage": {"reflections": stats}}}
+            )
+            self.assertEqual(self.op("lighting")["runtime"], {"frame": 6, "reflections": stats})
         self.op("undo")
         self.assertNotIn("runtime", self.op("lighting"))
         self.save()

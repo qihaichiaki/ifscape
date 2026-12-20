@@ -461,7 +461,7 @@ AREAS = {
     "apps/studio/frontend/panels.js": "locations studio_assets",
     "apps/studio/frontend/lighting.js": "illumination staging sequence studio_partition studio_indirect",
     "apps/studio/frontend/irradiance.js": "studio_indirect",
-    "apps/studio/frontend/screen-reflections.js": "studio_indirect",
+    "apps/studio/frontend/reflections.js": "studio_indirect",
     "apps/studio/tests/indirect.py": "studio_indirect",
     "apps/studio/tests/studio_reflections.py": "studio_indirect",
     "apps/studio/tests/test_irradiance.py": "studio_indirect",

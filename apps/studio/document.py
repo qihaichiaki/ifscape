@@ -98,7 +98,7 @@ ENVIRONMENT = {
     "mirrorPoint": [0, 0, 0],
     "mirrorNormal": [0, 1, 0],
     "mirrorScale": 0,
-    "screenReflections": 0,
+    "reflections": 0,
     "reflectionDistance": 35,
     "reflectionThickness": 0.15,
     "reflectionRoughness": 0.56,
