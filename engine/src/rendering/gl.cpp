@@ -65,6 +65,9 @@ GLuint acquire(Kind kind) {
     case Kind::Framebuffer: glGenFramebuffers(1,&id); break;
     case Kind::Renderbuffer: glGenRenderbuffers(1,&id); break;
     case Kind::Program: id=glCreateProgram(); break;
+    case Kind::Query:
+        glGenQueries(1, &id);
+        break;
     }
     if (!id) throw std::runtime_error("GPU object allocation failed");
     ++liveObjects;
@@ -79,6 +82,9 @@ void release(Kind kind,GLuint id) {
     case Kind::Framebuffer: glDeleteFramebuffers(1,&id); break;
     case Kind::Renderbuffer: glDeleteRenderbuffers(1,&id); break;
     case Kind::Program: glDeleteProgram(id); break;
+    case Kind::Query:
+        glDeleteQueries(1, &id);
+        break;
     }
     --liveObjects;
 }

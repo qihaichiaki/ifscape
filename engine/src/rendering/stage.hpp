@@ -12,11 +12,11 @@
 namespace ifscape::render {
 class Stage {
 public:
-    Stage(Assets& assets,Textures& bank);
-    void prepare(const World& world);
-    void preload(const std::string& file);
-    void clearFrame();
-    int draw(const Context& ctx,Viewport viewport);
+  Stage(Assets& assets, Textures& bank, FrameTimer& timer);
+  void prepare(const World& world);
+  void preload(const std::string& file);
+  void clearFrame();
+  int draw(const Context& ctx, Viewport viewport);
 #if !defined(IFSCAPE_RELEASE) && !defined(__EMSCRIPTEN__)
     Bytes probe(const Context& ctx,const Json& settings,Json& report);
 #endif
@@ -46,6 +46,7 @@ private:
     struct Instance { Mat4 transform; Vec4 color; float transition; };
     Assets& assets_;
     Textures& textures_;
+    FrameTimer& timer_;
     Program shader_, depth_, sky_;
     std::optional<Program> focus_;
     Pipeline pipeline_;

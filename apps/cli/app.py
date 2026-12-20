@@ -150,6 +150,15 @@ def parser():
             sub.add_argument("--name", default="capture", help="capture basename when --out is a directory")
         if name == "benchmark":
             sub.add_argument("--warmup", type=_integer(0), default=60, help="warmup frames before measurement")
+            sub.add_argument(
+                "--profile", action="store_true", help="measure Windows CPU and GPU phases, implies --render"
+            )
+            sub.add_argument(
+                "--timeline", metavar="NEW.html", help="offline interactive frame profile, implies --profile"
+            )
+            sub.add_argument(
+                "--budget-ms", type=float, help="fail above a frame time P95 budget in ms, implies --profile"
+            )
         sub.add_argument("--script", help="JSON replay path (also searched in project and tests/) or - for stdin")
         sub.add_argument("--seed", type=_integer(0, 2**32 - 1), help="override the uint32 seed")
         sub.add_argument("--scene", help="scene name or path such as scenes/main.json")

@@ -104,6 +104,35 @@ void animation3DTests() {
     check(a.layers.size() == 1 && a.layers.front().time == dt && a.fadeSeconds == 0 && c.socket("a", "Knee1") == foot &&
               c.socket("a", "Arm1") != arm,
           "the automatic clock advances independent overlays only");
+    const double blendedStride = (2 * .61 + 4 * 1.44) / 2;
+    const auto traveled = player.step(b, {.phase = .375, .speed = 3, .distance = seek.stride / 4});
+    const double leftTravel = (2 * .61 * .5 + 4 * 1.44 * .57) / 2;
+    check(near(seek.stride, blendedStride) && near(traveled.phase, .625) && traveled.events.size() == 1 &&
+              near(traveled.events.front().fraction, leftTravel / blendedStride),
+          "distance blends the stride lengths and crosses the stance within a step");
+    const auto blocked = player.step(b, {.phase = traveled.phase, .speed = 4, .distance = 0});
+    const auto returning =
+        player.step(b, {.phase = blocked.phase, .speed = 4, .rate = -1, .distance = blocked.stride / 4});
+    check(blocked.phase == traveled.phase && blocked.events.empty() && near(returning.phase, .375) &&
+              near(blocked.stride, 4 * 1.44) && returning.events.size() == 1,
+          "changing blend while blocked emits no extra step, reverse uses the new stride");
+    check(player.step(b, {.speed = 0, .distance = 0}).phase > 0 &&
+              player.step(b, {.speed = 3, .seconds = 0, .distance = 1}).phase == 0,
+          "zero-stride idle breathes, a zero-time seek ignores distance");
+    auto calibrated = profile;
+    calibrated["clips"][1]["midStride"] = 3.8;
+    const AnimationPlayer3D trained(c, a.model, calibrated);
+    const auto multiple = trained.step(b, {.phase = .25, .speed = 3, .distance = 3.8 * 2.5});
+    const auto undo = trained.step(b, {.phase = multiple.phase, .speed = 3, .rate = -1, .distance = 3.8 * 2.5});
+    check(near(multiple.stride, 3.8) && multiple.cycles == 2 && multiple.events.size() == 5 && undo.cycles == -2 &&
+              undo.events.size() == 5 && near(undo.phase, .25) &&
+              near(trained.step(b, {.speed = 2, .distance = 0}).stride, 2 * .61),
+          "calibrated midpoint preserves endpoints, marker timing and reversibility across cycles");
+    calibrated["clips"][1]["midStride"] = .1;
+    rejects([&] { AnimationPlayer3D invalid(c, a.model, calibrated); }, "excessive negative stride correction");
+    calibrated["clips"][2]["midStride"] = 2;
+    calibrated["clips"][1].erase("midStride");
+    rejects([&] { AnimationPlayer3D invalid(c, a.model, calibrated); }, "midpoint without next clip");
     const auto forward = player.step(a, {.phase = .25, .speed = 3, .seconds = 2.25 * seek.duration});
     check(forward.cycles == 2 && forward.phase == .5 && forward.events.size() == 5 && forward.events[0].tag == "R" &&
               forward.events[1].tag == "L" && near(forward.events.front().fraction, 1. / 9) &&
@@ -161,6 +190,9 @@ void animation3DTests() {
     bad("/events/1/name", "");
     bad("/sync", {0.2, 0.5});
     rejects([&] { player.step(a, {.seconds = -1}); }, "negative elapsed time");
+    rejects([&] { player.step(a, {.speed = 2, .distance = -1}); }, "negative travel");
+    rejects([&] { player.step(a, {.speed = 2, .distance = NAN}); }, "non-finite travel");
+    rejects([&] { player.step(a, {.speed = 0, .distance = 1}); }, "travel without a stride");
     rejects([&] { player.step(a, {.rate = INFINITY}); }, "non-finite playback rate");
     rejects([&] { player.step(a, {.speed = 3, .seconds = 70 * seek.duration}); }, "cycle budget");
     auto flood = profile;
@@ -174,8 +206,9 @@ void animation3DTests() {
 
     const std::string lua = R"lua(return {update=function(c)
         local path="assets/gait.motion.json"
-        local shot=c.animation3D("a",path,{phase=0.49,speed=3})
+        local shot=c.animation3D("a",path,{phase=0.49,speed=3,distance=0.07})
         local idle=c.animation3D("b",path,{speed=0,phase=0.5})
+        assert(math.abs(shot.stride-3.49)<0.00001 and idle.stride==0)
         c.state.phase=shot.phase
         c.state.count=#shot.events
         assert(#idle.events==0 and shot.weight==0.5)

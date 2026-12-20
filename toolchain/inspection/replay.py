@@ -196,6 +196,11 @@ def validate_replay(project: Project, script: dict, source: str) -> None:
             require("trace" not in script, "trace and benchmark cannot run together", here)
             require(_count(step.get("warmup", 0)), "invalid warmup count", here + "/warmup")
             require(isinstance(step.get("render", False), bool), "expected a boolean", here + "/render")
+            require(isinstance(step.get("profile", False), bool), "expected a boolean", here + "/profile")
+            if step.get("profile"):
+                require(
+                    step.get("render") and step.get("frames") <= 12000, "profile expects 1..12000 rendered frames", here
+                )
         if op in ("tap", "key"):
             require(isinstance(step.get("key"), str) and step["key"], "expected a key", here + "/key")
         if op == "pad":
@@ -372,6 +377,8 @@ def compose(project: Project, args, file: Path | None) -> dict:
     steps[:0] = overrides
     if args.command == "benchmark":
         steps.append({"op": "benchmark", "frames": args.frames, "warmup": args.warmup, "render": args.render})
+        if getattr(args, "profile", False):
+            steps[-1]["profile"] = True
     elif args.frames:
         steps.append({"op": "advance", "frames": args.frames})
     if args.command == "screenshot":

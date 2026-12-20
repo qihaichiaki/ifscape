@@ -1,0 +1,21 @@
+# Windows 原生帧分析
+
+先用操作录制把游戏带到需要测量的位置。下面的调用在现有场景中预热 60 步，再额外执行 360 步。每步都更新一次逻辑并完成一帧绘制。
+
+```powershell
+python ifscape.py benchmark ../MyGame --platform windows --profile --script .\approach.json --warmup 60 --frames 360 --report .\harbor.json --timeline .\harbor.html --budget-ms 16.667 --json
+```
+
+不需要初始路线时可以省略 `--script`。只要使用了 `--profile`、`--timeline` 或 `--budget-ms`，就会启用 Windows 渲染采样。最多记录 12000 帧。默认只做普通基准，Web 和无画面测试也可用普通基准。
+
+- 双击新建的 HTML 文件即可离线查看。拖动滑块，或者用左右方向键逐帧检查。选择阶段可叠加曲线。最慢帧保留场景路径、入场次数与场景模拟步，采样序号从 1 开始。HTML 不包含任意游戏状态、日志或外部脚本。
+- CLI 的 `benchmark.breakdown` 返回设备、视口、最慢帧、更新、CPU 提交、GPU 时间线与各阶段统计。某阶段未执行的帧不参与其均值和分位数。支持的计时器位数与每帧明细在完整报告的 `frameProfile` 中。每阶段的两列单位均为毫秒，顺序见 `phaseColumns`。驱动没有可用计数器或时间跨度过大时 GPU 项为 `null`。
+- 设定 `--budget-ms` 后，整帧 P95 超出该值会留下报告并以非零退出码结束。另看 `budget.overFrames` 与 P99，避免遗漏少量卡顿。HTML 里调整帧率用于比较，原始数据保持不变。
+
+## 解读
+
+每帧使用一次同步，沿用 `benchmark --render` 的测量方式。整帧包含逻辑、游戏提交、渲染器、同步等待及回读费用，省略交换链呈现、窗口与帧率限制。测得的吞吐率不能直接视为玩家的屏幕刷新率。
+
+CPU 提交统计渲染器各段的主线程时间，不含脚本生成 UI 与调试层之前的准备。GPU 时间线用原生 [OpenGL 时间戳](https://registry.khronos.org/OpenGL/extensions/ARB/ARB_timer_query.txt) 测相邻标记的间隔。它可能包含 GPU 等待主线程的空档，也可能包含并行进程竞争。两个时钟的时间会重叠。若某段 GPU 突增，请一并查看相邻 CPU 提交、同步等待和同一场景的多轮结果。基准开销和交互帧节奏不同，追踪结论要在实机复查。
+
+观察 3D 场景成本时，可从 `shadows`、`planarReflection`、`oceanReflection`、`opaque`、`scattering`、`depthOfField` 等段开始，再对照 `final.resources.gpu.stage` 的三角形、可见绘制、阴影绘制和目标内存。2D 工程可以直接比较 `canvas` 与逻辑更新。生产播放器不启动这些计时查询。

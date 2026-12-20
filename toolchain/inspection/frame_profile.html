@@ -1,0 +1,199 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>若境 · 帧分析</title>
+<style>
+:root{color-scheme:dark;--fg:#e7edf2;--muted:#a2b3c0;--ink:#121920;--line:#2a3640;--green:#77e0c2;--warm:#ffb682}
+*{box-sizing:border-box}body{margin:0;background:#0c1117;color:var(--fg);font:14px/1.55 system-ui,"Microsoft YaHei",sans-serif}
+main{max-width:1490px;margin:auto;padding:24px clamp(16px,4vw,68px) 44px}
+header,.line,.tools,.side{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+header{margin-bottom:23px}
+header svg{color:var(--green);width:37px;display:block}
+.logo{display:flex;align-items:center;gap:12px}
+h1,h2,p{margin:0;font-weight:500}h1{font-size:21px;letter-spacing:.06em}h2{font-size:16px}
+label,small,p,footer{font-size:13px;color:var(--muted)}
+.num,td,b,output{font-variant-numeric:tabular-nums}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);border-block:1px solid var(--line);padding:18px 0;margin-bottom:22px}
+.metrics section{padding-inline:clamp(12px,2vw,36px);border-left:1px solid var(--line)}
+.metrics section:first-child{padding-left:0;border:0}
+.metrics b{font-size:clamp(23px,2.2vw,33px);font-weight:500;letter-spacing:-.02em}
+.metrics small{margin-left:7px}
+#budgetCount.bad,#wall.bad{color:var(--warm)}
+.panel{border:1px solid var(--line);border-radius:12px;background:var(--ink);padding:18px 22px;margin-bottom:16px}
+.tools{justify-content:flex-start;gap:8px}
+button,select{color:var(--fg);background:#1a252f;border:1px solid #34424f;font:inherit;padding:5px 12px;border-radius:7px;cursor:pointer}
+button:hover,select:hover{background:#2a3a46}button.active{border-color:#60c5ad;color:var(--green);background:#163a36}
+button:focus-visible,select:focus-visible,input:focus-visible,canvas:focus-visible{outline:2px solid var(--green)}
+#curve{width:100%;height:195px;display:block;cursor:crosshair;touch-action:pan-y;margin:12px 0 5px}
+#position{width:100%;accent-color:var(--green);display:block;margin:2px 0 12px}
+.key{display:inline-flex;gap:7px;align-items:center;margin-right:16px;color:var(--muted);font-size:12px}
+.dot{height:9px;width:9px;border-radius:3px;display:inline-block;flex:none}
+.grid{display:grid;grid-template-columns:minmax(410px,1.35fr) minmax(320px,1fr);gap:16px}
+.selected{color:var(--green)}#scene{font:13px/1.6 ui-monospace,Consolas,monospace;color:var(--green);overflow-wrap:anywhere}
+table{width:100%;border-collapse:collapse;margin-top:16px;text-align:right}
+th{color:var(--muted);font-weight:500;font-size:12px;padding-bottom:8px}
+td{border-top:1px solid var(--line);height:34px;font-size:13px}
+td:first-child,th:first-child{text-align:left}td .dot{margin-right:7px}
+tr[data-key]{cursor:pointer}tr.active td,tr[data-key]:hover td{color:var(--green);background:#23353c}
+td span.bar{background:#384858;display:block;height:5px;border-radius:4px}
+td:nth-child(2){width:22%;padding:0 12px}
+#phases{margin-top:12px}.split{border-top:1px solid var(--line);padding-top:14px;margin-top:16px}
+dl{margin:10px 0;display:grid;grid-template-columns:1fr 1fr;row-gap:8px}
+dt{color:var(--muted)}dd{margin:0;text-align:right;font-variant-numeric:tabular-nums}
+.stack{display:flex;width:100%;height:17px;background:#263640;overflow:hidden;border-radius:5px;margin:9px 0 17px}
+.stack div{height:100%}
+#hint{min-height:45px;line-height:1.7}
+footer{max-width:1100px;line-height:1.8}
+@media(max-width:875px){.grid{grid-template-columns:1fr}.metrics{grid-template-columns:1fr 1fr;row-gap:15px}.metrics section:nth-child(3){border:0;padding-left:0}.panel{padding:16px 13px}}
+@media(max-width:480px){td:nth-child(2),th:nth-child(2){display:none}.panel{padding:12px 9px}h2{font-size:15px}.metrics b{font-size:22px}.key{margin-right:10px}}
+</style>
+<main>
+<header>
+ <div class="logo">
+  <svg viewBox="0 0 44 44" fill="none" stroke="currentColor" stroke-width="2.3" aria-hidden="true"><path d="M4 25 18 7l6 8 4-5 12 15M4 31l14-17 6 8 4-5 12 14M10 35h24"/><circle cx="34" cy="6" r="2.5" fill="currentColor" stroke="none"/></svg>
+  <div><h1>若境 · 帧分析</h1><p id="device"></p></div>
+ </div>
+ <div class="tools"><span id="project"></span><label>目标帧率　
+  <select id="target">
+   <option value="30">30 fps</option><option value="60" selected>60 fps</option><option value="90">90 fps</option>
+   <option value="120">120 fps</option><option value="144">144 fps</option><option value="240">240 fps</option>
+  </select></label></div>
+</header>
+<div class="metrics">
+ <section><p>整帧 P95</p><b id="wall"></b><small>ms</small><p id="median"></p></section>
+ <section><p>GPU 时间线 P95</p><b id="gpu"></b><small>ms</small><p id="hardware"></p></section>
+ <section><p>逻辑更新 P95</p><b id="logic"></b><small>ms</small><p id="submit"></p></section>
+ <section><p>超出预算</p><b id="budgetCount"></b><small id="count"></small><p id="budget"></p></section>
+</div>
+<section class="panel">
+ <div class="line">
+  <div><h2>帧耗时　<small>毫秒</small></h2></div>
+  <div class="tools">
+   <button id="previous" aria-label="上一帧">←</button><button id="next" aria-label="下一帧">→</button>
+   <button id="worst">定位最慢帧</button>
+  </div>
+ </div>
+ <canvas id="curve" tabindex="0" aria-label="逐帧时间线。左右方向键选择样本"></canvas>
+ <input type="range" id="position" min="1" aria-label="选择采样帧">
+ <div class="line"><div><span class="key"><i class="dot" style="background:#d3dce5"></i>整帧</span><span class="key"><i class="dot" style="background:#7edebd"></i>GPU</span>
+ <span class="key"><i class="dot" style="background:#93a8fb"></i>逻辑更新</span>
+ <span class="key"><i class="dot" style="background:#f6ae76"></i>预算</span></div>
+ <output id="pointer"></output></div>
+</section>
+<div class="grid">
+<section class="panel">
+ <div class="line"><h2>渲染阶段　<small>毫秒</small></h2>
+ <div class="tools"><button id="showGpu" class="active">GPU 时间线</button><button id="showCpu">CPU 提交</button></div></div>
+ <table><thead><tr><th>阶段</th><th></th><th>均值</th><th>P95</th><th class="selected">选中帧</th></tr></thead><tbody id="passes"></tbody></table>
+ <p class="split">选择一个阶段可单独查看时间曲线。均值和 P95 仅统计执行该阶段的样本。</p>
+</section>
+<section class="panel">
+ <div class="line"><h2 id="frame"></h2><span id="elapsed" class="selected num"></span></div>
+ <p id="scene"></p>
+ <dl id="info"></dl>
+ <div class="split">
+  <div class="line"><span id="stackTitle"></span><output id="total"></output></div>
+  <div id="stack" class="stack"></div>
+  <p id="hint"></p>
+ </div>
+ <div class="split"><p id="detail"></p></div>
+</section>
+</div>
+<footer>每个样本执行一个固定更新并等到绘制完成。GPU 标记间隔可能包含等待 CPU 送入指令的时间，两个时间线会并行，不能相加。测量含同步与采样开销，不计显示器刷新等待。建议用相同设备、分辨率、路线和预热设置复查异常。</footer>
+</main>
+<script type="application/json" id="report">@REPORT@</script>
+<script>
+'use strict';
+const data=JSON.parse(document.querySelector('#report').textContent),b=data.benchmark,d=b.breakdown,rows=data.frameProfile.rows;
+const $=id=>document.getElementById(id),put=(id,x)=>$(id).textContent=x;
+const fmt=(x,n=2)=>Number.isFinite(x)?x.toFixed(n):'—',ms=x=>fmt(x)+' ms';
+const names={clear:'清屏',gather:'收集场景',shadows:'阴影',sky:'天空',lights:'灯光分簇',planarReflection:'平面反射',oceanReflection:'海面反射',opaque:'不透明物体',ocean:'海面',transparent:'透明物体',effects:'特效',resolve:'多重采样解析',scattering:'体积散射',bloom:'泛光',grading:'调色与遮蔽',depthOfField:'景深',present:'输出',canvas:'画布与界面'};
+const palette=['#67ceaf','#8a9af1','#ebb479','#5ab5cb','#bf8cea','#e28392','#b4c868','#5b86b2','#8bc2aa','#bb978c','#e8d88e','#479593','#df99cd','#5874ac','#a993a8','#769799','#55aea4','#d6996e'];
+const phases=d.phases.map((p,i)=>({...p,color:palette[i%palette.length],label:names[p.name]||p.name}));
+const totals=rows.map(r=>{
+ const pairs=Object.values(r.phases);
+ return [pairs.reduce((a,x)=>a+x[0],0),pairs.every(x=>x[1]!=null)?pairs.reduce((a,x)=>a+x[1],0):null];
+});
+let at=d.worst.sample-1,column=d.validGpuFrames?1:0,selected=null,limit=b.budget?.limitMs||1000/60;
+put('project',data.project+' · '+(d.viewport||[]).join(' × '));put('device',(d.device||'Windows')+'　·　预热 '+b.warmup+' 帧');
+put('wall',fmt(b.p95Ms));put('median','中位数 '+ms(b.p50Ms));put('gpu',fmt(d.gpu?.p95Ms));
+put('hardware',d.validGpuFrames?'有效 '+d.validGpuFrames+' 帧':'设备未提供时间戳');
+put('logic',fmt(d.update.p95Ms));put('submit','CPU 提交 P95　'+ms(d.cpuSubmit.p95Ms));
+put('count','/ '+rows.length+' 帧');$('position').max=rows.length;
+if(!d.validGpuFrames)$('showGpu').disabled=true;
+if(b.budget)$('target').add(new Option(ms(limit),String(1000/limit),true,true));
+function target(){
+ const over=rows.filter(x=>x.elapsedMs>limit).length;
+ put('budgetCount',over);put('budget','预算 '+ms(limit)+' / 帧');
+ $('budgetCount').classList.toggle('bad',over>0);$('wall').classList.toggle('bad',b.p95Ms>limit);
+}
+function plot(){
+ const canvas=$('curve'),c=canvas.getContext('2d'),w=canvas.clientWidth,h=canvas.clientHeight,ratio=window.devicePixelRatio||1;
+ canvas.width=Math.round(w*ratio);canvas.height=Math.round(h*ratio);c.scale(ratio,ratio);
+ const left=39,right=w-13,top=10,bottom=h-23,span=right-left;
+ const x=i=>left+i*span/Math.max(rows.length-1,1);
+ const values=rows.map(r=>r.elapsedMs),max=Math.max(...values,.1);
+ const high=Math.max(Math.min(limit*1.1,max*2),max*1.1),y=v=>bottom-v/high*(bottom-top);
+ function line(a,b,d,e,color){c.beginPath();c.strokeStyle=color;c.moveTo(a,b);c.lineTo(d,e);c.stroke();}
+ c.lineWidth=1;c.font='11px system-ui';c.fillStyle='#98aab7';c.textAlign='right';
+ for(let i=0;i<=4;++i){
+  const v=i*high/4;line(left,y(v),right,y(v),'#2a3843');c.fillText(fmt(v,high>=20?0:1),left-7,y(v)+4);
+ }
+ c.textAlign='center';const ticks=Math.min(rows.length-1,Math.max(1,Math.floor(span/94)));
+ for(let i=0;i<=ticks;++i){const k=Math.round(i*(rows.length-1)/Math.max(1,ticks));c.fillText(k+1,x(k),bottom+18);}
+ if(limit<=high){c.setLineDash([6,4]);line(left,y(limit),right,y(limit),'#f6ae76');c.setLineDash([]);}
+ else {c.textAlign='right';c.fillText('预算 '+ms(limit)+' ↑',right,11);}
+ function trace(samples,color,width=1.3) {
+  c.lineWidth=width;c.strokeStyle=color;c.beginPath();let pen=false;
+  samples.forEach((v,i)=>{if(v==null){pen=false;return;} if(!pen)c.moveTo(x(i),y(v));else c.lineTo(x(i),y(v));pen=true;});
+  c.stroke();const item=samples[at];if(item!=null){c.beginPath();c.arc(x(at),y(item),3.5,0,7);c.fillStyle=color;c.fill();}
+ }
+ trace(values,'#ced9e2');trace(totals.map(t=>t[1]),'#7edebd');trace(rows.map(r=>r.updateMs),'#93a8fb');
+ if(selected)trace(rows.map(r=>r.phases[selected.name]?.[column]),selected.color,2.5);
+ c.lineWidth=1;line(x(at),top,x(at),bottom,'#ffffff80');
+}
+function el(tag,txt,cls){const node=document.createElement(tag);if(txt!=null)node.textContent=txt;if(cls)node.className=cls;return node;}
+function render(){
+ const row=rows[at],key=column?'gpu':'cpu',all=totals[at][column];
+ $('position').value=at+1;put('pointer','样本 '+(at+1)+' / '+rows.length+(selected?'　'+selected.label+' '+ms(row.phases[selected.name]?.[column]):''));
+ put('frame','场景第 '+row.frame+' 步');put('elapsed',ms(row.elapsedMs));
+ put('scene',row.scene+'　·　第 '+row.generation+' 次入场');
+ $('info').replaceChildren();
+ for(const [name,v] of [['绘制调用',row.drawCalls],['逻辑更新',ms(row.updateMs)],['CPU 提交',ms(totals[at][0])],['等待绘制完成',ms(row.waitMs)],['时间戳回读',ms(row.readbackMs)],['GPU 时间线',ms(totals[at][1])]])
+  $('info').append(el('dt',name),el('dd',v));
+ $('showCpu').classList.toggle('active',!column);$('showGpu').classList.toggle('active',!!column);
+ put('stackTitle',column?'GPU 时间分布':'CPU 提交分布');put('total',ms(all));
+ const order=[...phases].sort((a,b)=>(b[key]?.meanMs||0)*b.frames-(a[key]?.meanMs||0)*a.frames);
+ const largest=Math.max(.00001,...order.map(p=>p[key]?.meanMs||0));
+ let lead=null,peak=-1;
+ $('passes').replaceChildren();$('stack').replaceChildren();
+ for(const p of order){
+  const tr=el('tr');tr.dataset.key=p.name;tr.tabIndex=0;tr.classList.toggle('active',selected===p);
+  const label=el('td',p.label),dot=el('i',null,'dot');dot.style.background=p.color;label.prepend(dot);label.title=p.name+' · '+p.frames+' 帧';
+  const track=el('td'),bar=el('span',null,'bar');bar.style.width=100*(p[key]?.meanMs||0)/largest+'%';bar.style.background=p.color;track.append(bar);
+  const value=row.phases[p.name]?.[column];
+  tr.append(label,track,el('td',fmt(p[key]?.meanMs,3)),el('td',fmt(p[key]?.p95Ms,3)),el('td',fmt(value,3),'selected'));
+  tr.onclick=()=>{selected=selected===p?null:p;render()};tr.onkeydown=e=>{if(e.key==='Enter'){tr.onclick();$('passes').querySelector('[data-key="'+p.name+'"]')?.focus()}};
+  $('passes').append(tr);
+  if(value==null)continue;
+  if(value>peak){peak=value;lead=p;}
+  const part=el('div');part.style.background=p.color;part.style.width=100*value/(all||1)+'%';part.title=p.label+' '+ms(value);$('stack').append(part);
+ }
+ put('hint',lead?'本帧占时最长的是'+lead.label+'，耗时 '+ms(peak)+'，占当前时间线的 '+fmt(peak/(all||1)*100,1)+'%。':'本帧没有可用的硬件时间戳。');
+ put('detail',(selected?selected.label+' 在 '+selected.frames+' 帧中执行。':'')+'图中横轴为预热后的样本序号。拖动滑块或使用 ← → 换帧。');
+ plot();
+}
+function select(i){at=Math.max(0,Math.min(rows.length-1,i));render();}
+$('position').oninput=e=>select(+e.target.value-1);$('previous').onclick=()=>select(at-1);$('next').onclick=()=>select(at+1);$('worst').onclick=()=>select(d.worst.sample-1);
+$('target').onchange=e=>{limit=1000/(+e.target.value);target();plot()};
+$('showGpu').onclick=()=>{column=1;render()};$('showCpu').onclick=()=>{column=0;render()};
+function point(e){const r=$('curve').getBoundingClientRect();select(Math.round((e.clientX-r.left-39)/(r.width-52)*(rows.length-1)));}
+$('curve').onpointerdown=e=>{$('curve').setPointerCapture(e.pointerId);point(e)};
+$('curve').onpointermove=e=>{if(e.buttons===1)point(e)};
+document.addEventListener('keydown',e=>{if(['INPUT','SELECT'].includes(e.target.tagName))return;
+ if(e.key==='ArrowLeft'||e.key==='ArrowRight'){e.preventDefault();select(at+(e.key==='ArrowLeft'?-1:1));}});
+window.addEventListener('resize',plot);target();render();
+</script>
+</html>

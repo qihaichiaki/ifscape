@@ -1,4 +1,5 @@
 #include "paced_replay.hpp"
+#include "frame_report.hpp"
 #include "navigation/offline.hpp"
 #include "runtime/gamepads.hpp"
 #ifndef __EMSCRIPTEN__
@@ -126,23 +127,46 @@ struct OfflineMix {
     }
 };
 
-Json Runtime::benchmark(int frames,int warmup,bool render) {
+Json Runtime::benchmark(int frames, int warmup, bool render, Json* trace) {
     if (frames<1 || warmup<0 || paused_) throw std::invalid_argument("benchmark requires positive frames and active simulation");
-    auto run=[&]{
-        if (!active()) throw std::runtime_error("player exited during benchmark");
+#ifdef __EMSCRIPTEN__
+    if (trace)
+        throw std::invalid_argument("render profiling requires a native player");
+#endif
+    if (trace && (!render || frames > 12000))
+        throw std::invalid_argument("frame profiling requires 1..12000 rendered frames");
+    std::vector<diagnostics::FrameRecord> records(trace ? frames : 0);
+    std::map<uint32_t, std::string> scenes;
+    auto run = [&](diagnostics::FrameRecord* record, Clock::time_point start) {
+        if (!active())
+            throw std::runtime_error("player exited during benchmark");
         tick();
-        if (render) present(true);
+        if (record) {
+            record->update = std::chrono::duration<double, std::milli>(Clock::now() - start).count();
+            present(true, &record->render);
+            record->frame = context().frame;
+            record->generation = generation_;
+            record->draws = live_->graphics->drawCalls();
+            scenes.try_emplace(generation_, live_->scene);
+        } else if (render)
+            present(true);
     };
-    for (int i=0;i<warmup;++i) run();
+    diagnostics::FrameRecord discard;
+    for (int i = 0; i < warmup; ++i)
+        run(trace ? &discard : nullptr, Clock::now());
     std::vector<double> samples;
     samples.reserve(frames);
     const auto begin=Clock::now();
     for (int i=0;i<frames;++i) {
         const auto t=Clock::now();
-        run();
+        run(trace ? &records[i] : nullptr, t);
         samples.push_back(std::chrono::duration<double,std::milli>(Clock::now()-t).count());
+        if (trace)
+            records[i].elapsed = samples.back();
     }
     const double total=std::chrono::duration<double,std::milli>(Clock::now()-begin).count();
+    if (trace)
+        *trace = diagnostics::frameReport(records, scenes);
     std::sort(samples.begin(),samples.end());
     const auto percentile=[&](double p){return samples[size_t(std::ceil(p*frames))-1];};
     return {{"frames",frames},{"warmup",warmup},{"render",render},{"totalMs",total},{"meanMs",total/frames},
@@ -246,8 +270,9 @@ void Runtime::apply(const Json& step,Json& report,const fs::path& output,StepTra
         publishCapture(item,live_->graphics->capture(),output);
         report["captures"].push_back(std::move(item));
     } else if (op == "benchmark") {
-        report["benchmark"]=benchmark(count(step,"frames"),step.contains("warmup")?count(step,"warmup"):0,
-                                      step.value("render",false));
+        report["benchmark"] =
+            benchmark(count(step, "frames"), step.contains("warmup") ? count(step, "warmup") : 0,
+                      step.value("render", false), step.value("profile", false) ? &report["frameProfile"] : nullptr);
     } else
         throw std::invalid_argument("unsupported op: " + op);
     if (recording_ && (op=="reset" || op=="reload" || op=="reloadData" || op=="scene" || op=="set"))

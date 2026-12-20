@@ -28,9 +28,10 @@ bool inFrustum(const Box& box,const Mat4& mvp,const Vec3& margin,float gust) {
 }
 } // namespace
 
-Stage::Stage(Assets& assets,Textures& bank) : assets_(assets),textures_(bank),
-    shader_(assets,"world.vert","world.frag"),depth_(assets,"world.vert","depth.frag"),
-    sky_(assets,"sky.vert","sky.frag"),pipeline_(assets),effects_(assets,bank),probes_(assets) {
+Stage::Stage(Assets& assets, Textures& bank, FrameTimer& timer)
+    : assets_(assets), textures_(bank), timer_(timer), shader_(assets, "world.vert", "world.frag"),
+      depth_(assets, "world.vert", "depth.frag"), sky_(assets, "sky.vert", "sky.frag"), pipeline_(assets, timer),
+      effects_(assets, bank), probes_(assets) {
     glBindBuffer(GL_UNIFORM_BUFFER,bones_.id());
     // One shared buffer. Each draw updates only the active matrices.
     static_assert(animation::maxSkinJoints * sizeof(Mat4) == 16 * 1024);
@@ -383,7 +384,11 @@ void Stage::view(const Context& c,const Target& target,const Mat4& vp,Vec3 eye,s
     if (clouds_ && env.clouds<=0) clouds_->bind(sky_,c);
     glBindVertexArray(empty_.id());
     glDrawArrays(GL_TRIANGLES,0,3); ++calls_;
+    if (!mirror)
+        timer_.mark("sky");
     lights_.build(vp,target.width(),target.height());
+    if (!mirror)
+        timer_.mark("lights");
     shader_.use();
     probes_.environment(shader_);
     shader_.set("metalRoughMap",1); shader_.set("emissiveMap",2);
@@ -416,6 +421,7 @@ const Target& Stage::lightFrame(const Context& c,Viewport viewport) {
     gather(c,true); lights_.gather(c.world,textures_);
     pipeline_.resize(viewport,c.world);
     shadows_.prepare(camera,c.world.environment);
+    timer_.mark("gather");
     if (shadows_.count() || lights_.shadows()) {
         glDepthMask(GL_TRUE);
         glEnable(GL_POLYGON_OFFSET_FILL); glPolygonOffset(1.2f,1.6f);
@@ -423,11 +429,13 @@ const Target& Stage::lightFrame(const Context& c,Viewport viewport) {
         for (int i=0;i<lights_.shadows();++i) renderPass(depth_,lights_.begin(i),Pass::Shadow);
         glDisable(GL_POLYGON_OFFSET_FILL);
         checkGL("shadow pass");
+        timer_.mark("shadows");
     }
     if (pipeline_.reflection) {
         Mat4 mirror(1.f);
         mirror[1].y=-1; mirror[3].y=2*c.world.ocean->height;
         view(c,*pipeline_.reflection,vp*mirror,Vec3(mirror*Vec4(camera.eye,1)),Vec4(0,1,0,-c.world.ocean->height));
+        timer_.mark("oceanReflection");
     }
     if (pipeline_.mirror) {
         const auto& env=c.world.environment;
@@ -437,21 +445,26 @@ const Target& Stage::lightFrame(const Context& c,Viewport viewport) {
         mirror[3]=Vec4(2.f*d*n,1);
         view(c,*pipeline_.mirror,vp*mirror,Vec3(mirror*Vec4(camera.eye,1)),Vec4(n,-d-.01f));
         pipeline_.mirror->prefilter();
+        timer_.mark("planarReflection");
     }
     view(c,pipeline_.scene,vp,camera.eye);
+    timer_.mark("opaque");
     if (pipeline_.water) {
         if (!sea_) sea_.emplace(assets_);
         triangles_+=sea_->draw(c,vp,pipeline_,shadows_,lights_);
         ++calls_;
+        timer_.mark("ocean");
     }
     const Target& surface=pipeline_.water?*pipeline_.water:pipeline_.scene;
     renderPass(shader_,vp,Pass::Transparent);
+    timer_.mark("transparent");
     return surface;
 }
 int Stage::draw(const Context& c,Viewport viewport) {
     const auto& surface=lightFrame(c,viewport);
     const auto vp=c.world.camera3d.matrix(float(c.width)/c.height);
     calls_+=effects_.draw(c,vp);
+    timer_.mark("effects");
     calls_+=pipeline_.finish(c,viewport,surface,lights_,[&](Vec2 lens) {
         if (queue_.empty()) return;
         if (!focus_) focus_.emplace(assets_,"world.vert","focus.frag");

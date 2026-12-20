@@ -2,6 +2,8 @@
 
 让角色从走路过渡到跑步时，先在每段动画标出左、右脚接触地面的时刻。播放器让两段动画分别在自己的落脚点采样，声音和命中逻辑只收到一组事件。这个做法借鉴了 [Unreal 的同步标记](https://dev.epicgames.com/documentation/unreal-engine/animation-sync-groups-in-unreal-engine)。若境由玩法保存一条公共相位，换动作、回放和逐帧研读都能指定从哪里开始。
 
+要先体验完整的角色流程，打开[第三人称运动模板](../templates/locomotion/README.md)。按 Tab 查看实际速度、周期行程和落脚信息。沿台阶跑到条纹墙，再对照[姿势脚本](../templates/locomotion/assets/scripts/pose.lua)检查受阻时的步态、声音和足部修正。
+
 ## 把落脚点对齐
 
 在 `assets/gait.motion.json` 中写入下面的配置。示例使用 [Quaternius Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html) 的原地片段。角色根节点由[移动控制器](character3d.md)驱动。相位表示已走过的周期比例，譬如长度为 1.2 秒的动作在 0.3 秒落脚，标记值就是 0.25。
@@ -43,6 +45,41 @@ end
 
 可将 `c.post` 换成[声音事件](soundbank.md)的 `c.cue("step", {floor=s.actor.floorId, emitter="hero"})`。实际速度建议从扣除移动平台位移的地面运动求得，撞墙停下时不应继续踩出脚步。急停、加速和转向的平滑由玩法控制。同步只控制采样时刻，复杂地形仍需[足部 IK](footing3d.md)。
 
+### 用实际行程推进脚步
+
+角色追随控制器时，可在 `afterPhysics` 传入本步的 `distance`。下面的 `old` 是调用 `c.character3D` 前记录的脚下位置，`a` 是调用结果。`dt` 是本步秒数。保留短暂的动作混合过渡，可避免撞墙时跑姿瞬间跳到待机。
+
+```lua
+local x=a.feet[1]-old[1]-a.carried[1]
+local z=a.feet[3]-old[3]-a.carried[3]
+local distance=math.sqrt(x*x+z*z)
+s.speed=math.max(distance/dt, (s.speed or 0)-48*dt)
+local f=c.animation3D("actor","assets/gait.motion.json",{
+    phase=s.phase or 0, speed=s.speed, distance=a.grounded and distance or 0
+})
+s.phase=f.phase
+```
+
+- `speed` 和各片段的速度阈值均须非负，单位一致。`distance` 为这一步实际水平行程，不能为负。倒放使用负 `rate`。移动片段的一个周期名义行程等于速度阈值乘片长。播放器按对应的源片段同步点划分各步的行程，返回当前混合周期的总行程 `stride`。`fraction` 按本步内匀速前进计算。
+- 移动期间 `distance=0` 停止步态及脚步事件。纯待机的 `stride=0`，沿用时间时钟保留呼吸，此时仅接受零行程。`seconds=0` 或冻结时保持相位。省略 `distance` 始终使用时间时钟。C++ 对应 `AnimationTick3D::distance`。
+- 走跑混合后，脚掌的路径随关节旋转改变。可在较慢的移动片段上填写 `midStride`，指定与下一段等权混合时的周期行程。两端仍使用各自原值，其间做二次插值。为保持行程为正，`midStride` 至少为两段行程均值的一半。下面的分析器可以代为测量。
+
+## 从脚部轨迹自动建档
+
+已有原地步行动作或已用下文的 `asset root-motion` 分离根轨迹时，选左右脚各一个接近足底的节点，通常是前脚掌关节。给每种速度选同向、包含左右各一步的完整循环。以下命令适用于下文生成的 `actor.glb`。省略 `--out` 可先检查结果。工具只写新文件。
+
+```powershell
+python ifscape.py asset gait assets/actor.glb --left ball_l --right ball_r --idle Idle_Loop --clip Walk_Loop --clip Jog_Fwd_Loop --clip Sprint_Loop --pace support --out assets/gait.motion.json --json
+```
+
+输出文件只有播放器所需的 `sync, clips, events`。动作按速度排序，脚步事件用原节点名作标签。指定 `--idle` 时自动补上零速动作，并把脚步触发下限设在最慢步行速度的四分之一。可手动细调。命令的 JSON 报告另含原件摘要、`profile` 以及各段的 `clips` 数据。
+
+- 默认 `--pace auto` 优先使用作者的每周期行程。`speedSource` 为 `rootMotion` 时来自已提取的曲线，`source` 表示模型姿势中还带有位移。见到 `motionInPose` 警告时，先分离根运动再做控制器驱动。纯原地动作通过支撑脚向后运动的速度估算前进速度，报告会给出 `estimatedSpeed`。
+- `--pace support` 适合用控制器决定行程的角色。它对左右脚各自的支撑期拟合向后速度，取二者均值作为该片段的 `speed` 阈值。`authoredSpeed` 记录可用的原始速度。原片和 `rootDelta` 都保持不变。玩法在这个模式下可以按实速混合，不要再把根增量加到控制器位移上。
+- 相邻片段均按支撑速度拟合时，分析器还会在共同支撑区间对实际混合姿势采样。报告 `midpoint` 给出按线性行程和拟合行程估计的两脚累计滑动。拟合能减少滑动且两脚行进方向一致时，才在配置里写入 `midStride`。这个值只在传入 `distance` 时用于推进相位。
+- `stride` 为当前速度下一整周期的行程，`directionXZ` 为前进方向。`contacts` 列出各脚接触相位区间 `[start, end)`，跨接缝时 `end` 可大于 1。`slide` 是原始轨迹上标记点在该区间累计走过的水平距离。`controlledSlide` 是按所选速度匀速移动时的估算。纯原地片段两项均为估算。单位为米。`contactSlide` 提醒某一侧 `slide` 超过 4 厘米，`unevenTiming` 提醒两次触地间隔偏离半周期超过 0.1。
+- 分析器按每秒约 240 次采样，每段 160 到 4096 个间隔。它结合脚部低位和[脚尖水平速度](https://www.theorangeduck.com/page/inverse-kinematics-foot-locking)寻找稳定区间。`--clearance` 默认 0.011 米，决定从各脚高度第 8 百分位起允许的高度差。接触点偏高时可调小，轨迹噪声造成接触中断时可适当调大。若片段跨多步、双脚同时落地、转弯或脚底滚动很明显，应检查可视姿势并手动选标记。脚掌绕脚趾滚动也会让挂点移动，报告无法单独确定鞋底是否打滑。
+
 ## 一次性动作
 
 ```json
@@ -81,10 +118,10 @@ for (const auto& e : frame.events) c.post(e.name, {{"tag", e.tag}});
 
 突进、转身和翻滚常由动画师给出运动轨迹。先用 `asset root-motion` 把水平位移和可选的转向从视觉姿势中分离出来。游戏只加载输出 GLB。已有原地动作可直接使用前面的步态配置。
 
-以下命令使用源目录内的 [Quaternius CC0 样本](../tests/fixtures/media/models/quaternius.md)。将输出位置换为目标工程内新的资源路径。
+以下命令使用源目录内的 [Quaternius CC0 样本](../templates/locomotion/art/SOURCE.md)。将输出位置换为目标工程内新的资源路径。
 
 ```powershell
-python ifscape.py asset root-motion tests/fixtures/media/models/quaternius.glb --root root --yaw --out assets/actor.glb
+python ifscape.py asset root-motion templates/locomotion/assets/models/actor.glb --root root --yaw --out assets/actor.glb
 python ifscape.py asset preflight assets/actor.glb
 ```
 
@@ -127,8 +164,12 @@ return {
 
 ## 复现实测
 
-运行 `python -B -m tests animation3d -j 3`。测试用[同一份 CC0 人形模型](../tests/fixtures/media/models/quaternius.md)在 Windows 与 WebGL 2 各跑 213 个固定步，从走路加速至冲刺，同时叠加上身挥剑。比较发出脚步事件时左右脚趾挂点到 y=0 平面的距离。本机的 8 次落脚中，直接混合同一归一化时间的最大距离为 15.34 厘米，按上面的标记对齐后为 0.98 厘米。这个值测量事件与姿势的同步，不能说明支撑期没有滑步。
+运行 `python -B -m tests animation3d -j 3`。测试用[同一份 CC0 人形模型](../templates/locomotion/art/SOURCE.md)在 Windows 与 WebGL 2 各跑 213 个固定步，从走路加速至冲刺，同时叠加上身挥剑。比较发出脚步事件时左右脚趾挂点到 y=0 平面的距离。本机的 8 次落脚中，直接混合同一归一化时间的最大距离为 15.35 厘米，通过 `asset gait` 自动对齐后为 1.25 厘米。这个值测量事件与姿势的同步。
+
+另用两名角色以相同姿势和时刻慢跑，比较接近地面时脚趾挂点的水平移动。48 个支撑采样间隔累计距离从原速度 5.36 米/秒时的 41.8 厘米降到支撑速度 5.86 米/秒时的 11.4 厘米。这个结果针对该段动作和直线匀速条件，需在实际加减速和转向中另外检查。
+
+慢跑与冲刺等权混合时，两名角色以相同速度运动。47 个支撑采样间隔中，按时间推进时累计滑动 27.3 厘米，按实际行程和拟合后的混合步幅推进时为 10.3 厘米。走路与慢跑等权混合的另一次测量中，两种方案接近。校准不能保证所有权重都减少滑步。
 
 测试还把原版 65 个关节的权重重映射到 256 槽蒙皮的高位，左膝使用第 256 槽，核对图像与原模型一致。每个三维渲染器共享一个 16 KiB 矩阵缓冲，符合 [OpenGL ES 3.0 的统一块容量下限](https://registry.khronos.org/OpenGL/specs/es/3.0/es_spec_3.0.pdf)，实际上传量随所用关节数变化。
 
-同一回放中，提取后的行走片段产生 3.46125 米期望位移。两端的胶囊都被墙挡在 2.098 米处，根节点挂点与实际脚下位置一致。`python -B -m tests cli.root_motion` 可单独核对从原片分离再组合的根、骨盆、头、手和脚部轨迹。
+同一回放中，提取后的行走片段累计请求前进约 3.46 米。胶囊被墙挡在 2.098 米处，根节点挂点与实际脚下位置一致。继续播放的对照角色在墙边多发两次脚步，支撑挂点累计水平滑动约 1.07 米。受阻角色每步用控制器实际前进距离除以请求距离，限制在 0 到 1，按这个 `rate` 从步前相位重新采样，只消费第二次返回的事件。墙边的 83 个支撑采样间隔中未观测到滑动，也没有误发脚步。此方法假定单步内近似匀速直线移动。大角度转弯或长时间受阻时可切换到专用动作。`python -B -m tests cli.root_motion cli.gait` 可单独核对根运动重建、来源保护与接触分析。

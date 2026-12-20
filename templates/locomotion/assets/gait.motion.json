@@ -1,0 +1,52 @@
+{
+  "sync": [
+    0,
+    0.5
+  ],
+  "clips": [
+    {
+      "clip": "Idle_Loop",
+      "speed": 0
+    },
+    {
+      "clip": "Walk",
+      "speed": 0.98172,
+      "sync": [
+        0.096573,
+        0.595016
+      ],
+      "midStride": 3.645368
+    },
+    {
+      "clip": "Jog",
+      "speed": 5.862572,
+      "sync": [
+        0.048889,
+        0.542222
+      ],
+      "midStride": 5.718923
+    },
+    {
+      "clip": "Sprint",
+      "speed": 8.830779,
+      "sync": [
+        0.055901,
+        0.602484
+      ]
+    }
+  ],
+  "events": [
+    {
+      "phase": 0,
+      "name": "step",
+      "tag": "ball_l",
+      "minSpeed": 0.24543
+    },
+    {
+      "phase": 0.5,
+      "name": "step",
+      "tag": "ball_r",
+      "minSpeed": 0.24543
+    }
+  ]
+}

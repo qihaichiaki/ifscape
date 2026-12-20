@@ -1,5 +1,6 @@
 #pragma once
 #include "gl.hpp"
+#include "frame_timer.hpp"
 #include <array>
 
 namespace ifscape::render {
@@ -63,22 +64,23 @@ private:
 
 class Pipeline {
 public:
-    explicit Pipeline(Assets& assets);
-    // Opaque scene, separate destination for depth-aware water, planar reflection.
-    Target scene;
-    Multisample coverage;
-    std::optional<Target> water, reflection, mirror;
-    void resize(Viewport viewport,const World& world);
-    void beginWater() const;
-    int finish(const Context& c,Viewport viewport,const Target& surface,const LightGrid& lights,
-               const std::function<void(Vec2)>& focus);
-    bool hdr() const { return hdr_; }
-    size_t bytes() const;
+  Pipeline(Assets& assets, FrameTimer& timer);
+  // Opaque scene, separate destination for depth-aware water, planar reflection.
+  Target scene;
+  Multisample coverage;
+  std::optional<Target> water, reflection, mirror;
+  void resize(Viewport viewport, const World& world);
+  void beginWater() const;
+  int finish(const Context& c, Viewport viewport, const Target& surface, const LightGrid& lights,
+             const std::function<void(Vec2)>& focus);
+  bool hdr() const { return hdr_; }
+  size_t bytes() const;
 private:
     static constexpr int levels=5;
     bool hdr_=true;
     VertexArray screen_;
     Assets& assets_;
+    FrameTimer& timer_;
     Program down_,up_,grade_,present_;
     std::optional<Program> scatter_;
     std::optional<Lens> lens_;

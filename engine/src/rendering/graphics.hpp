@@ -1,5 +1,6 @@
 #pragma once
 #include "assets/assets.hpp"
+#include <array>
 #include <functional>
 
 namespace ifscape {
@@ -22,11 +23,25 @@ struct Pick {
 };
 #endif
 
+// Optional diagnostic output. Pass names are literals owned by the backend.
+// A backend without hardware timestamps can still report CPU submission.
+struct FrameSample {
+    struct Phase {
+        const char* name{};
+        double cpuMs{}, gpuMs{};
+    };
+    std::array<Phase, 32> phases{};
+    size_t count{};
+    int timestampBits{};
+    bool gpuValid{};
+    double waitMs{}, readbackMs{};
+};
+
 // The simulation does not need a window, a GPU, or a renderer to exist.
 struct Graphics {
     virtual ~Graphics() = default;
     virtual void prepare(const Context& ctx,const Json& preload) = 0;
-    virtual void draw(const Context& ctx,int width,int height,bool finish) = 0;
+    virtual void draw(const Context& ctx, int width, int height, bool finish, FrameSample* sample = nullptr) = 0;
     virtual Bytes capture() const = 0;
 #ifndef IFSCAPE_RELEASE
     // Own a copy of this frame, without retaining a renderer or GL context.

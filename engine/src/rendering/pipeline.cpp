@@ -135,9 +135,10 @@ size_t Multisample::bytes() const {
     return samples_>1?size_t(width_)*height_*samples_*(floatColor_?12:8):0;
 }
 
-Pipeline::Pipeline(Assets& assets)
-    : assets_(assets),down_(assets,"sky.vert","downsample.frag"),up_(assets,"sky.vert","upsample.frag"),
-      grade_(assets,"sky.vert","grade.frag"),present_(assets,"sky.vert","present.frag") {
+Pipeline::Pipeline(Assets& assets, FrameTimer& timer)
+    : assets_(assets), timer_(timer), down_(assets, "sky.vert", "downsample.frag"),
+      up_(assets, "sky.vert", "upsample.frag"), grade_(assets, "sky.vert", "grade.frag"),
+      present_(assets, "sky.vert", "present.frag") {
 #ifdef __EMSCRIPTEN__
     // WebGL 2 allows filtering RGBA16F, but rendering into it is optional.
     hdr_=emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(),"EXT_color_buffer_float");
@@ -196,6 +197,7 @@ size_t Pipeline::bytes() const {
 int Pipeline::finish(const Context& c,Viewport v,const Target& surface,const LightGrid& lights,
                      const std::function<void(Vec2)>& focus) {
     coverage.resolve(surface);
+    timer_.mark("resolve");
     const auto& env=c.world.environment;
     const auto& camera=c.world.camera3d;
     const float exposure=std::exp2(env.exposure);
@@ -224,6 +226,7 @@ int Pipeline::finish(const Context& c,Viewport v,const Target& surface,const Lig
         applyMist(program,c.world);
         lights.medium(program);
         draw();
+        timer_.mark("scattering");
     } else volume_.reset();
     if (bloom_) {
         down_.use();
@@ -243,6 +246,7 @@ int Pipeline::finish(const Context& c,Viewport v,const Target& surface,const Lig
             draw();
         }
         glDisable(GL_BLEND);
+        timer_.mark("bloom");
     }
     const bool dof=camera.aperture>0 && !camera.ortho;
     grade_.use();
@@ -280,11 +284,13 @@ int Pipeline::finish(const Context& c,Viewport v,const Target& surface,const Lig
     }
     grade_.set("sunBeam",shafts);
     draw();
+    timer_.mark("grading");
     if (dof) {
         focus(params);
         glBindVertexArray(screen_.id());
         glDepthMask(GL_FALSE);
         calls+=lens_->resolve(graded_,grading);
+        timer_.mark("depthOfField");
     }
 
     glBindFramebuffer(GL_FRAMEBUFFER,0);
@@ -299,6 +305,7 @@ int Pipeline::finish(const Context& c,Viewport v,const Target& surface,const Lig
     glDepthFunc(GL_LESS);
     glActiveTexture(GL_TEXTURE0);
     checkGL("scene resolve");
+    timer_.mark("present");
     return calls;
 }
 } // namespace ifscape::render
