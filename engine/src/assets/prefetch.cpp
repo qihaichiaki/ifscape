@@ -40,6 +40,16 @@ void MediaPrefetch::plan(const std::vector<std::string>& names, size_t budget) {
     lock.unlock();
     signal_.notify_one();
 }
+WarmMedia MediaPrefetch::peek(const std::string& name) const {
+    std::lock_guard lock(mutex_);
+    auto it = jobs_.find(name);
+    if (it == jobs_.end() || it->second.state == State::Skipped)
+        return {};
+    const auto& job = it->second;
+    if (job.state != State::Ready)
+        return {job.ticket};
+    return {job.ticket, &job.payload.data, &job.payload.image};
+}
 Bytes MediaPrefetch::take(const std::string& name, ImagePixels* image) {
     std::unique_lock lock(mutex_);
     auto found = jobs_.find(name);

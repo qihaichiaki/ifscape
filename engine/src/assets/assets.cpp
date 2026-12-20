@@ -132,6 +132,13 @@ void Assets::prepareMedia(const std::vector<std::string>& files, size_t bytes) {
     (void)bytes;
 #endif
 }
+#ifndef __EMSCRIPTEN__
+WarmMedia Assets::warmMedia(const std::string& name) const {
+    if (!prefetch_ || tracking_ || cached(name))
+        return {};
+    return prefetch_->peek(name);
+}
+#endif
 Bytes Assets::read(const std::string& name, size_t byteLimit, ImagePixels* pixels) {
 #ifndef __EMSCRIPTEN__
     if (prefetch_ && !tracking_) {

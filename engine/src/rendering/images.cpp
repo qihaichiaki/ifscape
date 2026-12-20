@@ -1,4 +1,5 @@
 #include "gl.hpp"
+#include "texture_stream.hpp"
 #include <stb_image.h>
 #include <stb_image_write.h>
 #include <algorithm>
@@ -15,10 +16,7 @@ void upload(Texture& texture,int w,int h,const uint8_t* rgba,bool repeat,bool mi
     texture.bind();
     glPixelStorei(GL_UNPACK_ALIGNMENT,1);
     glTexImage2D(GL_TEXTURE_2D,0,GL_RGBA8,w,h,0,GL_RGBA,GL_UNSIGNED_BYTE,rgba);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,texture.nearest?GL_NEAREST:mips?GL_LINEAR_MIPMAP_LINEAR:GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,texture.nearest?GL_NEAREST:GL_LINEAR);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,repeat?GL_REPEAT:GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,repeat?GL_REPEAT:GL_CLAMP_TO_EDGE);
+    texture.filters(repeat, mips);
     if (mips) {
         glGenerateMipmap(GL_TEXTURE_2D);
         texture.bytes+=texture.bytes/3;
@@ -36,10 +34,20 @@ void Texture::bind(int unit) const {
     glActiveTexture(GL_TEXTURE0+unit);
     glBindTexture(GL_TEXTURE_2D,id());
 }
+void Texture::filters(bool repeat, bool mips) const {
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER,
+                    nearest ? GL_NEAREST
+                    : mips  ? GL_LINEAR_MIPMAP_LINEAR
+                            : GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, nearest ? GL_NEAREST : GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, repeat ? GL_REPEAT : GL_CLAMP_TO_EDGE);
+}
 Textures::Textures(Assets& store) : assets_(store) {
     constexpr uint8_t solid[]{255,255,255,255};
     upload(white_,1,1,solid,false,false);
 }
+Textures::~Textures() = default;
 const Texture& Textures::get(const std::string& name,bool repeat) {
     if (name.empty()) return white_;
     const auto key = std::make_pair(name, repeat);
@@ -52,6 +60,9 @@ const Texture& Textures::get(const std::string& name,bool repeat) {
             return *texture;
     // Always resolve each path through Assets so live reload and feedback
     // still observe edits to just one of two initially identical files.
+#ifndef __EMSCRIPTEN__
+    auto staged = stream_ ? stream_->claim(name, repeat) : std::nullopt;
+#endif
     ImagePixels prepared;
     const auto source = assets_.source(name, maxAssetBytes, &prepared);
     const auto sampler = std::tuple{source.identity, repeat, pixelArt && !repeat && name.starts_with("assets/")};
@@ -60,6 +71,13 @@ const Texture& Textures::get(const std::string& name,bool repeat) {
         sharedBytes_ += it->second->bytes;
         return *it->second;
     }
+#ifndef __EMSCRIPTEN__
+    if (staged) {
+        const auto& texture = cache_.emplace(key, std::move(staged->texture)).first->second;
+        uploaded_.emplace(sampler, &texture);
+        return texture;
+    }
+#endif
     const auto& texture = decode(name, source.data, repeat, std::move(prepared));
     uploaded_.emplace(sampler, &texture);
     return texture;

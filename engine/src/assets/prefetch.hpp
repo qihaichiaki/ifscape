@@ -16,6 +16,7 @@ class MediaPrefetch {
     MediaPrefetch(const MediaPrefetch&) = delete;
     MediaPrefetch& operator=(const MediaPrefetch&) = delete;
     void plan(const std::vector<std::string>& names, size_t budget);
+    WarmMedia peek(const std::string& name) const;
     Bytes take(const std::string& name, ImagePixels* image);
     Json stats() const;
 
