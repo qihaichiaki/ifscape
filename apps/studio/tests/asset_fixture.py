@@ -1,7 +1,9 @@
 """An asset reached from a prefab, a scene and the project preload list."""
 
+from io import BytesIO
 from pathlib import Path
 import shutil
+import wave
 
 from apps.studio.tests.environment import ROOT
 from toolchain.projects.project import Project, write_json
@@ -11,6 +13,23 @@ NEW = "assets/岛 #2/信标 01.png"
 SET = "assets/图样/条纹.png"
 KIT = "assets/kits/bridge.prefab.json"
 SCENE = "scenes/main.json"
+
+
+def imports():
+    from PIL import Image
+
+    picture, sound = BytesIO(), BytesIO()
+    Image.new("RGB", (40, 30), "#698093").save(picture, "JPEG")
+    with wave.open(sound, "wb") as clip:
+        clip.setparams((2, 2, 44100, 0, "NONE", ""))
+        clip.writeframes(b"\0\0\0\0" * 44100 * 20)  # Deliberately larger than one request chunk.
+    return {
+        "灯架.glb": (ROOT / "templates/thirdperson/assets/models/lamp.glb").read_bytes(),
+        "色卡.png": (ROOT / "templates/2d/assets/pilot.png").read_bytes(),
+        "雾岸.jpg": picture.getvalue(),
+        "静默.wav": sound.getvalue(),
+        "双音.ogg": (ROOT / "tests/fixtures/media/pair.ogg").read_bytes(),
+    }
 
 
 def fixture(work: Path):

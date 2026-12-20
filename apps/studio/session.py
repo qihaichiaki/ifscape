@@ -15,7 +15,7 @@ from .document import CAMERAS, Document, require, valid_value
 from . import writeback, records, comparison, composition, lighting, resources, sequences, collision
 from . import collision_mesh, hierarchy, inputs, instance_assets, instance_bake, joints, prefab_export, terrain
 from .scenes import SceneLibrary
-from . import asset_desk, preview_entities
+from . import asset_desk, asset_import, preview_entities
 from .hosts import for_target
 from toolchain.projects.validate import Check
 from toolchain.inspection.replay import validate_replay
@@ -148,6 +148,7 @@ AUTHORING = {
     "terrain.plan",
     "terrain.create",
     "resources.move",
+    "resources.import",
 }
 
 
@@ -277,7 +278,7 @@ class Session:
         self.trace = {}
         self.requests = {}
         self.latest = 0
-        self.pending_resources = self.bundle = None
+        self.pending_resources = self.bundle = self.upload = None
         self.resource_epoch = 0
         if self.preferences.exists():
             try:
@@ -770,8 +771,11 @@ class Session:
                 return {"files": self.library.bootstrap()}
             if op == "diff":
                 return {"revision": self.revision, "changes": self.doc.diff(), "hashes": self.doc.hashes}
+            if actor == "ui" and op == "resources.upload":
+                return asset_import.upload(self, a)
             accept = actor == "ui" and op == "resources.accept"
-            require(accept or op in OPERATIONS, "未知操作。", "unknown_operation", op=op)
+            importing = actor == "ui" and op == "resources.import"
+            require(accept or importing or op in OPERATIONS, "未知操作。", "unknown_operation", op=op)
             switching = any(task["op"] == "resources.reload" for task, _, _ in self.requests.values())
             require(accept or not switching or op == "close", "资源正在试载，请稍候。", "viewport_busy")
             if op not in ("capture", "close"):
@@ -781,6 +785,8 @@ class Session:
                 return self.reload_resources(a)
             if op == "resources.move":
                 return self.reload_resources(a, management=asset_desk.Move)
+            if importing:
+                return self.reload_resources(a, management=asset_import.Import)
             if op == "instances.bake":
                 return self.reload_resources({"replay": False}, instance_bake.Candidate(self, a, actor))
             if op == "sequence.save":
@@ -1123,6 +1129,7 @@ class Session:
             raise Problem("unknown_operation", "未知操作。", op=op)
 
     def release_resources(self):
+        asset_import.release(self)
         self.terrain_plan = None
         self.native_sample = None
         if self.native:

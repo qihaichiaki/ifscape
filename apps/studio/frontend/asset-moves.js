@@ -1,5 +1,4 @@
 import {$,$$,esc,icon} from './ui.js';
-import {openAssets,pages} from './asset-desk.js';
 const limit=20;
 
 export function destination(desk,source){
@@ -31,7 +30,7 @@ export async function moveHistory(desk,offset=0){
       ${change({from:item.source,to:item.target})}
       <button data-receipt="${esc(item.receipt)}">${icon('undo',14)}预演撤销</button>
       <code title="${esc(item.receipt)}">${esc(item.receipt.slice(0,12))}</code></article>`).join('')||
-      '<p class="hint">本机还没有这个工程副本的已完成记录。</p>'}${pages(offset,limit,result.total)}`);
+      '<p class="hint">本机还没有这个工程副本的已完成记录。</p>'}${desk.pages(offset,limit,result.total)}`);
   for(const b of $$('[data-receipt]',desk.right))b.onclick=()=>moveReview(desk,{undo:b.dataset.receipt});
   for(const b of $$('[data-page]',desk.right))b.onclick=()=>moveHistory(desk,+b.dataset.page);
 }
@@ -57,7 +56,7 @@ async function moveReview(desk,intent,offset=0,hash){
     ${section('需人工处理',plan.blockers,r=>`<div class="asset-problem">${marker(r)}<small>${esc(r.message)}</small></div>`)}
     ${section('路径变化',plan.moves,change)}
     ${section('同步修改',plan.references,r=>`<div class="asset-rewrite">${marker(r)}${change({from:r.before,to:r.after})}</div>`)}
-    ${pages(offset,limit,Math.max(moves,references,blockers))}
+    ${desk.pages(offset,limit,Math.max(moves,references,blockers))}
     ${resets.length?`<p class="warning wrap">这些场景需重读，已有场景撤销历史将重置。移动可单独撤销。<br>${resets.map(esc).join('<br>')}</p>
       <label><input type="checkbox" id="assetReset">确认重置上述场景历史</label>`:''}
     <p class="hint">确认后会用临时副本试载开局，成功才写入文件。请先核对运行时拼接的路径。可在「移动记录」恢复原件。</p>
@@ -80,7 +79,7 @@ async function moveReview(desk,intent,offset=0,hash){
       reply=await app.op('resources.move',args,revision,e=>issue=e);
     }finally{app.busy('');}
     if(app.closed||app.state.copy!==desk.copy||desk.dialog.open)return;
-    const summary=openAssets(app);
+    const summary=desk.reopen();
     const saved=reply?.result?.asset;
     if(!saved){
       summary.problem(issue||Error('未收到完成回执。请核对移动记录和资源更新。'),()=>moveHistory(summary));
