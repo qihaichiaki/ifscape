@@ -97,9 +97,17 @@ void CellStream::transfer(World& w, const Set& arriving, const Set& departing) {
     w.nextInstance_ = instance;
     activations_ += arriving.size();
     departures_ += departing.size();
+    if (!departing.empty())
+        pendingTrim_ = true;
 }
-void CellStream::update(Context& ctx) {
-    change(ctx, manual_, pins_);
+bool CellStream::update(Context& ctx) {
+    return change(ctx, manual_, pins_);
+}
+void CellStream::trimmed(uint64_t files, uint64_t bytes) {
+    pendingTrim_ = false;
+    ++trims_;
+    discardedFiles_ += files;
+    discardedBytes_ += bytes;
 }
 bool CellStream::overrideSources(Context& ctx, std::vector<Vec3> points, const std::vector<std::string>& pins) {
     Set keys;
@@ -188,6 +196,9 @@ void CellStream::inspect(Json& j) const {
     stats["checked"] = checked_;
     stats["activations"] = activations_;
     stats["departures"] = departures_;
+    stats["trims"] = trims_;
+    stats["retiredFiles"] = discardedFiles_;
+    stats["retiredBytes"] = discardedBytes_;
     j["resources"]["partition"] = std::move(stats);
     for (auto& [id, entity] : j.at("entities").items()) {
         if (auto key = owner(id); key && active_.contains(*key)) {

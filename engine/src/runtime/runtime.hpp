@@ -145,6 +145,7 @@ private:
     void drawGameOnly(bool continuous = false, bool finish = true);
     void gameplay(const char* hook);
     void animate();
+    void trimMedia();
 #ifndef IFSCAPE_RELEASE
     Json benchmark(int frames, int warmup, bool render, Json* trace);
     friend class PacedReplay;

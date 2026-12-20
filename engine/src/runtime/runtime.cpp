@@ -462,8 +462,8 @@ void Runtime::tick() {
 #endif
     live_->game->update(c,dt);
     gameplay("update");
-    if (live_->cells)
-        live_->cells->update(c);
+    if (live_->cells && live_->cells->update(c) && c.frozen)
+        live_->physics.sync(c.world);
     if (!c.frozen) {
         live_->physics.step(c.world,c.contacts);
         animate();
@@ -471,6 +471,8 @@ void Runtime::tick() {
     live_->game->afterPhysics(c,dt);
     gameplay("afterPhysics");
     live_->acoustics.step(c,live_->sound);
+    if (live_->cells && live_->cells->requestedTrim())
+        trimMedia();
 #ifndef IFSCAPE_RELEASE
     checkRegionIds(c);
 #endif

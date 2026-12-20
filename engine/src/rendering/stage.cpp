@@ -49,6 +49,27 @@ void Stage::preload(const std::string& file) {
     if (assetExtension(file)==".ibl") probes_.preload(file);
     else asset(file);
 }
+void Stage::trim(const Assets::Names& keep, std::set<const Texture*>& referenced) {
+    items_.clear();
+    queue_.clear();
+    poses_.clear();
+    probes_.trim(keep);
+    lights_.clearFrame();
+    std::erase_if(models_, [&](const auto& row) {
+        const bool retired = !row.first.starts_with("@") && !keep.contains(row.first);
+        for (const auto& part : row.second.geometry) {
+            if (retired) {
+                morphs_.forget(part);
+                continue;
+            }
+            const auto& m = part.material;
+            for (const auto* map : {m.base, m.metalRough, m.glow, m.normal, m.occlusion})
+                if (map)
+                    referenced.insert(map);
+        }
+        return retired;
+    });
+}
 void Stage::prepare(const World& world) {
     temporal_.reset();
     probes_.prepare(world);

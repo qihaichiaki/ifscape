@@ -20,6 +20,7 @@ public:
         bool drawn=false;
     };
     void clearFrame();
+    void forget(const Primitive& primitive) { groups_.erase(&primitive); }
     Binding* request(const Primitive& primitive,const Pose& pose);
     void bind(const Primitive& primitive,Binding& binding);
     void stats(Json& result) const;
