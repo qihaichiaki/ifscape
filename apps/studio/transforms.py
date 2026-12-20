@@ -1,7 +1,7 @@
 """Column-vector TRS in the same Rz * Ry * Rx convention as glm::quat(euler)."""
 from __future__ import annotations
 
-from math import atan2, cos, degrees, hypot, radians, sin
+from math import atan2, cos, degrees, hypot, isfinite, prod, radians, sin
 from toolchain.projects.project import Problem
 
 UNITS = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
@@ -64,13 +64,14 @@ def world_fields(entities):
     return result
 
 
-def to_local(entities, key, name, value):
+def to_local(entities, key, name, value, cache=None):
     e = entities[key]
     if not e.get("parent"):
         return value
-    origin, axes, turn = pose(entities, e["parent"], {})
+    origin, axes, turn = pose(entities, e["parent"], {} if cache is None else cache)
     det = dot(axes[0], cross(axes[1], axes[2]))
-    if abs(det) < 1e-10:
+    volume = prod(hypot(*axis) for axis in axes)
+    if not isfinite(det) or abs(det) <= 1e-10 * volume:
         raise Problem("singular_parent", "父级变换不可逆，无法转换为局部值。")
     if name == "position":
         delta = [a-b for a, b in zip(value, origin)]
@@ -81,3 +82,29 @@ def to_local(entities, key, name, value):
         basis = matrix(axes, rotation(e["rotation"]))
         return [v / hypot(*axis) for v, axis in zip(value, basis)]
     raise Problem("invalid_edit", "该字段没有世界坐标。")
+
+
+def local_batch(entities, changes):
+    """Resolve a simultaneous world edit against its final parent transforms."""
+    by_id = {}
+    for path, (key, field, value, _) in changes.items():
+        by_id.setdefault(key, {})[field] = (path, value)
+    order = {"": 0}
+
+    def depth(key):
+        if key not in order:
+            order[key] = depth(entities[key].get("parent") or "") + 1
+        return order[key]
+
+    objects = dict(entities)
+    cache = {}
+    for key in sorted(by_id, key=depth):
+        row = objects[key] = dict(objects[key])
+        # Nonuniform parent scale changes the effective length of each
+        # rotated axis. Establish orientation before solving scale.
+        for field in ("position", "rotation", "scale"):
+            if field in by_id[key]:
+                path, value = by_id[key][field]
+                local = to_local(objects, key, field, value, cache)
+                row[field] = [round(x, 8) for x in local]
+                yield path, row[field]

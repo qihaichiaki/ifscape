@@ -187,6 +187,7 @@ export class Panels{
           btn('lighting:probe','probe','试调选中探针','调整探针','stage-link'));
       }
       if(s.dimension==='3d')html+=this.arrangement(s,group);
+      if(s.dimension==='3d'&&!member?.path)html+=btn('extractPrefab','prefab','从当前草稿导出所选层级','导出新预制件','stage-link');
       const res=e.sprite?.texture||e.mesh?.model;
       if(res)html+=group(objectKind,e.mesh?'cube':'image',`<div class="kv"><span>资源</span><span title="${esc(res)}">${esc(res.split('/').at(-1))}</span>${e.sprite?`<span>图层</span><span>${e.sprite.layer??0}</span><span>尺寸</span><span>${e.sprite.size?.join(' × ')??'自动'}</span>`:''}${e.parent?`<span>父级</span><span>${esc(e.parent)}</span>`:''}</div>`);
     }else if(id){
@@ -270,7 +271,7 @@ export class Panels{
     const groups={all:['全部资源','folder'],catalog:['布景','plus'],prefab:['预制体','prefab'],cube:['模型','cube'],
       probe:['光照图','probe'],image:['图像','image'],audio:['音频','audio'],code:['代码','code'],file:['数据','file']};
     const type=this.assetType,terms=this.assetFilter.toLowerCase().trim().split(/\s+/).filter(Boolean);
-    const sprites=s.assets.filter(f=>!cards.has(f.path));
+    const sprites=s.assets.filter(f=>!cards.has(f.path)&&!this.catalog.prefabFiles.has(f.path));
     const choices=[...cards.values(),...sprites];
     const kind=item=>item.kind==='model'?'cube':item.kind||kinds[item.type];
     const items=choices.filter(f=>{

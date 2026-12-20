@@ -91,11 +91,67 @@ export class Catalog{
   load(state){
     this.cards=new Map(state.catalog.map(item=>[item.source,item]));
     this.files=new Map(state.assets.map(item=>[item.path,item]));
+    this.prefabFiles=new Set(state.catalog.map(item=>item.file).filter(Boolean));
+    this.loading=new Map();
     this.cache.clear();
     this.bytes=0;
     this.search.value='';
     this.search.placeholder=this.cards.size?'筛选资源或布景':'筛选资源';
     $('#paletteLink',this.root).hidden=!this.cards.size;
+  }
+  async prepare(item){
+    if(!item.pending)return item;
+    const pending=this.loading,key=item.source;
+    if(!pending.has(key))pending.set(key,(async()=>{
+      let problem;
+      const result=await this.app.op('catalog.preview',{source:key,scene:this.app.state.editorScene},undefined,e=>{problem=e;});
+      if(!result)throw problem||Error('无法读取预制件。');
+      if(this.cards.get(key)!==item||result.item.file!==item.file)throw Error('布景目录已变化，请重新选择。');
+      Object.assign(item,result.item,{pending:false});
+      return item;
+    })().finally(()=>pending.delete(key)));
+    return pending.get(key);
+  }
+  async extract(){
+    const {app}=this,s=app.state,id=s.selection;
+    if(app.review.active||app.scenes.foreign||s.selectedIds.length!==1){
+      app.toast('请先结束回看，在编辑场景选择一个对象或实例根。');return;
+    }
+    if(app.player.playing)await app.player.operate('pause');
+    const plan=await app.op('prefab.extract',{id,scene:s.editorScene});
+    if(!plan||plan.content!==app.state.content)return;
+    const renamed=Object.entries(plan.renamed);
+    app.modal('导出新预制件',`<p><strong>${esc(id)}</strong> · ${plan.nodes} 个节点</p>
+      <p class="hint">取当前草稿的有效属性和子层级，保留模型引用。只新建文件，场景与现有资源保持原样。</p>
+      <label>工程内的新路径<input class="mono" id="prefabFile" style="width:100%" value="${esc(plan.file)}" spellcheck="false" autocomplete="off"></label>
+      <p><label><input id="keepPrefabPose" type="checkbox"> 保留根对象的局部位置和旋转</label></p>
+      ${renamed.length?`<details><summary>${renamed.length} 个子节点使用层级 ID，脚本引用需另行核对</summary><pre>${esc(renamed.slice(0,32).map(([a,b])=>a+' → '+b).join('\n'))}</pre></details>`:''}
+      <div id="prefabError" class="error" role="alert"></div>`,
+      btn('dismiss','','取消','取消')+'<button type="button" class="primary" id="exportPrefab">新建文件</button>');
+    const input=$('#prefabFile'),error=$('#prefabError'),confirm=$('#exportPrefab');
+    input.oninput=()=>{error.textContent='';};
+    input.focus();input.setSelectionRange(input.value.lastIndexOf('/')+1,input.value.length-'.prefab.json'.length);
+    confirm.onclick=async()=>{
+      const file=input.value.trim(),keepPlacement=$('#keepPrefabPose').checked;
+      confirm.disabled=true;
+      const result=await app.op('prefab.export',{id,file,keepPlacement,scene:plan.scene,stamp:plan.stamp,content:plan.content},
+        plan.revision,e=>{error.textContent=errorLabel(e);});
+      if(!result){confirm.disabled=false;return;}
+      if(confirm.isConnected)$('#modal').close();
+      app.log('已新建预制件 · '+file);
+      const {target}=result.exported;
+      if(!target){app.toast('已新建 '+file+'。工程还有其他变更，请检查资源更新。');return;}
+      app.busy('正在载入新预制件…');
+      try{
+        const updated=await app.op('resources.reload',{target,replay:true},result.revision,
+          e=>app.toast('已新建 '+file+'，请检查资源更新。'+errorLabel(e),true));
+        if(updated){
+          this.open();
+          this.search.value=file;this.search.dispatchEvent(new Event('input'));
+          app.toast('已新建 '+file+'，可从布景目录拖入场景。');
+        }
+      }finally{app.busy();}
+    };
   }
   open(){
     this.app.docks.show('assets');
@@ -142,11 +198,18 @@ export class Catalog{
       }
       const button=this.visible.values().next().value;
       const key=button.dataset.source,item=this.cards.get(key);
+      if(item?.pending&&this.cache.size<80&&this.files.get(item.file)?.bytes<=4*1024**2){
+        this.painting=true;
+        try{await this.prepare(item);}
+        catch(error){if(this.cards.get(key)===item){this.cache.set(key,null);button.title+=' · '+errorLabel(error);}}
+        finally{this.painting=false;}
+        if(this.cards.get(key)!==item||!button.isConnected){this.kick();return;}
+      }
       const paths=new Set(item?[item.visual,...(item.members||[])].map(v=>v.mesh?.model||v.probe?.map):[]);
       const bytes=[...paths].reduce((sum,name)=>sum+(this.files.get(name)?.bytes||0),0);
       // Avoid opening an unbounded model library in the game's media cache.
       // Large entries remain available by explicit click.
-      if(item&&!this.cache.has(key)&&this.cache.size<80&&bytes<=4*1024**2&&this.bytes+bytes<=32*1024**2){
+      if(item&&!item.pending&&!this.cache.has(key)&&this.cache.size<80&&bytes<=4*1024**2&&this.bytes+bytes<=32*1024**2){
         const canvas=document.createElement('canvas');
         canvas.width=192;canvas.height=122;
         this.bytes+=bytes;
@@ -176,12 +239,20 @@ export class Catalog{
       if(!d||d.pointer!==e.pointerId)return;
       if(!d.moved&&Math.hypot(e.clientX-d.x,e.clientY-d.y)>5){
         d.moved=true;
-        if(!placement.begin(d.entry,{},true))return;
+        if(d.entry.pending){
+          d.ready=this.prepare(d.entry).then(()=>{
+            if(!d.cancelled&&placement.begin(d.entry,{},true)){
+              if(this.drag===d)placement.hover(d.latest);
+              return true;
+            }
+          }).catch(error=>this.app.error(error));
+        }else if(!placement.begin(d.entry,{},true))return;
         d.button.classList.add('dragging');
       }
+      d.latest=e;
       if(d.moved&&placement.active)placement.hover(e);
     });
-    const finish=e=>{
+    const finish=async e=>{
       const d=this.drag;
       if(!d||e.pointerId!==d.pointer)return;
       this.drag=null;
@@ -189,6 +260,8 @@ export class Catalog{
       if(!d.moved)return;
       this.suppress=d.button;
       setTimeout(()=>{this.suppress=null;});
+      d.cancelled=e.type!=='pointerup';
+      if(d.ready&&!await d.ready)return;
       if(!placement.active)return;
       if(e.type==='pointerup')placement.click(e);else placement.stop();
     };
@@ -204,6 +277,7 @@ export class Catalog{
       app.modal(entry.label,'<p class="hint">结束回看后可预览和放置。</p>'+extra);return;
     }
     scene.cancelPlace();scene.exitFlight();
+    try{await this.prepare(entry);}catch(error){app.error(error);return;}
     try{if(!player.native||player.playing||player.stopped)await player.operate('pause');}
     catch(error){app.error(error);return;}
     const kind=labels[entry.kind],file=this.files.get(entry.source);
@@ -212,6 +286,7 @@ export class Catalog{
       groupBounds(scene,visualGroup(entry,{id:'item',...visual(entry)})).size.map(num).join(' × '):'按原点放置';
     const identity=file?entry.source+' · '+(file.bytes/1024).toFixed(1)+' KB':entry.file||entry.source;
     const parts=entry.memberCount?` · 含 ${entry.memberCount} 个子节点${entry.memberCount>=64?'，预览只显示前 64 个节点':''}`:'';
+    const register=entry.kind==='prefab'&&!Object.hasOwn(s.document.files[s.editorScene].prefabs||{},entry.label);
     const fields=[['placeYaw','转向 °',0,15],['placeSize','大小 ×',1,.1],['placeLift','抬高',liftOf(entry),.25]];
     app.modal(kind+' · '+entry.label,`<div class="catalog-stage"><canvas id="modelView" width="960" height="530" aria-label="旋转查看资源"></canvas>
       <small>拖动环绕 · 滚轮推拉 · 双击复位</small>
@@ -221,7 +296,7 @@ export class Catalog{
       ${fields.map(([id,label,value,step])=>`<label>${label}<input type="number" id="${id}" value="${value}" step="${step}"></label>`).join('')}</div>
       <p class="hint">点击场景放置，Shift 单击可连续布景。${probe?'新建 8 × 4 × 8 米局部探针，采集点在中心。':
         entry.kind==='collider'?'半透明盒仅供定位。游戏中不可见，放置后可在检查器调整碰撞。':
-        entry.kind==='prefab'?'保留预制件引用'+parts+'。':''}</p>
+        entry.kind==='prefab'?(register?'放置时登记为 '+esc(entry.label)+'，可一并撤销':'保留预制件引用')+parts+'。':''}</p>
       <div id="placeError" class="error"></div>${extra}`,
       (probe?btn('useEnvironment','sun','在镜头与光照中试用这张光照图','用作环境'):'')+
       (entry.kind==='model'?btn('assetMotion','timeline','在独立灯光中查看此模型动作','动作与挂点'):'')+

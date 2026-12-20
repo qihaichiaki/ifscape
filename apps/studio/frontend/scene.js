@@ -2,7 +2,7 @@ import {$,btn,esc,clamp,num} from './ui.js';
 import {mapPoint} from './player.js';
 import {add,sub,unit,units,dot,len,mul,dist,pose,world,midpoint,boxCorners,rad,deg,navigateCamera,cameraBasis,
         lens,round,bodyFrame} from './geometry.js';
-import {roots,bounds,moveBy,align,turn,stretch,edits,slide,planeMove,ringAngle} from './staging.js';
+import {roots,bounds,hasParts,moveBy,align,turn,stretch,edits,slide,planeMove,ringAngle} from './staging.js';
 import {Guides} from './guides.js';
 import {MeshWires} from './collision-mesh.js';
 import {Placement} from './placement.js';
@@ -169,8 +169,7 @@ export class Scene{
   framedCamera(id,cam,ids){
     const entities=this.player.last.entities,e=entities[id];
     if(!e)return;
-    const s=this.app.state,member=s.scene===s.editorScene&&s.document.instances?.[id];
-    const group=ids.length>1||e.body3d&&!e.mesh||member&&!member.path?bounds(this,entities,ids):null;
+    const group=ids.length>1||e.body3d&&!e.mesh||hasParts(this,id)?bounds(this,entities,ids):null;
     const tr=pose(entities,id),p=group?.center||this.anchor(e,tr),box=this.box(e);
     let next;
     if(cam.center){

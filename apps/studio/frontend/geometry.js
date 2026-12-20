@@ -16,7 +16,8 @@ export const deg=a=>a*180/Math.PI;
 export const round=v=>v.map(n=>+n.toFixed(6));
 export function inverseVec(axes,v){
   const c=cross(axes[1],axes[2]),det=dot(axes[0],c);
-  if(Math.abs(det)<1e-10)throw Error('父级缩放为零，无法转换世界坐标。');
+  const volume=len(axes[0])*len(axes[1])*len(axes[2]);
+  if(!Number.isFinite(det)||Math.abs(det)<=1e-10*volume)throw Error('父级变换不可逆，无法转换世界坐标。');
   return mul([dot(c,v),dot(cross(axes[2],axes[0]),v),dot(cross(axes[0],axes[1]),v)],1/det);
 }
 export function rotate(v,axis,a){

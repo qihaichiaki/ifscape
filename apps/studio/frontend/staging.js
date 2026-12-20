@@ -14,18 +14,46 @@ export function roots(doc,ids){
   }).map(id=>({id,initial:doc[id],parent:pose(doc,doc[id].parent),tr:pose(doc,id)}));
 }
 
-export function bounds(scene,entities,ids,preview=null){
+// A palette entry may contain empty pivots at any depth. Follow the
+// resolved parent links instead of parsing IDs or rescanning the scene
+// for every pointer event. New document snapshots invalidate the cache.
+const subtrees=new WeakMap();
+function treeIndex(scene){
   const s=scene.app?.state,members=s?.scene===s?.editorScene&&s?.document?.instances;
-  if(members&&(entities===s.document.values.entities||entities===scene.player?.last?.entities)){
-    const selected=new Set(ids.filter(id=>members[id]&&!members[id].path));
-    if(selected.size){
-      const included=new Set(ids);
-      for(const [id,member] of Object.entries(members)){
-        if(member.path&&selected.has(member.root)&&entities[id]?.mesh)included.add(id);
-      }
-      ids=[...included];
+  if(!members)return;
+  if(!subtrees.has(members)){
+    const tree=new Map();
+    for(const [id,member] of Object.entries(members)){
+      if(!member.path)continue;
+      const parent=s.document.values.entities[id]?.parent;
+      if(!tree.has(parent))tree.set(parent,[]);
+      tree.get(parent).push(id);
     }
+    subtrees.set(members,tree);
   }
+  return subtrees.get(members);
+}
+
+export const hasParts=(scene,id)=>!!treeIndex(scene)?.has(id);
+
+function selectionBounds(scene,entities,ids){
+  const s=scene.app?.state;
+  if(entities!==s?.document?.values.entities&&entities!==scene.player?.last?.entities)return ids;
+  const tree=treeIndex(scene);
+  if(!tree||!ids.some(id=>tree.has(id)))return ids;
+  const included=new Set(ids);
+  for(const id of included)for(const part of tree.get(id)||[])included.add(part);
+  const selected=new Set(ids),measured=[];
+  for(const id of included){
+    const row=entities[id];
+    if(!row)continue;
+    if(selected.has(id)&&!tree.has(id)||row.visible!==false&&(row.mesh||row.body3d||row.light||row.probe))measured.push(id);
+  }
+  return measured.length?measured:ids;
+}
+
+export function bounds(scene,entities,ids,preview=null){
+  ids=selectionBounds(scene,entities,ids);
   let lo,hi;
   const include=p=>{
     lo=lo?p.map((v,i)=>Math.min(v,lo[i])):p;

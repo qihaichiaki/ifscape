@@ -4,8 +4,9 @@ from copy import deepcopy
 from pathlib import PurePosixPath
 import re
 
-from toolchain.projects.validate import merge
+from toolchain.projects.prefabs import flatten, instance, source_path
 from .document import require, valid_value, ZERO
+from .instances import External
 from .transforms import pose, to_local
 
 LIMIT = 64
@@ -38,15 +39,44 @@ def vector(value, name):
     return value
 
 
+def prefab_entry(name, file, template, models):
+    row = {"prefab": name}
+    if template.get("parent"):
+        row["parent"] = ""
+    if template.get("visible") is False:
+        row["visible"] = True
+    # A blank root produces stable relative IDs and parent references.
+    parts = flatten(instance({name: template}, {**row, "id": ""}))
+    _, root = next(parts)
+    model = root.get("mesh", {}).get("model")
+    box = UNIT_BOX if model in ("@cube", "@sphere") else models.get(model, {}).get("box")
+    entry = {
+        "source": "prefab:" + name,
+        "label": name,
+        "kind": "prefab",
+        "row": row,
+        "box": box,
+        "visual": {k: root[k] for k in VISUAL if k in root},
+    }
+    if file:
+        entry["file"] = file
+    if template.get("children"):
+        members = []
+        for count, (_, child) in enumerate(parts, 1):
+            if count < LIMIT:
+                members.append(visual(child))
+        entry.update(members=members, memberCount=count)
+    return entry
+
+
 def catalog(doc, files):
-    """Only offer registered 3D assets, visual prefabs and built-ins. Keep prefab links sparse."""
+    """Discover file names cheaply. Read external hierarchies on demand."""
     models = {f["path"]: f for f in files if f["type"] in ("glb", "gltf") and f["path"].startswith("assets/")}
     book = {}
 
-    def add(source, label, kind, row, prefab=None):
-        base = merge(prefab or {}, row)
-        visual = {k: base[k] for k in VISUAL if k in base}
-        model = base.get("mesh", {}).get("model")
+    def add(source, label, kind, row):
+        visual = {k: row[k] for k in VISUAL if k in row}
+        model = row.get("mesh", {}).get("model")
         box = UNIT_BOX if model in ("@cube", "@sphere") else models.get(model, {}).get("box")
         book[source] = {"source": source, "label": label, "kind": kind, "row": row, "visual": visual, "box": box}
 
@@ -58,26 +88,36 @@ def catalog(doc, files):
         # stored on the body, never as an entity scale or an in-game mesh.
         book[key]["box"] = UNIT_BOX
         book[key]["visual"] = {"scale": body["size"], "mesh": {"model": "@cube", "color": color, "castShadow": False}}
-    for name, item in doc.instances.templates.items():
-        file = doc.instances.definitions[name].get("source")
+    declared = doc.docs[doc.scene].get("prefabs", {})
+    used = set(declared)
+    linked = set()
+    for name, definition in declared.items():
+        item = doc.instances.templates[name]
+        file = definition.get("source")
         if not name or not (file or any(k in item for k in ("mesh", "light", "probe", "children"))):
             continue
-        row = {"prefab": name}
-        # A palette drop creates an independent, visible instance at the
-        # cursor. Preserve all other inherited fields, including materials.
-        if item.get("parent"):
-            row["parent"] = ""
-        if item.get("visible") is False:
-            row["visible"] = True
+        linked.add(file)
+        book["prefab:" + name] = prefab_entry(name, file, item, models)
+    # Preserve a key during an undo/redo even if another file with the same
+    # basename appeared in a different folder between resource reloads.
+    reserved = {
+        definition["source"]: name
+        for name, definition in doc.instances.definitions.items()
+        if name in doc.instances.dependencies
+    }
+    used.update(reserved.values())
+    for file in sorted(f["path"] for f in files if source_path(f["path"]) and f["path"] not in linked):
+        name = reserved.get(file) or new_id(used, PurePosixPath(file).name.removesuffix(".prefab.json"))
         source = "prefab:" + name
-        add(source, name, "prefab", row, item)
-        if file:
-            book[source]["file"] = file
-        if item.get("children"):
-            # Relative IDs preserve parentage even when a root name itself contains a slash.
-            members = doc.instances.expand([{**row, "id": ""}])
-            book[source]["memberCount"] = len(members) - 1
-            book[source]["members"] = [visual(members[k]) for k in list(members)[1:LIMIT]]
+        book[source] = {
+            "source": source,
+            "label": name,
+            "kind": "prefab",
+            "file": file,
+            "visual": {},
+            "box": None,
+            "pending": True,
+        }
     for path in models:
         add(path, PurePosixPath(path).name, "model", {"mesh": {"model": path}})
     for item in files:
@@ -85,6 +125,26 @@ def catalog(doc, files):
             path = item["path"]
             add(path, PurePosixPath(path).name, "probe", {"probe": {"map": path, "size": [8, 4, 8]}})
     return book
+
+
+def resolve(session, source, *, include=False):
+    book = session.catalog
+    if source_path(source):
+        matches = [entry["source"] for entry in book.values() if entry.get("file") == source]
+        require(
+            len(matches) <= 1, "此文件对应多种预制件，请指定目录中的名称。", "ambiguous_prefab", alternatives=matches
+        )
+        if matches:
+            source = matches[0]
+    require(isinstance(source, str) and source in book, "请从布景目录选择来源。", "unknown_asset", source=source)
+    entry = book[source]
+    if not entry.get("pending"):
+        return entry
+    name, file = entry["label"], entry["file"]
+    asset = External(session.project, name, file, session.versions)
+    if include:
+        session.doc.instances.include(asset)
+    return prefab_entry(name, file, asset.template, {item["path"]: item for item in session.files})
 
 
 def listing(session, args):
@@ -96,7 +156,10 @@ def listing(session, args):
     for entry in session.catalog.values():
         text = " ".join(entry.get(k, "") for k in ("source", "label", "kind", "file")).casefold()
         if all(word in text for word in terms):
-            items.append({k: entry[k] for k in ("source", "kind", "label", "box", "file", "memberCount") if k in entry})
+            row = {k: entry[k] for k in ("source", "kind", "label", "box", "file", "memberCount") if k in entry}
+            if entry["kind"] == "prefab":
+                row["registered"] = entry["label"] in session.doc.docs[session.doc.scene].get("prefabs", {})
+            items.append(row)
     return {
         "revision": session.revision,
         "scene": session.doc.scene,
@@ -129,17 +192,19 @@ def new_id(used, stem, explicit=None):
     return key
 
 
-def placements(items, book, used):
+def placements(items, session, used):
     require(isinstance(items, list) and 1 <= len(items) <= LIMIT, "一次放置 1 到 64 个对象。")
-    additions = []
+    additions, resolved = [], {}
     for item in items:
         require(
             isinstance(item, dict) and set(item) <= {"source", "id", "position", "rotation", "scale", "parent", "size"},
             "放置参数无效。",
         )
         source = item.get("source")
-        require(isinstance(source, str) and source in book, "请从布景目录选择来源。", "unknown_asset", source=source)
-        entry = book[source]
+        require(isinstance(source, str), "请从布景目录选择来源。", "unknown_asset", source=source)
+        if source not in resolved:
+            resolved[source] = resolve(session, source, include=True)
+        entry = resolved[source]
         stem = entry["label"] if entry["kind"] == "prefab" else PurePosixPath(source.lstrip("@")).stem
         key = new_id(used, stem, item.get("id"))
         row = {"id": key, **entry["row"]}
@@ -232,7 +297,7 @@ def plan(session, args):
     )
     additions, removals, selected = [], [], []
     if "add" in args:
-        additions = placements(args["add"], session.catalog, used)
+        additions = placements(args["add"], session, used)
         selected = [row["id"] for row in additions]
         label = f"放置 {len(additions)} 个对象"
     elif "copy" in args:
@@ -251,7 +316,13 @@ def plan(session, args):
             children=[key for key in removals if key not in ids],
         )
         label = f"移除 {len(removals)} 个对象"
+    declarations = {}
     if any("prefab" in row for row in additions):
+        registered = session.doc.docs[session.doc.scene].get("prefabs", {})
+        for row in additions:
+            name = row.get("prefab")
+            if name and name not in registered:
+                declarations[name] = session.doc.instances.definitions[name]
         # A generated child can alias a retired independent row even when
         # its new root ID is unused. Keep undo identities unambiguous.
         children = session.doc.instances.expand(additions).keys() - {row["id"] for row in additions}
@@ -261,6 +332,7 @@ def plan(session, args):
         "revision": session.revision,
         "scene": session.doc.scene,
         "label": args.get("label", label),
+        "declarations": declarations,
         "additions": deepcopy(additions),
         "removals": removals,
         "selectedIds": selected,

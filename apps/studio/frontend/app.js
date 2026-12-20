@@ -465,6 +465,7 @@ class Workbench{
     else if(action==='sequence')await showSequence(this);
     else if(action==='controller')await showController(this);
     else if(action==='only')this.select(s.selection);
+    else if(action==='extractPrefab')await this.panels.catalog.extract();
     else if(action==='instanceRoot'){
       const root=s.document.instances?.[s.selection]?.root;
       if(root)await this.select(root);
