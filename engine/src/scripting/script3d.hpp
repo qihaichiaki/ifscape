@@ -1,4 +1,5 @@
 #pragma once
+#include <ifscape/animation3d.hpp>
 #include <ifscape/motion3d.hpp>
 
 namespace ifscape::script3d {
@@ -18,6 +19,15 @@ Json cameraBoom(const Context&, Vec3 pivot, Vec3 desired, const Json& options);
 Json frame(const Frame3D& pose, float bank = 0);
 void animate(Entity& e, const std::string& clip, const Json& options);
 Particle particle(const Json& options);
+
+class Animations {
+  public:
+    Json step(Context& c, const std::string& id, const std::string& path, const Json& options);
+
+  private:
+    std::map<std::pair<std::string, std::string>, AnimationPlayer3D> players_;
+    size_t keys_ = 0;
+};
 
 // Each sandbox owns its immutable path descriptions. A name can be rebuilt
 // explicitly, never by a query made from the isolated draw closure.

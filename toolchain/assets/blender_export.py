@@ -71,8 +71,8 @@ def select_objects(collection):
             continue
         if armature not in members:
             raise ValueError(f"{obj.name}: include armature {armature.name} in the collection")
-        if len(armature.data.bones) > 64:
-            raise ValueError(f"{armature.name}: export a rig with at most 64 joints per skin")
+        if len(armature.data.bones) > 256:
+            raise ValueError(f"{armature.name}: export a rig with at most 256 joints per skin")
         indices = {g.index for g in obj.vertex_groups if g.name in armature.data.bones}
         for vertex in obj.data.vertices:
             if sum(g.group in indices and g.weight > 0 for g in vertex.groups) > 4:

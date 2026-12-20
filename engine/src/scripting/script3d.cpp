@@ -255,6 +255,42 @@ void animate(Entity& e,const std::string& clip,const Json& options) {
         if (options.contains("time")) (m.blendAnimation.empty()?m.time:m.blendTime)=time;
     }
 }
+Json Animations::step(Context& c, const std::string& id, const std::string& path, const Json& options) {
+    fields(options, {"speed", "rate", "phase", "seconds"});
+    for (const auto& [key, value] : options.items())
+        if (!value.is_number())
+            throw std::invalid_argument("expected a number for " + key);
+    AnimationTick3D tick;
+    tick.speed = options.value("speed", tick.speed);
+    tick.rate = options.value("rate", tick.rate);
+    tick.phase = options.value("phase", tick.phase);
+    tick.seconds = c.frozen ? 0. : options.value("seconds", tick.seconds);
+    auto& e = c.world.get(id);
+    if (!e.mesh)
+        throw std::invalid_argument(id + ": animation3D requires a mesh");
+    auto& mesh = *e.mesh;
+    const auto key = std::make_pair(path, mesh.model);
+    auto found = players_.find(key);
+    if (found == players_.end()) {
+        try {
+            AnimationPlayer3D player(c, mesh.model, c.readJson(path));
+            const auto count = keys_ + player.size();
+            if (count > 8192 || players_.size() >= 256)
+                throw std::invalid_argument("Lua animations exceed 256 profiles or 8192 keys");
+            found = players_.emplace(key, std::move(player)).first;
+            keys_ = count;
+        } catch (const std::exception& error) {
+            throw std::invalid_argument(path + ": " + error.what());
+        }
+    }
+    const auto frame = found->second.step(mesh, tick);
+    auto events = Json::array();
+    for (const auto& event : frame.events)
+        events.push_back(
+            {{"name", event.name}, {"tag", event.tag}, {"phase", event.phase}, {"fraction", event.fraction}});
+    return {{"phase", frame.phase},       {"cycles", frame.cycles},     {"finished", frame.finished},
+            {"duration", frame.duration}, {"weight", mesh.blendWeight}, {"events", std::move(events)}};
+}
 Particle particle(const Json& options) {
     Particle p;
     scene::patch(p,options);

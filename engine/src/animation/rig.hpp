@@ -4,6 +4,8 @@
 #include <glm/gtc/quaternion.hpp>
 
 namespace ifscape::animation {
+// One std140 mat4 per joint fits in the 16 KiB ES 3.0 uniform block minimum.
+inline constexpr size_t maxSkinJoints = 256;
 struct Node {
     int parent=-1;
     Mat4 matrix{1};

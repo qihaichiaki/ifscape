@@ -216,7 +216,7 @@ class ImportTests(unittest.TestCase):
         rig.channel("run", root, "translation", [0, 1], [(0, 0, 0), (1, 2, 3)])
         with self.assertRaises(ValueError):
             rig.channel("run", root, "translation", [0], [(1, 0, 0)])
-        for i in range(1, 64):
+        for i in range(1, 256):
             rig.bone(str(i), (0, 1, 0), root)
         with self.assertRaises(ValueError):
             rig.bone("overflow", (1, 1, 0), root)

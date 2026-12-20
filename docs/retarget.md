@@ -100,6 +100,6 @@ python ifscape.py asset retarget "$case/courier.glb" "$case/automaton.glb" `
 
 ## 输入范围
 
-只接受独立 GLB、内嵌资源和非稀疏的浮点 TRS 动画。可同时含有形态键与权重轨，源模型的表情不会映射到目标角色。需要目标角色的表情时，可指定含表情的 `base` 动作或在运行时覆盖权重。参与求解的节点需要正的均匀静态缩放。目标配对节点须能写入 TRS，静态祖先可含无剪切的变换矩阵。源骨架可以超过运行时的 64 关节蒙皮预算，目标仍须通过引擎预检。遇到 `retarget_joint` 时先看节点名和匹配个数，`retarget_clip` 会列出可用动作，`invalid_retarget` 会指出配对表字段或不兼容的父链。
+只接受独立 GLB、内嵌资源和非稀疏的浮点 TRS 动画。可同时含有形态键与权重轨，源模型的表情不会映射到目标角色。需要目标角色的表情时，可指定含表情的 `base` 动作或在运行时覆盖权重。参与求解的节点需要正的均匀静态缩放。目标配对节点须能写入 TRS，静态祖先可含无剪切的变换矩阵。源骨架可以超过运行时的 256 关节蒙皮预算，目标仍须通过引擎预检。遇到 `retarget_joint` 时先看节点名和匹配个数，`retarget_clip` 会列出可用动作，`invalid_retarget` 会指出配对表字段或不兼容的父链。
 
 设计借鉴 [Godot 对骨骼参考姿态和平移轨道的处理](https://docs.godotengine.org/en/stable/tutorials/assets_pipeline/retargeting_3d_skeletons.html) 和 [Unreal 的链映射与 IK 校准](https://dev.epicgames.com/documentation/en-us/unreal-engine/ik-rig-animation-retargeting-in-unreal-engine)。烘焙输出遵循 [glTF 2.0 动画通道规范](https://registry.khronos.org/glTF/specs/2.0/glTF-2.0.html#animations)。

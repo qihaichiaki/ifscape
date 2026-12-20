@@ -8,7 +8,7 @@ layout(location=6) in vec4 tangent;
 layout(location=7) in mat4 instanceTransform;
 layout(location=11) in vec4 instanceColor;
 layout(location=12) in float instanceTransition;
-layout(std140) uniform Bones { mat4 palette[64]; };
+layout(std140) uniform Bones { mat4 palette[256]; };
 uniform bool skinned;
 uniform bool instanced;
 uniform float transition;

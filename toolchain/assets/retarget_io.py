@@ -126,7 +126,7 @@ def library(file, motion_only=False):
 
     def issue(path, message):
         # The source contributes only a node graph and animation channels.
-        # Its renderer budgets (including the 64-joint skin limit) do not apply.
+        # Its renderer budgets (including the 256-joint skin limit) do not apply.
         if not motion_only or not path.startswith(("/skins/", "/meshes/", "/materials/")):
             issues.append({"path": path, "message": message})
 

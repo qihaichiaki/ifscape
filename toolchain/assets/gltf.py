@@ -38,8 +38,8 @@ class Rig:
     def bone(self, name, pos, parent=None):
         """Specify pivot in model space. Bind transforms are local to the parent."""
         i = len(self.nodes)
-        if i >= 64:
-            raise ValueError("Ifscape supports at most 64 joints per skin")
+        if i >= 256:
+            raise ValueError("Ifscape supports at most 256 joints per skin")
         if (i and parent is None) or (parent is not None and (type(parent) is not int or not 0 <= parent < i)):
             raise ValueError("Start with one root joint, then attach each bone to an earlier parent")
         if len(pos) != 3 or not np.isfinite(pos).all():

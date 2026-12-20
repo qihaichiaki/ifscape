@@ -1,0 +1,48 @@
+#pragma once
+#include <ifscape/ifscape.hpp>
+
+namespace ifscape {
+
+// Keep one phase per actor. The immutable player can be shared by a crowd.
+// A zero-length tick seeks without emitting events. rate may be negative.
+struct AnimationTick3D {
+    double phase = 0, speed = 0, rate = 1, seconds = 1. / 60;
+};
+struct AnimationEvent3D {
+    std::string name, tag;
+    double phase = 0, fraction = 0; // location on the common cycle and within this tick
+};
+struct AnimationFrame3D {
+    double phase = 0, duration = 0;
+    int cycles = 0;
+    bool finished = false;
+    std::vector<AnimationEvent3D> events;
+};
+
+// Samples one clip or the two adjacent speeds in a synchronized 1D blend.
+// All markers and events use normalized phases. See docs/animation3d.md.
+class AnimationPlayer3D {
+  public:
+    AnimationPlayer3D(const Context& c, const std::string& model, const Json& profile);
+    AnimationFrame3D step(Mesh& mesh, const AnimationTick3D& tick) const;
+    size_t size() const { return clips_.size() * sync_.size() + events_.size(); }
+
+  private:
+    struct Clip {
+        std::string name;
+        double speed, duration;
+        std::vector<double> sync;
+    };
+    struct Marker {
+        std::string name, tag;
+        double phase, minSpeed;
+    };
+    std::string model_;
+    bool loop_;
+    std::vector<double> sync_;
+    std::vector<Clip> clips_;
+    std::vector<Marker> events_;
+    double mapped(const Clip& clip, double phase) const;
+};
+
+} // namespace ifscape

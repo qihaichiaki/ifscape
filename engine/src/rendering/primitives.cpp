@@ -34,7 +34,7 @@ void Primitive::upload(std::span<const MeshVertex> v,std::span<const uint32_t> i
     for (const auto& item:v) range.extend(item.position);
     box=range.box();
     if (skin>=0) {
-        std::array<Range,64> joints;
+        std::array<Range, animation::maxSkinJoints> joints;
         for (const auto& item:v) for (int i=0;i<4;++i)
             if (item.weights[i]>0) joints.at(size_t(item.joints[i])).extend(item.position);
         for (size_t i=0;i<joints.size();++i)
