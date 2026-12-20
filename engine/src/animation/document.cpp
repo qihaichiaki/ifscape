@@ -9,6 +9,8 @@
 
 namespace ifscape::animation {
 namespace {
+void loadRig(Rig& model, const cgltf_data& data);
+Assets::Motion loadClips(Rig& model, const cgltf_data& data);
 void expect(bool ok,const std::string& error) {
     if (!ok) throw std::runtime_error(error);
 }
@@ -41,7 +43,7 @@ cgltf_result readBuffer(const cgltf_memory_options* memory,const cgltf_file_opti
         return cgltf_result_success;
     } catch (...) { return cgltf_result_file_not_found; }
 }
-Document openDocument(Assets& assets,const std::string& name) {
+Document openDocument(Assets& assets, const std::string& name, Rig* rig) {
     cgltf_options options{};
     options.file.user_data=&assets;
     options.file.read=readBuffer;
@@ -79,6 +81,11 @@ Document openDocument(Assets& assets,const std::string& name) {
     };
     for (size_t i = 0; i < raw->buffers_count; ++i)
         external(raw->buffers[i].uri);
+    if (rig) {
+        loadRig(*rig, *raw);
+        if (raw->animations_count)
+            rig->library = assets.animations(name, files, [&] { return loadClips(*rig, *raw); });
+    }
     for (size_t i = 0; i < raw->images_count; ++i)
         if (!external(raw->images[i].uri))
             files.insert(name + "#" + std::to_string(i));
@@ -91,6 +98,7 @@ void Sockets::trim(const std::set<std::string>& keep) {
     std::erase_if(rigs_, unused);
     std::erase_if(layouts_, unused);
 }
+namespace {
 void loadRig(Rig& model,const cgltf_data& data) {
     loadLayout(model, data);
     for (size_t i=0;i<data.nodes_count;++i) {
@@ -115,9 +123,12 @@ void loadRig(Rig& model,const cgltf_data& data) {
                 expect(cgltf_accessor_read_float(skin.inverse_bind_matrices,j,glm::value_ptr(bind),16),"bad inverse bind");
         }
     }
+}
+Assets::Motion loadClips(Rig& model, const cgltf_data& data) {
+    auto library = std::make_shared<ClipLibrary>();
     for (size_t i=0;i<data.animations_count;++i) {
         const auto& a=data.animations[i];
-        auto& clip=model.clips[a.name?std::string(a.name):std::to_string(i)];
+        auto& clip = library->entries[a.name ? std::string(a.name) : std::to_string(i)];
         clip.root = RootCurve::read(a.extras.data, a.name ? a.name : std::to_string(i));
         for (size_t j=0;j<a.channels_count;++j) {
             const auto& ch=a.channels[j];
@@ -143,12 +154,14 @@ void loadRig(Rig& model,const cgltf_data& data) {
             clip.duration=std::max(clip.duration,track.times.back());
         }
     }
-    for (auto& [name, clip] : model.clips)
+    for (auto& [name, clip] : library->entries)
         clip.pack();
+    return library;
 }
+} // namespace
 Rig Rig::load(Assets& assets,const std::string& file) {
     Rig result;
-    loadRig(result,*openDocument(assets,file));
+    openDocument(assets, file, &result);
     result.bindPose=result.evaluate({});
     return result;
 }

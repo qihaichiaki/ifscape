@@ -3,6 +3,8 @@
 void layerTests() {
     using namespace animation;
     Rig rig;
+    auto library = std::make_shared<ClipLibrary>();
+    rig.library = library;
     rig.nodes.resize(5);
     rig.nodeNames={{"tip",0},{"spine",1},{"foot",2},{"hips",3},{"scarf",4}};
     rig.nodes[0].parent=rig.nodes[4].parent=1;
@@ -10,8 +12,8 @@ void layerTests() {
     rig.nodes[1].parent=rig.nodes[2].parent=3;
     rig.nodes[1].translation={0,1,0};
     rig.skins.push_back({{0,1},{Mat4(1),Mat4(1)}});
-    const auto track=[&](const char* clip,size_t i,Track::Channel channel,Vec4 a,Vec4 b) {
-        auto& c=rig.clips[clip];
+    const auto track = [&](const char* clip, size_t i, Track::Channel channel, Vec4 a, Vec4 b) {
+        auto& c = library->entries[clip];
         c.duration=1;
         c.tracks.push_back({channel,Track::Linear,i,{0,1},{a,b}});
     };

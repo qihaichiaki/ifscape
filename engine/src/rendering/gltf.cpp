@@ -148,9 +148,8 @@ void loadGeometry(Primitive& dst,const cgltf_primitive& primitive,size_t joints)
 Model Model::load(Assets& assets,Textures& textures,const std::string& name) {
     if (name.starts_with("@")) return Model::primitive(name);
     try {
-        const auto data=animation::openDocument(assets,name);
         Model model;
-        loadRig(model,*data);
+        const auto data = animation::openDocument(assets, name, &model);
         model.bindPose=model.evaluate({});
         for (size_t i=0;i<data->nodes_count;++i) {
             const auto& node=data->nodes[i];

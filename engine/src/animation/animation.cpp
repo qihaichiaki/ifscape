@@ -42,8 +42,8 @@ LocalPose Rig::sample(const std::string& model, const std::string& name, float a
     LocalPose pose{{nodes.begin(), nodes.end()}, morphDefaults};
     if (name.empty())
         return pose;
-    const auto found = clips.find(name);
-    if (found == clips.end())
+    const auto found = clips().find(name);
+    if (found == clips().end())
         throw std::runtime_error(model + ": unknown animation " + name);
     const auto& clip = found->second;
     float time = std::clamp(at, 0.f, clip.duration);
@@ -119,8 +119,9 @@ Pose Rig::evaluate(const Mesh& mesh, bool lod) const {
     for (const auto& layer:mesh.layers) {
         const layers::Mask mask(*this,tree,layer,mesh.model);
         if (layer.weight==0) {
-            for (const auto* name:{&layer.animation,&layer.reference}) if (!name->empty() && !clips.contains(*name))
-                throw std::runtime_error(mesh.model+": unknown animation "+*name);
+            for (const auto* name : {&layer.animation, &layer.reference})
+                if (!name->empty() && !clips().contains(*name))
+                    throw std::runtime_error(mesh.model + ": unknown animation " + *name);
             continue;
         }
         const auto target = sample(mesh.model, layer.animation, layer.time, layer.loop);
@@ -130,7 +131,7 @@ Pose Rig::evaluate(const Mesh& mesh, bool lod) const {
         layers::apply(*this, local, layer, mask, target.nodes, reference.nodes);
         if (!pose.morphs.empty()) {
             const auto& base = layer.reference.empty() ? morphDefaults : reference.morphs;
-            for (const auto& track:clips.at(layer.animation).morphs) {
+            for (const auto& track : clips().at(layer.animation).morphs) {
                 if (mask.branches.at(track.node)!=layers::Mask::Inside) continue;
                 for (size_t i=track.offset;i<track.offset+track.count;++i) {
                     auto& v=pose.morphs[i];
