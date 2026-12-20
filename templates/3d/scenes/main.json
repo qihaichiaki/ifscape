@@ -8,7 +8,9 @@
   "prefabs": {
     "base": {"scale": [1.7, 0.7, 1.7], "mesh": {"model": "@cube", "color": "#e5dfc4"}},
     "rim": {"scale": [1.78, 0.09, 1.78], "mesh": {"model": "@cube", "color": "#e3a84c", "metallic": 0.5}},
-    "lamp": {"scale": [1.25, 1.25, 1.25], "mesh": {"model": "@sphere", "color": "#35536c", "roughness": 0.3}}
+    "lamp": {"scale": [1.25, 1.25, 1.25],
+      "light": {"color": "#ffba65", "range": 3.2, "intensity": 0},
+      "mesh": {"model": "@sphere", "color": "#35536c", "roughness": 0.3}}
   },
   "entities": [
     {"id": "stage", "position": [0, -0.3, 0], "scale": [11, 0.6, 4.3],

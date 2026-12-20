@@ -282,6 +282,12 @@ void motionTests() {
     auto ray=cameraRay(camera,size*.5f,size);
     check(ray.origin==camera.eye && glm::dot(ray.direction,glm::normalize(camera.target-camera.eye))>.99999f,
           "perspective center ray");
+    auto translated = camera;
+    translated.eye.x = translated.target.x = 10000;
+    const Vec2 offAxis = size * Vec2(.731f, .614f);
+    check(glm::length(cameraRay(camera, offAxis, size).direction - cameraRay(translated, offAxis, size).direction) <
+              1e-6f,
+          "an offset of ten kilometres preserves a subpixel aim");
     camera.ortho=true;
     auto top=cameraRay(camera,{0,0},size), bottom=cameraRay(camera,size,size);
     check(top.origin.y>bottom.origin.y && top.direction==bottom.direction,"parallel orthographic rays");
@@ -456,6 +462,10 @@ return {
     assert(pose.forward[3]==-1 and pose.position[3]==-2 and pose.right[1]==1)
     local camera=c.camera3D({eye={0,3,6},target=pose.position,fov=65})
     assert(camera.fov==65 and c.cameraRay(160,90).direction[3]<-0.9)
+    local ray=c.pointerRay3D(160,90)
+    assert(ray.distance>0 and c.hitSphere3D(ray,pose.position,1)>0)
+    assert(c.hitSphere3D(ray,{0,99,0},1)==nil and c.pointerRay3D(-1,1)==nil)
+    assert(#c.mousePresses()==0)
     assert(c.raycast({0,3,6},{0,0,-1},100)==nil)
     local a={center={0,0,0},radius=.25}
     local b={center={2,0,0},radius=.25}
@@ -927,6 +937,27 @@ void assetTests() {
         ctx.world.camera2d.zoom=2;ctx.world.camera2d.center={60,100};
         check(ctx.worldToScreen(ctx.screenToWorld({7,9}))==Vec2(7,9),"camera inversion");
         check(glm::length(Vec2(ctx.project(ctx.world.camera3d.target))-Vec2(640,360))<.01f,"camera projection");
+        auto& camera = ctx.world.camera3d;
+        for (bool ortho : {false, true}) {
+            camera.ortho = ortho;
+            const Vec2 sample{1091, 180};
+            const auto ray = pointerRay3D(ctx, sample);
+            check(ray && std::abs(camera.planeDepth(ray->origin) - camera.nearPlane) < .0001f,
+                  "pointer starts at near clip plane");
+            const auto far = ray->origin + ray->direction * ray->distance;
+            const auto center = ray->origin + ray->direction * 5.f;
+            check(std::abs(camera.planeDepth(far) - camera.farPlane) < .001f &&
+                      glm::length(Vec2(ctx.project(center)) - sample) < .01f,
+                  "pointer ends at far clip plane and projects back to its pixel");
+            check(std::abs(ray->hitSphere(center, .5f).value_or(-1) - 4.5f) < .0001f &&
+                      ray->hitSphere(ray->origin, 1.f) == 0.f && !ray->hitSphere(ray->origin - ray->direction, .5f) &&
+                      !ray->hitSphere(far + ray->direction, .5f),
+                  "first sphere contact on the visible segment");
+            rejects([&] { ray->hitSphere(center, -1); }, "invalid pointer sphere");
+        }
+        check(!pointerRay3D(ctx, {-1, 99}) && !pointerRay3D(ctx, {1, 720}) && !pointerRay3D(ctx, {1280, 2}) &&
+                  pointerRay3D(ctx, {0, 0}),
+              "ignore pillarbox and letterbox bars");
         ctx.post("ping",5); check(ctx.events.at(0).data==5,"event payload");
         ctx.region("player",{-10,22,18,30},5);
         ctx.region("offscreen",{1500,20,5,5});
@@ -1902,7 +1933,12 @@ void interactionTests() {
     check(k.mousePressedIn(area) && !k.mousePressedIn(area,"RIGHT") && !k.mouseHeld() &&
           k.mousePressedIn({11,8,1,1}) && k.toJson()["presses"].size()==3,
           "all distinct press edges survive in order including down/up");
+    const auto& down = k.mousePresses();
+    check(down.size() == 3 && down[0].position == Vec2(11, 8) && down[1].position == Vec2(10, 8) &&
+              down[2].button == "RIGHT",
+          "ordered press coordinates are independent of the current cursor");
     k.endFrame();
+    check(k.mousePresses().empty(), "a press is consumed by one update");
     check(!k.mousePressedIn(area) && !k.toJson().contains("presses"),"press positions consumed once");
     k.move({1,2}); k.button("LEFT",true); k.clear();
     check(!k.mousePressedIn(area) && !k.mousePressed(),"blur cancels pending press");
