@@ -698,6 +698,11 @@ AREAS = {
     "toolchain/assets/retarget_pose.py": "cli.root_motion cli.retarget cli.gait cli.retarget_plan",
     "docs/retarget": "cli.retarget cli.retarget_plan",
     "toolchain/assets/models.py": "cli.root_motion cli.dcc",
+    "toolchain/assets/blender": "cli.dcc cli.fbx cli.fbx_batch studio_assets",
+    "toolchain/assets/fbx": "cli.fbx cli.fbx_batch studio_assets",
+    "toolchain/assets/preflight": "cli.dcc cli.fbx cli.fbx_batch cli.retarget",
+    "tests/fixtures/dcc/": "cli.dcc cli.fbx",
+    "docs/blender.md": "cli.dcc cli.fbx cli.fbx_batch cli.guide",
     "docs/animation3d.md": "animation3d cli.root_motion cli.gait",
     "templates/locomotion/assets/models/actor.glb": (
         "animation3d animation_residency motion_matching cli.root_motion cli.gait cli.retarget cli.retarget_plan cli.lod skinning"
