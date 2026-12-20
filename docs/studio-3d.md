@@ -451,6 +451,26 @@ python ifscape.py studio op --session ID --base REV --op resources.reload --args
 
 此选项只核对选定的现场数据，不迁移 Lua 局部变量或磁盘存档。若有意改变玩法，可以只指定必须保持的字段，或去掉 `preserve` 重新试载。
 
+如果 Agent 已知道自己写入的全部文件，可以省去单独的 `resources.scan` 调用。在同一个 `resources.reload` 请求中，用先前取得的 `stamp` 和 `changed` 代替 `target`，仍将对应的修订号传给 `--base`。例如，Python 写入一份 Lua 脚本后，用同一份字节生成请求。
+
+```python
+from hashlib import sha256
+
+name = "assets/scripts/main.lua"
+payload = lua_source.encode("utf-8")
+(project / name).write_bytes(payload)
+args = {
+    "stamp": state["stamp"],
+    "changed": {name: sha256(payload).hexdigest()},
+    "replay": True,
+    "preserve": ["/state/score"],
+}
+```
+
+示例中的 `project` 是当前游戏目录的 `Path`，`state` 是修改前的工作台状态，`lua_source` 是准备写入的脚本。将 `args` 序列化为 JSON 后传给上面的命令。`preserve` 仅适用于 Windows，请换成实际存在的玩法字段。
+
+`changed` 可列出 1 至 32 项，使用工程相对路径和完整 SHA-256。按实际落盘字节计算，包括换行符。删除时将值填为 `null`，改名时同时提交旧路径的 `null` 与新路径的摘要。工作台仍会扫描全部资源、核对改动集合并试载。其他文件也发生变化时，`stale_resources` 会指出首个未确认的路径。此时先调用 `resources.scan` 核对，不要直接接纳未知改动。
+
 ### 布景计划与草稿
 
 用 `ifscape studio op --session ID --op catalog --json` 取得来源目录和模型本地包围盒。可提供 `query`、`offset`、`limit` 筛选和分页。结果包含可用的 `geometry`、前 32 个动作和材质名称。未登记的外部预制件按文件名或预制件名搜索，单独用 `catalog.preview` 读取内容。

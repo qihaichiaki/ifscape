@@ -1,6 +1,7 @@
 """Stage a checked resource snapshot without replacing a live build or editing project files."""
 
 from pathlib import Path
+import re
 import secrets
 import shutil
 import tempfile
@@ -93,7 +94,65 @@ def program(binary, files):
     return {name: sha256(binary / name) for name in files} if binary else {}
 
 
-def scan(session, args, versions=None):
+def reviewed_changes(session, args):
+    """The caller knows the exact bytes it wrote. Never open a supplied path."""
+    if "changed" not in args:
+        return None
+    changed = args["changed"]
+    require(
+        "target" not in args and isinstance(changed, dict) and 1 <= len(changed) <= 32,
+        "changed 需要 1 至 32 个文件，请勿与 target 同时使用。",
+        "invalid_changes",
+    )
+    require(
+        args.get("stamp") == session.stamp,
+        "挂载版本已变动。请核对当前 stamp 和 revision 后重新提交。",
+        "stale_resources",
+    )
+    checked = {}
+    for name, value in changed.items():
+        require(
+            isinstance(name, str)
+            and len(name) <= 1024
+            and (name == "game.json" or name.startswith(("assets/", "scenes/")))
+            and not any(part in ("", ".", "..") for part in name.split("/"))
+            and "\\" not in name,
+            "请使用工程内的 game.json、assets/ 或 scenes/ 文件路径。原生源码改动需要重新构建。",
+            "invalid_changes",
+        )
+        require(
+            value is None or isinstance(value, str) and re.fullmatch("[a-fA-F0-9]{64}", value),
+            f"{name} 需要实际文件字节的 SHA-256，删除文件请填 null。",
+            "invalid_changes",
+            path=name,
+        )
+        checked[name] = value.lower() if value else None
+    return checked
+
+
+def check_changes(reviewed, names, before, after):
+    # names contains every change, independently of the visible scan page.
+    rename = "改名时，请将旧路径设为 null，并给出新路径的 SHA-256。"
+    for name in names:
+        if name not in reviewed:
+            action = "删除" if name not in after else "新增" if name not in before else "修改"
+            raise Problem("stale_resources", f"发现未确认的{action}，{name}。{rename}", path=name, reason="unexpected")
+    for name, expected in reviewed.items():
+        if name not in names:
+            raise Problem(
+                "stale_resources", f"{name} 没有对应的改动，请核对路径与大小写。", path=name, reason="unchanged"
+            )
+        if name not in after and expected is not None:
+            raise Problem("stale_resources", f"{name} 已被删除。{rename}", path=name, reason="deleted")
+        if expected is None and name in after:
+            raise Problem("stale_resources", f"{name} 仍然存在，请核对删除操作。", path=name, reason="not_deleted")
+        if after.get(name) != expected:
+            raise Problem(
+                "stale_resources", f"{name} 与提交的 SHA-256 不符，请核对文件字节。", path=name, reason="digest"
+            )
+
+
+def scan(session, args, versions=None, *, reviewed=None):
     offset, limit = args.get("offset", 0), args.get("limit", 80)
     require(type(offset) is int and offset >= 0 and type(limit) is int and 0 < limit <= 200, "请检查分页范围。")
     old = session.versions
@@ -123,6 +182,8 @@ def scan(session, args, versions=None):
         blocked = ("missing_scene", "编辑中的场景已被移走。请先打开其他场景或恢复源文件。")
     if blocked:
         result["blocked"] = {"code": blocked[0], "message": blocked[1]}
+    elif reviewed is not None:
+        check_changes(reviewed, names, before, after)
     return result
 
 
@@ -181,6 +242,7 @@ class Pending:
     def __init__(self, session, args, candidate=None, *, preview=None, reset=()):
         self.preserve = continuity.selection(args, session.target)
         self.mismatch = None
+        reviewed = reviewed_changes(session, args)
         versions = self.versions = identify(preview or session.project)
         self.management = None
         self.preload = ()
@@ -188,16 +250,18 @@ class Pending:
         if candidate:
             require(versions == session.versions, "工程已有外部改动，请先检查资源更新。", "source_conflict")
             versions["resources"][candidate.file] = candidate.after
-        plan = scan(session, {}, versions)
+        plan = scan(session, {}, versions, reviewed=reviewed)
         self.target = plan["target"]
         self.revision = plan["revision"]
         require(
-            candidate or preview or args.get("target") == self.target, "资源又有变动，请重新检查。", "stale_resources"
+            candidate or preview or reviewed or args.get("target") == self.target,
+            "资源又有变动，请重新检查。",
+            "stale_resources",
         )
-        require(self.target != session.stamp, "工程资源没有变化。", "unchanged_resources")
         if "blocked" in plan:
             error = plan["blocked"]
             raise Problem(error["code"], error["message"])
+        require(self.target != session.stamp, "工程资源没有变化。", "unchanged_resources")
         require(
             not plan["resetHistory"] or args.get("resetHistory") is True,
             "外部修改会重置对应文件的撤销历史，请先核对。",

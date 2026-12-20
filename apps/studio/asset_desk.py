@@ -30,6 +30,12 @@ def describe():
         "reload": {
             "op": "resources.reload",
             "args": {"target": "<target from resources.scan>", "replay": True},
+            "direct": {
+                "stamp": "<mounted stamp>",
+                "changed": {"assets/scripts/main.lua": "<SHA-256 of the bytes written>"},
+                "replay": True,
+            },
+            "changes": "Instead of target, provide every changed path (up to 32). Mark deleted or renamed old paths null.",
             "windows": "Add preserve (1–32 JSON Pointers such as /state) to reject replay changes at the current tick.",
         },
         "move": {"op": "resources.plan", "args": {"source": "assets/wall.glb", "target": "assets/kit/wall.glb"}},
