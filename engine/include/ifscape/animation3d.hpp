@@ -38,6 +38,8 @@ class AnimationPlayer3D {
   public:
     AnimationPlayer3D(const Context& c, const std::string& model, const Json& profile);
     AnimationFrame3D step(Mesh& mesh, const AnimationTick3D& tick) const;
+    // Sample the unique active marker without firing events or consuming root motion.
+    AnimationFrame3D seekEvent(Mesh& mesh, std::string_view name, double speed = 0) const;
     size_t size() const { return clips_.size() * sync_.size() + events_.size(); }
 
   private:

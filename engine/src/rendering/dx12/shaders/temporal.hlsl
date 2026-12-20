@@ -4,6 +4,7 @@ cbuffer Resolve : register(b1) {
     uint colorId;
     uint velocityId;
     uint historyId;
+    uint signalId;
 };
 SamplerState smoothClamp : register(s0);
 // A reversible, luminance-compressed YCoCg space keeps isolated HDR
@@ -48,7 +49,47 @@ float3 reconstruct(Texture2D<float4> history, float2 p, float2 scale) {
     c += tap(history, float2(mid.x, base.y + 2), scale) * (r.y * w.x);
     return c / (w.x + w.y - w.x * w.y);
 }
-float4 TemporalPS(ScreenVertex input) : SV_Target {
+// Remember *unfiltered* perceptual brightness, the last change's sign,
+// its age (3 bits) and the frequency of sign changes (4 bits). This stays
+// independent of the integrated RGB. A bright strand disappearing between
+// samples should not force a history reset each time it reappears.
+uint intensityCode(float3 hdr) {
+    float y = max(0, dot(hdr, float3(.25, .5, .25)));
+    return uint(round(255 * sqrt(y / (1 + y))));
+}
+float oscillation(int2 p, float speed, float2 range, int2 low, int2 high, inout uint2 signal) {
+    if (speed >= .72) return 0;
+    Texture2D<uint2> signals = ResourceDescriptorHeap[signalId];
+    uint2 prior = signals[p];
+    int change = int(signal.x) - int(prior.x);
+    uint age = prior.y & 7;
+    uint signBit = prior.y & 8;
+    uint level = prior.y >> 4;
+    if (abs(change) >= 7) {
+        // Real flashes and animated light switches change an entire patch
+        // together. Never integrate them as intermittent highlights.
+        int4 neighbors = int4(signals[clamp(p + int2(-1, -1), low, high)].x,
+                              signals[clamp(p + int2(1, -1), low, high)].x,
+                              signals[clamp(p + int2(1, 1), low, high)].x,
+                              signals[clamp(p + int2(-1, 1), low, high)].x);
+        // range.x/y are encoded as Y/(1+.125*Y). Convert without decoding HDR.
+        float2 limits = 255 * sqrt(range / (1 + .875 * range));
+        if (all(neighbors < limits.x - 6) || all(neighbors > limits.y + 6)) return 0;
+        uint side = change > 0 ? 8 : 0;
+        bool reversed = signBit != side && age < 7;
+        level = reversed ? min(15u, level + 10) : uint(max(0, int(level) - 2));
+        signBit = side;
+        age = 0;
+    } else {
+        age = min(7u, age + 1);
+        if (age >= 5) level = uint(max(0, int(level) - 4));
+    }
+    signal.y = age | signBit | (level << 4);
+    // Let vanished detail fade out even on a perfectly motionless background.
+    return smoothstep(1, 8, float(level)) * (1 - smoothstep(2, 6, float(age))) *
+           (1 - smoothstep(.05, .72, speed));
+}
+float4 TemporalPS(ScreenVertex input, out uint2 signal : SV_Target1) : SV_Target0 {
     Texture2D<float4> color = ResourceDescriptorHeap[colorId];
     Texture2D<float4> motion = ResourceDescriptorHeap[velocityId];
     Texture2D<float4> history = ResourceDescriptorHeap[historyId];
@@ -61,6 +102,7 @@ float4 TemporalPS(ScreenVertex input) : SV_Target {
     bool fractional = center.w < 0;
     center.w = abs(center.w);
     float3 fresh = color[p].rgb;
+    signal = uint2(intensityCode(fresh), 7);
     float age = frame.previousWind.w;
     if (age <= 1 || center.z < 0) return float4(fresh, center.w);
     float4 v = nearer(center, motion[clamp(p + int2(1, 0), low, high)]);
@@ -71,7 +113,8 @@ float4 TemporalPS(ScreenVertex input) : SV_Target {
     float2 old = input.pos.xy + v.xy;
     if (v.z <= 0 || any(old < low) || any(old >= high + 1)) return float4(fresh, center.w);
     float4 dz = abs(history.GatherAlpha(smoothClamp, coord(old, scale)) - v.z);
-    bool matched = min(min(dz.x, dz.y), min(dz.z, dz.w)) <= max(.012, .024 * v.z);
+    float tolerance = max(.012, .024 * v.z);
+    bool matched = min(min(dz.x, dz.y), min(dz.z, dz.w)) <= tolerance;
     float3 mean = 0, square = 0, lo = 64, hi = -64, sum = 0;
     float weight = 0, peak = 0, second = 0;
     [unroll]
@@ -101,6 +144,12 @@ float4 TemporalPS(ScreenVertex input) : SV_Target {
         }
     }
     float speed = length(v.xy);
+    // Reconstruct uses several neighbours. At moving silhouettes a single
+    // matching tap is insufficient evidence for *relaxing* rejection.
+    float worst = max(max(dz.x, dz.y), max(dz.z, dz.w));
+    bool sameSurface = speed < .01 ? abs(history[int2(old)].a - v.z) <= tolerance : worst <= tolerance;
+    float stable = 0;
+    if (sameSurface) stable = oscillation(int2(old), speed, float2(lo.x, hi.x), low, high, signal);
     mean /= 9;
     float3 sigma = sqrt(max(0, square / 9 - mean * mean));
     float3 extent = lerp(2.2, 1.12, smoothstep(.25, 10, speed)) * sigma;
@@ -115,6 +164,9 @@ float4 TemporalPS(ScreenVertex input) : SV_Target {
     float accept = matched ? 1 : .85 * (1 - smoothstep(.25, 2, speed));
     float confidence = accept * (1 - smoothstep(.035, .35, length(prev - bounded)));
     float trust = lerp(.925, .56, smoothstep(.05, .75, speed));
+    bounded = lerp(bounded, prev, stable);
+    confidence = lerp(confidence, 1, stable);
+    trust = lerp(trust, .95, stable);
     float blend = min(1 - rcp(age), trust) * confidence;
     return float4(decode(lerp(current, bounded, blend)), v.w);
 }

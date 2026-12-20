@@ -93,6 +93,9 @@ def measure(final, expected, rate, offset):
     rows = s["rows"]
     crossing = next(row for row in rows if row["time"] >= 0)
     require(0 <= crossing["time"] < rate / 60, crossing)
+    # Preflight precedes the per-foot terrain correction.
+    plan = s["approach"]
+    require(not plan["limited"] and abs(plan["initialGap"] - crossing["miss"]) < 0.01, (plan, crossing))
     if expected:
         require(s["transfer"] == crossing["time"] and max(s["jump"], s["turn"]) < 1e-5, crossing)
         require(not crossing["limited"] and crossing["gap"] < 2e-5, crossing)
@@ -126,6 +129,100 @@ def measure(final, expected, rate, offset):
     )
 
 
+def play(project, folder, jobs, scene, script, config, frames, key, captures):
+    write_json(project / "scenes/main.json", scene)
+    write_json(
+        project / "game.json",
+        dict(
+            id="paired",
+            title="Pair",
+            width=960,
+            height=540,
+            seed=807,
+            scene="scenes/main.json",
+            script=f"assets/scripts/{script}.lua",
+            config=config,
+        ),
+    )
+    replay = project / "tests/transfer.json"
+    write_json(replay, {"steps": [{"op": "advance", "frames": frames}]})
+    report = folder / "report.json"
+    shots = ["--render", "--capture-at", captures] if captures else []
+    cli(
+        "inspect",
+        project,
+        "--platform",
+        "windows",
+        "-j",
+        jobs,
+        "--script",
+        replay,
+        "--out",
+        folder,
+        "--report",
+        report,
+        "--select",
+        "/state/" + key,
+        *shots,
+    )
+    return read(report)["final"]
+
+
+def approaches(project, reports, jobs, render):
+    shutil.copy2(SOURCE / "assets/gait.motion.json", project / "assets/gait.motion.json")
+    shutil.copy2(ROOT / "tests/fixtures/motion/approach.lua", project / "assets/scripts/approach.lua")
+    write_json(
+        project / "assets/take.motion.json",
+        dict(loop=False, clips=[dict(clip="Interact")], events=[dict(phase=22 / 60, name="pass")]),
+    )
+    actor = read(SOURCE / "assets/actor.prefab.json")
+    actor.pop("properties")
+    actor["mesh"].pop("nearFade", None)
+    actor.update(id="buyer", position=[-1, 0, -1.9], rotation=[0, 52, 0])
+    env = read(SOURCE / "scenes/main.json")["environment"]
+    env.update(shadowSize=6, shadowCascades=1)
+    camera = dict(eye=[2.8, 1.45, -2.25], target=[-0.42, 1.0, -0.65], fov=43)
+
+    def box(name, position, size):
+        return dict(
+            id=name, position=position, scale=size, mesh=dict(model="@cube", color="#637388"), body3d=dict(size=size)
+        )
+
+    results = {}
+    for name in ("natural", "nearest", "auto", "high", "blocked"):
+        options = dict(choice="nearest" if name == "nearest" else "position")
+        if name != "auto":
+            options["yaw"] = 0
+        y = 3 if name == "high" else 1.31
+        entities = [
+            actor,
+            box("floor", [0, -0.25, -1], [8, 0.5, 5]),
+            box("device", [0, 0.8, 0.15], [0.36, 1.6, 0.24]),
+            dict(id="button", position=[0, y, 0], scale=[0.125] * 3, mesh=dict(model="@sphere", color="#f6cc46")),
+        ]
+        if name == "blocked":
+            entities.append(box("barrier", [0, 0.6, -0.89], [3.5, 1.2, 0.1]))
+        scene = dict(name="button", environment=env, camera3d=camera, entities=entities)
+        captures = "112,113,118" if render and name in ("natural", "nearest", "auto") else None
+        s = play(project, reports / name, jobs, scene, "approach", options, 285, "presses", captures)["state"]
+        results[name] = s
+        if name == "high":
+            require(s["plan"]["limited"] and s["plan"]["shortfall"] > 0.8 and not s["travel"] and not s["presses"], s)
+        elif name == "blocked":
+            require(not s["plan"]["limited"] and s["wall"] == "barrier" and not s["presses"], s)
+        else:
+            predicted = s["plan"]["nearestCorrection" if name == "nearest" else "correction"]
+            require(s["done"] and s["presses"] == 1 and s["gap"] < 0.002 and s["after"] < 0.0001, s)
+            require(abs(s["before"] - predicted) < 0.003 and s["extension"] < 0.99, s)
+    natural, near, auto = results["natural"], results["nearest"], results["auto"]
+    require(near["travel"] < auto["travel"] < natural["travel"], results)
+    require(max(auto["before"], natural["before"]) < 0.01 and near["before"] > 0.25, results)
+    write_json(reports / "approaches.json", results)
+    print(
+        "Checked button approach using natural, shortest and automatic facing, plus a high target and a blocking wall"
+    )
+
+
 def run(work, reports, jobs, render):
     work.mkdir(parents=True, exist_ok=True)
     reports.mkdir(parents=True, exist_ok=True)
@@ -151,50 +248,18 @@ def run(work, reports, jobs, render):
         ):
             scene = stage(height, scale, gap, dx, slope)
             scene["entities"][-1]["position"][0] += offset
-            write_json(project / "scenes/main.json", scene)
             options = dict(rate=rate, allow=allow, slope=slope, softness=softness)
-            write_json(
-                project / "game.json",
-                dict(
-                    id="paired",
-                    title="Pair",
-                    width=960,
-                    height=540,
-                    seed=807,
-                    scene="scenes/main.json",
-                    script="assets/scripts/probe.lua",
-                    config=options,
-                ),
-            )
             profile = dict(loop=False, clips=[dict(clip="Interact")], events=[dict(phase=22 / 60, name="pass")])
             if remap:
                 profile["sync"] = [0, 0.44]
                 profile["events"][0]["phase"] = 0.44
                 profile["clips"][0]["sync"] = [0, 22 / 60]
             write_json(project / "assets/take.motion.json", profile)
-            replay = project / "tests/transfer.json"
-            write_json(replay, {"steps": [{"op": "advance", "frames": math.ceil(270 / rate)}]})
-            folder = reports / name
-            report = folder / "report.json"
-            shots = ["--render", "--capture-at", "116,130,138,146,168"] if render and name in ("flat", "up") else []
-            cli(
-                "inspect",
-                project,
-                "--platform",
-                "windows",
-                "-j",
-                jobs,
-                "--script",
-                replay,
-                "--out",
-                folder,
-                "--report",
-                report,
-                "--select",
-                "/state/transfers",
-                *shots,
+            shots = "116,130,138,146,168" if render and name in ("flat", "up") else None
+            final = play(
+                project, reports / name, jobs, scene, "probe", options, math.ceil(270 / rate), "transfers", shots
             )
-            r = measure(read(report)["final"], reachable and allow and not offset, rate, offset)
+            r = measure(final, reachable and allow and not offset, rate, offset)
             require(r["before"] > 0.07 and (reachable or r["after"] > 0.05), (name, r))
             results[name] = r
 
@@ -209,6 +274,7 @@ def run(work, reports, jobs, render):
         route("misplaced", offset=0.025)
         route("20hz", rate=3)
         route("24hz", rate=2.5)
+        approaches(project, reports, jobs, render)
     require(results["up"]["secondDifference"] < 0.25 * results["tangent"]["secondDifference"], results)
     write_json(reports / "handoffs.json", results)
     print(

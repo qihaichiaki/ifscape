@@ -1,5 +1,76 @@
 #pragma once
 
+void approachTests(Context& c) {
+    const ContactEnd3D grip{"press", "hand_l", "middle_01_l", {.004f, -.012f, .005f}};
+    auto& actor = c.world.create(grip.actor);
+    auto& mesh = actor.mesh.emplace();
+    mesh.model = "assets/models/actor.glb";
+    auto profile = Json::parse(R"({
+        "loop":false,"sync":[0,0.44],"clips":[{"clip":"Interact","sync":[0,0.36666666666666664]}],
+        "events":[{"name":"press","phase":0.44},{"name":"press","phase":0.65,"minSpeed":1}]
+    })");
+    AnimationPlayer3D player(c, mesh.model, profile);
+    Mesh preview;
+    preview.model = mesh.model;
+    const auto frame = player.seekEvent(preview, "press");
+    check(std::abs(preview.time - 22.f / 30) < 1.e-6 && frame.events.empty() && frame.phase == .44,
+          "event preview respects the clip remap and does not fire gameplay markers");
+    rejects([&] { player.seekEvent(preview, "press", 1); }, "ambiguous active contact markers need distinct names");
+    rejects([&] { player.seekEvent(preview, "unknown"); }, "missing markers are not guessed");
+
+    const Vec3 from(1.5f, .16f, -2.f);
+    const auto socket = [&] { return Vec3(c.socket(grip.actor, grip.point) * Vec4(grip.offset, 1)); };
+    for (float size : {.74f, 1.f, 1.18f}) {
+        actor.scale = Vec3(size);
+        actor.position = from;
+        actor.rotation.y = -110;
+        mesh = preview;
+        const Vec3 button(-1.1f, socket().y, 1.2f);
+        mesh.play("Idle_Loop");
+        const auto unchanged = socket();
+        ContactApproach3D plan;
+        plan.step(c, {grip, &preview}, button);
+        check(mesh.animation == "Idle_Loop" && socket() == unchanged && actor.position == from &&
+                  actor.rotation.y == -110 && mesh.constraints.empty(),
+              "preview sampling leaves the live pose, transform and sockets untouched");
+        check(plan.initialGap > 1.f && !plan.limited && plan.shortfall == 0 &&
+                  glm::distance(from, plan.position) >= glm::distance(from, plan.nearest) && plan.turn > 0,
+              "approach turns the authored grip, choosing natural and minimum-travel stances separately");
+        actor.rotation.y = plan.yaw;
+        actor.position = plan.position;
+        mesh = preview;
+        check(glm::distance(socket(), button) < .00001f && plan.correction < .00001f,
+              "natural stance hits a level target with no IK");
+
+        actor.position = plan.nearest;
+        check(std::abs(glm::distance(socket(), button) - plan.nearestCorrection) < .00001f,
+              "nearest stance reports the change it will require from the authored pose");
+        ContactApproach3D verify;
+        verify.step(c, {grip}, button, {.yaw = plan.yaw});
+        check(verify.initialGap < .00001f && glm::distance(verify.nearest, plan.nearest) < .00001f,
+              "closest feasible position needs no further approach");
+        actor.position += glm::normalize(from - actor.position) * .002f;
+        verify.step(c, {grip}, button, {.yaw = plan.yaw});
+        check(verify.initialGap > .001f, "a shorter straight approach would leave the button out of reach");
+        actor.position = from;
+        const Vec3 high = button + Vec3(0, 3, 0);
+        plan.step(c, {grip}, high, {.yaw = 90.f, .height = .31f, .reserve = .035f});
+        check(plan.limited && plan.shortfall > 1 && plan.position.y == .31f && plan.yaw == 90.f,
+              "a height deficit survives all horizontal adjustments");
+        actor.position = plan.position;
+        actor.rotation.y = plan.yaw;
+        verify.step(c, {grip}, high);
+        check(std::abs(verify.initialGap + .035f - plan.shortfall) < .00001f,
+              "shortfall includes the requested reach reserve");
+    }
+    ContactApproach3D plan;
+    rejects([&] { plan.step(c, {grip}, ContactSample3D{grip}); }, "approach cannot target the same actor");
+    rejects([&] { plan.step(c, {grip}, from, {.reserve = 100.f}); }, "approach rejects excessive extension reserve");
+    preview.model = "assets/models/other.glb";
+    rejects([&] { plan.step(c, {grip, &preview}, from); }, "detached poses cannot silently target another skeleton");
+    c.world.destroy(grip.actor);
+}
+
 void contactPairTests(Context& c) {
     const ContactEnd3D give{"giver", "hand_r", "middle_01_r", {.005f, .012f, -.003f}};
     const ContactEnd3D take{"taker", "hand_l", "middle_01_l", {.003f, .006f, .002f}};
@@ -41,6 +112,19 @@ void contactPairTests(Context& c) {
                         check(fit.limited && fit.gap > .5f, "separated interactors cannot exchange an item");
                     if (distance == .55f)
                         check(!fit.limited && fit.gap == 0, "overlapping shells admit a shared grip");
+                    if (!side) {
+                        ContactApproach3D plan;
+                        plan.step(c, {give}, ContactSample3D{take}, {.yaw = 0.f, .span = t.span});
+                        check(std::abs(plan.initialGap - fit.gap) < .00001f && !plan.limited,
+                              "two-actor approach reproduces the full solver's reach deficit");
+                        const auto before = a.position;
+                        a.position = plan.position;
+                        ContactPair3D arrived;
+                        arrived.step(c, give, take, t);
+                        check(!arrived.limited && std::abs(plan.correction - arrived.initialGap) < .00001f,
+                              "moving just the first actor to its stance admits a grip across a step");
+                        a.position = before;
+                    }
                     auto swapped = t;
                     swapped.bias = 1 - t.bias;
                     swapped.span = -t.span;
@@ -79,6 +163,7 @@ void contactPairTests(Context& c) {
 }
 
 void contactFitTests(Context& c, const fs::path& root) {
+    approachTests(c);
     contactPairTests(c);
     const std::string id = "grip";
     auto& actor = c.world.create(id);

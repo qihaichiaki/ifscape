@@ -24,8 +24,11 @@ class Temporal {
         std::unordered_map<Key, MotionData, Key::Hash> items;
     };
     struct Surfaces {
-        ColorSurface velocity, history[2];
-        Surfaces(Device& d, int w, int h) : velocity(d, w, h), history{{d, w, h}, {d, w, h}} {}
+        static constexpr auto signalFormat = DXGI_FORMAT_R8G8_UINT;
+        ColorSurface velocity, history[2], signal[2];
+        Surfaces(Device& d, int w, int h)
+            : velocity(d, w, h), history{{d, w, h}, {d, w, h}},
+              signal{{d, w, h, signalFormat}, {d, w, h, signalFormat}} {}
     };
     Device& d_;
     std::shared_ptr<Surfaces> buffers_;

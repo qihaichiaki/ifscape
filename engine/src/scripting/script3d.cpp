@@ -546,6 +546,85 @@ const T& Animations::load(Context& c, const Mesh& mesh, const std::string& path,
     return found->second;
 }
 
+Json Animations::approach(Context& c, const Json& mover, const Json& target, const Json& options) {
+    const auto probe = [&](const Json& role, std::optional<Mesh>& pose) {
+        fields(role, {"actor", "node", "point", "offset", "animation", "time", "motion", "event", "speed", "layers",
+                      "constraints"});
+        ContactSample3D sample;
+        auto& grip = sample.grip;
+        grip.actor = role.at("actor").get<std::string>();
+        grip.node = role.at("node").get<std::string>();
+        grip.point = role.value("point", "");
+        if (role.contains("offset"))
+            grip.offset = point(role.at("offset"));
+        const bool event = role.contains("motion");
+        const bool clip = role.contains("animation");
+        if ((event && clip) || event != role.contains("event") || (!event && role.contains("speed")) ||
+            (!clip && role.contains("time")))
+            throw std::invalid_argument("contactApproach3D expects motion with event, or animation with optional time");
+        if (!event && !clip) {
+            if (role.contains("layers") || role.contains("constraints"))
+                throw std::invalid_argument("contactApproach3D needs an explicit animation or motion for pose edits");
+            return sample;
+        }
+        const auto& live = c.world.get(grip.actor);
+        if (!live.mesh)
+            throw std::invalid_argument(grip.actor + ": contactApproach3D needs a glTF mesh");
+        auto& mesh = pose.emplace();
+        mesh.model = live.mesh->model;
+        if (event) {
+            const auto& player = load(c, mesh, role.at("motion").get<std::string>(), players_);
+            player.seekEvent(mesh, role.at("event").get<std::string>(), number(role, "speed", 0));
+        } else {
+            mesh.play(role.at("animation").get<std::string>(), false);
+            mesh.time = number(role, "time", 0);
+            if (mesh.animation.empty() || mesh.time < 0)
+                throw std::invalid_argument("contactApproach3D needs an animation name and non-negative time");
+        }
+        const auto read = [&](const char* key, auto& controls, size_t limit) {
+            if (!role.contains(key))
+                return;
+            const auto& values = role.at(key);
+            if ((!values.is_array() && !(values.is_object() && values.empty())) || values.size() > limit)
+                throw std::invalid_argument(std::string("contactApproach3D expected up to ") + std::to_string(limit) +
+                                            " " + key);
+            controls.reserve(values.size());
+            for (const auto& value : values)
+                scene::patch(controls.emplace_back(), value);
+        };
+        read("layers", mesh.layers, 8);
+        read("constraints", mesh.constraints, 16);
+        sample.pose = &mesh;
+        return sample;
+    };
+
+    fields(options, {"height", "yaw", "reserve", "span"});
+    ContactApproachTuning3D tuning;
+    if (options.contains("yaw"))
+        tuning.yaw = number(options.at("yaw"));
+    if (options.contains("height"))
+        tuning.height = number(options.at("height"));
+    if (options.contains("span"))
+        tuning.span = point(options.at("span"));
+    tuning.reserve = number(options, "reserve", 0);
+    std::optional<Mesh> first, second;
+    const auto actor = probe(mover, first);
+    ContactApproach3D plan;
+    if (target.is_array())
+        plan.step(c, actor, point(target), tuning);
+    else
+        plan.step(c, actor, probe(target, second), tuning);
+    return {{"position", vec(plan.position)},
+            {"nearest", vec(plan.nearest)},
+            {"yaw", plan.yaw},
+            {"turn", plan.turn},
+            {"initialGap", plan.initialGap},
+            {"shortfall", plan.shortfall},
+            {"limited", plan.limited},
+            {"correction", plan.correction},
+            {"nearestCorrection", plan.nearestCorrection}};
+}
+
 Json Animations::warp(Context& c, const std::string& actor, const std::string& profile, const Json& query) {
     const auto& mesh = c.world.get(actor).mesh;
     if (!mesh)

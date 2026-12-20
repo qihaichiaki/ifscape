@@ -192,6 +192,8 @@ def exercise(page, run, game, reports):
     red().fill("0.52")
     page.click("[data-inherit-color]")
     require(red().input_value() == "0.19", "failed to recover model attenuation")
+    page.wait_for_selector("#lightFrame[aria-busy=false]")
+    require(page.is_disabled("#matReset") and page.is_disabled("#lightApply"), "clearing a tint left an empty slot")
     page.click('[data-glass="0"]')
     require(page.is_hidden("#glassSamples"), "thin sheet displayed volume absorption")
     page.click('[data-glass="3"]')

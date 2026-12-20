@@ -101,20 +101,41 @@ bool ContactSpace::inside(size_t root, size_t tip) const {
     return tree.first[root] <= tree.first[tip] && tree.first[tip] < tree.end[root];
 }
 
-ContactLimb ContactSpace::limb(const std::string& name, const std::string& pointName, Vec3 offset) const {
+ContactLimb ContactSpace::limb(const std::string& name, const std::string& pointName, Vec3 offset,
+                               const Mesh* preview) const {
     const auto node = rig.resolve(name, model);
     const int mid = rig.nodes[node].parent;
     const int base = mid < 0 ? -1 : rig.nodes[mid].parent;
     if (base < 0)
         throw std::invalid_argument(id + "/" + name + ": contact fitting needs two parent bones");
-    const auto tip = context.socket(id, name);
+    struct Preview {
+        Mat4 world;
+        Pose pose;
+        PoseWorkspace work;
+    };
+    std::optional<Preview> sampled;
+    if (preview) {
+        if (preview->model != model)
+            throw std::invalid_argument(id + ": contact preview uses a different model");
+        auto& sample = sampled.emplace();
+        sample.world = context.world.matrix(id);
+        rig.evaluate(*preview, false, sample.pose, sample.work, PoseOutput::Sockets);
+    }
+    const auto socket = [&](const std::string& key) {
+        if (!sampled)
+            return context.socket(id, key);
+        const auto i = rig.resolve(key, model);
+        rig.resolveJoint(sampled->pose, sampled->work, i);
+        return sampled->world * sampled->pose.matrices[i];
+    };
+    const auto tip = socket(name);
     if (!pointName.empty()) {
         if (!inside(node, rig.resolve(pointName, model)))
             throw std::invalid_argument(id + "/" + pointName + ": contact point must belong to " + name);
-        const auto point = context.socket(id, pointName);
+        const auto point = socket(pointName);
         offset = Vec3(inverseBasis(tip, name) * (V(point[3]) - V(tip[3]) + Basis(point) * V(offset)));
     }
-    const auto position = [&](int n) { return local(V(context.socket(id, "#" + std::to_string(n))[3])); };
+    const auto position = [&](int n) { return local(V(socket("#" + std::to_string(n))[3])); };
     const auto a = position(base), b = position(mid), end = local(V(tip[3]));
     const auto upper = glm::length(b - a), lower = glm::length(end - b);
     const auto contact = V(tip[3]) + Basis(tip) * V(offset);

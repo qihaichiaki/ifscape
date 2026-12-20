@@ -34,7 +34,8 @@ Shell reach(const ContactSpace& space, const ContactLimb& limb, V halfSpan) {
     for (int i = 0; i < 3; ++i)
         for (int j = 0; j <= i; ++j)
             if (std::abs(glm::dot(m[i], m[j]) - (i == j ? scale2 : 0)) > scale2 * 1.e-5)
-                throw std::invalid_argument(space.id + ": contactPair3D needs a uniform world scale without shear");
+                throw std::invalid_argument(space.id +
+                                            ": paired grips and approaches need uniform world scale without shear");
     const auto scale = std::sqrt(scale2);
     return {limb.contact + halfSpan - m * limb.baseline, scale * limb.minimum, scale * limb.maximum};
 }
@@ -155,5 +156,93 @@ void ContactPair3D::step(const Context& c, const ContactEnd3D& a, const ContactE
     if (!finite(result.center) || !std::isfinite(result.initialGap) || !std::isfinite(result.gap))
         throw std::invalid_argument("contactPair3D cannot represent the result at this world scale");
     *this = std::move(result);
+}
+
+void ContactApproach3D::step(const Context& c, const ContactSample3D& mover,
+                             const std::variant<Vec3, ContactSample3D>& target, const ContactApproachTuning3D& t) {
+    if ((t.yaw && !std::isfinite(*t.yaw)) || (t.height && !std::isfinite(*t.height)) || !finite(t.span) ||
+        !(t.reserve >= 0 && std::isfinite(t.reserve)))
+        throw std::invalid_argument("contactApproach3D needs finite yaw, height, span and non-negative reserve");
+
+    const auto& grip = mover.grip;
+    const ContactSpace actor(c, grip.actor);
+    const auto arm = actor.limb(grip.node, grip.point, grip.offset, mover.pose);
+    const auto source = reach(actor, arm, V(0));
+    V goal(0);
+    Shell other{};
+    if (auto fixed = std::get_if<Vec3>(&target)) {
+        if (!finite(*fixed))
+            throw std::invalid_argument("contactApproach3D needs a finite world target");
+        goal = other.center = V(*fixed) - V(t.span);
+    } else {
+        const auto& sample = std::get<ContactSample3D>(target);
+        const auto& partner = sample.grip;
+        if (partner.actor == grip.actor)
+            throw std::invalid_argument("contactApproach3D needs a different target actor");
+        const ContactSpace owner(c, partner.actor);
+        const auto limb = owner.limb(partner.node, partner.point, partner.offset, sample.pose);
+        other = reach(owner, limb, -V(t.span));
+        goal = limb.contact - V(t.span);
+    }
+
+    // Rotate around the mover's world origin. Turning the actual grip ray
+    // avoids sidestepping when an authored reach is off the model's +Z.
+    const auto horizontal = [](V v) { return std::hypot(v.x, v.z); };
+    const auto angle = [](V v) { return glm::degrees(std::atan2(v.x, v.z)); };
+    if (horizontal(actor.basis[2]) < 1.e-9)
+        throw std::invalid_argument(grip.actor + ": contactApproach3D needs a horizontal heading");
+    const auto current = angle(actor.basis[2]);
+    const auto authored = arm.contact - actor.origin;
+    const auto towards = goal - actor.origin;
+    double rotation = 0;
+    if (t.yaw)
+        rotation = *t.yaw - current;
+    else if (horizontal(authored) > 1.e-8 && horizontal(towards) > 1.e-8)
+        rotation = angle(towards) - angle(authored);
+    rotation = std::remainder(rotation, 360.);
+    const double sine = std::sin(glm::radians(rotation)), cosine = std::cos(glm::radians(rotation));
+    const auto rotated = [&](V v) { return V(cosine * v.x + sine * v.z, v.y, cosine * v.z - sine * v.x); };
+
+    // The centers of two reachable shells must be neither too far apart
+    // nor one inside the other's hole. At a fixed elevation the allowed
+    // root positions therefore form a horizontal annulus.
+    const double low = std::max({0., source.inner - other.outer, other.inner - source.outer});
+    const double high = source.outer + other.outer;
+    if (t.reserve > high - low)
+        throw std::invalid_argument("contactApproach3D reserve exceeds the available reach");
+    const auto center = other.center - rotated(source.center - actor.origin);
+    const double height = t.height ? *t.height : actor.origin.y;
+    const double rise = std::abs(height - center.y);
+    const auto radius = [rise](double r) { return std::sqrt(std::max(0., (r - rise) * (r + rise))); };
+    const double inner = radius(low), outer = radius(high - t.reserve);
+    const auto project = [&](V p) {
+        auto direction = p - center;
+        direction.y = 0;
+        const auto d = horizontal(direction);
+        if (d < 1.e-9) {
+            direction = -rotated(actor.basis[2]);
+            direction.y = 0;
+        }
+        auto projected = center + glm::normalize(direction) * std::clamp(d, inner, outer);
+        projected.y = height;
+        return Vec3(projected);
+    };
+    ContactApproach3D result;
+    const auto separation = glm::distance(source.center, other.center);
+    result.initialGap = float(std::max({0., low - separation, separation - high}));
+    result.shortfall = float(std::max(0., rise - (high - t.reserve)));
+    result.limited = result.shortfall > 1.e-5f;
+    const auto ideal = goal - rotated(authored);
+    result.position = project(ideal);
+    result.nearest = project(actor.origin);
+    result.correction = float(glm::distance(V(result.position), ideal));
+    result.nearestCorrection = float(glm::distance(V(result.nearest), ideal));
+    result.yaw = float(std::remainder(current + rotation, 360.));
+    result.turn = float(rotation);
+    if (!finite(result.position) || !finite(result.nearest) || !std::isfinite(result.initialGap) ||
+        !std::isfinite(result.shortfall) || !std::isfinite(result.correction) ||
+        !std::isfinite(result.nearestCorrection))
+        throw std::invalid_argument("contactApproach3D cannot represent the result at this world scale");
+    *this = result;
 }
 } // namespace ifscape

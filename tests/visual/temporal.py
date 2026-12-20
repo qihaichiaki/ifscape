@@ -23,6 +23,17 @@ SCRIPT = """
 return {
   update=function(c)
     local f=c.frame
+    if c.held("L") then
+        -- The distant, subpixel highlight can only be seen on part of the
+        -- jitter pattern. The wall's synchronized pulses must stay sharp.
+        if f==1 then
+            for i=0,67 do c.set("bar"..i,{visible=false}) end
+            c.set("slider",{visible=true,color="#ffffff",position={.0078125,0,.025},scale={.007,1.7,.01}})
+        end
+        c.set("wall",{color=(f>=21 and f<29 and f%2==1) and "#aaaaaa" or "#191919"})
+        if f==33 then c.set("slider",{visible=false}) end
+        return
+    end
     if f==1 and c.held("M") then c.environment({samples=4}) end
     if f==1 and c.held("G") then
         for i=0,67 do c.set("bar"..i,{color="#b4b4b490"}) end
@@ -202,6 +213,17 @@ def main():
         pan.extend([advance(1), capture(f)])
     run("raw", pan)
     if args.renderer == "d3d12":
+        flashes = [dict(op="key", key="L", down=True), advance(8)]
+        for frame in range(9, 42):
+            flashes.extend([advance(1), capture(frame)])
+        run("flashes", flashes, 8)
+        row = [image("flashes", i)[144] for i in range(9, 42)]
+        line = [round(float(a[224, 0])) for a in row]
+        wall = [round(float(a[124, 0])) for a in row]
+        require(min(line[:12]) > 120 and np.ptp(line[:12]) <= 38, ("unstable thin glint", line))
+        pulses = [25] * 12 + [170, 25] * 4 + [25] * 13
+        require(np.max(np.abs(np.subtract(wall, pulses))) <= 1, ("muted strobe", wall))
+        require(max(line[-3:]) <= 26, ("vanished glint persisted", line))
         # The same slats while fading into the scene. Keep their edges
         # multisampled without feeding the glass back into temporal history.
         glass = [dict(op="key", key="G", down=True), advance(24), capture(24)]

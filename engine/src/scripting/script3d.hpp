@@ -29,6 +29,7 @@ Particle particle(const Json& options);
 class Animations {
   public:
     Json step(Context& c, const std::string& id, const std::string& path, const Json& options);
+    Json approach(Context& c, const Json& mover, const Json& target, const Json& options);
     Json warp(Context& c, const std::string& actor, const std::string& profile, const Json& query);
     Json ragdoll(Context& c, const std::string& actor, const Json& command, const Json& options);
     Json graph(Context& c, Entity& actor, const std::string& path, const Json& inputs, const Json& options);

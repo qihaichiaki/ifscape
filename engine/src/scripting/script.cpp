@@ -1008,6 +1008,17 @@ struct Script::Impl {
             return result(script3d::contactFit(c, str(1), json(2), optionalData(3)));
         if (op == "contactPair3D")
             return result(script3d::contactPair(c, json(1), json(2), optionalData(3)));
+        if (op == "contactApproach3D") {
+            const auto mover = json(1), target = json(2);
+            for (const auto* role : {&mover, &target}) {
+                if (!role->contains("motion"))
+                    continue;
+                const auto& path = role->at("motion").get_ref<const std::string&>();
+                validPath(path, "assets/");
+                check(assetExtension(path) == ".json", "contactApproach3D motion must be a JSON asset");
+            }
+            return result(animations.approach(c, mover, target, optionalData(3)));
+        }
         if (op == "reaction3D")
             return result(script3d::reaction(c, str(1), json(2), optionalData(3)));
         if (op=="cameraBoom")
@@ -1305,7 +1316,7 @@ struct Script::Impl {
                   "along3D",       "nearest3D",     "look3D",       "animate",      "layer3D",    "socket",     "navBake3D",
                   "attach3D",      "detach3D",
                   "constraint3D",  "worldPoint",    "localPoint",   "footing3D",    "morph3D",    "animation3D",
-                  "nodes3D", "nodeVisible3D", "reaction3D","contactFit3D", "contactPair3D", "ragdoll3D",
+                  "nodes3D", "nodeVisible3D", "reaction3D","contactFit3D", "contactPair3D", "contactApproach3D", "ragdoll3D",
                   "animationGraph3D",
                   "motionMatch3D",
                   "motionWarp3D",

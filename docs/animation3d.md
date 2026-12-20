@@ -125,6 +125,8 @@ phase = frame.phase;
 for (const auto& e : frame.events) c.post(e.name, {{"tag", e.tag}});
 ```
 
+预览某个事件时，可用 `Mesh preview`，令 `preview.model = mesh.model`，然后调用 `player.seekEvent(preview, "pass", speed)`。它按当前速度和 `sync` 映射定位姿势，只修改传入的预览网格。没有匹配的事件或同时有多个同名事件生效时会报错。接触区间请给起点和终点使用不同名称。Lua 可用 [contactApproach3D](contact_fit3d.md#行动前选站位) 直接询问某个事件下的站位和伸手距离。
+
 ## 检查动作数据是否复用
 
 同一路径的 glTF 在一个运行会话内共享只读关键帧。渲染、挂点查询和无画面回放使用同一种采样方式，角色各自保留姿势与播放进度。相同的 glTF 文件放在不同目录时，外部缓冲区可能不同，所以不同逻辑路径分别解码。重新载入时，主文件或外部缓冲区变更会使旧数据失效。

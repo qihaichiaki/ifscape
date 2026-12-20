@@ -131,6 +131,19 @@ export class MaterialEdits{
       });
     }
   }
+  inherit(key,sharedOnly=false){
+    this.alter((raw,entry,local)=>{
+      if((sharedOnly&&!raw.source)||!(key in raw))return local;
+      const next={...raw};
+      delete next[key];
+      // Clearing the only trial field must not leave an empty exact slot
+      // hiding the wildcard or embedded settings the trial started from.
+      return !entry.source.has(this.slot)&&matches(next,this.fallback(entry,this.slot))?null:next;
+    });
+    const {slots}=this.edits.get(this.slot);
+    if([...slots].every(([entry,next])=>matches(entry.source.get(this.slot)||null,next)))
+      this.edits.delete(this.slot);
+  }
   alter(transform){
     // Linking, clearing one local setting, or detaching a batch must
     // preserve each target's own tint, maps and inherited defaults.
