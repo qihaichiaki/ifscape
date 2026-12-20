@@ -138,6 +138,19 @@ void Scene::add(const Mesh& mesh, const Mat4& matrix, bool distant, float weight
         }
     }
 }
+const Scene::Look& Scene::look(const std::string& name) {
+    if (auto it = looks_.find(name); it != looks_.end())
+        return *it->second;
+    auto next = std::make_shared<Look>(d_);
+    const auto pixels = next->read(assets_, name);
+    const auto side = next->side;
+    next->volume =
+        d_.texture(hdrFormat, side, side, D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_FLAG_NONE, 1, nullptr, side);
+    d_.copyImage(next->volume.Get(), 0, pixels.data(), pixels.size());
+    d_.barrier(next->volume.Get(), D3D12_RESOURCE_STATE_COPY_DEST, shaderRead);
+    d_.gpu->CreateShaderResourceView(next->volume.Get(), nullptr, next->view.cpu());
+    return *looks_.emplace(name, std::move(next)).first->second;
+}
 void Scene::environment(const Context& c, Viewport viewport) {
     const auto& env = c.world.environment;
     const auto& camera = c.world.camera3d;
@@ -168,10 +181,14 @@ void Scene::environment(const Context& c, Viewport viewport) {
     state.ambient = Vec4(radiance(env.ambient), env.filmic ? 1.f : 0.f);
     state.fogWind = {env.fogStart, env.fogEnd, env.wind.x, env.wind.y};
     state.grade = {std::exp2(env.exposure), env.bloom, env.vignette, env.saturation};
-    auto gains =
-        glm::exp2(Vec3(.65f * env.warmth + .2f * env.tint, -.45f * env.tint, -.7f * env.warmth + .2f * env.tint));
-    gains /= glm::dot(gains, Vec3(.2126f, .7152f, .0722f));
-    state.balance = Vec4(gains, env.contrast);
+    state.balance = colorBalance(env);
+    currentLook_ = env.look;
+    state.lookLow = state.lookScale = Vec4(0);
+    if (!currentLook_.empty() && env.lookStrength > 0) {
+        const auto& table = look(currentLook_);
+        state.lookLow = Vec4(table.low, table.linear ? -env.lookStrength : env.lookStrength);
+        state.lookScale = Vec4(Vec3(1) / (table.high - table.low), float(table.view.id()));
+    }
     state.screen = {viewport.width, viewport.height, 1.f / viewport.width, 1.f / viewport.height};
     state.mist = {env.mistDensity, env.mistHeight, 1.f / env.mistHalfHeight, env.mistSun};
     state.mistTint = Vec4(radiance(env.mistColor), env.ambientOcclusion);
@@ -298,6 +315,16 @@ Json Scene::stats() const {
         probeBytes += map->bytes;
     result["probeBytes"] = probeBytes;
     result["probes"] = maps_.size();
+    size_t bytes = 0;
+    for (const auto& [name, lut] : looks_)
+        bytes += lut->bytes();
+    Json color = {{"bytes", bytes}, {"volumes", looks_.size()}, {"filmic", state.ambient.w > 0}};
+    if (auto it = looks_.find(currentLook_); it != looks_.end()) {
+        color["look"] = it->first;
+        color["space"] = it->second->linear ? "linear" : "srgb";
+        color["edge"] = it->second->side;
+    }
+    result["color"] = std::move(color);
     return result;
 }
 } // namespace ifscape::render::dx12

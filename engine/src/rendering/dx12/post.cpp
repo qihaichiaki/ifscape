@@ -1,0 +1,113 @@
+#include "post.hpp"
+#include "pipeline.hpp"
+#include "ScreenVS.dxil.hpp"
+#include "ResolvePS.dxil.hpp"
+#include "DownPS.dxil.hpp"
+#include "UpPS.dxil.hpp"
+#include "PresentPS.dxil.hpp"
+#include <algorithm>
+
+namespace ifscape::render::dx12 {
+namespace {
+constexpr auto glowFormat = DXGI_FORMAT_R11G11B10_FLOAT;
+constexpr auto gradedFormat = DXGI_FORMAT_R10G10B10A2_UNORM;
+} // namespace
+Post::Post(Device& d) : d_(d), lens(d) {
+    const auto vs = shader(dxil_ScreenVS), ps = shader(dxil_ResolvePS);
+    down_ = Pass{vs, shader(dxil_DownPS), glowFormat}.build(d);
+    up_ = Pass{vs, shader(dxil_UpPS), glowFormat, Blend::Add}.build(d);
+    grade_ = Pass{vs, ps, ldrFormat}.build(d);
+    filter_ = Pass{vs, ps, gradedFormat}.build(d);
+    present_ = Pass{vs, shader(dxil_PresentPS), ldrFormat}.build(d);
+}
+ColorSurface& Post::resize(std::shared_ptr<ColorSurface>& surface, int w, int h, DXGI_FORMAT format) {
+    if (!surface || surface->width != w || surface->height != h) {
+        auto next = std::make_shared<ColorSurface>(d_, w, h, format);
+        d_.retire(std::move(surface));
+        surface = std::move(next);
+    }
+    return *surface;
+}
+uint Post::glow(Viewport v, uint hdr) {
+    auto* cmd = d_.cmd.Get();
+    auto draw = [&](const ColorSurface& out, uint source, uint first) {
+        const auto rtv = out.write(d_);
+        d_.viewport({0, 0, out.width, out.height});
+        cmd->OMSetRenderTargets(1, &rtv, false, nullptr);
+        const uint args[] = {source, first};
+        cmd->SetGraphicsRoot32BitConstants(1, 2, args, 0);
+        cmd->DrawInstanced(3, 1, 0, 0);
+        out.read(d_);
+        ++calls_;
+    };
+    int w = v.width, h = v.height;
+    cmd->SetPipelineState(down_.Get());
+    for (uint i = 0; i < levels; ++i) {
+        w = std::max(1, (w + 1) / 2);
+        h = std::max(1, (h + 1) / 2);
+        const auto& out = resize(bloom_[i], w, h, glowFormat);
+        draw(out, hdr, i == 0);
+        hdr = out.view.id();
+    }
+    cmd->SetPipelineState(up_.Get());
+    for (uint i = levels - 1; i > 0; --i)
+        draw(*bloom_[i - 1], bloom_[i]->view.id(), 0);
+    d_.mark("bloom");
+    return bloom_[0]->view.id();
+}
+int Post::render(const Context& c, Viewport v, uint hdr, uint z, CpuView target, bool temporal) {
+    const auto& env = c.world.environment;
+    auto* cmd = d_.cmd.Get();
+    calls_ = 0;
+    uint bloom = 0;
+    if (env.bloom > 0)
+        bloom = glow(v, hdr);
+    else if (bloom_[0])
+        for (auto& image : bloom_)
+            d_.retire(std::move(image));
+    PostData data{};
+    data.hdr = hdr;
+    data.glow = bloom;
+    data.depth = z;
+    if (lens.active()) {
+        lens.resolve(data);
+        calls_ += 3;
+    }
+    const bool filter = temporal ? env.temporalSharpness > 0 : env.fxaa;
+    if (!filter && display_)
+        d_.retire(std::move(display_));
+    const auto output = filter ? resize(display_, v.width, v.height, gradedFormat).write(d_) : target;
+    d_.viewport(filter ? Viewport{0, 0, v.width, v.height} : v);
+    cmd->OMSetRenderTargets(1, &output, false, nullptr);
+    passOptions(d_, data);
+    cmd->SetPipelineState(filter ? filter_.Get() : grade_.Get());
+    cmd->DrawInstanced(3, 1, 0, 0);
+    ++calls_;
+    d_.mark("grading");
+    if (filter) {
+        display_->read(d_);
+        d_.viewport(v);
+        cmd->OMSetRenderTargets(1, &target, false, nullptr);
+        cmd->SetGraphicsRoot32BitConstant(1, display_->view.id(), 0);
+        cmd->SetPipelineState(present_.Get());
+        cmd->DrawInstanced(3, 1, 0, 0);
+        ++calls_;
+        d_.mark("displayFilter");
+    }
+    return calls_;
+}
+size_t Post::bytes() const {
+    size_t total = display_ ? size_t(display_->width) * display_->height * 4 : 0;
+    for (const auto& image : bloom_)
+        if (image)
+            total += size_t(image->width) * image->height * 4;
+    return total + lens.bytes();
+}
+Json Post::stats() const {
+    return {{"bloomLevels", bloom_[0] ? levels : 0},
+            {"lens", lens.stats()},
+            {"displayFilter", bool(display_)},
+            {"targetBytes", bytes()},
+            {"passes", calls_}};
+}
+} // namespace ifscape::render::dx12

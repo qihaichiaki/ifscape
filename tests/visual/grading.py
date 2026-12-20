@@ -176,6 +176,7 @@ if __name__ == "__main__":
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=3)
     parser.add_argument("--platform", choices=("windows", "web"))
+    parser.add_argument("--renderer", choices=("auto", "gl43", "gl33", "d3d12"))
     args = parser.parse_args()
     work = args.work.resolve()
     project = fixture(work / "project")
@@ -183,5 +184,6 @@ if __name__ == "__main__":
     require(check["ok"], check["issues"][:4])
     for platform in [args.platform] if args.platform else ["windows", "web"]:
         binary = build(project, platform, work / platform, clean=False, no_build=False, quiet=True, jobs=args.jobs)
-        for renderer in ["auto", "gl33"] if platform == "windows" else ["webgl2"]:
+        targets = [args.renderer] if args.renderer else ["auto", "gl33"]
+        for renderer in targets if platform == "windows" else ["webgl2"]:
             run(project, platform, binary, args.reports.resolve() / renderer, renderer)

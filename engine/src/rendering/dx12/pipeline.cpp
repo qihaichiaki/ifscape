@@ -17,6 +17,10 @@ Pipeline Pass::build(Device& d) const {
     target.SrcBlendAlpha = blend == Blend::Alpha ? D3D12_BLEND_ONE : D3D12_BLEND_ZERO;
     target.DestBlendAlpha = blend == Blend::Alpha ? D3D12_BLEND_INV_SRC_ALPHA : D3D12_BLEND_ONE;
     target.LogicOp = D3D12_LOGIC_OP_NOOP;
+    if (blend == Blend::Max) {
+        target.SrcBlend = target.DestBlend = D3D12_BLEND_ONE;
+        target.BlendOp = D3D12_BLEND_OP_MAX;
+    }
     p.SampleMask = UINT_MAX;
     auto& raster = p.RasterizerState;
     raster.FillMode = D3D12_FILL_MODE_SOLID;

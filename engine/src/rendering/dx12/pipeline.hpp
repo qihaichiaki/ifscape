@@ -5,7 +5,7 @@ namespace ifscape::render::dx12 {
 template <size_t N> constexpr D3D12_SHADER_BYTECODE shader(const unsigned char (&blob)[N]) {
     return {blob, N};
 }
-enum class Blend { Opaque, Alpha, Multiply, Add };
+enum class Blend { Opaque, Alpha, Multiply, Add, Max };
 enum class Depth { Off, Write, Read, Sky, ReverseWrite, ReverseRead };
 struct Pass {
     D3D12_SHADER_BYTECODE vertex, pixel;

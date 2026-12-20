@@ -26,6 +26,8 @@ struct SceneData {
     float4 raster;        // viewport origin, jitter in pixels
     float4 lens;          // near, far, sharpness, frame
     uint4 lightGrid;      // columns, rows, words, mask SRV
+    float4 lookLow;       // minimum input, signed amount
+    float4 lookScale;     // inverse range, volume SRV
     float4 planes[6];
 };
 
@@ -34,6 +36,12 @@ struct MotionData {
     float4 surface;       // sway, ground morph, valid, reserved
     uint4 morph;
     uint4 skin;
+};
+
+struct PostData {
+    uint hdr, glow, depth, glass;
+    uint foreground, background, support, span;
+    float radius, reach, invFocus, reserved;
 };
 
 struct DrawData {
