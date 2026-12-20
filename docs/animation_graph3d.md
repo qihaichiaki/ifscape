@@ -29,6 +29,27 @@
 
 示例的全身出拳用于演示一次性动作。若希望角色在奔跑或腾空时也能出拳，改用模板的 `spine_01` 上身层。`impact` 只表示美术标记经过，是否命中还需要玩法判断。
 
+## Lua 调用
+
+在角色控制器结算移动后调用。可以从 `frame.events` 消费落脚或命中标记，下一步只提交本步的输入。多个角色共用同一个图文件，播放进度彼此独立。
+
+```lua
+local frame = c.animationGraph3D("actor", "assets/actor.graph.json", {
+    grounded=s.actor.grounded, speed=s.speed, travel=s.distance, jab=s.jab
+})
+if frame.entered and frame.lastTransition then
+    c.log(frame.lastTransition.rule)
+end
+for _, event in ipairs(frame.events) do
+    if event.name=="impact" then
+        local point = c.socket("actor", event.tag).position
+        -- 用实际接触或碰撞检查判定命中。
+    end
+end
+```
+
+省略输入表时使用全部默认值。可选的第四个参数传入本步秒数。只传角色名 `c.animationGraph3D("actor")` 可在绘制或调试时读取最近一帧，没有播放记录时返回 `nil`。用 `c.animationGraph3D("actor", false)` 重置。绘制回调只允许查询。每个脚本会话按资源路径与模型缓存图，和 `animation3D` 播放器合计最多 256 项、8192 个配置项。
+
 ## C++ 调用
 
 引入 `<ifscape/animation_graph3d.hpp>`。在场景启动时为每个模型编译一次，同模型的多个角色可以共用一份只读图。每个角色每个模拟步调用一次 `step`，建议在角色控制器结算实际运动后、足部修正前调用。
@@ -64,6 +85,7 @@ if (frame.entered && frame.lastTransition)
 
 - 返回值包括 `state`、`elapsed`、`phase`、`duration`、`finished`、`entered`、`events`、`stride` 和根位移等播放器字段。只有当前状态能发出事件和根位移。`fadeWeight` 是当前状态在过渡中的贡献，按平滑三次曲线从 0 到 1，和步态内部混合权重独立。
 - `lastTransition` 保存最近一次触发的 `rule`、`from`、`to`、命中的 `inputs`、`fromPhase`、`fromSeconds`、`startPhase`、`duration`、`interrupted`、`finished`，按标记切换时还会附上 `event`。只有 `entered` 为真时是新进入，初始进入可能没有触发记录。
+- Lua 和开发时的 `motion` 观察请求共用同一份运行记录。观察未覆盖动作的角色时，在 `motion.graph` 中读取上述字段和当前的 `clip`、`time`、`blendClip`、`blendTime`、`weight`。预览手动指定的片段只会脱离预览副本上的动作图。观察器无法推断未来的控制输入，检查状态切换请按帧回放游戏输入。
 - 资源在编译时检查未知字段、输入类型、动作片段、规则目标、未定义的标记和空数值区间。上限为 64 个输入、128 个状态和 512 条规则。图是单层状态机。同一网格同时只用一份基础动作图，普通播放、手动混合或直接使用 `AnimationPlayer3D` 会释放图状态。
 - 运行状态随网格复制，分别推进时彼此独立。场景 JSON 不会保存瞬时播放历史，跨会话复现应回放固定步输入。过渡保持姿势连续，暂未拟合打断前的关节速度。
 

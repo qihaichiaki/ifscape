@@ -68,6 +68,61 @@ void graphErrors(const Context& c, const Mesh& mesh, const Json& valid) {
     error("/transitions/4/extra", true, "recover", "extra");
 }
 
+void graphScriptTests(Context& c, const fs::path& root, const Json& data) {
+    constexpr auto file = "assets/scripts/graph.lua";
+    const std::string source = R"lua(
+        local asset="assets/actor.graph.json"
+        return {
+          update=function(c)
+            if c.frozen then
+              local paused=c.animationGraph3D("a",asset,{grounded=true})
+              assert(paused.state=="air" and not paused.entered and paused.fadeWeight==0.5)
+              assert(not paused.lastTransition.inputs.grounded and #paused.events==0)
+              return
+            end
+            assert(c.animationGraph3D("a")==nil)
+            local a=c.animationGraph3D("a",asset,{grounded=false},0.1)
+            assert(a.entered and a.state=="air" and a.lastTransition.rule=="takeoff")
+            assert(a.fadeWeight==0.5 and a.clip=="Jump_Loop" and not a.lastTransition.inputs.grounded)
+            local b=c.animationGraph3D("b",asset)
+            assert(b.state=="gait" and b.weight>0.4 and not b.lastTransition)
+            c.state.latest=c.animationGraph3D("a")
+            c.animationGraph3D("b",false)
+            assert(c.animationGraph3D("b")==nil)
+          end,
+          draw=function(c)
+            assert(c.animationGraph3D("a").phase==c.state.latest.phase)
+          end
+        }
+    )lua";
+    writeJsonFile(root / "assets/actor.graph.json", data);
+    writeBytes(root / file, Bytes(source.begin(), source.end()));
+    Assets assets({root});
+    Script script(assets, file);
+    script.call("update", c);
+    script.call("draw", c);
+    c.frozen = true;
+    script.call("update", c);
+    c.frozen = false;
+    auto& mesh = *c.world.get("a").mesh;
+    check(AnimationGraph3D::inspect(mesh)->elapsed == .1 && !AnimationGraph3D::inspect(*c.world.get("b").mesh),
+          "Lua inspection, reset and frozen ticks isolate actor histories");
+#ifdef IFSCAPE_DEV
+    animation::Sockets cache;
+    Json args{{"id", "a"}};
+    const auto sample = [&] { return playtest::sampleMotion(args, assets, cache, c.world, false, nullptr); };
+    check(sample().at("graph") == c.state.at("latest"), "observer and Lua read identical playback evidence");
+    args["settings"] = {{"animation", "Jog"}};
+    check(!sample().contains("graph") && AnimationGraph3D::inspect(mesh)->state == "air",
+          "a manual preview detaches only the observer copy of the mesh");
+#endif
+    const std::string denied = R"(return {update=function() end,draw=function(c) c.animationGraph3D("a",false) end})";
+    constexpr auto checkPath = "assets/scripts/denied.lua";
+    writeBytes(root / checkPath, Bytes(denied.begin(), denied.end()));
+    Script readOnly(assets, checkPath);
+    rejects([&] { readOnly.call("draw", c); }, "draw cannot reset or advance a graph");
+}
+
 void animationGraphTests() {
     const auto root = pathFromUtf8(TEST_OUTPUT) / "graph";
     const auto sample = pathFromUtf8(TEST_FIXTURES).parent_path().parent_path() / "templates/locomotion/assets";
@@ -179,4 +234,5 @@ void animationGraphTests() {
     a.play("Walk");
     b.crossFade("Jog", .2f);
     check(!AnimationGraph3D::inspect(a) && !AnimationGraph3D::inspect(b), "independent animation releases graph state");
+    graphScriptTests(c, root, data);
 }

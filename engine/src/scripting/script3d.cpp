@@ -1,4 +1,5 @@
 #include "script3d.hpp"
+#include "animation/graph_status.hpp"
 #include "scene/components.hpp"
 #include <ifscape/character3d.hpp>
 #include <ifscape/footing3d.hpp>
@@ -272,35 +273,40 @@ Json Animations::step(Context& c, const std::string& id, const std::string& path
     if (!e.mesh)
         throw std::invalid_argument(id + ": animation3D requires a mesh");
     auto& mesh = *e.mesh;
-    const auto key = std::make_pair(path, mesh.model);
-    auto found = players_.find(key);
-    if (found == players_.end()) {
+    return animation::frameStatus(mesh, load(c, mesh, path, players_).step(mesh, tick));
+}
+
+template <typename T>
+const T& Animations::load(Context& c, const Mesh& mesh, const std::string& path, std::map<Key, T>& cache) {
+    const Key key{path, mesh.model};
+    auto found = cache.find(key);
+    if (found == cache.end()) {
         try {
-            AnimationPlayer3D player(c, mesh.model, c.readJson(path));
+            T player(c, mesh.model, c.readJson(path));
             const auto count = keys_ + player.size();
-            if (count > 8192 || players_.size() >= 256)
+            if (count > 8192 || players_.size() + graphs_.size() >= 256)
                 throw std::invalid_argument("Lua animations exceed 256 profiles or 8192 keys");
-            found = players_.emplace(key, std::move(player)).first;
+            found = cache.emplace(key, std::move(player)).first;
             keys_ = count;
         } catch (const std::exception& error) {
             throw std::invalid_argument(path + ": " + error.what());
         }
     }
-    const auto frame = found->second.step(mesh, tick);
-    auto events = Json::array();
-    for (const auto& event : frame.events)
-        events.push_back(
-            {{"name", event.name}, {"tag", event.tag}, {"phase", event.phase}, {"fraction", event.fraction}});
-    return {{"phase", frame.phase},
-            {"cycles", frame.cycles},
-            {"finished", frame.finished},
-            {"hasRootMotion", frame.hasRootMotion},
-            {"rootDelta", vec(frame.rootDelta)},
-            {"yawDelta", frame.yawDelta},
-            {"duration", frame.duration},
-            {"stride", frame.stride},
-            {"weight", mesh.blendWeight},
-            {"events", std::move(events)}};
+    return found->second;
+}
+
+Json Animations::graph(Context& c, Entity& actor, const std::string& path, const Json& inputs, double seconds) {
+    auto& mesh = *actor.mesh;
+    const auto& graph = load(c, mesh, path, graphs_);
+    try {
+        return animation::graphStatus(mesh, graph.step(c, mesh, inputs, seconds));
+    } catch (const std::exception& error) {
+        throw std::invalid_argument(actor.id + ": " + path + ": " + error.what());
+    }
+}
+
+Json Animations::inspect(const Mesh& mesh) {
+    return animation::graphStatus(mesh);
 }
 Particle particle(const Json& options) {
     Particle p;
