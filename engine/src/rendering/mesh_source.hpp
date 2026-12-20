@@ -90,6 +90,7 @@ struct MeshPart {
 using MeshSink =
     std::function<void(MeshPart&&, MaterialSource&&, std::span<const MeshVertex>, std::span<const uint32_t>)>;
 void decodeModel(Assets&, const std::string&, animation::Rig&, const MeshSink&);
+void decodeInlineModel(std::span<const uint8_t>, const std::string&, animation::Rig&, Assets::Names&, const MeshSink&);
 void decodePrimitive(const std::string&, animation::Rig&, const MeshSink&);
 void loadMorph(MeshPart& dst, const cgltf_primitive& primitive, std::span<const MeshVertex> vertices,
                std::span<const uint32_t> sourceRows);

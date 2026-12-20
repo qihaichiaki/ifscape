@@ -43,7 +43,7 @@ Water::Sun::Sun(Device& d, int w, int h) : light(d, w, h, sunFormat) {
     d.gpu->CreateDepthStencilView(depth.Get(), nullptr, dsv.cpu(0));
 }
 int Water::draw(Device& d, const Context& c, const SceneData& frame, bool traced, Viewport rect, CpuView hdr,
-                CpuView velocity, CpuView z) {
+                CpuView velocity, CpuView z, uint samples) {
     const bool motion = velocity.ptr != 0;
     active_ = bool(c.world.ocean);
     traced_ = active_ && traced;
@@ -59,11 +59,12 @@ int Water::draw(Device& d, const Context& c, const SceneData& frame, bool traced
     }
     if (!grid_)
         grid_ = rings(d);
-    auto& pass = passes_[traced][motion];
+    auto& pass = passes_[samples / 2][traced][motion];
     if (!pass) {
         const auto pixels = traced ? (motion ? shader(dxil_SeaMotionPS) : shader(dxil_SeaPS))
                                    : (motion ? shader(dxil_SeaSkyMotionPS) : shader(dxil_SeaSkyPS));
         Pass desc{shader(dxil_SeaVS), pixels, hdrFormat, Blend::Opaque, Depth::ReverseWrite};
+        desc.samples = samples;
         if (motion)
             desc.second = hdrFormat;
         pass = desc.build(d);
@@ -130,6 +131,6 @@ Json Water::stats() const {
             {"motion", motion_},
             {"triangles", active_ ? count / 3 : 0},
             {"indexBytes", grid_ ? grid_->capacity : 0},
-            {"shadowBytes", sun_ ? size_t(sun_->light.width) * sun_->light.height * 8 : 0}};
+            {"shadowBytes", bytes()}};
 }
 } // namespace ifscape::render::dx12

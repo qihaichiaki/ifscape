@@ -1035,6 +1035,20 @@ struct Script::Impl {
 
         if (op=="soundInfo") return result(sounds.inspect());
         if (drawing) throw std::runtime_error("ctx." + std::string(op) + " is unavailable in draw");
+        if (op == "ragdoll3D") {
+            const auto id = str(1);
+            if (lua_type(L, 2) == LUA_TSTRING) {
+                const auto path = resource(2, "assets/", {".json"});
+                try {
+                    const auto profile = c.readJson(path);
+                    check(profile.contains("bones"), "ragdoll profile needs bones");
+                    return result(animations.ragdoll(c, id, profile, optionalData(3)));
+                } catch (const std::exception& error) {
+                    throw std::invalid_argument(path + ": " + error.what());
+                }
+            }
+            return nullable(animations.ragdoll(c, id, optionalData(2), optionalData(3)));
+        }
         if (op == "navBake3D")
             return result(navigation.bake(str(1), c.world, optionalData(2), optionalData(3, Json::array()),
                                           optionalData(4, nullptr)));
@@ -1238,7 +1252,7 @@ struct Script::Impl {
                   "trace3D",       "traceAll3D",    "contact3D",
                   "along3D",       "nearest3D",     "look3D",       "animate",      "layer3D",    "socket",     "navBake3D",
                   "constraint3D",  "worldPoint",    "localPoint",   "footing3D",    "morph3D",    "animation3D",
-                  "nodes3D", "nodeVisible3D", "reaction3D","contactFit3D",
+                  "nodes3D", "nodeVisible3D", "reaction3D","contactFit3D", "ragdoll3D",
                   "animationGraph3D",
                   "motionMatch3D",
                   "motionWarp3D",

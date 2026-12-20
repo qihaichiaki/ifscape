@@ -14,12 +14,16 @@ class RayScene {
     };
     using Store = std::shared_ptr<Storage>;
     Store scratch_, top_, instances_, vertices_, moving_;
-    struct Block {
+    struct Slice {
         Store storage;
-        size_t used{};
+        GpuAddress address{};
+        size_t bytes{};
     };
-    std::vector<Block> blocks_;
-    std::map<GpuAddress, GpuAddress> cached_;
+    // Occupied slices are keyed by the source index address. Free
+    // slices are ordered by destination address to join adjacent holes.
+    std::map<GpuAddress, Slice> cached_, free_;
+    size_t reserved_{}, occupied_{};
+    uint64_t built_{}, freed_{};
     struct Task {
         uint draw;
         size_t scratch;
@@ -40,18 +44,18 @@ class RayScene {
         size_t output, scratch;
     };
     std::map<std::tuple<uint, uint, bool>, Size> sizes_;
-    uint64_t residency_{};
     uint count_{}, skinned_{}, rigid_{}, reused_{}, vertexCount_{}, windProxies_{};
     bool unchanged_{};
     Store storage(size_t, bool as);
     void ensure(Store&, size_t, bool as = false);
-    GpuAddress allocateStatic(size_t);
+    Slice allocateStatic(size_t);
     Size bottomSize(const DrawData&, bool dynamic);
     void bottom(const DrawData&, const Task&);
     void fill(const Scene&, GpuAddress, GpuAddress, GpuAddress, GpuAddress);
 
   public:
     explicit RayScene(Device&);
+    void release(std::span<const GpuAddress> indices);
     bool plan(Scene&);
     GpuAddress build(const Scene&, GpuAddress frame, GpuAddress draws, GpuAddress bones, GpuAddress morphs);
     Json stats() const;

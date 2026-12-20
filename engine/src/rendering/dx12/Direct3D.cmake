@@ -13,11 +13,13 @@ set(dx_out "${CMAKE_CURRENT_BINARY_DIR}/dxil")
 file(MAKE_DIRECTORY "${dx_out}")
 target_include_directories(ifscape_render PRIVATE "${dx_out}")
 target_sources(ifscape_render PRIVATE
+  "${dx_dir}/../mesh_packet.cpp"
   "${dx_dir}/device.cpp"
   "${dx_dir}/queue.cpp"
   "${dx_dir}/display.cpp"
   "${dx_dir}/pipeline.cpp"
   "${dx_dir}/images.cpp"
+  "${dx_dir}/mesh_stream.cpp"
   "${dx_dir}/overlay.cpp"
   "${dx_dir}/renderer.cpp"
   "${dx_dir}/geometry.cpp"
@@ -26,6 +28,7 @@ target_sources(ifscape_render PRIVATE
   "${dx_dir}/indirect.cpp"
   "${dx_dir}/rays.cpp"
   "${dx_dir}/temporal.cpp"
+  "${dx_dir}/coverage.cpp"
   "${dx_dir}/light_grid.cpp"
   "${dx_dir}/ambient.cpp"
   "${dx_dir}/reflections.cpp"
@@ -58,7 +61,7 @@ ifscape_dxil(culling PlaceCS cs ${scene_headers})
 ifscape_dxil(lightGrid MarkLightsCS cs ${scene_headers})
 ifscape_dxil(build DeformCS cs ${scene_headers} "${dx_dir}/shaders/vertex.hlsli")
 ifscape_dxil(build DescriptorsCS cs ${scene_headers} "${dx_dir}/shaders/vertex.hlsli")
-list(APPEND scene_headers "${dx_dir}/shaders/lighting.hlsli" "${dx_dir}/shaders/ibl.hlsli" "${dx_dir}/shaders/lightLists.hlsli")
+list(APPEND scene_headers "${dx_dir}/shaders/lighting.hlsli" "${dx_dir}/shaders/ibl.hlsli" "${dx_dir}/shaders/lightLists.hlsli" "${dx_dir}/shaders/field.hlsli")
 set(mesh_headers ${scene_headers} "${dx_dir}/shaders/vertex.hlsli" "${dx_dir}/shaders/material.hlsli" "${dx_dir}/shaders/normal.hlsli")
 set(screen_headers ${scene_headers} "${dx_dir}/shaders/fullscreen.hlsli")
 ifscape_dxil(cells CellsCS cs)
@@ -71,6 +74,11 @@ ifscape_dxil(effects EffectsFocusPS ps ${scene_headers})
 list(APPEND mesh_headers "${dx_dir}/shaders/reflector.hlsli")
 set(reflection_headers ${mesh_headers} "${dx_dir}/shaders/rays.hlsli" "${dx_dir}/shaders/hit.hlsli" "${dx_dir}/shaders/radiance.hlsli" "${dx_dir}/shaders/fullscreen.hlsli")
 set(water_headers ${reflection_headers} "${dx_dir}/shaders/sky.hlsli")
+if(NOT IFSCAPE_RELEASE)
+  target_sources(ifscape_render PRIVATE "${dx_dir}/capture.cpp" "${dx_dir}/transport.cpp")
+  ifscape_dxil(bake CaptureCS cs ${water_headers})
+  ifscape_dxil(transport TransportCS cs ${water_headers} "${dx_dir}/shaders/transport.hlsli")
+endif()
 ifscape_dxil(water SeaVS vs ${water_headers})
 ifscape_dxil(water SeaShadePS ps ${water_headers})
 ifscape_dxil(water SeaPS ps ${water_headers})
@@ -100,6 +108,9 @@ ifscape_dxil(motion MotionPS ps ${mesh_headers})
 ifscape_dxil(rayWorld RayMeshPS ps ${mesh_headers} "${dx_dir}/shaders/rays.hlsli")
 ifscape_dxil(rayMotion RayMotionPS ps ${mesh_headers} "${dx_dir}/shaders/rays.hlsli")
 ifscape_dxil(temporal TemporalPS ps ${screen_headers})
+ifscape_dxil(coverage AveragePS ps "${dx_dir}/shaders/fullscreen.hlsli")
+ifscape_dxil(coverage AverageMotionPS ps "${dx_dir}/shaders/fullscreen.hlsli")
+ifscape_dxil(coverage CompositePS ps "${dx_dir}/shaders/fullscreen.hlsli")
 ifscape_dxil(screen ScreenVS vs ${screen_headers})
 ifscape_dxil(screen SkyPS ps ${screen_headers} "${dx_dir}/shaders/sky.hlsli")
 set(lens_headers ${screen_headers} "${dx_dir}/shaders/optics.hlsli")

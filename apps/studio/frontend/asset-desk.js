@@ -3,6 +3,8 @@
 import {$,$$,esc,icon,btn,errorLabel} from './ui.js';
 import {destination,moveHistory} from './asset-moves.js';
 import {bindImport,bytes,fileDrop,review} from './asset-import.js';
+import {listFbx,reviewFbx,conversionNotice} from './asset-fbx.js';
+import {details} from './thumbnails.js';
 
 const parent=file=>file.split('/').slice(0,-1).join('/');
 const basename=file=>file.split('/').at(-1);
@@ -32,6 +34,19 @@ function pages(offset,limit,total){
     <button data-page="${offset+limit}" ${offset+limit<total?'':'disabled'}>下一页</button></div>`;
 }
 
+async function showModel(desk,file){
+  const {app}=desk,{stamp,editorScene:scene}=app.state;
+  const button=$('#assetModelImage'),item=app.panels.catalog.cache.get(file);
+  if(!button||!app.panels.catalog.sheets||app.player.playing)return;
+  const frame=item?{image:item.toDataURL(),framing:item.dataset.detail!=null?'detail':'full'}:
+    (await app.op('catalog.thumbnails',{sources:[file],stamp,scene},undefined,()=>{}))?.items?.[0];
+  if(!frame?.image||!desk.valid()||!button.isConnected||stamp!==app.state.stamp)return;
+  $('img',button).src=frame.image;
+  button.hidden=false;
+  if(frame.framing==='detail')button.title='局部放大 · 查看完整模型';
+  button.onclick=()=>$('#assetOpenPreview').click();
+}
+
 class Assets{
   constructor(app){
     this.app=app;this.copy=app.state.copy;
@@ -51,6 +66,7 @@ class Assets{
       <section class="scroll" id="assetInfo"></section>
     </div>`,`<button id="assetImport">${icon('plus')}导入…</button>
       <input hidden multiple type="file" id="assetImportFiles">
+      ${this.app.player.native?'<button id="assetFbx">FBX 导入与更新…</button>':''}
       <button id="assetHistory">${icon('history')}移动记录</button>
       <span class="push"></span>`+btn('dismiss','','关闭资源管理','关闭'));
     this.dialog=$('#modal');this.root=$('#assetDesk');
@@ -66,6 +82,7 @@ class Assets{
       else this.inspect(path);
     };
     $('#assetHistory').onclick=()=>moveHistory(this);
+    if($('#assetFbx'))$('#assetFbx').onclick=()=>listFbx(this);
     bindImport(this);
     $('#assetParent').onclick=()=>this.folder(parent(this.path));
     this.folder(file?parent(file):'assets',file);
@@ -88,7 +105,7 @@ class Assets{
       [e.file,e.path,e.message].filter(Boolean).join(' '))].filter(Boolean);
     this.paint(`<h2>本次操作未完成</h2><p class="warning wrap">${esc(hints[info.code]||errorLabel(error))}</p>
       ${details.length?'<pre class="wrap">'+esc(details.join('\n'))+'</pre>':''}
-      ${info.code==='source_conflict'?'<button id="assetRefresh">检查资源更新</button>':''}
+      ${['source_conflict','existing_issues'].includes(info.code)?'<button id="assetRefresh">检查资源更新</button>':''}
       ${again?'<button id="assetRetry">返回</button>':''}`);
     if($('#assetRefresh'))$('#assetRefresh').onclick=()=>{this.dialog.close();this.app.action('resources');};
     if(again)$('#assetRetry').onclick=again;
@@ -153,10 +170,16 @@ class Assets{
       `<h3>${heading} · ${total}</h3>${items.map(v=>row(v,forward)).join('')}`:'';
     const media=/\.(png|jpe?g|wav|ogg)$/i.test(file);
     const model=this.app.panels.catalog.cards.has(file);
+    const update=this.app.state.assetUpdate;
+    const imported=update?.kind==='fbx'&&update.files[0]===file;
     const paths=offset?'':data.paths.filter(path=>path.length>1).map(chain=>[chain[0].from,...chain.map(v=>v.to)]);
-    this.paint(`<h2>${esc(basename(file))}<small>${bytes(data.bytes)}</small></h2>
+    this.paint(`<div class="asset-title">
+      ${model?'<button id="assetModelImage" hidden aria-label="查看完整模型"><img alt=""></button>':''}
+      <div><h2>${esc(basename(file))}<small>${bytes(data.bytes)}</small></h2>
       <code class="wrap">${esc(file)}</code>
       ${model||media?`<button id="assetOpenPreview">${icon(model?'cube':'visible',14)}${model?'预览与放置':'预览'}</button>`:''}
+      ${model?`<p class="hint">${esc(details(this.app.panels.catalog.media.get(file)))}</p>`:''}</div></div>
+      ${imported?conversionNotice(update):''}
       <div id="assetIntent"></div>
       ${data.draft?'<p class="warning">以下结果来自已保存的工程。请先保存草稿再移动。</p>':''}
       <div class="asset-counts">${data.directCount} 处引用　${data.dependencyCount} 个依赖　${data.sceneCount} 个场景${data.common?'　全局共享':''}</div>
@@ -169,6 +192,8 @@ class Assets{
       ${data.issueCount?'<p class="warning">有 '+data.issueCount+' 处输入无法完整分析，请检查资源。</p>':''}
       <p class="hint">代码动态拼接的路径可能无法识别。没有查到引用，也请保留原件。</p>`);
     if(!file.toLowerCase().endsWith('.lua')&&file.toLowerCase()!=='assets/icon.ico')destination(this,file);
+    if(model)showModel(this,file);
+    if(imported)$('#fbxReopen').onclick=()=>reviewFbx(this,{file:update.recipe});
     if(model||media)$('#assetOpenPreview').onclick=()=>{
       this.dialog.addEventListener('close',()=>{
         if(this.copy===this.app.state.copy&&!this.dialog.open)this.app.action('asset:'+file);

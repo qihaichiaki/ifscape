@@ -44,6 +44,10 @@ add_library(ifscape_core STATIC
   src/animation/footing3d.cpp
   src/animation/contact_fit3d.cpp
   src/animation/reaction3d.cpp
+  src/animation/ragdoll3d.cpp
+  src/animation/ragdoll_blend.cpp
+  src/animation/ragdoll_layout.cpp
+  src/animation/ragdoll_recovery.cpp
   src/animation/document.cpp
   src/animation/nodes.cpp
   src/animation/morph.cpp
@@ -123,6 +127,7 @@ add_library(ifscape_render STATIC
   src/rendering/placements.cpp
   src/rendering/frame_data.cpp
   src/rendering/irradiance.cpp
+  src/rendering/field_grid.cpp
   src/rendering/model.cpp
   src/rendering/morph.cpp
   src/rendering/morph_source.cpp
@@ -142,7 +147,7 @@ if(NOT EMSCRIPTEN)
   include(src/rendering/dx12/Direct3D.cmake)
 endif()
 if(NOT IFSCAPE_RELEASE AND NOT EMSCRIPTEN)
-  target_sources(ifscape_render PRIVATE src/rendering/capture.cpp src/rendering/bake_field.cpp)
+  target_sources(ifscape_render PRIVATE src/rendering/capture.cpp src/rendering/bake_field.cpp src/rendering/probe_request.cpp)
 endif()
 target_include_directories(ifscape_render PRIVATE src)
 target_link_libraries(ifscape_render PUBLIC ifscape_core ifscape_platform PRIVATE ifscape_codecs)

@@ -14,24 +14,24 @@ export function roots(doc,ids){
   }).map(id=>({id,initial:doc[id],parent:pose(doc,doc[id].parent),tr:pose(doc,id)}));
 }
 
-// A palette entry may contain empty pivots at any depth. Follow the
+// Prefabs and editor groups may contain empty pivots at any depth. Follow the
 // resolved parent links instead of parsing IDs or rescanning the scene
 // for every pointer event. New document snapshots invalidate the cache.
 const subtrees=new WeakMap();
 function treeIndex(scene){
-  const s=scene.app?.state,members=s?.scene===s?.editorScene&&s?.document?.instances;
-  if(!members)return;
-  if(!subtrees.has(members)){
+  const s=scene.app?.state,rows=s?.scene===s?.editorScene&&s?.document?.values.entities;
+  if(!rows)return;
+  if(!subtrees.has(rows)){
     const tree=new Map();
-    for(const [id,member] of Object.entries(members)){
-      if(!member.path)continue;
-      const parent=s.document.values.entities[id]?.parent;
+    for(const id of Object.keys(rows)){
+      const parent=rows[id].parent;
+      if(!parent)continue;
       if(!tree.has(parent))tree.set(parent,[]);
       tree.get(parent).push(id);
     }
-    subtrees.set(members,tree);
+    subtrees.set(rows,tree);
   }
-  return subtrees.get(members);
+  return subtrees.get(rows);
 }
 
 export const hasParts=(scene,id)=>!!treeIndex(scene)?.has(id);

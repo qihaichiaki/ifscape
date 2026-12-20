@@ -26,6 +26,11 @@ dialog:has(#assetDesk) .dialog-body{padding:0;flex:1;overflow:hidden}
 #assetInfo p,#assetInfo details{line-height:1.7;text-wrap:pretty}
 #assetOpenPreview{background:#294443;color:var(--mint);margin-left:10px}
 #assetOpenPreview:hover{background:#315952}
+.asset-title{display:flex;align-items:center;gap:16px}
+.asset-title>div{flex:1;min-width:0}
+.asset-title p{margin:6px 0 0}
+#assetModelImage{width:clamp(82px,23%,144px);height:auto;padding:0;overflow:hidden}
+#assetModelImage img{width:100%;display:block;aspect-ratio:4/3}
 #assetInfo details{margin-top:14px}
 #assetInfo summary{color:var(--muted);cursor:pointer}
 #assetInfo code{overflow-wrap:anywhere;user-select:text;white-space:pre-wrap;font-size:12px}
@@ -48,6 +53,18 @@ dialog:has(#assetDesk) .dialog-body{padding:0;flex:1;overflow:hidden}
 .asset-problem code,#assetInfo .warning{color:#ffba94}
 .asset-rewrite>code,.asset-history>code{font-size:11px;color:#bdc7d5}
 .asset-approve{justify-content:flex-end;margin:18px 0 6px}
+#assetInfo #fbxSearch{flex:1;min-width:90px}
+#fbxFiles{margin-top:14px}
+#fbxFiles small{margin-left:auto;white-space:nowrap}
+.fbx-pair{margin:5px 0}
+.fbx-pair code{flex:1;min-width:0}
+.fbx-pair input{width:39%;min-width:0}
+.fbx-pair small{white-space:nowrap}
+.fbx-takes{margin-bottom:18px}
+.fbx-buttons{flex-wrap:wrap}
+.fbx-receipt{color:var(--mint)}
+.fbx-receipt button,#fbxCheck:not(.primary),#fbxInspect{background:#343d48}
+#fbxBack{color:var(--muted)}
 .asset-history button{margin-right:10px}
 @container (max-width:395px){#panel-assets [data-action=assetDesk]{font-size:0;padding:0 3px;gap:0}}
 @media(max-width:620px){

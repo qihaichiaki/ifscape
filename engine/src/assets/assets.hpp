@@ -7,6 +7,7 @@
 namespace ifscape {
 namespace animation {
 struct ClipLibrary;
+struct Rig;
 }
 namespace fs = std::filesystem;
 using Bytes = std::vector<uint8_t>;
@@ -41,12 +42,24 @@ struct MediaHint {
     bool repeat{};
 };
 #ifndef __EMSCRIPTEN__
-// A ready job becomes immutable. Borrowed by the game thread only, until
-// its next plan change or consumption. A zero ticket means no job remains.
+namespace render {
+struct MeshPacket;
+}
+struct PreparedGeometry {
+    std::shared_ptr<render::MeshPacket> model;
+    size_t bytes{};
+    const animation::Rig* rig{};
+};
+using PrepareGeometry =
+    std::function<PreparedGeometry(const Paths&, const std::string&, std::span<const uint8_t>, size_t)>;
+// The worker never touches a ready payload. Borrowed by the game thread
+// until the next plan change or consumption. A zero ticket means no job remains.
 struct WarmMedia {
     uint64_t ticket{};
     const Bytes* data{};
     const ImagePixels* image{};
+    render::MeshPacket* model{};
+    const animation::Rig* rig{};
 };
 #endif
 class MediaPrefetch;
@@ -66,8 +79,8 @@ public:
     const Bytes& bytes(const std::string& name, size_t byteLimit = maxAssetBytes);
     Source source(const std::string& name, size_t byteLimit = maxAssetBytes, ImagePixels* pixels = nullptr);
     Bytes transient(const std::string& name, size_t byteLimit);
-    void prepareMedia(const std::vector<std::string>& files, size_t bytes);
 #ifndef __EMSCRIPTEN__
+    void prepareMedia(const std::vector<std::string>& files, size_t bytes, PrepareGeometry decoder = {});
     WarmMedia warmMedia(const std::string& name) const;
     void finishUpload(const std::string& name, uint64_t ticket, bool transient);
 #endif

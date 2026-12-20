@@ -50,6 +50,7 @@ export function review(desk,files,folder,names=files.map(f=>f.name)){
   const refresh=()=>{
     const paths=list().map(v=>v.file.toLowerCase());
     const problem=files.length>64||total>512*1024**2?'请拆分成较小的批次。':
+      files.some(f=>ext(f.name)==='.fbx')?'请把 FBX 和贴图放入工程 art/，再用 Windows 工作台的「FBX 导入与更新」。':
       files.some(f=>!f.size||!formats.includes(ext(f.name)))?'有空文件或不支持的格式。请重新选择。':
       !/^assets(?:\/|$)/.test(dest.value)?'目录应从 assets 开始。':
       inputs.some(({value},i)=>/[\\/]/.test(value)||ext(value)!==ext(files[i].name))?'请保留原扩展名，在目录栏设置路径。':

@@ -7,7 +7,7 @@ import re
 
 from toolchain.projects.prefabs import flatten, instance, source_path
 from . import arrays, joint_transform, scatter
-from .document import require, valid_value, ZERO
+from .document import ANIMATION, LIGHT, require, valid_value, ZERO
 from .instances import External
 from .transforms import pose
 
@@ -40,6 +40,11 @@ def describe():
         },
         "pivot": "ids[-1]",
         "space": "world",
+        "motion": {
+            "source": "Model GLB/glTF. Get exact clip names and poses via motion {model, settings, tick}.",
+            "fields": list(ANIMATION),
+            "preview": "Use the returned pose as motion on catalog.preview or plan.add, then compose.add.",
+        },
         "terrainBrush": {
             "target": "<tile-id>",
             "surface": "terrain",
@@ -64,6 +69,15 @@ def describe():
             "redraw": {"op": "instances.read", "args": {"id": "<group>"}},
         },
         "examples": [
+            {
+                "add": [
+                    {
+                        "id": "courier",
+                        "source": "assets/models/courier.glb",
+                        "motion": {"animation": "wave", "time": 0.15, "loop": False},
+                    }
+                ]
+            },
             {
                 "copy": {
                     "ids": ["<id>"],
@@ -190,6 +204,8 @@ def catalog(doc, files):
 
     def add(source, label, kind, row):
         visual = {k: row[k] for k in VISUAL if k in row}
+        if kind == "light":
+            visual["light"] = {**LIGHT, **row["light"]}
         model = row.get("mesh", {}).get("model")
         box = UNIT_BOX if model in ("@cube", "@sphere") else models.get(model, {}).get("box")
         book[source] = {"source": source, "label": label, "kind": kind, "row": row, "visual": visual, "box": box}
@@ -340,12 +356,40 @@ def new_id(used, stem, explicit=None, *, counters=None):
     return key
 
 
+def opening_pose(session, entry, options):
+    """Attach just the requested mesh fields. Catalog entries are shared by all placements."""
+    require(entry.get("kind") == "model", "开局动作只能用于 GLB 或 glTF 模型。")
+    require(
+        isinstance(options, dict) and all(k in ANIMATION and valid_value(v, ANIMATION[k]) for k, v in options.items()),
+        "请检查开局动作的字段和类型。",
+    )
+    require(
+        0 <= options.get("blendWeight", 0) <= 1
+        and options.get("fadeSeconds", 0) >= 0
+        and (options.get("blendAnimation") or not (options.get("blendWeight") or options.get("fadeSeconds"))),
+        "混合需要目标动作、0 到 1 的权重和非负的过渡时长。",
+    )
+    source = entry["source"]
+    clips = next(file for file in session.files if file["path"] == source).get("clips")
+    for key in ("animation", "blendAnimation"):
+        clip = options.get(key)
+        if clip:
+            require(clips is not None, "无法核对该模型的动作列表，请先检查模型。", "unknown_clips", model=source)
+            require(
+                clip in clips, "模型没有该动作。", "missing_clip", model=source, clip=clip, field=key, clips=clips[:32]
+            )
+    values = {k: v for k, v in options.items() if v != ANIMATION[k]}
+    mesh = {**entry["row"]["mesh"], **values}
+    return {**entry, "row": {**entry["row"], "mesh": mesh}, "visual": {**entry["visual"], "mesh": mesh}}
+
+
 def placements(items, session, used):
     require(isinstance(items, list) and 1 <= len(items) <= LIMIT, "一次放置 1 到 64 个对象。")
     additions, resolved = [], {}
     for item in items:
         require(
-            isinstance(item, dict) and set(item) <= {"source", "id", "position", "rotation", "scale", "parent", "size"},
+            isinstance(item, dict)
+            and set(item) <= {"source", "id", "position", "rotation", "scale", "parent", "size", "light", "motion"},
             "放置参数无效。",
         )
         source = item.get("source")
@@ -353,9 +397,20 @@ def placements(items, session, used):
         if source not in resolved:
             resolved[source] = resolve(session, source, include=True)
         entry = resolved[source]
+        if "motion" in item:
+            entry = opening_pose(session, entry, item["motion"])
         stem = entry["label"] if entry["kind"] == "prefab" else PurePosixPath(source.lstrip("@")).stem
         key = new_id(used, stem, item.get("id"))
         row = {"id": key, **entry["row"]}
+        if "light" in item:
+            options = item["light"]
+            require(
+                source in ("@spot", "@point")
+                and isinstance(options, dict)
+                and all(k in LIGHT and valid_value(v, LIGHT[k]) for k, v in options.items()),
+                "仅内置灯具支持 light。请检查灯光字段名、类型与颜色字符串。",
+            )
+            row["light"] = {**row["light"], **options}
         if entry["kind"] == "collider":
             require(not item.get("parent") and "scale" not in item, "独立碰撞体不能有父级，请用 size 指定米数。")
             if "size" in item:

@@ -89,7 +89,7 @@ export class Trial{
             <button id="trialZero" title="回到暂停时刻">${icon('reset',14)}</button>
             <span>仅预览动态</span>
           </div>
-          <div class="lighting-info"><span>拖动环绕 · Shift 平移 · 滚轮推拉<span id="lightAim"> · ${this.aimHint}</span></span>
+          <div class="lighting-info"><span><span id="lightNav">拖动环绕 · Shift 平移 · 滚轮推拉</span><span id="lightAim"> · ${this.aimHint}</span></span>
             <span class="push mono">${width} × ${height}</span>
             <canvas id="lightHistogram" width="144" height="34" title="画面亮度分布 · 不含辅助线和标注"></canvas>
           </div>
@@ -354,11 +354,14 @@ export class Trial{
     if(!changes?.length||this.mirror.picking)return;
     this.saving=true;
     this.apply.disabled=true;
-    const result=await this.app.op('edit',{changes,label:this.title},this.s.revision,e=>this.fail(errorLabel(e)));
+    const result=await this.submit(changes,e=>this.fail(errorLabel(e)));
     this.saving=false;
     if(!result||!this.desk.isConnected)return;
     this.dialog.close();
     this.app.toast('已应用 '+changes.length+' 项到草稿。Ctrl + Z 整体撤销。');
+  }
+  submit(changes,fail){
+    return this.app.op('edit',{changes,label:this.title},this.s.revision,fail);
   }
   close(){
     this.stopClock();

@@ -78,8 +78,10 @@ class Device final : public Host {
     Resource buffer(size_t bytes, State initial, D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE,
                     D3D12_HEAP_TYPE heap = D3D12_HEAP_TYPE_DEFAULT) const;
     Resource texture(DXGI_FORMAT, int w, int h, State, D3D12_RESOURCE_FLAGS flags = D3D12_RESOURCE_FLAG_NONE,
-                     int levels = 1, const D3D12_CLEAR_VALUE* clear = nullptr, int depth = 1, int layers = 1) const;
-    void copyImage(ID3D12Resource*, unsigned level, const uint8_t*, size_t size);
+                     int levels = 1, const D3D12_CLEAR_VALUE* clear = nullptr, int depth = 1, int layers = 1,
+                     unsigned samples = 1) const;
+    void copyImage(ID3D12Resource*, unsigned level, const uint8_t*, size_t size, unsigned firstRow = 0,
+                   unsigned rowCount = 0);
     Upload upload(size_t bytes, size_t alignment = 256) { return active_->allocate(gpu.Get(), bytes, alignment); }
     template <class T> GpuAddress put(std::span<const T> values, size_t alignment = 16) {
         static_assert(std::is_trivially_copyable_v<T>);

@@ -3,6 +3,7 @@
 #include "rendering/pose_pool.hpp"
 #include "rendering/placements.hpp"
 #include "rendering/color_table.hpp"
+#include "rendering/field_grid.hpp"
 
 namespace ifscape::render::dx12 {
 using float4x4 = Mat4;
@@ -10,7 +11,7 @@ using float4 = Vec4;
 using uint4 = glm::uvec4;
 using uint = uint32_t;
 #include "shaders/scene.hlsli"
-static_assert(sizeof(DrawData) == 27 * 16 && sizeof(SceneData) == 47 * 16 && sizeof(MotionData) == 7 * 16);
+static_assert(sizeof(DrawData) == 27 * 16 && sizeof(SceneData) == 51 * 16 && sizeof(MotionData) == 7 * 16);
 static_assert(sizeof(MeshVertex) == 96);
 static_assert(sizeof(PlacementJob) == 8 && sizeof(SceneLight) == 96 && sizeof(ProbeData) == 16 * 16);
 
@@ -26,6 +27,7 @@ struct Section : MeshPart {
     SurfaceMaps<Image> material;
     uint4 geometry, indexView;
     uint vertexCount{};
+    void bind(const RawBuffer&, unsigned v, unsigned i, unsigned vertices);
 };
 struct Model : animation::Rig {
 #ifdef IFSCAPE_DEV
@@ -33,6 +35,7 @@ struct Model : animation::Rig {
 #endif
     std::vector<Section> sections;
     std::vector<RawBuffer> pages;
+    Model() = default;
     Model(Device&, Assets&, Images&, const std::string&);
     size_t bytes() const;
 };
@@ -51,7 +54,7 @@ struct Scene {
     Scene(Device&, Assets&, Images&);
     void preload(const std::string&);
     void prepare(const World&);
-    void trim(const Assets::Names&);
+    std::vector<GpuAddress> trim(const Assets::Names&);
     void gather(const Context&, Viewport);
     Json stats() const;
     SceneData state{};
@@ -67,7 +70,6 @@ struct Scene {
     std::vector<ProbeData> probes;
     std::vector<PlacementJob> jobs;
     uint opaque{}, slots{};
-    uint64_t residency{};
 
   private:
     Device& d_;
@@ -89,6 +91,15 @@ struct Scene {
     std::map<std::string, std::shared_ptr<Look>, std::less<>> looks_;
     std::string currentLook_;
     const Look& look(const std::string&);
+    struct Field {
+        FieldGrid grid;
+        RawBuffer data;
+        Field(Device&, const FieldGrid&, std::span<const uint8_t>);
+    };
+    std::map<std::string, std::shared_ptr<Field>, std::less<>> fields_;
+    std::string currentField_;
+    const Field& field(const std::string&);
+    Json fieldStats() const;
     Image dfg_;
     const ProbeData& panorama(const std::string&);
     void environmentMaps(const World&);

@@ -110,6 +110,7 @@ export class Placement{
     const position=round(sub(add(target,[0,a.lift,0]),foot));
     const ghost={id,...item,position};
     const change={source:entry.source,position};
+    if(entry.opening)change.motion=entry.opening;
     if(!a.repeated.length&&a.id)change.id=a.id;
     if(heading)change.rotation=ghost.rotation;
     if(ratio!==1)change[entry.kind==='collider'?'size':'scale']=ghost.scale;
@@ -124,11 +125,11 @@ export class Placement{
     const site=this.current?.site;
     this.hint.textContent=(dragging?'松开放置':n?'已放 '+n+' 项 · 单击再放并提交 · Enter 仅提交现有项':'单击放置 · Shift 单击连续放置')+
       '　·　滚轮旋转 · Shift 滚轮缩放 · Alt 忽略模型 · Esc 取消';
-    $('#statusInfo').textContent=[entry.label,site?'落在 '+site:'请指向模型或地面',heading+'°',num(ratio)+'×',
+    $('#statusInfo').textContent=[entry.label,entry.opening?.animation,site?'落在 '+site:'请指向模型或地面',heading+'°',num(ratio)+'×',
       lift?'抬高 '+num(lift):'',this.current?.box.approximate&&entry.visual.mesh?'按原点放置':'',
       (1+(entry.memberCount||0))*(n+!!this.current)>64?'预览最多显示 64 个节点':''].filter(Boolean).join('  ·  ');
   }
-  async paint(event){
+  async paint(event,draw=true){
     cancelAnimationFrame(this.raf);
     if(!this.active)return;
     try{
@@ -137,7 +138,7 @@ export class Placement{
       if(this.active!==active||this.cursor!==event)return false;
       this.current=next;
       this.status();
-      if(previous||this.current)this.scene.render();
+      if((draw||!this.current)&&(previous||this.current))this.scene.render();
       return !!this.current;
     }catch(error){
       this.stop();this.app.error(error);return false;
@@ -173,7 +174,9 @@ export class Placement{
     const a=this.active;
     if(a.locked)return;
     a.locked=true;a.hover=null;
-    const painted=await this.paint(e);
+    // Do not enqueue a last ghost behind the final pick. The ensuing
+    // compose mounts a different draft, so that draw would already be stale.
+    const painted=await this.paint(e,false);
     if(this.active!==a)return;
     a.locked=false;
     if(!painted){
@@ -208,9 +211,10 @@ export class Placement{
   }
   async commit(){
     const {app}=this,{revision,repeated,entry}=this.active;
-    this.stop();
+    this.stop(false);
     const add=repeated.map(v=>v.change);
     const result=await app.op('compose',{add,label:('放置 '+entry.label+' × '+add.length).slice(0,240)},revision);
+    if(!result)this.scene.render();
     if(result&&!app.player.failure){
       app.docks.show('inspector');
       if(entry.kind==='collider'){

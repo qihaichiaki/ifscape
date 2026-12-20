@@ -94,18 +94,27 @@ def world_fields(entities, *, changed=None, children_only=False):
     return result
 
 
+def determinant(axes):
+    det = dot(axes[0], cross(axes[1], axes[2]))
+    volume = prod(hypot(*axis) for axis in axes)
+    if not isfinite(det) or abs(det) <= 1e-10 * volume:
+        raise Problem("singular_parent", "父级变换不可逆，无法转换为局部值。")
+    return det
+
+
+def coordinates(axes, vector, det):
+    return [dot(vector, cross(axes[i - 2], axes[i - 1])) / det for i in range(3)]
+
+
 def to_local(entities, key, name, value, cache=None):
     e = entities[key]
     if not e.get("parent"):
         return value
     origin, axes, turn = pose(entities, e["parent"], {} if cache is None else cache)
-    det = dot(axes[0], cross(axes[1], axes[2]))
-    volume = prod(hypot(*axis) for axis in axes)
-    if not isfinite(det) or abs(det) <= 1e-10 * volume:
-        raise Problem("singular_parent", "父级变换不可逆，无法转换为局部值。")
+    det = determinant(axes)
     if name == "position":
         delta = [a-b for a, b in zip(value, origin)]
-        return [dot(delta, cross(axes[i-2], axes[i-1])) / det for i in range(3)]
+        return coordinates(axes, delta, det)
     if name == "rotation":
         return angles(matrix(list(zip(*turn)), rotation(value)))
     if name == "scale":
