@@ -26,6 +26,8 @@ export async function tryActor(desk,entry){
     <p>${plan.hit?'包含受击与起身':'不含受击物理'}　${plan.clips.length} 个控制动作</p>
     <code>${plan.clips.map(esc).join(' · ')}</code>
     ${plan.jabRoot?`<p>出拳根骨　<code>${esc(plan.jabRoot)}</code></p>`:''}
+    ${plan.mantle?.next?`<p>披风挂点　<code>${esc(plan.mantle.next)}</code>　请检查肩部与腿部碰撞。</p>`:
+      plan.mantle?.previous?'<p class="warning">新角色没有配置披风挂点，试穿快捷键将停用。其他控制不受影响。</p>':''}
     ${plan.sockets.length?`<p class="warning">请复核挂点位置 · ${plan.sockets.map(esc).join('、')}</p>`:''}
     <p>只调整场景中 actor 的预制件来源，保留位置和朝向。按 F5 试玩，检查脚底、跳跃和碰撞。未保存前源文件不变。</p>
     </div><div class="fbx-confirm"><div class="asset-approve fbx-buttons">

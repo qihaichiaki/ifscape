@@ -748,6 +748,8 @@ python ifscape.py studio project PATH --op actor.run --args '{"entry":"assets/ac
 
 适用于单独引用外部预制件的 `actor` 实体和 `ifscape.locomotion/1` 控制器。多对象共用同一声明、实例已有网格或属性覆盖、预制件含子项或自定义组件时，请自行整合控制器。工作台核对动画图入口、移动循环、关键动作和挂点，动作是否自然、是否与当前控制脚本完全匹配仍要试玩。
 
+第三人称模板的 M 键披风依赖角色预制件的 `properties.mantleSocket`。换角预演会检查新挂点和披风碰撞用到的骨骼。新角色没有该属性时会停用试穿，不影响跑跳。独立试跑只复制基础运动控制，不会自动给自己的角色装上模板披风。
+
 Agent 可在 `resources.actor` 传 `{"entry":"assets/actors/hero/actor.prefab.json"}`，用预演返回的 `revision` 作基线，向 `actor.use` 传原 `entry` 与 `planHash`。该操作只改草稿。检查 `diff` 和运行画面后，沿用普通场景的保存或撤销步骤。预演后工程或草稿已变时请重新核对。
 
 ### 刷新外部资源

@@ -31,7 +31,8 @@ def controller(template):
         and isinstance(mesh, dict)
         and isinstance(mesh.get("model"), str)
         and isinstance(config, dict)
-        and set(props) == {"locomotion"}
+        and set(props) <= {"locomotion", "mantleSocket"}
+        and ("mantleSocket" not in props or isinstance(props["mantleSocket"], str) and props["mantleSocket"])
         and config.get("schema") == "ifscape.locomotion/1",
         "只支持第三人称模板中独立的角色预制件。请保留自定义组件并手动整合。",
     )
@@ -105,10 +106,15 @@ def analyze(session, item):
     missing = sorted(set(clips) - set(info.get("clips", ())))
     check(not missing, "角色模型缺少所需动作。", model=model, clips=missing)
     result = dict(model=model, graph=config["graph"], clips=list(dict.fromkeys(clips)), hit="ragdoll" in config)
+    mantle = item.template["properties"].get("mantleSocket")
+    if "jab" in config or mantle:
+        layout = Layout(_metadata(guard_project(session.project.path / model))[0])
+    if mantle:
+        layout.resolve(mantle)
+        result["mantleSocket"] = mantle
     if "jab" in config:
         root = config["jab"].get("root")
         check(isinstance(root, str) and bool(root), "请指定出拳层的根骨。")
-        layout = Layout(_metadata(guard_project(session.project.path / model))[0])
         layout.resolve(root)
         result["jabRoot"] = root
     return result
@@ -127,6 +133,23 @@ def plan(session, file):
     # document. A resource refresh can change that file before the next trial.
     doc.check({**doc.docs, doc.scene: preview}, library=PrefabLibrary(doc.project))
     attached = [key for key, v in doc.current["entities"].items() if v.get("parent") == "actor" and v.get("parentNode")]
+    config = doc.docs["game.json"].get("config", {})
+    mantle, controls = config.get("mantle"), config.get("controls")
+    if (
+        isinstance(mantle, str)
+        and mantle in doc.instances.templates
+        and isinstance(controls, dict)
+        and controls.get("mantle")
+    ):
+        previous = doc.instances.templates["actor"]["properties"].get("mantleSocket")
+        result["mantle"] = {"previous": previous, "next": result.get("mantleSocket")}
+        if result["mantle"]["next"]:
+            cloth = doc.instances.templates[mantle].get("mesh", {}).get("cloth") or {}
+            layout = Layout(_metadata(guard_project(session.project.path / result["model"]))[0])
+            for capsule in cloth.get("capsules", []):
+                for field in ("nodeA", "nodeB"):
+                    if name := capsule.get(field):
+                        layout.resolve(name)
     result.update(
         entry=file,
         path=SLOT,

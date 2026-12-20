@@ -23,8 +23,8 @@ def fixture(path):
     assets = ROOT / "templates/locomotion/assets"
     (path / "assets/models").mkdir(parents=True, exist_ok=True)
     shutil.copyfile(assets / "models/actor.glb", path / "assets/models/actor.glb")
-    for item in assets.glob("*.json"):
-        shutil.copyfile(item, path / "assets" / item.name)
+    for name in ("actor.graph.json", "actor.prefab.json", "actor.ragdoll.json", "gait.motion.json"):
+        shutil.copyfile(assets / name, path / "assets" / name)
 
 
 class ActorPlay(TestCase):

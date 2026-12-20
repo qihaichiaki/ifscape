@@ -111,8 +111,10 @@ async function preview(desk,args,revision,solids){
     e.preventDefault();e.stopPropagation();
     if(!e.repeat&&!$('#trialControls').hidden&&playing===(e.code!=='F5'))play.click();
   };
-  dialog.addEventListener('keydown',shortcuts);
-  dialog.addEventListener('close',()=>{dialog.removeEventListener('keydown',shortcuts);release();},{once:true});
+  // Disabling a focused transport button can move focus to the document.
+  // Keep the shortcuts scoped to this live preview even across that move.
+  document.addEventListener('keydown',shortcuts,true);
+  dialog.addEventListener('close',()=>{document.removeEventListener('keydown',shortcuts,true);release();},{once:true});
   let error;
   const result=await app.op(op,{...args,solids,action:'open'},revision,e=>error=e);
   token=result?.token;
@@ -205,7 +207,10 @@ function reviewEntry(desk,result){
     ${result.resetHistory.length?`<p class="warning">本次重新载入会重置以下场景的撤销历史<br>${result.resetHistory.map(esc).join('<br>')}</p>`:''}
     ${app.state.dirty?'<p class="warning">请先保存草稿，再切换入口。</p>':''}</div>`,
     `<button id="actorEntryBack">${restore?'返回资源':'返回试跑'}</button><button id="confirmActorEntry" class="primary" ${app.state.dirty?'disabled':''}>${label}</button>`);
-  $('#actorEntryBack').onclick=()=>dialog.replaceChildren(...previous);
+  $('#actorEntryBack').onclick=()=>{
+    dialog.replaceChildren(...previous);
+    $(restore?'#assetRestoreEntry':'#trialPlay')?.focus({preventScroll:true});
+  };
   $('#confirmActorEntry').onclick=async event=>{
     if(!event.isTrusted||app.state.copy!==desk.copy)return;
     event.currentTarget.disabled=true;
