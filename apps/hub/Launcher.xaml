@@ -195,9 +195,12 @@
          <DockPanel>
           <Button x:Name="ExportGame" DockPanel.Dock="Right" Content="构建与导出" Height="39" Margin="7,0,0,0"
                   Padding="10,0" FontSize="13" ToolTip="为所选工程生成新的 Windows 或 Web 游戏包"/>
-          <Button x:Name="Enter" Content="进入工作台   →" Style="{StaticResource Primary}" Height="39"/>
+          <Button x:Name="Enter" Content="Windows 工作台   →" Style="{StaticResource Primary}" Height="39"
+                  ToolTip="浏览器显示 Studio 编辑器，游戏使用独立 Windows 窗口"/>
          </DockPanel>
          <DockPanel Margin="0,7,0,0">
+          <Button x:Name="WebStudio" Content="Web 工作台" DockPanel.Dock="Right" Margin="7,0,0,0"
+                  Padding="10,0" Height="34" FontSize="13" ToolTip="使用浏览器里的 Web 播放器打开 Studio"/>
           <Button x:Name="NativePlay" Height="34" FontSize="13" Content="Windows 原生试玩"
                   ToolTip="直接运行共创版，F8 可留下反馈。存档仅保留到退出，不需要浏览器。"/>
          </DockPanel>
@@ -291,10 +294,14 @@
      </DockPanel>
      <ScrollViewer x:Name="CreateScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,9,0,3">
       <StackPanel MaxWidth="700" VerticalAlignment="Center" Margin="0,3,0,4">
-       <StackPanel Orientation="Horizontal" Margin="0,0,0,12">
-        <Button x:Name="Basic" Content="基础模板" Style="{StaticResource Small}"/>
-        <Button x:Name="Examples" Content="示例工程" Margin="6,0,0,0" Style="{StaticResource Small}"/>
-       </StackPanel>
+       <DockPanel Margin="0,0,0,12">
+        <CheckBox x:Name="CreateForWeb" DockPanel.Dock="Right" Content="在 Web 工作台中打开" VerticalAlignment="Center"
+                  ToolTip="默认使用 Windows 原生播放器。需要测试浏览器版本时勾选。"/>
+        <StackPanel Orientation="Horizontal">
+         <Button x:Name="Basic" Content="基础模板" Style="{StaticResource Small}"/>
+         <Button x:Name="Examples" Content="示例工程" Margin="6,0,0,0" Style="{StaticResource Small}"/>
+        </StackPanel>
+       </DockPanel>
        <UniformGrid x:Name="BasicCards" Columns="2">
         <RadioButton x:Name="Flat" Tag="basic2d" Margin="0,0,6,0">
          <StackPanel>

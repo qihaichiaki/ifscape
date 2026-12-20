@@ -12,6 +12,7 @@ import json
 import os
 import subprocess
 import sys
+from types import SimpleNamespace
 import zipfile
 
 if not __package__:
@@ -34,6 +35,78 @@ def check_zip(path, platform, profile):
         require(any("LICENSES/" in name for name in archive.namelist()), "Missing runtime notices")
         require(("PLAYTEST.md" in archive.namelist()) == (profile == "dev"), "Wrong developer controls")
     return {k: manifest[k] for k in ("project", "platform", "profile", "bytes", "sha256", "identity")}
+
+
+def studio_targets(kit, work, env, *, web, compact):
+    """Drive the WPF entry points and the actual installed editor across the private desktop."""
+    from apps.studio.tests.browser import browser, page_for, shot
+
+    title = "工作台 云桥"
+    out = work / "images"
+    library = kit.parent / "Projects"
+    expected = ["windows", "web"] if web else ["windows"]
+    verified = {}
+    command = [
+        "powershell.exe",
+        "-NoProfile",
+        "-NonInteractive",
+        "-STA",
+        "-File",
+        Path(__file__).with_name("desktop_hub.ps1"),
+        kit,
+        out,
+        "targets",
+        library,
+    ]
+    child = dict(env, IFSCAPE_TEST_TITLE=title, IFSCAPE_TEST_WEB=str(int(web)), IFSCAPE_TEST_COMPACT=str(int(compact)))
+    print("Opening Studio from the installed Hub", flush=True)
+    # Playwright belongs to this external QA harness. The Windows-only kit
+    # never loads Playwright or requires a bundled automation browser.
+    with (
+        browser() as chromium,
+        subprocess.Popen(
+            command,
+            cwd=work,
+            env=child,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.STDOUT,
+            encoding="utf-8",
+            errors="replace",
+        ) as worker,
+    ):
+        done = False
+        for line in worker.stdout:
+            event, _, data = line.strip().partition(" ")
+            if event == "OPEN":
+                target = expected[len(verified)]
+                require(data.startswith("http://127.0.0.1:"), "Unexpected Studio URL")
+                page, errors = page_for(chromium, SimpleNamespace(url=data))
+                try:
+                    require((page.locator("iframe").count() == 0) == (target == "windows"), "Wrong Studio host")
+                    page.keyboard.press("F5")
+                    page.wait_for_selector("#studio.playing")
+                    page.wait_for_function(
+                        r"() => Number(document.querySelector('#currentTicks')?.textContent.match(/\d+/)?.[0]) > 2"
+                    )
+                    page.keyboard.press("F8")
+                    page.wait_for_selector("#note")
+                    verified[target] = page.locator("#currentTicks").inner_text()
+                    shot(page, out / f"studio-{target}.png")
+                    require(not errors, errors)
+                    print(f"Studio {target} F5 and F8 passed", flush=True)
+                except Exception:
+                    page.screenshot(path=out / f"failure-{target}.png")
+                    raise
+                finally:
+                    page.close()
+            elif event == "FAILED":
+                raise AssertionError(data)
+            elif event == "DONE":
+                done = True
+        require(worker.wait(timeout=20) == 0 and done, "WPF Studio driver failed")
+    require(list(verified) == expected, "A Studio target was skipped")
+    require(read_object(library / title / "game.json")["title"] == title, "Lost the new Windows Studio project")
+    return verified
 
 
 def exercise(kit, work, desktop):
@@ -178,6 +251,18 @@ def exercise(kit, work, desktop):
     packages = [check_zip(path, "windows", "release") for path in files]
     require(packages[0]["identity"] == packages[1]["identity"], "Same game exported with different inputs")
     require(packages[0]["sha256"] == packages[1]["sha256"], "Repeat export produced a different archive")
+    from tests.e2e.desktop_hub import launch_window
+
+    release = work / "玩家 副本"
+    release.mkdir()
+    with zipfile.ZipFile(files[0]) as archive:
+        require(
+            all((release / name).resolve().is_relative_to(release) for name in archive.namelist()), "Unsafe release"
+        )
+        archive.extractall(release)
+    player = dict(bare)
+    player.pop("IFSCAPE_HOME", None)
+    launch = launch_window(release / (game["id"] + ".exe"), game["title"], env=player, cwd=cwd)
     tests = {}
 
     def test_game(project, target):
@@ -196,6 +281,7 @@ def exercise(kit, work, desktop):
         delivery = cli(*command, "--expect", expected, "-j", 3, shell=shell)
         packages.append(check_zip(Path(delivery["archive"]), target, "dev" if dev else "release"))
 
+    previews = {}
     if native:
         test_game(folder, "windows")
         export("windows", True, env)
@@ -208,8 +294,9 @@ def exercise(kit, work, desktop):
             test_game(project, "windows")
             if bundled_web:
                 test_game(project, "web")
+        previews = studio_targets(kit, work, env, web=bundled_web, compact=compact)
     if not compact or bundled_web:
-        opened = cli("studio", "open", folder, "--no-open", "--serve-seconds", 2, "-j", 3, shell=web)
+        opened = cli("studio", "open", folder, "--target", "web", "--no-open", "--serve-seconds", 2, "-j", 3, shell=web)
         require(not opened["opened"] and Path(opened["path"]) == folder, "Studio opened the wrong copy")
         export("web", True, web)
         if bundled_web:
@@ -225,6 +312,8 @@ def exercise(kit, work, desktop):
         "webWithoutVisualStudioDiscovery": not compact or bundled_web,
         "withoutCompilers": players,
         "nativeWindow": native,
+        "releaseLaunch": launch,
+        "studio": previews,
         "replays": tests,
     }
 

@@ -3,7 +3,8 @@
 1. 把整个工作包解压到可写位置，保留同层的 **Ifscape.exe**、**Ifscape.Cli.exe**、**Engine** 和 **Runtime**。尽量选短路径，避免 Windows 旧工具的路径长度限制。
 2. 双击 **Ifscape.exe**，点「开发环境」查看每项工具的状态，再点「校验安装」。校验按本地清单检查文件，只报告问题，不替换文件。
 3. 想先看看成品，选「内置游戏 → 咕噜 · A Flying Minnow」，点「Windows 原生试玩」。按住空格或鼠标左键让小鱼鼓腮，松开吹出泡泡，划过泡泡奏出声音。按 **F8** 暂停标记。本局游戏存档仅保留到退出。
-4. 选择「新建工程 → 示例工程 → 云桥信使」，填一个新名字，确认父目录。新建的独立副本会出现在「我的工程」。按 **Ctrl + O** 也可以打开其他可信工程的 `game.json`。打开工程会运行其中的构建代码和脚本。
+4. 选择「新建工程 → 示例工程 → 云桥信使」，填一个新名字，确认父目录，点「创建并打开工作台」。新建的独立副本会出现在「我的工程」。按 **Ctrl + O** 也可以打开其他可信工程的 `game.json`。打开工程会运行其中的构建代码和脚本。
+5. 「Windows 工作台」用浏览器显示 Studio 界面，使用原生 Windows 播放器运行游戏。按 **F5** 运行，**F8** 暂停并标记画面，**Shift + F5** 停止。若要在同一工程中检查 Web 版本，从「文件 → 关闭工作台」返回工程库，改选「Web 工作台」。原生精简包只显示 Windows 入口。
 
 默认工程库为工作包旁的 `Projects`。例如 `创作\Ifscape\Ifscape.exe` 创建的工程会保存在 `创作\Projects`。可以在「开发环境」另选新建工程的父目录。已创建的工程位置保持不变。
 
@@ -56,6 +57,7 @@ $game = $created.path
 & $cli build $game -p windows -j 3 --json
 & $cli test $game -p windows --render -j 3 --json
 & $cli run $game -p windows --dev
+& $cli studio open $game --target windows -j 3
 & $cli hub export $game -p windows -j 3 --dest .\dist --json
 ```
 
@@ -65,7 +67,7 @@ $game = $created.path
 
 ```powershell
 & $cli hub doctor --require web-test --json
-& $cli studio open $game -j 3
+& $cli studio open $game --target web -j 3
 & $cli test $game -p web --render -j 3 --json
 & $cli hub export $game -p web -j 3 --dest .\dist --json
 ```
