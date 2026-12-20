@@ -435,11 +435,15 @@ def main():
     parser.add_argument("--work", type=Path, required=True)
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=4)
-    parser.add_argument("--target", choices=("web", "windows"), default="web")
+    parser.add_argument("--target", choices=("web", "windows"), default="windows")
     args = parser.parse_args()
     args.work.mkdir(parents=True)
     args.reports.mkdir(parents=True)
     game = fixture(args.work)
+    if args.target == "windows":
+        import finishes
+
+        finishes.fixture(game, BONE)
     build = build_player(game, args.work, args.target, jobs=args.jobs)
     home = args.work / "home"
     home.mkdir()
@@ -448,6 +452,8 @@ def main():
         try:
             camera_and_pick(page, run)
             materials(page, run, game, args.reports)
+            if args.target == "windows":
+                finishes.exercise(page, run, game, args.reports)
             broken_reference(page, run, args.reports)
             feedback(page, run, args.reports)
         except Exception:

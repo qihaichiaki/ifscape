@@ -18,8 +18,8 @@ def register(actions):
         "gait", allow_abbrev=False, help="Measure alternating foot contacts in GLB walk/run cycles"
     )
     parser.add_argument("source", type=Path, help="Self-contained GLB with in-place clips or baked root motion")
-    parser.add_argument("--left", required=True, help="Left contact node, usually a toe or ball joint")
-    parser.add_argument("--right", required=True, help="Right contact node")
+    parser.add_argument("--left", required=True, help="Left contact name or #index, usually a toe or ball joint")
+    parser.add_argument("--right", required=True, help="Right contact name or #index")
     parser.add_argument("--clip", action="append", required=True, help="Single-stride loop, repeat for more speeds")
     parser.add_argument("--idle", help="Optional idle clip for zero speed")
     parser.add_argument(

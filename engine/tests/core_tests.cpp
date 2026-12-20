@@ -26,6 +26,7 @@
 #include "physics/physics.hpp"
 #include "audio/audio.hpp"
 #include "runtime/runtime.hpp"
+#include "scene/components.hpp"
 #include "platform/glfw_gamepads.hpp"
 #include "core/hash.hpp"
 #include "rendering/cluster.hpp"
@@ -1002,6 +1003,28 @@ void runtimeTests() {
     check(result.at("ok").get<bool>() && result["assertions"].size()==9,"script semantics");
     check(result["snapshots"].at(0)["state"]["frame"]==6 && result["final"]["frame"]==20,"snapshots");
     check(result["benchmark"]["totalMs"]>0,"benchmark");
+    const auto paired = app.control(Json::parse(R"({"steps":[
+      {"op":"set","path":"/state/a~1b","value":[null,{"score":3}]},
+      {"op":"set","path":"/state/goal~0","value":[null,{"score":3}]},
+      {"op":"assert","path":"/state/a~1b","eqPath":"/state/goal~0"},
+      {"op":"assert","path":"/state/a~1b/0","eqPath":"/state/goal~0/0"},
+      {"op":"set","path":"/state/goal~0/1/score","value":4},
+      {"op":"assert","path":"/state/a~1b/1/score","eqPath":"/state/goal~0/1/score"},
+      {"op":"assert","path":"/state/a~1b/0","eqPath":"/state/absent"},
+      {"op":"assert","path":"/state/absent","eqPath":"/state/goal~0/0"},
+      {"op":"assert","path":"/state/absent","eqPath":"/state/missing"}
+    ]})"),
+                                    base);
+    const auto& values = paired.at("assertions");
+    check(!paired.at("ok") && values.size() == 6 && values[0]["ok"] && values[1]["ok"],
+          "eqPath compares nested values and present nulls on one snapshot");
+    check(!values[2]["ok"] && values[2]["actual"] == 3 && values[2]["expectedValue"] == 4 &&
+              values[2]["expectedFound"] &&
+              paired["errors"][0].get<std::string>().find("/state/goal~0/1/score") != std::string::npos,
+          "eqPath reports both sides of a mismatch and reads each new step");
+    check(!values[3]["ok"] && !values[3]["expectedFound"] && !values[4]["ok"] && !values[4]["found"] &&
+              !values[5]["ok"] && !values[5]["found"] && !values[5]["expectedFound"],
+          "a missing path is not a null value, even when both paths are missing");
     auto watched=Json::parse(R"({"trace":{"paths":["/state/maybe","/input/keys","/config/step"]},
       "steps":[{"op":"pause","value":true},{"op":"advance","frames":9},
       {"op":"step","frames":2},{"op":"set","path":"/state/maybe","value":null},

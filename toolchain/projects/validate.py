@@ -13,7 +13,7 @@ from toolchain.assets.iblfile import inspect_probe
 from toolchain.assets.irradiance import inspect_field
 from toolchain.assets.instances import inspect_instances
 from toolchain.assets.look import inspect_look
-from toolchain.assets.materials import MAPS, problems as material_problems
+from toolchain.assets.materials import MAPS, problems as material_problems, source_path as material_path
 from toolchain.projects.project import WINDOWS_RENDERERS, Problem, Project, read_object
 from toolchain.projects.prefabs import PrefabLibrary, flatten, instance, merge as merge, pointer
 from toolchain.projects.soundbank import check_sound_bank
@@ -54,6 +54,8 @@ class Check:
         self._scene_references = None
         self._scene_meshes = None
         self.asset_names = None
+        self.material_documents = {}
+        self._valid_materials = set()
 
     def issue(self, path: str, message: str):
         self.issues.append({"file": self.file, "path": path, "message": message})
@@ -400,6 +402,49 @@ class Check:
             ):
                 self.bindings.entity(self.file, path, mesh, obj)
 
+    def material_source(self, name):
+        # A draft may supply a candidate document before it exists on disk.
+        # Always check the portable name before consulting either source.
+        if not material_path(name):
+            raise ValueError("expected a project-relative assets/*.material.json source")
+        if name not in self.material_documents:
+            file = self.rules.guard(self.project.path / name).resolve()
+            if (
+                not file.is_relative_to(self.project.path)
+                or not file.is_file()
+                or file.relative_to(self.project.path).as_posix() != name
+            ):
+                raise ValueError(f"missing or non-canonical material {name!r}")
+            self.material_documents[name] = read_object(file)
+        return self.material_documents[name]
+
+    def material_fields(self, path, settings, *, library=False):
+        for key, message in material_problems(settings, library=library):
+            self.issue(path + "/" + pointer(key), message)
+        if not isinstance(settings, dict):
+            return
+        for key in MAPS:
+            if settings.get(key):
+                self.reference(path + "/" + key, settings[key])
+        name = settings.get("source")
+        if library or not material_path(name) or name in self._valid_materials:
+            return
+        try:
+            base = self.material_source(name)
+        except (ValueError, Problem, OSError) as exc:
+            self.issue(path + "/source", str(exc))
+            return
+        # Studio also validates individual scenes without walking assets.
+        before = len(self.issues)
+        for key, message in material_problems(base, library=True):
+            self.issue(path + "/source", f"{name}#/{pointer(key)}: {message}")
+        if isinstance(base, dict):
+            for key in MAPS:
+                if base.get(key):
+                    self.reference(path + "/source", base[key])
+            if len(self.issues) == before:
+                self._valid_materials.add(name)
+
     def mesh_fields(self, path, mesh):
         # Reuse only successful checks of flat render settings in this scene.
         # Nested assets, node selection and placement streams always need the
@@ -447,18 +492,18 @@ class Check:
                 self.fields(loc, capsule, vectors={"a": 3, "b": 3}, numbers="radius strength")
                 self.ranges(loc, capsule, positive="radius", unit="strength")
                 for key in ("nodeA", "nodeB"):
-                    if key in capsule and not isinstance(capsule[key], str):
-                        self.issue(loc + "/" + key, "expected a glTF node name")
+                    node = capsule.get(key, "")
+                    if not isinstance(node, str) or node == "*" or "\0" in node:
+                        self.issue(loc + "/" + key, "expected a glTF node name or #index")
+                    elif node:
+                        # Indirect shadow capsules follow only the primary
+                        # pose and are disabled when a separate LOD takes over.
+                        self.nodes(loc + "/" + key, {node: True}, mesh.get("model"))
         for slot, settings in self.obj(where, mesh, "materials").items():
-            sub = where + "/materials/" + slot
+            sub = where + "/materials/" + pointer(slot)
             if not slot:
                 self.issue(sub, "missing material name")
-            for key, message in material_problems(settings):
-                self.issue(sub + "/" + key, message)
-            if isinstance(settings, dict):
-                for key in MAPS:
-                    if settings.get(key):
-                        self.reference(sub + "/" + key, settings[key])
+            self.material_fields(sub, settings)
         for key in ("animation", "blendAnimation", "lodModel"):
             if key in mesh and not isinstance(mesh[key], str):
                 self.issue(where + "/" + key, "expected a string")
@@ -749,6 +794,11 @@ class Check:
         materials = mesh.get("materials")
         for surface in (mesh, *(materials.values() if isinstance(materials, dict) else ())):
             color = surface.get("color") if isinstance(surface, dict) else None
+            if isinstance(surface, dict) and "source" in surface and "color" not in surface:
+                try:
+                    color = self.material_source(surface["source"]).get("color")
+                except (ValueError, Problem, OSError) as exc:
+                    self.issue(field, str(exc))
             if (vector(color, 4) and color[3] != 1) or (
                 isinstance(color, str) and len(color.lstrip("#")) == 8 and color[-2:].lower() != "ff"
             ):
@@ -808,6 +858,12 @@ class Check:
             self.issue("", "empty asset or asset exceeds 512 MiB")
             return
         ext = file.suffix.lower()
+        if file.name.endswith(".material.json"):
+            try:
+                self.material_fields("", self.material_source(self.file), library=True)
+            except ValueError as exc:
+                self.issue("", str(exc))
+            return
         if file.name.endswith(".prefab.json"):
             source = PrefabLibrary(self.project)
             tree = source.resolve({"asset": {"source": self.file}})["asset"]

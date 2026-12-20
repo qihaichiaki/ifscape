@@ -6,6 +6,7 @@ from toolchain.assets.preflight_data import objects, ref
 from toolchain.projects.prefabs import pointer
 from toolchain.projects.project import Problem
 from .collision_mesh import Source
+from .bounds import material_layers
 from .document import require
 from .textures import image_ref
 
@@ -87,11 +88,23 @@ def detail(session, mesh, names, args):
         origin, settings = "extras", extras["ifscape"]
     else:
         origin, settings = "model", {}
+    local = settings
+    if "source" in local:
+        from toolchain.assets.materials import resolve
+        from . import material_library
+
+        settings = resolve(local, lambda name: material_library.load(session, name)["material"])
+
+    def via_slot(field):
+        return origin if field in local else "shared"
+
     pbr = row.get("pbrMetallicRoughness", {})
     ext = row.get("extensions", {})
     strength = ext.get("KHR_materials_emissive_strength", {}).get("emissiveStrength", 1)
     has_material = info["materialIndex"] is not None
+    layer, refs = material_layers(row)
     base = {
+        **layer,
         "color": pbr.get("baseColorFactor", [1] * 4),
         "emission": [v * strength for v in row.get("emissiveFactor", [0] * 3)],
         "metallic": pbr.get("metallicFactor", 1 if has_material else 0),
@@ -110,13 +123,14 @@ def detail(session, mesh, names, args):
         ("orm", "orm", pbr.get("metallicRoughnessTexture"), "gb", "linear"),
         ("occlusion", "orm", row.get("occlusionTexture"), "rgb" if ground else "r", "linear"),
         ("emissionMap", "emissionMap", row.get("emissiveTexture"), "rgb", "srgb"),
+        *((k, k, view, channel, "linear") for k, (view, channel) in refs.items()),
     ):
         model = texture(source, texture_info) if texture_info is not None else None
         current, via = model, "model" if model else "constant"
         if ground and field == "occlusion":
             via = "terrain"
         elif settings.get(key):
-            current, via = {"file": settings[key]}, origin
+            current, via = {"file": settings[key]}, via_slot(key)
         elif field == "albedo" and mesh.get("texture"):
             current, via = {"file": mesh["texture"]}, "mesh"
         maps[field] = {
@@ -127,21 +141,29 @@ def detail(session, mesh, names, args):
             "space": space,
         }
     effective = {}
-    for field in ("metallic", "roughness", "normalScale", "occlusion"):
+    for field in ("metallic", "roughness", "normalScale", "occlusion", *layer):
         value, via = base[field], "model"
         if field in ("metallic", "roughness") and mesh.get(field, -1) >= 0:
             value, via = mesh[field], "mesh"
-        if (field == "normalScale" and settings.get("normal")) or (field == "occlusion" and settings.get("orm")):
+        if (
+            (field == "normalScale" and settings.get("normal"))
+            or (field == "occlusion" and settings.get("orm"))
+            or (field == "clearcoatNormalScale" and settings.get("clearcoatNormal"))
+        ):
             value, via = 1, "map"
-        if settings.get(field, -1) >= 0:
-            value, via = settings[field], origin
+        if field == "anisotropyRotation":
+            if field in settings:
+                value, via = value + settings[field], via_slot(field)
+        elif settings.get(field, -1) >= 0:
+            value, via = settings[field], via_slot(field)
         effective[field] = {"value": value, "via": via}
     return {
         **info,
         "file": file,
         "slot": slot,
         "origin": origin,
-        "settings": settings,
+        "settings": local,
+        "resolved": settings,
         "model": base,
         "maps": maps,
         "factors": effective,

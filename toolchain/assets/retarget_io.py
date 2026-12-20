@@ -11,6 +11,7 @@ import struct
 import numpy as np
 
 from toolchain.projects.project import Problem
+from .model_nodes import candidates, selector
 from .models import _metadata, check_model
 from .preflight import Audit, notices
 from .preflight_data import Streams, objects, require
@@ -42,15 +43,22 @@ class Rig:
         rows = self.streams.rows(index, f"/accessors/{index}", "SCALAR")
         return rows[rows.count-1][0]
 
-    def node(self, key):
-        nodes = self.names.get(key, ())
+    def node(self, key, *, code="retarget_joint", path=None):
+        nodes = candidates(self.nodes, self.names, key)
         if len(nodes) != 1:
-            raise Problem("retarget_joint", "Expected one matching bone or node",
-                          file=str(self.file), node=key, matches=len(nodes))
+            raise Problem(
+                code,
+                "Choose a unique bone name or #index",
+                file=str(self.file),
+                node=key,
+                matches=len(nodes),
+                candidates=[f"#{i}" for i in nodes],
+                **({"path": path} if path is not None else {}),
+            )
         return nodes[0]
 
     def label(self, i):
-        return self.nodes[i].get("name", f"#{i}")
+        return selector(self.nodes, self.names, i)
 
     def ancestors(self, i):
         while i in self.parents:

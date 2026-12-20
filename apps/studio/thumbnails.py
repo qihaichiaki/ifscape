@@ -14,7 +14,7 @@ import time
 from toolchain.build.identity import fingerprint, digest
 from toolchain.projects.project import Problem, scratch_dir, write_json
 from toolchain.workspace import locations
-from . import composition
+from . import composition, material_library
 from .document import require
 from .native import checked, prepare_files
 from .thumbnail_layout import FRAME, WIDTH, HEIGHT, COLUMNS, LIMIT, picture, sheet
@@ -113,6 +113,25 @@ class Sheet:
             and all(isinstance(name, str) for name in names),
             "请指定 1 至 12 个布景来源。",
         )
+        self.bind(session, args)
+        files = {f["path"]: f for f in session.files}
+        library = {}
+
+        def read_material(path):
+            if path not in library:
+                library[path] = material_library.load(session, path)["material"]
+            return library[path]
+
+        for source in names:
+            try:
+                item = session.frames.preview(composition.resolve(session, source))
+                visual = picture(item, files, session.versions["resources"], self.version, read_material=read_material)
+                self.rows.append(dict(source=source, key=visual.key, nodes=len(visual.nodes), size=visual.size))
+                self.unique.setdefault(visual.key, visual)
+            except Problem as exc:
+                self.rows.append(dict(source=source, reason=str(exc), code=exc.code))
+
+    def bind(self, session, args):
         require(
             args.get("scene", session.doc.scene) == session.doc.scene
             and args.get("stamp", session.stamp) == session.stamp,
@@ -135,15 +154,12 @@ class Sheet:
         self.version = fingerprint([self.program, self.engine, self.renderer])
         self.rows = []
         self.unique = {}
-        files = {f["path"]: f for f in session.files}
-        for source in names:
-            try:
-                item = session.frames.preview(composition.resolve(session, source))
-                visual = picture(item, files, session.versions["resources"], self.version)
-                self.rows.append(dict(source=source, key=visual.key, nodes=len(visual.nodes), size=visual.size))
-                self.unique.setdefault(visual.key, visual)
-            except Problem as exc:
-                self.rows.append(dict(source=source, reason=str(exc), code=exc.code))
+
+    @staticmethod
+    def generated():
+        return {}
+
+    query = staticmethod(sheet)
 
     def render(self):
         return self.gallery.render(self)
@@ -265,7 +281,7 @@ class Gallery:
             raise Problem("gallery_start", "\n".join(details)) from error
         self.launches += 1
 
-    def stage(self, request, media, cost):
+    def stage(self, request, media, cost, *, generated=None):
         if self.player and (
             self.version != request.version
             or not self.player.running()
@@ -291,7 +307,10 @@ class Gallery:
                 for name in pending:
                     dest = self.data / name
                     try:
-                        prepare_files([(request.binary / "data" / name, scratch, media[name])])
+                        if generated and name in generated:
+                            scratch.write_bytes(generated[name])
+                        else:
+                            prepare_files([(request.binary / "data" / name, scratch, media[name])])
                         require(scratch.stat().st_size == cost[name], "构建资源大小已变化。", "rebuild_required")
                         dest.parent.mkdir(parents=True, exist_ok=True)
                         require(
@@ -330,9 +349,14 @@ class Gallery:
                 except OSError:
                     # The per-file verification below reports unavailable media.
                     cost[name] = 0
+            generated = request.generated()
+            for name, data in generated.items():
+                media[name], cost[name] = digest(data), len(data)
             if len(media) > MAX_FILES or sum(cost.values()) > MAX_BYTES or sum(len(p.nodes) for p in items) > 64:
                 raise Problem("manual_preview", "此组超出自动预览预算，请单击查看。")
-            failures = self.stage(request, media, cost)
+            failures = self.stage(request, media, cost, generated=generated)
+            if missing := failures.keys() & generated.keys():
+                raise failures[min(missing)]
             if failures:
                 for item in items:
                     if missing := failures.keys() & item.media.keys():
@@ -341,7 +365,7 @@ class Gallery:
                 items = [item for item in items if item.key not in errors]
                 if not items:
                     return
-            canvas = self.capture(sheet(items))
+            canvas = self.capture(request.query(items))
             for i, item in enumerate(items):
                 x, y = (i % COLUMNS) * WIDTH, (i // COLUMNS) * HEIGHT
                 tile = canvas.crop((x, y, x + WIDTH, y + HEIGHT))

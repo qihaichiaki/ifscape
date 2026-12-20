@@ -114,6 +114,101 @@ class Plan(unittest.TestCase):
         self.assertIn("zero length", right["contactIssue"])
         self.assertNotIn("contactFit", right)
 
+    def test_bake_ambiguous_wrists_ankles_and_toes_through_plant_and_gait(self):
+        ids = {}
+
+        def edit(doc):
+            for i, node in enumerate(doc["nodes"]):
+                name = node["name"]
+                if name in ("hand_l", "hand_r", "foot_l", "foot_r", "ball_l", "ball_r"):
+                    ids[name] = f"#{i}"
+                    node["name"] = name.split("_")[0]
+                elif name == "root":
+                    ids[name] = f"#{i}"
+                    del node["name"]
+
+        variant(MODEL, self.target, edit)
+        with library(self.target) as rig:
+            with self.assertRaises(Problem) as ambiguous:
+                rig.node("hand")
+            self.assertEqual(set(ambiguous.exception.details["candidates"]), {ids["hand_l"], ids["hand_r"]})
+            for address in ids.values():
+                self.assertEqual(rig.label(rig.node(address)), address)
+        overrides = [v for name, address in ids.items() for v in ("--map", f"{name}={address}")]
+        plan = self.plan(
+            "--clip",
+            "Walk_Loop",
+            "--plant",
+            "Walk_Loop",
+            "--clip",
+            "Punch_Jab",
+            *overrides,
+            "--out",
+            self.profile,
+            target=self.target,
+        )
+        self.assertEqual(plan["profile"]["map"], ids)
+        self.assertEqual(plan["hands"][1]["contactFit"], {"node": ids["hand_r"]})
+        self.run_cli("retarget", MODEL, self.target, "--profile", self.profile, "--out", self.out)
+        with library(self.out) as rig:
+            soles = rig.clips["copy_Walk_Loop"]["extras"][CONTACTS]["soles"]
+            self.assertEqual(set(soles), {ids["foot_l"], ids["foot_r"]})
+            wrists = [rig.node(ids[k]) for k in ("hand_l", "hand_r")]
+            body = Body(rig, wrists, None)
+            times = np.linspace(0, rig.length("Punch_Jab"), 41)
+            a, b = [body.fk(rig.sample(k, times), len(times)) for k in ("Punch_Jab", "copy_Punch_Jab")]
+            for wrist in wrists:
+                np.testing.assert_allclose(a[wrist].p, b[wrist].p, atol=0.001)
+
+        cooked = self.folder / "motion.glb"
+        self.run_cli("root-motion", self.out, "--root", ids["root"], "--clip", "copy_Walk_Loop", "--out", cooked)
+        args = ["gait", cooked, "--clip", "copy_Walk_Loop", "--left", ids["ball_l"], "--right"]
+        measured = self.run_cli(*args, ids["ball_r"])
+        self.assertEqual("retarget", measured["clips"][0]["contactSource"])
+        self.assertEqual([e["tag"] for e in measured["profile"]["events"]], plan["plant"]["targetFeet"])
+        with self.assertRaises(Problem) as same:
+            self.run_cli(*args, "#00" + ids["ball_l"][1:])
+        self.assertEqual("gait", same.exception.code)
+
+        # The same model can be a source library. Explicit pairs with
+        # unique named targets supply the missing semantic roles.
+        reverse = [v for name, address in ids.items() for v in ("--map", f"{address}={name}")]
+        back = self.plan(
+            "--root", ids["root"], "--clip", "Walk_Loop", "--plant", "Walk_Loop", *reverse, source=self.target
+        )
+        self.assertEqual(back["plant"]["targetFeet"], ["ball_l", "ball_r"])
+        self.assertEqual(back["hands"][1]["chain"][-1], ids["hand_r"])
+
+    def test_anonymous_roots_cannot_implicitly_match_the_same_number_in_a_different_file(self):
+        with library(MODEL) as rig:
+            root, knee = rig.node("root"), rig.node("calf_l")
+
+        def edit(doc):
+            del doc["nodes"][root]["name"]
+
+        variant(MODEL, self.target, edit)
+        address = f"#{root}"
+        info = self.fails("invalid_retarget", "--root", address, source=self.target)
+        self.assertEqual(info["path"], "/root")
+        info = self.fails("invalid_retarget", "--map", "calf_l=calf_l", "--map", f"#{knee}=calf_r")
+        self.assertEqual(info["path"], f"/map/#{knee}")
+        other = self.folder / "other.glb"
+        variant(MODEL, other, edit)
+        plan = self.plan(
+            "--root",
+            address,
+            "--map",
+            f"{address}={address}",
+            "--clip",
+            "Walk_Loop",
+            "--out",
+            self.profile,
+            source=self.target,
+            target=other,
+        )
+        self.assertEqual(plan["profile"]["map"], {address: address})
+        self.run_cli("retarget", self.target, other, "--profile", self.profile, "--out", self.out)
+
     def test_renamed_bones_shorter_spine_and_helper_rotations(self):
         variant(MODEL, self.target, rename)
         result = self.plan("--clip", "Jog_Fwd_Loop", "--clip", "Turn90_L", "--out", self.profile, target=self.target)

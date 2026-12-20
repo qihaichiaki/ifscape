@@ -172,15 +172,22 @@ class Track:
 
 def bake(source, config):
     with library(source) as rig, np.errstate(invalid="raise", over="raise", divide="raise"):
-        nodes = [rig.node(name) for name in config["nodes"]]
-        for key, i in zip(("left", "right", "hips"), nodes):
-            require(rig.visible(i), "/" + key, f"{rig.label(i)} does not drive a visible skin.")
+        seen = set()
+
+        def bind(name, path):
+            i = rig.node(name, code="motion_index", path=path)
+            require(i not in seen, path, f"Already using {rig.label(i)} for another pose node.")
+            require(i in rig.active and rig.visible(i), path, f"{rig.label(i)} does not drive a visible skin.")
+            seen.add(i)
+            return i
+
+        nodes = [bind(name, "/" + key) for name, key in zip(config["nodes"], ("left", "right", "hips"))]
         if "feet" in config:
             for side, contact in zip(("left", "right"), nodes):
-                ankle = rig.parents.get(contact)
                 key = config["feet"][side]
+                ankle = bind(key, "/feet/" + side)
                 require(
-                    ankle is not None and rig.names.get(key) == [ankle] and rig.parents.get(ankle) in rig.parents,
+                    rig.parents.get(contact) == ankle and rig.parents.get(ankle) in rig.parents,
                     "/feet/" + side,
                     f"Expected hip → knee → {key} → {rig.label(contact)} with direct parent joints.",
                 )

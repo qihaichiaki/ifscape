@@ -8,8 +8,9 @@ import math
 import numpy as np
 
 from toolchain.projects.project import Problem
+from .model_nodes import indexed
 from .retarget import valid
-from .retarget_match import binding_warnings
+from .retarget_match import binding_warnings, bindings, target_root
 
 
 def dot(a, b):
@@ -163,24 +164,27 @@ class Body:
 
 
 def mapping(src, dst, spec):
-    aliases = spec.get("map", {})
+    aliases = bindings(src, spec.get("map", {}))
     a = src.node(spec["root"])
-    valid(aliases.get(spec["root"], spec["root"]) is not None, "/root", "Map the root to the target pelvis")
-    b = dst.node(aliases.get(spec["root"], spec["root"]))
+    b = target_root(src, dst, a, aliases)
     valid(dst.visible(b), "/root", "Target root does not drive a joint or mesh in the active scene")
-    for key in aliases:
-        valid(src.under(src.node(key), a), "/map/" + key, "Source bone must be under the motion root")
+    for i, (key, _) in aliases.items():
+        valid(src.under(i, a), "/map/" + key, "Source bone must be under the motion root")
     result = {}
     for i, node in enumerate(src.nodes):
-        name = node.get("name")
-        if not name or not src.under(i, a):
+        if not src.under(i, a):
             continue
-        alias = aliases.get(name, name)
-        if alias is None or (name not in aliases and alias not in dst.names):
-            continue
-        src.node(name)  # Refuse ambiguous source sockets.
+        if i in aliases:
+            name, alias = aliases[i]
+            if alias is None:
+                continue
+        else:
+            name = alias = node.get("name")
+            if not name or indexed(name) or name not in dst.names:
+                continue
+            src.node(name)  # Refuse ambiguous source sockets.
         j = dst.node(alias)
-        if name not in aliases and ("mesh" in node or "mesh" in dst.nodes[j]):
+        if i not in aliases and ("mesh" in node or "mesh" in dst.nodes[j]):
             continue
         path = "/map/" + name
         valid(dst.under(j, b), path, "Target joint must be under the target root")
@@ -201,6 +205,7 @@ def mapping(src, dst, spec):
 
 def chain_indices(src, dst, mapped, rule, helpers=None):
     source = [src.node(name) for name in rule["chain"]]
+    valid(len(set(source)) == len(source), "/chain", "Use three distinct joints, by name or by #index")
     for i in source:
         valid(i in mapped, "/map/" + src.label(i), "Map each chain joint onto the destination")
     target = [mapped[i] for i in source]
@@ -437,6 +442,11 @@ class Transfer:
                 "Map the source pelvis onto a target joint under the motion root",
             )
         self.legs = [(leg, *chain_indices(src, dst, self.map, leg)) for leg in spec.get("legs", [])]
+        valid(
+            len({i for _, chain, _ in self.legs for i in chain}) == 3 * len(self.legs),
+            "/legs",
+            "Two chains cannot control the same bone",
+        )
         self.leg_clips = set(spec.get("legClips", spec["clips"]))
         self.hip = self.root_out if self.pelvis is None else self.map[self.pelvis]
         valid(
@@ -445,10 +455,19 @@ class Transfer:
             "The mapped pelvis must drive both legs",
         )
         self.grips = {}
+        self.contacts = {}
+        ankles = {chain[-1] for _, chain, _ in self.legs}
         active = set(self.map.values())
         reverse = {j: i for i, j in self.map.items()}
         sampled = set(self.map)
         for name, clip in spec["clips"].items():
+            contacts = self.contacts[name] = {}
+            for key, windows in clip.get("contacts", {}).items():
+                path = f"/clips/{name}/contacts/{key}"
+                ankle = src.node(key, code="invalid_retarget", path=path)
+                valid(ankle in ankles, path, "Contact needs a leg ending at this ankle")
+                valid(ankle not in contacts, path, "Use a single list of contact windows per ankle")
+                contacts[ankle] = windows
             grips = []
             leg_joints = {i for _, _, leg in self.legs for i in leg} if name in self.leg_clips else set()
             for slot, rule in enumerate(clip.get("grips", [])):
@@ -612,12 +631,12 @@ class Transfer:
         tasks = []
         soles = {}
         for leg, source_chain, target_chain in self.legs if name in self.leg_clips else ():
-            i, j, key = source_chain[-1], target_chain[-1], leg["chain"][-1]
+            i, j = source_chain[-1], target_chain[-1]
             offset = leg.get("sourceSole", [0., 0., 0.])
             sole = leg.get("targetSole", [0., 0., 0.])
             neutral = self.b[j].point(sole)
             footpath = neutral + self.delta(source[i].point(offset) - self.a[i].point(offset))
-            windows = rule.get("contacts", {}).get(key, [])
+            windows = self.contacts[name].get(i, [])
             height = sole_height(leg, sole, self.b[j], model[j])
             initial = model[j].point(sole)
             locked, contacts = lock_sole(

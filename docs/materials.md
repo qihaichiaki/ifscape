@@ -49,6 +49,41 @@ local wet = c.material3D("arch", "slate", {roughness=.25, metallic=.2})
 
 `albedo`、`normal`、`orm`、`emissionMap` 使用 `assets/` 下的 PNG 或 JPEG。`metallic` 和 `roughness` 的因子范围是 0 至 1，`-1` 恢复模型值。
 
+## 共享材质
+
+把下面的内容保存到 `assets/paint/copper.material.json`，一个文件描述一个槽的覆盖值。贴图从工程根目录寻址。材质文件内不再引用其他材质。
+
+```json
+{"color":"#cf8d63", "metallic":1, "roughness":0.32, "anisotropy":0.45}
+```
+
+在场景、分区或预制件的 `mesh.materials` 里共享这份文件。出厂铜与磨砂铜可以共用颜色和金属度。
+
+```json
+{
+  "handle": {"source":"assets/paint/copper.material.json"},
+  "frame": {"source":"assets/paint/copper.material.json","roughness":0.52}
+}
+```
+
+先合并预制件和实例的局部设置，再加载对应材质。局部字段优先，其余按文件和模型取值。保留引用后，修改源文件并重新载入即可更新多个槽。用 `asset move` 可同步移动[引用及贴图](asset-audit.md)。`study --pixel X Y` 命中直接引用的槽时，`surface.maps.source` 指向材质文件。
+
+运行时按值使用，修改一个实例不会改变同源对象。Lua 传 `c.material3D("arch","slate",{source="assets/paint/copper.material.json"})` 整体换材质，可在同一个表中再写局部字段。省略 `source` 保留先前设置并按字段修改。C++ 用 `c.loadMaterial3D("assets/paint/copper.material.json")` 取得可赋给 `mesh.materials["slate"]` 的独立值。频繁换装时预先加载。世界快照和载入后生成的预制件使用展开值，不依赖原材质文件，贴图仍需保留。
+
+## 固定灯光下比较材质
+
+在 Windows 上用 `asset swatch` 导出样球、倒角平板和可离线打开的 `index.html`。输出目录必须是新目录。以下命令依次拍摄内置的 12 种参考材质、项目里的全部共享材质、同一种铜的五种粗糙度。
+
+```powershell
+python ifscape.py asset swatch --out D:\review\reference
+python ifscape.py asset swatch D:\games\harbor --out D:\review\paints --size 320
+python ifscape.py asset swatch D:\games\harbor assets/paint/copper.material.json --vary roughness .12 .24 .36 .48 .7 --columns 5 --out D:\review\copper --json
+```
+
+只需项目清单、选中的材质及其 PNG 或 JPEG。工具启动独立的若境预览程序，使用固定的正交镜头、柔光箱和样品网格，不会调用项目脚本。共享材质未指定的字段沿用样品网格的默认值。用 `--angle` 旋转样品（度），用 `--renderer d3d12` 固定高品质渲染路径。最多 64 格，每格边长 64 至 2048 像素，整张图最大边长 4096，最多 900 万像素。
+
+页面支持选中两格、拖动分界线和查看差异。`palette.json` 记录实际渲染器、样品设置、贴图和出图哈希。用 `--vary` 时，JSON 还会分别给出两种形状相对**该材质第一个取值**的差异。按最终 8 位 RGB 计算各通道的平均绝对误差 `mean`、最大误差 `peak` 及任一通道相差超过 2 个色阶的像素数 `changed`。统计包含背景，过滤轻微的显示抖动只作用于 `changed`。回到游戏里可以用 [study](study.md) 检查实际光照和模型上的取值。
+
 ## 清漆、拉丝和折射率
 
 Windows D3D12 可直接读 glTF 的 [清漆](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_clearcoat/README.md)、[各向异性](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_anisotropy/README.md) 和 [折射率](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_ior/README.md)。GL 和 Web 显示基础材质。以下两种槽覆盖分别适合有透明外漆的红色车身、沿切线打磨的金属。

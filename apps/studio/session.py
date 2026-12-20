@@ -17,7 +17,7 @@ from . import collision_mesh, hierarchy, inputs, instance_assets, instance_bake,
 from .scenes import SceneLibrary
 from . import asset_desk, asset_import, preview_entities, thumbnails, model_swap, parenting
 from . import actor_binding, actors, fbx_import, fbx_sources, socket_frames
-from . import material_reader, textures
+from . import material_library, material_reader, textures
 from .hosts import for_target
 from toolchain.projects.validate import Check
 from toolchain.inspection.replay import validate_replay
@@ -34,6 +34,8 @@ READS = {
     "inspect",
     "describe",
     "materials",
+    "material.read",
+    "material.swatches",
     "textures",
     "lighting",
     "colliders",
@@ -116,6 +118,7 @@ OPERATIONS = (
     "resources.reload",
     "resources.move",
     "instances.bake",
+    "material.save",
     "sequence.save",
     "input.save",
     "prefab.export",
@@ -151,6 +154,8 @@ AUTHORING = {
     "actor.use",
     "plan",
     "materials",
+    "material.read",
+    "material.save",
     "undo",
     "redo",
     "discard",
@@ -500,6 +505,7 @@ class Session:
         info = self.adapter.describe(player.descriptor if player and player.running() else None)
         if thumbnails.supported(self):
             info["features"].append("catalog.thumbnails")
+            info["features"].append("material.swatches")
         return info
 
     def state(self, full=False, *, native_view=False, fields=None):
@@ -618,7 +624,9 @@ class Session:
                 return {
                     "v": PROTOCOL,
                     "host": self.host_info(),
-                    "reads": sorted(READS if thumbnails.supported(self) else READS - {"catalog.thumbnails"}),
+                    "reads": sorted(
+                        READS if thumbnails.supported(self) else READS - {"catalog.thumbnails", "material.swatches"}
+                    ),
                     "hierarchy": {**hierarchy.describe(), "arrange": parenting.describe()},
                     "resources": {**asset_desk.describe(), "fbx": fbx_sources.describe(), "actor": actors.describe()},
                     "operations": list(OPERATIONS),
@@ -639,7 +647,10 @@ class Session:
                                 "可选 offset [X,Z] 试算等高偏移，axis 限制 x 或 z，snap 按 0.25 米吸附。",
                             },
                             "catalog": {**thumbnails.describe(self), "replace": model_swap.describe()},
-                            "materials": material_reader.describe(),
+                            "materials": {
+                                **material_reader.describe(),
+                                "library": material_library.describe(thumbnails.supported(self)),
+                            },
                             "lighting": lighting.describe(),
                             "joints": joints.describe(),
                             "terrain": terrain.describe(),
@@ -804,6 +815,12 @@ class Session:
                 return plan
             if op == "materials":
                 return material_reader.inspect(self, a)
+            if op == "material.read":
+                return material_library.read(self, a)
+            if op == "material.swatches":
+                from .material_swatches import Swatches
+
+                return Swatches(self, a)
             if op == "textures":
                 page = textures.TexturePage(self, a)
                 return page if self.args else page.render()
@@ -860,6 +877,9 @@ class Session:
                 return self.reload_resources(a, management=asset_import.Import)
             if op == "instances.bake":
                 return self.reload_resources({"replay": False}, instance_bake.Candidate(self, a, actor))
+            if op == "material.save":
+                require(self.doc.three, "材质需要 3D 场景。", "wrong_scene")
+                return self.reload_resources({"replay": False}, material_library.Draft(self, a, actor))
             if op == "sequence.save":
                 require(self.doc.three, "序列需要 3D 场景。", "wrong_scene")
                 return self.reload_resources({"replay": True}, sequences.draft(self, a, actor))

@@ -381,6 +381,22 @@ class Motion(unittest.TestCase):
         self.assertEqual("hips", self.fails("retarget_scale")["node"])
         self.assertFalse(self.out.exists())
 
+    def test_indexed_chains_and_contacts_share_identity_even_with_named_aliases(self):
+        with library(self.source, motion_only=True) as src:
+            foot = f"#{src.node('foot.R')}"
+            knee = f"#{src.node('knee.L')}"
+            arm = f"#{src.node('arm.R')}"
+        contacts = self.cfg["clips"]["step"]["contacts"]
+        contacts[foot] = contacts["foot.R"]
+        self.assertEqual("/clips/step/contacts/" + foot, self.fails("invalid_retarget")["path"])
+        del contacts["foot.R"]
+        self.cfg["legs"][1]["chain"][1] = knee
+        self.cfg["clips"]["raise"]["grips"][0]["chain"][0] = arm
+        self.cfg["map"][foot] = self.cfg["map"].pop("foot.R")
+        legs = self.bake()["transfer"]["clips"][0]["legs"]
+        self.assertGreater(min(x["slideBefore"] for x in legs), 0.005)
+        self.assertLess(max(x["slideAfter"] for x in legs), 0.00002)
+
     def test_cannot_overwrite_either_original_or_an_alias(self):
         for original in (self.source, self.target):
             before = sha256(original)

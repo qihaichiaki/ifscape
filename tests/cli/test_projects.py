@@ -511,6 +511,13 @@ class ProjectTests(unittest.TestCase):
         self.assertTrue(needs_render(data))
         self.assertEqual(base, script.read_bytes())
 
+    def test_assert_other_path_is_a_pointer_and_an_exclusive_comparator(self):
+        check = {"op": "assert", "path": "/state/target", "eqPath": "/entities/arm~11~0/properties/target"}
+        validate_replay(self.game, {"steps": [check]}, "pair")
+        for edit in ({"eq": 2}, {"exists": True}, {"eqPath": 2}, {"eqPath": "target"}, {"eqPath": "/bad~"}):
+            with self.subTest(edit=edit), self.assertRaises(Problem):
+                validate_replay(self.game, {"steps": [check | edit]}, "pair")
+
     def test_bad_scripts(self):
         for step in ({"op": "tap"}, {"op": "capture", "name": "../escape"}, {"op": "capture", "name": "nul"},
                      {"op": "set", "path": "/entities/hero", "value": 7},

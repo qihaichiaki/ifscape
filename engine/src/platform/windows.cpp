@@ -132,6 +132,10 @@ public:
         initialized=glfwInit()==GLFW_TRUE;
         if (!initialized) throw std::runtime_error("GLFW initialization failed");
         glfwWindowHint(GLFW_VISIBLE,GLFW_FALSE);
+        // A Windows title bar imposes a DPI-dependent minimum client width.
+        // Hidden previews and replay captures need the exact pixels requested.
+        if (scripted)
+            glfwWindowHint(GLFW_DECORATED, GLFW_FALSE);
         int width=config.at("width"),height=config.at("height");
         if (!scripted)
             fitWorkarea(width, height);
@@ -309,6 +313,7 @@ public:
                     int width, height;
                     glfwGetWindowSize(w, &width, &height);
                     fitWorkarea(width, height);
+                    glfwSetWindowAttrib(w, GLFW_DECORATED, GLFW_TRUE);
                     glfwSetWindowSize(w, width, height);
                     if (!direct_)
                         glfwSwapInterval(1);

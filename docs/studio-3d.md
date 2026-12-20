@@ -360,7 +360,18 @@ Agent 可用 `motion {"id":"hero","nodeFrames":["hand_r","#46"]}` 读取现场�
 
 同名覆盖在同一模型的所有同名表面上生效，包含同名的远景模型。在 `mesh.materials` 中，确切名称优先，其次为 `*` 通配覆盖，两者都没有时使用 glTF 的 `material.extras.ifscape`。覆盖会整体替换内置效果。新建具名覆盖时工作台会先带上当前有效的设置。glTF 的基础材质与源文件始终保留。使用不带名称的模型或内置形体时请选择 `*`。
 
+Windows D3D12 可在「涂层」独立调清漆强度、外层粗糙度和外层法线，或用拉丝的各向异性控制高光方向感。在同一角度对比时，可先把各向异性调到 0.8，再让局部旋转从 0° 转到 90°。工作台用角度显示，保存的 `anisotropyRotation` 以弧度叠加在模型原角度上。非金属折射率从 1 起，默认 1.5。页面下方可检查和替换各层的独立贴图。GL 和 Web 保留这些参数，显示基础材质。参见[清漆、拉丝和折射率](materials.md#清漆拉丝和折射率)。
+
 F8 点选反馈记录实际取样的模型和材质名。细节层级交替时拾取占比高的模型。若一个节点上有多个同名材质，贴图页可按编号检查不同底图，编辑仍会作用于同名槽。模型目录仅读取至多 8 MiB 的 JSON 元数据，超出时可能无法列出材质名与包围盒。按需查看表面和内嵌图时，每个模型连同读取的缓冲文件上限为 96 MiB，JSON 上限 16 MiB，单张图上限 8192² 像素。显示的是原始素材与当前草稿的设置，运行时脚本另行修改的外观可能不同。运行时生成或被脚本换成其他模型的对象只读。
+
+### 用一份材质给多个物体上釉
+
+1. 选中物体，在「试调材质 → 共享」搜索名称或目录。Windows 脚本项目会用独立播放器渲染当前页的样球，点击「球体」切换平板，点击角度每次转动 45°。样品使用固定照明，点选后在左侧看实际模型、灯光和镜头的效果。
+2. 第一次做材质时，先在「表面」「涂层」「贴图」等页调好，再回到「共享」输入 `窑色/青瓷`，选择「新建并引用」。确认后会立即新建 `assets/materials/窑色/青瓷.material.json`，并把当前槽的引用加入场景草稿。模型内嵌纹理和网格参数仍由原模型和实体提供。也可填写 `assets/` 开头的完整路径。
+3. 点选已有材质可试换。默认替换这个槽，勾选「试用时保留当前槽的局部设置」可保留原物体的染色等差异。勾选「同步到同名材质」可批量试用。调节参数只给相应槽加局部设置。点金色的参数名可让它继续跟随共享值。「解除引用」保留每个对象当下的效果。
+4. 只改当前对象时点「应用到草稿」。要把局部调好的效果给全项目使用，选择「共享 → 更新共享」，看同镜头对比和受影响的槽，再确认。列表统计当前场景，其他场景和预制件引用同一文件的地方也会生效。各自的局部设置继续优先。当前场景超过 128 个受影响对象时，仅预览前 128 个。
+
+**文件和场景各有撤销方式。** Ctrl + Z 撤销场景中的引用，Ctrl + S 保存场景。已创建的文件会保留。已有共享文件可在引用它的槽中选择「还原文件」，找回当前版本对应的上一份本地备份。新建、更新和还原都要先试载，外部改动会中止写入。请先保存或还原其他槽的试调。
 
 ## 让地面或墙面映出实时倒影
 
@@ -777,7 +788,9 @@ ifscape studio capture --session ID --view collision --out door-layer.png --json
 }
 ```
 
-`result.ticks` 是现场时刻，`result.tick` 是从所选起点额外推进的模拟步。`points` 按挂点顺序返回三维坐标。`space` 为 `frozen-world` 或 `model`。提供 `range` 会输出 `peaks.speed` 和 `peaks.reach`，每个挂点各一组 `tick` 与 `value`，相同峰值取第一次。加 `"samples":true` 才返回全段位置，含首尾。最多 2 个挂点、601 个时刻、合计 150 万个节点姿势。`"nodes":true` 返回数组 `[父索引, 名称, 是否蒙皮关节]`，`"skeleton":true` 还返回当前姿势下各节点的位置。此查询不播放、不修改草稿或修订号。
+`result.ticks` 是现场时刻，`result.tick` 是从所选起点额外推进的模拟步。`points` 按挂点顺序返回三维坐标。`space` 为 `frozen-world` 或 `model`。提供 `range` 会输出 `peaks.speed` 和 `peaks.reach`，每个挂点各一组 `tick` 与 `value`，相同峰值取第一次。加 `"samples":true` 才返回全段位置，含首尾。最多 2 个挂点、601 个时刻、合计 150 万个节点姿势。`"nodes":true` 返回数组 `[父索引, 节点选择器, 是否蒙皮关节]`，`"skeleton":true` 还返回当前姿势下各节点的位置。此查询不播放、不修改草稿或修订号。
+
+节点选择器可直接填入 `sockets[].node` 或 `nodeFrames`。唯一名称沿用原名，重名、无名或使用保留写法的节点返回 `"#序号"`。重名节点的原名可从 `nodeLabels["#序号"]` 查到。在「骨架与挂点」中按原名搜索即可看到各个编号。父索引 `-1` 表示根节点，`-2` 表示默认场景之外的节点。后者保留空选择器和原始数组位置，不能作为挂点。
 
 `settings` 只覆盖所列的 `mesh` 字段，其他参数沿用现场或模型默认值。支持 `animation`、`time`、`speed`、`loop`、`blendAnimation`、`blendTime`、`blendSpeed`、`blendLoop`、`blendWeight`、`fadeSeconds`。要清除现场混合，同时将 `blendAnimation` 设为空字符串、`blendWeight` 与 `fadeSeconds` 设为 0。确认后可用 `edit` 一次提交 `/entities/hero/mesh/animation` 等字段。动作资源的处理见[动作与镜头](motion3d.md)。
 
@@ -869,7 +882,23 @@ ifscape studio capture --session ID --view collision --out door-layer.png --json
 
 使用 `ifscape studio op --session ID --op materials --json` 可读取当前所选网格的材质名称、内置设置、场景覆盖、路径前缀和修订号。传入 `--args "@target.json"`，其中内容如 `{"id":"cube"}`，可直接查询其他实例。一次替换一个完整的具名覆盖，材质名也要按 JSON Pointer 转义。如需保留其他参数，请先读取原覆盖或当前适用的通配与内置效果。
 
-按命中结果查询时，可传 `{"id":"sword","file":"assets/sword.glb","slot":"steel","nodeIndex":2}`。后三项依次取自 `surface.usedModel`、`surface.material`、`surface.nodeIndex`，未返回节点编号时省略。`detail.path` 是已转义的编辑路径，`detail.settings` 是当前适用的覆盖，`detail.factors` 包含粗糙度等标量的取值与来源。若 `detail.materialIndices` 有多个编号，可再传 `materialIndex` 分别查明同名底图。
+按命中结果查询时，可传 `{"id":"sword","file":"assets/sword.glb","slot":"steel","nodeIndex":2}`。后三项依次取自 `surface.usedModel`、`surface.material`、`surface.nodeIndex`，未返回节点编号时省略。`detail.path` 是已转义的编辑路径，`detail.settings` 是当前适用的稀疏覆盖，`detail.resolved` 展开共享材质及局部设置，`detail.factors` 包含粗糙度等标量的取值与来源，`via:"shared"` 表示来自共享文件。若 `detail.materialIndices` 有多个编号，可再传 `materialIndex` 分别查明同名底图。
+
+- `material.read` 可在线或离线使用。传 `{"query":"窑色","offset":0,"limit":12}` 搜索，传 `{"file":"assets/materials/窑色/青瓷.material.json"}` 取 `material`、当前版本摘要 `source`、当前场景引用数量 `total` 和引用列表 `usage`。传 `files` 数组可批量读取 1～64 份内容。
+- `host.features` 有 `material.swatches` 时，可传 `{"shape":"sphere","angle":45,"items":[{"file":"assets/materials/窑色/青瓷.material.json"},{"material":{"source":"assets/materials/窑色/青瓷.material.json","roughness":0.6}}]}` 试算材质。形状可选 `sphere` 和 `tile`。每次 1～12 个样品，按顺序返回 `items[].image` 的 192×144 PNG 数据网址，失败项附 `code` 和 `reason`。
+- 下面是在线 `material.save` 参数。新文件传 `source:null`，更新传 `material.read` 返回的当前摘要，`stamp` 取最新工作台状态。可省略 `changes` 只写共享文件，或附带 1～128 个指向该文件的绑定，全部绑定可一起撤销。还原时仅传 `file`、`source`、`stamp` 和 `restore`，后者取 `material.read` 返回的 `previous.receipt`。
+
+```json
+{
+  "file": "assets/materials/窑色/青瓷.material.json",
+  "source": null,
+  "stamp": "<工作台 stamp>",
+  "material": {"color": "#74cbbf", "clearcoat": 0.75, "roughness": 0.14},
+  "changes": [
+    {"path": "/entities/cube/mesh/materials/*", "value": {"source": "assets/materials/窑色/青瓷.material.json", "metallic": 0.25}}
+  ]
+}
+```
 
 `detail.maps` 的每个入口列出原始 `model` 与当前 `current` 贴图、颜色空间、通道与来源。把任一非空贴图引用放进 `textures` 的 `items` 就能读取，例如 `{"items":[{"file":"assets/sword.glb","image":0},{"file":"assets/rust.png"}],"channel":"g","size":128}`。可带上 `materials` 返回的 `stamp` 防止换版。结果按请求顺序列出原尺寸、SHA-256 和 PNG 数据网址 `preview`，单张失败时有 `code` 和 `reason`。`channel` 默认 `rgba`，可选 `r`、`g`、`b`、`a`。`size` 是缩略图长边上限，范围 48～512。每次最多 12 张且 `数量 × size² ≤ 512²`。两个操作均支持离线 `studio project`。
 

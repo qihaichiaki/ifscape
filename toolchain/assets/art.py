@@ -38,6 +38,7 @@ def register(command):
         retarget_plan,
         ragdoll,
         root_motion,
+        swatches,
     )
 
     actor.register(actions)
@@ -58,6 +59,7 @@ def register(command):
     retarget_plan.register(actions)
     ragdoll.register(actions)
     root_motion.register(actions)
+    swatches.register(actions)
     for name, help_text in (
         ("model", "Inspect glTF 2.0 format, geometry, clips and skins"),
         ("ibl", "Bake an HDR, PNG or JPEG panorama to a prefiltered .ibl probe"),
@@ -230,6 +232,10 @@ def atlas(frames: list[Path], out: Path, columns: int | None, fps: float) -> dic
 
 
 def dispatch(args):
+    if args.action == "swatch":
+        from . import swatches
+
+        return swatches.dispatch(args)
     if args.action == "actor":
         from . import actor
 

@@ -290,7 +290,10 @@ def analyze(source, feet, clips, idle, clearance, pace):
 
 
 def analyze_rig(rig, feet, clips, idle, clearance, pace, *, nodes=None):
-    nodes = nodes if nodes is not None else [rig.node(foot) for foot in feet]
+    if nodes is None:
+        nodes = [rig.node(foot, code="gait", path=side) for foot, side in zip(feet, ("/left", "/right"))]
+    if len(set(nodes)) != 2:
+        raise Problem("gait", "Choose two distinct foot nodes.", feet=feet)
     if any(node not in rig.active for node in nodes):
         raise Problem("gait", "Choose foot nodes in the active scene.")
     body = Body(rig, nodes, None)

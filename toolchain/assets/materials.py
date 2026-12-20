@@ -25,17 +25,54 @@ def _number(value):
     return type(value) in (int, float) and -3.4e38 <= value <= 3.4e38
 
 
-def problems(value, *, embedded=False):
+def asset_path(path):
+    return (
+        isinstance(path, str)
+        and path.startswith("assets/")
+        and len(path.encode("utf8", "replace")) <= 240
+        and not any(c in path for c in ":\\\0")
+        and all(
+            part and not part.startswith(".") and not part.endswith((".", " ")) and part != "__pycache__"
+            for part in path.split("/")
+        )
+    )
+
+
+def source_path(path):
+    return asset_path(path) and path.endswith(".material.json")
+
+
+def resolve(value, read):
+    """Resolve one named mesh slot against a caller's immutable project or draft."""
+    for field, error in problems(value):
+        raise ValueError(f"{field}: {error}")
+    if "source" not in value:
+        return dict(value)
+    path = value["source"]
+    base = read(path)
+    for field, error in problems(base, library=True):
+        raise ValueError(f"{path}#/{field}: {error}")
+    return {**base, **{k: v for k, v in value.items() if k != "source"}}
+
+
+def problems(value, *, embedded=False, library=False):
     """Yield field name and diagnostic without loading images or importing NumPy."""
     if not isinstance(value, dict):
         yield "", "expected a material object"
         return
     for key, data in value.items():
-        if key in MAPS:
+        if key == "source":
+            if embedded or library:
+                yield key, "only mesh slots may reference a material source"
+            elif not source_path(data):
+                yield key, "expected a project-relative assets/*.material.json source"
+        elif key in MAPS:
             if not isinstance(data, str):
                 yield key, "expected a texture path"
             elif data and embedded:
                 yield key, "use glTF texture slots for embedded materials"
+            elif data and not asset_path(data):
+                yield key, "expected a texture under assets/"
             elif data and not data.lower().endswith((".png", ".jpg", ".jpeg")):
                 yield key, "expected a PNG or JPEG image"
         elif key in ("emission", "uvScale", "uvOffset", "scroll", "color"):

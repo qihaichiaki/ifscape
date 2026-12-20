@@ -12,7 +12,7 @@ const changes=(source,values)=>Object.keys(values).filter(k=>!matches(source[k],
 
 function hierarchy(nodes){
   const children=nodes.map(()=>[]),roots=[];
-  for(const [i,[parent]] of nodes.entries())(parent<0?roots:children[parent]).push(i);
+  for(const [i,[parent]] of nodes.entries())if(parent!==-2)(parent<0?roots:children[parent]).push(i);
   const stack=roots.reverse().map(index=>({index,level:0})),tree=[];
   while(stack.length){
     const item=stack.pop();
@@ -22,16 +22,16 @@ function hierarchy(nodes){
   return tree;
 }
 
-function initialSockets(nodes){
+function initialSockets({nodes,nodeLabels}){
   // Prefer a named extremity and its parent. No assumptions about any
   // particular exporter, joint order or character are required.
   let tip=-1;
   for(const term of [/(^|[._: -])(tip|end|edge)([._: -]|$)|尖端|刀尖|剑尖/i,/hand|grip|socket|palm|手腕/i,/./]){
-    tip=nodes.findIndex(([parent,name])=>parent>=0&&term.test(name));
+    tip=nodes.findIndex(([parent,key])=>parent>=0&&term.test(key.startsWith('#')?nodeLabels?.[key]||key:key));
     if(tip>=0)break;
   }
   if(tip<0)tip=nodes.findIndex(([,name])=>name);
-  if(tip<0)return nodes.length?[{node:'#0',offset:[0,0,0]}]:[];
+  if(tip<0)return [];
   let root=nodes[tip][0];
   while(root>=0&&!nodes[root][1])root=nodes[root][0];
   return (root<0?[tip]:[root,tip]).map(index=>({node:nodes[index][1],offset:[0,0,0]}));
@@ -62,7 +62,7 @@ class Motion extends Trial{
     this.id=request?'subject':this.target.id;
     this.meta=meta;
     this.tree=hierarchy(this.meta.nodes);
-    this.limit=Math.min(windowLimit,Math.max(1,Math.floor(1500000/Math.max(1,this.tree.length))-1));
+    this.limit=Math.min(windowLimit,Math.max(1,Math.floor(1500000/Math.max(1,this.meta.nodes.length))-1));
     this.beforeName=request?'绑定姿势':'现场动作';
     const entity=this.s.document.values.entities[this.id];
     if(!request&&!this.reviewClip&&this.live.scene===this.s.editorScene&&entity?.mesh?.model===this.meta.model)
@@ -89,7 +89,7 @@ class Motion extends Trial{
     this.mode=this.initialMode;
     this.settings=this.initialSettings(this.mode);
     this.tick=0;this.end=this.duration();this.trace=null;
-    this.sockets=initialSockets(this.meta.nodes);
+    this.sockets=initialSockets(this.meta);
     this.active=Math.max(0,this.sockets.length-1);
     this.guides.skeleton=this.tab==='bones';
     if(this.desk)this.syncGuides();

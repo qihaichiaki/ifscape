@@ -96,12 +96,15 @@ export async function inspectMotion(app,a){
   if(samples&&!range)motionError('输出采样序列需要指定 range。');
   if(settings!==undefined)requireKeys(settings,Object.keys(defaults));
   const r=await sample(player.api,target,{settings,tick,info:true,skeleton,sockets,range,advanceFrozen,nodeFrames:a.nodeFrames});
-  const {samples:rows,nodes:tree,...data}=r.motion;
+  const {samples:rows,nodes:tree,nodeLabels,...data}=r.motion;
   if(r.generation-player.startGeneration+1!==player.last.generation||r.frame!==player.last.frame)
     motionError('当前现场时刻已变化。','wrong_tick');
   const out={...target,scene:player.last.scene,ticks:player.ticks,frame:r.frame,generation:player.last.generation,
     space:target.model?'model':'frozen-world',hz,...data,nodeCount:tree.length};
-  if(nodes||skeleton)out.nodes=tree;
+  if(nodes||skeleton){
+    out.nodes=tree;
+    if(nodeLabels)out.nodeLabels=nodeLabels;
+  }
   if(sockets.length)out.sockets=sockets;
   if(rows){
     const {peaks}=measure(rows,data.origin,range.start);

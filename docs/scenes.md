@@ -49,7 +49,7 @@ if (entry.value("gate","") == "west") c.world.get("keeper").position = {-3,0,2};
   "scene": "scenes/tower.json",
   "arrival": {"gate": "west", "lamps": 3},
   "steps": [
-    {"op":"assert","path":"/state/lamps","eq":3},
+    {"op":"assert","path":"/state/lamps","eqPath":"/arrival/lamps"},
     {"op":"advance","frames":48},
     {"op":"reset"},
     {"op":"assert","path":"/arrival/gate","eq":"west"}
@@ -61,5 +61,7 @@ if (entry.value("gate","") == "west") c.world.get("keeper").position = {-3,0,2};
 python ifscape.py inspect ../MyGame --script west.json --json
 python ifscape.py study ../MyGame --script west.json --at 0,23,48 --select /arrival/gate
 ```
+
+每条 `assert` 只用一个比较条件。`eq` 比较固定值，`eqPath` 按 JSON Pointer 读取同一帧的另一处值。上例检查高塔是否接收了上个场景传来的灯数。两处都存在并且值相等才通过，两个显式 `null` 也相等。报告的 `found` 和 `expectedFound` 分别表示两侧路径是否存在，失败且右侧存在时还会给出 `expectedValue`。
 
 回放中的 `{"op":"scene","path":"scenes/tower.json","arrival":{"gate":"west"}}` 可直接换场。非空的入场数据出现在检查结果的 `/arrival` 下。[画面研读](study.md)保留这些数据，并在 A/B 对照时核验起点一致。记录过程中由玩法触发的转场会按原来的输入重新计算。

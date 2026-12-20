@@ -57,6 +57,33 @@ class Prefabs(unittest.TestCase):
         self.scene = self.path / "scenes/pier.json"
         self.doc = read_object(self.scene)
 
+    def test_material_sources_and_local_slots(self):
+        from toolchain.assets.materials import resolve
+
+        path = "assets/漆/铜绿.material.json"
+        base = dict(color="#00aa75", roughness=0.3, clearcoat=0.95, ior=1.6)
+        local = dict(source=path, roughness=0.49, anisotropy=0.4)
+        self.assertEqual(resolve(local, lambda _: base), dict(base, roughness=0.49, anisotropy=0.4))
+        self.assertEqual(base["roughness"], 0.3)
+        for invalid in (
+            "assets/a.json",
+            "assets/../blue.material.json",
+            "D:/box.material.json",
+            "assets/.old.material.json",
+        ):
+            with self.assertRaises(ValueError):
+                resolve(dict(source=invalid), lambda _: self.fail("opened unsafe source"))
+        self.doc["entities"][0]["mesh"] = {"materials": {"paint": local}}
+        write_json(self.scene, self.doc)
+        self.assertFalse(validate(self.project)["ok"])
+        write_json(self.path / path, base)
+        self.assertEqual(validate(self.project)["issues"], [])
+        for value in (dict(source=path), dict(roughness=1.5), dict(ior=0.88), dict(clearcoatMap="assets/missing.png")):
+            write_json(self.path / path, value)
+            issues = validate(self.project)["issues"]
+            self.assertIn(path, [x["file"] for x in issues], issues)
+            self.assertIn("scenes/pier.json", [x["file"] for x in issues], issues)
+
     def test_inheritance_and_ids(self):
         report = validate(self.project)
         self.assertTrue(report["ok"], report)

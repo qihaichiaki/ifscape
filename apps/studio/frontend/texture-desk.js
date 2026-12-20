@@ -1,5 +1,5 @@
 import {$,$$,esc,errorLabel,icon,num} from './ui.js';
-import {maps} from './material-values.js';
+import {maps,layerMaps} from './material-values.js';
 import {describe,images,refKey,short,title,originName,imageThumb,mapName} from './surface.js';
 
 const PAGE=12;
@@ -107,9 +107,10 @@ export class TextureDesk{
     const table=$('.map-table',root);
     if(!table)return;
     const m=this.trial.model,initial=m.original(),current=m.effective();
-    const keys=['albedo','normal','orm','occlusion','emissionMap'];
+    const keys=this.trial.tab==='layers'?layerMaps:['albedo','normal','orm','occlusion','emissionMap',
+      ...layerMaps.filter(key=>this.resolve(key).ref)];
     const rows=Object.fromEntries(keys.map(key=>[key,this.resolve(key)]));
-    const separate=rows.occlusion.ref&&refKey(rows.occlusion.ref)!==refKey(rows.orm.ref);
+    const separate=rows.occlusion?.ref&&refKey(rows.occlusion.ref)!==refKey(rows.orm.ref);
     const signature=JSON.stringify(maps.map(k=>current[k]||''));
     if(signature===this.signature)return;
     this.signature=signature;
@@ -208,7 +209,9 @@ export class TextureDesk{
     const heading=key==='orm'?'粗糙 / 金属':mapName[key];
     const hint=editKey(key)==='orm'&&!this.detail?.terrain?
       'R 遮蔽 · G 粗糙度 · B 金属度。替换 ORM 会同时接管三个通道。':
-      ({albedo:'RGB 为基色，A 为透明度。',normal:'RGB 切线空间法线。',emissionMap:'RGB 发光色。'}[key]||'');
+      ({albedo:'RGB 为基色，A 为透明度。',normal:'RGB 切线空间法线。',emissionMap:'RGB 发光色。',
+        clearcoatMap:'用 R 通道调制清漆强度。',clearcoatRoughnessMap:'用 G 通道调制清漆粗糙度。',
+        clearcoatNormal:'清漆层独立的切线空间法线。',anisotropyMap:'RG 表示切平面方向，B 乘拉丝强度。'}[key]||'');
     const box=$('.map-hero',root);
     box.innerHTML=`<div class="map-detail"><strong>${heading}</strong>
         <span>${origin} · ${['albedo','emissionMap'].includes(key)?'sRGB':'线性'}</span></div>

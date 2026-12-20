@@ -133,14 +133,10 @@ void checkFile(std::string_view file, bool model = false) {
     }
 }
 
-void checkMaps(const Material3D& surface) {
-    for (const auto* file : surface.textures())
-        checkFile(*file);
-}
 
 // Decode with the normal scene rules. A duplicated child may keep its
 // existing parent. Use placeholders only while validating the batch.
-void addVisuals(World& world, const Json& rows) {
+void addVisuals(World& world, const Json& rows, const World::DocumentLoader& read) {
     if (!rows.is_array() || rows.empty() || rows.size() > 64)
         throw std::invalid_argument("observer needs 1 to 64 visual additions");
     Json setup = {{"name", "preview"}, {"entities", rows}};
@@ -159,7 +155,7 @@ void addVisuals(World& world, const Json& rows) {
                 throw std::invalid_argument("unsupported observer addition field: " + key);
         }
     }
-    const auto additions = World::fromJson(setup);
+    const auto additions = World::fromJson(setup, read);
     for (const auto& row : rows) {
         const auto& source = additions.get(row.at("id").get<std::string>());
         if (source.mesh) {
@@ -168,8 +164,6 @@ void addVisuals(World& world, const Json& rows) {
             if (!mesh.lodModel.empty())
                 checkFile(mesh.lodModel, true);
             checkFile(mesh.texture);
-            for (const auto& [key, material] : mesh.materials)
-                checkMaps(material);
         }
         auto& entity = world.create(source.id);
         const auto instance = entity.instance;
@@ -187,6 +181,8 @@ void addVisuals(World& world, const Json& rows) {
 Json Runtime::observe(const Json& request) {
     if (!live_ || !live_->graphics) throw std::runtime_error("observer needs an active renderer");
     auto& c = context();
+    const World::DocumentLoader read = [&](const std::string& name) { return c.readJson(name); };
+    scene::MaterialLibrary library(read);
     Json result = {{"ok", true}, {"frame", c.frame}, {"generation", generation_}};
     if (request.contains("inputTrack")) {
         result["inputTrack"] = sampleInput(request.at("inputTrack"));
@@ -218,7 +214,7 @@ Json Runtime::observe(const Json& request) {
             World studio;
             studio.media_ = live_->assets;
             studio.sockets_ = live_->socketCache;
-            addVisuals(studio, request.at("additions"));
+            addVisuals(studio, request.at("additions"), read);
             sample(studio, nullptr);
         } else
             sample(c.world, nullptr);
@@ -335,8 +331,7 @@ Json Runtime::observe(const Json& request) {
                         e.mesh->materials.erase(slot);
                     } else {
                         Material3D material;
-                        scene::patch(material, value);
-                        checkMaps(material);
+                        library.apply(material, value);
                         e.mesh->materials.insert_or_assign(slot, std::move(material));
                     }
                 }
@@ -364,7 +359,7 @@ Json Runtime::observe(const Json& request) {
         }
     }
     if (request.contains("additions"))
-        addVisuals(world, request.at("additions"));
+        addVisuals(world, request.at("additions"), read);
     if (request.contains("hidden")) {
         for (const auto& key:request.at("hidden")) {
             if (auto* e = world.find(key.get<std::string>()))
