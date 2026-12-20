@@ -1,5 +1,37 @@
 # 给房间布光
 
+## 调色与镜头响应
+
+先检查未调色的画面，确认灯和材质的亮度关系，再选择响应曲线。优先对照暗处的可交互物、亮处的标志和人物皮肤。在场景 `environment` 或 Lua `c.environment` 里设置。连续数值可在镜头序列中插值。
+
+```json
+{
+  "filmic": true, "exposure": 0.2,
+  "warmth": 0.08, "tint": -0.03,
+  "contrast": 0.96, "saturation": 0.95
+}
+```
+
+- 默认 `filmic: false` 保持原有中间调和峰值压缩。可选的胶片曲线固定 18% 中灰点，使强光逐渐靠近白色，深色会更暗。该曲线为若境独立实现。制作参考可对照 [Blender 的显示变换说明](https://docs.blender.org/manual/en/5.0/render/color_management/displays_views.html)。
+- `warmth` 和 `tint` 均从 −1 到 1，默认 0。正值分别偏暖、偏洋红。增益按中性灰的亮度归一化。`contrast` 在 0.25 到 2 之间，默认 1，以中灰为基准。曝光单位为档。调整基于 sRGB 原色的线性光，最后输出 SDR sRGB。
+
+已有调色软件导出的三维查色表时，在项目外保留源文件，转换后引用 `assets/` 下的新文件。先核实调色表的输入和输出色彩空间相同。
+
+```powershell
+python ifscape.py asset look .\Dawn.cube --space srgb -o "$p\assets\color\dawn.look" --json
+python ifscape.py validate $p --json
+```
+
+```json
+{ "look": "assets/color/dawn.look", "lookStrength": 0.65 }
+```
+
+`--space srgb` 用于屏幕 sRGB 到 sRGB 的变换，应用在色调映射和 sRGB 编码之后、抖动之前。`--space linear` 用于场景线性 RGB 到线性 RGB 的变换，放在白平衡、饱和度与对比度之后、色调映射之前。线性表的定义域需覆盖期望保留的高光。输入逐通道裁至 `DOMAIN_MIN`、`DOMAIN_MAX`，缺省为 0 和 1。Log、ACES、其他色域及相机专用表应在原工具完成空间转换。两个阶段的区别可参考 [Unreal 的查色表使用说明](https://dev.epicgames.com/documentation/en-us/unreal-engine/using-lookup-tables-for-color-grading-in-unreal-engine)。
+
+支持 2–65 阶纯三维 [Adobe Cube](https://kono.phpage.fr/images/a/a1/Adobe-cube-lut-specification-1.0.pdf#page=13)，红色轴变化最快，文件上限 32 MiB。输出为半精度体纹理，采用[四面体插值](https://opencolorio.readthedocs.io/en/stable/api/enums.html)。`lookStrength` 默认 1，设为 0 可对照无查色表的结果。清空 `look` 解除引用。3D 景深合成后只调色一次，画布 UI 保持自身颜色。缺少浮点渲染目标的 Web 设备无法保留同等高亮范围。
+
+在 `/resources/gpu/stage/color` 检查表的空间、尺寸、显存估算和胶片曲线状态。运行 `python -m tests cli.look grading` 可检查文件读写、灰阶、色轴、非默认定义域和镜头切换。
+
 ## 原生地平线遮蔽
 
 在 Studio 的「镜头与光照 → 成像」开启「原生地平线遮蔽」，或在场景的 `environment` 中加入以下字段。第三人称运动模板已开启。建议从墙脚、角色脚底、格栅中透出的光开始比较。同一材质需要在正对光源和背光两种条件下观察。
