@@ -85,6 +85,15 @@ def run(args, scratch, engine, platform):
     cli("test", "--no-build", "--report", root / "other.json", game=sibling)
     summary = {"first": first, "secondGame": other, "changes": {}}
     if platform == "windows":
+        require(not any(s.endswith("windows.cpp.obj") for s in other["targets"]["objects"]), other)
+        scripted = root / "独立脚本"
+        shutil.copytree(host.ROOT / "templates/basic2d", scripted)
+        shell = compile_game(game=scripted)
+        require(not shell["engine"]["compiled"], shell)
+        require(shell["targets"]["compiled"] == 1 and shell["targets"]["objects"][0].endswith(".rc.res"), shell)
+        require(shell["targets"]["links"] == ["basic2d.exe"], shell)
+        cli("test", "--no-build", "--headless", "--report", root / "scripted.json", game=scripted)
+        summary["scripted"] = shell
         # A precompiled API header must never get ahead of an earlier game
         # directive. Exercise both directions without deleting the build.
         source = sibling / "src/game.cpp"

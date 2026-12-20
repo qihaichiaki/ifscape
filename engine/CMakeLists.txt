@@ -154,7 +154,19 @@ endif()
 if(IFSCAPE_EXPORT_ENGINE)
   set(public_targets ifscape_navigation ifscape_core ifscape_render ifscape_platform ifscape_audio ifscape_codecs ifscape_lua box2d reactphysics3d)
   if(NOT EMSCRIPTEN)
-    list(APPEND public_targets glad glfw)
+    # A shared tree holds one platform and profile. WinMain and the Lua
+    # adapter never read project headers or depend on a game's ID. Export
+    # the objects directly so every player still owns its resource and link.
+    add_library(ifscape_windows_entry OBJECT src/platform/windows.cpp)
+    target_include_directories(ifscape_windows_entry PRIVATE src)
+    target_compile_definitions(ifscape_windows_entry PRIVATE _CRT_SECURE_NO_WARNINGS)
+    target_link_libraries(ifscape_windows_entry PRIVATE ifscape_render)
+    if(IFSCAPE_DEV)
+      target_sources(ifscape_windows_entry PRIVATE src/playtest/windows_io.cpp)
+    endif()
+    add_library(ifscape_script_entry OBJECT src/scripting/script_game.cpp)
+    target_link_libraries(ifscape_script_entry PUBLIC ifscape_core)
+    list(APPEND public_targets glad glfw ifscape_windows_entry ifscape_script_entry)
   endif()
   # Player builds import the cache from the build root.
   export(TARGETS ${public_targets} FILE "${PROJECT_BINARY_DIR}/IfscapeTargets.cmake")
