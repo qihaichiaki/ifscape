@@ -33,7 +33,10 @@ struct Session {
     Context ctx;
     std::unique_ptr<CellStream> cells;
     Physics physics;
-    animation::Sockets sockets;
+    // World copies share the current session's CPU rig and pose cache
+    // without extending the lifetime of the player or its mounted assets.
+    std::shared_ptr<animation::Sockets> socketCache = std::make_shared<animation::Sockets>();
+    animation::Sockets& sockets = *socketCache;
     std::shared_ptr<Graphics> graphics;
 #ifdef IFSCAPE_DEV
     // Retain the last game draw while the editor uses the same renderer.

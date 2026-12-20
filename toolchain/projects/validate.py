@@ -247,6 +247,9 @@ class Check:
 
     def entity(self, path: str, obj: dict):
         self.fields(path, obj, vectors={"position": 3, "rotation": 3, "scale": 3}, flags="visible")
+        node = obj.get("parentNode", "")
+        if not isinstance(node, str) or "\0" in node or node == "*":
+            self.issue(path + "/parentNode", "expected a unique glTF node name or #index")
         self.obj(path, obj, "properties")
         if "body2d" in obj and "body3d" in obj:
             self.issue(path, "an entity can only have one physics body")
@@ -594,13 +597,19 @@ class Check:
             except Problem as exc:
                 self.issue(path, str(exc))
                 continue
+            templates = {}
             for suffix, part in flatten(prefabs[key]):
                 self.entity(path + suffix, part)
                 sounds.component(path + suffix, part, prefab=True)
+                if suffix and part.get("parentNode") and isinstance(part["parent"], str):
+                    self.attachment(path + suffix, part, templates.get(part["parent"]))
+                if isinstance(part.get("id", ""), str):
+                    templates[part.get("id", "")] = part.get("mesh")
         if not isinstance(data.get("entities"), list):
             self.issue("/entities", "expected an array")
             return
         parents, locations, bodies = {}, {}, {}
+        models, links = {}, []
         for i, item in enumerate(data["entities"]):
             path = f"/entities/{i}"
             if not isinstance(item, dict):
@@ -625,8 +634,14 @@ class Check:
                     self.issue(where + "/parent", "expected a parent id")
                     parent = ""
                 parents[name], locations[name] = parent, where
+                if "mesh" in part:
+                    models[name] = part["mesh"]
+                if part.get("parentNode"):
+                    links.append((where, part, parent))
                 if "joints3d" in data and not parent and isinstance(part.get("body3d"), dict):
                     bodies[name] = part["body3d"]
+        for where, part, parent in links:
+            self.attachment(where, part, models.get(parent))
         if "joints3d" in data:
             from toolchain.projects.joints3d import check_joints
 
@@ -648,6 +663,18 @@ class Check:
                     break
                 name = parents[name]
             checked.update(chain)
+
+    def attachment(self, path, obj, mesh):
+        node = obj["parentNode"]
+        if not isinstance(node, str) or "\0" in node or node == "*":
+            return
+        path += "/parentNode"
+        if not isinstance(mesh, dict) or mesh.get("instances"):
+            self.issue(path, "parentNode requires a parent with one glTF model")
+            return
+        # A socket always uses the primary rig, even when a distant LOD
+        # replaces visual geometry or the attached node itself is hidden.
+        self.nodes(path, {node: True}, mesh.get("model"))
 
     def nodes(self, path, rules, model, lod=None, *, collision=False):
         if not isinstance(rules, dict) or any(

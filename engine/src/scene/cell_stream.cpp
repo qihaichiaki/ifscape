@@ -42,6 +42,8 @@ void CellStream::transfer(World& w, const Set& arriving, const Set& departing) {
     // Construct a detached batch. A bad document, collision proxy, voice
     // budget, or id must leave current entities and references untouched.
     World batch;
+    batch.media_ = w.media_;
+    batch.sockets_ = w.sockets_;
     uint64_t instance = w.nextInstance_;
     for (auto key : arriving) {
         const auto& cell = index_.cells[key];
@@ -78,6 +80,9 @@ void CellStream::transfer(World& w, const Set& arriving, const Set& departing) {
             require(finitePoint(joint.anchor), id + ": invalid translated joint anchor");
         }
     }
+    for (const auto& [id, entity] : batch.objects_)
+        if (!entity.parentNode.empty())
+            batch.matrix(id);
     auto removing = [&](const std::string& id) {
         auto member = owner(id);
         return member && departing.contains(*member);

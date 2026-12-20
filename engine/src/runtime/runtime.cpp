@@ -205,6 +205,12 @@ void Runtime::replace(std::string scene, std::optional<uint32_t> seed, const Ses
         const auto description = s.data->json(s.scene);
         c.world = World::fromJson(description, [&](const std::string& name) { return s.data->json(name); });
         c.world.media_ = s.assets;
+        c.world.sockets_ = s.socketCache;
+        // Validate authored attachments before a game hook can observe or
+        // mutate them. The initial decode only had the structural document.
+        for (const auto& [id, entity] : c.world.entities())
+            if (!entity.parentNode.empty())
+                c.world.matrix(id);
         if (description.contains("partition")) {
             s.cells = std::make_unique<CellStream>(description.at("partition"), paths_, c.world);
             s.cells->update(c);
@@ -630,6 +636,13 @@ Json Runtime::inspect() const {
         const std::string id=e.at("id");
         const Mat4 m=c.world.matrix(id);
         e["worldPosition"]={m[3].x,m[3].y,m[3].z};
+        if (e.contains("parentNode")) {
+            const auto& child = c.world.get(id);
+            const auto node = c.world.nodeFrame(child, c.world.get(child.parent));
+            auto& columns = e["parentNodeFrame"] = Json::array();
+            for (int i = 0; i < 4; ++i)
+                columns.push_back({node[i].x, node[i].y, node[i].z});
+        }
         objects[id]=std::move(e);
     }
     j.erase("prefabs");

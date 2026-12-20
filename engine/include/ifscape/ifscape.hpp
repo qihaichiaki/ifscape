@@ -109,6 +109,7 @@ struct MorphWeight3D {
 };
 namespace animation {
 struct GraphState;
+class Sockets;
 }
 // Named glTF subtrees. The closest rule wins, "*" changes the default
 // and "#N" addresses an exact node index. Entity copies share the rules.
@@ -251,6 +252,9 @@ struct Joint3D {
 };
 struct Entity : Transform {
     std::string id, parent;
+    // Empty inherits the entity transform. Otherwise inherit a glTF node
+    // in the parent's primary mesh, by unique name or #index.
+    std::string parentNode;
     bool visible = true;
     Json properties = Json::object();
     std::optional<Sprite> sprite;
@@ -378,6 +382,9 @@ public:
     void defineCollisionMesh(std::string name, CollisionMesh3D geometry);
     const std::shared_ptr<const CollisionMesh3D>& collisionMesh(const Entity& entity) const;
     Mat4 matrix(const std::string& id) const;
+    // Omit local to keep the world transform. Supply Transform{} to snap.
+    void attach3D(const std::string& id, std::string parent, std::string node, std::optional<Transform> local = {});
+    void detach3D(const std::string& id);
     Vec3 localPoint(const std::string& id,Vec3 worldPoint) const;
     Vec3 worldPoint(const std::string& id,Vec3 localPoint) const;
     void validate() const;
@@ -389,6 +396,9 @@ private:
     friend class Runtime;
     friend class CellStream;
     std::weak_ptr<class Assets> media_;
+    std::weak_ptr<animation::Sockets> sockets_;
+    Mat4 spatial(const Entity& object, bool unmounted) const;
+    Mat4 nodeFrame(const Entity& object, const Entity& owner) const;
     using MeshVariants = std::map<NodeRules3D::Values, std::shared_ptr<const CollisionMesh3D>>;
     mutable std::map<std::string, MeshVariants> collisionMeshes_;
     std::pair<bool, bool> validatePhysics(bool mount = false) const;

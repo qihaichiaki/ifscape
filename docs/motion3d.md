@@ -123,6 +123,37 @@ c.constraint3D("actor", 2, {
 
 这套控制方式参考了 [ozz 的两段 IK 示例](https://guillaumeblanc.github.io/ozz-animation/samples/two_bone_ik/)和 [Unreal 的关节方向控制](https://dev.epicgames.com/documentation/en-us/unreal-engine/animation-blueprint-two-bone-ik-in-unreal-engine)。若境在模型空间用三角形求解，默认保留骨长，渲染、投影、命中判定与挂点使用同一套姿势。
 
+### 把道具交到角色手中
+
+给道具设置 `parent` 和 `parentNode`，它就能跟随手部或武器骨骼。在场景里可直接放置下面这组对象。
+
+```json
+[
+  {"id":"watch","mesh":{"model":"assets/actor.glb","animation":"Walk_Loop"}},
+  {"id":"lamp","parent":"watch","parentNode":"hand_r","scale":[0.36,0.36,0.36],
+   "mesh":{"model":"assets/lamp.glb"}},
+  {"id":"flame","parent":"lamp","position":[0,0.65,0],
+   "light":{"color":"#ffc067","intensity":2}}
+]
+```
+
+道具位置、旋转和缩放相对于挂点。只给 `parent` 时仍然继承普通的对象变换。预制件里的子节点也可写 `parentNode`，由合成器填写父对象。分区里的挂点会随分区平移。挂点始终取主模型经过动画、分层和约束后的姿势，与模型是否显示、远景 LOD、渲染帧率无关。光源、声音与普通子对象跟随同一变换。
+
+```lua
+-- 靠近后接住，保持道具当前的世界姿态
+c.attach3D("lamp", "watch", "hand_r")
+-- 需要精确握持时，可直接给局部姿态。空表将对齐到挂点并使用单位缩放。
+c.attach3D("lamp", "watch", "hand_r", {position={0,0.04,0},rotation={0,0,90},scale={0.36,0.36,0.36}})
+-- 脱手时保留世界姿态，道具变成场景根对象
+c.detach3D("lamp")
+```
+
+在更新逻辑中使用。若同一步还会调整角色动画或物理，可在 `afterPhysics` 的最后处理交接。C++ 对应 `c.world.attach3D(id, parent, node[, local])` 与 `c.world.detach3D(id)`，其中 `local` 为 `Transform`。删除父对象会一并删除仍挂在它下面的对象。若需要保留道具，请先摘下。分区内创建的对象摘下后仍属于原分区。
+
+- 使用唯一的节点名。重名、无名或名称为 `*` 时用 `#46` 这样的 glTF 原始下标。节点须位于默认场景，父对象须有独立 glTF 模型。静态实例群没有单独可选的骨骼。物理体必须留在根层级，不能用挂点驱动。
+- 接住或摘下时需要能用平移、旋转、缩放表示结果。奇异变换和无法保留的剪切会被拒绝，原挂接不变。父链有非等比缩放时，请校对握姿，或明确指定新的局部变换。
+- `inspect` 中 `parentNodeFrame` 的四列是父模型空间的 X、Y、Z 基向量和原点。开发版观察请求 `{"onlyMotion":true,"motion":{"id":"watch","nodeFrames":["hand_r","#22"]}}` 返回同格式的世界空间列向量，每次最多 64 个节点。只有在载入工程媒体的世界中才能求实际骨骼姿势。
+
 ### 跟踪骨骼与尾迹
 
 在 `afterPhysics` 可以读到本帧画面使用的姿态。以下片段假设有一个名为 `tip.L` 的 glTF 节点。模型局部基向量变换到世界后保留缩放，位于返回值的 `x, y, z`。请为挂点取唯一的名字，重名时使用第一项。逻辑采样始终采用完整模型，即使处于远景或没有窗口。

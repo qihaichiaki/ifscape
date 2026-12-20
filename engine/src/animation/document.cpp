@@ -117,6 +117,8 @@ Document readInlineDocument(std::span<const uint8_t> bytes, const std::string& n
 }
 void Sockets::trim(const std::set<std::string>& keep) {
     last_ = Sample{};
+    for (auto& item : attached_)
+        item.reset();
     const auto unused = [&](const auto& item) { return !keep.contains(item.first); };
     std::erase_if(rigs_, unused);
     std::erase_if(layouts_, unused);
@@ -211,22 +213,40 @@ Mat4 Sockets::sample(Assets& assets,const World& world,const std::string& id,std
     const auto& mesh=*entity.mesh;
     if (mesh.model.starts_with("@")) throw std::invalid_argument(id+": primitives have no sockets");
     const auto& rig=this->rig(assets,mesh.model);
+    const auto base = world.matrix(id);
     if (node.starts_with("#")) {
         const auto index = rig.resolve(node, mesh.model);
-        return world.matrix(id) * pose(rig, mesh, index).matrices.at(index);
+        return base * pose(rig, mesh, index, entity.instance).matrices.at(index);
     }
     const auto found=rig.nodeNames.find(node);
     if (found==rig.nodeNames.end())
         throw std::invalid_argument(id+": missing glTF node "+std::string(node)+" in "+mesh.model);
-    return world.matrix(id) * pose(rig, mesh, found->second).matrices.at(found->second);
+    return base * pose(rig, mesh, found->second, entity.instance).matrices.at(found->second);
+}
+Mat4 Sockets::attachment(Assets& assets, const Entity& owner, std::string_view node) {
+    const auto& mesh = *owner.mesh;
+    const auto& model = rig(assets, mesh.model);
+    const auto index = model.resolve(node, mesh.model);
+    return pose(model, mesh, index, owner.instance).matrices.at(index);
 }
 float Sockets::morph(Assets& assets,const Mesh& mesh,std::string_view node,std::string_view target) {
     const auto& r=rig(assets,mesh.model);
     const auto index=r.morphIndex(node,target);
     return pose(r,mesh).morphs.at(index);
 }
-const Pose& Sockets::pose(const Rig& rig, const Mesh& mesh, std::optional<size_t> node) {
-    auto& s = last_;
+const Pose& Sockets::pose(const Rig& rig, const Mesh& mesh, std::optional<size_t> node, uint64_t instance) {
+    // Draw order, shadows and audio may visit several owners in turn.
+    // Bounded, lazily allocated slots; collisions only cost reevaluation.
+    // Never cache solely by tick: graph, constraint and editor changes can
+    // each produce multiple poses of the same owner in one tick.
+    auto* entry = &last_;
+    if (instance && rig.nodes.size() <= 512) {
+        auto& slot = attached_[instance % attached_.size()];
+        if (!slot)
+            slot = std::make_unique<Sample>();
+        entry = slot.get();
+    }
+    auto& s = *entry;
     const auto* transition = mesh.graph ? mesh.graph->transition.get() : nullptr;
     const auto* correction = mesh.graph ? mesh.graph->correction.get() : nullptr;
     if (mesh.animation.empty() && mesh.blendAnimation.empty() && mesh.layers.empty() &&

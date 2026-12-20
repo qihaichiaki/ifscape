@@ -1,6 +1,7 @@
 #pragma once
 #include "assets/assets.hpp"
 #include "hierarchy.hpp"
+#include <array>
 #include <glm/gtc/quaternion.hpp>
 
 namespace ifscape::animation {
@@ -160,10 +161,11 @@ public:
   void validateNodes(Assets& assets, const Mesh& mesh, const NodeRules3D& rules);
   const Rig& rig(Assets& assets, const std::string& file);
   Mat4 sample(Assets& assets, const World& world, const std::string& entity, std::string_view node);
+  Mat4 attachment(Assets& assets, const Entity& owner, std::string_view node);
   float morph(Assets& assets, const Mesh& mesh, std::string_view node, std::string_view target);
 
 private:
-  const Pose& pose(const Rig& rig, const Mesh& mesh, std::optional<size_t> node = {});
+  const Pose& pose(const Rig& rig, const Mesh& mesh, std::optional<size_t> node = {}, uint64_t instance = 0);
   struct Sample {
       const Rig* rig{};
       std::string clip, blend;
@@ -180,5 +182,6 @@ private:
     std::map<std::string,Rig> rigs_;
     std::map<std::string, NodeLayout> layouts_;
     Sample last_;
+    std::array<std::unique_ptr<Sample>, 32> attached_;
 };
 } // namespace ifscape::animation

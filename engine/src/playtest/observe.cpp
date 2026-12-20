@@ -87,11 +87,15 @@ void addVisuals(World& world, const Json& rows) {
     std::set<std::string> anchors;
     for (const auto& row : rows) {
         const auto parent = row.value("parent", "");
-        if (!parent.empty() && world.find(parent) && anchors.insert(parent).second)
-            setup["entities"].push_back({{"id", parent}});
+        if (!parent.empty() && world.find(parent) && anchors.insert(parent).second) {
+            auto& anchor = setup["entities"].emplace_back(Json{{"id", parent}});
+            const auto& owner = world.get(parent);
+            if (owner.mesh && owner.mesh->instances.empty())
+                anchor["mesh"] = {{"model", owner.mesh->model}};
+        }
         for (const auto& [key, value] : row.items()) {
             if (key != "id" && key != "parent" && key != "position" && key != "rotation" && key != "scale" &&
-                key != "mesh" && key != "light" && key != "probe")
+                key != "mesh" && key != "light" && key != "probe" && key != "parentNode")
                 throw std::invalid_argument("unsupported observer addition field: " + key);
         }
     }
@@ -112,6 +116,9 @@ void addVisuals(World& world, const Json& rows) {
         entity = source;
         entity.instance = instance;
     }
+    for (const auto& row : rows)
+        if (row.contains("parentNode"))
+            world.matrix(row.at("id").get<std::string>());
 }
 } // namespace
 
@@ -149,6 +156,8 @@ Json Runtime::observe(const Json& request) {
     if (request.value("onlyMotion", false)) {
         if (isolated) {
             World studio;
+            studio.media_ = live_->assets;
+            studio.sockets_ = live_->socketCache;
             addVisuals(studio, request.at("additions"));
             sample(studio, nullptr);
         } else
@@ -197,6 +206,10 @@ Json Runtime::observe(const Json& request) {
         !request.contains("hidden") && !request.contains("additions"))
         view.regions_ = c.regions_;
     auto& world=view.world;
+    if (isolated) {
+        world.media_ = live_->assets;
+        world.sockets_ = live_->socketCache;
+    }
     auto edits = request.value("previews", Json::array());
     if (!edits.is_array() || edits.size() > 128)
         throw std::invalid_argument("observer needs at most 128 entity previews");
