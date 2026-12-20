@@ -97,6 +97,7 @@ void Assets::clear() {
     totalBytes -= resident_;
     totalFiles -= cache_.size();
     cache_.clear();
+    dependencies_.clear();
     pool_.clear();
     resident_ = size_ = hits_ = 0;
 }
@@ -239,12 +240,37 @@ Assets::Trial::~Trial() {
     owner_->hits_=hits_;
     owner_->retain(existing_);
 }
+void Assets::dependencies(const std::string& name, Names files) {
+    if (!files.empty())
+        dependencies_.insert_or_assign(name, std::move(files));
+}
+void Assets::expand(Names& files) const {
+    for (const auto& [key, refs] : dependencies_)
+        if (files.contains(key))
+            files.insert(refs.begin(), refs.end());
+}
+void Assets::trimMedia(const Names& files) {
+    if (tracking_)
+        return;
+    std::erase_if(cache_, [&](const auto& row) {
+        if (!row.first.starts_with("assets/") || files.contains(row.first))
+            return false;
+        const auto ext = assetExtension(row.first);
+        if (ext != ".png" && ext != ".jpg" && ext != ".jpeg" && ext != ".glb" && ext != ".gltf" && ext != ".bin" &&
+            ext != ".ibl")
+            return false;
+        release(row.second);
+        return true;
+    });
+    std::erase_if(dependencies_, [&](const auto& row) { return !cache_.contains(row.first); });
+}
 void Assets::retain(const std::set<std::string>& names) {
     std::erase_if(cache_,[&](const auto& item) {
         if (names.contains(item.first)) return false;
         release(item.second);
         return true;
     });
+    std::erase_if(dependencies_, [&](const auto& row) { return !cache_.contains(row.first); });
 }
 
 void Saves::configure(fs::path root,std::string project) {

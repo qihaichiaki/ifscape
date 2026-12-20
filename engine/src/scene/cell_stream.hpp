@@ -7,7 +7,9 @@ namespace ifscape {
 class CellStream {
   public:
     CellStream(const Json& spec, const Paths& paths, const World& world);
-    void update(Context& ctx);
+    bool update(Context& ctx);
+    bool requestedTrim() const { return pendingTrim_; }
+    void trimmed(uint64_t files, uint64_t bytes);
     bool overrideSources(Context& ctx, std::vector<Vec3> points, const std::vector<std::string>& pins);
     Json state() const;
     void inspect(Json& report) const;
@@ -21,6 +23,8 @@ class CellStream {
     std::vector<std::string> requested_;
     size_t checked_{};
     uint64_t frame_{}, activations_{}, departures_{};
+    bool pendingTrim_{};
+    uint64_t trims_{}, discardedFiles_{}, discardedBytes_{};
     std::optional<size_t> owner(std::string_view id) const;
     bool change(Context& ctx, std::vector<Vec3> points, Set pins);
     void transfer(World& world, const Set& arriving, const Set& departing);

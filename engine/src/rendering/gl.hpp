@@ -105,6 +105,7 @@ public:
     size_t bytes() const;
     size_t aliases() const { return aliases_.size(); }
     size_t sharedBytes() const { return sharedBytes_; }
+    void trim(const Assets::Names& keep, std::set<const Texture*>& referenced);
     void describeCooked(Json& result) const;
 
   private:
@@ -120,6 +121,7 @@ public:
     struct Cooked {
         std::map<std::string, std::string> index, used;
         std::map<std::string, const Texture*> uploads;
+        std::map<std::string, size_t> mipCounts;
         std::set<std::string> fallback, failed;
         std::string error;
         size_t bytes{}, levels{};

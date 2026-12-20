@@ -21,6 +21,10 @@ public:
     explicit Probes(Assets& assets);
     void preload(const std::string& file);
     void prepare(const World& world);
+    void trim(const Assets::Names& keep) {
+        clearFrame();
+        std::erase_if(maps_, [&](const auto& item) { return !keep.contains(item.first); });
+    }
     void clearFrame() { rooms_.clear(); background_=nullptr; }
     void gather(const World& world);
     Pair select(Vec3 point,float radius) const;

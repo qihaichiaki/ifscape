@@ -117,6 +117,7 @@ const Texture* Textures::cooked(const std::string& name) {
         const auto& stable = cache_.emplace(key, std::move(texture)).first->second;
         store.used.emplace(name, id);
         store.uploads.emplace(id, &stable);
+        store.mipCounts.emplace(id, levels.size());
         store.bytes += stable.bytes;
         store.levels += levels.size();
         return &stable;
