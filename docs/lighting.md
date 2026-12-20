@@ -190,6 +190,32 @@ Windows 默认 `auto`，优先请求 4.3 核心上下文并核实计算与存储
 - `mirrorScale` 是长宽相对屏幕的比例，0 关闭，1 全分辨率。开销包括一次场景重绘、深度和颜色贴图、逐级缩小。通常从 0.5 开始测试。每帧查看 `stage.reflectionDraws` 和 `stage.targetBytes`。镜头序列平滑移动平面点和法线，在关键帧切换分辨率。
 - 材质的 `mirror` 在 0 到 1 之间，决定用多少实时倒影替代环境镜面反射。金属度、观看角度、法线、粗糙度仍会影响实际表现。粗糙度对应的模糊在屏幕空间近似，斜面上的法线扰动限制在画面的 ±4.5%。镜像通道只绘制天空与不透明网格，在平面正面一厘米处裁切，避免反复绘制自身。不含屏幕空间效果、透明网格或递归镜像。海面的反射单独计算。
 
+## 让金属映出近处的物体
+
+Windows 的 GL 4.3 路径可从当前画面追踪反射。例如在潮湿的石砖、光滑的金属和弯曲的盔甲上使用。主要反射面仍可单独用平面镜，画面之外的环境用全景或局部探针补充。在场景的 `environment` 中设置以下参数。
+
+```json
+{
+  "screenReflections": 0.85,
+  "reflectionDistance": 35,
+  "reflectionThickness": 0.15,
+  "reflectionRoughness": 0.56
+}
+```
+
+| 参数 | 取值及效果 |
+| --- | --- |
+| `screenReflections` | 0 到 1。默认 0，不分配专用目标。设为 1 可查看完整效果 |
+| `reflectionDistance` | 射线的最大世界长度，正数，默认 35 米。远端逐渐回到环境光 |
+| `reflectionThickness` | 射线与相机深度表面的允许误差，正数，默认 0.15 米。细栏杆或薄物体后方拖出长倒影时调低，倒影破碎时试着调高 |
+| `reflectionRoughness` | 0.1 到 1，默认 0.56。高于此粗糙度只使用已有镜面光。调低可减少追踪开销 |
+
+四项都可用 `c.environment({...})` 调节或通过镜头序列插值。着色时保留材质实际法线、镜面响应与原有环境镜面光。命中后按距离和表面方向过滤反射光，仅替代未使用平面镜的镜面分量。天空、透明材质、水面、粒子和界面不参与追踪。背面、遮挡后和屏外没有完整信息，靠近屏幕边缘的反射会衰减。细小高光和遮挡交界仍可能抖动，可配合时间抗锯齿。严整的镜厅建议使用上面的共享平面镜。
+
+运行时查看 `resources.gpu.stage.screenReflections` 的 `requested`、`supported`、`enabled` 和 `targetBytes`。分辨率过高导致分层深度数据超过设备单个存储块上限时，该项不启用。帧分析中的 `reflectionGrid`、`reflectionTrace` 和 `screenReflections` 分别记录准备、追踪与过滤合成。多重采样会增加着色和显存成本。可用 `python -B -m tests reflections` 对照平面镜、球面、抛光与粗糙面、材质边界和动态物体。
+
+实现参考 [McGuire 与 Mara 的屏幕空间射线步进](https://jcgt.org/published/0003/04/04/paper.pdf) 与 [AMD 的层次深度搜索](https://gpuopen.com/manuals/fidelityfx_sdk/techniques/stochastic-screen-space-reflections/)。若境用六层深度区间跳过空白区域，在接收面上按反射距离和粗糙度做空间过滤。
+
 ## 让薄雾沉到街道
 
 从屋顶望向城市时，常希望保留塔尖和近景，压低街道反差。先把 `fogStart` 和 `fogEnd` 放到远处，让远景过渡到地平线。在 `environment` 中加入随海拔变化的一层雾。

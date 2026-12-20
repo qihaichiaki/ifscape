@@ -29,8 +29,9 @@ bool Temporal::supported() {
 #endif
 }
 
-Temporal::Temporal(Assets& assets)
-    : material(assets, "world.vert", "world.frag", Program::Variant::Motion),
+Temporal::Temporal(Assets& assets, bool specular)
+    : reflections(specular), material(assets, "world.vert", "world.frag",
+                                      specular ? Program::Variant::ReflectiveMotion : Program::Variant::Motion),
       filter_(assets, "sky.vert", "temporal.frag") {
     glBindBuffer(GL_UNIFORM_BUFFER, priorBones_.id());
     glBufferData(GL_UNIFORM_BUFFER, animation::maxSkinJoints * sizeof(Mat4), nullptr, GL_STREAM_DRAW);

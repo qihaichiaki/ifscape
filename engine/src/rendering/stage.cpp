@@ -129,6 +129,7 @@ void Stage::clearFrame() {
     activeField_ = nullptr;
     fieldRequested_ = false;
     horizonActive_ = false;
+    reflectionActive_ = reflectionRequested_ = false;
     surfaceCalls_ = 0;
     temporalActive_ = temporalRequested_ = false;
     items_.clear(); queue_.clear(); poses_.clear();
@@ -569,7 +570,11 @@ void Stage::view(const Context& c, const Target& target, const Mat4& vp, Vec3 ey
     if (!mirror)
         timer_.mark("lights");
     const bool motion = !mirror && temporalActive_;
-    auto& surfaceShader = bake ? bake->program : (motion ? temporal_->material : shader_);
+    const bool reflective = !mirror && !bake && reflectionActive_;
+    auto& surfaceShader = bake         ? bake->program
+                          : motion     ? temporal_->material
+                          : reflective ? reflections_->material(assets_)
+                                       : shader_;
     surfaceShader.use();
     probes_.environment(surfaceShader);
     surfaceShader.set("metalRoughMap", 1);
@@ -610,7 +615,11 @@ void Stage::view(const Context& c, const Target& target, const Mat4& vp, Vec3 ey
     Horizon::bind(surfaceShader, !mirror && horizonActive_ ? &*horizon_ : nullptr, env.ambientOcclusion);
     if (motion)
         temporal_->attach(target, pipeline_.coverage);
+    if (reflective)
+        reflections_->begin(motion);
     renderPass(surfaceShader, motion ? temporal_->sampleMatrix() : vp, mirror ? Pass::Reflection : Pass::Opaque);
+    if (reflective)
+        reflections_->end(motion);
     if (motion) {
         if (pipeline_.coverage.samples() > 1)
             pipeline_.coverage.drawMotion(false);
@@ -631,10 +640,18 @@ const Target& Stage::lightFrame(const Context& c, Viewport viewport, bool contin
     temporalRequested_ = c.world.environment.temporalAA;
     temporalActive_ = continuous && temporalRequested_ && Temporal::supported();
     horizonActive_ = Horizon::enabled(c.world.environment);
+    reflectionRequested_ = c.world.environment.screenReflections > 0;
+    reflectionActive_ = reflectionRequested_ && Reflections::fits(viewport);
     pipeline_.resize(viewport, c.world, temporalActive_, horizonActive_);
+    if (reflectionActive_) {
+        if (!reflections_)
+            reflections_.emplace(assets_);
+        reflections_->prepare(viewport, pipeline_.coverage.samples());
+    } else
+        reflections_.reset();
     if (temporalActive_) {
-        if (!temporal_)
-            temporal_.emplace(assets_);
+        if (!temporal_ || temporal_->reflections != reflectionActive_)
+            temporal_.emplace(assets_, reflectionActive_);
         temporal_->begin(c, viewport, vp, pipeline_.coverage.samples());
     } else if (continuous)
         temporal_.reset();
@@ -671,6 +688,11 @@ const Target& Stage::lightFrame(const Context& c, Viewport viewport, bool contin
     }
     view(c,pipeline_.scene,vp,camera.eye);
     timer_.mark("opaque");
+    if (reflectionActive_) {
+        reflections_->apply(c, pipeline_, temporalActive_ ? temporal_->offset() : Vec2(0), timer_);
+        calls_ += 3;
+        timer_.mark("screenReflections");
+    }
     if (temporalActive_) {
         temporal_->resolve(pipeline_.scene, pipeline_.coverage);
         ++calls_;
@@ -683,7 +705,10 @@ const Target& Stage::lightFrame(const Context& c, Viewport viewport, bool contin
         timer_.mark("ocean");
     }
     const Target& surface=pipeline_.water?*pipeline_.water:pipeline_.scene;
-    renderPass(temporalActive_ ? temporal_->material : shader_, vp, Pass::Transparent);
+    auto& transparent = temporalActive_     ? temporal_->material
+                        : reflectionActive_ ? reflections_->material(assets_)
+                                            : shader_;
+    renderPass(transparent, vp, Pass::Transparent);
     timer_.mark("transparent");
     return surface;
 }
@@ -751,7 +776,7 @@ Json Stage::stats() const {
                    {"probeVolumes", probes_.volumes()},
                    {"targetBytes", pipeline_.bytes() + shadows_.bytes() + lights_.bytes() + history_.gpuBytes() +
                                        (clouds_ ? clouds_->bytes() : 0) + (temporal_ ? temporal_->bytes() : 0) +
-                                       (horizon_ ? horizon_->bytes() : 0)},
+                                       (horizon_ ? horizon_->bytes() : 0) + (reflections_ ? reflections_->bytes() : 0)},
                    {"spotShadows", lights_.shadows()},
                    {"projectors", lights_.projections()},
                    {"projectorOverflow", lights_.dropped()},
@@ -783,6 +808,10 @@ Json Stage::stats() const {
     result["color"] = pipeline_.color.stats();
     result["irradiance"] = fieldStats();
     result["shadowCache"] = history_.describe();
+    result["screenReflections"] = {{"requested", reflectionRequested_},
+                                   {"enabled", reflectionActive_},
+                                   {"supported", Reflections::supported()},
+                                   {"targetBytes", reflections_ ? reflections_->bytes() : 0}};
     result["horizonOcclusion"] = {{"enabled", horizonActive_},
                                   {"surfaceDraws", surfaceCalls_},
                                   {"targetBytes", horizon_ ? horizon_->bytes() : 0}};

@@ -618,6 +618,7 @@ def _moment(prepared, shot, image, declarations, size):
             "samples",
             "temporal",
             "horizonOcclusion",
+            "screenReflections",
             "irradiance",
             "placements",
         ):

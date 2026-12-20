@@ -36,7 +36,8 @@ vec3 projectRay(vec3 origin,vec3 dir,vec3 extent) {
     vec3 hit=origin+dir*min(min(t.x,t.y),t.z);
     return dot(hit,hit)<1.e-12?dir:hit;
 }
-vec3 indirectLight(vec3 fallback,vec3 n,vec3 v,vec3 r,vec3 diffuse,vec3 f0,float rough,float specularWeight,vec4 field) {
+vec3 indirectLight(vec3 fallback,vec3 n,vec3 v,vec3 r,vec3 diffuse,vec3 f0,float rough,float specularWeight,
+                   vec4 field,inout vec3 lobe,inout vec3 gain) {
     if (distant.z<0.0 && roomCount==0) return fallback;
     vec2 dfg=textureLod(dfgMap,vec2(clamp(dot(n,v),0.0,1.0),rough),0.0).rg;
     vec3 spec=f0*dfg.x+dfg.y;
@@ -48,6 +49,7 @@ vec3 indirectLight(vec3 fallback,vec3 n,vec3 v,vec3 r,vec3 diffuse,vec3 f0,float
     vec3 matte=diffuse*max(vec3(0),1.0-spec-multiple)+multiple;
     spec*=specularWeight;
     vec3 total=vec3(0);
+    vec3 glossy=vec3(0);
     float weight=0.0;
     if (roomCount>0) {
         vec3 p=(spaceA*vec4(world,1)).xyz;
@@ -56,7 +58,9 @@ vec3 indirectLight(vec3 fallback,vec3 n,vec3 v,vec3 r,vec3 diffuse,vec3 f0,float
             vec3 dir=mat3(spaceA)*r;
             if (lightA.z>0.0) dir=projectRay(p,dir,boxA.xyz);
             vec3 light=mix(irradiance(shA,mat3(spaceA)*n)*lightA.x,field.rgb,field.a)*matte;
-            light+=textureLod(roomA,dir,rough*lightA.y).rgb*spec*lightA.x;
+            vec3 reflection=textureLod(roomA,dir,rough*lightA.y).rgb*spec*lightA.x;
+            light+=reflection;
+            glossy+=reflection*weight;
             total+=light*weight;
         }
         if (roomCount>1) {
@@ -67,17 +71,27 @@ vec3 indirectLight(vec3 fallback,vec3 n,vec3 v,vec3 r,vec3 diffuse,vec3 f0,float
                 vec3 dir=mat3(spaceB)*r;
                 if (lightB.z>0.0) dir=projectRay(q,dir,boxB.xyz);
                 vec3 light=mix(irradiance(shB,mat3(spaceB)*n)*lightB.x,field.rgb,field.a)*matte;
-                light+=textureLod(roomB,dir,rough*lightB.y).rgb*spec*lightB.x;
+                vec3 reflection=textureLod(roomB,dir,rough*lightB.y).rgb*spec*lightB.x;
+                light+=reflection;
+                glossy+=reflection*w;
                 total+=light*w;
                 weight+=w;
             }
         }
     }
-    if (weight>=1.0) return total/weight;
+    if (weight>=1.0) {
+        lobe=glossy/weight;
+        gain=spec;
+        return total/weight;
+    }
     if (distant.z>=0.0) {
         vec3 light=mix(irradiance(distantSH,skyDirection(n))*distant.z,field.rgb,field.a)*matte;
-        light+=textureLod(panorama,skyDirection(r),rough*skyLevels).rgb*spec*distant.z;
+        lobe=textureLod(panorama,skyDirection(r),rough*skyLevels).rgb*spec*distant.z;
+        gain=spec;
+        light+=lobe;
         fallback=light;
     }
+    lobe=glossy+lobe*(1.0-weight);
+    gain=mix(gain,spec,weight);
     return total+fallback*(1.0-weight);
 }

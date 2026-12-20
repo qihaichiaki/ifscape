@@ -31,6 +31,12 @@ uniform bool coverage;
 uniform sampler2D horizonMap;
 uniform float horizonStrength;
 #endif
+#ifdef IFSCAPE_REFLECTIONS
+#include "reflection_normal.glsl"
+layout(location=2) out vec2 surfaceOct;
+layout(location=3) out vec4 screenWeight;
+layout(location=4) out vec3 probeLobe;
+#endif
 #ifdef IFSCAPE_MOTION
 in vec4 priorClip;
 uniform vec2 jitter,orthographic;
@@ -48,6 +54,8 @@ void motionVector() {
     float oldDepth=ortho?mix(orthographic.x,orthographic.y,previous.z):priorClip.w;
     velocity=vec4(delta,oldDepth,depth);
 }
+#elif defined(IFSCAPE_REFLECTIONS)
+layout(location=0) out vec4 frag;
 #else
 out vec4 frag;
 #endif
@@ -149,19 +157,28 @@ vec3 shade(vec3 base,vec3 n,vec3 v,vec3 orm) {
     vec3 f=mix(f0,max(vec3(1.0-rough),f0),grazing*grazing*grazing*grazing*grazing);
     vec4 planar=liveReflection(r,rough);
     vec3 reflectance=f*(1.0-.67*rough);
-    vec3 indirect=ambient*diffuse*(1.0-f*.75)+env*reflectance*(1.0-planar.a);
-    indirect=indirectLight(indirect,n,v,r,diffuse,f0,rough,1.0-planar.a,field);
+    vec3 lobe=env*reflectance*(1.0-planar.a);
+    vec3 gain=reflectance*(1.0-planar.a);
+    vec3 indirect=ambient*diffuse*(1.0-f*.75)+lobe;
+    indirect=indirectLight(indirect,n,v,r,diffuse,f0,rough,1.0-planar.a,field,lobe,gain);
 #ifdef IFSCAPE_GPU_GRID
     if (horizonStrength>0.0 && !blendMode) {
         float obscured=texelFetch(horizonMap,ivec2(gl_FragCoord.xy),0).r*horizonStrength;
         // Keep direct and emissive energy, specular mirrors and fog separate.
         // Bright diffuse surfaces scatter some energy back into creases.
-        indirect*=1.0-obscured*mix(.38,1.0,max(rough,1.0-metal))*(1.0-.28*diffuse);
+        vec3 visibility=1.0-obscured*mix(.38,1.0,max(rough,1.0-metal))*(1.0-.28*diffuse);
+        indirect*=visibility;
+        lobe*=visibility;
+        gain*=visibility;
     }
 #endif
     indirect+=planar.rgb*reflectance*planar.a;
     float ao=mix(1.0,orm.r,maps.y);
     if (receiveShadow) ao*=indirectVisibility(world,n);
+#ifdef IFSCAPE_REFLECTIONS
+    screenWeight=vec4(gain*ao,rough);
+    probeLobe=lobe*ao;
+#endif
     return direct+indirect*ao;
 #endif
 }
@@ -200,12 +217,23 @@ void main() {
     if (!gl_FrontFacing) n=-n;
     vec3 v=normalize(eye-world);
     if (transmission>0.0 && dot(n,v)<0.0) n=-n;
+#ifdef IFSCAPE_REFLECTIONS
+    surfaceOct=encodeOct(n);
+    screenWeight=vec4(0);
+    probeLobe=vec3(0);
+#endif
     vec3 color=unlit?base:shade(base,n,v,orm);
     color+=(emissive+objectColor*glow)*linearColor(texture(emissiveMap,uv).rgb);
 #ifdef IFSCAPE_DIFFUSE_CAPTURE
     frag=vec4(clamp(color,vec3(0),vec3(128)),min(1.0,distance(eye,world)/fieldRange));
 #else
     frag=vec4(aerial(world,v,min(color,vec3(128))),blendMode||coverage?alpha:1.0);
+#ifdef IFSCAPE_REFLECTIONS
+    // Replace only the attenuated specular component. Leave direct light,
+    // fog, emissive color, indirect diffuse and planar mirrors untouched.
+    screenWeight.rgb*=reflectionTransmission;
+    probeLobe=min(probeLobe*reflectionTransmission,frag.rgb);
+#endif
 #endif
 #ifdef IFSCAPE_MOTION
     if (writeMotion) {

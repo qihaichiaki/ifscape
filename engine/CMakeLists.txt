@@ -107,6 +107,7 @@ add_library(ifscape_render STATIC
   src/rendering/effects.cpp
   src/rendering/gl.cpp
   src/rendering/horizon.cpp
+  src/rendering/reflections.cpp
   src/rendering/gltf.cpp
   src/rendering/images.cpp
   src/rendering/grading.cpp

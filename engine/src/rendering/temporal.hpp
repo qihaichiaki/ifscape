@@ -8,7 +8,8 @@ namespace ifscape::render {
 // reflected camera never rotates these slots, even while the game is held.
 class Temporal {
   public:
-    explicit Temporal(Assets& assets);
+    explicit Temporal(Assets& assets, bool specular = false);
+    bool reflections;
     static bool supported();
     void begin(const Context& c, Viewport viewport, const Mat4& vp, int coverage);
     void attach(const Target& scene, const Multisample& coverage);

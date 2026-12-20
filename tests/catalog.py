@@ -186,6 +186,12 @@ def all_checks(work, reports, jobs, base):
         ("--work", work / "irradiance", "--reports", reports / "irradiance", *parallel),
     )
     yield Check(
+        "reflections",
+        "tests/visual/reflections.py",
+        "windows+art",
+        ("--work", work / "reflections", "--reports", reports / "reflections", *parallel),
+    )
+    yield Check(
         "horizon",
         "tests/visual/horizon.py",
         "windows+art",
@@ -527,6 +533,8 @@ AREAS = {
     "engine/src/rendering/instances": "instances cli.instances",
     "engine/src/rendering/pose_pool": "core skinning",
     "engine/src/rendering/temporal": "skinning temporal",
+    "engine/src/rendering/reflections": "reflections",
+    "engine/shaders/reflection": "reflections",
     "engine/src/rendering/irradiance": "irradiance cli.irradiance",
     "engine/src/rendering/cube.hpp": "point_shadows irradiance probes",
     "engine/src/rendering/projectors.cpp": "point_shadows shadow_refresh spotlights",

@@ -97,9 +97,13 @@ void release(Kind kind,GLuint id) {
     --liveObjects;
 }
 Program::Program(Assets& assets, const std::string& vertex, const std::string& fragment, Variant variant) {
-    const std::string_view prefix = variant == Variant::Motion           ? "#define IFSCAPE_MOTION 1\n"
-                                    : variant == Variant::DiffuseCapture ? "#define IFSCAPE_DIFFUSE_CAPTURE 1\n"
-                                                                         : "";
+    std::string prefix;
+    if (variant == Variant::Motion || variant == Variant::ReflectiveMotion)
+        prefix += "#define IFSCAPE_MOTION 1\n";
+    if (variant == Variant::Reflective || variant == Variant::ReflectiveMotion)
+        prefix += "#define IFSCAPE_REFLECTIONS 1\n";
+    if (variant == Variant::DiffuseCapture)
+        prefix += "#define IFSCAPE_DIFFUSE_CAPTURE 1\n";
     const auto code = [&](const std::string& file) {
         auto result = source(assets, file);
         if (!prefix.empty())
