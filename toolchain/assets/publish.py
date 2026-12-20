@@ -8,6 +8,14 @@ from toolchain.projects.project import Problem
 from toolchain.workspace.workspace import policy
 
 
+def install_new(source, dest):
+    """Atomically claim an unused path on the same volume, even against another writer."""
+    if os.name == "nt":
+        source.rename(dest)
+    else:
+        os.link(source, dest)
+
+
 def publish(project, files, *, check=None):
     # Stage all complete files first. Publish geometry before the referencing
     # scene. Never replace an existing file or roll back another writer's output.
@@ -28,10 +36,7 @@ def publish(project, files, *, check=None):
                     raise Problem("bad_output", "Output path changed during publication.", file=name)
                 dest.parent.mkdir(parents=True, exist_ok=True)
                 info = source.stat()
-                if os.name == "nt":
-                    source.rename(dest)
-                else:
-                    os.link(source, dest)
+                install_new(source, dest)
                 published.append((dest, info))
     except (OSError, Problem, ValueError) as exc:
         for file, info in reversed(published):

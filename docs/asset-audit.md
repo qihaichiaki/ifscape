@@ -30,3 +30,49 @@ python ifscape.py asset audit $p --observed .\route-report.json --json
 `observedOnly` 是静态引用未覆盖的实机缓存，适合确认拼接路径的资源。`noEvidence` 列出本次证据没有覆盖的文件，仍可能被其他分支使用。切勿据此自动删除。
 
 静态扫描包括游戏清单、JSON 字段、声音库、glTF/GLB 外置 URI、常见 Lua 模块和脚本、C++ 字符串。对代码只做词法提示。过大的文本、异常 URIs 或无法分析的文件见 `issues`，缺失目标见 `missing`。完整校验还需运行 `validate`。
+
+## 移动或改名
+
+`asset move` 处理 `assets/` 中的单个文件或整个目录下的挂载文件。先在 Studio 保存需要保留的草稿，再预演一次。工作包里将 `python ifscape.py` 换成 `.\Ifscape.Cli.exe`。
+
+```powershell
+$project = '..\MyGame'
+$from = 'assets/rocks/base.png'
+$to = 'assets/材质/岩石 底色.png'
+$plan = python ifscape.py asset move $project $from $to --full --json | ConvertFrom-Json
+$plan | ConvertTo-Json -Depth 10
+```
+
+核对 `moves`、`references` 和 `blockers`。每处自动改写给出原文件、JSON Pointer、类型及新旧值。脚本提示给出行号。默认每组最多显示 20 项，完整数量看 `counts`。`--full` 只改变显示范围。目录的目标参数是新目录名，已有文件一律不覆盖。
+
+```powershell
+if (-not $plan.ok) { throw '请先处理预演报告中的问题' }
+$saved = python ifscape.py asset move $project $from $to --apply $plan.planHash --json | ConvertFrom-Json
+if (-not $saved.ok) {
+    $saved.error | ConvertTo-Json -Depth 10
+    throw '移动未完成'
+}
+$saved | Select-Object receipt, backup, validated
+python ifscape.py build $project --platform windows --dev --json
+```
+
+使用预演的 `planHash` 提交。工程副本、文件内容、引用清单或历史位置变化后，请重新预演。命令与 Studio 保存共用本机写锁，先备份原件，再放入目标、更新引用、撤下旧文件，最后校验项目并复核内容。隐藏文件、空目录和未挂载的原始美术素材留在原处。多个文件按顺序发布，协作者应等命令完成后再刷新资源、构建或保存。
+
+- 可更新清单预载、场景和预制件的模型、贴图、材质、音频、灯光、实例流与嵌套来源，以及声音库、精灵图集、动画图的已知路径。散布和地形配方中的已知素材字段也会参与核对。仅修补对应 JSON 值。移动模型或它的外置文件时，重算 glTF/GLB 图片与缓冲区的相对 URI，保留二进制区块。
+- 保持原扩展名及 `.prefab.json` 等格式后缀。避开纯大小写改名、链接、只读原件、Windows 固定图标和 Lua 模块。工具遇到代码线索、动态前缀、回放或自定义数据中的同形路径会指出位置并停止写入。仍需自行核对运行时拼接、第三方脚本、未挂载的制作工程及静态分析未覆盖的路径。
+
+### 撤销与恢复
+
+保留 `receipt`。撤销也先预演，核对后再提交。与移动无关的后续修改可保留。涉及文件被重写、原路径被占用、新增引用或备份不符时，先处理冲突。
+
+```powershell
+$undo = python ifscape.py asset move $project --undo $saved.receipt --json | ConvertFrom-Json
+$undo | ConvertTo-Json -Depth 10
+if ($undo.ok) {
+    python ifscape.py asset move $project --undo $saved.receipt --apply $undo.planHash --json
+}
+```
+
+原稿在 `backup/originals/`，按工程相对路径存放。`scope.json` 记录移动名单、改写位置和前后摘要。每次成功操作都有新的本地回执，撤销时恢复原始字节。历史与当前工程副本和 Studio 历史目录绑定，不随游戏打包。
+
+若写入失败，工具会按逆序恢复能够确认归属的文件。出现 `rollback_conflict` 时请暂停协作写入，保留错误中的 `backup`、`recovery` 和当前工程，按 `files` 对照 `scope.json`。先把其他人的新稿复制到安全位置，再从 `originals/` 逐个比较、合并并检查引用。`recovery` 可能含并发写入或暂存的额外版本，确认无遗漏后再清理。进程异常中止时，查看 Studio 的 `history/<工程副本 ID>/moves/` 与工程根目录的 `.ifscape-move-*`。缺少 `complete` 标记的事务需要人工核对。恢复后运行 `validate`、`asset audit --why` 和相关场景回放。

@@ -50,7 +50,7 @@ def _values(document):
 
 
 class Dependencies:
-    def __init__(self, project: Project):
+    def __init__(self, project: Project, *, inputs=None):
         self.project = project
         self.files = {}
         self.sizes = {}
@@ -64,8 +64,9 @@ class Dependencies:
         self.code = set()
         self.shared = set()
         self.assets = set()
+        self.uris = {}
         self.rules_root = project.path / "assets"
-        self._scan()
+        self._scan(inputs)
 
     def _add(self, source, at, target, kind):
         edge = Reference(source, at, target, kind)
@@ -79,26 +80,37 @@ class Dependencies:
         if source == "game.json" and (at == "/script" or at.startswith("/preload/")):
             self.shared.add(target)
 
-    def _scan(self):
+    def _scan(self, inputs):
         root = self.project.path
         protect_generated(*(root / folder for folder in ("assets", "scenes", "src")))
         self.files["game.json"] = root / "game.json"
-        for folder in ("assets", "scenes"):
-            self.files.update(sorted(resources(root / folder, folder)))
+        if inputs is None:
+            for folder in ("assets", "scenes"):
+                self.files.update(sorted(resources(root / folder, folder)))
+        else:
+            # A writer can supply a strictly checked snapshot. Never discover
+            # a different tree while preparing its rewrite.
+            self.files.update((name, root / name) for name in inputs if name.startswith(_PATH))
         self.assets = {name for name in self.files if name.startswith("assets/")}
         self.scenes = {name for name in self.files if name.startswith("scenes/") and name.endswith(".json")}
-        self.sizes = {name: file.stat().st_size for name, file in self.files.items()}
+        self.sizes = (
+            {name: file.stat().st_size for name, file in self.files.items()} if inputs is None else inputs.sizes
+        )
         if "assets/icon.ico" in self.assets:
             self._add("game.json", "@windows.icon", "assets/icon.ico", "windows")
         for name, file in self.files.items():
             ext = file.suffix.lower()
             try:
                 if ext in (".glb", ".gltf"):
+                    if inputs is not None:
+                        inputs.path(name)
                     self._model(name, file)
                 elif ext in (".json", ".lua"):
                     if self.sizes[name] > 32 * 1024 * 1024:
                         self._issue(name, "", "Skipped text larger than 32 MiB")
                         continue
+                    if inputs is not None:
+                        inputs.path(name)
                     if ext == ".lua":
                         self._script(name, file, lua=True)
                     else:
@@ -120,7 +132,12 @@ class Dependencies:
                             self._add(name, at, target, kind)
             except (ValueError, Problem, RecursionError) as exc:
                 self._issue(name, "", str(exc))
-        for name, file in sorted(resources(root / "src", "src", code=True)):
+        code = (
+            resources(root / "src", "src", code=True)
+            if inputs is None
+            else ((name, inputs.path(name)) for name in inputs if name.startswith("src/"))
+        )
+        for name, file in sorted(code):
             if file.suffix.lower() in _CODE and not any(p.startswith(".") for p in name.split("/")):
                 self.code.add(name)
                 if file.stat().st_size <= 32 * 1024 * 1024:
@@ -150,6 +167,7 @@ class Dependencies:
                 except ValueError as exc:
                     self._issue(name, path, str(exc))
                     continue
+                self.uris[name, path] = uri
                 self._add(name, path, ref.relative_to(self.project.path).as_posix(), "gltf")
 
     def _script(self, name, file, *, lua):
