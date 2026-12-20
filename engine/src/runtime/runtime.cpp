@@ -354,6 +354,10 @@ void Runtime::adoptReplay(Runtime& candidate) {
     showError_=false;
     paused_=true;
     clock_.reset();
+    updateMs_ = candidate.updateMs_;
+    renderMs_ = candidate.renderMs_;
+    fps_ = sampleSeconds_ = 0;
+    draws_ = sampleFrames_ = 0;
     if (audioActive_ && !next.sound.activate(silentMonitor_)) message(warnings_,"failed to reactivate audio");
 }
 #endif

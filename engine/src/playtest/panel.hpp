@@ -23,7 +23,10 @@ public:
     double service(double seconds);
     void draw();
     Json inspect() const;
-private:
+#ifndef __EMSCRIPTEN__
+    Json session(const Json& request);
+#endif
+  private:
     enum class Action { resume, step, slow, select, arrow, box, undo, side, fold,
                         save, file, back, before, after, tryChange, accept, adjust, review };
     struct Button {
@@ -51,6 +54,7 @@ private:
     std::string draft_, reply_, status_, lastSaved_;
     double statusTime_=0;
     Json review_, versions_, history_=Json::array(), previousInput_;
+    Json sessionScenes_ = Json::array();
     std::weak_ptr<Graphics> images_;
     uint64_t ticks() const;
     Layout layout() const;
@@ -71,6 +75,9 @@ private:
     void reviewTextures();
     void releaseTextures();
     void tryChange();
+#ifndef __EMSCRIPTEN__
+    void seek(const Json& recording);
+#endif
     void publish(Json document);
 };
 } // namespace ifscape

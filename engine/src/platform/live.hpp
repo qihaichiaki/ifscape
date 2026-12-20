@@ -10,6 +10,13 @@ namespace ifscape {
 class Live {
 public:
     explicit Live(fs::path directory) : folder_(std::move(directory)) {}
+#ifdef IFSCAPE_DEV
+    bool takeShowRequest() {
+        const bool requested = show_;
+        show_ = false;
+        return requested;
+    }
+#endif
     void ready() {
         if (folder_.empty()) return;
         publish(folder_/"ready.json",{{"pid",GetCurrentProcessId()},{"version",version}});
@@ -49,6 +56,9 @@ private:
     using Clock=std::chrono::steady_clock;
     fs::path folder_,pending_;
     Clock::time_point next_{},deadline_{};
+#ifdef IFSCAPE_DEV
+    bool show_ = false;
+#endif
     bool consume(Runtime& runtime) {
         const auto base=utf8(pending_.stem());
         const auto response=folder_/(base+".response");
@@ -63,7 +73,19 @@ private:
                 if (Clock::now()<deadline_) return false;
                 throw;
             }
-            auto report=runtime.control(Json::parse(bytes),folder_/"captures"/base);
+            const auto request = Json::parse(bytes);
+            Json report;
+#ifdef IFSCAPE_DEV
+            if (request.value("op", "") == "session") {
+                if (!runtime.playtest())
+                    throw std::logic_error("no development session");
+                const bool show = request.value("action", "") == "resume" && request.value("show", false);
+                report = runtime.playtest()->session(request);
+                if (show && report.at("ok") == true)
+                    show_ = true;
+            } else
+#endif
+                report = runtime.control(request, folder_ / "captures" / base);
             publish(response,report);
         } catch (const std::exception& e) {
             publish(response,{{"ok",false},{"errors",{e.what()}}});

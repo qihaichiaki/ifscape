@@ -138,6 +138,12 @@ def all_checks(work, reports, jobs, base):
     yield Check("core", "ifscape.py", "windows", ("build", "templates/2d", "--tests", "--json", *parallel))
     yield Check("input_tracks", "tests/regression/input_tracks.py", "both", ("--work", work / "input_tracks", *parallel))
     yield Check(
+        "native_session",
+        "tests/regression/native_session.py",
+        "windows",
+        ("--work", work / "native_session", "--reports", reports / "native_session", *parallel),
+    )
+    yield Check(
         "web_bundle",
         "tests/regression/web_bundle.py",
         "web",
@@ -329,6 +335,8 @@ AREAS = {
     "apps/studio/composition.py": "atelier collision",
     "apps/studio/collision.py": "collision",
     "engine/src/playtest/observe.cpp": "staging materials atelier illumination motion sequence controllers",
+    "engine/src/playtest/session.cpp": "native_session",
+    "engine/src/platform/live.hpp": "native_session cli.live",
     "engine/src/playtest/sequence.hpp": "sequence",
     "engine/src/scene/sequence3d.cpp": "sequence",
     "toolchain/build/build.py": "sequence controllers web_bundle cli.staging",

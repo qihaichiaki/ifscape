@@ -188,6 +188,7 @@ void Playtest::sessionChanged() {
     verified_=false;
     try {
         versions_=currentVersions(rt_);
+        sessionScenes_.push_back(rt_.live_->scene);
         history_.push_back({{"generation",rt_.generation_},{"ticks",ticks()},{"stamp",sha256(versions_.dump())}});
         if (open_) describe();
     } catch (const std::exception&) {
@@ -434,11 +435,12 @@ void Playtest::tryChange() {
         // checking the actual modules, mounted assets, transitions and state.
         Runtime probe(rt_.paths_,rt_.renderer_,true);
         probe.setViewport(rt_.width_,rt_.height_);
-        Json history=Json::array();
+        Json history = Json::array(), scenes = Json::array();
         probe.sessionObserver_=[&] {
             if (!probe.recording_) probe.beginRecording();
             const auto content=currentVersions(probe);
             require(content==wanted.at("versions"),"重玩时加载了不同的内容");
+            scenes.push_back(probe.live_->scene);
             history.push_back({{"generation",probe.generation_},{"ticks",probe.recording_->elapsed()},
                                {"stamp",sha256(content.dump())}});
         };
@@ -464,6 +466,7 @@ void Playtest::tryChange() {
         rt_.adoptReplay(probe);
         versions_=std::move(loaded);
         history_=std::move(history);
+        sessionScenes_ = std::move(scenes);
         pick_={}; marks_.clear(); drag_.reset(); resetClock_=true;
         previousInput_=rt_.context().input.toJson();
         verified_=true;

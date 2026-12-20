@@ -1,0 +1,126 @@
+#include "panel.hpp"
+#include "core/hash.hpp"
+#include "runtime/runtime.hpp"
+#include <ifscape/input_track.hpp>
+#include <algorithm>
+#include <stdexcept>
+
+namespace ifscape {
+namespace {
+// Keep live scrubbing input-only. A recording cannot direct disk writes,
+// inject an arbitrary world state or run test-control operations.
+uint32_t duration(const Json& track) {
+    if (!track.is_object() || track.contains("initial") || !track.at("steps").is_array())
+        throw std::invalid_argument("seek expects input from the start of a recorded session");
+    const auto& steps = track.at("steps");
+    if (steps.empty())
+        return 0;
+    if (std::any_of(steps.begin(), steps.end(), [](const Json& step) {
+            return step.is_object() &&
+                   (step.value("op", "") == "tap" ||
+                    ((step.value("op", "") == "advance" || step.value("op", "") == "step") && step.at("frames") != 0));
+        }))
+        return InputTrack(steps).duration();
+    // There may be button edges on tick zero. Validate them without
+    // advancing the real simulation or dropping them from the recording.
+    Json pending = steps;
+    pending.push_back({{"op", "advance"}, {"frames", 1}});
+    InputTrack checked(pending);
+    return 0;
+}
+} // namespace
+
+void Playtest::seek(const Json& track) {
+    const auto expected = duration(track);
+    Json script = {{"steps", track.at("steps")}};
+    for (const auto* field : {"scene", "seed", "arrival"})
+        if (track.contains(field))
+            script[field] = track.at(field);
+    if (script.contains("seed") &&
+        (!script["seed"].is_number_integer() || script["seed"] < 0 || script["seed"] > UINT32_MAX))
+        throw std::invalid_argument("invalid seed");
+    // All storage, gameplay, physics and renderer resources belong to the
+    // candidate until the target tick has actually been reached and drawn.
+    Runtime probe(rt_.paths_, rt_.renderer_, true);
+    probe.setViewport(rt_.width_, rt_.height_);
+    Json history = Json::array(), scenes = Json::array();
+    probe.sessionObserver_ = [&] {
+        if (!probe.recording_)
+            probe.beginRecording();
+        const auto version = currentVersions(probe);
+        history.push_back({{"generation", probe.generation_},
+                           {"ticks", probe.recording_->elapsed()},
+                           {"stamp", sha256(version.dump())}});
+        scenes.push_back(probe.live_->scene);
+    };
+    const auto report = probe.replay(script, {});
+    if (!report.at("ok").get<bool>()) {
+        const auto& errors = report.at("errors");
+        throw std::invalid_argument(errors.empty() ? "could not replay input" : errors.front().get<std::string>());
+    }
+    if (!probe.active() || !probe.recording_ || probe.recording_->elapsed() != expected)
+        throw std::invalid_argument("session stopped before the selected tick");
+    probe.present(true);
+    auto versions = currentVersions(probe);
+    if (open_)
+        setOpen(false);
+    releaseTextures();
+    rt_.adoptReplay(probe);
+    versions_ = std::move(versions);
+    history_ = std::move(history);
+    sessionScenes_ = std::move(scenes);
+    pick_ = {};
+    drag_.reset();
+    marks_.clear();
+    verified_ = false;
+    resetClock_ = true;
+    previousInput_ = rt_.context().input.toJson();
+}
+
+Json Playtest::session(const Json& request) {
+    const auto action = request.at("action").get<std::string>();
+    Json result = Json::object();
+    try {
+        if (action == "resume") {
+            if (!rt_.live_->scriptFault.empty())
+                throw std::invalid_argument("reload the failed script before resuming");
+            const bool release = request.value("releaseInput", false);
+            if (open_)
+                setOpen(false);
+            if (release)
+                rt_.context().input.clear();
+            rt_.paused_ = false;
+            rt_.clock_.reset();
+            resetClock_ = true;
+        } else if (action == "hold" || action == "seek") {
+            if (action == "seek")
+                seek(request.at("recording"));
+            else if (open_ && request.value("closePanel", false))
+                setOpen(false);
+            rt_.paused_ = true;
+            result["recording"] = rt_.recording();
+            result["final"] = rt_.inspect();
+            result["sessionScenes"] = sessionScenes_;
+            auto& starts = result["sessionTicks"] = Json::array();
+            for (const auto& item : history_)
+                starts.push_back(item.at("ticks"));
+        } else if (action == "observe") {
+            const auto& query = request.at("query");
+            result = rt_.observe(query);
+            if (query.value("image", true) && !query.contains("inputTrack") && !query.contains("point") &&
+                !query.value("onlyMotion", false) && !query.value("onlySequence", false))
+                result["image"] = pngUrl(rt_.live_->graphics->capture());
+        } else if (action != "status")
+            throw std::invalid_argument("unknown session action");
+        result["ok"] = true;
+        result["errors"] = Json::array();
+    } catch (const std::exception& e) {
+        result = {{"ok", false}, {"errors", Json::array({e.what()})}};
+    }
+    const auto& c = rt_.context();
+    result["session"] = {{"scene", rt_.live_->scene}, {"seed", c.seed},         {"generation", rt_.generation_},
+                         {"frame", c.frame},          {"ticks", ticks()},       {"paused", rt_.paused_},
+                         {"opened", open_},           {"lastSaved", lastSaved_}};
+    return result;
+}
+} // namespace ifscape

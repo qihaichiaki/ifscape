@@ -79,9 +79,12 @@ class Native:
         require(info["pid"] == self.proc.pid, "Wrong native player")
 
     def send(self, *steps):
+        return self.command({"steps": list(steps)})
+
+    def command(self, request):
         token = uuid.uuid4().hex
         pending = self.folder / (token + ".writing")
-        write_json(pending, {"steps": list(steps)})
+        write_json(pending, request)
         pending.replace(self.folder / (token + ".request"))
         return self.wait(token + ".response")
 
