@@ -30,17 +30,21 @@ local function placeFeet(c, actor)
     end
 
     local ground = c.footing3D(id, {boot("R"), boot("L")},
-                              {drop=s.drop or 0, maxDrop=.068})
-    s.drop = ground.drop
+                              {drop=s.drop, maxDrop=.068})
+    s.drop = ground.placed and ground.drop or nil
     s.footCount = #ground.constraints
-    c.set(id, {position={p[1], p[2]-s.drop, p[3]}})
+    c.set(id, {position={p[1], p[2]-ground.drop, p[3]}})
     for i, fit in ipairs(ground.constraints) do
         c.constraint3D(id, i, fit)
     end
 end
 ```
 
-`c.footing3D` 只返回结果。每步都从**未修正的视觉根和姿势**重新采样，避免旧约束或下沉量反复累积。给每名角色保存自己的 `drop`。传送、换模型、离地时清零。碰撞、导航和镜头跟随仍读控制器的 `feet`。如果有父实体，先把下沉后的世界坐标转换到父实体局部空间。
+`c.footing3D` 只返回结果。每步都从**未修正的视觉根和姿势**重新采样，避免旧约束或下沉量反复累积。给每名角色保存自己的 `drop`。碰撞、导航和镜头跟随仍读控制器的 `feet`。如果有父实体，先把下沉后的世界坐标转换到父实体局部空间。
+
+出生、传送或换模型后，Lua 将 `drop` 和 `locks` 都设为 `nil`，C++ 令 `fit = {}`。首次探测到接近落地的鞋底时，视觉根直接下沉到支撑所需的高度，仍受 `maxDrop` 和另一条腿的 `maxLift` 约束。`dropSpeed=0` 也会关闭这次下沉。若地面尚未加载，`placed` 仍是 `false`，可继续等待。`placed` 记录是否已有可延续的姿势，不能用来判断脚下当前是否有地面。
+
+后续每步传回上次的 `drop`，包括 0。临时失去地面、经过台阶或显式传入 `airborne=true` 都会保留初始化状态，重新接地时按 `dropSpeed` 逐步调整。若希望从第一步就限速，Lua 显式传 `drop=0`，C++ 令 `fit.placed=true`。
 
 ### 从模型读取尺寸
 
@@ -63,15 +67,15 @@ end
 local left, right = boot("L"), boot("R")
 left.plant, right.plant = leftWeight, rightWeight
 local fit = c.footing3D(id, {left, right}, {
-    drop = s.drop or 0, locks = s.locks, lockSpeed = 1.2, maxShift = 0.11
+    drop = s.drop, locks = s.locks, lockSpeed = 1.2, maxShift = 0.11
 })
-s.drop, s.locks = fit.drop, fit.locks
+s.drop, s.locks = fit.placed and fit.drop or nil, fit.locks
 -- 和上例一样，先下沉视觉根，再应用 fit.constraints。
 ```
 
 [第三人称运动模板](../templates/locomotion/assets/scripts/pose.lua) 使用[同步步态](animation3d.md)的公共相位。左脚从 0 开始支撑，右脚从 0.5 开始。用 `asset gait` 检查模型的实际接触时长并转换为公共周期的比例。模板角色走路约为 0.40，慢跑约为 0.13。脚掌一旦开始抬起就应松开。混合时检查姿势，直接平均两段的时长可能把摆动中的脚也锁住。
 
-Lua 的 `locks` 以脚踝名为键，保存 `position`（修正后的前掌世界 XZ）和 `shift`（本步水平修正）。没有锁定或待释放的脚时省略该字段。C++ 直接复用 `Footing3D` 实例，输入 `Foot3D::plant` 或 `FootPose3D::plant`，状态保存在 `Footing3D::locks`。默认情况下，锁定只在地面探测命中时保留。传送、换模型时清空锁定和 `drop`。起跳时设 `airborne=true`，继续传入上一帧的 `locks`。求解器停止贴地和锁脚，在没有地面的空中也会按 `lockSpeed` 释放已有水平修正。它还能让低垂的鞋尖避开台阶。`locks` 消失后可暂停求解，接近落地时恢复。
+Lua 的 `locks` 以脚踝名为键，保存 `position`（修正后的前掌世界 XZ）和 `shift`（本步水平修正）。没有锁定或待释放的脚时省略该字段。C++ 直接复用 `Footing3D` 实例，输入 `Foot3D::plant` 或 `FootPose3D::plant`，状态保存在 `Footing3D::locks`。默认情况下，锁定只在地面探测命中时保留。起跳时设 `airborne=true`，继续传入上一帧的 `locks`。求解器停止贴地和锁脚，在没有地面的空中也会按 `lockSpeed` 释放已有水平修正。它还能让低垂的鞋尖避开台阶。`locks` 消失后可暂停求解，接近落地时恢复。
 
 平移或旋转平台可用 `support` 传递上一帧脚底位置与本步随动量。锁点跟随平台绕旧脚点转动后平移，水平修正向量只旋转。角色主动迈出的位移不应加到锁点上。C++ 在 `step` 或 `solve` 前调用 `fit.carry(previousFeet, actor.carried, actor.carriedYaw)` 即可。支撑面倾斜和竖向运动仍由落地探测处理。
 
@@ -81,11 +85,11 @@ s.actor = c.character3D(s.actor, input, tuning)
 -- 更新身体位置、朝向和当前的动画姿势，先移除上一帧的约束。
 if s.actor.grounded or s.locks then
     local fit = c.footing3D(id, {left, right}, {
-        drop=s.drop or 0, locks=s.locks,
+        drop=s.drop, locks=s.locks,
         velocity=s.actor.velocity, airborne=not s.actor.grounded,
         support={from=before, travel=s.actor.carried, yaw=s.actor.carriedYaw}
     })
-    s.drop, s.locks = fit.drop, fit.locks
+    s.drop, s.locks = fit.placed and fit.drop or nil, fit.locks
     -- 按上例应用 fit.drop 和 fit.constraints。
 else
     s.drop, s.locks = 0, nil

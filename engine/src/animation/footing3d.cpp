@@ -429,7 +429,7 @@ void solveFeet(Footing3D& state,Mat4 model,std::span<const FootPose3D> feet,
     const Surface surface{ground, ahead, t, model[3].y + t.floorOffset, flat(Vec3(model[3]))};
     std::array<Fit,capacity> fits;
     float need=0,room=t.maxDrop;
-    bool supported=false;
+    bool supported = false, contact = false;
     size_t controls = feet.size();
     for (size_t i=0;i<feet.size();++i) {
         const auto& f=feet[i];
@@ -440,11 +440,18 @@ void solveFeet(Footing3D& state,Mat4 model,std::span<const FootPose3D> feet,
         if (fit.aim != Vec3(0) && ++controls > capacity)
             throw std::invalid_argument("footing alignment and reaches need more than 16 pose constraints");
         supported=true;
+        contact = contact || fit.influence > 0;
         room=std::min(room,t.maxLift-fit.requested);
         need=std::max(need,(fit.minimum-fit.requested)*fit.influence);
     }
+    // There is no previous visible pose at spawn. Start at the required
+    // height once, without treating a landing or a probe miss as a reset.
+    const bool history = state.placed || drop != 0 || !state.locks.empty() || t.airborne;
     const float speed=t.dropSpeed*dt;
-    drop = supported && !t.airborne ? std::clamp(drop + std::clamp(.71f * (need - drop), -speed, speed), 0.f, room) : 0;
+    const auto target =
+        !history && contact && speed > 0 ? need : drop + std::clamp(.71f * (need - drop), -speed, speed);
+    drop = supported && !t.airborne ? std::clamp(target, 0.f, room) : 0;
+    state.placed = history || contact;
     constraints.clear();
     state.locks.clear();
     for (size_t i=0;i<feet.size();++i) {

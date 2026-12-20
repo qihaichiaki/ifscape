@@ -67,6 +67,9 @@ struct Footing3D {
     float drop=0;
     std::vector<PoseConstraint3D> constraints;
     std::vector<FootLock3D> locks;
+    // A new actor starts on the first valid support. Keep this state
+    // through jumps and temporary misses. Assign {} after teleportation.
+    bool placed = false;
     // Before step/solve, move active world-space locks with the support.
     // Pass last tick's feet, then Character3D::carried and carriedYaw.
     void carry(Vec3 from, Vec3 travel, float yaw = 0);
