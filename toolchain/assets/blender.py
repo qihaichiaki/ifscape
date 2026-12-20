@@ -192,9 +192,16 @@ def _convert(binary, path, spec, source, target, inputs, images=None):
         if images is not None:
             metadata, prepared = fbx.prepare(source, folder, spec, inputs, images)
             job.update(prepared)
+        notice = preflight.notices(metadata.get("copyright") if images is not None else None, spec.get("copyright"))
+        if notice:
+            job["copyright"] = notice
         info = _run(binary, folder, job)
         try:
             report = preflight.inspect(staged, spec)
+            if notice and report.get("copyright") != notice:
+                raise Problem(
+                    "blender_failed", "The export changed the original copyright notice.", path="/asset/copyright"
+                )
             if images is not None:
                 extra["fbx"] = fbx.verify(staged, report, metadata, info, job["animations"])
         except Problem as exc:

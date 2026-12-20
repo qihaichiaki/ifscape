@@ -40,8 +40,12 @@ def requirements(file: Path, spec: dict) -> dict:
     def name(key):
         return isinstance(key, str) and key.strip() and "\0" not in key
 
-    fields(spec, "", {"source", "output", "collection", "animations", "clips", "sockets", "materials", "budget", "fbx"})
-    for key in ("source", "output", "collection"):
+    fields(
+        spec,
+        "",
+        {"source", "output", "collection", "animations", "clips", "sockets", "materials", "budget", "fbx", "copyright"},
+    )
+    for key in ("source", "output", "collection", "copyright"):
         if key in spec:
             valid(name(spec[key]), "/" + key, "Expected a non-empty name")
     mode = spec.get("animations", "actions")
@@ -110,6 +114,18 @@ def requirements(file: Path, spec: dict) -> dict:
               path + "/duration", "Duration is a non-negative number in seconds")
         valid(type(rule.get("loop", False)) is bool, path + "/loop", "Expected a boolean")
     return spec
+
+
+def notices(*values):
+    """Keep whole, original notices. A second bake must not append the same block twice."""
+    text = ""
+    for block in values:
+        if block is None:
+            continue
+        require(isinstance(block, str) and "\0" not in block, "/asset/copyright", "Expected glTF copyright text")
+        if block and f"\n{block}\n" not in f"\n{text}\n":
+            text = text + "\n" + block if text else block
+    return text
 
 
 class Audit:
@@ -452,6 +468,11 @@ class Audit:
         return clips
 
     def run(self, report):
+        copyright = notices(self.doc["asset"].get("copyright"))
+        if copyright:
+            report["copyright"] = copyright
+        if notices(copyright, self.spec.get("copyright")) != copyright:
+            self.issue("/asset/copyright", "Missing the copyright notice in the recipe")
         required = self.doc.get("extensionsRequired", [])
         used = self.doc.get("extensionsUsed", [])
         for group in (required, used):
@@ -507,7 +528,7 @@ def inspect(file: Path, spec=None):
             "Export one self-contained binary GLB")
     for i, item in enumerate(objects(doc, "images")):
         require("uri" not in item, f"/images/{i}", "Embed images in the binary chunk")
-    report = describe(file)  # Shared bounds, dependencies, extras and renderer limits.
+    report = describe(file, motion_only=(spec or {}).get("fbx", {}).get("motionOnly", False))
     with file.open("rb") as stream, mmap.mmap(stream.fileno(), 0, access=mmap.ACCESS_READ) as data:
         return Audit(doc, Streams(doc, data), spec or {}).run(report)
 

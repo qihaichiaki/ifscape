@@ -61,6 +61,7 @@ if (!$check.ok -or !$check.inputSha256) { throw '请检查配方、贴图和 Ble
 - `fbx.textures` 的键是 FBX 记录的图片文件名，值是相对配方目录的 PNG 或 JPEG。内嵌图无需配置。若不同目录里有同名图片，请先在制作端消除歧义。不要填写磁盘绝对路径或 `..`。
 - FBX 整文件导入，省略 `collection`。默认导入全部动作，把 `Armature|Walk` 这类确实带有场景对象名前缀的动作还原为 `Walk`。`fbx.rename` 的键使用预览中的完整原名。重名、动作遗漏和过大的时长变化会阻止发布。`animations: "none"` 只导入静态内容。
 - 为保留根运动，若境保留逐帧采样，避免 Blender 将近似常量曲线简化为阶跃关键帧。文件可能变大，可用 `budget.bytes` 约束。检查 `blender.fbx.actions`、`rigs`、`textures` 与 GLB 的 `clips`、`skinJoints`、`warnings`，核对速度和落脚点时再运行 `asset gait`、`asset root-motion`。导入不会自动重算游戏的步态或动作图。
+- FBX 标准 `MetaData/Copyright` 原文会保留到 GLB 的 `asset.copyright`。可在配方顶层用 `copyright` 追加一段署名，`.blend` 也能使用。动作重定向将目标和源动作的署名原文一并保留。工具不判断授权范围，请按实际要求另附完整许可和项目 `NOTICE.txt`。
 - 只导入来自可信制作方的二进制 FBX 7.1–7.x，单文件上限 512 MiB。外部缓存、音频和跨文件引用需先处理。若境重写暂存副本中的图片路径，使用临时目录和离线后台模式，禁用脚本自动执行。此流程没有提供系统级沙箱。复杂材质节点、动画层、约束和驱动器需先烘焙，并在目标玩家里检查。
 
 源码仓库附有可重建的实测样例。它复用第三人称模板中的 [Quaternius Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html)（CC0）和程序生成的面板贴图，在指定的**新目录**生成 `厘米.fbx`、`贴图.png` 和使用内嵌图的 `米.fbx`。前者可直接用上面的完整配方，后者需修改 `source` 并去掉 `textures`。
@@ -83,7 +84,7 @@ if (!$check.ok -or !$check.inputSha256) { throw '请检查配方、贴图和 Ble
 }
 ```
 
-在工作包中沿用前面指定的 `IFSCAPE_BLENDER`，用 `--recipe` 告诉预检这里需要骨架和动作，不要求网格。成功时 `assetKind` 为 `motionLibrary`。常规模型仍须提供网格。源动作和角色可各自更新，重定向会另写一份有网格、可直接播放的 GLB。
+在工作包中沿用前面指定的 `IFSCAPE_BLENDER`，用 `--recipe` 告诉预检这里需要骨架和动作，不要求网格。成功时 `assetKind` 为 `motionLibrary`。纯动作来源可以超过每套蒙皮 256 个关节，可另设 `budget.joints`。常规模型仍须提供网格并满足玩家预算。源动作和角色可各自更新，重定向会另写一份有网格、可直接播放的 GLB。
 
 ```powershell
 $p = '..\MyGame'
