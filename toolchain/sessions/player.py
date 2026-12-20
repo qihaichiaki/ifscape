@@ -7,7 +7,9 @@ close. Existing Live connections use the folder protocol exclusively.
 from __future__ import annotations
 
 import ctypes
+import mmap
 from pathlib import Path
+import struct
 import subprocess
 import time
 import uuid
@@ -41,7 +43,7 @@ def read_reply(path: Path, deadline: float):
             time.sleep(0.01)
 
 
-def wait_for(folder: Path, path: Path, deadline: float, pid: int):
+def wait_for(folder: Path, path: Path, deadline: float, pid: int, *, interval=0.02):
     while True:
         if path.exists():
             return read_reply(path, deadline)
@@ -57,7 +59,7 @@ def wait_for(folder: Path, path: Path, deadline: float, pid: int):
             raise Problem("stopped", "Player exited before replying.", pid=pid)
         if time.monotonic() > deadline:
             raise Problem("live_timeout", "No reply before timeout. An accepted operation may still complete.", pid=pid)
-        time.sleep(0.02)
+        time.sleep(interval)
 
 
 class WindowsPlayer:
@@ -109,17 +111,42 @@ class WindowsPlayer:
         return wait_for(self.folder, self.folder / "ready.json", deadline or time.monotonic() + 60, self.pid)
 
     def request(self, command, deadline=None):
-        key = uuid.uuid4().hex
+        return self._request(command, uuid.uuid4().hex, deadline)
+
+    def _request(self, command, key, deadline=None):
         pending = self.folder / (key + ".writing")
         write_json(pending, command)
         pending.replace(self.folder / (key + ".request"))
         response = self.folder / (key + ".response")
-        result = wait_for(self.folder, response, deadline or time.monotonic() + 30, self.pid)
+        interval = 0.003 if command.get("previewFrame") == "rgba8" else 0.02
+        result = wait_for(self.folder, response, deadline or time.monotonic() + 30, self.pid, interval=interval)
         response.unlink()
         return result
 
     def session(self, action, **params):
         return self.request({"op": "session", "action": action, **params})
+
+    def preview(self, action, size, **params):
+        """Offer one private RGBA8 frame. Older hosts still return a PNG."""
+        w, h = size
+        if self._process is None or not (0 < w <= 4096 and 0 < h <= 4096):
+            return self.session(action, **params)
+        key = uuid.uuid4().hex
+        name = f"Local\\Ifscape.Studio.Frame.{self.pid}.{key}"
+        header = struct.pack("<8sII32s", b"IFSRGBA1", w, h, key.encode("ascii"))
+        try:
+            mapping = mmap.mmap(-1, len(header) + w * h * 4, tagname=name, access=mmap.ACCESS_WRITE)
+        except (OSError, MemoryError, TypeError):
+            return self.session(action, **params)
+        with mapping:
+            mapping[: len(header)] = header
+            reply = self._request({"op": "session", "action": action, "previewFrame": "rgba8", **params}, key)
+            if reply.get("ok") and "previewFrame" in reply:
+                descriptor = {"format": "rgba8", "origin": "top-left", "width": w, "height": h}
+                if reply["previewFrame"] != descriptor or mapping[: len(header)] != header:
+                    raise Problem("player_error", "Invalid native preview dimensions or format.")
+                reply["image"] = mapping[len(header) :]
+            return reply
 
     def released(self, deadline):
         result = wait_for(self.folder, self.folder / "stopped.json", deadline, self.pid)

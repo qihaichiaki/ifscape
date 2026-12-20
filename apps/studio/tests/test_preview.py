@@ -117,7 +117,7 @@ class Remount(unittest.TestCase):
         host.player = self.player = mock.Mock(pid=10)
         host.launch = mock.Mock(return_value=mock.Mock(pid=11))
         host.hold = mock.Mock(return_value={"pid": 11})
-        host.status = mock.Mock(return_value={"running": True, "paused": True})
+        host.held = True
         self.before = {"game.json": b"old game", "scene.json": b"old scene", "engine/playtest.json": b"stamp"}
         (home / "engine").mkdir()
         for name, raw in self.before.items():
@@ -152,6 +152,13 @@ class Remount(unittest.TestCase):
         self.player.session.assert_not_called()
         self.player.close.assert_called_once()
         self.assertFalse(self.host.shown)
+
+    def test_resuming_hidden_play_invalidates_the_last_hold(self):
+        self.host.s.doc.content = self.host.content
+        self.host.s.args = SimpleNamespace(hidden=True)
+        self.player.session.return_value = {"ok": True}
+        self.host.command({"kind": "play"})
+        self.assertFalse(self.host.can_remount(self.host.s, None))
 
 
 if __name__ == "__main__":

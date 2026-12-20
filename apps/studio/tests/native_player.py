@@ -39,6 +39,66 @@ def has_hud(page, image):
     )
 
 
+def rapid_edits(page, run):
+    command(page, run, "view", {"mode": "scene"})
+    command(page, run, "select", {"id": "beacon"})
+    page.locator('button[data-tab="inspector"]').click()
+    before = inspect(run)
+    frames = []
+
+    def response(reply):
+        if reply.url.endswith("/ui") and reply.request.post_data:
+            item = reply.request.post_data_json
+            if item.get("op") == "player":
+                frames.append((item["args"]["kind"], bool(reply.headers.get("ifscape-frame-offset"))))
+
+    page.on("response", response)
+    try:
+        inputs = page.locator('input[data-path="/entities/beacon/position"]')
+        inputs.first.wait_for()
+        inputs.evaluate_all("""items => {
+          for (const [index,value] of [1,0.5,-2].entries()){
+            const field = items[index];
+            field.value = String(value);
+            field.dispatchEvent(new Event('change', {bubbles:true}));
+          }
+        }""")
+        page.wait_for_function(
+            "n=>document.querySelector('.revision')?.textContent==='r'+n", arg=before["revision"] + 3
+        )
+        moved = inspect(run)
+        require(moved["runtime"]["entities"]["beacon"]["position"] == [1, 0.5, -2], "rapid edits lost sibling axes")
+        png = run.op("capture", {"view": "scene"})["result"]["png"]
+        require(png.startswith("data:image/png;base64,"), "capture unexpectedly changed format")
+        same = page.evaluate(
+            """async src => {
+              const image = new Image();
+              image.src = src;
+              await image.decode();
+              const scene = document.querySelector('#scenePixels');
+              const copy = document.createElement('canvas');
+              copy.width = scene.width;
+              copy.height = scene.height;
+              copy.getContext('2d',{alpha:false}).drawImage(image,0,0);
+              const pixels = canvas => canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data;
+              const a = pixels(scene), b = pixels(copy);
+              return a.every((v,i) => v === b[i]);
+            }""",
+            png,
+        )
+        require(same, "the raw scene preview differs from the same scene captured as a PNG")
+        require([row for row in frames if row[0] == "mount"] == [("mount", True)], frames)
+        require(("observe", True) in frames and ("observe", False) in frames, frames)
+    finally:
+        page.remove_listener("response", response)
+    command(page, run, "undo")
+    partial = inspect(run)
+    require(partial["runtime"]["entities"]["beacon"]["position"] == [1, 0.5, 0], "undo merged distinct edits")
+    command(page, run, "undo")
+    command(page, run, "undo")
+    require(not inspect(run)["dirty"], "edited fields did not return to their original values")
+
+
 def exercise(page, run, game, reports):
     original = (game.path / game.game["scene"]).read_bytes()
     first = inspect(run)
@@ -108,6 +168,7 @@ def exercise(page, run, game, reports):
     page.reload()
     page.wait_for_selector("#busy[hidden]", state="attached", timeout=45000)
     require(inspect(run)["ticks"] == 3 and alive(restarted["pid"]), "Refresh discarded the native player")
+    rapid_edits(page, run)
     command(page, run, "edit", {"path": "/entities/beacon/position", "value": [-0.5, 0, 0]})
     draft = inspect(run)
     require(draft["dirty"] and draft["runtime"]["entities"]["beacon"]["position"] == [-0.5, 0, 0], "Wrong draft")

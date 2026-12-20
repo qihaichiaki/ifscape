@@ -96,11 +96,18 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def reply(self, out, kind="application/json", status=200, headers=None):
+        frame = b""
         if isinstance(out, dict):
+            if isinstance(out.get("image"), bytes) and "previewFrame" in out:
+                frame = out.pop("image")
             out = json.dumps(out, ensure_ascii=False, allow_nan=False, separators=(",", ":")).encode()
+            if frame:
+                kind = "application/octet-stream"
         self.send_response(status)
         self.send_header("Content-Type", kind)
-        self.send_header("Content-Length", str(len(out)))
+        self.send_header("Content-Length", str(len(out) + len(frame)))
+        if frame:
+            self.send_header("Ifscape-Frame-Offset", str(len(out)))
         self.send_header("Cache-Control", "no-store")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Cross-Origin-Resource-Policy", "same-origin")
@@ -110,6 +117,8 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         try:
             self.wfile.write(out)
+            if frame:
+                self.wfile.write(frame)
         except (ConnectionError, OSError):
             pass
 

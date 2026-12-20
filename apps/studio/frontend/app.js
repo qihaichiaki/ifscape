@@ -69,7 +69,7 @@ class Workbench{
       this.sync();
     }catch(e){this.busy('无法载入工程 · '+errorLabel(e),true);this.error(e);}
   }
-  async install(s,navigation='',prepared=null){
+  async install(s,navigation='',prepared=null,moreEdits=false){
     const prev=this.state,changed=!prev||prev.copy!==s.copy||prev.resourceEpoch!==s.resourceEpoch;
     if(changed)clearTiming();
     const started=prev?performance.now():0;
@@ -89,6 +89,7 @@ class Workbench{
     this.chrome();
     this.panels.refresh(prev);
     if(changed){
+      this.deferredEdit=false;
       this.review.reset();
       this.busy('载入 '+s.title+(this.player.native?' · Windows 原生':' · WebGL 2'));
       try{
@@ -107,13 +108,21 @@ class Workbench{
       }catch(e){this.busy('载入失败 · '+errorLabel(e),true);throw e;}
     }else{
       const opened=prev.sceneEpoch!==s.sceneEpoch;
-      if(prev.content!==s.content||opened){
+      const mount=prev.content!==s.content||opened||this.deferredEdit;
+      if(mount){
+        // Every edit still goes through validation, revisioning and undo.
+        // Only skip an intermediate frame if another edit is already queued.
+        if(moreEdits&&!opened&&!this.player.playing&&!this.review.active&&!this.trial&&!this.player.failure){
+          this.deferredEdit=true;
+          return;
+        }
+        this.deferredEdit=false;
         if(this.review.active){this.review.reset();this.toast('工程已修改。请用新内容重播再标注。');}
         this.mounting=this.player.setDocument(s,opened);
         await this.mounting;
         this.scenes.header();
       }
-      if(prev.scene!==s.scene||JSON.stringify(prev.view)!==JSON.stringify(s.view)||JSON.stringify(prev.selectedIds)!==JSON.stringify(s.selectedIds)||prev.tool!==s.tool)this.player.paint();
+      if(!(mount&&this.player.native)&&(prev.scene!==s.scene||JSON.stringify(prev.view)!==JSON.stringify(s.view)||JSON.stringify(prev.selectedIds)!==JSON.stringify(s.selectedIds)||prev.tool!==s.tool))this.player.paint();
     }
     if(this.player.last)this.frame(this.player.current(),true);
   }
@@ -124,10 +133,14 @@ class Workbench{
   }
   op(op,args={},base,onError){
     const {copy,editorScene}=this.state,liveScene=this.scenes.live,started=performance.now();
+    const edit=op==='edit'&&this.player.native,entry={};
+    if(this.tailEdit)this.tailEdit.more=edit;
+    this.tailEdit=edit?entry:null;
     const task=async()=>{
       if(copy!==this.state.copy)throw Error('当前工程已切换。');
-      const result=await api('ui',{v:1,session:this.session,copy,editorScene,liveScene,op,base:base??this.state.revision,args,navigation:true});
-      if(result.document)await this.install(result);
+      const values=typeof args==='function'?args(this.state):args;
+      const result=await api('ui',{v:1,session:this.session,copy,editorScene,liveScene,op,base:base??this.state.revision,args:values,navigation:true});
+      if(result.document)await this.install(result,'',null,entry.more);
       else if(result.navigation?.copy===this.state.copy&&result.navigation.revision>this.state.revision)
         await this.install({...this.state,...result.navigation},op);
       else if(op==='shortcuts.get'&&result.revision!==this.state.shortcuts?.revision){
@@ -135,6 +148,7 @@ class Workbench{
         this.setBindings(result);
         this.chrome();
       }
+      if(!entry.more&&this.deferredEdit)await this.install(this.state);
       if((result.document||result.navigation)&&['edit','compose','select'].includes(op))sample(op,started,{revision:this.state.revision});
       return result;
     };
@@ -143,6 +157,8 @@ class Workbench{
       if(onError)onError(e);else this.error(e);
       if(e.info?.code==='stale_revision'||e.info?.code==='wrong_session')await this.install(await api('bootstrap'));
       else this.panels.inspector();
+      // A rejected last edit must still preview the accepted changes.
+      if(this.deferredEdit)await this.install(this.state);
     });
     return result.catch(()=>null);
   }

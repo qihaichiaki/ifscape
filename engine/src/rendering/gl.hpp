@@ -102,6 +102,8 @@ private:
     Texture white_;
     std::map<std::pair<std::string,bool>,Texture> cache_;
 };
+// Caller provides width * height * 4 bytes. Rows are top to bottom.
+void readFramePixels(uint8_t* raw, int width, int height);
 std::function<Bytes()> readFrame(int width,int height);
 std::unique_ptr<Graphics> createRenderer(Assets&);
 } // namespace ifscape::render
