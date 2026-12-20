@@ -23,7 +23,7 @@ void upload(Texture& texture, const Bytes& encoded, const std::vector<Level>& le
 } // namespace bc7
 
 const std::string* Textures::encoded(const std::string& name) {
-    if (!device().compute || !name.starts_with("assets/"))
+    if (!name.starts_with("assets/"))
         return nullptr;
     if (!cooked_)
         cooked_.emplace().load(assets_);

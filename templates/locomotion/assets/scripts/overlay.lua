@@ -38,7 +38,7 @@ local function controls(c, usePad)
     local view = usePad and "右摇杆" or "拖动"
     return table.concat({
         move.."  移动", binding("walk").."  走", binding("sprint").."  冲刺",
-        binding("jump").."  跳", binding("jab").."  出拳", view.."  镜头",
+        binding("jump").."  跳", binding("jab").."  出拳", binding("fall").."  受击", view.."  镜头",
         binding("stats").."  数据", binding("help").."  隐藏"
     }, "     ")
 end
@@ -48,7 +48,7 @@ function overlay.draw(c)
     if s.help then
         local scale = math.min(c.width/1280,c.height/720)
         local h, x = c.height, c.width/2
-        c.rect(x-430*scale,h-66*scale,860*scale,42*scale,"#102435",7*scale,0.81)
+        c.rect(x-490*scale,h-66*scale,980*scale,42*scale,"#102435",7*scale,0.81)
         c.text(controls(c, s.pad==true), x,h-55*scale,17*scale,"#f0faff","center")
     end
     if not s.stats then return end
@@ -56,14 +56,24 @@ function overlay.draw(c)
     local foot = s.lastFoot=="ball_l" and "左" or "右"
     if s.steps==0 then foot="—" end
     c.rect(24,24,284,134,"#102435",7,0.86)
-    c.text(string.format("%.2f m/s",s.speed),40,36,25,"#8effe6")
+    local speed = s.fall and s.motion=="fall" and s.fall.speed or s.speed
+    c.text(string.format("%.2f m/s",speed),40,36,25,"#8effe6")
     local motion = s.motion=="approach" and "准备落地" or s.motion=="air" and "空中"
         or s.motion=="rest" and "站立" or "地面"
+    if s.fall then
+        motion = s.motion=="fall" and "倒地" or "起身"
+        floor = s.fall.retry and "站立空间不足" or s.fall.fit and s.fall.fit.clip or "身体碰撞"
+    end
     if s.fade < 1 then
         motion = string.format("%s  %.0f%%",transitions[s.rule] or motion,s.fade*100)
     end
     c.text(motion,290,44,15,"#f9af54","right")
-    c.text(string.format("周期行程   %.2f m    上次落脚   %s",s.stride or 0,foot),40,74,15,"#f0faff")
+    local detail = string.format("周期行程   %.2f m    上次落脚   %s",s.stride or 0,foot)
+    if s.fall then
+        detail = s.motion=="rise" and string.format("恢复进度   %.0f%%",100*s.phase)
+            or string.format("骨段峰速    关节偏差  %.1f mm",1000*s.fall.gap)
+    end
+    c.text(detail,40,74,15,"#f0faff")
     c.rect(40,101,252,4,"#587084",2)
     c.rect(40,101,252*s.phase,4,"#f9af54",2)
     c.text(string.format("镜头距离   %.2f m    %s",s.view.length or 0,floor=="" and "空中" or floor),40,118,15,"#f0faff")

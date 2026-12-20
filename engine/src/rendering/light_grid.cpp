@@ -13,7 +13,7 @@ void upload(const Buffer& buffer, GLuint slot, const void* data, size_t bytes) {
 } // namespace
 
 // Narrow phase on the GPU. The host produces only a conservative rectangle
-// per occupied depth slice. Stable append order is the same as on GL 3.3.
+// per occupied depth slice. Stable append order is the same as on WebGL.
 void LightGrid::buildNative(Assets& assets, const Mat4& vp) {
     if (lights_.empty() && occluders_.empty())
         return;
@@ -111,7 +111,6 @@ std::array<GLuint, 4> LightGrid::NativeGrid::stats() const {
 
 void LightGrid::describe(Json& result) const {
 #ifndef __EMSCRIPTEN__
-    if (device().compute) {
         const auto counts = native_ && (count_ || contacts_) ? native_->stats() : std::array<GLuint, 4>{};
         result["lightOverflow"] = overflow_ + counts[0];
         result["indirectOverflow"] = excess_ + counts[1];
@@ -127,13 +126,12 @@ void LightGrid::describe(Json& result) const {
                               {"droppedLightLinks", counts[0]},
                               {"droppedContactLinks", counts[1]},
                               {"cellBytes", native_ ? native_->allocated : 0}};
-        return;
-    }
-#endif
+#else
     result["clusters"] = {{"method", "texture"},
                           {"activeLimit", capacity},
                           {"contactLimit", capacity},
                           {"lightsPerCell", perTile},
                           {"contactsPerCell", perTile}};
+#endif
 }
 } // namespace ifscape::render

@@ -124,7 +124,7 @@ def run(work, reports, jobs, count, side, platforms, renderer):
         steps.extend([dict(op="capture", name=f"f{f}", gameOnly=True), dict(op="snapshot", name=str(f))])
     for platform in platforms:
         binary = build(project, platform, work / platform, clean=False, no_build=False, quiet=True, jobs=jobs)
-        paths = [renderer] if renderer else ("auto", "gl33")
+        paths = [renderer] if renderer else ("d3d12", "gl43")
         for path in paths if platform == "windows" else ("webgl2",):
             target = reports / path
             plan = dict(steps=steps)
@@ -142,7 +142,8 @@ def run(work, reports, jobs, count, side, platforms, renderer):
                 stage = gpu["stage"]
                 require("assets/permanent.png" in r["files"], r["files"])
                 require(
-                    stage["models" if path == "d3d12" else "modelCount"] == (5 if frame == 1 else 3), (frame, stage)
+                    stage["models" if gpu0["device"]["path"] == "d3d12" else "modelCount"] == (5 if frame == 1 else 3),
+                    (frame, stage),
                 )
                 if frame != 1:
                     i = frame - 1 if 2 <= frame <= count else 0

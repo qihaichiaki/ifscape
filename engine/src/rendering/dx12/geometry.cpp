@@ -114,7 +114,7 @@ void Scene::prepare(const World& world) {
     environmentMaps(world);
     if (!world.environment.look.empty())
         look(world.environment.look);
-    if (!world.environment.irradiance.empty())
+    if (!world.environment.diffuseGI && !world.environment.irradiance.empty())
         field(world.environment.irradiance);
     for (const auto& [id, e] : world.entities()) {
         if (e.light && !e.light->cookie.empty())

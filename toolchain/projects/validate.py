@@ -521,6 +521,21 @@ class Check:
         ):
             if number(env.get(field)) and not low <= env[field] <= high:
                 self.issue("/environment/" + field, f"expected {low} to {high}")
+        gi = env.get("diffuseGI")
+        if gi is not None and gi is not False:
+            from toolchain.assets.irradiance import check_grid
+
+            path = "/environment/diffuseGI"
+            if not isinstance(gi, dict) or not all(vector(gi.get(key), 3) for key in ("at", "grid", "spacing")):
+                self.issue(path, "expected at, grid and spacing with three numbers each")
+            else:
+                try:
+                    check_grid(gi["grid"], gi["at"], gi["spacing"])
+                except ValueError as exc:
+                    self.issue(path, str(exc))
+                value = gi.get("response", 0.18)
+                if not number(value) or not 0 <= value <= 2:
+                    self.issue(path + "/response", "expected 0 to 2 seconds")
         volume = env.get("irradiance", "")
         if volume != "":
             if (

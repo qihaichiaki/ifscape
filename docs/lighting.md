@@ -46,7 +46,7 @@ python ifscape.py validate $p --json
 
 Windows 4.3 路径先画深度和视空间法线。每个像素沿四条切片的八个方向估计可见范围，按法线投影和可见弧积分，再沿局部平面滤波。积分参考 [Jimenez 等人的地平线积分方法，第 2–3 节](https://www.activision.com/cdn/research/PracticalRealtimeStrategiesTRfinal.pdf#page=3)。开启时间抗锯齿后采样方向会逐帧旋转。遮蔽作用于不透明表面的间接光，保留直射光、自发光、平面镜像和界面亮度。镂空材质按阈值写入，混合透明物和水面不参与。单帧截图也能查看。
 
-`ambientOcclusion` 为 0 时关闭计算，`occlusionRadius` 是世界距离。[D3D12](native-gpu.md#间接光遮蔽) 使用几何射线，可包含屏外投影物，关闭时无额外遮蔽。OpenGL 4.3 通过屏幕深度搜索，屏外、被遮挡的几何体无法参与，单向搜索限制在 124 像素内。过大的半径会放大薄片遮挡及屏幕边缘的误差。单层深度无法精确覆盖多重采样的半透明边缘。默认关闭。OpenGL 关闭时、Windows 3.3 及 Web 使用屏幕后处理遮蔽，明亮表面可能有不同的明度。
+`ambientOcclusion` 为 0 时关闭计算，`occlusionRadius` 是世界距离。[D3D12](native-gpu.md#间接光遮蔽) 使用几何射线，可包含屏外投影物，关闭时无额外遮蔽。OpenGL 4.3 通过屏幕深度搜索，屏外、被遮挡的几何体无法参与，单向搜索限制在 124 像素内。过大的半径会放大薄片遮挡及屏幕边缘的误差。单层深度无法精确覆盖多重采样的半透明边缘。默认关闭。OpenGL 关闭时及 Web 使用屏幕后处理遮蔽，明亮表面可能有不同的明度。
 
 在 `resources.gpu.stage.horizonOcclusion` 检查实际状态、表面绘制次数与额外目标内存。OpenGL 4.3 每像素 10 字节，1600 × 900 约 13.7 MiB。用 [帧分析](frame-profile.md) 比较 `surface`、`horizon` 和总耗时。用 `python -m tests horizon` 检查平面、墙根、镂空、光照和回退路径。D3D12 每像素 6 字节，独立验证使用 `tests/visual/horizon.py --renderer d3d12`，另给出工作目录和报告目录。
 
@@ -104,13 +104,13 @@ Lua 可用 `c.light3D("rose", {scatter=.02, intensity=860})` 试光。C++ 修改
 
 Windows GL 4.3 对每盏选中点光使用六个 512² 视图，每面留出四像素滤波边界。每层可排四面，四盏约占 24 MiB 深度纹理，另计静态缓存。灯光移动时六面一起失效。让少数影响轮廓的灯投影，装饰小灯保留直射和泛光即可。点光投影需要 `range` 至少 0.01 米，灯片仅适用于聚光灯。
 
-GL 的 `environment.pointShadowLimit` 是独立预算，整数 0 到 8，默认 4，按灯的优先级和相机处估算的亮度选择。环境中的 `shadows` 只开关太阳阴影。GL 3.3 和 Web 仍绘制点光，省略其阴影。GL 灯光统计提供 `pointShadowSupported`、`pointShadowSize`、`pointShadowLimit`、`pointShadows`、`pointShadowOverflow`，最后一项包括不支持时被略过的投影请求。D3D12 使用[光追阴影](native-gpu.md#光追阴影)，投影灯数量不受此预算限制。
+GL 的 `environment.pointShadowLimit` 是独立预算，整数 0 到 8，默认 4，按灯的优先级和相机处估算的亮度选择。环境中的 `shadows` 只开关太阳阴影。Web 仍绘制点光，省略其阴影。GL 灯光统计提供 `pointShadowSupported`、`pointShadowSize`、`pointShadowLimit`、`pointShadows`、`pointShadowOverflow`，最后一项包括不支持时被略过的投影请求。D3D12 使用[光追阴影](native-gpu.md#光追阴影)，投影灯数量不受此预算限制。
 
 用 `python -B -m tests point_shadows shadow_refresh` 检查六面、棱角、动态挡板、优先级和整幅重绘对照。六面投影可参阅 [GPU Gems 第 12 章](https://developer.nvidia.com/gpugems/gpugems/part-ii-lighting-and-shadows/chapter-12-omnidirectional-shadow-mapping)，局部光阴影图集可对照 [Unity HDRP 的阴影预算](https://github.com/Unity-Technologies/Graphics/blob/master/Packages/com.unity.render-pipelines.high-definition/Documentation~/Shadows-in-HDRP.md)。若境使用透视深度比较和解析选面，复用聚光灯的深度纹理数组。
 
 ## 原生阴影缓存
 
-Windows 的 `gl43` 路径默认启用 `environment.shadowCache`。改为 `false` 可强制完整重绘，便于核对新关卡。在 GL 3.3 和 Web 上，阴影始终按整层更新。配置不改变灯光预算、投影分辨率与滤波方式。
+Windows 的 `gl43` 路径默认启用 `environment.shadowCache`。改为 `false` 可强制完整重绘，便于核对新关卡。在 Web 上，阴影始终按整层更新。配置不改变灯光预算、投影分辨率与滤波方式。
 
 没有变化就保留整层。物体移动、消失或改变剪裁贴图时，更新区域会同时覆盖新旧投影。蒙皮、形态键和风吹顶点会触发更新。投影矩阵变化、深度层重分配或单层超过 16384 个投影图元组会完整绘制。光源优先级决定哪些灯获得投影，选中集合不变时，各灯的深度纹理层保持稳定。
 
@@ -141,11 +141,11 @@ Windows 的 `gl43` 路径默认启用 `environment.shadowCache`。改为 `false`
 | 渲染路径 | 单视图局部灯 | 单区局部灯 | 单视图胶囊 | 单区胶囊 |
 | --- | ---: | ---: | ---: | ---: |
 | Windows OpenGL 4.3 | 2048 | 64 | 1024 | 32 |
-| Windows OpenGL 3.3、WebGL 2 | 512 | 16 | 512 | 16 |
+| WebGL 2 | 512 | 16 | 512 | 16 |
 
-Windows 默认 `auto`，优先请求 4.3 核心上下文并核实计算与存储缓冲能力，也可回落到 3.3。在 `game.json` 的 `player.windowsRenderer` 设定 `gl43` 或 `gl33` 可固定路径。强制 4.3 时如果能力不足，将报告错误。通过 `screenshot`、`inspect`、`test` 或 `benchmark` 的 `--renderer` 可在单次 Windows 运行时覆盖。以实绘帧报告的 `resources.gpu.device.path` 为准。纯逻辑回放不能评估灯光预算。
+Windows 默认 `auto`，按[显卡能力和内存架构](native-gpu.md)选择。可以在 `player.windowsRenderer` 指定 `d3d12` 或 `gl43`，或者用单次命令的 `--renderer` 覆盖。以实绘帧报告的 `resources.gpu.device.path` 为准。
 
-4.3 在 CPU 端生成按优先级排列的深度层候选，再由[计算着色器](https://registry.khronos.org/OpenGL/extensions/ARB/ARB_compute_shader.txt)为每个分区生成灯光和胶囊列表，材质通过[存储缓冲区](https://registry.khronos.org/OpenGL/extensions/ARB/ARB_shader_storage_buffer_object.txt)直接读取。分区列表按需扩容，峰值约 10.34 MiB。3.3 和 Web 在 CPU 上计算两份索引，以纹理传递，每区两个以内的编号直接写入表头，更多编号使用附加表。
+4.3 在 CPU 端生成按优先级排列的深度层候选，再由[计算着色器](https://registry.khronos.org/OpenGL/extensions/ARB/ARB_compute_shader.txt)为每个分区生成灯光和胶囊列表，材质通过[存储缓冲区](https://registry.khronos.org/OpenGL/extensions/ARB/ARB_shader_storage_buffer_object.txt)直接读取。分区列表按需扩容，峰值约 10.34 MiB。Web 在 CPU 上计算两份索引，以纹理传递，每区两个以内的编号直接写入表头，更多编号使用附加表。
 
 `lightUploadBytes` 是本帧所有视图向显卡更新索引和光照数据的总字节数，不含阴影深度图或彩窗纹理。分区计数以最后绘制的主视图为准。4.3 的 `gridLights` 包含通过粗筛的灯，`clusters.peakLights` 是精筛后最拥挤分区的灯数，包含因预算舍弃的灯。用 `droppedSources` 和 `droppedLightLinks` 区分总容量与单区超限，`lightOverflow` 是两者之和。同一盏灯可能在多个分区超限。胶囊对应 `peakContacts`、`droppedContacts`、`droppedContactLinks` 和 `indirectOverflow`。先检查有效范围，再为主光指定优先级。用 `python -B -m tests native_lights` 实测设备上的路径选择、分配边界与优先级。
 
@@ -300,9 +300,32 @@ python ifscape.py bake . --at -2.8 0.5 -2.4 --grid 8 3 7 --spacing 0.8 0.9 0.8 -
 - `irradianceBias` 取 0 到 0.5，按最短格间距的比例沿接收面法线偏移查询点。先试 0.06。偏移太小可能让墙角变黑，过大会让几何边缘跨入另一间房。
 - `--size` 每面可选 16、32、64 像素，默认 16。D3D12 在八面体方向图内分层采样，每点每轮分别发射 1536、6144、24576 条主射线，按立体角加权。在报告的 `capture.rays` 查看总数，`capture.elapsedMs` 只含引擎内采光阶段，首次有创建管线开销。小光源随视角闪烁地落入不同采样点时再提高。`--bounces` 为 1 到 4，默认 1。第一轮记录天空、自发光、无光照材质和受直射光照亮的漫反射面，每多一轮读取前一轮完成的整张光场。`--exposure` 在最后一轮之后调整，额外 1 档使能量翻倍。时间较长时加大 `--timeout`。
 - 所有视角固定在同一回放帧，使用同一组阴影。采集高细节不透明和镂空表面，忽略艺术环境补光、已有局部探针与光场、反光高光、半透明、水、粒子、界面、后期。使用 `--exclude` 排除可动角色、携带灯和开关门，可多次指定。分区关卡先通过回放载入需要的区域。光场不会随门、灯或天气实时改变，场景当前可指定一个轴对齐规则网格。
-- Windows 的 D3D12 与 GL 4.3（至少三个片元着色器存储块）均可读取。D3D12 的 DXR 镜面和水面会读取命中点的漫反射光照。GL 3.3 和 Web 沿用原有环境照明。渲染报告的 `stage.irradiance`、研读记录的 `counts.irradiance` 标明是否支持、请求、启用以及当前网格与常驻显存。每点 1168 字节，文件另有 48 字节头。多张已加载的光场分别占用内存和显存。
+- Windows 的 D3D12 与 GL 4.3（至少三个片元着色器存储块）均可读取。D3D12 的 DXR 镜面和水面会读取命中点的漫反射光照。Web 沿用原有环境照明。渲染报告的 `stage.irradiance`、研读记录的 `counts.irradiance` 标明是否支持、请求、启用以及当前网格与常驻显存。每点 1168 字节，文件另有 48 字节头。多张已加载的光场分别占用内存和显存。
 
-若境用九项球谐保存低频光照，并用 16 × 16 八面体方向图保存距离和距离平方的平均值。每像素最多取八个相邻点，按朝向和距离方差抑制穿墙漏光。此近似仍可能在薄墙、细小遮挡物和极亮的间接光之间出错。可见性插值参考 [Majercik 等的辐照度场论文](https://jcgt.org/published/0008/02/01/)，动态物体使用预计算照明的制作思路可对照 [Unreal 体积光照贴图](https://dev.epicgames.com/documentation/unreal-engine/volumetric-lightmaps-in-unreal-engine?lang=en-US)。用 `python -B -m tests cli.irradiance irradiance` 复验白炉、红蓝双室、薄墙、移动接收体和光场切换。用 `python -B tests/visual/irradiance.py --renderer d3d12 --work <工作目录> --reports <报告目录>` 在 D3D12 上复验。
+若境用九项球谐保存低频光照，并用 16 × 16 八面体方向图保存距离和距离平方的平均值。每像素最多取八个相邻点，按朝向和距离方差抑制穿墙漏光。此近似仍可能在薄墙、细小遮挡物和极亮的间接光之间出错。可见性插值参考 [Majercik 等的辐照度场论文](https://jcgt.org/published/0008/02/01/)，动态物体使用预计算照明的制作思路可对照 [Unreal 体积光照贴图](https://dev.epicgames.com/documentation/unreal-engine/volumetric-lightmaps-in-unreal-engine?lang=en-US)。用 `python -B -m tests cli.irradiance irradiance` 在 D3D12 上复验白炉、红蓝双室、薄墙、移动接收体、光场切换和动态反弹。
+
+## 让反弹光跟着灯和门移动
+
+为带 DXR 1.1 的 Windows D3D12 游戏配置 `environment.diffuseGI`。下例覆盖房间内地板以上的三层空间。在 Lua 中可以用 `c.environment({diffuseGI=false})` 关闭。启动或更换网格时先算两轮反弹，之后每个渲染帧更新一次，光照随遮挡和明暗变化逐渐收敛。
+
+```json
+{
+  "diffuseGI": {
+    "at": [-2.8, 0.5, -2.4],
+    "grid": [8, 3, 7],
+    "spacing": [0.8, 0.9, 0.8],
+    "response": 0.18
+  },
+  "irradianceBlend": 1,
+  "irradianceIntensity": 1,
+  "irradianceBias": 0.06
+}
+```
+
+- 网格单位和上限同 `bake --grid`。使用一个世界坐标固定的长方体。让采样点尽量处于空地，门扇两侧都要留点。角色和道具会改变反弹光。在同一场景指定 `irradiance` 时，实时网格优先。GL 4.3 可以单独使用这张静态光场。混合强度为零时暂停更新并释放实时光场缓冲。
+- `response` 为 0 到 2 秒，默认 0.18。它控制稳定时旧采样的权重降到约一成所需时间。突然熄灯、变色和新遮挡会更快响应。设为 0 会增加噪点。金属反射和发光本体依然由相应材质控制。镜面高光、混合透明、水面和粒子不参与反弹。
+- 每次更新每点追踪 256 条主射线，再根据命中位置计算遮光和灯光。用 `benchmark --profile` 看 `diffuseGI` 的 GPU 时间，`study --history 16` 查看稳定后的画面。报告的 `stage.irradiance` 含 `live`、`history`、`rays` 与 `gpuBytes`，不含场景共用的加速结构。静态画面和独立截图只有两轮采光，亮度可能低于长期稳定的画面。
+- 小而亮的灯、移过取样点的薄物体、近乎全白的高反射房间仍可能出现闪烁、漏光或滞后。先在需要改变光照的空间布点，用 `irradianceBlend` 和烘焙方案对照，再增加覆盖范围。
 
 ## 先观察单一光源
 

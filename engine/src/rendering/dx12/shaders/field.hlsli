@@ -66,6 +66,11 @@ float4 fieldDiffuse(float3 world, float3 n, float3 face) {
         float visibility = variance / (variance+beyond*beyond);
         float facing = .5-.5*dot(n,direction);
         w *= (.08+facing*facing)*visibility*visibility*visibility;
+#ifdef IFSCAPE_TRANSPORT
+        // Small errors in the visibility bound feed back through every
+        // bounce. Reject probes beyond a blocker more conservatively.
+        w *= 1-smoothstep(.003,.028,beyond);
+#endif
         rgb += w*fieldSH(data,base,n);
         sum += w;
     }

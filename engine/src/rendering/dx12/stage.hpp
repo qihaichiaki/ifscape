@@ -10,6 +10,7 @@
 #include "effects.hpp"
 #include "water.hpp"
 #include "clouds.hpp"
+#include "live_field.hpp"
 
 namespace ifscape::render::dx12 {
 class Stage {
@@ -25,6 +26,7 @@ class Stage {
     Effects effects_;
     Water water_;
     Clouds clouds_;
+    LiveField field_;
     std::unique_ptr<RayScene> rays_;
     bool tracing_{};
     int passes_{};

@@ -182,6 +182,12 @@ def all_checks(work, reports, jobs, base):
         ("--work", work / "landing3d", "--reports", reports / "landing3d", *parallel),
     )
     yield Check(
+        "ragdoll3d",
+        "tests/regression/ragdoll3d.py",
+        "windows",
+        ("--work", work / "ragdoll3d", "--reports", reports / "ragdoll3d", *parallel),
+    )
+    yield Check(
         "prefetch",
         "tests/regression/prefetch.py",
         "windows+art",
@@ -191,7 +197,7 @@ def all_checks(work, reports, jobs, base):
         "irradiance",
         "tests/visual/irradiance.py",
         "windows+art",
-        ("--work", work / "irradiance", "--reports", reports / "irradiance", *parallel),
+        ("--work", work / "irradiance", "--reports", reports / "irradiance", "--renderer", "d3d12", *parallel),
     )
     yield Check(
         "clouds",
@@ -616,6 +622,10 @@ AREAS = {
     "engine/include/ifscape/reaction3d.hpp": "core",
     "engine/tests/reaction_tests.hpp": "core animation3d",
     "docs/reaction3d.md": "core",
+    "engine/src/animation/ragdoll": "core ragdoll3d",
+    "engine/include/ifscape/ragdoll3d.hpp": "core ragdoll3d",
+    "engine/tests/ragdoll_tests.hpp": "core ragdoll3d",
+    "docs/ragdoll3d.md": "core ragdoll3d",
     "engine/src/animation/contact_fit3d.cpp": "core animation3d",
     "engine/include/ifscape/contact_fit3d.hpp": "core animation3d",
     "engine/tests/contact_fit_tests.hpp": "core",
@@ -640,6 +650,11 @@ AREAS = {
     "engine/src/rendering/shadow_cache": "point_shadows shadow_refresh",
     "engine/shaders/project.glsl": "point_shadows spotlights",
     "engine/src/rendering/bake_field.cpp": "irradiance",
+    "tests/visual/live_field.py": "irradiance",
+    "engine/src/rendering/dx12/live_field": "irradiance",
+    "engine/src/rendering/dx12/transport": "irradiance",
+    "engine/src/rendering/dx12/shaders/transport": "irradiance",
+    "engine/src/rendering/dx12/shaders/field.hlsli": "irradiance",
     "engine/shaders/irradiance.glsl": "irradiance",
     "toolchain/assets/irradiance": "irradiance cli.irradiance studio_indirect",
     "toolchain/assets/capture.py": "irradiance cli.irradiance probes",
@@ -682,13 +697,20 @@ AREAS = {
     "tests/fixtures/motion/matching.lua": "motion_matching",
     "templates/locomotion/art/ual1.motion-index.json": "motion_matching",
     "templates/locomotion/art/motion-index.json": "cli.motion_index motion_matching",
-    "templates/locomotion/assets/": "landing3d",
+    "templates/locomotion/assets/": "landing3d ragdoll3d",
+    "templates/locomotion/scenes/main.json": "ragdoll3d",
+    "templates/locomotion/game.json": "ragdoll3d",
     "docs/motion_matching3d.md": "core cli.motion_index motion_matching",
     "toolchain/assets/retarget": "cli.retarget cli.retarget_plan",
     "toolchain/assets/retarget_io.py": "cli.root_motion cli.retarget cli.gait cli.retarget_plan",
     "toolchain/assets/retarget_pose.py": "cli.root_motion cli.retarget cli.gait cli.retarget_plan",
     "docs/retarget": "cli.retarget cli.retarget_plan",
     "toolchain/assets/models.py": "cli.root_motion cli.dcc",
+    "toolchain/assets/blender": "cli.dcc cli.fbx cli.fbx_batch studio_assets",
+    "toolchain/assets/fbx": "cli.fbx cli.fbx_batch studio_assets",
+    "toolchain/assets/preflight": "cli.dcc cli.fbx cli.fbx_batch cli.retarget",
+    "tests/fixtures/dcc/": "cli.dcc cli.fbx",
+    "docs/blender.md": "cli.dcc cli.fbx cli.fbx_batch cli.guide",
     "docs/animation3d.md": "animation3d cli.root_motion cli.gait",
     "templates/locomotion/assets/models/actor.glb": (
         "animation3d animation_residency motion_matching cli.root_motion cli.gait cli.retarget cli.retarget_plan cli.lod skinning"

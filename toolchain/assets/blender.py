@@ -1,4 +1,4 @@
-"""One reproducible Blender export. Stage, inspect, then publish a complete GLB."""
+"""Stage and inspect reproducible Blender exports before publishing any GLB."""
 
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ def register(actions):
     parser = actions.add_parser(
         "blender", allow_abbrev=False, help="Export a trusted .blend or binary FBX through a checked GLB recipe"
     )
-    parser.add_argument("recipe", type=Path)
+    parser.add_argument("recipe", type=Path, help="A model recipe or an explicit FBX imports manifest under art/")
     parser.add_argument(
         "--blender", type=Path, help="Absolute path to trusted local Blender, defaults to IFSCAPE_BLENDER"
     )
@@ -41,7 +41,7 @@ def register(actions):
         "--status", action="store_true", help="Inspect FBX inputs, takes and local changes without starting Blender"
     )
     mode.add_argument(
-        "--reimport", action="store_true", help="Update changed FBX inputs only if the last local GLB is intact"
+        "--reimport", action="store_true", help="Update changed FBX inputs only if the recorded GLB is intact"
     )
     parser.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
 
@@ -133,7 +133,7 @@ def _run(binary, folder, job):
         "--background",
         "--factory-startup",
         "--disable-autoexec",
-        *(["--offline-mode", "--threads", "2"] if "fbx" in job else []),
+        *(["--offline-mode", "--threads", "2"] if "fbx" in job or "batch" in job else []),
         "--python-exit-code",
         "1",
         "--python",
@@ -170,56 +170,81 @@ def _run(binary, folder, job):
             raise Problem("blender_failed", f"Cannot start Blender: {exc}") from exc
     status = folder / "status.json"
     info = read_object(status) if status.is_file() else {}
-    if proc.returncode or not info or "error" in info or not Path(job["destination"]).is_file():
+    jobs = job.get("batch", [job])
+    if (
+        proc.returncode
+        or not info
+        or "error" in info
+        or not all(Path(x["destination"]).is_file() for x in jobs)
+        or "batch" in job
+        and len(info.get("batch", [])) != len(jobs)
+    ):
         with log.open("rb") as stream:
             stream.seek(max(0, log.stat().st_size - 4096))
             tail = stream.read().decode("utf-8", errors="replace")
-        raise Problem("blender_failed", info.get("error", "Blender did not export a model"),
-                      exitCode=proc.returncode, log=tail)
+        detail = {"index": info["index"]} if type(info.get("index")) is int else {}
+        raise Problem(
+            "blender_failed",
+            info.get("error", "Blender did not export a model"),
+            exitCode=proc.returncode,
+            log=tail,
+            **detail,
+        )
     return info
+
+
+def _prepare(folder, spec, source, inputs, images):
+    from . import fbx
+
+    job = {
+        "source": str(source),
+        "destination": str(folder / "model.glb"),
+        "collection": spec.get("collection"),
+        "animations": spec.get("animations", "actions"),
+    }
+    metadata = None
+    if images is not None:
+        metadata, prepared = fbx.prepare(source, folder, spec, inputs, images)
+        job.update(prepared)
+    notice = preflight.notices((metadata or {}).get("copyright"), spec.get("copyright"))
+    if notice:
+        job["copyright"] = notice
+    return job, metadata
+
+
+def _inspect(path, spec, source, target, inputs, job, metadata, info):
+    from . import fbx
+
+    staged = Path(job["destination"])
+    try:
+        report = preflight.inspect(staged, spec)
+        if job.get("copyright") and report.get("copyright") != job["copyright"]:
+            raise Problem(
+                "blender_failed", "The export changed the original copyright notice.", path="/asset/copyright"
+            )
+        if metadata is not None:
+            report["fbx"] = fbx.verify(staged, report, metadata, info, job["animations"])
+    except Problem as exc:
+        exc.details.update(file=str(target), recipe=str(path))
+        raise
+    return {
+        **report,
+        "file": str(target),
+        "source": str(source),
+        "sourceSha256": inputs["source"],
+        "recipe": str(path),
+        "recipeSha256": inputs["recipe"],
+        "blender": info,
+    }
 
 
 @contextmanager
 def _convert(binary, path, spec, source, target, inputs, images=None):
-    from . import fbx
-
-    extra = {}
     with tempfile.TemporaryDirectory(prefix="ifscape-blender-", dir=scratch_dir()) as tmp:
         folder = Path(tmp)
-        staged = folder / "model.glb"
-        job = {"source": str(source), "destination": str(staged), "collection": spec.get("collection"),
-               "animations": spec.get("animations", "actions")}
-        if images is not None:
-            metadata, prepared = fbx.prepare(source, folder, spec, inputs, images)
-            job.update(prepared)
-        notice = preflight.notices(metadata.get("copyright") if images is not None else None, spec.get("copyright"))
-        if notice:
-            job["copyright"] = notice
+        job, metadata = _prepare(folder, spec, source, inputs, images)
         info = _run(binary, folder, job)
-        try:
-            report = preflight.inspect(staged, spec)
-            if notice and report.get("copyright") != notice:
-                raise Problem(
-                    "blender_failed", "The export changed the original copyright notice.", path="/asset/copyright"
-                )
-            if images is not None:
-                extra["fbx"] = fbx.verify(staged, report, metadata, info, job["animations"])
-        except Problem as exc:
-            exc.details.update(file=str(target), recipe=str(path))
-            raise
-        yield (
-            staged,
-            {
-                **report,
-                "file": str(target),
-                "source": str(source),
-                "sourceSha256": inputs["source"],
-                "recipe": str(path),
-                "recipeSha256": inputs["recipe"],
-                "blender": info,
-                **extra,
-            },
-        )
+        yield Path(job["destination"]), _inspect(path, spec, source, target, inputs, job, metadata, info)
 
 
 def _install(path, target, previous, staged, output, draft, verify):
@@ -465,7 +490,7 @@ def dispatch(args, *, staged=None, draft=None):
     preview = getattr(args, "status", False)
     if preview and getattr(args, "expected", None) is not None:
         raise Problem("invalid_recipe", "Use --expect only when importing a previewed FBX.")
-    binary = executable(args.blender) if not preview or args.blender or os.getenv("IFSCAPE_BLENDER") else None
+    binary = executable(args.blender) if args.blender or os.getenv("IFSCAPE_BLENDER") else None
     rules = direct_policy()
     path = rules.guard_project(args.recipe)
     project = _project(getattr(args, "project", None), path)
@@ -476,8 +501,16 @@ def dispatch(args, *, staged=None, draft=None):
     else:
         if not path.is_file():
             raise Problem("invalid_recipe", "Expected an existing export recipe.", file=str(path))
-        recipe_hash = sha256(path)
-        spec = preflight.recipe(path)
+        raw = path.read_bytes()
+        recipe_hash = digest(raw)
+        spec = parse_object(raw, str(path))
+        if "imports" in spec and project is None and staged is None:
+            from . import fbx_batch
+
+            return fbx_batch.dispatch(path, recipe_hash, spec, binary, args)
+        preflight.requirements(path, spec)
+    if not preview and not binary:
+        raise Problem("missing_blender", "Set IFSCAPE_BLENDER or pass --blender with a trusted absolute path.")
     source, target = _paths(path, spec, project)
     rules.guard_project(target)
     if source.suffix.lower() != ".fbx":

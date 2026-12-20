@@ -49,11 +49,33 @@ local function support(s, frame, offset)
     return frame.fadeWeight*lock,frame.fadeWeight*align
 end
 
-local function grounding(c, s, frame, platform, dip, late)
+-- Crossing a sharp lip can change the requested foot height by a whole
+-- riser in one tick. Limit only the correction, retaining authored speed.
+local function cushion(c, body, rules)
+    body.lifts = body.lifts or {}
+    for _,foot in ipairs(feet) do
+        local node,reach = foot.ankle
+        for _,rule in ipairs(rules) do
+            if rule.node==node and rule.type=="reach" then reach=rule end
+        end
+        local p = c.localPoint("actor",c.socket("actor",node).position)
+        local y = reach and reach.target[2]-p[2] or 0
+        local last = body.lifts[node] or y
+        local lift = math.max(last-.035,math.min(last+.045,y))
+        if reach then
+            reach.target[2] = p[2]+lift
+        elseif lift~=0 then
+            rules[#rules+1] = {type="reach",node=node,target={p[1],p[2]+lift,p[3]}}
+        end
+        body.lifts[node] = lift
+    end
+end
+
+local function grounding(c, s, frame, platform, dip, late, feetAt, weight)
     -- Clear last tick's corrections before sampling this tick's authored pose.
     for i=s.constraints,1,-1 do c.constraint3D("actor", i, false) end
     s.constraints = 0
-    local air = not s.actor.grounded
+    local air = not s.actor.grounded and not feetAt
     if not c.config.footIK or (air and frame.state ~= "approach" and not late) then
         s.drop, s.locks = 0, nil
         return
@@ -68,14 +90,39 @@ local function grounding(c, s, frame, platform, dip, late)
         -- While airborne, clear high treads without anchoring or pulling
         -- the sole down. The authored Jump_Loop toe hangs below its root.
         floorOffset=late and -0.14 or (air and -0.05 or 0), below=air and 0 or 0.42,
-        maxDrop=air and 0 or 0.09, maxShift=air and 0 or 0.21,
-        nearPlant=c.config.footLocks and 1 or 0, lockSpeed=2.7, minStance=0.10,
+        maxDrop=air and 0 or (feetAt and 0.20 or 0.09), maxShift=air and 0 or 0.21,
+        nearPlant=not feetAt and c.config.footLocks and 1 or 0, lockSpeed=2.7, minStance=0.10,
         mask=c.config.motion.mask, slope=c.config.motion.slope
     })
+    if feetAt then cushion(c,s.fall,fit.constraints) end
     s.drop, s.constraints, s.locks = fit.drop, #fit.constraints, fit.locks
-    local p = s.actor.feet
-    if fit.drop > 0 then c.set("actor", {position={p[1],p[2]-fit.drop-dip,p[3]}}) end
-    for i, rule in ipairs(fit.constraints) do c.constraint3D("actor", i, rule) end
+    local p = feetAt or s.actor.feet
+    if fit.drop > 0 then c.set("actor", {position={p[1],p[2]-fit.drop*(weight or 1)-dip,p[3]}}) end
+    for i, rule in ipairs(fit.constraints) do
+        if weight then rule.weight = weight end
+        c.constraint3D("actor", i, rule)
+    end
+end
+
+-- A foot may sweep over the next stair while the body is still lying
+-- down. These two extra reaches only lift the ankle across an obstacle.
+function pose.clearance(c, s, weight)
+    if not c.config.footIK then return end
+    for _,foot in ipairs(feet) do foot.plant,foot.align = 0,0 end
+    local fit = c.footing3D("actor", feet, {
+        maxLift=.23, maxDrop=0, floorOffset=-.6, above=1.4, below=.2,
+        mask=c.config.motion.mask, slope=c.config.motion.slope
+    })
+    cushion(c,s.fall,fit.constraints)
+    for _,rule in ipairs(fit.constraints) do
+        rule.weight = weight
+        s.constraints = s.constraints+1
+        c.constraint3D("actor",s.constraints,rule)
+    end
+end
+
+function pose.rise(c, s, feetAt, weight)
+    grounding(c,s,{state="rest"},nil,0,false,feetAt,weight)
 end
 
 local function sound(c, s, frame)

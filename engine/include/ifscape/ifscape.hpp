@@ -283,6 +283,15 @@ struct Camera3D {
     float planeDepth(Vec3 point) const { return glm::dot(point-eye,glm::normalize(target-eye)); }
     Mat4 matrix(float aspect) const;
 };
+// World-space positions are first + spacing * integer grid coordinates.
+struct DiffuseGI {
+    Vec3 first{0};
+    std::array<uint32_t, 3> grid{1, 1, 1};
+    Vec3 spacing{1};
+    float response = .18f; // seconds for a stable light estimate to forget 90% of its past
+    static constexpr uint32_t limit = 8192;
+    size_t samples() const;
+};
 struct Environment {
     Color sky = hex("#73abe1"), horizon = hex("#fff3de"), ground = hex("#afbad2");
     Color sun = hex("#fff1d6"), ambient = hex("#b6cae5");
@@ -325,6 +334,7 @@ struct Environment {
     // Native diffuse lighting sampled in world space. Bias is in fractions of a grid interval.
     std::string irradiance;
     float irradianceIntensity = 1, irradianceBlend = 1, irradianceBias = .06f;
+    std::optional<DiffuseGI> diffuseGI;
 };
 struct WaterSample {
     float height=0, verticalSpeed=0;

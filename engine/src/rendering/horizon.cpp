@@ -14,7 +14,7 @@ bool Horizon::enabled(const Environment& env) {
     (void)env;
     return false;
 #else
-    return device().compute && env.horizonOcclusion && env.ambientOcclusion > 0;
+    return env.horizonOcclusion && env.ambientOcclusion > 0;
 #endif
 }
 void Horizon::begin(Viewport viewport, const Camera3D& camera) {
@@ -62,14 +62,10 @@ void Horizon::resolve(const Context& c, Vec2 offset, int phase) {
 }
 void Horizon::bind(Program& shader, const Horizon* horizon, float strength) {
 #ifndef __EMSCRIPTEN__
-    if (device().compute) {
-        // Binding 6 backs the portable light atlas. The clustered native
-        // path reads light lists from storage buffers instead.
-        shader.set("horizonMap", 6);
-        shader.set("horizonStrength", horizon ? strength : 0.f);
-        if (horizon)
-            horizon->filtered_.color(6);
-    }
+    shader.set("horizonMap", 6);
+    shader.set("horizonStrength", horizon ? strength : 0.f);
+    if (horizon)
+        horizon->filtered_.color(6);
 #else
     (void)shader;
     (void)horizon;
