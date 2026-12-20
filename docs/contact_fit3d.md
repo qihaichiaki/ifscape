@@ -1,0 +1,77 @@
+# 双手抓握和多点支撑
+
+攀爬时，两条手臂伸直以后，肩膀再下沉 10 厘米，光转动上臂和肘部就够不到原来的抓点。`ContactFit3D` 会计算一次有限的视觉位移，并返回匹配该位移的[两段逆运动学约束](motion3d.md)。碰撞体和动作时钟仍由玩法管理。
+
+## 选择工具
+
+| 需要解决的问题 | 用法 |
+| --- | --- |
+| 让挥击或攀爬在指定相位触及目标 | [MotionWarp3D](motion_warp3d.md) 先给出动作增量。交给控制器或扫掠，保留实际通过的位移。 |
+| 支撑期双手扣住已知的攀爬点，同时右脚踩住踏点 | 用本文的 `ContactFit3D`，传世界目标，每步恢复身体位置、求解视觉修正并追加约束。 |
+| 落地后顺着未知地形走跑 | [Footing3D](footing3d.md) 负责查找坡面、台阶和脚底支撑。切换时释放上一步的接触约束。 |
+| 单手摸到身边的按钮，身体不动 | 单独用 `reach` 即可。 |
+
+不要让两个求解器同时指挥同一条腿。已知的手脚接触可在一次调用里一起处理。若必须保留已有脚底约束，将本次手部的 `maxShift` 设为 0，让身体留在脚底求解后的位置。
+
+## 用攀爬片段试验
+
+沿用[攀爬校准示例](motion_warp3d.md)和无父级角色。目标是世界坐标，`s.right` 和 `s.left` 针对中指根部，`s.toeHold` 是起始右脚踏点。可用关卡中的挂点作为目标，例如 `c.worldPoint("ladder", {0.26,1.89,0.07})`。移动平台上要每步更新这些点。
+
+测量原作时，先在起始位置采样三个参考点。下面的 `ClimbLedge` 在 0.18 相位之前根部没有行程。对于开场已经移步的动作，测量时还要应用到该相位为止的根位移和转角。
+
+```lua
+local function measure(c,id,s)
+    local motion="assets/climb.motion.json"
+    c.animation3D(id,motion,{phase=.18,seconds=0})
+    s.left=c.socket(id,"middle_01_l").position
+    c.animation3D(id,motion,{phase=0,seconds=0})
+    s.right=c.socket(id,"middle_01_r").position
+    s.toeHold=c.socket(id,"ball_r").position
+end
+```
+
+这个例子独占角色的约束槽位。每次 `afterPhysics` 在推进动作前调用 `restore`，移除上步姿势改动。然后调用攀爬示例的 `climb(c,id)`，最后在未受阻时调用 `hold(c,id,s,dt)`。冻结期间跳过全部三步。角色受阻或切换动作时，按需要释放接触和历史，避免重复累加视觉位移。
+
+```lua
+local function restore(c, id, s)
+    for i=s.count or 0,1,-1 do c.constraint3D(id, i, false) end
+    s.count = 0
+    if s.body then c.set(id, {position=s.body}) end
+end
+
+local function hold(c, id, s, dt)
+    local function ease(u)
+        u=math.max(0,math.min(1,u))
+        return u*u*(3-2*u)
+    end
+    local p=s.phase
+    local right=ease((.46-p)/.09)
+    local left=right*ease((p-.15)/.03)
+    local foot=ease((.18-p)/.04)
+    local goals={}
+    if right>0 then
+        goals[1]={node="hand_r",point="middle_01_r",target=s.right,weight=right}
+        goals[2]={node="hand_l",point="middle_01_l",target=s.left,weight=left}
+        goals[3]={node="foot_r",point="ball_r",target=s.toeHold,weight=foot,drive=0}
+    end
+    s.body=c.entity(id).position
+    local fit=c.contactFit3D(id, goals, {maxShift=.12, maxStep=4*dt, shift=s.shift})
+    local a,d=s.body,fit.shift
+    c.set(id, {position={a[1]+d[1], a[2]+d[2], a[3]+d[3]}})
+    for i,rule in ipairs(fit.constraints) do c.constraint3D(id,i,rule) end
+    s.count,s.shift=#fit.constraints,d
+    return fit
+end
+```
+
+在 C++ 中包含 `<ifscape/contact_fit3d.hpp>`。每个角色保存一个 `ContactFit3D fit`，用 `fit.step(c, id, contacts, tuning)` 输入一组 `ContactTarget3D`。将 `fit.shift` 加到视觉根的世界位置，再把 `fit.constraints` 按顺序追加到 `mesh.constraints`。有父级时要把修正后的世界位置变回父级局部坐标。
+
+## 参数和边界
+
+- 最多四个目标。每个 `node` 必须有父节点和祖父节点，两段骨长都非零。不同目标的祖父节点子树不能重叠。可用节点名或 `#索引`。
+- `target` 和可选的 `pole` 是世界坐标，后者给出肘或膝的弯曲提示。默认对齐 `node`，可指定后代 `point`。可选 `offset` 是 `point` 的局部偏移，省略 `point` 时相对 `node`。求解器保留手腕或脚踝的原朝向。
+- `weight` 取 0 到 1，控制接触的淡入淡出。`drive` 取 0 到 1，单独调节这个目标推动身体的能力。二者默认 1。例中的脚只参与腿部约束。零权重也保留对应槽位，动作结束可以传空表。
+- `maxShift` 是相对身体的最大视觉位移，默认 0.12 个世界单位。可选 `maxStep` 限制相对上一帧 `shift` 的变化量。Lua 需要传回上次的 `shift`，C++ 会复用同一个结果对象。若缩小总预算，先把历史移回新范围。瞬移或更换角色时重置历史。
+- `limited` 表示触发了位移、步长或骨长限制。`gaps` 按输入顺序返回每个目标在当前视觉位移下因骨长仍差的世界距离。这个估计假设给足约束权重，实际结果请读取 `c.socket`。算法从加权位移出发，最多做 16 次共同修正。接触互相冲突时可能有余差。它不处理关节生理限位、手指弯曲、障碍或衣物碰撞。
+
+在 Windows 的 Quaternius `ClimbLedge` 60 Hz 回放中，右手全权重阶段的中指根部偏移峰值约为 110 毫米，左手约 73 毫米。只加 `reach` 时约为 105 和 71 毫米。按示例调整身体后，两只手和右脚各自在全权重支撑期内都低于 0.1 毫米。视觉根最高偏移约 11 厘米。这个结果取决于原片段、给定参考点和权重时序，换骨架、壁面或动画后需要重新观察。

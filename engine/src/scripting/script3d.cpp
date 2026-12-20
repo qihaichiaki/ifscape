@@ -5,6 +5,7 @@
 #include "scene/components.hpp"
 #include <ifscape/character3d.hpp>
 #include <ifscape/footing3d.hpp>
+#include <ifscape/contact_fit3d.hpp>
 #include <ifscape/reaction3d.hpp>
 #include <algorithm>
 #include <stdexcept>
@@ -289,6 +290,39 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
     for (const auto& lock : fit.locks)
         result["locks"][lock.ankle] = {{"position", {lock.position.x, lock.position.y}},
                                        {"shift", {lock.shift.x, lock.shift.y}}};
+    return result;
+}
+Json contactFit(const Context& c, const std::string& id, const Json& contacts, const Json& options) {
+    fields(options, {"maxShift", "maxStep", "shift"});
+    if ((!contacts.is_array() && !(contacts.is_object() && contacts.empty())) || contacts.size() > 4)
+        throw std::invalid_argument("contactFit3D needs an array of up to four contacts");
+    std::array<ContactTarget3D, 4> goals;
+    for (size_t i = 0; i < contacts.size(); ++i) {
+        const auto& data = contacts[i];
+        fields(data, {"node", "target", "point", "offset", "weight", "drive", "pole"});
+        auto& target = goals[i];
+        target.node = data.at("node").get<std::string>();
+        target.target = point(data.at("target"));
+        target.point = data.value("point", "");
+        if (data.contains("offset"))
+            target.offset = point(data.at("offset"));
+        target.weight = number(data, "weight", target.weight);
+        target.drive = number(data, "drive", target.drive);
+        if (data.contains("pole"))
+            target.pole = point(data.at("pole"));
+    }
+    ContactTuning3D tuning;
+    tuning.maxShift = number(options, "maxShift", tuning.maxShift);
+    if (options.contains("maxStep"))
+        tuning.maxStep = number(options.at("maxStep"));
+    ContactFit3D fit;
+    if (options.contains("shift"))
+        fit.shift = point(options.at("shift"));
+    fit.step(c, id, std::span(goals).first(contacts.size()), tuning);
+    Json result = {{"shift", vec(fit.shift)}, {"limited", fit.limited}, {"gaps", fit.gaps}};
+    auto& rules = result["constraints"] = Json::array();
+    for (const auto& rule : fit.constraints)
+        rules.push_back(scene::snapshot(rule));
     return result;
 }
 Json reaction(const Context& c, const std::string& id, const Json& links, const Json& options) {

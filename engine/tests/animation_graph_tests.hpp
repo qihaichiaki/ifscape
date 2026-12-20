@@ -2,6 +2,7 @@
 #include "foot_lock_tests.hpp"
 #include "inertial_tests.hpp"
 #include "reaction_tests.hpp"
+#include "contact_fit_tests.hpp"
 #include "motion_matching_tests.hpp"
 
 void graphRootTests(Context& c, Mesh& mesh) {
@@ -231,6 +232,7 @@ void animationGraphTests() {
     auto& c = app.context();
     rotationControlTests(c);
     reactionTests(c, root);
+    contactFitTests(c, root);
     motionMatchingTests(c, root);
     footLockReplay(c);
     inertialReplay(c, root);
