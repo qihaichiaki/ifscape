@@ -140,6 +140,12 @@ def all_checks(work, reports, jobs, base):
     yield Check("core", "ifscape.py", "windows", ("build", "templates/2d", "--tests", "--json", *parallel))
     yield Check("input_tracks", "tests/regression/input_tracks.py", "both", ("--work", work / "input_tracks", *parallel))
     yield Check(
+        "cooked_textures",
+        "tests/visual/cooked_textures.py",
+        "windows+art",
+        ("--work", work / "cooked_textures", "--reports", reports / "cooked_textures", *parallel),
+    )
+    yield Check(
         "temporal",
         "tests/visual/temporal.py",
         "windows+art",
