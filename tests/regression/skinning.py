@@ -8,10 +8,12 @@ from pathlib import Path
 import shutil
 import statistics
 import sys
+import tempfile
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 
+from tests.support.cli import cli
 from tests.support.host import require
 from toolchain.paths import ROOT, TOOLS
 from toolchain.projects.project import Project, build, write_json
@@ -48,6 +50,8 @@ return {
     c.set("actor5",{position={.68+x,0,2.4}})
     c.camera3D({eye={x,5.25,9.4},target={.32*x,.78,0},fov=c.frame<7 and 43 or 56})
     c.state.hand=c.socket("actor2","hand_r").position
+    c.state.distant=c.socket("actor24","hand_r").position
+    c.state.crossing=c.socket("actor4","hand_r").position
   end
 }
 """
@@ -58,10 +62,15 @@ def fixture(root):
     assets = root / "assets"
     (assets / "scripts").mkdir(parents=True, exist_ok=True)
     shutil.copyfile(sample / "NOTICE.txt", root / "NOTICE.txt")
-    for name in ("near", "far"):
-        # Deliberately use the same CC0 rig at both levels. Their distinct
-        # model identities and independent transition weights must survive.
+    for name in ("near", "full"):
         shutil.copyfile(sample / "assets/models/actor.glb", assets / f"{name}.glb")
+    with tempfile.TemporaryDirectory(dir=root) as tmp:
+        level = Path(tmp) / "level.glb"
+        detail = cli(
+            "asset", "lod", assets / "near.glb", "--out", level, "--clip", "Jog", "--max-pose-deviation", 0.021
+        )
+        require(detail["ratio"] == 0.5 and detail["sourceTriangles"] == 13744, detail)
+        shutil.copyfile(level, assets / "far.glb")
     (assets / "scripts/main.lua").write_text(SCRIPT, encoding="utf-8")
     write_json(
         root / "game.json",
@@ -99,7 +108,10 @@ def fixture(root):
     environment = json.loads((sample / "scenes/main.json").read_text(encoding="utf-8"))["environment"]
     environment.update(shadowCascades=1, shadowSize=13, temporalSharpness=0, fxaa=False, samples=1)
     camera = dict(eye=[0, 5.25, 9.4], target=[0, 0.78, 0], fov=43)
-    for scene, temporal in (("field", False), ("history", True), ("hybrid", True)):
+    for scene, temporal in (("field", False), ("history", True), ("hybrid", True), ("full", False)):
+        if scene == "full":
+            for actor in actors:
+                actor["mesh"]["lodModel"] = "assets/full.glb"
         write_json(
             root / f"scenes/{scene}.json",
             dict(
@@ -109,15 +121,43 @@ def fixture(root):
                 entities=[*actors, floor],
             ),
         )
-    return Project.load(str(root))
+    return Project.load(str(root)), detail
+
+
+def compare_level(project, binary, plan, reduced, folder, summary):
+    full_folder = folder.parent / "full-shared"
+    full = execute(
+        project, "windows", binary, dict(plan, scene="scenes/full.json"), full_folder, render=True, timeout=210
+    )
+    write_json(full_folder / "run.json", full)
+    require(full["ok"] and not any(full["released"].values()), full.get("errors"))
+    for high, low in zip(full["snapshots"], reduced["snapshots"], strict=True):
+        require(high["frame"] == low["frame"] and high["state"]["state"] == low["state"]["state"], high["frame"])
+        a, b = (s["state"]["resources"]["gpu"]["stage"] for s in (high, low))
+        original, actual = (r["drawnTrianglesWithShadows"] for r in (a, b))
+        require(a["skinning"]["lodRequests"] == b["skinning"]["lodRequests"] and actual < original, high["frame"])
+        name = f"frame{high['frame']}.png"
+        with Image.open(full_folder / name) as src, Image.open(folder / name) as dst:
+            diff = np.abs(
+                np.asarray(src.convert("RGB"), dtype=np.int16) - np.asarray(dst.convert("RGB"), dtype=np.int16)
+            )
+        row = dict(
+            fullTriangles=original,
+            drawnTriangles=actual,
+            mean=float(diff.mean()),
+            over32=int((diff.max(axis=2) > 32).sum()),
+        )
+        summary[f"level-{high['frame']}"] = row
+        require(row["mean"] < 0.58 and row["over32"] < 1800, row)
+    print("level", row, flush=True)
 
 
 def run(work, reports, jobs):
-    project = fixture(work / "project")
+    project, level = fixture(work / "project")
     check = validate(project)
     require(check["ok"], check["issues"][:3])
     binary = build(project, "windows", work / "windows", clean=False, no_build=False, quiet=True, jobs=jobs)
-    summary = {}
+    summary = {"level": level}
     for scene in ("field", "history", "hybrid"):
         cases = []
         ticks = list(range(1, 9))
@@ -156,6 +196,8 @@ def run(work, reports, jobs):
             if scene == "field":
                 rows = result["frameProfile"]["rows"]
                 summary[key]["gatherMs"] = round(statistics.median(row["phases"]["gather"][0] for row in rows), 4)
+                if not reference:
+                    compare_level(project, binary, plan, result, folder, summary)
             else:
                 require(result["captures"][-2]["sha256"] == result["captures"][-1]["sha256"], key)
                 if stage["temporal"]["supported"]:

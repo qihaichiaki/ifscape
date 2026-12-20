@@ -10,6 +10,8 @@
 
 多人使用同一套角色时，C++ 中每个模型与配置只需构造一次播放器或只读动作图。导入时，如果一个片段的骨骼轨道都是线性插值且共享关键帧时间，引擎会合并时间轴，每次采样只查一次区间。关键帧保留原始精度。不同时间轴、阶跃和三次曲线照常按轨道采样，无需为此重烘动作。
 
+多人场景需要降低远处角色的绘制量时，可用 [asset lod](lod.md) 保留骨骼、挂点和动作，先检查冲刺与攻击时的表面偏差，再接入场景的 `lodModel`。
+
 ## 把落脚点对齐
 
 在 `assets/gait.motion.json` 中写入下面的配置。示例使用 [Quaternius Universal Animation Library](https://quaternius.com/packs/universalanimationlibrary.html) 的原地片段。角色根节点由[移动控制器](character3d.md)驱动。相位表示已走过的周期比例，譬如长度为 1.2 秒的动作在 0.3 秒落脚，标记值就是 0.25。

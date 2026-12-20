@@ -487,6 +487,7 @@ AREAS = {
     "toolchain/assets/capture.py": "irradiance cli.irradiance probes",
     "toolchain/assets/instances": "instances cli.instances",
     "toolchain/assets/batch.py": "cli.batch cli.instances",
+    "toolchain/assets/lod": "cli.lod skinning",
     "docs/instances.md": "instances cli.instances",
     "engine/src/rendering/grading": "cli.look grading",
     "engine/shaders/grading.glsl": "cli.look grading",
@@ -522,7 +523,7 @@ AREAS = {
     "toolchain/assets/models.py": "cli.root_motion cli.dcc",
     "docs/animation3d.md": "animation3d cli.root_motion cli.gait",
     "templates/locomotion/assets/models/actor.glb": (
-        "animation3d animation_residency motion_matching cli.root_motion cli.gait cli.retarget cli.retarget_plan"
+        "animation3d animation_residency motion_matching cli.root_motion cli.gait cli.retarget cli.retarget_plan cli.lod skinning"
     ),
     "templates/locomotion/assets/gait.motion.json": "cli.gait",
     "apps/studio/frontend/docks.js": "navigation locations audio_changes",
