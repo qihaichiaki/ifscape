@@ -13,7 +13,6 @@ class Clouds {
     Pipeline noise_, layer_, attenuation_;
     std::shared_ptr<Cells> field_;
     std::shared_ptr<ColorSurface> sky_, sea_, shade_;
-    uint steps_{}, secondary_{};
     void image(std::shared_ptr<ColorSurface>&, int w, int h, DXGI_FORMAT format = hdrFormat);
 
   public:

@@ -217,9 +217,9 @@ D3D12 默认允许在大批量场景里做遮挡剔除。用 `environment.occlus
 
 `environment.clouds` 控制云量，建议先试 0.55。`cloudSpeed` 决定风速，设为 0 可冻结。`cloudScale` 同时缩放云团和高度，默认 1 对应约 460 至 1,380 米。云量归零后释放云层占用的显存。
 
-显卡根据同一组种子生成三维噪声。按视线在云层中的长度分配采样次数。云内沿太阳方向估计透光，再用两种较弱的消光近似多次散射。水平海面反射使用加宽的镜像视野。太阳开启阴影时，物件和水面共用随风移动的透光图。取舍参考 [Epic 的体积云光照与阴影说明](https://dev.epicgames.com/documentation/en-us/unreal-engine/volumetric-cloud-component-in-unreal-engine)。
+显卡根据同一组种子生成三维噪声。湿度场与细节网格错开角度。沿视线逐渐加大步长，按前后两个密度样本各自的吸收量选取光照位置，降低云边颗粒。可对照 [Guerrilla 关于云层采样的分享](https://advances.realtimerendering.com/s2023/Nubis%20Cubed%20%28Advances%202023%29.pdf)。云内沿太阳方向估计透光，再用两种较弱的消光近似多次散射。水平海面反射使用加宽的镜像视野。太阳开启阴影时，物件和水面共用随风移动的透光图。取舍参考 [Epic 的体积云光照与阴影说明](https://dev.epicgames.com/documentation/en-us/unreal-engine/volumetric-cloud-component-in-unreal-engine)。
 
-在 `stage.clouds` 查看主视图分辨率、参考步数、倒影、光照贴图和显存。帧分析分为 `cloudShadow` 和 `clouds`。当前云层作为远景绘制，近处穿云物体不会被包裹，极小云团、高速转向和远处天际线仍会出现颗粒。运行 `python -B -m tests clouds` 可复核云形、风速、倒影和地面阴影。
+透视相机下，云层后方的模型和水面使用完整云图，穿过云层的表面只积分相机与该点之间的云。`stage.clouds` 显示主视图和倒影分辨率、光照贴图和显存。帧分析的 `cloudShadow` 和 `clouds` 是共享贴图耗时，云层内的逐像素计算计入网格和海面。大面积穿云会增加开销。正交相机、独立粒子和镜面内的二次射线没有分段遮蔽。运行 `python -B -m tests clouds` 可复核穿云、风速、倒影和地面阴影。
 
 ## 海面
 

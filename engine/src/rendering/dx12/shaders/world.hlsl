@@ -4,6 +4,8 @@
 #include "material.hlsli"
 #include "normal.hlsli"
 #include "reflector.hlsli"
+#include "sky.hlsli"
+#include "cloud_trace.hlsli"
 #ifdef IFSCAPE_RAYS
 #define IFSCAPE_RECEIVER
 #include "rays.hlsli"
@@ -217,6 +219,7 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
     float3 color = (item.flags.y & Unlit) ? base : direct + indirect * occlusion + transmitted;
     color += emission;
     color = fog(clamp(color, 0, 128), -v, distance(frame.eyeTime.xyz, i.world));
+    color = cloudSurface(color, i.world, i.clip.xy);
     result.color = float4(color, (item.flags.y & Transparent) ? surface.alpha : 1.0);
 #ifdef IFSCAPE_MOTION
     result.motion = velocity(i, eyeDepth);
