@@ -34,15 +34,25 @@ bool opaqueSample(uint id, uint instance, uint triangleId, float2 bary) {
     float2 uv;
     return shadowPoint(item,instance,triangleId,bary,uv).a >= item.properties.x;
 }
-float3 offsetSurface(float3 p, float3 n, float3 worldDx, float3 worldDy) {
+float3 faceNormal(float3 n, float3 worldDx, float3 worldDy) {
     float3 face = cross(worldDx, worldDy);
     float len = dot(face, face);
     face = len > 1e-26 ? face * rsqrt(len) : n;
     if (dot(n, face) < 0) face = -face;
+    return face;
+}
+float3 offsetSurface(float3 p, float3 n, float3 worldDx, float3 worldDy, float deviation=0) {
+    float3 face = faceNormal(n,worldDx,worldDy);
     float3 extent = abs(p);
     float bias = .00012 + .000002 * max(extent.x, max(extent.y, extent.z));
-    return p + face * bias;
+    return p + face * (bias + deviation);
 }
+#ifdef IFSCAPE_RECEIVER
+float3 offsetReceiver(float3 p, float3 n, float3 dx, float3 dy) {
+    float3 face = faceNormal(n,dx,dy);
+    return offsetSurface(p,face,0,0,projectedError(face));
+}
+#endif
 float3 remainingLight(float4 filter, float t) {
     if (filter.w <= 0) return 1;
     return exp2(log2(max(filter.rgb,1e-12)) * (t / max(1e-12,filter.w)));

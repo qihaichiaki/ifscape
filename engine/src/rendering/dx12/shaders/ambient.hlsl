@@ -34,8 +34,8 @@ float AmbientPS(ScreenVertex i) : SV_Target {
     float4 surface = normals[pixel];
     if (surface.x == 0) return 0;
     float3 p = surfaceAt(pixel, depth[pixel]);
-    float3 n = decodeNormal(surface.xy), face = decodeNormal(surface.zw);
-    p = offsetSurface(p,face,0,0);
+    float3 n = decodeNormal(surface.xy), face = surface.z == 0 ? n : decodeNormal(surface.zw);
+    p = offsetSurface(p,face,0,0,surface.z == 0 ? decodeError(surface.w) : 0);
     float3 u = normalize(cross(abs(n.y) < .97 ? float3(0,1,0) : float3(0,0,1), n));
     float3 v = cross(n, u);
     // Neighbouring pixels and successive frames sample different sectors
@@ -69,7 +69,7 @@ float SmoothPS(ScreenVertex i) : SV_Target {
     float z = depth[pixel];
     float3 p = surfaceAt(pixel, z);
     float3 n = decodeNormal(surface.xy);
-    float3 face = decodeNormal(surface.zw);
+    float3 face = surface.z == 0 ? n : decodeNormal(surface.zw);
     float eyeDepth = frame.ground.w ? 1 : dot(frame.vp[3],float4(p,1));
     float footprint = 2 * frame.screen.w * eyeDepth / max(.001,length(frame.vp[1].xyz));
     float scale = 1 / max(.0002,footprint*.65);

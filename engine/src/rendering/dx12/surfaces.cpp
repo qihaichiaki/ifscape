@@ -173,7 +173,7 @@ void Stage::recordSurfaces(int w, int h) {
     cmd->SetPipelineState(pipeline.Get());
     if (frame.points.empty()) {
         const int zero[2]{};
-        cmd->SetGraphicsRoot32BitConstants(1, 2, zero, 1);
+        cmd->SetGraphicsRoot32BitConstants(1, 2, zero, 2);
         indirect_.execute(0, scene.opaque);
     } else {
         // Keep the original derivative quad at each pixel. Translate the
@@ -194,7 +194,7 @@ void Stage::recordSurfaces(int w, int h) {
             const D3D12_RECT clip{2 * i, 0, 2 * i + 2, 2};
             cmd->RSSetViewports(1, &view);
             cmd->RSSetScissorRects(1, &clip);
-            cmd->SetGraphicsRoot32BitConstants(1, 2, origin, 1);
+            cmd->SetGraphicsRoot32BitConstants(1, 2, origin, 2);
             indirect_.execute(0, scene.opaque);
         }
         d_.viewport({0, 0, gameWidth, gameHeight});

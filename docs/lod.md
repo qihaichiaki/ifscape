@@ -2,6 +2,23 @@
 
 `asset lod` 从自包含的三角形 GLB 生成单独的低面数 GLB。近景和远景保留相同的节点编号、骨骼顺序、逆绑定矩阵、形态键名称、动画、贴图、材质和原作者信息。可以继续使用同一套[装备显隐](model_nodes.md)、[动作图](animation_graph3d.md)和挂点。
 
+## 为静态高模烘焙几何簇
+
+雕塑、岩壁和近景机械等静态模型可以只导出一份 GLB，让 Windows D3D12 按当前镜头分别决定每个区域需要多少三角形。先检查每段的收益，再将结果写到工程的 `assets` 下。原件留在 `art`，供美术继续修改。
+
+```powershell
+python ifscape.py asset clusters art/cliff.glb --json
+python ifscape.py asset clusters art/cliff.glb --out assets/cliff.glb --json
+```
+
+把 `mesh.model` 指向 `assets/cliff.glb`。不填 `--out` 时只试算。更新已有产物时给 `--replace` 传上次返回的目标 `sha256`。请始终从原件生成，勿对已烘焙的文件再减面。Windows 工作包内置离线工具，源码版首次使用时通过 Visual Studio C++ 编译并缓存。
+
+默认处理有索引且至少 1,024 个三角形的静态图元，可用 `--min-triangles` 调整。分组保留图元的开口边界，按原有位置、法线和 UV 简化。分离的逐面顶点、密集接缝或大量小材质槽可能无法有效简化。看报告的 `primitives`、`skipped`、`levels` 和 `clusterBytes`。
+
+在场景的 `environment` 设置 `clusterPixels`，默认 1，可选 0 到 16。0 使用完整索引，0.5 适合细密高光，2 适合远景试算。它是投影误差的选择阈值，无法保证轮廓或最终颜色的误差上限。用相同回放比对细缝、掠射光、快速推镜和材质接缝，同时查看 [GPU 统计](native-gpu.md)。
+
+模型仍含原网格，碰撞、编辑器拾取和光线追踪保留其精度。分簇节约主视图三角形处理，增加磁盘、显存和候选筛选成本。蒙皮、形态键、布料、风动、地形、折射、半透明以及独立实例流不走这条路径。其他后端直接绘制原网格。跨平台或大量重复物件可用下文的独立远景网格。
+
 ## 从真实角色开始
 
 在引擎目录运行，示例使用[第三人称模板中的 Quaternius CC0 角色](../templates/locomotion/art/SOURCE.md)。默认只预览。生成时，把第二条命令的输入和输出换成自己工程的模型路径。

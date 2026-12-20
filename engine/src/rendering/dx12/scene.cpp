@@ -166,6 +166,23 @@ void Scene::add(const Mesh& mesh, const Mat4& matrix, bool distant, float weight
             item.flags.y |= Flipped;
         item.geometry = section.geometry;
         item.indexView = section.indexView;
+        if (clusterPixels > 0 && section.clusterCount && !stream && !skinned && !alpha && !section.morph &&
+            !mesh.deformation && !item.properties.y && !(item.flags.y & (Transmissive | Terrain))) {
+            if (section.clusterCount > 16777216u - clusterCount)
+                throw std::runtime_error("D3D12 cluster candidate limit exceeded (16777216)");
+            // An upper bound on the largest singular value. For a rigid
+            // node with non-uniform scale this is the longest axis, and
+            // a shear from a chain of transforms stays conservative.
+            const glm::mat3 basis(item.object);
+            const auto gram = glm::transpose(basis) * basis;
+            const auto sums = glm::abs(gram[0]) + glm::abs(gram[1]) + glm::abs(gram[2]);
+            const float stretch = std::sqrt(std::max({sums.x, sums.y, sums.z}));
+            item.flags.y |= Clustered;
+            item.indexView.z = section.clusterStart + section.clusterBytes - item.geometry.z;
+            for (uint first = 0; first < section.clusterCount; first += 64)
+                clusterJobs.push_back({uint(draws.size()), section.clusterStart, first, stretch});
+            clusterCount += section.clusterCount;
+        }
         item.detail = {mesh.nearFade, weight, terrainWeight, section.material.groundHeightBlend};
         item.morph = uint4(NoOffset, NoOffset, NoOffset, 0);
         item.trace = uint4(0, 0, NoOffset, NoOffset);
@@ -366,7 +383,7 @@ void Scene::environment(const Context& c, Viewport viewport) {
             lamp.sourceRadius > 0 ? lamp.sourceRadius : env.shadowSoftness * std::min(.1f, .02f * lamp.range);
     }
 }
-void Scene::gather(const Context& c, Viewport viewport) {
+void Scene::gather(const Context& c, Viewport viewport, bool adaptive) {
     time_ = c.worldTime;
     draws.clear();
     finishes.clear();
@@ -379,6 +396,9 @@ void Scene::gather(const Context& c, Viewport viewport) {
     shapes.clear();
     lights.clear();
     jobs.clear();
+    clusterJobs.clear();
+    clusterCount = 0;
+    clusterPixels = adaptive ? c.world.environment.clusterPixels : 0.f;
     wind.clear();
     alpha_.clear();
     paletteValues_.clear();
@@ -471,6 +491,8 @@ Json Scene::stats() const {
                    {"drawCandidates", draws.size()},
                    {"placementCandidates", slots},
                    {"triangleCandidates", triangles_},
+                   {"clusterCandidates", clusterCount},
+                   {"clusterPixels", clusterPixels},
                    {"lights", lights.size()},
                    {"fragments", fragments_},
                    {"reducedDetails", reduced_},

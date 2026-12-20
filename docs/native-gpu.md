@@ -26,6 +26,10 @@ python ifscape.py run $p --renderer d3d12
 
 在 `/resources/gpu/stage` 中，`drawCandidates` 是分组前的图元提交数，`placementCandidates` 是待筛选的实例数，`placements` 是实际通过的实例数，`triangles` 是提交光栅化的三角形数。`indirectPasses` 统计命令列表调用，不能直接和其他后端的逐项绘制次数相比。交互时使用最近完成的可见性计数，可能滞后几帧。帧剖析的 `visibility` 包括实例剔除和间接指令生成。
 
+[分簇静态模型](lod.md)用 [meshoptimizer 1.3 的层次构建器](https://github.com/zeux/meshoptimizer/blob/v1.3/demo/clusterlod.h)预计算相互依赖的简化分组。GPU 在共用的分组边界上比较两级投影误差，再对入选几何簇进行视锥和遮挡测试。同一图元的近端和远端可采用不同细节。阴影射线从简化面出发时，根据当前级误差在实际表面法线上的投影修正起点。
+
+`clusterCandidates` 统计各级候选总量，`clusterDraws` 是可见簇产生的间接指令数，`clusterTriangles` 已包含在 `triangles` 里。用 `tests/visual/clusters.py` 对照原网格和多种距离下的剪影、阴影与反射。特别薄的夹层和高反差的高光应单独试镜。
+
 在装有 Windows 图形工具的机器上，可仅为调试进程设置 `IFSCAPE_D3D12_DEBUG=1`，设为 `2` 再启用 GPU 验证。若出现 `device.validationLimit`，表示调试层在间接指令修改索引缓冲或根绑定后只能部分跟踪资源状态。其他验证错误仍会中止本次运行。正式包忽略该变量。
 
 ## 建筑与山体遮挡

@@ -2,13 +2,14 @@
 #include "pipeline.hpp"
 #include "PrepareCS.dxil.hpp"
 #include "PlaceCS.dxil.hpp"
+#include "SelectClustersCS.dxil.hpp"
 #include <algorithm>
 #include <bit>
 
 namespace ifscape::render::dx12 {
 namespace {
-constexpr size_t stride = sizeof(D3D12_INDEX_BUFFER_VIEW) + sizeof(uint) + sizeof(D3D12_DRAW_INDEXED_ARGUMENTS);
-static_assert(stride == 40);
+constexpr size_t stride = sizeof(D3D12_INDEX_BUFFER_VIEW) + 2 * sizeof(uint) + sizeof(D3D12_DRAW_INDEXED_ARGUMENTS);
+static_assert(stride == 44);
 constexpr auto readable = D3D12_RESOURCE_STATE_INDIRECT_ARGUMENT | D3D12_RESOURCE_STATE_COPY_SOURCE;
 } // namespace
 Indirect::Indirect(Device& d)
@@ -16,7 +17,7 @@ Indirect::Indirect(Device& d)
     D3D12_INDIRECT_ARGUMENT_DESC args[3]{};
     args[0].Type = D3D12_INDIRECT_ARGUMENT_TYPE_INDEX_BUFFER_VIEW;
     args[1].Type = D3D12_INDIRECT_ARGUMENT_TYPE_CONSTANT;
-    args[1].Constant = {1, 0, 1};
+    args[1].Constant = {1, 0, 2};
     args[2].Type = D3D12_INDIRECT_ARGUMENT_TYPE_DRAW_INDEXED;
     D3D12_COMMAND_SIGNATURE_DESC sig{UINT(stride), 3, args, 0};
     check(d.gpu->CreateCommandSignature(&sig, d.root.Get(), IID_PPV_ARGS(&signature_)), "indexed draw signature");
@@ -39,7 +40,10 @@ void Indirect::capacity(size_t commands, size_t visible) {
 }
 void Indirect::build(const Scene& scene, GpuAddress frame, GpuAddress draws, DepthChain depth) {
     const auto n = UINT(scene.draws.size());
-    capacity(sizeof(Counts) + stride * n, scene.slots * size_t(8));
+    static_assert(sizeof(Counts) == 32 && offsetof(Counts, clusterDraws) == 24);
+    clusterBase_ = n;
+    clusterLimit_ = scene.clusterCount;
+    capacity(sizeof(Counts) + stride * (size_t(n) + clusterLimit_), scene.slots * size_t(8));
     auto* cmd = d_.cmd.Get();
     auto* output = lists_->commands.Get();
     auto* remap = lists_->visible.Get();
@@ -52,8 +56,9 @@ void Indirect::build(const Scene& scene, GpuAddress frame, GpuAddress draws, Dep
     if (n) {
         // Picking uses an independent projection and never inherits the
         // display camera's occlusion state.
-        const uint dimensions[] = {depth.pitch, depth.rows};
-        cmd->SetComputeRoot32BitConstants(1, 2, dimensions, 0);
+        const uint dimensions[] = {depth.pitch, depth.rows, uint(scene.clusterJobs.size()),
+                                   std::bit_cast<uint>(scene.clusterPixels)};
+        cmd->SetComputeRoot32BitConstants(1, 4, dimensions, 0);
         cmd->SetComputeRootShaderResourceView(4, depth.address ? depth.address : draws);
         cmd->SetComputeRootConstantBufferView(0, frame);
         cmd->SetComputeRootShaderResourceView(2, draws);
@@ -71,6 +76,15 @@ void Indirect::build(const Scene& scene, GpuAddress frame, GpuAddress draws, Dep
             cmd->Dispatch(std::min(groupsPlaced, 65535u), (groupsPlaced + 65534) / 65535, 1);
             d_.barrier(remap, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
         }
+        if (clusterLimit_) {
+            if (!clusters_)
+                clusters_ = compute(d_, shader(dxil_SelectClustersCS));
+            d_.uav(output);
+            cmd->SetComputeRootShaderResourceView(5, d_.put(scene.clusterJobs));
+            cmd->SetPipelineState(clusters_.Get());
+            const auto jobs = uint(scene.clusterJobs.size());
+            cmd->Dispatch(std::min(jobs, 65535u), (jobs + 65534) / 65535, 1);
+        }
     }
     d_.barrier(output, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, readable);
     // The readback is telemetry only. Reuse a slot only after its GPU write
@@ -82,10 +96,17 @@ void Indirect::build(const Scene& scene, GpuAddress frame, GpuAddress draws, Dep
         cursor_ = (cursor_ + 1) % inFlight;
     }
 }
-void Indirect::execute(uint first, uint count) {
-    if (count)
-        d_.cmd->ExecuteIndirect(signature_.Get(), count, lists_->commands.Get(), sizeof(Counts) + stride * first,
-                                nullptr, 0);
+int Indirect::execute(uint first, uint count) {
+    if (!count)
+        return 0;
+    d_.cmd->ExecuteIndirect(signature_.Get(), count, lists_->commands.Get(), sizeof(Counts) + stride * first, nullptr,
+                            0);
+    if (first || !clusterLimit_)
+        return 1;
+    d_.cmd->ExecuteIndirect(signature_.Get(), clusterLimit_, lists_->commands.Get(),
+                            sizeof(Counts) + stride * clusterBase_, lists_->commands.Get(),
+                            offsetof(Counts, clusterDraws));
+    return 2;
 }
 std::optional<Indirect::Counts> Indirect::counts(uint64_t since) const {
     const Result* newest = nullptr;
@@ -121,5 +142,7 @@ void Indirect::stats(Json& stats) const {
     stats["triangles"] = counts.triangles;
     stats["occluded"] = counts.occluded;
     stats["occludedTriangles"] = counts.saved;
+    stats["clusterDraws"] = counts.clusterDraws;
+    stats["clusterTriangles"] = counts.clusterTriangles;
 }
 } // namespace ifscape::render::dx12

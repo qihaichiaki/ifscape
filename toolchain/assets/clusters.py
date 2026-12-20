@@ -31,8 +31,9 @@ def register(actions):
     p.add_argument("--json", action="store_true", default=argparse.SUPPRESS)
 
 
-def header(payload, nv, ni, path):
-    require(len(payload) >= 32, path, "Incomplete cluster header")
+def header(payload, nv, ni, path, *, size=None):
+    size = len(payload) if size is None else size
+    require(size >= 32 and len(payload) >= 32, path, "Incomplete cluster header")
     code, vertices, original, groups, clusters, indices, depth, _ = struct.unpack_from("<4s7I", payload)
     require(code == b"IFC1" and (nv, ni) == (vertices, original), path, "Cluster data does not match this primitive")
     require(
@@ -40,11 +41,13 @@ def header(payload, nv, ni, path):
         and indices >= ni
         and indices % 3 == 0
         and depth <= 64
-        and 32 * (1 + groups + clusters) + indices // 3 + 17 <= len(payload),
+        and 3 * clusters <= indices <= ni * 8
+        and 32 * (1 + groups + clusters) + indices // 3 + 17 <= size
+        and 32 * (1 + groups + clusters) + indices * 4 < 2**32,
         path,
         "Invalid cluster payload length or counts",
     )
-    return dict(groups=groups, clusters=clusters, levels=depth + 1, storedTriangles=indices // 3, bytes=len(payload))
+    return dict(groups=groups, clusters=clusters, levels=depth + 1, storedTriangles=indices // 3, bytes=size)
 
 
 def check(streams, extras, nv, ni, path):
@@ -53,7 +56,9 @@ def check(streams, extras, nv, ni, path):
     path += "/extras/" + KEY
     start, size, stride = streams.view(extras[KEY], path)
     require(not stride and not start % 4, path, "Expected aligned, tightly packed cluster data")
-    header(memoryview(streams.data)[start : start + size], nv, ni, path)
+    # A traceback can outlive the mmap context. Copy just the fixed header
+    # so a malformed GLB reports its location instead of a BufferError.
+    header(streams.data[start : start + 32], nv, ni, path, size=size)
 
 
 def _make(folder, tool, streams, prim, path):

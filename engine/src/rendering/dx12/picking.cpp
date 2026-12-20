@@ -167,7 +167,7 @@ Pick Picking::run(CommandBatch& batch, const Context& c, Viewport v, Vec2 point,
     }
     Geometry geometry;
     if (scene) {
-        scene->gather(c, v);
+        scene->gather(c, v, false);
         geometry.count = uint(scene->draws.size());
         if (geometry.count) {
             geometry.frame = d_.constant(scene->state);

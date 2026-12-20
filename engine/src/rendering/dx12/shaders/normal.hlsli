@@ -1,3 +1,11 @@
+// NormalsPS reserves z == 0 for a simplified triangle, reusing the
+// second pair of bytes for its world-space surface uncertainty.
+float encodeError(float deviation) {
+    return saturate(ceil((log2(deviation)+20)*8)/255.0);
+}
+float decodeError(float code) {
+    return exp2(code*(255.0/8)-20);
+}
 // An all-zero target means sky or unlit. Keep the octahedron one
 // quantization step away from that sentinel even at the south pole.
 float2 octFold(float2 p) {
