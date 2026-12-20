@@ -7,6 +7,7 @@ retains its demonstration project, builds and installer-local data for review.
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
 from pathlib import Path
 import json
@@ -89,6 +90,45 @@ def reuse_prefab(cli, project):
     write_json(path, scene)
     item = cli("asset", "prefab", project, "--entity", "linked")
     require(item["effective"]["mesh"] == source["mesh"], "Installed CLI did not resolve linked scene content")
+
+
+def observe_player(cli, project, out):
+    """Use only the public CLI to inspect one explicitly controlled, hidden window."""
+    game = ("live", project, "--dev")
+    fields = ("--select", "/session/ticks")
+
+    def session(action, *args, **payload):
+        request = json.dumps({"op": "session", "action": action, **payload})
+        return cli(*game, *args, "--op", request)
+
+    start = session("status", "--start", "--hidden", "--paused", *fields)
+    try:
+        require(start["selected"]["/session/ticks"] == 0, "Live player advanced before the first command")
+        require(cli("hub", "live", "--project", project)["running"] == 1, "Missing live player registration")
+        steps = [
+            {"op": "key", "key": "W", "down": True},
+            {"op": "advance", "frames": 28},
+            {"op": "key", "key": "W", "down": False},
+            {"op": "advance", "frames": 6},
+        ]
+        seek = session("seek", *fields, recording={"steps": steps})
+        require(seek["selected"]["/session/ticks"] == 34, "Incorrect player time")
+        hashes = {}
+        for mode in ("scene", "game"):
+            snapshot = session("observe", query={}, gameOnly=mode == "game")
+            require(snapshot["session"]["ticks"] == 34, "Capturing an image changed the simulation")
+            prefix, _, payload = snapshot["image"].partition(",")
+            require(prefix == "data:image/png;base64", "Expected a native PNG")
+            image = base64.b64decode(payload, validate=True)
+            require(image.startswith(b"\x89PNG\r\n\x1a\n"), "Invalid captured PNG")
+            (out / f"live-{mode}.png").write_bytes(image)
+            hashes[mode] = hashlib.sha256(image).hexdigest()
+        require(hashes["game"] != hashes["scene"], "Missing game interface")
+    finally:
+        stopped = session("status", "--close", *fields)
+        require(not any(stopped["released"].values()), "Live player leaked resources")
+    require(cli("hub", "live", "--project", project)["running"] == 0, "Live registration remained active")
+    return {"ticks": 34, "images": hashes}
 
 
 def studio_targets(kit, work, env, *, web, compact):
@@ -358,6 +398,7 @@ def exercise(kit, work, desktop):
         packages.append(package)
 
     previews = {}
+    observed = {}
     if native:
         test_game(folder, "windows")
         export("windows", True, env)
@@ -379,6 +420,7 @@ def exercise(kit, work, desktop):
                 test_game(project, "web")
             if template == "locomotion":
                 require((project / "assets/actor.graph.json").is_file(), "Missing player animation graph")
+                observed = observe_player(cli, project, out)
                 regenerate(project / "art/step.py", work / "step.wav")
                 regenerate(project / "art/surface.py", work / "materials")
                 require(sha256(work / "step.wav") == sha256(project / "assets/sound/step.wav"), "Step audio changed")
@@ -413,6 +455,7 @@ def exercise(kit, work, desktop):
         "nativeWindow": native,
         "releaseLaunch": launch,
         "studio": previews,
+        "live": observed,
         "replays": tests,
     }
 

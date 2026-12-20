@@ -81,6 +81,8 @@ if (-not $scene.ok) { throw $scene.error.message }
 
 「第三人称运动」工程的 `assets/actor.graph.json` 定义了动作切换。修改后用 `test` 运行工程回放，并在工作台检查过渡姿势。详见[动作图](Engine/docs/animation_graph3d.md)。
 
+Agent 需要逐帧检查时，用 `live $game --dev --start --hidden --paused --json` 单独启动一个 Windows 调试窗口。开始后可在「试玩会话 → Windows」查看状态。普通「Windows 原生试玩」不会接受这类控制请求。使用[工作台的观察协议](Engine/docs/studio-3d.md)，`observe` 传空 `query` 并设置 `gameOnly` 为 `true`，就能取得包含游戏界面的画面。完成后执行 `live $game --dev --close --json` 关闭调试实例。
+
 `hub library --json` 列出工程和示例，`hub remember $game --json` 将已有工程加入最近列表。重开 PowerShell 时先重新设置 `$cli`，把 `$game` 设为已有工程的完整路径。`hub doctor --require` 可分别检查 `windows`、`web`、`studio-windows`、`studio-web`、`web-test`、`windows-cpp`、`web-cpp` 或 `art`。纯 Lua 试玩无需通过 C++ 编译检查。
 
 命令行默认使用 Windows 工作台，`hub doctor --require studio` 与 `studio-windows` 检查同一组依赖。打开 Web 工作台需显式传入 `--target web`。需要 Web 版本且当前工作包提供对应工具时，可继续。
