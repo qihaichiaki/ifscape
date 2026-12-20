@@ -16,6 +16,7 @@ class Temporal {
     Vec2 offset() const { return jitter_; }
     int phase() const { return int((samples_ - 1) % 16); }
     void batch();
+    bool compatibleSkin(uint64_t owner, unsigned primitive);
     void append(uint64_t owner, unsigned primitive, const Mat4& model, const std::vector<Mat4>* bones,
                 std::span<const float> morph, float sway, uint64_t stream);
     void bind(GLuint currentBones);
@@ -58,12 +59,13 @@ class Temporal {
     std::array<Frame, 2> views_;
     std::unordered_map<Key, std::array<Surface, 2>, Hash> surfaces_;
     std::vector<Rows> batch_;
-    const Surface* single_{};
+    const Surface* previous_{};
     const Context* context_{};
     const char* reset_{};
     Mat4 jittered_{1.f};
     Vec2 jitter_{};
     uint64_t serial_{}, frame_{}, samples_{};
     size_t write_{}, tracked_{}, invalid_{}, skins_{}, moving_{}, morphChanges_{};
+    size_t paletteSplits_{}, paletteUploads_{};
 };
 } // namespace ifscape::render
