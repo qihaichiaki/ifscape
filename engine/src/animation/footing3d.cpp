@@ -94,8 +94,18 @@ struct Surface {
             }
         }
         // A continuous incline has no jump across the final bracket.
-        if (discrete && top - bottom < .035f)
-            return height;
+        // If every midpoint was already high, bottom still refers to the
+        // ball, which can sit far below the leading edge on a slope.
+        if (discrete) {
+            if (lo == 0) {
+                const auto first = sample(start, true);
+                if (!first)
+                    return height;
+                bottom = *first;
+            }
+            if (top - bottom < .035f)
+                return height;
+        }
         return glm::mix(*edge,height,glm::smoothstep(0.f,1.f,hi));
     }
 
