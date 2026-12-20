@@ -10,7 +10,7 @@ function pose.start(c, s)
     s.phase, s.blendSpeed, s.steps = initial.phase, 0, 0
     s.motion, s.fade, s.rule = initial.state, initial.fadeWeight, ""
     s.jabTime = jab and jab.duration or 0
-    s.drop, s.constraints, s.locks = 0, 0, nil
+    s.drop, s.constraints, s.locks = nil, 0, nil
     s.lastBase, s.lastNormal, s.lag, s.residual = nil, nil, nil, nil
     if jab then
         c.layer3D("actor", 1, {animation=jab.clip, root=jab.root, speed=0, loop=false, weight=0})
@@ -141,7 +141,7 @@ local function grounding(c, s, frame, platform, dip, late, feetAt, weight)
     })
     if feetAt then cushion(c,s.fall,fit.constraints) end
     local offset = s.constraints
-    s.drop, s.constraints, s.locks = fit.drop, offset+#fit.constraints, fit.locks
+    s.drop, s.constraints, s.locks = fit.placed and fit.drop or nil, offset+#fit.constraints, fit.locks
     local p = feetAt or s.actor.feet
     if fit.drop > 0 then c.set("actor", {position={p[1],p[2]-fit.drop*(weight or 1)-dip,p[3]}}) end
     for i, rule in ipairs(fit.constraints) do

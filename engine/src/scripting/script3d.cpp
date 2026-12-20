@@ -275,6 +275,7 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
     }
     Footing3D fit;
     fit.drop=number(options,"drop",0);
+    fit.placed = options.contains("drop") || options.contains("locks");
     if (options.contains("locks")) {
         const auto& locks = options.at("locks");
         if (!locks.is_object() || locks.size() > 16)
@@ -292,7 +293,7 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
     fit.step(c,id,std::span(legs).first(n),t);
     auto constraints=Json::array();
     for (const auto& control:fit.constraints) constraints.push_back(scene::snapshot(control));
-    Json result = {{"drop", fit.drop}, {"constraints", std::move(constraints)}};
+    Json result = {{"drop", fit.drop}, {"placed", fit.placed}, {"constraints", std::move(constraints)}};
     for (const auto& lock : fit.locks)
         result["locks"][lock.ankle] = {{"position", {lock.position.x, lock.position.y}},
                                        {"shift", {lock.shift.x, lock.shift.y}}};

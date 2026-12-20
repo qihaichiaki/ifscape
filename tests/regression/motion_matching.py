@@ -179,7 +179,12 @@ def walking(project, binary, reports, incline=None, label="walking"):
         flow = {name: row[name] for name in ("moving", "delay", "frozen", "stationary", "switches")}
         summary[mode] = {**metrics(row), **flow, "minSoleMm": round(row["sink"], 3), "maxSoleMm": round(row["lift"], 3)}
         if reverse:
-            summary[mode]["flips"] = row["flips"]
+            summary[mode].update(
+                flips=row["flips"],
+                spawnMm=round(row["spawn"], 3),
+                minContactMm=round(row["minGap"], 3),
+                maxContactMm=round(row["gap"], 3),
+            )
             continue
         if slow:
             summary[mode].update({key: row[key] for key in ("short", "left", "right")})
@@ -193,7 +198,8 @@ def walking(project, binary, reports, incline=None, label="walking"):
             require(row["stationary"] == 20 and row["frozen"] <= 4 and not row["delay"], row)
         ground = summary["grounded"]
         require(ground["contacts"] > 440 and ground["peakMm"] < 4 and ground["shinPeak"] < 14, ground)
-        require(ground["minSoleMm"] > -1 and ground["maxSoleMm"] < (58 if incline else 10), ground)
+        require(ground["minSoleMm"] > -1 and ground["maxSoleMm"] < (36 if incline else 10), ground)
+        require(ground["minContactMm"] > -1 and ground["maxContactMm"] < 16 and abs(ground["spawnMm"]) < 4, ground)
         return
     if slow:
         for row in summary.values():

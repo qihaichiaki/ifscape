@@ -129,9 +129,9 @@ local function ground(c,id,t,frame,x,z)
         feet[i].plant=frame.support[i]
         feet[i].align=grade==0 and 0 or frame.support[i]
     end
-    local fit=c.footing3D(id,feet,{drop=t.drop or 0,locks=t.locks,
+    local fit=c.footing3D(id,feet,{drop=t.drop,locks=t.locks,
               maxDrop=0.09,maxLift=0.26,maxShift=0.11,nearPlant=1})
-    t.drop,t.locks,t.count=fit.drop,fit.locks,#fit.constraints
+    t.drop,t.locks,t.count=fit.placed and fit.drop or nil,fit.locks,#fit.constraints
     if fit.drop>0 then c.set(id,{position={x,grade*z-fit.drop,z}}) end
     for i,control in ipairs(fit.constraints) do c.constraint3D(id,i,control) end
 end
@@ -149,7 +149,7 @@ end
 -- A low slip count alone could reward lifting both feet. Sample the two
 -- sole markers on each shoe independently of the toe joint used by search.
 local function supportGap(c,id)
-    local low=math.huge
+    local low,tip=math.huge,math.huge
     for _,foot in ipairs(feet) do
         local a=c.socket(id,foot.ankle)
         for _,p in ipairs({foot.heel,foot.ball}) do
@@ -157,8 +157,14 @@ local function supportGap(c,id)
             local z=a.position[3]+p[2]*a.y[3]+p[3]*a.z[3]
             low=math.min(low,y-c.state.grade*z)
         end
+        -- While descending backwards, the independent toe can be the
+        -- only point carrying weight. Keep the heel/ball metric separately.
+        local t=c.socket(id,foot.toe)
+        local y=t.position[2]+foot.tip[2]*t.y[2]+foot.tip[3]*t.z[2]
+        local z=t.position[3]+foot.tip[2]*t.y[3]+foot.tip[3]*t.z[3]
+        tip=math.min(tip,y-c.state.grade*z)
     end
-    return low*1000
+    return low*1000,math.min(low,tip)*1000
 end
 
 local function walking(c,s,i)
@@ -174,7 +180,7 @@ local function walking(c,s,i)
             r.stationary,r.frozen,r.moving,r.delay,r.lag,r.switches=0,0,0,0,0,0
             r.lift,r.sink=-1000,1000
             r.short,r.left,r.right=0,0,0
-            r.flips=0
+            r.flips,r.gap,r.minGap=0,-1000,1000
             s[id]=r
         end
     end
@@ -189,7 +195,9 @@ local function walking(c,s,i)
         if n>1 then r.pose=observe(c,id,r.pose) end
         measure(c,id,r,f,q)
         if slow or reverse or (i>=58 and i<100) then
-            local h=supportGap(c,id)
+            local h,gap=supportGap(c,id)
+            if i==0 then r.spawn=gap end
+            r.gap,r.minGap=math.max(r.gap,gap),math.min(r.minGap,gap)
             r.lift,r.sink=math.max(r.lift,h),math.min(r.sink,h)
         end
         if f.changed then r.switches=r.switches+1 end
