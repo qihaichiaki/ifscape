@@ -15,6 +15,19 @@ FORMATS = (".ibl", ".look", ".irradiance")
 def describe():
     return {
         "only": ["lights", "looks", "irradiance"],
+        "screenReflections": {
+            "trial": {
+                "op": "sequence.sample",
+                "args": {
+                    "at": 0,
+                    "basis": "live",
+                    "keys": [{"at": 0, "environment": {"screenReflections": 0.7}}],
+                    "image": True,
+                },
+            },
+            "compare": "Use the same scene, ticks and generation with screenReflections=0. Compare result.png.",
+            "runtime": "screenReflections.supported and enabled refer to the current frame, not the sampled keys.",
+        },
         "samples": {"only": "irradiance", "file": "<path>", "layer": 0, "offset": 0, "limit": 24},
         "space": "world",
         "layerAxis": "y",
@@ -154,6 +167,10 @@ def listing(session, args):
         "environment": {
             **grade,
             **{k: v for k, v in env.items() if k.startswith(("ibl", "mirror", "mist", "irradiance"))},
+            **{
+                k: env[k]
+                for k in ("screenReflections", "reflectionDistance", "reflectionThickness", "reflectionRoughness")
+            },
             "pointShadowLimit": env["pointShadowLimit"],
         },
     }
@@ -180,6 +197,7 @@ def listing(session, args):
             "volumeOverflow",
             "probeVolumes",
             "reflectionDraws",
+            "screenReflections",
             "targetBytes",
             "probeCount",
             "probeBytes",

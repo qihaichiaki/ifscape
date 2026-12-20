@@ -5,6 +5,7 @@ import {Guides} from './guides.js';
 import {Optics} from './focus.js';
 import {Grading,validateGrade} from './grading.js';
 import {Irradiance,fieldRows,validateField} from './irradiance.js';
+import {ScreenReflections,screenRows,validateReflections} from './screen-reflections.js';
 
 // Runtime cameras contain single-precision numbers. Preserve the source's
 // authored decimal whenever the player would render the same value.
@@ -93,7 +94,7 @@ export class Lighting extends Trial{
     if(map)this.values.environment.ibl=map;
     if(look)this.values.environment.look=look;
     if(irradiance)this.values.environment.irradiance=irradiance;
-    this.openField=!!irradiance||(!map&&!environment.ibl&&!!environment.irradiance);
+    this.environmentTab=irradiance||(!map&&!environment.ibl&&environment.irradiance)?'field':'panorama';
     this.canFrame=!!(entity&&this.live.entities[this.id]);
     this.files=new Map(this.s.assets.map(a=>[a.path,a]));
     this.header='<div class="lighting-budget" hidden></div>';
@@ -112,8 +113,14 @@ export class Lighting extends Trial{
     this.optics=new Optics(this);
     if(this.writeCamera){
       this.grade=new Grading(this);
-      this.field=new Irradiance(this,this.openField);
-    }
+      this.field=new Irradiance(this);
+      const split=$('#lightSplit');
+      split.insertAdjacentHTML('afterend',`<button id="lightPair" title="下载左右两幅原尺寸画面，不含辅助线"
+        aria-label="下载对比 PNG">${icon('image',14)} PNG</button>`);
+      this.pair=$('#lightPair');
+      this.pair.onclick=()=>this.exportPair();
+    }else this.environmentTab='panorama';
+    this.screen=new ScreenReflections(this);
     const canvas=document.createElement('canvas');
     canvas.width=this.after.width;canvas.height=this.after.height;
     canvas.id='trialVolume';canvas.hidden=true;
@@ -125,7 +132,10 @@ export class Lighting extends Trial{
     this.panel.onclick=e=>{
       const button=e.target.closest('button');
       if(!button)return;
-      if(button.id==='volumeToggle'){
+      if(button.dataset.environment){
+        this.environmentTab=button.dataset.environment;
+        this.fields('ibl');
+      }else if(button.id==='volumeToggle'){
         this.volumeOn=!this.volumeOn;
         button.classList.toggle('on',this.volumeOn);
         button.setAttribute('aria-pressed',this.volumeOn);
@@ -142,6 +152,32 @@ export class Lighting extends Trial{
     };
   }
   surfaceAt(e){return this.pickSamples(e)();}
+  async exportPair(){
+    if(!this.frame.classList.contains('compare')||this.stale()||this.playClock||
+      this.frame.getAttribute('aria-busy')!=='false'||this.notice.classList.contains('error')){
+      this.app.toast('请先暂停动态预览，等两侧画面更新完毕。');return;
+    }
+    const canvas=document.createElement('canvas'),{width,height}=this.after;
+    const tick=this.player.ticks;
+    this.pair.disabled=true;
+    try{
+      canvas.width=2*width;canvas.height=height;
+      const ctx=canvas.getContext('2d');
+      ctx.drawImage(this.before,0,0);
+      ctx.drawImage(this.after,width,0);
+      const bytes=await new Promise(resolve=>canvas.toBlob(resolve,'image/png'));
+      if(!bytes)throw Error();
+      const link=document.createElement('a');
+      link.download=`Ifscape-AB-${tick}.png`;
+      link.href=URL.createObjectURL(bytes);
+      try{link.click();}finally{setTimeout(()=>URL.revokeObjectURL(link.href),1500);}
+    }catch{
+      this.app.toast('对比 PNG 生成失败，请检查浏览器导出权限与画面尺寸。',true);
+    }finally{
+      canvas.width=0;
+      this.pair.disabled=false;
+    }
+  }
   setCamera(view,source='custom',active=null){
     if(this.writeCamera&&source!=='custom')this.baseline={focus:view.focus||0,aperture:view.aperture||0};
     super.setCamera(this.optics.project(view,source),source,active);
@@ -152,7 +188,7 @@ export class Lighting extends Trial{
     const [,,section,entries]=this.tabs.find(([id])=>id===tab);
     const budget=this.writeCamera&&['sun','light'].includes(tab);
     const rows=budget?[...entries,'点光阴影 · 场景共用',['pointShadowLimit','上限 / 盏',0,8,1]]:
-      this.field?.active?fieldRows:entries;
+      this.field?.active?fieldRows:this.screen.active?screenRows:entries;
     this.section=section;
     const set=this.values[section];
     for(const button of $$('[data-light-tab]')){
@@ -188,8 +224,14 @@ export class Lighting extends Trial{
         '<button id="spotPreset">转为聚光灯</button><button id="pointPreset">转为点光源</button></p>';
       else html+='<p class="hint">盒投影适合室内。实体原点是采集中心，尺寸随实体缩放。</p>';
     }
-    if(tab==='ibl'&&this.field)html+=this.field.tabs();
-    if(tab==='ibl'&&!this.field?.active)html+=[...this.files.values()].some(f=>f.probe)?
+    if(tab==='ibl'){
+      const tabs=[['panorama','全景与镜面'],['screen','屏幕反射']];
+      if(this.field)tabs.push(['field','烘焙间接光']);
+      html+=`<div class="field-tabs" role="group" aria-label="环境照明">${tabs.map(([id,label])=>
+        `<button data-environment="${id}" aria-pressed="${id===this.environmentTab}">${label}</button>`).join('')}</div>`;
+    }
+    const panorama=tab==='ibl'&&this.environmentTab==='panorama';
+    if(panorama)html+=[...this.files.values()].some(f=>f.probe)?
       '<p class="hint">光照图替代半球环境光。背景混合为 0 时，光照依旧生效。</p>':
       '<p class="hint">将烘焙好的 .ibl 光照图放入工程 assets 目录，即可试用全景照明。</p>';
     this.panel.innerHTML=html+rows.map(row=>{
@@ -220,7 +262,8 @@ export class Lighting extends Trial{
     if(tab==='probe')this.panel.insertAdjacentHTML('beforeend','<p class="hint" id="probeExtent"></p>');
     this.grade?.mount();
     this.field?.mount();
-    this.mirror.mount(tab==='ibl'&&!this.field?.active&&this.editPlane!==false);
+    this.screen.mount();
+    this.mirror.mount(panorama&&this.editPlane!==false);
     this.panel.scrollTop=0;
     this.refresh();
   }
@@ -265,6 +308,7 @@ export class Lighting extends Trial{
     const spot=$('#spotPreset',this.panel);
     this.grade?.refresh();
     this.field?.refresh();
+    this.screen.refresh();
     if(spot){
       const point=$('#pointPreset',this.panel),omni=this.value('cone')===0,cookie=!!this.value('cookie');
       spot.hidden=!omni;point.hidden=omni;point.disabled=cookie;
@@ -326,10 +370,10 @@ export class Lighting extends Trial{
     this.values.environment.direction=towards(this.sun.azimuth,this.sun.elevation);
     this.refresh();
   }
-  referenceRequest(plan){return this.field?.reference(plan)??this.grade?.reference(plan);}
+  referenceRequest(plan){return this.screen.reference(plan)??this.field?.reference(plan)??this.grade?.reference(plan);}
   async render(request,canvas){
     if(this.writeCamera&&canvas===this.before){
-      if(this.grade.isolating||this.field.isolating){
+      if(this.grade.isolating||this.field.isolating||this.screen.isolating){
         this.lastReference=null;
         return super.render(request,canvas);
       }
@@ -379,12 +423,14 @@ export class Lighting extends Trial{
     this.guides.canvas.hidden=!show;
     if(show)this.guides.previewVolume(this.camera,pose(this.live.entities,this.id),{[this.tab]:this.values[this.tab]});
     this.field?.render(stats);
+    if(!this.again||this.playClock)this.screen.render(stats);
     return result;
   }
   proposal(){
     const changes=[],request=this.baseRequest(),env=this.values.environment;
     validateGrade(env);
     validateField(env);
+    validateReflections(env);
     request.lightingStats=['sun','light','probe','ibl'].includes(this.tab);
     const {light,probe}=this.values;
     if(!Number.isInteger(env.pointShadowLimit)||env.pointShadowLimit<0||env.pointShadowLimit>8)

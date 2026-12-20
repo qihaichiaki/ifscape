@@ -28,27 +28,18 @@ function swatch(rgb){
 }
 
 export class Irradiance {
-  constructor(desk,open){
-    this.desk=desk;this.open=open;
+  constructor(desk){
+    this.desk=desk;
     this.split=$('#lightSplit');
   }
   get env(){return this.desk.values.environment;}
-  get active(){return this.open&&this.desk.tab==='ibl';}
+  get active(){return this.desk.environmentTab==='field'&&this.desk.tab==='ibl';}
   get isolating(){return this.active&&this.only&&!!this.info;}
   reference({request}){
     if(this.isolating)return {...request,environment:{...request.environment,irradiance:'',irradianceBlend:0}};
   }
-  tabs(){
-    return `<div class="field-tabs" role="group" aria-label="环境照明">
-      <button data-environment="panorama" aria-pressed="${!this.open}">全景与反射</button>
-      <button data-environment="field" aria-pressed="${this.open}">烘焙间接光</button></div>`;
-  }
   mount(){
     const {panel}=this.desk;
-    for(const button of $$('[data-environment]',panel))button.onclick=()=>{
-      this.open=button.dataset.environment==='field';
-      this.desk.fields('ibl');
-    };
     if(!this.active)return;
     if(!this.entered){
       this.entered=true;
