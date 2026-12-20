@@ -165,9 +165,12 @@ def measure(project, binary, directory, render, incline=None):
 def walking(project, binary, reports, incline=None, label="walking"):
     slow = label == "creep"
     reverse = label == "reverse"
+    native = label == "native"
     steps = [dict(op="key", key="W", down=True), dict(op="advance", frames=480), dict(op="snapshot", name=label)]
     if slow or reverse:
         steps.insert(0, dict(op="key", key="S" if slow else "R", down=True))
+    if native:
+        steps.insert(0, dict(op="key", key="N", down=True))
     if incline:
         steps.insert(0, dict(op="key", key=incline, down=True))
     run = execute(project, "windows", binary, dict(steps=steps), reports / label, render=False, timeout=90)
@@ -178,7 +181,7 @@ def walking(project, binary, reports, incline=None, label="walking"):
         row = state[key]
         flow = {name: row[name] for name in ("moving", "delay", "frozen", "stationary", "switches")}
         summary[mode] = {**metrics(row), **flow, "minSoleMm": round(row["sink"], 3), "maxSoleMm": round(row["lift"], 3)}
-        if reverse:
+        if reverse or native:
             summary[mode].update(
                 flips=row["flips"],
                 spawnMm=round(row["spawn"], 3),
@@ -192,6 +195,14 @@ def walking(project, binary, reports, incline=None, label="walking"):
         require(row["stationary"] == 80 and row["moving"] > 210 and row["delay"] <= 4, summary[mode])
         require(row["frozen"] <= 16 and 9 <= row["switches"] <= 15, summary[mode])
     write_json(reports / f"{label}.json", summary)
+    if native:
+        for row in summary.values():
+            require(row["flips"] == 6 and row["moving"] == 420 and row["switches"] == 8, row)
+            require(not row["delay"] and row["velocityError"] < 0.001 and row["shinPeak"] < 22, row)
+        ground = summary["grounded"]
+        require(ground["contacts"] > 190 and ground["peakMm"] < 15 and ground["p95"] < 3, ground)
+        require(ground["minContactMm"] > -1, ground)
+        return
     if reverse:
         for row in summary.values():
             require(row["flips"] == 6 and row["switches"] == 2 and row["velocityError"] < 0.0001, row)
@@ -341,6 +352,7 @@ def run(work, reports, jobs, source, timing, slopes=False, variants=False):
         if scenario in ("brake", "redirect"):
             require(locked["p95"] < 2 and locked["peakMm"] < 16 and adjusted["peakMm"] < 35, row)
     if source:
+        walking(project, binary, reports, label="native")
         for scenario in ROUTES:
             pair = rows[scenario]
             require(pair["match"]["slipMm"] < pair["graph"]["slipMm"], pair)

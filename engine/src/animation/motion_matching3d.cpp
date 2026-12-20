@@ -161,12 +161,18 @@ MotionMatchFrame3D MotionMatching3D::step(const Context& c, Mesh& mesh, const Mo
     size_t current = active.value_or(0);
     const bool flip = !fresh && outgoing.bidirectional && old.rate != 0 &&
                       glm::dot(query.velocity, *outgoing.velocity) * old.rate < 0;
-    if (fresh || end || player.untilSearch <= 1.e-8 || flip) {
-        auto choice = db.choose(query, active, time, end ? std::optional{previous} : std::nullopt, remaining);
+    // Search on entering the opposite direction, not every tick if the
+    // existing clip still wins (for instance while braking to a stop).
+    const bool opposed = !fresh && outgoing.hasOpposite && outgoing.opposes(query.velocity);
+    if (fresh || end || player.untilSearch <= 1.e-8 || flip || (opposed && !player.opposed)) {
+        auto choice =
+            db.choose(query, active, time, end ? std::optional{previous} : std::nullopt, remaining, old.rate < 0);
         current = choice.track;
         time = choice.time;
         frame.searched = true;
         frame.changed = choice.change || end;
+        if (frame.changed)
+            player.reverseSource = choice.reverseSource;
         frame.decision = std::move(choice.evidence);
         if (end && !choice.change)
             frame.decision.reason = "next";
@@ -176,6 +182,7 @@ MotionMatchFrame3D MotionMatching3D::step(const Context& c, Mesh& mesh, const Mo
         frame.decision = old.decision;
 
     const auto& clip = db.clips[current];
+    player.opposed = !fresh && previous == current ? opposed : clip.hasOpposite && clip.opposes(query.velocity);
     frame.clip = clip.name;
     frame.duration = clip.duration;
     frame.elapsed = (frame.changed ? 0. : old.elapsed) + remaining;
@@ -217,7 +224,13 @@ MotionMatchFrame3D MotionMatching3D::step(const Context& c, Mesh& mesh, const Mo
 
     std::shared_ptr<PoseTransition> transition;
     const auto source = frame.changed ? previous : player.previous;
-    const auto rate = frame.changed ? old.rate : player.sourceRate;
+    auto rate = frame.changed ? old.rate : player.sourceRate;
+    if (player.reverseSource && frame.elapsed < db.fade) {
+        // Continue the fading pose along the displacement the controller
+        // actually accepted. Only the incoming native clip owns root motion.
+        const auto axis = *db.clips[source].velocity;
+        rate = std::clamp(double(glm::dot(query.velocity, axis) / glm::dot(axis, axis)), -db.maxRate, db.maxRate);
+    }
     auto support = frame.changed ? old.support : player.sourceSupport;
     if (!fresh && (frame.changed || state->transition) && frame.elapsed < db.fade) {
         transition = std::make_shared<PoseTransition>();

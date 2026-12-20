@@ -35,6 +35,11 @@ local function drive(s,i)
         z=i<420 and .98172*(i<240 and .5 or 1.25)*(i%120<60 and 1 or -1) or 0
         if i>=420 then s.vz=0 end
     end
+    if s.route=="native" then
+        -- Both directions have an authored jog. Miss the regular five-
+        -- tick search boundary on every reversal.
+        z=i<420 and (i%122<61 and 5 or -5) or 0
+    end
     if s.route=="turn" then z,yaw,turn=0,angles[stage],v and 75+(v%11)*10 or 115 end
     if s.route=="spin" then z,yaw,turn=0,s.yaw+(i>=30 and i<430 and 115 or 0),115 end
     if s.route=="redirect" or s.route=="strafe" then
@@ -50,6 +55,7 @@ local function drive(s,i)
     local acceleration=length(x,z)>0 and 32 or 44
     if s.route=="creep" then acceleration=4*.98172 end
     if s.route=="reverse" then acceleration=60 end
+    if s.route=="native" then acceleration=600 end
     local dx,dz=x-s.vx,z-s.vz
     local distance=length(dx,dz)
     if s.route=="brake" and z==0 then
@@ -171,8 +177,10 @@ local function walking(c,s,i)
     local ids={"match","adjusted","locked"}
     local slow=c.held("S")
     local reverse=c.held("R")
+    local native=c.held("N")
     if i==0 then
         s.route=reverse and "reverse" or (slow and "creep" or "pace")
+        if native then s.route="native" end
         s.vx,s.vz,s.x,s.z,s.yaw,s.feet=0,0,0,0,0,{}
         for _,id in ipairs(ids) do
             c.motionMatch3D(id,false)
@@ -194,13 +202,23 @@ local function walking(c,s,i)
         if n==3 then ground(c,id,s.feet,f,x,s.z) end
         if n>1 then r.pose=observe(c,id,r.pose) end
         measure(c,id,r,f,q)
-        if slow or reverse or (i>=58 and i<100) then
+        if slow or reverse or native or (i>=58 and i<100) then
             local h,gap=supportGap(c,id)
             if i==0 then r.spawn=gap end
             r.gap,r.minGap=math.max(r.gap,gap),math.min(r.minGap,gap)
             r.lift,r.sink=math.max(r.lift,h),math.min(r.sink,h)
         end
         if f.changed then r.switches=r.switches+1 end
+        if native and i<420 then
+            local clip=s.vz>0 and "Jog_Fwd_Loop" or "Jog_Bwd_Loop"
+            assert(f.clip==clip and f.rate>0 and math.abs(f.rootDelta[3]*60-s.vz)<.001,
+                   id.." failed to use the authored jog at "..i.." ("..f.clip..")")
+            if r.clip and clip~=r.clip then
+                assert(f.searched and f.changed and f.from==r.clip and f.fadeWeight<1)
+                r.flips=r.flips+1
+            end
+            r.clip=clip
+        end
         if reverse and i<420 then
             assert(f.rate*s.vz>0 and math.abs(f.rootDelta[3]*60-s.vz)<.0001,id.." lost direction at "..i)
             if r.time then
