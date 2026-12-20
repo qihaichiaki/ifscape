@@ -79,7 +79,8 @@ export class ClothOverlay{
     g.ctx.clearRect(0,0,width,height);g.ctx.lineJoin=g.ctx.lineCap='round';
     const {stats,markers}=t.data;
     const overlaps=[stats.overlap,stats.pinOverlap].map(m=>m?.capsule);
-    this.hits=t.showCapsules?drawCapsules(g,t.volumes,t.active,overlaps):[];
+    this.hits=t.showCapsules?drawCapsules(g,t.volumes,t.active,t.edit?.dirty?[]:overlaps):[];
+    if(t.showCapsules)t.edit?.draw(g);
     if(!t.showMarkers)return;
     const edge=stats.edgePoints;
     if(edge&&stats.stretch>0){

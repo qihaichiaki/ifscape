@@ -362,13 +362,15 @@ Agent 可用 `motion {"id":"hero","nodeFrames":["hand_r","#46"]}` 读取现场�
 
 点胶囊轮廓或轴线选中，侧栏可以单独聚焦。图形会穿透遮挡，可关闭辅助线或拖动环绕查看真实布面。胶囊按冻结帧的最终骨骼姿势绘制，半径为世界米。来自脚本的布料只读。检查现场不会推进游戏。
 
+编辑场景里已有的布料，打开「碰撞胶囊」可增删或调整半径。选中 A 或 B，点「点选骨骼」再点角色画面里的节点，端点会贴到该骨骼原点；重叠的骨骼也可从下拉框指定。数值框可调整局部偏移。A、B 重合时为球。调整时只更新辅助线，布面和统计仍保留原冻结帧。应用后请用同一段输入重跑，再核对穿透和伸长。修改的是当前实例的胶囊数组，Ctrl + Z 可整体撤销，保存不改预制件源文件。
+
 协作操作和离线命令共用 `cloth.sample`。示例从模板入口重放到第 33 帧并导出无辅助线画面，输出文件须为新路径。
 
 ```powershell
 python ifscape.py studio project templates/locomotion --op cloth.sample --args '{"id":"mantle","recording":{"steps":[{"op":"key","key":"M","down":true},{"op":"advance","frames":1},{"op":"key","key":"M","down":false},{"op":"key","key":"W","down":true},{"op":"advance","frames":32}]}}' --out shoulder.png --json
 ```
 
-在线可指定 `scene`、`generation`、`ticks` 锁定现场。指定 `id` 为布料实体或只带一件布料的父对象。`solved` 表示本帧有求解记录。`stats` 对应[布料求解器](cloth3d.md)，`markers` 给出最大伸长与残留穿透位置，`capsules` 给出世界端点、半径和投影。返回序号从 0 开始，界面从 1 开始。`inFrame` 只表示在镜头范围内，未判断遮挡。姿势预览不求解布料，要看其他帧请实际步进或重放。
+在线可指定 `scene`、`generation`、`ticks` 锁定现场。指定 `id` 为布料实体或只带一件布料的父对象。`solved` 表示本帧有求解记录。`stats` 对应[布料求解器](cloth3d.md)，`markers` 给出最大伸长与残留穿透位置，`capsules` 给出世界端点、半径和投影。返回序号从 0 开始，界面从 1 开始。`inFrame` 只表示在镜头范围内，未判断遮挡。姿势预览不求解布料，要看其他帧请实际步进或重放。有 `path` 时，复制 `authored` 数组并按需修改，将 `path` 和修改后的 `value` 传入 `edit.changes`。不要把世界坐标 `capsules` 写成局部偏移。
 
 ### 核对实战中的动作
 
