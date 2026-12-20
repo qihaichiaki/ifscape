@@ -1,0 +1,140 @@
+import {$,$$,api,esc,num} from './ui.js';
+import {showTrial,Trial} from './trial.js';
+import {dist} from './geometry.js';
+import {ClothOverlay,fitCapsules,frameRegion,pickCapsule} from './cloth-guides.js';
+
+const length=v=>num(v*1000)+' mm';
+const name=(c,i)=>c.nodeA?c.nodeA+(c.nodeB&&c.nodeA!==c.nodeB?' → '+c.nodeB:''):'局部胶囊 '+(i+1);
+const cell=(label,value)=>`<div class="cloth-value"><span>${label}</span><strong>${esc(value)}</strong></div>`;
+const hitLabel=index=>index<0?'地面':'胶囊 '+(index+1);
+
+export const showCloth=(app,id)=>showTrial(app,ClothTrial,id);
+
+class ClothTrial extends Trial{
+  static liveInspection=true;
+  static reviewInspection=true;
+  static async prepare(app,id){
+    const s=app.state,p=app.player,live=p.last;
+    return api('ui',{v:1,op:'cloth.sample',session:app.session,copy:s.copy,base:s.revision,
+      args:{id:id||s.selection,scene:live.scene,stamp:s.stamp,content:s.content,
+        generation:live.generation,frame:live.frame,ticks:p.ticks}});
+  }
+  constructor(app,data){
+    super(app);
+    this.data=data;this.id=data.id;this.volumes=data.capsules;this.active=-1;
+    this.title='布料与碰撞';
+    this.aimHint='点击胶囊轮廓选中';
+    this.canFrame=true;
+    this.showCapsules=this.showMarkers=true;
+    this.tabs=[['stats','求解现场'],['volumes','碰撞胶囊 · '+this.volumes.length]];
+    this.tab='stats';
+    this.header=`<div class="cloth-head"><b class="clip">${esc(data.id)}</b>
+      <span class="clip">${esc([data.parent,data.parentNode].filter(Boolean).join(' / ')||data.model)}</span></div>`;
+    const focus=this.focusCamera();
+    if(focus){this.camera=this.initialCamera=focus;this.initialSource='custom';}
+  }
+  focusCamera(){
+    return fitCapsules(this.camera,this.volumes)||super.focusCamera();
+  }
+  bindFields(){
+    this.desk.classList.add('cloth-desk');
+    this.overlay=new ClothOverlay(this);
+    for(const tab of $$('[data-light-tab]',this.desk))tab.onclick=()=>this.fields(tab.dataset.lightTab);
+    const motion=$('.trial-motion',this.desk);
+    motion.removeAttribute('title');
+    motion.insertAdjacentHTML('beforeend',`<label><input id="clothVolumes" type="checkbox" checked>碰撞胶囊</label>
+      <label><input id="clothStress" type="checkbox" checked>伸长与穿透</label>
+      <span class="push clip">辅助线穿透遮挡 · 半径为世界米</span>`);
+    $('#clothVolumes').onchange=e=>{this.showCapsules=e.target.checked;this.overlay.draw();};
+    $('#clothStress').onchange=e=>{this.showMarkers=e.target.checked;this.overlay.draw();};
+    this.panel.onclick=e=>{
+      const b=e.target.closest('button');
+      if(!b)return;
+      if(b.dataset.mark)this.mark(b.dataset.mark);
+      if(b.dataset.volume!=null)this.choose(+b.dataset.volume);
+      if(b.id==='clothCloseUp')this.setCamera(fitCapsules(this.camera,[this.volumes[this.active]]));
+    };
+    const finish=$('.dialog-actions [data-action="dismiss"]',this.dialog);
+    if(finish){finish.textContent='关闭';finish.setAttribute('aria-label','关闭');}
+  }
+  bindFrame(){
+    super.bindFrame();
+    let start;
+    this.frame.addEventListener('pointerdown',e=>{
+      start=e.button===0&&!e.altKey&&!e.shiftKey?[e.clientX,e.clientY]:null;
+    });
+    this.frame.addEventListener('pointerup',e=>{
+      if(start&&dist(start,[e.clientX,e.clientY])<4)this.pickAt(e);
+      start=null;
+    });
+  }
+  pickAt(e){
+    if(!this.showCapsules||this.camera!==this.drawnCamera)return;
+    const index=pickCapsule(this.overlay.g,this.overlay.hits||[],e);
+    if(index>=0)this.choose(index);
+  }
+  choose(index){
+    this.active=index;this.showCapsules=$('#clothVolumes').checked=true;
+    this.fields('volumes');
+    $('[data-volume].on',this.panel)?.scrollIntoView({block:'nearest'});
+  }
+  mark(kind){
+    const point=this.data.markers.find(m=>m.kind===kind).position;
+    const hit=this.data.stats[kind];
+    this.active=hit?.capsule??-1;
+    this.showMarkers=$('#clothStress').checked=true;
+    this.setCamera(frameRegion(this.camera,point,.24));
+  }
+  stats(){
+    const {stats:s,solved}=this.data;
+    if(!solved)return '<p class="hint">还没有布料求解记录。请先步进一帧。</p>';
+    const gap=key=>{
+      const hit=s[key];
+      const label=key==='pinOverlap'?'固定点':'自由点';
+      return hit?`<button class="cloth-hit" data-mark="${key}">${label} #${hit.point} · ${hitLabel(hit.capsule)} <b>${length(hit.depth)}</b></button>`:
+        cell(label+'穿透','未检出');
+    };
+    return `<h3>最大相对伸长</h3>
+      <button class="cloth-peak" data-mark="edgeCenter" ${s.stretch>0?'':'disabled'}>
+        <b>${(s.stretch*100).toFixed(2)}%</b>${s.stretch>0?'边 '+s.edge.join(' → ')+' · 定位':'没有拉长的边'}</button>
+      <p class="hint">对比静止边长，表示几何拉伸。亮线标出该边。</p>
+      <h3>穿透最深处</h3>${gap('pinOverlap')}${gap('overlap')}
+      ${cell('接触投影次数',s.contacts)}
+      <h3>模拟网格</h3>
+      ${cell('模拟点 / 固定点',s.points+' / '+s.pins)}${cell('约束边 / 弯折铰链',s.edges+' / '+s.hinges)}
+      ${cell('峰值速度',num(s.peakSpeed)+' m/s')}${cell('质量',num(s.mass)+' kg')}
+      ${s.proxy?cell('渲染点',s.visualPoints)+cell('最大绑定距离',length(s.maxBindDistance)):''}
+      ${cell('重置次数',s.resets)}<p class="hint">${esc(s.proxy||this.data.model)}</p>`;
+  }
+  capsules(){
+    if(!this.volumes.length)return '<p class="hint">这件布料没有配置碰撞胶囊。</p>';
+    const c=this.volumes[this.active];
+    return this.volumes.map((v,i)=>`<button class="cloth-item ${i===this.active?'on':''}" data-volume="${i}">
+      <b>${i+1}</b><span class="clip">${esc(name(v,i))}</span>${length(v.radius)}</button>`).join('')+
+      (c?`<h3>胶囊 ${c.index+1} <button id="clothCloseUp">聚焦</button></h3>
+        ${cell('半径',length(c.radius))}${cell('两端距离',length(dist(c.a,c.b)))}
+        ${cell('A · m',c.a.map(num).join('　'))}${cell('B · m',c.b.map(num).join('　'))}`:
+        '<p class="hint">选中胶囊查看世界坐标。序号从 1 起。</p>');
+  }
+  fields(tab){
+    this.tab=tab;
+    if(tab==='stats')this.active=-1;
+    for(const b of $$('[data-light-tab]',this.desk)){
+      const on=b.dataset.lightTab===tab;
+      b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);
+    }
+    this.panel.innerHTML=tab==='stats'?this.stats():this.capsules();
+    this.overlay.draw();
+  }
+  proposal(){
+    const hint='冻结帧 · '+(this.data.path?'场景布料':'运行时布料')+' · 仅观察，不推进模拟';
+    return {request:this.baseRequest(),changes:[],hint};
+  }
+  async render(request,canvas){
+    const result=await super.render(request,canvas);
+    if(this.desk.isConnected){this.drawnCamera=request.camera3d;this.overlay.draw();}
+    return result;
+  }
+  histogram(){}
+  close(){this.overlay.close();super.close();}
+}

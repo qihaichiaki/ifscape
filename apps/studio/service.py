@@ -23,6 +23,7 @@ from .hosts import for_target
 from .thumbnails import Sheet
 from .image_pair import Pair
 from .pixel import Pixels
+from .cloth import Sample as ClothSample
 from .textures import TexturePage
 from .fbx_import import Conversion
 from . import actor_play
@@ -100,6 +101,7 @@ def cli_fields(request):
         "material.compare",
         "lighting.compare",
         "pixel",
+        "cloth.sample",
         "material.read",
         "material.swatches",
     ):
@@ -312,7 +314,7 @@ class Handler(BaseHTTPRequestHandler):
                     )
                     if data["op"] in ("open", "collaborate", "close"):
                         app.register()
-                if isinstance(result, (Sheet, TexturePage, Pair, Pixels)):
+                if isinstance(result, (Sheet, TexturePage, Pair, Pixels, ClothSample)):
                     result = result.render()
                 elif isinstance(result, Conversion):
                     result = result.run()

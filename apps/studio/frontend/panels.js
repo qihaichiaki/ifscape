@@ -181,7 +181,13 @@ export class Panels{
   }
   motionLink(e){
     if(!e?.mesh?.model||e.mesh.model.startsWith('@')||e.mesh.instances)return '';
-    return btn('motion','timeline','查看动作、骨架与挂点轨迹','动作与挂点','stage-link');
+    const {state,player}=this.app;
+    const cloth=state.host?.features?.includes('cloth.sample')?
+      (e.mesh.cloth?[state.selection]:Object.keys(player.last?.cloth3d||{}).filter(
+        id=>player.last.entities[id]?.parent===state.selection)):[];
+    return btn('motion','timeline','查看动作、骨架与挂点轨迹','动作与挂点','stage-link')+
+      cloth.map(id=>btn('cloth','focus','检查冻结帧的伸长、穿透与碰撞胶囊 · '+id,
+        cloth.length===1?'布料与碰撞':'布料 · '+id,'stage-link','data-cloth="'+esc(id)+'"')).join('');
   }
   inspector(){
     const panel=this.roots.get('inspector'),s=this.app.state,doc=s.document,game=doc.files['game.json'];

@@ -18,6 +18,7 @@ import {readMotion} from './motion-replay.js';
 import {readSequence} from './sequence-data.js';
 import {showSequence} from './sequence.js';
 import {showMotion} from './motion.js';
+import {showCloth} from './cloth.js';
 import {showMaterials} from './materials.js';
 import {PixelLens} from './pixel.js';
 import {showCollision} from './collision.js';
@@ -575,6 +576,7 @@ class Workbench{
     else if(action==='colliderLayer')await this.op('view',{colliders:!s.view.colliders,
       mode:s.view.mode==='game'?'scene':s.view.mode});
     else if(action==='motion')await showMotion(this);
+    else if(action==='cloth')await showCloth(this,a?.dataset?.cloth);
     else if(action==='sequence')await showSequence(this);
     else if(action==='controller')await showController(this);
     else if(action==='only')this.select(s.selection);
