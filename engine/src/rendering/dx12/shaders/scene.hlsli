@@ -17,6 +17,8 @@ struct SceneData {
     float4 mist;
     float4 mistTint;
     float4 clouds;
+    uint4 weather;       // density volume, view, water, cloud shadow
+    float4 cloudMap;     // solar projection centre xz, half width, sea height
     float4 night;
     uint4 counts;
     uint4 probes;        // first local, total, DFG table, reserved

@@ -72,6 +72,14 @@ python ifscape.py run $p --renderer d3d12
 
 透明模型、朝向镜头的粒子和拖尾按此顺序分批绘制。软粒子借助不透明深度隐藏穿插，仍可能遮住位于前方的透明玻璃。粒子在时序重建后绘制，极细的亮点可能闪烁。
 
+## 云层
+
+`environment.clouds` 控制云量，建议先试 0.55。`cloudSpeed` 决定风速，设为 0 可冻结。`cloudScale` 同时缩放云团和高度，默认 1 对应约 460 至 1,380 米。云量归零后释放云层占用的显存。
+
+显卡根据同一组种子生成三维噪声。按视线在云层中的长度分配采样次数。云内沿太阳方向估计透光，再用两种较弱的消光近似多次散射。水平海面反射使用加宽的镜像视野。太阳开启阴影时，物件和水面共用随风移动的透光图。取舍参考 [Epic 的体积云光照与阴影说明](https://dev.epicgames.com/documentation/en-us/unreal-engine/volumetric-cloud-component-in-unreal-engine)。
+
+在 `stage.clouds` 查看主视图分辨率、参考步数、倒影、光照贴图和显存。帧分析分为 `cloudShadow` 和 `clouds`。当前云层作为远景绘制，近处穿云物体不会被包裹，极小云团、高速转向和远处天际线仍会出现颗粒。运行 `python -B -m tests clouds` 可复核云形、风速、倒影和地面阴影。
+
 ## 海面
 
 场景顶层添加 `ocean`。在 [Lua 的 afterPhysics](lua.md) 用 `c.waterAt(x,z)` 查询本帧水位、速度和法向。船只可传入第三个参数作为采样半径，减小短波影响。

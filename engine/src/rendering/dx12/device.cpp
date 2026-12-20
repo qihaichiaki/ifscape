@@ -149,9 +149,10 @@ Device::Device(HWND hwnd) : hwnd_(hwnd) {
         spare_.push_back(i);
     signature();
     check(queue_->GetTimestampFrequency(&frequency_), "timestamp frequency");
-    D3D12_QUERY_HEAP_DESC timer{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, 33, 0};
+    constexpr auto capacity = std::tuple_size_v<decltype(FrameSample::phases)> + 1;
+    D3D12_QUERY_HEAP_DESC timer{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, capacity, 0};
     check(gpu->CreateQueryHeap(&timer, IID_PPV_ARGS(&timers_)), "GPU timer");
-    ticks_ = buffer(33 * sizeof(uint64_t), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_FLAG_NONE,
+    ticks_ = buffer(capacity * sizeof(uint64_t), D3D12_RESOURCE_STATE_COPY_DEST, D3D12_RESOURCE_FLAG_NONE,
                     D3D12_HEAP_TYPE_READBACK);
     validate();
     event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);

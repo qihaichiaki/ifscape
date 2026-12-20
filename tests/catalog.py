@@ -194,6 +194,12 @@ def all_checks(work, reports, jobs, base):
         ("--work", work / "irradiance", "--reports", reports / "irradiance", *parallel),
     )
     yield Check(
+        "clouds",
+        "tests/visual/clouds.py",
+        "windows+art",
+        ("--work", work / "clouds", "--reports", reports / "clouds", *parallel),
+    )
+    yield Check(
         "water",
         "tests/visual/water.py",
         "windows+art",

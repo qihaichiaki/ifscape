@@ -66,7 +66,7 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
         float forward = pow(saturate(dot(v, -sun)), 4);
         direct += diffuse * item.properties.z * side * (.23 + .52 * forward);
     }
-    direct *= frame.sunLight.rgb;
+    direct *= frame.sunLight.rgb * cloudShadow(i.world);
     float3 worldDx = ddx(i.world), worldDy = ddy(i.world);
 #ifdef IFSCAPE_RAYS
     bool receive = (item.flags.y & (ReceiveShadow | Unlit)) == ReceiveShadow;

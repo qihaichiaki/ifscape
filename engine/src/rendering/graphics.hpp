@@ -31,7 +31,7 @@ struct FrameSample {
         const char* name{};
         double cpuMs{}, gpuMs{};
     };
-    std::array<Phase, 32> phases{};
+    std::array<Phase, 48> phases{};
     size_t count{};
     int timestampBits{};
     bool gpuValid{};

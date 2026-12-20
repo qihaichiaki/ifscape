@@ -61,14 +61,28 @@ float3 skyRadiance(float3 ray, bool solarDisc) {
         }
         sky = lerp(body, sky, smoothstep(.964, 1.038, disc));
     }
-    sky = environmentSky(ray, sky);
-    if (frame.clouds.x > 0 && ray.y > .005) {
-        float2 p = ray.xz / (ray.y + .11) * (1.4 / frame.clouds.y) -
-                   frame.eyeTime.w * frame.clouds.z * float2(.018, .006);
-        float cover = turbulent(float3(p, .63));
-        float film = smoothstep(.45, .73, cover + (frame.clouds.x - .5) * .65) * smoothstep(.01, .24, ray.y);
-        float3 shade = lerp(frame.ambient.rgb * .6, frame.horizon.rgb + .55 * frame.sunLight.rgb, 1.0 - cover);
-        sky = lerp(sky, shade, film);
-    }
-    return sky;
+    return environmentSky(ray, sky);
+}
+static const float mirrorPad = 1.48;
+float3 cloudLayer(float3 sky, uint slot, float2 uv, float weight) {
+    if (!slot) return sky;
+    Texture2D<float4> layer = ResourceDescriptorHeap[slot];
+    uint width, height;
+    layer.GetDimensions(width, height);
+    float2 texel = .26 / float2(width, height);
+    float4 veil = layer.SampleLevel(linearClamp, uv+texel, 0)
+                + layer.SampleLevel(linearClamp, uv-texel, 0)
+                + layer.SampleLevel(linearClamp, uv+float2(texel.x,-texel.y), 0)
+                + layer.SampleLevel(linearClamp, uv+float2(-texel.x,texel.y), 0);
+    veil *= .25;
+    return sky + (veil.rgb - sky * veil.a) * weight;
+}
+float3 waterSky(float3 ray) {
+    float3 sky = skyRadiance(ray,false);
+    if (!frame.weather.z) return sky;
+    float4 q = mul(frame.vp, float4(ray*float3(1,-1,1),0));
+    if (q.w<=.0001 && !frame.ground.w) return sky;
+    float2 at = frame.ground.w ? 0 : q.xy/(mirrorPad*q.w);
+    return cloudLayer(sky,frame.weather.z,at*float2(.5,-.5)+.5,
+                      1-smoothstep(.91,1,max(abs(at.x),abs(at.y))));
 }
