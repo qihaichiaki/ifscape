@@ -190,6 +190,7 @@ class Assets{
     const group=(heading,items,total,forward=false)=>items.length?
       `<h3>${heading} · ${total}</h3>${items.map(v=>row(v,forward)).join('')}`:'';
     const media=/\.(png|jpe?g|wav|ogg)$/i.test(file);
+    const decal=this.app.player.native&&this.app.state.dimension==='3d'&&/\.(png|jpe?g)$/i.test(file);
     const model=this.app.panels.catalog.cards.has(file);
     const skin=model&&file.endsWith('.glb')&&this.app.panels.catalog.media.get(file);
     const playable=skin?.geometry?.joints&&skin?.clips?.length;
@@ -202,6 +203,7 @@ class Assets{
       <code class="wrap">${esc(file)}</code>
       ${model||media?`<button id="assetOpenPreview">${icon(model?'cube':'visible',14)}${model?'预览与放置':'预览'}</button>`:''}
       ${playable?'<button id="assetActor">制作角色</button>':''}
+      ${decal?'<button id="assetDecal" title="在原生 D3D12 场景中沿模型表面放置">贴到表面</button>':''}
       ${model?`<p class="hint">${esc(details(this.app.panels.catalog.media.get(file)))}</p>`:''}</div></div>
       ${imported?conversionNotice(update):''}
       ${actorNotice(this.app.state,file,data)}
@@ -218,6 +220,16 @@ class Assets{
       <p class="hint">代码动态拼接的路径可能无法识别。没有查到引用，也请保留原件。</p>`);
     if(!file.toLowerCase().endsWith('.lua')&&file.toLowerCase()!=='assets/icon.ico')destination(this,file);
     if(model)showModel(this,file);
+    if(decal)$('#assetDecal').onclick=async()=>{
+      const {app}=this;
+      if(app.state.view.mode==='game'){app.toast('请先切到场景或并排视口。');return;}
+      const entry=await app.op('catalog.preview',{source:'decal:'+file},app.state.revision);
+      if(!entry||!this.valid()||this.selected!==file)return;
+      this.dialog.addEventListener('close',()=>{
+        if(this.copy===app.state.copy&&!this.dialog.open)app.player.observer.placement.begin(entry.item);
+      },{once:true});
+      this.dialog.close();
+    };
     if(playable)$('#assetActor').onclick=()=>makeActor(this,file);
     if($('#actorTry'))$('#actorTry').onclick=()=>tryActor(this,file);
     if($('#actorRun'))$('#actorRun').onclick=()=>trySpawn(this,file);

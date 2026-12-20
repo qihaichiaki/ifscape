@@ -713,6 +713,12 @@ python ifscape.py studio op --session ID --op pixel --args '{"point":[384,168],"
 
 大场景按需读取可重复传 `--select`。例如 `ifscape studio state --session ID --full --select /revision --select /document/values/entities/cube/position --json`。`state` 和 `document` 会在工作台端选出字段再传输，结果仍放在 `selected` 下，以完整 JSON Pointer 为键。`document` 操作省略路径开头的 `/document`。对象 ID 中的 `~` 写成 `~0`，`/` 写成 `~1`。字段不存在会返回 `missing_field`。
 
+### 把图片贴到表面
+
+使用 Windows D3D12 打开三维工程，切换到场景或并排视口。在「资源 → 导入与管理」选 PNG 或 JPEG，点「贴到表面」。单击可见模型确定位置，滚轮旋转，Shift 加滚轮缩放。按住 Shift 连续单击，Enter 一次提交。Esc 取消，Ctrl+Z 撤销。新对象在层级中独立存在，移动接收模型不会带动它。调整 Z 缩放改变厚度。材质与投影参数见[贴花](materials.md#投影贴花)。
+
+助手可先发送 `{"op":"placeInView","args":{"source":"decal:assets/seal.png","point":[400,200],"heading":15,"ratio":0.4,"image":true}}`，检查返回的 `faceNormal`、`hit` 和试放画面。把 `add` 原样交给 `compose` 即可保留朝向和接收层。图片保持原始宽高比，长边默认一米。选用接收网格允许的最低有效位。空白处及 `mesh.decalMask=0` 的网格不能放置。
+
 ### 按画面试放模型
 
 暂停后用 `capture` 查看场景或游戏镜头。已有模型可以直接试放。以下为 `studio op` 请求示例。

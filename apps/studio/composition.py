@@ -12,7 +12,7 @@ from .instances import External
 from .transforms import pose, rotation, mul
 
 LIMIT = 64
-VISUAL = ("mesh", "light", "probe", "rotation", "scale")
+VISUAL = ("mesh", "light", "probe", "decal", "rotation", "scale")
 SHAPES = {
     "@cube": ("方块", {"mesh": {"model": "@cube"}}),
     "@sphere": ("球体", {"mesh": {"model": "@sphere"}}),
@@ -40,6 +40,12 @@ def describe():
         },
         "pivot": "ids[-1]",
         "space": "world",
+        "decal": {
+            "source": "decal:assets/seal.png",
+            "op": "placeInView",
+            "requires": "d3d12",
+            "apply": "Pass the returned add to compose to retain the hit mask and normal.",
+        },
         "motion": {
             "source": "Model GLB/glTF. Get exact clip names and poses via motion {model, settings, tick}.",
             "fields": list(ANIMATION),
@@ -120,7 +126,7 @@ def describe():
 def visual(entity):
     fields = ["id", "parent", "parentNode", "position", "rotation", "scale"]
     if entity.get("visible", True):
-        fields.extend(["mesh", "light", "probe"])
+        fields.extend(["mesh", "light", "probe", "decal"])
     return {name: entity[name] for name in fields if name in entity}
 
 
@@ -282,6 +288,26 @@ def catalog(doc, files):
 
 def resolve(session, source, *, include=False):
     book = session.catalog
+    if isinstance(source, str) and source.startswith("decal:"):
+        from PIL import Image
+
+        texture = source.removeprefix("decal:")
+        require(
+            texture.startswith("assets/")
+            and texture.lower().endswith((".png", ".jpg", ".jpeg"))
+            and any(row["path"] == texture for row in session.files),
+            "请使用已载入工程的 PNG 或 JPEG 图片。",
+            "unknown_asset",
+            source=source,
+        )
+        try:
+            with Image.open(session.project.path / texture) as image:
+                w, h = image.size
+        except (OSError, ValueError, Image.DecompressionBombError):
+            require(False, "无法读取贴花图片。", "invalid_asset", source=source)
+        span = max(w, h)
+        row = {"decal": {"texture": texture}, "scale": [w / span, h / span, 0.12]}
+        return dict(source=source, label=PurePosixPath(texture).stem, kind="decal", row=row, visual=row, box=None)
     if source_path(source):
         matches = [entry["source"] for entry in book.values() if entry.get("file") == source]
         require(
@@ -421,6 +447,7 @@ def placements(items, session, used):
                 "position",
                 "rotation",
                 "scale",
+                "decalMask",
                 "parent",
                 "parentNode",
                 "size",
@@ -446,6 +473,13 @@ def placements(items, session, used):
             stem = f"{item['parent']}_{stem}"
         key = new_id(used, stem, item.get("id"))
         row = {"id": key, **entry["row"]}
+        if "decalMask" in item:
+            mask = item["decalMask"]
+            require(
+                entry["kind"] == "decal" and type(mask) is int and 1 <= mask <= 65535,
+                "贴花接收层需要 1 到 65535 的整数。",
+            )
+            row["decal"] = {**row["decal"], "mask": mask}
         colliders = {k: item[k] for k in ("capsules", "hulls") if k in item}
         if colliders:
             cloth = (entry.get("visual", {}).get("mesh") or {}).get("cloth")

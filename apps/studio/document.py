@@ -198,7 +198,7 @@ def stage3d(scene, entities):
     ):
         return True
     return any(k in scene for k in ("camera3d", "ocean", "gravity3d", "partition")) or any(
-        "mesh" in e or "probe" in e or "light" in e or "body3d" in e
+        any(key in e for key in ("mesh", "probe", "light", "body3d", "decal", "particles3d"))
         for e in (*entities.values(), *scene.get("prefabs", {}).values())
     )
 
@@ -476,7 +476,8 @@ class Document:
         scene = self.source[self.scene]
         templates = (entity for row in self.instances.templates.values() for _, entity in flatten(row))
         self.three = stage3d(scene, self.expanded(scene)) or any(
-            any(key in entity for key in ("mesh", "light", "probe", "body3d")) for entity in templates
+            any(key in entity for key in ("mesh", "light", "probe", "body3d", "decal", "particles3d"))
+            for entity in templates
         )
         # The bytes above have already been parsed and checked. As after a
         # save, the active document can share this immutable source until an

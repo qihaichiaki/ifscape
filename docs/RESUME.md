@@ -43,7 +43,7 @@ python -B -m tests --list
 - 玻璃折射、介质吸收和太阳焦散见 [原生渲染](native-gpu.md)。`templates/optics` 有可重建的资产、控制和回放。用 `asset swatch`、Studio 材质库和 `material.compare` 试材质，`pixel.searchSun` 比较焦散。实时反弹支持[随镜头移动和分帧采光](lighting.md#沿街道和地形移动)。可用 `tests/visual/irradiance.py --renderer d3d12` 的隔墙、跳转和分帧场景检查。
 - D3D12 的 `environment.renderScale` 可在 0.5 至 1 调节，降低内部渲染像素，时域输出回到显示分辨率。Windows [耳机空间声](audio.md)用 `c.headphones(true,4)` 显式预热，UI 和音乐走原立体声。角色动作匹配可从预制件生成索引，和动画图交接时延续动作。第三人称模板按 M 体验[动态布料](cloth3d.md)，查看 `/cloth3d/mantle` 获取最坏边拉伸与挂点冲突。独立原生试验 `tests/visual/cloth.py` 核对模拟、可见面和光追阴影。
 - Windows 新增快门运动模糊、自动曝光、当前帧遮挡剔除、[分簇几何](lod.md)与[绒面](materials.md)，原生回归入口为 `tests/visual/{shutter,exposure,visibility,clusters,material_layers}.py`。Studio 已支持分区地形雕刻、候选笔迹对比、跨骨架换装。角色骨链支持辅助节点，离线重定向可用 `--omit`。对第三人称模板运行 `inspect templates/locomotion --script art/fitting.json --cloth-fit mantle --headless --json` 可测蒙皮和显示布面的交线，5 个蒙皮凸体与 6 个胶囊共同约束披风。
-- [投影贴花](materials.md#投影贴花)和[成组粒子](native-gpu.md#成组烟火和天气)走 D3D12。点选与 `study` 能回查最上层贴花，批量粒子按世界时间求值。Studio 可基于回放轨迹生成跟拍镜头。未发布到本包的拾取法线试验留在 `codex/studio-tracks`。
+- [投影贴花](materials.md#投影贴花)和[成组粒子](native-gpu.md#成组烟火和天气)走 D3D12。Studio 资源面板和 `placeInView` 都可按真实几何法线[贴图](studio-3d.md#把图片贴到表面)。点选与 `study` 能回查最上层贴花，批量粒子按世界时间求值。Studio 可基于回放轨迹生成跟拍镜头。
 - [群体导航](navigation3d.md)可协调过门和避让。门后目标无空位时仍可能排队。布料在强烈挤压或倒地时仍可能穿插，流式资源突然远距离跳转仍有停顿风险。按具体作品的动作、场景规模、目标显卡和设备进行验收。
 
 ## 下一轮
