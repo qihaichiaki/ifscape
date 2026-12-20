@@ -8,7 +8,7 @@ import struct
 
 SOURCE = "9caacb49bc1bf22457d9152288f2e5c37ff52e6546706bdf7755102108c55a53"
 IN_PLACE = {"Walk_Loop": "Walk", "Jog_Fwd_Loop": "Jog", "Sprint_Loop": "Sprint"}
-CLIPS = {*IN_PLACE, "Idle_Loop", "Turn90_L", "Sword_Attack", "Jump_Loop", "Punch_Jab"}
+CLIPS = {*IN_PLACE, "Idle_Loop", "Turn90_L", "Sword_Attack", "Jump_Loop", "Punch_Jab", "Crawl_Exit", "GroundSit_Exit"}
 
 
 def in_place(doc, clip):
@@ -33,6 +33,8 @@ def trim(raw):
     data = memoryview(raw)[28 + size :]
     doc["asset"]["copyright"] = "Quaternius, Universal Animation Library, CC0 1.0"
     doc["animations"] = [clip for clip in doc["animations"] if clip["name"] in CLIPS]
+    # Asset browsers often preview the first clip by default.
+    doc["animations"].sort(key=lambda clip: clip["name"] != "Idle_Loop")
     assert {clip["name"] for clip in doc["animations"]} == CLIPS
     # This specific export has no embedded images or sparse data. Copy the
     # original accessors and buffers without quantizing or resampling channels.

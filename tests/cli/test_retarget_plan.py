@@ -63,7 +63,9 @@ class Plan(unittest.TestCase):
         original = sha256(MODEL)
         result = self.plan()
         self.assertEqual("ready", result["status"])
-        self.assertEqual({"mapped": 65, "unmapped": 0, "clips": 11}, result["coverage"])
+        with library(MODEL) as source:
+            self.assertEqual({"mapped": 65, "unmapped": 0, "clips": len(source.clips)}, result["coverage"])
+            self.assertEqual(set(source.clips), set(result["profile"]["clips"]))
         self.assertEqual(result["sourceSha256"], original)
         self.assertIn("Quaternius", result["copyright"]["source"])
         self.assertNotIn("file", result)
