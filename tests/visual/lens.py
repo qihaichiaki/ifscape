@@ -43,6 +43,9 @@ def booth(folder):
     for name,focus in (("near",1),("target",0),("far",6)):
         camera.update(aperture=132,focus=focus)
         scene(name)
+    camera.update(focus=1.5,focusRadius=.53)
+    scene("interval")
+    camera.update(focus=6,focusRadius=0)
     camera["ortho"]=True
     scene("parallel")
     camera["aperture"]=0
@@ -69,7 +72,10 @@ def run(work, reports, jobs, platforms, renderer=None):
     seen={}
     for platform in platforms:
         shots={}
-        for name in ("pinhole","near","target","far","parallel","parallelOff","silk","silkOff"):
+        names = ["pinhole","near","target","far","parallel","parallelOff","silk","silkOff"]
+        if renderer == "d3d12" and platform == "windows":
+            names.append("interval")
+        for name in names:
             target=reports/f"{platform}-{name}.png"
             report=target.with_suffix(".json")
             cli(
@@ -102,6 +108,8 @@ def run(work, reports, jobs, platforms, renderer=None):
             seen[name]=image
             results[f"{platform}-{name}"]=result
             print(platform,name,result,flush=True)
+            if name=="interval":
+                assert min(contrast[:2])>70 and contrast[2]<16,(name,contrast)
             if name in ("near","target","far"):
                 for i,value in enumerate(contrast):
                     if name==("near","target","far")[i]:

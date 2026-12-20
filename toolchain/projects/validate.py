@@ -768,10 +768,10 @@ class Check:
             "/camera3d",
             camera,
             vectors={"eye": 3, "target": 3, "up": 3},
-            numbers="fov height near far focus aperture shutter",
+            numbers="fov height near far focus focusRadius aperture shutter",
             flags="ortho",
         )
-        for field, limit in (("focus", 1_000_000), ("aperture", 256), ("shutter", 360)):
+        for field, limit in (("focus", 1_000_000), ("focusRadius", 1_000_000), ("aperture", 256), ("shutter", 360)):
             if number(camera.get(field)) and not 0 <= camera[field] <= limit:
                 self.issue("/camera3d/" + field, f"expected 0..{limit}")
         near, far = camera.get("near", .1), camera.get("far", 150)

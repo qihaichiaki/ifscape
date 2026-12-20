@@ -60,9 +60,10 @@ struct MotionData {
 struct PostData {
     uint hdr, glow, depth, glass;
     uint foreground, background, support, span;
-    float radius, reach, invFocus;
+    float radius, reach, invFocusFar;
     uint volume;
     uint reconstructed, meter;
+    float invFocusNear;
 };
 
 struct FinishData {

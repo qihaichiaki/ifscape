@@ -46,7 +46,9 @@ bool Lens::begin(Viewport v, int width, int height, const Camera3D& camera, bool
     }
     const float halfHeight = std::tan(.5f * glm::radians(camera.fov));
     reach_ = .00025f * camera.aperture * float(v.height) / (halfHeight * radius_);
-    invFocus_ = 1 / std::max(camera.nearPlane, camera.focusDistance());
+    const float focus = camera.focusDistance();
+    invNear_ = 1 / std::max(camera.nearPlane, focus - camera.focusRadius);
+    invFar_ = 1 / std::max(camera.nearPlane, focus + camera.focusRadius);
     if (!glass) {
         if (glass_)
             d_.retire(std::move(glass_));
@@ -76,7 +78,8 @@ void Lens::resolve(PostData& data) {
     data.radius = radius_;
     data.span = uint(span_);
     data.reach = reach_;
-    data.invFocus = invFocus_;
+    data.invFocusNear = invNear_;
+    data.invFocusFar = invFar_;
     data.glass = glass_ ? glass_->view.id() : 0;
     auto draw = [&](const ColorSurface& image, const ColorSurface* second, ID3D12PipelineState* pass) {
         const CpuView out[] = {image.write(d_), second ? second->write(d_) : CpuView{}};

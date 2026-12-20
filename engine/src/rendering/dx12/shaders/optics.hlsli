@@ -14,7 +14,11 @@ float sceneDepth(uint2 pixel) {
     return linearDepth(z);
 }
 float circle(uint2 pixel) {
-    return clamp(post.reach * (post.invFocus - rcp(sceneDepth(pixel))), -1, 1);
+    // Use the nearest edge of the focal interval. A zero-width interval
+    // exactly recovers the signed thin-lens disc at a single focus distance.
+    float depth = rcp(sceneDepth(pixel));
+    float nearest = clamp(depth, post.invFocusFar, post.invFocusNear);
+    return clamp(post.reach * (nearest - depth), -1, 1);
 }
 float logDepth(float depth) {
     return log2(1 + depth) / log2(1 + frame.lens.y);

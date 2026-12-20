@@ -17,7 +17,7 @@ class Lens {
     Pipeline split_, support_, blur_, focus_;
     std::shared_ptr<Buffers> buffers_;
     std::shared_ptr<ColorSurface> glass_;
-    float radius_{}, reach_{}, invFocus_{};
+    float radius_{}, reach_{}, invNear_{}, invFar_{};
     int span_{};
 
   public:

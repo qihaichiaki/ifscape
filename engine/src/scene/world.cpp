@@ -586,6 +586,8 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("eye",v.eye); a("target",v.target); a("up",v.up); a("fov",v.fov);
         a("height",v.height); a("near",v.nearPlane); a("far",v.farPlane); a("ortho",v.ortho);
         a("focus",v.focus); a("aperture",v.aperture);
+        if (reading || v.focusRadius != 0)
+            a("focusRadius", v.focusRadius);
         if (reading || v.shutter != 0)
             a("shutter", v.shutter);
     } else if constexpr (std::is_same_v<Type, Environment>) {
@@ -1026,6 +1028,7 @@ namespace {
 void validateComponent(const Camera3D& c) {
     require(c.focus>=0 && c.focus<=1.e6f && c.aperture>=0 && c.aperture<=256,
             "camera3d focus must be 0..1000000 m and aperture 0..256 mm");
+    require(c.focusRadius >= 0 && c.focusRadius <= 1.e6f, "camera3d focusRadius must be 0..1000000 m");
     require(c.shutter >= 0 && c.shutter <= 360, "camera3d shutter must be 0..360 degrees");
     require(c.nearPlane>0 && c.farPlane>c.nearPlane && c.fov>0 && c.fov<179 && c.height>0 &&
             glm::length(glm::cross(c.target-c.eye,c.up))>1e-6f,"invalid camera3d projection or view");
