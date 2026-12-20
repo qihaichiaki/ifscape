@@ -135,7 +135,7 @@ for (const auto& e : frame.events) c.post(e.name, {{"tag", e.tag}});
 
 不同逻辑路径独立解码，完成后比较整套片段的名称、轨道和目标索引、时间、插值、关键帧、形态布局与根运动。完全相同才共享底层表。渲染姿势、挂点、不同路径的热重载和卸载仍相互独立。异步预取只提供文件字节，动作数据在加载模型时才解析。
 
-`state.resources.animationTracks` 汇总活跃模型的关键帧负载。`sets` 是不同的只读动作表数量，`logicalBytes` 按逻辑模型分别统计时间、数值与根轨迹，`keyBytes` 对共享表只计一次，`sharedBytes` 是两者之差。计数不含索引、容器开销和解码临时分配。第三人称模板角色与其[远景模型](lod.md)同时出现时，13 个片段各自解码，最终共享一套 1,550,892 字节的关键帧。此时文件缓存中仍然有两份 GLB。
+`state.resources.animationTracks` 汇总活跃模型的关键帧负载。`sets` 是不同的只读动作表数量，`logicalBytes` 按逻辑模型分别统计时间、数值与根轨迹，`keyBytes` 对共享表只计一次，`sharedBytes` 是两者之差。计数不含索引、容器开销和解码临时分配。以 16 段动作版第三人称模板角色为例，与其[远景模型](lod.md)同时出现时，两份文件各自解码，最终共享一套 2,212,308 字节的关键帧。此时文件缓存中仍然有两份 GLB。
 
 ### 让远景角色复用姿势
 
@@ -150,6 +150,27 @@ for (const auto& e : frame.events) c.post(e.name, {{"tag", e.tag}});
 - `stage.temporal.paletteSnapshots` 和 `paletteBytes` 表示本帧为下一帧留下的独立骨骼矩阵组数和有效字节数。多个材质或角色可引用同一份历史矩阵，各自的世界变换仍分开记录。该字节数不含另一帧、缓冲预留、材质数据或屏幕纹理。
 
 在引擎源码中运行 `python -B -m tests skinning`，用 32 个 CC0 角色比较逐人计算和自动复用的图像、挂点与绘制数据。两个级别使用同一份模型的不同路径，隔离姿势重用带来的影响。实测重合时含过渡共 42 次姿势请求，独立计算 4 次。含阴影的蒙皮绘制从 252 次降至 24 次。全部角色分散到不同动作相位后，复用数回到零。实际收益取决于相位分布、材质与模型。 本机相同姿势下 84 个参与运动记录的蒙皮表面只需保留 4 份历史骨骼，活跃数据为 16,640 字节。打开历史的对照同时覆盖平移镜头、变焦切镜、重复采集和多重采样。
+
+### 比较人群模拟与绘制
+
+从引擎源码生成一份独立的短程队列测试。输出目录必须是新目录。它复用第三人称模板的 CC0 模型、动作图和步态，按行列分布 1 至 256 人。下例生成 256 人，附加一份从 31 米处开始使用的半面数网格。省略 `--lod 31` 可跳过减面。
+
+```powershell
+python -B tests/performance/crowd.py .\CrowdTrial --actors 256 --lod 31
+python ifscape.py benchmark .\CrowdTrial --platform windows --dev --renderer d3d12 --render --profile --warmup 18 --frames 48 --report full.json
+python ifscape.py benchmark .\CrowdTrial --platform windows --dev --renderer d3d12 --render --profile --warmup 18 --frames 48 --no-build --scene scenes/lod.json --report lod.json
+```
+
+同一份构建按以下条件对照。记录每组至少三轮的整帧中位数与 95 分位数，检查 `final.state.check` 和 `final.state.grounded`。使用相同的模拟帧数比较原模型和低模，两项应一致。计时测试采用 640×360，评价轮廓和抖动时请用目标分辨率重看。
+
+| 额外参数 | 观察内容 |
+| --- | --- |
+| 默认 | 独立速度与步相，逐人导航、至多四个编队邻居、碰撞和动作图。测试使用固定编队，适合观察最初 2 秒 |
+| `--set /config/socket=true` | 给每个人再读一次右手世界坐标，比较 `updateMs` |
+| `--set /config/idle=true` | 保留独立速度和相位的原地慢跑，观察 `gather` 和 `rayGeometry` |
+| `--set /config/idle=true --scene scenes/sync.json` | 所有角色播放同一姿势，检查 `final.resources.gpu.stage.skinning` 的 `shared` 与 `paletteUploads` |
+
+[动画预算](https://dev.epicgames.com/documentation/en-us/unreal-engine/animation-budget-allocator-in-unreal-engine)与[动画共享](https://dev.epicgames.com/documentation/en-us/unreal-engine/animation-sharing-plugin-in-unreal-engine)可用于评估远景角色的更新频率和姿势复用。若境默认按完整精度采样。在本测试中，把步相和混合权重分别取整到 32 档和 8 档，24 帧内测得脚掌位置偏差峰值约 94 毫米。远景先用低模减小绘制和光追几何开销，交互角色保留各自的步相和精确挂点。
 
 ## 从动作提取位移和转向
 
