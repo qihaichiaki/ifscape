@@ -6,9 +6,13 @@
 
 使用干净、已提交的 Git 工作树。需要 Windows x64、普通 CPython 3.14 x64、PowerShell 和 .NET Framework 4.x 的 C# 编译器。请使用专用的干净 Python 发行目录。组装会从 `sys.base_prefix` 选取解释器、DLL、标准库、Tcl 与许可，不复制系统的 `site-packages`。
 
-引擎依赖位于 `.local/tools/python`，版本由 [Windows wheel 清单](../../scripts/wheels-cp314-win_amd64.json)锁定。Web SDK 为 Emscripten 4.0.16，默认使用 `.local/tools/emsdk-4.0.16`。已有同版 SDK 时可在当前 PowerShell 将 `$env:IFSCAPE_EMSDK` 指向它的绝对目录，保留相对路径的 `.emscripten` 激活配置。首次准备依赖可参考[源码起步说明](../../README.md)。安装了 DevKit 离线依赖的工作树无需重复下载。
+引擎依赖位于 `.local/tools/python`，版本由 [Windows wheel 清单](../../scripts/wheels-cp314-win_amd64.json)锁定。首次准备依赖可参考[源码起步说明](../../README.md)。安装了 DevKit 离线依赖的工作树无需重复下载。
 
-## 组装
+打包机预编译 Windows 播放器需要 MSVC x64、带 DXC 的 Windows SDK、CMake 3.22+ 和 Ninja。可运行 `python -B ifscape.py hub doctor --require windows-cpp --json` 检查。OpenGL 和 Direct3D 12 使用同一套播放器，Direct3D 12 着色器在打包机离线编译并嵌入程序。
+
+## 组装 Windows 精简包
+
+以下命令生成含引擎源码、Hub、Studio、模板、离线参考和三种 Windows Lua 播放器的工作包。创作者可以在没有编译工具的机器上制作纯 Lua 游戏。此流程无需 Emscripten。
 
 在仓库根目录打开 PowerShell。为本次运行选择新的可写工作目录，避免嵌套在个人数据和游戏工程之内。以下示例为输出、工具设置和临时文件分别建立位置，变量只在当前窗口生效。完成后可关闭该窗口。
 
@@ -24,9 +28,9 @@ $bundle = "$work\Ifscape-v$version-Windows.zip"
 
 python -B scripts/export.py --source-only --dest $pair
 if ($LASTEXITCODE) { throw "Source 或 Studio 导出失败" }
-python -B apps/hub/players.py --dest "$work\players" --work "$work\host-cache" -j 3
+python -B apps/hub/players.py --platform windows --dest "$work\players" --work "$work\host-cache" -j 2
 if ($LASTEXITCODE) { throw "Lua 播放器编译失败" }
-python -B apps/hub/package.py --source "$pair\Ifscape-v$version-Source.zip" --studio "$pair\Ifscape-v$version-Studio.zip" --dest "$work\staging\Ifscape" --players "$work\players" --standalone --archive $bundle
+python -B apps/hub/package.py --source "$pair\Ifscape-v$version-Source.zip" --studio "$pair\Ifscape-v$version-Studio.zip" --dest "$work\staging\Ifscape" --players "$work\players" --lua-only --archive $bundle
 if ($LASTEXITCODE) { throw "工作包组装失败" }
 ```
 
@@ -43,7 +47,9 @@ if ($LASTEXITCODE) { throw "工作包组装失败" }
 
 为缩短命令行启动时间，组装器用工作包内的 CPython 3.14 预编译常用标准库、CLI 和工具链模块。只处理刚装配的源码，字节码记录相对路径，随 `Engine/Authoring.json` 一起校验。启动时解释器先核对对应的源码哈希。即使改动前后大小、时间戳相同，源码变更后也会重新读取源码。启动器关闭字节码写回，移动工作包后无需重新生成。
 
-只制作 Windows 版时，为播放器生成命令加 `--platform windows`，组装命令使用 `--lua-only` 替代 `--standalone`。此流程不用下载或激活 Emscripten。重复编译可保留 `--work` 缓存，`--dest` 每次使用新目录。每个平台单独编译测试、共创和正式版本。组装器对照解包后的引擎源码指纹、品牌图标和程序清单，拒绝混装过期播放器。`--players` 指向自己生产并核对的产物，清单不代替签名。
+重复编译可保留 `--work` 缓存，`--dest` 每次使用新目录。每个平台单独编译测试、共创和正式版本。组装器对照解包后的引擎源码指纹、品牌图标和程序清单，拒绝混装过期播放器。`--players` 指向自己生产并核对的产物，清单不代替签名。
+
+如需同时提供 Web 播放器，把 `--platform windows` 改为 `--platform all`，打包机需准备 Emscripten 4.0.16。默认位置为 `.local/tools/emsdk-4.0.16`。已有同版 SDK 时可在当前 PowerShell 将 `$env:IFSCAPE_EMSDK` 指向其绝对目录，保留相对路径的 `.emscripten` 激活配置。若创作者还需编译 Web C++ 游戏，把 `--lua-only` 换为 `--standalone`。
 
 纯 Lua 工程有对应播放器时可在目标机直接测试和导出。混合或 C++ 工程仍使用源码构建，需要 CMake 3.22+、Ninja，Windows 另需 MSVC x64、Windows SDK，Web 另需带 Emscripten 的工作包。组装器不会复制 Visual Studio 安装目录。交接前还应核对可信来源提供的 ZIP 哈希。
 
