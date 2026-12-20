@@ -3,7 +3,7 @@
 #sceneLabels .viewlabel{position:static}
 #sceneLabels button{pointer-events:auto;height:23px;font-size:11px;padding:0 7px;background:#151c24d9;color:#d9e5ed}
 #sceneLabels #viewCells.partial,#sceneLabels #clearFog.on{color:var(--gold)}
-#sceneLabels #viewCellSource{max-width:min(240px,35cqw);color:var(--mint)}
+#sceneLabels :is(#viewCellSource,#returnCell){max-width:min(240px,35cqw);color:var(--mint)}
 #sceneLabels button:hover{background:#26504e}
 #topToggle.on{background:#194340e8;color:var(--mint)}
 #topMap{position:absolute;left:12px;bottom:12px;z-index:3;width:min(284px,calc(100% - 24px));max-height:calc(100% - 48px);

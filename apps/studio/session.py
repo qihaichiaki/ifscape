@@ -14,7 +14,7 @@ from toolchain.projects.project import Project, Problem, VERSION, build, parse_o
 from .document import CAMERAS, Document, require, valid_value
 from . import writeback, records, comparison, composition, lighting, resources, sequences, collision
 from . import collision_mesh, hierarchy, inputs, instance_assets, instance_bake, joints, prefab_export, terrain
-from . import terrain_sculpt
+from . import partitions, terrain_sculpt
 from .scenes import SceneLibrary
 from . import asset_desk, asset_import, preview_entities, thumbnails, model_swap, parenting
 from . import actor_binding, actor_install, actor_play, actors, fbx_import, fbx_sources, outfit, socket_frames
@@ -26,6 +26,7 @@ from toolchain.inspection.replay import validate_replay
 PROTOCOL = 1
 PANELS = ("tree", "inspector", "feedback", "assets", "console", "timeline", "history")
 TOOLS = ("hand", "move", "rotate", "scale", "moveXZ")
+CELL_VIEW = ("camera", "mode", "solo", "clearFog", "previewCells")
 READS = {
     "state",
     "document",
@@ -396,6 +397,7 @@ class Session:
             "solo": [],
         }
         self.default_view = deepcopy(self.view)
+        self.cell_frame = None
         self.files = list(resources.files(project, versions))
         self.catalog = composition.catalog(document, self.files) if self.dimension == "3d" else {}
         self.recovery = self.folder / "workspaces" / (project.copy_id + ".json")
@@ -412,6 +414,7 @@ class Session:
                             if k in self.library.names and isinstance(v, dict)
                         }
                     self.view = self.checked_view(saved["view"])
+                    self.cell_frame = self.checked_cell_frame(saved)
                     self.bookmarks = [self.checked_bookmark(b) for b in saved.get("bookmarks", [])[:24]]
                     self.tool = self.checked_tool(saved.get("tool", "move"))
                     if saved.get("changes"):
@@ -433,6 +436,7 @@ class Session:
         views.pop(self.route, None)
         views[self.route] = {
             "view": self.view,
+            "cellFrame": self.cell_frame,
             "selection": self.selection,
             "selectedIds": self.selected_ids,
             "tool": self.tool,
@@ -451,6 +455,7 @@ class Session:
         mode = self.view["mode"]
         self.route = path
         self.view = deepcopy(self.default_view)
+        self.cell_frame = None
         self.tool, self.selected_ids, self.bookmarks = "move", [], []
         saved = self.library.views.get(path)
         if saved:
@@ -461,6 +466,7 @@ class Session:
                 valid = self.doc.current["entities"] if path == self.doc.scene else self.runtime.get("entities", {})
                 self.select({"ids": [key for key in saved["selectedIds"] if key in valid]})
                 self.view, self.tool, self.bookmarks = view, saved["tool"], bookmarks
+                self.cell_frame = self.checked_cell_frame(saved)
             except (KeyError, TypeError, Problem):
                 self.notice = "已重置不适用于此场景的视图。"
         if not editing:
@@ -586,6 +592,7 @@ class Session:
             "tool": self.tool,
             "gameCamera": r.get("camera" + self.dimension, self.doc.current["camera" + self.dimension]),
             "editorCamera": self.editor_camera,
+            "cellFocus": self.cell_frame and self.cell_frame["id"],
             "view": self.view,
             "bookmarks": self.bookmarks,
             "collaborate": self.shared,
@@ -698,7 +705,10 @@ class Session:
                             "cellPreview": {
                                 "op": "view",
                                 "args": {"previewCells": True, "clearFog": False},
+                                "frame": {"frameCell": "<分区 id>"},
+                                "back": {"frameCell": None},
                                 "usage": "暂停后的场景镜头可补入附近分区，或临时隐藏雾。先查 host.session.observe 中的 cells、clearFog。"
+                                "单独传 frameCell 跳到本场景分区的世界边界，连续跳转后传 null 回到出发构图。"
                                 "pick 的 result.cells.extra 列出只读来源，skipped 为省略数量；result.cell.preview 为 true 表示补入分区。"
                                 "使用 source 检查原件，切到子场景后再编辑。",
                             },
@@ -1112,7 +1122,53 @@ class Session:
             "view": self.view,
             "bookmarks": self.bookmarks,
             "editorCamera": self.editor_camera,
+            "cellFocus": self.cell_frame and self.cell_frame["id"],
         }
+
+    def checked_cell_frame(self, saved):
+        frame = saved.get("cellFrame")
+        if self.dimension != "3d" or not isinstance(frame, dict) or not isinstance(frame.get("id"), str):
+            return None
+        previous = frame.get("previous")
+        if not isinstance(previous, dict) or set(previous) != set(CELL_VIEW):
+            return None
+        try:
+            self.checked_view(previous)
+        except Problem:
+            return None
+        return {"id": frame["id"], "previous": previous}
+
+    def frame_cell(self, key):
+        require(
+            self.dimension == "3d" and self.route == self.doc.scene and not self.runtime.get("playing"),
+            "请暂停试玩并返回三维宿主场景。",
+            "wrong_scene",
+        )
+        if key is None:
+            require(self.cell_frame, "尚未从分区取景，没有可以返回的构图。")
+            self.view = self.checked_view(self.cell_frame["previous"])
+            self.cell_frame = None
+            return
+        require(isinstance(key, str) and key, "请指定分区名称。")
+        if self.args:
+            session = self.host_info().get("session") or {}
+            require("cells" in session.get("observe", ()), "当前宿主不支持分区取景。", "unsupported_host")
+        cells = self.doc.docs[self.doc.scene].get("partition", {}).get("cells", ())
+        row = next((c for c in cells if c["id"] == key), None)
+        require(row, "当前场景中没有这个分区。", "unknown_cell", cell=key)
+        game = self.doc.docs["game.json"]
+        camera, distance = partitions.frame_cell(row, self.editor_camera, game["width"] / game["height"])
+        previous = self.cell_frame["previous"] if self.cell_frame else {k: self.view[k] for k in CELL_VIEW}
+        self.view = self.checked_view(
+            dict(
+                camera=camera,
+                mode="scene" if self.view["mode"] == "game" else self.view["mode"],
+                solo=[],
+                previewCells=True,
+                clearFog=previous["clearFog"] or distance > self.doc.current["environment"]["fogStart"],
+            )
+        )
+        self.cell_frame = {"id": key, "previous": previous}
 
     def camera_value(self, camera):
         camera_key = "camera" + self.dimension
@@ -1309,7 +1365,11 @@ class Session:
             self.doc.record(self.doc.persisted, "放弃临时修改", actor)
             self.reconcile(self.selected_ids)
         elif op == "view":
-            self.view = self.checked_view(a)
+            if "frameCell" in a:
+                require(len(a) == 1, "分区取景请单独传入 frameCell。")
+                self.frame_cell(a["frameCell"])
+            else:
+                self.view = self.checked_view(a)
         elif op == "bookmark":
             value = self.checked_bookmark(a)
             others = [b for b in self.bookmarks if b["name"] != value["name"]]

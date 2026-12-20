@@ -59,7 +59,8 @@ export async function showPartition(app,id){
   const runtime=app.player.content===s.content?app.player.last:null,live=runtime?.partition;
   const active=new Set(live?.active),pinned=new Set(live?.pinned),readonly=app.review.active;
   const locked=readonly?'disabled':'';
-  const from=rows.findIndex(r=>r.id===id),first=rows.findIndex(r=>active.has(r.id));
+  const from=rows.findIndex(r=>r.id===(id||s.cellFocus)),first=rows.findIndex(r=>active.has(r.id));
+  const canFrame=!readonly&&s.host?.session?.observe?.includes('cells');
   const view={rows,index:from>=0?from:first>=0?first:rows.length?0:-1,points:[],active,readonly,rings:true,radii:[]};
   let page=0,filtered=[],removed=false,sending=false;
   app.modal('场景分区　·　'+path,`<div class="partition">
@@ -152,6 +153,9 @@ export async function showPartition(app,id){
       $('#cellUsage').textContent=`共 ${count} 处引用，修改来源会同时生效。`;
       $('#openCellFile').disabled=changed;
       $('#openCellFile').title=changed?'请先应用或取消待预览的调整':'打开独立子场景';
+      const frame=$('#frameHostCell');
+      frame.disabled=changed||!canFrame;
+      frame.title=changed?'请先应用或取消待预览的调整':'在当前场景查看这里的布置，保留游戏镜头和玩家加载范围';
       if(!id||id==='.'||id==='..'||/[\/\\\0]/.test(id))issue.textContent='请填写有效名称，不能包含斜杠。';
       else if(rows.some(r=>r!==current()&&r.id===id))issue.textContent='这个分区名称已存在。';
       else if(objects.some(k=>k.startsWith(id+'/')))issue.textContent='有根场景对象使用了这个名称前缀。';
@@ -181,7 +185,11 @@ export async function showPartition(app,id){
       <div class="cell-distance">世界中心　<code id="cellWorld"></code><br>
         最近来源　<code id="cellPoint"></code><br>盒外距离　<code id="cellGap"></code><br>
         加载状态　<code id="cellEvent"></code></div>
-      <div class="cell-note"><small id="cellUsage"></small><button id="openCellFile">${icon('folder',14)}打开来源</button></div>
+      <div class="cell-actions">
+        <button id="frameHostCell" class="primary" ${canFrame?'':'hidden'}>${icon('focus',14)}在宿主中取景</button>
+        <button id="openCellFile">${icon('folder',14)}打开来源</button>
+      </div>
+      <div class="cell-note"><small id="cellUsage"></small></div>
       <div class="cell-actions cell-spacer"><button id="copyCell" ${locked}>${icon('duplicate',14)}复制</button>
         <button id="removeCell" class="push danger" ${locked}>${icon('trash',14)}移除分区</button></div>`;
     const name=$('#cellId'),source=$('#cellScene');
@@ -201,6 +209,15 @@ export async function showPartition(app,id){
     $('#openCellFile').onclick=()=>{
       if(app.state.revision!==s.revision)return issue.textContent='场景已更新，请重新打开分区。';
       app.scenes.open(row.scene,false,undefined,{root:path,id:row.id,scene:row.scene});
+    };
+    $('#frameHostCell').onclick=async()=>{
+      if(!canFrame||view.changed||sending)return;
+      if(app.state.revision!==s.revision)return issue.textContent='场景已更新，请重新打开分区。';
+      const pane=$('.partition');
+      pane.inert=sending=true;
+      const result=await app.op('view',{frameCell:row.id},s.revision,e=>issue.textContent=errorLabel(e));
+      pane.inert=sending=false;
+      if(result&&pane.isConnected)$('#modal').close();
     };
     $('#copyCell').onclick=()=>add(row);
     $('#removeCell').onclick=()=>{rows.splice(view.index,1);view.select(Math.min(view.index,rows.length-1));};

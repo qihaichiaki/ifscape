@@ -1,14 +1,17 @@
 """Partition ownership, sparse writeback and qualified source resolution."""
 
 from copy import deepcopy
+from itertools import product
+from math import radians, tan
 import shutil
 import unittest
 from unittest.mock import Mock, patch
 
-from apps.studio.partitions import SceneIndex
+from apps.studio.partitions import SceneIndex, frame_cell
 from apps.studio.document import Document
 from apps.studio.resources import check_history
 from apps.studio.session import Session
+from toolchain.assets.mesh import cross, dot, sub, unit
 from apps.studio.tests.environment import ROOT, studio_home
 from toolchain.build.identity import identify
 from toolchain.projects.project import Problem, Project, read_object, write_json
@@ -100,6 +103,58 @@ class Partitions(unittest.TestCase):
 
     def save(self):
         return self.op("save", stamp=self.s.stamp, content=self.s.doc.content)
+
+    def test_host_framing_is_reversible_navigation(self):
+        initial = self.s.doc.content
+        spec = deepcopy(self.spec)
+        spec["cells"][-1].update(origin=[3000, 10, -5000], center=[2, 3, -4], size=[160, 12, 40])
+        self.edit(spec)
+        original = self.op("view", mode="game", solo=["arch"], camera={"focus": 8}, previewCells=False)
+        frame = self.op("view", frameCell="远")
+        self.assertEqual(frame["editorCamera"]["target"], [3002, 13, -5004])
+        self.assertEqual(frame["editorCamera"]["focus"], 0)
+        self.assertEqual(frame["cellFocus"], "远")
+        self.assertEqual(frame["view"]["solo"], [])
+        self.assertEqual(frame["view"]["mode"], "scene")
+        self.assertTrue(frame["view"]["clearFog"] and frame["view"]["previewCells"])
+        for args in (dict(frameCell="已删"), dict(frameCell=False), dict(frameCell="南", mode="game")):
+            with self.assertRaises(Problem):
+                self.op("view", **args)
+            self.assertEqual(frame["view"], self.s.view)
+        self.op("view", grid=False)
+        self.op("view", frameCell="南")
+        self.assertFalse(self.s.view["clearFog"])
+        self.assertEqual(self.s.doc.content, original["content"])
+        self.op("undo")
+        self.assertIsNone(self.op("scene.open", scene=PIER)["cellFocus"])
+        self.assertEqual(self.op("scene.open", scene=MAIN)["cellFocus"], "南")
+        back = self.op("view", frameCell=None)
+        self.assertEqual(back["view"], dict(original["view"], grid=False))
+        self.assertIsNone(back["cellFocus"])
+        self.assertEqual(back["gameCamera"], original["gameCamera"])
+        self.assertEqual(back["content"], initial)
+        self.assertEqual(read_object(self.root / MAIN)["partition"], self.spec)
+        with self.assertRaises(Problem):
+            self.op("view", frameCell=None)
+
+    def test_fit_all_cell_corners_in_tall_and_wide_hosts(self):
+        row = dict(center=[-2, 5, 1], size=[66, 45, 120])
+        for ortho, aspect in product((True, False), (0.5, 2.0)):
+            initial = dict(self.s.editor_camera, eye=[3, 6, 8], ortho=ortho, far=15, near=4)
+            cam, distance = frame_cell(row, initial, aspect)
+            front = unit(sub(cam["target"], cam["eye"]))
+            right = unit(cross(front, cam["up"]))
+            up = cross(right, front)
+            for point in product((-33, 33), (-22.5, 22.5), (-60, 60)):
+                z = distance + dot(point, front)
+                self.assertLess(cam["near"], z)
+                self.assertLess(z, cam["far"])
+                extent = cam["height"] / 2 if ortho else z * tan(radians(cam["fov"]) / 2)
+                self.assertLess(abs(dot(point, up)), extent)
+                self.assertLess(abs(dot(point, right)), extent * aspect)
+            point, _ = frame_cell({}, initial, aspect)
+            self.assertEqual(point["target"], [0, 0, 0])
+            self.assertGreater(point["height"], 4)
 
     def test_qualified_provenance_is_not_a_write_target(self):
         root = self.op("source", id="arch/lamp")

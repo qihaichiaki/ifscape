@@ -101,6 +101,12 @@ export class Scene{
     const mode=cam.center?'2D  ·  '+Math.round(cam.zoom*100)+'%':cam.ortho?'正交':'透视  ·  '+num(cam.fov)+'°';
     const level=this.app.state.tool==='moveXZ'&&!this.app.review.active&&!this.app.scenes.foreign;
     $('#sceneLabel').textContent=mode+(level?'　·　等高拖动':'');
+    const back=$('#returnCell'),cell=this.app.state.cellFocus;
+    back.hidden=!cell||!this.previewOption('cells');
+    if(!back.hidden){
+      back.textContent='← 返回构图 · '+cell;
+      back.title='最近取景于 '+cell+'，点此返回首次取景前的构图。';
+    }
     const fog=$('#clearFog'),env=this.player.last?.environment,clear=this.app.state.view.clearFog;
     fog.hidden=!this.previewOption('clearFog')||!clear&&!(env?.mistDensity>0||dist(cam.eye,cam.target)>env?.fogStart);
     fog.classList.toggle('on',clear);
