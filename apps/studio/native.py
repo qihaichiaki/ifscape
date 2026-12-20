@@ -495,7 +495,14 @@ class NativeHost:
                     result["session"]["scene"] == source.doc.scene, "重播切换了场景，请回到开局再保存。", "wrong_scene"
                 )
                 track = source.candidate.command
-                if source.candidate.kind == "input":
+                if source.candidate.kind == "instances":
+                    entity = result["final"]["entities"].get(track["id"], {})
+                    require(
+                        (entity.get("mesh") or {}).get("instances") == track["file"],
+                        "开局未找到散布组，已中止烘焙。",
+                        "resource_preview_failed",
+                    )
+                elif source.candidate.kind == "input":
                     host.observe({"inputTrack": {"recording": track["recording"]}})
                 else:
                     scene = source.doc.docs[source.doc.scene]
