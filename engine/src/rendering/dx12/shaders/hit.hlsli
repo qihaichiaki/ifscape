@@ -85,18 +85,21 @@ HitSurface readHit(uint id, uint instance, uint primitive, float2 bary, float3 v
     HitSurface hit;
     hit.face = dot(v,face) < 0 ? -face : face;
     hit.n = dot(v,n) < 0 ? -n : n;
-    hit.finish = finishAt(item.finish,uv,du,dv,smoothN,tangent,hit.n,dot(smoothN,v)>=0);
-    hit.coatWeight = topWeight(hit.finish,v);
     hit.p = world;
     hit.dx = dx;
     hit.dy = dy;
     hit.base = albedo*color*item.factor.rgb*tint.rgb;
     hit.emission = (item.emission.rgb + tint.rgb*item.emission.w) *
                    linearColor(reflectedMap(item.maps.w,uv,du,dv).rgb);
-    hit.emission *= 1-hit.coatWeight;
     hit.metal = saturate(item.pbr.x*orm.b);
     hit.rough = clamp(item.pbr.y*orm.g,.075,1.0);
     hit.occlusion = lerp(1,orm.r,item.pbr.w);
+    bool front = dot(smoothN,v)>=0;
+    projectMaterial(item.flags.y >> 16,world,normalize(front ? smoothN : -smoothN),dx,dy,
+                    hit.base,hit.n,hit.rough,hit.metal,hit.occlusion,hit.emission);
+    hit.finish = finishAt(item.finish,uv,du,dv,smoothN,tangent,hit.n,front);
+    hit.coatWeight = topWeight(hit.finish,v);
+    hit.emission *= 1-hit.coatWeight;
     hit.flags = item.flags.y;
     return hit;
 }
