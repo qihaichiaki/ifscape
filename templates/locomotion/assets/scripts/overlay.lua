@@ -25,6 +25,7 @@ function overlay.input(c, s, pad)
 end
 
 local function controls(c, usePad)
+    local enabled = c.state.bindings
     local function binding(action)
         for _, key in ipairs(c.config.controls[action]) do
             if isPad(key) == usePad then
@@ -36,11 +37,15 @@ local function controls(c, usePad)
     end
     local move = usePad and "左摇杆" or binding("forward")..binding("left")..binding("back")..binding("right")
     local view = usePad and "右摇杆" or "拖动"
-    return table.concat({
-        move.."  移动", binding("walk").."  走", binding("sprint").."  冲刺",
-        binding("jump").."  跳", binding("jab").."  出拳", binding("fall").."  受击", view.."  镜头",
-        binding("stats").."  数据", binding("help").."  隐藏"
-    }, "     ")
+    local hints = {move.."  移动", binding("walk").."  走"}
+    if enabled.sprint then hints[#hints+1] = binding("sprint").."  冲刺" end
+    hints[#hints+1] = binding("jump").."  跳"
+    if enabled.jab then hints[#hints+1] = binding("jab").."  出拳" end
+    if enabled.fall then hints[#hints+1] = binding("fall").."  受击" end
+    hints[#hints+1] = view.."  镜头"
+    hints[#hints+1] = binding("stats").."  数据"
+    hints[#hints+1] = binding("help").."  隐藏"
+    return table.concat(hints, "     ")
 end
 
 function overlay.draw(c)
@@ -53,7 +58,7 @@ function overlay.draw(c)
     end
     if not s.stats then return end
     local floor = s.actor.floorId or ""
-    local foot = s.lastFoot=="ball_l" and "左" or "右"
+    local foot = s.lastFoot==s.bindings.left and "左" or "右"
     if s.steps==0 then foot="—" end
     c.rect(24,24,284,134,"#102435",7,0.86)
     local speed = s.fall and s.motion=="fall" and s.fall.speed or s.speed

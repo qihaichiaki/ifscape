@@ -1,9 +1,8 @@
 -- G / B: simulate the visible skeleton after a hit, then give the
 -- controller back a checked standing capsule on the terrace.
 local pose = require("pose")
+local rig = require("rig")
 local fall = {}
-local profile = "assets/actor.ragdoll.json"
-local clips = {"Crawl_Exit", "GroundSit_Exit"}
 local blendTime, playback = 0.6, 1.25
 
 local function clear(c, s)
@@ -25,10 +24,11 @@ local function hit(c, s, dt)
     if s.actor.grounded and s.actor.carried then
         for i=1,3 do velocity[i] = v[i]+s.actor.carried[i]/dt end
     end
-    local ids = c.ragdoll3D("actor",profile,{velocity=velocity})
+    local ids = c.ragdoll3D("actor",rig.config.ragdoll,{velocity=velocity})
     local yaw = math.rad(s.yaw)
-    c.impulse3D(ids.spine_02,{-55*math.sin(yaw),4,-55*math.cos(yaw)})
-    s.fall = {base=visual.position,age=0,quiet=0,layer=visual.layers[1].weight}
+    c.impulse3D(ids[rig.config.impact],{-55*math.sin(yaw),4,-55*math.cos(yaw)})
+    s.fall = {base=visual.position,age=0,quiet=0}
+    if rig.config.jab then s.fall.layer = visual.layers[1].weight end
     s.fall.proxies, s.fall.soundAt = {}, 0
     for _,id in pairs(ids) do s.fall.proxies[id]=true end
     s.motion, s.speed, s.fade, s.phase = "fall",0,1,0
@@ -124,7 +124,7 @@ local function place(c, goal, pivot)
 end
 
 function fall.update(c, s, pressed, dt)
-    if pressed and not s.fall then hit(c,s,dt) end
+    if pressed and rig.config.ragdoll and not s.fall then hit(c,s,dt) end
     local body = s.fall
     if not body then return end
     clear(c,s)
@@ -152,7 +152,7 @@ local function settle(c, s, body, dt)
     body.speed, body.gap = frame.speed, frame.separation
     if body.age<.8 or (body.quiet<.12 and (body.age<2.2 or frame.speed>1.5)) then return end
     if body.retry and body.age<body.retry then return end
-    local fit = c.ragdoll3D("actor",{align=clips})
+    local fit = c.ragdoll3D("actor",{align=rig.config.rise})
     local feet,low = place(c,fit.position,p)
     if not feet then body.retry=body.age+.25; return end
     body.retry = nil
@@ -172,12 +172,13 @@ function fall.step(c, s, dt)
         body.base = {a[1]+(b[1]-a[1])*upright,a[2]+(b[2]-a[2])*upright,a[3]+(b[3]-a[3])*upright}
         tilt(c,s,1-upright)
         if s.phase>.84 then
-            c.animate("actor","Idle_Loop",{weight=smooth((s.phase-.84)/.16),time=0,speed=0})
+            c.animate("actor",rig.idle,{weight=smooth((s.phase-.84)/.16),time=0,speed=0})
         end
         if s.phase>.48 then pose.rise(c,s,body.base,smooth((s.phase-.48)/.24)) end
         if body.play>=body.fit.duration then
             s.actor = {feet=body.base,grounded=true}
-            s.fall, s.jabTime, s.blendSpeed, s.motion = nil,1,0,"rest"
+            s.fall, s.blendSpeed, s.motion = nil,0,"rest"
+            s.jabTime = rig.config.jab and rig.config.jab.duration or 0
             s.phase, s.distance = 0,0
             return
         end
@@ -185,7 +186,7 @@ function fall.step(c, s, dt)
         body.blend = math.min(blendTime,body.blend+dt)
         local t = body.blend/blendTime
         local weight = 1-smooth(t)
-        c.layer3D("actor",1,{weight=body.layer*weight})
+        if body.layer then c.layer3D("actor",1,{weight=body.layer*weight}) end
         local frame = c.ragdoll3D("actor",{weight=weight,recovery=body.fit.clip})
         apply(c,s,frame)
         pose.clearance(c,s,smooth(t/.27)*smooth((1-t)/.25))
@@ -199,9 +200,9 @@ function fall.step(c, s, dt)
         settle(c,s,body,dt)
     end
     -- Track the pelvis gently without coupling camera control to its spin.
-    local p = c.socket("actor","pelvis").position
+    local p = c.socket("actor",rig.config.pelvis).position
     local last = s.actor.feet
-    s.actor.feet = {last[1]+(p[1]-last[1])*.20,p[2]-.87,last[3]+(p[3]-last[3])*.20}
+    s.actor.feet = {last[1]+(p[1]-last[1])*.20,p[2]-rig.config.hipHeight,last[3]+(p[3]-last[3])*.20}
 end
 
 return fall

@@ -1,30 +1,26 @@
 -- Owns the mesh pose only. The capsule and camera stay at the physical feet.
+local rig = require("rig")
 local pose = {}
-local graph = "assets/actor.graph.json"
-
-local function leg(side)
-    -- Contact points measured in this rig's foot and toe frames, in metres.
-    return {
-        hip="thigh_"..side, knee="calf_"..side, ankle="foot_"..side, toe="ball_"..side,
-        heel={0,0.006,0.117}, ball={0,0.181,0.013}, tip={0,0.064,-0.015}, halfWidth=0.049
-    }
-end
-local feet = {leg("l"),leg("r")}
+local feet, jab
 
 function pose.start(c, s)
     -- Resolve the graph and skeleton before the first input frame.
-    local initial = c.animationGraph3D("actor", graph, nil, 0)
+    feet, jab = rig.config.feet, rig.config.jab
+    local initial = c.animationGraph3D("actor", rig.config.graph, nil, 0)
     s.phase, s.blendSpeed, s.steps = initial.phase, 0, 0
     s.motion, s.fade, s.rule = initial.state, initial.fadeWeight, ""
-    s.jabTime = 1
+    s.jabTime = jab and jab.duration or 0
     s.drop, s.constraints, s.locks = 0, 0, nil
-    c.layer3D("actor", 1, {animation="Punch_Jab", root="spine_01", speed=0, loop=false, weight=0})
+    if jab then
+        c.layer3D("actor", 1, {animation=jab.clip, root=jab.root, speed=0, loop=false, weight=0})
+    end
 end
 
 local function upperBody(c, s, dt)
-    if s.jab and s.jabTime > 0.7 then s.jabTime = 0 end
-    s.jabTime = math.min(1, s.jabTime + dt)
-    local strength = math.max(0, math.min(1, s.jabTime/0.09, (0.82-s.jabTime)/0.14))
+    if not jab then return end
+    if s.jab and s.jabTime > jab.duration*0.85 then s.jabTime = 0 end
+    s.jabTime = math.min(jab.duration, s.jabTime + dt)
+    local strength = math.max(0, math.min(1, s.jabTime/0.09, (jab.duration-s.jabTime)/0.14))
     c.layer3D("actor", 1, {time=s.jabTime, weight=strength})
 end
 
@@ -33,14 +29,23 @@ local function smooth(t)
     return t*t*(3-2*t)
 end
 
-local function support(s, frame, offset)
+local function support(s, frame, side)
     if frame.state == "rest" then return 0,1 end
     if frame.state ~= "move" then return 0,0 end
-    -- The support windows measured by asset gait occupy 40% of a walk
-    -- and 13% of a jog. A mixed leg starts lifting well before mid-blend.
+    -- Pick this foot's contact in synchronized phase. When mixing two
+    -- cycles the one that lifts earlier can break support before mid-blend.
+    local windows = rig.config.support
+    local span = windows[1][side]
+    for i=2,#windows do
+        local lo, hi = rig.clips[i].speed, rig.clips[i+1].speed
+        if s.blendSpeed <= lo then break end
+        local t = (s.blendSpeed-lo)/(hi-lo)
+        local nextSpan = windows[i][side]
+        local active = nextSpan < span and smooth(t/0.24) or smooth((t-0.76)/0.24)
+        span = span + (nextSpan-span)*active
+    end
     local blend = (s.blendSpeed-s.walkSpeed)/(s.jogSpeed-s.walkSpeed)
-    local span = 0.40 - 0.27*smooth(blend/0.24)
-    local phase = (frame.phase-offset)%1
+    local phase = (frame.phase-(side-1)*0.5)%1
     local lock = s.speed >= 0.24 and (1-smooth((phase-span)/0.055)) or 0
     -- Start tilting before touchdown. At rest both feet follow the slope.
     local tail = 0.08 + 0.08*smooth(blend)
@@ -76,12 +81,12 @@ local function grounding(c, s, frame, platform, dip, late, feetAt, weight)
     for i=s.constraints,1,-1 do c.constraint3D("actor", i, false) end
     s.constraints = 0
     local air = not s.actor.grounded and not feetAt
-    if not c.config.footIK or (air and frame.state ~= "approach" and not late) then
+    if not feet or not c.config.footIK or (air and frame.state ~= "approach" and not late) then
         s.drop, s.locks = 0, nil
         return
     end
     for i,foot in ipairs(feet) do
-        local lock,align = support(s,frame,(i-1)*0.5)
+        local lock,align = support(s,frame,i)
         foot.plant = c.config.footLocks and lock or 0
         foot.align = c.config.footAlignment and align or 0
     end
@@ -108,7 +113,7 @@ end
 -- down. These two extra reaches only lift the ankle across an obstacle.
 function pose.clearance(c, s, weight)
     -- An imported rig with separate hand proxies can use fifteen slots.
-    if not c.config.footIK or s.constraints+2>16 then return end
+    if not feet or not c.config.footIK or s.constraints+2>16 then return end
     for _,foot in ipairs(feet) do foot.plant,foot.align = 0,0 end
     local fit = c.footing3D("actor", feet, {
         maxLift=.23, maxDrop=0, floorOffset=-.6, above=1.4, below=.2,
@@ -137,7 +142,7 @@ local function sound(c, s, frame)
             if e.name=="step" then
                 s.steps = s.steps + 1
                 s.lastFoot = e.tag
-                local pan = e.tag=="ball_l" and -0.09 or 0.09
+                local pan = e.tag==rig.left and -0.09 or 0.09
                 local gain = math.min(1, 0.32+s.speed*0.06)
                 c.play("assets/sound/step.wav", volume*gain, pan, c.random(0.95,1.06))
             end
@@ -171,7 +176,7 @@ end
 local function impact(c, s, dt)
     if not s.actor.grounded then
         s.fallSpeed, s.landingAge = math.max(0,-s.actor.velocity[2]), 0
-    elseif s.landingAge and s.landingAge < 0.28 and c.config.footIK then
+    elseif s.landingAge and s.landingAge < 0.28 and feet and c.config.footIK then
         local t = s.landingAge
         s.landingAge = t + dt
         return 0.72*math.min(6.5,s.fallSpeed)*t*math.exp(-36*t)
@@ -202,9 +207,9 @@ function pose.step(c, s, dt, platform)
     if lead then
         plant, travel = s.plant, s.distance
         if s.motion == "air" then
-            -- Land a walk with the supporting left leg near the hips so a
-            -- pivot has less leverage. Faster gaits meet Jump_Loop's right foot.
-            plant = s.speed <= 1.15*s.walkSpeed and 0.17 or 0.5
+            -- Pivot with the slow support foot near the hips. Faster gaits
+            -- instead aim for the lead foot in the airborne clip.
+            plant = rig.config.landing[s.speed <= 1.15*s.walkSpeed and 1 or 2]
             -- Back up once from the contact by the expected travel.
             -- The preview advances on actual distance from then on.
             travel, seek = s.distance*lead, -1
@@ -216,7 +221,7 @@ function pose.step(c, s, dt, platform)
     end
     s.plant = plant
     if s.blendSpeed < 0.035 then s.blendSpeed, travel = 0, 0 end
-    local frame = c.animationGraph3D("actor", graph, {
+    local frame = c.animationGraph3D("actor", rig.config.graph, {
         grounded=s.actor.grounded, rest=rest, speed=s.blendSpeed, travel=travel,
         approach=lead~=nil, plant=plant, seek=seek
     })
