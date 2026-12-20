@@ -1,4 +1,5 @@
 #include "document.hpp"
+#include "root_motion.hpp"
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
 #include <cstdlib>
@@ -91,6 +92,7 @@ void loadRig(Rig& model,const cgltf_data& data) {
     for (size_t i=0;i<data.animations_count;++i) {
         const auto& a=data.animations[i];
         auto& clip=model.clips[a.name?std::string(a.name):std::to_string(i)];
+        clip.root = RootCurve::read(a.extras.data, a.name ? a.name : std::to_string(i));
         for (size_t j=0;j<a.channels_count;++j) {
             const auto& ch=a.channels[j];
             if (!ch.target_node) continue;

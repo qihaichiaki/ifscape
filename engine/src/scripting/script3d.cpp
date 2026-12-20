@@ -276,8 +276,15 @@ Json Animations::step(Context& c, const std::string& id, const std::string& path
     for (const auto& event : frame.events)
         events.push_back(
             {{"name", event.name}, {"tag", event.tag}, {"phase", event.phase}, {"fraction", event.fraction}});
-    return {{"phase", frame.phase},       {"cycles", frame.cycles},     {"finished", frame.finished},
-            {"duration", frame.duration}, {"weight", mesh.blendWeight}, {"events", std::move(events)}};
+    return {{"phase", frame.phase},
+            {"cycles", frame.cycles},
+            {"finished", frame.finished},
+            {"hasRootMotion", frame.hasRootMotion},
+            {"rootDelta", vec(frame.rootDelta)},
+            {"yawDelta", frame.yawDelta},
+            {"duration", frame.duration},
+            {"weight", mesh.blendWeight},
+            {"events", std::move(events)}};
 }
 Particle particle(const Json& options) {
     Particle p;

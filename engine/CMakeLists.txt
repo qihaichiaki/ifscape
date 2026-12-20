@@ -34,6 +34,7 @@ add_library(ifscape_core STATIC
   src/animation/footing3d.cpp
   src/animation/document.cpp
   src/animation/morph.cpp
+  src/animation/root_motion.cpp
   src/animation/sequence2d.cpp
   src/assets/assets.cpp
   src/audio/acoustics.cpp
