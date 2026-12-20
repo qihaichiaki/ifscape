@@ -125,11 +125,13 @@ return {
     step();
     check(!joint("turn").state.broken && joint("turn").state.active, "repair creates a fresh joint");
     weight.body3d->gravity = true;
+    w.solver3d.substeps = 4;
     script.call("start", c);
     step();
     const auto& pin = joint("pin");
     check(!pin.enabled && pin.state.broken && !pin.state.active, "overloaded fixed joint releases");
     near(pin.state.force.y, 9.81f, .001f, "preserve breaking force");
+    check(weight.position.y < -.0001f, "remaining substeps no longer enforce the broken joint");
     step(5);
     check(weight.position.y < -.02f && pin.state.broken, "broken stays detached");
     auto replacement = pin;
@@ -172,4 +174,9 @@ return {
     near(glm::distance(target.worldAnchor, Vec3(0, 1, -1)), 0, .001f, "moving hinge frame");
     near(glm::distance(target.worldAnchorB, target.worldAnchor), 0, .001f, "rotating off-center follower");
     near(glm::distance(target.worldAxis, Vec3(0, 0, -1)), 0, .001f, "unit axis follows first body");
+    const auto stop = target.worldAnchor;
+    driver.body3d->angularVelocity = driver.body3d->velocity = Vec3(0);
+    step();
+    near(glm::distance(target.worldAnchor, stop), 0, .0001f, "kinematic target stops without an extra substep");
+    near(glm::distance(target.worldAnchorB, stop), 0, .001f, "substepped follower stops on the anchor");
 }

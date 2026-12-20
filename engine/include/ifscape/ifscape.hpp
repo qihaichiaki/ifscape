@@ -335,6 +335,7 @@ struct Ocean {
 struct CollisionMesh3D;
 struct Solver3D {
     uint16_t velocityIterations = 6, positionIterations = 3;
+    uint16_t substeps = 1; // 1..8 rigid-body solves per fixed tick
 };
 class World {
 public:
@@ -395,12 +396,13 @@ private:
     struct Load3D {
         uint64_t instance{};
         Vec3 force{0}, torque{0};
+        Vec3 impulse{0}, angularImpulse{0}; // force equivalents over one tick
     };
     std::map<std::string, Load3D> loads_;
     std::map<std::string, Joint3D> joints_;
     void loadJoints(const Json& source);
     void validateJoint(const std::string& id, const Joint3D& joint) const;
-    void accumulate3D(const std::string& id, Vec3 force, Vec3 torque, std::optional<Vec3> point);
+    void accumulate3D(const std::string& id, Vec3 force, Vec3 torque, std::optional<Vec3> point, bool impulse = false);
     void loadAcoustics(const std::string& id,const Json& source);
     Entity& spawnPrefab(const std::string& id, const std::string& prefab, const Json& changes, bool validateNow);
     void validateEntity(const std::string& id, const Entity& entity) const;

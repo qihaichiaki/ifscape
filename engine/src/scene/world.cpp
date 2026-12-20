@@ -283,6 +283,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
     } else if constexpr (std::is_same_v<Type, Solver3D>) {
         a("velocityIterations", v.velocityIterations);
         a("positionIterations", v.positionIterations);
+        a("substeps", v.substeps);
     } else if constexpr (std::is_same_v<Type, World>) {
         a("name",v.name); a("gravity2d",v.gravity2d); a("gravity3d",v.gravity3d);
         a("properties",v.properties); a("prefabs",v.prefabs);
@@ -574,6 +575,7 @@ std::pair<bool, bool> World::validatePhysics(bool mount) const {
     require(solver3d.velocityIterations >= 1 && solver3d.velocityIterations <= 64 && solver3d.positionIterations >= 1 &&
                 solver3d.positionIterations <= 64,
             "solver3d iterations must be 1..64");
+    require(solver3d.substeps >= 1 && solver3d.substeps <= 8, "solver3d substeps must be 1..8");
     bool plane = false, space = false;
     for (const auto& [id,e] : objects_) {
         if (e.body2d && e.body3d) throw std::invalid_argument(id+": conflicting physics dimensions");
