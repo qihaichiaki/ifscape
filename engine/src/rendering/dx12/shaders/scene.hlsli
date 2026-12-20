@@ -14,6 +14,7 @@ struct SceneData {
     float4 grade;
     float4 balance;
     float4 screen;
+    float4 display;      // output viewport size, render / output pixel counts
     float4 mist;
     float4 mistTint;
     float4 clouds;

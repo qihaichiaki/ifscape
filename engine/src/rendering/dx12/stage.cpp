@@ -35,6 +35,9 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     auto& b = *buffers_;
     const auto cmd = d_.cmd.Get();
     scene.gather(c, viewport);
+    if (viewport.width != display.width || viewport.height != display.height)
+        scene.state.display = {display.width, display.height, float(viewport.width) / display.width,
+                               float(viewport.height) / display.height};
     effects_.gather(c);
     reflections_.plan(scene, w, h);
     refractions_.plan(scene, w, h);

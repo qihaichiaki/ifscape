@@ -9,10 +9,9 @@ float4 UpscalePS(ScreenVertex i, out uint2 signal : SV_Target1) : SV_Target0 {
     Texture2D<float4> motion = ResourceDescriptorHeap[velocityId];
     Texture2D<float4> history = ResourceDescriptorHeap[historyId];
     Texture2D<uint2> signals = ResourceDescriptorHeap[signalId];
-    uint w,h;
-    history.GetDimensions(w,h);
-    float2 size = float2(w,h);
-    float2 ratio = size * frame.screen.zw;
+    float2 size = frame.display.xy;
+    int2 edge = int2(size)-1;
+    float2 ratio = rcp(frame.display.zw);
     float2 now = i.pos.xy;
     float2 site = i.uv * frame.screen.xy + frame.raster.zw;
     int2 high = int2(frame.screen.xy)-1;
@@ -131,10 +130,10 @@ float4 UpscalePS(ScreenVertex i, out uint2 signal : SV_Target1) : SV_Target0 {
             if (outlier > .018) {
                 missing = min(7u,priorStats.y+1);
                 float4 neighbors = float4(
-                    encode(history[clamp(q+int2(2,0),0,int2(w,h)-1)].rgb).x,
-                    encode(history[clamp(q+int2(-2,0),0,int2(w,h)-1)].rgb).x,
-                    encode(history[clamp(q+int2(0,2),0,int2(w,h)-1)].rgb).x,
-                    encode(history[clamp(q+int2(0,-2),0,int2(w,h)-1)].rgb).x);
+                    encode(history[clamp(q+int2(2,0),0,edge)].rgb).x,
+                    encode(history[clamp(q+int2(-2,0),0,edge)].rgb).x,
+                    encode(history[clamp(q+int2(0,2),0,edge)].rgb).x,
+                    encode(history[clamp(q+int2(0,-2),0,edge)].rgb).x);
                 bool uniformFlash = all(neighbors<lo.x-.025) || all(neighbors>hi.x+.025);
                 if (uniformFlash) missing = 7;
             }

@@ -307,6 +307,7 @@ void Scene::environment(const Context& c, Viewport viewport) {
         state.lookScale = Vec4(Vec3(1) / (table.high - table.low), float(table.view.id()));
     }
     state.screen = {viewport.width, viewport.height, 1.f / viewport.width, 1.f / viewport.height};
+    state.display = {viewport.width, viewport.height, 1, 1};
     state.mist = {env.mistDensity, env.mistHeight, 1.f / env.mistHalfHeight, env.mistSun};
     state.mistTint = Vec4(radiance(env.mistColor), env.ambientOcclusion);
     state.clouds = {env.clouds, env.cloudScale, env.cloudSpeed, env.stars};
