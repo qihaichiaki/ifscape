@@ -1,6 +1,7 @@
 #include <ifscape/motion_matching3d.hpp>
 #include "motion_database.hpp"
 #include "motion_contacts.hpp"
+#include "graph.hpp"
 #include "graph_state.hpp"
 #include "core/hash.hpp"
 #include "runtime/runtime.hpp"
@@ -77,6 +78,36 @@ const MatchPlayback* playback(const Mesh& mesh) {
     const auto* state = mesh.graph ? mesh.graph->matching.get() : nullptr;
     return state && state->owner->model == mesh.model ? state : nullptr;
 }
+
+std::shared_ptr<const CapturedPose> graphSource(Sockets& sockets, Assets& assets, const Mesh& mesh,
+                                                const MotionDatabase& db, MotionQuery3D& entry) {
+    auto pose = capturePose(sockets, assets, mesh);
+    const auto& rig = sockets.rig(assets, mesh.model);
+    const auto point = [&](size_t node) {
+        if (node >= rig.nodes.size())
+            throw std::invalid_argument("motionMatch3D /nodes: skeleton changed, rebuild the index");
+        Vec4 p(0, 0, 0, 1);
+        for (int i = int(node); i >= 0; i = rig.nodes[i].parent)
+            p = rig.nodes[i].local(pose->main.nodes[i]) * p;
+        return Vec3(p);
+    };
+    // Preserve authored observations. Without a caller-provided pose,
+    // use the visible graph phase, not the first matching row in the file.
+    // The correction path starts on the actual pre-IK legs. A gameplay
+    // observation used to choose a row must never become an IK target.
+    pose->feet = std::array{point(db.joints[0]), point(db.joints[1])};
+    if (!entry.pose) {
+        auto& joints = entry.pose.emplace();
+        joints[0].position = pose->feet->at(0);
+        joints[1].position = pose->feet->at(1);
+        joints[2].position = point(db.joints[2]);
+    }
+    // An immediate return can interrupt the graph while it still carries
+    // the outgoing contact plan. Resume its targets only on the same rig.
+    if (const auto& plan = mesh.graph->correction; plan && plan->profile == db.feet)
+        pose->contact = plan;
+    return pose;
+}
 } // namespace
 
 MotionMatching3D::MotionMatching3D(const Context& c, const std::string& model, const Json& index) {
@@ -122,6 +153,8 @@ MotionMatchFrame3D MotionMatching3D::step(const Context& c, Mesh& mesh, const Mo
         seconds = 0;
     const auto* prior = playback(mesh);
     const bool fresh = !prior || prior->owner != data_;
+    const bool handoff =
+        fresh && mesh.graph && mesh.graph->owner && mesh.graph->owner->model == mesh.model && seconds < db.fade;
     if (!fresh && seconds == 0) {
         auto frame = prior->frame;
         frame.changed = frame.searched = false;
@@ -161,12 +194,22 @@ MotionMatchFrame3D MotionMatching3D::step(const Context& c, Mesh& mesh, const Mo
     size_t current = active.value_or(0);
     const bool flip = !fresh && outgoing.bidirectional && old.rate != 0 &&
                       glm::dot(query.velocity, *outgoing.velocity) * old.rate < 0;
-    if (fresh || end || player.untilSearch <= 1.e-8 || flip) {
-        auto choice = db.choose(query, active, time, end ? std::optional{previous} : std::nullopt, remaining);
+    // Search on entering the opposite direction, not every tick if the
+    // existing clip still wins (for instance while braking to a stop).
+    const bool opposed = !fresh && outgoing.hasOpposite && outgoing.opposes(query.velocity);
+    std::shared_ptr<const CapturedPose> entry;
+    if (fresh || end || player.untilSearch <= 1.e-8 || flip || (opposed && !player.opposed)) {
+        std::optional<MotionQuery3D> observed;
+        if (handoff)
+            entry = graphSource(c.session_->sockets, *c.session_->assets, mesh, db, observed.emplace(query));
+        auto choice = db.choose(observed ? *observed : query, active, time,
+                                end ? std::optional{previous} : std::nullopt, remaining, old.rate < 0);
         current = choice.track;
         time = choice.time;
         frame.searched = true;
         frame.changed = choice.change || end;
+        if (frame.changed)
+            player.reverseSource = choice.reverseSource;
         frame.decision = std::move(choice.evidence);
         if (end && !choice.change)
             frame.decision.reason = "next";
@@ -176,6 +219,7 @@ MotionMatchFrame3D MotionMatching3D::step(const Context& c, Mesh& mesh, const Mo
         frame.decision = old.decision;
 
     const auto& clip = db.clips[current];
+    player.opposed = !fresh && previous == current ? opposed : clip.hasOpposite && clip.opposes(query.velocity);
     frame.clip = clip.name;
     frame.duration = clip.duration;
     frame.elapsed = (frame.changed ? 0. : old.elapsed) + remaining;
@@ -217,14 +261,22 @@ MotionMatchFrame3D MotionMatching3D::step(const Context& c, Mesh& mesh, const Mo
 
     std::shared_ptr<PoseTransition> transition;
     const auto source = frame.changed ? previous : player.previous;
-    const auto rate = frame.changed ? old.rate : player.sourceRate;
+    auto rate = frame.changed ? old.rate : player.sourceRate;
+    if (player.reverseSource && frame.elapsed < db.fade) {
+        // Continue the fading pose along the displacement the controller
+        // actually accepted. Only the incoming native clip owns root motion.
+        const auto axis = *db.clips[source].velocity;
+        rate = std::clamp(double(glm::dot(query.velocity, axis) / glm::dot(axis, axis)), -db.maxRate, db.maxRate);
+    }
     auto support = frame.changed ? old.support : player.sourceSupport;
-    if (!fresh && (frame.changed || state->transition) && frame.elapsed < db.fade) {
+    if ((handoff || (!fresh && (frame.changed || state->transition))) && frame.elapsed < db.fade) {
         transition = std::make_shared<PoseTransition>();
-        frame.from = db.clips[source].name;
+        frame.from = handoff ? mesh.animation : frame.changed ? db.clips[source].name : old.from;
         const auto alpha = float(frame.elapsed / db.fade);
         transition->weight = frame.fadeWeight = alpha * alpha * (3 - 2 * alpha);
-        if (state->transition && frame.changed)
+        if (entry)
+            transition->capture = std::move(entry);
+        else if (state->transition && frame.changed)
             transition->capture = capturePose(c.session_->sockets, *c.session_->assets, mesh);
         else if (state->transition && state->transition->capture)
             transition->capture = state->transition->capture;

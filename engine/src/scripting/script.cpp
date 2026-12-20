@@ -851,6 +851,11 @@ struct Script::Impl {
             const auto p=xyz(json(2),false);
             return result(vector(op=="worldPoint"?c.world.worldPoint(id,p):c.world.localPoint(id,p)));
         }
+        if (op == "cloth3D") {
+            if (lua_isnoneornil(L, 2))
+                return result(c.cloth3D(str(1)));
+            return result(c.cloth3D(str(1), size_t(integer(2))));
+        }
         if (op == "nodeVisible3D")
             return boolean(c.nodeVisible3D(str(1), str(2)));
         if (op == "nodes3D") {
@@ -1320,7 +1325,7 @@ struct Script::Impl {
                   "along3D",       "nearest3D",     "look3D",       "animate",      "layer3D",    "socket",     "navBake3D",
                   "attach3D",      "detach3D",
                   "constraint3D",  "worldPoint",    "localPoint",   "footing3D",    "morph3D",    "animation3D",
-                  "nodes3D", "nodeVisible3D", "reaction3D","contactFit3D", "contactPair3D", "contactApproach3D", "ragdoll3D",
+                  "nodes3D", "nodeVisible3D", "cloth3D", "reaction3D","contactFit3D", "contactPair3D", "contactApproach3D", "ragdoll3D",
                   "animationGraph3D",
                   "motionMatch3D",
                   "motionWarp3D",

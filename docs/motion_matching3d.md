@@ -6,6 +6,28 @@
 
 在工程根目录用工作包命令行运行。源码开发时，将 `ifscape` 换成指向引擎入口的 `python -B D:\dev\ifscape\ifscape.py`。
 
+### 从现有角色开始
+
+已使用模板或 [asset actor](actor.md) 的工程，可以直接读取角色的骨盆、脚部绑定和步速。第一条命令只读预览。第二条直接给当前 GLB 生成可用索引，保留原工程的动画图配置。
+
+```powershell
+ifscape asset motion-index . --actor assets/actor.prefab.json --json
+ifscape asset motion-index . --actor assets/actor.prefab.json --out assets/forward.match.json
+```
+
+模板提供四个循环，共 167 个采样。工具沿预制件的 `properties.locomotion.graph` 找到动作图的 `states.move.motion`，保留步态表的 +Z 速度，给最慢的移动循环配上待机短步和倒放后备。无物理配置时以双脚最近的共同祖先推断骨盆，检查报告中的 `actor.hipsSource` 和 `nodes`。没有脚底绑定时从步态的两个 `step` 标签读取关节。缺少直接的脚踝和脚趾配置时，报告 `noAnkleCorrection`，仍可使用姿势和轨迹匹配。
+
+可以重复 `--loop` 添加同一模型里的后退、横移或斜跑。按双脚交替支撑实测每个循环的局部速度，方向保留 X、Z 两个分量。选择原地单跨步循环，转弯、跳跃、脚部不交替或行程仍在骨架里的片段需单独处理。额外循环的速度不超过最低步速的 1.5 倍时，也给它配上短步。查看 `actor.measured` 下的 `directionXZ`、`contacts` 和 `warnings`，特别留意两脚的 `controlledSlide`。例如 KayKit 骑士的左右斜跑实测约为 `[3.90,2.25]`、`[-3.89,2.25]` 米/秒，直接填成纯横向会滑脚。
+
+以下以[另行导入的 CC0 骑士](actor.md#复现风格化角色)为例，路径和名称换成工程内的实际值。`--save-profile` 只写可编辑配方，可修改 `velocity`、`stance` 和骨骼选择后对同一模型运行 `--profile`。`--out` 和 `--save-profile` 分别写新文件，不能同时使用。省略两者时报告中的 `recipe` 也可直接复制。
+
+```powershell
+ifscape asset motion-index . --actor assets/actors/knight/actor.prefab.json --loop Walking_Backwards --loop Running_Strafe_Left --loop Running_Strafe_Right --save-profile art/knight.json --json
+ifscape asset motion-index assets/models/Knight.glb --profile art/knight.json --out assets/knight.match.json
+```
+
+### 加入根运动转身
+
 ```powershell
 ifscape asset root-motion assets/models/actor.glb --root root --origin bind --yaw --clip Turn90_L --clip Turn90_R --out assets/models/turns.glb
 ifscape asset motion-index assets/models/turns.glb --profile art/motion-index.json --out assets/locomotion.match.json --json
@@ -27,7 +49,7 @@ ifscape asset motion-index assets/models/turns.glb --profile art/motion-index.js
 
 ## 接入角色
 
-每个角色每步只选择一个基础动作驱动。模板保留动画图，用来编排跳跃、落地、武器命中等确定性事件。要比较连续地面运动，可在副本里用下面的调用替换地面上的图更新。两个接口会接管彼此的基础姿势，切换接口时重新初始化，不会自动跨接口淡入。上身动作层、形态键和足部约束可单独保留。
+每个角色每步只选择一个基础动作驱动。模板默认用动画图编排跳跃、落地和脚步事件。要试验连续地面运动，可在副本里用下面的调用替换地面上的图更新。同一模型上的匹配和动画图可以直接交接。引擎会从当前姿势淡入新动作，独立的上身动作层、形态键和脚部约束在过渡后照常求解。
 
 ```lua
 -- 所有速度和目标都换算到角色当前局部 XZ 基，+Z 朝前。
@@ -60,6 +82,27 @@ auto frame = matcher.step(c, mesh, query, 1. / 60);
 ```
 
 C++ 的 `matcher.horizons()` 和 `matcher.size()` 分别给出三个预测时刻、含末尾插值行的采样总数。每步 `seconds` 在 0 到 0.25 秒，默认 1/60 秒。零步长和冻结不会重复消费根位移。每个角色的播放历史保存在 Mesh，世界快照分叉时独立更新。
+
+## 在匹配和动作图之间交接
+
+例如用角色预制件生成 `assets/forward.match.json` 后，让地面走跑用匹配，空中播放动作图。示例中 `vx` 和 `vz` 为控制器实际接受的局部速度，`grounded` 表示当前已有地面支撑。不要在正常交接前清空旧驱动。
+
+```lua
+local frame
+if grounded then
+    frame = c.motionMatch3D("actor", "assets/forward.match.json",
+        {velocity={vx,vz}}, {seconds=dt, output="full"})
+else
+    frame = c.animationGraph3D("actor", "assets/actor.graph.json",
+        {grounded=false, rest=false, speed=math.sqrt(vx*vx+vz*vz), travel=0}, dt)
+end
+```
+
+- 匹配交给图时，先用图的初始状态和本次输入判断首条规则。命中时遵循该边的 `fade`、`blend` 和事件阈值。未命中时直接进入初始状态，沿用原索引的 `settings.fade`，`lastTransition.rule` 为空字符串。两种情况下 `lastTransition.from`、`fromPhase`、`fromSeconds` 都来自实际播放的匹配片段。惯性过渡从该片段的有符号播放速率估算速度。若中断的是正在混合的姿势，则以当前基础姿势为准。
+- 图交给匹配时使用目标索引的 `settings.fade`。`from` 为交出时的主片段名。未提供 `pose` 时，从图的实际混合结果读取双足和骨盆的位置，以零速度发起一次姿势查询。已提供的 `pose` 优先用于选帧。足端校正独立读取约束前的实际位置，避免把一次 IK 再次应用。两种途径的 `decision.observed` 都为真。
+- 交接只传递可见基础姿势。各驱动从自己的入口重新开始计时，新驱动独占根运动和事件。图中的已触发标记和状态书签不会在下次接回时重放。要瞬切，可以明确把相应 `fade` 设为 0，或者先重置**当前**驱动。C++ 使用相同的 `step` 和 `reset` 方法。若淡入在第一拍已经结束，匹配直接按普通首帧查询。
+- 脚部校正离开匹配时随源姿势淡出，接回时最长用 50 毫秒恢复，`contactWeight` 返回生效权重。腾空动作的脚底可能低于角色原点。提前知道即将落地时，像[模板](../templates/locomotion/assets/scripts/pose.lua)一样让图先进入 `approach`，在预定触地相位接回匹配。突发落地或台阶仍需由控制器和 `Footing3D` 确定实体位置与真实地面，动作索引自身没有碰撞信息。
+- 近景角色应有足够的姿势更新频率。以 90 毫秒的起跳过渡为例，60 Hz 约有 5 次更新，20 Hz 不到 2 次，跨帧位移会明显增大。远景角色降低更新频率时可适当延长过渡。
 
 ## 让脚掌接近落脚点
 
@@ -98,6 +141,7 @@ Lua 第四个参数可直接写秒数，或传 `{seconds=dt,output="full"}`。�
 - 通常起步时，当前速度和预测平均速度沿同一步态方向的分量都能达到该步态最低播放速度，才排除原地不动的片段。进入移动后，阈值减半以防临界速度附近反复切换。配方中 `Walk` 的标准速度为 0.982 米/秒，最低倍率 0.6，对应约 0.59 米/秒。
 - 给步行循环设置 `stance` 后，持续低速时两项速度达到名义步速的 10% 可起步，已在移动时阈值减到 5%。角色借用站姿压缩步幅，保持最低节奏。若移速是标准步速的 30%，最低倍率为 0.6，稳定后 `strideScale` 为 0.5。该值描述视觉幅度，每秒最多变化 4，根位移建议跟随本帧实际速度。正在加速至正常步速时保留完整姿势。短步期间禁止依靠实测姿势反复重选同一循环的相位，仍可换动作。
 - `bidirectional` 片段的 `rate` 带正负号。换向时，`time` 和 `phase` 从当前姿势沿反方向继续，穿过零点时回到片尾。沿原片段直接换向会提前查询，`decision.reason` 为 `reverse`，`changed` 保持 `false`。该选项保留当前循环相位，实测姿势仍参与其他动作的选择。实际速度和预测都为零时照常收步。倒播没有重新设计重心和接触顺序，需检查鞋尖、身前道具与上身惯性。
+- 已有完整前后走或左右横移动作时，分别给两个循环填写局部 `velocity`。加载索引时会找出相对反向轴偏差不超过 30° 的配对。实际位移进入反向时立即搜索一次。预测平均速度也在反向且达到当前片段名义速度的 10% 时，经过零速的一拍可以继续选移动片段。匹配反向片段时保留实测关节位置，将当前动作的原始速度与实测关节速度等权混合后取反，减少锁脚和短步对选帧的干扰。没有实测姿势时只用索引。过渡中旧动作按实际位移在原轴上的投影采样，新动作独占根位移。一次性片段与只用根轨迹的片段不参与配对。
 - 有 `feet` 时，匹配器按短步后的脚掌位置重算接触路径，抬脚高度以步幅的平方根缩放，减少擦地。原始支撑时序不变。需要特定的踮步、潜行、负重姿态时，仍应录制对应动作。朝向、道具或站姿差异太大的两个片段不宜直接混合。
 - 如果实际位移与三个预测位置都静止，且库里有待机循环，就会排除播放速率为零的位移循环。没有转向输入时也不会为匹配站姿而误入转身动作的停留段。传入 `pose` 时遵循相同的条件，仍会比较候选姿势。被排除的当前片段保留 `continuing` 数值供检查，`bias` 为 0。
 - 如果库里缺少匹配方向或待机，仍按代价搜索。每个角色至少要有一个站立循环。Lua 每个脚本会话最多缓存 131072 个动作匹配采样，与普通播放器和图合计最多 256 套配置。
@@ -117,7 +161,9 @@ ifscape asset motion-index assets/models/ual1.glb --profile art/ual1.motion-inde
 
 配方保留 13 段动作共 492 个采样，包括左右转身、八向慢跑、走路、冲刺、待机。使用这个索引时模型也必须切到 `assets/models/ual1.glb`。原始根位移有些片段与脚底速度不符，因此配方给出了实测匀速段的 `velocity`。左右横移两脚的反向速度并不对称，报告保留了 `travelMismatch`，选择 2.25 米/秒只是折中。冲刺起步和俯身急停的身体动作很有辨识度，速度轨迹却可能与从慢跑切到横移相似。把它们留给有明确触发条件的状态，可以避免横移时误选蹲伏。
 
-在引擎源码目录运行以下命令，`$work` 和 `$reports` 分别指向实验专用的构建目录与报告目录。默认从自带样本导出 6 个片段，无需联网。加 `--source D:\path\UAL1_RM.glb` 复现 13 个片段的对照。加 `--benchmark` 测同帧更新 128 名角色的原生 Lua CPU 时间。 加 `--slopes` 可在向上与向下 24% 坡面重复试验，报告写入 `up` 和 `down`。
+在引擎源码目录运行以下命令，`$work` 和 `$reports` 分别指向实验专用的构建目录与报告目录。默认从自带样本导出 6 个片段，无需联网。加 `--source D:\path\UAL1_RM.glb` 复现 13 个片段的对照。`native.json` 额外测量正反向跑步，以每秒 5 米每隔 61 帧瞬时反向一次，检查六次换向是否从第一拍就用了对应的正向播放片段，并统计全程的小腿角度变化与滑动。加 `--benchmark` 测同帧更新 128 名角色的原生 Lua CPU 时间。加 `--slopes` 可在向上与向下 24% 坡面重复试验，报告写入 `up` 和 `down`。
+
+`handoff.json` 用五种速度各测一次起跳和落地，包括只有一帧的腾空。每条路径的 `foot`、`hand` 是交接首帧双脚、双手最大局部位移，`land` 单独统计落地首帧的脚，`peak` 检查随后十帧，单位均为毫米。第四条路径先进入落地准备，再接地面锁脚，`low` 为期间十帧鞋底测点相对地面的最低高度。图像保存在 `handoff/approach.png`。 同目录的 `handoff/transitions.json` 通过[关节跟踪](pose_trace.md)核对第一帧、起跳和接回地面的过渡时长。
 
 ```powershell
 python -B tests/regression/motion_matching.py --work $work --reports $reports --jobs 2

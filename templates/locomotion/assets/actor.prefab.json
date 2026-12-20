@@ -14,6 +14,7 @@
     }
   },
   "properties": {
+    "mantleSocket": "spine_03",
     "locomotion": {
       "schema": "ifscape.locomotion/1",
       "graph": "assets/actor.graph.json",

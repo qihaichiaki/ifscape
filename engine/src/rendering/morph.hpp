@@ -11,12 +11,14 @@ public:
     struct Binding {
         Box offset;
         std::span<const float> weights;
+        std::span<const float> external;
         std::unique_ptr<Stream> stream;
         bool drawn=false;
     };
     void clearFrame();
     void forget(const Primitive& primitive) { groups_.erase(&primitive); }
     Binding* request(const Primitive& primitive,const Pose& pose);
+    Binding* deform(const Primitive&, std::span<const float>, Box);
     void bind(const Primitive& primitive,Binding& binding);
     void stats(Json& result) const;
 private:

@@ -6,11 +6,13 @@
   "script": "assets/scripts/main.lua",
   "player": {"fullscreen": false, "screenshots": true},
   "config": {
+    "mantle": "mantle",
     "controls": {
       "left": ["A","LEFT"], "right": ["D","RIGHT"], "forward": ["W","UP"], "back": ["S","DOWN"],
       "walk": ["CTRL","PAD:LT"], "sprint": ["SHIFT","PAD:RT"],
       "jump": ["SPACE","PAD:A"], "jab": ["F","PAD:X"],
       "fall": ["G","PAD:B"],
+      "mantle": ["M","PAD:DOWN"],
       "orbitLeft": ["Q","PAD:LB"], "orbitRight": ["E","PAD:RB"],
       "center": ["C","PAD:RS"], "reset": ["R","PAD:START"], "help": ["H","PAD:Y"],
       "stats": ["TAB","PAD:UP"]

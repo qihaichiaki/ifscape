@@ -44,6 +44,7 @@ struct Frame {
         Resource store;
         uint8_t* ptr;
         size_t capacity, used;
+        size_t dynamicBytes{};
     };
     ComPtr<ID3D12CommandAllocator> allocator;
     uint64_t ready{};
@@ -51,7 +52,7 @@ struct Frame {
     std::vector<std::shared_ptr<void>> retired;
     size_t bytes{};
     void reset();
-    Upload allocate(Device&, size_t size, size_t alignment);
+    Upload allocate(Device&, size_t size, size_t alignment, bool recurring = false);
 };
 struct Display {
     Resource image;
@@ -90,7 +91,7 @@ class Device final : public Host {
     void describeMemory(Json&) const;
     template <class T> GpuAddress put(std::span<const T> values, size_t alignment = 16) {
         static_assert(std::is_trivially_copyable_v<T>);
-        const auto block = upload(values.size_bytes(), alignment);
+        const auto block = active_->allocate(*this, values.size_bytes(), alignment, true);
         if (!values.empty())
             std::memcpy(block.data, values.data(), values.size_bytes());
         return block.gpu();

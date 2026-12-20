@@ -1,0 +1,57 @@
+# 动态布料
+
+先运行[第三人称模板](../templates/locomotion/README.md)，按 M 试穿，检查[角色挂件的碰撞胶囊](../templates/locomotion/assets/mantle.prefab.json)和[制作脚本](../templates/locomotion/art/mantle.py)。
+
+在静态 glTF 网格的 `mesh` 上加 `cloth`，可做布旗、帷幕及挂在骨骼上的披风。下面是一块宽 1.5 米、高 2 米的布，模型在 XY 平面，顶部 Y 最大。布本身需要足够的三角形，只有两个三角形的矩形折不起来。
+
+```json
+{
+  "id": "banner", "position": [0, 1.5, 0],
+  "mesh": {
+    "model": "assets/banner.glb", "doubleSided": true,
+    "cloth": {
+      "pin": "top", "wind": [0, 0, 1.5], "floor": 0,
+      "capsules": [{"a": [0, -0.2, -0.1], "b": [0, 0.5, -0.1], "radius": 0.18}]
+    }
+  }
+}
+```
+
+## 制作模拟面
+
+- 支持单个静态 glTF 主模型，不要同时加实例、LOD、节点筛选、蒙皮、表情或播放动画。要跟随角色，可把布设为子实体，`parent` 指向角色，`parentNode` 指向脊柱等挂点。布面的位置和朝向相对于挂点。
+- 单层网格、朝向一致，导出前清理重叠面、未使用顶点和零面积三角形。引擎在模型空间按完全相等的位置合并 UV 缝和不同材质的顶点。两片本应独立的布不要重合。用 `doubleSided` 表现反面。
+- `pin` 默认 `top`。在模型空间里，`left/right` 对应 X 的最小值和最大值，`bottom/top` 对应 Y，`back/front` 对应 Z。`band` 默认 0.01，固定从该边向内 1% 的点。每片相连的布都需要固定点。
+- 细节丰富时，另做一张低模并设 `proxy: "assets/cape-low.glb"`。两份模型的原点、比例和朝向要对齐。低模可以从 10×16 个四边形起步，密度优先分给肩、腋和高弯曲区。模拟限 16,384 个合并点、32,768 个三角形，显示面限 524,288 行顶点。上限用于拦截错误资源，实际预算取决于步数、角色数和碰撞。
+- 代理按最近三角形绑定，保留显示面的局部偏移和法线。检查 `maxBindDistance`，它是模型空间的最大绑定距离。多层靠得太近可能绑错层。绑定在首次挂载时执行，当前由 CPU 模拟。未加代理时显示面本身参与求解，法线沿合并点平滑。
+
+## 调整手感
+
+| 参数 | 默认值 | 含义 |
+| --- | --- | --- |
+| density | 0.18 | 千克每平方米。按变换后的静止面积分配质量 |
+| stretch / bend | 0.0001 / 800 | 边长与二面角的柔度，越大越容易拉长或折弯。两项单位分别为米每牛、弧度每牛米 |
+| substeps / iterations | 4 / 3 | 每个 60 Hz 游戏步拆分的子步数，每子步的拉伸投影次数。各 1 至 16，乘积最多 64。先用子步改善高速动作 |
+| gravity / damping | 1 / 0.45 | 重力倍数与每秒速度衰减率 |
+| wind / windScale | [0,0,0] / 1 | 附加世界风速，米每秒。叠加场景 wind 的水平分量乘 windScale。布料替代材质 sway |
+| drag / gust | 1.2 / 0.35 | 布面法向空气阻力与阵风幅度 |
+| follow | 0 | 挂点运动由参考系携带的比例。0 保留世界惯性，1 更紧密地随动。快速转身的短披风可从 0.8 试起 |
+| teleport | 2.5 | 单步位移达到该距离时重新铺布，单位米。改变缩放或翻转手性也会重置 |
+| thickness / friction | 0.008 / 0.35 | 碰撞净距（米）和滑动摩擦。可选 floor 是世界 Y 高度 |
+
+`capsules` 最多 32 个。指定 `a`、`radius` 是球，加 `b` 就是胶囊。半径使用世界米。默认端点在布的局部坐标内。端点设置 `nodeA` 或 `nodeB` 后，位置改为父实体对应骨骼上的局部偏移。省略 `nodeB` 会沿用 `nodeA`。例如躯干可用 `{"nodeA":"spine_03","nodeB":"spine_01","a":[0,0.04,0],"b":[0,0,0],"radius":0.148}`。碰撞只作用于布，固定点不会被挤开。平移球可扫掠检测，旋转胶囊用局部近似。当前不自动查询刚体世界，不处理布面对布面的自碰撞，粒子间空隙和过快的动作仍可能穿插。
+
+## 回放与脚本
+
+```powershell
+python ifscape.py inspect $p --script tests/run.json --trace /cloth3d/banner --trace-all --headless --json
+python ifscape.py study $p --renderer d3d12 --dev --script tests/run.json --at 60,120 --select /cloth3d/banner/stretch
+```
+
+`c.cloth3D("banner")` 返回上次完成的模拟。实体刚创建而尚未求解时为 nil。传零基点号，如 `c.cloth3D("banner", 7)`，可读 `rest` 模型坐标、`position` 世界坐标、`velocity`、`normal` 和 `fixed`。该步在 `afterPhysics` 之后执行，使用角色最终姿势。冻结时停止积分。
+
+快照 `cloth3d` 按实体名给出 `points`、`pins`、`mass`、`peakSpeed`、`resets`、`contacts`（投影次数）、最大相对伸长 `stretch` 和对应的 `edge`、`edgeCenter`。有残留穿插时，`pinOverlap` 与 `overlap` 分别报告固定点和自由点的最深穿入距离、点号、位置和零基胶囊编号，地面为 -1。先纠正固定点穿插，再调子步和柔度。
+
+D3D12 的可见表面、光追几何、选取和上一帧顶点共用变形流。GL 路径使用同一求解结果，对变化的布面放弃时域历史。验证用 `tests/visual/cloth.py` 将模拟点投到相机和墙面，与实拍轮廓和 DXR 阴影独立比较。
+
+算法依据包括 [XPBD](https://matthias-research.github.io/pages/publications/XPBD.pdf)、[Small Steps](https://matthias-research.github.io/pages/publications/smallsteps.pdf) 和[长距离附着约束](https://matthias-research.github.io/pages/publications/sca2012cloth.pdf)。代理与显示面分离的思路可参阅[游戏布料代理研究](https://kuiwuchn.github.io/proxycloth.html)。若境目前使用作者提供的代理与几何绑定。

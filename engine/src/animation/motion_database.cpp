@@ -68,7 +68,6 @@ MotionDatabase::MotionDatabase(const Rig& rig, const std::string& file, const Js
         expect(seen.insert(node).second, path, "duplicate pose node " + key);
         return node;
     };
-    std::array<size_t, 3> joints;
     for (size_t i = 0; i < 3; ++i) {
         const auto path = "/nodes/" + std::to_string(i);
         joints[i] = bind(label(nodes[i], path), path);
@@ -207,6 +206,14 @@ MotionDatabase::MotionDatabase(const Rig& rig, const std::string& file, const Js
                 }
         }
     }
+    // Record directions with a real counterpart once per index, only
+    // after resolving one-shots. Pose-only searches keep their cadence.
+    if (factors[2] > 0 || factors[4] > 0)
+        for (auto& track : clips)
+            if (track.velocity && !track.next && track.moves())
+                track.hasOpposite = std::any_of(clips.begin(), clips.end(), [&](const MotionTrack& other) {
+                    return other.opposes(*track.velocity);
+                });
     if (index.contains("feet")) {
         const auto& config = index.at("feet");
         fields(config, "/feet", {"left", "right", "lead", "maxShift", "settle"});
@@ -240,6 +247,14 @@ MotionDatabase::MotionDatabase(const Rig& rig, const std::string& file, const Js
         }
         feet = std::move(binding);
     }
+}
+
+bool MotionTrack::opposes(Vec2 direction) const {
+    if (!velocity || next || !moves())
+        return false;
+    // Within 30 degrees of the opposite axis, excluding a true stop.
+    const auto speed2 = glm::dot(direction, direction), dot = glm::dot(direction, *velocity);
+    return speed2 >= 1.e-6f && dot < 0 && dot * dot >= .75f * speed2 * glm::dot(*velocity, *velocity);
 }
 
 double MotionTrack::clock(double time) const {

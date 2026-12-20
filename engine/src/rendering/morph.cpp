@@ -18,7 +18,8 @@ void MorphStreams::clearFrame() {
         std::erase_if(group.previous,[](const auto& entry){return !entry.second.drawn;});
         if (group.previous.empty()) it=groups_.erase(it);
         else {
-            reusable=std::max(reusable,it->first->morph->base.size());
+            if (it->first->morph)
+                reusable = std::max(reusable, it->first->morph->base.size());
             ++it;
         }
     }
@@ -58,12 +59,20 @@ MorphStreams::Binding* MorphStreams::request(const Primitive& primitive,const Po
     return &binding;
 }
 
+MorphStreams::Binding* MorphStreams::deform(const Primitive& p, std::span<const float> data, Box box) {
+    auto& pending = groups_[&p].current;
+    auto& entry = pending[{float(pending.size())}];
+    entry.external = data;
+    entry.offset = {box.center - p.box.center, box.half - p.box.half};
+    return &entry;
+}
 void MorphStreams::bind(const Primitive& primitive,Binding& binding) {
     if (!binding.stream) {
         // All passes use this stream. Wait until a frustum actually needs
         // the shape, then recycle an unmatched pose from the previous frame.
         auto& previous=groups_.at(&primitive).previous;
-        const auto& shape=*primitive.morph;
+        const auto columns = primitive.morph ? primitive.morph->column : std::array<int, 3>{0, 3, 6};
+        const int stride = primitive.morph ? primitive.morph->stride : 10;
         if (previous.empty()) {
             binding.stream=std::make_unique<Stream>();
             glBindVertexArray(binding.stream->vao.id());
@@ -71,17 +80,22 @@ void MorphStreams::bind(const Primitive& primitive,Binding& binding) {
             glBindBuffer(GL_ARRAY_BUFFER,primitive.vertexBuffer.id());
             primitive.attributes();
             glBindBuffer(GL_ARRAY_BUFFER,binding.stream->buffer.id());
-            for (int i=0;i<3;++i) if (shape.column[i]>=0)
-                glVertexAttribPointer(locations[i],widths[i],GL_FLOAT,GL_FALSE,GLsizei(shape.stride*sizeof(float)),
-                                      reinterpret_cast<void*>(shape.column[i]*sizeof(float)));
+            for (int i = 0; i < 3; ++i)
+                if (columns[i] >= 0)
+                    glVertexAttribPointer(locations[i], widths[i], GL_FLOAT, GL_FALSE, GLsizei(stride * sizeof(float)),
+                                          reinterpret_cast<void*>(columns[i] * sizeof(float)));
         } else {
             binding.stream=std::move(previous.begin()->second.stream);
             previous.erase(previous.begin());
             glBindBuffer(GL_ARRAY_BUFFER,binding.stream->buffer.id());
         }
-        shape.bake(binding.weights,scratch_);
-        const auto size=scratch_.size()*sizeof(float);
-        glBufferData(GL_ARRAY_BUFFER,GLsizeiptr(size),scratch_.data(),GL_STREAM_DRAW);
+        auto values = binding.external;
+        if (primitive.morph) {
+            primitive.morph->bake(binding.weights, scratch_);
+            values = scratch_;
+        }
+        const auto size = values.size_bytes();
+        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(size), values.data(), GL_STREAM_DRAW);
         ++uploads_;
         bytes_+=size;
     }
@@ -92,11 +106,10 @@ void MorphStreams::bind(const Primitive& primitive,Binding& binding) {
 void MorphStreams::stats(Json& result) const {
     size_t gpu=0,streams=0;
     for (const auto& [primitive,group]:groups_) {
-        const auto size=primitive->morph->base.size()*sizeof(float);
         for (const auto* poses:{&group.previous,&group.current})
             for (const auto& [weights,binding]:*poses) if (binding.stream) {
                 ++streams;
-                gpu+=size;
+                gpu += primitive->morph ? primitive->morph->base.size() * sizeof(float) : binding.external.size_bytes();
             }
     }
     result["morphStreamBytes"]=gpu;

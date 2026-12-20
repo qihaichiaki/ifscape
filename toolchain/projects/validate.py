@@ -445,6 +445,86 @@ class Check:
             if len(self.issues) == before:
                 self._valid_materials.add(name)
 
+    def cloth(self, path, mesh):
+        loc = path + "/cloth"
+        if mesh["cloth"] is False:
+            return
+        options = self.obj(path, mesh, "cloth")
+        if mesh.get("model") in ("@cube", "@sphere") or any(
+            mesh.get(k)
+            for k in (
+                "animation",
+                "blendAnimation",
+                "layers",
+                "constraints",
+                "morphs",
+                "instances",
+                "lodModel",
+                "nodes",
+            )
+        ):
+            self.issue(loc, "cloth requires one static glTF surface")
+        limits = {
+            "band": (0, 1),
+            "density": (0.005, 100),
+            "stretch": (0, 1),
+            "bend": (0, 1e7),
+            "drag": (0, 50),
+            "gravity": (-10, 10),
+            "damping": (0, 100),
+            "windScale": (0, 100),
+            "gust": (0, 2),
+            "friction": (0, 1),
+            "thickness": (0, 1),
+            "teleport": (0, 10000),
+        }
+        limits["follow"] = (0, 1)
+        proxy = options.get("proxy", "")
+        if proxy != "":
+            if not isinstance(proxy, str) or not proxy.endswith((".glb", ".gltf")):
+                self.issue(loc + "/proxy", "expected a glTF proxy")
+            else:
+                self.reference(loc + "/proxy", proxy)
+        for key in (
+            options.keys() - limits.keys() - {"floor", "pin", "substeps", "iterations", "wind", "capsules", "proxy"}
+        ):
+            self.issue(loc + "/" + pointer(key), "unknown cloth field")
+        if options.get("pin", "top") not in ("left", "right", "bottom", "top", "back", "front"):
+            self.issue(loc + "/pin", "unknown pin edge")
+        for key, (lo, hi) in limits.items():
+            if key not in options:
+                continue
+            v = options[key]
+            if not number(v) or not lo <= v <= hi or (key == "band" and v == hi) or (key == "teleport" and v == lo):
+                self.issue(loc + "/" + key, "cloth parameter out of range")
+        self.fields(loc, options, vectors={"wind": 3}, numbers="floor")
+        wind = options.get("wind")
+        if vector(wind, 3) and sum(x * x for x in wind) > 200**2:
+            self.issue(loc + "/wind", "wind speed exceeds 200 m/s")
+        counts = options.get("substeps", 4), options.get("iterations", 3)
+        if any(type(x) is not int or not 1 <= x <= 16 for x in counts) or counts[0] * counts[1] > 64:
+            self.issue(loc, "expected 1..16 substeps and iterations, product <=64")
+        caps = options.get("capsules", [])
+        if not isinstance(caps, list) or len(caps) > 32:
+            self.issue(loc + "/capsules", "expected up to 32 cloth capsules")
+            return
+        for i, cap in enumerate(caps):
+            at = f"{loc}/capsules/{i}"
+            if (
+                not isinstance(cap, dict)
+                or not {"a", "radius"} <= cap.keys()
+                or cap.keys() - {"a", "b", "nodeA", "nodeB", "radius"}
+            ):
+                self.issue(at, "expected capsule with a, radius and optional b, nodeA, nodeB")
+                continue
+            self.fields(at, cap, vectors={"a": 3, "b": 3})
+            if not number(cap["radius"]) or not 0 < cap["radius"] <= 100:
+                self.issue(at + "/radius", "expected a radius in (0,100]")
+            for key in ("nodeA", "nodeB"):
+                name = cap.get(key, "")
+                if not isinstance(name, str) or name == "*" or "\0" in name:
+                    self.issue(at + "/" + key, "expected a glTF node name or #index")
+
     def mesh_fields(self, path, mesh):
         # Reuse only successful checks of flat render settings in this scene.
         # Nested assets, node selection and placement streams always need the
@@ -479,6 +559,8 @@ class Check:
             self.nodes(where + "/nodes", mesh["nodes"], mesh.get("model"), mesh.get("lodModel"))
         if mesh.get("instances", "") != "":
             self.instances(where, mesh)
+        if "cloth" in mesh:
+            self.cloth(where, mesh)
         self.constraints(where + "/constraints", mesh.get("constraints", []), mesh.get("model"))
         volumes = mesh.get("occluders", [])
         if not isinstance(volumes, list) or len(volumes) > 64:

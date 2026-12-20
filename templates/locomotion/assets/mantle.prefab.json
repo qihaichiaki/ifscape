@@ -1,0 +1,24 @@
+{
+  "position": [0, 0.136, -0.177],
+  "mesh": {
+    "model": "assets/models/mantle.glb",
+    "cloth": {
+      "proxy": "assets/models/mantle_proxy.glb",
+      "pin": "top", "band": 0.006, "follow": 0.8,
+      "density": 0.285, "drag": 0.38, "bend": 125, "damping": 1.7,
+      "windScale": 0.15, "wind": [0, 0, 0.22],
+      "substeps": 9, "iterations": 4, "thickness": 0.014, "friction": 0.14,
+      "capsules": [
+        {"nodeA": "spine_03", "nodeB": "spine_01", "a": [0, 0.04, 0], "b": [0, 0, 0], "radius": 0.148},
+        {"nodeA": "spine_01", "nodeB": "pelvis", "a": [0, 0.035, 0], "b": [0, 0, -0.015], "radius": 0.14},
+        {"nodeA": "thigh_l", "nodeB": "calf_l", "a": [0, 0, 0], "radius": 0.104},
+        {"nodeA": "thigh_r", "nodeB": "calf_r", "a": [0, 0, 0], "radius": 0.104},
+        {"nodeA": "upperarm_l", "nodeB": "lowerarm_l", "a": [0, 0.04, 0], "b": [0, 0, 0], "radius": 0.064},
+        {"nodeA": "upperarm_r", "nodeB": "lowerarm_r", "a": [0, 0.04, 0], "b": [0, 0, 0], "radius": 0.064}
+      ]
+    },
+    "doubleSided": true,
+    "nearFade": 1.1,
+    "materials": {"Twill": {"transmission": 0.12}}
+  }
+}

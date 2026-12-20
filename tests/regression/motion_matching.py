@@ -162,12 +162,44 @@ def measure(project, binary, directory, render, incline=None):
     return rows
 
 
+def transfer(project, binary, reports):
+    steps = [
+        dict(op="key", key="H", down=True),
+        dict(op="advance", frames=267),
+        dict(op="capture", name="approach", gameOnly=True),
+        dict(op="advance", frames=213),
+        dict(op="snapshot", name="handoff"),
+    ]
+    directory = reports / "handoff"
+    trace = dict(pose=dict(entity="adjusted", joints=["ball_l", "ball_r", "hand_r"]), end=65)
+    run = execute(project, "windows", binary, dict(steps=steps, trace=trace), directory, render=True, timeout=90)
+    require(run["ok"], run.get("errors"))
+    changes = [row["pose"]["transition"] for row in run["trace"]["rows"] if "transition" in row["pose"]]
+    fade = read(project.path / "assets/moves.match.json")["settings"]["fade"]
+    require(len(changes) == 3 and changes[0]["duration"] == 0, changes)
+    require(changes[1]["rule"] == "takeoff" and changes[1]["from"] == changes[0]["to"], changes)
+    require(changes[2]["from"] == "Jump_Loop" and changes[2]["duration"] == fade, changes)
+    write_json(directory / "transitions.json", changes)
+    state = run["snapshots"][-1]["state"]["state"]
+    lanes = {name: state[name] for name in ("graph", "match", "adjusted", "locked")}
+    write_json(reports / "handoff.json", lanes)
+    for row in lanes.values():
+        require(row["count"] == 10 and 0 < row["foot"] < 120 and 0 < row["hand"] < 105, row)
+        # A smooth first tick followed by the same discontinuity a few
+        # ticks later still fails the whole-window threshold.
+        require(row["peak"] < 1.15 * lanes["graph"]["peak"], row)
+    require(lanes["adjusted"]["land"] < 45 and lanes["locked"]["low"] > -1, lanes)
+
+
 def walking(project, binary, reports, incline=None, label="walking"):
     slow = label == "creep"
     reverse = label == "reverse"
+    native = label == "native"
     steps = [dict(op="key", key="W", down=True), dict(op="advance", frames=480), dict(op="snapshot", name=label)]
     if slow or reverse:
         steps.insert(0, dict(op="key", key="S" if slow else "R", down=True))
+    if native:
+        steps.insert(0, dict(op="key", key="N", down=True))
     if incline:
         steps.insert(0, dict(op="key", key=incline, down=True))
     run = execute(project, "windows", binary, dict(steps=steps), reports / label, render=False, timeout=90)
@@ -178,7 +210,7 @@ def walking(project, binary, reports, incline=None, label="walking"):
         row = state[key]
         flow = {name: row[name] for name in ("moving", "delay", "frozen", "stationary", "switches")}
         summary[mode] = {**metrics(row), **flow, "minSoleMm": round(row["sink"], 3), "maxSoleMm": round(row["lift"], 3)}
-        if reverse:
+        if reverse or native:
             summary[mode].update(
                 flips=row["flips"],
                 spawnMm=round(row["spawn"], 3),
@@ -192,6 +224,14 @@ def walking(project, binary, reports, incline=None, label="walking"):
         require(row["stationary"] == 80 and row["moving"] > 210 and row["delay"] <= 4, summary[mode])
         require(row["frozen"] <= 16 and 9 <= row["switches"] <= 15, summary[mode])
     write_json(reports / f"{label}.json", summary)
+    if native:
+        for row in summary.values():
+            require(row["flips"] == 6 and row["moving"] == 420 and row["switches"] == 8, row)
+            require(not row["delay"] and row["velocityError"] < 0.001 and row["shinPeak"] < 22, row)
+        ground = summary["grounded"]
+        require(ground["contacts"] > 190 and ground["peakMm"] < 15 and ground["p95"] < 3, ground)
+        require(ground["minContactMm"] > -1, ground)
+        return
     if reverse:
         for row in summary.values():
             require(row["flips"] == 6 and row["switches"] == 2 and row["velocityError"] < 0.0001, row)
@@ -295,6 +335,7 @@ def run(work, reports, jobs, source, timing, slopes=False, variants=False):
     walking(project, binary, reports)
     walking(project, binary, reports, label="creep")
     walking(project, binary, reports, label="reverse")
+    transfer(project, binary, reports)
     write_json(
         reports / "comparison.json",
         dict(model=index["sourceSha256"], samples=index["samples"], clips=index["clips"], routes=rows),
@@ -341,6 +382,7 @@ def run(work, reports, jobs, source, timing, slopes=False, variants=False):
         if scenario in ("brake", "redirect"):
             require(locked["p95"] < 2 and locked["peakMm"] < 16 and adjusted["peakMm"] < 35, row)
     if source:
+        walking(project, binary, reports, label="native")
         for scenario in ROUTES:
             pair = rows[scenario]
             require(pair["match"]["slipMm"] < pair["graph"]["slipMm"], pair)

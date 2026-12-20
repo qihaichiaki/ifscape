@@ -21,14 +21,16 @@ struct CapturedPose {
     LocalPose main, lod;
     PoseDrift drift, lodDrift;
     std::string lodModel;
+    std::optional<std::array<Vec3, 2>> feet;
+    std::shared_ptr<const MotionCorrection> contact;
 };
-std::shared_ptr<const CapturedPose> capturePose(Sockets&, Assets&, const Mesh&, const Mesh* prior = nullptr,
-                                                double interval = 0);
+std::shared_ptr<CapturedPose> capturePose(Sockets&, Assets&, const Mesh&, const Mesh* prior = nullptr,
+                                          double interval = 0);
 struct PoseTransition {
     std::shared_ptr<const CapturedPose> capture;
     std::string animation, blendAnimation;
     float time = 0, blendTime = 0, blendWeight = 0, weight = 0;
-    float drift = 0;
+    float drift = 0, sourceContact = 0;
     bool loop = false, blendLoop = false;
 };
 // One player cursor, never a chain of graph states. Only graphs requesting

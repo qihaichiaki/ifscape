@@ -1,4 +1,5 @@
 #include "scene.hpp"
+#include "physics/cloth/surface.hpp"
 #include "rendering/frame_data.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/ext/matrix_clip_space.hpp>
@@ -172,7 +173,17 @@ void Scene::add(const Mesh& mesh, const Mat4& matrix, bool distant, float weight
         const auto* skin = skinned ? &pose.palettes[section.skin] : nullptr;
         item.flags.z = skin ? palette(*skin) : NoOffset;
         item.flags.w = stream ? stream->buffer.view.id() : 0;
-        const Box box = skin ? section.posedBox(*skin, &shift) : section.box.expandedBy(shift);
+        Box box = skin ? section.posedBox(*skin, &shift) : section.box.expandedBy(shift);
+        if (mesh.deformation && mesh.cloth) {
+            const auto& part = mesh.deformation->parts.at(&section - src.sections.data());
+            if (part.data.size() != size_t(section.vertexCount) * 10)
+                throw std::runtime_error(file + ": cloth topology mismatch");
+            const auto base = uint(shapes.size());
+            item.morph = uint4(base, base + 3, base + 6, 10);
+            item.properties.y = 0;
+            shapes.insert(shapes.end(), part.data.begin(), part.data.end());
+            box = part.box;
+        }
         item.center = box.center;
         const float gust = std::abs(item.properties.y) * (glm::length(Vec2(state.fogWind.z, state.fogWind.w)) * 1.4f);
         item.halfBox = Vec4(box.half, gust);

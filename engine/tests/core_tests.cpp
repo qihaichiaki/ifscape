@@ -19,6 +19,7 @@
 #include <ifscape/navigation3d.hpp>
 #include <ifscape/sequence3d.hpp>
 #include "core/timing.hpp"
+#include "physics/cloth/solver.hpp"
 #include "animation/rig.hpp"
 #include "animation/root_motion.hpp"
 #include "animation/motion_database.hpp"
@@ -379,6 +380,7 @@ void motionTests() {
 #include "animation_graph_tests.hpp"
 #include "model_nodes.hpp"
 #include "morph_tests.hpp"
+#include "cloth_tests.hpp"
 #include "animation3d.hpp"
 void socketTests() {
     animation3DTests();
@@ -388,6 +390,7 @@ void socketTests() {
     layerTests();
     constraintTests();
     morphTests();
+    clothTests();
     const auto root=pathFromUtf8(TEST_OUTPUT)/"sockets";
     writeJsonFile(root/"game.json",Json::parse(R"({"id":"rig","width":320,"height":180,"scene":"scenes/main.json"})"));
     writeJsonFile(root/"scenes/main.json",Json::parse(R"({"name":"test","entities":[

@@ -191,6 +191,80 @@ Json encode(const Occluders& volumes) {
     return result;
 }
 
+template <typename T, typename Visit> void textile(T& v, Visit field) {
+    field("pin", v.pin);
+    field("proxy", v.proxy);
+    field("follow", v.follow);
+    field("band", v.band);
+    field("density", v.density);
+    field("stretch", v.stretch);
+    field("bend", v.bend);
+    field("drag", v.drag);
+    field("gravity", v.gravity);
+    field("damping", v.damping);
+    field("wind", v.wind);
+    field("windScale", v.windScale);
+    field("gust", v.gust);
+    field("iterations", v.iterations);
+    field("substeps", v.substeps);
+    field("teleport", v.teleport);
+    field("friction", v.friction);
+    field("thickness", v.thickness);
+}
+void decode(const Json& value, std::shared_ptr<const Cloth3D>& spec) {
+    if (value == false) {
+        spec.reset();
+        return;
+    }
+    require(value.is_object(), "expected cloth settings or false");
+    auto next = std::make_shared<Cloth3D>();
+    size_t known = 0;
+    textile(*next, [&](const char* key, auto& field) {
+        if (value.contains(key)) {
+            decode(value.at(key), field);
+            ++known;
+        }
+    });
+    if (value.contains("floor")) {
+        decode(value.at("floor"), next->floor.emplace());
+        ++known;
+    }
+    if (value.contains("capsules")) {
+        ++known;
+        const auto& items = value.at("capsules");
+        require(items.is_array() && items.size() <= 32, "expected up to 32 cloth capsules");
+        for (const auto& item : items) {
+            require(item.is_object() && item.contains("a") && item.contains("radius"), "capsule requires a and radius");
+            auto& cap = next->capsules.emplace_back();
+            decode(item.at("a"), cap.a);
+            decode(item.at("radius"), cap.radius);
+            if (item.contains("b"))
+                decode(item.at("b"), cap.b);
+            else
+                cap.b = cap.a;
+            cap.nodeA = item.value("nodeA", std::string{});
+            cap.nodeB = item.value("nodeB", cap.nodeA);
+            require(item.size() == 2 + item.count("b") + item.count("nodeA") + item.count("nodeB"),
+                    "unknown cloth capsule field");
+        }
+    }
+    require(value.size() == known, "unknown cloth field");
+    next->validate();
+    spec = std::move(next);
+}
+Json encode(const std::shared_ptr<const Cloth3D>& spec) {
+    if (!spec)
+        return false;
+    Json result = Json::object();
+    textile(*spec, [&](const char* key, const auto& field) { result[key] = encode(field); });
+    if (spec->floor)
+        result["floor"] = *spec->floor;
+    for (const auto& c : spec->capsules)
+        result["capsules"].push_back(
+            {{"a", encode(c.a)}, {"b", encode(c.b)}, {"radius", c.radius}, {"nodeA", c.nodeA}, {"nodeB", c.nodeB}});
+    return result;
+}
+
 // Each component declares its fields once, for both scene loading and inspection.
 struct Reader {
     const Json& object;
@@ -291,6 +365,8 @@ template<class Archive, class T> void fields(Archive a, T& v) {
             a("nodes", v.nodes);
         if (reading || !v.instances.empty())
             a("instances", v.instances);
+        if (reading || v.cloth)
+            a("cloth", v.cloth);
     } else if constexpr (std::is_same_v<Type,Light3D>) {
         a("color",v.color); a("intensity",v.intensity); a("range",v.range);
         a("cone",v.cone); a("softness",v.softness);
@@ -1028,6 +1104,19 @@ void World::validateEntity(const std::string& id, const Entity& e) const {
         const auto& m = *e.mesh;
         check(!m.model.empty(), "mesh has no model");
         m.nodes.validate(m.model, m.lodModel);
+        if (m.cloth) {
+            m.cloth->validate();
+            const auto& proxy = m.cloth->proxy;
+            check(proxy.empty() || (assetPath(proxy) && (proxy.ends_with(".glb") || proxy.ends_with(".gltf"))),
+                  "cloth proxy must be a glTF model in assets/");
+            check(!m.model.starts_with("@") && m.animation.empty() && m.blendAnimation.empty() && m.instances.empty() &&
+                      m.lodModel.empty() && m.nodes.empty() && m.layers.empty() && m.constraints.empty() &&
+                      m.morphs.empty(),
+                  "cloth requires one static glTF surface");
+            for (const auto& cap : m.cloth->capsules)
+                check((cap.nodeA.empty() && cap.nodeB.empty()) || !e.parent.empty(),
+                      "cloth capsule joint requires a parent");
+        }
         if (!m.instances.empty()) {
             check(assetPath(m.instances) && m.instances.ends_with(".instances"),
                   "expected an assets/*.instances placement file");

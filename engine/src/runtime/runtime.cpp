@@ -1,5 +1,6 @@
 #include "runtime.hpp"
 #include "audio/soundbank.hpp"
+#include "physics/cloth/surface.hpp"
 #include "scene/components.hpp"
 #include <ifscape/collision3d.hpp>
 #include <algorithm>
@@ -263,6 +264,7 @@ void Runtime::replace(std::string scene, std::optional<uint32_t> seed, const Ses
         checkRegionIds(c);
 #endif
         s.physics.sync(c.world);
+        cloth::update(c, *s.assets, 0);
         s.acoustics.step(c,s.sound,true);
         if (renderer_) {
             if (!s.graphics) s.graphics=renderer_(*s.assets);
@@ -492,6 +494,7 @@ void Runtime::tick() {
     }
     live_->game->afterPhysics(c,dt);
     gameplay("afterPhysics");
+    cloth::update(c, *live_->assets, c.frozen ? 0 : dt);
 #ifdef _WIN32
     live_->sound.collectHeadphones();
 #endif
@@ -636,6 +639,8 @@ Json Runtime::inspect(const UnchangedRow& unchanged) const {
     Json j = scene::worldHeader(c.world);
     auto& rows = (j["entities"] = Json::object()).get_ref<Json::object_t&>();
     for (const auto& [id, entity] : c.world.entities()) {
+        if (entity.mesh && entity.mesh->cloth)
+            j["cloth3d"][id] = c.cloth3D(id);
         const Vec3 position(c.world.spatial(entity, false)[3]);
         std::optional<Mat4> node;
         if (!entity.parentNode.empty())

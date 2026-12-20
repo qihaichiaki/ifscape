@@ -14,11 +14,12 @@ struct MotionTrack {
     double duration = 0;
     size_t first = 0, intervals = 0;
     std::optional<size_t> next, stance;
-    bool bidirectional = false;
+    bool bidirectional = false, hasOpposite = false;
     Planar travel;
     std::optional<double> turnHold;
     bool moves() const { return travel.x * travel.x + travel.z * travel.z >= 1.e-6; }
     bool backwards(Vec2 accepted) const { return bidirectional && glm::dot(accepted, *velocity) < 0; }
+    bool opposes(Vec2 direction) const;
     double clock(double time) const;
     Planar at(double time) const;
 };
@@ -27,7 +28,7 @@ struct MotionChoice {
     size_t track = 0;
     double time = 0;
     MotionDecision3D evidence;
-    bool change = false;
+    bool change = false, reverseSource = false;
 };
 
 struct MotionDatabase {
@@ -36,6 +37,7 @@ struct MotionDatabase {
         std::array<float, 15> low{}, high{}; // only trajectory channels
     };
     std::string model;
+    std::array<size_t, 3> joints{};
     std::array<float, 3> horizons{};
     std::array<double, 6> factors{};
     std::vector<MotionTrack> clips;
@@ -47,7 +49,7 @@ struct MotionDatabase {
     MotionDatabase(const Rig&, const std::string& model, const Json& index);
     MotionFeatures sample(size_t track, double time) const;
     MotionChoice choose(const MotionQuery3D&, std::optional<size_t> track, double time,
-                        std::optional<size_t> finished = {}, double seconds = 0) const;
+                        std::optional<size_t> finished = {}, double seconds = 0, bool wasBackwards = false) const;
 };
 
 struct MatchPlayback {
@@ -56,5 +58,6 @@ struct MatchPlayback {
     size_t current = 0, previous = 0;
     double sourceRate = 1, untilSearch = 0;
     Vec2 sourceSupport{0};
+    bool opposed = false, reverseSource = false;
 };
 } // namespace ifscape::animation

@@ -126,6 +126,29 @@ namespace animation {
 struct GraphState;
 class Sockets;
 }
+namespace cloth {
+class Instance;
+}
+// Dynamic textile on a static glTF surface. Rest positions and pin directions
+// are model local. Simulation, wind and capsule radii use world metres.
+struct Cloth3D {
+    struct Capsule {
+        Vec3 a{}, b{};
+        std::string nodeA, nodeB; // optional joints on the parent
+        float radius = .1f;
+    };
+    std::string pin = "top";
+    std::string proxy; // optional low-resolution glTF simulation surface in the same model space
+    float follow = 0;  // fraction of the anchor motion carried by the simulation frame
+    float band = .01f, density = .18f, stretch = .0001f, bend = 800.f;
+    float damping = .45f, drag = 1.2f, windScale = 1, gust = .35f, gravity = 1;
+    Vec3 wind{0};
+    int substeps = 4, iterations = 3;
+    float teleport = 2.5f, thickness = .008f, friction = .35f;
+    std::optional<float> floor;
+    std::vector<Capsule> capsules;
+    void validate() const;
+};
 // Named glTF subtrees. The closest rule wins, "*" changes the default
 // and "#N" addresses an exact node index. Entity copies share the rules.
 class NodeRules3D {
@@ -168,6 +191,8 @@ struct Mesh {
     NodeRules3D nodes; // geometry only, animation and sockets retain the whole rig
     // Optional .instances stream. One shared, rigid mesh, local placements and sRGB tints.
     std::string instances;
+    std::shared_ptr<const Cloth3D> cloth;
+    std::shared_ptr<cloth::Instance> deformation; // runtime only
     // Overrides are applied after clips and layers. Clear one with std::nullopt.
     void morph3D(std::string_view node, std::string_view target, std::optional<float> weight);
     void play(std::string clip, bool repeat = true, float rate = 1);
@@ -753,6 +778,7 @@ public:
     // Animated glTF node in world space, sampled from the full-detail rig.
     // afterPhysics sees the same pose that will be rendered this tick.
     Mat4 socket(const std::string& entity, std::string_view node) const;
+    Json cloth3D(const std::string& entity, std::optional<size_t> point = {}) const;
     void nodes3D(const std::string& entity, NodeRules3D rules);
     bool nodeVisible3D(const std::string& entity, std::string_view node) const;
     float morph3D(const std::string& entity, std::string_view node, std::string_view target) const;
