@@ -15,7 +15,7 @@ from .document import CAMERAS, Document, require, valid_value
 from . import writeback, records, comparison, composition, lighting, resources, sequences, collision
 from . import collision_mesh, hierarchy, inputs, instance_assets, instance_bake, joints, prefab_export, terrain
 from .scenes import SceneLibrary
-from . import asset_desk, asset_import, preview_entities, thumbnails, model_swap
+from . import asset_desk, asset_import, preview_entities, thumbnails, model_swap, parenting
 from .hosts import for_target
 from toolchain.projects.validate import Check
 from toolchain.inspection.replay import validate_replay
@@ -586,7 +586,7 @@ class Session:
                     "v": PROTOCOL,
                     "host": self.host_info(),
                     "reads": sorted(READS if thumbnails.supported(self) else READS - {"catalog.thumbnails"}),
-                    "hierarchy": hierarchy.describe(),
+                    "hierarchy": {**hierarchy.describe(), "arrange": parenting.describe()},
                     "resources": asset_desk.describe(),
                     "operations": list(OPERATIONS),
                     **(
@@ -734,6 +734,10 @@ class Session:
             if op == "instances.read":
                 return instance_bake.read(self, a)
             if op == "plan":
+                if parenting.ACTIONS.intersection(a):
+                    plan, patch = parenting.prepare(self, a)
+                    self.doc.materialize(patch)
+                    return plan
                 if "replace" in a:
                     return model_swap.prepare(self, a, preview=actor == "ui")[0]
                 query = dict(a)
@@ -1034,6 +1038,8 @@ class Session:
             self.view["solo"] = []
 
     def compose(self, args, actor):
+        if parenting.ACTIONS.intersection(args):
+            return parenting.apply(self, args, actor)
         if "replace" in args:
             return model_swap.apply(self, args, actor)
         plan = composition.plan(self, args)

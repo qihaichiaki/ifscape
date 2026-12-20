@@ -2,6 +2,7 @@
 // instances are a separate read-only collection, never extra scene rows.
 import {$,$$,icon,btn,esc,ptr} from './ui.js';
 import {references} from './material-values.js';
+import {bindParenting} from './parenting.js';
 
 const scopes=[['all','全部'],['mesh','模型'],['light','灯光'],['body3d','碰撞'],['live','动态']];
 const label=e=>e.properties?.name||e.id;
@@ -33,6 +34,7 @@ export class Hierarchy{
     this.list=$('.treebody',root);
     this.header=$('.root-node',root);
     this.slice=$('.tree-slice',root);
+    bindParenting(this);
     this.search.oninput=()=>this.render(0);
     this.search.onkeydown=e=>this.key(e);
     for(const button of $$('[data-scope]',root))button.onclick=()=>{
@@ -94,7 +96,8 @@ export class Hierarchy{
     const body=$('.body-toggle',this.root);
     body.classList.toggle('on',s.view.colliders);
     body.setAttribute('aria-pressed',s.view.colliders);
-    if(selected&&id){
+    const reveal=selected||id&&prev?.document?.values.entities[id]?.parent!==all[id]?.parent;
+    if(id&&reveal){
       for(let key=all[id]?.parent;key;key=all[key]?.parent){
         if(this.collapsed.delete(key))build=true;
       }
@@ -135,7 +138,7 @@ export class Hierarchy{
       }
       this.footer();
     }
-    if(selected)this.reveal();
+    if(reveal)this.reveal();
   }
   live(now){
     const s=this.app.state,remote=s.scene!==s.editorScene;
@@ -295,7 +298,7 @@ export class Hierarchy{
     const s=this.app.state,filter=this.search.value||this.scope!=='all';
     $('.treefoot',this.root).textContent=this.count+' 个对象'+(s.view.hidden.length?' · 隐藏 '+s.view.hidden.length:'')+
       (s.selectedIds.length>1?' · 已选 '+s.selectedIds.length:filter?' · ↑ ↓ 浏览，Enter 定位':
-        s.scene!==s.editorScene?' · 现场只读':s.dimension==='3d'?' · Shift 加选或拖框':'');
+        s.scene!==s.editorScene?' · 现场只读':s.dimension==='3d'?' · Shift 加选 · 拖动挂接':'');
   }
   reveal(id=this.app.state?.selection){
     const index=this.indices.get(id),list=this.list;

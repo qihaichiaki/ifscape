@@ -424,6 +424,7 @@ class Workbench{
     };
     if(this.state.dimension==='3d')menu.编辑.splice(3,0,['添加场景对象',act('catalog'),'plus'],
       ['原位复制',act('duplicate'),'duplicate','Ctrl+D'],['阵列…',act('array'),'layers','Ctrl+Shift+D'],
+      ['编组',act('group'),'layers','Ctrl+G'],['解散组',act('ungroup'),'layers','Ctrl+Shift+G'],
       ['表面散布…',act('scatter'),'grid'],
       ['移除所选…',act('remove'),'trash','Delete'],null,['场景分区…',act('partition'),'globe'],
       ['地形…',act('terrain'),'scene'],['镜头序列…',act('sequence'),'timeline'],null);
@@ -544,7 +545,8 @@ class Workbench{
       this.op('tool',{name:key});
     }
     else if(action==='arrange')this.player.observer.arrange(key);
-    else if(['duplicate','array','scatter','redrawBrush','remove'].includes(action))await compose(this,action);
+    else if(['duplicate','array','scatter','redrawBrush','remove','group','ungroup','detach','reparent'].includes(action))
+      await compose(this,action,action==='reparent'?a:null);
     else if(action==='solo'||action==='soloExit')this.player.observer.solo();
     else if(action==='lighting')await showLighting(this,{tab:j>=0?key:''});
     else if(action==='fillLight')await showLighting(this,{newLamp:true});
@@ -718,6 +720,7 @@ class Workbench{
       <span>布景</span><span>检查器中可按主对象对齐，或点「贴放」后点击另一个模型的表面。按 Esc 取消。</span>
       <span>添加对象</span><span>将模型、预制体或灯光从资源面板拖到场景。单击资源可设置大小、朝向与 ID，Shift 单击场景可连续放置。Enter 提交，Esc 取消。</span>
       <span>Ctrl + D / Delete</span><span>原位复制 / 移除所选对象及子层级。Ctrl + Shift + D 预览复制阵列。</span>
+      <span>Ctrl + G / Ctrl + Shift + G</span><span>编组 / 解散组。层级中拖到另一对象可挂接，拖到场景名可移至根。</span>
       <span>镜头与光照</span><span>在暂停的游戏上试光、对比和构图。选中场景灯光还可调整该灯。应用到草稿后可一次撤销。</span>
       <span>试调材质</span><span>点击物体后在检查器打开材质，Alt 单击可在预览中选取材质。播放画面下方的动态预览可检查摆动和纹理流动。</span>
       <span>${show('focus')} / ${show('grid')} / ${show('projection')}</span><span>聚焦 / 网格 / 正交与透视</span>
@@ -750,10 +753,20 @@ class Workbench{
           if(!this.state.selectedIds.includes(key))await this.select(key);
           if(this.state.selectedIds.includes(key))this.action(action);
         };
-        if(!this.scenes.foreign&&this.state.dimension==='3d'&&Object.hasOwn(this.state.document.values.entities,key)&&!this.review.active)
+        if(!this.scenes.foreign&&this.state.dimension==='3d'&&Object.hasOwn(this.state.document.values.entities,key)&&!this.review.active){
+          const s=this.state,obj=s.document.values.entities[key];
+          if(!s.document.instances?.[key]?.path){
+            if(s.selectedIds.length&&!s.selectedIds.includes(key))rows.push(['把所选挂到此处',()=>
+              this.action('reparent',{ids:s.selectedIds,parent:key,revision:s.revision,copy:s.copy}),'link']);
+            if(obj.parent)rows.push(['移至场景根',run('detach'),'scene']);
+            rows.push(['编组',run('group'),'layers','Ctrl+G']);
+            if(!obj.mesh&&!obj.prefab&&!obj.light&&!obj.probe&&!obj.body3d&&row.querySelector('.fold:not(:disabled)'))
+              rows.push(['解散组',run('ungroup'),'layers','Ctrl+Shift+G']);
+          }
           rows.push(null,['原位复制',run('duplicate'),'duplicate','Ctrl+D'],['阵列…',run('array'),'layers'],
             ['表面散布…',run('scatter'),'grid'],
             ['移除…',run('remove'),'trash','Delete']);
+        }
         this.pop(rows,e);
       }
     });
@@ -772,6 +785,7 @@ class Workbench{
       let action;
       if(this.state.dimension==='3d'&&!this.review.active&&!e.target.closest('#game,#candidate')&&!e.altKey){
         if((e.ctrlKey||e.metaKey)&&e.code==='KeyD')action=e.shiftKey?'array':'duplicate';
+        if((e.ctrlKey||e.metaKey)&&e.code==='KeyG')action=e.shiftKey?'ungroup':'group';
         if(e.code==='Delete'&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey)action='remove';
       }
       if(action){e.preventDefault();this.action(action);return;}
