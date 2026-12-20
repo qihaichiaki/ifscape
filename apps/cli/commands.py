@@ -291,9 +291,19 @@ def dispatch(args, emit):
         raise Problem("usage", "--jobs cannot be combined with --no-build.")
     if tests and (args.platform != "windows" or args.no_build):
         raise Problem("usage", "--tests requires a Windows build and cannot be combined with --no-build.")
+    if args.command == "package" and args.directory_only and (args.platform != "windows" or not args.dest):
+        raise Problem("usage", "Use --directory-only with --platform windows and an explicit --dest.")
     release = (args.command == "package" and not (args.dev or args.test_host)) or getattr(args, "release", False)
     directory = project.build_dir(args.platform, args.build_dir, args.dev, release)
     build_start = time.perf_counter()
+    imports = getattr(args, "imports", None)
+    if args.command == "package" and imports and not args.no_build:
+        # Refuse stale authoring inputs before a potentially expensive compile.
+        # For --no-build the package's live asset hashes are available directly.
+        from toolchain.assets.import_audit import ImportAudit
+
+        imports = ImportAudit(project, imports)
+        imports.require()
     if args.command == "package" and args.no_build:
         from toolchain.projects.project import owned_output
 
@@ -325,7 +335,15 @@ def dispatch(args, emit):
         default = location("build") / "test-hosts" if args.test_host else location("dist") / f"v{VERSION}"
         dest = Path(args.dest).expanduser() if args.dest else default
         delivery = package(
-            project, args.platform, binary, dest, dev=args.dev, test_host=args.test_host, zip_only=args.zip_only
+            project,
+            args.platform,
+            binary,
+            dest,
+            dev=args.dev,
+            test_host=args.test_host,
+            zip_only=args.zip_only,
+            directory_only=args.directory_only,
+            imports=imports,
         )
         delivery["work"]["buildMs"] = build_ms
         return delivery

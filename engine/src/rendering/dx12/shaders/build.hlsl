@@ -79,7 +79,10 @@ void DescriptorsCS(uint2 group : SV_GroupID, uint lane : SV_GroupIndex) {
     }
     float4x4 transform = item.object;
     uint2 address = item.trace.xy;
-    uint mask = (item.flags.y & CastShadow) ? 3 : 2;
+    // Bit 1 participates in radiance. Separate binary blockers (bit 0)
+    // from transmissive filters (bit 2) for opaque early-out shadows.
+    uint mask = 2;
+    if (item.flags.y & CastShadow) mask |= (item.flags.y & Transmissive) ? 4 : 1;
     bool deformed = (item.trace.w != NoOffset && !(item.flags.y & PoseTrace)) || any(batch);
     if (deformed) {
         transform = float4x4(1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1);

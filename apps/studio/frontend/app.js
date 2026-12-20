@@ -9,6 +9,7 @@ import {Review} from './review.js';
 import {sample,timings,clearTiming} from './timing.js';
 import {resolveBindings,validateBindings,formatKey,editAction,flightHint} from './shortcuts.js';
 import {readOverhead} from './overhead-data.js';
+import {placeInView} from './place-in-view.js';
 import {aimLight} from './light-aim.js';
 import {sampleField} from './live-field.js';
 import {showShortcutPanel} from './shortcut-panel.js';
@@ -18,6 +19,7 @@ import {readSequence} from './sequence-data.js';
 import {showSequence} from './sequence.js';
 import {showMotion} from './motion.js';
 import {showMaterials} from './materials.js';
+import {PixelLens} from './pixel.js';
 import {showCollision} from './collision.js';
 import {showJoints} from './joints.js';
 import {openAssets} from './asset-desk.js';
@@ -52,6 +54,7 @@ class Workbench{
     this.docks=new Docks(this);this.player=new Host(this);this.panels=new Panels(this);
     this.review=new Review(this);
     this.preview=new Preview(this);
+    this.pixels=new PixelLens(this);
     this.wire(document);
     $('#modal').addEventListener('close',()=>{if(!$('#modal').open)$('#modal').replaceChildren();});
     window.addEventListener('pagehide',()=>{
@@ -62,6 +65,7 @@ class Workbench{
     addEventListener('unhandledrejection',e=>this.error(e.reason));
   }
   shutdown(){
+    this.pixels.close();
     this.preview.close();
     this.review.compare.close(false);
     this.player.close();this.mix.close();
@@ -287,6 +291,7 @@ class Workbench{
     if(op==='motion')return readMotion(this,args);
     if(op==='focus')return readFocus(this,args);
     if(op==='moveInView')return this.player.observer.moveInView(args);
+    if(op==='placeInView')return placeInView(this.player.observer,args);
     if(op==='overhead')return readOverhead(this.player.observer,args);
     if(op==='aimLight')return aimLight(this.player.observer,args);
     if(op==='lighting.sample')return sampleField(this.player.observer,args);
@@ -329,6 +334,7 @@ class Workbench{
       $('#viewbar .dim-label').before(fly);
     }
     if(s.view.mode==='game'||!this.connected)observer.exitFlight();
+    this.pixels.controls();
     observer.flightUI();
     observer.labels();$('#gameLabel').textContent=s.view.mode==='split'?'游戏':'';
     $('#status').innerHTML=`<span class="health ${this.connected?'':'offline'}"></span><span id="connection">${this.connected?'已连接':'已断开'}</span>${sep}<button id="routeLabel" class="clip" data-action="scenes"></button><span id="statusInfo" class="clip"></span><span class="push"></span><span id="currentTicks" class="mono"></span>${sep}<span class="revision mono" title="副本 ${s.copy}">r${s.revision}</span><span class="version">v${s.version}</span>`;
@@ -349,6 +355,8 @@ class Workbench{
   }
   frame(r,force){
     this.trial?.guard();
+    if(force)this.pixels.controls();
+    else if(this.pixels.root)this.pixels.guard();
     this.fresh=true;
     if(!r.entities)return;
     if(this.review.active)r={...r,playing:this.review.playing};
@@ -559,7 +567,7 @@ class Workbench{
     else if(['duplicate','array','scatter','redrawBrush','remove','group','ungroup','detach','reparent'].includes(action))
       await compose(this,action,action==='reparent'?a:null);
     else if(action==='solo'||action==='soloExit')this.player.observer.solo();
-    else if(action==='lighting')await showLighting(this,{tab:j>=0?key:''});
+    else if(action==='lighting')await showLighting(this,{tab:j>=0?key:'',pin:a?.pin});
     else if(action==='fillLight')await showLighting(this,{newLamp:true});
     else if(action==='materials')await showMaterials(this,key);
     else if(action==='collision')await showCollision(this);
@@ -729,7 +737,7 @@ class Workbench{
       <span>三维多选</span><span>Shift 单击加选或移出，向右拖框按中心加入，向左按相交加入。Ctrl + Shift 拖框移出。拖动彩色方块沿平面移动。</span>
       <span>查找与隔离</span><span>Ctrl + F 搜索对象或资源。↑ ↓ 浏览，Enter 聚焦，Ctrl + Enter 选中所有匹配的三维场景对象。检查器可隔离所选，场景视口按 Esc 退出。</span>
       <span>布景</span><span>检查器中可按主对象对齐，或点「贴放」后点击另一个模型的表面。按 Esc 取消。</span>
-      <span>添加对象</span><span>将模型、预制体或灯光从资源面板拖到场景。单击资源可设置大小、朝向与 ID，Shift 单击场景可连续放置。Enter 提交，Esc 取消。</span>
+      <span>添加对象</span><span>从资源面板拖到场景，或从文件管理器拖入 GLB 并确认导入。放置中按 F 适配画面，再按恢复。Shift 单击可连续放置，Enter 提交，Esc 取消。</span>
       <span>Ctrl + D / Delete</span><span>原位复制 / 移除所选对象及子层级。Ctrl + Shift + D 预览复制阵列。</span>
       <span>Ctrl + G / Ctrl + Shift + G</span><span>编组 / 解散组。层级中拖到另一对象可挂接，拖到场景名可移至根。</span>
       <span>镜头与光照</span><span>在暂停的游戏上试光、对比和构图。选中场景灯光还可调整该灯。应用到草稿后可一次撤销。</span>

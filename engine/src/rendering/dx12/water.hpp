@@ -13,7 +13,7 @@ class Water {
     std::shared_ptr<Sun> sun_;
     Pipeline shade_;
     std::shared_ptr<RawBuffer> grid_;
-    Pipeline passes_[3][2][2];
+    Pipeline passes_[3][3][2];
     bool active_{}, traced_{}, motion_{};
 
   public:

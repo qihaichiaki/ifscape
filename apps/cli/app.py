@@ -68,7 +68,7 @@ def parser(active=None):
         "test": "Execute a replay or all tests/*.json, with a fresh runtime per case",
         "screenshot": "Capture the actual framebuffer as a PNG",
         "benchmark": "Measure fixed updates or rendered frames after a warmup",
-        "package": "Stage a standalone player and a zip with SHA-256 inventory",
+        "package": "Stage a standalone player directory or ZIP with SHA-256 inventory",
     }
     full = active not in descriptions and active not in ("new", "serve", "list")
     if full:
@@ -116,7 +116,19 @@ def parser(active=None):
         if name == "package":
             sub.add_argument("--dest", default=None, help="parent directory for local releases")
             sub.add_argument(
+                "--imports",
+                action="append",
+                metavar="art/imports.json",
+                help="require a current FBX import set and matching shared lock before publishing (repeatable)",
+            )
+            output = sub.add_mutually_exclusive_group()
+            output.add_argument(
                 "--zip-only", action="store_true", help="write the ZIP and manifest without an expanded copy"
+            )
+            output.add_argument(
+                "--directory-only",
+                action="store_true",
+                help="stage a Windows player and manifest without a ZIP (requires --dest)",
             )
             continue
         if name == "timing":

@@ -70,6 +70,28 @@ class Irradiance(unittest.TestCase):
                 inspect_field(self.file)
         self.assertFalse(validate(self.project)["ok"])
 
+    def test_relocated_and_rejected_samples(self):
+        raw = bytearray(self.data)
+        for row in (0, 1):
+            base = HEADER.size + row * (SH.size + MOMENTS.size)
+            coeff = list(SH.unpack_from(raw, base))
+            if row:
+                coeff[27] = 1
+            else:
+                coeff[15], coeff[23] = -0.125, 0.25
+            SH.pack_into(raw, base, *coeff)
+        self.file.write_bytes(raw)
+        info = inspect_field(self.file, detail=True)
+        self.assertEqual((info["relocated"], info["inactive"]), (1, 1))
+        self.assertEqual(info["samples"][0]["offset"], [-0.125, 0, 0.25])
+        self.assertTrue(info["samples"][1]["inactive"])
+        coeff[27] = 2
+        SH.pack_into(raw, base, *coeff)
+        self.file.write_bytes(raw)
+        with self.assertRaisesRegex(ValueError, "placement"):
+            inspect_field(self.file)
+        self.assertFalse(validate(self.project)["ok"])
+
     def test_scene_reference(self):
         good = dict(irradiance="assets/room.irradiance", irradianceIntensity=64, irradianceBlend=0, irradianceBias=0.5)
         write_json(self.scene, dict(name="room", entities=[], environment=good))
@@ -85,7 +107,7 @@ class Irradiance(unittest.TestCase):
 
     def test_live_volume(self):
         good = dict(at=[0, 1, 0], grid=[32, 8, 32], spacing=[0.5, 1, 0.5])
-        for value in (good, dict(good, response=0), False):
+        for value in (good, dict(good, response=0, scroll="xz"), dict(good, scroll="xyz", period=8), False):
             write_json(self.scene, dict(name="room", entities=[], environment={"diffuseGI": value}))
             self.assertTrue(validate(self.project)["ok"])
         for value in (
@@ -96,6 +118,11 @@ class Irradiance(unittest.TestCase):
             dict(good, spacing=[1, 0, 1]),
             dict(good, response=-1),
             dict(good, response=True),
+            dict(good, scroll="xy"),
+            dict(good, period=True),
+            dict(good, period=2.5),
+            dict(good, period=0),
+            dict(good, period=9),
         ):
             write_json(self.scene, dict(name="room", entities=[], environment={"diffuseGI": value}))
             with self.subTest(value=value):

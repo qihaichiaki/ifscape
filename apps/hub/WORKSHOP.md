@@ -39,13 +39,14 @@
 
 ## 选择起点
 
-在工作包根目录运行 `.\Ifscape.Cli.exe hub templates --json`，可以直接查看每种起点的维度、语言、入口、场景、回放和指南。`compilerFree` 列出当前工作包无需另装编译器的平台。这条命令只读随包内容，无需遍历个人工程库。
+在工作包根目录运行 `.\Ifscape.Cli.exe hub templates --json`，可以直接查看每种起点的维度、语言、入口、场景、回放和指南。`compilerFree` 列出当前工作包无需另装编译器的平台，`requirements` 列出特定示例额外需要的平台和显卡能力。这条命令只读随包内容，无需遍历个人工程库，也不检测当前 GPU。
 
 用[离线参考](../../docs/guide.md)查找当前版本的命令、Lua 调用和场景字段。示例来自随包文档和模板。`source` 和 `at` 的文件位置以 `Engine` 目录为准。
 
 ```powershell
 .\Ifscape.Cli.exe guide 角色 落脚 --limit 3 --json
 .\Ifscape.Cli.exe guide --detail lua:footing3D --json
+.\Ifscape.Cli.exe guide --detail doc:template/optics --json
 .\Ifscape.Cli.exe guide --detail "cli:asset partition" --json
 .\Ifscape.Cli.exe guide --check --json
 ```
@@ -54,11 +55,14 @@
 | --- | --- | --- |
 | 从简洁场景起步 | 基础模板 2D 或 3D | `basic2d`、`basic3d` |
 | 调整角色动作和相机 | [第三人称运动](../../templates/locomotion/README.md) | `locomotion` |
+| 观察玻璃折射和焦散 | [星仪陈列室](../../templates/optics/README.md) · Windows · 需独显 DXR 1.1 | `optics` |
 | 学习 C++ 游戏逻辑 | 星点收集、三盏灯 | `2d`、`3d` |
 | 学习 Lua 控制与动作 | 节拍接力、平台动作、[云桥信使](../../templates/thirdperson/README.md) | `lua`、`platformer`、`thirdperson` |
 | 拆解角色表情和程序化美术 | [咕噜](../../examples/minnow/README.md)、云笺驿站 | `minnow`、`skyway` |
 
 在第三人称运动中，按 **W** 向前走上台阶，按住 **Shift** 加速，**空格** 跳跃，**F** 出拳。按 **Tab** 观察移动数据。更多键鼠和手柄操作见[操作说明](../../templates/locomotion/PLAY.md)。人物与动作使用 Quaternius 的 CC0 资源，工程保留[素材来源和重建步骤](../../templates/locomotion/art/SOURCE.md)，导出的玩家包附有 [NOTICE.txt](../../templates/locomotion/NOTICE.txt)。
+
+星仪陈列室固定使用 Windows Direct3D 12。请先确认独立显卡支持 DXR 1.1，再从「新建工程 → 示例工程」创建副本，按[操作说明](../../templates/optics/PLAY.md)观察光学效果。使用集成显卡或面向 Web 创作时，建议先选基础 3D 场景。
 
 新建时会复制示例并分配独立存档 ID。请修改新工程，保留 `Engine` 内的原例。学习资料包括 [场景](../../docs/scenes.md)、[角色](../../docs/character3d.md)、[形态键](../../docs/morph3d.md)、[导航](../../docs/navigation3d.md)、[材质](../../docs/materials.md)、[光照](../../docs/lighting.md)、[声音](../../docs/audio.md) 和 [Studio 三维编辑](../../docs/studio-3d.md)。资料中的 `python ifscape.py` 在工作包根目录可换成 `.\Ifscape.Cli.exe`，引用引擎自带示例时使用 `.\Engine\examples\…`。
 

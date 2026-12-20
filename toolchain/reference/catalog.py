@@ -7,7 +7,15 @@ from hashlib import sha256
 import json
 import re
 
-from toolchain.projects.project import BUNDLED_EXAMPLES, ROOT, TEMPLATE_STEMS, VERSION, Problem, read_object
+from toolchain.projects.project import (
+    BUNDLED_EXAMPLES,
+    ROOT,
+    TEMPLATE_REQUIREMENTS,
+    TEMPLATE_STEMS,
+    VERSION,
+    Problem,
+    read_object,
+)
 from toolchain.workspace.locations import linked
 
 INDEX = "toolchain/reference/guide.json"
@@ -62,12 +70,25 @@ def build(parser_factory):
     for family, names in (("templates", TEMPLATE_STEMS), ("examples", BUNDLED_EXAMPLES)):
         for name in names:
             base = f"{family}/{name}"
+            readme = base + "/README.md"
+            if family == "templates" and _safe(readme).is_file():
+                key = "doc:template/" + name
+                markdown(items, excerpts, readme, read(readme), key=key)
+                if requirements := TEMPLATE_REQUIREMENTS.get(name):
+                    items[key]["requirements"] = requirements
             for path in (
                 base + "/game.json",
                 *_paths(base + "/scenes", "*.json"),
                 *_paths(base + "/assets/scripts", "*.lua"),
             ):
                 starter(items, excerpts, path, read(path))
+    # Template examples also appear on Lua and scene cards. Avoid suggesting
+    # an incompatible project to someone targeting a different platform.
+    for at, excerpt in excerpts.items():
+        if at.startswith("templates/") and "code" in excerpt:
+            requirements = TEMPLATE_REQUIREMENTS.get(at.split("/", 2)[1], {})
+            if "platform" in requirements:
+                excerpt["target"] = requirements["platform"]
     if not any(k.startswith("doc:") for k in items) or not excerpts:
         raise Problem("guide_drift", "Offline reference needs engine docs and starter examples.")
     return {"format": FORMAT, "version": VERSION, "inputs": inputs, "items": items, "excerpts": excerpts}

@@ -1,0 +1,453 @@
+{
+  "name": "星仪陈列室",
+  "camera3d": {
+    "eye": [
+      0.35,
+      1.51,
+      5.22
+    ],
+    "target": [
+      -0.042,
+      0.868,
+      0.11
+    ],
+    "near": 0.021,
+    "far": 21,
+    "fov": 29.6,
+    "focus": 4.89,
+    "aperture": 32
+  },
+  "environment": {
+    "caustics": {
+      "at": [
+        0,
+        0.52,
+        0.55
+      ],
+      "radius": 1.98,
+      "resolution": 512
+    },
+    "ibl": "assets/softbox.ibl",
+    "iblIntensity": 0.65,
+    "iblRotation": -18,
+    "iblBackground": 1,
+    "sky": "#bde6eb",
+    "horizon": "#c4edff",
+    "ambient": "#aecdea",
+    "ground": "#a68d83",
+    "direction": [
+      -0.79,
+      0.61,
+      -0.31
+    ],
+    "intensity": 5.92,
+    "sun": "#ffdda8",
+    "sunSize": 1.76,
+    "shadows": true,
+    "shadowSoftness": 0.67,
+    "fogStart": 7,
+    "fogEnd": 19,
+    "haze": 0,
+    "bloom": 0.243,
+    "bloomThreshold": 1.56,
+    "contrast": 0.955,
+    "filmic": true,
+    "exposure": -0.21,
+    "saturation": 0.939,
+    "samples": 4,
+    "temporalAA": true,
+    "temporalSharpness": 0.065,
+    "horizonOcclusion": true,
+    "ambientOcclusion": 0.684,
+    "occlusionRadius": 0.164,
+    "vignette": 0.183,
+    "reflections": 0.965,
+    "reflectionDistance": 14,
+    "reflectionRoughness": 0.344
+  },
+  "entities": [
+    {
+      "id": "Jade",
+      "position": [
+        -0.291,
+        0.123,
+        -0.116
+      ],
+      "mesh": {
+        "model": "assets/Jade.glb",
+        "materials": {
+          "glass": {
+            "source": "assets/coatings/Jade.material.json"
+          },
+          "white": {
+            "source": "assets/coatings/Quartz.material.json"
+          }
+        }
+      }
+    },
+    {
+      "id": "Amber",
+      "position": [
+        0.766,
+        0.057,
+        0.305
+      ],
+      "mesh": {
+        "model": "assets/Amber.glb",
+        "materials": {
+          "honey": {
+            "source": "assets/coatings/Amber.material.json"
+          },
+          "ruby": {
+            "source": "assets/coatings/Garnet.material.json"
+          }
+        }
+      }
+    },
+    {
+      "id": "Cobalt",
+      "position": [
+        -1.118,
+        0.284,
+        0.523
+      ],
+      "mesh": {
+        "model": "assets/Cobalt.glb",
+        "materials": {
+          "blue": {
+            "source": "assets/coatings/Cobalt.material.json"
+          }
+        }
+      }
+    },
+    {
+      "id": "Pearl",
+      "position": [
+        -0.412,
+        0.161,
+        0.809
+      ],
+      "mesh": {
+        "model": "assets/Pearl.glb"
+      }
+    },
+    {
+      "id": "Ochre",
+      "position": [
+        0.126,
+        0.135,
+        0.811
+      ],
+      "mesh": {
+        "model": "assets/Ochre.glb",
+        "materials": {
+          "honey": {
+            "source": "assets/coatings/Amber.material.json"
+          }
+        }
+      }
+    },
+    {
+      "id": "Bases",
+      "position": [
+        -0.36,
+        0,
+        -0.243
+      ],
+      "mesh": {
+        "model": "assets/Bases.glb"
+      }
+    },
+    {
+      "id": "Plate",
+      "position": [
+        0.766,
+        0,
+        0.305
+      ],
+      "mesh": {
+        "model": "assets/Plate.glb"
+      }
+    },
+    {
+      "id": "Circle0",
+      "position": [
+        -0.904,
+        0,
+        0.559
+      ],
+      "mesh": {
+        "model": "assets/Circle0.glb"
+      }
+    },
+    {
+      "id": "Circle1",
+      "position": [
+        0.716,
+        0,
+        0.255
+      ],
+      "mesh": {
+        "model": "assets/Circle1.glb"
+      }
+    },
+    {
+      "id": "SapphireRest",
+      "position": [
+        -1.118,
+        0,
+        0.523
+      ],
+      "mesh": {
+        "model": "assets/SapphireRest.glb"
+      }
+    },
+    {
+      "id": "PearlRest",
+      "position": [
+        -0.412,
+        0,
+        0.809
+      ],
+      "mesh": {
+        "model": "assets/PearlRest.glb"
+      }
+    },
+    {
+      "id": "TopazRest",
+      "position": [
+        0.126,
+        0,
+        0.811
+      ],
+      "mesh": {
+        "model": "assets/TopazRest.glb"
+      }
+    },
+    {
+      "id": "Travertine",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "mesh": {
+        "model": "assets/Travertine.glb"
+      }
+    },
+    {
+      "id": "Golden",
+      "position": [
+        0,
+        0,
+        0
+      ],
+      "mesh": {
+        "model": "assets/Golden.glb"
+      }
+    },
+    {
+      "id": "Strip0",
+      "position": [
+        -3.15,
+        1.9,
+        0.86
+      ],
+      "mesh": {
+        "model": "assets/Strip0.glb",
+        "castShadow": false
+      }
+    },
+    {
+      "id": "Strip1",
+      "position": [
+        -3.15,
+        1.9,
+        1.29
+      ],
+      "mesh": {
+        "model": "assets/Strip1.glb",
+        "castShadow": false
+      }
+    },
+    {
+      "id": "Strip2",
+      "position": [
+        3.32,
+        2.0,
+        0.549
+      ],
+      "mesh": {
+        "model": "assets/Strip2.glb",
+        "castShadow": false
+      }
+    },
+    {
+      "id": "Strip3",
+      "position": [
+        0.211,
+        4.13,
+        -0.879
+      ],
+      "mesh": {
+        "model": "assets/Strip3.glb",
+        "castShadow": false
+      }
+    },
+    {
+      "id": "wash",
+      "position": [
+        -0.744,
+        1.438,
+        -1.5
+      ],
+      "light": {
+        "range": 2.2,
+        "color": "#feb074",
+        "intensity": 5.68
+      }
+    },
+    {
+      "id": "bounce",
+      "position": [
+        1.323,
+        0.721,
+        1.618
+      ],
+      "light": {
+        "range": 2.589,
+        "color": "#98c9ff",
+        "intensity": 1.383,
+        "sourceRadius": 0.232
+      }
+    },
+    {
+      "id": "Meridian",
+      "position": [
+        -0.291,
+        0.838,
+        -0.116
+      ],
+      "mesh": {
+        "model": "assets/Meridian.glb"
+      }
+    },
+    {
+      "id": "Ecliptic",
+      "position": [
+        -0.291,
+        0.838,
+        -0.116
+      ],
+      "mesh": {
+        "model": "assets/Ecliptic.glb"
+      }
+    },
+    {
+      "id": "Equator",
+      "position": [
+        -0.291,
+        0.838,
+        -0.116
+      ],
+      "mesh": {
+        "model": "assets/Equator.glb"
+      }
+    },
+    {
+      "id": "Axis",
+      "position": [
+        -0.291,
+        0.838,
+        -0.116
+      ],
+      "mesh": {
+        "model": "assets/Axis.glb"
+      }
+    },
+    {
+      "id": "orb",
+      "position": [
+        -0.278,
+        0.847,
+        -0.112
+      ],
+      "light": {
+        "color": "#ffda92",
+        "intensity": 0.485,
+        "range": 1.3,
+        "sourceRadius": 0.066
+      }
+    },
+    {
+      "id": "ember",
+      "position": [
+        0.624,
+        0.453,
+        -0.511
+      ],
+      "light": {
+        "color": "#ffa25d",
+        "intensity": 2.9,
+        "range": 1.65,
+        "sourceRadius": 0.066
+      }
+    },
+    {
+      "id": "fill",
+      "position": [
+        -1.064,
+        0.894,
+        -0.57
+      ],
+      "light": {
+        "color": "#64eaff",
+        "intensity": 1.81,
+        "range": 1.78,
+        "sourceRadius": 0.066
+      }
+    },
+    {
+      "id": "ledge",
+      "position": [
+        -1.921,
+        1.47,
+        1.613
+      ],
+      "light": {
+        "color": "#ffdfb4",
+        "intensity": 3.62,
+        "range": 3.27,
+        "sourceRadius": 0.066
+      }
+    },
+    {
+      "id": "silver",
+      "position": [
+        0.294,
+        2.406,
+        0.057
+      ],
+      "light": {
+        "color": "#c3ecff",
+        "intensity": 0.49,
+        "range": 2.36,
+        "sourceRadius": 0.066
+      }
+    },
+    {
+      "id": "blue",
+      "position": [
+        -1.358,
+        0.45,
+        -0.039
+      ],
+      "light": {
+        "color": "#76afff",
+        "intensity": 0.915,
+        "range": 1.25,
+        "sourceRadius": 0.066
+      }
+    }
+  ]
+}

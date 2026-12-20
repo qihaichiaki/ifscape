@@ -8,6 +8,23 @@
     {"op": "tap", "key": "1"},
     {"op": "assert", "path": "/state/lit", "eq": 6},
     {"op": "reset"},
+    {"op": "mouse", "x": 400, "y": 290, "button": "LEFT", "down": true},
+    {"op": "mouse", "x": 400, "y": 290, "button": "LEFT", "down": false},
+    {"op": "advance", "frames": 1},
+    {"op": "assert", "path": "/state/lit", "eq": 0},
+    {"op": "assert", "path": "/state/hover", "eq": 0},
+    {"op": "mouse", "x": 347, "y": 341, "button": "LEFT", "down": true},
+    {"op": "mouse", "x": 640, "y": 341, "button": "LEFT", "down": false},
+    {"op": "advance", "frames": 1},
+    {"op": "assert", "path": "/state/lit", "eq": 1},
+    {"op": "assert", "path": "/state/hover", "eq": 2},
+    {"op": "mouse", "x": 640, "y": 341, "button": "LEFT", "down": true},
+    {"op": "mouse", "x": 640, "y": 341, "button": "LEFT", "down": false},
+    {"op": "mouse", "x": 640, "y": 341, "button": "LEFT", "down": true},
+    {"op": "mouse", "x": 640, "y": 341, "button": "LEFT", "down": false},
+    {"op": "advance", "frames": 1},
+    {"op": "assert", "path": "/state/lit", "eq": 1},
+    {"op": "reset"},
     {"op": "assert", "path": "/state/lit", "eq": 0}
   ]
 }

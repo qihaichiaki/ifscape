@@ -1,4 +1,10 @@
 .material-link{padding:0 10px;flex-wrap:wrap}
+#matDeltaLayer{position:absolute;inset:0;pointer-events:none;z-index:3;background:#000}
+#matDeltaLayer img{width:100%;height:100%;display:block}
+#matDeltaLayer span{position:absolute;border:1px dashed #87f6e2b3}
+#matDeltaLayer output{position:absolute;bottom:8px;left:8px;right:8px;line-height:1.55;
+  padding:5px 9px;border-radius:4px;color:var(--mint);background:#14232dd9;width:fit-content;max-width:95%}
+#lightFrame:has(#matDeltaLayer:not([hidden])) #lightWipe{visibility:hidden}
 .lighting-tabs:has([data-light-tab="library"]) button{padding-inline:1px;white-space:nowrap}
 #matLibrary .mat-command,.mat-current label{
   display:flex;align-items:center;gap:5px;min-width:0;margin:7px 0
@@ -59,6 +65,9 @@
 .material-row button.mat-inherit.auto:after{content:'A';font:10px monospace;color:var(--mint)}
 .material-row.touched button.mat-inherit{color:var(--gold)}
 .material-row input.automatic{color:#9dabbd}
+#glassSamples:not([hidden]){display:flex;gap:3px;margin:0 0 13px}
+#glassSamples span{flex:1;font-size:11px;color:var(--muted);text-align:center}
+#glassSamples i{display:block;height:18px;border-radius:3px;margin-bottom:4px}
 .material-link .picked-surface{
   display:grid;grid-template-columns:1fr auto;gap:5px;align-items:center;background:#242a32;
   order:2;width:100%;height:auto;text-align:left;padding:6px 8px;color:#c3cfdb;margin:-4px 0 5px;border-color:var(--hair)

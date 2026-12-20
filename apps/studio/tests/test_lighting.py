@@ -141,6 +141,63 @@ class Lighting(unittest.TestCase):
         self.save()
         self.assertEqual(self.source.read_bytes(), self.raw)
 
+    def test_sun_glass_fit_and_sparse_save(self):
+        from math import dist
+
+        query = self.op("lighting", only="caustics")
+        self.assertIs(query["environment"]["caustics"], False)
+        self.assertEqual(query["changes"], [])
+        fit = self.op("lighting", only="caustics", glass=[0, 2, 0], receiver=[0, 0, 0], resolution=512)
+        self.assertEqual(fit["caustics"], dict(at=[0, 1, 0], radius=1.25, resolution=512, blend=1))
+        self.assertEqual(fit["sunDirection"], [0, 1, 0])
+        self.assertEqual(fit["spacing"], 5 / 512)
+        self.assertEqual(fit["rays"], 512**2)
+        self.assertFalse(self.session.doc.diff())
+        self.op("edit", changes=fit["changes"])
+        self.save()
+        self.assertEqual(read_object(self.source)["environment"], dict(caustics=fit["caustics"]))
+        self.op("undo")
+        self.save()
+        self.assertEqual(self.source.read_bytes(), self.raw)
+        self.op("compose", add=[dict(source="@cube", id="glass", position=[0, 1, 0])])
+        fit = self.op("lighting", only="caustics", id="glass", receiver=[0, -4, 0])
+        zone = fit["caustics"]
+        for p in ([0.5, 1.5, 0.5], [-0.5, 0.5, -0.5], [0, -4, 0]):
+            self.assertLess(dist(zone["at"], p), fit["fullRadius"])
+        with self.assertRaises(Problem):
+            self.op("lighting", only="caustics", id="glass", glass=[15, 9, 0], receiver=[0, 1, 0])
+
+    def test_sun_glass_rejects_bad_shapes(self):
+        original = dict(at=[0, 0, 1], radius=2)
+        for value in [
+            True,
+            0,
+            [],
+            {},
+            dict(original, at=[0, 2]),
+            dict(original, radius=False),
+            dict(original, resolution=120),
+            dict(original, blend=1.1),
+            dict(original, extra=2),
+            dict(original, at=[0, 0, 100001]),
+        ]:
+            with self.subTest(value=value), self.assertRaises(Problem):
+                self.op("edit", path="/environment/caustics", value=value)
+        for args in [
+            dict(glass=[1, 1, 1]),
+            dict(glass=[0, 1, 0], receiver=[0, 1, 0]),
+            dict(id="unknown"),
+            dict(glass=[0, 10000, 0], receiver=[0, 0, 0]),
+            dict(resolution=512),
+        ]:
+            with self.subTest(args=args), self.assertRaises(Problem):
+                self.op("lighting", only="caustics", **args)
+        self.assertFalse(self.session.doc.diff())
+        self.op("edit", path="/environment/caustics", value=original)
+        self.assertEqual(self.op("lighting", only="caustics")["rays"], 256**2)
+        self.op("edit", path="/environment/caustics", value=False)
+        self.assertFalse(self.session.doc.diff())
+
     def test_shared_mirror_and_material_are_one_edit(self):
         self.op("compose", add=[{"source": "@cube", "id": "wall", "position": [0, 1, 0]}])
         prefix = "/entities/wall/mesh/materials/*"

@@ -54,7 +54,11 @@ python ifscape.py run $p --renderer d3d12
 
 [在房间里布置光场](lighting.md#让反弹光跟着灯和门移动)后，D3D12 从世界空间发射射线，读取真实材质和灯光，更新距离矩、九项球谐光照和前一轮的反弹贡献。单独烘焙时用更多方向和固定的归约次序。连续帧采用分层的八面体方向采样，按颜色通道估计变化速度。光照剧变时减弱时序平均，连续同向变化时加快响应。反馈采样采用更严格的遮挡判断，减少串色在相邻区域内逐轮扩散。
 
-取样和可见性的设计参考 [Majercik 等的 DDGI](https://jcgt.org/published/0008/02/01/) 和[生产环境的更新策略](https://jcgt.org/published/0010/02/01/)。当前实现没有自动重定位或级联网格，布点仍需避开实体内部。
+取样和可见性的设计参考 [Majercik 等的 DDGI](https://jcgt.org/published/0008/02/01/) 和[生产环境的更新策略](https://jcgt.org/published/0010/02/01/)。单个网格覆盖一个区域，尚无多级网格。
+
+重定位参考 [RTXGI 的背面命中判据](https://github.com/NVIDIAGameWorks/RTXGI-DDGI/blob/main/rtxgi-sdk/shaders/ddgi/ProbeRelocationCS.hlsl)。每组从格点沿正负三轴发射六条射线，找出单面实体最近的出口，按对应轴间距归一。移动不超过 0.45 格，超过 0.42 格仍未到达已知出口的点会停用。一格以外的背面须在同一轴的正负方向均命中才判为深埋。八邻域权重沿用规则格点，距离与朝向使用修正位置。超过 0.05 格的突变会放弃原点的时序平均。重定位信息存放在第 3 至 6 个球谐向量的第四分量中（从 0 计数），不参与曝光。
+
+[移动光场](lighting.md#沿街道和地形移动)采用[跟随目标的整格移动](https://github.com/NVIDIAGameWorks/RTXGI-DDGI/blob/main/docs/DDGIVolume.md)。每个格点的射线起点、采样序列和轮换分组都取决于整数世界坐标。当前轮投射时按上一轮的网格原点读取间接反弹，写入新位置对应的缓冲区。距离矩、照度及其变化率一起保留，未重叠的格点不使用旧值。
 
 ## 间接光遮蔽
 
@@ -78,13 +82,47 @@ python ifscape.py run $p --renderer d3d12
 
 单次捕获使用居中的采样位置。可在 `study` 加 `--history 16` 观察连续画面，查看 `stage.temporal` 的 `samples`、`invalid`、`skins` 和 `reset`。同一时刻反复截图不会继续累积。可参考 [Playdead 的运动重投影经验](https://www.gdcvault.com/play/1022970/Temporal-Reprojection-Anti-Aliasing-in)和 [Epic 的历史样本判定](https://dev.epicgames.com/documentation/en-us/unreal-engine/temporal-super-resolution-in-unreal-engine)。若境的测试分别比较静态细节、移动闪烁、遮挡移除和重复截图。
 
+为减少玻璃后的灯丝、金属微光和细边缘在采样点之间闪烁，D3D12 还记录每个像素在时序混合前的亮度和变化方向。只有深度连续、移动缓慢且亮暗反复交替时才放宽裁剪。周围像素同步变亮或变暗时优先保留灯光变化。时序缓存合计每像素 28 字节。细于一个像素的独立闪灯可能被平滑，静止表面上的微光消失后可能多留数帧。可运行 `tests/visual/temporal.py --renderer d3d12` 检查细线、连续闪灯和移动遮挡。
+
+## 控制场景分辨率
+
+可在 `environment` 中设置 `"renderScale": 0.667`。范围 0.5 到 1，默认 1。仅 D3D12 启用。小于 1 时自动重建，三维采样宽高取显示区域乘以比例后四舍五入，二维画布、文字、输入坐标和最终截图保持输出尺寸。运行时通过 `c.environment({renderScale=.75})` 调整。比例变化时需要重新分配目标并重新积累历史，适合画质档位切换。
+
+采样和显示使用两套坐标。每帧按投影抖动位置把低分辨率样本分配到显示像素，沿运动矢量检查深度、颜色与遮挡变化。历史图保存显示分辨率的线性 HDR、深度和样本权重。半透明网格和粒子独立合成，避免把不具备运动信息的光效留在历史图里。设计参考 [GPUOpen 的时间重建说明](https://gpuopen.com/manuals/fidelityfx_sdk/techniques/super-resolution-upscaler/) 与 [Epic 的时序超分辨率](https://dev.epicgames.com/documentation/unreal-engine/temporal-super-resolution-in-unreal-engine)。实现使用若境自己的着色器。
+
+材质贴图按显示像素选择 mip。若细金属边缘、植被轮廓或栏杆依然闪烁，可搭配 `samples: 4`。重建时直接按[硬件样本位置](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/sm5-object-texture2dms-getsampleposition)合并覆盖样本，避免先在低分辨率下把边缘模糊一次。在同一三角形内仍可共享一次着色，镜面高光和透明纹理不等于四次独立渲染。
+
+用 `stage.temporal.inputSize`、`outputSize`、`upscaling` 结合 `benchmark --profile` 对照。先试 0.75，再观察快速横移、文字贴图、发丝、透明边缘和镜头切换。单次捕获只有空间重建，连续观测使用 `study --history 16`。低比例会丢失细节，尤其在新露出的背景、闪光和细栏杆上。
+
+在 `study --surfaces` 与 `--pixel` 中仍按成片位置取样。`rasterPixel` 与 `rasterSize` 表示当前帧最近的实际采样位置和输入尺寸。世界坐标按此还原。`finalRGB` 取自最终显示像素，含历史贡献、后期和叠层，可能与当前单个样本差别很大。
+
 ## 真实几何反射
 
 用 `environment.reflections` 控制场景中抛光表面的动态反射强度，范围 0 到 1。若只想让指定物件参与，把全局强度设为 0，在相应材质设置 `mirror`。两者取较强的一项。D3D12 使用 DXR 1.1，每个可见表面根据实际法线选择反射方向，能映出镜头后方的物件。无需设置平面位置。OpenGL 的 `mirrorScale` 和 `reflectionThickness` 对此路径无效。
 
 反射会替换一部分环境镜面光。命中后取三角形上实际的纹理、实例颜色、骨骼与材质，评估太阳、局部灯光和环境贴图。纹理采样使用[射线锥足迹](https://link.springer.com/chapter/10.1007/978-1-4842-7185-8_7)。`reflectionDistance` 以米为单位，超出范围或射线没有命中时保留原环境光。`reflectionRoughness` 为全局反射的粗糙度上限。专门指定的镜面使用材质粗糙度过滤，接触处更清晰。
 
-当前仅一次反射，支持不透明和镂空几何。透射、半透明和镜中镜不在此通道内。反射内部灯光使用锐利阴影，粗糙反射的模糊是屏幕近似。统计见 `stage.reflections`，其中 `materialMirrors` 为设置了镜面的不透明材质批次数。额外目标每像素 24 字节，帧分析中看 `reflectionTrace`、`reflectionFilter` 和不透明绘制。可运行 `tests/visual/reflections.py --renderer d3d12`，另给工作目录和报告目录。
+当前支持一次镜面反射和后续介质折射。半透明混合和镜中镜不在此通道内。反射内部灯光使用锐利阴影，粗糙反射的模糊是屏幕近似。统计见 `stage.reflections`，其中 `materialMirrors` 为设置了镜面的不透明材质批次数。额外目标每像素 24 字节，帧分析中看 `reflectionTrace`、`reflectionFilter` 和不透明绘制。可运行 `tests/visual/reflections.py --renderer d3d12`，另给工作目录和报告目录。
+
+启用[材质折射](materials.md)后，主视图、反射、水面和光场可以透过有色介质。主视图按可见表面追踪并过滤透射光，另需每像素 24 字节。检查 `stage.transmissiveDraws`、`stage.refractions` 和 `refractionTrace`。玻璃占据的屏幕面积、内外界面数量以及玻璃背后的复杂度都会影响帧耗。没有透射材质的场景使用独立的着色器变体。
+
+## 折射焦散
+
+玻璃球、盛水的瓶子和打磨过的宝石会把太阳光集中到附近的表面。Windows D3D12 可在 `environment` 中圈定一个世界空间球体。把玻璃、折射路径和接收面都放进球内。
+
+```json
+{"shadows":true,"caustics":{"at":[0,0.52,0.55],"radius":2,"resolution":512,"blend":1}}
+```
+
+玻璃需要开启投影并设置 `refraction`，实心介质的 `thickness` 要大于 0。接收面需要开启接收阴影。用粗糙度、太阳大小和阴影柔度改变焦点的清晰程度。设 `caustics:false` 关闭，可用 Lua 的 `c.environment` 在运行时切换。
+
+- `at` 是球心，`radius` 为 0.01 到 1000 米。半径的前 82% 保持设定强度，外沿平滑过渡。先缩小球体再加采样，可以节省显存。
+- `resolution` 是沿太阳投影面每边发出的光线数，可选 64、128、256、512 或 1024，默认 256。最细落点间距为 `4 × radius / resolution` 米。256、512 和 1024 分别约用 2、8 和 32 MiB。
+- `blend` 从 0 到 1 混合直线透光与折射聚光，默认 1。玻璃截获的那部分直射光会按比例扣除。在表面检视中，`sunVisibility` 表示直射路径，`direct` 包含收到的聚光。查看 `stage.caustics` 和帧分析中的 `caustics`，后者只计发射和存储，读取耗时随材质着色统计。
+
+实现参考[光子投射与光束足迹](https://developer.nvidia.com/blog/generating-ray-traced-caustic-effects-in-unreal-engine-4-part-1/)。若境按三角面主轴和高度在世界空间积累通量。光线穿越介质时沿用折射、全反射和吸收计算，根据邻近落点和光束角宽选择不同大小的网格。镜头外的落点仍可参与反射、透射和实时漫反射光场。
+
+目前仅模拟太阳穿过介质后的漫反射聚光。局部灯、反射聚光、海面、粒子、混合透明和离线烘焙不产生这一效果。接收面相距不到一个网格时可能串光，法线转折处可能出现接缝。很大的磨砂足迹、复杂遮挡和高度分散的落点会受到网格与固定容量限制。可用 `tests/visual/caustics.py` 检查光斑位移、球透镜能量、运动稳定性、颜色和遮挡。
 
 ## 镜头
 

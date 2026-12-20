@@ -21,6 +21,8 @@ struct FieldGrid {
 // Matches the std430 structure in irradiance.glsl. The visibility pair is
 // the first two distance moments, each stored as a normalized unsigned short.
 struct FieldSample {
+    // Spare w components of rows 3..5 hold world-space relocation.
+    // Row 6 flags a point rejected inside a solid.
     std::array<Vec4, 9> sh{};
     std::array<uint32_t, 16 * 16> visibility{};
 };

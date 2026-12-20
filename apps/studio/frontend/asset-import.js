@@ -27,15 +27,19 @@ export function fileDrop(root,choose){
     root.classList.remove('asset-drag');
     if(!e.dataTransfer.types.includes('Files'))return;
     e.preventDefault();
-    if(e.dataTransfer.files.length)choose(Array.from(e.dataTransfer.files));
+    if(e.dataTransfer.files.length)choose(Array.from(e.dataTransfer.files),e);
   });
 }
 
-export function review(desk,files,folder,names=files.map(f=>f.name)){
+export function review(desk,files,folder,names=files.map(f=>f.name),drop,selectedModel){
   const total=files.reduce((n,f)=>n+f.size,0),formats=types.split(',');
+  const models=drop?files.slice(0,64).flatMap((f,i)=>ext(f.name)==='.glb'?[i]:[]):[];
   const tool=desk.paint(`<h2>导入副本<small>${files.length} 项 · ${bytes(total)}</small></h2>
     <p>选择工程内的目标目录。可直接修改副本名称。原件保持不变，同名文件不会覆盖。</p>
     <label class="asset-rename">目标目录<input id="assetImportFolder" value="${esc(folder)}" spellcheck="false"></label>
+    ${models.length?`<label class="asset-rename">原落点预览<select id="importPlace">
+      ${models.map(i=>`<option value="${i}">${esc(names[i])}</option>`).join('')}<option value="">仅导入</option>
+      </select></label><p>导入后可按 F 适配画面，Enter 放置，Esc 取消放置。已导入的副本会保留。</p>`:''}
     <div class="asset-sources scroll">${files.slice(0,64).map((file,i)=>`<label>
       <span class="clip" title="${esc(file.name)}">${esc(file.name)}</span><small>${bytes(file.size)}</small>
       <input data-import-name aria-label="${esc(file.name)} 的副本名称" spellcheck="false" value="${esc(names[i])}"></label>`).join('')}</div>
@@ -43,11 +47,13 @@ export function review(desk,files,folder,names=files.map(f=>f.name)){
     <div id="assetTransfer"><p role="status"></p><progress hidden max="${total}" value="0"></progress></div>
     <div class="asset-approve"><button id="assetCancelImport">取消</button>
       <button class="primary" id="assetApplyImport">${icon('plus',14)}校验并导入</button></div>`);
-  const inputs=$$('[data-import-name]',tool);
+  const inputs=$$('[data-import-name]',tool),place=$('#importPlace',tool);
+  if(place&&selectedModel!==undefined)place.value=selectedModel;
   const status=$('#assetTransfer p'),bar=$('#assetTransfer progress');
   const dest=$('#assetImportFolder'),apply=$('#assetApplyImport');
   const list=()=>inputs.map(({value},i)=>({file:dest.value.replace(/\/$/,'')+'/'+value,bytes:files[i].size}));
   const refresh=()=>{
+    if(place)models.forEach((id,i)=>{place.options[i].textContent=inputs[id].value;});
     const paths=list().map(v=>v.file.toLowerCase());
     const problem=files.length>64||total>512*1024**2?'请拆分成较小的批次。':
       files.some(f=>ext(f.name)==='.fbx')?'请把 FBX 和贴图放入工程 art/，再用 Windows 工作台的「FBX 导入与更新」。':
@@ -61,11 +67,13 @@ export function review(desk,files,folder,names=files.map(f=>f.name)){
   };
   for(const field of [dest,...inputs])field.oninput=refresh;
   refresh();
-  $('#assetCancelImport').onclick=()=>desk.folder(desk.path);
+  $('#assetCancelImport').onclick=()=>drop?desk.dialog.close():desk.folder(desk.path);
   apply.onclick=async()=>{
     if(!desk.valid()||apply.disabled)return;
     const current=()=>desk.valid()&&bar.isConnected;
     const selected=list(),names=inputs.map(i=>i.value),folder=dest.value;
+    const source=place?.value?selected[+place.value].file:'';
+    if(place)place.disabled=true;
     for(const field of [apply,dest,...inputs])field.disabled=true;
     bar.hidden=false;
     status.textContent='正在核对工程和目标文件名…';
@@ -76,7 +84,7 @@ export function review(desk,files,folder,names=files.map(f=>f.name)){
       if(!reply)throw issue||Error('传输中断。');
       return reply;
     };
-    const again=target=>()=>review(target,files,folder,names);
+    const again=target=>()=>review(target,files,folder,names,drop,place?.value);
     try{
       const start=await send({action:'begin',stamp,files:selected});
       token=start.token;
@@ -106,6 +114,12 @@ export function review(desk,files,folder,names=files.map(f=>f.name)){
         return;
       }
       token=null;
+      if(drop)app.panels.imported(result.files);
+      if(source&&result.files.includes(source)){
+        app.toast('已导入 '+result.count+' 项。请确认落点。');
+        try{await app.panels.catalog.fromDrop(source,drop);}catch(error){app.error(error);}
+        return;
+      }
       desk.reopen(result.files[0]);
       app.toast('已导入 '+result.count+' 项。');
     }catch(error){

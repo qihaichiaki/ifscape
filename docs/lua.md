@@ -63,6 +63,8 @@ c.state.onPlatform = moved.floorId == floor.id
 
 在 3D 场景的 `afterPhysics` 中，`c.cameraRay` 根据鼠标生成世界射线，`c.raycast` 查询 50 米内的实体碰撞。纯渲染网格没有碰撞体。`c.waterAt` 给出海面高度、速度和法向量，没有海面时返回空值。
 
+按下位置可能与最新光标位置不同。需要处理快速拖动或一次模拟步中的多次按下时，见[点击与 3D 拾取](pointer.md)。
+
 ```lua
 local ray = c.cameraRay(c.mouse.x, c.mouse.y)
 local hit = c.raycast(ray.origin, ray.direction, 50)

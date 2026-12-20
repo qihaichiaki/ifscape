@@ -79,6 +79,7 @@ python ifscape.py hub player '..\MyGame' --icon '.\art\mark.png' --cover '.\art\
 - 同时构建不同工程时，只有一份构建会改写共享引擎库。引擎就绪后，使用相同源码和工具配置的工程可以同时编译和链接游戏。`work.engine.waitMs` 记录等待时间，`work.engine.reused` 为 `true` 表示本次借用了其他工程正在使用的引擎结果，跳过了引擎构建。若等待期间修改了引擎，请保存修改后重试。同一工程的同一输出目录仍只能由一份构建写入。
 - Windows 源码版的日常共享构建会复用相同工具环境下的 MSVC 检测结果，并在各自的模式内共享窗口入口和 Lua 宿主。新 Lua 工程仍会生成专属图标与版本资源，链接独立的可执行文件。新 C++ 工程还会编译自己的源码和适用的预编译头。自带 Lua 播放器的工作包继续免编译器运行纯脚本项目。
 - 带 `src/*.cpp` 入口的工程可以在 `src/` 及子目录放置辅助 `.c` 模块。从 C++ 调用时请用 `extern "C"` 声明相关函数。构建系统会在添加、移除文件时更新模块清单，并分别按 C 和 C++ 编译。C++ 预编译头只供首行直接包含 `<ifscape/ifscape.hpp>` 的 C++ 源文件使用。纯 Lua 工程没有 C++ 入口，不编译单独放置的 `.c` 文件。
+- Windows 编译失败时先看 `error.message`。识别到编译器输出后，`error.diagnostics` 按出现顺序保留最多 6 条不同的错误。`stage=compile` 按 `file` 和从 1 开始的 `line`、`column` 定位，只有编译器报告列号时才有 `column`。`scope=project` 相对游戏目录，`engine` 相对引擎源码根目录，`reported` 沿用编译器路径。路径可能受 `#line` 影响，修改前请核对。`stage=link` 给出目标文件或链接器和错误码。`moreDiagnostics` 为真表示诊断已截断，`error.log` 保留原日志末尾。去掉 `--json` 可直接查看工具完整输出。
 - Windows 上若 `build --json` 的错误含 `compilerRetry: true`，请修复 MSVC 报出的 C/C++ 错误或 DXC 指出的着色器语法错误，再执行原构建命令，保留原构建目录。引擎和游戏分别复用 Ninja 已编译的对象。失败期间 `--no-build` 仍会拒绝启动。只有能识别全部失败编译项、且失败前后输入核对一致时才记录一次性重试信息。进程中断、链接失败、预编译头异常、文件改名、用旧时间戳恢复源码或构建记录变化会保守地重建受影响的编译目录。
 - 游戏清单、场景和资源使用完整内容摘要。即使只改了一个字节，随后又还原了文件时间，下一次常规构建也会发现。源码目录、存档、反馈和引擎缓存不要混进 `assets/` 或 `scenes/`。
 - 多个 glTF 模型引用同一个外部文件时，`validate` 会在本次校验中复用首次核对的长度，并在结束前复查共享文件的路径和长度。若校验报告共享依赖发生变化，等素材导出完成后再次校验。每个模型的路径大小写与缓冲区长度要求仍分别检查。
@@ -129,7 +130,7 @@ python ifscape.py inspect $p -p windows --no-build --render --renderer gl43 --se
 python ifscape.py package $p -p windows --dest ..\ship --zip-only --json
 ```
 
-GL43 的可重复采样 3D 材质可使用压缩纹理。GL33、2D 与字体继续使用原图。Studio 和 `--dev` 共创版及 Web 构建均跳过预处理。用 `--render` 实绘后检查实际命中，不能从包中存在 DDS 推断显存节省。
+D3D12 和 GL43 的 3D 材质可使用压缩纹理。GL43 只对可重复采样的材质启用压缩。2D 与字体继续使用原图。Studio 和 `--dev` 共创版及 Web 构建均跳过预处理。用 `--render` 实绘后检查 `resources.gpu.cookedTextures` 的实际命中，不能从包中存在 DDS 推断显存节省。
 
 `build --json` 的 `work.resources.textures` 记录以下信息。
 
@@ -157,6 +158,32 @@ python ifscape.py hub export $p -p windows --dest ..\trials --zip-only --json
 
 `package` 会复用同名目标，发现本地改动时停止。若目标已包含展开目录，改成只生成 ZIP 时应指定新的 `--dest`。需要保留多个版本时用 `hub export`，每次会创建新的子目录。两者均不上传文件。分享前检查来源和分发许可。
 
+### 只在本机运行 Windows 玩家
+
+用 `--directory-only` 跳过 ZIP 压缩和读回。请显式传 `--dest`，与 ZIP 交付使用不同的父目录。工作包中用 `.\Ifscape.Cli.exe` 替换 `python ifscape.py`。
+
+```powershell
+$build = python ifscape.py package $p -p windows --directory-only --dest ..\local-play --json | ConvertFrom-Json
+if ($build.ok) { & (Join-Path $build.directory "$($build.project).exe") }
+```
+
+保留玩家旁边的 `.manifest.json` 清单。目录中包含与通常交付完全相同的游戏、说明和许可，仍会在目标盘暂存一份完整新目录再替换。重新导出前关闭正在运行的玩家。若目录里新增了反馈或其他文件，请保留现有目录并更换 `--dest`。`player_busy` 表示文件被占用或只读，工具不会结束其他进程。
+
+JSON 结果的 `directoryOnly` 为真，`archive` 为 `null`，`directoryBytes` 是目录中文件的总字节数。`directorySha256` 对清单中 `files` 的有序紧凑 UTF-8 JSON 求摘要，覆盖相对路径、字节数和文件 SHA-256。此模式不产生可供 `patch make` 使用的 ZIP。
+
+### 交付前核对已登记的 FBX
+
+若美术改了原始 FBX 或外置贴图，忘记重导的 GLB 仍然可以独立运行。已登记团队素材的工程可选用下面两步。工作包中将 `python ifscape.py` 换成 `.\Ifscape.Cli.exe`。
+
+```powershell
+python ifscape.py asset audit $p --imports art/imports.json --json
+python ifscape.py package $p -p windows --imports art/imports.json --dest ..\ship --zip-only --json
+```
+
+`package --imports` 检查明确列出的[导入清单](blender.md)及对应锁文件，路径相对工程，支持重复传参。完整构建会在编译之前拦截过期输入。`--no-build` 复用打包时刚核对过的模型摘要。两种模式都会在写入交付物前复查源件和模型。出现 `stale_imports` 或 `changed_imports` 时用 [asset audit](asset-audit.md) 定位，再确认配方与模型是否同步。
+
+不需要 Blender。交付清单的 `imports` 只包含清单数、模型数和内容摘要，源码路径、原始文件和团队锁不进玩家 ZIP。未指定 `--imports` 时继续按运行时文件打包。常规构建和试玩无需签出 `art/`。
+
 ### 导出前检查玩家说明和署名
 
 在「构建与导出」页查看随包说明，或先运行一次预览。检查 `documents` 后，把 `expected` 原样传给实际导出命令。工程副本、作品名、说明或许可文件发生变化时需要重新预览。这个确认值不锁定游戏资产、平台或输出目录。
@@ -181,6 +208,7 @@ python ifscape.py hub export $p --expect $plan.expected --dest ..\trials --json
 | `copyMs`、`inventoryMs` | 生成展开副本、整理许可说明和核对文件清单。只生成 ZIP 时 `copyMs` 为零 |
 | `zipMs`、`crcMs`、`installMs` | 写入 ZIP、重读核对 CRC、计算归档摘要并放入最终位置 |
 | `sourceBytes`、`storedFiles`、`storedBytes` | 全部展开文件字节数、跳过二次压缩的媒体文件数及其字节数 |
+| `parallelFiles`、`parallelBytes` | 分给两个压缩线程的文件数与原始字节数。中等大小的文件足够多时自动启用，单件大于 8 MiB 时仍逐块读写 |
 
 体积至少 32 KiB 的常见图片、音视频文件会先试压开头 8 KiB。若试压节省不超过 2%，直接存放原字节。模型、代码和小图仍使用 Deflate。
 

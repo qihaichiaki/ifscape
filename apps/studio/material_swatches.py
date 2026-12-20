@@ -21,6 +21,8 @@ class Swatch:
 
 class Swatches(thumbnails.Sheet):
     def __init__(self, session, args):
+        from toolchain.inspection.swatch import VERSION
+
         require(thumbnails.supported(session), "当前宿主不能预览独立材质样品。", "unsupported_host")
         items = args.get("items")
         require(
@@ -51,6 +53,9 @@ class Swatches(thumbnails.Sheet):
                     require(isinstance(item["file"], str), "请提供共享材质文件名。")
                     row["file"] = item["file"]
                     settings = read(item["file"])
+                    # The user can switch to another tab immediately after
+                    # clicking a rendered card. No second read for binding.
+                    row.update(material=settings, source=resources[item["file"]])
                 else:
                     try:
                         settings = resolve(item["material"], read)
@@ -58,7 +63,7 @@ class Swatches(thumbnails.Sheet):
                         raise Problem("invalid_material", str(exc)) from exc
                     material_library.checked(session, settings)
                 media = {settings[key]: resources[settings[key]] for key in MAPS if settings.get(key)}
-                key = fingerprint(["swatch/1", self.version, self.shape, self.angle, settings, media])
+                key = fingerprint(["swatch", VERSION, self.version, self.shape, self.angle, settings, media])
                 self.unique.setdefault(key, Swatch(key, settings, media))
                 row["key"] = key
             except Problem as exc:

@@ -4,7 +4,8 @@ import {request,mapName} from './surface.js';
 
 const suffix='.material.json',pageSize=6;
 const title=file=>file.split('/').at(-1).slice(0,-suffix.length);
-const names={color:'染色',roughness:'粗糙度',metallic:'金属度',emission:'自发光',transmission:'透光度',mirror:'倒影',
+const names={color:'染色',roughness:'粗糙度',metallic:'金属度',emission:'自发光',transmission:'薄片背光',mirror:'倒影',
+  refraction:'折射透过率',thickness:'模型厚度',attenuationDistance:'衰减距离',attenuationColor:'透射色',
   normalScale:'法线强度',occlusion:'遮蔽',clearcoat:'清漆',clearcoatRoughness:'外层粗糙',clearcoatNormalScale:'外层法线',
   anisotropy:'拉丝',anisotropyRotation:'旋转',ior:'折射率',sway:'风摆',pin:'固定上缘',scroll:'流动',
   uvScale:'平铺',uvOffset:'偏移',...mapName};
@@ -96,6 +97,8 @@ export class MaterialLibrary{
           items.forEach((row,i)=>{
             const cell=cells[i];
             if(!cell.isConnected)return;
+            const {file,source,material}=row,library=this.t.model.library;
+            if(material&&!library.has(file))library.set(file,{file,source,material});
             if(row.image)$('i',cell).innerHTML=`<img src="${row.image}" alt="${esc(title(row.file))}">`;
             else cell.title=row.reason||'样品不可用';
           });
@@ -160,18 +163,20 @@ export class MaterialLibrary{
     if('cancel' in d){this.plan=null;t.refresh();return;}
     if('saveAs' in d||'update' in d||'backup' in d)return this.confirm(d);
     if(d.bind){
-      const token=this.token={};
-      const slot=m.slot,root=this.root;
-      await this.details(d.bind);
-      if(this.token!==token||m.slot!==slot||!root.isConnected)return;
+      if(!m.library.has(d.bind)){
+        // The user may click before the thumbnail arrives. Keep the slot
+        // stable while reading only its recipe, not the full usage list.
+        t.desk.inert=true;
+        try{
+          const {items}=await request(t.app,t.s,'material.read',{files:[d.bind]});
+          if(!t.desk.isConnected||t.stale())return;
+          if(!m.library.has(d.bind))m.library.set(d.bind,items[0]);
+        }finally{t.desk.inert=false;}
+      }
       if(this.keep)m.alter((_,entry,local)=>({...local,source:d.bind}));
       else m.replace({source:d.bind});
-    }else if(d.inherit){
-      m.alter((raw,entry,local)=>{
-        if(!raw.source||!(d.inherit in raw))return local;
-        const next={...raw};delete next[d.inherit];return next;
-      });
-    }else if('unlink' in d)m.alter((raw,entry,local)=>raw.source?m.resolve(raw):local);
+    }else if(d.inherit)m.inherit(d.inherit,true);
+    else if('unlink' in d)m.alter((raw,entry,local)=>raw.source?m.resolve(raw):local);
     else return;
     t.refresh();
   }

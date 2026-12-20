@@ -17,7 +17,7 @@ from . import collision_mesh, hierarchy, inputs, instance_assets, instance_bake,
 from .scenes import SceneLibrary
 from . import asset_desk, asset_import, preview_entities, thumbnails, model_swap, parenting
 from . import actor_binding, actors, fbx_import, fbx_sources, socket_frames
-from . import material_library, material_reader, textures
+from . import lighting_compare, material_compare, material_library, material_reader, pixel, textures
 from .hosts import for_target
 from toolchain.projects.validate import Check
 from toolchain.inspection.replay import validate_replay
@@ -35,6 +35,9 @@ READS = {
     "describe",
     "materials",
     "material.read",
+    "material.compare",
+    "lighting.compare",
+    "pixel",
     "material.swatches",
     "textures",
     "lighting",
@@ -73,6 +76,7 @@ SAMPLES = (
     "motion",
     "focus",
     "moveInView",
+    "placeInView",
     "overhead",
     "aimLight",
     "lighting.sample",
@@ -155,6 +159,8 @@ AUTHORING = {
     "plan",
     "materials",
     "material.read",
+    "material.compare",
+    "lighting.compare",
     "material.save",
     "undo",
     "redo",
@@ -503,6 +509,13 @@ class Session:
             return None
         player = self.native.player if self.native else None
         info = self.adapter.describe(player.descriptor if player and player.running() else None)
+        if self.native and self.dimension == "3d":
+            info["features"].append("material.compare")
+            temporal = self.runtime.get("resources", {}).get("gpu", {}).get("stage", {}).get("temporal", {})
+            if temporal.get("inputSize") and temporal.get("outputSize"):
+                info["features"].append("lighting.compare")
+            if pixel.supported(info.get("session")):
+                info["features"].append("pixel")
         if thumbnails.supported(self):
             info["features"].append("catalog.thumbnails")
             info["features"].append("material.swatches")
@@ -621,18 +634,39 @@ class Session:
             require(data.get("session") == self.id and data.get("copy") == self.project.copy_id,
                     "会话或工程副本已切换。", "wrong_session", session=self.id, copy=self.project.copy_id)
             if op == "describe":
+                reads = READS if thumbnails.supported(self) else READS - {"catalog.thumbnails", "material.swatches"}
+                can_compare = self.dimension == "3d" and (self.native or not self.args)
+                host = self.host_info()
+                can_sample = self.dimension == "3d" and (not self.args or "pixel" in (host or {}).get("features", []))
+                if not can_sample:
+                    reads = reads - {"pixel"}
+                can_scale = can_compare and (not self.args or "lighting.compare" in (host or {}).get("features", []))
+                if not can_scale:
+                    reads = reads - {"lighting.compare"}
                 return {
                     "v": PROTOCOL,
-                    "host": self.host_info(),
-                    "reads": sorted(
-                        READS if thumbnails.supported(self) else READS - {"catalog.thumbnails", "material.swatches"}
-                    ),
+                    "host": host,
+                    "reads": sorted(reads if can_compare else reads - {"material.compare"}),
                     "hierarchy": {**hierarchy.describe(), "arrange": parenting.describe()},
                     "resources": {**asset_desk.describe(), "fbx": fbx_sources.describe(), "actor": actors.describe()},
                     "operations": list(OPERATIONS),
                     **(
                         {
                             "arrays": composition.describe(),
+                            "placeInView": {
+                                "op": "placeInView",
+                                "args": {
+                                    "source": "assets/tower.glb",
+                                    "point": [640, 430],
+                                    "view": "scene",
+                                    "fit": 0.32,
+                                },
+                                "usage": "暂停后将模型或预制件的底面中心落在设计像素命中的表面。可按 game 镜头、"
+                                "用 ignore 忽略网格、snap 吸附。可选 id、motion、heading 度、lift 米、ratio 倍率或 fit "
+                                "包围盒占画面最大比例。也可在 items 中传 1 到 64 项，共用 view 和 image:true 的整组 png。"
+                                "检查 hit、target、projection，"
+                                "用返回的 revision 提交 compose {add:result.add}。",
+                            },
                             "moveInView": {
                                 "op": "moveInView",
                                 "args": {"view": "scene", "from": [320, 180], "to": [350, 210], "snap": False},
@@ -650,8 +684,13 @@ class Session:
                             "materials": {
                                 **material_reader.describe(),
                                 "library": material_library.describe(thumbnails.supported(self)),
+                                **({"compare": material_compare.describe()} if can_compare else {}),
                             },
-                            "lighting": lighting.describe(),
+                            "lighting": {
+                                **lighting.describe(),
+                                **({"compare": lighting_compare.describe()} if can_scale else {}),
+                            },
+                            **({"pixel": pixel.describe()} if can_sample else {}),
                             "joints": joints.describe(),
                             "terrain": terrain.describe(),
                         }
@@ -817,6 +856,16 @@ class Session:
                 return material_reader.inspect(self, a)
             if op == "material.read":
                 return material_library.read(self, a)
+            if op in ("material.compare", "lighting.compare", "pixel"):
+                if "base" in data:
+                    require(
+                        type(data["base"]) is int and data["base"] == self.revision,
+                        "场景版本已改变。",
+                        "stale_revision",
+                        current=self.revision,
+                    )
+                sampler = {"pixel": pixel, "lighting.compare": lighting_compare, "material.compare": material_compare}
+                return sampler[op].sample(self, a)
             if op == "material.swatches":
                 from .material_swatches import Swatches
 

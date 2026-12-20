@@ -85,6 +85,8 @@ def material_layers(item):
     paint = ext.get("KHR_materials_clearcoat", {})
     satin = ext.get("KHR_materials_anisotropy", {})
     ior = ext.get("KHR_materials_ior", {})
+    glass = ext.get("KHR_materials_transmission", {})
+    volume = ext.get("KHR_materials_volume", {})
     values = {
         "clearcoat": paint.get("clearcoatFactor", 0),
         "clearcoatRoughness": paint.get("clearcoatRoughnessFactor", 0),
@@ -92,12 +94,18 @@ def material_layers(item):
         "anisotropy": satin.get("anisotropyStrength", 0),
         "anisotropyRotation": satin.get("anisotropyRotation", 0),
         "ior": ior.get("ior", 1.5),
+        "refraction": glass.get("transmissionFactor", 0),
+        "thickness": volume.get("thicknessFactor", 0),
+        "attenuationColor": volume.get("attenuationColor", [1, 1, 1]),
+        "attenuationDistance": volume.get("attenuationDistance", 0),
     }
     refs = {
         "clearcoatMap": (paint.get("clearcoatTexture"), "r"),
         "clearcoatRoughnessMap": (paint.get("clearcoatRoughnessTexture"), "g"),
         "clearcoatNormal": (paint.get("clearcoatNormalTexture"), "rgb"),
         "anisotropyMap": (satin.get("anisotropyTexture"), "rgb"),
+        # DXR measures the path between real surfaces, not glTF's thicknessTexture approximation.
+        "refractionMap": (glass.get("transmissionTexture"), "r"),
     }
     return values, refs
 
@@ -166,6 +174,8 @@ def model_info(file, *, root=None):
                 maps.extend(key for key, (view, _) in refs.items() if view is not None)
             if "KHR_materials_unlit" in item.get("extensions", {}):
                 additional["unlit"] = True
+            if item.get("alphaMode", "OPAQUE") != "OPAQUE":
+                additional["alphaMode"] = item["alphaMode"]
             extras = item.get("extras")
             settings = extras.get("ifscape") if isinstance(extras, dict) else None
             result["materials"].append(

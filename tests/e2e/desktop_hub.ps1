@@ -293,6 +293,15 @@ try {
         Export-HubView 'create'
         Invoke-HubButton Examples
         if (!(Get-HubControl Locomotion).IsChecked) { throw 'Missing third-person motion starter' }
+        $picker = Get-HubControl CreateForWeb
+        if ($picker.IsVisible) { $picker.IsChecked = $true }
+        (Get-HubControl Optics).IsChecked = $true
+        if ($picker.IsEnabled -or $picker.IsChecked -or !(Get-HubControl ExampleHint).Text.Contains('DXR 1.1')) {
+            throw 'The DXR starter must require Windows and show its GPU requirement'
+        }
+        Export-HubView 'optics'
+        (Get-HubControl Locomotion).IsChecked = $true
+        if ($picker.IsVisible -and !$picker.IsEnabled) { throw 'Did not restore target selection' }
         Export-HubView 'examples'
         $launched = $clock.ElapsedMilliseconds
         Invoke-HubButton Save

@@ -18,7 +18,7 @@ export class Panels{
     assets.innerHTML=`<div class="assetbar"><button id="paletteLink" hidden data-action="catalog" title="显示可拖入场景的模型、基本体和预制体">${icon('plus',14)} 布景</button>${btn('resources','reset','检查资源更新 (Ctrl+Shift+U)')}<span class="crumb">${icon('folder',14)} 工程 <i>›</i> <span id="assetFolder">全部资源</span></span><div class="filter push"><label>${icon('search',14)}<input id="assetSearch" placeholder="筛选资源" aria-label="筛选资源"></label></div></div><div class="assetbody"><div class="assetnav scroll"></div><div class="assetgrid scroll"></div></div>`;
     this.catalog=new Catalog(app,assets);
     $('[data-action="resources"]',assets).insertAdjacentHTML('afterend',
-      btn('assetDesk','assets','拖入素材、查看引用、移动资源与恢复原件','管理'));
+      btn('assetDesk','assets','拖入素材、查看引用、移动资源与恢复原件','导入与管理'));
     acceptMedia(app,assets);
     assets.addEventListener('contextmenu',e=>{
       const button=e.target.closest('.asset[data-action^="asset:assets/"]');
@@ -49,6 +49,7 @@ export class Panels{
     const room=!prev||prev.copy!==s.copy||prev.scene!==s.scene||prev.editorScene!==s.editorScene;
     const reloaded=prev&&(prev.resourceEpoch!==s.resourceEpoch||prev.sceneEpoch!==s.sceneEpoch);
     if(room||reloaded){
+      if(room||prev.resourceEpoch!==s.resourceEpoch)this.batch=null;
       if(room){this.assetType='all';this.assetFilter='';}
       this.catalog.load(s.scene===s.editorScene?s:{...s,catalog:[]});
       this.catalog.search.value=this.assetFilter;
@@ -351,22 +352,30 @@ export class Panels{
     }
 
   }
+  imported(paths){
+    this.batch=new Set(paths);
+    this.assetType='batch';
+    this.assetFilter=this.catalog.search.value='';
+    this.app.docks.show('assets');
+    this.assets();
+  }
   assets(){
     const s=this.app.state,root=this.roots.get('assets'),cards=this.catalog.cards;
-    const groups={all:['全部资源','folder'],catalog:['布景','plus'],prefab:['预制体','prefab'],cube:['模型','cube'],layers:['实例组','layers'],
+    const groups={all:['全部资源','folder'],batch:['本次导入','assets'],catalog:['布景','plus'],prefab:['预制体','prefab'],cube:['模型','cube'],layers:['实例组','layers'],
       probe:['光照图','probe'],sun:['间接光场','sun'],look:['查色表','look'],image:['图像','image'],audio:['音频','audio'],code:['代码','code'],file:['数据','file']};
     const type=this.assetType,terms=this.assetFilter.toLowerCase().trim().split(/\s+/).filter(Boolean);
     const sprites=s.assets.filter(f=>!cards.has(f.path)&&!this.catalog.prefabFiles.has(f.path));
     const choices=[...cards.values(),...sprites];
     const kind=item=>item.kind==='model'?'cube':item.kind||kinds[item.type];
     const items=choices.filter(f=>{
-      if(type!=='all'&&type!==kind(f)&&!(type==='catalog'&&f.source))return false;
+      if(type==='batch'?!this.batch?.has(f.source||f.path):
+        type!=='all'&&type!==kind(f)&&!(type==='catalog'&&f.source))return false;
       if(!terms.length)return true;
       const text=this.catalog.terms.get(f.source||f.path)||'';
       return terms.every(word=>text.includes(word));
     });
     $('.assetnav',root).innerHTML=Object.entries(groups)
-      .filter(([k])=>k==='all'||k==='catalog'&&cards.size||choices.some(f=>kind(f)===k))
+      .filter(([k])=>k==='all'||k==='batch'&&this.batch||k==='catalog'&&cards.size||choices.some(f=>kind(f)===k))
       .map(([k,[label,ic]])=>btn('filter:'+k,ic,label,label,type===k?'selected':'')).join('');
     $('#paletteLink',root).classList.toggle('on',type==='catalog');
     $('#assetFolder',root).textContent=groups[type][0]+'  ('+items.length+')';

@@ -10,6 +10,7 @@ MAPS = (
     "clearcoatRoughnessMap",
     "clearcoatNormal",
     "anisotropyMap",
+    "refractionMap",
 )
 EXTENSIONS = {
     "KHR_materials_clearcoat": (
@@ -18,6 +19,8 @@ EXTENSIONS = {
     ),
     "KHR_materials_anisotropy": (("anisotropyStrength", "anisotropyRotation"), ("anisotropyTexture",)),
     "KHR_materials_ior": (("ior",), ()),
+    "KHR_materials_transmission": (("transmissionFactor",), ("transmissionTexture",)),
+    "KHR_materials_volume": (("thicknessFactor", "attenuationDistance", "attenuationColor"), ("thicknessTexture",)),
 }
 
 
@@ -25,11 +28,10 @@ def _number(value):
     return type(value) in (int, float) and -3.4e38 <= value <= 3.4e38
 
 
-def source_path(path):
+def asset_path(path):
     return (
         isinstance(path, str)
         and path.startswith("assets/")
-        and path.endswith(".material.json")
         and len(path.encode("utf8", "replace")) <= 240
         and not any(c in path for c in ":\\\0")
         and all(
@@ -37,6 +39,10 @@ def source_path(path):
             for part in path.split("/")
         )
     )
+
+
+def source_path(path):
+    return asset_path(path) and path.endswith(".material.json")
 
 
 def resolve(value, read):
@@ -68,6 +74,8 @@ def problems(value, *, embedded=False, library=False):
                 yield key, "expected a texture path"
             elif data and embedded:
                 yield key, "use glTF texture slots for embedded materials"
+            elif data and not asset_path(data):
+                yield key, "expected a texture under assets/"
             elif data and not data.lower().endswith((".png", ".jpg", ".jpeg")):
                 yield key, "expected a PNG or JPEG image"
         elif key in ("emission", "uvScale", "uvOffset", "scroll", "color"):
@@ -80,6 +88,12 @@ def problems(value, *, embedded=False, library=False):
                 yield key, "expected RGBA color channels in [0,1]"
             elif key == "emission" and min(data) < 0:
                 yield key, "expected nonnegative linear radiance"
+        elif key == "attenuationColor":
+            if not _rgb(data):
+                yield key, "expected three linear channels in [0,1]"
+        elif key in ("thickness", "attenuationDistance"):
+            if not _number(data) or data != -1 and data < 0:
+                yield key, "expected a nonnegative distance"
         elif key == "ior":
             if not _number(data) or data != -1 and data < 1:
                 yield key, "expected an index of refraction >= 1"
@@ -91,6 +105,7 @@ def problems(value, *, embedded=False, library=False):
             "roughness",
             "occlusion",
             "transmission",
+            "refraction",
             "normalScale",
             "sway",
             "mirror",
@@ -114,6 +129,26 @@ def problems(value, *, embedded=False, library=False):
             yield key, "unknown material field"
 
 
+def _rgb(data):
+    return isinstance(data, (list, tuple)) and len(data) == 3 and all(_number(x) and 0 <= x <= 1 for x in data)
+
+
+def _valid_factor(field, x):
+    if field == "attenuationColor":
+        return _rgb(x)
+    if not _number(x):
+        return False
+    if field == "anisotropyRotation":
+        return True
+    if field == "ior":
+        return x == 0 or x >= 1
+    if field == "thicknessFactor":
+        return x >= 0
+    if field == "attenuationDistance":
+        return x > 0
+    return 0 <= x <= 1
+
+
 def extension_problems(item, texture_count):
     extensions = item.get("extensions", {})
     if not isinstance(extensions, dict):
@@ -123,6 +158,10 @@ def extension_problems(item, texture_count):
         path = "/extensions/" + name
         if name not in extensions:
             continue
+        if name in ("KHR_materials_transmission", "KHR_materials_volume") and (
+            "KHR_materials_unlit" in extensions or "KHR_materials_pbrSpecularGlossiness" in extensions
+        ):
+            yield path, "optical transmission requires a lit metal/roughness material"
         group = extensions[name]
         if not isinstance(group, dict):
             yield path, "expected material parameters"
@@ -131,9 +170,7 @@ def extension_problems(item, texture_count):
             if field not in group:
                 continue
             x = group[field]
-            if not _number(x) or not (
-                field == "anisotropyRotation" or ((x == 0 or x >= 1) if field == "ior" else 0 <= x <= 1)
-            ):
+            if not _valid_factor(field, x):
                 yield path + "/" + field, "invalid glTF surface factor"
         for field in slots:
             if field not in group:

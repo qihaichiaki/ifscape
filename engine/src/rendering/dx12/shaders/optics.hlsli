@@ -43,15 +43,23 @@ float3 mediumAt(uint2 pixel) {
     }
     return sum / max(.001,norm);
 }
-float3 radiance(uint2 pixel) {
+float3 radiance(uint2 pixel, float2 uv) {
     Texture2D<float4> input = ResourceDescriptorHeap[post.hdr];
-    float3 c = input[pixel + uint2(frame.raster.xy)].rgb;
+    float3 c;
+    if (post.reconstructed) {
+        Texture2D<float4> scene = ResourceDescriptorHeap[post.reconstructed];
+        float4 transient = input.SampleLevel(linearClamp,uv,0);
+        c = transient.rgb + (1-transient.a)*scene.SampleLevel(linearClamp,uv,0).rgb;
+    } else c = input[pixel + uint2(frame.raster.xy)].rgb;
     if (post.volume) c += mediumAt(pixel);
     if (post.glow) {
         Texture2D<float4> bloom = ResourceDescriptorHeap[post.glow];
         c += frame.grade.y * bloom.SampleLevel(linearClamp, (pixel + .5) * frame.screen.zw, 0).rgb;
     }
     return c;
+}
+float3 radiance(uint2 pixel) {
+    return radiance(pixel,(pixel+.5)*frame.screen.zw);
 }
 float4 reconstructLayer(uint slot, float2 pixel) {
     Texture2D<float4> tex = ResourceDescriptorHeap[slot];

@@ -21,8 +21,9 @@ Pipeline Pass::compile(ID3D12Device* gpu, ID3D12RootSignature* root, std::span<c
                        : blend == Blend::Add    ? D3D12_BLEND_ONE
                                                 : D3D12_BLEND_INV_SRC_ALPHA;
     target.BlendOp = target.BlendOpAlpha = D3D12_BLEND_OP_ADD;
-    target.SrcBlendAlpha = blend == Blend::Alpha ? D3D12_BLEND_ONE : D3D12_BLEND_ZERO;
-    target.DestBlendAlpha = blend == Blend::Alpha ? D3D12_BLEND_INV_SRC_ALPHA : D3D12_BLEND_ONE;
+    const bool over = blend == Blend::Alpha || blend == Blend::Premultiplied;
+    target.SrcBlendAlpha = over ? D3D12_BLEND_ONE : D3D12_BLEND_ZERO;
+    target.DestBlendAlpha = over ? D3D12_BLEND_INV_SRC_ALPHA : D3D12_BLEND_ONE;
     target.LogicOp = D3D12_LOGIC_OP_NOOP;
     if (blend == Blend::Max) {
         target.SrcBlend = target.DestBlend = D3D12_BLEND_ONE;

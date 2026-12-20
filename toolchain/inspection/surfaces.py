@@ -33,7 +33,10 @@ def _read(item, temp, points):
     _require(path.is_file() and meta.is_file() and not path.is_symlink() and not meta.is_symlink())
     info = read_object(meta)
     _require(info.get("schema") == RECORD and isinstance(info.get("draws"), list))
-    w, h = (2 * points, 2) if points else (item["width"], item["height"])
+    target = (item["width"], item["height"])
+    raster = (info.get("camera") or {}).get("rasterSize", target)
+    _require(len(raster) == 2 and all(type(n) is int and 0 < n <= s for n, s in zip(raster, target)))
+    w, h = (2 * points, 2) if points else raster
     _require(0 < w <= 16384 and 0 < h <= 16384 and w * h <= 9 * 1024 * 1024)
     if info.get("planes") == []:
         _require(not info["draws"] and path.stat().st_size == 0)
@@ -51,6 +54,18 @@ def _read(item, temp, points):
         data.append(a)
         offset = (offset + h * stride + 511) & ~511
     _require(len(raw) == offset and isinstance(info.get("camera"), dict))
+    if not points and tuple(raster) != target:
+        # Each output pixel reports the nearest actual sample from the
+        # current raster, never an interpolation of unrelated draw IDs.
+        _require(target[0] * target[1] <= 9 * 1024 * 1024)
+        x, y = (
+            np.clip(np.floor((np.arange(dst) + 0.5) * src / dst + jitter).astype(np.int32), 0, src - 1)
+            for src, dst, jitter in zip(raster, target, info["camera"]["jitter"])
+        )
+        data = [plane[y[:, None], x] for plane in data]
+        keys, counts = np.unique(data[0][:, :, 0], return_counts=True)
+        coverage = dict(zip(keys, counts))
+        info["draws"] = [dict(row, pixels=int(coverage[row["id"]])) for row in info["draws"] if row["id"] in coverage]
     return info, data
 
 
@@ -60,19 +75,28 @@ def _rounded(v):
     return [round(float(value), 6) if math.isfinite(value) else None for value in v]
 
 
-def _pixel(x, y, info, data, draws, size, index=None):
+def _pixel(x, y, info, data, draws, size, index=None, *, packed=False):
     import numpy as np
 
     p = {"pixel": [x, y], "hit": False}
     if not data:
         return p
-    at = (y, x) if index is None else (y % 2, index * 2 + x % 2)
-    sid, placement = map(int, data[0][at])
-    if sid == 0:
-        return p
+    at = (y, x)
     camera = info["camera"]
     jx, jy = camera["jitter"]
     w, h = size
+    if "rasterSize" in camera:
+        rw, rh = camera["rasterSize"]
+        x = min(rw - 1, max(0, int((x + 0.5) * rw / w + jx)))
+        y = min(rh - 1, max(0, int((y + 0.5) * rh / h + jy)))
+        w, h = rw, rh
+        p.update(rasterPixel=[x, y], rasterSize=[w, h])
+    if index is not None:
+        at = (0, index) if packed else (y % 2, index * 2 + x % 2)
+    sid, placement = map(int, data[0][at])
+    if sid == 0:
+        return p
+    _require(sid in draws)
     depth = float(data[1][at][0])
     point = np.asarray(camera["inverseVP"]) @ [2 * (x + 0.5 - jx) / w - 1, 1 - 2 * (y + 0.5 - jy) / h, depth, 1]
     base, normal, direct, indirect, emission, uv = [v[at].astype("f4") for v in data[2:]]
@@ -96,6 +120,45 @@ def _pixel(x, y, info, data, draws, size, index=None):
     if placement:
         p["instance"] = placement - 1
     return p
+
+
+def point_samples(packet, points, image):
+    """Decode a live, plane-major stream using the same pixel math as offline study."""
+    _tools()
+    import numpy as np
+
+    _require(isinstance(packet, dict) and packet.get("schema") == RECORD)
+    _require((packet.get("width"), packet.get("height")) == image.size and packet.get("pixels") == points)
+    _require(
+        1 <= len(points) <= 16 and type(packet.get("readbackBytes")) is int and packet["readbackBytes"] in (0, 4096)
+    )
+    raw = packet.get("packed")
+    _require(isinstance(raw, list) and len(raw) <= 16 * 60 and all(type(v) is int and 0 <= v <= 255 for v in raw))
+    _require(isinstance(packet.get("draws"), list))
+    try:
+        rows = {row["id"]: row for row in packet["draws"]}
+        _require(len(rows) == len(packet["draws"]) and 0 not in rows)
+        data = []
+        if packet["readbackBytes"]:
+            _require(isinstance(packet.get("camera"), dict))
+            packed = bytes(raw)
+            offset = 0
+            for kind, count in LAYOUT:
+                values = np.frombuffer(packed, dtype=kind, offset=offset, count=count * len(points))
+                data.append(values.reshape(1, len(points), count))
+                offset += values.nbytes
+            _require(offset == len(packed))
+        else:
+            _require(not rows and not raw)
+        samples = []
+        for i, (x, y) in enumerate(points):
+            _require(0 <= x < image.width and 0 <= y < image.height)
+            item = _pixel(x, y, packet, data, rows, image.size, i, packed=True)
+            item["finalRGB"] = list(image.getpixel((x, y))[:3])
+            samples.append(item)
+        return samples
+    except (ValueError, TypeError, IndexError, KeyError, OverflowError) as exc:
+        raise Problem("bad_surfaces", "Invalid surface data in the player response.") from exc
 
 
 def _statistics(rows, data, selected):
@@ -222,7 +285,7 @@ def _save_data(folder, data):
             (folder / "tiles" / f"{key}.js").write_bytes(b"receive(" + str(key).encode() + b',"' + content + b'");\n')
 
 
-def recorder(out, request, selected):
+def _tools():
     local = str(TOOLS / "python")
     if local not in sys.path:
         sys.path.insert(0, local)
@@ -233,6 +296,11 @@ def recorder(out, request, selected):
         raise Problem(
             "missing_surface_tools", "Install NumPy and Pillow using python scripts/bootstrap.py --python."
         ) from exc
+    return np, Image
+
+
+def recorder(out, request, selected):
+    np, Image = _tools()
     layers_requested = request["layers"]
     pixels = request["pixels"]
     if layers_requested:

@@ -53,6 +53,7 @@ struct Sprite {
 struct Material3D {
     std::string albedo, normal, orm, emissionMap;
     std::string clearcoatMap, clearcoatRoughnessMap, clearcoatNormal, anisotropyMap;
+    std::string refractionMap;
     Color color{1};
     Vec3 emission{0};
     Vec2 uvScale{1}, uvOffset{0}, scroll{0};
@@ -60,14 +61,18 @@ struct Material3D {
     // D3D12. -1 inherits the glTF factor. Rotation adds radians in tangent space.
     float clearcoat = -1, clearcoatRoughness = -1, clearcoatNormalScale = -1;
     float anisotropy = -1, anisotropyRotation = 0, ior = -1;
-    float sway=0, transmission=0;
+    // Optical transmission. Positive thickness marks a closed volume. DXR
+    // measures the actual path in world units. Zero distance clears absorption.
+    float refraction = -1, thickness = -1, attenuationDistance = -1;
+    Vec3 attenuationColor{-1};        // linear RGB at attenuationDistance
+    float sway = 0, transmission = 0; // thin diffuse backlighting for foliage and cloth
     float mirror=0; // replace this fraction of specular environment light with the live mirror
     bool pin=false; // wind weight from TEXCOORD_0.y, 0 fixed, 1 free
     // Provenance of this resolved value. Snapshots remain self-contained.
     std::string sourceFile;
-    std::array<const std::string*, 8> textures() const {
-        return {&albedo,          &normal,       &orm, &emissionMap, &clearcoatMap, &clearcoatRoughnessMap,
-                &clearcoatNormal, &anisotropyMap};
+    std::array<const std::string*, 9> textures() const {
+        return {&albedo,          &normal,        &orm,          &emissionMap, &clearcoatMap, &clearcoatRoughnessMap,
+                &clearcoatNormal, &anisotropyMap, &refractionMap};
     }
     bool operator==(const Material3D&) const = default;
 };
@@ -299,8 +304,18 @@ struct DiffuseGI {
     std::array<uint32_t, 3> grid{1, 1, 1};
     Vec3 spacing{1};
     float response = .18f; // seconds for a stable light estimate to forget 90% of its past
+    std::string scroll = "fixed"; // center selected axes (xz or xyz) on the camera target in whole cells
+    int period = 1;               // refresh retained samples in this many renders, new samples immediately
     static constexpr uint32_t limit = 8192;
     size_t samples() const;
+};
+// World-space region receiving light concentrated by refractive casters.
+struct Caustics3D {
+    Vec3 center{0};
+    float radius = 2;
+    int resolution = 256;
+    float blend = 1;
+    void validate() const;
 };
 struct Environment {
     Color sky = hex("#73abe1"), horizon = hex("#fff3de"), ground = hex("#afbad2");
@@ -328,6 +343,7 @@ struct Environment {
     // sample count and FXAA remain the fallback for single-frame views.
     bool temporalAA = false;
     float temporalSharpness = .18f;
+    float renderScale = 1; // D3D12 scene resolution relative to the output. The canvas stays at display size.
     int samples = 1; // requested on the 3D color/depth pass: 1, 2 or 4
     float clouds = 0, cloudScale = 1, cloudSpeed = 1, stars = 0, shafts = 0;
     float haze = 0, sunSize = 1;
@@ -345,6 +361,7 @@ struct Environment {
     std::string irradiance;
     float irradianceIntensity = 1, irradianceBlend = 1, irradianceBias = .06f;
     std::optional<DiffuseGI> diffuseGI;
+    std::optional<Caustics3D> caustics;
 };
 struct WaterSample {
     float height=0, verticalSpeed=0;
@@ -473,6 +490,13 @@ public:
     bool released(std::string_view key) const;
     bool mouseHeld(std::string_view button = "LEFT") const;
     bool mousePressed(std::string_view button = "LEFT") const;
+    // Ordered down edges in logical pixels, including presses released before
+    // this tick. Read during update. Do not retain the reference across ticks.
+    struct MousePress {
+        std::string button;
+        Vec2 position;
+    };
+    const std::vector<MousePress>& mousePresses() const { return presses_; }
     // Any down edge within bounds since the previous tick. mouse remains the latest position.
     bool mousePressedIn(Rect bounds, std::string_view button = "LEFT") const;
     bool mouseReleased(std::string_view button = "LEFT") const;
@@ -499,8 +523,7 @@ private:
     using Keys = std::map<std::string,Key,std::less<>>;
     Keys keys_, buttons_;
     std::map<std::string,std::set<int>,std::less<>> sources_;
-    struct Press { std::string name; Vec2 point; };
-    std::vector<Press> presses_;
+    std::vector<MousePress> presses_;
     struct Edge { std::string name; bool down; };
     std::vector<Edge> edges_;
     bool cancelled_{};
@@ -642,6 +665,9 @@ struct AudioMix {
     float send = 0;      // Post-fader send to the shared room, 0..1.
     float occlusion = 0; // 0..1, softens and darkens the direct path.
     float dry = 1;       // Direct path only. The room still receives the full send.
+    // Optional point source in listener coordinates (+X right, +Y up, -Z forward).
+    // A missing direction preserves stereo. The camera helpers supply it automatically.
+    std::optional<Vec3> direction{};
     bool operator==(const AudioMix&) const = default;
 };
 
@@ -650,6 +676,10 @@ public:
     virtual ~Audio() = default;
     // Request a clip before a transition. Does not create a playing voice.
     virtual void prepare(const std::string& /*file*/) {}
+    // Enable binaural playback for positional audio. Returns the actual mode.
+    // Calling again can prime a burst of sources during a loading screen.
+    virtual bool headphones(bool /*enabled*/, unsigned /*ready*/ = 4) { return false; }
+    virtual bool headphones() const { return false; }
     virtual void bus(AudioBus, float /*gain*/, float /*rampSeconds*/ = .06f) {}
     virtual void reverb(Reverb, float /*rampSeconds*/ = .18f) {}
     // Stereo balance in [-1,1]. Attenuates the opposite channel linearly

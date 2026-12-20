@@ -150,6 +150,10 @@ def probes(project, platform, binary, folder):
         audio = run["pace"]["audio"]
         require(audio["activated"] and audio["monitorMuted"], "A working audio device is required")
         if platform == "windows":
+            callback = audio["callback"]
+            require(0 < callback["window"] <= min(256, callback["calls"]), callback)
+            require(callback["minFrames"] > 0 and callback["maxFrames"] >= callback["minFrames"], callback)
+            require(callback["worst"]["fraction"] >= 0 and 0 <= callback["overBudget"] <= callback["calls"], callback)
             match(audio["channelPeaks"], expected)
             require((audio["clippedSamples"] > 0) == (key == "B") and audio["signalPeak"] <= 1, audio)
         else:

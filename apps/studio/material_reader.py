@@ -154,6 +154,9 @@ def detail(session, mesh, names, args):
         if field == "anisotropyRotation":
             if field in settings:
                 value, via = value + settings[field], via_slot(field)
+        elif field == "attenuationColor":
+            if field in settings:
+                value, via = settings[field], via_slot(field)
         elif settings.get(field, -1) >= 0:
             value, via = settings[field], via_slot(field)
         effective[field] = {"value": value, "via": via}

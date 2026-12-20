@@ -416,6 +416,10 @@ def feedback(page, run, out):
     page.wait_for_timeout(350)
     page.keyboard.press("F8")
     page.wait_for_selector("#note")
+    if page.is_visible("#pixelTool"):
+        import pixel_probe
+
+        pixel_probe.review(page, run, out)
     mark(page, "point", [640, 360])
     page.wait_for_selector(".annotation")
     require("silk/01~A" in page.locator(".annotation").inner_text(), "Missing slot in F8")
@@ -453,7 +457,7 @@ def main():
             camera_and_pick(page, run)
             materials(page, run, game, args.reports)
             if args.target == "windows":
-                finishes.exercise(page, run, game, args.reports)
+                finishes.exercise(page, run, game, args.reports, build)
             broken_reference(page, run, args.reports)
             feedback(page, run, args.reports)
         except Exception:

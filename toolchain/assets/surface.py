@@ -6,7 +6,7 @@ from math import cos, sin, tau
 
 import numpy as np
 
-from .mesh import Mesh, Part, linear
+from .mesh import Mesh, Part, frame, linear
 
 
 def unit_rows(points):
@@ -54,6 +54,102 @@ def catmull_rom(points, divisions=6):
 
 class SurfaceMesh(Mesh):
     """Smooth patches coexist with Mesh's hard-edged boxes and polygons."""
+
+    def revolve(self, center, profile, color, sides=64, *, direction=(0, 1, 0), phase=0.0, stretch=(1, 1), crease=60.0):
+        """Turn (axial distance, radius) pairs around direction with arc-length UVs.
+
+        Traverse up the outside, then down the inside of a hollow object.
+        Close the ends on the axis or repeat the first pair to form a ring.
+        Angles above crease (degrees) split normals. Phase is in radians.
+        """
+        curve = np.asarray(profile, dtype=float)
+        origin = np.asarray(center, dtype=float)
+        axis = np.asarray(direction, dtype=float)
+        scale = np.asarray(stretch, dtype=float)
+        if (
+            curve.ndim != 2
+            or curve.shape[1] != 2
+            or len(curve) < 2
+            or not np.isfinite(curve).all()
+            or np.any(curve[:, 1] < 0)
+            or np.any(curve[1:-1, 1] == 0)
+            or not np.any(curve[:, 1] > 0)
+        ):
+            raise ValueError("Expected nonnegative radii, zero only at endpoints")
+        if (
+            type(sides) is not int
+            or sides < 3
+            or axis.shape != (3,)
+            or origin.shape != (3,)
+            or scale.shape != (2,)
+            or np.any(scale <= 0)
+            or not np.isfinite([*axis, *origin, *scale, phase]).all()
+            or not 0 <= crease <= 180
+        ):
+            raise ValueError("Invalid surface of revolution")
+        x, y, z = np.asarray(frame(unit_rows(axis)))
+        delta = np.diff(curve, axis=0)
+        tangent = unit_rows(delta)
+        distance = np.r_[0.0, np.cumsum(np.linalg.norm(delta, axis=1))]
+        v = 1 - distance / distance[-1]
+        closed = np.array_equal(curve[0], curve[-1]) and curve[0, 1] != 0
+        first, last = tangent.copy(), tangent.copy()
+        limit = cos(crease * tau / 360)
+        smooth = set()
+        for i in range(0 if closed else 1, len(tangent)):
+            cosine = tangent[i - 1] @ tangent[i]
+            if cosine < -1 + 1e-10:
+                raise ValueError("Profile reverses direction")
+            if cosine >= limit:
+                first[i] = last[i - 1] = tangent[i - 1] + tangent[i]
+                smooth.add(i)
+        u = np.linspace(0, 1, sides + 1)
+        angle = (phase + tau * u)[:, None]
+        angle[-1] = angle[0]
+        a, b = np.sin(angle) * x, np.cos(angle) * z
+        radial = a * scale[0] + b * scale[1]
+        gradient = a / scale[0] + b / scale[1]
+        points, normals, texcoords, faces = [], [], [], []
+        count = 0
+
+        def ring(i, slope):
+            nonlocal count
+            h, r = curve[i]
+            at = origin + h * y
+            if r == 0:
+                # One apex per sector centers its U coordinate. A single
+                # welded apex would stretch the UV chart across the seam.
+                t = (u[1:] + u[:-1]) * 0.5
+                pos = np.broadcast_to(at, (sides, 3))
+                n = np.broadcast_to(-np.sign(slope[1]) * y, (sides, 3))
+            else:
+                t = u
+                pos = at + r * radial
+                n = slope[0] * gradient - slope[1] * y
+            points.append(pos)
+            normals.append(n)
+            texcoords.append(np.column_stack([t, np.full_like(t, v[i])]))
+            start = count
+            count += len(t)
+            return start + np.arange(sides)
+
+        lower = ring(0, first[0])
+        for i in range(len(delta)):
+            if i and i not in smooth:
+                lower = ring(i, first[i])
+            upper = ring(i + 1, last[i])
+            if curve[i, 1] > 0:
+                faces.append(np.column_stack((lower, lower + 1, upper)))
+            if curve[i + 1, 1] > 0:
+                faces.append(np.column_stack((lower + int(curve[i, 1] > 0), upper + 1, upper)))
+            lower = upper
+        self.indexed(
+            np.concatenate(points),
+            np.concatenate(faces),
+            color,
+            normals=np.concatenate(normals),
+            uv=np.concatenate(texcoords),
+        )
 
     def box_uv(self, material, span=1., *, offset=(0., 0.)):
         """Map one finished slot using metric, axis-aligned planar projections.

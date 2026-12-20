@@ -1,0 +1,55 @@
+#pixelTool {gap:4px}
+#pixelTool[aria-pressed=true] {background:#254442;color:var(--mint)}
+@container (max-width:850px){#pixelTool span{display:none}}
+#views.px-active .view,#views.px-active canvas {cursor:crosshair!important}
+#views.px-active :is(#overlay,#sceneLabels,#soloHint,#topMap,#gameLabel,#flightHint){visibility:hidden}
+#pxMark,#matPixelMark {
+  position:fixed;z-index:26;pointer-events:none;transform:translate(-50%,-50%);
+  width:19px;height:19px;border:1px solid #fff;border-radius:50%;box-shadow:0 0 0 1px #000a,inset 0 0 0 1px #000a
+}
+#pxMark:after,#matPixelMark:after{content:'';position:absolute;inset:7px;border:1px solid #fff;box-shadow:0 0 0 1px #1118}
+#matPixelMark{position:absolute;z-index:2}
+#matPixelResult{position:absolute;z-index:3;left:10px;bottom:10px;max-width:calc(100% - 20px);border:1px solid #547070;
+  color:#f0f6fc;background:#141a20eb;padding:8px 13px;line-height:1.8;pointer-events:none;font-size:12px;border-radius:4px}
+#matPixelResult i{display:inline-block;vertical-align:middle;width:14px;height:14px;border:1px solid #fff6;margin-right:5px}
+#matPixelResult.top{bottom:auto;top:10px}
+#pixelCard {
+  position:fixed;z-index:27;background:#1f242b;color:var(--text);
+  border:1px solid #414951;box-shadow:0 8px 21px #0005;display:flex;flex-direction:column;font-size:12px
+}
+#pixelCard header{display:flex;align-items:center;gap:7px;color:var(--mint);padding:6px 8px 6px 12px;border-bottom:1px solid var(--line)}
+#pixelCard header strong{margin-right:auto}
+#pixelCard section{flex:1;min-height:0;overflow:auto;padding:12px 14px;scrollbar-gutter:stable}
+#pixelCard[aria-busy=true] section{opacity:.6;pointer-events:none}
+#pixelCard button {background:#313942;padding:4px 8px}
+#pixelCard button:hover{border-color:#7bb8b7}
+#pixelCard button.primary{background:var(--mint)}
+#pixelCard #pxExit{padding:4px;background:none;color:var(--muted)}
+#pixelCard #pxExit:hover{color:white}
+#pixelCard .px-empty{margin:42px auto;text-align:center;max-width:220px}
+#pixelCard .px-empty b{font-size:14px;font-weight:500}
+#pixelCard p{line-height:1.6;font-size:11px;color:var(--muted);margin:8px 0}
+#pixelCard p.px-warn{color:var(--gold)}
+#pixelCard code{font:11px/1.4 var(--mono);white-space:pre-wrap;overflow-wrap:anywhere;min-width:0;text-align:right}
+#pixelCard small{color:var(--muted);font-size:11px}
+#pixelCard .px-caption,.px-item,.px-file,.px-actions,.px-read{display:flex;align-items:center;gap:8px}
+.px-item,.px-file{justify-content:space-between;min-height:22px;font-size:11px}
+.px-item span,.px-file span{color:var(--muted);flex:none}
+.px-file b{font-size:12px;font-weight:500;direction:rtl;text-align:right}
+.px-caption{justify-content:space-between;color:#cad5e4}
+.px-caption span{font:12px var(--mono);color:var(--mint)}
+.px-read{padding:10px 0;gap:16px}
+.px-read strong{font:600 15px/1.9 var(--mono)}
+.px-read i{display:inline-block;width:15px;height:15px;vertical-align:middle;margin:0 7px 3px 0;border:1px solid #fff3;border-radius:3px}
+.px-zoom{background:#13161b;box-shadow:0 0 0 1px var(--line);position:relative;width:78px;aspect-ratio:1}
+.px-zoom canvas{width:100%;height:100%;display:block;image-rendering:pixelated}
+.px-zoom:after{content:'';position:absolute;left:46.15%;top:46.15%;width:7.7%;height:7.7%;box-shadow:0 0 0 1px #fff,0 0 0 2px #111}
+#pixelCard h3,#pixelCard details{font:500 12px var(--font);padding:12px 0 0;color:#d9e3ed;border-top:1px solid var(--line);margin:12px 0 6px}
+#pixelCard summary{cursor:pointer;margin-bottom:6px}
+.px-actions{margin:7px 0}
+.px-actions button{flex:1}
+.px-meter{display:flex;overflow:hidden;background:#171a20;border-radius:3px;height:5px;margin:8px 0 6px}
+.px-light .px-item span:before{content:'';display:inline-block;width:6px;height:6px;border-radius:50%;margin:0 5px 1px 0}
+.px-meter i:nth-child(1),.px-light .px-item:nth-child(1) span:before{background:#efb366}
+.px-meter i:nth-child(2),.px-light .px-item:nth-child(2) span:before{background:#69bdbb}
+.px-meter i:nth-child(3),.px-light .px-item:nth-child(3) span:before{background:#bc98e8}

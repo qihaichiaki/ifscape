@@ -7,6 +7,7 @@ from toolchain.projects.project import Problem
 
 from .asset_source import mounted
 from .document import entity_path, require
+from . import caustics
 
 GRADE = ("filmic", "warmth", "tint", "contrast", "exposure", "saturation", "vignette", "look", "lookStrength")
 FORMATS = (".ibl", ".look", ".irradiance")
@@ -14,7 +15,16 @@ FORMATS = (".ibl", ".look", ".irradiance")
 
 def describe():
     return {
-        "only": ["lights", "looks", "irradiance"],
+        "only": ["lights", "looks", "irradiance", "caustics"],
+        "caustics": caustics.describe(),
+        "temporal": {
+            "op": "lighting.sample",
+            "args": {"environment": {"renderScale": 0.75}, "image": True},
+            "settings": "renderScale 0.5..1, temporalAA boolean, temporalSharpness 0..1. Only D3D12 scales the input.",
+            "compare": "Sample again at renderScale=1 with the same camera and ticks. Compare the output PNGs at 1:1.",
+            "sizes": "Read result.lighting.temporal (inputSize, outputSize, upscaling). Single frames have no temporal history. Check continuous play separately in runtime.temporal.",
+            "apply": "Submit nonempty result.changes to edit at the same revision.",
+        },
         "positionLight": {
             "op": "aimLight",
             "args": {
@@ -61,14 +71,19 @@ def describe():
                 "image": True,
             },
             "compare": "DXR uses live GI before a baked field. Compare diffuseGI=false for baked only, irradianceBlend=0 for neither.",
+            "scroll": "fixed (default), xz or xyz. Follow camera3d.target in whole cells. Keep at as the authored lattice origin.",
+            "period": "1 to 8 renders per stationary probe update. New probes refresh immediately. A fresh trial uses two passes.",
+            "lightingLayout": "Pass lightingLayout:true for an optional GPU readback. Live DXR irradiance.adjustments contains [index,dx,dy,dz,inactive] in metres from the current grid.",
             "fit": {
                 "args": {"fit": {"ids": ["floor", "ceiling"], "mode": "room", "grid": [8, 3, 8]}},
                 "mode": "room subdivides the world bounds. floor places points above the top, with optional height in metres.",
                 "grid": "Omit grid to keep live, baked or default [8,3,8] point counts. Use fit or environment.diffuseGI.",
+                "tracking": "Optional scroll and period override the current settings. Fit chooses the base lattice before tracking.",
             },
-            "apply": "Read result.lighting.irradiance, then use edit with result.changes at the same revision. Preview is a single frame.",
+            "apply": "Read result.lighting.irradiance.origin and offset, then use edit with result.changes at the same revision. Check lighting.runtime.irradiance for live shift, retained, updated and rays.",
         },
         "samples": {"only": "irradiance", "file": "<path>", "layer": 0, "offset": 0, "limit": 24},
+        "probeStatus": "Optional status=relocated or inactive filters baked points before pagination. nominal is the grid point. position includes the sample's offset in metres. Inactive points do not contribute.",
         "space": "world",
         "layerAxis": "y",
         "order": "x + nx * (y + ny * z)",
@@ -99,8 +114,9 @@ def info(file, root):
     return {"probe": {"size": metadata["size"], "levels": metadata["levels"]}}
 
 
-def field_samples(session, name, layer, offset, limit):
+def field_samples(session, name, layer, offset, limit, status=None):
     require(isinstance(name, str) and name.endswith(".irradiance"), "请选择 .irradiance 文件。")
+    require(status in (None, "relocated", "inactive"), "采样点状态可选 relocated 或 inactive。")
     try:
         file, digest = mounted(session, name, limit=HEADER.size + STRIDE * LIMIT)
         key, data = getattr(session, "_field_samples", (None, None))
@@ -114,17 +130,25 @@ def field_samples(session, name, layer, offset, limit):
         raise Problem("invalid_asset", "无法读取间接光场。", file=name, reason=str(exc)) from exc
     nx, ny, nz = data["grid"]
     require(layer is None or (type(layer) is int and 0 <= layer < ny), "请检查高度层从 0 开始的序号。", layers=ny)
-    total = data["points"] if layer is None else nx * nz
+    samples = data["samples"]
+    indices = (
+        range(data["points"]) if layer is None else [n % nx + nx * (layer + ny * (n // nx)) for n in range(nx * nz)]
+    )
+    if status == "inactive":
+        indices = [i for i in indices if samples[i]["inactive"]]
+    elif status == "relocated":
+        indices = [i for i in indices if not samples[i]["inactive"] and any(samples[i]["offset"])]
     items = []
-    for n in range(offset, min(total, offset + limit)):
-        index = n if layer is None else n % nx + nx * (layer + ny * (n // nx))
+    for index in indices[offset : offset + limit]:
         xyz = [index % nx, (index // nx) % ny, index // (nx * ny)]
-        position = [v + k * step for v, k, step in zip(data["origin"], xyz, data["spacing"])]
-        items.append({"index": index, "cell": xyz, "position": position, **data["samples"][index]})
+        nominal = [v + k * step for v, k, step in zip(data["origin"], xyz, data["spacing"])]
+        row = samples[index]
+        position = [a + b for a, b in zip(nominal, row["offset"])]
+        items.append(dict(row, index=index, cell=xyz, nominal=nominal, position=position))
     return {
         "file": name,
         "irradiance": {k: v for k, v in data.items() if k != "samples"},
-        "total": total,
+        "total": len(indices),
         "items": items,
     }
 
@@ -134,13 +158,15 @@ def listing(session, args):
     require(doc.three, "请选择三维场景。")
     offset, limit, query = args.get("offset", 0), args.get("limit", 24), args.get("query", "")
     only = args.get("only", "lights")
+    if only == "caustics":
+        return caustics.plan(session, args)
     detail = only == "irradiance" and "file" in args
     maximum = LIMIT if detail else 100
     require(type(offset) is int and offset >= 0 and type(limit) is int and 1 <= limit <= maximum, "请检查分页范围。")
     require(isinstance(query, str), "请提供筛选关键字。")
     terms = query.casefold().split()
     require(only in ("lights", "looks", "irradiance"), "请选择灯光 lights、调色表 looks 或间接光场 irradiance。")
-    require(detail or not ({"file", "layer"} & args.keys()), "查看采样点请提供 only=irradiance 和 file。")
+    require(detail or not ({"file", "layer", "status"} & args.keys()), "查看采样点请提供 only=irradiance 和 file。")
     env = doc.current["environment"]
     if only == "irradiance":
         result = {
@@ -150,7 +176,7 @@ def listing(session, args):
         }
         if detail:
             require(not terms, "采样点请用 layer、offset 和 limit 筛选。")
-            result.update(field_samples(session, args["file"], args.get("layer"), offset, limit))
+            result.update(field_samples(session, args["file"], args.get("layer"), offset, limit, args.get("status")))
         else:
             fields = [
                 row for row in session.files if "irradiance" in row and all(t in row["path"].casefold() for t in terms)
@@ -206,10 +232,12 @@ def listing(session, args):
         "items": items,
         "environment": {
             **grade,
+            **{k: env[k] for k in ("renderScale", "temporalAA", "temporalSharpness")},
             **{k: v for k, v in env.items() if k.startswith(("ibl", "mirror", "mist", "irradiance"))},
             **{k: env[k] for k in ("reflections", "reflectionDistance", "reflectionThickness", "reflectionRoughness")},
             "pointShadowLimit": env["pointShadowLimit"],
             "diffuseGI": env["diffuseGI"],
+            "caustics": env["caustics"],
         },
     }
     frame = session.runtime
@@ -246,6 +274,8 @@ def listing(session, args):
             "probeBytes",
             "color",
             "irradiance",
+            "caustics",
+            "temporal",
         )
         result["runtime"] = {"frame": frame.get("frame"), **{k: stage[k] for k in fields if k in stage}}
     return result

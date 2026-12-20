@@ -23,6 +23,22 @@ SCRIPT = """
 return {
   update=function(c)
     local f=c.frame
+    if c.held("R") then
+        if f==1 then c.environment({renderScale=.667}) end
+        if f==52 then c.environment({renderScale=.5}) end
+        if f==53 then c.environment({renderScale=1}) end
+    end
+    if c.held("L") then
+        -- The distant, subpixel highlight can only be seen on part of the
+        -- jitter pattern. The wall's synchronized pulses must stay sharp.
+        if f==1 then
+            for i=0,67 do c.set("bar"..i,{visible=false}) end
+            c.set("slider",{visible=true,color="#ffffff",position={.0078125,0,.025},scale={.007,1.7,.01}})
+        end
+        c.set("wall",{color=(f>=21 and f<29 and f%2==1) and "#aaaaaa" or "#191919"})
+        if f==33 then c.set("slider",{visible=false}) end
+        return
+    end
     if f==1 and c.held("M") then c.environment({samples=4}) end
     if f==1 and c.held("G") then
         for i=0,67 do c.set("bar"..i,{color="#b4b4b490"}) end
@@ -154,6 +170,9 @@ def main():
     # the first centered frame, and the capture at 60 is the second.
     require(stage[60]["temporal"]["samples"] == 2, stage[60])
     require(not stage[52]["temporal"]["enabled"] and stage[53]["temporal"]["samples"] == 1, stage[53])
+    if args.renderer == "d3d12":
+        inactive = stage[52]["temporal"]
+        require(not inactive["upscaling"] and inactive["inputSize"] == inactive["outputSize"] == [448, 288], inactive)
     require(full["captures"][-1]["sha256"] == full["captures"][-2]["sha256"], "repeat modified history")
     mixed_steps = [dict(op="key", key="M", down=True), *steps]
     for f in range(61, 69):
@@ -202,6 +221,34 @@ def main():
         pan.extend([advance(1), capture(f)])
     run("raw", pan)
     if args.renderer == "d3d12":
+        lower = [dict(op="key", key="R", down=True), *steps]
+        reconstructed = run("upscale", lower, 1)
+        scales = stages(reconstructed)
+        for f, dim in ((24, [299, 192]), (52, [224, 144]), (53, [448, 288])):
+            row = scales[f]["temporal"]
+            require(row["inputSize"] == dim and row["outputSize"] == [448, 288], row)
+            require(row["upscaling"] == (f != 53), row)
+            if f >= 52:
+                require(row["samples"] == 1 and row["reset"] == "resize", row)
+        for f in (24, 31, 39, 40):
+            require(np.array_equal(image("upscale", f)[4:9, 7:23], image("full", f)[4:9, 7:23]), f)
+        vanished = image("upscale", 40)[20:]
+        require(abs(vanished[:, :, 0] - vanished[:, :, 1]).max() <= 1, "upscaled red trail")
+        if combined[1]["samples"] > 1:
+            run("upscaleMS", [lower[0], mixed_steps[0], *pan], 12)
+            cleared = image("upscaleMS", 40)[20:]
+            require(abs(cleared[:, :, 0] - cleared[:, :, 1]).max() <= 1, "multisample red trail")
+        flashes = [dict(op="key", key="L", down=True), advance(8)]
+        for frame in range(9, 42):
+            flashes.extend([advance(1), capture(frame)])
+        run("flashes", flashes, 8)
+        row = [image("flashes", i)[144] for i in range(9, 42)]
+        line = [round(float(a[224, 0])) for a in row]
+        wall = [round(float(a[124, 0])) for a in row]
+        require(min(line[:12]) > 120 and np.ptp(line[:12]) <= 38, ("unstable thin glint", line))
+        pulses = [25] * 12 + [170, 25] * 4 + [25] * 13
+        require(np.max(np.abs(np.subtract(wall, pulses))) <= 1, ("muted strobe", wall))
+        require(max(line[-3:]) <= 26, ("vanished glint persisted", line))
         # The same slats while fading into the scene. Keep their edges
         # multisampled without feeding the glass back into temporal history.
         glass = [dict(op="key", key="G", down=True), advance(24), capture(24)]
@@ -241,6 +288,16 @@ def main():
     temporal = pan_errors("full")
     summary = dict(raw=raw, filtered=filtered, ratio=max(filtered) / raw, panRaw=unfiltered, panTemporal=temporal)
     if args.renderer == "d3d12":
+        scaledStill = error(image("upscale", 24))
+        scaledPan = pan_errors("upscale")
+        summary.update(upscaledStill=scaledStill, upscaledMoving=scaledPan)
+        require(scaledStill < 0.025 and scaledPan["flicker"] < unfiltered["flicker"], summary)
+        if combined[1]["samples"] > 1:
+            hardware = pan_errors("upscaleMS")
+            stationary = error(image("upscaleMS", 24))
+            summary.update(upscaledMSStill=stationary, upscaledMSMoving=hardware)
+            require(stationary < scaledStill and hardware["error"] < scaledPan["error"], summary)
+            require(hardware["flicker"] < scaledPan["flicker"], summary)
         glass_ref = linear(image("glassGold", 24)).reshape(288, 4, 448, 4).mean(axis=(1, 3))
         glass_errors = {
             key: float(np.abs((linear(image(key, 24)) - glass_ref)[area]).mean())

@@ -1,11 +1,10 @@
 // The rasterizer and ray hits evaluate the same surface stack. Texture
 // gradients come from a fragment quad or a ray footprint on the UV chart.
-StructuredBuffer<FinishData> finishes : register(t8);
 struct Finish {
     float3 coatN;
     float weight, rough, dielectric;
     float3 tangent;
-    float brush;
+    float brush, transmission;
 };
 Finish finishAt(uint key, float2 uv, float2 dx, float2 dy, float3 smoothN, float4 tangent,
                 float3 n, bool front) {
@@ -16,6 +15,11 @@ Finish finishAt(uint key, float2 uv, float2 dx, float2 dy, float3 smoothN, float
     if (!key) return f;
     FinishData m = finishes[key - 1];
     f.dielectric = m.coat.w;
+#ifndef IFSCAPE_SOLID
+    f.transmission = m.refraction;
+    if (m.refractionMap)
+        f.transmission *= filteredMap(m.refractionMap,uv,dx,dy).r;
+#endif
     [branch]
     if (m.coat.x > 0) {
         f.weight = m.coat.x;

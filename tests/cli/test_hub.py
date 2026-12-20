@@ -193,6 +193,20 @@ class HubTests(unittest.TestCase):
         self.assertTrue((game.path / "art/SOURCE.md").is_file())
         self.assertTrue((game.path / "art/rebuild.py").is_file())
 
+    def test_optics_starter_keeps_dxr_settings_and_gets_its_own_save_id(self):
+        row = self.run_hub("create", "3号星仪研究室", "--template", "optics")
+        game = Project.load(row["path"])
+        self.assertRegex(game.id, r"^orrery_3[a-z]+_[0-9a-f]{6}$")
+        self.assertEqual(game.game["title"], "3号星仪研究室")
+        self.assertEqual(game.game["player"]["windowsRenderer"], "d3d12")
+        self.assertEqual(game.game["scene"], "scenes/salon.json")
+        self.assertEqual(Path(row["cover"]), game.path / "cover.png")
+        result = validate(game)
+        self.assertTrue(result["ok"], result["issues"])
+        for name in ("cover.png", "art/rebuild.py", "PLAY.md", "README.md", "tests/optics.json"):
+            with self.subTest(file=name):
+                self.assertEqual(sha256(game.path / name), sha256(hub.ROOT / "templates/optics" / name))
+
     def test_new_project_leaves_local_starter_state_behind(self):
         engine = self.home / "shadow"
         original = hub.ROOT / "templates/basic3d"
@@ -558,6 +572,21 @@ class HubTests(unittest.TestCase):
                 self.assertFalse((project.path / "src").exists())
             self.assertEqual(probe.call_count, 2)
 
+    def test_template_catalog_filters_compiler_free_players_by_hardware_target(self):
+        if not (hub.ROOT / "examples/minnow/game.json").is_file():
+            self.skipTest("Learning projects omitted in the minimal CLI test tree")
+        with (
+            patch("toolchain.build.lua_players.installed", return_value="a" * 64),
+            patch(
+                "toolchain.build.lua_players.verify",
+                return_value=("a" * 64, ["windows/dev/player.exe", "web/dev/game.js"]),
+            ),
+        ):
+            rows = {row["template"]: row for row in self.run_hub("templates")["templates"]}
+        self.assertEqual(rows["optics"]["compilerFree"], ["windows"])
+        self.assertEqual(rows["basic3d"]["compilerFree"], ["windows", "web"])
+        self.assertEqual(rows["3d"]["compilerFree"], [])
+
     def test_template_catalog_never_enters_the_user_workspace(self):
         if not (hub.ROOT / "examples/minnow/game.json").is_file():
             self.skipTest("Learning projects omitted in the minimal CLI test tree")
@@ -583,6 +612,17 @@ class HubTests(unittest.TestCase):
         self.assertEqual(rows["locomotion"]["notices"], ["NOTICE.txt"])
         self.assertEqual(rows["locomotion"]["play"], "PLAY.md")
         self.assertEqual(rows["locomotion"]["tests"], ["course.json", "layers.json", "orbit.json"])
+        self.assertEqual(
+            rows["optics"]["requirements"],
+            {
+                "platform": "windows",
+                "windowsRenderer": "d3d12",
+                "discreteGPU": True,
+                "dxr": "1.1",
+            },
+        )
+        self.assertEqual(rows["optics"]["language"], "lua")
+        self.assertEqual(rows["optics"]["tests"], ["optics.json"])
         self.assertEqual(rows["minnow"]["kind"], "study")
         self.assertEqual(rows["minnow"]["guide"], "README.md")
         self.assertEqual(rows["minnow"]["cover"], "cover.png")

@@ -1,5 +1,6 @@
 #include "runtime/runtime.hpp"
 #include "playtest/motion.hpp"
+#include "playtest/pixels.hpp"
 #include "playtest/sequence.hpp"
 #include "scene/components.hpp"
 #include <ifscape/input_track.hpp>
@@ -30,7 +31,8 @@ class ViewObjects {
         // lighting and structural changes still get a full private world.
         for (const auto& [key, value] : request.items())
             if (key != "op" && key != "camera2d" && key != "camera3d" && key != "preview" && key != "previews" &&
-                key != "hidden" && key != "point" && key != "rect" && key != "image" && key != "lightingStats")
+                key != "hidden" && key != "point" && key != "rect" && key != "image" && key != "lightingStats" &&
+                key != "lightingLayout")
                 return false;
         for (const auto& edit : edits)
             for (const auto& [key, value] : edit.items())
@@ -136,9 +138,11 @@ void checkFile(std::string_view file, bool model = false) {
 
 // Decode with the normal scene rules. A duplicated child may keep its
 // existing parent. Use placeholders only while validating the batch.
-void addVisuals(World& world, const Json& rows, const World::DocumentLoader& read) {
-    if (!rows.is_array() || rows.empty() || rows.size() > 64)
-        throw std::invalid_argument("observer needs 1 to 64 visual additions");
+void addVisuals(World& world, const Json& rows, const World::DocumentLoader& read, bool isolated) {
+    // An isolated contact sheet may need a separate optical target behind each of 64 samples.
+    const unsigned limit = isolated ? 128u : 64u;
+    if (!rows.is_array() || rows.empty() || rows.size() > limit)
+        throw std::invalid_argument("observer needs 1 to " + std::to_string(limit) + " visual additions");
     Json setup = {{"name", "preview"}, {"entities", rows}};
     std::set<std::string> anchors;
     for (const auto& row : rows) {
@@ -178,7 +182,7 @@ void addVisuals(World& world, const Json& rows, const World::DocumentLoader& rea
 
 // A transient render-only world. Never call game hooks, physics, input, save
 // or recording here. Even an invalid camera cannot change the playing session.
-Json Runtime::observe(const Json& request) {
+Json Runtime::observe(const Json& request, const Json* pixels) {
     if (!live_ || !live_->graphics) throw std::runtime_error("observer needs an active renderer");
     auto& c = context();
     const World::DocumentLoader read = [&](const std::string& name) { return c.readJson(name); };
@@ -214,7 +218,7 @@ Json Runtime::observe(const Json& request) {
             World studio;
             studio.media_ = live_->assets;
             studio.sockets_ = live_->socketCache;
-            addVisuals(studio, request.at("additions"), read);
+            addVisuals(studio, request.at("additions"), read, true);
             sample(studio, nullptr);
         } else
             sample(c.world, nullptr);
@@ -293,11 +297,11 @@ Json Runtime::observe(const Json& request) {
                     if (!source.contains(key))
                         throw std::invalid_argument("no ocean in this scene");
                     setup[key] = source.at(key);
-                    // Disabled GI is omitted by the sparse scene writer.
-                    // Keep observer patching strict for other components.
-                    if (std::string_view(key) == "environment" && request.at(key).contains("diffuseGI") &&
-                        !setup[key].contains("diffuseGI"))
-                        setup[key]["diffuseGI"] = false;
+                    // The sparse scene writer omits disabled lighting regions.
+                    if (std::string_view(key) == "environment")
+                        for (const auto* field : {"diffuseGI", "caustics"})
+                            if (request.at(key).contains(field) && !setup[key].contains(field))
+                                setup[key][field] = false;
                     patchComponent(setup[key], request.at(key));
                 }
         }
@@ -359,7 +363,7 @@ Json Runtime::observe(const Json& request) {
         }
     }
     if (request.contains("additions"))
-        addVisuals(world, request.at("additions"), read);
+        addVisuals(world, request.at("additions"), read, isolated);
     if (request.contains("hidden")) {
         for (const auto& key:request.at("hidden")) {
             if (auto* e = world.find(key.get<std::string>()))
@@ -392,41 +396,35 @@ Json Runtime::observe(const Json& request) {
         if (!hit.region.is_null()) result["pick"]["region"]=hit.region;
         if (!hit.regionCandidates.empty()) result["pick"]["regions"]=hit.regionCandidates;
     } else {
-        live_->graphics->draw(view,width_,height_,false);
+        if (pixels) {
+            result["surfaces"] = playtest::samplePixels(*live_->graphics, view, width_, height_, *pixels,
+                                                        [&] { live_->graphics->draw(view, width_, height_, true); });
+        } else
+            live_->graphics->draw(view, width_, height_, false);
         if (request.value("lightingStats", false)) {
             const auto stats = live_->graphics->stats();
             if (stats.contains("stage")) {
                 const auto& stage = stats.at("stage");
-                constexpr const char* fields[] = {"probeVolumes",
-                                                  "localLights",
-                                                  "lightOverflow",
-                                                  "spotShadows",
-                                                  "projectors",
-                                                  "projectorOverflow",
-                                                  "volumeLights",
-                                                  "volumeOverflow",
-                                                  "reflectionDraws",
-                                                  "shadowCache",
-                                                  "clusters",
-                                                  "gridLights",
-                                                  "lightUploadBytes",
-                                                  "indirectShadows",
-                                                  "indirectOverflow",
-                                                  "irradiance",
-                                                  "shadowMethod",
-                                                  "shadowLights",
-                                                  "pointShadowSupported",
-                                                  "pointShadowLimit",
-                                                  "pointShadows",
-                                                  "pointShadowSize",
-                                                  "pointShadowOverflow",
-                                                  "reflections",
-                                                  "lights",
-                                                  "scatteringLights",
-                                                  "probes"};
+                constexpr const char* fields[] = {"probeVolumes",     "localLights",
+                                                  "lightOverflow",    "spotShadows",
+                                                  "projectors",       "projectorOverflow",
+                                                  "volumeLights",     "volumeOverflow",
+                                                  "reflectionDraws",  "shadowCache",
+                                                  "clusters",         "gridLights",
+                                                  "lightUploadBytes", "indirectShadows",
+                                                  "indirectOverflow", "irradiance",
+                                                  "caustics",         "shadowMethod",
+                                                  "shadowLights",     "pointShadowSupported",
+                                                  "pointShadowLimit", "pointShadows",
+                                                  "pointShadowSize",  "pointShadowOverflow",
+                                                  "reflections",      "lights",
+                                                  "scatteringLights", "probes",
+                                                  "temporal"};
                 for (const char* key : fields)
                     if (stage.contains(key))
                         result["lighting"][key] = stage.at(key);
+                if (request.value("lightingLayout", false) && stage.contains("irradiance"))
+                    live_->graphics->describeField(result["lighting"]["irradiance"]);
             }
         }
     }

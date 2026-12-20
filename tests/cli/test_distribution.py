@@ -36,7 +36,7 @@ class DistributionTests(unittest.TestCase):
 
         for name in ("game.js", "game.wasm", "game.data"):
             (self.binary / name).write_bytes(name.encode())
-        self.versions = {"engine": "test"}
+        self.versions = {"engine": "test", "resources": {}}
         stub = patch.object(identity, "identify", return_value=self.versions)
         stub.start()
         self.addCleanup(stub.stop)
@@ -449,6 +449,61 @@ class DistributionTests(unittest.TestCase):
         again = publish("images", "windows", self.binary, self.output, "media")
         self.assertEqual(again["sha256"], first["sha256"])
 
+    def test_bounded_deflate_matches_streaming_including_utf8_and_zip64_offsets(self):
+        data = random.Random(25).randbytes(640 * 1024)
+        files = {
+            # Incompressible media stays stored. Force ZIP64 offsets in CI
+            # without building a multi-gigabyte package.
+            "a.png": data * 4,
+            "b.glb": data + b"mesh" * 7000,
+            "c.dat": data[::-1],
+            "街景.glb": data * 3,
+            "镜子.bin": data * 2,
+        }
+        for name, raw in files.items():
+            (self.binary / name).write_bytes(raw)
+
+        def build(dest, limit, *, zip_only=False):
+            with patch("toolchain.build.package._IN_MEMORY", limit), patch("zipfile.ZIP64_LIMIT", 2 * 1024 * 1024):
+                return publish("city", "windows", self.binary, dest, "测试", zip_only=zip_only)
+
+        expected = build(self.output, 0)
+        actual = build(self.temp / "快速", 1536 * 1024, zip_only=True)
+        self.assertEqual(expected["work"]["parallelFiles"], 0)
+        self.assertEqual(actual["work"]["parallelFiles"], 3)
+        self.assertEqual(actual["work"]["parallelBytes"], sum(len(files[n]) for n in ("b.glb", "c.dat", "镜子.bin")))
+        self.assertEqual(actual["sha256"], expected["sha256"])
+        with zipfile.ZipFile(actual["archive"]) as archive:
+            for name, raw in files.items():
+                self.assertEqual(archive.read(name), raw)
+            self.assertGreater(archive.getinfo("镜子.bin").header_offset, 2 * 1024 * 1024)
+
+    def test_a_changed_worker_input_does_not_replace_the_previous_release(self):
+        from toolchain.build.package import _deflate
+
+        data = b"mesh" * (256 * 1024)
+        for name in ("a.glb", "b.glb"):
+            (self.binary / name).write_bytes(data)
+
+        def export():
+            return publish("scene", "windows", self.binary, self.output, "scene", zip_only=True)
+
+        previous = export()
+        old_receipt = Path(previous["manifest"]).read_bytes()
+        for replacement in (b"x" * len(data), data + b"!", data[:-1]):
+
+            def changed(name, path, expected):
+                if name == "b.glb":
+                    path.write_bytes(replacement)
+                return _deflate(name, path, expected)
+
+            (self.binary / "b.glb").write_bytes(data)
+            with patch("toolchain.build.package._deflate", changed), self.assertRaises(Problem) as caught:
+                export()
+            self.assertEqual(caught.exception.code, "stale_build")
+            self.assertEqual(previous["sha256"], sha256(Path(previous["archive"])))
+            self.assertEqual(old_receipt, Path(previous["manifest"]).read_bytes())
+
     def test_change_after_inventory_cannot_replace_a_valid_player(self):
         from toolchain.build.package import _archive
 
@@ -463,6 +518,80 @@ class DistributionTests(unittest.TestCase):
             self.release()
         self.assertEqual(caught.exception.code, "stale_build")
         self.assertEqual(original["sha256"], sha256(Path(original["archive"])))
+
+    def directory_player(self, **options):
+        (self.binary / "local.exe").write_bytes(b"test image")
+        return publish("local", "windows", self.binary, self.output, "本地", directory_only=True, **options)
+
+    def test_directory_only_rejects_implicit_web_and_ambiguous_requests_before_building(self):
+        from apps.cli import app, commands
+
+        with patch.object(commands, "build", side_effect=AssertionError("unexpected build")):
+            for more in ([], ["-p", "web", "--dest", str(self.output)], ["--zip-only"]):
+                with self.subTest(more=more), self.assertRaises(Problem) as caught:
+                    options = app._parse(["package", str(self.project.path), "--directory-only", *more])
+                    commands.dispatch(options, None)
+                self.assertEqual(caught.exception.code, "usage")
+
+    def test_directory_only_matches_full_release_and_never_takes_over_zip_outputs(self):
+        with patch("toolchain.build.package._archive", side_effect=AssertionError("unexpected ZIP")):
+            first = self.directory_player()
+            second = self.directory_player()
+        self.assertTrue(first["directoryOnly"])
+        self.assertIsNone(first["archive"])
+        self.assertNotIn("zipMs", first["work"])
+        self.assertNotIn("sha256", first)
+        self.assertEqual(first["directorySha256"], second["directorySha256"])
+        self.assertEqual(len(list(self.output.iterdir())), 2)
+        full = publish("local", "windows", self.binary, self.temp / "完整", "本地")
+        files = read_object(Path(full["manifest"]))["files"]
+        self.assertEqual(read_object(Path(first["manifest"]))["files"], files)
+        self.assertEqual(first["directoryBytes"], sum(item["bytes"] for item in files.values()))
+        self.assertEqual(first["directorySha256"], identity.fingerprint(files))
+        for folder, loose in ((self.output, False), (self.temp / "完整", True)):
+            with self.assertRaises(Problem) as caught:
+                publish("local", "windows", self.binary, folder, "本地", directory_only=loose)
+            self.assertEqual(caught.exception.code, "changed_package")
+        self.assertEqual(sha256(Path(full["archive"])), full["sha256"])
+
+    def test_directory_only_keeps_interrupted_edits_and_occupied_windows_players(self):
+        first = self.directory_player()
+        root, manifest = Path(first["directory"]), Path(first["manifest"])
+        before = manifest.read_bytes()
+        old = (root / "game.data").read_bytes()
+        (self.binary / "game.data").write_bytes(b"revised")
+        if os.name == "nt":
+            from tests.support.workspace import block_reads
+
+            with block_reads(root / "local.exe"), self.assertRaises(Problem) as busy:
+                self.directory_player()
+            self.assertEqual(busy.exception.code, "player_busy")
+            with (root / "game.data").open("rb"), self.assertRaises(Problem) as busy:
+                self.directory_player()
+            self.assertEqual(busy.exception.code, "player_busy")
+            self.assertEqual(manifest.read_bytes(), before)
+
+        def interrupt():
+            raise Problem("cancelled", "late edit")
+
+        with self.assertRaises(Problem) as failed:
+            self.directory_player(recheck=interrupt)
+        self.assertEqual(failed.exception.code, "cancelled")
+        self.assertEqual((root / "game.data").read_bytes(), old)
+        self.assertEqual(manifest.read_bytes(), before)
+        extra = root / "留存"
+        extra.mkdir()
+        with self.assertRaises(Problem) as edited:
+            self.directory_player()
+        self.assertEqual(edited.exception.code, "changed_package")
+        self.assertTrue(extra.is_dir())
+        extra.rmdir()
+        os.link(root / "game.data", self.temp / "outside.bin")
+        with self.assertRaises(Problem) as linked:
+            self.directory_player()
+        self.assertEqual(linked.exception.code, "linked_asset")
+        self.assertEqual((self.temp / "outside.bin").read_bytes(), old)
+        self.assertEqual(manifest.read_bytes(), before)
 
     def test_only_zip_skips_expansion_but_keeps_identical_content_and_protects_existing_files(self):
         full = self.release()

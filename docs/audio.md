@@ -57,6 +57,7 @@ c.stopMusic(.5)
 | Lua 调用与缺省值 | C++ 对应方法 |
 | --- | --- |
 | `c.prepareAudio(file)` | `c.audio.prepare(file)` |
+| `c.headphones(true, 4)` 或 `c.headphones()` | `c.audio.headphones(true, 4)` 或 `c.audio.headphones()` |
 | `c.bus(name, gain, .06)` | `c.audio.bus(bus, gain, rampSeconds)` |
 | `c.reverb(settings, .18)` | `c.audio.reverb(room, rampSeconds)` |
 | `c.soundOcclusion(x, y, z, .28, "", 65535)` | `c.soundOcclusion(position, radius, ignore, mask)` |
@@ -70,7 +71,24 @@ c.stopMusic(.5)
 | `c.stopMusic(0)` | `c.audio.stopMusic(fadeSeconds)` |
 | `c.volume(gain)` | `c.audio.volume(gain)` |
 
-槽位为 0 至 15，与 32 个短音声部及独立音乐轨分开。声音增益和总音量的范围为 0 至 1。声像从 −1 到 +1，仅衰减另一声道。倍率 0.25 至 4 同时改变音高和速度。渐变时间为 0 至 60 秒。从镜头计算声像时，右方由视线与上方向的叉积确定，音量在正的 `range` 半径内平滑降至零。持续声源的位置和镜头需要随动作重新提交。空间声音采用双声道平衡和距离衰减，不模拟耳廓。
+槽位为 0 至 15，与 32 个短音声部及独立音乐轨分开。声音增益和总音量的范围为 0 至 1。声像从 −1 到 +1，仅衰减另一声道。倍率 0.25 至 4 同时改变音高和速度。渐变时间为 0 至 60 秒。从镜头计算声像时，右方由视线与上方向的叉积确定，音量在正的 `range` 半径内平滑降至零。持续声源的位置和镜头需要随动作重新提交。默认按双声道平衡播放。
+
+## 用耳机辨别方位
+
+在游戏的音频设置里让玩家选择耳机。Windows 使用 [系统 HRTF](https://learn.microsoft.com/en-us/windows/win32/api/hrtfapoapi/nf-hrtfapoapi-createhrtfapo) 表现左右、前后和高低差。个人听感会有差异。普通扬声器或已使用另一套虚拟环绕声处理时可关闭。
+
+```lua
+-- 在加载时启用。返回值是实际模式，Web 保持立体声。
+local on = c.headphones(true, 8)
+c.spatial("assets/bell.wav", 3, 2, -5, .45, 18)
+-- c.headphones() 查询，c.headphones(false) 关闭
+```
+
+带位置的声音库事件、`spatial`、`spatialLoop` 和[场景发声体](acoustic-scenes.md)以单点发声。建议使用单声道素材，立体声会先取两声道平均。音乐、界面和普通 `play`、`loop` 保留立体声。房间混响在头部滤波前取信号。切换模式会保留循环位置，已触发的短音按原模式播放到结束。
+
+系统每次处理 1,024 个 48 kHz 采样帧。移动声源转向或变速时最多有约 21 毫秒的已算音频，增益和停止渐变按实际输出进度执行。首次启用可能花几十至上百毫秒。第二个参数为下一批新声源预备 1 至 56 个处理器，默认 4。大量声音同时入场前可再调用一次预备。预备数不限制声部数，已用的处理器会随声源退出释放。在开发机上每个处理器约占 0.6 MiB，具体取决于系统。
+
+用 `inspect --mix-audio --track-audio` 查看 `final.audio.headphones`。其中 `ready` 是待用数，`active` 是在播数，`retained` 还包括等待游戏线程回收的实例，`failures` 是当前实例中的处理错误数。带方向的事件采用听者局部坐标，右、上、前分别为 +X、+Y、−Z。Windows 的 `study --wav` 可直接比较最终混音。浏览器中的事件试听采用立体声。
 
 ## 区分音乐、对白、音效和界面
 
@@ -135,6 +153,8 @@ python ifscape.py inspect vale --script journey.json --track-audio --mix-audio -
 ```
 
 Windows 离线混音每步推进 800 个立体声采样帧。`audioMix` 中的 `channelPeaks` 保留截幅前的峰值，`clippedSamples` 统计超限的声道采样数，`overloads` 给出最早 16 个超限步骤。`audioEvents` 记录游戏发出的控制指令，`final.audio.loops` 列出仍在运行的槽位和目标值。重复的相同循环参数会合并。回放最多记录 65,536 条声音指令，长时间采样可降低连续参数的更新频率并采用适度渐变。
+
+Windows 上可用 `inspect --pace 1:180 --report run.json` 让设备按实际节奏静音回放，脚本须覆盖该区间。若 `pace.audio.activated` 为真，检查 `pace.audio.callback`。每次回调的预算为请求的采样帧数除以 48,000 秒。耗时含等待混音锁的时间。整个设备会话的 `overBudget` 为超时次数，`worst.fraction` 为最高预算占比，超过 1 表示混音花的时间多于该块音频时长。它提示有断音风险，无法直接推断设备缓冲是否耗尽。`p95Ms` 使用最近至多 256 次回调。发给玩家的发行包省去该计时。
 
 Windows 和 Web 的定时回放及 Studio 的跳转都会累积变速段中的进度。Windows 使用分数采样滤波，Web 播放交给 Web Audio。检查事件与起始位置可以跨端对照，设备时钟、采样率和滤波差异仍会影响最终波形。浏览器的定时监测读到的是间歇采样的峰值。
 

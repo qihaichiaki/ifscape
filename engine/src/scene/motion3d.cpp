@@ -172,12 +172,48 @@ double Path3D::closest(Vec3 point,double from,double to) const {
 
 Ray3D cameraRay(const Camera3D& camera,Vec2 pixel,Vec2 viewport) {
     require(viewport.x>0 && viewport.y>0,"camera ray requires a positive viewport");
-    const auto inverse=glm::inverse(camera.matrix(viewport.x/viewport.y));
+    // Unproject relative to the eye. Subtracting two world points only a
+    // near-plane distance apart loses the aim at kilometre-scale offsets.
+    Camera3D local = camera;
+    local.target -= local.eye;
+    local.eye = Vec3(0);
+    const auto inverse = glm::inverse(local.matrix(viewport.x / viewport.y));
     const auto clip=Vec2(2,-2)*pixel/viewport+Vec2(-1,1);
     const auto p=inverse*Vec4(clip,-1,1);
     const auto nearPoint=Vec3(p)/p.w;
-    if (camera.ortho) return {nearPoint,glm::normalize(camera.target-camera.eye)};
-    return {camera.eye,glm::normalize(nearPoint-camera.eye)};
+    if (camera.ortho)
+        return {camera.eye + nearPoint, glm::normalize(local.target)};
+    return {camera.eye, glm::normalize(nearPoint)};
+}
+std::optional<PointerRay3D> pointerRay3D(const Context& c, Vec2 pixel) {
+    if (!c.screen().contains(pixel))
+        return {};
+    const auto& camera = c.world.camera3d;
+    auto ray = cameraRay(camera, pixel, Vec2(c.width, c.height));
+    const auto forward = glm::normalize(camera.target - camera.eye);
+    const float axial = camera.ortho ? 1.f : glm::dot(ray.direction, forward);
+    require(axial > 0 && camera.farPlane > camera.nearPlane, "invalid pointer camera");
+    if (!camera.ortho)
+        ray.origin += ray.direction * (camera.nearPlane / axial);
+    return PointerRay3D{ray, (camera.farPlane - camera.nearPlane) / axial};
+}
+std::optional<float> PointerRay3D::hitSphere(Vec3 center, float radius) const {
+    require(finite(center) && std::isfinite(radius) && radius > 0,
+            "expected a finite centre and positive sphere radius");
+    require(finite(origin) && finite(direction) && glm::dot(direction, direction) > 0 && std::isfinite(distance) &&
+                distance >= 0,
+            "invalid pointer ray");
+    const D3 axis = glm::normalize(D3(direction));
+    const D3 offset = D3(center) - D3(origin);
+    const double along = glm::dot(offset, axis);
+    const D3 lateral = offset - along * axis;
+    const double halfSquared = double(radius) * radius - glm::dot(lateral, lateral);
+    if (halfSquared < 0)
+        return {};
+    const double half = std::sqrt(halfSquared);
+    if (along + half < 0 || along - half > distance)
+        return {};
+    return float(std::max(0., along - half));
 }
 Vec3 CameraBoom::resolve(const Context& c,Vec3 pivot,Vec3 desired,const std::string& ignore,float seconds) {
     require(radius>=0 && std::isfinite(radius) && finite(pivot) && finite(desired) &&

@@ -18,6 +18,19 @@ python ifscape.py asset audit $p --max-bytes 134217728 --json
 - `--max-bytes` 只检查构建时收入 `assets/` 的原文件字节总和。超过限制时返回非零退出码和 `budget.overBytes`。包体压缩、游戏代码、场景、引擎、GPU 和解码内存需分别评估。
 - 相同长度文件按 SHA-256 比对。`duplicates.extraBytes` 用于估算重复字节，保留独立授权、相对 URI、分发策略和维护需求可能更重要。
 
+## 查找导入过期的模型
+
+已使用 [FBX 团队清单](blender.md) 的工程可在审计时加 `--imports art/imports.json`。路径相对工程，也可传入这个工程内的绝对路径。多份清单重复传参，确保每份输出只有一个归属。无需 Blender。
+
+```powershell
+python ifscape.py asset audit $p --imports art/imports.json --json
+python ifscape.py asset audit $p --imports art/imports.json --why assets/models/boat.glb --json
+```
+
+`why.import` 给出模型的源 FBX、配方、清单和状态。`imports.issues` 列出不匹配项及静态引用它们的场景。若外置图片变化，`changedTextures` 对应 FBX 内部的图片名，`textureFiles` 指向工程中的实际路径。`checkOnly` 表示只需复查已有模型。
+
+`--why` 或 `--scene` 只影响引用视角，仍会检查指定清单中的所有记录。检查失败或超出 `--max-bytes` 预算时返回非零退出码。请先核对共享锁和签出内容，再处理 `asset blender <清单> --status` 列出的变化。此操作不会转换模型或采用本机缓存替团队登记。
+
 ## 把运行证据叠上去
 
 ```powershell

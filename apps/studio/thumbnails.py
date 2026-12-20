@@ -56,16 +56,16 @@ def supported(session):
     )
 
 
-def frame(result):
+def frame(result, size=FRAME):
     from PIL import Image
 
     source = result["image"]
     if isinstance(source, bytes):
-        canvas = Image.frombytes("RGBA", FRAME, source).convert("RGB")
+        canvas = Image.frombytes("RGBA", size, source).convert("RGB")
     else:
         payload = source.removeprefix("data:image/png;base64,")
         with Image.open(BytesIO(base64.b64decode(payload))) as im:
-            require(im.size == FRAME, "缩略图预览尺寸不匹配。", "bad_frame")
+            require(im.size == size, "预览尺寸不匹配。", "bad_frame")
             canvas = im.convert("RGB")
     return canvas
 

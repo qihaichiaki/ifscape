@@ -1,13 +1,15 @@
 """Distinguish a completed cl.exe syntax error from every other failed build."""
 
+import io
 import os
 from pathlib import Path
 import subprocess
 import tempfile
+from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from toolchain.build import identity, retry
+from toolchain.build import diagnostics, identity, retry
 from toolchain.projects.project import Project, read_object, scratch_dir, write_json
 
 OBJECT = "engine/CMakeFiles/ifscape_core.dir/src/scene.cpp.obj"
@@ -70,6 +72,54 @@ class CompilerRetryTests(unittest.TestCase):
         self.consume("")
         # A process death on retry must not leave another usable checkpoint.
         self.consume()
+
+    def test_punctuated_project_folders_do_not_disable_incremental_retry(self):
+        for folder in ("光_盒（本地）", "Lighting_(2)", "[North]", "【西区】"):
+            name = OBJECT.replace("src/", f"src/{folder}/")
+            error = self.error(ERROR.replace("src/", f"src/{folder}/").replace("src\\", f"src\\{folder}\\") + STOP)
+            self.assertEqual(retry.failures(error, self.directory), [name])
+
+    def test_first_compile_errors_precede_the_log_tail_and_keep_reported_columns(self):
+        project = SimpleNamespace(path=self.root / "光盒 (2)")
+        source = project.path / "src/颜色 (新版).hpp"
+        first = f"{source}(7,19): error C2065: “琥珀”: 未声明的标识符\n"
+        output = first * 3 + "".join(f"{source}({n}): error C2065: missing\n" for n in range(8, 250))
+        message, data = diagnostics.summarize(project, self.error(output))
+        self.assertTrue(message.startswith("src/颜色 (新版).hpp(7,19) C2065 "))
+        self.assertNotIn(str(self.root), message)
+        self.assertTrue(data["moreDiagnostics"])
+        self.assertEqual([row["line"] for row in data["diagnostics"]], list(range(7, 13)))
+        self.assertEqual(data["diagnostics"][0]["scope"], "project")
+        self.assertNotIn("column", data["diagnostics"][1])
+        uncaptured = self.error("")
+        self.assertEqual((message, data), diagnostics.summarize(project, uncaptured, io.BytesIO(output.encode())))
+
+    def test_shader_link_and_unrecognized_failures_keep_separate_meanings(self):
+        project = SimpleNamespace(path=self.root / "game")
+        source = diagnostics.ROOT / "engine/src/rendering/dx12/shaders/example.hlsl"
+        shader = self.error(f"{source.as_posix()}:13:7: error: expected expression\n")
+        _, data = diagnostics.summarize(project, shader)
+        issue = data["diagnostics"][0]
+        self.assertEqual((issue["scope"], issue["line"], issue["column"]), ("engine", 13, 7))
+        self.assertNotIn("code", issue)
+        link = self.error("game.cpp.obj : error LNK2019: unresolved external symbol\n")
+        line, data = diagnostics.summarize(project, link)
+        self.assertIn("LNK2019", line)
+        self.assertEqual(data["diagnostics"][0]["stage"], "link")
+        self.assertNotIn("file", data["diagnostics"][0])
+        self.assertNotIn("line", data["diagnostics"][0])
+        for other in (self.error(ERROR, command="core_tests.exe"), self.error("ninja: error: unknown target")):
+            self.assertEqual(diagnostics.summarize(project, other), (str(other), {}))
+
+    def test_source_directives_never_trigger_file_access(self):
+        project = SimpleNamespace(path=self.root / "game")
+        error = self.error(f"{project.path}/src/../../unrelated.cpp(1): fatal error C1083: missing\n")
+        with (
+            patch.object(Path, "stat", side_effect=AssertionError),
+            patch.object(Path, "open", side_effect=AssertionError),
+        ):
+            _, data = diagnostics.summarize(project, error)
+        self.assertEqual(data["diagnostics"][0]["scope"], "reported")
 
     def test_repair_with_backdated_timestamp_and_changed_membership_require_full_recovery(self):
         for change in ("backdate", "remove", "rename", "add"):

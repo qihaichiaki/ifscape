@@ -1,6 +1,7 @@
 // Keep the comparison in the renderer. These swatches read its final display
 // bytes at one chosen pixel, before any guides or the wipe handle are drawn.
 import {$,$$,clamp} from './ui.js';
+import {Resolution,validateTemporal} from './resolution.js';
 
 const presets=[
   ['中性',false,0,0,1,1],['暖金',true,.28,.04,1.08,1.04],
@@ -8,6 +9,7 @@ const presets=[
 ];
 
 export function validateGrade(env){
+  validateTemporal(env);
   for(const [key,label,min,max] of [['warmth','冷暖',-1,1],['tint','色调',-1,1],
     ['contrast','对比度',.25,2],['lookStrength','查色表强度',0,1]]){
     if(!Number.isFinite(env[key])||env[key]<min||env[key]>max)throw Error(`${label}需在 ${min} 到 ${max} 之间。`);
@@ -17,6 +19,7 @@ export function validateGrade(env){
 export class Grading {
   constructor(desk){
     this.desk=desk;
+    this.resolution=new Resolution(this);
     this.pin=document.createElement('i');
     this.pin.id='gradePin';this.pin.hidden=true;
     desk.frame.append(this.pin);
@@ -30,17 +33,24 @@ export class Grading {
     },true);
   }
   get active(){return this.desk.tab==='grade';}
-  get isolating(){return this.active&&this.only&&!!this.desk.values.environment.look;}
+  get isolating(){return this.active&&!!this.mode;}
+  compare(mode){
+    this.mode=mode;
+    const split=$('#lightSplit');
+    if(mode&&split.getAttribute('aria-pressed')==='false')split.click();
+    this.refresh();this.desk.schedule();
+  }
   reference({request}){
     if(this.isolating){
       // Keep the pending lens, lights, atmosphere and grading constant.
-      return {...request,environment:{...request.environment,look:'',lookStrength:0}};
+      const reference=this.mode==='scale'?{renderScale:1}:{look:'',lookStrength:0};
+      return {...request,environment:{...request.environment,...reference}};
     }
   }
   labels(){
     const spans=$$('#lightWipe span',this.desk.frame);
-    spans[0].textContent=this.isolating?'不套查色表':this.active?'原画面':this.desk.beforeName;
-    spans[1].textContent=this.isolating?'套用查色表':'试调';
+    spans[0].textContent=this.isolating?(this.mode==='scale'?'100% 输入':'不套查色表'):this.active?'原画面':this.desk.beforeName;
+    spans[1].textContent=this.isolating&&this.mode==='look'?'套用查色表':'试调';
   }
   pick(active){
     this.picking=active;
@@ -56,7 +66,7 @@ export class Grading {
     this.pick(false);
     this.pin.hidden=true;
     this.labels();
-    if(!this.active)return;
+    if(!this.active){this.resolution.mount();return;}
     panel.insertAdjacentHTML('afterbegin',`
       <div class="grade-samples">
         <button id="gradePick" aria-pressed="false" title="在画面中选一个固定像素，也可按 Ctrl 单击">取色</button>
@@ -68,23 +78,20 @@ export class Grading {
     $('[data-key="lookStrength"]',panel).insertAdjacentHTML('afterend',`<div class="grade-info">
       <small id="lookDetail"></small><label title="保留当前试调中的所有其他设置">
       <input type="checkbox" id="gradeOnly">只对比查色表</label></div>`);
+    this.resolution.mount();
     const split=$('#lightSplit');
     if(!this.entered){
       if(split.getAttribute('aria-pressed')==='false')split.click();
       split.addEventListener('click',()=>{
         if(split.getAttribute('aria-pressed')==='false'){
-          this.only=false;
+          this.mode=null;
           this.refresh();
         }
       });
     }
     this.entered=true;
     $('#gradePick').onclick=()=>this.pick(!this.picking);
-    $('#gradeOnly').onchange=e=>{
-      this.only=e.target.checked;
-      if(this.only&&split.getAttribute('aria-pressed')==='false')split.click();
-      this.labels();this.desk.schedule();
-    };
+    $('#gradeOnly').onchange=e=>this.compare(e.target.checked?'look':null);
     for(const button of $$('[data-grade]',panel))button.onclick=()=>{
       const [,filmic,warmth,tint,contrast,saturation]=presets[+button.dataset.grade];
       Object.assign(this.desk.values.environment,{filmic,warmth,tint,contrast,saturation});
@@ -95,17 +102,28 @@ export class Grading {
     if(!this.active)return;
     const env=this.desk.values.environment,file=this.desk.files.get(env.look),info=file?.look;
     const detail=$('#lookDetail',this.desk.panel),only=$('#gradeOnly',this.desk.panel);
-    if(!info)this.only=false;
-    only.disabled=!info;only.checked=!!this.only;
+    if(!info&&this.mode==='look')this.mode=null;
+    only.disabled=!info;only.checked=this.mode==='look';
+    this.resolution.refresh();
     detail.textContent=info?`${info.edge}³ · ${info.space==='srgb'?'sRGB':'线性'}${env.lookStrength?'':' · 强度为 0'}`:
       env.look?'查色表未挂载':'从 assets 选择 .look';
     detail.title=info?`${env.look}\n输入下限 ${info.minimum.join(' / ')}\n输入上限 ${info.maximum.join(' / ')}`:
       '用 ifscape asset look 将 .cube 转入 assets 目录，再刷新资源';
     this.labels();
   }
-  read(){
+  fail(){
+    if(!this.active||!this.resolution.pair?.isConnected)return;
+    this.resolution.reset('试调未完成');
+    this.desk.frame.classList.remove('paired');
+    for(const code of $$('.grade-samples code',this.desk.panel)){
+      code.textContent='—';code.parentElement.title='试调未完成';
+      code.previousElementSibling.style.background='transparent';
+    }
+  }
+  read(lighting){
     const {frame,panel,after,before}=this.desk;
     if(!this.active||!frame.isConnected)return;
+    if(!lighting&&!this.resolution.ready)return;
     const now=performance.now();
     if(this.desk.playClock&&now-this.readAt<200)return;
     this.readAt=now;
@@ -135,5 +153,8 @@ export class Grading {
     };
     swatch(frame.classList.contains('compare')?before:null,'#gradeBefore');
     swatch(after,'#gradeAfter');
+    if(lighting)this.resolution.stats(lighting);
+    this.resolution.point=[x,y];
+    this.resolution.draw();
   }
 }

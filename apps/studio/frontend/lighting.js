@@ -6,6 +6,7 @@ import {Optics} from './focus.js';
 import {Grading,validateGrade} from './grading.js';
 import {Irradiance,fieldRows,validateField} from './irradiance.js';
 import {Reflections,validateReflections} from './reflections.js';
+import {Caustics,validateZone} from './caustics.js';
 import {fillLight} from './light-aim.js';
 import {LightRig} from './light-rig.js';
 
@@ -59,7 +60,8 @@ export const lightingTabs=[
     ['saturation','饱和度',0,2],['vignette','暗角',0,1],
     '泛光',['bloom','强度',0,1],['bloomThreshold','亮度阈值',0,3],
     '环境遮蔽',['ambientOcclusion','强度',0,1],['occlusionRadius','半径',.05,3],['horizonOcclusion','原生地平线遮蔽'],
-    '原生连续试玩',['temporalAA','时间抗锯齿'],['temporalSharpness','锐化',0,1],['shadowCache','复用阴影'],
+    '原生连续试玩',['renderScale','渲染比例',.5,1],
+    ['temporalAA','时间抗锯齿'],['temporalSharpness','锐化',0,1],['shadowCache','复用阴影'],
     '单帧与回退',['samples','多重采样'],['fxaa','边缘平滑']
   ]],
   ['ocean','海面','ocean',[
@@ -87,8 +89,14 @@ export class Lighting extends Trial{
   beforeName='原画面';
   aimHint='Alt 拖动日月';
   writeCamera=true;
-  constructor(app,{tab,map,look,irradiance,newLamp=false}={}){
+  constructor(app,{tab,map,look,irradiance,newLamp=false,pin}={}){
     super(app);
+    if(pin){
+      this.causticPin=pin;
+      this.initialSource=pin.view==='game'?'game':'editor';
+      this.camera=this.initialCamera=pin.camera3d;
+      this.hidden=pin.hidden;
+    }
     const {environment,ocean,entities}=this.s.document.values;
     const entity=entities[this.id];
     this.original={environment,ocean,light:entity?.light,probe:entity?.probe};
@@ -118,6 +126,7 @@ export class Lighting extends Trial{
     this.sun=this.startSun;
     if(this.field){this.field.saved=null;this.field.live.last=null;}
     this.rig?.reset();
+    this.caustics?.reset();
     this.optics.reset();
   }
   bindFields(){
@@ -125,6 +134,7 @@ export class Lighting extends Trial{
     if(this.writeCamera){
       this.grade=new Grading(this);
       this.field=new Irradiance(this);
+      this.caustics=new Caustics(this,this.causticPin);
     }else this.environmentTab='panorama';
     if(this.writeCamera||this.newLamp){
       const split=$('#lightSplit');
@@ -146,7 +156,10 @@ export class Lighting extends Trial{
     this.panel.onclick=e=>{
       const button=e.target.closest('button');
       if(!button)return;
-      if(button.dataset.environment){
+      if(button.dataset.sun){
+        this.caustics.chosen=button.dataset.sun==='caustics';
+        this.fields('sun');
+      }else if(button.dataset.environment){
         this.environmentTab=button.dataset.environment;
         this.fields('ibl');
       }else if(button.id==='volumeToggle'){
@@ -199,11 +212,15 @@ export class Lighting extends Trial{
     this.rig?.cameraChanged();
   }
   fields(tab){
+    this.caustics?.context();
     this.tab=tab;
+    this.frame.classList.toggle('caust-active',!!this.caustics?.active);
     const [,,section,entries]=this.tabs.find(([id])=>id===tab);
-    const lampPanel=this.writeCamera&&['sun','light'].includes(tab);
+    const zone=this.caustics?.active;
+    const lampPanel=this.writeCamera&&!zone&&['sun','light'].includes(tab);
     const budget=lampPanel&&Number.isInteger(this.live.resources?.gpu?.stage?.pointShadowLimit);
-    const rows=budget?[...entries,'点光阴影 · 场景共用',['pointShadowLimit','上限 / 盏',0,8,1]]:
+    const rows=zone?['主方向光',...entries.filter(v=>['azimuth','elevation','intensity','shadows'].includes(v[0]))]:
+      budget?[...entries,'点光阴影 · 场景共用',['pointShadowLimit','上限 / 盏',0,8,1]]:
       this.field?.active?fieldRows:this.reflections.active?this.reflections.rows:entries;
     this.section=section;
     const set=this.values[section];
@@ -224,8 +241,9 @@ export class Lighting extends Trial{
     }
     this.optics.mount(null);
     let html='';
-    if(tab==='sun'){
-      html='<div class="lighting-presets">'+presets.map(({name,sun,horizon,sky},i)=>
+    if(tab==='sun'&&this.caustics)html+=this.caustics.tabs();
+    if(tab==='sun'&&!zone){
+      html+='<div class="lighting-presets">'+presets.map(({name,sun,horizon,sky},i)=>
         `<button data-preset="${i}" title="试用${name}的日光和大气设置">
            <i style="background:linear-gradient(to bottom,${sky},${horizon} 80%,${sun})"></i>${name}
          </button>`).join('')+'</div>';
@@ -256,6 +274,7 @@ export class Lighting extends Trial{
     this.panel.innerHTML=html+rows.map(row=>{
       if(typeof row==='string')return '<h3>'+row+'</h3>';
       const [key,label,min,max,step=.01]=row;
+      if(key==='renderScale'&&!this.grade)return '';
       const target=`data-light="${key}" aria-label="${label}"`;
       let input;
       if(key==='samples')input=`<select ${target}><option value="1">关闭</option>
@@ -282,6 +301,7 @@ export class Lighting extends Trial{
     this.grade?.mount();
     this.field?.mount();
     this.reflections.mount();
+    this.caustics?.mount();
     this.mirror.mount(panorama&&this.editPlane!==false);
     this.rig?.mount();
     this.panel.scrollTop=0;
@@ -329,6 +349,7 @@ export class Lighting extends Trial{
     this.grade?.refresh();
     this.field?.refresh(active);
     this.reflections.refresh();
+    this.caustics?.refresh(active);
     this.rig?.refresh();
     if(spot){
       const point=$('#pointPreset',this.panel),omni=this.value('cone')===0,cookie=!!this.value('cookie');
@@ -361,6 +382,11 @@ export class Lighting extends Trial{
     else this.values[this.section][key]=value;
     this.refresh(active);
   }
+  aimSun(direction){
+    this.sun=angles(direction);
+    this.values.environment.direction=direction;
+    this.refresh();
+  }
   input(input){
     const key=input.dataset.slide||input.dataset.light;
     if(!key)return;
@@ -391,10 +417,18 @@ export class Lighting extends Trial{
     this.values.environment.direction=towards(this.sun.azimuth,this.sun.elevation);
     this.refresh();
   }
-  referenceRequest(plan){return this.rig?.reference(plan)??this.reflections.reference(plan)??this.field?.reference(plan)??this.grade?.reference(plan);}
+  referenceRequest(plan){return this.rig?.reference(plan)??this.caustics?.reference(plan)??this.reflections.reference(plan)??this.field?.reference(plan)??this.grade?.reference(plan);}
+  fail(message){
+    super.fail(message);
+    this.grade?.fail();
+  }
+  schedule(){
+    this.caustics?.resetProbe();
+    super.schedule();
+  }
   async render(request,canvas){
     if(this.writeCamera&&canvas===this.before){
-      if(this.rig?.isolating||this.grade.isolating||this.field.isolating||this.reflections.isolating){
+      if(this.rig?.isolating||this.caustics?.isolating||this.grade.isolating||this.field.isolating||this.reflections.isolating){
         this.lastReference=null;
         return super.render(request,canvas);
       }
@@ -407,10 +441,11 @@ export class Lighting extends Trial{
       this.lastReference=identity;
       return;
     }
+    if(canvas===this.after&&this.field?.auditing)request={...request,lightingLayout:true};
     const result=await super.render(request,canvas);
     if(canvas!==this.after||!this.desk.isConnected)return result;
-    if(!this.again||this.playClock)this.grade?.read();
-    const stats=result.lighting;
+    if(!this.again||this.playClock)this.grade?.read(result.lighting||{});
+    const stats=this.tab==='grade'?null:result.lighting;
     this.budget.hidden=!stats;
     if(stats){
       const {localLights,probeVolumes,projectors,volumeLights,lightOverflow,projectorOverflow,volumeOverflow}=stats;
@@ -455,6 +490,7 @@ export class Lighting extends Trial{
       if(show)this.guides.previewVolume(this.camera,pose(this.live.entities,this.id),{[this.tab]:this.values[this.tab]});
     }
     this.field?.render(stats);
+    if(!this.again||this.playClock)this.caustics?.render(stats);
     if(!this.again||this.playClock)this.reflections.render(stats);
     return result;
   }
@@ -463,7 +499,8 @@ export class Lighting extends Trial{
     validateGrade(env);
     validateField(env);
     validateReflections(env);
-    request.lightingStats=['sun','light','probe','ibl'].includes(this.tab);
+    validateZone(env.caustics);
+    request.lightingStats=['sun','light','probe','ibl','grade'].includes(this.tab);
     const {light,probe}=this.values;
     if(!Number.isInteger(env.pointShadowLimit)||env.pointShadowLimit<0||env.pointShadowLimit>8)
       throw Error('点光阴影上限须为 0 到 8 之间的整数。');

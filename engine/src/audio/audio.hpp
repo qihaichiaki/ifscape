@@ -2,6 +2,7 @@
 #include "assets/assets.hpp"
 #include "acoustics.hpp"
 #include <array>
+#include <atomic>
 #include <mutex>
 #include <stdexcept>
 
@@ -20,6 +21,11 @@ public:
     Sound& operator=(const Sound&) = delete;
     void preload(const std::string& file);
     void prepare(const std::string& file) override;
+#ifdef _WIN32
+    bool headphones(bool enabled, unsigned ready = 4) override;
+    bool headphones() const override { return headphoneMode_; }
+    void collectHeadphones();
+#endif
     void bus(AudioBus bus,float gain,float rampSeconds=.06f) override;
     void reverb(Reverb room,float rampSeconds=.18f) override;
 #ifdef __EMSCRIPTEN__
@@ -105,11 +111,13 @@ private:
         double ratio{1};
         size_t decoded{}, decoder{};
         Block block(size_t frame) const noexcept;
+        Block cachedStart() const noexcept;
 #ifdef __EMSCRIPTEN__
         bool equivalent(const Clip& other) const;
 #endif
     };
     struct Reader {
+        static constexpr int filterHalf = 12;
         const Clip& clip;
         Block page;
         explicit Reader(const Clip& c) : clip(c),page{c.pcm.get(),0,c.pcm ? c.frames : 0} {}
@@ -137,6 +145,14 @@ private:
     std::vector<Pending> pending_;
     size_t pendingBytes_{};
 #endif
+#ifdef _WIN32
+    struct Binaural;
+    bool headphoneMode_{};
+    std::vector<std::shared_ptr<Binaural>> standby_;
+    unsigned nextPhase_{};
+    std::shared_ptr<Binaural> newPointSource();
+    std::shared_ptr<Binaural> prepareImpact(const Clip&, float, Vec3);
+#endif
     struct Voice {
         const Clip* clip{};
         size_t cursor{};
@@ -146,8 +162,11 @@ private:
         uint32_t duration{}, elapsed{};
         bool outgoing{};
         audio::Route route{};
-#if !defined(IFSCAPE_RELEASE) || defined(__EMSCRIPTEN__)
         float speed{1};
+#ifdef _WIN32
+        std::shared_ptr<Binaural> ears{};
+#endif
+#if !defined(IFSCAPE_RELEASE) || defined(__EMSCRIPTEN__)
         double sourceFrame() const { return double(cursor/2)*speed; }
 #endif
         float envelope() const {
@@ -162,6 +181,9 @@ private:
         Vec3 from{0,0,1}, target{0,0,1}; // left, right and playback rate
         audio::Route route{};
         uint32_t duration{}, elapsed{};
+#ifdef _WIN32
+        std::shared_ptr<Binaural> ears{};
+#endif
         Vec3 current() const;
         void ramp(Vec3 next,uint32_t frames);
         void advance(size_t frames);
@@ -169,6 +191,14 @@ private:
     };
     void retireLoop(unsigned slot,uint32_t frames);
     std::array<LoopVoice,allSlots> loops_{},loopTails_{};
+#ifdef _WIN32
+    std::atomic_bool finishedPoints_{};
+    static void seekImpact(Voice&);
+    static void skipLoopMode(LoopVoice&, uint32_t);
+    bool pointSource(Voice&, float*, float*, size_t);
+    bool pointSource(LoopVoice&, float*, float*, size_t, bool);
+    Json headphoneStats() const;
+#endif
     void retireMusic(uint32_t frames);
     Assets& assets_;
     std::map<std::string,Clip> clips_;

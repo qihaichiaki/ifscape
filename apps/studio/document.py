@@ -71,6 +71,7 @@ ENVIRONMENT = {
     "occlusionRadius": 0.65,
     "samples": 1,
     "fxaa": True,
+    "renderScale": 1.0,
     "temporalAA": False,
     "temporalSharpness": 0.18,
     "clouds": 0,
@@ -95,6 +96,7 @@ ENVIRONMENT = {
     "iblBackground": 0,
     "irradiance": "",
     "diffuseGI": False,
+    "caustics": False,
     "irradianceIntensity": 1,
     "irradianceBlend": 1,
     "irradianceBias": 0.06,
@@ -188,7 +190,7 @@ def entity_path(key):
 def stage3d(scene, entities):
     # A scene under construction may only have a camera or a prefab.
     # Purely scripted and unqualified empty scenes retain the 2D default.
-    if any(scene.get("environment", {}).get(k) for k in ("ibl", "irradiance", "diffuseGI")):
+    if any(scene.get("environment", {}).get(k) for k in ("ibl", "irradiance", "diffuseGI", "caustics")):
         return True
     return any(k in scene for k in ("camera3d", "ocean", "gravity3d", "partition")) or any(
         "mesh" in e or "probe" in e or "light" in e or "body3d" in e
@@ -235,15 +237,29 @@ def check_flags(value, equivalent, path):
 
 def check_value(path, value, original):
     fields = split(path)
-    if fields == ["environment", "diffuseGI"]:
+    if fields == ["environment", "renderScale"]:
+        require(type(value) in (int, float) and 0.5 <= value <= 1, "渲染比例须为 0.5 到 1 之间的数值。", path=path)
+    elif fields == ["environment", "caustics"]:
+        from .caustics import validate
+
+        validate(value)
+    elif fields == ["environment", "diffuseGI"]:
         require(
             value is None
             or value is False
             or isinstance(value, dict)
-            and value.keys() <= {"grid", "at", "spacing", "response"},
-            "实时光场需要 at、grid、spacing 和可选的 response，关闭请用 false。",
+            and value.keys() <= {"grid", "at", "spacing", "response", "scroll", "period"},
+            "实时光场需要 at、grid、spacing，可选 response、scroll 和 period，关闭请用 false。",
             path=path,
         )
+        if isinstance(value, dict):
+            require(
+                value.get("scroll", "fixed") in ("fixed", "xz", "xyz"),
+                "光场跟随方式须为 fixed、xz 或 xyz。",
+                path=path + "/scroll",
+            )
+            period = value.get("period", 1)
+            require(type(period) is int and 1 <= period <= 8, "光场轮换周期须为 1～8 的整数。", path=path + "/period")
     elif fields == ["partition"]:
         require(value is None or isinstance(value, dict), "请提供分区对象或 null。", path=path)
     elif fields == ["joints3d"]:

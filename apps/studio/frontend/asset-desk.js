@@ -18,6 +18,23 @@ export function acceptMedia(app,panel){
     if(!app.state||$('#modal').open)return;
     review(openAssets(app),files,'assets');
   });
+  const scene=app.player.observer;
+  fileDrop(scene.root,(files,event)=>{
+    if(!app.state||$('#modal').open||event.target.closest('#topMap'))return;
+    if(scene.drag||scene.flying||scene.placement.active||scene.placing||scene.overhead?.drag){
+      app.toast('请先完成当前编辑，再拖入素材。');return;
+    }
+    const drop=files.some(file=>file.name.toLowerCase().endsWith('.glb'))?scene.placement.captureDrop(event):null;
+    review(openAssets(app),files,'assets',undefined,drop);
+  });
+  // A file missed the scene by a few pixels. Don't let the browser navigate
+  // away from an unsaved scene or interfere with ordinary text / panel drags.
+  for(const type of ['dragover','drop'])document.addEventListener(type,e=>{
+    if(!e.defaultPrevented&&e.dataTransfer.types.includes('Files')){
+      e.preventDefault();e.dataTransfer.dropEffect='none';
+      if(type==='drop'&&app.state&&!$('#modal').open)app.toast('请把素材拖到场景视口或资源栏。');
+    }
+  });
 }
 
 export function openAssets(app,file=''){

@@ -48,6 +48,7 @@ class Item:
     state: str
     changes: list
     textures: list
+    check_only: bool
     report: dict | None = None
     staged: Path | None = None
 
@@ -79,25 +80,31 @@ def lock_entries(file, value, manifest):
     return doc["entries"]
 
 
-def _state(path, target, spec, inputs, before, entry):
+def _state(path, target, spec, inputs, before, entry, *, registered_only=False):
     if before is None:
-        return "missing", [], []
+        return "missing", [], [], False
     bound = isinstance(entry, dict) and entry.get("output") == spec["output"]
     if bound and entry.get("sha256") == before and isinstance(entry.get("inputs"), dict):
         old = entry["inputs"]
+        fbx.previous_tool(inputs, old)
         current = {**inputs, "recipe": fingerprint(spec)}
+        if registered_only and not current["blender"]:
+            return "untracked", [], [], False
+    elif registered_only:
+        # A local cache cannot authorize a delivery on behalf of the team.
+        return "modified" if bound else "untracked", [], [], False
     else:
         # An explicit single-file import on this machine can establish new ownership.
         _, saved = blender._status(fbx.receipt(path, target), target, inputs)
         if not saved or saved["output"] != before:
-            return "modified" if bound else "untracked", [], []
+            return "modified" if bound else "untracked", [], [], False
         old, current = saved["inputs"], inputs
-    changes = [k for k, v in current.items() if v is not None and old.get(k) != v]
+    changes, check_only = fbx.differences(old, current)
     textures = []
     prior, files = old.get("textures"), current["textures"]
     if "textures" in changes and isinstance(prior, dict):
         textures = sorted(key for key in prior.keys() | files.keys() if prior.get(key) != files.get(key))
-    return "stale" if changes else "current", changes, textures
+    return "stale" if changes else "current", changes, textures, check_only
 
 
 def manifest_names(doc):
@@ -128,7 +135,7 @@ def manifest_names(doc):
 
 
 class Plan:
-    def __init__(self, path, raw_hash, doc, binary, *, member=None):
+    def __init__(self, path, raw_hash, doc, binary, *, member=None, audit_project=None, resources=None):
         names = manifest_names(doc)
         self.path = path
         self.raw_hash = raw_hash
@@ -138,6 +145,8 @@ class Plan:
         self.root = next((d for d in path.parents if (d / "game.json").is_file()), None)
         if not self.root or not path.is_relative_to(self.root / "art") or path.suffix.lower() != ".json":
             raise Problem("invalid_recipe", "Put the import manifest under the project's art directory.")
+        if audit_project is not None and self.root != audit_project.path:
+            raise Problem("invalid_recipe", "Select an import manifest owned by this project.", file=str(path))
         self.name = path.relative_to(self.root).as_posix()
         self.lock = self.rules.guard_project(path.with_suffix(".lock.json"))
         self.raw = self.lock.read_bytes() if self.lock.exists() else None
@@ -175,10 +184,26 @@ class Plan:
                     rules=self.rules,
                     checksum=checksum,
                 )
-                before = checksum(target) if target.exists() else None
-                state = _state(recipe, target, spec, inputs, before, self.old.get(key))
+                before = None
+                if target.exists():
+                    if target.stat().st_nlink != 1:
+                        raise Problem("linked_path", "Choose an output without hard links.", file=str(target))
+                    # A package has just hashed every asset against the live
+                    # project and its matching build. Reuse that pass once.
+                    if audit_project is not None and resources is not None and spec["output"].startswith("assets/"):
+                        before = resources.get(spec["output"])
+                    else:
+                        before = checksum(target)
+                state = _state(
+                    recipe, target, spec, inputs, before, self.old.get(key), registered_only=audit_project is not None
+                )
                 self.items.append(Item(key, recipe, spec, source, target, inputs, images, before, *state))
         self.dirty = [item for item in self.items if item.dirty]
+        self.check_only = (
+            bool(self.dirty)
+            and all(item.check_only for item in self.dirty)
+            and all(item.inputs["blender"] for item in self.items)
+        )
         self.conflicts = [item.key for item in self.items if item.state in ("modified", "untracked")]
         self.detached = sorted(self.old.keys() - set(names)) if member is None else []
         # A local single-file import may already have converted the right model.
@@ -228,6 +253,8 @@ class Plan:
             states[state] += 1
             if state != "current" and len(changes) < 24:
                 row = {"recipe": item.key, "status": state, "changes": item.changes}
+                if item.check_only:
+                    row["checkOnly"] = True
                 if item.textures:
                     row["changedTextures"] = item.textures[:12]
                 if item.report:
@@ -243,7 +270,8 @@ class Plan:
             "changes": changes,
             "detached": self.detached[:24],
             "blenderRuns": groups,
-            **({"inputSha256": self.stamp} if preview and self.binary else {}),
+            **({"checkOnly": True} if self.check_only and not self.conflicts else {}),
+            **({"inputSha256": self.stamp} if preview and (self.binary or self.check_only) else {}),
         }
 
 
@@ -258,6 +286,8 @@ def dispatch(path, raw_hash, doc, binary, args):
     plan = Plan(path, raw_hash, doc, binary)
     if args.status:
         for item in plan.dirty:
+            if item.check_only:
+                continue
             with context(item.key):
                 fbx.prepare(item.source, None, item.spec, item.inputs, item.images)
         return plan.response(True)
@@ -271,9 +301,8 @@ def dispatch(path, raw_hash, doc, binary, args):
         )
     if not plan.pending:
         return plan.response(False)
-    if not binary:
+    if not binary and not plan.check_only:
         raise Problem("missing_blender", "Set IFSCAPE_BLENDER or pass --blender before refreshing this import set.")
-    checked = time.perf_counter()
     from .fbx_publish import commit, convert
 
     try:
@@ -282,6 +311,14 @@ def dispatch(path, raw_hash, doc, binary, args):
             for item in plan.dirty:
                 stack.enter_context(build_lock(item.target))
             folder = Path(stack.enter_context(tempfile.TemporaryDirectory(prefix="ifscape-fbx-", dir=scratch_dir())))
+            checked = time.perf_counter()
+            # Reject invalid contracts before starting any expensive Blender
+            # work, even when another item earlier in the set needs conversion.
+            for item in plan.dirty:
+                if item.check_only:
+                    with context(item.key):
+                        item.report = blender.recheck(item.target, item.before, item.spec)
+            reviewed = time.perf_counter()
             groups = convert(plan, folder)
             exported = time.perf_counter()
             if (
@@ -297,7 +334,8 @@ def dispatch(path, raw_hash, doc, binary, args):
         **plan.response(False, groups),
         "timing": {
             "inspectMs": round((checked - start) * 1000, 2),
-            "convertMs": round((exported - checked) * 1000, 2),
+            "recheckMs": round((reviewed - checked) * 1000, 2),
+            "convertMs": round((exported - reviewed) * 1000, 2),
             "publishMs": round((finished - exported) * 1000, 2),
         },
     }

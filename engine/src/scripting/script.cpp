@@ -766,6 +766,14 @@ struct Script::Impl {
         if (op == "clicked") return boolean(input.mousePressedIn(rect(1), str(5, "LEFT")));
         if (op == "mouseHeld") return boolean(input.mouseHeld(str(1, "LEFT")));
         if (op == "mousePressed") return boolean(input.mousePressed(str(1, "LEFT")));
+        if (op == "mousePresses") {
+            const auto button = str(1, "");
+            Json points = Json::array();
+            for (const auto& press : input.mousePresses())
+                if (button.empty() || button == press.button)
+                    points.push_back({{"button", press.button}, {"x", press.position.x}, {"y", press.position.y}});
+            return result(points);
+        }
         if (op == "mouseReleased") return boolean(input.mouseReleased(str(1, "LEFT")));
         if (op == "drag") return result(vector(input.drag(str(1, "LEFT"))));
         if (op == "touching") return boolean(c.touching(str(1), str(2)));
@@ -958,6 +966,22 @@ struct Script::Impl {
             return result({{"height",s.height},{"verticalSpeed",s.verticalSpeed},{"normal",vector(s.normal)}});
         }
         if (op=="cameraRay") return result(script3d::ray(c,{scalar(1),scalar(2)}));
+        if (op == "pointerRay3D") {
+            const auto ray = pointerRay3D(c, {scalar(1), scalar(2)});
+            if (!ray)
+                return nullable(nullptr);
+            return result(
+                {{"origin", vector(ray->origin)}, {"direction", vector(ray->direction)}, {"distance", ray->distance}});
+        }
+        if (op == "hitSphere3D") {
+            const auto value = json(1);
+            check(value.contains("distance") && value.contains("origin") && value.contains("direction"),
+                  "hitSphere3D expects a visible segment from pointerRay3D");
+            const PointerRay3D ray{{xyz(value.at("origin"), false), xyz(value.at("direction"), false)},
+                                   value.at("distance").get<float>()};
+            const auto hit = ray.hitSphere(xyz(json(2), false), scalar(3));
+            return hit ? result(*hit) : nullable(nullptr);
+        }
         if (op=="soundOcclusion") {
             const int mask=lua_isnoneornil(L,6)?65535:integer(6);
             check(mask>=0 && mask<=65535,"expected a 16-bit collision mask");
@@ -1236,6 +1260,10 @@ struct Script::Impl {
         else if (op == "stopSoundScene") sounds.stop(c,scalar(1,.18f));
         else if (op == "prepareSoundScene") sounds.prepare(c,str(1));
         else if (op == "prepareAudio") c.audio.prepare(audioFile(1));
+        else if (op == "headphones")
+            return boolean(lua_isnoneornil(L, 1)
+                               ? c.audio.headphones()
+                               : c.audio.headphones(flag(1), lua_isnoneornil(L, 2) ? 4u : unsigned(integer(2))));
         else if (op == "bus") c.audio.bus(audioBus(str(1)),scalar(2),scalar(3,.06f));
         else if (op == "reverb") c.audio.reverb(room(1),scalar(2,.18f));
         else if (op == "play") c.audio.play(audioFile(1),scalar(2,1),scalar(3,0),scalar(4,1),audioMix(5));
@@ -1280,6 +1308,7 @@ struct Script::Impl {
                   "stream3D",      "cells3D",
                   "contacts3D",    "force3D",       "impulse3D",   "torque3D",    "angularImpulse3D", "joint3D",
                   "mousePressed",  "mouseReleased", "drag",         "touching",     "entity",     "project",
+                  "mousePresses",  "pointerRay3D",  "hitSphere3D",
                   "worldToScreen", "screenToWorld", "array",        "image",        "rect",       "text",
                   "random",        "set",           "create",       "line",         "arc",        "gradient",
                   "menu",          "destroy",       "reset",        "scene",        "arrival",    "post", "save",
@@ -1299,7 +1328,7 @@ struct Script::Impl {
                   "navLink3D",     "navSteer3D",    "navReset3D",   "sequence3D",   "sample3D",   "waterAt",
                   "trail",         "ribbon",        "emit",         "freeze",       "region",     "glow", "light2D",
                   "music",         "stopMusic",     "spatial",      "loop",         "stopLoop",   "volume",
-                  "spatialLoop",   "prepareAudio",  "bus",          "reverb",       "soundOcclusion",
+                  "spatialLoop",   "prepareAudio",  "headphones",   "bus",          "reverb",       "soundOcclusion",
                   "emitter3D",     "acousticZone",  "acousticInfo",
                   "soundBank",     "cue",           "soundScene",   "soundLayer",   "stopSoundScene",
                   "prepareSoundScene", "soundInfo",

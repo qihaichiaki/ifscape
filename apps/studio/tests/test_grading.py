@@ -72,6 +72,23 @@ class Grading(unittest.TestCase):
         self.assertEqual(self.scene.read_bytes(), original)
         self.assertEqual((self.game.path / WARM).read_bytes(), volume)
 
+    def test_render_scale_trial_save_and_undo(self):
+        original = self.scene.read_bytes()
+        start = self.op("lighting")["environment"]
+        self.assertEqual(start["renderScale"], 1)
+        self.assertFalse(start["temporalAA"])
+        self.assertEqual(start["temporalSharpness"], 0.18)
+        settings = {"renderScale": 0.5, "temporalAA": True, "temporalSharpness": 0.25}
+        self.op("edit", changes=[{"path": f"/environment/{k}", "value": v} for k, v in settings.items()])
+        self.assertEqual(self.scene.read_bytes(), original)
+        self.save()
+        saved = read_object(self.scene)["environment"]
+        self.assertEqual({k: saved[k] for k in settings}, settings)
+        self.assertNotIn("fxaa", saved)
+        self.op("undo")
+        self.save()
+        self.assertEqual(self.scene.read_bytes(), original)
+
     def test_reject_unsafe_or_invalid_values(self):
         for key, value in (
             ("look", "assets/../a.look"),
@@ -84,6 +101,10 @@ class Grading(unittest.TestCase):
             ("contrast", 2.2),
             ("lookStrength", -1),
             ("lookStrength", 1.2),
+            ("renderScale", True),
+            ("renderScale", "0.6"),
+            ("renderScale", 0.49),
+            ("renderScale", 1.01),
         ):
             with self.subTest(key=key, value=value), self.assertRaises(Problem):
                 self.op("edit", path="/environment/" + key, value=value)

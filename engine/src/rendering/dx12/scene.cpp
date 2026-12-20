@@ -50,8 +50,10 @@ void Scene::material(DrawData& out, const Mesh& mesh, const SurfaceMaps<Image>& 
     const auto coat = property(slot.clearcoat, -1, mat.clearcoat);
     const auto brush = property(slot.anisotropy, -1, mat.anisotropy);
     const auto ior = property(slot.ior, -1, mat.ior);
+    const auto refraction =
+        (out.flags.y & (Transparent | Terrain)) || !ior ? 0.f : property(slot.refraction, -1, mat.refraction);
     out.finish = 0;
-    if (!(out.flags.y & Unlit) && (coat > 0 || brush > 0 || ior != 1.5f)) {
+    if (!(out.flags.y & Unlit) && (coat > 0 || brush > 0 || ior != 1.5f || refraction > 0)) {
         const auto spec = (ior - 1.f) / (ior + 1.f);
         const auto angle = double(slot.anisotropyRotation) + double(mat.anisotropyRotation);
         auto& f = finishes.emplace_back();
@@ -62,6 +64,16 @@ void Scene::material(DrawData& out, const Mesh& mesh, const SurfaceMaps<Image>& 
         f.brush = {brush, float(std::cos(angle)), float(std::sin(angle)), ior};
         f.maps = {map(slot.clearcoatMap, mat.coatWeight), map(slot.clearcoatRoughnessMap, mat.coatRoughness),
                   map(slot.clearcoatNormal, mat.coatNormal), map(slot.anisotropyMap, mat.brush)};
+        f.refraction = refraction;
+        f.thickness = property(slot.thickness, -1, mat.thickness);
+        f.refractionMap = refraction > 0 ? map(slot.refractionMap, mat.refractWeight) : 0;
+        f.absorption = Vec4(slot.attenuationColor.r < 0 ? mat.attenuationColor : slot.attenuationColor,
+                            property(slot.attenuationDistance, -1, mat.attenuationDistance));
+        if (refraction > 0) {
+            out.flags.y |= Transmissive;
+            if (f.thickness > 0)
+                out.flags.y |= VolumeBoundary | TwoSided;
+        }
         out.finish = uint(finishes.size());
         (out.flags.y & Transparent ? layeredAlpha : layeredOpaque) = true;
     }
@@ -123,6 +135,7 @@ Json SurfaceInfo::maps(const Mesh* mesh) const {
     use(6, "clearcoatRoughness", slot.clearcoatRoughnessMap);
     use(7, "clearcoatNormal", slot.clearcoatNormal);
     use(8, "anisotropy", slot.anisotropyMap);
+    use(9, "refraction", slot.refractionMap);
     return result;
 }
 #endif
@@ -267,6 +280,8 @@ void Scene::environment(const Context& c, Viewport viewport) {
     state.eyeTime = Vec4(camera.eye, float(c.worldTime));
     state.sunDir = Vec4(glm::normalize(env.direction), env.sunSize);
     state.sunLight = Vec4(radiance(env.sun) * env.intensity, env.shadows ? 1.f : 0.f);
+    state.photons = uint4(0);
+    state.focusRegion = Vec4(0);
     state.sky = Vec4(radiance(env.sky), env.haze);
     state.horizon = Vec4(radiance(env.horizon), env.bloomThreshold);
     state.ground = Vec4(radiance(env.ground), camera.ortho ? 1.f : 0.f);
@@ -292,6 +307,7 @@ void Scene::environment(const Context& c, Viewport viewport) {
         state.lookScale = Vec4(Vec3(1) / (table.high - table.low), float(table.view.id()));
     }
     state.screen = {viewport.width, viewport.height, 1.f / viewport.width, 1.f / viewport.height};
+    state.display = {viewport.width, viewport.height, 1, 1};
     state.mist = {env.mistDensity, env.mistHeight, 1.f / env.mistHalfHeight, env.mistSun};
     state.mistTint = Vec4(radiance(env.mistColor), env.ambientOcclusion);
     state.clouds = {env.clouds, env.cloudScale, env.cloudSpeed, env.stars};
@@ -299,6 +315,7 @@ void Scene::environment(const Context& c, Viewport viewport) {
     state.traceSettings = {env.shadowSoftness, camera.farPlane, env.occlusionRadius, 0};
     state.reflection = {env.reflections, env.reflectionDistance, env.reflectionRoughness, 0};
     state.reflected = uint4(0);
+    state.transmitted = uint4(0);
     state.raster = {viewport.x, viewport.y, 0, 0};
     state.previousWind = Vec4(0);
     state.lens = {camera.nearPlane, camera.farPlane, 0, float(c.frame % 4096)};
@@ -413,6 +430,9 @@ void Scene::gather(const Context& c, Viewport viewport) {
         ++fragments_;
     }
     opaque = uint(draws.size());
+    if (layeredOpaque)
+        state.transmitted.w =
+            uint(std::count_if(draws.begin(), draws.end(), [](const DrawData& d) { return d.flags.y & Transmissive; }));
     std::stable_sort(alpha_.begin(), alpha_.end(),
                      [](const Alpha& a, const Alpha& b) { return a.distance > b.distance; });
     for (auto& entry : alpha_) {
@@ -432,6 +452,7 @@ void Scene::gather(const Context& c, Viewport viewport) {
 Json Scene::stats() const {
     Json result = {{"modelCount", models_.size()},
                    {"layeredDraws", finishes.size()},
+                   {"transmissiveDraws", state.transmitted.w},
                    {"placementStreams", placements_.size()},
                    {"geometryBytes", geometryBytes_},
                    {"geometryPages", references_.size()},

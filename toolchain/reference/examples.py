@@ -118,9 +118,9 @@ def _example(lang, code, before=None):
     return row
 
 
-def markdown(items, excerpts, path, body):
+def markdown(items, excerpts, path, body, *, key=None):
     title = body.splitlines()[0].lstrip("# ")
-    article = items["doc:" + path[5:-3]] = {"title": title, "source": f"{path}:1"}
+    article = items[key or "doc:" + path[5:-3]] = {"title": title, "source": f"{path}:1"}
     last = 0
     for block in FENCE.finditer(body):
         before = _prose(items, excerpts, article, path, body.count("\n", 0, last) + 1, body[last : block.start()])

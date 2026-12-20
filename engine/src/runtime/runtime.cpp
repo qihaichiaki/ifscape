@@ -492,6 +492,9 @@ void Runtime::tick() {
     }
     live_->game->afterPhysics(c,dt);
     gameplay("afterPhysics");
+#ifdef _WIN32
+    live_->sound.collectHeadphones();
+#endif
     live_->acoustics.step(c,live_->sound);
     if (live_->cells && live_->cells->requestedTrim())
         trimMedia();

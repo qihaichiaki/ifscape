@@ -559,7 +559,7 @@ class Check:
             numbers="intensity fogStart fogEnd shadowSize exposure bloom bloomThreshold vignette saturation "
             "ambientOcclusion occlusionRadius clouds cloudScale cloudSpeed stars shafts haze sunSize "
             "shadowSoftness moon nebula aurora iblIntensity iblRotation iblBackground mirrorScale "
-            "mistDensity mistHeight mistHalfHeight mistSun temporalSharpness contrast warmth tint lookStrength "
+            "mistDensity mistHeight mistHalfHeight mistSun temporalSharpness renderScale contrast warmth tint lookStrength "
             "irradianceIntensity irradianceBlend irradianceBias "
             "reflections reflectionDistance reflectionThickness reflectionRoughness",
             flags="shadows fxaa shadowCache temporalAA horizonOcclusion filmic",
@@ -577,12 +577,31 @@ class Check:
             ("warmth", -1, 1),
             ("tint", -1, 1),
             ("contrast", 0.25, 2),
+            ("renderScale", 0.5, 1),
             ("irradianceIntensity", 0, 64),
             ("irradianceBias", 0, 0.5),
             ("reflectionRoughness", 0.1, 1),
         ):
             if number(env.get(field)) and not low <= env[field] <= high:
                 self.issue("/environment/" + field, f"expected {low} to {high}")
+        caustics = env.get("caustics")
+        if caustics is not None and caustics is not False:
+            path = "/environment/caustics"
+            if not isinstance(caustics, dict):
+                self.issue(path, "expected a caustics region or false")
+            else:
+                at = caustics.get("at")
+                if not vector(at, 3) or max(map(abs, at)) > 1e5:
+                    self.issue(path + "/at", "expected three coordinates within 100000 metres of the origin")
+                radius = caustics.get("radius")
+                if not number(radius) or not 0.01 <= radius <= 1000:
+                    self.issue(path + "/radius", "expected 0.01 to 1000 metres")
+                resolution = caustics.get("resolution", 256)
+                if not isinstance(resolution, int) or resolution not in (64, 128, 256, 512, 1024):
+                    self.issue(path + "/resolution", "expected 64, 128, 256, 512 or 1024")
+                blend = caustics.get("blend", 1)
+                if not number(blend) or not 0 <= blend <= 1:
+                    self.issue(path + "/blend", "expected 0 to 1")
         gi = env.get("diffuseGI")
         if gi is not None and gi is not False:
             from toolchain.assets.irradiance import check_grid
@@ -598,6 +617,11 @@ class Check:
                 value = gi.get("response", 0.18)
                 if not number(value) or not 0 <= value <= 2:
                     self.issue(path + "/response", "expected 0 to 2 seconds")
+                if gi.get("scroll", "fixed") not in ("fixed", "xz", "xyz"):
+                    self.issue(path + "/scroll", "expected fixed, xz or xyz")
+                period = gi.get("period", 1)
+                if type(period) is not int or not 1 <= period <= 8:
+                    self.issue(path + "/period", "expected 1 to 8 renders")
         volume = env.get("irradiance", "")
         if volume != "":
             if (

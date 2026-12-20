@@ -11,6 +11,7 @@
 #include "water.hpp"
 #include "clouds.hpp"
 #include "live_field.hpp"
+#include "caustics.hpp"
 
 namespace ifscape::render::dx12 {
 class Stage {
@@ -22,11 +23,12 @@ class Stage {
     LightGrid grid_;
     Post post_;
     Ambient ambient_;
-    Reflections reflections_;
+    SpecularPass reflections_, refractions_;
     Effects effects_;
     Water water_;
     Clouds clouds_;
     LiveField field_;
+    Caustics caustics_;
     std::unique_ptr<RayScene> rays_;
     bool tracing_{};
     int passes_{};
@@ -48,6 +50,7 @@ class Stage {
     Scene scene;
 #ifdef IFSCAPE_DEV
     void analyze(const Context&, Graphics::SurfacePoints, const std::function<void()>&, const Graphics::SurfaceSink&);
+    void describeField(Json& result) const { field_.layout(result); }
 #endif
 #ifndef IFSCAPE_RELEASE
     Bytes probe(const Context&, const Json&, Json&);

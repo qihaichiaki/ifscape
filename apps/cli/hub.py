@@ -18,6 +18,7 @@ from toolchain.workspace.diagnostics import TARGETS
 from toolchain.projects.project import (
     BUNDLED_EXAMPLES,
     PROJECT_NOTICES,
+    TEMPLATE_REQUIREMENTS,
     TEMPLATES,
     ROOT,
     VERSION,
@@ -153,6 +154,8 @@ def templates():
         content = read_object(guard(folder / scene))
         script = lua_players.script_only(game, inputs)
         tests = guard(folder / "tests")
+        requirements = TEMPLATE_REQUIREMENTS.get(name, {})
+        platforms = [p for p in players if p == requirements.get("platform", p)]
         rows.append(
             {
                 "template": name,
@@ -168,7 +171,8 @@ def templates():
                 "play": "PLAY.md" if guard(folder / "PLAY.md").is_file() else None,
                 "cover": "cover.png" if guard(folder / "cover.png").is_file() else None,
                 "notices": [n for n in PROJECT_NOTICES if guard(folder / n).is_file()],
-                "compilerFree": players if script else [],
+                "compilerFree": platforms if script else [],
+                "requirements": requirements,
             }
         )
     return {

@@ -108,8 +108,8 @@ bool Input::released(std::string_view k) const { return read(keys_,k).released; 
 bool Input::mouseHeld(std::string_view k) const { return read(buttons_,k).held; }
 bool Input::mousePressed(std::string_view k) const { return read(buttons_,k).pressed; }
 bool Input::mousePressedIn(Rect bounds,std::string_view button) const {
-    return std::any_of(presses_.begin(),presses_.end(),[&](const Press& press) {
-        return press.name==button && bounds.contains(press.point);
+    return std::any_of(presses_.begin(), presses_.end(), [&](const MousePress& press) {
+        return press.button == button && bounds.contains(press.position);
     });
 }
 bool Input::mouseReleased(std::string_view k) const { return read(buttons_,k).released; }
@@ -136,7 +136,7 @@ Json Input::toJson() const {
     for (size_t i=0;i<pads_.size();++i)
         if (pads_[i].connected) result["gamepads"][std::to_string(i+1)]=pads_[i].toJson();
     for (const auto& press:presses_)
-        result["presses"].push_back({{"button",press.name},{"position",{press.point.x,press.point.y}}});
+        result["presses"].push_back({{"button", press.button}, {"position", {press.position.x, press.position.y}}});
     for (const auto& [name,key]:buttons_) {
         if (key.held) result["buttons"].push_back(name);
         if (key.motion!=Vec2(0)) result["drag"][name]={key.motion.x,key.motion.y};

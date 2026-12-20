@@ -15,6 +15,8 @@ from toolchain.projects.project import Problem, Project, parse_object, read_obje
 from toolchain.inspection.replay import lookup
 from toolchain.sessions.runner import png_size
 
+FRAME_READS = ("lighting.compare", "material.compare", "pixel")
+
 
 def register(command):
     root = command("studio", "Open Studio, query an opt-in local session or edit a document offline")
@@ -52,6 +54,12 @@ def register(command):
         if action == "capture":
             p.add_argument("--out", type=Path, required=True)
             p.add_argument("--view", choices=("scene", "game", "proposal", "collision"), default="scene")
+        if action == "project":
+            p.add_argument(
+                "--build-dir", help="Windows development build for lighting.compare, material.compare or pixel"
+            )
+            p.add_argument("--no-build", action="store_true", help="Reuse a current development build")
+            p.add_argument("-j", "--jobs", type=int, help="Build jobs for lighting.compare, material.compare or pixel")
         if action in ("state", "op", "project"):
             p.add_argument(
                 "--select",
@@ -60,6 +68,7 @@ def register(command):
                 help="Return only this JSON Pointer. Repeat to select multiple fields.",
             )
         if action in ("op", "project"):
+            p.add_argument("--out", type=Path, help="Save a new PNG from lighting.compare, material.compare or pixel")
             kind = p.add_mutually_exclusive_group(required=True)
             kind.add_argument(
                 "--op", help="Operation name. Use describe to list operations or hierarchy to find objects."
@@ -105,6 +114,16 @@ def operation(args, target):
             request = {"v": 1, "op": args.op, "args": load_data(args.args) if args.args else {}}
         if args.base is not None:
             request.setdefault("base", args.base)
+        if getattr(args, "out", None) is not None:
+            if request.get("op") not in FRAME_READS:
+                raise Problem("bad_request", "Use --out only with lighting.compare, material.compare or pixel.")
+            if args.out.suffix.lower() != ".png" or args.out.exists() or linked(args.out):
+                raise Problem("bad_output", "Choose a new PNG file.")
+            request.pop("responseFields", None)
+            options = request.setdefault("args", {})
+            default = "frame" if request["op"] == "pixel" else "pair"
+            if not isinstance(options, dict) or options.setdefault("image", default) == "none":
+                raise Problem("bad_request", "Choose a rendered image for --out.")
     else:
         fields = {"state": {"full": getattr(args, "full", False)}, "capture": {"view": getattr(args, "view", "")}}
         request = {"v": 1, "op": args.action, "args": fields.get(args.action, {})}
@@ -141,7 +160,20 @@ def dispatch(args, emit):
         target = model.state()
         request = operation(args, target)
         request.setdefault("base", 0)
-        result = model.request(request, fields=args.select)
+        if request.get("op") in FRAME_READS:
+            from apps.studio.paused_view import offline
+
+            result = offline(model, request, args)
+        else:
+            if (
+                getattr(args, "no_build", False)
+                or getattr(args, "build_dir", None)
+                or getattr(args, "jobs", None) is not None
+            ):
+                raise Problem(
+                    "bad_request", "Player build options require lighting.compare, material.compare or pixel."
+                )
+            result = model.request(request, fields=args.select)
     else:
         registry = session_registry()
         if args.action == "sessions":
@@ -162,7 +194,7 @@ def dispatch(args, emit):
             raise Problem("no_session", "Select a running session with collaboration enabled.")
         target = session_record(registry / (args.session + ".json"))
         request = operation(args, target)
-        if getattr(args, "select", None):
+        if getattr(args, "select", None) and not getattr(args, "out", None):
             request["responseFields"] = args.select
         result = send(target, request, 1200 if args.action == "op" else 25)
         if getattr(args, "select", None) and result.get("projected") is True:
@@ -178,6 +210,15 @@ def dispatch(args, emit):
             if args.view == "collision":
                 result["source"] = {k: capture.get(k) for k in ("scene", "frame", "generation", "ticks", "camera3d")}
                 result.update(markers=capture["markers"], markerCount=capture["markerCount"])
+    if args.action in ("op", "project") and getattr(args, "out", None):
+        raw = base64.b64decode(result.pop("png").split(",", 1)[1], validate=True)
+        if tuple(png_size(raw)) != (result["imageWidth"], result["imageHeight"]):
+            raise Problem("bad_frame", "Mismatched preview size.")
+        try:
+            install_bytes(args.out.resolve(), raw)
+        except FileExistsError as exc:
+            raise Problem("bad_output", "Choose a new PNG file.") from exc
+        result["file"] = str(args.out.resolve())
     if getattr(args, "select", None):
         return {"v": 1, "selected": {p: lookup(result, p) for p in args.select}}
     return {"v": 1, **result}

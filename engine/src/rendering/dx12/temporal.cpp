@@ -3,6 +3,7 @@
 #include "rendering/camera_history.hpp"
 #include "ScreenVS.dxil.hpp"
 #include "TemporalPS.dxil.hpp"
+#include "UpscalePS.dxil.hpp"
 
 namespace ifscape::render::dx12 {
 void Temporal::track(Scene& scene, Snapshot& next, const Snapshot& last) {
@@ -51,12 +52,14 @@ void Temporal::track(Scene& scene, Snapshot& next, const Snapshot& last) {
     if (shapes_)
         scene.shapes.insert(scene.shapes.end(), last.shapes.begin(), last.shapes.end());
 }
-bool Temporal::begin(const Context& c, Scene& scene, Viewport rect, int w, int h, bool continuous) {
+bool Temporal::begin(const Context& c, Scene& scene, Viewport rect, Viewport display, int w, int h, bool continuous) {
     const auto& env = c.world.environment;
     const auto& camera = c.world.camera3d;
-    requested_ = env.temporalAA;
-    active_ = requested_ && continuous;
+    scaled_ = rect.width != display.width || rect.height != display.height;
+    requested_ = env.temporalAA || scaled_;
+    active_ = (requested_ && continuous) || scaled_;
     if (!active_) {
+        rect_ = rect;
         age_ = 0;
         if (buffers_) {
             d_.retire(std::move(buffers_));
@@ -65,13 +68,19 @@ bool Temporal::begin(const Context& c, Scene& scene, Viewport rect, int w, int h
         }
         return false;
     }
-    if (!filter_)
-        filter_ = Pass{shader(dxil_ScreenVS), shader(dxil_TemporalPS), hdrFormat}.build(d_);
-    const bool resize = !buffers_ || buffers_->velocity.width != w || buffers_->velocity.height != h;
+    auto& pipeline = scaled_ ? upscale_ : filter_;
+    if (!pipeline) {
+        Pass filter{shader(dxil_ScreenVS), scaled_ ? shader(dxil_UpscalePS) : shader(dxil_TemporalPS), hdrFormat};
+        filter.second = Surfaces::signalFormat;
+        pipeline = filter.build(d_);
+    }
+    const int outW = scaled_ ? display.width : w, outH = scaled_ ? display.height : h;
+    const bool resize = !buffers_ || buffers_->velocity.width != w || buffers_->velocity.height != h ||
+                        buffers_->history[0].width != outW || buffers_->history[0].height != outH;
     const auto& current = snapshots_[slot_];
     auto& frame = scene.state;
     const char* reason = nullptr;
-    if (!age_ || context_ != &c)
+    if (!continuous || !age_ || context_ != &c)
         reason = "scene";
     else if (coverage_ != env.samples)
         reason = "coverage";
@@ -83,7 +92,7 @@ bool Temporal::begin(const Context& c, Scene& scene, Viewport rect, int w, int h
     else if (cameraHistory::cut(current.camera, camera) || (tick_ == c.frame && current.vp != frame.vp))
         reason = "camera";
     if (resize) {
-        auto buffers = std::make_shared<Surfaces>(d_, w, h);
+        auto buffers = std::make_shared<Surfaces>(d_, w, h, outW, outH);
         d_.retire(std::move(buffers_));
         buffers_ = std::move(buffers);
     }
@@ -92,7 +101,7 @@ bool Temporal::begin(const Context& c, Scene& scene, Viewport rect, int w, int h
         reset_ = reason;
         age_ = reason ? 1 : age_ + 1;
         tick_ = c.frame;
-        context_ = &c;
+        context_ = continuous ? &c : nullptr;
         rect_ = rect;
         slot_ ^= 1;
     }
@@ -106,7 +115,7 @@ bool Temporal::begin(const Context& c, Scene& scene, Viewport rect, int w, int h
     frame.previousVP = last.vp;
     frame.previousWind = Vec4(last.wind, float(age_));
     jitter_ = age_ == 1 ? Vec2(0) : cameraHistory::sequence[(age_ - 2) % std::size(cameraHistory::sequence)] / 32.f;
-    if (coverage_ > 1)
+    if (coverage_ > 1 && !scaled_)
         jitter_ *= coverage_ == 4 ? .5f : .67f;
     frame.raster.z = jitter_.x;
     frame.raster.w = jitter_.y;
@@ -114,19 +123,33 @@ bool Temporal::begin(const Context& c, Scene& scene, Viewport rect, int w, int h
     d_.cmd->SetGraphicsRootShaderResourceView(9, d_.put(motion_));
     return true;
 }
-void Temporal::resolve(ID3D12Resource* color, uint hdr) {
+void Temporal::resolve(ID3D12Resource* color, uint hdr, uint raster, uint samples) {
     auto* cmd = d_.cmd.Get();
     auto& motion = buffers_->velocity;
     auto& output = buffers_->history[slot_];
     const auto& previous = buffers_->history[slot_ ^ 1];
     motion.read(d_);
     d_.barrier(color, D3D12_RESOURCE_STATE_RENDER_TARGET, shaderRead);
-    const auto target = output.write(d_);
-    cmd->OMSetRenderTargets(1, &target, false, nullptr);
-    const uint args[] = {hdr, motion.view.id(), previous.view.id()};
-    cmd->SetGraphicsRoot32BitConstants(1, 3, args, 0);
-    cmd->SetPipelineState(filter_.Get());
+    auto& signal = buffers_->signal[slot_];
+    const CpuView target[] = {output.write(d_), signal.write(d_)};
+    cmd->OMSetRenderTargets(2, target, false, nullptr);
+    const uint args[] = {hdr,    motion.view.id(), previous.view.id(), buffers_->signal[slot_ ^ 1].view.id(),
+                         raster, samples};
+    cmd->SetGraphicsRoot32BitConstants(1, 6, args, 0);
+    if (scaled_)
+        d_.viewport({0, 0, output.width, output.height});
+    cmd->SetPipelineState(scaled_ ? upscale_.Get() : filter_.Get());
     cmd->DrawInstanced(3, 1, 0, 0);
+    signal.read(d_);
+    if (scaled_) {
+        // Keep the high-resolution opaque image intact for the next
+        // render. Reuse the low-resolution target for premultiplied
+        // translucency and particles, which have no motion vectors.
+        output.read(d_);
+        d_.barrier(color, shaderRead, D3D12_RESOURCE_STATE_RENDER_TARGET);
+        d_.viewport(rect_);
+        return;
+    }
     // Continue into a separate color image so glass and transient effects
     // cannot feed back into the next frame.
     d_.barrier(output.image.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
@@ -136,10 +159,20 @@ void Temporal::resolve(ID3D12Resource* color, uint hdr) {
     d_.barrier(output.image.Get(), D3D12_RESOURCE_STATE_COPY_SOURCE, shaderRead);
 }
 size_t Temporal::bytes() const {
-    return buffers_ ? size_t(buffers_->velocity.width) * buffers_->velocity.height * 24 : 0;
+    if (!buffers_)
+        return 0;
+    return size_t(buffers_->velocity.width) * buffers_->velocity.height * 8 +
+           size_t(buffers_->history[0].width) * buffers_->history[0].height * 20;
 }
 Json Temporal::stats() const {
-    Json info = {{"supported", true}, {"requested", requested_}, {"enabled", active_}};
+    Json info = {{"supported", true},
+                 {"requested", requested_},
+                 {"enabled", active_},
+                 {"upscaling", scaled_},
+                 {"inputSize", {rect_.width, rect_.height}},
+                 {"outputSize",
+                  {scaled_ ? buffers_->history[0].width : rect_.width,
+                   scaled_ ? buffers_->history[0].height : rect_.height}}};
     if (active_) {
         info.update({{"samples", age_},
                      {"coverage", coverage_},

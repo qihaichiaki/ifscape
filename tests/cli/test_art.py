@@ -72,6 +72,85 @@ class TextureTests(unittest.TestCase):
 
 
 class ImportTests(unittest.TestCase):
+    def test_closed_revolution(self):
+        from collections import Counter
+
+        profile = [(0, 0), (0, 1), (1, 1), (1, 0.9), (0.2, 0.9), (0.2, 0)]
+        m = SurfaceMesh("vessel")
+        m.mat = "shell"
+        m.revolve((1, 0.2, 0.3), profile, "ffffff", sides=29, direction=(1, 2, 3), stretch=(0.6, 1.5))
+        part = m.parts["shell"]
+        points = np.asarray(part.position)
+        faces = np.asarray(part.indices).reshape((-1, 3))
+        a, b, c = points[faces.T]
+        n = np.cross(b - a, c - a)
+        self.assertTrue((np.einsum("ik,ijk->ij", n, np.asarray(part.normal)[faces]) > 0).all())
+        self.assertEqual(len(faces), 8 * 29)
+        # Weld only for inspection. Every oriented edge must have one
+        # opposite mate, including across UV seams and sharp shoulders.
+        _, indices = np.unique(points.astype("f4"), axis=0, return_inverse=True)
+        triangles = indices.reshape(-1)[faces]
+        edges = Counter((a, b) for tri in triangles for a, b in zip(tri, np.roll(tri, -1)))
+        self.assertTrue(all(count == 1 and edges[b, a] == 1 for (a, b), count in edges.items()))
+        self.assertLessEqual(np.ptp(np.asarray(part.uvs)[faces, 0], axis=1).max(), 1 / 29 + 1e-10)
+        self.assertTrue(
+            BinaryScene(m, materials={"shell": dict(thickness=0.1, refraction=0.9, anisotropy=0.4)}).bytes()
+        )
+        ring = SurfaceMesh("loop")
+        ring.mat = "trim"
+        loop = [(0, 1), (0.15, 0.88), (0.22, 0.54), (-0.15, 0.36), (0, 1)]
+        ring.revolve((0, 0, 0), loop, "fac493", sides=8, crease=180)
+        normals = np.asarray(ring.parts["trim"].normal)
+        self.assertEqual(len(normals), len(loop) * 9)
+        np.testing.assert_allclose(normals[:9], normals[-9:])
+        for invalid in (
+            [(0, 0), (0, 1), (0, 0)],
+            [(0, 1), (0, 1)],
+            [(0, 1), (1, 0), (2, 1)],
+            [(0, -1), (2, 1)],
+            [(0, 0), (1, 0)],
+        ):
+            with self.assertRaises(ValueError):
+                ring.revolve((0, 0, 0), invalid, "ffffff")
+
+    def test_glass(self):
+        from toolchain.assets.materials import extension_problems, problems
+
+        mesh = SurfaceMesh("panel")
+        mesh.mat = "glass"
+        mesh.box((0, 0, 0), (1, 2, 0.04), "ffffff")
+        mesh.box_uv("glass", 1)
+        image = BytesIO()
+        Image.new("RGB", (8, 8), (255, 127, 0)).save(image, "PNG")
+        slot = dict(ior=1.52, refraction=0.75, thickness=0.04, attenuationColor=[0.96, 1, 0.8], attenuationDistance=2)
+        doc = BinaryScene(mesh, materials={"glass": dict(slot, refractionMap=image.getvalue())}).doc
+        material = doc["materials"][0]
+        extensions = material["extensions"]
+        self.assertEqual(
+            extensions["KHR_materials_volume"],
+            dict(thicknessFactor=0.04, attenuationColor=[0.96, 1, 0.8], attenuationDistance=2),
+        )
+        self.assertEqual(
+            extensions["KHR_materials_transmission"], dict(transmissionFactor=0.75, transmissionTexture=dict(index=0))
+        )
+        self.assertFalse(list(extension_problems(material, 1)))
+        self.assertFalse(list(problems(slot)))
+        self.assertEqual(len(list(extension_problems(material, 0))), 1)
+        for bad in (
+            dict(refraction=1.01),
+            dict(thickness=-0.1),
+            dict(attenuationDistance=True),
+            dict(attenuationColor=[1, 0.1]),
+            dict(attenuationColor=[1, -0.1, 1]),
+        ):
+            self.assertTrue(list(problems(bad)))
+            with self.assertRaises(ValueError):
+                BinaryScene(mesh, materials={"glass": dict(slot, **bad)})
+        extensions["KHR_materials_volume"]["attenuationDistance"] = 0
+        self.assertEqual(len(list(extension_problems(material, 1))), 1)
+        with self.assertRaises(ValueError):
+            BinaryScene(mesh, materials={"glass": dict(slot, unlit=True)})
+
     def test_surface_metadata(self):
         m = Mesh("sail")
         m.mat = "linen"

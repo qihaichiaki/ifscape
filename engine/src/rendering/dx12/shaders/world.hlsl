@@ -6,6 +6,7 @@
 #include "reflector.hlsli"
 #ifdef IFSCAPE_RAYS
 #include "rays.hlsli"
+#include "flux.hlsli"
 #endif
 
 struct SurfaceOutput {
@@ -116,7 +117,7 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
     Finish finish = surface.finish;
     float top = topWeight(finish,v);
     float3 f0 = lerp(finish.dielectric, base, metal);
-    float3 diffuse = base * (1 - metal);
+    float3 diffuse = base * (1 - metal) * (1 - finish.transmission);
     float3 sun = frame.sunDir.xyz;
     float3 direct = layeredLight(finish,top,n,v,sun,diffuse,f0,rough);
     if (item.properties.z > 0) {
@@ -131,10 +132,18 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
 #ifdef IFSCAPE_RAYS
     bool receive = (item.flags.y & (ReceiveShadow | Unlit)) == ReceiveShadow;
     float3 origin = offsetSurface(i.world, n, worldDx, worldDy);
+    float redirect = receive ? focusBlend(i.world) : 0;
     if (receive && frame.sunLight.w > 0 && any(direct > 0)) {
-        visibility = diskVisibility(origin, sun, frame.traceSettings.y,
-                                    .02 * frame.sunDir.w * frame.traceSettings.x, i.clip.xy, 0);
-        direct *= visibility;
+        float3 lightFilter = diskVisibility(origin, sun, frame.traceSettings.y,
+                                    .02 * frame.sunDir.w * frame.traceSettings.x, i.clip.xy, 0, redirect);
+        visibility = dot(lightFilter,luma);
+        direct *= lightFilter;
+    }
+    [branch]
+    if (redirect > 0 && any(diffuse > 0)) {
+        float3 geometric = normalize(cross(worldDx, worldDy));
+        if (dot(geometric, n) < 0) geometric = -geometric;
+        direct += focusedSun(i.world, geometric, redirect) * diffuse * (1 - f0) * ((1 - top) / Pi);
     }
 #endif
     float eyeDepth = frame.ground.w ? lerp(frame.lens.y, frame.lens.x, i.clip.z)
@@ -166,12 +175,22 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
     float3 face = normalize(front ? i.normal : -i.normal);
     float tracedRough;
     float3 indirect = layeredEnvironment(finish,top,i.world,n,face,v,diffuse,f0,rough,specular,gain,tracedRough);
+    float3 transmitted = 0;
 #ifdef IFSCAPE_RAYS
     float amount = reflectionAmount(item,tracedRough);
     if (amount > 0) {
-        float4 sample = reflectionLine(int2(i.clip.xy),true);
+        float4 sample = incidentLine(int2(i.clip.xy),true,false);
         indirect += amount * (sample.rgb * gain - sample.a * specular);
     }
+#ifndef IFSCAPE_BASIC
+    [branch]
+    if (finish.transmission > 0 && frame.transmitted.x) {
+        // The incident buffer is untinted on the camera side. Preserve
+        // fine patterns on frosted panes by applying the tint after blur.
+        float3 light = incidentLine(int2(i.clip.xy),true,true).rgb;
+        transmitted = light * base * (1-metal) * finish.transmission * (1-top);
+    }
+#endif
 #endif
     float occlusion = lerp(1, surface.orm.r, item.pbr.w);
     if (frame.contact.z && !(item.flags.y & Transparent)) {
@@ -188,11 +207,11 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
     result.baseMetal = float4(base, metal);
     result.normalRough = float4(n, rough);
     result.directVisibility = float4(unlit ? 0 : direct, visibility);
-    result.ambientVisibility = float4(unlit ? 0 : indirect * occlusion, occlusion);
+    result.ambientVisibility = float4(unlit ? 0 : indirect * occlusion + transmitted, occlusion);
     result.emissiveVisibility = float4(emission + (unlit ? base : 0), cloud);
     result.uv = i.uv;
 #else
-    float3 color = (item.flags.y & Unlit) ? base : direct + indirect * occlusion;
+    float3 color = (item.flags.y & Unlit) ? base : direct + indirect * occlusion + transmitted;
     color += emission;
     color = fog(clamp(color, 0, 128), -v, distance(frame.eyeTime.xyz, i.world));
     result.color = float4(color, (item.flags.y & Transparent) ? surface.alpha : 1.0);

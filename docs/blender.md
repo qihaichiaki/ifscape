@@ -44,7 +44,7 @@ if (!$check.ok -or !$check.inputSha256) { throw '请检查配方、贴图和 Ble
 .\Ifscape.Cli.exe asset blender "..\MyGame\art\actor\import.json" --reimport --expect $check.inputSha256 --json
 ```
 
-首次可直接创建，后续 `--reimport` 对比实际文件内容。仅改外置图片也会重导，`changes` 和 `changedTextures` 可定位变更。无变化时复查已有 GLB，跳过 Blender。单独使用 `--status` 时若未指定 Blender，`blenderReady` 为 `false`，可先检查 FBX，待指定工具再取 `inputSha256`。
+首次可直接创建，后续 `--reimport` 对比实际文件内容。仅改外置图片也会重导，`changes` 和 `changedTextures` 可定位变更。无变化时复查已有 GLB，跳过 Blender。若 `--status` 返回 `blenderReady: false`，仍可检查 FBX。只有需要转换时才必须指定 Blender。
 
 | `status` | 下一步 |
 |---|---|
@@ -52,6 +52,12 @@ if (!$check.ok -or !$check.inputSha256) { throw '请检查配方、贴图和 Ble
 | `current` | 本地记录与 GLB、输入都吻合。 |
 | `stale` | 目标仍由当前配方管理，输入有变化。可用 `--reimport`。 |
 | `modified` 或 `untracked` | 目标被改过，或没有匹配的本地记录。核对并备份后改用新路径，或将目标的 `sha256` 作为 `--replace` 参数。 |
+
+### 只复查预算、动作、材质和挂点
+
+如果模型已有匹配的导入记录，且只改了配方中的 `budget`、`clips`、`materials`、`sockets` 或引擎的 GLB 检查规则，`--status` 会标出 `checkOnly: true`。此时沿用上面两条命令，工具直接检查原 GLB，通过后更新记录，保留上一次转换使用的 Blender 摘要。无需安装 Blender，也不会改写模型。整批操作先执行此类复查，失败时保留旧锁文件并停止后续转换。
+
+`changes` 中的 `validation` 表示 GLB 检查规则有变化。`importer` 表示转换逻辑或依赖 Blender 现场数据的检查发生变化，需要重新转换。旧版记录未区分这两类检查，首次升级需要重导一次。更改署名、动作映射、缩放、轴向、源文件、外置贴图，或指定内容不同的 Blender 程序，也需要重新转换。
 
 ### 更新正在使用的模型
 
@@ -144,6 +150,8 @@ if (!$check.ok -or !$check.inputSha256 -or $check.status -eq 'blocked') { throw 
 
 把 `imports.lock.json`、清单、配方、源 FBX、外置图片和生成的 GLB 一起纳入版本管理。锁文件记录相对名称与内容摘要，只适用于可信制作团队。请勿编辑它，也别把本机缓存或 Blender 安装目录提交进工程。
 
+交付前使用 [`asset audit`](asset-audit.md) 的 `--imports art/imports.json` 查清过期模型和受影响的场景。给 [`package`](build.md) 加上同一参数，在源件与输出不一致时中止打包。这两个命令只复核指定的清单，不会启动 Blender。
+
 ### 只改一个模型
 
 选中已保存的单件配方时，若境会检查工程的 `art/imports.json`。精确列出的配方会使用共享记录，结果中的 `imports` 给出清单路径。没列入清单的单件继续使用本机记录。若团队按角色或场景分了清单，请显式指定 `--imports`。例如美术只签出了主角的源件和生成物，仍可单独检查、重导。
@@ -160,7 +168,7 @@ if (!$check.inputSha256 -or $check.status -in 'untracked','modified') { throw '�
 
 已登记的模型可以用 [asset move](asset-audit.md) 移到 `assets/` 下的新位置。预演会列出配方、锁文件和场景中需要修改的字段。若移动前已改过 FBX 或贴图，重导仍会检测到这些变化，只更新新路径的结果。源文件、授权和 `art/` 中的动作库留在原处。独立的单件配方需要先加入清单并完成一次 `--reimport` 才能这样移动。
 
-- 签出时用 `--status` 复查。`current` 表示已核对磁盘上的输入和结果。无 Blender 时 `blenderReady` 为 `false`，可核对现有内容，无法核对 Blender 版本或重导。只移动相同的可执行文件或改变 JSON 的换行、缩进不会触发转换。
+- 签出时用 `--status` 复查。`current` 表示已核对磁盘上的输入和结果。无 Blender 时 `blenderReady` 为 `false`，可核对现有内容和提交 `checkOnly` 复查，无法核对本机 Blender 版本或转换模型。只移动相同的可执行文件或改变 JSON 的换行、缩进不会触发转换。
 - `stale` 表示需要生成、更新或登记文件。`summary` 统计整份清单，`changes` 最多列 24 条，`changedTextures` 最多列 12 个贴图名。指定 Blender 后，`--reimport` 仅转换缺失和过期项。同一进程最多处理 16 件，按源文件和图片估算分组，每组约 192 MiB，单件超出时独立处理。`blenderRuns` 给出实际启动次数。
 - `blocked` 表示目标被改过或无法确认归属。先核查 `modified` 或 `untracked` 项，再改用新路径，或备份后在**单件配方**上用 `--replace` 确认旧摘要，最后更新整份清单。移出清单的配方列在 `detached`，已生成的文件仍保留。
 - 所有转换通过预检后才开始发布，最后更新锁文件。常规写入失败会回退本次写入。若此时另有人改动同一模型，`import_recovery` 会列出 `file` 和可用的旧副本 `original`，请先备份双方版本再手动合并。断电或强制终止后，用版本管理核对 GLB 和锁文件，再检查状态。

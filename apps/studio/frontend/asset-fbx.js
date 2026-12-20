@@ -6,7 +6,7 @@ import {bytes} from './asset-import.js';
 const op='resources.fbx',pageSize=30;
 const states={missing:'等待导入',textures:'核对贴图',current:'已是最新',stale:'来源有更新',
   untracked:'未确认模型归属',modified:'目标被外部修改'};
-const reasons={source:'源文件',recipe:'配方',textures:'贴图',blender:'Blender',importer:'导入器'};
+const reasons={source:'源文件',recipe:'配方',textures:'贴图',blender:'Blender',importer:'导入器',validation:'模型检查规则'};
 const line=(text,style='hint')=>`<p class="${style}">${esc(text)}</p>`;
 const registerButton='<button id="fbxRegister">登记团队素材…</button>';
 const credits=(...values)=>{
@@ -102,8 +102,25 @@ export async function registerFbx(desk,file,imports=''){
   };
 }
 
+function requirement(row){
+  if(row.path?.startsWith('/budget/')&&Number.isFinite(row.limit))return `超出预算，实际 ${row.actual}，上限 ${row.limit}`;
+  if(row.path==='/nodes'&&row.node)return '未找到挂点「'+row.node+'」';
+  if(row.path==='/materials'&&row.material)return '未找到材质槽「'+row.material+'」';
+  if(row.path==='/animations'&&row.animation)return '未找到动作「'+row.animation+'」';
+  if(row.animation&&Number.isFinite(row.expected)&&Number.isFinite(row.actual)){
+    return `动作「${row.animation}」时长为 ${row.actual} 秒，要求 ${row.expected} 秒`;
+  }
+  return row.message;
+}
+
 function diagnostics(desk,e,back,output){
   const info=e?.info||{};
+  if(info.code==='preflight_failed'&&info.issues?.length){
+    const text='模型未通过配方检查，本次没有写入。请核对模型和配方中的要求。';
+    const issues=info.issues.map(row=>({...row,message:requirement(row)}));
+    desk.problem(Object.assign(Error(text),{info:{...info,file:output||info.file,message:text,issues}}),back);
+    return;
+  }
   const broken=row=>row.model===output&&['clip','node'].includes(row.kind);
   if(info.code==='fbx_bindings'||info.code==='invalid_resources'&&info.issues?.some(broken)){
     const text='新模型无法满足下列引用，原文件已保留。请在配方的 fbx.rename 中沿用动作名，恢复节点名，或先导入为新模型。';
@@ -127,12 +144,13 @@ function overview(info,imports){
   const {fbx,status}=info,{up,forward}=fbx.importAxes;
   const unit=fbx.metersPerUnit===1?'米':fbx.metersPerUnit===.01?'厘米':fbx.metersPerUnit+' 米 / 单位';
   const scale=info.value.fbx?.scale;
-  return `<h2>${esc(info.source.split('/').at(-1))}<small id="fbxState">${states[status]}</small></h2>
+  return `<h2>${esc(info.source.split('/').at(-1))}<small id="fbxState">${info.checkOnly?'等待复查':states[status]}</small></h2>
     <code>${esc(info.source)}</code>
     <div class="asset-counts">${esc(unit)}${scale?' × '+scale:''}　${esc(up)} 向上 · ${esc(forward)} 向前
      　${fbx.joints} 骨骼　${fbx.takes.length} 动作　${fbx.textures.length} 贴图</div>
     ${credits(fbx.copyright,info.value.copyright)}
     ${status==='stale'?line('有变化的输入　'+info.changes.map(k=>reasons[k]||k).join('、'),'warning'):''}
+    ${info.checkOnly?line('本次只需按新要求复查现有 GLB。通过后更新导入记录，模型保持原样。'):''}
     ${status==='untracked'||status==='modified'?line('已保护现有 GLB。请换用新的输出路径，或在命令行核对旧模型和导入记录。','warning'):''}
     <label class="asset-rename">模型输出<input id="fbxOutput" spellcheck="false" value="${esc(info.output)}" ${info.existing?'readonly':''}></label>
     <small>${info.existing?'沿用配方':'将新建配方'}　<code>${esc(info.recipe)}</code></small>
@@ -203,17 +221,17 @@ export async function reviewFbx(desk,args,feedback=null){
     return;
   }
   if(!info){diagnostics(desk,issue,back);return;}
-  const ready=info.ticket&&info.executable;
+  const ready=info.ticket&&(info.executable||info.checkOnly);
   desk.paint('<div class="scroll fbx-preview">'+overview(info,args.imports)+media(info)+actions(info)+impact(info)+
-    (info.executable?`<details id="fbxHost"><summary>使用本机 Blender · 查看程序路径</summary><code>${esc(info.executable)}</code></details>`:
+    (info.checkOnly?line('本次复查无需启动 Blender。'):info.executable?`<details id="fbxHost"><summary>使用本机 Blender · 查看程序路径</summary><code>${esc(info.executable)}</code></details>`:
       line('未找到本机 Blender。请安装 5.0 以上版本，或在启动工作台前将 IFSCAPE_BLENDER 指向可信的 blender.exe。','warning'))+
     `</div><div class="fbx-confirm">
     <div class="scroll warning" id="fbxIssue" role="alert"></div>
-    ${ready&&info.status==='stale'?`<label class="warning"><input type="checkbox" id="fbxReplace">
+    ${ready&&info.status==='stale'&&!info.checkOnly?`<label class="warning"><input type="checkbox" id="fbxReplace">
       已核对动作、材质和挂点，同意备份原 GLB 后更新。</label>`:''}
     <div class="asset-approve fbx-buttons"><button id="fbxBack">返回来源</button><span class="push"></span>
       <button id="fbxCheck">重新检查</button>
-      ${ready?`<button id="fbxApply" class="primary">${info.status==='stale'?'备份并更新模型':'试载并导入'}</button>`:''}
+      ${ready?`<button id="fbxApply" class="primary">${info.checkOnly?'复查并更新记录':info.status==='stale'?'备份并更新模型':'试载并导入'}</button>`:''}
       ${info.existing&&!info.registered&&(info.status==='current'||!info.blenderReady&&info.changes?.join()==='blender')?registerButton:''}
       ${info.usage?'<button id="fbxInspect">查看已有模型</button>':''}</div></div>`);
   const apply=$('#fbxApply'),recheck=$('#fbxCheck'),confirm=$('#fbxReplace');
@@ -260,7 +278,7 @@ export async function reviewFbx(desk,args,feedback=null){
     const {app}=desk;
     apply.disabled=true;
     desk.dialog.close();
-    app.busy('正在用本机 Blender 转换模型，试载成功后写入工程…');
+    app.busy(info.checkOnly?'正在按新要求复查现有模型…':'正在用本机 Blender 转换模型，试载成功后写入工程…');
     let reply;
     try{reply=await app.op('resources.fbx.import',{ticket:info.ticket},info.revision,e=>issue=e);}
     finally{app.busy('');}
@@ -272,6 +290,6 @@ export async function reviewFbx(desk,args,feedback=null){
       return;
     }
     desk.reopen(result.files[0]);
-    app.toast('已'+(result.status==='updated'?'更新':'导入')+' '+result.files[0]);
+    app.toast('已'+(result.checkOnly?'复查':result.status==='updated'?'更新':'导入')+' '+result.files[0]);
   };
 }
