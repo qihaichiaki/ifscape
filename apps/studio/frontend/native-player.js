@@ -174,7 +174,9 @@ export class NativePlayer extends Player {
       }
       if(op==='pick')return this.observer.pick(a.point,a.rect,a.view);
       if(this.stopped)return {png:(a.view==='game'?this.game:this.scene).toDataURL('image/png')};
-      const {image,session}=await this.observe(this.observer.request(a.view==='game'));
+      const {image,session}=a.view==='game'
+        ? await this.call('observe',{gameOnly:true})
+        : await this.observe(this.observer.request());
       return {png:image,source:session};
     }
     if(op==='play'){
