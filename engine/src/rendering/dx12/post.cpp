@@ -30,14 +30,14 @@ ColorSurface& Post::resize(std::shared_ptr<ColorSurface>& surface, int w, int h,
     }
     return *surface;
 }
-uint Post::glow(Viewport v, uint hdr) {
+uint Post::glow(Viewport v, uint hdr, uint reconstructed) {
     auto* cmd = d_.cmd.Get();
     auto draw = [&](const ColorSurface& out, uint source, uint first) {
         const auto rtv = out.write(d_);
         d_.viewport({0, 0, out.width, out.height});
         cmd->OMSetRenderTargets(1, &rtv, false, nullptr);
-        const uint args[] = {source, first};
-        cmd->SetGraphicsRoot32BitConstants(1, 2, args, 0);
+        const uint args[] = {source, first, first ? reconstructed : 0};
+        cmd->SetGraphicsRoot32BitConstants(1, 3, args, 0);
         cmd->DrawInstanced(3, 1, 0, 0);
         out.read(d_);
         ++calls_;
@@ -57,13 +57,14 @@ uint Post::glow(Viewport v, uint hdr) {
     d_.mark("bloom");
     return bloom_[0]->view.id();
 }
-int Post::render(const Context& c, Viewport v, uint hdr, uint z, CpuView target, const SceneData& frame, bool traced) {
+int Post::render(const Context& c, Viewport v, Viewport display, uint hdr, uint z, uint reconstructed, CpuView target,
+                 const SceneData& frame, bool traced) {
     const auto& env = c.world.environment;
     auto* cmd = d_.cmd.Get();
     calls_ = 0;
     uint bloom = 0;
     if (env.bloom > 0)
-        bloom = glow(v, hdr);
+        bloom = glow(v, hdr, reconstructed);
     else if (bloom_[0])
         for (auto& image : bloom_)
             d_.retire(std::move(image));
@@ -71,6 +72,7 @@ int Post::render(const Context& c, Viewport v, uint hdr, uint z, CpuView target,
     data.hdr = hdr;
     data.glow = bloom;
     data.depth = z;
+    data.reconstructed = reconstructed;
     if (frame.traceSettings.w > 0) {
         auto& ps = traced ? shadowScatter_ : scatter_;
         if (!ps)
@@ -96,8 +98,8 @@ int Post::render(const Context& c, Viewport v, uint hdr, uint z, CpuView target,
     const bool filter = frame.previousWind.w > 0 ? env.temporalSharpness > 0 : env.fxaa;
     if (!filter && display_)
         d_.retire(std::move(display_));
-    const auto output = filter ? resize(display_, v.width, v.height, gradedFormat).write(d_) : target;
-    d_.viewport(filter ? Viewport{0, 0, v.width, v.height} : v);
+    const auto output = filter ? resize(display_, display.width, display.height, gradedFormat).write(d_) : target;
+    d_.viewport(filter ? Viewport{0, 0, display.width, display.height} : display);
     cmd->OMSetRenderTargets(1, &output, false, nullptr);
     passOptions(d_, data);
     cmd->SetPipelineState(filter ? filter_.Get() : grade_.Get());
@@ -106,7 +108,7 @@ int Post::render(const Context& c, Viewport v, uint hdr, uint z, CpuView target,
     d_.mark("grading");
     if (filter) {
         display_->read(d_);
-        d_.viewport(v);
+        d_.viewport(display);
         cmd->OMSetRenderTargets(1, &target, false, nullptr);
         cmd->SetGraphicsRoot32BitConstant(1, display_->view.id(), 0);
         cmd->SetPipelineState(present_.Get());

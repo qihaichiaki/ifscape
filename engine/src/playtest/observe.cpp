@@ -418,7 +418,8 @@ Json Runtime::observe(const Json& request, const Json* pixels) {
                                                   "pointShadowLimit", "pointShadows",
                                                   "pointShadowSize",  "pointShadowOverflow",
                                                   "reflections",      "lights",
-                                                  "scatteringLights", "probes"};
+                                                  "scatteringLights", "probes",
+                                                  "temporal"};
                 for (const char* key : fields)
                     if (stage.contains(key))
                         result["lighting"][key] = stage.at(key);

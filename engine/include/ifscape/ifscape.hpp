@@ -343,6 +343,7 @@ struct Environment {
     // sample count and FXAA remain the fallback for single-frame views.
     bool temporalAA = false;
     float temporalSharpness = .18f;
+    float renderScale = 1; // D3D12 scene resolution relative to the output. The canvas stays at display size.
     int samples = 1; // requested on the 3D color/depth pass: 1, 2 or 4
     float clouds = 0, cloudScale = 1, cloudSpeed = 1, stars = 0, shafts = 0;
     float haze = 0, sunSize = 1;

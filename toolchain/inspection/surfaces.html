@@ -168,7 +168,10 @@ function decode(tile,x,y){
   const h = b=>half(ab.getUint16(b,true)), rgb = b=>[h(b),h(b+2),h(b+4)];
   const id = ab.getUint32(4,true), z = ab.getFloat32(8,true);
   const {jitter,inverseVP} = meta.camera;
-  const v = [2*(x+.5-jitter[0])/W-1,1-2*(y+.5-jitter[1])/H,z,1];
+  const [rw,rh] = meta.camera.rasterSize || [W,H];
+  const px = Math.max(0,Math.min(rw-1,Math.floor((x+.5)*rw/W+jitter[0])));
+  const py = Math.max(0,Math.min(rh-1,Math.floor((y+.5)*rh/H+jitter[1])));
+  const v = [2*(px+.5-jitter[0])/rw-1,1-2*(py+.5-jitter[1])/rh,z,1];
   const world = inverseVP.map(r=>r.reduce((sum,n,k)=>sum+n*v[k],0));
   const direct=rgb(28), indirect=rgb(36), emission=rgb(44);
   return {pixel:[x,y],hit:true,surface:draws.get(draw),instance:id?id-1:undefined,

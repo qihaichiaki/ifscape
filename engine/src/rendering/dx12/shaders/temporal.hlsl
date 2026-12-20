@@ -29,7 +29,11 @@ float4 nearer(float4 a, float4 b) {
     return b.w > 0 && (a.w == 0 || b.w < a.w) ? b : a;
 }
 float2 coord(float2 p, float2 scale) {
+#ifdef IFSCAPE_UPSCALE
+    return clamp(p*scale, .5*scale, 1-.5*scale);
+#else
     return clamp(p, frame.raster.xy + .5, frame.raster.xy + frame.screen.xy - .5) * scale;
+#endif
 }
 float3 tap(Texture2D<float4> history, float2 p, float2 scale) {
     return encode(history.SampleLevel(smoothClamp, coord(p, scale), 0).rgb);
