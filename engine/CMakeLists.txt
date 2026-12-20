@@ -62,6 +62,12 @@ add_library(ifscape_core STATIC
   src/audio/scene.cpp
   src/audio/soundbank.cpp
   src/core/hash.cpp
+  src/rendering/gltf.cpp
+  src/rendering/morph_source.cpp
+  src/rendering/primitives.cpp
+  src/physics/cloth/solver.cpp
+  src/physics/cloth/proxy.cpp
+  src/physics/cloth/surface.cpp
   src/physics/character3d.cpp
   src/physics/collision3d.cpp
   src/physics/dynamics3d.cpp
@@ -122,7 +128,6 @@ add_library(ifscape_render STATIC
   src/rendering/gl.cpp
   src/rendering/horizon.cpp
   src/rendering/reflections.cpp
-  src/rendering/gltf.cpp
   src/rendering/images.cpp
   src/rendering/grading.cpp
   src/rendering/texture_stream.cpp
@@ -136,10 +141,8 @@ add_library(ifscape_render STATIC
   src/rendering/field_grid.cpp
   src/rendering/model.cpp
   src/rendering/morph.cpp
-  src/rendering/morph_source.cpp
   src/rendering/projectors.cpp
   src/rendering/pipeline.cpp
-  src/rendering/primitives.cpp
   src/rendering/renderer.cpp
   src/rendering/sea.cpp
   src/rendering/shadow_cache.cpp
