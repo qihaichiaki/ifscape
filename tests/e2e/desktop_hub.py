@@ -128,6 +128,17 @@ def studio(page, folder, index):
     page.wait_for_function("""() => document.querySelector('#busy')?.hidden &&
         document.querySelector('.node') && document.querySelector('#currentTicks')?.textContent.includes('帧')""")
     page.keyboard.press("F5")
+    if not page.locator("iframe").count():
+        page.wait_for_selector("#studio.playing")
+        page.wait_for_function(
+            r"() => Number(document.querySelector('#currentTicks')?.textContent.match(/(\d+)\s*帧/)?.[1]) > 2"
+        )
+        result = {"target": "windows", "currentTicks": page.locator("#currentTicks").inner_text()}
+        page.screenshot(path=folder / f"studio-{index}.png")
+        page.keyboard.press("Shift+F5")
+        page.wait_for_function("!document.querySelector('#studio').classList.contains('playing')")
+        page.close()
+        return result
     page.wait_for_selector("#previewButton[data-state=running]")
     page.click("#previewButton")
     page.click('#previewPanel [data-limit="30"]')
@@ -135,6 +146,7 @@ def studio(page, folder, index):
     page.wait_for_timeout(1300)
     result = {key: page.locator("#" + key).text_content()
               for key in ["currentTicks", "previewFps", "previewSteps", "previewMs"]}
+    result["target"] = "web"
     require(float(result["previewFps"]) > 0, result)
     page.screenshot(path=folder / f"studio-{index}.png")
     page.click('#previewPanel [data-limit="0"]')
@@ -191,7 +203,7 @@ def run(args, report, pw):
         browser = pw.chromium.launch(executable_path=browser_path(), headless=True)
     if args.mode == "create":
         paths = query("paths", "get")["paths"]
-        for key in ("studio", "feedback", "build", "saves"):
+        for key in ("studio", "feedback", "build", "saves", "cache"):
             require(Path(paths[key]["path"]).is_relative_to(Path(os.environ["TMPDIR"])),
                     "First isolate this new candidate's data and build locations")
         # Exercise an actual refresh after a scope change, including the old
@@ -200,12 +212,13 @@ def run(args, report, pw):
         write_json(work / "scope.json", policy)
         os.environ["IFSCAPE_HUB_CONFIG"] = str(work / "scope.json")
         if args.fail_first:
-            # Force the engine to reject an unmanaged build directory once.
-            # No installed code or personal settings are patched.
-            root = workspace.guard(Path(paths["build"]["path"]) / ".engine/web-dev")
-            root.mkdir(parents=True, exist_ok=False)
-            obstruction = root / "recovery-fixture.txt"
-            obstruction.write_bytes(b"Hub test, refuse unmanaged build output")
+            # Both precompiled Lua hosts and source builds need this private
+            # lock directory. A file there must block the build without being
+            # replaced. Only this fresh, disposable installation is involved.
+            obstruction = workspace.guard(Path(paths["cache"]["path"]) / "locks")
+            obstruction.parent.mkdir(parents=True, exist_ok=True)
+            with obstruction.open("xb") as fixture:
+                fixture.write(b"Hub test, refuse unmanaged build output")
     if args.mode == "play":
         require(not query("session", "list")["sessions"], "Choose a new test installation")
         policy = read_object(workspace.policy().file)
@@ -273,7 +286,11 @@ def run(args, report, pw):
                 page.set_default_timeout(30000)
                 if args.mode == "create":
                     page.goto(arg, wait_until="domcontentloaded")
-                    report["studio"].append(studio(page, out, len(report["studio"])))
+                    try:
+                        report["studio"].append(studio(page, out, len(report["studio"])))
+                    except Exception:
+                        page.screenshot(path=out / "failure.png")
+                        raise
                 else:
                     row, = [r for r in query("session", "list", "--active")["sessions"] if r["url"] == arg]
                     game, = [g for g in selection if g["copy"] == row["copy"]]

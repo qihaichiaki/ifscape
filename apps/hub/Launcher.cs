@@ -297,7 +297,9 @@ internal partial class Launcher {
         SelectGame(result);
         try { await StartStudio(path, webOnly || Find<CheckBox>("CreateForWeb").IsChecked == true); }
         catch (Exception ex) {
-            throw new Exception("工程已建好，可在工程库重试进入工作台。\n" + path + "\n" + ex.Message);
+            string reason = ex.Message;
+            if (reason.Split('\n')[0].Length > 74) reason = "请查看详情，解决问题后重新打开工作台。\n" + reason;
+            throw new Exception("工程已建好。" + reason + "\n工程位置    " + path);
         }
     }
     private static void CheckAbsolute(string path) {

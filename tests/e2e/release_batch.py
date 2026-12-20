@@ -24,7 +24,7 @@ from toolchain.build.package import inventory, sha256
 from toolchain.build import web_sdk
 from toolchain.build.toolchain import SDK_VERSION, environment
 from toolchain.paths import DEPENDENCIES
-from toolchain.projects.project import Problem, TEMPLATE_STEMS, VERSION, read_object, write_json
+from toolchain.projects.project import Problem, STARTER_FILES, VERSION, read_object, write_json
 from toolchain.workspace.locations import linked, overlap, protect_generated
 
 
@@ -90,7 +90,7 @@ def check_inputs(args):
 
     web_sdk.source()
     needed = [args.kit, ROOT / "apps/studio/build.py", ROOT / "licenses/README.md"]
-    needed.extend(ROOT / "templates" / name / "game.json" for name in TEMPLATE_STEMS)
+    needed.extend(ROOT / name for name in STARTER_FILES)
     for step in commands(args).values():
         needed.extend(ROOT / part for part in step if isinstance(part, str) and part.endswith(".py"))
     missing = [str(path) for path in dict.fromkeys(needed) if not path.is_file() or path.resolve() != path]

@@ -171,6 +171,9 @@ try {
         foreach ($kind in 'Flat', 'Depth') {
             Invoke-HubButton NewProject
             (Get-HubControl $kind).IsChecked = $true
+            if ($kind -eq 'Depth' -and (Get-HubControl CreateForWeb).IsVisible) {
+                (Get-HubControl CreateForWeb).IsChecked = $true
+            }
             (Get-HubControl GameName).Text = $title
             (Get-HubControl Parent).Text = Join-Path $Work $kind
             Export-HubView "new-$kind"

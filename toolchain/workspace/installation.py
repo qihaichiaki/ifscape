@@ -9,7 +9,7 @@ from toolchain.build import lua_players, web_sdk
 from toolchain.build.toolchain import SDK_VERSION
 from toolchain.workspace import locations, workspace
 from toolchain.build.package import sha256
-from toolchain.projects.project import BUNDLED_EXAMPLES, RESERVED, TEMPLATE_STEMS, Problem, VERSION, read_object
+from toolchain.projects.project import BUNDLED_EXAMPLES, RESERVED, STARTER_FILES, Problem, VERSION, read_object
 
 PACKAGE_TOOLS = ".local/tools"
 STUDIO_SOURCE_LAUNCHER = "scripts/Studio.cmd"
@@ -85,8 +85,7 @@ def core_files():
         "Engine/third_party/recastnavigation/Recast/Include/Recast.h",
         "Engine/third_party/recastnavigation/Detour/Include/DetourNavMesh.h",
         "Engine/licenses/README.md",
-        *(f"Engine/templates/{name}/game.json" for name in TEMPLATE_STEMS),
-        *(f"Engine/examples/{name}/game.json" for name in BUNDLED_EXAMPLES),
+        *(f"Engine/{name}" for name in STARTER_FILES),
     )
 
 
