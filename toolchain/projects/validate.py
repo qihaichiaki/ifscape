@@ -421,6 +421,7 @@ class Check:
                 "animation" in mesh
                 or "blendAnimation" in mesh
                 or "layers" in mesh
+                or "constraints" in mesh
                 or "occluders" in mesh
                 or "properties" in obj
             ):

@@ -65,7 +65,7 @@ def protect_draft(refs, name, target, staged):
 
 
 def protect(replacements):
-    """One project scan per batch, only if a previously addressable key disappeared."""
+    """Check affected projects once when clip names, addressable nodes or their ancestry change."""
     rules = direct_policy()
     changes = {}
     for name, target, staged in replacements:

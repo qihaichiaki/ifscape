@@ -61,9 +61,11 @@ if (!$check.ok -or !$check.inputSha256) { throw '请检查配方、贴图和 Ble
 
 ### 更新正在使用的模型
 
-已有 GLB 的单件 `--status` 会返回 `bindings`。`clips` 和 `nodes` 分别列出工程中明确引用的动作与节点，各显示前 32 个名字，总数见 `clipCount` 和 `nodeCount`。这些引用来自已保存的场景、预制体、动画层、挂点和 `ifscape.locomotion/1` 角色的动作图、步态与物理配置。`fbx.takes` 是源文件中的动作，导出名称还会受前缀处理和 `fbx.rename` 影响。
+已有 GLB 的单件 `--status` 会返回 `bindings`。`clips` 和 `nodes` 分别列出工程中明确引用的动作与节点，各显示前 32 个名字，总数见 `clipCount` 和 `nodeCount`。这些引用来自已保存的场景、预制体、动画层、姿势约束、挂点和 `ifscape.locomotion/1` 角色的动作图、步态与物理配置。`fbx.takes` 是源文件中的动作，导出名称还会受前缀处理和 `fbx.rename` 影响。
 
 若新 GLB 丢失原来可用的动作或节点，`fbx_bindings` 会在写入前中止整批更新。`error.issues` 最多列出 32 个问题，每个名字提供一个 `file` 和 `path` 定位来源，`error.count` 给出总数。`--replace` 也会执行检查。比如 `assets/gait.motion.json` 的 `/clips/1/clip` 仍使用 `Walk`，但源动作改为 `Armature|Stride` 时，可以给配方的 `fbx.rename` 增加 `"Armature|Stride":"Walk"`，再重导。要改游戏里的名字，建议先另存到新输出，迁移引用后执行 `validate` 并试玩。
+
+保留全部骨名也可能改变姿势。[两段 IK](motion3d.md) 和角色预制件的腿部配置会同时检查节点是否沿同一条祖先链排列。遇到不带位移的中间辅助骨时，给 `reach` 同时填写真实转轴 `root` 和 `joint`，再重试。只有整段没有静态偏移且没有平移动画时，工具才会判定它始终为零长度。每帧骨长、手指朝向和角色脚底形状仍用 [inspect --pose](pose_trace.md) 核对。
 
 只有已声明的引用参与校验。Lua 动态选择、`#索引` 仍有效但节点调换、同名动作内容变化都需要实际回放确认。
 
