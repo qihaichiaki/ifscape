@@ -1,12 +1,13 @@
 // A visual ghost uses the exact local TRS sent to compose. No scene,
 // actor animation or asset is changed by selecting and scrubbing a prop.
 import {$,esc,errorLabel,uid} from './ui.js';
-import {add,mul,unit,dist,midpoint,pose} from './geometry.js';
+import {add,sub,mul,unit,dist,midpoint,pose} from './geometry.js';
 import {same} from './trial.js';
 import {visualGroup} from './placement.js';
 import {drawCapsules,frameRegion} from './cloth-guides.js';
 import {worldCapsules} from './cloth-edit.js';
 import {bindOutfit,outfitPanel} from './motion-outfit.js';
+import {bindGrip,editProp,gripPanel,pickingActor,placeGrip} from './motion-grip.js';
 
 const axes=['X','Y','Z'];
 const vectors=(key,name,values)=>`<div class="motion-vectors">${axes.map((axis,i)=>`
@@ -29,7 +30,7 @@ export function propPanel(t){
       aria-label="搜索道具" value="${esc(t.propSearch)}">
     <select id="propSource" aria-label="道具来源"></select>
     ${t.propIssue?`<p class="hint error" role="alert">${esc(t.propIssue)}</p>`:''}
-    ${prop?`<p class="hint">上方调偏移，下方调局部旋转 (°) 和缩放。</p>
+    ${prop?`${gripPanel()}
       ${vectors('rotation','旋转',prop.rotation)}${vectors('scale','缩放',prop.scale)}
       <div>${prop.existing?'<button id="propKeep" title="换算当前开局世界姿态所需的偏移、旋转和缩放">沿用原姿态</button>':
       '<button id="propQueue" title="保留这件，继续试挂另一件">＋ 再挂一件</button>'}${apply}</div>
@@ -151,12 +152,20 @@ function stage({prop,placement}){
       (key==='scale'?[1,1,1]:[0,0,0]);
     if(!entry||!same(local[key],fallback))item[key]=local[key];
   }
+  if(prop.grip){
+    item.grip=prop.grip;
+    item.position=sub(local.position,placeGrip(prop));
+  }
   return item;
 }
 
 export function previewProp(t,request){
   const {prop}=t;
   if(!prop&&!t.props.length||t.take?.run)return;
+  if(pickingActor(t)){
+    if(prop.existing)request.hidden=[...new Set([...request.hidden,...prop.ids.keys()])];
+    return;
+  }
   if(!prop?.existing){
     request.additions=batch(t).flatMap(additions);
     if(request.additions.length>64)throw Error('道具及子节点合计最多 64 个。请减少本批件数。');
@@ -195,6 +204,7 @@ async function keep(t){
 
 async function commit(t){
   if(t.saving||t.committing||!t.prop&&!t.props.length)return;
+  if(t.pickingGrip){t.app.toast('请先完成选点，或按 Esc 取消。');return;}
   t.stopClock();t.committing=true;
   try{
     if(!await t.draw()||!t.desk.isConnected||t.stale()||!t.prop&&!t.props.length)return;
@@ -240,7 +250,7 @@ async function detail(t){
 
 function propVolumes(t,g,nodeFrames){
   const caps=t.prop.entry?.visual.mesh?.cloth?.capsules;
-  if(!caps?.length)return;
+  if(!caps?.length||pickingActor(t))return;
   const frames=new Map(Object.entries(nodeFrames));
   if(caps.some(c=>c.nodeA&&!frames.has(c.nodeA)||c.nodeB&&!frames.has(c.nodeB)))return;
   const {parentNode,local}=placement(t),parentNodeFrame=frames.get(parentNode);
@@ -253,6 +263,7 @@ export function socketAxes(t,g,pose){
   const columns=pose.nodeFrames?.[key];
   if(!columns||!point||!g.lens.project(point))return;
   propVolumes(t,g,pose.nodeFrames);
+  if(t.gripTool&&$('#propTools[open]',t.panel))return;
   const size=g.lens.pixel(point)*g.u*46;
   for(const [i,color] of ['#ff8381','#6deb94','#85b8ff'].entries()){
     const end=add(point,mul(unit(columns[i]),size)),label=g.lens.project(end);
@@ -284,9 +295,10 @@ async function loadOutfit(t,items,current){
       entry={...entry,visual:{...entry.visual,mesh:{...mesh,cloth}}};
     }
     const rotation=item.rotation||entry.visual.rotation||[0,0,0],scale=item.scale||entry.visual.scale||[1,1,1];
-    const position=item.position||entry.attachment?.position||[0,0,0];
     const prop={value:(prefab?'*':'+')+key,key,rotation:[...rotation],scale:[...scale],
-      existing:false,temp:'prop_'+uid(),entry:prefab?entry:null,capsules:item.capsules};
+      existing:false,temp:'prop_'+uid(),entry:prefab?entry:null,capsules:item.capsules,grip:item.grip};
+    const position=item.grip?add(item.position||[0,0,0],placeGrip(prop)):
+      item.position||entry.attachment?.position||[0,0,0];
     rows.push({prop,placement:{parent:t.id,parentNode:item.parentNode,local:{position,rotation,scale}}});
   }
   if(!current())return;
@@ -299,9 +311,10 @@ async function loadOutfit(t,items,current){
 export function bindProp(t){
   const tools=$('#propTools',t.panel);
   if(!tools)return;
+  bindGrip(t);
   bindOutfit(t,()=>batch(t).map(stage),(items,current)=>loadOutfit(t,items,current));
   const populate=()=>{if(tools.open&&!$('#propSource').options.length)choices(t);};
-  tools.ontoggle=()=>{if(tools.isConnected){t.showProps=tools.open;populate();}};
+  tools.ontoggle=()=>{if(tools.isConnected){t.showProps=tools.open;populate();if(t.gripTool)t.schedule();}};
   $('#propSolo').onclick=e=>solo(t,e.currentTarget);
   $('#propDetail').onclick=()=>detail(t);
   tools.onclick=e=>{
@@ -335,8 +348,8 @@ export function bindProp(t){
         if(t.desk.isConnected){t.propIssue=errorLabel(error);t.fields('bones');}
       });
     }else if(input.dataset.prop){
-      if(input.checkValidity())t.prop[input.dataset.prop][+input.dataset.axis]=input.valueAsNumber;
-      t.schedule();
+      if(input.checkValidity())editProp(t,input.dataset.prop,+input.dataset.axis,input.valueAsNumber);
+      else t.schedule();
     }
   };
   if($('#propKeep'))$('#propKeep').onclick=()=>keep(t);

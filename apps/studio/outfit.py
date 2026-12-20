@@ -163,7 +163,7 @@ def prepare(session, owner, items, assets):
     for item in items:
         require(
             isinstance(item, dict)
-            and item.keys() <= {"source", "parent", "parentNode", *TRS, "capsules"}
+            and item.keys() <= {"source", "parent", "parentNode", *TRS, "capsules", "grip"}
             and item.get("parent", owner) == owner,
             "请使用同一角色的挂件与局部变换。",
         )
@@ -181,6 +181,10 @@ def prepare(session, owner, items, assets):
         for field in TRS:
             fallback = [1, 1, 1] if field == "scale" else ZERO
             part[field] = composition.vector(item.get(field, defaults.get(field, fallback)), field)
+        if "grip" in item:
+            part["grip"] = composition.vector(item["grip"], "grip")
+            part["position"] = item.get("position", ZERO)
+            composition.grip_offset(part, defaults)
         mesh = defaults.get("mesh") or {}
         cloth = mesh.get("cloth")
         if "capsules" in item or isinstance(cloth, dict) and cloth.get("capsules"):
@@ -273,6 +277,9 @@ def addition(owner, entry, part):
             composition.vector(part[field], field)
         if defaults.get(field, fallback) != part[field]:
             out[field] = part[field]
+    if "grip" in part:
+        composition.grip_offset(part, defaults)
+        out.update(grip=part["grip"], position=part["position"])
     return out
 
 

@@ -145,6 +145,31 @@ class Outfit(TestCase):
         self.assertIn("hand_r", report["unresolved"])
         self.assertFalse(self.right.doc.patch)
 
+    def test_grip_alignment_stores_ordinary_transform(self):
+        goal = [0.01, 0.02, 0.03]
+        grip = [0.16, 0.34, -0.48]
+        values = dict(self.items[1], parent="actor", grip=grip, position=goal, scale=[0.6, 1.1, -0.9])
+        direct = self.op(self.left, "outfit", id="actor", add=[values])["recipe"]["items"][0]
+        self.op(self.left, "compose", add=[dict(values, id="actor_lamp")])
+        lamp = self.left.doc.rows["actor_lamp"]
+        self.assertEqual((direct["position"], direct["grip"]), (goal, grip))
+        self.assertNotIn("grip", lamp)
+        delta = transforms.mul(transforms.rotation(lamp["rotation"]), [x * s for x, s in zip(grip, lamp["scale"])])
+        self.assertLess(math.dist(goal, [x + y for x, y in zip(lamp["position"], delta)]), 1e-8)
+        self.op(self.left, "undo")
+        self.assertFalse(self.left.doc.patch)
+        for fields in (dict(grip=[0, True, 0]), dict(grip=[]), dict(parentNode="")):
+            with self.subTest(fields=fields), self.assertRaises(Problem):
+                self.op(self.left, "compose", add=[{**values, **fields}])
+        self.assertFalse(self.left.doc.patch)
+
+    def test_grip_overrides_only_prefab_origin(self):
+        item = dict(self.items[0], parent="actor", grip=[0, 0, 0])
+        self.op(self.left, "compose", add=[item])
+        row = self.left.doc.rows["actor_mantle"]
+        self.assertEqual(row["position"], [0, 0, 0])
+        self.assertFalse({"rotation", "scale", "grip"} & row.keys())
+
     def test_missing_item_in_second_project(self):
         self.recipe["items"][1]["source"] = "assets/elsewhere.glb"
         with self.assertRaises(Problem):

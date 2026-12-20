@@ -67,6 +67,12 @@
 #propTools>div{display:flex;gap:6px;margin:6px 0}
 #propTools button{min-width:0;flex:1;text-overflow:ellipsis;overflow:hidden}
 #propTools small{color:#bcd1c6}
+#propTools #gripActions[hidden]{display:none}
+#propTools .grip-tools button{padding:0 3px}
+#gripHint{min-height:1.5em;margin:4px 0}
+#gripPosition{white-space:pre-wrap;user-select:text;font-size:11px;color:#bfd7ef}
+.grip-drag .motion-monitor{opacity:.45}
+.grip-drag #lightFrame{cursor:grabbing}
 #propTools .prop-batch{max-height:100px;overflow:auto;margin-top:6px}
 #propTools .prop-batch>div{display:flex;gap:4px;align-items:center}
 #propTools [data-recall]{display:block;text-align:left;color:var(--mint)}
