@@ -37,7 +37,7 @@ void Reflections::plan(Scene& scene, int w, int h) {
         filter_ = Pass{shader(dxil_ScreenVS), shader(dxil_ReflectionFilterPS), hdrFormat}.build(d_);
     }
     if (!targets_ || targets_->receiver.width != w || targets_->receiver.height != h) {
-        auto next = std::make_shared<Pair>(d_, w, h);
+        auto next = std::make_shared<Targets>(d_, w, h);
         d_.retire(std::move(targets_));
         targets_ = std::move(next);
     }

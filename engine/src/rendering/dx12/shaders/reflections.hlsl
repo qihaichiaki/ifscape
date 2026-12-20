@@ -23,16 +23,10 @@ float3 reflectedLight(HitSurface hit, float3 v) {
     float3 direct = frame.sunLight.rgb * lighting(n,v,sun,diffuse,f0,hit.rough);
     if (receive && frame.sunLight.w > 0 && any(direct > 0))
         direct *= visibility(origin,sun,frame.traceSettings.y);
-    // A hit may be outside the camera frustum. In that case the primary
-    // tile masks cannot describe the set of local lights at the hit.
-    float4 clip = mul(frame.vp,float4(hit.p,1));
-    float depth = frame.ground.w ? lerp(frame.lens.y,frame.lens.x,clip.z) : clip.w;
-    bool visible = clip.z >= 0 && all(abs(clip.xyz) <= clip.w);
-    float2 pixel = (clip.xy/max(clip.w,.00001)*float2(.5,-.5)+.5)*frame.screen.xy;
-    uint3 cells = lightCells(pixel+frame.raster.xy,depth);
+    uint3 cells = reflectedCells(hit.p);
     [loop]
     for (uint word=0; word<frame.lightGrid.z; ++word) {
-        uint mask = visible ? lightBits(cells,word) : 0xffffffffu >> (32-min(32u,frame.counts.z-32*word));
+        uint mask = lightBits(cells,word);
         [loop]
         while (mask) {
             uint k = word*32 + firstbitlow(mask);

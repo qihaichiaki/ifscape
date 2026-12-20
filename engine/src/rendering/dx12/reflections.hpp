@@ -4,12 +4,12 @@
 
 namespace ifscape::render::dx12 {
 class Reflections {
-    struct Pair {
-        Pair(Device& d, int w, int h) : radiance(d, w, h), receiver(d, w, h), line(d, w, h) {}
+    struct Targets {
+        Targets(Device& d, int w, int h) : radiance(d, w, h), receiver(d, w, h), line(d, w, h) {}
         ColorSurface radiance, receiver, line;
     };
     Device& d_;
-    std::shared_ptr<Pair> targets_;
+    std::shared_ptr<Targets> targets_;
     Pipeline regular_, moving_, filter_;
     bool requested_{};
     uint mirrors_{};

@@ -250,8 +250,10 @@ def mirror_check(project, binary, path):
     cfg = dict(scene="scenes/mirror.json", windowsRenderer="d3d12", steps=steps)
     report = execute(project, "windows", binary, cfg, path, render=True, timeout=60)
     require(report["ok"] and not any(report["released"].values()), report.get("errors"))
-    stats = report["final"]["resources"]["gpu"]["stage"]["reflections"]
+    stage = report["final"]["resources"]["gpu"]["stage"]
+    stats = stage["reflections"]
     require(stats["enabled"] and stats["materialMirrors"] == 1, stats)
+    require(stage["clusters"]["reflectedBands"] > 0, stage["clusters"])
     y, x = np.mgrid[0:400, 0:600] + 0.5
     for name, offset in (("still", 0), ("moved", 25), ("empty", None)):
         with Image.open(path / (name + ".png")) as image:

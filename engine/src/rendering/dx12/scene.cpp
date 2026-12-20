@@ -214,11 +214,17 @@ void Scene::environment(const Context& c, Viewport viewport) {
         if (!e.light || !e.visible || e.light->range <= 0 || e.light->intensity <= 0)
             continue;
         const auto& lamp = *e.light;
-        const auto world = c.world.matrix(id);
-        const auto z = -Vec3(world[2]);
-        const auto axis = glm::length(z) > 1e-6f ? glm::normalize(z) : Vec3(0, 0, -1);
         const float cone = glm::radians(lamp.cone);
-        lights.push_back({Vec4(Vec3(world[3]), lamp.range),
+        Vec3 center = e.position, axis(0, 0, -1), up(0, 1, 0);
+        if (cone > 0 || !e.parent.empty()) {
+            const auto world = e.parent.empty() ? e.matrix() : c.world.matrix(id);
+            center = Vec3(world[3]);
+            const auto z = -Vec3(world[2]);
+            if (glm::length(z) > 1e-6f)
+                axis = glm::normalize(z);
+            up = Vec3(world[1]);
+        }
+        lights.push_back({Vec4(center, lamp.range),
                           Vec4(radiance(lamp.color) * lamp.intensity, cone > 0 ? std::cos(cone) : -2.f),
                           Vec4(axis, std::cos(cone * (1 - lamp.softness))),
                           Vec4(lamp.shadows ? 1.f : 0.f, lamp.scatter, lamp.priority, 0), Vec4(0), Vec4(0)});
@@ -226,7 +232,6 @@ void Scene::environment(const Context& c, Viewport viewport) {
             state.traceSettings.w += 1;
         if ((!lamp.cookie.empty() || lamp.scatter > 0) && lamp.cone > 0) {
             auto& light = lights.back();
-            Vec3 up(world[1]);
             if (glm::length(glm::cross(axis, up)) < 1e-6f)
                 up = std::abs(axis.y) > .95f ? Vec3(0, 0, 1) : Vec3(0, 1, 0);
             const Vec3 right = glm::normalize(glm::cross(axis, up));
