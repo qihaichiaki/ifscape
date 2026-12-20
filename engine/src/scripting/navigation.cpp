@@ -69,10 +69,9 @@ NavStep3D Navigation::steer(const std::string& id, const std::string& agent, con
 }
 std::vector<NavStep3D> Navigation::steer(const std::string& id, std::span<const Request> requests) {
     auto& entry = get(id);
-    const auto& profile = entry.map.settings();
     // Reject malformed groups before advancing any cached corridors.
     std::vector<std::string_view> ids;
-    std::vector<NavNeighbor3D> snapshot;
+    std::vector<NavRequest3D> snapshot;
     ids.reserve(requests.size());
     snapshot.reserve(requests.size());
     size_t total = entry.agents.size();
@@ -81,22 +80,16 @@ std::vector<NavStep3D> Navigation::steer(const std::string& id, std::span<const 
         steering(request.feet, request.velocity, request.goal, request.options);
         total += !entry.agents.contains(request.id);
         ids.emplace_back(request.id);
-        snapshot.push_back({request.feet, request.velocity, profile.radius, profile.height});
     }
     std::sort(ids.begin(), ids.end());
     const auto duplicate = std::adjacent_find(ids.begin(), ids.end());
     if (duplicate != ids.end())
         throw std::invalid_argument("navSteer3D received duplicate agent " + std::string(*duplicate));
     require(total <= maxAgents, "Lua agent budget exceeded");
-    std::vector<NavStep3D> result;
-    result.reserve(requests.size());
-    Character3D actor;
     for (const auto& request : requests) {
-        actor.feet = request.feet;
-        actor.velocity = request.velocity;
-        result.push_back(entry.agents[request.id].steer(entry.map, actor, request.goal, request.options, snapshot));
+        snapshot.push_back({&entry.agents[request.id], request.feet, request.velocity, request.goal, request.options});
     }
-    return result;
+    return NavAgent3D::steerGroup(entry.map, snapshot);
 }
 bool Navigation::reset(const std::string& id, const std::string& agent) {
     return get(id).agents.erase(agent) != 0;

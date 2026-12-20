@@ -205,9 +205,11 @@ return {
     for i,r in ipairs(requests) do
         local one=c.navSteer3D("field","individual"..i,r,r.goal,{speed=r.speed},{requests[3-i]})
         assert(batch[i].status==one.status and batch[i].replanned and batch[i].link==one.link)
-        for j=1,2 do assert(batch[i].move[j]==one.move[j]) end
+        assert((3-2*i)*batch[i].move[1]>0 and math.abs(batch[i].move[2])>.025)
+        assert(batch[i].move[1]^2+batch[i].move[2]^2<=1.0001)
         for j=1,3 do assert(batch[i].target[j]==one.target[j]) end
     end
+    assert(batch[1].move[2]*batch[2].move[2]<0)
     assert(not c.navSteer3D("field",requests)[1].replanned)
     c.state.emptyAgents=c.navSteer3D("field",{})
  end,
