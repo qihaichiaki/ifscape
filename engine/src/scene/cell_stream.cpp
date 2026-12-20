@@ -89,6 +89,7 @@ void CellStream::transfer(World& w, const Set& arriving, const Set& departing) {
         while (it != w.objects_.end() && it->first.starts_with(prefix)) {
             w.emitters_.erase(it->first);
             w.zones_.erase(it->first);
+            w.loads_.erase(it->first);
             it = w.objects_.erase(it);
         }
     }

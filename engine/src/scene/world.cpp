@@ -208,6 +208,9 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         if constexpr (std::is_same_v<Type,Body2D>) a("gravityScale",v.gravityScale);
         else {
             a("gravity",v.gravity); a("localOffset",v.localOffset);
+            a("angularVelocity", v.angularVelocity);
+            a("linearDamping", v.linearDamping);
+            a("angularDamping", v.angularDamping);
             a("category", v.category);
             a("mask", v.mask);
             a("model", v.model);
@@ -315,6 +318,12 @@ template<class Body> void validateBody(const Entity& e, const Body& b) {
     } else {
         check(finiteVector(b.localOffset) && finiteVector(e.position+b.displacement(e.rotation)),
               "invalid local physics offset");
+        check(finiteVector(b.angularVelocity), "invalid angular velocity");
+        check((b.type != "static" && !b.lockRotation) || b.angularVelocity == Vec3(0),
+              "angular velocity requires a non-static body with lockRotation=false");
+        check(b.linearDamping >= 0 && std::isfinite(b.linearDamping) && b.angularDamping >= 0 &&
+                  std::isfinite(b.angularDamping),
+              "expected nonnegative damping");
         check(b.shape == "box" || b.shape == "sphere" || b.shape == "capsule" || b.shape == "mesh",
               "expected box, sphere, capsule or mesh");
         if (b.shape=="capsule") check(b.size.y>b.size.x,"capsule height must exceed diameter");
@@ -514,7 +523,9 @@ void World::destroy(const std::string& id) {
     while (!pending.empty()) {
         auto key = std::move(pending.back()); pending.pop_back();
         if (!objects_.erase(key)) continue;
-        emitters_.erase(key); zones_.erase(key);
+        emitters_.erase(key);
+        zones_.erase(key);
+        loads_.erase(key);
         for (const auto& [child,object] : objects_) if (object.parent == key) pending.push_back(child);
     }
 }

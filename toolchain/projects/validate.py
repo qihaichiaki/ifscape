@@ -274,7 +274,20 @@ class Check:
             ):
                 self.issue(where + "/size", "capsule height must exceed its diameter")
             if size == 3:
-                self.fields(where, body, vectors={"localOffset": 3})
+                self.fields(
+                    where,
+                    body,
+                    vectors={"localOffset": 3, "angularVelocity": 3},
+                    numbers="linearDamping angularDamping",
+                )
+                self.ranges(where, body, nonnegative="linearDamping angularDamping")
+                spin = body.get("angularVelocity")
+                if (
+                    vector(spin, 3)
+                    and any(spin)
+                    and (body.get("lockRotation", True) or body.get("type", "static") == "static")
+                ):
+                    self.issue(where + "/angularVelocity", "requires a non-static body with lockRotation=false")
                 if body.get("shape") == "mesh":
                     self.mesh_collider(path, obj, body)
                 elif body.get("model", "") != "":

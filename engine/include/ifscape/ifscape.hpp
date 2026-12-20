@@ -219,6 +219,8 @@ struct Body3D {
     // Leave this empty to use mesh.model, or specify a simplified proxy.
     std::string model;
     NodeRules3D nodes; // mesh shape only, inherits mesh.nodes when both model and nodes are empty
+    Vec3 angularVelocity{0}; // world axes, degrees per second
+    float linearDamping = 0, angularDamping = 0;
     Vec3 displacement(Vec3 rotation) const;
 };
 struct Entity : Transform {
@@ -327,6 +329,12 @@ public:
     const auto& acousticZones() const { return zones_; }
     void setEmitter3D(const std::string& id,std::optional<Emitter3D> value);
     void setAcousticZone(const std::string& id,std::optional<AcousticZone> value);
+    // Accumulate world-space loads for the next simulated tick. Omit the
+    // application point to act through the center of mass. SI units.
+    void force3D(const std::string& id, Vec3 newtons, std::optional<Vec3> point = {});
+    void impulse3D(const std::string& id, Vec3 impulse, std::optional<Vec3> point = {});
+    void torque3D(const std::string& id, Vec3 torque);
+    void angularImpulse3D(const std::string& id, Vec3 impulse);
     // Procedural colliders use a scene-local @name, file-backed ones load on demand.
     void defineCollisionMesh(std::string name, CollisionMesh3D geometry);
     const std::shared_ptr<const CollisionMesh3D>& collisionMesh(const Entity& entity) const;
@@ -349,6 +357,12 @@ private:
     std::map<std::string,Entity> objects_;
     std::map<std::string,Emitter3D> emitters_;
     std::map<std::string,AcousticZone> zones_;
+    struct Load3D {
+        uint64_t instance{};
+        Vec3 force{0}, torque{0};
+    };
+    std::map<std::string, Load3D> loads_;
+    void accumulate3D(const std::string& id, Vec3 force, Vec3 torque, std::optional<Vec3> point);
     void loadAcoustics(const std::string& id,const Json& source);
     Entity& spawnPrefab(const std::string& id, const std::string& prefab, const Json& changes, bool validateNow);
     void validateEntity(const std::string& id, const Entity& entity) const;
@@ -492,7 +506,14 @@ struct TrailSample {
     std::optional<Vec3> base;
     Color baseColor{1};
 };
-struct Contact { std::string a, b; bool sensor = false; };
+struct Contact {
+    std::string a, b;
+    bool sensor = false, spatial = false, began = false;
+    uint32_t points{};
+    Vec3 point{0}, normal{0}; // deepest contact, world-space normal from a to b
+    float depth{}, closingSpeed{}, slidingSpeed{};
+    Json toJson() const;
+};
 // Layer names outlive a streamed-out collider. Weights use the authored
 // macro mask so gameplay is independent of mips and micro-height shading.
 struct SurfaceMix3D {
