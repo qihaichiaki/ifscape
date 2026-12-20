@@ -1,5 +1,8 @@
 #pragma once
 #include "graphics.hpp"
+#ifndef __EMSCRIPTEN__
+#include "bc7.hpp"
+#endif
 #ifdef __EMSCRIPTEN__
 #include <GLES3/gl3.h>
 #else
@@ -131,12 +134,10 @@ public:
     const Texture& decode(const std::string& key, std::span<const uint8_t> bytes, bool repeat,
                           ImagePixels prepared = {});
 #if !defined(IFSCAPE_DEV) && !defined(__EMSCRIPTEN__)
-    struct Cooked {
-        std::map<std::string, std::string> index, used;
+    struct Cooked : bc7::Index {
+        std::map<std::string, std::string> used;
         std::map<std::string, const Texture*> uploads;
         std::map<std::string, size_t> mipCounts;
-        std::set<std::string> fallback, failed;
-        std::string error;
         size_t bytes{}, levels{};
     };
     std::optional<Cooked> cooked_;

@@ -1,0 +1,58 @@
+#include "pipeline.hpp"
+
+namespace ifscape::render::dx12 {
+Pipeline Pass::build(Device& d) const {
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC p{};
+    p.pRootSignature = d.root.Get();
+    p.VS = vertex;
+    p.PS = pixel;
+    auto& target = p.BlendState.RenderTarget[0];
+    target.RenderTargetWriteMask = D3D12_COLOR_WRITE_ENABLE_ALL;
+    target.BlendEnable = blend != Blend::Opaque;
+    target.SrcBlend = blend == Blend::Multiply ? D3D12_BLEND_DEST_COLOR : D3D12_BLEND_SRC_ALPHA;
+    target.DestBlend = blend == Blend::Multiply ? D3D12_BLEND_ZERO
+                       : blend == Blend::Add    ? D3D12_BLEND_ONE
+                                                : D3D12_BLEND_INV_SRC_ALPHA;
+    target.BlendOp = target.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+    target.SrcBlendAlpha = blend == Blend::Alpha ? D3D12_BLEND_ONE : D3D12_BLEND_ZERO;
+    target.DestBlendAlpha = blend == Blend::Alpha ? D3D12_BLEND_INV_SRC_ALPHA : D3D12_BLEND_ONE;
+    target.LogicOp = D3D12_LOGIC_OP_NOOP;
+    p.SampleMask = UINT_MAX;
+    auto& raster = p.RasterizerState;
+    raster.FillMode = D3D12_FILL_MODE_SOLID;
+    raster.CullMode = cull;
+    raster.FrontCounterClockwise = true;
+    raster.DepthClipEnable = true;
+    auto& ds = p.DepthStencilState;
+    ds.DepthEnable = depth != Depth::Off;
+    ds.DepthWriteMask = depth == Depth::Write || depth == Depth::ReverseWrite ? D3D12_DEPTH_WRITE_MASK_ALL
+                                                                              : D3D12_DEPTH_WRITE_MASK_ZERO;
+    ds.DepthFunc = depth == Depth::ReverseRead || depth == Depth::ReverseWrite ? D3D12_COMPARISON_FUNC_GREATER_EQUAL
+                   : depth == Depth::Sky                                       ? D3D12_COMPARISON_FUNC_EQUAL
+                                                                               : D3D12_COMPARISON_FUNC_LESS_EQUAL;
+    ds.FrontFace.StencilFailOp = ds.FrontFace.StencilDepthFailOp = ds.FrontFace.StencilPassOp = D3D12_STENCIL_OP_KEEP;
+    ds.FrontFace.StencilFunc = D3D12_COMPARISON_FUNC_ALWAYS;
+    ds.BackFace = ds.FrontFace;
+    p.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
+    p.NumRenderTargets = format == DXGI_FORMAT_UNKNOWN ? 0 : second == DXGI_FORMAT_UNKNOWN ? 1 : 2;
+    p.RTVFormats[0] = format;
+    p.RTVFormats[1] = second;
+    p.DSVFormat = depth == Depth::Off ? DXGI_FORMAT_UNKNOWN : depthFormat;
+    p.SampleDesc.Count = 1;
+    Pipeline result;
+    const auto hr = d.gpu->CreateGraphicsPipelineState(&p, IID_PPV_ARGS(&result));
+    d.validate();
+    check(hr, "create graphics pipeline");
+    return result;
+}
+Pipeline compute(Device& d, D3D12_SHADER_BYTECODE shader) {
+    D3D12_COMPUTE_PIPELINE_STATE_DESC p{};
+    p.pRootSignature = d.root.Get();
+    p.CS = shader;
+    Pipeline result;
+    const auto hr = d.gpu->CreateComputePipelineState(&p, IID_PPV_ARGS(&result));
+    d.validate();
+    check(hr, "create compute pipeline");
+    return result;
+}
+} // namespace ifscape::render::dx12

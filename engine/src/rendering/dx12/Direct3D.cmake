@@ -1,0 +1,39 @@
+# DXIL is part of the renderer library. A player never ships the compiler
+# and never reads arbitrary shader text from a game directory.
+if(NOT IFSCAPE_DXC)
+  find_program(IFSCAPE_DXC NAMES dxc.exe
+    HINTS "$ENV{WindowsSdkVerBinPath}/x64" "$ENV{WindowsSdkDir}/bin/$ENV{WindowsSDKVersion}/x64")
+endif()
+if(NOT EXISTS "${IFSCAPE_DXC}")
+  message(FATAL_ERROR "The native renderer needs dxc.exe from the Windows SDK. Set IFSCAPE_DXC to its x64 executable.")
+endif()
+
+set(dx_dir "${CMAKE_CURRENT_LIST_DIR}")
+set(dx_out "${CMAKE_CURRENT_BINARY_DIR}/dxil")
+file(MAKE_DIRECTORY "${dx_out}")
+target_include_directories(ifscape_render PRIVATE "${dx_out}")
+target_sources(ifscape_render PRIVATE
+  "${dx_dir}/device.cpp"
+  "${dx_dir}/queue.cpp"
+  "${dx_dir}/display.cpp"
+  "${dx_dir}/pipeline.cpp"
+  "${dx_dir}/images.cpp"
+  "${dx_dir}/overlay.cpp"
+  "${dx_dir}/renderer.cpp"
+)
+target_link_libraries(ifscape_render PRIVATE d3d12 dxgi)
+
+function(ifscape_dxil shader entry stage)
+  set(source "${dx_dir}/shaders/${shader}.hlsl")
+  set(out "${dx_out}/${entry}.dxil.hpp")
+  add_custom_command(OUTPUT "${out}"
+    COMMAND "${IFSCAPE_DXC}" -nologo -O3 -WX -Ges -HV 2021 -Qstrip_debug -Qstrip_reflect
+      -T "${stage}_6_6" -E "${entry}" -Vn "dxil_${entry}" -Fh "${out}" "${source}"
+    DEPENDS "${IFSCAPE_DXC}" "${source}" ${ARGN}
+    COMMENT "Compiling ${entry} (${stage}_6_6)" VERBATIM)
+  target_sources(ifscape_render PRIVATE "${out}")
+endfunction()
+ifscape_dxil(overlay QuadVS vs)
+ifscape_dxil(overlay QuadPS ps)
+ifscape_dxil(overlay LightPS ps)
+ifscape_dxil(reduce ReduceCS cs)
