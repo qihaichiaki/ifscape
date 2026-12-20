@@ -13,7 +13,7 @@
 | 要做的事 | 需要准备 |
 | --- | --- |
 | 启动 Hub 和 CLI | Windows x64、.NET Framework 4.x。已附带 Python 和 Python 依赖 |
-| 使用随包 Lua 播放器 | 支持相应平台的图形驱动。Windows 游戏可在命令行直接运行，Web 预览需要支持 WebGL 2 的 Edge 或 Chrome |
+| 使用随包 Lua 播放器 | Windows 需支持 OpenGL 4.3 或若境的 Direct3D 12 路径。Web 预览需要支持 WebGL 2 的 Edge 或 Chrome |
 | Studio 工作台 | 系统浏览器及对应平台的播放器或编译环境 |
 | 编译 Windows C++ 游戏 | Visual Studio Installer 的「使用 C++ 的桌面开发」，勾选 MSVC x64、带 DXC 的 Windows SDK 和 CMake 工具 |
 | 编译 Web C++ 游戏 | 带 Web SDK 的工作包、CMake 3.22+ 和 Ninja。可使用 Visual Studio 中的 CMake 工具 |
@@ -24,6 +24,18 @@
 浏览器不在常见位置时，可在当前 PowerShell 将 `$env:IFSCAPE_BROWSER` 设为其完整路径。需要外置 CMake 与 Ninja 时，可把可执行文件目录加入当前窗口的 `PATH`，从该窗口启动若境中心。检查通过说明已找到依赖，实际运行还会用到本机图形驱动。
 
 编译 Windows 源码时，若境会从 Windows 10/11 SDK 查找 `x64\dxc.exe`。用 `.\Ifscape.Cli.exe hub doctor --require windows-cpp --json` 查看路径与版本。若缺失，在 Visual Studio Installer 中补装含 DXC 的 SDK。已安装独立工具时可将 `$env:IFSCAPE_DXC` 设为 `dxc.exe` 的完整路径，再在同一窗口运行命令。随包 Lua 播放器已嵌入着色器，试玩和导出不需要本机 DXC。图形设备的选择见[Windows 渲染路径](../../docs/build.md)。
+
+### Windows 显卡与实际渲染路径
+
+「作品设置 → Windows 渲染器」默认选「自动」。同一份游戏会在运行的电脑上选择设备。符合 Direct3D 12 要求、支持 DXR 1.1 的非统一内存显卡优先使用 `d3d12`，其余设备走 OpenGL 4.3（`gl43`）。Windows 不再提供 OpenGL 3.3。显式选择 Direct3D 12 需要功能级别 12_0、Shader Model 6.6 和资源绑定层级 3。显式选择失败时会报错。
+
+将下面的路径改成自己的工程。在工作包根目录运行，查看 `device.requested` 中的设置和 `device.path` 中实际启用的路径。
+
+```powershell
+.\Ifscape.Cli.exe inspect '..\MyGame' -p windows --render --select /resources/gpu/device/path --json
+```
+
+临时排查兼容性可在命令中加 `--renderer gl43` 或 `--renderer d3d12`，无需修改工程。老工程若保留 `"windowsRenderer": "gl33"`，请先备份 `game.json`，将该项改为 `"auto"`，再重新打开并构建。图形驱动由本机提供，校验安装通过后仍需实际试玩。
 
 ## 选择起点
 

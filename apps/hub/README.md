@@ -8,7 +8,7 @@
 
 引擎依赖位于 `.local/tools/python`，版本由 [Windows wheel 清单](../../scripts/wheels-cp314-win_amd64.json)锁定。首次准备依赖可参考[源码起步说明](../../README.md)。安装了 DevKit 离线依赖的工作树无需重复下载。
 
-打包机预编译 Windows 播放器需要 MSVC x64、带 DXC 的 Windows SDK、CMake 3.22+ 和 Ninja。可运行 `python -B ifscape.py hub doctor --require windows-cpp --json` 检查。OpenGL 和 Direct3D 12 使用同一套播放器，Direct3D 12 着色器在打包机离线编译并嵌入程序。
+打包机预编译 Windows 播放器需要 MSVC x64、带 DXC 的 Windows SDK、CMake 3.22+ 和 Ninja。可运行 `python -B ifscape.py hub doctor --require windows-cpp --json` 检查。OpenGL 4.3 和 Direct3D 12 使用同一套播放器，Direct3D 12 着色器在打包机离线编译并嵌入程序。自动选型发生在实际运行游戏的电脑上。验收机记录的设备只代表本机，测试不同显卡时请保留各自的研读报告。
 
 ## 组装 Windows 精简包
 
