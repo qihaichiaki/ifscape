@@ -50,7 +50,7 @@ python ifscape.py study $p --renderer d3d12 --dev --script tests/run.json --at 6
 
 `c.cloth3D("banner")` 返回上次完成的模拟。实体刚创建而尚未求解时为 nil。传零基点号，如 `c.cloth3D("banner", 7)`，可读 `rest` 模型坐标、`position` 世界坐标、`velocity`、`normal` 和 `fixed`。该步在 `afterPhysics` 之后执行，使用角色最终姿势。冻结时停止积分。
 
-快照 `cloth3d` 按实体名给出 `points`、`pins`、`mass`、`peakSpeed`、`resets`、`contacts`（投影次数）、最大相对伸长 `stretch` 和对应的 `edge`、`edgeCenter`。有残留穿插时，`pinOverlap` 与 `overlap` 分别报告固定点和自由点的最深穿入距离、点号、位置和零基胶囊编号，地面为 -1。先纠正固定点穿插，再调子步和柔度。
+快照 `cloth3d` 按实体名给出 `points`、`pins`、`mass`、`peakSpeed`、`resets`、`contacts`（投影次数）、最大相对伸长 `stretch` 和对应的 `edge`、`edgeCenter`、`edgePoints`（世界坐标下两端位置）。伸长为零时请忽略边标记。[Studio 的布料检查](studio-3d.md#核对披风旗帜和挂件)可直接定位到这条边。有残留穿插时，`pinOverlap` 与 `overlap` 分别报告固定点和自由点的最深穿入距离、点号、位置和零基胶囊编号，地面为 -1。先纠正固定点穿插，再调子步和柔度。
 
 D3D12 的可见表面、光追几何、选取和上一帧顶点共用变形流。GL 路径使用同一求解结果，对变化的布面放弃时域历史。验证用 `tests/visual/cloth.py` 将模拟点投到相机和墙面，与实拍轮廓和 DXR 阴影独立比较。
 

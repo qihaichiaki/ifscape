@@ -1,0 +1,23 @@
+.cloth-desk :is(#lightSplit,#lightHistogram,#lightRevert),
+  dialog:has(.cloth-desk) #lightApply,.cloth-desk .trial-motion>:not(label,.push){display:none}
+.cloth-desk .trial-motion{padding:8px 12px;gap:16px}
+.cloth-desk .trial-motion label{display:flex;align-items:center;gap:6px;flex:none;color:var(--fg)}
+.cloth-desk .lighting-fields{padding-top:12px}
+.cloth-desk .lighting-fields h3{display:flex;justify-content:space-between;align-items:center;margin:16px 0 8px}
+.cloth-desk .lighting-fields h3:first-child{margin-top:0}
+.cloth-desk .hint{overflow-wrap:anywhere;user-select:text}
+.cloth-head{display:grid;padding:10px 13px;gap:3px}
+.cloth-head b{font-size:14px;color:var(--mint)}
+.cloth-head span,.cloth-value span{color:var(--muted)}
+.cloth-value,.cloth-peak,.cloth-hit,.cloth-item{display:flex;align-items:center;gap:8px;width:100%;min-height:26px}
+.cloth-value strong{font:12px var(--mono);margin-left:auto;user-select:text}
+.cloth-desk .lighting-fields :is(.cloth-peak,.cloth-hit,.cloth-item){
+  border:1px solid var(--hair);background:var(--panel2);padding:7px 9px;justify-content:space-between;margin-bottom:4px;height:auto
+}
+.cloth-desk .lighting-fields :is(.cloth-peak,.cloth-hit,.cloth-item):hover,.cloth-desk .lighting-fields .cloth-item.on{
+  border-color:var(--mint);background:#213f40
+}
+.cloth-desk .cloth-peak b{font-size:21px;font-weight:500;color:var(--gold)}
+.cloth-hit b{color:#ff9490}
+.cloth-item b{color:var(--mint);font:12px var(--mono)}
+.cloth-item span{flex:1;text-align:left}

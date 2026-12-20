@@ -433,6 +433,7 @@ Json Solver::inspect(std::optional<size_t> index) const {
             {"peakSpeed", std::sqrt(peak)},
             {"stretch", stretch},
             {"edgeCenter", xyz(frame_.origin + (points[a].at + points[b].at) * .5f)},
+            {"edgePoints", {xyz(frame_.origin + points[a].at), xyz(frame_.origin + points[b].at)}},
             {"edge", {a, b}}};
 }
 void Solver::contacts(Json& result, const Cloth3D& s) const {

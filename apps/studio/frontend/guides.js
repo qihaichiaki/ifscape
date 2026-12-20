@@ -9,6 +9,17 @@ const edge='#0e1419c9';
 const square=(p,r)=>[[p[0]-r,p[1]-r],[p[0]+r,p[1]-r],[p[0]+r,p[1]+r],[p[0]-r,p[1]+r]];
 const circle=(fn,n=64)=>Array.from({length:n},(_,i)=>fn(Math.cos(i*2*Math.PI/n),Math.sin(i*2*Math.PI/n)));
 
+// A and B are sphere centres. A zero-length segment is a sphere.
+export function capsuleLoops(a,b,r,axis=dist(a,b)>1e-8?unit(sub(b,a)):units[1],side=null){
+  const x=side||unit(cross(axis,Math.abs(axis[2])<.9?units[2]:units[0])),z=cross(x,axis);
+  const rim=at=>circle((u,v)=>add(at,add(mul(x,u*r),mul(z,v*r))));
+  const arc=(direction,sign)=>Array.from({length:33},(_,i)=>{
+    const angle=i*Math.PI/32;
+    return add(sign>0?b:a,add(mul(direction,r*sign*Math.cos(angle)),mul(axis,r*sign*Math.sin(angle))));
+  });
+  return [rim(b),rim(a),...[x,z].map(v=>[...arc(v,1),...arc(v,-1)])];
+}
+
 // Physics bodies are roots. Mesh geometry follows scale, while primitive
 // dimensions and pivot offsets are always measured in metres.
 export function colliderGeometry(entity,preview,wire){
@@ -29,14 +40,7 @@ export function colliderGeometry(entity,preview,wire){
   }
   if(b.shape==='capsule'){
     const half=s[1]-r;
-    const rim=y=>circle((x,z)=>point([x*r,y,z*r]));
-    const arc=(axis,sign)=>Array.from({length:33},(_,i)=>{
-      const a=i*Math.PI/32;
-      const p=mul(axis,r*sign*Math.cos(a));
-      p[1]=sign*(half+r*Math.sin(a));
-      return point(p);
-    });
-    return {loops:[rim(half),rim(-half),...[units[0],units[2]].map(axis=>[...arc(axis,1),...arc(axis,-1)])]};
+    return {loops:capsuleLoops(point([0,-half,0]),point([0,half,0]),r,axes[1],axes[0])};
   }
   return {box:boxCorners([mul(s,-1),s]).map(point)};
 }

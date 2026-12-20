@@ -6,6 +6,7 @@ from pathlib import Path
 import shutil
 
 from browser import browser, cli, page_for, require, server, shot
+from cloth_editor import run_cloth
 from editing import command, inspect, point, press
 from fixtures import build_player
 from apps.studio.tests.environment import ROOT
@@ -209,6 +210,8 @@ def main():
         # Resource acceptance publishes new JSON, so the initial no-build
         # directory must be restaged before the recovery session opens.
         build = build_player(game, args.work, "windows", jobs=args.jobs)
+        if exercise is create:
+            run_cloth(game, build, args.work, args.reports)
         with server(game.path, home, target="windows", build_dir=build, use_build=True) as run, browser() as web:
             page, errors = page_for(web, run)
             try:

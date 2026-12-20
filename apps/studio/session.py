@@ -17,7 +17,7 @@ from . import collision_mesh, hierarchy, inputs, instance_assets, instance_bake,
 from .scenes import SceneLibrary
 from . import asset_desk, asset_import, preview_entities, thumbnails, model_swap, parenting
 from . import actor_binding, actor_install, actor_play, actors, fbx_import, fbx_sources, socket_frames
-from . import lighting_compare, material_compare, material_library, material_reader, pixel, textures
+from . import cloth, lighting_compare, material_compare, material_library, material_reader, pixel, textures
 from .hosts import for_target
 from toolchain.projects.validate import Check
 from toolchain.inspection.replay import validate_replay
@@ -38,6 +38,7 @@ READS = {
     "material.compare",
     "lighting.compare",
     "pixel",
+    "cloth.sample",
     "material.swatches",
     "textures",
     "lighting",
@@ -512,7 +513,7 @@ class Session:
         player = self.native.player if self.native else None
         info = self.adapter.describe(player.descriptor if player and player.running() else None)
         if self.native and self.dimension == "3d":
-            info["features"].append("material.compare")
+            info["features"].extend(("material.compare", "cloth.sample"))
             if "script" in self.project.game:
                 info["features"].append("actor.run")
             temporal = self.runtime.get("resources", {}).get("gpu", {}).get("stage", {}).get("temporal", {})
@@ -652,7 +653,7 @@ class Session:
                 return {
                     "v": PROTOCOL,
                     "host": host,
-                    "reads": sorted(reads if can_compare else reads - {"material.compare"}),
+                    "reads": sorted(reads if can_compare else reads - {"material.compare", "cloth.sample"}),
                     "hierarchy": {**hierarchy.describe(), "arrange": parenting.describe()},
                     "resources": {**asset_desk.describe(), "fbx": fbx_sources.describe(), "actor": actors.describe()},
                     "operations": list(OPERATIONS),
@@ -697,6 +698,7 @@ class Session:
                                 **({"compare": lighting_compare.describe()} if can_scale else {}),
                             },
                             **({"pixel": pixel.describe()} if can_sample else {}),
+                            **({"cloth": cloth.describe()} if can_compare else {}),
                             "joints": joints.describe(),
                             "terrain": terrain.describe(),
                         }
@@ -870,7 +872,7 @@ class Session:
                 return material_reader.inspect(self, a)
             if op == "material.read":
                 return material_library.read(self, a)
-            if op in ("material.compare", "lighting.compare", "pixel"):
+            if op in ("material.compare", "lighting.compare", "pixel", "cloth.sample"):
                 if "base" in data:
                     require(
                         type(data["base"]) is int and data["base"] == self.revision,
@@ -878,7 +880,12 @@ class Session:
                         "stale_revision",
                         current=self.revision,
                     )
-                sampler = {"pixel": pixel, "lighting.compare": lighting_compare, "material.compare": material_compare}
+                sampler = {
+                    "cloth.sample": cloth,
+                    "pixel": pixel,
+                    "lighting.compare": lighting_compare,
+                    "material.compare": material_compare,
+                }
                 return sampler[op].sample(self, a)
             if op == "material.swatches":
                 from .material_swatches import Swatches

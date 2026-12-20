@@ -34,6 +34,7 @@ class View:
     draw: Callable
     report: dict
     environment: dict
+    cloth: dict | None = None
 
 
 def hidden_ids(view, entities):
@@ -141,6 +142,7 @@ def prepare(session, args, *, allow_game_scene=False):
             hidden=hidden,
         ),
         world.get("environment") or session.doc.current["environment"],
+        world.get("cloth3d"),
     )
 
 

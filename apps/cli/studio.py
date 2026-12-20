@@ -15,7 +15,7 @@ from toolchain.projects.project import Problem, Project, parse_object, read_obje
 from toolchain.inspection.replay import lookup
 from toolchain.sessions.runner import png_size
 
-FRAME_READS = ("actor.run", "lighting.compare", "material.compare", "pixel")
+FRAME_READS = ("actor.run", "cloth.sample", "lighting.compare", "material.compare", "pixel")
 
 
 def register(command):
@@ -57,11 +57,14 @@ def register(command):
         if action == "project":
             p.add_argument(
                 "--build-dir",
-                help="Windows development build for actor.run, lighting.compare, material.compare or pixel",
+                help="Windows development build for actor.run, cloth.sample, lighting.compare, material.compare or pixel",
             )
             p.add_argument("--no-build", action="store_true", help="Reuse a current development build")
             p.add_argument(
-                "-j", "--jobs", type=int, help="Build jobs for actor.run, lighting.compare, material.compare or pixel"
+                "-j",
+                "--jobs",
+                type=int,
+                help="Build jobs for actor.run, cloth.sample, lighting.compare, material.compare or pixel",
             )
         if action in ("state", "op", "project"):
             p.add_argument(
@@ -72,7 +75,9 @@ def register(command):
             )
         if action in ("op", "project"):
             p.add_argument(
-                "--out", type=Path, help="Save a new PNG from actor.run, lighting.compare, material.compare or pixel"
+                "--out",
+                type=Path,
+                help="Save a new PNG from actor.run, cloth.sample, lighting.compare, material.compare or pixel",
             )
             kind = p.add_mutually_exclusive_group(required=True)
             kind.add_argument(
@@ -122,13 +127,14 @@ def operation(args, target):
         if getattr(args, "out", None) is not None:
             if request.get("op") not in FRAME_READS:
                 raise Problem(
-                    "bad_request", "Use --out only with actor.run, lighting.compare, material.compare or pixel."
+                    "bad_request",
+                    "Use --out only with actor.run, cloth.sample, lighting.compare, material.compare or pixel.",
                 )
             if args.out.suffix.lower() != ".png" or args.out.exists() or linked(args.out):
                 raise Problem("bad_output", "Choose a new PNG file.")
             request.pop("responseFields", None)
             options = request.setdefault("args", {})
-            default = {"actor.run": True, "pixel": "frame"}.get(request["op"], "pair")
+            default = {"actor.run": True, "cloth.sample": True, "pixel": "frame"}.get(request["op"], "pair")
             if not isinstance(options, dict) or options.setdefault("image", default) in (False, "none"):
                 raise Problem("bad_request", "Choose a rendered image for --out.")
     else:
@@ -179,7 +185,7 @@ def dispatch(args, emit):
             ):
                 raise Problem(
                     "bad_request",
-                    "Player build options require actor.run, lighting.compare, material.compare or pixel.",
+                    "Player build options require actor.run, cloth.sample, lighting.compare, material.compare or pixel.",
                 )
             result = model.request(request, fields=args.select)
     else:
