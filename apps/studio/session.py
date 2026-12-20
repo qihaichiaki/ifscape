@@ -294,6 +294,7 @@ class Session:
         self.trace = {}
         self.failed_preview = None
         self.published = None
+        self.direct_revision = None
         self.draft = None
         self.interval = None
         self.candidate = None
@@ -798,10 +799,14 @@ class Session:
             # The browser has the exact base revision. A navigation gesture
             # never changes the document, layout, resources or runtime.
             if actor == "ui" and data.get("navigation") is True and op in ("select", "view", "tool", "bookmark"):
+                if native_view:
+                    self.direct_revision = self.client, self.revision
                 return {"navigation": self.navigation()}
             if previous is not None:
                 patch = self.doc.edit_packet(previous, native_view=native_view)
                 if patch is not None:
+                    if native_view:
+                        self.direct_revision = self.client, self.revision
                     return {**self.state(), "editPatch": patch, **(extra or {})}
             return {**self.state(full=actor == "ui", native_view=native_view), **(extra or {})}
 
@@ -1169,6 +1174,15 @@ class Session:
                     if match:
                         match[2].update(item)
                         match[1].set()
+                if native_view and self.direct_revision == (self.client, self.revision):
+                    # A heartbeat queued behind an edit can race its small
+                    # direct reply. Give that reply one poll to arrive. Any
+                    # second miss, other writer or pending CLI work must get
+                    # the current state without waiting for another edit.
+                    self.direct_revision = None
+                    revision = data.get("revision")
+                    if type(revision) is int and revision == self.revision - 1 and not self.requests:
+                        refresh = False
             return {
                 "revision": self.revision,
                 "state": self.state(True, native_view=native_view) if refresh else None,
