@@ -46,7 +46,7 @@ def number(value, low, high):
 
 
 def profile(data):
-    fields(data, "", {"left", "right", "hips", "clips", "sampleRate", "horizons", "weights", "settings"})
+    fields(data, "", {"left", "right", "hips", "clips", "sampleRate", "horizons", "weights", "settings", "feet"})
     names = []
     for key in ("left", "right", "hips"):
         value = data.get(key)
@@ -104,7 +104,22 @@ def profile(data):
                 f"/clips/{i}/next",
                 "Finish this one-shot with an indexed loop.",
             )
-    return dict(nodes=names, sampleRate=fps, horizons=horizons, weights=weights, settings=settings, clips=clips)
+    result = dict(nodes=names, sampleRate=fps, horizons=horizons, weights=weights, settings=settings, clips=clips)
+    if "feet" in data:
+        feet = data["feet"]
+        fields(feet, "/feet", {"left", "right", "maxShift", "lead"})
+        for side in ("left", "right"):
+            require(
+                valid_name(feet.get(side)) and feet[side] not in names,
+                "/feet/" + side,
+                "Choose the ankle directly above the corresponding contact point.",
+            )
+        require(feet["left"] != feet["right"], "/feet/right", "Choose distinct ankles.")
+        bound = {"maxShift": 0.24, "lead": 0.12, **feet}
+        require(number(bound["maxShift"], 0, 2), "/feet/maxShift", "Expected 0..2 model units.")
+        require(number(bound["lead"], 0, 0.3), "/feet/lead", "Expected 0..0.3 seconds.")
+        result["feet"] = bound
+    return result
 
 
 def dispatch(args):
@@ -135,6 +150,8 @@ def dispatch(args):
         clips=detail,
         samples=sum(row["samples"] for row in detail),
     )
+    if "feet" in document:
+        result["feet"] = document["feet"]
     if output:
         encoded = json.dumps(document, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n"
         guard(output).parent.mkdir(parents=True, exist_ok=True)

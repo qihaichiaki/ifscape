@@ -194,12 +194,14 @@ float Sockets::morph(Assets& assets,const Mesh& mesh,std::string_view node,std::
 const Pose& Sockets::pose(const Rig& rig,const Mesh& mesh) {
     const auto& s=last_;
     const auto* transition = mesh.graph ? mesh.graph->transition.get() : nullptr;
+    const auto* correction = mesh.graph ? mesh.graph->correction.get() : nullptr;
     if (mesh.animation.empty() && mesh.blendAnimation.empty() && mesh.layers.empty() &&
         mesh.constraints.empty() && mesh.morphs.empty()) return rig.bindPose;
-    if (s.rig != &rig || s.transition.get() != transition || s.clip != mesh.animation ||
-        s.blend != mesh.blendAnimation || s.time != mesh.time || s.blendTime != mesh.blendTime ||
-        s.weight != mesh.blendWeight || s.loop != mesh.loop || s.blendLoop != mesh.blendLoop ||
-        s.layers != mesh.layers || s.constraints != mesh.constraints || s.morphs != mesh.morphs) {
+    if (s.rig != &rig || s.transition.get() != transition || s.correction.get() != correction ||
+        s.clip != mesh.animation || s.blend != mesh.blendAnimation || s.time != mesh.time ||
+        s.blendTime != mesh.blendTime || s.weight != mesh.blendWeight || s.loop != mesh.loop ||
+        s.blendLoop != mesh.blendLoop || s.layers != mesh.layers || s.constraints != mesh.constraints ||
+        s.morphs != mesh.morphs) {
         last_ = {&rig,
                  mesh.animation,
                  mesh.blendAnimation,
@@ -212,6 +214,7 @@ const Pose& Sockets::pose(const Rig& rig,const Mesh& mesh) {
                  mesh.constraints,
                  mesh.morphs,
                  mesh.graph ? mesh.graph->transition : nullptr,
+                 mesh.graph ? mesh.graph->correction : nullptr,
                  rig.evaluate(mesh)};
     }
     return last_.pose;

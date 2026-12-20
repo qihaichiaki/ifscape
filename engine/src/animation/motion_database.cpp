@@ -1,4 +1,5 @@
 #include "motion_database.hpp"
+#include "motion_contacts.hpp"
 #include "rig.hpp"
 #include <algorithm>
 #include <cmath>
@@ -48,9 +49,12 @@ template <size_t N> void vector(const Json& value, std::array<float, N>& target,
 
 MotionDatabase::MotionDatabase(const Rig& rig, const std::string& file, const Json& index) : model(file) {
     fields(index, "",
-           {"version", "modelSha256", "nodes", "sampleRate", "horizons", "weights", "scales", "settings", "clips"});
+           {"version", "modelSha256", "nodes", "sampleRate", "horizons", "weights", "scales", "settings", "clips",
+            "feet"});
     expect(index.contains("version") && index.at("version").is_number_integer() && index.at("version") == 1, "/version",
            "expected motion-index version 1");
+    for (const auto* key : {"nodes", "horizons", "settings", "weights", "scales", "clips"})
+        expect(index.contains(key), std::string("/") + key, "missing required field");
     const auto& nodes = index.at("nodes");
     expect(nodes.is_array() && nodes.size() == 3, "/nodes", "expected left, right and hips");
     std::set<std::string> seen;
@@ -90,6 +94,8 @@ MotionDatabase::MotionDatabase(const Rig& rig, const std::string& file, const Js
         const auto path = "/clips/" + std::to_string(i);
         const auto& data = tracks[i];
         fields(data, path, {"clip", "duration", "velocity", "next", "rows"});
+        expect(data.contains("clip"), path + "/clip", "missing clip name");
+        expect(data.contains("rows"), path + "/rows", "missing samples");
         auto& track = clips.emplace_back();
         track.name = label(data.at("clip"), path + "/clip");
         expect(mapped.emplace(track.name, i).second, path, "duplicate clip " + track.name);
@@ -151,6 +157,40 @@ MotionDatabase::MotionDatabase(const Rig& rig, const std::string& file, const Js
                     block.high[d] = std::max(block.high[d], rows[k][18 + d]);
                 }
         }
+    }
+    if (index.contains("feet")) {
+        const auto& config = index.at("feet");
+        fields(config, "/feet", {"left", "right", "lead", "maxShift"});
+        auto binding = std::make_shared<MotionFeet>();
+        binding->lead = float(number(config, "lead", 0, .3, "/feet"));
+        binding->maxShift = float(number(config, "maxShift", 0, 2, "/feet"));
+        std::vector<float> heights;
+        for (size_t side = 0; side < 2; ++side) {
+            const auto* key = side ? "right" : "left";
+            const auto path = std::string("/feet/") + key;
+            auto& leg = binding->legs[side];
+            expect(config.contains(key), path, "missing ankle name");
+            leg.ankle = label(config.at(key), path);
+            leg.point = nodes[side].get<std::string>();
+            const auto joint = rig.nodeNames.find(leg.ankle);
+            expect(joint != rig.nodeNames.end() && seen.insert(leg.ankle).second, path, "expected distinct ankle name");
+            const auto ankle = joint->second;
+            const auto knee = rig.nodes[ankle].parent;
+            expect(rig.nodes[rig.nodeNames.at(leg.point)].parent == int(ankle) && knee >= 0 &&
+                       rig.nodes[knee].parent >= 0,
+                   path, "expected direct hip, knee, ankle and contact hierarchy");
+            // A planted reference is more robust than the absolute minimum:
+            // the authored sprint itself can briefly dip below the floor.
+            heights.clear();
+            for (const auto& row : rows)
+                if (row[33 + side] >= .85f)
+                    heights.push_back(row[1 + side * 3]);
+            expect(!heights.empty(), path, "no confident support sample, include a standing clip or omit feet");
+            const auto middle = heights.begin() + heights.size() / 2;
+            std::nth_element(heights.begin(), middle, heights.end());
+            leg.sole = *middle;
+        }
+        feet = std::move(binding);
     }
 }
 

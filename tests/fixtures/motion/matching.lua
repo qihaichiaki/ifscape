@@ -1,4 +1,4 @@
--- Two actors, one accepted route. Neither root recommendation nor IK
+-- Four actors, one accepted route. Neither root recommendation nor IK
 -- feeds back into the driver, so the two animation systems see identical input.
 local function length(x,z) return math.sqrt(x*x+z*z) end
 local function localXZ(x,z,yaw)
@@ -44,27 +44,33 @@ local function drive(s,i)
 end
 
 local function stats()
-    return {contacts=0,slide=0,peak=0,root=0,turn=0,knee=0,angle=0}
+    return {contacts=0,slide=0,peak=0,root=0,turn=0,knee=0,angle=0,samples={},low=1,near=0}
 end
 local function leg(c,id,r,side)
     local foot=c.socket(id,"ball_"..side).position
+    local height=foot[2]-foot[3]*c.state.grade
+    r.low=math.min(r.low,height)
+    if height<0.05 then r.near=r.near+1 end
     local knee=c.socket(id,"calf_"..side).position
     local x,y,z=foot[1]-knee[1],foot[2]-knee[2],foot[3]-knee[3]
     local size=math.sqrt(x*x+y*y+z*z)
     local prev=r[side]
     if prev then
-        if foot[2]<0.026 and prev[2]<0.026 then
+        if height<0.026 and prev[2]<0.026 then
             local amount=length(foot[1]-prev[1],foot[3]-prev[3])*1000
             r.slide=r.slide+amount
-            r.peak=math.max(r.peak,amount)
+            if amount>r.peak then
+                r.peak,r.tick,r.side=amount,(c.frame-1)%480,side
+            end
             r.contacts=r.contacts+1
+            r.samples[r.contacts]=amount
         end
         local dot=(prev[4]*x+prev[5]*y+prev[6]*z)/size
         local angle=math.deg(math.acos(math.min(1,math.max(-1,dot))))
         r.knee=r.knee+angle*angle
         r.angle=math.max(r.angle,angle)
     end
-    r[side]={foot[1],foot[2],foot[3],x/size,y/size,z/size}
+    r[side]={foot[1],height,foot[3],x/size,y/size,z/size}
 end
 local function measure(c,id,r,frame,query)
     local v=query.velocity
@@ -74,6 +80,29 @@ local function measure(c,id,r,frame,query)
     leg(c,id,r,"r")
 end
 
+-- The third lane uses animation-only correction. The fourth samples that
+-- corrected pose, then adds physical ground contacts as a separate pass.
+local function foot(side)
+    return {hip="thigh_"..side,knee="calf_"..side,ankle="foot_"..side,toe="ball_"..side,
+            heel={0,0.006,0.117},ball={0,0.181,0.013},tip={0,0.064,-0.015},halfWidth=0.049}
+end
+local feet={foot("l"),foot("r")}
+local function clear(c,id,t)
+    for n=t.count or 0,1,-1 do c.constraint3D(id,n,false) end
+end
+local function ground(c,id,t,frame,x,z)
+    local grade=c.state.grade or 0
+    for i=1,2 do
+        feet[i].plant=frame.support[i]
+        feet[i].align=grade==0 and 0 or frame.support[i]
+    end
+    local fit=c.footing3D(id,feet,{drop=t.drop or 0,locks=t.locks,
+              maxDrop=0.09,maxLift=0.26,maxShift=0.11,nearPlant=1})
+    t.drop,t.locks,t.count=fit.drop,fit.locks,#fit.constraints
+    if fit.drop>0 then c.set(id,{position={x,grade*z-fit.drop,z}}) end
+    for i,control in ipairs(fit.constraints) do c.constraint3D(id,i,control) end
+end
+
 -- The optional headless timing run uses identical control input for all
 -- actors to expose the tail cost when all searches land on the same tick.
 local function benchmark(c)
@@ -81,10 +110,12 @@ local function benchmark(c)
     if c.frame==1 then
         s.vx,s.vz,s.x,s.z,s.yaw,s.speed=0,0,0,0,0,0
         s.route,s.actors="redirect",{}
+        s.locks={}
         for i=1,128 do
             local id="probe"..i
             c.create(id,"probe",{})
             s.actors[i]=id
+            s.locks[i]={}
         end
     end
     local query=drive(s,(c.frame-1)%480)
@@ -92,11 +123,16 @@ local function benchmark(c)
     s.speed=math.max(speed,s.speed-0.8)
     local input={speed=s.speed,travel=speed/60,grounded=true}
     local matching,pose=c.held("M"),c.held("K")
-    local output={output="pose"}
+    local locking=c.held("L")
+    query.contactWeight=c.held("A") and 1 or 0
+    local output={output=locking and "motion" or "pose"}
     local sum=0
-    for _,id in ipairs(s.actors) do
+    for i,id in ipairs(s.actors) do
+        c.set(id,{position={s.x,0,s.z},rotation={0,s.yaw,0}})
         if matching then
-            c.motionMatch3D(id,"assets/moves.match.json",query,output)
+            if locking then clear(c,id,s.locks[i]) end
+            local f=c.motionMatch3D(id,"assets/moves.match.json",query,output)
+            if locking then ground(c,id,s.locks[i],f,s.x,s.z) end
         else
             c.animationGraph3D(id,"assets/actor.graph.json",input,output)
         end
@@ -106,26 +142,47 @@ local function benchmark(c)
 end
 
 local function update(c)
+    if c.frozen or c.frame~=1 then return end
+    local grade=c.held("U") and 0.24 or (c.held("D") and -0.24 or 0)
+    c.state.grade=grade
+    local lift=0.08/math.sqrt(1+grade*grade)
+    c.set("ground",{position={0,-lift,lift*grade},rotation={-math.deg(math.atan(grade)),0,0}})
+end
+local function afterPhysics(c)
     if c.frozen then return end
     if c.held("B") then return benchmark(c) end
     local s=c.state
+    if s.feet then clear(c,"locked",s.feet) end
     local i=(c.frame-1)%480
     if i==0 then
         s.route=routes[1+math.floor((c.frame-1)/480)%#routes]
         s.vx,s.vz,s.x,s.z,s.yaw,s.speed=0,0,0,0,0,0
         s.graph,s.match,s.clips,s.changes=stats(),stats(),{},{}
+        s.adjusted,s.locked,s.feet=stats(),stats(),{}
         s.queries,s.switches,s.evaluated,s.pruned=0,0,0,0
         c.animationGraph3D("graph",false)
         c.motionMatch3D("match",false)
+        c.motionMatch3D("adjusted",false)
+        c.motionMatch3D("locked",false)
     end
     local q=drive(s,i)
     local speed=length(s.vx,s.vz)
     s.speed=math.max(speed,s.speed-0.8)
-    c.camera3D({eye={s.x+0.6,1.45,s.z+4.3},target={s.x,0.94,s.z}})
-    c.set("graph",{position={s.x-1,0,s.z},rotation={0,s.yaw,0}})
-    c.set("match",{position={s.x+1,0,s.z},rotation={0,s.yaw,0}})
+    local y=s.grade*s.z
+    c.camera3D({eye={s.x,y+1.45+math.max(0,s.grade*4),s.z+4.3},target={s.x,y+0.94,s.z}})
+    for n,id in ipairs({"graph","match","adjusted","locked"}) do
+        c.set(id,{position={s.x+(n-2.5)*1.6,y,s.z},rotation={0,s.yaw,0}})
+    end
     local graph=c.animationGraph3D("graph","assets/actor.graph.json",{speed=s.speed,travel=speed/60,grounded=true})
+    q.contactWeight=0
     local match=c.motionMatch3D("match","assets/moves.match.json",q,{output="motion"})
+    q.contactWeight=1
+    local adjusted=c.motionMatch3D("adjusted","assets/moves.match.json",q,{output="motion"})
+    local locked=c.motionMatch3D("locked","assets/moves.match.json",q,{output="motion"})
+    assert(adjusted.contactWeight==1 and locked.contactWeight==1 and match.contactWeight==0)
+    assert(match.clip==adjusted.clip and adjusted.clip==locked.clip)
+    assert(match.phase==adjusted.phase and adjusted.phase==locked.phase)
+    ground(c,"locked",s.feet,locked,s.x+2.4,s.z)
     s.clip=match.clip
     s.clips[match.clip]=(s.clips[match.clip] or 0)+1
     if match.searched then
@@ -141,6 +198,14 @@ local function update(c)
     end
     measure(c,"graph",s.graph,graph,q)
     measure(c,"match",s.match,match,q)
+    measure(c,"adjusted",s.adjusted,adjusted,q)
+    measure(c,"locked",s.locked,locked,q)
 end
 
-return {update=update}
+local function draw(c)
+    for i,label in ipairs({"Graph","Match","Match + contacts","Contacts + footing"}) do
+        c.text(label,576+(i-2.5)*264,22,19,"#0d2135","center")
+    end
+end
+
+return {update=update,afterPhysics=afterPhysics,draw=draw}

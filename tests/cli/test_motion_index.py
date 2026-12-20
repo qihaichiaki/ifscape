@@ -81,6 +81,11 @@ class MotionIndex(unittest.TestCase):
 
     def test_invalid_profile_has_specific_location(self):
         for key, value in [
+            ("feet", {"left": "foot_l", "right": "foot_l"}),
+            ("feet", {"left": "foot_r", "right": "foot_l"}),
+            ("feet", {"left": "foot_l", "right": "calf_r"}),
+            ("feet", {"left": "foot_l", "right": "foot_r", "maxShift": -1}),
+            ("feet", {"left": "foot_l", "right": "foot_r", "lead": 0.5}),
             ("sampleRate", 9),
             ("left", "ball_r"),
             ("hips", None),
@@ -96,6 +101,14 @@ class MotionIndex(unittest.TestCase):
             with self.subTest(key=key, value=value), self.assertRaises(Problem) as failure:
                 self.bake(recipe)
             self.assertTrue(failure.exception.details["path"].startswith("/"))
+
+    def test_optional_foot_binding(self):
+        profile = self.profile()
+        profile["feet"] = dict(left="foot_l", right="foot_r")
+        out = self.root / "feet.json"
+        report = self.bake(profile, out)
+        self.assertEqual(report["feet"], dict(left="foot_l", right="foot_r", lead=0.12, maxShift=0.24))
+        self.assertEqual(json.loads(out.read_text(encoding="utf8"))["feet"], report["feet"])
 
     def test_bad_stride_has_actionable_contact_evidence(self):
         recipe = self.profile()
