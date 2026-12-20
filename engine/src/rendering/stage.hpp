@@ -88,7 +88,7 @@ private:
         float range;
     };
 #if !defined(IFSCAPE_RELEASE) && !defined(__EMSCRIPTEN__)
-    Bytes bakeField(Context& c, const Json& settings, Json& report);
+    Bytes bakeField(struct ProbeRequest& request, Json& report);
 #endif
     VertexArray empty_;
     Buffer bones_,instances_;
