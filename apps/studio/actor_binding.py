@@ -75,8 +75,8 @@ def config_file(session, name):
 
 def analyze(session, item):
     """Check the graph, gait and named clips used at startup by locomotion's rig.bind."""
-    mesh = item.template["mesh"]
     config = controller(item.template)
+    mesh = item.template["mesh"]
     graph = config_file(session, config.get("graph"))
     try:
         states = graph["states"]

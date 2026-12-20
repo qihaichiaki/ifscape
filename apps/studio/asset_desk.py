@@ -276,7 +276,13 @@ class Proposal:
             self.snapshot(root)
             trial = Project.load(str(root))
             try:
-                pending = resources.Pending(session, {"resetHistory": True}, preview=trial, reset=self.reset)
+                pending = resources.Pending(
+                    session,
+                    {"resetHistory": True},
+                    preview=trial,
+                    reset=self.reset,
+                    open_scene=getattr(self, "open_scene", None),
+                )
             except Problem as exc:
                 if exc.code == "invalid_resources":
                     # A stale scene elsewhere in the game can also block a

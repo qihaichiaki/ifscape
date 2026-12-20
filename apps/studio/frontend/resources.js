@@ -79,7 +79,7 @@ export async function reviewResources(app){
 
 export async function reloadResources(app,args){
   const p=app.player,s=app.state;
-  if(s.revision!==args.revision||s.editorScene!==args.scene)throw Error('工程已变动，请重新检查。');
+  if(s.revision!==args.revision||s.editorScene!==(args.fromScene??args.scene))throw Error('工程已变动，请重新检查。');
   const {sequence,input,instances,material}=args,track=sequence||input;
   const brush=instances?.local&&app.brushSave?.file===instances.file?app.brushSave:null;
   if(instances?.local&&!brush)throw Error('已中止烘焙。');
@@ -106,7 +106,7 @@ export async function reloadResources(app,args){
   await app.scenes.pause();
   const lastClip=!p.failure&&p.ticks?p.trace():null;
   const clip=args.replay&&lastClip?lastClip:
-    {scene:args.scene,seed:args.seed,arrival:s.editorArrival,steps:[],recordedTicks:0};
+    {scene:args.scene,seed:args.seed,arrival:args.fromScene?{}:s.editorArrival,steps:[],recordedTicks:0};
   app.busy('试载更新资源…');
   app.reloading=true;
   const frame=p.native?null:openFrame(s.title,args.target,'reload/'+args.key+'/game/');

@@ -15,7 +15,7 @@ from toolchain.projects.project import Problem, Project, parse_object, read_obje
 from toolchain.inspection.replay import lookup
 from toolchain.sessions.runner import png_size
 
-FRAME_READS = ("lighting.compare", "material.compare", "pixel")
+FRAME_READS = ("actor.run", "lighting.compare", "material.compare", "pixel")
 
 
 def register(command):
@@ -56,10 +56,13 @@ def register(command):
             p.add_argument("--view", choices=("scene", "game", "proposal", "collision"), default="scene")
         if action == "project":
             p.add_argument(
-                "--build-dir", help="Windows development build for lighting.compare, material.compare or pixel"
+                "--build-dir",
+                help="Windows development build for actor.run, lighting.compare, material.compare or pixel",
             )
             p.add_argument("--no-build", action="store_true", help="Reuse a current development build")
-            p.add_argument("-j", "--jobs", type=int, help="Build jobs for lighting.compare, material.compare or pixel")
+            p.add_argument(
+                "-j", "--jobs", type=int, help="Build jobs for actor.run, lighting.compare, material.compare or pixel"
+            )
         if action in ("state", "op", "project"):
             p.add_argument(
                 "--select",
@@ -68,7 +71,9 @@ def register(command):
                 help="Return only this JSON Pointer. Repeat to select multiple fields.",
             )
         if action in ("op", "project"):
-            p.add_argument("--out", type=Path, help="Save a new PNG from lighting.compare, material.compare or pixel")
+            p.add_argument(
+                "--out", type=Path, help="Save a new PNG from actor.run, lighting.compare, material.compare or pixel"
+            )
             kind = p.add_mutually_exclusive_group(required=True)
             kind.add_argument(
                 "--op", help="Operation name. Use describe to list operations or hierarchy to find objects."
@@ -116,13 +121,15 @@ def operation(args, target):
             request.setdefault("base", args.base)
         if getattr(args, "out", None) is not None:
             if request.get("op") not in FRAME_READS:
-                raise Problem("bad_request", "Use --out only with lighting.compare, material.compare or pixel.")
+                raise Problem(
+                    "bad_request", "Use --out only with actor.run, lighting.compare, material.compare or pixel."
+                )
             if args.out.suffix.lower() != ".png" or args.out.exists() or linked(args.out):
                 raise Problem("bad_output", "Choose a new PNG file.")
             request.pop("responseFields", None)
             options = request.setdefault("args", {})
-            default = "frame" if request["op"] == "pixel" else "pair"
-            if not isinstance(options, dict) or options.setdefault("image", default) == "none":
+            default = {"actor.run": True, "pixel": "frame"}.get(request["op"], "pair")
+            if not isinstance(options, dict) or options.setdefault("image", default) in (False, "none"):
                 raise Problem("bad_request", "Choose a rendered image for --out.")
     else:
         fields = {"state": {"full": getattr(args, "full", False)}, "capture": {"view": getattr(args, "view", "")}}
@@ -171,7 +178,8 @@ def dispatch(args, emit):
                 or getattr(args, "jobs", None) is not None
             ):
                 raise Problem(
-                    "bad_request", "Player build options require lighting.compare, material.compare or pixel."
+                    "bad_request",
+                    "Player build options require actor.run, lighting.compare, material.compare or pixel.",
                 )
             result = model.request(request, fields=args.select)
     else:

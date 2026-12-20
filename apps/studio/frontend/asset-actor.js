@@ -6,7 +6,10 @@ const operation='resources.actor';
 export function actorNotice(state,file,data){
   if(!file.endsWith('.prefab.json')||!data.dependencies.some(v=>v.kind==='locomotion'))return '';
   const active=state.document?.files?.[state.editorScene]?.prefabs?.actor?.source;
-  if(!active)return '<p class="hint">该角色需要第三人称控制脚本。可在第三人称运动场景中试用。</p>';
+  if(!active||active===file&&!state.document?.files?.['game.json']?.config?.motion)
+    return state.host?.features.includes('actor.run')?
+    '<p class="fbx-receipt"><button id="actorRun" class="primary">在此场景试跑</button>　选地面与朝向，原场景保持不变。</p>':
+    '<p class="hint">请在 Windows 三维工作台选择地面试跑，或在第三人称运动场景换用此角色。</p>';
   if(active===file)return '<p class="fbx-receipt">当前场景正在使用该角色。</p>';
   return '<p class="fbx-receipt"><button id="actorTry">换用此角色…</button>　预演当前场景草稿中的主角变更</p>';
 }

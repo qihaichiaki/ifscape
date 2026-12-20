@@ -34,7 +34,7 @@ export class Placement{
     this.app=scene.app;
     this.hint=$('#placeHint');
   }
-  begin(entry,{id='',heading=0,ratio=1,lift=liftOf(entry)}={},dragging=false){
+  begin(entry,{id='',heading=0,ratio=1,lift=liftOf(entry),spawn}={},dragging=false){
     const {scene,app}=this,{state:s,player}=app;
     if(!player.api||!player.last||scene.drag||s.dimension!=='3d')return;
     if(app.review.active){app.toast('请先结束回看，再放置对象。');return;}
@@ -47,7 +47,7 @@ export class Placement{
     if(player.native){
       if(player.playing||player.stopped)player.operate('pause').catch(error=>{this.stop();app.error(error);});
     }else player.operate('pause');
-    this.active={entry,id,heading,ratio,lift,dragging,prefix:uid(),repeated:[],revision:s.revision};
+    this.active={entry,id,heading,ratio,lift,dragging,spawn,prefix:uid(),repeated:[],revision:s.revision};
     scene.root.focus({preventScroll:true});
     scene.root.classList.add('placing');
     scene.root.style.cursor='';
@@ -105,7 +105,8 @@ export class Placement{
   }
   async sample(event){
     const active=this.active,{scene}=this;
-    const at=await this.anchor(mapPoint(scene.canvas,event),{ignore:event.altKey,snap:this.app.state.view.snap||event.ctrlKey});
+    const at=await this.anchor(mapPoint(scene.canvas,event),{ignore:!active.spawn&&event.altKey,snap:this.app.state.view.snap||event.ctrlKey});
+    if(active.spawn&&!at?.hit)return;
     if(at&&active===this.active)return this.at(at.target,at.site);
   }
   captureDrop(event){
@@ -146,7 +147,8 @@ export class Placement{
     const item=visual(entry,heading,ratio),id=a.prefix+'-'+a.repeated.length;
     const box=groupBounds(scene,visualGroup(entry,{id,...item}));
     const foot=[box.center[0],box.lo[1],box.center[2]];
-    const position=round(sub(add(target,[0,a.lift,0]),foot));
+    // A calibrated character's root already lies on its support plane.
+    const position=a.spawn?target:round(sub(add(target,[0,a.lift,0]),foot));
     const ghost={id,...item,position};
     const change={source:entry.source,position};
     if(entry.opening)change.motion=entry.opening;
@@ -167,7 +169,7 @@ export class Placement{
     const frame=model&&this.current&&framing(this.current,this.scene.camera(),this.scene.canvas);
     const dimension=frame&&(frame.visible?frame.width>frame.height?`占画宽 ${Math.round(frame.width*100)}%`:
       `占画高 ${Math.round(frame.height*100)}%`:'超出取景');
-    this.hint.textContent=(dragging?'松开放置':pinned?'Enter 放在落点 · 单击另放':
+    this.hint.textContent=this.active.spawn?'单击地面试跑 · 滚轮调整朝向 · Esc 取消':(dragging?'松开放置':pinned?'Enter 放在落点 · 单击另放':
       n?'已放 '+n+' 项 · 单击再放并提交 · Enter 仅提交现有项':'单击放置 · Shift 单击连续放置')+
       (model?'　·　F '+(previousRatio?'恢复大小':'适配画面'):'')+
       '　·　滚轮旋转 · Shift 滚轮缩放 · Alt 忽略模型 · Esc 取消';
@@ -219,7 +221,7 @@ export class Placement{
     e.preventDefault();
     const a=this.active,dir=Math.sign(e.deltaY);
     if(a.locked)return;
-    if(e.shiftKey){a.ratio=clamp(a.ratio*1.1**-dir,.01,1000);a.previousRatio=null;}
+    if(e.shiftKey&&!a.spawn){a.ratio=clamp(a.ratio*1.1**-dir,.01,1000);a.previousRatio=null;}
     else a.heading=(a.heading-dir*15+360)%360;
     if(a.pinned)this.updateSize();else this.paint(e);
   }
@@ -243,7 +245,7 @@ export class Placement{
   }
   fit(){
     const a=this.active;
-    if(a.locked||!(a.entry.visual.mesh||a.entry.members?.some(p=>p.mesh)))return;
+    if(a.locked||a.spawn||!(a.entry.visual.mesh||a.entry.members?.some(p=>p.mesh)))return;
     // When a pointer event is still waiting for the player's depth sample,
     // never fit the previously displayed surface. A quick release also
     // goes through paint() and consumes this request at the final anchor.
@@ -265,7 +267,13 @@ export class Placement{
     a.locked=false;
     if(!painted){
       if(a.dragging)this.stop();
-      else if(this.active)this.app.toast('此处没有可放置的表面。请指向可见模型或地面。');
+      else if(this.active)this.app.toast(a.spawn?'请指向场景内可站立的模型表面。':'此处没有可放置的表面。请指向可见模型或地面。');
+      return;
+    }
+    if(a.spawn){
+      const {target,site}=this.current;
+      this.stop();
+      await a.spawn({at:target,surface:site,heading:a.heading},a.revision);
       return;
     }
     a.repeated.push(this.current);

@@ -25,6 +25,19 @@ def describe():
         "write": "Studio confirmation or asset actor --out",
         "preview": {"op": "resources.actor", "args": {"entry": "assets/actors/hero/actor.prefab.json"}},
         "draft": {"op": "actor.use", "args": {"entry": "<entry>", "planHash": "<planHash>"}},
+        "run": {
+            "op": "actor.run",
+            "args": {
+                "entry": "assets/actors/hero/actor.prefab.json",
+                "at": [0, 0, 2],
+                "surface": "ground",
+                "solids": ["cube"],
+                "image": True,
+                "steps": [{"op": "key", "key": "W", "down": True}, {"op": "advance", "frames": 18}],
+            },
+            "usage": "Windows 隔离试跑。传 action:plan 仅规划。默认启动临时播放器，检查 spawn，重演输入后返回 sample 和可选 png。"
+            "不运行原脚本、不改原场景。生成新入口须在工作台内确认。",
+        },
     }
 
 

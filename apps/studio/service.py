@@ -25,6 +25,7 @@ from .image_pair import Pair
 from .pixel import Pixels
 from .textures import TexturePage
 from .fbx_import import Conversion
+from . import actor_play
 
 STATIC = Path(__file__).resolve().parent / "frontend"
 GAME = {"index.html", "game.data", "game.wasm", "game.js"}
@@ -277,6 +278,7 @@ class Handler(BaseHTTPRequestHandler):
             if path == "bootstrap":
                 with session.lock:
                     if session.client != client:
+                        actor_play.close(session)
                         session.metrics.pop("preview", None)
                         session.last_sample = 0
                     session.client = client

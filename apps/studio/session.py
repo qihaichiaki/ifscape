@@ -16,7 +16,7 @@ from . import writeback, records, comparison, composition, lighting, resources, 
 from . import collision_mesh, hierarchy, inputs, instance_assets, instance_bake, joints, prefab_export, terrain
 from .scenes import SceneLibrary
 from . import asset_desk, asset_import, preview_entities, thumbnails, model_swap, parenting
-from . import actor_binding, actors, fbx_import, fbx_sources, socket_frames
+from . import actor_binding, actor_install, actor_play, actors, fbx_import, fbx_sources, socket_frames
 from . import lighting_compare, material_compare, material_library, material_reader, pixel, textures
 from .hosts import for_target
 from toolchain.projects.validate import Check
@@ -48,6 +48,7 @@ READS = {
     "resources.list",
     "resources.fbx",
     "resources.actor",
+    "actor.run",
     "resources.why",
     "resources.moves",
     "resources.plan",
@@ -181,6 +182,7 @@ AUTHORING = {
     "resources.fbx.import",
     "resources.fbx.register",
     "resources.actor.create",
+    "resources.actor.entry",
 }
 
 
@@ -511,6 +513,8 @@ class Session:
         info = self.adapter.describe(player.descriptor if player and player.running() else None)
         if self.native and self.dimension == "3d":
             info["features"].append("material.compare")
+            if "script" in self.project.game:
+                info["features"].append("actor.run")
             temporal = self.runtime.get("resources", {}).get("gpu", {}).get("stage", {}).get("temporal", {})
             if temporal.get("inputSize") and temporal.get("outputSize"):
                 info["features"].append("lighting.compare")
@@ -637,6 +641,8 @@ class Session:
                 reads = READS if thumbnails.supported(self) else READS - {"catalog.thumbnails", "material.swatches"}
                 can_compare = self.dimension == "3d" and (self.native or not self.args)
                 host = self.host_info()
+                if not can_compare or "script" not in self.project.game:
+                    reads = reads - {"actor.run"}
                 can_sample = self.dimension == "3d" and (not self.args or "pixel" in (host or {}).get("features", []))
                 if not can_sample:
                     reads = reads - {"pixel"}
@@ -754,6 +760,14 @@ class Session:
                 if a.keys() == {"entry"}:
                     return actor_binding.plan(self, a["entry"])[0]
                 return actors.review(self, a, ui=actor == "ui")
+            if op == "actor.run":
+                if a.get("action") != "close":
+                    require(
+                        data.get("base", self.revision) == self.revision, "场景已变化，请重新选点。", "stale_revision"
+                    )
+                if a == {"action": "receipt"}:
+                    return actor_install.review(self)
+                return actor_play.run(self, a, actor == "ui")
             if op == "resources.why":
                 return asset_desk.usage(self, a)
             if op == "resources.moves":
@@ -904,7 +918,12 @@ class Session:
             if actor == "ui" and op == "resources.upload":
                 return asset_import.upload(self, a)
             accept = actor == "ui" and op == "resources.accept"
-            importing = actor == "ui" and op in ("resources.import", "resources.fbx.import", "resources.actor.create")
+            importing = actor == "ui" and op in (
+                "resources.import",
+                "resources.fbx.import",
+                "resources.actor.create",
+                "resources.actor.entry",
+            )
             registering = actor == "ui" and op == "resources.fbx.register"
             require(accept or importing or registering or op in OPERATIONS, "未知操作。", "unknown_operation", op=op)
             switching = any(task["op"] == "resources.reload" for task, _, _ in self.requests.values())
@@ -920,6 +939,8 @@ class Session:
                 return fbx_import.Conversion(self, a)
             if importing and op == "resources.actor.create":
                 return self.reload_resources(a, management=actors.Create)
+            if importing and op == "resources.actor.entry":
+                return self.reload_resources(a, management=actor_install.Switch)
             if registering:
                 return fbx_sources.register(self, a)
             if importing:
@@ -949,6 +970,7 @@ class Session:
                 require(not self.requests, "上一条播放操作还未完成。", "viewport_busy")
                 result = self.send_command(op, a)
                 if op not in ("capture", "pick", "preview.limit", *SAMPLES):
+                    actor_play.close(self)
                     self.revision += 1
                 return result
             if op == "close":
@@ -1008,6 +1030,7 @@ class Session:
                 # Drop stale runtime selections before returning the new graph.
                 previous = None
                 self.reconcile(self.selected_ids)
+            actor_play.close(self)
             self.revision += 1
             try:
                 self.persist()
@@ -1285,6 +1308,7 @@ class Session:
             raise Problem("unknown_operation", "未知操作。", op=op)
 
     def release_resources(self):
+        actor_play.close(self)
         if self.gallery:
             self.gallery.close()
             self.gallery = None

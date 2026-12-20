@@ -341,6 +341,7 @@ class NativeHost:
     def mount(self, source, recording=None, *, raw=False, entity_base=None):
         self.prepare(source)
         doc = source.doc
+        arrival = {} if source is not self.s and "fromScene" in source.command else self.s.editor_arrival
         preview = doc.preview()
         if self.can_remount(source, recording):
             reply = self.remount(source, preview, raw, entity_base)
@@ -359,11 +360,11 @@ class NativeHost:
         self.content = None
         self.player = self.launch()
         try:
-            if recording is None and (doc.scene != source.project.game["scene"] or self.s.editor_arrival):
+            if recording is None and (doc.scene != source.project.game["scene"] or arrival):
                 recording = {
                     "scene": doc.scene,
                     "seed": doc.docs["game.json"].get("seed", 1),
-                    "arrival": self.s.editor_arrival,
+                    "arrival": arrival,
                     "steps": [],
                 }
             # A candidate can change the canvas size. Negotiate its own
@@ -375,7 +376,7 @@ class NativeHost:
                 else self.hold(entity_base=entity_base, preview=doc_for_frame)
             )
             self.content = doc.content
-            self.entry = doc.scene, self.s.editor_arrival
+            self.entry = doc.scene, arrival
             return reply
         except Exception:
             self.stop()
@@ -546,12 +547,13 @@ class NativeHost:
         # The new hidden player already loaded game.json and drew the opening.
         # A seek would build a second complete world. Keep real replays and
         # zero-tick tracks with button edges, arrival data or a custom seed.
+        switching = "fromScene" in source.command
         if (
             source.candidate
-            or source.management
+            or (source.management and not switching)
             or source.preserve
             or source.command["replay"]
-            or self.s.editor_arrival
+            or (self.s.editor_arrival and not switching)
             or source.doc.scene != source.project.game["scene"]
         ):
             return False
@@ -562,6 +564,11 @@ class NativeHost:
             "steps": [],
             "recordedTicks": 0,
         }
+        if switching:
+            # The new scene exists only in the private verified mount. Never
+            # validate or seek this candidate against the old disk project.
+            require(recording == opening, "切换入口时需要从新场景开局。", "invalid_script")
+            return True
         if recording != opening:
             return False
         self.validate(recording)
@@ -589,6 +596,7 @@ class NativeHost:
                 result["session"].get(k) != v
                 for k, v in (("ticks", 0), ("scene", recording["scene"]), ("seed", recording["seed"]), ("paused", True))
             ):
+                require("fromScene" not in source.command, "新入口没有按预期启动。", "resource_preview_failed")
                 result = host.seek(recording, preview=source.doc)
             require(
                 result["session"]["ticks"] == recording["recordedTicks"],
