@@ -52,6 +52,10 @@ ifscape asset actor courtyard assets/models/actor.glb --idle Idle_Loop --clip Wa
 3. 按左右顺序填写 `feet` 的髋、膝、踝、趾关节。脚跟与前掌坐标相对脚踝，脚尖相对脚趾。`support` 每个移动档一对值，表示两脚各自从着地到抬脚占同步后完整周期的比例。`landing` 是慢走和跑动落地的目标相位。先确认匀速接触，再侧看急停、跳跃、台阶和坡道。暂不修足时可以省去 `feet` 和 `support`。
 4. `jab` 设出拳片段、遮罩根和时长。受击需要 `ragdoll`、受力骨段 `impact`、骨盆 `pelvis`、待机骨盆高度 `hipHeight` 和起身片段列表 `rise`。可用 `asset ragdoll` 为新角色测量骨段。当前手调配置使用 13 条旋转约束，留下两个脚踝的过渡空间。省去 `jab` 或 `ragdoll` 即可禁用对应动作和按键提示。
 
+## 让两个人物交接物品
+
+可选的 [handoff.lua](assets/scripts/handoff.lua) 用两个非循环原地片段里的同名事件对齐手势。模板的 `Counter_Give` 在相位 `69/131` 递出，`Interact` 在相位 `22/60` 接住。用 `handoff.begin` 配对，固定步中依次调用 `advance`、`steady`，等脚底和手腕姿势确定后再调用 `fit`。玩法允许时用 `transfer` 在握持窗口交接道具，保留物品的世界位置和方向。默认运动场景不加载这个模块。
+
 ## 回放验证
 
 在工作包的命令行入口运行下列命令。将 `$game` 换为自己的工程路径。使用引擎源码时，入口换成 `python -B ifscape.py`。
