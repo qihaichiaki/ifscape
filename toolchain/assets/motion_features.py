@@ -170,6 +170,15 @@ def bake(source, config):
         nodes = [rig.node(name) for name in config["nodes"]]
         for key, i in zip(("left", "right", "hips"), nodes):
             require(rig.visible(i), "/" + key, f"{rig.label(i)} does not drive a visible skin.")
+        if "feet" in config:
+            for side, contact in zip(("left", "right"), nodes):
+                ankle = rig.parents.get(contact)
+                key = config["feet"][side]
+                require(
+                    ankle is not None and rig.names.get(key) == [ankle] and rig.parents.get(ankle) in rig.parents,
+                    "/feet/" + side,
+                    f"Expected hip → knee → {key} → {rig.label(contact)} with direct parent joints.",
+                )
         body = Body(rig, nodes, None)
         tracks = {
             clip["clip"]: Track(rig, clip, config["sampleRate"], f"/clips/{i}")
@@ -193,6 +202,13 @@ def bake(source, config):
         # Normalize by RMS distance for a whole vector group. Per-component
         # scaling would amplify nearly static axes on straight-only libraries.
         all_values = np.concatenate(data)
+        if "feet" in config:
+            for n, side in enumerate(("left", "right")):
+                require(
+                    np.any(all_values[:, 33 + n] >= 0.85),
+                    "/feet/" + side,
+                    "No confident support sample. Include a standing clip or omit feet.",
+                )
         config["scales"] = {
             name: round(max(minimum, float(np.sqrt(all_values[:, lo:hi].var(axis=0).sum()))), 6)
             for name, lo, hi, minimum in CHANNELS

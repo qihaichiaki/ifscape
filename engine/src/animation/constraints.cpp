@@ -1,4 +1,6 @@
 #include "rig.hpp"
+#include "graph_state.hpp"
+#include "motion_contacts.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -79,10 +81,56 @@ void reach(Pose& pose,const Hierarchy& tree,const PoseConstraint3D& control,size
     rotate(pose,tree,mid,base*joint*glm::conjugate(base));
     if (control.preserveRotation) rotate(pose,tree,tip,glm::conjugate(base*joint));
 }
+void correctContacts(const Rig& rig, Pose& pose, const Hierarchy& tree, const MotionCorrection& plan) {
+    for (size_t side = 0; side < 2; ++side) {
+        const auto& path = plan.legs[side];
+        if (!plan.transition && glm::dot(path.shift, path.shift) < 1.e-8f)
+            continue;
+        const auto& leg = plan.profile->legs[side];
+        const auto foot = rig.nodeNames.find(leg.ankle), point = rig.nodeNames.find(leg.point);
+        // A simplified animated LOD may omit toe joints. The primary rig's
+        // bindings were validated when the index was loaded.
+        if (foot == rig.nodeNames.end() || point == rig.nodeNames.end() ||
+            rig.nodes[point->second].parent != int(foot->second))
+            continue;
+        const auto ankle = foot->second;
+        const auto knee = rig.nodes[ankle].parent;
+        if (knee < 0 || rig.nodes[knee].parent < 0)
+            continue;
+        const auto hip = rig.nodes[knee].parent;
+        const auto p = [&](size_t i) { return Vec3(pose.matrices[i][3]); };
+        const auto ball = p(point->second), joint = p(ankle), origin = p(hip);
+        const auto upper = glm::distance(origin, p(knee)), lower = glm::distance(p(knee), joint);
+        if (!(upper > 1.e-6f && lower > 1.e-6f))
+            continue;
+        // Follow the exact sampled pose outside a fade. Only an actual
+        // transition needs the reconstructed trajectory of both feet.
+        auto target = plan.transition ? path.target - (ball - joint) : joint + Vec3(path.shift.x, 0, path.shift.y);
+        const auto reachLimit = upper + lower;
+        const auto dy = target.y - origin.y;
+        const auto radius = std::sqrt(std::max(0.f, reachLimit * reachLimit - dy * dy));
+        const auto planar = Vec2(target.x - origin.x, target.z - origin.z);
+        const auto distance = glm::length(planar);
+        if (distance > radius) {
+            // Prioritize preserving contact height. Let the final IK solve
+            // absorb part of the overflow to soften straight-knee limits.
+            const auto slide = planar * (.75f * (1 - radius / distance));
+            target.x -= slide.x;
+            target.z -= slide.y;
+        }
+        PoseConstraint3D control;
+        control.target = target;
+        control.weight = plan.weight;
+        control.softness = .008f;
+        reach(pose, tree, control, size_t(hip), size_t(knee), ankle);
+    }
+}
 } // namespace
 
 void Rig::constrain(const Mesh& mesh,Pose& pose,const Hierarchy& tree) const {
     if (mesh.constraints.size()>16) throw std::invalid_argument("expected up to 16 pose constraints");
+    if (mesh.graph && mesh.graph->correction)
+        correctContacts(*this, pose, tree, *mesh.graph->correction);
     for (const auto& control:mesh.constraints) {
         control.validate();
         const auto found=nodeNames.find(control.node);

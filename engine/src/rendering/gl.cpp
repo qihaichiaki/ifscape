@@ -12,6 +12,8 @@ constexpr const char* preamble="#version 300 es\nprecision highp float;\nprecisi
     "precision highp sampler2DArrayShadow;\nprecision highp sampler3D;\nprecision highp samplerCube;\n";
 #else
 const char* preambleNative() {
+    if (device().irradiance)
+        return "#version 430 core\n#define IFSCAPE_GPU_GRID 1\n#define IFSCAPE_IRRADIANCE 1\n";
     return device().compute ? "#version 430 core\n#define IFSCAPE_GPU_GRID 1\n" : "#version 330 core\n";
 }
 #endif
@@ -95,7 +97,9 @@ void release(Kind kind,GLuint id) {
     --liveObjects;
 }
 Program::Program(Assets& assets, const std::string& vertex, const std::string& fragment, Variant variant) {
-    const std::string_view prefix = variant == Variant::Motion ? "#define IFSCAPE_MOTION 1\n" : "";
+    const std::string_view prefix = variant == Variant::Motion           ? "#define IFSCAPE_MOTION 1\n"
+                                    : variant == Variant::DiffuseCapture ? "#define IFSCAPE_DIFFUSE_CAPTURE 1\n"
+                                                                         : "";
     const auto code = [&](const std::string& file) {
         auto result = source(assets, file);
         if (!prefix.empty())

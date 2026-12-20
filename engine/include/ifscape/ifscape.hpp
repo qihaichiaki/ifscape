@@ -282,6 +282,9 @@ struct Environment {
     // A shared planar reflection for designated material slots. Zero scale disables it.
     Vec3 mirrorPoint{0}, mirrorNormal{0,1,0};
     float mirrorScale=0;
+    // Native diffuse lighting sampled in world space. Bias is in fractions of a grid interval.
+    std::string irradiance;
+    float irradianceIntensity = 1, irradianceBlend = 1, irradianceBias = .06f;
 };
 struct WaterSample {
     float height=0, verticalSpeed=0;

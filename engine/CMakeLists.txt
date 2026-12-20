@@ -36,6 +36,7 @@ add_library(ifscape_core STATIC
   src/animation/motion_database.cpp
   src/animation/motion_search.cpp
   src/animation/motion_matching3d.cpp
+  src/animation/motion_contacts.cpp
   src/animation/constraints.cpp
   src/animation/footing3d.cpp
   src/animation/document.cpp
@@ -108,6 +109,7 @@ add_library(ifscape_render STATIC
   src/rendering/lighting.cpp
   src/rendering/light_grid.cpp
   src/rendering/instances.cpp
+  src/rendering/irradiance.cpp
   src/rendering/morph.cpp
   src/rendering/projectors.cpp
   src/rendering/pipeline.cpp
@@ -123,7 +125,7 @@ if(NOT EMSCRIPTEN)
   target_sources(ifscape_render PRIVATE src/rendering/native_device.cpp)
 endif()
 if(NOT IFSCAPE_RELEASE AND NOT EMSCRIPTEN)
-  target_sources(ifscape_render PRIVATE src/rendering/capture.cpp)
+  target_sources(ifscape_render PRIVATE src/rendering/capture.cpp src/rendering/bake_field.cpp)
 endif()
 target_include_directories(ifscape_render PRIVATE src)
 target_link_libraries(ifscape_render PUBLIC ifscape_core ifscape_platform PRIVATE ifscape_codecs)

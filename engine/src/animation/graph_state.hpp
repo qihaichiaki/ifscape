@@ -20,6 +20,7 @@ struct PoseTransition {
 struct GraphState {
     std::shared_ptr<const Graph> owner;
     std::shared_ptr<MatchPlayback> matching;
+    std::shared_ptr<MotionCorrection> correction;
     std::vector<double> bookmarks;
     AnimationGraphFrame3D frame;
     AnimationTick3D tick, outgoing;

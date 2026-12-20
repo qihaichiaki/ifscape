@@ -67,20 +67,21 @@ def fixture(root, source):
         dict(
             id="matchprobe",
             title="Graph and motion matching",
-            width=720,
-            height=404,
+            width=1152,
+            height=432,
             scene="scenes/main.json",
             script="assets/scripts/main.lua",
         ),
     )
     actors = [
         dict(id=key, mesh=dict(model="assets/motion.glb", color=color, roughness=0.58))
-        for key, color in (("graph", "#ffe7b9"), ("match", "#a3f7f6"))
+        for key, color in (("graph", "#ffe7b9"), ("match", "#a3f7f6"), ("adjusted", "#a9e3ff"), ("locked", "#ffca99"))
     ]
     floor = dict(
         id="ground",
         position=[0, -0.08, 0],
         scale=[160, 0.16, 160],
+        body3d={"size": [160, 0.16, 160]},
         mesh=dict(model="@cube", color="#5e7287", roughness=0.89),
     )
     environment = read(SAMPLE / "scenes/main.json")["environment"]
@@ -102,10 +103,18 @@ def fixture(root, source):
 def metrics(stats):
     count = stats["contacts"]
     require(count > 0, stats)
+    values = sorted(stats["samples"])
+    require(len(values) == count, stats["peak"])
     return dict(
         contacts=count,
+        near=stats["near"],
+        lowMm=round(stats["low"] * 1000, 3),
+        p95=round(values[math.ceil(count * 0.95) - 1], 3),
+        p99=round(values[math.ceil(count * 0.99) - 1], 3),
         slipMm=round(stats["slide"] / count, 3),
         peakMm=round(stats["peak"], 3),
+        peakTick=stats["tick"],
+        peakSide=stats["side"],
         velocityError=round(stats["root"] / 480, 4),
         turnError=round(stats["turn"] / 480, 3),
         shinRms=round(math.sqrt(stats["knee"] / 958), 3),
@@ -113,10 +122,12 @@ def metrics(stats):
     )
 
 
-def measure(project, binary, directory, render):
+def measure(project, binary, directory, render, incline=None):
     steps = []
+    if incline:
+        steps.append(dict(op="key", key=incline, down=True))
     for route in ROUTES:
-        offset = 82 if route != "starts" else 52
+        offset = {"starts": 52, "brake": 85, "redirect": 130}.get(route, 82)
         steps.append(dict(op="advance", frames=offset))
         if render:
             steps.append(dict(op="capture", name=route, gameOnly=True))
@@ -129,12 +140,15 @@ def measure(project, binary, directory, render):
     rows = {}
     for capture in result["snapshots"]:
         state = capture["state"]["state"]
+        require(state["grade"] == {"U": 0.24, "D": -0.24, None: 0}[incline], state["grade"])
         route = state["route"]
         require(0 < state["queries"] < 480 and state["evaluated"] > 0 and state["pruned"] > 0, state)
         require(sum(state["clips"].values()) == 480, state)
         rows[route] = dict(
             graph=metrics(state["graph"]),
             match=metrics(state["match"]),
+            adjusted=metrics(state["adjusted"]),
+            locked=metrics(state["locked"]),
             clips=state["clips"],
             switches=state["switches"],
             changes=state["changes"],
@@ -148,10 +162,14 @@ def measure(project, binary, directory, render):
 
 def benchmark(project, binary, reports):
     timings = {}
-    for mode in ("graph", "match", "graphFK", "matchFK"):
+    for mode in ("graph", "match", "adjusted", "graphFK", "matchFK", "adjustedFK", "lockedFK"):
         keys = ["B"]
-        if mode.startswith("match"):
+        if not mode.startswith("graph"):
             keys.append("M")
+        if mode.startswith(("adjusted", "locked")):
+            keys.append("A")
+        if mode.startswith("locked"):
+            keys.append("L")
         if mode.endswith("FK"):
             keys.append("K")
         steps = [dict(op="key", key=key, down=True) for key in keys]
@@ -167,7 +185,47 @@ def benchmark(project, binary, reports):
     write_json(reports / "timing.json", timings)
 
 
-def run(work, reports, jobs, source, timing):
+def sweep(project, binary, reports):
+    # Same controller path across animation cadences. Pool individual
+    # support samples, not per-take quantiles or samples across frame rates.
+    summary = {}
+    for hz, keys in ((60, "V"), (30, "VT"), (20, "VY")):
+        steps = [dict(op="key", key=key, down=True) for key in keys]
+        for n in range(39):
+            steps.extend((dict(op="advance", frames=480), dict(op="snapshot", name=f"take{n}")))
+        output = reports / f"sweep-{hz}"
+        result = execute(project, "windows", binary, dict(steps=steps), output, render=False, timeout=180)
+        require(result["ok"] and len(result["snapshots"]) == 39, result.get("errors"))
+        write_json(output / "run.json", result)
+        modes = ("match", "adjusted", "locked") if hz == 60 else ("match", "adjusted")
+        rows = summary[str(hz)] = {}
+        for offset, route in enumerate(ROUTES[3:6]):
+            records = [step["state"]["state"] for step in result["snapshots"][offset::3]]
+            group = rows[route] = {}
+            for i, state in enumerate(records):
+                require(state["variant"] == 4 * i and state["route"] == route and state["stride"] == 60 // hz, route)
+            for mode in modes:
+                slips = sorted(x for record in records for x in record[mode]["samples"])
+                maximum = max(records, key=lambda r: r[mode]["peak"])
+                group[mode] = dict(
+                    samples=len(slips),
+                    p95=round(slips[math.ceil(len(slips) * 0.95) - 1], 3),
+                    p99=round(slips[math.ceil(len(slips) * 0.99) - 1], 3),
+                    peakMm=round(slips[-1], 3),
+                    variant=maximum["variant"],
+                    tick=maximum[mode]["tick"],
+                    side=maximum[mode]["side"],
+                )
+            print(hz, route, "p99/peak (mm)", *(f"{r['p99']}/{r['peakMm']}" for r in group.values()))
+            raw = group["match"]
+            for mode in modes[1:]:
+                pose = group[mode]
+                require(pose["samples"] > 0.85 * raw["samples"], group)
+                require(all(pose[k] < raw[k] for k in ("p95", "p99", "peakMm")), group)
+        write_json(reports / "sweep.json", summary)
+
+
+def run(work, reports, jobs, source, timing, slopes=False, variants=False):
     project, index = fixture(work / "project", source)
     check = validate(project)
     require(check["ok"], check["issues"][:6])
@@ -186,6 +244,10 @@ def run(work, reports, jobs, source, timing):
             row["graph"]["slipMm"],
             "match",
             row["match"]["slipMm"],
+            "adjusted",
+            row["adjusted"]["slipMm"],
+            "locked",
+            row["locked"]["slipMm"],
             "queries",
             row["queries"],
             "switches",
@@ -196,11 +258,35 @@ def run(work, reports, jobs, source, timing):
     require(rows["turn"]["match"]["turnError"] < rows["turn"]["graph"]["turnError"], rows["turn"])
     require(rows["brake"]["switches"] >= 6, rows["brake"])
     require(rows["walk"]["switches"] <= 3 and rows["jog"]["switches"] <= 4, rows)
+    # The small fixture has no lateral or backward footage. Checking its
+    # strafe against the rich library's targets would reward hovering feet.
+    for scenario in ROUTES if source else ROUTES[:-1]:
+        row = rows[scenario]
+        raw, adjusted, locked = row["match"], row["adjusted"], row["locked"]
+        for pose in (adjusted, locked):
+            require(pose["velocityError"] == raw["velocityError"] and pose["turnError"] == raw["turnError"], pose)
+            require(pose["near"] >= 0.85 * raw["near"] and pose["contacts"] >= 0.7 * raw["contacts"], pose)
+            require(pose["p95"] < raw["p95"] and pose["peakMm"] < raw["peakMm"], pose)
+            require(pose["shinPeak"] <= raw["shinPeak"] + 2, pose)
+        require(0 < locked["lowMm"] < 20, locked)
+        if scenario in ("brake", "redirect"):
+            require(locked["p95"] < 2 and locked["peakMm"] < 16 and adjusted["peakMm"] < 35, row)
     if source:
         for scenario in ROUTES:
             pair = rows[scenario]
             require(pair["match"]["slipMm"] < pair["graph"]["slipMm"], pair)
         require(rows["starts"]["match"]["shinPeak"] < rows["starts"]["graph"]["shinPeak"], rows["starts"])
+    if slopes:
+        for label, key in (("up", "U"), ("down", "D")):
+            tilted = measure(project, binary, reports / label, True, key)
+            write_json(reports / label / "comparison.json", tilted)
+            for route in ("walk", "jog", "brake", "turn", "redirect"):
+                raw, fitted = tilted[route]["adjusted"], tilted[route]["locked"]
+                print(label, route, "low (mm)", raw["lowMm"], fitted["lowMm"], "p95", raw["p95"], fitted["p95"])
+                require(fitted["p95"] < raw["p95"] and 0 < fitted["lowMm"] < 20, fitted)
+                require(fitted["contacts"] > 0.7 * rows[route]["locked"]["contacts"], fitted)
+    if variants:
+        sweep(project, binary, reports)
     if timing:
         benchmark(project, binary, reports)
 
@@ -211,6 +297,8 @@ if __name__ == "__main__":
     parser.add_argument("--reports", type=Path, required=True)
     parser.add_argument("--jobs", type=int, default=2)
     parser.add_argument("--benchmark", action="store_true", help="Measure synchronized Lua updates for 128 actors")
+    parser.add_argument("--slopes", action="store_true", help="Repeat on +/-24% ramps with foot tilt and ground locks")
+    parser.add_argument("--sweep", action="store_true", help="Sweep 13 stop phases and turn rates at 60/30/20 Hz")
     parser.add_argument("--source", type=Path, help="Optional original Quaternius UAL1_RM.glb for 13 clips")
     args = parser.parse_args()
     run(
@@ -219,4 +307,6 @@ if __name__ == "__main__":
         args.jobs,
         args.source.resolve() if args.source else None,
         args.benchmark,
+        args.slopes,
+        args.sweep,
     )

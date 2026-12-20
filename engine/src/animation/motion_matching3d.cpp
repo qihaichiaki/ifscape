@@ -1,5 +1,6 @@
 #include <ifscape/motion_matching3d.hpp>
 #include "motion_database.hpp"
+#include "motion_contacts.hpp"
 #include "graph_state.hpp"
 #include "core/hash.hpp"
 #include "runtime/runtime.hpp"
@@ -21,6 +22,8 @@ void validate(const MotionQuery3D& query, double seconds) {
     check(query.velocity.x);
     check(query.velocity.y);
     check(query.turnRate);
+    if (!(query.contactWeight >= 0 && query.contactWeight <= 1))
+        throw std::invalid_argument("motionMatch3D contactWeight must be in 0..1");
     if (query.goal) {
         if (query.trajectory)
             throw std::invalid_argument("motionMatch3D accepts either trajectory or goal");
@@ -220,9 +223,10 @@ MotionMatchFrame3D MotionMatching3D::step(const Context& c, Mesh& mesh, const Mo
     player.sourceRate = rate;
     player.sourceSupport = support;
     player.untilSearch = (frame.searched ? db.interval : player.untilSearch) - remaining;
-    player.frame = frame;
+    player.frame = std::move(frame);
     state->transition = std::move(transition);
+    planContacts(*state, query, seconds);
     mesh.graph = std::move(state);
-    return frame;
+    return player.frame;
 }
 } // namespace ifscape

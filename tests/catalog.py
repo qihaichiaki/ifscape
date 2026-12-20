@@ -166,6 +166,12 @@ def all_checks(work, reports, jobs, base):
         ("--work", work / "prefetch", "--reports", reports / "prefetch", *parallel),
     )
     yield Check(
+        "irradiance",
+        "tests/visual/irradiance.py",
+        "windows+art",
+        ("--work", work / "irradiance", "--reports", reports / "irradiance", *parallel),
+    )
+    yield Check(
         "horizon",
         "tests/visual/horizon.py",
         "windows+art",
@@ -455,10 +461,10 @@ AREAS = {
     "engine/src/playtest/motion.hpp": "motion",
     "engine/src/animation/": "motion",
     "engine/src/animation/animation3d.cpp": "animation3d",
-    "engine/src/animation/footing3d.cpp": "core replay.locomotion",
-    "engine/include/ifscape/footing3d.hpp": "core replay.locomotion",
+    "engine/src/animation/footing3d.cpp": "core replay.locomotion motion_matching",
+    "engine/include/ifscape/footing3d.hpp": "core replay.locomotion motion_matching",
     "engine/tests/foot_lock_tests.hpp": "core replay.locomotion",
-    "docs/footing3d.md": "core replay.locomotion",
+    "docs/footing3d.md": "core replay.locomotion motion_matching",
     "engine/src/animation/document.cpp": "core animation3d animation_residency model_nodes",
     "engine/src/animation/rig.hpp": "core animation3d animation_residency",
     "engine/src/assets/assets.cpp": "core residency animation_residency prefetch",
@@ -466,6 +472,11 @@ AREAS = {
     "engine/src/assets/prefetch": "prefetch residency",
     "engine/src/rendering/texture_stream": "prefetch residency",
     "engine/src/rendering/instances": "instances cli.instances",
+    "engine/src/rendering/irradiance": "irradiance cli.irradiance",
+    "engine/src/rendering/bake_field.cpp": "irradiance",
+    "engine/shaders/irradiance.glsl": "irradiance",
+    "toolchain/assets/irradiance": "irradiance cli.irradiance",
+    "toolchain/assets/capture.py": "irradiance cli.irradiance probes",
     "toolchain/assets/instances": "instances cli.instances",
     "toolchain/assets/batch.py": "cli.batch cli.instances",
     "docs/instances.md": "instances cli.instances",

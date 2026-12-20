@@ -132,6 +132,88 @@ void matchScriptTests(Context& c, const fs::path& root, const Json& index) {
     }
 }
 
+void matchedContactTests(Context& c, const animation::Rig& rig, Json index) {
+    auto& a = *c.world.get("a").mesh;
+    auto& b = *c.world.get("b").mesh;
+    const auto original = a, other = b;
+    index["feet"] = {{"left", "foot_l"}, {"right", "foot_r"}, {"lead", .12}, {"maxShift", .24}};
+    Mesh sample = a;
+    // Real FK samples for the correction path. The synthetic scalar test
+    // channels used for the brute-force search are not foot positions.
+    for (auto& clip : index["clips"]) {
+        sample.animation = clip.at("clip").get<std::string>();
+        sample.loop = true;
+        auto& rows = clip["rows"];
+        for (size_t i = 0; i < rows.size(); ++i) {
+            sample.time = float(clip.at("duration").get<double>() * i / (rows.size() - 1));
+            const auto pose = rig.evaluate(sample);
+            for (size_t n = 0; n < 3; ++n) {
+                const auto node = rig.nodeNames.at(index["nodes"][n].get<std::string>());
+                const auto p = Vec3(pose.matrices[node][3]);
+                for (int k = 0; k < 3; ++k)
+                    rows[i][3 * n + k] = p[k];
+                if (n < 2)
+                    rows[i][33 + n] = p.y < .03f ? 1.f : 0.f;
+            }
+        }
+    }
+    auto bad = index;
+    bad["feet"]["right"] = "calf_r";
+    rejects([&] { MotionMatching3D invalid(c, a.model, bad); }, "reject a binding that skips the foot joint");
+    const MotionMatching3D matcher(c, a.model, index);
+    MotionQuery3D query;
+    query.velocity = {0, 1};
+    query.contactWeight = 1.1f;
+    rejects([&] { matcher.step(c, a, query); }, "contact weight must be in range");
+    const auto socket = [&](const char* actor, const char* bone) { return Vec3(c.socket(actor, bone)[3]); };
+    float maximum = 0;
+    for (int i = 0; i < 92; ++i) {
+        query.contactWeight = 0;
+        const auto nominal = matcher.step(c, b, query);
+        query.contactWeight = 1;
+        const auto adjusted = matcher.step(c, a, query);
+        check(nominal.contactWeight == 0 && adjusted.contactWeight == 1 && nominal.time == adjusted.time &&
+                  nominal.rootDelta == adjusted.rootDelta && adjusted.phase == nominal.phase && a.constraints.empty(),
+              "contact correction changes neither playback timing nor user constraint ownership");
+        for (const auto* bone : {"ball_l", "ball_r"}) {
+            const auto moved = socket("a", bone);
+            const auto plain = socket("b", bone);
+            const auto matrix = rig.evaluate(a).matrices.at(rig.nodeNames.at(bone));
+            check(glm::distance(moved, Vec3(matrix[3])) < 1.e-5f && glm::distance(socket("a", bone), moved) < 1.e-5f,
+                  "socket cache distinguishes matching weights on meshes with identical clip times");
+            maximum = std::max(maximum, glm::distance(moved, plain));
+        }
+    }
+    check(maximum > .005f && maximum < .26f, "stance adapts visibly within its displacement budget");
+    b = a;
+    const auto frozen = socket("b", "ball_l");
+    query.velocity = {0, 5};
+    matcher.step(c, a, query, .05);
+    query.velocity = {0, 0};
+    const auto before = socket("a", "ball_l");
+    auto interrupted = matcher.step(c, a, query, .0001);
+    check(interrupted.changed && glm::distance(before, socket("a", "ball_l")) < .01f &&
+              glm::distance(frozen, socket("b", "ball_l")) < .00001f,
+          "interrupted ankle plans are continuous and checkpoint histories stay independent");
+    query.contactWeight = .5f;
+    const auto partial = matcher.step(c, a, query, .05);
+    check(partial.contactWeight == .5f, "artists can attenuate ankle correction for a blended clip");
+    const auto ankle = socket("a", "foot_l");
+    auto& rule = a.constraints.emplace_back();
+    rule.type = "reach";
+    rule.node = "foot_l";
+    rule.target = ankle + Vec3(0, .025f, 0);
+    check(glm::distance(socket("a", "foot_l"), rule.target) < 1.e-4f,
+          "explicit user reach runs after matched motion, including during a blend");
+    a.constraints.clear();
+    query.velocity = {0, 1};
+    const auto resumed = matcher.step(c, a, query, .2);
+    check(resumed.footOffsets[0] == Vec2(0) && resumed.footOffsets[1] == Vec2(0),
+          "a long step forgets stale ground anchors");
+    a = original;
+    b = other;
+}
+
 void motionMatchingTests(Context& c, const fs::path& root) {
     auto& mesh = *c.world.get("a").mesh;
     const auto initial = mesh;
@@ -143,6 +225,7 @@ void motionMatchingTests(Context& c, const fs::path& root) {
     check(match.size() == db.rows.size() && match.horizons() == db.horizons,
           "index carries its authored sample schedule");
     matchSearchTests(db);
+    matchedContactTests(c, rig, index);
     MotionQuery3D corner;
     corner.velocity = {1, 0};
     corner.goal = MotionGoal3D{{1, 0}, 90, 0, 450};

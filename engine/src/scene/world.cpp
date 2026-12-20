@@ -235,6 +235,10 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("wind",v.wind);
         a("ibl",v.ibl); a("iblIntensity",v.iblIntensity); a("iblRotation",v.iblRotation);
         a("iblBackground",v.iblBackground);
+        a("irradiance", v.irradiance);
+        a("irradianceIntensity", v.irradianceIntensity);
+        a("irradianceBlend", v.irradianceBlend);
+        a("irradianceBias", v.irradianceBias);
         a("mirrorPoint",v.mirrorPoint); a("mirrorNormal",v.mirrorNormal); a("mirrorScale",v.mirrorScale);
     } else if constexpr (std::is_same_v<Type,Ocean>) {
         a("deep",v.deep); a("shallow",v.shallow); a("foam",v.foam); a("height",v.height);
@@ -592,6 +596,11 @@ void validateComponent(const Environment& environment) {
             finiteVector(env.mirrorNormal) && glm::length(env.mirrorNormal)>1.e-6f,
             "invalid mirror plane or render scale");
     require(env.ibl.empty() || probePath(env.ibl),"expected a baked assets/*.ibl environment");
+    require(env.irradiance.empty() || (assetPath(env.irradiance) && env.irradiance.ends_with(".irradiance")),
+            "expected a baked assets/*.irradiance volume");
+    require(env.irradianceIntensity >= 0 && env.irradianceIntensity <= 64 && env.irradianceBlend >= 0 &&
+                env.irradianceBlend <= 1 && env.irradianceBias >= 0 && env.irradianceBias <= .5f,
+            "invalid irradiance intensity, blend or normal bias");
     require(env.look.empty() || (assetPath(env.look) && env.look.ends_with(".look")),
             "expected a baked assets/*.look color volume");
     require(env.warmth >= -1 && env.warmth <= 1 && env.tint >= -1 && env.tint <= 1,

@@ -37,7 +37,7 @@ using Sampler=Object<Kind::Sampler>;
 
 class Program {
 public:
-  enum class Variant { Standard, Motion };
+  enum class Variant { Standard, Motion, DiffuseCapture };
   Program(Assets& assets, const std::string& vertex, const std::string& fragment, Variant variant = Variant::Standard);
 #ifndef __EMSCRIPTEN__
     Program(Assets& assets, const std::string& compute);

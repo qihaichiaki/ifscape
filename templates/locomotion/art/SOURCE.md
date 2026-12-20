@@ -29,6 +29,8 @@ ifscape asset motion-index assets/models/actor.glb --profile art/motion-index.js
 
 用 `c.motionMatch3D("actor","assets/moves.match.json",{velocity={0,3},goal={velocity={0,5.86}}})` 更新地面姿势。速度用角色局部 XZ 坐标，正 Z 向前。控制器已移动角色时不要再叠加返回的 `rootDelta`。在同一个角色上调用会接管原有动画图，建议先在副本中试验。
 
+两份配方都以 `feet` 绑定左右踝，支撑转换时自动调整脚掌位置。传 `contactWeight=0` 可对比原始动作。此调整不检测地形。需要实际贴坡时，先在 `afterPhysics` 中调用匹配，再用返回的 `support` 更新脚掌 `plant`，按需启用 `nearPlant` 并调用 `c.footing3D`。
+
 若要扩展到八向跑步和左右转身，把上面记录的 CC0 原件放到临时目录，将以下命令中的原件路径换成实际位置。目标文件使用新名称，动作匹配调用中同时换成新模型和新索引。横移两脚的反向速度不对称，配方取每秒 2.25 米，烘焙报告保留 `travelMismatch` 以便后续校准。
 
 ```powershell
