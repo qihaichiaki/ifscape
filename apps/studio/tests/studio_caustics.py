@@ -43,6 +43,18 @@ def exercise(page, run, game, reports):
     beam = trial["samples"][0]["direct"][1]
     require(beam > 5 * trial["before"]["samples"][0]["direct"][1], "light failed to converge")
     require(trial["causticsStats"]["rays"] == 512**2 and not trial["before"]["causticsStats"]["enabled"], trial)
+    # A 6-degree tilt deflects the bright spot, and the first cone sample
+    # brings it back onto the receiver without changing the saved direction.
+    sweep = run.op(
+        "pixel",
+        dict(point=center, caustics=region, searchSun={"degrees": 6}, sun=dict(direction=[0.10452846, 0, 0.9945219])),
+    )
+    result = sweep["searchSun"]
+    require(result["improved"] and 9 <= result["draws"] <= 10, result)
+    require(result["best"]["gain"] > 0 and result["best"]["direction"][2] > 0.999, result)
+    require(sweep["before"]["sun"] == sweep["sun"], "direct-light baseline used a different direction")
+    require(len(result["points"]) == 5 and result["points"][0] == center, result)
+    write_json(reports / "caustic-search.json", result)
     shot_stats = run.op("lighting.sample", dict(environment=dict(caustics=region)))["result"]
     require(shot_stats["lighting"]["caustics"]["enabled"], shot_stats)
     require(inspect(run)["content"] == first["content"], "diagnostics edited scene")
@@ -88,6 +100,20 @@ def exercise(page, run, game, reports):
     initial = measure()
     require(initial > 1, "no focused sunlight")
     shot(page, reports / "caustic-light.png")
+    page.click("#caustSearch")
+    page.wait_for_function("""()=>document.querySelector('#caustProbe output').textContent.includes('保留原方向')""")
+    require(page.is_hidden("#caustUse"), "suggested a weaker sun direction for a centered lens")
+    azimuth = '[data-light="azimuth"]'
+    page.fill(azimuth, "6")
+    ready()
+    page.click("#caustSearch")
+    page.wait_for_selector("#caustUse:visible")
+    require(float(page.input_value(azimuth)) == 6, "suggestion overwritten without preview")
+    shot(page, reports / "caustic-suggestion.png")
+    page.click("#caustUse")
+    ready()
+    require(abs(float(page.input_value(azimuth))) < 0.001, "preview did not aim the sun")
+    require(page.is_hidden("#caustUse") and inspect(run)["content"] == first["content"], "stale or committed preview")
     page.fill('[data-light="intensity"]', "0.5")
     ready()
     require(not page.inner_text("#caustProbe output"), "measurement survived a light edit")

@@ -17,6 +17,8 @@ def describe():
         "preview": "另传 camera3d、hidden、timeOffset、caustics 或材质 changes 进入不含游戏 HUD 的临时观察。"
         "changes 与 material.compare 相同。compare:true 另返回同机位、同帧的原材质 before.samples。"
         "传入 caustics 时，比较基准为相同材质下的直透光。可用 sun 对象同时试调 direction、intensity、shadows。",
+        "searchSun": "传 point、caustics、searchSun:{degrees:6}，以现场或 sun.direction 为中心试原方向和周围 6 个方向。"
+        "角度 0.5～20 度。暂停画面绘制 8～10 次，比较该点和邻点的直接光聚焦增量。只返回建议，复测含直透基线。",
         "sampling": "以逻辑画面左上角为原点，传整数 point 或 pixels 数组，最多 16 点。需暂停 D3D12 开发播放器。",
         "layers": "finalRGB 对应含后期的成片。表面仅含不透明与镂空网格，透明层、粒子、水面、天空和界面可能遮盖它。",
         "source": "命中草稿网格时，source.inspect 含 materials 请求，source.path 用于 edit。",
@@ -88,21 +90,38 @@ class Pixels:
         self.points, self.image, self.reply, self.size = points, image, reply, frame.size
         self.addresses = {row["id"]: address(session, frame, row) for row in reply["surfaces"]["draws"]}
         self.before = before
+        self._samples = None
+
+    def samples(self):
+        if self._samples is None:
+            # A local transfer is already immutable RGBA. Avoid copying or
+            # converting the whole frame to read only a handful of pixels.
+            from PIL import Image
+
+            data = self.reply["image"]
+            frame = (
+                Image.frombuffer("RGBA", self.size, data, "raw", "RGBA", 0, 1)
+                if isinstance(data, bytes)
+                else thumbnails.frame(self.reply, self.size)
+            )
+            samples = point_samples(self.reply["surfaces"], self.points, frame)
+            for row in samples:
+                if row["hit"]:
+                    row["source"] = self.addresses[row["surface"]["id"]]
+            self._samples = samples
+            if self.image != "frame":
+                del self.reply["image"]
+        return self._samples
 
     def render(self):
         # Decode outside the session lock. The PNG and the private mapping
         # both correspond to this one draw, even if the player has resumed.
-        frame = thumbnails.frame(self.reply, self.size)
         packet = self.reply["surfaces"]
-        samples = point_samples(packet, self.points, frame)
-        for row in samples:
-            if row["hit"]:
-                row["source"] = self.addresses[row["surface"]["id"]]
         result = {
             **self.report,
-            "width": frame.width,
-            "height": frame.height,
-            "samples": samples,
+            "width": self.size[0],
+            "height": self.size[1],
+            "samples": self.samples(),
             "readbackBytes": packet["readbackBytes"],
             "jitter": packet.get("camera", {}).get("jitter"),
         }
@@ -111,6 +130,7 @@ class Pixels:
         if "caustics" in result:
             result["causticsStats"] = self.reply.get("lighting", {}).get("caustics")
         if self.image == "frame":
+            frame = thumbnails.frame(self.reply, self.size)
             result.update(
                 image="frame",
                 imageWidth=frame.width,
@@ -123,8 +143,12 @@ class Pixels:
 
 def sample(session, args):
     require(
-        args.keys() <= FRAME_ARGS | {"point", "pixels", "changes", "compare", "caustics", "sun"},
+        args.keys() <= FRAME_ARGS | {"point", "pixels", "changes", "compare", "caustics", "sun", "searchSun"},
         "像素取样中有未知参数。",
+    )
+    require(
+        "searchSun" not in args or ("point" in args and isinstance(args.get("caustics"), dict)),
+        "请指定单个受光点 point 和开启的日光焦散区域 caustics。",
     )
     sun = args.get("sun", {})
     require(
@@ -176,6 +200,23 @@ def sample(session, args):
         zone = args["caustics"]
         validate(zone)
         query["lightingStats"] = True
+        if "searchSun" in args:
+            from .sun_search import choose
+
+            require(zone.get("blend", 1) > 0, "请先提高聚焦比例。")
+
+            def capture(axis, focus, patch):
+                lighting = {**sun, "direction": axis}
+                area = zone if focus else False
+                result = frame.draw({**query, "environment": {**lighting, "caustics": area}}, pixels=patch)
+                active = (result.get("lighting", {}).get("caustics") or {}).get("enabled")
+                require(active is focus, "日光焦散未按设置生效，请核对日光阴影、投影和折射材质。", "no_caustics")
+                candidate = Pixels(session, frame, result, patch, mode, image if focus else "none")
+                candidate.report.update(sun=lighting, caustics=area)
+                return candidate
+
+            direction = sun.get("direction", frame.environment.get("direction"))
+            return choose(args["searchSun"], direction, points[0], frame.size, capture)
         if sun:
             frame.report["sun"] = sun
         if compare:

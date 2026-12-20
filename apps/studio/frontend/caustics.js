@@ -63,6 +63,7 @@ export class Caustics{
   }
   context(){
     this.pick='';this.pending=null;
+    this.resetProbe(this.ready);
     this.t.frame.classList.remove('caust-pick');
   }
   mount(){
@@ -96,8 +97,15 @@ export class Caustics{
       </div>
       <div id="caustStats" role="status"></div>
       <div id="caustProbe" hidden>
-       <button id="caustRead" title="用同一材质和日光，单独测量聚焦前后的受光点">复测受光点</button>
-       <output></output>
+        <div class="caust-tools">
+          <button id="caustRead" title="用同一材质和日光，单独测量聚焦前后的受光点">复测受光点</button>
+          <select id="caustAngle" aria-label="试光偏角">
+            ${[2,6,12,20].map(a=>`<option value="${a}" ${a===6?'selected':''}>偏 ${a}°</option>`).join('')}
+          </select>
+          <button id="caustSearch" title="试原方向与周围 6 个方向。暂停绘制 8～10 次，比较受光点与邻点，扣除直透的直接光。">试 7 个方向</button>
+        </div>
+        <output></output>
+        <button id="caustUse" hidden>预览建议日光方向</button>
       </div>
       <div id="caustDelta" hidden><canvas></canvas><p class="hint"></p></div>
       </section>`);
@@ -114,6 +122,11 @@ export class Caustics{
     $('#caustShow').onchange=e=>{this.show=e.target.checked;this.overlay();};
     $('#caustCompare').onclick=()=>$('#lightSplit').click();
     $('#caustRead').onclick=()=>this.measure();
+    $('#caustAngle').onchange=()=>this.resetProbe(this.ready);
+    $('#caustSearch').onclick=()=>this.measure(true);
+    $('#caustUse').onclick=()=>{
+      if(this.proposed&&!t.stale()&&!t.rendering&&!t.pending&&!this.pending)t.aimSun(this.proposed);
+    };
     $('#caustAim').onclick=()=>t.aimSun(this.axis);
     $('#caustReset').onclick=()=>{this.reset();this.set(structuredClone(t.original.environment.caustics));};
     this.root.oninput=e=>{
@@ -203,9 +216,10 @@ export class Caustics{
       if(this.pending===token){this.pending=null;this.problem=errorLabel(error);this.refresh();}
     }
   }
-  async measure(){
+  async measure(search=false){
     const t=this.t,camera=t.camera,receiver=this.receiver;
     if(t.stale()||t.playClock||t.pending||t.rendering||this.pending||!this.zone||!receiver)return;
+    this.context();
     const {width,height}=t.after;
     const p=lens(camera,width,height).project(receiver.position);
     const panel=$('#caustProbe output');
@@ -220,10 +234,11 @@ export class Caustics{
          !['direction','intensity','shadows','sun','sunSize','shadowSoftness'].includes(k))){
         panel.textContent='请先应用其它环境或灯具调整，再复测。';return;
       }
-      $('#caustRead').disabled=true;
-      panel.textContent='正在复测…';
+      this.buttons(false);
+      const degrees=+$('#caustAngle').value;
+      panel.textContent=search?'正在试光，最多绘制 10 次…':'正在复测…';
       const result=await readPixel(t.app,{view:'scene',camera3d:camera,point:p.map(Math.floor),hidden:t.hidden,
-        timeOffset:t.timeOffset,caustics:this.zone,compare:true,sun});
+        timeOffset:t.timeOffset,caustics:this.zone,compare:true,sun,...search&&{searchSun:{degrees}}});
       if(key!==this.probeKey||t.stale()||!panel.isConnected)return;
       const a=result.before.samples[0],b=result.samples[0];
       if([a,b].some(x=>!x.hit||x.surface.entity!==receiver.surface.entity||x.surface.nodeIndex!==receiver.surface.nodeIndex||
@@ -232,18 +247,36 @@ export class Caustics{
         panel.textContent='该处命中已变化，请重新点受光面。';return;
       }
       const values=v=>v.direct.map(x=>+x.toPrecision(4)).join('  ');
+      if(search){
+        const {initial,best,draws,improved,points}=result.searchSun;
+        const n=v=>+v.toPrecision(4);
+        const gain=improved?`${n(initial.gain)} → ${n(best.gain)}`:`${n(initial.gain)}　保留原方向`;
+        panel.textContent=`聚焦增量　${gain}\n${points.length} 点加权 · 聚焦减直透 · ${draws} 次绘制`;
+        if(improved){
+          this.proposed=best.direction;
+          $('#caustUse').hidden=false;
+          $('#caustUse').title=`预览整幕日光方向 ${best.direction.map(n).join('  ')}。点击应用后才写入草稿。`;
+        }
+        return;
+      }
       panel.textContent=`直接光 · 线性 RGB\n直透　${values(a)}\n聚焦　${values(b)}`;
     }catch(error){
       if(key===this.probeKey)panel.textContent=errorLabel(error);
     }finally{
-      if(key===this.probeKey&&panel.isConnected)$('#caustRead').disabled=false;
+      if(key===this.probeKey&&panel.isConnected)this.buttons(this.ready);
     }
   }
-  resetProbe(){
+  buttons(active){
+    for(const el of $$('#caustProbe button,#caustAngle',this.root))el.disabled=!active;
+  }
+  resetProbe(ready=false){
     this.probeKey=null;
+    this.proposed=null;
+    this.ready=ready;
     if(!this.active||!this.root?.isConnected)return;
     $('#caustProbe output').textContent='';
-    $('#caustRead').disabled=true;
+    $('#caustUse').hidden=true;
+    this.buttons(ready);
   }
   refresh(active){
     if(!this.active||!this.root?.isConnected)return;
@@ -306,7 +339,8 @@ export class Caustics{
        !info.enabled?'本帧未产生聚焦。请检查日光与能投影的折射材质。':
        `日光 · ${info.rays.toLocaleString('zh-CN')} 条光线　·　${+(info.targetBytes/1048576).toFixed(2)} MiB`;
     note.classList.toggle('warning',!!this.zone&&!info?.enabled);
-    $('#caustRead').disabled=!info?.enabled||!!this.t.playClock;
+    this.ready=!!info?.enabled&&!this.t.playClock;
+    this.buttons(this.ready);
     if(this.isolating&&info?.enabled&&!t.playClock)this.delta();
   }
   delta(){

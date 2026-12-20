@@ -17,6 +17,7 @@ def describe():
         "只查询当前状态可省略所有定位参数。changes 可直接交给 edit。",
         "aim": "有受光点时，sunDirection 是穿过玻璃中心指向该点的全局日光方向建议，不自动应用。",
         "test": "用 pixel 传 caustics、compare:true，在同一步读取直透和聚焦的光照与成片。可另传 sun.direction 试用日光方向。",
+        "search": "用 pixel 传 point、caustics、searchSun:{degrees:6}，在附近 6 个方向中比较聚焦增量。可从 searchSun.changes 取回建议。",
     }
 
 
