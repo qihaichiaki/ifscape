@@ -137,7 +137,7 @@ def _renderer_report(project, platform, script, render, data):
     if device:
         data["device"] = device
     actual = device.get("path")
-    data["host"] = {"gl33": "opengl", "gl43": "opengl", "d3d12": "d3d12"}.get(actual, "windows")
+    data["host"] = {"gl43": "opengl", "d3d12": "d3d12"}.get(actual, "windows")
     configured = project.game.get("player")
     default = configured.get("windowsRenderer") if isinstance(configured, dict) else None
     requested = script.get("windowsRenderer", default)

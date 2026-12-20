@@ -3,8 +3,8 @@
 
 #ifndef __EMSCRIPTEN__
 namespace ifscape::render {
-// The portable loader owns the common GL 3.3 API. A native context can
-// additionally expose compute and storage buffers as one validated group.
+// The loader supplies the common raster API. The Windows GL backend
+// additionally requires compute and shader storage buffers.
 struct NativeDevice {
     using Dispatch = void(GLAD_API_PTR*)(GLuint, GLuint, GLuint);
     using Barrier = void(GLAD_API_PTR*)(GLbitfield);
@@ -23,7 +23,7 @@ struct NativeDevice {
     std::string requested;
     Json describe() const;
 };
-void loadNativeDevice(GLADloadfunc load, std::string request, bool modern);
+void loadNativeDevice(GLADloadfunc load, std::string request);
 const NativeDevice& device();
 } // namespace ifscape::render
 #endif

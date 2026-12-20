@@ -128,7 +128,7 @@ def main():
             project,
             "windows",
             binary,
-            dict(scene=f"scenes/{scene}.json", steps=steps),
+            dict(scene=f"scenes/{scene}.json", steps=steps, windowsRenderer="gl43"),
             reports / scene,
             render=True,
             timeout=90,

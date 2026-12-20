@@ -302,7 +302,7 @@ void Scene::gather(const Context& c, Viewport viewport) {
     poses_.clear();
     palettes_.clear();
     slots = opaque = 0;
-    triangles_ = fragments_ = 0;
+    triangles_ = fragments_ = reduced_ = 0;
     environment(c, viewport);
     for (const auto& [id, e] : c.world.entities()) {
         if (!e.visible || !e.mesh || e.mesh->color.a <= 0)
@@ -326,6 +326,7 @@ void Scene::gather(const Context& c, Viewport viewport) {
                                                  : std::min(1.f, (b - distance) / std::min(b - a, m.fadeDistance));
         };
         const bool distant = !m.lodModel.empty() && distance >= m.lodDistance;
+        reduced_ += distant;
         if (!distant && !m.lodModel.empty()) {
             const float keep = fade(0, m.lodDistance);
             const auto& parts = model(m.model).sections;
@@ -377,6 +378,7 @@ Json Scene::stats() const {
                    {"triangleCandidates", triangles_},
                    {"lights", lights.size()},
                    {"fragments", fragments_},
+                   {"reducedDetails", reduced_},
                    {"reverseZ", true},
                    {"samples", 1},
                    {"morphUploadBytes", shapes.size() * 4}};

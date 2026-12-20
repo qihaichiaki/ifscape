@@ -128,7 +128,7 @@ class Irradiance(unittest.TestCase):
             "--frames",
             15,
         )
-        self.assertEqual(script["windowsRenderer"], "gl43")
+        self.assertEqual(script["windowsRenderer"], "auto")
         self.assertEqual(
             script["_probe"],
             dict(
@@ -156,7 +156,6 @@ class Irradiance(unittest.TestCase):
             origin + grid + ("--spacing", ".01", 1, 1),
             origin + step + ("--grid", 64, 8, 17),
             good + ("--samples", 128),
-            good + ("--renderer", "gl33"),
             good + ("--size", 128),
             good + ("--exposure", "nan"),
             grid + step + ("--at", 0, 0, 100001),

@@ -99,7 +99,7 @@ def run(work, reports, jobs, side, arrival, pairs, renderer, textures):
     check = validate(project)
     require(check["ok"], check["issues"][:4])
     binary = build(project, "windows", work / "windows", clean=False, no_build=False, quiet=True, jobs=jobs)
-    for backend in [renderer] if renderer else ("gl33", "auto"):
+    for backend in [renderer] if renderer else ("d3d12", "gl43"):
         match = None
         modes = ["off", "full"] * pairs + ["small", "detour", "rush"]
         for idx, mode in enumerate(modes):

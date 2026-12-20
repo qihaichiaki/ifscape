@@ -10,5 +10,7 @@ struct Host {
     virtual void present() = 0;
     virtual size_t renderers() const = 0;
 };
-std::unique_ptr<Host> open(void* hwnd);
+// Automatic selection returns an empty host when no suitable ray-tracing
+// adapter exists. Initialization and rendering errors always propagate.
+std::unique_ptr<Host> open(void* hwnd, bool automatic);
 } // namespace ifscape::render::dx12

@@ -29,7 +29,7 @@ void checkTarget(GLenum target) {
 }
 } // namespace
 bool Reflections::supported() {
-    return device().compute;
+    return true;
 }
 bool Reflections::fits(Viewport v) {
     return supported() && pyramidBytes(v.width, v.height) <= size_t(device().storageBytes);

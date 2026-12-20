@@ -55,7 +55,7 @@ private:
     bool initialized_{};
 };
 
-// GL 4.3 assigns each cluster on the GPU. GL 3.3 and WebGL 2 pack
+// GL 4.3 assigns each cluster on the GPU. WebGL 2 packs
 // a 32-bit entry per cell on the CPU, with longer lists in an overflow area.
 class LightGrid {
 public:
@@ -118,7 +118,6 @@ private:
     std::array<Mat4, 6 * maxPoints> pointViews_{};
     std::array<Vec4,4*maxSpots> lamps_{};
     int lampCount_{},skippedVolumes_{};
-    Image atlas_;
     std::vector<Light> lights_;
     struct Capsule { Vec4 centerRadius,a,b; };
     std::vector<Capsule> occluders_;
@@ -138,11 +137,14 @@ private:
     };
     std::optional<NativeGrid> native_;
     void buildNative(Assets&, const Mat4&);
-#endif
+#else
+    Image atlas_;
+    int banks_{};
     std::vector<Vec4> data_;
     std::vector<std::array<uint16_t,perTile>> slots_;
+#endif
     size_t uploaded_{};
     Vec2 scale_{};
-    int count_{},overflow_{},contacts_{},excess_{},banks_{};
+    int count_{}, overflow_{}, contacts_{}, excess_{};
 };
 } // namespace ifscape::render

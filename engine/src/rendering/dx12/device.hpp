@@ -59,7 +59,7 @@ struct Display {
 
 class Device final : public Host {
   public:
-    explicit Device(HWND hwnd);
+    Device(HWND hwnd, bool automatic);
     ~Device() override;
     std::unique_ptr<Graphics> renderer(Assets&) override;
     size_t renderers() const override { return clients; }
@@ -143,7 +143,7 @@ class Device final : public Host {
     Resource ticks_;
     uint64_t frequency_{};
     bool debug_{};
-    void select();
+    void select(bool automatic);
     void signature();
     void resize(int w, int h);
     void waitFor(uint64_t value);

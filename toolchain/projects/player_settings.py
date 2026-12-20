@@ -11,10 +11,9 @@ from toolchain.projects.validate import Check
 
 # Read by the Hub rather than duplicating renderer policy in the executable.
 RENDERERS = {
-    "auto": ("自动", "当前优先使用 OpenGL 4.3，无法创建窗口时尝试 OpenGL 3.3。"),
-    "gl33": ("OpenGL 3.3", "兼容路径。使用原始纹理，设备不支持时启动会报错。"),
+    "auto": ("自动", "支持 DXR 1.1 的独立显卡优先选择 Direct3D 12，其余设备使用 OpenGL 4.3。"),
+    "d3d12": ("Direct3D 12", "需要 SM 6.6、资源绑定层级 3，光追效果需 DXR 1.1。显式选择后保持此路径。"),
     "gl43": ("OpenGL 4.3", "需要支持 OpenGL 4.3 的设备和驱动，无法启动时不自动切换。"),
-    "d3d12": ("Direct3D 12 · 开发中", "开发中的独立路径，部分效果仍有差异。需要兼容的设备，失败时不自动切换。"),
 }
 TEXTURES = {
     "source": ("原始纹理", "直接使用美术原图。"),
