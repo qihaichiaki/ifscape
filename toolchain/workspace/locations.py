@@ -176,8 +176,16 @@ def _probe(path):
             if ancestor.is_file():
                 return False, f"not a directory: {ancestor}", "file"
             return False, "directory or drive unavailable", "unavailable"
-        with tempfile.TemporaryFile(dir=ancestor):
-            pass
+        if os.name == "nt":
+            # Windows access(W_OK) can succeed on a directory whose ACL
+            # denies creation. tempfile may then treat every access denial
+            # as a name collision and retry up to TMP_MAX times.
+            candidate = ancestor / (".ifscape-probe-" + os.urandom(16).hex())
+            flags = os.O_EXCL | os.O_CREAT | os.O_RDWR | os.O_TEMPORARY
+            os.close(os.open(candidate, flags, 0o600))
+        else:
+            with tempfile.TemporaryFile(dir=ancestor):
+                pass
         return True, "", ""
     except OSError as exc:
         return False, str(exc), "write_error"

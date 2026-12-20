@@ -29,6 +29,19 @@ class Locations(unittest.TestCase):
         self.folder = self.root / "工作 副本"
         self.folder.mkdir()
 
+    @unittest.skipUnless(os.name == "nt", "Windows temporary file retry behaviour")
+    def test_denied_scratch_directory_reports_once(self):
+        folder = scratch_dir()
+        with patch.object(os, "open", side_effect=PermissionError("blocked by file permissions")) as attempt:
+            self.assertEqual(paths._probe(folder)[2], "write_error")
+            self.assertEqual(attempt.call_count, 1)
+            with self.assertRaises(Problem) as denied:
+                scratch_dir()
+            self.assertEqual(denied.exception.code, "scratch_directory")
+            self.assertEqual(denied.exception.details["path"], str(folder))
+            self.assertEqual(attempt.call_count, 2)
+        self.assertFalse(list(folder.glob(".ifscape-probe-*")))
+
     def cli(self, *args, ok=True):
         return cli(*args, cwd=self.folder, expected=0 if ok else 1, timeout=20)
 
@@ -83,9 +96,11 @@ class Locations(unittest.TestCase):
         self.assertFalse(paths.describe(key="data", override=wrong / "missing")["paths"]["data"]["writable"])
         with self.assertRaises(Problem):
             paths.change("data", wrong)
-        with patch("tempfile.TemporaryFile", side_effect=PermissionError("read only")):
-            with self.assertRaises(Problem):
+        with patch.object(paths, "_probe", return_value=(False, "read only", "write_error")):
+            with self.assertRaises(Problem) as denied:
                 paths.change("feedback", self.root / "denied")
+            self.assertEqual(denied.exception.code, "not_writable")
+            self.assertEqual(denied.exception.details["reason"], "read only")
         self.assertEqual(paths.settings().read_bytes(), self.initial)
         paths.change("reports", self.root / "report")
         saved = paths.settings().read_bytes()

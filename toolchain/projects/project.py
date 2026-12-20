@@ -118,11 +118,20 @@ def recording_path(name: str) -> str:
 
 
 def scratch_dir() -> Path:
-    from toolchain.workspace.locations import location
+    from toolchain.workspace.locations import location, writable
     base = location("temp")
     if base.name.casefold() == "temp" and base.parent.name.casefold() == "codex":
         base = base / "Ifscape" / "cli"
-    base.mkdir(parents=True, exist_ok=True)
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        raise Problem("scratch_directory", "Cannot create the temporary directory.",
+                      path=str(base), reason=str(exc)) from exc
+    if os.name == "nt":
+        ready, reason = writable(base)
+        if not ready:
+            raise Problem("scratch_directory", "Choose a writable temporary directory with paths or TMPDIR.",
+                          path=str(base), reason=reason)
     return base
 
 

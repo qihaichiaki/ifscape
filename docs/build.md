@@ -108,6 +108,10 @@ python ifscape.py run $p --renderer d3d12
 
 Windows 源码构建会用 DirectX Shader Compiler（DXC）离线编译内嵌着色器。用 `python ifscape.py hub doctor --require windows-cpp --json` 检查。自动检测优先当前 MSVC 环境所选 Windows SDK 的 `bin\<版本>\x64\dxc.exe`，再找该 SDK 目录内的其他版本及 `PATH`。可将 `IFSCAPE_DXC` 设为绝对文件路径来指定工具，错误路径会明确报错。使用匹配的预编译 Lua 播放器不需要这个编译器。
 
+## Windows 临时目录
+
+若命令返回 `scratch_directory`，可用 `ifscape paths --json` 核对 `paths.temp` 的来源和写入权限。工作包默认使用自身的 `.local/temp`，已有的本机目录偏好或启动进程传入的 `TMPDIR` 会改变这个位置。构建与回放需要能在此处创建、写入并删除临时文件。可为本次命令选择一个有权限的目录，保留系统设置不变。
+
 ## Windows 游戏窗口与第三方叠加层
 
 若游戏只在显示窗口时崩溃，先核对 Windows 应用程序错误记录，检查故障模块。在确认与运行时加载的叠加层冲突后，可以在现有 `player` 内开启以下可选项。
