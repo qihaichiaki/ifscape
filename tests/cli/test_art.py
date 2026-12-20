@@ -113,6 +113,31 @@ class ImportTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 ring.revolve((0, 0, 0), invalid, "ffffff")
 
+    def test_sheen(self):
+        from toolchain.assets.materials import extension_problems, problems
+
+        mesh = SurfaceMesh("velvet")
+        mesh.box((0, 0, 0), (1, 2, 0.04), "ffffff")
+        mesh.box_uv("clay", 1)
+        image = BytesIO()
+        Image.new("RGBA", (8, 8), (214, 53, 98, 180)).save(image, "PNG")
+        slot = dict(sheenColor=[0.8, 0.12, 0.21], sheenRoughness=0.45)
+        both = dict(slot, sheenColorMap=image.getvalue(), sheenRoughnessMap=image.getvalue())
+        doc = BinaryScene(mesh, materials={"clay": both}).doc
+        self.assertEqual(len(doc["images"]), 1)
+        mat = doc["materials"][0]
+        layer = mat["extensions"]["KHR_materials_sheen"]
+        self.assertEqual(layer["sheenColorTexture"], layer["sheenRoughnessTexture"])
+        self.assertEqual(layer["sheenColorFactor"], slot["sheenColor"])
+        self.assertFalse(list(extension_problems(mat, 1)))
+        self.assertFalse(list(problems(dict(slot, sheenColorMap="assets/cloth.png"), library=True)))
+        for bad in (dict(sheenColor=[1, 0]), dict(sheenColor=[0.2, -0.02, 0.3]), dict(sheenRoughness=1.2)):
+            with self.assertRaises(ValueError):
+                BinaryScene(mesh, materials={"clay": dict(both, **bad)})
+            self.assertTrue(list(problems(bad, library=True)))
+        layer["sheenRoughnessTexture"]["texCoord"] = 1
+        self.assertTrue(list(extension_problems(mat, 1)))
+
     def test_glass(self):
         from toolchain.assets.materials import extension_problems, problems
 

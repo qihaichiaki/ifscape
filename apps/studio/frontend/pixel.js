@@ -36,6 +36,7 @@ function info(row,review){
       <button data-pixel-select>${b.cell?'查看分区':'选中对象'}</button>
       ${b.editable&&!review?'<button class="primary" data-pixel-material>试调材质</button>':''}</div>`:''}
     ${refractive?form('材质透过率',percent(a.finish.refraction)):''}
+    ${a.finish?.sheenColor?.some(x=>x>0)?form('绒色系数',vector(a.finish.sheenColor))+form('绒面粗糙系数',number(a.finish.sheenRoughness)):''}
     ${b.editable&&!review&&refractive?'<button data-pixel-sun>定位日光焦散</button>':''}
     ${form('粗糙度',number(row.roughness))}${form('金属度',number(row.metallic))}
     ${form('底色',vector(row.albedo))}${form('世界点',vector(row.position))}

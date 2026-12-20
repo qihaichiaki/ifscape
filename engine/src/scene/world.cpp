@@ -348,6 +348,10 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("clearcoatNormalScale", v.clearcoatNormalScale);
         a("anisotropy", v.anisotropy);
         a("anisotropyRotation", v.anisotropyRotation);
+        a("sheenColor", v.sheenColor);
+        a("sheenColorMap", v.sheenColorMap);
+        a("sheenRoughness", v.sheenRoughness);
+        a("sheenRoughnessMap", v.sheenRoughnessMap);
         a("ior", v.ior);
         a("refraction", v.refraction);
         a("refractionMap", v.refractionMap);
@@ -887,6 +891,9 @@ void validateComponent(const Material3D& m) {
             (m.clearcoatNormalScale == -1 || (m.clearcoatNormalScale >= 0 && std::isfinite(m.clearcoatNormalScale))),
         "invalid clearcoat factor");
     require(factor(m.anisotropy) && std::isfinite(m.anisotropyRotation), "invalid anisotropy");
+    const auto sheen = m.sheenColor;
+    require(factor(m.sheenRoughness) && (sheen == Vec3(-1) || (unit(sheen.r) && unit(sheen.g) && unit(sheen.b))),
+            "invalid sheen color or roughness");
     require(m.ior == -1 || (m.ior >= 1 && std::isfinite(m.ior)), "expected an index of refraction >= 1");
     require(factor(m.refraction), "invalid refraction factor");
     const auto distance = [](float d) { return d == -1 || (d >= 0 && std::isfinite(d)); };

@@ -39,7 +39,7 @@ def brocade():
     gold = seam | star | rays | feathers | trim | small | (ring < 0.039)
     dark = (band < 0.12) | (x > 0.8) | ((ring < 0.107) & (ring > 0.07)) | (np.abs(0.975 - y - 0.158 * x) < 0.035)
     weave = 0.5 + 0.5 * np.cos(2 * math.pi * (u / 5 + v / 6))
-    albedo = np.where(gold[..., None], [255, 190, 70], np.where(dark[..., None], [122, 12, 51], [188, 21, 59]))
+    albedo = np.where(gold[..., None], [255, 190, 70], np.where(dark[..., None], [91, 9, 38], [157, 13, 42]))
     albedo = albedo * (0.967 + 0.055 * weave[..., None])
     orm = np.stack([np.full_like(u, 255), np.where(gold, 84, 171), np.where(gold, 194, 0)], axis=-1)
     dz = gold.astype(float) * 0.24 + 0.053 * weave
@@ -52,7 +52,24 @@ def brocade():
         Image.fromarray(np.clip(np.rint(field), 0, 255).astype("uint8")).save(out, format="PNG")
         return out.getvalue()
 
-    return dict(texture=encode(albedo), orm=encode(orm), normal=encode(n), metallic=1, roughness=1, doubleSided=True)
+    # One glTF texture serves two independent channels. Keep the gold
+    # embroidery metallic while the pile on the red twill catches the rim.
+    fiber = np.where(
+        gold[..., None], [0, 0, 0, 0], np.where(dark[..., None], [192, 171, 207, 128], [255, 235, 223, 198])
+    )
+    mask = encode(fiber)
+    return dict(
+        texture=encode(albedo),
+        orm=encode(orm),
+        normal=encode(n),
+        metallic=1,
+        roughness=1,
+        doubleSided=True,
+        sheenColor=[0.68, 0.084, 0.134],
+        sheenRoughness=0.74,
+        sheenColorMap=mask,
+        sheenRoughnessMap=mask,
+    )
 
 
 def tailor():

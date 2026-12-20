@@ -1,10 +1,24 @@
 #include "scene.hpp"
+#include "sheen.hpp"
 #include "rendering/ibl.hpp"
 #include <glm/gtc/type_ptr.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 
 namespace ifscape::render::dx12 {
+uint Scene::sheenTable() {
+    static_assert(sizeof(sheenLut) == 64 * 128 * 8);
+    if (!sheen_) {
+        auto table = std::make_shared<Texture>(d_);
+        table->data = d_.texture(DXGI_FORMAT_R16G16B16A16_FLOAT, 64, 128, D3D12_RESOURCE_STATE_COPY_DEST);
+        table->bytes = sizeof(sheenLut);
+        d_.copyImage(table->data.Get(), 0, sheenLut, table->bytes);
+        d_.barrier(table->data.Get(), D3D12_RESOURCE_STATE_COPY_DEST, shaderRead);
+        d_.gpu->CreateShaderResourceView(table->data.Get(), nullptr, table->view.cpu());
+        sheen_ = std::move(table);
+    }
+    return sheen_->id();
+}
 const ProbeData& Scene::panorama(const std::string& file) {
     if (auto it = maps_.find(file); it != maps_.end())
         return it->second->data;

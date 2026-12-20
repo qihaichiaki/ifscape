@@ -3,16 +3,18 @@
 import {ptr} from './ui.js';
 import {same} from './trial.js';
 
-export const layerMaps=['clearcoatMap','clearcoatRoughnessMap','clearcoatNormal','anisotropyMap'];
+export const layerMaps=['clearcoatMap','clearcoatRoughnessMap','clearcoatNormal','anisotropyMap','sheenColorMap','sheenRoughnessMap'];
 export const volumeMaps=['refractionMap'];
 export const maps=['albedo','normal','orm','emissionMap',...layerMaps,...volumeMaps];
 export const layerDefaults={
   clearcoat:0,clearcoatRoughness:0,clearcoatNormalScale:1,anisotropy:0,anisotropyRotation:0,ior:1.5,
+  sheenColor:[0,0,0],sheenRoughness:0,
   refraction:0,thickness:0,attenuationDistance:0,attenuationColor:[1,1,1]
 };
 export const neutral={
   color:'#ffffff',emission:[0,0,0],metallic:-1,roughness:-1,occlusion:-1,normalScale:-1,
   clearcoat:-1,clearcoatRoughness:-1,clearcoatNormalScale:-1,anisotropy:-1,anisotropyRotation:0,ior:-1,
+  sheenColor:null,sheenRoughness:-1,
   refraction:-1,thickness:-1,attenuationDistance:-1,attenuationColor:null,
   transmission:0,mirror:0,sway:0,pin:false,uvScale:[1,1],uvOffset:[0,0],scroll:[0,0],
   ...Object.fromEntries(maps.map(key=>[key,'']))

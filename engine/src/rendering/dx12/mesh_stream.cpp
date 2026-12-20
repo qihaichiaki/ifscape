@@ -242,11 +242,14 @@ std::shared_ptr<Model> Images::claimModel(const std::string& file) {
         dst.coatNormal = map(src.coatNormal);
         dst.brush = map(src.brush);
         dst.refractWeight = map(src.refractWeight);
+        dst.fiberColor = map(src.fiberColor);
+        dst.fiberRoughness = map(src.fiberRoughness);
 #ifdef IFSCAPE_DEV
-        model.sections[i].sources = {std::move(src.base),          std::move(src.metalRough), std::move(src.normal),
-                                     std::move(src.occlusion),     std::move(src.glow),       std::move(src.coatWeight),
-                                     std::move(src.coatRoughness), std::move(src.coatNormal), std::move(src.brush),
-                                     std::move(src.refractWeight)};
+        model.sections[i].sources = {
+            std::move(src.base),          std::move(src.metalRough), std::move(src.normal),
+            std::move(src.occlusion),     std::move(src.glow),       std::move(src.coatWeight),
+            std::move(src.coatRoughness), std::move(src.coatNormal), std::move(src.brush),
+            std::move(src.refractWeight), std::move(src.fiberColor), std::move(src.fiberRoughness)};
 #endif
     }
     return std::move(item.model);

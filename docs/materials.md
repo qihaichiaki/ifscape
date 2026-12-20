@@ -106,6 +106,28 @@ Windows D3D12 可直接读 glTF 的 [清漆](https://github.com/KhronosGroup/glT
 
 直接光使用各向异性 GGX，预滤环境的拉丝方向参考 [Khronos 的环境光实现](https://github.com/KhronosGroup/glTF-Sample-Renderer/blob/main/source/Renderer/shaders/ibl.glsl)。环境贴图分别计算两层，实时倒影每像素选取一条主反射方向，另一层保留环境结果。`study --pixel X Y` 的 `surface.finish` 给出贴图调制前的系数，`surface.maps` 指向实际贴图。`resources.gpu.stage.layeredDraws` 统计本帧带扩展参数的绘制段。
 
+## 绒面与织物
+
+Windows D3D12 读取 [KHR_materials_sheen](https://github.com/KhronosGroup/glTF/tree/main/extensions/2.0/Khronos/KHR_materials_sheen)。绒面位于基材之上、清漆之下。选中模型后打开「材质 → 涂层 → 绒面」，用取色器调色，或直接填线性 RGB。黑色关闭绒面。点击颜色标签可恢复共享值或模型原色。
+
+将下面的文件保存为 `assets/garnet.material.json`，指定给一个材质槽。也可以把这些字段交给 Lua 的 `c.material3D`，或用 `BinaryScene` 直接写入 GLB。
+
+```json
+{"color":"#580c23","roughness":0.81,"metallic":0,"sheenColor":[0.68,0.084,0.134],"sheenRoughness":0.54}
+```
+
+`sheenColor` 为 0 到 1 的线性 RGB 系数。`sheenColorMap` 的 RGB 按 sRGB 解码后与它相乘。`sheenRoughnessMap` 读取线性 A 通道，与 `sheenRoughness` 相乘，两张图可使用同一个文件。模型没带该扩展时，绒色和粗糙度都默认为 0。材质覆盖中省略的参数沿用模型值。
+
+```powershell
+python ifscape.py asset swatch . assets/garnet.material.json --renderer d3d12 --vary sheenRoughness 0.16 0.35 0.56 0.85 --out velvet
+```
+
+低粗糙度让光集中在掠射边缘，较高值会让更多朝向相机的表面受到绒色影响。渲染时将粗糙度限制在 0.075 到 1。第三人称模板的披风只在红色织物上应用绒面，金线区保留金属光泽。用 `study --pixel X Y` 查看系数与贴图来源。
+
+光栅和光追反射使用相同的 [Charlie 分布](https://fpsunflower.github.io/ckulla/data/s2017_pbs_imageworks_sheen.pdf)与 [Smith 遮蔽](https://jcgt.org/published/0003/02/03/paper.pdf)。每个方向按反射能量衰减底层。光照探针按九项球谐积分近似绒面反射，能保留大范围的色彩和方向变化，无法重现极小的亮点。漫反射体积使用该处的漫射照度。绒面不产生真实毛丝轮廓，也不改变布料模拟。其他后端显示基础材质。
+
+在源码树运行 `python -m toolchain.assets.sheen_table` 可检查离线表，`--out 新文件.bin` 生成新表。用 `tests/visual/material_layers.py` 核对掠射高光、打包通道、均匀白光能量和方向分布。
+
 ## 薄片和实心玻璃
 
 Windows D3D12 读取 glTF 的 [镜面透射](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_transmission/README.md) 和 [体积吸收](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_volume/README.md)。例如，把下面的材质用在白色、外法线一致的封闭玻璃块上。

@@ -53,6 +53,7 @@ struct Sprite {
 struct Material3D {
     std::string albedo, normal, orm, emissionMap;
     std::string clearcoatMap, clearcoatRoughnessMap, clearcoatNormal, anisotropyMap;
+    std::string sheenColorMap, sheenRoughnessMap;
     std::string refractionMap;
     Color color{1};
     Vec3 emission{0};
@@ -61,6 +62,8 @@ struct Material3D {
     // D3D12. -1 inherits the glTF factor. Rotation adds radians in tangent space.
     float clearcoat = -1, clearcoatRoughness = -1, clearcoatNormalScale = -1;
     float anisotropy = -1, anisotropyRotation = 0, ior = -1;
+    Vec3 sheenColor{-1};       // linear RGB, multiplied by the sRGB map
+    float sheenRoughness = -1; // the roughness texture uses alpha
     // Optical transmission. Positive thickness marks a closed volume. DXR
     // measures the actual path in world units. Zero distance clears absorption.
     float refraction = -1, thickness = -1, attenuationDistance = -1;
@@ -70,9 +73,10 @@ struct Material3D {
     bool pin=false; // wind weight from TEXCOORD_0.y, 0 fixed, 1 free
     // Provenance of this resolved value. Snapshots remain self-contained.
     std::string sourceFile;
-    std::array<const std::string*, 9> textures() const {
-        return {&albedo,          &normal,        &orm,          &emissionMap, &clearcoatMap, &clearcoatRoughnessMap,
-                &clearcoatNormal, &anisotropyMap, &refractionMap};
+    std::array<const std::string*, 11> textures() const {
+        return {
+            &albedo,          &normal,        &orm,           &emissionMap,   &clearcoatMap,     &clearcoatRoughnessMap,
+            &clearcoatNormal, &anisotropyMap, &refractionMap, &sheenColorMap, &sheenRoughnessMap};
     }
     bool operator==(const Material3D&) const = default;
 };

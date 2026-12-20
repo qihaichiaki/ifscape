@@ -84,6 +84,7 @@ def material_layers(item):
     ext = item.get("extensions", {})
     paint = ext.get("KHR_materials_clearcoat", {})
     satin = ext.get("KHR_materials_anisotropy", {})
+    fiber = ext.get("KHR_materials_sheen", {})
     ior = ext.get("KHR_materials_ior", {})
     glass = ext.get("KHR_materials_transmission", {})
     volume = ext.get("KHR_materials_volume", {})
@@ -93,6 +94,8 @@ def material_layers(item):
         "clearcoatNormalScale": paint.get("clearcoatNormalTexture", {}).get("scale", 1),
         "anisotropy": satin.get("anisotropyStrength", 0),
         "anisotropyRotation": satin.get("anisotropyRotation", 0),
+        "sheenColor": fiber.get("sheenColorFactor", [0, 0, 0]),
+        "sheenRoughness": fiber.get("sheenRoughnessFactor", 0),
         "ior": ior.get("ior", 1.5),
         "refraction": glass.get("transmissionFactor", 0),
         "thickness": volume.get("thicknessFactor", 0),
@@ -104,6 +107,8 @@ def material_layers(item):
         "clearcoatRoughnessMap": (paint.get("clearcoatRoughnessTexture"), "g"),
         "clearcoatNormal": (paint.get("clearcoatNormalTexture"), "rgb"),
         "anisotropyMap": (satin.get("anisotropyTexture"), "rgb"),
+        "sheenColorMap": (fiber.get("sheenColorTexture"), "rgb"),
+        "sheenRoughnessMap": (fiber.get("sheenRoughnessTexture"), "a"),
         # DXR measures the path between real surfaces, not glTF's thicknessTexture approximation.
         "refractionMap": (glass.get("transmissionTexture"), "r"),
     }

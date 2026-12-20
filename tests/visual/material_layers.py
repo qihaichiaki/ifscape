@@ -18,6 +18,7 @@ from toolchain.inspection.surfaces import _read
 
 sys.path.insert(0, str(TOOLS / "python"))
 from toolchain.assets import BinaryScene, Mesh
+from toolchain.assets import ibl, sheen_table
 from toolchain.assets.mesh import Part
 import numpy as np
 from PIL import Image
@@ -44,9 +45,9 @@ def sphere():
     return m
 
 
-def texture(r, g, b):
+def texture(r, g, b, a=255):
     stream = BytesIO()
-    Image.new("RGB", (8, 8), (r, g, b)).save(stream, "PNG")
+    Image.new("RGBA", (8, 8), (r, g, b, a)).save(stream, "PNG")
     return stream.getvalue()
 
 
@@ -177,6 +178,56 @@ end}
         root / "scenes/reflected.json",
         dict(name="reflected", camera3d=camera, environment=reflected, entities=entities),
     )
+    # A coaxial light and camera isolate the projected-area term of a
+    # grazing sheen layer on a zero-F0 substrate. Compare embedded masks
+    # with linear factors and with the same packed image in a library.
+    packed = texture(182, 122, 35, 130)
+    (assets / "fibers.png").write_bytes(packed)
+    write_json(
+        assets / "cloth.material.json",
+        dict(
+            sheenColor=[1, 1, 1],
+            sheenRoughness=1,
+            sheenColorMap="assets/fibers.png",
+            sheenRoughnessMap="assets/fibers.png",
+        ),
+    )
+    black = dict(metallic=1, roughness=0.7, factor=[0, 0, 0, 1])
+    weave = dict(black, sheenColor=[1, 1, 1], sheenRoughness=1, sheenColorMap=packed, sheenRoughnessMap=packed)
+    solids = [dict(black, sheenColor=[1, 1, 1], sheenRoughness=r) for r in (0.18, 0.35, 0.55, 0.75, 1)]
+    linear = [((v / 255 + 0.055) / 1.055) ** 2.4 for v in (182, 122, 35)]
+    samples = solids + [
+        weave,
+        dict(black, sheenColor=linear, sheenRoughness=130 / 255),
+        dict(weave, sheenColorMap=texture(0, 0, 0)),
+        black,
+        dict(weave, clearcoat=1, clearcoatRoughness=0.85),
+    ]
+    entities = grid([source(plate, f"cloth{i}", v) for i, v in enumerate(samples)])
+    entities[8]["mesh"]["materials"] = {"satin": dict(source="assets/cloth.material.json")}
+    for e in entities:
+        e["rotation"] = [0, 73, 0]
+
+    def store(name, objects, env):
+        write_json(root / f"scenes/{name}.json", dict(name=name, camera3d=camera, environment=env, entities=objects))
+
+    store("velvet", entities, environment)
+    white = [dict(s, factor=[1, 1, 1, 1]) for s in solids]
+    entities = grid([source(plate, f"white{i}", v) for i, v in enumerate(white * 2)])
+    for i, e in enumerate(entities):
+        e["rotation"] = [0, (46 if i < 5 else 85), 0]
+    (assets / "furnace.ibl").write_bytes(ibl.bake(np.ones((16, 32, 3)), min(ibl.SIZES), samples=16))
+    sky = dict(environment, intensity=0, ibl="assets/furnace.ibl")
+    store("furnace", entities, sky)
+    # A second-order spherical polynomial with a different signal in
+    # each channel. Its integral can be checked from the lobe moments.
+    x, y, z = ibl.directions(256, 128).transpose(2, 0, 1)
+    colors = np.stack([0.55 + 0.35 * x, 0.5 + 0.175 * (3 * z * z - 1), 0.5 + 0.48 * y], axis=-1)
+    (assets / "bands.ibl").write_bytes(ibl.bake(colors, min(ibl.SIZES), samples=16))
+    entities = grid([source(plate, f"bands{i}", v) for i, v in enumerate(solids + [black] * 5)])
+    for e in entities:
+        e["rotation"] = [0, 63, 0]
+    store("bands", entities, dict(sky, ibl="assets/bands.ibl"))
     return Project.load(str(root))
 
 
@@ -265,6 +316,33 @@ def run(args):
     require(widths[0] == widths[4] and abs(centers[0] - centers[4]) < 0.1, widths)
     require(centers[6] > centers[5] * 4 and centers[7] < centers[6] * 0.4 and centers[8] < centers[6] * 0.4, centers)
     require(abs(centers[5] - centers[9]) < 0.001, centers)
+
+    def samples(name, layer):
+        return observe(name)[layer][110::220, 110::220, :3].astype(float)
+
+    fibers = samples("velvet", 4)
+    c = np.cos(np.deg2rad(73))
+    rough = np.array([0.18, 0.35, 0.55, 0.75, 1])
+    power = rough**-2
+    area = np.array([sheen_table.area(np.array(c), p) for p in power])
+    exact = (power + 2) * np.sin(np.deg2rad(73)) ** power / (8 * pi * (2 * area - c))
+    print("sheen", fibers[:, :, 0].round(6).tolist(), exact.round(6).tolist(), flush=True)
+    require(np.allclose(fibers[0], exact[:, None], rtol=0.006, atol=0.0002), fibers)
+    require(np.allclose(fibers[1, [1, 3]], fibers[1, 0], atol=0.00025), fibers)
+    require(fibers[1, 2].max() < 0.0001 and np.all(fibers[1, 0] > 0.0001), fibers)
+    furnace = samples("furnace", 5)
+    print("white furnace", furnace.min(), furnace.max(), flush=True)
+    require(np.abs(furnace - 1).max() < 0.003, furnace)
+    bands = samples("bands", 5)
+    c, s = np.cos(np.deg2rad(63)), np.sin(np.deg2rad(63))
+    moments = np.stack([sheen_table.row(np.array([c]), r)[0] for r in rough])
+    _, energy, mt, mn, tt, nn, tn, _ = moments.T
+    mx = s * mn - c * mt
+    zz = tt * s * s + nn * c * c + 2 * tn * s * c
+    target = np.stack([0.55 * energy + 0.35 * mx, 0.5 * energy + 0.175 * (3 * zz - energy), 0.5 * energy], axis=-1)
+    error = np.abs(bands[0] - bands[1] * (1 - energy[:, None]) - target)
+    print("environment sheen peak", error.max(), flush=True)
+    require(error.max() < 0.002, (error, bands, target))
 
 
 if __name__ == "__main__":

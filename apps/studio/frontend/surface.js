@@ -21,7 +21,7 @@ export const originName={model:'模型',slot:'具名覆盖',wildcard:'通配覆�
   constant:'无贴图',terrain:'地形权重'};
 export const mapName={albedo:'基色',normal:'法线',orm:'粗糙 / 金属',occlusion:'遮蔽',emissionMap:'发光',
   clearcoatMap:'清漆强度',clearcoatRoughnessMap:'清漆粗糙度',clearcoatNormal:'清漆法线',anisotropyMap:'拉丝方向与强度',
-  refractionMap:'折射透过率'};
+  sheenColorMap:'绒面颜色',sheenRoughnessMap:'绒面粗糙度',refractionMap:'折射透过率'};
 export const refKey=ref=>JSON.stringify([ref?.file,ref?.image]);
 export const title=ref=>ref?.file+(ref?.image==null?'':' · 内嵌 #'+ref.image);
 export const short=ref=>ref?.image==null?ref.file.split('/').at(-1):'内嵌 #'+ref.image;

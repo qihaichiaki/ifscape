@@ -50,11 +50,13 @@ void Scene::material(DrawData& out, const Mesh& mesh, const SurfaceMaps<Image>& 
     out.groundExtent = mat.groundExtent;
     const auto coat = property(slot.clearcoat, -1, mat.clearcoat);
     const auto brush = property(slot.anisotropy, -1, mat.anisotropy);
+    const auto fiber = slot.sheenColor.r < 0 ? mat.sheenColor : slot.sheenColor;
+    const bool cloth = fiber != Vec3(0);
     const auto ior = property(slot.ior, -1, mat.ior);
     const auto refraction =
         (out.flags.y & (Transparent | Terrain)) || !ior ? 0.f : property(slot.refraction, -1, mat.refraction);
     out.finish = 0;
-    if (!(out.flags.y & Unlit) && (coat > 0 || brush > 0 || ior != 1.5f || refraction > 0)) {
+    if (!(out.flags.y & Unlit) && (coat > 0 || brush > 0 || ior != 1.5f || refraction > 0 || cloth)) {
         const auto spec = (ior - 1.f) / (ior + 1.f);
         const auto angle = double(slot.anisotropyRotation) + double(mat.anisotropyRotation);
         auto& f = finishes.emplace_back();
@@ -68,6 +70,12 @@ void Scene::material(DrawData& out, const Mesh& mesh, const SurfaceMaps<Image>& 
         f.refraction = refraction;
         f.thickness = property(slot.thickness, -1, mat.thickness);
         f.refractionMap = refraction > 0 ? map(slot.refractionMap, mat.refractWeight) : 0;
+        f.sheen = Vec4(fiber, property(slot.sheenRoughness, -1, mat.sheenRoughness));
+        if (cloth) {
+            state.probes.w = sheenTable();
+            f.sheenMaps = {map(slot.sheenColorMap, mat.fiberColor), map(slot.sheenRoughnessMap, mat.fiberRoughness), 0,
+                           0};
+        }
         f.absorption = Vec4(slot.attenuationColor.r < 0 ? mat.attenuationColor : slot.attenuationColor,
                             property(slot.attenuationDistance, -1, mat.attenuationDistance));
         if (refraction > 0) {
@@ -137,6 +145,8 @@ Json SurfaceInfo::maps(const Mesh* mesh) const {
     use(7, "clearcoatNormal", slot.clearcoatNormal);
     use(8, "anisotropy", slot.anisotropyMap);
     use(9, "refraction", slot.refractionMap);
+    use(10, "sheenColor", slot.sheenColorMap);
+    use(11, "sheenRoughness", slot.sheenRoughnessMap);
     return result;
 }
 #endif
@@ -503,6 +513,8 @@ Json Scene::stats() const {
                    {"morphUploadBytes", shapes.size() * 4}};
     poses_.describe(result);
     size_t probeBytes = dfg_ ? dfg_->bytes : 0;
+    if (sheen_)
+        probeBytes += sheen_->bytes;
     for (auto& [name, map] : maps_)
         probeBytes += map->bytes;
     result["probeBytes"] = probeBytes;

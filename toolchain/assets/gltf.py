@@ -213,7 +213,16 @@ class BinaryScene:
                 rgb = [v / strength for v in rgb]
             mat["emissiveFactor"] = list(rgb)
 
+        # glTF extensions may consume RGB and alpha of the same texture
+        # independently. Keep one image and sampler index for both slots.
+        bindings = {}
+
         def texture(data):
+            if not isinstance(data, (bytes, bytearray, memoryview)):
+                raise ValueError("Expected encoded texture bytes")
+            data = bytes(data)
+            if data in bindings:
+                return {"index": bindings[data]}
             if data.startswith(b"\x89PNG\r\n\x1a\n"):
                 mime = "image/png"
             elif data.startswith(b"\xff\xd8\xff"):
@@ -223,6 +232,7 @@ class BinaryScene:
             idx = len(self.doc.setdefault("images", []))
             self.doc["images"].append({"bufferView": self.view(data), "mimeType": mime})
             self.doc.setdefault("textures", []).append({"source": idx})
+            bindings[data] = idx
             return {"index": idx}
 
         if "texture" in fields:
@@ -244,6 +254,18 @@ class BinaryScene:
             if ior != 0 and ior < 1:
                 raise ValueError(f"{name}.ior: expected zero or a value >= 1")
             extension("KHR_materials_ior", dict(ior=ior))
+        if any(k in fields for k in ("sheenColor", "sheenRoughness", "sheenColorMap", "sheenRoughnessMap")):
+            if fields.get("unlit"):
+                raise ValueError(f"{name}.sheen: requires a lit material")
+            sheen = {}
+            if "sheenColor" in fields:
+                sheen["sheenColorFactor"] = color("sheenColor", 3)
+            if "sheenRoughness" in fields:
+                sheen["sheenRoughnessFactor"] = channel("sheenRoughness", fields["sheenRoughness"])
+            for channel_name in ("sheenColor", "sheenRoughness"):
+                if channel_name + "Map" in fields:
+                    sheen[channel_name + "Texture"] = texture(fields[channel_name + "Map"])
+            extension("KHR_materials_sheen", sheen)
         if "refraction" in fields or "refractionMap" in fields:
             if fields.get("unlit"):
                 raise ValueError(f"{name}.refraction: requires a lit material")

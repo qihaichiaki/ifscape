@@ -12,6 +12,15 @@ set(dx_dir "${CMAKE_CURRENT_LIST_DIR}")
 set(dx_out "${CMAKE_CURRENT_BINARY_DIR}/dxil")
 file(MAKE_DIRECTORY "${dx_out}")
 target_include_directories(ifscape_render PRIVATE "${dx_out}")
+# Keep the preintegrated fabric response in the native player. Rebuild it
+# offline with toolchain/assets/sheen_table.py, never on a game launch.
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${dx_dir}/sheen.bin")
+file(READ "${dx_dir}/sheen.bin" sheen_hex HEX)
+string(REGEX REPLACE "(..)" "0x\\1," sheen_bytes "${sheen_hex}")
+file(CONFIGURE OUTPUT "${dx_out}/sheen.hpp"
+  CONTENT "static constexpr unsigned char sheenLut[] = {@sheen_bytes@};\n" @ONLY)
+unset(sheen_bytes)
+unset(sheen_hex)
 target_sources(ifscape_codecs PRIVATE "${third_party}/meshoptimizer/src/indexcodec.cpp")
 target_include_directories(ifscape_render SYSTEM PRIVATE "${third_party}/meshoptimizer/src")
 target_sources(ifscape_render PRIVATE
@@ -80,6 +89,7 @@ ifscape_dxil(lightGrid MarkLightsCS cs ${scene_headers})
 ifscape_dxil(build DeformCS cs ${scene_headers} "${dx_dir}/shaders/vertex.hlsli")
 ifscape_dxil(build DescriptorsCS cs ${scene_headers} "${dx_dir}/shaders/vertex.hlsli")
 list(APPEND scene_headers "${dx_dir}/shaders/lighting.hlsli" "${dx_dir}/shaders/ibl.hlsli" "${dx_dir}/shaders/lightLists.hlsli" "${dx_dir}/shaders/field.hlsli")
+list(APPEND scene_headers "${dx_dir}/shaders/sheen.hlsli")
 set(mesh_headers ${scene_headers} "${dx_dir}/shaders/vertex.hlsli" "${dx_dir}/shaders/material.hlsli" "${dx_dir}/shaders/normal.hlsli" "${dx_dir}/shaders/finish.hlsli")
 set(screen_headers ${scene_headers} "${dx_dir}/shaders/fullscreen.hlsli")
 ifscape_dxil(cells CellsCS cs)

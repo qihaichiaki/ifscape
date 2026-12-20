@@ -211,11 +211,13 @@ export class TextureDesk{
       'R 遮蔽 · G 粗糙度 · B 金属度。替换 ORM 会同时接管三个通道。':
       ({albedo:'RGB 为基色，A 为透明度。',normal:'RGB 切线空间法线。',emissionMap:'RGB 发光色。',
         refractionMap:'R 乘以透过率。黑色区域不透光，白色区域保持原值。',
+        sheenColorMap:'RGB 按 sRGB 解码后乘绒面颜色。黑色区域不显示绒面。',
+        sheenRoughnessMap:'用 A 通道乘绒面粗糙度，可与绒面颜色共用一张图。',
         clearcoatMap:'用 R 通道调制清漆强度。',clearcoatRoughnessMap:'用 G 通道调制清漆粗糙度。',
         clearcoatNormal:'清漆层独立的切线空间法线。',anisotropyMap:'RG 表示切平面方向，B 乘拉丝强度。'}[key]||'');
     const box=$('.map-hero',root);
     box.innerHTML=`<div class="map-detail"><strong>${heading}</strong>
-        <span>${origin} · ${['albedo','emissionMap'].includes(key)?'sRGB':'线性'}</span></div>
+        <span>${origin} · ${['albedo','emissionMap','sheenColorMap'].includes(key)?'sRGB':'线性'}</span></div>
       ${ref?`<i></i><div class="map-detail"><span class="clip" title="${esc(title(ref))}">${esc(short(ref))}</span><small></small></div>
         <div class="map-channels">${Object.keys(label).map(c=>`<button data-channel="${c}" aria-pressed="${this.channel===c}">${label[c]}</button>`).join('')}</div>`:''}
         <div class="hint">${hint}</div>`;

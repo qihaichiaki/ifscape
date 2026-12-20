@@ -1,4 +1,5 @@
 StructuredBuffer<ProbeData> probes : register(t5);
+#include "sheen.hlsli"
 
 float3 sampleProbe(ProbeData room, float3 dir, float rough) {
     TextureCube<float4> cube = ResourceDescriptorHeap[NonUniformResourceIndex(uint(room.mapInfo.x))];
@@ -17,7 +18,7 @@ float3 environmentSky(float3 ray, float3 base) {
     return lerp(base, sampleProbe(p, mul((float3x3)p.local, ray), 0), p.mapInfo.y);
 }
 float3 probeLight(float3 world, float3 n, float3 v, float3 r, float3 f0, float3 diffuse, float rough, float3 fallback, float4 field,
-                  inout float3 specular, inout float3 gain) {
+                  inout float3 specular, inout float3 gain, SheenResponse fiber) {
     if (!frame.probes.y) return fallback;
     Texture2D<float2> dfg = ResourceDescriptorHeap[frame.probes.z];
     float2 lut = dfg.SampleLevel(linearClamp, float2(saturate(dot(n, v)), rough), 0);
@@ -46,8 +47,9 @@ float3 probeLight(float3 world, float3 n, float3 v, float3 r, float3 f0, float3 
             if (dot(hit, hit) >= 1e-12) dir = hit;
         }
         float3 reflection = sampleProbe(room, dir, rough) * spec;
-        float3 irradiance = diffuseProbe(room, mul((float3x3)room.local, n));
-        total += (lerp(irradiance, field.rgb, field.a) * matte + reflection) * w;
+        float3 face = mul((float3x3)room.local, n);
+        float3 irradiance = diffuseProbe(room, face);
+        total += clothProbe(room,face,fiber,field,lerp(irradiance, field.rgb, field.a) * matte + reflection) * w;
         glossy += reflection * w;
         weight += w;
         priority = room.info.w;
@@ -62,7 +64,8 @@ float3 probeLight(float3 world, float3 n, float3 v, float3 r, float3 f0, float3 
         ProbeData sky = probes[0];
         specular = sampleProbe(sky, mul((float3x3)sky.local, r), rough) * spec;
         gain = spec;
-        fallback = lerp(diffuseProbe(sky, mul((float3x3)sky.local, n)), field.rgb, field.a) * matte + specular;
+        float3 face = mul((float3x3)sky.local, n);
+        fallback = clothProbe(sky,face,fiber,field,lerp(diffuseProbe(sky,face),field.rgb,field.a)*matte+specular);
     }
     specular = glossy + specular * (1.0 - weight);
     gain = lerp(gain, spec, weight);
