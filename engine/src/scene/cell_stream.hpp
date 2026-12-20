@@ -1,0 +1,28 @@
+#pragma once
+
+#include "cell_index.hpp"
+#include "cell_library.hpp"
+
+namespace ifscape {
+class CellStream {
+  public:
+    CellStream(const Json& spec, const Paths& paths, const World& world);
+    void update(Context& ctx);
+    bool overrideSources(Context& ctx, std::vector<Vec3> points, const std::vector<std::string>& pins);
+    Json state() const;
+    void inspect(Json& report) const;
+
+  private:
+    using Set = std::set<size_t>;
+    scene::CellIndex index_;
+    scene::CellLibrary library_;
+    std::vector<Vec3> manual_, sources_;
+    Set active_, baseline_, pins_;
+    std::vector<std::string> requested_;
+    size_t checked_{};
+    uint64_t frame_{}, activations_{}, departures_{};
+    std::optional<size_t> owner(std::string_view id) const;
+    bool change(Context& ctx, std::vector<Vec3> points, Set pins);
+    void transfer(World& world, const Set& arriving, const Set& departing);
+};
+} // namespace ifscape

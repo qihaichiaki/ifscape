@@ -329,6 +329,7 @@ public:
 private:
     friend class Physics;
     friend class Runtime;
+    friend class CellStream;
     std::weak_ptr<class Assets> media_;
     using MeshVariants = std::map<NodeRules3D::Values, std::shared_ptr<const CollisionMesh3D>>;
     mutable std::map<std::string, MeshVariants> collisionMeshes_;
@@ -614,6 +615,10 @@ public:
     // Deferred until after this tick. The next scene receives its own
     // snapshot. Reset and reload restart from that same snapshot.
     void scene(std::string path, Json arrival = Json::object());
+    // Commit additive scene cells at this tick. Empty sources restore the
+    // persistent follow entity or camera. Pins remain until the next call.
+    void stream3D(std::vector<Vec3> sources = {}, const std::vector<std::string>& pinned = {});
+    Json cells3D() const;
     const Json& arrival() const { return arrival_; }
     void reset();
     void reload();
