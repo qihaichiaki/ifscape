@@ -576,6 +576,12 @@ Agent 可用只读 `resources.fbx` 列出来源，支持 `query`、`offset` 和 
 
 Agent 用只读操作 `resources.actor` 与 `{"file":"assets/models/actor.glb"}` 读取骨架与动作，加入 `"fit":{"idle":"Idle_Loop","jump":"Jump_Loop","clip":["Walk","Jog"],"out":"assets/actors/hero"}` 获取对应预演。仅工作台本机界面能确认创建。自动化生成与配置详见 [asset actor](actor.md)。
 
+**在当前场景试用**。从新建或已有的角色预制件点「换用此角色」，核对前后模型、控制动作和挂点后点「试用到场景草稿」。草稿只替换 `prefabs.actor.source`，保留实体坐标、朝向和原件。F5 试玩，F8 留下反馈，Ctrl+Z 可撤销。保存前可回到原预制件，已创建的角色资源仍留在工程。
+
+适用于单独引用外部预制件的 `actor` 实体和 `ifscape.locomotion/1` 控制器。多对象共用同一声明、实例已有网格或属性覆盖、预制件含子项或自定义组件时，请自行整合控制器。工作台核对动画图入口、移动循环、关键动作和挂点，动作是否自然、是否与当前控制脚本完全匹配仍要试玩。
+
+Agent 可在 `resources.actor` 传 `{"entry":"assets/actors/hero/actor.prefab.json"}`，用预演返回的 `revision` 作基线，向 `actor.use` 传原 `entry` 与 `planHash`。该操作只改草稿。检查 `diff` 和运行画面后，沿用普通场景的保存或撤销步骤。预演后工程或草稿已变时请重新核对。
+
 ### 刷新外部资源
 
 在线调用 `resources.scan` 查看挂载版本 `stamp`、磁盘版本 `target`、会话 `revision`、文件计数和变化列表。可用 `offset` 和 `limit` 分页，默认 80、最多 200。遇到 `blocked` 时先处理其原因。把本次返回的 `target` 写入 `refresh.json`，例如 `{"target":"磁盘版本","replay":true}`。若 `resetHistory` 列出将失效的场景历史，核对后才能附加 `"resetHistory":true`。

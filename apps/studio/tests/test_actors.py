@@ -6,10 +6,11 @@ from types import SimpleNamespace
 from unittest import TestCase
 
 from apps.studio import actors
+from apps.studio.document import Document
 from apps.studio.session import Session
 from apps.studio.tests.environment import ROOT, studio_home
 from toolchain.build.content import sha256
-from toolchain.projects.project import Problem, Project, read_object
+from toolchain.projects.project import Problem, Project, read_object, write_json
 
 
 MODEL = "assets/models/行者.glb"
@@ -38,6 +39,73 @@ class StudioActors(TestCase):
         pending = actors.Create(self.s, {"ticket": ticket}).prepare(self.s)
         self.addCleanup(pending.work.cleanup)
         return pending
+
+    def install(self):
+        pending = self.pending(self.op(file=MODEL, fit=FIT)["ticket"])
+        pending.accept(self.s, pending.key)
+        self.s.args = None
+        return self.op(entry=ENTRY)
+
+    def test_binding_restore_leaf_edits_save_and_undo(self):
+        review = self.install()
+        self.assertEqual(review["model"], MODEL)
+        self.assertEqual(review["previous"], "assets/actor.prefab.json")
+        doc = self.s.doc
+        self.assertNotIn(ENTRY, doc.library.documents)
+        scene = self.path / doc.scene
+        raw = scene.read_bytes()
+        original = doc.rows["actor"]
+        self.op("actor.use", entry=ENTRY, planHash=review["planHash"])
+        self.assertEqual(doc.rows["actor"], original)
+        self.assertEqual(doc.instances.members["actor"].file, ENTRY)
+        model = "assets/models/actor.glb"
+        self.assertEqual(doc.packet()["source"]["entities"]["actor"]["mesh"]["model"], model)
+        self.assertEqual(doc.current["entities"]["actor"]["mesh"]["model"], MODEL)
+        self.assertEqual([c["path"] for c in doc.diff()], ["/prefabs/actor"])
+        self.assertEqual(scene.read_bytes(), raw)
+        self.op("edit", path="/entities/actor/mesh/animation", value="Walk")
+        recovered = Document(self.s.project)
+        recovered.edit({"changes": list(reversed(doc.diff()))}, "recovery", recovery=True)
+        self.assertEqual(recovered.preview(), doc.preview())
+        self.assertEqual(recovered.instances.members["actor"].file, ENTRY)
+        self.op("undo")
+        self.op("save", stamp=self.s.stamp, content=doc.content)
+        self.assertEqual(scene.read_bytes(), raw.replace(b"assets/actor.prefab.json", ENTRY.encode()))
+        self.op("undo")
+        self.assertEqual(doc.instances.members["actor"].file, "assets/actor.prefab.json")
+        self.assertEqual(doc.preview()[doc.scene], raw)
+        self.assertEqual(doc.packet()["source"]["entities"]["actor"]["mesh"]["model"], MODEL)
+        self.op("redo")
+        self.assertFalse(doc.diff())
+        self.assertIn(ENTRY, doc.source_hashes)
+
+    def test_review_does_not_survive_edits_and_overrides_are_protected(self):
+        review = self.install()
+        self.op("edit", path="/entities/actor/position", value=[3, 0, 6])
+        with self.assertRaises(Problem):
+            self.op("actor.use", entry=ENTRY, planHash=review["planHash"])
+        self.op("edit", path="/entities/actor/mesh/animation", value="Jog")
+        with self.assertRaises(Problem) as issue:
+            self.op(entry=ENTRY)
+        self.assertEqual(issue.exception.code, "actor_binding")
+        self.assertEqual(self.s.doc.rows["actor"]["mesh"], {"animation": "Jog"})
+
+    def test_missing_clips_and_source_changes_never_rebind(self):
+        review = self.install()
+        path = self.path / FOLDER / "actor.graph.json"
+        graph = read_object(path)
+        graph["states"]["air"]["clip"] = "NoSuchJump"
+        write_json(path, graph)
+        with self.assertRaises(Problem) as issue:
+            self.op("actor.use", entry=ENTRY, planHash=review["planHash"])
+        self.assertEqual(issue.exception.code, "source_conflict")
+        self.assertEqual(self.s.doc.diff(), [])
+        self.s.release_resources()
+        self.s = Session(Project.load(str(self.path)))
+        with self.assertRaises(Problem) as issue:
+            self.op(entry=ENTRY)
+        self.assertEqual(issue.exception.details["clips"], ["NoSuchJump"])
+        self.assertEqual(self.s.doc.diff(), [])
 
     def test_exact_trial_bytes_and_preserved_sources(self):
         before = {p: sha256(p) for p in self.path.rglob("*") if p.is_file()}

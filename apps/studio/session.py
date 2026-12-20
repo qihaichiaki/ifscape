@@ -16,7 +16,7 @@ from . import writeback, records, comparison, composition, lighting, resources, 
 from . import collision_mesh, hierarchy, inputs, instance_assets, instance_bake, joints, prefab_export, terrain
 from .scenes import SceneLibrary
 from . import asset_desk, asset_import, preview_entities, thumbnails, model_swap, parenting
-from . import actors, fbx_import, fbx_sources, socket_frames
+from . import actor_binding, actors, fbx_import, fbx_sources, socket_frames
 from .hosts import for_target
 from toolchain.projects.validate import Check
 from toolchain.inspection.replay import validate_replay
@@ -109,6 +109,7 @@ OPERATIONS = (
     "tool",
     "edit",
     "compose",
+    "actor.use",
     "scene.open",
     "resources.reload",
     "resources.move",
@@ -145,6 +146,7 @@ SCHEMA = "ifscape.studio/1"
 AUTHORING = {
     "edit",
     "compose",
+    "actor.use",
     "plan",
     "materials",
     "undo",
@@ -384,6 +386,8 @@ class Session:
                         self.doc.edit(
                             {"changes": saved["changes"], "label": "恢复上次未保存修改"}, "recovery", recovery=True
                         )
+                        if actor_binding.SLOT in self.doc.patch:
+                            self.catalog = composition.catalog(self.doc, self.files)
                         self.notice = "已恢复未保存的修改。"
                     ids = saved.get("selectedIds", [saved.get("selection", "")])
                     self.select({"ids": [key for key in ids if key in self.doc.current["entities"]]})
@@ -693,6 +697,8 @@ class Session:
             if op == "resources.fbx":
                 return fbx_sources.review(self, a, ui=actor == "ui")
             if op == "resources.actor":
+                if a.keys() == {"entry"}:
+                    return actor_binding.plan(self, a["entry"])[0]
                 return actors.review(self, a, ui=actor == "ui")
             if op == "resources.why":
                 return asset_desk.usage(self, a)
@@ -926,6 +932,14 @@ class Session:
             before = self.doc.patch
             extra = self.modify(op, a, actor)
             self.remote_edit = None
+            if op in ("actor.use", "undo", "redo", "discard") and before.get(actor_binding.SLOT) != self.doc.patch.get(
+                actor_binding.SLOT
+            ):
+                # Entity IDs can stay identical while inheritance, models, skeletons
+                # and placement cards change. A field delta cannot describe that.
+                previous = None
+                self.catalog = composition.catalog(self.doc, self.files)
+                self.scene_epoch += 1
             if op in ("edit", "undo", "redo", "discard", "transaction") and (
                 before.get("/partition", self) is not self.doc.patch.get("/partition", self)
             ):
@@ -1139,6 +1153,8 @@ class Session:
             self.doc.edit(a, actor)
         elif op == "compose":
             return self.compose(a, actor)
+        elif op == "actor.use":
+            return actor_binding.apply(self, a, actor)
         elif op in ("undo", "redo"):
             action = self.doc.travel(op == "undo")
             if action.selection:

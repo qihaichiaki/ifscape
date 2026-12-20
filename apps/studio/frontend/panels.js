@@ -46,7 +46,7 @@ export class Panels{
   refresh(prev){
     const s=this.app.state;
     const room=!prev||prev.copy!==s.copy||prev.scene!==s.scene||prev.editorScene!==s.editorScene;
-    const reloaded=prev&&prev.resourceEpoch!==s.resourceEpoch;
+    const reloaded=prev&&(prev.resourceEpoch!==s.resourceEpoch||prev.sceneEpoch!==s.sceneEpoch);
     if(room||reloaded){
       if(room){this.assetType='all';this.assetFilter='';}
       this.catalog.load(s.scene===s.editorScene?s:{...s,catalog:[]});
