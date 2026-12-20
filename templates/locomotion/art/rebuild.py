@@ -8,7 +8,18 @@ import struct
 
 SOURCE = "9caacb49bc1bf22457d9152288f2e5c37ff52e6546706bdf7755102108c55a53"
 IN_PLACE = {"Walk_Loop": "Walk", "Jog_Fwd_Loop": "Jog", "Sprint_Loop": "Sprint"}
-CLIPS = {*IN_PLACE, "Idle_Loop", "Turn90_L", "Sword_Attack", "Jump_Loop", "Punch_Jab", "Crawl_Exit", "GroundSit_Exit"}
+CLIPS = {
+    *IN_PLACE,
+    "Idle_Loop",
+    "Turn90_L",
+    "Sword_Attack",
+    "Jump_Loop",
+    "Punch_Jab",
+    "Crawl_Exit",
+    "GroundSit_Exit",
+    "Counter_Give",
+    "Interact",
+}
 
 
 def in_place(doc, clip):

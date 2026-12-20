@@ -89,7 +89,7 @@ class RootMotion(unittest.TestCase):
         self.assertEqual(result["sourceSha256"], sha256(MODEL))
         with library(MODEL) as original:
             self.assertEqual(set(clips), set(original.clips))
-        self.assertTrue({"GroundSit_Exit", "Crawl_Exit"}.issubset(clips))
+        self.assertTrue({"GroundSit_Exit", "Crawl_Exit", "Counter_Give", "Interact"}.issubset(clips))
         self.assertAlmostEqual(clips["Walk_Loop"]["translation"][2], 1.3, places=6)
         self.assertAlmostEqual(clips["Sprint_Loop"]["translation"][2], 5.5, places=6)
         self.assertAlmostEqual(clips["Turn90_L"]["yaw"], 90, places=4)
