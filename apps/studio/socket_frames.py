@@ -40,6 +40,19 @@ class Provider:
                 "world": world_fields(rows, changed=set(missing)),
             }
 
+    def preview(self, entry):
+        members = entry.get("members", [])
+        linked = [row["id"] for row in members if row.get("parentNode")]
+        if not linked:
+            return entry
+        # Prefab catalog entries are shared across undo and refreshed
+        # projects. Derived frames belong only to this observation.
+        rows = {row["id"]: dict(row) for row in members}
+        self.fill({"": entry["visual"], **rows}, linked)
+        if any("parentNodeFrame" not in rows[key] for key in linked):
+            raise Problem("attachment_frame", "请在已载入当前骨骼模型的 Windows 工作台中查看组装姿态。")
+        return {**entry, "members": list(rows.values())}
+
     @staticmethod
     def signature(mesh):
         return json.dumps({k: mesh[k] for k in POSE_FIELDS if k in mesh}, sort_keys=True, separators=(",", ":"))

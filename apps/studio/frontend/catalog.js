@@ -52,6 +52,7 @@ function sample(entry,scene){
 const heading=entry=>entry.visual.probe?0:entry.visual.mesh&&!entry.visual.mesh.model.startsWith('@')?150:28;
 async function render(player,canvas,entry,yaw=heading(entry),rise=15,zoom=1,panorama=false,opening){
   const {box,additions,environment}=sample(entry,player.observer),target=box.center;
+  for(const row of additions)delete row.parentNodeFrame;
   const y=rad(yaw),r=rad(rise),back=unit([Math.sin(y)*Math.cos(r),Math.sin(r),Math.cos(y)*Math.cos(r)]);
   const camera={eye:add(target,back),target,up:[0,1,0]};
   const {right,up,front}=cameraBasis(camera);
@@ -122,7 +123,7 @@ export class Catalog{
     $('#paletteLink',this.root).hidden=!this.cards.size;
   }
   async prepare(item){
-    if(!item.pending)return item;
+    if(!item.pending&&!item.members?.some(row=>row.parentNode&&!row.parentNodeFrame))return item;
     const pending=this.loading,key=item.source;
     if(!pending.has(key))pending.set(key,(async()=>{
       let problem;

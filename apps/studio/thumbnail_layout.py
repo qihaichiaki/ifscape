@@ -58,6 +58,8 @@ def picture(entry, files, digests, lighting):
         )
         if key != "p":
             row["parent"] = "p" + item.get("parent", "")
+            if item.get("parentNode"):
+                row.update(parentNode=item["parentNode"], parentNodeFrame=item["parentNodeFrame"])
         if item.get("mesh"):
             mesh = dict(item["mesh"])
             require(not mesh.get("instances"), "请单击查看实例组。", "manual_preview")
@@ -104,6 +106,8 @@ def picture(entry, files, digests, lighting):
     scale = 0.885 / extent
     root["scale"] = [s * scale for s in root["scale"]]
     root["position"] = [-v * scale for v in center]
+    for row in rows.values():
+        row.pop("parentNodeFrame", None)
     return Picture(token, list(rows.values()), media, spread, size)
 
 

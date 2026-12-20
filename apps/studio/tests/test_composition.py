@@ -163,6 +163,11 @@ class Composition(unittest.TestCase):
         sampler.bind()
         sampler.fill({**rows, **owners}, rows)
         self.assertEqual(s.native.observe.call_count, 8)
+        entry = {"visual": owners["b"], "members": [{"id": "/tag", "parent": "", "parentNode": "#1"}]}
+        preview = sampler.preview(entry)
+        self.assertIn("parentNodeFrame", preview["members"][0])
+        self.assertNotIn("parentNodeFrame", entry["members"][0])
+        self.assertEqual(s.native.observe.call_count, 8)
 
     def test_lamp_placement_is_one_validated_reversible_action(self):
         values = {"intensity": 19, "cone": 13.5, "color": "#fface4", "range": 4.5, "shadows": True}
