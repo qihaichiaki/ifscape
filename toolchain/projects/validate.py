@@ -17,7 +17,7 @@ from toolchain.projects.soundbank import check_sound_bank
 from toolchain.projects.acoustics import AcousticCheck
 from toolchain.projects.partition import check_partition
 from toolchain.inspection.replay import validate_replay
-from toolchain.workspace.workspace import policy
+from toolchain.workspace.workspace import policy, redirected
 
 COLOR = re.compile(r"#?[0-9a-fA-F]{6}(?:[0-9a-fA-F]{2})?")
 
@@ -61,19 +61,13 @@ class Check:
             self.issue(path, f"missing, non-canonical or out-of-project path {name!r}")
 
     def inputs(self, folder):
-        # Path.rglob can enter a junction on Windows. Check every directory
-        # before listing it, including links not referenced by the manifest.
-        pending = [self.project.path / folder]
-        while pending:
-            try:
-                item = self.rules.guard_project(pending.pop())
-                if item.is_dir():
-                    pending.extend(item.iterdir())
-                elif (folder == "assets" or item.match("*.json")) and item.is_file():
-                    yield item
-            except (OSError, Problem):
-                self.file = folder
-                self.issue("", "inaccessible, protected or redirected project input")
+        def blocked():
+            self.file = folder
+            self.issue("", "inaccessible, protected or redirected project input")
+
+        for name, item, _ in self.rules.project_files(self.project.path / folder, hidden=True, blocked=blocked):
+            if folder == "assets" or item.match("*.json"):
+                yield name, item
 
     def fields(self, path: str, obj: dict, *, vectors=None, numbers="", flags="", colors=""):
         for key, size in (vectors or {}).items():
@@ -579,8 +573,7 @@ class Check:
             return
         self.reference(path, name)
 
-    def asset(self, file: Path):
-        size = file.stat().st_size
+    def asset(self, file: Path, *, size: int):
         if not size or size > 512 * 1024 * 1024:
             self.issue("", "empty asset or asset exceeds 512 MiB")
             return
@@ -636,18 +629,22 @@ def validate(project: Project) -> dict:
     counts = {"scenes": 0, "tests": 0, "assets": 0}
     for folder in counts:
         # Resolve prefab bindings before checking their model and collision selections.
-        for file in sorted(check.inputs(folder), key=lambda p: (p.suffix.lower() in (".glb", ".gltf"), p)):
-            if folder != "tests" and any(p.startswith(".") or p == "__pycache__"
-                                         for p in file.relative_to(project.path / folder).parts):
+        for name, file in sorted(
+            check.inputs(folder), key=lambda row: (row[1].suffix.lower() in (".glb", ".gltf"), row[1])
+        ):
+            if folder != "tests" and any(p.startswith(".") or p == "__pycache__" for p in name.split("/")):
                 continue
-            check.file = file.relative_to(project.path).as_posix()
+            check.file = name
             counts[folder] += 1
-            if not file.resolve().is_relative_to(project.path):
-                check.issue("", "file outside project")
-                continue
             try:
+                # The directory walk precedes sorting. A link may have been
+                # substituted since then, including to another local file.
+                info = file.lstat()
+                if redirected(info) or file.resolve() != file:
+                    check.issue("", "file outside project or redirected project input")
+                    continue
                 if folder == "assets":
-                    check.asset(file)
+                    check.asset(file, size=info.st_size)
                 elif folder == "scenes":
                     check.scene(read_object(file))
                 else:

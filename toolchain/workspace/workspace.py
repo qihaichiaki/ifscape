@@ -39,14 +39,16 @@ def _recorded_path(value):
     return path
 
 
+def _alias_part(part):
+    return part.endswith((" ", ".")) or ":" in part or re.search(r"~\d+(?:\.[^.]*)?$", part)
+
+
 def _alias(path):
     if os.name != "nt":
         return False
     # A DOS short name or a device/UNC namespace could otherwise bypass an
     # exclusion before we have an opportunity to inspect a directory entry.
-    if (path.drive.startswith("\\\\") or
-            any(part.endswith((" ", ".")) or ":" in part or re.search(r"~\d+(?:\.[^.]*)?$", part)
-                for part in path.parts[1:])):
+    if path.drive.startswith("\\\\") or any(_alias_part(part) for part in path.parts[1:]):
         return True
     # A SUBST drive is not marked as a junction. Query the DOS namespace
     # rather than opening its root, which could itself be an excluded child.
@@ -136,6 +138,55 @@ class Policy:
         if protected_location(path, self.protected()):
             raise Problem("protected_path", "请在存档、反馈与个人设置目录以外选择工程。")
         return path
+
+    def project_files(self, root, *, hidden=False, blocked=None):
+        """Yield relative name, path and metadata under one project input.
+
+        Recheck the full chain before listing each directory. For names
+        returned by that listing, only the immediate child is new. Apply
+        lexical exclusions and private roots before probing that child.
+        """
+        from toolchain.workspace.inventory import protected_location
+
+        pending = [(root, root.name)]
+        while pending:
+            folder, prefix = pending.pop()
+            try:
+                folder = self.guard_project(folder)
+                if not folder.is_dir():
+                    if blocked and folder.exists():
+                        blocked()
+                    continue
+                private = self.protected()
+                aliases = os.name == "nt" and bool(self.exclude or private)
+                for path in folder.iterdir():
+                    part = path.name
+                    if not hidden and (part.startswith(".") or part == "__pycache__"):
+                        continue
+                    if self.excluded(path) or (aliases and _alias_part(part)) or protected_location(path, private):
+                        if blocked:
+                            blocked()
+                        continue
+                    try:
+                        # DirEntry.stat on Windows can report a zero link
+                        # count. Use the file itself to detect hard links.
+                        info = path.lstat()
+                    except OSError:
+                        if blocked:
+                            blocked()
+                        continue
+                    if redirected(info):
+                        if blocked:
+                            blocked()
+                        continue
+                    name = prefix + "/" + part
+                    if stat.S_ISDIR(info.st_mode):
+                        pending.append((path, name))
+                    elif stat.S_ISREG(info.st_mode):
+                        yield name, path, info
+            except (OSError, Problem):
+                if blocked:
+                    blocked()
 
     def guard_inputs(self, folder, game, *, protected=None):
         """Before Studio or validation can read a scene, check the input boundaries.

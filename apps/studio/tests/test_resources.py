@@ -5,7 +5,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 from apps.studio.native import NativeHost
-from apps.studio.resources import Pending, scan
+from apps.studio.resources import Pending, files, scan
 from apps.studio.session import Session
 from apps.studio.tests.environment import ROOT, studio_home
 from apps.studio.tests.test_lighting import dark_room
@@ -90,6 +90,22 @@ class Resources(unittest.TestCase):
         source.mkdir(exist_ok=True)
         (source / "lighting.cpp").write_bytes(b"// relink")
         self.reject("rebuild_required")
+
+    def test_palette_only_reads_eligible_mounted_files(self):
+        src = self.root / "src"
+        src.mkdir(exist_ok=True)
+        (src / "player.hpp").write_bytes(b"// public")
+        (src / ".hidden.hpp").write_bytes(b"// hidden")
+        (self.root / "assets/new.lua").write_bytes(b"return {}")
+        (self.root.parent / "linked").hardlink_to(self.map)
+        with patch("apps.studio.resources.lighting.info", side_effect=AssertionError("read a linked probe")):
+            rows = list(files(self.project, self.s.versions))
+        listed = [f["path"] for f in rows]
+        self.assertEqual(listed, sorted(listed))
+        self.assertIn("src/player.hpp", listed)
+        self.assertNotIn("src/.hidden.hpp", listed)
+        self.assertNotIn("assets/new.lua", listed)
+        self.assertNotIn("assets/灯.ibl", listed)
 
     def test_unrelated_scene_preserves_history(self):
         self.edit("assets/灯.ibl")
