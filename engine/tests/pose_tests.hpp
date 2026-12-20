@@ -2,6 +2,7 @@ void constraintTests() {
     using namespace animation;
     Rig rig;
     rig.nodes.resize(5);
+    rig.parents = {1, 3, -1, 2, -1};
     rig.nodeNames={{"fingertip",0},{"hand",1},{"shoulder",2},{"elbow",3},{"other",4}};
     rig.nodes[0].parent=1; rig.nodes[0].translation={.13f,0,0};
     rig.nodes[1].parent=3; rig.nodes[1].translation={1,0,0};
@@ -21,6 +22,15 @@ void constraintTests() {
     const auto near=[](Vec3 a,Vec3 b) { return glm::length(a-b)<.000025f; };
     const auto position=[](const Pose& p,size_t i) { return Vec3(p.matrices[i][3]); };
     auto p=rig.evaluate(m);
+    rig.ambiguous.insert(1);
+    rejects([&] { rig.evaluate(m); }, "IK must not silently select the first repeated node");
+    reach.node = "#1";
+    check(rig.evaluate(m).matrices == p.matrices, "an explicit node index selects a repeated name");
+    rig.ambiguous.clear();
+    rig.parents[1] = -2;
+    reach.node = "hand";
+    rejects([&] { rig.evaluate(m); }, "a named constraint outside the default scene is inactive too");
+    rig.parents[1] = 3;
     check(near(position(p,1),{1,0,0}) && near(position(p,3),{.5f,std::sqrt(.75f),0}),
           "reach solves a triangle with directed pole");
     check(near(position(p,0),{1.13f,0,0}) && near(position(p,4),{-5,3,7}),

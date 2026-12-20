@@ -121,6 +121,9 @@ struct NodeLayout {
     std::set<size_t> ambiguous;
     std::vector<int> parents; // -1 for a root, -2 for nodes outside the default scene
     std::vector<size_t> sceneOrder;
+    // A simplified rig may omit a named joint. Ambiguous names, invalid
+    // explicit indices and references outside the active scene still fail.
+    std::optional<size_t> findNode(std::string_view key, const std::string& model) const;
     size_t resolve(std::string_view key, const std::string& model) const;
     void select(const NodeRules3D& rules, std::vector<uint8_t>& mask, const std::string& model) const;
 };

@@ -160,6 +160,17 @@ void matchedContactTests(Context& c, const animation::Rig& rig, Json index) {
     auto bad = index;
     bad["feet"]["right"] = "calf_r";
     rejects([&] { MotionMatching3D invalid(c, a.model, bad); }, "reject a binding that skips the foot joint");
+    const auto key = [&](const std::string& node) { return "#" + std::to_string(rig.resolve(node, a.model)); };
+    bad = index;
+    bad["nodes"][1] = key(index["nodes"][0].get<std::string>());
+    rejects([&] { MotionMatching3D invalid(c, a.model, bad); },
+            "a name and its index cannot claim different contact slots");
+    // Run the full matching correction with explicit node addresses. An
+    // index accepted at load time must still move the solved limbs.
+    for (auto& node : index["nodes"])
+        node = key(node.get<std::string>());
+    for (const auto* side : {"left", "right"})
+        index["feet"][side] = key(index["feet"][side].get<std::string>());
     const MotionMatching3D matcher(c, a.model, index);
     MotionQuery3D query;
     query.velocity = {0, 1};

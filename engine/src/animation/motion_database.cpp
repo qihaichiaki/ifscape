@@ -57,11 +57,21 @@ MotionDatabase::MotionDatabase(const Rig& rig, const std::string& file, const Js
         expect(index.contains(key), std::string("/") + key, "missing required field");
     const auto& nodes = index.at("nodes");
     expect(nodes.is_array() && nodes.size() == 3, "/nodes", "expected left, right and hips");
-    std::set<std::string> seen;
+    std::set<size_t> seen;
+    const auto bind = [&](const std::string& key, const std::string& path) {
+        size_t node;
+        try {
+            node = rig.resolve(key, file);
+        } catch (const std::invalid_argument& e) {
+            throw std::invalid_argument(path + ": " + e.what());
+        }
+        expect(seen.insert(node).second, path, "duplicate pose node " + key);
+        return node;
+    };
+    std::array<size_t, 3> joints;
     for (size_t i = 0; i < 3; ++i) {
         const auto path = "/nodes/" + std::to_string(i);
-        auto key = label(nodes[i], path);
-        expect(rig.nodeNames.contains(key) && seen.insert(key).second, path, "missing or duplicate pose node " + key);
+        joints[i] = bind(label(nodes[i], path), path);
     }
     const double fps = number(index, "sampleRate", 10, 120, "");
     expect(index.at("sampleRate").is_number_integer(), "/sampleRate", "expected integer samples per second");
@@ -174,13 +184,10 @@ MotionDatabase::MotionDatabase(const Rig& rig, const std::string& file, const Js
             expect(config.contains(key), path, "missing ankle name");
             leg.ankle = label(config.at(key), path);
             leg.point = nodes[side].get<std::string>();
-            const auto joint = rig.nodeNames.find(leg.ankle);
-            expect(joint != rig.nodeNames.end() && seen.insert(leg.ankle).second, path, "expected distinct ankle name");
-            const auto ankle = joint->second;
+            const auto ankle = bind(leg.ankle, path);
             const auto knee = rig.nodes[ankle].parent;
-            expect(rig.nodes[rig.nodeNames.at(leg.point)].parent == int(ankle) && knee >= 0 &&
-                       rig.nodes[knee].parent >= 0,
-                   path, "expected direct hip, knee, ankle and contact hierarchy");
+            expect(rig.nodes[joints[side]].parent == int(ankle) && knee >= 0 && rig.nodes[knee].parent >= 0, path,
+                   "expected direct hip, knee, ankle and contact hierarchy");
             // A planted reference is more robust than the absolute minimum:
             // the authored sprint itself can briefly dip below the floor.
             heights.clear();

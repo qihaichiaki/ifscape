@@ -214,14 +214,13 @@ Mat4 Sockets::sample(Assets& assets,const World& world,const std::string& id,std
     if (mesh.model.starts_with("@")) throw std::invalid_argument(id+": primitives have no sockets");
     const auto& rig=this->rig(assets,mesh.model);
     const auto base = world.matrix(id);
-    if (node.starts_with("#")) {
-        const auto index = rig.resolve(node, mesh.model);
-        return base * pose(rig, mesh, index, entity.instance).matrices.at(index);
+    size_t index;
+    try {
+        index = rig.resolve(node, mesh.model);
+    } catch (const std::invalid_argument& e) {
+        throw std::invalid_argument(id + ": " + e.what());
     }
-    const auto found=rig.nodeNames.find(node);
-    if (found==rig.nodeNames.end())
-        throw std::invalid_argument(id+": missing glTF node "+std::string(node)+" in "+mesh.model);
-    return base * pose(rig, mesh, found->second, entity.instance).matrices.at(found->second);
+    return base * pose(rig, mesh, index, entity.instance).matrices.at(index);
 }
 Mat4 Sockets::attachment(Assets& assets, const Entity& owner, std::string_view node) {
     const auto& mesh = *owner.mesh;
