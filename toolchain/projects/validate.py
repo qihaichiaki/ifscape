@@ -9,6 +9,7 @@ import struct
 
 from toolchain.assets.models import check_model
 from toolchain.assets.iblfile import inspect_probe
+from toolchain.assets.instances import inspect_instances
 from toolchain.assets.look import inspect_look
 from toolchain.assets.materials import MAPS, problems as material_problems
 from toolchain.projects.project import Problem, Project, read_object
@@ -40,6 +41,7 @@ class Check:
         self.acoustic_scenes = []
         self.partitions = []
         self.node_selections = {}
+        self.instance_selections = {}
 
     def issue(self, path: str, message: str):
         self.issues.append({"file": self.file, "path": path, "message": message})
@@ -333,6 +335,8 @@ class Check:
                 self.morphs(where + "/morphs", mesh["morphs"], mesh.get("model"))
             if "nodes" in mesh:
                 self.nodes(where + "/nodes", mesh["nodes"], mesh.get("model"), mesh.get("lodModel"))
+            if mesh.get("instances", "") != "":
+                self.instances(where, mesh)
             self.constraints(where + "/constraints", mesh.get("constraints", []), mesh.get("model"))
             volumes = mesh.get("occluders", [])
             if not isinstance(volumes, list) or len(volumes) > 64:
@@ -539,6 +543,33 @@ class Check:
             key = tuple(sorted(rules.items())), collision
             self.node_selections.setdefault(name, {}).setdefault(key, self.file + "#" + path)
 
+    def instances(self, path, mesh):
+        field = path + "/instances"
+        file = mesh.get("instances")
+        if not isinstance(file, str) or not file.endswith(".instances") or len(file.encode("utf8", "replace")) > 240:
+            self.issue(field, "expected an assets/*.instances placement file")
+        else:
+            self.reference(field, file)
+        if any(
+            mesh.get(key) for key in ("animation", "blendAnimation", "layers", "constraints", "morphs", "occluders")
+        ):
+            self.issue(field, "placements require a static mesh without animation or occluder capsules")
+        materials = mesh.get("materials")
+        for surface in (mesh, *(materials.values() if isinstance(materials, dict) else ())):
+            color = surface.get("color") if isinstance(surface, dict) else None
+            if (vector(color, 4) and color[3] != 1) or (
+                isinstance(color, str) and len(color.lstrip("#")) == 8 and color[-2:].lower() != "ff"
+            ):
+                self.issue(field, "placements require opaque mesh and material tints")
+                break
+        rules = mesh.get("nodes", {})
+        if isinstance(rules, dict) and all(type(flag) is bool for flag in rules.values()):
+            for name in (mesh.get("model"), mesh.get("lodModel")):
+                if isinstance(name, str) and name.endswith((".glb", ".gltf")):
+                    self.instance_selections.setdefault(name, {}).setdefault(
+                        tuple(sorted(rules.items())), self.file + "#" + field
+                    )
+
     def mesh_collider(self, path, obj, body):
         where = path + "/body3d"
         if body.get("type", "static") != "static":
@@ -553,6 +584,9 @@ class Check:
                 self.issue(where + "/nodes", "node rules require a glTF collision model")
             return  # a game-created mesh, checked at runtime
         if name == "" and isinstance(obj.get("mesh"), dict):
+            if obj["mesh"].get("instances"):
+                self.issue(where + "/model", "placements require an explicit collision proxy")
+                return
             name = obj["mesh"].get("model")
             if rules == {}:
                 rules = obj["mesh"].get("nodes", {})
@@ -589,9 +623,9 @@ class Check:
         if file.name.endswith(".sound.json"):
             self.sound_banks.append(check_sound_bank(self, file))
             return
-        if ext == ".look":
+        if ext in (".look", ".instances"):
             try:
-                inspect_look(file)
+                (inspect_look if ext == ".look" else inspect_instances)(file)
             except (ValueError, OSError) as exc:
                 self.issue("", str(exc))
             return
@@ -602,7 +636,13 @@ class Check:
                 self.issue("", str(exc))
             return
         if ext in (".gltf", ".glb"):
-            check_model(file, self.project.path / "assets", self.issue, selections=self.node_selections.get(self.file))
+            check_model(
+                file,
+                self.project.path / "assets",
+                self.issue,
+                selections=self.node_selections.get(self.file),
+                placements=self.instance_selections.get(self.file),
+            )
             return
         if ext not in (".png", ".wav", ".ogg"):
             return
