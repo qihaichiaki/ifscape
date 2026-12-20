@@ -68,7 +68,15 @@
 6. 窗口保留打开时刻的环境、动画、子对象与接触记录。「开局姿态」把所选根对象放回草稿位置和朝向，「现场姿态」用当前变换。两种视图均只写开局碰撞参数。点击「对比」看试调前后的线框。多选时可逐个贴合、只修改共有字段，或在右侧上方切换单个对象。
 7. 点「应用到草稿」后按 F5 试玩，在交互发生时按 F8 检查现场。检查器的「运行时」显示物理尺寸和接触对象。Ctrl + Z 可撤销整批编辑。Ctrl + S 核对变更后写回。移除碰撞体也会移除其自定义字段，预制体定义本身不变。
 
-物理尺寸和偏移量以米计，不随模型缩放。碰撞中心等于实体位置加世界偏移 `offset`，再加经实体旋转的局部偏移 `localOffset`。铰链门宜用局部偏移，使门轴转动时碰撞体随之摆动。「转局部」保留开局中心，把世界偏移一并换算到局部轴。修改模型比例后，按需重新贴合。
+基本体尺寸和偏移量以米计，不随模型缩放。碰撞原点等于实体位置加世界偏移 `offset`，再加经实体旋转的局部偏移 `localOffset`。铰链门宜用局部偏移，使门轴转动时碰撞体随之摆动。「转局部」保留开局中心，把世界偏移一并换算到局部轴。修改模型比例后，按需重新贴合基本体。
+
+### 核对斜坡、台阶和低模代理
+
+选择根对象，在碰撞窗口把形状切到「静态网格」。默认用对象本身的 GLB 或 glTF。也可在「碰撞来源」选择原点和单位一致的独立代理，例如给一组台阶配一张连续斜面。代理可以单独挂在没有可见模型的根实体上。只取文件默认场景内的静态三角面，碰撞跟随实体的缩放和镜像，忽略 `size`。白点调整网格原点，不改变物理尺寸。网格触发区感应与表面相交的形状。详见[静态碰撞网格](mesh3d.md)。
+
+切到「俯视」，按材质突出路面，再把鼠标移到彩色面片上，可查看源面编号、碰撞材质、坡度和朝向。坡度表示变换后面与水平面的夹角，范围 0° 到 90°。若射线能打到台阶而导航烘焙留下缺口，先看表面是否朝上、坡度是否在允许范围内。源面仍含退化面，运行时命中 `triangle` 则从过滤后的 0 开始计数。用材质和实际落点核对脚步声。
+
+工作台按需读取线框，每个模型均匀显示最多 512 个面。单层优先展示所选对象，最多读取 8 个不同来源并绘制 2048 个面。超出时显示边界或原点。虚线表示抽样或包围盒。预览限制不减少物理引擎使用的面数。由游戏在运行时生成的 `@` 网格请在代码里调整。
 
 ## 逐帧检查出手和触及距离
 
@@ -256,9 +264,15 @@ ifscape studio op --session ID --base N --op edit --args "@changes.json" --json
 ifscape studio capture --session ID --view collision --out door-layer.png --json
 ```
 
-第一条只试算。核对返回的 `items` 和 `changes`，把 `{"changes":[…]}` 存为 `changes.json`，使用返回的 `revision` 作为 `N`。`fit` 可选 `box`、`sphere`、`capsule`、`character`，会按各自模型重算尺寸和局部偏移并清零世界偏移。`set` 只覆盖列出的字段。`suggest:true` 只查看建议。`remove:true` 移除整个组件。`inherit:true` 恢复继承，未继承刚体时会移除组件。这几种编辑计划也可用离线 `studio project` 配合 `transaction`。
+第一条只试算。核对返回的 `items` 和 `changes`，把 `{"changes":[…]}` 存为 `changes.json`，使用返回的 `revision` 作为 `N`。`fit` 选 `box`、`sphere`、`capsule`、`character` 时，会按各自模型重算尺寸和局部偏移、清零世界偏移并移除旧网格代理。`set` 覆盖列出的字段。`suggest:true` 只查看建议。`remove:true` 移除整个组件。`inherit:true` 恢复继承，未继承刚体时会移除组件。这几种编辑计划也可用离线 `studio project` 配合 `transaction`。
+
+`{"ids":["ridge"],"fit":"mesh","set":{"model":"assets/ridge-walk.glb"}}` 试算静态网格，重置两种偏移。省略 `set` 则使用实体自己的模型。保留原有偏移时，可只传 `ids` 与 `set`，显式设置 `shape`、`type` 和 `model`。返回项 `collisionModel` 表示实际碰撞来源，`model` 仍是可见模型。
+
+只读操作 `colliders.mesh` 接受 `{"model":"assets/ridge-walk.glb","offset":0,"limit":64}`，按源面分页，默认 256 面、最多 512 面。传 `sample:true` 并省略 `offset` 可均匀抽样，附 `stamp` 可锁定工程资源。`total` 为源面总数，`triangles` 的每项包含 `face`、`node`、`primitive`、`material` 和三个 `points`。坐标已包含文件内节点层级，仍需应用实体的缩放、旋转和碰撞原点。工具单次读取最多 96 MiB，JSON 头最多 16 MiB，节点和图元各最多 65536 个。
 
 草稿预览成功后，在需要的时刻暂停。碰撞截图使用场景镜头，返回 `source`，以及最多 32 个无模型碰撞体的 `markers` 中心像素，优先列出已选对象。可用 `pick` 参数 `{"view":"collision","point":[789,402]}` 在中心点或线框上反查。`colliders` 参数 `{"scope":"live","ids":["hinge"],"ticks":36}` 查询最近同步的实际现场，可附 `scene`、`generation` 锁定来源。返回中心、刚体属性及与本页对象有关的前 64 条 `contacts`，总数见 `contactCount`。现场查询不提供编辑路径。
+
+`studio op` 的 `capture` 使用 `{"view":"collision"}` 时，`result.meshes` 最多列出 32 个网格的展示方式，`faces` 为完整源面、`sample` 为抽样、`bounds` 为边界、`origin` 为原点。点中网格线时，`pick` 可返回 `sourceFace`、`material`、世界法线 `normal` 和以度计的 `slope`。面积为零的面仅标记 `degenerate:true`，点中替代边界时带 `approximate:true`。运行时过滤后的统计可查 `/resources/collision/models`。
 
 ### 查询动作、骨架与攻击范围
 

@@ -5,8 +5,9 @@ import {same,showTrial,Trial} from './trial.js';
 import {add,sub,mul,bodyFrame,bodyExtent,boxCorners,round,rotation,inverseVec} from './geometry.js';
 import {Guides} from './guides.js';
 import {BodyHandles,dimension} from './collision-handles.js';
+import {meshModel,meshCorners,surfaceAt,modelLimit} from './collision-mesh.js';
 
-const shapes={box:'盒体',sphere:'球体',capsule:'胶囊'};
+const shapes={box:'盒体',sphere:'球体',capsule:'胶囊',mesh:'静态网格'};
 const types={static:'静态',kinematic:'运动学',dynamic:'动态'};
 const zero=[0,0,0];
 const fit=(row,shape)=>({shape,size:row.fit[shape],offset:zero,localOffset:row.fit.localOffset});
@@ -68,13 +69,15 @@ class CollisionDesk extends Trial{
     this.camera=this.initialCamera=this.focusCamera();
     this.initialSource='custom';
   }
-  reset(){for(const row of this.rows)row.draft=row.body3d;}
+  reset(){for(const row of this.rows){row.draft=row.body3d;delete row.motion;}}
   get selected(){return this.single?[this.primary]:this.rows;}
   get present(){return this.selected.filter(r=>r.draft!==null);}
+  get wires(){return this.player.observer.meshWires;}
   values(row){return {...this.defaults,...row.draft};}
   entity(row,b=row.draft){
     const pose=this.follow?this.live.entities[row.id]:null;
     return {id:row.id,position:pose?.position||row.position,rotation:pose?.rotation||row.rotation,
+      scale:pose?.scale||row.scale,mesh:row.model?{model:row.model}:null,
       body3d:b&&{...this.defaults,...b}};
   }
   // Preserve untouched properties per entity. Returning to a field's original
@@ -85,6 +88,7 @@ class CollisionDesk extends Trial{
       if(same(v,this.defaults[k])&&!Object.hasOwn(before,k))delete next[k];
       else next[k]=v;
     }
+    if(next.shape!=='mesh'||!next.model)delete next.model;
     row.draft=next;
   }
   focusCamera(view){
@@ -92,6 +96,11 @@ class CollisionDesk extends Trial{
     const points=[];
     for(const row of this.selected){
       const e=this.entity(row,row.draft||row.body3d||fitted(row));
+      if(e.body3d.shape==='mesh'){
+        const model=meshModel(e);
+        points.push(...meshCorners(e,this.wires.source(model)?.box));
+        continue;
+      }
       const {origin,axes}=bodyFrame(e),half=bodyExtent(e.body3d,axes);
       points.push(...boxCorners([sub(origin,half),add(origin,half)]));
     }
@@ -110,6 +119,16 @@ class CollisionDesk extends Trial{
   bindFields(){
     this.desk.classList.add('body-desk');
     this.handles=new BodyHandles(this);
+    this.frame.addEventListener('pointermove',e=>{
+      if(!this.meshGuide||this.tab!=='shape'||this.pending)return;
+      const p=this.handles.pixel(e);
+      const before=this.frame.classList.contains('compare')&&p[0]<this.after.width*$('#lightWipe input').value/100;
+      const hit=!e.buttons&&!before?surfaceAt(this.meshGuide,p,this.material):null;
+      this.highlight(hit);
+    });
+    this.frame.addEventListener('pointerleave',()=>{
+      this.highlight(null);
+    });
     const band=$('.trial-motion',this.desk);
     band.title='';
     band.insertAdjacentHTML('beforeend',`<div class="body-tools">
@@ -186,15 +205,71 @@ class CollisionDesk extends Trial{
       g.colliders(this.others,new Set(),[],null);
       g.ctx.globalAlpha=1;
     }
+    if(!before&&this.single&&this.tab==='shape'&&this.primary.draft?.shape==='mesh')
+      g.focusMesh={id:this.primary.id,material:this.material,face:this.hover?.index};
     g.colliders(rows,new Set(),this.selected.map(r=>r.id),null);
     if(before)return;
+    this.meshGuide=g.surface?g:null;
     const main=this.single&&rows[this.primary.id]?.body3d?rows[this.primary.id]:null;
     this.handles.draw(g,main);
     const center=main&&bodyFrame(main).origin;
-    $('#bodyCenter').textContent=center?'中心 '+center.map(num).join('   ')+' m':'已启用 '+active.length+' / '+this.selected.length;
+    const reference=main?.body3d.shape==='mesh'?'原点 ':'中心 ';
+    $('#bodyCenter').textContent=center?reference+center.map(num).join('   ')+' m':'已启用 '+active.length+' / '+this.selected.length;
     $('#bodyStatus').textContent=main?main.body3d.sensor?'触发区':'实体':active.length?'批量':'无';
     $('#lightAim').hidden=!main;
     this.filterSummary();
+    this.meshInfo();
+  }
+  meshReady(){
+    if(!this.desk?.isConnected)return;
+    this.baseCamera=null;this.meshInfo();this.schedule();
+  }
+  highlight(hit){
+    if(this.hover?.index===hit?.index)return;
+    this.hover=hit;
+    // Leaving the picture on the way to Apply must not disable the
+    // button. A hover changes the wire overlay, never the edit plan.
+    if(!this.pending&&!this.saving&&this.underCamera===this.camera&&!this.notice.classList.contains('error'))
+      this.render(null,this.after);
+  }
+  meshInfo(){
+    const info=$('#bodyMeshInfo',this.panel);
+    if(!info)return;
+    const sources=new Set(this.present.map(r=>meshModel(this.entity(r))));
+    const current=this.wires.source(sources.values().next().value);
+    const selector=$('#bodyMaterial',this.panel),readout=$('#bodyFace',this.panel);
+    selector.hidden=readout.hidden=true;
+    if(sources.size>1){
+      info.textContent='批量选择了 '+sources.size+' 个来源。切换到单个对象检查源面和材质。';return;
+    }
+    info.classList.toggle('error',!current||!!current.problem);
+    if(!current){info.textContent='请选择静态 GLB 或 glTF 代理。对象本身需要使用文件模型才能直接作为来源。';return;}
+    if(current.problem){info.textContent=current.problem;return;}
+    if(!current.triangles){info.textContent='正在读取模型…';return;}
+    const {triangles,total,sampled}=current;
+    const labels=[...new Set(triangles.map(t=>t.material))];
+    const actual=this.live.resources?.collision?.models?.[current.model];
+    const stats=actual?' · 现场 '+actual.triangles+' 面（剔除 '+actual.discarded+'）':'';
+    info.textContent=(sampled?'均匀抽样 '+triangles.length+' / ':'')+total+' 个源面'+stats+
+      ' · '+labels.slice(0,5).map(v=>v||'未命名').join('、')+(labels.length>5?'…':'');
+    if(!this.single)return;
+    readout.hidden=false;
+    if(this.hover){
+      const {face,material,slope,normal}=this.hover;
+      const direction=Math.abs(normal[1])<1e-6?'竖直':normal[1]>0?'朝上':'朝下';
+      readout.textContent='源面 '+face+' · '+(material||'未命名')+' · 坡度 '+slope.toFixed(1)+'° · '+direction;
+    }else readout.textContent='悬停查源面、材质、坡度和朝向';
+    if(labels.length===1)return;
+    selector.hidden=false;
+    if(selector.dataset.model!==current.model){
+      selector.dataset.model=current.model;
+      selector.replaceChildren(new Option('全部表面材质',''),...labels.map((v,i)=>new Option(v||'未命名',i)));
+      selector.onchange=()=>{
+        this.hover=null;
+        this.material=selector.value===''?null:labels[+selector.value];
+        this.schedule();
+      };
+    }
   }
   histogram(){}
   pickAt(e){
@@ -210,9 +285,25 @@ class CollisionDesk extends Trial{
   }
   proposal(){
     const changes=[];
+    const sources=new Set();
+    let reading=false,blocked='';
     for(const row of this.rows){
       if(row.draft){
         const b=this.values(row),[d,h]=b.size;
+        if(b.shape==='mesh'){
+          if(b.type!=='static')throw Error(row.id+' · 网格碰撞必须使用静态类型。');
+          if(row.scale.some(n=>Math.abs(n)<1e-6||Math.abs(n)>1e5))throw Error(row.id+' · 请检查各轴缩放的绝对值。');
+          const model=meshModel(this.entity(row));
+          const source=this.wires.source(model);
+          // Keep drawing the origin in place of an unavailable mesh.
+          // Do not leave a stale box or sphere on the trial canvas.
+          if(!source)blocked||=row.id+' · 请选择有效的静态模型作为碰撞来源。';
+          else if(sources.size<modelLimit||sources.has(model)){
+            sources.add(model);this.wires.request(model);
+            if(source.problem&&source.code!=='mesh_preview_limit')blocked||=row.id+' · '+source.problem;
+            if(!source.triangles&&!source.problem)reading=true;
+          }
+        }
         if(b.size.some(n=>n<=0))throw Error(row.id+' · 碰撞尺寸应大于零。');
         if(b.shape==='capsule'&&h<=d)throw Error(row.id+' · 胶囊总高必须大于直径。');
         if(b.density<=0||b.friction<0||b.restitution<0||b.restitution>1)
@@ -222,6 +313,7 @@ class CollisionDesk extends Trial{
       }
       if(changed(row))changes.push({path:row.path,value:row.draft});
     }
+    if(blocked||reading)return {changes:[],request:this.baseRequest(),hint:blocked||'正在读取碰撞网格…'};
     const lost=this.selected.some(r=>!this.live.entities[r.id]);
     const removed=this.rows.filter(r=>!r.draft&&r.body3d).length;
     const hint=(removed?'将移除 '+removed+' 个碰撞体及其字段 · ':'')+
@@ -234,6 +326,7 @@ class CollisionDesk extends Trial{
     return list.length&&list.every(v=>same(at(v),at(list[0])))?at(list[0]):null;
   }
   fields(tab){
+    this.hover=this.material=this.meshGuide=null;
     this.tab=tab;
     for(const b of $$('[data-light-tab]',this.desk)){
       const on=b.dataset.lightTab===tab;
@@ -264,11 +357,15 @@ class CollisionDesk extends Trial{
     const number=(k,label,integer)=>`<label class="body-setting"><span>${label}</span>${input(k,label,null,integer)}</label>`;
     const vector=(k,label,axes=['X','Y','Z'])=>`<div class="body-vector"><span>${label}</span>
       <div>${axes.map((a,i)=>`<label>${a}${input(k,label+' '+a,i)}</label>`).join('')}</div></div>`;
+    const hasMesh=this.present.some(r=>r.draft.shape==='mesh');
     if(tab==='motion'){
-      return `<h3>运动方式</h3>${select('type','类型',types)}
+      const motion=hasMesh?
+        '<p class="hint">网格只能静态使用。需要移动的对象请改用基本体。多选时可单独选择其他对象修改运动方式。</p>':
+        `${select('type','类型',types)}
         ${vector('velocity','初速度 · m/s')}
         <div class="body-flags">${flag('gravity','受重力影响')}${flag('lockRotation','锁定旋转')}</div>
-        <p class="hint">静态物体不移动。运动学物体由脚本或速度驱动，动态物体响应重力与碰撞。</p>
+        <p class="hint">静态物体不移动。运动学物体由脚本或速度驱动，动态物体响应重力与碰撞。</p>`;
+      return `<h3>运动方式</h3>${motion}
         <h3>物理材质</h3>${number('density','密度')}${number('friction','摩擦')}${number('restitution','弹性')}
         <p class="hint">弹性从 0 到 1。触发区只检测重叠，不施加接触力。</p>`;
     }
@@ -281,26 +378,44 @@ class CollisionDesk extends Trial{
         <div class="body-pairs"></div>`;
     }
     const shape=this.common('shape');
-    const size=shape==='capsule'?vector('size','尺寸 · m',['直径','总高']):
+    const size=hasMesh?'':shape==='capsule'?vector('size','尺寸 · m',['直径','总高']):
       shape==='sphere'?vector('size','尺寸 · m',['直径']):shape?vector('size','尺寸 · m'):'';
     const missing=this.present.find(r=>r.fit.error);
     const count=this.present.reduce((n,r)=>n+(r.fit.models||0),0);
     const info=missing?missing.id+' · '+missing.fit.error:
       '按 '+count+' 个模型的初始边界估算，包含子级与缩放。'+
       (shape==='box'?'':'球体和胶囊按最宽轴拟合，不覆盖所有角落。');
-    return `<div class="body-shape">${select('shape','形状',shapes)}${flag('sensor','触发区')}</div>
-      <div class="body-fit"><button data-body="fit" ${missing?'disabled':''}>${icon('focus',14)}${this.single?'重新贴合模型':'逐个贴合模型'}</button>
+    const fitTools=hasMesh?shape==='mesh'?this.meshFields():'<p class="hint">多种碰撞形状。请先选择单个对象调整尺寸或来源。</p>':
+      `<div class="body-fit"><button data-body="fit" ${missing?'disabled':''}>${icon('focus',14)}${this.single?'重新贴合模型':'逐个贴合模型'}</button>
         <button data-body="character" title="以根轴为中心，高度取模型全高，直径取身高的 36%（经验起点）" ${missing?'disabled':''}>角色胶囊</button>
       </div>
-      <p class="hint">${esc(info)}</p>
+      <p class="hint">${esc(info)}</p>`;
+    return `<div class="body-shape">${select('shape','形状',shapes)}${flag('sensor','触发区')}</div>
+      ${fitTools}
       ${size}
       ${vector('localOffset','局部偏移 · m')}
       ${vector('offset','世界偏移 · m')}
       <div class="body-options"><button data-body="center">居中</button>
         <button data-body="local" title="保持开局中心，将世界偏移换算到局部轴">转局部</button></div>
       <p class="hint">局部偏移跟随根对象旋转，世界偏移不转动。两者相加，均不随模型缩放。</p>
-      ${this.single?'<p class="hint">拖白点移动中心，拖彩点调尺寸。按 Shift 对称缩放盒体，Ctrl 吸附到 5 cm。</p>':
+      ${shape==='mesh'?'<p class="hint">白点表示网格原点。可拖动偏移，Ctrl 吸附到 5 cm。</p>':
+        this.single?'<p class="hint">拖白点移动中心，拖彩点调尺寸。按 Shift 对称缩放盒体，Ctrl 吸附到 5 cm。</p>':
         '<p class="hint">只修改已启用的碰撞体。切换到单个对象，可直接拖动控制点。</p>'}`;
+  }
+  meshFields(){
+    const files=this.s.assets.filter(f=>f.path.startsWith('assets/')&&/\.(glb|gltf)$/i.test(f.path));
+    const own=this.single&&files.some(f=>f.path===this.primary.model)?' · '+esc(this.primary.model.slice(7)):'';
+    return `<h3>碰撞来源</h3>
+      <select data-field="model" aria-label="碰撞来源">
+        <option value="mixed" disabled>多个来源</option>
+        <option value="">使用自身模型${own}</option>
+        ${files.map(f=>`<option value="${esc(f.path)}">${esc(f.path.slice(7))}</option>`).join('')}
+      </select>
+      <p id="bodyMeshInfo" class="wrap"></p>
+      <select id="bodyMaterial" aria-label="突出表面材质" hidden></select>
+      <p id="bodyFace" class="wrap" hidden></p>
+      <p class="hint">使用默认场景的静态三角面，跟随实体缩放与镜像。高模可另选同原点、同单位的低模代理。触发区只检测与表面相交的形状。</p>
+      <p class="hint">虚线表示抽样或边界。运行时会剔除退化面。</p>`;
   }
   fillValues(except){
     for(const input of $$('[data-field]',this.panel)){
@@ -310,11 +425,12 @@ class CollisionDesk extends Trial{
       if(input.type==='checkbox'){
         input.indeterminate=value===null;input.checked=!!value;
       }else{
-        input.value=value??'';
+        input.value=value??(field==='model'?'mixed':'');
         input.required=value!==null;
       }
     }
     this.fillBits();
+    this.meshInfo();
   }
   fillBits(){
     for(const b of $$('[data-bits]',this.panel)){
@@ -334,7 +450,7 @@ class CollisionDesk extends Trial{
     const accepted=b&&Object.values(this.s.document.values.entities).filter(other=>{
       if(id===other.id)return false;
       const row=this.rows.find(r=>r.id===other.id),a=row?row.draft:other.body3d;
-      return a&&((a.category??1)&b.mask)&&((a.mask??65535)&b.category);
+      return a&&!(a.shape==='mesh'&&b.shape==='mesh')&&((a.category??1)&b.mask)&&((a.mask??65535)&b.category);
     });
     const contacts=this.contacts.filter(c=>!this.single||c.a===id||c.b===id);
     const pairs=contacts.slice(0,6).map(c=>esc(c.a)+' ↔ '+esc(c.b));
@@ -355,12 +471,24 @@ class CollisionDesk extends Trial{
         patch[field]=field==='size'?dimension(b.shape,b.size,+axis,v):vec;
       }else if(field==='shape'&&b.shape!==v){
         const d=Math.max(b.size[0],b.size[2]);
+        if(v==='mesh'){
+          // A newly proposed box is centred on its visual bounds. Its
+          // automatic pivot is not an authored mesh displacement.
+          if(!row.body3d&&same(row.draft,fitted(row)))row.draft={};
+          row.motion=b.type;
+          patch.type='static';
+        }else if(b.shape==='mesh'&&row.motion){
+          patch.type=row.motion;delete row.motion;
+        }
         if(v==='capsule')patch.size=[d,Math.max(d+.001,b.size[1]),d];
         if(v==='sphere')patch.size=Array(3).fill(Math.max(...b.size));
       }
       this.writeBody(row,patch);
     }
-    if(field==='shape')this.fields(this.tab);
+    if(field==='shape'||field==='model'){
+      this.fields(this.tab);
+      if(field==='model'||v==='mesh')this.setCamera(this.focusCamera());
+    }
     else{this.fillBits();this.schedule();}
   }
   action({body,bits,bit}){
@@ -374,6 +502,7 @@ class CollisionDesk extends Trial{
       this.fillValues();this.schedule();return;
     }
     for(const row of this.selected){
+      if(body==='remove'||body==='inherit'||body==='add')delete row.motion;
       if(body==='remove'){row.draft=null;continue;}
       if(body==='inherit'&&row.inherited!=null){row.draft=row.inherited;continue;}
       if(body==='add'){row.draft??=row.body3d||fitted(row);continue;}

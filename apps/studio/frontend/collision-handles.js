@@ -36,6 +36,7 @@ export class BodyHandles{
     this.points.push({p,axes,anchor:origin});
     g.dot(p,6,'#fff','#24404d');
     g.dot(p,2,'#284f59');
+    if(shape==='mesh')return;
     const tips=[];
     axes.forEach((a,i)=>{
       const span=shape==='sphere'||shape==='capsule'&&i===2?size[0]:size[i];

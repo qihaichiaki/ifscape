@@ -45,8 +45,8 @@ export function pose(entities,key,preview){
 export const world=(pose,p)=>add(pose.origin,combine(pose.axes,p));
 export const midpoint=(a,b)=>mul(add(a,b),.5);
 
-// A Body3D is a root, in metres. Its two offsets and dimensions never
-// inherit visual scale. The local component follows the body's orientation.
+// A Body3D is a root, in metres. Its offsets and primitive dimensions
+// never inherit visual scale. Only mesh vertices receive signed scale.
 export function bodyFrame(e,tr){
   const b=e.body3d,axes=tr?.orientation||rotation(e.rotation);
   const base=add(tr?.origin||e.position,b.offset||[0,0,0]);

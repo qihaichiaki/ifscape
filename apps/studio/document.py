@@ -122,6 +122,7 @@ COMPONENTS = {**VOLUMES, "mesh": ANIMATION}
 BODY = {
     "type": "static",
     "shape": "box",
+    "model": "",
     "size": [1, 1, 1],
     "offset": ZERO,
     "localOffset": ZERO,
