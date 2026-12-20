@@ -125,12 +125,7 @@ def proposal(session, plan, recipe, options):
             "recipe_conflict",
         )
     else:
-        used = (
-            session.doc.origins.keys()
-            | session.doc.instances.members.keys()
-            | session.runtime.get("entities", {}).keys()
-        )
-        key = composition.new_id(used, stem)
+        key = composition.new_id(composition.reserved_ids(session), stem)
     file, author = available(session.project, f"{stem}_{draft['sha256'][:10]}")
     ticket = fingerprint([session.stamp, session.doc.content, key, file, recipe, options, draft["sha256"]])
     return {**draft, "ticket": ticket, "file": file, "recipeFile": author, "id": key}
