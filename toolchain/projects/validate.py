@@ -593,10 +593,14 @@ class Check:
         rules = mesh.get("nodes", {})
         if isinstance(rules, dict) and all(type(flag) is bool for flag in rules.values()):
             for name in (mesh.get("model"), mesh.get("lodModel")):
+                if not name or name in ("@sphere", "@cube"):
+                    continue
                 if isinstance(name, str) and name.endswith((".glb", ".gltf")):
                     self.instance_selections.setdefault(name, {}).setdefault(
                         tuple(sorted(rules.items())), self.file + "#" + field
                     )
+                else:
+                    self.issue(field, "placements require an @cube, @sphere or glTF model")
 
     def mesh_collider(self, path, obj, body):
         where = path + "/body3d"

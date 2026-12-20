@@ -463,6 +463,7 @@ AREAS = {
     "engine/src/rendering/texture_stream": "prefetch residency",
     "engine/src/rendering/instances": "instances cli.instances",
     "toolchain/assets/instances": "instances cli.instances",
+    "toolchain/assets/batch.py": "cli.batch cli.instances",
     "docs/instances.md": "instances cli.instances",
     "engine/src/rendering/grading": "cli.look grading",
     "engine/shaders/grading.glsl": "cli.look grading",
