@@ -39,7 +39,7 @@ def files(project, versions):
     ]
     for name, item, size in sorted(paths):
         suffix = item.suffix.lower()
-        if suffix in MEDIA:
+        if suffix in MEDIA or suffix == ".instances":
             if not name.startswith("assets/"):
                 continue
         elif suffix not in (".glb", ".gltf", ".ibl", ".look", ".json", ".lua", ".cpp", ".hpp", ".h"):

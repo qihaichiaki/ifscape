@@ -8,7 +8,7 @@ from time import perf_counter
 from browser import browser, page_for, require, server, shot
 from editing import command, drag, inspect, point, press, save
 from fixtures import build_player
-from apps.studio.tests.scatter_fixture import fixture, MAIN, TREE
+from apps.studio.tests.scatter_fixture import fixture, GROUP, MAIN, TREE
 from toolchain.projects.project import read_object
 
 
@@ -121,6 +121,29 @@ def exercise(page, run, game, reports):
     require((game.path / TREE).read_bytes() == original, "Prefab source changed")
     command(page, run, "view", {"mode": "game"})
     shot(page, reports / "forest.png")
+    press(page, "filter:layers")
+    press(page, "asset:" + GROUP)
+    page.wait_for_selector("#placementInfo h3")
+    require("73 个实例" in page.locator("#placementInfo").inner_text(), "Incorrect instance metadata")
+    shot(page, reports / "instanceInfo.png")
+    press(page, "dismiss")
+    command(page, run, "view", {"mode": "scene"})
+    command(page, run, "compose", {"add": [{"source": "assets/larch.gltf", "id": "crown"}]})
+    require(inspect(run)["selection"] == "crown", "Player has not mounted the new source")
+    press(page, "scatter")
+    page.wait_for_selector(canvas)
+    page.locator("#brushCount").fill("12")
+    page.mouse.click(*position(720, 247))
+    ready()
+    page.locator(".brush-recipe summary").click()
+    page.locator("#brushDraft").click()
+    page.wait_for_selector("#brushInstances")
+    compiled = run.op("plan", {**recipe(), "instances": {}})["instanceDraft"]
+    require(json.loads(page.locator("#brushInstances").input_value()) == compiled["source"], "Instance data mismatch")
+    shot(page, reports / "draft.png")
+    press(page, "dismiss")
+    command(page, run, "undo")
+    require(not inspect(run)["dirty"], "Generating instance data changed the scene")
 
 
 def main():

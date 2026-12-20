@@ -39,6 +39,11 @@ def describe():
         },
         "pivot": "ids[-1]",
         "space": "world",
+        "instanceDraft": {
+            "op": "plan",
+            "options": {"instances": {"clusterSize": 64}},
+            "source": "/instanceDraft/source",
+        },
         "examples": [
             {
                 "copy": {
