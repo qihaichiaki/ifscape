@@ -67,6 +67,8 @@ python ifscape.py hub export $p -p windows --dest ..\trials --zip-only --json
 
 `package` 会复用同名目标，发现本地改动时停止。若目标已包含展开目录，改成只生成 ZIP 时应指定新的 `--dest`。需要保留多个版本时用 `hub export`，每次会创建新的子目录。两者均不上传文件。分享前检查来源和分发许可。
 
+导出会在目标盘暂存新文件，需为新旧两份留足空间。替换前会复核旧版清单、ZIP 和展开目录。另一进程抢先完成交付或有人在压缩期间修改旧版时，当前导出会停止。遇到 `package_busy` 可等另一份导出结束或换用新的 `--dest`。若中途断电、回滚受阻或旧文件被占用，请先查看报错 `directory` 指向的 `.游戏名.ifscape-install` 目录，确认其中的旧文件已找回再清理。
+
 在 JSON 结果中，`archive` 和 `manifest` 给出交付文件路径。只生成 ZIP 时 `zipOnly` 为真，`directory` 为 `null`。耗时只记在本次返回的 `work` 中，不写入交付清单。
 
 | 字段 | 判断依据 |
