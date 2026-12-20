@@ -83,6 +83,7 @@ STUDIO_CHECKS = {
     "studio_indirect",
     "studio_terrain",
     "studio_joints",
+    "studio_actor",
     "studio_assets",
     *STUDIO_SCENES,
     "locations",
