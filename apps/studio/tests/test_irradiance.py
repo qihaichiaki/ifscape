@@ -106,3 +106,37 @@ class Field(unittest.TestCase):
         self.op("save", stamp=self.s.stamp, content=self.s.doc.content)
         self.assertEqual(read_object(self.source)["environment"], {"irradiance": FIELD, **values})
         self.assertEqual(self.file.read_bytes(), self.data)
+
+    def test_live_grid_without_baked_source(self):
+        path = "/environment/diffuseGI"
+        write_json(self.source, {"name": "live", "entities": [], "camera3d": {}})
+        self.s = Session(self.game)
+        grid = dict(grid=[8, 3, 7], at=[-2.8, 0.5, -2.4], spacing=[0.8, 0.9, 0.8], response=0.18)
+        self.assertEqual(self.op("describe")["lighting"]["diffuseGI"]["op"], "lighting.sample")
+        self.assertIs(self.op("lighting")["environment"]["diffuseGI"], False)
+        before = self.s.doc.content
+        for broken in (
+            True,
+            0,
+            {},
+            {**grid, "unknown": True},
+            {**grid, "grid": [2, True, 1]},
+            {**grid, "grid": [128, 1, 65]},
+            {**grid, "at": [0, -100001, 0]},
+            {**grid, "spacing": [1, 0.024, 1]},
+            {**grid, "response": 2.01},
+        ):
+            with self.subTest(broken=broken), self.assertRaises(Problem):
+                self.op("edit", path=path, value=broken)
+        self.assertEqual(self.s.doc.content, before)
+        self.op("edit", path=path, value=grid)
+        self.assertEqual(self.s.dimension, "3d")
+        for off in (None, False):
+            self.op("edit", path=path, value=off)
+            self.assertIs(self.op("lighting")["environment"]["diffuseGI"], off)
+            self.op("undo")
+        self.assertEqual(self.op("lighting")["environment"]["diffuseGI"], grid)
+        self.op("save", stamp=self.s.stamp, content=self.s.doc.content)
+        self.assertEqual(read_object(self.source)["environment"], {"diffuseGI": grid})
+        write_json(self.source, {"name": "live", "entities": [], "environment": {"diffuseGI": grid}})
+        self.assertEqual(Session(self.game).dimension, "3d")

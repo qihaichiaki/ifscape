@@ -446,7 +446,7 @@ opening->sample(c.world, static_cast<float>(c.worldTime));
 2. 点「用作环境」打开试调。环境页可以整体旋转光照、调整强度和背景混合。背景混合为 0 时继续使用原天空，光照图仍会替代半球环境光。切回「半球环境光」可停用全局光照图。若想只看环境反射，先降低「日光」的强度。
 3. 要让光照只覆盖一间屋，拖动光照图卡片到地板，或点「放置探针」。新探针宽 8、高 4、深 8 米，采集中心在底面上方 2 米。将其移动、旋转到原采集位置和方向。选中它，点检查器「调整探针」。打开「范围」可看到蓝色外框和过渡带内缘的虚线。框体继承实体及父级缩放，过渡带以米计。盒投影适合室内。较高优先级先占用混合权重。一个模型图元只会选两个相交探针，横跨多间屋的模型建议拆开。
 4. 从「布景」放置聚光灯，再点检查器「调整灯光」。灯片接受 `assets/` 下的 PNG 或 JPEG。局部 −Z 是投影方向，+Y 对应图像上方。使用聚光阴影或灯片时，半锥角至少 0.1°、半径至少 0.01 米。体积散射可从 0.01 试起。点「范围」显示光锥、光程和半径截止处，画面中金色圆点标出灯片上方。
-5. 点「转为点光源」或将半锥角设为 0°，灯会向四周发光。转换前先移除灯片。开启点光阴影时，半径至少 0.01 米。原生 GL 4.3 每盏点光需要六面 512² 阴影图，若不透明灯罩包住灯源，可关闭灯罩的投影。GL 3.3 和 Web 保留点光照明，省略阴影。
+5. 点「转为点光源」或将半锥角设为 0°，灯会向四周发光。转换前先移除灯片。开启点光阴影时，半径至少 0.01 米。原生 GL 4.3 每盏点光需要六面 512² 阴影图，若不透明灯罩包住灯源，可关闭灯罩的投影。Web 保留点光照明，省略阴影。
 6. D3D12 使用光追阴影，投影成本随覆盖的像素和灯数增加。可调「光源半径」控制柔和程度。GL 的「灯光」与「日光」页底部有场景共用的点光阴影上限。默认 4 盏，0 为停用，最多 8 盏。此设置独立于太阳阴影开关。GL 的聚光投影和体积散射各有 8 盏的独立上限。查看试调窗顶部的实际用量，超过预算时可提高关键灯优先级，或关闭装饰灯的阴影。「对比」模式下辅助线只显示在试调一侧。点「应用到草稿」后跨页修改可整体撤销。
 
 ### 让金属映出画面中的物体
@@ -455,17 +455,19 @@ opening->sample(c.world, static_cast<float>(c.worldTime));
 2. 打开「对比」后可点工具栏里的 **PNG**。工作台会把左右两幅原尺寸画面并排下载为一张图，不带辅助线、文字或分隔线。请先暂停动态预览，等画面更新完成。这项功能也适用于镜头、调色和其他光照试调。
 3. 差异图把缩略图各颜色通道的差值绝对值放大四倍。变化占比按任一通道相差至少 3 级计算，范围为 0 到 255。没有变化时，先看播放器报告的方式和状态。DXR 下两侧都保留材质单独开启的倒影。屏幕空间反射只追踪画面内的不透明物体，平面镜优先。
 4. 追踪距离按米计，粗糙度上限控制哪些表面参与。仅屏幕空间反射提供厚度容差。倒影断开时可略增，薄片后方出现拖影时调低。参数和性能限制见[动态反射](lighting.md#让金属映出近处的物体)。
-5. 播放器会报告本帧反射缓冲占用，DXR 还会提示材质倒影的批次数。D3D12 动态反射需要 DXR 1.1。GL 3.3 可保存参数，画面省略屏幕空间反射。点「应用到草稿」后，Ctrl + Z 一次撤销整批修改，Ctrl + S 写入场景。镜头序列中的「环境 → 动态反射」支持参数插值，在序列窗口点「对比」时仍以首帧为参照。
+5. 播放器会报告本帧反射缓冲占用，DXR 还会提示材质倒影的批次数。D3D12 动态反射需要 DXR 1.1。点「应用到草稿」后，Ctrl + Z 一次撤销整批修改，Ctrl + S 写入场景。镜头序列中的「环境 → 动态反射」支持参数插值，在序列窗口点「对比」时仍以首帧为参照。
 
-### 核对烘焙间接光
+### 对比实时光场和烘焙间接光
 
-按[给房间布光](lighting.md)用 `bake --grid` 把间接光烘焙到工程内的 `assets/*.irradiance`。刷新资源后，从「间接光场」点选文件，也可进入「镜头与光照 → 环境 → 烘焙间接光」。这里使用场景的世界坐标。光场不跟随单个对象移动。
+打开「镜头与光照 → 环境 → 间接光场」。Windows 默认在支持 DXR 1.1 的独立显卡上使用 D3D12，其余机器使用 GL 4.3。状态行报告当前取景实际使用的方式。D3D12 优先使用实时光场。GL 4.3 在片元着色器支持至少三个存储块时读取烘焙文件。Web 沿用原环境光。
 
-1. 勾选「只对比间接光」。左侧保留原有环境漫反射，右侧试用烘焙结果。其他待定的光照、取景和调色参数保持一致。混合为 0 时恢复原有漫反射，强度调节烘焙光能。法线偏移按最短格距的比例计算，面板显示对应米数。
-2. 「显示范围与分层采样」叠加首末点的外框和当前高度层。在俯视图单击或用方向键移动选点，读取世界位置、线性平均入射光 RGB 和可视距离。距离来自方向图，最大值为格对角的 1.25 倍。最近值小于最短格距的 5% 时橙框提示临近表面，可据此核对穿墙漏光。俯视图保留本层全部点，密集层在三维画面里会抽样显示。
-3. 「查看范围」临时切到斜视全景。点「还原取景」回到之前的镜头和对比状态。试调默认仅写光照，写入镜头需要额外勾选。点「应用到草稿」后可整组撤销，保存不会改写烘焙文件。静态几何、材质或灯光变化后需要重新烘焙。
+1. 勾选「实时光场 · DXR」，点「居中到镜头目标」。初次布光可以从 8 × 3 × 8 点、1 米间距开始。光场固定在世界坐标中。每轴 1 到 128 点，合计最多 8192 点。每轴间距 0.025 到 100 米。调整首点和间距，让角色经过的门洞两侧都留有采样点。
+2. 可选用[烘焙命令](lighting.md)将间接光写入工程内的 `assets/*.irradiance`。刷新资源后，点选文件，或在试调窗选择「烘焙文件」。用「沿用烘焙范围」把实时光场对齐到同一网格。静态几何、材质或灯光变化后需要重新烘焙。
+3. 勾选「只对比间接光」。左侧保留原有环境漫反射，右侧试用当前光场。启用 DXR 实时光场并选择烘焙文件后，可勾选「左侧使用烘焙文件」。两侧保持相同的取景和调色。混合为 0 时恢复原有漫反射，强度用于调节反弹光能。法线偏移按最短格距的比例计算，面板显示对应米数。
+4. 「查看范围」临时切到斜视全景。调节高度层，在俯视图单击或用方向键选点，核对世界位置。实时点用青色标出位置。烘焙点还可读线性平均入射光 RGB 和可视距离。距离最大值为格对角的 1.25 倍。最近值小于最短格距的 5% 时橙框提示临近表面，可据此核对穿墙漏光。俯视图保留本层全部点，密集层在三维画面里抽样显示。
+5. 点「还原取景」返回之前的镜头和对比状态。试调默认仅写光照，写入镜头需要额外勾选。点「应用到草稿」后可整组撤销，保存不会改写烘焙文件。
 
-状态行显示当前取景的实际启用情况。原生 GL 4.3 且片元着色器支持至少三个存储块时可见烘焙效果。GL 3.3 或 Web 会继续使用原环境光，仍可检查采样、修改选项和保存。
+试调画面使用首帧的两轮追踪，播放时每帧每点更新 256 条主射线。面板分别给出两种开销。响应时间可设为 0 到 2 秒，默认 0.18 秒。按 F5 在连续画面里检查光照变化的滞后与闪烁，或用 `study --history 16` 观察收敛后的画面。
 
 ## 让 Agent 和人检查同一批修改
 
@@ -869,11 +871,9 @@ GL 共享平面镜使用 `/environment/mirrorPoint` 和 `/environment/mirrorNorm
 - 省略 `id` 新建补光。将 `result.add` 交给同一 `revision` 的 `compose`。指定 `id` 时沿用已有灯位，按需取新灯位，向 `edit` 提交非空的 `result.changes`。点光源需传正值 `light.cone` 才会定向。`plan` 和 `compose` 的 `@spot`、`@point` 也能在放置时接受 `light` 字段。
 - 检查 `result.target`、`origin`、`distance`、`inRange`、`diameter` 和 `coreDiameter`。后两项是受半径裁剪的几何直径，点光源按同距离球截面计算。加 `image:true` 得到 `result.png`，与同一时刻的 `capture` 比较实际效果。
 
-打开点光源 `/entities/lantern/light/shadows` 后，D3D12 可用 `/entities/lantern/light/sourceRadius` 设置灯面半径，单位为米。GL 可用 `/environment/pointShadowLimit` 调整全场预算。`lighting` 返回的 `environment.pointShadowLimit` 是创作者设置，GL 下的 `runtime.pointShadowSupported`、`pointShadowLimit`、`pointShadows`、`pointShadowSize` 和 `pointShadowOverflow` 分别反映当前帧的支持情况、实际预算、投影盏数、单面像素边长和略过的请求数。GL 3.3 实际预算为零，略过数包含全部可见点光的投影请求。
+打开点光源 `/entities/lantern/light/shadows` 后，D3D12 可用 `/entities/lantern/light/sourceRadius` 设置灯面半径，单位为米。GL 可用 `/environment/pointShadowLimit` 调整全场预算。`lighting` 返回的 `environment.pointShadowLimit` 是创作者设置，GL 下的 `runtime.pointShadowSupported`、`pointShadowLimit`、`pointShadows`、`pointShadowSize` 和 `pointShadowOverflow` 分别反映当前帧的支持情况、实际预算、投影盏数、单面像素边长和略过的请求数。D3D12 的实际投影方法见 `runtime.shadowMethod`。`shadowLights` 为本帧局部投影灯数，`pointShadows` 为其中的点光数。
 
 传 `{"only":"irradiance","query":"双室"}` 可查场景可用的光场和采样网格。传 `{"only":"irradiance","file":"assets/双室.irradiance","layer":1,"offset":0,"limit":24}` 可查看第二个 Y 层。省略 `layer` 可跨层查询，采样点按 X 最快、再 Y、最后 Z 排列。`items` 中的 `index`、`cell` 从 0 开始，`position` 为世界坐标，`rgb`、`near`、`distance` 分别为线性平均入射光、最近和平均可视距离。单次默认返回 24 点，最多 8192 点。若磁盘版本不同于当前挂载内容，请先核对资源更新。
-
-用 `edit` 合并修改 `/environment/irradiance`、`/environment/irradianceBlend`、`/environment/irradianceIntensity` 和 `/environment/irradianceBias`。文件路径为空即停用。再查询不带 `only` 的 `lighting`，从 `runtime.irradiance` 的 `supported`、`requested` 和 `enabled` 确认播放器是否支持、场景是否请求以及当前帧是否启用。
 
 在灯光试调面板悬停渲染统计可查看当前播放器的灯光预算。D3D12 的 `runtime.clusters.method` 为逐灯遍历 `direct` 或三轴分区 `axes`。`runtime.lights`、`scatteringLights`、`probes` 给出局部灯、参与散射的灯和已加载光照图数。GL 的 `method` 为 `compute` 或 `texture`。计算路径的 `droppedSources` 是光源总量超限，`droppedLightLinks` 是分区引用超限，一盏灯可能计入多个分区。详见[灯光预算](lighting.md#衡量每一盏灯的代价)。
 
@@ -888,3 +888,25 @@ GL 共享平面镜使用 `/environment/mirrorPoint` 和 `/environment/mirrorNorm
   ]
 }
 ```
+
+### 用同一机位试调间接光
+
+暂停后调用 `lighting.sample`。此操作不改场景。默认 `view` 为 `game`，传 `scene` 则继承编辑器的镜头与可见性。可附 `scene`、`generation` 和 `ticks` 锁定现场。以下为 `args`。
+
+```json
+{
+  "image": true,
+  "environment": {
+    "diffuseGI": {
+      "at": [-2.8, 0.5, -2.4],
+      "grid": [8, 3, 7],
+      "spacing": [0.8, 0.9, 0.8],
+      "response": 0.18
+    }
+  }
+}
+```
+
+- 比较 `result.png`，另取 `diffuseGI:false` 查看已配置的烘焙结果，或传 `irradianceBlend:0` 看原环境漫反射。每次请求从当前运行状态独立试算。省略 `image` 返回诊断和改动列表。
+- 从 `result.lighting.irradiance` 读取试调的 `enabled`、`live`、`samples`、`history`、`rays` 和 `gpuBytes`。后端未提供的字段会省略。需要保留时，将非空 `result.changes` 交给同一版本的 `edit`。另查 `lighting` 返回的 `runtime.irradiance` 核对正式现场。
+- `/environment/diffuseGI` 接受完整网格对象或 `false`。烘焙文件由 `/environment/irradiance` 指定，空路径停用文件。两种光场共用 `irradianceBlend`、`irradianceIntensity` 和 `irradianceBias`。

@@ -490,6 +490,7 @@ AREAS = {
     "apps/studio/frontend/shortcut": "shortcuts navigation",
     "apps/studio/frontend/panels.js": "locations studio_assets",
     "apps/studio/frontend/lighting.js": "illumination staging sequence studio_partition studio_indirect studio_assets",
+    "apps/studio/frontend/live-field.js": "studio_indirect",
     "apps/studio/frontend/irradiance.js": "studio_indirect",
     "apps/studio/frontend/reflections.js": "studio_indirect",
     "apps/studio/tests/indirect.py": "studio_indirect",

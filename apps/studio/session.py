@@ -64,7 +64,17 @@ READS = {
 }
 # Samples require a connected, revision-matched frame but do not advance
 # the revision or need another copy of the entire scene in their reply.
-SAMPLES = ("motion", "focus", "moveInView", "overhead", "aimLight", "sequence.sample", "input.sample", "input.extract")
+SAMPLES = (
+    "motion",
+    "focus",
+    "moveInView",
+    "overhead",
+    "aimLight",
+    "lighting.sample",
+    "sequence.sample",
+    "input.sample",
+    "input.extract",
+)
 TRANSPORT = (
     "play",
     "pause",

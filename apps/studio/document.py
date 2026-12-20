@@ -94,6 +94,7 @@ ENVIRONMENT = {
     "iblRotation": 0,
     "iblBackground": 0,
     "irradiance": "",
+    "diffuseGI": False,
     "irradianceIntensity": 1,
     "irradianceBlend": 1,
     "irradianceBias": 0.06,
@@ -187,7 +188,7 @@ def entity_path(key):
 def stage3d(scene, entities):
     # A scene under construction may only have a camera or a prefab.
     # Purely scripted and unqualified empty scenes retain the 2D default.
-    if any(scene.get("environment", {}).get(k) for k in ("ibl", "irradiance")):
+    if any(scene.get("environment", {}).get(k) for k in ("ibl", "irradiance", "diffuseGI")):
         return True
     return any(k in scene for k in ("camera3d", "ocean", "gravity3d", "partition")) or any(
         "mesh" in e or "probe" in e or "light" in e or "body3d" in e
@@ -234,7 +235,16 @@ def check_flags(value, equivalent, path):
 
 def check_value(path, value, original):
     fields = split(path)
-    if fields == ["partition"]:
+    if fields == ["environment", "diffuseGI"]:
+        require(
+            value is None
+            or value is False
+            or isinstance(value, dict)
+            and value.keys() <= {"grid", "at", "spacing", "response"},
+            "实时光场需要 at、grid、spacing 和可选的 response，关闭请用 false。",
+            path=path,
+        )
+    elif fields == ["partition"]:
         require(value is None or isinstance(value, dict), "请提供分区对象或 null。", path=path)
     elif fields == ["joints3d"]:
         require(
