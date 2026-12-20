@@ -24,8 +24,10 @@ def register(actions):
 
 
 def recipe(file: Path) -> dict:
-    spec = read_object(guard(file))
+    return requirements(file, read_object(guard(file)))
 
+
+def requirements(file: Path, spec: dict) -> dict:
     def valid(condition, path, message):
         if not condition:
             raise Problem("invalid_recipe", message, file=str(file), path=path)
@@ -38,12 +40,47 @@ def recipe(file: Path) -> dict:
     def name(key):
         return isinstance(key, str) and key.strip() and "\0" not in key
 
-    fields(spec, "", {"source", "output", "collection", "animations", "clips", "sockets", "materials", "budget"})
+    fields(spec, "", {"source", "output", "collection", "animations", "clips", "sockets", "materials", "budget", "fbx"})
     for key in ("source", "output", "collection"):
         if key in spec:
             valid(name(spec[key]), "/" + key, "Expected a non-empty name")
     mode = spec.get("animations", "actions")
     valid(mode in ("actions", "tracks", "none"), "/animations", "Choose actions, tracks or none")
+    is_fbx = spec.get("source", "").lower().endswith(".fbx")
+    if "fbx" in spec or is_fbx:
+        valid(is_fbx, "/source", "FBX options require a .fbx source")
+        valid("collection" not in spec, "/collection", "FBX imports the complete file. Omit collection.")
+        valid(mode != "tracks", "/animations", "Choose actions or none for FBX")
+        options = spec.get("fbx", {})
+        fields(options, "/fbx", {"scale", "up", "forward", "textures", "rename"})
+        scale = options.get("scale", 1)
+        valid(
+            type(scale) in (int, float) and 0.001 <= scale <= 1000,
+            "/fbx/scale",
+            "Choose a scale multiplier between 0.001 and 1000",
+        )
+        axes = ("X", "Y", "Z", "-X", "-Y", "-Z")
+        if "up" in options or "forward" in options:
+            valid(
+                options.get("up") in axes
+                and options.get("forward") in axes
+                and options["up"][-1] != options["forward"][-1],
+                "/fbx",
+                "Supply both up and forward on different axes, e.g. Y and -Z",
+            )
+        for field in ("textures", "rename"):
+            pairs = options.get(field, {})
+            valid(
+                isinstance(pairs, dict) and all(name(k) and name(v) for k, v in pairs.items()),
+                "/fbx/" + field,
+                "Expected a map of non-empty names",
+            )
+        valid(not options.get("rename") or mode != "none", "/fbx/rename", "Static imports cannot rename actions")
+        valid(
+            len({k.casefold() for k in options.get("textures", {})}) == len(options.get("textures", {})),
+            "/fbx/textures",
+            "FBX texture names must be unique, ignoring case",
+        )
     for key in ("sockets", "materials"):
         names = spec.get(key, [])
         valid(isinstance(names, list) and all(map(name, names)) and len(names) == len(set(names)),
