@@ -58,7 +58,7 @@ export function form(items,size,ids){
   </aside>`;
 }
 
-export function controls(items,changed){
+export function controls(items,changed,spec){
   const element=id=>$('#brush'+id),target=element('Target'),source=element('Surface');
   const read=id=>element(id).valueAsNumber;
   const toggle=id=>element(id).checked;
@@ -73,7 +73,19 @@ export function controls(items,changed){
     source.disabled=!item.visible||!item.proxy;
     return true;
   }
-  select(items[0].id);
+  if(spec){
+    if(!select(spec.target))throw Error('找不到原配方使用的表面。');
+    source.value=spec.surface??'model';
+    const values={
+      Radius:spec.radius,Spacing:spec.spacing??1,Count:spec.count??32,Seed:spec.seed??1,
+      SlopeMin:spec.minSlope??0,SlopeMax:spec.maxSlope??90,HeightMin:spec.minHeight??'',HeightMax:spec.maxHeight??'',
+      ScaleMin:spec.scale?.[0]??1,ScaleMax:spec.scale?.[1]??1,YawMin:spec.yaw?.[0]??0,YawMax:spec.yaw?.[1]??360,
+      Lift:spec.lift??0,Anchor:spec.anchor??'base'
+    };
+    for(const [id,value] of Object.entries(values))element(id).value=value;
+    element('Strict').checked=!!spec.strict;
+    element('Align').checked=!!spec.align;
+  }else select(items[0].id);
   $('.brush-form').oninput=e=>{
     if(e.target===target)select(target.value);
     changed(e.target===source||e.target===target);
@@ -85,17 +97,20 @@ export function controls(items,changed){
     select,radius:()=>read('Radius'),
     copy(ids,strokes){
       if($$('.brush-form input:invalid').length)throw Error('请检查标红的数值。');
-      const spec={target:target.value,surface:source.value,strokes,radius:read('Radius'),spacing:read('Spacing'),
+      const recipe={target:target.value,surface:source.value,strokes,radius:read('Radius'),spacing:read('Spacing'),
         count:read('Count'),seed:read('Seed'),strict:toggle('Strict'),anchor:element('Anchor').value,
         minSlope:read('SlopeMin'),maxSlope:read('SlopeMax'),scale:pair('Scale'),yaw:pair('Yaw'),
         lift:read('Lift'),align:toggle('Align')};
-      if(element('HeightMin').value)spec.minHeight=read('HeightMin');
-      if(element('HeightMax').value)spec.maxHeight=read('HeightMax');
-      return {ids,scatter:spec};
+      if(element('HeightMin').value)recipe.minHeight=read('HeightMin');
+      if(element('HeightMax').value)recipe.maxHeight=read('HeightMax');
+      if(spec?.avoid)recipe.avoid=spec.avoid;
+      return {ids,scatter:recipe};
     }
   };
 }
 
 export function footer(){
-  return btn('dismiss','','取消','取消')+btn('applyBrush','plus','将散布结果加入场景草稿','添加到草稿','primary','disabled');
+  return '<span id="brushFile" role="status"></span>'+btn('dismiss','','取消','取消')+
+    '<button id="brushBake" disabled title="试算单个静态模型并保留绘制配方">烘焙为实例组…</button>'+
+    btn('applyBrush','plus','将散布结果加入场景草稿','添加到草稿','primary','disabled');
 }

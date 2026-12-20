@@ -5,12 +5,12 @@ import {openFrame,waitForPlayer} from './player.js';
 import {sample,initial,checkFrame} from './sequence-data.js';
 import {sampleInput} from './controller-data.js';
 
-function ready(app,sequence){
+function ready(app,sequence,brush){
   const observer=app.player.observer;
   if(app.review.active)throw Error('请先结束反馈回看。');
   if(app.scenes.foreign)throw Error('请先打开现场源文件，或停止试玩回到编辑场景。');
   const ownSave=sequence?.local&&app.trial?.saving&&app.trial.pendingFile===sequence.file;
-  if(($('#modal').open&&!ownSave)||observer.placement.active||observer.placing||observer.drag)
+  if(($('#modal').open&&!ownSave&&!brush)||observer.placement.active||observer.placing||observer.drag)
     throw Error('请先完成当前试调、放置或拖动。');
 }
 
@@ -80,8 +80,11 @@ export async function reviewResources(app){
 export async function reloadResources(app,args){
   const p=app.player,s=app.state;
   if(s.revision!==args.revision||s.editorScene!==args.scene)throw Error('工程已变动，请重新检查。');
-  const {sequence,input}=args,track=sequence||input;
-  ready(app,track);
+  const {sequence,input,instances}=args,track=sequence||input;
+  const brush=instances?.local&&app.brushSave?.file===instances.file?app.brushSave:null;
+  if(instances?.local&&!brush)throw Error('已中止烘焙。');
+  ready(app,track,brush);
+  brush?.check();
   if(track){
     if(p.native&&p.stopped)await p.operate('pause');
     checkFrame(app,track.expected);
@@ -106,6 +109,7 @@ export async function reloadResources(app,args){
   try{
     if(p.native){
       await p.call('prepare',{key:args.key,recording:clip});
+      brush?.check(true);
       const accepted=await api('ui',{v:1,session:s.session,copy:s.copy,base:s.revision,
         op:'resources.accept',args:{key:args.key}});
       await app.install(accepted,'',{lastClip:lastClip||p.lastClip});
@@ -113,8 +117,8 @@ export async function reloadResources(app,args){
     }
     endpoint=await waitForPlayer(frame);
     if(!endpoint||app.closed)throw Error('工作台已断开。');
-    if(s.dirty){
-      const check=endpoint.patchFiles(s.document.files,'reloadData');
+    if(s.dirty||args.draftFiles){
+      const check=endpoint.patchFiles(args.draftFiles||s.document.files,'reloadData');
       if(!check.ok||!check.reload?.accepted)throw Error(check.errors?.join('\n')||'更新后草稿无法挂载。');
     }
     const {scene,seed,arrival,steps}=clip;
@@ -127,6 +131,9 @@ export async function reloadResources(app,args){
       if(input)await sampleInput(endpoint,input.recording);
       else await sample(endpoint,{...initial(app),keys:sequence.keys},true);
     }
+    if(instances&&(reply.final.scene!==args.scene||reply.final.entities[instances.id]?.mesh?.instances!==instances.file))
+      throw Error('开局未找到散布组，已中止烘焙。');
+    brush?.check(true);
     const accepted=await api('ui',{v:1,session:s.session,copy:s.copy,base:s.revision,
       op:'resources.accept',args:{key:args.key}});
     await app.install(accepted,'',{frame,endpoint,clip,reply,lastClip:lastClip||p.lastClip});
@@ -148,5 +155,7 @@ function refreshed(app,args,lastClip,clip,track){
   const p=app.player,message='已更新 '+args.count+' 个文件 · '+p.last.scene+' · 第 '+p.ticks+' 步';
   app.toast(message);app.log(message);
   return {files:args.count,ticks:p.ticks,scene:p.last.scene,replayed:clip===lastClip,
+    ...(args.instances?{id:args.instances.id,file:args.instances.file,recipeFile:args.instances.recipeFile,
+      source:args.instances.source,count:args.instances.count}:{}),
     ...(track?{file:track.file,source:track.source}:{})};
 }

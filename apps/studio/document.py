@@ -246,9 +246,10 @@ class Addition:
 class SceneCheck(Check):
     """Reuse verified partition summaries across draft edits."""
 
-    def __init__(self, project, scene_index=None):
+    def __init__(self, project, scene_index=None, *, pending_instance=None):
         super().__init__(project)
         self.scene_index = scene_index
+        self.pending_instance = pending_instance
 
     def has_partition(self, name):
         if self.scene_index:
@@ -256,6 +257,8 @@ class SceneCheck(Check):
         return super().has_partition(name)
 
     def reference(self, path, name, prefix="assets/"):
+        if self.pending_instance and name == self.pending_instance and path.endswith("/mesh/instances"):
+            return
         if prefix == "scenes/" and self.scene_index and isinstance(name, str) and name in self.scene_index.cache:
             return
         super().reference(path, name, prefix)
@@ -324,7 +327,7 @@ class Document:
 
     def check(self, docs, *, scene_index=None):
         index = scene_index or self.scene_index
-        check = SceneCheck(self.project, index)
+        check = SceneCheck(self.project, index, pending_instance=getattr(self, "pending_instance", None))
         check.file = self.scene
         check.scene(docs[self.scene], library=self.library)
         require(not check.issues, "场景校验未通过。", "invalid_scene", issues=check.issues[:8])
@@ -374,6 +377,8 @@ class Document:
                 require(self.three, "请选择三维场景。", path=path)
                 return obj, name, body_fields(merge(prefab, obj)), self.scene
             section = fields[2]
+            if fields[2:] == ["mesh", "instances"] and not member and (obj.get("mesh") or {}).get("instances"):
+                return obj["mesh"], name, obj["mesh"][name], self.scene
             if len(fields) == 4 and name in COMPONENTS.get(section, {}):
                 active = merge(prefab, obj).get(section)
                 require(isinstance(active, dict), "只能调整已有组件。", path=path)
@@ -622,6 +627,8 @@ class Document:
             require(isinstance(change, dict), "无效修改。")
             path = change.get("path")
             fields = split(path)
+            if not recovery and fields[0] == "entities" and fields[2:] == ["mesh", "instances"]:
+                raise Problem("read_only", "请通过重绘散布组替换实例资源。", path=path)
             if "file" in change:
                 expected = "game.json" if fields[0] == "config" else self.scene
                 require(change["file"] == expected, "这条修改属于其他源文件。", "wrong_scene", file=expected)

@@ -199,7 +199,9 @@ export class Panels{
       if(s.dimension==='3d'&&!member?.path)html+=btn('extractPrefab','prefab','从当前草稿导出所选层级','导出新预制件','stage-link');
       const res=e.sprite?.texture||e.mesh?.model;
       if(e.mesh?.instances)html+=group('静态实例组','layers',
-        btn('asset:'+e.mesh.instances,'layers','查看实例数量和簇信息',e.mesh.instances.split('/').at(-1),'stage-link'));
+        btn('asset:'+e.mesh.instances,'layers','查看实例数量和簇信息',e.mesh.instances.split('/').at(-1),'stage-link')+
+        (e.mesh.instances.startsWith('assets/instances/grove_')&&!member?
+          btn('redrawBrush','grid','重新打开散布配方，保留已生成的文件','重绘散布组','stage-link'):''));
       if(res)html+=group(objectKind,e.mesh?'cube':'image',`<div class="kv"><span>资源</span><span title="${esc(res)}">${esc(res.split('/').at(-1))}</span>${e.sprite?`<span>图层</span><span>${e.sprite.layer??0}</span><span>尺寸</span><span>${e.sprite.size?.join(' × ')??'自动'}</span>`:''}${e.parent?`<span>父级</span><span>${esc(e.parent)}</span>`:''}</div>`);
     }else if(id){
       const hint=cell?this.app.scenes.cellInfo(cell)+btn('partition:'+cell.id,'globe','在分区图中定位','定位分区 · '+cell.id,'stage-link'):

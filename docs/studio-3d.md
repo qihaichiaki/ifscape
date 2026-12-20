@@ -385,11 +385,17 @@ ifscape studio op --session ID --base N --op compose --args "@layout.json" --jso
 - 可省略 `minHeight`、`maxHeight`。坡度以度为单位，默认 0 至 90。`anchor` 默认 `base`，可选 `pivot`。`align` 默认关闭。`yaw` 默认 `[0,360]`，`scale` 默认 `[1,1]`，均按从小到大填写。`lift` 默认 0，沿世界 Y 方向加到筛选后的高度。
 - `sites` 是抬高后的世界坐标，`normals` 是对应的朝上面法线。`pattern` 返回 `copies`、`shortfall`、`attempts` 和 `rejected`，分别表示实际数量、缺额、尝试次数和各原因的淘汰次数。取样次数有上限，缺额不代表没有更多可行位置。`strict` 默认关闭。没有有效落点，或开启 `strict` 后出现缺额，`compose` 返回 `scatter_shortfall` 且保留草稿。
 
-### 试烘焙静态实例组
+### 烘焙与重绘静态实例组
 
 单个可见的静态网格根对象可用于生成实例清单。各轴缩放需要为正，模型可以有遮罩和远景版本。包含子级、碰撞体、蒙皮、形变目标、动画或半透明材质的布景，请保留为可编辑对象。
 
-在「散布」中展开「查看配方」，点「生成实例清单」可以核对编译后的字节数和模型。清单只含新增实例，不写文件。也可在 `plan` 参数中与 `copy` 并列加入 `"instances":{"clusterSize":64}`，每簇可容纳 8 至 512 个位置。读取返回的 `instanceDraft`。其中 `mesh` 是整组共用的模型和材质，`source` 是可直接保存为 `art/field.json` 的 `{"instances":[...]}`。用 `ifscape asset instances art/field.json -o assets/field.instances` 可以在工程目录编译出新资产，核对输出的 `sha256` 是否和试算一致。
+1. 用原件绘制笔画，点「烘焙为实例组…」试算。预览中的青色标记对应全部落点，模型只抽样显示。确认数量、目标文件后点「确认烘焙」。独立播放器试载期间可点「中止烘焙」或按 Esc，保留笔画。
+2. 试载通过后会新建 `assets/instances/*.instances` 和 `art/scatter/*.json`。前者随工程资源交付，后者仅供创作，保存笔画、种子、原件和表面引用。每批在场景草稿中只增加一个静态网格根，原件保持独立。按 Ctrl + S 才会保存场景。撤销、放弃草稿或删除对象均保留已生成的文件，便于重做和复用。
+3. 在检查器中选择实例根的「重绘散布组」。调整落点后点「试算新版本…」，确认时沿用原 ID，仅替换草稿中的 `mesh.instances`。重绘依赖原场景、原件、表面和同名作者配方。绘制按世界坐标进行，实例根需保持默认变换、可见且没有父级。共享模型或材质若已单独调整，请从原件新建散布组。
+
+**AI 协作**　向 `plan` 传入 `copy` 和 `instances:{"clusterSize":64}`，每簇可容纳 8 至 512 个位置。返回的 `instanceDraft` 含 `id`、`file`、`recipeFile`、`count`、`sha256` 和 `ticket`。在线会话以这次试算的修订号为 `base`，把相同的 `copy`、`instances` 和 `ticket` 一起传给 `instances.bake`。成功后 `result` 给出文件位置和实例数。操作会重置到当前场景开局。重绘先调用 `instances.read` 并传 `{"id":"grove_crown"}`，保留返回的 `instances` 中的 `replace` 和 `recipeSource`，修改 `copy.scatter` 后重新试算。遇到 `stale_instances` 或 `recipe_conflict` 请重新读取并核对差异。
+
+仅需清单时，在「散布」中展开「查看配方」并点「生成实例清单」。清单只含新增实例，不写文件。命令行可从上述 `instanceDraft` 取得共享的 `mesh` 和 `source`。将 `source` 单独保存为 `art/field.json`，用 `ifscape asset instances art/field.json -o assets/field.instances` 编译新资产，核对输出的 `sha256` 是否和试算一致。非默认簇大小需附加 `--cluster-size`。
 
 在资源面板打开「实例组」查看实例数量、簇数、原点范围、显存估算和场景引用。命令行使用 `catalog.preview`，参数如 `{"source":"assets/field.instances"}`。工作台在打开时校验文件版本，位置范围为组内各实例原点的合并边界。
 
