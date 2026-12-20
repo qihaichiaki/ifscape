@@ -50,10 +50,10 @@ class SceneLibrary:
                     "source_conflict",
                     file=name,
                 )
-            for name, data in doc.library.files.items():
+            for name in doc.instances.hashes:
                 file = s.project.path / name
                 require(
-                    file.resolve() == file and file.is_file() and file.read_bytes() == data,
+                    file.resolve() == file and file.is_file() and file.read_bytes() == doc.library.files[name],
                     "预制件已在外部更改。请先核对资源更新。",
                     "source_conflict",
                     file=name,

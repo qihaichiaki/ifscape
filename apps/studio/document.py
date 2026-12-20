@@ -10,12 +10,12 @@ from toolchain.assets.materials import problems as material_problems
 from toolchain.build.identity import fingerprint
 from toolchain.workspace.locations import linked
 from toolchain.projects.project import Project, Problem, parse_object
-from toolchain.projects.prefabs import PrefabLibrary, flatten
+from toolchain.projects.prefabs import PrefabLibrary, flatten, pointer, source_path
 from toolchain.projects.validate import Check, merge, vector
 from . import writeback
 from .bounds import model_info
-from .instances import Instances
-from .transforms import world_fields, to_local
+from .instances import External, Instances
+from .transforms import local_batch, world_fields
 
 ZERO = [0, 0, 0]
 DEFAULTS = {"position": ZERO, "rotation": ZERO, "scale": [1, 1, 1], "visible": True}
@@ -457,7 +457,13 @@ class Document:
         # prefab instance stays a sparse instance, including any null masks.
         for path, value in patch.items():
             fields = split(path)
-            if len(fields) == 2 and fields[0] == "entities":
+            if len(fields) == 2 and fields[0] == "prefabs":
+                definitions = docs[self.scene].setdefault("prefabs", {})
+                if value is None:
+                    definitions.pop(fields[1])
+                else:
+                    definitions[fields[1]] = value
+            elif len(fields) == 2 and fields[0] == "entities":
                 key = fields[1]
                 if value is None:
                     rows.pop(key)
@@ -502,6 +508,16 @@ class Document:
             if patch.get(path, missing) == self.persisted.get(path, missing):
                 continue
             fields = split(path)
+            if fields[0] == "prefabs":
+                result.append(
+                    {
+                        "path": path,
+                        "file": self.scene,
+                        "before": self.source[self.scene].get("prefabs", {}).get(fields[1]),
+                        "value": docs[self.scene].get("prefabs", {}).get(fields[1]),
+                    }
+                )
+                continue
             if fields[0] == "entities":
                 key = fields[1]
                 if len(fields) == 2:
@@ -535,6 +551,7 @@ class Document:
         current = self.fields(docs, remember=True)
         content = fingerprint(docs)
         changes = self.differences(patch, docs, rows)
+        self.instances.track(docs[self.scene])
         for key in rows.keys() - self.origins.keys():
             self.origins[key] = patch[entity_path(key)].row
         self.patch = patch
@@ -545,9 +562,11 @@ class Document:
         self.current = current
         self.content = content
 
-    def composed(self, additions, removals):
+    def composed(self, additions, removals, declarations=None):
         """Accept validated placement rows or removals. Never replace a row in place."""
         after = dict(self.patch)
+        for name, definition in (declarations or {}).items():
+            after["/prefabs/" + pointer(name)] = definition
         for key in removals:
             if key not in self.rows and self.instances.owner(key) in removals:
                 continue
@@ -579,6 +598,7 @@ class Document:
         require(isinstance(rows, list) and rows and (recovery or len(rows) <= 128), "一次操作需要 1 到 128 个改动。")
         after = dict(self.patch)
         clips = {}
+        targets = {}
         for change in rows:
             require(isinstance(change, dict), "无效修改。")
             path = change.get("path")
@@ -586,6 +606,25 @@ class Document:
             if "file" in change:
                 expected = "game.json" if fields[0] == "config" else self.scene
                 require(change["file"] == expected, "这条修改属于其他源文件。", "wrong_scene", file=expected)
+            if recovery and len(fields) == 2 and fields[0] == "prefabs":
+                key, definition = fields[1], change.get("value")
+                before = self.source[self.scene].get("prefabs", {}).get(key)
+                require(
+                    "value" in change
+                    and key
+                    and path == "/prefabs/" + pointer(key)
+                    and path not in after
+                    and change.get("before") == before
+                    and (before is None) != (definition is None)
+                    and isinstance(definition or before, dict)
+                    and set(definition or before) == {"source"}
+                    and source_path((definition or before)["source"]),
+                    "预制件恢复记录与当前场景不一致。",
+                )
+                if definition:
+                    self.instances.include(External(self.project, key, definition["source"]))
+                after[path] = definition
+                continue
             if recovery and len(fields) == 2 and fields[0] == "entities":
                 # The workspace journal stores whole newly-created rows. This
                 # format is never accepted as an arbitrary public field edit.
@@ -610,6 +649,7 @@ class Document:
                     fields[1] in self.current["entities"], "该对象不在场景草稿中。", "generated_entity", id=fields[1]
                 )
             _, _, old, _ = self.target(path, self.first, self.origins)
+            targets.pop(path, None)
             if change.get("restore") is True:
                 if path in self.persisted:
                     after[path] = self.persisted[path]
@@ -640,12 +680,23 @@ class Document:
             if space == "world":
                 require(len(fields) == 3 and fields[0] == "entities" and fields[2] in ("position", "rotation", "scale"),
                         "只有变换支持世界坐标。")
-                entities = self.fields(self.materialize(after))["entities"]
-                value = [round(x, 8) for x in to_local(entities, fields[1], fields[2], value)]
+                targets[path] = (fields[1], fields[2], value, old)
+                continue
             if value == old:
                 after.pop(path, None)
             else:
                 after[path] = deepcopy(value)
+        if targets:
+            # A mixed local/world transaction needs one local snapshot.
+            # A pure world batch reuses the immutable current draft.
+            entities = (
+                self.current["entities"] if after == self.patch else self.fields(self.materialize(after))["entities"]
+            )
+            for path, value in local_batch(entities, targets):
+                if value == targets[path][3]:
+                    after.pop(path, None)
+                else:
+                    after[path] = value
         self.record(after, args.get("label", rows[0]["path"]), actor)
 
     def record(self, after, label, actor):

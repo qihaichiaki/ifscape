@@ -13,7 +13,7 @@ from toolchain.build.identity import identify, fingerprint, verify_build
 from toolchain.projects.project import Project, Problem, VERSION, build, parse_object, read_object, projects
 from .document import CAMERAS, Document, require, valid_value
 from . import writeback, records, comparison, composition, lighting, resources, sequences, collision
-from . import collision_mesh, inputs
+from . import collision_mesh, inputs, prefab_export
 from .scenes import SceneLibrary
 from toolchain.projects.validate import Check
 from toolchain.inspection.replay import validate_replay
@@ -37,6 +37,8 @@ READS = {
     "sequence.read",
     "input.read",
     "catalog",
+    "catalog.preview",
+    "prefab.extract",
     "plan",
     "scenes",
     "source",
@@ -85,6 +87,7 @@ OPERATIONS = (
     "resources.reload",
     "sequence.save",
     "input.save",
+    "prefab.export",
     "undo",
     "redo",
     "discard",
@@ -123,6 +126,8 @@ AUTHORING = {
     "transaction",
     "sequence.save",
     "input.save",
+    "prefab.export",
+    "prefab.extract",
 }
 
 
@@ -557,7 +562,7 @@ class Session:
                 return self.library.source(a)
             if (
                 op in AUTHORING
-                or op in ("document", "catalog", "lighting", "diff")
+                or op in ("document", "catalog", "catalog.preview", "lighting", "diff")
                 or (op == "colliders" and a.get("scope", "draft") == "draft")
             ):
                 requested = a.get("scene", self.doc.scene)
@@ -586,13 +591,20 @@ class Session:
                 return self.doc.packet()
             if op == "catalog":
                 return composition.listing(self, a)
+            if op == "catalog.preview":
+                entry = composition.resolve(self, a.get("source"))
+                return {"revision": self.revision, "item": {k: v for k, v in entry.items() if k != "row"}}
+            if op == "prefab.extract":
+                return prefab_export.prepare(self, a)
             if op == "lighting":
                 return lighting.listing(self, a)
             if op == "colliders":
                 return collision.listing(self, a)
             if op == "plan":
                 plan = composition.plan(self, a)
-                candidate = self.doc.materialize(self.doc.composed(plan["additions"], plan["removals"]))
+                candidate = self.doc.materialize(
+                    self.doc.composed(plan["additions"], plan["removals"], plan["declarations"])
+                )
                 if actor == "ui" and plan["additions"]:
                     objects = self.doc.fields(candidate)["entities"]
                     added = self.doc.instances.expand(plan["additions"])
@@ -834,11 +846,15 @@ class Session:
 
     def compose(self, args, actor):
         plan = composition.plan(self, args)
-        patch = self.doc.composed(plan["additions"], plan["removals"])
+        patch = self.doc.composed(plan["additions"], plan["removals"], plan["declarations"])
         self.doc.record(patch, plan["label"], actor)
         self.doc.undo[-1].selection = (self.selected_ids, plan["selectedIds"])
         self.reconcile(plan["selectedIds"])
-        return {"created": [row["id"] for row in plan["additions"]], "removed": plan["removals"]}
+        return {
+            "created": [row["id"] for row in plan["additions"]],
+            "removed": plan["removals"],
+            "declarations": plan["declarations"],
+        }
 
     def modify(self, op, a, actor):
         if op == "scene.open":
@@ -907,6 +923,8 @@ class Session:
             return result
         elif op == "save":
             return self.save(a, actor)
+        elif op == "prefab.export":
+            return prefab_export.prepare(self, a, write=True)
         elif op == "transaction":
             require(not self.args, "在线操作请先预览再保存。")
             require(a.get("stamp") == self.stamp, "工程版本已变更。", "source_conflict")

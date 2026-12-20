@@ -3,7 +3,27 @@
 from dataclasses import dataclass
 from hashlib import sha256
 
-from toolchain.projects.prefabs import flatten, instance
+from toolchain.projects.prefabs import PrefabLibrary, flatten, instance
+from toolchain.projects.project import Problem
+
+
+def file_hashes(library):
+    return {name: sha256(value).hexdigest() for name, value in library.files.items()}
+
+
+class External:
+    """Resolve just one library file without making it a scene dependency."""
+
+    def __init__(self, project, name, file, versions=None):
+        self.name, self.file = name, file
+        self.library = PrefabLibrary(project)
+        self.definition = {"source": file}
+        self.template = self.library.resolve({name: self.definition})[name]
+        self.hashes = file_hashes(self.library)
+        if versions:
+            for key, digest in self.hashes.items():
+                if versions["resources"].get(key) != digest:
+                    raise Problem("source_conflict", "预制件已在外部修改，请先刷新资源。", file=key)
 
 
 @dataclass(frozen=True)
@@ -34,11 +54,29 @@ class Instances:
     """Only the project resolver reads external files. Never serialize expanded copies."""
 
     def __init__(self, library, scene):
-        self.definitions = scene.get("prefabs", {})
+        self.library = library
+        self.definitions = dict(scene.get("prefabs", {}))
         self.templates = library.resolve(self.definitions)
-        self.hashes = {name: sha256(value).hexdigest() for name, value in library.files.items()}
+        self.hashes = file_hashes(library)
+        self.dependencies = {}
         # Kept across removals so an undo can address the same original member.
         self.members: dict[str, Member] = {}
+
+    def include(self, external):
+        name = external.name
+        if name in self.definitions and self.definitions[name] != external.definition:
+            raise Problem("duplicate_prefab", "此名称已用于其他预制件。", name=name)
+        self.definitions[name] = external.definition
+        self.templates[name] = external.template
+        self.dependencies[name] = external.hashes
+        self.library.files.update(external.library.files)
+        self.library.documents.update(external.library.documents)
+
+    def track(self, scene):
+        # Retain dependencies after undo, so a changed source cannot silently
+        # redefine a redo. Merely browsing the palette never adds one.
+        for key in scene.get("prefabs", {}):
+            self.hashes.update(self.dependencies.get(key, {}))
 
     def expand(self, rows, *, remember=False):
         result = {}

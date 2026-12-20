@@ -47,11 +47,15 @@ python ifscape.py studio open examples/vale --collaborate
 
 ### 共用门、灯具和成组道具
 
-在场景 `prefabs` 中登记[外部预制件](prefabs.md)，例如 `{"Gate":{"source":"assets/kits/gate.prefab.json"}}`。打开资源面板的「预制体」，用名称或来源路径查找并放置。卡片会按组显示模型和相对位置。布景、连续放置和阵列的临时预览合计最多绘制 64 个新增节点，超出部分不计入预览包围盒。提交后按完整层级加载。
+打开资源面板的「预制体」，用名称或来源路径查找[外部预制件](prefabs.md)。可以直接拖入工程里的 `assets/**/*.prefab.json`。工作台按需读取内容，对首次使用的文件按文件名提出一个可用名称，同名时追加数字。单击卡片可核对。放置时自动在场景 `prefabs` 下登记，例如 `{"Gate":{"source":"assets/kits/Gate.prefab.json"}}`。登记与放置共用一次撤销。布景、连续放置和阵列的临时预览合计最多绘制 64 个新增节点，超出部分不计入预览包围盒。提交后按完整层级加载。
 
 在层级里展开实例，可以选择单个子灯、模型或挂点。变换、灯光和材质编辑针对所选实例，保存时只把变更写到场景里的 `children` 对应位置。原件、同名的其他实例、被隐藏的子节点覆盖都保留。点击检查器的「返回实例根」可整组复制、阵列或移除。根上的预制件链接可打开共享定义的预览。刚体只可放在根上。
 
 AI 可用 `source` 查询子节点。例如 `{"id":"east/beam/lamp"}` 得到根对象 `instance.root`、继承定义 `prefab`、本地覆盖 `fields`、参与合成的文件位置 `origins`，以及覆盖写入位置 `sourcePath`。若当前没有覆盖，该位置可以尚不存在。使用返回的 `path` 加字段名编辑，例如 `/entities/east~1beam~1lamp/light/intensity`。`document.instances` 提供实例归属，`document.prefabFiles` 列出已载入的只读来源及摘要。
+
+选中一个场景对象或实例根，在检查器里点「导出新预制件」。工作台提取草稿中此对象和后代的有效属性，默认去掉根的位置和旋转，保留缩放及模型引用。可选保留局部位置和旋转。导出会立即新建独立资产，保留场景、原件和草稿，不会覆盖旧文件。若同时有其他改动或重新载入失败，新文件仍在磁盘，按 Ctrl + Shift + U 核对后再载入。撤销布景不会删除文件。
+
+AI 可用 `catalog` 查看条目的 `file`、`source`、`registered`，用 `catalog.preview` 传 `{"source":"assets/kits/Gate.prefab.json"}` 读取单个条目的层级预览。`plan` 和 `compose` 的 `add` 都接受文件路径或 `prefab:名称`，首次放置的登记项见 `declarations`。同一文件有多种场景定义时请指定名称。用 `prefab.extract` 传 `{"id":"east"}` 查看建议路径、节点数及 ID 改名映射。需要导出时，用对应的 `revision` 提交 `prefab.export`，传 `id`、目标 `file`、`stamp`、`content` 和可选的 `keepPlacement`。随后将返回的 `exported.target` 交给 `resources.reload`，为空时先重新扫描。
 
 ## 从试玩现场回到正确的房间
 
@@ -409,6 +413,8 @@ ifscape studio capture --session ID --view collision --out door-layer.png --json
 ```
 
 每次最多 128 个字段。单项路径可用 `/entities/对象ID/light/intensity`、`/ocean/waveHeight` 等，对象 ID 按 JSON Pointer 转义。预制体仅写所选实例的覆盖值。新字段只在确有差异时写入，其他源字节保持原样。用 `--op diff` 检查草稿，或在工作台按 Ctrl + S 检查后确认。
+
+批量设置 `space:"world"` 时，工作台先处理父级，再按最终父级变换计算子级的局部值。父子同时指定世界位置无需手工排序。非均匀缩放下先解旋转再换算缩放。整组偏移时，已选祖先的后代会跟随祖先，只移动一次。
 
 使用 `ifscape studio op --session ID --op materials --json` 可读取当前所选网格的材质名称、内置设置、场景覆盖、路径前缀和修订号。传入 `--args "@target.json"`，其中内容如 `{"id":"cube"}`，可直接查询其他实例。一次替换一个完整的具名覆盖，材质名也要按 JSON Pointer 转义。如需保留其他参数，请先读取原覆盖或当前适用的通配与内置效果。
 

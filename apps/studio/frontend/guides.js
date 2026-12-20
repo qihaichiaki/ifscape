@@ -1,5 +1,5 @@
 import {add,sub,mul,unit,len,dist,dot,cross,pose,world,rotation,units,lens,distanceToLine,boxCorners,spriteCorners,rad,bodyFrame} from './geometry.js';
-import {bounds} from './staging.js';
+import {bounds,hasParts} from './staging.js';
 import {meshGeometry,meshModel,drawSurface,faceInfo} from './collision-mesh.js';
 
 const colors=['#ff747c','#74df8f','#62a6ff'];
@@ -310,7 +310,8 @@ export class Guides {
     if(player.last.scene!==s.scene)return;
     if(scene.placement.active){scene.placement.guide(this);return;}
     if(!this.lens.flat)this.lights(entities,hidden,id);
-    const group=s.selectedIds.length>1?bounds(scene,entities,s.selectedIds,scene.preview):null;
+    const many=s.selectedIds.length>1;
+    const group=many||!this.lens.flat&&hasParts(scene,id)?bounds(scene,entities,s.selectedIds,scene.preview):null;
     if(group){
       for(const key of s.selectedIds){
         const obj=entities[key];
@@ -335,7 +336,7 @@ export class Guides {
     const tr=pose(entities,id,scene.preview),box=scene.box(e);
     if(!group&&e.sprite)this.path(spriteCorners(e.sprite).map(v=>this.lens.project(world(tr,v))),select,1.5,true,select+'12');
     else if(!group&&box&&(!e.probe||e.mesh))this.box(boxCorners(box).map(v=>world(tr,v)),select+'c4',1.1);
-    const anchor=group?.center||scene.anchor(e,tr),pivot=this.lens.project(anchor);
+    const anchor=many&&group?group.center:scene.anchor(e,tr),pivot=this.lens.project(anchor);
     if(!pivot)return;
     this.pivot={pivot,tr,anchor,box};
     if(!scene.app.scenes.foreign&&s.tool!=='hand'&&s.document.values.entities[id]&&!scene.app.review.active)this.gizmo(s,anchor,pivot,tr);

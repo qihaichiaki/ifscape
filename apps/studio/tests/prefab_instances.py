@@ -4,7 +4,7 @@ import argparse
 from pathlib import Path
 
 from browser import ROOT, browser, page_for, require, server, shot, write_json
-from editing import change, command, inspect, press, save
+from editing import change, command, drag, inspect, point, press, save
 from fixtures import build_player
 from apps.studio.examples import copy_game
 from apps.studio.tests.test_prefab_instances import GATE, LAMP, CHILD, INTENSITY, ROOT_ID, make_gate
@@ -65,7 +65,78 @@ def fixture(work):
     return game
 
 
+def export_and_place(page, run, game, reports):
+    scene = game.path / game.game["scene"]
+    original = scene.read_bytes()
+    file = "assets/prefabs/Jade Arch.prefab.json"
+    command(page, run, "view", {"mode": "scene"})
+    command(page, run, "select", {"id": ROOT_ID})
+    press(page, "extractPrefab")
+    page.wait_for_selector("#prefabFile")
+    page.locator("#prefabFile").fill(GATE)
+    page.locator("#exportPrefab").click()
+    page.wait_for_selector("#prefabError:not(:empty)")
+    page.locator("#prefabFile").fill(file)
+    shot(page, reports / "export.png")
+    page.locator("#exportPrefab").click()
+    button = page.locator('[data-source="prefab:Jade_Arch"]')
+    button.wait_for()
+    require(not inspect(run)["dirty"] and scene.read_bytes() == original, "Export rewrote a source")
+    require("panel" not in read_object(game.path / file)["children"], "An excluded panel leaked into a new prefab")
+    require(not run.op("catalog", {"query": file})["items"][0]["registered"], "Premature registration")
+    button.click()
+    page.wait_for_selector("#modelView")
+    require("登记为 Jade_Arch" in page.locator("#modal").inner_text(), "Missing proposed name")
+    page.locator("#placeName").fill("jade")
+    press(page, "atOrigin")
+    page.wait_for_selector('[data-node="jade/beam/lamp~1"]')
+    diff = run.op("diff")["changes"]
+    require({row["path"] for row in diff} == {"/entities/jade", "/prefabs/Jade_Arch"}, diff)
+    require(run.op("catalog", {"query": file})["items"][0]["registered"], "Missing registration")
+    shot(page, reports / "placed.png")
+    command(page, run, "undo")
+    require(
+        not inspect(run)["dirty"] and not run.op("catalog", {"query": file})["items"][0]["registered"],
+        "Undo split the edits",
+    )
+    command(page, run, "redo")
+    save(page, run)
+    require(read_object(scene)["prefabs"]["Jade_Arch"] == {"source": file}, "Wrong declaration")
+    command(page, run, "undo")
+    save(page, run)
+    require(scene.read_bytes() == original and (game.path / file).is_file(), "Undo destroyed the library asset")
+
+
+def drag_and_transform(page, run, reports):
+    press(page, "catalog")
+    page.locator("#assetSearch").fill(LAMP)
+    button = page.locator('[data-source="prefab:lamp"]')
+    rect = button.bounding_box()
+    drag(page, (rect["x"] + 12, rect["y"] + 12), point(page, 1010, 535), modifier="Alt")
+    page.wait_for_selector('[data-node="lamp"]')
+    require(run.op("source", {"id": "lamp"})["instance"]["file"] == LAMP, "A direct file drop lost its declaration")
+    command(page, run, "undo")
+    require(not inspect(run)["dirty"], "Drag registration survived undo")
+    command(page, run, "select", {"ids": [ROOT_ID, CHILD, "west"]})
+    field = page.locator('[aria-label="整体偏移 Y"]')
+    field.fill("0.5")
+    field.press("Enter")
+    page.wait_for_selector(f'[data-node="{ROOT_ID}"] .changed-dot:not([hidden])')
+    doc = run.op("document")
+    require(doc["world"][CHILD]["position"] == [1, 3.5, 0], "Moved a nested selection twice")
+    require(len(doc["changes"]) == 2, "An inherited child should follow its parent")
+    press(page, "focus")
+    page.wait_for_timeout(250)
+    camera = inspect(run)["view"]["camera"]
+    require(1.9 < camera["target"][1] < 2.4, "Focus excluded the inherited lamps")
+    shot(page, reports / "group.png")
+    command(page, run, "undo")
+    command(page, run, "view", {"camera": {}})
+
+
 def exercise(page, run, game, reports):
+    export_and_place(page, run, game, reports)
+    drag_and_transform(page, run, reports)
     scene = game.path / game.game["scene"]
     original = {name: (game.path / name).read_bytes() for name in (GATE, LAMP)}
     first = inspect(run)

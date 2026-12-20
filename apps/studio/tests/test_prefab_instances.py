@@ -2,6 +2,7 @@
 
 import shutil
 import unittest
+from unittest.mock import patch
 
 from apps.studio.session import Session
 from apps.studio.tests.environment import studio_home
@@ -173,3 +174,124 @@ class PrefabInstances(unittest.TestCase):
         self.assertEqual(node.read_bytes(), next_bytes)
         self.assertEqual(self.scene.read_bytes(), self.raw)
         self.assertEqual(Session(self.game).doc.current["entities"][CHILD]["light"]["intensity"], 24)
+
+    def test_direct_file_placement_is_one_reversible_edit(self):
+        other = "assets/other/lamp.prefab.json"
+        write_json(self.game.path / other, {"source": GATE})
+        self.s = Session(self.game)
+        cards = self.op("catalog", query="lamp.prefab.json")["items"]
+        self.assertEqual([item["label"] for item in cards], ["lamp", "lamp_02"])
+        self.assertTrue(all(not row["registered"] for row in cards))
+        self.assertNotIn(other, self.s.doc.library.files)
+        self.assertEqual(self.op("catalog.preview", source=other)["item"]["memberCount"], 3)
+        self.assertNotIn(other, self.s.doc.library.files)
+        add = [{"source": other, "id": "arch"}, {"source": "prefab:lamp_02", "id": "arc"}]
+        plan = self.op("plan", add=add)
+        self.assertEqual(plan["declarations"], {"lamp_02": {"source": other}})
+        self.assertNotIn(other, self.s.doc.source_hashes)
+        self.assertEqual(self.s.doc.diff(), [])
+        self.op("compose", add=add)
+        self.assertIn("arc/beam/lamp~1", self.s.doc.current["entities"])
+        self.assertIn(other, self.s.doc.source_hashes)
+        self.assertEqual(len(self.s.doc.undo), 1)
+        self.assertEqual(len(self.s.doc.diff()), 3)
+        self.assertEqual(self.op("source", id="arch")["origins"][1], other + "#")
+        self.assertEqual(self.op("compose", add=[{"source": other}])["declarations"], {})
+        self.op("undo")
+        restored = Session(self.game).doc
+        restored.edit({"changes": self.s.doc.diff()}, "recovery", recovery=True)
+        self.assertEqual(restored.docs, self.s.doc.docs)
+        self.op("undo")
+        self.assertEqual(self.s.doc.diff(), [])
+        self.op("redo")
+        self.save()
+        self.assertEqual(read_object(self.scene)["prefabs"]["lamp_02"], {"source": other})
+        self.op("undo")
+        restored = Session(self.game).doc
+        restored.edit({"changes": self.s.doc.diff()}, "recovery", recovery=True)
+        self.assertEqual(restored.docs, self.s.doc.docs)
+        self.save()
+        self.assertEqual(self.scene.read_bytes(), self.raw)
+        self.assertEqual(read_object(self.game.path / other), {"source": GATE})
+
+    def test_world_transform_group_is_atomic_and_independent_of_order(self):
+        doc = self.s.doc
+        root = "/entities/east~101/"
+        child = INTENSITY.removesuffix("light/intensity")
+        # Specify the child first, then move and rotate its parent and
+        # change the orientation of the child's non-uniformly scaled axes.
+        changes = [
+            {"path": child + "position", "value": [4, 6, -1]},
+            {"path": child + "scale", "value": [2, 3, 4]},
+            {"path": child + "rotation", "value": [0, 45, 0]},
+            {"path": root + "rotation", "value": [0, -90, 0]},
+            {"path": root + "position", "value": [-1, 2, 0]},
+            {"path": root + "scale", "value": [-2, 1, 3]},
+        ]
+        with patch.object(doc, "materialize", wraps=doc.materialize) as materialize:
+            self.op("edit", changes=changes, space="world")
+            self.assertEqual(materialize.call_count, 1)
+        first = doc.content
+        world = doc.packet()["world"][CHILD]
+        for item in changes[:3]:
+            for actual, target in zip(world[item["path"].split("/")[-1]], item["value"]):
+                self.assertAlmostEqual(actual, target, places=5)
+        self.op("undo")
+        self.op("edit", changes=changes[::-1], space="world")
+        self.assertEqual(doc.content, first)
+        with self.assertRaises(Problem):
+            self.op("edit", changes=changes + [{"path": root + "scale", "value": [0, 1, 1]}], space="world")
+        self.assertEqual(doc.content, first)
+        self.op("undo")
+        self.op(
+            "edit",
+            changes=[
+                {"path": child + "position", "value": [1, 0.0005, 0], "space": "world"},
+                {"path": root + "scale", "value": [0.0001] * 3},
+            ],
+        )
+        self.assertAlmostEqual(doc.current["entities"][CHILD]["position"][1], 3)
+
+    def test_browsing_another_file_does_not_block_unrelated_draft(self):
+        file = "assets/other/post.prefab.json"
+        write_json(self.game.path / file, {"mesh": {"model": "@cube"}})
+        self.s = Session(self.game)
+        self.op("catalog.preview", source=file)
+        self.op("edit", path=INTENSITY, value=22)
+        write_json(self.game.path / file, {"mesh": {"model": "@sphere"}})
+        self.assertNotIn("blocked", self.op("resources.scan"))
+        with self.assertRaises(Problem) as caught:
+            self.op("compose", add=[{"source": file}])
+        self.assertEqual(caught.exception.code, "source_conflict")
+        self.assertEqual(len(self.s.doc.diff()), 1)
+
+    def test_new_asset_exports_current_edited_tree_only(self):
+        self.op("edit", path=INTENSITY, value=25)
+        self.op("select", id=ROOT_ID)
+        plan = self.op("prefab.extract")
+        self.assertEqual(plan["file"], "assets/prefabs/01.prefab.json")
+        self.assertEqual(plan["nodes"], 3)
+
+        def export(file):
+            return self.op("prefab.export", id=ROOT_ID, file=file, content=plan["content"], stamp=plan["stamp"])
+
+        for file, code in (
+            (GATE, "exists"),
+            ("assets/../a.prefab.json", "bad_output"),
+            ("assets/test.json", "bad_output"),
+        ):
+            with self.assertRaises(Problem) as caught:
+                export(file)
+            self.assertEqual(caught.exception.code, code)
+        result = export(plan["file"])["exported"]
+        self.assertEqual(result["target"], self.op("resources.scan")["target"])
+        asset = read_object(self.game.path / plan["file"])
+        self.assertNotIn("position", asset)
+        self.assertNotIn("panel", asset["children"])
+        self.assertEqual(asset["children"]["beam"]["children"]["lamp~1"]["light"]["intensity"], 25)
+        self.assertEqual(self.scene.read_bytes(), self.raw)
+        self.assertEqual(len(self.s.doc.diff()), 1)
+        with self.assertRaises(Problem) as caught:
+            export(plan["file"])
+        self.assertEqual(caught.exception.code, "source_conflict")
+        self.assertTrue(all((self.game.path / name).read_bytes() == data for name, data in self.files.items()))
