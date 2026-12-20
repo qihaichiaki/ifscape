@@ -53,6 +53,17 @@ dialog:has(.sculpt){width:min(1390px,96vw);max-height:96vh}
 #sculptChanges p{margin:0 0 8px;padding:7px 9px;border-left:2px solid #4a8375;background:#1b292c}
 #sculptChanges small{display:block;margin-top:4px}
 #sculptStrokes{flex:1;min-height:180px;resize:none;padding:8px;font:12px/1.5 var(--mono)}
+#sculptContacts{display:flex;flex-direction:column;gap:9px;height:100%}
+#sculptContacts button,#sculptContacts input{flex:none}
+.sculpt-line{display:flex;gap:6px}
+#sculptContacts .sculpt-line button{flex:1 0 auto}
+#sculptList{min-height:120px;flex:1 0 120px;overflow:auto}
+#sculptList label:not(.sculpt-value){height:29px;padding:0 5px;gap:6px;align-items:center;flex-direction:row;cursor:pointer}
+#sculptList label:hover{background:#304147}
+#sculptList label:has(:checked){background:#254240}
+#sculptList label.near b{color:var(--mint)}
+#sculptList label b{font:11px var(--mono);margin-left:auto;flex:none;color:#f0cba4}
+#sculptList input{margin:0;accent-color:var(--mint)}
 .sculpt-area{min-height:0;flex-direction:column}
 .sculpt-scene{background:#11171d;position:relative;min-height:130px;flex:1;display:grid;place-items:center;
   border-radius:6px;overflow:hidden}

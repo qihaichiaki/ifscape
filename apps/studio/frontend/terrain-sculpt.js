@@ -5,6 +5,7 @@ import {layoutFog} from './staging.js';
 import {cursor} from './terrain-cursor.js';
 import {layout,palette} from './terrain-palette.js';
 import {exchange} from './terrain-share.js';
+import {contacts} from './terrain-contacts.js';
 
 export function canSculpt(app){
   const match=app.state?.editorScene?.match(/^scenes\/([^/]+)\/main\.json$/);
@@ -31,7 +32,7 @@ export async function sculpt(app,mount,legacyRecipe){
   resize.observe($('.sculpt-scene',own));
   let grid,fields,busy=true,writing=false,drag=false,ready=false,original=false,view='current';
   let drawing=false,next=false,version=0,camera=state.editorCamera;
-  const history=[[]];
+  const history=[{strokes:[],follow:[]}];
   let index=0,editing=false;
   const status=$('#sculptStatus'),active=()=>dialog.open&&own.isConnected;
   const save=$('#sculptSave'),undo=$('#sculptUndo'),redo=$('#sculptRedo'),before=$('#sculptBefore');
@@ -57,23 +58,40 @@ export async function sculpt(app,mount,legacyRecipe){
     move:cam=>{camera=cam;draw();},
     drag:value=>{drag=value;buttons();},
     brush:()=>original?null:fields.brush(),
-    commit:stroke=>change([...history[index],stroke])
+    commit:stroke=>change([...history[index].strokes,stroke])
   });
+  const setEditing=mode=>{
+    editing=mode;
+    point.clear();
+    if(fields)fields.read();
+    $('#sculptHint',own).hidden=!!mode;
+    if(mode)$('#sculptInspect',own).textContent=mode==='follow'?
+      '点击画面或勾选列表。橙点是物件原点，绿点是新位置。':'试算只影响预览。返回画笔可继续绘制。';
+    buttons();
+  };
   const updateOffer=exchange(app,dialog,{
     active,fail,say,basis:()=>grid?.basis,
     preview:proposal=>app.op('terrain.view',{...viewArgs(),proposal},undefined,fail),
-    editing:value=>{editing=value;point.clear();buttons();},
+    editing:value=>setEditing(value?'share':false),
     replace:(rows,proposal)=>change(rows,undefined,proposal)
+  });
+  const ground=contacts(app,{
+    active,say,fail,camera:()=>camera,grid:()=>grid,
+    editing:value=>setEditing(value?'follow':false),
+    pick:point=>app.op('terrain.view',{...viewArgs(),point},undefined,fail),
+    apply:follow=>change(history[index].strokes,undefined,undefined,follow)
   });
 
   function buttons(){
-    const count=history[index].length;
+    const count=history[index].strokes.length;
     const disabled=busy||!fields||drag||editing;
     own.setAttribute('aria-busy',String(busy||drawing));
     canvas.dataset.ready=String(ready&&!busy);
     canvas.dataset.count=count;
     undo.disabled=disabled||!index;redo.disabled=disabled||index>=history.length-1;
-    $('#sculptShare',own).disabled=busy||!fields||drag||!ready||original;
+    const review=busy||!fields||drag||!ready||original;
+    $('#sculptShare',own).disabled=review||editing==='follow';
+    ground.update(review||editing==='share');
     $('#sculptFog',own).inert=editing;
     $('#sculptExchange',own).inert=busy;
     before.disabled=disabled||!count;
@@ -113,16 +131,16 @@ export async function sculpt(app,mount,legacyRecipe){
     finally{drawing=false;if(active())buttons();}
   }
 
-  async function change(rows,restore,proposal){
+  async function change(rows,restore,proposal,follow=history[index].follow){
     if(busy||!active()||drag)return;
     busy=true;point.clear();buttons();
-    const result=await app.op('terrain.sculpt',{draft:grid.draft,strokes:rows,proposal},undefined,fail);
+    const result=await app.op('terrain.sculpt',{draft:grid.draft,strokes:rows,proposal,follow},undefined,fail);
     if(!active())return;
     busy=false;
     if(!result){buttons();return;}
     if(restore!==undefined)index=restore;
     else if(grid.ticket!==result.ticket){
-      history.splice(++index,Infinity,rows);
+      history.splice(++index,Infinity,{strokes:rows,follow});
       if(history.length>513){history.shift();index--;}
     }
     grid=result;original=false;
@@ -144,15 +162,16 @@ export async function sculpt(app,mount,legacyRecipe){
   $('#sculptCurrent').onclick=()=>angle(false);
   $('#sculptTop').onclick=()=>angle(true);
   before.onclick=()=>{original=!original;draw();};
-  undo.onclick=()=>change(history[index-1],index-1);
-  redo.onclick=()=>change(history[index+1],index+1);
+  const restore=n=>change(history[n].strokes,n,undefined,history[n].follow);
+  undo.onclick=()=>restore(index-1);
+  redo.onclick=()=>restore(index+1);
   save.onclick=async()=>{
     if(save.disabled)return;
     const out=$('#sculptOut').value.trim();
     if(!out)return say('请输入新场景目录，例如 scenes/valley_02。',true);
     writing=busy=true;buttons();
     say('正在校对源图并生成新场景…');
-    const args={draft:grid.draft,strokes:history[index],out};
+    const args={draft:grid.draft,...history[index],out};
     const check=out===grid.out?grid:await app.op('terrain.sculpt',args,undefined,fail);
     const result=check&&await app.op('terrain.derive',{...args,ticket:check.ticket},check.revision,fail);
     writing=busy=false;

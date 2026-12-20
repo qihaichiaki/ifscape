@@ -136,6 +136,25 @@ class Camera:
         return np.clip(hits, corner, corner + np.array(s.size)[[0, 2]]).tolist()
 
 
+def planes(height, i, j):
+    """Two local planes in each cell, with the same diagonal as terrain_mesh.cells."""
+    tl, tr, bl, br = [height[j + v, i + u].astype(float) for u, v in ((0, 0), (1, 0), (0, 1), (1, 1))]
+    odd = (i + j) % 2 != 0
+    return odd, (
+        (tl, tr - tl, np.where(odd, bl - tl, br - tr)),
+        (np.where(odd, tr + bl - br, tl), br - bl, np.where(odd, br - tr, bl - tl)),
+    )
+
+
+def heights(s, x, z):
+    i = np.clip(np.searchsorted(s.x, x) - 1, 0, len(s.x) - 2)
+    j = np.clip(np.searchsorted(s.z, z) - 1, 0, len(s.z) - 2)
+    u = (x - s.x[i]) / (s.x[i + 1] - s.x[i])
+    v = (z - s.z[j]) / (s.z[j + 1] - s.z[j])
+    odd, pair = planes(s.height, i, j)
+    return np.where(np.where(odd, 1 - u - v, u - v) >= 0, *(base + gx * u + gz * v for base, gx, gz in pair))
+
+
 def intersect(x, z, height, origins, rays, begin, end):
     """Traverse crossed cells in front-to-back order and solve both planes.
 
@@ -162,14 +181,9 @@ def intersect(x, z, height, origins, rays, begin, end):
     dz = z[j + 1] - z[j]
     ax, az = (o[:, 0] - x[i]) / dx, (o[:, 2] - z[j]) / dz
     vx, vz = d[:, 0] / dx, d[:, 2] / dz
-    tl, tr, bl, br = [height[j + v, i + u].astype(float) for u, v in ((0, 0), (1, 0), (0, 1), (1, 1))]
-    odd = (i + j) % 2 != 0
+    odd, pair = planes(height, i, j)
     dist = np.full(len(origins), np.inf)
-    for first in (True, False):
-        if first:
-            base, gx, gz = tl, tr - tl, np.where(odd, bl - tl, br - tr)
-        else:
-            base, gx, gz = np.where(odd, tr + bl - br, tl), br - bl, np.where(odd, br - tr, bl - tl)
+    for first, (base, gx, gz) in zip((True, False), pair):
         den = d[:, 1] - gx * vx - gz * vz
         time = (base + gx * ax + gz * az - o[:, 1]) / np.where(np.abs(den) > 1e-12, den, np.nan)
         u, v = ax + vx * time, az + vz * time

@@ -23,7 +23,11 @@ MAX_POINTS = 128
 def describe():
     return {
         "sources": {"op": "terrain.sources", "args": {"query": "", "limit": 48}},
-        "shared": {"op": "terrain.strokes", "args": ["samples?", "proposal?"], "requires": "Windows Studio brush"},
+        "shared": {
+            "op": "terrain.strokes",
+            "args": ["samples?", "proposal?", "contacts?"],
+            "requires": "Windows Studio brush",
+        },
         "propose": {
             "op": "terrain.propose",
             "args": ["basis", "append|strokes", "label?", "supersede?"],
@@ -37,7 +41,20 @@ def describe():
         "create": {"op": "terrain.create", "args": ["recipe", "value?", "source?", "out", "scene?", "ticket"]},
         "sculpt": {
             "op": "terrain.sculpt",
-            "args": ["scene?", "recipe?", "out?", "strokes", "samples?", "preview?", "keep?", "draft?"],
+            "args": [
+                "scene?",
+                "recipe?",
+                "out?",
+                "strokes",
+                "samples?",
+                "preview?",
+                "keep?",
+                "draft?",
+                "contacts?",
+                "follow?",
+            ],
+            "contacts": {"query": "", "start": 0, "limit": 64},
+            "follow": "Up to 128 static roots, preserve their height above the new surface",
             "tools": ["raise", "lower", "flatten", "smooth", "paint", "erase"],
             "stroke": {
                 "tool": "raise",
@@ -55,6 +72,7 @@ def describe():
                 "scene?",
                 "recipe?",
                 "strokes?",
+                "follow?",
                 "camera3d?",
                 "point?",
                 "trace?",
@@ -65,7 +83,10 @@ def describe():
                 "release?",
             ],
         },
-        "derive": {"op": "terrain.derive", "args": ["scene?", "recipe?", "out", "strokes", "ticket", "draft?"]},
+        "derive": {
+            "op": "terrain.derive",
+            "args": ["scene?", "recipe?", "out", "strokes", "ticket", "draft?", "follow?"],
+        },
         "space": "world",
         "sample": {"op": "terrain.sample", "args": {"ticket": "from terrain.plan with keep=true", "samples": [[0, 0]]}},
         "maxSamples": MAX_POINTS,

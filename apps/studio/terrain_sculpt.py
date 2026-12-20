@@ -42,6 +42,7 @@ class Draft:
 
     def draw(self, strokes):
         self.grid.editor.set(strokes)
+        self.grid.contacts.update()
         if self.viewport:
             self.viewport.invalidate(self.grid.editor.updated)
 
@@ -51,6 +52,7 @@ class Draft:
         out = args.get("out", self.out or self.suggestion)
         output_paths(session.project, out)
         strokes = args.get("strokes", [])
+        follow = grid.contacts.selection(args.get("follow", grid.contacts.chosen))
         ticket = fingerprint(
             [
                 session.stamp,
@@ -61,6 +63,7 @@ class Draft:
                 grid.signature,
                 grid.stamp,
                 strokes,
+                follow,
                 out,
             ]
         )
@@ -68,11 +71,15 @@ class Draft:
             require(args.get("ticket") == ticket, "来源或笔迹已变化，请重新试算。", "stale_preview")
         if "proposal" in args:
             require(
-                self.offer and self.offer["id"] == args["proposal"] and strokes == self.offer["strokes"],
+                self.offer
+                and self.offer["id"] == args["proposal"]
+                and strokes == self.offer["strokes"]
+                and follow == grid.contacts.chosen,
                 "笔迹提案已变化，请重新打开。",
                 "stale_proposal",
             )
         self.draw(strokes)
+        grid.contacts.chosen = follow
         if ticket != self.ticket or "proposal" in args:
             self.offer = None
         self.ticket, self.out, self.strokes = ticket, out, deepcopy(strokes)
@@ -107,6 +114,8 @@ def read(session, args):
     current = active(session)
     surface = current.grid.surface
     plan = dict(scene=current.grid.entry, recipe=current.grid.recipe, strokes=deepcopy(current.strokes))
+    if current.grid.contacts.chosen:
+        plan["follow"] = current.grid.contacts.chosen.copy()
     response = dict(
         revision=session.revision,
         basis=current.basis,
@@ -121,6 +130,10 @@ def read(session, args):
     )
     if "samples" in args:
         response["samples"] = terrain.samples(surface, args["samples"])
+    if "contacts" in args:
+        from .terrain_contacts import page_args
+
+        response["contacts"] = current.grid.contacts.page(*page_args(args))
     if "proposal" in args:
         require(current.offer and current.offer["id"] == args["proposal"], "笔迹提案已过期。", "stale_proposal")
         response["suggested"] = dict(plan, strokes=deepcopy(current.offer["strokes"]))
@@ -194,6 +207,9 @@ def sculpt(session, args, actor):
     try:
         draft = acquire(session, args, actor)
         grid = draft.grid
+        from .terrain_contacts import page_args
+
+        page = page_args(args)
         s = grid.surface
         results = grid.editor
         points = args.get("samples", [])
@@ -222,6 +238,7 @@ def sculpt(session, args, actor):
             globalUnit=results.global_unit,
             authored=len(results.authored),
             changed=[n for _, _, n in results.history],
+            contacts=grid.contacts.page(*page),
         )
         if args.get("preview"):
             report["image"] = "data:image/png;base64," + b64encode(s.preview()).decode("ascii")
