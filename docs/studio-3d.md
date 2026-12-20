@@ -308,6 +308,8 @@ opening->sample(c.world, static_cast<float>(c.worldTime));
 
 在 Studio 开启「本机协作」后，`ifscape studio state --session ID --json` 查看修订号与当前选择。`selection` 是主项，`selectedIds` 按加入顺序列出所选项。用 `ifscape studio op --session ID --base N --op select --args "@selection.json" --json` 切换多选。`selection.json` 的内容例如 `{"ids":["cube","ground"]}`。
 
+大场景按需读取可重复传 `--select`。例如 `ifscape studio state --session ID --full --select /revision --select /document/values/entities/cube/position --json`。`state` 和 `document` 会在工作台端选出字段再传输，结果仍放在 `selected` 下，以完整 JSON Pointer 为键。`document` 操作省略路径开头的 `/document`。对象 ID 中的 `~` 写成 `~0`，`/` 写成 `~1`。字段不存在会返回 `missing_field`。
+
 ### 场景和来源
 
 `studio state` 的 `entryScene`、`editorScene`、`scene` 分别是入口、编辑文件、当前现场。使用完整的工程相对路径，不以单独的对象 ID 跨场景定位。

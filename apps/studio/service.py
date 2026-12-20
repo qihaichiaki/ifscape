@@ -15,6 +15,7 @@ from urllib.parse import parse_qs, urlsplit, unquote
 import webbrowser
 
 from toolchain.workspace import locations
+from toolchain.inspection.replay import lookup
 from toolchain.projects.project import Problem, Project, parse_object, read_object, VERSION
 from .resources import MEDIA, media_tag
 from .session import Session, PROTOCOL, require
@@ -80,6 +81,19 @@ def browser_state(state):
         compact = {k: v for k, v in doc.items() if k not in ("source", "originalWorld")}
         return {**state, "document": {**compact, "sharedBaseline": True}}
     return state
+
+
+def cli_fields(request):
+    # Never report a selection failure in place of a mutation receipt.
+    fields = request.get("responseFields")
+    if fields is None or request.get("op") not in ("state", "document", "hierarchy"):
+        return None
+    require(
+        isinstance(fields, list) and fields and all(isinstance(p, str) for p in fields),
+        "请传入要读取的 JSON Pointer 列表。",
+        "bad_request",
+    )
+    return fields
 
 
 def choose(start):
@@ -240,6 +254,7 @@ class Handler(BaseHTTPRequestHandler):
             client = data.get("clientId")
             viewport = path != "cli" and self.headers.get("Ifscape-Document") == "viewport-v2"
             native_view = viewport and session.native is not None
+            fields = None
             if path != "cli":
                 require(isinstance(client, str) and 8 <= len(client) <= 64, "打开工作台后再操作。", "no_viewport")
                 if path not in ("bootstrap", "sync", "leave"):
@@ -274,7 +289,10 @@ class Handler(BaseHTTPRequestHandler):
                     require(not session.closed, "本机会话已结束。", "no_session")
                     if path == "cli":
                         require(session.shared, "当前会话没有开启协作。", "private_session")
-                    result = session.request(data, "cli" if path == "cli" else "ui", native_view=native_view)
+                        fields = cli_fields(data)
+                    result = session.request(
+                        data, "cli" if path == "cli" else "ui", native_view=native_view, fields=fields
+                    )
                     if data["op"] in ("open", "collaborate", "close"):
                         app.register()
                 if "pending" in result:
@@ -284,7 +302,15 @@ class Handler(BaseHTTPRequestHandler):
                     result = browser_state(result)
                 elif path == "sync" and result.get("state"):
                     result = {**result, "state": browser_state(result["state"])}
-            self.reply({"ok": True, "v": PROTOCOL, **result})
+            reply = {"ok": True, "v": PROTOCOL, **result}
+            if fields:
+                reply = {
+                    "ok": True,
+                    "v": PROTOCOL,
+                    "projected": True,
+                    "selected": {p: lookup(reply, p) for p in fields},
+                }
+            self.reply(reply)
         except (Problem, OSError, KeyError, ValueError, TypeError, IndexError, RecursionError) as exc:
             self.reply(error(exc))
 
