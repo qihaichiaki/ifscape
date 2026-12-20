@@ -208,7 +208,7 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
     std::array<Foot3D,16> legs;
     size_t n=0;
     for (const auto& data:feet) {
-        fields(data, {"hip", "knee", "ankle", "toe", "heel", "ball", "tip", "halfWidth", "stride", "plant"});
+        fields(data, {"hip", "knee", "ankle", "toe", "heel", "ball", "tip", "halfWidth", "stride", "plant", "align"});
         auto& foot=legs[n++];
         foot.hip=data.at("hip").get<std::string>();
         foot.knee=data.at("knee").get<std::string>();
@@ -219,6 +219,7 @@ Json footing(const Context& c,const std::string& id,const Json& feet,const Json&
         if (data.contains("tip")) foot.tip=point(data.at("tip"));
         foot.halfWidth=number(data,"halfWidth",foot.halfWidth);
         foot.plant = number(data, "plant", 0);
+        foot.align = number(data, "align", 0);
         if (data.contains("stride")) {
             const auto& s=data.at("stride");
             fields(s,{"from","to","swing"});
