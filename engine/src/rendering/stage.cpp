@@ -58,7 +58,7 @@ void Stage::preload(const std::string& file) {
 void Stage::trim(const Assets::Names& keep, std::set<const Texture*>& referenced) {
     items_.clear();
     queue_.clear();
-    poses_.clear();
+    poses_ = PosePool{};
     probes_.trim(keep);
     activeField_ = nullptr;
     std::erase_if(fields_, [&](const auto& row) { return !keep.contains(row.first); });
@@ -153,7 +153,7 @@ void Stage::enqueue(const Mesh& mesh, const Mat4& matrix, Vec3 eye, bool far, fl
     if (stream && (animated || !mesh.occluders.empty()))
         throw std::invalid_argument(mesh.instances + ": placements require a rigid mesh without occluder capsules");
     if (animated && !(far && model.clips().empty()))
-        pose = &poses_.emplace_back(model.evaluate(mesh, far));
+        pose = &poses_.get(model, mesh, far);
     if (lit && !far && mesh.castShadow && !mesh.occluders.empty()) {
         const auto point=[&](Vec3 offset,const std::string& node) {
             Vec4 p(offset,1);
@@ -345,11 +345,13 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         // IDs. A single geometry can carry distinct tints in one draw.
         const auto compatible=[&](const Item& other) {
             const auto& n=*other.mesh;
-            return !other.stream && other.geometry == &p && other.morph == item.morph && other.base == item.base &&
-                   other.mirrored == item.mirrored && (other.surface == &s || *other.surface == s) &&
-                   n.doubleSided == m.doubleSided && (shadow || mirror || n.nearFade == m.nearFade) &&
+            return !other.stream && other.geometry == &p && other.palette == item.palette &&
+                   other.morph == item.morph && other.base == item.base && other.mirrored == item.mirrored &&
+                   (other.surface == &s || *other.surface == s) && n.doubleSided == m.doubleSided &&
+                   (shadow || mirror || n.nearFade == m.nearFade) &&
                    (shadow || (other.probes == item.probes && n.metallic == m.metallic && n.roughness == m.roughness &&
-                               n.emissive == m.emissive && n.unlit == m.unlit && n.receiveShadow == m.receiveShadow));
+                               n.emissive == m.emissive && n.unlit == m.unlit && n.receiveShadow == m.receiveShadow)) &&
+                   (!track || !item.palette || temporal_->compatibleSkin(other.owner, p.drawOrder));
         };
         if (track)
             temporal_->batch();
@@ -374,7 +376,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
                 count += next.count;
                 ++i;
             }
-        } else if (!item.palette && !item.transparent && !picking && i < queue_.size() && compatible(*queue_[i])) {
+        } else if (!item.transparent && !picking && i < queue_.size() && compatible(*queue_[i])) {
             group_.push_back(first);
             do { group_.push_back(instance(*queue_[i++])); } while (i<queue_.size() && compatible(*queue_[i]));
             count = int(group_.size());
@@ -384,6 +386,8 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         glFrontFace(item.mirrored!=mirror?GL_CW:GL_CCW);
         if (item.palette && item.palette!=previous) {
             glBufferSubData(GL_UNIFORM_BUFFER,0,GLsizeiptr(item.palette->size()*sizeof(Mat4)),item.palette->data());
+            if (!picking)
+                poses_.upload(item.palette->size() * sizeof(Mat4));
             previous=item.palette;
         }
         program.set("model",first.transform); program.set("tint",first.color);
@@ -465,6 +469,8 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
             glDrawElements(GL_TRIANGLES, p.count, GL_UNSIGNED_INT, nullptr);
         if (coverage) glDisable(GL_SAMPLE_ALPHA_TO_COVERAGE);
         if (picking) continue;
+        if (item.palette)
+            poses_.draw(size_t(count));
         if (mirror) ++mirrorCalls_;
         const int64_t triangles = int64_t(p.count / 3) * count;
         if (shadow) {
@@ -738,6 +744,7 @@ Json Stage::stats() const {
     lights_.describe(result);
     lights_.describePointShadows(result);
     describePlacements(result);
+    poses_.describe(result);
     result["color"] = pipeline_.color.stats();
     result["irradiance"] = fieldStats();
     result["shadowCache"] = history_.describe();

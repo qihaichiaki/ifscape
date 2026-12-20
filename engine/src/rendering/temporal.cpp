@@ -84,6 +84,7 @@ void Temporal::begin(const Context& c, Viewport v, const Mat4& vp, int coverage)
         jittered_[i].y += vp[i].w * ndc.y;
     }
     tracked_ = invalid_ = skins_ = moving_ = morphChanges_ = 0;
+    paletteSplits_ = paletteUploads_ = 0;
 }
 void Temporal::attach(const Target& scene, const Multisample& coverage) {
     if (motion_)
@@ -103,7 +104,22 @@ void Temporal::attach(const Target& scene, const Multisample& coverage) {
 }
 void Temporal::batch() {
     batch_.clear();
-    single_ = nullptr;
+    previous_ = nullptr;
+}
+bool Temporal::compatibleSkin(uint64_t owner, unsigned primitive) {
+    // Skinning uses a single prior palette per draw but an independent
+    // transform (or no history) per instance. A synchronized crowd can
+    // diverge for a tick and rejoin with different previous poses.
+    if (!previous_ || !owner)
+        return true;
+    const auto found = surfaces_.find({owner, primitive, 0});
+    if (found == surfaces_.end())
+        return true;
+    const auto& prior = found->second[write_ ^ 1];
+    if (prior.stamp != serial_ - 1 || prior.bones == previous_->bones)
+        return true;
+    ++paletteSplits_;
+    return false;
 }
 void Temporal::append(uint64_t owner, unsigned primitive, const Mat4& model, const std::vector<Mat4>* bones,
                       std::span<const float> morph, float sway, uint64_t stream) {
@@ -139,17 +155,19 @@ void Temporal::append(uint64_t owner, unsigned primitive, const Mat4& model, con
         ++invalid_;
     const auto rows = valid ? glm::transpose(valid->model) : Mat4(0);
     batch_.push_back({rows[0], rows[1], rows[2]});
-    single_ = valid;
+    if (valid)
+        previous_ = valid;
 }
 void Temporal::bind(GLuint currentBones) {
+    if (previous_ && !previous_->bones.empty()) {
+        const auto& bones = previous_->bones;
+        glBindBuffer(GL_UNIFORM_BUFFER, priorBones_.id());
+        glBufferSubData(GL_UNIFORM_BUFFER, 0, GLsizeiptr(bones.size() * sizeof(Mat4)), bones.data());
+        glBindBuffer(GL_UNIFORM_BUFFER, currentBones);
+        ++paletteUploads_;
+    }
     if (batch_.size() == 1) {
-        material.set("priorModel", single_ ? single_->model : Mat4(0));
-        if (single_ && !single_->bones.empty()) {
-            const auto& bones = single_->bones;
-            glBindBuffer(GL_UNIFORM_BUFFER, priorBones_.id());
-            glBufferSubData(GL_UNIFORM_BUFFER, 0, GLsizeiptr(bones.size() * sizeof(Mat4)), bones.data());
-            glBindBuffer(GL_UNIFORM_BUFFER, currentBones);
-        }
+        material.set("priorModel", previous_ ? previous_->model : Mat4(0));
         return;
     }
     // Affine transform needs only three rows, leaving the existing material
@@ -211,6 +229,8 @@ Json Temporal::describe() const {
             {"tracked", tracked_},
             {"invalid", invalid_},
             {"skinned", skins_},
+            {"paletteSplits", paletteSplits_},
+            {"paletteUploads", paletteUploads_},
             {"moving", moving_},
             {"morphChanges", morphChanges_}};
 }

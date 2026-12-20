@@ -6,8 +6,6 @@ import argparse
 from hashlib import sha256
 import json
 import os
-from pathlib import Path
-import tempfile
 
 from toolchain.projects.prefabs import PrefabLibrary, flatten, instance
 from toolchain.projects.project import Problem, Project
@@ -16,6 +14,7 @@ from toolchain.workspace.workspace import policy
 
 from .instances import compile_instances
 from .prefab import scene_file
+from .publish import publish
 
 FIELDS = {"id", "prefab", "parent", "position", "rotation", "scale", "visible", "mesh", "properties"}
 
@@ -63,42 +62,6 @@ def _paths(project, name):
         if path.exists() or path.is_symlink():
             raise Problem("exists", "Choose a new scene and placement path.", file=filename)
     return asset
-
-
-def _publish(project, files):
-    # Stage both complete files first. Publish geometry before the referencing
-    # scene. Never replace an existing file or roll back another writer's output.
-    rules = policy()
-    published = []
-    try:
-        with tempfile.TemporaryDirectory(prefix=".ifscape-batch-", dir=project.path) as folder:
-            pending = []
-            for i, (name, data) in enumerate(files):
-                source = Path(folder) / str(i)
-                source.write_bytes(data)
-                dest = rules.guard_project(project.path / name)
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                pending.append((source, dest, name))
-            for source, dest, name in pending:
-                if rules.guard_project(dest).resolve().relative_to(project.path).as_posix() != name:
-                    raise Problem("bad_output", "Output path changed during publication.", file=name)
-                info = source.stat()
-                if os.name == "nt":
-                    source.rename(dest)
-                else:
-                    os.link(source, dest)
-                published.append((dest, info))
-    except (OSError, Problem, ValueError) as exc:
-        for file, info in reversed(published):
-            try:
-                current = rules.guard_project(file).lstat()
-                if os.path.samestat(current, info) and current.st_mtime_ns == info.st_mtime_ns:
-                    file.unlink()
-            except (OSError, Problem):
-                pass
-        if isinstance(exc, Problem):
-            raise
-        raise Problem("write_failed", "Could not publish a new placement pair.", detail=str(exc)) from exc
 
 
 def _placement(row):
@@ -213,6 +176,6 @@ def dispatch(args):
         report["packedIds"] = [ids[i] for i in order]
     if args.out is not None:
         data = json.dumps({**doc, "entities": kept}, ensure_ascii=False, allow_nan=False, indent=2) + "\n"
-        _publish(project, [(asset, packed), (args.out, data.encode())])
+        publish(project, [(asset, packed), (args.out, data.encode())])
         report.update(output=args.out, asset=asset)
     return report

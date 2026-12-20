@@ -17,6 +17,7 @@
 #include "core/timing.hpp"
 #include "animation/rig.hpp"
 #include "animation/motion_database.hpp"
+#include "rendering/pose_pool.hpp"
 #include "physics/physics.hpp"
 #include "audio/audio.hpp"
 #include "runtime/runtime.hpp"
