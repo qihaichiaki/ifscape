@@ -196,6 +196,20 @@ return {
     assert(next.status=="ready" and next.replanned and next.link=="" and next.move[1]>0)
     local same=c.navSteer3D("field","a",a,{4,0,0},nil,c.array())
     assert(not same.replanned and #same.target==3 and #same.move==2)
+    local requests={
+       {id="right",feet={-4,0,0},velocity={1,0,0},goal={4,0,0},speed=3},
+       {id="left",feet={-2,0,0},velocity={-1,0,0},goal={-4,0,0},speed=2}
+    }
+    local batch=c.navSteer3D("field",requests)
+    assert(#batch==2)
+    for i,r in ipairs(requests) do
+        local one=c.navSteer3D("field","individual"..i,r,r.goal,{speed=r.speed},{requests[3-i]})
+        assert(batch[i].status==one.status and batch[i].replanned and batch[i].link==one.link)
+        for j=1,2 do assert(batch[i].move[j]==one.move[j]) end
+        for j=1,3 do assert(batch[i].target[j]==one.target[j]) end
+    end
+    assert(not c.navSteer3D("field",requests)[1].replanned)
+    c.state.emptyAgents=c.navSteer3D("field",{})
  end,
  update=function(c)
     c.state.draws=draws
@@ -218,6 +232,7 @@ return {
     check(c.state["payload"]==Json::parse(R"({"empty":[],"array":[true,null,3],"object":{}})"),
           "lossless JSON");
     check(c.state["sensors"] == Json::array(), "typed character records preserve empty sensor arrays");
+    check(c.state["emptyAgents"] == Json::array(), "an empty crowd returns an empty step array");
     check(app.inspect()["script"]["files"][path]==sha256(source),"exact script identity");
     c.input.key("A",true); app.tick();
     check(c.state["cpp"]==3 && c.state["after"]==7,"C++ and Lua callback order");
@@ -253,7 +268,11 @@ return {
           "c.navBake3D('f') c.navSteer3D('f','a',c.config.walker,{1,0,2},nil,{[2]=c.config.walker})",
           "c.navBake3D('f') c.navSteer3D('f','a',c.config.walker,{1,0,2},nil,{{radius=.5}})",
           "c.navBake3D('f') c.navSteer3D('f','a',c.config.walker,{1,0,2},nil,{{feet={1,2,3},height=0/0}})",
-          "c.navBake3D('f') c.navSteer3D('f','a',c.config.walker,{1,0,2},{typo=true})"}) {
+          "c.navBake3D('f') c.navSteer3D('f','a',c.config.walker,{1,0,2},{typo=true})",
+          "c.navBake3D('f') local r={id='a',feet={0,0,0},goal={1,0,0}} c.navSteer3D('f',{r,r})",
+          "c.navBake3D('f') c.navSteer3D('f',{{id='a',feet={0,0,0}}})",
+          "c.navBake3D('f') c.navSteer3D('f',{{id='a',feet={0,0,0},goal={1,0,2},speed=0}})",
+          "c.navBake3D('f') c.navSteer3D('f',{},nil)"}) {
         write(std::string("return {update=function() end,start=function(c) ")+invalid+" end}");
         auto failed=app.control({{"op","reloadData"}});
         check(failed.at("ok")==false && Script::liveCount()==1,"invalid candidate rejected");

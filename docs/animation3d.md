@@ -166,6 +166,7 @@ python ifscape.py benchmark .\CrowdTrial --platform windows --dev --renderer d3d
 | 额外参数 | 观察内容 |
 | --- | --- |
 | 默认 | 独立速度与步相，逐人导航、至多四个编队邻居、碰撞和动作图。测试使用固定编队，适合观察最初 2 秒 |
+| `--set /config/group=true` | 整队共享一次[位置快照](navigation3d.md#一组角色共享位置快照)，由引擎动态选择附近的同伴 |
 | `--set /config/socket=true` | 给每个人再读一次右手世界坐标，比较 `updateMs` |
 | `--set /config/idle=true` | 保留独立速度和相位的原地慢跑，观察 `gather` 和 `rayGeometry` |
 | `--set /config/idle=true --scene scenes/sync.json` | 所有角色播放同一姿势，检查 `final.resources.gpu.stage.skinning` 的 `shared` 与 `paletteUploads` |

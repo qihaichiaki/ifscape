@@ -69,7 +69,15 @@ def fixture(root: Path, count: int, distance: float | None = None):
             width=640,
             height=360,
             config=dict(
-                count=count, idle=False, nav=True, neighbors=True, character=True, set=True, graph=True, socket=False
+                count=count,
+                idle=False,
+                nav=True,
+                group=False,
+                neighbors=True,
+                character=True,
+                set=True,
+                graph=True,
+                socket=False,
             ),
         ),
     )

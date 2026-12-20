@@ -17,6 +17,18 @@ end
 
 local function steer(c, avoid)
     local snapshot = {}
+    if c.config.group then
+        for i,a in ipairs(actors) do
+            snapshot[i] = {id=a.id,feet=a.actor.feet,velocity=a.actor.velocity,goal=a.goal,
+                speed=a.speed,stopDistance=.7}
+        end
+        local steps = c.navSteer3D("field",snapshot)
+        for i,a in ipairs(actors) do
+            if steps[i].status=="arrived" then a.goal[3] = -a.goal[3] end
+            a.move = steps[i].move
+        end
+        return
+    end
     if avoid then
         for i,a in ipairs(actors) do
             snapshot[i] = {feet=a.actor.feet, velocity=a.actor.velocity}

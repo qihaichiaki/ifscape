@@ -94,12 +94,7 @@ void NavAgent3D::reset() {
 
 NavStep3D NavAgent3D::steer(const Navigation3D& map, const Character3D& actor, Vec3 goal, const NavOptions3D& o,
                             std::span<const NavNeighbor3D> neighbors) {
-    coordinate(actor.feet);
-    coordinate(actor.velocity);
-    coordinate(goal);
-    require(o.speed >= .01f && o.speed <= 200 && o.stopDistance >= 0 && o.stopDistance <= 100 &&
-                o.repathDistance >= .01f && o.repathDistance <= 100 && o.horizon >= .05f && o.horizon <= 10,
-            "invalid steering parameters");
+    steering(actor.feet, actor.velocity, goal, o);
     require(neighbors.size() <= 4096, "too many local neighbors");
     const auto& s = map.settings();
     const Vec2 at = flat(actor.feet);
