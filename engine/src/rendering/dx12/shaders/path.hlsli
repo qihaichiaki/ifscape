@@ -6,7 +6,7 @@ struct LightPath {
     float3 origin, dir;
     uint4 media;
     float3 weight;
-    float width, spread;
+    float width, spread, skip;
 };
 LightPath lightPath(float3 start, float3 dir, float width, float spread) {
     LightPath path;
@@ -16,6 +16,7 @@ LightPath lightPath(float3 start, float3 dir, float width, float spread) {
     path.weight = 1;
     path.width = width;
     path.spread = spread;
+    path.skip = .00012;
     return path;
 }
 float mediumIOR(uint key) {
@@ -55,15 +56,19 @@ void crossInterface(inout LightPath path, float3 p, float3 face, float3 normal,
         // Total internal reflection, both the medium and weight survive.
         float3 bounced = reflect(path.dir,n);
         path.dir = dot(bounced,face)>0 ? bounced : reflect(path.dir,face);
-        path.origin = offsetSurface(p,face,0,0);
     } else {
         path.weight *= dielectricThrough(ratio,ci,ct);
         if (solid) {
             path.media = next;
             path.dir = normalize(direction);
         }
-        path.origin = offsetSurface(p,-face,0,0);
     }
+    // Measure from the physical interface. Translating the origin inward
+    // artificially shortens thin volumes, especially at grazing angles.
+    // Exclude the uncertainty interval along the new ray instead.
+    path.origin = p;
+    float error = .000003 + .0000008 * dot(abs(p),abs(face));
+    path.skip = error / max(.04,abs(dot(path.dir,face)));
 }
 float4 followLight(LightPath path, float limit, bool through) {
     float3 result = 0;
@@ -73,8 +78,8 @@ float4 followLight(LightPath path, float limit, bool through) {
         RayDesc ray;
         ray.Origin = path.origin;
         ray.Direction = path.dir;
-        ray.TMin = .00004;
-        ray.TMax = max(.0001,limit-total);
+        ray.TMin = path.skip;
+        ray.TMax = max(path.skip,limit-total);
         RayQuery<RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
         query.TraceRayInline(geometryScene,RAY_FLAG_NONE,2,ray);
         while (query.Proceed()) {

@@ -132,6 +132,23 @@ def fixture(root):
         block("metal", glass, 1.5, -1.5, 2, 1.5, 2.5, 0.5, metallic=1),
     ]
     scene("wall", room, dict(env, direction=[0.6, 0, 0.8], intensity=2, shadows=True))
+    panes = [slabs[0]]
+    for i, mm in enumerate([0.5, 1, 2, 5, 10]):
+        for j, z in enumerate([0, 2, -2]):
+            panes.append(
+                block(
+                    f"pane{i}_{j}",
+                    smoked,
+                    2 * (i - 2),
+                    2 * (1 - j),
+                    z,
+                    1.8,
+                    1.8,
+                    mm * 0.001,
+                    attenuationDistance=mm * 0.001,
+                )
+            )
+    scene("windows", panes)
     return Project.load(str(root))
 
 
@@ -213,6 +230,9 @@ def run(args):
     )
     require(abs(center[0]) < 0.1 and max(abs(center[1:] - prediction)) < 0.6, center)
     require(ruler[2].max() < 0.5 * ruler[1].max() and abs(ruler[1].sum() - ruler[2].sum()) < 0.04, ruler.max(axis=1))
+    panes = observe("windows")[5][100::200, 100::200, :3].astype(float)
+    print("0.5..10 mm depth", panes[:, :, 0].round(5), "peak error", np.max(abs(panes - tint)), flush=True)
+    require(np.max(abs(panes - tint)) < 0.002, panes)
 
 
 if __name__ == "__main__":
