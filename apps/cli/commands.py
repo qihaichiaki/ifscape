@@ -19,6 +19,9 @@ def _interactive(args, project: Project, binary: Path, emit):
         exe = binary / (project.id + ".exe")
         command = [str(exe), "--project", str(project.path), "--engine", str(ROOT / "engine")]
         info = {"executable": str(exe)}
+        if args.renderer:
+            command += ["--renderer", args.renderer]
+            info["requestedRenderer"] = args.renderer
         if args.feedback:
             command += ["--feedback", str(Path(args.feedback).resolve())]
         if args.record:
@@ -85,8 +88,24 @@ def _scripts(args, project):
 
 
 def _summary(report, path: Path):
-    summary = {key: report[key] for key in ("ok", "script", "host", "elapsedMs", "captures", "benchmark", "errors", "error",
-                                           "exitCode", "browser", "released") if key in report}
+    summary = {
+        key: report[key]
+        for key in (
+            "ok",
+            "script",
+            "host",
+            "device",
+            "elapsedMs",
+            "captures",
+            "benchmark",
+            "errors",
+            "error",
+            "exitCode",
+            "browser",
+            "released",
+        )
+        if key in report
+    }
     summary["report"] = str(path)
     summary["frame"] = (report.get("final") or {}).get("frame")
     assertions = report.get("assertions") or []

@@ -40,7 +40,11 @@ class WebSdkTests(unittest.TestCase):
         self.assertEqual(web_sdk.select(), (self.sdk, "shared"))
         self.assertFalse((self.engine / ".local/tools").exists())
         if os.name == "nt":
-            with patch.object(toolchain, "vs_root", return_value=None), patch("shutil.which", return_value="fixture"):
+            with (
+                patch.object(toolchain, "vs_root", return_value=None),
+                patch("shutil.which", return_value="fixture"),
+                patch.object(toolchain, "windows_dxc", side_effect=AssertionError("DXC is Windows-only")),
+            ):
                 env, _ = toolchain.environment("web")
             self.assertEqual(env["EMSDK"], str(self.sdk))
             self.assertEqual(env["EM_FROZEN_CACHE"], "1")

@@ -17,6 +17,7 @@ from toolchain.paths import EXAMPLES, ROOT
 
 VERSION = re.search(r"project\(Ifscape VERSION ([0-9.]+)", (ROOT / "CMakeLists.txt").read_text(encoding="utf-8")).group(1)
 DIST = ROOT / "dist" / f"v{VERSION}"
+WINDOWS_RENDERERS = ("auto", "gl33", "gl43", "d3d12")
 ID = re.compile(r"[a-z][a-z0-9_]{0,47}")
 RESERVED = re.compile(r"con|prn|aux|nul|com\d|lpt\d", re.I)
 # Only reviewed learning projects may be copied by name or bundled in a kit.

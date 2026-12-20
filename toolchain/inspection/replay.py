@@ -8,7 +8,7 @@ from pathlib import Path
 import re
 import sys
 
-from toolchain.projects.project import Problem, Project, RESERVED, parse_object, read_object
+from toolchain.projects.project import WINDOWS_RENDERERS, Problem, Project, RESERVED, parse_object, read_object
 
 CAPTURE = re.compile(r"[A-Za-z0-9_-]+")
 OPS = {
@@ -162,7 +162,9 @@ def validate_replay(project: Project, script: dict, source: str) -> None:
         require(_count(script["renderHistory"], 1, 32), "expected 1..32 preceding ticks", "/renderHistory")
     if "windowsRenderer" in script:
         require(
-            script["windowsRenderer"] in ("auto", "gl33", "gl43"), "expected auto, gl33 or gl43", "/windowsRenderer"
+            script["windowsRenderer"] in WINDOWS_RENDERERS,
+            "expected one of " + ", ".join(WINDOWS_RENDERERS),
+            "/windowsRenderer",
         )
     if "seed" in script:
         require(_count(script["seed"], maximum=2**32-1), "expected uint32", "/seed")
@@ -251,8 +253,25 @@ def validate_replay(project: Project, script: dict, source: str) -> None:
 
 
 def needs_render(script: dict) -> bool:
-    return "pace" in script or any(step["op"] == "capture" or (step["op"] == "benchmark" and step.get("render", False))
-               for step in script["steps"])
+    return (
+        "pace" in script
+        or "windowsRenderer" in script
+        or any(
+            step["op"] == "capture" or (step["op"] == "benchmark" and step.get("render", False))
+            for step in script["steps"]
+        )
+    )
+
+
+def graphics_device(state):
+    """Small, observed renderer identity. Keep it out of simulation equality."""
+    for key in ("resources", "gpu", "device"):
+        state = state.get(key) if isinstance(state, dict) else None
+    if not isinstance(state, dict):
+        return {}
+    return {
+        k: state[k] for k in ("backend", "path", "requested") if isinstance(state.get(k), str) and len(state[k]) <= 64
+    }
 
 
 def sample_replay(script, args, overrides, *, capture_first=False):
@@ -350,6 +369,9 @@ def compose(project: Project, args, file: Path | None) -> dict:
     if getattr(args, "renderer", None):
         script["windowsRenderer"] = args.renderer
     validate_replay(project, script, source)
+    if "windowsRenderer" in script:
+        if args.platform != "windows" or getattr(args, "headless", False):
+            raise Problem("usage", "windowsRenderer requires Windows rendering.", file=source, path="/windowsRenderer")
     if "pace" in script:
         raise Problem("bad_pace", "Use inspect --pace FIRST:LAST instead of adding timing options to a replay.")
     if "mixAudio" in script:
@@ -384,7 +406,14 @@ def compose(project: Project, args, file: Path | None) -> dict:
     steps = script["steps"]
     steps[:0] = overrides
     if args.command == "benchmark":
-        steps.append({"op": "benchmark", "frames": args.frames, "warmup": args.warmup, "render": args.render})
+        steps.append(
+            {
+                "op": "benchmark",
+                "frames": args.frames,
+                "warmup": args.warmup,
+                "render": args.render or "windowsRenderer" in script,
+            }
+        )
         if getattr(args, "profile", False):
             steps[-1]["profile"] = True
     elif args.frames:

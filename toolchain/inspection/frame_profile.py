@@ -7,6 +7,7 @@ import math
 from pathlib import Path
 
 from toolchain.projects.project import Problem
+from toolchain.inspection.replay import graphics_device
 
 
 def distribution(samples):
@@ -49,6 +50,7 @@ def analyze(report, budget=None):
     performance = report.get("final", {}).get("performance", {})
     result = {
         "device": gpu.get("renderer"),
+        "graphics": graphics_device(report.get("final")),
         "api": gpu.get("version"),
         "viewport": performance.get("viewport"),
         "validGpuFrames": len(gpu_rows),

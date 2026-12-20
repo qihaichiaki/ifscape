@@ -295,7 +295,8 @@
 
     label("title", data.title);
     document.title = data.title + " · 若境画面研读";
-    label("version", ["Ifscape " + data.engine, data.platform.toUpperCase(), data.size.join(" × "), data.renderer].join("    /    "));
+    label("version", ["Ifscape " + data.engine, data.platform.toUpperCase(), data.device?.path || data.host,
+      data.size.join(" × "), data.renderer].filter(Boolean).join("    /    "));
     label("status", data.ok ? (data.assertions ? data.assertions + " 项断言通过" : rows.length + " 个时刻") : "请检查记录");
     $("status").className = data.ok ? "muted" : "bad";
     const warn = message => $("problems").append(elem("p", message));
@@ -392,7 +393,7 @@
     for (const [key, matches] of Object.entries(data.sameNames)) add("matches", key, matches.join("　"));
     $("versions").hidden = !data.against && data.route.settings.length === 0;
     function variant(title, build, settings) {
-      add("variants", title, build.platform + "  " + build.build.slice(0,10));
+      add("variants", title, [build.platform, build.device?.path || build.host, build.build.slice(0,10)].filter(Boolean).join("  "));
       if (Array.isArray(settings)) {
         for (const s of settings) if (typeof s?.path === "string") add("variants", s.path, shown(s.value));
       } else add("variants","参数",build === data ? "见 replay.json" : "见参考目录");
