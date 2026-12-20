@@ -61,8 +61,8 @@ local function support(s, frame, side)
     local phase = (frame.phase-(side-1)*0.5)%1
     -- Leave room for a swinging toe to pass under the hip, including
     -- the last airborne steps blending into a run. Keep support at zero gap.
-    local swing = smooth((phase-span)/0.15)*smooth((1-phase)/0.17)
-    swing = swing*smooth(s.speed/s.walkSpeed)*frame.fadeWeight
+    local moving = smooth(s.speed/s.walkSpeed)*frame.fadeWeight
+    local swing = smooth((phase-span)/0.15)*smooth((1-phase)/0.17)*moving
     -- Restore the authored heel strike before lowering the swinging shoe.
     local curl = swing*smooth((0.82-phase)/0.19)
     if frame.state == "approach" then return 0,0,swing,curl end
@@ -71,16 +71,20 @@ local function support(s, frame, side)
     local tail = 0.08 + 0.08*smooth(blend)
     local contact = math.max(1-smooth((phase-span)/tail),smooth((phase-1+tail)/tail))
     local align = 1-smooth(s.speed/s.walkSpeed)*(1-contact)
-    return frame.fadeWeight*lock,frame.fadeWeight*align,swing,curl
+    -- At speed a heel can brush the ground before its marker, or a toe
+    -- can drag after release. Leave the whole stance window untouched.
+    local edge = math.max(0,math.min(1,math.min(phase-span,1-phase)/.065))
+    local gap = math.min(.04,.012+.0032*s.speed)*moving*edge*(2-edge)
+    return frame.fadeWeight*lock,frame.fadeWeight*align,swing,curl,gap
 end
 
 -- A short shin cannot always clear a long boot by flexing the knee.
 -- Rotate toward the instep before sampling and solving the raised sole.
-local function swingFoot(c, s, foot, weight, curl)
+local function swingFoot(c, s, foot, weight, curl, gap)
     local lift = rig.config.swing
-    foot.clearance = 0
+    foot.clearance = gap or 0
     if not lift or weight<=0 then return end
-    foot.clearance = weight*lift.clearance
+    foot.clearance = math.max(foot.clearance,weight*lift.clearance)
     if curl<=0 then return end
     local function bend(node, degrees)
         if not node or degrees==0 then return end
@@ -123,10 +127,10 @@ local function grounding(c, s, frame, platform, dip, late, feetAt, weight)
         return
     end
     for i,foot in ipairs(feet) do
-        local lock,align,swing,curl = support(s,frame,i)
+        local lock,align,swing,curl,gap = support(s,frame,i)
         foot.plant = c.config.footLocks and lock or 0
         foot.align = c.config.footAlignment and align or 0
-        swingFoot(c,s,foot,swing,curl)
+        swingFoot(c,s,foot,swing,curl,gap)
     end
     -- Keep the probe band above a rising step even while the visual root
     -- catches up. Allow full leg extension just before and during landing.
