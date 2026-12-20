@@ -102,6 +102,24 @@ Windows D3D12 可直接读 glTF 的 [清漆](https://github.com/KhronosGroup/glT
 
 直接光使用各向异性 GGX，预滤环境的拉丝方向参考 [Khronos 的环境光实现](https://github.com/KhronosGroup/glTF-Sample-Renderer/blob/main/source/Renderer/shaders/ibl.glsl)。环境贴图分别计算两层，实时倒影每像素选取一条主反射方向，另一层保留环境结果。`study --pixel X Y` 的 `surface.finish` 给出贴图调制前的系数，`surface.maps` 指向实际贴图。`resources.gpu.stage.layeredDraws` 统计本帧带扩展参数的绘制段。
 
+## 薄片和实心玻璃
+
+Windows D3D12 读取 glTF 的 [镜面透射](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_transmission/README.md) 和 [体积吸收](https://github.com/KhronosGroup/glTF/blob/main/extensions/2.0/Khronos/KHR_materials_volume/README.md)。例如，把下面的材质用在白色、外法线一致的封闭玻璃块上。
+
+```json
+{
+  "metallic":0, "roughness":0.08, "refraction":1, "ior":1.5,
+  "thickness":0.04, "attenuationColor":[0.25,0.5,0.81], "attenuationDistance":0.5
+}
+```
+
+- `refraction` 取 0 到 1，对应 glTF 的 `transmissionFactor`，可乘线性贴图 `refractionMap` 的 R。表面本色会染色。纯金属不透光。已有的 `transmission` 是植被与布料的背光强度。
+- 单面窗纸、薄膜用 `thickness:0`。光线透过后方向不变。封闭体用正的模型厚度和一致的三角形绕序。DXR 追踪实际入口、出口与全内反射，按世界空间距离计算吸收。Python 构建 GLB 时还可写 `thicknessMap` 供其他阅读器使用，若境的光追不会读取这张近似厚度图。
+- `attenuationColor` 是光在介质中走过 `attenuationDistance` 后剩余的线性 RGB 比例。按上例走过 0.5 米，红光剩下 25%，走过 1 米剩下 6.25%。引擎中距离 0 关闭吸收。导出 glTF 时省略该距离。磨砂用 `roughness`，方向模糊随折射率和光程变化。
+- 选 `OPAQUE` 或 `MASK`，保持网格和槽的色调 alpha 为 1。折射单独计算，保留深度、拾取、运动矢量和[表面检视](study.md)。`BLEND` 与淡出中的网格继续走透明混合。GL43 与 Web 保留基础材质。
+
+实时近似最多继续追踪 10 次命中，嵌套介质最多保留 4 层。阴影按光源与接收点之间的直线计算彩色透过率，未求解折射焦散。细薄或相交的边界、摄像机穿入介质、远离原点的微小物体可能有误差。透射中看不到混合透明物体、粒子或单独绘制的海面。入射方向模糊使用主视图的近似滤波，镜中及间接光路径按中心光线取样。
+
 ## 空间和通道
 
 - `Tile((宽, 高), span=(水平米数, 垂直米数))` 提供以像素中心为采样点的 `u`、`v`。左上为原点，V 向下。单值表示正方形。示例将两米映射到一次重复，物理高度采用米，换分辨率后凹凸强度基本不变。

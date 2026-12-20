@@ -4,8 +4,9 @@
 
 namespace ifscape::render::dx12 {
 Stage::Stage(Device& d, Assets& a, Images& images)
-    : d_(d), indirect_(d), temporal_(d), coverage_(d, images), grid_(d), post_(d), ambient_(d), reflections_(d),
-      effects_(d, images), clouds_(d), field_(d), scene(d, a, images) {
+    : d_(d), indirect_(d), temporal_(d), coverage_(d, images), grid_(d), post_(d), ambient_(d),
+      reflections_(d, Path::Reflection), refractions_(d, Path::Refraction), effects_(d, images), clouds_(d), field_(d),
+      scene(d, a, images) {
 }
 void Stage::trim(const Assets::Names& keep) {
     const auto dropped = scene.trim(keep);
@@ -23,13 +24,14 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     scene.gather(c, viewport);
     effects_.gather(c);
     reflections_.plan(scene, w, h);
+    refractions_.plan(scene, w, h);
     const bool live = field_.plan(c, scene.state, continuous);
-    scene.state.reflected.w = c.world.ocean.has_value() || live;
+    scene.state.reflected.w = c.world.ocean.has_value() || live || refractions_.active();
     const auto& env = c.world.environment;
     const bool contact = env.horizonOcclusion && env.ambientOcclusion > 0 &&
                          std::any_of(scene.draws.begin(), scene.draws.begin() + scene.opaque,
                                      [](const DrawData& item) { return !(item.flags.y & Unlit); });
-    tracing_ = scene.opaque && (live || c.world.ocean || reflections_.active() || contact ||
+    tracing_ = scene.opaque && (scene.state.reflected.w || reflections_.active() || contact ||
                                 (scene.state.sunLight.w > 0 && env.intensity > 0) ||
                                 std::any_of(scene.lights.begin(), scene.lights.end(),
                                             [](const SceneLight& light) { return light.volume.x > 0; }));
@@ -90,16 +92,18 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     const bool multi = raster.samples > 1;
     // Evaluate contact shadows and reflection guides once at the centre
     // of the pixel. Visibility for the colour pass uses the full pattern.
-    if (tracing_ && (!multi || ambient_.active() || reflections_.active())) {
+    if (tracing_ && (!multi || ambient_.active() || reflections_.active() || refractions_.active())) {
         prepass(z, 1, ambient_.active());
         d_.mark("depthPrepass");
         if (ambient_.active())
             ambient_.shade(b.depth.Get());
-        if (reflections_.active()) {
-            reflections_.bind(z, temporal);
+        for (auto* pass : {&reflections_, &refractions_}) {
+            if (!pass->active())
+                continue;
+            pass->bind(z, temporal);
             indirect_.execute(0, scene.opaque);
             ++passes_;
-            reflections_.finish();
+            pass->finish();
         }
     }
     const auto surface = raster.rtv.cpu(0);
@@ -147,7 +151,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
         d_.mark("temporal");
     }
     if (scene.opaque < scene.draws.size()) {
-        coverage_.alpha(tracing_, scene.layeredAlpha);
+        coverage_.alpha(tracing_, scene.layeredAlpha || refractions_.active());
         indirect_.execute(scene.opaque, uint(scene.draws.size()) - scene.opaque);
         ++passes_;
         if (multi && temporal)
@@ -180,7 +184,8 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     if (readDepth)
         d_.barrier(b.depth.Get(), shaderRead, D3D12_RESOURCE_STATE_DEPTH_WRITE);
     return passes_ + 1 + int(multi) + int(hasGlass && multi && temporal) + weather + water + int(temporal) + post +
-           effects + (ambient_.active() ? 3 : 0) + int(reflections_.active() && tracing_);
+           effects + (ambient_.active() ? 3 : 0) + int(reflections_.active() && tracing_) +
+           int(refractions_.active() && tracing_);
 }
 Json Stage::stats() const {
     auto result = scene.stats();
@@ -197,6 +202,7 @@ Json Stage::stats() const {
     result["clouds"] = clouds_.stats();
     result["horizonOcclusion"] = ambient_.stats();
     result["reflections"] = reflections_.stats();
+    result["refractions"] = refractions_.stats();
     result["hdr"] = true;
     result["clusters"] = grid_.stats(scene.state);
     result["shadowMethod"] = "dxr";
@@ -213,7 +219,8 @@ Json Stage::stats() const {
         result["dxr"] = rays_->stats();
     if (buffers_)
         result["targetBytes"] = buffers_->bytes() + coverage_.bytes() + clouds_.bytes() + water_.bytes() +
-                                temporal_.bytes() + post_.bytes() + ambient_.bytes() + reflections_.bytes();
+                                temporal_.bytes() + post_.bytes() + ambient_.bytes() + reflections_.bytes() +
+                                refractions_.bytes();
     return result;
 }
 } // namespace ifscape::render::dx12

@@ -9,9 +9,13 @@
 #include "fullscreen.hlsli"
 
 float4 ReflectionFilterPS(ScreenVertex i) : SV_Target {
-    return reflectionLine(int2(i.pos.xy), false);
+    return incidentLine(int2(i.pos.xy), false, false);
+}
+float4 RefractionFilterPS(ScreenVertex i) : SV_Target {
+    return incidentLine(int2(i.pos.xy), false, true);
 }
 
+#include "sky.hlsli"
 #include "radiance.hlsli"
 float4 traceIncident(float3 start, float3 dir, float width, float cone) {
     float4 light = traceScene(start,dir,width,cone,frame.reflection.y);
@@ -50,5 +54,38 @@ Reflection ReflectionsPS(Vertex i, bool incoming : SV_IsFrontFace) {
     Reflection result;
     result.receiver = float4(encodeNormal(n),min(65504,depth),rough);
     result.color = traceIncident(start,dir,width,cone);
+    return result;
+}
+
+[earlydepthstencil]
+Reflection RefractionsPS(Vertex i, bool incoming : SV_IsFrontFace) {
+    DrawData item = draws[drawId];
+    if (!(item.flags.y & Transmissive)) discard;
+    bool front = incoming != ((item.flags.y & Flipped) != 0);
+    if (!front && !(item.flags.y & TwoSided)) discard;
+    coverage(i,item);
+    MaterialPoint surface = surfaceAt(i,item,front);
+    float3 v = eyeVector(i.world);
+    float3 n = surface.n;
+    float3 area = cross(ddx(i.world),ddy(i.world));
+    float3 face = dot(area,area)>1e-26 ? normalize(area) : normalize(i.normal);
+    if (dot(face,v)<0) face = -face;
+    if (surface.finish.transmission<=0 || item.pbr.x*surface.orm.b>=1) discard;
+    float depth = frame.ground.w ? lerp(frame.lens.y,frame.lens.x,i.clip.z) : dot(frame.vp[3],float4(i.world,1));
+    float spread = 2*frame.screen.w/max(.001,length(frame.vp[1].xyz));
+    float width = spread*(frame.ground.w ? 1 : depth);
+    FinishData m = finishes[item.finish-1];
+    float rough = surface.rough * saturate(2*(m.brush.w-1));
+    float cone = (frame.ground.w ? 0 : spread) + .18*max(0,rough*rough-.006);
+    LightPath path = lightPath(i.world,-v,width,cone);
+    if (!front && m.thickness>0) {
+        path.media.x = item.finish;
+        path.weight = remainingLight(m.absorption,frame.ground.w ? depth : distance(i.world,frame.eyeTime.xyz));
+    }
+    crossInterface(path,i.world,face,n,item.finish,front);
+    Reflection result;
+    result.receiver = float4(encodeNormal(n),min(65504,depth),rough);
+    result.color = followLight(path,frame.lens.y,true);
+    result.color.a = min(65504,result.color.a);
     return result;
 }

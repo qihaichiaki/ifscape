@@ -3,7 +3,7 @@
 // and reflection probes never feed back into the diffuse solution.
 float3 diffuseExit(HitSurface hit) {
     if (hit.flags & Unlit) return hit.base + hit.emission;
-    float3 matte = saturate(hit.base) * (1-hit.metal) * (1-hit.finish.dielectric) * (1-hit.coatWeight);
+    float3 matte = saturate(hit.base) * (1-hit.metal) * (1-hit.finish.transmission) * (1-hit.finish.dielectric) * (1-hit.coatWeight);
     bool receive = (hit.flags & ReceiveShadow) != 0;
     float3 origin = offsetSurface(hit.p,hit.face,0,0);
     float3 sun = frame.sunDir.xyz;
@@ -31,23 +31,7 @@ float3 diffuseExit(HitSurface hit) {
     float4 bounce = fieldDiffuse(hit.p,hit.n,hit.face);
     return hit.emission + matte * (direct/Pi + bounce.rgb*bounce.a*hit.occlusion);
 }
+#include "path.hlsli"
 float4 traceProbe(float3 start, float3 dir, float cone) {
-    RayDesc ray;
-    ray.Origin = start;
-    ray.Direction = dir;
-    ray.TMin = .0001;
-    ray.TMax = frame.traceSettings.y;
-    RayQuery<RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
-    query.TraceRayInline(geometryScene,RAY_FLAG_NONE,2,ray);
-    while (query.Proceed()) {
-        if (opaqueSample(query.CandidateInstanceID(),query.CandidateInstanceContributionToHitGroupIndex() + query.CandidateGeometryIndex(),
-                         query.CandidatePrimitiveIndex(),query.CandidateTriangleBarycentrics()))
-            query.CommitNonOpaqueTriangleHit();
-    }
-    if (query.CommittedStatus()==COMMITTED_NOTHING) return float4(skyRadiance(dir,false),1);
-    float t = query.CommittedRayT();
-    HitSurface hit = readHit(query.CommittedInstanceID(),query.CommittedInstanceContributionToHitGroupIndex() + query.CommittedGeometryIndex(),
-                             query.CommittedPrimitiveIndex(),query.CommittedTriangleBarycentrics(),-dir,
-                             start+dir*t,cone*t);
-    return float4(clamp(diffuseExit(hit),0,65504),saturate(t*frame.fieldSpacing.w));
+    return followLight(lightPath(start,dir,0,cone),frame.traceSettings.y,false);
 }

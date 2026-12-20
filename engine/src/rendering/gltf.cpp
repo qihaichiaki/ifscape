@@ -6,6 +6,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <cstring>
+#include <limits>
 #include <stdexcept>
 
 namespace ifscape::render {
@@ -104,6 +105,25 @@ MaterialSource material(const cgltf_data& data, const cgltf_material* src, const
     if (src->has_ior) {
         out.ior = src->ior.ior;
         expect((out.ior == 0 || out.ior >= 1) && std::isfinite(out.ior), "invalid KHR_materials_ior");
+    }
+    if (src->has_transmission) {
+        out.refraction = src->transmission.transmission_factor;
+        expect(unit(out.refraction) && !src->unlit && !src->has_pbr_specular_glossiness,
+               "invalid KHR_materials_transmission");
+        out.refractWeight = loadImage(data, src->transmission.transmission_texture, file);
+    }
+    if (src->has_volume) {
+        const auto& volume = src->volume;
+        out.thickness = volume.thickness_factor;
+        out.attenuationColor = glm::make_vec3(volume.attenuation_color);
+        out.attenuationDistance = volume.attenuation_distance;
+        expect(!src->unlit && !src->has_pbr_specular_glossiness && unit(out.attenuationColor.r) &&
+                   unit(out.attenuationColor.g) && unit(out.attenuationColor.b) && std::isfinite(out.thickness) &&
+                   out.thickness >= 0 && std::isfinite(out.attenuationDistance) && out.attenuationDistance > 0,
+               "invalid KHR_materials_volume");
+        // cgltf represents the glTF default (infinity) with FLT_MAX.
+        if (out.attenuationDistance == std::numeric_limits<float>::max())
+            out.attenuationDistance = 0;
     }
     if (out.groundScale.x > 0)
         expect(out.base && out.metalRough && out.normal && out.occlusion, "ground material requires all four maps");

@@ -3,19 +3,21 @@
 #include "surface.hpp"
 
 namespace ifscape::render::dx12 {
-class Reflections {
+enum class Path { Reflection, Refraction };
+class SpecularPass {
     struct Targets {
         Targets(Device& d, int w, int h) : radiance(d, w, h), receiver(d, w, h), line(d, w, h) {}
         ColorSurface radiance, receiver, line;
     };
     Device& d_;
+    const bool transmit_;
     std::shared_ptr<Targets> targets_;
     Pipeline regular_, moving_, filter_;
     bool requested_{};
     uint mirrors_{};
 
   public:
-    explicit Reflections(Device& d) : d_(d) {}
+    SpecularPass(Device& d, Path path) : d_(d), transmit_(path == Path::Refraction) {}
     void plan(Scene&, int w, int h);
     void bind(CpuView depth, bool temporal);
     void finish();

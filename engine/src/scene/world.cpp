@@ -202,6 +202,11 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("anisotropy", v.anisotropy);
         a("anisotropyRotation", v.anisotropyRotation);
         a("ior", v.ior);
+        a("refraction", v.refraction);
+        a("refractionMap", v.refractionMap);
+        a("thickness", v.thickness);
+        a("attenuationDistance", v.attenuationDistance);
+        a("attenuationColor", v.attenuationColor);
         a("color",v.color); a("emission",v.emission);
         a("uvScale",v.uvScale); a("uvOffset",v.uvOffset); a("scroll",v.scroll);
         a("metallic",v.metallic); a("roughness",v.roughness); a("normalScale",v.normalScale);
@@ -696,6 +701,11 @@ void validateComponent(const Material3D& m) {
         "invalid clearcoat factor");
     require(factor(m.anisotropy) && std::isfinite(m.anisotropyRotation), "invalid anisotropy");
     require(m.ior == -1 || (m.ior >= 1 && std::isfinite(m.ior)), "expected an index of refraction >= 1");
+    require(factor(m.refraction), "invalid refraction factor");
+    const auto distance = [](float d) { return d == -1 || (d >= 0 && std::isfinite(d)); };
+    require(distance(m.thickness) && distance(m.attenuationDistance), "invalid thickness or attenuation distance");
+    const auto color = m.attenuationColor;
+    require(color == Vec3(-1) || (unit(color.r) && unit(color.g) && unit(color.b)), "invalid attenuation color");
     for (const auto* texture : m.textures()) {
         if (texture->empty())
             continue;

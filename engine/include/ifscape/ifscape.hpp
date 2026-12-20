@@ -53,6 +53,7 @@ struct Sprite {
 struct Material3D {
     std::string albedo, normal, orm, emissionMap;
     std::string clearcoatMap, clearcoatRoughnessMap, clearcoatNormal, anisotropyMap;
+    std::string refractionMap;
     Color color{1};
     Vec3 emission{0};
     Vec2 uvScale{1}, uvOffset{0}, scroll{0};
@@ -60,14 +61,18 @@ struct Material3D {
     // D3D12. -1 inherits the glTF factor. Rotation adds radians in tangent space.
     float clearcoat = -1, clearcoatRoughness = -1, clearcoatNormalScale = -1;
     float anisotropy = -1, anisotropyRotation = 0, ior = -1;
-    float sway=0, transmission=0;
+    // Optical transmission. Positive thickness marks a closed volume. DXR
+    // measures the actual path in world units. Zero distance clears absorption.
+    float refraction = -1, thickness = -1, attenuationDistance = -1;
+    Vec3 attenuationColor{-1};        // linear RGB at attenuationDistance
+    float sway = 0, transmission = 0; // thin diffuse backlighting for foliage and cloth
     float mirror=0; // replace this fraction of specular environment light with the live mirror
     bool pin=false; // wind weight from TEXCOORD_0.y, 0 fixed, 1 free
     // Provenance of this resolved value. Snapshots remain self-contained.
     std::string sourceFile;
-    std::array<const std::string*, 8> textures() const {
-        return {&albedo,          &normal,       &orm, &emissionMap, &clearcoatMap, &clearcoatRoughnessMap,
-                &clearcoatNormal, &anisotropyMap};
+    std::array<const std::string*, 9> textures() const {
+        return {&albedo,          &normal,        &orm,          &emissionMap, &clearcoatMap, &clearcoatRoughnessMap,
+                &clearcoatNormal, &anisotropyMap, &refractionMap};
     }
     bool operator==(const Material3D&) const = default;
 };

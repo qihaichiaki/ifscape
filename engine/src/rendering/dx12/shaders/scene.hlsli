@@ -31,6 +31,7 @@ struct SceneData {
     uint4 contact;        // depth, surface normals, visibility, scratch
     float4 reflection;   // strength, ray length, roughness threshold, reserved
     uint4 reflected;     // incident radiance, receiver surface, filter, other radiance rays
+    uint4 transmitted;   // refracted radiance, receiver, filter, active draw count
     float4 lookLow;       // minimum input, signed amount
     float4 lookScale;     // inverse range, volume SRV
     float4 fieldOrigin;   // first probe, normal bias in cell units
@@ -58,6 +59,9 @@ struct FinishData {
     float4 coat; // weight, roughness, normal scale, dielectric F0
     float4 brush; // anisotropy, cos(rotation), sin(rotation), IOR
     uint4 maps; // coat weight, coat roughness, coat normal, anisotropy
+    float4 absorption; // linear color after the distance in w, zero w disables
+    float refraction, thickness;
+    uint refractionMap, reserved;
 };
 struct DrawData {
     float4x4 object;
@@ -112,3 +116,4 @@ static const uint WorldBands = 128u;
 static const uint TwoSided = 1u, Flipped = 2u, Unlit = 4u, Transparent = 8u;
 static const uint CastShadow = 16u, ReceiveShadow = 32u, Terrain = 64u;
 static const uint PoseTrace = 128u; // Shared BLAS in the actor's coordinate space.
+static const uint Transmissive = 256u, VolumeBoundary = 512u;

@@ -1,6 +1,7 @@
 #include "scene.hlsli"
 ConstantBuffer<SceneData> frame : register(b0);
 StructuredBuffer<DrawData> draws : register(t0);
+StructuredBuffer<FinishData> finishes : register(t8);
 
 float4 screenMotion(float4 clip, float4 oldClip, float current) {
     if (oldClip.w <= .00001) return float4(0, 0, -1, current);
