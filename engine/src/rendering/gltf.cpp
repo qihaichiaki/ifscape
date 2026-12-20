@@ -192,23 +192,18 @@ void loadGeometry(MeshPart&& dst, MaterialSource&& mat, const cgltf_primitive& p
     sink(std::move(dst), std::move(mat), vertices, indices);
 }
 
-} // namespace
-
-void decodeModel(Assets& assets, const std::string& name, animation::Rig& model, const MeshSink& sink) {
-    if (name.starts_with("@"))
-        return decodePrimitive(name, model, sink);
-    try {
-        bool found = false;
-        const auto data = animation::openDocument(assets, name, &model);
-        model.bindPose=model.evaluate({});
-        for (size_t i=0;i<data->nodes_count;++i) {
-            const auto& node=data->nodes[i];
-            if (!node.mesh || model.parents[i] == -2)
-                continue;
-            for (size_t j=0;j<node.mesh->primitives_count;++j) {
-                const auto& p=node.mesh->primitives[j];
-                MeshPart dst;
-                dst.node=int(i);
+void decodeParts(const animation::Document& data, animation::Rig& model, const std::string& name,
+                 const MeshSink& sink) {
+    bool found = false;
+    model.bindPose = model.evaluate({});
+    for (size_t i = 0; i < data->nodes_count; ++i) {
+        const auto& node = data->nodes[i];
+        if (!node.mesh || model.parents[i] == -2)
+            continue;
+        for (size_t j = 0; j < node.mesh->primitives_count; ++j) {
+            const auto& p = node.mesh->primitives[j];
+            MeshPart dst;
+            dst.node = int(i);
 #ifdef IFSCAPE_DEV
                 if (node.name && *node.name && *node.name != '#' && std::string_view(node.name) != "*" &&
                     !model.ambiguous.contains(model.nodeNames.at(node.name)))
@@ -220,9 +215,22 @@ void decodeModel(Assets& assets, const std::string& name, animation::Rig& model,
                 loadGeometry(std::move(dst), material(*data, p.material, name), p,
                              node.skin ? node.skin->joints_count : 0, model, sink);
                 found = true;
-            }
         }
+    }
         expect(found, "no renderable nodes");
-    } catch (const std::exception& e) { throw std::runtime_error(name+": "+e.what()); }
+}
+} // namespace
+void decodeModel(Assets& assets, const std::string& name, animation::Rig& model, const MeshSink& sink) {
+    if (name.starts_with("@"))
+        return decodePrimitive(name, model, sink);
+    try {
+        decodeParts(animation::openDocument(assets, name, &model), model, name, sink);
+    } catch (const std::exception& e) {
+        throw std::runtime_error(name + ": " + e.what());
+    }
+}
+void decodeInlineModel(std::span<const uint8_t> bytes, const std::string& name, animation::Rig& model,
+                       Assets::Names& files, const MeshSink& sink) {
+    decodeParts(animation::readInlineDocument(bytes, name, model, files), model, name, sink);
 }
 } // namespace ifscape::render

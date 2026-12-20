@@ -1,4 +1,4 @@
-"""Retire unique region resources without invalidating shared textures, rig data or live GL handles."""
+"""Retire unique region resources without invalidating shared textures, rig data or GPU handles."""
 
 from __future__ import annotations
 
@@ -113,7 +113,7 @@ def fixture(root, count, side):
     return Project.load(str(root))
 
 
-def run(work, reports, jobs, count, side, platforms):
+def run(work, reports, jobs, count, side, platforms, renderer):
     project = fixture(work / "project", count, side)
     validation = validate(project)
     require(validation["ok"], validation["issues"][:4])
@@ -124,7 +124,8 @@ def run(work, reports, jobs, count, side, platforms):
         steps.extend([dict(op="capture", name=f"f{f}", gameOnly=True), dict(op="snapshot", name=str(f))])
     for platform in platforms:
         binary = build(project, platform, work / platform, clean=False, no_build=False, quiet=True, jobs=jobs)
-        for path in ("auto", "gl33") if platform == "windows" else ("webgl2",):
+        paths = [renderer] if renderer else ("auto", "gl33")
+        for path in paths if platform == "windows" else ("webgl2",):
             target = reports / path
             plan = dict(steps=steps)
             if platform == "windows":
@@ -135,12 +136,14 @@ def run(work, reports, jobs, count, side, platforms):
             rows = [shot["state"]["resources"] for shot in report["snapshots"]]
             gpu0 = rows[0]["gpu"]
             bc = bool(gpu0.get("cookedTextures", {}).get("textures"))
-            require(bc == (path == "auto" and gpu0["device"]["compute"]), gpu0.get("cookedTextures"))
+            require(bc == (platform == "windows" and gpu0["device"]["compute"]), gpu0.get("cookedTextures"))
             for frame, r in enumerate(rows):
                 gpu = r["gpu"]
                 stage = gpu["stage"]
                 require("assets/permanent.png" in r["files"], r["files"])
-                require(stage["modelCount"] == (5 if frame == 1 else 3), (frame, stage))
+                require(
+                    stage["models" if path == "d3d12" else "modelCount"] == (5 if frame == 1 else 3), (frame, stage)
+                )
                 if frame != 1:
                     i = frame - 1 if 2 <= frame <= count else 0
                     require(
@@ -192,6 +195,7 @@ if __name__ == "__main__":
     p.add_argument("--tiles", type=int, default=10)
     p.add_argument("--side", type=int, default=128)
     p.add_argument("--platform", choices=("windows", "web"))
+    p.add_argument("--renderer", choices=("auto", "gl43", "d3d12"))
     args = p.parse_args()
     run(
         args.work.resolve(),
@@ -200,4 +204,5 @@ if __name__ == "__main__":
         args.tiles,
         args.side,
         [args.platform] if args.platform else ("windows", "web"),
+        args.renderer,
     )

@@ -10,11 +10,12 @@ namespace ifscape::render {
 // The render thread owns all destination images. Only claim() exposes a
 // texture to a draw, once all rows and mipmaps of the same ticket exist.
 // The worker owns the source pixels throughout speculative copies.
-template <class Storage> class ImageStream {
+template <class Storage, class Geometry = std::nullptr_t> class ImageStream {
   public:
     using Key = std::pair<std::string, bool>;
     struct Upload {
         Storage texture;
+        Geometry geometry{};
         uint64_t ticket{};
         size_t bytes{};
         int width{}, height{}, mipCount{};
@@ -26,19 +27,20 @@ template <class Storage> class ImageStream {
 
     explicit ImageStream(Assets& store) : store_(store) {}
     virtual ~ImageStream() = default;
-    template <class Resolve> void plan(const std::vector<MediaHint>& hints, size_t limit, Resolve&& resolve) {
+    template <class Resolve>
+    void plan(const std::vector<MediaHint>& hints, size_t limit, Resolve&& resolve, PrepareGeometry decode = {}) {
         std::vector<std::string> files;
         std::vector<Key> requested;
         for (const auto& hint : hints) {
             auto path = resolve(hint);
-            if (path.empty() || store_.cached(path))
+            if (path.empty() || (store_.cached(path) && !store_.warmMedia(path).model))
                 continue;
             const auto ext = assetExtension(path);
-            if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".dds")
+            if (ext == ".png" || ext == ".jpg" || ext == ".jpeg" || ext == ".dds" || (decode && ext == ".glb"))
                 requested.emplace_back(path, hint.repeat);
             files.push_back(std::move(path));
         }
-        store_.prepareMedia(files, limit);
+        store_.prepareMedia(files, limit, std::move(decode));
         budget_ = limit;
         pending_.clear();
         // A prepared file is consumed once. A second sampler can use the
@@ -76,7 +78,7 @@ template <class Storage> class ImageStream {
             if (media.ticket && !media.data)
                 break;
             auto it = staging_.find(key);
-            if (!media.ticket || (!media.image->rgba && !key.first.ends_with(".dds"))) {
+            if (!media.ticket || (!media.model && !media.image->rgba && !key.first.ends_with(".dds"))) {
                 if (it != staging_.end()) {
                     bytes_ -= it->second.bytes;
                     staging_.erase(it);
@@ -120,19 +122,30 @@ template <class Storage> class ImageStream {
         return false;
     }
 
-    std::optional<Upload> claim(const std::string& name, bool repeat) {
-        if (staging_.empty())
+    std::optional<Upload> claim(const std::string& name, bool repeat, bool model = false) {
+        if (staging_.empty() && !model)
             return {};
         auto node = staging_.extract({name, repeat});
+        std::optional<Upload> immediate;
         if (!node) {
             if (auto other = staging_.extract({name, !repeat})) {
                 bytes_ -= other.mapped().bytes;
                 ++retired_;
             }
-            return {};
+            if (!model)
+                return {};
+            // Short approach: the worker may already have all data while
+            // the GPU is still receiving an earlier file. The model is
+            // now in use and no longer charged to speculative residency.
+            const auto media = store_.warmMedia(name);
+            if (!media.model ||
+                !allocateGeometry(immediate.emplace(), *media.model, std::numeric_limits<size_t>::max()))
+                return {};
+            immediate->ticket = media.ticket;
+        } else {
+            bytes_ -= node.mapped().bytes;
         }
-        auto& item = node.mapped();
-        bytes_ -= item.bytes;
+        auto& item = node ? node.mapped() : *immediate;
         const auto media = store_.warmMedia(name);
         if (item.ticket != media.ticket || !media.data) {
             ++retired_;
@@ -142,7 +155,14 @@ template <class Storage> class ImageStream {
             ++hits_;
         else {
             advance(item, media, std::numeric_limits<size_t>::max());
-            ++partial_;
+            if (immediate)
+                ++decoded_;
+            else
+                ++partial_;
+        }
+        if (media.model) {
+            publish(item, *media.model);
+            ++models_;
         }
         store_.finishUpload(name, item.ticket, !item.levels.empty());
         return std::move(item);
@@ -154,7 +174,8 @@ template <class Storage> class ImageStream {
                      {"uploadedBytes", total_},   {"frames", frames_},
                      {"finished", finished_},     {"hits", hits_},
                      {"partial", partial_},       {"retired", retired_},
-                     {"skipped", skipped_},       {"failed", failed_}};
+                     {"skipped", skipped_},       {"failed", failed_},
+                     {"models", models_},         {"decodedOnly", decoded_}};
         if (!error_.empty())
             info["error"] = error_;
         return info;
@@ -165,6 +186,9 @@ template <class Storage> class ImageStream {
     virtual bool allocate(Upload&, bool repeat) = 0;
     virtual void copy(Upload&, int width, int rows, const uint8_t*, size_t bytes) = 0;
     virtual void complete(Upload&) = 0;
+    virtual bool allocateGeometry(Upload&, const MeshPacket&, size_t) { return false; }
+    virtual void transferGeometry(Upload&, const MeshPacket&, size_t) {}
+    virtual void publish(Upload&, MeshPacket&) {}
     static constexpr size_t perFrame = 1024 * 1024;
     std::string error_;
     Assets& store_;
@@ -172,9 +196,12 @@ template <class Storage> class ImageStream {
     std::map<Key, Upload> staging_;
     size_t budget_{}, bytes_{}, peak_{};
     uint64_t total_{}, frames_{}, finished_{}, hits_{}, partial_{}, retired_{}, skipped_{}, failed_{};
+    uint64_t models_{}, decoded_{};
 
     bool begin(Upload& out, const Key& key, WarmMedia media, bool pixelArt) {
         out.ticket = media.ticket;
+        if (media.model)
+            return allocateGeometry(out, *media.model, budget_ - bytes_);
         if (media.image->rgba) {
             out.width = media.image->width;
             out.height = media.image->height;
@@ -198,9 +225,16 @@ template <class Storage> class ImageStream {
     }
 
     void advance(Upload& out, WarmMedia media, size_t allowance) {
+        if (media.model)
+            return transferGeometry(out, *media.model, allowance);
+        uploadRows(out, out.levels.empty() ? media.image->rgba.get() : media.data->data(), allowance);
+    }
+
+  protected:
+    void transferred(size_t bytes) { total_ += bytes; }
+    void uploadRows(Upload& out, const uint8_t* source, size_t& allowance) {
         const bool compressed = !out.levels.empty();
         const int block = compressed ? 4 : 1;
-        const auto* source = compressed ? media.data->data() : media.image->rgba.get();
         // Copy whole compression blocks, clamping the last one at each
         // edge. RGBA has one source level and produces its mips on completion.
         while (out.level < (compressed ? out.levels.size() : 1)) {

@@ -26,6 +26,7 @@ struct Section : MeshPart {
     SurfaceMaps<Image> material;
     uint4 geometry, indexView;
     uint vertexCount{};
+    void bind(const RawBuffer&, unsigned v, unsigned i, unsigned vertices);
 };
 struct Model : animation::Rig {
 #ifdef IFSCAPE_DEV
@@ -33,6 +34,7 @@ struct Model : animation::Rig {
 #endif
     std::vector<Section> sections;
     std::vector<RawBuffer> pages;
+    Model() = default;
     Model(Device&, Assets&, Images&, const std::string&);
     size_t bytes() const;
 };
