@@ -1,7 +1,9 @@
 float4 surfaceMap(uint id, float2 uv) {
     if (id == 0) return 1;
     Texture2D<float4> tex = ResourceDescriptorHeap[NonUniformResourceIndex(id)];
-    return tex.Sample(tiled, uv);
+    // Detail represented across the jitter sequence is a display-pixel
+    // footprint. Leave the derivatives of independently traced rays alone.
+    return tex.SampleGrad(tiled, uv, ddx(uv)*frame.display.z, ddy(uv)*frame.display.w);
 }
 float4 filteredMap(uint id, float2 uv, float2 dx, float2 dy) {
     Texture2D<float4> tex = ResourceDescriptorHeap[NonUniformResourceIndex(id)];
@@ -46,7 +48,7 @@ void readGroundGrad(DrawData item, float2 uv, float2 dx, float2 dy,
     orm *= scale;
 }
 void readGround(DrawData item, float2 uv, out float3 albedo, out float3 orm, out float3 bump) {
-    readGroundGrad(item, uv, ddx(uv), ddy(uv), albedo, orm, bump);
+    readGroundGrad(item, uv, ddx(uv)*frame.display.z, ddy(uv)*frame.display.w, albedo, orm, bump);
 }
 float3 applyNormal(float3 n, float3 t, float handed, float3 bump, float scale) {
     n = normalize(n);
@@ -113,7 +115,8 @@ MaterialPoint surfaceAt(Vertex i, DrawData item, bool front) {
     float4 tangent = tangentFrame(i, front);
     p.n = applyNormal(i.normal,tangent.xyz,tangent.w,bump,item.maps.z ? item.pbr.z : 0);
     if (!front) p.n = -p.n;
-    p.finish = finishAt(item.finish,i.uv,ddx(i.uv),ddy(i.uv),i.normal,tangent,p.n,front);
+    p.finish = finishAt(item.finish,i.uv,ddx(i.uv)*frame.display.z,ddy(i.uv)*frame.display.w,
+                        i.normal,tangent,p.n,front);
     // Even a fully masked texel must participate in its quad's derivatives.
     float3 cx = ddx(p.finish.coatN), cy = ddy(p.finish.coatN);
     p.finish.rough = sqrt(min(1.0, p.finish.rough*p.finish.rough + min(.12,.18*(dot(cx,cx)+dot(cy,cy)))));

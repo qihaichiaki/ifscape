@@ -90,6 +90,8 @@ python ifscape.py run $p --renderer d3d12
 
 采样和显示使用两套坐标。每帧按投影抖动位置把低分辨率样本分配到显示像素，沿运动矢量检查深度、颜色与遮挡变化。历史图保存显示分辨率的线性 HDR、深度和样本权重。半透明网格和粒子独立合成，避免把不具备运动信息的光效留在历史图里。设计参考 [GPUOpen 的时间重建说明](https://gpuopen.com/manuals/fidelityfx_sdk/techniques/super-resolution-upscaler/) 与 [Epic 的时序超分辨率](https://dev.epicgames.com/documentation/unreal-engine/temporal-super-resolution-in-unreal-engine)。实现使用若境自己的着色器。
 
+材质贴图按显示像素选择 mip。若细金属边缘、植被轮廓或栏杆依然闪烁，可搭配 `samples: 4`。重建时直接按[硬件样本位置](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/sm5-object-texture2dms-getsampleposition)合并覆盖样本，避免先在低分辨率下把边缘模糊一次。在同一三角形内仍可共享一次着色，镜面高光和透明纹理不等于四次独立渲染。
+
 用 `stage.temporal.inputSize`、`outputSize`、`upscaling` 结合 `benchmark --profile` 对照。先试 0.75，再观察快速横移、文字贴图、发丝、透明边缘和镜头切换。单次捕获只有空间重建，连续观测使用 `study --history 16`。低比例会丢失细节，尤其在新露出的背景、闪光和细栏杆上。
 
 在 `study --surfaces` 与 `--pixel` 中仍按成片位置取样。`rasterPixel` 与 `rasterSize` 表示当前帧最近的实际采样位置和输入尺寸。世界坐标按此还原。`finalRGB` 取自最终显示像素，含历史贡献、后期和叠层，可能与当前单个样本差别很大。
