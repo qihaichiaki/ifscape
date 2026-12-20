@@ -594,6 +594,8 @@ struct Script::Impl {
             const auto& m = *e->mesh;
             j["texture"] = m.texture;
             j["model"] = m.model;
+            if (!m.nodes.empty())
+                j["nodes"] = m.nodes.values();
             j["emissive"] = m.emissive;
             j["animation"] = m.animation;
             j["time"] = m.time;
@@ -774,6 +776,20 @@ struct Script::Impl {
             const auto id=str(1);
             const auto p=xyz(json(2),false);
             return result(vector(op=="worldPoint"?c.world.worldPoint(id,p):c.world.localPoint(id,p)));
+        }
+        if (op == "nodeVisible3D")
+            return boolean(c.nodeVisible3D(str(1), str(2)));
+        if (op == "nodes3D") {
+            const auto id = str(1);
+            const auto& actor = c.world.get(id);
+            check(actor.mesh && !actor.mesh->model.starts_with("@"), "nodes3D requires a glTF mesh");
+            if (lua_isnoneornil(L, 2))
+                return result(actor.mesh->nodes.values());
+            check(!drawing, "node selection writes are unavailable in draw");
+            const auto rules = json(2);
+            check(rules.is_object(), "nodes3D expects a table of node names and booleans");
+            c.nodes3D(id, NodeRules3D(rules.get<NodeRules3D::Values>()));
+            return 0;
         }
         if (op=="morph3D") {
             const auto id=str(1), node=str(2), target=str(3);
@@ -1060,7 +1076,27 @@ struct Script::Impl {
             c.world.destroy(str(1));
         else if (op == "reset") c.reset();
         else if (op == "scene") c.scene(resource(1, "scenes/", {".json"}),optionalData(2));
-        else if (op == "post") c.post(str(1), lua_isnoneornil(L, 2) ? Json(nullptr) : json(2));
+        else if (op == "cells3D")
+            return result(c.cells3D());
+        else if (op == "stream3D") {
+            std::vector<Vec3> sources;
+            std::vector<std::string> pins;
+            if (!lua_isnoneornil(L, 1)) {
+                auto list = json(1);
+                check(list.is_array() || (list.is_object() && list.empty()), "stream3D expects an array of points");
+                for (const auto& p : list)
+                    sources.push_back(xyz(p, false));
+            }
+            if (!lua_isnoneornil(L, 2)) {
+                auto list = json(2);
+                check(list.is_array() || (list.is_object() && list.empty()),
+                      "stream3D expects an array of pinned cell ids");
+                for (const auto& id : list)
+                    pins.push_back(id.get<std::string>());
+            }
+            c.stream3D(std::move(sources), pins);
+        } else if (op == "post")
+            c.post(str(1), lua_isnoneornil(L, 2) ? Json(nullptr) : json(2));
         else if (op == "save") c.save(str(1), json(2));
         else if (op == "load") {
             auto value = c.load(str(1), Json(Json::value_t::discarded));
@@ -1119,6 +1155,7 @@ struct Script::Impl {
             for (auto name :
                  {"held",          "pressed",       "released",     "gamepad",      "clicked",    "mouseHeld",
                   "inputTrack",    "playInput",
+                  "stream3D",      "cells3D",
                   "mousePressed",  "mouseReleased", "drag",         "touching",     "entity",     "project",
                   "worldToScreen", "screenToWorld", "array",        "image",        "rect",       "text",
                   "random",        "set",           "create",       "line",         "arc",        "gradient",
@@ -1130,6 +1167,7 @@ struct Script::Impl {
                   "trace3D",       "traceAll3D",    "contact3D",
                   "along3D",       "nearest3D",     "look3D",       "animate",      "layer3D",    "socket",     "navBake3D",
                   "constraint3D",  "worldPoint",    "localPoint",   "footing3D",    "morph3D",    "animation3D",
+                  "nodes3D", "nodeVisible3D",
                   "animationGraph3D",
                   "navLoad3D",     "navSave3D",     "navInspect3D", "navNearest3D", "navPath3D",  "navBlock3D",
                   "navLink3D",     "navSteer3D",    "navReset3D",   "sequence3D",   "sample3D",   "waterAt",

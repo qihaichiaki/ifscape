@@ -92,12 +92,21 @@ struct LocalPose {
     void blend(const LocalPose& target, float weight);
 };
 struct PoseTransition;
-struct Rig {
+// The static collider loader can use the same layout without decoding any
+// animation channels, textures, skin matrices or renderable geometry.
+struct NodeLayout {
+    std::map<std::string, size_t, std::less<>> nodeNames;
+    std::set<size_t> ambiguous;
+    std::vector<int> parents; // -1 for a root, -2 for nodes outside the default scene
+    std::vector<size_t> sceneOrder;
+    size_t resolve(std::string_view key, const std::string& model) const;
+    void select(const NodeRules3D& rules, std::vector<uint8_t>& mask, const std::string& model) const;
+};
+struct Rig : NodeLayout {
     std::vector<Node> nodes;
     Hierarchy hierarchy;
     std::vector<Skin> skins;
     std::map<std::string,Clip> clips;
-    std::map<std::string,size_t,std::less<>> nodeNames;
     std::vector<MorphSlot> morphSlots;
     std::vector<float> morphDefaults;
     size_t morphIndex(std::string_view node,std::string_view target) const;
@@ -114,9 +123,12 @@ struct Rig {
 // same pose share one hierarchy traversal, even during a headless replay.
 class Sockets {
 public:
-    const Rig& rig(Assets& assets,const std::string& file);
-    Mat4 sample(Assets& assets,const World& world,const std::string& entity,std::string_view node);
-    float morph(Assets& assets,const Mesh& mesh,std::string_view node,std::string_view target);
+  const NodeLayout& layout(Assets& assets, const std::string& file);
+  void validateNodes(Assets& assets, const Mesh& mesh, const NodeRules3D& rules);
+  const Rig& rig(Assets& assets, const std::string& file);
+  Mat4 sample(Assets& assets, const World& world, const std::string& entity, std::string_view node);
+  float morph(Assets& assets, const Mesh& mesh, std::string_view node, std::string_view target);
+
 private:
     const Pose& pose(const Rig& rig,const Mesh& mesh);
     struct Sample {
@@ -131,6 +143,7 @@ private:
         Pose pose;
     };
     std::map<std::string,Rig> rigs_;
+    std::map<std::string, NodeLayout> layouts_;
     Sample last_;
 };
 } // namespace ifscape::animation

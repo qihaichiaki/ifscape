@@ -40,6 +40,13 @@ template<int N> Json encode(const glm::vec<N,float>& v) {
     return a;
 }
 using Materials=std::map<std::string,Material3D>;
+void decode(const Json& value, NodeRules3D& rules) {
+    require(value.is_object(), "expected a glTF node visibility dictionary");
+    rules = NodeRules3D(value.get<NodeRules3D::Values>());
+}
+Json encode(const NodeRules3D& rules) {
+    return rules.values();
+}
 void decode(const Json& value, Materials& slots) {
     require(value.is_object(),"expected a material dictionary");
     slots.clear();
@@ -163,6 +170,8 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         if (std::is_same_v<Archive,Reader> || !v.layers.empty()) a("layers",v.layers);
         if (std::is_same_v<Archive,Reader> || !v.constraints.empty()) a("constraints",v.constraints);
         if (std::is_same_v<Archive,Reader> || !v.morphs.empty()) a("morphs",v.morphs);
+        if (std::is_same_v<Archive, Reader> || !v.nodes.empty())
+            a("nodes", v.nodes);
     } else if constexpr (std::is_same_v<Type,Light3D>) {
         a("color",v.color); a("intensity",v.intensity); a("range",v.range);
         a("cone",v.cone); a("softness",v.softness);
@@ -188,6 +197,8 @@ template<class Archive, class T> void fields(Archive a, T& v) {
             a("category", v.category);
             a("mask", v.mask);
             a("model", v.model);
+            if (std::is_same_v<Archive, Reader> || !v.nodes.empty())
+                a("nodes", v.nodes);
         }
     } else if constexpr (std::is_same_v<Type,Camera2D>) {
         a("center",v.center); a("zoom",v.zoom);
@@ -206,6 +217,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("ambientOcclusion",v.ambientOcclusion); a("occlusionRadius",v.occlusionRadius); a("fxaa",v.fxaa);
         a("samples",v.samples);
         a("temporalAA", v.temporalAA);
+        a("horizonOcclusion", v.horizonOcclusion);
         a("temporalSharpness", v.temporalSharpness);
         a("clouds",v.clouds); a("cloudScale",v.cloudScale); a("cloudSpeed",v.cloudSpeed);
         a("stars",v.stars); a("shafts",v.shafts); a("haze",v.haze); a("sunSize",v.sunSize);
@@ -290,8 +302,11 @@ template<class Body> void validateBody(const Entity& e, const Body& b) {
             const bool generated = !b.model.empty() && model.starts_with("@") && model.size() > 1;
             check(generated || (assetPath(model) && (model.ends_with(".gltf") || model.ends_with(".glb"))),
                   "mesh collider requires a glTF model or a generated @name");
-        } else
+            check(!generated || b.nodes.empty(), "body3d.nodes requires a glTF collision model");
+        } else {
             check(b.model.empty(), "body3d.model requires shape mesh");
+            check(b.nodes.empty(), "body3d.nodes requires shape mesh");
+        }
     }
 }
 } // namespace
@@ -717,6 +732,7 @@ void World::validateEntity(const std::string& id, const Entity& e) const {
     if (e.mesh) {
         const auto& m = *e.mesh;
         require(!m.model.empty(), id + ": mesh has no model");
+        m.nodes.validate(m.model, m.lodModel);
         if (!m.morphs.empty()) {
             require(!m.model.starts_with("@"), id + ": morphs need a glTF model");
             std::set<std::pair<std::string, std::string>> used;

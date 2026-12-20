@@ -146,6 +146,12 @@ def all_checks(work, reports, jobs, base):
         ("--work", work / "cooked_textures", "--reports", reports / "cooked_textures", *parallel),
     )
     yield Check(
+        "horizon",
+        "tests/visual/horizon.py",
+        "windows+art",
+        ("--work", work / "horizon", "--reports", reports / "horizon", *parallel),
+    )
+    yield Check(
         "temporal",
         "tests/visual/temporal.py",
         "windows+art",
@@ -233,6 +239,8 @@ def all_checks(work, reports, jobs, base):
         "tests/regression/build_identity.py",
         "tests/regression/navigation3d.py",
         "tests/regression/mesh3d.py",
+        "tests/regression/model_nodes.py",
+        "tests/regression/partition.py",
         "tests/regression/prefabs.py",
         "tests/integration/scripting.py",
         "tests/visual/platform2d_render.py",
@@ -430,6 +438,11 @@ AREAS = {
     "engine/src/physics/space.cpp": "mesh3d",
     "engine/src/physics/collision3d.cpp": "mesh3d",
     "engine/tests/mesh3d.hpp": "mesh3d",
+    "engine/src/animation/nodes.cpp": "core model_nodes cli.model_nodes",
+    "engine/tests/model_nodes.hpp": "core model_nodes",
+    "engine/src/rendering/pick.hpp": "model_nodes",
+    "toolchain/assets/model_nodes.py": "cli.model_nodes model_nodes",
+    "docs/model_nodes.md": "core model_nodes cli.model_nodes",
     "engine/include/ifscape/navigation3d.hpp": "navigation3d",
     "engine/src/navigation/": "navigation3d",
     "engine/src/scripting/navigation": "navigation3d",

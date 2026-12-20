@@ -45,20 +45,24 @@ void Physics::describeMeshes(const World& world, Json& resources) const {
     info = {{"instances", instances},
             {"shapes", space_ ? space_->surfaces.size() : 0},
             {"trees", space_ ? space_->geometry.size() : 0}};
-    for (const auto& [file, mesh] : world.collisionMeshes_) {
-        auto& item = info["models"][file];
-        item = {{"vertices", mesh->vertices.size()},
-                {"triangles", mesh->faces.size()},
-                {"discarded", mesh->discarded},
-                {"instances", uses[mesh.get()]}};
-        auto& materials = item["materials"] = Json::array();
-        for (const auto& material : mesh->materials) {
-            if (materials.size() == 64) {
-                item["truncated"] = true;
-                break;
+    for (const auto& [file, variants] : world.collisionMeshes_) {
+        for (const auto& [rules, mesh] : variants) {
+            auto& item = rules.empty() ? info["models"][file] : info["models"][file]["variants"].emplace_back();
+            item = {{"vertices", mesh->vertices.size()},
+                    {"triangles", mesh->faces.size()},
+                    {"discarded", mesh->discarded},
+                    {"instances", uses[mesh.get()]}};
+            if (!rules.empty())
+                item["nodes"] = rules;
+            auto& materials = item["materials"] = Json::array();
+            for (const auto& material : mesh->materials) {
+                if (materials.size() == 64) {
+                    item["truncated"] = true;
+                    break;
+                }
+                if (!material.empty())
+                    materials.push_back(material);
             }
-            if (!material.empty())
-                materials.push_back(material);
         }
     }
 }

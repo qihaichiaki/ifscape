@@ -203,10 +203,15 @@ Pick pickVisible(const Context& c,Viewport v,Vec2 point,Stage* stage,Canvas& can
                     const auto slot = target.pixels[(size_t(py - y) * w + px - x) * 4 + 3];
                     const auto& keys = ids.meshes.at(&*object.mesh).surfaces;
                     if (slot && slot <= keys.size()) {
-                        const auto& [file, name] = keys[slot - 1];
-                        result.surface["usedModel"] = file;
-                        result.surface["material"] = name;
-                    }
+                        const auto& hit = keys[slot - 1];
+                        result.surface["usedModel"] = hit.file;
+                        result.surface["material"] = hit.material;
+                        if (!hit.node.empty()) {
+                            result.surface["node"] = hit.node;
+                            result.surface["nodeIndex"] = hit.nodeIndex;
+                        }
+                    } else if (keys.size() >= 254)
+                        result.surface["truncated"] = true;
                 }
             }
         }

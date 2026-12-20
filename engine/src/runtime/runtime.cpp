@@ -52,6 +52,9 @@ Session::Bindings bindings(const Context& c) {
                     result.insert({"constraint",*model,constraint.node,constraint.type});
                 for (const auto& morph:m.morphs)
                     result.insert({"morph",*model,morph.node,morph.target});
+                if (!m.nodes.empty())
+                    for (const auto& [key, visible] : m.nodes.values())
+                        result.insert({"node", *model, key, {}});
             }
         }
     }
@@ -187,6 +190,10 @@ void Runtime::replace(std::string scene, std::optional<uint32_t> seed, const Ses
         const auto description = s.data->json(s.scene);
         c.world = World::fromJson(description, [&](const std::string& name) { return s.data->json(name); });
         c.world.media_ = s.assets;
+        if (description.contains("partition")) {
+            s.cells = std::make_unique<CellStream>(description.at("partition"), paths_, c.world);
+            s.cells->update(c);
+        }
         if (!description.contains("camera2d") || !description.at("camera2d").contains("center"))
             c.world.camera2d.center=Vec2(c.width,c.height)*.5f;
     } catch (const std::exception& e) { throw std::runtime_error(s.scene+": "+e.what()); }
@@ -223,7 +230,13 @@ void Runtime::replace(std::string scene, std::optional<uint32_t> seed, const Ses
             s.script->call("start",c);
             s.scriptStarted=true;
         }
+        if (s.cells)
+            s.cells->update(c);
         c.world.validate();
+        if (!renderer_)
+            for (const auto& [id, entity] : c.world.entities())
+                if (entity.mesh && !entity.mesh->nodes.empty())
+                    s.sockets.validateNodes(*s.assets, *entity.mesh, entity.mesh->nodes);
 #ifndef IFSCAPE_RELEASE
         checkRegionIds(c);
 #endif
@@ -449,6 +462,8 @@ void Runtime::tick() {
 #endif
     live_->game->update(c,dt);
     gameplay("update");
+    if (live_->cells)
+        live_->cells->update(c);
     if (!c.frozen) {
         live_->physics.step(c.world,c.contacts);
         animate();
@@ -623,6 +638,8 @@ Json Runtime::inspect() const {
     for (const auto& e : c.events) events.push_back({{"type",e.type},{"data",e.data}});
     j["resources"]=live_->assets->stats(live_->data.get()); j["audio"]=live_->sound.stats(); j["input"]=c.input.toJson();
     live_->physics.describeMeshes(c.world, j["resources"]);
+    if (live_->cells)
+        live_->cells->inspect(j);
     if (live_->acoustics.used()) j["audio"]["acoustics"]=c.acousticInfo();
     auto& perf=j["performance"];
     perf = {{"fps", fps_},
@@ -656,6 +673,15 @@ Json Context::acousticInfo() const {
     return session_ ? session_->acoustics.inspect(*this,session_->sound) : Json::object();
 }
 Collision3D Context::collision3D() const { return Collision3D(session_->physics); }
+void Context::stream3D(std::vector<Vec3> sources, const std::vector<std::string>& pinned) {
+    if (!session_ || !session_->cells)
+        throw std::logic_error("stream3D needs a scene partition");
+    if (session_->cells->overrideSources(*this, std::move(sources), pinned) && !session_->starting)
+        session_->physics.sync(world);
+}
+Json Context::cells3D() const {
+    return session_ && session_->cells ? session_->cells->state() : Json(nullptr);
+}
 void Context::scene(std::string path,Json data) {
     checkArrival(data);
     session_->nextScene=std::move(path);
@@ -668,6 +694,33 @@ void Context::quit() { session_->quit=true; }
 Mat4 Context::socket(const std::string& id,std::string_view node) const {
     if (!session_) throw std::logic_error("socket requires an active session");
     return session_->sockets.sample(*session_->assets,world,id,node);
+}
+void Context::nodes3D(const std::string& id, NodeRules3D rules) {
+    if (!session_)
+        throw std::logic_error("nodes3D requires an active session");
+    auto& e = world.get(id);
+    if (!e.mesh || e.mesh->model.starts_with("@"))
+        throw std::invalid_argument(id + ": nodes3D requires a glTF mesh");
+    session_->sockets.validateNodes(*session_->assets, *e.mesh, rules);
+    if (e.body3d && e.body3d->shape == "mesh" && e.body3d->model.empty() && e.body3d->nodes.empty()) {
+        Entity trial = e;
+        trial.mesh->nodes = rules;
+        world.collisionMesh(trial);
+    }
+    e.mesh->nodes = std::move(rules);
+}
+bool Context::nodeVisible3D(const std::string& id, std::string_view node) const {
+    if (!session_)
+        throw std::logic_error("nodeVisible3D requires an active session");
+    const auto& e = world.get(id);
+    if (!e.mesh || e.mesh->model.starts_with("@"))
+        throw std::invalid_argument(id + ": nodeVisible3D requires a glTF mesh");
+    const auto& mesh = *e.mesh;
+    const auto& layout = session_->sockets.layout(*session_->assets, mesh.model);
+    const auto index = layout.resolve(node, mesh.model);
+    std::vector<uint8_t> mask;
+    layout.select(mesh.nodes, mask, mesh.model);
+    return mask.empty() || mask[index];
 }
 float Context::morph3D(const std::string& id,std::string_view node,std::string_view target) const {
     if (!session_) throw std::logic_error("morph3D requires an active session");

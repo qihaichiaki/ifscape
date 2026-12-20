@@ -23,10 +23,17 @@ void storage(GLuint id,int w,int h,GLint format,GLenum external,GLenum type,GLin
 }
 } // namespace
 
-void Target::resize(int w,int h,bool hdr,bool depth) {
+void Target::resize(int w, int h, bool hdr, bool depth, bool red) {
     w=std::max(1,w); h=std::max(1,h);
-    if (width_==w && height_==h && hdr==floatColor_ && depth==depth_.has_value()) return;
-    storage(color_.id(),w,h,hdr?GL_RGBA16F:GL_RGBA8,GL_RGBA,hdr?GL_HALF_FLOAT:GL_UNSIGNED_BYTE,GL_LINEAR);
+    if (width_ == w && height_ == h && hdr == floatColor_ && depth == depth_.has_value() && red == red_)
+        return;
+    if (red && hdr)
+        throw std::invalid_argument("single channel target must use R8");
+    storage(color_.id(), w, h,
+            red   ? GL_R8
+            : hdr ? GL_RGBA16F
+                  : GL_RGBA8,
+            red ? GL_RED : GL_RGBA, hdr ? GL_HALF_FLOAT : GL_UNSIGNED_BYTE, GL_LINEAR);
     glBindFramebuffer(GL_FRAMEBUFFER,fbo_.id());
     glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,color_.id(),0);
     if (depth) {
@@ -40,6 +47,7 @@ void Target::resize(int w,int h,bool hdr,bool depth) {
         throw std::runtime_error("incomplete scene framebuffer "+std::to_string(status)+" at "+
                                  std::to_string(w)+"x"+std::to_string(h));
     width_=w; height_=h; floatColor_=hdr; mipped_=false;
+    red_ = red;
 }
 void Target::bind() const {
     glBindFramebuffer(GL_FRAMEBUFFER,fbo_.id());
@@ -81,7 +89,7 @@ void Target::prefilter() {
 }
 void Target::depth(int unit) const { sample(depth_.value().id(),unit); }
 size_t Target::bytes() const {
-    const size_t pixels=size_t(width_)*height_,color=pixels*(floatColor_?8:4);
+    const size_t pixels = size_t(width_) * height_, color = pixels * (red_ ? 1 : floatColor_ ? 8 : 4);
     return color+(mipped_?color/3:0)+(depth_?4*pixels:0);
 }
 
@@ -151,8 +159,9 @@ Pipeline::Pipeline(Assets& assets, FrameTimer& timer)
     hdr_=emscripten_webgl_enable_extension(emscripten_webgl_get_current_context(),"EXT_color_buffer_float");
 #endif
 }
-void Pipeline::resize(Viewport v, const World& w, bool temporal) {
+void Pipeline::resize(Viewport v, const World& w, bool temporal, bool horizon) {
     temporal_ = temporal;
+    horizon_ = horizon;
     scene.resize(v.width,v.height,hdr_,true);
     coverage.resize(scene.width(), scene.height(), hdr_, temporal ? 1 : w.environment.samples);
     graded_.resize(v.width,v.height,false,false);
@@ -271,7 +280,7 @@ int Pipeline::finish(const Context& c,Viewport v,const Target& surface,const Lig
     grade_.set("source",0); grade_.set("depthMap",1); grade_.set("bloomMap",2);
     const Vec4 grading(exposure,env.bloom,env.vignette,env.saturation);
     grade_.set("grading",grading);
-    grade_.set("occlusion",Vec2(env.ambientOcclusion,env.occlusionRadius));
+    grade_.set("occlusion", Vec2(horizon_ ? 0.f : env.ambientOcclusion, env.occlusionRadius));
     grade_.set("fogRange",Vec2(env.fogStart,env.fogEnd));
     applyMist(grade_,c.world);
     if (env.mistDensity>0) {

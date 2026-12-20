@@ -66,23 +66,11 @@ Document openDocument(Assets& assets,const std::string& name) {
     expect(result==cgltf_result_success,"validation failed (cgltf "+std::to_string(result)+")");
     return data;
 }
-bool selected(const cgltf_data& data, const cgltf_node& node) {
-    if (!data.scenes_count)
-        return true;
-    const auto* scene = data.scene ? data.scene : &data.scenes[0];
-    const auto* top = &node;
-    while (top->parent)
-        top = top->parent;
-    for (size_t i = 0; i < scene->nodes_count; ++i)
-        if (scene->nodes[i] == top)
-            return true;
-    return false;
-}
 void loadRig(Rig& model,const cgltf_data& data) {
+    loadLayout(model, data);
     for (size_t i=0;i<data.nodes_count;++i) {
         const auto& node=data.nodes[i];
         if (node.mesh) loadMorphSlot(model,node,i);
-        if (node.name && *node.name) model.nodeNames.try_emplace(node.name,i);
         auto& n=model.nodes.emplace_back();
         if (node.parent) n.parent=int(cgltf_node_index(&data,node.parent));
         if (node.has_matrix) { n.baked=true; n.matrix=glm::make_mat4(node.matrix); }
@@ -141,8 +129,10 @@ Rig Rig::load(Assets& assets,const std::string& file) {
 }
 const Rig& Sockets::rig(Assets& assets, const std::string& file) {
     auto it = rigs_.find(file);
-    if (it == rigs_.end())
+    if (it == rigs_.end()) {
         it = rigs_.emplace(file, Rig::load(assets, file)).first;
+        layouts_.erase(file);
+    }
     return it->second;
 }
 Mat4 Sockets::sample(Assets& assets,const World& world,const std::string& id,std::string_view node) {
@@ -151,6 +141,8 @@ Mat4 Sockets::sample(Assets& assets,const World& world,const std::string& id,std
     const auto& mesh=*entity.mesh;
     if (mesh.model.starts_with("@")) throw std::invalid_argument(id+": primitives have no sockets");
     const auto& rig=this->rig(assets,mesh.model);
+    if (node.starts_with("#"))
+        return world.matrix(id) * pose(rig, mesh).matrices.at(rig.resolve(node, mesh.model));
     const auto found=rig.nodeNames.find(node);
     if (found==rig.nodeNames.end())
         throw std::invalid_argument(id+": missing glTF node "+std::string(node)+" in "+mesh.model);

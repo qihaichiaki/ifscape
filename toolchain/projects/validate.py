@@ -14,6 +14,7 @@ from toolchain.projects.project import Problem, Project, read_object
 from toolchain.projects.prefabs import PrefabLibrary, flatten, instance, merge as merge, pointer
 from toolchain.projects.soundbank import check_sound_bank
 from toolchain.projects.acoustics import AcousticCheck
+from toolchain.projects.partition import check_partition
 from toolchain.inspection.replay import validate_replay
 from toolchain.workspace.workspace import policy
 
@@ -36,7 +37,8 @@ class Check:
         self.issues = []
         self.sound_banks = []
         self.acoustic_scenes = []
-        self.collision_models = set()
+        self.partitions = []
+        self.node_selections = {}
 
     def issue(self, path: str, message: str):
         self.issues.append({"file": self.file, "path": path, "message": message})
@@ -260,6 +262,8 @@ class Check:
                     self.mesh_collider(path, obj, body)
                 elif body.get("model", "") != "":
                     self.issue(where + "/model", "body3d.model requires shape mesh")
+                if body.get("shape") != "mesh" and body.get("nodes", {}) != {}:
+                    self.issue(where + "/nodes", "body3d.nodes requires shape mesh")
                 for field in ("category", "mask"):
                     if field in body and (type(body[field]) is not int or not 0 <= body[field] <= 65535):
                         self.issue(where + "/" + field, "expected an unsigned 16-bit integer")
@@ -332,6 +336,8 @@ class Check:
             self.animation_layers(where + "/layers", mesh.get("layers", []), mesh.get("model"))
             if "morphs" in mesh:
                 self.morphs(where + "/morphs", mesh["morphs"], mesh.get("model"))
+            if "nodes" in mesh:
+                self.nodes(where + "/nodes", mesh["nodes"], mesh.get("model"), mesh.get("lodModel"))
             self.constraints(where + "/constraints", mesh.get("constraints", []), mesh.get("model"))
             volumes = mesh.get("occluders", [])
             if not isinstance(volumes, list) or len(volumes) > 64:
@@ -411,7 +417,7 @@ class Check:
             "ambientOcclusion occlusionRadius clouds cloudScale cloudSpeed stars shafts haze sunSize "
             "shadowSoftness moon nebula aurora iblIntensity iblRotation iblBackground mirrorScale "
             "mistDensity mistHeight mistHalfHeight mistSun temporalSharpness",
-            flags="shadows fxaa shadowCache temporalAA",
+            flags="shadows fxaa shadowCache temporalAA horizonOcclusion",
         )
         self.ranges(
             "/environment",
@@ -490,6 +496,8 @@ class Check:
                     self.issue(where + "/parent", "expected a parent id")
                     parent = ""
                 parents[name], locations[name] = parent, where
+        if "partition" in data:
+            check_partition(self, data["partition"], locations)
         if sounds.emitters or sounds.zones:
             self.acoustic_scenes.append(sounds.summary())
         checked = set()
@@ -506,6 +514,24 @@ class Check:
                 name = parents[name]
             checked.update(chain)
 
+    def nodes(self, path, rules, model, lod=None, *, collision=False):
+        if not isinstance(rules, dict) or any(
+            not key or "\0" in key or type(flag) is not bool for key, flag in rules.items()
+        ):
+            self.issue(path, "expected a dictionary of glTF node names or #indices and booleans")
+            return
+        if not rules and not collision:
+            return
+        if lod and lod != model and any(key.startswith("#") for key in rules):
+            self.issue(path, "use shared node names across glTF LOD models")
+            return
+        for name in (model, lod) if lod else (model,):
+            if not isinstance(name, str) or not name.endswith((".glb", ".gltf")):
+                self.issue(path, "node rules require a glTF model")
+                continue
+            key = tuple(sorted(rules.items())), collision
+            self.node_selections.setdefault(name, {}).setdefault(key, self.file + "#" + path)
+
     def mesh_collider(self, path, obj, body):
         where = path + "/body3d"
         if body.get("type", "static") != "static":
@@ -514,10 +540,15 @@ class Check:
         if vector(scale, 3) and any(not 1.0e-6 <= abs(x) <= 1.0e5 for x in scale):
             self.issue(path + "/scale", "expected absolute mesh scale in 0.000001..100000")
         name = body.get("model", "")
+        rules = body.get("nodes", {})
         if isinstance(name, str) and name.startswith("@") and len(name) > 1:
+            if rules != {}:
+                self.issue(where + "/nodes", "node rules require a glTF collision model")
             return  # a game-created mesh, checked at runtime
         if name == "" and isinstance(obj.get("mesh"), dict):
             name = obj["mesh"].get("model")
+            if rules == {}:
+                rules = obj["mesh"].get("nodes", {})
         if (
             not isinstance(name, str)
             or not name.endswith((".gltf", ".glb"))
@@ -527,7 +558,7 @@ class Check:
             return
         if body.get("model"):
             self.reference(where + "/model", name)
-        self.collision_models.add(name)
+        self.nodes(where + "/nodes", rules, name, collision=True)
 
     def probe_file(self, path, name):
         if not isinstance(name, str) or not name.endswith(".ibl") or len(name.encode("utf-8", "replace")) > 240:
@@ -559,7 +590,7 @@ class Check:
                 self.issue("", str(exc))
             return
         if ext in (".gltf", ".glb"):
-            check_model(file, self.project.path / "assets", self.issue, collision=self.file in self.collision_models)
+            check_model(file, self.project.path / "assets", self.issue, selections=self.node_selections.get(self.file))
             return
         if ext not in (".png", ".wav", ".ogg"):
             return
@@ -585,7 +616,8 @@ def validate(project: Project) -> dict:
     check.manifest()
     counts = {"scenes": 0, "tests": 0, "assets": 0}
     for folder in counts:
-        for file in sorted(check.inputs(folder)):
+        # Resolve prefab bindings before checking their model and collision selections.
+        for file in sorted(check.inputs(folder), key=lambda p: (p.suffix.lower() in (".glb", ".gltf"), p)):
             if folder != "tests" and any(p.startswith(".") or p == "__pycache__"
                                          for p in file.relative_to(project.path / folder).parts):
                 continue
@@ -605,6 +637,11 @@ def validate(project: Project) -> dict:
                 check.issue(exc.details.get("path", ""), str(exc))
             except (OSError, RecursionError) as exc:
                 check.issue("", str(exc))
-    return {"ok": not check.issues, **counts, "issues": check.issues,
-            **({"soundBanks": check.sound_banks} if check.sound_banks else {}),
-            **({"acousticScenes": check.acoustic_scenes} if check.acoustic_scenes else {})}
+    return {
+        "ok": not check.issues,
+        **counts,
+        "issues": check.issues,
+        **({"soundBanks": check.sound_banks} if check.sound_banks else {}),
+        **({"partitions": check.partitions} if check.partitions else {}),
+        **({"acousticScenes": check.acoustic_scenes} if check.acoustic_scenes else {}),
+    }

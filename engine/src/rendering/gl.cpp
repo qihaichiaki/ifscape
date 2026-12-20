@@ -122,7 +122,7 @@ Program::Program(Assets& assets, const std::string& compute) {
 #ifdef IFSCAPE_DEV
 Vec4 PickPalette::MeshKey::encode(Surface surface) const {
     // RGB still measures whole entities across all primitives. Alpha is a
-    // per-mesh index into this pick's visible (LOD file, material) pairs.
+    // per-mesh index into this pick's visible (LOD file, material, node) triples.
     // The names live in the scene and model cache until readback finishes.
     const auto found = std::find(surfaces.begin(), surfaces.end(), surface);
     const auto index = size_t(found - surfaces.begin());

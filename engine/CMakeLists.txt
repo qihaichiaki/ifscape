@@ -36,6 +36,7 @@ add_library(ifscape_core STATIC
   src/animation/constraints.cpp
   src/animation/footing3d.cpp
   src/animation/document.cpp
+  src/animation/nodes.cpp
   src/animation/morph.cpp
   src/animation/root_motion.cpp
   src/animation/sequence2d.cpp
@@ -59,6 +60,9 @@ add_library(ifscape_core STATIC
   src/runtime/interaction.cpp
   src/runtime/menu.cpp
   src/runtime/runtime.cpp
+  src/scene/cell_index.cpp
+  src/scene/cell_library.cpp
+  src/scene/cell_stream.cpp
   src/scene/motion3d.cpp
   src/scene/prefabs.cpp
   src/scene/sequence3d.cpp
@@ -90,6 +94,7 @@ add_library(ifscape_render STATIC
   src/rendering/cooked.cpp
   src/rendering/effects.cpp
   src/rendering/gl.cpp
+  src/rendering/horizon.cpp
   src/rendering/gltf.cpp
   src/rendering/images.cpp
   src/rendering/lens.cpp
