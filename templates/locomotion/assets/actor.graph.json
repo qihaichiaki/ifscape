@@ -1,13 +1,18 @@
 {
-  "inputs": {"grounded":true, "speed":0, "travel":0},
-  "initial": "move",
+  "inputs": {"grounded":true, "rest":true, "speed":0, "travel":0},
+  "initial": "rest",
   "states": {
+    "rest": {"motion":"assets/gait.motion.json", "speed":"speed", "distance":"travel"},
     "move": {"motion":"assets/gait.motion.json", "speed":"speed", "distance":"travel"},
     "air": {"clip":"Jump_Loop"}
   },
   "transitions": [
-    {"name":"takeoff", "from":"move", "to":"air", "when":{"grounded":false}, "fade":0.09},
+    {"name":"takeoff", "from":"*", "to":"air", "when":{"grounded":false}, "fade":0.09, "blend":"inertial"},
+    {"name":"landIdle", "from":"air", "to":"rest", "when":{"grounded":true, "rest":true}, "fade":0.12},
     {"name":"land", "from":"air", "to":"move", "when":{"grounded":true}, "entry":"resume",
-     "fade":0.12, "minEventWeight":0.65}
+     "fade":0.12, "minEventWeight":0.65},
+    {"name":"start", "from":"rest", "to":"move", "when":{"rest":false}, "fade":0.17},
+    {"name":"settle", "from":"move", "to":"rest", "when":{"rest":true}, "entry":"sync",
+     "fade":0.12, "blend":"inertial"}
   ]
 }

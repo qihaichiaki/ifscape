@@ -1,5 +1,6 @@
 -- Optional. The character, camera and pose code do not depend on this module.
 local overlay = {}
+local transitions = {land="落地",landIdle="落地",takeoff="起跳",start="起步",settle="收步"}
 local labels = {SPACE="空格", SHIFT="Shift", CTRL="Ctrl", TAB="Tab", UP="↑"}
 local function isPad(key) return key:sub(1,4) == "PAD:" end
 
@@ -53,9 +54,9 @@ function overlay.draw(c)
     if s.steps==0 then foot="—" end
     c.rect(24,24,284,134,"#102435",7,0.86)
     c.text(string.format("%.2f m/s",s.speed),40,36,25,"#8effe6")
-    local motion = s.motion=="air" and "空中" or "地面"
+    local motion = s.motion=="air" and "空中" or s.motion=="rest" and "站立" or "地面"
     if s.fade < 1 then
-        motion = string.format("%s  %.0f%%",s.rule=="land" and "落地" or "起跳",s.fade*100)
+        motion = string.format("%s  %.0f%%",transitions[s.rule] or motion,s.fade*100)
     end
     c.text(motion,290,44,15,"#f9af54","right")
     c.text(string.format("周期行程   %.2f m    上次落脚   %s",s.stride or 0,foot),40,74,15,"#f0faff")
