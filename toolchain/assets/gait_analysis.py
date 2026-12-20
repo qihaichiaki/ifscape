@@ -8,7 +8,7 @@ import numpy as np
 
 from toolchain.projects.project import Problem
 from .retarget_io import library
-from .retarget_pose import Body
+from .retarget_pose import Body, slerp
 from .root_motion import FIELD
 
 
@@ -171,6 +171,59 @@ def cycle(body, nodes, feet, clip, clearance, pace):
     }
 
 
+def midpoint(body, nodes, slow, fast):
+    """Measure the actual half blend. Joint rotations make its stride nonlinear."""
+    direction = np.add(slow["directionXZ"], fast["directionXZ"])
+    direction /= np.linalg.norm(direction)
+    intervals = []
+    for index, node in enumerate(nodes):
+
+        def segment(row):
+            start = row["contacts"][index]["start"]
+            gap = (row["contacts"][1 - index]["start"] - start) % 1
+            return start, gap, (row["contacts"][index]["end"] - start) / gap
+
+        a, b = segment(slow), segment(fast)
+        t = np.linspace(0, min(a[2], b[2], 1.0), 64, endpoint=False)
+
+        def tracks(name, span):
+            times = (span[0] + span[1] * t) % 1.0 * body.rig.length(name)
+            return body.rig.sample(name, times, transform_nodes=set(body.order))
+
+        first, second = tracks(slow["clip"], a), tracks(fast["clip"], b)
+        local = {}
+        for i, path in first.keys() | second.keys():
+            if path == "scale":
+                continue  # Both clips were already checked for static, uniform scale.
+            bind = body.bind[i].q if path == "rotation" else body.bind[i].p
+            left, right = first.get((i, path), bind), second.get((i, path), bind)
+            local[i, path] = slerp(left, right, 0.5) if path == "rotation" else (left + right) * 0.5
+        foot = body.fk(local, len(t))[node].p[:, [0, 2]]
+        u = t - t.mean()
+        length = -(u @ (foot - foot.mean(axis=0))) @ direction / (u @ u)
+        predicted = (slow["stride"] * a[1] + fast["stride"] * b[1]) / 2
+        intervals.append((t, foot, predicted, length))
+
+    def slide(scale):
+        return sum(
+            np.linalg.norm(np.diff(foot + t[:, None] * (scale * segment * direction), axis=0), axis=1).sum()
+            for t, foot, segment, _ in intervals
+        )
+
+    baseline = sum(segment for _, _, segment, _ in intervals)
+    stride = sum(fit for _, _, _, fit in intervals)
+    before, after = slide(1), slide(stride / baseline)
+    accepted = stride > 0.51 * baseline and all(fit > 0 for _, _, _, fit in intervals) and after < before
+    return {
+        "to": fast["clip"],
+        "linearStride": rounded(baseline),
+        "fittedStride": rounded(stride),
+        "linearSlide": rounded(before),
+        "fittedSlide": rounded(after),
+        "accepted": bool(accepted),
+    }
+
+
 def analyze(source, feet, clips, idle, clearance, pace):
     with library(source) as rig:
         nodes = [rig.node(foot) for foot in feet]
@@ -182,13 +235,18 @@ def analyze(source, feet, clips, idle, clearance, pace):
             if np.linalg.norm(stride) >= 0.02 or np.ptp(positions, axis=1).max() > 0.1:
                 raise Problem("gait_idle", "Choose a stationary idle clip.", clip=idle)
         rows = sorted((cycle(body, nodes, feet, clip, clearance, pace) for clip in clips), key=lambda row: row["speed"])
-    tracks = [{"clip": idle, "speed": 0}] if idle else []
-    for row in rows:
-        if np.dot(rows[0]["directionXZ"], row["directionXZ"]) < math.cos(math.radians(30)):
-            raise Problem("gait_direction", "Use one locomotion direction per profile.", clip=row["clip"])
-        if row["speed"] <= 0 or tracks and row["speed"] <= tracks[-1]["speed"]:
-            raise Problem("gait_speed", "Use clips with distinct speeds.", clip=row["clip"])
-        tracks.append({"clip": row["clip"], "speed": row["speed"], "sync": [c["start"] for c in row["contacts"]]})
+        tracks = [{"clip": idle, "speed": 0}] if idle else []
+        for i, row in enumerate(rows):
+            if np.dot(rows[0]["directionXZ"], row["directionXZ"]) < math.cos(math.radians(30)):
+                raise Problem("gait_direction", "Use one locomotion direction per profile.", clip=row["clip"])
+            if row["speed"] <= 0 or tracks and row["speed"] <= tracks[-1]["speed"]:
+                raise Problem("gait_speed", "Use clips with distinct speeds.", clip=row["clip"])
+            if i and rows[i - 1]["speedSource"] == row["speedSource"] == "support":
+                fit = midpoint(body, nodes, rows[i - 1], row)
+                rows[i - 1]["midpoint"] = fit
+                if fit["accepted"]:
+                    tracks[-1]["midStride"] = fit["fittedStride"]
+            tracks.append({"clip": row["clip"], "speed": row["speed"], "sync": [c["start"] for c in row["contacts"]]})
     sync = [0, 0.5]
     threshold = {"minSpeed": rounded(rows[0]["speed"] * 0.25)} if idle else {}
     events = [{"phase": p, "name": "step", "tag": node, **threshold} for p, node in zip(sync, feet)]

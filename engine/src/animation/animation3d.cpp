@@ -2,12 +2,27 @@
 #include "runtime/runtime.hpp"
 #include "root_motion.hpp"
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <limits>
+#include <span>
 #include <stdexcept>
 
 namespace ifscape {
 namespace {
+constexpr size_t maxSync = 32;
+
+// Both axes start at 0 and end at 1. Preserve full cycles so reverse,
+// multi-loop ticks and event fractions use the very same piecewise map.
+double remap(std::span<const double> from, std::span<const double> to, double phase) {
+    const double whole = std::floor(phase);
+    const double inner = phase - whole;
+    if (inner == 0 || inner == 1)
+        return whole + inner;
+    const auto i = size_t(std::upper_bound(from.begin(), from.end(), inner) - from.begin()) - 1;
+    return whole + std::lerp(to[i], to[i + 1], (inner - from[i]) / (from[i + 1] - from[i]));
+}
+
 void fields(const Json& data, std::initializer_list<std::string_view> keys) {
     if (!data.is_object())
         throw std::invalid_argument("expected an animation object");
@@ -43,7 +58,7 @@ AnimationPlayer3D::AnimationPlayer3D(const Context& c, const std::string& model,
     loop_ = profile.value("loop", true);
     if (profile.contains("sync")) {
         const auto& points = profile.at("sync");
-        if (!points.is_array() || points.empty() || points.size() > 32)
+        if (!points.is_array() || points.empty() || points.size() > maxSync)
             throw std::invalid_argument("expected 1..32 sync phases");
         for (const auto& point : points) {
             const auto phase = unit(point, true);
@@ -60,7 +75,7 @@ AnimationPlayer3D::AnimationPlayer3D(const Context& c, const std::string& model,
         throw std::invalid_argument("expected 1..64 animation clips");
     const auto& rig = c.session_->sockets.rig(*c.session_->assets, model);
     for (const auto& data : clips) {
-        fields(data, {"clip", "speed", "sync"});
+        fields(data, {"clip", "speed", "sync", "midStride"});
         const auto& name = label(data, "clip");
         const auto speed = data.contains("speed") ? number(data.at("speed")) : 0.;
         if (!clips_.empty() && speed <= clips_.back().speed)
@@ -94,6 +109,20 @@ AnimationPlayer3D::AnimationPlayer3D(const Context& c, const std::string& model,
             clip.sync.push_back(clip.sync.front() + 1);
         }
         clips_.push_back(std::move(clip));
+    }
+    for (size_t i = 0; i < clips_.size(); ++i) {
+        if (!clips[i].contains("midStride"))
+            continue;
+        if (i + 1 == clips_.size() || clips_[i].speed <= 0 || clips_.front().speed < 0)
+            throw std::invalid_argument("midStride requires two adjacent positive locomotion speeds");
+        auto& a = clips_[i];
+        const auto& b = clips_[i + 1];
+        const auto center = (a.speed * a.duration + b.speed * b.duration) * .5;
+        const auto fit = number(clips[i].at("midStride"));
+        // Positive quadratic Bezier control length throughout the interval.
+        if (fit < center * .5)
+            throw std::invalid_argument("midStride must be at least half the average stride");
+        a.strideCorrection = 4 * (fit - center);
     }
     if (!profile.contains("events"))
         return;
@@ -130,11 +159,41 @@ AnimationFrame3D AnimationPlayer3D::step(Mesh& mesh, const AnimationTick3D& tick
     const double weight = &a == &b ? 0 : (tick.speed - a.speed) / (b.speed - a.speed);
     AnimationFrame3D frame;
     frame.duration = 1 / std::lerp(1 / a.duration, 1 / b.duration, weight);
-    const double delta = tick.seconds * tick.rate / frame.duration;
+    const double lengthA = a.speed * a.duration, lengthB = b.speed * b.duration;
+    const double linear = std::lerp(lengthA, lengthB, weight);
+    if (clips_.front().speed >= 0)
+        frame.stride = linear + weight * (1 - weight) * a.strideCorrection;
+    double delta = tick.seconds * tick.rate / frame.duration;
+    std::array<double, maxSync + 1> travel;
+    std::span<const double> distances;
+    if (tick.distance) {
+        if (*tick.distance < 0 || !std::isfinite(*tick.distance) || clips_.front().speed < 0 || tick.speed < 0)
+            throw std::invalid_argument("animation3D distance and speed thresholds must be non-negative");
+        if (frame.stride > 0) {
+            delta = tick.seconds == 0 ? 0. : *tick.distance * tick.rate / frame.stride;
+            if (delta != 0 && sync_.size() > 2) {
+                // A longer left stance must consume more travel. Each clip's
+                // marker gaps retain its authored timing within the stride.
+                travel[0] = 0;
+                for (size_t i = 1; i < sync_.size(); ++i) {
+                    const double left = lengthA * (a.sync[i] - a.sync.front());
+                    const double right = lengthB * (b.sync[i] - b.sync.front());
+                    travel[i] = i + 1 == sync_.size() ? 1. : std::lerp(left, right, weight) / linear;
+                    if (!(travel[i] > travel[i - 1]))
+                        throw std::invalid_argument("animation3D distance markers are too close");
+                }
+                distances = {travel.data(), sync_.size()};
+            }
+        } else if (tick.seconds > 0 && *tick.distance > 0)
+            throw std::invalid_argument("animation3D travel requires a positive stride");
+        // At rest the zero-speed idle continues on the ordinary clock.
+    }
     if (!std::isfinite(delta) || (loop_ && std::abs(delta) > 64))
         throw std::invalid_argument("animation3D exceeds 64 cycles in one step");
     const double start = loop_ && tick.phase == 1 ? 0 : tick.phase;
-    double end = start + delta;
+    const auto travelAt = [&](double phase) { return distances.empty() ? phase : remap(sync_, distances, phase); };
+    const double origin = travelAt(start);
+    double end = distances.empty() ? start + delta : remap(distances, sync_, origin + delta);
     if (!loop_)
         end = std::clamp(end, 0., 1.);
     // Preserve exact marker boundaries across repeated fixed ticks, including
@@ -167,7 +226,8 @@ AnimationFrame3D AnimationPlayer3D::step(Mesh& mesh, const AnimationTick3D& tick
                     continue;
                 if (frame.events.size() == 256)
                     throw std::invalid_argument("animation3D exceeds 256 events in a step");
-                frame.events.push_back({marker.name, marker.tag, marker.phase, std::min(1., (at - start) / delta)});
+                frame.events.push_back(
+                    {marker.name, marker.tag, marker.phase, std::clamp((travelAt(at) - origin) / delta, 0., 1.)});
             }
         }
         if (frame.events.size() > 1)

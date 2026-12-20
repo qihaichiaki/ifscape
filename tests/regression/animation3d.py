@@ -44,7 +44,7 @@ return {
         s.walk=0
         s.unchecked=0
         s.jog=0
-        for _,name in ipairs({"driverFoot","wallFoot","jogFoot","pacedFoot"}) do
+        for _,name in ipairs({"driverFoot","wallFoot","jogFoot","pacedFoot","timedFoot","fitFoot"}) do
             s[name]={ticks=0,slide=0}
         end
         s.wallEvents=0
@@ -114,6 +114,18 @@ return {
         c.set("paced",{position={3,0,c.frame*b*dt}})
         observe(c,"jog",s.jogFoot,jog.phase,0.13)
         observe(c,"paced",s.pacedFoot,paced.phase,0.13)
+        -- Same distance on both runs. Compare the stock time clock with
+        -- marker-aware distance matching at a 50/50 jog/sprint blend.
+        local v=(b+c.config.sprint)*0.5
+        local path="assets/paced.motion.json"
+        local timer=c.animation3D("timed",path,{speed=v,phase=s.timed or 0})
+        local fitted=c.animation3D("fit",path,{speed=v,phase=s.fit or 0,distance=v*dt})
+        assert(math.abs(fitted.stride-c.config.midpoint)<0.00001)
+        s.timed,s.fit=timer.phase,fitted.phase
+        c.set("timed",{position={3,0,c.frame*v*dt}})
+        c.set("fit",{position={3,0,c.frame*v*dt}})
+        observe(c,"timed",s.timedFoot,timer.phase,0.13)
+        observe(c,"fit",s.fitFoot,fitted.phase,0.13)
     end
 }
 """
@@ -176,7 +188,12 @@ def fixture(project):
         gait = cli(*args, "--out", Path(tmp) / "gait.motion.json")["profile"]
         shutil.copyfile(Path(tmp) / "gait.motion.json", assets / "gait.motion.json")
         paced = cli(*args, "--pace", "support")["profile"]
-    config = {"authored": gait["clips"][1]["speed"], "paced": paced["clips"][1]["speed"]}
+    config = {
+        "authored": gait["clips"][1]["speed"],
+        "paced": paced["clips"][1]["speed"],
+        "sprint": paced["clips"][2]["speed"],
+        "midpoint": paced["clips"][1]["midStride"],
+    }
     write_json(
         project / "game.json",
         dict(
@@ -215,7 +232,7 @@ def fixture(project):
                     {"id": "plain", "visible": False, "mesh": {"model": f"assets/{name}.glb"}},
                     *[
                         {"id": actor, "visible": False, "mesh": {"model": "assets/in-place.glb"}}
-                        for actor in ("driver", "unchecked", "jog", "paced")
+                        for actor in ("driver", "unchecked", "jog", "paced", "timed", "fit")
                     ],
                     {"id": "limit", "position": [-3, 1.5, 2.6], "body3d": {"size": [2, 3, 0.3]}},
                     {
@@ -270,6 +287,9 @@ def run(work, reports, jobs):
             assert state["wallEvents"] == 0, state
             assert state["jogFoot"]["ticks"] == state["pacedFoot"]["ticks"] > 35, state
             assert state["pacedFoot"]["slide"] < 0.55 * state["jogFoot"]["slide"], state
+            timed, fit = state["timedFoot"], state["fitFoot"]
+            assert min(timed["ticks"], fit["ticks"]) > 35, state
+            assert fit["slide"] / fit["ticks"] < timed["slide"] / timed["ticks"] * 0.6, state
             with Image.open(target) as frame:
                 image = np.asarray(frame.convert("RGB"), dtype=float)
             assert (image[:, :, 0] > image[:, :, 2] + 40).sum() > 3500, "missing orange mannequin"

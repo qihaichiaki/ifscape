@@ -100,6 +100,18 @@ class Gait(unittest.TestCase):
             with self.assertRaises(Problem):
                 support(mask, "walk", "left")
 
+    def test_half_blend_measures_both_feet_after_joint_interpolation(self):
+        result = self.measure("--clip", "Jog_Fwd_Loop", "--pace", "support")
+        walk, jog = result["profile"]["clips"]
+        fit = result["clips"][0]["midpoint"]
+        self.assertTrue(fit["accepted"])
+        self.assertEqual(fit["to"], jog["clip"])
+        self.assertEqual(walk["midStride"], fit["fittedStride"])
+        self.assertNotIn("midStride", jog)
+        self.assertAlmostEqual(walk["midStride"], 3.645, delta=0.005)
+        self.assertGreater(walk["midStride"], fit["linearStride"] + 0.2)
+        self.assertLess(fit["fittedSlide"], fit["linearSlide"] * 0.8)
+
     def test_invalid_inputs(self):
         for args in (
             ("--left", "ball_r"),
