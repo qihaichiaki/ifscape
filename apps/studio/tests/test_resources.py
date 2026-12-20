@@ -106,6 +106,62 @@ class Resources(unittest.TestCase):
         self.assertEqual(self.s.doc.raw[self.s.doc.scene], original)
         self.assertEqual(len(self.s.doc.redo), 1)
 
+    def test_direct_reload_matches_the_exact_written_bytes_and_base(self):
+        name = self.project.game["script"]
+        self.script.write_bytes(b"return {}\r\n")
+        stamp = self.s.stamp
+        changes = {name: sha256(self.script).upper()}
+        pending = Pending(self.s, {"stamp": stamp, "changed": changes})
+        self.assertEqual(pending.target, scan(self.s, {})["target"])
+        for args, code in (
+            ({"stamp": "stale", "changed": changes}, "stale_resources"),
+            ({"stamp": stamp, "changed": changes, "target": pending.target}, "invalid_changes"),
+            ({"stamp": stamp, "changed": {}}, "invalid_changes"),
+            ({"stamp": stamp, "changed": {name: False}}, "invalid_changes"),
+            ({"stamp": stamp, "changed": {"assets/../../outside.lua": None}}, "invalid_changes"),
+        ):
+            with self.subTest(code=code), self.assertRaises(Problem) as error:
+                Pending(self.s, args)
+            self.assertEqual(error.exception.code, code)
+        # A second editor even changing only the line endings must be noticed.
+        self.script.write_bytes(b"return {}\n")
+        with self.assertRaises(Problem) as error:
+            Pending(self.s, {"stamp": stamp, "changed": changes})
+        self.assertEqual(error.exception.details, {"path": name, "reason": "digest"})
+        with self.assertRaises(Problem) as error:
+            pending.accept(self.s, pending.key)
+        self.assertEqual(error.exception.code, "stale_resources")
+        self.assertEqual(self.s.stamp, stamp)
+
+    def test_direct_reload_requires_both_sides_of_renames_and_all_other_edits(self):
+        old, new = "assets/灯.ibl", "assets/室内.ibl"
+        renamed = self.map.rename(self.root / new)
+        digest = sha256(renamed)
+
+        def review(changes):
+            return Pending(self.s, {"stamp": self.s.stamp, "changed": changes})
+
+        for changes, path, reason in (
+            ({new: digest}, old, "unexpected"),
+            ({old: None}, new, "unexpected"),
+            ({new: digest, old: digest}, old, "deleted"),
+            ({new: None, old: None}, new, "not_deleted"),
+            ({new: digest, old: None, "game.json": None}, "game.json", "unchanged"),
+        ):
+            with self.subTest(changes=changes), self.assertRaises(Problem) as error:
+                review(changes)
+            self.assertEqual(error.exception.code, "stale_resources")
+            self.assertEqual(error.exception.details, {"path": path, "reason": reason})
+        changes = {new: digest, old: None}
+        self.assertEqual(review(changes).target, scan(self.s, {})["target"])
+        self.script.write_bytes(b"return {} -- another author")
+        with self.assertRaises(Problem) as error:
+            review(changes)
+        self.assertEqual(error.exception.details, {"path": self.project.game["script"], "reason": "unexpected"})
+        self.assertTrue(renamed.exists())
+        self.assertFalse(self.map.exists())
+        self.assertEqual(self.script.read_bytes(), b"return {} -- another author")
+
     def test_moved_resource_in_draft_undo_and_redo(self):
         self.edit("assets/灯.ibl")
         self.map.unlink()
