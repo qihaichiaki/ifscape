@@ -27,7 +27,7 @@ export class NativePlayer extends Player {
   native=true;
   pendingRPC=Promise.resolve();
   bind(){
-    // Physical events only enter through the actual Windows game window.
+    // Physical events only enter through the actual game window.
     this.target.addEventListener('contextmenu',e=>e.preventDefault());
   }
   release(){}
@@ -37,11 +37,16 @@ export class NativePlayer extends Player {
     const {session,copy,stamp,content}=this.app.state;
     const run=async()=>{
       if(this.app.closed||copy!==this.app.state.copy)throw Error('工作台已切换工程。');
-      return api('ui',{v:1,op:'player',session,copy,args:{kind,content,stamp,...args}});
+      const reply=await api('ui',{v:1,op:'player',session,copy,args:{kind,content,stamp,...args}});
+      if(reply.host&&copy===this.app.state.copy&&stamp===this.app.state.stamp)this.app.state.host=reply.host;
+      return reply;
     };
     const task=this.pendingRPC.then(run);
     this.pendingRPC=task.catch(()=>{});
     return task;
+  }
+  frameOptions(){
+    return this.host.session?.ownerPreview?.includes('rgba8')?{previewFrame:'rgba8'}:{};
   }
   async load(state,path,prepared){
     this.close();
@@ -55,7 +60,7 @@ export class NativePlayer extends Player {
     this.resize();
     await this.setDocument(state,true);
     if(prepared)this.lastClip=prepared.lastClip;
-    this.app.log('Windows 原生玩家  ·  '+state.title+'  ·  '+width+' × '+height);
+    this.app.log(this.host.label+' 原生玩家  ·  '+state.title+'  ·  '+width+' × '+height);
     const run=t=>{
       this.frameLoop=requestAnimationFrame(run);
       this.observer.fly(t);
@@ -70,7 +75,7 @@ export class NativePlayer extends Player {
     this.source=s.stamp;this.content=null;this.failure='';
     this.stopped=this.panel=false;
     try{
-      const reply=await this.call('mount',{previewFrame:'rgba8'});
+      const reply=await this.call('mount',this.frameOptions());
       if(s.content!==this.app.state.content)return;
       this.api={control:query=>this.observe(query)};
       this.attached=reply.attached;
@@ -163,7 +168,7 @@ export class NativePlayer extends Player {
         const {content,stamp}=this.app.state;
         if(!next||content!==this.content||this.stopped||this.failure)continue;
         let result;
-        try{result=await this.call('observe',{query:next,previewFrame:'rgba8'});}
+        try{result=await this.call('observe',{query:next,...this.frameOptions()});}
         catch(error){
           if(this.stopped||content!==this.app.state.content||stamp!==this.app.state.stamp)continue;
           throw error;
@@ -206,7 +211,7 @@ export class NativePlayer extends Player {
       const {session}=await this.call('play',{releaseInput:a.releaseInput});
       this.panel=this.stopped=false;this.playing=!session.paused;
       this.app.frame(this.current(),true);
-      if(this.playing)this.dismissPlay=this.app.toast('正在独立 Windows 窗口试玩。按 F8 标记，回到工作台按 F6 暂停。');
+      if(this.playing)this.dismissPlay=this.app.toast('正在独立 '+this.host.label+' 窗口试玩。按 F8 标记，回到工作台按 F6 暂停。');
     }else if(op==='stop'){
       this.dismissPlay?.();
       if(!this.opening&&!this.stopped){

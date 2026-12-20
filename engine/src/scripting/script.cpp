@@ -1077,7 +1077,27 @@ struct Script::Impl {
             c.world.destroy(str(1));
         else if (op == "reset") c.reset();
         else if (op == "scene") c.scene(resource(1, "scenes/", {".json"}),optionalData(2));
-        else if (op == "post") c.post(str(1), lua_isnoneornil(L, 2) ? Json(nullptr) : json(2));
+        else if (op == "cells3D")
+            return result(c.cells3D());
+        else if (op == "stream3D") {
+            std::vector<Vec3> sources;
+            std::vector<std::string> pins;
+            if (!lua_isnoneornil(L, 1)) {
+                auto list = json(1);
+                check(list.is_array() || (list.is_object() && list.empty()), "stream3D expects an array of points");
+                for (const auto& p : list)
+                    sources.push_back(xyz(p, false));
+            }
+            if (!lua_isnoneornil(L, 2)) {
+                auto list = json(2);
+                check(list.is_array() || (list.is_object() && list.empty()),
+                      "stream3D expects an array of pinned cell ids");
+                for (const auto& id : list)
+                    pins.push_back(id.get<std::string>());
+            }
+            c.stream3D(std::move(sources), pins);
+        } else if (op == "post")
+            c.post(str(1), lua_isnoneornil(L, 2) ? Json(nullptr) : json(2));
         else if (op == "save") c.save(str(1), json(2));
         else if (op == "load") {
             auto value = c.load(str(1), Json(Json::value_t::discarded));
@@ -1136,6 +1156,7 @@ struct Script::Impl {
             for (auto name :
                  {"held",          "pressed",       "released",     "gamepad",      "clicked",    "mouseHeld",
                   "inputTrack",    "playInput",
+                  "stream3D",      "cells3D",
                   "mousePressed",  "mouseReleased", "drag",         "touching",     "entity",     "project",
                   "worldToScreen", "screenToWorld", "array",        "image",        "rect",       "text",
                   "random",        "set",           "create",       "line",         "arc",        "gradient",

@@ -25,7 +25,7 @@ def register(command):
     sub.add_argument(
         "--op",
         action="append",
-        help='JSON operation, repeatable. For example \'{"op":"step","frames":1}\'. With --dev, send one session status, hold, seek, observe or resume.',
+        help='JSON operation, repeatable. For example \'{"op":"step","frames":1}\'. With --dev, send one session action: describe, status, hold, seek, observe or resume.',
     )
     sub.add_argument("--script",help="Batch of steps, or - for stdin. No implicit reset.")
     sub.add_argument("--select",action="append",metavar="POINTER",help="Output only selected fields from final")
@@ -61,6 +61,7 @@ def request_for(args,project):
 
 def session_request(args, project, command):
     actions = {
+        "describe": {"versions"},
         "status": set(),
         "hold": {"closePanel"},
         "seek": {"recording"},
@@ -69,9 +70,17 @@ def session_request(args, project, command):
     }
     action = command.get("action")
     if not args.dev or not isinstance(action, str) or action not in actions:
-        raise Problem("bad_request", "Choose status, hold, seek, observe or resume with --dev.")
+        raise Problem("bad_request", "Choose describe, status, hold, seek, observe or resume with --dev.")
     if command.keys() - {"op", "action"} - actions[action] or diagnostics(args, {}):
         raise Problem("bad_request", "Unexpected fields for this session action.")
+    if "versions" in command:
+        versions = command["versions"]
+        if (
+            not isinstance(versions, list)
+            or not 1 <= len(versions) <= 16
+            or any(type(v) is not int or not 1 <= v <= 65535 for v in versions)
+        ):
+            raise Problem("bad_request", "Choose one to sixteen positive session protocol versions.")
     for field in ("show", "closePanel", "releaseInput", "gameOnly"):
         if field in command and type(command[field]) is not bool:
             raise Problem("bad_request", f"{field} must be a boolean.")

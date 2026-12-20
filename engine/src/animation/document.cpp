@@ -64,7 +64,32 @@ Document openDocument(Assets& assets,const std::string& name) {
     for (size_t i=0;i<raw->buffers_count;++i) expect(raw->buffers[i].data!=nullptr,"empty buffer");
     result=cgltf_validate(raw);
     expect(result==cgltf_result_success,"validation failed (cgltf "+std::to_string(result)+")");
+    // The render model owns raw texture pointers after cgltf is released.
+    // Record the same normalized keys as readBuffer and loadImage so that
+    // an instance leaving another cell cannot retire their backing storage.
+    Assets::Names files;
+    const auto folder = name.substr(0, name.find_last_of('/') + 1);
+    auto external = [&](const char* uri) {
+        if (!uri || std::string_view(uri).starts_with("data:"))
+            return false;
+        std::string relative(uri);
+        relative.resize(cgltf_decode_uri(relative.data()));
+        files.insert(normalized(folder + relative));
+        return true;
+    };
+    for (size_t i = 0; i < raw->buffers_count; ++i)
+        external(raw->buffers[i].uri);
+    for (size_t i = 0; i < raw->images_count; ++i)
+        if (!external(raw->images[i].uri))
+            files.insert(name + "#" + std::to_string(i));
+    assets.dependencies(name, std::move(files));
     return data;
+}
+void Sockets::trim(const std::set<std::string>& keep) {
+    last_ = Sample{};
+    const auto unused = [&](const auto& item) { return !keep.contains(item.first); };
+    std::erase_if(rigs_, unused);
+    std::erase_if(layouts_, unused);
 }
 void loadRig(Rig& model,const cgltf_data& data) {
     loadLayout(model, data);

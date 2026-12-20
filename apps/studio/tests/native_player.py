@@ -136,6 +136,14 @@ def exercise(page, run, game, reports):
     original = (game.path / game.game["scene"]).read_bytes()
     first = inspect(run)
     require(first["target"] == "windows" and page.locator("iframe").count() == 0, "Unexpected Web mount")
+    advertised = run.info["host"]
+    require(
+        advertised["connection"] == "process" and advertised["clock"] == "player" and "session" not in advertised,
+        advertised,
+    )
+    negotiated = run.op("describe")["host"]
+    require(negotiated == first["host"] and "remount" in negotiated["session"]["ownerPreview"], negotiated)
+    require("previewLimit" not in negotiated["features"] and "compare" not in negotiated["features"], negotiated)
     state = command(page, run, "step", {"frames": 10})
     pid = state["result"]["pid"]
     require(alive(pid) and inspect(run)["ticks"] == 10, "Native step did not advance the Windows player")

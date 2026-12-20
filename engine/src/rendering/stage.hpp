@@ -18,6 +18,7 @@ public:
   Stage(Assets& assets, Textures& bank, FrameTimer& timer);
   void prepare(const World& world);
   void preload(const std::string& file);
+  void trim(const Assets::Names& keep, std::set<const Texture*>& referenced);
   void clearFrame();
   int draw(const Context& ctx, Viewport viewport, bool continuous);
 #if !defined(IFSCAPE_RELEASE) && !defined(__EMSCRIPTEN__)

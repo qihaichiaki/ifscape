@@ -18,6 +18,7 @@ from toolchain.workspace import locations
 from toolchain.projects.project import Problem, Project, parse_object, read_object, VERSION
 from .resources import MEDIA, media_tag
 from .session import Session, PROTOCOL, require
+from .hosts import for_target
 
 STATIC = Path(__file__).resolve().parent / "frontend"
 GAME = {"index.html", "game.data", "game.wasm", "game.js"}
@@ -145,12 +146,14 @@ class Handler(BaseHTTPRequestHandler):
                     return self.send_error(404)
                 file = candidate.binary / name
             elif pending and path.startswith("reload/" + pending.key + "/game/"):
+                if not session.adapter or session.adapter.process:
+                    return self.send_error(404)
                 name = path.split("/", 3)[3] or "index.html"
                 if name not in GAME:
                     return self.send_error(404)
                 file = pending.binary / name
             elif path.startswith("game/"):
-                if session.target != "web":
+                if not session.adapter or session.adapter.process:
                     return self.send_error(404)
                 name = path[5:] or 'index.html'
                 if name not in GAME:
@@ -353,8 +356,13 @@ def check_component():
 def start(args, emit):
     args.begin = time.monotonic()
     target = getattr(args, "target", "windows")
-    require(target == "windows" or not getattr(args, "hidden", False), "--hidden 仅适用于 Windows 玩家。", "usage")
-    require(target == "web" or not args.proposal, "双工程并排复验暂时需要 --target web。", "unsupported_target")
+    adapter = for_target(target)
+    require("hidden" in adapter.features or not getattr(args, "hidden", False), "当前播放器不支持 --hidden。", "usage")
+    require(
+        "compare" in adapter.features or not args.proposal,
+        "双工程并排复验暂时需要 --target web。",
+        "unsupported_target",
+    )
     require(0 <= args.port <= 65535 and (args.jobs is None or 0 < args.jobs <= 128),
             "检查端口和编译并发数。", "usage")
     require(args.serve_seconds is None or args.serve_seconds > 0, "服务总时长必须为正整数秒。", "usage")
@@ -362,7 +370,7 @@ def start(args, emit):
     check_component()
     project = Project.load(args.project)
     if not getattr(args, "json", False):
-        player = "Windows 原生" if target == "windows" else "Web"
+        player = adapter.label
         print(
             f"若境 Studio {VERSION}    {project.game['title']}\n"
             + (f"正在检查 {player} 玩家…" if args.no_build else f"正在准备 {player} 玩家，首次编译需要几分钟。")

@@ -39,6 +39,8 @@ export async function waitForPlayer(iframe){
 }
 
 export class Player {
+  get host(){return this.app.state?.host||this.app.host;}
+  supports(feature){return this.host.features.includes(feature);}
   ticks=0;
   playing=false;
   keys=new Map();

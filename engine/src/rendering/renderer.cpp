@@ -14,6 +14,12 @@ class Renderer final : public Graphics {
 public:
     explicit Renderer(Assets& assets) : assets_(assets),textures_(assets),canvas_(assets,textures_) {}
     ~Renderer() override { glUseProgram(0); glBindVertexArray(0); }
+    void trim(const Assets::Names& keep) override {
+        std::set<const Texture*> referenced;
+        if (stage_)
+            stage_->trim(keep, referenced);
+        textures_.trim(keep, referenced);
+    }
     void prepare(const Context& c,const Json& preload) override {
         textures_.pixelArt=c.pixelArt;
         for (const auto& item:preload) {

@@ -19,7 +19,7 @@ from toolchain.build.content import sha256
 from toolchain.build.package import package
 from toolchain.projects.project import Problem, read_object, write_json
 from toolchain.projects.validate import Check
-from toolchain.workspace import locations
+from toolchain.workspace import locations, workspace
 
 
 class CookedTextures(LuaPlayerFixture):
@@ -63,6 +63,22 @@ class CookedTextures(LuaPlayerFixture):
                 self.assertNotIn(textures.FOLDER.encode(), (web / "game.data").read_bytes())
             self.assertFalse(self.cache.exists())
 
+    def test_version_lookup_preserves_existing_cooks_and_rejects_a_mixed_environment(self):
+        import PIL
+        import numpy
+
+        prefix = cooked.recipe().partition("-pillow-")[0]
+        previous = f"{prefix}-pillow-{PIL.__version__}-numpy-{numpy.__version__}"
+        with patch.object(cooked, "recipe", return_value=previous):
+            self.compile()
+        with patch.object(cooked, "encode", side_effect=AssertionError("invalidated an identical recipe")):
+            self.assertEqual(self.work(self.compile())["reused"], 1)
+        with patch.object(cooked, "_numpy_distribution", return_value="wrong-installation"):
+            with self.assertRaisesRegex(Problem, "NumPy"):
+                cooked.recipe()
+            with self.assertRaisesRegex(Problem, "NumPy"):
+                cooked.encode(self.game, "assets/湿 岩.png", self.digest)
+
     def test_invalid_setting_has_a_manifest_location(self):
         for value in (False, 3, {}, [], "BC7", "dxt"):
             self.configure(value)
@@ -71,6 +87,47 @@ class CookedTextures(LuaPlayerFixture):
             self.assertIn("/player/windowsTextures", [issue["path"] for issue in check.issues])
             with self.assertRaisesRegex(Problem, "windowsTextures"):
                 self.compile()
+
+    def test_plan_reuses_verified_metadata_but_checks_each_name_and_each_alias_digest(self):
+        duplicate = self.image.with_name("copy.png")
+        duplicate.write_bytes(self.image.read_bytes())
+        self.model.with_name("copy.gltf").write_bytes(self.model.read_bytes())
+        resources = identity.identify(self.game)["resources"]
+        rules = workspace.policy()
+        rules.protected()
+        with (
+            patch.object(workspace, "policy", return_value=rules) as request,
+            patch.object(rules, "guard_project", wraps=rules.guard_project) as guard,
+            patch.object(Image, "open", wraps=Image.open) as opened,
+        ):
+            chosen = cooked.plan(self.game, resources)
+        request.assert_called_once()
+        self.assertEqual(guard.call_count, 4)
+        self.assertEqual(opened.call_count, 2)
+        self.assertEqual(len(chosen), 4)
+        self.assertEqual(set(chosen.values()), {self.digest})
+        Image.new("RGB", (128, 128), "green").save(duplicate)
+        with self.assertRaisesRegex(Problem, "Duplicate source changed"):
+            cooked.plan(self.game, resources)
+
+    def test_current_build_uses_one_scan_but_rechecks_every_staged_byte(self):
+        with patch.object(cooked, "plan", wraps=cooked.plan) as scan:
+            binary = self.compile()
+            self.assertEqual(scan.call_count, 1)
+            self.compile(no_build=True)
+            self.assertEqual(scan.call_count, 2)
+            package(self.game, "windows", binary, self.output, test_host=True)
+            self.assertEqual(scan.call_count, 3)
+        record = identity.record
+
+        def tamper(*args, **kwargs):
+            self.dds(binary).write_bytes(b"after staging")
+            return record(*args, **kwargs)
+
+        with patch.object(identity, "record", tamper), self.assertRaises(Problem) as stale:
+            self.compile()
+        self.assertEqual(stale.exception.code, "stale_build")
+        self.assertTrue((binary.parent / ".ifscape-incomplete").is_file())
 
     def test_shared_data_uri_and_external_image_across_profiles_and_packages(self):
         test = self.compile()
@@ -278,11 +335,14 @@ class CookedTextures(LuaPlayerFixture):
     def test_cache_link_to_game_data_is_rejected_before_overwriting(self):
         slot = self.cache / (self.digest + ".bin")
         self.cache.mkdir(parents=True)
+        keep = self.home / "personal-notes.txt"
+        keep.write_bytes(b"personal notes")
         try:
-            os.link(self.image, slot)
+            os.link(keep, slot)
         except OSError:
             self.skipTest("The temporary drive does not allow hard links")
         with self.assertRaises(Problem) as failure:
             self.compile()
         self.assertEqual(failure.exception.code, "texture_cook_failed")
+        self.assertEqual(keep.read_bytes(), b"personal notes")
         self.assertEqual(sha256(self.image), self.digest)

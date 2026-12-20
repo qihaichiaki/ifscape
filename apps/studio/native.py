@@ -1,4 +1,4 @@
-"""A private, versioned Windows development player behind Studio's transport."""
+"""Private development sessions over a trusted process adapter."""
 
 from __future__ import annotations
 
@@ -13,15 +13,13 @@ from toolchain.build.build import sha256
 from toolchain.build.identity import digest
 from toolchain.inspection.replay import validate_replay
 from toolchain.projects.project import Problem, scratch_dir, write_json
-from toolchain.sessions.player import WindowsPlayer
-from toolchain.sessions.runner import _native
 from toolchain.workspace import locations
 from .document import require
 
 
 def checked(reply):
     if not reply.get("ok"):
-        raise Problem("player_error", "\n".join(reply.get("errors", [])) or "Windows 玩家未能执行操作。")
+        raise Problem("player_error", "\n".join(reply.get("errors", [])) or "独立播放器未能执行操作。")
     return reply
 
 
@@ -32,8 +30,9 @@ class NativeHost:
     player's saves are never patched. Assets are copied once per resource epoch.
     """
 
-    def __init__(self, session):
+    def __init__(self, session, driver):
         self.s = session
+        self.driver = driver
         self.work = self.player = self.content = self.source = None
         self.entry = self.candidate = None
         self.epoch = 0
@@ -45,13 +44,12 @@ class NativeHost:
         if self.work and self.source == source.binary:
             return
         self.close()
-        self.work = tempfile.TemporaryDirectory(prefix="studio-win-", dir=scratch_dir(), ignore_cleanup_errors=True)
+        self.work = tempfile.TemporaryDirectory(prefix="studio-player-", dir=scratch_dir(), ignore_cleanup_errors=True)
         root = Path(self.work.name).resolve()
         locations.protect_generated(root)
         require(not root.is_relative_to(source.project.path), "临时目录不能设在工程中。", "protected_path")
         self.binary = root / "bin"
         self.data = self.binary / "data"
-        self.executable = self.binary / (source.project.id + ".exe")
         self.binary.mkdir()
         self.source = None
         # A copied executable must not infer a disposable feedback directory
@@ -86,9 +84,17 @@ class NativeHost:
         self.epoch += 1
         folder = self.binary.parent / f"run-{self.epoch}"
         env = {**os.environ, "IFSCAPE_HOME": str(self.binary.parent)}
-        player = WindowsPlayer.launch(self.executable, folder, hidden=True, paused=True, env=env)
+        player = self.driver.launch(self.binary, self.s.project, folder, env)
         try:
             player.ready()
+            host = player.negotiate()
+            if not host.get("legacy"):
+                required = {"status", "hold", "seek", "resume", "observe"}
+                require(
+                    required.issubset(host["actions"]) and {"gameOnly", "point"}.issubset(host["observe"]),
+                    "播放器缺少工作台所需的暂停、回放或画面观察功能。",
+                    "unsupported_host",
+                )
             return player
         except Problem as error:
             player.close()
@@ -131,7 +137,9 @@ class NativeHost:
             return False
         # We own this hidden process. A successful hold/seek is authoritative
         # until a resume attempt. Avoid a second mailbox round trip per edit.
-        return self.held and self.player is not None and self.player.running()
+        return (
+            self.held and self.player is not None and self.player.running() and self.player.supports_preview("remount")
+        )
 
     def stage(self, source, preview):
         versions = deepcopy(source.versions)
@@ -191,7 +199,7 @@ class NativeHost:
             try:
                 self.stop()
             except (OSError, Problem):
-                # WindowsPlayer.close also terminates an unresponsive child.
+                # Closing an owned launch also terminates an unresponsive child.
                 pass
         else:
             self.stop()
@@ -297,6 +305,7 @@ class NativeHost:
                 "缺少片段初始控制。",
                 "invalid_input",
             )
+            require(player.supports_preview("primeInput"), "当前播放器不支持含初始按键的独立试播。", "unsupported_host")
             return checked(player.session("primeInput", recording=recording))
         if action == "observe":
             query = request.get("query")
@@ -316,7 +325,7 @@ class NativeHost:
         replay = self.validate(script, samples=True)
         replay.update(trackSessions=True, trackAudio=True)
         with tempfile.TemporaryDirectory(prefix="review-", dir=self.binary.parent) as folder:
-            return checked(_native(self.executable, replay, Path(folder), True, 90))
+            return checked(self.driver.replay(self.binary, self.s.project, replay, Path(folder)))
 
     def discard_candidate(self):
         if self.candidate:
@@ -331,7 +340,7 @@ class NativeHost:
             "stale_resources",
         )
         self.discard_candidate()
-        host = NativeHost(self.s)
+        host = NativeHost(self.s, self.driver)
         try:
             result = host.mount(source, request.get("recording"))
             require(
@@ -392,7 +401,7 @@ class NativeHost:
             released = self.stop()
             return {"released": released}
         if not self.player or not self.player.running():
-            require(kind in ("play", "step", "seek", "drive", "hold"), "Windows 玩家已结束，请重新开始。", "stopped")
+            require(kind in ("play", "step", "seek", "drive", "hold"), "独立播放器已结束，请重新开始。", "stopped")
             self.mount(self.s)
         require(self.content == self.s.doc.content, "玩家尚未载入当前草稿。", "preview_pending")
         if kind == "observe":

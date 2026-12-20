@@ -124,6 +124,7 @@ struct Rig : NodeLayout {
 // same pose share one hierarchy traversal, even during a headless replay.
 class Sockets {
 public:
+  void trim(const std::set<std::string>& keep);
   const NodeLayout& layout(Assets& assets, const std::string& file);
   void validateNodes(Assets& assets, const Mesh& mesh, const NodeRules3D& rules);
   const Rig& rig(Assets& assets, const std::string& file);

@@ -34,10 +34,13 @@ class Workbench{
   connected=true;
   done=[];
   seen=new Set();
-  constructor(target){
+  constructor({target,host}){
+    if(host?.version!==1||!Array.isArray(host.features)||!['embedded','process'].includes(host.connection))
+      throw Error('工作台与播放器的连接协议不兼容。请刷新或更新工作包。');
+    this.host=host;
     this.mix=new Monitor(this);
     this.scenes=new Scenes(this);
-    const Host=target==='windows'?NativePlayer:Player;
+    const Host=host.connection==='process'?NativePlayer:Player;
     $('#studio').dataset.target=target;
     this.docks=new Docks(this);this.player=new Host(this);this.panels=new Panels(this);
     this.review=new Review(this);
@@ -91,7 +94,7 @@ class Workbench{
     if(changed){
       this.deferredEdit=false;
       this.review.reset();
-      this.busy('载入 '+s.title+(this.player.native?' · Windows 原生':' · WebGL 2'));
+      this.busy('载入 '+s.title+' · '+this.player.host.label);
       try{
         await this.player.load(s,'game/',prepared);
         this.busy();
@@ -187,7 +190,7 @@ class Workbench{
     try{
       if(this.player.failure)payload.previewError={content:this.state.content,message:this.player.failure};
       else if(this.player.last&&this.player.copy===this.state.copy){
-        if(routeOnly||this.fresh||this.player.playing&&!this.player.native||this.player.traceDirty){
+        if(routeOnly||this.fresh||this.player.playing&&this.player.host.clock==='studio'||this.player.traceDirty){
           const sample=this.player.needsSnapshot;
           payload.runtime=this.player.current();
           if(sample)this.panels.time(payload.runtime);
@@ -225,7 +228,7 @@ class Workbench{
   operate(op,args={}){
     if(op==='resources.reload')return reloadResources(this,args);
     if(op==='preview.limit'){
-      if(this.player.native)throw Error('原生玩家在独立窗口运行，工作台的预览帧率仅用于 Web。');
+      if(!this.player.supports('previewLimit'))throw Error('当前播放器自行控制帧率。');
       return this.preview.limit(args.limit);
     }
     if(this.player.failure){
@@ -305,13 +308,14 @@ class Workbench{
   }
   showTime(r){
     this.preview.refresh();
-    if(this.player.native){
+    const windowed=this.player.host.surface==='window',label=this.player.host.label;
+    if(windowed){
       $('#gameLabel').textContent=this.player.playing?'独立窗口试玩中 · F8 暂停并取回画面':
-        this.player.stopped?'Windows · 已停止':'Windows · 原生画面';
+        label+(this.player.stopped?' · 已停止':' · 原生画面');
     }
     if(this.review?.active)r={...r,playing:this.review.playing};
     $('#currentTicks').textContent=clock(r.ticks)+'  ·  第 '+r.frame+' 帧';
-    $('#connection').textContent=!this.connected?'连接已断开':(this.player.native?'Windows · ':'')+
+    $('#connection').textContent=!this.connected?'连接已断开':(windowed?label+' · ':'')+
       (r.playing?'运行中':this.player.stopped?'已停止':r.ticks?'已暂停':'就绪');
     $('#studio').classList.toggle('playing',r.playing);
     $('#studio').classList.toggle('paused',!r.playing&&r.ticks>0);
@@ -369,8 +373,8 @@ class Workbench{
       文件:[['打开工程…',act('open'),'folder','Ctrl+O'],['打开场景…',act('scenes'),'scene','Ctrl+Shift+O'],['检查资源更新…',act('resources'),'reset','Ctrl+Shift+U'],['保存到工程…',act('save'),'save','Ctrl+S'],['文件位置…',act('settings'),'gear'],null,['关闭工作台',act('quit'),'close']],
       编辑:[['撤销',act('undo'),'undo','Ctrl+Z'],['重做',act('redo'),'redo','Ctrl+Y'],null,['快捷键…',act('shortcuts'),'gear'],['放弃临时修改',act('discard'),'reset']],
       视图:layoutMenu,
-      运行:[[this.player.native?'在 Windows 窗口试玩':'播放',act('play'),'play','F5'],['暂停',act('pause'),'pause','F6'],['单步',act('step'),'step','F7'],['停止',act('stop'),'stop','Shift+F5'],['重播修改前的输入',act('replay'),'loop'],null,
-        ...(this.player.native?[]:[['预览帧率…',act('preview'),'clock']]),['标记这一帧',act('freeze'),'feedback','F8']],
+      运行:[[this.player.host.surface==='window'?'在 '+this.player.host.label+' 窗口试玩':'播放',act('play'),'play','F5'],['暂停',act('pause'),'pause','F6'],['单步',act('step'),'step','F7'],['停止',act('stop'),'stop','Shift+F5'],['重播修改前的输入',act('replay'),'loop'],null,
+        ...(this.player.supports('previewLimit')?[['预览帧率…',act('preview'),'clock']]:[]),['标记这一帧',act('freeze'),'feedback','F8']],
       帮助:[['操作速查',act('help'),'info','?'],['协作会话',act('session'),'link'],['本次性能',act('timings'),'clock']]
     };
     if(this.state.dimension==='3d')menu.编辑.splice(3,0,['添加场景对象',act('catalog'),'plus'],
@@ -638,7 +642,7 @@ class Workbench{
     const show=id=>esc(formatKey(this.bindings[id]));
     const toolKeys=Object.keys(labels).map(id=>show('tool:'+id)).join(' / ');
     this.modal('若境 Studio · 操作速查',`<div class="kv">
-      ${this.player.native?'<span>Windows 试玩</span><span>F5 打开独立游戏窗口。游戏窗口接收键鼠与手柄。在游戏中按 F8 打开反馈面板，或回工作台按 F8 标记和回看。F6 取回当前画面。</span>':''}
+      ${this.player.host.surface==='window'?'<span>'+esc(this.player.host.label)+' 试玩</span><span>F5 打开独立游戏窗口。游戏窗口接收键鼠与手柄。在游戏中按 F8 打开反馈面板，或回工作台按 F8 标记和回看。F6 取回当前画面。</span>':''}
       <span>自由飞行</span><span>3D 场景按 ${show('fly')} 或点击「飞行」。${esc(flightHint(this.bindings))}</span>
       ${this.bindings.holdFly?'<span>按住飞行</span><span>'+show('holdFly')+' 转向，松开退出</span>':''}
       <span>环绕 / 平移</span><span>${show('orbit')} / ${show('pan')}，也可按住 ${show('panKey')} 拖动左键平移。滚轮缩放。</span>
@@ -720,7 +724,7 @@ class Workbench{
 }
 try{
   const initial=await api('bootstrap');
-  const app=new Workbench(initial.target);
+  const app=new Workbench(initial);
   app.start(initial);
 }catch(error){
   const message=document.createElement('p');

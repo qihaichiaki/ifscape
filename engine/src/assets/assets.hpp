@@ -44,6 +44,12 @@ public:
     Source source(const std::string& name, size_t byteLimit = maxAssetBytes);
     std::string text(const std::string& name);
     Json json(const std::string& name);
+    // Sidecar names and embedded texture keys, kept for as long as the
+    // owning glTF remains resident. Only used by additive scene transfers.
+    using Names = std::set<std::string>;
+    void dependencies(const std::string& name, Names files);
+    void expand(Names& files) const;
+    void trimMedia(const Names& files);
     Json stats(const Assets* data=nullptr) const;
     size_t count() const { return cache_.size(); }
     bool unchanged(Json& report) const;
@@ -80,6 +86,7 @@ private:
     using Pool = std::map<Bytes, Content, Order>;
     Pool pool_;
     std::map<std::string, Pool::iterator> cache_;
+    std::map<std::string, Names> dependencies_;
     uint64_t serial_{}, resident_{};
     void release(Pool::iterator);
     std::set<std::string>* tracking_=nullptr;

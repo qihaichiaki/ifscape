@@ -59,7 +59,11 @@ add_library(ifscape_core STATIC
   src/runtime/input_track.cpp
   src/runtime/interaction.cpp
   src/runtime/menu.cpp
+  src/runtime/residency.cpp
   src/runtime/runtime.cpp
+  src/scene/cell_index.cpp
+  src/scene/cell_library.cpp
+  src/scene/cell_stream.cpp
   src/scene/motion3d.cpp
   src/scene/prefabs.cpp
   src/scene/sequence3d.cpp

@@ -4,6 +4,7 @@
 #include "audio/audio.hpp"
 #include "audio/scene.hpp"
 #include "physics/physics.hpp"
+#include "scene/cell_stream.hpp"
 #include "core/timing.hpp"
 #ifndef IFSCAPE_RELEASE
 #include "replay/recording.hpp"
@@ -30,6 +31,7 @@ struct Session {
     Sound sound;
     audio::AcousticScene acoustics;
     Context ctx;
+    std::unique_ptr<CellStream> cells;
     Physics physics;
     animation::Sockets sockets;
     std::shared_ptr<Graphics> graphics;
@@ -143,6 +145,7 @@ private:
     void drawGameOnly(bool continuous = false, bool finish = true);
     void gameplay(const char* hook);
     void animate();
+    void trimMedia();
 #ifndef IFSCAPE_RELEASE
     Json benchmark(int frames, int warmup, bool render, Json* trace);
     friend class PacedReplay;

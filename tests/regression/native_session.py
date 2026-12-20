@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import base64
 from io import BytesIO
+import json
 import mmap
 import os
 from pathlib import Path
@@ -17,6 +18,7 @@ import uuid
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.support.host import ROOT, native, require
+from tests.support.cli import cli
 from tests.support.playtest_driver import Driver
 from toolchain.projects.project import Project, build, read_object, write_json
 from toolchain.sessions.player import WindowsPlayer
@@ -54,9 +56,44 @@ def fixture(folder):
     return Project.load(str(folder))
 
 
+def live_agent(game, folder, reports):
+    """An agent can discover a real player, replay input and look without Studio."""
+    base = ("live", game.path, "--build-dir", folder, "--dev")
+
+    def session(action, *args, **params):
+        command = {"op": "session", "action": action, **params}
+        return cli(*base, *args, "--op", json.dumps(command))
+
+    launched = session("describe", "--start", "--hidden", "--paused", "--no-build", versions=[1])
+    try:
+        require(launched["session"]["ticks"] == 0 and launched["session"]["paused"], launched["session"])
+        host = launched["host"]
+        require({"seek", "hold", "observe"}.issubset(host["actions"]) and "gameOnly" in host["observe"], host)
+        track = {"steps": [{"op": "key", "key": "W", "down": True}, {"op": "advance", "frames": 4}]}
+        moved = session("seek", "--select", "/session/ticks", recording=track)
+        require(moved["selected"]["/session/ticks"] == 4 and "final" not in moved, moved.get("selected"))
+        frame = session("observe", query={}, gameOnly=True)
+        require(frame["pid"] == launched["pid"] and frame["session"]["ticks"] == 4, frame["session"])
+        image = base64.b64decode(frame["image"].partition(",")[2], validate=True)
+        require(Image.open(BytesIO(image)).size == (1280, 720), "wrong agent snapshot")
+        pick = session("observe", query={"point": [640, 360]})
+        require("pick" in pick and "image" not in pick, "agent pick needs no pixel transfer")
+        held = session("hold")
+        require(held["recording"]["steps"] == track["steps"], held["recording"]["steps"])
+        write_json(reports / "agent.json", {"host": host, "session": held["session"], "pick": pick["pick"]})
+        (reports / "agent.png").write_bytes(image)
+    finally:
+        closed = session("status", "--close")
+        require(
+            not closed["released"]["sessionActive"] and closed["released"]["gpuObjects"] == 0, "agent leaked resources"
+        )
+
+
 def viewport(player):
     """Compare raw UI pixels to the lossless capture of this exact frame."""
     owner = WindowsPlayer(player.folder, player.proc.pid, player.proc)
+    host = owner.negotiate()
+    require(host["version"] == 1 and "rgba8" in host["ownerPreview"], host)
     ordinary = owner.session("observe", query={})
     png = base64.b64decode(ordinary["image"].partition(",")[2], validate=True)
     image = Image.open(BytesIO(png)).convert("RGBA")
@@ -171,6 +208,18 @@ def exercise(exe, reports):
         def session(action, **payload):
             return preview.command({"op": "session", "action": action, **payload})
 
+        first = session("hold")
+        description = session("describe", versions=[3, 1])
+        require(description["ok"] and description["session"] == first["session"], description)
+        host = description["host"]
+        require(host["protocol"] == "ifscape.session" and host["version"] == 1 and host["capture"] == "png", host)
+        require(set(host["ownerPreview"]) == {"primeInput", "remount", "rgba8"} and "point" in host["observe"], host)
+        require(not {"image", "recording", "final"} & description.keys(), "discovery unexpectedly sampled the game")
+        for versions in ([], [True], [0], [2, 3], [1] * 17):
+            rejected = session("describe", versions=versions)
+            require(not rejected["ok"] and rejected["session"] == first["session"], rejected)
+        require(session("hold")["recording"] == first["recording"], "discovery changed inputs")
+        write_json(reports / "discovery.json", description)
         require(session("primeInput", recording=track)["ok"], "initial controls failed")
         require(not session("remount")["ok"], "remounted an independent input preview")
         require(not session("primeInput", recording=track)["ok"], "reprimed the same scene")
@@ -192,6 +241,7 @@ def exercise(exe, reports):
             return reply
 
         initial = command("status")
+        require(command("describe")["host"]["ownerPreview"] == [], "recording host advertised private preview")
         command("remount", expect=False)
         command("primeInput", expect=False, recording=track)
         require(initial["session"]["paused"] and "final" not in initial and "recording" not in initial, initial)
@@ -269,6 +319,7 @@ def exercise(exe, reports):
         controls.tap("F8")
         opened = command("hold")
         require(opened["session"]["opened"], opened["session"])
+        require(command("describe")["session"] == opened["session"], "discovery closed the feedback panel")
         closed = command("hold", closePanel=True)
         require(closed["session"]["paused"] and not closed["session"]["opened"], closed["session"])
         command("seek", recording=original["recording"])
@@ -307,6 +358,7 @@ def main():
         jobs=args.jobs,
     )
     exercise(binary / (game.id + ".exe"), args.reports)
+    live_agent(game, binary.parent, args.reports)
     clone = shutil.copytree(binary, args.work / "remount")
     remount(clone / (game.id + ".exe"), args.reports)
 

@@ -150,12 +150,12 @@ export class Preview {
     this.render();
   }
   summary(){
-    if(this.app.player.native)return {state:'external',target:'windows',fps:null,intervalMs:null,stepsPerSecond:null};
+    if(this.app.player.host.clock==='player')return {state:'external',target:this.app.state.target,fps:null,intervalMs:null,stepsPerSecond:null};
     this.refresh();
     return this.data;
   }
   mount(){
-    if(this.app.player.native)return;
+    if(!this.app.player.supports('previewLimit'))return;
     const bar=$('#viewbar'),anchor=$('[data-action="expand"]',bar);
     const visible=!$('#game').hidden||!$('#candidate').hidden;
     if(visible&&anchor)anchor.before(this.button);
@@ -193,7 +193,7 @@ export class Preview {
     panel.style.top=top+'px';
   }
   open(){
-    if(this.app.player.native){this.app.toast('Windows 独立窗口自行呈现画面。按 F8 取回当前画面。');return;}
+    if(!this.app.player.supports('previewLimit')){this.app.toast('播放器自行呈现画面。按 F8 取回当前画面。');return;}
     this.panel.hidden=false;
     this.button.setAttribute('aria-expanded','true');
     this.notice('');
@@ -210,9 +210,9 @@ export class Preview {
     $('#previewNotice').classList.toggle('error',error);
   }
   render(){
-    if(this.app.player.native){
+    if(this.app.player.host.clock==='player'){
       const hint=$('#previewLine');
-      if(hint)hint.textContent='Windows 播放器使用独立窗口。此处只统计工作台耗时。';
+      if(hint)hint.textContent=this.app.player.host.label+' 播放器自行呈现画面。此处只统计工作台耗时。';
       return;
     }
     const d=this.data;
