@@ -35,12 +35,35 @@ void checkBatch(const Json& steps) {
     }
 }
 bool compare(const Json& state,const Json& op,Json& result) {
+    int count = 0;
+    for (const auto* key : {"eq", "eqPath", "ne", "lt", "lte", "gt", "gte", "near", "exists"})
+        count += op.contains(key);
+    if (count != 1)
+        throw std::invalid_argument("assert needs exactly one comparator");
     const auto path=op.at("path").get<std::string>();
+    if (!path.starts_with("/"))
+        throw std::invalid_argument("assert path needs a JSON Pointer starting with /");
     const Json::json_pointer ptr(path);
     const bool found=state.contains(ptr);
     result={{"path",path},{"frame",state.at("frame")},{"found",found},{"expected",op}};
-    const auto& actual=found?state.at(ptr):Json(nullptr);
-    result["actual"]=actual;
+    const Json missing;
+    const Json& actual = found ? state.at(ptr) : missing;
+    result["actual"] = actual;
+    if (op.contains("eqPath")) {
+        const auto& reference = op.at("eqPath").get_ref<const std::string&>();
+        if (!reference.starts_with("/"))
+            throw std::invalid_argument("assert eqPath needs a JSON Pointer starting with /");
+        const Json::json_pointer target(reference);
+        const bool present = state.contains(target);
+        result["expectedFound"] = present;
+        if (!present)
+            return false;
+        const auto& expected = state.at(target);
+        if (found && actual == expected)
+            return true;
+        result["expectedValue"] = expected;
+        return false;
+    }
     if (op.contains("exists")) return found==op.at("exists").get<bool>();
     if (!found) return false;
     if (op.contains("eq")) return actual==op.at("eq");
@@ -283,7 +306,16 @@ void Runtime::apply(const Json& step, Json& report, const fs::path& output, Step
         report["assertions"].push_back(result);
         if (!ok) {
             report["ok"]=false;
-            report["errors"].push_back("assertion failed at frame "+std::to_string(c.frame)+" on "+step.at("path").get<std::string>());
+            auto message =
+                "assertion failed at frame " + std::to_string(c.frame) + " on " + step.at("path").get<std::string>();
+            if (step.contains("eqPath")) {
+                if (!result.at("found").get<bool>())
+                    message += " (missing)";
+                message += " compared with " + step.at("eqPath").get<std::string>();
+                if (!result.at("expectedFound").get<bool>())
+                    message += " (missing)";
+            }
+            report["errors"].push_back(message);
         }
     } else if (op == "set") {
         const auto name=step.at("path").get<std::string>();

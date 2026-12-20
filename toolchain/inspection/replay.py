@@ -31,7 +31,7 @@ OPS = {
     "benchmark",
     "navBake3D",
 }
-COMPARATORS = {"eq", "ne", "gt", "gte", "lt", "lte", "near", "exists"}
+COMPARATORS = {"eq", "eqPath", "ne", "gt", "gte", "lt", "lte", "near", "exists"}
 
 
 def capture_name(value) -> bool:
@@ -256,6 +256,8 @@ def validate_replay(project: Project, script: dict, source: str) -> None:
         if op == "assert":
             require(pointer(step.get("path")), "expected JSON Pointer", here + "/path")
             require(len(COMPARATORS.intersection(step)) == 1, "expected exactly one comparator", here)
+            if "eqPath" in step:
+                require(pointer(step["eqPath"]), "expected JSON Pointer", here + "/eqPath")
             for op_name in ("gt", "gte", "lt", "lte"):
                 if op_name in step:
                     require(type(step[op_name]) in (int, float), "expected numeric comparison", here + "/" + op_name)

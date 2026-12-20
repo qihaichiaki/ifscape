@@ -202,6 +202,8 @@ class Approval:
     previous: str | None
     nonce: str
     imports: Path | None = None
+    check_only: bool = False
+    binary: Path | None = None
 
 
 def live_bindings(doc, output):
@@ -349,8 +351,9 @@ def review(session, args, *, ui=False):
             info["draftBindings"] = live_bindings(session.doc, output).summary(output)
         before = next((r for r in session.files if r["path"] == output), {})
         info["clips"] = before.get("clips", [])[:64]
-    if ui and binary:
-        info["executable"] = str(binary)
+    if ui and (binary or result.get("checkOnly")):
+        if binary:
+            info["executable"] = str(binary)
         if status in ("missing", "stale") and result.get("inputSha256") and session.target == "windows":
             require(mounted == result.get("sha256"), "请先检查工作台外部的资源变化。", "source_conflict")
             session.fbx_review = Approval(
@@ -365,6 +368,8 @@ def review(session, args, *, ui=False):
                 mounted,
                 secrets.token_hex(16),
                 manifest,
+                bool(result.get("checkOnly")),
+                binary,
             )
             info["ticket"] = session.fbx_review.nonce
     return info

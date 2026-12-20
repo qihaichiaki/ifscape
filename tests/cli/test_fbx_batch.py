@@ -587,6 +587,47 @@ class Batch(unittest.TestCase):
         self.assertTrue(original.is_relative_to(self.home))
         self.assertEqual(original.read_bytes(), previous)
 
+    def test_rules_change_can_recheck_a_new_checkout_without_blender(self):
+        self.call("--reimport")
+        clone = self.home / "复查"
+        shutil.copytree(self.game, clone)
+        lock = clone / "art/imports.lock.json"
+        previous = read_object(lock)["entries"]
+        self.index = clone / "art/imports.json"
+        os.environ["IFSCAPE_BLENDER"] = ""
+        actual = fbx_batch.fbx.tools(None)
+        models = {file: (sha256(file), file.stat().st_mtime_ns) for file in (clone / "assets").glob("*.glb")}
+        with patch.object(fbx_batch.fbx, "tools", return_value=actual | {"validation": "5" * 64}):
+            preview = self.call("--status")
+            self.assertFalse(preview["blenderReady"])
+            self.assertTrue(preview["checkOnly"])
+            self.assertTrue(all(row["checkOnly"] for row in preview["changes"]))
+            verified = self.call("--reimport", "--expect", preview["inputSha256"])
+            self.assertEqual(verified["blenderRuns"], 0)
+            self.assertIn("recheckMs", verified["timing"])
+            updated = read_object(lock)["entries"]
+            for key in previous:
+                self.assertEqual(updated[key]["inputs"], previous[key]["inputs"] | {"validation": "5" * 64})
+            self.assertEqual(self.call("--status")["status"], "current")
+            self.assertTrue(all((sha256(p), p.stat().st_mtime_ns) == before for p, before in models.items()))
+        self.process.assert_called_once()
+
+    def test_budget_failure_prevents_earlier_dirty_models_from_launching_blender(self):
+        self.call("--reimport")
+        self.change("一")
+        other = self.folder / "二.json"
+        spec = read_object(other)
+        write_json(other, spec | {"budget": {"triangles": 0}})
+        previous = self.snapshot()
+        self.fails("preflight_failed", "--reimport")
+        self.process.assert_called_once()
+        self.assertEqual(self.snapshot(), previous)
+        write_json(other, spec | {"budget": {"triangles": 4}})
+        final = self.call("--reimport")
+        self.assertEqual(final["blenderRuns"], 1)
+        self.assertEqual(len(self.process.call_args.args[-1]["batch"]), 1)
+        self.assertEqual(self.snapshot()[Path("assets/二.glb")], previous[Path("assets/二.glb")])
+
     def test_no_tool_does_not_hide_changed_inputs(self):
         self.call("--reimport")
         os.environ["IFSCAPE_BLENDER"] = ""

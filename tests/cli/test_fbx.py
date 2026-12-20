@@ -197,6 +197,57 @@ class FbxImport(unittest.TestCase):
             self.assertEqual("untracked", self.fails("changed", reimport=True)["status"])
             self.assertEqual(invoke.call_count, 4)
 
+    def test_check_only_does_not_start_blender_rewrite_model_or_change_tool_identity(self):
+        with patch.object(blender.subprocess, "run", side_effect=self.run_fake) as invoke:
+            self.call(reimport=True)
+            old = sha256(self.target), self.target.stat().st_mtime_ns
+            receipt = fbx.receipt(self.recipe, self.target)
+            stamp = sha256(receipt)
+            tool = sha256(self.args.blender)
+            with patch.dict(os.environ, IFSCAPE_BLENDER=""):
+                write_json(self.recipe, self.spec | {"sockets": ["missing"]})
+                self.fails("preflight_failed", reimport=True, blender=None)
+                self.assertEqual(sha256(receipt), stamp)
+                write_json(self.recipe, self.spec | {"budget": {"triangles": 5}})
+                state = self.call(status=True, blender=None)
+                self.assertTrue(state["checkOnly"])
+                self.assertFalse(state["blenderReady"])
+                self.assertEqual(state["changes"], ["recipe"])
+                result = self.call(reimport=True, blender=None, expected=state["inputSha256"])
+                self.assertTrue(result["checkOnly"])
+                self.assertEqual(result["blenderRuns"], 0)
+                self.assertEqual(read_object(receipt)["inputs"]["blender"], tool)
+                self.assertEqual(self.call(status=True)["status"], "current")
+                self.assertEqual(old, (sha256(self.target), self.target.stat().st_mtime_ns))
+                for option in ({"copyright": "Creator"}, {"fbx": {"scale": 1.1}}, {"animations": "none"}):
+                    write_json(self.recipe, self.spec | option)
+                    self.assertNotIn("checkOnly", self.call(status=True, blender=None))
+                    self.fails("missing_blender", reimport=True, blender=None)
+            invoke.assert_called_once()
+
+    def test_late_recipe_edit_cancels_validation_only_approval(self):
+        with patch.object(blender.subprocess, "run", side_effect=self.run_fake) as invoke:
+            self.call(reimport=True)
+            receipt = fbx.receipt(self.recipe, self.target)
+            before = sha256(receipt)
+            spec = self.spec | {"budget": {"triangles": 8}}
+            write_json(self.recipe, spec)
+            args = SimpleNamespace(
+                **(vars(self.args) | dict(project=self.game, reimport=True, check_only=True, blender=None))
+            )
+
+            def attack(file, target, info, publish):
+                self.assertIsNone(file)
+                self.assertTrue(info["checkOnly"])
+                write_json(self.recipe, self.spec | {"fbx": {"scale": 2}})
+                publish()
+
+            with patch.dict(os.environ, IFSCAPE_BLENDER="must-not-fallback.exe"), self.assertRaises(Problem) as failed:
+                blender.dispatch(args, draft=spec, staged=attack)
+            self.assertEqual(failed.exception.code, "changed")
+            self.assertEqual(sha256(receipt), before)
+            invoke.assert_called_once()
+
     def test_texture_inputs_and_links(self):
         self.source.write_bytes(binary(image="../../outside/brick.png"))
         write_json(self.recipe, self.spec | {"fbx": {"textures": {"brick.png": "砖.png"}}})
