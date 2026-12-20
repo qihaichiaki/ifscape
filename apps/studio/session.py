@@ -715,6 +715,25 @@ class Session:
                 changed = locations.change(key, a.get("path"), revision=a["revision"],
                                            preview=a.get("preview", False))
                 return {"settings": self.settings(changed)}
+            # A matching base revision was checked above. The explicit draft
+            # identity also guards against a replaced scene or resource bundle.
+            previous = None
+            identity = data.get("draftBase")
+            if (
+                actor == "ui"
+                and op == "edit"
+                and isinstance(identity, dict)
+                and type(identity.get("sceneEpoch")) is int
+                and type(identity.get("resourceEpoch")) is int
+                and identity
+                == {
+                    "content": self.doc.content,
+                    "stamp": self.stamp,
+                    "sceneEpoch": self.scene_epoch,
+                    "resourceEpoch": self.resource_epoch,
+                }
+            ):
+                previous = self.doc.current["entities"]
             extra = self.modify(op, a, actor)
             self.revision += 1
             try:
@@ -725,6 +744,10 @@ class Session:
             # never changes the document, layout, resources or runtime.
             if actor == "ui" and data.get("navigation") is True and op in ("select", "view", "tool", "bookmark"):
                 return {"navigation": self.navigation()}
+            if previous is not None:
+                patch = self.doc.edit_packet(previous)
+                if patch is not None:
+                    return {**self.state(), "editPatch": patch, **(extra or {})}
             return {**self.state(full=actor == "ui"), **(extra or {})}
 
     def navigation(self):

@@ -741,6 +741,30 @@ class Document:
         self.overrides = {}
         return identity, receipt
 
+    def edit_packet(self, previous=None):
+        """A field edit can reuse the previous source and instance index."""
+        entities = self.current["entities"]
+        changed = None
+        values = self.current
+        if previous is not None:
+            if entities.keys() != previous.keys():
+                return None
+            rows = {key: row for key, row in entities.items() if previous[key] != row}
+            fields = ("parent", "position", "rotation", "scale")
+            changed = {
+                key for key, row in rows.items() if any(row.get(name) != previous[key].get(name) for name in fields)
+            }
+            values = {**values, "entities": rows}
+        return {
+            "values": values,
+            "world": world_fields(entities, changed=changed),
+            "files": self.docs,
+            "content": self.content,
+            "changes": self.diff(),
+            "history": [{"label": a.label, "actor": a.actor} for a in self.undo],
+            "redo": len(self.redo),
+        }
+
     def packet(self):
         source = self.fields(self.source)
         new = self.rows.keys() - self.source_rows.keys()
@@ -752,16 +776,10 @@ class Document:
             "scene": self.scene,
             "source": source,
             "created": created,
-            "values": self.current,
+            **self.edit_packet(),
             "instances": self.instances.summary(self.current["entities"]),
             "prefabFiles": self.instances.hashes,
-            "world": world_fields(self.current["entities"]),
             "originalWorld": world_fields({**source["entities"], **created}),
-            "files": self.docs,
             "hashes": self.hashes,
-            "content": self.content,
-            "changes": self.diff(),
-            "history": [{"label": a.label, "actor": a.actor} for a in self.undo],
-            "redo": len(self.redo),
             "saved": self.saved_changes,
         }

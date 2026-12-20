@@ -98,6 +98,39 @@ def rapid_edits(page, run):
     command(page, run, "undo")
     require(not inspect(run)["dirty"], "edited fields did not return to their original values")
 
+    # Simulate a stale update arriving after a successful mutation. The UI
+    # must read a full document without submitting the edit a second time.
+    revision = run.state()["revision"]
+    operations = []
+
+    def mismatch(route):
+        operation = route.request.post_data_json["op"]
+        operations.append(operation)
+        if operation != "edit":
+            route.continue_()
+            return
+        response = route.fetch()
+        result = response.json()
+        result["editPatch"]["content"] = "wrong baseline"
+        route.fulfill(response=response, json=result)
+
+    page.route("**/ui", mismatch)
+    try:
+        field = page.locator('input[data-path="/entities/beacon/position"]').first
+        field.fill("0.75")
+        field.press("Enter")
+        page.wait_for_function("n=>document.querySelector('.revision')?.textContent==='r'+n", arg=revision + 1)
+    finally:
+        page.unroute("**/ui", mismatch)
+    require(operations.count("edit") == 1 and operations.count("state") == 1, operations)
+    state = inspect(run)
+    require(
+        state["revision"] == revision + 1 and state["runtime"]["entities"]["beacon"]["position"] == [0.75, 0, 0],
+        "wrong fallback state",
+    )
+    command(page, run, "undo")
+    require(not inspect(run)["dirty"], "a rejected patch submitted the edit twice")
+
 
 def exercise(page, run, game, reports):
     original = (game.path / game.game["scene"]).read_bytes()

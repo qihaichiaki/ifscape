@@ -75,6 +75,79 @@ class PrefabInstances(unittest.TestCase):
     def save(self):
         return self.op("save", stamp=self.s.stamp, content=self.s.doc.content)
 
+    def ui_request(self, op, **args):
+        s = self.s
+        return {
+            "op": op,
+            "v": 1,
+            "session": s.id,
+            "copy": s.project.copy_id,
+            "base": s.revision,
+            "args": args,
+            "draftBase": {
+                "content": s.doc.content,
+                "stamp": s.stamp,
+                "sceneEpoch": s.scene_epoch,
+                "resourceEpoch": s.resource_epoch,
+            },
+        }
+
+    def test_edit_patch_equals_full_packet_and_follows_moving_parents(self):
+        doc = self.s.doc.packet()
+        for path, value, local, world in (
+            (INTENSITY, 19, {CHILD}, set()),
+            ("/entities/east~101/position", [2, 3, 4], {ROOT_ID}, {ROOT_ID, ROOT_ID + "/beam", CHILD}),
+            ("/entities/east~101/rotation", [0, 45, 0], {ROOT_ID}, {ROOT_ID, ROOT_ID + "/beam", CHILD}),
+            ("/entities/west/scale", [-2, 1, 1], {"west"}, {"west", "west/beam", "west/beam/lamp~1", "west/panel"}),
+            ("/camera3d/eye", [2, 4, 6], set(), set()),
+        ):
+            result = self.s.request(self.ui_request("edit", path=path, value=value), "ui")
+            self.assertNotIn("document", result)
+            self.assertNotIn("runtime", result)
+            delta = result["editPatch"]
+            self.assertEqual(set(delta["values"]["entities"]), local)
+            self.assertEqual(set(delta["world"]), world)
+            doc = {
+                **doc,
+                **delta,
+                "values": {**delta["values"], "entities": {**doc["values"]["entities"], **delta["values"]["entities"]}},
+                "world": {**doc["world"], **delta["world"]},
+            }
+            self.assertEqual(doc, self.s.doc.packet())
+        undo = self.s.request(self.ui_request("undo"), "ui")
+        self.assertEqual(undo["document"], self.s.doc.packet())
+        self.assertNotIn("editPatch", undo)
+
+    def test_edit_patch_is_opt_in_and_does_not_relax_validation(self):
+        for index, key in enumerate(("content", "stamp", "sceneEpoch", "resourceEpoch")):
+            request = self.ui_request("edit", path=INTENSITY, value=20 + index)
+            request["draftBase"][key] = "outdated"
+            result = self.s.request(request, "ui")
+            self.assertNotIn("editPatch", result)
+            self.assertEqual(result["document"], self.s.doc.packet())
+        before, revision = self.s.doc.packet(), self.s.revision
+        request = self.ui_request("edit", path=INTENSITY, value=35)
+        for field, bad, reason in (("base", revision - 1, "stale_revision"), ("copy", "wrong", "wrong_session")):
+            with self.assertRaises(Problem) as error:
+                self.s.request({**request, field: bad}, "ui")
+            self.assertEqual(error.exception.code, reason)
+        with self.assertRaises(Problem):
+            self.s.request(
+                self.ui_request(
+                    "edit",
+                    changes=[
+                        {"path": INTENSITY, "value": 99},
+                        {"path": "/entities/missing/position", "value": [1, 2, 3]},
+                    ],
+                ),
+                "ui",
+            )
+        self.assertEqual(self.s.revision, revision)
+        self.assertEqual(self.s.doc.packet(), before)
+        cli = self.s.request(request, "cli")
+        self.assertNotIn("editPatch", cli)
+        self.assertNotIn("document", cli)
+
     def test_read_and_sparse_write(self):
         doc = self.op("document")
         self.assertEqual(doc["world"][CHILD]["position"], [1, 3, 0])

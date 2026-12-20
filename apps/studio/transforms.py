@@ -53,10 +53,24 @@ def pose(entities, key, cache):
     return cache[key]
 
 
-def world_fields(entities):
+def world_fields(entities, *, changed=None):
+    if changed is not None and not changed:
+        return {}
     cache = {}
     result = {}
+    affected = {}
+
+    def moved(key):
+        # Includes descendants whose local pose did not change. Parents can
+        # appear after their children in the source file.
+        if key not in affected:
+            parent = entities[key].get("parent")
+            affected[key] = key in changed or bool(parent and moved(parent))
+        return affected[key]
+
     for key, e in entities.items():
+        if changed is not None and not moved(key):
+            continue
         pos, axes, turn = pose(entities, key, cache)
         result[key] = {"position": pos, "rotation": angles(turn) if e.get("parent") else e["rotation"],
                        "scale": [hypot(*v) * (-1 if s < 0 else 1) for v, s in zip(axes, e["scale"])],
