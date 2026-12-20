@@ -23,14 +23,20 @@ Particle particle(const Json& options);
 class Animations {
   public:
     Json step(Context& c, const std::string& id, const std::string& path, const Json& options);
-    Json graph(Context& c, Entity& actor, const std::string& path, const Json& inputs, double seconds);
+    Json graph(Context& c, Entity& actor, const std::string& path, const Json& inputs, const Json& options);
     static Json inspect(const Mesh& mesh);
 
   private:
     using Key = std::pair<std::string, std::string>;
-    template <typename T> const T& load(Context& c, const Mesh& mesh, const std::string& path, std::map<Key, T>& cache);
-    std::map<Key, AnimationPlayer3D> players_;
-    std::map<Key, AnimationGraph3D> graphs_;
+    using Lookup = std::pair<std::string_view, std::string_view>;
+    struct Compare {
+        using is_transparent = void;
+        bool operator()(Lookup a, Lookup b) const { return a < b; }
+    };
+    template <typename T> using Cache = std::map<Key, T, Compare>;
+    template <typename T> const T& load(Context& c, const Mesh& mesh, const std::string& path, Cache<T>& cache);
+    Cache<AnimationPlayer3D> players_;
+    Cache<AnimationGraph3D> graphs_;
     size_t keys_ = 0;
 };
 

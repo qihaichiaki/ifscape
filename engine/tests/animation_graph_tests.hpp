@@ -107,6 +107,17 @@ void graphScriptTests(Context& c, const fs::path& root, const Json& data) {
             assert(a.fadeWeight==0.5 and a.clip=="Jump_Loop" and not a.lastTransition.inputs.grounded)
             local b=c.animationGraph3D("b",asset)
             assert(b.state=="gait" and b.weight>0.4 and not b.lastTransition)
+            local hit=c.animationGraph3D("b",asset,{jab=true},{seconds=0.25,output="events"})
+            local snap=c.animationGraph3D("b")
+            assert(snap.state=="attack" and #hit==1 and hit[1].name=="impact" and hit[1].tag=="hand_r")
+            assert(hit[1].phase==snap.events[1].phase and hit[1].fraction==snap.events[1].fraction)
+            assert(c.animationGraph3D("b",asset,{block=true},{seconds=0.025,output="pose"})==nil)
+            local guard=c.animationGraph3D("b")
+            assert(guard.state=="guard" and guard.lastTransition.event.name=="impact")
+            assert(guard.elapsed==0.025 and guard.fadeWeight==0.15625)
+            assert(#c.animationGraph3D("b",asset,nil,{output="events"})==0)
+            local next=c.animationGraph3D("b",asset,nil,{output="full",seconds=0})
+            assert(next.elapsed==0.025+1/60 and next.state=="guard")
             c.state.latest=c.animationGraph3D("a")
             c.animationGraph3D("b",false)
             assert(c.animationGraph3D("b")==nil)
@@ -142,6 +153,16 @@ void graphScriptTests(Context& c, const fs::path& root, const Json& data) {
     writeBytes(root / checkPath, Bytes(denied.begin(), denied.end()));
     Script readOnly(assets, checkPath);
     rejects([&] { readOnly.call("draw", c); }, "draw cannot reset or advance a graph");
+    for (const auto* options : {"{output='event'}", "{output=false}", "{seconds=true}", "{seconds=-1}", "{mode=1}"}) {
+        const auto bad =
+            std::string(R"(return {update=function(c) c.animationGraph3D("b","assets/actor.graph.json",nil,)") +
+            options + ") end}";
+        writeBytes(root / checkPath, Bytes(bad.begin(), bad.end()));
+        Assets testAssets({root});
+        Script invalid(testAssets, checkPath);
+        rejects([&] { invalid.call("update", c); }, "invalid graph tick options are rejected");
+        check(!AnimationGraph3D::inspect(*c.world.get("b").mesh), "invalid output selection cannot advance playback");
+    }
 }
 
 void animationGraphTests() {

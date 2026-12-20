@@ -5,22 +5,35 @@
 // advances gameplay or reevaluates graph conditions.
 namespace ifscape::animation {
 inline Json eventStatus(const AnimationEvent3D& event) {
-    return {{"name", event.name}, {"tag", event.tag}, {"phase", event.phase}, {"fraction", event.fraction}};
+    Json value;
+    value["name"] = event.name;
+    value["tag"] = event.tag;
+    value["phase"] = event.phase;
+    value["fraction"] = event.fraction;
+    return value;
 }
-inline Json frameStatus(const Mesh& mesh, const AnimationFrame3D& frame) {
+inline Json eventsStatus(const AnimationFrame3D& frame) {
     auto events = Json::array();
+    events.get_ref<Json::array_t&>().reserve(frame.events.size());
     for (const auto& event : frame.events)
         events.push_back(eventStatus(event));
-    return {{"phase", frame.phase},
-            {"cycles", frame.cycles},
-            {"finished", frame.finished},
-            {"hasRootMotion", frame.hasRootMotion},
-            {"rootDelta", {frame.rootDelta.x, frame.rootDelta.y, frame.rootDelta.z}},
-            {"yawDelta", frame.yawDelta},
-            {"duration", frame.duration},
-            {"stride", frame.stride},
-            {"weight", mesh.blendWeight},
-            {"events", std::move(events)}};
+    return events;
+}
+inline Json frameStatus(const Mesh& mesh, const AnimationFrame3D& frame) {
+    // Direct writes avoid constructing a temporary two-element JSON array
+    // for every field of every animated character on every tick.
+    Json value;
+    value["phase"] = frame.phase;
+    value["cycles"] = frame.cycles;
+    value["finished"] = frame.finished;
+    value["hasRootMotion"] = frame.hasRootMotion;
+    value["rootDelta"] = {frame.rootDelta.x, frame.rootDelta.y, frame.rootDelta.z};
+    value["yawDelta"] = frame.yawDelta;
+    value["duration"] = frame.duration;
+    value["stride"] = frame.stride;
+    value["weight"] = mesh.blendWeight;
+    value["events"] = eventsStatus(frame);
+    return value;
 }
 inline Json graphStatus(const Mesh& mesh, const AnimationGraphFrame3D& frame) {
     auto value = frameStatus(mesh, frame);
@@ -36,17 +49,17 @@ inline Json graphStatus(const Mesh& mesh, const AnimationGraphFrame3D& frame) {
     if (frame.lastTransition) {
         const auto& edge = *frame.lastTransition;
         auto& last = value["lastTransition"];
-        last = {{"rule", edge.rule},
-                {"from", edge.from},
-                {"to", edge.to},
-                {"inputs", edge.inputs},
-                {"fromPhase", edge.fromPhase},
-                {"fromSeconds", edge.fromSeconds},
-                {"startPhase", edge.startPhase},
-                {"duration", edge.duration},
-                {"minEventWeight", edge.minEventWeight},
-                {"interrupted", edge.interrupted},
-                {"finished", edge.finished}};
+        last["rule"] = edge.rule;
+        last["from"] = edge.from;
+        last["to"] = edge.to;
+        last["inputs"] = edge.inputs;
+        last["fromPhase"] = edge.fromPhase;
+        last["fromSeconds"] = edge.fromSeconds;
+        last["startPhase"] = edge.startPhase;
+        last["duration"] = edge.duration;
+        last["minEventWeight"] = edge.minEventWeight;
+        last["interrupted"] = edge.interrupted;
+        last["finished"] = edge.finished;
         if (edge.event)
             last["event"] = eventStatus(*edge.event);
     }
