@@ -21,7 +21,7 @@ from toolchain.workspace.locations import protect_generated
 from toolchain.projects.project import (
     BUNDLED_EXAMPLES,
     ROOT,
-    TEMPLATE_STEMS,
+    STARTER_FILES,
     VERSION,
     Problem,
     read_object,
@@ -100,24 +100,21 @@ def source_root(name):
 
 def check_source(info):
     paths = {name.removeprefix(PREFIX + "/") for name in info["files"]}
-    require(
-        {
-            "ifscape.py",
-            "AGENTS.md",
-            "licenses/README.md",
-            *CMAKE_FILES,
-            "engine/include/ifscape/ifscape.hpp",
-            STUDIO_SOURCE_LAUNCHER,
-            "scripts/Play-Web.cmd",
-            "scripts/devkit.py",
-            *(f"templates/{name}/game.json" for name in TEMPLATE_STEMS),
-            *(f"examples/{sample}/game.json" for sample in BUNDLED_EXAMPLES),
-            "tests/fixtures/motion/game.json",
-            "tests/e2e/release_batch.py",
-        }
-        <= paths,
-        "Incomplete source export",
-    )
+    required = {
+        "ifscape.py",
+        "AGENTS.md",
+        "licenses/README.md",
+        *CMAKE_FILES,
+        "engine/include/ifscape/ifscape.hpp",
+        STUDIO_SOURCE_LAUNCHER,
+        "scripts/Play-Web.cmd",
+        "scripts/devkit.py",
+        *STARTER_FILES,
+        "tests/fixtures/motion/game.json",
+        "tests/e2e/release_batch.py",
+    }
+    missing = sorted(required - paths)
+    require(not missing, "Incomplete source export. Missing " + ", ".join(missing))
     for name in info["files"]:
         require(
             name.startswith(PREFIX + "/") and source_root(name.removeprefix(PREFIX + "/")) and not personal(name),

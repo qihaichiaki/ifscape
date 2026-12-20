@@ -95,9 +95,7 @@ class DistributionTests(unittest.TestCase):
                 "scripts/Studio.cmd",
                 "scripts/Play-Web.cmd",
                 "scripts/devkit.py",
-                *(f"templates/{name}/game.json" for name in export.TEMPLATE_STEMS),
-                "examples/minnow/game.json",
-                "examples/skyway/game.json",
+                *export.STARTER_FILES,
                 "tests/fixtures/motion/game.json",
                 "tests/e2e/release_batch.py",
                 "toolchain/build/build.py",
@@ -107,6 +105,8 @@ class DistributionTests(unittest.TestCase):
         for name in (
             "AGENTS.md",
             "templates/basic3d/game.json",
+            "templates/locomotion/NOTICE.txt",
+            "templates/locomotion/art/SOURCE.md",
             "licenses/README.md",
             "CMakeLists.txt",
             "engine/CMakeLists.txt",
@@ -114,7 +114,7 @@ class DistributionTests(unittest.TestCase):
             "scripts/Studio.cmd",
             "scripts/Play-Web.cmd",
         ):
-            with self.subTest(missing=name), self.assertRaisesRegex(ValueError, "Incomplete source export"):
+            with self.subTest(missing=name), self.assertRaisesRegex(ValueError, "Incomplete source export.*" + name):
                 export.check_source({"files": files - {export.PREFIX + "/" + name}})
         for local in (
             "examples/custom/game.json",

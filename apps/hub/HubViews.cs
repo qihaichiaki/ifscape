@@ -390,9 +390,12 @@ internal partial class Launcher {
             Line(panel, "本机范围设置    " + Get(settings, "config"), 12);
             Line(panel, "开发工具    ·    Python " + Get(settings, "python"), 15, "", 16);
             Json targets = Child(settings, "targets");
-            var names = nativeOnly ? new[] { "Windows", "Studio" } : new[] { "Windows", "Studio", "Web" };
+            var names = nativeOnly ? new[] { "Windows", "Studio" } : webOnly ? new[] { "Web", "Studio" } :
+                new[] { "Windows", "Studio", "Web" };
+            string studioTarget = webOnly ? "studio-web" : "studio-windows";
             Line(panel, String.Join("     ", names.Select(name => name +
-                (Yes(Child(targets, name.ToLowerInvariant()), "ready") ? " 已就绪" : " 待配置"))), 14, "");
+                (Yes(Child(targets, name == "Studio" ? studioTarget : name.ToLowerInvariant()), "ready") ?
+                    " 已就绪" : " 待配置"))), 14, "");
             foreach (Json check in Rows(settings, "checks").OrderBy(row => Yes(row, "optional")).ThenBy(row => Yes(row, "ready"))) {
                 bool ready = Yes(check, "ready");
                 bool optional = Yes(check, "optional");

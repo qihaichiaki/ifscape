@@ -131,6 +131,9 @@ class StudioComponentTests(unittest.TestCase):
             "toolchain/build/build.py",
             "toolchain/paths.py",
             "templates/basic3d/game.json",
+            "templates/locomotion/NOTICE.txt",
+            "templates/locomotion/art/SOURCE.md",
+            "engine/shaders/light_grid.comp",
             "examples/minnow/game.json",
             "examples/skyway/game.json",
             "docs/morph3d.md",
@@ -163,6 +166,7 @@ class StudioComponentTests(unittest.TestCase):
             self.assertFalse((engine / name).exists(), name)
         self.assertIn("Engine/apps/hub/branding/ifscape.ico", core_files())
         self.assertIn("Engine/engine/Player.cmake", core_files())
+        self.assertIn("Engine/templates/locomotion/NOTICE.txt", core_files())
         component = _studio_files(read_object(engine / "Studio.json"))
         self.assertIn("Engine/apps/studio/frontend/index.html", component)
         self.assertIn("Engine/Studio.cmd", component)

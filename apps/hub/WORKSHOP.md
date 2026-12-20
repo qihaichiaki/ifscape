@@ -57,6 +57,7 @@ $cli = ".\Ifscape.Cli.exe"
 $catalog = & $cli hub templates --json | ConvertFrom-Json
 $catalog.templates | Select-Object template, language, dimension, compilerFree
 & $cli hub doctor --require windows --json
+& $cli hub doctor --require studio --json
 $created = & $cli hub create "我的飞鱼" --template minnow --json | ConvertFrom-Json
 if (-not $created.ok) { throw $created.error.message }
 $game = $created.path
@@ -72,7 +73,7 @@ $game = $created.path
 
 `hub library --json` 列出工程和示例，`hub remember $game --json` 将已有工程加入最近列表。重开 PowerShell 时先重新设置 `$cli`，把 `$game` 设为已有工程的完整路径。`hub doctor --require` 可分别检查 `windows`、`web`、`studio-windows`、`studio-web`、`web-test`、`windows-cpp`、`web-cpp` 或 `art`。纯 Lua 试玩无需通过 C++ 编译检查。
 
-需要 Web 版本且当前工作包提供对应工具时，可继续。
+命令行默认使用 Windows 工作台，`hub doctor --require studio` 与 `studio-windows` 检查同一组依赖。打开 Web 工作台需显式传入 `--target web`。需要 Web 版本且当前工作包提供对应工具时，可继续。
 
 ```powershell
 & $cli hub doctor --require web-test --json

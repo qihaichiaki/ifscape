@@ -144,10 +144,13 @@ def inspect_tools(*, installed, players=(), compact=False):
             probe(platform, title + " · Lua 播放器", lambda: hosts(platform), PACKAGE_HINT)
             probe(platform + "-cpp", title + " · C++ 编译", lambda: _build(platform), hint, optional=True)
         else:
-            optional = compact and platform == "web"
-            if optional:
-                hint = "Web Lua 创作请选择双平台包，C++ 请选择带 Web 编译器的完整工作包。"
-            probe(platform, title + " 构建", lambda: _build(platform), hint, optional=optional)
+            if compact:
+                hint = (
+                    "Web Lua 创作请选择双平台包，C++ 请选择带 Web 编译器的完整工作包。"
+                    if platform == "web"
+                    else "Windows Lua 创作请选择原生包或双平台包。" + NATIVE_HINT
+                )
+            probe(platform, title + " 构建", lambda: _build(platform), hint, optional=compact)
     probe(
         "browser", "预览浏览器", _browser, "安装支持 WebGL 2 的 Edge 或 Chrome，或设置 IFSCAPE_BROWSER 指向本机浏览器。"
     )
@@ -167,8 +170,6 @@ def inspect_tools(*, installed, players=(), compact=False):
     for target, required in TARGETS.items():
         if target.endswith("-cpp") and target[:-4] not in players:
             required = TARGETS[target[:-4]]
-        if target == "studio" and "windows" in missing and "web" not in missing:
-            required = TARGETS["studio-web"]
         blocked = [key for key in required if key in missing]
         targets[target] = {"ready": not blocked, "blockedBy": blocked}
     return {"checks": tools, "targets": targets}

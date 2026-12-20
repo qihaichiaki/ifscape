@@ -28,9 +28,7 @@ SOURCE_FILES = (
     "scripts/Studio.cmd",
     "scripts/Play-Web.cmd",
     "scripts/devkit.py",
-    *(f"templates/{name}/game.json" for name in export.TEMPLATE_STEMS),
-    "examples/minnow/game.json",
-    "examples/skyway/game.json",
+    *export.STARTER_FILES,
     "tests/fixtures/motion/game.json",
     "tests/e2e/release_batch.py",
 )

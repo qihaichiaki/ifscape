@@ -341,7 +341,15 @@ def dispatch(args):
             target = info["targets"][args.require]
             info.update(required=args.require, ok=target["ready"])
             if not target["ready"]:
-                info["error"] = {"code": "missing_tools", "message": "请检查未就绪的工具和修复指引。", **target}
+                fixes = [check["remedy"] for check in info["checks"] if check["id"] in target["blockedBy"]]
+                if args.require in ("studio", "studio-windows") and info["targets"]["studio-web"]["ready"]:
+                    fixes.append("可用 studio open 工程目录 --target web 启动 Web 工作台。")
+                info["error"] = {
+                    "code": "missing_tools",
+                    "message": "请检查未就绪的工具和修复指引。",
+                    "remedy": "\n".join(dict.fromkeys(fixes)),
+                    **target,
+                }
         return info
     if args.action == "verify":
         from toolchain.workspace.installation import verify
