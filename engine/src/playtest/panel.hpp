@@ -24,7 +24,8 @@ public:
     void draw();
     Json inspect() const;
 #ifndef __EMSCRIPTEN__
-    Json session(const Json& request, bool allowPreview);
+    using FrameWriter = std::function<bool(int, int)>;
+    Json session(const Json& request, bool allowPreview, const FrameWriter& writer = {});
 #endif
   private:
     enum class Action { resume, step, slow, select, arrow, box, undo, side, fold,
@@ -77,7 +78,8 @@ public:
     void tryChange();
 #ifndef __EMSCRIPTEN__
     void seek(const Json& recording);
-    void remount(const Json& request, Json& result);
+    void capture(Runtime& player, Json& result, const FrameWriter& writer);
+    void remount(const Json& request, Json& result, const FrameWriter& writer);
     Json previewControls_;
 #endif
     void publish(Json document);

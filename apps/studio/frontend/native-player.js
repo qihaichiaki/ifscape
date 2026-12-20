@@ -6,10 +6,21 @@ import {prefix} from './timeline.js';
 
 export async function paint(canvas,source,crop){
   if(!source)return;
+  const ctx=canvas.getContext('2d',{alpha:false});
+  if(source instanceof ImageData){
+    if(!crop&&canvas.width===source.width&&canvas.height===source.height){
+      ctx.putImageData(source,0,0);
+      return;
+    }
+    const bitmap=await createImageBitmap(source);
+    try{ctx.drawImage(bitmap,...(crop||[0,0,canvas.width,canvas.height]));}
+    finally{bitmap.close();}
+    return;
+  }
   const frame=new Image();
   frame.src=source;
   await frame.decode();
-  canvas.getContext('2d',{alpha:false}).drawImage(frame,...(crop||[0,0,canvas.width,canvas.height]));
+  ctx.drawImage(frame,...(crop||[0,0,canvas.width,canvas.height]));
 }
 
 export class NativePlayer extends Player {
@@ -59,7 +70,7 @@ export class NativePlayer extends Player {
     this.source=s.stamp;this.content=null;this.failure='';
     this.stopped=this.panel=false;
     try{
-      const reply=await this.call('mount');
+      const reply=await this.call('mount',{previewFrame:'rgba8'});
       if(s.content!==this.app.state.content)return;
       this.api={control:query=>this.observe(query)};
       this.attached=reply.attached;
@@ -144,9 +155,21 @@ export class NativePlayer extends Player {
     this.latestView=query;
     if(!this.drawing)this.drawing=(async()=>{
       while(this.latestView&&!this.stopped){
+        // Picks and playback can be queued ahead of this draw. Take the
+        // newest camera only once the transport is available.
+        await this.pendingRPC;
         const next=this.latestView;
         this.latestView=null;
-        await this.draw(next,this.scene);
+        const {content,stamp}=this.app.state;
+        if(!next||content!==this.content||this.stopped||this.failure)continue;
+        let result;
+        try{result=await this.call('observe',{query:next,previewFrame:'rgba8'});}
+        catch(error){
+          if(this.stopped||content!==this.app.state.content||stamp!==this.app.state.stamp)continue;
+          throw error;
+        }
+        if(this.stopped||content!==this.app.state.content||stamp!==this.app.state.stamp)continue;
+        await paint(this.scene,result.image);
         this.observer.guides.draw();this.observer.labels();
       }
     })().catch(e=>{if(!this.app.closed&&!this.stopped)this.app.error(e);}).finally(()=>{this.drawing=null;});

@@ -65,15 +65,22 @@ export class Panels{
     if(!input.checkValidity()||input.type==='number'&&!Number.isFinite(input.valueAsNumber)){
       input.value=input.defaultValue;this.app.toast('请填写有效数值。',true);return;
     }
-    let value=input.type==='number'?input.valueAsNumber:input.type==='checkbox'?input.checked:input.value;
+    const value=input.type==='number'?input.valueAsNumber:input.type==='checkbox'?input.checked:input.value;
     const path=input.dataset.path,space=input.dataset.space;
+    const selection=this.app.state.selection;
+    const label=(propNames[path.split('/').at(-1)]||path.split('/').at(-1))+' · '+(selection||'场景');
     if(input.dataset.index!==undefined){
-      const doc=this.app.state.document;
-      const values=space==='world'?doc.world[this.app.state.selection][path.split('/').at(-1)]:
-        path.split('/').slice(1).reduce((v,k)=>v[k.replace(/~1/g,'/').replace(/~0/g,'~')],doc.values);
-      value=values.map((v,i)=>i===+input.dataset.index?value:v);
+      // Resolve sibling axes at queue execution, after earlier edits have
+      // landed. Rapid X/Y/Z changes must not restore the initial X or Y.
+      const index=+input.dataset.index;
+      this.app.op('edit',({document:doc})=>{
+        const values=space==='world'?doc.world[selection][path.split('/').at(-1)]:
+          path.split('/').slice(1).reduce((v,k)=>v[k.replace(/~1/g,'/').replace(/~0/g,'~')],doc.values);
+        return {path,value:values.map((v,i)=>i===index?value:v),space,label};
+      });
+      return;
     }
-    this.app.op('edit',{path,value,space,label:(propNames[path.split('/').at(-1)]||path.split('/').at(-1))+' · '+(this.app.state.selection||'场景')});
+    this.app.op('edit',{path,value,space,label});
   }
   arrangement(s,group){
     const ids=s.selectedIds,doc=s.document.values.entities,observer=this.app.player.observer;

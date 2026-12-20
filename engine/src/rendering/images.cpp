@@ -145,14 +145,18 @@ size_t Textures::bytes() const {
     for (const auto& [key,t]:cache_) total+=t.bytes;
     return total;
 }
-std::function<Bytes()> readFrame(int width,int height) {
+void readFramePixels(uint8_t* raw, int width, int height) {
     const size_t row=size_t(width)*4;
-    Bytes raw(row*height);
     glPixelStorei(GL_PACK_ALIGNMENT,1);
-    glReadPixels(0,0,width,height,GL_RGBA,GL_UNSIGNED_BYTE,raw.data());
+    glReadPixels(0, 0, width, height, GL_RGBA, GL_UNSIGNED_BYTE, raw);
     checkGL("capture");
     for (size_t y=0;y<size_t(height)/2;++y)
-        std::swap_ranges(raw.data()+row*y,raw.data()+row*(y+1),raw.data()+row*(height-1-y));
+        std::swap_ranges(raw + row * y, raw + row * (y + 1), raw + row * (height - 1 - y));
+}
+std::function<Bytes()> readFrame(int width, int height) {
+    const size_t row = size_t(width) * 4;
+    Bytes raw(row * height);
+    readFramePixels(raw.data(), width, height);
     return [raw=std::move(raw),width,height,row] {
         Bytes png;
         if (!stbi_write_png_to_func(pngWrite,&png,width,height,4,raw.data(),int(row)))

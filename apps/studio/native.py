@@ -38,6 +38,7 @@ class NativeHost:
         self.entry = self.candidate = None
         self.epoch = 0
         self.shown = False
+        self.held = False
         self.trials = {}
 
     def prepare(self, source):
@@ -107,6 +108,7 @@ class NativeHost:
                 pass
         process, self.player = self.player, None
         self.shown = False
+        self.held = False
         if process:
             return process.close()
 
@@ -127,11 +129,9 @@ class NativeHost:
         # or pending resource update. The player rechecks its state at commit.
         if source is not self.s or recording is not None or self.shown or self.trials or self.content is None:
             return False
-        try:
-            state = self.status()
-        except (OSError, Problem):
-            return False
-        return state.get("paused") and not state.get("opened") and not state.get("primed")
+        # We own this hidden process. A successful hold/seek is authoritative
+        # until a resume attempt. Avoid a second mailbox round trip per edit.
+        return self.held and self.player is not None and self.player.running()
 
     def stage(self, source, preview):
         versions = deepcopy(source.versions)
@@ -142,7 +142,13 @@ class NativeHost:
         # the same source identity as the original scene on disk.
         write_json(self.data / "engine/playtest.json", versions)
 
-    def remount(self, source, preview):
+    def session_frame(self, action, raw, **params):
+        if raw and not self.shown:
+            config = self.s.doc.docs["game.json"]
+            return self.player.preview(action, (config["width"], config["height"]), **params)
+        return self.player.session(action, **params)
+
+    def remount(self, source, preview, raw):
         # Preserve both sides of the transaction. C++ owns the old world
         # while we own the bytes that future seeks and F8 must read.
         files = [self.data / name for name in (*preview, "engine/playtest.json")]
@@ -150,8 +156,8 @@ class NativeHost:
         try:
             self.stage(source, preview)
             try:
-                reply = self.player.session(
-                    "remount", scene=source.doc.scene, arrival=self.s.editor_arrival, image=True
+                reply = self.session_frame(
+                    "remount", raw, scene=source.doc.scene, arrival=self.s.editor_arrival, image=True
                 )
             except (OSError, Problem):
                 # The request may have reached the live process. Retire it
@@ -172,12 +178,12 @@ class NativeHost:
                 raise
             raise
 
-    def mount(self, source, recording=None):
+    def mount(self, source, recording=None, *, raw=False):
         self.prepare(source)
         doc = source.doc
         preview = doc.preview()
         if self.can_remount(source, recording):
-            reply = self.remount(source, preview)
+            reply = self.remount(source, preview, raw)
             if reply is not None:
                 self.content = doc.content
                 self.entry = doc.scene, self.s.editor_arrival
@@ -220,9 +226,9 @@ class NativeHost:
         data = checked(self.player.request({"op": "inspect"}))["final"]
         return {**data, "content": self.content, "ticks": data["playtest"]["ticks"], "playing": not data["paused"]}
 
-    def observe(self, query):
+    def observe(self, query, *, raw=False):
         require(isinstance(query, dict), "缺少观察参数。")
-        return checked(self.player.session("observe", query=query))
+        return checked(self.session_frame("observe", raw, query=query))
 
     @staticmethod
     def game_frame(player):
@@ -231,6 +237,8 @@ class NativeHost:
         return checked(player.session("observe", gameOnly=True, query={}))
 
     def picture(self, reply):
+        state = reply["session"]
+        self.held = state["paused"] and not state["opened"] and not state.get("primed")
         view = self.game_frame(self.player)
         require(
             view["session"]["ticks"] == reply["session"]["ticks"], "等待画面期间玩家已继续运行，请重试。", "wrong_tick"
@@ -366,6 +374,7 @@ class NativeHost:
 
     def command(self, request):
         kind = request.get("kind")
+        raw = request.get("previewFrame") == "rgba8"
         if kind == "status":
             return {"status": self.status()}
         if kind == "prepare":
@@ -378,7 +387,7 @@ class NativeHost:
                 and self.entry == (self.s.doc.scene, self.s.editor_arrival)
             ):
                 return {**self.hold(), "attached": True}
-            return self.mount(self.s)
+            return self.mount(self.s, raw=raw)
         if kind == "stop":
             released = self.stop()
             return {"released": released}
@@ -390,13 +399,14 @@ class NativeHost:
             if request.get("gameOnly") is True:
                 require(not request.get("query"), "游戏原画面不接受观察镜头参数。")
                 return self.game_frame(self.player)
-            return self.observe(request.get("query"))
+            return self.observe(request.get("query"), raw=raw)
         if kind == "trial":
             return self.trial(request)
         if kind == "rebuild":
             return self.rebuild(request.get("script"))
         if kind == "play":
             show = not getattr(self.s.args, "hidden", False)
+            self.held = False
             reply = checked(
                 self.player.session(
                     "resume",

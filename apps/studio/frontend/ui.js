@@ -71,7 +71,17 @@ export const clientId=uid();
 export async function api(path,data={}) {
   const res=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...data,clientId})});
   if (!res.ok) throw Error('本地服务不可用 '+res.status);
-  const reply=await res.json();
+  const offset=res.headers.get('Ifscape-Frame-Offset');
+  let reply;
+  if(offset!==null){
+    const data=await res.arrayBuffer(),start=Number(offset);
+    if(!Number.isSafeInteger(start)||start<1||start>=data.byteLength)throw Error('原生预览数据长度错误。');
+    reply=JSON.parse(new TextDecoder().decode(new Uint8Array(data,0,start)));
+    const {width:w,height:h,format,origin}=reply.previewFrame||{};
+    if(format!=='rgba8'||origin!=='top-left'||!Number.isInteger(w)||!Number.isInteger(h)||
+       w<1||w>4096||h<1||h>4096||w*h*4!==data.byteLength-start)throw Error('原生预览尺寸或格式错误。');
+    reply.image=new ImageData(new Uint8ClampedArray(data,start),w,h);
+  }else reply=await res.json();
   if(!reply.ok) {const ex=Error(reply.error?.message||'操作失败'); ex.info=reply.error;throw ex;}
   return reply;
 }

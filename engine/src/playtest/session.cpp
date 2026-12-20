@@ -83,7 +83,15 @@ void Runtime::primeInput(const Input& initial) {
     input.recording_ = recording_.get();
 }
 
-void Playtest::remount(const Json& request, Json& result) {
+void Playtest::capture(Runtime& player, Json& result, const FrameWriter& writer) {
+    if (writer && writer(player.width_, player.height_))
+        result["previewFrame"] = {
+            {"format", "rgba8"}, {"origin", "top-left"}, {"width", player.width_}, {"height", player.height_}};
+    else
+        result["image"] = pngUrl(player.live_->graphics->capture());
+}
+
+void Playtest::remount(const Json& request, Json& result, const FrameWriter& writer) {
     // The process owner has staged a document snapshot in its private
     // data directory. The RPC only selects a scene and its arrival data.
     // Keep the old world, saves, input and media valid through first draw.
@@ -101,7 +109,7 @@ void Playtest::remount(const Json& request, Json& result) {
     if (!probe.active())
         throw std::invalid_argument("the preview stopped before its first frame");
     if (request.value("image", false))
-        result["image"] = pngUrl(probe.live_->graphics->capture());
+        capture(probe, result, writer);
     auto versions = currentVersions(probe);
     auto inputs = probe.context().input.toJson();
     auto scenes = Json::array({probe.live_->scene});
@@ -131,7 +139,7 @@ void Playtest::remount(const Json& request, Json& result) {
     result["reload"]["accepted"] = true;
 }
 
-Json Playtest::session(const Json& request, bool allowPreview) {
+Json Playtest::session(const Json& request, bool allowPreview, const FrameWriter& writer) {
     const auto action = request.at("action").get<std::string>();
     Json result = Json::object();
     try {
@@ -160,7 +168,7 @@ Json Playtest::session(const Json& request, bool allowPreview) {
             if (action == "remount") {
                 if (!allowPreview || !rt_.paused_ || open_ || !previewControls_.is_null())
                     throw std::invalid_argument("remount requires a paused hidden preview without a panel or --record");
-                remount(request, result);
+                remount(request, result, writer);
             } else if (action == "seek") {
                 seek(request.at("recording"));
                 previewControls_ = nullptr;
@@ -186,7 +194,7 @@ Json Playtest::session(const Json& request, bool allowPreview) {
                 result = rt_.observe(query);
             if (query.value("image", true) && !query.contains("inputTrack") && !query.contains("point") &&
                 !query.value("onlyMotion", false) && !query.value("onlySequence", false))
-                result["image"] = pngUrl(rt_.live_->graphics->capture());
+                capture(rt_, result, writer);
         } else if (action != "status")
             throw std::invalid_argument("unknown session action");
         result["ok"] = true;

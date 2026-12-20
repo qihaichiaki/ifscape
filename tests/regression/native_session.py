@@ -5,17 +5,21 @@ from __future__ import annotations
 import argparse
 import base64
 from io import BytesIO
+import mmap
 import os
 from pathlib import Path
 import shutil
+import struct
 import sys
 import time
+import uuid
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
 from tests.support.host import ROOT, native, require
 from tests.support.playtest_driver import Driver
 from toolchain.projects.project import Project, build, read_object, write_json
+from toolchain.sessions.player import WindowsPlayer
 from toolchain.paths import TOOLS
 
 sys.path.insert(0, str(TOOLS / "python"))
@@ -48,6 +52,31 @@ def fixture(folder):
     write_json(folder / "scenes/next.json", other)
     (folder / game["script"]).write_text(GAME, encoding="utf-8")
     return Project.load(str(folder))
+
+
+def viewport(player):
+    """Compare raw UI pixels to the lossless capture of this exact frame."""
+    owner = WindowsPlayer(player.folder, player.proc.pid, player.proc)
+    ordinary = owner.session("observe", query={})
+    png = base64.b64decode(ordinary["image"].partition(",")[2], validate=True)
+    image = Image.open(BytesIO(png)).convert("RGBA")
+    pixels = owner.preview("observe", image.size, query={})
+    require(pixels["image"] == image.tobytes(), "preview differs in orientation, channels or content from the PNG")
+    require(pixels["session"] == ordinary["session"], "reading raw pixels changed the game")
+    missing = owner.session("observe", previewFrame="rgba8", query={})
+    require(missing["image"] == ordinary["image"], "no fallback for a missing mapping")
+    for w in (image.width - 1, image.width + 1, 16384):
+        fallback = owner.preview("observe", (w, image.height), query={})
+        require(fallback["image"] == ordinary["image"], "accepted a mismatched frame geometry")
+    # Even a correctly sized mapping with the expected name is off limits
+    # unless its header matches this specific request.
+    key = uuid.uuid4().hex
+    name = f"Local\\Ifscape.Studio.Frame.{owner.pid}.{key}"
+    with mmap.mmap(-1, 48 + image.width * image.height * 4, tagname=name) as outsider:
+        outsider[:48] = struct.pack("<8sII32s", b"IFSRGBA1", *image.size, b"wrong token")
+        before = outsider[:]
+        result = owner._request({"op": "session", "action": "observe", "query": {}, "previewFrame": "rgba8"}, key)
+        require(result["image"] == ordinary["image"] and outsider[:] == before, "a foreign buffer was overwritten")
 
 
 def remount(exe, reports):
@@ -83,6 +112,7 @@ def remount(exe, reports):
         write_json(scene, doc)
         warm, red = mount()
         require(warm["mode"] == "data" and warm["reusedGraphics"] and warm["checkedBytes"] > 0, warm)
+        viewport(player)
         player.send({"op": "key", "key": "W", "down": True}, {"op": "step", "frames": 3})
         before = session("hold")
         require(before["final"]["state"]["distance"] == 7, before["final"]["state"])

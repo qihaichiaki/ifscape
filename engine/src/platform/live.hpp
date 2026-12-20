@@ -3,6 +3,7 @@
 #include "rendering/gl.hpp"
 #include <windows.h>
 #include <chrono>
+#include <cstring>
 
 namespace ifscape {
 // Local development only. An ordinary player invocation never creates or reads
@@ -59,6 +60,34 @@ private:
     Clock::time_point next_{},deadline_{};
 #ifdef IFSCAPE_DEV
     bool show_ = false, preview_ = false;
+    // Only the owner of this mailbox can opt in, one request at a time.
+    // The command carries no file name, pointer, handle or mapping name.
+    static bool previewPixels(const std::string& token, int width, int height) {
+        if (width <= 0 || height <= 0 || width > 4096 || height > 4096)
+            return false;
+        const auto name = "Local\\Ifscape.Studio.Frame." + std::to_string(GetCurrentProcessId()) + "." + token;
+        const DWORD access = FILE_MAP_READ | FILE_MAP_WRITE;
+        HANDLE mapping = OpenFileMappingA(access, FALSE, name.c_str());
+        if (!mapping)
+            return false;
+        // The host creates exactly one bounded buffer, header then RGBA8.
+        // Match the geometry and request token before touching any pixels.
+        const size_t length = 48 + size_t(width) * height * 4;
+        auto* data = static_cast<uint8_t*>(MapViewOfFile(mapping, access, 0, 0, length));
+        CloseHandle(mapping);
+        if (!data)
+            return false;
+        struct View {
+            uint8_t* data;
+            ~View() { UnmapViewOfFile(data); }
+        } view{data};
+        const uint32_t size[] = {uint32_t(width), uint32_t(height)};
+        if (std::memcmp(data, "IFSRGBA1", 8) != 0 || std::memcmp(data + 8, size, 8) != 0 ||
+            std::memcmp(data + 16, token.data(), 32) != 0)
+            return false;
+        render::readFramePixels(data + 48, width, height);
+        return true;
+    }
 #endif
     bool consume(Runtime& runtime) {
         const auto base=utf8(pending_.stem());
@@ -81,7 +110,10 @@ private:
                 if (!runtime.playtest())
                     throw std::logic_error("no development session");
                 const bool show = request.value("action", "") == "resume" && request.value("show", false);
-                report = runtime.playtest()->session(request, preview_);
+                Playtest::FrameWriter writer;
+                if (preview_ && request.value("previewFrame", "") == "rgba8")
+                    writer = [&](int width, int height) { return previewPixels(base, width, height); };
+                report = runtime.playtest()->session(request, preview_, writer);
                 if (show && report.at("ok") == true) {
                     show_ = true;
                     preview_ = false;
