@@ -523,6 +523,12 @@ class Transfer:
                     "Two arm chains must be independent",
                 )
             self.grips[name] = grips
+        self.clearance = None
+        if "armClearance" in spec:
+            from .retarget_arms import Clearance
+
+            self.clearance = Clearance(self)
+            active.update(self.clearance.nodes)
         self.source = Body(src, sampled, spec.get("sourcePose"))
         self.target = Body(dst, active, spec.get("targetPose"))
         self.a, self.b = self.source.neutral, self.target.neutral
@@ -717,7 +723,13 @@ class Transfer:
             model = evaluate()
             grips.append((grip, contact, miss, weight[:, 0] > 0.99999))
         self.target.write(local, model, self.map.values(), positions)
-        mids = between_keys(self.target, local, len(times)) if len(times) > 1 and (tasks or grips) else {}
+        clear = self.clearance and name in self.clearance.clips
+        if clear:
+            before = model
+            model = self.clearance.apply(self, name, report, model, local, times, wrap)
+        mids = between_keys(self.target, local, len(times)) if len(times) > 1 and (tasks or grips or clear) else {}
+        if clear:
+            self.clearance.measure(report, before, model, mids, phase)
         for leg, chain, sole, goal, contacts, initial in tasks:
             end = chain[-1]
             key = self.dst.label(end)

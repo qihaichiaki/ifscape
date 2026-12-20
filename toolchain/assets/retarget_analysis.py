@@ -214,7 +214,9 @@ def hands(job, roles):
     return result
 
 
-def analyze(source, target, names, prefix, root, overrides, plant=None, clearance=None, pace=None, soles=None):
+def analyze(
+    source, target, names, prefix, root, overrides, plant=None, clearance=None, pace=None, soles=None, arms=None
+):
     with library(source, motion_only=True) as src, library(target) as dst:
         chosen = selection(src, dst, names, prefix)
         profile, roles, methods = suggest(src, dst, root, overrides)
@@ -244,6 +246,16 @@ def analyze(source, target, names, prefix, root, overrides, plant=None, clearanc
                     "message": "Check boot geometry, ankle and toe weights, and toe bend under load."
                     if soles == "mesh"
                     else "Sole offsets and heels are estimated from the ankle and toe joints. Check actual shoes.",
+                }
+            )
+        if arms:
+            from .retarget_shell import fit
+
+            profile["armClearance"] = fit(job, roles, arms)
+            warnings.append(
+                {
+                    "code": "arm_clearance",
+                    "message": "Review fitted body and arm spheres. Keep intentional touches out of automatic correction.",
                 }
             )
         by_node = {i: key for key, i in roles.items()}
