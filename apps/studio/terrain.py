@@ -1,6 +1,7 @@
 """Terrain authoring over project-local sources. The asset compiler owns all generation."""
 
 from base64 import b64encode
+from itertools import chain
 from math import isfinite
 import os
 from pathlib import PurePosixPath
@@ -38,7 +39,7 @@ def path_for(project, name, *, recipe=False):
     require(
         isinstance(name, str)
         and name.startswith("art/" if recipe else ("assets/", "art/"))
-        and name.endswith(".json" if recipe else ".png")
+        and (name.endswith(".json") if recipe else name.lower().endswith(".png"))
         and len(name.encode("utf-8")) <= 240
         and not any(c in name for c in ":\\\x00")
         and all(
@@ -83,6 +84,16 @@ def header(path):
         return None
     w, h, bits, color = struct.unpack(">IIBB", data[16:])
     return {"resolution": [w, h], "bits": bits, "gray": color == 0 and bits in (8, 16)}
+
+
+def tile_for(image):
+    w, h = image["resolution"]
+    if not image["gray"] or min(w, h) <= 1 or max(w, h) > 4097:
+        return None
+    return next(
+        (n for n in (64, 32, 16, 8) if (w - 1) % n == 0 and (h - 1) % n == 0 and (w - 1) * (h - 1) <= 4096 * n * n),
+        None,
+    )
 
 
 def available(project, base, *, recipe=False):
@@ -134,10 +145,10 @@ def open_source(session, name):
     image = header(path)
     require(image and image["gray"], "高度图需要单通道 8 位或 16 位灰度 PNG。", "invalid_height", file=name)
     w, h = image["resolution"]
-    tile = next((n for n in (64, 32, 16, 8) if (w - 1) % n == 0 and (h - 1) % n == 0), None)
+    tile = tile_for(image)
     require(
-        tile and min(w, h) > 1 and max(w, h) <= 4097,
-        "宽高不超过 4097，减一后均须能被 8 整除。建议 257 × 257。",
+        tile,
+        "宽高不超过 4097，减一后均须能被 8 整除，最多 4096 块。建议 257 × 257。",
         "invalid_height",
         file=name,
     )
@@ -165,12 +176,16 @@ def sources(session, args):
     terms = query.casefold().split()
     rules = policy()
     art = rules.project_files(session.project.path / "art")
-    assets = (f["path"] for f in session.files if f["type"] == "png")
+    assets = (f["path"] for f in session.files if f["type"] in ("png", "jpg", "jpeg"))
+    images = (".png", ".jpg", ".jpeg") if only == "images" else (".png",)
     names = sorted(
         (
             name
-            for name in [*(n for n, _, _ in art), *assets]
-            if (name.endswith(".png") or (only == "sources" and name.endswith(("/terrain.json", ".terrain.json"))))
+            for name in chain((n for n, _, _ in art), assets)
+            if (
+                name.lower().endswith(images)
+                or (only == "sources" and name.endswith(("/terrain.json", ".terrain.json")))
+            )
             and all(t in name.casefold() for t in terms)
         ),
         key=lambda path: (not path.endswith(".json"), path),
@@ -179,12 +194,12 @@ def sources(session, args):
     seen = 0
     for name in names:
         info = {}
-        if name.endswith(".png"):
+        if name.lower().endswith(".png"):
             try:
                 info = header(rules.guard_project(session.project.path / name))
             except (OSError, Problem):
                 continue
-            if not info or (only == "sources" and not info["gray"]):
+            if not info or (only == "sources" and not tile_for(info)):
                 continue
         if seen >= offset:
             items.append({"file": name, **info})
@@ -227,6 +242,32 @@ def sample(session, args):
     return {"revision": session.revision, "samples": samples(plan, args.get("samples"))}
 
 
+def guidance(value, problem):
+    """Retain the compiler path and cause while suggesting a concrete fix."""
+    path = problem.details.get("path", "")
+    if path == "/height":
+        return "请检查高度图路径与图片。使用单通道 8 位或 16 位灰度 PNG，宽、高各减一后均须能整除每块格数。"
+    match = re.fullmatch(r"/layers/([0-3])(?:/(\w+))?", path)
+    if not match:
+        return None
+    index = int(match[1])
+    key = match[2]
+    prefix = f"第 {index + 1} 层"
+    if key == "mask":
+        return (
+            prefix + "遮罩需使用与高度图像素尺寸相同的单通道 8 位或 16 位灰度 PNG。请检查文件路径、尺寸与图片完整性。"
+        )
+    if key == "relief":
+        return prefix + "表面起伏需要单通道 8 位或 16 位灰度 PNG。请检查文件路径与图片完整性。"
+    if key in ("albedo", "normal", "orm"):
+        return prefix + "请检查纹理路径和图片。使用 PNG、JPEG 或 #RRGGBB 基色。"
+    if key is None and isinstance(value.get("layers"), list) and index < len(value["layers"]):
+        layer = value["layers"][index]
+        if isinstance(layer, dict) and "orm" in layer and "roughness" in layer:
+            return prefix + "已指定 ORM 纹理，请清空常量粗糙度，或移除 ORM。"
+    return None
+
+
 def prepare(session, args, *, write=False):
     from toolchain.assets import terrain as compiler
 
@@ -254,7 +295,13 @@ def prepare(session, args, *, write=False):
     out = args.get("out")
     if write:
         require(isinstance(out, str) and out, "请提供未占用的场景目录。", "bad_output")
-    planned = compiler.plan(project, file, value, scene=scene, out=out)
+    try:
+        planned = compiler.plan(project, file, value, scene=scene, out=out)
+    except Problem as exc:
+        hint = guidance(value, exc) if exc.code == "bad_terrain" else None
+        if not hint:
+            raise
+        raise Problem(exc.code, hint, diagnostic=str(exc), **exc.details) from exc
     report = planned.report
     ticket = fingerprint([session.stamp, session.doc.content, scene, out, file, value, sha, source, report["inputs"]])
     return planned, ticket, current is None

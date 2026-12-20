@@ -6,6 +6,7 @@ import {TerrainMap} from './terrain-map.js';
 
 const percent=n=>(100*n).toFixed(1)+'%';
 const metric=n=>Number(n.toFixed(2));
+const recent=new WeakMap();
 const legend=(rows,mix)=>rows.map(({name,coverage},i)=>{
   const value=mix?mix[i]:coverage;
   return `<div><span class="clip" title="${esc(name)}">${esc(name)}</span><span>${percent(value)}</span>
@@ -24,6 +25,7 @@ function metrics(r){
 async function mount(app,result){
   const {entry,target,recipe}=result.terrain;
   const message='已生成 '+entry;
+  recent.set(app,{entry,recipe,copy:result.copy});
   app.log(message+'　配方 '+recipe);
   if(!target)return app.toast(message+'。工程还有变动，请检查并更新资源。',true);
   let reason;
@@ -85,7 +87,7 @@ export async function showTerrain(app,path){
     status.textContent=msg;status.title=msg;status.classList.toggle('error',error);
   };
   function fail(e){
-    const issue=e.info?.issues?.[0],at=issue?.path||e.info?.file||'';
+    const issue=e.info?.issues?.[0],at=issue?.path||e.info?.file||e.info?.path||'';
     say([at,issue?.message||e.message||errorLabel(e)].filter(Boolean).join('　'),true);
   }
   function buttons(){
@@ -179,7 +181,8 @@ export async function showTerrain(app,path){
   async function list(query='',all=false){
     const result=await app.op('terrain.sources',{query,limit:100},undefined,fail);
     if(!result||!active())return;
-    const option=({file,resolution,bits})=>`<option value="${esc(file)}">${bits?resolution.join(' × ')+' · '+bits+' 位':'地形配方'}</option>`;
+    const option=({file,resolution,bits})=>`<option value="${esc(file)}">${bits?resolution.join(' × ')+' · '+bits+' 位':
+      file.endsWith('.json')?'地形配方':'JPEG'}</option>`;
     $('#terrainSources').innerHTML=result.items.map(option).join('');
     if(all){
       $('#terrainHeights').innerHTML=result.items.filter(i=>i.gray).map(option).join('');
@@ -219,7 +222,8 @@ export async function showTerrain(app,path){
   buttons();
   const first=await list('',true);
   if(active()&&!source.value){
-    source.value=path||first||'';
+    const prior=recent.get(app);
+    source.value=path||(prior?.copy===s.copy&&prior.entry===s.editorScene&&prior.recipe)||first||'';
     if(source.value)await open(source.value);
   }
 }
