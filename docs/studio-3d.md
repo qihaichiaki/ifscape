@@ -318,7 +318,13 @@ Agent 可用 `motion {"id":"hero","nodeFrames":["hand_r","#46"]}` 读取现场�
 
 ```json
 {"add":[{"source":"assets/lamp.glb","id":"lantern","parent":"hero","parentNode":"hand_r","scale":[0.3,0.3,0.3]}]}
+```
+
+```json
 {"reparent":{"ids":["lantern"],"parent":"hero","parentNode":"hand_l","local":{"position":[0,0.04,0],"scale":[0.3,0.3,0.3]}}}
+```
+
+```json
 {"reparent":{"ids":["lantern"],"parent":""}}
 ```
 
