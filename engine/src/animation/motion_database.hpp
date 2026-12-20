@@ -14,9 +14,12 @@ struct MotionTrack {
     double duration = 0;
     size_t first = 0, intervals = 0;
     std::optional<size_t> next, stance;
+    bool bidirectional = false;
     Planar travel;
     std::optional<double> turnHold;
     bool moves() const { return travel.x * travel.x + travel.z * travel.z >= 1.e-6; }
+    bool backwards(Vec2 accepted) const { return bidirectional && glm::dot(accepted, *velocity) < 0; }
+    double clock(double time) const;
     Planar at(double time) const;
 };
 

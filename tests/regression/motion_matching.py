@@ -162,11 +162,12 @@ def measure(project, binary, directory, render, incline=None):
     return rows
 
 
-def walking(project, binary, reports, incline=None, slow=False):
-    label = "creep" if slow else "walking"
+def walking(project, binary, reports, incline=None, label="walking"):
+    slow = label == "creep"
+    reverse = label == "reverse"
     steps = [dict(op="key", key="W", down=True), dict(op="advance", frames=480), dict(op="snapshot", name=label)]
-    if slow:
-        steps.insert(0, dict(op="key", key="S", down=True))
+    if slow or reverse:
+        steps.insert(0, dict(op="key", key="S" if slow else "R", down=True))
     if incline:
         steps.insert(0, dict(op="key", key=incline, down=True))
     run = execute(project, "windows", binary, dict(steps=steps), reports / label, render=False, timeout=90)
@@ -177,12 +178,23 @@ def walking(project, binary, reports, incline=None, slow=False):
         row = state[key]
         flow = {name: row[name] for name in ("moving", "delay", "frozen", "stationary", "switches")}
         summary[mode] = {**metrics(row), **flow, "minSoleMm": round(row["sink"], 3), "maxSoleMm": round(row["lift"], 3)}
+        if reverse:
+            summary[mode]["flips"] = row["flips"]
+            continue
         if slow:
             summary[mode].update({key: row[key] for key in ("short", "left", "right")})
             continue
         require(row["stationary"] == 80 and row["moving"] > 210 and row["delay"] <= 4, summary[mode])
         require(row["frozen"] <= 16 and 9 <= row["switches"] <= 15, summary[mode])
     write_json(reports / f"{label}.json", summary)
+    if reverse:
+        for row in summary.values():
+            require(row["flips"] == 6 and row["switches"] == 2 and row["velocityError"] < 0.0001, row)
+            require(row["stationary"] == 20 and row["frozen"] <= 4 and not row["delay"], row)
+        ground = summary["grounded"]
+        require(ground["contacts"] > 440 and ground["peakMm"] < 4 and ground["shinPeak"] < 14, ground)
+        require(ground["minSoleMm"] > -1 and ground["maxSoleMm"] < (58 if incline else 10), ground)
+        return
     if slow:
         for row in summary.values():
             require(row["moving"] > 300 and row["stationary"] == 60 and row["delay"] <= 4 and row["short"] == 268, row)
@@ -275,7 +287,8 @@ def run(work, reports, jobs, source, timing, slopes=False, variants=False):
     rendered = measure(project, binary, reports / "render", True)
     require(rows == rendered, "displaying poses must not change any matching decisions or measurements")
     walking(project, binary, reports)
-    walking(project, binary, reports, slow=True)
+    walking(project, binary, reports, label="creep")
+    walking(project, binary, reports, label="reverse")
     write_json(
         reports / "comparison.json",
         dict(model=index["sourceSha256"], samples=index["samples"], clips=index["clips"], routes=rows),
@@ -329,7 +342,8 @@ def run(work, reports, jobs, source, timing, slopes=False, variants=False):
     if slopes:
         for label, key in (("up", "U"), ("down", "D")):
             walking(project, binary, reports / label, key)
-            walking(project, binary, reports / label, key, slow=True)
+            walking(project, binary, reports / label, key, "creep")
+            walking(project, binary, reports / label, key, "reverse")
             tilted = measure(project, binary, reports / label, True, key)
             write_json(reports / label / "comparison.json", tilted)
             for route in ("walk", "jog", "brake", "turn", "redirect"):

@@ -51,11 +51,6 @@ void validate(const MotionQuery3D& query, double seconds) {
 Vec2 contacts(const MotionFeatures& sample) {
     return {sample[33], sample[34]};
 }
-double clockTime(const MotionTrack& clip, double time) {
-    if (clip.next)
-        return std::min(time, clip.duration);
-    return std::fmod(time, clip.duration);
-}
 
 double playbackRate(const MotionDatabase& data, const MotionTrack& clip, const MotionQuery3D& query, double time) {
     const auto& travel = clip.travel;
@@ -164,7 +159,9 @@ MotionMatchFrame3D MotionMatching3D::step(const Context& c, Mesh& mesh, const Mo
     }
     MotionMatchFrame3D frame;
     size_t current = active.value_or(0);
-    if (fresh || end || player.untilSearch <= 1.e-8) {
+    const bool flip = !fresh && outgoing.bidirectional && old.rate != 0 &&
+                      glm::dot(query.velocity, *outgoing.velocity) * old.rate < 0;
+    if (fresh || end || player.untilSearch <= 1.e-8 || flip) {
         auto choice = db.choose(query, active, time, end ? std::optional{previous} : std::nullopt, remaining);
         current = choice.track;
         time = choice.time;
@@ -173,6 +170,8 @@ MotionMatchFrame3D MotionMatching3D::step(const Context& c, Mesh& mesh, const Mo
         frame.decision = std::move(choice.evidence);
         if (end && !choice.change)
             frame.decision.reason = "next";
+        if (flip && !choice.change)
+            frame.decision.reason = "reverse";
     } else
         frame.decision = old.decision;
 
@@ -203,8 +202,10 @@ MotionMatchFrame3D MotionMatching3D::step(const Context& c, Mesh& mesh, const Mo
                 !frame.rate ? old.strideScale : std::clamp(target, old.strideScale - cap, old.strideScale + cap);
         }
     }
+    if (clip.backwards(query.velocity))
+        frame.rate = -frame.rate;
     const auto next = time + frame.rate * remaining;
-    frame.time = clockTime(clip, next);
+    frame.time = clip.clock(next);
     frame.phase = frame.time / clip.duration;
     auto step = clip.at(time).inverse() * clip.at(clip.next ? frame.time : next);
     step.x *= travelScale;
@@ -232,12 +233,12 @@ MotionMatchFrame3D MotionMatching3D::step(const Context& c, Mesh& mesh, const Mo
             const auto at = frame.changed ? old.time : state->transition->time;
             transition->animation = from.name;
             transition->loop = !from.next;
-            transition->time = float(clockTime(from, at + seconds * rate));
+            transition->time = float(from.clock(at + seconds * rate));
             if (from.stance && (frame.changed ? mesh.blendWeight : state->transition->blendWeight) > 0) {
                 const auto& idle = db.clips[*from.stance];
                 const auto clock = frame.changed ? mesh.blendTime : state->transition->blendTime;
                 transition->blendAnimation = idle.name;
-                transition->blendTime = float(clockTime(idle, clock + seconds));
+                transition->blendTime = float(idle.clock(clock + seconds));
                 transition->blendWeight = frame.changed ? mesh.blendWeight : state->transition->blendWeight;
                 transition->blendLoop = true;
             }
@@ -254,7 +255,7 @@ MotionMatchFrame3D MotionMatching3D::step(const Context& c, Mesh& mesh, const Mo
     if (frame.strideScale < 1) {
         const auto& idle = db.clips[*clip.stance];
         mesh.blendAnimation = idle.name;
-        mesh.blendTime = float(clockTime(idle, frame.elapsed));
+        mesh.blendTime = float(idle.clock(frame.elapsed));
         mesh.blendWeight = 1 - frame.strideScale;
         mesh.blendLoop = true;
     }

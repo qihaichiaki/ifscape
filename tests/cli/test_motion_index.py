@@ -119,6 +119,26 @@ class MotionIndex(unittest.TestCase):
                 self.bake(recipe)
             self.assertEqual(error.exception.details["path"], f"/clips/{i}/stance")
 
+    def test_bidirectional_uses_the_same_rows_and_only_accepts_moving_loops(self):
+        recipe = self.profile()
+        usual = self.root / "normal.json"
+        self.bake(recipe, usual)
+        recipe["clips"][1]["bidirectional"] = True
+        out = self.root / "reversible.json"
+        report = self.bake(recipe, out)
+        self.assertIs(report["clips"][1]["bidirectional"], True)
+
+        def rows(path):
+            return json.loads(path.read_text(encoding="utf8"))["clips"][1]["rows"]
+
+        self.assertEqual(rows(usual), rows(out))
+        for i, flag in [(0, True), (2, True), (1, "true"), (1, 1)]:
+            profile = self.profile()
+            profile["clips"][i]["bidirectional"] = flag
+            with self.subTest(i=i, flag=flag), self.assertRaises(Problem) as error:
+                self.bake(profile)
+            self.assertEqual(error.exception.details["path"], f"/clips/{i}/bidirectional")
+
     def test_optional_foot_binding(self):
         profile = self.profile()
         profile["feet"] = dict(left="foot_l", right="foot_r")

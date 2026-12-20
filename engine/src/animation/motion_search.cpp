@@ -42,6 +42,33 @@ std::array<Vec3, 3> predict(const MotionQuery3D& query, const std::array<float, 
     return path;
 }
 
+void reverseMotion(MotionFeatures& row) {
+    // A constant-velocity loop has zero yaw. Reversing the clock keeps
+    // the physical pose and support, negating local derivatives and paths.
+    for (size_t i = 9; i < 20; ++i)
+        row[i] = -row[i];
+    for (size_t i = 21; i < 27; ++i)
+        row[i] = -row[i];
+}
+
+// Rewinding a walk fills a missing direction. If a real loop already
+// covers this speed within 30 degrees, let the original search handle it.
+bool authoredTravel(const MotionDatabase& db, Vec2 velocity) {
+    const auto speed2 = glm::dot(velocity, velocity);
+    for (const auto& clip : db.clips) {
+        if (clip.next || !clip.moves())
+            continue;
+        const auto x = clip.travel.x, z = clip.travel.z;
+        const auto dot = x * velocity.x + z * velocity.y, norm = x * x + z * z;
+        if (dot <= 0 || dot * dot < .75 * speed2 * norm)
+            continue;
+        const auto ratio = dot * clip.duration / norm;
+        if (ratio + 1.e-6 >= db.minRate && ratio <= db.maxRate + 1.e-6)
+            return true;
+    }
+    return false;
+}
+
 double squared(const MotionFeatures& a, const MotionFeatures& b, size_t first, size_t end) {
     double cost = 0;
     for (size_t i = first; i < end; ++i) {
@@ -74,8 +101,19 @@ Travel intent(const MotionDatabase& db, const MotionTrack* current, Vec2 velocit
             if (!clip.next && !clip.moves() && std::abs(clip.travel.yaw) < 1)
                 return Travel::rest;
     }
-    if (glm::dot(velocity, future) <= 0)
+    if (glm::dot(velocity, future) <= 0) {
+        // At a committed reversal the controller may still be braking
+        // forward while the next search horizon is already behind it.
+        if (current && current->bidirectional) {
+            const auto axis = *current->velocity;
+            const auto length2 = glm::dot(axis, axis);
+            const auto ahead = glm::dot(future, axis);
+            if (glm::dot(velocity, axis) * ahead <= 0 && std::abs(ahead) >= .1f * length2 &&
+                ahead * ahead >= .9f * length2 * glm::dot(future, future))
+                return Travel::moving;
+        }
         return Travel::any;
+    }
     // Enter when the controller can play a cycle at its slowest rate.
     // Retain it down to the midpoint between that rate and standing still.
     const auto moving = current && current->moves();
@@ -85,7 +123,7 @@ Travel intent(const MotionDatabase& db, const MotionTrack* current, Vec2 velocit
         if (clip.next || !clip.moves())
             continue;
         const auto x = clip.travel.x, z = clip.travel.z;
-        const auto scale = clip.duration / (x * x + z * z);
+        const auto scale = (clip.backwards(velocity) ? -1 : 1) * clip.duration / (x * x + z * z);
         const auto now = (x * velocity.x + z * velocity.y) * scale;
         const auto ahead = (x * future.x + z * future.y) * scale;
         const auto share = std::min(now, ahead) + 1.e-6;
@@ -105,6 +143,8 @@ MotionChoice MotionDatabase::choose(const MotionQuery3D& query, std::optional<si
     MotionChoice choice;
     auto& info = choice.evidence;
     auto selected = active ? sample(*active, time) : MotionFeatures{};
+    if (active && clips[*active].backwards(query.velocity))
+        reverseMotion(selected);
     auto target = selected;
     info.observed = query.pose.has_value();
     if (query.pose) {
@@ -127,6 +167,10 @@ MotionChoice MotionDatabase::choose(const MotionQuery3D& query, std::optional<si
         target[27 + 2 * i] = std::sin(glm::radians(next.z));
         target[28 + 2 * i] = std::cos(glm::radians(next.z));
     }
+    // Reflect the query instead of duplicating the poses and their search
+    // bounds. A squared distance is unchanged if both signs are inverted.
+    auto reverseTarget = target;
+    reverseMotion(reverseTarget);
     // In-place turns cannot stand in for a moving change of direction. Give
     // heading its full weight at rest and let translation dominate at speed.
     auto weights = factors;
@@ -142,12 +186,23 @@ MotionChoice MotionDatabase::choose(const MotionQuery3D& query, std::optional<si
     const auto travel = intent(*this, active ? &clips[*active] : nullptr, query.velocity, future, rest);
     const bool turning = std::abs(query.turnRate) >= 1 || std::any_of(info.desired.begin(), info.desired.end(),
                                                                       [](Vec3 v) { return std::abs(v.z) >= 1; });
+    std::optional<bool> authored;
     const auto allowed = [&](size_t index) {
         const auto& clip = clips[index];
+        if (travel != Travel::shortened && clip.backwards(query.velocity)) {
+            if (!authored)
+                authored = authoredTravel(*this, query.velocity);
+            if (*authored)
+                return false;
+        }
         if (travel == Travel::moving)
             return clip.moves();
-        if (travel == Travel::shortened)
-            return clip.stance && glm::dot(query.velocity, *clip.velocity) > 0 && glm::dot(future, *clip.velocity) > 0;
+        if (travel == Travel::shortened) {
+            if (!clip.stance)
+                return false;
+            const auto direction = clip.backwards(query.velocity) ? -*clip.velocity : *clip.velocity;
+            return glm::dot(query.velocity, direction) > 0 && glm::dot(future, direction) > 0;
+        }
         if (travel == Travel::rest) {
             if (!clip.next)
                 return !clip.moves();
@@ -158,11 +213,12 @@ MotionChoice MotionDatabase::choose(const MotionQuery3D& query, std::optional<si
     };
     const bool usePose = active.has_value() || info.observed;
     bool repeatTurn = false;
-    bool shortened = false;
+    bool keepPhase = false;
     double best = std::numeric_limits<double>::infinity();
     if (active) {
         const auto& clip = clips[*active];
-        shortened = clip.stance && glm::length(query.velocity) < minRate * glm::length(*clip.velocity);
+        keepPhase =
+            clip.bidirectional || (clip.stance && glm::length(query.velocity) < minRate * glm::length(*clip.velocity));
         repeatTurn = clip.turnHold && time >= *clip.turnHold && rest && std::abs(query.turnRate) > 1 &&
                      clip.travel.yaw * query.turnRate > 0 && info.desired.front().z * query.turnRate > 0;
         choice.track = *active;
@@ -184,17 +240,19 @@ MotionChoice MotionDatabase::choose(const MotionQuery3D& query, std::optional<si
         // A fresh observation can recover a loop phase. Only a completed
         // in-place turn can re-enter the same one-shot, never a moving step.
         const bool same = active == block.track;
-        // The measured pose of a short step is closer to the near-neutral
-        // crossing than the original row. Re-matching it rewinds each stride.
+        // Re-matching a short step rewinds it to the neutral crossing.
+        // A reversible loop must keep the planted foot through a sign change.
         if (!allowed(block.track) || finished == block.track ||
-            (same && (clip.next ? !repeatTurn : !query.pose || shortened)))
+            (same && (clip.next ? !repeatTurn : !query.pose || keepPhase)))
             continue;
         // The nearest point of the trajectory box is a lower bound. Pose
         // terms are nonnegative so this culling cannot alter the winner.
         MotionFeatures nearest{};
+        const auto backwards = clip.backwards(query.velocity);
+        const auto& search = backwards ? reverseTarget : target;
         for (size_t d = 0; d < block.low.size(); ++d)
-            nearest[18 + d] = std::clamp(target[18 + d], block.low[d], block.high[d]);
-        if (score(nearest, target, weights, false).total() >= best)
+            nearest[18 + d] = std::clamp(search[18 + d], block.low[d], block.high[d]);
+        if (score(nearest, search, weights, false).total() >= best)
             continue;
         for (size_t row = block.begin; row < block.end; ++row) {
             if (same && clip.next && rows[row][20] * query.turnRate <= 0)
@@ -206,7 +264,7 @@ MotionChoice MotionDatabase::choose(const MotionQuery3D& query, std::optional<si
             if (clip.next && (at + seconds * maxRate > clip.duration || (at > 0 && at + fade > clip.duration)))
                 continue;
             ++info.evaluated;
-            const auto cost = score(rows[row], target, weights, usePose);
+            const auto cost = score(rows[row], search, weights, usePose);
             if (cost.total() + 1.e-9 >= best)
                 continue;
             best = cost.total();
@@ -217,6 +275,8 @@ MotionChoice MotionDatabase::choose(const MotionQuery3D& query, std::optional<si
             choice.time = at;
             choice.change = true;
             selected = rows[row];
+            if (backwards)
+                reverseMotion(selected);
         }
     }
     info.pruned = rows.size() - clips.size() - info.evaluated;
