@@ -98,6 +98,34 @@ def fixture(root):
         wind=[1, 0],
     )
     write_json(root / "scenes/wall.json", dict(name="wall", camera3d=camera, environment=env, entities=entities))
+    # Split each lamp across multiple mask words. Radiance is unchanged
+    # even when all the copies affect the same pixel. The near-camera and
+    # deep perspective views would catch taking a reciprocal of SV_Position.w.
+    for ortho in (False, True):
+        view = dict(camera, ortho=ortho, eye=[0, 0, 5], fov=39)
+        for copies in (1, 65):
+            lights = []
+            for i in range(7):
+                for j in range(copies):
+                    lamp = dict(
+                        intensity=3.0 / copies,
+                        color=["#9a66fa", "#ff562a", "#60deaf"][i % 3],
+                        range=1.42,
+                        cone=0 if i % 2 else 48,
+                    )
+                    lights.append(
+                        dict(id=f"bulb{i}_{j}", position=[0.89 * (i - 3), 0.48 * (-1) ** i, -0.25], light=lamp)
+                    )
+            name = f"grid{int(ortho)}_{copies}"
+            write_json(
+                root / f"scenes/{name}.json",
+                dict(
+                    name=name,
+                    camera3d=view,
+                    environment=dict(env, intensity=0, shadows=False),
+                    entities=[entities[0], *lights],
+                ),
+            )
     return Project.load(str(root))
 
 
@@ -146,6 +174,20 @@ def run(work, reports, jobs):
     require(stats[2]["staticBuilds"] == 0 and not stats[2]["tlasReused"], stats[2])
     require(stats[5]["deformedVertices"] > 0 and not stats[6]["tlasReused"], stats[5:7])
     require(not stats[8], stats[8])
+    for ortho in (False, True):
+        maps = []
+        for copies in (1, 65):
+            name = f"grid{int(ortho)}_{copies}"
+            path = reports / name
+            config = dict(scene=f"scenes/{name}.json", windowsRenderer="d3d12", steps=[dict(op="capture", name="view")])
+            run = execute(project, "windows", binary, config, path, render=True, timeout=60)
+            require(run["ok"] and not any(run["released"].values()), run.get("errors"))
+            grid = run["final"]["resources"]["gpu"]["stage"]["clusters"]
+            require(grid["method"] == ("direct" if copies == 1 else "axes"), grid)
+            with Image.open(path / "view.png") as image:
+                maps.append(np.asarray(image.convert("RGB"), dtype=np.int16))
+        error = np.abs(maps[0] - maps[1])
+        require(maps[0].max() > 120 and error.max() <= 1 and error.mean() < 0.001, (ortho, error.max(), error.mean()))
 
 
 if __name__ == "__main__":

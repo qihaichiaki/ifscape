@@ -32,7 +32,7 @@ Stage::Targets::Targets(Device& d, int w, int h) : width(w), height(h), hdr(d), 
     in.Texture2D.MipLevels = 1;
     d.gpu->CreateShaderResourceView(depth.Get(), &in, z.cpu());
 }
-Stage::Stage(Device& d, Assets& a, Images& images) : d_(d), indirect_(d), temporal_(d), scene(d, a, images) {
+Stage::Stage(Device& d, Assets& a, Images& images) : d_(d), indirect_(d), temporal_(d), grid_(d), scene(d, a, images) {
     const auto vertex = shader(dxil_MeshVS), pixel = shader(dxil_MeshPS), screen = shader(dxil_ScreenVS);
     solid_ = Pass{vertex, pixel, hdrFormat, Blend::Opaque, Depth::ReverseWrite}.build(d);
     transparent_ = Pass{vertex, pixel, hdrFormat, Blend::Alpha, Depth::ReverseRead}.build(d);
@@ -63,6 +63,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
         tracing_ = rays_->plan(scene);
     }
     const bool temporal = temporal_.begin(c, scene, viewport, w, h, continuous, tracing_);
+    grid_.plan(scene.state);
     const auto frame = d_.constant(scene.state);
     const auto draws = d_.put(scene.draws);
     const auto bones = d_.put(scene.bones);
@@ -72,6 +73,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     d_.mark("gather");
     indirect_.build(scene, frame, draws);
     d_.mark("visibility");
+    grid_.build(scene.state, frame, lights);
     if (tracing_) {
         const auto tlas = rays_->build(scene, frame, draws, bones, morphs);
         cmd->SetGraphicsRootShaderResourceView(8, tlas);
@@ -126,6 +128,7 @@ Json Stage::stats() const {
     indirect_.stats(result);
     result["indirectPasses"] = passes_;
     result["temporal"] = temporal_.stats();
+    result["clusters"] = grid_.stats(scene.state);
     if (tracing_)
         result["dxr"] = rays_->stats();
     if (buffers_)
