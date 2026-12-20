@@ -238,6 +238,7 @@ class Session:
         self.target = getattr(args, "target", "windows") if args else None
         self.adapter = for_target(self.target) if args else None
         self.native = None
+        self.native_sample = None
         self.shared = bool(args and args.collaborate)
         # Capture all personal locations from one revision. Opening another project
         # or refreshing the page keeps this process and its in-flight drafts alive.
@@ -396,6 +397,7 @@ class Session:
         self.dimension = "3d" if self.doc.three else "2d"
         self.catalog = composition.catalog(self.doc, self.files) if self.doc.three else {}
         self.runtime, self.trace = {}, {}
+        self.native_sample = None
         self.failed_preview = self.interval = self.draft = None
         self.visit(path, editing=True)
         if key is not None:
@@ -571,6 +573,11 @@ class Session:
                 result = self.native.command(a)
                 if a.get("kind") in ("mount", "play", "stop", "hold", "step", "drive", "seek"):
                     result["host"] = self.host_info()
+                    if a.get("reference") is True and "final" in result:
+                        # Keep only the last inspected world, not a history of
+                        # frames. Publishing it still requires a fresh UI sync.
+                        key = result["runtimeRef"] = secrets.token_hex(12)
+                        self.native_sample = key, self.sample_scope(), result["session"]["ticks"], result["final"]
                 return result
             if op == "sequence.read":
                 return sequences.read(self, a)
@@ -1016,6 +1023,7 @@ class Session:
             raise Problem("unknown_operation", "未知操作。", op=op)
 
     def release_resources(self):
+        self.native_sample = None
         if self.native:
             self.native.close()
             self.native = None
@@ -1072,6 +1080,24 @@ class Session:
                     self.pending_resources.work.cleanup()
                     self.pending_resources = None
 
+    def sample_scope(self):
+        return self.client, self.project.copy_id, self.scene_epoch, self.resource_epoch, self.stamp, self.doc.content
+
+    def native_runtime(self, ref):
+        if not self.native_sample or not self.native or not isinstance(ref, dict):
+            return None
+        key, scope, ticks, world = self.native_sample
+        if (
+            ref.get("id") != key
+            or self.sample_scope() != scope
+            or ref.get("content") != self.doc.content
+            or type(ref.get("ticks")) is not int
+            or ref["ticks"] != ticks
+            or type(ref.get("playing")) is not bool
+        ):
+            return None
+        return {**world, "content": self.doc.content, "ticks": ticks, "playing": ref["playing"]}
+
     def sync(self, data):
         with self.lock:
             if data.get("clientId") != self.client:
@@ -1081,6 +1107,14 @@ class Session:
             if data.get("copy") == self.project.copy_id and data.get("epoch", self.scene_epoch) == self.scene_epoch:
                 sample = data.get("sample", self.last_sample + 1)
                 fresh = type(sample) is int and sample > self.last_sample
+                if fresh and "runtimeRef" in data:
+                    runtime = self.native_runtime(data["runtimeRef"])
+                    if runtime is None:
+                        # A newer inspection can overtake the browser. Retry
+                        # this same sample in full before acknowledging any CLI
+                        # command, or advancing the sample counter.
+                        return {"resendRuntime": True}
+                    data = {**data, "runtime": runtime}
                 # A lightweight heartbeat can arrive ahead of the larger
                 # preview packet that authorizes a save. Only a newer sample
                 # may supersede it, not an empty poll.

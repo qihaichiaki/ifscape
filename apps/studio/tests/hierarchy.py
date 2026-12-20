@@ -1,6 +1,7 @@
 """Navigate a long mixed hierarchy in the real Windows Studio workspace."""
 
 from dataclasses import replace
+import json
 
 from browser import require, shot, write_json
 from editing import command, drag, point
@@ -93,3 +94,35 @@ def navigate(page, run, reports):
     primary("beacon")
     state = run.state()
     require(state["selectedIds"] == ["beacon"] and not state["dirty"], "Marquee subtraction changed the scene")
+    expired_frame(page, run)
+
+
+def expired_frame(page, run):
+    """Mimic a newer inspection invalidating the reference before the next heartbeat."""
+    expired = []
+
+    def replace_reference(route):
+        data = route.request.post_data_json
+        ref = data.get("runtimeRef", {})
+        if ref.get("ticks") == 1 and not expired:
+            require("runtime" not in data, "The viewport echoed an entire native world")
+            expired.append(data["sample"])
+            ref["id"] = "x" * len(ref["id"])
+            route.continue_(post_data=json.dumps(data))
+        else:
+            route.continue_()
+
+    def full(request):
+        return request.url.endswith("/sync") and request.post_data_json.get("runtime", {}).get("ticks") == 1
+
+    page.route("**/sync", replace_reference)
+    try:
+        with page.expect_request(full) as retry:
+            page.keyboard.press("F7")
+        data = retry.value.post_data_json
+        require(expired == [data["sample"]] and "runtimeRef" not in data, "Retry did not use the original sample")
+        require(data["runtime"]["entities"]["sphere"]["id"] == "sphere", "Retry lost the inspected entities")
+        require(retry.value.response().json()["ok"], "The full snapshot was rejected")
+    finally:
+        page.unroute("**/sync", replace_reference)
+    require(run.state()["ticks"] == 1, "A heartbeat retry advanced the game twice")
