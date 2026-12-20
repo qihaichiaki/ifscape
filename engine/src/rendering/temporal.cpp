@@ -11,7 +11,7 @@ bool Temporal::supported() {
 #ifdef __EMSCRIPTEN__
     return false;
 #else
-    return device().compute;
+    return true;
 #endif
 }
 

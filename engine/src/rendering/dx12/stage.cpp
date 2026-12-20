@@ -188,6 +188,16 @@ Json Stage::stats() const {
     result["reflections"] = reflections_.stats();
     result["hdr"] = true;
     result["clusters"] = grid_.stats(scene.state);
+    result["shadowMethod"] = "dxr";
+    uint shadows = 0, points = 0;
+    for (const auto& light : scene.lights) {
+        if (light.volume.x <= 0)
+            continue;
+        ++shadows;
+        points += light.energy.w < -1.f;
+    }
+    result["shadowLights"] = shadows;
+    result["pointShadows"] = points;
     if (tracing_)
         result["dxr"] = rays_->stats();
     if (buffers_)

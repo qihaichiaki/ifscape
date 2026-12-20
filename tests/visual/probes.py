@@ -62,7 +62,7 @@ def chart(project):
 def run(work, reports, jobs, renderer=None):
     project = work / "opal"
     studio(project)
-    override = ["--renderer", renderer] if renderer else []
+    override = ["--renderer", renderer] if renderer else ["--renderer", "gl43"]
     baked = cli(
         "bake",
         project,
@@ -109,7 +109,7 @@ def run(work, reports, jobs, renderer=None):
             report,
             "-j",
             jobs,
-            *override,
+            *(override if host == "windows" else []),
         )
         data = json.loads(report.read_text(encoding="utf-8"))
         assert abs(data["final"]["state"]["intensity"]-.85) < .001

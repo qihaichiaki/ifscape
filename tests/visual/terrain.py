@@ -195,7 +195,7 @@ def main():
         mean = first[:, x - 12 : x + 12].mean(axis=(0, 1))
         require(all((v > 115) == (i in channels) for i, v in enumerate(mean)), (x, mean))
     results = {}
-    for name, renderer in (("near", "auto"), ("blend", "auto"), ("far", "auto"), ("blend", "gl33")):
+    for name, renderer in (("near", "auto"), ("blend", "auto"), ("far", "auto")):
         image, stage, delta = run(name, renderer)
         diff = np.abs(first - image)
         label = renderer + "-" + name

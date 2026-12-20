@@ -174,7 +174,7 @@ def parser(active=None):
             sub.add_argument(
                 "--renderer",
                 choices=WINDOWS_RENDERERS,
-                help="select the Windows renderer for this run only (d3d12 is opt-in, no automatic fallback)",
+                help="Windows renderer for this run (auto prefers Direct3D 12 on discrete DXR hardware)",
             )
         if name == "benchmark":
             sub.add_argument("--warmup", type=_integer(0), default=60, help="warmup frames before measurement")

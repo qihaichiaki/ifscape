@@ -57,12 +57,8 @@ def plan(args, project):
     source = None if not args.script else Path("-") if args.script == "-" else project.script(args.script)
     script = compose(project, args, source)
     request = {"size": size if grid else size * 2, "exclude": args.exclude}
+    script.setdefault("windowsRenderer", project.game.get("player", {}).get("windowsRenderer", "auto"))
     if grid:
-        selected = getattr(args, "renderer", None)
-        if selected == "gl33":
-            raise Problem("usage", "Irradiance baking requires d3d12 or gl43.")
-        renderer = selected or script.get("windowsRenderer") or project.game.get("player", {}).get("windowsRenderer")
-        script["windowsRenderer"] = "d3d12" if renderer == "d3d12" else "gl43"
         request.update(grid=grid, spacing=args.spacing, bounces=args.bounces or 1, exposure=args.exposure)
     if args.anchor is not None:
         request["anchor"] = args.anchor

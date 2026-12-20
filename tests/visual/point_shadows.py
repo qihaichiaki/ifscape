@@ -172,13 +172,7 @@ def main():
         with Image.open(reports / group / f"f{i}.png") as source:
             return np.asarray(source.convert("L"), dtype=np.int16)
 
-    fallback, _ = run("cached", "gl33", "portable", 17)
-    require(not fallback[1]["pointShadowSupported"] and fallback[1]["pointShadowOverflow"] == 1, fallback[1])
-    require(np.array_equal(image(0, "portable"), image(14, "portable")), "fallback added a shadow")
-    cached, hashes = run("cached", "auto", "cached", 36)
-    if not cached[0]["pointShadowSupported"]:
-        print("Validated native portable path.")
-        return
+    cached, hashes = run("cached", "gl43", "cached", 36)
     baseline, control = run("full", "gl43", "full", 36)
     for i, h in enumerate(hashes):
         require(h == control[i], (i, cached[i]["shadowCache"], "stale point depth"))

@@ -125,7 +125,7 @@ struct Scene {
     void material(DrawData&, const Mesh&, const SurfaceMaps<Image>&);
     uint palette(const std::vector<Mat4>&);
     Box shape(DrawData&, const MorphGeometry&, const Pose&);
-    uint64_t triangles_{}, fragments_{}, geometryBytes_{};
+    uint64_t triangles_{}, fragments_{}, geometryBytes_{}, reduced_{};
     double time_{};
     uint64_t owner_{};
 };

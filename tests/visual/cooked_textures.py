@@ -176,8 +176,6 @@ def main():
     require(cooked_gpu["textureBytesEstimate"] < gpu["textureBytesEstimate"], "no VRAM saving")
     delta = np.abs(reference - output)
     require(delta.mean() < 1.5 and np.array_equal(output[:, 392:], reference[:, 392:]), ("degradation", delta.mean()))
-    portable, lower = frame("fallback", "gl33")
-    require("cookedTextures" not in portable["gpu"] and np.array_equal(reference, lower), "changed GL33 fallback")
     for key, bad in (
         ("truncated", payload[:-8]),
         ("invalid", payload[:16] + bytes([255]) * 4 + payload[20:]),

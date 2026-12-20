@@ -16,8 +16,18 @@ from PIL import Image
 
 
 def booth(project):
-    write_json(project / "game.json", dict(id="lantern", title="Lantern", width=800, height=480,
-               scene="scenes/lamp.json", script="assets/scripts/main.lua"))
+    write_json(
+        project / "game.json",
+        dict(
+            id="lantern",
+            title="Lantern",
+            player=dict(windowsRenderer="gl43"),
+            width=800,
+            height=480,
+            scene="scenes/lamp.json",
+            script="assets/scripts/main.lua",
+        ),
+    )
     assets = project / "assets"
     (assets / "scripts").mkdir(parents=True,exist_ok=True)
     (assets / "scripts/main.lua").write_text("""

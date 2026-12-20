@@ -89,7 +89,7 @@ python ifscape.py hub player '..\MyGame' --icon '.\art\mark.png' --cover '.\art\
 
 ## Windows 渲染路径
 
-原生端默认 `auto` 保持 OpenGL 自动选择。`gl33` 与 `gl43` 可用于固定 OpenGL 路径。`d3d12` 显式选择实验性的 Direct3D 12 路径。首次验证请用一份项目副本，检查实绘设备、运行画面和回放。指定 Direct3D 12 而设备不支持时会报错。
+原生端默认 `auto`。[设备选择](native-gpu.md)优先在满足要求的独立显卡上使用 D3D12，其余设备使用 OpenGL 4.3。可用 `d3d12` 或 `gl43` 固定路径。显式选择失败会报告错误。Windows 不再提供 OpenGL 3.3 入口，旧工程和回放请移除对应参数或重新选定目标。
 
 ```powershell
 python ifscape.py run $p --platform windows
@@ -97,7 +97,7 @@ python ifscape.py inspect $p --renderer d3d12 --frames 1 --select /resources/gpu
 python ifscape.py run $p --renderer d3d12
 ```
 
-`run`、`inspect`、`screenshot`、`study`、`benchmark` 与 `test` 的 `--renderer` 只影响本次 Windows 运行，不能同时指定 `--headless` 或 Web。也可把 `windowsRenderer` 写到单个回放的根对象中。命令行优先于回放，回放优先于工程。要让工作台和正式玩家选用同一路径，请在 `game.json` 的 `player` 中加入下列字段并重新构建。已有的 `player` 设置应保留。Web 和无画面模拟不使用该工程字段。
+`run`、`inspect`、`screenshot`、`study`、`benchmark`、`bake` 与 `test` 的 `--renderer` 只影响本次 Windows 运行，不能同时指定 `--headless` 或 Web。也可把 `windowsRenderer` 写到单个回放的根对象中。命令行优先于回放，回放优先于工程。要让工作台和正式玩家选用同一路径，请在 `game.json` 的 `player` 中加入下列字段并重新构建。已有的 `player` 设置应保留。Web 和无画面模拟不使用该工程字段。
 
 ```json
 {
