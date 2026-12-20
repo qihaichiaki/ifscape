@@ -107,7 +107,8 @@ end
 -- A foot may sweep over the next stair while the body is still lying
 -- down. These two extra reaches only lift the ankle across an obstacle.
 function pose.clearance(c, s, weight)
-    if not c.config.footIK then return end
+    -- An imported rig with separate hand proxies can use fifteen slots.
+    if not c.config.footIK or s.constraints+2>16 then return end
     for _,foot in ipairs(feet) do foot.plant,foot.align = 0,0 end
     local fit = c.footing3D("actor", feet, {
         maxLift=.23, maxDrop=0, floorOffset=-.6, above=1.4, below=.2,
