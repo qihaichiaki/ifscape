@@ -14,6 +14,15 @@ class Renderer final : public Graphics {
 public:
     explicit Renderer(Assets& assets) : assets_(assets),textures_(assets),canvas_(assets,textures_) {}
     ~Renderer() override { glUseProgram(0); glBindVertexArray(0); }
+    void prefetch(const std::vector<MediaHint>& hints, size_t limit) override {
+        std::vector<std::string> files;
+        for (const auto& hint : hints) {
+            auto path = textures_.warmPath(hint);
+            if (!path.empty() && !assets_.cached(path))
+                files.push_back(std::move(path));
+        }
+        assets_.prepareMedia(files, limit);
+    }
     void trim(const Assets::Names& keep) override {
         std::set<const Texture*> referenced;
         if (stage_)

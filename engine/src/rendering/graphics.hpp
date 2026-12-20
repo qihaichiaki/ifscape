@@ -42,6 +42,7 @@ struct Graphics {
     virtual ~Graphics() = default;
     virtual void prepare(const Context& ctx,const Json& preload) = 0;
     virtual void trim(const Assets::Names&) {}
+    virtual void prefetch(const std::vector<MediaHint>&, size_t) {}
     virtual void draw(const Context& ctx, int width, int height, bool finish, FrameSample* sample = nullptr,
                       bool continuous = false) = 0;
     virtual Bytes capture() const = 0;

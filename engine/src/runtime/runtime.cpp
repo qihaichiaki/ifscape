@@ -147,6 +147,12 @@ void Runtime::replace(std::string scene, std::optional<uint32_t> seed, const Ses
     std::optional<Assets::Trial> immediateMedia;
     auto& trial = deferredMedia ? *deferredMedia : immediateMedia;
     if (reload) {
+        // A prefetch lane belongs to the mounted version of a streaming
+        // level. Unconsumed, speculative files have no active version hash.
+        if (reuse && reuse->cells) {
+            (*reload)["streaming"] = true;
+            reuse = nullptr;
+        }
         if (reuse && reuse->ctx.pixelArt!=pixelArt) {
             (*reload)["pixelArtChanged"]=true;
             reuse=nullptr;
@@ -473,6 +479,8 @@ void Runtime::tick() {
     live_->acoustics.step(c,live_->sound);
     if (live_->cells && live_->cells->requestedTrim())
         trimMedia();
+    if (live_->cells && live_->graphics)
+        live_->cells->prefetch(*live_->graphics);
 #ifndef IFSCAPE_RELEASE
     checkRegionIds(c);
 #endif

@@ -52,14 +52,15 @@ const Texture& Textures::get(const std::string& name,bool repeat) {
             return *texture;
     // Always resolve each path through Assets so live reload and feedback
     // still observe edits to just one of two initially identical files.
-    const auto source = assets_.source(name);
+    ImagePixels prepared;
+    const auto source = assets_.source(name, maxAssetBytes, &prepared);
     const auto sampler = std::tuple{source.identity, repeat, pixelArt && !repeat && name.starts_with("assets/")};
     if (auto it = uploaded_.find(sampler); it != uploaded_.end()) {
         aliases_.emplace(key, it->second);
         sharedBytes_ += it->second->bytes;
         return *it->second;
     }
-    const auto& texture = decode(name, source.data, repeat);
+    const auto& texture = decode(name, source.data, repeat, std::move(prepared));
     uploaded_.emplace(sampler, &texture);
     return texture;
 }
@@ -72,16 +73,22 @@ const Texture& Textures::embedded(const std::string& key,std::span<const uint8_t
             return *texture;
     return decode(key, bytes, repeat);
 }
-const Texture& Textures::decode(const std::string& key, std::span<const uint8_t> bytes, bool repeat) {
+const Texture& Textures::decode(const std::string& key, std::span<const uint8_t> bytes, bool repeat,
+                                ImagePixels prepared) {
     int w{},h{},n{};
-    std::unique_ptr<uint8_t,void(*)(void*)> image(
-        stbi_load_from_memory(bytes.data(),int(bytes.size()),&w,&h,&n,4),stbi_image_free);
-    if (!image) throw std::runtime_error("texture "+key+": "+stbi_failure_reason());
+    std::unique_ptr<uint8_t, void (*)(void*)> image(
+        prepared.rgba ? nullptr : stbi_load_from_memory(bytes.data(), int(bytes.size()), &w, &h, &n, 4),
+        stbi_image_free);
+    if (!image && !prepared.rgba)
+        throw std::runtime_error("texture " + key + ": " + stbi_failure_reason());
     Texture t;
     // Atlas texels must not blend with adjacent frames. Engine fonts,
     // review images and repeating 3D materials keep their own filtering.
     t.nearest=pixelArt && !repeat && key.starts_with("assets/");
-    upload(t,w,h,image.get(),repeat,!t.nearest);
+    if (prepared.rgba)
+        upload(t, prepared.width, prepared.height, prepared.rgba.get(), repeat, !t.nearest);
+    else
+        upload(t, w, h, image.get(), repeat, !t.nearest);
     return cache_.emplace(std::make_pair(key,repeat),std::move(t)).first->second;
 }
 #ifdef IFSCAPE_DEV

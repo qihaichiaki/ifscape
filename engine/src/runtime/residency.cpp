@@ -1,4 +1,5 @@
 #include "runtime.hpp"
+#include "scene/media.hpp"
 #include <algorithm>
 
 namespace ifscape {
@@ -14,29 +15,7 @@ void Runtime::trimMedia() {
     };
     for (const auto& item : s.preload)
         mark(item.get_ref<const std::string&>());
-    mark(c.world.environment.ibl);
-    for (const auto& [id, e] : c.world.entities()) {
-        if (e.light)
-            mark(e.light->cookie);
-        if (e.probe)
-            mark(e.probe->map);
-        if (e.sprite)
-            mark(e.sprite->texture);
-        if (e.body3d)
-            mark(e.body3d->model);
-        if (!e.mesh)
-            continue;
-        const auto& mesh = *e.mesh;
-        mark(mesh.model);
-        mark(mesh.lodModel);
-        mark(mesh.texture);
-        for (const auto& [slot, surface] : mesh.materials) {
-            mark(surface.albedo);
-            mark(surface.normal);
-            mark(surface.orm);
-            mark(surface.emissionMap);
-        }
-    }
+    scene::mediaIn(c.world, [&](const std::string& key, bool) { mark(key); });
     for (const auto& p : c.particles) {
         mark(p.model);
         mark(p.texture);

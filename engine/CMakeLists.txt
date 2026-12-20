@@ -41,6 +41,7 @@ add_library(ifscape_core STATIC
   src/animation/root_motion.cpp
   src/animation/sequence2d.cpp
   src/assets/assets.cpp
+  src/assets/prefetch.cpp
   src/audio/acoustics.cpp
   src/audio/audio.cpp
   src/audio/clips.cpp
