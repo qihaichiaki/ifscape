@@ -247,6 +247,7 @@ void animate(Entity& e,const std::string& clip,const Json& options) {
         const float weight=options.at("weight").get<float>();
         if (!(weight>=0 && weight<=1) || clip.empty() || fade!=0)
             throw std::invalid_argument("manual blend requires a clip, weight 0..1 and no fade");
+        m.graph.reset();
         if (m.blendAnimation!=clip || options.contains("time")) m.blendTime=time;
         m.blendAnimation=clip; m.blendSpeed=speed; m.blendLoop=loop;
         m.fadeSeconds=0; m.blendWeight=weight;

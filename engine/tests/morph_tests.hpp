@@ -90,6 +90,7 @@ void morphTests() {
     rejects([&]{ at(); },"two aliases cannot override one target");
 
     m.morphs.clear();
+    graphMorphTests(c, m);
     auto ambiguous=data;
     ambiguous["nodes"][2]["name"]="Eye";
     ambiguous["meshes"][0]["extras"]["targetNames"][1]="Smile";

@@ -106,6 +106,9 @@ struct MorphWeight3D {
     bool operator==(const MorphWeight3D&) const = default;
     void validate() const;
 };
+namespace animation {
+struct GraphState;
+}
 struct Mesh {
     std::string model, texture, animation;
     Color color{1};
@@ -128,6 +131,8 @@ struct Mesh {
     std::vector<AnimationLayer3D> layers;
     std::vector<PoseConstraint3D> constraints;
     std::vector<MorphWeight3D> morphs;
+    // Runtime-only, copy-on-write playback. Cleared by play/crossFade and independent players.
+    std::shared_ptr<animation::GraphState> graph;
     // Overrides are applied after clips and layers. Clear one with std::nullopt.
     void morph3D(std::string_view node, std::string_view target, std::optional<float> weight);
     void play(std::string clip, bool repeat = true, float rate = 1);
@@ -603,6 +608,7 @@ private:
     friend class Runtime;
     friend class SoundBank;
     friend class AnimationPlayer3D;
+    friend class AnimationGraph3D;
     class Runtime* runtime_ = nullptr;
     struct Session* session_ = nullptr;
 };
