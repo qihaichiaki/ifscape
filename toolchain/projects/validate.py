@@ -202,6 +202,11 @@ class Check:
             "gl43",
         ):
             self.issue("/player/windowsRenderer", "expected auto, gl33 or gl43")
+        if isinstance(game.get("player"), dict) and game["player"].get("windowsTextures", "source") not in (
+            "source",
+            "bc7",
+        ):
+            self.issue("/player/windowsTextures", "expected source or bc7")
         if isinstance(game.get("scene"), str) and not game["scene"].endswith(".json"):
             self.issue("/scene", "expected a .json scene")
         self.reference("/scene", game.get("scene"), "scenes/")
