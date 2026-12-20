@@ -209,6 +209,20 @@ class Terrain(unittest.TestCase):
         self.assertEqual(len(doc["entities"]), 1)
         self.assertEqual(validate(self.project)["issues"], [])
 
+    def test_generated_camera_fits_in_load_sphere(self):
+        import math
+
+        for distance in (2, 12, 32):
+            prepared = terrain.plan(self.project, self.recipe, dict(self.value, partition=dict(loadDistance=distance)))
+            camera = prepared.main["camera3d"]
+            eye = camera["eye"]
+            target = camera["target"]
+            self.assertLess(math.dist(eye, target), distance * 0.5)
+            self.assertAlmostEqual(target[1], prepared.sample(target[0], target[2])["position"][1], places=5)
+            self.assertGreater(eye[1], prepared.sample(eye[0], eye[2])["position"][1])
+        base = self.prepare(partition=dict(loadDistance=2))
+        self.assertNotIn("camera3d", base.main)
+
     def test_transaction_detects_source_change(self):
         prepared = self.prepare()
         stream = prepared._files

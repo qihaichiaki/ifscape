@@ -14,6 +14,7 @@ from unittest.mock import patch
 from apps.cli.app import parser
 from tests.support.cli import cli
 from tests.support.workspace import isolated_home, path_settings
+from toolchain.assets import models
 from toolchain.workspace import locations
 from toolchain.projects.project import ROOT, Problem, Project, check_id, new_project, read_object, scratch_dir, write_json
 from toolchain.inspection.replay import compose, lookup, needs_render, validate_replay
@@ -380,6 +381,53 @@ class ProjectTests(unittest.TestCase):
         paths = {issue["path"] for issue in validate(self.game)["issues"]}
         self.assertEqual(paths, {"/buffers/0/uri", "/buffers/1/uri", "/bufferViews/0", "/images/0/uri",
                                  "/meshes/0/primitives/0/mode", "/skins/0/joints"})
+
+    def test_shared_model_dependencies_reuse_only_exact_paths_within_one_check(self):
+        assets = self.source / "assets"
+        shared = assets / "一 块.bin"
+        shared.write_bytes(bytes(16))
+        data = {
+            "asset": {"version": "2.0"},
+            "buffers": [{"byteLength": 16, "uri": "../一%20块.bin"}],
+            "images": [{"uri": "../一 块.bin"}],
+        }
+        for i in range(12):
+            write_json(assets / f"tiles/{i}.gltf", data)
+        with patch.object(models, "guard", wraps=models.guard) as guard:
+            self.assertTrue(validate(self.game)["ok"])
+            self.assertEqual([call.args[0] for call in guard.call_args_list], [shared, shared])
+
+        data["buffers"][0]["byteLength"] = 17
+        data["images"] = [{"uri": "../一 块.BIN"}, {"uri": "../../game.json"}]
+        write_json(assets / "tiles/bad.gltf", data)
+        issues = validate(self.game)["issues"]
+        self.assertEqual({p["file"] for p in issues}, {"assets/tiles/bad.gltf"})
+        self.assertEqual({p["path"] for p in issues}, {"/buffers/0", "/images/0/uri", "/images/1/uri"})
+        shared.write_bytes(bytes(12))
+        errors = validate(self.game)["issues"]
+        self.assertEqual(sum(p["path"] == "/buffers/0" for p in errors), 13)
+
+    def test_recheck_shared_model_dependency_after_concurrent_change(self):
+        assets = self.source / "assets"
+        shared = assets / "common.bin"
+        for label in ("a", "b", "c"):
+            write_json(
+                assets / f"{label}.gltf",
+                {"asset": {"version": "2.0"}, "buffers": [{"byteLength": 16, "uri": shared.name}]},
+            )
+        original = models._metadata
+
+        def read(file):
+            if file.name == "c.gltf":
+                change()
+            return original(file)
+
+        for change in (lambda: shared.write_bytes(bytes(8)), lambda: os.link(shared, self.temp / "alias.bin")):
+            shared.write_bytes(bytes(16))
+            with patch.object(models, "_metadata", read):
+                issues = validate(self.game)["issues"]
+            self.assertEqual([p["file"] for p in issues], ["assets/common.bin"])
+            self.assertIn("changed", issues[0]["message"])
 
     def test_mesh_collider_uses_selected_scene_and_static_proxy(self):
         file = self.source / "assets" / "walk.gltf"

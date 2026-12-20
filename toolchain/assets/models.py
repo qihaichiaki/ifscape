@@ -43,7 +43,35 @@ def _metadata(file: Path) -> tuple[dict, int | None]:
     return data, binary
 
 
-def _resource_length(file: Path, assets: Path, uri: str) -> int:
+class DependencySizes:
+    """Share successful metadata probes during one project validation."""
+
+    def __init__(self):
+        self._sizes = {}
+        self._shared = {}
+
+    def length(self, ref, assets, uri):
+        # Path equality folds case on Windows. Every distinct spelling must
+        # pass the case-sensitive check required by the packaged asset tree.
+        key = ref.as_posix()
+        if key in self._sizes:
+            self._shared[key] = ref
+        else:
+            self._sizes[key] = _local_length(ref, assets, uri)
+        return self._sizes[key]
+
+    def changed(self, assets):
+        # Recheck the full chain, including links and exclusions, after use.
+        for key, ref in self._shared.items():
+            try:
+                if _local_length(ref, assets, ref.name) == self._sizes[key]:
+                    continue
+            except (ValueError, OSError):
+                pass
+            yield ref
+
+
+def _resource_length(file: Path, assets: Path, uri: str, dependencies=None) -> int:
     if not isinstance(uri, str) or not uri:
         raise ValueError("expected a relative file or data URI")
     if uri.startswith("data:"):
@@ -55,6 +83,12 @@ def _resource_length(file: Path, assets: Path, uri: str) -> int:
         except binascii.Error as exc:
             raise ValueError("invalid embedded base64") from exc
     ref = local_model_path(file, assets, uri)
+    if dependencies is not None:
+        return dependencies.length(ref, assets, uri)
+    return _local_length(ref, assets, uri)
+
+
+def _local_length(ref, assets, uri):
     try:
         target = guard(ref).resolve()
     except (OSError, Problem) as exc:
@@ -80,7 +114,9 @@ def local_model_path(file: Path, assets: Path, uri: str) -> Path:
     return ref
 
 
-def check_model(file: Path, assets: Path, issue, *, collision=False, selections=None, placements=None):
+def check_model(
+    file: Path, assets: Path, issue, *, collision=False, selections=None, placements=None, dependencies=None
+):
     data, binary = _metadata(file)
     if not isinstance(data.get("asset"), dict) or data["asset"].get("version") != "2.0":
         issue("/asset/version", "expected glTF 2.0")
@@ -127,7 +163,11 @@ def check_model(file: Path, assets: Path, issue, *, collision=False, selections=
             continue
         buffers[i] = size
         try:
-            length = _resource_length(file, assets, item["uri"]) if "uri" in item else (binary if i == 0 else None)
+            length = (
+                _resource_length(file, assets, item["uri"], dependencies)
+                if "uri" in item
+                else (binary if i == 0 else None)
+            )
             if length is None or length < size:
                 issue(path, "buffer data missing or shorter than byteLength")
         except ValueError as exc:
@@ -145,7 +185,7 @@ def check_model(file: Path, assets: Path, issue, *, collision=False, selections=
     for _, path, item in objects("images"):
         if "uri" in item:
             try:
-                if not _resource_length(file, assets, item["uri"]):
+                if not _resource_length(file, assets, item["uri"], dependencies):
                     issue(path, "empty image data")
             except ValueError as exc:
                 issue(path + "/uri", str(exc))
@@ -211,6 +251,16 @@ def _ground(data, material, spec, path, issue):
     if not isinstance(spec, dict):
         issue(where, "expected a terrain material object")
         return
+    if "layers" in spec:
+        labels = spec["layers"]
+        if not (
+            isinstance(labels, list)
+            and isinstance(spec.get("tiles"), list)
+            and len(labels) == len(spec["tiles"])
+            and all(isinstance(name, str) and 1 <= len(name) <= 64 and "\0" not in name for name in labels)
+            and len(set(labels)) == len(labels)
+        ):
+            issue(where + "/layers", "expected one unique name per ground layer")
     for field, counts, low, high in (
         ("tiles", (1, 2, 3, 4), 0.025, 10000),
         ("corner", (2,), -100000, 100000),
@@ -233,8 +283,11 @@ def _ground(data, material, spec, path, issue):
         )
         desc = parent.get(slot) if isinstance(parent, dict) else None
         texture = _item(data.get("textures"), desc.get("index")) if isinstance(desc, dict) else {}
-        if not _item(data.get("images"), texture.get("source")) or desc.get("texCoord", 0) != 0:
+        image = _item(data.get("images"), texture.get("source"))
+        if not image or desc.get("texCoord", 0) != 0:
             issue(path + "/" + slot, "ground material needs a texture on TEXCOORD_0")
+        elif slot == "occlusionTexture" and "layers" in spec and "bufferView" not in image:
+            issue(path + "/" + slot, "ground control map must be embedded for collision queries")
 
 
 def _placements(data, issue, selected):

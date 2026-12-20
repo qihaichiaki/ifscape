@@ -11,6 +11,14 @@
 namespace ifscape::script3d {
 namespace {
 Json vec(Vec3 v) { return {v.x,v.y,v.z}; }
+void layers(Json& result, const SurfaceMix3D& mix, const char* label = "surface", const char* weights = "layers") {
+    if (!mix)
+        return;
+    result[label] = std::string(mix.dominant());
+    auto& table = result[weights] = Json::object();
+    for (int i = 0; i < 4 && i < int(mix.names->size()); ++i)
+        table[mix.names->at(i)] = mix.weights[i];
+}
 template<class T> Json component(T& value,const Json& patch) {
     if (!patch.is_null()) scene::patch(value,patch);
     return scene::snapshot(value);
@@ -45,6 +53,7 @@ Json raycast(const Context& c,Vec3 origin,Vec3 direction,float range,const std::
     if (hit->triangle >= 0) {
         result["triangle"] = hit->triangle;
         result["material"] = hit->material;
+        layers(result, hit->surface);
     }
     return result;
 }
@@ -95,6 +104,7 @@ Json surface(const ShapeHit3D& hit) {
     if (hit.triangle >= 0) {
         result["triangle"] = hit.triangle;
         result["material"] = hit.material;
+        layers(result, hit.surface);
     }
     return result;
 }
@@ -179,6 +189,9 @@ Json character(const Context& c,const Json& state,const Json& input,const Json& 
               {"floorNormal",vec(actor.floorNormal)},{"wallNormal",vec(actor.wallNormal)},
               {"jumped",actor.jumped},{"landed",actor.landed},{"stepped",actor.stepped},{"stuck",actor.stuck},
               {"sensors",actor.sensors},{"grace",actor.grace},{"queued",actor.queued},{"cutting",actor.cutting}};
+    if (!actor.floorMaterial.empty())
+        out["floorMaterial"] = actor.floorMaterial;
+    layers(out, actor.floorSurface, "floorSurface", "floorLayers");
     if (actor.supportInstance) {
         out["supportInstance"]=actor.supportInstance;
         out["supportLocal"]=vec(actor.supportLocal); out["supportWorld"]=vec(actor.supportWorld);

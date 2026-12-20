@@ -19,8 +19,24 @@ void Physics::step(World& world,std::vector<Contact>& contacts) {
     sync(world);
     contacts.clear();
     if (plane_) plane_->simulate(world,contacts);
-    if (space_) space_->simulate(world,contacts);
-    for (auto& c : contacts) if (c.b<c.a) c.a.swap(c.b);
+    if (space_) {
+        for (const auto& [name, load] : world.loads_) {
+            const auto it = space_->items.find(name);
+            if (it == space_->items.end() || it->second.instance != load.instance ||
+                it->second.definition.type != "dynamic")
+                continue;
+            auto* body = it->second.handle;
+            body->applyWorldForceAtCenterOfMass({load.force.x, load.force.y, load.force.z});
+            body->applyWorldTorque({load.torque.x, load.torque.y, load.torque.z});
+        }
+        world.loads_.clear();
+        space_->simulate(world, contacts);
+    }
+    for (auto& c : contacts)
+        if (c.b < c.a) {
+            c.a.swap(c.b);
+            c.normal = -c.normal;
+        }
     std::sort(contacts.begin(),contacts.end(),[](const auto& a,const auto& b){
         return std::tie(a.a,a.b)<std::tie(b.a,b.b);
     });

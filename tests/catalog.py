@@ -512,6 +512,7 @@ AREAS = {
     "engine/tests/foot_lock_tests.hpp": "core replay.locomotion",
     "docs/footing3d.md": "core replay.locomotion motion_matching",
     "engine/src/animation/document.cpp": "core animation3d animation_residency model_nodes",
+    "engine/src/animation/clip_library.cpp": "core animation_residency skinning prefetch",
     "engine/src/animation/rig.hpp": "core animation3d animation_residency skinning",
     "engine/src/assets/assets.cpp": "core residency animation_residency prefetch",
     "engine/src/assets/assets.hpp": "core residency animation_residency prefetch",

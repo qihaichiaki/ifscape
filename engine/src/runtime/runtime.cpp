@@ -652,7 +652,8 @@ Json Runtime::inspect() const {
     j["seed"]=c.seed; j["config"]=c.config; j["state"]=c.state; j["particles"]=c.particles.size();
     j["generation"]=generation_; j["running"]=active();
     auto& contacts=j["contacts"]=Json::array();
-    for (const auto& pair : c.contacts) contacts.push_back({{"a",pair.a},{"b",pair.b},{"sensor",pair.sensor}});
+    for (const auto& pair : c.contacts)
+        contacts.push_back(pair.toJson());
     auto& events=j["events"]=Json::array();
     for (const auto& e : c.events) events.push_back({{"type",e.type},{"data",e.data}});
     j["resources"]=live_->assets->stats(live_->data.get()); j["audio"]=live_->sound.stats(); j["input"]=c.input.toJson();

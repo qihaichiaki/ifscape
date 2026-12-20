@@ -30,6 +30,8 @@ struct Character3D {
     int grace{}, queued{};
     uint64_t supportInstance{};
     Vec3 supportLocal{0}, supportWorld{0};
+    std::string floorMaterial;
+    SurfaceMix3D floorSurface;
     bool grounded() const { return !floorId.empty(); }
     void step(Collision3D scene,const Controls3D& input,const CharacterTuning3D& tuning = {},
               std::string_view ignore = {});

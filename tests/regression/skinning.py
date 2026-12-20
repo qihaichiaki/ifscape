@@ -187,6 +187,11 @@ def run(work, reports, jobs):
             write_json(folder / "run.json", result)
             require(result["ok"] and not any(result["released"].values()), result.get("errors"))
             stage = result["final"]["resources"]["gpu"]["stage"]
+            tracks = result["final"]["resources"]["animationTracks"]
+            require(
+                tracks["sets"] == 1 and tracks["keyBytes"] > 0 and tracks["keyBytes"] == tracks["sharedBytes"], tracks
+            )
+            summary["tracks"] = tracks
             skin = stage["skinning"]
             frames = {s["frame"]: s["state"]["resources"]["gpu"]["stage"] for s in result["snapshots"]}
             if not reference:

@@ -579,7 +579,10 @@ struct Script::Impl {
                {"position", vector(e->position)}, {"rotation", vector(e->rotation)},
                {"scale", vector(e->scale)}, {"properties", e->properties}};
         if (e->body2d) j["velocity"] = vector(e->body2d->velocity);
-        if (e->body3d) j["velocity"] = vector(e->body3d->velocity);
+        if (e->body3d) {
+            j["velocity"] = vector(e->body3d->velocity);
+            j["angularVelocity"] = vector(e->body3d->angularVelocity);
+        }
         if (e->sprite) {
             const auto& s = *e->sprite;
             j["texture"] = s.texture;
@@ -644,7 +647,13 @@ struct Script::Impl {
                 check(v.size() == 2, "expected 2D velocity");
                 e.body2d->velocity = Vec2(xyz(v, true));
             } else if (key == "velocity" && e.body3d) e.body3d->velocity = xyz(v, false);
-            else if (key == "flipX" && e.sprite) e.sprite->flipX = v.get<bool>();
+            else if (key == "angularVelocity" && e.body3d) {
+                const auto spin = xyz(v, false);
+                check((!e.body3d->lockRotation && e.body3d->type != "static") || spin == Vec3(0),
+                      "angular velocity requires a non-static body with lockRotation=false");
+                e.body3d->angularVelocity = spin;
+            } else if (key == "flipX" && e.sprite)
+                e.sprite->flipX = v.get<bool>();
             else if (key == "flipY" && e.sprite) e.sprite->flipY = v.get<bool>();
             else if (key == "flash" && e.sprite) {
                 check(v.is_number() && v>=0 && v<=1, "sprite flash must be in [0,1]");
@@ -758,6 +767,32 @@ struct Script::Impl {
         if (op == "mouseReleased") return boolean(input.mouseReleased(str(1, "LEFT")));
         if (op == "drag") return result(vector(input.drag(str(1, "LEFT"))));
         if (op == "touching") return boolean(c.touching(str(1), str(2)));
+        if (op == "contacts3D") {
+            const auto name = str(1, "");
+            auto pairs = Json::array();
+            for (const auto& pair : c.contacts)
+                if (pair.spatial && (name.empty() || pair.a == name || pair.b == name))
+                    pairs.push_back(pair.toJson());
+            return result(pairs);
+        }
+        if (op == "force3D" || op == "impulse3D" || op == "torque3D" || op == "angularImpulse3D") {
+            check(!drawing, "physics loads are unavailable in draw");
+            const auto name = str(1);
+            const auto value = xyz(json(2), false);
+            if (op == "force3D" || op == "impulse3D") {
+                std::optional<Vec3> point;
+                if (!lua_isnoneornil(L, 3))
+                    point = xyz(json(3), false);
+                if (op == "force3D")
+                    c.world.force3D(name, value, point);
+                else
+                    c.world.impulse3D(name, value, point);
+            } else if (op == "torque3D")
+                c.world.torque3D(name, value);
+            else
+                c.world.angularImpulse3D(name, value);
+            return 0;
+        }
         if (op == "entity") return snapshot(c.world.find(str(1)));
         if (op == "animationGraph3D" || op == "motionMatch3D") {
             const bool matching = op == "motionMatch3D";
@@ -1165,6 +1200,7 @@ struct Script::Impl {
                  {"held",          "pressed",       "released",     "gamepad",      "clicked",    "mouseHeld",
                   "inputTrack",    "playInput",
                   "stream3D",      "cells3D",
+                  "contacts3D",    "force3D",       "impulse3D",   "torque3D",    "angularImpulse3D",
                   "mousePressed",  "mouseReleased", "drag",         "touching",     "entity",     "project",
                   "worldToScreen", "screenToWorld", "array",        "image",        "rect",       "text",
                   "random",        "set",           "create",       "line",         "arc",        "gradient",
