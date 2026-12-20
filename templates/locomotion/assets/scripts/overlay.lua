@@ -4,7 +4,7 @@ local transitions = {
     land="落地", landIdle="落地", lateLand="落地", lateIdle="落地",
     takeoff="起跳", prepare="准备落地", start="起步", settle="收步"
 }
-local labels = {SPACE="空格", SHIFT="Shift", CTRL="Ctrl", TAB="Tab", UP="↑"}
+local labels = {SPACE="空格", SHIFT="Shift", CTRL="Ctrl", TAB="Tab", UP="↑", DOWN="↓"}
 local function isPad(key) return key:sub(1,4) == "PAD:" end
 
 function overlay.input(c, s, pad)
@@ -42,6 +42,7 @@ local function controls(c, usePad)
     hints[#hints+1] = binding("jump").."  跳"
     if enabled.jab then hints[#hints+1] = binding("jab").."  出拳" end
     if enabled.fall then hints[#hints+1] = binding("fall").."  受击" end
+    if enabled.mantle then hints[#hints+1] = binding("mantle").."  披风" end
     hints[#hints+1] = view.."  镜头"
     hints[#hints+1] = binding("stats").."  数据"
     hints[#hints+1] = binding("help").."  隐藏"
@@ -53,7 +54,8 @@ function overlay.draw(c)
     if s.help then
         local scale = math.min(c.width/1280,c.height/720)
         local h, x = c.height, c.width/2
-        c.rect(x-490*scale,h-66*scale,980*scale,42*scale,"#102435",7*scale,0.81)
+        local width=(s.bindings.mantle and 1080 or 980)*scale
+        c.rect(x-width/2,h-66*scale,width,42*scale,"#102435",7*scale,0.81)
         c.text(controls(c, s.pad==true), x,h-55*scale,17*scale,"#f0faff","center")
     end
     if not s.stats then return end

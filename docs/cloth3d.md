@@ -1,5 +1,7 @@
 # 动态布料
 
+先运行[第三人称模板](../templates/locomotion/README.md)，按 M 试穿，检查[角色挂件的碰撞胶囊](../templates/locomotion/assets/mantle.prefab.json)和[制作脚本](../templates/locomotion/art/mantle.py)。
+
 在静态 glTF 网格的 `mesh` 上加 `cloth`，可做布旗、帷幕及挂在骨骼上的披风。下面是一块宽 1.5 米、高 2 米的布，模型在 XY 平面，顶部 Y 最大。布本身需要足够的三角形，只有两个三角形的矩形折不起来。
 
 ```json
