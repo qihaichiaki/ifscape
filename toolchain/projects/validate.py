@@ -485,17 +485,18 @@ class Check:
             "ambientOcclusion occlusionRadius clouds cloudScale cloudSpeed stars shafts haze sunSize "
             "shadowSoftness moon nebula aurora iblIntensity iblRotation iblBackground mirrorScale "
             "mistDensity mistHeight mistHalfHeight mistSun temporalSharpness contrast warmth tint lookStrength "
-            "irradianceIntensity irradianceBlend irradianceBias",
+            "irradianceIntensity irradianceBlend irradianceBias "
+            "screenReflections reflectionDistance reflectionThickness reflectionRoughness",
             flags="shadows fxaa shadowCache temporalAA horizonOcclusion filmic",
         )
         self.ranges(
             "/environment",
             env,
-            positive="occlusionRadius cloudScale sunSize",
+            positive="occlusionRadius cloudScale sunSize reflectionDistance reflectionThickness",
             nonnegative="intensity bloom bloomThreshold saturation stars shafts haze nebula aurora iblIntensity "
             "mistDensity",
             unit="vignette ambientOcclusion clouds shadowSoftness moon iblBackground mirrorScale mistSun "
-            "temporalSharpness lookStrength irradianceBlend",
+            "temporalSharpness lookStrength irradianceBlend screenReflections",
         )
         for field, low, high in (
             ("warmth", -1, 1),
@@ -503,6 +504,7 @@ class Check:
             ("contrast", 0.25, 2),
             ("irradianceIntensity", 0, 64),
             ("irradianceBias", 0, 0.5),
+            ("reflectionRoughness", 0.1, 1),
         ):
             if number(env.get(field)) and not low <= env[field] <= high:
                 self.issue("/environment/" + field, f"expected {low} to {high}")

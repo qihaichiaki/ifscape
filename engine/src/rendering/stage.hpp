@@ -12,6 +12,7 @@
 #include "shadow_cache.hpp"
 #include "temporal.hpp"
 #include "horizon.hpp"
+#include "reflections.hpp"
 #include "pose_pool.hpp"
 
 namespace ifscape::render {
@@ -69,6 +70,8 @@ private:
     bool temporalActive_{}, temporalRequested_{};
     std::optional<Horizon> horizon_;
     bool horizonActive_{};
+    std::optional<Reflections> reflections_;
+    bool reflectionRequested_{}, reflectionActive_{};
     int surfaceCalls_{};
     std::optional<Sea> sea_;
     std::optional<Clouds> clouds_;

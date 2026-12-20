@@ -1,0 +1,18 @@
+#include "reflection_grid.glsl"
+layout(local_size_x=8,local_size_y=8) in;
+layout(std430,binding=3) buffer Intervals { vec2 ranges[]; };
+uniform int level;
+vec2 pairAt(ivec2 at) {
+    if (level>1) return ranges[tileAddress(at,level-1)];
+    if (any(greaterThanEqual(at,textureSize(depthMap,0)))) return vec2(1,-1);
+    float z=texelFetch(depthMap,at,0).r;
+    return z<1.0?vec2(z):vec2(1,-1);
+}
+void main() {
+    ivec2 cell=ivec2(gl_GlobalInvocationID.xy);
+    if (any(greaterThanEqual(cell,gridSize(level)))) return;
+    vec2 a=pairAt(2*cell),b=pairAt(2*cell+ivec2(1,0));
+    vec2 c=pairAt(2*cell+ivec2(0,1)),d=pairAt(2*cell+ivec2(1));
+    ranges[tileAddress(cell,level)]=vec2(min(min(a.x,b.x),min(c.x,d.x)),
+                                          max(max(a.y,b.y),max(c.y,d.y)));
+}

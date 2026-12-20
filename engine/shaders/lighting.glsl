@@ -207,11 +207,17 @@ vec3 nearby(vec3 point,vec3 n,vec3 v,vec3 diffuse,vec3 f0,float rough,bool recei
     }
     return light;
 }
+#ifdef IFSCAPE_REFLECTIONS
+float reflectionTransmission=1.0;
+#endif
 vec3 distanceFog(vec3 point,vec3 v,vec3 c) {
     float distanceToEye=length(eye-point);
     float d=clamp((distanceToEye-fogRange.x)/(fogRange.y-fogRange.x),0.0,1.0);
     if (d==0.0) return c;
     float t=smoothstep(.045,1.0,d);
+#ifdef IFSCAPE_REFLECTIONS
+    reflectionTransmission*=1.0-t;
+#endif
     if (haze==0.0) return mix(c,fogColor,t);
     vec3 boundary=airLight(-v,toSun,sunlight,fogColor,haze);
     float forward=pow(clamp(dot(-v,toSun),0.0,1.0),8.0);
@@ -219,6 +225,9 @@ vec3 distanceFog(vec3 point,vec3 v,vec3 c) {
     // Aerial perspective builds up in depth. The second term gradually
     // brings distant objects into the same gradient as the sky behind them.
     float air=1.0-exp(-d*haze*(.8+.54*forward));
+#ifdef IFSCAPE_REFLECTIONS
+    reflectionTransmission*=1.0-air;
+#endif
     return mix(mix(c,mist,air),mix(mist,boundary,t*t),t);
 }
 vec3 aerial(vec3 point,vec3 v,vec3 c) {
@@ -227,5 +236,8 @@ vec3 aerial(vec3 point,vec3 v,vec3 c) {
     vec3 origin=mistStart(eye,point);
     vec3 offset=point-origin;
     float span=length(offset);
+#ifdef IFSCAPE_REFLECTIONS
+    reflectionTransmission*=mistVisibility(origin,offset/max(1.e-6,span),span);
+#endif
     return heightFog(origin,offset/max(1.e-6,span),span,lit,toSun,sunlight);
 }
