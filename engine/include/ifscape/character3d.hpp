@@ -15,6 +15,7 @@ struct CharacterTuning3D {
     float inherit=1; // fraction of platform motion inherited on jump
     int coyote=5, buffer=6;
     uint16_t mask=0xffff;
+    bool turnWithSupport = false; // rotate ground velocity before applying world-space input
 };
 
 // Fixed-step, upright kinematic capsule. The game owns the state and may

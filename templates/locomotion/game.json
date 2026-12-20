@@ -18,7 +18,7 @@
       "height": 1.8, "radius": 0.35, "speed": 8.830779,
       "accel": 32, "brake": 44, "airAccel": 13, "airBrake": 2.2,
       "gravity": 24, "jump": 7.2, "cut": 0.48, "buffer": 6, "coyote": 5,
-      "slope": 46, "stepHeight": 0.3, "snap": 0.22, "mask": 1
+      "slope": 46, "stepHeight": 0.3, "snap": 0.22, "mask": 1, "turnWithSupport": true
     },
     "view": {
       "height": 1.30, "pitch": 9.5, "distance": 4.6, "fov": 49, "sprintFov": 4,

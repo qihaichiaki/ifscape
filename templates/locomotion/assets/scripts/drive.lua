@@ -30,9 +30,10 @@ function drive.step(c, s, dt)
     s.actor = actor
     -- Ride rotating ground. The camera and desired direction stay in world space.
     local support
-    if actor.carriedYaw ~= 0 or actor.carried[1] ~= 0 or actor.carried[3] ~= 0 then
-        s.yaw = (s.yaw + actor.carriedYaw) % 360
-        support = {from=before, travel=actor.carried, yaw=actor.carriedYaw}
+    local turn = c.config.motion.turnWithSupport and actor.carriedYaw or 0
+    if turn ~= 0 or actor.carried[1] ~= 0 or actor.carried[3] ~= 0 then
+        s.yaw = (s.yaw + turn) % 360
+        support = {from=before, travel=actor.carried, yaw=turn}
     end
     -- Measure accepted travel. Pushing against a wall makes no footstep.
     local x, z = actor.feet[1]-before[1]-actor.carried[1], actor.feet[3]-before[3]-actor.carried[3]

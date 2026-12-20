@@ -188,6 +188,12 @@ void Character3D::step(Collision3D scene,const Controls3D& input,const Character
     const auto wish=input.cancelled?Vec2(0):input.move/std::max(1.f,glm::length(input.move));
     const bool driving=wish!=Vec2(0);
     const float accel=ground?(driving?t.accel:t.brake):(driving?t.airAccel:t.airBrake);
+    if (ground && t.turnWithSupport && carriedYaw != 0) {
+        // Turn the previous ground velocity before steering in world axes.
+        // Departure then adds the support's linear momentum once.
+        const float angle = glm::radians(carriedYaw), co = std::cos(angle), sn = std::sin(angle);
+        velocity = {co * velocity.x + sn * velocity.z, velocity.y, co * velocity.z - sn * velocity.x};
+    }
     velocity=approach(flat(velocity),Vec3(wish.x,0,wish.y)*t.speed,accel*dt)+up*velocity.y;
     Vec3 inherited(0);
     if (wantsJump && (ground || grace>0) && t.jump>0) {

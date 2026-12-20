@@ -179,6 +179,7 @@ void character3DTests() {
         auto& base = c.box("turntable", {0, -.5f, 0}, {8, 1, 8});
         base.body3d->type = "kinematic";
         base.rotation.y = 175;
+        c.tuning.turnWithSupport = true;
         auto& a = c.actor;
         c.step();
         check(a.grounded() && a.carriedYaw == 0, "support landing never changes the chosen heading");
@@ -213,6 +214,84 @@ void character3DTests() {
         c.step();
         check(c.actor.grounded() && std::abs(c.actor.carriedYaw) < .0001f,
               "raising a tilted bridge does not turn a rider");
+    }
+    for (float degrees : {-3.f, 3.f}) {
+        Course still, turn;
+        still.ground();
+        auto& deck = turn.box("deck", {0, -.5f, 0}, {38, 1, 38});
+        deck.body3d->type = "kinematic";
+        for (auto* c : {&still, &turn}) {
+            c->actor.feet.x = 1.8f;
+            c->tuning.turnWithSupport = true;
+            c->tuning.speed = 8.830779f;
+            c->tuning.accel = 32;
+            c->tuning.brake = 44;
+        }
+        for (int tick = 0; tick <= 120; ++tick) {
+            deck.rotation.y = degrees * tick;
+            const auto angle = glm::radians(deck.rotation.y);
+            const float speed = tick >= 15 && tick < 84 ? 1.f : 0.f;
+            still.step({{0, -speed}});
+            turn.step({{-speed * std::sin(angle), -speed * std::cos(angle)}});
+            const auto local = turn.world.localPoint("deck", turn.actor.feet) + deck.position;
+            check(turn.actor.grounded() && glm::distance(local, still.actor.feet) < .00005f,
+                  "equal deck-local sprint and release follow the stationary course while the support turns");
+        }
+    }
+    for (bool local : {false, true})
+        for (float inherit : {0.f, .5f, 1.f}) {
+            Course c;
+            auto& base = c.box("platform", {0, -.5f, 0}, {8, 1, 8});
+            base.body3d->type = "kinematic";
+            auto& a = c.actor;
+            auto& t = c.tuning;
+            t.inherit = inherit;
+            t.turnWithSupport = local;
+            t.brake = t.airBrake = 0;
+            a.feet.x = 1.8f;
+            c.step();
+            const auto before = a.feet;
+            a.velocity = {2, 0, 1};
+            base.rotation.y = 3;
+            base.position += Vec3(.04f, .02f, 0);
+            c.step({{}, true});
+            const auto angle = glm::radians(local ? 3.f : 0.f);
+            const auto co = std::cos(angle), sn = std::sin(angle);
+            const Vec3 relative(2 * co + sn, t.jump - t.gravity * dt, co - 2 * sn);
+            const Vec3 world = relative + a.carried * (inherit / dt);
+            check(a.jumped && glm::distance(a.feet, before + a.carried + relative * dt) < .00001f &&
+                      glm::distance(a.velocity, world) < .00001f,
+                  "jump on a rotating lift combines the chosen ground heading and support momentum exactly once");
+            const auto released = a.feet;
+            base.rotation.y = -47;
+            base.position.x += 1;
+            c.step();
+            check(a.carriedYaw == 0 && a.carried == Vec3(0) &&
+                      glm::distance(a.feet, released + (world - Vec3(0, t.gravity * dt, 0)) * dt) < .00001f,
+                  "changing the platform trajectory after takeoff cannot turn airborne momentum");
+        }
+    {
+        Course c;
+        auto& base = c.box("platform", {-1.5f, -.5f, 0}, {3, 1, 6});
+        base.body3d->type = "kinematic";
+        c.box("still", {2.5f, -.5f, 0}, {5, 1, 6});
+        c.tuning.turnWithSupport = true;
+        c.tuning.brake = 0;
+        auto& a = c.actor;
+        a.feet.x = -.055f;
+        c.step();
+        check(a.floorId == "platform", "approach flush landing on rotating support");
+        a.velocity.x = 6;
+        base.rotation.y = 3;
+        c.step();
+        check(a.floorId == "still" && std::abs(a.carriedYaw - 3) < .0001f && a.velocity.z < -.31f,
+              "stepping onto static ground applies the previous support turn once");
+        const auto last = a.feet, velocity = a.velocity;
+        base.rotation.y = 12;
+        c.step();
+        check(a.floorId == "still" && a.carriedYaw == 0 && a.velocity == velocity &&
+                  glm::distance(a.feet, last + velocity * dt) < .00001f,
+              "a new floor never reuses the previous support's frame");
     }
     for (float inherit : {0.f, .5f, 1.f})
         for (float lift : {-.05f, .05f})

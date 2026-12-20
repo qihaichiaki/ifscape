@@ -157,8 +157,9 @@ Json character(const Context& c,const Json& state,const Json& input,const Json& 
     controls.jump=input.value("jump",false);
     controls.jumpHeld=input.value("jumpHeld",true);
     controls.cancelled=input.value("cancelled",false);
-    fields(options,{"height","radius","skin","speed","accel","brake","airAccel","airBrake","gravity",
-                    "jump","fall","cut","slope","stepHeight","snap","inherit","coyote","buffer","mask","ignore"});
+    fields(options, {"height",          "radius", "skin",   "speed", "accel", "brake",      "airAccel", "airBrake",
+                     "gravity",         "jump",   "fall",   "cut",   "slope", "stepHeight", "snap",     "inherit",
+                     "turnWithSupport", "coyote", "buffer", "mask",  "ignore"});
     CharacterTuning3D t;
     t.radius=number(options,"radius",t.radius); t.height=number(options,"height",t.height);
     t.skin=number(options,"skin",t.skin); t.speed=number(options,"speed",t.speed);
@@ -168,6 +169,7 @@ Json character(const Context& c,const Json& state,const Json& input,const Json& 
     t.fall=number(options,"fall",t.fall); t.cut=number(options,"cut",t.cut);
     t.slope=number(options,"slope",t.slope); t.stepHeight=number(options,"stepHeight",t.stepHeight);
     t.snap=number(options,"snap",t.snap); t.inherit=number(options,"inherit",t.inherit);
+    t.turnWithSupport = options.value("turnWithSupport", false);
     t.coyote=int(integer(options,"coyote",t.coyote,3600));
     t.buffer=int(integer(options,"buffer",t.buffer,3600));
     t.mask=mask(options);
