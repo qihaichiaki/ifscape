@@ -352,6 +352,10 @@ int launch(const Args& args,const Json& script) {
 #endif
     if (args.paused) runtime.control({{"op","pause"},{"value",true}});
     Live live(args.control);
+#ifdef IFSCAPE_DEV
+    if (args.hidden && args.record.empty())
+        live.allowInputPreview();
+#endif
     window.run(runtime,live,args.hidden);
     if (!args.record.empty()) {
         if (fs::exists(args.record)) throw std::runtime_error("recording destination already exists");

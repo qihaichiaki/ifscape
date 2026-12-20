@@ -11,6 +11,7 @@ class Live {
 public:
     explicit Live(fs::path directory) : folder_(std::move(directory)) {}
 #ifdef IFSCAPE_DEV
+    void allowInputPreview() { preview_ = true; }
     bool takeShowRequest() {
         const bool requested = show_;
         show_ = false;
@@ -57,7 +58,7 @@ private:
     fs::path folder_,pending_;
     Clock::time_point next_{},deadline_{};
 #ifdef IFSCAPE_DEV
-    bool show_ = false;
+    bool show_ = false, preview_ = false;
 #endif
     bool consume(Runtime& runtime) {
         const auto base=utf8(pending_.stem());
@@ -80,9 +81,11 @@ private:
                 if (!runtime.playtest())
                     throw std::logic_error("no development session");
                 const bool show = request.value("action", "") == "resume" && request.value("show", false);
-                report = runtime.playtest()->session(request);
-                if (show && report.at("ok") == true)
+                report = runtime.playtest()->session(request, preview_);
+                if (show && report.at("ok") == true) {
                     show_ = true;
+                    preview_ = false;
+                }
             } else
 #endif
                 report = runtime.control(request, folder_ / "captures" / base);
