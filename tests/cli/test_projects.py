@@ -289,6 +289,39 @@ class ProjectTests(unittest.TestCase):
         self.assertIn("/preload/0", [i["path"] for i in issues])
         self.assertIn("assets/pilot.png", [i["file"] for i in issues])
 
+    def test_repeated_meshes_cache_only_valid_typed_scalar_settings_within_a_scene(self):
+        mesh = {"model": "@cube", "texture": "assets/pilot.png", "color": "#d49065", "castShadow": True}
+        rows = [{"id": f"post-{i}", "mesh": dict(mesh)} for i in range(256)]
+        scene = {"name": "Grove", "entities": rows}
+        checker = Check(self.game)
+        with patch.object(checker, "reference", wraps=checker.reference) as reference:
+            checker.scene(scene)
+            self.assertFalse(checker.issues)
+            self.assertEqual(reference.call_count, 1)
+        self.assertIsNone(checker._scene_meshes)
+        rows[3]["mesh"]["castShadow"] = 1
+        rows[4]["mesh"]["castShadow"] = 1
+        rows[5]["position"] = [0, True, 0]
+        rows[6]["parent"] = "missing"
+        rows[7]["mesh"]["materials"] = {"cap": {"texture": "assets/missing.png"}}
+        rows[8]["mesh"]["instances"] = "assets/missing.instances"
+        checker.scene(scene)
+        self.assertEqual(
+            {i["path"] for i in checker.issues},
+            {
+                "/entities/3/mesh/castShadow",
+                "/entities/4/mesh/castShadow",
+                "/entities/5/position",
+                "/entities/6/parent",
+                "/entities/7/mesh/materials/cap/texture",
+                "/entities/8/mesh/instances",
+            },
+        )
+        checker.issues.clear()
+        (self.temp / "alias").hardlink_to(self.source / "assets/pilot.png")
+        checker.scene({"name": "Moved", "entities": rows[:3]})
+        self.assertEqual([i["path"] for i in checker.issues], [f"/entities/{i}/mesh/texture" for i in range(3)])
+
     def test_shared_path_diagnostics_live_for_one_scene_only(self):
         name = "assets/pilot.png"
         texture = self.source / name
