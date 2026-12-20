@@ -18,7 +18,7 @@ bool finite(auto v) { return std::isfinite(glm::dot(v,v)); }
 void validate(const FootingTuning3D& t) {
     if (!std::isfinite(t.floorOffset) || !(t.slope>=0 && t.slope<90))
         throw std::invalid_argument("invalid footing reference or slope");
-    for (const float n:{t.above,t.below,t.maxLift,t.maxDrop,t.dropSpeed,t.maxShift,t.softness})
+    for (const float n : {t.above, t.below, t.maxLift, t.maxDrop, t.dropSpeed, t.maxShift, t.softness, t.lockSpeed})
         if (!(n>=0 && std::isfinite(n))) throw std::invalid_argument("invalid footing distance or speed");
     if (!(t.above+t.below>0 && std::isfinite(t.above+t.below)))
         throw std::invalid_argument("empty footing search interval");
@@ -100,17 +100,49 @@ struct Surface {
 
 struct Fit {
     bool hit=false;
+    bool planted = false;
     Vec3 shift{0};
     float requested=0, minimum=0, influence=0;
 };
 
-Fit placement(const Surface& surface,const FootPose3D& f,const Mat4& inverse) {
+Vec2 limited(Vec2 v, float maximum) {
+    const float length = glm::length(v);
+    return length > maximum ? v * (maximum / length) : v;
+}
+
+// Anchor the ball rather than the ankle so authored toe roll still works.
+// Bound both the offset and its speed. When reach is exhausted, the anchor
+// follows the corrected contact instead of storing up a large release snap.
+void plant(Fit& fit, const FootPose3D& f, const FootingTuning3D& t, std::span<const FootLock3D> locks) {
+    if (!(f.plant >= 0 && f.plant <= 1))
+        throw std::invalid_argument(f.ankle + ": plant must be in 0..1");
+    if ((f.plant == 0 && locks.empty()) || t.maxShift == 0 || t.lockSpeed == 0)
+        return;
+    fit.planted = f.plant > 0;
+    const auto prior =
+        std::find_if(locks.begin(), locks.end(), [&](const auto& lock) { return lock.ankle == f.ankle; });
+    if (prior == locks.end())
+        return;
+    const auto base = flat(fit.shift);
+    const Vec2 target = prior->position - flat(f.ball);
+    // Ignore a discontinuous jump of the uncorrected foot, independently
+    // of any outstanding correction which still needs a smooth release.
+    if (glm::length(target - prior->shift) > std::max(.5f, 3 * t.maxShift))
+        return;
+    const auto desired = glm::mix(base, target, f.plant);
+    const auto shift = limited(prior->shift + limited(desired - prior->shift, t.lockSpeed * dt), t.maxShift);
+    fit.planted = fit.planted || glm::length(shift - base) > epsilon;
+    fit.shift = level(shift);
+}
+
+Fit placement(const Surface& surface, const FootPose3D& f, const Mat4& inverse, std::span<const FootLock3D> locks) {
     if (f.ankle.empty() || !finite(f.hip) || !finite(f.knee) || !finite(f.joint) ||
         !finite(f.heel) || !finite(f.ball) || !finite(f.tip) || !finite(f.side))
         throw std::invalid_argument("invalid footing joint or sole point");
     Fit fit;
     fit.shift=surface.horizontal(f);
     const auto& t=surface.tuning;
+    plant(fit, f, t, locks);
     float penetration=-INFINITY, highest=-INFINITY, lowest=INFINITY, sole=INFINITY;
     Vec3 high(0), low(0);
     const auto probe=[&](Vec3 centre,float width) {
@@ -180,6 +212,16 @@ void solveFeet(Footing3D& state,Mat4 model,std::span<const FootPose3D> feet,
     validate(t);
     if (feet.size()>capacity || !ground || !std::isfinite(drop))
         throw std::invalid_argument("invalid footing state, foot count or ground sampler");
+    if (state.locks.size() > capacity)
+        throw std::invalid_argument("expected up to 16 foot locks");
+    for (size_t i = 0; i < state.locks.size(); ++i) {
+        const auto& lock = state.locks[i];
+        if (lock.ankle.empty() || !finite(lock.position) || !finite(lock.shift))
+            throw std::invalid_argument("invalid foot lock");
+        for (size_t j = 0; j < i; ++j)
+            if (state.locks[j].ankle == lock.ankle)
+                throw std::invalid_argument("duplicate foot lock " + lock.ankle);
+    }
     const Mat4 inverse=glm::inverse(model);
     for (int i=0;i<4;++i) if (!finite(inverse[i])) throw std::invalid_argument("invalid footing transform");
     const Surface surface{ground,ahead,t,model[3].y+t.floorOffset};
@@ -190,7 +232,7 @@ void solveFeet(Footing3D& state,Mat4 model,std::span<const FootPose3D> feet,
         const auto& f=feet[i];
         for (size_t j=0;j<i;++j)
             if (f.ankle==feet[j].ankle) throw std::invalid_argument("duplicate footing joint "+f.ankle);
-        const auto& fit=fits[i]=placement(surface,f,inverse);
+        const auto& fit = fits[i] = placement(surface, f, inverse, state.locks);
         if (!fit.hit) continue;
         supported=true;
         room=std::min(room,t.maxLift-fit.requested);
@@ -199,10 +241,13 @@ void solveFeet(Footing3D& state,Mat4 model,std::span<const FootPose3D> feet,
     const float speed=t.dropSpeed*dt;
     drop=supported?std::clamp(drop+std::clamp(.71f*(need-drop),-speed,speed),0.f,room):0;
     constraints.clear();
+    state.locks.clear();
     for (size_t i=0;i<feet.size();++i) {
         const auto& f=feet[i];
         const auto& fit=fits[i];
         if (!fit.hit) continue;
+        if (fit.planted)
+            state.locks.push_back({f.ankle, flat(f.ball + fit.shift), flat(fit.shift)});
         const float y=std::min(t.maxLift,std::max(fit.minimum,fit.requested+drop));
         if (y>-.0021f && y<.0001f && glm::length(fit.shift)<epsilon) continue;
         auto& reach=constraints.emplace_back();
@@ -220,8 +265,8 @@ FootPose3D Foot3D::sample(const Context& c,const std::string& id) const {
     if (!(halfWidth>=0 && std::isfinite(halfWidth))) throw std::invalid_argument("invalid sole width");
     const Mat4 m=c.socket(id,ankle);
     const auto tipFrame=toe.empty()?m:c.socket(id,toe);
-    return {ankle,Vec3(c.socket(id,hip)[3]),Vec3(c.socket(id,knee)[3]),Vec3(m[3]),
-            point(m,heel),point(m,ball),point(tipFrame,tip),Vec3(m[0])*halfWidth,stride};
+    return {ankle,          Vec3(c.socket(id, hip)[3]), Vec3(c.socket(id, knee)[3]), Vec3(m[3]), point(m, heel),
+            point(m, ball), point(tipFrame, tip),       Vec3(m[0]) * halfWidth,      stride,     plant};
 }
 
 void Footing3D::step(const Context& c,const std::string& id,std::span<const Foot3D> feet,

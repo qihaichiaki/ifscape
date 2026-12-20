@@ -16,6 +16,8 @@ class MediaPrefetch {
     MediaPrefetch(const MediaPrefetch&) = delete;
     MediaPrefetch& operator=(const MediaPrefetch&) = delete;
     void plan(const std::vector<std::string>& names, size_t budget);
+    WarmMedia peek(const std::string& name) const;
+    void finishUpload(const std::string& name, uint64_t ticket, bool transient);
     Bytes take(const std::string& name, ImagePixels* image);
     Json stats() const;
 
@@ -36,6 +38,8 @@ class MediaPrefetch {
     std::condition_variable signal_;
     std::map<std::string, Job> jobs_;
     std::deque<std::string> queue_;
+    std::vector<Payload> drops_;
+    size_t retiring_{};
     size_t budget_{}, resident_{}, peak_{};
     uint64_t ticket_{}, reads_{}, hits_{}, misses_{}, failed_{}, skipped_{}, decoded_{}, pixelsUsed_{}, stale_{};
     bool done_{};

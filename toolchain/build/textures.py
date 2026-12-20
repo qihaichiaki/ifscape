@@ -58,12 +58,25 @@ class Plan:
 
 
 def plan(project, resources):
+    """Derive the expected texture set independently of the staging ledger."""
+    return _prepare(project, resources=resources)[0]
+
+
+def plan_files(project, files):
+    """Return both the plan and its source digests for the staging check."""
+    return _prepare(project, files=files)
+
+
+def _prepare(project, *, resources=None, files=None):
     """Reject unknown inputs and unsafe output names before changing staged data."""
     try:
         from toolchain.assets import cooked
 
         recipe = cooked.recipe()
-        images = cooked.plan(project, resources)
+        if files is None:
+            images = cooked.plan(project, resources)
+        else:
+            resources, images = cooked.plan_files(project, files)
         if not isinstance(recipe, str) or not recipe or not isinstance(images, dict):
             raise ValueError("Invalid texture recipe or output plan")
         for name, value in images.items():
@@ -73,7 +86,7 @@ def plan(project, resources):
             embedded = base.lower().endswith((".glb", ".gltf")) and base in resources and re.fullmatch("[0-9]+", index)
             if not re.fullmatch("[0-9a-f]{64}", value) or (not embedded and resources.get(name) != value):
                 raise ValueError(f"Unknown texture or incorrect source digest: {name}")
-        return Plan(recipe, images)
+        return Plan(recipe, images), resources
     except (ImportError, OSError, RuntimeError, ValueError, Problem) as exc:
         details = exc.details if isinstance(exc, Problem) else {}
         raise Problem("texture_cook_failed", f"Windows BC7 texture planning failed: {exc}", **details) from exc

@@ -398,11 +398,8 @@ def projects(*, rules=None) -> dict:
     return {"games": games}
 
 
-def build(project: Project, platform: str, directory: Path, *, clean: bool, no_build: bool, quiet: bool,
-          jobs: int | None = None, tests: bool = False, existing_session: bool = False, dev=False, release=False) -> Path:
-    if not no_build:
-        from toolchain.build.build import build_project
-        build_project(project, directory, platform, jobs=jobs, clean=clean, tests=tests, quiet=quiet, dev=dev, release=release)
+def owned_output(project, platform, directory, *, dev, release, existing_session=False) -> Path:
+    """Check build ownership and layout. The consumer must verify the content before use."""
     marker = directory / ".ifscape-source.json"
     if not marker.is_file():
         raise Problem("missing_build", f"No build marker in {directory}. Run 'ifscape build' first.")
@@ -411,7 +408,7 @@ def build(project: Project, platform: str, directory: Path, *, clean: bool, no_b
             or source.get("platform") != platform
             or source.get("id") != project.id or source.get("dev", False) is not dev):
         raise Problem("wrong_build", f"{directory} does not belong to this project and platform.")
-    if existing_session and no_build and not source.get("release"):
+    if existing_session and not source.get("release"):
         # An already running player only needs its original, owned mailbox.
         # A failed re-link or an interrupted build must not prevent shutdown.
         return directory / "bin"
@@ -431,7 +428,33 @@ def build(project: Project, platform: str, directory: Path, *, clean: bool, no_b
     for file in files:
         if not (folder / file).is_file():
             raise Problem("missing_artifact", f"Build output missing: {folder / file}")
-    if no_build:
+    return folder
+
+
+def build(
+    project: Project,
+    platform: str,
+    directory: Path,
+    *,
+    clean: bool,
+    no_build: bool,
+    quiet: bool,
+    jobs: int | None = None,
+    tests: bool = False,
+    existing_session: bool = False,
+    dev=False,
+    release=False,
+) -> Path:
+    if not no_build:
+        from toolchain.build.build import build_project
+
+        build_project(
+            project, directory, platform, jobs=jobs, clean=clean, tests=tests, quiet=quiet, dev=dev, release=release
+        )
+    folder = owned_output(
+        project, platform, directory, dev=dev, release=release, existing_session=existing_session and no_build
+    )
+    if no_build and not (existing_session and not release):
         from toolchain.build.lua_players import check_existing
 
         profile = "release" if release else "dev" if dev else "test"

@@ -24,6 +24,10 @@ SCRIPT = """
 return {
     update=function(c)
         local x=c.frame>=c.config.arrival and 24 or 0
+        if c.entity("detour") and c.frame >= c.config.arrival//2 and c.frame < c.config.arrival//2+16 then
+            x=-48
+        end
+        if c.entity("rush") and c.frame>=3 then x=24 end
         c.set("viewer",{position={x,0,0}})
         c.camera3D({eye={x,0,6},target={x,0,0}})
     end
@@ -63,7 +67,7 @@ def fixture(root, side, arrival):
             )
         )
     write_json(root / "scenes/room.json", dict(name="room", entities=entities))
-    for mode, budget in (("full", 96), ("off", 0), ("small", 1)):
+    for mode, budget in (("full", 96), ("off", 0), ("small", 1), ("detour", 96), ("rush", 96)):
         camera = dict(eye=[0, 0, 6], target=[0, 0, 0], height=4, ortho=True)
         partition = dict(
             follow="viewer",
@@ -80,7 +84,11 @@ def fixture(root, side, arrival):
                 camera3d=camera,
                 partition=partition,
                 environment=dict(shadows=False, ambientOcclusion=0, bloom=0, fxaa=False),
-                entities=[dict(id="viewer"), dict(id="wall", scale=[6, 3, 0.1], mesh=dict(model="@cube", unlit=True))],
+                entities=[
+                    dict(id="viewer"),
+                    dict(id=mode),
+                    dict(id="wall", scale=[6, 3, 0.1], mesh=dict(model="@cube", unlit=True)),
+                ],
             ),
         )
     return Project.load(str(root))
@@ -93,14 +101,15 @@ def run(work, reports, jobs, side, arrival, pairs):
     binary = build(project, "windows", work / "windows", clean=False, no_build=False, quiet=True, jobs=jobs)
     for backend in ("gl33", "auto"):
         match = None
-        modes = ["off", "full"] * pairs + ["small"]
+        modes = ["off", "full"] * pairs + ["small", "detour", "rush"]
         for idx, mode in enumerate(modes):
             folder = reports / (backend + str(idx) + "-" + mode)
+            target = 3 if mode == "rush" else arrival
             plan = dict(
                 scene=f"scenes/{mode}.json",
                 windowsRenderer=backend,
                 steps=[
-                    dict(op="benchmark", frames=16, warmup=arrival - 8, profile=True, render=True),
+                    dict(op="benchmark", frames=target + 6, warmup=2, profile=True, render=True),
                     dict(op="capture", name="arrived", gameOnly=True),
                 ],
             )
@@ -115,14 +124,44 @@ def run(work, reports, jobs, side, arrival, pairs):
             gpu = r["gpu"]
             compressed = bool(gpu.get("cookedTextures", {}).get("textures"))
             require(compressed == (backend == "auto" and gpu["device"]["compute"]), gpu.get("cookedTextures"))
-            row = next(item for item in result["frameProfile"]["rows"] if item["frame"] == arrival)
-            print(backend, mode, round(row["elapsedMs"], 4), "ms", cache, flush=True)
+            rows = result["frameProfile"]["rows"]
+            row = next(item for item in rows if item["frame"] == target)
+            worst = max(rows, key=lambda item: item["elapsedMs"])
+            stream = gpu.get("stream")
+            print(
+                backend,
+                mode,
+                round(row["elapsedMs"], 4),
+                "ms, max",
+                round(worst["elapsedMs"], 4),
+                "at",
+                worst["frame"],
+                cache,
+                stream,
+                flush=True,
+            )
             if mode == "off":
-                require(cache is None, cache)
+                require(cache is None and stream is None, (cache, stream))
+                continue
+            if mode == "rush" and stream is None:
+                # The blueprint can become ready only after all four active
+                # images have already been consumed on the rendering thread.
                 continue
             require(cache["peakBytes"] <= cache["budgetBytes"] and cache["failed"] == 0, cache)
-            if mode == "full":
+            require(
+                stream["budgetBytes"] == cache["budgetBytes"] and stream["peakBytes"] <= stream["budgetBytes"], stream
+            )
+            require(stream["failed"] == stream["bytes"] == stream["staged"] == 0, stream)
+            if mode == "rush":
+                continue
+            if mode in ("full", "detour"):
                 require(cache["hits"] > 0, cache)
+                require(stream["hits"] > 0 and stream["frames"] >= stream["hits"], stream)
+                require(stream["hits"] + stream["partial"] <= 4 and stream["pending"] == 0, stream)
+                if mode == "detour":
+                    require(stream["retired"] > 0, stream)
+                if side >= 768:
+                    require(any("streamUpload" in frame["phases"] for frame in rows), stream)
                 if compressed:
                     require(cache["pixelsUsed"] == 0, cache)
                 else:

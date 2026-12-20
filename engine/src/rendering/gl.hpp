@@ -89,11 +89,16 @@ struct Texture {
     size_t bytes{};
     GLuint id() const { return image.id(); }
     void bind(int unit=0) const;
+    void filters(bool repeat, bool mips) const;
 };
 
+#ifndef __EMSCRIPTEN__
+class TextureStream;
+#endif
 class Textures {
 public:
     explicit Textures(Assets& store);
+    ~Textures();
     bool pixelArt{};
     const Texture& get(const std::string& path,bool repeat=false);
     const Texture& embedded(const std::string& key,std::span<const uint8_t> bytes,bool repeat=true);
@@ -107,9 +112,15 @@ public:
     size_t sharedBytes() const { return sharedBytes_; }
     void trim(const Assets::Names& keep, std::set<const Texture*>& referenced);
     void describeCooked(Json& result) const;
-    std::string warmPath(const MediaHint& hint);
+    void describeStream(Json& result) const;
+    void prefetch(const std::vector<MediaHint>& hints, size_t limit);
+    bool pump();
 
   private:
+    std::string warmPath(const MediaHint& hint);
+#ifndef __EMSCRIPTEN__
+    std::unique_ptr<TextureStream> stream_;
+#endif
     Assets& assets_;
     Texture white_;
     std::map<std::pair<std::string,bool>,Texture> cache_;

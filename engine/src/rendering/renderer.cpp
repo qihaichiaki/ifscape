@@ -14,15 +14,7 @@ class Renderer final : public Graphics {
 public:
     explicit Renderer(Assets& assets) : assets_(assets),textures_(assets),canvas_(assets,textures_) {}
     ~Renderer() override { glUseProgram(0); glBindVertexArray(0); }
-    void prefetch(const std::vector<MediaHint>& hints, size_t limit) override {
-        std::vector<std::string> files;
-        for (const auto& hint : hints) {
-            auto path = textures_.warmPath(hint);
-            if (!path.empty() && !assets_.cached(path))
-                files.push_back(std::move(path));
-        }
-        assets_.prepareMedia(files, limit);
-    }
+    void prefetch(const std::vector<MediaHint>& hints, size_t limit) override { textures_.prefetch(hints, limit); }
     void trim(const Assets::Names& keep) override {
         std::set<const Texture*> referenced;
         if (stage_)
@@ -73,6 +65,8 @@ public:
         }
         calls_+=canvas_.draw(c);
         timer_.mark("canvas");
+        if (continuous && textures_.pump())
+            timer_.mark("streamUpload");
         if (sample)
             timer_.finish(*sample);
         else if (finish)
@@ -146,6 +140,7 @@ public:
                        {"objects", liveObjects},
                        {"glyphs", canvas_.glyphCount()}};
         textures_.describeCooked(result);
+        textures_.describeStream(result);
 #ifdef __EMSCRIPTEN__
         result["device"] = {{"backend", "WebGL"}, {"path", "webgl2"}, { "compute", false }};
 #else

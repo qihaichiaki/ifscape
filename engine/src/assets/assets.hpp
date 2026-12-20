@@ -40,6 +40,15 @@ struct MediaHint {
     std::string path;
     bool repeat{};
 };
+#ifndef __EMSCRIPTEN__
+// A ready job becomes immutable. Borrowed by the game thread only, until
+// its next plan change or consumption. A zero ticket means no job remains.
+struct WarmMedia {
+    uint64_t ticket{};
+    const Bytes* data{};
+    const ImagePixels* image{};
+};
+#endif
 class MediaPrefetch;
 
 class Assets {
@@ -58,6 +67,10 @@ public:
     Source source(const std::string& name, size_t byteLimit = maxAssetBytes, ImagePixels* pixels = nullptr);
     Bytes transient(const std::string& name, size_t byteLimit);
     void prepareMedia(const std::vector<std::string>& files, size_t bytes);
+#ifndef __EMSCRIPTEN__
+    WarmMedia warmMedia(const std::string& name) const;
+    void finishUpload(const std::string& name, uint64_t ticket, bool transient);
+#endif
     bool cached(const std::string& name) const { return cache_.contains(name); }
     std::string text(const std::string& name);
     Json json(const std::string& name);

@@ -99,6 +99,7 @@ add_library(ifscape_render STATIC
   src/rendering/horizon.cpp
   src/rendering/gltf.cpp
   src/rendering/images.cpp
+  src/rendering/texture_stream.cpp
   src/rendering/lens.cpp
   src/rendering/lighting.cpp
   src/rendering/light_grid.cpp
