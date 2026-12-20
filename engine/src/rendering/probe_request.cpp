@@ -89,7 +89,7 @@ Bytes ProbeRequest::encode(std::span<FieldSample> points, Json& report) const {
     float peak = 0;
     for (auto& point : points) {
         for (auto& coeff : point.sh) {
-            coeff *= std::exp2(exposure);
+            coeff = Vec4(Vec3(coeff) * std::exp2(exposure), coeff.w);
             if (!glm::all(glm::lessThanEqual(glm::abs(coeff), Vec4(65504))))
                 throw std::runtime_error("irradiance out of range; reduce baking exposure");
         }

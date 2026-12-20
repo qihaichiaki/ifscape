@@ -306,6 +306,14 @@ python ifscape.py bake . --at -2.8 0.5 -2.4 --grid 8 3 7 --spacing 0.8 0.9 0.8 -
 
 若境用九项球谐保存低频光照，并用 16 × 16 八面体方向图保存距离和距离平方的平均值。每像素最多取八个相邻点，按朝向和距离方差抑制穿墙漏光。此近似仍可能在薄墙、细小遮挡物和极亮的间接光之间出错。可见性插值参考 [Majercik 等的辐照度场论文](https://jcgt.org/published/0008/02/01/)，动态物体使用预计算照明的制作思路可对照 [Unreal 体积光照贴图](https://dev.epicgames.com/documentation/unreal-engine/volumetric-lightmaps-in-unreal-engine?lang=en-US)。用 `python -B -m tests cli.irradiance irradiance` 在 D3D12 上复验白炉、红蓝双室、薄墙、移动接收体、光场切换和动态反弹。
 
+### 排查穿墙串光
+
+D3D12 烘焙和实时光场会尝试把落入墙内的采光点移向最近的空处。烘焙结果的 `relocated` 和 `inactive` 分别为已移动和停用的点数，`capture.rays` 只计有效点的采光射线，`capture.placementRays` 单列找出口用的短射线。两种 Windows 渲染器都能按新位置读取烘焙光场。GL 4.3 自身烘焙仍按原始网格采光。
+
+在原生开发版的 `observe` 请求中同时传 `lightingStats:true` 和 `lightingLayout:true`，可检查 `lighting.irradiance.adjustments`。每行依次记录当前网格中的索引（X 最快）、相对原格点的 X、Y、Z 位移（米）和是否停用。只列出有调整的点。只在检查布局时请求这项，它会等待画面并从 GPU 读回光场。
+
+重定位适合闭合单面墙体。薄片、镂空叶片和透射材质不用于判断实体内部。墙角相交、有开口或法线反向的几何、超过一格都找不到出口的厚实体仍可能漏光。先看采光点分布，调整原点和间距，尽量让门两侧都有可用采样点。
+
 ## 让反弹光跟着灯和门移动
 
 为带 DXR 1.1 的 Windows D3D12 游戏配置 `environment.diffuseGI`。下例覆盖房间内地板以上的三层空间。在 Lua 中可以用 `c.environment({diffuseGI=false})` 关闭。启动或更换网格时先算两轮反弹，之后每个渲染帧更新一次，光照随遮挡和明暗变化逐渐收敛。
@@ -326,7 +334,7 @@ python ifscape.py bake . --at -2.8 0.5 -2.4 --grid 8 3 7 --spacing 0.8 0.9 0.8 -
 
 - 网格单位和上限同 `bake --grid`。默认固定在世界坐标。让采样点尽量处于空地，门扇两侧都要留点。角色和道具会改变反弹光。在同一场景指定 `irradiance` 时，实时网格优先。GL 4.3 可以单独使用这张静态光场。混合强度为零时暂停更新并释放实时光场缓冲。
 - `response` 为 0 到 2 秒，默认 0.18。它控制稳定时旧采样的权重降到约一成所需时间。突然熄灯、变色和新遮挡会更快响应。设为 0 会增加噪点。金属反射和发光本体依然由相应材质控制。镜面高光、混合透明、水面和粒子不参与反弹。
-- 每次更新每点追踪 256 条主射线，再根据命中位置计算遮光和灯光。用 `benchmark --profile` 看 `diffuseGI` 的 GPU 时间，`study --history 16` 查看稳定后的画面。报告的 `stage.irradiance` 含 `live`、`history`、`rays` 与 `gpuBytes`，不含场景共用的加速结构。静态画面和独立截图只有两轮采光，亮度可能低于长期稳定的画面。
+- 每轮每个有效点追踪 256 条主射线，再根据命中位置计算遮光和灯光。用 `benchmark --profile` 看 `diffuseGI` 的 GPU 时间，`study --history 16` 查看稳定后的画面。报告的 `stage.irradiance.rays` 表示本轮采光预算上限，含停用点预留的份额，排除位置检查和二次射线。`gpuBytes` 不含场景共用的加速结构。静态画面和独立截图只有两轮采光，亮度可能低于长期稳定的画面。
 - 小而亮的灯、移过取样点的薄物体、近乎全白的高反射房间仍可能出现闪烁、漏光或滞后。先在需要改变光照的空间布点，用 `irradianceBlend` 和烘焙方案对照，再增加覆盖范围。
 
 ### 沿街道和地形移动

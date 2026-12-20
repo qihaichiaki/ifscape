@@ -40,6 +40,8 @@ def inspect_field(path: Path, *, detail=False):
         "origin": origin,
         "spacing": spacing,
         "points": count,
+        "relocated": 0,
+        "inactive": 0,
         "bytes": HEADER.size + len(data),
         "visibilitySize": size,
     }
@@ -50,10 +52,24 @@ def inspect_field(path: Path, *, detail=False):
         sh = SH.unpack_from(data, i * STRIDE)
         if any(not abs(value) <= 65504 for value in sh):
             raise ValueError(f"Invalid irradiance coefficient at point {i}.")
+        # Padded components of SH rows 3..6 carry the real capture
+        # position relative to the nominal cell, and a rejection flag.
+        offset = list(sh[15:24:4])
+        if sh[27] not in (0, 1) or any(abs(d) > 0.46 * step for d, step in zip(offset, spacing)):
+            raise ValueError(f"Invalid irradiance placement at point {i}.")
+        inactive = sh[27] == 1
+        result["relocated"] += int(not inactive and any(offset))
+        result["inactive"] += int(inactive)
         if detail:
             depths = MOMENTS.unpack_from(data, i * STRIDE + SH.size)[::2]
             result["samples"].append(
-                {"rgb": list(sh[:3]), "near": min(depths) * scale, "distance": sum(depths) * scale / len(depths)}
+                {
+                    "rgb": list(sh[:3]),
+                    "near": min(depths) * scale,
+                    "distance": sum(depths) * scale / len(depths),
+                    "offset": offset,
+                    "inactive": inactive,
+                }
             )
     return result
 

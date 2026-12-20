@@ -63,7 +63,9 @@ vec4 fieldDiffuse(vec3 position,vec3 n,vec3 surface) {
         if (w<=0.0) continue;
         vec3 point=base+step3;
         int i=int(point.x+fieldDimensions.x*(point.y+fieldDimensions.y*point.z));
-        vec3 delta=query-point*fieldSpacing;
+        if(fieldData[i].sh[6].w>0.0) continue;
+        vec3 correction=vec3(fieldData[i].sh[3].w,fieldData[i].sh[4].w,fieldData[i].sh[5].w);
+        vec3 delta=query-point*fieldSpacing-correction;
         float d=length(delta);
         vec3 direction=delta/max(d,1.e-5);
         vec2 m=depthMoments(i,direction);

@@ -9,6 +9,9 @@ class LiveField {
     void render(SceneData, const TransportBindings&);
     size_t bytes() const;
     void stats(Json&) const;
+#ifdef IFSCAPE_DEV
+    void layout(Json&) const;
+#endif
 
   private:
     static constexpr uint patterns = 16;

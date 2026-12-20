@@ -54,7 +54,9 @@ python ifscape.py run $p --renderer d3d12
 
 [在房间里布置光场](lighting.md#让反弹光跟着灯和门移动)后，D3D12 从世界空间发射射线，读取真实材质和灯光，更新距离矩、九项球谐光照和前一轮的反弹贡献。单独烘焙时用更多方向和固定的归约次序。连续帧采用分层的八面体方向采样，按颜色通道估计变化速度。光照剧变时减弱时序平均，连续同向变化时加快响应。反馈采样采用更严格的遮挡判断，减少串色在相邻区域内逐轮扩散。
 
-取样和可见性的设计参考 [Majercik 等的 DDGI](https://jcgt.org/published/0008/02/01/) 和[生产环境的更新策略](https://jcgt.org/published/0010/02/01/)。当前实现没有自动重定位或级联网格，布点仍需避开实体内部。
+取样和可见性的设计参考 [Majercik 等的 DDGI](https://jcgt.org/published/0008/02/01/) 和[生产环境的更新策略](https://jcgt.org/published/0010/02/01/)。单个网格覆盖一个区域，尚无多级网格。
+
+重定位参考 [RTXGI 的背面命中判据](https://github.com/NVIDIAGameWorks/RTXGI-DDGI/blob/main/rtxgi-sdk/shaders/ddgi/ProbeRelocationCS.hlsl)。每组从格点沿正负三轴发射六条短射线，找出单面实体最近的出口，按对应轴间距归一。移动不超过 0.45 格，超过 0.42 格仍未到达已知出口的点会停用。八邻域权重沿用规则格点，距离与朝向使用修正位置。超过 0.05 格的突变会放弃原点的时序平均。重定位信息存放在第 3 至 6 个球谐向量的第四分量中（从 0 计数），不参与曝光。
 
 [移动光场](lighting.md#沿街道和地形移动)采用[跟随目标的整格移动](https://github.com/NVIDIAGameWorks/RTXGI-DDGI/blob/main/docs/DDGIVolume.md)。每个格点的射线起点、采样序列和轮换分组都取决于整数世界坐标。当前轮投射时按上一轮的网格原点读取间接反弹，写入新位置对应的缓冲区。距离矩、照度及其变化率一起保留，未重叠的格点不使用旧值。
 

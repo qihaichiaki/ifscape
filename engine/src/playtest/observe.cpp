@@ -31,7 +31,8 @@ class ViewObjects {
         // lighting and structural changes still get a full private world.
         for (const auto& [key, value] : request.items())
             if (key != "op" && key != "camera2d" && key != "camera3d" && key != "preview" && key != "previews" &&
-                key != "hidden" && key != "point" && key != "rect" && key != "image" && key != "lightingStats")
+                key != "hidden" && key != "point" && key != "rect" && key != "image" && key != "lightingStats" &&
+                key != "lightingLayout")
                 return false;
         for (const auto& edit : edits)
             for (const auto& [key, value] : edit.items())
@@ -421,6 +422,8 @@ Json Runtime::observe(const Json& request, const Json* pixels) {
                 for (const char* key : fields)
                     if (stage.contains(key))
                         result["lighting"][key] = stage.at(key);
+                if (request.value("lightingLayout", false) && stage.contains("irradiance"))
+                    live_->graphics->describeField(result["lighting"]["irradiance"]);
             }
         }
     }
