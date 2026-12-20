@@ -135,6 +135,17 @@ class StudioFbx(TestCase):
         self.accept.assert_not_called()
         self.assertFalse((self.game / self.output).exists())
 
+    def test_motion_library_is_not_a_placeable_model(self):
+        write_json(
+            self.game / self.recipe,
+            {"source": "灯.fbx", "output": "art/library.glb", "fbx": {"motionOnly": True}},
+        )
+        with self.assertRaises(Problem) as error:
+            self.op(file=self.recipe)
+        self.assertEqual(error.exception.code, "motion_library")
+        self.preview.assert_not_called()
+        self.runner.assert_not_called()
+
     def test_trial_bytes_rechecked_before_publishing(self):
         self.intervene = lambda p: (p.binary / "data" / self.output).write_bytes(b"altered")
         with self.assertRaises(Problem) as error:

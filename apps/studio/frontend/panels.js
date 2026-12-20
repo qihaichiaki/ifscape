@@ -306,7 +306,7 @@ export class Panels{
       const source=s.document.values.entities[s.selection];
       const changes=e&&source?['position','rotation','scale','visible'].filter(k=>Array.isArray(e[k])?
         e[k].some((v,i)=>Math.abs(v-source[k][i])>.0001):e[k]!==source[k]):[];
-      driven.textContent=!e?'对象已离开现场。':changes.length?'运行时已改变'+changes.map(k=>propNames[k]).join('、')+' · 请检查脚本、动画或物理。':'';
+      driven.textContent=s.content!==this.app.player.content?'':!e?'对象已离开现场。':changes.length?'运行时已改变'+changes.map(k=>propNames[k]).join('、')+' · 请检查脚本、动画或物理。':'';
       driven.hidden=!driven.textContent;
     }
     if(fields){

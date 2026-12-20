@@ -170,6 +170,11 @@ def input_files(project, args):
     require(not raw or requested == source, "同名配方引用了其他 FBX，请核对配方。", "recipe_conflict")
     options = value.get("fbx", {})
     require(isinstance(options, dict) and isinstance(options.get("textures", {}), dict), "请检查贴图映射。")
+    require(
+        not options.get("motionOnly"),
+        "这是独立动作库。请用 asset blender 导入到 art/，再用 asset retarget 转到可见的角色模型。",
+        "motion_library",
+    )
     for texture in options.get("textures", {}).values():
         require(isinstance(texture, str), "请填写相对配方的贴图文件名。")
         safe_path(project, prefix + texture, ext=IMAGE)

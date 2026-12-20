@@ -5,6 +5,8 @@ import {add,sub,mul,dot,unit,boxCorners,cameraBasis,rad,deg} from './geometry.js
 import {visual,visualGroup,groupBounds,liftOf} from './placement.js';
 import {showLighting} from './lighting.js';
 import {showMotion} from './motion.js';
+import {sample as sampleMotion} from './motion-data.js';
+import {OpeningMotion,openingControls} from './opening-motion.js';
 import {AssetGrid,batch,paintSheet,details,terms} from './thumbnails.js';
 import {showModelSwap} from './model-swap.js';
 
@@ -48,7 +50,7 @@ function sample(entry,scene){
 }
 
 const heading=entry=>entry.visual.probe?0:entry.visual.mesh&&!entry.visual.mesh.model.startsWith('@')?150:28;
-async function render(player,canvas,entry,yaw=heading(entry),rise=15,zoom=1,panorama=false){
+async function render(player,canvas,entry,yaw=heading(entry),rise=15,zoom=1,panorama=false,opening){
   const {box,additions,environment}=sample(entry,player.observer),target=box.center;
   const y=rad(yaw),r=rad(rise),back=unit([Math.sin(y)*Math.cos(r),Math.sin(r),Math.cos(y)*Math.cos(r)]);
   const camera={eye:add(target,back),target,up:[0,1,0]};
@@ -69,7 +71,10 @@ async function render(player,canvas,entry,yaw=heading(entry),rise=15,zoom=1,pano
     environment:{...environment,direction,fogStart:distance+fit*2,fogEnd:distance+fit*5}};
   if(panorama)request.environment.iblBackground=1;
   else request.additions=additions;
-  await player.draw(request,canvas,[(src.width-dw)*.5,(src.height-dh)*.5,dw,dh,0,0,w,h],{preview:true});
+  const motion=opening?.query();
+  const result=await player.draw(motion?{...request,motion}:request,canvas,
+    [(src.width-dw)*.5,(src.height-dh)*.5,dw,dh,0,0,w,h],{preview:true});
+  opening?.drawn(motion,result.motion);
   return request;
 }
 
@@ -314,7 +319,7 @@ export class Catalog{
       if(this.suppress&&this.suppress===e.target.closest('[data-source]')){e.preventDefault();e.stopPropagation();}
     },true);
   }
-  async preview(entry,extra){
+  async preview(entry,extra,restore={}){
     const {app}=this,{player,state:s}=app,scene=player.observer;
     if(!player.api||!player.last)return;
     if(app.review.active){
@@ -326,6 +331,13 @@ export class Catalog{
     catch(error){app.error(error);return;}
     const kind=labels[entry.kind],file=this.files.get(entry.source);
     const probe=file?.probe;
+    let clips=[];
+    if(entry.kind==='model'&&file?.clips?.length){
+      try{clips=(await sampleMotion(player.api,{model:entry.source},{info:true})).motion.clips;}
+      catch(e){app.toast(errorLabel(e),true);}
+      if(app.closed||$('#modal').open||app.state.copy!==s.copy||app.state.stamp!==s.stamp)return;
+    }
+    const animated=clips.length>0;
     const size=probe?`${probe.size}² · ${probe.levels} 级 · 镜面与漫反射`:entry.box||entry.visual.probe||entry.members?
       groupBounds(scene,visualGroup(entry,{id:'item',...visual(entry)})).size.map(num).join(' × ')+' m':'按原点放置';
     const identity=file?entry.source+' · '+(file.bytes/1024).toFixed(1)+' KB':entry.file||entry.source;
@@ -334,10 +346,11 @@ export class Catalog{
     const swap=(entry.kind==='model'||['@cube','@sphere'].includes(entry.source))&&s.selectedIds.length&&
       s.selectedIds.every(id=>s.document.values.entities[id]?.mesh);
     const fields=[['placeYaw','转向 °',0,15],['placeSize','大小 ×',1,.1],['placeLift','抬高',liftOf(entry),.25]];
-    app.modal(kind+' · '+entry.label,`<div class="catalog-stage"><canvas id="modelView" width="960" height="530" aria-label="旋转查看资源"></canvas>
+    app.modal(kind+' · '+entry.label,`<div class="catalog-shot"><div class="catalog-stage"><canvas id="modelView" width="960" height="530" aria-label="旋转查看资源"></canvas>
       <small>拖动环绕 · 滚轮推拉 · 双击复位</small>
       ${probe?'<button id="panorama" aria-pressed="false">全景</button>':
         entry.visual.mesh||entry.members?'<button id="opposite" title="从另一侧查看，保持摆放朝向">看另一侧</button>':''}</div>
+      ${animated?openingControls(clips):''}</div>
       <div class="catalog-info"><code>${esc(identity)}</code><small>${esc(size)}</small></div>
       ${file?.geometry?'<p class="hint">'+esc(details(file,false))+'</p>':''}
       <div class="catalog-params"><label>对象 ID<input id="placeName" placeholder="自动分配" maxlength="128" autocomplete="off"></label>
@@ -373,29 +386,46 @@ export class Catalog{
       }
       openTrial(()=>showModelSwap(app,entry.source));
     };
-    let yaw=heading(entry),rise=15,zoom=1,panorama=false,request;
+    const defaultYaw=animated?-30:heading(entry),defaultRise=animated?7:15;
+    let {yaw=defaultYaw,rise=defaultRise,zoom=1}=restore;
+    for(const [id,value] of restore.inputs||[])$('#'+id).value=value;
+    const current=()=>app.state.copy===s.copy&&app.state.content===s.content&&app.state.stamp===s.stamp&&
+      app.state.editorScene===s.editorScene;
+    let panorama=false,request,opening;
     const inspect=$('#modal [data-action="assetMotion"]');
     if(inspect)inspect.onclick=()=>{
-      if(!request||app.state.copy!==s.copy||app.state.stamp!==s.stamp){error.textContent='资源已变动，请重新打开。';return;}
-      openTrial(()=>showMotion(app,{model:entry.source,request}));
+      if(!request||!current()){error.textContent='资源已变动，请重新打开。';return;}
+      opening?.stop();
+      const inputs=['placeName',...fields.map(([key])=>key)].map(key=>[key,$('#'+key).value]);
+      const returnMotion=animated?settings=>{
+        if(!current()){app.toast('资源已变动，请重新打开。',true);return;}
+        this.preview(entry,extra,{inputs,yaw,rise,zoom,settings});
+      }:null;
+      openTrial(()=>showMotion(app,{model:entry.source,request,returnMotion,opening:opening?.settings}));
     };
-    let painting=false,changed=false;
+    let painting=false,changed=false,failed=false;
     const paint=async()=>{
       changed=true;
       if(painting)return;
       painting=true;
       canvas.setAttribute('aria-busy','true');
-      if(inspect)inspect.disabled=true;
+      if(inspect&&!request)inspect.disabled=true;
       try{
-        while(changed&&canvas.isConnected){
+        while(changed&&canvas.isConnected&&$('#modal').open){
           changed=false;
-          request=await render(player,canvas,entry,yaw,rise,zoom,panorama);
+          request=await render(player,canvas,entry,yaw,rise,zoom,panorama,opening);
+          if(inspect)inspect.disabled=false;
+          if(failed){
+            failed=false;
+            error.textContent='';apply.disabled=origin.disabled=false;
+            if(use)use.disabled=false;
+          }
         }
-        if(inspect)inspect.disabled=false;
-      }catch(e){error.textContent=errorLabel(e);apply.disabled=origin.disabled=true;if(use)use.disabled=true;}
+      }catch(e){failed=true;opening?.stop();error.textContent=errorLabel(e);apply.disabled=origin.disabled=true;if(use)use.disabled=true;}
       finally{painting=false;canvas.setAttribute('aria-busy','false');}
     };
-    const reset=()=>{yaw=heading(entry);rise=panorama?0:15;zoom=1;paint();};
+    if(animated)opening=new OpeningMotion(clips,restore.settings,paint);
+    const reset=()=>{yaw=defaultYaw;rise=panorama?0:defaultRise;zoom=1;paint();};
     if(probe)$('#panorama').onclick=e=>{
       panorama=!panorama;
       e.currentTarget.setAttribute('aria-pressed',panorama);
@@ -424,16 +454,18 @@ export class Catalog{
       if(![heading,ratio,lift].every(Number.isFinite)||ratio<.01||ratio>1000){
         error.textContent='请检查数字。大小可选 0.01 到 1000 倍。';return;
       }
-      if(app.state.copy!==s.copy||app.state.content!==s.content){error.textContent='工程内容已变动，请重新打开资源。';return;}
+      if(!current()){error.textContent='工程内容已变动，请重新打开资源。';return;}
       if(id&&(Object.hasOwn(s.document.values.entities,id)||Object.hasOwn(player.last.entities,id))){
         error.textContent='对象 ID 已在使用。';return;
       }
+      opening?.stop();
+      const placed=opening?.placement(entry)||entry;
       $('#modal').close();
       await scene.finishView();
       if(app.state.view.mode==='game')await app.op('view',{mode:'scene'});
       await app.queue;
-      if(app.state.copy!==s.copy||app.state.content!==s.content)return;
-      if(scene.placement.begin(entry,{heading,ratio,lift,id})&&atOrigin)scene.placement.origin();
+      if(!current())return;
+      if(scene.placement.begin(placed,{heading,ratio,lift,id})&&atOrigin)scene.placement.origin();
     };
     apply.onclick=()=>place(false);
     origin.onclick=()=>place(true);

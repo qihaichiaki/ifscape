@@ -8,6 +8,10 @@ const states={missing:'等待导入',textures:'核对贴图',current:'已是最�
   untracked:'目标没有本机记录',modified:'目标被外部修改'};
 const reasons={source:'源文件',recipe:'配方',textures:'贴图',blender:'Blender',importer:'导入器'};
 const line=(text,style='hint')=>`<p class="${style}">${esc(text)}</p>`;
+const credits=(...values)=>{
+  const notices=[...new Set(values.filter(Boolean))];
+  return notices.length?`<details><summary>模型署名</summary><pre class="wrap">${esc(notices.join('\n'))}</pre></details>`:'';
+};
 const labels={invalid_fbx:'需要二进制 FBX 7.x。请先核对版本及文件完整性。',invalid_recipe:'请核对配方和映射。',
   fbx_conversion:'动作、骨骼或贴图未通过转换检查。',changed:'导入时源文件、配方或目标发生了变化。请重新检查。',
   missing_source:'找不到源模型或配方引用的贴图。只接受配方目录和子目录下的文件。',
@@ -19,6 +23,7 @@ export function conversionNotice(update){
     .map(r=>r.path?.split('/').at(-1)).filter(Boolean))];
   return `<p class="fbx-receipt">已从 <code>${esc(update.recipe)}</code> 转换
       <button id="fbxReopen">检查源文件</button></p>
+    ${credits(update.copyright)}
     ${update.backup?`<details><summary>旧模型的本机备份</summary><code>${esc(update.backup)}</code></details>`:''}
     ${rows.length?`<details><summary>转换提示 · ${rows.length} 处${unused.length?'　渲染时忽略 '+esc(unused.join('、')):''}</summary>
       ${rows.map(row=>`<p class="warning">${esc(row.message)}<br><code>${esc(row.path)}</code></p>`).join('')}</details>`:''}`;
@@ -68,6 +73,7 @@ function overview(info){
     <code>${esc(info.source)}</code>
     <div class="asset-counts">${esc(unit)}${scale?' × '+scale:''}　${esc(up)} 向上 · ${esc(forward)} 向前
      　${fbx.joints} 骨骼　${fbx.takes.length} 动作　${fbx.textures.length} 贴图</div>
+    ${credits(fbx.copyright,info.value.copyright)}
     ${status==='stale'?line('有变化的输入　'+info.changes.map(k=>reasons[k]||k).join('、'),'warning'):''}
     ${status==='untracked'||status==='modified'?line('已保护现有 GLB。请换用新的输出路径，或在命令行核对旧模型和导入记录。','warning'):''}
     <label class="asset-rename">模型输出<input id="fbxOutput" spellcheck="false" value="${esc(info.output)}" ${info.existing?'readonly':''}></label>

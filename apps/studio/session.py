@@ -725,6 +725,8 @@ class Session:
                     entry = instance_assets.inspect(self, source, a.get("model"), a.get("lodModel"))
                 else:
                     entry = composition.resolve(self, source)
+                if "motion" in a:
+                    entry = composition.opening_pose(self, entry, a["motion"])
                 return {"revision": self.revision, "item": {k: v for k, v in entry.items() if k != "row"}}
             if op == "prefab.extract":
                 return prefab_export.prepare(self, a)

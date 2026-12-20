@@ -50,6 +50,24 @@ dialog:has(.resource-changes){width:min(555px,94vw)}
 #mountWarning button:hover{background:#995b47}
 .mount-detail{white-space:pre-wrap;overflow-wrap:anywhere}
 dialog:has(.catalog-stage){width:min(560px,95vw)}
+dialog:has(.catalog-motion){width:min(780px,95vw)}
+.catalog-shot:has(.catalog-motion){display:grid;grid-template-columns:minmax(0,1fr) 222px;gap:14px}
+.catalog-shot .catalog-stage{display:grid;align-items:center}
+.catalog-motion{min-width:0;display:flex;flex-direction:column;justify-content:center;gap:12px}
+.opening-pick{display:grid;gap:6px;font-size:12px;color:var(--mint);font-weight:600}
+.opening-pick select{width:100%;min-width:0;text-overflow:ellipsis}
+.opening-options,.opening-options label,.opening-track{display:flex;align-items:center;gap:7px}
+.opening-options,.opening-track{justify-content:space-between}
+.opening-options select{width:76px}
+.opening-track input{flex:1;width:0;min-width:50px;accent-color:var(--mint)}
+.opening-track button{flex:none}
+.opening-track output,.catalog-motion small{font-size:11px;color:var(--muted);overflow-wrap:anywhere}
+#openingStart{color:var(--mint)}
+#openingHelp{line-height:1.6}
+@media(max-width:675px){
+  .catalog-shot:has(.catalog-motion){grid-template-columns:minmax(0,1fr)}
+  .catalog-motion{gap:6px}
+}
 .catalog-stage{position:relative;overflow:hidden;border-radius:5px;background:#1d2630}
 .catalog-stage canvas{width:100%;display:block;cursor:grab;touch-action:none;max-height:47vh;object-fit:contain}
 .catalog-stage canvas:active{cursor:grabbing}

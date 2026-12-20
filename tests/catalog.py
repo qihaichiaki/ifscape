@@ -538,6 +538,7 @@ AREAS = {
     "apps/studio/frontend/material": "materials",
     "apps/studio/frontend/scene": "staging rooms collision studio_assets",
     "apps/studio/frontend/catalog.js": "atelier illumination motion studio_assets",
+    "apps/studio/frontend/opening-motion.js": "motion studio_assets",
     "apps/studio/frontend/catalog.css": "studio_assets",
     "apps/studio/frontend/array": "studio_partition",
     "apps/studio/frontend/composition.js": "atelier studio_partition studio_scatter studio_joints",
