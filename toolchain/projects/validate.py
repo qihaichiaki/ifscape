@@ -14,6 +14,7 @@ from toolchain.projects.project import Problem, Project, read_object
 from toolchain.projects.prefabs import PrefabLibrary, flatten, instance, merge as merge, pointer
 from toolchain.projects.soundbank import check_sound_bank
 from toolchain.projects.acoustics import AcousticCheck
+from toolchain.projects.partition import check_partition
 from toolchain.inspection.replay import validate_replay
 from toolchain.workspace.workspace import policy
 
@@ -36,6 +37,7 @@ class Check:
         self.issues = []
         self.sound_banks = []
         self.acoustic_scenes = []
+        self.partitions = []
         self.node_selections = {}
 
     def issue(self, path: str, message: str):
@@ -446,6 +448,9 @@ class Check:
                 or number(env.get("shadowSize")) and env["shadowSize"] <= 0):
             self.issue("/environment", "invalid fog range, sun direction or shadow size")
 
+    def has_partition(self, name: str) -> bool:
+        return "partition" in read_object(self.project.path / name)
+
     def scene(self, data: dict, *, library: PrefabLibrary | None = None):
         if not isinstance(data.get("name"), str) or not data.get("name"):
             self.issue("/name", "expected a scene name")
@@ -494,6 +499,8 @@ class Check:
                     self.issue(where + "/parent", "expected a parent id")
                     parent = ""
                 parents[name], locations[name] = parent, where
+        if "partition" in data:
+            check_partition(self, data["partition"], locations)
         if sounds.emitters or sounds.zones:
             self.acoustic_scenes.append(sounds.summary())
         checked = set()
@@ -633,6 +640,11 @@ def validate(project: Project) -> dict:
                 check.issue(exc.details.get("path", ""), str(exc))
             except (OSError, RecursionError) as exc:
                 check.issue("", str(exc))
-    return {"ok": not check.issues, **counts, "issues": check.issues,
-            **({"soundBanks": check.sound_banks} if check.sound_banks else {}),
-            **({"acousticScenes": check.acoustic_scenes} if check.acoustic_scenes else {})}
+    return {
+        "ok": not check.issues,
+        **counts,
+        "issues": check.issues,
+        **({"soundBanks": check.sound_banks} if check.sound_banks else {}),
+        **({"partitions": check.partitions} if check.partitions else {}),
+        **({"acousticScenes": check.acoustic_scenes} if check.acoustic_scenes else {}),
+    }

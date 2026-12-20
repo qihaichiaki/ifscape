@@ -190,6 +190,10 @@ void Runtime::replace(std::string scene, std::optional<uint32_t> seed, const Ses
         const auto description = s.data->json(s.scene);
         c.world = World::fromJson(description, [&](const std::string& name) { return s.data->json(name); });
         c.world.media_ = s.assets;
+        if (description.contains("partition")) {
+            s.cells = std::make_unique<CellStream>(description.at("partition"), paths_, c.world);
+            s.cells->update(c);
+        }
         if (!description.contains("camera2d") || !description.at("camera2d").contains("center"))
             c.world.camera2d.center=Vec2(c.width,c.height)*.5f;
     } catch (const std::exception& e) { throw std::runtime_error(s.scene+": "+e.what()); }
@@ -226,6 +230,8 @@ void Runtime::replace(std::string scene, std::optional<uint32_t> seed, const Ses
             s.script->call("start",c);
             s.scriptStarted=true;
         }
+        if (s.cells)
+            s.cells->update(c);
         c.world.validate();
         if (!renderer_)
             for (const auto& [id, entity] : c.world.entities())
@@ -456,6 +462,8 @@ void Runtime::tick() {
 #endif
     live_->game->update(c,dt);
     gameplay("update");
+    if (live_->cells)
+        live_->cells->update(c);
     if (!c.frozen) {
         live_->physics.step(c.world,c.contacts);
         animate();
@@ -630,6 +638,8 @@ Json Runtime::inspect() const {
     for (const auto& e : c.events) events.push_back({{"type",e.type},{"data",e.data}});
     j["resources"]=live_->assets->stats(live_->data.get()); j["audio"]=live_->sound.stats(); j["input"]=c.input.toJson();
     live_->physics.describeMeshes(c.world, j["resources"]);
+    if (live_->cells)
+        live_->cells->inspect(j);
     if (live_->acoustics.used()) j["audio"]["acoustics"]=c.acousticInfo();
     auto& perf=j["performance"];
     perf = {{"fps", fps_},
@@ -663,6 +673,15 @@ Json Context::acousticInfo() const {
     return session_ ? session_->acoustics.inspect(*this,session_->sound) : Json::object();
 }
 Collision3D Context::collision3D() const { return Collision3D(session_->physics); }
+void Context::stream3D(std::vector<Vec3> sources, const std::vector<std::string>& pinned) {
+    if (!session_ || !session_->cells)
+        throw std::logic_error("stream3D needs a scene partition");
+    if (session_->cells->overrideSources(*this, std::move(sources), pinned) && !session_->starting)
+        session_->physics.sync(world);
+}
+Json Context::cells3D() const {
+    return session_ && session_->cells ? session_->cells->state() : Json(nullptr);
+}
 void Context::scene(std::string path,Json data) {
     checkArrival(data);
     session_->nextScene=std::move(path);
