@@ -15,6 +15,7 @@ def describe():
         "frame": "按冻结的实际姿势取样，不能传非零 timeOffset。离线可传 recording，image:true 返回同镜头干净 PNG。",
         "coordinates": "胶囊端点和 markers.position 为世界米，screen 为画面逻辑像素。inFrame 未测遮挡。",
         "stats": "stretch 是最大边相对伸长，不是力。pinOverlap 为固定点，overlap 为自由点。胶囊从 0 起，-1 为地面。",
+        "edit": "有 path 时，将 authored 中的胶囊数组改好后用 edit 提交。修改后请重新运行到目标帧再检查。",
     }
 
 
@@ -98,7 +99,7 @@ def sample(session, args):
         item.update(projectedA=projection(item["a"]), projectedB=projection(item["b"]))
     markers = []
     for name in ("edgeCenter", "pinOverlap", "overlap"):
-        if name in stats:
+        if name in stats and (name != "edgeCenter" or stats.get("stretch", 0) > 0):
             position = stats[name] if name == "edgeCenter" else stats[name]["position"]
             markers.append(dict(kind=name, position=position, **projection(position)))
     report = dict(
@@ -118,6 +119,11 @@ def sample(session, args):
     if frame.report["scene"] == session.doc.scene:
         draft = session.doc.current["entities"].get(key, {})
         mesh = draft.get("mesh") or {}
-        if mesh.get("model") == report["model"] and mesh.get("cloth"):
-            report["path"] = entity_path(key) + "/mesh/cloth"
+        if (
+            mesh.get("model") == report["model"]
+            and isinstance(mesh.get("cloth"), dict)
+            and all((draft.get(k) or "") == (entity.get(k) or "") for k in ("parent", "parentNode"))
+        ):
+            report["path"] = entity_path(key) + "/mesh/cloth/capsules"
+            report["authored"] = mesh["cloth"].get("capsules", [])
     return Sample(report, frame.draw(frame.query) if args.get("image") else None)

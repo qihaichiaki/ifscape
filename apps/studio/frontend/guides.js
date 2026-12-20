@@ -85,6 +85,30 @@ export class Guides {
     c.beginPath();c.arc(...p,r*this.u,0,Math.PI*2);
     c.fillStyle=fill;c.fill();c.strokeStyle=stroke;c.lineWidth=this.u;c.stroke();
   }
+  skeleton(nodes,skeleton,active){
+    const points=skeleton.map(this.lens.project);
+    for(const [i,[parent,,joint]] of nodes.entries())
+      if(parent>=0)this.path([points[parent],points[i]],joint?'#8de0ffc9':'#c1d3ec69',joint?1.4:1);
+    for(const [i,[parent,key,joint]] of nodes.entries()){
+      if(parent===-2)continue;
+      if(active&&key===active)this.dot(points[i],5,select);
+      else this.dot(points[i],joint?2.8:2,key.startsWith('#')?'#676f7c':joint?'#e3f4ff':'#91a2b1');
+    }
+  }
+  nearestBone(event,nodes,skeleton){
+    if(!skeleton||!this.lens)return;
+    const r=this.canvas.getBoundingClientRect(),scale=this.canvas.width/r.width;
+    const pointer=[(event.clientX-r.left)*scale,(event.clientY-r.top)*scale];
+    let distance=16*scale,best;
+    for(const [index,point] of skeleton.entries()){
+      if(nodes[index][0]===-2)continue;
+      const q=this.lens.project(point);
+      if(!q)continue;
+      const d=dist(pointer,q);
+      if(d<distance){distance=d;best=index;}
+    }
+    return best;
+  }
   text(p,text,color){
     const c=this.ctx;
     c.font=`600 ${11*this.u}px 'Segoe UI',sans-serif`;c.textAlign='center';c.textBaseline='middle';

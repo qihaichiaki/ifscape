@@ -1,13 +1,14 @@
 """Frozen collision diagnostics for simulated clothing."""
 
+import shutil
 from types import SimpleNamespace
 from unittest import TestCase
 
 from apps.studio import cloth
 from apps.studio.session import Session
 from apps.studio.tests.asset_fixture import fixture
-from apps.studio.tests.environment import studio_home
-from toolchain.projects.project import Problem
+from apps.studio.tests.environment import ROOT, studio_home
+from toolchain.projects.project import Problem, Project, read_object, write_json
 
 
 class Cloth(TestCase):
@@ -93,3 +94,58 @@ class Cloth(TestCase):
             with self.subTest(args=args), self.assertRaises(Problem):
                 cloth.sample(self.s, dict(id=self.key, **args))
         self.assertFalse(self.calls)
+
+
+class CapsuleEditing(TestCase):
+    def setUp(self):
+        root = studio_home(self).parent / "披风"
+        shutil.copytree(ROOT / "templates/locomotion", root)
+        self.scene = root / "scenes/main.json"
+        self.raw = root / "assets/mantle.prefab.json"
+        self.caps = read_object(self.raw)["mesh"]["cloth"]["capsules"]
+        doc = read_object(self.scene)
+        doc["entities"].append(dict(id="cloak", prefab="mantle", parent="actor", parentNode="spine_03"))
+        write_json(self.scene, doc)
+        self.before, self.prefab = self.scene.read_bytes(), self.raw.read_bytes()
+        self.game = Project.load(str(root))
+        self.s = Session(self.game)
+        self.path = "/entities/cloak/mesh/cloth/capsules"
+
+    def op(self, name, **args):
+        s = self.s
+        return s.request(dict(v=1, session=s.id, copy=self.game.copy_id, base=s.revision, op=name, args=args))
+
+    def edit(self, caps):
+        self.op("edit", changes=[dict(path=self.path, value=caps)])
+
+    def save(self):
+        self.op("save", stamp=self.s.stamp, content=self.s.doc.content)
+
+    def test_sparse_prefab_changes_and_undo(self):
+        updated = [dict(self.caps[0], radius=0.15, nodeA="spine_01"), dict(a=[0, 0, 0], radius=0.07)]
+        self.edit(updated)
+        self.save()
+        saved = read_object(self.scene)["entities"][-1]
+        self.assertEqual(saved["mesh"], dict(cloth=dict(capsules=updated)))
+        self.assertEqual(self.raw.read_bytes(), self.prefab)
+        self.op("undo")
+        self.save()
+        self.assertEqual(self.scene.read_bytes(), self.before)
+        self.op("redo")
+        self.assertEqual(self.s.doc.current["entities"]["cloak"]["mesh"]["cloth"]["capsules"], updated)
+
+    def test_invalid_bone_radius_and_parent(self):
+        for change in (dict(nodeA="lost"), dict(nodeB="#9999"), dict(radius=0), dict(a=[False, 0.04, 0])):
+            with self.subTest(change=change), self.assertRaises(Problem):
+                self.edit([dict(self.caps[0], **change), *self.caps[1:]])
+        with self.assertRaises(Problem):
+            self.edit(self.caps * 6)
+        with self.assertRaises(Problem):
+            self.op(
+                "edit",
+                changes=[
+                    dict(path="/entities/cloak/parentNode", value=""),
+                    dict(path="/entities/cloak/parent", value=""),
+                ],
+            )
+        self.assertFalse(self.s.doc.patch)

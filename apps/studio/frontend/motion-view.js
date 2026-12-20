@@ -41,11 +41,7 @@ export class MotionView{
     c.clearRect(0,0,w,h);c.lineJoin=c.lineCap='round';
     if(t.guides.trail&&t.trace)this.path();
     if(t.guides.skeleton&&pose.skeleton){
-      const points=pose.skeleton.map(g.lens.project);
-      for(const [i,[parent,,joint]] of t.meta.nodes.entries())
-        if(parent>=0)g.path([points[parent],points[i]],joint?'#8de0ffc9':'#c1d3ec69',joint?1.4:1);
-      for(const [i,[parent,key,joint]] of t.meta.nodes.entries())
-        if(parent!==-2)g.dot(points[i],joint?2.8:2,key.startsWith('#')?'#676f7c':joint?'#e3f4ff':'#91a2b1');
+      g.skeleton(t.meta.nodes,pose.skeleton);
       if(t.prop)socketAxes(t,g,pose);
     }
     const points=pose.points||[];
@@ -92,18 +88,7 @@ export class MotionView{
     if(label)g.text(add(label,[0,12*g.u]),r.toFixed(2)+' m',color);
   }
   nearest(e,skeleton){
-    if(!skeleton||!this.g.lens)return;
-    const r=this.trial.frame.getBoundingClientRect(),scale=this.g.canvas.width/r.width;
-    const pointer=[(e.clientX-r.left)*scale,(e.clientY-r.top)*scale];
-    let distance=16*scale,best;
-    for(const [index,point] of skeleton.entries()){
-      if(this.trial.meta.nodes[index][0]===-2)continue;
-      const q=this.g.lens.project(point);
-      if(!q)continue;
-      const d=dist(pointer,q);
-      if(d<distance){distance=d;best=index;}
-    }
-    return best;
+    return this.g.nearestBone(e,this.trial.meta.nodes,skeleton);
   }
   chart(){
     const t=this.trial;

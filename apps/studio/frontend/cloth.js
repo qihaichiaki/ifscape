@@ -2,6 +2,7 @@ import {$,$$,api,esc,num} from './ui.js';
 import {showTrial,Trial} from './trial.js';
 import {dist} from './geometry.js';
 import {ClothOverlay,fitCapsules,frameRegion,pickCapsule} from './cloth-guides.js';
+import {CapsuleEdit,rigFor} from './cloth-edit.js';
 
 const length=v=>num(v*1000)+' mm';
 const name=(c,i)=>c.nodeA?c.nodeA+(c.nodeB&&c.nodeA!==c.nodeB?' → '+c.nodeB:''):'局部胶囊 '+(i+1);
@@ -15,17 +16,21 @@ class ClothTrial extends Trial{
   static reviewInspection=true;
   static async prepare(app,id){
     const s=app.state,p=app.player,live=p.last;
-    return api('ui',{v:1,op:'cloth.sample',session:app.session,copy:s.copy,base:s.revision,
+    const data=await api('ui',{v:1,op:'cloth.sample',session:app.session,copy:s.copy,base:s.revision,
       args:{id:id||s.selection,scene:live.scene,stamp:s.stamp,content:s.content,
         generation:live.generation,frame:live.frame,ticks:p.ticks}});
+    const rig=await rigFor(app,data);
+    if(live!==p.last||s.revision!==app.state.revision)throw Error('画面已变化，请重新检查。');
+    return {data,rig};
   }
-  constructor(app,data){
+  constructor(app,{data,rig}){
     super(app);
     this.data=data;this.id=data.id;this.volumes=data.capsules;this.active=-1;
     this.title='布料与碰撞';
     this.aimHint='点击胶囊轮廓选中';
     this.canFrame=true;
     this.showCapsules=this.showMarkers=true;
+    if(rig)this.edit=new CapsuleEdit(this,rig);
     this.tabs=[['stats','求解现场'],['volumes','碰撞胶囊 · '+this.volumes.length]];
     this.tab='stats';
     this.header=`<div class="cloth-head"><b class="clip">${esc(data.id)}</b>
@@ -38,6 +43,7 @@ class ClothTrial extends Trial{
   }
   bindFields(){
     this.desk.classList.add('cloth-desk');
+    if(this.edit){this.desk.classList.add('cloth-author');this.edit.bind();}
     this.overlay=new ClothOverlay(this);
     for(const tab of $$('[data-light-tab]',this.desk))tab.onclick=()=>this.fields(tab.dataset.lightTab);
     const motion=$('.trial-motion',this.desk);
@@ -55,7 +61,7 @@ class ClothTrial extends Trial{
       if(b.id==='clothCloseUp')this.setCamera(fitCapsules(this.camera,[this.volumes[this.active]]));
     };
     const finish=$('.dialog-actions [data-action="dismiss"]',this.dialog);
-    if(finish){finish.textContent='关闭';finish.setAttribute('aria-label','关闭');}
+    if(finish&&!this.edit){finish.textContent='关闭';finish.setAttribute('aria-label','关闭');}
   }
   bindFrame(){
     super.bindFrame();
@@ -70,18 +76,21 @@ class ClothTrial extends Trial{
   }
   pickAt(e){
     if(!this.showCapsules||this.camera!==this.drawnCamera)return;
+    if(this.edit?.picking){this.edit.pick(e);return;}
     const index=pickCapsule(this.overlay.g,this.overlay.hits||[],e);
     if(index>=0)this.choose(index);
   }
   choose(index){
+    if(this.edit)this.edit.end='A';
     this.active=index;this.showCapsules=$('#clothVolumes').checked=true;
     this.fields('volumes');
-    $('[data-volume].on',this.panel)?.scrollIntoView({block:'nearest'});
+    if(this.edit)this.panel.scrollTop=0;
+    else $('[data-volume].on',this.panel)?.scrollIntoView({block:'nearest'});
   }
   mark(kind){
     const point=this.data.markers.find(m=>m.kind===kind).position;
     const hit=this.data.stats[kind];
-    this.active=hit?.capsule??-1;
+    this.active=this.edit?.dirty?-1:hit?.capsule??-1;
     this.showMarkers=$('#clothStress').checked=true;
     this.setCamera(frameRegion(this.camera,point,.24));
   }
@@ -107,18 +116,25 @@ class ClothTrial extends Trial{
       ${cell('重置次数',s.resets)}<p class="hint">${esc(s.proxy||this.data.model)}</p>`;
   }
   capsules(){
-    if(!this.volumes.length)return '<p class="hint">这件布料没有配置碰撞胶囊。</p>';
-    const c=this.volumes[this.active];
-    return this.volumes.map((v,i)=>`<button class="cloth-item ${i===this.active?'on':''}" data-volume="${i}">
-      <b>${i+1}</b><span class="clip">${esc(name(v,i))}</span>${length(v.radius)}</button>`).join('')+
-      (c?`<h3>胶囊 ${c.index+1} <button id="clothCloseUp">聚焦</button></h3>
+    const c=this.volumes[this.active],controls=this.edit?.controls()||'';
+    if(!this.volumes.length)return controls+'<p class="hint">这件布料没有配置碰撞胶囊。</p>';
+    const list=this.volumes.map((v,i)=>`<button class="cloth-item ${i===this.active?'on':''}" data-volume="${i}">
+      <b>${i+1}</b><span class="clip">${esc(name(v,i))}</span><span>${length(v.radius)}</span></button>`).join('');
+    return controls+(c?`<h3>胶囊 ${c.index+1} <button id="clothCloseUp">聚焦</button></h3>
+        <div id="capMetrics">${this.metrics(c)}</div>`:
+        '<p class="hint">选中胶囊查看世界坐标。序号从 1 起。</p>')+list;
+  }
+  metrics(c){
+    return `
         ${cell('半径',length(c.radius))}${cell('两端距离',length(dist(c.a,c.b)))}
-        ${cell('A · m',c.a.map(num).join('　'))}${cell('B · m',c.b.map(num).join('　'))}`:
-        '<p class="hint">选中胶囊查看世界坐标。序号从 1 起。</p>');
+        ${cell('A · m',c.a.map(num).join('　'))}${cell('B · m',c.b.map(num).join('　'))}`;
   }
   fields(tab){
     this.tab=tab;
-    if(tab==='stats')this.active=-1;
+    if(tab==='stats'){this.active=-1;if(this.edit)this.edit.picking=false;}
+    this.frame.classList.toggle('sampling',!!this.edit?.picking);
+    $('#lightAim').textContent=this.edit?.picking?' · 点骨骼原点吸附':' · '+this.aimHint;
+    $('[data-light-tab="volumes"]',this.desk).textContent='碰撞胶囊 · '+this.volumes.length;
     for(const b of $$('[data-light-tab]',this.desk)){
       const on=b.dataset.lightTab===tab;
       b.classList.toggle('on',on);b.setAttribute('aria-pressed',on);
@@ -126,13 +142,17 @@ class ClothTrial extends Trial{
     this.panel.innerHTML=tab==='stats'?this.stats():this.capsules();
     this.overlay.draw();
   }
+  reset(){this.edit?.reset();}
   proposal(){
-    const hint='冻结帧 · '+(this.data.path?'场景布料':'运行时布料')+' · 仅观察，不推进模拟';
-    return {request:this.baseRequest(),changes:[],hint};
+    const hint=this.edit?.dirty?'胶囊试调 · 布面与伸长仍为原现场，应用后请重跑核对。':
+      '冻结帧 · '+(this.edit?'场景布料 · 选中胶囊可试调':'运行时布料 · 仅观察，不推进模拟');
+    return {request:this.baseRequest(),changes:this.edit?.changes||[],hint};
   }
   async render(request,canvas){
+    // Editing a guide never advances the cloth or changes the game image.
+    if(this.drawnCamera===request.camera3d)return this.frameResult;
     const result=await super.render(request,canvas);
-    if(this.desk.isConnected){this.drawnCamera=request.camera3d;this.overlay.draw();}
+    if(this.desk.isConnected){this.frameResult=result;this.drawnCamera=request.camera3d;this.overlay.draw();}
     return result;
   }
   histogram(){}

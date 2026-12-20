@@ -45,6 +45,45 @@ def exercise(page, run, reports):
     require(state["ticks"] == 33 and not state["dirty"], "Inspection advanced or modified the game")
 
 
+def adjust(page, run, reports):
+    command(page, run, "select", {"id": "cloak"})
+    press(page, "cloth")
+    ready(page)
+    page.click('[data-light-tab="volumes"]')
+    page.click('[data-volume="0"]')
+    page.fill("#capRadius", "315")
+    ready(page)
+    page.click("#capAdd")
+    ready(page)
+    shot(page, reports / "bones.png")
+    box = page.locator("#lightFrame").bounding_box()
+
+    def attach(x, y, expected):
+        page.mouse.click(box["x"] + box["width"] * x, box["y"] + box["height"] * y)
+        page.wait_for_function("key=>document.querySelector('#capNode')?.value===key", arg=expected)
+
+    attach(0.438, 0.275, "upperarm_l")
+    page.click('[data-end="B"]')
+    page.click("#capPick")
+    attach(0.402, 0.422, "lowerarm_l")
+    page.click("#lightApply:enabled")
+    page.wait_for_selector("#modal", state="hidden")
+    command(page, run, "drive", {"steps": [dict(op="advance", frames=3)]})
+    report = run.op("cloth.sample", dict(id="cloak"))
+    require(report["path"] == "/entities/cloak/mesh/cloth/capsules", report.get("path"))
+    arm = report["authored"][-1]
+    require((arm["nodeA"], arm["nodeB"]) == ("upperarm_l", "lowerarm_l"), arm)
+    overlap = report["stats"].get("pinOverlap")
+    require(overlap and overlap["capsule"] == 0 and overlap["depth"] > 0.1, report["stats"])
+    press(page, "cloth")
+    ready(page)
+    page.wait_for_selector('[data-mark="pinOverlap"]')
+    shot(page, reports / "overlap.png")
+    press(page, "dismiss")
+    command(page, run, "undo")
+    require(len(run.op("cloth.sample", dict(id="cloak"))["authored"]) == 6, "Capsules survived undo")
+
+
 def run_cloth(game, build, work, reports):
     home = work / "tailor"
     home.mkdir()
@@ -52,6 +91,9 @@ def run_cloth(game, build, work, reports):
         page, errors = page_for(web, run)
         try:
             exercise(page, run, reports)
+            item = dict(id="cloak", source="prefab:mantle", parent="actor", parentNode="spine_03")
+            command(page, run, "compose", {"add": [item]})
+            adjust(page, run, reports)
             require(not errors, errors)
         except Exception:
             shot(page, reports / "cloth-failure.png")
