@@ -73,6 +73,8 @@ local route = c.navPath3D("hill", {-5,-1.67,0}, {5,1.67,0})
 
 `c.navSteer3D(name, agentId, actor, goal, options, neighbors)` 每个模拟步调用一次。它保留走廊，地面修订、目标移动到阈值或角色偏离时重算。返回 `move`、`target`、`status`、`link` 和 `replanned`。`move` 在单位圆内，可直接传给角色。速度 `speed=6` 要和角色一致。`stopDistance=.15` 控制最终停靠距离，`repathDistance=.5` 控制立即重算的距离，小幅目标移动会合并更新。角色传送、离场或完成特殊动作后用 `c.navReset3D(name, agentId)` 释放缓存。
 
+角色在转角附近被挤开时，导航会检查当前位置到下一段的直线是否留在可行走地面内，并核对终点所在楼层。看得见下一段时可以越过普通转角。停在拐角背面且路线已被遮断时会重新寻路。最终停靠点和渡台入口仍需亲自抵达。
+
 | 状态 | 玩法可采取的动作 |
 | --- | --- |
 | `ready` | 沿地面继续移动 |

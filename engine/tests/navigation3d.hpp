@@ -182,6 +182,10 @@ void navigation3DTests() {
         const auto first = agent.steer(h.nav, actor, east);
         check(first.replanned && first.move.x > .99f && !agent.steer(h.nav, actor, east).replanned,
               "reuse route for a stationary goal");
+        actor.feet = {-5.8f, 0, 0};
+        const auto back = agent.steer(h.nav, actor, east);
+        check(back.status == Status::ready && back.move.x < -.2f && std::abs(back.target.x + 6) < .02f,
+              "do not skip the boarding point after a shove");
         actor.feet = {-6, 0, 0};
         auto step = agent.steer(h.nav, actor, east);
         check(step.status == Status::link && step.link == "car" && step.move == Vec2(0) && step.target.x > 5,
@@ -192,6 +196,23 @@ void navigation3DTests() {
         actor.feet = east;
         agent.reset();
         check(agent.steer(h.nav, actor, east).status == Status::arrived, "end of trip");
+    }
+    {
+        Hall h;
+        h.ground();
+        for (int sign : {-1, 1})
+            h.box(sign < 0 ? "left" : "right", {sign * 6.35f, 1, 0}, {11.35f, 2, .65f});
+        h.nav.bake(h.world);
+        Character3D actor;
+        NavAgent3D agent;
+        actor.feet = {-1.725f, 0, 3};
+        const Vec3 destination{-1.725f, 0, -3};
+        const auto approach = agent.steer(h.nav, actor, destination);
+        check(approach.target.z > 0 && approach.target.z < 1, "route approaches the near jamb first");
+        actor.feet = {0, 0, -.1f};
+        const auto through = agent.steer(h.nav, actor, destination);
+        check(!through.replanned && through.target.z < 0 && through.move.y < -.5f,
+              "an agent displaced past a visible corner should not backtrack");
     }
     {
         Hall h;

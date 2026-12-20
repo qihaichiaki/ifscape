@@ -130,6 +130,28 @@ std::optional<Vec3> Navigation3D::nearest(Vec3 point, float horizontal, float ve
     return location.position;
 }
 
+bool Navigation3D::Impl::visible(Vec3 feet, Vec3 target) const {
+    const auto& s = data.settings;
+    const auto from = locate(feet, std::min(s.radius, 2 * s.cell), s.stepHeight + 2 * s.cellHeight);
+    if (!from.ref)
+        return false;
+    dtRaycastHit hit{};
+    hit.path = scratch.corridor.data();
+    hit.maxPath = int(scratch.corridor.size());
+    const auto status = query.raycast(from.ref, &from.position.x, &target.x, &filter, 0, &hit);
+    if (dtStatusFailed(status) || limited(status) || !hit.pathCount || hit.t < 1.f)
+        return false;
+    // Detour casts in XZ. A line under a balcony must not skip the staircase
+    // to a point on top of it. Compare the actual layer at the reached end.
+    const dtMeshTile* tile = nullptr;
+    const dtPoly* poly = nullptr;
+    if (dtStatusFailed(mesh.getTileAndPolyByRef(hit.path[hit.pathCount - 1], &tile, &poly)))
+        return false;
+    Vec3 landed{target.x, infinity, target.z};
+    floorHeight(data, tiles, tile, landed);
+    return std::abs(landed.y - target.y) <= s.stepHeight + 2 * s.cellHeight;
+}
+
 NavPath3D Navigation3D::Impl::walk(Location from, Location to) const {
     NavPath3D route;
     route.revision = version;
