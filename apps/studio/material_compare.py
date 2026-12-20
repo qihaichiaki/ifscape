@@ -5,12 +5,10 @@ from __future__ import annotations
 from toolchain.assets.materials import resolve
 from toolchain.projects.prefabs import pointer
 from toolchain.projects.project import Problem
-from . import material_library, material_reader, thumbnails
+from . import material_library, material_reader
 from .document import material_slot, require, split
-from .paused_view import FRAME_ARGS, hash_rgb, hidden_ids, prepare
-
-THRESHOLD = 2
-FORMATS = ("none", "pair", "difference", "before", "after")
+from .image_pair import FORMATS, Pair
+from .paused_view import FRAME_ARGS, prepare
 
 
 def describe():
@@ -22,60 +20,6 @@ def describe():
         "sample": "需暂停当前原生播放器，或用 studio project --op material.compare 在独立隐藏播放器中试算。--out 另存新 PNG。",
         "guard": ["stamp", "content", "scene", "generation", "frame", "ticks"],
     }
-
-
-def changed_pixels(before, after):
-    """Compare display RGB bytes. Ignore sub-threshold drift only in coverage and bounds."""
-    from PIL import ImageChops
-
-    delta = ImageChops.difference(before, after)
-    red, green, blue = delta.split()
-    peak = ImageChops.lighter(ImageChops.lighter(red, green), blue)
-    count = sum(peak.histogram()[THRESHOLD + 1 :])
-    box = peak.point([0 if x <= THRESHOLD else 255 for x in range(256)]).getbbox()
-    area = before.width * before.height
-    return delta, {
-        "threshold": THRESHOLD,
-        "pixels": count,
-        "ratio": count / area,
-        "bounds": [box[0], box[1], box[2] - box[0], box[3] - box[1]] if box else None,
-        "maxChannel": peak.getextrema()[1],
-        "meanAbsolute": sum((k % 256) * n for k, n in enumerate(delta.histogram())) / (area * 3),
-    }
-
-
-class Pair:
-    """Frame acquisition is serialized with the player. Pixel processing runs outside the editor lock."""
-
-    def __init__(self, size, before, after, mode, report):
-        self.size, self.before, self.after, self.mode, self.report = size, before, after, mode, report
-
-    def render(self):
-        from PIL import Image
-
-        a = thumbnails.frame(self.before, self.size)
-        b = thumbnails.frame(self.after, self.size)
-        delta, stats = changed_pixels(a, b)
-        value = {
-            **self.report,
-            "width": a.width,
-            "height": a.height,
-            "difference": stats,
-            "beforeSha256": hash_rgb(a),
-            "afterSha256": hash_rgb(b),
-        }
-        if self.mode == "none":
-            return value
-        if self.mode == "pair":
-            image = Image.new("RGB", (a.width * 2, a.height))
-            image.paste(a)
-            image.paste(b, (a.width, 0))
-        elif self.mode == "difference":
-            image = delta.point([0 if n <= THRESHOLD else min(255, n * 4) for n in range(256)] * 3)
-        else:
-            image = a if self.mode == "before" else b
-        value.update(image=self.mode, imageWidth=image.width, imageHeight=image.height, png=thumbnails.encode(image))
-        return value
 
 
 def proposal(session, changes, entities):

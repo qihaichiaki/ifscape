@@ -21,7 +21,7 @@ from .resources import MEDIA, media_tag
 from .session import Session, PROTOCOL, require
 from .hosts import for_target
 from .thumbnails import Sheet
-from .material_compare import Pair
+from .image_pair import Pair
 from .pixel import Pixels
 from .textures import TexturePage
 from .fbx_import import Conversion
