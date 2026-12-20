@@ -462,6 +462,8 @@ opening->sample(c.world, static_cast<float>(c.worldTime));
 打开「镜头与光照 → 环境 → 间接光场」。Windows 默认在支持 DXR 1.1 的独立显卡上使用 D3D12，其余机器使用 GL 4.3。状态行报告当前取景实际使用的方式。D3D12 优先使用实时光场。GL 4.3 在片元着色器支持至少三个存储块时读取烘焙文件。Web 沿用原环境光。
 
 1. 勾选「实时光场 · DXR」，点「居中到镜头目标」。初次布光可以从 8 × 3 × 8 点、1 米间距开始。光场固定在世界坐标中。每轴 1 到 128 点，合计最多 8192 点。每轴间距 0.025 到 100 米。调整首点和间距，让角色经过的门洞两侧都留有采样点。
+   - 多选地面与天花板，或选择包含墙体的预制件，再打开试调。点「房间内部」，工作台沿世界坐标轴划分选区包围盒，将点放在每格中央。
+   - 只选地板时点「地板上方」，第一层放在选区最高点上方半个垂直间距处。两种操作都保留每轴点数。包围盒可能包含实心部分，须在分层图上核对。
 2. 可选用[烘焙命令](lighting.md)将间接光写入工程内的 `assets/*.irradiance`。刷新资源后，点选文件，或在试调窗选择「烘焙文件」。用「沿用烘焙范围」把实时光场对齐到同一网格。静态几何、材质或灯光变化后需要重新烘焙。
 3. 勾选「只对比间接光」。左侧保留原有环境漫反射，右侧试用当前光场。启用 DXR 实时光场并选择烘焙文件后，可勾选「左侧使用烘焙文件」。两侧保持相同的取景和调色。混合为 0 时恢复原有漫反射，强度用于调节反弹光能。法线偏移按最短格距的比例计算，面板显示对应米数。
 4. 「查看范围」临时切到斜视全景。调节高度层，在俯视图单击或用方向键选点，核对世界位置。实时点用青色标出位置。烘焙点还可读线性平均入射光 RGB 和可视距离。距离最大值为格对角的 1.25 倍。最近值小于最短格距的 5% 时橙框提示临近表面，可据此核对穿墙漏光。俯视图保留本层全部点，密集层在三维画面里抽样显示。
@@ -908,5 +910,6 @@ GL 共享平面镜使用 `/environment/mirrorPoint` 和 `/environment/mirrorNorm
 ```
 
 - 比较 `result.png`，另取 `diffuseGI:false` 查看已配置的烘焙结果，或传 `irradianceBlend:0` 看原环境漫反射。每次请求从当前运行状态独立试算。省略 `image` 返回诊断和改动列表。
+- 可直接传 `{"fit":{"ids":["floor","ceiling"],"mode":"room"},"image":true}` 按世界包围盒布点，或传 `{"fit":{"ids":["floor"],"mode":"floor","height":3}}` 覆盖地板上方三米。`fit.grid` 优先，其次沿用实时网格或烘焙文件的点数，均无时为 `[8,3,8]`。`fit` 与 `environment.diffuseGI` 互斥。检查 `result.diffuseGI` 和 `result.fit.approximate` 确认网格和边界精度。
 - 从 `result.lighting.irradiance` 读取试调的 `enabled`、`live`、`samples`、`history`、`rays` 和 `gpuBytes`。后端未提供的字段会省略。需要保留时，将非空 `result.changes` 交给同一版本的 `edit`。另查 `lighting` 返回的 `runtime.irradiance` 核对正式现场。
 - `/environment/diffuseGI` 接受完整网格对象或 `false`。烘焙文件由 `/environment/irradiance` 指定，空路径停用文件。两种光场共用 `irradianceBlend`、`irradianceIntensity` 和 `irradianceBias`。

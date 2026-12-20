@@ -176,7 +176,11 @@ export class Irradiance {
         this.show(!!this.visible);
       }else this.desk.guides.canvas.hidden=true;
     }
-    if(info)$('#fieldBias').textContent=`沿法线偏移最短格距的 ${num(100*this.env.irradianceBias)}% · ${num(Math.min(...info.spacing)*this.env.irradianceBias)} m`;
+    if(info){
+      const fallback=volume&&!this.live.dxr&&this.live.file;
+      const distance=Math.min(...(fallback||info).spacing)*this.env.irradianceBias;
+      $('#fieldBias').textContent=`${fallback?'烘焙场 · ':''}沿法线偏移最短格距的 ${num(100*this.env.irradianceBias)}% · ${num(distance)} m`;
+    }
   }
   show(visible){
     this.visible=visible;
