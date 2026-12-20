@@ -1,5 +1,6 @@
 #include "stage.hpp"
 #include <algorithm>
+#include <cmath>
 #include <stdexcept>
 
 namespace ifscape::render::dx12 {
@@ -14,6 +15,18 @@ void Stage::trim(const Assets::Names& keep) {
         rays_->release(dropped);
 }
 int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView target, bool continuous) {
+    const auto& env = c.world.environment;
+    const auto display = viewport;
+    if (env.renderScale < 1) {
+        const int rw = std::max(1, int(std::lround(viewport.width * env.renderScale)));
+        const int rh = std::max(1, int(std::lround(viewport.height * env.renderScale)));
+        if (rw != viewport.width || rh != viewport.height) {
+            w = rw;
+            h = rh;
+            viewport = {0, 0, w, h};
+            d_.viewport(viewport);
+        }
+    }
     if (!buffers_ || buffers_->width != w || buffers_->height != h) {
         auto next = std::make_shared<Targets>(d_, w, h);
         d_.retire(std::move(buffers_));
@@ -27,7 +40,6 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
     refractions_.plan(scene, w, h);
     const bool live = field_.plan(c, scene.state, continuous);
     scene.state.reflected.w = c.world.ocean.has_value() || live || refractions_.active();
-    const auto& env = c.world.environment;
     const bool contact = env.horizonOcclusion && env.ambientOcclusion > 0 &&
                          std::any_of(scene.draws.begin(), scene.draws.begin() + scene.opaque,
                                      [](const DrawData& item) { return !(item.flags.y & Unlit); });
@@ -43,7 +55,7 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
             rays_ = std::make_unique<RayScene>(d_);
         tracing_ = rays_->plan(scene);
     }
-    const bool temporal = temporal_.begin(c, scene, viewport, w, h, continuous);
+    const bool temporal = temporal_.begin(c, scene, viewport, display, w, h, continuous);
     auto& raster = coverage_.plan(b, env.samples, temporal);
     ambient_.plan(scene.state, tracing_ && contact, w, h, b.z.id());
     grid_.plan(scene.state);
@@ -151,6 +163,10 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
             coverage_.resolve(b, temporal_.writeVelocity());
         temporal_.resolve(b.color.Get(), b.hdr.id());
         cmd->OMSetRenderTargets(1, &hdr, false, &z);
+        if (temporal_.reconstructed()) {
+            constexpr float clear[4]{};
+            cmd->ClearRenderTargetView(hdr, clear, 0, nullptr);
+        }
         d_.mark("temporal");
     }
     if (scene.opaque < scene.draws.size()) {
@@ -181,7 +197,8 @@ int Stage::render(const Context& c, Viewport viewport, int w, int h, CpuView tar
         post_.lens.finishGlass();
     cmd->OMSetRenderTargets(1, &target, false, nullptr);
     d_.barrier(b.color.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, shaderRead);
-    const auto post = post_.render(c, viewport, b.hdr.id(), b.z.id(), target, scene.state, tracing_);
+    const auto post = post_.render(c, viewport, display, b.hdr.id(), b.z.id(), temporal_.reconstructed(), target,
+                                   scene.state, tracing_);
     if (continuous)
         coverage_.anticipate(temporal, tracing_);
     if (readDepth)

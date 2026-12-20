@@ -353,6 +353,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("reflectionThickness", v.reflectionThickness);
         a("reflectionRoughness", v.reflectionRoughness);
         a("temporalSharpness", v.temporalSharpness);
+        a("renderScale", v.renderScale);
         a("clouds",v.clouds); a("cloudScale",v.cloudScale); a("cloudSpeed",v.cloudSpeed);
         a("stars",v.stars); a("shafts",v.shafts); a("haze",v.haze); a("sunSize",v.sunSize);
         a("mistDensity",v.mistDensity); a("mistHeight",v.mistHeight); a("mistHalfHeight",v.mistHalfHeight);
@@ -825,6 +826,7 @@ void validateComponent(const Environment& environment) {
     require(env.samples==1 || env.samples==2 || env.samples==4,"samples must be 1, 2 or 4");
     require(env.shadowSoftness>=0 && env.shadowSoftness<=1,"shadowSoftness must be in [0,1]");
     require(env.temporalSharpness >= 0 && env.temporalSharpness <= 1, "temporalSharpness must be in [0,1]");
+    require(env.renderScale >= .5f && env.renderScale <= 1, "renderScale must be in [0.5,1]");
     require(env.reflections >= 0 && env.reflections <= 1 && env.reflectionRoughness >= .1f &&
                 env.reflectionRoughness <= 1 && env.reflectionDistance > 0 && std::isfinite(env.reflectionDistance) &&
                 env.reflectionThickness > 0 && std::isfinite(env.reflectionThickness),

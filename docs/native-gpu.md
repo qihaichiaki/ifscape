@@ -84,6 +84,16 @@ python ifscape.py run $p --renderer d3d12
 
 为减少玻璃后的灯丝、金属微光和细边缘在采样点之间闪烁，D3D12 还记录每个像素在时序混合前的亮度和变化方向。只有深度连续、移动缓慢且亮暗反复交替时才放宽裁剪。周围像素同步变亮或变暗时优先保留灯光变化。时序缓存合计每像素 28 字节。细于一个像素的独立闪灯可能被平滑，静止表面上的微光消失后可能多留数帧。可运行 `tests/visual/temporal.py --renderer d3d12` 检查细线、连续闪灯和移动遮挡。
 
+## 控制场景分辨率
+
+可在 `environment` 中设置 `"renderScale": 0.667`。范围 0.5 到 1，默认 1。仅 D3D12 启用。小于 1 时自动重建，三维采样宽高取显示区域乘以比例后四舍五入，二维画布、文字、输入坐标和最终截图保持输出尺寸。运行时通过 `c.environment({renderScale=.75})` 调整。比例变化时需要重新分配目标并重新积累历史，适合画质档位切换。
+
+采样和显示使用两套坐标。每帧按投影抖动位置把低分辨率样本分配到显示像素，沿运动矢量检查深度、颜色与遮挡变化。历史图保存显示分辨率的线性 HDR、深度和样本权重。半透明网格和粒子独立合成，避免把不具备运动信息的光效留在历史图里。设计参考 [GPUOpen 的时间重建说明](https://gpuopen.com/manuals/fidelityfx_sdk/techniques/super-resolution-upscaler/) 与 [Epic 的时序超分辨率](https://dev.epicgames.com/documentation/unreal-engine/temporal-super-resolution-in-unreal-engine)。实现使用若境自己的着色器。
+
+用 `stage.temporal.inputSize`、`outputSize`、`upscaling` 结合 `benchmark --profile` 对照。先试 0.75，再观察快速横移、文字贴图、发丝、透明边缘和镜头切换。单次捕获只有空间重建，连续观测使用 `study --history 16`。低比例会丢失细节，尤其在新露出的背景、闪光和细栏杆上。
+
+在 `study --surfaces` 与 `--pixel` 中仍按成片位置取样。`rasterPixel` 与 `rasterSize` 表示当前帧最近的实际采样位置和输入尺寸。世界坐标按此还原。`finalRGB` 取自最终显示像素，含历史贡献、后期和叠层，可能与当前单个样本差别很大。
+
 ## 真实几何反射
 
 用 `environment.reflections` 控制场景中抛光表面的动态反射强度，范围 0 到 1。若只想让指定物件参与，把全局强度设为 0，在相应材质设置 `mirror`。两者取较强的一项。D3D12 使用 DXR 1.1，每个可见表面根据实际法线选择反射方向，能映出镜头后方的物件。无需设置平面位置。OpenGL 的 `mirrorScale` 和 `reflectionThickness` 对此路径无效。

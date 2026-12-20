@@ -4,6 +4,7 @@ SamplerState linearClamp : register(s0);
 cbuffer PostArgs : register(b1) {
     uint sourceId;
     uint first;
+    uint backgroundId;
 };
 float3 readColor(Texture2D<float4> tex, float2 uv) {
     return tex.SampleLevel(linearClamp, uv, 0).rgb;
@@ -13,7 +14,12 @@ float3 readColor(Texture2D<float4> tex, float2 uv) {
 float3 sampleLevel(Texture2D<float4> tex, float2 uv, float2 stride, float2 size) {
     if (first) uv = (clamp(uv * frame.screen.xy + stride, .5, frame.screen.xy - .5) + frame.raster.xy) / size;
     else uv += stride / size;
-    return readColor(tex, uv);
+    float4 sample = tex.SampleLevel(linearClamp,uv,0);
+    if (backgroundId) {
+        Texture2D<float4> scene = ResourceDescriptorHeap[backgroundId];
+        sample.rgb += (1-sample.a)*readColor(scene,uv);
+    }
+    return sample.rgb;
 }
 float4 DownPS(ScreenVertex i) : SV_Target {
     Texture2D<float4> tex = ResourceDescriptorHeap[sourceId];
@@ -77,7 +83,9 @@ float3 smoothEdges(Texture2D<float4> tex, float2 uv, float3 center) {
 float4 PresentPS(ScreenVertex i) : SV_Target {
     Texture2D<float4> tex = ResourceDescriptorHeap[sourceId];
     float2 uv = i.uv;
-    float2 step = frame.screen.zw;
+    uint width, height;
+    tex.GetDimensions(width,height);
+    float2 step = rcp(float2(width,height));
     float3 c = readColor(tex, uv);
     if (frame.lens.z > 0) {
         float3 a = readColor(tex, uv+float2(step.x,0)) + readColor(tex, uv-float2(step.x,0));

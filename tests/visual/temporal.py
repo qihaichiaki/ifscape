@@ -23,6 +23,11 @@ SCRIPT = """
 return {
   update=function(c)
     local f=c.frame
+    if c.held("R") then
+        if f==1 then c.environment({renderScale=.667}) end
+        if f==52 then c.environment({renderScale=.5}) end
+        if f==53 then c.environment({renderScale=1}) end
+    end
     if c.held("L") then
         -- The distant, subpixel highlight can only be seen on part of the
         -- jitter pattern. The wall's synchronized pulses must stay sharp.
@@ -213,6 +218,19 @@ def main():
         pan.extend([advance(1), capture(f)])
     run("raw", pan)
     if args.renderer == "d3d12":
+        lower = [dict(op="key", key="R", down=True), *steps]
+        reconstructed = run("upscale", lower, 1)
+        scales = stages(reconstructed)
+        for f, dim in ((24, [299, 192]), (52, [224, 144]), (53, [448, 288])):
+            row = scales[f]["temporal"]
+            require(row["inputSize"] == dim and row["outputSize"] == [448, 288], row)
+            require(row["upscaling"] == (f != 53), row)
+            if f >= 52:
+                require(row["samples"] == 1 and row["reset"] == "resize", row)
+        for f in (24, 31, 39, 40):
+            require(np.array_equal(image("upscale", f)[4:9, 7:23], image("full", f)[4:9, 7:23]), f)
+        vanished = image("upscale", 40)[20:]
+        require(abs(vanished[:, :, 0] - vanished[:, :, 1]).max() <= 1, "upscaled red trail")
         flashes = [dict(op="key", key="L", down=True), advance(8)]
         for frame in range(9, 42):
             flashes.extend([advance(1), capture(frame)])
@@ -263,6 +281,10 @@ def main():
     temporal = pan_errors("full")
     summary = dict(raw=raw, filtered=filtered, ratio=max(filtered) / raw, panRaw=unfiltered, panTemporal=temporal)
     if args.renderer == "d3d12":
+        scaledStill = error(image("upscale", 24))
+        scaledPan = pan_errors("upscale")
+        summary.update(upscaledStill=scaledStill, upscaledMoving=scaledPan)
+        require(scaledStill < 0.025 and scaledPan["flicker"] < unfiltered["flicker"], summary)
         glass_ref = linear(image("glassGold", 24)).reshape(288, 4, 448, 4).mean(axis=(1, 3))
         glass_errors = {
             key: float(np.abs((linear(image(key, 24)) - glass_ref)[area]).mean())
