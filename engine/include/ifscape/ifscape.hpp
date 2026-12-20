@@ -580,6 +580,7 @@ private:
 #endif
     friend class Runtime;
     friend class SoundBank;
+    friend class AnimationPlayer3D;
     class Runtime* runtime_ = nullptr;
     struct Session* session_ = nullptr;
 };

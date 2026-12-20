@@ -177,6 +177,7 @@ int traceback(lua_State* L) {
 struct Script::Impl {
     Assets& data;
     script3d::Paths paths;
+    script3d::Animations animations;
     script3d::Navigation navigation;
     SoundBank sounds;
     std::map<std::string,Sequence3D> sequences;
@@ -989,6 +990,8 @@ struct Script::Impl {
             lua_pushnumber(L,paths.define(str(1),json(2)));
             return 1;
         }
+        if (op == "animation3D")
+            return result(animations.step(c, str(1), resource(2, "assets/", {".json"}), optionalData(3)));
         if (op=="animate") {
             script3d::animate(c.world.get(str(1)),str(2),optionalData(3));
             return 0;
@@ -1095,6 +1098,7 @@ struct Script::Impl {
         if (methods == LUA_NOREF) {
             lua_newtable(L);
             lua_newtable(L);
+            // clang-format off
             for (auto name :
                  {"held",          "pressed",       "released",     "gamepad",      "clicked",    "mouseHeld",
                   "inputTrack",    "playInput",
@@ -1108,7 +1112,7 @@ struct Script::Impl {
                   "sweep3D",       "sweepAll3D",    "overlap3D",    "character3D",  "cameraBoom", "path3D",
                   "trace3D",       "traceAll3D",    "contact3D",
                   "along3D",       "nearest3D",     "look3D",       "animate",      "layer3D",    "socket",     "navBake3D",
-                  "constraint3D",  "worldPoint",    "localPoint",   "footing3D",    "morph3D",
+                  "constraint3D",  "worldPoint",    "localPoint",   "footing3D",    "morph3D",    "animation3D",
                   "navLoad3D",     "navSave3D",     "navInspect3D", "navNearest3D", "navPath3D",  "navBlock3D",
                   "navLink3D",     "navSteer3D",    "navReset3D",   "sequence3D",   "sample3D",   "waterAt",
                   "trail",         "ribbon",        "emit",         "freeze",       "region",     "glow", "light2D",
@@ -1118,6 +1122,7 @@ struct Script::Impl {
                   "soundBank",     "cue",           "soundScene",   "soundLayer",   "stopSoundScene",
                   "prepareSoundScene", "soundInfo",
                   "log",           "warn"}) {
+                // clang-format on
                 lua_pushstring(L, name);
                 lua_pushcclosure(L, guarded<&Impl::api>, 1);
                 lua_setfield(L, -2, name);

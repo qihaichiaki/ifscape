@@ -3,6 +3,7 @@
 #include <ifscape/menu.hpp>
 #include <ifscape/input_track.hpp>
 #include <ifscape/motion3d.hpp>
+#include <ifscape/animation3d.hpp>
 #include <ifscape/collision3d.hpp>
 #include <ifscape/character3d.hpp>
 #include <ifscape/footing3d.hpp>
@@ -355,7 +356,9 @@ void motionTests() {
 #include "layer_tests.hpp"
 #include "pose_tests.hpp"
 #include "morph_tests.hpp"
+#include "animation3d.hpp"
 void socketTests() {
+    animation3DTests();
     layerTests();
     constraintTests();
     morphTests();

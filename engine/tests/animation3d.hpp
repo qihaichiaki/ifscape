@@ -1,0 +1,125 @@
+#pragma once
+
+void animation3DTests() {
+    const auto root = pathFromUtf8(TEST_OUTPUT) / "animation";
+    writeJsonFile(root / "game.json",
+                  Json::parse(R"({"id":"gait","width":320,"height":180,"scene":"scenes/main.json"})"));
+    writeJsonFile(root / "scenes/main.json", Json::parse(R"({"name":"sync","entities":[
+      {"id":"a","mesh":{"model":"assets/courier.glb"}},{"id":"b","mesh":{"model":"assets/courier.glb"}}]})"));
+    writeBytes(root / "assets/courier.glb", readBytes(pathFromUtf8(TEST_FIXTURES) / "media/models/courier.glb"));
+    auto profile = Json::parse(R"({
+      "sync":[0,0.5],
+      "clips":[{"clip":"idle","speed":0},{"clip":"run","speed":2,"sync":[0.8,0.3]},
+               {"clip":"glide","speed":4,"sync":[0.15,0.72]}],
+      "events":[{"phase":0.5,"name":"step","tag":"R","minSpeed":0.05},
+                {"phase":0,"name":"step","tag":"L","minSpeed":0.05}]})");
+    writeJsonFile(root / "assets/gait.motion.json", profile);
+    Runtime app({root}, {}, true);
+    app.start();
+    auto& c = app.context();
+    auto& a = *c.world.get("a").mesh;
+    auto& b = *c.world.get("b").mesh;
+    const AnimationPlayer3D player(c, a.model, profile);
+    const auto near = [](double x, double y) { return std::abs(x - y) < 1.e-6; };
+    a.layers.push_back({"chime", "Arm1"});
+    a.crossFade("celebrate", .5f);
+    const auto seek = player.step(a, {.phase = .5, .speed = 3, .seconds = 0});
+    check(seek.events.empty() && a.animation == "run" && a.blendAnimation == "glide" && a.blendWeight == .5f &&
+              near(a.time, .3 * .61) && near(a.blendTime, .72 * 1.44),
+          "clip-specific anchors align, including across the source start");
+    const auto arm = c.socket("a", "Arm1");
+    const auto foot = c.socket("a", "Knee1");
+    app.tick();
+    check(a.layers.size() == 1 && a.layers.front().time == dt && a.fadeSeconds == 0 && c.socket("a", "Knee1") == foot &&
+              c.socket("a", "Arm1") != arm,
+          "the automatic clock advances independent overlays only");
+    const auto forward = player.step(a, {.phase = .25, .speed = 3, .seconds = 2.25 * seek.duration});
+    check(forward.cycles == 2 && forward.phase == .5 && forward.events.size() == 5 && forward.events[0].tag == "R" &&
+              forward.events[1].tag == "L" && near(forward.events.front().fraction, 1. / 9) &&
+              near(forward.events.back().fraction, 1),
+          "all crossings in chronological order over multiple cycles");
+    const auto reverse = player.step(b, {.phase = .5, .speed = 3, .rate = -1, .seconds = 1.5 * seek.duration});
+    check(reverse.phase == 0 && reverse.cycles == -1 && reverse.events.size() == 3 && reverse.events[0].tag == "L" &&
+              reverse.events[1].tag == "R" && reverse.events[2].tag == "L" &&
+              near(reverse.events.front().fraction, 1. / 3) && near(b.time, .8 * .61) && a.time != b.time,
+          "reverse excludes the start marker and includes the final marker without sharing actor state");
+    check(player.step(b, {.speed = -1, .seconds = 5}).events.empty() && b.animation == "idle" &&
+              b.blendAnimation.empty() && b.blendWeight == 0,
+          "no idle footsteps or stale secondary clip");
+    check(player.step(b, {.phase = .2, .speed = 20, .rate = 0}).phase == .2 && b.animation == "glide",
+          "zero rate and speed beyond last sample");
+    const auto one = Json::parse(R"({"loop":false,"clips":[{"clip":"chime"}],
+        "events":[{"phase":1,"name":"recover"},{"phase":0.4,"name":"hit"},
+                  {"phase":0.4,"name":"flash"},{"phase":0,"name":"ready"}]})");
+    const AnimationPlayer3D attack(c, a.model, one);
+    const auto hit = attack.step(a, {.seconds = 2});
+    check(hit.finished && hit.phase == 1 && hit.cycles == 0 && hit.events.size() == 3 && hit.events[0].name == "hit" &&
+              hit.events[1].name == "flash" && hit.events[2].name == "recover" &&
+              near(hit.events[0].fraction, 1.12 * .4 / 2) && !a.loop && near(a.time, 1.12) &&
+              attack.step(a, {.phase = 1}).events.empty(),
+          "one-shot endpoint, substep time and stable ties");
+    const auto rewind = attack.step(a, {.phase = 1, .rate = -2, .seconds = 1});
+    check(rewind.finished && rewind.phase == 0 && rewind.events.size() == 3 && rewind.events.back().name == "ready",
+          "one-shot reverse finishes once at zero");
+    auto exact = profile;
+    exact["events"] = Json::parse(R"([{"name":"mark","phase":0.2}])");
+    const AnimationPlayer3D decimal(c, a.model, exact);
+    const auto marked = decimal.step(a, {.speed = 3, .seconds = 1.2 * seek.duration});
+    check(marked.phase == .2 && marked.events.size() == 2 &&
+              decimal.step(a, {.phase = marked.phase, .speed = 3}).events.empty(),
+          "non-binary event at a wrap does not fire twice");
+    double phase = 0;
+    size_t count = 0;
+    for (int i = 0; i < 600; ++i) {
+        const auto frame = player.step(a, {.phase = phase, .speed = 3, .seconds = seek.duration / 60});
+        count += frame.events.size();
+        phase = frame.phase;
+    }
+    check(count == 20 && phase == 0, "ten cycles of fixed steps keep both foot markers");
+
+    const auto bad = [&](const char* pointer, Json value) {
+        auto data = profile;
+        data.at(Json::json_pointer(pointer)) = std::move(value);
+        rejects([&] { AnimationPlayer3D invalid(c, a.model, data); }, "invalid animation profile");
+    };
+    bad("/clips/0/clip", "absent");
+    bad("/clips/1/speed", 0);
+    bad("/clips/1/sync", {0.25, 0.25});
+    bad("/clips/2/sync", {0.4});
+    bad("/events/0/phase", 1);
+    bad("/events/1/name", "");
+    bad("/sync", {0.2, 0.5});
+    rejects([&] { player.step(a, {.seconds = -1}); }, "negative elapsed time");
+    rejects([&] { player.step(a, {.rate = INFINITY}); }, "non-finite playback rate");
+    rejects([&] { player.step(a, {.speed = 3, .seconds = 70 * seek.duration}); }, "cycle budget");
+    auto flood = profile;
+    flood["events"] = Json::array();
+    for (int i = 0; i < 128; ++i)
+        flood["events"].push_back({{"phase", .4}, {"name", "fx"}});
+    const AnimationPlayer3D burst(c, a.model, flood);
+    rejects([&] { burst.step(a, {.speed = 3, .seconds = 3 * seek.duration}); }, "event budget");
+    check(a.animation == "run" && a.blendAnimation == "glide" && near(a.time, .8 * .61),
+          "rejected steps leave the sampled pose intact");
+
+    const std::string lua = R"lua(return {update=function(c)
+        local path="assets/gait.motion.json"
+        local shot=c.animation3D("a",path,{phase=0.49,speed=3})
+        local idle=c.animation3D("b",path,{speed=0,phase=0.5})
+        c.state.phase=shot.phase
+        c.state.count=#shot.events
+        assert(#idle.events==0 and shot.weight==0.5)
+        if not c.frozen then
+            assert(shot.events[1].name=="step" and shot.events[1].tag=="R")
+            assert(shot.events[1].fraction>0 and shot.events[1].fraction<1)
+        end
+    end})lua";
+    constexpr auto file = "assets/scripts/gait.lua";
+    writeBytes(root / file, Bytes(lua.begin(), lua.end()));
+    Assets assets({root});
+    Script script(assets, file);
+    script.call("update", c);
+    check(c.state.at("count") == 1 && c.state.at("phase") > .5, "Lua steps one shared profile for two actors");
+    c.frozen = true;
+    script.call("update", c);
+    check(c.state.at("count") == 0 && c.state.at("phase") == .49, "frozen script seeks without advancing");
+}

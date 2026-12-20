@@ -1,0 +1,197 @@
+#include <ifscape/animation3d.hpp>
+#include "runtime/runtime.hpp"
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+
+namespace ifscape {
+namespace {
+void fields(const Json& data, std::initializer_list<std::string_view> keys) {
+    if (!data.is_object())
+        throw std::invalid_argument("expected an animation object");
+    for (const auto& [key, value] : data.items())
+        if (std::find(keys.begin(), keys.end(), key) == keys.end())
+            throw std::invalid_argument("unknown animation field: " + key);
+}
+const std::string& label(const Json& data, const char* key) {
+    const auto& value = data.at(key).get_ref<const std::string&>();
+    if (value.empty() || value.size() > 256 || value.find('\0') != value.npos)
+        throw std::invalid_argument(std::string(key) + " needs 1..256 bytes");
+    return value;
+}
+double number(const Json& value) {
+    if (!value.is_number() || !std::isfinite(value.get<float>()))
+        throw std::invalid_argument("expected a finite animation value");
+    return value.get<double>();
+}
+double unit(const Json& value, bool loop) {
+    const double phase = number(value);
+    if (phase < 0 || phase > 1 || (loop && phase == 1))
+        throw std::invalid_argument(loop ? "expected phase in [0,1)" : "expected phase in [0,1]");
+    return phase;
+}
+} // namespace
+
+AnimationPlayer3D::AnimationPlayer3D(const Context& c, const std::string& model, const Json& profile) : model_(model) {
+    if (!c.session_)
+        throw std::logic_error("animation3D requires an active session");
+    if (model.empty() || model.starts_with("@"))
+        throw std::invalid_argument("animation3D requires a glTF model");
+    fields(profile, {"loop", "sync", "clips", "events"});
+    loop_ = profile.value("loop", true);
+    if (profile.contains("sync")) {
+        const auto& points = profile.at("sync");
+        if (!points.is_array() || points.empty() || points.size() > 32)
+            throw std::invalid_argument("expected 1..32 sync phases");
+        for (const auto& point : points) {
+            const auto phase = unit(point, true);
+            if (sync_.empty() ? phase != 0 : phase <= sync_.back())
+                throw std::invalid_argument("sync phases must start at zero and increase");
+            sync_.push_back(phase);
+        }
+    } else
+        sync_.push_back(0);
+    sync_.push_back(1);
+
+    const auto& clips = profile.at("clips");
+    if (!clips.is_array() || clips.empty() || clips.size() > 64)
+        throw std::invalid_argument("expected 1..64 animation clips");
+    const auto& rig = c.session_->sockets.rig(*c.session_->assets, model);
+    for (const auto& data : clips) {
+        fields(data, {"clip", "speed", "sync"});
+        const auto& name = label(data, "clip");
+        const auto speed = data.contains("speed") ? number(data.at("speed")) : 0.;
+        if (!clips_.empty() && speed <= clips_.back().speed)
+            throw std::invalid_argument("animation speeds must increase at clip " + name);
+        const auto found = rig.clips.find(name);
+        if (found == rig.clips.end())
+            throw std::invalid_argument(model + ": missing animation " + name);
+        const double duration = found->second.duration;
+        if (!(duration > 0 && std::isfinite(duration)))
+            throw std::invalid_argument(model + ": invalid duration for " + name);
+        Clip clip{name, speed, duration, {}};
+        if (!data.contains("sync"))
+            clip.sync = sync_;
+        else {
+            const auto& points = data.at("sync");
+            if (!points.is_array() || points.size() + 1 != sync_.size())
+                throw std::invalid_argument(name + ": expected one clip phase per sync phase");
+            // Unwrap a rotated cycle such as (.8, .3) to (.8, 1.3, 1.8).
+            for (const auto& point : points) {
+                auto p = unit(point, true);
+                if (!loop_ && clip.sync.empty() && p != 0)
+                    throw std::invalid_argument(name + ": one-shot sync must start at zero");
+                if (!clip.sync.empty()) {
+                    if (loop_ && p < clip.sync.front())
+                        p += 1;
+                    if (p <= clip.sync.back())
+                        throw std::invalid_argument(name + ": sync points must follow playback order");
+                }
+                clip.sync.push_back(p);
+            }
+            clip.sync.push_back(clip.sync.front() + 1);
+        }
+        clips_.push_back(std::move(clip));
+    }
+    if (!profile.contains("events"))
+        return;
+    const auto& events = profile.at("events");
+    if (!events.is_array() || events.size() > 128)
+        throw std::invalid_argument("expected at most 128 animation events");
+    for (const auto& data : events) {
+        fields(data, {"name", "phase", "tag", "minSpeed"});
+        const double threshold =
+            data.contains("minSpeed") ? number(data.at("minSpeed")) : -std::numeric_limits<double>::infinity();
+        events_.push_back({label(data, "name"), data.contains("tag") ? label(data, "tag") : "",
+                           unit(data.at("phase"), loop_), threshold});
+    }
+}
+
+double AnimationPlayer3D::mapped(const Clip& clip, double phase) const {
+    if (phase == 1)
+        return clip.sync.back();
+    const auto i = size_t(std::upper_bound(sync_.begin(), sync_.end(), phase) - sync_.begin()) - 1;
+    const double t = (phase - sync_[i]) / (sync_[i + 1] - sync_[i]);
+    return std::lerp(clip.sync[i], clip.sync[i + 1], t);
+}
+
+AnimationFrame3D AnimationPlayer3D::step(Mesh& mesh, const AnimationTick3D& tick) const {
+    if (model_ != mesh.model)
+        throw std::invalid_argument("animation3D model changed");
+    if (!(tick.phase >= 0 && tick.phase <= 1 && tick.seconds >= 0) || !std::isfinite(tick.speed) ||
+        !std::isfinite(tick.seconds) || !std::isfinite(tick.rate))
+        throw std::invalid_argument("expected phase in [0,1], non-negative seconds and finite playback values");
+    const auto next = std::upper_bound(clips_.begin(), clips_.end(), tick.speed,
+                                       [](double speed, const Clip& clip) { return speed < clip.speed; });
+    const auto& a = next == clips_.begin() ? *next : *std::prev(next);
+    const auto& b = next == clips_.end() ? a : *next;
+    const double weight = &a == &b ? 0 : (tick.speed - a.speed) / (b.speed - a.speed);
+    AnimationFrame3D frame;
+    frame.duration = 1 / std::lerp(1 / a.duration, 1 / b.duration, weight);
+    const double delta = tick.seconds * tick.rate / frame.duration;
+    if (!std::isfinite(delta) || (loop_ && std::abs(delta) > 64))
+        throw std::invalid_argument("animation3D exceeds 64 cycles in one step");
+    const double start = loop_ && tick.phase == 1 ? 0 : tick.phase;
+    double end = start + delta;
+    if (!loop_)
+        end = std::clamp(end, 0., 1.);
+    // Preserve exact marker boundaries across repeated fixed ticks, including
+    // when alternate clips have different lengths or the player runs backwards.
+    std::optional<double> snapped;
+    if (std::abs(delta) > 1.e-10) {
+        if (std::abs(end - std::round(end)) < 1.e-12)
+            end = std::round(end);
+        for (const auto& marker : events_) {
+            const double at = (loop_ ? std::floor(end) : 0.) + marker.phase;
+            if (std::abs(end - at) < 1.e-12) {
+                end = at;
+                snapped = marker.phase;
+                break;
+            }
+        }
+    }
+    frame.cycles = loop_ ? int(std::floor(end)) : 0;
+    frame.phase = snapped.value_or(end - frame.cycles);
+    frame.finished = !loop_ && (tick.rate < 0 ? frame.phase == 0 : frame.phase == 1);
+    if (start != end && !events_.empty()) {
+        const auto first = loop_ ? int(std::floor(std::min(start, end))) : 0;
+        const auto last = loop_ ? int(std::floor(std::max(start, end))) : 0;
+        for (int i = first; i <= last; ++i) {
+            for (const auto& marker : events_) {
+                const double at = i + marker.phase;
+                if (tick.speed < marker.minSpeed)
+                    continue;
+                if (delta > 0 ? (at <= start || at > end) : (at >= start || at < end))
+                    continue;
+                if (frame.events.size() == 256)
+                    throw std::invalid_argument("animation3D exceeds 256 events in a step");
+                frame.events.push_back({marker.name, marker.tag, marker.phase, std::min(1., (at - start) / delta)});
+            }
+        }
+        if (frame.events.size() > 1)
+            std::stable_sort(frame.events.begin(), frame.events.end(),
+                             [](const auto& x, const auto& y) { return x.fraction < y.fraction; });
+    }
+    const auto time = [&](const Clip& clip) {
+        double p = mapped(clip, frame.phase);
+        if (loop_ && p >= 1)
+            p -= 1;
+        return float(p * clip.duration);
+    };
+    // Runtime::animate still advances independent layers, never these clocks.
+    mesh.animation = a.name;
+    mesh.time = time(a);
+    mesh.loop = mesh.blendLoop = loop_;
+    mesh.speed = mesh.blendSpeed = mesh.fadeSeconds = 0;
+    mesh.blendWeight = float(weight);
+    if (weight > 0) {
+        mesh.blendAnimation = b.name;
+        mesh.blendTime = time(b);
+    } else {
+        mesh.blendAnimation.clear();
+        mesh.blendTime = 0;
+    }
+    return frame;
+}
+} // namespace ifscape
