@@ -53,9 +53,9 @@ struct Vertex {
     centroid float4 color : COLOR0;
     nointerpolation float4 tint : COLOR1;
     nointerpolation float weight : TEXCOORD4;
-    // Includes the current skin palette. A turning head needs its own
-    // orientation even when the root transform remains completely still.
-    centroid float3 forward : TEXCOORD6;
+    // A deformed local direction. The face needs its front, while a lock
+    // of hair needs a pole from which its strands flow down the surface.
+    centroid float3 axis : TEXCOORD6;
 #ifdef IFSCAPE_SURFACES
     nointerpolation uint placementId : TEXCOORD5;
 #endif
@@ -159,7 +159,7 @@ Vertex MeshVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
 #endif
     float parity;
     o.normal = normalMatrix((float3x3)object, v.normal, parity);
-    o.forward = mul((float3x3)object, float3(0, 0, 1));
+    o.axis = mul((float3x3)object, (item.flags.y & FiberAxis) ? float3(0, 1, 0) : float3(0, 0, 1));
     o.tangent = float4(mul((float3x3)object, v.tangent.xyz), v.tangent.w * parity);
     o.uv = v.uv * item.mapping.xy + item.mapping.zw;
     o.color = v.color * o.tint * item.factor;

@@ -440,6 +440,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         // Preserve the artist's controls across a temporary switch to PBR.
         a("shading", v.shading);
         a("shadeMap", v.shadeMap);
+        a("shadeRamp", v.shadeRamp);
         a("matcapMap", v.matcapMap);
         a("shadeColor", v.shadeColor);
         a("shadeThreshold", v.shadeThreshold);
@@ -619,6 +620,7 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("clusterPixels", v.clusterPixels);
         a("clouds",v.clouds); a("cloudScale",v.cloudScale); a("cloudSpeed",v.cloudSpeed);
         a("cloudBands", v.cloudBands); a("cloudShade", v.cloudShade);
+        a("rampPhase", v.rampPhase);
         a("stars",v.stars); a("shafts",v.shafts); a("haze",v.haze); a("sunSize",v.sunSize);
         a("mistDensity",v.mistDensity); a("mistHeight",v.mistHeight); a("mistHalfHeight",v.mistHalfHeight);
         a("mistColor",v.mistColor); a("mistSun",v.mistSun);
@@ -1204,6 +1206,7 @@ void validateComponent(const Environment& environment) {
                 glm::all(glm::greaterThanEqual(env.cloudShade, Color(0))) &&
                 glm::all(glm::lessThanEqual(env.cloudShade, Color(1))),
             "expected cloudBands in [0,1] and a cloudShade color");
+    require(env.rampPhase >= 0 && env.rampPhase <= 1, "expected rampPhase in [0,1]");
     require(env.clouds>=0 && env.clouds<=1 && env.cloudScale>0 && env.stars>=0 && env.shafts>=0 &&
             env.haze>=0 && env.sunSize>0 && env.intensity>=0,"invalid atmosphere or sunlight");
 }

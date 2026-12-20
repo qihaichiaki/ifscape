@@ -88,7 +88,9 @@ void Scene::material(DrawData& out, const Mesh& mesh, const SurfaceMaps<Image>& 
                             property(slot.attenuationDistance, -1, mat.attenuationDistance));
         if (mode) {
             out.flags.y |= Illustrated;
-            f.illustration = {mode, map(slot.shadeMap, {}), map(slot.matcapMap, {}), 0};
+            if (mode == Hair)
+                out.flags.y |= FiberAxis;
+            f.illustration = {mode, map(slot.shadeMap, {}), map(slot.matcapMap, {}), map(slot.shadeRamp, {})};
             f.shade = linearTint(slot.shadeColor);
             f.ink = linearTint(slot.inkColor);
             f.ramp = {slot.shadeThreshold, slot.shadeSoftness, slot.highlight, slot.rimLight};
@@ -167,6 +169,8 @@ Json SurfaceInfo::maps(const Mesh* mesh) const {
     use(11, "sheenRoughness", slot.sheenRoughnessMap);
     if (!slot.shadeMap.empty())
         result["shadeMap"] = slot.shadeMap;
+    if (!slot.shadeRamp.empty())
+        result["shadeRamp"] = slot.shadeRamp;
     if (!slot.matcapMap.empty())
         result["matcapMap"] = slot.matcapMap;
     return result;
@@ -375,7 +379,7 @@ void Scene::environment(const Context& c, Viewport viewport) {
     state.cloudInk = Vec4(radiance(env.cloudShade), env.cloudBands);
     state.night = {env.moon, env.nebula, env.aurora, env.shafts};
     state.traceSettings = {env.shadowSoftness, camera.farPlane, env.occlusionRadius, 0};
-    state.reflection = {env.reflections, env.reflectionDistance, env.reflectionRoughness, 0};
+    state.reflection = {env.reflections, env.reflectionDistance, env.reflectionRoughness, env.rampPhase};
     state.reflected = uint4(0);
     state.transmitted = uint4(0);
     state.raster = {viewport.x, viewport.y, 0, 0};

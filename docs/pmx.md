@@ -15,6 +15,25 @@
 
 默认返回源文件 SHA-256、版本、网格及绑定规模、SDEF 和 QDEF 顶点数。加 `--details` 展开材质、贴图、骨骼、形变和刚体清单。所有索引从 0 开始。检查阶段不加载图片，也不生成模型。
 
+材质记录中的 `sphere` 是球面贴图索引，`sphereMode` 的 0、1、2、3 依次为关闭、相乘、相加和子纹理。`toon` 在 `sharedToon=false` 时指向外部贴图，在 `true` 时表示共享色带编号。外部贴图索引 −1 表示未绑定。目录中有贴图并不意味着当前材质使用它。对照 `edge`、`edgeScale` 与模型轮廓做调色参考，不能直接把 PMX 模型单位当作屏幕像素。
+
+### 读取外部 Toon 色带
+
+在仓库根目录运行下面的 Python 示例，选一个有独立 Toon 绑定的材质。函数按图片垂直中线从底部阴影采到顶部亮面，返回形状为 `(256, 3)` 的 0 到 1 范围 sRGB 数据。可将多行堆叠，保存为[明暗色带](illustration.md)供昼夜插值。共享色带文件需自行准备。球面相加贴图可作为 `matcapMap` 的调色起点，球面相乘和子纹理需另行适配。
+
+```python
+from pathlib import Path
+from toolchain.assets import pmx
+from toolchain.assets.pmx_glb import toon_curve
+
+path = Path("../MyGame/art/bell.pmx")
+model = pmx.load(path)
+for slot in model.materials:
+    if not slot.shared_toon and slot.toon >= 0:
+        row = toon_curve(path.parent, model, slot.toon)
+        print(slot.name, row[0], row[-1])
+```
+
 ## 选择和转换
 
 在 `MyGame/art/bell.json` 保存配方。这里的材质 0 绑定到贴图 0，形变 0 是顶点形变。请按实际清单修改。

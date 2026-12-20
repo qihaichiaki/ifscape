@@ -14,6 +14,7 @@ MAPS = (
     "sheenColorMap",
     "sheenRoughnessMap",
     "shadeMap",
+    "shadeRamp",
     "matcapMap",
 )
 SHADING = ("pbr", "cel", "skin", "face", "hair", "eye", "foliage")

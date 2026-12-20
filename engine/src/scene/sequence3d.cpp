@@ -134,6 +134,7 @@ Environment blend(const Environment& a,const Environment& b,float t) {
             &E::cloudScale,
             &E::cloudSpeed,
             &E::cloudBands,
+            &E::rampPhase,
             &E::stars,
             &E::shafts,
             &E::haze,

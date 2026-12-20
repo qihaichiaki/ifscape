@@ -124,6 +124,7 @@ def detail(session, mesh, names, args):
         ("occlusion", "orm", row.get("occlusionTexture"), "rgb" if ground else "r", "linear"),
         ("emissionMap", "emissionMap", row.get("emissiveTexture"), "rgb", "srgb"),
         ("shadeMap", "shadeMap", None, "rgba", "linear"),
+        ("shadeRamp", "shadeRamp", None, "rgba", "srgb"),
         ("matcapMap", "matcapMap", None, "rgb", "srgb"),
         *((k, k, view, channel, "srgb" if k == "sheenColorMap" else "linear") for k, (view, channel) in refs.items()),
     ):

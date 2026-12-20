@@ -5,7 +5,7 @@ import {same} from './trial.js';
 
 export const layerMaps=['clearcoatMap','clearcoatRoughnessMap','clearcoatNormal','anisotropyMap','sheenColorMap','sheenRoughnessMap'];
 export const volumeMaps=['refractionMap'];
-export const illustrationMaps=['shadeMap','matcapMap'];
+export const illustrationMaps=['shadeMap','shadeRamp','matcapMap'];
 export const maps=['albedo','normal','orm','emissionMap',...layerMaps,...volumeMaps,...illustrationMaps];
 export const shadingNames={pbr:'物理光照',cel:'分色',skin:'皮肤',face:'面部',eye:'眼睛',hair:'头发',foliage:'花叶'};
 export const layerDefaults={

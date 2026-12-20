@@ -11,7 +11,7 @@ import numpy as np
 from PIL import Image
 
 from toolchain.assets import art, pmx
-from toolchain.assets.pmx_glb import PmxScene, texture_path
+from toolchain.assets.pmx_glb import PmxScene, texture_path, toon_curve
 from toolchain.projects.project import Problem, scratch_dir, write_json
 
 
@@ -112,10 +112,24 @@ class PmxTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             scene.clip("Invalid", [0, np.nan], {301: [[0, 0, 0, 1], [0, .1, 0, .99]]})
 
+    def test_external_toon_orientation_and_sampling(self):
+        model = pmx.load(self.source)
+        image = Image.new("RGB", (3, 2), "#101050")
+        image.putpixel((1, 0), (255, 255, 255))
+        image.putpixel((1, 1), (0, 0, 0))
+        image.save(self.source.parent / "paint" / "ink.png")
+        row = toon_curve(self.source.parent, model, 0, samples=3)
+        np.testing.assert_allclose(row, [[0]*3, [.5]*3, [1]*3])
+        with self.assertRaises(ValueError):
+            toon_curve(self.source.parent, model, -1)
+
     def test_read_only_inventory_and_deliberate_conversion(self):
         before = self.source.read_bytes()
         inventory = self.run_asset("--details")
         self.assertEqual(inventory["details"]["bones"][1]["parent"], 0)
+        surface = inventory["details"]["materials"][0]
+        self.assertEqual((surface["sharedToon"], surface["toon"]), (True, 0))
+        self.assertEqual((surface["sphereMode"], surface["sphere"]), (0, -1))
         self.assertFalse(self.dest.exists())
         recipe = {"schema": "ifscape.pmx/1", "scale": .5, "names": {"0": "Root"},
                   "meshes": {"Flag": {"surfaces": {"Fabric": {"source": [0], "texture": 0}},

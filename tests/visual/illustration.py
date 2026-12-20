@@ -47,6 +47,13 @@ return {
         elseif f == 9 then
             c.environment({cloudShade="#c5a1ff", cloudBands=.92})
             c.ocean({waveBands=1})
+        elseif f == 10 then
+            c.set("dust", {visible=false})
+            c.camera3D({ortho=true, height=4, eye={0,0,6}, target={0,0,0}, far=40})
+            c.environment({shadows=false, clouds=0, rampPhase=0})
+            c.material3D("skin", "*", {shadeRamp="assets/two.png"})
+        elseif f == 11 then
+            c.environment({rampPhase=1})
         end
     end
 }
@@ -59,6 +66,9 @@ def fixture(root):
     (assets / "scripts/main.lua").write_text(SCRIPT, encoding="utf-8")
     Image.new("RGBA", (32, 32), (128, 128, 0, 0)).save(assets / "threshold.png")
     Image.new("RGB", (32, 32), (255, 213, 161)).save(assets / "foil.png")
+    ramp = Image.new("RGB", (16, 2), "#ff4545")
+    ramp.paste("#4545ff", (0, 1, 16, 2))
+    ramp.save(assets / "two.png")
     write_json(root / "game.json", dict(id="pigment", title="Pigment", width=720, height=360,
                scene="scenes/stage.json", script="assets/scripts/main.lua"))
     models = []
@@ -80,7 +90,7 @@ def run(work, reports, jobs):
     project = fixture(work / "game")
     exe = build(project, "windows", work / "windows", clean=False, no_build=False, quiet=True, jobs=jobs, dev=True)
     steps = []
-    for f in range(10):
+    for f in range(12):
         if f:
             steps.append(dict(op="advance", frames=1))
         steps.extend((dict(op="capture", name=f"f{f}", gameOnly=True), dict(op="snapshot", name=str(f))))
@@ -94,7 +104,7 @@ def run(work, reports, jobs):
     require(stages[2]["ink"] and stages[5]["ink"], "single and multi-sampled outlines")
     require(stages[7]["effects"]["fieldCandidates"] > 0, "missing sorted particles")
     frames = []
-    for f in range(10):
+    for f in range(12):
         with Image.open(reports / f"f{f}.png") as image:
             frames.append(np.asarray(image.convert("RGB"), np.float32))
 
@@ -108,7 +118,8 @@ def run(work, reports, jobs):
         ("view capture", changed(3, 4, slice(151, 209), slice(39, 93)), 1400),
         ("sun shafts after GPU particle sort", changed(6, 7), 8000),
         ("painted clouds", changed(8, 9, slice(0, 100)), 15000),
-        ("wave bands", changed(8, 9, slice(289, 359)), 800)
+        ("wave bands", changed(8, 9, slice(289, 359)), 800),
+        ("ramp phase", changed(10, 11, slice(156, 204), slice(163, 206)), 1750),
     ]
     for name, count, threshold in checks:
         require(count > threshold, f"{name} changed only {count} pixels")

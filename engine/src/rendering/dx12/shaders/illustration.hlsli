@@ -77,6 +77,19 @@ struct Paint {
     float3 ambient;
 };
 
+// Artist-authored transfer from shadow to light. Sample row centres, even
+// in a two-row day/night palette. A screen derivative across a terminator
+// must never pull in another row through an implicitly selected mip level.
+float4 rampSample(uint id, float amount) {
+    Texture2D<float4> palette = ResourceDescriptorHeap[NonUniformResourceIndex(id)];
+    uint w,h;
+    palette.GetDimensions(w,h);
+    float2 span = float2(w,h);
+    float2 position = float2(saturate(amount),frame.reflection.w);
+    float4 value = palette.SampleLevel(linearClamp, (.5 + position*(span - 1)) / span, 0);
+    return float4(linearColor(value.rgb), value.a);
+}
+
 Paint illustrate(Vertex i, DrawData item, MaterialPoint s, float3 n, float3 v,
                  float z, float3 local, float3 env, float visibility, float cloud, float ao) {
     FinishData m = finishes[item.finish - 1];
@@ -100,7 +113,7 @@ Paint illustrate(Vertex i, DrawData item, MaterialPoint s, float3 n, float3 v,
 
     float lit;
     if (portrait) {
-        lit = faceRamp(i.forward, sun, mask.rg, m.illustration.y != 0, m.ramp.x, m.ramp.y);
+        lit = faceRamp(i.axis, sun, mask.rg, m.illustration.y != 0, m.ramp.x, m.ramp.y);
         if (mode == Eye) lit = .76 + .24 * lit;
     } else {
         float terminator = nl + mask.r - .5;
@@ -126,11 +139,20 @@ Paint illustrate(Vertex i, DrawData item, MaterialPoint s, float3 n, float3 v,
     float slope = portrait ? 1 : .90 + .14 * saturate(nl);
     float shade = portrait ? 1 : lerp(.86,1.04,saturate(.55 + .5 * n.y));
     float3 tint = lerp(cool * shade, keyTint * slope, lightBand);
+    if (m.illustration.w) {
+        float4 tone = rampSample(m.illustration.w, lightBand);
+        float3 incident = lerp(airTint * shade, keyTint * slope, lightBand);
+        tint = lerp(tint, incident * tone.rgb, tone.a);
+    }
     float ambientWeight = lerp(1, ao, portrait ? .055 : skin ? .27 : .52);
     float3 color = base * tint * fill * ambientWeight;
     if (mode == Face && m.illustration.y && m.accents.z > .009 && m.accents.x > 0 &&
         !(item.flags.y & Transparent) && frame.contact.x) {
         float shadowLine = fringe(i.clip.xy, z, screenKey, m.accents.z) * mask.a;
+        if (m.illustration.w) {
+            float4 dark = rampSample(m.illustration.w, 0);
+            cool = lerp(cool, airTint * dark.rgb, dark.a);
+        }
         color *= lerp(1, cool, .72 * shadowLine);
     }
     if (skin) {
@@ -147,11 +169,18 @@ Paint illustrate(Vertex i, DrawData item, MaterialPoint s, float3 n, float3 v,
     float tight = .995 - .11 * s.rough;
     float gloss = .65 * band(tight,.011 + .039 * s.rough,nh) + .35 * band(tight - .14,.055,nh);
     if (strands) {
-        float3 eyeHalf = safeUnit(v + float3(.28 * sun.x, .74 + .18 * sun.y, .28 * sun.z));
-        float crown = dot(n, eyeHalf);
-        float stroke = band(.935,.022,crown) * (1 - band(.99,.012,crown));
-        float highlight = band(.982,.015,crown);
-        gloss = (.58 * stroke + .58 * highlight) * smoothstep(-.04,.34,n.y) * (.38 + .62 * nv);
+        float3 pole = safeUnit(i.axis);
+        float3 fiber = safeUnit(pole - n * dot(n, pole));
+        float3 halfSky = safeUnit(v + .36 * sun + float3(0,.48,0));
+        float flow = dot(fiber,halfSky) + (mask.g - .5)*.34;
+        // Two ribbons on a tangent field, with filtered ends rather than
+        // a round solid highlight over the crown. Fade the singular pole.
+        float ribbon = 1 - band(.049,.023,abs(flow));
+        float slash = 1 - band(.015,.012,abs(flow - .103));
+        float cap = dot(n,halfSky);
+        float arc = smoothstep(.20,.83,cap) * (1 - smoothstep(.85,.985,abs(dot(n,pole))));
+        float glare = band(.67,.35,cap) * (1 - band(.49,.22,abs(flow)));
+        gloss = (.67 * ribbon + .45 * slash + .109 * glare) * arc * (.42 + .58*nv);
     }
     if (mode == Eye) {
         gloss = band(.9975,.0018,nh);
@@ -168,6 +197,8 @@ Paint illustrate(Vertex i, DrawData item, MaterialPoint s, float3 n, float3 v,
     float metallic = s.metal;
     float3 sheen = lerp(float3(.88,.93,1), .42 + base * .84, metallic);
     float3 glint = sheen * gloss * (.26 + .74 * shadow) * (.5 + .5 * lit);
+    if (strands)
+        glint = gloss * (.37 + .63 * shadow) * (.42 + .58 * lit) * lerp(float3(.38,.54,.95),sheen,shadow);
     if (m.illustration.z) {
         // View-space capture, stabilised towards the edge of wide lenses.
         float3 normal = n + (1 - nv) * (v + safeUnit(frame.vp[3].xyz));

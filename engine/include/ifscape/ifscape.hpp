@@ -73,18 +73,18 @@ struct Material3D {
     bool pin=false; // wind weight from TEXCOORD_0.y, 0 fixed, 1 free
     // D3D12 illustrative lighting. A named mode selects a light response,
     // never a character or a mesh name. Line widths are in 1080p pixels.
-    std::string shading = "pbr", shadeMap, matcapMap;
+    std::string shading = "pbr", shadeMap, matcapMap, shadeRamp;
     Color shadeColor{.72f, .68f, .85f, 1}, inkColor{.15f, .11f, .22f, .85f};
     float shadeThreshold = -.05f, shadeSoftness = .08f;
     float rimLight = .2f, highlight = .25f, inkWidth = 0, matcapStrength = 1;
     float shadowStart = 0; // skip nearby occluders along a sun ray, in metres
     // Provenance of this resolved value. Snapshots remain self-contained.
     std::string sourceFile;
-    std::array<const std::string*, 13> textures() const {
+    std::array<const std::string*, 14> textures() const {
         return {
             &albedo,          &normal,        &orm,           &emissionMap,   &clearcoatMap,     &clearcoatRoughnessMap,
             &clearcoatNormal, &anisotropyMap, &refractionMap, &sheenColorMap, &sheenRoughnessMap,
-            &shadeMap,        &matcapMap};
+            &shadeMap,        &matcapMap,     &shadeRamp};
     }
     bool operator==(const Material3D&) const = default;
 };
@@ -450,6 +450,7 @@ struct Environment {
     float clouds = 0, cloudScale = 1, cloudSpeed = 1, stars = 0, shafts = 0;
     // Native illustrated cumulus. Shade is an sRGB sky-fill tint.
     float cloudBands = 0;
+    float rampPhase = 0; // first to last row of illustrated material ramps
     Color cloudShade{.64f, .76f, .96f, 1};
     float haze = 0, sunSize = 1;
     // Extinction per metre at mistHeight, halved for every mistHalfHeight above.

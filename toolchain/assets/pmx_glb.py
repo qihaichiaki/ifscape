@@ -28,6 +28,27 @@ def texture_path(directory: Path, model: Model, index: int) -> Path:
     return path
 
 
+def toon_curve(directory: Path, model: Model, index: int, samples=256):
+    """Read an external MMD toon image as an sRGB shadow-to-light row.
+
+    PMX uses the vertical centre line of a toon image. For a shared toon,
+    callers must provide their own palette instead of a texture index.
+    """
+    from PIL import Image
+
+    if not isinstance(samples, int) or not 2 <= samples <= 4096:
+        raise ValueError("Expected between 2 and 4096 toon samples")
+    with Image.open(texture_path(directory, model, index)) as image:
+        if max(image.size) > 8192:
+            raise ValueError("Toon image exceeds 8192 pixels on one axis")
+        left, right = (image.width - 1) // 2, image.width // 2
+        strip = image.crop((left, 0, right + 1, image.height)).convert("RGB")
+        ramp = np.array(strip, dtype=np.float32)[::-1].mean(axis=1) / 255
+    axis = np.linspace(0, 1, len(ramp))
+    x = np.linspace(0, 1, samples)
+    return np.column_stack([np.interp(x, axis, c) for c in ramp.T]).astype(np.float32)
+
+
 class PmxScene(BinaryScene):
     def __init__(self, model: Model, *, scale: float, origin=(0, 0, 0), names=None):
         if isinstance(scale, bool) or not isinstance(scale, Real) or not np.isfinite(scale) or scale <= 0:

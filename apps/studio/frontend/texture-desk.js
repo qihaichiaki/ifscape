@@ -211,6 +211,9 @@ export class TextureDesk{
     const hint=editKey(key)==='orm'&&!this.detail?.terrain?
       'R 遮蔽 · G 粗糙度 · B 金属度。替换 ORM 会同时接管三个通道。':
       ({albedo:'RGB 为基色，A 为透明度。',normal:'RGB 切线空间法线。',emissionMap:'RGB 发光色。',
+        shadeMap:'线性遮罩。脸部 R、G 控制左右来光阈值。发丝 G 控制亮带偏移。B 调节高光。',
+        shadeRamp:'从左到右依次为背光、过渡和亮面。多行时在「调色」用色带行插值。',
+        matcapMap:'用视图空间法线取样。检查转动镜头时的反光位置。',
         refractionMap:'R 乘以透过率。黑色区域不透光，白色区域保持原值。',
         sheenColorMap:'RGB 按 sRGB 解码后乘绒面颜色。黑色区域不显示绒面。',
         sheenRoughnessMap:'用 A 通道乘绒面粗糙度，可与绒面颜色共用一张图。',
@@ -218,7 +221,7 @@ export class TextureDesk{
         clearcoatNormal:'清漆层独立的切线空间法线。',anisotropyMap:'RG 表示切平面方向，B 乘拉丝强度。'}[key]||'');
     const box=$('.map-hero',root);
     box.innerHTML=`<div class="map-detail"><strong>${heading}</strong>
-        <span>${origin} · ${['albedo','emissionMap','sheenColorMap','matcapMap'].includes(key)?'sRGB':'线性'}</span></div>
+        <span>${origin} · ${this.detail?.maps[key]?.space==='srgb'?'sRGB':'线性'}</span></div>
       ${ref?`<i></i><div class="map-detail"><span class="clip" title="${esc(title(ref))}">${esc(short(ref))}</span><small></small></div>
         <div class="map-channels">${Object.keys(label).map(c=>`<button data-channel="${c}" aria-pressed="${this.channel===c}">${label[c]}</button>`).join('')}</div>`:''}
         <div class="hint">${hint}</div>`;

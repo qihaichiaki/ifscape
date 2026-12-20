@@ -78,6 +78,7 @@ ENVIRONMENT = {
     "temporalSharpness": 0.18,
     "clouds": 0,
     "cloudBands": 0,
+    "rampPhase": 0,
     "cloudShade": [0.64, 0.76, 0.96, 1],
     "cloudScale": 1,
     "cloudSpeed": 1,

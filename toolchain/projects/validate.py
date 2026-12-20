@@ -798,7 +798,7 @@ class Check:
             vectors={"direction": 3, "wind": 2, "mirrorPoint": 3, "mirrorNormal": 3},
             colors="sky horizon ground sun ambient mistColor cloudShade",
             numbers="intensity fogStart fogEnd shadowSize exposure bloom bloomThreshold vignette saturation "
-            "ambientOcclusion occlusionRadius clouds cloudScale cloudSpeed cloudBands stars shafts haze sunSize "
+            "ambientOcclusion occlusionRadius clouds cloudScale cloudSpeed cloudBands rampPhase stars shafts haze sunSize "
             "shadowSoftness moon nebula aurora iblIntensity iblRotation iblBackground mirrorScale "
             "mistDensity mistHeight mistHalfHeight mistSun temporalSharpness renderScale clusterPixels contrast warmth tint lookStrength "
             "irradianceIntensity irradianceBlend irradianceBias "
@@ -811,7 +811,7 @@ class Check:
             positive="occlusionRadius cloudScale sunSize reflectionDistance reflectionThickness",
             nonnegative="intensity bloom bloomThreshold saturation stars shafts haze nebula aurora iblIntensity "
             "mistDensity",
-            unit="vignette ambientOcclusion clouds cloudBands shadowSoftness moon iblBackground mirrorScale mistSun "
+            unit="vignette ambientOcclusion clouds cloudBands rampPhase shadowSoftness moon iblBackground mirrorScale mistSun "
             "temporalSharpness lookStrength irradianceBlend reflections",
         )
         for field, low, high in (

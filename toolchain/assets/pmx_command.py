@@ -34,6 +34,8 @@ def inventory(model, details):
     if details:
         info["details"] = {
             "materials": [{"index": i, "name": m.name, "texture": m.texture, "triangles": m.count,
+                           "toon": m.toon, "sharedToon": m.shared_toon, "sphere": m.sphere,
+                           "sphereMode": m.sphere_mode, "edge": m.edge, "edgeScale": m.edge_scale,
                            "diffuse": m.diffuse, "doubleSided": bool(m.flags & 1)}
                           for i, m in enumerate(model.materials)],
             "textures": [{"index": i, "file": t} for i, t in enumerate(model.textures)],

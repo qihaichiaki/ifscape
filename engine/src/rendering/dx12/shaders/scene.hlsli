@@ -35,7 +35,7 @@ struct SceneData {
     float4 lens;          // near, far, sharpness, frame
     uint4 lightGrid;      // columns, rows, words, mask SRV
     uint4 contact;        // depth, surface normals, visibility, scratch
-    float4 reflection;   // strength, ray length, roughness threshold, reserved
+    float4 reflection;   // strength, ray length, roughness threshold, material ramp phase
     uint4 reflected;     // incident radiance, receiver surface, filter, other radiance rays
     uint4 transmitted;   // refracted radiance, receiver, filter, active draw count
     float4 focusRegion;   // world center and radius in metres
@@ -75,7 +75,7 @@ struct FinishData {
     uint refractionMap, reserved;
     float4 sheen; // linear color and perceptual roughness
     uint4 sheenMaps; // sRGB color, roughness in alpha
-    uint4 illustration; // mode, threshold map, matcap, reserved
+    uint4 illustration; // mode, threshold map, matcap, shade ramp
     float4 shade;       // linear shade tint and strength
     float4 ink;         // linear ink color and opacity
     float4 ramp;        // threshold, half-width, highlight, rim light
@@ -143,4 +143,5 @@ static const uint PoseTrace = 128u; // Shared BLAS in the actor's coordinate spa
 static const uint Transmissive = 256u, VolumeBoundary = 512u;
 static const uint Clustered = 1024u;
 static const uint Illustrated = 2048u;
+static const uint FiberAxis = 4096u;
 static const uint Cel = 1u, Skin = 2u, Face = 3u, Hair = 4u, Eye = 5u, Foliage = 6u;

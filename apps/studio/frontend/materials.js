@@ -23,7 +23,7 @@ const modes={
   pbr:'当前使用物理光照。切换到其他模式预览下方参数，切回物理光照后保留参数。',
   face:'以头部 +Z 为正面。遮罩 R、G 分别存 −X、+X 来光的分界，B 为高光，A 为额前发影。发影需开启描线并将阴影起点调至 0.01 米以上。',
   eye:'遮罩 R 调虹膜亮度，G 控制下部反射，B、A 控制高光和边光。',
-  hair:'转动镜头检查发冠亮带。遮罩 R 调受光程度，B 和 A 控制高光与边光。',
+  hair:'转动镜头检查发冠亮带。遮罩 R 调受光程度，G 调亮带位置，B 和 A 控制高光与边光。',
   skin:'用较暖的暗色观察明暗交界。遮罩 R 调受光程度，B 和 A 控制高光与边光。',
   foliage:'可在「表面」同时调节薄片背光。遮罩 R 调受光程度，B 和 A 控制高光与边光。',
   cel:'遮罩 R 以 0.5 为中性，越亮越偏向受光。B、A 分别控制高光和边光。'
@@ -203,7 +203,8 @@ class Materials extends Trial{
         '<h3>描线与反光</h3>'+color('inkColor','线色')+scalar('inkAlpha','线条浓度')+
         scalar('inkWidth','线宽 px',4,.05,0,true)+scalar('highlight','高光',4,.01,0,true)+
         scalar('rimLight','边光',4,.01,0,true)+scalar('matcapStrength','反光强度',4,.01,0,true)+
-        '<p class="hint">线宽以 1080p 为准。反光图按视线取样，受高光和遮罩 B 共同影响。</p><div id="mapDesk"></div>';
+        '<p class="hint">线宽以 1080p 为准。反光图按视线取样，受高光和遮罩 B 共同影响。</p>'+
+        '<p class="hint">色带从左到右为背光到受光。A 通道控制替换染色的程度。在「调色」切换色带行。</p><div id="mapDesk"></div>';
     }else if(tab==='library'){
       html='<div id="matLibrary"></div>';
     }else if(tab==='layers'){

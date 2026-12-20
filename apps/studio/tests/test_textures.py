@@ -109,13 +109,14 @@ class Textures(unittest.TestCase):
         self.assertEqual(self.read()["origin"], "wildcard")
 
     def test_illustration_textures(self):
-        slot = {"shading": "face", "shadeMap": MASK, "matcapMap": MASK, "shadeThreshold": -0.14}
+        slot = {"shading": "face", "shadeMap": MASK, "matcapMap": MASK, "shadeRamp": MASK, "shadeThreshold": -0.14}
         self.session.doc.edit({"changes": [{"path": self.read()["path"], "value": slot}]}, "cli")
         maps = self.read()["maps"]
         self.assertEqual(maps["shadeMap"]["space"], "linear")
         self.assertEqual(maps["shadeMap"]["channels"], "rgba")
         self.assertEqual(maps["matcapMap"]["space"], "srgb")
-        for key in ("shadeMap", "matcapMap"):
+        self.assertEqual(maps["shadeRamp"]["space"], "srgb")
+        for key in ("shadeMap", "matcapMap", "shadeRamp"):
             self.assertEqual(maps[key]["current"], {"file": MASK})
             self.assertEqual(maps[key]["via"], "slot")
         self.session.doc.travel(True)

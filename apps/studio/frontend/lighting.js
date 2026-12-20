@@ -57,6 +57,7 @@ export const lightingTabs=[
   ]],
   ['grade','调色','environment',[
     '调色与成像',['look','查色表'],['lookStrength','混合强度',0,1],
+    ['rampPhase','色带行',0,1,.005],
     ['filmic','电影映射'],['exposure','曝光 EV',-4,4,.05],
     ['warmth','冷暖',-1,1],['tint','色调',-1,1],['contrast','对比度',.25,2],
     ['saturation','饱和度',0,2],['vignette','暗角',0,1],
