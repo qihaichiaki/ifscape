@@ -294,9 +294,9 @@ Json Runtime::observe(const Json& request, const Json* pixels) {
         }
     }
     // Screen-space annotations belong only to the original player view.
-    const bool camera = request.contains("camera2d") || request.contains("camera3d");
+    const bool cameraOverride = request.contains("camera2d") || request.contains("camera3d");
     const bool lighting = request.contains("environment") || request.contains("ocean");
-    if (!sequence && !camera && !lighting && !request.contains("preview") && !request.contains("previews") &&
+    if (!sequence && !cameraOverride && !lighting && !request.contains("preview") && !request.contains("previews") &&
         !request.contains("hidden") && !request.contains("additions"))
         view.regions_ = c.regions_;
     auto& world=view.world;
@@ -304,7 +304,7 @@ Json Runtime::observe(const Json& request, const Json* pixels) {
         world.media_ = live_->assets;
         world.sockets_ = live_->socketCache;
     }
-    if (camera || lighting || !edits.empty()) {
+    if (cameraOverride || lighting || !edits.empty()) {
         // Validate the complete proposed batch with the ordinary scene decoder.
         Json setup={{"name","observer"},{"entities",Json::array()}};
         for (const auto* key:{"camera2d","camera3d"})

@@ -8,7 +8,8 @@ namespace ifscape::render::cameraHistory {
 inline constexpr Vec2 sequence[] = {{5, 9},    {13, 15}, {-5, -1}, {-1, -7},  {-9, 5},  {-13, 13}, {9, -9}, {3, -3},
                                     {-7, -13}, {-3, 11}, {15, 7},  {-11, -5}, {7, -15}, {11, 1},   {1, 3},  {-15, -11}};
 inline bool cut(const Camera3D& before, const Camera3D& now) {
-    if (now.ortho != before.ortho || now.nearPlane != before.nearPlane || now.farPlane != before.farPlane)
+    if (now.shot != before.shot || now.ortho != before.ortho || now.nearPlane != before.nearPlane ||
+        now.farPlane != before.farPlane)
         return true;
     const Vec3 oldRay = before.target - before.eye, newRay = now.target - now.eye;
     const float zoom = now.ortho ? now.height / before.height : now.fov / before.fov;
