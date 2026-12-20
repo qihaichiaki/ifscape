@@ -200,6 +200,17 @@ class Motion(unittest.TestCase):
         with self.assertRaises(Problem):
             lock_sole(points, phase, [(.8, .1), (.05, .32)], floor, stride, True)
 
+    def test_wrapped_contact_counts_baked_and_controller_travel_once_each(self):
+        phase = np.linspace(0, 1, 101)
+        motion = np.array([0.4, 0.0, 1.8])
+        extra = np.array([0.1, 0.0, 0.5])
+        points = phase[:, None] * motion
+        locked, _ = lock_sole(points, phase, [(0.85, 0.08)], np.zeros_like(phase), extra, True, motion)
+        np.testing.assert_allclose(locked[-1] - locked[0], motion)
+        held = locked + phase[:, None] * extra
+        held[:9] += motion + extra
+        np.testing.assert_allclose(np.ptp(held[(phase <= 0.08) | (phase >= 0.85)], axis=0), 0, atol=1.0e-8)
+
     def test_pelvis_drop_is_bounded_and_a_budget_can_reject_unreachable_contacts(self):
         contact = self.cfg["clips"]["step"]
         contact["travel"] = [0., 2.38]

@@ -79,6 +79,7 @@ python ifscape.py asset gait assets/actor.glb --left ball_l --right ball_r --idl
 输出文件只有播放器所需的 `sync, clips, events`。动作按速度排序，脚步事件用原节点名作标签。指定 `--idle` 时自动补上零速动作，并把脚步触发下限设在最慢步行速度的四分之一。可手动细调。命令的 JSON 报告另含原件摘要、`profile` 以及各段的 `clips` 数据。
 
 - 默认 `--pace auto` 优先使用作者的每周期行程。`speedSource` 为 `rootMotion` 时来自已提取的曲线，`source` 表示模型姿势中还带有位移。见到 `motionInPose` 警告时，先分离根运动再做控制器驱动。纯原地动作通过支撑脚向后运动的速度估算前进速度，报告会给出 `estimatedSpeed`。
+- 用 [`retarget-plan --plant`](retarget.md#让不同身材的角色落脚) 校准过的动作，可直接沿用支撑窗。只有左右挂点在中立姿势下与对应踝部承重点相距不超过 0.1 毫米，报告才会标记 `contactSource: retarget`。其他挂点仍使用 `estimated`。原地动作带有额外控制器行程时，`speedSource: contacts` 表示沿用这段行程。已校准的窗口不受 `--clearance` 影响。
 - `--pace support` 适合用控制器决定行程的角色。它对左右脚各自的支撑期拟合向后速度，取二者均值作为该片段的 `speed` 阈值。`authoredSpeed` 记录可用的原始速度。原片和 `rootDelta` 都保持不变。玩法在这个模式下可以按实速混合，不要再把根增量加到控制器位移上。
 - 相邻片段均按支撑速度拟合时，分析器还会在共同支撑区间对实际混合姿势采样。报告 `midpoint` 给出按线性行程和拟合行程估计的两脚累计滑动。拟合能减少滑动且两脚行进方向一致时，才在配置里写入 `midStride`。这个值只在传入 `distance` 时用于推进相位。
 - `stride` 为当前速度下一整周期的行程，`directionXZ` 为前进方向。`contacts` 列出各脚接触相位区间 `[start, end)`，跨接缝时 `end` 可大于 1。`slide` 是原始轨迹上标记点在该区间累计走过的水平距离。`controlledSlide` 是按所选速度匀速移动时的估算。纯原地片段两项均为估算。单位为米。`contactSlide` 提醒某一侧 `slide` 超过 4 厘米，`unevenTiming` 提醒两次触地间隔偏离半周期超过 0.1。

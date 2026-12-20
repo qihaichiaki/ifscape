@@ -161,7 +161,7 @@ def coverage(job, warnings):
     return clips
 
 
-def analyze(source, target, names, prefix, root, overrides):
+def analyze(source, target, names, prefix, root, overrides, plant=None, clearance=None):
     with library(source, motion_only=True) as src, library(target) as dst:
         chosen = selection(src, dst, names, prefix)
         profile, roles, methods = suggest(src, dst, root, overrides)
@@ -170,6 +170,17 @@ def analyze(source, target, names, prefix, root, overrides):
         warnings = []
         segments = calibration(job, roles, warnings)
         clips = coverage(job, warnings)
+        valid(clearance is None or plant, "/clearance", "Use --clearance with --plant")
+        if plant:
+            from .retarget_contacts import prepare
+
+            contacts = prepare(job, roles, plant, 0.011 if clearance is None else clearance)
+            warnings.append(
+                {
+                    "code": "soles",
+                    "message": "Sole offsets and heels are estimated from the ankle and toe joints. Check actual shoes.",
+                }
+            )
         by_node = {i: key for key, i in roles.items()}
         pairs = [
             {"source": src.label(i), "target": dst.label(j), "method": methods.get(i, "name"), "role": by_node.get(i)}
@@ -186,6 +197,7 @@ def analyze(source, target, names, prefix, root, overrides):
             )
         return {
             "status": "review" if warnings else "ready",
+            **({"plant": contacts} if plant else {}),
             "profile": profile,
             "warnings": warnings,
             "pairs": pairs,
