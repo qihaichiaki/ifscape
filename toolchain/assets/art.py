@@ -25,6 +25,7 @@ def register(command):
         blender,
         gait,
         instances,
+        lod,
         motion_index,
         partition,
         terrain,
@@ -37,6 +38,7 @@ def register(command):
 
     audit.register(actions)
     batch.register(actions)
+    lod.register(actions)
     blender.register(actions)
     gait.register(actions)
     instances.register(actions)
@@ -219,6 +221,10 @@ def dispatch(args):
         from . import batch
 
         return batch.dispatch(args)
+    if args.action == "lod":
+        from . import lod
+
+        return lod.dispatch(args)
     if args.action == "instances":
         from . import instances
 
