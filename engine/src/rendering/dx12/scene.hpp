@@ -120,6 +120,7 @@ struct Scene {
     std::map<std::string, std::shared_ptr<Instances>, std::less<>> placements_;
     std::map<const RawBuffer*, uint> references_;
     std::map<const std::vector<Mat4>*, uint> palettes_;
+    std::map<std::string_view, uint> paletteValues_;
     PosePool poses_;
     std::vector<uint8_t> mask_;
     std::vector<float> morph_;

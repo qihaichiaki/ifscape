@@ -188,6 +188,7 @@ std::vector<GpuAddress> Scene::trim(const Assets::Names& keep) {
         d_.retire(row.second);
         return true;
     });
+    paletteValues_.clear();
     poses_ = {};
     palettes_.clear();
     std::erase_if(models_, [&](auto& row) {
