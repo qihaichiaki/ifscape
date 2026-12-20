@@ -28,6 +28,12 @@ import numpy as np
 SCRIPT = """
 return {
   update=function(c)
+    if c.entity("fade") then
+      local z=4.5+math.min(c.frame,8)*.375
+      if c.frame>8 then z=7.125-math.max(0,c.frame-40)*.039 end
+      c.camera3D({eye={0,0,z},target={0,0,0}})
+      return
+    end
     if c.entity("route") then
       c.stream3D({{(c.frame>=3 and c.frame<6) and 100 or 0,0,0}})
       return
@@ -85,6 +91,41 @@ def fixture(root, side):
     distant = Mesh("distant")
     distant.post((0, -0.35, 0), (0, 5, 0), 1.24, "73aa88", 0, 4)
     (assets / "far.glb").write_bytes(BinaryScene(distant).bytes())
+    for tag, color in (("nearRed", "ff1010"), ("farBlue", "1010ff")):
+        card = Mesh("panel")
+        card.box((0, 0, 0), (5, 5, 0.1), color)
+        (assets / f"{tag}.glb").write_bytes(BinaryScene(card).bytes())
+    (assets / "one.instances").write_bytes(compile_instances([{}]))
+    panel = dict(model="assets/nearRed.glb", lodModel="assets/farBlue.glb", lodDistance=7.5, fadeDistance=3, unlit=True)
+    for samples in (1, 4):
+        write_json(
+            root / f"scenes/fade{samples}.json",
+            dict(
+                name="fade",
+                camera3d=dict(eye=[0, 0, 4.5], target=[0, 0, 0], ortho=True, height=3.7),
+                entities=[
+                    dict(id="fade", mesh=dict(panel, instances="assets/one.instances")),
+                    dict(
+                        id="background",
+                        position=[0, 0, -0.15],
+                        scale=[12, 8, 0.1],
+                        mesh=dict(model="@cube", unlit=True, color="#00ff00"),
+                    ),
+                ],
+                environment=dict(
+                    ambientOcclusion=0,
+                    shadows=False,
+                    bloom=0,
+                    vignette=0,
+                    fxaa=False,
+                    fogStart=30,
+                    fogEnd=50,
+                    samples=samples,
+                    temporalAA=True,
+                    temporalSharpness=0,
+                ),
+            ),
+        )
     camera = dict(eye=[0, 7, 19], target=[0, 2, -8], fov=51, far=180)
     env = dict(
         sky="#517eb4",
@@ -256,6 +297,46 @@ def run(work, reports, jobs, side):
         require(before["gpu"]["stage"]["placements"] == after["gpu"]["stage"]["placements"], "placement reentry")
         shots = [item["sha256"] for item in road["captures"]]
         require(shots[0] == shots[-1] != shots[1], "incorrect cell visual lifetime")
+    steps = [capture(0)]
+    for frame in range(1, 9):
+        steps.extend([dict(op="advance", frames=1), capture(frame)])
+    for samples in (1, 4):
+        tag = f"fade{samples}"
+        fade = visit(tag, steps)["final"]["resources"]["gpu"]
+        variation = []
+        red = []
+        for frame in range(9):
+            with Image.open(reports / f"auto-{tag}" / f"f{frame}.png") as im:
+                section = np.asarray(im.convert("RGB"), dtype="f")[152:280, 320:448]
+            require(section[:, :, 1].max() < 110, "crack between LODs")
+            variation.append(round(float(section[:, :, 0].std()), 3))
+            red.append(round(float(section[:, :, 0].mean()), 3))
+        summary[tag] = dict(red=red, variation=variation)
+        require(all(a > b for a, b in zip(red, red[1:])), red)
+        if fade["device"]["compute"] and fade["stage"]["samples"] == 4:
+            require(max(variation[i] for i in (2, 4, 6)) < 2, "whole-pixel pattern remains at exact MSAA ratios")
+            require(max(variation) < max(summary["fade1"]["variation"]) * 0.6, "no subpixel fade improvement")
+        print(tag, summary[tag], flush=True)
+    if fade["device"]["compute"] and fade["stage"]["samples"] == 4:
+        # Hold 1/8 coverage (half of one MSAA tap) before a slow dolly.
+        steps = [dict(op="advance", frames=23)]
+        for frame in range(24, 65):
+            steps.extend([dict(op="advance", frames=1), capture(frame)])
+        visit("fade4", steps, history=23)
+        regions = []
+        for frame in range(24, 65):
+            with Image.open(reports / "auto-fade4" / f"f{frame}.png") as im:
+                regions.append(np.asarray(im.crop((320, 152, 448, 280)), dtype="f")[:, :, 0])
+        hold, dolly = np.asarray(regions[:17]), np.asarray(regions[17:])
+        stats = dict(
+            still=float(hold.std((1, 2)).mean()),
+            flicker=float(np.abs(np.diff(hold, axis=0)).mean()),
+            moving=float(dolly.std((1, 2)).mean()),
+            change=float(dolly[-1].mean() - dolly[0].mean()),
+        )
+        require(stats["still"] < 2 and stats["flicker"] < 0.6, stats)
+        require(stats["moving"] < 6 and stats["change"] > 35, stats)
+        summary["fractional"] = stats
     print(summary, flush=True)
     write_json(reports / "summary.json", summary)
 

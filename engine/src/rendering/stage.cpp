@@ -310,6 +310,8 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
     program.use();
     program.set("viewProjection",vp); program.set("albedoMap",0);
     program.set("wind",Vec3(wind_,float(time_)));
+    const int samples = pass == Pass::Opaque ? pipeline_.coverage.samples() : 1;
+    program.set("fadeSamples", samples <= 16 ? samples : 1);
     glEnable(GL_DEPTH_TEST); glDepthFunc(GL_LESS); glDepthMask(GL_TRUE); glDisable(GL_BLEND);
     glBindBufferBase(GL_UNIFORM_BUFFER,0,bones_.id());
     glBindBuffer(GL_UNIFORM_BUFFER,bones_.id());

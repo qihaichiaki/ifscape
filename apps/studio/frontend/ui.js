@@ -70,7 +70,8 @@ export const fileUrl = (name,tag)=>'resource/'+name.split('/').map(encodeURIComp
   (tag?'?v='+encodeURIComponent(tag):'');
 export const clientId=uid();
 export async function api(path,data={}) {
-  const res=await fetch(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...data,clientId})});
+  const headers={'Content-Type':'application/json','Ifscape-Document':'shared-v1'};
+  const res=await fetch(path,{method:'POST',headers,body:JSON.stringify({...data,clientId})});
   if (!res.ok) throw Error('本地服务不可用 '+res.status);
   const offset=res.headers.get('Ifscape-Frame-Offset');
   let reply;
@@ -84,6 +85,14 @@ export async function api(path,data={}) {
     reply.image=new ImageData(new Uint8ClampedArray(data,start),w,h);
   }else reply=await res.json();
   if(!reply.ok) {const ex=Error(reply.error?.message||'操作失败'); ex.info=reply.error;throw ex;}
+  const doc=(path==='sync'?reply.state:reply)?.document;
+  if(doc?.sharedBaseline===true){
+    // Field edits replace the affected values and world rows. The source
+    // remains the snapshot received when the document was clean.
+    doc.source=doc.values;
+    doc.originalWorld=doc.world;
+    delete doc.sharedBaseline;
+  }
   return reply;
 }
 export function errorLabel(err) {

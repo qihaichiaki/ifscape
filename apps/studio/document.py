@@ -313,7 +313,10 @@ class Document:
         self.three = stage3d(scene, self.expanded(scene)) or any(
             any(key in entity for key in ("mesh", "light", "probe", "body3d")) for entity in templates
         )
-        self.replace({})
+        # The bytes above have already been parsed and checked. As after a
+        # save, the active document can share this immutable source until an
+        # edit materializes a new version.
+        self._install({}, self.source)
 
     @property
     def source_hashes(self):
@@ -570,8 +573,16 @@ class Document:
         return [added[key] for key in rows if key in added] + result if added else result
 
     def replace(self, patch):
-        docs = self.materialize(patch)
-        rows = self.index(docs)
+        if patch:
+            docs = self.materialize(patch)
+        else:
+            # Undo still needs to check current dependencies.
+            docs = self.first
+            self.check(docs)
+        self._install(patch, docs)
+
+    def _install(self, patch, docs):
+        rows = self.source_rows if docs is self.source else self.index(docs)
         current = self.fields(docs, remember=True)
         content = fingerprint(docs)
         changes = self.differences(patch, docs, rows)
@@ -745,6 +756,10 @@ class Document:
         return self.changes
 
     def preview(self):
+        if self.docs is self.source:
+            return dict(self.raw)
+        if self.docs is self.first:
+            return dict(self.first_raw)
         return {name: writeback.patched(raw, self.first[name], self.docs[name])
                 for name, raw in self.first_raw.items()}
 
@@ -789,7 +804,9 @@ class Document:
         }
 
     def packet(self):
-        source = self.fields(self.source)
+        edit = self.edit_packet()
+        pristine = self.docs is self.source
+        source = self.current if pristine else self.fields(self.source)
         new = self.rows.keys() - self.source_rows.keys()
         created = {}
         if new:
@@ -799,10 +816,10 @@ class Document:
             "scene": self.scene,
             "source": source,
             "created": created,
-            **self.edit_packet(),
+            **edit,
             "instances": self.instances.summary(self.current["entities"]),
             "prefabFiles": self.instances.hashes,
-            "originalWorld": world_fields({**source["entities"], **created}),
+            "originalWorld": edit["world"] if pristine else world_fields({**source["entities"], **created}),
             "hashes": self.hashes,
             "saved": self.saved_changes,
         }

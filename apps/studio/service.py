@@ -67,6 +67,21 @@ def error(exc):
                                                    "message": str(exc), **getattr(exc, "details", {})}}
 
 
+def browser_state(state):
+    """Omit only duplicate immutable snapshots for a cooperating viewport."""
+    doc = state.get("document")
+    if (
+        isinstance(doc, dict)
+        and "values" in doc
+        and doc["values"] is doc.get("source")
+        and "world" in doc
+        and doc["world"] is doc.get("originalWorld")
+    ):
+        compact = {k: v for k, v in doc.items() if k not in ("source", "originalWorld")}
+        return {**state, "document": {**compact, "sharedBaseline": True}}
+    return state
+
+
 def choose(start):
     try:
         import tkinter as tk
@@ -262,6 +277,11 @@ class Handler(BaseHTTPRequestHandler):
                         app.register()
                 if "pending" in result:
                     result = session.wait(result["pending"])
+            if self.headers.get("Ifscape-Document") == "shared-v1":
+                if path in ("bootstrap", "ui"):
+                    result = browser_state(result)
+                elif path == "sync" and result.get("state"):
+                    result = {**result, "state": browser_state(result["state"])}
             self.reply({"ok": True, "v": PROTOCOL, **result})
         except (Problem, OSError, KeyError, ValueError, TypeError, IndexError, RecursionError) as exc:
             self.reply(error(exc))

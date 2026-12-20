@@ -53,9 +53,14 @@ void main() {
     ivec2 size=textureSize(source,0);
     ivec2 pixel=ivec2(gl_FragCoord.xy);
     vec4 center=vec4(0);
+    bool fading=false;
     if (coverage>1) {
-        for (int i=0;i<coverage;++i)
-            center=nearer(center,texelFetch(motionSamples,pixel,i));
+        for (int i=0;i<coverage;++i) {
+            vec4 tap=texelFetch(motionSamples,pixel,i);
+            fading=fading || tap.w<0.0;
+            tap.w=abs(tap.w);
+            center=nearer(center,tap);
+        }
     } else center=texelFetch(motion,pixel,0);
     vec3 fresh=texelFetch(source,pixel,0).rgb;
     frag=vec4(fresh,center.w);
@@ -92,6 +97,15 @@ void main() {
         hi=max(hi,s);
         vec2 delta=vec2(x,y)-jitter;
         float w=exp2(-5.0*dot(delta,delta));
+        if (fading) {
+            // Binomial weights cancel the residual two-pixel pattern. Reject
+            // adjacent non-fading surfaces and depth discontinuities.
+            w=(x==0?2.0:1.0)*(y==0?2.0:1.0);
+            if (x!=0 || y!=0) {
+                float d=texelFetch(motionSamples,at,0).w;
+                if (d>=0.0 || abs(d+center.w)>max(.025,center.w*.025)) w=0.0;
+            }
+        }
         weight+=w;
         sum+=s*w;
     }
@@ -103,6 +117,7 @@ void main() {
     vec3 previous=reproject(oldUV,vec2(size));
     vec3 bounded=clipBox(max(lo,mean-extent),min(hi,mean+extent),previous);
     vec3 current=coverage>1?encode(fresh):mix(encode(fresh),sum/weight,smoothstep(.0,.5,speed));
+    if (fading) current=sum/weight;
     // Clamp a lone hot sample against the second brightest supporting
     // footprint. Two or more bright samples retain the original range.
     float moving=smoothstep(.03,.35,speed);
