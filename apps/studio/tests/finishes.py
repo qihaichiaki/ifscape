@@ -125,6 +125,9 @@ def fixture(game, bone):
         dict(id="key", position=[-2, 4, 3], light=dict(range=8, intensity=40, color="#ffeac2")),
         dict(id="rim", position=[2.5, 3, -1], light=dict(range=6, intensity=31, color="#86ccee")),
     ]
+    import glass
+
+    glass.fixture(game, bone, env, rows)
     for name, x, color, settings in (
         ("main", 0, "#64c3ae", {}),
         ("red", -2.65, "#da4c46", {"clearcoat": 1, "clearcoatRoughness": 0.15}),
@@ -194,6 +197,10 @@ def exercise(page, run, game, reports, build):
     require(not inspect(run)["dirty"], "coating undo failed")
     compare(page, run, game, reports, build)
     shared(page, run, game, reports)
+    import glass
+
+    switch(page, glass.SCENE)
+    glass.exercise(page, run, game, reports)
     switch(page, game.game["scene"])
 
 

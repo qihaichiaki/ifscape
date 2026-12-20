@@ -65,6 +65,9 @@
 .material-row button.mat-inherit.auto:after{content:'A';font:10px monospace;color:var(--mint)}
 .material-row.touched button.mat-inherit{color:var(--gold)}
 .material-row input.automatic{color:#9dabbd}
+#glassSamples:not([hidden]){display:flex;gap:3px;margin:0 0 13px}
+#glassSamples span{flex:1;font-size:11px;color:var(--muted);text-align:center}
+#glassSamples i{display:block;height:18px;border-radius:3px;margin-bottom:4px}
 .material-link .picked-surface{
   display:grid;grid-template-columns:1fr auto;gap:5px;align-items:center;background:#242a32;
   order:2;width:100%;height:auto;text-align:left;padding:6px 8px;color:#c3cfdb;margin:-4px 0 5px;border-color:var(--hair)

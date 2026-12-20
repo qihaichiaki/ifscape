@@ -4,7 +4,8 @@ import {request,mapName} from './surface.js';
 
 const suffix='.material.json',pageSize=6;
 const title=file=>file.split('/').at(-1).slice(0,-suffix.length);
-const names={color:'染色',roughness:'粗糙度',metallic:'金属度',emission:'自发光',transmission:'透光度',mirror:'倒影',
+const names={color:'染色',roughness:'粗糙度',metallic:'金属度',emission:'自发光',transmission:'薄片背光',mirror:'倒影',
+  refraction:'折射透过率',thickness:'模型厚度',attenuationDistance:'衰减距离',attenuationColor:'透射色',
   normalScale:'法线强度',occlusion:'遮蔽',clearcoat:'清漆',clearcoatRoughness:'外层粗糙',clearcoatNormalScale:'外层法线',
   anisotropy:'拉丝',anisotropyRotation:'旋转',ior:'折射率',sway:'风摆',pin:'固定上缘',scroll:'流动',
   uvScale:'平铺',uvOffset:'偏移',...mapName};

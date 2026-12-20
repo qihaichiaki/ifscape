@@ -139,6 +139,46 @@ class Textures(unittest.TestCase):
         self.session.textures = retained
         self.assertEqual(swatch(self.op("textures", items=[{"file": MASK}])["items"][0])[1], (8, 72, 13, 255))
 
+    def test_glass_factors_volume_and_local_overrides(self):
+        m = self.model.doc["materials"][0]
+        m["alphaMode"] = "MASK"
+        m.setdefault("extensions", {}).update(
+            KHR_materials_transmission={"transmissionFactor": 0.7, "transmissionTexture": {"index": 1}},
+            KHR_materials_volume={
+                "thicknessFactor": 0.35,
+                "thicknessTexture": {"index": 0},
+                "attenuationColor": [0.11, 0.16, 0.78],
+                "attenuationDistance": 1.7,
+            },
+        )
+        (self.root / MODEL).write_bytes(self.model.bytes())
+        shared = "assets/window.material.json"
+        write_json(self.root / shared, dict(refraction=0.25, attenuationColor=[0.65, 0.83, 1], refractionMap=MASK))
+        self.session = Session(self.game)
+        record = self.read()
+        self.assertEqual(record["model"]["alphaMode"], "MASK")
+        self.assertEqual(record["factors"]["refraction"], dict(value=0.7, via="model"))
+        self.assertEqual(record["factors"]["thickness"]["value"], 0.35)
+        self.assertEqual(record["factors"]["attenuationColor"]["value"], [0.11, 0.16, 0.78])
+        self.assertEqual(record["maps"]["refractionMap"]["channels"], "r")
+        self.assertEqual(record["maps"]["refractionMap"]["model"], {"file": MODEL, "image": 1})
+        self.assertNotIn("thicknessMap", record["maps"])
+        fields = dict(source=shared, refraction=-1, thickness=0, attenuationDistance=0)
+
+        def apply():
+            self.session.doc.edit({"changes": [{"path": record["path"], "value": dict(fields)}]}, "ui")
+            return self.read()
+
+        changed = apply()
+        self.assertEqual(changed["factors"]["refraction"], dict(value=0.7, via="model"))
+        self.assertEqual(changed["factors"]["attenuationColor"], dict(value=[0.65, 0.83, 1], via="shared"))
+        self.assertEqual(changed["maps"]["refractionMap"]["via"], "shared")
+        self.assertEqual(changed["maps"]["refractionMap"]["current"], {"file": MASK})
+        self.assertEqual(changed["factors"]["attenuationDistance"]["value"], 0)
+        self.assertEqual(changed["factors"]["thickness"]["value"], 0)
+        fields["attenuationColor"] = [0.1, 0.4, 0.8]
+        self.assertEqual(apply()["factors"]["attenuationColor"], dict(value=fields["attenuationColor"], via="slot"))
+
     def test_finish_extensions_and_relative_rotation(self):
         m = self.model.doc["materials"][0]
         m.setdefault("extensions", {}).update(
