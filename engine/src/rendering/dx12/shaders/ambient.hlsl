@@ -19,7 +19,7 @@ float contact(float3 p, float3 l, float radius) {
     RayQuery<RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> hits;
     hits.TraceRayInline(geometryScene, RAY_FLAG_NONE, 1, ray);
     while (hits.Proceed()) {
-        if (opaqueSample(hits.CandidateInstanceID(), hits.CandidateInstanceContributionToHitGroupIndex(),
+        if (opaqueSample(hits.CandidateInstanceID(), hits.CandidateInstanceContributionToHitGroupIndex() + hits.CandidateGeometryIndex(),
                          hits.CandidatePrimitiveIndex(), hits.CandidateTriangleBarycentrics()))
             hits.CommitNonOpaqueTriangleHit();
     }

@@ -118,6 +118,9 @@ void Scene::add(const Mesh& mesh, const Mat4& matrix, bool distant, float weight
         item.range = uint4(stream ? stream->count : 1, slots, section.vertexCount, 0);
         item.distances = Vec4(0);
         if (stream) {
+            item.range.w = uint(jobs.size());
+            if (item.properties.y != 0 && (state.fogWind.z != 0 || state.fogWind.w != 0))
+                wind.push_back({uint(draws.size()), stream});
             if (stream->count > 16777216u - slots)
                 throw std::runtime_error("D3D12 too many visible-placement candidates (limit 16777216)");
             const float start = distant ? mesh.lodDistance : 0;
@@ -298,6 +301,7 @@ void Scene::gather(const Context& c, Viewport viewport) {
     shapes.clear();
     lights.clear();
     jobs.clear();
+    wind.clear();
     alpha_.clear();
     poses_.clear();
     palettes_.clear();

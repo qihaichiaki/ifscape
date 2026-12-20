@@ -18,7 +18,7 @@ bool opaqueSample(uint id, uint instance, uint triangleId, float2 bary) {
     alpha *= item.factor.a * item.tint.a;
     if (item.flags.w) {
         float4 tint;
-        placement(item, instance, tint);
+        placement(item, instance & ~WindTrace, tint);
         alpha *= tint.a;
     }
     if (item.maps.x) {
@@ -45,7 +45,7 @@ float visibility(float3 origin, float3 direction, float reach) {
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
     query.TraceRayInline(geometryScene, RAY_FLAG_NONE, 1, ray);
     while (query.Proceed()) {
-        if (opaqueSample(query.CandidateInstanceID(), query.CandidateInstanceContributionToHitGroupIndex(),
+        if (opaqueSample(query.CandidateInstanceID(), query.CandidateInstanceContributionToHitGroupIndex() + query.CandidateGeometryIndex(),
                          query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics()))
             query.CommitNonOpaqueTriangleHit();
     }

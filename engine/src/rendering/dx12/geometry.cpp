@@ -74,6 +74,26 @@ size_t Model::bytes() const {
 }
 Instances::Instances(Device& d, std::span<const Mat4> records)
     : buffer(d, records.size_bytes()), count(uint(records.size())) {
+    // One bounding box per GPU placement workgroup. Three bytes per
+    // pivot refine selection only in a block straddling the wind budget.
+    pivots.resize(count);
+    blocks.reserve((count + 63) / 64);
+    for (uint first = 0; first < count; first += 64) {
+        Vec3 lo(1e7f), hi(-1e7f);
+        for (uint i = first; i < std::min(first + 64, count); ++i) {
+            const auto& r = records[i];
+            const Vec3 p{r[0].w, r[1].w, r[2].w};
+            lo = glm::min(lo, p);
+            hi = glm::max(hi, p);
+        }
+        blocks.push_back({(lo + hi) * .5f, (hi - lo) * .5f});
+        const auto normalize = 255.f / glm::max(hi - lo, Vec3(1e-7f));
+        for (uint i = first; i < std::min(first + 64, count); ++i) {
+            const auto& r = records[i];
+            const Vec3 v = glm::clamp((Vec3(r[0].w, r[1].w, r[2].w) - lo) * normalize + .5f, Vec3(0), Vec3(255));
+            pivots[i] = {uint8_t(v.x), uint8_t(v.y), uint8_t(v.z)};
+        }
+    }
     buffer.append(d, records.data(), records.size_bytes());
     buffer.finish(d);
 }

@@ -59,9 +59,11 @@ python ifscape.py study ../MyGame --scene scenes/park.json --entity grove --fram
 
 ## 远近切换与实测
 
-每个位置都用自身到相机的世界距离切换模型和淡出。完全落在某个距离区间内的组直接绘制，跨界组由顶点程序逐项求权重。Windows 4.3 主视图启用多重采样时，使用[片元覆盖掩码](https://registry.khronos.org/OpenGL/specs/gl/glspec43.core.pdf#page=448)在像素内把各个采样点互补地分给两个模型。开启时间抗锯齿后，还会对残余的过渡网点做局部深度筛选。其他路径仍用像素级过渡。检查切换点附近的远景树冠、轮廓和阴影，简化模型与原模型的轮廓差异仍会影响过渡。
+每个位置都用自身到相机的世界距离切换模型和淡出。D3D12 直接在计算着色器中剔除、算权重和压紧实例。GL 按组绘制，跨界组由顶点程序逐项求权重。Windows 的 2 倍、4 倍多重采样使用 [D3D12 的 SV_Coverage](https://learn.microsoft.com/en-us/windows/win32/direct3dhlsl/dx-graphics-hlsl-semantics) 或 [GL 片元覆盖掩码](https://registry.khronos.org/OpenGL/specs/gl/glspec43.core.pdf#page=448)，在像素内将采样点互补地分给两个模型。时间抗锯齿开启时，还会对剩余的过渡网点做局部深度筛选。单采样及 Web 使用像素级过渡。检查切换点附近的远景树冠、轮廓和阴影，简化模型与原模型的轮廓差异仍会影响过渡。
 
-用 `study --entity grove` 检查源与位置表，用[帧分析](frame-profile.md)同时查看 `gather`、`opaque` 和整帧。运行报告 `resources.gpu.stage.placements` 给出常驻文件数、独立位置数、组数、显存、主视图调用数和提交量。`submitted` 统计提交给 GPU 的图元实例，包含跨界组、过渡中的两级细节及组内未通过裁剪的成员。一个模型有多份材质时，位置也可能提交多次。不要把它当成最终可见树木数。
+用 `study --entity grove` 检查源与位置表，用[帧分析](frame-profile.md)同时查看 `gather`、`opaque` 和整帧。D3D12 的 `resources.gpu.stage` 会显示实例文件数 `placementStreams`、候选数 `placementCandidates`、通过剔除的实例数 `placements` 和可见绘制数 `visibleDraws`。后三者按材质和细节级计算。风动投影和镜面映射的开销与限制见[原生渲染](native-gpu.md)。
+
+GL 路径的 `resources.gpu.stage.placements` 给出常驻文件数、独立位置数、组数、显存、主视图调用数和提交量。`submitted` 统计提交给 GPU 的图元实例，包含跨界组、过渡中的两级细节及组内未通过裁剪的成员。一个模型有多份材质时，位置也可能提交多次。不要把它当成最终可见树木数。
 
 ```powershell
 python -B -m tests cli.instances cli.batch instances -j 4
