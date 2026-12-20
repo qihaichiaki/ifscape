@@ -80,7 +80,7 @@ def local_model_path(file: Path, assets: Path, uri: str) -> Path:
     return ref
 
 
-def check_model(file: Path, assets: Path, issue, *, collision=False, selections=None):
+def check_model(file: Path, assets: Path, issue, *, collision=False, selections=None, placements=None):
     data, binary = _metadata(file)
     if not isinstance(data.get("asset"), dict) or data["asset"].get("version") != "2.0":
         issue("/asset/version", "expected glTF 2.0")
@@ -172,7 +172,7 @@ def check_model(file: Path, assets: Path, issue, *, collision=False, selections=
                     issue(where + "/indices", "invalid index accessor")
             if isinstance(primitive.get("extensions"), dict) and "KHR_draco_mesh_compression" in primitive["extensions"]:
                 issue(where + "/extensions", "export an uncompressed triangle mesh")
-    if collision or selections:
+    if collision or selections or placements:
         from .model_nodes import Layout
 
         try:
@@ -190,20 +190,43 @@ def check_model(file: Path, assets: Path, issue, *, collision=False, selections=
                 continue
             if collider:
                 _collision(data, lambda path, message: issue(path, f"{where}: {message}"), selected)
+        for rules, where in (placements or {}).items():
+            try:
+                selected = layout.select(dict(rules))
+            except Problem:
+                continue  # invalid rules have already been diagnosed above
+            _placements(data, lambda path, message: issue(path, f"{where}: {message}"), selected)
+
+
+def _item(array, index):
+    if isinstance(array, list) and type(index) is int and 0 <= index < len(array) and isinstance(array[index], dict):
+        return array[index]
+    return {}
+
+
+def _placements(data, issue, selected):
+    for i in sorted(selected):
+        node = _item(data.get("nodes"), i)
+        if "mesh" not in node:
+            continue
+        if "skin" in node:
+            issue(f"/nodes/{i}", "placements require a static mesh without skinning")
+        mesh = node["mesh"]
+        primitives = _item(data.get("meshes"), mesh).get("primitives")
+        if not isinstance(primitives, list):
+            continue
+        for j, part in enumerate(primitives):
+            if not isinstance(part, dict):
+                continue
+            path = f"/meshes/{mesh}/primitives/{j}"
+            if part.get("targets"):
+                issue(path, "placements cannot use morph targets")
+            if _item(data.get("materials"), part.get("material")).get("alphaMode") == "BLEND":
+                issue(path, "use OPAQUE or MASK materials for placements")
 
 
 def _collision(data, issue, selected):
     """Check the same active scene and triangle budget as the CPU collision loader."""
-
-    def item(array, index):
-        if (
-            isinstance(array, list)
-            and type(index) is int
-            and 0 <= index < len(array)
-            and isinstance(array[index], dict)
-        ):
-            return array[index]
-        return {}
 
     nodes, meshes = data.get("nodes", []), data.get("meshes", [])
     if not isinstance(nodes, list):
@@ -211,14 +234,14 @@ def _collision(data, issue, selected):
     vertices = triangles = 0
     accessors = data.get("accessors")
     for i in sorted(selected):
-        node = item(nodes, i)
+        node = _item(nodes, i)
         if "mesh" not in node:
             continue
         extensions = node.get("extensions")
         if "skin" in node or isinstance(extensions, dict) and "EXT_mesh_gpu_instancing" in extensions:
             issue(f"/nodes/{i}", "use a static collider proxy without skin or GPU instancing")
         index = node["mesh"]
-        primitives = item(meshes, index).get("primitives")
+        primitives = _item(meshes, index).get("primitives")
         if not isinstance(primitives, list):
             issue(f"/nodes/{i}/mesh", "missing collision mesh")
             continue
@@ -228,8 +251,8 @@ def _collision(data, issue, selected):
             path = f"/meshes/{index}/primitives/{j}"
             if part.get("targets"):
                 issue(path + "/targets", "use a static collider proxy without morph targets")
-            positions = item(accessors, part["attributes"].get("POSITION"))
-            indices = item(accessors, part["indices"]) if "indices" in part else positions
+            positions = _item(accessors, part["attributes"].get("POSITION"))
+            indices = _item(accessors, part["indices"]) if "indices" in part else positions
             if positions.get("type") != "VEC3":
                 issue(path + "/attributes/POSITION", "expected VEC3 for mesh collider")
             if type(positions.get("count")) is int:
