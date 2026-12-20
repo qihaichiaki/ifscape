@@ -33,6 +33,8 @@ TOPICS = {
         "lua:cells3D",
     ),
     "材质 贴图 纹理 material texture": ("scene:mesh.materials", "lua:material3D", "doc:materials"),
+    "渲染器 direct3d dx12 d3d12 gl33 gl43": ("scene:player", "cli:run", "doc:build", "cli:inspect"),
+    "dxc 着色器编译": ("cli:hub doctor", "doc:build"),
     "压缩 纹理烘焙 bc7": ("scene:player", "doc:build"),
     "帧诊断 帧分析 性能 掉帧 卡顿 profile profiler benchmark --profile": (
         "cli:benchmark",

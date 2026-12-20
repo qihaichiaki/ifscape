@@ -151,6 +151,9 @@ def markdown(items, excerpts, path, body):
                 data = json.loads(code)
             except ValueError as exc:
                 raise Problem("guide_drift", f"Invalid JSON example in {at}: {exc}") from exc
+            player = data.get("player") if isinstance(data, dict) else None
+            if isinstance(player, dict) and player.keys() & {"windowsRenderer", "windowsTextures"}:
+                excerpts[at]["target"] = "windows"
             for name in _scene_ids(data):
                 if name in items:
                     _link(items[name], "examples", at)

@@ -15,13 +15,15 @@
 | 启动 Hub 和 CLI | Windows x64、.NET Framework 4.x。已附带 Python 和 Python 依赖 |
 | 使用随包 Lua 播放器 | 支持相应平台的图形驱动。Windows 游戏可在命令行直接运行，Web 预览需要支持 WebGL 2 的 Edge 或 Chrome |
 | Studio 工作台 | 系统浏览器及对应平台的播放器或编译环境 |
-| 编译 Windows C++ 游戏 | Visual Studio Installer 的「使用 C++ 的桌面开发」，勾选 MSVC x64、Windows SDK 和 CMake 工具 |
+| 编译 Windows C++ 游戏 | Visual Studio Installer 的「使用 C++ 的桌面开发」，勾选 MSVC x64、带 DXC 的 Windows SDK 和 CMake 工具 |
 | 编译 Web C++ 游戏 | 带 Web SDK 的工作包、CMake 3.22+ 和 Ninja。可使用 Visual Studio 中的 CMake 工具 |
 | 从 Blender 源文件导出 | 自备 Blender，参考 [Blender 导入说明](Engine/docs/blender.md)。运行随包示例无需 Blender |
 
 纯 Lua 工程在 `game.json` 指定 `script` 入口，例如 `assets/scripts/main.lua`，且 `src` 下没有 `.cpp`。已随包提供对应平台播放器时，试玩、测试和导出直接复用它。脚本与素材更新时会重新核对并打包内容。加入 C++、运行引擎自身的 `build --tests` 或未附该平台播放器时，需要本机编译工具。运行游戏回放请用 `test`。
 
 浏览器不在常见位置时，可在当前 PowerShell 将 `$env:IFSCAPE_BROWSER` 设为其完整路径。需要外置 CMake 与 Ninja 时，可把可执行文件目录加入当前窗口的 `PATH`，从该窗口启动若境中心。检查通过说明已找到依赖，实际运行还会用到本机图形驱动。
+
+编译 Windows 源码时，若境会从 Windows 10/11 SDK 查找 `x64\dxc.exe`。用 `.\Ifscape.Cli.exe hub doctor --require windows-cpp --json` 查看路径与版本。若缺失，在 Visual Studio Installer 中补装含 DXC 的 SDK。已安装独立工具时可将 `$env:IFSCAPE_DXC` 设为 `dxc.exe` 的完整路径，再在同一窗口运行命令。随包 Lua 播放器已嵌入着色器，试玩和导出不需要本机 DXC。图形设备的选择见[Windows 渲染路径](Engine/docs/build.md)。
 
 ## 选择起点
 

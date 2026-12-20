@@ -25,6 +25,26 @@ python ifscape.py package $p --platform web --dest ..\deliveries
 - `--no-build` 用于重放已经构建的相同版本。它会核对源输入和播放器产物。更新了源码、资源或引擎后，去掉该选项重建。构建被中断时也应重建。
 - 自带 Lua 播放器的工作包可直接运行 `study`，回放报告从工程脚本定位来源。`build --tests` 会编译引擎的 C++ 单元测试，仍需本机编译器。
 
+## Windows 渲染路径
+
+原生端默认 `auto` 保持 OpenGL 自动选择。`gl33` 与 `gl43` 可用于固定 OpenGL 路径。`d3d12` 显式选择实验性的 Direct3D 12 路径。首次验证请用一份项目副本，检查实绘设备、运行画面和回放。指定 Direct3D 12 而设备不支持时会报错。
+
+```powershell
+python ifscape.py run $p --platform windows
+python ifscape.py inspect $p --renderer d3d12 --frames 1 --select /resources/gpu/device --json
+python ifscape.py run $p --renderer d3d12
+```
+
+`run`、`inspect`、`screenshot`、`study`、`benchmark` 与 `test` 的 `--renderer` 只影响本次 Windows 运行，不能同时指定 `--headless` 或 Web。也可把 `windowsRenderer` 写到单个回放的根对象中。命令行优先于回放，回放优先于工程。要让工作台和正式玩家选用同一路径，请在 `game.json` 的 `player` 中加入下列字段并重新构建。已有的 `player` 设置应保留。Web 和无画面模拟不使用该工程字段。
+
+```json
+{
+  "player": { "windowsRenderer": "d3d12" }
+}
+```
+
+Windows 源码构建会用 DirectX Shader Compiler（DXC）离线编译内嵌着色器。用 `python ifscape.py hub doctor --require windows-cpp --json` 检查。自动检测优先当前 MSVC 环境所选 Windows SDK 的 `bin\<版本>\x64\dxc.exe`，再找该 SDK 目录内的其他版本及 `PATH`。可将 `IFSCAPE_DXC` 设为绝对文件路径来指定工具，错误路径会明确报错。使用匹配的预编译 Lua 播放器不需要这个编译器。
+
 ## Windows 的 BC7 纹理
 
 编码使用 [BC7 第 5 和第 6 模式](https://learn.microsoft.com/en-us/windows/win32/direct3d11/bc7-format-mode-reference)，上传路径使用 [OpenGL BPTC 纹理格式](https://wikis.khronos.org/opengl/BPTC_Texture_Compression)。
@@ -90,6 +110,12 @@ python ifscape.py hub export $p -p windows --dest ..\trials --zip-only --json
 体积至少 32 KiB 的常见图片、音视频文件会先试压开头 8 KiB。若试压节省不超过 2%，直接存放原字节。模型、代码和小图仍使用 Deflate。
 
 ## Web
+
+本机试玩可用 `run`，关闭预览页后命令会退出。
+
+```powershell
+python ifscape.py run $p --platform web
+```
 
 部署包中的文件需要在同一目录下，通过 HTTP 本地预览，线上使用 HTTPS。为 `.wasm` 提供 `application/wasm` 类型。允许对 `game.data` 做传输压缩，确保服务器发送正确的 `Content-Encoding`。用 `serve --help` 查看本机预览选项。
 
