@@ -10,9 +10,11 @@ from toolchain.assets.materials import problems as material_problems
 from toolchain.build.identity import fingerprint
 from toolchain.workspace.locations import linked
 from toolchain.projects.project import Project, Problem, parse_object
+from toolchain.projects.prefabs import PrefabLibrary, flatten
 from toolchain.projects.validate import Check, merge, vector
 from . import writeback
 from .bounds import model_info
+from .instances import Instances
 from .transforms import world_fields, to_local
 
 ZERO = [0, 0, 0]
@@ -284,15 +286,28 @@ class Document:
         self.first = self.source
         self.first_raw = self.raw
         self.hashes = {name: sha(data) for name, data in self.raw.items()}
-        self.baseline = fingerprint(self.hashes)
+        self.library = PrefabLibrary(self.project)
         self.check(self.source)
+        self.instances = Instances(self.library, self.source[self.scene])
+        self.baseline = fingerprint(self.source_hashes)
         # Histories reference immutable initial rows by ID. A newly introduced
         # ID keeps its creation defaults even across deletions, saves and undo.
         self.source_rows = self.index(self.source)
         self.origins = dict(self.source_rows)
         self.initial_ids = tuple(self.source_rows)
-        self.three = stage3d(self.source[self.scene], self.expanded(self.source[self.scene]))
+        scene = self.source[self.scene]
+        templates = (entity for row in self.instances.templates.values() for _, entity in flatten(row))
+        self.three = stage3d(scene, self.expanded(scene)) or any(
+            any(key in entity for key in ("mesh", "light", "probe", "body3d")) for entity in templates
+        )
         self.replace({})
+
+    @property
+    def source_hashes(self):
+        return {**self.hashes, **self.instances.hashes}
+
+    def sources_match(self, versions):
+        return all(versions["resources"].get(k) == v for k, v in self.source_hashes.items())
 
     def index(self, docs):
         return {obj["id"]: obj for obj in docs[self.scene]["entities"]}
@@ -300,20 +315,18 @@ class Document:
     def check(self, docs):
         check = SceneCheck(self.project)
         check.file = self.scene
-        check.scene(docs[self.scene])
+        check.scene(docs[self.scene], library=self.library)
         require(not check.issues, "场景校验未通过。", "invalid_scene", issues=check.issues[:8])
 
-    @staticmethod
-    def expanded(scene):
-        prefabs = scene.get("prefabs", {})
-        return {obj["id"]: merge(prefabs.get(obj.get("prefab"), {}), obj) for obj in scene["entities"]}
+    def expanded(self, scene, *, remember=False):
+        return self.instances.expand(scene["entities"], remember=remember)
 
-    def fields(self, docs):
+    def fields(self, docs, *, remember=False):
         scene = docs[self.scene]
         view = {name: merge(value, scene.get(name, {})) for name, value in CAMERAS.items()}
         if "center" not in scene.get("camera2d", {}):
             view["camera2d"]["center"] = [docs["game.json"][k] / 2 for k in ("width", "height")]
-        objects = {key: {**DEFAULTS, **item} for key, item in self.expanded(scene).items()}
+        objects = {key: {**DEFAULTS, **item} for key, item in self.expanded(scene, remember=remember).items()}
         for entity in objects.values():
             for section, defaults in VOLUMES.items():
                 if section in entity:
@@ -334,12 +347,14 @@ class Document:
         scene = docs[self.scene]
         if category == "entities" and len(fields) in (3, 4, 5):
             key, name = fields[1], fields[-1]
-            require(key in rows, "该对象由运行时生成，无法写回场景。", "generated_entity", id=key)
-            obj = rows[key]
-            prefab = scene.get("prefabs", {}).get(obj.get("prefab"), {})
+            member = self.instances.members.get(key)
+            require(self.instances.owner(key) in rows, "该对象由运行时生成，无法写回场景。", "generated_entity", id=key)
+            obj = member.local(rows, write=write) if member else rows[key]
+            prefab = member.inherited if member else {}
             if len(fields) == 3 and name in DEFAULTS:
                 return obj, name, obj.get(name, prefab.get(name, DEFAULTS[name])), self.scene
             if body_slot(fields):
+                require(not member or not member.path, "刚体只能挂在预制件根对象。", "prefab_member", id=key)
                 require(self.three, "请选择三维场景。", path=path)
                 return obj, name, body_fields(merge(prefab, obj)), self.scene
             section = fields[2]
@@ -384,10 +399,12 @@ class Document:
             return obj, fields[1], obj[fields[1]], self.scene
         raise Problem("read_only", "脚本状态、动态对象和生成资源只读。请修改来源。", path=path)
 
-    def material(self, scene, obj, fields, slots, value):
+    def material(self, rows, fields, slots, value):
         """Keep inherited settings inherited. Null masks only apply to prefab instances."""
         name = fields[-1]
-        prefab = scene.get("prefabs", {}).get(obj.get("prefab"), {})
+        member = self.instances.members.get(fields[1])
+        obj = member.local(rows) if member else rows[fields[1]]
+        prefab = member.inherited if member else {}
         inherited = prefab.get("mesh", {}).get("materials", {}).get(name)
         if value is None:
             if inherited is None:
@@ -409,10 +426,9 @@ class Document:
             if not obj["mesh"]:
                 obj.pop("mesh")
 
-    @staticmethod
-    def body(scene, row, before, value):
+    def body(self, row, before, value):
         """Change only known fields. Keep custom metadata and unrelated prefab masks intact."""
-        inherited = scene.get("prefabs", {}).get(row.get("prefab"), {}).get("body3d")
+        inherited = self.instances.templates.get(row.get("prefab"), {}).get("body3d")
         if value is None:
             if inherited is None:
                 row.pop("body3d", None)
@@ -465,10 +481,10 @@ class Document:
             obj, key, original, _ = self.target(path, docs, rows, write=True)
             check_value(path, value, original)
             if material_slot(fields):
-                self.material(scene, rows[fields[1]], fields, obj, value)
+                self.material(rows, fields, obj, value)
                 continue
             if body_slot(fields):
-                self.body(scene, obj, original, value)
+                self.body(obj, original, value)
                 continue
             if key == "scale" and path.startswith("/entities/"):
                 require(all(abs(v) >= 1e-6 for v in value), "缩放不能为零。", path=path)
@@ -505,7 +521,8 @@ class Document:
                     else:
                         result.append(row)
                     continue
-                if key not in rows or key not in self.source_rows:
+                owner = self.instances.owner(key)
+                if owner not in rows or owner not in self.source_rows:
                     continue
             _, _, old, file = self.target(path, self.source, self.source_rows)
             value = self.target(path, docs, rows)[2]
@@ -515,7 +532,7 @@ class Document:
     def replace(self, patch):
         docs = self.materialize(patch)
         rows = self.index(docs)
-        current = self.fields(docs)
+        current = self.fields(docs, remember=True)
         content = fingerprint(docs)
         changes = self.differences(patch, docs, rows)
         for key in rows.keys() - self.origins.keys():
@@ -532,9 +549,19 @@ class Document:
         """Accept validated placement rows or removals. Never replace a row in place."""
         after = dict(self.patch)
         for key in removals:
+            if key not in self.rows and self.instances.owner(key) in removals:
+                continue
             require(key in self.rows, "只能移除已有的场景对象。", "unknown_entity", id=key)
             root = entity_path(key)
-            after = {k: v for k, v in after.items() if not k.startswith(root + "/")}
+            after = {
+                path: value
+                for path, value in after.items()
+                if not (
+                    path.startswith("/entities/")
+                    and len(parts := split(path)) > 2
+                    and self.instances.owner(parts[1]) == key
+                )
+            }
             if root in after:
                 del after[root]  # Unmake an addition from this session.
             else:
@@ -579,7 +606,9 @@ class Document:
                 after[path] = None if row is None else Addition(deepcopy(row), anchor)
                 continue
             if fields[0] == "entities" and len(fields) >= 2:
-                require(fields[1] in self.rows, "该对象不在场景草稿中。", "generated_entity", id=fields[1])
+                require(
+                    fields[1] in self.current["entities"], "该对象不在场景草稿中。", "generated_entity", id=fields[1]
+                )
             _, _, old, _ = self.target(path, self.first, self.origins)
             if change.get("restore") is True:
                 if path in self.persisted:
@@ -653,7 +682,7 @@ class Document:
         self.hashes = {k: sha(b) for k, b in after.items()}
         self.source = self.docs
         self.source_rows = self.rows
-        self.baseline = fingerprint(self.hashes)
+        self.baseline = fingerprint(self.source_hashes)
         self.changes = []
         self.overrides = {}
         return identity, receipt
@@ -670,6 +699,8 @@ class Document:
             "source": source,
             "created": created,
             "values": self.current,
+            "instances": self.instances.summary(self.current["entities"]),
+            "prefabFiles": self.instances.hashes,
             "world": world_fields(self.current["entities"]),
             "originalWorld": world_fields({**source["entities"], **created}),
             "files": self.docs,

@@ -6,13 +6,25 @@ import {add,sub,mul,pose,rotation,angles,mm,round,boxCorners} from './geometry.j
 import {bounds,intersect} from './staging.js';
 
 const origin=[0,0,0],up=[0,1,0];
-export const liftOf=entry=>entry.visual.mesh||entry.visual.probe?0:entry.visual.light?.cone?3:1.8;
+export const liftOf=entry=>entry.visual.mesh||entry.visual.probe||entry.members||!entry.visual.light?0:entry.visual.light.cone?3:1.8;
 const inside=([x,y],canvas)=>x>=0&&y>=0&&x<canvas.width&&y<canvas.height;
 
 export function visual(entry,heading=0,ratio=1){
   const base=entry.visual,rotation0=base.rotation||origin;
   const turn=heading?angles(mm(rotation([0,heading,0]),rotation(rotation0))):rotation0;
   return {...base,position:origin,rotation:turn,scale:round(mul(base.scale||[1,1,1],ratio))};
+}
+
+export function visualGroup(entry,root){
+  return [root,...(entry.members||[]).map(part=>({
+    position:origin,rotation:origin,scale:[1,1,1],...part,id:root.id+part.id,parent:root.id+part.parent
+  }))];
+}
+
+export function groupBounds(scene,rows){
+  const objects=Object.fromEntries(rows.map(row=>[row.id,row]));
+  const meshes=rows.filter(row=>row.mesh);
+  return bounds(scene,objects,(meshes.length?meshes:rows).map(row=>row.id));
 }
 
 export class Placement{
@@ -54,8 +66,17 @@ export class Placement{
   }
   get rows(){
     if(!this.active)return;
-    const rows=this.active.repeated.map(v=>v.ghost);
-    if(this.current)rows.push(this.current.ghost);
+    const rows=[],append=row=>{
+      for(const part of visualGroup(this.active.entry,row.ghost)){
+        if(rows.length===64)break;
+        rows.push(part);
+      }
+    };
+    if(this.current)append(this.current);
+    for(const row of this.active.repeated){
+      if(rows.length===64)break;
+      append(row);
+    }
     return rows.length?rows:null;
   }
   async sample(event){
@@ -84,7 +105,7 @@ export class Placement{
     const {scene}=this;
     const a=this.active,{entry,ratio,heading}=a;
     const item=visual(entry,heading,ratio),id=a.prefix+'-'+a.repeated.length;
-    const box=bounds(scene,{[id]:item},[id]);
+    const box=groupBounds(scene,visualGroup(entry,{id,...item}));
     const foot=[box.center[0],box.lo[1],box.center[2]];
     const position=round(sub(add(target,[0,a.lift,0]),foot));
     const ghost={id,...item,position};
@@ -104,7 +125,8 @@ export class Placement{
     this.hint.textContent=(dragging?'松开放置':n?'已放 '+n+' 项 · 单击再放并提交 · Enter 仅提交现有项':'单击放置 · Shift 单击连续放置')+
       '　·　滚轮旋转 · Shift 滚轮缩放 · Alt 忽略模型 · Esc 取消';
     $('#statusInfo').textContent=[entry.label,site?'落在 '+site:'请指向模型或地面',heading+'°',num(ratio)+'×',
-      lift?'抬高 '+num(lift):'',this.current?.box.approximate&&entry.visual.mesh?'按原点放置':''].filter(Boolean).join('  ·  ');
+      lift?'抬高 '+num(lift):'',this.current?.box.approximate&&entry.visual.mesh?'按原点放置':'',
+      (1+(entry.memberCount||0))*(n+!!this.current)>64?'预览最多显示 64 个节点':''].filter(Boolean).join('  ·  ');
   }
   async paint(event){
     cancelAnimationFrame(this.raf);
@@ -205,7 +227,7 @@ export class Placement{
     if(!this.current)return;
     const {target,box,ghost}=this.current,{position}=ghost;
     if(ghost.probe||ghost.light)g.volume(pose({[ghost.id]:ghost},ghost.id),ghost);
-    if(ghost.mesh){
+    if(ghost.mesh||this.active.entry.members?.length){
       if(!box.approximate)g.box(boxCorners([box.lo,box.hi]).map(p=>add(p,position)),ink+'bf',1.2);
     }else{
       g.line(target,position,'#ffde9b',1.3);

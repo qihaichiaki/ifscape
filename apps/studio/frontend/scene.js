@@ -169,7 +169,8 @@ export class Scene{
   framedCamera(id,cam,ids){
     const entities=this.player.last.entities,e=entities[id];
     if(!e)return;
-    const group=ids.length>1||e.body3d&&!e.mesh?bounds(this,entities,ids):null;
+    const s=this.app.state,member=s.scene===s.editorScene&&s.document.instances?.[id];
+    const group=ids.length>1||e.body3d&&!e.mesh||member&&!member.path?bounds(this,entities,ids):null;
     const tr=pose(entities,id),p=group?.center||this.anchor(e,tr),box=this.box(e);
     let next;
     if(cam.center){

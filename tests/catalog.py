@@ -77,6 +77,7 @@ STUDIO_SCENES = (
 STUDIO_CHECKS = {
     "studio",
     "studio_native",
+    "studio_prefabs",
     *STUDIO_SCENES,
     "locations",
     "navigation",
@@ -176,6 +177,12 @@ def all_checks(work, reports, jobs, base):
         "apps/studio/tests/native_player.py",
         "windows",
         ("--work", work / "studio_native", "--reports", reports / "studio_native", *parallel),
+    )
+    yield Check(
+        "studio_prefabs",
+        "apps/studio/tests/prefab_instances.py",
+        "windows",
+        ("--work", work / "studio_prefabs", "--reports", reports / "studio_prefabs", *parallel),
     )
     yield Check(
         "templates",
@@ -349,7 +356,8 @@ AREAS = {
     "apps/studio/track_assets.py": "sequence controllers",
     "apps/studio/service.py": "refresh",
     "apps/studio/session.py": "refresh rooms sequence collision controllers",
-    "apps/studio/composition.py": "atelier collision",
+    "apps/studio/instances.py": "studio_prefabs",
+    "apps/studio/composition.py": "atelier collision studio_prefabs",
     "apps/studio/collision.py": "collision",
     "engine/src/playtest/observe.cpp": "staging materials atelier illumination motion sequence controllers",
     "engine/src/playtest/session.cpp": "native_session",
