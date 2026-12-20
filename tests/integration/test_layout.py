@@ -65,7 +65,7 @@ class LayoutTests(unittest.TestCase):
                 target = (ROOT / doc.parent / unquote(url.path)).resolve()
                 with self.subTest(document=str(doc), link=match[1]):
                     self.assertTrue(target.is_relative_to(ROOT))
-                    self.assertIn(target.relative_to(ROOT), entries, f"Missing {target}")
+                    self.assertTrue(target.relative_to(ROOT) in entries, f"Missing {target}")
 
     def test_release_commands_exist(self):
         from tests.e2e.release_batch import WORK_NAMES, commands

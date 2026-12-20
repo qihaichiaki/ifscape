@@ -15,6 +15,7 @@ import tempfile
 from toolchain.build.content import ordered_map, sha256
 from toolchain.projects.json_patch import patched
 from toolchain.projects.project import (
+    CREDITS,
     ID,
     PROJECT_NOTICES,
     Problem,
@@ -42,10 +43,6 @@ FILES = {
     ".gitignore",
     *PROJECT_NOTICES,
 }
-CREDITS = re.compile(
-    r"(?:authors|attribution|copying|credits|licences?|licenses?|notices?|third[-_ ]party(?:[-_ ]notices)?)(?:\.(?:md|txt))?",
-    re.I,
-)
 
 
 def _changed(file=""):

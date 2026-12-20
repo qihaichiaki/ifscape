@@ -169,6 +169,72 @@ class DistributionTests(unittest.TestCase):
             for term in ("F8", ".iffeedback.json", "保存反馈并继续", "打开反馈包"):
                 self.assertIn(term, instructions)
 
+    def notes_fixture(self):
+        root = self.temp / "本地 游戏"
+        root.mkdir()
+        write_json(root / "game.json", self.project.game)
+        self.project = Project.load(str(root))
+        self.receipt()
+        (root / "PLAY.md").write_text("向右移动\n", encoding="utf-8-sig")
+        (root / "README.md").write_bytes(b"private development notes")
+        (root / "NOTICE.txt").write_bytes(b"fixture credit")
+        (root / "CREDITS.md").write_bytes(b"internal notes")
+        return root
+
+    def test_project_notices_have_exact_sources_and_never_read_redirected_material(self):
+        root = self.notes_fixture()
+        first = self.release()
+        with zipfile.ZipFile(first["archive"]) as archive:
+            guide = archive.read("README.md").decode("utf-8")
+            self.assertIn("向右移动", guide)
+            self.assertNotIn("private", guide)
+            self.assertNotIn("CREDITS.md", archive.namelist())
+            self.assertEqual(archive.read("NOTICE.txt"), b"fixture credit")
+        for name in ("PLAY.md", "NOTICE.txt", "LICENSE"):
+            target = root / name
+            target.unlink(missing_ok=True)
+            os.link(root / "README.md", target)
+            with self.assertRaises(Problem) as failure:
+                self.release()
+            self.assertEqual(failure.exception.code, "bad_notice")
+            self.assertEqual(failure.exception.details["file"], name)
+            target.unlink()
+        self.assertEqual(first["sha256"], sha256(Path(first["archive"])))
+
+    def test_late_change_to_notices_rolls_back_before_replacing_a_release(self):
+        from toolchain.build.package import _archive
+
+        root = self.notes_fixture()
+        for only in (False, True):
+
+            def export():
+                return package(self.project, "web", self.binary, self.output / str(only), zip_only=only)
+
+            baseline = export()
+            manifest = Path(baseline["manifest"])
+            previous = manifest.read_bytes()
+            for name in ("PLAY.md", "NOTICE.txt", "LICENSE.md"):
+                target = root / name
+                existed = target.exists()
+                old = target.read_bytes() if existed else None
+
+                def interfere(*args):
+                    result = _archive(*args)
+                    target.write_bytes(b"late change")
+                    return result
+
+                with patch("toolchain.build.package._archive", interfere), self.assertRaises(Problem) as changed:
+                    export()
+                self.assertEqual(changed.exception.code, "changed_documents")
+                self.assertEqual(previous, manifest.read_bytes())
+                self.assertEqual(sha256(Path(baseline["archive"])), baseline["sha256"])
+                if not only:
+                    self.assertEqual((Path(baseline["directory"]) / "NOTICE.txt").read_bytes(), b"fixture credit")
+                if existed:
+                    target.write_bytes(old)
+                else:
+                    target.unlink()
+
     def test_release_rejects_wrong_profiles_and_changed_program(self):
         original = self.release()
         for profile in ("dev", "test"):

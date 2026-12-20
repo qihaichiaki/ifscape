@@ -17,19 +17,19 @@
 | Studio 工作台 | 系统浏览器及对应平台的播放器或编译环境 |
 | 编译 Windows C++ 游戏 | Visual Studio Installer 的「使用 C++ 的桌面开发」，勾选 MSVC x64、带 DXC 的 Windows SDK 和 CMake 工具 |
 | 编译 Web C++ 游戏 | 带 Web SDK 的工作包、CMake 3.22+ 和 Ninja。可使用 Visual Studio 中的 CMake 工具 |
-| 从 Blender 源文件导出 | 自备 Blender，参考 [Blender 导入说明](Engine/docs/blender.md)。运行随包示例无需 Blender |
+| 从 Blender 源文件导出 | 自备 Blender，参考 [Blender 导入说明](../../docs/blender.md)。运行随包示例无需 Blender |
 
 纯 Lua 工程在 `game.json` 指定 `script` 入口，例如 `assets/scripts/main.lua`，且 `src` 下没有 `.cpp`。已随包提供对应平台播放器时，试玩、测试和导出直接复用它。脚本与素材更新时会重新核对并打包内容。加入 C++、运行引擎自身的 `build --tests` 或未附该平台播放器时，需要本机编译工具。运行游戏回放请用 `test`。
 
 浏览器不在常见位置时，可在当前 PowerShell 将 `$env:IFSCAPE_BROWSER` 设为其完整路径。需要外置 CMake 与 Ninja 时，可把可执行文件目录加入当前窗口的 `PATH`，从该窗口启动若境中心。检查通过说明已找到依赖，实际运行还会用到本机图形驱动。
 
-编译 Windows 源码时，若境会从 Windows 10/11 SDK 查找 `x64\dxc.exe`。用 `.\Ifscape.Cli.exe hub doctor --require windows-cpp --json` 查看路径与版本。若缺失，在 Visual Studio Installer 中补装含 DXC 的 SDK。已安装独立工具时可将 `$env:IFSCAPE_DXC` 设为 `dxc.exe` 的完整路径，再在同一窗口运行命令。随包 Lua 播放器已嵌入着色器，试玩和导出不需要本机 DXC。图形设备的选择见[Windows 渲染路径](Engine/docs/build.md)。
+编译 Windows 源码时，若境会从 Windows 10/11 SDK 查找 `x64\dxc.exe`。用 `.\Ifscape.Cli.exe hub doctor --require windows-cpp --json` 查看路径与版本。若缺失，在 Visual Studio Installer 中补装含 DXC 的 SDK。已安装独立工具时可将 `$env:IFSCAPE_DXC` 设为 `dxc.exe` 的完整路径，再在同一窗口运行命令。随包 Lua 播放器已嵌入着色器，试玩和导出不需要本机 DXC。图形设备的选择见[Windows 渲染路径](../../docs/build.md)。
 
 ## 选择起点
 
 在工作包根目录运行 `.\Ifscape.Cli.exe hub templates --json`，可以直接查看每种起点的维度、语言、入口、场景、回放和指南。`compilerFree` 列出当前工作包无需另装编译器的平台。这条命令只读随包内容，无需遍历个人工程库。
 
-用[离线参考](Engine/docs/guide.md)查找当前版本的命令、Lua 调用和场景字段。示例来自随包文档和模板。`source` 和 `at` 的文件位置以 `Engine` 目录为准。
+用[离线参考](../../docs/guide.md)查找当前版本的命令、Lua 调用和场景字段。示例来自随包文档和模板。`source` 和 `at` 的文件位置以 `Engine` 目录为准。
 
 ```powershell
 .\Ifscape.Cli.exe guide 角色 落脚 --limit 3 --json
@@ -41,31 +41,31 @@
 | 想做什么 | 新建时选择 | 命令行模板名 |
 | --- | --- | --- |
 | 从简洁场景起步 | 基础模板 2D 或 3D | `basic2d`、`basic3d` |
-| 调整角色动作和相机 | [第三人称运动](Engine/templates/locomotion/README.md) | `locomotion` |
+| 调整角色动作和相机 | [第三人称运动](../../templates/locomotion/README.md) | `locomotion` |
 | 学习 C++ 游戏逻辑 | 星点收集、三盏灯 | `2d`、`3d` |
-| 学习 Lua 控制与动作 | 节拍接力、平台动作、[云桥信使](Engine/templates/thirdperson/README.md) | `lua`、`platformer`、`thirdperson` |
-| 拆解角色表情和程序化美术 | [咕噜](Engine/examples/minnow/README.md)、云笺驿站 | `minnow`、`skyway` |
+| 学习 Lua 控制与动作 | 节拍接力、平台动作、[云桥信使](../../templates/thirdperson/README.md) | `lua`、`platformer`、`thirdperson` |
+| 拆解角色表情和程序化美术 | [咕噜](../../examples/minnow/README.md)、云笺驿站 | `minnow`、`skyway` |
 
-在第三人称运动中，按 **W** 向前走上台阶，按住 **Shift** 加速，**空格** 跳跃，**F** 出拳。按 **Tab** 观察移动数据。更多键鼠和手柄操作见[操作说明](Engine/templates/locomotion/PLAY.md)。人物与动作使用 Quaternius 的 CC0 资源，工程保留[素材来源和重建步骤](Engine/templates/locomotion/art/SOURCE.md)，导出的玩家包附有 [NOTICE.txt](Engine/templates/locomotion/NOTICE.txt)。
+在第三人称运动中，按 **W** 向前走上台阶，按住 **Shift** 加速，**空格** 跳跃，**F** 出拳。按 **Tab** 观察移动数据。更多键鼠和手柄操作见[操作说明](../../templates/locomotion/PLAY.md)。人物与动作使用 Quaternius 的 CC0 资源，工程保留[素材来源和重建步骤](../../templates/locomotion/art/SOURCE.md)，导出的玩家包附有 [NOTICE.txt](../../templates/locomotion/NOTICE.txt)。
 
-新建时会复制示例并分配独立存档 ID。请修改新工程，保留 `Engine` 内的原例。学习资料包括 [场景](Engine/docs/scenes.md)、[角色](Engine/docs/character3d.md)、[形态键](Engine/docs/morph3d.md)、[导航](Engine/docs/navigation3d.md)、[材质](Engine/docs/materials.md)、[光照](Engine/docs/lighting.md)、[声音](Engine/docs/audio.md) 和 [Studio 三维编辑](Engine/docs/studio-3d.md)。资料中的 `python ifscape.py` 在工作包根目录可换成 `.\Ifscape.Cli.exe`，引用引擎自带示例时使用 `.\Engine\examples\…`。
+新建时会复制示例并分配独立存档 ID。请修改新工程，保留 `Engine` 内的原例。学习资料包括 [场景](../../docs/scenes.md)、[角色](../../docs/character3d.md)、[形态键](../../docs/morph3d.md)、[导航](../../docs/navigation3d.md)、[材质](../../docs/materials.md)、[光照](../../docs/lighting.md)、[声音](../../docs/audio.md) 和 [Studio 三维编辑](../../docs/studio-3d.md)。资料中的 `python ifscape.py` 在工作包根目录可换成 `.\Ifscape.Cli.exe`，引用引擎自带示例时使用 `.\Engine\examples\…`。
 
 ## 从已有作品开始独立试验
 
 先在工作台保存草稿。回到工程库选中作品，点「从此新建」，填写名称与父目录，再点「核对复制内容」。检查包含项、遗漏项、体积和新存档 ID，特别留意美术原件、授权和自定义插件。取消勾选 `art` 会跳过该目录中的全部内容。出现中途修改提示时请重新核对。
 
-点「创建独立工程」后会选中新作品，打开工作台之前不会运行工程代码。新游戏的存档与原作分开，原来的反馈、工作台历史和 Git 仓库不会进入新工程。命令行使用 `.\Ifscape.Cli.exe new '..\蓝港 试验' --from '..\MyGame' --preview --json`。[完整复制范围与确认命令](Engine/docs/build.md#用现有工程启动独立试验)。
+点「创建独立工程」后会选中新作品，打开工作台之前不会运行工程代码。新游戏的存档与原作分开，原来的反馈、工作台历史和 Git 仓库不会进入新工程。命令行使用 `.\Ifscape.Cli.exe new '..\蓝港 试验' --from '..\MyGame' --preview --json`。[完整复制范围与确认命令](../../docs/build.md#用现有工程启动独立试验)。
 
 ## 构建与导出
 
-第一次交付前，先保存工作台草稿，在「我的工程」选择游戏，点名称旁的「作品设置」。可以用自己的 PNG 或 JPEG 设置程序图标、工程库封面，调整设计分辨率，启用 F11 全屏切换或 F10 截图。调整作品名称会保留存档 ID 和文件夹。预览并保存后可「撤销上次保存」，原稿备份位置在下方详情里。重新打开工作台检查布局，或从设置页直接进入「构建与导出」。[命令行设置和恢复说明](Engine/docs/build.md#作品设置)。
+第一次交付前，先保存工作台草稿，在「我的工程」选择游戏，点名称旁的「作品设置」。可以用自己的 PNG 或 JPEG 设置程序图标、工程库封面，调整设计分辨率，启用 F11 全屏切换或 F10 截图。调整作品名称会保留存档 ID 和文件夹。预览并保存后可「撤销上次保存」，原稿备份位置在下方详情里。重新打开工作台检查布局，或从设置页直接进入「构建与导出」。[命令行设置和恢复说明](../../docs/build.md#作品设置)。
 
-1. 在 Studio 保存改动。回到工程库，选择你的工程，点「构建与导出」。核对来源路径和存档 ID。
+1. 在 Studio 保存改动。回到工程库，选择你的工程，点「构建与导出」。核对来源路径、存档 ID 和随包说明。玩家操作指南写在 `PLAY.md`，需要随包的署名写在根目录 `NOTICE.txt`。详见[随包文件范围](../../docs/build.md#导出前检查玩家说明和署名)。
 2. 选择 Web 或 Windows x64。正式版关闭开发和测试接口，正常保存进度。共创体验版允许按 F8 留下反馈，存档只保留到本次游戏关闭。
 3. 选择导出父目录，点「构建并导出 ZIP」。每次都会新建一个子目录，保留以前的同名包。默认同时生成 ZIP、展开后的游戏和校验清单。只需交付压缩包时，勾选「仅导出 ZIP 和校验清单」以节省磁盘空间。
 4. 结果卡片显示构建和打包耗时。点「打开所在目录」核对文件，或点「复制 ZIP 路径」交给验收者。构建失败时点下方「查看详情」读取错误和修复建议。
 
-若对方已有完整的 Windows 正式版 ZIP，且两次交付都来自可信的本机工作流程，可用 [差异更新](Engine/docs/build.md#从旧版-zip-还原新版) 生成 `.ifpatch`。接收端用旧 ZIP 还原新 ZIP，旧版和存档保持原样。
+若对方已有完整的 Windows 正式版 ZIP，且两次交付都来自可信的本机工作流程，可用 [差异更新](../../docs/build.md#从旧版-zip-还原新版) 生成 `.ifpatch`。接收端用旧 ZIP 还原新 ZIP，旧版和存档保持原样。
 
 独立解压的 Windows 正式版默认把存档放在游戏旁的 `userdata\saves\游戏ID`，关联引擎后会跟随它的路径设置。Web 正式版按浏览器、站点及游戏 ID 保存进度，切换端口会切换存档。共创体验版的反馈默认位于 Windows 游戏的 `userdata\feedback` 或浏览器下载目录，分享反馈前请检查其中的画面和操作记录。
 
@@ -91,11 +91,11 @@ $game = $created.path
 & $cli hub export $game -p windows -j 3 --dest .\dist --json
 ```
 
-只需要 ZIP 和清单时，为 `hub export` 增加 `--zip-only`。返回的 `archive` 是 ZIP 路径，`directory` 为 `null`。详细耗时见 `work`，可对照[构建与交付](Engine/docs/build.md)排查瓶颈。
+只需要 ZIP 和清单时，为 `hub export` 增加 `--zip-only`。返回的 `archive` 是 ZIP 路径，`directory` 为 `null`。详细耗时见 `work`，可对照[构建与交付](../../docs/build.md)排查瓶颈。
 
 随附 Lua 播放器的工作包中，`new` 和 `hub create` 默认创建 3D Lua 基础场景。纯源码版的默认模板分别是 `2d` 和 `basic2d`。自动化时建议显式传入 `--template`。
 
-想把场景中的实体做成[可复用预制件](Engine/docs/prefabs.md)，可以在一份新的三维基础场景中试试。以下命令会保留场景，另存一个新文件。返回的 `declaration` 可以写入场景的 `prefabs`，已有同名文件会停止写入。
+想把场景中的实体做成[可复用预制件](../../docs/prefabs.md)，可以在一份新的三维基础场景中试试。以下命令会保留场景，另存一个新文件。返回的 `declaration` 可以写入场景的 `prefabs`，已有同名文件会停止写入。
 
 ```powershell
 $scene = & $cli hub create "预制件练习" --template basic3d --json | ConvertFrom-Json
@@ -103,9 +103,9 @@ if (-not $scene.ok) { throw $scene.error.message }
 & $cli asset prefab $scene.path --entity cube --out assets/reusable/cube.prefab.json --json
 ```
 
-「第三人称运动」工程的 `assets/actor.graph.json` 定义了动作切换。修改后用 `test` 运行工程回放，并在工作台检查过渡姿势。详见[动作图](Engine/docs/animation_graph3d.md)。
+「第三人称运动」工程的 `assets/actor.graph.json` 定义了动作切换。修改后用 `test` 运行工程回放，并在工作台检查过渡姿势。详见[动作图](../../docs/animation_graph3d.md)。
 
-Agent 需要逐帧检查时，用 `live $game --dev --start --hidden --paused --json` 单独启动一个 Windows 调试窗口。开始后可在「试玩会话 → Windows」查看状态。普通「Windows 原生试玩」不会接受这类控制请求。使用[工作台的观察协议](Engine/docs/studio-3d.md)，`observe` 传空 `query` 并设置 `gameOnly` 为 `true`，就能取得包含游戏界面的画面。完成后执行 `live $game --dev --close --json` 关闭调试实例。
+Agent 需要逐帧检查时，用 `live $game --dev --start --hidden --paused --json` 单独启动一个 Windows 调试窗口。开始后可在「试玩会话 → Windows」查看状态。普通「Windows 原生试玩」不会接受这类控制请求。使用[工作台的观察协议](../../docs/studio-3d.md)，`observe` 传空 `query` 并设置 `gameOnly` 为 `true`，就能取得包含游戏界面的画面。完成后执行 `live $game --dev --close --json` 关闭调试实例。
 
 `hub library --json` 列出工程和示例，`hub remember $game --json` 将已有工程加入最近列表。重开 PowerShell 时先重新设置 `$cli`，把 `$game` 设为已有工程的完整路径。`hub doctor --require` 可分别检查 `windows`、`web`、`studio-windows`、`studio-web`、`web-test`、`windows-cpp`、`web-cpp` 或 `art`。纯 Lua 试玩无需通过 C++ 编译检查。
 
@@ -118,7 +118,7 @@ Agent 需要逐帧检查时，用 `live $game --dev --start --hidden --paused --
 & $cli hub export $game -p web -j 3 --dest .\dist --json
 ```
 
-Studio 预览、回放和正式包各自使用独立构建，首次启动时允许编译。`hub export` 加 `--dev` 生成共创体验版，`--preview` 只读取来源和设置。自动化流程可把预览结果的 `expected` 字段传给 `--expect` 再执行，确认仍是同一工程和存档 ID。导出结果中的 `archive` 指向 ZIP，`sha256` 可用 `Get-FileHash` 核对。解压 Windows 游戏后运行其中的 EXE，保留同层 `data`。Web 游戏应通过静态 HTTP 服务打开。在本机试运行导出的 Web 包可用以下命令，目录替换为导出结果中的 `directory`。
+Studio 预览、回放和正式包各自使用独立构建，首次启动时允许编译。`hub export` 加 `--dev` 生成共创体验版，`--preview` 只读取来源、设置和说明文件，不执行构建。自动化流程可检查 `documents`，将预览结果的 `expected` 字段传给 `--expect` 再执行，确认工程副本、作品名和随包说明仍一致。导出结果中的 `archive` 指向 ZIP，`sha256` 可用 `Get-FileHash` 核对。解压 Windows 游戏后运行其中的 EXE，保留同层 `data`。Web 游戏应通过静态 HTTP 服务打开。在本机试运行导出的 Web 包可用以下命令，目录替换为导出结果中的 `directory`。
 
 ```powershell
 & $cli serve "导出目录" --port 8123
@@ -156,4 +156,4 @@ $from = $old.paths.saves.path
 
 ## 随附许可
 
-引擎运行库及字体见 [许可与来源](Engine/licenses/README.md)。Python 许可见 [Runtime/LICENSE.txt](Runtime/LICENSE.txt)，各 Python 依赖的许可位于 `Engine\.local\tools\python\*.dist-info\licenses`。独立版 SDK 的许可保留在 `Engine\.local\tools\emsdk-4.0.16` 的组件目录内。对外发布前请核对自己的素材、示例与工具使用授权。
+引擎运行库及字体见 [许可与来源](../../licenses/README.md)。Python 许可见 `Runtime/LICENSE.txt`，各 Python 依赖的许可位于 `Engine\.local\tools\python\*.dist-info\licenses`。独立版 SDK 的许可保留在 `Engine\.local\tools\emsdk-4.0.16` 的组件目录内。对外发布前请核对自己的素材、示例与工具使用授权。

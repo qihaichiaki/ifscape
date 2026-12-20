@@ -156,6 +156,19 @@ python ifscape.py hub export $p -p windows --dest ..\trials --zip-only --json
 
 `package` 会复用同名目标，发现本地改动时停止。若目标已包含展开目录，改成只生成 ZIP 时应指定新的 `--dest`。需要保留多个版本时用 `hub export`，每次会创建新的子目录。两者均不上传文件。分享前检查来源和分发许可。
 
+### 导出前检查玩家说明和署名
+
+在「构建与导出」页查看随包说明，或先运行一次预览。检查 `documents` 后，把 `expected` 原样传给实际导出命令。工程副本、作品名、说明或许可文件发生变化时需要重新预览。这个确认值不锁定游戏资产、平台或输出目录。
+
+```powershell
+$plan = python ifscape.py hub export $p --preview --json | ConvertFrom-Json
+$plan.documents | ConvertTo-Json -Depth 4
+python ifscape.py hub export $p --expect $plan.expected --dest ..\trials --json
+```
+
+- `included` 列出明确随包的工程根文件。用 UTF-8 编写 `PLAY.md`，内容会合入自动生成的 `README.md`。`NOTICE.txt`、`LICENSE`、`LICENSE.txt`、`LICENSE.md` 会原样附上。共创体验版还会生成 `PLAYTEST.md`。请使用普通文件，避免硬链接、符号链接与重定向。
+- `engineLicenses` 是引擎随包的 `LICENSES/` 文件数。工程自己的 `README.md`、`art/` 和 `licenses/` 不会自动打入玩家包。`omitted` 仅提示工程根目录里最多 12 个常见署名文件或目录名，如 `CREDITS.md`。不会读取它们的内容，也不会判断素材使用权。请将需要交付的署名和许可补入随包文件。
+
 导出会在目标盘暂存新文件，需为新旧两份留足空间。替换前会复核旧版清单、ZIP 和展开目录。另一进程抢先完成交付或有人在压缩期间修改旧版时，当前导出会停止。遇到 `package_busy` 可等另一份导出结束或换用新的 `--dest`。若中途断电、回滚受阻或旧文件被占用，请先查看报错 `directory` 指向的 `.游戏名.ifscape-install` 目录，确认其中的旧文件已找回再清理。
 
 在 JSON 结果中，`archive` 和 `manifest` 给出交付文件路径。只生成 ZIP 时 `zipOnly` 为真，`directory` 为 `null`。耗时只记在本次返回的 `work` 中，不写入交付清单。

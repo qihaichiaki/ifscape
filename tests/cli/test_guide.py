@@ -20,7 +20,7 @@ from toolchain.reference.search import rank
 class GuideTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.data = catalog.build()
+        cls.data = catalog.build(app.parser)
         cls.items = cls.data["items"]
 
     def query(self, *args):
@@ -196,12 +196,16 @@ class GuideTests(unittest.TestCase):
             info = {"version": VERSION, "luaPlayers": ["windows"], "sha256": {"Engine/" + catalog.INDEX: sha}}
             (kit / "package.json").write_bytes(catalog.encode(info))
             with patch.object(catalog, "ROOT", engine):
-                self.assertEqual(catalog.load()[0], self.data)  # no bindings, docs or templates on disk
+
+                def unavailable():
+                    self.fail("Looking up a shipped guide must not construct the full command tree")
+
+                self.assertEqual(catalog.load(unavailable)[0], self.data)  # no bindings, docs or templates on disk
                 changed = {**self.data, "inputs": {**self.data["inputs"], "docs/materials.md": "edit"}}
                 with patch.object(catalog, "build", return_value=changed), self.assertRaises(Problem) as drift:
-                    catalog.load(check=True)
+                    catalog.load(app.parser, check=True)
                 self.assertEqual(drift.exception.details["files"], ["docs/materials.md"])
                 file.write_bytes(raw + b" ")
                 with self.assertRaises(Problem) as checksum:
-                    catalog.load()
+                    catalog.load(unavailable)
                 self.assertEqual(checksum.exception.code, "guide_drift")

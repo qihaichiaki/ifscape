@@ -23,6 +23,10 @@ RESERVED = re.compile(r"con|prn|aux|nul|com\d|lpt\d", re.I)
 # Only reviewed learning projects may be copied by name or bundled in a kit.
 BUNDLED_EXAMPLES = ("minnow", "skyway")
 PROJECT_NOTICES = ("NOTICE.txt", "LICENSE", "LICENSE.txt", "LICENSE.md")
+CREDITS = re.compile(
+    r"(?:authors|attribution|copying|credits|licences?|licenses?|notices?|third[-_ ]party(?:[-_ ]notices)?)(?:\.(?:md|txt))?",
+    re.I,
+)
 TEMPLATE_STEMS = {
     "basic2d": "scene2d",
     "basic3d": "scene3d",

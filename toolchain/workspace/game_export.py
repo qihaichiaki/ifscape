@@ -5,6 +5,7 @@ from __future__ import annotations
 import secrets
 import time
 
+from toolchain.build.documents import Documents, changed
 from toolchain.build.package import package
 from toolchain.projects.project import Problem, Project, ROOT, build
 from toolchain.workspace import locations, workspace
@@ -38,13 +39,17 @@ def _storage(game, platform, dev):
 
 def export_game(args):
     game = Project.load(args.project)
-    key = f"{game.id}/{game.copy_id}"
-    if args.expect and args.expect != key:
-        raise Problem("changed_project", "所选工程或存档 ID 已变动，请返回工程库重新确认。", actual=key)
+    owner = f"{game.id}/{game.copy_id}"
+    if args.expect and args.expect != owner and not args.expect.startswith(owner + "/"):
+        raise Problem("changed_project", "所选工程或存档 ID 已变动，请返回工程库重新确认。", actual=owner)
     if args.jobs is not None and args.jobs < 1:
         raise Problem("usage", "编译并发数需要为正整数。")
     platform, dev = args.platform, args.dev
     parent = _output(args.dest or locations.location("dist"), game)
+    documents = Documents(game, ROOT / "licenses")
+    key = f"{owner}/{documents.revision}"
+    if args.expect and args.expect != key and not (args.preview and args.expect == owner):
+        raise changed()
     details = {
         "project": game.id,
         "title": game.game.get("title") or game.path.name,
@@ -61,6 +66,7 @@ def export_game(args):
     if args.preview:
         return {
             **details,
+            "documents": documents.summary(),
             "storageOptions": {
                 host: {"release": _storage(game, host, False), "dev": _storage(game, host, True)}
                 for host in ("windows", "web")
@@ -81,7 +87,9 @@ def export_game(args):
         name = time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(3)
         folder = _output(parent, game) / name
         folder.mkdir(parents=True, exist_ok=False)
-        result = package(game, platform, binary, folder, dev=dev, zip_only=args.zip_only)
+        result = package(
+            game, platform, binary, folder, dev=dev, zip_only=args.zip_only, expected_documents=documents.revision
+        )
         result["work"]["buildMs"] = build_ms
     except (Problem, OSError, ImportError) as exc:
         data = dict(exc.details) if isinstance(exc, Problem) else {}

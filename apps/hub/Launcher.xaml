@@ -385,6 +385,9 @@
         <StackPanel>
          <TextBlock x:Name="ExportTitle" FontWeight="SemiBold" FontSize="17" TextTrimming="CharacterEllipsis"/>
          <TextBlock x:Name="ExportSource" Style="{StaticResource Hint}" Margin="0,6,0,0"/>
+         <TextBlock x:Name="ExportNotes" FontSize="13" TextWrapping="Wrap" Margin="0,11,0,0" Foreground="{StaticResource Mint}"/>
+         <TextBlock x:Name="OmittedNotes" Style="{StaticResource Hint}" Foreground="{StaticResource Gold}"
+                    Margin="0,5,0,0" Visibility="Collapsed"/>
         </StackPanel>
        </Border>
        <TextBlock Text="运行平台" FontWeight="SemiBold" Margin="0,16,0,9"/>

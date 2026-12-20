@@ -140,6 +140,20 @@ function Test-HubPlayer {
     if (!(Get-HubControl Export).IsVisible -or (Get-HubControl ExportTitle).Text -ne $title) {
         throw ('New title missing from export page: ' + (Get-HubControl Status).ToolTip)
     }
+    $notes = (Get-HubControl ExportNotes).Text
+    if (!$notes.Contains('README.md') -or !$notes.Contains('LICENSES/') -or $notes.Contains('PLAYTEST.md')) {
+        throw 'Wrong release documentation'
+    }
+    foreach ($item in @('PLAY.md', 'NOTICE.txt')) {
+        if ((Test-Path -LiteralPath (Join-Path $folder $item) -PathType Leaf) -ne $notes.Contains($item)) {
+            throw ('Incorrect player documentation: ' + $item)
+        }
+    }
+    if ((Test-Path -LiteralPath (Join-Path $folder 'CREDITS.md')) -and
+        !((Get-HubControl OmittedNotes).Text.Contains('CREDITS.md'))) { throw 'Missing author credits reminder' }
+    Export-HubView 'player-documents'
+    (Get-HubControl ExportDev).IsChecked = $true
+    if (!(Get-HubControl ExportNotes).Text.Contains('PLAYTEST.md')) { throw 'Missing developer instructions' }
     Invoke-HubButton ExportBack
     Invoke-HubButton EditPlayer
     Wait-HubReady { !(Get-HubControl Busy).IsIndeterminate }

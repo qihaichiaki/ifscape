@@ -329,9 +329,25 @@ internal partial class Launcher {
         Label("ExportDestination").ToolTip = Field("OutputParent").ToolTip = parent;
         Json choices = Child(Child(exportPlan, "storageOptions"), ExportPlatform());
         Label("StorageNote").Text = Get(choices, ExportDev() ? "dev" : "release");
+        ExplainDocuments(Child(exportPlan, "documents"));
         Label("ExportLayout").Text = ArchiveOnly() ? "节省磁盘空间，试玩时请先解压。" :
             "另存一份展开的游戏，方便本机检查。";
         if (!busy && page == "Export") Note("每次都会生成一份新的本地游戏包。");
+    }
+    private void ExplainDocuments(Json documents) {
+        var files = Rows(documents, "included").Select(row => Get(row, "source")).ToList();
+        string guide = files.Remove("PLAY.md") ? "README.md（含 PLAY.md）" : "自动生成 README.md";
+        if (ExportDev()) guide += "、PLAYTEST.md";
+        if (files.Count > 0) guide += "、" + String.Join("、", files);
+        Label("ExportNotes").Text = "随包说明    " + guide +
+            "    ·    引擎许可说明 LICENSES/（" + Count(documents, "engineLicenses") + " 个文件）";
+        long omitted = Count(documents, "omittedCount");
+        Show("OmittedNotes", omitted > 0);
+        if (omitted == 0) return;
+        string names = String.Join("、", Rows(documents, "omitted").Take(4).Select(row => Get(row, "name")));
+        if (omitted > 4) names += " 等 " + omitted + " 项";
+        Label("OmittedNotes").Text = "工程中的 " + names +
+            " 未随包导出。请把需要的署名补入根目录的 NOTICE.txt 后重新打开本页。";
     }
     private async Task ExportPlayer() {
         ExplainExport();

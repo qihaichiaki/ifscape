@@ -142,9 +142,25 @@ def startup_guide(revision: str, *, standalone: bool, lua_only=False, platforms=
         note = "请先准备以下系统编译工具。"
     if not standalone and not lua_only:
         note += " 本机版依赖原有 SDK，换电脑请选择独立工作包。"
-    return f"# 若境中心 · Ifscape Hub\n\nWindows x64 工作包 v{VERSION} · {revision[:7]} · {sdk}\n\n{note}\n\n" + (
-        HERE / "WORKSHOP.md"
-    ).read_text(encoding="utf-8")
+    # The same links work from apps/hub in a checkout and the root of the installed kit.
+    body = (HERE / "WORKSHOP.md").read_text(encoding="utf-8").replace("](../../", "](Engine/")
+    body = body.replace("`Runtime/LICENSE.txt`", "[Runtime/LICENSE.txt](Runtime/LICENSE.txt)")
+    return f"# 若境中心 · Ifscape Hub\n\nWindows x64 工作包 v{VERSION} · {revision[:7]} · {sdk}\n\n{note}\n\n{body}"
+
+
+def check_guide_links(dest, guide):
+    """The extracted kit may omit files that exist in the source checkout."""
+    from urllib.parse import unquote, urlsplit
+
+    for label in re.findall(r"\]\(([^)\n]+)\)", guide):
+        link = urlsplit(label)
+        if link.scheme or link.netloc or not link.path:
+            continue
+        path = Path(unquote(link.path))
+        require(
+            not path.anchor and ".." not in path.parts and (dest / path).is_file(),
+            f"Missing workbench guide file: {label}",
+        )
 
 
 def install_players(source, dest):
@@ -172,7 +188,7 @@ def compile_guide(dest):
             "utf8",
             "-c",
             "import sys;sys.path[:0]=['.', '.local/tools/python'];"
-            "from toolchain.reference.catalog import bundle;bundle()",
+            "from apps.cli.app import parser;from toolchain.reference.catalog import bundle;bundle(parser)",
         ],
         cwd=dest / "Engine",
         check=True,
@@ -371,6 +387,7 @@ def build(source, studio, dest, workspace_config=None, *, standalone=False, arch
     else:
         web_sdk.bind(dest, sdk, standalone=standalone)
     guide = startup_guide(revision, standalone=standalone, lua_only=lua_only, platforms=platforms)
+    check_guide_links(dest, guide)
     (dest / "README.md").write_text(guide, encoding="utf-8", newline="\n")
     if workspace_config is not None:
         own = dest / "userdata/hub/workspace.json"

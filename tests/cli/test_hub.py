@@ -595,6 +595,34 @@ class HubTests(unittest.TestCase):
             self.check_error("invalid_output", *args, "--dest", Path(row["path"]) / "assets/export")
             self.assertFalse((Path(row["path"]) / "assets/export").exists())
 
+    def test_export_pins_player_notes_without_reading_unpublished_credits(self):
+        game = self.run_hub("create", "群山", "--template", "locomotion")
+        folder = Path(game["path"])
+        extra = folder / "CREDITS.md"
+        extra.write_bytes(b"\xff")
+        (folder / "licenses").mkdir()
+        (folder / "licenses/source.bin").write_bytes(b"fixture")
+        (folder / "private.txt").write_bytes(b"never list")
+        args = ("export", folder, "--dest", self.root / "成品")
+        plan = self.run_hub(*args, "--preview", "--expect", game["id"] + "/" + game["copy"])
+        docs = plan["documents"]
+        self.assertEqual(
+            {item["source"]: item["target"] for item in docs["included"]},
+            {"PLAY.md": "README.md", "NOTICE.txt": "NOTICE.txt"},
+        )
+        self.assertGreater(docs["engineLicenses"], 0)
+        self.assertEqual([item["name"] for item in docs["omitted"]], ["CREDITS.md", "licenses"])
+        extra.write_text("private edit", encoding="utf-8")
+        self.assertEqual(plan["expected"], self.run_hub(*args, "--preview")["expected"])
+        (folder / "NOTICE.txt").write_bytes(b"new credits")
+        self.check_error("changed_documents", *args, "--expect", plan["expected"])
+        self.assertFalse((self.root / "成品").exists())
+        saved = self.run_hub(*args, "--preview")
+        (folder / "PLAY.md").write_bytes(b"changes")
+        self.check_error("changed_documents", *args, "--expect", saved["expected"])
+        (folder / "PLAY.md").write_bytes(b"\xff")
+        self.check_error("bad_notice", *args, "--preview")
+
     def test_export_preserves_earlier_archives_and_explains_build_failures(self):
         from toolchain.build.package import publish
         from toolchain.workspace import game_export
@@ -607,7 +635,7 @@ class HubTests(unittest.TestCase):
         player = binary / "game.exe"
         player.write_bytes(b"first")
 
-        def package(source, platform, folder, output, *, dev, zip_only):
+        def package(source, platform, folder, output, *, dev, zip_only, expected_documents):
             return publish(
                 source.id, platform, folder, output, "same-name", profile="dev" if dev else "release", zip_only=zip_only
             )
