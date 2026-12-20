@@ -11,6 +11,7 @@ from toolchain.projects.validate import Check
 from toolchain.workspace.workspace import guard_project
 
 from .document import require
+from .instance_bounds import bound
 
 
 def mounted(session, name, *, limit=None):
@@ -29,16 +30,40 @@ def mounted(session, name, *, limit=None):
     return file, expected
 
 
-def inspect(session, name):
-    """Read a potentially multi-MiB stream only when its card is opened."""
+def model_envelope(session, models):
+    """Reuse mounted glTF accessor envelopes. Include both LODs in local space."""
+    boxes = []
+    for model in models:
+        require(isinstance(model, str), "模型路径无效。", "unknown_asset")
+        if model in ("@cube", "@sphere"):
+            box = [[-0.5] * 3, [0.5] * 3]
+        else:
+            entry = next((f for f in session.files if f["path"] == model and f["type"] in ("gltf", "glb")), None)
+            require(entry, "请选择工程中已载入的模型。", "unknown_asset", file=model)
+            box = entry.get("box")
+        if not box:
+            return None
+        boxes.append(box)
+    return tuple(tuple(op(axis) for axis in zip(*(box[i] for box in boxes))) for i, op in enumerate((min, max)))
+
+
+def inspect(session, name, model=None, lod=None):
+    """Read a potentially multi-MiB stream only when selected or inspected."""
     try:
         path, expected = mounted(session, name, limit=HEADER.size + LIMIT * RECORD.size)
         cached = getattr(session, "_instance_metadata", None)
-        if cached and cached[0] == expected:
-            info = cached[1]
-        else:
-            info = inspect_instances(path)
-            session._instance_metadata = expected, info
+        if not cached or cached[0] != expected:
+            cached = session._instance_metadata = expected, inspect_instances(path), {}
+        _, info, boxes = cached
+        box = None
+        if model is not None:
+            envelope = model_envelope(session, [model, lod] if lod else [model])
+            if envelope:
+                if envelope not in boxes:
+                    if len(boxes) == 32:
+                        boxes.pop(next(iter(boxes)))
+                    boxes[envelope] = bound(path, info["count"], envelope)
+                box = boxes[envelope]
     except OSError as exc:
         raise Problem("source_conflict", "无法访问该实例文件，请检查资源更新。", file=name) from exc
     except ValueError as exc:
@@ -48,23 +73,15 @@ def inspect(session, name):
         "label": PurePosixPath(name).name,
         "kind": "instances",
         "instances": info,
+        **({"box": box} if model is not None else {}),
         "sha256": expected,
     }
 
 
-class PendingFile(Check):
-    """Only the placement stream is virtual. Verify both render models on disk."""
-
-    def reference(self, path, name, prefix="assets/"):
-        if path == "/mesh/instances" and name == "assets/pending.instances":
-            return
-        return super().reference(path, name, prefix)
-
-
 def validate_model(session, mesh):
-    check = PendingFile(session.project)
+    check = Check(session.project)
     check.file = session.doc.scene
-    check.instances("/mesh", {**mesh, "instances": "assets/pending.instances"})
+    check.instances("/mesh", {**mesh, "instances": "assets/pending.instances"}, planned=True)
     if mesh.get("nodes"):
         check.nodes("/mesh/nodes", mesh["nodes"], mesh["model"], mesh.get("lodModel"))
     for name in check.instance_selections:

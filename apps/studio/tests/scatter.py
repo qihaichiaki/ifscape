@@ -3,12 +3,14 @@
 import argparse
 from hashlib import sha256
 import json
+from math import dist
 from pathlib import Path
 from time import perf_counter
 
 from browser import browser, page_for, require, server, shot
 from editing import command, drag, inspect, point, press, save
 from fixtures import build_player
+from shell import wait_revision
 from apps.studio.tests.scatter_fixture import fixture, GROUP, MAIN, TREE
 from toolchain.projects.project import read_object
 
@@ -180,6 +182,12 @@ def bake(page, run, game, reports, compiled, recipe):
     require(sha256(stream.read_bytes()).hexdigest() == compiled["sha256"], "Trial differs from disk")
     require(read_object(source)["copy"] == original, "Recipe lost its authored strokes")
     require((game.path / MAIN).read_bytes() == scene, "Baked scene was published without Save")
+    page.wait_for_selector("#groupBounds:not([data-pending-box])")
+    extent = run.op("catalog.preview", {"source": compiled["file"], "model": compiled["mesh"]["model"]})["item"]["box"]
+    center = [(a + b) * 0.5 for a, b in zip(*extent)]
+    press(page, "focus")
+    wait_revision(page, {"revision": result["revision"] + 1})
+    require(dist(run.state()["editorCamera"]["target"], center) < 0.0001, "Focused one tree instead of the whole group")
     shot(page, reports / "instances.png")
     press(page, "redrawBrush")
     page.wait_for_selector("#brushBake:enabled")

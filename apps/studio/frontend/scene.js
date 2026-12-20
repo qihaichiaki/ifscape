@@ -5,6 +5,7 @@ import {add,sub,unit,units,dot,len,mul,dist,pose,world,midpoint,boxCorners,rad,d
 import {roots,bounds,hasParts,moveBy,align,turn,stretch,edits,slide,planeMove,ringAngle} from './staging.js';
 import {Guides} from './guides.js';
 import {MeshWires} from './collision-mesh.js';
+import {InstanceBounds} from './instance-bounds.js';
 import {Placement} from './placement.js';
 import {captureKey,formatKey,flightHint} from './shortcuts.js';
 
@@ -21,6 +22,7 @@ export class Scene{
     this.root=$('#scene');
     this.canvas=player.overlay;
     this.meshWires=new MeshWires(this);
+    this.instances=new InstanceBounds(this);
     this.guides=new Guides(this);
     this.placement=new Placement(this);
     this.bind();
@@ -39,6 +41,7 @@ export class Scene{
     return this.draft||(remote&&live['camera'+s.dimension])||s.editorCamera;
   }
   box(e){
+    if(e.mesh?.instances)return this.instances.get(e.mesh).box;
     if(e.probe&&!e.mesh){
       const s=e.probe.size||[10,10,10];
       return [mul(s,-.5),mul(s,.5)];
@@ -162,8 +165,9 @@ export class Scene{
     this.draft=null;
     return this.app.op('view',{camera});
   }
-  focus(){
+  async focus(){
     const s=this.app.state;
+    if(!this.player.last||!await this.instances.ready(this.player.last.entities,s.selectedIds))return;
     return this.setCamera(this.framedCamera(s.selection,this.camera(),s.selectedIds)||{});
   }
   framedCamera(id,cam,ids){
@@ -232,6 +236,7 @@ export class Scene{
     if((s.view.mode==='game'||s.view.solo.length)&&action==='surface'){
       this.app.op('view',{mode:s.view.mode==='game'?'scene':s.view.mode,solo:[]}).then(r=>{if(r)this.arrange(action);});return;
     }
+    if(['floor','surface'].includes(action)&&!await this.instances.ready(s.document.values.entities,s.selectedIds))return;
     const {entries,box}=this.selection();
     if(!entries.length)return;
     try{

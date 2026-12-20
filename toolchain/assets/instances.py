@@ -7,6 +7,7 @@ from operator import itemgetter
 from pathlib import Path
 import re
 import struct
+import sys
 
 MAGIC = b"IFSCINS1"
 HEADER = struct.Struct("<8sII")
@@ -93,6 +94,33 @@ def compile_instances(rows, cluster_size=64, *, order=None) -> bytes:
     return bytes(out)
 
 
+def array_backend(count, *, cold=131072):
+    """Keep CLI startup cold for small streams and support minimal installs."""
+    if count < 8192 or (count < cold and "numpy" not in sys.modules):
+        return None
+    try:
+        import numpy
+    except (ImportError, OSError):
+        return None
+    return numpy
+
+
+def _array_checks(np, block, first, lo, hi):
+    # The last four bytes are RGBA, not a float. Preserve the first bad
+    # packed index and the first signed zero at extrema, like the scalar path.
+    rows = np.frombuffer(block, dtype="<f4").reshape(-1, RECORD.size // 4)[:, :9]
+    minimum = np.asarray([-1e7] * 3 + [-1e6] * 3 + [MIN_SCALE] * 3, dtype="<f4")
+    maximum = np.asarray([1e7] * 3 + [1e6] * 3 + [1e4] * 3, dtype="<f4")
+    valid = ((minimum <= rows) & (rows <= maximum)).all(axis=1)
+    valid &= np.frombuffer(block, dtype="u1")[RECORD.size - 1 :: RECORD.size] == 255
+    if not valid.all():
+        raise ValueError(f"Invalid .instances transform or color at packed index {first + int(valid.argmin())}")
+    for j in range(3):
+        axis = rows[:, j]
+        lo[j] = min(lo[j], float(axis[axis.argmin()]))
+        hi[j] = max(hi[j], float(axis[axis.argmax()]))
+
+
 def inspect_instances(file: Path) -> dict:
     """Validate the full stream, reporting pivot bounds in the group's local space."""
     with file.open("rb") as stream:
@@ -106,11 +134,16 @@ def inspect_instances(file: Path) -> dict:
         if file.stat().st_size != HEADER.size + count * RECORD.size:
             raise ValueError("Unexpected .instances length")
         lo, hi = [1e7] * 3, [-1e7] * 3
-        for first in range(0, count, 4096):
-            length = min(count - first, 4096) * RECORD.size
+        np = array_backend(count)
+        chunk = 16384 if np is not None else 4096
+        for first in range(0, count, chunk):
+            length = min(count - first, chunk) * RECORD.size
             block = stream.read(length)
             if len(block) != length:
                 raise ValueError("Truncated .instances records")
+            if np is not None:
+                _array_checks(np, block, first, lo, hi)
+                continue
             for i, row in enumerate(RECORD.iter_unpack(block)):
                 if (
                     not all(-1e7 <= x <= 1e7 for x in row[:3])
