@@ -183,8 +183,17 @@ void Device::validate() {
             continue;
         Bytes data(n);
         auto* item = reinterpret_cast<D3D12_MESSAGE*>(data.data());
-        if (SUCCEEDED(queue->GetMessage(i, item, &n)) && item->Severity <= D3D12_MESSAGE_SEVERITY_WARNING)
-            errors += std::string(item->pDescription) + "\n";
+        if (FAILED(queue->GetMessage(i, item, &n)) || item->Severity > D3D12_MESSAGE_SEVERITY_WARNING)
+            continue;
+        // GBV announces its own tracking limitation after ExecuteIndirect
+        // changes IB/root bindings. Preserve that notice in diagnostics.
+        // Actual incompatible-state messages, even imprecise ones, fail.
+        if (item->ID == D3D12_MESSAGE_ID_GPU_BASED_VALIDATION_RESOURCE_STATE_IMPRECISE &&
+            item->Severity == D3D12_MESSAGE_SEVERITY_WARNING) {
+            capabilities["validationLimit"] = "ExecuteIndirect resource state tracking";
+            continue;
+        }
+        errors += std::to_string(int(item->ID)) + " " + item->pDescription + "\n";
     }
     queue->ClearStoredMessages();
     if (!errors.empty())

@@ -94,6 +94,8 @@ class Device final : public Host {
     void release(unsigned slot);
     unsigned available() const { return unsigned(spare_.size()); }
     size_t lastUpload() const { return frames_[current_].bytes; }
+    uint64_t nextSignal() const { return signal_ + 1; }
+    bool completed(uint64_t fence) const { return fence_->GetCompletedValue() >= fence; }
     void bind(bool compute = false);
     ComPtr<ID3D12Device5> gpu;
     ComPtr<ID3D12GraphicsCommandList4> cmd;

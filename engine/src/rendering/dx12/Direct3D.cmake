@@ -20,6 +20,10 @@ target_sources(ifscape_render PRIVATE
   "${dx_dir}/images.cpp"
   "${dx_dir}/overlay.cpp"
   "${dx_dir}/renderer.cpp"
+  "${dx_dir}/geometry.cpp"
+  "${dx_dir}/scene.cpp"
+  "${dx_dir}/indirect.cpp"
+  "${dx_dir}/stage.cpp"
 )
 target_link_libraries(ifscape_render PRIVATE d3d12 dxgi)
 
@@ -37,3 +41,14 @@ ifscape_dxil(overlay QuadVS vs)
 ifscape_dxil(overlay QuadPS ps)
 ifscape_dxil(overlay LightPS ps)
 ifscape_dxil(reduce ReduceCS cs)
+set(scene_headers "${dx_dir}/shaders/scene.hlsli" "${dx_dir}/shaders/objects.hlsli")
+ifscape_dxil(culling PrepareCS cs ${scene_headers})
+ifscape_dxil(culling PlaceCS cs ${scene_headers})
+list(APPEND scene_headers "${dx_dir}/shaders/lighting.hlsli")
+set(mesh_headers ${scene_headers} "${dx_dir}/shaders/vertex.hlsli" "${dx_dir}/shaders/material.hlsli")
+set(screen_headers ${scene_headers} "${dx_dir}/shaders/fullscreen.hlsli")
+ifscape_dxil(world MeshVS vs ${mesh_headers})
+ifscape_dxil(world MeshPS ps ${mesh_headers})
+ifscape_dxil(screen ScreenVS vs ${screen_headers})
+ifscape_dxil(screen SkyPS ps ${screen_headers})
+ifscape_dxil(screen ResolvePS ps ${screen_headers})

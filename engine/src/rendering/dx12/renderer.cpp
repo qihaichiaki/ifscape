@@ -1,5 +1,6 @@
 #include "device.hpp"
 #include "overlay.hpp"
+#include "stage.hpp"
 #include "rendering/frame_data.hpp"
 
 namespace ifscape::render::dx12 {
@@ -21,9 +22,15 @@ class Renderer final : public Graphics {
     Assets& assets_;
     Images images_;
     Overlay overlay_;
+    std::unique_ptr<Stage> stage_;
     std::shared_ptr<Output> target_;
     int calls_{};
     size_t uploaded_{};
+    Stage& stage() {
+        if (!stage_)
+            stage_ = std::make_unique<Stage>(d_, assets_, images_);
+        return *stage_;
+    }
     std::function<Bytes()> snapshot() const {
         if (!target_)
             throw std::runtime_error("D3D12 capture before frame submission");
@@ -51,7 +58,11 @@ class Renderer final : public Graphics {
             const auto ext = assetExtension(name);
             if (ext == ".png" || ext == ".jpg" || ext == ".jpeg")
                 images_.get(name);
+            else if (ext == ".glb" || ext == ".gltf" || ext == ".instances")
+                stage().scene.preload(name);
         }
+        if (needsStage(c))
+            stage().scene.prepare(c.world);
         for (const auto& [id, e] : c.world.entities())
             if (e.sprite)
                 images_.get(e.sprite->texture);
@@ -63,9 +74,12 @@ class Renderer final : public Graphics {
                 images_.get(cmd.content);
         upload.finish();
     }
-    void trim(const Assets::Names& keep) override { images_.trim(keep); }
+    void trim(const Assets::Names& keep) override {
+        if (stage_)
+            stage_->scene.trim(keep);
+        images_.trim(keep);
+    }
     void draw(const Context& c, int w, int h, bool finish, FrameSample* sample, bool continuous) override {
-        (void)continuous;
         if (w < 1 || h < 1)
             return;
         CommandBatch frame(d_, sample);
@@ -82,7 +96,9 @@ class Renderer final : public Graphics {
         const auto viewport = Viewport::fit(w, h, c.width, c.height);
         d_.viewport(viewport);
         d_.mark("clear");
-        calls_ = overlay_.draw(c, color);
+        const bool three = needsStage(c);
+        calls_ = three ? stage().render(c, viewport, w, h, color, continuous) : 0;
+        calls_ += overlay_.draw(c, color, three ? stage_->depth() : CpuView{});
         d_.barrier(target_->image.Get(), D3D12_RESOURCE_STATE_RENDER_TARGET, D3D12_RESOURCE_STATE_COPY_SOURCE);
         d_.mark("canvas");
         frame.finish(finish);
@@ -105,6 +121,8 @@ class Renderer final : public Graphics {
                        {"device", d_.capabilities}, {"glyphs", overlay_.glyphs()},
                        {"uploadBytes", uploaded_},  {"freeDescriptors", d_.available()}};
         images_.stats(result);
+        if (stage_)
+            result["stage"] = stage_->stats();
         return result;
     }
     int drawCalls() const override { return calls_; }

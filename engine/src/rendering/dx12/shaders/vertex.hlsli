@@ -1,0 +1,91 @@
+StructuredBuffer<float4x4> bones : register(t1);
+StructuredBuffer<float> shapes : register(t2);
+StructuredBuffer<uint2> instances : register(t3);
+cbuffer Args : register(b1) {
+    uint drawId;
+};
+
+struct MeshVertex {
+    float3 position;
+    float3 normal;
+    float2 uv;
+    float4 color;
+    float4 joints;
+    float4 weights;
+    float4 tangent;
+};
+struct Vertex {
+    float4 clip : SV_Position;
+    float3 world : TEXCOORD0;
+    float3 normal : TEXCOORD1;
+    float4 tangent : TEXCOORD2;
+    float2 uv : TEXCOORD3;
+    float4 color : COLOR0;
+    nointerpolation float4 tint : COLOR1;
+    nointerpolation float weight : TEXCOORD4;
+};
+float3 readShape(uint start) {
+    return float3(shapes[start], shapes[start + 1], shapes[start + 2]);
+}
+MeshVertex readVertex(DrawData item, uint vertexId) {
+    ByteAddressBuffer geometry = ResourceDescriptorHeap[NonUniformResourceIndex(item.geometry.x)];
+    MeshVertex v = geometry.Load<MeshVertex>(item.geometry.y + 96 * vertexId);
+    if (item.morph.w) {
+        uint start = vertexId * item.morph.w;
+        if (item.morph.x != NoOffset) v.position = readShape(start + item.morph.x);
+        if (item.morph.y != NoOffset) v.normal = readShape(start + item.morph.y);
+        if (item.morph.z != NoOffset) v.tangent.xyz = readShape(start + item.morph.z);
+    }
+    if (item.detail.z > 0) {
+        v.position.y += (v.joints.x - v.position.y) * item.detail.z;
+        v.normal += (v.joints.yzw - v.normal) * item.detail.z;
+        v.tangent.xyz = normalize(float3(v.normal.y, -v.normal.x, 0));
+    }
+    return v;
+}
+float4x4 skinMatrix(DrawData item, MeshVertex v) {
+    uint4 j = uint4(v.joints) + item.flags.z;
+    return bones[j.x] * v.weights.x + bones[j.y] * v.weights.y +
+           bones[j.z] * v.weights.z + bones[j.w] * v.weights.w;
+}
+float3 sway(float3 p, float amplitude, float v, float time) {
+    if (amplitude == 0) return p;
+    float2 wind = frame.fogWind.zw;
+    float big = dot(p.xz, float2(.31, .19)) + time * 1.62;
+    float small = dot(p, float3(1.12, 1.45, .82)) + time * 4.42;
+    float a = abs(amplitude) * (amplitude < 0 ? saturate(v) : 1);
+    p.xz += wind * a * (.55 * sin(big) + .21 * sin(small) + .17 * cos(big * 1.97));
+    p.y += length(wind) * a * (.19 * cos(small) + .11 * sin(small * 2.18));
+    return p;
+}
+float3 normalMatrix(float3x3 basis, float3 n, out float parity) {
+    float3x3 cofactors = float3x3(cross(basis[1], basis[2]), cross(basis[2], basis[0]), cross(basis[0], basis[1]));
+    parity = dot(basis[0], cofactors[0]) < 0 ? -1.0 : 1.0;
+    float3 value = mul(cofactors, n);
+    return value * (parity * rsqrt(max(dot(value, value), 1e-24)));
+}
+Vertex MeshVS(uint vertexId : SV_VertexID, uint instanceId : SV_InstanceID) {
+    DrawData item = draws[drawId];
+    MeshVertex v = readVertex(item, vertexId);
+    float4x4 object = item.object;
+    Vertex o;
+    o.weight = item.detail.y;
+    o.tint = item.tint;
+    if (item.flags.w) {
+        uint2 entry = instances[item.range.y + instanceId];
+        float4 tint;
+        object = mul(mul(object, placement(item, entry.x, tint)), item.node);
+        o.weight = asfloat(entry.y);
+        o.tint *= tint;
+    } else if (item.flags.z != NoOffset) {
+        object = mul(object, skinMatrix(item, v));
+    }
+    o.world = sway(mul(object, float4(v.position, 1)).xyz, item.properties.y, v.uv.y, frame.eyeTime.w);
+    o.clip = mul(frame.vp, float4(o.world, 1));
+    float parity;
+    o.normal = normalMatrix((float3x3)object, v.normal, parity);
+    o.tangent = float4(mul((float3x3)object, v.tangent.xyz), v.tangent.w * parity);
+    o.uv = v.uv * item.mapping.xy + item.mapping.zw;
+    o.color = v.color * o.tint * item.factor;
+    return o;
+}
