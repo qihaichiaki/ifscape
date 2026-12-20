@@ -1,0 +1,52 @@
+#pragma once
+#include <ifscape/motion_matching3d.hpp>
+#include "root_motion.hpp"
+
+namespace ifscape::animation {
+struct Rig;
+using MotionFeatures = std::array<float, 35>;
+
+struct MotionTrack {
+    std::string name;
+    std::shared_ptr<const RootCurve> root;
+    std::optional<Vec2> velocity;
+    double duration = 0;
+    size_t first = 0, intervals = 0;
+    std::optional<size_t> next;
+    Planar at(double time) const;
+};
+
+struct MotionChoice {
+    size_t track = 0;
+    double time = 0;
+    MotionDecision3D evidence;
+    bool change = false;
+};
+
+struct MotionDatabase {
+    struct Block {
+        size_t track = 0, begin = 0, end = 0;
+        std::array<float, 15> low{}, high{}; // only trajectory channels
+    };
+    std::string model;
+    std::array<float, 3> horizons{};
+    std::array<double, 6> factors{};
+    std::vector<MotionTrack> clips;
+    std::vector<MotionFeatures> rows;
+    std::vector<Block> blocks;
+    double interval = 0, fade = 0, bias = 0, minRate = 0, maxRate = 0;
+
+    MotionDatabase(const Rig&, const std::string& model, const Json& index);
+    MotionFeatures sample(size_t track, double time) const;
+    MotionChoice choose(const MotionQuery3D&, std::optional<size_t> track, double time,
+                        std::optional<size_t> finished = {}, double seconds = 0) const;
+};
+
+struct MatchPlayback {
+    std::shared_ptr<const MotionDatabase> owner;
+    MotionMatchFrame3D frame;
+    size_t current = 0, previous = 0;
+    double sourceRate = 1, untilSearch = 0;
+    Vec2 sourceSupport{0};
+};
+} // namespace ifscape::animation

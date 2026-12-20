@@ -1,0 +1,174 @@
+#include "motion_database.hpp"
+#include "rig.hpp"
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <stdexcept>
+
+namespace ifscape::animation {
+namespace {
+constexpr std::array<std::string_view, 6> groups{"pose", "poseVelocity", "velocity", "turn", "path", "facing"};
+constexpr size_t blockLength = 16;
+
+void expect(bool ok, const std::string& where, std::string_view why) {
+    if (!ok)
+        throw std::invalid_argument(where + ": " + std::string(why));
+}
+void fields(const Json& data, const std::string& where, std::initializer_list<std::string_view> known) {
+    expect(data.is_object(), where, "expected an object");
+    for (const auto& [key, value] : data.items())
+        expect(std::find(known.begin(), known.end(), key) != known.end(), where + "/" + key, "unknown field");
+}
+double number(const Json& object, std::string_view key, double low, double high, const std::string& where) {
+    const auto it = object.find(key);
+    if (it != object.end() && it->is_number()) {
+        const double n = it->get<double>();
+        if (n >= low && n <= high)
+            return n;
+    }
+    throw std::invalid_argument(where + "/" + std::string(key) + ": expected " + std::to_string(low) + ".." +
+                                std::to_string(high));
+}
+std::string label(const Json& value, const std::string& where) {
+    const auto* text = value.get_ptr<const std::string*>();
+    expect(text && !text->empty() && text->size() <= 256 && text->find('\0') == std::string::npos, where,
+           "expected a name of 1..256 bytes");
+    return *text;
+}
+template <size_t N> void vector(const Json& value, std::array<float, N>& target, const std::string& where) {
+    expect(value.is_array() && value.size() == N, where, "expected " + std::to_string(N) + " numbers");
+    for (size_t i = 0; i < N; ++i) {
+        const auto& n = value[i];
+        if (!n.is_number() || !(std::abs(n.get<double>()) <= 100000))
+            throw std::invalid_argument(where + "/" + std::to_string(i) + ": expected a finite number in +/-100000");
+        target[i] = n.get<float>();
+    }
+}
+} // namespace
+
+MotionDatabase::MotionDatabase(const Rig& rig, const std::string& file, const Json& index) : model(file) {
+    fields(index, "",
+           {"version", "modelSha256", "nodes", "sampleRate", "horizons", "weights", "scales", "settings", "clips"});
+    expect(index.contains("version") && index.at("version").is_number_integer() && index.at("version") == 1, "/version",
+           "expected motion-index version 1");
+    const auto& nodes = index.at("nodes");
+    expect(nodes.is_array() && nodes.size() == 3, "/nodes", "expected left, right and hips");
+    std::set<std::string> seen;
+    for (size_t i = 0; i < 3; ++i) {
+        const auto path = "/nodes/" + std::to_string(i);
+        auto key = label(nodes[i], path);
+        expect(rig.nodeNames.contains(key) && seen.insert(key).second, path, "missing or duplicate pose node " + key);
+    }
+    const double fps = number(index, "sampleRate", 10, 120, "");
+    expect(index.at("sampleRate").is_number_integer(), "/sampleRate", "expected integer samples per second");
+    vector(index.at("horizons"), horizons, "/horizons");
+    expect(horizons[0] >= .04f && horizons[0] < horizons[1] && horizons[1] < horizons[2] && horizons[2] <= 2,
+           "/horizons", "expected three increasing future times in 0.04..2 seconds");
+    const auto& settings = index.at("settings");
+    fields(settings, "/settings", {"interval", "fade", "bias", "minRate", "maxRate"});
+    interval = number(settings, "interval", 0, 1, "/settings");
+    fade = number(settings, "fade", 0, 1, "/settings");
+    bias = number(settings, "bias", 0, 100, "/settings");
+    minRate = number(settings, "minRate", .05, 1, "/settings");
+    maxRate = number(settings, "maxRate", 1, 4, "/settings");
+    const auto& weights = index.at("weights");
+    const auto& scales = index.at("scales");
+    for (size_t i = 0; i < groups.size(); ++i) {
+        const auto scale = number(scales, groups[i], 1.e-5, 1.e6, "/scales");
+        factors[i] = number(weights, groups[i], 0, 100, "/weights") / (scale * scale);
+    }
+    expect(weights.size() == groups.size() && scales.size() == groups.size(), "/weights",
+           "unexpected weight or normalization channel");
+    expect(std::any_of(factors.begin(), factors.end(), [](double n) { return n > 0; }), "/weights",
+           "enable at least one channel");
+
+    const auto& tracks = index.at("clips");
+    expect(tracks.is_array() && !tracks.empty() && tracks.size() <= 256, "/clips", "expected 1..256 clips");
+    std::map<std::string, size_t> mapped;
+    size_t count = 0;
+    for (size_t i = 0; i < tracks.size(); ++i) {
+        const auto path = "/clips/" + std::to_string(i);
+        const auto& data = tracks[i];
+        fields(data, path, {"clip", "duration", "velocity", "next", "rows"});
+        auto& track = clips.emplace_back();
+        track.name = label(data.at("clip"), path + "/clip");
+        expect(mapped.emplace(track.name, i).second, path, "duplicate clip " + track.name);
+        const auto found = rig.clips().find(track.name);
+        expect(found != rig.clips().end(), path, "unknown clip " + track.name);
+        track.duration = number(data, "duration", .025, 600, path);
+        expect(std::abs(track.duration - found->second.duration) < 1.e-4, path + "/duration",
+               "clip changed, rebuild the motion index");
+        if (data.contains("velocity")) {
+            std::array<float, 2> v;
+            vector(data.at("velocity"), v, path + "/velocity");
+            expect(std::max(std::abs(v[0]), std::abs(v[1])) <= 1000, path + "/velocity", "velocity exceeds 1000");
+            track.velocity = Vec2(v[0], v[1]);
+        } else {
+            track.root = found->second.root;
+            expect(bool(track.root), path, "missing root trajectory or explicit in-place velocity");
+        }
+        const auto& samples = data.at("rows");
+        track.first = count;
+        track.intervals = std::max<size_t>(2, size_t(std::ceil(track.duration * fps - 1.e-5)));
+        expect(samples.is_array() && samples.size() == track.intervals + 1, path + "/rows",
+               "sample count disagrees with duration and sampleRate");
+        count += samples.size();
+        expect(count <= 65536, path + "/rows", "motion index exceeds 65536 samples");
+    }
+    rows.resize(count);
+    for (size_t i = 0; i < tracks.size(); ++i) {
+        const auto path = "/clips/" + std::to_string(i);
+        const auto& data = tracks[i];
+        auto& track = clips[i];
+        if (data.contains("next")) {
+            const auto target = label(data.at("next"), path + "/next");
+            const auto next = mapped.find(target);
+            expect(next != mapped.end() && !tracks[next->second].contains("next"), path + "/next",
+                   "one-shots must finish in an indexed loop");
+            track.next = next->second;
+        }
+        const auto& samples = data.at("rows");
+        for (size_t j = 0; j < samples.size(); ++j) {
+            auto& row = rows[track.first + j];
+            const auto at = path + "/rows/" + std::to_string(j);
+            vector(samples[j], row, at);
+            expect(row[33] >= 0 && row[33] <= 1 && row[34] >= 0 && row[34] <= 1, at, "foot support must be in 0..1");
+            for (size_t k = 27; k < 33; k += 2)
+                expect(std::abs(row[k] * row[k] + row[k + 1] * row[k + 1] - 1) < .001f, at,
+                       "expected a unit facing direction");
+        }
+        // The terminal sample supports interpolation, never a duplicate candidate.
+        for (size_t j = track.first; j < track.first + track.intervals; j += blockLength) {
+            auto& block = blocks.emplace_back();
+            block.track = i;
+            block.begin = j;
+            block.end = std::min(j + blockLength, track.first + track.intervals);
+            block.low.fill(std::numeric_limits<float>::infinity());
+            block.high.fill(-std::numeric_limits<float>::infinity());
+            for (size_t k = j; k < block.end; ++k)
+                for (size_t d = 0; d < block.low.size(); ++d) {
+                    block.low[d] = std::min(block.low[d], rows[k][18 + d]);
+                    block.high[d] = std::max(block.high[d], rows[k][18 + d]);
+                }
+        }
+    }
+}
+
+Planar MotionTrack::at(double time) const {
+    if (velocity)
+        return {time * velocity->x, time * velocity->y, 0.};
+    return root->sample(time / duration);
+}
+
+MotionFeatures MotionDatabase::sample(size_t track, double time) const {
+    const auto& clip = clips[track];
+    const double at = std::clamp(time / clip.duration, 0., 1.) * clip.intervals;
+    const auto i = std::min(size_t(at), clip.intervals - 1);
+    const auto& a = rows[clip.first + i];
+    const auto& b = rows[clip.first + i + 1];
+    MotionFeatures result;
+    for (size_t j = 0; j < a.size(); ++j)
+        result[j] = std::lerp(a[j], b[j], float(at - i));
+    return result;
+}
+} // namespace ifscape::animation

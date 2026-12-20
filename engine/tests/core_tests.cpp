@@ -16,6 +16,7 @@
 #include <ifscape/sequence3d.hpp>
 #include "core/timing.hpp"
 #include "animation/rig.hpp"
+#include "animation/motion_database.hpp"
 #include "physics/physics.hpp"
 #include "audio/audio.hpp"
 #include "runtime/runtime.hpp"
