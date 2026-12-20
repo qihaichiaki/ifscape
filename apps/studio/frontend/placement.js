@@ -2,8 +2,9 @@
 // Every hit is sampled without the ghosts, including earlier brush stamps.
 import {$,uid,num,clamp} from './ui.js';
 import {mapPoint} from './player.js';
-import {add,sub,mul,pose,rotation,angles,mm,round,boxCorners} from './geometry.js';
+import {add,sub,mul,pose,rotation,angles,mm,round,boxCorners,lens} from './geometry.js';
 import {bounds,intersect} from './staging.js';
+import {fitRatio,framing} from './placement-frame.js';
 
 const origin=[0,0,0],up=[0,1,0];
 export const liftOf=entry=>entry.visual.mesh||entry.visual.probe||entry.members||!entry.visual.light?0:entry.visual.light.cone?3:1.8;
@@ -80,31 +81,68 @@ export class Placement{
     }
     return rows.length?rows:null;
   }
-  async sample(event){
-    const {scene}=this,l=scene.guides.lens,point=mapPoint(scene.canvas,event);
+  async anchor(point,{view='scene',snap=false,ignore=false}={}){
+    const {scene}=this,{canvas}=scene,camera=view==='game'?scene.player.last.camera3d:scene.camera();
+    const l=lens(camera,canvas.width,canvas.height);
     if(!inside(point,scene.canvas)||!l||l.flat)return;
-    const active=this.active,hit=event.altKey?null:await scene.pick(point);
-    if(active!==this.active)return;
+    const hit=ignore?null:await scene.pick(point,null,view);
     let target,site='地面';
     if(hit?.surface?.kind==='mesh'){
       target=hit.surface.world.slice();
       site=hit.id;
     }else{
       target=intersect(l,point,origin,up);
-      if(!target&&scene.camera().ortho){
-        target=l.unproject(point,l.depth(scene.camera().target));
+      if(!target&&camera.ortho){
+        target=l.unproject(point,l.depth(camera.target));
         site='视图平面';
       }
       if(!target||!l.project(target))return;
     }
-    if(scene.app.state.view.snap||event.ctrlKey){
+    if(snap){
       for(const i of [0,2])target[i]=Math.round(target[i]*4)/4;
     }
-    return this.at(target,site);
+    return {target,site,camera,hit:hit?.surface?.kind==='mesh'?hit.id:null};
   }
-  at(target,site){
+  async sample(event){
+    const active=this.active,{scene}=this;
+    const at=await this.anchor(mapPoint(scene.canvas,event),{ignore:event.altKey,snap:this.app.state.view.snap||event.ctrlKey});
+    if(at&&active===this.active)return this.at(at.target,at.site);
+  }
+  captureDrop(event){
+    const {scene,app}=this,{state:s,player}=app;
+    if(s.dimension!=='3d'||s.view.mode==='game'||!player.api||!player.last||player.playing||
+       player.stopped||app.review.active||scene.drag||scene.flying||scene.placing||this.active||
+       player.last.scene!==s.editorScene||s.content!==player.content)return;
+    const point=mapPoint(scene.canvas,event);
+    if(!point.every(Number.isFinite)||!inside(point,scene.canvas))return;
+    const pick={ignore:event.altKey,snap:s.view.snap||event.ctrlKey};
+    // Import remounts the player. Keep the observed support point and check
+    // it against the new instance before offering a placement at that pixel.
+    return {point,pick,scene:s.editorScene,copy:s.copy,ticks:player.ticks,
+      original:this.anchor(point,pick).catch(()=>null)};
+  }
+  async pin(entry,drop,options={}){
+    if(!this.begin(entry,options))return;
+    const a=this.active;
+    a.locked=true;
+    try{
+      const original=await drop.original,at=await this.anchor(drop.point,drop.pick);
+      if(this.active!==a)return;
+      if(!original||!at||this.app.state.editorScene!==drop.scene||this.app.player.ticks!==drop.ticks||
+         original.hit!==at.hit||at.target.some((v,i)=>Math.abs(v-original.target[i])>.0001)){
+        this.app.toast('无法确认原落点，请在当前画面重新选择位置。');
+        return;
+      }
+      a.pinned=true;
+      this.current=this.at(at.target,at.site);
+      this.status();this.scene.render();
+    }catch(error){
+      if(this.active===a){this.stop();this.app.error(error);}
+    }finally{a.locked=false;}
+  }
+  at(target,site,a=this.active){
     const {scene}=this;
-    const a=this.active,{entry,ratio,heading}=a;
+    const {entry,ratio,heading}=a;
     const item=visual(entry,heading,ratio),id=a.prefix+'-'+a.repeated.length;
     const box=groupBounds(scene,visualGroup(entry,{id,...item}));
     const foot=[box.center[0],box.lo[1],box.center[2]];
@@ -115,38 +153,54 @@ export class Placement{
     if(!a.repeated.length&&a.id)change.id=a.id;
     if(heading)change.rotation=ghost.rotation;
     if(ratio!==1)change[entry.kind==='collider'?'size':'scale']=ghost.scale;
-    return {ghost,change,target,box,site};
+    const omittedNodes=Math.max(0,(entry.memberCount||0)-(entry.members?.length||0));
+    return {ghost,change,target,box,site,omittedNodes};
   }
   origin(){
     this.active.repeated.push(this.at(origin,'原点'));
     this.commit();
   }
   status(){
-    const {entry,heading,ratio,lift,repeated,dragging}=this.active,n=repeated.length;
+    const {entry,heading,ratio,lift,repeated,dragging,pinned,previousRatio}=this.active,n=repeated.length;
     const site=this.current?.site;
-    this.hint.textContent=(dragging?'松开放置':n?'已放 '+n+' 项 · 单击再放并提交 · Enter 仅提交现有项':'单击放置 · Shift 单击连续放置')+
+    const model=entry.visual.mesh||entry.members?.some(part=>part.mesh);
+    const frame=model&&this.current&&framing(this.current,this.scene.camera(),this.scene.canvas);
+    const dimension=frame&&(frame.visible?frame.width>frame.height?`占画宽 ${Math.round(frame.width*100)}%`:
+      `占画高 ${Math.round(frame.height*100)}%`:'超出取景');
+    this.hint.textContent=(dragging?'松开放置':pinned?'Enter 放在落点 · 单击另放':
+      n?'已放 '+n+' 项 · 单击再放并提交 · Enter 仅提交现有项':'单击放置 · Shift 单击连续放置')+
+      (model?'　·　F '+(previousRatio?'恢复大小':'适配画面'):'')+
       '　·　滚轮旋转 · Shift 滚轮缩放 · Alt 忽略模型 · Esc 取消';
     $('#statusInfo').textContent=[entry.label,entry.opening?.animation,site?'落在 '+site:'请指向模型或地面',heading+'°',num(ratio)+'×',
+      dimension,frame&&`高 ${num(this.current.box.size[1])} m`,
       lift?'抬高 '+num(lift):'',this.current?.box.approximate&&entry.visual.mesh?'按原点放置':'',
       (1+(entry.memberCount||0))*(n+!!this.current)>64?'预览最多显示 64 个节点':''].filter(Boolean).join('  ·  ');
   }
   async paint(event,draw=true){
     cancelAnimationFrame(this.raf);
     if(!this.active)return;
+    const active=this.active;
     try{
-      this.cursor=event;
-      const previous=this.current,active=this.active,next=await this.sample(event);
+      active.resolving=this.cursor=event;
+      const previous=this.current,next=await this.sample(event);
       if(this.active!==active||this.cursor!==event)return false;
       this.current=next;
+      if(next&&active.fitPending&&!active.hover){
+        active.fitPending=false;
+        if(!this.resize()){
+          this.status();this.scene.render();return false;
+        }
+      }
       this.status();
       if((draw||!this.current)&&(previous||this.current))this.scene.render();
       return !!this.current;
     }catch(error){
-      this.stop();this.app.error(error);return false;
-    }
+      if(this.active===active){this.stop();this.app.error(error);}
+      return false;
+    }finally{if(active.resolving===event)active.resolving=null;}
   }
   hover(event){
-    if(this.active.locked)return;
+    if(this.active.locked||this.active.pinned)return;
     this.active.hover=event;
     if(this.active.painting)return;
     cancelAnimationFrame(this.raf);
@@ -164,9 +218,38 @@ export class Placement{
   wheel(e){
     e.preventDefault();
     const a=this.active,dir=Math.sign(e.deltaY);
-    if(e.shiftKey)a.ratio=clamp(a.ratio*1.1**-dir,.01,1000);
+    if(a.locked)return;
+    if(e.shiftKey){a.ratio=clamp(a.ratio*1.1**-dir,.01,1000);a.previousRatio=null;}
     else a.heading=(a.heading-dir*15+360)%360;
-    this.paint(e);
+    if(a.pinned)this.updateSize();else this.paint(e);
+  }
+  updateSize(){
+    const {target,site}=this.current;
+    this.current=this.at(target,site);
+    this.status();this.scene.render();
+  }
+  resize(){
+    const a=this.active;
+    if(a.previousRatio){
+      a.ratio=a.previousRatio;a.previousRatio=null;
+    }else{
+      try{
+        const size=fitRatio(this.current,a.ratio,this.scene.camera(),this.scene.canvas,.32);
+        a.previousRatio=a.ratio;a.ratio=size;
+      }catch(error){this.app.toast(error.message,true);return false;}
+    }
+    this.current=this.at(this.current.target,this.current.site);
+    return true;
+  }
+  fit(){
+    const a=this.active;
+    if(a.locked||!(a.entry.visual.mesh||a.entry.members?.some(p=>p.mesh)))return;
+    // When a pointer event is still waiting for the player's depth sample,
+    // never fit the previously displayed surface. A quick release also
+    // goes through paint() and consumes this request at the final anchor.
+    if(a.hover||a.resolving){a.fitPending=!a.fitPending;return;}
+    if(!this.current){this.app.toast('请先指向要放置的表面。');return;}
+    if(this.resize()){this.status();this.scene.render();}
   }
   async click(e){
     e.preventDefault();
@@ -174,7 +257,7 @@ export class Placement{
     if(e.button!==0)return;
     const a=this.active;
     if(a.locked)return;
-    a.locked=true;a.hover=null;
+    a.locked=true;a.hover=null;a.pinned=false;
     // Do not enqueue a last ghost behind the final pick. The ensuing
     // compose mounts a different draft, so that draw would already be stale.
     const painted=await this.paint(e,false);
@@ -196,6 +279,11 @@ export class Placement{
     if(a.repeated.length&&(e.ctrlKey||e.metaKey)&&['KeyS','KeyD'].includes(e.code))
       this.app.toast('请按 Enter 提交连续布景，或按 Esc 取消。');
     else if(e.key==='Escape')this.stop();
+    else if(e.code==='KeyF'&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
+      if(!e.repeat)this.fit();
+    }else if(e.key==='Enter'&&a.pinned&&!a.locked&&this.current){
+      a.repeated.push(this.current);this.commit();
+    }
     else if(e.key==='Enter'&&a.repeated.length)this.commit();
     else if(e.key==='Backspace'||(e.ctrlKey||e.metaKey)&&e.code==='KeyZ'){
       if(a.repeated.length){
