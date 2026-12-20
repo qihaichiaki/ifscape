@@ -38,16 +38,22 @@ float4 MeshPS(Vertex i, bool incoming : SV_IsFrontFace) : SV_Target {
         direct += diffuse * item.properties.z * side * (.23 + .52 * forward);
     }
     direct *= frame.sunLight.rgb;
+    float3 worldDx = ddx(i.world), worldDy = ddy(i.world);
     [loop]
     for (uint k = 0; k < frame.counts.z; ++k) {
         float3 l;
         float3 energy = localRadiance(lights[k], i.world, l);
-        if (any(energy > 0)) direct += lighting(n, v, l, diffuse, f0, rough) * energy;
+        if (dot(n, l) > 0 && any(energy > 0)) {
+            energy *= cookieFilter(lights[k], i.world, worldDx, worldDy);
+            direct += lighting(n, v, l, diffuse, f0, rough) * energy;
+        }
     }
     float3 ambient = lerp(frame.ground.rgb * .32, frame.ambient.rgb * .8, .5 + .5 * n.y);
     float3 f = lerp(f0, max(1.0 - rough, f0), fresnelWeight(dot(n, v)));
-    float3 specular = skyProbe(reflect(-v, n)) * f * (1.0 - .67 * rough);
+    float3 gain = f * (1.0 - .67 * rough);
+    float3 specular = skyProbe(reflect(-v, n)) * gain;
     float3 indirect = ambient * diffuse * (1.0 - f * .75) + specular;
+    indirect = probeLight(i.world, n, v, f0, diffuse, rough, indirect, specular, gain);
     float occlusion = lerp(1, orm.r, item.pbr.w);
     float3 color = (item.flags.y & Unlit) ? base : direct + indirect * occlusion;
     color += (item.emission.rgb + i.tint.rgb * item.emission.w) * linearColor(surfaceMap(item.maps.w, i.uv).rgb);

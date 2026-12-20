@@ -19,6 +19,7 @@ struct SceneData {
     float4 clouds;
     float4 night;
     uint4 counts;
+    uint4 probes;        // first local, total, DFG table, reserved
     float4 planes[6];
 };
 
@@ -50,6 +51,15 @@ struct SceneLight {
     float4 energy;
     float4 axis;
     float4 volume;
+    float4 cookieU;
+    float4 cookieV;
+};
+struct ProbeData {
+    float4x4 local;
+    float4 halfFade;
+    float4 info;         // strength, maximum mip, parallax, priority
+    float4 mapInfo;      // cubemap view, sky visibility
+    float4 sh[9];
 };
 struct PlacementJob {
     uint drawId;

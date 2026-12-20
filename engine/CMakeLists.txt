@@ -132,6 +132,7 @@ add_library(ifscape_render STATIC
   src/rendering/shadow_cache.cpp
   src/rendering/stage.cpp
   src/rendering/temporal.cpp
+  src/rendering/ibl.cpp
   src/rendering/probes.cpp
 )
 if(NOT EMSCRIPTEN)

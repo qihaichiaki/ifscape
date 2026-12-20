@@ -94,11 +94,16 @@ void Scene::preload(const std::string& path) {
     const auto ext = assetExtension(path);
     if (ext == ".gltf" || ext == ".glb" || path.starts_with("@"))
         model(path);
+    else if (ext == ".ibl")
+        panorama(path);
     else if (ext == ".instances")
         instances(path);
 }
 void Scene::prepare(const World& world) {
+    environmentMaps(world);
     for (const auto& [id, e] : world.entities()) {
+        if (e.light && !e.light->cookie.empty())
+            images_.get(e.light->cookie);
         if (!e.mesh)
             continue;
         const auto& m = *e.mesh;
@@ -116,6 +121,13 @@ void Scene::prepare(const World& world) {
     }
 }
 void Scene::trim(const Assets::Names& keep) {
+    probes.clear();
+    std::erase_if(maps_, [&](auto& row) {
+        if (keep.contains(row.first))
+            return false;
+        d_.retire(row.second);
+        return true;
+    });
     poses_ = {};
     palettes_.clear();
     std::erase_if(models_, [&](auto& row) {

@@ -71,6 +71,7 @@ float4 SkyPS(ScreenVertex v) : SV_Target {
         }
         sky = lerp(body, sky, smoothstep(.964, 1.038, disc));
     }
+    sky = environmentSky(ray, sky);
     if (frame.clouds.x > 0 && ray.y > .005) {
         float2 p = ray.xz / (ray.y + .11) * (1.4 / frame.clouds.y) -
                    frame.eyeTime.w * frame.clouds.z * float2(.018, .006);

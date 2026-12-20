@@ -30,14 +30,14 @@ Resource Device::buffer(size_t n, State initial, D3D12_RESOURCE_FLAGS flags, D3D
     return allocateBuffer(gpu.Get(), n, initial, flags, type);
 }
 Resource Device::texture(DXGI_FORMAT format, int w, int h, State state, D3D12_RESOURCE_FLAGS flags, int levels,
-                         const D3D12_CLEAR_VALUE* clear, int depth) const {
+                         const D3D12_CLEAR_VALUE* clear, int depth, int layers) const {
     D3D12_HEAP_PROPERTIES heap{};
     heap.Type = D3D12_HEAP_TYPE_DEFAULT;
     D3D12_RESOURCE_DESC desc{};
     desc.Dimension = depth > 1 ? D3D12_RESOURCE_DIMENSION_TEXTURE3D : D3D12_RESOURCE_DIMENSION_TEXTURE2D;
     desc.Width = w;
     desc.Height = h;
-    desc.DepthOrArraySize = UINT16(depth);
+    desc.DepthOrArraySize = UINT16(depth > 1 ? depth : layers);
     desc.MipLevels = UINT16(levels);
     desc.Format = format;
     desc.SampleDesc.Count = 1;
@@ -46,6 +46,27 @@ Resource Device::texture(DXGI_FORMAT format, int w, int h, State state, D3D12_RE
     check(gpu->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc, state, clear, IID_PPV_ARGS(&result)),
           "allocate texture");
     return result;
+}
+void Device::copyImage(ID3D12Resource* image, unsigned level, const uint8_t* bytes, size_t size) {
+    const auto desc = image->GetDesc();
+    D3D12_PLACED_SUBRESOURCE_FOOTPRINT layout{};
+    UINT64 total{}, rowSize{};
+    UINT rows{};
+    gpu->GetCopyableFootprints(&desc, level, 1, 0, &layout, &rows, &rowSize, &total);
+    if (rowSize * rows * layout.Footprint.Depth != size || !size)
+        throw std::runtime_error("D3D12 invalid image payload size");
+    auto block = upload(total, D3D12_TEXTURE_DATA_PLACEMENT_ALIGNMENT);
+    for (size_t y = 0; y < rows * layout.Footprint.Depth; ++y)
+        std::memcpy(block.data + y * layout.Footprint.RowPitch, bytes + y * rowSize, rowSize);
+    D3D12_TEXTURE_COPY_LOCATION src{}, dst{};
+    src.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    src.pResource = block.buffer;
+    src.PlacedFootprint = layout;
+    src.PlacedFootprint.Offset = block.offset;
+    dst.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    dst.pResource = image;
+    dst.SubresourceIndex = level;
+    cmd->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
 }
 void Frame::reset() {
     retired.clear();

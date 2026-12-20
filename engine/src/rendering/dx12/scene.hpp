@@ -9,9 +9,9 @@ using float4 = Vec4;
 using uint4 = glm::uvec4;
 using uint = uint32_t;
 #include "shaders/scene.hlsli"
-static_assert(sizeof(DrawData) == 26 * 16 && sizeof(SceneData) == 30 * 16);
+static_assert(sizeof(DrawData) == 26 * 16 && sizeof(SceneData) == 31 * 16);
 static_assert(sizeof(MeshVertex) == 96);
-static_assert(sizeof(PlacementJob) == 8 && sizeof(SceneLight) == 64);
+static_assert(sizeof(PlacementJob) == 8 && sizeof(SceneLight) == 96 && sizeof(ProbeData) == 16 * 16);
 
 struct RawBuffer {
     explicit RawBuffer(Device&, size_t size);
@@ -49,6 +49,7 @@ struct Scene {
     std::vector<Mat4> bones;
     std::vector<float> shapes;
     std::vector<SceneLight> lights;
+    std::vector<ProbeData> probes;
     std::vector<PlacementJob> jobs;
     uint opaque{}, slots{};
 
@@ -56,6 +57,17 @@ struct Scene {
     Device& d_;
     Assets& assets_;
     Images& images_;
+    struct Panorama {
+        explicit Panorama(Device& d) : view(d) {}
+        Resource cube;
+        View view;
+        size_t bytes{};
+        ProbeData data{};
+    };
+    std::map<std::string, std::shared_ptr<Panorama>, std::less<>> maps_;
+    Image dfg_;
+    const ProbeData& panorama(const std::string&);
+    void environmentMaps(const World&);
     std::map<std::string, std::shared_ptr<Model>, std::less<>> models_;
     std::map<std::string, std::shared_ptr<Instances>, std::less<>> placements_;
     std::map<const std::vector<Mat4>*, uint> palettes_;
