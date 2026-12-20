@@ -142,6 +142,61 @@ int character(auto& io, const Context& c) {
     return 1;
 }
 
+bool steerOption(auto& io, std::string_view key, NavOptions3D& options) {
+    if (key == "speed")
+        options.speed = io.scalar(-1);
+    else if (key == "stopDistance")
+        options.stopDistance = io.scalar(-1);
+    else if (key == "repathDistance")
+        options.repathDistance = io.scalar(-1);
+    else if (key == "horizon")
+        options.horizon = io.scalar(-1);
+    else
+        return false;
+    return true;
+}
+void writeStep(auto& io, const NavStep3D& step) {
+    io.beginRecord(5);
+    io.put("move", step.move);
+    io.put("target", step.target);
+    io.put("status", std::string_view(navStatus(step.status)));
+    io.put("link", step.link);
+    io.put("replanned", step.replanned);
+}
+int steerGroup(auto& io, Navigation& navigation) {
+    const auto map = io.str(1);
+    int index = 0;
+    const auto requests = io.template sequence<Navigation::Request>(2, Navigation::maxAgents, [&](auto& request) {
+        ++index;
+        bool feet = false, goal = false;
+        try {
+            io.record(
+                -1,
+                [&](std::string_view key) {
+                    if (key == "id")
+                        request.id = io.str(-1);
+                    else if (key == "feet") {
+                        request.feet = io.point(2);
+                        feet = true;
+                    } else if (key == "velocity")
+                        request.velocity = io.point(2);
+                    else if (key == "goal") {
+                        request.goal = io.point(2);
+                        goal = true;
+                    } else if (!steerOption(io, key, request.options))
+                        throw std::invalid_argument("unknown field " + std::string(key));
+                    return true;
+                },
+                1);
+            if (!feet || !goal || request.id.empty())
+                throw std::invalid_argument("requires id, feet and goal");
+        } catch (const std::exception& e) {
+            throw std::invalid_argument("navSteer3D request " + std::to_string(index) + ": " + e.what());
+        }
+    });
+    return io.records(navigation.steer(map, requests), [&](const auto& step) { writeStep(io, step); });
+}
+
 // Use the same caller-owned pose records as character3D. Neighbor order matters
 // for exact replay when several agents have the same predicted separation.
 int steer(auto& io, Navigation& navigation) {
@@ -163,19 +218,7 @@ int steer(auto& io, Navigation& navigation) {
         throw std::invalid_argument("navSteer3D requires feet");
     const auto goal = io.position(4);
     NavOptions3D options;
-    io.options(5, [&](std::string_view key) {
-        if (key == "speed")
-            options.speed = io.scalar(-1);
-        else if (key == "stopDistance")
-            options.stopDistance = io.scalar(-1);
-        else if (key == "repathDistance")
-            options.repathDistance = io.scalar(-1);
-        else if (key == "horizon")
-            options.horizon = io.scalar(-1);
-        else
-            return false;
-        return true;
-    });
+    io.options(5, [&](std::string_view key) { return steerOption(io, key, options); });
     const auto neighbors = io.template sequence<NavNeighbor3D>(6, 4096, [&](NavNeighbor3D& other) {
         other.radius = defaults.radius;
         other.height = defaults.height;
@@ -200,13 +243,7 @@ int steer(auto& io, Navigation& navigation) {
         if (!hasFeet)
             throw std::invalid_argument("navSteer3D requires neighbor feet");
     });
-    const auto step = navigation.steer(map, id, actor, goal, options, neighbors);
-    io.beginRecord(5);
-    io.put("move", step.move);
-    io.put("target", step.target);
-    io.put("status", std::string_view(navStatus(step.status)));
-    io.put("link", step.link);
-    io.put("replanned", step.replanned);
+    writeStep(io, navigation.steer(map, id, actor, goal, options, neighbors));
     return 1;
 }
 } // namespace ifscape::script3d

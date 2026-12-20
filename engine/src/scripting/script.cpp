@@ -524,6 +524,18 @@ struct Script::Impl {
         valueBudget(0);
         lua_createtable(L, 0, slots);
     }
+    int records(const auto& values, auto write) {
+        valueBudget(0);
+        check(values.size() <= size_t(nodes), "record array size limit exceeded");
+        lua_createtable(L, int(values.size()), 0);
+        int index = 0;
+        for (const auto& value : values) {
+            write(value);
+            lua_rawseti(L, -2, ++index);
+        }
+        luaL_setmetatable(L, arrayType);
+        return 1;
+    }
     void writeValue(bool value) { lua_pushboolean(L, value); }
     void writeValue(int value) { lua_pushinteger(L, value); }
     void writeValue(uint64_t value) {
@@ -1286,6 +1298,10 @@ struct Script::Impl {
             check(lua_isboolean(L, 3), "expected a link state");
             map.enable(str(2), flag(3));
             return result(map.revision());
+        }
+        if (op == "navSteer3D" && lua_istable(L, 2)) {
+            check(lua_gettop(L) == 2, "expected navSteer3D(map, requests)");
+            return script3d::steerGroup(*this, navigation);
         }
         if (op == "navSteer3D")
             return script3d::steer(*this, navigation);

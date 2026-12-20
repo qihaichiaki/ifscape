@@ -29,6 +29,14 @@ inline void coordinate(Vec3 v) {
     for (float f : {v.x, v.y, v.z})
         require(std::abs(f) <= 100000, "invalid world coordinate");
 }
+inline void steering(Vec3 feet, Vec3 velocity, Vec3 goal, const NavOptions3D& o) {
+    coordinate(feet);
+    coordinate(velocity);
+    coordinate(goal);
+    require(o.speed >= .01f && o.speed <= 200 && o.stopDistance >= 0 && o.stopDistance <= 100 &&
+                o.repathDistance >= .01f && o.repathDistance <= 100 && o.horizon >= .05f && o.horizon <= 10,
+            "invalid steering parameters");
+}
 inline void name(const std::string& value) {
     require(!value.empty() && value.size() <= 128 && value.find('\0') == std::string::npos, "invalid name");
 }
