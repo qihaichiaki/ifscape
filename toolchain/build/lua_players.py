@@ -129,6 +129,10 @@ def _select(project, inputs, versions, platform, profile):
     )
     if not programs:
         return None
+    descriptor = project.path / "game.json"
+    raw = descriptor.read_bytes()
+    if identity.digest(raw) != versions["resources"]["game.json"] or parse_object(raw, str(descriptor)) != project.game:
+        raise Problem("stale_build", "构建期间 game.json 发生变化，请重试。")
     entry = project.game["script"]
     if not entry.startswith("assets/") or entry not in versions["scripts"]:
         raise Problem("missing_script", f"请核对 game.json 的 script 入口及文件名大小写。{entry}", script=entry)
@@ -142,6 +146,36 @@ def _select(project, inputs, versions, platform, profile):
     }
 
 
+def _windows_key(project, versions, index, profile):
+    from toolchain.build import windows_resources
+
+    return identity.fingerprint(
+        [
+            index,
+            profile,
+            project.id,
+            project.game["title"],
+            versions["resources"].get("assets/icon.ico"),
+            sha256(Path(windows_resources.__file__)),
+        ]
+    )
+
+
+def _reusable(directory, key, name, digest):
+    """Keep the running EXE intact on ordinary Lua, scene or material edits."""
+    from toolchain.build.build import check_output
+
+    receipt = directory / ".ifscape-identity.json"
+    if not check_output(receipt):
+        return False
+    try:
+        previous = read_object(receipt)
+        host = previous["luaPlayer"]
+        return host["windowsKey"] == key and host["program"][name] == previous["program"][name] == digest
+    except (Problem, KeyError, TypeError):
+        return False
+
+
 def stage_player(project, directory, platform, profile, receipt, work):
     """Assemble code only. stage() owns every per-game asset and Web shell."""
     from toolchain.build.build import check_output
@@ -153,9 +187,15 @@ def stage_player(project, directory, platform, profile, receipt, work):
     digest, programs = selected
     copied = []
     assembled = {}
+    host = {"indexSha256": digest, "program": assembled}
+    if platform == "windows":
+        host["windowsKey"] = _windows_key(project, receipt["versions"], digest, profile)
     for name, (source, expected) in programs.items():
         dest = directory / "bin" / name
         previous = sha256(dest) if check_output(dest) else None
+        if platform == "windows" and previous and _reusable(directory, host["windowsKey"], name, previous):
+            assembled[name] = previous
+            continue
         if platform == "web" and previous == expected:
             assembled[name] = expected
             continue
@@ -168,8 +208,6 @@ def stage_player(project, directory, platform, profile, receipt, work):
                 from toolchain.build.windows_resources import personalize
 
                 data = directory / "bin/data"
-                if read_object(data / "game.json") != project.game:
-                    raise Problem("stale_build", "构建期间 game.json 发生变化，请重试。")
                 custom = "assets/icon.ico"
                 icon = data / custom if custom in receipt["versions"]["resources"] else None
                 personalize(pending, project, icon, ROOT / ICON)
@@ -194,7 +232,7 @@ def stage_player(project, directory, platform, profile, receipt, work):
             "links": [],
         },
     )
-    return {"indexSha256": digest, "program": assembled}
+    return host
 
 
 def check_existing(project, directory, platform, profile):
@@ -212,7 +250,9 @@ def check_existing(project, directory, platform, profile):
         not selected
         or not isinstance(host, dict)
         or host.get("indexSha256") != selected[0]
+        or (platform == "windows" and host.get("windowsKey") != _windows_key(project, versions, selected[0], profile))
         or not isinstance(host.get("program"), dict)
+        or not isinstance(record.get("program"), dict)
         or host["program"].keys() != selected[1].keys()
         or any(record.get("program", {}).get(name) != digest for name, digest in host["program"].items())
     ):

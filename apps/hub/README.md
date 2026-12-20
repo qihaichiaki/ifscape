@@ -36,7 +36,7 @@ if ($LASTEXITCODE) { throw "工作包组装失败" }
 | `--players 目录 --lua-only --archive 新路径.zip` | 保留 Lua 播放器和创作工具，省去 Web 编译器。若只提供 Windows 播放器，还会省去浏览器自动化依赖 |
 | `--standalone --archive 新路径.zip` | 带 Web SDK 的源码编译版，所有游戏都需要编译。各类 ZIP 均重新读取核对，并输出大小和 SHA-256 |
 | `--standalone` | 只组装独立目录，适合先测试启动或本机交接 |
-| 省略这两项 | 使用本机共享 SDK，减少本地重复文件。包内的 Web SDK 路径绑定本机，不能作为便携工作包 |
+| 省略 `--standalone` 和 `--lua-only` | 使用本机共享 SDK，减少本地重复文件。包内的 Web SDK 路径绑定本机，不能作为便携工作包 |
 | `--workspace-config 本机路径.json` | 仅供专用本机安装设置工作区范围和排除目录。含本机资料位置，不允许与 `--archive` 共用 |
 
 工作包会对照 Source 和 Studio 两份归档及同目录清单，拒绝混用不同提交的文件。引擎源码、第三方依赖、模板、文档、经选择的学习示例和原始创作脚本随包提供。默认项目库在最终安装目录旁的 `Projects`，由启动器在运行时确定。归档不会收录已有项目库、设置、回放反馈、存档或生成缓存。
@@ -45,9 +45,11 @@ if ($LASTEXITCODE) { throw "工作包组装失败" }
 
 纯 Lua 工程有对应播放器时可在目标机直接测试和导出。混合或 C++ 工程仍使用源码构建，需要 CMake 3.22+、Ninja，Windows 另需 MSVC x64、Windows SDK，Web 另需带 Emscripten 的工作包。组装器不会复制 Visual Studio 安装目录。交接前还应核对可信来源提供的 ZIP 哈希。
 
+Windows 版在通过哈希核对的临时副本上调用 [UpdateResourceW](https://learn.microsoft.com/windows/win32/api/winbase/nf-winbase-updateresourcew)，写入[作品名和版本信息](https://learn.microsoft.com/windows/win32/menurc/vs-versioninfo)与工程提供的[图标资源](https://devblogs.microsoft.com/oldnewthing/20120720-00/?p=7083)。修改玩法或场景时，若程序、作品名、ID 和图标仍匹配，会复用现有 EXE。工作包不附代码签名。
+
 ## 在新目录验证
 
-请使用一次性解压目录。下列流程先核对启动器和九种工程起点，然后验证 CLI、WPF、迁移、资源制作与实际导出。第二条测试会在解压位置旁创建专用测试工程，并在测试包中写入模拟存档。切勿把在用的安装或真实游戏库传给它。两条命令都经隔离桌面运行，保持主桌面与系统剪贴板不变。
+请使用一次性解压目录。下列流程先核对启动器和全部工程起点，再验证 CLI、WPF、迁移、资源制作与实际导出。第二条测试会在解压位置旁创建专用测试工程，并在测试包中写入模拟存档。切勿把在用的安装或真实游戏库传给它。两条命令都经隔离桌面运行，保持主桌面与系统剪贴板不变。
 
 ```powershell
 python -B -m zipfile -e $bundle "$work\解压 复核"

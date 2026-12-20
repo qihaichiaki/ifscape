@@ -193,13 +193,13 @@
           <TextBlock x:Name="PathInfo" Foreground="{StaticResource Dim}" FontSize="12" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
          </DockPanel>
          <DockPanel>
-          <Button x:Name="ExportGame" DockPanel.Dock="Right" Content="构建与导出" Height="39" Margin="7,0,0,0"
+          <Button x:Name="ExportGame" DockPanel.Dock="Right" Content="构建与导出" Height="39" Width="96" Margin="7,0,0,0"
                   Padding="10,0" FontSize="13" ToolTip="为所选工程生成新的 Windows 或 Web 游戏包"/>
           <Button x:Name="Enter" Content="Windows 工作台   →" Style="{StaticResource Primary}" Height="39"
                   ToolTip="浏览器显示 Studio 编辑器，游戏使用独立 Windows 窗口"/>
          </DockPanel>
          <DockPanel Margin="0,7,0,0">
-          <Button x:Name="WebStudio" Content="Web 工作台" DockPanel.Dock="Right" Margin="7,0,0,0"
+          <Button x:Name="WebStudio" Content="Web 工作台" DockPanel.Dock="Right" Width="96" Margin="7,0,0,0"
                   Padding="10,0" Height="34" FontSize="13" ToolTip="使用浏览器里的 Web 播放器打开 Studio"/>
           <Button x:Name="NativePlay" Height="34" FontSize="13" Content="Windows 原生试玩"
                   ToolTip="直接运行共创版，F8 可留下反馈。存档仅保留到退出，不需要浏览器。"/>
@@ -323,13 +323,18 @@
         </RadioButton>
        </UniformGrid>
        <UniformGrid x:Name="ExampleCards" Columns="3" Visibility="Collapsed">
-        <RadioButton x:Name="Two" Tag="2d" Margin="0,0,8,7"><StackPanel><TextBlock Text="星点收集" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="2D  ·  C++  ·  移动与拾取" Margin="0,5,0,0"/></StackPanel></RadioButton>
-        <RadioButton x:Name="Three" Tag="3d" Margin="4,0,4,7"><StackPanel><TextBlock Text="三盏灯" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="3D  ·  C++  ·  点亮灯阵" Margin="0,5,0,0"/></StackPanel></RadioButton>
-        <RadioButton x:Name="Lua" Tag="lua" Margin="8,0,0,7"><StackPanel><TextBlock Text="节拍接力" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="2D  ·  Lua  ·  按键时机" Margin="0,5,0,0"/></StackPanel></RadioButton>
+        <RadioButton x:Name="Locomotion" Tag="locomotion" IsChecked="True" Margin="0,0,8,7"><StackPanel><TextBlock Text="第三人称运动" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="3D  ·  Lua  ·  骨骼与步态" Margin="0,5,0,0"/></StackPanel></RadioButton>
+        <RadioButton x:Name="ThirdPerson" Tag="thirdperson" Margin="4,0,4,7"><StackPanel><TextBlock Text="云桥信使" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="3D  ·  Lua  ·  探索与收集" Margin="0,5,0,0"/></StackPanel></RadioButton>
+        <RadioButton x:Name="Minnow" Tag="minnow" Margin="8,0,0,7"><StackPanel><TextBlock Text="咕噜 · 小飞鱼" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="3D  ·  Lua  ·  表情与音效" Margin="0,5,0,0"/></StackPanel></RadioButton>
         <RadioButton x:Name="Platformer" Tag="platformer" Margin="0,0,8,7"><StackPanel><TextBlock Text="平台动作" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="2D  ·  Lua  ·  跳跃与冲刺" Margin="0,5,0,0"/></StackPanel></RadioButton>
-        <RadioButton x:Name="ThirdPerson" Tag="thirdperson" IsChecked="True" Margin="4,0,4,7"><StackPanel><TextBlock Text="云桥信使" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="3D  ·  Lua  ·  第三人称探索" Margin="0,5,0,0"/></StackPanel></RadioButton>
-        <RadioButton x:Name="Minnow" Tag="minnow" Margin="8,0,0,7"><StackPanel><TextBlock Text="咕噜 · 小飞鱼" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="3D  ·  表情动画与音效" Margin="0,5,0,0"/></StackPanel></RadioButton>
-        <RadioButton x:Name="Skyway" Tag="skyway" Margin="0,0,8,0"><StackPanel><TextBlock Text="云笺驿站" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="2D  ·  剪纸插画与视差" Margin="0,5,0,0"/></StackPanel></RadioButton>
+        <RadioButton x:Name="Lua" Tag="lua" Margin="4,0,4,7"><StackPanel><TextBlock Text="节拍接力" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="2D  ·  Lua  ·  按键时机" Margin="0,5,0,0"/></StackPanel></RadioButton>
+        <RadioButton x:Name="Skyway" Tag="skyway" Margin="8,0,0,7"><StackPanel><TextBlock Text="云笺驿站" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="2D  ·  Lua  ·  剪纸与视差" Margin="0,5,0,0"/></StackPanel></RadioButton>
+        <RadioButton x:Name="Three" Tag="3d" Margin="0,0,8,0"><StackPanel><TextBlock Text="三盏灯" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="3D  ·  C++  ·  点亮灯阵" Margin="0,5,0,0"/></StackPanel></RadioButton>
+        <RadioButton x:Name="Two" Tag="2d" Margin="4,0,4,0"><StackPanel><TextBlock Text="星点收集" FontWeight="SemiBold"/><TextBlock Style="{StaticResource Hint}" Text="2D  ·  C++  ·  移动与拾取" Margin="0,5,0,0"/></StackPanel></RadioButton>
+        <StackPanel Margin="23,0,8,0" VerticalAlignment="Center">
+         <TextBlock Text="C++ 需要本机编译工具" Foreground="{StaticResource Gold}" FontSize="13"/>
+         <TextBlock Style="{StaticResource Hint}" Text="可在「开发环境」中检查。" Margin="0,5,0,0"/>
+        </StackPanel>
        </UniformGrid>
        <Grid Margin="0,14,0,0">
         <Grid.ColumnDefinitions><ColumnDefinition Width="78"/><ColumnDefinition/></Grid.ColumnDefinitions>
@@ -456,7 +461,7 @@
     <Grid x:Name="Setup" Visibility="Collapsed">
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
      <DockPanel><Button x:Name="Diagnose" DockPanel.Dock="Right" Style="{StaticResource Small}" Content="重新检查"/>
-      <Button x:Name="Verify" DockPanel.Dock="Right" Style="{StaticResource Small}" Margin="0,0,8,0" Content="校验安装" ToolTip="按清单核对引擎、创作工具、Studio 和 Web SDK，不读取游戏存档"/>
+      <Button x:Name="Verify" DockPanel.Dock="Right" Style="{StaticResource Small}" Margin="0,0,8,0" Content="校验安装" ToolTip="按清单核对引擎、创作工具、Studio 和随包组件，不读取游戏存档"/>
       <TextBlock Style="{StaticResource Heading}" Text="开发环境"/>
      </DockPanel>
      <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled" Margin="0,12,0,0">
@@ -495,7 +500,7 @@
           <TextBlock FontSize="17" FontWeight="SemiBold" VerticalAlignment="Center" Text="01    从一个简单场景开始"/>
          </DockPanel>
          <TextBlock TextWrapping="Wrap" Margin="0,9,0,0" LineHeight="23" Foreground="#CCDAE2"
-           Text="在基础模板里选 3D 或 2D，填写作品名和父目录。中文和空格都可以。试试「示例工程 → 云桥信使」，它附有可运行的 Lua 玩法、模型与测试。"/>
+           Text="在基础模板里选 3D 或 2D，填写作品名和父目录。中文和空格都可以。试试「示例工程 → 第三人称运动」，它附有可编辑的 Lua 玩法、角色动作与测试。"/>
          <TextBlock Style="{StaticResource Hint}" Margin="0,9,0,0" Text="Ctrl + N 新建　　Ctrl + O 打开已有的 game.json　　Ctrl + F 在工程库中搜索"/>
         </StackPanel>
        </Border>

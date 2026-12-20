@@ -175,6 +175,24 @@ class HubTests(unittest.TestCase):
             )
         self.assertEqual(game.script("finish.json"), game.path / "tests/finish.json")
 
+    def test_locomotion_starter_preserves_artwork_credits_and_controls(self):
+        row = self.run_hub("create", "8号训练场", "--template", "locomotion")
+        game = Project.load(row["path"])
+        self.assertRegex(game.id, r"^mover_8[a-z]+_[0-9a-f]{6}$")
+        self.assertEqual(game.game["title"], "8号训练场")
+        self.assertEqual(Path(row["cover"]), game.path / "cover.png")
+        result = validate(game)
+        self.assertTrue(result["ok"], result["issues"])
+        self.assertEqual(result["tests"], 3)
+        root = hub.ROOT / "templates/locomotion"
+        for source in root.rglob("*"):
+            if source.is_file() and source.name != "game.json" and "__pycache__" not in source.parts:
+                with self.subTest(asset=source.name):
+                    self.assertEqual(sha256(game.path / source.relative_to(root)), sha256(source))
+        self.assertIn("Quaternius", (game.path / "NOTICE.txt").read_text(encoding="utf-8"))
+        self.assertTrue((game.path / "art/SOURCE.md").is_file())
+        self.assertTrue((game.path / "art/rebuild.py").is_file())
+
     def test_collision_with_descriptors_and_saved_ids(self):
         new_project(str(self.library / "first"), "lua", "wind_123456", "Original")
         (locations.location("saves") / "wind_abcdef").mkdir(parents=True)
@@ -349,7 +367,7 @@ class HubTests(unittest.TestCase):
         self.check_error("no_installation", "verify")
         studio = self.home / "Engine/Studio.json"
         authoring = self.home / installation.AUTHORING
-        shader_name = "Engine/engine/shaders/grade.frag"
+        shader_name = "Engine/engine/shaders/light_grid.comp"
         shader = self.home / shader_name
         shader.parent.mkdir(parents=True, exist_ok=True)
         shader.write_bytes(b"shader")
@@ -449,6 +467,50 @@ class HubTests(unittest.TestCase):
         created = self.run_hub("create", "新位置")
         self.assertEqual(Path(created["path"]).parent, new)
         self.assertEqual(self.run_hub("settings")["root"], str(self.root))
+
+    def test_lua_installation_defaults_only_when_a_template_is_omitted(self):
+        with patch("toolchain.build.lua_players.installed", return_value="a" * 64) as probe:
+            parsed = parser().parse_args(["new", str(self.library / "plain")])
+            self.run_hub("create", "手选二维", "--template", "basic2d")
+            self.run_hub("library")
+            probe.assert_not_called()
+            created = new_project(parsed.target, parsed.template, parsed.id, parsed.title)
+            starter = self.run_hub("create", "自动三维")
+            self.assertEqual((created["template"], starter["template"]), ("basic3d", "basic3d"))
+            for game in (created, starter):
+                project = Project.load(game["path"])
+                self.assertIn("script", project.game)
+                self.assertFalse((project.path / "src").exists())
+            self.assertEqual(probe.call_count, 2)
+
+    def test_template_catalog_never_enters_the_user_workspace(self):
+        if not (hub.ROOT / "examples/minnow/game.json").is_file():
+            self.skipTest("Learning projects omitted in the minimal CLI test tree")
+        with (
+            patch.object(hub.workspace, "scan", side_effect=AssertionError("workspace scan")),
+            patch("toolchain.workspace.inventory.Inventory.collect", side_effect=AssertionError("metadata scan")),
+            patch.object(locations, "game_library", side_effect=AssertionError("library query")),
+        ):
+            catalog = self.run_hub("templates")
+        self.assertEqual((catalog["newDefault"], catalog["hubDefault"]), ("2d", "basic2d"))
+        rows = {row["template"]: row for row in catalog["templates"]}
+        self.assertEqual(tuple(rows), hub.TEMPLATES)
+        for name, row in rows.items():
+            with self.subTest(name=name):
+                self.assertEqual(row["compilerFree"], [])
+                self.assertTrue(row["tests"])
+                self.assertTrue((Path(row["path"]) / row["entry"]).exists())
+        self.assertEqual(rows["basic3d"]["kind"], "scene")
+        self.assertEqual(rows["2d"]["language"], "cpp")
+        self.assertEqual(rows["platformer"]["dimension"], "2d")
+        self.assertEqual(rows["thirdperson"]["dimension"], "3d")
+        self.assertEqual(rows["thirdperson"]["language"], "lua")
+        self.assertEqual(rows["locomotion"]["notices"], ["NOTICE.txt"])
+        self.assertEqual(rows["locomotion"]["play"], "PLAY.md")
+        self.assertEqual(rows["locomotion"]["tests"], ["course.json", "layers.json", "orbit.json"])
+        self.assertEqual(rows["minnow"]["kind"], "study")
+        self.assertEqual(rows["minnow"]["guide"], "README.md")
+        self.assertEqual(rows["minnow"]["cover"], "cover.png")
 
     def test_doctor_can_require_web_without_native_tools_or_scanning_projects(self):
         from toolchain.workspace import diagnostics

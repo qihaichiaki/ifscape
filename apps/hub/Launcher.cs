@@ -245,7 +245,7 @@ internal partial class Launcher {
         }
         Show("Actions", !projectAction);
         if (page == "Library") Note("双击进入工作台。打开工程将运行其代码，请选择可信来源。");
-        if (page == "Run") SelectRuns(RunView.Web);
+        if (page == "Run") SelectRuns(nativeOnly ? RunView.Windows : RunView.Web);
         if (page == "Space") Measure();
         if (page == "Setup") Diagnose();
         if (page == "Guide") Note("中心负责管理工程和试玩，工作台负责当前工程的编辑与预览。");

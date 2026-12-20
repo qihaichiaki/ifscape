@@ -33,7 +33,7 @@ class LuaPlayerTests(unittest.TestCase):
             patch("toolchain.build.build.environment", side_effect=RuntimeError("compiler requested"))
         )
         stack.enter_context(patch("toolchain.build.build.bake", side_effect=self.bake))
-        stack.enter_context(patch.object(windows_resources, "personalize", side_effect=self.brand))
+        self.branding = stack.enter_context(patch.object(windows_resources, "personalize", side_effect=self.brand))
         self.install()
         self.game = Project(
             root / "工程", {"id": "flight", "title": "山风", "script": "assets/start.lua", "width": 320, "height": 180}
@@ -100,7 +100,28 @@ class LuaPlayerTests(unittest.TestCase):
                     self.assertEqual(work["luaPlayer"]["copied"], [])
                     self.assertEqual(work["targets"]["compiled"], 0)
                     self.assertFalse((binary.parent / ".ifscape-inputs.json").exists())
+        self.assertEqual(self.branding.call_count, 3)
         self.compiler.assert_not_called()
+
+    def test_only_executable_resource_edits_rebrand_a_valid_windows_player(self):
+        self.compile()
+        self.script.write_bytes(b"return { value = 2 }")
+        self.compile()
+        self.assertEqual(self.branding.call_count, 1)
+        self.game.game["title"] = "秋日"
+        write_json(self.game.path / "game.json", self.game.game)
+        self.compile()
+        (self.game.path / "assets/icon.ico").write_bytes(b"icon")
+        self.compile()
+        self.assertEqual(self.branding.call_count, 3)
+
+    def test_descriptor_changes_during_staging_are_rejected_before_reusing_the_player(self):
+        self.compile()
+        write_json(self.game.path / "game.json", dict(self.game.game, title="已变更"))
+        with self.assertRaises(Problem) as caught:
+            self.compile()
+        self.assertEqual(caught.exception.code, "stale_build")
+        self.assertEqual(self.branding.call_count, 1)
 
     def test_relative_engine_identity_script_and_program_checks(self):
         binary = self.compile()

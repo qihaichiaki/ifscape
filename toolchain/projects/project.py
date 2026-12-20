@@ -21,6 +21,18 @@ ID = re.compile(r"[a-z][a-z0-9_]{0,47}")
 RESERVED = re.compile(r"con|prn|aux|nul|com\d|lpt\d", re.I)
 # Only reviewed learning projects may be copied by name or bundled in a kit.
 BUNDLED_EXAMPLES = ("minnow", "skyway")
+PROJECT_NOTICES = ("NOTICE.txt", "LICENSE", "LICENSE.txt", "LICENSE.md")
+TEMPLATE_STEMS = {
+    "basic2d": "scene2d",
+    "basic3d": "scene3d",
+    "2d": "stars",
+    "3d": "lights",
+    "lua": "pulse",
+    "platformer": "platform",
+    "thirdperson": "courier",
+    "locomotion": "mover",
+}
+TEMPLATES = (*TEMPLATE_STEMS, *BUNDLED_EXAMPLES)
 
 
 class Problem(Exception):
@@ -222,16 +234,7 @@ def _allocate_id(dest: Path, title: str, template: str, rules) -> str:
     from toolchain.workspace import workspace, locations, recent
     stem = _short_name(title)
     if not stem or not stem[0].isalpha():
-        stem = {
-            "basic2d": "scene2d",
-            "basic3d": "scene3d",
-            "2d": "stars",
-            "3d": "lights",
-            "lua": "pulse",
-            "platformer": "platform",
-            "thirdperson": "courier",
-            **{sample: sample for sample in BUNDLED_EXAMPLES},
-        }[template] + ("_" + stem if stem else "")
+        stem = TEMPLATE_STEMS.get(template, template) + ("_" + stem if stem else "")
     stem = stem[:17].rstrip("_")
     used = recent.known_ids(rules)
     for folder in {dest.parent, _library(), EXAMPLES}:
@@ -257,8 +260,20 @@ def _destination(rules, target):
     return dest
 
 
-def new_project(target: str, template: str, name: str | None, title: str | None, *, auto_id=False) -> dict:
+def default_template(source_default):
+    """Probe installation metadata only when creating a project without --template."""
+    from toolchain.build.lua_players import installed
+
+    return "basic3d" if installed() else source_default
+
+
+def new_project(target: str, template: str | None, name: str | None, title: str | None, *, auto_id=False) -> dict:
     from toolchain.workspace import workspace, locations
+
+    if template is None:
+        template = default_template("2d")
+    if template not in TEMPLATES:
+        raise Problem("unknown_template", "请选择已安装的工程起点。", template=template, choices=TEMPLATES)
     check_folder_name(Path(target).name)
     rules = workspace.policy()
     short = ID.fullmatch(target)
@@ -331,7 +346,18 @@ def _populate(dest, source, game, rules):
             if (
                 source.parent == EXAMPLES
                 and folder == source
-                and file.name not in {"assets", "scenes", "tests", "art", "src", "cover.png", "README.md"}
+                and file.name
+                not in {
+                    "assets",
+                    "scenes",
+                    "tests",
+                    "art",
+                    "src",
+                    "cover.png",
+                    "README.md",
+                    "PLAY.md",
+                    *PROJECT_NOTICES,
+                }
             ):
                 continue
             rules.guard_project(file)

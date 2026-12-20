@@ -9,7 +9,16 @@ import tempfile
 import zipfile
 
 from toolchain.build.content import ordered_map, sha256
-from toolchain.projects.project import ROOT, VERSION, Problem, Project, read_object, scratch_dir, write_json
+from toolchain.projects.project import (
+    PROJECT_NOTICES,
+    ROOT,
+    VERSION,
+    Problem,
+    Project,
+    read_object,
+    scratch_dir,
+    write_json,
+)
 
 
 def is_link(path: Path) -> bool:
@@ -136,7 +145,7 @@ def package(project: Project, platform: str, binary: Path, dest: Path, *, dev=Fa
                 newline="\n",
             )
         (tree / "README.md").write_text(text, encoding="utf-8", newline="\n")
-        for name in ("NOTICE.txt", "LICENSE", "LICENSE.txt", "LICENSE.md"):
+        for name in PROJECT_NOTICES:
             source = project.path / name
             if source.is_file() and not is_link(source):
                 shutil.copyfile(source, tree / name)

@@ -361,7 +361,7 @@ internal partial class Launcher {
         var label = Label("VerifyDetails");
         Show("VerifyDetails", true);
         label.Foreground = (Brush)window.Resources["Dim"];
-        label.Text = "正在校验引擎、创作工具、Studio 和 Web SDK…";
+        label.Text = "正在校验引擎、创作工具、Studio 和随包组件…";
         try {
             var result = await Query("hub", "verify");
             label.Text = "通过 SHA-256 校验    ·    " + Get(result, "checked") + " 个文件    ·    " +

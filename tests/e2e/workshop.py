@@ -7,6 +7,7 @@ retains its demonstration project, builds and installer-local data for review.
 from __future__ import annotations
 
 import argparse
+import hashlib
 from pathlib import Path
 import json
 import os
@@ -24,7 +25,26 @@ from toolchain.projects.project import read_object, write_json
 from toolchain.workspace.locations import linked
 
 
-def check_zip(path, platform, profile):
+def check_shaders(archive, platform, expected):
+    """Compare mounted bytes on both platforms, including compute and shared shader sources."""
+    actual = {}
+    if platform == "windows":
+        for entry in archive.namelist():
+            if entry.startswith("data/engine/shaders/"):
+                actual[entry[5:]] = hashlib.sha256(archive.read(entry)).hexdigest()
+    else:
+        with archive.open("game.data") as stream:
+            require(stream.read(8) == b"IFSRES1\n", "Unexpected Web archive")
+            entries = json.loads(stream.read(int.from_bytes(stream.read(4), "little")))
+            for name, size, digest in entries:
+                data = stream.read(size)
+                if name.startswith("engine/shaders/"):
+                    actual[name] = hashlib.sha256(data).hexdigest()
+                    require(actual[name] == digest, f"Wrong shader digest for {name}")
+    require(actual == expected, f"{platform} shader content differs from the workbench")
+
+
+def check_zip(path, platform, profile, shaders):
     manifest = read_object(path.with_suffix(".manifest.json"))
     require(manifest["sha256"] == sha256(path), "Player ZIP hash mismatch")
     require((manifest["platform"], manifest["profile"]) == (platform, profile), "Wrong player flavor")
@@ -34,6 +54,7 @@ def check_zip(path, platform, profile):
         )
         require(any("LICENSES/" in name for name in archive.namelist()), "Missing runtime notices")
         require(("PLAYTEST.md" in archive.namelist()) == (profile == "dev"), "Wrong developer controls")
+        check_shaders(archive, platform, shaders)
     return {k: manifest[k] for k in ("project", "platform", "profile", "bytes", "sha256", "identity")}
 
 
@@ -41,7 +62,7 @@ def studio_targets(kit, work, env, *, web, compact):
     """Drive the WPF entry points and the actual installed editor across the private desktop."""
     from apps.studio.tests.browser import browser, page_for, shot
 
-    title = "工作台 云桥"
+    title = "工作台 运动 " + work.name[:20]
     out = work / "images"
     library = kit.parent / "Projects"
     expected = ["windows", "web"] if web else ["windows"]
@@ -68,6 +89,7 @@ def studio_targets(kit, work, env, *, web, compact):
             command,
             cwd=work,
             env=child,
+            stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.STDOUT,
             encoding="utf-8",
@@ -86,7 +108,7 @@ def studio_targets(kit, work, env, *, web, compact):
                     page.keyboard.press("F5")
                     page.wait_for_selector("#studio.playing")
                     page.wait_for_function(
-                        r"() => Number(document.querySelector('#currentTicks')?.textContent.match(/\d+/)?.[0]) > 2"
+                        r"() => Number(document.querySelector('#currentTicks')?.textContent.match(/(\d+)\s*帧/)?.[1]) > 2"
                     )
                     page.keyboard.press("F8")
                     page.wait_for_selector("#note")
@@ -99,6 +121,9 @@ def studio_targets(kit, work, env, *, web, compact):
                     raise
                 finally:
                     page.close()
+            elif event == "WEB_NEXT":
+                worker.stdin.write("continue\n")
+                worker.stdin.flush()
             elif event == "FAILED":
                 raise AssertionError(data)
             elif event == "DONE":
@@ -106,6 +131,7 @@ def studio_targets(kit, work, env, *, web, compact):
         require(worker.wait(timeout=20) == 0 and done, "WPF Studio driver failed")
     require(list(verified) == expected, "A Studio target was skipped")
     require(read_object(library / title / "game.json")["title"] == title, "Lost the new Windows Studio project")
+    require((library / title / "assets/gait.motion.json").is_file(), "Opened the wrong third-person starter")
     return verified
 
 
@@ -151,6 +177,12 @@ def exercise(kit, work, desktop):
         return data
 
     receipt = read_object(kit / "package.json")
+    shaders = {
+        name.removeprefix("Engine/"): digest
+        for name, digest in read_object(kit / "Engine/Authoring.json")["files"].items()
+        if name.startswith("Engine/engine/shaders/")
+    }
+    require(shaders, "Missing engine shaders")
     players = receipt.get("luaPlayers", [])
     native = "windows" in players
     bundled_web = "web" in players
@@ -212,14 +244,18 @@ def exercise(kit, work, desktop):
     require(cli(*migration, "--copy")["copied"] == 1, "Migration failed")
     require(cli(*migration, "--verify")["count"] == 1, "Save verification failed")
     require(sha256(source / save) == sha256(kit / "userdata/saves" / save), "Different save bytes")
+
+    def regenerate(script, output):
+        subprocess.run(
+            [kit / "Runtime/python.exe", "-E", "-s", "-B", "-X", "utf8", script, output],
+            cwd=cwd,
+            env=env,
+            timeout=120,
+            check=True,
+        )
+
     generated = work / "fresh.glb"
-    subprocess.run(
-        [kit / "Runtime/python.exe", "-E", "-s", "-B", "-X", "utf8", folder / "art/minnow.py", generated],
-        cwd=cwd,
-        env=env,
-        timeout=120,
-        check=True,
-    )
+    regenerate(folder / "art/minnow.py", generated)
     require(
         sha256(generated) == sha256(folder / "assets/minnow.glb"), "Bundled authoring tools rebuilt a different GLB"
     )
@@ -248,7 +284,7 @@ def exercise(kit, work, desktop):
     require(not native or "NATIVE OK" in result.stdout, "Native play action not exercised")
     files = [Path(line[4:]) for line in result.stdout.splitlines() if line.startswith("ZIP ")]
     require(len(set(files)) == 2 and all(p.is_relative_to(work) for p in files), "Lost an export")
-    packages = [check_zip(path, "windows", "release") for path in files]
+    packages = [check_zip(path, "windows", "release", shaders) for path in files]
     require(packages[0]["identity"] == packages[1]["identity"], "Same game exported with different inputs")
     require(packages[0]["sha256"] == packages[1]["sha256"], "Repeat export produced a different archive")
     from tests.e2e.desktop_hub import launch_window
@@ -273,27 +309,48 @@ def exercise(kit, work, desktop):
         require(replay["passed"] and replay["failed"] == 0, "Failed replay")
         tests[f"{project.name}/{target}"] = replay["passed"]
 
-    def export(target, dev, shell):
-        command = ["hub", "export", folder, "-p", target, "--dest", work / target]
+    def export(target, dev, shell, project=folder):
+        command = ["hub", "export", project, "-p", target, "--dest", work / target]
         if dev:
             command.append("--dev")
         expected = cli(*command, "--preview", shell=shell)["expected"]
         delivery = cli(*command, "--expect", expected, "-j", 3, shell=shell)
-        packages.append(check_zip(Path(delivery["archive"]), target, "dev" if dev else "release"))
+        path = Path(delivery["archive"])
+        package = check_zip(path, target, "dev" if dev else "release", shaders)
+        if project != folder:
+            with zipfile.ZipFile(path) as archive:
+                require(archive.read("NOTICE.txt") == (project / "NOTICE.txt").read_bytes(), "Lost motion credits")
+                controls = (project / "PLAY.md").read_text(encoding="utf-8").strip()
+                require(controls in archive.read("README.md").decode("utf-8"), "Lost player controls")
+        packages.append(package)
 
     previews = {}
     if native:
         test_game(folder, "windows")
         export("windows", True, env)
+        plain = cli("new", work / "默认 三维", "--id", "from_cli")
+        require(plain["template"] == "basic3d", "Default CLI project should be playable without a compiler")
+        test_game(Path(plain["path"]), "windows")
+        basic = cli("hub", "create", "默认 起点")
+        require(basic["template"] == "basic3d", "Default Hub scene should use Lua")
         cpp = cli("hub", "create", "编译工具 检查", "--template", "3d")
         error = cli("build", cpp["path"], "-p", "windows", fail=True)["error"]
         require(error["code"] == "missing_build_tools" and "windows-cpp" in error["remedy"], "No C++ remedy")
-        for template in ("platformer", "thirdperson"):
+        for template in ("platformer", "thirdperson", "locomotion"):
             copy = cli("hub", "create", "原生 试玩 " + template, "--template", template)
             project = Path(copy["path"])
             test_game(project, "windows")
             if bundled_web:
                 test_game(project, "web")
+            if template == "locomotion":
+                regenerate(project / "art/step.py", work / "step.wav")
+                regenerate(project / "art/surface.py", work / "materials")
+                require(sha256(work / "step.wav") == sha256(project / "assets/sound/step.wav"), "Step audio changed")
+                for name in ("panel.png", "panel_normal.png", "facade.png"):
+                    require(sha256(work / "materials" / name) == sha256(project / "assets/materials" / name), name)
+                export("windows", False, env, project)
+                if bundled_web:
+                    export("web", False, web, project)
         previews = studio_targets(kit, work, env, web=bundled_web, compact=compact)
     if not compact or bundled_web:
         opened = cli("studio", "open", folder, "--target", "web", "--no-open", "--serve-seconds", 2, "-j", 3, shell=web)
@@ -302,13 +359,19 @@ def exercise(kit, work, desktop):
         if bundled_web:
             test_game(folder, "web")
             export("web", False, web)
-    require(len({item["identity"] for item in packages}) == 1, "Mismatched game identities")
+    owners = {item["project"] for item in packages}
+    require(len(owners) == (2 if native else 1), "Lost starter export")
+    for owner in owners:
+        require(
+            len({item["identity"] for item in packages if item["project"] == owner}) == 1, "Mismatched game identity"
+        )
     verified = cli("hub", "verify")
     return {
         "revision": verified["revision"],
         "checked": verified["checked"],
         "packages": packages,
         "asset": sha256(generated),
+        "shaders": len(shaders),
         "webWithoutVisualStudioDiscovery": not compact or bundled_web,
         "withoutCompilers": players,
         "nativeWindow": native,

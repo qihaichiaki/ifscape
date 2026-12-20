@@ -61,7 +61,16 @@ def verify(root, scratch):
         samples = sorted(game["id"] for game in library if game["sample"])
         if samples != ["minnow", "skyway"]:
             raise ValueError("Missing or unexpected bundled learning project")
-        templates = ("basic2d", "basic3d", "2d", "3d", "lua", "platformer", "thirdperson", *samples)
+        catalog = cli("hub", "templates")
+        rows = {item["template"]: item for item in catalog["templates"]}
+        templates = tuple(rows)
+        packaged = {
+            name.split("/")[2]
+            for name in files
+            if name.startswith("Engine/templates/") and name.endswith("/game.json") and name.count("/") == 3
+        }
+        if len(templates) != len(catalog["templates"]) or set(templates) != packaged | set(samples):
+            raise ValueError("Installed template catalog and receipt disagree")
         for template in templates:
             folder = Path(tmp) / ("工程 空格 " + template)
             title = '暮钟 "试玩" ' + template
@@ -69,6 +78,22 @@ def verify(root, scratch):
             if created["title"] != title or Path(created["path"]) != folder:
                 raise ValueError("Quoted arguments were not preserved")
             cli("validate", folder)
+            row = rows[template]
+            origin = root / "Engine" / ("examples" if template in samples else "templates") / template
+            if Path(row["path"]) != origin:
+                raise ValueError(f"Unrecognized starter root: {template}")
+            entry = row["entry"]
+            if entry != "src" and (origin.relative_to(root) / entry).as_posix() not in files:
+                raise ValueError(f"Unknown starter script: {template}")
+            hosts = receipt.get("luaPlayers", []) if row["language"] == "lua" else []
+            if not row["tests"] or row["compilerFree"] != hosts or not (folder / entry).exists():
+                raise ValueError(f"Starter entry point, tests or player coverage changed: {template}")
+            notices = [n for n in ("NOTICE.txt", "LICENSE", "LICENSE.txt", "LICENSE.md") if (origin / n).is_file()]
+            if notices != row["notices"]:
+                raise ValueError(f"Incorrect starter notices: {template}")
+            for name in (*notices, "README.md", "PLAY.md", "cover.png"):
+                if (origin / name).is_file() and (folder / name).read_bytes() != (origin / name).read_bytes():
+                    raise ValueError(f"Lost starter file: {template}/{name}")
         status = cli("hub", "verify")
         if status["revision"] != receipt["revision"] or status["checked"] != len(files) + status["webSDK"]["checked"]:
             raise ValueError("Installation changed")

@@ -16,17 +16,18 @@ from toolchain.workspace import locations, workspace, recent as history
 from toolchain.workspace.diagnostics import TARGETS
 from toolchain.projects.project import (
     BUNDLED_EXAMPLES,
+    PROJECT_NOTICES,
+    TEMPLATES,
     ROOT,
     VERSION,
     Problem,
     Project,
     check_folder_name,
+    default_template,
     new_project,
     projects,
     read_object,
 )
-
-TEMPLATES = ("basic2d", "basic3d", "2d", "3d", "lua", "platformer", "thirdperson", *BUNDLED_EXAMPLES)
 
 
 def register(command):
@@ -44,6 +45,7 @@ def register(command):
         p.add_argument("--project", help="filter by project id, copy id or full path")
         p.add_argument("--root", help="one-time workspace selection, retaining local exclusions")
     add("settings", "Show Hub scope, installation and paths, without scanning")
+    add("templates", "List installed starters, scripting languages, tests and compiler-free targets")
     doctor = add("doctor", "Check Web, Windows, Studio and art dependencies without scanning projects")
     doctor.add_argument("--require", choices=TARGETS, help="exit nonzero if this workflow lacks a required tool")
     export = add("export", "Build and export a player into a fresh folder, preserving earlier exports")
@@ -72,7 +74,6 @@ def register(command):
     create.add_argument(
         "--template",
         choices=TEMPLATES,
-        default="basic2d",
         help="empty scenes (basic2d/basic3d), gameplay starters or art studies (minnow/skyway)",
     )
     create.add_argument("--id", help="optional explicit internal id")
@@ -110,6 +111,59 @@ def settings(*, diagnose=True):
         except (OSError, ValueError, RuntimeError, Problem, subprocess.SubprocessError) as exc:
             result["tools"] = {"error": str(exc)}
     return result
+
+
+def templates():
+    """Inspect only curated engine inputs. Never enumerate a user library for discovery."""
+    from toolchain.build import lua_players
+    from toolchain.build.build import resources
+    from toolchain.projects.validate import Check
+
+    players = []
+    digest = lua_players.installed()
+    if digest:
+        _, files = lua_players.verify(ROOT.parent / lua_players.INDEX, ROOT, digest=digest)
+        players = [p for p in lua_players.PROGRAMS if any(name.startswith(p + "/") for name in files)]
+    # guard_project discovers storage owners throughout the workspace. These
+    # fixed engine paths need only the local exclusion and redirection checks.
+    guard = workspace.policy().guard
+    rows = []
+    for name in TEMPLATES:
+        study = name in BUNDLED_EXAMPLES
+        folder = ROOT / ("examples" if study else "templates") / name
+        game = Project(folder, read_object(guard(folder / "game.json")))
+        inputs = [key for key, _ in resources(guard(folder / "src"), "project/src", code=True)]
+        check = Check(game)
+        check.manifest()
+        if check.issues:
+            raise Problem("invalid_template", "工程起点的配置或入口无效。", template=name, issues=check.issues)
+        scene = game.game["scene"]
+        content = read_object(guard(folder / scene))
+        script = lua_players.script_only(game, inputs)
+        tests = guard(folder / "tests")
+        rows.append(
+            {
+                "template": name,
+                "kind": "study" if study else "scene" if name in ("basic2d", "basic3d") else "game",
+                "title": game.game["title"],
+                "path": str(folder),
+                "dimension": "3d" if "camera3d" in content else "2d",
+                "language": "lua" if script else "cpp",
+                "entry": game.game["script"] if script else "src",
+                "scene": scene,
+                "tests": [p.name for p in sorted(tests.glob("*.json")) if guard(p).is_file()],
+                "guide": "README.md" if guard(folder / "README.md").is_file() else None,
+                "play": "PLAY.md" if guard(folder / "PLAY.md").is_file() else None,
+                "cover": "cover.png" if guard(folder / "cover.png").is_file() else None,
+                "notices": [n for n in PROJECT_NOTICES if guard(folder / n).is_file()],
+                "compilerFree": players if script else [],
+            }
+        )
+    return {
+        "templates": rows,
+        "newDefault": "basic3d" if players else "2d",
+        "hubDefault": "basic3d" if players else "basic2d",
+    }
 
 
 def _remember(row):
@@ -266,6 +320,8 @@ def budget(project=None, memory_mib=None):
 
 
 def dispatch(args):
+    if args.action == "templates":
+        return templates()
     if args.action == "export":
         from toolchain.workspace.game_export import export_game
 
@@ -308,7 +364,8 @@ def dispatch(args):
     if args.action == "create":
         title = check_folder_name(args.title)
         parent = workspace.guard(args.parent) if args.parent is not None else locations.game_library()
-        created = new_project(str(parent / title), args.template, args.id, title, auto_id=args.id is None)
+        template = args.template or default_template("basic2d")
+        created = new_project(str(parent / title), template, args.id, title, auto_id=args.id is None)
         return _remember(_with_cover(created))
     if args.action == "remember":
         return _remember(_row(Project.load(str(workspace.guard(args.path)))))
