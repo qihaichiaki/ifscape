@@ -15,10 +15,12 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parents[1]))
 from scripts import export
 from toolchain.paths import TOOLS
-from toolchain.workspace.installation import PACKAGE_TOOLS, core_files
+from toolchain.workspace.installation import (
+    AUTHORING, PACKAGE_TOOLS, RUNTIME_FILES, authoring_files, core_files, engine_input,
+)
 from toolchain.workspace.locations import linked, protect_generated
 from toolchain.build.package import sha256
-from toolchain.projects.project import BUNDLED_EXAMPLES, ROOT, VERSION, Problem, read_object, write_json
+from toolchain.projects.project import ROOT, VERSION, Problem, read_object, write_json
 from scripts.evidence import personal, require
 from toolchain.build import web_sdk
 from toolchain.build.toolchain import SDK, SDK_VERSION
@@ -43,49 +45,38 @@ def releases(source, studio):
 
 def extract_engine(source, studio, engine):
     # The Hub is compiled separately. CMake only needs its icon to build a Windows game.
-    trees = (
-        "engine/",
-        "templates/",
-        "tests/fixtures/media/",
-        "third_party/",
-        "toolchain/",
-        "licenses/",
-        "apps/cli/",
-        *(f"examples/{sample}/" for sample in BUNDLED_EXAMPLES),
-    )
-    files = {
-        ".gitattributes",
-        "CMakeLists.txt",
-        "ifscape.py",
-        "apps/__init__.py",
-        "apps/hub/branding/ifscape.ico",
-        "scripts/requirements.txt",
-        "scripts/showcase/launcher.cpp",
-    }
+    inputs = set()
     with zipfile.ZipFile(source) as archive:
         for entry in archive.infolist():
             name = entry.filename.removeprefix(export.PREFIX + "/")
-            guide = re.fullmatch(r"docs/[a-z][a-z0-9_-]*\.md", name)
-            if entry.is_dir() or not (guide or name in files or name.startswith(trees)):
+            if entry.is_dir() or not engine_input(name):
                 continue
             target = engine / name
             target.parent.mkdir(parents=True, exist_ok=True)
             with archive.open(entry) as src, target.open("xb") as dst:
                 shutil.copyfileobj(src, dst)
+            inputs.add(target)
     # Keep every member of the verified Studio component, including its test
     # helpers. The installed receipt must still describe the exact component.
     with zipfile.ZipFile(studio) as archive:
         archive.extractall(engine)
     for name, expected in read_object(engine / "Studio.json")["files"].items():
         require(sha256(engine / name) == expected, f"Installed Studio mismatch: {name}")
+    return inputs
 
 
-def copy_tree(source, target, skip=()):
+def copy_tree(source, target, skip=(), *, copied=None):
     """Copy only the selected runtime roots, rejecting redirects and local state."""
     require(source.exists() and not linked(source), f"Missing or redirected dependency: {source}")
+    def copy(src, dst):
+        result = shutil.copyfile(src, dst)
+        if copied is not None:
+            copied.add(Path(dst))
+        return result
+
     if source.is_file():
         target.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(source, target)
+        copy(source, target)
         return
 
     def ignore(folder, names):
@@ -99,7 +90,7 @@ def copy_tree(source, target, skip=()):
                 require(not linked(path), f"Redirected dependency: {path}")
         return excluded
 
-    shutil.copytree(source, target, ignore=ignore, copy_function=shutil.copyfile)
+    shutil.copytree(source, target, ignore=ignore, copy_function=copy)
 
 
 def python_packages(wheels):
@@ -159,8 +150,7 @@ def build(source, studio, dest, workspace_config=None, *, standalone=False):
     revision, wheels, hashes = releases(source, studio)
     modules, versions = python_packages(wheels)
     runtime = Path(sys.base_prefix)
-    runtime_parts = ("python.exe", "pythonw.exe", "python3.dll", "python314.dll", "vcruntime140.dll",
-                     "vcruntime140_1.dll", "LICENSE.txt", "DLLs", "Lib", "tcl")
+    runtime_parts = (*RUNTIME_FILES, "DLLs", "Lib", "tcl")
     sdk = web_sdk.source()
     require(not dest.resolve().is_relative_to(sdk), "Choose a workbench outside the shared SDK")
     sdk_parts = ("LICENSE", ".emscripten", "upstream", "node", "python")
@@ -194,9 +184,9 @@ def build(source, studio, dest, workspace_config=None, *, standalone=False):
     for name in ("Ifscape.exe", "Ifscape.Cli.exe"):
         require((dest / name).is_file() and not linked(dest / name), f"Missing {name}")
     engine = dest / "Engine"
-    extract_engine(source, studio, engine)
+    inputs = extract_engine(source, studio, engine)
     for name in runtime_parts:
-        copy_tree(runtime / name, dest / "Runtime" / name, {"site-packages", "test", "tests"})
+        copy_tree(runtime / name, dest / "Runtime" / name, {"site-packages", "test", "tests"}, copied=inputs)
     # A standalone art script can use the same pinned packages as the CLI,
     # even from an independently copied project or after moving the kit.
     packages = dest / "Runtime/Lib/site-packages"
@@ -205,7 +195,11 @@ def build(source, studio, dest, workspace_config=None, *, standalone=False):
     tools = engine / PACKAGE_TOOLS
     for name in modules:
         copy_tree(TOOLS / "python" / name, tools / "python" / name,
-                  {"direct_url.json", "RECORD"})
+                  {"direct_url.json", "RECORD"}, copied=inputs)
+    names = {file.relative_to(dest).as_posix() for file in inputs} - set(core_files())
+    receipt = {"version": VERSION, "files": {name: sha256(dest / name) for name in sorted(names)}}
+    authoring_files(receipt)
+    write_json(dest / AUTHORING, receipt)
     if standalone:
         # The activation config computes paths relative to EM_CONFIG. Keep the prebuilt sysroot.
         for name in sdk_parts:

@@ -344,6 +344,12 @@ class HubTests(unittest.TestCase):
     def test_package_check_reports_corruption_without_following_arbitrary_receipt_paths(self):
         self.check_error("no_installation", "verify")
         studio = self.home / "Engine/Studio.json"
+        authoring = self.home / installation.AUTHORING
+        shader_name = "Engine/engine/shaders/grade.frag"
+        shader = self.home / shader_name
+        shader.parent.mkdir(parents=True, exist_ok=True)
+        shader.write_bytes(b"shader")
+        inputs = {shader_name: sha256(shader)}
         launch = self.home / "Ifscape.exe"
         registration = {"revision": "1" * 40, "version": installation.VERSION, "emsdk": installation.SDK_VERSION}
         files = {"Studio.cmd": "", "apps/studio/service.py": "", "apps/studio/frontend/index.html": ""}
@@ -355,17 +361,33 @@ class HubTests(unittest.TestCase):
 
         def receipt():
             write_json(studio, {"version": installation.VERSION, "component": "Studio", "files": files})
+            write_json(authoring, {"version": installation.VERSION, "files": inputs})
             write_json(self.home / "package.json", dict(registration, sha256={
                 "Ifscape.exe": sha256(launch), "Engine/Studio.json": sha256(studio),
+                installation.AUTHORING: sha256(authoring),
                 "../outside": "ignored"}))
 
         with (
-            patch.object(installation, "core_files", return_value=("Ifscape.exe", "Engine/Studio.json")),
+            patch.object(installation, "core_files", return_value=("Ifscape.exe", "Engine/Studio.json", installation.AUTHORING)),
             patch.object(installation.web_sdk, "installed", return_value=(self.home / "sdk", "shared")),
         ):
             launch.write_bytes(b"original")
             receipt()
-            self.assertEqual(5 + len(installation.web_sdk.REQUIRED), self.run_hub("verify")["checked"])
+            self.assertEqual(7 + len(installation.web_sdk.REQUIRED), self.run_hub("verify")["checked"])
+            shader.unlink()
+            with self.assertRaises(Problem) as caught:
+                self.run_hub("verify")
+            self.assertEqual(caught.exception.details["failures"], {shader_name: "missing"})
+            shader.write_bytes(b"shader")
+            for name in ("Engine/engine/../userdata", "Runtime/Lib/a:stream", "Engine/toolchain//a",
+                         "Engine/toolchain/CON.py", shader_name.upper(), "Engine/.local/secret.txt",
+                         r"Engine/toolchain/a\..\secret", "/Engine/docs/demo.md", "Runtime/Lib/a./source.py"):
+                inputs[name] = "a" * 64
+                receipt()
+                with self.subTest(entry=name):
+                    self.check_error("invalid_installation", "verify")
+                del inputs[name]
+            receipt()
             launch.write_bytes(b"modified")
             self.check_error("installation_changed", "verify")
             self.assertEqual(b"modified", launch.read_bytes())

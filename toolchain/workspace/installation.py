@@ -9,7 +9,7 @@ from toolchain.build import web_sdk
 from toolchain.build.toolchain import SDK_VERSION
 from toolchain.workspace import locations, workspace
 from toolchain.build.package import sha256
-from toolchain.projects.project import Problem, VERSION, read_object
+from toolchain.projects.project import BUNDLED_EXAMPLES, RESERVED, Problem, VERSION, read_object
 
 PACKAGE_TOOLS = ".local/tools"
 STUDIO_SOURCE_LAUNCHER = "scripts/Studio.cmd"
@@ -28,90 +28,84 @@ def packaged_studio_launcher(source: bytes) -> bytes:
     return source.replace(entry, b'"%~dp0ifscape.py"').replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
 
 
+AUTHORING = "Engine/Authoring.json"
+RUNTIME_FILES = ("python.exe", "pythonw.exe", "python3.dll", "python314.dll", "vcruntime140.dll",
+                 "vcruntime140_1.dll", "LICENSE.txt")
+SOURCE_TREES = (
+    "engine/",
+    "templates/",
+    "tests/fixtures/media/",
+    "third_party/",
+    "toolchain/",
+    "licenses/",
+    "apps/cli/",
+    *(f"examples/{sample}/" for sample in BUNDLED_EXAMPLES),
+)
+SOURCE_FILES = {
+    ".gitattributes",
+    "CMakeLists.txt",
+    "ifscape.py",
+    "apps/__init__.py",
+    "apps/hub/branding/ifscape.ico",
+    "scripts/requirements.txt",
+    "scripts/showcase/launcher.cpp",
+}
+
+
+def engine_input(name):
+    return name in SOURCE_FILES or name.startswith(SOURCE_TREES) or bool(re.fullmatch(r"docs/[a-z][a-z0-9_-]*\.md", name))
+
+
 def core_files():
-    """Fixed, installation-relative inputs. Never follow a receipt to other roots."""
-    modules = {
-        "apps": (),
-        "apps/cli": ("app", "commands", "hub", "studio"),
-        "toolchain": ("paths",),
-        "toolchain/assets": (
-            "art",
-            "blender",
-            "blender_export",
-            "capture",
-            "gltf",
-            "ibl",
-            "iblfile",
-            "materials",
-            "mesh",
-            "models",
-            "panorama",
-            "preflight",
-            "preflight_data",
-            "retarget",
-            "retarget_io",
-            "retarget_pose",
-            "route",
-            "surface",
-            "texture",
-        ),
-        "toolchain/build": ("build", "font_atlas", "identity", "package", "toolchain", "web_sdk"),
-        "toolchain/inspection": (
-            "compare",
-            "cues",
-            "feedback",
-            "intervals",
-            "motion",
-            "navigation",
-            "replay",
-            "study",
-            "study_view",
-            "timing",
-        ),
-        "toolchain/projects": ("project", "soundbank", "validate"),
-        "toolchain/sessions": ("live", "live_status", "runner", "sessions", "web", "web_preview", "windows_process"),
-        "toolchain/workspace": ("installation", "inventory", "locations", "recent", "storage", "workspace"),
-    }
+    """Fixed entry points and anchors. Component receipts account for their dependencies."""
     return (
         "Ifscape.exe",
         "Ifscape.Cli.exe",
         "README.md",
-        "Runtime/python.exe",
-        "Runtime/python314.dll",
+        *(f"Runtime/{name}" for name in RUNTIME_FILES),
+        "Runtime/Lib/site-packages/ifscape.pth",
         web_sdk.BINDING,
-        "Engine/toolchain/build/emsdk-python.cmd",
-        "Engine/toolchain/inspection/study.html",
+        AUTHORING,
         "Engine/Studio.json",
         "Engine/ifscape.py",
         *(f"Engine/{name}" for name in CMAKE_FILES),
         "Engine/apps/hub/branding/ifscape.ico",
-        *(f"Engine/{folder}/{name}.py" for folder, names in modules.items() for name in ("__init__", *names)),
-        *(
-            f"Engine/templates/{template}/{asset}"
-            for template in ("basic2d", "basic3d")
-            for asset in ("game.json", "assets/scripts/main.lua", "scenes/main.json", "tests/initial.json")
-        ),
-        *(f"Engine/templates/{template}/game.json" for template in ("2d", "3d", "lua", "platformer", "thirdperson")),
-        *(
-            f"Engine/templates/thirdperson/{asset}"
-            for asset in (
-                "assets/scripts/main.lua",
-                "assets/scripts/pilot.lua",
-                "assets/scripts/course.lua",
-                "assets/scripts/hud.lua",
-                "assets/models/courier.glb",
-                "assets/sound/harbour.wav",
-                "scenes/main.json",
-                "tests/finish.json",
-                "art/bake.py",
-            )
-        ),
+        "Engine/apps/cli/app.py",
+        "Engine/toolchain/build/emsdk-python.cmd",
+        "Engine/engine/include/ifscape/ifscape.hpp",
+        "Engine/third_party/recastnavigation/Recast/Include/Recast.h",
+        "Engine/third_party/recastnavigation/Detour/Include/DetourNavMesh.h",
+        "Engine/licenses/README.md",
+        *(f"Engine/templates/{name}/game.json" for name in (
+            "basic2d", "basic3d", "2d", "3d", "lua", "platformer", "thirdperson"
+        )),
+        *(f"Engine/examples/{name}/game.json" for name in BUNDLED_EXAMPLES),
     )
 
 
+def authoring_files(doc):
+    """Validate the whole inventory before any path from it can be opened."""
+    items = doc.get("files")
+    if doc.get("version") != VERSION or not isinstance(items, dict) or not items:
+        raise Problem("invalid_installation", "创作工具清单不完整。请在新目录解压完整工作包。")
+    seen = {name.casefold() for name in core_files()}
+    for name in items:
+        parts = name.split("/")
+        runtime = name.startswith(("Runtime/Lib/", "Runtime/tcl/", "Runtime/DLLs/", "Engine/.local/tools/python/"))
+        if (
+            not (runtime or (name.startswith("Engine/") and engine_input(name[7:])))
+            or not re.fullmatch(r"[\w./+-]+", name)
+            or name.casefold() in seen
+            or any(not part or part.endswith(".") or RESERVED.fullmatch(part.split(".")[0])
+                   or part.casefold() in {".git", "userdata", "feedback", "__pycache__"} for part in parts)
+        ):
+            raise Problem("invalid_installation", "创作工具清单包含未知或重复路径。请核对原包。", entry=name)
+        seen.add(name.casefold())
+    return items
+
+
 def _studio_files(doc):
-    # Only the verified Studio component can expand the fixed list. Its
-    # release files all use simple portable names in known component roots.
+    # Studio releases use simple portable names in known component roots.
     items = doc.get("files")
     if (doc.get("version") != VERSION or doc.get("component") != "Studio" or not isinstance(items, dict) or
             not {"Studio.cmd", "apps/studio/service.py", "apps/studio/frontend/index.html"} <= items.keys()):
@@ -157,6 +151,9 @@ def verify():
 
     for name in core_files():
         check(name, files.get(name))
+    if AUTHORING not in failures:
+        for name, digest in authoring_files(read_object(guard(home / AUTHORING))).items():
+            check(name, digest)
     component = "Engine/Studio.json"
     if component not in failures:
         for name, digest in _studio_files(read_object(guard(home / component))).items():
@@ -171,4 +168,4 @@ def verify():
     return {"revision": package["revision"], "checked": checked + len(web_sdk.REQUIRED),
             "webSDK": {"mode": mode, "root": str(sdk), "version": SDK_VERSION, "checked": len(web_sdk.REQUIRED)}, "algorithm": "sha256",
             "elapsedMs": round((time.monotonic() - start) * 1000),
-            "scope": "工作包、Studio 和 Web SDK 关键文件。未校验全部依赖、系统组件或外置工程。"}
+            "scope": "引擎源码、着色器、第三方库、创作工具、模板、示例、Studio 和 Web SDK 关键文件。未校验系统组件或外置工程。"}
