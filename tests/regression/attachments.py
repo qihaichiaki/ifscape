@@ -200,3 +200,34 @@ def exercise(host, reports, path, doc):
     invalid = host.session("remount", scene=SCENE)
     require(not invalid["ok"] and "watch/lamp" in str(invalid["errors"]), invalid.get("errors"))
     require(host.session("hold")["final"]["entities"] == old, "A failed remount changed the player")
+    del doc["entities"][0]["children"]
+    entity_deltas(host, path, doc)
+
+
+def entity_deltas(host, path, doc):
+    """Identical authored children may change through a cell or skeletal ancestor."""
+    doc["entities"].extend({"id": f"buoy{i}"} for i in range(256))
+
+    def mount(base=""):
+        write_json(path, doc)
+        receipt = host.session("remount", scene=SCENE, entityBase=base)
+        require(receipt["ok"], receipt["errors"])
+        frame = receipt["entityFrame"]
+        require(frame.get("base", "") == base, frame)
+        return frame["id"], receipt["final"]["entities"]
+
+    token, full = mount()
+    token, delta = mount(token)
+    require(not delta, "unchanged partition retransmitted")
+    shutil.copyfile(path.parent / "extra.json", path.parent / "other.json")
+    doc["partition"]["cells"][0]["scene"] = "scenes/other.json"
+    token, delta = mount(token)
+    require(set(delta) == {"pier/other", "pier/tag"}, list(delta))
+    require({**full, **delta} == host.session("hold")["final"]["entities"], "cell source missing from frame")
+    del doc["partition"]
+    token, full = mount()
+    doc["entities"][0]["mesh"] = {"time": 0.6}
+    token, delta = mount(token)
+    require(set(delta) == {"watch", "watch/lamp", "light"}, list(delta))
+    require(full["watch/lamp"]["parentNodeFrame"] != delta["watch/lamp"]["parentNodeFrame"], "stale socket")
+    require({**full, **delta} == host.session("hold")["final"]["entities"], "child transform missing from frame")

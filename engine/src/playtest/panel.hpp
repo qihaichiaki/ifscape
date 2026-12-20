@@ -25,7 +25,8 @@ public:
     Json inspect() const;
 #ifndef __EMSCRIPTEN__
     using FrameWriter = std::function<bool(const Graphics&, int, int)>;
-    Json session(const Json& request, bool allowPreview, const FrameWriter& writer = {});
+    using Inspector = std::function<Json(const Runtime&, Json&)>;
+    Json session(const Json& request, bool allowPreview, const FrameWriter& writer = {}, const Inspector& inspect = {});
 #endif
   private:
     enum class Action { resume, step, slow, select, arrow, box, undo, side, fold,
