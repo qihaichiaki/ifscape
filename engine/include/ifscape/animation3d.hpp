@@ -41,6 +41,7 @@ class AnimationPlayer3D {
 
   private:
     friend class MotionWarp3D;
+    friend struct ContactFit3D;
     static const animation::Rig& source(const Context&, const std::string& model);
     struct Clip {
         std::string name;
