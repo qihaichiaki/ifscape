@@ -1,12 +1,7 @@
 #pragma once
 #include "model.hpp"
 
-struct cgltf_primitive;
-
 namespace ifscape::render {
-void loadMorph(Primitive& dst,const cgltf_primitive& primitive,std::span<const MeshVertex> vertices,
-               std::span<const uint32_t> sourceRows);
-
 class MorphStreams {
     struct Stream {
         VertexArray vao;

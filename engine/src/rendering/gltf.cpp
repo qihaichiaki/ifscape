@@ -1,5 +1,4 @@
-#include "model.hpp"
-#include "morph.hpp"
+#include "mesh_source.hpp"
 #include "animation/document.hpp"
 #include "scene/components.hpp"
 #include <glm/gtc/type_ptr.hpp>
@@ -15,14 +14,15 @@ void expect(bool ok,const std::string& error) {
     if (!ok) throw std::runtime_error(error);
 }
 using animation::normalized;
-const Texture* loadImage(Textures& bank,const cgltf_data& data,const cgltf_texture_view& view,const std::string& path) {
-    if (!view.texture) return nullptr;
+ImageSource loadImage(const cgltf_data& data, const cgltf_texture_view& view, const std::string& path) {
+    if (!view.texture)
+        return {};
     const auto* image=view.texture->image;
     expect(image!=nullptr && view.texcoord==0,"expected PNG/JPEG at TEXCOORD_0");
     const auto key=path+"#"+std::to_string(cgltf_image_index(&data,image));
     if (image->buffer_view) {
         const auto* v=image->buffer_view;
-        return &bank.embedded(key,{cgltf_buffer_view_data(v),v->size});
+        return {key, {cgltf_buffer_view_data(v), v->size}};
     }
     expect(image->uri!=nullptr,"image without source");
     std::string uri(image->uri);
@@ -35,14 +35,13 @@ const Texture* loadImage(Textures& bank,const cgltf_data& data,const cgltf_textu
         cgltf_options options{};
         void* bytes=nullptr;
         expect(cgltf_load_buffer_base64(&options,n,payload.c_str(),&bytes)==cgltf_result_success,"bad base64 image");
-        std::unique_ptr<void,decltype(&std::free)> owner(bytes,std::free);
-        return &bank.embedded(key,{static_cast<const uint8_t*>(bytes),n});
+        return {key, {static_cast<const uint8_t*>(bytes), n}, std::shared_ptr<void>(bytes, std::free)};
     }
     uri.resize(cgltf_decode_uri(uri.data()));
     const auto folder=path.substr(0,path.find_last_of('/')+1);
-    return &bank.get(normalized(folder+uri),true);
+    return {normalized(folder + uri)};
 }
-void readGround(Material& mat, const Json& spec) {
+void readGround(Surface& mat, const Json& spec) {
     const auto number = [](const Json& value, double low, double high) {
         expect(value.is_number(), "ground parameter must be numeric");
         const double x = value.get<double>();
@@ -63,8 +62,8 @@ void readGround(Material& mat, const Json& spec) {
     }
     mat.groundHeightBlend = number(spec.at("heightBlend"), 0, 1);
 }
-Material material(Textures& bank,const cgltf_data& data,const cgltf_material* src,const std::string& file) {
-    Material out;
+MaterialSource material(const cgltf_data& data, const cgltf_material* src, const std::string& file) {
+    MaterialSource out;
     if (!src) return out;
     if (src->name) out.name=src->name;
     if (src->extras.data) {
@@ -79,11 +78,11 @@ Material material(Textures& bank,const cgltf_data& data,const cgltf_material* sr
         }
     }
     const auto& p=src->pbr_metallic_roughness;
-    out.base=loadImage(bank,data,p.base_color_texture,file);
-    out.metalRough=loadImage(bank,data,p.metallic_roughness_texture,file);
-    out.glow=loadImage(bank,data,src->emissive_texture,file);
-    out.normal=loadImage(bank,data,src->normal_texture,file);
-    out.occlusion=loadImage(bank,data,src->occlusion_texture,file);
+    out.base = loadImage(data, p.base_color_texture, file);
+    out.metalRough = loadImage(data, p.metallic_roughness_texture, file);
+    out.glow = loadImage(data, src->emissive_texture, file);
+    out.normal = loadImage(data, src->normal_texture, file);
+    out.occlusion = loadImage(data, src->occlusion_texture, file);
     if (out.groundScale.x > 0)
         expect(out.base && out.metalRough && out.normal && out.occlusion, "ground material requires all four maps");
     out.normalScale=src->normal_texture.scale;
@@ -97,7 +96,8 @@ Material material(Textures& bank,const cgltf_data& data,const cgltf_material* sr
     if (src->has_emissive_strength) out.emissive*=src->emissive_strength.emissive_strength;
     return out;
 }
-void loadGeometry(Primitive& dst,const cgltf_primitive& primitive,size_t joints) {
+void loadGeometry(MeshPart&& dst, MaterialSource&& mat, const cgltf_primitive& primitive, size_t joints,
+                  const animation::Rig& model, const MeshSink& sink) {
     expect(primitive.type==cgltf_primitive_type_triangles && !primitive.has_draco_mesh_compression,
            "expected uncompressed triangle mesh");
     const auto attribute=[&](cgltf_attribute_type type){return cgltf_find_accessor(&primitive,type,0);};
@@ -124,7 +124,7 @@ void loadGeometry(Primitive& dst,const cgltf_primitive& primitive,size_t joints)
         if (!attribute.name || std::string_view(attribute.name) != "_IFSCAPE_LOD")
             continue;
         const auto* target = attribute.data;
-        expect(!joints && !primitive.targets_count && !dst.terrainTarget && dst.material.groundScale.x > 0 && target &&
+        expect(!joints && !primitive.targets_count && !dst.terrainTarget && mat.groundScale.x > 0 && target &&
                    target->count == vertices.size() && target->type == cgltf_type_vec4,
                "invalid terrain target, expected one height and normal per rigid vertex");
         std::vector<float> values(4 * vertices.size());
@@ -186,15 +186,19 @@ void loadGeometry(Primitive& dst,const cgltf_primitive& primitive,size_t joints)
         for (auto& v:vertices) v.normal=glm::length(v.normal)>1e-8f?glm::normalize(v.normal):Vec3(0,1,0);
     }
     if (primitive.targets_count) loadMorph(dst,primitive,vertices,sourceRows);
-    dst.upload(vertices,indices);
+    if (dst.morph)
+        dst.morph->first = model.morphSlot(dst.node).offset;
+    dst.measure(vertices, indices);
+    sink(std::move(dst), std::move(mat), vertices, indices);
 }
 
 } // namespace
 
-Model Model::load(Assets& assets,Textures& textures,const std::string& name) {
-    if (name.starts_with("@")) return Model::primitive(name);
+void decodeModel(Assets& assets, const std::string& name, animation::Rig& model, const MeshSink& sink) {
+    if (name.starts_with("@"))
+        return decodePrimitive(name, model, sink);
     try {
-        Model model;
+        bool found = false;
         const auto data = animation::openDocument(assets, name, &model);
         model.bindPose=model.evaluate({});
         for (size_t i=0;i<data->nodes_count;++i) {
@@ -203,7 +207,7 @@ Model Model::load(Assets& assets,Textures& textures,const std::string& name) {
                 continue;
             for (size_t j=0;j<node.mesh->primitives_count;++j) {
                 const auto& p=node.mesh->primitives[j];
-                auto& dst=model.geometry.emplace_back();
+                MeshPart dst;
                 dst.node=int(i);
 #ifdef IFSCAPE_DEV
                 if (node.name && *node.name && *node.name != '#' && std::string_view(node.name) != "*" &&
@@ -213,13 +217,12 @@ Model Model::load(Assets& assets,Textures& textures,const std::string& name) {
                     dst.nodeSelector = "#" + std::to_string(i);
 #endif
                 if (node.skin) dst.skin=int(cgltf_skin_index(data.get(),node.skin));
-                dst.material=material(textures,*data,p.material,name);
-                loadGeometry(dst,p,node.skin?node.skin->joints_count:0);
-                if (dst.morph) dst.morph->first=model.morphSlot(i).offset;
+                loadGeometry(std::move(dst), material(*data, p.material, name), p,
+                             node.skin ? node.skin->joints_count : 0, model, sink);
+                found = true;
             }
         }
-        expect(!model.geometry.empty(),"no renderable nodes");
-        return model;
+        expect(found, "no renderable nodes");
     } catch (const std::exception& e) { throw std::runtime_error(name+": "+e.what()); }
 }
 } // namespace ifscape::render

@@ -117,7 +117,9 @@ add_library(ifscape_render STATIC
   src/rendering/light_grid.cpp
   src/rendering/instances.cpp
   src/rendering/irradiance.cpp
+  src/rendering/model.cpp
   src/rendering/morph.cpp
+  src/rendering/morph_source.cpp
   src/rendering/projectors.cpp
   src/rendering/pipeline.cpp
   src/rendering/primitives.cpp
