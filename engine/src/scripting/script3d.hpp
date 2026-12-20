@@ -19,6 +19,7 @@ Json contact(const Json& startA, const Json& endA, const Json& startB, const Jso
 Json character(const Context&, const Json& state, const Json& input, const Json& tuning);
 Json footing(const Context&, const std::string& actor, const Json& feet, const Json& options);
 Json contactFit(const Context&, const std::string& actor, const Json& contacts, const Json& options);
+Json contactPair(const Context&, const Json& first, const Json& second, const Json& options);
 Json reaction(const Context&, const std::string& actor, const Json& chain, const Json& options);
 Json cameraBoom(const Context&, Vec3 pivot, Vec3 desired, const Json& options);
 Json frame(const Frame3D& pose, float bank = 0);

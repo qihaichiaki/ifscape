@@ -1,6 +1,85 @@
 #pragma once
 
+void contactPairTests(Context& c) {
+    const ContactEnd3D give{"giver", "hand_r", "middle_01_r", {.005f, .012f, -.003f}};
+    const ContactEnd3D take{"taker", "hand_l", "middle_01_l", {.003f, .006f, .002f}};
+    c.world.create(give.actor);
+    c.world.create(take.actor);
+    auto& a = c.world.get(give.actor);
+    auto& b = c.world.get(take.actor);
+    auto& first = a.mesh.emplace();
+    auto& second = b.mesh.emplace();
+    first.model = second.model = "assets/models/actor.glb";
+    first.play("Counter_Give", false);
+    first.time = 2.3f;
+    second.play("Interact", false);
+    second.time = 22.f / 30;
+    b.rotation.y = 180;
+    const auto grip = [&](const ContactEnd3D& e) { return Vec3(c.socket(e.actor, e.point) * Vec4(e.offset, 1)); };
+    const auto leftFoot = [&] { return Vec3(c.socket(give.actor, "ball_l")[3]); };
+    const auto rightFoot = [&] { return Vec3(c.socket(take.actor, "ball_r")[3]); };
+    const auto floorA = leftFoot();
+    ContactPairTuning3D t;
+    t.span = {.01f, -.015f, .16f};
+    ContactPair3D fit;
+    for (float scale : {.82f, 1.f, 1.13f}) {
+        b.scale = Vec3(scale);
+        for (float ground : {-.22f, 0.f, .18f}) {
+            for (float distance : {.55f, 1.26f, 1.51f, 2.5f}) {
+                b.position = {-.16f, ground, distance};
+                const auto floorB = rightFoot();
+                const auto start = grip(take) - grip(give);
+                for (int side : {0, 1, 2, 3}) {
+                    t.bias = side / 3.f;
+                    t.softness = side == 2 ? .2f : 0;
+                    t.center = side == 3 ? std::optional<Vec3>({2.f, 2.7f, .5f}) : std::nullopt;
+                    fit.step(c, give, take, t);
+                    check(first.constraints.empty() && second.constraints.empty() &&
+                              std::abs(fit.initialGap - glm::length(start - t.span)) < .00001f,
+                          "pair previews the authored span without applying its corrections");
+                    if (distance == 2.5f)
+                        check(fit.limited && fit.gap > .5f, "separated interactors cannot exchange an item");
+                    if (distance == .55f)
+                        check(!fit.limited && fit.gap == 0, "overlapping shells admit a shared grip");
+                    auto swapped = t;
+                    swapped.bias = 1 - t.bias;
+                    swapped.span = -t.span;
+                    ContactPair3D reversed;
+                    reversed.step(c, take, give, swapped);
+                    check(glm::distance(fit.center, reversed.center) < .00001f &&
+                              std::abs(fit.gap - reversed.gap) < .00001f,
+                          "swapping grips, bias and span preserves the world handoff");
+                    first.constraints.push_back(fit.first);
+                    second.constraints.push_back(fit.second);
+                    const auto p = grip(give), q = grip(take);
+                    check(std::abs(glm::length(q - p - t.span) - fit.gap) < .00003f &&
+                              glm::distance(.5f * (p + q), fit.center) < .00003f,
+                          "full-weight solved sockets agree with preview for two different actor scales");
+                    check(leftFoot() == floorA && rightFoot() == floorB, "arms do not displace supporting feet");
+                    first.constraints.clear();
+                    second.constraints.clear();
+                }
+            }
+        }
+    }
+    b.scale = Vec3(1);
+    b.position = {-.16f, .05f, 1.34f};
+    t.center.reset();
+    t.weight = 0;
+    fit.step(c, give, take, t);
+    check(fit.first.weight == 0 && fit.second.weight == 0 && !fit.limited, "pair release leaves a valid preview");
+    rejects([&] { fit.step(c, give, give); }, "pair needs separate actors");
+    rejects([&] { fit.step(c, give, {take.actor, take.node, "hand_r"}); }, "pair validates descendant scope");
+    rejects([&] { fit.step(c, give, take, {.bias = 1.1f}); }, "pair rejects an invalid grip bias");
+    rejects([&] { fit.step(c, give, take, {.softness = -.1f}); }, "pair rejects a negative soft zone");
+    b.scale.x = .7f;
+    rejects([&] { fit.step(c, give, take); }, "pair does not assume spheres under anisotropic scale");
+    c.world.destroy(take.actor);
+    c.world.destroy(give.actor);
+}
+
 void contactFitTests(Context& c, const fs::path& root) {
+    contactPairTests(c);
     const std::string id = "grip";
     auto& actor = c.world.create(id);
     auto& mesh = actor.mesh.emplace();

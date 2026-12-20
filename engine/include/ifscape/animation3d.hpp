@@ -3,6 +3,7 @@
 
 namespace ifscape {
 namespace animation {
+struct ContactSpace;
 struct RootCurve;
 struct Rig;
 }
@@ -41,7 +42,7 @@ class AnimationPlayer3D {
 
   private:
     friend class MotionWarp3D;
-    friend struct ContactFit3D;
+    friend struct animation::ContactSpace;
     static const animation::Rig& source(const Context&, const std::string& model);
     struct Clip {
         std::string name;

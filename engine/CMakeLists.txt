@@ -43,6 +43,7 @@ add_library(ifscape_core STATIC
   src/animation/constraints.cpp
   src/animation/footing3d.cpp
   src/animation/contact_fit3d.cpp
+  src/animation/contact_pair3d.cpp
   src/animation/reaction3d.cpp
   src/animation/ragdoll3d.cpp
   src/animation/ragdoll_blend.cpp

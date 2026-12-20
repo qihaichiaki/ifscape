@@ -664,6 +664,8 @@ AREAS = {
     "toolchain/assets/actor": "cli.actor ragdoll3d studio.actors",
     "docs/actor.md": "cli.actor ragdoll3d",
     "engine/src/animation/contact_fit3d.cpp": "core animation3d",
+    "engine/src/animation/contact_space.hpp": "core animation3d",
+    "engine/src/animation/contact_pair3d.cpp": "core",
     "engine/include/ifscape/contact_fit3d.hpp": "core animation3d",
     "engine/tests/contact_fit_tests.hpp": "core",
     "docs/contact_fit3d.md": "core",
