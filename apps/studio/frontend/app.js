@@ -84,7 +84,14 @@ class Workbench{
     if(changed)clearTiming();
     const started=prev?performance.now():0;
     if(prev&&s.revision<prev.revision)return;
-    if(prev&&prev.revision!==s.revision)this.player.observer.cancelPlace();
+    if(prev&&prev.revision!==s.revision){
+      const scene=this.player.observer;
+      scene.cancelPlace();
+      // An Agent or another panel can revise the document mid-drag.
+      // Never install the incoming world with an old transform on top.
+      if(scene.drag?.entries)scene.end(true);
+      if(scene.overhead?.drag?.box)scene.overhead.cancel();
+    }
     this.state=s;
     if(navigation==='view'&&prev.view.topMap!==s.view.topMap&&
        JSON.stringify({...prev.view,topMap:s.view.topMap})===JSON.stringify(s.view)){
@@ -95,8 +102,9 @@ class Workbench{
       this.trial?.guard();
       return;
     }
-    if(navigation==='select'){
+    if(navigation==='select'||navigation==='tool'){
       $('.revision').textContent='r'+s.revision;
+      if(navigation==='tool')this.chrome();
       this.panels.refresh(prev);
       this.player.observer.guides.draw();
       this.player.observer.labels();
