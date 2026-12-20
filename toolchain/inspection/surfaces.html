@@ -112,6 +112,7 @@ const colors = ["#edb279","#7cb5e4","#91dcc1"];
 const defs = {
   original:["成片","包含雾、镜头、调色与游戏界面的最终输出。"],
   entity:["实体","按实体名称稳定分色。多材质、多部件和实例位置可回查同一个实体。"],
+  decal:["贴花","按生效的最上层贴花实体分色，暗灰为未投影区域。"],
   albedo:["底色","线性底色含顶点色与实例色。此处转成 sRGB 预览。"],
   normal:["法线","世界空间着色法线。XYZ 分量从 −1 到 1 映射为 RGB。"],
   material:["材质","红为环境可见度，绿为有效粗糙度，蓝为金属度。"],
@@ -134,7 +135,7 @@ async function receive(key,raw){
     const width = Math.min(side,W-(key%cols)*side);
     const height = Math.min(side,H-Math.floor(key/cols)*side);
     const tile = {width,size:width*height,data};
-    if (data.length !== tile.size*60) throw new Error("数据长度不符");
+    if (data.length !== tile.size*64) throw new Error("数据长度不符");
     tiles.set(key,tile);
     if (tiles.size > 8) tiles.delete(tiles.keys().next().value);
     task.resolve(tile);
@@ -161,8 +162,8 @@ function half(bits){
 }
 function decode(tile,x,y){
   const i = (y%side)*tile.width+x%side;
-  const ab = new DataView(new ArrayBuffer(60));
-  for(let b=0;b<60;b++) ab.setUint8(b,tile.data[i+b*tile.size]);
+  const ab = new DataView(new ArrayBuffer(64));
+  for(let b=0;b<64;b++) ab.setUint8(b,tile.data[i+b*tile.size]);
   const draw = ab.getUint32(0,true);
   if (!draw) return {pixel:[x,y],hit:false};
   const h = b=>half(ab.getUint16(b,true)), rgb = b=>[h(b),h(b+2),h(b+4)];
@@ -173,12 +174,13 @@ function decode(tile,x,y){
   const py = Math.max(0,Math.min(rh-1,Math.floor((y+.5)*rh/H+jitter[1])));
   const v = [2*(px+.5-jitter[0])/rw-1,1-2*(py+.5-jitter[1])/rh,z,1];
   const world = inverseVP.map(r=>r.reduce((sum,n,k)=>sum+n*v[k],0));
-  const direct=rgb(28), indirect=rgb(36), emission=rgb(44);
-  return {pixel:[x,y],hit:true,surface:draws.get(draw),instance:id?id-1:undefined,
-    position:world.slice(0,3).map(a=>a/world[3]),uv:[ab.getFloat32(52,true),ab.getFloat32(56,true)],
-    albedo:rgb(12),metallic:h(18),normal:rgb(20),roughness:h(26),
+  const direct=rgb(32), indirect=rgb(40), emission=rgb(48);
+  const decal = meta.decals[ab.getFloat32(12,true)];
+  return {pixel:[x,y],hit:true,surface:draws.get(draw),instance:id?id-1:undefined,decal,
+    position:world.slice(0,3).map(a=>a/world[3]),uv:[ab.getFloat32(56,true),ab.getFloat32(60,true)],
+    albedo:rgb(16),metallic:h(22),normal:rgb(24),roughness:h(30),
     direct,indirect,emission,beforeFog:direct.map((a,k)=>a+indirect[k]+emission[k]),
-    sunVisibility:h(34)<0?null:h(34),ambientVisibility:h(42),cloudVisibility:h(50)};
+    sunVisibility:h(38)<0?null:h(38),ambientVisibility:h(46),cloudVisibility:h(54)};
 }
 let current, seq=0, focus=false, split=false, active="original", zoom=1, tx=0, ty=0;
 let point = meta.samples.length ? meta.samples[0].pixel : [Math.floor(W/2),Math.floor(H/2)];
@@ -230,6 +232,11 @@ function show(p){
                 ["日光 / 云",pct(p.sunVisibility)+" / "+pct(p.cloudVisibility)]]);
   const info=[["模型",s.model],["绘制段","#"+s.id+"  ·  "+s.triangles.toLocaleString()+" 三角形"],["可见",s.pixels.toLocaleString()+" px"]];
   if (s.instances) info.push(["实例文件",s.instances]);
+  if (p.decal){
+    info.push(["顶层贴花",p.decal.entity],["贴花优先级",String(p.decal.priority)]);
+    for(const [key,title] of [["texture","图案"],["normalMap","法线"],["orm","ORM"]])
+      if(p.decal[key]) info.push(["贴花"+title,p.decal[key]]);
+  }
   if (s.finish){
     const f=s.finish;
     info.push(["折射率",f.ior===0?"完全反射":fmt(f.ior)]);

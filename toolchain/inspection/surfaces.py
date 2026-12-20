@@ -14,8 +14,8 @@ from toolchain.projects.project import Problem, read_object
 
 # Native readback uses each plane's copy footprint, including driver padding.
 # Only the useful texels leave the private run folder.
-LAYOUT = (("<u4", 2), ("<f4", 1), *(("<f2", 4),) * 5, ("<f4", 2))
-RECORD = "ifscape.surfaces/1"
+LAYOUT = (("<u4", 2), ("<f4", 2), *(("<f2", 4),) * 5, ("<f4", 2))
+RECORD = "ifscape.surfaces/2"
 CHANNELS = ("direct", "indirect", "emission")
 SIDE = 256
 
@@ -42,7 +42,7 @@ def _read(item, temp, points):
         _require(not info["draws"] and path.stat().st_size == 0)
         return info, []
     _require(isinstance(info.get("planes"), list) and len(info["planes"]) == len(LAYOUT))
-    _require(path.stat().st_size <= 60 * w * h + 8 * (512 + h * 256))
+    _require(path.stat().st_size <= 64 * w * h + 8 * (512 + h * 256))
     raw = path.read_bytes()
     offset = 0
     data = []
@@ -97,7 +97,12 @@ def _pixel(x, y, info, data, draws, size, index=None, *, packed=False):
     if sid == 0:
         return p
     _require(sid in draws)
-    depth = float(data[1][at][0])
+    depth, decal = map(float, data[1][at])
+    if decal:
+        _require(decal.is_integer() and 0 < decal <= 16777216)
+        source = info.get("decals", {}).get(str(int(decal)))
+        _require(isinstance(source, dict) and isinstance(source.get("entity"), str))
+        p["decal"] = source
     point = np.asarray(camera["inverseVP"]) @ [2 * (x + 0.5 - jx) / w - 1, 1 - 2 * (y + 0.5 - jy) / h, depth, 1]
     base, normal, direct, indirect, emission, uv = [v[at].astype("f4") for v in data[2:]]
     p.update(
@@ -133,7 +138,7 @@ def point_samples(packet, points, image):
         1 <= len(points) <= 16 and type(packet.get("readbackBytes")) is int and packet["readbackBytes"] in (0, 4096)
     )
     raw = packet.get("packed")
-    _require(isinstance(raw, list) and len(raw) <= 16 * 60 and all(type(v) is int and 0 <= v <= 255 for v in raw))
+    _require(isinstance(raw, list) and len(raw) <= 16 * 64 and all(type(v) is int and 0 <= v <= 255 for v in raw))
     _require(isinstance(packet.get("draws"), list))
     try:
         rows = {row["id"]: row for row in packet["draws"]}
@@ -212,7 +217,7 @@ def _srgb(linear):
     return np.where(x <= 0.0031308, x * 12.92, 1.055 * x ** (1 / 2.4) - 0.055)
 
 
-def _images(dest, camera, data, rows):
+def _images(dest, camera, data, rows, decals):
     import numpy as np
     from PIL import Image
 
@@ -243,6 +248,7 @@ def _images(dest, camera, data, rows):
         save(name, display(rgb))
     save("beforeFog", display(total))
     near, far = camera["clip"]
+    z = z[:, :, :1]
     eye = far + (near - far) * z if camera["ortho"] else near * far / (near + (far - near) * z)
     depth = 1 - np.log(np.maximum(near, eye) / near) / np.log(far / near)
     save("depth", np.repeat(depth, 3, axis=2))
@@ -255,6 +261,15 @@ def _images(dest, camera, data, rows):
             code = zlib.crc32(row.get("entity", row["model"]).encode("utf8"))
             colors[i] = [(54 + ((code >> n) & 255) * 0.75) / 255 for n in (0, 8, 16)]
     save("entity", colors[dense].reshape(*absent.shape, 3))
+    if decals:
+        keys, dense = np.unique(data[1][:, :, 1].ravel(), return_inverse=True)
+        colors = np.full((len(keys), 3), 0.09, dtype="f4")
+        for i, k in enumerate(keys):
+            if k:
+                name = decals[str(int(k))]["entity"]
+                code = zlib.crc32(name.encode("utf8"))
+                colors[i] = [(54 + ((code >> n) & 255) * 0.75) / 255 for n in (0, 8, 16)]
+        save("decal", colors[dense].reshape(*absent.shape, 3))
     return layers
 
 
@@ -326,7 +341,8 @@ def recorder(out, request, selected):
         visible = sum(row["pixels"] for row in rows.values())
         invalid = sum(int(layer.size - np.count_nonzero(np.isfinite(layer))) for layer in data[1:])
         entities = _statistics(rows, data, selected) if rows else []
-        layers = _images(dest, info["camera"], data, rows) if rows else {}
+        decals = info.get("decals", {})
+        layers = _images(dest, info["camera"], data, rows, decals) if rows else {}
         manifest = dict(
             schema=RECORD,
             tile=SIDE,
@@ -338,6 +354,7 @@ def recorder(out, request, selected):
             layers=layers,
             covered=visible,
             draws=list(rows.values()),
+            decals=decals,
             samples=samples,
             nonFinite=invalid,
         )

@@ -182,7 +182,7 @@ Json Playtest::session(const Json& request, bool allowPreview, const FrameWriter
                     result["host"]["pixels"] = {{"limit", 16},
                                                 {"views", {"gameOnly", "scene", "preview"}},
                                                 {"coordinates", "game"},
-                                                {"schema", "ifscape.surfaces/1"},
+                                                {"schema", "ifscape.surfaces/2"},
                                                 {"packing", "point-planes"}};
                 }
             }

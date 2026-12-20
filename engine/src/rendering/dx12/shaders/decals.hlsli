@@ -5,18 +5,19 @@ float4 decalMap(uint key,float2 uv,float2 dx,float2 dy) {
     Texture2D<float4> image = ResourceDescriptorHeap[NonUniformResourceIndex(key)];
     return image.SampleGrad(linearClamp,uv,dx,dy);
 }
-void projectMaterial(uint mask,float3 world,float3 facing,float3 dx,float3 dy,
+uint projectMaterial(uint mask,float3 world,float3 facing,float3 dx,float3 dy,
                      inout float3 base,inout float3 n,inout float rough,inout float metal,
                      inout float occlusion,inout float3 emission) {
-    [branch] if (!frame.decals.y || !mask) return;
+    [branch] if (!frame.decals.y || !mask) return 0;
     ByteAddressBuffer table = ResourceDescriptorHeap[frame.decals.x];
-    if (any(world < asfloat(table.Load3(0))) || any(world > asfloat(table.Load3(16)))) return;
+    if (any(world < asfloat(table.Load3(0))) || any(world > asfloat(table.Load3(16)))) return 0;
     uint4 cell = table.Load4(32);
     [loop] while (cell.x != 3) {
         uint child = world[cell.x] <= asfloat(cell.y) ? cell.z : cell.w;
         cell = table.Load4(32 + child * 16);
     }
     float4 p = float4(world,1);
+    uint top = 0;
     [loop] for (uint i = 0; i < cell.w; ++i) {
         uint key = table.Load(frame.decals.z + (cell.z + i)*4);
         uint row = frame.decals.w + key * 112;
@@ -42,6 +43,8 @@ void projectMaterial(uint mask,float3 world,float3 facing,float3 dx,float3 dy,
         alpha *= paint.a;
         if (alpha <= 0) continue;
         float4 material = asfloat(table.Load4(row + 64));
+        if (blend.x>0 || material.w>0 || maps.z || any(material.xy>=0) || (maps.y && material.z>0))
+            top = key + 1;
         float weight = alpha * blend.x;
         base = lerp(base,paint.rgb,weight);
         emission = emission*(1-weight) + paint.rgb*(material.w*alpha);
@@ -62,4 +65,5 @@ void projectMaterial(uint mask,float3 world,float3 facing,float3 dx,float3 dy,
             if (dot(combined,combined)>1e-12) n = normalize(combined);
         }
     }
+    return top;
 }
