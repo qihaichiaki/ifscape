@@ -22,6 +22,7 @@ from toolchain.workspace import locations
 from toolchain.workspace.workspace import direct_policy, guard
 
 from . import preflight
+from .blender_job import invocation, prepare as _prepare
 
 
 def register(actions):
@@ -133,30 +134,7 @@ def _publish(staged, target, previous, recheck=None):
 
 def _run(binary, folder, job):
     write_json(folder / "job.json", job)
-    script = Path(__file__).with_name("blender_export.py").resolve()
-    cmd = [
-        binary,
-        "--background",
-        "--factory-startup",
-        "--disable-autoexec",
-        *(["--offline-mode", "--threads", "2"] if "fbx" in job or "batch" in job else []),
-        "--python-exit-code",
-        "1",
-        "--python",
-        script,
-        "--",
-        folder,
-    ]
-    env = dict(
-        {k: v for k, v in os.environ.items() if not k.upper().startswith(("BLENDER_", "PYTHON"))},
-        TEMP=str(folder),
-        TMP=str(folder),
-        TMPDIR=str(folder),
-        BLENDER_USER_RESOURCES=str(folder / "resources"),
-        BLENDER_USER_EXTENSIONS=str(folder / "extensions"),
-        BLENDER_USER_CONFIG=str(folder / "config"),
-        BLENDER_USER_SCRIPTS=str(folder / "scripts"),
-    )
+    cmd, env = invocation(binary, folder, job)
     log = folder / "blender.log"
     with log.open("wb") as stream:
         try:
@@ -199,23 +177,7 @@ def _run(binary, folder, job):
     return info
 
 
-def _prepare(folder, spec, source, inputs, images):
-    from . import fbx
 
-    job = {
-        "source": str(source),
-        "destination": str(folder / "model.glb"),
-        "collection": spec.get("collection"),
-        "animations": spec.get("animations", "actions"),
-    }
-    metadata = None
-    if images is not None:
-        metadata, prepared = fbx.prepare(source, folder, spec, inputs, images)
-        job.update(prepared)
-    notice = preflight.notices((metadata or {}).get("copyright"), spec.get("copyright"))
-    if notice:
-        job["copyright"] = notice
-    return job, metadata
 
 
 def _inspect(path, spec, source, target, inputs, job, metadata, info):
@@ -304,6 +266,8 @@ def _present(callback, file, target, report, commit):
 
 
 def _status(receipt, target, inputs):
+    from . import fbx
+
     saved = None
     if receipt.is_file():
         try:
@@ -320,7 +284,9 @@ def _status(receipt, target, inputs):
         except (Problem, OSError):
             pass  # An unreadable cache never authorizes overwriting an existing file.
     current = sha256(target) if target.is_file() else None
-    changes = [k for k, value in inputs.items() if not saved or saved["inputs"].get(k) != value]
+    if saved and current == saved["output"]:
+        fbx.previous_tool(inputs, saved["inputs"])
+    changes, check_only = fbx.differences(saved["inputs"] if saved else {}, inputs)
     if current is None:
         state = "missing"
     elif not saved:
@@ -330,6 +296,8 @@ def _status(receipt, target, inputs):
     else:
         state = "stale" if changes else "current"
     delta = {}
+    if state == "stale" and check_only:
+        delta["checkOnly"] = True
     if "textures" in changes:
         before = saved["inputs"].get("textures", {}) if saved else {}
         if isinstance(before, dict):
@@ -359,10 +327,23 @@ def _preview(path, spec, source, target, binary, *, draft=None, member=None):
         "sourceSha256": inputs["source"],
         "recipeSha256": inputs["recipe"],
         "blenderReady": binary is not None,
-        **({"inputSha256": member.plan.stamp if member else fingerprint(inputs)} if binary else {}),
+        **(
+            {"inputSha256": member.plan.stamp if member else fingerprint(inputs)}
+            if binary or state.get("checkOnly")
+            else {}
+        ),
         **(fbx_changes.preview(spec["output"], target) if state.get("sha256") else {}),
         "fbx": metadata,
     }
+
+
+def recheck(target, previous, spec):
+    _check_destination(target, previous)
+    report = preflight.inspect(target, spec)
+    _check_destination(target, previous)
+    if report["sha256"] != previous:
+        raise Problem("changed", "The installed GLB changed during inspection. Run again.", file=str(target))
+    return report
 
 
 def _import(args, binary, path, spec, source, target, recipe_hash, draft, callback, member):
@@ -374,13 +355,18 @@ def _import(args, binary, path, spec, source, target, recipe_hash, draft, callba
         inputs, images = fbx.dependencies(path, spec, source, binary, draft=recipe_hash if draft else None)
     if inputs["recipe"] != recipe_hash:
         raise Problem("changed", "The recipe changed while being read. Run again.")
+    reimport = getattr(args, "reimport", False)
+    if reimport:
+        state, saved = (member.state(), None) if member else _status(fbx.receipt(path, target), target, inputs)
     expected = getattr(args, "expected", None)
     stamp = member.plan.stamp if member else fingerprint(inputs)
     if expected is not None and (not isinstance(expected, str) or stamp != expected.lower()):
         raise Problem("changed", "The FBX inputs changed after preview. Check --status again.")
     previous = args.replace
-    if getattr(args, "reimport", False):
-        state, saved = (member.state(), None) if member else _status(fbx.receipt(path, target), target, inputs)
+    if reimport:
+        checking = state.get("checkOnly", False)
+        if getattr(args, "check_only", False) and (not checking or draft is not None):
+            raise Problem("changed", "The selected file now requires conversion. Review the inputs again.")
         if state["status"] in ("untracked", "modified"):
             raise Problem(
                 "changed",
@@ -389,27 +375,45 @@ def _import(args, binary, path, spec, source, target, recipe_hash, draft, callba
                 **state,
             )
         previous = state["sha256"]
-        if state["status"] == "current" and draft is None:
-            _check_destination(target, previous)
-            report = preflight.inspect(target, spec)
-            _check_destination(target, previous)
-            if report["sha256"] != previous:
-                raise Problem("changed", "The installed GLB changed during inspection. Run again.", file=str(target))
+        if not binary and (draft is not None or not (checking or state["status"] == "current" and inputs["blender"])):
+            raise Problem("missing_blender", "Set IFSCAPE_BLENDER or pass --blender before converting this FBX.")
+        if (state["status"] == "current" or checking) and draft is None:
+            report = recheck(target, previous, spec)
             if member:
                 report.update(imports=member.plan.name, fbx=fbx.prepare(source, None, spec, inputs, images))
-                if member.plan.pending:
+            else:
+                report.update(fbx=saved["fbx"], blender=saved["blender"])
+                report["warnings"].extend(
+                    w for w in saved["warnings"] if isinstance(w, dict) and w.get("stage") == "fbx"
+                )
+            report.update(
+                status="updated" if checking else "current",
+                source=str(source),
+                sourceSha256=inputs["source"],
+                recipe=str(path),
+                recipeSha256=inputs["recipe"],
+                blenderRuns=0,
+            )
+
+            def accept():
+                if member and member.plan.pending:
                     member.check()
                     member.plan.save()
-            else:
-                report.update(fbx=saved["fbx"], blender=saved["blender"], warnings=saved["warnings"])
-            return {
-                **report,
-                "status": "current",
-                "source": str(source),
-                "sourceSha256": inputs["source"],
-                "recipe": str(path),
-                "recipeSha256": inputs["recipe"],
-            }
+                elif not member and checking:
+                    latest, _ = fbx.dependencies(path, spec, source, binary)
+                    fbx.previous_tool(latest, saved["inputs"])
+                    _check_destination(target, previous)
+                    if latest != inputs:
+                        raise Problem("changed", "Inputs changed during verification. Run again.")
+                    _save_receipt(path, target, inputs, report)
+                return report
+
+            if checking:
+                report["checkOnly"] = True
+                # A rules-only verification has no new file. Present it to
+                # Studio as an unchanged mount and wait for the same approval.
+                return _present(callback, None, target, report, accept)
+            return accept()
     _check_destination(target, previous)
     with _convert(binary, path, spec, source, target, inputs, images) as (file, report):
         report["status"] = "updated" if previous else "created"
@@ -523,7 +527,9 @@ def dispatch(args, *, staged=None, draft=None):
     preview = getattr(args, "status", False)
     if preview and getattr(args, "expected", None) is not None:
         raise Problem("invalid_recipe", "Use --expect only when importing a previewed FBX.")
-    binary = executable(args.blender) if args.blender or os.getenv("IFSCAPE_BLENDER") else None
+    # Studio has already vetted its binary. A check-only request must never
+    # fall back to another program from the process environment.
+    binary = executable(args.blender) if args.blender or (draft is None and os.getenv("IFSCAPE_BLENDER")) else None
     rules = direct_policy()
     path = rules.guard_project(args.recipe)
     project = _project(getattr(args, "project", None), path)
@@ -552,11 +558,7 @@ def dispatch(args, *, staged=None, draft=None):
         member = fbx_member.resolve(path, spec, binary, recipe_hash, project, imports)
     elif imports is not None:
         raise Problem("invalid_recipe", "Use --imports with a single FBX recipe.")
-    if (
-        not preview
-        and not binary
-        and not (member and args.reimport and not member.plan.pending and not member.plan.conflicts)
-    ):
+    if not preview and not binary and not (source.suffix.lower() == ".fbx" and args.reimport):
         raise Problem("missing_blender", "Set IFSCAPE_BLENDER or pass --blender with a trusted absolute path.")
     if source.suffix.lower() != ".fbx":
         if (
