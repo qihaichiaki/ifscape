@@ -590,6 +590,57 @@ class WorkspaceTests(unittest.TestCase):
         self.assertIn("/buffers/0/uri", [issue["path"] for issue in report["issues"]])
         self.assertNotIn(hidden.name, str(report))
 
+    def test_input_walk_checks_immediate_children_before_probing(self):
+        assets = game(self.root / "library") / "assets"
+        put(assets / "明亮/scene.lua", b"return {}")
+        put(assets / ".local/hidden.lua", b"return {}")
+        put(assets / "backup/draft.lua", b"return {}")
+        source = self.temp / "source"
+        put(source, b"same bytes")
+        (assets / "copy.lua").hardlink_to(source)
+        denied = {assets / "old", assets / "userdata"}
+        if os.name == "nt":
+            denied.add(assets / "COPY~1.LUA")
+        for item in denied:
+            put(item, b"private")
+        self.configure(exclude=[str(assets / "old")])
+        rules = policy()
+        rules.protected()
+        failed = []
+        original = Path.lstat
+
+        def check(path):
+            self.assertNotIn(path, denied)
+            return original(path)
+
+        with patch.object(Path, "lstat", check):
+            files = list(rules.project_files(assets, blocked=lambda: failed.append(True)))
+        self.assertEqual(sorted(name for name, _, _ in files), ["assets/backup/draft.lua", "assets/明亮/scene.lua"])
+        self.assertEqual(len(failed), len(denied) + 1)
+
+    def test_validation_rechecks_a_file_replaced_after_sorting(self):
+        from toolchain.projects.validate import validate
+        from toolchain.workspace.workspace import Policy
+
+        root = game(self.root / "public")
+        target = root / "assets/valid.png"
+        other = self.temp / "unrelated"
+        put(target, b"old")
+        put(other, b"unrelated")
+        walk = Policy.project_files
+
+        def replace(rules, folder, **options):
+            yield from walk(rules, folder, **options)
+            if folder == target.parent:
+                target.unlink()
+                target.hardlink_to(other)
+
+        with patch.object(Policy, "project_files", replace):
+            result = validate(Project.load(str(root)))
+        errors = [i["message"] for i in result["issues"] if i["file"] == "assets/valid.png"]
+        self.assertEqual(len(errors), 1)
+        self.assertIn("redirected project input", errors[0])
+
     def test_override_location_checked_before_lstat_or_read(self):
         hidden = self.root / "off-limits"
         self.configure(exclude=[str(hidden)])
