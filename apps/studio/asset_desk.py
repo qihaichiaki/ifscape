@@ -16,6 +16,7 @@ from toolchain.assets.relocate_store import history
 from toolchain.build.content import sha256
 from toolchain.build.identity import fingerprint, identify
 from toolchain.projects.project import Project, Problem, read_object, scratch_dir
+from toolchain.projects.validate import validate
 from toolchain.workspace import locations
 from toolchain.workspace.workspace import policy
 
@@ -274,7 +275,19 @@ class Proposal:
             require(not locations.overlap(root, session.project.path), "临时目录不能与当前工程重叠。", "protected_path")
             self.snapshot(root)
             trial = Project.load(str(root))
-            pending = resources.Pending(session, {"resetHistory": True}, preview=trial, reset=self.reset)
+            try:
+                pending = resources.Pending(session, {"resetHistory": True}, preview=trial, reset=self.reset)
+            except Problem as exc:
+                if exc.code == "invalid_resources":
+                    # A stale scene elsewhere in the game can also block a
+                    # new model. Do not blame the conversion for old errors.
+                    original = validate(session.project)["issues"]
+                    issues = exc.details.get("issues", [])
+                    if issues and all(issue in original for issue in issues):
+                        raise Problem(
+                            "existing_issues", "以下问题在原工程中已存在。请先修复并刷新资源。", issues=issues
+                        ) from exc
+                raise
             pending.management = self
             pending.command["assetOperation"] = True
             pending.build(session)

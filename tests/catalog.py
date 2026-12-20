@@ -506,6 +506,8 @@ AREAS = {
     "apps/studio/frontend/asset-": "studio_assets",
     "apps/studio/asset_desk.py": "studio_assets",
     "apps/studio/asset_import.py": "studio_assets",
+    "apps/studio/fbx_": "studio_assets",
+    "apps/studio/tests/test_fbx_import.py": "studio_assets",
     "apps/studio/tests/test_asset_import.py": "studio_assets",
     "apps/studio/tests/asset_": "studio_assets",
     "apps/studio/tests/test_asset_desk.py": "studio_assets",
