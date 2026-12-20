@@ -40,13 +40,13 @@ float4 traceProbe(float3 start, float3 dir, float cone) {
     RayQuery<RAY_FLAG_CULL_BACK_FACING_TRIANGLES | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
     query.TraceRayInline(geometryScene,RAY_FLAG_NONE,2,ray);
     while (query.Proceed()) {
-        if (opaqueSample(query.CandidateInstanceID(),query.CandidateInstanceContributionToHitGroupIndex(),
+        if (opaqueSample(query.CandidateInstanceID(),query.CandidateInstanceContributionToHitGroupIndex() + query.CandidateGeometryIndex(),
                          query.CandidatePrimitiveIndex(),query.CandidateTriangleBarycentrics()))
             query.CommitNonOpaqueTriangleHit();
     }
     if (query.CommittedStatus()==COMMITTED_NOTHING) return float4(skyRadiance(dir,false),1);
     float t = query.CommittedRayT();
-    HitSurface hit = readHit(query.CommittedInstanceID(),query.CommittedInstanceContributionToHitGroupIndex(),
+    HitSurface hit = readHit(query.CommittedInstanceID(),query.CommittedInstanceContributionToHitGroupIndex() + query.CommittedGeometryIndex(),
                              query.CommittedPrimitiveIndex(),query.CommittedTriangleBarycentrics(),-dir,
                              start+dir*t,cone*t);
     return float4(clamp(diffuseExit(hit),0,65504),saturate(t*frame.fieldSpacing.w));

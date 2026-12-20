@@ -3,6 +3,7 @@
 #include "DeformCS.dxil.hpp"
 #include "DescriptorsCS.dxil.hpp"
 #include <algorithm>
+#include <limits>
 #include <stdexcept>
 
 namespace ifscape::render::dx12 {
@@ -35,14 +36,17 @@ Geometry triangles(const DrawData& item, bool dynamic, GpuAddress deformed = 0) 
         mesh.VertexBuffer = {mesh.IndexBuffer - item.geometry.z + item.geometry.y, sizeof(MeshVertex)};
     return shape;
 }
-Inputs bottomInputs(const Geometry& geometry, bool dynamic) {
+Inputs bottomInputs(std::array<Geometry, 64>& geometries, const DrawData& item, bool dynamic, uint copies,
+                    GpuAddress base = 0) {
+    for (uint i = 0; i < copies; ++i)
+        geometries[i] = triangles(item, dynamic, base + size_t(i) * item.range.z * 12);
     Inputs inputs{};
     inputs.Type = D3D12_RAYTRACING_ACCELERATION_STRUCTURE_TYPE_BOTTOM_LEVEL;
     inputs.Flags = dynamic ? D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_BUILD
                            : D3D12_RAYTRACING_ACCELERATION_STRUCTURE_BUILD_FLAG_PREFER_FAST_TRACE;
-    inputs.NumDescs = 1;
+    inputs.NumDescs = copies;
     inputs.DescsLayout = D3D12_ELEMENTS_LAYOUT_ARRAY;
-    inputs.pGeometryDescs = &geometry;
+    inputs.pGeometryDescs = geometries.data();
     return inputs;
 }
 Inputs topInputs(uint count) {
@@ -127,12 +131,12 @@ void RayScene::release(std::span<const GpuAddress> indices) {
         }
     }
 }
-RayScene::Size RayScene::bottomSize(const DrawData& item, bool dynamic) {
-    const auto key = std::tuple{item.range.z, item.geometry.w, dynamic};
+RayScene::Size RayScene::bottomSize(const DrawData& item, bool dynamic, uint copies) {
+    const auto key = std::tuple{item.range.z, item.geometry.w, dynamic, copies};
     if (auto it = sizes_.find(key); it != sizes_.end())
         return it->second;
-    const auto shape = triangles(item, dynamic);
-    const auto inputs = bottomInputs(shape, dynamic);
+    std::array<Geometry, 64> shapes;
+    const auto inputs = bottomInputs(shapes, item, dynamic, copies);
     D3D12_RAYTRACING_ACCELERATION_STRUCTURE_PREBUILD_INFO info{};
     d_.gpu->GetRaytracingAccelerationStructurePrebuildInfo(&inputs, &info);
     if (!info.ResultDataMaxSizeInBytes)
@@ -141,12 +145,95 @@ RayScene::Size RayScene::bottomSize(const DrawData& item, bool dynamic) {
     sizes_.emplace(key, size);
     return size;
 }
+void RayScene::selectWind(const Scene& scene) {
+    wind_.clear();
+    batches_.assign(scene.jobs.size(), BuildJob{0, 0, NoOffset, 0, 0, 0});
+    if (scene.wind.empty())
+        return;
+    const Vec3 eye(scene.state.eyeTime);
+    for (const auto& stream : scene.wind) {
+        const auto& item = scene.draws[stream.draw];
+        if (!scene.state.reflected.x && !scene.state.reflected.w && !(item.flags.y & CastShadow))
+            continue;
+        const auto& m = item.object;
+        const auto band = item.distances;
+        const Vec3 x = glm::abs(Vec3(m[0])), y = glm::abs(Vec3(m[1])), z = glm::abs(Vec3(m[2]));
+        for (uint i = 0; i < stream.instances->blocks.size(); ++i) {
+            const auto& block = stream.instances->blocks[i];
+            const float dist = glm::distance(eye, Vec3(m * Vec4(block.center, 1)));
+            const float radius = glm::length(x * block.half.x + y * block.half.y + z * block.half.z);
+            if (dist + radius < band.x - band.z * .5f || (band.y > 0 && dist - radius >= band.y - band.w * .5f))
+                continue;
+            wind_.push_back({dist - radius, item.range.w + i, stream.instances});
+        }
+    }
+    std::sort(wind_.begin(), wind_.end(), [](const auto& a, const auto& b) {
+        return a.distance == b.distance ? a.index < b.index : a.distance < b.distance;
+    });
+    // Bound both BLAS build cost and scratch memory. Far groups outside
+    // this budget retain shared rigid shadows and reflections.
+    uint vertices = 524288, triangles = 393216, copies = 8192;
+    for (const auto& candidate : wind_) {
+        const auto& job = scene.jobs[candidate.index];
+        const auto& item = scene.draws[job.drawId];
+        const uint total = std::min(64u, item.range.x - job.first);
+        const uint n = std::min({total, copies, vertices / item.range.z, triangles / (item.geometry.w / 3)});
+        if (!n)
+            continue;
+        // A dense tree can exhaust the budget before a full group fits.
+        // Choose the closest contiguous window so GeometryIndex can still
+        // address each original placement without an extra GPU lookup.
+        uint begin = 0;
+        if (n < total) {
+            const auto& source = *candidate.instances;
+            const auto& bounds = source.blocks[job.first / 64];
+            std::array<double, 64> costs;
+            double score = 0, best = std::numeric_limits<double>::max();
+            for (uint i = 0; i < total; ++i) {
+                const auto& u = source.pivots[job.first + i];
+                const auto local = bounds.center + bounds.half * (Vec3(u[0], u[1], u[2]) * (2.f / 255.f) - 1.f);
+                const auto d = glm::distance(eye, Vec3(item.object * Vec4(local, 1)));
+                const auto band = item.distances;
+                const bool outside = d < band.x - band.z * .5f || (band.y > 0 && d >= band.y - band.w * .5f);
+                costs[i] = outside ? 1e9 : d;
+                score += costs[i];
+                if (i >= n)
+                    score -= costs[i - n];
+                if (i + 1 >= n && score < best) {
+                    best = score;
+                    begin = i + 1 - n;
+                }
+            }
+        }
+        batches_[candidate.index].window = (begin << 8) | n;
+        copies -= n;
+        vertices -= n * item.range.z;
+        triangles -= n * (item.geometry.w / 3);
+        if (!copies || !vertices || !triangles)
+            break;
+    }
+}
 bool RayScene::plan(Scene& scene) {
-    count_ = skinned_ = rigid_ = reused_ = vertexCount_ = windProxies_ = 0;
+    count_ = skinned_ = rigid_ = reused_ = vertexCount_ = windProxies_ = windCopies_ = 0;
     pending_.clear();
     motion_.clear();
     current_.clear();
+    selectWind(scene);
     size_t scratch = 0, moving = 0;
+    const auto deform = [&](uint id, uint copies, uint first, uint job) {
+        const auto& item = scene.draws[id];
+        const auto bytes = bottomSize(item, true, copies);
+        if (item.range.z > (0x08000000u - vertexCount_) / copies)
+            throw std::runtime_error("D3D12 too many deforming vertices");
+        const auto total = item.range.z * copies;
+        for (uint start = 0; start < total; start += 64)
+            motion_.push_back({id, first, vertexCount_, start, total, 0});
+        pending_.push_back({id, scratch, moving, true, job, vertexCount_, copies});
+        moving += bytes.output;
+        scratch += bytes.scratch;
+        vertexCount_ += total;
+        ++skinned_;
+    };
     for (uint id = 0; id < scene.opaque; ++id) {
         auto& item = scene.draws[id];
         if (!scene.state.reflected.x && !scene.state.reflected.w && !(item.flags.y & CastShadow))
@@ -159,24 +246,36 @@ bool RayScene::plan(Scene& scene) {
         if (item.range.x > 0x01000000u - count_ || id >= 0x01000000u)
             throw std::runtime_error("D3D12 ray scene exceeds the 24-bit instance limit");
         item.trace.z = count_;
-        count_ += item.range.x;
         const bool placed = item.flags.w != 0;
+        if (placed) {
+            uint rigid = 0;
+            for (uint first = 0; first < item.range.x; first += 64) {
+                const uint index = item.range.w + first / 64;
+                const uint n = std::min(64u, item.range.x - first);
+                auto& job = batches_[index];
+                job.draw = id;
+                job.first = first;
+                job.base = count_;
+                const auto selected = job.window & 255u;
+                if (selected) {
+                    deform(id, selected, first + (job.window >> 8), index);
+                    ++count_;
+                    windCopies_ += selected;
+                }
+                rigid += n - selected;
+                count_ += n - selected;
+            }
+            if (item.properties.y != 0)
+                windProxies_ += rigid;
+            if (!rigid)
+                continue;
+        } else
+            ++count_;
         const bool dynamic =
             !placed && (item.flags.z != NoOffset || item.morph.w || item.detail.z > 0 || item.properties.y != 0);
-        if (placed && item.properties.y != 0)
-            windProxies_ += item.range.x;
         if (dynamic) {
-            const auto bytes = bottomSize(item, true);
             item.trace.w = vertexCount_;
-            if (item.range.z > 0x08000000u - vertexCount_)
-                throw std::runtime_error("D3D12 too many deforming vertices");
-            vertexCount_ += item.range.z;
-            for (uint first = 0; first < item.range.z; first += 64)
-                motion_.push_back({id, first});
-            pending_.push_back({id, scratch, moving, true});
-            moving += bytes.output;
-            scratch += bytes.scratch;
-            ++skinned_;
+            deform(id, 1, 0, NoOffset);
         } else {
             const auto key = indexAddress(item);
             auto [it, created] = cached_.try_emplace(key);
@@ -216,17 +315,23 @@ bool RayScene::plan(Scene& scene) {
         if (task.dynamic) {
             auto& item = scene.draws[task.draw];
             const auto address = moving_->address() + task.offset;
+            if (task.job != NoOffset) {
+                auto& job = batches_[task.job];
+                job.lo = uint(address);
+                job.hi = uint(address >> 32);
+                continue;
+            }
             item.trace.x = uint(address);
             item.trace.y = uint(address >> 32);
         }
     return true;
 }
 void RayScene::bottom(const DrawData& item, const Task& task) {
-    const auto vertex = task.dynamic ? vertices_->address() + size_t(item.trace.w) * 12 : 0;
-    const auto shape = triangles(item, task.dynamic, vertex);
+    const auto vertex = task.dynamic ? vertices_->address() + size_t(task.vertex) * 12 : 0;
+    std::array<Geometry, 64> shapes;
     Build build{};
-    build.Inputs = bottomInputs(shape, task.dynamic);
-    build.DestAccelerationStructureData = blasAddress(item);
+    build.Inputs = bottomInputs(shapes, item, task.dynamic, task.copies, vertex);
+    build.DestAccelerationStructureData = task.dynamic ? moving_->address() + task.offset : blasAddress(item);
     build.ScratchAccelerationStructureData = scratch_->address() + task.scratch;
     d_.cmd->BuildRaytracingAccelerationStructure(&build, 0, nullptr);
 }
@@ -246,7 +351,7 @@ void RayScene::fill(const Scene& scene, GpuAddress frame, GpuAddress draws, GpuA
         d_.barrier(vertices_->resource.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS,
                    D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
     }
-    cmd->SetComputeRootShaderResourceView(6, d_.put(scene.jobs));
+    cmd->SetComputeRootShaderResourceView(6, d_.put(batches_));
     cmd->SetComputeRootUnorderedAccessView(11, instances_->address());
     d_.barrier(instances_->resource.Get(), D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
     cmd->SetPipelineState(descriptors_.Get());
@@ -299,6 +404,7 @@ Json RayScene::stats() const {
             {"deformedVertices", vertexCount_},
             {"tlasReused", unchanged_},
             {"rigidWindInstances", windProxies_},
+            {"deformedWindInstances", windCopies_},
             {"bytes", capacity}};
 }
 } // namespace ifscape::render::dx12

@@ -10,26 +10,66 @@
 
 struct SurfaceOutput {
     float4 color : SV_Target0;
+    uint mask : SV_Coverage;
 #ifdef IFSCAPE_MOTION
     float4 motion : SV_Target1;
 #endif
 };
+// Give whole samples to each LOD first. Dither only the fractional
+// remainder. The far surface receives the complement of the same mask,
+// even on coplanar geometry. The depth prepass must agree bit for bit.
+uint distribute(float weight, uint2 p, uint samples, inout bool fractional) {
+    float scaled = weight * samples;
+    float remainder = frac(scaled);
+    fractional |= min(remainder, 1 - remainder) > .001;
+    uint count = uint(scaled) + uint(remainder > threshold(p));
+    uint first = (p.x + 3 * p.y) & (samples - 1);
+    uint mask = (1u << count) - 1;
+    return (mask << first) | (mask >> (samples - first));
+}
+uint surfaceMask(Vertex i, DrawData item, out bool fractional) {
+    fractional = false;
+    [branch]
+    if (i.weight >= 1 && item.detail.x <= 0) return ~0u;
+    uint samples = GetRenderTargetSampleCount();
+    if (samples <= 1) {
+        coverage(i, item);
+        return ~0u;
+    }
+    uint2 p = uint2(i.clip.xy);
+    uint mask = ~0u;
+    if (i.weight < 1) {
+        mask = distribute(abs(i.weight), p, samples, fractional);
+        if (i.weight < 0) mask = ~mask;
+    }
+    if (item.detail.x > 0) {
+        float v = smoothstep(.5, 1.0, distance(i.world, frame.eyeTime.xyz) / item.detail.x);
+        mask &= distribute(v, p.yx + uint2(1, 0), samples, fractional);
+    }
+    mask &= (1u << samples) - 1;
+    if (!mask) discard;
+    return mask;
+}
 // Reject hidden fragments before invoking costly inline ray queries.
-bool opaqueFace(Vertex i, bool incoming) {
+bool opaqueFace(Vertex i, bool incoming, out uint mask) {
     DrawData item = draws[drawId];
     bool front = incoming != ((item.flags.y & Flipped) != 0);
     if (!front && !(item.flags.y & TwoSided)) discard;
-    coverage(i, item);
+    bool fractional;
+    mask = surfaceMask(i, item, fractional);
     if (item.properties.x > 0 && !(item.flags.y & Terrain) &&
         i.color.a * surfaceMap(item.maps.x, i.uv).a < item.properties.x) discard;
     return front;
 }
-void DepthPS(Vertex i, bool incoming : SV_IsFrontFace) {
-    opaqueFace(i, incoming);
+uint DepthPS(Vertex i, bool incoming : SV_IsFrontFace) : SV_Coverage {
+    uint mask;
+    opaqueFace(i, incoming, mask);
+    return mask;
 }
 float4 NormalsPS(Vertex i, bool incoming : SV_IsFrontFace) : SV_Target {
     float3 flat = cross(ddx(i.world), ddy(i.world));
-    bool front = opaqueFace(i, incoming);
+    uint mask;
+    bool front = opaqueFace(i, incoming, mask);
     if (draws[drawId].flags.y & Unlit) return 0;
     float3 n = normalize(front ? i.normal : -i.normal);
     float len = dot(flat,flat);
@@ -50,7 +90,9 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
     DrawData item = draws[drawId];
     bool front = incoming != ((item.flags.y & Flipped) != 0);
     if (!front && !(item.flags.y & TwoSided)) discard;
-    coverage(i, item);
+    SurfaceOutput result;
+    bool fractional;
+    result.mask = surfaceMask(i, item, fractional);
     MaterialPoint surface = surfaceAt(i,item,front);
     float3 n = surface.n, base = surface.base;
     float3 v = eyeVector(i.world);
@@ -119,10 +161,11 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
     float3 color = (item.flags.y & Unlit) ? base : direct + indirect * occlusion;
     color += (item.emission.rgb + i.tint.rgb * item.emission.w) * linearColor(surfaceMap(item.maps.w, i.uv).rgb);
     color = fog(clamp(color, 0, 128), -v, distance(frame.eyeTime.xyz, i.world));
-    SurfaceOutput result;
     result.color = float4(color, (item.flags.y & Transparent) ? surface.alpha : 1.0);
 #ifdef IFSCAPE_MOTION
     result.motion = velocity(i, eyeDepth);
+    // Only the resolve reads this depth, which is strictly positive.
+    if (fractional) result.motion.w = -result.motion.w;
 #endif
     return result;
 }
