@@ -19,8 +19,12 @@ struct RootCurve {
         Planar pose;
     };
     std::vector<Key> keys;
+    // Version 2 adds one height per key. Ordinary planar clips retain the
+    // original compact key array and allocate no height samples.
+    std::vector<double> heights;
     // The mapped common cycle can begin anywhere and cross the source seam.
     Planar sample(double phase) const;
+    double height(double phase) const;
     static std::shared_ptr<const RootCurve> read(const char* extras, const std::string& clip);
 };
 } // namespace ifscape::animation

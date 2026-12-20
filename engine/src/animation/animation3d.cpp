@@ -239,6 +239,8 @@ AnimationFrame3D AnimationPlayer3D::step(Mesh& mesh, const AnimationTick3D& tick
                              [](const auto& x, const auto& y) { return x.fraction < y.fraction; });
     }
     frame.hasRootMotion = a.root || (weight > 0 && b.root);
+    const auto vertical = [](const Clip& clip) { return clip.root && !clip.root->heights.empty(); };
+    frame.hasVerticalRootMotion = vertical(a) || (weight > 0 && vertical(b));
     if (frame.hasRootMotion && start != end) {
         // Evaluate both ends at the *current* weight. Reweighting the previous
         // tick's absolute position would teleport the actor during acceleration.
@@ -258,6 +260,15 @@ AnimationFrame3D AnimationPlayer3D::step(Mesh& mesh, const AnimationTick3D& tick
         const auto local = pose(start).inverse() * target;
         frame.rootDelta = Vec3(float(local.x), 0, float(local.z));
         frame.yawDelta = local.yaw;
+        if (frame.hasVerticalRootMotion) {
+            const auto rise = [&](const Clip& clip) {
+                if (!vertical(clip))
+                    return 0.;
+                return clip.root->height(mapped(clip, frame.phase)) + frame.cycles * clip.root->heights.back() -
+                       clip.root->height(mapped(clip, start));
+            };
+            frame.rootDelta.y = float(weight > 0 ? std::lerp(rise(a), rise(b), weight) : rise(a));
+        }
     }
     const auto time = [&](const Clip& clip) {
         double p = mapped(clip, frame.phase);

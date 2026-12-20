@@ -585,7 +585,7 @@ AREAS = {
     "engine/tests/animation_graph_tests.hpp": "core animation3d",
     "engine/tests/inertial_tests.hpp": "core animation3d",
     "docs/animation_graph3d.md": "core animation3d",
-    "engine/src/animation/root_motion": "animation3d cli.root_motion",
+    "engine/src/animation/root_motion": "core animation3d cli.root_motion",
     "engine/include/ifscape/animation3d.hpp": "animation3d",
     "engine/shaders/world.vert": "animation3d instances skinning temporal",
     "engine/tests/animation3d.hpp": "animation3d",

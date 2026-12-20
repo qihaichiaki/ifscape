@@ -101,6 +101,8 @@ MotionDatabase::MotionDatabase(const Rig& rig, const std::string& file, const Js
         expect(mapped.emplace(track.name, i).second, path, "duplicate clip " + track.name);
         const auto found = rig.clips().find(track.name);
         expect(found != rig.clips().end(), path, "unknown clip " + track.name);
+        expect(!found->second.root || found->second.root->heights.empty(), path,
+               "motion matching requires a planar trajectory. Extract this clip without --vertical");
         track.duration = number(data, "duration", .025, 600, path);
         expect(std::abs(track.duration - found->second.duration) < 1.e-4, path + "/duration",
                "clip changed, rebuild the motion index");

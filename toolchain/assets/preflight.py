@@ -376,13 +376,15 @@ class Audit:
         extras = clip.get("extras")
         if isinstance(extras, dict) and "ifscapeRootMotion" in extras:
             root = extras["ifscapeRootMotion"]
-            _, x, z, yaw = root["keys"][-1]
+            _, x, *height, z, yaw = root["keys"][-1]
             result["rootMotion"] = {
                 "node": root["node"],
                 "keys": len(root["keys"]),
-                "translation": [x, 0, z],
+                "translation": [x, height[0] if height else 0, z],
                 "yaw": yaw,
             }
+            if height:
+                result["rootMotion"]["vertical"] = True
         return result
 
     def clips(self):
