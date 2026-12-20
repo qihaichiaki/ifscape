@@ -629,6 +629,11 @@ class Session:
                 return collision.listing(self, a)
             if op == "plan":
                 plan = composition.plan(self, a, preview=actor == "ui")
+                if not plan["additions"] and plan.get("pattern", {}).get("kind") == "scatter":
+                    if actor == "ui":
+                        del plan["additions"]
+                        plan.update(visuals=[], bodies={}, visualCount=0)
+                    return plan
                 candidate = self.doc.materialize(
                     self.doc.composed(plan["additions"], plan["removals"], plan["declarations"])
                 )
@@ -897,6 +902,14 @@ class Session:
 
     def compose(self, args, actor):
         plan = composition.plan(self, args)
+        pattern = plan.get("pattern", {})
+        if pattern.get("kind") == "scatter":
+            require(
+                pattern["copies"] and not (pattern["strict"] and pattern["shortfall"]),
+                "符合条件的落点不足。请扩大范围、减小间距或放宽约束。",
+                "scatter_shortfall",
+                pattern=pattern,
+            )
         patch = self.doc.composed(plan["additions"], plan["removals"], plan["declarations"])
         self.doc.record(patch, plan["label"], actor)
         self.doc.undo[-1].selection = (self.selected_ids, plan["selectedIds"])

@@ -2,6 +2,7 @@
 // descendants and local transforms. Only the final compose changes the draft.
 import {$,btn,esc,errorLabel} from './ui.js';
 import {array} from './arrays.js';
+import {scatter} from './scatter.js';
 
 function errorText(error){
   const info=error.info;
@@ -38,6 +39,7 @@ export async function compose(app,action){
       app.toast('已原位复制 '+result.created.length+' 个对象。当前选中副本。');
     }
   }else if(action==='remove')await remove(app,s);
+  else if(action==='scatter')scatter(app,s,errorText);
   else array(app,s,errorText);
 }
 

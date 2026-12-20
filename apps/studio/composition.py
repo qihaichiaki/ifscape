@@ -5,7 +5,7 @@ from pathlib import PurePosixPath
 import re
 
 from toolchain.projects.prefabs import flatten, instance, source_path
-from . import arrays
+from . import arrays, scatter
 from .document import require, valid_value, ZERO
 from .instances import External
 from .transforms import pose
@@ -30,7 +30,13 @@ def describe():
     return {
         "preview": "plan",
         "apply": "compose",
-        "limits": {"sceneRows": arrays.MAX_ROWS, "nodes": arrays.MAX_NODES, "points": arrays.MAX_POINTS},
+        "limits": {
+            "sceneRows": arrays.MAX_ROWS,
+            "nodes": arrays.MAX_NODES,
+            "points": arrays.MAX_POINTS,
+            "brushStrokes": scatter.MAX_STROKES,
+            "brushPoints": scatter.MAX_POINTS,
+        },
         "pivot": "ids[-1]",
         "space": "world",
         "examples": [
@@ -41,6 +47,27 @@ def describe():
                 }
             },
             {"copy": {"ids": ["<id>"], "path": {"points": [[0, 0, 8], [6, 0, 8]], "spacing": 2, "align": True}}},
+            {
+                "copy": {
+                    "ids": ["<id>"],
+                    "scatter": {
+                        "target": "<ground>",
+                        "surface": "model",
+                        "strokes": [[[0, 0], [4, 6]]],
+                        "radius": 4,
+                        "seed": 7,
+                        "count": 20,
+                        "spacing": 1.5,
+                        "maxSlope": 35,
+                        "minHeight": 0,
+                        "anchor": "base",
+                        "scale": [0.8, 1.2],
+                        "yaw": [0, 360],
+                        "align": True,
+                        "strict": False,
+                    },
+                }
+            },
         ],
     }
 
@@ -62,11 +89,14 @@ def preview(doc, candidate, plan):
         del plan["additions"]
         count = plan["pattern"]["copies"]
         width = len(keys) // count
-        groups = min(count, LIMIT // width)
+        limit = LIMIT - int(plan["pattern"].get("surface", {}).get("kind") == "collider")
+        groups = min(count, limit // width)
         if groups and groups < count:
             picks = arrays.samples(plan["sites"], groups)
             keys = [key for i in picks for key in keys[i * width : (i + 1) * width]]
-    if len(keys) > LIMIT:
+    else:
+        limit = LIMIT
+    if len(keys) > limit:
         # One oversized group can reference a parent listed after its child.
         # Retain the ancestors before truncating so the preview remains legal.
         inside = set(keys)
@@ -79,9 +109,9 @@ def preview(doc, candidate, plan):
 
         for key in keys:
             include(key)
-            if len(order) >= LIMIT:
+            if len(order) >= limit:
                 break
-        keys = list(order)[:LIMIT]
+        keys = list(order)[:limit]
     plan["visuals"] = [visual(objects[key]) for key in keys]
     plan["bodies"] = {key: objects[key]["body3d"] for key in keys if "body3d" in objects[key]}
 
@@ -308,21 +338,29 @@ def branch(doc, args):
     return ids, [key for key in objects if key in included]
 
 
-def copies(doc, args, used, preview):
+def copies(session, args, used, preview):
+    doc = session.doc
     require(
         isinstance(args, dict)
-        and (set(args) <= {"ids", "step", "count"} or set(args) in ({"ids", "grid"}, {"ids", "path"})),
-        "请单独指定直线步进、网格 grid 或路线 path。",
+        and (
+            set(args) <= {"ids", "step", "count"} or set(args) in ({"ids", "grid"}, {"ids", "path"}, {"ids", "scatter"})
+        ),
+        "请单独指定直线步进、网格 grid、路线 path 或表面散布 scatter。",
     )
     objects = doc.current["entities"]
     ids, keys = branch(doc, args)
     rows = [key for key in keys if key in doc.rows]
     additions, selection = [], []
     cache, counters, details = {}, {}, {}
-    if "grid" in args or "path" in args:
-        origin = vector(pose(objects, ids[-1], cache)[0], "origin")
-        spec, generate = (args["grid"], arrays.grid) if "grid" in args else (args["path"], arrays.path)
-        sites, pattern = generate(spec, origin, len(rows), len(keys))
+    if "grid" in args or "path" in args or "scatter" in args:
+        if "scatter" in args:
+            origin, sites, pattern, details["normals"] = scatter.generate(
+                session, args["scatter"], ids, keys, rows, cache
+            )
+        else:
+            origin = vector(pose(objects, ids[-1], cache)[0], "origin")
+            spec, generate = (args["grid"], arrays.grid) if "grid" in args else (args["path"], arrays.path)
+            sites, pattern = generate(spec, origin, len(rows), len(keys))
         count = len(sites)
         pattern.update(
             pivot=ids[-1],
@@ -333,8 +371,8 @@ def copies(doc, args, used, preview):
             selectLast=count * len(ids) > LIMIT,
         )
         details["pattern"] = pattern
-        if preview:
-            details["sites"] = [[round(v, 8) for v in site] for site, _ in sites]
+        if preview or "scatter" in args:
+            details["sites"] = [[round(v, 8) for v in site] for site, *_ in sites]
     else:
         count = args.get("count", 1)
         require(
@@ -346,7 +384,7 @@ def copies(doc, args, used, preview):
         step = vector(args.get("step", ZERO), "step")
         origin = ZERO
         sites = [([n * d for d in step], 0) for n in range(1, count + 1)]
-    for site, yaw in sites:
+    for site, yaw, *extras in sites:
         mapping = {key: new_id(used, key, counters=counters) for key in rows}
         for key in keys:
             if key not in mapping:
@@ -357,8 +395,10 @@ def copies(doc, args, used, preview):
             parent = objects[key].get("parent")
             if parent in mapping:
                 row["parent"] = mapping[parent]
-            elif yaw or site != origin:
-                row.update(arrays.place_root(objects, key, cache, origin, site, yaw))
+            elif yaw or site != origin or extras:
+                row.update(
+                    arrays.place_root(objects, key, cache, origin, site, yaw, *extras, row=row if extras else None)
+                )
             additions.append(row)
         selection.extend(mapping[key] for key in ids)
     if len(selection) > LIMIT:
@@ -381,8 +421,10 @@ def plan(session, args, *, preview=False):
         selected = [row["id"] for row in additions]
         label = f"放置 {len(additions)} 个对象"
     elif "copy" in args:
-        additions, selected, details = copies(session.doc, args["copy"], used, preview)
-        action = "网格阵列" if "grid" in args["copy"] else "路线阵列" if "path" in args["copy"] else "复制"
+        additions, selected, details = copies(session, args["copy"], used, preview)
+        action = {"grid": "网格阵列", "path": "路线阵列", "scatter": "表面散布"}.get(
+            details.get("pattern", {}).get("kind"), "复制"
+        )
         label = f"{action} {len(additions)} 个对象"
     else:
         remove = args["remove"]

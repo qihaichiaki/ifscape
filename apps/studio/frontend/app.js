@@ -380,6 +380,7 @@ class Workbench{
     };
     if(this.state.dimension==='3d')menu.编辑.splice(3,0,['添加场景对象',act('catalog'),'plus'],
       ['原位复制',act('duplicate'),'duplicate','Ctrl+D'],['阵列…',act('array'),'layers','Ctrl+Shift+D'],
+      ['表面散布…',act('scatter'),'grid'],
       ['移除所选…',act('remove'),'trash','Delete'],null,['场景分区…',act('partition'),'globe'],['镜头序列…',act('sequence'),'timeline'],null);
     menu.运行.push(['输入轨道…',act('controller'),'timeline']);
     this.pop(menu[name],a);
@@ -493,7 +494,7 @@ class Workbench{
     else if(action==='layouts')this.menu('视图',a);
     else if(action==='tool')this.op('tool',{name:key});
     else if(action==='arrange')this.player.observer.arrange(key);
-    else if(['duplicate','array','remove'].includes(action))await compose(this,action);
+    else if(['duplicate','array','scatter','remove'].includes(action))await compose(this,action);
     else if(action==='solo'||action==='soloExit')this.player.observer.solo();
     else if(action==='lighting')await showLighting(this,{tab:j>=0?key:''});
     else if(action==='materials')await showMaterials(this);
@@ -695,6 +696,7 @@ class Workbench{
         };
         if(!this.scenes.foreign&&this.state.dimension==='3d'&&Object.hasOwn(this.state.document.values.entities,key)&&!this.review.active)
           rows.push(null,['原位复制',run('duplicate'),'duplicate','Ctrl+D'],['阵列…',run('array'),'layers'],
+            ['表面散布…',run('scatter'),'grid'],
             ['移除…',run('remove'),'trash','Delete']);
         this.pop(rows,e);
       }

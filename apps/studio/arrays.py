@@ -4,7 +4,7 @@ from bisect import bisect_right
 from math import atan2, degrees, dist, hypot, isclose
 
 from .document import require, valid_value, ZERO
-from .transforms import angles, cross, matrix, mul, pose, rotation, to_local
+from .transforms import UNITS, angles, cross, matrix, mul, pose, rotation, to_local
 
 MAX_ROWS = 1024
 MAX_NODES = 4096
@@ -111,13 +111,28 @@ def path(spec, origin, rows, nodes):
     return sites, {"kind": "path", "length": total, "spacing": spacing, "closed": closed, "align": align}
 
 
-def place_root(objects, key, cache, origin, site, yaw):
+def surface_turn(yaw, normal):
+    turn = rotation([0, yaw, 0])
+    if normal:
+        # Shortest arc from world Y to the sampled normal. Yaw around
+        # that new up axis, preserving the authored tilt of each root.
+        axis = [normal[2], 0, -normal[0]]
+        tilt = []
+        for v in UNITS:
+            c = cross(axis, v)
+            tilt.append([i + j + k / (1 + normal[1]) for i, j, k in zip(v, c, cross(axis, c))])
+        turn = matrix(tilt, turn)
+    return turn
+
+
+def place_root(objects, key, cache, origin, site, yaw, normal=None, factor=1, *, row=None):
     """Keep each branch rigid. Children inherit the copied local transforms."""
     p, axes, orientation = pose(objects, key, cache)
-    delta = [x - y for x, y in zip(p, origin)]
+    delta = [(x - y) * factor for x, y in zip(p, origin)]
     result = {}
-    if yaw:
-        turn = rotation([0, yaw, 0])
+    turn = UNITS
+    if yaw or normal:
+        turn = surface_turn(yaw, normal)
         delta = mul(turn, delta)
         world = angles(matrix(turn, orientation))
         local = to_local(objects, key, "rotation", world, cache)
@@ -135,6 +150,21 @@ def place_root(objects, key, cache, origin, site, yaw):
                     id=key,
                 )
         result["rotation"] = [round(v, 8) for v in local]
+    if factor != 1:
+        result["scale"] = check_vector([round(v * factor, 8) for v in objects[key]["scale"]], "scale")
+        require(all(abs(v) >= EPS for v in result["scale"]), "变化后的缩放过小，请增大最小倍率。")
+    if row is not None and (body := objects[key].get("body3d")) is not None:
+        # Primitive sizes and both offsets are measured in metres. Mesh
+        # vertices already inherit instance scale. Keep inherited keys sparse.
+        fields = ["offset", "localOffset"]
+        if body.get("shape") != "mesh":
+            fields.append("size")
+        for field in fields:
+            old = body.get(field, [1, 1, 1] if field == "size" else ZERO)
+            raw = mul(turn, old) if field == "offset" else old
+            value = [round(v * factor, 8) for v in raw]
+            if value != old:
+                result.setdefault("body3d", dict(row.get("body3d") or {}))[field] = value
     end = [p + d for p, d in zip(site, delta)]
     if end != p:
         local = to_local(objects, key, "position", end, cache)
