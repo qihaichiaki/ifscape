@@ -2,11 +2,9 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import json
 from pathlib import Path
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
@@ -14,6 +12,7 @@ import zipfile
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from toolchain.build.archive import member_info, member_name
 from toolchain.build.identity import CMAKE_FILES
 from toolchain.build.package import inventory, is_link, sha256
 from toolchain.workspace.installation import STUDIO_SOURCE_LAUNCHER, packaged_studio_launcher
@@ -71,18 +70,9 @@ def archive_info(path: Path, digest=None):
     files, seen = {}, set()
     with zipfile.ZipFile(path) as z:
         for entry in z.infolist():
-            name = entry.filename.removesuffix("/")
-            require(not stat.S_ISLNK(entry.external_attr >> 16) and "\\" not in name and ":" not in name
-                    and all(p not in ("", ".", "..") and not p.endswith((" ", ".")) for p in name.split("/"))
-                    and not personal(name) and name.casefold() not in seen,
-                    f"Invalid, personal or duplicate entry in {path.name}: {name}")
-            seen.add(name.casefold())
+            name = member_name(entry, seen, path.name)
             if not entry.is_dir():
-                h = hashlib.sha256()
-                with z.open(entry) as stream:
-                    for chunk in iter(lambda: stream.read(1 << 20), b""):
-                        h.update(chunk)
-                files[name] = {"bytes": entry.file_size, "sha256": h.hexdigest()}
+                files[name] = member_info(z, entry)
     require(files, f"Empty archive: {path}")
     return {"sha256": actual, "bytes": path.stat().st_size, "files": files}
 
