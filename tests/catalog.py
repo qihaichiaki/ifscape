@@ -194,6 +194,12 @@ def all_checks(work, reports, jobs, base):
         ("--work", work / "landing3d", "--reports", reports / "landing3d", *parallel),
     )
     yield Check(
+        "contact_pair3d",
+        "tests/regression/contact_pair3d.py",
+        "windows",
+        ("--work", work / "contact_pair3d", "--reports", reports / "contact_pair3d", *parallel),
+    )
+    yield Check(
         "ragdoll3d",
         "tests/regression/ragdoll3d.py",
         "windows+art",
@@ -663,12 +669,13 @@ AREAS = {
     "toolchain/assets/skin_pose.py": "cli.ragdoll cli.actor cli.lod",
     "toolchain/assets/actor": "cli.actor ragdoll3d studio.actors",
     "docs/actor.md": "cli.actor ragdoll3d",
-    "engine/src/animation/contact_fit3d.cpp": "core animation3d",
-    "engine/src/animation/contact_space.hpp": "core animation3d",
-    "engine/src/animation/contact_pair3d.cpp": "core",
-    "engine/include/ifscape/contact_fit3d.hpp": "core animation3d",
-    "engine/tests/contact_fit_tests.hpp": "core",
-    "docs/contact_fit3d.md": "core",
+    "engine/src/animation/contact_fit3d.cpp": "core animation3d contact_pair3d",
+    "engine/src/animation/contact_space.hpp": "core animation3d contact_pair3d",
+    "engine/src/animation/contact_pair3d.cpp": "core contact_pair3d",
+    "engine/include/ifscape/contact_fit3d.hpp": "core animation3d contact_pair3d",
+    "engine/tests/contact_fit_tests.hpp": "core contact_pair3d",
+    "docs/contact_fit3d.md": "core contact_pair3d",
+    "tests/fixtures/motion/handoff.lua": "contact_pair3d",
     "engine/tests/foot_lock_tests.hpp": "core replay.locomotion",
     "docs/footing3d.md": "core replay.locomotion motion_matching stairs3d",
     "engine/src/animation/document.cpp": "core animation3d animation_residency model_nodes",
@@ -740,6 +747,8 @@ AREAS = {
     "templates/locomotion/art/ual1.motion-index.json": "motion_matching",
     "templates/locomotion/art/motion-index.json": "cli.motion_index motion_matching",
     "templates/locomotion/assets/": "landing3d ragdoll3d stairs3d pose_trace",
+    "templates/locomotion/assets/scripts/handoff.lua": "contact_pair3d",
+    "templates/locomotion/assets/actor.prefab.json": "contact_pair3d",
     "templates/locomotion/scenes/main.json": "ragdoll3d",
     "templates/locomotion/game.json": "ragdoll3d",
     "docs/motion_matching3d.md": "core cli.motion_index motion_matching",
@@ -759,7 +768,7 @@ AREAS = {
     "docs/animation3d.md": "animation3d cli.root_motion cli.gait",
     "templates/locomotion/assets/models/actor.glb": (
         "animation3d animation_residency motion_matching cli.root_motion cli.gait cli.retarget "
-        "cli.retarget_plan cli.ragdoll cli.lod skinning"
+        "cli.retarget_plan cli.ragdoll cli.lod skinning contact_pair3d"
     ),
     "templates/locomotion/assets/gait.motion.json": "cli.gait",
     "apps/studio/frontend/docks.js": "navigation locations audio_changes",

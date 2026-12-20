@@ -109,3 +109,69 @@ end
 - `bias` 决定优先保留谁的动作，0 偏向第一人，1 偏向第二人，默认 0.5。可直接给出偏好的世界中点 `center` 取代偏重。求解器会选择最近的共同可达中点。`softness` 默认为 0，设为正值后，当两臂即将完全伸直时在指定的世界距离内逐渐改用两肩连线方向的中点，以减轻接触瞬间的横跳。
 - 结果的 `center` 是实际求得的世界中点。`initialGap`、`gap` 分别是校正前和满权重后的间距向量与 `span` 之差的长度。无法同时触及时，各手到达最近的可行位置，残差超过 0.01 毫米则 `limited=true`。减小 `weight` 不影响这一预估。检查可见位置时应在应用约束后读挂点。
 - 骨长允许接触并不保证动作合理。是否朝向正确、伸手会不会穿过墙壁、能否移交物品，均由玩法检查。手掌朝向和手指张合需要动作层或其他姿势约束。
+
+## 让两个片段在同一刻交接道具
+
+[第三人称模板](../templates/locomotion/README.md)附带可选的 [handoff.lua](../templates/locomotion/assets/scripts/handoff.lua)。它复用[动作事件](animation3d.md)和上面的双人抓点。把同名事件放在两个角色各自最接近交接的位置，脚本会让较短的准备动作稍后开始。两段动作保持各自的速度。
+
+以模板的 Quaternius 人偶为例，给出者使用 `Counter_Give`，在第 69 个采样间隔结束时递出。接收者使用 `Interact`，在第 22 个间隔结束时接住。原件按每秒 30 个间隔采样。分别把下面两段保存为 `assets/give.motion.json` 和 `assets/take.motion.json`。
+
+```json
+{"loop":false,"clips":[{"clip":"Counter_Give"}],"events":[{"name":"pass","phase":0.5267175572519084}]}
+```
+
+```json
+{"loop":false,"clips":[{"clip":"Interact"}],"events":[{"name":"pass","phase":0.36666666666666664}]}
+```
+
+在新场景中放置同模型的两个角色，`seller` 在原点朝 +Z，`buyer` 放在 `[-0.16,0,1.34]`，绕 Y 转 180 度。给场景的实体列表加一个球作为交接道具。
+
+```json
+{"id":"cargo","parent":"seller","parentNode":"hand_r","position":[-0.078,0.116,0],
+ "scale":[0.125,0.125,0.125],"mesh":{"model":"@sphere","color":"#f6cc46"}}
+```
+
+下面这个独立脚本给两个人各留一层稳定手腕，接收者再借用给出动作张开手指。它在平地独占两人的动作层和约束。已有的玩法应在进入交互时确认朝向、距离、障碍和物品归属，结束或打断时清理新增的层与约束并切回原动作。
+
+```lua
+local handoff = require("handoff")
+local pair, fitted
+local function start(c)
+    pair=handoff.begin(c,
+        {motion="assets/give.motion.json",
+         grip={actor="seller",node="hand_r",offset={-.078,.116,0}}},
+        {motion="assets/take.motion.json",
+         grip={actor="buyer",node="hand_l",offset={.078,.116,0}}}, "pass")
+    fitted=false
+end
+
+local function afterPhysics(c,dt)
+    if c.frozen then return end
+    if fitted then
+        c.constraint3D("seller",2,false)
+        c.constraint3D("buyer",2,false)
+    end
+    c.state.done=handoff.advance(c,pair,dt)
+    handoff.steady(c,pair,1,1)
+    local u=math.max(0,math.min(1,(pair.time+.55)/.28))
+    local w=u*u*(3-2*u)
+    for i,name in ipairs({"index","middle","ring","pinky","thumb"}) do
+        c.layer3D("buyer",i+1,{root=name.."_01_l",animation="Counter_Give",
+            time=2.3,speed=0,loop=false,weight=w})
+    end
+    c.constraint3D("seller",1,{type="rotate",node="hand_r",target={-6,-34,34}})
+    c.constraint3D("buyer",1,{type="rotate",node="hand_l",target={-35,-6,51},weight=w})
+    local fit=handoff.fit(c,pair,2,2)
+    fitted=fit~=nil
+    if handoff.transfer(c,pair,"cargo",fit) then c.state.delivered=true end
+end
+
+return {start=start,update=function() end,afterPhysics=afterPhysics}
+```
+
+- `begin` 需要两个不同的角色，每人一个非循环的原地片段，且同名事件在片段内部只出现一次。若使用片段的 `sync` 映射，填公共相位。脚本从实际采样结果读取手腕的片段时间。
+- `advance` 每个固定步调用一次。交接前 `pair.time` 为负，过零的那步 `pair.crossed` 为真。它显式定位两个片段，不补发其他动作事件。末尾保持终姿，返回双方是否都已结束。
+- `steady` 可选。手腕在交接附近短暂保持模型空间朝向，避免换手时物品旋转速度突变。坡面和台阶按 [Footing3D](footing3d.md) 先应用支撑修正，再把后续空槽给 `fit`。它在交接前后各 0.31 秒内渐入渐出，中间前后各 0.06 秒保持满权重。若更新率低于 20 Hz，建议用固定小步推进，避免错过握持窗口。
+- 玩法允许时才调用 `transfer`。它只在过零那步、双方够得到且满权重、道具仍挂在预期骨骼且原点对准交接中心时，使用[保留世界变换的重新挂接](motion3d.md)转移物品。返回 `false` 时原归属保持不变。换人物后要重新选手腕、掌心偏移和手势，检查护甲、手指与道具边缘的穿插。
+
+[Windows 实测](../tests/regression/contact_pair3d.py)使用[完整脚本](../tests/fixtures/motion/handoff.lua)核对双脚和手部挂点。源码仓库下运行 `python tests/regression/contact_pair3d.py --work <临时目录> --reports <报告目录> --render` 可保留平地和坡面截图。两角色体型比例 0.90 到 1.11，高度差 −20 到 +18 厘米，接收者横坡最大 13 度。可达组在交接时的两手中心误差从 14 至 40 厘米降至 0.1 毫米以内。这里比较的是挂点，不代表指尖、衣服或碰撞体也通过了检测。另有超距、玩法拒绝和道具错位三种不转移用例。
