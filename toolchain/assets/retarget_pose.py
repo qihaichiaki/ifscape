@@ -9,6 +9,7 @@ import numpy as np
 
 from toolchain.projects.project import Problem
 from .retarget import valid
+from .retarget_match import binding_warnings
 
 
 def dot(a, b):
@@ -586,7 +587,15 @@ def transfer(src, dst, spec, emit):
         report, times, channels = job.sample(name, rule)
         emit(report["name"], times, channels)
         clips.append(report)
-    return {"fps": job.fps, "scale": job.scale, "clips": clips,
-            "map": {src.label(i): dst.label(j) for i, j in job.map.items()},
-            "unmapped": sorted(src.label(i) for i, node in enumerate(src.nodes)
-                               if i not in job.map and src.under(i, job.root_in) and node.get("name"))}
+    return {
+        "fps": job.fps,
+        "scale": job.scale,
+        "clips": clips,
+        "warnings": binding_warnings(job),
+        "map": {src.label(i): dst.label(j) for i, j in job.map.items()},
+        "unmapped": sorted(
+            src.label(i)
+            for i, node in enumerate(src.nodes)
+            if i not in job.map and src.under(i, job.root_in) and node.get("name")
+        ),
+    }
