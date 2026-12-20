@@ -92,6 +92,67 @@ class PrefabInstances(unittest.TestCase):
             },
         }
 
+    def test_native_view_transfers_children_and_keeps_the_raw_scene_on_the_host(self):
+        self.s.runtime = {"content": self.s.doc.content, "entities": {"runtime-only": {}}}
+        complete = self.s.state(True)
+        compact = self.s.state(True, native_view=True)
+        self.assertNotIn("runtime", compact)
+        self.assertEqual(complete["runtime"], self.s.runtime)
+        original, doc = complete["document"], compact["document"]
+        self.assertEqual(doc["rawEntityCount"], len(original["files"][doc["scene"]]["entities"]))
+        self.assertGreater(len(doc["values"]["entities"]), doc["rawEntityCount"])
+        self.assertNotIn("entities", doc["files"][doc["scene"]])
+        self.assertEqual(doc["values"], original["values"])
+        self.assertEqual(doc["world"][CHILD], original["world"][CHILD])
+        self.assertNotIn(ROOT_ID, doc["world"])
+        self.assertIs(doc["world"], doc["originalWorld"])
+        self.assertEqual(self.s.state(True)["document"], original)
+        before = doc["world"][CHILD]
+        for path, value in (
+            ("/entities/east~101/rotation", [12, 45, 9]),
+            ("/entities/east~101/scale", [-1.3, 2.4, 0.7]),
+            (INTENSITY, 21),
+        ):
+            req = self.ui_request("edit", path=path, value=value)
+            delta = self.s.request(req, "ui", native_view=True)["editPatch"]
+            self.assertNotIn("entities", delta["files"][doc["scene"]])
+            self.assertNotIn(ROOT_ID, delta["world"])
+            current = self.s.state(True, native_view=True)["document"]
+            self.assertEqual(current["originalWorld"][CHILD], before)
+            self.assertEqual(current["world"][CHILD], self.s.doc.packet()["world"][CHILD])
+            if path == INTENSITY:
+                self.assertEqual(delta["world"], {})
+            else:
+                self.assertEqual(delta["world"][CHILD], current["world"][CHILD])
+        self.assertEqual(self.scene.read_bytes(), self.raw)
+
+    def test_sparse_edits_never_modify_an_immutable_owner_even_on_rejection(self):
+        doc = self.s.doc
+        east, west = doc.rows[ROOT_ID], doc.rows["west"]
+        doc.edit({"path": INTENSITY, "value": 34}, "ui")
+        draft = doc.rows[ROOT_ID]
+        self.assertIsNot(draft, east)
+        self.assertIs(doc.rows["west"], west)
+        self.assertEqual(east["children"], {"panel": None})
+        self.assertEqual(draft["children"]["beam"]["children"]["lamp~1"]["light"]["intensity"], 34)
+        saved = doc.preview()
+        self.save()
+        self.assertEqual(saved[doc.scene], self.scene.read_bytes())
+        with self.assertRaises(Problem):
+            doc.materialize({INTENSITY: 55, "/entities/west/scale": [0, 1, 1]})
+        self.assertEqual(doc.preview(), saved)
+        self.assertIs(doc.rows[ROOT_ID], draft)
+        self.assertNotIn("scale", west)
+        doc.edit({"path": "/entities/west/position", "value": [-1, 2, 3]}, "ui")
+        self.assertIsNot(doc.rows["west"], west)
+        self.assertEqual(west["position"], [-2, 0, 0])
+        self.assertEqual(draft["children"]["beam"]["children"]["lamp~1"]["light"]["intensity"], 34)
+        doc.travel(True)
+        self.assertEqual(doc.preview(), saved)
+        doc.travel(True)
+        self.assertEqual(doc.preview()[doc.scene], self.raw)
+        self.assertEqual(self.scene.read_bytes(), saved[doc.scene])
+
     def test_edit_patch_equals_full_packet_and_follows_moving_parents(self):
         doc = self.s.doc.packet()
         for path, value, local, world in (

@@ -37,7 +37,7 @@ export class NativePlayer extends Player {
     const {session,copy,stamp,content}=this.app.state;
     const run=async()=>{
       if(this.app.closed||copy!==this.app.state.copy)throw Error('工作台已切换工程。');
-      const reply=await api('ui',{v:1,op:'player',session,copy,args:{kind,content,stamp,...args}});
+      const reply=await api('ui',{v:1,op:'player',session,copy,args:{kind,content,stamp,reference:true,...args}});
       if(reply.host&&copy===this.app.state.copy&&stamp===this.app.state.stamp)this.app.state.host=reply.host;
       return reply;
     };
@@ -95,6 +95,7 @@ export class NativePlayer extends Player {
     this.dismissPlay?.();
     if(this.last?.scene!==reply.final.scene)this.observer.reset();
     this.last=reply.final;
+    this.runtimeRef=reply.runtimeRef;
     this.startGeneration=1;
     this.pid=reply.pid;
     this.ticks=reply.session.ticks;
@@ -221,6 +222,7 @@ export class NativePlayer extends Player {
       this.app.released=released;
       this.playing=false;this.stopped=true;
       if(this.opening){
+        if(this.last!==this.opening.final)this.runtimeRef=null;
         this.last=this.opening.final;this.ticks=0;this.recording=null;
         this.resetTrace();
         await paint(this.canvas,this.opening.image);
@@ -240,6 +242,7 @@ export class NativePlayer extends Player {
     clearInterval(this.monitor);
     this.seekSerial=0;
     this.opening=this.recording=this.latestView=null;
+    this.runtimeRef=null;
     this.stopped=true;this.api=null;
     super.close();
   }

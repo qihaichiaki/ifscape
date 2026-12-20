@@ -56,7 +56,7 @@ def pose(entities, key, cache):
     return cache[key]
 
 
-def world_fields(entities, *, changed=None):
+def world_fields(entities, *, changed=None, children_only=False):
     if changed is not None and not changed:
         return {}
     cache = {}
@@ -72,6 +72,10 @@ def world_fields(entities, *, changed=None):
         return affected[key]
 
     for key, e in entities.items():
+        # The inspector already has exact TRS values for scene roots. A
+        # parent needed to evaluate a child is still resolved by pose().
+        if children_only and not e.get("parent"):
+            continue
         if changed is not None and not moved(key):
             continue
         pos, axes, turn = pose(entities, key, cache)

@@ -475,8 +475,13 @@ class Document:
             row.pop("body3d", None)
 
     def materialize(self, patch, *, scene_index=None):
-        docs = deepcopy(self.first)
-        rows = self.index(docs)
+        # Unchanged authored rows are immutable. Preserve key order in the
+        # surrounding documents and detach the owner of each edited leaf,
+        # including an override nested inside a prefab instance.
+        header = {k: [] if k == "entities" else v for k, v in self.first[self.scene].items()}
+        docs = deepcopy({**self.first, self.scene: header})
+        rows = self.index(self.first)
+        writable = set()
         leaves = []
         insertions = {}
         # Construct the complete row set before touching a single field. A
@@ -488,7 +493,7 @@ class Document:
                 if value is None:
                     definitions.pop(fields[1])
                 else:
-                    definitions[fields[1]] = value
+                    definitions[fields[1]] = deepcopy(value)
             elif len(fields) == 2 and fields[0] == "entities":
                 key = fields[1]
                 if value is None:
@@ -499,6 +504,11 @@ class Document:
                         insertions.setdefault(value.before_id, []).append(key)
             else:
                 leaves.append((path, fields, value))
+                if len(fields) > 2 and fields[0] == "entities":
+                    writable.add(self.instances.owner(fields[1]))
+        for key in writable:
+            if key in rows:
+                rows[key] = deepcopy(rows[key])
         if insertions:
             ordered = {}
             for key in self.initial_ids:
@@ -781,7 +791,7 @@ class Document:
         self.overrides = {}
         return identity, receipt
 
-    def edit_packet(self, previous=None):
+    def edit_packet(self, previous=None, *, native_view=False):
         """A field edit can reuse the previous source and instance index."""
         entities = self.current["entities"]
         changed = None
@@ -795,18 +805,25 @@ class Document:
                 key for key, row in rows.items() if any(row.get(name) != previous[key].get(name) for name in fields)
             }
             values = {**values, "entities": rows}
+        files = self.docs
+        if native_view:
+            # Native preview writes from this document on the host. Only Web
+            # needs the raw entity rows to patch the in-browser filesystem.
+            scene = {k: v for k, v in files[self.scene].items() if k != "entities"}
+            files = {**files, self.scene: scene}
         return {
             "values": values,
-            "world": world_fields(entities, changed=changed),
-            "files": self.docs,
+            "world": world_fields(entities, changed=changed, children_only=native_view),
+            "files": files,
+            **({"rawEntityCount": len(self.rows)} if native_view else {}),
             "content": self.content,
             "changes": self.diff(),
             "history": [{"label": a.label, "actor": a.actor} for a in self.undo],
             "redo": len(self.redo),
         }
 
-    def packet(self):
-        edit = self.edit_packet()
+    def packet(self, *, native_view=False):
+        edit = self.edit_packet(native_view=native_view)
         pristine = self.docs is self.source
         source = self.current if pristine else self.fields(self.source)
         new = self.rows.keys() - self.source_rows.keys()
@@ -821,7 +838,9 @@ class Document:
             **edit,
             "instances": self.instances.summary(self.current["entities"]),
             "prefabFiles": self.instances.hashes,
-            "originalWorld": edit["world"] if pristine else world_fields({**source["entities"], **created}),
+            "originalWorld": edit["world"]
+            if pristine
+            else world_fields({**source["entities"], **created}, children_only=native_view),
             "hashes": self.hashes,
             "saved": self.saved_changes,
         }

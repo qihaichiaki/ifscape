@@ -70,7 +70,7 @@ export const fileUrl = (name,tag)=>'resource/'+name.split('/').map(encodeURIComp
   (tag?'?v='+encodeURIComponent(tag):'');
 export const clientId=uid();
 export async function api(path,data={}) {
-  const headers={'Content-Type':'application/json','Ifscape-Document':'shared-v1'};
+  const headers={'Content-Type':'application/json','Ifscape-Document':'viewport-v2'};
   const res=await fetch(path,{method:'POST',headers,body:JSON.stringify({...data,clientId})});
   if (!res.ok) throw Error('本地服务不可用 '+res.status);
   const offset=res.headers.get('Ifscape-Frame-Offset');
@@ -85,7 +85,17 @@ export async function api(path,data={}) {
     reply.image=new ImageData(new Uint8ClampedArray(data,start),w,h);
   }else reply=await res.json();
   if(!reply.ok) {const ex=Error(reply.error?.message||'操作失败'); ex.info=reply.error;throw ex;}
-  const doc=(path==='sync'?reply.state:reply)?.document;
+  const state=path==='sync'?reply.state:reply,doc=state?.document,patch=state?.editPatch;
+  // Root inspector fields are already in world space. The native preview
+  // supplies transformed children, including descendants moved by a parent.
+  if(doc?.rawEntityCount!==undefined){
+    doc.world={...doc.values.entities,...doc.world};
+    if(doc.originalWorld)doc.originalWorld={...doc.source.entities,...doc.created,...doc.originalWorld};
+  }
+  if(patch?.rawEntityCount!==undefined){
+    const roots=Object.entries(patch.values.entities).filter(([,row])=>!row.parent);
+    patch.world={...Object.fromEntries(roots),...patch.world};
+  }
   if(doc?.sharedBaseline===true){
     // Field edits replace the affected values and world rows. The source
     // remains the snapshot received when the document was clean.

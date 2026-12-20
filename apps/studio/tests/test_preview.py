@@ -87,6 +87,62 @@ class Preview(unittest.TestCase):
     def test_missing_first_page(self):
         self.assertEqual(self.run_server(), FIRST_PAGE_SECONDS + 1)
 
+    def test_native_reference_publishes_only_the_acknowledged_inspection(self):
+        s = self.session
+        s.client = "browser-a"
+        s.native = mock.Mock()
+        frame = {"scene": s.doc.scene, "frame": 17, "entities": {"avatar": {"id": "avatar"}}}
+        s.native.command.return_value = {"session": {"ticks": 21}, "final": frame}
+        args = {"kind": "hold", "content": s.doc.content, "stamp": s.stamp}
+        self.assertNotIn("runtimeRef", self.op("player", **args))
+        key = self.op("player", **args, reference=True)["runtimeRef"]
+        ref = {"id": key, "ticks": 21, "playing": False, "content": s.doc.content}
+        common = {"copy": s.project.copy_id, "clientId": s.client, "epoch": s.scene_epoch, "revision": s.revision}
+        self.assertFalse(s.runtime)
+        s.sync({**common, "sample": 1, "runtimeRef": ref})
+        self.assertEqual(s.runtime, {**frame, "content": s.doc.content, "ticks": 21, "playing": False})
+        self.assertIs(s.runtime["entities"], frame["entities"])
+        s.sync({**common, "sample": 3, "runtimeRef": {**ref, "playing": True}})
+        s.sync({**common, "sample": 2, "runtimeRef": ref})
+        self.assertTrue(s.runtime["playing"])
+        for change in ({"id": "missing"}, {"ticks": 22}, {"playing": 1}, {"content": "other"}):
+            retry = s.sync({**common, "sample": 4, "runtimeRef": {**ref, **change}})
+            self.assertEqual(retry, {"resendRuntime": True})
+        self.assertEqual(s.last_sample, 3)
+        s.native.command.return_value = {"session": {"ticks": 22}, "final": {**frame, "frame": 18}}
+        latest = self.op("player", **args, reference=True)["runtimeRef"]
+        self.assertNotEqual(latest, key)
+        s.args = SimpleNamespace()
+        serial = s.send_command("step", {"frames": 1})["pending"]
+        packet = {**common, "sample": 4, "done": [{"id": serial, "ok": True}]}
+        self.assertEqual(s.sync({**packet, "runtimeRef": ref}), {"resendRuntime": True})
+        self.assertFalse(s.requests[serial][1].is_set())
+        s.sync({**packet, "runtime": {**s.runtime, "playing": False}})
+        self.assertTrue(s.requests[serial][1].is_set())
+        self.assertEqual(s.runtime["frame"], 17)
+        self.assertFalse(s.runtime["playing"])
+        self.assertEqual(s.last_sample, 4)
+
+    def test_native_reference_does_not_cross_browser_scene_or_resource_boundaries(self):
+        s = self.session
+        s.client = "browser-a"
+        s.native = mock.Mock()
+        s.native.command.return_value = {"session": {"ticks": 0}, "final": {"scene": s.doc.scene, "frame": 0}}
+        key = self.op("player", kind="mount", reference=True, content=s.doc.content, stamp=s.stamp)["runtimeRef"]
+        ref = {"id": key, "ticks": 0, "playing": False, "content": s.doc.content}
+        for attr, other in (
+            ("scene_epoch", s.scene_epoch + 1),
+            ("resource_epoch", s.resource_epoch + 1),
+            ("stamp", "external edit"),
+            ("client", "browser-b"),
+        ):
+            with mock.patch.object(s, attr, other):
+                result = s.sync({"copy": s.project.copy_id, "clientId": s.client, "sample": 1, "runtimeRef": ref})
+                self.assertEqual(result, {"resendRuntime": True}, attr)
+        self.assertFalse(s.runtime)
+        s.release_resources()
+        self.assertIsNone(s.native_sample)
+
     def test_shorter_explicit_timeout(self):
         self.assertEqual(self.run_server(limit=3), 4)
 

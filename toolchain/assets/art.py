@@ -21,6 +21,7 @@ def register(command):
     actions = cli.add_subparsers(dest="action", required=True)
     from . import (
         audit,
+        batch,
         blender,
         gait,
         instances,
@@ -34,6 +35,7 @@ def register(command):
     )
 
     audit.register(actions)
+    batch.register(actions)
     blender.register(actions)
     gait.register(actions)
     instances.register(actions)
@@ -211,6 +213,10 @@ def atlas(frames: list[Path], out: Path, columns: int | None, fps: float) -> dic
 
 
 def dispatch(args):
+    if args.action == "batch":
+        from . import batch
+
+        return batch.dispatch(args)
     if args.action == "instances":
         from . import instances
 

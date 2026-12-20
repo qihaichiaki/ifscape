@@ -8,12 +8,14 @@ import time
 from browser import browser, cli, page_for, require, server, shot
 from collision import fixture as gates
 from editing import command, inspect
+from hierarchy import gallery, navigate
 from toolchain.sessions.player import alive
 from toolchain.sessions.runner import png_size
 
 
 def fixture(work):
     game = gates(work)
+    gallery(game)
     script = game.path / game.game["script"]
     script.write_text(
         script.read_text(encoding="utf-8")
@@ -236,6 +238,7 @@ def exercise(page, run, game, reports):
     layer = run.op("capture", {"view": "collision"})["result"]
     require(any(row["id"] == "zone" for row in layer["markers"]), "Collision observer did not project the trigger")
     shot(page, reports / "studio-scene.png")
+    navigate(page, run, reports)
     return command(page, run, "step", {"frames": 1})["result"]["pid"]
 
 
