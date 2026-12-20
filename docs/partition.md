@@ -1,0 +1,79 @@
+# 分区场景
+
+在保留玩家、任务状态、物理世界和声音会话的同时，沿路线加载附近的建筑或地形。每个分区引用一份普通场景，多处可以复用同一文件。适合长街、街区、轨道、连续房间和静态景观。整幕玩法、入口和重置条件发生变化时用[场景切换](scenes.md)。
+
+## 从现有工程开始
+
+在工程副本上练习。第三人称运动模板中角色名为 `actor`。第一条命令只给出计划。第二条在原场景旁创建一组文件，原场景、脚本、测试和 `game.json` 都保持原样。
+
+```powershell
+python ifscape.py asset partition $p --grid 16 --padding 4 --follow actor --full --json
+python ifscape.py asset partition $p --grid 16 --padding 4 --follow actor --out scenes/arena --full --json
+python ifscape.py validate $p --json
+python ifscape.py asset partition $p --scene scenes/arena/main.json --at 0 0 0 --json
+python ifscape.py inspect $p --scene scenes/arena/main.json --select /partition --json
+```
+
+* `--grid` 按根实体的位置在 XZ 平面划格。默认只移动包含 3D 内容且无动画、动态刚体、2D 组件或自定义属性的静态层级。跟随对象及其整个上级层级常驻。可多次指定 `--keep ID` 留下脚本依赖的对象。可用多个 `--root ID` 精确选择静态层级，显式选择允许自定义属性。选中子节点时带上整个根层级。
+* 自动生成的高度范围取各根的最低和最高位置。用 `--padding` 向六面扩展。大模型、横跨多块的碰撞地形和墙体需要按实际尺寸检查范围，必要时手工扩展或设为常驻。默认保持原坐标。若想将分区当作局部模块重复放置，可加 `--rebase` 将根坐标改为相对格子中心的偏移，此时浮点运算可能有微小偏差。切分不切割几何体。过小的格子会增加调度次数。
+* `--out scenes/arena` 必须指向新的一级场景子目录。保留每个层级的预制件引用、覆盖值和原有局部父子关系。新入口是 `scenes/arena/main.json`。用 `--full` 取得 `idMap`，检查脚本、测试、属性字符串和存档里的旧 ID。工具不会自动修改这些引用。确认新场景可玩后再更新游戏入口。
+* `--at X Y Z` 可多次给出。每个包围盒取到所有点的最小距离，输出最近的 24 个相关分区及四个区间的计数。位于 `keep` 的实例仅在此前加载过时保留。用 `--cell ID` 查单个实例，用 `--full` 展开全部。静态预测不含运行时常驻请求。
+
+## 手工组织
+
+以下为主场景。可以将 `scenes/bridge.json` 当作普通场景单独制作、打开和验证。它自身不能再有 `partition` 字段。
+
+```json
+{
+  "name": "river",
+  "entities": [{ "id": "boat", "position": [0, 0, 4] }],
+  "partition": {
+    "follow": "boat",
+    "loadDistance": 24,
+    "keepDistance": 32,
+    "prepareDistance": 48,
+    "cells": [
+      {"id":"west","scene":"scenes/bridge.json","origin":[-40,0,0],"center":[0,2,0],"size":[40,12,20]},
+      {"id":"east","scene":"scenes/bridge.json","origin":[40,0,0],"center":[0,2,0],"size":[40,12,20]}
+    ]
+  }
+}
+```
+
+* `origin` 是加到子场景各根节点的世界平移。局部包围盒的中心为 `center`，全宽、高、深为 `size`。三个字段默认均为零向量。零宽可表示点、线或面。按到轴对齐盒的欧氏距离筛选，边界计入范围。
+* 默认跟随 `camera3d.eye`。指定 `follow` 时取主场景中此实体的世界位置，支持预制件子级。这个实体从加载场景时起必须存在。默认进入距离为 32 米，保留距离为进入距离加 8 米，准备距离为保留距离加 16 米。三者非负且依次不减。
+* 一座桥内的 `deck` 在主世界中叫 `west/deck` 或 `east/deck`。本地父节点、[预制件](prefabs.md)后代、灯、碰撞、声源、声区均使用各自实例的命名空间。分区名非空，不能是 `.`、`..` 或含斜杠、反斜杠和空字符。主场景不要占用 `分区名/` 前缀。
+* 加入主世界的是实体，子场景的相机、环境、重力、全局属性、预制件名字和游戏入口都不会接管主场景。运行时在分区前缀下创建的对象也随该实例离开。跨区父子关系需在卸载前解除。角色、多人共享物品、任务记录等长期状态放在主场景、玩法数据或存档里。离开后再进入会从原始内容重新生成，实例身份随之更新。
+* 导航网格沿用项目自己的烘焙和加载策略。增删碰撞物不会自动重新烘焙导航，也不会替换常驻角色的寻路目标。
+
+## 玩法与观察
+
+第一次挂载发生在 `start` 前，启动钩子结束后再次核对。正常步进在 `update` 之后、物理步之前检查位置。进入和离开列表是相对本步开始的净变化，可以在 `afterPhysics` 中读取。以下 Lua 示意手动接管和恢复。独立的手动指定会立即更新实体，运行中同步碰撞查询。
+
+```lua
+-- 两个观察位置，加上任务常驻实例
+c.stream3D({{0, 0, 5}, {110, 0, 5}}, {"west"})
+local cells = c.cells3D()
+for _, id in ipairs(cells.entered) do c.log("进入 " .. id) end
+c.stream3D(nil, {"east"})  -- 跟随默认目标，保留 east
+c.stream3D()               -- 清除手动点和固定项
+```
+
+C++ 对应 `c.stream3D({{0,0,5}, {110,0,5}}, {"west"})`、`c.cells3D()`。每次指定会整体替换手动点和固定项。没有分区的场景查询返回空值。不要在绘制钩子中改变世界。保存实体引用时留意它所属的分区，已销毁的 C++ 实体引用失效。
+
+| 检查位置 | 能看到的证据 |
+| --- | --- |
+| `/partition` | `active`、`entered`、`left`、`sources`、`pinned` 和活动实例到来源文件的映射 |
+| `/entities/west~1deck/cell` | 分区 ID、源场景及局部 ID。JSON Pointer 用 `~1` 表示名称里的斜杠 |
+| `/resources/partition` | 实际检查的盒数、场景文档、已准备数量、读取次数、等候毫秒、回收次数和释放的源文件字节 |
+| `/resources/gpu` | 贴图数和估算字节，`stage` 内有模型、探针和三角形统计 |
+
+用 [study](study.md) 的 `--entity west/deck` 追溯实例、场景和外部预制件。源码与构建的摘要不符时省略相应声明。用 [asset audit](asset-audit.md) 的 `--scene` 比较常驻与分区独占的原文件体积。它统计整个关卡可能用到的内容，实际运行时通常只会加载其中一部分。
+
+## 实现与边界
+
+分区索引按最长轴递归划分。候选项以最近观察点为准，活动集合按稳定 ID 顺序提交。Windows 工作线程在准备范围内读取、解析场景和外部预制件，同一来源复用配方。Web 进入时同步处理，打包的 Web 资源仍由虚拟文件系统持有。模拟不按后台作业完成顺序改变结果，准备不及时会在进入时等待。瞬移、复杂网格碰撞、贴图解码、第一次 GPU 上传仍可能产生峰值。
+
+待加入的场景在独立批次内构造，先检查引用、命名空间、网格碰撞和声区预算，再移除旧区域。该保证覆盖实体交接，后续的纹理、着色器和音频错误仍需独立验证。离开后按当前实体、粒子、显式预加载等引用回收不用的模型、纹理、探针、网格碰撞和常见源文件。手工注册的几何体、音频缓存与 GPU 渲染目标另有生命周期。原生后台加载设计参考 [Unreal Engine 的距离分区](https://dev.epicgames.com/documentation/en-us/unreal-engine/world-partition-in-unreal-engine) 和 [Godot 的资源后台读取](https://docs.godotengine.org/en/stable/tutorials/io/background_loading.html)。
+
+回归入口为 `python -m tests cli.partition core partition residency`。前两项检查静态诊断和失败回滚，后两项实跑多观察点、往返、共享资源、BC7 与源图。
