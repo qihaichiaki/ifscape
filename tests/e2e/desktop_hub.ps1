@@ -83,6 +83,24 @@ try {
         # workshop.py supplies a newly extracted kit and a single test project.
         Select-HubRow Projects $env:IFSCAPE_TEST_GAME
         Export-HubView 'library'
+        if ($env:IFSCAPE_TEST_NATIVE -eq '1') {
+            Invoke-HubButton NativePlay
+            Wait-HubReady { !(Get-HubControl Busy).IsIndeterminate } 90
+            $detail = (Get-HubControl Status).ToolTip
+            if ($detail -notmatch '(\d+)\n') { throw ("Failed to start the Windows player. " + $detail) }
+            $native = [Diagnostics.Process]::GetProcessById([int]$Matches[1])
+            $image = $native.MainModule.FileName
+            $prefix = [IO.Path]::GetFullPath((Join-Path $Install '.local\build')) + '\'
+            if (!$image.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) -or
+                [IO.Path]::GetFileName($image) -ne ($env:IFSCAPE_TEST_GAME + '.exe')) {
+                throw 'Unexpected native player path'
+            }
+            Wait-HubReady { $native.Refresh(); $native.MainWindowHandle -ne [IntPtr]::Zero } 30
+            if (!$native.CloseMainWindow() -or !$native.WaitForExit(15000) -or $native.ExitCode -ne 0) {
+                throw 'The native player did not close cleanly'
+            }
+            [Console]::WriteLine('NATIVE OK')
+        }
         Invoke-HubButton SetupNav
         Wait-HubReady { (Get-HubControl Diagnose).IsEnabled -and (Get-HubControl UseLibrary).IsEnabled } 90
         Export-HubView 'diagnostics'

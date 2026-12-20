@@ -398,7 +398,25 @@ def compile_player(project, build, platform, jobs, tests, clean, log, dev, relea
     start = time.perf_counter()
     cache = build / ".ifscape-vc.json"
     check_output(cache)
-    prepared = environment(platform, cache=cache)
+    try:
+        prepared = environment(platform, cache=cache)
+    except (OSError, ValueError, RuntimeError, Problem, subprocess.SubprocessError) as exc:
+        if ROOT.name.casefold() != "engine" or not (ROOT.parent / "Ifscape.Cli.exe").is_file():
+            raise
+        from toolchain.build.lua_players import script_only
+
+        if tests:
+            reason = "build --tests 需要编译引擎单元测试。运行游戏回放请使用 test。"
+        elif script_only(project, receipt["inputs"]):
+            reason = "当前工作包未提供该平台的 Lua 播放器，请选择包含对应播放器的工作包或准备编译工具。"
+        else:
+            reason = "此工程需要 C++ 编译工具，无法直接使用 Lua 播放器。"
+        raise Problem(
+            "missing_build_tools",
+            reason,
+            reason=str(exc),
+            remedy=f"运行 Ifscape.Cli.exe hub doctor --require {platform}-cpp 查看缺少的工具。",
+        ) from exc
     work["environmentMs"] = round((time.perf_counter() - start) * 1000, 2)
     with (build_lock(engine) if shared else nullcontext()):
         if engine:

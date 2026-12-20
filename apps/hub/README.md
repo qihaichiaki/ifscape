@@ -58,6 +58,6 @@ python -B tests/support/isolated_desktop.py --timeout 3000 tests/e2e/workshop.py
 if ($LASTEXITCODE) { throw "创作流程未通过" }
 ```
 
-`smoke/installed.json` 保存启动和文件核对结果。`trial/workshop.json` 保存三份玩家包的摘要和重新制作的模型哈希，`trial/images` 保存 WPF 画面。Web 阶段将 CMake、Ninja 显式放进子进程搜索路径并屏蔽 Visual Studio 发现，用于检查两条构建路线的独立性。这个检查仍在同一台 Windows 机器上进行。
+`smoke/installed.json` 保存启动和文件核对结果。`trial/workshop.json` 保存玩家包摘要、回放数量和重新制作的模型哈希，`trial/images` 保存 WPF 画面。附带 Windows 播放器时，测试把子进程搜索路径缩减到系统目录，屏蔽开发工具发现，实际启动并关闭原生游戏窗口，分别检查 2D、3D 游戏回放与共创、正式版导出。双平台播放器还会验证 Web 回放和导出。无预编译播放器的完整源码包仍使用外置 Windows 编译器，Web 阶段单独提供 CMake 与 Ninja 并屏蔽 Visual Studio 发现。这些检查都在同一台 Windows 机器上进行。
 
 交接时使用组装步骤生成的原始 ZIP 和打印的 SHA-256，保留 Source 与 Studio 配对清单。不要重新压缩已运行测试的工作目录。若要分发到本机之外，须另行确定引擎、示例内容、工具和第三方许可的授权范围。

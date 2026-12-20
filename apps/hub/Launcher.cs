@@ -40,7 +40,7 @@ internal partial class Launcher {
 
     private readonly Window window;
     private string library = "", page = "", details = "";
-    private bool busy, samples, examples, closed;
+    private bool busy, samples, examples, closed, nativeOnly;
     private int refreshing, loadingCover;
     private readonly Dictionary<string, string> studios = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
     private readonly Dictionary<string, string> selectedSites = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -183,6 +183,14 @@ internal partial class Launcher {
             if (path != null) await Work(async () => { await Query("hub", "forget", path); await Refresh(null); }, "正在更新最近列表…");
         };
         Btn("Enter").Click += delegate { StartSelected(); };
+        Btn("NativePlay").Click += async delegate {
+            string path = SelectedPath();
+            if (path != null) await Work(async () => {
+                var result = await Query("run", path, "-p", "windows", "--dev", "--detach", "-j", "3");
+                Note("已启动 Windows 试玩。F8 留下反馈，退出后不保留本局存档。", false,
+                    "进程 " + Get(result, "pid") + "\n" + Get(result, "executable"));
+            }, "正在准备 Windows 原生试玩…");
+        };
         Btn("CopyPath").Click += delegate { CopyProjectPath(); };
         Btn("ProjectUsage").Click += delegate { Go("Space"); };
         List("Projects").SelectionChanged += delegate { Details(); };
@@ -349,6 +357,14 @@ internal partial class Launcher {
             var data = await Query("hub", "library");
             if (run != refreshing || closed) return;
             library = Get(data, "library");
+            var hosts = data.ContainsKey("luaPlayers") ? data["luaPlayers"] as System.Collections.IEnumerable : null;
+            var platforms = hosts == null ? Enumerable.Empty<string>() : hosts.OfType<string>();
+            nativeOnly = Get(data, "sdkMode") == "lua" && !platforms.Contains("web");
+            Label("ExportWindowsHint").Text = platforms.Contains("windows") ?
+                "Lua 可直接导出 · C++ 需 MSVC" : "独立运行 · 需 MSVC 和 Windows SDK";
+            Label("ExportWebHint").Text = nativeOnly ? "此工作包仅提供 Windows 播放器" :
+                (platforms.Contains("web") ? "Lua 可直接导出 · 使用 HTTP 运行" : "现代桌面浏览器 · 通过 HTTP 运行");
+            Find<RadioButton>("ExportWeb").IsEnabled = !nativeOnly;
             if (page == "Create" && Field("Parent").Text.Length == 0) Field("Parent").Text = library;
             Label("Version").Text = "v" + Get(data, "version") + "  " + Short(Get(data, "revision"));
             projects.Clear();
@@ -400,6 +416,7 @@ internal partial class Launcher {
         Label("GameIssue").ToolTip = warning.Length > 0 ? warning :
             String.Join("\n", Rows(data, "issues").Select(i => Get(i, "path") + "   " + Get(i, "message")));
         Btn("Enter").IsEnabled = ok && !busy;
+        Btn("NativePlay").IsEnabled = ok && !busy;
         Btn("ExportGame").IsEnabled = ok && !busy;
         Btn("Enter").Content = studios.ContainsKey(path) ? "工作台已打开" : "进入工作台   →";
         Btn("Enter").IsEnabled &= !studios.ContainsKey(path);
@@ -536,7 +553,7 @@ internal partial class Launcher {
         if (busy || closed) return;
         busy = true;
         try {
-            foreach (string id in new[] { "Actions", "GuideNew", "Create", "Enter", "ExportGame", "Export", "Play", "Release", "Stop", "UseLibrary" })
+            foreach (string id in new[] { "Actions", "GuideNew", "Create", "Enter", "NativePlay", "ExportGame", "Export", "Play", "Release", "Stop", "UseLibrary" })
                 Find<FrameworkElement>(id).IsEnabled = false;
             Find<ProgressBar>("Busy").IsIndeterminate = true;
             Note(message);

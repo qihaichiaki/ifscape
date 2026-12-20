@@ -10,7 +10,7 @@ import time
 
 from toolchain.build import identity
 from toolchain.build.content import sha256
-from toolchain.projects.project import Problem, ROOT, VERSION, read_object
+from toolchain.projects.project import Problem, ROOT, VERSION, parse_object, read_object
 from toolchain.workspace.locations import linked
 
 INDEX = "Engine/.local/players/index.json"
@@ -52,10 +52,11 @@ def describe(engine, engine_hash=None):
 
 def verify(index, engine, *, digest=None, engine_hash=None, platform="all", profile=None):
     """Never follow paths from a manifest. A build needs only its selected hosts."""
-    actual = sha256(_regular(index))
+    data = _regular(index).read_bytes()
+    actual = identity.digest(data)
     if digest is not None and actual != digest:
         raise _problem("工作包与 Lua 播放器清单不匹配。", file=str(index))
-    doc = read_object(index)
+    doc = parse_object(data, str(index))
     files = doc.pop("files", None)
     coverage = doc.pop("platform", None)
     if doc != describe(engine, engine_hash):

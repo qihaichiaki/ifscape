@@ -77,25 +77,51 @@ def exercise(kit, work, desktop):
         require((process.returncode != 0) == fail and data["ok"] != fail, str(data.get("error", "wrong status")))
         return data
 
-    registration = cli("hub", "settings")
-    tools = registration["tools"]
-    require(tools.get("webMode") == "standalone" and Path(tools["web"]).is_relative_to(kit), "Expected bundled SDK")
-    require(Path(registration["library"]) == library and not library.exists(), "Wrong portable library")
-    # Supply CMake and Ninja directly, hide Visual Studio discovery and the
-    # compiler toolset. This is an isolated process change, never a system edit.
-    web = dict(env)
-    web["ProgramFiles(x86)"] = shadow
+    receipt = read_object(kit / "package.json")
+    players = receipt.get("luaPlayers", [])
+    native = "windows" in players
+    bundled_web = "web" in players
+    compact = receipt.get("sdkMode") == "lua"
+    # Hide compiler discovery in the child processes only. Keep the browser
+    # address explicitly when it happens to live under Program Files (x86).
+    from toolchain.sessions.web import browser_path
+
+    browser = browser_path()
     win = Path(os.environ["SystemRoot"])
-    web["PATH"] = os.pathsep.join(
-        map(str, (Path(tools["cmake"]).parent, Path(tools["ninja"]).parent, win / "System32", win))
-    )
+    basic = [win / "System32", win, win / "System32/WindowsPowerShell/v1.0"]
+    bare = dict(env)
+    bare["ProgramFiles(x86)"] = shadow
+    bare["PATH"] = os.pathsep.join(map(str, basic))
+    if browser:
+        bare["IFSCAPE_BROWSER"] = browser
     for name in ("VCINSTALLDIR", "VCTOOLSINSTALLDIR", "VSINSTALLDIR", "INCLUDE", "LIB", "LIBPATH", "VSCMD_VER"):
-        web.pop(name, None)
-    status = cli("hub", "doctor", "--require", "studio", shell=web)
-    require(not status["targets"]["windows"]["ready"], "The isolated environment still detects native tools")
+        bare.pop(name, None)
+    original = dict(env)
+    if native:
+        env.clear()
+        env.update(bare)
+    registration = cli("hub", "settings")
+    require(registration["luaPlayers"] == players, "Player selection changed")
+    require(Path(registration["library"]) == library and not library.exists(), "Wrong portable library")
+    if compact:
+        require(not (kit / "Engine/.local/tools/emsdk-4.0.16").exists(), "Unexpected compiler SDK")
+    if native:
+        status = cli("hub", "doctor", "--require", "windows")
+        require(not status["targets"]["windows-cpp"]["ready"], "MSVC still available")
+        require(not status["targets"]["web-cpp"]["ready"], "Web compiler tools still available")
+        if compact and not bundled_web:
+            require(not status["targets"]["web-test"]["ready"], "Unexpected Web automation dependencies")
+    web = dict(bare)
+    if not compact and not bundled_web:
+        tools = cli("hub", "settings", shell=original)["tools"]
+        require(tools.get("webMode") == "standalone" and Path(tools["web"]).is_relative_to(kit), "Expected bundled SDK")
+        web["PATH"] = os.pathsep.join(map(str, [Path(tools["cmake"]).parent, Path(tools["ninja"]).parent, *basic]))
+    if not compact or bundled_web:
+        status = cli("hub", "doctor", "--require", "studio-web", shell=web)
+        require(not status["targets"]["windows-cpp"]["ready"], "The isolated environment still detects native tools")
     require(
-        cli("hub", "doctor", "--require", "windows", shell=web, fail=True)["error"]["code"] == "missing_tools",
-        "Native diagnostic should fail with a useful error",
+        cli("hub", "doctor", "--require", "windows-cpp", shell=web, fail=True)["error"]["code"] == "missing_tools",
+        "Native compiler diagnostic should fail with a useful error",
     )
     game = cli("hub", "create", "云下 小飞鱼", "--template", "minnow")
     folder = Path(game["path"])
@@ -139,30 +165,67 @@ def exercise(kit, work, desktop):
             work,
         ],
         cwd=cwd,
-        env=dict(env, IFSCAPE_TEST_GAME=game["id"]),
+        env=dict(env, IFSCAPE_TEST_GAME=game["id"], IFSCAPE_TEST_NATIVE="1" if native else "0"),
         capture_output=True,
         timeout=1900,
         encoding="utf-8",
         errors="replace",
     )
     require(result.returncode == 0 and "DONE" in result.stdout, (result.stdout + result.stderr)[-2400:])
+    require(not native or "NATIVE OK" in result.stdout, "Native play action not exercised")
     files = [Path(line[4:]) for line in result.stdout.splitlines() if line.startswith("ZIP ")]
     require(len(set(files)) == 2 and all(p.is_relative_to(work) for p in files), "Lost an export")
     packages = [check_zip(path, "windows", "release") for path in files]
     require(packages[0]["identity"] == packages[1]["identity"], "Same game exported with different inputs")
-    opened = cli("studio", "open", folder, "--no-open", "--serve-seconds", 2, "-j", 3, shell=web)
-    require(not opened["opened"] and Path(opened["path"]) == folder, "Studio opened the wrong copy")
-    target = ("hub", "export", folder, "--dev", "-p", "web", "--dest", work / "web")
-    expected = cli(*target, "--preview", shell=web)["expected"]
-    delivery = cli(*target, "--expect", expected, "-j", 3, shell=web)
-    packages.append(check_zip(Path(delivery["archive"]), "web", "dev"))
+    require(packages[0]["sha256"] == packages[1]["sha256"], "Repeat export produced a different archive")
+    tests = {}
+
+    def test_game(project, target):
+        built = cli("build", project, "-p", target, "-j", 3)
+        detail = built["work"]
+        require(detail["luaPlayer"]["profile"] == "test" and detail["targets"]["compiled"] == 0, "Compiled code")
+        replay = cli("test", project, "--no-build", "-p", target, "--render")
+        require(replay["passed"] and replay["failed"] == 0, "Failed replay")
+        tests[f"{project.name}/{target}"] = replay["passed"]
+
+    def export(target, dev, shell):
+        command = ["hub", "export", folder, "-p", target, "--dest", work / target]
+        if dev:
+            command.append("--dev")
+        expected = cli(*command, "--preview", shell=shell)["expected"]
+        delivery = cli(*command, "--expect", expected, "-j", 3, shell=shell)
+        packages.append(check_zip(Path(delivery["archive"]), target, "dev" if dev else "release"))
+
+    if native:
+        test_game(folder, "windows")
+        export("windows", True, env)
+        cpp = cli("hub", "create", "编译工具 检查", "--template", "3d")
+        error = cli("build", cpp["path"], "-p", "windows", fail=True)["error"]
+        require(error["code"] == "missing_build_tools" and "windows-cpp" in error["remedy"], "No C++ remedy")
+        for template in ("platformer", "thirdperson"):
+            copy = cli("hub", "create", "原生 试玩 " + template, "--template", template)
+            project = Path(copy["path"])
+            test_game(project, "windows")
+            if bundled_web:
+                test_game(project, "web")
+    if not compact or bundled_web:
+        opened = cli("studio", "open", folder, "--no-open", "--serve-seconds", 2, "-j", 3, shell=web)
+        require(not opened["opened"] and Path(opened["path"]) == folder, "Studio opened the wrong copy")
+        export("web", True, web)
+        if bundled_web:
+            test_game(folder, "web")
+            export("web", False, web)
+    require(len({item["identity"] for item in packages}) == 1, "Mismatched game identities")
     verified = cli("hub", "verify")
     return {
         "revision": verified["revision"],
         "checked": verified["checked"],
         "packages": packages,
         "asset": sha256(generated),
-        "webWithoutVisualStudioDiscovery": True,
+        "webWithoutVisualStudioDiscovery": not compact or bundled_web,
+        "withoutCompilers": players,
+        "nativeWindow": native,
+        "replays": tests,
     }
 
 
