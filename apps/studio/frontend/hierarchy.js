@@ -12,6 +12,7 @@ export class Hierarchy{
   collapsed=new Set();
   scope='all';
   rows=new Map();
+  indices=new Map();
   constructor(app,root){
     this.app=app;
     this.root=root;
@@ -25,11 +26,14 @@ export class Hierarchy{
     </div>
     <div class="tree-scopes" hidden>${scopes.map(([key,text])=>
       `<button data-scope="${key}" title="${key==='live'?'分区内与运行时生成的只读对象':text}">${text}</button>`).join('')}</div>
-    <div class="treebody scroll" role="tree" aria-label="场景层级"></div>
+    <div class="treebody scroll" role="tree" aria-label="场景层级">
+      <button class="root-node" data-action="root"></button><div class="tree-slice"></div></div>
     <div class="treefoot"></div>`;
     this.search=$('#find',root);
     this.list=$('.treebody',root);
-    this.search.oninput=()=>{this.render();this.list.scrollTop=0;};
+    this.header=$('.root-node',root);
+    this.slice=$('.tree-slice',root);
+    this.search.oninput=()=>this.render(0);
     this.search.onkeydown=e=>this.key(e);
     for(const button of $$('[data-scope]',root))button.onclick=()=>{
       this.scope=button.dataset.scope;
@@ -37,10 +41,15 @@ export class Hierarchy{
         const {mode,colliders}=this.app.state.view;
         if(!colliders||mode==='game')this.app.op('view',{colliders:true,mode:mode==='game'?'scene':mode});
       }
-      this.render();this.list.scrollTop=0;
+      this.render(0);
     };
-    this.resize=new ResizeObserver(()=>this.reveal());
+    this.list.addEventListener('scroll',()=>this.paint(),{passive:true});
+    this.resize=new ResizeObserver(()=>{
+      this.layout();
+      this.reveal(this.results?.[this.cursor]);
+    });
     this.resize.observe(this.list);
+    this.resize.observe(this.header);
   }
   focus(){
     this.app.docks.show('tree');
@@ -49,7 +58,7 @@ export class Hierarchy{
   asset(path){
     this.focus();this.scope='all';
     this.search.value=path;
-    this.render();this.list.scrollTop=0;
+    this.render(0);
     this.search.select();
   }
   toggle(id){
@@ -75,7 +84,8 @@ export class Hierarchy{
     }else if(prev.content!==s.content){
       const old=prev.document.values.entities,keys=Object.keys(all);
       build=!!this.search.value||keys.length!==Object.keys(old).length||
-        keys.some(key=>!Object.hasOwn(old,key)||!!all[key].body3d!==!!old[key].body3d);
+        keys.some(key=>!Object.hasOwn(old,key)||!!all[key].body3d!==!!old[key].body3d||
+          all[key].parent!==old[key].parent||label(all[key])!==label(old[key]));
       if(build)for(const key of this.collapsed)if(!Object.hasOwn(all,key))this.collapsed.delete(key);
     }
     const lamp=$('.lamp-toggle',this.root);
@@ -88,7 +98,7 @@ export class Hierarchy{
       for(let key=all[id]?.parent;key;key=all[key]?.parent){
         if(this.collapsed.delete(key))build=true;
       }
-      if(three&&!this.rows.has(id)){
+      if(three&&!this.indices.has(id)){
         const dynamic=!Object.hasOwn(all,id);
         if(dynamic||this.scope==='live'||this.scope!=='all'&&!all[id]?.[this.scope])
           this.scope=dynamic?'live':'all';
@@ -157,7 +167,7 @@ export class Hierarchy{
   eye(id,hidden){
     return btn('eye:'+id,hidden?'invisible':'visible',hidden?'在场景中显示':'在场景中隐藏','','eye');
   }
-  render(){
+  render(scroll=this.list.scrollTop){
     const s=this.app.state,doc=s.document,live=this.scope==='live',terms=this.terms();
     const scene=doc.files[s.editorScene],remote=s.scene!==s.editorScene;
     const all=remote||live?(this.app.player.last?.entities||{}):doc.values.entities;
@@ -172,48 +182,114 @@ export class Hierarchy{
       const parent=live?'':e.parent||'';
       if(!groups.has(parent))groups.set(parent,[]);
       groups.get(parent).push(e);
-      if(!this.matches(e,terms))continue;
+      if(!filtering||!this.matches(e,terms))continue;
       matches.add(e.id);
       for(let k=e.id;k&&!include.has(k);k=live?null:all[k]?.parent)include.add(k);
     }
     this.changed=this.changedPaths(s);
-    const hidden=new Set(s.view.hidden),selected=new Set(s.selectedIds);
+    // Keep search, ancestors and selection in scene order, independent of the
+    // small window of rows currently represented by buttons and SVGs.
+    this.indices=new Map();
+    this.outline=[];
+    this.filtering=filtering;
     this.results=[];this.cursor=-1;
-    const row=(e,indent)=>{
-      if(!include.has(e.id))return '';
-      const children=groups.get(e.id)||[],open=filtering||!this.collapsed.has(e.id);
-      const type=e.body3d&&!e.mesh?'collision':e.mesh&&live?'cube':e.probe?'probe':e.light?'sun':e.prefab?'prefab':e.mesh?'cube':e.sprite?'image':'axis';
-      const link=!remote&&s.document.instances?.[e.id];
-      const short=link?.path&&!e.properties?.name?e.id.split('/').at(-1):label(e);
-      const id=esc(e.id),name=esc(short),on=selected.has(e.id),dim=hidden.has(e.id),named=name!==id&&!link?.path;
-      const title=[short,short!==e.id?e.id:'',link?.name,link?.file,file(e),e.cell?'分区来源 · '+e.cell.scene:
-        remote?s.scene+' · 现场只读':live?'动态对象 · 只读':''].filter(Boolean).join(' · ');
-      if(matches.has(e.id))this.results.push(e.id);
-      const html=`<div role="treeitem" tabindex="0" aria-selected="${on}" data-node="${id}"
-        class="node ${on?'selected':''} ${s.selection===e.id?'primary-node':''} ${dim?'dim':''} ${named?'named':''}"
-        style="--indent:${indent}" title="${esc(title)}">
-        <button class="fold" data-action="fold:${id}" aria-label="展开或折叠" ${children.length&&!filtering?'':'disabled'}>${children.length?icon(open?'down':'right',12):''}</button>
-        <span class="node-icon ${type}">${icon(type,15)}</span>
-        <span class="node-label clip"><span class="clip">${name}</span>${named?`<small class="clip">${id}</small>`:''}</span>
-        <i class="changed-dot" ${this.changed.has(source(e.id))?'':'hidden'}></i>
-        <span class="push"></span>${this.eye(e.id,dim)}</div>`;
-      return html+(open?children.map(v=>row(v,indent+1)).join(''):'');
-    };
-    const rows=(groups.get('')||[]).map(e=>row(e,1)).join('');
+    const stack=[{items:groups.get('')||[],next:0}];
+    while(stack.length){
+      const group=stack.at(-1),e=group.items[group.next++];
+      if(!e){stack.pop();continue;}
+      if(filtering&&!include.has(e.id))continue;
+      const children=groups.get(e.id),open=filtering||!this.collapsed.has(e.id);
+      const named=String(label(e))!==e.id&&(remote||!doc.instances?.[e.id]?.path);
+      this.indices.set(e.id,this.outline.length);
+      this.outline.push({key:e.id,indent:stack.length,named,fold:children?(open?'down':'right'):''});
+      if(!filtering||matches.has(e.id))this.results.push(e.id);
+      if(children&&open)stack.push({items:children,next:0});
+    }
     const empty=!remote&&!filtering&&!entities.length&&s.dimension==='3d'?
       '<div class="empty">从资源面板拖入第一个对象<br>'+btn('catalog','plus','打开布景目录','选择资源','stage-link')+'</div>':
       '<div class="empty">没有匹配的对象</div>';
-    this.list.innerHTML=`<button class="root-node ${s.selection?'':'selected'}" data-action="root">
-      ${icon(live?'console':'scene',16)}<strong class="clip">${remote?'现场 · 只读':live?(scene.partition?'分区与动态对象 · 只读':'动态对象 · 只读'):esc(scene.name)}</strong>
-      <i class="changed-dot" ${s.dirty&&!remote?'':'hidden'}></i><span class="push counter">${entities.length}</span>
-      </button>${rows||empty}`;
-    this.rows=new Map($$('[data-node]',this.list).map(item=>[item.dataset.node,item]));
+    this.header.classList.toggle('selected',!s.selection);
+    this.header.innerHTML=`${icon(live?'console':'scene',16)}<strong class="clip">${remote?'现场 · 只读':live?(scene.partition?'分区与动态对象 · 只读':'动态对象 · 只读'):esc(scene.name)}</strong>
+      <i class="changed-dot" ${s.dirty&&!remote?'':'hidden'}></i><span class="push counter">${entities.length}</span>`;
+    this.offsets=null;
+    if(this.outline.length)this.layout(scroll);
+    else{
+      this.rows.clear();
+      this.slice.style.padding='0';
+      this.slice.innerHTML=empty;
+    }
     for(const button of $$('[data-scope]',this.root)){
       const on=button.dataset.scope===this.scope;
       button.classList.toggle('on',on);button.setAttribute('aria-pressed',on);
     }
-    this.count=matches.size;
+    this.count=filtering?matches.size:entities.length;
     this.footer();
+  }
+  layout(scroll=this.list.scrollTop){
+    if(!this.outline?.length)return;
+    // The tree may live in another window. A narrow dock gives named rows a
+    // second line, and large displays increase the height of ordinary rows.
+    const style=this.list.ownerDocument.defaultView.getComputedStyle(this.list);
+    const row=parseFloat(style.getPropertyValue('--tree-row')),named=parseFloat(style.getPropertyValue('--tree-named'));
+    if(!this.offsets||this.rowHeight!==row||this.namedHeight!==named){
+      this.rowHeight=row;this.namedHeight=named;
+      this.top=row+parseFloat(style.paddingTop);
+      this.offsets=new Uint32Array(this.outline.length+1);
+      for(let i=0;i<this.outline.length;i++)
+        this.offsets[i+1]=this.offsets[i]+(this.outline[i].named?named:row);
+      this.first=this.end=0;
+    }
+    this.paint(scroll);
+  }
+  indexAt(y){
+    let lo=0,hi=this.outline.length;
+    while(lo<hi){
+      const mid=(lo+hi)>>>1;
+      if(this.offsets[mid+1]<=y)lo=mid+1;else hi=mid;
+    }
+    return lo;
+  }
+  paint(scroll=this.list.scrollTop){
+    if(!this.offsets)return;
+    const n=this.outline.length,total=this.offsets[n],height=this.list.clientHeight;
+    const top=Math.max(0,Math.min(total-height,scroll-this.top));
+    let first=0,end=n;
+    if(n>256){
+      const a=this.indexAt(top),b=Math.min(n,this.indexAt(top+height)+1);
+      if((!this.first||a>=this.first+4)&&(this.end===n||b<=this.end-4))return;
+      first=Math.max(0,a-16);end=Math.min(n,b+16);
+    }else if(this.end===n)return;
+    const s=this.app.state,live=this.scope==='live',remote=s.scene!==s.editorScene;
+    const all=remote||live?(this.app.player.last?.entities||{}):s.document.values.entities;
+    const hidden=new Set(s.view.hidden),selected=new Set(s.selectedIds),active=this.list.ownerDocument.activeElement;
+    const focused=active?.closest('[data-node]')?.dataset.node;
+    this.first=first;this.end=end;
+    this.slice.style.padding=`${this.offsets[first]}px 0 ${total-this.offsets[end]}px`;
+    this.slice.innerHTML=this.outline.slice(first,end).map(({key,indent,named,fold})=>{
+      const e=all[key];
+      if(!e)return '';
+      const type=e.body3d&&!e.mesh?'collision':e.mesh&&live?'cube':e.probe?'probe':e.light?'sun':e.prefab?'prefab':e.mesh?'cube':e.sprite?'image':'axis';
+      const link=!remote&&s.document.instances?.[key];
+      const short=link?.path&&!e.properties?.name?key.split('/').at(-1):label(e);
+      const id=esc(key),on=selected.has(key),dim=hidden.has(key),match=this.results[this.cursor]===key;
+      const title=[short,short!==key?key:'',link?.name,link?.file,file(e),e.cell?'分区来源 · '+e.cell.scene:
+        remote?s.scene+' · 现场只读':live?'动态对象 · 只读':''].filter(Boolean).join(' · ');
+      return `<div role="treeitem" tabindex="0" aria-level="${indent}" aria-selected="${on}" data-node="${id}"
+        class="node ${on?'selected':''} ${s.selection===key?'primary-node':''} ${dim?'dim':''} ${named?'named':''} ${match?'match':''}"
+        style="--indent:${indent}" title="${esc(title)}">
+        <button class="fold" data-action="fold:${id}" aria-label="展开或折叠" ${fold&&!this.filtering?'':'disabled'}>${fold?icon(fold,12):''}</button>
+        <span class="node-icon ${type}">${icon(type,15)}</span>
+        <span class="node-label clip"><span class="clip">${esc(short)}</span>${named?`<small class="clip">${id}</small>`:''}</span>
+        <i class="changed-dot" ${this.changed.has(source(key))?'':'hidden'}></i>
+        <span class="push"></span>${this.eye(key,dim)}</div>`;
+    }).join('');
+    this.rows=new Map($$('[data-node]',this.slice).map(item=>[item.dataset.node,item]));
+    this.list.scrollTop=scroll;
+    const item=this.rows.get(focused);
+    if(item){
+      const control=active.matches('.eye,.fold')?$(active.matches('.eye')?'.eye':'.fold',item):item;
+      control.focus({preventScroll:true});
+    }
   }
   footer(){
     const s=this.app.state,filter=this.search.value||this.scope!=='all';
@@ -222,11 +298,12 @@ export class Hierarchy{
         s.scene!==s.editorScene?' · 现场只读':s.dimension==='3d'?' · Shift 加选或拖框':'');
   }
   reveal(id=this.app.state?.selection){
-    const item=this.rows.get(id),list=this.list;
-    if(!item||!list.clientHeight)return;
-    const row=item.getBoundingClientRect(),box=list.getBoundingClientRect();
-    if(row.top<box.top)list.scrollTop-=Math.ceil(box.top-row.top);
-    else if(row.bottom>box.bottom)list.scrollTop+=Math.ceil(row.bottom-box.bottom);
+    const index=this.indices.get(id),list=this.list;
+    if(index===undefined||!list.clientHeight)return;
+    const top=this.top+this.offsets[index],bottom=this.top+this.offsets[index+1];
+    if(top<list.scrollTop)list.scrollTop=top;
+    else if(bottom>list.scrollTop+list.clientHeight)list.scrollTop=bottom-list.clientHeight;
+    this.paint();
   }
   async key(e){
     if(e.isComposing)return;

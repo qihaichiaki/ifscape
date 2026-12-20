@@ -1,0 +1,95 @@
+"""Navigate a long mixed hierarchy in the real Windows Studio workspace."""
+
+from dataclasses import replace
+
+from browser import require, shot, write_json
+from editing import command, drag, point
+from apps.studio.tests.test_prefab_instances import CHILD, GATE, ROOT_ID, make_gate
+from toolchain.projects.project import read_object
+
+ROOM = "scenes/gallery.json"
+OTHER = "west/beam/lamp~1"
+
+
+def gallery(game):
+    scene = make_gate(replace(game, game={**game.game, "scene": ROOM}))
+    data = read_object(scene)
+    data["camera3d"] = {"eye": [0, 4.8, 10.5], "target": [0, 1, 0], "fov": 44}
+    east, west = data["entities"]
+    east.update(position=[25, 0, 0])
+    west.update(position=[-25, 0, 0])
+    data["entities"] = [
+        {"id": "beacon", "position": [-2.1, 0.8, 0], "scale": [1.6] * 3, "mesh": {"model": "@cube"}},
+        east,
+        *(
+            {"id": f"post{i:04}", "position": [50 + i, 1, 0], **({"properties": {"name": "立柱"}} if i % 2 else {})}
+            for i in range(1024)
+        ),
+        west,
+        {"id": "sphere", "position": [1.5, 0.7, 0.5], "scale": [1.4] * 3, "mesh": {"model": "@sphere"}},
+    ]
+    write_json(scene, data)
+
+
+def navigate(page, run, reports):
+    command(page, run, "scene.open", {"scene": ROOM})
+    command(page, run, "view", {"mode": "scene", "camera": {}, "hidden": []})
+    tree = page.locator(".treebody")
+    search = page.locator("#find")
+
+    def row(key):
+        return tree.locator(f'[data-node="{key}"]')
+
+    def primary(key):
+        tree.locator(f'.primary-node[data-node="{key}"]').wait_for()
+        require(
+            row(key).evaluate("""e=>{
+              const item=e.getBoundingClientRect(),box=e.closest('.treebody').getBoundingClientRect();
+              return item.top>=box.top-1&&item.bottom<=box.bottom+1;
+            }"""),
+            f"Primary row {key} is clipped",
+        )
+
+    row(CHILD).wait_for()
+    require(tree.locator("[data-node]").count() < 100, "The hierarchy mounted every row")
+    row(ROOT_ID).locator(".fold").click()
+    row(CHILD).wait_for(state="detached")
+    search.fill(GATE)
+    row(CHILD).wait_for()
+    row(OTHER).wait_for()
+    search.press("Escape")
+    row(CHILD).wait_for(state="detached")
+    command(page, run, "select", {"id": CHILD})
+    primary(CHILD)
+    tree.evaluate("e=>e.scrollTop=e.scrollHeight")
+    row("sphere").wait_for()
+    row(OTHER).click(modifiers=["Shift"])
+    primary(OTHER)
+    require(run.state()["selectedIds"] == [CHILD, OTHER], "Shared prefab instances lost distinct selection")
+
+    # A narrow panel wraps the name above the ID. The 2K breakpoint also
+    # changes ordinary row height, so no single estimate can address all rows.
+    handle = page.locator("#split-left").bounding_box()
+    drag(page, (handle["x"] + 1, handle["y"] + 30), (175, handle["y"] + 30))
+    page.set_viewport_size({"width": 2100, "height": 920})
+    search.fill("post")
+    search.press("ArrowUp")
+    tree.locator('[data-node="post1023"].match').wait_for()
+    require(row("post1023").bounding_box()["height"] == 38, "Named row did not wrap")
+    require(row("post1022").bounding_box()["height"] == 28, "Ordinary row missed display breakpoint")
+    search.press("ArrowDown")
+    tree.locator('[data-node="post0000"].match').wait_for()
+    search.press("Escape")
+    row("beacon").click()
+    primary("beacon")
+
+    drag(page, point(page, 660, 300), point(page, 855, 420), modifier="Shift")
+    primary("sphere")
+    require(run.state()["selectedIds"] == ["beacon", "sphere"], "Marquee did not add the off-screen last row")
+    shot(page, reports / "hierarchy.png")
+    page.keyboard.down("Control")
+    drag(page, point(page, 660, 300), point(page, 855, 420), modifier="Shift")
+    page.keyboard.up("Control")
+    primary("beacon")
+    state = run.state()
+    require(state["selectedIds"] == ["beacon"] and not state["dirty"], "Marquee subtraction changed the scene")
