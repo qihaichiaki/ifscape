@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-from concurrent.futures import ThreadPoolExecutor
 from secrets import token_hex
 from pathlib import Path
 
+from toolchain.build.content import ordered_map, sha256
 from toolchain.projects.project import ROOT, VERSION, Project, Problem, read_object
 
 CMAKE_FILES = ("CMakeLists.txt", "engine/CMakeLists.txt", "engine/Player.cmake")
@@ -21,7 +21,8 @@ def fingerprint(value) -> str:
 
 
 def hashes(root, folders, *, source=False):
-    from toolchain.build.build import resources, sha256
+    from toolchain.build.build import resources
+
     files = [(name, path) for folder in folders for name, path in resources(root / folder, folder, code=source)]
 
     def hash_input(path):
@@ -35,22 +36,11 @@ def hashes(root, folders, *, source=False):
             data = data.replace(b"\r\n", b"\n")
         return digest(data)
 
-    def batch(entries):
-        return {name: hash_input(path) for name, path in entries}
-
-    if len(files) < 32:
-        return batch(files)
-    # A future per file costs more than hashing small headers on a warm disk.
-    with ThreadPoolExecutor(max_workers=4) as readers:
-        result = {}
-        for group in readers.map(batch, (files[i::4] for i in range(4))):
-            result.update(group)
-        return result
+    return dict(ordered_map(lambda item: (item[0], hash_input(item[1])), files))
 
 
 def identify(project: Project, staged: dict[str, str] | None = None, *, inputs=None) -> dict:
     """No host paths, mtimes, Git state or build flavors are part of the logical identity."""
-    from toolchain.build.build import sha256
     from toolchain.workspace.locations import protect_generated
     protect_generated(*(project.path / name for name in ("assets", "scenes", "src")))
     engine = hashes(ROOT, ("engine/src", "engine/include", "engine/web", "third_party"), source=True)
@@ -64,7 +54,9 @@ def identify(project: Project, staged: dict[str, str] | None = None, *, inputs=N
         staged = hashes(project.path, ("assets", "scenes"))
         staged["game.json"] = sha256(project.path / "game.json")
     # Shader files may be changed by F5 while the same executable stays alive.
-    staged = {**staged, **{"engine/" + k: v for k, v in hashes(ROOT / "engine", ("shaders",)).items()}}
+    # A staged receipt already contains their exact mounted bytes.
+    if not any(name.startswith("engine/shaders/") for name in staged):
+        staged = {**staged, **{"engine/" + k: v for k, v in hashes(ROOT / "engine", ("shaders",)).items()}}
     return {
         "engine": VERSION, "engineSha256": fingerprint(engine),
         "codeSha256": fingerprint(code),
@@ -74,7 +66,6 @@ def identify(project: Project, staged: dict[str, str] | None = None, *, inputs=N
 
 
 def player_hashes(project, directory, platform):
-    from toolchain.build.build import sha256
     binary = directory / "bin"
     names = [project.id + ".exe"] if platform == "windows" else ["game.js", "game.wasm", "game.data", "index.html"]
     return {k: sha256(binary / k) for k in names}
@@ -100,7 +91,8 @@ def recovery_key(project, directory, inputs, platform=None):
     The engine cache has its own ledger. A repaired build keeps its key on
     subsequent invocations, so flags do not oscillate and defeat incremental work.
     """
-    from toolchain.build.build import check_output, sha256
+    from toolchain.build.build import check_output
+
     ledger = directory / ".ifscape-inputs.json"
     receipt = directory / ".ifscape-identity.json"
     check_output(ledger)

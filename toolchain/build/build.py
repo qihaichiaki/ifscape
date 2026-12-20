@@ -20,6 +20,7 @@ if not __package__:
 from toolchain.build.toolchain import ROOT, cmake, environment
 from toolchain.projects.project import Project, Problem, VERSION, scratch_dir, write_json
 from toolchain.build import identity
+from toolchain.build.content import ordered_map, sha256
 from toolchain.workspace import locations
 from toolchain.build.font_atlas import bake
 
@@ -87,14 +88,6 @@ def needs_reconfigure(build: Path):
         if line.startswith("CMAKE_HOME_DIRECTORY:INTERNAL="):
             return Path(line.split("=", 1)[1]).resolve() != ROOT
     return True
-
-
-def sha256(path: Path):
-    digest = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def check_output(path: Path):
@@ -261,24 +254,30 @@ def stage(project, build: Path, platform: str, *, dev=False, release=False, rece
     changed, entries = [], []
     work = {"files": len(mapping) + len(generated), "removed": len(removed), "deleted": removed[:20],
             "dataPacked": False}
-    for rel, source in mapping.items():
+
+    def sync(entry):
+        rel, source = entry
         dest = data / rel
         # prune() verified every existing parent and file. Check content even when
         # a replacement preserved size, timestamp and Windows' case-insensitive key.
         digest = sha256(source)
-        if rel not in sizes or sha256(dest) != digest:
-            if rel not in sizes:
-                dest.parent.mkdir(parents=True,exist_ok=True)
-            shutil.copyfile(source,dest)
-            if sha256(dest) != digest:
-                raise ValueError(f"Source changed during staging: {rel}. Build again.")
-            sizes[rel] = dest.stat().st_size
-            changed.append(rel)
-        entries.append([rel, sizes[rel], digest])
+        if rel in sizes and sha256(dest) == digest:
+            return [rel, sizes[rel], digest], False
+        if rel not in sizes:
+            dest.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(source, dest)
+        if sha256(dest) != digest:
+            raise ValueError(f"Source changed during staging: {rel}. Build again.")
+        return [rel, dest.stat().st_size, digest], True
+
+    for entry, copied in ordered_map(sync, list(mapping.items())):
+        entries.append(entry)
+        if copied:
+            changed.append(entry[0])
     cache = build / ".ifscape-glyphs"
     check_output(cache)
     if dev or receipt is not None:
-        source_hashes = {k: h for k, _, h in entries if not k.startswith("engine/")}
+        source_hashes = {k: h for k, _, h in entries}
         inputs = {}
         versions = identity.identify(project, source_hashes, inputs=inputs)
         if dev:

@@ -2,22 +2,14 @@
 
 from __future__ import annotations
 
-import hashlib
 from pathlib import Path
 import shutil
 import stat
 import tempfile
 import zipfile
 
+from toolchain.build.content import ordered_map, sha256
 from toolchain.projects.project import ROOT, VERSION, Problem, Project, read_object, scratch_dir, write_json
-
-
-def sha256(file: Path) -> str:
-    digest = hashlib.sha256()
-    with file.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            digest.update(block)
-    return digest.hexdigest()
 
 
 def is_link(path: Path) -> bool:
@@ -27,15 +19,19 @@ def is_link(path: Path) -> bool:
 
 
 def inventory(folder: Path) -> dict[str, dict]:
-    result = {}
+    paths = []
     if not folder.is_dir() or is_link(folder):
         raise Problem("not_directory", f"Expected a regular directory: {folder}")
     for source in sorted(folder.rglob("*")):
         if is_link(source):
             raise Problem("linked_asset", f"Refusing to package a link or junction: {source}")
         if source.is_file():
-            result[source.relative_to(folder).as_posix()] = {"bytes": source.stat().st_size, "sha256": sha256(source)}
-    return result
+            paths.append(source)
+
+    def describe(source):
+        return source.relative_to(folder).as_posix(), {"bytes": source.stat().st_size, "sha256": sha256(source)}
+
+    return dict(ordered_map(describe, paths))
 
 
 def _can_replace(folder: Path, archive: Path, manifest: Path, owner: str, platform: str, profile=None) -> None:

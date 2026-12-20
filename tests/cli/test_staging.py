@@ -191,3 +191,36 @@ class StagingTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "linked"):
             self.sync("windows")
         self.assertEqual(external.read_bytes(), b"keep")
+
+    def test_staging_batches_preserve_order_and_detect_equal_length_edits(self):
+        from toolchain.build.content import sha256
+        from toolchain.build.identity import identify
+
+        folder = self.assets / "world"
+        folder.mkdir()
+        for i in reversed(range(48)):
+            (folder / f"chunk-{i:02}.bin").write_bytes(bytes([i]) * (i * 16384 + 23))
+        binary = self.root / "web"
+        binary.mkdir()
+        receipt = {}
+        stage(self.project, binary, "web", receipt=receipt)
+        self.assertEqual(receipt["versions"], identify(self.project))
+        files = {name: (size, digest) for name, size, digest in receipt["files"]}
+        chunks = [key for key in files if key.startswith("assets/world/")]
+        self.assertEqual(chunks, sorted(chunks))
+        for name in chunks:
+            content = (self.source / name).read_bytes()
+            self.assertEqual(files[name], (len(content), hashlib.sha256(content).hexdigest()))
+        data = binary / "staging/data"
+        previous = sha256(binary / "bin/game.data")
+        for root, name in ((data, chunks[2]), (self.source, chunks[-1])):
+            file = root / name
+            info = file.stat()
+            file.write_bytes(b"x" * info.st_size)
+            os.utime(file, ns=(info.st_atime_ns, info.st_mtime_ns))
+        result = stage(self.project, binary, "web")
+        self.assertTrue(result["dataPacked"])
+        self.assertEqual(result["updated"], [chunks[2], chunks[-1]])
+        self.assertNotEqual(sha256(binary / "bin/game.data"), previous)
+        for path in (chunks[2], chunks[-1]):
+            self.assertEqual(sha256(data / path), sha256(self.source / path))
