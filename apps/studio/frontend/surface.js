@@ -19,7 +19,8 @@ export function describe(app,s,id,file,slot,nodeIndex,materialIndex){
 }
 export const originName={model:'模型',slot:'具名覆盖',wildcard:'通配覆盖',mesh:'网格',extras:'内置效果',
   constant:'无贴图',terrain:'地形权重'};
-export const mapName={albedo:'基色',normal:'法线',orm:'粗糙 / 金属',occlusion:'遮蔽',emissionMap:'发光'};
+export const mapName={albedo:'基色',normal:'法线',orm:'粗糙 / 金属',occlusion:'遮蔽',emissionMap:'发光',
+  clearcoatMap:'清漆强度',clearcoatRoughnessMap:'清漆粗糙度',clearcoatNormal:'清漆法线',anisotropyMap:'拉丝方向与强度'};
 export const refKey=ref=>JSON.stringify([ref?.file,ref?.image]);
 export const title=ref=>ref?.file+(ref?.image==null?'':' · 内嵌 #'+ref.image);
 export const short=ref=>ref?.image==null?ref.file.split('/').at(-1):'内嵌 #'+ref.image;
@@ -57,12 +58,13 @@ export async function showSurface(app,panel){
     box.innerHTML=`<span class="clip">${esc(surface.node||file.split('/').at(-1))} · ${originName[detail.origin]}</span>
       <span class="surface-swatches"></span><small>粗糙 ${num(roughness.value)}　金属 ${num(metallic.value)}</small>`;
     if(!entries.length){$('.surface-swatches',box).textContent='纯色';return;}
-    const rows=await images(app,s,entries.map(([,m])=>m.current));
+    const refs=new Map(entries.map(([,m])=>[refKey(m.current),m.current]));
+    const rows=await images(app,s,[...refs.values()].slice(0,4));
     if(!box.isConnected)return;
     $('.surface-swatches',box).innerHTML=[...rows.values()].map(row=>{
       const labels=entries.filter(([,m])=>refKey(row)===refKey(m.current)).map(([k])=>mapName[k]);
       return imageThumb(row,labels.join('、'));
-    }).join('');
+    }).join('')+(refs.size>rows.size?'+'+(refs.size-rows.size):'');
   }catch(error){
     box.title=errorLabel(error);
     box.textContent='表面来源不可用 · 查看贴图';
