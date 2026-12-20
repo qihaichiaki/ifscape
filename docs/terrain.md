@@ -89,6 +89,27 @@ python ifscape.py studio project ../MyGame --op terrain.view --args @stroke.json
 
 连接工作台时，可用 `studio op` 传 `terrain.sculpt`、`keep:true` 留一份草稿。后续传 `draft` 与完整 `strokes`，相同前缀直接复用，删去末笔即可撤销。`terrain.view` 传 `draft`、`ticket` 复用实时试载，结束时用 `terrain.view` 传 `draft` 与 `release:true` 释放。试算不改变游戏、存档和源场景。角色、树木和手动放置的物件不会自动跟随起伏。
 
+### 与正在绘制的人协作
+
+在 Windows 工作台开启本机协作并打开「雕刻地形」，让助手读取 `studio op --session ID --op terrain.strokes --json`。`plan` 含当前场景、原配方和本轮全部笔迹，`camera3d` 是最近一次预览镜头。用 `samples` 指定若干世界 XZ 坐标可查询当前草稿的高度、坡度和材质权重。助手可在独立的 `terrain.view` 请求中传入计划和镜头先看效果，无需接管画笔。
+
+把返回的 `basis` 填入 `offer.json`。例如在原笔迹上追加两笔改善通道，坐标需位于实际地形内。
+
+```json
+{
+  "basis": "替换为本次读取的 basis",
+  "label": "缓坡通道",
+  "append": [
+    {"tool": "flatten", "radius": 2, "points": [[-2,0],[2,0]]},
+    {"tool": "smooth", "radius": 3, "strength": 0.4, "points": [[-2,0],[2,0]]}
+  ]
+}
+```
+
+用 `studio op --session ID --base N --op terrain.propose --args @offer.json --json` 提交，N 是读取到的 `revision`。用 `strokes` 代替 `append` 可提议整组替换。草稿变化后必须重新读取。一次只留一份待审提案，覆盖前需明确传 `supersede` 为 `terrainOffer.id`。将该编号作为 `proposal` 传给 `terrain.strokes` 可查看完整的 `suggested` 方案。提案不写入工程。
+
+画笔工具栏出现「待审笔迹」后点开，切换查看同镜头的当前画面和提案。采用后按 Ctrl + Z 可一次还原。没有实时连接时，可点「笔迹…」复制和粘贴。粘贴只采用 `strokes`，配方、场景和输出目录由本地创作者决定。另存的 `art/terrain/<名称>/strokes.json` 保留此轮的起始场景、配方路径和全部笔迹，可直接作为 `studio project` 的 `terrain.sculpt` 或 `terrain.view` 的 `--args @文件` 重新试算。重放依赖起始场景及其素材，原件后来被改动会影响结果。
+
 ### 让脚下的材质参与玩法
 
 地形编译器把名称和分布写进每块 GLB。碰撞查询能在无窗口的玩法回放中直接读取。射线、扫掠、重叠和轨迹命中保留原有的 `material`，另给出主导地表名 `surface` 和以图层名索引的权重表 `layers`。`character3D` 也会在找到支撑面时返回 `floorMaterial`、`floorSurface`、`floorLayers`。悬空或接触普通几何体时可能没有这些字段。

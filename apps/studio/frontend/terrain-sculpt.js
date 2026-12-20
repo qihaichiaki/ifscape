@@ -4,6 +4,7 @@ import {fit} from './player.js';
 import {layoutFog} from './staging.js';
 import {cursor} from './terrain-cursor.js';
 import {layout,palette} from './terrain-palette.js';
+import {exchange} from './terrain-share.js';
 
 export function canSculpt(app){
   const match=app.state?.editorScene?.match(/^scenes\/([^/]+)\/main\.json$/);
@@ -29,7 +30,9 @@ export async function sculpt(app,mount,legacyRecipe){
   const resize=new ResizeObserver(()=>fit(canvas,$('.sculpt-scene',own)));
   resize.observe($('.sculpt-scene',own));
   let grid,fields,busy=true,writing=false,drag=false,ready=false,original=false,view='current';
-  let drawing=false,next=false,version=0,camera=state.editorCamera,history=[],count=0;
+  let drawing=false,next=false,version=0,camera=state.editorCamera;
+  const history=[[]];
+  let index=0,editing=false;
   const status=$('#sculptStatus'),active=()=>dialog.open&&own.isConnected;
   const save=$('#sculptSave'),undo=$('#sculptUndo'),redo=$('#sculptRedo'),before=$('#sculptBefore');
   const badge=$('#sculptBadge');
@@ -42,8 +45,8 @@ export async function sculpt(app,mount,legacyRecipe){
   const viewArgs=()=>({draft:grid.draft,ticket:grid.ticket,camera3d:camera,original,...fog(view,camera)});
   const point=cursor(canvas,guide.getContext('2d'),{
     camera:()=>camera,
-    ready:()=>ready&&!busy,
-    zoomable:()=>!!fields&&!busy,
+    ready:()=>ready&&!busy&&!editing,
+    zoomable:()=>!!fields&&!busy&&!editing,
     original:()=>original,
     pick:(at,trace)=>app.op('terrain.view',{...viewArgs(),point:at,...(trace?{trace}:{radius:fields.radius()})},undefined,fail),
     read:hit=>fields.read(hit),
@@ -54,15 +57,25 @@ export async function sculpt(app,mount,legacyRecipe){
     move:cam=>{camera=cam;draw();},
     drag:value=>{drag=value;buttons();},
     brush:()=>original?null:fields.brush(),
-    commit:stroke=>change([...history.slice(0,count),stroke],count+1)
+    commit:stroke=>change([...history[index],stroke])
+  });
+  const updateOffer=exchange(app,dialog,{
+    active,fail,say,basis:()=>grid?.basis,
+    preview:proposal=>app.op('terrain.view',{...viewArgs(),proposal},undefined,fail),
+    editing:value=>{editing=value;point.clear();buttons();},
+    replace:(rows,proposal)=>change(rows,undefined,proposal)
   });
 
   function buttons(){
-    const disabled=busy||!fields||drag;
+    const count=history[index].length;
+    const disabled=busy||!fields||drag||editing;
     own.setAttribute('aria-busy',String(busy||drawing));
     canvas.dataset.ready=String(ready&&!busy);
     canvas.dataset.count=count;
-    undo.disabled=disabled||!count;redo.disabled=disabled||count>=history.length;
+    undo.disabled=disabled||!index;redo.disabled=disabled||index>=history.length-1;
+    $('#sculptShare',own).disabled=busy||!fields||drag||!ready||original;
+    $('#sculptFog',own).inert=editing;
+    $('#sculptExchange',own).inert=busy;
     before.disabled=disabled||!count;
     before.classList.toggle('on',original);
     before.textContent=original?'返回修改':'对照原图';
@@ -100,18 +113,25 @@ export async function sculpt(app,mount,legacyRecipe){
     finally{drawing=false;if(active())buttons();}
   }
 
-  async function change(rows,length){
+  async function change(rows,restore,proposal){
     if(busy||!active()||drag)return;
     busy=true;point.clear();buttons();
-    const result=await app.op('terrain.sculpt',{draft:grid.draft,strokes:rows.slice(0,length)},undefined,fail);
+    const result=await app.op('terrain.sculpt',{draft:grid.draft,strokes:rows,proposal},undefined,fail);
     if(!active())return;
     busy=false;
     if(!result){buttons();return;}
-    grid=result;history=rows;count=length;original=false;
+    if(restore!==undefined)index=restore;
+    else if(grid.ticket!==result.ticket){
+      history.splice(++index,Infinity,rows);
+      if(history.length>513){history.shift();index--;}
+    }
+    grid=result;original=false;
+    updateOffer();
     const pixels=grid.changed.at(-1);
-    say(!count?'已回到原始地形。':!pixels?'这笔未改变格点，请调整半径或高度。':
+    say(!rows.length?'已回到原始地形。':!pixels?'这笔未改变格点，请调整半径或高度。':
       `末笔改变 ${pixels.toLocaleString()} 个格点。${grid.globalUnit?'全图高度精度已同步。':'原件与入口保持不变。'}`);
     draw();
+    return true;
   }
 
   function angle(top){
@@ -124,15 +144,15 @@ export async function sculpt(app,mount,legacyRecipe){
   $('#sculptCurrent').onclick=()=>angle(false);
   $('#sculptTop').onclick=()=>angle(true);
   before.onclick=()=>{original=!original;draw();};
-  undo.onclick=()=>change(history,count-1);
-  redo.onclick=()=>change(history,count+1);
+  undo.onclick=()=>change(history[index-1],index-1);
+  redo.onclick=()=>change(history[index+1],index+1);
   save.onclick=async()=>{
     if(save.disabled)return;
     const out=$('#sculptOut').value.trim();
     if(!out)return say('请输入新场景目录，例如 scenes/valley_02。',true);
     writing=busy=true;buttons();
     say('正在校对源图并生成新场景…');
-    const args={draft:grid.draft,strokes:history.slice(0,count),out};
+    const args={draft:grid.draft,strokes:history[index],out};
     const check=out===grid.out?grid:await app.op('terrain.sculpt',args,undefined,fail);
     const result=check&&await app.op('terrain.derive',{...args,ticket:check.ticket},check.revision,fail);
     writing=busy=false;
@@ -143,7 +163,7 @@ export async function sculpt(app,mount,legacyRecipe){
   };
 
   function key(e){
-    if(!fields||!active()||e.target.tagName==='INPUT')return;
+    if(!fields||!active()||editing||e.target.tagName==='INPUT')return;
     if(e.ctrlKey&&['KeyZ','KeyY'].includes(e.code)){
       e.preventDefault();e.stopPropagation();
       (e.code==='KeyY'||e.shiftKey?redo:undo).click();

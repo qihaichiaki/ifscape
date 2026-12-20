@@ -46,6 +46,13 @@ dialog:has(.sculpt){width:min(1390px,96vw);max-height:96vh}
 .sculpt button{border-color:#444c58}
 .sculpt button.on,#sculptFog[aria-pressed=true]:enabled{background:#1e423d;color:var(--mint);border-color:#49746a}
 #sculptBefore.on{background:#4e412b;color:#ffe3b2;border-color:#967140}
+#sculptShare.offer{color:#182322;background:#8ce5d0}
+#sculptExchange{display:flex;flex-direction:column;gap:9px;height:100%;overflow-wrap:anywhere}
+#sculptExchange button{flex:none}
+#sculptChanges{max-height:200px;min-height:56px;overflow:auto}
+#sculptChanges p{margin:0 0 8px;padding:7px 9px;border-left:2px solid #4a8375;background:#1b292c}
+#sculptChanges small{display:block;margin-top:4px}
+#sculptStrokes{flex:1;min-height:180px;resize:none;padding:8px;font:12px/1.5 var(--mono)}
 .sculpt-area{min-height:0;flex-direction:column}
 .sculpt-scene{background:#11171d;position:relative;min-height:130px;flex:1;display:grid;place-items:center;
   border-radius:6px;overflow:hidden}

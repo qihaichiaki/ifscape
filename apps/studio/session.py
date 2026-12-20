@@ -67,6 +67,7 @@ READS = {
     "terrain.sample",
     "terrain.sculpt",
     "terrain.view",
+    "terrain.strokes",
     "plan",
     "scenes",
     "source",
@@ -134,6 +135,7 @@ OPERATIONS = (
     "prefab.export",
     "terrain.create",
     "terrain.derive",
+    "terrain.propose",
     "undo",
     "redo",
     "discard",
@@ -187,6 +189,8 @@ AUTHORING = {
     "terrain.sculpt",
     "terrain.derive",
     "terrain.view",
+    "terrain.strokes",
+    "terrain.propose",
     "resources.move",
     "resources.import",
     "resources.fbx.import",
@@ -652,6 +656,9 @@ class Session:
                 reads = READS if thumbnails.supported(self) else READS - {"catalog.thumbnails", "material.swatches"}
                 if self.args and not self.native:
                     reads = reads - {"terrain.view"}
+                shared_brush = self.native and self.dimension == "3d"
+                if not shared_brush:
+                    reads = reads - {"terrain.strokes"}
                 can_compare = self.dimension == "3d" and (self.native or not self.args)
                 host = self.host_info()
                 if not can_compare or "script" not in self.project.game:
@@ -668,7 +675,7 @@ class Session:
                     "reads": sorted(reads if can_compare else reads - {"material.compare", "cloth.sample"}),
                     "hierarchy": {**hierarchy.describe(), "arrange": parenting.describe()},
                     "resources": {**asset_desk.describe(), "fbx": fbx_sources.describe(), "actor": actors.describe()},
-                    "operations": list(OPERATIONS),
+                    "operations": [key for key in OPERATIONS if key != "terrain.propose" or shared_brush],
                     **(
                         {
                             "arrays": composition.describe(),
@@ -851,9 +858,11 @@ class Session:
             if op == "terrain.sample":
                 return terrain.sample(self, a)
             if op == "terrain.sculpt":
-                return terrain_sculpt.sculpt(self, a)
+                return terrain_sculpt.sculpt(self, a, actor)
             if op == "terrain.view":
                 return terrain_sculpt.view(self, a, actor)
+            if op == "terrain.strokes":
+                return terrain_sculpt.read(self, a)
             if op == "lighting":
                 return lighting.listing(self, a)
             if op == "colliders":
@@ -957,6 +966,8 @@ class Session:
             if op not in ("capture", "close"):
                 require(type(data.get("base")) is int and data["base"] == self.revision,
                         "已有新修改，请刷新后再操作。", "stale_revision", current=self.revision)
+            if op == "terrain.propose":
+                return terrain_sculpt.propose(self, a, actor)
             if op == "resources.reload":
                 return self.reload_resources(a)
             if op == "resources.move":
@@ -1309,7 +1320,7 @@ class Session:
         elif op == "terrain.create":
             return terrain.create(self, a)
         elif op == "terrain.derive":
-            return terrain_sculpt.derive(self, a)
+            return terrain_sculpt.derive(self, a, actor)
         elif op == "transaction":
             require(not self.args, "在线操作请先预览再保存。")
             require(a.get("stamp") == self.stamp, "工程版本已变更。", "source_conflict")
@@ -1511,5 +1522,6 @@ class Session:
                 "state": self.refresh(data, native_view) if refresh else None,
                 "navigation": self.navigation() if data.get("route", self.route) != self.route else None,
                 "commands": [task for task, flag, _ in self.requests.values() if not flag.is_set()],
+                **terrain_sculpt.notice(self),
                 "closed": self.closed,
             }

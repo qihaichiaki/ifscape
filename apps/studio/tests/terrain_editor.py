@@ -121,6 +121,34 @@ def sculpt(page, run, game, reports):
     require(page.locator("#sculptSave").is_disabled(), "Undo still offered to save an empty revision")
     page.keyboard.press("Control+y")
     count(1)
+    shared = run.op("terrain.strokes")
+    points = shared["plan"]["strokes"][0]["points"]
+    rows = [
+        dict(tool="paint", layer=shared["layers"][-1], radius=3, points=points),
+        dict(tool="raise", amount=0.75, radius=4, points=points),
+    ]
+    run.op("terrain.propose", dict(basis=shared["basis"], append=rows, label="山脊 · 试抬高 0.75 米"))
+    page.wait_for_selector("#sculptShare.offer")
+
+    def pixels():
+        return page.locator("#sculptView").evaluate("c=>c.toDataURL()")
+
+    prior = pixels()
+    page.locator("#sculptShare").click()
+    page.wait_for_selector("#sculptCompare:visible:enabled")
+    require(
+        prior != pixels() and run.op("terrain.strokes")["plan"] == shared["plan"],
+        "Preview should only affect the displayed frame",
+    )
+    shot(page, reports / "terrain-proposal.png")
+    page.locator("#sculptCompare").click()
+    require(prior == pixels(), "Comparison did not restore the current frame")
+    page.locator("#sculptAccept").click()
+    count(3)
+    require(run.op("terrain.strokes")["plan"]["strokes"] == shared["plan"]["strokes"] + rows, "Wrong proposal applied")
+    page.keyboard.press("Control+z")
+    count(1)
+    require(run.op("terrain.strokes")["plan"] == shared["plan"], "Undo should reverse the whole proposal")
     press(page, "dismiss")
     require(
         inspect(run)["content"] == current["content"] and source.read_bytes() == original,
@@ -178,6 +206,8 @@ def sculpt(page, run, game, reports):
     check = run.op("terrain.sculpt", dict(samples=[[0, 0]]))
     sample = check["samples"][0]
     require(check["indexed"] and check["recipe"] == "art/terrain/crossing/terrain.json", check)
+    replay = read_object(root / "art/terrain/crossing/strokes.json")
+    require(replay["scene"] == current["editorScene"] and len(replay["strokes"]) == 3, replay)
     require(abs(sample["position"][1] - 2.75) < 0.01 and sample["layers"][0] > 0.99, sample)
     view = run.op("terrain.view", dict(point=[512, 288]))
     require(view.get("hit") and view["id"].startswith("terrain_"), view)

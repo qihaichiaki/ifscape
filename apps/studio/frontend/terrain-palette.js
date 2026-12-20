@@ -1,6 +1,6 @@
 import {$,$$,esc,icon,num} from './ui.js';
 
-const modes=[
+export const modes=[
   ['raise','抬高','按高度增量向上雕刻'],['lower','降低','按高度增量向下雕刻'],
   ['flatten','定高','把表面拉向指定海拔'],['smooth','平滑','柔化高度差，保留整体起伏'],
   ['paint','上色','在坡度与海拔规则之上绘制材质'],['erase','擦除','擦除手绘，恢复自动材质']
@@ -16,6 +16,7 @@ export function layout(){
       <button id="sculptCurrent" class="on">当前镜头</button>
       <button id="sculptTop" title="从上方查看整块地形">${icon('grid')}俯视</button>
       <button id="sculptFog" title="保留场景雾效">场景雾</button>
+      <button id="sculptShare" title="复制、粘贴或检查协作笔迹">笔迹…</button>
       <button id="sculptBefore" class="push" title="在相同镜头查看本轮编辑前的地形">对照原图</button>
       <button id="sculptUndo" title="撤销一笔 · Ctrl+Z">${icon('undo')}撤销</button>
       <button id="sculptRedo" title="重做一笔 · Ctrl+Y">${icon('redo')}重做</button>
@@ -35,6 +36,18 @@ export function layout(){
         <button id="sculptLoad">核对并载入</button>
       </div>
       <div id="sculptBrush"></div>
+      <div id="sculptExchange" hidden>
+        <b id="sculptSummary"></b>
+        <div id="sculptChanges" class="scroll"></div>
+        <button id="sculptCompare" disabled>正在试算…</button>
+        <button id="sculptAccept" class="primary">替换并试算</button>
+        <button id="sculptDismiss">忽略提案</button>
+        <small>仅试用世界坐标笔迹。沿用本场景、原稿和输出目录。</small>
+        <button id="sculptCode">展开笔迹数据</button>
+        <textarea id="sculptStrokes" aria-label="世界坐标笔迹" spellcheck="false"></textarea>
+        <button id="sculptCopy">复制笔迹</button>
+        <button id="sculptReturn">返回画笔</button>
+      </div>
     </div>
   </div>`;
 }
