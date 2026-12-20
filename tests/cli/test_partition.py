@@ -6,7 +6,7 @@ import unittest
 
 from tests.regression.partition import fixture
 from toolchain.projects.project import read_object, scratch_dir, write_json
-from toolchain.projects.validate import validate
+from toolchain.projects.validate import Check, validate
 
 
 class Partition(unittest.TestCase):
@@ -28,6 +28,14 @@ class Partition(unittest.TestCase):
         self.assertEqual(self.problems(), {})
         self.spec.update(follow="", cells=[])
         self.assertEqual(self.problems(), {})
+
+    def test_uncommitted_self_link(self):
+        write_json(self.file, {"name": "solo", "entities": []})
+        self.rows[0]["scene"] = "scenes/main.json"
+        check = Check(self.project)
+        check.file = "scenes/main.json"
+        check.scene(self.doc)
+        self.assertEqual([i["path"] for i in check.issues], ["/partition/cells/0/scene"])
 
     def test_registry(self):
         self.rows.extend([self.rows[0], {"id": "wharf/bad", "scene": "scenes/main.json"}])
