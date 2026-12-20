@@ -12,7 +12,7 @@ import bpy
 
 
 def make(folder):
-    folder.mkdir()
+    folder.mkdir(parents=True)
     assets = Path(__file__).resolve().parents[3] / "templates/locomotion/assets"
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.context.scene.render.fps = 30
