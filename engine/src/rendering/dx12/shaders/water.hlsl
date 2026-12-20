@@ -29,8 +29,20 @@ SeaPoint SeaVS(uint id : SV_VertexID) {
     float azimuth=(id%sides)*(2*Pi/grid.x);
     float ring=(id/sides)/grid.y;
     float radius=6*(exp2(grid.z*ring)-1);
-    float2 xz=frame.eyeTime.xz+radius*float2(cos(azimuth),sin(azimuth));
     float4 tide=sea[0].tide;
+    // The visible horizon is set by the atmosphere, not the camera's
+    // object budget. Extend only the outer band. The original grid,
+    // spectrum and sampled world heights stay unchanged near the player.
+    float altitude=frame.eyeTime.y-tide.x;
+    bool distant=frame.airLUT.x && !frame.ground.w && altitude>0;
+    if(distant){
+        float dip=-airTangent(min(AtmosphereKm,altitude*frame.airScale.x));
+        float limit=max(50,altitude*sqrt(saturate(1-dip*dip))/max(dip,1e-6));
+        // Ring identity is integral. A normalized quotient can miss 1
+        // by an ulp when division is lowered to reciprocal multiplication.
+        radius=(id/sides)==uint(grid.y) ? limit : min(radius,limit);
+    }
+    float2 xz=frame.eyeTime.xz+radius*float2(cos(azimuth),sin(azimuth));
     float y=tide.x, old=tide.x;
     float2 slope=0;
     // Suppress only frequencies that the rings can no longer resolve.
@@ -48,6 +60,9 @@ SeaPoint SeaVS(uint id : SV_VertexID) {
     p.slope=slope;
     p.world=float3(xz.x,y,xz.y);
     p.clip=mul(frame.vp,float4(p.world,1));
+    // D32 reverse Z. Leave zero reserved for the sky pass, and keep
+    // the sloping last band behind all genuinely in-range surfaces.
+    if (distant) p.clip.z=max(p.clip.z,p.clip.w*1e-11);
     p.clip.xy+=frame.raster.zw*float2(2,-2)*frame.screen.zw*p.clip.w;
     p.old=mul(frame.previousVP,float4(xz.x,old,xz.y,1));
     return p;
@@ -193,10 +208,13 @@ float3 oceanColor(SeaPoint i,float depth,bool traced) {
     }
     uint3 cells=lightCells(i.clip.xy,depth);
     water+=localWater(world,v,n,body,.215,dx,dy,cells,traced);
-    if (foamWidth>0) {
-        float band=foamWidth*(.64+.61*a.x+.26*sin(t*1.71+p.x*.6+p.y*.32));
+    if (foamWidth>0 && bed.a>0) {
+        // Noise breaks up the foam only where the bottom is close.
+        // Integrate unresolved details to their mean at long distance.
+        float band=foamWidth*(.64+.61*lerp(a.x,.5,smoothstep(.3,1.1,pixel))+.26*sin(t*1.71+p.x*.6+p.y*.32));
         float shore=1-smoothstep(0,band,thickness);
-        float foam=smoothstep(.4,.93,shore+b.x*.50+c.x*.36-.31);
+        float detail=lerp(b.x,.5,smoothstep(.12,.37,pixel))*.5+lerp(c.x,.5,smoothstep(.055,.16,pixel))*.36;
+        float foam=smoothstep(0,.12,shore)*smoothstep(.4,.93,shore+detail-.31);
         water=lerp(water,sea[0].foam.rgb*irradiance,foam);
     }
     return fog(clamp(water,0,128),-v,distance(frame.eyeTime.xyz,world));
