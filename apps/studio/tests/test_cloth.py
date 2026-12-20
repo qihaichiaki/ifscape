@@ -134,6 +134,20 @@ class CapsuleEditing(TestCase):
         self.op("redo")
         self.assertEqual(self.s.doc.current["entities"]["cloak"]["mesh"]["cloth"]["capsules"], updated)
 
+    def test_preview_attachment_keeps_prefab_offsets_and_runtime_id_free(self):
+        data = self.op("catalog.preview", source="prefab:mantle")["item"]
+        self.assertEqual(data["attachment"]["position"], [0, 0.136, -0.177])
+        args = dict(add=[dict(source="prefab:mantle", parent="actor", parentNode="spine_03")])
+        plan = self.op("plan", **args)
+        self.assertEqual(
+            plan["additions"], [dict(id="actor_mantle", prefab="mantle", parent="actor", parentNode="spine_03")]
+        )
+        self.assertFalse(self.s.doc.patch)
+        self.op("compose", **args)
+        self.assertEqual(self.s.doc.current["entities"]["actor_mantle"]["position"], [0, 0.136, -0.177])
+        self.op("undo")
+        self.assertFalse(self.s.doc.patch)
+
     def test_invalid_bone_radius_and_parent(self):
         for change in (dict(nodeA="lost"), dict(nodeB="#9999"), dict(radius=0), dict(a=[False, 0.04, 0])):
             with self.subTest(change=change), self.assertRaises(Problem):

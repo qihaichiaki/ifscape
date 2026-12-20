@@ -6,7 +6,7 @@ from pathlib import Path
 import shutil
 
 from browser import browser, cli, page_for, require, server, shot
-from cloth_editor import run_cloth
+from cloth_editor import lantern, run_cloth
 from editing import command, inspect, point, press
 from fixtures import build_player
 from apps.studio.tests.environment import ROOT
@@ -203,6 +203,7 @@ def main():
     path = args.work / "第三人称"
     shutil.copytree(ROOT / "templates/locomotion", path)
     shutil.copyfile(path / ORIGINAL, path / MODEL)
+    lantern(path)
     game = Project.load(str(path))
     home = args.work / "home"
     home.mkdir()
