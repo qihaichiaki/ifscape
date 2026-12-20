@@ -199,6 +199,21 @@ class StagingTests(unittest.TestCase):
             self.assertEqual((target.read_bytes(), stamp.read_bytes()), prior)
             self.assertEqual(set(directory.iterdir()), existing)
 
+    def test_native_studio_mounts_a_single_unpublished_input_without_touching_the_project(self):
+        folder = self.root / "windows"
+        source = folder / ".input/bird.json"
+        source.parent.mkdir(parents=True)
+        source.write_bytes(b'{"steps":[]}')
+        stage(self.project, folder, "windows", dev=True, sequence=source)
+        candidate = folder / "bin/data/assets/inputs/bird.json"
+        self.assertEqual(candidate.read_bytes(), source.read_bytes())
+        self.assertFalse((self.assets / "inputs").exists())
+        for kwargs in ({}, {"release": True}, {"dev": True, "release": True}):
+            with self.assertRaisesRegex(ValueError, "track candidate"):
+                stage(self.project, folder, "windows", sequence=source, **kwargs)
+        stage(self.project, folder, "windows", dev=True)
+        self.assertFalse(candidate.exists())
+
     def test_no_write_through_linked_output(self):
         data = self.sync("windows")
         external = self.root / "outside"
