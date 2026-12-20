@@ -50,6 +50,12 @@
 
 新建时会复制示例并分配独立存档 ID。请修改新工程，保留 `Engine` 内的原例。学习资料包括 [场景](Engine/docs/scenes.md)、[角色](Engine/docs/character3d.md)、[形态键](Engine/docs/morph3d.md)、[导航](Engine/docs/navigation3d.md)、[材质](Engine/docs/materials.md)、[光照](Engine/docs/lighting.md)、[声音](Engine/docs/audio.md) 和 [Studio 三维编辑](Engine/docs/studio-3d.md)。资料中的 `python ifscape.py` 在工作包根目录可换成 `.\Ifscape.Cli.exe`，引用引擎自带示例时使用 `.\Engine\examples\…`。
 
+## 从已有作品开始独立试验
+
+先在工作台保存草稿。回到工程库选中作品，点「从此新建」，填写名称与父目录，再点「核对复制内容」。检查包含项、遗漏项、体积和新存档 ID，特别留意美术原件、授权和自定义插件。取消勾选 `art` 会跳过该目录中的全部内容。出现中途修改提示时请重新核对。
+
+点「创建独立工程」后会选中新作品，打开工作台之前不会运行工程代码。新游戏的存档与原作分开，原来的反馈、工作台历史和 Git 仓库不会进入新工程。命令行使用 `.\Ifscape.Cli.exe new '..\蓝港 试验' --from '..\MyGame' --preview --json`。[完整复制范围与确认命令](Engine/docs/build.md#用现有工程启动独立试验)。
+
 ## 构建与导出
 
 1. 在 Studio 保存改动。回到工程库，选择你的工程，点「构建与导出」。核对来源路径和存档 ID。

@@ -8,7 +8,8 @@ import json
 import os
 import sys
 
-from toolchain.projects.project import TEMPLATES, VERSION, WINDOWS_RENDERERS, Problem, scratch_dir
+from apps.cli import create
+from toolchain.projects.project import VERSION, WINDOWS_RENDERERS, Problem, scratch_dir
 
 
 # Preserve command discovery order while avoiding unrelated tool imports on
@@ -81,14 +82,9 @@ def parser(active=None):
     preview.add_argument("--port", type=_integer(0, 65535), default=8174, help="loopback port, 0 chooses a free port")
     preview.add_argument("--serve-seconds", type=_integer(1), help="stop hosting after N seconds")
     command("list", "List games in the engine checkout")
-    new = command("new", "Create a standalone game in games/<id> or at an explicit path")
+    new = command("new", "Create an independent game from an installed starter or a selected project")
     new.add_argument("target", help="id, ./relative/path or absolute path to a new directory")
-    new.add_argument("--template", choices=TEMPLATES, help="defaults to basic3d in Lua kits, 2d in source builds")
-    ids = new.add_mutually_exclusive_group()
-    ids.add_argument("--id", help="choose a specific internal game id")
-    ids.add_argument(
-        "--auto-id", action="store_true", help="allocate a short independent save id, even for a valid folder id"
-    )
+    create.options(new)
     new.add_argument("--title", help="game title, including Unicode")
     for name, description in descriptions.items():
         if not full and active != name:
@@ -315,6 +311,9 @@ def main(argv=None):
     try:
         args = _parse(argv)
         module = import_module(_MODULES[args.command]) if args.command in _MODULES else None
+        if args.command == "new":
+            emit(create.create(args))
+            return 0
         if args.command in ("paths", "hub", "guide"):
             result = module.dispatch(args)
             emit(result)

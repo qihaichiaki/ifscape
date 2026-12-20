@@ -83,6 +83,20 @@ try {
         # workshop.py supplies a newly extracted kit and a single test project.
         Select-HubRow Projects $env:IFSCAPE_TEST_GAME
         Export-HubView 'library'
+        Invoke-HubButton Fork
+        (Get-HubControl Parent).Text = $Work
+        (Get-HubControl GameName).Text = 'independent-preview'
+        Invoke-HubButton Save
+        Wait-HubReady { !(Get-HubControl Busy).IsIndeterminate }
+        if (!(Get-HubControl ForkReview).IsVisible -or
+            !(Get-HubControl ForkInputs).Text.Contains('game.json') -or
+            (Test-Path -LiteralPath (Join-Path $Work 'independent-preview'))) {
+            throw 'The independent copy preview failed or created its destination'
+        }
+        Export-HubView 'fork-preview'
+        (Get-HubControl GameName).Text = 'another-name'
+        if ((Get-HubControl ForkReview).IsVisible) { throw 'A changed destination kept the old copy preview' }
+        Invoke-HubButton Back
         if ($env:IFSCAPE_TEST_NATIVE -eq '1') {
             Invoke-HubButton NativePlay
             Wait-HubReady { !(Get-HubControl Busy).IsIndeterminate } 90

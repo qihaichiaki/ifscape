@@ -38,11 +38,14 @@ def folders(path, rules=None):
     return visible
 
 
-def record(folder, *, remove=False):
+def record(folder, *, remove=False, direct=False):
     path = history_file()
 
     def check():
-        workspace.guard_project(folder)
+        if direct:
+            workspace.direct_policy().guard_project(folder)
+        else:
+            workspace.guard_project(folder)
 
     with locations.lock(path.with_suffix(".lock")):
         # Edit the stored paths, never the filtered view. An exclusion can be
