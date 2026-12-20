@@ -2,6 +2,7 @@
 
 from pathlib import Path
 
+from toolchain.projects.prefabs import origins
 from .document import Document, entity_path, require
 
 
@@ -24,11 +25,11 @@ class SceneLibrary:
         doc = self.cache.get(path)
         if self.inspected and self.inspected.scene == path:
             doc = self.inspected
-        if doc is None or any(s.versions["resources"].get(k) != v for k, v in doc.hashes.items()):
+        if doc is None or not doc.sources_match(s.versions):
             doc = Document(s.project, path)
         require(
-            all(s.versions["resources"].get(k) == v for k, v in doc.hashes.items()),
-            "场景已在外部修改。请在新会话中核对。",
+            doc.sources_match(s.versions),
+            "场景或预制件已在外部修改。请先核对资源更新。",
             "source_conflict",
             file=path,
         )
@@ -46,6 +47,14 @@ class SceneLibrary:
                     and file.stat().st_nlink == 1
                     and file.read_bytes() == doc.raw[name],
                     "场景文件已在外部更改。",
+                    "source_conflict",
+                    file=name,
+                )
+            for name, data in doc.library.files.items():
+                file = s.project.path / name
+                require(
+                    file.resolve() == file and file.is_file() and file.read_bytes() == data,
+                    "预制件已在外部更改。请先核对资源更新。",
                     "source_conflict",
                     file=name,
                 )
@@ -86,7 +95,7 @@ class SceneLibrary:
             "dimension": "3d" if doc.three else "2d",
             "editor": s.doc.scene == path,
             "entry": s.project.game["scene"] == path,
-            "entities": len(doc.rows),
+            "entities": len(doc.current["entities"]),
             "prefabs": len(scene.get("prefabs", {})),
             "content": doc.content,
             "revision": s.revision,
@@ -98,15 +107,21 @@ class SceneLibrary:
         require(isinstance(key, str) and key, "请指定对象 ID。")
         found = key in live.get("entities", {})
         result.update(id=key, present=found)
-        if key not in doc.rows:
+        if key not in doc.current["entities"]:
             return {**result, "origin": "runtime" if found else "missing"}
-        row = doc.rows[key]
+        member = doc.instances.members.get(key)
+        root = doc.instances.owner(key)
+        row = member.local(doc.rows) if member else doc.rows[key]
+        index = list(doc.rows).index(root)
         result.update(
             origin="scene",
             path=entity_path(key),
-            index=list(doc.rows).index(key),
+            index=index,
             fields=row,
         )
-        if row.get("prefab"):
-            result["prefab"] = scene["prefabs"][row["prefab"]]
+        if member:
+            result["instance"] = member.summary()
+            result["sourcePath"] = f"/entities/{index}" + member.path
+            result["origins"] = origins(scene, path, index, doc.library, member.path)
+            result["prefab"] = {k: v for k, v in member.inherited.items() if k != "children"}
         return result

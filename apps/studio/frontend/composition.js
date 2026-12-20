@@ -26,6 +26,11 @@ export async function compose(app,action){
   if(s.content!==player.content||player.last.scene!==s.editorScene){
     app.toast('请先回到当前草稿的开局场景。',true);return;
   }
+  const child=ids.map(id=>s.document.instances?.[id]).find(m=>m?.path&&!ids.includes(m.root));
+  if(child){
+    app.toast('请在检查器返回实例根 '+child.root+'，再整组复制或移除。');
+    return;
+  }
   if(!player.native||player.playing||player.stopped)await player.operate('pause');
   if(action==='duplicate'){
     const result=await app.op('compose',{copy:{ids}},s.revision);
@@ -110,7 +115,8 @@ function array(app,s){
       const step=args.copy.step.map(num);
       message.className='';
       message.textContent='将新增 '+plan.additions.length+' 个对象　·　每份步进 [ '+step.join(', ')+' ]'+
-        (step.every(v=>v===0)?'　·　副本会重叠':'');
+        (step.every(v=>v===0)?'　·　副本会重叠':'')+
+        (plan.visualCount>plan.visuals.length?'　·　预览只显示前 64 个节点':'');
       apply.disabled=false;
     }catch(e){error(errorText(e));}
     finally{painting=false;if(changed&&valid())paint();}

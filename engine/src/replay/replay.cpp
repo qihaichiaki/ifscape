@@ -250,11 +250,10 @@ void Runtime::apply(const Json& step,Json& report,const fs::path& output,StepTra
         if (step.contains("atTick")) report["snapshots"].back()["tick"]=step["atTick"];
     } else if (op == "capture") {
         const auto name=step.at("name").get<std::string>();
-        if (step.value("gameOnly",false)) {
-            if (!live_->graphics) throw std::runtime_error("capture needs a renderer");
-            submit(false);
-            live_->graphics->draw(c,width_,height_,true);
-        } else present(true);
+        if (step.value("gameOnly", false))
+            drawGameOnly();
+        else
+            present(true);
         Json item={{"frame",c.frame},{"name",name}};
         if (step.contains("atTick")) item["tick"]=step["atTick"];
         const uint64_t bytes=uint64_t(width_)*height_*4;

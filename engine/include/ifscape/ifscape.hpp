@@ -5,6 +5,7 @@
 #include <nlohmann/json.hpp>
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -105,6 +106,9 @@ struct MorphWeight3D {
     bool operator==(const MorphWeight3D&) const = default;
     void validate() const;
 };
+namespace animation {
+struct GraphState;
+}
 struct Mesh {
     std::string model, texture, animation;
     Color color{1};
@@ -127,6 +131,8 @@ struct Mesh {
     std::vector<AnimationLayer3D> layers;
     std::vector<PoseConstraint3D> constraints;
     std::vector<MorphWeight3D> morphs;
+    // Runtime-only, copy-on-write playback. Cleared by play/crossFade and independent players.
+    std::shared_ptr<animation::GraphState> graph;
     // Overrides are applied after clips and layers. Clear one with std::nullopt.
     void morph3D(std::string_view node, std::string_view target, std::optional<float> weight);
     void play(std::string clip, bool repeat = true, float rate = 1);
@@ -277,6 +283,8 @@ public:
     const Entity& get(const std::string& id) const;
     Entity* find(const std::string& id);
     Entity& create(std::string id, std::string prefab = {});
+    // A sparse change applies to this instance only. Children use root/name ids.
+    Entity& create(std::string id, const std::string& prefab, const Json& changes);
     void destroy(const std::string& id); // includes descendants
     const std::map<std::string,Entity>& entities() const { return objects_; }
     // Sparse, keyed by entity ID. Pass std::nullopt to remove a component.
@@ -292,7 +300,8 @@ public:
     Vec3 localPoint(const std::string& id,Vec3 worldPoint) const;
     Vec3 worldPoint(const std::string& id,Vec3 localPoint) const;
     void validate() const;
-    static World fromJson(const Json& description);
+    using PrefabLoader = std::function<Json(const std::string&)>;
+    static World fromJson(const Json& description, const PrefabLoader& readPrefab = {});
     Json toJson() const;
 private:
     friend class Physics;
@@ -305,6 +314,8 @@ private:
     std::map<std::string,Emitter3D> emitters_;
     std::map<std::string,AcousticZone> zones_;
     void loadAcoustics(const std::string& id,const Json& source);
+    Entity& spawnPrefab(const std::string& id, const std::string& prefab, const Json& changes, bool validateNow);
+    void validateEntity(const std::string& id, const Entity& entity) const;
 };
 
 struct Action {
@@ -597,6 +608,7 @@ private:
     friend class Runtime;
     friend class SoundBank;
     friend class AnimationPlayer3D;
+    friend class AnimationGraph3D;
     class Runtime* runtime_ = nullptr;
     struct Session* session_ = nullptr;
 };

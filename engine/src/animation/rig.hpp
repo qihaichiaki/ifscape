@@ -51,6 +51,12 @@ struct Pose {
     std::vector<std::vector<Mat4>> palettes;
     std::vector<float> morphs;
 };
+struct LocalPose {
+    std::vector<Node> nodes;
+    std::vector<float> morphs;
+    void blend(const LocalPose& target, float weight);
+};
+struct PoseTransition;
 struct Rig {
     std::vector<Node> nodes;
     Hierarchy hierarchy;
@@ -62,7 +68,9 @@ struct Rig {
     size_t morphIndex(std::string_view node,std::string_view target) const;
     const MorphSlot& morphSlot(size_t node) const;
     Pose bindPose;
-    Pose evaluate(const Mesh& mesh) const;
+    LocalPose sample(const std::string& model, const std::string& name, float time, bool loop) const;
+    LocalPose basePose(const Mesh& mesh, bool lod = false) const;
+    Pose evaluate(const Mesh& mesh, bool lod = false) const;
     void constrain(const Mesh& mesh,Pose& pose,const Hierarchy& order) const;
     static Rig load(Assets& assets,const std::string& file);
 };
@@ -84,6 +92,7 @@ private:
         std::vector<AnimationLayer3D> layers;
         std::vector<PoseConstraint3D> constraints;
         std::vector<MorphWeight3D> morphs;
+        std::shared_ptr<const PoseTransition> transition;
         Pose pose;
     };
     std::map<std::string,Rig> rigs_;

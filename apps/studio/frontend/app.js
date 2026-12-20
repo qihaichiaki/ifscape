@@ -465,6 +465,10 @@ class Workbench{
     else if(action==='sequence')await showSequence(this);
     else if(action==='controller')await showController(this);
     else if(action==='only')this.select(s.selection);
+    else if(action==='instanceRoot'){
+      const root=s.document.instances?.[s.selection]?.root;
+      if(root)await this.select(root);
+    }
     else if(action==='view')this.op('view',{mode:key});
     else if(action==='space')this.op('view',{space:s.view.space==='local'?'world':'local'});
     else if(['grid','snap','lightIcons'].includes(action))this.op('view',{[action]:!s.view[action]});

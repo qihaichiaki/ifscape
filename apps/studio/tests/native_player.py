@@ -6,10 +6,37 @@ from pathlib import Path
 import time
 
 from browser import browser, cli, page_for, require, server, shot
-from collision import fixture
+from collision import fixture as gates
 from editing import command, inspect
 from toolchain.sessions.player import alive
 from toolchain.sessions.runner import png_size
+
+
+def fixture(work):
+    game = gates(work)
+    script = game.path / game.game["script"]
+    script.write_text(
+        script.read_text(encoding="utf-8").replace(
+            "return {", 'return {draw = function(c) c.rect(16, 16, 48, 48, "#ff00ff") end,', 1
+        ),
+        encoding="utf-8",
+    )
+    return game
+
+
+def has_hud(page, image):
+    return page.evaluate(
+        """async src => {
+          const frame = new Image();
+          frame.src = src;
+          await frame.decode();
+          const ctx = document.createElement('canvas').getContext('2d');
+          ctx.drawImage(frame, 0, 0);
+          const [r,g,b] = ctx.getImageData(32,32,1,1).data;
+          return r > 240 && g < 15 && b > 240;
+        }""",
+        image,
+    )
 
 
 def exercise(page, run, game, reports):
@@ -39,6 +66,8 @@ def exercise(page, run, game, reports):
     initial = run.op("capture", {"view": "game"})["result"]
     png = base64.b64decode(initial["png"].split(",")[1], validate=True)
     require(initial["source"]["ticks"] == 10 and png_size(png) == (1280, 720), initial["source"])
+    require(has_hud(page, initial["png"]), "Game capture omitted the authored Lua HUD")
+    require(not has_hud(page, run.op("capture", {"view": "scene"})["result"]["png"]), "HUD occluded the editor")
     (reports / "native.png").write_bytes(png)
     steps = [
         {"op": "key", "key": "A", "down": True},
@@ -65,6 +94,7 @@ def exercise(page, run, game, reports):
     saved = run.op("feedback.save", {"note": "原生工作台回放与反馈"})["result"]
     require(saved["platform"] == "windows", saved)
     packet = run.op("feedback.get", {"ref": saved["id"]})["record"]
+    require(has_hud(page, packet["screenshot"]), "F8 evidence omitted the authored Lua HUD")
     require(packet["anchor"]["ticks"] == tick and packet["interval"]["events"][0]["tick"] == 12, "Lost anchor")
     require(run.op("feedback.open", {"ref": saved["id"]})["result"]["verified"], "Native replay drifted")
     command(page, run, "seek", {"tick": 12})

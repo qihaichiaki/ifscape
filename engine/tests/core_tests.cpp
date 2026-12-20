@@ -4,6 +4,10 @@
 #include <ifscape/input_track.hpp>
 #include <ifscape/motion3d.hpp>
 #include <ifscape/animation3d.hpp>
+#include <ifscape/animation_graph3d.hpp>
+#ifdef IFSCAPE_DEV
+#include "playtest/motion.hpp"
+#endif
 #include <ifscape/collision3d.hpp>
 #include <ifscape/character3d.hpp>
 #include <ifscape/footing3d.hpp>
@@ -355,10 +359,12 @@ void motionTests() {
 }
 #include "layer_tests.hpp"
 #include "pose_tests.hpp"
+#include "animation_graph_tests.hpp"
 #include "morph_tests.hpp"
 #include "animation3d.hpp"
 void socketTests() {
     animation3DTests();
+    animationGraphTests();
     layerTests();
     constraintTests();
     morphTests();
@@ -723,6 +729,7 @@ void effectRateTests(Assets& assets,const fs::path& folder) {
 #include "audio_streams.hpp"
 #include "audio_rooms.hpp"
 #include "acoustic_scenes.hpp"
+#include "prefabs.hpp"
 #include "soundbank.hpp"
 #include "gamepads.hpp"
 #include "collision3d.hpp"
@@ -1804,6 +1811,7 @@ void interactionTests() {
 
 int main() {
     try {
+        prefabTests();
         worldTests(); interactionTests(); gamepadTests(); physicsTests(); sleepingBodyTests(); bodyReplacementTests();
         collision3DTests();
         mesh3DTests();

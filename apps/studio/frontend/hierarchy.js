@@ -142,7 +142,8 @@ export class Hierarchy{
     if(this.scope==='mesh'&&!e.mesh||this.scope==='light'&&!e.light&&!e.probe)return false;
     if(this.scope==='body3d'&&!e.body3d)return false;
     if(!terms.length)return true;
-    const name=[label(e),e.id,e.prefab,e.probe?'探针 probe':'',e.light?'灯光 light':'',...references(e),...Object.keys(e.mesh?.materials||{}),
+    const s=this.app.state,link=s.scene===s.editorScene&&s.document.instances?.[e.id];
+    const name=[label(e),e.id,e.prefab,link?.name,link?.file,e.probe?'探针 probe':'',e.light?'灯光 light':'',...references(e),...Object.keys(e.mesh?.materials||{}),
       ...(e.body3d?[e.body3d.sensor?'触发区 sensor':'阻挡 solid',e.body3d.shape||'box',e.body3d.type||'static',
         e.body3d.model,e.body3d.shape==='mesh'?'静态网格':'']:[]),
       this.slots.get(e.mesh?.model),this.slots.get(e.mesh?.lodModel)].join(' ').toLowerCase();
@@ -177,15 +178,17 @@ export class Hierarchy{
       if(!include.has(e.id))return '';
       const children=groups.get(e.id)||[],open=filtering||!this.collapsed.has(e.id);
       const type=e.body3d&&!e.mesh?'collision':e.mesh&&live?'cube':e.probe?'probe':e.light?'sun':e.prefab?'prefab':e.mesh?'cube':e.sprite?'image':'axis';
-      const id=esc(e.id),name=esc(label(e)),on=selected.has(e.id),dim=hidden.has(e.id);
-      const title=[label(e),label(e)!==e.id?e.id:'',file(e),remote?s.scene+' · 现场只读':live?'动态对象 · 只读':''].filter(Boolean).join(' · ');
+      const link=!remote&&s.document.instances?.[e.id];
+      const short=link?.path&&!e.properties?.name?e.id.split('/').at(-1):label(e);
+      const id=esc(e.id),name=esc(short),on=selected.has(e.id),dim=hidden.has(e.id),named=name!==id&&!link?.path;
+      const title=[short,short!==e.id?e.id:'',link?.name,link?.file,file(e),remote?s.scene+' · 现场只读':live?'动态对象 · 只读':''].filter(Boolean).join(' · ');
       if(matches.has(e.id))this.results.push(e.id);
       const html=`<div role="treeitem" tabindex="0" aria-selected="${on}" data-node="${id}"
-        class="node ${on?'selected':''} ${s.selection===e.id?'primary-node':''} ${dim?'dim':''} ${name!==id?'named':''}"
+        class="node ${on?'selected':''} ${s.selection===e.id?'primary-node':''} ${dim?'dim':''} ${named?'named':''}"
         style="--indent:${indent}" title="${esc(title)}">
         <button class="fold" data-action="fold:${id}" aria-label="展开或折叠" ${children.length&&!filtering?'':'disabled'}>${children.length?icon(open?'down':'right',12):''}</button>
         <span class="node-icon ${type}">${icon(type,15)}</span>
-        <span class="node-label clip"><span class="clip">${name}</span>${name!==id?`<small class="clip">${id}</small>`:''}</span>
+        <span class="node-label clip"><span class="clip">${name}</span>${named?`<small class="clip">${id}</small>`:''}</span>
         <i class="changed-dot" ${this.changed.has(source(e.id))?'':'hidden'}></i>
         <span class="push"></span>${this.eye(e.id,dim)}</div>`;
       return html+(open?children.map(v=>row(v,indent+1)).join(''):'');

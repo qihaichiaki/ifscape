@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import base64
+from io import BytesIO
 from pathlib import Path
 import shutil
 import sys
@@ -14,8 +15,15 @@ if not __package__:
 from tests.support.host import ROOT, native, require
 from tests.support.playtest_driver import Driver
 from toolchain.projects.project import Project, build, read_object, write_json
+from toolchain.paths import TOOLS
+
+sys.path.insert(0, str(TOOLS / "python"))
+from PIL import Image
 
 GAME = """return {
+  draw=function(c)
+    c.rect(550, 300, 180, 120, "#ff00ff")
+  end,
   start=function(c)
     c.state = {distance=c.arrival().distance or 0, age=0}
   end,
@@ -123,6 +131,19 @@ def exercise(exe, reports):
         png = base64.b64decode(image.partition(",")[2], validate=True)
         require(png.startswith(b"\x89PNG\r\n\x1a\n") and len(png) > 1000, "invalid PNG")
         (reports / "observe.png").write_bytes(png)
+        game = command("observe", gameOnly=True, query={})
+        frame = base64.b64decode(game["image"].partition(",")[2], validate=True)
+        (reports / "game.png").write_bytes(frame)
+
+        def center(data):
+            image = Image.open(BytesIO(data)).convert("RGB")
+            return image.getpixel((image.width // 2, image.height // 2))
+
+        require(
+            center(frame) == (255, 0, 255) and center(png) != (255, 0, 255), "game HUD missing or leaked into editor"
+        )
+        require(game["session"] == original["session"], "game capture changed the session")
+        command("observe", gameOnly=True, query=query, expect=False)
         hit = command("observe", query={**query, "point": [640, 360]})
         require("image" not in hit and hit["pick"]["id"] == "cube", hit.get("pick"))
         require("image" not in command("observe", query={**query, "image": False}), "unexpected camera readback")

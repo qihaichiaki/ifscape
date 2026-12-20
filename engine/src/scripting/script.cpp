@@ -757,6 +757,19 @@ struct Script::Impl {
         if (op == "drag") return result(vector(input.drag(str(1, "LEFT"))));
         if (op == "touching") return boolean(c.touching(str(1), str(2)));
         if (op == "entity") return snapshot(c.world.find(str(1)));
+        if (op == "animationGraph3D") {
+            auto& actor = c.world.get(str(1));
+            check(actor.mesh.has_value(), "animationGraph3D requires a mesh");
+            if (lua_gettop(L) == 1)
+                return nullable(script3d::Animations::inspect(*actor.mesh));
+            check(!drawing, "animationGraph3D writes are unavailable in draw");
+            if (lua_isboolean(L, 2) && !lua_toboolean(L, 2)) {
+                AnimationGraph3D::reset(*actor.mesh);
+                return 0;
+            }
+            const auto seconds = lua_isnoneornil(L, 4) ? 1. / 60 : num(4);
+            return result(animations.graph(c, actor, resource(2, "assets/", {".json"}), optionalData(3), seconds));
+        }
         if (op=="worldPoint" || op=="localPoint") {
             const auto id=str(1);
             const auto p=xyz(json(2),false);
@@ -1039,8 +1052,12 @@ struct Script::Impl {
             return 1;
         }
         if (op == "set") set(c.world.get(str(1)), json(2));
-        else if (op == "create") return snapshot(&c.world.create(str(1), str(2, "")));
-        else if (op == "destroy") c.world.destroy(str(1));
+        else if (op == "create") {
+            if (lua_isnoneornil(L, 3))
+                return snapshot(&c.world.create(str(1), str(2, "")));
+            return snapshot(&c.world.create(str(1), str(2), json(3)));
+        } else if (op == "destroy")
+            c.world.destroy(str(1));
         else if (op == "reset") c.reset();
         else if (op == "scene") c.scene(resource(1, "scenes/", {".json"}),optionalData(2));
         else if (op == "post") c.post(str(1), lua_isnoneornil(L, 2) ? Json(nullptr) : json(2));
@@ -1113,6 +1130,7 @@ struct Script::Impl {
                   "trace3D",       "traceAll3D",    "contact3D",
                   "along3D",       "nearest3D",     "look3D",       "animate",      "layer3D",    "socket",     "navBake3D",
                   "constraint3D",  "worldPoint",    "localPoint",   "footing3D",    "morph3D",    "animation3D",
+                  "animationGraph3D",
                   "navLoad3D",     "navSave3D",     "navInspect3D", "navNearest3D", "navPath3D",  "navBlock3D",
                   "navLink3D",     "navSteer3D",    "navReset3D",   "sequence3D",   "sample3D",   "waterAt",
                   "trail",         "ribbon",        "emit",         "freeze",       "region",     "glow", "light2D",

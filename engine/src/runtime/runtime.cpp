@@ -181,7 +181,7 @@ void Runtime::replace(std::string scene,std::optional<uint32_t> seed,const Sessi
     s.scene=scene.empty() ? cfg.at("scene").get<std::string>() : std::move(scene);
     try {
         const auto description = s.data->json(s.scene);
-        c.world=World::fromJson(description);
+        c.world = World::fromJson(description, [&](const std::string& name) { return s.data->json(name); });
         c.world.media_ = s.assets;
         if (!description.contains("camera2d") || !description.at("camera2d").contains("center"))
             c.world.camera2d.center=Vec2(c.width,c.height)*.5f;
@@ -494,6 +494,17 @@ void Runtime::submit(bool diagnostics) {
             c.ui.text(errors_.back().substr(0,140),{20,56},16);
         }
     }
+#endif
+}
+// Repaint the current game tick, including its own screen-space HUD.
+// Feedback, replay and a native Studio pause must agree on this image.
+void Runtime::drawGameOnly() {
+    if (!live_ || !live_->graphics)
+        throw std::runtime_error("capture needs a renderer");
+    submit(false);
+    live_->graphics->draw(context(), width_, height_, true);
+#ifdef IFSCAPE_DEV
+    live_->beforeObserver = nullptr;
 #endif
 }
 void Runtime::present(bool finish, FrameSample* sample) {

@@ -125,7 +125,13 @@ Json Playtest::session(const Json& request, bool allowPreview) {
                 starts.push_back(item.at("ticks"));
         } else if (action == "observe") {
             const auto& query = request.at("query");
-            result = rt_.observe(query);
+            if (request.value("gameOnly", false)) {
+                if (!query.is_object() || !query.empty())
+                    throw std::invalid_argument("a game-only frame cannot include observer overrides");
+                rt_.drawGameOnly();
+                result = {{"frame", rt_.context().frame}, {"generation", rt_.generation_}};
+            } else
+                result = rt_.observe(query);
             if (query.value("image", true) && !query.contains("inputTrack") && !query.contains("point") &&
                 !query.value("onlyMotion", false) && !query.value("onlySequence", false))
                 result["image"] = pngUrl(rt_.live_->graphics->capture());

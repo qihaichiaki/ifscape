@@ -109,6 +109,8 @@ class Dependencies:
                                 kind = "scene"
                             elif name.endswith(".sound.json"):
                                 kind = "soundBank"
+                            elif name.endswith(".prefab.json"):
+                                kind = "prefab"
                             else:
                                 kind = "data"
                             self._add(name, at, target, kind)

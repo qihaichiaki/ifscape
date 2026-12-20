@@ -2,8 +2,7 @@
 // the private engine canvas, never into either of the two visible views.
 import {$,$$,btn,esc,icon,clamp,num,errorLabel} from './ui.js';
 import {add,sub,mul,dot,unit,boxCorners,cameraBasis,rad,deg} from './geometry.js';
-import {bounds} from './staging.js';
-import {visual,liftOf} from './placement.js';
+import {visual,visualGroup,groupBounds,liftOf} from './placement.js';
 import {showLighting} from './lighting.js';
 import {showMotion} from './motion.js';
 
@@ -14,6 +13,14 @@ const studioLight={
 };
 function sample(entry,scene){
   const item=visual(entry),obj={id:'subject',...item};
+  if(entry.members?.length){
+    const additions=visualGroup(entry,obj),info=groupBounds(scene,additions);
+    if(additions.some(row=>row.mesh))return {additions,box:info,environment:studioLight};
+    // No model to frame. Use the first light or probe on the same
+    // reference objects as single-source previews.
+    const source=additions.find(row=>row.light||row.probe);
+    if(source&&source!==obj)return sample({visual:{light:source.light,probe:source.probe,rotation:source.rotation}},scene);
+  }
   if(item.probe&&!item.mesh){
     // White diffuse and chrome, with no direct light or local capture.
     const ball=(id,x,metallic,roughness)=>({id,position:[x,0,0],scale:[1.7,1.7,1.7],
@@ -33,7 +40,7 @@ function sample(entry,scene){
       environment:{...studioLight,ambient:'#343f58',intensity:.06},
       box:{center:[0,.65,0],lo:[-1.65,0,-1.4],hi:[1.65,1.45,1.4]}};
   }
-  const info=bounds(scene,{subject:obj},['subject']);
+  const info=groupBounds(scene,[obj]);
   const box=info.approximate?{center:[0,0,0],lo:[-1,-1,-1],hi:[1,1,1]}:info;
   return {additions:[obj],box,environment:studioLight};
 }
@@ -101,7 +108,7 @@ export class Catalog{
   }
   card(item){
     const {source,label,kind}=item,ic=kind==='light'?'sun':kind==='probe'?'probe':kind==='prefab'?'prefab':'cube';
-    const path=esc(source),tip=kind==='model'||kind==='probe'?source:labels[kind]+' · '+label;
+    const path=esc(source),tip=kind==='model'||kind==='probe'?source:labels[kind]+' · '+(item.file||label);
     return `<button class="asset placeable" data-source="${path}" data-action="asset:${path}"
       title="${esc(tip)} · 拖到场景放置，单击查看">
       <span class="thumb ${kind}">${icon(ic,28)}</span>
@@ -135,7 +142,8 @@ export class Catalog{
       }
       const button=this.visible.values().next().value;
       const key=button.dataset.source,item=this.cards.get(key);
-      const bytes=this.files.get(item?.visual.mesh?.model||item?.visual.probe?.map)?.bytes||0;
+      const paths=new Set(item?[item.visual,...(item.members||[])].map(v=>v.mesh?.model||v.probe?.map):[]);
+      const bytes=[...paths].reduce((sum,name)=>sum+(this.files.get(name)?.bytes||0),0);
       // Avoid opening an unbounded model library in the game's media cache.
       // Large entries remain available by explicit click.
       if(item&&!this.cache.has(key)&&this.cache.size<80&&bytes<=4*1024**2&&this.bytes+bytes<=32*1024**2){
@@ -200,9 +208,10 @@ export class Catalog{
     catch(error){app.error(error);return;}
     const kind=labels[entry.kind],file=this.files.get(entry.source);
     const probe=file?.probe;
-    const size=probe?`${probe.size}² · ${probe.levels} 级 · 镜面与漫反射`:entry.box||entry.visual.probe?
-      bounds(scene,{item:visual(entry)},['item']).size.map(num).join(' × '):'按原点放置';
-    const identity=file?entry.source+' · '+(file.bytes/1024).toFixed(1)+' KB':entry.source;
+    const size=probe?`${probe.size}² · ${probe.levels} 级 · 镜面与漫反射`:entry.box||entry.visual.probe||entry.members?
+      groupBounds(scene,visualGroup(entry,{id:'item',...visual(entry)})).size.map(num).join(' × '):'按原点放置';
+    const identity=file?entry.source+' · '+(file.bytes/1024).toFixed(1)+' KB':entry.file||entry.source;
+    const parts=entry.memberCount?` · 含 ${entry.memberCount} 个子节点${entry.memberCount>=64?'，预览只显示前 64 个节点':''}`:'';
     const fields=[['placeYaw','转向 °',0,15],['placeSize','大小 ×',1,.1],['placeLift','抬高',liftOf(entry),.25]];
     app.modal(kind+' · '+entry.label,`<div class="catalog-stage"><canvas id="modelView" width="960" height="530" aria-label="旋转查看资源"></canvas>
       <small>拖动环绕 · 滚轮推拉 · 双击复位</small>
@@ -212,7 +221,7 @@ export class Catalog{
       ${fields.map(([id,label,value,step])=>`<label>${label}<input type="number" id="${id}" value="${value}" step="${step}"></label>`).join('')}</div>
       <p class="hint">点击场景放置，Shift 单击可连续布景。${probe?'新建 8 × 4 × 8 米局部探针，采集点在中心。':
         entry.kind==='collider'?'半透明盒仅供定位。游戏中不可见，放置后可在检查器调整碰撞。':
-        entry.kind==='prefab'?'将保留预制体引用。':''}</p>
+        entry.kind==='prefab'?'保留预制件引用'+parts+'。':''}</p>
       <div id="placeError" class="error"></div>${extra}`,
       (probe?btn('useEnvironment','sun','在镜头与光照中试用这张光照图','用作环境'):'')+
       (entry.kind==='model'?btn('assetMotion','timeline','在独立灯光中查看此模型动作','动作与挂点'):'')+

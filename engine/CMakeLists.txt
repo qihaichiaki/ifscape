@@ -30,6 +30,8 @@ target_compile_definitions(ifscape_codecs PRIVATE _CRT_SECURE_NO_WARNINGS)
 add_library(ifscape_core STATIC
   src/animation/animation.cpp
   src/animation/animation3d.cpp
+  src/animation/animation_graph3d.cpp
+  src/animation/graph.cpp
   src/animation/constraints.cpp
   src/animation/footing3d.cpp
   src/animation/document.cpp
@@ -57,6 +59,7 @@ add_library(ifscape_core STATIC
   src/runtime/menu.cpp
   src/runtime/runtime.cpp
   src/scene/motion3d.cpp
+  src/scene/prefabs.cpp
   src/scene/sequence3d.cpp
   src/scene/world.cpp
   src/scripting/script.cpp

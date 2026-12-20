@@ -1,4 +1,5 @@
 #include "components.hpp"
+#include "prefabs.hpp"
 #include "swell.hpp"
 #include "assets/assets.hpp"
 #include "audio/soundbank.hpp"
@@ -251,20 +252,11 @@ void loadEntity(Entity& entity, const Json& source) {
     read(source,"light",entity.light);
     read(source,"probe",entity.probe);
 }
-Json expand(const Json& templates, const Json& source) {
-    if (!source.contains("prefab")) return source;
-    const auto name = source.at("prefab").get<std::string>();
-    require(templates.contains(name),"unknown prefab '" + name + "'");
-    Json object = templates.at(name);
-    require(object.is_object() && !object.contains("prefab"),"prefabs must be flat objects");
-    object.merge_patch(source);
-    return object;
-}
 template<int N> bool finiteVector(const glm::vec<N,float>& v) {
     for (int i=0;i<N;++i) if (!std::isfinite(v[i])) return false;
     return true;
 }
-bool assetPath(std::string_view path);
+using scene::assetPath;
 template<class Body> void validateBody(const Entity& e, const Body& b) {
     // Called before mutating either physics world, including for runtime edits.
     auto check=[&](bool ok,const char* why) {
@@ -371,12 +363,14 @@ void Mesh::morph3D(std::string_view node,std::string_view target,std::optional<f
     else morphs.erase(it);
 }
 void Mesh::play(std::string clip, bool repeat, float rate) {
+    graph.reset();
     if (animation != clip) time = 0;
     animation = std::move(clip); loop = repeat; speed = rate;
     blendAnimation.clear(); blendWeight=fadeSeconds=blendTime=0;
 }
 void Mesh::crossFade(std::string clip,float seconds,bool repeat,float rate) {
     require(std::isfinite(seconds) && seconds>=0 && std::isfinite(rate),"invalid animation transition");
+    graph.reset();
     if (seconds==0 || clip.empty()) { play(std::move(clip),repeat,rate); return; }
     if (clip==blendAnimation) {
         blendLoop=repeat; blendSpeed=rate; fadeSeconds=seconds;
@@ -423,24 +417,51 @@ Entity* World::find(const std::string& id) {
     return it == objects_.end() ? nullptr : &it->second;
 }
 Entity& World::create(std::string id, std::string prefab) {
+    if (!prefab.empty())
+        return create(std::move(id), prefab, Json::object());
     require(!id.empty(),"entity id cannot be empty");
     Entity e; e.id = id;
-    Json source;
-    if (!prefab.empty()) {
-        source=expand(prefabs,{{"prefab",prefab},{"id",id}});
-        loadEntity(e,source);
-    }
     auto [it,added] = objects_.emplace(id,std::move(e));
     require(added,"duplicate entity '" + id + "'");
-    if (!prefab.empty()) {
-        try { loadAcoustics(id,source); }
-        catch (...) {
-            emitters_.erase(id); zones_.erase(id); objects_.erase(it);
-            throw;
-        }
-    }
     it->second.instance=nextInstance_++;
     return it->second;
+}
+Entity& World::create(std::string id, const std::string& prefab, const Json& changes) {
+    return spawnPrefab(id, prefab, changes, true);
+}
+Entity& World::spawnPrefab(const std::string& id, const std::string& prefab, const Json& changes, bool validateNow) {
+    const auto rows = scene::instantiate(prefabs, prefab, id, changes);
+    const auto before = nextInstance_;
+    size_t added = 0;
+    try {
+        for (const auto& row : rows) {
+            const auto& name = row.at("id").get_ref<const std::string&>();
+            auto& e = create(name);
+            ++added;
+            loadEntity(e, row);
+            loadAcoustics(name, row);
+            if (validateNow) {
+                validateEntity(name, e);
+                require(!e.body2d || !e.body3d, name + ": conflicting physics dimensions");
+                if (e.body2d)
+                    validateBody(e, *e.body2d);
+                if (e.body3d)
+                    validateBody(e, *e.body3d);
+            }
+        }
+    } catch (...) {
+        // A failed spawn must not leave voices, bodies or reused names behind.
+        // Only erase keys inserted by this call, never pre-existing children.
+        for (size_t i = 0; i < added; ++i) {
+            const auto& name = rows[i].at("id").get_ref<const std::string&>();
+            emitters_.erase(name);
+            zones_.erase(name);
+            objects_.erase(name);
+        }
+        nextInstance_ = before;
+        throw;
+    }
+    return get(id);
 }
 void World::destroy(const std::string& id) {
     if (!find(id)) return;
@@ -509,16 +530,6 @@ void validateComponent(const Material3D& m) {
             (m.normalScale==-1 || (m.normalScale>=0 && std::isfinite(m.normalScale))),"invalid material factor");
     require(unit(m.transmission) && m.sway>=0 && std::isfinite(m.sway),"invalid transmission or sway");
     require(unit(m.mirror),"mirror strength must be in [0,1]");
-}
-bool assetPath(std::string_view path) {
-    if (!path.starts_with("assets/") || path.size()>240 ||
-        path.find_first_of(":\\")!=path.npos || path.find('\0')!=path.npos) return false;
-    for (;;) {
-        const auto part=path.substr(0,path.find('/'));
-        if (part.empty() || part[0]=='.' || part.back()=='.' || part.back()==' ') return false;
-        if (part.size()==path.size()) return true;
-        path.remove_prefix(part.size()+1);
-    }
 }
 bool probePath(std::string_view path) { return assetPath(path) && path.ends_with(".ibl"); }
 void validateComponent(const Emitter3D& e) {
@@ -691,68 +702,92 @@ void World::validate() const {
     validateComponent(camera3d);
     validateComponent(environment);
     if (ocean) validateComponent(*ocean);
-    for (const auto& [id,e] : objects_) {
-        require(id==e.id && !id.empty(),"invalid entity id: " + id);
-        require(e.properties.is_object(),id + ": properties must be an object");
-        if (!e.parent.empty()) matrix(id);
-        if (e.mesh) {
-            const auto& m=*e.mesh;
-            require(!m.model.empty(),id + ": mesh has no model");
-            if (!m.morphs.empty()) {
-                require(!m.model.starts_with("@"),id+": morphs need a glTF model");
-                std::set<std::pair<std::string,std::string>> used;
-                for (const auto& v:m.morphs) {
-                    v.validate();
-                    require(used.emplace(v.node,v.target).second,id+": duplicate morph override");
-                }
-            }
-            require(m.layers.size()<=8 && (m.layers.empty() || !m.model.starts_with("@")),
-                    id+": expected up to 8 animation layers on a glTF model");
-            for (const auto& layer:m.layers) {
-                try { layer.validate(); }
-                catch (const std::exception& err) { throw std::invalid_argument(id+": "+err.what()); }
-            }
-            require(m.constraints.size()<=16 && (m.constraints.empty() || !m.model.starts_with("@")),
-                    id+": expected up to 16 pose constraints on a glTF model");
-            for (const auto& control:m.constraints) {
-                try { control.validate(); }
-                catch (const std::exception& err) { throw std::invalid_argument(id+": "+err.what()); }
-            }
-            require(m.nearFade>=0 && std::isfinite(m.nearFade),id+": invalid mesh nearFade");
-            require(m.occluders.size()<=64,id+": too many indirect shadow capsules");
-            for (const auto& v:m.occluders)
-                require(finiteVector(v.a) && finiteVector(v.b) && v.radius>0 && std::isfinite(v.radius) &&
-                        v.strength>=0 && v.strength<=1,id+": invalid indirect shadow capsule");
-            require(m.blendWeight>=0 && m.blendWeight<=1 && m.fadeSeconds>=0 &&
-                    (!m.blendAnimation.empty() || (m.blendWeight==0 && m.fadeSeconds==0)),id+": invalid clip blend");
-            require(m.cullDistance>=0 && m.lodDistance>=0 && m.fadeDistance>=0 && (m.lodModel.empty()==(m.lodDistance==0)) &&
-                    (m.cullDistance==0 || m.cullDistance>m.lodDistance),id+": invalid mesh LOD distances");
-            for (const auto& [slot,surface]:m.materials) {
-                require(!slot.empty(),id+": missing material name");
-                try { validateComponent(surface); }
-                catch (const std::exception& err) { throw std::invalid_argument(id+"."+slot+": "+err.what()); }
+    for (const auto& [id, e] : objects_)
+        validateEntity(id, e);
+}
+void World::validateEntity(const std::string& id, const Entity& e) const {
+    require(id == e.id && !id.empty(), "invalid entity id: " + id);
+    require(e.properties.is_object(), id + ": properties must be an object");
+    if (!e.parent.empty())
+        matrix(id);
+    if (e.mesh) {
+        const auto& m = *e.mesh;
+        require(!m.model.empty(), id + ": mesh has no model");
+        if (!m.morphs.empty()) {
+            require(!m.model.starts_with("@"), id + ": morphs need a glTF model");
+            std::set<std::pair<std::string, std::string>> used;
+            for (const auto& v : m.morphs) {
+                v.validate();
+                require(used.emplace(v.node, v.target).second, id + ": duplicate morph override");
             }
         }
-        if (e.light) {
-            try { validateComponent(*e.light); }
-            catch (const std::invalid_argument& error) { throw std::invalid_argument(id+": "+error.what()); }
+        require(m.layers.size() <= 8 && (m.layers.empty() || !m.model.starts_with("@")),
+                id + ": expected up to 8 animation layers on a glTF model");
+        for (const auto& layer : m.layers) {
+            try {
+                layer.validate();
+            } catch (const std::exception& err) {
+                throw std::invalid_argument(id + ": " + err.what());
+            }
         }
-        if (e.probe) {
-            try { validateComponent(*e.probe); }
-            catch (const std::invalid_argument& error) { throw std::invalid_argument(id+": "+error.what()); }
+        require(m.constraints.size() <= 16 && (m.constraints.empty() || !m.model.starts_with("@")),
+                id + ": expected up to 16 pose constraints on a glTF model");
+        for (const auto& control : m.constraints) {
+            try {
+                control.validate();
+            } catch (const std::exception& err) {
+                throw std::invalid_argument(id + ": " + err.what());
+            }
         }
-        if (e.sprite) {
-            const auto& s = *e.sprite;
-            require(s.flash>=0 && s.flash<=1,id + ": sprite flash must be in [0,1]");
-            require(s.size.x>0 && s.size.y>0 && s.columns>0 && s.rows>0 && s.first>=0 &&
-                    s.frames>0 && int64_t(s.frames)+s.first<=int64_t(s.columns)*s.rows &&
-                    s.frame>=0 && s.frame<s.frames && s.fps>=0,id + ": invalid sprite/atlas");
+        require(m.nearFade >= 0 && std::isfinite(m.nearFade), id + ": invalid mesh nearFade");
+        require(m.occluders.size() <= 64, id + ": too many indirect shadow capsules");
+        for (const auto& v : m.occluders)
+            require(finiteVector(v.a) && finiteVector(v.b) && v.radius > 0 && std::isfinite(v.radius) &&
+                        v.strength >= 0 && v.strength <= 1,
+                    id + ": invalid indirect shadow capsule");
+        require(m.blendWeight >= 0 && m.blendWeight <= 1 && m.fadeSeconds >= 0 &&
+                    (!m.blendAnimation.empty() || (m.blendWeight == 0 && m.fadeSeconds == 0)),
+                id + ": invalid clip blend");
+        require(m.cullDistance >= 0 && m.lodDistance >= 0 && m.fadeDistance >= 0 &&
+                    (m.lodModel.empty() == (m.lodDistance == 0)) &&
+                    (m.cullDistance == 0 || m.cullDistance > m.lodDistance),
+                id + ": invalid mesh LOD distances");
+        for (const auto& [slot, surface] : m.materials) {
+            require(!slot.empty(), id + ": missing material name");
+            try {
+                validateComponent(surface);
+            } catch (const std::exception& err) {
+                throw std::invalid_argument(id + "." + slot + ": " + err.what());
+            }
         }
     }
+    if (e.light) {
+        try {
+            validateComponent(*e.light);
+        } catch (const std::invalid_argument& error) {
+            throw std::invalid_argument(id + ": " + error.what());
+        }
+    }
+    if (e.probe) {
+        try {
+            validateComponent(*e.probe);
+        } catch (const std::invalid_argument& error) {
+            throw std::invalid_argument(id + ": " + error.what());
+        }
+    }
+    if (e.sprite) {
+        const auto& s = *e.sprite;
+        require(s.flash >= 0 && s.flash <= 1, id + ": sprite flash must be in [0,1]");
+        require(s.size.x > 0 && s.size.y > 0 && s.columns > 0 && s.rows > 0 && s.first >= 0 && s.frames > 0 &&
+                    int64_t(s.frames) + s.first <= int64_t(s.columns) * s.rows && s.frame >= 0 && s.frame < s.frames &&
+                    s.fps >= 0,
+                id + ": invalid sprite/atlas");
+    }
 }
-World World::fromJson(const Json& description) {
+World World::fromJson(const Json& description, const PrefabLoader& readPrefab) {
     World w;
     fields(Reader{description},w);
+    scene::resolvePrefabs(w.prefabs, readPrefab);
     read(description,"camera2d",w.camera2d); read(description,"camera3d",w.camera3d);
     read(description,"environment",w.environment);
     read(description,"ocean",w.ocean);
@@ -761,9 +796,18 @@ World World::fromJson(const Json& description) {
     for (const auto& source : entities) {
         const auto id = source.at("id").get<std::string>();
         try {
-            const auto expanded=expand(w.prefabs,source);
-            loadEntity(w.create(id),expanded);
-            w.loadAcoustics(id,expanded);
+            if (source.contains("prefab")) {
+                const auto name = source.at("prefab").get<std::string>();
+                auto changes = source;
+                changes.erase("prefab");
+                changes.erase("id");
+                w.spawnPrefab(id, name, changes, false);
+            } else {
+                require(!source.contains("children") && !source.contains("source"),
+                        "declare child hierarchies and sources in scene prefabs");
+                loadEntity(w.create(id), source);
+                w.loadAcoustics(id, source);
+            }
         }
         catch (const std::exception& e) { throw std::invalid_argument("entity '" + id + "': " + e.what()); }
     }

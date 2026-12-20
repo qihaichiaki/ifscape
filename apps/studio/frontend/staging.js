@@ -15,6 +15,17 @@ export function roots(doc,ids){
 }
 
 export function bounds(scene,entities,ids,preview=null){
+  const s=scene.app?.state,members=s?.scene===s?.editorScene&&s?.document?.instances;
+  if(members&&(entities===s.document.values.entities||entities===scene.player?.last?.entities)){
+    const selected=new Set(ids.filter(id=>members[id]&&!members[id].path));
+    if(selected.size){
+      const included=new Set(ids);
+      for(const [id,member] of Object.entries(members)){
+        if(member.path&&selected.has(member.root)&&entities[id]?.mesh)included.add(id);
+      }
+      ids=[...included];
+    }
+  }
   let lo,hi;
   const include=p=>{
     lo=lo?p.map((v,i)=>Math.min(v,lo[i])):p;

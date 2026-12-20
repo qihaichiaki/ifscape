@@ -262,6 +262,7 @@ AnimationFrame3D AnimationPlayer3D::step(Mesh& mesh, const AnimationTick3D& tick
         return float(p * clip.duration);
     };
     // Runtime::animate still advances independent layers, never these clocks.
+    mesh.graph.reset();
     mesh.animation = a.name;
     mesh.time = time(a);
     mesh.loop = mesh.blendLoop = loop_;

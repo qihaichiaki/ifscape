@@ -11,6 +11,7 @@ from toolchain.assets.models import check_model
 from toolchain.assets.iblfile import inspect_probe
 from toolchain.assets.materials import MAPS, problems as material_problems
 from toolchain.projects.project import Problem, Project, read_object
+from toolchain.projects.prefabs import PrefabLibrary, flatten, instance, merge as merge, pointer
 from toolchain.projects.soundbank import check_sound_bank
 from toolchain.projects.acoustics import AcousticCheck
 from toolchain.inspection.replay import validate_replay
@@ -25,19 +26,6 @@ def number(value):
 
 def vector(value, size):
     return isinstance(value, list) and len(value) == size and all(map(number, value))
-
-
-def merge(base: dict, patch: dict) -> dict:
-    """Apply the same object merge-patch rules as scene prefabs."""
-    result = dict(base)
-    for key, value in patch.items():
-        if value is None:
-            result.pop(key, None)
-        elif isinstance(value, dict):
-            result[key] = merge(result[key] if isinstance(result.get(key), dict) else {}, value)
-        else:
-            result[key] = value
-    return result
 
 
 class Check:
@@ -440,22 +428,26 @@ class Check:
                 or number(env.get("shadowSize")) and env["shadowSize"] <= 0):
             self.issue("/environment", "invalid fog range, sun direction or shadow size")
 
-    def scene(self, data: dict):
+    def scene(self, data: dict, *, library: PrefabLibrary | None = None):
         if not isinstance(data.get("name"), str) or not data.get("name"):
             self.issue("/name", "expected a scene name")
         self.fields("", data, vectors={"gravity2d": 2, "gravity3d": 3})
         self.obj("", data, "properties")
         self.view(data)
-        prefabs = self.obj("", data, "prefabs")
+        if library is None:
+            library = PrefabLibrary(self.project)
+        prefabs = {}
         sounds = AcousticCheck(self)
-        for key, prefab in prefabs.items():
-            if isinstance(prefab, dict):
-                if "prefab" in prefab:
-                    self.issue("/prefabs/" + key, "nested prefab references are not supported")
-                self.entity("/prefabs/" + key, prefab)
-                sounds.component("/prefabs/" + key, prefab, prefab=True)
-            else:
-                self.issue("/prefabs/" + key, "expected a prefab object")
+        for key, prefab in self.obj("", data, "prefabs").items():
+            path = "/prefabs/" + pointer(key)
+            try:
+                prefabs.update(library.resolve({key: prefab}))
+            except Problem as exc:
+                self.issue(path, str(exc))
+                continue
+            for suffix, part in flatten(prefabs[key]):
+                self.entity(path + suffix, part)
+                sounds.component(path + suffix, part, prefab=True)
         if not isinstance(data.get("entities"), list):
             self.issue("/entities", "expected an array")
             return
@@ -465,23 +457,25 @@ class Check:
             if not isinstance(item, dict):
                 self.issue(path, "expected an object")
                 continue
-            name = item.get("id")
-            if "prefab" in item:
-                key = item["prefab"]
-                if not isinstance(key, str) or not isinstance(prefabs.get(key), dict):
-                    self.issue(path + "/prefab", f"unknown prefab {key!r}")
-                else:
-                    item = merge(prefabs[key], item)
-            self.entity(path, item)
-            sounds.component(path, item)
-            parent = item.get("parent", "")
-            if not isinstance(name, str) or not name or name in parents:
-                self.issue(path + "/id", "expected a unique nonempty id")
-                continue
-            if not isinstance(parent, str):
-                self.issue(path + "/parent", "expected a parent id")
-                parent = ""
-            parents[name], locations[name] = parent, path
+            try:
+                row = instance(prefabs, item)
+            except Problem as exc:
+                self.issue(path + "/prefab", str(exc))
+                # Still diagnose independent root fields even if the link is broken.
+                row = {k: v for k, v in item.items() if k != "children"}
+            for suffix, part in flatten(row):
+                where = path + suffix
+                self.entity(where, part)
+                sounds.component(where, part)
+                name = part.get("id")
+                parent = part.get("parent", "")
+                if not isinstance(name, str) or not name or name in parents:
+                    self.issue(where + "/id", "expected a unique nonempty id")
+                    continue
+                if not isinstance(parent, str):
+                    self.issue(where + "/parent", "expected a parent id")
+                    parent = ""
+                parents[name], locations[name] = parent, where
         if sounds.emitters or sounds.zones:
             self.acoustic_scenes.append(sounds.summary())
         checked = set()
@@ -533,6 +527,14 @@ class Check:
             self.issue("", "empty asset or asset exceeds 512 MiB")
             return
         ext = file.suffix.lower()
+        if file.name.endswith(".prefab.json"):
+            source = PrefabLibrary(self.project)
+            tree = source.resolve({"asset": {"source": self.file}})["asset"]
+            sounds = AcousticCheck(self)
+            for suffix, part in flatten(tree):
+                self.entity(suffix, part)
+                sounds.component(suffix, part, prefab=True)
+            return
         if file.name.endswith(".sound.json"):
             self.sound_banks.append(check_sound_bank(self, file))
             return

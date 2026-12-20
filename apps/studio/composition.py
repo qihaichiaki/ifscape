@@ -26,7 +26,7 @@ ZONES = {
 
 def visual(entity):
     fields = ["id", "parent", "position", "rotation", "scale"]
-    if entity["visible"]:
+    if entity.get("visible", True):
         fields.extend(["mesh", "light", "probe"])
     return {name: entity[name] for name in fields if name in entity}
 
@@ -38,7 +38,7 @@ def vector(value, name):
     return value
 
 
-def catalog(scene, files):
+def catalog(doc, files):
     """Only offer registered 3D assets, visual prefabs and built-ins. Keep prefab links sparse."""
     models = {f["path"]: f for f in files if f["type"] in ("glb", "gltf") and f["path"].startswith("assets/")}
     book = {}
@@ -58,8 +58,9 @@ def catalog(scene, files):
         # stored on the body, never as an entity scale or an in-game mesh.
         book[key]["box"] = UNIT_BOX
         book[key]["visual"] = {"scale": body["size"], "mesh": {"model": "@cube", "color": color, "castShadow": False}}
-    for name, item in scene.get("prefabs", {}).items():
-        if not name or not ("mesh" in item or "light" in item or "probe" in item):
+    for name, item in doc.instances.templates.items():
+        file = doc.instances.definitions[name].get("source")
+        if not name or not (file or any(k in item for k in ("mesh", "light", "probe", "children"))):
             continue
         row = {"prefab": name}
         # A palette drop creates an independent, visible instance at the
@@ -68,7 +69,15 @@ def catalog(scene, files):
             row["parent"] = ""
         if item.get("visible") is False:
             row["visible"] = True
-        add("prefab:" + name, name, "prefab", row, item)
+        source = "prefab:" + name
+        add(source, name, "prefab", row, item)
+        if file:
+            book[source]["file"] = file
+        if item.get("children"):
+            # Relative IDs preserve parentage even when a root name itself contains a slash.
+            members = doc.instances.expand([{**row, "id": ""}])
+            book[source]["memberCount"] = len(members) - 1
+            book[source]["members"] = [visual(members[k]) for k in list(members)[1:LIMIT]]
     for path in models:
         add(path, PurePosixPath(path).name, "model", {"mesh": {"model": path}})
     for item in files:
@@ -85,9 +94,9 @@ def listing(session, args):
     terms = query.casefold().split()
     items = []
     for entry in session.catalog.values():
-        text = " ".join(entry[k] for k in ("source", "label", "kind")).casefold()
+        text = " ".join(entry.get(k, "") for k in ("source", "label", "kind", "file")).casefold()
         if all(word in text for word in terms):
-            items.append({k: entry[k] for k in ("source", "kind", "label", "box")})
+            items.append({k: entry[k] for k in ("source", "kind", "label", "box", "file", "memberCount") if k in entry})
     return {
         "revision": session.revision,
         "scene": session.doc.scene,
@@ -150,7 +159,8 @@ def placements(items, book, used):
     return additions
 
 
-def branch(objects, args):
+def branch(doc, args):
+    objects = doc.current["entities"]
     ids = args.get("ids")
     require(
         isinstance(ids, list)
@@ -170,26 +180,34 @@ def branch(objects, args):
         if key not in included:
             included.add(key)
             pending.extend(children.get(key, []))
+    for key in ids:
+        root = doc.instances.owner(key)
+        require(root in included, f"请先选择预制件根对象 {root} 再整组操作。", "prefab_member", id=key, root=root)
     return ids, [key for key in objects if key in included]
 
 
 def copies(doc, args, used):
     require(isinstance(args, dict) and set(args) <= {"ids", "step", "count"}, "复制参数无效。")
     objects = doc.current["entities"]
-    ids, keys = branch(objects, args)
+    ids, keys = branch(doc, args)
+    rows = [key for key in keys if key in doc.rows]
     count = args.get("count", 1)
     require(
-        type(count) is int and 1 <= count and count * len(keys) <= LIMIT,
+        type(count) is int and 1 <= count and count * len(rows) <= LIMIT,
         "每批最多复制 64 个对象，包含子对象。",
         "too_many_entities",
-        size=len(keys),
+        size=len(rows),
     )
     step = vector(args.get("step", ZERO), "step")
     additions, selection = [], []
     cache = {}
     for n in range(1, count + 1):
-        mapping = {key: new_id(used, key) for key in keys}
+        mapping = {key: new_id(used, key) for key in rows}
         for key in keys:
+            if key not in mapping:
+                root = doc.instances.owner(key)
+                mapping[key] = mapping[root] + key[len(root) :]
+        for key in rows:
             row = {**doc.rows[key], "id": mapping[key]}
             parent = objects[key].get("parent")
             if parent in mapping:
@@ -209,7 +227,9 @@ def plan(session, args):
     require(session.dimension == "3d", "请在三维场景中布景。")
     require(args.get("scene", session.doc.scene) == session.doc.scene, "布景目标与当前场景不符。", "wrong_scene")
     require(set(args) - {"scene", "label"} in ({"add"}, {"copy"}, {"remove"}), "每批请指定一项 add、copy 或 remove。")
-    used = session.doc.origins.keys() | session.runtime.get("entities", {}).keys()
+    used = (
+        session.doc.origins.keys() | session.doc.instances.members.keys() | session.runtime.get("entities", {}).keys()
+    )
     additions, removals, selected = [], [], []
     if "add" in args:
         additions = placements(args["add"], session.catalog, used)
@@ -221,8 +241,9 @@ def plan(session, args):
     else:
         remove = args["remove"]
         require(isinstance(remove, dict) and set(remove) <= {"ids", "subtree"}, "移除参数无效。")
-        ids, removals = branch(session.doc.current["entities"], remove)
-        require(len(removals) <= LIMIT, "每批最多移除 64 个对象，包含子对象。", "too_many_entities", size=len(removals))
+        ids, removals = branch(session.doc, remove)
+        count = sum(key in session.doc.rows for key in removals)
+        require(count <= LIMIT, "每批最多移除 64 个场景对象，包含子对象。", "too_many_entities", size=count)
         require(
             len(ids) == len(removals) or remove.get("subtree") is True,
             "还有未选中的子对象。请先核对移除范围。",
@@ -230,6 +251,12 @@ def plan(session, args):
             children=[key for key in removals if key not in ids],
         )
         label = f"移除 {len(removals)} 个对象"
+    if any("prefab" in row for row in additions):
+        # A generated child can alias a retired independent row even when
+        # its new root ID is unused. Keep undo identities unambiguous.
+        children = session.doc.instances.expand(additions).keys() - {row["id"] for row in additions}
+        for key in children:
+            require(key not in used, "预制件子对象 ID 已在使用。请更换实例 ID。", "duplicate_id", id=key)
     return {
         "revision": session.revision,
         "scene": session.doc.scene,
