@@ -18,6 +18,7 @@ SAMPLE = ROOT / "templates/locomotion"
 SCRIPT = """
 local drive,pose=require("drive"),require("pose")
 local traces={}
+local landed
 local function sole(c,side)
     local function point(node,y,z)
         local q=c.socket("actor",node..side)
@@ -36,20 +37,22 @@ return {update=function(c)end, afterPhysics=function(c,dt)
     if t==1 then
         for i=s.constraints or 0,1,-1 do c.constraint3D("actor",i,false) end
         c.animationGraph3D("actor",false)
-        c.set("actor",{position=test.start})
+        c.set("actor",{position=test.start,rotation={0,180,0}})
         drive.start(c,s)
         pose.start(c,s)
+        landed=nil
         traces[index]={}
     end
     s.tick=tick+1
     local speed=test.speed/c.config.motion.speed
-    local z=test.reverse and t>=68 and speed or -speed
-    s.input={move={0,z},jump=t==35,jumpHeld=t>=35 and t<35+test.hold}
+    local angle=t>=test.tick and math.rad(test.turn) or 0
+    s.input={move={math.sin(angle)*speed,-math.cos(angle)*speed},jump=t==35,jumpHeld=t>=35 and t<35+test.hold}
     local platform=drive.step(c,s,dt)
     pose.step(c,s,dt,platform)
-    if t>=35 then
+    if s.actor.landed and t>=35 then landed=t end
+    if t>=35 and (not landed or t<=landed+(test.turn~=0 and 18 or 6)) then
         local a,r=s.actor,traces[index]
-        r[#r+1]={jump=a.jumped,land=a.landed,state=s.motion,steps=s.steps,vz=a.velocity[3],
+        r[#r+1]={jump=a.jumped,land=a.landed,state=s.motion,steps=s.steps,vx=a.velocity[1],vz=a.velocity[3],yaw=s.yaw,
                  feet={sole(c,"l"),sole(c,"r")}}
     end
     if index==#c.config.cases and t==100 then s.traces=traces end
@@ -63,11 +66,16 @@ def read(path):
 
 def measure(test, rows):
     landing = next((i for i, row in enumerate(rows) if row["land"]), 0)
-    require(rows[0]["jump"] and 6 < landing < len(rows) - 6, test)
-    require(rows[landing - 1]["state"] == "approach" and rows[landing]["state"] == "move", test)
+    settle = 18 if test["turn"] else 6
+    require(rows[0]["jump"] and 6 < landing < len(rows) - settle, test)
+    require(rows[landing - 1]["state"] == "approach", test)
+    require(all(row["state"] == "move" for row in rows[landing : landing + 7]), test)
     require(rows[landing - 1]["steps"] == rows[landing + 6]["steps"], test)
-    if test["reverse"]:
-        require(rows[landing + 6]["vz"] > 0.9 * test["speed"], test)
+    target = math.radians(test["turn"])
+    end = rows[landing + 6]
+    speed = end["vx"] * math.sin(target) - end["vz"] * math.cos(target)
+    yaw_error = abs((rows[landing + settle]["yaw"] + test["turn"]) % 360 - 180)
+    require(speed > 0.9 * test["speed"] and yaw_error < 6, test)
 
     def gap(point):
         return point[1] + point[2] * math.tan(math.radians(test["angle"]))
@@ -85,10 +93,24 @@ def measure(test, rows):
             if max(gap(a), gap(b)) < 0.035:
                 slips.append(math.hypot(a[0] - b[0], a[2] - b[2]))
     report = dict(
-        test, airTicks=landing, contacts=len(slips), low=low, touch=clearance(rows[landing]), peak=max(slips, default=0)
+        test,
+        airTicks=landing,
+        contacts=len(slips),
+        low=low,
+        touch=clearance(rows[landing]),
+        highest=max(map(clearance, rows[landing : landing + 7])),
+        peak=max(slips, default=0),
+        forwardSpeed=speed,
+        yawError=yaw_error,
     )
-    require(low > -0.005 and report["touch"] < 0.05 and len(slips) >= 4, report)
-    require(report["peak"] < (0.1 if test["reverse"] else 0.012), report)
+    require(low > -0.005 and report["touch"] < 0.035 and len(slips) >= 4, report)
+    limit = 0.012
+    if test["turn"]:
+        # Walking should retain support throughout the pivot. The
+        # straight sprint is already in its next flight by tick six.
+        require(report["highest"] < 0.035, report)
+        limit = 0.025 if test["turn"] == 180 and test["hold"] > 1 else 0.065
+    require(report["peak"] < limit, report)
     return report
 
 
@@ -102,14 +124,24 @@ def run(work, reports, jobs):
     walk, jog, sprint = speeds[1], speeds[2], speeds[-1]
     stage["entities"] = [entry for entry in stage["entities"] if entry["id"] == "actor"]
     cases = data["config"]["cases"] = []
-    for angle, speed, hold, reverse in (
-        (0, walk, 1, False),
-        (0, jog, 40, False),
-        (0, sprint, 1, False),
-        (0, sprint, 40, False),
-        (0, walk, 40, True),
-        (-25, jog, 40, False),
-        (25, jog, 40, False),
+    for angle, speed, hold, tick, turn in (
+        (0, walk, 1, 0, 0),
+        (0, jog, 40, 0, 0),
+        (0, sprint, 1, 0, 0),
+        (0, sprint, 40, 0, 0),
+        (-25, jog, 40, 0, 0),
+        (25, jog, 40, 0, 0),
+        (0, 1.3, 40, 0, 0),
+        (0, 3.2, 40, 0, 0),
+        # Walk lands at 69. Include reversals braking through zero at
+        # touchdown, with an already reversed velocity, and a tick later.
+        *((0, walk, 40, tick, 180) for tick in range(64, 71)),
+        (-25, walk, 40, 66, 180),
+        (25, walk, 40, 66, 180),
+        (0, walk, 40, 67, -135),
+        (0, walk, 40, 67, 135),
+        (0, 0.4, 1, 48, 180),
+        (0, 1.4, 1, 48, 180),
     ):
         index = len(cases)
         x = 8 * index
@@ -126,7 +158,7 @@ def run(work, reports, jobs):
             )
         )
         y = -8 * math.tan(r) + data["config"]["motion"]["radius"] * (1 / math.cos(r) - 1)
-        cases.append(dict(angle=angle, speed=speed, hold=hold, reverse=reverse, start=[x, y + 0.002, 8]))
+        cases.append(dict(angle=angle, speed=speed, hold=hold, tick=tick, turn=turn, start=[x, y + 0.002, 8]))
     write_json(game, data)
     write_json(scene, stage)
     replay = project / "tests/landing.json"

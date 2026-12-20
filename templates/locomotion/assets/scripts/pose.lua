@@ -11,6 +11,7 @@ function pose.start(c, s)
     s.motion, s.fade, s.rule = initial.state, initial.fadeWeight, ""
     s.jabTime = jab and jab.duration or 0
     s.drop, s.constraints, s.locks = nil, 0, nil
+    s.plant, s.landingAge, s.fallSpeed = nil, nil, nil
     s.lastBase, s.lastNormal, s.lag, s.residual = nil, nil, nil, nil
     if jab then
         c.layer3D("actor", 1, {animation=jab.clip, root=jab.root, speed=0, loop=false, weight=0})
@@ -36,21 +37,26 @@ local function settled(s)
     return smooth(((s.landingAge or 1)-.10)/.12)
 end
 
-local function support(s, frame, side)
-    if frame.state == "rest" then return 0,1,0 end
-    if frame.state ~= "move" and frame.state ~= "approach" then return 0,0,0 end
+local function supportSpan(speed, side)
     -- Pick this foot's contact in synchronized phase. When mixing two
     -- cycles the one that lifts earlier can break support before mid-blend.
     local windows = rig.config.support
     local span = windows[1][side]
     for i=2,#windows do
         local lo, hi = rig.clips[i].speed, rig.clips[i+1].speed
-        if s.blendSpeed <= lo then break end
-        local t = (s.blendSpeed-lo)/(hi-lo)
+        if speed <= lo then break end
+        local t = (speed-lo)/(hi-lo)
         local nextSpan = windows[i][side]
         local active = nextSpan < span and smooth(t/0.24) or smooth((t-0.76)/0.24)
         span = span + (nextSpan-span)*active
     end
+    return span
+end
+
+local function support(s, frame, side)
+    if frame.state == "rest" then return 0,1,0 end
+    if frame.state ~= "move" and frame.state ~= "approach" then return 0,0,0 end
+    local span = supportSpan(s.blendSpeed, side)
     local blend = (s.blendSpeed-s.walkSpeed)/(s.jogSpeed-s.walkSpeed)
     local phase = (frame.phase-(side-1)*0.5)%1
     -- Leave room for a swinging toe to pass under the hip, including
@@ -128,10 +134,14 @@ local function grounding(c, s, frame, platform, dip, late, feetAt, weight)
     local extra = math.max(0,lag)
     local running = math.min(smooth(s.speed/s.walkSpeed),settled(s))
     local softness = (air or feetAt) and .001 or .001+.007*running
+    -- On the first landing tick let the pelvis finish its descent over
+    -- the lower side of a slope. The regular step filter resumes next tick.
+    local dropSpeed = lag<-.001 and 3 or 1.5
+    if s.actor.landed then dropSpeed = math.max(dropSpeed,math.min(6.5,s.fallSpeed or 0)) end
     local fit = c.footing3D("actor", feet, {
         drop=s.drop, locks=s.locks, support=platform, velocity=not feetAt and s.actor.velocity or nil,
         above=.34+extra, maxLift=math.max(.26,c.config.motion.stepHeight or 0)+extra,
-        dropSpeed=lag<-.001 and 3 or 1.5, softness=softness,
+        dropSpeed=dropSpeed, softness=softness,
         -- While airborne, clear high treads without anchoring or pulling
         -- the sole down. The authored Jump_Loop toe hangs below its root.
         floorOffset=late and -0.14 or (air and -0.05 or 0), below=air and 0 or 0.42,
@@ -218,14 +228,37 @@ end
 local function impact(c, s, dt)
     if not s.actor.grounded then
         s.fallSpeed, s.landingAge = math.max(0,-s.actor.velocity[2]), 0
-    elseif s.landingAge and s.landingAge < 0.28 and feet and c.config.footIK then
+    elseif s.landingAge and s.landingAge < 0.28 then
         local t = s.landingAge
         s.landingAge = t + dt
-        return 0.72*math.min(6.5,s.fallSpeed)*t*math.exp(-36*t)
+        if feet and c.config.footIK then return 0.72*math.min(6.5,s.fallSpeed)*t*math.exp(-36*t) end
     else
         s.fallSpeed, s.landingAge = nil, nil
     end
     return 0
+end
+
+local function landingPhase(s)
+    -- Choose the lead foot of the dominant gait. During the walk-to-run
+    -- blend a shorter stance can expire before the walk's mid-step pose.
+    local landing = rig.config.landing
+    if s.speed > (s.walkSpeed+s.jogSpeed)*.5 then return landing[2] end
+    if not feet then return landing[1] end
+    local phase = landing[1]%1
+    local side = phase < .5 and 1 or 2
+    local start = (side-1)*.5
+    return math.min(phase, start+supportSpan(s.speed,side)*2/3)
+end
+
+-- A direction change can brake through zero for a tick. Keep the current
+-- stride shape up to walking speed while turning, without inventing travel.
+local function turningStride(c, s, input)
+    if s.blendSpeed < .035 or s.speed >= 1.12*s.walkSpeed or s.actor.wallId ~= "" or s.actor.stuck then return 0 end
+    local yaw = math.rad(s.yaw)
+    local length = math.sqrt(input[1]^2+input[2]^2)
+    local along = input[1]*math.sin(yaw)+input[2]*math.cos(yaw)
+    if along >= math.sqrt(.5)*length then return 0 end
+    return math.min(length*c.config.motion.speed, s.walkSpeed, s.blendSpeed)
 end
 
 function pose.step(c, s, dt, platform)
@@ -245,12 +278,11 @@ function pose.step(c, s, dt, platform)
     dip = dip+lag
     c.set("actor", {position={p[1],p[2]-dip,p[3]}, rotation={0,s.yaw,0}})
     -- Enter the stop before crossing the narrow walk-to-idle speed range.
-    -- A reversal briefly brakes in the old direction. Slow analog motion
-    -- in the requested direction should keep its walk cycle instead.
     local input, v = s.input.move, s.actor.velocity
     local released = math.abs(input[1])+math.abs(input[2]) < 0.0001
     local reverse = v[1]*input[1]+v[3]*input[2] < -0.0001
-    local rest = s.speed < 0.035 or ((released or reverse) and s.speed < 1.12*s.walkSpeed)
+    local keep = released and 0 or turningStride(c, s, input)
+    local rest = keep < .035 and (s.speed < .035 or ((released or reverse) and s.speed < 1.12*s.walkSpeed))
     -- Both states sample the same gait. Sync into rest so the final short
     -- travel can still trigger a real step, then start from a planted foot.
     -- A stair lip briefly shortens one step without slowing the controller.
@@ -262,7 +294,7 @@ function pose.step(c, s, dt, platform)
         residual = residual + .72*settled(s)*((s.residual or 0)-residual)
     end
     s.residual = residual
-    s.blendSpeed = rest and s.speed or math.max(0, velocity+residual, s.blendSpeed-48*dt)
+    s.blendSpeed = rest and s.speed or math.max(keep, velocity+residual, s.blendSpeed-48*dt)
     local travel = s.actor.grounded and s.distance or 0
     local lead, late = approach(c, s, dt)
     -- Keep the same lead leg through a brief stop and restart on impact.
@@ -271,9 +303,7 @@ function pose.step(c, s, dt, platform)
     if lead then
         plant, travel = s.plant, s.distance
         if s.motion == "air" then
-            -- Pivot with the slow support foot near the hips. Faster gaits
-            -- instead aim for the lead foot in the airborne clip.
-            plant = rig.config.landing[s.speed <= 1.15*s.walkSpeed and 1 or 2]
+            plant = landingPhase(s)
             -- Back up once from the contact by the expected travel.
             -- The preview advances on actual distance from then on.
             travel, seek = s.distance*lead, -1
@@ -281,7 +311,7 @@ function pose.step(c, s, dt, platform)
     elseif s.motion == "approach" and s.actor.grounded then
         -- Enter on the chosen support phase. The landing sound owns this step.
         plant, travel = s.plant, 0
-        rest = s.speed < 0.035
+        rest = keep < .035 and s.speed < .035
     end
     s.plant = plant
     if s.blendSpeed < 0.035 then s.blendSpeed, travel = 0, 0 end
