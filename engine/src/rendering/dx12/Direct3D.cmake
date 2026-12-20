@@ -27,6 +27,7 @@ target_sources(ifscape_render PRIVATE
   "${dx_dir}/rays.cpp"
   "${dx_dir}/temporal.cpp"
   "${dx_dir}/light_grid.cpp"
+  "${dx_dir}/ambient.cpp"
   "${dx_dir}/post.cpp"
   "${dx_dir}/lens.cpp"
   "${dx_dir}/stage.cpp"
@@ -54,12 +55,16 @@ ifscape_dxil(lightGrid MarkLightsCS cs ${scene_headers})
 ifscape_dxil(build DeformCS cs ${scene_headers} "${dx_dir}/shaders/vertex.hlsli")
 ifscape_dxil(build DescriptorsCS cs ${scene_headers} "${dx_dir}/shaders/vertex.hlsli")
 list(APPEND scene_headers "${dx_dir}/shaders/lighting.hlsli" "${dx_dir}/shaders/ibl.hlsli" "${dx_dir}/shaders/lightLists.hlsli")
-set(mesh_headers ${scene_headers} "${dx_dir}/shaders/vertex.hlsli" "${dx_dir}/shaders/material.hlsli")
+set(mesh_headers ${scene_headers} "${dx_dir}/shaders/vertex.hlsli" "${dx_dir}/shaders/material.hlsli" "${dx_dir}/shaders/normal.hlsli")
 set(screen_headers ${scene_headers} "${dx_dir}/shaders/fullscreen.hlsli")
 ifscape_dxil(world MeshVS vs ${mesh_headers})
 ifscape_dxil(world MeshPS ps ${mesh_headers})
 ifscape_dxil(world FocusPS ps ${mesh_headers})
 ifscape_dxil(world DepthPS ps ${mesh_headers})
+ifscape_dxil(world NormalsPS ps ${mesh_headers})
+set(ambient_headers ${screen_headers} "${dx_dir}/shaders/normal.hlsli" "${dx_dir}/shaders/rays.hlsli")
+ifscape_dxil(ambient AmbientPS ps ${ambient_headers})
+ifscape_dxil(ambient SmoothPS ps ${ambient_headers})
 list(APPEND mesh_headers "${dx_dir}/shaders/world.hlsl")
 ifscape_dxil(motion MotionVS vs ${mesh_headers})
 ifscape_dxil(motion MotionPS ps ${mesh_headers})

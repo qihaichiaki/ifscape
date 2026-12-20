@@ -2,6 +2,7 @@
 #include "vertex.hlsli"
 #include "lighting.hlsli"
 #include "material.hlsli"
+#include "normal.hlsli"
 #ifdef IFSCAPE_RAYS
 #include "rays.hlsli"
 #endif
@@ -13,13 +14,27 @@ struct SurfaceOutput {
 #endif
 };
 // Reject hidden fragments before invoking costly inline ray queries.
-void DepthPS(Vertex i, bool incoming : SV_IsFrontFace) {
+bool opaqueFace(Vertex i, bool incoming) {
     DrawData item = draws[drawId];
     bool front = incoming != ((item.flags.y & Flipped) != 0);
     if (!front && !(item.flags.y & TwoSided)) discard;
     coverage(i, item);
     if (item.properties.x > 0 && !(item.flags.y & Terrain) &&
         i.color.a * surfaceMap(item.maps.x, i.uv).a < item.properties.x) discard;
+    return front;
+}
+void DepthPS(Vertex i, bool incoming : SV_IsFrontFace) {
+    opaqueFace(i, incoming);
+}
+float4 NormalsPS(Vertex i, bool incoming : SV_IsFrontFace) : SV_Target {
+    float3 flat = cross(ddx(i.world), ddy(i.world));
+    bool front = opaqueFace(i, incoming);
+    if (draws[drawId].flags.y & Unlit) return 0;
+    float3 n = normalize(front ? i.normal : -i.normal);
+    float len = dot(flat,flat);
+    flat = len > 1e-26 ? flat*rsqrt(len) : n;
+    if (dot(flat,n) < 0) flat = -flat;
+    return float4(encodeNormal(n), encodeNormal(flat));
 }
 // Optically thin gauze leaves the focal plane behind it intact.
 float FocusPS(Vertex i, bool incoming : SV_IsFrontFace) : SV_Target {
@@ -105,6 +120,11 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
     float3 indirect = ambient * diffuse * (1.0 - f * .75) + specular;
     indirect = probeLight(i.world, n, v, f0, diffuse, rough, indirect, specular, gain);
     float occlusion = lerp(1, orm.r, item.pbr.w);
+    if (frame.contact.z && !(item.flags.y & Transparent)) {
+        Texture2D<float> ambientMask = ResourceDescriptorHeap[frame.contact.z];
+        float obscured = ambientMask[uint2(i.clip.xy)] * frame.mistTint.w;
+        occlusion *= 1 - saturate(obscured);
+    }
     float3 color = (item.flags.y & Unlit) ? base : direct + indirect * occlusion;
     color += (item.emission.rgb + i.tint.rgb * item.emission.w) * linearColor(surfaceMap(item.maps.w, i.uv).rgb);
     color = fog(clamp(color, 0, 128), -v, distance(frame.eyeTime.xyz, i.world));

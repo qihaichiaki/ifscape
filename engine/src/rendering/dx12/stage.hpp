@@ -4,6 +4,7 @@
 #include "temporal.hpp"
 #include "light_grid.hpp"
 #include "post.hpp"
+#include "ambient.hpp"
 
 namespace ifscape::render::dx12 {
 class Stage {
@@ -20,6 +21,7 @@ class Stage {
     Temporal temporal_;
     LightGrid grid_;
     Post post_;
+    Ambient ambient_;
     Pipeline solid_, transparent_, sky_;
     Pipeline shadowSolid_, shadowAlpha_;
     Pipeline depthOnly_, motionDepth_;

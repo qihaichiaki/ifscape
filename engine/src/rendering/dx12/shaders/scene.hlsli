@@ -26,6 +26,7 @@ struct SceneData {
     float4 raster;        // viewport origin, jitter in pixels
     float4 lens;          // near, far, sharpness, frame
     uint4 lightGrid;      // columns, rows, words, mask SRV
+    uint4 contact;        // depth, surface normals, visibility, scratch
     float4 lookLow;       // minimum input, signed amount
     float4 lookScale;     // inverse range, volume SRV
     float4 planes[6];
