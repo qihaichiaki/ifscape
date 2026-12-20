@@ -295,11 +295,11 @@ Json Runtime::observe(const Json& request) {
                     if (!source.contains(key))
                         throw std::invalid_argument("no ocean in this scene");
                     setup[key] = source.at(key);
-                    // Disabled GI is omitted by the sparse scene writer.
-                    // Keep observer patching strict for other components.
-                    if (std::string_view(key) == "environment" && request.at(key).contains("diffuseGI") &&
-                        !setup[key].contains("diffuseGI"))
-                        setup[key]["diffuseGI"] = false;
+                    // The sparse scene writer omits disabled lighting regions.
+                    if (std::string_view(key) == "environment")
+                        for (const auto* field : {"diffuseGI", "caustics"})
+                            if (request.at(key).contains(field) && !setup[key].contains(field))
+                                setup[key][field] = false;
                     patchComponent(setup[key], request.at(key));
                 }
         }

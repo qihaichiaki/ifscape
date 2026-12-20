@@ -6,6 +6,7 @@
 #include "reflector.hlsli"
 #ifdef IFSCAPE_RAYS
 #include "rays.hlsli"
+#include "flux.hlsli"
 #endif
 
 struct SurfaceOutput {
@@ -131,11 +132,18 @@ SurfaceOutput MeshPS(Vertex i, bool incoming : SV_IsFrontFace) {
 #ifdef IFSCAPE_RAYS
     bool receive = (item.flags.y & (ReceiveShadow | Unlit)) == ReceiveShadow;
     float3 origin = offsetSurface(i.world, n, worldDx, worldDy);
+    float redirect = receive ? focusBlend(i.world) : 0;
     if (receive && frame.sunLight.w > 0 && any(direct > 0)) {
         float3 lightFilter = diskVisibility(origin, sun, frame.traceSettings.y,
-                                    .02 * frame.sunDir.w * frame.traceSettings.x, i.clip.xy, 0);
+                                    .02 * frame.sunDir.w * frame.traceSettings.x, i.clip.xy, 0, redirect);
         visibility = dot(lightFilter,luma);
         direct *= lightFilter;
+    }
+    [branch]
+    if (redirect > 0 && any(diffuse > 0)) {
+        float3 geometric = normalize(cross(worldDx, worldDy));
+        if (dot(geometric, n) < 0) geometric = -geometric;
+        direct += focusedSun(i.world, geometric, redirect) * diffuse * (1 - f0) * ((1 - top) / Pi);
     }
 #endif
     float eyeDepth = frame.ground.w ? lerp(frame.lens.y, frame.lens.x, i.clip.z)

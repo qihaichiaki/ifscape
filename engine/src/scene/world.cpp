@@ -86,6 +86,30 @@ void decode(const Json& value,std::optional<Vec3>& v) {
     else decode(value,v.emplace());
 }
 Json encode(const std::optional<Vec3>& v) { return v?encode(*v):Json(nullptr); }
+void decode(const Json& value, std::optional<Caustics3D>& field) {
+    if (value.is_null() || value == false) {
+        field.reset();
+        return;
+    }
+    require(value.is_object(), "expected a caustics region or false");
+    Caustics3D region;
+    decode(value.at("at"), region.center);
+    decode(value.at("radius"), region.radius);
+    if (value.contains("resolution"))
+        decode(value.at("resolution"), region.resolution);
+    if (value.contains("blend"))
+        decode(value.at("blend"), region.blend);
+    region.validate();
+    field = region;
+}
+Json encode(const std::optional<Caustics3D>& field) {
+    if (!field)
+        return false;
+    return {{"at", encode(field->center)},
+            {"radius", field->radius},
+            {"resolution", field->resolution},
+            {"blend", field->blend}};
+}
 void decode(const Json& value, std::optional<DiffuseGI>& field) {
     if (value.is_null() || value == false) {
         field.reset();
@@ -323,6 +347,8 @@ template<class Archive, class T> void fields(Archive a, T& v) {
         a("irradianceBias", v.irradianceBias);
         if (std::is_same_v<Archive, Reader> || v.diffuseGI)
             a("diffuseGI", v.diffuseGI);
+        if (std::is_same_v<Archive, Reader> || v.caustics)
+            a("caustics", v.caustics);
         a("mirrorPoint",v.mirrorPoint); a("mirrorNormal",v.mirrorNormal); a("mirrorScale",v.mirrorScale);
     } else if constexpr (std::is_same_v<Type,Ocean>) {
         a("deep",v.deep); a("shallow",v.shallow); a("foam",v.foam); a("height",v.height);
@@ -446,6 +472,14 @@ Color hex(std::string_view rgb, float opacity) {
     }
     c.a *= opacity;
     return c;
+}
+void Caustics3D::validate() const {
+    for (int i = 0; i < 3; ++i)
+        require(std::abs(center[i]) <= 1.e5f, "invalid caustics center");
+    require(radius >= .01f && radius <= 1000, "expected caustics radius in 0.01..1000 metres");
+    require(resolution >= 64 && resolution <= 1024 && !(resolution & (resolution - 1)),
+            "expected caustics resolution 64, 128, 256, 512 or 1024");
+    require(blend >= 0 && blend <= 1, "expected caustics blend in 0..1");
 }
 size_t DiffuseGI::samples() const {
     size_t count = 1;
@@ -742,6 +776,8 @@ void validateComponent(const Probe3D& p) {
 void validateComponent(const Environment& environment) {
     if (environment.diffuseGI)
         environment.diffuseGI->samples();
+    if (environment.caustics)
+        environment.caustics->validate();
     require(environment.shadowSize>0 && glm::length(environment.direction)>1e-6f &&
             environment.fogEnd>environment.fogStart,"invalid shadow size, sun direction or fog range");
     const auto& env=environment;

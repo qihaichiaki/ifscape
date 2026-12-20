@@ -280,6 +280,8 @@ void Scene::environment(const Context& c, Viewport viewport) {
     state.eyeTime = Vec4(camera.eye, float(c.worldTime));
     state.sunDir = Vec4(glm::normalize(env.direction), env.sunSize);
     state.sunLight = Vec4(radiance(env.sun) * env.intensity, env.shadows ? 1.f : 0.f);
+    state.photons = uint4(0);
+    state.focusRegion = Vec4(0);
     state.sky = Vec4(radiance(env.sky), env.haze);
     state.horizon = Vec4(radiance(env.horizon), env.bloomThreshold);
     state.ground = Vec4(radiance(env.ground), camera.ortho ? 1.f : 0.f);
