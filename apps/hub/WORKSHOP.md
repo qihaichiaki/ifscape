@@ -3,7 +3,7 @@
 1. 把整个工作包解压到可写位置，保留同层的 **Ifscape.exe**、**Ifscape.Cli.exe**、**Engine** 和 **Runtime**。尽量选短路径，避免 Windows 旧工具的路径长度限制。
 2. 双击 **Ifscape.exe**，点「开发环境」查看每项工具的状态，再点「校验安装」。校验按本地清单检查文件，只报告问题，不替换文件。
 3. 想先看看成品，选「内置游戏 → 咕噜 · A Flying Minnow」，点「Windows 原生试玩」。按住空格或鼠标左键让小鱼鼓腮，松开吹出泡泡，划过泡泡奏出声音。按 **F8** 暂停标记。本局游戏存档仅保留到退出。
-4. 选择「新建工程 → 示例工程 → 云桥信使」，填一个新名字，确认父目录，点「创建并打开工作台」。新建的独立副本会出现在「我的工程」。按 **Ctrl + O** 也可以打开其他可信工程的 `game.json`。打开工程会运行其中的构建代码和脚本。
+4. 选择「新建工程 → 示例工程 → 第三人称运动」，填一个新名字，确认父目录，点「创建并打开工作台」。新建的独立副本会出现在「我的工程」。按 **Ctrl + O** 也可以打开其他可信工程的 `game.json`。打开工程会运行其中的构建代码和脚本。
 5. 「Windows 工作台」用浏览器显示 Studio 界面，使用原生 Windows 播放器运行游戏。按 **F5** 运行，**F8** 暂停并标记画面，**Shift + F5** 停止。若要在同一工程中检查 Web 版本，从「文件 → 关闭工作台」返回工程库，改选「Web 工作台」。原生精简包只显示 Windows 入口。
 
 默认工程库为工作包旁的 `Projects`。例如 `创作\Ifscape\Ifscape.exe` 创建的工程会保存在 `创作\Projects`。可以在「开发环境」另选新建工程的父目录。已创建的工程位置保持不变。
@@ -30,9 +30,12 @@
 | 想做什么 | 新建时选择 | 命令行模板名 |
 | --- | --- | --- |
 | 从简洁场景起步 | 基础模板 2D 或 3D | `basic2d`、`basic3d` |
+| 调整角色动作和相机 | [第三人称运动](Engine/templates/locomotion/README.md) | `locomotion` |
 | 学习 C++ 游戏逻辑 | 星点收集、三盏灯 | `2d`、`3d` |
 | 学习 Lua 控制与动作 | 节拍接力、平台动作、[云桥信使](Engine/templates/thirdperson/README.md) | `lua`、`platformer`、`thirdperson` |
 | 拆解角色表情和程序化美术 | [咕噜](Engine/examples/minnow/README.md)、云笺驿站 | `minnow`、`skyway` |
+
+在第三人称运动中，按 **W** 向前走上台阶，按住 **Shift** 加速，**空格** 跳跃，**F** 出拳。按 **Tab** 观察移动数据。更多键鼠和手柄操作见[操作说明](Engine/templates/locomotion/PLAY.md)。人物与动作使用 Quaternius 的 CC0 资源，工程保留[素材来源和重建步骤](Engine/templates/locomotion/art/SOURCE.md)，导出的玩家包附有 [NOTICE.txt](Engine/templates/locomotion/NOTICE.txt)。
 
 新建时会复制示例并分配独立存档 ID。请修改新工程，保留 `Engine` 内的原例。学习资料包括 [场景](Engine/docs/scenes.md)、[角色](Engine/docs/character3d.md)、[形态键](Engine/docs/morph3d.md)、[导航](Engine/docs/navigation3d.md)、[材质](Engine/docs/materials.md)、[光照](Engine/docs/lighting.md)、[声音](Engine/docs/audio.md) 和 [Studio 三维编辑](Engine/docs/studio-3d.md)。资料中的 `python ifscape.py` 在工作包根目录可换成 `.\Ifscape.Cli.exe`，引用引擎自带示例时使用 `.\Engine\examples\…`。
 

@@ -62,7 +62,7 @@ def studio_targets(kit, work, env, *, web, compact):
     """Drive the WPF entry points and the actual installed editor across the private desktop."""
     from apps.studio.tests.browser import browser, page_for, shot
 
-    title = "工作台 云桥 " + work.name[:20]
+    title = "工作台 运动 " + work.name[:20]
     out = work / "images"
     library = kit.parent / "Projects"
     expected = ["windows", "web"] if web else ["windows"]
@@ -131,6 +131,7 @@ def studio_targets(kit, work, env, *, web, compact):
         require(worker.wait(timeout=20) == 0 and done, "WPF Studio driver failed")
     require(list(verified) == expected, "A Studio target was skipped")
     require(read_object(library / title / "game.json")["title"] == title, "Lost the new Windows Studio project")
+    require((library / title / "assets/gait.motion.json").is_file(), "Opened the wrong third-person starter")
     return verified
 
 
@@ -243,14 +244,18 @@ def exercise(kit, work, desktop):
     require(cli(*migration, "--copy")["copied"] == 1, "Migration failed")
     require(cli(*migration, "--verify")["count"] == 1, "Save verification failed")
     require(sha256(source / save) == sha256(kit / "userdata/saves" / save), "Different save bytes")
+
+    def regenerate(script, output):
+        subprocess.run(
+            [kit / "Runtime/python.exe", "-E", "-s", "-B", "-X", "utf8", script, output],
+            cwd=cwd,
+            env=env,
+            timeout=120,
+            check=True,
+        )
+
     generated = work / "fresh.glb"
-    subprocess.run(
-        [kit / "Runtime/python.exe", "-E", "-s", "-B", "-X", "utf8", folder / "art/minnow.py", generated],
-        cwd=cwd,
-        env=env,
-        timeout=120,
-        check=True,
-    )
+    regenerate(folder / "art/minnow.py", generated)
     require(
         sha256(generated) == sha256(folder / "assets/minnow.glb"), "Bundled authoring tools rebuilt a different GLB"
     )
@@ -304,13 +309,20 @@ def exercise(kit, work, desktop):
         require(replay["passed"] and replay["failed"] == 0, "Failed replay")
         tests[f"{project.name}/{target}"] = replay["passed"]
 
-    def export(target, dev, shell):
-        command = ["hub", "export", folder, "-p", target, "--dest", work / target]
+    def export(target, dev, shell, project=folder):
+        command = ["hub", "export", project, "-p", target, "--dest", work / target]
         if dev:
             command.append("--dev")
         expected = cli(*command, "--preview", shell=shell)["expected"]
         delivery = cli(*command, "--expect", expected, "-j", 3, shell=shell)
-        packages.append(check_zip(Path(delivery["archive"]), target, "dev" if dev else "release", shaders))
+        path = Path(delivery["archive"])
+        package = check_zip(path, target, "dev" if dev else "release", shaders)
+        if project != folder:
+            with zipfile.ZipFile(path) as archive:
+                require(archive.read("NOTICE.txt") == (project / "NOTICE.txt").read_bytes(), "Lost motion credits")
+                controls = (project / "PLAY.md").read_text(encoding="utf-8").strip()
+                require(controls in archive.read("README.md").decode("utf-8"), "Lost player controls")
+        packages.append(package)
 
     previews = {}
     if native:
@@ -324,12 +336,21 @@ def exercise(kit, work, desktop):
         cpp = cli("hub", "create", "编译工具 检查", "--template", "3d")
         error = cli("build", cpp["path"], "-p", "windows", fail=True)["error"]
         require(error["code"] == "missing_build_tools" and "windows-cpp" in error["remedy"], "No C++ remedy")
-        for template in ("platformer", "thirdperson"):
+        for template in ("platformer", "thirdperson", "locomotion"):
             copy = cli("hub", "create", "原生 试玩 " + template, "--template", template)
             project = Path(copy["path"])
             test_game(project, "windows")
             if bundled_web:
                 test_game(project, "web")
+            if template == "locomotion":
+                regenerate(project / "art/step.py", work / "step.wav")
+                regenerate(project / "art/surface.py", work / "materials")
+                require(sha256(work / "step.wav") == sha256(project / "assets/sound/step.wav"), "Step audio changed")
+                for name in ("panel.png", "panel_normal.png", "facade.png"):
+                    require(sha256(work / "materials" / name) == sha256(project / "assets/materials" / name), name)
+                export("windows", False, env, project)
+                if bundled_web:
+                    export("web", False, web, project)
         previews = studio_targets(kit, work, env, web=bundled_web, compact=compact)
     if not compact or bundled_web:
         opened = cli("studio", "open", folder, "--target", "web", "--no-open", "--serve-seconds", 2, "-j", 3, shell=web)
@@ -338,7 +359,12 @@ def exercise(kit, work, desktop):
         if bundled_web:
             test_game(folder, "web")
             export("web", False, web)
-    require(len({item["identity"] for item in packages}) == 1, "Mismatched game identities")
+    owners = {item["project"] for item in packages}
+    require(len(owners) == (2 if native else 1), "Lost starter export")
+    for owner in owners:
+        require(
+            len({item["identity"] for item in packages if item["project"] == owner}) == 1, "Mismatched game identity"
+        )
     verified = cli("hub", "verify")
     return {
         "revision": verified["revision"],

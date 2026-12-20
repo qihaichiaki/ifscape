@@ -152,7 +152,7 @@ try {
         (Get-HubControl Parent).Text = $Work
         Export-HubView 'create'
         Invoke-HubButton Examples
-        (Get-HubControl ThirdPerson).IsChecked = $true
+        if (!(Get-HubControl Locomotion).IsChecked) { throw 'Missing third-person motion starter' }
         Export-HubView 'examples'
         $launched = $clock.ElapsedMilliseconds
         Invoke-HubButton Save

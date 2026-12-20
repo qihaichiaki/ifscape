@@ -30,6 +30,7 @@ TEMPLATE_STEMS = {
     "lua": "pulse",
     "platformer": "platform",
     "thirdperson": "courier",
+    "locomotion": "mover",
 }
 TEMPLATES = (*TEMPLATE_STEMS, *BUNDLED_EXAMPLES)
 
