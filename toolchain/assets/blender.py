@@ -340,7 +340,7 @@ def _status(receipt, target, inputs):
 
 
 def _preview(path, spec, source, target, binary, *, draft=None, member=None):
-    from . import fbx
+    from . import fbx, fbx_changes
 
     if member:
         inputs, images = member.item.inputs, member.item.images
@@ -360,6 +360,7 @@ def _preview(path, spec, source, target, binary, *, draft=None, member=None):
         "recipeSha256": inputs["recipe"],
         "blenderReady": binary is not None,
         **({"inputSha256": member.plan.stamp if member else fingerprint(inputs)} if binary else {}),
+        **(fbx_changes.preview(spec["output"], target) if state.get("sha256") else {}),
         "fbx": metadata,
     }
 
@@ -423,6 +424,10 @@ def _import(args, binary, path, spec, source, target, recipe_hash, draft, callba
                     "An input changed during export. Run again.",
                     changes=sorted(k for k in inputs if inputs[k] != after[k]),
                 )
+            if previous and previous != report["sha256"]:
+                from .fbx_changes import protect
+
+                protect([(spec["output"], target, file)])
 
         def commit():
             if member:

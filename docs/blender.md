@@ -53,6 +53,14 @@ if (!$check.ok -or !$check.inputSha256) { throw '请检查配方、贴图和 Ble
 | `stale` | 目标仍由当前配方管理，输入有变化。可用 `--reimport`。 |
 | `modified` 或 `untracked` | 目标被改过，或没有匹配的本地记录。核对并备份后改用新路径，或将目标的 `sha256` 作为 `--replace` 参数。 |
 
+### 更新正在使用的模型
+
+已有 GLB 的单件 `--status` 会返回 `bindings`。`clips` 和 `nodes` 分别列出工程中明确引用的动作与节点，各显示前 32 个名字，总数见 `clipCount` 和 `nodeCount`。这些引用来自已保存的场景、预制体、动画层、挂点和 `ifscape.locomotion/1` 角色的动作图、步态与物理配置。`fbx.takes` 是源文件中的动作，导出名称还会受前缀处理和 `fbx.rename` 影响。
+
+若新 GLB 丢失原来可用的动作或节点，`fbx_bindings` 会在写入前中止整批更新。`error.issues` 最多列出 32 个问题，每个名字提供一个 `file` 和 `path` 定位来源，`error.count` 给出总数。`--replace` 也会执行检查。比如 `assets/gait.motion.json` 的 `/clips/1/clip` 仍使用 `Walk`，但源动作改为 `Armature|Stride` 时，可以给配方的 `fbx.rename` 增加 `"Armature|Stride":"Walk"`，再重导。要改游戏里的名字，建议先另存到新输出，迁移引用后执行 `validate` 并试玩。
+
+只有已声明的引用参与校验。Lua 动态选择、`#索引` 仍有效但节点调换、同名动作内容变化都需要实际回放确认。
+
 导入记录放在本机缓存的 `imports/`，按配方和输出绝对路径区分。换机器、移动工程或清空缓存后，已有 GLB 仍可用。重新接管前先核对目标。`--expect` 检查输入，`--replace` 单独保护已有输出。源文件、图片、工具或目标在导出期间变化会中止写入。
 
 ### 单位、轴、动作和贴图

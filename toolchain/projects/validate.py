@@ -8,6 +8,7 @@ import re
 import struct
 
 from toolchain.assets.models import DependencySizes, check_model
+from toolchain.assets.model_bindings import Bindings
 from toolchain.assets.iblfile import inspect_probe
 from toolchain.assets.irradiance import inspect_field
 from toolchain.assets.instances import inspect_instances
@@ -49,6 +50,7 @@ class Check:
         self.partitions = []
         self.node_selections = {}
         self.instance_selections = {}
+        self.bindings = None
         self._scene_references = None
         self._scene_meshes = None
         self.asset_names = None
@@ -389,7 +391,16 @@ class Check:
                 self.issue(path + "/probe/priority", "expected an integer in -32768..32767")
             self.probe_file(path + "/probe/map", probe.get("map"))
         if "mesh" in obj:
-            self.mesh_fields(path, self.obj(path, obj, "mesh"))
+            mesh = self.obj(path, obj, "mesh")
+            self.mesh_fields(path, mesh)
+            if self.bindings and (
+                "animation" in mesh
+                or "blendAnimation" in mesh
+                or "layers" in mesh
+                or "occluders" in mesh
+                or "properties" in obj
+            ):
+                self.bindings.entity(self.file, path, mesh, obj)
 
     def material_source(self, name):
         # A draft may supply a candidate document before it exists on disk.
@@ -658,14 +669,7 @@ class Check:
             except Problem as exc:
                 self.issue(path, str(exc))
                 continue
-            templates = {}
-            for suffix, part in flatten(prefabs[key]):
-                self.entity(path + suffix, part)
-                sounds.component(path + suffix, part, prefab=True)
-                if suffix and part.get("parentNode") and isinstance(part["parent"], str):
-                    self.attachment(path + suffix, part, templates.get(part["parent"]))
-                if isinstance(part.get("id", ""), str):
-                    templates[part.get("id", "")] = part.get("mesh")
+            self.prefab(path, prefabs[key], sounds)
         if not isinstance(data.get("entities"), list):
             self.issue("/entities", "expected an array")
             return
@@ -725,6 +729,18 @@ class Check:
                 name = parents[name]
             checked.update(chain)
 
+    def prefab(self, path, tree, sounds):
+        # Check reusable assets even before an instance is placed. Descendants
+        # may use sockets on the root or on an earlier nested mesh.
+        templates = {}
+        for suffix, part in flatten(tree):
+            self.entity(path + suffix, part)
+            sounds.component(path + suffix, part, prefab=True)
+            if suffix and part.get("parentNode") and isinstance(part["parent"], str):
+                self.attachment(path + suffix, part, templates.get(part["parent"]))
+            if isinstance(part.get("id", ""), str):
+                templates[part.get("id", "")] = part.get("mesh")
+
     def attachment(self, path, obj, mesh):
         node = obj["parentNode"]
         if not isinstance(node, str) or "\0" in node or node == "*":
@@ -754,6 +770,10 @@ class Check:
                 continue
             key = tuple(sorted(rules.items())), collision
             self.node_selections.setdefault(name, {}).setdefault(key, self.file + "#" + path)
+            if self.bindings and self.bindings.targets and name in self.bindings.targets:
+                for node in rules:
+                    if node != "*":
+                        self.bindings.add(name, self.file, path, "node", node)
 
     def instances(self, path, mesh, *, planned=False):
         field = path + "/instances"
@@ -842,10 +862,7 @@ class Check:
         if file.name.endswith(".prefab.json"):
             source = PrefabLibrary(self.project)
             tree = source.resolve({"asset": {"source": self.file}})["asset"]
-            sounds = AcousticCheck(self)
-            for suffix, part in flatten(tree):
-                self.entity(suffix, part)
-                sounds.component(suffix, part, prefab=True)
+            self.prefab("", tree, AcousticCheck(self))
             return
         if file.name.endswith(".sound.json"):
             self.sound_banks.append(check_sound_bank(self, file))
@@ -871,6 +888,9 @@ class Check:
                 selections=self.node_selections.get(self.file),
                 placements=self.instance_selections.get(self.file),
                 dependencies=dependencies,
+                bindings=(lambda data: self.bindings.inspect(self.file, data))
+                if self.bindings and self.file in self.bindings.refs
+                else None,
             )
             return
         if ext not in (".png", ".wav", ".ogg"):
@@ -894,6 +914,7 @@ class Check:
 
 def validate(project: Project, *, mounted_assets=None) -> dict:
     check = Check(project)
+    check.bindings = Bindings(project, check.rules)
     check.asset_names = mounted_assets
     remaining = set(mounted_assets) if mounted_assets is not None else None
     check.manifest()
@@ -941,6 +962,7 @@ def validate(project: Project, *, mounted_assets=None) -> dict:
     for file in dependencies.changed(project.path / "assets"):
         check.file = file.relative_to(project.path).as_posix()
         check.issue("", "shared model dependency changed or became inaccessible during validation")
+    check.issues.extend(check.bindings.issues)
     return {
         "ok": not check.issues,
         **counts,

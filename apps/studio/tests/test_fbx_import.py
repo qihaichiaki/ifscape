@@ -253,6 +253,34 @@ class StudioFbx(TestCase):
         with self.assertRaises(Problem):
             self.op("resources.fbx.import", ticket=review["ticket"])
 
+    def test_draft_only_socket_is_protected_before_remount(self):
+        lamp = self.model
+        self.model = ROOT / "templates/locomotion/assets/models/actor.glb"
+        self.start().run()
+        self.op(
+            "compose",
+            add=[
+                dict(id="carrier", source=self.output),
+                dict(id="lantern", source="@cube", parent="carrier", parentNode="hand_l"),
+            ],
+        )
+        before = self.s.doc.content
+        review = self.op(file=self.recipe)
+        self.assertEqual(review["usage"]["directCount"], 0)
+        self.assertEqual(review["draftBindings"]["nodes"], ["hand_l"])
+        self.model = self.home / "replacement.glb"
+        self.model.write_bytes(lamp.read_bytes())
+        with self.assertRaises(Problem) as failed:
+            self.op("resources.fbx.import", ticket=review["ticket"]).run()
+        self.assertEqual(failed.exception.code, "fbx_bindings")
+        error = failed.exception.details["issues"][0]
+        self.assertEqual(
+            (error["draft"], error["path"], error["name"]), (True, "/entities/lantern/parentNode", "hand_l")
+        )
+        self.assertEqual(self.s.doc.content, before)
+        self.assertEqual(self.old, sha256(self.game / self.output))
+        self.accept.assert_called_once()
+
     def test_only_host_configuration_selects_an_executable(self):
         if os.name != "nt":
             self.skipTest("Windows-only discovery")

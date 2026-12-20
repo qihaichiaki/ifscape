@@ -92,6 +92,11 @@ class Conversion:
                 update = plan.publish(s, s.stamp)
                 self.reply = {"revision": s.revision, "result": {"asset": update}}
                 return
+            if plan.previous and s.doc.changes:
+                from toolchain.assets.fbx_changes import protect_draft
+                from .fbx_sources import live_bindings
+
+                protect_draft(live_bindings(s.doc, plan.name), plan.name, target, file)
             task = s.reload_resources({}, management=lambda session, args: plan)
         self.reply = s.wait(task["pending"])
 

@@ -15,7 +15,7 @@ from toolchain.projects.project import Problem, parse_object
 from toolchain.workspace import locations
 from toolchain.workspace.workspace import policy
 from . import asset_desk, track_assets
-from .document import require
+from .document import entity_path, require
 
 RECIPE_BYTES = 256 * 1024
 IMAGE = (".png", ".jpg", ".jpeg")
@@ -204,6 +204,22 @@ class Approval:
     imports: Path | None = None
 
 
+def live_bindings(doc, output):
+    from toolchain.assets.model_bindings import Bindings
+
+    refs = Bindings(doc.project, policy(), targets={output})
+    rows = doc.current["entities"]
+    for key, row in rows.items():
+        mesh = row.get("mesh") or {}
+        if mesh.get("model") == output:
+            refs.entity(doc.scene, entity_path(key), mesh, row)
+        if node := row.get("parentNode"):
+            parent = rows.get(row.get("parent"), {})
+            if (parent.get("mesh") or {}).get("model") == output:
+                refs.add(output, doc.scene, entity_path(key) + "/parentNode", "node", node)
+    return refs
+
+
 def editing(doc, output):
     """Saved-file dependency graphs cannot see a prop just placed in the viewport."""
     ids, clips, slots = [], set(), set()
@@ -329,6 +345,8 @@ def review(session, args, *, ui=False):
         why = asset_desk.usage(session, {"file": output, "limit": 8})
         info["usage"] = {k: why[k] for k in ("directCount", "sceneCount", "scenes", "references", "draft")}
         info["usage"]["editing"] = editing(session.doc, output)
+        if session.doc.changes:
+            info["draftBindings"] = live_bindings(session.doc, output).summary(output)
         before = next((r for r in session.files if r["path"] == output), {})
         info["clips"] = before.get("clips", [])[:64]
     if ui and binary:

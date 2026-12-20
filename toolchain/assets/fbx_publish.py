@@ -85,6 +85,13 @@ def _rollback(done):
 
 
 def commit(plan, folder):
+    from .fbx_changes import protect
+
+    protect(
+        (item.spec["output"], item.target, item.staged)
+        for item in plan.dirty
+        if item.before and item.before != item.report["sha256"]
+    )
     done = []
     try:
         for index, item in enumerate(plan.dirty):
