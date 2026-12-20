@@ -160,6 +160,21 @@ def measure(project, binary, directory, render, incline=None):
     return rows
 
 
+def walking(project, binary, reports):
+    steps = [dict(op="key", key="W", down=True), dict(op="advance", frames=480), dict(op="snapshot", name="walking")]
+    run = execute(project, "windows", binary, dict(steps=steps), reports / "walking", render=False, timeout=90)
+    require(run["ok"], run.get("errors"))
+    state = run["snapshots"][0]["state"]["state"]
+    summary = {}
+    for key, mode in zip(("match", "adjusted", "locked"), ("default", "observed", "grounded")):
+        row = state[key]
+        flow = {name: row[name] for name in ("moving", "delay", "frozen", "stationary", "switches")}
+        summary[mode] = {**metrics(row), **flow}
+        require(row["stationary"] == 80 and row["moving"] > 210 and row["delay"] <= 4, summary[mode])
+        require(row["frozen"] <= 16 and 9 <= row["switches"] <= 15, summary[mode])
+    write_json(reports / "walking.json", summary)
+
+
 def benchmark(project, binary, reports):
     timings = {}
     for mode in ("graph", "match", "adjusted", "graphFK", "matchFK", "adjustedFK", "lockedFK"):
@@ -233,6 +248,7 @@ def run(work, reports, jobs, source, timing, slopes=False, variants=False):
     rows = measure(project, binary, reports / "headless", False)
     rendered = measure(project, binary, reports / "render", True)
     require(rows == rendered, "displaying poses must not change any matching decisions or measurements")
+    walking(project, binary, reports)
     write_json(
         reports / "comparison.json",
         dict(model=index["sourceSha256"], samples=index["samples"], clips=index["clips"], routes=rows),

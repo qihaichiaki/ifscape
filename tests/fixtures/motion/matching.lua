@@ -17,6 +17,14 @@ local function drive(s,i)
     if s.route=="starts" then z=i%120<44 and 0 or (i%240<120 and 5.862572 or 8.830779) end
     local v=s.variant
     if s.route=="brake" then z=i%120<(v and 55+v or 78) and 5.862572 or 0 end
+    if s.route=="pace" then
+        -- Walk out of idle twice, collide with a wall while jogging, then
+        -- walk out again. Different final stride phases make a large
+        -- difference when the leading foot is opposite to the idle clip.
+        local n,cycle=i%120,1+math.floor(i/120)
+        z=n>=15 and n<(cycle==1 and 58 or 76) and (cycle==3 and 5.862572 or 0.98172) or 0
+        if cycle==3 and z==0 then s.vx,s.vz=0,0 end
+    end
     if s.route=="turn" then z,yaw,turn=0,angles[stage],v and 75+(v%11)*10 or 115 end
     if s.route=="redirect" or s.route=="strafe" then
         local d=directions[stage]
@@ -107,6 +115,53 @@ local function ground(c,id,t,frame,x,z)
     for i,control in ipairs(fit.constraints) do c.constraint3D(id,i,control) end
 end
 
+local function observe(c,id,previous)
+    local pose={}
+    for i,bone in ipairs({"ball_l","ball_r","pelvis"}) do
+        local p=c.localPoint(id,c.socket(id,bone).position)
+        local a=previous and previous[i].position or p
+        pose[i]={position=p,velocity={(p[1]-a[1])*60,(p[2]-a[2])*60,(p[3]-a[3])*60}}
+    end
+    return pose
+end
+
+local function walking(c,s,i)
+    local ids={"match","adjusted","locked"}
+    if i==0 then
+        s.route,s.vx,s.vz,s.x,s.z,s.yaw,s.feet="pace",0,0,0,0,0,{}
+        for _,id in ipairs(ids) do
+            c.motionMatch3D(id,false)
+            local r=stats()
+            r.stationary,r.frozen,r.moving,r.delay,r.lag,r.switches=0,0,0,0,0,0
+            s[id]=r
+        end
+    end
+    local q=drive(s,i)
+    for n,id in ipairs(ids) do
+        local r=s[id]
+        local x=(n-2)*1.6
+        c.set(id,{position={x,0,s.z}})
+        q.pose=r.pose
+        local f=c.motionMatch3D(id,"assets/moves.match.json",q,{output="full"})
+        if n==3 then ground(c,id,s.feet,f,x,s.z) end
+        if n>1 then r.pose=observe(c,id,r.pose) end
+        measure(c,id,r,f,q)
+        if f.changed then r.switches=r.switches+1 end
+        if s.vz>=.6 then
+            r.moving=r.moving+1
+            r.lag=f.rootDelta[3]<=0 and r.lag+1 or 0
+            r.delay=math.max(r.delay,r.lag)
+        else r.lag=0 end
+        if s.vz==0 then
+            if f.rate==0 then r.frozen=r.frozen+1 end
+            if i%120>=100 then
+                assert(f.clip=="Idle_Loop" and r.l[2]<.035 and r.r[2]<.035)
+                r.stationary=r.stationary+1
+            end
+        end
+    end
+end
+
 -- The optional headless timing run uses identical control input for all
 -- actors to expose the tail cost when all searches land on the same tick.
 local function benchmark(c)
@@ -159,6 +214,7 @@ local function afterPhysics(c)
     local s=c.state
     if s.feet then clear(c,"locked",s.feet) end
     local i=(c.frame-1)%480
+    if c.held("W") then return walking(c,s,i) end
     if i==0 then
         local block=math.floor((c.frame-1)/480)
         s.route=routes[1+block%#routes]
