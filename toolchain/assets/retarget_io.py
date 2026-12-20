@@ -96,6 +96,22 @@ class Rig:
         return np.ndarray((rows.count, width), dtype="<f4", buffer=rows.data, offset=rows.offset,
                           strides=(rows.stride, 4)).astype(np.float64)
 
+    def transform_activity(self, name):
+        """Inspect all keys. Many exporters also write constant tracks for idle joints."""
+        clip = self.clips[name]
+        for c, s in zip(clip["channels"], self._samplers(clip)):
+            node, path = c["target"]["node"], c["target"]["path"]
+            if path == "weights":
+                continue
+            values = self._rows(s["output"], "VEC4" if path == "rotation" else "VEC3")
+            moving = False
+            if s.get("interpolation") == "CUBICSPLINE":
+                moving = np.any(np.abs(values[2:-1:3]) > 1.0e-6) or np.any(np.abs(values[3::3]) > 1.0e-6)
+                values = values[1::3]
+            if path == "rotation":
+                values[values @ values[0] < 0] *= -1
+            yield node, path, bool(moving or np.any(np.abs(values - values[0]) > 1.0e-5))
+
     def sample(self, name, times, *, transform_nodes=None):
         self.length(name)
         clip = self.clips[name]

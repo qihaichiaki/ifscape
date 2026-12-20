@@ -195,6 +195,7 @@ def dispatch(args):
         if [sha256(guard(p)) for p in paths] != hashes:
             raise Problem("changed", "A retarget input changed during generation. Run again.")
         _publish(staged, output, args.replace)
+    result["warnings"].extend(motion["warnings"])
     return {**result, "file": str(output), "source": str(source), "target": str(target),
             "sourceSha256": hashes[0], "targetSha256": hashes[1], "profileSha256": hashes[2],
             "transfer": motion}
