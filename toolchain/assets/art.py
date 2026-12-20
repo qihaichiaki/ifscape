@@ -19,11 +19,12 @@ from toolchain.projects.project import ROOT, Problem, write_json
 def register(command):
     cli = command("asset", "Trace project assets, inspect models, bake lighting or build an atlas")
     actions = cli.add_subparsers(dest="action", required=True)
-    from . import audit, blender, gait, preflight, retarget, root_motion
+    from . import audit, blender, gait, prefab, preflight, retarget, root_motion
 
     audit.register(actions)
     blender.register(actions)
     gait.register(actions)
+    prefab.register(actions)
     preflight.register(actions)
     retarget.register(actions)
     root_motion.register(actions)
@@ -173,6 +174,10 @@ def atlas(frames: list[Path], out: Path, columns: int | None, fps: float) -> dic
 
 
 def dispatch(args):
+    if args.action == "prefab":
+        from . import prefab
+
+        return prefab.dispatch(args)
     if args.action == "audit":
         from . import audit
 

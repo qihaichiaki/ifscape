@@ -4,6 +4,10 @@ from pathlib import Path
 import tempfile
 import unittest
 
+from tests.support.cli import cli
+from toolchain.build.identity import digest
+from toolchain.inspection.study import _declarations
+
 from toolchain.projects.prefabs import PrefabLibrary, instance, flatten
 from toolchain.projects.project import Project, Problem, read_object, scratch_dir, write_json
 from toolchain.projects.validate import validate
@@ -110,6 +114,53 @@ class Prefabs(unittest.TestCase):
         write_json(self.path / "assets/loose.prefab.json", dict(children={"a/b": {}}))
         issues = validate(self.project)["issues"]
         self.assertIn("assets/loose.prefab.json", [row["file"] for row in issues])
+
+    def test_inventory_extract_and_reference(self):
+        inventory = cli("asset", "prefab", self.path)
+        self.assertEqual(
+            inventory["prefabs"], [dict(name="wharf", nodes=3, instances=2, source="assets/pier.prefab.json")]
+        )
+        detail = cli("asset", "prefab", self.path, "--entity", "west/lamp")
+        self.assertEqual(detail["idMap"]["marker"], "west/lamp/marker")
+        self.assertEqual(
+            detail["origins"],
+            [
+                "assets/灯.prefab.json#",
+                "assets/pier.prefab.json#/children/lamp",
+                "scenes/pier.json#/prefabs/wharf/children/lamp",
+            ],
+        )
+        self.assertEqual(detail["effective"]["light"], {"intensity": 8, "range": 8})
+        self.assertNotIn("position", detail["template"])
+        original = self.scene.read_bytes()
+        name = "assets/kits/export.prefab.json"
+        out = cli("asset", "prefab", self.path, "--entity", "west/lamp", "--out", name)
+        self.assertEqual(out["nodes"], 3)
+        self.assertEqual(read_object(self.path / name), detail["template"])
+        cli("asset", "prefab", self.path, "--entity", "east", "--out", name, expected=1)
+        self.assertEqual(read_object(self.path / name), detail["template"])
+        cli("asset", "prefab", self.path, "--entity", "east", "--out", "assets/../bad.prefab.json", expected=1)
+        self.assertEqual(self.scene.read_bytes(), original)
+        self.assertFalse((self.path / "bad.prefab.json").exists())
+        self.doc["prefabs"]["hanging"] = out["declaration"]
+        self.doc["entities"].append({"id": "copied", "prefab": "hanging"})
+        write_json(self.scene, self.doc)
+        self.assertTrue(validate(self.project)["ok"])
+
+    def test_study_only_traces_unchanged_sources(self):
+        versions = {
+            "resources": {
+                item.relative_to(self.path).as_posix(): digest(item.read_bytes()) for item in self.path.rglob("*.json")
+            }
+        }
+
+        def sources():
+            return _declarations(self.project, "scenes/pier.json", versions, {"west/lamp/cap", "west"}, lambda x: x)
+
+        self.assertEqual(sources()["west/lamp/cap"]["source"], "assets/灯.prefab.json#/children/cap")
+        write_json(self.path / "assets/灯.prefab.json", {"light": {"range": 18}})
+        self.assertNotIn("west/lamp/cap", sources())
+        self.assertEqual(sources()["west"]["source"], "scenes/pier.json#/entities/1")
 
 
 if __name__ == "__main__":

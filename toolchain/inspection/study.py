@@ -19,6 +19,7 @@ from toolchain.build.package import sha256
 from toolchain.inspection.compare import differences, pixels
 from toolchain.inspection.replay import compose, lookup, pointer, sample_replay, validate_replay
 from toolchain.projects.project import Problem, read_object, write_json
+from toolchain.projects.prefabs import PrefabLibrary, flatten, instance, origins
 from toolchain.sessions.runner import execute, png_size
 from toolchain.workspace.locations import location, protect_generated
 from toolchain.workspace.workspace import policy
@@ -405,13 +406,40 @@ def _declarations(project, scene, versions, ids, guard):
     if not path.is_relative_to(project.path / "scenes") or not path.is_file() or sha256(path) != expected:
         return {}
     sources = {}
-    for index, item in enumerate(read_object(path)["entities"]):
-        if item["id"] in ids:
-            row = {"source": f"{scene}#/entities/{index}"}
-            if "prefab" in item:
-                name = item["prefab"].replace("~", "~0").replace("/", "~1")
-                row["prefab"] = f"{scene}#/prefabs/{name}"
-            sources[item["id"]] = row
+    doc = read_object(path)
+    resolved = {}
+    for index, item in enumerate(doc["entities"]):
+        root = item["id"]
+        if root not in ids and not any(key.startswith(root + "/") for key in ids):
+            continue
+        row = {"source": f"{scene}#/entities/{index}"}
+        if "prefab" in item:
+            name = item["prefab"].replace("~", "~0").replace("/", "~1")
+            row["prefab"] = f"{scene}#/prefabs/{name}"
+        if root in ids:
+            sources[root] = row
+        key = item.get("prefab")
+        if key not in doc.get("prefabs", {}):
+            continue
+        if key not in resolved:
+            library = PrefabLibrary(project)
+            try:
+                recipe = library.resolve({key: doc["prefabs"][key]})
+                if all(versions["resources"].get(f) == digest(b) for f, b in library.files.items()):
+                    resolved[key] = (recipe, library)
+                else:
+                    resolved[key] = None
+            except (Problem, OSError, RecursionError):
+                resolved[key] = None
+        if resolved[key] is None:
+            continue
+        recipe, library = resolved[key]
+        for suffix, part in flatten(instance(recipe, item)):
+            if part["id"] not in ids:
+                continue
+            at = origins(doc, scene, index, library, suffix)
+            if suffix or library.files:
+                sources[part["id"]] = {**row, "instance": row["source"], "source": at[-1], "origins": at}
     return sources
 
 

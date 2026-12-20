@@ -567,7 +567,8 @@
             if (obj.cullDistance) distance.push("剔除 " + number(obj.cullDistance));
             panel.append(elem("p", distance.join("　"),"mono muted"));
           }
-          [obj.source || "场景中无对应声明",obj.prefab,obj.model,obj.texture].filter(Boolean).forEach(v => panel.append(elem("p",v,"mono muted")));
+          const definitions = [obj.source || "场景中无对应声明",obj.instance,obj.prefab,...(obj.origins || []),obj.model,obj.texture];
+          [...new Set(definitions.filter(Boolean))].forEach(v => panel.append(elem("p",v,"mono muted")));
         }
         $("objects").append(panel);
       }

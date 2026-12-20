@@ -28,7 +28,7 @@ def require(condition, message):
         raise Problem("bad_prefab", message)
 
 
-def _source_path(path):
+def source_path(path):
     if not isinstance(path, str) or not path.startswith("assets/") or not path.endswith(".prefab.json"):
         return False
     if len(path.encode("utf-8", "replace")) > 240 or any(c in path for c in ":\\\0"):
@@ -49,7 +49,7 @@ class PrefabLibrary:
         self.rules = policy()
 
     def read(self, name):
-        require(_source_path(name), "expected a project-relative assets/*.prefab.json source")
+        require(source_path(name), "expected a project-relative assets/*.prefab.json source")
         if name not in self.documents:
             try:
                 file = self.rules.guard(self.project.path / name).resolve()
@@ -151,3 +151,36 @@ def flatten(row, path=""):
         parent = row.get("id", "")
         fields = {**child, "parent": parent, "id": f"{parent}/{key}"}
         yield from flatten(fields, path + "/children/" + pointer(key))
+
+
+def origins(scene, file, index, library, path):
+    """Existing locations that contribute to a resolved node, base to override.
+
+    Only follow references from an already resolved tree. A replacement source
+    discards earlier child layers just like the runtime resolver.
+    """
+
+    def append(layers, node, at):
+        if "source" in node:
+            name = node["source"]
+            layers.clear()
+            append(layers, library.documents[name], name + "#")
+        layers.append((node, at))
+
+    item = scene["entities"][index]
+    layers = []
+    if "prefab" in item:
+        key = item["prefab"]
+        append(layers, scene["prefabs"][key], file + "#/prefabs/" + pointer(key))
+    append(layers, item, f"{file}#/entities/{index}")
+    for part in path.split("/")[2::2]:
+        key = part.replace("~1", "/").replace("~0", "~")
+        next_layers = []
+        for node, at in layers:
+            children = node.get("children", {})
+            if children is None or (key in children and children[key] is None):
+                next_layers.clear()
+            elif key in children:
+                append(next_layers, children[key], at + "/children/" + part)
+        layers = next_layers
+    return [at for _, at in layers]
