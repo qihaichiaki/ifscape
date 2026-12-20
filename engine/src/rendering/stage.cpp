@@ -1,4 +1,5 @@
 #include "stage.hpp"
+#include "physics/cloth/surface.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
@@ -183,6 +184,10 @@ void Stage::enqueue(const Mesh& mesh, const Mat4& matrix, Vec3 eye, bool far, fl
             (overrideTexture?overrideTexture:p.material.base);
         const auto* palette=skinned?&pose->palettes[p.skin]:nullptr;
         auto* morph=p.morph?morphs_.request(p,*pose):nullptr;
+        if (mesh.cloth && mesh.deformation) {
+            const auto& part = mesh.deformation->parts.at(&p - model.geometry.data());
+            morph = morphs_.deform(p, part.data, part.box);
+        }
         const auto box=palette?p.posedBox(*palette,morph?&morph->offset:nullptr):
                                (morph?p.box.expandedBy(morph->offset):p.box);
         const auto distance=glm::length(eye-Vec3(world*Vec4(box.center,1)));
@@ -368,7 +373,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
             temporal_->batch();
         const auto instance = [&](const Item& part) {
             if (track)
-                temporal_->append(part.owner, p.drawOrder, part.transform, part.palette,
+                temporal_->append(m.cloth ? 0 : part.owner, p.drawOrder, part.transform, part.palette,
                                   part.morph ? part.morph->weights : std::span<const float>{}, s.pin ? -s.sway : s.sway,
                                   part.stream ? part.stream->identity : 0, part.terrainWeight);
             const auto color=part.mesh->color;
@@ -426,7 +431,7 @@ void Stage::renderPass(Program& program,const Mat4& vp,Pass pass
         // A terrain mask is indexed by heightfield coordinates. Texture
         // tiling is applied to the atlas lookups, never to its control map.
         program.set("mapping", groundTile ? Vec4(1, 1, 0, 0) : Vec4(s.uvScale, uv));
-        program.set("sway",s.pin?-s.sway:s.sway);
+        program.set("sway", m.cloth ? 0.f : (s.pin ? -s.sway : s.sway));
         (item.base?*item.base:textures_.white()).bind(0);
 #ifdef IFSCAPE_DEV
         if (picking) {

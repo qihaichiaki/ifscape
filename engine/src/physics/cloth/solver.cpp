@@ -1,0 +1,472 @@
+#include "solver.hpp"
+#include <glm/gtc/quaternion.hpp>
+#include <algorithm>
+#include <cmath>
+#include <limits>
+#include <queue>
+#include <stdexcept>
+
+namespace ifscape {
+namespace {
+void verify(bool value, const char* why) {
+    if (!value)
+        throw std::invalid_argument(std::string("cloth: ") + why);
+}
+bool finite3(Vec3 v) {
+    return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z);
+}
+constexpr std::array<std::string_view, 6> sides{"left", "right", "bottom", "top", "back", "front"};
+} // namespace
+void Cloth3D::validate() const {
+    verify(std::find(sides.begin(), sides.end(), pin) != sides.end(), "unknown pin edge");
+    verify(follow >= 0 && follow <= 1, "follow must be in [0,1]");
+    verify(band >= 0 && band < 1, "pin band must be in [0,1)");
+    verify(density >= .005f && density <= 100 && stretch >= 0 && stretch <= 1 && bend >= 0 && bend <= 1e7f,
+           "density, stretch or bend out of range");
+    verify(damping >= 0 && damping <= 100 && drag >= 0 && drag <= 50 && std::abs(gravity) <= 10, "invalid forces");
+    verify(windScale >= 0 && windScale <= 100 && gust >= 0 && gust <= 2 && glm::length(wind) <= 200, "invalid wind");
+    verify(substeps >= 1 && substeps <= 16 && iterations >= 1 && iterations <= 16 && iterations * substeps <= 64,
+           "expected 1..16 substeps and iterations, product <=64");
+    verify(teleport > 0 && teleport <= 10000 && friction >= 0 && friction <= 1 && thickness >= 0 && thickness <= 1 &&
+               (!floor || std::isfinite(*floor)),
+           "invalid teleport, friction, thickness or floor");
+    verify(capsules.size() <= 32, "expected at most 32 capsules");
+    for (const auto& c : capsules)
+        verify(finite3(c.a) && finite3(c.b) && c.radius > 0 && c.radius <= 100, "invalid collision capsule");
+}
+namespace cloth {
+namespace {
+float square(Vec3 v) {
+    return glm::dot(v, v);
+}
+Vec3 unit(Vec3 n) {
+    return n / std::sqrt(std::max(square(n), 1.e-24f));
+}
+Json xyz(Vec3 v) {
+    return {v.x, v.y, v.z};
+}
+constexpr float pi = 3.14159265359f;
+// Signed rotation about the common edge, invariant to the order in which
+// the two incident faces appeared in the glTF document.
+float dihedral(Vec3 e, Vec3 n1, Vec3 n2) {
+    return std::atan2(glm::dot(e, glm::cross(n1, n2)), glm::dot(n1, n2));
+}
+} // namespace
+void Solver::reset(const Cloth3D& input) {
+    const auto& basis = frame_.basis;
+    ++resets_;
+    fixed_ = contacts_ = 0;
+    mass_ = 0;
+    points.clear();
+    edges_.clear();
+    tethers_.clear();
+    hinges_.clear();
+    verify(rest.size() >= 3 && rest.size() <= 16384 && !faces.empty() && faces.size() <= 32768,
+           "expected 3..16384 welded points and 1..32768 triangles");
+    const int side = int(std::find(sides.begin(), sides.end(), input.pin) - sides.begin());
+    const int axis = side / 2;
+    float lo = rest.front()[axis], hi = lo;
+    for (const auto& p : rest) {
+        lo = std::min(lo, p[axis]);
+        hi = std::max(hi, p[axis]);
+        const Vec3 at = basis * p;
+        points.push_back({at, at, Vec3(0), Vec3(0), Vec3(0), 0});
+    }
+    verify(hi - lo > 1.e-6f, "pin axis has zero extent");
+    std::map<std::pair<uint32_t, uint32_t>, uint32_t> adjacent;
+    for (const auto& tri : faces) {
+        const Vec3 a = points[tri[0]].at, b = points[tri[1]].at, c = points[tri[2]].at;
+        const float mass = input.density * glm::length(glm::cross(b - a, c - a)) * .5f;
+        verify(mass > 1.e-12f && std::isfinite(mass), "degenerate triangle");
+        mass_ += mass;
+        for (uint32_t i = 0; i < 3; ++i) {
+            const auto x = tri[i], y = tri[(i + 1) % 3], other = tri[(i + 2) % 3];
+            points[x].inverseMass += mass / 3;
+            const auto u = std::min(x, y), v = std::max(x, y);
+            const Vec3 p = points[u].at;
+            const Vec3 e = points[v].at - p;
+            auto [it, first] = adjacent.emplace(std::make_pair(u, v), other);
+            if (first) {
+                edges_.push_back({u, v, glm::length(e), 0});
+            } else {
+                const uint32_t far = it->second;
+                verify(far != UINT32_MAX && far != other, "overlapping or non-manifold triangles");
+                const Vec3 n1 = glm::cross(e, points[far].at - p), n2 = glm::cross(points[other].at - p, e);
+                hinges_.push_back({u, v, far, other, dihedral(unit(e), n1, n2)});
+                it->second = UINT32_MAX;
+            }
+        }
+    }
+    for (size_t i = 0; i < points.size(); ++i) {
+        auto& point = points[i];
+        verify(point.inverseMass > 0, "unreferenced vertex");
+        const float dist = side % 2 ? hi - rest[i][axis] : rest[i][axis] - lo;
+        const bool pinned = dist <= (hi - lo) * input.band;
+        point.inverseMass = pinned ? 0 : 1 / point.inverseMass;
+        fixed_ += pinned;
+    }
+    verify(fixed_ < points.size(), "pin band includes every point");
+    deriveTethers();
+    // Project initial overlaps without imparting a large impact velocity
+    // to a garment that has just spawned or travelled through a portal.
+    collide(input, frame_, frame_, 0, 1, 0);
+    if (contacts_) {
+        for (int pass = 0; pass < 12; ++pass) {
+            for (auto& p : points)
+                p.last = p.at;
+            solve(input, 1.f / (60 * input.substeps));
+            contacts_ = 0;
+            collide(input, frame_, frame_, 0, 1, 0);
+        }
+    }
+    normals();
+}
+// An inextensible path to the nearest pin places an upper bound on the
+// straight-line distance. Long pieces retain their weight with few iterations.
+void Solver::deriveTethers() {
+    using Link = std::pair<float, uint32_t>;
+    std::priority_queue<Link, std::vector<Link>, std::greater<Link>> pending;
+    std::vector<std::vector<Link>> links(points.size());
+    std::vector<float> cost(points.size(), std::numeric_limits<float>::infinity());
+    std::vector<uint32_t> source(points.size());
+    for (const auto& e : edges_) {
+        links[e.a].emplace_back(e.length, e.b);
+        links[e.b].emplace_back(e.length, e.a);
+    }
+    for (uint32_t i = 0; i < points.size(); ++i)
+        if (!points[i].inverseMass) {
+            source[i] = i;
+            pending.emplace(cost[i] = 0, i);
+        }
+    while (!pending.empty()) {
+        auto [d, u] = pending.top();
+        pending.pop();
+        if (d != cost[u])
+            continue;
+        for (auto [len, v] : links[u])
+            if (d + len < cost[v]) {
+                source[v] = source[u];
+                pending.emplace(cost[v] = d + len, v);
+            }
+    }
+    for (uint32_t i = 0; i < points.size(); ++i) {
+        verify(std::isfinite(cost[i]), "every connected piece needs at least one pin");
+        if (cost[i])
+            tethers_.push_back({source[i], i, cost[i] * 1.003f, 0});
+    }
+}
+void Solver::normals() {
+    for (auto& p : points)
+        p.normal = Vec3(0);
+    for (const auto& f : faces) {
+        auto& a = points[f[0]];
+        auto& b = points[f[1]];
+        auto& c = points[f[2]];
+        const Vec3 n = glm::cross(b.at - a.at, c.at - a.at);
+        a.normal += n;
+        b.normal += n;
+        c.normal += n;
+    }
+    for (auto& p : points)
+        p.normal = unit(p.normal);
+}
+void Solver::integrate(const Cloth3D& s, const glm::mat3& pins, Vec3 wind, float time, float h) {
+    const float decay = std::exp(-s.damping * h);
+    const float drag = .5f * 1.225f * s.drag * h / s.density;
+    // Integrate quadratic pressure analytically along the current normal, so
+    // a large gust cannot reverse the relative velocity within one step.
+    for (size_t i = 0; i < points.size(); ++i) {
+        auto& p = points[i];
+        p.last = p.at;
+        if (!p.inverseMass) {
+            p.at = pins * rest[i];
+            continue;
+        }
+        p.v.y -= 9.80665f * s.gravity * h;
+        const float phase = time * 3.13f + glm::dot(p.at, Vec3(2.31f, 1.7f, 1.1f));
+        const float gust = 1 + s.gust * (.65f * std::sin(phase) + .35f * std::sin(phase * 1.67f - time * 2.1f));
+        const float u = glm::dot(wind * gust - (p.v + p.carried), p.normal);
+        const float k = drag * std::abs(u);
+        p.v += p.normal * (u * (k / (1 + k)));
+        p.at += p.v * (h * decay);
+    }
+}
+void Solver::solve(const Cloth3D& s, float h) {
+    const float stretch = s.stretch / (h * h), bend = s.bend / (h * h);
+    for (auto& e : edges_)
+        e.lambda = 0;
+    // One compliant hinge projection per small step. Extra iterations
+    // target the much stiffer in-plane stretch constraints.
+    for (const auto& f : hinges_) {
+        auto& a = points[f.a];
+        auto& b = points[f.b];
+        auto& p = points[f.p];
+        auto& q = points[f.q];
+        const Vec3 e = b.at - a.at, ap = p.at - a.at, aq = q.at - a.at;
+        const Vec3 n1 = glm::cross(e, ap), n2 = glm::cross(aq, e);
+        const float len2 = square(e), l1 = square(n1), l2 = square(n2);
+        if (len2 < 1.e-14f || std::min(l1, l2) < 1.e-20f)
+            continue;
+        const float len = std::sqrt(len2);
+        float error = dihedral(e / len, n1, n2) - f.angle;
+        if (error > pi)
+            error -= 2 * pi;
+        if (error < -pi)
+            error += 2 * pi;
+        const Vec3 gp = n1 * (-len / l1), gq = n2 * (-len / l2);
+        const Vec3 gb = -(gp * glm::dot(ap, e) + gq * glm::dot(aq, e)) / len2;
+        const Vec3 ga = -gp - gq - gb;
+        const float w = a.inverseMass * square(ga) + b.inverseMass * square(gb) + p.inverseMass * square(gp) +
+                        q.inverseMass * square(gq);
+        if (w <= 0)
+            continue;
+        const float change = -error / (w + bend);
+        a.at += ga * (change * a.inverseMass);
+        b.at += gb * (change * b.inverseMass);
+        p.at += gp * (change * p.inverseMass);
+        q.at += gq * (change * q.inverseMass);
+    }
+    for (int it = 0; it < s.iterations; ++it) {
+        for (const auto& t : tethers_) {
+            auto& x = points[t.b].at;
+            const Vec3 a = points[t.a].at;
+            const Vec3 delta = x - a;
+            const float q = square(delta);
+            if (q > t.length * t.length)
+                x = a + delta * (t.length / std::sqrt(q));
+        }
+        for (size_t i = 0; i < edges_.size(); ++i) {
+            auto& c = edges_[it % 2 ? edges_.size() - 1 - i : i];
+            auto& a = points[c.a];
+            auto& b = points[c.b];
+            const float w = a.inverseMass + b.inverseMass;
+            if (w == 0)
+                continue;
+            const Vec3 diff = a.at - b.at;
+            const float l = glm::length(diff);
+            if (l < 1.e-9f)
+                continue;
+            const float change = (c.length - l - stretch * c.lambda) / (w + stretch);
+            c.lambda += change;
+            const Vec3 dx = diff * (change / l);
+            a.at += dx * a.inverseMass;
+            b.at -= dx * b.inverseMass;
+        }
+    }
+}
+void Solver::collide(const Cloth3D& s, const Anchor& start, const Anchor& end, float from, float to, float h) {
+    if (!s.floor && end.obstacles.empty())
+        return;
+    const Vec3 delta = (end.origin - start.origin) * (to - from);
+    const float floor = s.floor ? *s.floor + s.thickness - glm::mix(start.origin.y, end.origin.y, to)
+                                : -std::numeric_limits<float>::infinity();
+    struct Segment {
+        Vec3 a, e, stepA, stepB;
+        float inv, radius, reach;
+    };
+    std::array<Segment, 32> segments;
+    size_t count = 0;
+    for (size_t i = 0; i < end.obstacles.size(); ++i) {
+        const auto& u = start.obstacles[i];
+        const auto& v = end.obstacles[i];
+        auto& g = segments[count++];
+        g.a = glm::mix(u.a, v.a, to);
+        g.e = glm::mix(u.b, v.b, to) - g.a;
+        g.inv = 1 / std::max(square(g.e), 1.e-16f);
+        g.stepA = delta + (v.a - u.a) * (to - from);
+        g.stepB = delta + (v.b - u.b) * (to - from);
+        g.radius = v.radius + s.thickness;
+        g.reach = std::max(0.f, g.radius * .5f - std::sqrt(std::max(square(g.stepA), square(g.stepB))));
+    }
+    for (auto& p : points) {
+        if (p.inverseMass == 0)
+            continue;
+        const Vec3 previous = p.last - p.carried * h;
+        // A second collider can push a particle back into the first. Iterate
+        // only the affected points, applying tangential friction just once.
+        for (int pass = 0; pass < 8; ++pass) {
+            bool active = false;
+            const auto project = [&](Vec3 n, float depth, Vec3 ride) {
+                ++contacts_;
+                active |= depth > 1.e-6f;
+                p.at += n * depth;
+                if (pass != 0)
+                    return;
+                const Vec3 step = p.at - previous - ride;
+                const Vec3 tangent = step - n * glm::dot(step, n);
+                p.at -= tangent * std::min(1.f, s.friction * depth / (1.e-8f + glm::length(tangent)));
+            };
+            for (size_t i = 0; i < count; ++i) {
+                const auto& g = segments[i];
+                const float t = std::clamp(glm::dot(p.at - g.a, g.e) * g.inv, 0.f, 1.f);
+                const Vec3 d = p.at - (g.a + g.e * t);
+                const float d2 = square(d);
+                const bool fast = pass == 0 && h > 0 && square(p.at - previous) >= g.reach * g.reach;
+                if (d2 >= g.radius * g.radius && !fast)
+                    continue;
+                const Vec3 ride = glm::mix(g.stepA, g.stepB, t);
+                if (fast) {
+                    // Sweep against the material point on the moving segment.
+                    // Exact for a translating sphere, local approximation for
+                    // a rotating capsule. Reject trajectories moving away.
+                    const Vec3 step = p.at - previous - ride;
+                    const Vec3 last = d - step;
+                    const float approach = glm::dot(step, last);
+                    const float speed = square(step);
+                    const float gap = square(last) - g.radius * g.radius;
+                    const float disc = approach * approach - speed * gap;
+                    if (approach < 0 && disc >= 0 && gap >= -1.e-7f && speed > 1.e-12f) {
+                        const float hit = std::max(0.f, (-approach - std::sqrt(disc)) / speed);
+                        if (hit < 1) {
+                            const auto n = unit(last + step * hit);
+                            project(n, std::max(0.f, g.radius - glm::dot(n, d)), ride);
+                            continue;
+                        }
+                    }
+                }
+                if (d2 >= g.radius * g.radius)
+                    continue;
+                const float len = std::sqrt(d2);
+                const Vec3 n = len < 1.e-8f
+                                   ? (std::abs(g.e.y) < .999f * glm::length(g.e) ? unit(glm::cross(g.e, Vec3(0, 1, 0)))
+                                                                                 : Vec3(0, 0, 1))
+                                   : d / len;
+                project(n, g.radius - len, ride);
+            }
+            if (p.at.y < floor)
+                project(Vec3(0, 1, 0), floor - p.at.y, Vec3(0));
+            if (!active || count + (s.floor ? 1 : 0) < 2)
+                break;
+        }
+    }
+}
+void Solver::move(const Cloth3D& s, Anchor target, Vec2 flow, float time, float dt) {
+    verify(std::abs(glm::determinant(target.basis)) > 1.e-10f, "singular transform");
+    const auto metric = glm::transpose(target.basis) * target.basis;
+    const auto oldMetric = glm::transpose(frame_.basis) * frame_.basis;
+    bool resized = false;
+    for (int i = 0; i < 3; ++i)
+        resized |= square(metric[i] - oldMetric[i]) > 1.e-8f * std::max(square(oldMetric[i]), 1.e-12f);
+    const Vec3 travel = target.origin - frame_.origin;
+    if (points.empty() || resized || square(travel) >= s.teleport * s.teleport ||
+        glm::determinant(target.basis) * glm::determinant(frame_.basis) < 0) {
+        frame_ = std::move(target);
+        reset(s);
+        return;
+    }
+    if (!(dt > 0)) {
+        if (frame_.basis != target.basis) {
+            const auto delta = target.basis * glm::inverse(frame_.basis);
+            for (auto& p : points) {
+                p.at = delta * p.at;
+                p.v = delta * p.v;
+            }
+            normals();
+        }
+        frame_ = std::move(target);
+        return;
+    }
+    contacts_ = 0;
+    const float h = dt / s.substeps;
+    const Vec3 wind = s.wind + Vec3(flow.x, 0, flow.y) * s.windScale;
+    const Vec3 shift = travel / float(s.substeps);
+    // Preserve the shape of the pinned edge on rapid turns. Linear matrix
+    // interpolation would shrink it to a point on a 180 degree turn.
+    const glm::quat identity(1, 0, 0, 0);
+    const auto rotation = glm::normalize(glm::quat_cast(target.basis * glm::inverse(frame_.basis)));
+    const auto ride = glm::mat3_cast(glm::slerp(identity, rotation, s.follow / s.substeps));
+    for (int k = 0; k < s.substeps; ++k) {
+        const float a = float(k) / s.substeps, b = float(k + 1) / s.substeps;
+        for (auto& p : points) {
+            if (s.follow > 0) {
+                const Vec3 turned = ride * p.at;
+                p.carried = (turned - p.at + shift * s.follow) / h;
+                p.at = turned - shift * (1 - s.follow);
+                p.v = ride * p.v;
+            } else
+                p.at -= shift;
+        }
+        const auto pins =
+            k + 1 == s.substeps ? target.basis : glm::mat3_cast(glm::slerp(identity, rotation, b)) * frame_.basis;
+        integrate(s, pins, wind, time - dt * (1 - b), h);
+        solve(s, h);
+        collide(s, frame_, target, a, b, h);
+        for (auto& p : points) {
+            p.v = (p.at - p.last) / h;
+            verify(finite3(p.v), "non-finite velocity");
+        }
+        normals();
+    }
+    frame_ = std::move(target);
+}
+Json Solver::inspect(std::optional<size_t> index) const {
+    if (index) {
+        verify(*index < points.size(), "point index out of range (zero based)");
+        const auto& p = points[*index];
+        return {{"index", *index},
+                {"rest", xyz(rest[*index])},
+                {"position", xyz(frame_.origin + p.at)},
+                {"velocity", xyz(p.v + p.carried)},
+                {"normal", xyz(p.normal)},
+                {"fixed", p.inverseMass == 0}};
+    }
+    float peak = 0, stretch = 0;
+    uint32_t a = 0, b = 0;
+    for (const auto& p : points)
+        peak = std::max(peak, square(p.v + p.carried));
+    for (const auto& e : edges_) {
+        const float tension = glm::length(points[e.a].at - points[e.b].at) / e.length - 1;
+        if (stretch < tension) {
+            a = e.a;
+            b = e.b;
+            stretch = tension;
+        }
+    }
+    return {{"points", points.size()},
+            {"triangles", faces.size()},
+            {"pins", fixed_},
+            {"edges", edges_.size()},
+            {"hinges", hinges_.size()},
+            {"mass", mass_},
+            {"resets", resets_ - 1},
+            {"contacts", contacts_},
+            {"peakSpeed", std::sqrt(peak)},
+            {"stretch", stretch},
+            {"edgeCenter", xyz(frame_.origin + (points[a].at + points[b].at) * .5f)},
+            {"edge", {a, b}}};
+}
+void Solver::contacts(Json& result, const Cloth3D& s) const {
+    struct Hit {
+        float depth{};
+        uint32_t point{};
+        int collider{};
+    };
+    Hit pinned, free;
+    for (uint32_t i = 0; i < points.size(); ++i) {
+        const auto& p = points[i];
+        auto& hit = p.inverseMass == 0 ? pinned : free;
+        const auto accept = [&](float depth, int index) {
+            if (depth > hit.depth)
+                hit = {depth, i, index};
+        };
+        if (s.floor)
+            accept(*s.floor + s.thickness - (p.at.y + frame_.origin.y), -1);
+        for (size_t j = 0; j < frame_.obstacles.size(); ++j) {
+            const auto& o = frame_.obstacles[j];
+            const Vec3 e = o.b - o.a;
+            const float t = std::clamp(glm::dot(p.at - o.a, e) / std::max(square(e), 1.e-16f), 0.f, 1.f);
+            accept(o.radius + s.thickness - glm::length(p.at - (o.a + e * t)), int(j));
+        }
+    }
+    const auto emit = [&](const char* label, Hit h) {
+        if (h.depth > 1.e-6f)
+            result[label] = {{"depth", h.depth},
+                             {"point", h.point},
+                             {"capsule", h.collider},
+                             {"position", xyz(frame_.origin + points[h.point].at)}};
+    };
+    emit("pinOverlap", pinned);
+    emit("overlap", free);
+}
+} // namespace cloth
+} // namespace ifscape
