@@ -37,6 +37,7 @@ class NativeHost:
         self.work = self.player = self.content = self.source = None
         self.entry = self.candidate = None
         self.epoch = 0
+        self.shown = False
         self.trials = {}
 
     def prepare(self, source):
@@ -105,6 +106,7 @@ class NativeHost:
             except (OSError, Problem):
                 pass
         process, self.player = self.player, None
+        self.shown = False
         if process:
             return process.close()
 
@@ -120,18 +122,75 @@ class NativeHost:
                 self.work.cleanup()
             self.work = self.source = self.content = self.entry = None
 
-    def mount(self, source, recording=None):
-        self.prepare(source)
-        self.stop()
-        self.content = None
-        doc = source.doc
+    def can_remount(self, source, recording):
+        # Never overwrite the archive of a visible game, replay, active trial
+        # or pending resource update. The player rechecks its state at commit.
+        if source is not self.s or recording is not None or self.shown or self.trials or self.content is None:
+            return False
+        try:
+            state = self.status()
+        except (OSError, Problem):
+            return False
+        return state.get("paused") and not state.get("opened") and not state.get("primed")
+
+    def stage(self, source, preview):
         versions = deepcopy(source.versions)
-        for name, raw in doc.preview().items():
+        for name, raw in preview.items():
             (self.data / name).write_bytes(raw)
             versions["resources"][name] = digest(raw)
         # The embedded F8 panel must never claim that an unsaved draft has
         # the same source identity as the original scene on disk.
         write_json(self.data / "engine/playtest.json", versions)
+
+    def remount(self, source, preview):
+        # Preserve both sides of the transaction. C++ owns the old world
+        # while we own the bytes that future seeks and F8 must read.
+        files = [self.data / name for name in (*preview, "engine/playtest.json")]
+        before = {path: path.read_bytes() for path in files}
+        try:
+            self.stage(source, preview)
+            try:
+                reply = self.player.session(
+                    "remount", scene=source.doc.scene, arrival=self.s.editor_arrival, image=True
+                )
+            except (OSError, Problem):
+                # The request may have reached the live process. Retire it
+                # before mounting the staged bytes in a fresh player.
+                return None
+            if reply.get("ok"):
+                return {**reply, "pid": self.player.pid}
+            if reply.get("reload", {}).get("accepted") is False:
+                checked(reply)
+            return None  # Older player or changed eligibility.
+        except Exception:
+            try:
+                for path, raw in before.items():
+                    path.write_bytes(raw)
+            except OSError:
+                # A partial archive cannot be used again, even after undo.
+                self.close()
+                raise
+            raise
+
+    def mount(self, source, recording=None):
+        self.prepare(source)
+        doc = source.doc
+        preview = doc.preview()
+        if self.can_remount(source, recording):
+            reply = self.remount(source, preview)
+            if reply is not None:
+                self.content = doc.content
+                self.entry = doc.scene, self.s.editor_arrival
+                return reply
+            try:
+                self.stop()
+            except (OSError, Problem):
+                # WindowsPlayer.close also terminates an unresponsive child.
+                pass
+        else:
+            self.stop()
+            self.stage(source, preview)
+        self.content = None
         self.player = self.launch()
         try:
             if recording is None and (doc.scene != source.project.game["scene"] or self.s.editor_arrival):
@@ -337,13 +396,16 @@ class NativeHost:
         if kind == "rebuild":
             return self.rebuild(request.get("script"))
         if kind == "play":
-            return checked(
+            show = not getattr(self.s.args, "hidden", False)
+            reply = checked(
                 self.player.session(
                     "resume",
-                    show=not getattr(self.s.args, "hidden", False),
+                    show=show,
                     releaseInput=bool(request.get("releaseInput")),
                 )
             )
+            self.shown |= show
+            return reply
         if kind == "hold":
             return self.hold(close_panel=bool(request.get("closePanel")))
         if kind == "seek":

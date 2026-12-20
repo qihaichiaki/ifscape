@@ -8,6 +8,7 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parents[3]))
 
 from apps.studio.session import Session
+from apps.studio.native import NativeHost
 from apps.studio.service import FIRST_PAGE_SECONDS, StudioServer
 from apps.studio.tests.environment import studio_home, template
 from toolchain.workspace import locations
@@ -100,6 +101,57 @@ class Preview(unittest.TestCase):
         with mock.patch("apps.studio.session.time.monotonic", return_value=120):
             self.assertEqual(self.session.state(True)["metrics"]["preview"],
                              {"state": "offline", "fps": None, "intervalMs": None, "stepsPerSecond": None})
+
+
+class Remount(unittest.TestCase):
+    def setUp(self):
+        home = studio_home(self)
+        project = SimpleNamespace(game={"scene": "scene.json"})
+        self.preview = {"game.json": b"new game", "scene.json": b"new scene"}
+        doc = SimpleNamespace(content="new", scene="scene.json", preview=lambda: self.preview)
+        session = SimpleNamespace(doc=doc, project=project, editor_arrival={}, versions={"resources": {}})
+        host = self.host = NativeHost(session)
+        host.prepare = mock.Mock()
+        host.data = home
+        host.content = "old"
+        host.player = self.player = mock.Mock(pid=10)
+        host.launch = mock.Mock(return_value=mock.Mock(pid=11))
+        host.hold = mock.Mock(return_value={"pid": 11})
+        host.status = mock.Mock(return_value={"running": True, "paused": True})
+        self.before = {"game.json": b"old game", "scene.json": b"old scene", "engine/playtest.json": b"stamp"}
+        (home / "engine").mkdir()
+        for name, raw in self.before.items():
+            (home / name).write_bytes(raw)
+
+    def test_partial_staging_failure_restores_private_files(self):
+        with mock.patch("apps.studio.native.write_json", side_effect=OSError("full")), self.assertRaises(OSError):
+            self.host.command({"kind": "mount"})
+        self.player.session.assert_not_called()
+        self.player.close.assert_not_called()
+        self.assertEqual(self.host.content, "old")
+        for name, raw in self.before.items():
+            self.assertEqual((self.host.data / name).read_bytes(), raw)
+
+    def test_unknown_protocol_starts_a_fresh_player(self):
+        self.player.session.return_value = {"ok": False, "errors": ["unknown session action"]}
+        self.assertEqual(self.host.command({"kind": "mount"})["pid"], 11)
+        self.player.close.assert_called_once()
+        self.assertEqual(self.host.content, "new")
+        self.assertEqual((self.host.data / "scene.json").read_bytes(), b"new scene")
+
+    def test_ambiguous_timeout_retires_the_old_player(self):
+        self.player.session.side_effect = Problem("live_timeout", "timeout")
+        self.player.close.side_effect = Problem("stopped", "stopped")
+        self.assertEqual(self.host.command({"kind": "mount"})["pid"], 11)
+        self.player.close.assert_called_once()
+        self.assertEqual((self.host.data / "game.json").read_bytes(), b"new game")
+
+    def test_previously_shown_window_cannot_reuse_a_preview(self):
+        self.host.shown = True
+        self.assertEqual(self.host.command({"kind": "mount"})["pid"], 11)
+        self.player.session.assert_not_called()
+        self.player.close.assert_called_once()
+        self.assertFalse(self.host.shown)
 
 
 if __name__ == "__main__":

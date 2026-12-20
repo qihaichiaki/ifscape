@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import base64
 from io import BytesIO
+import os
 from pathlib import Path
 import shutil
 import sys
@@ -49,6 +50,86 @@ def fixture(folder):
     return Project.load(str(folder))
 
 
+def remount(exe, reports):
+    """Only the private test archive is patched, never the built game."""
+    data = exe.parent / "data"
+    scene = data / "scenes/main.json"
+    script = data / "assets/scripts/main.lua"
+    texture = data / "assets/tint.png"
+    doc = read_object(scene)
+    cube = doc["entities"][1]
+    cube["mesh"].update(texture="assets/tint.png", color="#ffffff")
+    write_json(scene, doc)
+    Image.new("RGB", (16, 16), (255, 0, 0)).save(texture, compress_level=0)
+    with native(exe) as player:
+
+        def session(action="remount", **payload):
+            return player.command({"op": "session", "action": action, **payload})
+
+        def mount():
+            reply = session(scene="scenes/main.json", arrival={"distance": 4}, image=True)
+            require(reply["ok"], reply.get("errors"))
+            require(reply["session"]["paused"] and reply["reload"]["accepted"], reply["session"])
+            require(reply["session"]["generation"] == 1 and reply["session"]["frame"] == 0, reply["session"])
+            require(reply["sessionTicks"] == [0] and reply["sessionScenes"] == ["scenes/main.json"], "bad history")
+            require(reply["recording"]["steps"] == [] and reply["final"]["state"]["distance"] == 4, "bad start")
+            raw = base64.b64decode(reply["image"].partition(",")[2], validate=True)
+            frame = Image.open(BytesIO(raw)).convert("RGB")
+            require(frame.getpixel((640, 360)) == (255, 0, 255), "remount lost the authored HUD")
+            return reply["reload"], raw
+
+        player.send({"op": "step", "frames": 8})
+        cube["position"][0] = 0.25
+        write_json(scene, doc)
+        warm, red = mount()
+        require(warm["mode"] == "data" and warm["reusedGraphics"] and warm["checkedBytes"] > 0, warm)
+        player.send({"op": "key", "key": "W", "down": True}, {"op": "step", "frames": 3})
+        before = session("hold")
+        require(before["final"]["state"]["distance"] == 7, before["final"]["state"])
+        frame = session("observe", gameOnly=True, query={})["image"]
+        for file, bad in [
+            (scene, b"{"),
+            (texture, b"not a PNG"),
+            (script, b"return {start=function() error('reject start') end}"),
+            # Fails on the first real draw, *after* graphics preparation.
+            (script, b"local n=0; return {draw=function() n=n+1; if n>1 then error('reject draw') end end}"),
+            (data / "engine/playtest.json", b"{"),
+        ]:
+            old = file.read_bytes()
+            file.write_bytes(bad)
+            try:
+                failed = session(image=True)
+                require(not failed["ok"] and failed["reload"]["accepted"] is False, failed.get("errors"))
+                require(failed["session"] == before["session"] and "image" not in failed, failed["session"])
+            finally:
+                file.write_bytes(old)
+            held = session("hold")
+            require(held["recording"] == before["recording"], "rollback lost the input history")
+            require(held["final"]["state"] == before["final"]["state"], "rollback changed gameplay")
+            require(session("observe", gameOnly=True, query={})["image"] == frame, "rollback changed game pixels")
+        player.send({"op": "step", "frames": 1})
+        require(session("hold")["final"]["state"]["distance"] == 8, "failure released the held key")
+        stats = texture.stat()
+        Image.new("RGB", (16, 16), (0, 0, 255)).save(texture, compress_level=0)
+        os.utime(texture, ns=(stats.st_atime_ns, stats.st_mtime_ns))
+        require(texture.stat().st_size == stats.st_size, "test must preserve file size")
+        cold, blue = mount()
+        require(
+            cold["mode"] == "full" and not cold["reusedGraphics"] and cold["changedFile"] == "assets/tint.png", cold
+        )
+        require(red != blue, "stale texture after same-size replacement")
+        again, same = mount()
+        require(again["reusedGraphics"] and same == blue, "fresh media did not remain reusable")
+        write_json(reports / "remount.json", {"warm": warm, "updated": cold, "again": again})
+        (reports / "before.png").write_bytes(red)
+        (reports / "after.png").write_bytes(blue)
+        Driver(player, reports).tap("F8")
+        require(not session()["ok"] and session("status")["session"]["opened"], "remount closed F8")
+        session("resume")
+        require(not session()["ok"], "remounted a running game")
+        print("Warm preview, rejected drafts, media reload and recovery passed", warm, flush=True)
+
+
 def exercise(exe, reports):
     reports.mkdir(exist_ok=True, parents=True)
     track = {
@@ -61,6 +142,7 @@ def exercise(exe, reports):
             return preview.command({"op": "session", "action": action, **payload})
 
         require(session("primeInput", recording=track)["ok"], "initial controls failed")
+        require(not session("remount")["ok"], "remounted an independent input preview")
         require(not session("primeInput", recording=track)["ok"], "reprimed the same scene")
         preview.send({"op": "step", "frames": 3})
         frame = session("hold")
@@ -80,6 +162,7 @@ def exercise(exe, reports):
             return reply
 
         initial = command("status")
+        command("remount", expect=False)
         command("primeInput", expect=False, recording=track)
         require(initial["session"]["paused"] and "final" not in initial and "recording" not in initial, initial)
         # Input received before the first simulation step must remain a press.
@@ -194,6 +277,8 @@ def main():
         jobs=args.jobs,
     )
     exercise(binary / (game.id + ".exe"), args.reports)
+    clone = shutil.copytree(binary, args.work / "remount")
+    remount(clone / (game.id + ".exe"), args.reports)
 
 
 if __name__ == "__main__":

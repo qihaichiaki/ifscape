@@ -16,9 +16,9 @@ def fixture(work):
     game = gates(work)
     script = game.path / game.game["script"]
     script.write_text(
-        script.read_text(encoding="utf-8").replace(
-            "return {", 'return {draw = function(c) c.rect(16, 16, 48, 48, "#ff00ff") end,', 1
-        ),
+        script.read_text(encoding="utf-8")
+        .replace("return {", 'return {draw = function(c) c.rect(16, 16, 48, 48, "#ff00ff") end,', 1)
+        .replace("c.state = {}", 'c.state = {}; if c.entity("beacon").position[1]>90 then error("bad beacon") end'),
         encoding="utf-8",
     )
     return game
@@ -111,6 +111,23 @@ def exercise(page, run, game, reports):
     command(page, run, "edit", {"path": "/entities/beacon/position", "value": [-0.5, 0, 0]})
     draft = inspect(run)
     require(draft["dirty"] and draft["runtime"]["entities"]["beacon"]["position"] == [-0.5, 0, 0], "Wrong draft")
+    moved = command(page, run, "step", {"frames": 2})["result"]
+    require(moved["pid"] == restarted["pid"] and moved["ticks"] == 2, "Edit restarted the player or retained old time")
+    command(page, run, "edit", {"path": "/entities/beacon/position", "value": [91, 0, 0]})
+    page.wait_for_selector("#mountWarning")
+    rejected = run.state()
+    require("bad beacon" in rejected["previewError"] and alive(moved["pid"]), rejected["previewError"])
+    blocked = run.op("save", {"stamp": rejected["stamp"], "content": rejected["content"]}, code=1)
+    require(blocked["error"]["code"] == "preview_failed", blocked)
+    command(page, run, "undo")
+    page.wait_for_selector("#mountWarning", state="hidden")
+    restored = inspect(run)
+    require(restored["ticks"] == 2 and restored["content"] == draft["content"], "Undo lost the paused world")
+    command(page, run, "freeze")
+    command(page, run, "seek", {"tick": 1})
+    require(inspect(run)["ticks"] == 1 and alive(moved["pid"]), "Seek did not read the restored archive")
+    command(page, run, "resume")
+    command(page, run, "pause")
     command(page, run, "undo")
     require(not inspect(run)["dirty"] and (game.path / game.game["scene"]).read_bytes() == original, "Source changed")
     command(page, run, "view", {"mode": "scene", "colliders": True})

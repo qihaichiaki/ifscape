@@ -83,6 +83,54 @@ void Runtime::primeInput(const Input& initial) {
     input.recording_ = recording_.get();
 }
 
+void Playtest::remount(const Json& request, Json& result) {
+    // The process owner has staged a document snapshot in its private
+    // data directory. The RPC only selects a scene and its arrival data.
+    // Keep the old world, saves, input and media valid through first draw.
+    std::optional<Assets::Trial> media;
+    Runtime probe(rt_.paths_, rt_.renderer_, true);
+    probe.setViewport(rt_.width_, rt_.height_);
+    auto& reload = result["reload"] = Json{{"accepted", false}};
+    probe.replace(request.value("scene", ""), std::nullopt, rt_.live_.get(), &reload,
+                  request.value("arrival", Json::object()), &media);
+    if (!probe.active() || probe.live_->project != rt_.live_->project || probe.context().width != rt_.context().width ||
+        probe.context().height != rt_.context().height)
+        throw std::invalid_argument("a changed project or resolution needs a new player");
+    probe.beginRecording();
+    probe.drawGameOnly();
+    if (!probe.active())
+        throw std::invalid_argument("the preview stopped before its first frame");
+    if (request.value("image", false))
+        result["image"] = pngUrl(probe.live_->graphics->capture());
+    auto versions = currentVersions(probe);
+    auto inputs = probe.context().input.toJson();
+    auto scenes = Json::array({probe.live_->scene});
+    auto history = Json::array({{{"generation", probe.generation_}, {"ticks", 0}, {"stamp", sha256(versions.dump())}}});
+    if (media) {
+        const bool rebuilt = probe.live_->graphics != rt_.live_->graphics;
+        media->commit(rebuilt);
+        if (rebuilt)
+            probe.live_->preparedFiles = probe.live_->assets->count();
+    }
+    releaseTextures();
+    rt_.adoptReplay(probe);
+    versions_ = std::move(versions);
+    previousInput_ = std::move(inputs);
+    history_ = std::move(history);
+    sessionScenes_ = std::move(scenes);
+    pick_ = {};
+    drag_.reset();
+    marks_.clear();
+    draft_.clear();
+    reply_.clear();
+    status_.clear();
+    lastSaved_.clear();
+    review_ = nullptr;
+    showReview_ = after_ = verified_ = swallow_ = false;
+    resetClock_ = true;
+    result["reload"]["accepted"] = true;
+}
+
 Json Playtest::session(const Json& request, bool allowPreview) {
     const auto action = request.at("action").get<std::string>();
     Json result = Json::object();
@@ -108,8 +156,12 @@ Json Playtest::session(const Json& request, bool allowPreview) {
             rt_.paused_ = false;
             rt_.clock_.reset();
             resetClock_ = true;
-        } else if (action == "hold" || action == "seek") {
-            if (action == "seek") {
+        } else if (action == "hold" || action == "seek" || action == "remount") {
+            if (action == "remount") {
+                if (!allowPreview || !rt_.paused_ || open_ || !previewControls_.is_null())
+                    throw std::invalid_argument("remount requires a paused hidden preview without a panel or --record");
+                remount(request, result);
+            } else if (action == "seek") {
                 seek(request.at("recording"));
                 previewControls_ = nullptr;
             } else if (open_ && request.value("closePanel", false))
@@ -140,7 +192,12 @@ Json Playtest::session(const Json& request, bool allowPreview) {
         result["ok"] = true;
         result["errors"] = Json::array();
     } catch (const std::exception& e) {
-        result = {{"ok", false}, {"errors", Json::array({e.what()})}};
+        Json failed = {{"ok", false}, {"errors", Json::array({e.what()})}};
+        // A rolled-back candidate is different from a missing capability
+        // or lost connection. The host must restore the previous snapshot.
+        if (result.contains("reload"))
+            failed["reload"] = std::move(result["reload"]);
+        result = std::move(failed);
     }
     const auto& c = rt_.context();
     result["session"] = {{"scene", rt_.live_->scene}, {"seed", c.seed},         {"generation", rt_.generation_},
