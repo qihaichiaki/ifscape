@@ -11,7 +11,7 @@ from pathlib import Path
 import struct
 import sys
 
-from toolchain.build.content import sha256
+from toolchain.build.content import ordered_map, sha256
 from toolchain.projects.project import Problem
 from toolchain.workspace import workspace
 from .models import _metadata
@@ -127,6 +127,16 @@ def _eligible(im):
 
 
 def plan(project, resources: dict[str, str]) -> dict[str, str]:
+    return _scan(project, resources)
+
+
+def plan_files(project, files: dict[str, Path]):
+    """Hash the actual staging inputs once, before inspecting their image metadata."""
+    resources = dict(ordered_map(lambda item: (item[0], sha256(item[1])), list(files.items())))
+    return resources, _scan(project, resources, files)
+
+
+def _scan(project, resources, measured=None):
     from PIL import Image
 
     # Retain every path check, but load local ownership and exclusion rules
@@ -145,9 +155,11 @@ def plan(project, resources: dict[str, str]) -> dict[str, str]:
         try:
             model = ext in (".glb", ".gltf")
             key = (ext if model else "image", digest)
-            # A caller's matching labels alone cannot establish aliasing.
-            # Check every member, including the first, before sharing its scan.
-            if counts[digest] > 1 and sha256(path) != digest:
+            # Reuse only a hash just measured from this exact input. A
+            # supplied inventory still needs a read of every duplicate.
+            if measured is not None and measured[logical] != path:
+                raise ValueError("Texture path differs from the staged input.")
+            if measured is None and counts[digest] > 1 and sha256(path) != digest:
                 raise ValueError("Duplicate source changed after planning. Build again.")
             if key not in aliases:
                 rows = []
