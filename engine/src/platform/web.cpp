@@ -330,7 +330,7 @@ int main() {
         EM_ASM({
             var address=$0;
             Module.bindPlayer(function(kind,name,a,b,c) {
-                stringToUTF8(name || '',address,16);
+                stringToUTF8(name || "",address,16);
                 _player_input(kind,address,a || 0,b || 0,c || 0);
             });
         },key);
