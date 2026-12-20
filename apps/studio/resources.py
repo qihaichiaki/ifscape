@@ -54,10 +54,6 @@ def program(binary, native=None):
     return {name: sha256(binary / name) for name in files} if binary else {}
 
 
-def sources_match(doc, versions):
-    return all(versions["resources"].get(k) == v for k, v in doc.hashes.items())
-
-
 def scan(session, args, versions=None):
     offset, limit = args.get("offset", 0), args.get("limit", 80)
     require(type(offset) is int and offset >= 0 and type(limit) is int and 0 < limit <= 200, "请检查分页范围。")
@@ -68,7 +64,7 @@ def scan(session, args, versions=None):
     names = sorted(k for k in before.keys() | after.keys() if before.get(k) != after.get(k))
     kinds = ["added" if k not in before else "removed" if k not in after else "changed" for k in names]
     docs = [session.doc, *session.library.cache.values()]
-    reset = [doc.scene for doc in docs if (doc.undo or doc.redo) and not sources_match(doc, versions)]
+    reset = [doc.scene for doc in docs if (doc.undo or doc.redo) and not doc.sources_match(versions)]
     result = {
         "revision": session.revision,
         "stamp": session.stamp,
@@ -82,8 +78,8 @@ def scan(session, args, versions=None):
     blocked = None
     if any(old[key] != versions[key] for key in ("engine", "engineSha256", "codeSha256")):
         blocked = ("rebuild_required", "引擎或 C++ 源码已变动。请重新构建并打开工作台。")
-    elif not sources_match(session.doc, versions) and session.doc.overrides:
-        blocked = ("source_conflict", "工程配置或编辑中的场景也在外部改过。请先核对草稿和外部版本。")
+    elif not session.doc.sources_match(versions) and session.doc.overrides:
+        blocked = ("source_conflict", "工程配置、当前场景或引用的预制件已在外部修改。请先核对草稿和外部版本。")
     elif session.doc.scene not in after:
         blocked = ("missing_scene", "编辑中的场景已被移走。请先打开其他场景或恢复源文件。")
     if blocked:
@@ -155,8 +151,9 @@ class Pending:
         )
         report = validate(project)
         require(report["ok"], "更新后的工程未通过校验。", "invalid_resources", issues=report["issues"][:8])
-        self.doc = session.doc if sources_match(session.doc, versions) else Document(project, session.doc.scene)
-        self.cache = {k: d for k, d in session.library.cache.items() if sources_match(d, versions)}
+        self.doc = session.doc if session.doc.sources_match(versions) else Document(project, session.doc.scene)
+        require(self.doc.sources_match(versions), "装入资源期间场景或预制件已更改，请再次扫描。", "source_conflict")
+        self.cache = {k: d for k, d in session.library.cache.items() if d.sources_match(versions)}
         removed = session.versions["resources"].keys() - versions["resources"].keys()
         for doc in [self.doc, *self.cache.values()]:
             check_history(doc, removed)
@@ -166,7 +163,7 @@ class Pending:
             self.files = [updated[k] for k in sorted(updated)]
         else:
             self.files = list(files(project, versions))
-        self.catalog = composition.catalog(self.doc.docs[self.doc.scene], self.files) if self.doc.three else {}
+        self.catalog = composition.catalog(self.doc, self.files) if self.doc.three else {}
         self.key = secrets.token_hex(16)
         self.command = {
             "key": self.key,

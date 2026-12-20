@@ -34,10 +34,12 @@ def listing(session, args):
     for key, obj in doc.current["entities"].items():
         if "light" not in obj and "probe" not in obj:
             continue
+        member = doc.instances.members.get(key)
         text = " ".join(
             (
                 key,
-                obj.get("prefab", ""),
+                member.name if member else "",
+                member.file if member and member.file else "",
                 obj.get("light", {}).get("cookie", ""),
                 obj.get("probe", {}).get("map", ""),
                 "light" if "light" in obj else "",
@@ -52,6 +54,8 @@ def listing(session, args):
                 for k in ("id", "parent", "position", "rotation", "scale", "visible", "light", "probe")
                 if k in obj
             }
+            if member:
+                row["instance"] = member.summary()
             items.append({**row, "path": entity_path(key) + "/"})
         count += 1
     result = {

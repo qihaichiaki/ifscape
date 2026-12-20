@@ -262,6 +262,7 @@ class Session:
     def load(self, project):
         document = Document(project)
         binary, versions = project_host(project, self.args) if self.args else (None, identify(project))
+        require(document.sources_match(versions), "打开过程中场景或预制件已在外部更改。", "source_conflict")
         self.program = resources.program(binary, project.id if self.target == "windows" else None)
         self.release_resources()
         self.project, self.doc, self.binary, self.versions = project, document, binary, versions
@@ -305,7 +306,7 @@ class Session:
         }
         self.default_view = deepcopy(self.view)
         self.files = list(resources.files(project, versions))
-        self.catalog = composition.catalog(document.docs[document.scene], self.files) if self.dimension == "3d" else {}
+        self.catalog = composition.catalog(document, self.files) if self.dimension == "3d" else {}
         self.recovery = self.folder / "workspaces" / (project.copy_id + ".json")
         if self.args and self.recovery.is_file():
             try:
@@ -359,7 +360,7 @@ class Session:
                 view = self.checked_view(saved["view"])
                 bookmarks = [self.checked_bookmark(b) for b in saved["bookmarks"][:24]]
                 require(saved["tool"] in TOOLS, "不支持的工具。")
-                valid = self.doc.rows if path == self.doc.scene else self.runtime.get("entities", {})
+                valid = self.doc.current["entities"] if path == self.doc.scene else self.runtime.get("entities", {})
                 self.select({"ids": [key for key in saved["selectedIds"] if key in valid]})
                 self.view, self.tool, self.bookmarks = view, saved["tool"], bookmarks
             except (KeyError, TypeError, Problem):
@@ -376,7 +377,9 @@ class Session:
         validate_replay(self.project, {"arrival": arrival, "steps": []}, "scene.open")
         key = args.get("id")
         if key is not None:
-            require(isinstance(key, str) and key in target.rows, "该场景没有这个对象。", "unknown_entity")
+            require(
+                isinstance(key, str) and key in target.current["entities"], "该场景没有这个对象。", "unknown_entity"
+            )
         self.remember()
         self.library.activate(target)
         # A launch parameter belongs to this session, not to a saved scene
@@ -384,7 +387,7 @@ class Session:
         self.editor_arrival = deepcopy(arrival)
         self.scene_epoch += 1
         self.dimension = "3d" if self.doc.three else "2d"
-        self.catalog = composition.catalog(self.doc.docs[path], self.files) if self.doc.three else {}
+        self.catalog = composition.catalog(self.doc, self.files) if self.doc.three else {}
         self.runtime, self.trace = {}, {}
         self.failed_preview = self.interval = self.draft = None
         self.visit(path, editing=True)
@@ -592,7 +595,9 @@ class Session:
                 candidate = self.doc.materialize(self.doc.composed(plan["additions"], plan["removals"]))
                 if actor == "ui" and plan["additions"]:
                     objects = self.doc.fields(candidate)["entities"]
-                    plan["visuals"] = [composition.visual(objects[row["id"]]) for row in plan["additions"]]
+                    added = self.doc.instances.expand(plan["additions"])
+                    plan["visuals"] = [composition.visual(objects[key]) for key in list(added)[: composition.LIMIT]]
+                    plan["visualCount"] = len(added)
                     plan["bodies"] = {
                         row["id"]: objects[row["id"]]["body3d"]
                         for row in plan["additions"]
@@ -814,9 +819,14 @@ class Session:
         self.selected_ids = list(ids)
 
     def reconcile(self, selected):
-        self.selected_ids = [key for key in selected if key in self.doc.rows]
+        entities = self.doc.current["entities"]
+        self.selected_ids = [key for key in selected if key in entities]
         for flag in ("hidden", "solo"):
-            self.view[flag] = [key for key in self.view[flag] if key in self.doc.rows or key not in self.doc.origins]
+            self.view[flag] = [
+                key
+                for key in self.view[flag]
+                if key in entities or self.doc.instances.owner(key) not in self.doc.origins
+            ]
         # Keep the result of a placement visible, even after duplicating
         # an isolated object. Never change individual visibility settings.
         if self.view["solo"] and any(key not in self.view["solo"] for key in self.selected_ids):
@@ -862,7 +872,10 @@ class Session:
             action = self.doc.travel(op == "undo")
             if action.selection:
                 self.reconcile(action.selection[0 if op == "undo" else 1])
-            elif any(key in self.doc.origins and key not in self.doc.rows for key in self.selected_ids):
+            elif any(
+                self.doc.instances.owner(key) in self.doc.origins and key not in self.doc.current["entities"]
+                for key in self.selected_ids
+            ):
                 self.reconcile(self.selected_ids)
         elif op == "discard":
             self.doc.record(self.doc.persisted, "放弃临时修改", actor)

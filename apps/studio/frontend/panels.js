@@ -94,9 +94,10 @@ export class Panels{
     html+=`<div class="stage-row">${btn('arrange:floor','grid','底部对齐世界 Y = 0','落地')}
       ${btn('arrange:surface','focus','选择另一个模型的表面放置','贴放')}
       ${this.isolate(s)}</div>
-      <div class="stage-row">${btn('duplicate','duplicate','原位复制所选及子对象 (Ctrl+D)','复制')}
+      ${!many&&s.document.instances?.[s.selection]?.path?
+        '<div class="hint">复制、阵列或移除请先返回实例根。</div>':`<div class="stage-row">${btn('duplicate','duplicate','原位复制所选及子对象 (Ctrl+D)','复制')}
         ${btn('array','layers','阵列复制 (Ctrl+Shift+D)','阵列')}
-        ${btn('remove','trash','移除所选及子对象 (Delete)','移除')}</div>
+        ${btn('remove','trash','移除所选及子对象 (Delete)','移除')}</div>`}
       <div class="hint">${box.approximate?'部分对象缺少包围盒，按原点估算。':'贴放以包围盒底面中心为准。'}
       ${many?'以整组中心旋转和等比缩放。'+(entries.length<ids.length?'选中的子对象跟随父级。':''):''}</div>`;
     return group(many?'整体变换':'布景','move',html);
@@ -128,7 +129,7 @@ export class Panels{
     const id=s.selection,e=doc.values.entities[id],src=doc.source.entities[id]||doc.created[id];
     const runtime=this.app.player?.last;
     const scene=doc.files[s.editorScene];
-    const title=e?(e.properties?.name||id):id||scene.name;
+    const title=e?(e.properties?.name||(doc.instances?.[id]?.path?id.split('/').at(-1):id)):id||scene.name;
     const objectKind=e?(e.light?'灯光':e.probe?'探针':e.mesh?'网格':e.sprite?'精灵':e.body3d?'碰撞体':'空对象'):id?'动态对象':'场景';
     const group=(title,ic,body)=>`<details class="property" open><summary>${icon('down',13)}${icon(ic,15)} ${title}</summary><div class="section">${body}</div></details>`;
     if(s.scene!==s.editorScene){
@@ -150,6 +151,17 @@ export class Panels{
       html=`<div class="object-head"><span class="object-icon">${icon('layers',20)}</span><div class="clip"><strong>已选 ${s.selectedIds.length} 个对象</strong><small class="clip">主对象　${esc(id)}</small></div></div>`;
       html+=this.componentLinks(e)+this.arrangement(s,group);
     }else if(e){
+      const member=doc.instances?.[id];
+      if(member){
+        const source=member.file||member.name;
+        const text=member.path?'返回实例根 · '+member.root:'预制件 · '+source;
+        const tip=source+' · 仅保存当前实例的改动，保留共享定义。';
+        const action=member.path?'instanceRoot':'asset:prefab:'+member.name;
+        const content=icon('prefab',13)+'<span>'+esc(text)+'</span>';
+        html+=member.path||this.catalog.cards.has('prefab:'+member.name)
+          ? `<button class="source-link" data-action="${esc(action)}" title="${esc(tip)}">${content}</button>`
+          : `<div class="source-link" title="${esc(tip)}">${content}</div>`;
+      }
       html+=this.componentLinks(e);
       const global=s.view.space==='world';
       const values=global?doc.world[id]:e,original=global?doc.originalWorld[id]:src;
@@ -263,7 +275,7 @@ export class Panels{
     const kind=item=>item.kind==='model'?'cube':item.kind||kinds[item.type];
     const items=choices.filter(f=>{
       if(type!=='all'&&type!==kind(f)&&!(type==='catalog'&&f.source))return false;
-      const text=[f.path,f.label,f.source,f.visual?.mesh?.model,...(this.catalog.files.get(f.source)?.clips||[]),...(this.catalog.files.get(f.source)?.materials||[])
+      const text=[f.path,f.label,f.source,f.file,f.visual?.mesh?.model,...(this.catalog.files.get(f.source)?.clips||[]),...(this.catalog.files.get(f.source)?.materials||[])
         .map(m=>m.name)].join(' ').toLowerCase();
       return terms.every(word=>text.includes(word));
     });

@@ -213,7 +213,7 @@ def listing(session, args):
         if not live:
             item["path"] = entity_path(key) + "/body3d"
             if prefab:
-                item["inherited"] = body_fields(doc.docs[doc.scene]["prefabs"][prefab])
+                item["inherited"] = body_fields(doc.instances.templates[prefab])
             if entity.get("parent"):
                 item["blocked"] = "刚体只能挂在根对象。请选择父级。"
             elif "body2d" in entity:
