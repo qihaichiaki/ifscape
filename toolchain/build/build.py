@@ -2,7 +2,7 @@
 from __future__ import annotations
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 import hashlib
 import html
 import json
@@ -18,33 +18,13 @@ import time
 
 if not __package__:
     sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
-from toolchain.build.toolchain import ROOT, cmake, environment
+from toolchain.build.toolchain import ROOT, cmake, cmake_plan, environment
+from toolchain.build.locks import BuildBusy, build_lock
 from toolchain.projects.project import Project, Problem, VERSION, read_object, scratch_dir, write_json
 from toolchain.build import identity, textures
 from toolchain.build.content import ordered_map, sha256
 from toolchain.workspace import locations
 from toolchain.build.font_atlas import bake
-
-
-@contextmanager
-def build_lock(directory: Path):
-    """Release on process exit, including interruption. Keep the lock outside --clean."""
-    locks = locations.location("cache") / "locks"
-    locations.protect_generated(locks)
-    locks.mkdir(parents=True, exist_ok=True)
-    key = hashlib.sha256(os.fsencode(os.path.normcase(str(directory)))).hexdigest()
-    with (locks / (key + ".lock")).open("a+b") as stream:
-        try:
-            if os.name == "nt":
-                import msvcrt
-                stream.seek(0)
-                msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
-        except OSError as error:
-            raise ValueError(f"Build already running at {directory}. Use a separate --build-dir.") from error
-        yield
 
 
 def own_build_dir(project, build: Path, platform: str, clean: bool, dev=False, release=False):
@@ -475,38 +455,103 @@ def compile_targets(directory, platform, definitions, jobs, prepared, fresh, log
             "links": sorted(Path(p).name for p in changed if p.endswith((".exe", "game.js")))}
 
 
-def engine_build(directory, platform, jobs, prepared, log, dev, release, inputs):
+def _engine_options(dev, release, key):
+    return [
+        "-DIFSCAPE_EXPORT_ENGINE=ON",
+        "-DIFSCAPE_PROJECT=",
+        "-DIFSCAPE_TESTS=OFF",
+        "-DIFSCAPE_RECOVERY=" + key,
+        "-DIFSCAPE_RELEASE=" + ("ON" if release else "OFF"),
+        "-DIFSCAPE_DEV=" + ("ON" if dev else "OFF"),
+    ]
+
+
+def _matches_active_engine(directory, platform, prepared, dev, release, engine_inputs):
+    """Only used while another project holds this engine for reading."""
+    try:
+        for name in (
+            ".ifscape-engine",
+            ".ifscape-version",
+            "CMakeCache.txt",
+            "IfscapeTargets.cmake",
+            "build.ninja",
+            ".ifscape-inputs.json",
+            ".ifscape-config",
+        ):
+            if not check_output(directory / name):
+                return False
+        if check_output(directory / ".ifscape-compiling") or needs_reconfigure(directory):
+            return False
+        ledger = read_object(directory / ".ifscape-inputs.json")
+        if ledger["sources"] != engine_inputs:
+            return False
+        options = _engine_options(dev, release, ledger["key"])
+        _, _, signature = cmake_plan(directory, platform, options, prepared)
+        return (directory / ".ifscape-config").read_text(encoding="ascii") == signature
+    except (OSError, TypeError, KeyError, ValueError, Problem):
+        return False
+
+
+def _verify_engine(engine_inputs):
+    if identity.engine_inputs(ROOT) != engine_inputs:
+        raise Problem("stale_build", "等待或编译期间引擎源码已变化。请保存修改后重试。")
+
+
+def engine_build(directory, platform, jobs, prepared, log, dev, release, engine_inputs):
     marker = directory / ".ifscape-engine"
-    check_output(directory.parent)
-    check_output(directory)
     if directory.is_dir() and any(directory.iterdir()) and not marker.is_file():
         raise ValueError(f"Unmanaged engine cache: {directory}")
     directory.mkdir(parents=True, exist_ok=True)
     write_changed(marker, platform + "\n")
-    engine_inputs = {k: v for k, v in inputs.items() if not k.startswith("project/")}
     key = identity.begin_compile(None, directory, engine_inputs)
     refresh = needs_reconfigure(directory) or ((directory / "CMakeCache.txt").exists()
                                                 and not (directory / "IfscapeTargets.cmake").exists())
     result = compile_targets(
         directory,
         platform,
-        [
-            "-DIFSCAPE_EXPORT_ENGINE=ON",
-            "-DIFSCAPE_PROJECT=",
-            "-DIFSCAPE_TESTS=OFF",
-            "-DIFSCAPE_RECOVERY=" + key,
-            "-DIFSCAPE_RELEASE=" + ("ON" if release else "OFF"),
-            "-DIFSCAPE_DEV=" + ("ON" if dev else "OFF"),
-        ],
+        _engine_options(dev, release, key),
         jobs,
         prepared,
         refresh,
         log,
         (None, engine_inputs, key),
     )
+    if result["compiled"] or result["configured"] or result["libraries"]:
+        _verify_engine(engine_inputs)
     write_changed(directory / ".ifscape-version", VERSION + "\n")
     identity.record_inputs(directory, engine_inputs, key, bool(result["compiled"]))
     return result
+
+
+@contextmanager
+def _shared_engine(directory, platform, jobs, prepared, log, dev, release, inputs):
+    """Serialize Ninja writers. Pin a successful cache until all of its games have finished linking."""
+    locations.protect_generated(directory)
+    engine_inputs = {k: v for k, v in inputs.items() if not k.startswith("project/")}
+    readers = directory / ".ifscape-linkers"
+    with ExitStack() as lifetime:
+        # The outer lock serializes admission, including the handoff from writer to
+        # reader. A waiting writer bars new readers but never delays existing links.
+        with build_lock(directory, wait=True) as waited:
+            check_output(directory.parent)
+            check_output(directory)
+            with ExitStack() as writer:
+                reuse = False
+                try:
+                    writer.enter_context(build_lock(readers))
+                except BuildBusy:
+                    reuse = _matches_active_engine(directory, platform, prepared, dev, release, engine_inputs)
+                    if not reuse:
+                        waited += writer.enter_context(build_lock(readers, wait=True))
+                if waited:
+                    _verify_engine(engine_inputs)
+                if reuse:
+                    result = dict(ms=0, configured=False, compiled=0, objects=[], libraries=[], links=[])
+                else:
+                    result = engine_build(directory, platform, jobs, prepared, log, dev, release, engine_inputs)
+            lifetime.enter_context(build_lock(readers, shared=True))
+        result.update(waitMs=waited, reused=reuse)
+        yield result
 
 
 def compile_player(project, build, platform, jobs, tests, clean, log, dev, release, receipt, work):
@@ -552,10 +597,14 @@ def compile_player(project, build, platform, jobs, tests, clean, log, dev, relea
         from toolchain.build import windows_resources
 
         work["playerResourceWritten"] = windows_resources.stage(project, build, receipt["versions"])
-    with (build_lock(engine) if shared else nullcontext()):
-        if engine:
-            locations.protect_generated(engine)
-            work["engine"] = engine_build(engine, platform, jobs, prepared, log, dev, release, receipt["inputs"])
+    cache_access = (
+        _shared_engine(engine, platform, jobs, prepared, log, dev, release, receipt["inputs"])
+        if shared
+        else nullcontext()
+    )
+    with cache_access as engine_work:
+        if shared:
+            work["engine"] = engine_work
         key = identity.begin_compile(project, build, receipt["inputs"], platform)
         definitions = [
             "-DIFSCAPE_RECOVERY=" + key,
@@ -601,7 +650,10 @@ def build_player(project, build, platform, jobs, tests, clean, log, dev, release
         key, rebuilt = None, False
     else:
         key, rebuilt = compile_player(project, build, platform, jobs, tests, clean, log, dev, release, receipt, work)
-    if (player or rebuilt or "textures" in work["resources"]) and identity.identify(project) != receipt["versions"]:
+    engine = work.get("engine", {})
+    if (
+        player or rebuilt or engine.get("waitMs") or engine.get("reused") or "textures" in work["resources"]
+    ) and identity.identify(project) != receipt["versions"]:
         raise ValueError("Project or engine changed while building. Build again.")
     identity.record(project, build, platform, **receipt, key=key, rebuilt=rebuilt, profile=profile, lua_player=player)
     # A failing test must leave the player incomplete but the compiler's
