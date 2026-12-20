@@ -295,7 +295,9 @@ def analyze(source, feet, clips, idle, clearance, pace):
                 raise Problem("gait_direction", "Use one locomotion direction per profile.", clip=row["clip"])
             if row["speed"] <= 0 or tracks and row["speed"] <= tracks[-1]["speed"]:
                 raise Problem("gait_speed", "Use clips with distinct speeds.", clip=row["clip"])
-            if i and all(c["speedSource"] in {"support", "contacts"} for c in (rows[i - 1], row)):
+            # Once travel lives outside the visual pose, an extracted clip
+            # can be distance-driven just like an authored in-place cycle.
+            if i and all(c["speedSource"] != "source" for c in (rows[i - 1], row)):
                 fit = midpoint(body, nodes, rows[i - 1], row)
                 rows[i - 1]["midpoint"] = fit
                 if fit["accepted"]:

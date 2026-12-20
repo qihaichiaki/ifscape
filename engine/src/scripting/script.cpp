@@ -58,9 +58,9 @@ void pushString(lua_State* L, View value) {
 }
 
 void validPath(View path, View root) {
-    check(path.starts_with(root) && path.size() <= 240 && path.size() > root.size() &&
-          path.find_first_of(":\\") == View::npos && path.find('\0') == View::npos,
-          "expected a relative path under " + std::string(root));
+    if (!path.starts_with(root) || path.size() > 240 || path.size() <= root.size() ||
+        path.find_first_of(":\\") != View::npos || path.find('\0') != View::npos)
+        throw std::runtime_error("expected a relative path under " + std::string(root));
     for (;;) {
         const auto part = path.substr(0, path.find('/'));
         check(!part.empty() && !part.ends_with('.') && !part.ends_with(' '), "invalid path component");
@@ -293,9 +293,8 @@ struct Script::Impl {
         check(lua_isboolean(L,i),"expected a boolean");
         return lua_toboolean(L,i)!=0;
     }
-    Json optionalData(int i,Json fallback=Json::object()) {
-        return lua_isnoneornil(L,i) ? std::move(fallback) : json(i);
-    }
+    Json optionalData(int i) { return lua_isnoneornil(L, i) ? Json::object() : json(i); }
+    Json optionalData(int i, Json fallback) { return lua_isnoneornil(L, i) ? std::move(fallback) : json(i); }
     float scalar(int i, float fallback) { return lua_isnoneornil(L, i) ? fallback : scalar(i); }
     std::string str(int i, const char* fallback) { return lua_isnoneornil(L, i) ? fallback : str(i); }
 
@@ -669,8 +668,8 @@ struct Script::Impl {
         std::string path = str(i);
         validPath(path, root);
         auto suffix = assetExtension(path);
-        check(std::find(extensions.begin(), extensions.end(), suffix) != extensions.end(),
-              "unsupported resource type: " + path);
+        if (std::find(extensions.begin(), extensions.end(), suffix) == extensions.end())
+            throw std::runtime_error("unsupported resource type: " + path);
         return path;
     }
 
@@ -731,11 +730,12 @@ struct Script::Impl {
             check(!drawing,"inputTrack is unavailable in draw");
             const auto name=str(1);
             check(!name.empty() && name.size()<=256,"expected an input track name of 1..256 bytes");
-            const auto data=json(2);
+            const auto commands = json(2);
             const auto found=tracks.find(name);
-            const auto count=inputSteps-(found==tracks.end()?0:found->second.size())+InputTrack::commandCount(data);
+            const auto count =
+                inputSteps - (found == tracks.end() ? 0 : found->second.size()) + InputTrack::commandCount(commands);
             check(count<=8192,"Lua input tracks exceed 8192 steps");
-            auto stored=tracks.insert_or_assign(name,InputTrack(data));
+            auto stored = tracks.insert_or_assign(name, InputTrack(commands));
             inputSteps=count;
             return result(stored.first->second.duration());
         }
@@ -769,8 +769,9 @@ struct Script::Impl {
                 AnimationGraph3D::reset(*actor.mesh);
                 return 0;
             }
-            const auto seconds = lua_isnoneornil(L, 4) ? 1. / 60 : num(4);
-            return result(animations.graph(c, actor, resource(2, "assets/", {".json"}), optionalData(3), seconds));
+            const auto value = animations.graph(c, actor, resource(2, "assets/", {".json"}), optionalData(3),
+                                                optionalData(4, 1. / 60));
+            return value.is_null() ? 0 : result(value);
         }
         if (op=="worldPoint" || op=="localPoint") {
             const auto id=str(1);

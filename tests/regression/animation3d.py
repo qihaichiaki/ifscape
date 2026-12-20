@@ -36,7 +36,22 @@ local function graph(c,z)
     local s,t=c.state.branch,c.frame
     local air=(t>=35 and t<39) or (t>=150 and t<182) or (t>=204 and t<208)
     local input={grounded=not air,jab=t==72,speed=3.4,travel=3.4/60}
-    local frame=c.animationGraph3D("graph","assets/character.graph.json",input)
+    local asset="assets/character.graph.json"
+    local frame
+    if t%3==0 then
+        frame=c.animationGraph3D("graph",asset,input)
+    elseif t%3==1 then
+        local events=c.animationGraph3D("graph",asset,input,{output="events"})
+        frame=c.animationGraph3D("graph")
+        assert(#events==#frame.events)
+        for i,e in ipairs(events) do
+            assert(e.name==frame.events[i].name and e.tag==frame.events[i].tag)
+            assert(e.phase==frame.events[i].phase and e.fraction==frame.events[i].fraction)
+        end
+    else
+        assert(c.animationGraph3D("graph",asset,input,{output="pose"})==nil)
+        frame=c.animationGraph3D("graph")
+    end
     c.set("graph",{position={0.94,0,z-0.88}})
     if frame.suppressedEvents>0 then
         assert(frame.lastTransition.rule=="land" and frame.fadeWeight<0.65)
