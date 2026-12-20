@@ -56,7 +56,7 @@ struct PostData {
     uint foreground, background, support, span;
     float radius, reach, invFocus;
     uint volume;
-    uint reconstructed;
+    uint reconstructed, meter;
 };
 
 struct FinishData {

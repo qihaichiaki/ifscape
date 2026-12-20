@@ -136,6 +136,29 @@ python ifscape.py run $p --renderer d3d12
 
 透视相机的 `aperture` 为入瞳直径（毫米），`focus` 为轴向对焦距离（米），设为 0 时对准目标。近景和远景分层重建，半透明表面的最终不透明度达到 0.4 才参与焦面深度。正交相机始终清晰。辉光先在场景线性光中提取。白平衡和对比度校正后，线性 `.look` 用于色调映射之前，sRGB 表用于显示变换之后。两者共用四面体插值。连续时序画面可设 `temporalSharpness`，单帧可用 `fxaa`。界面不受镜头处理。用 `stage.post` 和 `stage.color` 核对启用状态。
 
+### 进出明暗空间
+
+手动曝光默认生效。让眼睛逐渐适应环境时，在 `environment` 中指定 `autoExposure`。运行中用 `c.environment({autoExposure=false})` 关闭。每次传入一整组设置，省略的成员回到默认值。
+
+```json
+{
+  "exposure": -0.25,
+  "autoExposure": {
+    "minEV": -2, "maxEV": 1,
+    "low": 0.1, "high": 0.9, "center": 0.6,
+    "toLight": 0.2, "toDark": 0.8
+  }
+}
+```
+
+- `minEV` 和 `maxEV` 限制自动增益，默认 −4 到 +4，可在 −12 到 +12 间设置。每增加 1 EV 亮度翻倍。`exposure` 始终是额外补偿。保留暗夜氛围可以降低 `maxEV`。
+- `low` 到 `high` 取 0 到 1 的加权分位区间，至少相差 0.01，默认各排除最暗和最亮的 10%。`center` 取 0 到 1，从全画面均匀测光过渡到强调中心，默认 0.6。
+- `toLight` 和 `toDark` 分别为进入明处和暗处时曝光差缩小一半的秒数，默认 0.2 和 0.8，范围 0 到 60。0 表示即时适应。全黑画面保持上一读数，切镜和单帧捕获直接采用目标值。重放中需要足够长的连续绘制才能观察完整过渡。
+
+在 D3D12 上使用 256 档对数亮度直方图，目标是将保留区间的加权几何平均亮度映射到 0.18。统计三维画面的线性光，包含透明物体和粒子。界面、辉光、景深与后合成的体积光不参与测光。它只调整整个镜头，无法同时恢复高光与暗部细节。设计参考 [Epic 的直方图和测光权重](https://dev.epicgames.com/documentation/unreal-engine/auto-exposure-in-unreal-engine?lang=en-US)及 [GPUOpen 的对数亮度计算](https://gpuopen.com/manuals/fidelityfx_sdk/techniques/super-resolution-temporal/)。
+
+用 `study --history 16 --select /resources/gpu/stage/post/meter` 查看采样数、适应间隔及重置状态。开发版在 GPU 完成后提供 `frame`、`luminance`、`targetEV` 和 `ev`。后两项未加手动补偿。实时观测时可能滞后数帧，核对帧号后再比较。用 `benchmark --profile` 查询 `meter`，用 `tests/visual/exposure.py` 核对曝光曲线和最终像素。
+
 ## 粒子与拖尾
 
 [粒子和刀光](motion3d.md) 在线性 HDR 中合成，参与辉光、雾、调色与景深。覆盖率达到 0.4 的像素提供对焦深度。普通粒子和发光粒子可共用一次实例绘制，按中心深度从远到近排序。两类拖尾合用另一次绘制。在 `stage.effects` 查看粒子数、软粒子数、序列贴图数、拖尾段数和本帧上传字节。实体碎片计入 `stage.fragments`。

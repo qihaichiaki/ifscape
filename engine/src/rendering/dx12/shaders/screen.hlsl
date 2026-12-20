@@ -1,4 +1,5 @@
 #include "objects.hlsli"
+#include "exposure.hlsli"
 #include "lighting.hlsli"
 #include "fullscreen.hlsli"
 #include "optics.hlsli"
@@ -54,7 +55,7 @@ float4 ResolvePS(ScreenVertex i) : SV_Target {
         c = c * (1 - foreground.a) + foreground.rgb;
     }
     float2 pos = i.uv * 2.0 - 1;
-    c *= frame.grade.x * (1 - frame.grade.z * smoothstep(.28, 1.85, dot(pos, pos)));
+    c *= exposureScale(post.meter) * (1 - frame.grade.z * smoothstep(.28, 1.85, dot(pos, pos)));
     c *= frame.balance.xyz;
     float l = dot(c, luma);
     c = max(0, lerp(l, c, frame.grade.w));

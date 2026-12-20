@@ -2,25 +2,27 @@
 #include "scene.hpp"
 #include "surface.hpp"
 #include "lens.hpp"
+#include "meter.hpp"
 
 namespace ifscape::render::dx12 {
 class Post {
     static constexpr uint levels = 5;
     Device& d_;
+    Meter meter_;
     Pipeline down_, up_, grade_, filter_, present_;
     Pipeline scatter_, shadowScatter_;
     std::shared_ptr<ColorSurface> medium_;
     std::array<std::shared_ptr<ColorSurface>, levels> bloom_;
     std::shared_ptr<ColorSurface> display_;
     ColorSurface& resize(std::shared_ptr<ColorSurface>&, int, int, DXGI_FORMAT);
-    uint glow(Viewport, uint hdr, uint reconstructed);
+    uint glow(Viewport, uint hdr, uint reconstructed, uint meter);
     int calls_{};
 
   public:
     explicit Post(Device&);
     Lens lens;
     int render(const Context&, Viewport, Viewport display, uint hdr, uint z, uint reconstructed, CpuView target,
-               const SceneData&, bool traced);
+               const SceneData&, bool traced, bool continuous);
     size_t bytes() const;
     Json stats() const;
 };
