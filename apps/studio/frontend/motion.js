@@ -52,10 +52,12 @@ class Motion extends Trial{
     const {motion}=await sample(app.player.api,target,{info:true});
     return {...options,target,meta:motion};
   }
-  constructor(app,{model,request,target,meta}){
+  constructor(app,{model,request,target,meta,opening,returnMotion}){
     super(app);
     this.target=target;
     this.isolated=request;
+    this.opening=opening;
+    this.returnMotion=returnMotion;
     this.id=request?'subject':this.target.id;
     this.meta=meta;
     this.tree=hierarchy(this.meta.nodes);
@@ -93,7 +95,10 @@ class Motion extends Trial{
   get held(){return this.meta.frozen&&!this.advanceFrozen&&!this.take?.run;}
   initialSettings(mode){
     const settings={...(mode==='source'?this.source:this.meta.pose)};
-    if(this.isolated)settings.animation=this.meta.clips[0]?.name||'';
+    if(this.isolated){
+      if(this.opening?.animation||this.opening?.blendAnimation)return {...this.opening};
+      settings.animation=this.meta.clips[0]?.name||'';
+    }
     return settings;
   }
   resetSettings(mode,values=this.initialSettings(mode)){
@@ -148,6 +153,23 @@ class Motion extends Trial{
     if(!this.source){
       this.apply.hidden=true;
       $('#modal .dialog-actions [data-action="dismiss"]').textContent='关闭';
+    }
+    if(this.returnMotion){
+      this.apply.insertAdjacentHTML('beforebegin','<button id="returnMotion" class="primary">带回动作设置</button>');
+      const done=$('#returnMotion');
+      done.title='将试调的开局动作带回模型预览，不写入模型或场景';
+      done.onclick=async()=>{
+        this.stopClock();
+        done.disabled=true;
+        try{
+          // Only validated settings travel back. The viewer tick is not an
+          // implicit choice of initial time, even if playback was running.
+          if(!await this.draw()||!this.desk.isConnected||this.stale())return;
+          const settings={...this.settings};
+          this.dialog.addEventListener('close',()=>this.returnMotion(settings),{once:true});
+          this.dialog.close();
+        }finally{done.disabled=false;}
+      };
     }
     const source=$('#lightSource');
     $('option[value="custom"]',source).textContent=this.isolated?'模型取景':'自由取景';

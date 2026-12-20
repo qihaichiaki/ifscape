@@ -168,6 +168,7 @@ class Import(asset_desk.Proposal):
             "stamp": target,
             "recipe": self.conversion.review.recipe.relative_to(session.project.path).as_posix(),
             "status": report["status"],
+            "copyright": report.get("copyright", ""),
             "backup": backup,
             "warnings": report.get("warnings", [])[:16],
         }

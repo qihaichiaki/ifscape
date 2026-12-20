@@ -117,6 +117,10 @@ def exercise(page, run, game, reports):
     page.wait_for_selector('#modelView[aria-busy="false"]')
     page.click("#opposite")
     page.wait_for_selector('#modelView[aria-busy="false"]')
+    page.select_option("#openingClip", "漫步")
+    page.wait_for_function("()=>Number(document.querySelector('#openingTick').value)>5")
+    page.click("#openingPlay")
+    page.wait_for_selector('#modelView[aria-busy="false"]')
     shot(page, reports / "view.png")
     page.fill("#placeName", "guard")
     page.fill("#placeYaw", "178")
@@ -126,8 +130,8 @@ def exercise(page, run, game, reports):
     page.wait_for_function("() => document.querySelector('#statusInfo').textContent.includes('落在 ')")
     page.mouse.click(*point(page, 460, 429))
     page.wait_for_selector('[data-node="guard"].selected')
-    command(page, run, "edit", {"path": "/entities/guard/mesh/animation", "value": "漫步"})
     before = inspect(run)
+    require(run.op("motion", {"id": "guard"})["result"]["pose"]["animation"] == "漫步", "Opening action was lost")
     shot(page, reports / "placed.png")
 
     # Change the recipe again after the candidate rendered, before accepting.
@@ -164,7 +168,6 @@ def exercise(page, run, game, reports):
     press(page, "dismiss")
     page.wait_for_selector('[data-node="guard"].selected')
     shot(page, reports / "retained.png")
-    command(page, run, "undo")
     command(page, run, "undo")
     require(inspect(run)["content"] == initial["content"] and target.exists(), "Undo history was lost")
     require(all(sha256(p) == digest for p, digest in originals.items()), "FBX or texture changed")
