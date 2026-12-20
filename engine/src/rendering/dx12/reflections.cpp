@@ -3,6 +3,7 @@
 #include "MeshVS.dxil.hpp"
 #include "MotionVS.dxil.hpp"
 #include "ReflectionsPS.dxil.hpp"
+#include "SolidReflectionsPS.dxil.hpp"
 #include "ScreenVS.dxil.hpp"
 #include "ReflectionFilterPS.dxil.hpp"
 #include "RefractionsPS.dxil.hpp"
@@ -30,14 +31,9 @@ void SpecularPass::plan(Scene& scene, int w, int h) {
     }
     if (!d_.rays)
         throw std::runtime_error("D3D12 reflections and refraction require DXR Tier 1.1");
-    if (!regular_) {
-        const auto trace = transmit_ ? shader(dxil_RefractionsPS) : shader(dxil_ReflectionsPS);
+    glass_ = frame.transmitted.w > 0;
+    if (!filter_) {
         const auto filter = transmit_ ? shader(dxil_RefractionFilterPS) : shader(dxil_ReflectionFilterPS);
-        Pass p{shader(dxil_MeshVS), trace, hdrFormat, Blend::Opaque, Depth::Equal};
-        p.second = hdrFormat;
-        regular_ = p.build(d_);
-        p.vertex = shader(dxil_MotionVS);
-        moving_ = p.build(d_);
         filter_ = Pass{shader(dxil_ScreenVS), filter, hdrFormat}.build(d_);
     }
     if (!targets_ || targets_->receiver.width != w || targets_->receiver.height != h) {
@@ -49,13 +45,23 @@ void SpecularPass::plan(Scene& scene, int w, int h) {
     ids = {targets_->radiance.view.id(), targets_->receiver.view.id(), targets_->line.view.id(), ids.w};
 }
 void SpecularPass::bind(CpuView depth, bool temporal) {
+    auto& pipeline = trace_[glass_][temporal];
+    if (!pipeline) {
+        const auto vs = temporal ? shader(dxil_MotionVS) : shader(dxil_MeshVS);
+        const auto ps = transmit_ ? shader(dxil_RefractionsPS)
+                        : glass_  ? shader(dxil_ReflectionsPS)
+                                  : shader(dxil_SolidReflectionsPS);
+        Pass p{vs, ps, hdrFormat, Blend::Opaque, Depth::Equal};
+        p.second = hdrFormat;
+        pipeline = p.build(d_);
+    }
     auto* cmd = d_.cmd.Get();
     CpuView views[] = {targets_->radiance.write(d_), targets_->receiver.write(d_)};
     constexpr float clear[4]{};
     for (auto view : views)
         cmd->ClearRenderTargetView(view, clear, 0, nullptr);
     cmd->OMSetRenderTargets(2, views, false, &depth);
-    cmd->SetPipelineState(temporal ? moving_.Get() : regular_.Get());
+    cmd->SetPipelineState(pipeline.Get());
 }
 void SpecularPass::finish() {
     targets_->radiance.read(d_);

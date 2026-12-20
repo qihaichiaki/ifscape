@@ -12,8 +12,8 @@ class SpecularPass {
     Device& d_;
     const bool transmit_;
     std::shared_ptr<Targets> targets_;
-    Pipeline regular_, moving_, filter_;
-    bool requested_{};
+    Pipeline trace_[2][2], filter_;
+    bool requested_{}, glass_{};
     uint mirrors_{};
 
   public:

@@ -98,7 +98,7 @@ float3 visibility(float3 origin, float3 direction, float reach) {
     ray.Direction = direction;
     ray.TMin = .0001;
     ray.TMax = max(reach - .0002, .0002);
-#ifndef IFSCAPE_BASIC
+#if !defined(IFSCAPE_BASIC) && !defined(IFSCAPE_SOLID)
     if (frame.transmitted.w) return filteredVisibility(ray);
 #endif
     RayQuery<RAY_FLAG_ACCEPT_FIRST_HIT_AND_END_SEARCH | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;

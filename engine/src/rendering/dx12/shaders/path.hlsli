@@ -102,6 +102,9 @@ float4 followLight(LightPath path, float limit, bool through) {
         if (path.media.x)
             path.weight *= remainingLight(finishes[path.media.x-1].absorption,t);
         bool leaving = !front && (hit.flags & VolumeBoundary);
+#ifdef IFSCAPE_SOLID
+        leaving = false;
+#endif
         if (!leaving) {
 #ifdef IFSCAPE_TRANSPORT
             float3 local = diffuseExit(hit);

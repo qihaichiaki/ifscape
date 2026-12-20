@@ -27,6 +27,6 @@ class Transport {
 
   private:
     Device& d_;
-    Pipeline shader_;
+    Pipeline shaders_[2];
 };
 } // namespace ifscape::render::dx12
