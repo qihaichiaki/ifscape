@@ -22,6 +22,7 @@
 #include "physics/cloth/solver.hpp"
 #include "physics/particle_contacts.hpp"
 #include "animation/rig.hpp"
+#include "animation/spring.hpp"
 #include "animation/root_motion.hpp"
 #include "animation/motion_database.hpp"
 #include "rendering/pose_pool.hpp"
@@ -459,6 +460,7 @@ void motionTests() {
 #include "linear_keys.hpp"
 #include "clip_library.hpp"
 #include "pose_tests.hpp"
+#include "spring_tests.hpp"
 #include "animation_graph_tests.hpp"
 #include "model_nodes.hpp"
 #include "morph_tests.hpp"
@@ -471,6 +473,7 @@ void socketTests() {
     linearKeyTests();
     layerTests();
     constraintTests();
+    springTests();
     morphTests();
     clothTests();
     const auto root=pathFromUtf8(TEST_OUTPUT)/"sockets";

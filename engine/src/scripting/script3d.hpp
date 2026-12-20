@@ -4,6 +4,7 @@
 #include <ifscape/motion_warp3d.hpp>
 #include <ifscape/motion3d.hpp>
 #include <ifscape/ragdoll3d.hpp>
+#include <ifscape/spring3d.hpp>
 
 namespace ifscape::script3d {
 Json camera(World& world, const Json& patch);
@@ -30,6 +31,7 @@ Particle particle(const Json& options);
 class Animations {
   public:
     Json step(Context& c, const std::string& id, const std::string& path, const Json& options);
+    Json spring(Context& c, const std::string& id, const std::string& path, const Json& options);
     Json approach(Context& c, const Json& mover, const Json& target, const Json& options);
     Json warp(Context& c, const std::string& actor, const std::string& profile, const Json& query);
     Json ragdoll(Context& c, const std::string& actor, const Json& command, const Json& options);
@@ -51,6 +53,7 @@ class Animations {
     Cache<AnimationGraph3D> graphs_;
     Cache<MotionMatching3D> matches_;
     Cache<MotionWarp3D> warps_;
+    Cache<Spring3D> springs_;
     std::map<std::string, Ragdoll3D> dolls_;
     size_t keys_ = 0, matchRows_ = 0;
 };

@@ -249,12 +249,12 @@ const Pose& Sockets::pose(const Rig& rig, const Mesh& mesh, std::optional<size_t
     const auto* transition = mesh.graph ? mesh.graph->transition.get() : nullptr;
     const auto* correction = mesh.graph ? mesh.graph->correction.get() : nullptr;
     if (mesh.animation.empty() && mesh.blendAnimation.empty() && mesh.layers.empty() &&
-        mesh.constraints.empty() && mesh.morphs.empty()) return rig.bindPose;
+        mesh.constraints.empty() && mesh.morphs.empty() && !mesh.springs) return rig.bindPose;
     if (s.rig != &rig || s.transition.get() != transition || s.correction.get() != correction ||
         s.clip != mesh.animation || s.blend != mesh.blendAnimation || s.time != mesh.time ||
         s.blendTime != mesh.blendTime || s.weight != mesh.blendWeight || s.loop != mesh.loop ||
         s.blendLoop != mesh.blendLoop || s.layers != mesh.layers || s.constraints != mesh.constraints ||
-        s.morphs != mesh.morphs) {
+        s.morphs != mesh.morphs || s.springs != mesh.springs) {
         // Invalidate before updating in place. A rejected constraint or
         // clip must never leave a partially updated result under an old key.
         s.rig = nullptr;
@@ -269,6 +269,7 @@ const Pose& Sockets::pose(const Rig& rig, const Mesh& mesh, std::optional<size_t
         s.layers = mesh.layers;
         s.constraints = mesh.constraints;
         s.morphs = mesh.morphs;
+        s.springs = mesh.springs;
         s.transition = mesh.graph ? mesh.graph->transition : nullptr;
         s.correction = mesh.graph ? mesh.graph->correction : nullptr;
         s.rig = &rig;

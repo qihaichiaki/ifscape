@@ -11,6 +11,8 @@ from . import catalog
 # The actual signatures, arguments, limits, examples and locations live in
 # the bound sources. Guide checks fail on stale identifiers below.
 TOPICS = {
+    "pmx mmd": ("cli:asset pmx", "doc:pmx", "doc:spring3d"),
+    "发丝 骨链 摆动 随动 裙摆 spring3d springbone": ("lua:spring3D", "doc:spring3d", "doc:pmx"),
     "角色导入 导入角色 导入模型 模型导入 重导入 再导入 批量导入 批量重导 blender gltf glb fbx": (
         "cli:asset blender",
         "cli:asset preflight",
@@ -40,6 +42,9 @@ TOPICS = {
         "lua:cells3D",
     ),
     "材质 贴图 纹理 material texture": ("scene:mesh.materials", "lua:material3D", "cli:asset swatch", "doc:materials"),
+    "分色 描边 描线 卡通 二次元 风格化 面部 matcap cel shademap shading": ("doc:illustration", "scene:mesh.materials", "lua:material3D"),
+    "云层分色 波峰分色 光束 cloudbands wavebands shafts": ("doc:illustration", "lua:environment", "lua:ocean"),
+    "景深 对焦 光圈 入瞳 清晰半径 aperture focusradius": ("doc:native-gpu", "scene:camera3d", "lua:camera3D"),
     "样球 样片 材质库 试色 swatches": ("cli:asset swatch", "doc:materials"),
     "绒面 织物 丝绒 sheen sheenColor": ("doc:materials", "cli:asset swatch", "lua:material3D", "doc:cloth3d"),
     "穿模 布料 披风 试穿 clothFit cloth-fit": ("doc:cloth3d", "cli:inspect", "lua:cloth3D", "cli:study"),

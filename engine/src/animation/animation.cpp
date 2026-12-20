@@ -1,5 +1,6 @@
 #include "graph_state.hpp"
 #include "layer.hpp"
+#include "spring.hpp"
 #include <algorithm>
 #include <cmath>
 #include <stdexcept>
@@ -172,8 +173,9 @@ Pose Rig::evaluate(const Mesh& mesh, bool lod) const {
 }
 void Rig::evaluate(const Mesh& mesh, bool lod, Pose& pose, PoseWorkspace& work, PoseOutput output) const {
     const bool constrained = !mesh.constraints.empty() || (mesh.graph && mesh.graph->correction);
+    const bool secondary = mesh.springs && !lod && output != PoseOutput::SpringSource;
     work.cursors.clear();
-    if (output == PoseOutput::Sockets && !constrained && mesh.layers.empty() && mesh.morphs.empty() &&
+    if (output == PoseOutput::Sockets && !constrained && !secondary && mesh.layers.empty() && mesh.morphs.empty() &&
         morphDefaults.empty() && !(mesh.graph && mesh.graph->transition) && hierarchy.order.size() == nodes.size() &&
         prepareCursors(*this, mesh, work)) {
         // Locate key intervals once. resolveJoint samples each ancestor once,
@@ -237,7 +239,7 @@ void Rig::evaluate(const Mesh& mesh, bool lod, Pose& pose, PoseWorkspace& work, 
     for (const auto weight:pose.morphs)
         if (!std::isfinite(weight)) throw std::invalid_argument(mesh.model+": non-finite morph weight");
     pose.matrices.resize(nodes.size());
-    if (output == PoseOutput::Sockets && !constrained) {
+    if (output == PoseOutput::Sockets && !constrained && !secondary) {
         // A few queried attachments typically touch one limb and the spine.
         // Keep identical local interpolation, form only requested chains.
         work.resolved.assign(nodes.size(), 0);
@@ -249,7 +251,9 @@ void Rig::evaluate(const Mesh& mesh, bool lod, Pose& pose, PoseWorkspace& work, 
         transform(pose, work.base, i);
     if (constrained)
         constrain(mesh, pose, tree);
-    if (output == PoseOutput::Sockets) {
+    if (secondary)
+        applySprings(mesh, pose);
+    if (output != PoseOutput::Skin) {
         pose.palettes.clear();
         return;
     }

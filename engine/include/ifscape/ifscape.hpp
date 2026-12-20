@@ -139,6 +139,7 @@ struct MorphWeight3D {
 };
 namespace animation {
 struct GraphState;
+struct SpringPose;
 class Sockets;
 }
 namespace cloth {
@@ -214,6 +215,7 @@ struct Mesh {
     std::shared_ptr<const Cloth3D> cloth;
     std::shared_ptr<cloth::Instance> deformation; // runtime only
     uint16_t decalMask = 1;                       // receive matching projected materials, 0 disables
+    std::shared_ptr<const animation::SpringPose> springs; // per-actor secondary motion, runtime only
     // Overrides are applied after clips and layers. Clear one with std::nullopt.
     void morph3D(std::string_view node, std::string_view target, std::optional<float> weight);
     void play(std::string clip, bool repeat = true, float rate = 1);

@@ -112,7 +112,7 @@ void Stage::prepare(const World& world) {
                             id + ": placements require rigid OPAQUE or MASK geometry without morph targets");
             if (file == &mesh.lodModel && model.clips().empty())
                 continue;
-            if (!mesh.layers.empty() || !mesh.constraints.empty() || !mesh.morphs.empty())
+            if (!mesh.layers.empty() || !mesh.constraints.empty() || !mesh.morphs.empty() || mesh.springs)
                 model.evaluate(mesh, file == &mesh.lodModel);
             for (const auto* clip:{&mesh.animation,&mesh.blendAnimation})
                 if (!clip->empty() && !model.clips().contains(*clip))
@@ -149,7 +149,7 @@ void Stage::enqueue(const Mesh& mesh, const Mat4& matrix, Vec3 eye, bool far, fl
         return;
     const Pose* pose=&model.bindPose;
     const bool animated=!mesh.animation.empty() || !mesh.blendAnimation.empty() || !mesh.layers.empty() ||
-                        !mesh.constraints.empty() || !mesh.morphs.empty();
+                        !mesh.constraints.empty() || !mesh.morphs.empty() || mesh.springs;
     const auto* stream = mesh.instances.empty() ? nullptr : &placements(mesh.instances);
     if (stream && (animated || !mesh.occluders.empty()))
         throw std::invalid_argument(mesh.instances + ": placements require a rigid mesh without occluder capsules");

@@ -128,7 +128,7 @@ struct PoseWorkspace {
     size_t blendStart{};
     float blendWeight{};
 };
-enum class PoseOutput { Skin, Sockets };
+enum class PoseOutput { Skin, Sockets, SpringSource };
 struct PoseTransition;
 struct MotionCorrection;
 // The static collider loader can use the same layout without decoding any
@@ -196,6 +196,7 @@ private:
       std::vector<AnimationLayer3D> layers;
       std::vector<PoseConstraint3D> constraints;
       std::vector<MorphWeight3D> morphs;
+      std::shared_ptr<const SpringPose> springs;
       std::shared_ptr<const PoseTransition> transition;
       std::shared_ptr<const MotionCorrection> correction;
       Pose pose;

@@ -41,6 +41,8 @@ add_library(ifscape_core STATIC
   src/animation/motion_matching3d.cpp
   src/animation/motion_contacts.cpp
   src/animation/constraints.cpp
+  src/animation/spring_profile.cpp
+  src/animation/spring.cpp
   src/animation/footing3d.cpp
   src/animation/contact_fit3d.cpp
   src/animation/contact_pair3d.cpp

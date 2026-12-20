@@ -489,6 +489,20 @@ Json Animations::step(Context& c, const std::string& id, const std::string& path
     return animation::frameStatus(mesh, load(c, mesh, path, players_).step(mesh, tick));
 }
 
+Json Animations::spring(Context& c, const std::string& id, const std::string& path, const Json& options) {
+    fields(options, {"seconds", "wind", "reset"});
+    SpringTick3D tick;
+    tick.seconds = c.frozen ? 0.f : number(options, "seconds", tick.seconds);
+    tick.reset = options.value("reset", false);
+    if (options.contains("wind"))
+        tick.wind = point(options.at("wind"));
+    auto& mesh = c.world.get(id).mesh;
+    if (!mesh)
+        throw std::invalid_argument(id + ": spring3D requires a mesh");
+    const auto r = load(c, *mesh, path, springs_).step(c, id, tick);
+    return {{"joints", r.joints}, {"maxOffset", r.maxOffset}, {"contacts", r.contacts}, {"reset", r.reset}};
+}
+
 template <typename T>
 const T& Animations::load(Context& c, const Mesh& mesh, const std::string& path, Cache<T>& cache) {
     auto found = cache.find(Lookup{path, mesh.model});
@@ -499,7 +513,7 @@ const T& Animations::load(Context& c, const Mesh& mesh, const std::string& path,
             auto& total = sampled ? matchRows_ : keys_;
             const auto count = total + player.size();
             if (count > (sampled ? 131072 : 8192) ||
-                players_.size() + graphs_.size() + matches_.size() + warps_.size() >= 256)
+                players_.size() + graphs_.size() + matches_.size() + warps_.size() + springs_.size() >= 256)
                 throw std::invalid_argument("Lua animations exceed 256 profiles, 8192 keys or 131072 motion samples");
             found = cache.emplace(Key{path, mesh.model}, std::move(player)).first;
             total = count;
