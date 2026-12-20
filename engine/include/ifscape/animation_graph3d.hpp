@@ -12,6 +12,7 @@ struct AnimationTransition3D {
     std::string rule, from, to;
     Json inputs = Json::object();
     double fromPhase = 0, fromSeconds = 0, startPhase = 0, duration = 0;
+    double minEventWeight = 0;
     bool interrupted = false, finished = false;
     std::optional<AnimationEvent3D> event;
 };
@@ -21,6 +22,7 @@ struct AnimationGraphFrame3D : AnimationFrame3D {
     double elapsed = 0;
     bool entered = false; // one tick, also true for initial entry
     float fadeWeight = 1; // target contribution, independent of 1D gait weight
+    size_t suppressedEvents = 0;
     std::shared_ptr<const AnimationTransition3D> lastTransition;
 };
 

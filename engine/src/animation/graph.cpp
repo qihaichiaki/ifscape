@@ -203,7 +203,8 @@ void Graph::tests(Rule& rule, const Json& conditions) const {
 }
 
 void Graph::addRule(const Json& data) {
-    fields(data, {"name", "from", "to", "when", "after", "finished", "on", "fade", "entry", "interruptible"});
+    fields(data, {"name", "from", "to", "when", "after", "finished", "on", "fade", "entry", "interruptible",
+                  "minEventWeight"});
     Rule rule;
     rule.name = data.at("name").get<std::string>();
     expect(std::none_of(rules.begin(), rules.end(), [&](const Rule& r) { return r.name == rule.name; }),
@@ -217,6 +218,8 @@ void Graph::addRule(const Json& data) {
     rule.entry = entry == "sync" ? Rule::Sync : entry == "resume" ? Rule::Resume : Rule::Start;
     rule.after = nonnegative(data, "after", 0);
     rule.fade = nonnegative(data, "fade", rule.fade);
+    rule.minEventWeight = nonnegative(data, "minEventWeight", 0);
+    expect(rule.minEventWeight <= 1, "minEventWeight must be in [0,1]");
     rule.interruptible = flag(data, "interruptible", true);
     rule.finished = flag(data, "finished", false);
     if (data.contains("on")) {

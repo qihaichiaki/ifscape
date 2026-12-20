@@ -38,6 +38,11 @@ local function graph(c,z)
     local input={grounded=not air,jab=t==72,speed=3.4,travel=3.4/60}
     local frame=c.animationGraph3D("graph","assets/character.graph.json",input)
     c.set("graph",{position={0.94,0,z-0.88}})
+    if frame.suppressedEvents>0 then
+        assert(frame.lastTransition.rule=="land" and frame.fadeWeight<0.65)
+        s.muted=s.muted+frame.suppressedEvents
+        s.log=s.log.." muted"..t
+    end
     if frame.entered and frame.lastTransition then
         local edge=frame.lastTransition
         s.log=s.log.." "..edge.rule..t
@@ -68,7 +73,7 @@ return {
         s.steps=0
         s.worst=0
         s.unsynced=0
-        s.branch={log="",cancels=0,contacts=0,hits=0,worst=0}
+        s.branch={log="",cancels=0,contacts=0,hits=0,muted=0,worst=0}
         c.layer3D("actor",1,{animation="Sword_Attack", root="spine_01", weight=0.25})
         s.driver={feet={-3,0,0},velocity={0,0,0}}
         s.walk=0
@@ -265,6 +270,7 @@ def fixture(project):
                     "when": {"grounded": True},
                     "fade": 0.2,
                     "entry": "resume",
+                    "minEventWeight": 0.65,
                 },
                 {"name": "jab", "from": "move", "to": "strike", "when": {"jab": True}},
                 {"name": "ready", "from": "strike", "to": "move", "finished": True, "entry": "resume"},
@@ -346,6 +352,7 @@ def run(work, reports, jobs):
             state = data["final"]["state"]
             branch = state["branch"]
             assert branch["cancels"] == 2 and branch["hits"] == 1 and 0 < branch["weight"] < 1, branch
+            assert branch["muted"] == 1 and "muted185" in branch["log"], branch
             assert branch["contacts"] >= 2 and branch["worst"] < 0.055, branch
             if timeline is None:
                 timeline = branch["log"]

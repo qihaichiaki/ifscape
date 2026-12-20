@@ -45,6 +45,13 @@ bool Graph::Rule::matches(const AnimationGraphFrame3D& frame, const Values& valu
 }
 
 namespace {
+double weightAt(double seconds, double duration) {
+    if (duration <= 0 || seconds >= duration)
+        return 1;
+    const double t = std::max(0., seconds / duration);
+    return t * t * (3 - 2 * t);
+}
+
 std::shared_ptr<const AnimationTransition3D> evidence(const Graph& graph, const GraphState& playback,
                                                       const Graph::Rule& rule, const Graph::Values& values,
                                                       double startPhase) {
@@ -57,6 +64,7 @@ std::shared_ptr<const AnimationTransition3D> evidence(const Graph& graph, const 
     info->finished = playback.frame.finished;
     info->startPhase = startPhase;
     info->duration = rule.fade;
+    info->minEventWeight = rule.minEventWeight;
     info->interrupted = playback.transition != nullptr;
     for (const auto& test : rule.tests) {
         const auto& input = graph.inputs[test.input];
@@ -136,6 +144,7 @@ AnimationGraphFrame3D AnimationGraph3D::step(const Context& c, Mesh& mesh, const
         auto frame = mesh.graph->frame;
         frame.entered = false;
         frame.events.clear();
+        frame.suppressedEvents = 0;
         frame.cycles = 0;
         frame.rootDelta = Vec3(0);
         frame.yawDelta = 0;
@@ -188,8 +197,7 @@ AnimationGraphFrame3D AnimationGraph3D::step(const Context& c, Mesh& mesh, const
     std::shared_ptr<PoseTransition> transition;
     if ((selected || playback->transition) && frame.elapsed + 1.e-12 < frame.lastTransition->duration) {
         transition = std::make_shared<PoseTransition>();
-        const double t = frame.elapsed / frame.lastTransition->duration;
-        transition->weight = frame.fadeWeight = float(t * t * (3 - 2 * t));
+        transition->weight = frame.fadeWeight = float(weightAt(frame.elapsed, frame.lastTransition->duration));
         if (selected && playback->transition) {
             // A nested chain of interrupted fades would grow unbounded.
             // Collapse the visible base once, excluding all gameplay overlays.
@@ -213,6 +221,13 @@ AnimationGraphFrame3D AnimationGraph3D::step(const Context& c, Mesh& mesh, const
     // Player validation precedes all writes. Failing samples leave the mesh,
     // bookmarks, transition and latest successful evidence intact.
     static_cast<AnimationFrame3D&>(frame) = advance(node, mesh, tick);
+    // Compare at the marker crossing, even when this tick finishes the fade.
+    // A frame-end threshold would let early footsteps through on long ticks.
+    if (const auto& edge = frame.lastTransition; edge && edge->minEventWeight > 0)
+        frame.suppressedEvents = std::erase_if(frame.events, [&](const auto& event) {
+            const double at = (frame.elapsed - seconds) + event.fraction * seconds;
+            return weightAt(at, edge->duration) + 1.e-12 < edge->minEventWeight;
+        });
     if (selected) {
         playback->bookmarks[previous] = old.phase;
         playback->interruptible = selected->interruptible;

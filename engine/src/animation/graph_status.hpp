@@ -28,6 +28,7 @@ inline Json graphStatus(const Mesh& mesh, const AnimationGraphFrame3D& frame) {
     value["elapsed"] = frame.elapsed;
     value["entered"] = frame.entered;
     value["fadeWeight"] = frame.fadeWeight;
+    value["suppressedEvents"] = frame.suppressedEvents;
     value["clip"] = mesh.animation;
     value["time"] = mesh.time;
     value["blendClip"] = mesh.blendAnimation;
@@ -43,6 +44,7 @@ inline Json graphStatus(const Mesh& mesh, const AnimationGraphFrame3D& frame) {
                 {"fromSeconds", edge.fromSeconds},
                 {"startPhase", edge.startPhase},
                 {"duration", edge.duration},
+                {"minEventWeight", edge.minEventWeight},
                 {"interrupted", edge.interrupted},
                 {"finished", edge.finished}};
         if (edge.event)
