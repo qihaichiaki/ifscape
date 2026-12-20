@@ -112,7 +112,7 @@ bool RayScene::plan(Scene& scene) {
     size_t scratch = 0, moving = 0;
     for (uint id = 0; id < scene.opaque; ++id) {
         auto& item = scene.draws[id];
-        if (!scene.state.reflected.x && !(item.flags.y & CastShadow))
+        if (!scene.state.reflected.x && !scene.state.reflected.w && !(item.flags.y & CastShadow))
             continue;
         // Pick one member of a signed LOD crossfade. A second solid caster
         // would shadow the first one, making dissolving foliage go black.

@@ -85,12 +85,7 @@ float4 projectPrior(DrawData item, uint vertexId, uint instanceId) {
     return mul(frame.previousVP, float4(world, 1));
 }
 float4 velocity(Vertex v, float current) {
-    if (v.oldClip.w <= .00001) return float4(0, 0, -1, current);
-    float3 ndc = v.oldClip.xyz / v.oldClip.w;
-    float2 old = (ndc.xy * float2(.5, -.5) + .5) * frame.screen.xy;
-    float2 now = v.clip.xy - frame.raster.xy - frame.raster.zw;
-    float before = frame.ground.w ? lerp(frame.lens.y, frame.lens.x, ndc.z) : v.oldClip.w;
-    return clamp(float4(old - now, before, current), -65504, 65504);
+    return screenMotion(v.clip, v.oldClip, current);
 }
 #endif
 float3 normalMatrix(float3x3 basis, float3 n, out float parity) {
