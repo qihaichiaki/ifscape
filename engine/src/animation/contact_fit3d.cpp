@@ -1,5 +1,5 @@
 #include <ifscape/contact_fit3d.hpp>
-#include <ifscape/animation3d.hpp>
+#include "contact_space.hpp"
 #include "rig.hpp"
 #include <algorithm>
 #include <array>
@@ -19,16 +19,20 @@ Basis inverseBasis(const Mat4& world, const std::string& name) {
     const Basis a(world);
     const double det = glm::determinant(a);
     if (!(std::isfinite(det) && std::abs(det) > 1.e-18))
-        throw std::invalid_argument("contactFit3D requires an invertible transform: " + name);
+        throw std::invalid_argument("contact fitting requires an invertible transform: " + name);
     return glm::inverse(a);
 }
 
-struct Limb {
-    size_t root;
-    V baseline, error; // proximal-to-distal vector and contact correction in model space
-    V fallback;
-    Vec3 offset;
-    double minimum, maximum, drive;
+const std::string& contactModel(const Context& c, const std::string& id) {
+    const auto& entity = c.world.get(id);
+    if (!entity.mesh)
+        throw std::invalid_argument(id + ": contact fitting needs a glTF mesh");
+    return entity.mesh->model;
+}
+
+struct Limb : animation::ContactLimb {
+    V error;
+    double drive;
 
     // A translated shoulder can reach a wrist within the shell whose
     // radii are the absolute difference and sum of the two bone lengths.
@@ -83,6 +87,46 @@ V fit(std::span<const Limb> limbs, const auto& bounded) {
 }
 } // namespace
 
+namespace animation {
+ContactSpace::ContactSpace(const Context& c, const std::string& actor)
+    : context(c), id(actor), model(contactModel(c, actor)), rig(AnimationPlayer3D::source(c, model)) {
+    const auto world = context.world.matrix(id);
+    basis = Basis(world);
+    inverse = inverseBasis(world, id);
+    origin = V(world[3]);
+}
+
+bool ContactSpace::inside(size_t root, size_t tip) const {
+    const auto& tree = rig.hierarchy;
+    return tree.first[root] <= tree.first[tip] && tree.first[tip] < tree.end[root];
+}
+
+ContactLimb ContactSpace::limb(const std::string& name, const std::string& pointName, Vec3 offset) const {
+    const auto node = rig.resolve(name, model);
+    const int mid = rig.nodes[node].parent;
+    const int base = mid < 0 ? -1 : rig.nodes[mid].parent;
+    if (base < 0)
+        throw std::invalid_argument(id + "/" + name + ": contact fitting needs two parent bones");
+    const auto tip = context.socket(id, name);
+    if (!pointName.empty()) {
+        if (!inside(node, rig.resolve(pointName, model)))
+            throw std::invalid_argument(id + "/" + pointName + ": contact point must belong to " + name);
+        const auto point = context.socket(id, pointName);
+        offset = Vec3(inverseBasis(tip, name) * (V(point[3]) - V(tip[3]) + Basis(point) * V(offset)));
+    }
+    const auto position = [&](int n) { return local(V(context.socket(id, "#" + std::to_string(n))[3])); };
+    const auto a = position(base), b = position(mid), end = local(V(tip[3]));
+    const auto upper = glm::length(b - a), lower = glm::length(end - b);
+    const auto contact = V(tip[3]) + Basis(tip) * V(offset);
+    if (!(upper > 1.e-9 && lower > 1.e-9 && std::isfinite(upper + lower) && finite(offset) && finite(contact)))
+        throw std::invalid_argument(id + "/" + name +
+                                    ": contact fitting needs two finite, non-zero bone lengths and a finite point");
+    const auto baseline = end - a;
+    const auto fallback = glm::length(baseline) > 1.e-9 ? glm::normalize(baseline) : glm::normalize(b - a);
+    return {size_t(base), offset, contact, baseline, fallback, std::abs(upper - lower), upper + lower};
+}
+} // namespace animation
+
 void ContactFit3D::step(const Context& c, const std::string& id, std::span<const ContactTarget3D> contacts,
                         const ContactTuning3D& t) {
     if (contacts.size() > capacity)
@@ -90,21 +134,9 @@ void ContactFit3D::step(const Context& c, const std::string& id, std::span<const
     const auto valid = [](float x) { return x >= 0 && std::isfinite(x); };
     if (!valid(t.maxShift) || (t.maxStep && (!valid(*t.maxStep) || !finite(shift))))
         throw std::invalid_argument("contactFit3D needs finite previous shift and non-negative movement budgets");
-    const auto& entity = c.world.get(id);
-    if (!entity.mesh)
-        throw std::invalid_argument(id + ": contactFit3D needs a glTF mesh");
-    const auto& model = entity.mesh->model;
-    const auto& rig = AnimationPlayer3D::source(c, model);
-    const auto world = c.world.matrix(id);
-    const auto inverse = inverseBasis(world, id);
-    const Basis basis(world);
-    const V origin(world[3]);
-    const auto local = [&](V p) { return inverse * (p - origin); };
-    const auto inside = [&](size_t root, size_t tip) {
-        const auto& tree = rig.hierarchy;
-        return tree.first[root] <= tree.first[tip] && tree.first[tip] < tree.end[root];
-    };
-    const auto position = [&](int node) { return local(V(c.socket(id, "#" + std::to_string(node))[3])); };
+    const animation::ContactSpace space(c, id);
+    const auto& basis = space.basis;
+    const auto& inverse = space.inverse;
     std::array<Limb, capacity> limbs;
     for (size_t i = 0; i < contacts.size(); ++i) {
         const auto& contact = contacts[i];
@@ -113,38 +145,13 @@ void ContactFit3D::step(const Context& c, const std::string& id, std::span<const
             !(contact.weight >= 0 && contact.weight <= 1 && contact.drive >= 0 && contact.drive <= 1))
             throw std::invalid_argument("contactFit3D contact " + std::to_string(i + 1) +
                                         " needs a node, finite points and weight/drive in [0,1]");
-        const auto node = rig.resolve(contact.node, model);
-        const int mid = rig.nodes[node].parent;
-        const int base = mid < 0 ? -1 : rig.nodes[mid].parent;
-        if (base < 0)
-            throw std::invalid_argument(contact.node + ": contactFit3D needs two parent bones");
         auto& limb = limbs[i];
-        limb.root = size_t(base);
+        const auto chain = space.limb(contact.node, contact.point, contact.offset);
+        limb = {chain, inverse * (V(contact.target) - chain.contact), double(contact.weight) * contact.drive};
         for (size_t j = 0; j < i; j++)
-            if (inside(limbs[j].root, limb.root) || inside(limb.root, limbs[j].root))
+            if (space.inside(limbs[j].root, limb.root) || space.inside(limb.root, limbs[j].root))
                 throw std::invalid_argument("contactFit3D needs independent limbs: " + contacts[j].node + " and " +
                                             contact.node);
-        const auto tip = c.socket(id, contact.node);
-        limb.offset = contact.offset;
-        if (!contact.point.empty()) {
-            if (!inside(node, rig.resolve(contact.point, model)))
-                throw std::invalid_argument(contact.point + ": contactFit3D point must belong to " + contact.node);
-            const auto point = c.socket(id, contact.point);
-            limb.offset =
-                Vec3(inverseBasis(tip, contact.node) * (V(point[3]) - V(tip[3]) + Basis(point) * V(contact.offset)));
-        }
-        const auto a = position(base), b = position(mid), end = local(V(tip[3]));
-        const auto upper = glm::length(b - a), lower = glm::length(end - b);
-        limb.error = inverse * (V(contact.target) - V(tip[3]) - Basis(tip) * V(limb.offset));
-        if (!(upper > 1.e-9 && lower > 1.e-9 && std::isfinite(upper + lower) && finite(limb.error) &&
-              finite(limb.offset)))
-            throw std::invalid_argument(contact.node +
-                                        ": contactFit3D needs two finite, non-zero bone lengths and a finite goal");
-        limb.minimum = std::abs(upper - lower);
-        limb.maximum = upper + lower;
-        limb.baseline = end - a;
-        limb.fallback = glm::length(limb.baseline) > 1.e-9 ? glm::normalize(limb.baseline) : glm::normalize(b - a);
-        limb.drive = double(contact.weight) * contact.drive;
     }
     bool clamped = false;
     const auto limit = [&](V v, double radius) {
@@ -168,9 +175,9 @@ void ContactFit3D::step(const Context& c, const std::string& id, std::span<const
     for (size_t i = 0; i < contacts.size(); ++i) {
         const auto& contact = contacts[i];
         const auto& limb = limbs[i];
-        destinations[i] = Vec3(local(contact.target) - localShift);
+        destinations[i] = Vec3(space.local(contact.target) - localShift);
         if (contact.pole)
-            poles[i] = Vec3(local(*contact.pole) - localShift);
+            poles[i] = Vec3(space.local(*contact.pole) - localShift);
         distances[i] = float(glm::length(basis * limb.correction(localShift, 1.)));
         if (!finite(destinations[i]) || (poles[i] && !finite(*poles[i])) || !std::isfinite(distances[i]))
             throw std::invalid_argument(contact.node + ": contactFit3D cannot represent the target in this scale");

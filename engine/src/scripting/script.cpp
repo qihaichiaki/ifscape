@@ -982,6 +982,8 @@ struct Script::Impl {
         if (op=="footing3D") return result(script3d::footing(c,str(1),json(2),optionalData(3)));
         if (op == "contactFit3D")
             return result(script3d::contactFit(c, str(1), json(2), optionalData(3)));
+        if (op == "contactPair3D")
+            return result(script3d::contactPair(c, json(1), json(2), optionalData(3)));
         if (op == "reaction3D")
             return result(script3d::reaction(c, str(1), json(2), optionalData(3)));
         if (op=="cameraBoom")
@@ -1278,7 +1280,7 @@ struct Script::Impl {
                   "along3D",       "nearest3D",     "look3D",       "animate",      "layer3D",    "socket",     "navBake3D",
                   "attach3D",      "detach3D",
                   "constraint3D",  "worldPoint",    "localPoint",   "footing3D",    "morph3D",    "animation3D",
-                  "nodes3D", "nodeVisible3D", "reaction3D","contactFit3D", "ragdoll3D",
+                  "nodes3D", "nodeVisible3D", "reaction3D","contactFit3D", "contactPair3D", "ragdoll3D",
                   "animationGraph3D",
                   "motionMatch3D",
                   "motionWarp3D",

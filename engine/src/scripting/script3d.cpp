@@ -331,6 +331,37 @@ Json contactFit(const Context& c, const std::string& id, const Json& contacts, c
         rules.push_back(scene::snapshot(rule));
     return result;
 }
+Json contactPair(const Context& c, const Json& first, const Json& second, const Json& options) {
+    const auto endpoint = [](const Json& data) {
+        fields(data, {"actor", "node", "point", "offset", "pole"});
+        ContactEnd3D out;
+        out.actor = data.at("actor").get<std::string>();
+        out.node = data.at("node").get<std::string>();
+        out.point = data.value("point", "");
+        if (data.contains("offset"))
+            out.offset = point(data.at("offset"));
+        if (data.contains("pole"))
+            out.pole = point(data.at("pole"));
+        return out;
+    };
+    fields(options, {"weight", "bias", "span", "center", "softness"});
+    ContactPairTuning3D tuning;
+    tuning.weight = number(options, "weight", tuning.weight);
+    tuning.bias = number(options, "bias", tuning.bias);
+    tuning.softness = number(options, "softness", tuning.softness);
+    if (options.contains("span"))
+        tuning.span = point(options.at("span"));
+    if (options.contains("center"))
+        tuning.center = point(options.at("center"));
+    ContactPair3D pair;
+    pair.step(c, endpoint(first), endpoint(second), tuning);
+    return {{"first", scene::snapshot(pair.first)},
+            {"second", scene::snapshot(pair.second)},
+            {"center", vec(pair.center)},
+            {"initialGap", pair.initialGap},
+            {"gap", pair.gap},
+            {"limited", pair.limited}};
+}
 Json reaction(const Context& c, const std::string& id, const Json& links, const Json& options) {
     fields(options, {"joints", "hits", "seconds"});
     if (options.contains("seconds") && !options.at("seconds").is_number())
