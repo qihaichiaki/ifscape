@@ -505,10 +505,19 @@ class NativeHost:
         if action == "observe":
             query = request.get("query")
             require(isinstance(query, dict), "缺少观察参数。")
+            action, params = "observe", dict(query=query)
+            if "advance" in request:
+                steps = self.drive(request["advance"])
+                frames = sum(row["frames"] for row in steps if row["op"] == "step")
+                require(1 <= frames <= 600, "录制预览每次需推进 1 至 600 步。", "interval_bounds")
+                if player.supports_preview("advanceObserve"):
+                    action, params["steps"] = "advanceObserve", steps
+                else:
+                    checked(player.request(dict(steps=steps, studioPlayback=True)))
             if request.get("previewFrame") == "rgba8":
                 config = self.s.doc.docs["game.json"]
-                return checked(player.preview("observe", (config["width"], config["height"]), query=query))
-            return checked(player.session("observe", query=query))
+                return checked(player.preview(action, (config["width"], config["height"]), **params))
+            return checked(player.session(action, **params))
         if action == "follow":
             # Only the private replay may advance. The browser supplies
             # controls and a single anchor, never a raw trace or JSON path.

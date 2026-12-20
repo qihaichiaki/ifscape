@@ -174,7 +174,7 @@ Json Playtest::session(const Json& request, bool allowPreview, const FrameWriter
                               {"capture", "png"},
                               {"ownerPreview", allowPreview
                                                    ? Json::array({"primeInput", "remount", "rgba8", "entityDelta",
-                                                                  "release", "poseTrace", "standby"})
+                                                                  "release", "poseTrace", "standby", "advanceObserve"})
                                                    : Json::array()}};
             if (rt_.live_ && rt_.live_->graphics) {
                 const auto stats = rt_.live_->graphics->stats();
@@ -231,9 +231,27 @@ Json Playtest::session(const Json& request, bool allowPreview, const FrameWriter
             auto& starts = result["sessionTicks"] = Json::array();
             for (const auto& item : history_)
                 starts.push_back(item.at("ticks"));
-        } else if (action == "observe") {
+        } else if (action == "observe" || (action == "advanceObserve" && allowPreview)) {
             const auto& query = request.at("query");
             const auto* pixels = request.contains("pixels") ? &request.at("pixels") : nullptr;
+            if (action == "advanceObserve") {
+                // Only an isolated player takes the fast path. Input and the
+                // resulting frame share a mailbox turn. Never advance an
+                // ordinary observation or accept arbitrary control commands.
+                const auto& steps = request.at("steps");
+                if (!rt_.paused_ || open_ || pixels || request.value("gameOnly", false) || !query.is_object() ||
+                    query.contains("inputTrack") || !steps.is_array() || InputTrack(steps).duration() > 600)
+                    throw std::invalid_argument("expected 1..600 input ticks in a paused private preview");
+                Json batch = {{"steps", steps}};
+                for (auto& step : batch.at("steps"))
+                    if (step.at("op") == "advance")
+                        step["op"] = "step";
+                const auto replay = rt_.control(batch, {}, Runtime::Inspection::progress);
+                if (!replay.at("ok").get<bool>())
+                    throw std::runtime_error(replay.at("errors").at(0).get<std::string>());
+                if (!replay.contains("progress"))
+                    throw std::runtime_error("private replay stopped or changed scenes");
+            }
             std::optional<RestoreViewport> window;
             if (pixels) {
                 if (!rt_.paused_)

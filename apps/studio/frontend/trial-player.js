@@ -16,14 +16,15 @@ async function nativeTrial(app,check,signal){
     signal?.removeEventListener('abort',close);
     call('close').catch(()=>{}); // The host also releases trials on stop and reload.
   };
-  const endpoint={async control(query){
+  const endpoint={canAdvance:true,async control(query){
     check();
     let result;
     if(query.op==='replayTo')result=await call('seek',{recording:query.script});
     else if(query.op==='primeInput')result=await call('primeInput',{recording:query.recording});
     else if(query.op==='observe'){
       const pixels=query.image!==false&&!query.point&&!query.onlyMotion&&!query.onlySequence&&!query.inputTrack;
-      result=await call('observe',{query,...(pixels?p.frameOptions():{})});
+      const {advance,...view}=query;
+      result=await call('observe',{query:view,advance,...(pixels?p.frameOptions():{})});
     }
     else if(query.steps)result=await call('move',{steps:query.steps,image:!query.deferPreview,
       progress:query.studioPlayback&&query.deferPreview});
