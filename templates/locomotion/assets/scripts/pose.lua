@@ -49,11 +49,12 @@ local function support(s, frame, offset)
     return frame.fadeWeight*lock,frame.fadeWeight*align
 end
 
-local function grounding(c, s, frame, platform)
+local function grounding(c, s, frame, platform, dip, late)
     -- Clear last tick's corrections before sampling this tick's authored pose.
     for i=s.constraints,1,-1 do c.constraint3D("actor", i, false) end
     s.constraints = 0
-    if not c.config.footIK or not s.actor.grounded then
+    local air = not s.actor.grounded
+    if not c.config.footIK or (air and frame.state ~= "approach" and not late) then
         s.drop, s.locks = 0, nil
         return
     end
@@ -63,13 +64,17 @@ local function grounding(c, s, frame, platform)
         foot.align = c.config.footAlignment and align or 0
     end
     local fit = c.footing3D("actor", feet, {
-        drop=s.drop, locks=s.locks, support=platform, maxDrop=0.09, maxLift=0.26, maxShift=0.21,
+        drop=s.drop, locks=s.locks, support=platform, maxLift=0.26,
+        -- While airborne, clear high treads without anchoring or pulling
+        -- the sole down. The authored Jump_Loop toe hangs below its root.
+        floorOffset=late and -0.14 or (air and -0.05 or 0), below=air and 0 or 0.42,
+        maxDrop=air and 0 or 0.09, maxShift=air and 0 or 0.21,
         nearPlant=c.config.footLocks and 1 or 0, lockSpeed=2.7, minStance=0.10,
         mask=c.config.motion.mask, slope=c.config.motion.slope
     })
     s.drop, s.constraints, s.locks = fit.drop, #fit.constraints, fit.locks
     local p = s.actor.feet
-    if fit.drop > 0 then c.set("actor", {position={p[1],p[2]-fit.drop,p[3]}}) end
+    if fit.drop > 0 then c.set("actor", {position={p[1],p[2]-fit.drop-dip,p[3]}}) end
     for i, rule in ipairs(fit.constraints) do c.constraint3D("actor", i, rule) end
 end
 
@@ -92,8 +97,45 @@ local function sound(c, s, frame)
     end
 end
 
+-- Cast the controller's lower sphere along the last part of the arc.
+-- A wall or a late hit can still need toe clearance, without enough
+-- time to blend a full step. Only the controller confirms contact.
+local function approach(c, s, dt)
+    local a, cfg = s.actor, c.config.motion
+    local p, v = a.feet, a.velocity
+    local lead = 0.12
+    if a.grounded or v[2] >= 0.5*cfg.gravity*(lead+dt) then return end
+    if s.motion ~= "air" and s.motion ~= "approach" then return end
+    local dx, dz = v[1]*lead, v[3]*lead
+    local dy = (v[2] - 0.5*cfg.gravity*(lead+dt))*lead - 0.006
+    local ball = {center={p[1],p[2]+cfg.radius,p[3]}, radius=cfg.radius}
+    local hit = c.sweep3D(ball, {dx,dy,dz}, {mask=cfg.mask})
+    if not hit then return end
+    local steps = math.ceil(hit.distance*lead / (math.sqrt(dx*dx+dy*dy+dz*dz)*dt))
+    if hit.normal[2] < math.cos(math.rad(cfg.slope)) or (steps < 4 and s.motion ~= "approach") then
+        return nil, true
+    end
+    return steps
+end
+
+-- Let the knees absorb impact before the feet are solved. The gameplay
+-- capsule, camera and jump buffer stay on the controller timeline.
+local function impact(c, s, dt)
+    if not s.actor.grounded then
+        s.fallSpeed, s.landingAge = math.max(0,-s.actor.velocity[2]), 0
+    elseif s.landingAge and s.landingAge < 0.28 and c.config.footIK then
+        local t = s.landingAge
+        s.landingAge = t + dt
+        return 0.72*math.min(6.5,s.fallSpeed)*t*math.exp(-36*t)
+    else
+        s.fallSpeed, s.landingAge = nil, nil
+    end
+    return 0
+end
+
 function pose.step(c, s, dt, platform)
-    c.set("actor", {position=s.actor.feet, rotation={0,s.yaw,0}})
+    local p, dip = s.actor.feet, impact(c, s, dt)
+    c.set("actor", {position={p[1],p[2]-dip,p[3]}, rotation={0,s.yaw,0}})
     -- Enter the stop before crossing the narrow walk-to-idle speed range.
     -- A reversal briefly brakes in the old direction. Slow analog motion
     -- in the requested direction should keep its walk cycle instead.
@@ -105,9 +147,30 @@ function pose.step(c, s, dt, platform)
     -- travel can still trigger a real step, then start from a planted foot.
     s.blendSpeed = rest and s.speed or math.max(s.speed, s.blendSpeed-48*dt)
     local travel = s.actor.grounded and s.distance or 0
+    local lead, late = approach(c, s, dt)
+    -- Keep the same lead leg through a brief stop and restart on impact.
+    local plant = s.landingAge and s.landingAge <= 0.12 and s.plant or 0
+    local seek = 1
+    if lead then
+        plant, travel = s.plant, s.distance
+        if s.motion == "air" then
+            -- Land a walk with the supporting left leg near the hips so a
+            -- pivot has less leverage. Faster gaits meet Jump_Loop's right foot.
+            plant = s.speed <= 1.15*s.walkSpeed and 0.17 or 0.5
+            -- Back up once from the contact by the expected travel.
+            -- The preview advances on actual distance from then on.
+            travel, seek = s.distance*lead, -1
+        end
+    elseif s.motion == "approach" and s.actor.grounded then
+        -- Enter on the chosen support phase. The landing sound owns this step.
+        plant, travel = s.plant, 0
+        rest = s.speed < 0.035
+    end
+    s.plant = plant
     if s.blendSpeed < 0.035 then s.blendSpeed, travel = 0, 0 end
     local frame = c.animationGraph3D("actor", graph, {
-        grounded=s.actor.grounded, rest=rest, speed=s.blendSpeed, travel=travel
+        grounded=s.actor.grounded, rest=rest, speed=s.blendSpeed, travel=travel,
+        approach=lead~=nil, plant=plant, seek=seek
     })
     s.motion, s.fade = frame.state, frame.fadeWeight
     if frame.entered and frame.lastTransition then s.rule = frame.lastTransition.rule end
@@ -116,7 +179,7 @@ function pose.step(c, s, dt, platform)
     s.phase = math.floor(frame.phase*1000000 + 0.5) / 1000000
     s.stride = frame.stride
     upperBody(c, s, dt)
-    grounding(c, s, frame, platform)
+    grounding(c, s, frame, platform, dip, late)
     sound(c, s, frame)
 end
 
