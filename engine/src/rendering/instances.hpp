@@ -1,22 +1,14 @@
 #pragma once
 
 #include "model.hpp"
+#include "placements.hpp"
 
 namespace ifscape::render {
 // One immutable stream can be reused with different geometry, roots, LODs and materials.
 // Only pivot bounds and a conservative scale are kept alongside the GL buffer.
-struct PlacementBuffer {
-    struct Cluster {
-        Box pivots;
-        float maxScale;
-        int first, count;
-    };
-    explicit PlacementBuffer(Assets& assets, const std::string& path);
+struct PlacementBuffer : Placements {
     Buffer data;
-    uint64_t identity{};
-    int count{};
-    size_t bytes() const { return size_t(count) * sizeof(Mat4); }
-    std::vector<Cluster> clusters;
+    explicit PlacementBuffer(Assets&, const std::string&);
 };
 
 // A separate VAO avoids retaining a retired instance buffer through a model's

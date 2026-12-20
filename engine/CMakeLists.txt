@@ -102,6 +102,7 @@ include(src/navigation/Navigation.cmake)
 
 add_library(ifscape_render STATIC
   src/rendering/canvas.cpp
+  src/rendering/quad_list.cpp
   src/rendering/clouds.cpp
   src/rendering/cooked.cpp
   src/rendering/effects.cpp
@@ -116,6 +117,8 @@ add_library(ifscape_render STATIC
   src/rendering/lighting.cpp
   src/rendering/light_grid.cpp
   src/rendering/instances.cpp
+  src/rendering/placements.cpp
+  src/rendering/frame_data.cpp
   src/rendering/irradiance.cpp
   src/rendering/model.cpp
   src/rendering/morph.cpp

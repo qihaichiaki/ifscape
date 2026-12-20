@@ -6,10 +6,6 @@
 #include <stdexcept>
 
 namespace ifscape::render {
-Vec3 radiance(Vec3 c) {
-    c=glm::max(c,Vec3(0));
-    return glm::mix(c/12.92f,glm::pow((c+.055f)/1.055f,Vec3(2.4f)),glm::greaterThan(c,Vec3(.04045f)));
-}
 void applyMist(Program& program,const World& world,Vec4 clip) {
     const auto& env=world.environment;
     const auto& camera=world.camera3d;
