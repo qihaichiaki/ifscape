@@ -147,6 +147,7 @@ function stage({prop,placement}){
   const {parent,parentNode,local}=placement,entry=prop.entry;
   const item={source:prop.key,parent,parentNode};
   if(prop.capsules)item.capsules=prop.capsules;
+  if(prop.hulls)item.hulls=prop.hulls;
   for(const key of Object.keys(local)){
     const fallback=key==='position'?entry?.attachment.position:entry?.visual[key]||
       (key==='scale'?[1,1,1]:[0,0,0]);
@@ -290,13 +291,15 @@ async function loadOutfit(t,items,current){
     count+=1+(entry.memberCount||0);
     if(count>64)throw Error('试挂的物件与子级合计不能超过 64 个。');
     const prefab=entry.kind==='prefab',key=entry.source;
-    if(item.capsules){
-      const mesh=entry.visual.mesh,cloth={...mesh.cloth,capsules:item.capsules};
+    if(item.capsules||item.hulls){
+      const mesh=entry.visual.mesh,cloth={...mesh.cloth};
+      if(item.capsules)cloth.capsules=item.capsules;
+      if(item.hulls)cloth.hulls=item.hulls;
       entry={...entry,visual:{...entry.visual,mesh:{...mesh,cloth}}};
     }
     const rotation=item.rotation||entry.visual.rotation||[0,0,0],scale=item.scale||entry.visual.scale||[1,1,1];
     const prop={value:(prefab?'*':'+')+key,key,rotation:[...rotation],scale:[...scale],
-      existing:false,temp:'prop_'+uid(),entry:prefab?entry:null,capsules:item.capsules,grip:item.grip};
+      existing:false,temp:'prop_'+uid(),entry:prefab?entry:null,capsules:item.capsules,hulls:item.hulls,grip:item.grip};
     const position=item.grip?add(item.position||[0,0,0],placeGrip(prop)):
       item.position||entry.attachment?.position||[0,0,0];
     rows.push({prop,placement:{parent:t.id,parentNode:item.parentNode,local:{position,rotation,scale}}});

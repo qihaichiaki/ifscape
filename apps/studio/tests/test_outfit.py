@@ -35,7 +35,15 @@ class Outfit(TestCase):
             ),
         ]
         self.recipe = self.op(self.left, "outfit", id="actor", add=self.items)["recipe"]
-        self.manual = dict(spine_03="coat", spine_01="pelvis", lowerarm_l="mittL", lowerarm_r="mittR", hand_r="mittR")
+        self.manual = dict(
+            spine_03="coat",
+            spine_02="coat",
+            spine_01="pelvis",
+            lowerarm_l="mittL",
+            lowerarm_r="mittR",
+            hand_l="mittL",
+            hand_r="mittR",
+        )
 
     def op(self, s, action, **args):
         return s.request(dict(v=1, session=s.id, copy=s.project.copy_id, base=s.revision, op=action, args=args))
@@ -69,7 +77,8 @@ class Outfit(TestCase):
         self.assertEqual((self.dest / "assets/mantle.prefab.json").read_bytes(), before)
         saved = read_object(self.dest / self.right.doc.scene)
         row = next(r for r in saved["entities"] if r["id"] == "courier_mantle")
-        self.assertEqual(row["mesh"], {"cloth": {"capsules": capsules}})
+        hulls = [["coat"], ["mittL"], ["mittR"], ["shinL"], ["shinR"]]
+        self.assertEqual(row["mesh"], {"cloth": {"capsules": capsules, "hulls": hulls}})
 
     def test_bind_axes_preserve_model_space_offsets(self):
         report = self.fit(map=self.manual)
@@ -96,6 +105,7 @@ class Outfit(TestCase):
         report = self.op(self.left, "outfit", id="actor", recipe=stored)
         self.assertTrue(report["sameRig"])
         self.assertNotIn("capsules", report["add"][0])
+        self.assertNotIn("hulls", report["add"][0])
         self.assertEqual(report["add"][0]["parentNode"], "spine_03")
         self.assertFalse(self.left.doc.rows["actor_mantle"].get("mesh"))
         self.assertEqual(

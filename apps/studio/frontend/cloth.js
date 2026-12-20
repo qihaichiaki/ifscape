@@ -7,7 +7,7 @@ import {CapsuleEdit,rigFor} from './cloth-edit.js';
 const length=v=>num(v*1000)+' mm';
 const name=(c,i)=>c.nodeA?c.nodeA+(c.nodeB&&c.nodeA!==c.nodeB?' → '+c.nodeB:''):'局部胶囊 '+(i+1);
 const cell=(label,value)=>`<div class="cloth-value"><span>${label}</span><strong>${esc(value)}</strong></div>`;
-const hitLabel=index=>index<0?'地面':'胶囊 '+(index+1);
+const hitLabel=hit=>hit.hull!=null?'蒙皮凸体 '+(hit.hull+1):hit.capsule<0?'地面':'胶囊 '+(hit.capsule+1);
 
 export const showCloth=(app,id)=>showTrial(app,ClothTrial,id);
 
@@ -18,7 +18,7 @@ class ClothTrial extends Trial{
     const s=app.state,p=app.player,live=p.last;
     const data=await api('ui',{v:1,op:'cloth.sample',session:app.session,copy:s.copy,base:s.revision,
       args:{id:id||s.selection,scene:live.scene,stamp:s.stamp,content:s.content,
-        generation:live.generation,frame:live.frame,ticks:p.ticks}});
+        generation:live.generation,frame:live.frame,ticks:p.ticks,hulls:true}});
     const rig=await rigFor(app,data);
     if(live!==p.last||s.revision!==app.state.revision)throw Error('画面已变化，请重新检查。');
     return {data,rig};
@@ -30,6 +30,8 @@ class ClothTrial extends Trial{
     this.aimHint='点击胶囊轮廓选中';
     this.canFrame=true;
     this.showCapsules=this.showMarkers=true;
+    this.showHulls=!!data.hulls?.length;
+    this.selectedHull=-1;
     if(rig)this.edit=new CapsuleEdit(this,rig);
     this.tabs=[['stats','求解现场'],['volumes','碰撞胶囊 · '+this.volumes.length]];
     this.tab='stats';
@@ -49,14 +51,22 @@ class ClothTrial extends Trial{
     const motion=$('.trial-motion',this.desk);
     motion.removeAttribute('title');
     motion.insertAdjacentHTML('beforeend',`<label><input id="clothVolumes" type="checkbox" checked>碰撞胶囊</label>
+      ${this.showHulls?'<label><input id="clothHulls" type="checkbox" checked>蒙皮凸体</label>':''}
       <label><input id="clothStress" type="checkbox" checked>伸长与穿透</label>
       <span class="push clip">辅助线穿透遮挡 · 半径为世界米</span>`);
     $('#clothVolumes').onchange=e=>{this.showCapsules=e.target.checked;this.overlay.draw();};
+    if(this.showHulls)$('#clothHulls').onchange=e=>{this.showHulls=e.target.checked;this.overlay.draw();};
     $('#clothStress').onchange=e=>{this.showMarkers=e.target.checked;this.overlay.draw();};
     this.panel.onclick=e=>{
       const b=e.target.closest('button');
       if(!b)return;
       if(b.dataset.mark)this.mark(b.dataset.mark);
+      if(b.dataset.hull!=null){
+        const i=+b.dataset.hull;
+        this.showHulls=$('#clothHulls').checked=true;
+        this.selectedHull=i;
+        this.setCamera(fitCapsules(this.camera,this.data.hulls[i].map(a=>({a,b:a,radius:.04}))));
+      }
       if(b.dataset.volume!=null)this.choose(+b.dataset.volume);
       if(b.id==='clothCloseUp')this.setCamera(fitCapsules(this.camera,[this.volumes[this.active]]));
     };
@@ -100,7 +110,7 @@ class ClothTrial extends Trial{
     const gap=key=>{
       const hit=s[key];
       const label=key==='pinOverlap'?'固定点':'自由点';
-      return hit?`<button class="cloth-hit" data-mark="${key}">${label} #${hit.point} · ${hitLabel(hit.capsule)} <b>${length(hit.depth)}</b></button>`:
+      return hit?`<button class="cloth-hit" data-mark="${key}">${label} #${hit.point} · ${hitLabel(hit)} <b>${length(hit.depth)}</b></button>`:
         cell(label+'穿透','未检出');
     };
     return `<h3>最大相对伸长</h3>
@@ -109,6 +119,9 @@ class ClothTrial extends Trial{
       <p class="hint">对比静止边长，表示几何拉伸。亮线标出该边。</p>
       <h3>穿透最深处</h3>${gap('pinOverlap')}${gap('overlap')}
       ${cell('接触投影次数',s.contacts)}
+      ${this.data.hulls?.length?`<h3>蒙皮凸体 · 含布料厚度</h3>
+        ${s.hullSamples.map((count,i)=>`<button class="cloth-hit" data-hull="${i}">
+        <span class="clip">${i+1} · ${esc(this.data.settings.hulls[i].join(' + '))}</span> <b>${count} 点</b></button>`).join('')}`:''}
       <h3>模拟网格</h3>
       ${cell('模拟点 / 固定点',s.points+' / '+s.pins)}${cell('约束边 / 弯折铰链',s.edges+' / '+s.hinges)}
       ${cell('峰值速度',num(s.peakSpeed)+' m/s')}${cell('质量',num(s.mass)+' kg')}
@@ -131,6 +144,7 @@ class ClothTrial extends Trial{
   }
   fields(tab){
     this.tab=tab;
+    this.selectedHull=-1;
     if(tab==='stats'){this.active=-1;if(this.edit)this.edit.picking=false;}
     this.frame.classList.toggle('sampling',!!this.edit?.picking);
     $('#lightAim').textContent=this.edit?.picking?' · 点骨骼原点吸附':' · '+this.aimHint;

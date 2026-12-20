@@ -33,6 +33,14 @@ void Cloth3D::validate() const {
     verify(capsules.size() <= 32, "expected at most 32 capsules");
     for (const auto& c : capsules)
         verify(finite3(c.a) && finite3(c.b) && c.radius > 0 && c.radius <= 100, "invalid collision capsule");
+    verify(hulls.size() <= 16, "expected at most 16 hulls");
+    for (const auto& group : hulls) {
+        verify(!group.empty() && group.size() <= 16, "expected 1..16 joints per hull");
+        for (auto it = group.begin(); it != group.end(); ++it)
+            verify(!it->empty() && it->size() <= 4096 && it->find('\0') == std::string::npos &&
+                       std::find(group.begin(), it, *it) == it,
+                   "invalid or duplicate hull joint");
+    }
 }
 namespace cloth {
 namespace {
@@ -255,7 +263,7 @@ void Solver::solve(const Cloth3D& s, float h) {
     }
 }
 void Solver::collide(const Cloth3D& s, const Anchor& start, const Anchor& end, float from, float to, float h) {
-    if (!s.floor && end.obstacles.empty())
+    if (!s.floor && end.obstacles.empty() && end.hulls.empty())
         return;
     const Vec3 delta = (end.origin - start.origin) * (to - from);
     const float floor = s.floor ? *s.floor + s.thickness - glm::mix(start.origin.y, end.origin.y, to)
@@ -265,6 +273,9 @@ void Solver::collide(const Cloth3D& s, const Anchor& start, const Anchor& end, f
         float inv, radius, reach;
     };
     std::array<Segment, 32> segments;
+    std::array<HullStep, 16> hulls;
+    for (size_t i = 0; i < end.hulls.size(); ++i)
+        hulls[i].prepare(start.hulls[i], end.hulls[i], from, to, delta, s.thickness);
     size_t count = 0;
     for (size_t i = 0; i < end.obstacles.size(); ++i) {
         const auto& u = start.obstacles[i];
@@ -333,9 +344,14 @@ void Solver::collide(const Cloth3D& s, const Anchor& start, const Anchor& end, f
                                    : d / len;
                 project(n, g.radius - len, ride);
             }
+            for (size_t i = 0; i < end.hulls.size(); ++i) {
+                HullStep::Contact contact;
+                if (hulls[i].project(previous, p.at, pass == 0 && h > 0, contact))
+                    project(contact.normal, contact.depth, contact.ride);
+            }
             if (p.at.y < floor)
                 project(Vec3(0, 1, 0), floor - p.at.y, Vec3(0));
-            if (!active || count + (s.floor ? 1 : 0) < 2)
+            if (!active || count + end.hulls.size() + (s.floor ? 1 : 0) < 2)
                 break;
         }
     }
@@ -348,7 +364,8 @@ void Solver::move(const Cloth3D& s, Anchor target, Vec2 flow, float time, float 
     for (int i = 0; i < 3; ++i)
         resized |= square(metric[i] - oldMetric[i]) > 1.e-8f * std::max(square(oldMetric[i]), 1.e-12f);
     const Vec3 travel = target.origin - frame_.origin;
-    if (points.empty() || resized || square(travel) >= s.teleport * s.teleport ||
+    if (points.empty() || resized || target.hulls.size() != frame_.hulls.size() ||
+        target.obstacles.size() != frame_.obstacles.size() || square(travel) >= s.teleport * s.teleport ||
         glm::determinant(target.basis) * glm::determinant(frame_.basis) < 0) {
         frame_ = std::move(target);
         reset(s);
@@ -458,16 +475,20 @@ void Solver::contacts(Json& result, const Cloth3D& s) const {
             const float t = std::clamp(glm::dot(p.at - o.a, e) / std::max(square(e), 1.e-16f), 0.f, 1.f);
             accept(o.radius + s.thickness - glm::length(p.at - (o.a + e * t)), int(j));
         }
+        for (size_t j = 0; j < frame_.hulls.size(); ++j)
+            accept(frame_.hulls[j].depth(p.at, s.thickness), -2 - int(j));
     }
     const auto emit = [&](const char* label, Hit h) {
         if (h.depth > 1.e-6f)
             result[label] = {{"depth", h.depth},
                              {"point", h.point},
-                             {"capsule", h.collider},
+                             {h.collider < -1 ? "hull" : "capsule", h.collider < -1 ? -2 - h.collider : h.collider},
                              {"position", xyz(frame_.origin + points[h.point].at)}};
     };
     emit("pinOverlap", pinned);
     emit("overlap", free);
+    for (const auto& hull : frame_.hulls)
+        result["hullSamples"].push_back(hull.samples);
 }
 } // namespace cloth
 } // namespace ifscape

@@ -216,8 +216,8 @@ def body_slot(fields):
     return len(fields) == 3 and fields[0] == "entities" and fields[2] == "body3d"
 
 
-def cloth_capsules(fields):
-    return fields[0] == "entities" and fields[2:] == ["mesh", "cloth", "capsules"]
+def cloth_colliders(fields):
+    return fields[0] == "entities" and fields[2:-1] == ["mesh", "cloth"] and fields[-1] in ("capsules", "hulls")
 
 
 def body_fields(row):
@@ -272,7 +272,13 @@ def check_value(path, value, original):
             "请提供三维关节数组或 null。",
             path=path,
         )
-    elif cloth_capsules(fields):
+    elif cloth_colliders(fields) and fields[-1] == "hulls":
+        require(
+            isinstance(value, list) and len(value) <= 16 and all(isinstance(group, list) for group in value),
+            "请提供 0～16 组蒙皮凸体。",
+            path=path,
+        )
+    elif cloth_colliders(fields):
         require(
             isinstance(value, list) and len(value) <= 32 and all(isinstance(item, dict) for item in value),
             "请提供 0～32 个碰撞胶囊。",
@@ -322,7 +328,7 @@ class SceneCheck(Check):
         self.scene_index = scene_index
         self.pending_instance = pending_instance
         self.rigs = {}
-        self.has_capsules = False
+        self.has_colliders = False
 
     def attachment(self, path, obj, mesh):
         count = len(self.issues)
@@ -351,13 +357,13 @@ class SceneCheck(Check):
     def cloth(self, path, mesh):
         super().cloth(path, mesh)
         data = mesh["cloth"]
-        if path.startswith("/entities/") and isinstance(data, dict) and data.get("capsules"):
-            self.has_capsules = True
+        if path.startswith("/entities/") and isinstance(data, dict) and (data.get("capsules") or data.get("hulls")):
+            self.has_colliders = True
 
-    def capsule_nodes(self, scene, library):
+    def collider_nodes(self, scene, library):
         # A cloth can use its parent's bones even if its own pivot is
         # attached to the parent root. Unplaced prefabs have no parent yet.
-        if self.issues or not self.has_capsules:
+        if self.issues or not self.has_colliders:
             return
         entities = Instances(library, scene).expand(scene["entities"])
         for key, obj in entities.items():
@@ -366,6 +372,13 @@ class SceneCheck(Check):
                 continue
             parent = entities.get(obj.get("parent"), {}).get("mesh") or {}
             model = parent.get("model")
+            for i, group in enumerate(settings.get("hulls", [])):
+                path = f"{entity_path(key)}/mesh/cloth/hulls/{i}"
+                if not model or model.startswith("@") or parent.get("instances") or parent.get("cloth"):
+                    self.issue(path, "蒙皮凸体需要带 glTF 角色模型的父对象。")
+                    continue
+                for k, node in enumerate(group):
+                    self.rig_node(f"{path}/{k}", node, model)
             for i, cap in enumerate(settings.get("capsules", [])):
                 for field in ("nodeA", "nodeB"):
                     if not (node := cap.get(field)):
@@ -477,7 +490,7 @@ class Document:
         check.asset_names = verified_assets
         check.file = self.scene
         check.scene(docs[self.scene], library=library or self.library)
-        check.capsule_nodes(docs[self.scene], library or self.library)
+        check.collider_nodes(docs[self.scene], library or self.library)
         require(not check.issues, "场景校验未通过。", "invalid_scene", issues=check.issues[:8])
         if "partition" in docs[self.scene] and "partition" not in self.source[self.scene]:
             (index or SceneIndex(self.project, identify(self.project))).check_root(self.scene)
@@ -539,11 +552,11 @@ class Document:
                 require(self.three, "请选择三维场景。", path=path)
                 return obj, name, body_fields(merge(prefab, obj)), self.scene
             section = fields[2]
-            if cloth_capsules(fields):
+            if cloth_colliders(fields):
                 active = (merge(prefab, obj).get("mesh") or {}).get("cloth")
                 require(isinstance(active, dict), "请选择启用布料的对象。", path=path)
                 dest = obj.setdefault("mesh", {}).setdefault("cloth", {}) if write else None
-                return dest, name, active.get("capsules", []), self.scene
+                return dest, name, active.get(name, []), self.scene
             if fields[2:] == ["mesh", "model"]:
                 active = merge(prefab, obj).get("mesh")
                 require(isinstance(active, dict) and "model" in active, "请选择带模型的对象。", path=path)
@@ -935,7 +948,7 @@ class Document:
             require("value" in change, "缺少新值。", path=path)
             value = change["value"]
             check_value(path, value, old)
-            if fields in (["joints3d"], ["partition"]) or cloth_capsules(fields):
+            if fields in (["joints3d"], ["partition"]) or cloth_colliders(fields):
                 # A no-op bypasses full validation. Check both the original
                 # and staged values before comparing the patch below.
                 for candidate in (old, self.patch.get(path)):

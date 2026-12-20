@@ -283,6 +283,17 @@ void decode(const Json& value, std::shared_ptr<const Cloth3D>& spec) {
                     "unknown cloth capsule field");
         }
     }
+    if (value.contains("hulls")) {
+        ++known;
+        const auto& groups = value.at("hulls");
+        require(groups.is_array() && groups.size() <= 16, "expected up to 16 cloth hulls");
+        for (const auto& group : groups) {
+            require(group.is_array() && !group.empty() && group.size() <= 16, "cloth hull needs 1..16 parent joints");
+            auto& nodes = next->hulls.emplace_back();
+            for (const auto& key : group)
+                nodes.push_back(key.get<std::string>());
+        }
+    }
     require(value.size() == known, "unknown cloth field");
     next->validate();
     spec = std::move(next);
@@ -294,6 +305,8 @@ Json encode(const std::shared_ptr<const Cloth3D>& spec) {
     textile(*spec, [&](const char* key, const auto& field) { result[key] = encode(field); });
     if (spec->floor)
         result["floor"] = *spec->floor;
+    if (!spec->hulls.empty())
+        result["hulls"] = spec->hulls;
     for (const auto& c : spec->capsules)
         result["capsules"].push_back(
             {{"a", encode(c.a)}, {"b", encode(c.b)}, {"radius", c.radius}, {"nodeA", c.nodeA}, {"nodeB", c.nodeB}});
@@ -1177,6 +1190,7 @@ void World::validateEntity(const std::string& id, const Entity& e) const {
                       m.lodModel.empty() && m.nodes.empty() && m.layers.empty() && m.constraints.empty() &&
                       m.morphs.empty(),
                   "cloth requires one static glTF surface");
+            check(m.cloth->hulls.empty() || !e.parent.empty(), "cloth hulls require a parent");
             for (const auto& cap : m.cloth->capsules)
                 check((cap.nodeA.empty() && cap.nodeB.empty()) || !e.parent.empty(),
                       "cloth capsule joint requires a parent");
