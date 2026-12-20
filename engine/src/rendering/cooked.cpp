@@ -123,7 +123,7 @@ const Texture* Textures::cooked(const std::string& name) {
     try {
         const auto file = std::string(folder) + id + ".dds";
         auto staged = stream_ ? stream_->claim(file, true) : std::nullopt;
-        const auto data = assets_.transient(file, 96 * 1024 * 1024);
+        const auto data = staged ? Bytes{} : assets_.transient(file, 96 * 1024 * 1024);
         auto levels = staged ? std::move(staged->levels) : bc7::layout(data);
         Texture texture = staged ? std::move(staged->texture) : Texture{};
         if (!staged)

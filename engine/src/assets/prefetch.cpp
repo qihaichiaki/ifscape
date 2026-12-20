@@ -37,6 +37,12 @@ void MediaPrefetch::plan(const std::vector<std::string>& names, size_t budget) {
             queue_.push_back(name);
     }
     next.swap(jobs_);
+    for (auto& [name, job] : next) {
+        if (size_t n = job.payload.bytes()) {
+            retiring_ += n;
+            drops_.push_back(std::move(job.payload));
+        }
+    }
     lock.unlock();
     signal_.notify_one();
 }
@@ -49,6 +55,28 @@ WarmMedia MediaPrefetch::peek(const std::string& name) const {
     if (job.state != State::Ready)
         return {job.ticket};
     return {job.ticket, &job.payload.data, &job.payload.image};
+}
+void MediaPrefetch::finishUpload(const std::string& name, uint64_t ticket, bool transient) {
+    // Releasing large decoder buffers on the game thread can itself be
+    // an arrival spike. Keep them charged until the worker releases them.
+    std::unique_lock lock(mutex_);
+    auto found = jobs_.find(name);
+    if (found == jobs_.end() || found->second.ticket != ticket || found->second.state != State::Ready)
+        throw std::logic_error("unmatched texture prefetch");
+    auto& value = found->second.payload;
+    auto& drop = drops_.emplace_back();
+    if (transient) {
+        drop = std::move(value);
+        jobs_.erase(found);
+        ++hits_;
+    } else {
+        drop.image = std::move(value.image);
+        ++pixelsUsed_;
+    }
+    resident_ -= drop.bytes();
+    retiring_ += drop.bytes();
+    lock.unlock();
+    signal_.notify_one();
 }
 Bytes MediaPrefetch::take(const std::string& name, ImagePixels* image) {
     std::unique_lock lock(mutex_);
@@ -96,9 +124,19 @@ MediaPrefetch::Payload MediaPrefetch::read(const std::string& name, size_t limit
 void MediaPrefetch::process() {
     std::unique_lock lock(mutex_);
     for (;;) {
-        signal_.wait(lock, [&] { return done_ || !queue_.empty(); });
+        signal_.wait(lock, [&] { return done_ || !drops_.empty() || !queue_.empty(); });
         if (done_)
             return;
+        if (!drops_.empty()) {
+            std::vector<Payload> drops;
+            drops.swap(drops_);
+            const auto bytes = retiring_;
+            lock.unlock();
+            drops.clear();
+            lock.lock();
+            retiring_ -= bytes;
+            continue;
+        }
         auto name = std::move(queue_.front());
         queue_.pop_front();
         auto found = jobs_.find(name);
@@ -120,6 +158,9 @@ void MediaPrefetch::process() {
         auto current = jobs_.find(name);
         if (current == jobs_.end() || current->second.ticket != ticket) {
             ++stale_;
+            lock.unlock();
+            value = {};
+            lock.lock();
             continue;
         }
         auto& job = current->second;
@@ -129,9 +170,12 @@ void MediaPrefetch::process() {
                 ++failed_;
             else
                 ++skipped_;
+            lock.unlock();
+            value = {};
+            lock.lock();
         } else {
             resident_ += value.bytes();
-            peak_ = std::max(peak_, resident_);
+            peak_ = std::max(peak_, resident_ + retiring_);
             if (value.image.rgba)
                 ++decoded_;
             job.payload = std::move(value);
@@ -148,10 +192,10 @@ Json MediaPrefetch::stats() const {
         else if (job.state == State::Queued || job.state == State::Reading)
             ++pending;
     }
-    return {{"budgetBytes", budget_}, {"bytes", resident_},     {"peakBytes", peak_},  {"ready", ready},
-            {"pending", pending},     {"reads", reads_},        {"hits", hits_},       {"misses", misses_},
-            {"failed", failed_},      {"overBudget", skipped_}, {"decoded", decoded_}, {"pixelsUsed", pixelsUsed_},
-            {"stale", stale_}};
+    return {{"budgetBytes", budget_}, {"bytes", resident_},        {"peakBytes", peak_},  {"ready", ready},
+            {"pending", pending},     {"reads", reads_},           {"hits", hits_},       {"misses", misses_},
+            {"failed", failed_},      {"overBudget", skipped_},    {"decoded", decoded_}, {"pixelsUsed", pixelsUsed_},
+            {"stale", stale_},        {"retiringBytes", retiring_}};
 }
 } // namespace ifscape
 #endif

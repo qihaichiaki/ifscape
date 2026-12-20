@@ -12,11 +12,13 @@ constexpr size_t perFrame = 1024 * 1024;
 void TextureStream::plan(const std::vector<Key>& requested, size_t limit) {
     budget_ = limit;
     pending_.clear();
-    std::set<Key> seen;
+    // A prepared file is consumed once. A second sampler can use the
+    // shared source in the regular asset cache after the first upload.
+    std::set<std::string_view> seen;
     std::map<Key, Upload> keep;
     bytes_ = 0;
     for (const auto& key : requested) {
-        if (!seen.insert(key).second)
+        if (!seen.insert(key.first).second)
             continue;
         if (auto node = staging_.extract(key)) {
             auto& item = node.mapped();
@@ -176,8 +178,13 @@ std::optional<TextureStream::Upload> TextureStream::claim(const std::string& nam
     if (staging_.empty())
         return {};
     auto node = staging_.extract({name, repeat});
-    if (!node)
+    if (!node) {
+        if (auto other = staging_.extract({name, !repeat})) {
+            bytes_ -= other.mapped().texture.bytes;
+            ++retired_;
+        }
         return {};
+    }
     auto& item = node.mapped();
     bytes_ -= item.texture.bytes;
     const auto media = store_.warmMedia(name);
@@ -191,6 +198,7 @@ std::optional<TextureStream::Upload> TextureStream::claim(const std::string& nam
         advance(item, media, std::numeric_limits<size_t>::max());
         ++partial_;
     }
+    store_.finishUpload(name, item.ticket, !item.levels.empty());
     return std::move(item);
 }
 Json TextureStream::stats() const {

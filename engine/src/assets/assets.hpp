@@ -69,6 +69,7 @@ public:
     void prepareMedia(const std::vector<std::string>& files, size_t bytes);
 #ifndef __EMSCRIPTEN__
     WarmMedia warmMedia(const std::string& name) const;
+    void finishUpload(const std::string& name, uint64_t ticket, bool transient);
 #endif
     bool cached(const std::string& name) const { return cache_.contains(name); }
     std::string text(const std::string& name);

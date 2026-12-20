@@ -138,6 +138,9 @@ WarmMedia Assets::warmMedia(const std::string& name) const {
         return {};
     return prefetch_->peek(name);
 }
+void Assets::finishUpload(const std::string& name, uint64_t ticket, bool transient) {
+    prefetch_->finishUpload(name, ticket, transient);
+}
 #endif
 Bytes Assets::read(const std::string& name, size_t byteLimit, ImagePixels* pixels) {
 #ifndef __EMSCRIPTEN__
