@@ -64,6 +64,7 @@ void rootMotionTests(Context& c, const fs::path& root) {
     check(finish.finished && finish.rootDelta == Vec3(0, 0, 2) &&
               single.step(mesh, {.phase = finish.phase, .speed = 2}).rootDelta == Vec3(0),
           "one-shot travel stops at the endpoint");
+    graphRootTests(c, mesh);
     clips[0]["extras"]["ifscapeRootMotion"]["keys"][1][0] = 1;
     writeJsonFile(root / "assets/invalid-motion.gltf", doc);
     rejects([&] { AnimationPlayer3D invalid(c, "assets/invalid-motion.gltf", profile); },

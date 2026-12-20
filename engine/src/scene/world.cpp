@@ -356,12 +356,14 @@ void Mesh::morph3D(std::string_view node,std::string_view target,std::optional<f
     else morphs.erase(it);
 }
 void Mesh::play(std::string clip, bool repeat, float rate) {
+    graph.reset();
     if (animation != clip) time = 0;
     animation = std::move(clip); loop = repeat; speed = rate;
     blendAnimation.clear(); blendWeight=fadeSeconds=blendTime=0;
 }
 void Mesh::crossFade(std::string clip,float seconds,bool repeat,float rate) {
     require(std::isfinite(seconds) && seconds>=0 && std::isfinite(rate),"invalid animation transition");
+    graph.reset();
     if (seconds==0 || clip.empty()) { play(std::move(clip),repeat,rate); return; }
     if (clip==blendAnimation) {
         blendLoop=repeat; blendSpeed=rate; fadeSeconds=seconds;
