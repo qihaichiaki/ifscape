@@ -96,7 +96,12 @@ const Mat4& LightGrid::begin(int shadow) const {
     return matrices_[shadowIndex_[shadow]];
 }
 size_t LightGrid::bytes() const {
-    return layers_.bytes()+size_t(std::max(filtersAllocated_,0))*cookieSize*cookieSize*4*4/3+
-        (banks_?size_t(atlasRows(banks_))*stride*sizeof(Vec4):0);
+    size_t storage = 0;
+#ifndef __EMSCRIPTEN__
+    if (native_)
+        storage = native_->allocated + native_->payload;
+#endif
+    return storage + layers_.bytes() + size_t(std::max(filtersAllocated_, 0)) * cookieSize * cookieSize * 4 * 4 / 3 +
+           (banks_ ? size_t(atlasRows(banks_)) * stride * sizeof(Vec4) : 0);
 }
 } // namespace ifscape::render

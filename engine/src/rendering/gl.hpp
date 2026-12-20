@@ -37,6 +37,9 @@ using Sampler=Object<Kind::Sampler>;
 class Program {
 public:
     Program(Assets& assets,const std::string& vertex,const std::string& fragment);
+#ifndef __EMSCRIPTEN__
+    Program(Assets& assets, const std::string& compute);
+#endif
 #ifdef IFSCAPE_DEV
     enum class PickShader { Sprite,Mesh };
     Program(const Program& base,PickShader kind);

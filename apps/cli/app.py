@@ -148,6 +148,10 @@ def parser():
             register_trace(sub)
         if name == "screenshot":
             sub.add_argument("--name", default="capture", help="capture basename when --out is a directory")
+        if name in ("inspect", "benchmark", "screenshot", "test"):
+            sub.add_argument(
+                "--renderer", choices=("auto", "gl33", "gl43"), help="override the Windows renderer for this run"
+            )
         if name == "benchmark":
             sub.add_argument("--warmup", type=_integer(0), default=60, help="warmup frames before measurement")
             sub.add_argument(

@@ -89,6 +89,7 @@ add_library(ifscape_render STATIC
   src/rendering/images.cpp
   src/rendering/lens.cpp
   src/rendering/lighting.cpp
+  src/rendering/light_grid.cpp
   src/rendering/morph.cpp
   src/rendering/projectors.cpp
   src/rendering/pipeline.cpp
@@ -98,6 +99,9 @@ add_library(ifscape_render STATIC
   src/rendering/stage.cpp
   src/rendering/probes.cpp
 )
+if(NOT EMSCRIPTEN)
+  target_sources(ifscape_render PRIVATE src/rendering/native_device.cpp)
+endif()
 if(NOT IFSCAPE_RELEASE AND NOT EMSCRIPTEN)
   target_sources(ifscape_render PRIVATE src/rendering/capture.cpp)
 endif()

@@ -1,4 +1,5 @@
 #include "gl.hpp"
+#include "native_device.hpp"
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
 #include <stdexcept>
@@ -10,7 +11,9 @@ constexpr const char* preamble="#version 300 es\nprecision highp float;\nprecisi
     "precision highp sampler2D;\nprecision highp sampler2DShadow;\n"
     "precision highp sampler2DArrayShadow;\nprecision highp sampler3D;\nprecision highp samplerCube;\n";
 #else
-constexpr const char* preamble="#version 330 core\n";
+const char* preambleNative() {
+    return device().compute ? "#version 430 core\n#define IFSCAPE_GPU_GRID 1\n" : "#version 330 core\n";
+}
 #endif
 std::string source(Assets& assets,const std::string& file,int depth=0) {
     if (depth>8) throw std::runtime_error("recursive shader include: "+file);
@@ -35,6 +38,9 @@ std::string source(Assets& assets,const std::string& file,int depth=0) {
     return code;
 }
 void attach(GLuint program,GLenum stage,const std::string& file,const std::string& text) {
+#ifndef __EMSCRIPTEN__
+    const char* preamble = preambleNative();
+#endif
     const GLchar* src[]={preamble,text.c_str()};
     const auto shader=glCreateShader(stage);
     glShaderSource(shader,2,src,nullptr);
@@ -98,6 +104,14 @@ Program::Program(Assets& assets,const std::string& vertex,const std::string& fra
     attach(name_.id(),GL_FRAGMENT_SHADER,fragment,source(assets,fragment));
     link(vertex,fragment);
 }
+#ifndef __EMSCRIPTEN__
+Program::Program(Assets& assets, const std::string& compute) {
+    if (!device().compute)
+        throw std::logic_error("compute is unavailable");
+    attach(name_.id(), NativeDevice::computeShader, compute, source(assets, compute));
+    link("compute", compute);
+}
+#endif
 #ifdef IFSCAPE_DEV
 Vec4 PickPalette::MeshKey::encode(Surface surface) const {
     // RGB still measures whole entities across all primitives. Alpha is a

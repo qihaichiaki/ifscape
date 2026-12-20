@@ -1,4 +1,5 @@
 #include "lighting.hpp"
+#include "native_device.hpp"
 #include <glm/gtc/matrix_transform.hpp>
 #include <algorithm>
 #include <cmath>
@@ -134,9 +135,15 @@ void LightGrid::occlude(Vec3 a,Vec3 b,float radius,float strength) {
     const float reach=.5f*glm::length(b-a)+5.f*radius;
     occluders_.push_back({Vec4((a+b)*.5f,reach),Vec4(a,radius),Vec4(b,strength)});
 }
-void LightGrid::build(const Mat4& vp,int width,int height) {
+void LightGrid::build(Assets& assets, const Mat4& vp, int width, int height) {
     scale_=Vec2(float(columns)/std::max(1,width),float(rows)/std::max(1,height));
     count_=overflow_=contacts_=excess_=0;
+#ifndef __EMSCRIPTEN__
+    if (device().compute) {
+        buildNative(assets, vp);
+        return;
+    }
+#endif
     const int needed=occluders_.empty()?1:2;
     glActiveTexture(GL_TEXTURE6);
     glBindTexture(GL_TEXTURE_2D,atlas_.id());
@@ -202,8 +209,16 @@ void LightGrid::build(const Mat4& vp,int width,int height) {
     }
 }
 void LightGrid::apply(Program& shader) const {
-    glActiveTexture(GL_TEXTURE6);
-    glBindTexture(GL_TEXTURE_2D,atlas_.id());
+#ifndef __EMSCRIPTEN__
+    if (native_) {
+        glBindBufferBase(NativeDevice::storage, 0, native_->records.id());
+        glBindBufferBase(NativeDevice::storage, 1, native_->cells.id());
+    } else
+#endif
+    {
+        glActiveTexture(GL_TEXTURE6);
+        glBindTexture(GL_TEXTURE_2D, atlas_.id());
+    }
     layers_.bind(14); shader.set("spotDepth",14);
     glActiveTexture(GL_TEXTURE15); glBindTexture(GL_TEXTURE_2D_ARRAY,filters_.id());
     shader.set("spotCookie",15);

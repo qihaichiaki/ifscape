@@ -1,4 +1,5 @@
 #include "canvas.hpp"
+#include "native_device.hpp"
 #include "stage.hpp"
 #ifdef IFSCAPE_DEV
 #include "pick.hpp"
@@ -125,6 +126,11 @@ public:
                 {"version",reinterpret_cast<const char*>(glGetString(GL_VERSION))},
                 {"textures",textures_.count()},{"textureBytesEstimate",textures_.bytes()},
                 {"objects",liveObjects},{"glyphs",canvas_.glyphCount()}};
+#ifdef __EMSCRIPTEN__
+        result["device"] = {{"backend", "WebGL"}, {"path", "webgl2"}, { "compute", false }};
+#else
+        result["device"] = device().describe();
+#endif
         if (stage_) result["stage"]=stage_->stats();
         return result;
     }

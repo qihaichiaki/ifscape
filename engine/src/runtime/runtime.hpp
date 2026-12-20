@@ -87,6 +87,7 @@ public:
     void endDevelop() { playtest_.reset(); }
     Playtest* playtest() const { return playtest_.get(); }
 #ifndef __EMSCRIPTEN__
+    void primeInput(const Input& initial);
     void reveal() {
         silentMonitor_ = false;
         live_->sound.leaveMonitor();
