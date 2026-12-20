@@ -6,6 +6,28 @@
 
 在工程根目录用工作包命令行运行。源码开发时，将 `ifscape` 换成指向引擎入口的 `python -B D:\dev\ifscape\ifscape.py`。
 
+### 从现有角色开始
+
+已使用模板或 [asset actor](actor.md) 的工程，可以直接读取角色的骨盆、脚部绑定和步速。第一条命令只读预览。第二条直接给当前 GLB 生成可用索引，保留原工程的动画图配置。
+
+```powershell
+ifscape asset motion-index . --actor assets/actor.prefab.json --json
+ifscape asset motion-index . --actor assets/actor.prefab.json --out assets/forward.match.json
+```
+
+模板提供四个循环，共 167 个采样。工具沿预制件的 `properties.locomotion.graph` 找到动作图的 `states.move.motion`，保留步态表的 +Z 速度，给最慢的移动循环配上待机短步和倒放后备。无物理配置时以双脚最近的共同祖先推断骨盆，检查报告中的 `actor.hipsSource` 和 `nodes`。没有脚底绑定时从步态的两个 `step` 标签读取关节。缺少直接的脚踝和脚趾配置时，报告 `noAnkleCorrection`，仍可使用姿势和轨迹匹配。
+
+可以重复 `--loop` 添加同一模型里的后退、横移或斜跑。按双脚交替支撑实测每个循环的局部速度，方向保留 X、Z 两个分量。选择原地单跨步循环，转弯、跳跃、脚部不交替或行程仍在骨架里的片段需单独处理。额外循环的速度不超过最低步速的 1.5 倍时，也给它配上短步。查看 `actor.measured` 下的 `directionXZ`、`contacts` 和 `warnings`，特别留意两脚的 `controlledSlide`。例如 KayKit 骑士的左右斜跑实测约为 `[3.90,2.25]`、`[-3.89,2.25]` 米/秒，直接填成纯横向会滑脚。
+
+以下以[另行导入的 CC0 骑士](actor.md#复现风格化角色)为例，路径和名称换成工程内的实际值。`--save-profile` 只写可编辑配方，可修改 `velocity`、`stance` 和骨骼选择后对同一模型运行 `--profile`。`--out` 和 `--save-profile` 分别写新文件，不能同时使用。省略两者时报告中的 `recipe` 也可直接复制。
+
+```powershell
+ifscape asset motion-index . --actor assets/actors/knight/actor.prefab.json --loop Walking_Backwards --loop Running_Strafe_Left --loop Running_Strafe_Right --save-profile art/knight.json --json
+ifscape asset motion-index assets/models/Knight.glb --profile art/knight.json --out assets/knight.match.json
+```
+
+### 加入根运动转身
+
 ```powershell
 ifscape asset root-motion assets/models/actor.glb --root root --origin bind --yaw --clip Turn90_L --clip Turn90_R --out assets/models/turns.glb
 ifscape asset motion-index assets/models/turns.glb --profile art/motion-index.json --out assets/locomotion.match.json --json

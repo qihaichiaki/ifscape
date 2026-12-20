@@ -8,7 +8,6 @@ import numpy as np
 
 from toolchain.projects.project import Problem
 from .motion_index import require
-from .retarget_io import library
 from .retarget_pose import Body
 from .root_motion import FIELD
 
@@ -176,8 +175,8 @@ class Track:
         return values, detail
 
 
-def bake(source, config):
-    with library(source) as rig, np.errstate(invalid="raise", over="raise", divide="raise"):
+def bake(rig, config):
+    with np.errstate(invalid="raise", over="raise", divide="raise"):
         seen = set()
 
         def bind(name, path):

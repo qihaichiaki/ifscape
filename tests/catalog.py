@@ -760,6 +760,7 @@ AREAS = {
     "toolchain/assets/root_bake.py": "animation3d cli.root_motion",
     "toolchain/assets/gait": "animation3d cli.gait cli.actor",
     "toolchain/assets/motion_index": "cli.motion_index motion_matching",
+    "toolchain/assets/motion_actor": "cli.motion_index cli.actor motion_matching",
     "toolchain/assets/motion_features": "cli.motion_index motion_matching",
     "engine/include/ifscape/motion_matching3d.hpp": "core motion_matching",
     "engine/src/animation/motion_": "core motion_matching",
