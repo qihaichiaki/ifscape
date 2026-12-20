@@ -28,6 +28,14 @@ if ($b.ok) { Start-Process -FilePath $b.page }
 
 ## 选取时刻
 
+Windows 可以加 `--history 16`，让每张截图之前的最多 16 个模拟步真正绘制。对开启了[时间抗锯齿](lighting.md)的游戏，在「绘制与混音」中检查历史是否已建立。初次抓取、查看预制件材质、对照单帧反馈时可省略此参数。
+
+```powershell
+python ifscape.py study templates/locomotion --script course.json --at 24,25,82,108,150 --history 16 --renderer gl43
+```
+
+`screenshot` 和带截图的 `inspect` 也接受 `--history 1..32`。可在回放根部设置 `renderHistory`。每个时刻只输出要求的图片，相邻区间共用已绘制的步骤。游戏的 `draw` 应只提交画面。历史长度和抖动相位依赖实际绘制的帧，做逐像素比较时应固定平台、帧选取和预热长度。此功能用于离线采样，和 `--pace`、基准步骤互斥。
+
 | 选项 | 用法 |
 |---|---|
 | `--script route.json` | 读取指定路径或工程 `tests/` 下的回放。传 `-` 可从标准输入读取。省略时以无输入运行，默认观察两秒。 |

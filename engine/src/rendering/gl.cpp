@@ -94,14 +94,21 @@ void release(Kind kind,GLuint id) {
     }
     --liveObjects;
 }
-Program::Program(Assets& assets,const std::string& vertex,const std::string& fragment) {
+Program::Program(Assets& assets, const std::string& vertex, const std::string& fragment, Variant variant) {
+    const std::string_view prefix = variant == Variant::Motion ? "#define IFSCAPE_MOTION 1\n" : "";
+    const auto code = [&](const std::string& file) {
+        auto result = source(assets, file);
+        if (!prefix.empty())
+            result.insert(0, prefix);
+        return result;
+    };
 #ifdef IFSCAPE_DEV
-    vertexSource_=source(assets,vertex);
+    vertexSource_ = code(vertex);
     attach(name_.id(),GL_VERTEX_SHADER,vertex,vertexSource_);
 #else
-    attach(name_.id(),GL_VERTEX_SHADER,vertex,source(assets,vertex));
+    attach(name_.id(), GL_VERTEX_SHADER, vertex, code(vertex));
 #endif
-    attach(name_.id(),GL_FRAGMENT_SHADER,fragment,source(assets,fragment));
+    attach(name_.id(), GL_FRAGMENT_SHADER, fragment, code(fragment));
     link(vertex,fragment);
 }
 #ifndef __EMSCRIPTEN__

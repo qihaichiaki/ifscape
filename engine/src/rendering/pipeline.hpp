@@ -12,7 +12,8 @@ public:
     void resize(int w,int h,bool hdr,bool depth);
     void bind() const;
     void pairWith(const Target& other) const;
-    void copyTo(const Target& dst) const;
+    void unpair() const;
+    void copyTo(const Target& dst, bool depth = true) const;
     void resolve(GLuint source) const;
     void color(int unit) const;
     void prefilter();
@@ -69,7 +70,7 @@ public:
   Target scene;
   Multisample coverage;
   std::optional<Target> water, reflection, mirror;
-  void resize(Viewport viewport, const World& world);
+  void resize(Viewport viewport, const World& world, bool temporal = false);
   void beginWater() const;
   int finish(const Context& c, Viewport viewport, const Target& surface, const LightGrid& lights,
              const std::function<void(Vec2)>& focus);
@@ -78,6 +79,7 @@ public:
 private:
     static constexpr int levels=5;
     bool hdr_=true;
+    bool temporal_ = false;
     VertexArray screen_;
     Assets& assets_;
     FrameTimer& timer_;

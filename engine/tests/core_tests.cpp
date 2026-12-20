@@ -1061,7 +1061,7 @@ void mediaReloadTests() {
             for (const auto& p:c.particles)
                 if (textures.insert(p.texture).second) assets.bytes(p.texture);
         }
-        void draw(const Context&, int, int, bool, FrameSample*) override {}
+        void draw(const Context&, int, int, bool, FrameSample*, bool) override {}
         Bytes capture() const override { return {}; }
         Json stats() const override { return {{"textures",textures.size()}}; }
         int drawCalls() const override { return 0; }

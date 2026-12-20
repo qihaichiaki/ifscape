@@ -158,6 +158,8 @@ def validate_replay(project: Project, script: dict, source: str) -> None:
     arrival(script, "")
     require("_probe" not in script, "request an HDR capture with the bake command", "/_probe")
     require("_wave" not in script, "request a WAV with study --wav", "/_wave")
+    if "renderHistory" in script:
+        require(_count(script["renderHistory"], 1, 32), "expected 1..32 preceding ticks", "/renderHistory")
     if "windowsRenderer" in script:
         require(
             script["windowsRenderer"] in ("auto", "gl33", "gl43"), "expected auto, gl33 or gl43", "/windowsRenderer"
@@ -391,5 +393,12 @@ def compose(project: Project, args, file: Path | None) -> dict:
         steps.append({"op": "capture", "name": args.name})
     if args.command == "inspect":
         sample_replay(script, args, len(overrides))
+    if history := getattr(args, "history", None):
+        script["renderHistory"] = history
+    if "renderHistory" in script:
+        if args.platform != "windows" or pace is not None or any(s["op"] == "benchmark" for s in script["steps"]):
+            raise Problem("bad_history", "Use --history with an unpaced Windows replay without benchmarks.")
+        if args.command != "study" and not any(s["op"] == "capture" for s in script["steps"]):
+            raise Problem("bad_history", "Choose at least one capture for --history, e.g. --capture-at 60.")
     validate_replay(project, script, source)
     return script

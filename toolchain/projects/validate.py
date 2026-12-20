@@ -405,13 +405,18 @@ class Check:
             numbers="intensity fogStart fogEnd shadowSize exposure bloom bloomThreshold vignette saturation "
             "ambientOcclusion occlusionRadius clouds cloudScale cloudSpeed stars shafts haze sunSize "
             "shadowSoftness moon nebula aurora iblIntensity iblRotation iblBackground mirrorScale "
-            "mistDensity mistHeight mistHalfHeight mistSun",
-            flags="shadows fxaa shadowCache",
+            "mistDensity mistHeight mistHalfHeight mistSun temporalSharpness",
+            flags="shadows fxaa shadowCache temporalAA",
         )
-        self.ranges("/environment", env, positive="occlusionRadius cloudScale sunSize",
-                    nonnegative="intensity bloom bloomThreshold saturation stars shafts haze nebula aurora iblIntensity "
-                                "mistDensity",
-                    unit="vignette ambientOcclusion clouds shadowSoftness moon iblBackground mirrorScale mistSun")
+        self.ranges(
+            "/environment",
+            env,
+            positive="occlusionRadius cloudScale sunSize",
+            nonnegative="intensity bloom bloomThreshold saturation stars shafts haze nebula aurora iblIntensity "
+            "mistDensity",
+            unit="vignette ambientOcclusion clouds shadowSoftness moon iblBackground mirrorScale mistSun "
+            "temporalSharpness",
+        )
         if number(env.get("mistHalfHeight")) and env["mistHalfHeight"] < .001:
             self.issue("/environment/mistHalfHeight", "expected at least 0.001 metres")
         if vector(env.get("mirrorNormal"), 3) and math.hypot(*env["mirrorNormal"]) <= 1.e-6:

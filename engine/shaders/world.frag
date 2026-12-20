@@ -27,7 +27,26 @@ uniform bool receiveShadow;
 uniform bool unlit;
 uniform bool blendMode;
 uniform bool coverage;
+#ifdef IFSCAPE_MOTION
+in vec4 priorClip;
+uniform vec2 jitter,orthographic;
+uniform bool writeMotion;
+layout(location=0) out vec4 frag;
+layout(location=1) out vec4 velocity;
+void motionVector() {
+    bool ortho=orthographic.y>0.0;
+    float depth=ortho?mix(orthographic.x,orthographic.y,gl_FragCoord.z):1.0/gl_FragCoord.w;
+    velocity=vec4(0,0,-1,depth);
+    if (priorClip.w<=0.0 || abs(priorClip.z)>priorClip.w) return;
+    vec3 previous=priorClip.xyz/priorClip.w*.5+.5;
+    // Store motion in pixels, with jitter removed from both endpoints.
+    vec2 delta=previous.xy/invSize-gl_FragCoord.xy+jitter;
+    float oldDepth=ortho?mix(orthographic.x,orthographic.y,previous.z):priorClip.w;
+    velocity=vec4(delta,oldDepth,depth);
+}
+#else
 out vec4 frag;
+#endif
 #include "lighting.glsl"
 #include "atmosphere.glsl"
 #include "lod.glsl"
@@ -124,4 +143,7 @@ void main() {
     vec3 color=unlit?base:shade(base,n,v);
     color+=(emissive+objectColor*glow)*linearColor(texture(emissiveMap,uv).rgb);
     frag=vec4(aerial(world,v,min(color,vec3(128))),blendMode||coverage?alpha:1.0);
+#ifdef IFSCAPE_MOTION
+    if (writeMotion) motionVector();
+#endif
 }

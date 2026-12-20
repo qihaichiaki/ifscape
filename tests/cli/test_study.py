@@ -63,6 +63,19 @@ class StudyTests(unittest.TestCase):
         self.assertEqual(study._sample(shifted)["arrival"], {"gate": "west"})
         self.assertNotEqual(shifted.route["input"], baseline)
 
+    def test_native_history_is_visual_only_and_does_not_warm_up_the_event_probe(self):
+        plan = self.plan("--at", "2", "--renderer", "gl43", "--history", "12")
+        self.assertEqual(plan.route["input"], self.plan("--at", "2").route["input"])
+        self.assertEqual(study._sample(plan)["renderHistory"], 12)
+        self.assertEqual(study._sample(plan)["windowsRenderer"], "gl43")
+        self.assertNotIn("renderHistory", study._sample(plan, probe=True))
+        with self.assertRaises(Problem):
+            self.plan("--at", "2", "--history", "8", "-p", "web")
+        for options in (["--frames", "5"], ["--frames", "5", "--capture-at", "3", "--pace", "1:3"]):
+            args = parser().parse_args(["inspect", "--history", "3", *options])
+            with self.assertRaises(Problem):
+                compose(self.project, args, None)
+
     def test_wav_only_on_bounded_native_replays_without_altering_input(self):
         plain = self.plan("--at", "2")
         listening = self.plan("--wav", "--at", "2")

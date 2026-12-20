@@ -50,6 +50,7 @@ struct Session {
 class StepTrace;
 struct PendingFrames;
 struct OfflineMix;
+struct RenderHistory;
 class Runtime {
 public:
     Runtime(Paths files,GraphicsFactory renderer,bool automated);
@@ -60,7 +61,7 @@ public:
     void reset();
     void stop();
     void tick();
-    void present(bool finish = false, FrameSample* sample = nullptr);
+    void present(bool finish = false, FrameSample* sample = nullptr, bool continuous = true);
     void realtime(double seconds);
     bool active() const { return live_ && !live_->quit; }
     bool acceptsGamepads() const { return active() && !paused_; }
@@ -139,7 +140,7 @@ private:
     void message(std::deque<std::string>& collection,std::string text);
     void diagnostic(Session& session,bool warning,std::string text);
     void submit(bool diagnostics=true);
-    void drawGameOnly();
+    void drawGameOnly(bool continuous = false, bool finish = true);
     void gameplay(const char* hook);
     void animate();
 #ifndef IFSCAPE_RELEASE
@@ -147,8 +148,8 @@ private:
     friend class PacedReplay;
     std::unique_ptr<StepTrace> beginReplay(const Json& script,Json& report,ReplayMedia media);
     void endReplay(Json& report);
-    void apply(const Json& step,Json& report,const fs::path& output,StepTrace* trace,
-               PendingFrames* frames=nullptr,OfflineMix* mix=nullptr);
+    void apply(const Json& step, Json& report, const fs::path& output, StepTrace* trace,
+               PendingFrames* frames = nullptr, OfflineMix* mix = nullptr, RenderHistory* history = nullptr);
 #endif
     friend class Context;
 #ifdef IFSCAPE_DEV
