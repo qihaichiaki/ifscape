@@ -71,7 +71,7 @@ s.drop, s.locks = fit.drop, fit.locks
 
 [第三人称运动模板](../templates/locomotion/assets/scripts/pose.lua) 使用[同步步态](animation3d.md)的公共相位。左脚从 0 开始支撑，右脚从 0.5 开始。用 `asset gait` 检查模型的实际接触时长并转换为公共周期的比例。模板角色走路约为 0.40，慢跑约为 0.13。脚掌一旦开始抬起就应松开。混合时检查姿势，直接平均两段的时长可能把摆动中的脚也锁住。
 
-Lua 的 `locks` 以脚踝名为键，保存 `position`（修正后的前掌世界 XZ）和 `shift`（本步水平修正）。没有锁定或待释放的脚时省略该字段。C++ 直接复用 `Footing3D` 实例，输入 `Foot3D::plant` 或 `FootPose3D::plant`，状态保存在 `Footing3D::locks`。锁定只在地面探测命中时保留。传送、换模型或跳跃时清空锁定和 `drop`。
+Lua 的 `locks` 以脚踝名为键，保存 `position`（修正后的前掌世界 XZ）和 `shift`（本步水平修正）。没有锁定或待释放的脚时省略该字段。C++ 直接复用 `Footing3D` 实例，输入 `Foot3D::plant` 或 `FootPose3D::plant`，状态保存在 `Footing3D::locks`。默认情况下，锁定只在地面探测命中时保留。传送、换模型时清空锁定和 `drop`。起跳时设 `airborne=true`，继续传入上一帧的 `locks`。求解器停止贴地和锁脚，在没有地面的空中也会按 `lockSpeed` 释放已有水平修正。它还能让低垂的鞋尖避开台阶。`locks` 消失后可暂停求解，接近落地时恢复。
 
 平移或旋转平台可用 `support` 传递上一帧脚底位置与本步随动量。锁点跟随平台绕旧脚点转动后平移，水平修正向量只旋转。角色主动迈出的位移不应加到锁点上。C++ 在 `step` 或 `solve` 前调用 `fit.carry(previousFeet, actor.carried, actor.carriedYaw)` 即可。支撑面倾斜和竖向运动仍由落地探测处理。
 
@@ -79,9 +79,10 @@ Lua 的 `locks` 以脚踝名为键，保存 `position`（修正后的前掌世�
 local before = s.actor.feet
 s.actor = c.character3D(s.actor, input, tuning)
 -- 更新身体位置、朝向和当前的动画姿势，先移除上一帧的约束。
-if s.actor.grounded then
+if s.actor.grounded or s.locks then
     local fit = c.footing3D(id, {left, right}, {
         drop=s.drop or 0, locks=s.locks,
+        velocity=s.actor.velocity, airborne=not s.actor.grounded,
         support={from=before, travel=s.actor.carried, yaw=s.actor.carriedYaw}
     })
     s.drop, s.locks = fit.drop, fit.locks
@@ -107,7 +108,9 @@ C++ 使用 `Foot3D::sample` 时会自动取得脚踝局部空间中的世界上�
 
 仅有测量点时，求解器按当前脚底高度修正。下坡奔跑时，摆动腿后方的地面比角色脚下高，脚趾容易擦过地面。求解器会根据原动作抬脚高度和局部高差，在 `maxLift` 允许的范围内保留最多 5.6 厘米间隙。回到支撑期或接近平地时逐渐取消这段间隙。
 
-平稳行走时可再给每只脚指定 `stride`。例如 `{from={2,4.6}, to={2,3.1}, swing=.4}` 表示同一只脚前后两次落地时鞋底中心的世界 X、Z 坐标，以及它正处于离地摆动的 40%。站立支撑期间保持 `swing=0`，抬脚后从 0 递增至 1。下一次着地时把旧 `to` 作为新 `from`。两脚通常相差半周期。
+变速行走、跑跳时，给 `FootingTuning3D` 或 Lua 选项传入 `velocity`。它取相对支撑物的实际世界速度 XZ 分量，估算未来 70 毫秒的移动并加上半个鞋长，最远探测 54 厘米。遇到离散高差时，摆动腿提前上抬，水平落点保持原样。下楼时会沿脚跟两侧寻找仍受支撑的棱边，减少鞋尖突然下坠。探测会增加射线查询，远处角色可省略该参数。高速变向、过窄台阶或鞋底尺寸未校准都可能让预测失准。可用[关节追踪](pose_trace.md)复查 `peakChange` 和 `markerNear`。
+
+已有确定的落脚计划时，可给每只脚指定 `stride`，这条腿会优先使用它。例如 `{from={2,4.6}, to={2,3.1}, swing=.4}` 表示同一只脚前后两次落地时鞋底中心的世界 X、Z 坐标，以及它正处于离地摆动的 40%。站立支撑期间保持 `swing=0`，抬脚后从 0 递增至 1。下一次着地时把旧 `to` 作为新 `from`。两脚通常相差半周期。
 
 让预测位置跟随动画的步幅和相位。保持匀速时，`from = 当前根的 XZ + 脚的横向偏移 + 前向 × (落地时脚心前伸量 - 周期相位 × 同脚步幅)`。再沿前向加一个同脚步幅得到 `to`。急转、滑步和混合步幅不确定时可以省略预测。求解器沿步幅方向查找相邻台面，尽量把鞋底放进同一阶，在摆腿期间平滑过渡横向修正，并探测鞋尖前和脚后跟外的障碍。无需给台阶单独编号。
 
@@ -137,8 +140,12 @@ void fitFeet(Context& c, Entity& visual, Footing3D& fit, std::span<const Foot3D>
 | `lockSpeed` | 1.2 | 支撑脚水平修正每秒允许变化的世界距离，置零关闭锁定 |
 | `nearPlant` | 0 | 前掌靠近参考地板时的最低锁定权重，范围 0 到 1 |
 | `minStance` | 0 | 限制落脚锁定向内收紧的目标踝间横距，单位为世界距离，0 关闭 |
+| `velocity` | `[0,0,0]` | 相对当前支撑物的世界速度，按秒计。未指定 `stride` 的脚按水平速度预估临近棱边 |
+| `airborne` | `false` | 停止锁脚、贴坡和下拉，保留向上避障，并逐步释放已锁定的水平修正 |
 | `maxLift` | .28 | 脚踝相对视觉根可额外抬起的最大距离 |
 | `maxDrop` / `dropSpeed` | .12 / 1.5 | 视觉根最大下沉量和每秒调节速度。失去全部支撑时释放，遇到另一腿的抬升上限时立即收紧 |
 | `softness` | .001 | 模型空间中腿接近伸直时的缓冲距离 |
 
 除骨骼局部测量和 `softness` 外，距离均为世界单位。默认值按人形、米制场景设置。每个固定步调用一次。腿长受限时可能悬空，高差过大时可能穿地。离散采样无法覆盖所有细缝、薄障碍和急转时的侧向碰撞，也不处理长衣和道具的布料碰撞。远处角色可以减少接地求解，但逻辑挂点若参与命中判断，需保证各运行方式使用一致的求解时机。
+
+源码仓库中运行 `python -B -m tests stairs3d`，用模板角色走、跑、冲刺上下 12、22、27 厘米台阶，并在正负 15 度、正负 25 度坡面连续跑动。`stairs.json` 汇总逐条路线的膝盖与脚尖位移变化、脚底间隙和标记。报告中 `near` 表示标记出现时脚离地不超过 35 毫米。急降时有些标记在鞋底够到下一级之前就出现了，不能把标记直接当作负重或伤害判定。

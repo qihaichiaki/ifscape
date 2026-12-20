@@ -11,6 +11,7 @@ function pose.start(c, s)
     s.motion, s.fade, s.rule = initial.state, initial.fadeWeight, ""
     s.jabTime = jab and jab.duration or 0
     s.drop, s.constraints, s.locks = 0, 0, nil
+    s.lastBase, s.lastNormal, s.lag, s.residual = nil, nil, nil, nil
     if jab then
         c.layer3D("actor", 1, {animation=jab.clip, root=jab.root, speed=0, loop=false, weight=0})
     end
@@ -27,6 +28,12 @@ end
 local function smooth(t)
     t = math.max(0,math.min(1,t))
     return t*t*(3-2*t)
+end
+
+-- Preserve the measured contact phase through the first six landing
+-- steps, including on a grade. Ease in gait smoothing after the impact.
+local function settled(s)
+    return smooth(((s.landingAge or 1)-.10)/.12)
 end
 
 local function support(s, frame, side)
@@ -105,7 +112,7 @@ local function grounding(c, s, frame, platform, dip, late, feetAt, weight)
     for i=s.constraints,1,-1 do c.constraint3D("actor", i, false) end
     s.constraints = 0
     local air = not s.actor.grounded and not feetAt
-    if not feet or not c.config.footIK or (air and frame.state ~= "approach" and not late) then
+    if not feet or not c.config.footIK or (air and frame.state ~= "approach" and not late and not s.locks) then
         s.drop, s.locks = 0, nil
         return
     end
@@ -115,12 +122,20 @@ local function grounding(c, s, frame, platform, dip, late, feetAt, weight)
         foot.align = c.config.footAlignment and align or 0
         swingFoot(c,s,foot,swing,curl)
     end
+    -- Keep the probe band above a rising step even while the visual root
+    -- catches up. Allow full leg extension just before and during landing.
+    local lag = feetAt and 0 or s.lag
+    local extra = math.max(0,lag)
+    local running = math.min(smooth(s.speed/s.walkSpeed),settled(s))
+    local softness = (air or feetAt) and .001 or .001+.007*running
     local fit = c.footing3D("actor", feet, {
-        drop=s.drop, locks=s.locks, support=platform, maxLift=0.26,
+        drop=s.drop, locks=s.locks, support=platform, velocity=not feetAt and s.actor.velocity or nil,
+        above=.34+extra, maxLift=math.max(.26,c.config.motion.stepHeight or 0)+extra,
+        dropSpeed=lag<-.001 and 3 or 1.5, softness=softness,
         -- While airborne, clear high treads without anchoring or pulling
         -- the sole down. The authored Jump_Loop toe hangs below its root.
         floorOffset=late and -0.14 or (air and -0.05 or 0), below=air and 0 or 0.42,
-        maxDrop=air and 0 or (feetAt and 0.20 or 0.09), maxShift=air and 0 or 0.21,
+        maxDrop=air and 0 or (feetAt and 0.20 or .115), maxShift=.21, airborne=air,
         nearPlant=not feetAt and c.config.footLocks and 1 or 0, lockSpeed=2.7, minStance=0.10,
         mask=c.config.motion.mask, slope=c.config.motion.slope
     })
@@ -154,6 +169,7 @@ function pose.clearance(c, s, weight)
 end
 
 function pose.rise(c, s, feetAt, weight)
+    s.lastBase, s.lastNormal, s.lag, s.residual = nil, nil, nil, nil
     grounding(c,s,{state="rest"},nil,0,false,feetAt,weight)
 end
 
@@ -214,6 +230,19 @@ end
 
 function pose.step(c, s, dt, platform)
     local p, dip = s.actor.feet, impact(c, s, dt)
+    -- Ease a step over several ticks without delaying platform travel or
+    -- changing the capsule, jump arc or landing time.
+    -- Travel on a sustained incline already belongs to the surface. Do
+    -- not accumulate height lag or correct the speed measured along it.
+    local n, prev = s.actor.floorNormal, s.lastNormal
+    local grade = prev and n[2]<.9999 and n[1]*prev[1]+n[2]*prev[2]+n[3]*prev[3]>.99995
+    local lag = 0
+    if feet and c.config.footIK and s.actor.grounded and not s.actor.landed and s.lastBase then
+        local climb = grade and 0 or p[2]-s.lastBase-s.actor.carried[2]
+        lag = math.max(-.10,math.min(.10,(climb+s.lag)*.5))*settled(s)
+    end
+    s.lastBase, s.lastNormal, s.lag = p[2], s.actor.grounded and n or nil, lag
+    dip = dip+lag
     c.set("actor", {position={p[1],p[2]-dip,p[3]}, rotation={0,s.yaw,0}})
     -- Enter the stop before crossing the narrow walk-to-idle speed range.
     -- A reversal briefly brakes in the old direction. Slow analog motion
@@ -224,7 +253,16 @@ function pose.step(c, s, dt, platform)
     local rest = s.speed < 0.035 or ((released or reverse) and s.speed < 1.12*s.walkSpeed)
     -- Both states sample the same gait. Sync into rest so the final short
     -- travel can still trigger a real step, then start from a planted foot.
-    s.blendSpeed = rest and s.speed or math.max(s.speed, s.blendSpeed-48*dt)
+    -- A stair lip briefly shortens one step without slowing the controller.
+    -- Filter that difference only. Input acceleration remains immediate
+    -- and the phase clock below still consumes actual distance.
+    local velocity = math.sqrt(v[1]*v[1]+v[3]*v[3])
+    local residual = s.speed-velocity
+    if s.actor.grounded and not s.actor.landed and not rest and not grade then
+        residual = residual + .72*settled(s)*((s.residual or 0)-residual)
+    end
+    s.residual = residual
+    s.blendSpeed = rest and s.speed or math.max(0, velocity+residual, s.blendSpeed-48*dt)
     local travel = s.actor.grounded and s.distance or 0
     local lead, late = approach(c, s, dt)
     -- Keep the same lead leg through a brief stop and restart on impact.

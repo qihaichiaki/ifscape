@@ -104,6 +104,35 @@ void footing3DTests() {
     solve(f,next);
     check(fit.constraints.empty(),"no predicted stride leaves distant obstacles alone");
 
+    FootingTuning3D moving;
+    moving.velocity = {0, 0, 3};
+    auto swing = boot;
+    for (auto* p : {&swing.joint, &swing.heel, &swing.ball, &swing.tip})
+        p->y += .05f;
+    fit.solve(Mat4(1), std::span(&swing, 1), next, moving);
+    const auto forecast = target();
+    check(forecast.y > swing.joint.y + .06f && forecast.z == swing.joint.z,
+          "velocity predicts an imminent riser without retargeting the horizontal stride");
+    swing.plant = 1;
+    fit.solve(Mat4(1), std::span(&swing, 1), next, moving);
+    check(fit.constraints.empty(), "the next riser cannot lift a planted foot early");
+    swing.plant = 0;
+    const auto risingPlane = [](Vec2 p) -> std::optional<float> { return p.y * .25f; };
+    solve(swing, risingPlane);
+    const auto pitched = target();
+    fit.solve(Mat4(1), std::span(&swing, 1), risingPlane, moving);
+    check(near(target(), pitched), "a continuous slope cannot act as an upcoming riser");
+
+    auto roll = boot;
+    roll.heel.y = .17f;
+    roll.ball.y = .04f;
+    roll.tip.y = .034f;
+    const auto lip = [](Vec2 p) -> std::optional<float> { return p.y < -.025f ? .21f : 0; };
+    fit.solve(Mat4(1), std::span(&roll, 1), lip, moving);
+    const auto over = target();
+    check(over.y > roll.joint.y + .06f && over.y < roll.joint.y + .08f,
+          "a rolling heel clears the lip without raising the whole shoe to the high tread");
+
     const auto above=[](Vec2)->std::optional<float>{ return .48f; };
     solve(f,above);
     check(fit.constraints.empty(),"ignore overhead geometry");
@@ -128,6 +157,9 @@ void footing3DTests() {
         return false;
     };
     check(rejected([&] { solve(f,flat,Mat4(0)); }),"reject singular footing frame");
+    moving.velocity.x = INFINITY;
+    check(rejected([&] { fit.solve(Mat4(1), std::span(&boot, 1), flat, moving); }),
+          "reject non-finite footing velocity");
     check(rejected([&] { solve(f,[](Vec2)->std::optional<float>{return INFINITY;}); }),
           "reject non-finite ground heights");
     f.stride->swing=1.01f;
@@ -158,6 +190,24 @@ void footing3DTests() {
     check(near(target(), f.joint - Vec3(.007f, 0, 0)), "a fast swing releases the correction at a bounded speed");
     solve(f, flat);
     check(fit.locks.empty() && fit.constraints.empty(), "released lock carries no state into the next step");
+
+    FootingTuning3D flight;
+    flight.airborne = true;
+    flight.nearPlant = 1;
+    f = boot;
+    f.plant = 1;
+    fit.locks.push_back({f.ankle, {.10f, f.ball.z}, {.10f, 0}});
+    fit.drop = .08f;
+    const auto miss = [](Vec2) -> std::optional<float> { return {}; };
+    for (int i = 1; i < 5; ++i) {
+        fit.solve(Mat4(1), std::span(&f, 1), miss, flight);
+        check(near(target(), f.joint + Vec3(.10f - .02f * i, 0, 0)) && fit.drop == 0,
+              "lift-off releases the stance at lockSpeed beyond the reach of ground rays");
+    }
+    fit.solve(Mat4(1), std::span(&f, 1), lower, flight);
+    check(fit.locks.empty() && fit.constraints.empty(), "no planting or dangling toward a lower floor during flight");
+    fit.solve(Mat4(1), std::span(&f, 1), stairs, flight);
+    check(fit.locks.empty() && target().y > f.joint.y + .14f, "an airborne toe can still clear the next obstacle");
 
     band = {};
     band.nearPlant = 1;
