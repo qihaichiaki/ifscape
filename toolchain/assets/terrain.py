@@ -216,16 +216,20 @@ class Plan:
         return dict(name=s.identifier, entities=[], camera3d=camera, environment=env), set()
 
     def _streaming_camera(self, distance):
-        # An overview outside the load radius would start on an empty sky.
-        # Keep the eye over the raster, just above its full-resolution mesh.
-        s = self.landscape
-        x = s.origin[0] + s.size[0] * 0.5
-        z = s.origin[2] + s.size[2] * 0.76
-        y = self.sample(x, z)["position"][1]
-        lift = min(max(s.size[0], s.size[2]) * 0.18, distance * 0.65)
-        camera = self.main["camera3d"]
-        camera.update(eye=[x, y + lift, z], target=[x, y, z - max(0.05, min(s.size[2] * 0.35, lift * 1.5))])
-        camera["near"] = max(0.01, min(camera["near"], lift * 0.03))
+        from .terrain_view import camera
+
+        game = self.project.game
+        width, height = game.get("width", 1280), game.get("height", 720)
+        if any(type(v) is not int or not 1 <= v <= 65536 for v in (width, height)):
+            raise Problem("bad_terrain", "Repair game.json width and height before framing the terrain.")
+        aspect = width / height
+        self.main["camera3d"] = camera(self.landscape, distance, aspect)
+        if distance > 0:
+            self.main["environment"].update(
+                fogStart=distance * 0.68,
+                fogEnd=distance,
+                shadowSize=max(4, min(distance * 0.55, max(self.landscape.size))),
+            )
 
     def _tiles(self):
         s = self.landscape

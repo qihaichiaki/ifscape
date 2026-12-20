@@ -435,6 +435,11 @@ std::optional<ShapeHit3D> Collision3D::collect(const Capsule3D& shape,Vec3 delta
                    : end        ? traceBody(Motion(shape, *end), body, pose, id)
                                 : cast(shape, direction, length, body, pose, id);
         if (!hit) continue;
+        if (item.surface && item.surface->geometry->source->terrain) {
+            const auto local =
+                Vec3(glm::transpose(rotation(pose)) * (D(hit->point) - center(pose))) / item.surface->scale;
+            hit->surface = item.surface->geometry->source->sample(hit->triangle, local);
+        }
         if (hits) hits->push_back(std::move(*hit));
         else if (!first || earlier(*hit,*first)) first=std::move(hit);
     }

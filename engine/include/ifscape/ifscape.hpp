@@ -493,12 +493,36 @@ struct TrailSample {
     Color baseColor{1};
 };
 struct Contact { std::string a, b; bool sensor = false; };
+// Layer names outlive a streamed-out collider. Weights use the authored
+// macro mask so gameplay is independent of mips and micro-height shading.
+struct SurfaceMix3D {
+    std::shared_ptr<const std::vector<std::string>> names;
+    Vec4 weights{0};
+    explicit operator bool() const { return names && !names->empty(); }
+    std::string_view dominant() const {
+        if (!*this)
+            return {};
+        int best = 0;
+        for (int i = 1; i < 4 && i < int(names->size()); ++i)
+            if (weights[i] > weights[best])
+                best = i;
+        return names->at(best);
+    }
+    float weight(std::string_view layer) const {
+        if (*this)
+            for (int i = 0; i < 4 && i < int(names->size()); ++i)
+                if (names->at(i) == layer)
+                    return weights[i];
+        return 0;
+    }
+};
 struct Hit {
     std::string id;
     Vec3 point{0}, normal{0};
     float distance = 0;
     int triangle = -1;
     std::string material;
+    SurfaceMix3D surface;
 };
 struct Event { std::string type; Json data; };
 struct ScreenRegion {

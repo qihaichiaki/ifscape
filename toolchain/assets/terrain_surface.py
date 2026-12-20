@@ -147,7 +147,7 @@ class Landscape:
             path = f"/layers/{i}"
             fields(item, path, "name albedo normal orm roughness relief repeat mask slope elevation")
             name = item.get("name", f"layer{i}")
-            if not isinstance(name, str) or not 1 <= len(name) <= 64 or name in self.layers:
+            if not isinstance(name, str) or not 1 <= len(name) <= 64 or "\0" in name or name in self.layers:
                 fail(path + "/name", "expected a unique nonempty layer name")
             self.layers.append(name)
             self.period.append(scalar(item.get("repeat", 4), path + "/repeat", 0.025, 10000))

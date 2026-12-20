@@ -155,6 +155,8 @@ void Character3D::step(Collision3D scene,const Controls3D& input,const Character
         }
     }
     floorId.clear(); floorNormal=up;
+    floorMaterial.clear();
+    floorSurface = {};
     supportInstance=0; supportLocal=supportWorld={};
     if (!move.separate()) {
         stuck=true; velocity={}; grace=queued=0; cutting=false;
@@ -199,6 +201,8 @@ void Character3D::step(Collision3D scene,const Controls3D& input,const Character
             landed=!wasGrounded;
             grace=t.coyote;
             floorId=floor->id; floorNormal=floor->normal;
+            floorMaterial = floor->material;
+            floorSurface = floor->surface;
             if (const auto pose=scene.support(floorId)) {
                 supportInstance=pose->instance;
                 supportWorld=feet;

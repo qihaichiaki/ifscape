@@ -26,6 +26,8 @@ local function start(c)
     c.state.path=path.length
     c.state.actor={feet=c.config.feet}
     c.state.error=0
+    c.state.mixError=0
+    c.state.footprints={}
 end
 local function afterPhysics(c)
     local s=c.state
@@ -34,12 +36,30 @@ local function afterPhysics(c)
             local hit=c.raycast({p[1],10,p[3]},{0,-1,0},20,"",2)
             assert(hit and hit.material=="terrain","missing terrain hit "..p[1]..","..p[3])
             s.error=math.max(s.error,math.abs(hit.point[2]-p[2]))
+            local dominant=-1
+            for k=0,3 do
+                local v=hit.layers["rock"..k]
+                dominant=math.max(dominant,v)
+                s.mixError=math.max(s.mixError, math.abs(v-p[k+4]))
+            end
+            assert(hit.layers[hit.surface]==dominant and s.mixError<.00005,"terrain layer error "..s.mixError)
         end
         assert(s.error<.00002,"terrain probe error "..s.error)
         assert(not c.raycast({0,10,0},{0,-1,0},20,"",1))
+        local shape={center={5.6,6,-2}, radius=.18}
+        local hit=c.sweep3D(shape,{0,-20,0},{mask=2})
+        local trace=c.trace3D(shape,{center={5.6,-4,-2},radius=.24},{mask=2})
+        assert(hit.surface=="rock3" and trace.layers.rock3>.999)
+        local copy=c.raycast({24,3,-6.6},{0,-1,0},12,"",4)
+        if copy then
+            assert(copy.id=="copy" and copy.surface=="rock0" and copy.layers.rock0==1)
+            s.copy=true
+        end
     end
     local a=c.character3D(s.actor,{move={1,0}},{mask=2})
     assert(a.grounded and not a.stuck, "bad floor at "..c.frame)
+    assert(a.floorMaterial=="terrain" and a.floorLayers[a.floorSurface]>=.49)
+    s.footprints[a.floorSurface]=true
     s.actor=a
 end
 return {start=start,update=function() end,afterPhysics=afterPhysics}
@@ -117,12 +137,18 @@ def create(root):
         result = publish(draft, write_recipe=True)
         if name == "single":
             feet = draft.sample(-5.5, 0)["position"]
-            check = [draft.sample(x, z)["position"] for x, z in probes]
+            samples = (draft.sample(x, z) for x, z in probes)
+            check = [s["position"] + s["layers"] for s in samples]
             game["config"] = dict(feet=feet, probes=check)
             write_json(root / "game.json", game)
         doc = read_object(root / result["entry"])
         for row in doc["entities"]:
             row["mesh"]["unlit"] = True
+        if name == "single":
+            proxy = dict(shape="mesh", model=doc["entities"][0]["mesh"]["model"], category=4)
+            doc["entities"].append(
+                dict(id="copy", position=[24, -3, 0], rotation=[0, 90, 0], scale=[-1.2, 1, 1.3], body3d=proxy)
+            )
         if name == "pieces":
             for view, camera in (("near", 10), ("blend", 18), ("far", 32)):
                 copy = deepcopy(doc)
@@ -155,8 +181,10 @@ def main():
         final = data["final"]
         state = final["state"]
         require(state["actor"]["feet"][0] > 3 and state["path"] > 11, state)
+        require(set(state["footprints"]) >= {"rock0", "rock1", "rock2"}, state["footprints"])
+        require(state.get("copy", False) == (scene == "reference"), state)
         collision = final["resources"]["collision"]
-        require(sum(m["triangles"] * m["instances"] for m in collision["models"].values()) == 8192, collision)
+        require(sum(m["triangles"] for m in collision["models"].values()) == 8192, collision)
         with Image.open(folder / "floor.png") as image:
             pixels = np.array(image.convert("RGB"), dtype=np.int16)
         require(pixels.max(axis=2).min() > 70, (scene, "uncovered pixels"))

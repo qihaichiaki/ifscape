@@ -251,6 +251,16 @@ def _ground(data, material, spec, path, issue):
     if not isinstance(spec, dict):
         issue(where, "expected a terrain material object")
         return
+    if "layers" in spec:
+        labels = spec["layers"]
+        if not (
+            isinstance(labels, list)
+            and isinstance(spec.get("tiles"), list)
+            and len(labels) == len(spec["tiles"])
+            and all(isinstance(name, str) and 1 <= len(name) <= 64 and "\0" not in name for name in labels)
+            and len(set(labels)) == len(labels)
+        ):
+            issue(where + "/layers", "expected one unique name per ground layer")
     for field, counts, low, high in (
         ("tiles", (1, 2, 3, 4), 0.025, 10000),
         ("corner", (2,), -100000, 100000),
@@ -273,8 +283,11 @@ def _ground(data, material, spec, path, issue):
         )
         desc = parent.get(slot) if isinstance(parent, dict) else None
         texture = _item(data.get("textures"), desc.get("index")) if isinstance(desc, dict) else {}
-        if not _item(data.get("images"), texture.get("source")) or desc.get("texCoord", 0) != 0:
+        image = _item(data.get("images"), texture.get("source"))
+        if not image or desc.get("texCoord", 0) != 0:
             issue(path + "/" + slot, "ground material needs a texture on TEXCOORD_0")
+        elif slot == "occlusionTexture" and "layers" in spec and "bufferView" not in image:
+            issue(path + "/" + slot, "ground control map must be embedded for collision queries")
 
 
 def _placements(data, issue, selected):

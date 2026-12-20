@@ -1,5 +1,6 @@
 #include <ifscape/collision3d.hpp>
 #include "animation/document.hpp"
+#include "terrain.hpp"
 #include <glm/gtc/type_ptr.hpp>
 #include <algorithm>
 #include <cmath>
@@ -114,6 +115,8 @@ std::shared_ptr<const CollisionMesh3D> readMesh(Assets& assets, const std::strin
                 return base + uint32_t(n);
             };
             const auto material = part.material ? uint32_t(cgltf_material_index(data.get(), part.material)) + 1 : 0;
+            if (part.material && part.material->extras.data)
+                bindTerrain(mesh, *part.material, material, matrix, coords);
             for (size_t k = 0; k < count; k += 3)
                 mesh.faces.push_back({index(k), index(k + (reverse ? 2 : 1)), index(k + (reverse ? 1 : 2)), material});
         }
