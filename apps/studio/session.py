@@ -296,6 +296,7 @@ class Session:
         self.failed_preview = None
         self.published = None
         self.direct_revision = None
+        self.remote_edit = None
         self.draft = None
         self.interval = None
         self.candidate = None
@@ -531,6 +532,14 @@ class Session:
             row.update(active=str(path), pending=pending,
                        activeWritable=locations.writable(path)[0] if pending else row["writable"])
         return result
+
+    def draft_base(self):
+        return {
+            "content": self.doc.content,
+            "stamp": self.stamp,
+            "sceneEpoch": self.scene_epoch,
+            "resourceEpoch": self.resource_epoch,
+        }
 
     def request(self, data, actor="cli", *, native_view=False, fields=None):
         """Mutations require the exact document revision and copy the caller observed."""
@@ -777,17 +786,15 @@ class Session:
                 and isinstance(identity, dict)
                 and type(identity.get("sceneEpoch")) is int
                 and type(identity.get("resourceEpoch")) is int
-                and identity
-                == {
-                    "content": self.doc.content,
-                    "stamp": self.stamp,
-                    "sceneEpoch": self.scene_epoch,
-                    "resourceEpoch": self.resource_epoch,
-                }
+                and identity == self.draft_base()
             ):
+                previous = self.doc.current["entities"]
+            elif actor == "cli" and self.native and self.client and op in ("edit", "undo", "redo", "discard"):
+                identity = self.draft_base()
                 previous = self.doc.current["entities"]
             before = self.doc.patch
             extra = self.modify(op, a, actor)
+            self.remote_edit = None
             if op in ("edit", "undo", "redo", "discard", "transaction") and (
                 before.get("/partition", self) is not self.doc.patch.get("/partition", self)
             ):
@@ -807,11 +814,15 @@ class Session:
                     self.direct_revision = self.client, self.revision
                 return {"navigation": self.navigation()}
             if previous is not None:
-                patch = self.doc.edit_packet(previous, native_view=native_view)
-                if patch is not None:
+                patch = self.doc.edit_packet(previous, native_view=native_view or actor == "cli")
+                if patch is not None and actor == "ui":
                     if native_view:
                         self.direct_revision = self.client, self.revision
                     return {**self.state(), "editPatch": patch, **(extra or {})}
+                if patch is not None and len(patch["values"]["entities"]) + len(patch["world"]) <= 4096:
+                    # Retain one bounded delta, never a previous world or a
+                    # patch chain. The CLI still receives its usual receipt.
+                    self.remote_edit = self.client, self.revision, identity, patch
             return {**self.state(full=actor == "ui", native_view=native_view), **(extra or {})}
 
     def navigation(self):
@@ -1123,6 +1134,23 @@ class Session:
             return None
         return {**world, "content": self.doc.content, "ticks": ticks, "playing": ref["playing"]}
 
+    def refresh(self, data, native_view):
+        pending, self.remote_edit = self.remote_edit, None
+        if native_view and pending:
+            client, revision, base, patch = pending
+            if (
+                client == self.client
+                and self.revision == revision
+                and data.get("copy") == self.project.copy_id
+                and data.get("epoch") == self.scene_epoch
+                and type(data.get("revision")) is int
+                and data["revision"] == revision - 1
+                and data.get("draftBase") == base
+                and self.draft_base() == {**base, "content": patch["content"]}
+            ):
+                return {**self.state(), "editPatch": patch}
+        return self.state(True, native_view=native_view)
+
     def sync(self, data, *, native_view=False):
         with self.lock:
             if data.get("clientId") != self.client:
@@ -1189,7 +1217,7 @@ class Session:
                         refresh = False
             return {
                 "revision": self.revision,
-                "state": self.state(True, native_view=native_view) if refresh else None,
+                "state": self.refresh(data, native_view) if refresh else None,
                 "navigation": self.navigation() if data.get("route", self.route) != self.route else None,
                 "commands": [task for task, flag, _ in self.requests.values() if not flag.is_set()],
                 "closed": self.closed,
