@@ -1,47 +1,47 @@
-"""Check batch setup without a clean commit, historical material or a player."""
+"""Verify the current release plan and resumable evidence on isolated synthetic inputs."""
 
+from contextlib import ExitStack
+import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
-from tests.e2e import release_batch
+from tests.e2e import release_batch as batch
+from tests.support.workspace import isolated_home
 from toolchain.build.package import sha256
 from toolchain.projects.project import write_json
 
 
 class BatchTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory()
-        self.addCleanup(temp.cleanup)
-        self.root = Path(temp.name).resolve() / "engine"
-        source = patch.object(release_batch, "ROOT", self.root)
-        source.start()
-        self.addCleanup(source.stop)
-        batch = self.root.parent / "ifs-01234567"
-        games = self.root.parent / "projects"
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        base = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+        home = base / "home"
+        isolated_home(home)
+        stack.enter_context(patch.dict(os.environ, IFSCAPE_HOME=str(home)))
+        os.environ.pop("IFSCAPE_HUB_CONFIG", None)
+        self.root = base / "engine"
+        stack.enter_context(patch.object(batch, "ROOT", self.root))
+        run = base / "本轮 交付"
+        self.head = "a" * 40
         self.args = SimpleNamespace(
-            work=batch / "run",
-            dest=batch / "dist",
-            reports=self.root / ".local/reports/local" / batch.name,
-            project=games / "lumen",
-            ash=games / "ash",
-            ash_old=games / "earlier",
-            old=self.root / "dist/v0.1.1",
-            previous=self.root / "dist/v0.2.0",
-            studio_previous=self.root / "dist/v0.3.0",
-            kit=self.root / "dist/kit.zip",
-            review=self.root / ".local/reviews/v010",
-            iteration=self.root / ".local/reports/v0.1.2/iteration",
+            work=run / "run",
+            dest=run / "dist",
+            reports=self.root / ".local/reports/local" / run.name,
+            kit=base / "deps/kit.zip",
+            jobs=3,
+            start="quality",
         )
 
     def test_batch_beside_checkout_and_separate_reports(self):
-        release_batch.check_locations(self.args)
+        batch.check_locations(self.args)
         self.args.reports = self.args.work.parent / "reports"
         for name in ("dist", "delivery"):
             self.args.dest = self.args.work / name
-            release_batch.check_locations(self.args)
+            batch.check_locations(self.args)
         self.assertFalse(self.args.work.parent.exists())
 
     def test_daily_paths_and_overlapping_inputs_rejected_before_writes(self):
@@ -50,75 +50,98 @@ class BatchTests(unittest.TestCase):
             ("dest", self.root / "dist/new"),
             ("reports", self.root / ".local/reports/task"),
             ("reports", self.args.work / "logs"),
-            ("dest", self.args.project / "output"),
-            ("work", self.args.ash.parent),
+            ("dest", self.args.kit.parent),
+            ("kit", self.args.work / "deps/kit.zip"),
+            ("kit", self.args.reports / "kit.zip"),
             ("dest", self.args.work),
-            ("dest", self.args.work / "hosts"),
-            ("dest", self.args.work / "games/ash"),
+            ("dest", self.args.work / "installed/Ifscape"),
+            ("dest", self.args.work / "logs"),
             ("dest", self.args.work / "render/screens"),
-            ("dest", self.args.work / "handoff"),
+            ("dest", self.args.work / "quality/run"),
             ("dest", self.args.work.parent),
         ):
             with self.subTest(key=key, path=path), patch.object(self.args, key, path):
                 with self.assertRaises(AssertionError):
-                    release_batch.check_locations(self.args)
+                    batch.check_locations(self.args)
         self.assertFalse(self.root.exists())
 
-    def test_preflight_checks_the_roles_of_external_projects(self):
-        games = {"lumenrelay": self.args.project, "ash": self.args.ash, "ashold": self.args.ash_old}
-        for name, path in games.items():
-            write_json(path / "game.json", {"id": name})
-        with self.assertRaisesRegex(AssertionError, "--project"):
-            release_batch.check_projects({**games, "lumenrelay": self.args.ash})
-        for previous in (self.args.ash_old, self.args.ash):
-            with self.subTest(previous=previous), self.assertRaisesRegex(AssertionError, "--ash-old"):
-                release_batch.check_projects({**games, "ashold": previous})
-        write_json(self.args.ash_old / "game.json", {"id": "ash"})
-        release_batch.check_projects(games)
+    def test_batch_installs_the_paired_components_and_uses_a_private_desktop(self):
+        plan = batch.commands(self.args)
+        self.assertEqual(list(plan), [*batch.STEPS, "export", "verify"])
+        for step in ("offline", "workbench"):
+            command = plan[step]
+            for flag, component in (("--source", batch.SOURCE), ("--studio", batch.STUDIO)):
+                self.assertEqual(command[command.index(flag) + 1], self.args.dest / (component + ".zip"))
+        install = self.args.work / "installed/Ifscape"
+        self.assertIn(install, plan["workbench"])
+        self.assertIn(install, plan["desktop"])
+        for step in ("retail-windows", "desktop"):
+            self.assertEqual(plan[step][0], "tests/support/isolated_desktop.py")
         self.assertFalse(self.args.work.parent.exists())
 
-    def test_preflight_checks_reference_images_on_both_platforms(self):
-        audit = self.args.review / "lumen"
-        frames = {}
-        for index in range(12):
-            name = f"shot{index}"
-            frames[name] = {}
-            for platform, key in (("windows", "native"), ("web", "web")):
-                image = audit / platform / (name + ".png")
-                image.parent.mkdir(parents=True, exist_ok=True)
-                image.write_bytes(f"{name}-{platform}".encode())
-                frames[name][key] = sha256(image)
-        write_json(audit / "results.json", {"frames": frames})
-        release_batch.check_frames(audit)
-        for platform in ("windows", "web"):
-            with self.subTest(platform=platform):
-                image = audit / platform / "shot11.png"
-                original = image.read_bytes()
-                image.unlink()
-                with self.assertRaisesRegex(AssertionError, "Missing.*shot11.png"):
-                    release_batch.check_frames(audit)
-                image.write_bytes(b"modified")
-                with self.assertRaisesRegex(AssertionError, "match.*shot11.png"):
-                    release_batch.check_frames(audit)
-                image.write_bytes(original)
-        del frames["shot11"]
-        for extra in ({}, {"../escape": {}}, {"SHOT0": {}}):
-            write_json(audit / "results.json", {"frames": frames | extra})
-            with self.subTest(extra=extra), self.assertRaisesRegex(AssertionError, "12 distinct"):
-                release_batch.check_frames(audit)
-
-    def test_preflight_lists_missing_archives_together_without_creating_outputs(self):
-        with self.assertRaises(AssertionError) as caught:
-            release_batch.prepare(self.args, "0" * 40, check_only=True)
-        for name in (
-            "game.json",
-            "v0.1.1-Review.zip",
-            "v0.2.0-Source.zip",
-            "v0.3.0-Studio.zip",
-            "tide-web.manifest.json",
-            "skyway-dev-windows.zip",
-            "kit.zip",
+    def test_preflight_lists_current_missing_inputs_without_creating_outputs(self):
+        with (
+            patch.object(batch, "check_source"),
+            patch.object(batch.web_sdk, "source", return_value=self.root / "sdk"),
+            self.assertRaises(AssertionError) as caught,
         ):
-            self.assertIn(name, str(caught.exception))
+            batch.prepare(self.args, self.head, check_only=True)
+        for name in (
+            "templates/basic3d/game.json",
+            "templates/locomotion/NOTICE.txt",
+            "examples/minnow/game.json",
+            "licenses/README.md",
+            "apps/hub/package.py",
+            "apps/studio/build.py",
+            "tests/e2e/installed.py",
+        ):
+            self.assertIn(str(self.root / name), str(caught.exception))
+        self.assertIn(str(self.args.kit), str(caught.exception))
         self.assertFalse(self.args.work.parent.exists())
         self.assertFalse(self.args.reports.exists())
+
+    def prepare(self, *, init=False, head=None, kit="b"):
+        with patch.object(batch, "check_source"), patch.object(batch, "check_inputs", return_value=kit * 64):
+            return batch.prepare(self.args, head or self.head, check_only=not init)
+
+    def partial(self):
+        self.assertEqual(self.prepare()["steps"], [])
+        self.assertFalse(self.args.work.exists())
+        record = self.prepare(init=True)
+        log = self.args.work / "logs/quality.log"
+        log.write_text("passed", encoding="utf-8")
+        write_json(self.args.reports / "result.json", {"ok": True})
+        record["reports"] = batch.outputs(self.args.reports)
+        record["steps"] = [{"id": "quality", "exitCode": 0, "logSha256": sha256(log)}]
+        write_json(self.args.work / "batch.json", record)
+        self.args.start = "fixture"
+        return record
+
+    def test_resume_binds_revisions_devkit_and_the_next_step(self):
+        record = self.partial()
+        self.assertEqual(self.prepare(), record)
+        for other in ({"head": "c" * 40}, {"kit": "d"}):
+            with self.subTest(other=other), self.assertRaisesRegex(AssertionError, "Different inputs"):
+                self.prepare(**other)
+        for start in ("quality", "render"):
+            with patch.object(self.args, "start", start), self.assertRaisesRegex(AssertionError, "next step"):
+                self.prepare()
+
+    def test_changed_outputs_and_step_logs_block_resume(self):
+        record = self.partial()
+        write_json(self.args.reports / "result.json", {"ok": False})
+        with self.assertRaisesRegex(AssertionError, "Earlier results changed"):
+            self.prepare()
+        write_json(self.args.reports / "result.json", {"ok": True})
+        self.assertEqual(self.prepare(), record)
+        (self.args.work / "logs/quality.log").write_text("edited", encoding="utf-8")
+        with self.assertRaisesRegex(AssertionError, "step log: quality"):
+            self.prepare()
+
+    def test_receipt_paths_are_rejected_before_accessing_logs(self):
+        record = self.partial()
+        record["steps"][0]["id"] = "../outside"
+        write_json(self.args.work / "batch.json", record)
+        with patch.object(batch, "sha256", side_effect=AssertionError("unexpected log read")):
+            with self.assertRaisesRegex(AssertionError, "next step"):
+                self.prepare()
