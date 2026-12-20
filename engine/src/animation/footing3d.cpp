@@ -276,10 +276,15 @@ Fit placement(const Surface& surface, const FootPose3D& f, const Mat4& model, co
             if (envelope>highest) penetration=std::max(penetration,envelope-sole);
         }
     }
-    fit.influence=1-glm::smoothstep(.005f,.073f,sole-surface.floor);
+    const float height = sole - surface.floor;
+    fit.influence = 1 - glm::smoothstep(.005f, .073f, height);
     fit.influence*=1-std::max(0.f,swing);
-    // Preserve authored toe roll and clearance on the recovery stroke.
-    const float desired=std::max(penetration,(highest-surface.floor)*fit.influence);
+    // A lifted toe behind a downhill runner can be moving fast enough to
+    // drag across the rising ground. Preserve some authored swing height
+    // above that surface, fading out at stance and on nearly level ground.
+    const float rise = highest - surface.floor;
+    const float clearance = .056f * glm::smoothstep(.034f, .120f, height) * glm::smoothstep(.010f, .080f, rise);
+    const float desired = std::max(penetration + clearance, rise * fit.influence);
     fit.requested = std::min(t.maxLift, desired + fit.pivot.y);
     fit.pivot.y = 0;
     // Solve intersection with the straight leg's sphere in model space.

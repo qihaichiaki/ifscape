@@ -29,6 +29,12 @@ void footing3DTests() {
     for (auto p:{&f.joint,&f.heel,&f.ball,&f.tip}) p->y+=.17f;
     solve(f,flat);
     check(fit.constraints.empty() && fit.drop==0,"airborne foot retains authored clearance");
+    const auto rise = [](Vec2 p) -> std::optional<float> { return .16f + .3f * p.y; };
+    solve(f, rise);
+    const float ground = *rise({0, f.tip.z});
+    check(f.tip.y + target().y - f.joint.y > ground + .045f, "a swinging toe clears the rising slope behind a runner");
+    solve(boot, rise);
+    check(near(target(), boot.joint + Vec3(0, ground, 0)), "swing clearance fades out at contact");
 
     Mat4 m(1);
     m[0]={0,0,-2,0}; m[1]={0,2,0,0}; m[2]={2,0,0,0}; m[3]={3,1,-4,1};
