@@ -22,36 +22,47 @@ StructuredBuffer<Tap> taps : register(t7);
 RWByteAddressBuffer result : register(u0);
 groupshared float3 partial[9][256];
 groupshared uint nearestExit;
+groupshared uint distantBacks;
 float3 axisRay(uint axis) {
     float3 dir = 0;
     dir[axis >> 1] = (axis & 1) ? -1 : 1;
     return dir;
 }
-// Short, two-sided rays from the nominal grid point find the nearest
+// Two-sided rays from the nominal grid point find the nearest
 // exit from an opaque solid. A first front face means free space.
 // Alpha-tested foliage and two-sided sheets do not enclose a volume.
 float4 placeField(float3 p, float3 spacing, uint lane) {
-    if (lane == 0) nearestExit = 0xffffffffu;
+    if (lane == 0) {
+        nearestExit = 0xffffffffu;
+        distantBacks = 0;
+    }
     GroupMemoryBarrierWithGroupSync();
     if (lane < 6 && frame.counts.w) {
         RayDesc ray;
         ray.Origin = p;
         ray.Direction = axisRay(lane);
         ray.TMin = 0;
-        ray.TMax = spacing[lane >> 1];
+        float step = spacing[lane >> 1];
+        ray.TMax = max(step,frame.traceSettings.y);
         RayQuery<RAY_FLAG_CULL_NON_OPAQUE | RAY_FLAG_SKIP_PROCEDURAL_PRIMITIVES> query;
         query.TraceRayInline(geometryScene,RAY_FLAG_NONE,2,ray);
         while (query.Proceed()) {}
         if (query.CommittedStatus() == COMMITTED_TRIANGLE_HIT && !query.CommittedTriangleFrontFace()) {
             uint flags = draws[query.CommittedInstanceID()].flags.y;
             if (!(flags & (TwoSided | Transmissive))) {
-                uint d = asuint(query.CommittedRayT() / ray.TMax);
-                InterlockedMin(nearestExit,(d & ~7u) | lane);
+                float d = abs(query.CommittedRayT()) / step;
+                if (d <= 1)
+                    InterlockedMin(nearestExit,(asuint(d) & ~7u) | lane);
+                else
+                    InterlockedOr(distantBacks,1u << lane);
             }
         }
     }
     GroupMemoryBarrierWithGroupSync();
-    if (nearestExit == 0xffffffffu) return 0;
+    // A single distant back face can be an open sheet. Only reject
+    // deep probes when both signs of an axis see exits from a solid.
+    if (nearestExit == 0xffffffffu)
+        return (distantBacks & (distantBacks >> 1) & 0x15u) ? float4(0,0,0,1) : 0;
     float distance = asfloat(nearestExit & ~7u);
     if (distance > .42) return float4(0,0,0,1);
     return float4(axisRay(nearestExit & 7u) * spacing * min(.45, distance + .065),0);

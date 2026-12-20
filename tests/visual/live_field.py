@@ -87,6 +87,40 @@ def create(root: Path):
 
 def verify_live(project, work, reports, jobs):
     create(project.path)
+    # The central sphere sample is 0.875 m inside the marble on a
+    # half-metre grid. Distant back faces must agree in opposite directions.
+    deep = cli(
+        "bake",
+        project.path,
+        "--renderer",
+        "d3d12",
+        "--scene",
+        "pair",
+        "--at",
+        -3,
+        0.9,
+        -1,
+        "--grid",
+        13,
+        3,
+        5,
+        "--spacing",
+        0.5,
+        0.5,
+        0.5,
+        "--out",
+        "inside.irradiance",
+        "--build-dir",
+        work / "build",
+        "-j",
+        jobs,
+    )
+    points = inspect_field(Path(deep["file"]), detail=True)["samples"]
+    for i, point in enumerate(points):
+        x, y, z = 0.5 * (i % 13) - 3, 0.5 * (i // 13 % 3) - 0.5, 0.5 * (i // 39) - 1
+        enclosed = x == 0 or (x + 1.45) ** 2 + y * y + z * z < 0.925**2
+        require((point["inactive"] or any(point["offset"])) == enclosed, (i, point))
+    require(points[94]["inactive"] and abs(points[97]["offset"][0] - 0.0525) < 1e-5, points[94])
     placement = cli(
         "bake",
         project.path,
