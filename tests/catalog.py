@@ -81,6 +81,7 @@ STUDIO_CHECKS = {
     "studio_partition",
     "studio_scatter",
     "studio_indirect",
+    "studio_terrain",
     *STUDIO_SCENES,
     "locations",
     "navigation",
@@ -264,6 +265,12 @@ def all_checks(work, reports, jobs, base):
         "apps/studio/tests/indirect.py",
         "windows",
         ("--work", work / "studio_indirect", "--reports", reports / "studio_indirect", *parallel),
+    )
+    yield Check(
+        "studio_terrain",
+        "apps/studio/tests/terrain_editor.py",
+        "windows",
+        ("--work", work / "studio_terrain", "--reports", reports / "studio_terrain", *parallel),
     )
     yield Check(
         "templates",
@@ -455,6 +462,11 @@ AREAS = {
     "apps/studio/scenes.py": "rooms studio_partition",
     "apps/studio/partitions.py": "studio_partition",
     "apps/studio/frontend/partition": "studio_partition",
+    "apps/studio/frontend/partition-map.js": "studio_partition studio_terrain",
+    "apps/studio/frontend/terrain": "studio_terrain",
+    "apps/studio/terrain.py": "studio_terrain",
+    "apps/studio/tests/terrain": "studio_terrain",
+    "apps/studio/tests/test_terrain.py": "studio_terrain",
     "apps/studio/tests/partition.py": "studio_partition",
     "apps/studio/tests/grading.py": "studio_partition",
     "apps/studio/tests/test_grading.py": "studio_partition",

@@ -23,6 +23,7 @@ import {showController} from './controller.js';
 import {compose} from './composition.js';
 import {Scenes} from './scenes.js';
 import {partitionChanges,showPartition} from './partition.js';
+import {showTerrain} from './terrain.js';
 import {reviewResources,reloadResources} from './resources.js';
 
 const labels={hand:'平移',move:'移动',rotate:'旋转',scale:'缩放'};
@@ -394,7 +395,8 @@ class Workbench{
     if(this.state.dimension==='3d')menu.编辑.splice(3,0,['添加场景对象',act('catalog'),'plus'],
       ['原位复制',act('duplicate'),'duplicate','Ctrl+D'],['阵列…',act('array'),'layers','Ctrl+Shift+D'],
       ['表面散布…',act('scatter'),'grid'],
-      ['移除所选…',act('remove'),'trash','Delete'],null,['场景分区…',act('partition'),'globe'],['镜头序列…',act('sequence'),'timeline'],null);
+      ['移除所选…',act('remove'),'trash','Delete'],null,['场景分区…',act('partition'),'globe'],
+      ['地形…',act('terrain'),'scene'],['镜头序列…',act('sequence'),'timeline'],null);
     menu.运行.push(['输入轨道…',act('controller'),'timeline']);
     this.pop(menu[name],a);
   }
@@ -587,6 +589,7 @@ class Workbench{
     else if(action==='scenes')await this.scenes.picker();
     else if(action==='openLive')await this.scenes.open(this.scenes.live,true);
     else if(action==='partition')await showPartition(this,j<0?null:key);
+    else if(action==='terrain')await showTerrain(this,j<0?null:key);
     else if(action==='openCell')await this.scenes.openCell();
     else if(action==='cellHost')await this.scenes.returnToHost();
     else if(action==='backToScene')await this.scenes.back();
