@@ -239,6 +239,7 @@ struct Joint3D {
     struct State {
         bool active = false, broken = false;
         Vec3 force{0}, torque{0};
+        Vec3 worldAnchor{0}, worldAnchorB{0}, worldAxis{0};
         float angle = 0, translation = 0;
         uint64_t instance = 0;
     } state; // read-only solver output, ignored on assignment

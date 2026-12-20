@@ -46,6 +46,7 @@ struct Physics::Space : rp::EventListener {
     std::map<std::string,Item> items;
     struct Constraint {
         rp::Joint* handle{};
+        rp::Vector3 localA{}, localB{}, axisA{};
         uint64_t instance{};
         std::optional<Vec2> limits;
         std::optional<Joint3D::Motor> motor;
