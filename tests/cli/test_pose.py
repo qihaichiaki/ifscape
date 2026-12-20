@@ -78,6 +78,17 @@ class PoseTraceTests(unittest.TestCase):
         self.assertEqual(data["peakTravel"]["tick"], 4)
         self.assertNotIn("joints", brief(data))
 
+    def test_marker_keeps_current_contact_separate_from_interpolated_gap(self):
+        contact = {"id": "lift", "probe": "heel", "gap": 0.002, "point": [1, 0, 3], "surface": "rock"}
+        observed = row(2, gap=0.002, events=[{**EVENT, "contact": contact}])
+        marker = summary(row(1, gap=0.04), observed)["markers"][0]
+        self.assertEqual(marker["gap"], 0.0305)
+        self.assertEqual(marker["contact"], contact)
+        # No corresponding prior sample is required for an instantaneous ray.
+        lone = summary(observed)["markers"][0]
+        self.assertNotIn("gap", lone)
+        self.assertEqual(lone["contact"], contact)
+
     def test_no_comparisons_across_generations_missing_entities_pauses_or_models(self):
         rows = [
             row(1),

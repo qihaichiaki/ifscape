@@ -3,6 +3,7 @@
 #include "animation/motion_status.hpp"
 #include <type_traits>
 #include "scene/components.hpp"
+#include "scene/surface_status.hpp"
 #include <ifscape/character3d.hpp>
 #include <ifscape/footing3d.hpp>
 #include <ifscape/contact_fit3d.hpp>
@@ -13,14 +14,6 @@
 namespace ifscape::script3d {
 namespace {
 Json vec(Vec3 v) { return {v.x,v.y,v.z}; }
-void layers(Json& result, const SurfaceMix3D& mix, const char* label = "surface", const char* weights = "layers") {
-    if (!mix)
-        return;
-    result[label] = std::string(mix.dominant());
-    auto& table = result[weights] = Json::object();
-    for (int i = 0; i < 4 && i < int(mix.names->size()); ++i)
-        table[mix.names->at(i)] = mix.weights[i];
-}
 template<class T> Json component(T& value,const Json& patch) {
     if (!patch.is_null()) scene::patch(value,patch);
     return scene::snapshot(value);
@@ -48,15 +41,6 @@ Json ray(const Context& c,Vec2 pixel) {
     return {{"origin",vec(r.origin)},{"direction",vec(r.direction)}};
 }
 namespace {
-Json raySurface(const Hit& hit) {
-    Json result = {{"id", hit.id}, {"point", vec(hit.point)}, {"normal", vec(hit.normal)}, {"distance", hit.distance}};
-    if (hit.triangle >= 0) {
-        result["triangle"] = hit.triangle;
-        result["material"] = hit.material;
-        layers(result, hit.surface);
-    }
-    return result;
-}
 void fields(const Json& value,std::initializer_list<std::string_view> names) {
     if (!value.is_object()) throw std::invalid_argument("expected a 3D options table");
     for (const auto& [key,v]:value.items())
@@ -103,7 +87,7 @@ Json surface(const ShapeHit3D& hit) {
     if (hit.triangle >= 0) {
         result["triangle"] = hit.triangle;
         result["material"] = hit.material;
-        layers(result, hit.surface);
+        scene::surfaceLayers(result, hit.surface);
     }
     return result;
 }
@@ -111,7 +95,7 @@ Json surface(const ShapeHit3D& hit) {
 
 Json raycast(const Context& c, Vec3 origin, Vec3 direction, float range, const std::string& ignore, uint16_t mask) {
     const auto hit = c.raycast(origin, direction, range, ignore, mask);
-    return hit ? raySurface(*hit) : Json(nullptr);
+    return hit ? scene::raySurface(*hit) : Json(nullptr);
 }
 Json contact(const Json& a,const Json& a1,const Json& b,const Json& b1) {
     const auto target=capsule(b);
@@ -214,7 +198,7 @@ Json character(const Context& c,const Json& state,const Json& input,const Json& 
                 {"cutting", actor.cutting}};
     if (!actor.floorMaterial.empty())
         out["floorMaterial"] = actor.floorMaterial;
-    layers(out, actor.floorSurface, "floorSurface", "floorLayers");
+    scene::surfaceLayers(out, actor.floorSurface, "floorSurface", "floorLayers");
     if (actor.supportInstance) {
         out["supportInstance"]=actor.supportInstance;
         out["supportLocal"]=vec(actor.supportLocal); out["supportWorld"]=vec(actor.supportWorld);
@@ -248,14 +232,7 @@ Json footContact(const Context& c, const std::string& id, const Json& foot, cons
     query.slope = number(options, "slope", query.slope);
     query.mask = mask(options);
     const auto contact = sole(foot).contact(c, id, query);
-    if (!contact)
-        return nullptr;
-    auto result = raySurface(contact->hit);
-    result["probe"] = std::string(contact->probe);
-    result["sole"] = vec(contact->sole);
-    result["localPoint"] = vec(contact->localPoint);
-    result["gap"] = contact->gap;
-    return result;
+    return contact ? scene::footContact(*contact) : Json(nullptr);
 }
 
 Json footing(const Context& c,const std::string& id,const Json& feet,const Json& options) {

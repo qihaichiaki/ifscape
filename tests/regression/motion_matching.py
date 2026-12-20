@@ -226,10 +226,12 @@ def walking(project, binary, reports, incline=None, label="walking"):
     steps = state["locked"]["steps"]
     write_json(reports / label / "steps.json", steps)
     require([(e["tick"], e["tag"]) for e in steps] == [(e["tick"], e["tag"]) for e in markers], steps)
-    for step in steps:
+    for step, marker in zip(steps, markers):
         hit = step.get("contact", {})
         require(hit.get("id") == "ground" and hit["probe"] in ("ball", "tip", "heel"), step)
         require(abs(hit["gap"]) < 0.035 and abs(hit["sole"][1] - hit["point"][1] - hit["gap"]) < 1e-5, step)
+        observed = marker["contact"]
+        require(observed["probe"] == hit["probe"] and math.dist(observed["point"], hit["point"]) < 1e-4, marker)
     summary = {}
     for key, mode in zip(("match", "adjusted", "locked"), ("default", "observed", "grounded")):
         row = state[key]

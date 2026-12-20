@@ -665,6 +665,8 @@ AREAS = {
     "toolchain/inspection/frame_profile": "cli.frame_profile",
     "toolchain/inspection/pose.py": "cli.pose pose_trace",
     "engine/src/replay/pose_trace": "cli.pose pose_trace",
+    "engine/src/animation/foot_contact.hpp": "core pose_trace motion_matching",
+    "engine/src/scene/surface_status.hpp": "core pose_trace motion_matching mesh3d",
     "engine/src/replay/step_trace": "cli.pose pose_trace",
     "docs/pose_trace.md": "cli.pose pose_trace",
     "engine/src/platform/live.hpp": "native_session cli.live",
