@@ -72,6 +72,47 @@ class TextureTests(unittest.TestCase):
 
 
 class ImportTests(unittest.TestCase):
+    def test_closed_revolution(self):
+        from collections import Counter
+
+        profile = [(0, 0), (0, 1), (1, 1), (1, 0.9), (0.2, 0.9), (0.2, 0)]
+        m = SurfaceMesh("vessel")
+        m.mat = "shell"
+        m.revolve((1, 0.2, 0.3), profile, "ffffff", sides=29, direction=(1, 2, 3), stretch=(0.6, 1.5))
+        part = m.parts["shell"]
+        points = np.asarray(part.position)
+        faces = np.asarray(part.indices).reshape((-1, 3))
+        a, b, c = points[faces.T]
+        n = np.cross(b - a, c - a)
+        self.assertTrue((np.einsum("ik,ijk->ij", n, np.asarray(part.normal)[faces]) > 0).all())
+        self.assertEqual(len(faces), 8 * 29)
+        # Weld only for inspection. Every oriented edge must have one
+        # opposite mate, including across UV seams and sharp shoulders.
+        _, indices = np.unique(points.astype("f4"), axis=0, return_inverse=True)
+        triangles = indices.reshape(-1)[faces]
+        edges = Counter((a, b) for tri in triangles for a, b in zip(tri, np.roll(tri, -1)))
+        self.assertTrue(all(count == 1 and edges[b, a] == 1 for (a, b), count in edges.items()))
+        self.assertLessEqual(np.ptp(np.asarray(part.uvs)[faces, 0], axis=1).max(), 1 / 29 + 1e-10)
+        self.assertTrue(
+            BinaryScene(m, materials={"shell": dict(thickness=0.1, refraction=0.9, anisotropy=0.4)}).bytes()
+        )
+        ring = SurfaceMesh("loop")
+        ring.mat = "trim"
+        loop = [(0, 1), (0.15, 0.88), (0.22, 0.54), (-0.15, 0.36), (0, 1)]
+        ring.revolve((0, 0, 0), loop, "fac493", sides=8, crease=180)
+        normals = np.asarray(ring.parts["trim"].normal)
+        self.assertEqual(len(normals), len(loop) * 9)
+        np.testing.assert_allclose(normals[:9], normals[-9:])
+        for invalid in (
+            [(0, 0), (0, 1), (0, 0)],
+            [(0, 1), (0, 1)],
+            [(0, 1), (1, 0), (2, 1)],
+            [(0, -1), (2, 1)],
+            [(0, 0), (1, 0)],
+        ):
+            with self.assertRaises(ValueError):
+                ring.revolve((0, 0, 0), invalid, "ffffff")
+
     def test_glass(self):
         from toolchain.assets.materials import extension_problems, problems
 
