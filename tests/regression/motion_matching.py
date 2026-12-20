@@ -160,8 +160,10 @@ def measure(project, binary, directory, render, incline=None):
     return rows
 
 
-def walking(project, binary, reports):
+def walking(project, binary, reports, incline=None):
     steps = [dict(op="key", key="W", down=True), dict(op="advance", frames=480), dict(op="snapshot", name="walking")]
+    if incline:
+        steps.insert(0, dict(op="key", key=incline, down=True))
     run = execute(project, "windows", binary, dict(steps=steps), reports / "walking", render=False, timeout=90)
     require(run["ok"], run.get("errors"))
     state = run["snapshots"][0]["state"]["state"]
@@ -169,10 +171,16 @@ def walking(project, binary, reports):
     for key, mode in zip(("match", "adjusted", "locked"), ("default", "observed", "grounded")):
         row = state[key]
         flow = {name: row[name] for name in ("moving", "delay", "frozen", "stationary", "switches")}
-        summary[mode] = {**metrics(row), **flow}
+        summary[mode] = {**metrics(row), **flow, "minSoleMm": round(row["sink"], 3), "maxSoleMm": round(row["lift"], 3)}
         require(row["stationary"] == 80 and row["moving"] > 210 and row["delay"] <= 4, summary[mode])
         require(row["frozen"] <= 16 and 9 <= row["switches"] <= 15, summary[mode])
     write_json(reports / "walking.json", summary)
+    if not incline:
+        for row in summary.values():
+            require(row["peakMm"] < 30 and row["contacts"] > 520 and row["shinPeak"] < 23, row)
+    ground = summary["grounded"]
+    clearance = 25 if incline else 15
+    require(ground["peakMm"] < 8 and ground["minSoleMm"] > -1 and ground["maxSoleMm"] < clearance, ground)
 
 
 def benchmark(project, binary, reports):
@@ -294,6 +302,7 @@ def run(work, reports, jobs, source, timing, slopes=False, variants=False):
         require(rows["starts"]["match"]["shinPeak"] < rows["starts"]["graph"]["shinPeak"], rows["starts"])
     if slopes:
         for label, key in (("up", "U"), ("down", "D")):
+            walking(project, binary, reports / label, key)
             tilted = measure(project, binary, reports / label, True, key)
             write_json(reports / label / "comparison.json", tilted)
             for route in ("walk", "jog", "brake", "turn", "redirect"):

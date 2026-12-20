@@ -10,6 +10,7 @@ struct MotionFeet {
     };
     std::array<Binding, 2> legs;
     float lead = 0, maxShift = 0;
+    bool settle = false;
 };
 
 // The sparse plan is advanced by the simulation. Evaluating a socket, an
@@ -18,6 +19,9 @@ struct MotionCorrection {
     struct Foot {
         Vec3 captured{0}, authored{0}, target{0};
         Vec2 shift{0};
+        Vec3 start{0};
+        float delay = 0, duration = 0, lift = 0;
+        bool resume = false;
     };
     std::shared_ptr<const MotionFeet> profile;
     std::array<Foot, 2> legs;

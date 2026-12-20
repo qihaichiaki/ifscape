@@ -2,7 +2,7 @@
   "left": "ball_l",
   "right": "ball_r",
   "hips": "pelvis",
-  "feet": {"left": "foot_l", "right": "foot_r"},
+  "feet": {"left": "foot_l", "right": "foot_r", "settle": true},
   "clips": [
     {
       "clip": "Idle_Loop",

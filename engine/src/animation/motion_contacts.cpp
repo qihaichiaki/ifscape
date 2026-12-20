@@ -22,6 +22,64 @@ Vec2 limited(Vec2 v, float cap) {
     return n > cap ? v * (cap / n) : v;
 }
 
+// The leading foot can be half a stride away from its namesake in the
+// standing pose. Sliding both feet through each other in a short crossfade
+// leaves no support. In a grounded stop, transfer weight one step at a time.
+// Measure distances as fractions of the incoming hip-to-sole height.
+void beginStop(MotionCorrection& plan, const MotionFeatures& sample) {
+    const auto& feet = plan.profile->legs;
+    const float size = sample[7] - .5f * (feet[0].sole + feet[1].sole);
+    if (size < .001f)
+        return;
+    const auto middle = .5f * flat(point(sample, 0) + point(sample, 1));
+    std::array<float, 2> span{}, height{}, reach{};
+    for (size_t side = 0; side < 2; ++side) {
+        const auto from = plan.legs[side].target;
+        const auto to = point(sample, side);
+        height[side] = (from.y - feet[side].sole) / size;
+        span[side] = glm::length(flat(from - to)) / size;
+        reach[side] = glm::distance(flat(from), middle) / size;
+        if (height[side] > .22f || std::abs(to.y - feet[side].sole) > .03f * size)
+            return;
+    }
+    if (std::min(height[0], height[1]) > .05f || std::max(span[0], span[1]) < .28f)
+        return;
+
+    // Finish a swing already under way unless that would plant the far
+    // foot beyond the standing leg's reach. Let the other heel roll down
+    // before the first foot lifts, then make the second transfer.
+    const size_t far = reach[0] > reach[1] ? 0 : 1;
+    const size_t high = height[0] > height[1] ? 0 : 1;
+    const size_t swing = height[high] > .09f && reach[far] < .4f ? high : far;
+    for (size_t side = 0; side < 2; ++side) {
+        auto& leg = plan.legs[side];
+        leg.start = leg.target;
+        leg.lift = size * std::min(.07f, .22f * span[side]);
+        leg.duration = std::clamp(.08f + .225f * span[side], .115f, .215f);
+    }
+    auto& first = plan.legs[swing];
+    first.delay = .045f * glm::smoothstep(.04f, .09f, height[1 - swing]);
+    plan.legs[1 - swing].delay = first.delay + first.duration;
+}
+
+void settleFoot(MotionCorrection& plan, MotionMatchFrame3D& frame, size_t side, Vec3 to, bool blending) {
+    auto& foot = plan.legs[side];
+    const auto t = std::clamp((float(frame.elapsed) - foot.delay) / foot.duration, 0.f, 1.f);
+    const auto arc = 4 * t * (1 - t);
+    auto path = glm::mix(foot.start, to, t * t * (3 - 2 * t));
+    if (foot.delay > 0)
+        path.y = glm::mix(foot.start.y, to.y, frame.fadeWeight);
+    path.y += foot.lift * arc * arc;
+    plan.transition = true;
+    foot.target = foot.authored = path;
+    foot.shift = Vec2(0);
+    const auto height = path.y - plan.profile->legs[side].sole;
+    const auto support = t == 0 ? 1.f : 1 - glm::smoothstep(.007f, .045f, height);
+    frame.support[int(side)] = glm::mix(frame.support[int(side)], support, plan.weight);
+    if (t == 1 && !blending)
+        foot.duration = 0;
+}
+
 // This short forecast is in the current actor's coordinates. Unlike search
 // features it keeps the pending body rotation to project a world touchdown.
 Vec3 advance(const MotionQuery3D& query, const MotionDatabase& db, float lead) {
@@ -83,12 +141,26 @@ void planContacts(GraphState& state, const MotionQuery3D& query, double seconds)
     const auto speed = glm::length(query.velocity) + .4f * std::abs(glm::radians(query.turnRate));
     const auto radius = config.maxShift * glm::smoothstep(0.f, 1.f, speed);
     const float w = frame.fadeWeight;
+    if (frame.changed) {
+        for (auto& leg : plan.legs) {
+            // A new command may interrupt a step after the torso has
+            // finished its crossfade. Resume from the sampled leg path.
+            leg.resume = leg.duration > 0;
+            leg.duration = 0;
+            leg.captured = leg.authored;
+        }
+        if (config.settle && ready && blend && speed < .001f && !clip.next && !clip.moves() &&
+            std::abs(clip.travel.yaw) < 1 && db.clips[playback.previous].moves())
+            beginStop(plan, sample);
+    }
     for (size_t side = 0; side < 2; ++side) {
         auto& history = plan.legs[side];
-        if (frame.changed)
-            history.captured = history.authored;
-        const auto a = blend && blend->capture && ready ? history.captured : point(from, side);
         const auto b = point(sample, side);
+        if (history.duration > 0) {
+            settleFoot(plan, frame, side, b, bool(blend));
+            continue;
+        }
+        const auto a = blend && (blend->capture || history.resume) && ready ? history.captured : point(from, side);
         // Blending rotations can sweep a lifted foot below the floor. Use
         // the two unblended contact paths, with XZ settling before touchdown
         // and leaving after lift-off. Interrupted fades retain the old path.

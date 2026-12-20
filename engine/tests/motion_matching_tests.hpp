@@ -187,6 +187,9 @@ void matchedContactTests(Context& c, const animation::Rig& rig, Json index) {
     auto bad = index;
     bad["feet"]["right"] = "calf_r";
     rejects([&] { MotionMatching3D invalid(c, a.model, bad); }, "reject a binding that skips the foot joint");
+    bad = index;
+    bad["feet"]["settle"] = 1;
+    rejects([&] { MotionMatching3D invalid(c, a.model, bad); }, "settling requires a boolean option");
     const auto key = [&](const std::string& node) { return "#" + std::to_string(rig.resolve(node, a.model)); };
     bad = index;
     bad["nodes"][1] = key(index["nodes"][0].get<std::string>());
@@ -248,6 +251,34 @@ void matchedContactTests(Context& c, const animation::Rig& rig, Json index) {
     const auto resumed = matcher.step(c, a, query, .2);
     check(resumed.footOffsets[0] == Vec2(0) && resumed.footOffsets[1] == Vec2(0),
           "a long step forgets stale ground anchors");
+    a = original;
+    index["feet"]["settle"] = true;
+    index["settings"]["fade"] = .12;
+    const MotionMatching3D stepping(c, a.model, index);
+    query.contactWeight = 1;
+    for (int i = 0; i < 27; ++i)
+        stepping.step(c, a, query, .025);
+    query.velocity = {0, 0};
+    float highest[2]{};
+    for (int i = 0; i < 24; ++i) {
+        const auto resting = stepping.step(c, a, query, .025);
+        check(resting.clip == "Idle_Loop" && resting.rootDelta == Vec3(0) && a.constraints.empty(),
+              "return steps leave the controller and authored constraints alone");
+        highest[0] = std::max(highest[0], socket("a", "ball_l").y);
+        highest[1] = std::max(highest[1], socket("a", "ball_r").y);
+        if (i == 6)
+            b = a;
+    }
+    check(highest[0] > .045f && highest[1] > .045f && socket("a", "ball_l").y < .025f &&
+              socket("a", "ball_r").y < .025f,
+          "opposite stance transfers both feet and comes to a rest");
+    const auto heldFoot = socket("a", "ball_r");
+    const auto movingFoot = socket("b", "ball_r");
+    query.velocity = {0, 1};
+    const auto restart = stepping.step(c, b, query, .0001);
+    check(restart.changed && restart.clip == "Walk" && glm::distance(socket("b", "ball_r"), movingFoot) < .01f &&
+              glm::distance(socket("a", "ball_r"), heldFoot) < 1.e-5f,
+          "a late interruption resumes the live step independently of the finished torso fade and checkpoint");
     a = original;
     b = other;
 }

@@ -125,6 +125,21 @@ local function observe(c,id,previous)
     return pose
 end
 
+-- A low slip count alone could reward lifting both feet. Sample the two
+-- sole markers on each shoe independently of the toe joint used by search.
+local function supportGap(c,id)
+    local low=math.huge
+    for _,foot in ipairs(feet) do
+        local a=c.socket(id,foot.ankle)
+        for _,p in ipairs({foot.heel,foot.ball}) do
+            local y=a.position[2]+p[2]*a.y[2]+p[3]*a.z[2]
+            local z=a.position[3]+p[2]*a.y[3]+p[3]*a.z[3]
+            low=math.min(low,y-c.state.grade*z)
+        end
+    end
+    return low*1000
+end
+
 local function walking(c,s,i)
     local ids={"match","adjusted","locked"}
     if i==0 then
@@ -133,6 +148,7 @@ local function walking(c,s,i)
             c.motionMatch3D(id,false)
             local r=stats()
             r.stationary,r.frozen,r.moving,r.delay,r.lag,r.switches=0,0,0,0,0,0
+            r.lift,r.sink=-1000,1000
             s[id]=r
         end
     end
@@ -140,12 +156,16 @@ local function walking(c,s,i)
     for n,id in ipairs(ids) do
         local r=s[id]
         local x=(n-2)*1.6
-        c.set(id,{position={x,0,s.z}})
+        c.set(id,{position={x,s.grade*s.z,s.z}})
         q.pose=r.pose
         local f=c.motionMatch3D(id,"assets/moves.match.json",q,{output="full"})
         if n==3 then ground(c,id,s.feet,f,x,s.z) end
         if n>1 then r.pose=observe(c,id,r.pose) end
         measure(c,id,r,f,q)
+        if i>=58 and i<100 then
+            local h=supportGap(c,id)
+            r.lift,r.sink=math.max(r.lift,h),math.min(r.sink,h)
+        end
         if f.changed then r.switches=r.switches+1 end
         if s.vz>=.6 then
             r.moving=r.moving+1
@@ -155,7 +175,12 @@ local function walking(c,s,i)
         if s.vz==0 then
             if f.rate==0 then r.frozen=r.frozen+1 end
             if i%120>=100 then
-                assert(f.clip=="Idle_Loop" and r.l[2]<.035 and r.r[2]<.035)
+                assert(f.clip=="Idle_Loop")
+                -- The lower body may finish a transfer after the torso
+                -- reaches idle. Allow the two steps up to 0.48 seconds.
+                if i%120>=110 and (s.grade==0 or n==3) then
+                    assert(r.l[2]<.035 and r.r[2]<.035,id.." did not plant both feet at "..i)
+                end
                 r.stationary=r.stationary+1
             end
         end

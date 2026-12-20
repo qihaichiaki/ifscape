@@ -173,10 +173,12 @@ MotionDatabase::MotionDatabase(const Rig& rig, const std::string& file, const Js
     }
     if (index.contains("feet")) {
         const auto& config = index.at("feet");
-        fields(config, "/feet", {"left", "right", "lead", "maxShift"});
+        fields(config, "/feet", {"left", "right", "lead", "maxShift", "settle"});
         auto binding = std::make_shared<MotionFeet>();
         binding->lead = float(number(config, "lead", 0, .3, "/feet"));
         binding->maxShift = float(number(config, "maxShift", 0, 2, "/feet"));
+        expect(!config.contains("settle") || config.at("settle").is_boolean(), "/feet/settle", "expected boolean");
+        binding->settle = config.value("settle", false);
         std::vector<float> heights;
         for (size_t side = 0; side < 2; ++side) {
             const auto* key = side ? "right" : "left";

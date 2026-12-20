@@ -107,7 +107,7 @@ def profile(data):
     result = dict(nodes=names, sampleRate=fps, horizons=horizons, weights=weights, settings=settings, clips=clips)
     if "feet" in data:
         feet = data["feet"]
-        fields(feet, "/feet", {"left", "right", "maxShift", "lead"})
+        fields(feet, "/feet", {"left", "right", "maxShift", "lead", "settle"})
         for side in ("left", "right"):
             require(
                 valid_name(feet.get(side)) and feet[side] not in names,
@@ -118,6 +118,7 @@ def profile(data):
         bound = {"maxShift": 0.24, "lead": 0.12, **feet}
         require(number(bound["maxShift"], 0, 2), "/feet/maxShift", "Expected 0..2 model units.")
         require(number(bound["lead"], 0, 0.3), "/feet/lead", "Expected 0..0.3 seconds.")
+        require(isinstance(bound.get("settle", False), bool), "/feet/settle", "Expected a boolean.")
         result["feet"] = bound
     return result
 
