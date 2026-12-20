@@ -12,6 +12,7 @@ from toolchain.assets import art
 from toolchain.assets.retarget_match import role
 from toolchain.assets.retarget_io import CONTACTS, Writer, library
 from toolchain.assets.retarget_pose import Body
+from toolchain.assets.skin_pose import node_matrices, skin_positions, vertex_samples
 from toolchain.build.package import sha256
 from toolchain.projects.project import Problem, scratch_dir, write_json
 import numpy as np
@@ -33,6 +34,25 @@ def rename(doc):
     for node in doc["nodes"]:
         if node["name"] not in {"Mannequin", "Armature", "root"}:
             node["name"] = aliases.get(node["name"], "aux_" + node["name"])
+
+
+def floor_heights(file, key, count=40):
+    """Check the baked, linearly skinned shoe vertices independent of the planner's samples."""
+    with library(file) as rig:
+        feet = [rig.node(bone + side) for bone in ("foot_", "ball_") for side in "lr"]
+        nodes = sorted(i for i in rig.active if "mesh" in rig.nodes[i] and "skin" in rig.nodes[i])
+        shoes = []
+        for i, attrs, _ in vertex_samples(rig, nodes, {}):
+            joints = np.asarray(rig.doc["skins"][rig.nodes[i]["skin"]]["joints"])
+            mask = np.isin(joints[attrs["JOINTS_0"]], feet) & (attrs["WEIGHTS_0"] > 0.25)
+            if mask.any():
+                shoes.append((i, {k: v[mask.any(axis=1)] for k, v in attrs.items()}))
+        pose = rig.sample(key, np.arange(count) * rig.length(key) / count)
+        result = []
+        for frame in range(count):
+            world = node_matrices(rig, pose, frame)
+            result.append(min(skin_positions(rig, pose, frame, i, world, attrs, [])[:, 1].min() for i, attrs in shoes))
+        return np.asarray(result)
 
 
 class Plan(unittest.TestCase):
@@ -314,6 +334,81 @@ class Plan(unittest.TestCase):
         with self.assertRaises(Problem) as failure:
             self.run_cli("gait", stale, "--left", "toes.l", "--right", "toes.r", "--clip", "copy_Jog")
         self.assertEqual("gait_contact", failure.exception.code)
+
+    def test_bake_skinned_tread_before_solving_the_leg_and_keep_hand_authored_limits(self):
+        names = ("--clip", "Walk_Loop", "--plant", "Walk_Loop")
+
+        def bake(spec, file):
+            write_json(self.profile, spec)
+            baked = self.run_cli("retarget", MODEL, MODEL, "--profile", self.profile, "--out", file)
+            return baked["transfer"]["clips"][0]["legs"]
+
+        default = self.plan(*names)
+        self.assertEqual("joints", default["plant"]["soles"])
+        self.assertNotIn("shoe", default["profile"]["legs"][0])
+        bake(default["profile"], self.target)
+        self.assertLess(floor_heights(self.target, "copy_Walk_Loop").min(), -0.02)
+        fitted = self.plan(*names, "--soles", "mesh")
+        self.assertEqual("mesh", fitted["plant"]["soles"])
+        profile = fitted["profile"]
+        legs = bake(profile, self.out)
+        measured = floor_heights(self.out, "copy_Walk_Loop")
+        self.assertGreater(measured.min(), -0.002)
+        self.assertLess(measured.max(), 0.005)
+        for cfg, result in zip(profile["legs"], legs):
+            points = np.asarray(cfg["shoe"]["points"])
+            self.assertNotIn("probes", cfg)
+            self.assertLessEqual(len(points), 51)
+            self.assertTrue(np.any((points[:, 3] > 0) & (points[:, 3] < 1)))
+            detail = result["shoe"]
+            self.assertEqual(detail["samples"], len(points))
+            self.assertGreater(detail["penetrationBefore"], 0.02)
+            self.assertGreater(detail["tiltCorrection"], 5)
+            self.assertLessEqual(detail["bendAfter"], max(55, detail["bendBefore"]))
+            self.assertLess(result["slideAfter"], 0.001)
+            self.assertLess(result["penetration"], 0.002)
+            cfg["shoe"]["maxBend"] = 0
+        for leg in bake(profile, self.folder / "fixed.glb"):
+            detail = leg["shoe"]
+            self.assertEqual(detail["tiltCorrection"], 0)
+            self.assertEqual(detail["bendBefore"], detail["bendAfter"])
+            self.assertGreater(detail["lift"], 0.02)
+
+    def test_skinned_tread_requires_a_valid_mapping_and_weighted_vertices(self):
+        self.fails("invalid_retarget", "--clip", "Walk_Loop", "--soles", "mesh")
+        names = ("--clip", "Walk_Loop", "--plant", "Walk_Loop", "--soles", "mesh")
+
+        def auxiliary(doc):
+            toe = next(i for i, n in enumerate(doc["nodes"]) if n.get("name") == "ball_l")
+            dummy = len(doc["nodes"])
+            doc["nodes"][toe].setdefault("children", []).append(dummy)
+            doc["nodes"].append({"name": "sole_aux"})
+            for skin in doc["skins"]:
+                if toe in skin["joints"]:
+                    skin["joints"][skin["joints"].index(toe)] = dummy
+
+        variant(MODEL, self.target, auxiliary)
+        self.assertEqual(self.fails("retarget_plant", *names, target=self.target)["toe"], "ball_l")
+        self.assertEqual(self.plan(*names[:-2], target=self.target)["plant"]["soles"], "joints")
+        profile = self.plan(*names)["profile"]
+        for name, fields in {
+            "/shoe/points/0/3": {"points": [[0, 0, 0, 1.4], [0, 0, 0.2, 0]]},
+            "/shoe/points": {"points": [[0, 0, 0, 0], [0, 0, 0.2, 0.1]]},
+            "/shoe/maxBend": {"maxBend": -2},
+            "/shoe/toe": {"toe": "ball_r"},
+            "/shoe": {},
+        }.items():
+            spec = json.loads(json.dumps(profile))
+            if fields:
+                spec["legs"][0]["shoe"].update(fields)
+            else:
+                spec["legs"][0]["targetSole"] = [0, 0, 0]
+            write_json(self.profile, spec)
+            with self.subTest(name=name), self.assertRaises(Problem) as err:
+                self.run_cli("retarget", MODEL, MODEL, "--profile", self.profile, "--out", self.out)
+            self.assertEqual(err.exception.code, "invalid_retarget")
+            self.assertEqual(err.exception.details["path"], "/legs/0" + name)
+            self.assertFalse(self.out.exists())
 
     def test_fit_pace_preserves_signed_root_compensation_across_bake_and_extraction(self):
         # Keep the original walk pose and perturb only its root translation.

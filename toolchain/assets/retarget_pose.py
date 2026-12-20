@@ -517,6 +517,20 @@ class Transfer:
         self.source = Body(src, sampled, spec.get("sourcePose"))
         self.target = Body(dst, active, spec.get("targetPose"))
         self.a, self.b = self.source.neutral, self.target.neutral
+        self.shoes = {}
+        for index, (leg, _, chain) in enumerate(self.legs):
+            if "shoe" in leg:
+                from .retarget_shoe import Shoe
+
+                shoe = Shoe(leg, index, dst, self.b, chain[-1])
+                valid(shoe.toe in reverse, f"/legs/{index}/shoe/toe", "Map the target toe in the transfer")
+                valid(
+                    not any(shoe.toe in target for _, _, target in self.legs)
+                    and not any(shoe.toe in grip.chain for clip in self.leg_clips for grip in self.grips[clip]),
+                    shoe.path + "/toe",
+                    "Another chain already drives this toe",
+                )
+                self.shoes[chain[-1]] = shoe
         self.fps = spec.get("fps", 60)
         yaw = math.radians(spec.get("yaw", 0))*.5
         self.axis = np.array([0., math.sin(yaw), 0., math.cos(yaw)])
@@ -630,6 +644,7 @@ class Transfer:
         need = np.zeros(len(times))
         tasks = []
         soles = {}
+        shoe_report = {}
         for leg, source_chain, target_chain in self.legs if name in self.leg_clips else ():
             i, j = source_chain[-1], target_chain[-1]
             offset = leg.get("sourceSole", [0., 0., 0.])
@@ -644,8 +659,13 @@ class Transfer:
             )
             if cyclic and len(windows) == 1:
                 soles[self.dst.label(j)] = {"offset": sole, "window": windows[0]}
-            if leg.get("probes") or "floor" in leg:
+            if leg.get("probes") or "floor" in leg or j in self.shoes:
                 locked[:, 1] = np.maximum(height, locked[:, 1])
+            if shoe := self.shoes.get(j):
+                angles[shoe.toe], lift, shoe_report[j] = shoe.fit(model, locked[:, 1], times, wrap)
+                locked[:, 1] += lift
+                for _, _, anchor in contacts:
+                    anchor[:, 1] += lift
             goal = locked - rotate(model[j].q, model[j].scale*np.asarray(sole))
             hip = model[target_chain[0]].p
             extent = lengths(model, target_chain)
@@ -694,16 +714,24 @@ class Transfer:
             points = model[end].point(sole)
             mid = mids[end].point(sole) if mids else None
             heights = sole_height(leg, sole, self.b[end], mids[end]) if mids else None
+            shoe = self.shoes.get(end)
+            if shoe and mids:
+                heights = np.maximum(heights, shoe.height(mids))
             slide0 = worst_contact(initial, contacts)[0]
             slide, contact = worst_contact(points, contacts, mid, heights)
             error = round(float(norm(model[end].p-goal).max()), 7)
             penetration = 0.
-            if leg.get("probes") or "floor" in leg:
-                penetration = max(0., float(np.max(sole_height(leg, sole, self.b[end], model[end])-points[:, 1])))
+            if shoe or leg.get("probes") or "floor" in leg:
+                minimum = sole_height(leg, sole, self.b[end], model[end])
+                if shoe:
+                    minimum = np.maximum(minimum, shoe.height(model))
+                penetration = max(0.0, float(np.max(minimum - points[:, 1])))
                 if mids:
                     penetration = max(penetration, float(np.max(heights-mid[:, 1])))
             report["legs"].append({"node": key, "slideBefore": slide0, "slideAfter": slide,
                                    "stanceError": contact, "reachError": error, "penetration": round(penetration, 7)})
+            if shoe:
+                report["legs"][-1]["shoe"] = shoe_report[end]
             check_error(report, self.spec, name, key, max(error, contact, slide, penetration))
         samples = None
         for grip, contact, miss, held in grips:
